@@ -5,4 +5,4 @@ build*/
 .wrangler/
 .env.local
 web/public/engine/
-/railway.json
+web/public/spike/daw_spike.*

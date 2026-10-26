@@ -30,6 +30,20 @@ if(EMSCRIPTEN)
     -sEXPORTED_FUNCTIONS=_daw_start,_daw_set_gain,_daw_quanta
     -sEXPORTED_RUNTIME_METHODS=ccall
     -sINITIAL_MEMORY=64MB)
+
+  # First spike (engine-media.md): 32-track playback benchmark, served at /spike/.
+  # Fixed 768 MB shared heap as in ENG-68. See spike/README.md.
+  add_executable(daw_spike spike/engine.cpp)
+  target_compile_options(daw_spike PRIVATE -O3 -msimd128 -fno-math-errno -fno-exceptions -fno-rtti -sWASM_WORKERS=1)
+  target_link_options(daw_spike PRIVATE
+    -O3
+    -sAUDIO_WORKLET=1
+    -sWASM_WORKERS=1
+    -sENVIRONMENT=web,worker
+    -sINITIAL_MEMORY=768MB
+    -sSTACK_SIZE=256KB
+    -sEXPORTED_FUNCTIONS=_main,_malloc
+    -sEXPORTED_RUNTIME_METHODS=HEAPU32,HEAPF32)
 else()
   # Native build: tests now; server renders and the v2 connector later.
   enable_testing()

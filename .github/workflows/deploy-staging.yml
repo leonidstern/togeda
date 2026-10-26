@@ -76,19 +76,35 @@ jobs:
           R2_ENDPOINT: https://${{ secrets.CLOUDFLARE_ACCOUNT_ID }}.r2.cloudflarestorage.com
         run: |
           sha=${{ github.event.workflow_run.head_sha || github.sha }}
-          common=(--set "GIT_SHA=$sha" --set "ALLOWED_ORIGINS=$WEB_ORIGIN" --set "DATABASE_URL=$DATABASE_URL")
-          railway variables --service relay --skip-deploys "${common[@]}" --set SERVICE=relay \
-            --set "SUPABASE_URL=$SUPABASE_URL"
-          railway variables --service api --skip-deploys "${common[@]}" --set SERVICE=api \
-            --set "SUPABASE_URL=$SUPABASE_URL" --set "MEDIA_TOKEN_SECRET=$MEDIA_TOKEN_SECRET"
-          railway variables --service media-jobs --skip-deploys "${common[@]}" --set SERVICE=media-jobs \
-            --set "R2_ENDPOINT=$R2_ENDPOINT" --set R2_BUCKET=daw-staging-audio \
-            --set "R2_ACCESS_KEY_ID=$R2_ACCESS_KEY_ID" --set "R2_SECRET_ACCESS_KEY=$R2_SECRET_ACCESS_KEY"
+          # Railway rejects empty values, so a missing secret is skipped with a warning.
+          set_vars() {
+            local svc=$1; shift
+            local args=()
+            for kv in "$@"; do
+              if [ -n "${kv#*=}" ]; then args+=(--set "$kv"); else echo "::warning::${kv%%=*} is empty, not set on $svc"; fi
+            done
+            railway variables --service "$svc" --skip-deploys "${args[@]}"
+          }
+          common=("GIT_SHA=$sha" "ALLOWED_ORIGINS=$WEB_ORIGIN" "DATABASE_URL=$DATABASE_URL")
+          # RAILWAY_DOCKERFILE_PATH also picks the Dockerfile if railway.json is missed.
+          common+=(RAILWAY_DOCKERFILE_PATH=services/Dockerfile)
+          set_vars relay "${common[@]}" SERVICE=relay "SUPABASE_URL=$SUPABASE_URL"
+          set_vars api "${common[@]}" SERVICE=api \
+            "SUPABASE_URL=$SUPABASE_URL" "MEDIA_TOKEN_SECRET=$MEDIA_TOKEN_SECRET"
+          set_vars media-jobs "${common[@]}" SERVICE=media-jobs \
+            "R2_ENDPOINT=$R2_ENDPOINT" R2_BUCKET=daw-staging-audio \
+            "R2_ACCESS_KEY_ID=$R2_ACCESS_KEY_ID" "R2_SECRET_ACCESS_KEY=$R2_SECRET_ACCESS_KEY"
       - name: Deploy
         run: |
+          # railway.json must not be git-ignored: `railway up` skips ignored files.
           for s in api relay media-jobs; do
             cp "deploy/railway/$s.json" railway.json
-            railway up --service "$s" --ci
+            if ! railway up --service "$s" --ci; then
+              echo "::group::$s build logs"
+              railway logs --service "$s" --build 2>&1 | tail -150 || true
+              echo "::endgroup::"
+              exit 1
+            fi
           done
       - id: domains
         name: Public URLs
@@ -100,8 +116,11 @@ jobs:
           echo "relay=${relay/https:/wss:}/v1" >> "$GITHUB_OUTPUT"
           echo "api $api, relay $relay"
 
+  # Runs even when Railway fails, so static pages (e.g. /spike/) still ship;
+  # the api and relay checks on the page then show the failure.
   web:
-    needs: services
+    needs: [check, services]
+    if: always() && needs.check.outputs.ready == 'true'
     runs-on: ubuntu-latest
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -121,6 +140,7 @@ jobs:
           cmake --build build-wasm
           mkdir -p web/public/engine
           cp build-wasm/daw_engine.js build-wasm/daw_engine.wasm web/public/engine/
+          cp build-wasm/daw_spike.js build-wasm/daw_spike.wasm web/public/spike/
       - uses: pnpm/action-setup@v4
         with:
           version: 9
@@ -145,7 +165,10 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm exec wrangler pages project create "$PAGES_PROJECT" --production-branch main || true
           pnpm exec wrangler pages deploy ../../web/dist --project-name "$PAGES_PROJECT" --branch main
+      # Nothing uses the media edge yet, so a failure here (e.g. no
+      # workers.dev subdomain registered) warns instead of blocking the site.
       - name: Deploy media edge worker
+        continue-on-error: true
         working-directory: edge/media
         run: |
           key=$(printf 'daw-media-token:%s' "${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}" | sha256sum | cut -c1-64)
@@ -155,6 +178,7 @@ jobs:
 
   smoke:
     needs: web
+    if: always() && needs.web.result == 'success'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
