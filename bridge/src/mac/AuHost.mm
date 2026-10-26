@@ -15,6 +15,7 @@
 
 #include <atomic>
 #include <cmath>
+#include <cstdio>
 #include <map>
 #include <mutex>
 
@@ -189,7 +190,10 @@ public:
         AudioUnitRenderActionFlags flags = 0;
         const AUAudioUnitStatus st = render_(&flags, &ts, AUAudioFrameCount(frames), 0, abl_, pull_);
         sampleTime_ += frames;
-        if (st != noErr) return;  // leave the dry audio
+        if (st != noErr) {  // leave the dry audio
+            if (!renderFailed_.exchange(true)) std::fprintf(stderr, "AU render failed: %d\n", int(st));
+            return;
+        }
         float* dst[2] = {left, right};
         for (int c = 0; c < 2; ++c)
             if (abl_->mBuffers[c].mData != dst[c]) memcpy(dst[c], abl_->mBuffers[c].mData, size_t(frames) * sizeof(float));
@@ -335,6 +339,7 @@ private:
     BlockTime time_;
     double sampleTime_ = 0;
     NSArray<AUParameter*>* params_ = @[];
+    std::atomic<bool> renderFailed_{false};
     std::map<AUParameterAddress, int> index_;
     AUParameterObserverToken token_ = nullptr;
     DawLatencyObserver* latencyObserver_ = nil;

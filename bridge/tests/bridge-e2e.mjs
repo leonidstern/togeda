@@ -264,26 +264,41 @@ try {
   if (formats.includes("au")) {
     const want = ["AU:aufx:dely:appl", "AU:aufx:lmtr:appl"];
     ok(want.every((w) => ids.includes(w)), "lists Apple's AUDelay and AUPeakLimiter");
-    b.send({ t: "chain", track: "au", project: "p1", projectName: "Test", rate: 48000,
-      slots: [{ key: "d", plugin: want[0] }, { key: "l", plugin: want[1] }] });
     // Only this track's chain events: the test track may still report (latency change above).
-    const auChain = () => b.next((m) => (m.t === "chain" && m.track === "au") || m.t === "error", false, 30000);
-    let chain = await auChain();
-    while (chain.slots?.some((s) => s.status === "loading" || s.status === "pending")) chain = await auChain();
-    ok(chain.slots?.every((s) => s.status === "ok"), `AUs load out of process (${chain.slots?.map((s) => s.status).join(", ")})`);
-    console.log(`  AU chain latency ${chain.latency}`);
-    // One second of noise, then silence: AUDelay's default is a 1 s echo at 50% mix, so the
-    // output must differ from the input and the silence must carry the echo.
+    const auChain = async (track, slots) => {
+      b.send({ t: "chain", track, project: "p1", projectName: "Test", rate: 48000, slots });
+      const next = () => b.next((m) => (m.t === "chain" && m.track === track) || m.t === "error", false, 30000);
+      let chain = await next();
+      while (chain.slots?.some((s) => s.status === "loading" || s.status === "pending")) chain = await next();
+      return chain;
+    };
+    // AUPeakLimiter alone, on quiet noise it leaves alone: checks the latency alignment.
+    let chain = await auChain("lim", [{ key: "l", plugin: want[1] }]);
+    ok(chain.slots?.every((s) => s.status === "ok"), `AUPeakLimiter loads out of process (latency ${chain.latency})`);
+    const quiet = signal(9, 1024 * 16);
+    for (let i = 0; i < quiet.l.length; i++) { quiet.l[i] *= 0.1; quiet.r[i] *= 0.1; }
+    let got = await stream(b, chain.stream, 1, 0, quiet, quiet.l.length - chain.latency);
+    let err = 0;
+    for (const [k, v] of got) err = Math.max(err, Math.abs(v[0] - quiet.l[k]));
+    ok(err < 0.005, `AUPeakLimiter output lines up with its input (max error ${err.toFixed(4)})`);
+
+    // AUDelay alone: one second of noise, then silence. Its default is a 1 s echo at 50% mix,
+    // so the output must differ from the input and the silence must carry the echo.
+    chain = await auChain("au", [{ key: "d", plugin: want[0] }]);
+    ok(chain.slots?.every((s) => s.status === "ok"), `AUDelay loads out of process (latency ${chain.latency})`);
+    b.send({ t: "params", track: "au", key: "d" });
+    const p0 = await b.msg("params");
+    console.log(`  AUDelay defaults: ${p0.list?.map((x) => `${x.name} ${x.text}`).join(", ")}`);
     const sig = signal(5, 1024 * 72);
     sig.l.fill(0, 48000); sig.r.fill(0, 48000);
-    const got = await stream(b, chain.stream, 1, 0, sig, sig.l.length - chain.latency);
+    got = await stream(b, chain.stream, 1, 0, sig, sig.l.length - chain.latency);
     let diff = 0, echo = 0;
     for (const [k, v] of got) {
       if (k < 48000) diff = Math.max(diff, Math.abs(v[0] - sig.l[k]));
       else if (k >= 49000) echo = Math.max(echo, Math.abs(v[0]));
     }
     ok(got.size >= sig.l.length - chain.latency, `AU chain returns audio (${got.size} frames)`);
-    ok(diff > 0.01, `AUs process the audio (largest change ${diff.toFixed(3)})`);
+    ok(diff > 0.01, `AUDelay changes the audio (largest change ${diff.toFixed(3)})`);
     ok(echo > 0.01, `AUDelay echoes after 1 s (peak ${echo.toFixed(3)})`);
     b.send({ t: "params", track: "au", key: "d" });
     const params = await b.msg("params");
