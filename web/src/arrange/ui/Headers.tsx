@@ -110,13 +110,15 @@ const tb = "tb w-6 h-[18px] border-0 rounded-[5px] p-0 bg-ctl text-[10px] font-s
 function TrackRow({ r, t }: { r: Row; t: Track }) {
   const app = useApp();
   const { st, act, canEdit } = app;
-  const [renaming, setRenaming] = useState(false);
+  const [renamingHere, setRenaming] = useState(false);
+  const renaming = renamingHere || st.renaming === t.id; // also from the header's right-click menu
   const db = st.liveVol.get(t.id) ?? t.volumeDb;
   const pan = st.livePan.get(t.id) ?? t.pan;
   const folded = st.folded.has(t.id);
   return (
     <div className={cx(th, "border-line", t.mute && "muted", st.selectedTrack === t.id ? "selected bg-th-selected" : "bg-head")} data-track={t.id} style={{ top: r.y, height: r.h }}
-      onClick={(e) => { if (!(e.target as HTMLElement).closest("button, input, [role=slider]")) act.selectTrack(t.id); }}>
+      onClick={(e) => { if (!(e.target as HTMLElement).closest("button, input, [role=slider]")) act.selectTrack(t.id); }}
+      onContextMenu={(e) => { if ((e.target as HTMLElement).closest("input")) return; e.preventDefault(); act.trackMenu(t.id, e.clientX, e.clientY); }}>
       <div className={strip} style={{ background: app.trackColor(t) }} />
       <div className="body flex-1 min-w-0 px-2 py-1.5 flex flex-col justify-between">
         <div className="flex items-center gap-1">
@@ -127,7 +129,7 @@ function TrackRow({ r, t }: { r: Row; t: Track }) {
             </Button>
           )}
           {renaming
-            ? <RenameField name={t.name} onDone={(name) => { setRenaming(false); if (name) act.rename(t.id, name); }} />
+            ? <RenameField name={t.name} onDone={(name) => { setRenaming(false); st.renaming = null; if (name) act.rename(t.id, name); }} />
             : <span className={cx("name text-[12px] font-semibold whitespace-nowrap overflow-hidden text-ellipsis", t.mute && "text-text3")} data-rename={t.id}
               title="Double-click to rename" onDoubleClick={() => { if (canEdit()) setRenaming(true); }}>{t.name}</span>}
           {t.lanes.length > 0 && <span className="chip text-[10px] bg-ctl rounded-lg px-1.5 py-px whitespace-nowrap">{t.lanes.length} take{t.lanes.length === 1 ? "" : "s"}</span>}

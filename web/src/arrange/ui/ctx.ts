@@ -12,6 +12,7 @@ import type { Media } from "../media";
 import type { Model, Span, Track } from "../model";
 import type { Collab } from "../collab";
 import type { ExportContext } from "../export";
+import type { Command } from "../keys";
 
 export type Presence = {
   user: string; colorIdx: number; area: "arr";
@@ -44,7 +45,16 @@ export type LocalState = {
   livePan: Map<string, number>;
   dropRow: number | null;
   loading: boolean;                          // canvas and engine still starting
+  menu: MenuState | null;                    // right-click menu
+  shortcuts: boolean;                        // shortcut sheet (Cmd+/)
+  renaming: string | null;                   // track whose name field is open
 };
+
+/** A right-click menu entry; "-" is a separator. */
+export type MenuEntry = "-"
+  | { id: string; label: string; keys?: string; run: () => void; disabled?: boolean; danger?: boolean; checked?: boolean; swatch?: string }
+  | { id: string; label: string; items: MenuEntry[] };
+export type MenuState = { x: number; y: number; items: MenuEntry[] };
 
 export type Ctx = {
   ui: Signal;
@@ -69,6 +79,7 @@ export type Ctx = {
   toast: (text: string) => void;
   toasts: { listen(f: (text: string) => void): () => void };
   exporting: () => ExportContext | null;
+  commands: Command[];
   act: {
     play(): void; stop(): void; record(): void; toggleLoop(): void; toggleClock(): void;
     setSnap(v: string): void; setTempo(bpm: number): boolean;
@@ -82,6 +93,9 @@ export type Ctx = {
     useTake(track: string, section: string, lane: string): void;
     clipGain(db: number): void;
     closeExport(): void;
+    trackMenu(track: string, x: number, y: number): void;
+    closeMenu(): void;
+    setShortcuts(open: boolean): void;
     invalidate(): void;
   };
 };
