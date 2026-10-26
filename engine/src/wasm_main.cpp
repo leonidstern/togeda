@@ -9,6 +9,7 @@
 #include <cmath>
 
 #include "daw/mixer.h"
+#include "input_ring.h"
 
 namespace {
 
@@ -17,6 +18,7 @@ constexpr int kTracks = 2;
 
 alignas(16) uint8_t gWorkletStack[16 * 1024];
 EMSCRIPTEN_WEBAUDIO_T gContext = 0;
+EMSCRIPTEN_AUDIO_WORKLET_NODE_T gNode = 0;
 // Fixed for the smoke test. The real engine runs at the device rate (ENG-87).
 constexpr float kSampleRate = 48000.0f;
 
@@ -26,12 +28,15 @@ float gPhase[kTracks] = {0.0f, 0.0f};
 const float kFreq[kTracks] = {220.0f, 330.0f};
 std::atomic<uint32_t> gQuanta{0};  // blocks rendered, for the smoke test
 
-bool process(int, const AudioSampleFrame*, int numOutputs, AudioSampleFrame* outputs,
-             int, const AudioParamFrame*, void*) {
+bool process(int numInputs, const AudioSampleFrame* inputs, int numOutputs,
+             AudioSampleFrame* outputs, int, const AudioParamFrame*, void*) {
     if (numOutputs < 1 || outputs[0].numberOfChannels < 2) return true;
+    const uint64_t frame = uint64_t(gQuanta.load(std::memory_order_relaxed)) * kQuantum;
+    if (numInputs > 0)  // recording input, ENG-74
+        daw::gInput.capture(inputs[0].data, inputs[0].numberOfChannels, kQuantum, frame);
 
     float tone[kTracks][kQuantum];
-    const float* inputs[kTracks];
+    const float* trackIn[kTracks];
     for (int t = 0; t < kTracks; ++t) {
         gMixer.track(t).gain = gGain[t].load(std::memory_order_relaxed);
         gMixer.track(t).pan = t == 0 ? -0.5f : 0.5f;
@@ -41,10 +46,13 @@ bool process(int, const AudioSampleFrame*, int numOutputs, AudioSampleFrame* out
             gPhase[t] += step;
             if (gPhase[t] > 6.28318531f) gPhase[t] -= 6.28318531f;
         }
-        inputs[t] = tone[t];
+        trackIn[t] = tone[t];
     }
     float* out = outputs[0].data;  // planar: channel c at out + c * kQuantum
-    gMixer.process(inputs, out, out + kQuantum, kQuantum);
+    float* outs[2] = {out, out + kQuantum};
+    // Calibration sweeps replace the mix while they play (ENG-77).
+    if (!daw::gTestSignal.render(outs, 2, kQuantum, frame))
+        gMixer.process(trackIn, out, out + kQuantum, kQuantum);
     gQuanta.fetch_add(1, std::memory_order_relaxed);
     return true;
 }
@@ -52,11 +60,12 @@ bool process(int, const AudioSampleFrame*, int numOutputs, AudioSampleFrame* out
 void onProcessorCreated(EMSCRIPTEN_WEBAUDIO_T ctx, bool ok, void*) {
     if (!ok) return;
     int outChannels[1] = {2};
+    // One input: the shell connects the microphone to it for recording.
     EmscriptenAudioWorkletNodeCreateOptions opts = {
-        .numberOfInputs = 0, .numberOfOutputs = 1, .outputChannelCounts = outChannels};
-    EMSCRIPTEN_AUDIO_WORKLET_NODE_T node =
+        .numberOfInputs = 1, .numberOfOutputs = 1, .outputChannelCounts = outChannels};
+    gNode =
         emscripten_create_wasm_audio_worklet_node(ctx, "daw-engine", &opts, &process, nullptr);
-    emscripten_audio_node_connect(node, ctx, 0, 0);
+    emscripten_audio_node_connect(gNode, ctx, 0, 0);
 }
 
 void onWorkletThreadReady(EMSCRIPTEN_WEBAUDIO_T ctx, bool ok, void*) {
@@ -88,6 +97,11 @@ EMSCRIPTEN_KEEPALIVE void daw_start() {
 EMSCRIPTEN_KEEPALIVE void daw_set_gain(int track, float gain) {
     if (track >= 0 && track < kTracks) gGain[track].store(gain, std::memory_order_relaxed);
 }
+
+// Web Audio handles for the shell (Module.emscriptenGetAudioObject), so it
+// can connect the microphone to the engine node. 0 until started.
+EMSCRIPTEN_KEEPALIVE EMSCRIPTEN_WEBAUDIO_T daw_context() { return gContext; }
+EMSCRIPTEN_KEEPALIVE EMSCRIPTEN_AUDIO_WORKLET_NODE_T daw_node() { return gNode; }
 
 // Render quanta since start; grows by about 375 per second at 48 kHz.
 EMSCRIPTEN_KEEPALIVE uint32_t daw_quanta() { return gQuanta.load(std::memory_order_relaxed); }

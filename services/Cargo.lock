@@ -36,7 +36,11 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "common",
+ "hex",
+ "hmac",
+ "serde",
  "serde_json",
+ "sha2",
  "sqlx",
  "tokio",
  "tower-http",
@@ -265,8 +269,14 @@ name = "common"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "hex",
+ "hmac",
+ "jsonwebtoken",
+ "reqwest",
  "serde",
  "serde_json",
+ "sha2",
+ "sqlx",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -1433,6 +1443,12 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "common",
+ "hex",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "sqlx",
  "tokio",
  "tracing",
 ]

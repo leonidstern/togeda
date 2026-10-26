@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Audio pipeline check</title>
+  </head>
+  <body>
+    <header>
+      <b>Audio pipeline</b>
+      <span id="who"></span>
+      <span id="note"></span>
+    </header>
+    <main>
+      <label id="drop">Drop WAV, AIFF, FLAC or MP3 files here, or <input id="files" type="file" multiple accept=".wav,.aif,.aiff,.flac,.mp3,audio/*" /></label>
+      <section id="rec">
+        <button id="engine">Start audio</button>
+        <button id="input" disabled>Use microphone</button>
+        <button id="cal" disabled>Calibrate latency</button>
+        <button id="record" disabled>Record</button>
+        <span id="latency"></span>
+      </section>
+      <table id="list">
+        <thead><tr><th>File</th><th>Audio</th><th>Waveform</th><th>State</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </main>
+    <script type="module" src="/src/media/page.ts"></script>
+  </body>
+</html>

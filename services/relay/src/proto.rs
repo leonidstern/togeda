@@ -17,6 +17,10 @@ pub const ACK: u8 = 4;
 pub const REJECT: u8 = 5;
 /// Both ways: EphemeralStore bytes, never stored.
 pub const PRESENCE: u8 = 6;
+/// S→C body: UTF-8 JSON `{"hash", "state", "error"}` when media-jobs
+/// finishes with a blob this project references (CD-79). State is `ready`,
+/// `invalid` or `failed`.
+pub const BLOB: u8 = 7;
 
 #[derive(Clone, Copy)]
 pub enum Reason {

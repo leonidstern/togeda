@@ -6,7 +6,6 @@
 //! doc, compaction to snapshots (CD-58), consistent hashing over several
 //! nodes, presence rate limits, and loro-protocol framing.
 
-mod auth;
 mod proto;
 mod room;
 
@@ -23,11 +22,11 @@ use axum::routing::get;
 use axum::{Json, Router};
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
-use sqlx::postgres::PgPoolOptions;
+use sqlx::postgres::{PgListener, PgPoolOptions};
 use sqlx::PgPool;
 use tokio::sync::{mpsc, Mutex};
 
-use auth::Auth;
+use common::auth::{self, Auth};
 use proto::{frame, Reason, JOIN, PRESENCE, REJECT, UPDATE};
 use room::{Room, RoomMsg};
 
@@ -82,6 +81,51 @@ impl App {
         rooms.insert(project.to_string(), tx.clone());
         tokio::spawn(run_room(room, rx, self.clone()));
         Ok(tx)
+    }
+}
+
+/// Forwards media-jobs' `NOTIFY blob_state` to the loaded rooms of every
+/// project that references the hash (CD-79).
+async fn blob_events(app: Shared) {
+    #[derive(Deserialize)]
+    struct Note {
+        hash: String,
+    }
+    loop {
+        let mut listener = match PgListener::connect_with(&app.db).await {
+            Ok(l) => l,
+            Err(e) => {
+                tracing::error!("blob listener: {e}");
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                continue;
+            }
+        };
+        if let Err(e) = listener.listen("blob_state").await {
+            tracing::error!("listen blob_state: {e}");
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            continue;
+        }
+        while let Ok(n) = listener.recv().await {
+            let payload = n.payload().to_string();
+            let Ok(note) = serde_json::from_str::<Note>(&payload) else {
+                continue;
+            };
+            let projects: Vec<String> = sqlx::query_scalar(
+                "select project::text from blob_refs where hash = decode($1, 'hex')",
+            )
+            .bind(&note.hash)
+            .fetch_all(&app.db)
+            .await
+            .unwrap_or_default();
+            let rooms = app.rooms.lock().await;
+            for p in projects {
+                if let Some(room) = rooms.get(&p) {
+                    let _ = room.send(RoomMsg::Blob {
+                        json: payload.clone(),
+                    });
+                }
+            }
+        }
     }
 }
 
@@ -262,6 +306,7 @@ async fn main() -> std::io::Result<()> {
         .collect();
     let db = connect(&common::env("DATABASE_URL")).await;
     let state = App::new(db, Auth::from_env(), origins);
+    tokio::spawn(blob_events(state.clone()));
     let app = app(state).layer(tower_http::trace::TraceLayer::new_for_http());
     common::serve(app, 8080).await
 }

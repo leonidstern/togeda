@@ -39,7 +39,7 @@ Supabase Realtime is not used: sync goes through our relay.
 | `RAILWAY_TOKEN` | Railway project token |
 | `CLOUDFLARE_ACCOUNT_ID` | Cloudflare dashboard, right column |
 | `CLOUDFLARE_API_TOKEN` | the account API token above |
-| `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | the R2 API token above |
+| `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | the R2 API token above (not used now: every service reaches R2 through the media edge) |
 
 Until `RAILWAY_TOKEN`, `CLOUDFLARE_API_TOKEN` and `DATABASE_URL` exist, the
 deploy workflow skips with a notice instead of failing.
@@ -52,7 +52,9 @@ deploy workflow skips with a notice instead of failing.
 2. Builds the engine (emsdk 4.0.10) and the web app with the api and relay
    URLs baked in, and deploys it to Pages. `web/public/_headers` sets
    COOP `same-origin` and COEP `require-corp` on every response (CD-93).
-3. Deploys the media edge worker with its token key.
+3. Deploys the media edge worker with its token key. Its URL is
+   `https://daw-staging-media.stern-54b.workers.dev`; if the account's
+   workers.dev subdomain changes, set the repo variable `STAGING_MEDIA_URL`.
 4. Runs `web/scripts/smoke.mjs` against the live web app.
 
 The media token key is derived from `SUPABASE_SERVICE_ROLE_KEY`, so there is
