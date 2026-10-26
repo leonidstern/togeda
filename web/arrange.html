@@ -17,6 +17,7 @@
       <div class="seg" role="group" aria-label="Transport">
         <button id="play" aria-label="Play (Space)" title="Play (Space)"><svg width="11" height="12" viewBox="0 0 11 12" aria-hidden="true"><path d="M1.5 1.2c0-.6.6-.9 1.1-.6l7.6 4.8c.5.3.5.9 0 1.2L2.6 11.4c-.5.3-1.1 0-1.1-.6z"></path></svg></button>
         <button id="stop" aria-label="Stop" title="Stop"><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><rect x="0.5" y="0.5" width="9" height="9" rx="1.5"></rect></svg></button>
+        <button id="record" aria-label="Record a take on the armed track" title="Record a take on the armed track"><svg width="11" height="11" viewBox="0 0 11 11" aria-hidden="true"><circle cx="5.5" cy="5.5" r="5"></circle></svg></button>
       </div>
       <div class="seg" role="group" aria-label="Loop">
         <button id="loop" aria-pressed="false" aria-label="Loop (L)" title="Loop (L)"><svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true" class="stroke"><path d="M3 5V4.5A2.5 2.5 0 0 1 5.5 2H13l-2-1.5M13 7v.5A2.5 2.5 0 0 1 10.5 10H3l2 1.5"></path></svg></button>
@@ -58,6 +59,7 @@
       </main>
     </div>
     <section id="bottom"></section>
+    <div id="toast" role="status" hidden></div>
     <script type="module" src="/src/arrange/main.ts"></script>
   </body>
 </html>

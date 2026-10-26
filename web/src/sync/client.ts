@@ -8,7 +8,7 @@ import init from "loro-crdt/web/loro_wasm.js";
 import wasmUrl from "loro-crdt/web/loro_wasm_bg.wasm?url";
 import { createClient } from "@supabase/supabase-js";
 
-const JOIN = 1, JOINED = 2, UPDATE = 3, ACK = 4, REJECT = 5, PRESENCE = 6;
+const JOIN = 1, JOINED = 2, UPDATE = 3, ACK = 4, REJECT = 5, PRESENCE = 6, BLOB = 7;
 const R_MISSING_DEPS = 2, R_UNAUTHORIZED = 5;
 
 export type SyncOptions = {
@@ -38,14 +38,20 @@ export interface SyncClient<P extends { colorIdx: number }> {
   statusState(): string;
   /** Called (at most once per animation frame) after any doc, presence or status change. */
   onChange(cb: () => void): void;
+  /** media-jobs finished with a blob (BLOB frame JSON, for MediaPipeline.onBlobFrame). */
+  onBlob(cb: (json: string) => void): void;
+  /** Headers for the REST api: X-Dev-User in dev, else a fresh Supabase bearer token. */
+  auth(): Promise<Record<string, string>>;
   connect(): void;
 }
 
+const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
+const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
+const supabase = supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null;
+
 async function signIn(opts: SyncOptions): Promise<{ token: string; user: string }> {
-  const url = import.meta.env.VITE_SUPABASE_URL as string | undefined;
-  const key = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
-  if (opts.devUser || !url || !key) return { token: "", user: opts.devUser ?? "guest" };
-  const { data } = await createClient(url, key).auth.getSession();
+  if (opts.devUser || !supabase) return { token: "", user: opts.devUser ?? "guest" };
+  const { data } = await supabase.auth.getSession();
   return { token: data.session?.access_token ?? "", user: data.session?.user.email ?? "guest" };
 }
 
@@ -128,6 +134,7 @@ export async function openProject<P extends { colorIdx: number }>(
 
   // ---------- Change notification ----------
   const listeners: (() => void)[] = [];
+  const blobListeners: ((json: string) => void)[] = [];
   let rafPending = false;
   function changed() {
     if (rafPending) return;
@@ -253,6 +260,9 @@ export async function openProject<P extends { colorIdx: number }>(
       else { syncProblem = `Sync problem (${reason})`; changed(); }
     } else if (kind === PRESENCE) {
       presence.apply(body);
+    } else if (kind === BLOB) {
+      const json = new TextDecoder().decode(body);
+      for (const cb of blobListeners) cb(json);
     }
   }
 
@@ -288,6 +298,12 @@ export async function openProject<P extends { colorIdx: number }>(
     net: () => netState,
     unacked, statusText, statusState,
     onChange: (cb) => { listeners.push(cb); },
+    onBlob: (cb) => { blobListeners.push(cb); },
+    auth: async (): Promise<Record<string, string>> => {
+      if (opts.devUser) return { "X-Dev-User": opts.devUser };
+      const t = (await signIn(opts)).token;
+      return t ? { Authorization: `Bearer ${t}` } : {};
+    },
     connect,
   };
 }

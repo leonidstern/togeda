@@ -332,6 +332,11 @@ export class MediaPipeline extends EventTarget {
     return parsePeaks(bytes);
   }
 
+  /** What this browser knows about a source (format, length, cached copies), or null. */
+  meta(hash: string): Promise<Meta | null> {
+    return this.call<Meta | null>({ op: "meta", hash });
+  }
+
   pcm(hash: string, start: number, frames: number): Promise<PcmResult | null> {
     return this.call<PcmResult | null>({ op: "pcm", hash, rate: this.opts.rate, start, frames });
   }
