@@ -44,15 +44,15 @@ ok("title is the project name", await until(A, () => document.querySelector("#pr
 
 // 2. Share: Ben as commenter, link on for viewers.
 await A.click("#share");
-await A.fill("dialog [name=email]", "ben@dev.local");
-await A.selectOption("dialog [name=invite-role]", "commenter");
-await A.click("dialog [data-invite]");
-ok("invite adds Ben", await until(A, () => /ben@dev\.local/.test(document.querySelector("dialog .msg")?.textContent ?? "")));
-await A.selectOption("dialog [name=link]", "view");
-ok("link appears", await until(A, () => document.querySelector("dialog .linkbox input")?.value.includes("link=")));
-const link = await A.inputValue("dialog .linkbox input");
+await A.fill("[role=dialog] [name=email]", "ben@dev.local");
+await A.selectOption("[role=dialog] [name=invite-role]", "commenter");
+await A.click("[role=dialog] [data-invite]");
+ok("invite adds Ben", await until(A, () => /ben@dev\.local/.test(document.querySelector("[role=dialog] .msg")?.textContent ?? "")));
+await A.selectOption("[role=dialog] [name=link]", "view");
+ok("link appears", await until(A, () => document.querySelector("[role=dialog] .linkbox input")?.value.includes("link=")));
+const link = await A.inputValue("[role=dialog] .linkbox input");
 await shot(A, "share-dialog");
-await A.click("dialog .foot .push");
+await A.click("[role=dialog] .foot button");
 
 // 3. Ben finds it under Shared with Me and comments on the timeline.
 const B = await context("ben");

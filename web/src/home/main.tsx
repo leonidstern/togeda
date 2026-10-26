@@ -1,0 +1,24 @@
+// Home page entry: signed out shows sign-in, signed in the project list (./Home.tsx).
+
+import "../theme.css";
+import { createRoot } from "react-dom/client";
+import { api, ApiError, displayName, signedIn, type Me } from "../account";
+import { Bar, Projects, SignIn } from "./Home";
+
+const root = createRoot(document.getElementById("root")!);
+
+if (!(await signedIn())) {
+  root.render(<><Bar me={null} /><main id="app" className="max-w-[1120px] mx-auto px-4 pt-5 pb-12"><SignIn /></main></>);
+} else {
+  let me: Me;
+  let note = "";
+  try {
+    me = await api<Me>("/v1/me");
+  } catch (e) {
+    me = { id: "", email: "", name: await displayName() };
+    note = e instanceof ApiError && e.status === 401
+      ? "The server did not accept your sign-in. Sign out and sign in again."
+      : `Could not reach the server: ${String(e)}`;
+  }
+  root.render(<Projects initialMe={me} initialNote={note} />);
+}

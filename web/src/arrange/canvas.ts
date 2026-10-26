@@ -9,6 +9,7 @@
 
 import CanvasKitInit, { type Canvas, type CanvasKit, type Font, type Paint, type Path, type Surface } from "canvaskit-wasm";
 import ckWasm from "canvaskit-wasm/bin/canvaskit.wasm?url";
+import { C } from "../palette";
 
 export const RULER_H = 40;
 const MARKERS_H = 18;
@@ -111,7 +112,7 @@ export class ArrangeCanvas {
     const c = s.getCanvas();
     c.save();
     c.scale(this.dpr, this.dpr);
-    c.clear(hex(this.ck, "#1a1a1b"));
+    c.clear(hex(this.ck, C.arrange));
     this.drawLanes(c, scene, view);
     this.drawRuler(c, scene, view);
     this.drawOverlay(c, scene, view);
@@ -144,21 +145,21 @@ export class ArrangeCanvas {
     for (const [i, r] of scene.rows.entries()) {
       if (r.y + r.h < visibleTop || r.y > visibleBottom) continue;
       p.setStyle(ck.PaintStyle.Fill);
-      p.setColor(hex(ck, scene.dropRow === i ? "#24324a" : r.kind === "lane" ? "#18181a" : r.kind === "master" ? "#161617" : "#1c1c1e"));
+      p.setColor(hex(ck, scene.dropRow === i ? C.drop : r.kind === "lane" ? C.lane : r.kind === "master" ? C.master : C.track));
       c.drawRect(ck.XYWHRect(0, r.y, w, r.h), p);
       for (let t = t0; t <= t1; t += minor) {
         const x = Math.round(this.x(view, t)) + 0.5;
-        p.setColor(hex(ck, Math.abs(t % major) < 1e-6 ? "#2c2c2e" : "#222224"));
+        p.setColor(hex(ck, Math.abs(t % major) < 1e-6 ? C.bar : C.beat));
         c.drawRect(ck.XYWHRect(x, r.y, 1, r.h), p);
       }
-      p.setColor(hex(ck, r.kind === "lane" ? "#161617" : "#000000"));
+      p.setColor(hex(ck, r.kind === "lane" ? C.master : C.line));
       c.drawRect(ck.XYWHRect(0, r.y + r.h - 1, w, 1), p);
     }
     // Space under the last row.
     const last = scene.rows[scene.rows.length - 1];
     const below = last ? last.y + last.h : 0;
     if (scene.dropRow === scene.rows.length) {
-      p.setColor(hex(ck, "#24324a"));
+      p.setColor(hex(ck, C.drop));
       c.drawRect(ck.XYWHRect(0, below, w, 64), p);
     }
 
@@ -226,9 +227,9 @@ export class ArrangeCanvas {
     c.save();
     c.clipRRect(rr, ck.ClipOp.Intersect, true);
     if (clip.pending) {
-      p.setColor(hex(ck, "#2a2a2c"));
+      p.setColor(hex(ck, C.section));
       c.drawRect(rect, p);
-      p.setColor(hex(ck, "#3a3a3c"));
+      p.setColor(hex(ck, C.marker));
       for (let x = Math.floor(x0 / 12) * 12 - (y1 - y0); x < x1; x += 12) {
         const path = this.poly([x, y1, x + 6, y1, x + 6 + (y1 - y0), y0, x + (y1 - y0), y0]);
         c.drawPath(path, p);
@@ -260,23 +261,23 @@ export class ArrangeCanvas {
       c.restore();
     }
     if (head) {
-      p.setColor(clip.pending ? hex(ck, "#48484a") : hex(ck, clip.color, clip.muted ? 0.35 : 1));
+      p.setColor(clip.pending ? hex(ck, C.ctl) : hex(ck, clip.color, clip.muted ? 0.35 : 1));
       c.drawRect(ck.LTRBRect(x0, y0, x1, y0 + head), p);
-      p.setColor(hex(ck, clip.pending || clip.muted ? "#e5e5e7" : "#1c1c1e"));
+      p.setColor(hex(ck, clip.pending || clip.muted ? C.text : C.ink));
       this.text(c, clip.pending ? `Waiting for audio · ${clip.name}` : clip.name, x0 + 6, y0 + 11, x1 - x0 - 12, this.smallFont);
     } else if (!clip.highlights?.length) {
-      p.setColor(hex(ck, "#e5e5e7", 0.75));
+      p.setColor(hex(ck, C.text, 0.75));
       this.text(c, clip.name, x0 + 6, y0 + 12, x1 - x0 - 12, this.font);
     }
     for (const h of clip.highlights ?? []) {
       const hx = Math.max(x0, this.x(view, h.s)) + 4;
       const label = `Used in ${h.label}`;
       const tw = this.width(label, this.smallFont) + 20;
-      p.setColor(hex(ck, "#1c1c1e", 0.85));
+      p.setColor(hex(ck, C.ink, 0.85));
       c.drawRRect(ck.RRectXY(ck.XYWHRect(hx, y0 + 3, tw, 15), 7.5, 7.5), p);
-      p.setColor(hex(ck, "#30d158"));
+      p.setColor(hex(ck, C.green));
       c.drawCircle(hx + 8, y0 + 10.5, 3, p);
-      p.setColor(hex(ck, "#e5e5e7"));
+      p.setColor(hex(ck, C.text));
       this.text(c, label, hx + 15, y0 + 14, tw, this.smallFont);
     }
     c.restore();
@@ -291,7 +292,7 @@ export class ArrangeCanvas {
       const tw = this.width(clip.tag.text, this.smallFont) + 12;
       p.setColor(hex(ck, clip.tag.color));
       c.drawRRect(ck.RRectXY(ck.XYWHRect(x1 - tw, y0, tw, 15), 5, 5), p);
-      p.setColor(hex(ck, "#1c1c1e"));
+      p.setColor(hex(ck, C.ink));
       this.text(c, clip.tag.text, x1 - tw + 6, y0 + 11, tw, this.smallFont);
     }
   }
@@ -299,16 +300,16 @@ export class ArrangeCanvas {
   private drawRuler(c: Canvas, scene: Scene, view: View) {
     const ck = this.ck, p = this.paint, w = view.width;
     p.setStyle(ck.PaintStyle.Fill);
-    p.setColor(hex(ck, "#242426"));
+    p.setColor(hex(ck, C.ruler));
     c.drawRect(ck.XYWHRect(0, 0, w, MARKERS_H), p);
-    p.setColor(hex(ck, "#202022"));
+    p.setColor(hex(ck, C.markers));
     c.drawRect(ck.XYWHRect(0, MARKERS_H, w, RULER_H - MARKERS_H), p);
-    p.setColor(hex(ck, "#000000"));
+    p.setColor(hex(ck, C.line));
     c.drawRect(ck.XYWHRect(0, RULER_H - 1, w, 1), p);
 
     // Loop brace (local, PUX-76).
     if (scene.loop.e > scene.loop.s) {
-      p.setColor(scene.loop.on ? hex(ck, scene.accent, 0.85) : hex(ck, "#636366"));
+      p.setColor(scene.loop.on ? hex(ck, scene.accent, 0.85) : hex(ck, C.tickBar));
       c.drawRRect(ck.RRectXY(ck.LTRBRect(this.x(view, scene.loop.s), MARKERS_H + 1, this.x(view, scene.loop.e), MARKERS_H + 5), 2, 2), p);
     }
     // Bar numbers.
@@ -319,12 +320,12 @@ export class ArrangeCanvas {
     for (let t = t0; t <= t1; t += minor) {
       const x = Math.round(this.x(view, t)) + 0.5;
       const isBar = Math.abs(t % scene.ticksPerBar) < 1e-6;
-      p.setColor(hex(ck, isBar ? "#636366" : "#48484a"));
+      p.setColor(hex(ck, isBar ? C.tickBar : C.tick));
       c.drawRect(ck.XYWHRect(x, isBar ? MARKERS_H + 6 : RULER_H - 6, 1, isBar ? RULER_H - MARKERS_H - 6 : 5), p);
     }
     for (let t = Math.floor(view.scrollTick / step) * step; t <= t1; t += step) {
       if (t < 0) continue;
-      p.setColor(hex(ck, "#a1a1a6"));
+      p.setColor(hex(ck, C.text2));
       c.drawText(String(Math.round(t / scene.ticksPerBar) + 1), this.x(view, t) + 4, RULER_H - 9, p, this.smallFont);
     }
     // Markers (PUX-77) as pills.
@@ -333,9 +334,9 @@ export class ArrangeCanvas {
       if (x > w) continue;
       const tw = this.width(m.name, this.smallFont) + 12;
       if (x + tw < 0) continue;
-      p.setColor(hex(ck, "#3a3a3c"));
+      p.setColor(hex(ck, C.marker));
       c.drawRRect(ck.RRectXY(ck.XYWHRect(x + 1, 2, tw, 14), 7, 7), p);
-      p.setColor(hex(ck, "#e5e5e7"));
+      p.setColor(hex(ck, C.text));
       c.drawText(m.name, x + 7, 13, p, this.smallFont);
     }
     // Others' playheads on the ruler only (PUX-44).
@@ -345,7 +346,7 @@ export class ArrangeCanvas {
       p.setColor(hex(ck, o.color));
       c.drawRect(ck.XYWHRect(x, MARKERS_H, 2, RULER_H - MARKERS_H), p);
       c.drawRRect(ck.RRectXY(ck.XYWHRect(x + 3, MARKERS_H, 11, 11), 3, 3), p);
-      p.setColor(hex(ck, "#1c1c1e"));
+      p.setColor(hex(ck, C.ink));
       c.drawText(o.initial, x + 5, MARKERS_H + 9, p, this.smallFont);
     }
   }
@@ -356,7 +357,7 @@ export class ArrangeCanvas {
     // My playhead.
     const px = Math.round(this.x(view, scene.playhead)) + 0.5;
     if (px >= 0 && px <= view.width) {
-      p.setColor(hex(ck, "#ffffff"));
+      p.setColor(hex(ck, C.white));
       const tri = this.poly([px - 5, MARKERS_H, px + 5, MARKERS_H, px, MARKERS_H + 7]);
       c.drawPath(tri, p);
       tri.delete();
@@ -373,14 +374,14 @@ export class ArrangeCanvas {
       c.drawPath(arrow, p);
       p.setStyle(ck.PaintStyle.Stroke);
       p.setStrokeWidth(1.2);
-      p.setColor(hex(ck, "#ffffff"));
+      p.setColor(hex(ck, C.white));
       c.drawPath(arrow, p);
       p.setStyle(ck.PaintStyle.Fill);
       arrow.delete();
       const tw = this.width(u.name, this.smallFont) + 14;
       p.setColor(hex(ck, u.color));
       c.drawRRect(ck.RRectXY(ck.XYWHRect(x + 10, y + 13, tw, 17), 8.5, 8.5), p);
-      p.setColor(hex(ck, "#1c1c1e"));
+      p.setColor(hex(ck, C.ink));
       c.drawText(u.name, x + 17, y + 25, p, this.smallFont);
     }
   }

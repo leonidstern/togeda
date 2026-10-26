@@ -1,24 +1,33 @@
-// Arrangement view (product-ux.md sections 2, 4, 6, 9): thin TypeScript
-// shell around the CanvasKit arrangement canvas (./canvas.ts), the shared
-// Loro model (./model.ts, synced by ../sync/client.ts) and the Wasm engine
-// (./engine.ts). Design: https://claude.ai/artifact/Cbx4bVXe1CdE556RwaRtdR
+// Arrangement view (product-ux.md sections 2, 4, 6, 9): the shell around
+// the CanvasKit arrangement canvas (./canvas.ts), the shared Loro model
+// (./model.ts, synced by ../sync/client.ts) and the Wasm engine
+// (./engine.ts). The panels are React (./ui/); this file owns the state,
+// the canvas input, the frame loop and the actions the panels call.
+// Design: https://claude.ai/artifact/Cbx4bVXe1CdE556RwaRtdR
 // Dev: arrange.html?dev_user=anna (relay without SUPABASE_URL).
 // Sharing, comments and versions: ./collab.ts. ?version=<id> opens an
 // earlier version read-only.
 
+import "../theme.css";
+import { flushSync } from "react-dom";
+import { createRoot } from "react-dom/client";
 import { api, devUser as savedDevUser, homeUrl } from "../account";
 import { openProject, openSnapshot } from "../sync/client";
-import { mountCollab } from "./collab";
+import { PEOPLE, TRACK } from "../palette";
+import { signal } from "../ui/store";
+import { mountCollab, type Collab } from "./collab";
 import { ArrangeCanvas, RULER_H, type DrawClip, type Row, type Scene, type View } from "./canvas";
 import { Engine, dbToGain } from "./engine";
-import { openExport } from "./export";
+import type { ExportContext } from "./export";
 import { Media } from "./media";
 import { MediaPipeline } from "../media";
 import { ScratchRecorder } from "../media/recorder";
 import { Model, PPQ, type Clip, type Span, type Track } from "./model";
 import { BridgeClient } from "./bridge/client";
 import { createPluginPanel } from "./bridge/panel";
-import "./arrange.css";
+import { App } from "./ui/App";
+import type { Ctx, LocalState, Presence } from "./ui/ctx";
+import { meterPct } from "./values";
 
 const params = new URLSearchParams(location.search);
 const devUser = savedDevUser();
@@ -29,22 +38,9 @@ const relayUrl = params.get("relay") ?? (import.meta.env.VITE_RELAY_URL as strin
 const apiUrl = (import.meta.env.VITE_API_URL as string | undefined) ?? "http://localhost:8081";
 const mediaUrl = (import.meta.env.VITE_MEDIA_URL as string | undefined) ?? "http://localhost:8787";
 
-// macOS system colours. Presence colours by the relay's colour index (CD-48);
-// track colours by the model's colour index (CD-10).
-const PEOPLE = ["#0a84ff", "#ff375f", "#30d158", "#ffd60a", "#bf5af2", "#ff9f0a", "#64d2ff", "#5e5ce6", "#ff453a", "#ac8e68", "#66d4cf", "#ff6482"];
-const TRACK = ["#ff9f0a", "#30d158", "#ff375f", "#ac8e68", "#64d2ff", "#ffd60a", "#5e5ce6", "#ff453a", "#66d4cf", "#bf5af2", "#0a84ff", "#98989d"];
 const TRACK_H = 64, LANE_H = 30, MASTER_H = 40;
 
-type Presence = {
-  user: string; colorIdx: number; area: "arr";
-  cursor: [number, string] | null;          // tick, row key
-  sel: string[];
-  drag: { target: string; value: Span } | null;
-  play: number | null;                       // my playhead tick while playing (PUX-44)
-};
-
 const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector(s) as T;
-const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 
 // ---------- Startup ----------
 
@@ -59,26 +55,18 @@ const pipe = new MediaPipeline({ api: apiUrl, media: mediaUrl, project, rate: 48
 sync.onBlob((json) => pipe.onBlobFrame(json));
 const media = new Media(pipe);
 const engine = new Engine();
-const canvasEl = $<HTMLCanvasElement>("#canvas");
-const timeline = $("#timeline");
-const [canvas] = await Promise.all([
-  ArrangeCanvas.create(canvasEl),
-  engine.load().catch((e) => console.warn("engine", e)),
-]);
-$("#loading").remove();
 // Plug-in tracks through DAW Bridge (bridge/ in the repo).
 const bridge = new BridgeClient();
-if (engine.module()) bridge.attach(engine.module()!);
 
 // ---------- Local state (PUX 1.1: never shared) ----------
 
-const st = {
-  selection: [] as string[],            // clip ids, or comp piece keys
-  selectedTrack: null as string | null,
-  armed: null as string | null,         // track that records (one at a time in the MVP)
+const st: LocalState = {
+  selection: [],
+  selectedTrack: null,
+  armed: null,
   solo: new Set<string>(),
-  audition: null as { track: string; lane: string } | null,
-  takeFocus: null as { track: string; section: string } | null,
+  audition: null,
+  takeFocus: null,
   folded: new Set<string>(),
   loop: { on: false, s: 0, e: 0 },
   stopTick: 0,
@@ -86,12 +74,14 @@ const st = {
   pxPerTick: 48 / (PPQ * 4),           // 48 px per 4/4 bar
   scrollTick: 0,
   scrollY: 0,
+  sidebar: true,
   mixer: false,
-  fx: false,                            // bottom panel shows the plug-ins of the selected track
-  clock: "bars" as "bars" | "time",
-  liveVol: new Map<string, number>(),   // fader drags: heard live, saved on release (ENG-113)
+  fx: false,
+  clock: "bars",
+  liveVol: new Map<string, number>(),
   livePan: new Map<string, number>(),
-  dropRow: null as number | null,
+  dropRow: null,
+  loading: true,
 };
 let size = { w: 800, h: 400 };
 let rows: Row[] = [];
@@ -102,13 +92,67 @@ let drag: null | {
 } | {
   kind: "loop"; tick0: number; moved: boolean;
 } = null;
-let headerDrag = false;
-let collab: { frame(v: View): void } | null = null;
+let collab: Collab | null = null;
+let exporting: ExportContext | null = null;
+const ui = signal();
+const toastListeners = new Set<(text: string) => void>();
 
 const myColor = () => PEOPLE[sync.colorIdx() % PEOPLE.length];
 const others = () => Object.entries(sync.presence.getAllStates()).filter(([k, v]) => k !== me && v) as [string, Presence][];
 const trackColor = (t: { color: number }) => TRACK[((t.color % 12) + 12) % 12];
 const canEdit = () => sync.canEdit();
+const projectName = () => collab?.info?.name ?? "Project";
+const rec = { on: false, saving: false, track: "" };
+
+// ---------- Panels (React, ./ui/) ----------
+
+const fxPanel = createPluginPanel({
+  bridge, model, canEdit, toast,
+  track: () => model.tracks().find((t) => t.id === st.selectedTrack) ?? null,
+  user: () => sync.user,
+});
+const ctx: Ctx = {
+  ui, model, sync, media, bridge, fxPanel, st, rec,
+  collab: () => collab,
+  rows: () => rows,
+  canEdit, myColor, others, trackColor, personColor, fmtPos, audioState, fxTrouble, projectName, toast,
+  toasts: { listen(f) { toastListeners.add(f); return () => toastListeners.delete(f); } },
+  exporting: () => exporting,
+  act: {
+    play() { if (!engine.playing()) play(); },
+    stop() { if (rec.on) { void stopRecording(); return; } if (engine.playing()) st.stopTick = playheadTick(); stop(); },
+    record() { void (rec.on ? stopRecording() : startRecording()); },
+    toggleLoop,
+    toggleClock() { st.clock = st.clock === "bars" ? "time" : "bars"; invalidate(false); },
+    setSnap(v) { st.snap = v; ui.bump(); },
+    setTempo,
+    toggleSidebar() { st.sidebar = !st.sidebar; ui.bump(); },
+    toggleMixer() { st.mixer = !st.mixer; invalidate(); },
+    toggleFx() { st.fx = !(st.fx && !st.mixer); st.mixer = false; invalidate(); },
+    exportDialog,
+    importFiles(files) { void importAt(files, null, 0); },
+    addTrack() { if (canEdit()) model.addTrack(`Audio ${model.tracks().length + 1}`); },
+    loadDemo,
+    fold(id) { st.folded.has(id) ? st.folded.delete(id) : st.folded.add(id); invalidate(); },
+    mute: toggleMute,
+    solo: toggleSolo,
+    arm(id) { if (!rec.on) { st.armed = st.armed === id ? null : id; invalidate(); } },
+    audition: toggleAudition,
+    openFx(id) { st.selectedTrack = id; st.fx = true; st.mixer = false; invalidate(); },
+    selectTrack(id) { st.selectedTrack = id; invalidate(); },
+    rename(id, name) { if (canEdit()) model.setTrack(id, { name }); },
+    volume: setVolume,
+    pan: setPan,
+    useTake(track, sec, lane) { if (canEdit()) model.chooseTake(track, sec, lane); },
+    clipGain(db) { const id = st.selection[0]?.split("@")[0]; if (id && canEdit()) model.setClip(id, { gainDb: db }); },
+    closeExport() { exporting = null; ui.bump(); },
+    invalidate: () => invalidate(),
+  },
+};
+flushSync(() => createRoot($("#root")).render(<App ctx={ctx} project={project} />));
+const canvasEl = $<HTMLCanvasElement>("#canvas");
+const timeline = $("#timeline");
+let canvas!: ArrangeCanvas; // set once CanvasKit has loaded (end of this file)
 
 // ---------- Time and values ----------
 
@@ -133,12 +177,6 @@ function fmtPos(t: number): string {
   const six = Math.floor((t % beatT) / (beatT / 4)) + 1;
   return `${bar}.${beat}.${six}`;
 }
-// Meter slider law: 0 dB at 80 % of the travel, +6 dB at the end, -60 dB (off) at the start.
-const dbToPos = (db: number) => (db <= -60 ? 0 : db >= 0 ? 0.8 + (Math.min(db, 6) / 6) * 0.2 : 0.8 * (1 + db / 60));
-const posToDb = (p: number) => (p <= 0.001 ? -60 : p >= 0.8 ? ((p - 0.8) / 0.2) * 6 : (p / 0.8 - 1) * 60);
-const fmtDb = (db: number) => (db <= -60 ? "-inf dB" : `${db > 0 ? "+" : ""}${db.toFixed(1)} dB`);
-const fmtPan = (p: number) => (Math.abs(p) < 0.005 ? "C" : `${p < 0 ? "L" : "R"}${Math.round(Math.abs(p) * 50)}`);
-const meterPct = (peak: number) => (peak <= 0.001 ? 0 : Math.max(0, Math.min(100, ((20 * Math.log10(peak) + 60) / 66) * 100)));
 
 function playheadTick(): number {
   return engine.playing() ? model.framesToTicks(engine.position()) : st.stopTick;
@@ -239,72 +277,7 @@ function buildScene(): Scene {
 
 const view = (): View => ({ pxPerTick: st.pxPerTick, scrollTick: st.scrollTick, scrollY: st.scrollY, width: size.w, height: size.h });
 
-// ---------- Track headers (DOM) ----------
-
-function knob(pan: number): string {
-  return `<svg class="knob" viewBox="0 0 18 18" role="img" aria-label="Pan ${fmtPan(pan)}"><circle cx="9" cy="9" r="7"></circle><line x1="9" y1="9" x2="9" y2="3.5" transform="rotate(${pan * 135} 9 9)"></line></svg>`;
-}
-function volume(id: string, db: number): string {
-  return `<div class="vol" data-vol="${id}" role="slider" tabindex="0" aria-label="Volume" aria-valuetext="${fmtDb(db)}">
-    <i class="m"></i><i class="m"></i><span class="k" style="left:${dbToPos(db) * 100}%"></span></div>`;
-}
-
-// Presence changes re-run the renders several times a second; rebuilding
-// unchanged DOM would reset meters and break control drags.
-const lastHtml = new WeakMap<Element, string>();
-function setHtml(el: Element, html: string) {
-  if (lastHtml.get(el) === html) return;
-  lastHtml.set(el, html);
-  el.innerHTML = html;
-}
-
-function renderHeaders() {
-  if (headerDrag) return;
-  const tracks = model.tracks();
-  const byId = new Map(tracks.map((t) => [t.id, t]));
-  const html: string[] = [];
-  for (const r of rows) {
-    if (r.kind === "master") {
-      const db = st.liveVol.get("master") ?? model.master().volumeDb;
-      html.push(`<div class="th master" style="top:${r.y}px;height:${r.h}px"><div class="strip" style="background:#e5e5e7"></div>
-        <div class="body" style="flex-direction:row;align-items:center;gap:8px"><span class="name">Master</span>${volume("master", db)}<span class="db">${fmtDb(db)}</span></div></div>`);
-      continue;
-    }
-    const t = byId.get(r.trackId)!;
-    if (r.kind === "lane") {
-      const lane = t.lanes.find((l) => l.id === r.laneId)!;
-      const on = st.audition?.track === t.id && st.audition.lane === lane.id;
-      html.push(`<div class="th lane" style="top:${r.y}px;height:${r.h}px">
-        <button class="audition" data-audition="${t.id}/${lane.id}" aria-pressed="${on}" aria-label="Audition ${esc(lane.name)}"><svg width="8" height="9" viewBox="0 0 8 9" aria-hidden="true"><path d="M1.5 0.8l6 3.7-6 3.7z"></path></svg></button>
-        <span class="dot" style="background:${personColor(lane.by)}"></span>
-        <span class="lane-name">${esc(lane.name)}${lane.by ? ` · ${esc(lane.by)}` : ""}</span><span class="lane-src">${esc(lane.src)}</span></div>`);
-      continue;
-    }
-    const db = st.liveVol.get(t.id) ?? t.volumeDb;
-    const pan = st.livePan.get(t.id) ?? t.pan;
-    const fold = t.lanes.length
-      ? `<button class="fold" data-fold="${t.id}" aria-expanded="${!st.folded.has(t.id)}" aria-label="Show takes"><svg width="9" height="9" viewBox="0 0 9 9" class="stroke" aria-hidden="true"><path d="M1.5 3l3 3 3-3"></path></svg></button>`
-      : "";
-    html.push(`<div class="th${t.mute ? " muted" : ""}${st.selectedTrack === t.id ? " selected" : ""}" data-track="${t.id}" style="top:${r.y}px;height:${r.h}px">
-      <div class="strip" style="background:${trackColor(t)}"></div>
-      <div class="body">
-        <div class="row">${fold}<span class="name" data-rename="${t.id}" title="Double-click to rename">${esc(t.name)}</span>
-          ${t.lanes.length ? `<span class="chip">${t.lanes.length} take${t.lanes.length === 1 ? "" : "s"}</span>` : ""}
-          ${t.fx.length ? `<button class="chip fx${fxTrouble(t) ? " warn" : ""}" data-fxopen="${t.id}" title="Plug-ins">FX ${t.fx.length}</button>` : ""}
-          <span class="flex"></span>
-          <button class="tb mute" data-mute="${t.id}" aria-pressed="${t.mute}" aria-label="Mute ${esc(t.name)}">M</button>
-          <button class="tb solo" data-solo="${t.id}" aria-pressed="${st.solo.has(t.id)}" aria-label="Solo ${esc(t.name)}">S</button>
-          <button class="tb arm" data-arm="${t.id}" aria-pressed="${st.armed === t.id}" aria-label="Arm ${esc(t.name)} for recording" ${canEdit() ? "" : "disabled"}><svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true"><circle cx="4" cy="4" r="3.5"></circle></svg></button>
-        </div>
-        <div class="row">${volume(t.id, db)}<span class="db">${fmtDb(db)}</span>
-          <span data-pan="${t.id}" title="Pan: drag up or down, double-click to centre">${knob(pan)}</span><span class="panv">${fmtPan(pan)}</span></div>
-      </div></div>`);
-  }
-  const hr = $("#header-rows");
-  setHtml(hr, html.join(""));
-  hr.style.height = `${(rows.at(-1)?.y ?? 0) + (rows.at(-1)?.h ?? 0)}px`;
-  $("#track-count").textContent = `${tracks.length} track${tracks.length === 1 ? "" : "s"}`;
-}
+// ---------- Helpers for the panels ----------
 
 // A plug-in on the track isn't running (bridge off, not installed, waiting for approval).
 function fxTrouble(t: Track): boolean {
@@ -320,72 +293,6 @@ function personColor(name: string): string {
   for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
   return PEOPLE[h % 12];
 }
-
-// ---------- Bottom panel: clip inspector and takes, or the mixer ----------
-
-function renderBottom() {
-  const el = $("#bottom");
-  if (headerDrag && st.mixer) return;
-  if (st.fx && !st.mixer) {
-    el.className = "fx";
-    fxPanel.render(el);
-    return;
-  }
-  fxPanel.reset(el);
-  el.className = st.mixer ? "mixer" : "";
-  if (st.mixer) { setHtml(el, mixerHtml()); return; }
-  const clips = model.clips();
-  const tracks = model.tracks();
-  const ids = st.selection.map((k) => k.split("@")[0]);
-  const c = ids.length === 1 ? clips.find((x) => x.id === ids[0]) : undefined;
-  let html = "";
-  if (c) {
-    const t = tracks.find((x) => x.id === c.span.t);
-    const len = model.lengthTicks(c);
-    html += `<div class="inspector"><h3><span class="dot" style="background:${t ? trackColor(t) : "#888"};border-radius:3px"></span>${esc(c.name)}</h3>
-      <div class="form"><span>Track:</span><span>${esc(t?.name ?? "")}</span>
-      <span>Gain:</span><span><input id="clip-gain" value="${c.gainDb.toFixed(1)}" aria-label="Clip gain in dB" ${canEdit() ? "" : "disabled"}> dB</span>
-      <span>Start:</span><span>${fmtPos(c.span.s)}</span>
-      <span>Length:</span><span>${(len / model.ticksPerBar()).toFixed(2)} bars</span>
-      <span>Audio:</span><span>${esc(audioState(c.blob))}</span></div></div>`;
-  } else {
-    html += `<div class="inspector"><div class="empty">${st.selection.length > 1 ? `${st.selection.length} clips selected` : "Select a clip to see its details."}</div></div>`;
-  }
-  const focus = st.takeFocus;
-  const ft = focus && tracks.find((t) => t.id === focus.track);
-  const sec = ft && model.sections().find((s) => s.key === focus.section);
-  if (ft && sec && ft.lanes.length) {
-    const using = model.compLane(ft, sec.key);
-    const range = sec.end === Infinity ? "to the end" : `bars ${Math.round(sec.start / model.ticksPerBar()) + 1}–${Math.round(sec.end / model.ticksPerBar())}`;
-    html += `<div class="takes"><h3>Takes for ${esc(sec.key === "all" ? ft.name : sec.name)} <small>${range}</small></h3>`;
-    for (const l of ft.lanes) {
-      const on = st.audition?.track === ft.id && st.audition.lane === l.id;
-      html += `<div class="take"><button class="audition" data-audition="${ft.id}/${l.id}" aria-pressed="${on}" aria-label="Audition ${esc(l.name)}"><svg width="9" height="10" viewBox="0 0 8 9" aria-hidden="true"><path d="M1.5 0.8l6 3.7-6 3.7z"></path></svg></button>
-        <span class="who" style="background:${personColor(l.by)}">${esc((l.by[0] ?? "?").toUpperCase())}</span>
-        <span class="t">${esc(l.name)}${l.by ? ` · ${esc(l.by)}` : ""}<small>${esc(l.src)}</small></span>
-        ${l.id === using ? `<span class="inuse">In Use</span>` : `<button class="push small" data-use="${ft.id}|${sec.key}|${l.id}" ${canEdit() ? "" : "disabled"}>Use Here</button>`}</div>`;
-    }
-    html += `</div>`;
-  } else {
-    html += `<div class="takes"><div class="empty">Click a section of a track with takes to choose a take there.</div></div>`;
-  }
-  setHtml(el, html);
-}
-
-function mixerHtml(): string {
-  const strip = (id: string, name: string, color: string, db: number, pan: number | null, t?: Track) => `
-    <div class="strip-m"><span class="bar" style="background:${color}"></span><span class="nm">${esc(name)}</span>
-      <div class="row" style="height:20px;display:flex;align-items:center;gap:4px">${pan === null ? "" : `<span data-pan="${id}">${knob(pan)}</span><span class="panv">${fmtPan(pan)}</span>`}</div>
-      <div class="fz"><div class="vmeter" data-meter="${id}"><i><b></b></i><i><b></b></i></div>
-        <div class="vfader" data-vfader="${id}" role="slider" tabindex="0" aria-label="Volume ${esc(name)}" aria-valuetext="${fmtDb(db)}"><span class="k" style="top:${(1 - dbToPos(db)) * 100}%"></span></div></div>
-      <span class="db">${fmtDb(db)}</span>
-      ${t ? `<div class="row" style="display:flex;gap:3px"><button class="tb mute" data-mute="${id}" aria-pressed="${t.mute}">M</button><button class="tb solo" data-solo="${id}" aria-pressed="${st.solo.has(id)}">S</button></div>` : ""}
-    </div>`;
-  return model.tracks().map((t) => strip(t.id, t.name, trackColor(t), st.liveVol.get(t.id) ?? t.volumeDb, st.livePan.get(t.id) ?? t.pan, t)).join("")
-    + strip("master", "Master", "#e5e5e7", st.liveVol.get("master") ?? model.master().volumeDb, null);
-}
-
-// ---------- Sidebar ----------
 
 const missing = (blob: string | null) => !!blob && !media.get(blob) && !media.wave(blob);
 /** The clip badge text (CD-86, PUX-52). */
@@ -406,40 +313,6 @@ function audioState(blob: string | null): string {
   }
 }
 
-function renderSidebar() {
-  const used = new Map<string, string>();
-  for (const c of model.clips()) if (c.blob && !used.has(c.blob)) used.set(c.blob, c.name);
-  for (const f of media.local()) if (!used.has(f.hash)) used.set(f.hash, f.name);
-  const list = [...used.entries()].map(([hash, name]) => {
-    const a = media.get(hash);
-    const secs = a ? a.frames / 48000 : 0;
-    const len = a ? `${Math.floor(secs / 60)}:${String(Math.round(secs % 60)).padStart(2, "0")}` : "…";
-    return `<div class="file" draggable="true" data-blob="${esc(hash)}" title="${a ? "Drag onto a track" : "Waiting for audio"}">
-      <svg width="14" height="12" viewBox="0 0 14 12" class="stroke" aria-hidden="true" style="stroke:${a ? "#64d2ff" : "#636366"}"><path d="M1.5 5v2M4 3v6M6.5 1v10M9 3.5v5M11.5 5v2"></path></svg>
-      <span>${esc(media.name(hash) || name)}</span><span class="len">${len}</span></div>`;
-  });
-  setHtml($("#audio-list"), list.join("") || `<p class="hint">No audio yet.</p>`);
-  $("#demo").hidden = !canEdit() || model.clips().length > 0;
-}
-
-function renderToolbar() {
-  const s = $("#sync");
-  s.dataset.state = sync.statusState();
-  $("#sync-text").textContent = sync.statusText();
-  $("#record").classList.toggle("on", rec.on);
-  $<HTMLButtonElement>("#record").disabled = !canEdit() || rec.saving;
-  const bpm = $<HTMLInputElement>("#bpm");
-  if (document.activeElement !== bpm) bpm.value = model.bpm().toFixed(2);
-  $("#sig").textContent = model.sig().join("/");
-  $("#loop").setAttribute("aria-pressed", String(st.loop.on));
-  $("#mixer-toggle").setAttribute("aria-pressed", String(st.mixer));
-  $("#fx-toggle").setAttribute("aria-pressed", String(st.fx && !st.mixer));
-  const people = [[me, { ...sync.local(), colorIdx: sync.colorIdx() }] as [string, Presence], ...others()];
-  setHtml($("#people"), people.slice(0, 5).map(([k, p]) =>
-    `<span class="avatar" title="${esc(p.user)}${k === me ? " (you)" : ""}" style="background:${PEOPLE[p.colorIdx % 12]}">${esc((p.user[0] ?? "?").toUpperCase())}</span>`).join("")
-    + (people.length > 5 ? `<span class="avatar" style="background:#48484a;color:#fff">+${people.length - 5}</span>` : ""));
-}
-
 // ---------- Frame loop ----------
 
 let dirtyModel = true, dirtyEngine = true, frameQueued = false;
@@ -450,15 +323,13 @@ function invalidate(model = true) {
 let lastPresencePlay = 0;
 function frame() {
   frameQueued = false;
-  if (dirtyModel) bridge.sync(model, project, $("#project-name").textContent ?? "");
+  if (!canvas) return;
+  if (dirtyModel) bridge.sync(model, project, projectName());
   if (dirtyModel) {
     dirtyModel = false;
     openMedia();
     scene = buildScene();
-    renderHeaders();
-    renderBottom();
-    renderSidebar();
-    renderToolbar();
+    ui.bump();
   }
   if (dirtyEngine && engine.ready) {
     dirtyEngine = false;
@@ -548,22 +419,11 @@ function applyLoop() {
   engine.setLoop(st.loop.on && st.loop.e > st.loop.s, model.ticksToFrames(st.loop.s), model.ticksToFrames(st.loop.e));
   invalidate(false);
 }
-$("#play").onclick = () => { if (!engine.playing()) play(); };
-$("#stop").onclick = () => { if (rec.on) { void stopRecording(); return; } if (engine.playing()) st.stopTick = playheadTick(); stop(); };
-$("#record").onclick = () => void (rec.on ? stopRecording() : startRecording());
 
 // ---------- Scratch recording (MVP: one mono take over playback, PUX takes) ----------
 
-const rec = { on: false, saving: false, track: "" };
 let recorder: ScratchRecorder | null = null;
-let toastTimer = 0;
-function toast(text: string) {
-  const el = $("#toast");
-  el.textContent = text;
-  el.hidden = false;
-  clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => (el.hidden = true), 6000);
-}
+function toast(text: string) { toastListeners.forEach((f) => f(text)); }
 async function startRecording() {
   if (!canEdit() || rec.on || rec.saving || !engine.ready) return;
   const track = st.armed ?? st.selectedTrack ?? model.tracks()[0]?.id ?? model.addTrack("Audio 1");
@@ -586,7 +446,7 @@ async function startRecording() {
   engine.setLoop(false, 0, 0); // a take runs straight through
   play();
   recorder.start(); // after play: the take's first frame is where playback starts
-  renderToolbar();
+  ui.bump();
   invalidate();
 }
 async function stopRecording() {
@@ -596,7 +456,7 @@ async function stopRecording() {
   engine.stop();
   sync.setPresence({ play: null });
   applyLoop();
-  renderToolbar();
+  ui.bump();
   try {
     const t = model.tracks().find((x) => x.id === rec.track);
     const n = (t?.lanes.length ?? 0) + 1;
@@ -617,30 +477,23 @@ async function stopRecording() {
     toast(`Recording not saved: ${e instanceof Error ? e.message : e}`);
   } finally {
     rec.saving = false;
-    renderToolbar();
+    ui.bump();
     invalidate();
   }
 }
-$("#loop").onclick = () => toggleLoop();
 function toggleLoop() {
   if (st.loop.e <= st.loop.s) { const b = model.ticksPerBar(); const s = Math.floor(st.stopTick / b) * b; st.loop = { on: true, s, e: s + 4 * b }; }
   else st.loop.on = !st.loop.on;
   applyLoop();
-  renderToolbar();
+  ui.bump();
 }
-$("#position").onclick = () => { st.clock = st.clock === "bars" ? "time" : "bars"; invalidate(false); };
-$<HTMLSelectElement>("#snap").onchange = (e) => { st.snap = (e.target as HTMLSelectElement).value; };
-$("#bpm").addEventListener("change", (e) => {
-  const input = e.target as HTMLInputElement;
-  const v = Number(input.value);
-  if (!canEdit() || !(v >= 20 && v <= 999)) { input.value = model.bpm().toFixed(2); return; }
+function setTempo(v: number): boolean {
+  if (!canEdit() || !(v >= 20 && v <= 999)) { ui.bump(); return false; }
   // PUX-72: audio does not stretch in R1.
-  if (model.clips().length && !confirm("Audio clips won't stretch to the new tempo. Change anyway?")) { input.value = model.bpm().toFixed(2); return; }
+  if (model.clips().length && !confirm("Audio clips won't stretch to the new tempo. Change anyway?")) { ui.bump(); return false; }
   model.setTempo(v);
-});
-$("#sidebar-toggle").onclick = () => { document.body.classList.toggle("no-sidebar"); queueMicrotask(resize); };
-$("#mixer-toggle").onclick = () => { st.mixer = !st.mixer; invalidate(); };
-$("#fx-toggle").onclick = () => { st.fx = !(st.fx && !st.mixer); st.mixer = false; invalidate(); };
+  return true;
+}
 
 // ---------- Canvas input ----------
 
@@ -814,41 +667,8 @@ function zoomAt(x: number, factor: number) {
   invalidate(false);
 }
 
-// ---------- Header input ----------
+// ---------- Panel actions (headers, bottom panel, mixer) ----------
 
-$("#header-rows").addEventListener("click", (ev) => {
-  const t = ev.target as HTMLElement;
-  const b = t.closest("button");
-  if (b?.dataset.fold) { const id = b.dataset.fold; st.folded.has(id) ? st.folded.delete(id) : st.folded.add(id); invalidate(); return; }
-  if (b?.dataset.mute && canEdit()) { const tr = model.tracks().find((x) => x.id === b.dataset.mute); if (tr) model.setTrack(tr.id, { mute: !tr.mute }); return; }
-  if (b?.dataset.solo) { toggleSolo(b.dataset.solo); return; }
-  if (b?.dataset.arm && !rec.on) { st.armed = st.armed === b.dataset.arm ? null : b.dataset.arm; invalidate(); return; }
-  if (b?.dataset.audition) { toggleAudition(b.dataset.audition); return; }
-  if (b?.dataset.fxopen) { st.selectedTrack = b.dataset.fxopen; st.fx = true; st.mixer = false; invalidate(); return; }
-  const th = t.closest<HTMLElement>(".th[data-track]");
-  if (th) { st.selectedTrack = th.dataset.track!; invalidate(); }
-});
-$("#bottom").addEventListener("click", (ev) => {
-  if (st.fx && !st.mixer && fxPanel.onClick(ev)) { invalidate(); return; }
-  const b = (ev.target as HTMLElement).closest("button");
-  if (!b) return;
-  if (b.dataset.audition) toggleAudition(b.dataset.audition);
-  if (b.dataset.use) { const [track, sec, lane] = b.dataset.use.split("|"); model.chooseTake(track, sec, lane); }
-  if (b.dataset.mute && canEdit()) { const tr = model.tracks().find((x) => x.id === b.dataset.mute); if (tr) model.setTrack(tr.id, { mute: !tr.mute }); }
-  if (b.dataset.solo) toggleSolo(b.dataset.solo);
-});
-$("#bottom").addEventListener("input", (ev) => { if (st.fx && fxPanel.onInput(ev)) renderBottom(); });
-$("#bottom").addEventListener("keydown", (ev) => { if (st.fx) { ev.stopPropagation(); fxPanel.onKey(ev); invalidate(false); renderBottom(); } });
-$("#bottom").addEventListener("pointerdown", (ev) => { if ((ev.target as HTMLElement).dataset.fxParam) fxPanel.setDragging(true); });
-addEventListener("pointerup", () => { fxPanel.setDragging(false); if (st.fx) renderBottom(); });
-$("#bottom").addEventListener("change", (ev) => {
-  const i = ev.target as HTMLInputElement;
-  if (i.id === "clip-gain") {
-    const id = st.selection[0]?.split("@")[0];
-    const v = Number(i.value);
-    if (id && v >= -70 && v <= 24) model.setClip(id, { gainDb: v }); // PUX-70
-  }
-});
 function toggleSolo(id: string) { st.solo.has(id) ? st.solo.delete(id) : st.solo.add(id); invalidate(); }
 function toggleAudition(key: string) {
   const [track, lane] = key.split("/");
@@ -856,31 +676,14 @@ function toggleAudition(key: string) {
   invalidate();
   if (st.audition && !engine.playing()) play();
 }
-$("#header-rows").addEventListener("dblclick", (ev) => {
-  const n = (ev.target as HTMLElement).closest<HTMLElement>("[data-rename]");
-  if (n && canEdit()) {
-    const id = n.dataset.rename!;
-    const input = document.createElement("input");
-    input.value = n.textContent ?? "";
-    n.replaceChildren(input);
-    input.focus();
-    input.select();
-    headerDrag = true; // hold header re-renders while typing
-    const done = (save: boolean) => {
-      headerDrag = false;
-      if (save && input.value.trim()) model.setTrack(id, { name: input.value.trim().slice(0, 64) });
-      invalidate();
-    };
-    input.onkeydown = (e) => { e.stopPropagation(); if (e.key === "Enter") done(true); if (e.key === "Escape") done(false); };
-    input.onblur = () => done(true);
-  }
-  const vol = (ev.target as HTMLElement).closest<HTMLElement>("[data-vol]");
-  if (vol && canEdit()) setVolume(vol.dataset.vol!, 0, true); // double-click resets to 0 dB (PUX-120)
-  const pan = (ev.target as HTMLElement).closest<HTMLElement>("[data-pan]");
-  if (pan && canEdit()) model.setTrack(pan.dataset.pan!, { pan: 0 });
-});
+function toggleMute(id: string) {
+  const tr = model.tracks().find((x) => x.id === id);
+  if (tr && canEdit()) model.setTrack(tr.id, { mute: !tr.mute });
+}
 
+// Volume and pan drags: heard live, written once on release (CD-31, ENG-113).
 function setVolume(id: string, db: number, commit: boolean) {
+  if (!canEdit()) return;
   if (commit) {
     st.liveVol.delete(id);
     if (id === "master") model.setMasterVolume(db);
@@ -890,72 +693,41 @@ function setVolume(id: string, db: number, commit: boolean) {
     dirtyEngine = true;
     invalidate(false);
   }
+  ui.bump();
 }
-
-// Volume and pan drags: heard live, written once on release (CD-31, ENG-113).
-function dragControl(ev: PointerEvent) {
-  const t = ev.target as HTMLElement;
-  const vol = t.closest<HTMLElement>("[data-vol]");
-  const vf = t.closest<HTMLElement>("[data-vfader]");
-  const pan = t.closest<HTMLElement>("[data-pan]");
-  const el = vol ?? vf ?? pan;
-  if (!el || !canEdit() || ev.button !== 0) return;
-  ev.preventDefault();
-  const id = (vol?.dataset.vol ?? vf?.dataset.vfader ?? pan?.dataset.pan)!;
-  const track = model.tracks().find((x) => x.id === id);
-  const startPan = st.livePan.get(id) ?? track?.pan ?? 0;
-  const y0 = ev.clientY;
-  headerDrag = true;
-  el.setPointerCapture(ev.pointerId);
-  const move = (e: PointerEvent) => {
-    if (pan) {
-      const v = Math.max(-1, Math.min(1, startPan + (y0 - e.clientY) / (e.shiftKey ? 400 : 100)));
-      st.livePan.set(id, v);
-      pan.innerHTML = knob(v);
-      (pan.nextElementSibling as HTMLElement).textContent = fmtPan(v);
-      dirtyEngine = true;
-      invalidate(false);
-      return;
-    }
-    const r = el.getBoundingClientRect();
-    const pos = vol ? (e.clientX - r.left) / r.width : 1 - (e.clientY - r.top) / r.height;
-    const db = posToDb(Math.max(0, Math.min(1, pos)));
-    const k = el.querySelector<HTMLElement>(".k")!;
-    if (vol) k.style.left = `${dbToPos(db) * 100}%`; else k.style.top = `${(1 - dbToPos(db)) * 100}%`;
-    const label = vol ? (el.nextElementSibling as HTMLElement) : el.parentElement!.parentElement!.querySelector<HTMLElement>(".db")!;
-    label.textContent = fmtDb(db);
-    setVolume(id, db, false);
-  };
-  const up = () => {
-    el.removeEventListener("pointermove", move);
-    el.removeEventListener("pointerup", up);
-    headerDrag = false;
-    if (pan) {
-      const v = st.livePan.get(id);
-      st.livePan.delete(id);
-      if (v !== undefined) model.setTrack(id, { pan: Math.round(v * 100) / 100 });
-    } else {
-      const db = st.liveVol.get(id);
-      if (db !== undefined) setVolume(id, db, true);
-    }
-    invalidate();
-  };
-  el.addEventListener("pointermove", move);
-  el.addEventListener("pointerup", up);
-  move(ev);
+function setPan(id: string, v: number, commit: boolean) {
+  if (!canEdit()) return;
+  if (commit) {
+    st.livePan.delete(id);
+    model.setTrack(id, { pan: v });
+  } else {
+    st.livePan.set(id, v);
+    dirtyEngine = true;
+    invalidate(false);
+  }
+  ui.bump();
 }
-$("#header-rows").addEventListener("pointerdown", dragControl);
-$("#bottom").addEventListener("pointerdown", dragControl);
 
 // ---------- Keyboard (PUX section 14) ----------
 
+/** Typing in a field, or a dialog or menu that has the keyboard. */
+const keysTaken = (t: HTMLElement) =>
+  t.tagName === "INPUT" || t.tagName === "SELECT" || t.tagName === "TEXTAREA" || Boolean(t.closest("[role=dialog], [role=menu]"));
+
+// Space plays from anywhere, also with a button focused, as in Live and
+// Logic: caught before the button can take it as a press.
 addEventListener("keydown", (ev) => {
-  const target = ev.target as HTMLElement;
-  if (target.tagName === "INPUT" || target.tagName === "SELECT") return;
+  if (ev.key !== " " || keysTaken(ev.target as HTMLElement)) return;
+  ev.preventDefault();
+  ev.stopPropagation();
+  if (rec.on) void stopRecording(); else togglePlay();
+}, { capture: true });
+
+addEventListener("keydown", (ev) => {
+  if (keysTaken(ev.target as HTMLElement)) return;
   const cmd = ev.metaKey || ev.ctrlKey;
   const k = ev.key.toLowerCase();
   const ids = st.selection.filter((s) => !s.includes("@"));
-  if (ev.key === " ") { ev.preventDefault(); if (rec.on) void stopRecording(); else togglePlay(); return; }
   if (cmd && k === "s") { ev.preventDefault(); return; } // PUX-2: no save, always saved
   if (cmd && k === "z") { ev.preventDefault(); ev.shiftKey ? sync.undo.redo() : sync.undo.undo(); return; }
   if (cmd && (k === "=" || k === "+")) { ev.preventDefault(); zoomAt(size.w / 2, 1.5); return; }
@@ -983,9 +755,8 @@ addEventListener("keydown", (ev) => {
 });
 let lastSnap = "16";
 function toggleSnap() {
-  const sel = $<HTMLSelectElement>("#snap");
   if (st.snap === "off") st.snap = lastSnap; else { lastSnap = st.snap; st.snap = "off"; }
-  sel.value = st.snap;
+  ui.bump();
 }
 
 // ---------- Audio in: import button, file drop, sidebar drag ----------
@@ -1002,16 +773,11 @@ async function importAt(files: File[], trackId: string | null, tick: number) {
 // ---------- Export (PUX-150, ./export.ts) ----------
 
 function exportDialog() {
-  openExport({ model, media, engine, user: sync.user, project: (model.meta.get("name") as string) || $("#project-name").textContent || "Project" });
+  if (exporting) return;
+  exporting = { model, media, engine, user: sync.user, project: (model.meta.get("name") as string) || projectName() };
+  ui.bump();
 }
-$("#export").onclick = exportDialog;
 
-$("#import").onclick = () => $<HTMLInputElement>("#file").click();
-$<HTMLInputElement>("#file").onchange = (e) => {
-  const input = e.target as HTMLInputElement;
-  importAt(Array.from(input.files ?? []), null, 0);
-  input.value = "";
-};
 function dropTarget(ev: DragEvent): { row: number | null; trackId: string | null; tick: number } {
   const { x, y } = local(ev);
   const h = canvas.hit(scene, view(), x, Math.max(RULER_H, y));
@@ -1041,15 +807,10 @@ timeline.addEventListener("drop", (ev) => {
   }
   importAt(Array.from(ev.dataTransfer?.files ?? []), d.trackId, d.tick);
 });
-$("#audio-list").addEventListener("dragstart", (ev) => {
-  const f = (ev.target as HTMLElement).closest<HTMLElement>("[data-blob]");
-  if (f) ev.dataTransfer?.setData("application/x-daw-blob", f.dataset.blob!);
-});
-$("#add-track").onclick = () => { if (canEdit()) model.addTrack(`Audio ${model.tracks().length + 1}`); };
 
 // ---------- Demo song: synthesized stems every client can rebuild ----------
 
-$("#demo").onclick = () => {
+function loadDemo() {
   if (!canEdit()) return;
   const bpm = model.bpm();
   const bar = model.ticksPerBar();
@@ -1077,28 +838,30 @@ $("#demo").onclick = () => {
   node.data.set(`comp:${ids["Chorus"]}`, lanes[0]);
   node.data.set(`comp:${ids["Verse 2"]}`, lanes[2]);
   doc.commit();
-};
+}
 
 // ---------- Plug-ins (DAW Bridge) ----------
 
-const fxPanel = createPluginPanel({
-  bridge, model, canEdit, toast,
-  track: () => model.tracks().find((t) => t.id === st.selectedTrack) ?? null,
-  user: () => sync.user,
-});
 bridge.onState = (track, key, plugin, data) => fxPanel.saveState(track, key, plugin, data);
 let lastBridge = "";
 bridge.onChange = () => {
   // Chains switching on or off change what the engine plays; the rest is panel and header text.
   const now = `${bridge.state}|${[...bridge.chains.values()].map((c) => c.slots.map((s) => s.status).join()).join()}`;
-  if (now !== lastBridge) { lastBridge = now; dirtyEngine = true; renderHeaders(); bridge.sync(model, project, $("#project-name").textContent ?? ""); }
-  if (st.fx && !st.mixer) renderBottom();
+  if (now !== lastBridge) { lastBridge = now; dirtyEngine = true; bridge.sync(model, project, projectName()); }
+  ui.bump();
   invalidate(false);
 };
 // A browser paired before reconnects by itself; the first time is the user's click.
 if (localStorage.getItem("daw.bridge") && model.tracks().some((t) => t.fx.length)) void bridge.connect();
 
-// ---------- Layout ----------
+// ---------- Canvas, engine, layout ----------
+
+[canvas] = await Promise.all([
+  ArrangeCanvas.create(canvasEl),
+  engine.load().catch((e) => console.warn("engine", e)),
+]);
+if (engine.module()) bridge.attach(engine.module()!);
+st.loading = false;
 
 function resize() {
   const r = timeline.getBoundingClientRect();
@@ -1120,7 +883,8 @@ addEventListener("beforeunload", (e) => { if (sync.unacked() > 0) e.preventDefau
 };
 
 collab = await mountCollab({
-  project, relayUrl, sync, model, version, canvasEl, timeline, fmtPos,
+  project, relayUrl, sync, model, version, canvasEl, fmtPos, toast,
+  changed: () => ui.bump(),
   rows: () => rows,
   hit: (x, y) => {
     const hh = canvas.hit(scene, view(), x, y);
@@ -1129,7 +893,6 @@ collab = await mountCollab({
     return { tick: hh.tick, trackId: row && row.kind !== "master" ? row.trackId : null, clipId: hh.clip?.editable ? hh.clip.clipId : null };
   },
   reveal: (tick) => { st.scrollTick = Math.max(0, tick - (size.w * 0.25) / st.pxPerTick); locate(tick); },
-  invalidate: () => invalidate(),
 });
 invalidate();
 sync.connect();
