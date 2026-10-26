@@ -140,6 +140,7 @@ jobs:
           mkdir -p web/public/engine
           cp build-wasm/daw_engine.js build-wasm/daw_engine.wasm web/public/engine/
           cp build-wasm/daw_media.js build-wasm/daw_media.wasm web/public/engine/
+          cp build-wasm/daw_arrange.js build-wasm/daw_arrange.wasm web/public/engine/
           cp build-wasm/daw_spike.js build-wasm/daw_spike.wasm web/public/spike/
       - uses: pnpm/action-setup@v4
         with:

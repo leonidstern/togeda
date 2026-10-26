@@ -13,10 +13,10 @@ export default defineConfig({
   preview: { headers: isolation },
   build: {
     target: "es2022",
-    rollupOptions: { input: { main: "index.html", sync: "sync.html", media: "media.html" } },
+    rollupOptions: { input: { main: "index.html", sync: "sync.html", media: "media.html", arrange: "arrange.html" } },
   },
   // loro-crdt loads its own .wasm; keep it out of dependency pre-bundling.
-  optimizeDeps: { exclude: ["loro-crdt"] },
+  optimizeDeps: { exclude: ["loro-crdt", "canvaskit-wasm"] },
   // The media worker imports /engine/daw_media.js at run time.
   worker: { format: "es" },
 });

@@ -1,0 +1,141 @@
+// Model bridge to the Wasm engine (ENG-110): builds a playback snapshot from
+// the Loro doc plus local state (solo, take audition) and publishes it to
+// engine/src/arrange_main.cpp, which plays it on the Audio Worklet thread.
+// Transport and loop are local commands (ENG-117). No audio in JS.
+
+import { DEFAULT_FADE_FRAMES, Model } from "./model";
+import { Media } from "./media";
+
+type DawArrange = {
+  HEAPF32: Float32Array;
+  _daw_start(): void;
+  _daw_source_new(frames: number, channels: number): number;
+  _daw_source_data(id: number): number;
+  _daw_project_begin(tracks: number, clips: number): void;
+  _daw_project_track(i: number, gain: number, pan: number, mute: number, solo: number): void;
+  _daw_project_clip(track: number, start: number, length: number, source: number, offset: number, channel: number,
+    gain: number, fadeIn: number, fadeOut: number, inShape: number, outShape: number, order: number): void;
+  _daw_project_commit(): void;
+  _daw_play(from: number): void;
+  _daw_stop(): void;
+  _daw_set_loop(on: number, start: number, end: number): void;
+  _daw_playing(): number;
+  _daw_position(): number;
+  _daw_take_peak(track: number): number;
+  _daw_quanta(): number;
+};
+
+export const dbToGain = (db: number) => (db <= -60 ? 0 : Math.pow(10, db / 20));
+
+export type LocalPlayState = {
+  solo: Set<string>;                              // local (PUX-121)
+  audition: { track: string; lane: string } | null; // one take heard throughout
+};
+
+export class Engine {
+  private mod: DawArrange | null = null;
+  private sourceIds = new Map<string, number>();
+  private trackIndex = new Map<string, number>();
+  started = false;
+
+  async load(): Promise<void> {
+    const w = window as unknown as { createDawArrange?: () => Promise<DawArrange> };
+    if (!w.createDawArrange) {
+      await new Promise<void>((ok, err) => {
+        const s = document.createElement("script");
+        s.src = "/engine/daw_arrange.js";
+        s.onload = () => ok();
+        s.onerror = () => err(new Error("engine files missing"));
+        document.head.append(s);
+      });
+    }
+    this.mod = await w.createDawArrange!();
+  }
+  get ready(): boolean { return !!this.mod; }
+
+  /** Must run inside a user gesture. */
+  start() {
+    if (!this.mod) return;
+    this.mod._daw_start();
+    this.started = true;
+  }
+
+  private source(media: Media, hash: string | null): number {
+    if (!this.mod || !hash) return -1;
+    const known = this.sourceIds.get(hash);
+    if (known !== undefined) return known;
+    const a = media.get(hash);
+    if (!a) return -1;
+    const id = this.mod._daw_source_new(a.frames, a.channels.length);
+    if (id < 0) return -1;
+    const base = this.mod._daw_source_data(id) >> 2;
+    const heap = this.mod.HEAPF32; // read after the allocation: memory may have grown
+    a.channels.forEach((ch, c) => heap.set(ch, base + c * a.frames));
+    this.sourceIds.set(hash, id);
+    return id;
+  }
+
+  /** Publishes the whole project. Cheap at MVP sizes; called once per frame at most. */
+  sync(model: Model, media: Media, local: LocalPlayState,
+    liveVol: Map<string, number> = new Map(), livePan: Map<string, number> = new Map()) {
+    const m = this.mod;
+    if (!m) return;
+    const tracks = model.tracks();
+    const clips = model.clips();
+    const master = dbToGain(liveVol.get("master") ?? model.master().volumeDb);
+    this.trackIndex = new Map(tracks.map((t, i) => [t.id, i]));
+    m._daw_project_begin(tracks.length, clips.length);
+    tracks.forEach((t, i) =>
+      m._daw_project_track(i, dbToGain(liveVol.get(t.id) ?? t.volumeDb) * master, livePan.get(t.id) ?? t.pan,
+        t.mute ? 1 : 0, local.solo.has(t.id) ? 1 : 0));
+
+    const push = (ti: number, c: (typeof clips)[number], s: number, e: number) => {
+      const start = model.ticksToFrames(s);
+      const skip = model.ticksToFrames(s - c.span.s);
+      const length = Math.min(c.span.n - skip, model.ticksToFrames(e) - start);
+      if (length <= 0) return;
+      const f = c.fades ?? [DEFAULT_FADE_FRAMES, DEFAULT_FADE_FRAMES, "lin", "lin"];
+      m._daw_project_clip(ti, start, length, this.source(media, c.blob), c.span.o + skip, c.ch ?? -1,
+        dbToGain(c.gainDb), f[0], f[1], f[2] === "eqp" ? 1 : 0, f[3] === "eqp" ? 1 : 0, c.ct);
+    };
+    for (const c of clips) {
+      const ti = this.trackIndex.get(c.span.t);
+      if (ti === undefined || c.lane) continue; // lane clips play through the comp below
+      push(ti, c, c.span.s, c.span.s + model.lengthTicks(c));
+    }
+    for (const t of tracks) {
+      const audition = local.audition?.track === t.id ? local.audition.lane : null;
+      for (const p of model.compPieces(t, clips, audition)) push(this.trackIndex.get(t.id)!, p.clip, p.s, p.e);
+    }
+    m._daw_project_commit();
+  }
+
+  // Commands take effect on the next audio quantum; until the worklet has
+  // seen them, report the requested state so the UI does not flicker back.
+  private cmd: { playing: boolean; from: number; quanta: number } | null = null;
+  private settled(): boolean {
+    if (this.cmd && this.quanta() > this.cmd.quanta + 1) this.cmd = null;
+    return !this.cmd;
+  }
+  play(fromFrame: number) {
+    if (!this.mod) return;
+    this.cmd = { playing: true, from: fromFrame, quanta: this.quanta() };
+    this.mod._daw_play(fromFrame);
+  }
+  stop() {
+    if (!this.mod) return;
+    this.cmd = { playing: false, from: this.position(), quanta: this.quanta() };
+    this.mod._daw_stop();
+  }
+  setLoop(on: boolean, start: number, end: number) { this.mod?._daw_set_loop(on ? 1 : 0, start, end); }
+  playing(): boolean { return this.settled() ? !!this.mod?._daw_playing() : this.cmd!.playing; }
+  position(): number { return this.settled() ? this.mod?._daw_position() ?? 0 : this.cmd!.from; }
+  quanta(): number { return this.mod?._daw_quanta() ?? 0; }
+  /** Peak since the last call, linear. null id is the master. */
+  peak(trackId: string | null): number {
+    if (!this.mod) return 0;
+    if (trackId === null) return this.mod._daw_take_peak(-1);
+    const i = this.trackIndex.get(trackId);
+    return i === undefined ? 0 : this.mod._daw_take_peak(i);
+  }
+}

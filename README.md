@@ -68,6 +68,12 @@ MEDIA_JOBS_BIN=services/target/debug/media-jobs DAW_MEDIA=build/daw-media \
 #   http://localhost:5173/sync.html?dev_user=ben
 # or run the two-browser test (starts and kills its own relay on :8090)
 RELAY_BIN=services/target/debug/relay node web/scripts/sync-e2e.mjs http://localhost:4173/
+
+# Arrangement view (needs the engine build in web/public/engine:
+# cp build-wasm/daw_arrange.* web/public/engine/), then "Load Demo Song"
+#   http://localhost:5173/arrange.html?dev_user=anna
+# two-browser test: demo song, playback, clip drag, cursors, takes (relay on :8091)
+RELAY_BIN=services/target/debug/relay node web/scripts/arrange-e2e.mjs http://localhost:4173/
 ```
 
 The page at `/` is a staging check for now: it shows cross-origin

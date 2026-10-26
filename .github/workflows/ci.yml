@@ -45,6 +45,8 @@ jobs:
           path: |
             build-wasm/daw_engine.js
             build-wasm/daw_engine.wasm
+            build-wasm/daw_arrange.js
+            build-wasm/daw_arrange.wasm
             build-wasm/daw_media.js
             build-wasm/daw_media.wasm
           retention-days: 7
@@ -170,6 +172,9 @@ jobs:
           RELAY_BIN=../services/target/debug/relay \
           DATABASE_URL=postgres://postgres:postgres@localhost:5432/postgres \
           node scripts/sync-e2e.mjs http://localhost:4173/
+          RELAY_BIN=../services/target/debug/relay \
+          DATABASE_URL=postgres://postgres:postgres@localhost:5432/postgres \
+          node scripts/arrange-e2e.mjs http://localhost:4173/
           # Audio pipeline; starts and kills media-jobs and the edge (wrangler dev).
           MEDIA_JOBS_BIN=../services/target/debug/media-jobs DAW_MEDIA=../build/daw-media \
           DATABASE_URL=postgres://postgres:postgres@localhost:5432/postgres \

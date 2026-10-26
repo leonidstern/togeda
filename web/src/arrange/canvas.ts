@@ -1,0 +1,414 @@
+// Arrangement canvas on Skia CanvasKit (WebGL2, ENG-101): ruler, lanes,
+// clips with waveforms, take lanes, loop, markers, playheads, collaborators'
+// cursors and selections. The shell builds a Scene; this draws it and answers
+// hit tests (ENG-107). Waveform paths are cached per clip and zoom, so scroll
+// and playback only re-issue draws (toward ENG-105, ENG-106).
+//
+// For now CanvasKit is driven from TypeScript; moving the drawing into
+// render.wasm (C++ against Skia) is a later step of ENG-101.
+
+import CanvasKitInit, { type Canvas, type CanvasKit, type Font, type Paint, type Path, type Surface } from "canvaskit-wasm";
+import ckWasm from "canvaskit-wasm/bin/canvaskit.wasm?url";
+
+export const RULER_H = 40;
+const MARKERS_H = 18;
+const CLIP_HEAD = 15;
+const EDGE_PX = 6;
+
+export type Row = { key: string; kind: "track" | "lane" | "master"; trackId: string; laneId?: string; y: number; h: number; color: string };
+export type DrawClip = {
+  key: string; clipId: string; row: number; s: number; e: number; name: string; color: string;
+  muted: boolean; pending: boolean;
+  /** Audio overview for the waveform: peaks, frames per peak, and the source frame at `s`. */
+  wave: { peaks: Float32Array; perPeak: number; frameAtS: number; framesPerTick: number; gain: number } | null;
+  ring: string | null; tag: { text: string; color: string } | null;
+  dim?: boolean;                                   // take-lane clip
+  highlights?: { s: number; e: number; label: string }[]; // used parts of a take lane
+  editable: boolean;                               // comp pieces are not dragged
+};
+export type Scene = {
+  rows: Row[]; clips: DrawClip[];
+  ticksPerBeat: number; ticksPerBar: number;
+  markers: { tick: number; name: string }[];
+  loop: { on: boolean; s: number; e: number };
+  playhead: number;
+  others: { tick: number; color: string; initial: string }[];
+  cursors: { tick: number; y: number; color: string; name: string }[];
+  ghosts: { row: number; s: number; e: number; color: string }[];
+  accent: string;
+  dropRow: number | null;
+};
+export type View = { pxPerTick: number; scrollTick: number; scrollY: number; width: number; height: number };
+export type Hit =
+  | { area: "markers" | "bars"; tick: number }
+  | { area: "lane"; tick: number; row: number | null; clip: DrawClip | null; part: "body" | "left" | "right" | null };
+
+const hex = (ck: CanvasKit, c: string, a = 1) => {
+  const n = parseInt(c.slice(1), 16);
+  return ck.Color((n >> 16) & 255, (n >> 8) & 255, n & 255, a);
+};
+
+export class ArrangeCanvas {
+  private surface: Surface | null = null;
+  private paint: Paint;
+  private font: Font;
+  private smallFont: Font;
+  private waves = new Map<string, { sig: string; path: Path }>();
+  private dpr = 1;
+  private constructor(private ck: CanvasKit, private el: HTMLCanvasElement, typeface: ArrayBuffer) {
+    this.paint = new ck.Paint();
+    this.paint.setAntiAlias(true);
+    const face = ck.Typeface.MakeTypefaceFromData(typeface);
+    this.font = new ck.Font(face, 11);
+    this.smallFont = new ck.Font(face, 10);
+  }
+
+  static async create(el: HTMLCanvasElement): Promise<ArrangeCanvas> {
+    const [ck, font] = await Promise.all([
+      CanvasKitInit({ locateFile: () => ckWasm }),
+      fetch("/fonts/Roboto-Medium.ttf").then((r) => r.arrayBuffer()),
+    ]);
+    return new ArrangeCanvas(ck, el, font);
+  }
+
+  resize(width: number, height: number) {
+    this.dpr = window.devicePixelRatio || 1;
+    this.el.width = Math.round(width * this.dpr);
+    this.el.height = Math.round(height * this.dpr);
+    this.el.style.width = `${width}px`;
+    this.el.style.height = `${height}px`;
+    this.surface?.delete();
+    this.surface = this.ck.MakeWebGLCanvasSurface(this.el) ?? this.ck.MakeSWCanvasSurface(this.el);
+  }
+
+  // ---------- Hit testing (ENG-107) ----------
+
+  hit(scene: Scene, view: View, x: number, y: number): Hit {
+    const tick = view.scrollTick + x / view.pxPerTick;
+    if (y < MARKERS_H) return { area: "markers", tick };
+    if (y < RULER_H) return { area: "bars", tick };
+    const ly = y - RULER_H + view.scrollY;
+    const row = scene.rows.findIndex((r) => ly >= r.y && ly < r.y + r.h);
+    if (row < 0) return { area: "lane", tick, row: null, clip: null, part: null };
+    // Topmost first: later clips draw on top.
+    for (let i = scene.clips.length - 1; i >= 0; i--) {
+      const c = scene.clips[i];
+      if (c.row !== row || tick < c.s || tick > c.e) continue;
+      const x0 = (c.s - view.scrollTick) * view.pxPerTick, x1 = (c.e - view.scrollTick) * view.pxPerTick;
+      const w = x1 - x0;
+      const edge = Math.min(EDGE_PX, w / 4);
+      const part = x - x0 < edge ? "left" : x1 - x < edge ? "right" : "body";
+      return { area: "lane", tick, row, clip: c, part };
+    }
+    return { area: "lane", tick, row, clip: null, part: null };
+  }
+
+  // ---------- Drawing ----------
+
+  draw(scene: Scene, view: View) {
+    const s = this.surface;
+    if (!s) return;
+    const c = s.getCanvas();
+    c.save();
+    c.scale(this.dpr, this.dpr);
+    c.clear(hex(this.ck, "#1a1a1b"));
+    this.drawLanes(c, scene, view);
+    this.drawRuler(c, scene, view);
+    this.drawOverlay(c, scene, view);
+    c.restore();
+    s.flush();
+  }
+
+  private x(view: View, tick: number) { return (tick - view.scrollTick) * view.pxPerTick; }
+
+  private gridStep(scene: Scene, view: View): { minor: number; major: number } {
+    const barPx = scene.ticksPerBar * view.pxPerTick;
+    if (barPx < 24) return { minor: scene.ticksPerBar * 4, major: scene.ticksPerBar * 16 };
+    if (barPx < 60) return { minor: scene.ticksPerBar, major: scene.ticksPerBar * 4 };
+    const beatPx = scene.ticksPerBeat * view.pxPerTick;
+    if (beatPx < 40) return { minor: scene.ticksPerBeat, major: scene.ticksPerBar };
+    return { minor: scene.ticksPerBeat / 4, major: scene.ticksPerBar };
+  }
+
+  private drawLanes(c: Canvas, scene: Scene, view: View) {
+    const ck = this.ck, p = this.paint;
+    const top = RULER_H, w = view.width;
+    c.save();
+    c.clipRect(ck.LTRBRect(0, top, w, view.height), ck.ClipOp.Intersect, false);
+    c.translate(0, top - view.scrollY);
+    const visibleTop = view.scrollY, visibleBottom = view.scrollY + view.height - top;
+    const { minor, major } = this.gridStep(scene, view);
+    const t0 = Math.floor(view.scrollTick / minor) * minor;
+    const t1 = view.scrollTick + w / view.pxPerTick;
+
+    for (const [i, r] of scene.rows.entries()) {
+      if (r.y + r.h < visibleTop || r.y > visibleBottom) continue;
+      p.setStyle(ck.PaintStyle.Fill);
+      p.setColor(hex(ck, scene.dropRow === i ? "#24324a" : r.kind === "lane" ? "#18181a" : r.kind === "master" ? "#161617" : "#1c1c1e"));
+      c.drawRect(ck.XYWHRect(0, r.y, w, r.h), p);
+      for (let t = t0; t <= t1; t += minor) {
+        const x = Math.round(this.x(view, t)) + 0.5;
+        p.setColor(hex(ck, Math.abs(t % major) < 1e-6 ? "#2c2c2e" : "#222224"));
+        c.drawRect(ck.XYWHRect(x, r.y, 1, r.h), p);
+      }
+      p.setColor(hex(ck, r.kind === "lane" ? "#161617" : "#000000"));
+      c.drawRect(ck.XYWHRect(0, r.y + r.h - 1, w, 1), p);
+    }
+    // Space under the last row.
+    const last = scene.rows[scene.rows.length - 1];
+    const below = last ? last.y + last.h : 0;
+    if (scene.dropRow === scene.rows.length) {
+      p.setColor(hex(ck, "#24324a"));
+      c.drawRect(ck.XYWHRect(0, below, w, 64), p);
+    }
+
+    for (const clip of scene.clips) {
+      const r = scene.rows[clip.row];
+      if (!r || r.y + r.h < visibleTop || r.y > visibleBottom) continue;
+      const x0 = this.x(view, clip.s), x1 = this.x(view, clip.e);
+      if (x1 < 0 || x0 > w) continue;
+      this.drawClip(c, clip, r, x0, x1, view);
+    }
+    for (const g of scene.ghosts) {
+      const r = scene.rows[g.row];
+      if (!r) continue;
+      p.setStyle(ck.PaintStyle.Stroke);
+      p.setStrokeWidth(2);
+      p.setColor(hex(ck, g.color));
+      const dash = ck.PathEffect.MakeDash([6, 4]);
+      p.setPathEffect(dash);
+      c.drawRRect(ck.RRectXY(ck.LTRBRect(this.x(view, g.s), r.y + 3, this.x(view, g.e), r.y + r.h - 3), 5, 5), p);
+      p.setPathEffect(null);
+      dash.delete();
+    }
+    c.restore();
+  }
+
+  private wavePath(clip: DrawClip, width: number, height: number, view: View): Path | null {
+    const wv = clip.wave;
+    if (!wv || width < 2 || height < 4) return null;
+    const sig = `${view.pxPerTick}|${clip.s}|${clip.e}|${wv.frameAtS}|${height}|${wv.peaks.length}|${wv.gain}`;
+    const cached = this.waves.get(clip.key);
+    if (cached && cached.sig === sig) return cached.path;
+    cached?.path.delete();
+    const ck = this.ck;
+    const b = new ck.PathBuilder();
+    const mid = height / 2;
+    const framesPerPx = wv.framesPerTick / view.pxPerTick;
+    const cols = Math.min(Math.ceil(width), 20000);
+    const top: number[] = [];
+    for (let x = 0; x <= cols; x++) {
+      const f0 = wv.frameAtS + x * framesPerPx, f1 = f0 + Math.max(framesPerPx, wv.perPeak);
+      let m = 0;
+      for (let i = Math.floor(f0 / wv.perPeak); i < Math.ceil(f1 / wv.perPeak) && i < wv.peaks.length; i++) {
+        if (i >= 0 && wv.peaks[i] > m) m = wv.peaks[i];
+      }
+      top.push(Math.min(1, m * wv.gain) * mid * 0.95);
+    }
+    b.moveTo(0, mid - top[0]);
+    for (let x = 1; x <= cols; x++) b.lineTo(x, mid - top[x]);
+    for (let x = cols; x >= 0; x--) b.lineTo(x, mid + top[x]);
+    b.close();
+    const path = b.detachAndDelete();
+    this.waves.set(clip.key, { sig, path });
+    return path;
+  }
+
+  private drawClip(c: Canvas, clip: DrawClip, r: Row, x0: number, x1: number, view: View) {
+    const ck = this.ck, p = this.paint;
+    const y0 = r.y + 3, y1 = r.y + r.h - 3;
+    const lane = r.kind === "lane";
+    const head = lane ? 0 : CLIP_HEAD;
+    const rect = ck.LTRBRect(x0, y0, x1, y1);
+    const rr = ck.RRectXY(rect, 5, 5);
+    p.setStyle(ck.PaintStyle.Fill);
+    const a = clip.muted ? 0.4 : 1;
+    c.save();
+    c.clipRRect(rr, ck.ClipOp.Intersect, true);
+    if (clip.pending) {
+      p.setColor(hex(ck, "#2a2a2c"));
+      c.drawRect(rect, p);
+      p.setColor(hex(ck, "#3a3a3c"));
+      for (let x = Math.floor(x0 / 12) * 12 - (y1 - y0); x < x1; x += 12) {
+        const path = this.poly([x, y1, x + 6, y1, x + 6 + (y1 - y0), y0, x + (y1 - y0), y0]);
+        c.drawPath(path, p);
+        path.delete();
+      }
+    } else {
+      p.setColor(hex(ck, clip.color, (clip.dim ? 0.1 : 0.26) * a));
+      c.drawRect(rect, p);
+    }
+    for (const h of clip.highlights ?? []) {
+      p.setColor(hex(ck, clip.color, 0.3));
+      c.drawRect(ck.LTRBRect(this.x(view, h.s), y0, this.x(view, h.e), y1), p);
+    }
+    const path = this.wavePath(clip, x1 - x0, y1 - y0 - head, view);
+    if (path) {
+      c.save();
+      c.translate(x0, y0 + head);
+      p.setColor(hex(ck, clip.color, (clip.dim ? 0.35 : 0.9) * a));
+      c.drawPath(path, p);
+      if (clip.highlights?.length) {
+        for (const h of clip.highlights) {
+          c.save();
+          c.clipRect(ck.LTRBRect(this.x(view, h.s) - x0, 0, this.x(view, h.e) - x0, y1 - y0), ck.ClipOp.Intersect, false);
+          p.setColor(hex(ck, clip.color, 0.95));
+          c.drawPath(path, p);
+          c.restore();
+        }
+      }
+      c.restore();
+    }
+    if (head) {
+      p.setColor(clip.pending ? hex(ck, "#48484a") : hex(ck, clip.color, clip.muted ? 0.35 : 1));
+      c.drawRect(ck.LTRBRect(x0, y0, x1, y0 + head), p);
+      p.setColor(hex(ck, clip.pending || clip.muted ? "#e5e5e7" : "#1c1c1e"));
+      this.text(c, clip.pending ? `Waiting for audio · ${clip.name}` : clip.name, x0 + 6, y0 + 11, x1 - x0 - 12, this.smallFont);
+    } else if (!clip.highlights?.length) {
+      p.setColor(hex(ck, "#e5e5e7", 0.75));
+      this.text(c, clip.name, x0 + 6, y0 + 12, x1 - x0 - 12, this.font);
+    }
+    for (const h of clip.highlights ?? []) {
+      const hx = Math.max(x0, this.x(view, h.s)) + 4;
+      const label = `Used in ${h.label}`;
+      const tw = this.width(label, this.smallFont) + 20;
+      p.setColor(hex(ck, "#1c1c1e", 0.85));
+      c.drawRRect(ck.RRectXY(ck.XYWHRect(hx, y0 + 3, tw, 15), 7.5, 7.5), p);
+      p.setColor(hex(ck, "#30d158"));
+      c.drawCircle(hx + 8, y0 + 10.5, 3, p);
+      p.setColor(hex(ck, "#e5e5e7"));
+      this.text(c, label, hx + 15, y0 + 14, tw, this.smallFont);
+    }
+    c.restore();
+    if (clip.ring) {
+      p.setStyle(ck.PaintStyle.Stroke);
+      p.setStrokeWidth(2);
+      p.setColor(hex(ck, clip.ring));
+      c.drawRRect(ck.RRectXY(ck.LTRBRect(x0 + 1, y0 + 1, x1 - 1, y1 - 1), 5, 5), p);
+      p.setStyle(ck.PaintStyle.Fill);
+    }
+    if (clip.tag) {
+      const tw = this.width(clip.tag.text, this.smallFont) + 12;
+      p.setColor(hex(ck, clip.tag.color));
+      c.drawRRect(ck.RRectXY(ck.XYWHRect(x1 - tw, y0, tw, 15), 5, 5), p);
+      p.setColor(hex(ck, "#1c1c1e"));
+      this.text(c, clip.tag.text, x1 - tw + 6, y0 + 11, tw, this.smallFont);
+    }
+  }
+
+  private drawRuler(c: Canvas, scene: Scene, view: View) {
+    const ck = this.ck, p = this.paint, w = view.width;
+    p.setStyle(ck.PaintStyle.Fill);
+    p.setColor(hex(ck, "#242426"));
+    c.drawRect(ck.XYWHRect(0, 0, w, MARKERS_H), p);
+    p.setColor(hex(ck, "#202022"));
+    c.drawRect(ck.XYWHRect(0, MARKERS_H, w, RULER_H - MARKERS_H), p);
+    p.setColor(hex(ck, "#000000"));
+    c.drawRect(ck.XYWHRect(0, RULER_H - 1, w, 1), p);
+
+    // Loop brace (local, PUX-76).
+    if (scene.loop.e > scene.loop.s) {
+      p.setColor(scene.loop.on ? hex(ck, scene.accent, 0.85) : hex(ck, "#636366"));
+      c.drawRRect(ck.RRectXY(ck.LTRBRect(this.x(view, scene.loop.s), MARKERS_H + 1, this.x(view, scene.loop.e), MARKERS_H + 5), 2, 2), p);
+    }
+    // Bar numbers.
+    const { minor } = this.gridStep(scene, view);
+    const step = scene.ticksPerBar * Math.max(1, Math.ceil(36 / (scene.ticksPerBar * view.pxPerTick)));
+    const t0 = Math.floor(view.scrollTick / minor) * minor;
+    const t1 = view.scrollTick + w / view.pxPerTick;
+    for (let t = t0; t <= t1; t += minor) {
+      const x = Math.round(this.x(view, t)) + 0.5;
+      const isBar = Math.abs(t % scene.ticksPerBar) < 1e-6;
+      p.setColor(hex(ck, isBar ? "#636366" : "#48484a"));
+      c.drawRect(ck.XYWHRect(x, isBar ? MARKERS_H + 6 : RULER_H - 6, 1, isBar ? RULER_H - MARKERS_H - 6 : 5), p);
+    }
+    for (let t = Math.floor(view.scrollTick / step) * step; t <= t1; t += step) {
+      if (t < 0) continue;
+      p.setColor(hex(ck, "#a1a1a6"));
+      c.drawText(String(Math.round(t / scene.ticksPerBar) + 1), this.x(view, t) + 4, RULER_H - 9, p, this.smallFont);
+    }
+    // Markers (PUX-77) as pills.
+    for (const m of scene.markers) {
+      const x = this.x(view, m.tick);
+      if (x > w) continue;
+      const tw = this.width(m.name, this.smallFont) + 12;
+      if (x + tw < 0) continue;
+      p.setColor(hex(ck, "#3a3a3c"));
+      c.drawRRect(ck.RRectXY(ck.XYWHRect(x + 1, 2, tw, 14), 7, 7), p);
+      p.setColor(hex(ck, "#e5e5e7"));
+      c.drawText(m.name, x + 7, 13, p, this.smallFont);
+    }
+    // Others' playheads on the ruler only (PUX-44).
+    for (const o of scene.others) {
+      const x = this.x(view, o.tick);
+      if (x < 0 || x > w) continue;
+      p.setColor(hex(ck, o.color));
+      c.drawRect(ck.XYWHRect(x, MARKERS_H, 2, RULER_H - MARKERS_H), p);
+      c.drawRRect(ck.RRectXY(ck.XYWHRect(x + 3, MARKERS_H, 11, 11), 3, 3), p);
+      p.setColor(hex(ck, "#1c1c1e"));
+      c.drawText(o.initial, x + 5, MARKERS_H + 9, p, this.smallFont);
+    }
+  }
+
+  private drawOverlay(c: Canvas, scene: Scene, view: View) {
+    const ck = this.ck, p = this.paint;
+    p.setStyle(ck.PaintStyle.Fill);
+    // My playhead.
+    const px = Math.round(this.x(view, scene.playhead)) + 0.5;
+    if (px >= 0 && px <= view.width) {
+      p.setColor(hex(ck, "#ffffff"));
+      const tri = this.poly([px - 5, MARKERS_H, px + 5, MARKERS_H, px, MARKERS_H + 7]);
+      c.drawPath(tri, p);
+      tri.delete();
+      const last = scene.rows[scene.rows.length - 1];
+      const bottom = Math.min(view.height, RULER_H - view.scrollY + (last ? last.y + last.h : 0));
+      c.drawRect(ck.LTRBRect(px - 0.5, MARKERS_H, px + 0.5, Math.max(RULER_H, bottom)), p);
+    }
+    // Collaborators' cursors (PUX-41).
+    for (const u of scene.cursors) {
+      const x = this.x(view, u.tick), y = RULER_H + u.y - view.scrollY;
+      if (x < 0 || x > view.width || y < RULER_H || y > view.height) continue;
+      const arrow = this.poly([x, y, x + 12, y + 6.5, x + 6.5, y + 8, x + 4, y + 14]);
+      p.setColor(hex(ck, u.color));
+      c.drawPath(arrow, p);
+      p.setStyle(ck.PaintStyle.Stroke);
+      p.setStrokeWidth(1.2);
+      p.setColor(hex(ck, "#ffffff"));
+      c.drawPath(arrow, p);
+      p.setStyle(ck.PaintStyle.Fill);
+      arrow.delete();
+      const tw = this.width(u.name, this.smallFont) + 14;
+      p.setColor(hex(ck, u.color));
+      c.drawRRect(ck.RRectXY(ck.XYWHRect(x + 10, y + 13, tw, 17), 8.5, 8.5), p);
+      p.setColor(hex(ck, "#1c1c1e"));
+      c.drawText(u.name, x + 17, y + 25, p, this.smallFont);
+    }
+  }
+
+  /** Closed polygon from flat x,y pairs; caller deletes it. */
+  private poly(xy: number[]): Path {
+    const b = new this.ck.PathBuilder();
+    b.moveTo(xy[0], xy[1]);
+    for (let i = 2; i < xy.length; i += 2) b.lineTo(xy[i], xy[i + 1]);
+    b.close();
+    return b.detachAndDelete();
+  }
+
+  private width(text: string, font: Font): number {
+    const ids = font.getGlyphIDs(text);
+    let w = 0;
+    for (const v of font.getGlyphWidths(ids)) w += v;
+    return w;
+  }
+
+  /** Draws text cut to maxWidth with an ellipsis. */
+  private text(c: Canvas, text: string, x: number, y: number, maxWidth: number, font: Font) {
+    if (maxWidth < 8) return;
+    let t = text;
+    if (this.width(t, font) > maxWidth) {
+      while (t.length > 1 && this.width(t + "…", font) > maxWidth) t = t.slice(0, -1);
+      t += "…";
+    }
+    c.drawText(t, x, y, this.paint, font);
+  }
+}
