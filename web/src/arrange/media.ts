@@ -1,23 +1,25 @@
-// Local media for the arrangement view, until the audio pipeline lands
-// (web/src/media/, thread "Build the audio pipeline"). Same shape as its
-// interface: importFiles() gives {hash, name, rate, channels, frames};
-// pcm(hash) and peaks(hash) follow, with an event when audio becomes ready.
-//
-// Here: files decode in the browser at 48 kHz, are hashed (SHA-256 of the
-// file bytes, CD-80) and kept in IndexedDB on this device only, so
-// collaborators see "Waiting for audio" (PUX-52) until uploads exist.
+// Audio for the arrangement view: a thin adapter over the project's
+// MediaPipeline (web/src/media/), which imports, uploads, caches and fetches
+// sources by content hash. This keeps what the canvas and the engine need:
+// whole decoded sources at the device rate (MVP: the engine holds sources in
+// its heap; render-ahead workers come later) and a mono overview for the
+// waveform, from the pipeline's peaks before the audio itself arrives.
 // `gen:` blobs are synthesized demo stems that every client can rebuild.
 
+import type { BlobStatus, MediaPipeline, Meta, OpenItem } from "../media";
+
 export const RATE = 48000;
-export const PEAK_FRAMES = 256; // frames per peak in the overview
+export const PEAK_FRAMES = 256; // frames per peak in an overview built from PCM
 
 export type MediaInfo = { hash: string; name: string; rate: number; channels: number; frames: number };
 export type Audio = {
   channels: Float32Array[];
   frames: number;
-  /** Mono overview: max |sample| per PEAK_FRAMES, 0..1. */
-  peaks: Float32Array;
+  /** Bumped when better audio replaces it (proxy, then original). */
+  version: number;
 };
+/** Mono overview: max |sample| per `perPeak` device frames, 0..1. */
+export type Wave = { peaks: Float32Array; perPeak: number };
 
 function overview(channels: Float32Array[], frames: number): Float32Array {
   const n = Math.ceil(frames / PEAK_FRAMES);
@@ -31,28 +33,6 @@ function overview(channels: Float32Array[], frames: number): Float32Array {
     }
   }
   return out;
-}
-
-async function sha256(bytes: ArrayBuffer): Promise<string> {
-  const d = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-  return Array.from(d, (b) => b.toString(16).padStart(2, "0")).join("");
-}
-
-async function decode(bytes: ArrayBuffer): Promise<Float32Array[]> {
-  const ctx = new OfflineAudioContext(1, 1, RATE); // decodes and resamples to RATE
-  const buf = await ctx.decodeAudioData(bytes.slice(0));
-  return Array.from({ length: Math.min(2, buf.numberOfChannels) }, (_, c) => buf.getChannelData(c));
-}
-
-// ---------- IndexedDB store of local originals ----------
-
-function openStore(): Promise<IDBDatabase> {
-  return new Promise((ok, err) => {
-    const r = indexedDB.open("daw-media", 1);
-    r.onupgradeneeded = () => r.result.createObjectStore("files");
-    r.onsuccess = () => ok(r.result);
-    r.onerror = () => err(r.error);
-  });
 }
 
 // ---------- Synthesized demo stems ----------
@@ -127,67 +107,109 @@ export function synthesize(blob: string): Float32Array | null {
 
 export class Media {
   private audio = new Map<string, Audio>();
+  private waves = new Map<string, Wave>();
   private names = new Map<string, string>();
+  private mine = new Set<string>(); // imported or recorded here
   private loading = new Map<string, Promise<void>>();
   private listeners: ((hash: string) => void)[] = [];
-  private db: Promise<IDBDatabase> = openStore();
+  private opened = "";
+
+  constructor(private pipe: MediaPipeline) {
+    pipe.addEventListener("peaks", (e) => void this.loadPeaks((e as CustomEvent<{ hash: string }>).detail.hash));
+    pipe.addEventListener("pcm", (e) => void this.loadPcm((e as CustomEvent<{ hash: string }>).detail.hash));
+    pipe.addEventListener("state", (e) => this.notify((e as CustomEvent<{ hash: string }>).detail.hash));
+  }
 
   onReady(cb: (hash: string) => void) { this.listeners.push(cb); }
+  private notify(hash: string) { for (const cb of this.listeners) cb(hash); }
+
   get(hash: string): Audio | undefined { return this.audio.get(hash); }
+  wave(hash: string): Wave | undefined { return this.waves.get(hash); }
   name(hash: string): string | undefined { return this.names.get(hash); }
+  state(hash: string): BlobStatus | undefined { return hash.startsWith("gen:") ? undefined : this.pipe.state(hash); }
   local(): { hash: string; name: string; frames: number }[] {
-    return [...this.audio.entries()].filter(([h]) => !h.startsWith("gen:"))
-      .map(([hash, a]) => ({ hash, name: this.names.get(hash) ?? hash.slice(0, 8), frames: a.frames }));
+    return [...this.mine].map((hash) => ({ hash, name: this.names.get(hash) ?? hash.slice(0, 8), frames: this.audio.get(hash)?.frames ?? 0 }));
   }
 
-  private put(hash: string, channels: Float32Array[]) {
-    const frames = channels[0]?.length ?? 0;
-    this.audio.set(hash, { channels, frames, peaks: overview(channels, frames) });
-    for (const cb of this.listeners) cb(hash);
+  /** Cold open (CD-84): what the project shows, nearest the playhead first. Cheap to call often. */
+  open(items: OpenItem[]) {
+    const real = items.filter((i) => !i.hash.startsWith("gen:"));
+    const key = real.map((i) => `${i.hash}${i.visible ? 1 : 0}`).sort().join();
+    if (key === this.opened) return;
+    this.opened = key;
+    this.pipe.open(real);
   }
 
-  /** Makes the audio for `hash` available if this device can: demo stems or local originals. */
+  /** Makes the audio for `hash` playable if this browser has it: demo stems, local originals or cached proxies. */
   ensure(hash: string): Promise<void> {
     if (this.audio.has(hash)) return Promise.resolve();
     let p = this.loading.get(hash);
     if (p) return p;
-    p = (async () => {
-      if (hash.startsWith("gen:")) {
-        const pcm = synthesize(hash);
-        if (pcm) this.put(hash, [pcm]);
-        return;
-      }
-      const db = await this.db;
-      const rec = await new Promise<{ name: string; bytes: ArrayBuffer } | undefined>((ok, err) => {
-        const r = db.transaction("files").objectStore("files").get(hash);
-        r.onsuccess = () => ok(r.result);
-        r.onerror = () => err(r.error);
-      });
-      if (!rec) return; // not on this device: the clip waits for its audio
-      this.names.set(hash, rec.name);
-      this.put(hash, await decode(rec.bytes));
-    })().catch((e) => console.warn("media", hash, e));
-    this.loading.set(hash, p);
+    p = hash.startsWith("gen:")
+      ? Promise.resolve().then(() => {
+          const pcm = synthesize(hash);
+          if (pcm) this.putPcm(hash, [pcm]);
+        })
+      : Promise.all([this.loadPeaks(hash), this.loadPcm(hash)]).then(() => {});
+    this.loading.set(hash, p.catch((e) => console.warn("media", hash, e)));
     return p;
+  }
+
+  private putPcm(hash: string, channels: Float32Array[]) {
+    const frames = channels[0]?.length ?? 0;
+    this.audio.set(hash, { channels, frames, version: (this.audio.get(hash)?.version ?? 0) + 1 });
+    if (!this.waves.has(hash)) this.waves.set(hash, { peaks: overview(channels, frames), perPeak: PEAK_FRAMES });
+    this.notify(hash);
+  }
+
+  private async loadPeaks(hash: string) {
+    const p = await this.pipe.peaks(hash);
+    if (!p || !p.levels.length) return;
+    // The finest level; the canvas picks columns from it.
+    const l = p.levels[0];
+    const out = new Float32Array(l.count);
+    for (let i = 0; i < l.count; i++) {
+      let m = 0;
+      for (let c = 0; c < p.channels; c++) {
+        const k = (i * p.channels + c) * 2;
+        m = Math.max(m, -l.data[k], l.data[k + 1]);
+      }
+      out[i] = m / 127;
+    }
+    this.waves.set(hash, { peaks: out, perPeak: (l.framesPerPeak * RATE) / p.rate });
+    this.notify(hash);
+  }
+
+  private async loadPcm(hash: string) {
+    const meta = await this.pipe.meta(hash);
+    if (!meta) return;
+    this.remember(meta);
+    const frames = Math.ceil((meta.frames * RATE) / meta.rate);
+    const r = await this.pipe.pcm(hash, 0, frames);
+    if (r?.channels.length) this.putPcm(hash, r.channels.slice(0, 2));
+  }
+
+  private remember(meta: Meta) {
+    const name = meta.name.replace(/\.[^.]+$/, "");
+    if (name) this.names.set(meta.hash, name);
   }
 
   async importFiles(files: File[]): Promise<MediaInfo[]> {
     const out: MediaInfo[] = [];
-    for (const file of files) {
-      const bytes = await file.arrayBuffer();
-      const hash = await sha256(bytes);
-      const name = file.name.replace(/\.[^.]+$/, "");
-      try {
-        const channels = this.audio.get(hash)?.channels ?? await decode(bytes);
-        const db = await this.db;
-        db.transaction("files", "readwrite").objectStore("files").put({ name, bytes }, hash);
-        this.names.set(hash, name);
-        if (!this.audio.has(hash)) this.put(hash, channels);
-        out.push({ hash, name, rate: RATE, channels: channels.length, frames: channels[0].length });
-      } catch (e) {
-        console.warn("import failed", file.name, e);
-      }
+    for (const r of await this.pipe.importFiles(files)) {
+      if ("error" in r) { console.warn("import failed", r.file.name, r.error); continue; }
+      out.push(await this.added(r.meta));
     }
     return out;
+  }
+
+  /** A recorded take, already imported by the recorder. */
+  added(meta: Meta): Promise<MediaInfo> {
+    this.remember(meta);
+    this.mine.add(meta.hash);
+    return this.loadPcm(meta.hash).then(() => ({
+      hash: meta.hash, name: this.names.get(meta.hash) ?? "Audio", rate: RATE, channels: meta.channels,
+      frames: this.audio.get(meta.hash)?.frames ?? Math.ceil((meta.frames * RATE) / meta.rate),
+    }));
   }
 }

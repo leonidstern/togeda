@@ -8,7 +8,7 @@ import init from "loro-crdt/web/loro_wasm.js";
 import wasmUrl from "loro-crdt/web/loro_wasm_bg.wasm?url";
 import { accessToken, displayName, linkToken } from "../account";
 
-const JOIN = 1, JOINED = 2, UPDATE = 3, ACK = 4, REJECT = 5, PRESENCE = 6;
+const JOIN = 1, JOINED = 2, UPDATE = 3, ACK = 4, REJECT = 5, PRESENCE = 6, BLOB = 7;
 const R_MISSING_DEPS = 2, R_UNAUTHORIZED = 5;
 
 export type SyncOptions = {
@@ -42,6 +42,10 @@ export interface SyncClient<P extends { colorIdx: number }> {
   statusState(): string;
   /** Called (at most once per animation frame) after any doc, presence or status change. */
   onChange(cb: () => void): void;
+  /** media-jobs finished with a blob (BLOB frame JSON, for MediaPipeline.onBlobFrame). */
+  onBlob(cb: (json: string) => void): void;
+  /** Headers for the REST api: X-Dev-User in dev, else a fresh Supabase bearer token. */
+  auth(): Promise<Record<string, string>>;
   connect(): void;
 }
 
@@ -132,6 +136,7 @@ export async function openProject<P extends { colorIdx: number }>(
 
   // ---------- Change notification ----------
   const listeners: (() => void)[] = [];
+  const blobListeners: ((json: string) => void)[] = [];
   let rafPending = false;
   function changed() {
     if (rafPending) return;
@@ -266,6 +271,9 @@ export async function openProject<P extends { colorIdx: number }>(
       else { syncProblem = `Sync problem (${reason})`; changed(); }
     } else if (kind === PRESENCE) {
       presence.apply(body);
+    } else if (kind === BLOB) {
+      const json = new TextDecoder().decode(body);
+      for (const cb of blobListeners) cb(json);
     }
   }
 
@@ -302,13 +310,21 @@ export async function openProject<P extends { colorIdx: number }>(
     net: () => netState,
     unacked, statusText, statusState,
     onChange: (cb) => { listeners.push(cb); },
+    onBlob: (cb) => { blobListeners.push(cb); },
+    auth: async (): Promise<Record<string, string>> => {
+      const link = linkToken(opts.project);
+      const h: Record<string, string> = link ? { "X-Share-Link": link } : {};
+      if (opts.devUser) return { ...h, "X-Dev-User": opts.devUser };
+      const t = await accessToken();
+      return t ? { ...h, Authorization: `Bearer ${t}` } : h;
+    },
     connect,
   };
 }
 
 /** A read-only doc from a version snapshot (CD-71): same shape, no network. */
 export async function openSnapshot<P extends { colorIdx: number }>(
-  bytes: Uint8Array, initial: Omit<P, "colorIdx" | "user">,
+  project: string, devUser: string | null, bytes: Uint8Array, initial: Omit<P, "colorIdx" | "user">,
 ): Promise<SyncClient<P>> {
   await init({ module_or_path: wasmUrl });
   const doc = new LoroDoc();
@@ -327,6 +343,14 @@ export async function openSnapshot<P extends { colorIdx: number }>(
     statusText: () => "Earlier version, read-only",
     statusState: () => "saved",
     onChange: () => {},
+    onBlob: () => {},
+    auth: async () => {
+      const link = linkToken(project);
+      const h: Record<string, string> = link ? { "X-Share-Link": link } : {};
+      if (devUser) return { ...h, "X-Dev-User": devUser };
+      const t = await accessToken();
+      return t ? { ...h, Authorization: `Bearer ${t}` } : h;
+    },
     connect: () => {},
   };
 }

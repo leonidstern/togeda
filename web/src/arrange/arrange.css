@@ -97,6 +97,14 @@ body.no-sidebar #sidebar { display: none; }
 .tb.mute[aria-pressed="true"] { background: var(--yellow); color: #1c1c1e; }
 .tb.solo[aria-pressed="true"] { background: var(--accent); color: #fff; }
 .tb.arm { color: var(--red); }
+.tb.arm[aria-pressed="true"] { background: var(--red); color: #fff; }
+#record svg { fill: var(--red); }
+#record.on { background: var(--red); }
+#record.on svg { fill: #fff; animation: rec-blink 1s steps(2) infinite; }
+@keyframes rec-blink { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { #record.on svg { animation: none; } }
+#toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #2c2c2e; color: #f5f5f7;
+  border: 1px solid #48484a; border-radius: 8px; padding: 8px 14px; font-size: 12px; box-shadow: 0 6px 20px rgba(0,0,0,0.4); z-index: 20; }
 .knob { width: 18px; height: 18px; flex: none; }
 .knob circle { fill: none; stroke: var(--ctl); stroke-width: 2; }
 .knob line { stroke: #fff; stroke-width: 2; stroke-linecap: round; }

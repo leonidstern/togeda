@@ -5,6 +5,7 @@
 
 import { DEFAULT_FADE_FRAMES, Model } from "./model";
 import { Media } from "./media";
+import type { EngineHandle } from "../media/recorder";
 
 type DawArrange = {
   HEAPF32: Float32Array;
@@ -52,6 +53,8 @@ export class Engine {
     this.mod = await w.createDawArrange!();
   }
   get ready(): boolean { return !!this.mod; }
+  /** The module, for the recorder (web/src/media/recorder.ts). */
+  handle(): EngineHandle | null { return this.mod as unknown as EngineHandle | null; }
 
   /** Must run inside a user gesture. */
   start() {
@@ -62,16 +65,17 @@ export class Engine {
 
   private source(media: Media, hash: string | null): number {
     if (!this.mod || !hash) return -1;
-    const known = this.sourceIds.get(hash);
-    if (known !== undefined) return known;
     const a = media.get(hash);
     if (!a) return -1;
+    const key = `${hash}#${a.version}`; // a proxy is replaced by the original when it arrives
+    const known = this.sourceIds.get(key);
+    if (known !== undefined) return known;
     const id = this.mod._daw_source_new(a.frames, a.channels.length);
     if (id < 0) return -1;
     const base = this.mod._daw_source_data(id) >> 2;
     const heap = this.mod.HEAPF32; // read after the allocation: memory may have grown
     a.channels.forEach((ch, c) => heap.set(ch, base + c * a.frames));
-    this.sourceIds.set(hash, id);
+    this.sourceIds.set(key, id);
     return id;
   }
 

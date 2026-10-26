@@ -84,7 +84,12 @@ const lane = (p, i) => p.page.locator(".lane").nth(i).boundingBox();
   await A.page.waitForFunction((t) => Object.values(__daw.clips()).some((c) => c.span.t === t), track1, { timeout: 5000 });
   ok("B drags the clip to the next track and later, A sees the move", true);
 
-  const c2 = await A.page.locator(".clip").first().boundingBox();
+  // The view re-renders on the next frame after the change lands; wait for the moved clip's element.
+  let c2 = null;
+  for (let i = 0; i < 40 && !c2; i++) {
+    await sleep(50);
+    c2 = await A.page.locator(".clip").first().boundingBox().catch(() => null);
+  }
   const before = Object.values(await B.page.evaluate(() => __daw.clips()))[0].span.n;
   await A.page.mouse.move(c2.x + c2.width - 3, c2.y + 20);
   await A.page.mouse.down();

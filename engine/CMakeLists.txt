@@ -76,7 +76,7 @@ if(EMSCRIPTEN)
 
   # Arrangement view engine: daw::Player on the worklet thread, fed snapshots
   # by web/src/arrange/engine.ts. Output goes to web/public/engine/.
-  add_executable(daw_arrange src/arrange_main.cpp)
+  add_executable(daw_arrange src/arrange_main.cpp src/input_ring.cpp)
   target_link_libraries(daw_arrange PRIVATE daw_core)
   target_compile_options(daw_arrange PRIVATE -O3 -sWASM_WORKERS=1)
   target_link_options(daw_arrange PRIVATE
@@ -89,8 +89,8 @@ if(EMSCRIPTEN)
     -sALLOW_MEMORY_GROWTH=1
     -sINITIAL_MEMORY=256MB
     -sMAXIMUM_MEMORY=2GB
-    -sEXPORTED_FUNCTIONS=_daw_start,_daw_source_new,_daw_source_data,_daw_project_begin,_daw_project_track,_daw_project_clip,_daw_project_commit,_daw_play,_daw_stop,_daw_set_loop,_daw_playing,_daw_position,_daw_take_peak,_daw_quanta
-    -sEXPORTED_RUNTIME_METHODS=HEAPF32)
+    -sEXPORTED_FUNCTIONS=_daw_start,_daw_source_new,_daw_source_data,_daw_project_begin,_daw_project_track,_daw_project_clip,_daw_project_commit,_daw_play,_daw_stop,_daw_set_loop,_daw_playing,_daw_position,_daw_take_peak,_daw_quanta,_malloc,_free
+    -sEXPORTED_RUNTIME_METHODS=HEAPF32,emscriptenGetAudioObject)
 
   # First spike (engine-media.md): 32-track playback benchmark, served at /spike/.
   # Fixed 768 MB shared heap as in ENG-68. See spike/README.md.
