@@ -275,9 +275,10 @@ try {
     ok(got.size >= sig.l.length - chain.latency && energy > 0, `AU chain returns audio (${got.size} frames)`);
     b.send({ t: "params", track: "au", key: "d" });
     const params = await b.msg("params");
-    ok(params.list?.length > 0, `AUDelay parameters: ${params.list?.slice(0, 4).map((x) => x.name).join(", ")}`);
+    ok(params.list?.length > 0, `AUDelay parameters: ${params.list?.slice(0, 4).map((x) => x.name).join(", ") ?? JSON.stringify(params)}`);
     b.send({ t: "state", track: "au", key: "d" });
-    ok((await b.msg("state")).data?.length > 10, "AU state blob");
+    const st = await b.msg("state");
+    ok(st.data?.length > 10, `AU state blob ${st.data ? `${st.data.length} chars` : JSON.stringify(st)}`);
   }
 
   // A stranger with a made-up pairing.
