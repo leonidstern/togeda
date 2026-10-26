@@ -86,73 +86,55 @@ public:
         closeEditor();
         if (token_) [au_.parameterTree removeParameterObserver:token_];
         if (latencyObserver_) [au_ removeObserver:latencyObserver_ forKeyPath:@"latency"];
-        [au_ deallocateRenderResources];
+        if (initialized_) AudioUnitUninitialize(unit_.audioUnit);
         free(abl_);
     }
 
-    // Formats, maximum block, host timing; then render resources.
+    // Formats, maximum block, input callback and host timing on the unit itself, then
+    // initialise. Rendering goes through the C API (AudioUnitRender with our own input
+    // callback): AUAudioUnit's renderBlock on a version 2 unit wrapped by AVAudioUnit
+    // returns kAudioUnitErr_NoConnection, because the wrapper leaves its input unconnected.
     bool setup(int maxFrames, std::string& error) {
-        AVAudioFormat* fmt = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:rate_ channels:2];
-        NSError* err = nil;
+        AudioUnit u = unit_.audioUnit;
+        if (!u) {
+            error = "no Audio Unit instance";
+            return false;
+        }
         if (au_.inputBusses.count < 1 || au_.outputBusses.count < 1) {
             error = "not an effect with an audio input";
             return false;
         }
-        if (![au_.inputBusses[0] setFormat:fmt error:&err] || ![au_.outputBusses[0] setFormat:fmt error:&err]) {
+        AudioUnitUninitialize(u);
+        AVAudioFormat* fmt = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:rate_ channels:2];
+        const AudioStreamBasicDescription asbd = *fmt.streamDescription;
+        if (AudioUnitSetProperty(u, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0, &asbd, sizeof asbd) ||
+            AudioUnitSetProperty(u, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 0, &asbd, sizeof asbd)) {
             error = "this Audio Unit does not take stereo audio";
             return false;
         }
-        au_.maximumFramesToRender = AUAudioFrameCount(maxFrames);
-        AuPlugin* me = this;
-        au_.musicalContextBlock = ^BOOL(double* tempo, double* num, NSInteger* den, double* beat,
-                                        NSInteger* toNextBeat, double* downbeat) {
-          const BlockTime& t = me->time_;
-          const double beats = t.sample / t.rate * t.bpm / 60.0 * (t.sigDen / 4.0);
-          if (tempo) *tempo = t.bpm;
-          if (num) *num = t.sigNum;
-          if (den) *den = t.sigDen;
-          if (beat) *beat = beats;
-          if (toNextBeat) {
-              const double frac = beats - std::floor(beats);
-              *toNextBeat = frac == 0 ? 0 : NSInteger((1.0 - frac) * 60.0 / t.bpm * t.rate);
-          }
-          if (downbeat) *downbeat = std::floor(beats / t.sigNum) * t.sigNum;
-          return YES;
-        };
-        au_.transportStateBlock = ^BOOL(AUHostTransportStateFlags* flags, double* pos, double* cycleStart,
-                                        double* cycleEnd) {
-          const BlockTime& t = me->time_;
-          if (flags) {
-              *flags = AUHostTransportStateChanged;
-              if (t.playing) *flags |= AUHostTransportStateMoving;
-              if (t.looping) *flags |= AUHostTransportStateCycling;
-          }
-          if (pos) *pos = t.sample;
-          if (cycleStart) *cycleStart = 0;
-          if (cycleEnd) *cycleEnd = 0;
-          return YES;
-        };
-        if (![au_ allocateRenderResourcesAndReturnError:&err]) {
-            error = utf8(err.localizedDescription);
-            if (error.empty()) error = "could not start the Audio Unit";
+        const UInt32 maxSlice = UInt32(maxFrames);
+        AudioUnitSetProperty(u, kAudioUnitProperty_MaximumFramesPerSlice, kAudioUnitScope_Global, 0, &maxSlice,
+                             sizeof maxSlice);
+        AURenderCallbackStruct input = {&AuPlugin::pullInput, this};
+        if (OSStatus st = AudioUnitSetProperty(u, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0,
+                                               &input, sizeof input)) {
+            error = "could not connect the Audio Unit's input (" + std::to_string(int(st)) + ")";
             return false;
         }
-        render_ = au_.renderBlock;
-        pull_ = ^AUAudioUnitStatus(AudioUnitRenderActionFlags*, const AudioTimeStamp*, AUAudioFrameCount n,
-                                  NSInteger, AudioBufferList* in) {
-          for (UInt32 c = 0; c < in->mNumberBuffers && c < 2; ++c) {
-              const float* src = me->in_[c];
-              if (!in->mBuffers[c].mData) {
-                  in->mBuffers[c].mData = const_cast<float*>(src);
-              } else {
-                  memcpy(in->mBuffers[c].mData, src, n * sizeof(float));
-              }
-              in->mBuffers[c].mDataByteSize = n * sizeof(float);
-          }
-          return noErr;
-        };
+        HostCallbackInfo host = {};
+        host.hostUserData = this;
+        host.beatAndTempoProc = &AuPlugin::beatAndTempo;
+        host.musicalTimeLocationProc = &AuPlugin::musicalTime;
+        host.transportStateProc2 = &AuPlugin::transport;
+        AudioUnitSetProperty(u, kAudioUnitProperty_HostCallbacks, kAudioUnitScope_Global, 0, &host, sizeof host);
+        if (OSStatus st = AudioUnitInitialize(u)) {
+            error = "could not start the Audio Unit (" + std::to_string(int(st)) + ")";
+            return false;
+        }
+        initialized_ = true;
 
         // Parameters, by index for the browser.
+        AuPlugin* me = this;
         params_ = au_.parameterTree.allParameters ?: @[];
         for (NSUInteger i = 0; i < params_.count; ++i) index_[params_[i].address] = int(i);
         token_ = [au_.parameterTree tokenByAddingParameterObserver:^(AUParameterAddress address, AUValue) {
@@ -170,7 +152,7 @@ public:
     int latency() override { return int(std::lround(au_.latency * rate_)); }
     double tailSeconds() override { return au_.tailTime; }
     void reset() override {
-        [au_ reset];
+        AudioUnitReset(unit_.audioUnit, kAudioUnitScope_Global, 0);
         sampleTime_ = 0;
     }
 
@@ -188,7 +170,7 @@ public:
         ts.mSampleTime = sampleTime_;
         ts.mFlags = kAudioTimeStampSampleTimeValid;
         AudioUnitRenderActionFlags flags = 0;
-        const AUAudioUnitStatus st = render_(&flags, &ts, AUAudioFrameCount(frames), 0, abl_, pull_);
+        const OSStatus st = AudioUnitRender(unit_.audioUnit, &flags, &ts, 0, UInt32(frames), abl_);
         sampleTime_ += frames;
         if (st != noErr) {  // leave the dry audio
             if (!renderFailed_.exchange(true)) std::fprintf(stderr, "AU render failed: %d\n", int(st));
@@ -197,6 +179,51 @@ public:
         float* dst[2] = {left, right};
         for (int c = 0; c < 2; ++c)
             if (abl_->mBuffers[c].mData != dst[c]) memcpy(dst[c], abl_->mBuffers[c].mData, size_t(frames) * sizeof(float));
+    }
+
+    // The unit pulls the block being processed.
+    static OSStatus pullInput(void* ref, AudioUnitRenderActionFlags*, const AudioTimeStamp*, UInt32, UInt32 n,
+                              AudioBufferList* io) {
+        auto* me = static_cast<AuPlugin*>(ref);
+        for (UInt32 c = 0; c < io->mNumberBuffers && c < 2; ++c) {
+            if (!io->mBuffers[c].mData) io->mBuffers[c].mData = const_cast<float*>(me->in_[c]);
+            else memcpy(io->mBuffers[c].mData, me->in_[c], n * sizeof(float));
+            io->mBuffers[c].mDataByteSize = n * sizeof(float);
+        }
+        return noErr;
+    }
+    double beats() const { return time_.sample / time_.rate * time_.bpm / 60.0 * (time_.sigDen / 4.0); }
+    static OSStatus beatAndTempo(void* ref, Float64* beat, Float64* tempo) {
+        auto* me = static_cast<AuPlugin*>(ref);
+        if (beat) *beat = me->beats();
+        if (tempo) *tempo = me->time_.bpm;
+        return noErr;
+    }
+    static OSStatus musicalTime(void* ref, UInt32* toNextBeat, Float32* num, UInt32* den, Float64* downbeat) {
+        auto* me = static_cast<AuPlugin*>(ref);
+        const BlockTime& t = me->time_;
+        const double b = me->beats();
+        if (toNextBeat) {
+            const double frac = b - std::floor(b);
+            *toNextBeat = frac == 0 ? 0 : UInt32((1.0 - frac) * 60.0 / t.bpm * t.rate);
+        }
+        if (num) *num = Float32(t.sigNum);
+        if (den) *den = UInt32(t.sigDen);
+        if (downbeat) *downbeat = std::floor(b / t.sigNum) * t.sigNum;
+        return noErr;
+    }
+    static OSStatus transport(void* ref, Boolean* playing, Boolean* recording, Boolean* changed, Float64* sample,
+                              Boolean* cycling, Float64* cycleStart, Float64* cycleEnd) {
+        auto* me = static_cast<AuPlugin*>(ref);
+        const BlockTime& t = me->time_;
+        if (playing) *playing = t.playing;
+        if (recording) *recording = false;
+        if (changed) *changed = false;
+        if (sample) *sample = t.sample;
+        if (cycling) *cycling = t.looping;
+        if (cycleStart) *cycleStart = 0;
+        if (cycleEnd) *cycleEnd = 0;
+        return noErr;
     }
 
     std::vector<ParamInfo> params() override {
@@ -227,6 +254,12 @@ public:
         const double range = p.maxValue - p.minValue;
         v = range > 0 ? float((p.value - p.minValue) / range) : 0.0f;
         text = utf8([p stringFromValue:nil]);
+        if (text.empty()) {  // version 2 units often leave it to the host
+            char buf[64];
+            std::snprintf(buf, sizeof buf, "%.3g", double(p.value));
+            text = buf;
+            if (p.unitName.length) text += " " + utf8(p.unitName);
+        }
         return true;
     }
 
@@ -331,8 +364,7 @@ private:
     AVAudioUnit* unit_;
     AUAudioUnit* au_;
     double rate_;
-    AURenderBlock render_;
-    AURenderPullInputBlock pull_;
+    bool initialized_ = false;
     AudioBufferList* abl_ = nullptr;
     std::vector<float> out_[2];
     const float* in_[2] = {nullptr, nullptr};
