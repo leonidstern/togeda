@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(daw_engine CXX)
+project(daw_engine C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -13,12 +13,55 @@ else()
   target_compile_options(daw_core PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
+
+# ---------- Media library (decode, peaks, proxies, takes, calibration) ----------
+# Codecs come as release tarballs pinned by hash. Licences: dr_libs MIT-0
+# (vendored), libopus BSD-3, libFLAC BSD-3.
+include(FetchContent)
+set(BUILD_SHARED_LIBS OFF)
+set(OPUS_BUILD_PROGRAMS OFF CACHE BOOL "" FORCE)
+set(OPUS_BUILD_TESTING OFF CACHE BOOL "" FORCE)
+set(OPUS_INSTALL_PKG_CONFIG_MODULE OFF CACHE BOOL "" FORCE)
+set(OPUS_INSTALL_CMAKE_CONFIG_MODULE OFF CACHE BOOL "" FORCE)
+set(BUILD_CXXLIBS OFF CACHE BOOL "" FORCE)
+set(BUILD_PROGRAMS OFF CACHE BOOL "" FORCE)
+set(BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
+set(BUILD_DOCS OFF CACHE BOOL "" FORCE)
+set(WITH_OGG OFF CACHE BOOL "" FORCE)
+set(INSTALL_MANPAGES OFF CACHE BOOL "" FORCE)
+set(INSTALL_PKGCONFIG_MODULES OFF CACHE BOOL "" FORCE)
+set(INSTALL_CMAKE_CONFIG_MODULE OFF CACHE BOOL "" FORCE)
+if(EMSCRIPTEN)
+  set(OPUS_DISABLE_INTRINSICS ON CACHE BOOL "" FORCE)
+  set(OPUS_STACK_PROTECTOR OFF CACHE BOOL "" FORCE)
+  set(OPUS_FORTIFY_SOURCE OFF CACHE BOOL "" FORCE)
+  set(WITH_STACK_PROTECTOR OFF CACHE BOOL "" FORCE)
+  set(WITH_FORTIFY_SOURCE OFF CACHE BOOL "" FORCE)
+  set(WITH_AVX OFF CACHE BOOL "" FORCE)
+endif()
+FetchContent_Declare(opus
+  URL https://github.com/xiph/opus/releases/download/v1.5.2/opus-1.5.2.tar.gz
+  URL_HASH SHA256=65c1d2f78b9f2fb20082c38cbe47c951ad5839345876e46941612ee87f9a7ce1
+  DOWNLOAD_EXTRACT_TIMESTAMP ON)
+FetchContent_Declare(flac
+  URL https://github.com/xiph/flac/releases/download/1.4.3/flac-1.4.3.tar.xz
+  URL_HASH SHA256=6c58e69cd22348f441b861092b825e591d0b822e106de6eb0ee4d05d27205b70
+  DOWNLOAD_EXTRACT_TIMESTAMP ON)
+FetchContent_MakeAvailable(opus flac)
+
+add_library(daw_media STATIC
+  src/media/sha256.cpp src/media/decode.cpp src/media/peaks.cpp src/media/resample.cpp
+  src/media/proxy.cpp src/media/flac.cpp src/media/calibrate.cpp)
+target_include_directories(daw_media PUBLIC include PRIVATE third_party/dr_libs)
+target_link_libraries(daw_media PRIVATE opus FLAC)
+
 if(EMSCRIPTEN)
   # Browser build: emcmake cmake -B build-wasm && cmake --build build-wasm
   # Output daw_engine.js + .wasm, copied into web/public/engine/ by the web build.
   # -sWASM_WORKERS at compile time turns on atomics and shared memory.
   target_compile_options(daw_core PRIVATE -sWASM_WORKERS=1)
-  add_executable(daw_engine src/wasm_main.cpp)
+  add_executable(daw_engine src/wasm_main.cpp src/input_ring.cpp)
   target_link_libraries(daw_engine PRIVATE daw_core)
   target_compile_options(daw_engine PRIVATE -sWASM_WORKERS=1)
   target_link_options(daw_engine PRIVATE
@@ -27,8 +70,8 @@ if(EMSCRIPTEN)
     -sMODULARIZE=1
     -sEXPORT_NAME=createDawEngine
     -sENVIRONMENT=web,worker
-    -sEXPORTED_FUNCTIONS=_daw_start,_daw_set_gain,_daw_quanta
-    -sEXPORTED_RUNTIME_METHODS=ccall
+    -sEXPORTED_FUNCTIONS=_daw_start,_daw_set_gain,_daw_quanta,_malloc,_free
+    -sEXPORTED_RUNTIME_METHODS=ccall,HEAPF32,emscriptenGetAudioObject
     -sINITIAL_MEMORY=64MB)
 
   # First spike (engine-media.md): 32-track playback benchmark, served at /spike/.
@@ -44,10 +87,34 @@ if(EMSCRIPTEN)
     -sSTACK_SIZE=256KB
     -sEXPORTED_FUNCTIONS=_main,_malloc
     -sEXPORTED_RUNTIME_METHODS=HEAPU32,HEAPF32)
+
+  # Media worker module (media.wasm): a plain module in a dedicated Worker,
+  # copied to web/public/engine/ next to the engine.
+  add_executable(daw_media_wasm src/media_wasm.cpp)
+  target_link_libraries(daw_media_wasm PRIVATE daw_media)
+  set_target_properties(daw_media_wasm PROPERTIES OUTPUT_NAME daw_media)
+  target_compile_options(daw_media_wasm PRIVATE -O3)
+  target_link_options(daw_media_wasm PRIVATE
+    -O3
+    -sMODULARIZE=1
+    -sEXPORT_NAME=createDawMedia
+    -sEXPORT_ES6=1
+    -sENVIRONMENT=worker
+    -sALLOW_MEMORY_GROWTH=1
+    -sMAXIMUM_MEMORY=4GB
+    -sEXPORTED_FUNCTIONS=_malloc,_free
+    -sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAPF32,HEAPU32)
 else()
   # Native build: tests now; server renders and the v2 connector later.
   enable_testing()
   add_executable(mixer_test tests/mixer_test.cpp)
   target_link_libraries(mixer_test PRIVATE daw_core)
   add_test(NAME mixer_test COMMAND mixer_test)
+  add_executable(media_test tests/media_test.cpp)
+  target_link_libraries(media_test PRIVATE daw_media)
+  add_test(NAME media_test COMMAND media_test)
+
+  # Server tool for media-jobs (CD-79): probe, peaks and proxy in one pass.
+  add_executable(daw-media tools/daw_media.cpp)
+  target_link_libraries(daw-media PRIVATE daw_media)
 endif()

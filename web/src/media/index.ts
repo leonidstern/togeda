@@ -1,0 +1,416 @@
+// Audio pipeline for the shell (collab-data.md section 9, engine-media.md
+// sections 10 and 11). One MediaPipeline per open project:
+//
+//   importFiles(files)   drag-in: hash, keep the original in OPFS, decode at
+//                        the device rate, build peaks, then claim and upload
+//                        in the background (CD-77). Resolves before upload.
+//   open(items)          cold open (CD-84): peaks for visible clips, then Opus
+//                        proxies, then originals, nearest the playhead first,
+//                        6 requests at a time. Call again to reprioritise.
+//   peaks(hash)          ENG-59 levels, local or fetched.
+//   pcm(hash, start, n)  decoded frames at the device rate, per channel:
+//                        the original if decoded, else the proxy.
+//   state(hash)          CD-86 state for the clip badge.
+//   onBlobFrame(json)    feed the relay's BLOB frames (proto.rs) here.
+//
+// Events (EventTarget, CustomEvent detail): "state" {hash, ...BlobStatus},
+// "peaks" {hash}, "pcm" {hash, quality} when better audio becomes available.
+
+import type { Calibration, Meta, PcmResult, Reply, RequestBody } from "./protocol";
+import { idb, uploadBlob, type UploadAnswer } from "./upload";
+
+export type { Calibration, Meta, PcmResult } from "./protocol";
+
+export type BlobState = "local" | "uploading" | "verifying" | "ready" | "waiting" | "failed" | "invalid";
+
+export interface BlobStatus {
+  state: BlobState;
+  /** 0-1 while uploading. */
+  progress?: number;
+  /** "Upload failed" detail, or why the file is invalid. */
+  error?: string;
+  /** Who has the missing audio, for "Waiting for audio from {name}" (PUX-52). */
+  holderName?: string;
+}
+
+export interface MediaOptions {
+  /** REST api base, e.g. https://api.example (no trailing slash). */
+  api: string;
+  /** Media edge base (CD-83). */
+  media: string;
+  project: string;
+  /** Device rate: AudioContext.sampleRate. */
+  rate: number;
+  /** Auth headers for the api: Authorization or, in dev, X-Dev-User. */
+  auth(): Promise<Record<string, string>>;
+}
+
+export interface Peaks {
+  rate: number;
+  channels: number;
+  frames: number;
+  /** Coarsest last. data holds [min, max] int8 pairs, channels interleaved per peak. */
+  levels: { framesPerPeak: number; count: number; data: Int8Array }[];
+}
+
+export function parsePeaks(b: Uint8Array): Peaks | null {
+  const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  if (b.length < 24 || String.fromCharCode(...b.subarray(0, 4)) !== "PKS1") return null;
+  const channels = v.getUint32(8, true);
+  const n = v.getUint32(20, true);
+  const levels: Peaks["levels"] = [];
+  let at = 24 + n * 8;
+  for (let l = 0; l < n; l++) {
+    const framesPerPeak = v.getUint32(24 + l * 8, true);
+    const count = v.getUint32(28 + l * 8, true);
+    const len = count * channels * 2;
+    levels.push({ framesPerPeak, count, data: new Int8Array(b.buffer, b.byteOffset + at, len) });
+    at += len;
+  }
+  return {
+    rate: v.getUint32(4, true),
+    channels,
+    frames: v.getUint32(12, true) + v.getUint32(16, true) * 2 ** 32,
+    levels,
+  };
+}
+
+/** One clip's priority for open(): distance from the playhead in seconds. */
+export interface OpenItem {
+  hash: string;
+  distance: number;
+  visible: boolean;
+}
+
+type Task = { phase: 0 | 1 | 2; hash: string; distance: number };
+
+const PARALLEL = 6;
+const POLL_MS = 2000;
+
+export class MediaPipeline extends EventTarget {
+  private worker: Worker;
+  private ready: Promise<void>;
+  private nextId = 1;
+  private calls = new Map<number, { ok(v: unknown): void; err(e: Error): void; progress?(p: { phase: string; done: number }): void }>();
+  private status = new Map<string, BlobStatus>();
+  private memory = new Map<string, Blob>(); // originals when OPFS is missing
+  private tokens = new Map<string, { token: string; expires: number }>();
+  private queue: Task[] = [];
+  private running = 0;
+  private loaded = new Set<string>(); // `${phase}:${hash}` started or done
+  private deferred: Task[] = []; // failed because the blob was not ready yet
+  private poller = 0;
+
+  constructor(private opts: MediaOptions) {
+    super();
+    this.worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
+    this.ready = new Promise((ok, err) => {
+      this.calls.set(0, { ok: () => ok(), err });
+      this.worker.onerror = (e) => err(new Error(e.message || "media worker failed to start"));
+    });
+    this.worker.onmessage = (ev: MessageEvent<Reply>) => {
+      const r = ev.data;
+      const c = this.calls.get(r.id);
+      if (!c) return;
+      if ("progress" in r) return c.progress?.(r.progress);
+      this.calls.delete(r.id);
+      if ("error" in r) c.err(new Error(r.error));
+      else c.ok(r.result);
+    };
+    addEventListener("online", () => void this.resumePending());
+    void this.ready.then(() => this.resumePending());
+  }
+
+  private async call<T>(req: RequestBody, transfer: Transferable[] = [], progress?: (p: { phase: string; done: number }) => void): Promise<T> {
+    await this.ready;
+    const id = this.nextId++;
+    return new Promise<T>((ok, err) => {
+      this.calls.set(id, { ok: ok as (v: unknown) => void, err, progress });
+      this.worker.postMessage({ ...req, id }, transfer);
+    });
+  }
+
+  private async api<T>(path: string, body: unknown): Promise<T> {
+    const res = await fetch(`${this.opts.api}${path}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...(await this.opts.auth()) },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) throw new Error(`${path}: ${res.status}`);
+    return (await res.json()) as T;
+  }
+
+  private set(hash: string, s: BlobStatus): void {
+    this.status.set(hash, s);
+    this.dispatchEvent(new CustomEvent("state", { detail: { hash, ...s } }));
+    if (s.state === "verifying" || s.state === "waiting") this.poll();
+  }
+
+  state(hash: string): BlobStatus | undefined {
+    return this.status.get(hash);
+  }
+
+  // ---------- Import and upload ----------
+
+  /** Imports dropped files. Each result is the file's meta or an error. */
+  async importFiles(
+    files: File[],
+    onProgress?: (file: File, phase: string, done: number) => void,
+  ): Promise<({ file: File; meta: Meta } | { file: File; error: string })[]> {
+    const out = [];
+    for (const file of files) {
+      if (file.size > 2_000_000_000) {
+        out.push({ file, error: "File is larger than 2 GB" });
+        continue;
+      }
+      try {
+        const r = await this.call<{ meta: Meta; persistent: boolean }>(
+          { op: "import", blob: file, name: file.name, rate: this.opts.rate },
+          [],
+          (p) => onProgress?.(file, p.phase, p.done),
+        );
+        if (!r.persistent) this.memory.set(r.meta.hash, file);
+        out.push({ file, meta: r.meta });
+        this.dispatchEvent(new CustomEvent("peaks", { detail: { hash: r.meta.hash } }));
+        await this.queueUpload(r.meta.hash, r.meta.name, r.meta.size);
+      } catch (e) {
+        out.push({ file, error: e instanceof Error ? e.message : String(e) });
+      }
+    }
+    return out;
+  }
+
+  /** Imports a recorded take (mono or stereo float, interleaved) as 24-bit FLAC (ENG-80). */
+  async importTake(pcm: Float32Array, channels: number, name: string): Promise<Meta> {
+    const r = await this.call<{ meta: Meta; persistent: boolean }>(
+      { op: "take", pcm, rate: this.opts.rate, channels, name },
+      [pcm.buffer],
+    );
+    if (!r.persistent) {
+      const flac = await this.call<Blob | null>({ op: "original", hash: r.meta.hash });
+      if (flac) this.memory.set(r.meta.hash, flac);
+    }
+    this.dispatchEvent(new CustomEvent("peaks", { detail: { hash: r.meta.hash } }));
+    await this.queueUpload(r.meta.hash, r.meta.name, r.meta.size);
+    return r.meta;
+  }
+
+  // Pending uploads survive reloads; they are retried at start and when
+  // the browser comes back online (CD-77).
+  private async queueUpload(hash: string, name: string, size: number): Promise<void> {
+    await idb("pending", "readwrite", (s) => s.put({ project: this.opts.project, name, size }, hash));
+    this.set(hash, { state: "local" });
+    void this.upload(hash, size);
+  }
+
+  private uploading = new Set<string>();
+
+  private async upload(hash: string, size: number): Promise<void> {
+    if (this.uploading.has(hash) || !navigator.onLine) return;
+    this.uploading.add(hash);
+    try {
+      const check = await this.api<{ files: Record<string, UploadAnswer | { action: "have" } | { action: "refused"; reason: string }> }>(
+        "/v1/blobs/check",
+        { project: this.opts.project, files: [{ hash, size }] },
+      );
+      const a = check.files[hash];
+      if (a.action === "refused") {
+        this.set(hash, { state: a.reason === "invalid" ? "invalid" : "failed", error: a.reason });
+        await idb("pending", "readwrite", (s) => s.delete(hash));
+        return;
+      }
+      if (a.action === "upload") {
+        const blob = this.memory.get(hash) ?? (await this.call<Blob | null>({ op: "original", hash }));
+        if (!blob) throw new Error("the original is no longer in this browser");
+        this.set(hash, { state: "uploading", progress: 0 });
+        await uploadBlob(this.opts.media, blob, a, (p) => this.set(hash, { state: "uploading", progress: p }));
+        await this.api(`/v1/blobs/${hash}/complete`, { upload: a.upload });
+        this.set(hash, { state: "verifying" });
+      } else {
+        this.set(hash, { state: "ready" });
+      }
+      await idb("pending", "readwrite", (s) => s.delete(hash));
+    } catch (e) {
+      this.set(hash, { state: "failed", error: e instanceof Error ? e.message : String(e) });
+    } finally {
+      this.uploading.delete(hash);
+    }
+  }
+
+  /** Retries every pending upload of this project. */
+  async resumePending(): Promise<void> {
+    const keys = await idb<IDBValidKey[]>("pending", "readonly", (s) => s.getAllKeys());
+    for (const k of keys) {
+      const p = await idb<{ project: string; size: number } | undefined>("pending", "readonly", (s) => s.get(k));
+      if (p?.project === this.opts.project) void this.upload(String(k), p.size);
+    }
+  }
+
+  /** A BLOB frame from the relay: media-jobs finished with a hash. */
+  onBlobFrame(json: string): void {
+    const n = JSON.parse(json) as { hash: string; state: "ready" | "invalid" | "failed"; error?: string };
+    if (n.state === "ready") {
+      // Possession is per project (CD-80): ask the api what this project may read.
+      void this.refresh([n.hash]);
+    } else {
+      this.set(n.hash, { state: n.state, error: n.error ?? undefined });
+    }
+  }
+
+  /** Asks the api for the state of hashes (CD-86) and updates them. */
+  async refresh(hashes: string[]): Promise<void> {
+    if (!hashes.length) return;
+    const r = await this.api<{ blobs: Record<string, { state: string; holderName: string | null; error: string | null }> }>(
+      "/v1/blobs/status",
+      { project: this.opts.project, hashes },
+    );
+    for (const [hash, b] of Object.entries(r.blobs)) {
+      const mine = this.status.get(hash)?.state;
+      const state: BlobState =
+        b.state === "ready" ? "ready"
+        : b.state === "invalid" ? "invalid"
+        : b.state === "failed" ? "failed"
+        : mine === "verifying" || mine === "uploading" || mine === "local" ? mine
+        : "waiting";
+      const prev = this.status.get(hash);
+      if (prev?.state !== state) {
+        this.set(hash, { state, error: b.error ?? undefined, holderName: b.holderName ?? undefined });
+        if (state === "ready") {
+          this.queue.push(...this.deferred.filter((d) => d.hash === hash));
+          this.deferred = this.deferred.filter((d) => d.hash !== hash);
+          this.queue.sort((a, b) => a.phase - b.phase || a.distance - b.distance);
+          this.kick();
+        }
+      }
+    }
+  }
+
+  // Polls while something is verifying or waiting, in case a BLOB frame
+  // was missed (no relay connection, reconnect gap).
+  private poll(): void {
+    if (this.poller) return;
+    this.poller = window.setInterval(() => {
+      const open = [...this.status].filter(([, s]) => s.state === "verifying" || s.state === "waiting");
+      if (!open.length) {
+        clearInterval(this.poller);
+        this.poller = 0;
+        return;
+      }
+      void this.refresh(open.map(([h]) => h)).catch(() => {});
+    }, POLL_MS);
+  }
+
+  // ---------- Download and cold open ----------
+
+  private async token(hash: string): Promise<string | null> {
+    const t = this.tokens.get(hash);
+    if (t && t.expires * 1000 > Date.now() + 60_000) return t.token;
+    const pending = [hash, ...[...this.queue].map((q) => q.hash)].filter((h, i, a) => a.indexOf(h) === i).slice(0, 200);
+    const r = await this.api<{ expires: number; tokens: Record<string, string> }>("/v1/blobs/tokens", {
+      project: this.opts.project,
+      hashes: pending,
+    });
+    for (const [h, token] of Object.entries(r.tokens)) this.tokens.set(h, { token, expires: r.expires });
+    return this.tokens.get(hash)?.token ?? null;
+  }
+
+  private async download(hash: string, suffix: string): Promise<Response | null> {
+    const token = await this.token(hash);
+    if (!token) return null;
+    const res = await fetch(`${this.opts.media}/${hash}${suffix}`, { headers: { "X-Media-Token": token } });
+    return res.ok ? res : null;
+  }
+
+  async peaks(hash: string): Promise<Peaks | null> {
+    let bytes = await this.call<Uint8Array | null>({ op: "peaks", hash });
+    if (!bytes) {
+      const res = await this.download(hash, "/peaks-v1").catch(() => null);
+      if (!res) return null;
+      bytes = new Uint8Array(await res.arrayBuffer());
+      await this.call({ op: "storePeaks", hash, bytes: bytes.slice() });
+    }
+    return parsePeaks(bytes);
+  }
+
+  pcm(hash: string, start: number, frames: number): Promise<PcmResult | null> {
+    return this.call<PcmResult | null>({ op: "pcm", hash, rate: this.opts.rate, start, frames });
+  }
+
+  /** Cold open (CD-84): set what the project shows; loading starts at once. */
+  open(items: OpenItem[]): void {
+    const tasks: Task[] = [];
+    for (const it of items) {
+      if (it.visible) tasks.push({ phase: 0, hash: it.hash, distance: it.distance });
+      tasks.push({ phase: 1, hash: it.hash, distance: it.distance });
+      tasks.push({ phase: 2, hash: it.hash, distance: it.distance });
+    }
+    this.deferred = [];
+    this.queue = tasks
+      .filter((t) => !this.loaded.has(`${t.phase}:${t.hash}`))
+      .sort((a, b) => a.phase - b.phase || a.distance - b.distance);
+    this.kick();
+    // Learn which blobs are still on their way (holder, failures).
+    const hashes = [...new Set(items.map((i) => i.hash))].filter((h) => !this.status.has(h));
+    void this.refresh(hashes).catch(() => {});
+  }
+
+  private kick(): void {
+    while (this.running < PARALLEL && this.queue.length) {
+      const t = this.queue.shift()!;
+      const key = `${t.phase}:${t.hash}`;
+      if (this.loaded.has(key)) continue;
+      this.loaded.add(key);
+      this.running++;
+      void this.load(t)
+        .catch(() => {
+          // Retried when refresh() sees the blob ready, or on the next open().
+          this.loaded.delete(key);
+          this.deferred.push(t);
+        })
+        .finally(() => {
+          this.running--;
+          this.kick();
+        });
+    }
+  }
+
+  private async load(t: Task): Promise<void> {
+    const meta = await this.call<Meta | null>({ op: "meta", hash: t.hash });
+    if (t.phase === 0) {
+      if (await this.peaks(t.hash)) this.dispatchEvent(new CustomEvent("peaks", { detail: { hash: t.hash } }));
+      else throw new Error("no peaks yet");
+      return;
+    }
+    const rate = this.opts.rate;
+    if (meta?.decoded.includes(rate)) return; // original already here
+    if (t.phase === 1) {
+      if (meta?.proxies.includes(rate)) return;
+      const res = await this.download(t.hash, "/opus-v1");
+      if (!res) throw new Error("no proxy yet");
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      if (await this.call<boolean>({ op: "storeProxy", hash: t.hash, bytes, rate, meta: {} }, [bytes.buffer])) {
+        this.dispatchEvent(new CustomEvent("pcm", { detail: { hash: t.hash, quality: "proxy" } }));
+      }
+      return;
+    }
+    const res = await this.download(t.hash, "");
+    if (!res) throw new Error("no original yet");
+    const blob = await res.blob();
+    await this.call({ op: "import", blob, name: meta?.name ?? t.hash.slice(0, 8), rate, hash: t.hash });
+    this.dispatchEvent(new CustomEvent("pcm", { detail: { hash: t.hash, quality: "original" } }));
+  }
+
+  // ---------- Calibration maths (used by recorder.ts) ----------
+
+  calibrationSignal(): Promise<Float32Array> {
+    return this.call<Float32Array>({ op: "calSignal", rate: this.opts.rate });
+  }
+
+  calibrate(rec: Float32Array): Promise<Calibration> {
+    return this.call<Calibration>({ op: "calibrate", rec, rate: this.opts.rate }, [rec.buffer]);
+  }
+
+  get rate(): number {
+    return this.opts.rate;
+  }
+}

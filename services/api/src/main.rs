@@ -1,11 +1,15 @@
-//! REST API (CD-94). For now: health with a database check, and schema
-//! migrations from db/migrations, applied at start-up.
+//! REST API (CD-94). Health with a database check, schema migrations from
+//! db/migrations applied at start-up, and the audio blob endpoints (blobs.rs).
 
+mod blobs;
+
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::State;
+use axum::http::StatusCode;
 use axum::http::{HeaderValue, Method};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use sqlx::postgres::PgPoolOptions;
 use sqlx::PgPool;
@@ -14,8 +18,20 @@ use tower_http::cors::{AllowOrigin, CorsLayer};
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../../db/migrations");
 
 #[derive(Clone)]
-struct AppState {
+pub struct AppState {
     db: Option<PgPool>,
+    auth: Arc<common::auth::Auth>,
+    /// Shared with the media edge (tokens.rs); None turns the blob routes off.
+    media_secret: Option<String>,
+}
+
+impl AppState {
+    fn db(&self) -> Result<&PgPool, blobs::ApiError> {
+        self.db.as_ref().ok_or(blobs::ApiError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "no database",
+        ))
+    }
 }
 
 async fn healthz(State(state): State<AppState>) -> Json<common::Health> {
@@ -60,6 +76,7 @@ fn cors(origins: &str) -> CorsLayer {
             axum::http::header::CONTENT_TYPE,
             axum::http::header::AUTHORIZATION,
             axum::http::HeaderName::from_static("x-daw"), // CSRF header (CD-103)
+            axum::http::HeaderName::from_static("x-dev-user"), // dev sign-in only
         ])
 }
 
@@ -97,9 +114,24 @@ async fn main() -> std::io::Result<()> {
         }
     };
 
+    let media_secret = std::env::var("MEDIA_TOKEN_SECRET")
+        .ok()
+        .filter(|s| !s.is_empty());
+    if media_secret.is_none() {
+        tracing::warn!("MEDIA_TOKEN_SECRET not set; blob routes answer 503");
+    }
+    let state = AppState {
+        db,
+        auth: Arc::new(common::auth::Auth::from_env()),
+        media_secret,
+    };
     let app = Router::new()
         .route("/healthz", get(healthz))
-        .with_state(AppState { db })
+        .route("/v1/blobs/check", post(blobs::check))
+        .route("/v1/blobs/{hash}/complete", post(blobs::complete))
+        .route("/v1/blobs/tokens", post(blobs::download_tokens))
+        .route("/v1/blobs/status", post(blobs::status))
+        .with_state(state)
         .layer(cors(&std::env::var("ALLOWED_ORIGINS").unwrap_or_default()))
         .layer(tower_http::trace::TraceLayer::new_for_http());
     common::serve(app, 8081).await

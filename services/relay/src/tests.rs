@@ -35,6 +35,7 @@ async fn setup() -> Option<(String, PgPool)> {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let state = App::new(db.clone(), Auth::Dev, vec![]);
+    tokio::spawn(blob_events(state.clone()));
     tokio::spawn(async move { axum::serve(listener, app(state)).await.unwrap() });
     Some((format!("ws://{addr}/v1"), db))
 }
@@ -197,4 +198,46 @@ async fn viewers_cannot_edit_and_strangers_cannot_join() {
     x.send(msg(1, 0, &[0, 0])).await.unwrap();
     let r = next(&mut x).await;
     assert_eq!((r[0], r[5]), (5, Reason::Unauthorized as u8));
+}
+
+#[tokio::test]
+async fn blob_state_reaches_rooms_that_reference_the_hash() {
+    let Some((url, db)) = setup().await else {
+        return;
+    };
+    let project = new_project(&db).await;
+    let (mut a, _, _) = join(&url, &project, "anna", 4001).await;
+    let hash: String =
+        sqlx::query_scalar("select encode(sha256(gen_random_uuid()::text::bytea), 'hex')")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    sqlx::query("insert into blobs (hash, size) values (decode($1, 'hex'), 1)")
+        .bind(&hash)
+        .execute(&db)
+        .await
+        .unwrap();
+    sqlx::query("insert into blob_refs (project, hash) values ($1::uuid, decode($2, 'hex'))")
+        .bind(&project)
+        .bind(&hash)
+        .execute(&db)
+        .await
+        .unwrap();
+    // The listener may still be subscribing; notify until the frame arrives.
+    let note = format!(r#"{{"hash":"{hash}","state":"ready","error":null}}"#);
+    for _ in 0..20 {
+        sqlx::query("select pg_notify('blob_state', $1)")
+            .bind(&note)
+            .execute(&db)
+            .await
+            .unwrap();
+        if let Ok(Some(Ok(T::Binary(f)))) =
+            tokio::time::timeout(Duration::from_millis(250), a.next()).await
+        {
+            assert_eq!(f[0], crate::proto::BLOB);
+            assert_eq!(&f[5..], note.as_bytes());
+            return;
+        }
+    }
+    panic!("no blob frame");
 }

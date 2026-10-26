@@ -1,0 +1,111 @@
+// Uploads to the media edge (CD-78): one PUT up to 16 MiB, else 8 MiB parts,
+// 4 in parallel. The multipart id and finished parts are kept in IndexedDB,
+// so a reloaded tab resumes from the last part (kept 7 days, like the
+// server's upload session).
+
+export interface UploadAnswer {
+  action: "upload";
+  upload: string;
+  token: string;
+  size: number;
+  multipart: boolean;
+  partSize: number;
+}
+
+type Resume = { mpu: string; parts: Record<number, string>; at: number };
+
+const RESUME_DAYS = 7;
+let dbPromise: Promise<IDBDatabase> | null = null;
+
+function db(): Promise<IDBDatabase> {
+  dbPromise ??= new Promise((ok, err) => {
+    const r = indexedDB.open("daw-media", 1);
+    r.onupgradeneeded = () => {
+      r.result.createObjectStore("mpu");
+      r.result.createObjectStore("pending");
+    };
+    r.onsuccess = () => ok(r.result);
+    r.onerror = () => err(r.error);
+  });
+  return dbPromise;
+}
+
+export async function idb<T>(store: string, mode: IDBTransactionMode, f: (s: IDBObjectStore) => IDBRequest): Promise<T> {
+  const d = await db();
+  return new Promise((ok, err) => {
+    const r = f(d.transaction(store, mode).objectStore(store));
+    r.onsuccess = () => ok(r.result as T);
+    r.onerror = () => err(r.error);
+  });
+}
+
+async function retry<T>(f: () => Promise<T>, tries = 5): Promise<T> {
+  for (let i = 0; ; i++) {
+    try {
+      return await f();
+    } catch (e) {
+      if (i + 1 >= tries || (e as { fatal?: boolean }).fatal) throw e;
+      await new Promise((r) => setTimeout(r, 1000 * 2 ** i));
+    }
+  }
+}
+
+async function send(url: string, init: RequestInit): Promise<Response> {
+  const res = await fetch(url, init);
+  if (res.ok) return res;
+  const err = new Error(`${init.method} ${new URL(url).pathname}: ${res.status}`);
+  // 4xx other than 408/429 will not get better by retrying.
+  if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) {
+    (err as Error & { fatal: boolean }).fatal = true;
+  }
+  throw err;
+}
+
+export async function uploadBlob(
+  edge: string,
+  blob: Blob,
+  a: UploadAnswer,
+  onProgress: (done: number) => void,
+): Promise<void> {
+  const base = `${edge}/upload/${a.upload}`;
+  const headers = { "X-Upload-Token": a.token, "Content-Type": "application/octet-stream" };
+  if (!a.multipart) {
+    await retry(() => send(base, { method: "PUT", headers, body: blob }));
+    onProgress(1);
+    return;
+  }
+
+  let state = await idb<Resume | undefined>("mpu", "readonly", (s) => s.get(a.upload));
+  if (!state || Date.now() - state.at > RESUME_DAYS * 86400e3) {
+    const r = await retry(() => send(`${base}/mpu`, { method: "POST", headers }));
+    state = { mpu: ((await r.json()) as { mpu: string }).mpu, parts: {}, at: Date.now() };
+    await idb("mpu", "readwrite", (s) => s.put(state, a.upload));
+  }
+  const s = state;
+  const count = Math.ceil(blob.size / a.partSize);
+  const todo = Array.from({ length: count }, (_, i) => i + 1).filter((n) => !s.parts[n]);
+  let done = count - todo.length;
+  onProgress(done / count);
+  const worker = async () => {
+    for (let n = todo.shift(); n !== undefined; n = todo.shift()) {
+      const part = n;
+      const body = blob.slice((part - 1) * a.partSize, part * a.partSize);
+      const r = await retry(() =>
+        send(`${base}/mpu/${encodeURIComponent(s.mpu)}/${part}`, { method: "PUT", headers, body }),
+      );
+      s.parts[part] = ((await r.json()) as { etag: string }).etag;
+      await idb("mpu", "readwrite", (st) => st.put(s, a.upload));
+      onProgress(++done / count);
+    }
+  };
+  await Promise.all([worker(), worker(), worker(), worker()]);
+  const parts = Object.entries(s.parts).map(([part, etag]) => ({ part: Number(part), etag }));
+  await retry(() =>
+    send(`${base}/mpu/${encodeURIComponent(s.mpu)}/complete`, {
+      method: "POST",
+      headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify({ parts }),
+    }),
+  );
+  await idb("mpu", "readwrite", (st) => st.delete(a.upload));
+}

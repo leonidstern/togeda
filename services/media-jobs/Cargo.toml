@@ -7,5 +7,11 @@ publish.workspace = true
 [dependencies]
 common.workspace = true
 axum.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["time", "process", "fs", "io-util"] }
 tracing.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+sha2.workspace = true
+hex.workspace = true
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
