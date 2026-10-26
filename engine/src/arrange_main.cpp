@@ -16,6 +16,7 @@
 #include <memory>
 #include <vector>
 
+#include "daw/bridge.h"
 #include "daw/export.h"
 #include "daw/player.h"
 #include "input_ring.h"
@@ -57,6 +58,12 @@ std::atomic<uint32_t> gQuanta{0};
 daw::Player gPlayer;
 daw::Transport gTransport;
 
+// Plug-in tracks (daw/bridge.h): shared with the bridge worker.
+daw::BridgeLink gLinks[daw::kBridgeLinks];
+daw::BridgeStreams gStreams(gLinks);
+std::atomic<double> gBpm{120};
+std::atomic<int> gSigNum{4}, gSigDen{4};
+
 // Export (main thread only): its own snapshot and renderer, so playback and
 // editing are untouched (ENG-86). Sources are shared read-only.
 daw::Snapshot* gExportSrc = nullptr;
@@ -85,8 +92,10 @@ bool process(int numInputs, const AudioSampleFrame* inputs, int numOutputs,
         }
         gCurrent = next;
     }
+    bool restart = false;
     switch (gPlayCmd.exchange(0, std::memory_order_acq_rel)) {
         case 1:
+            restart = true;
             gTransport.playing = true;
             gTransport.position = gPlayFrom.load(std::memory_order_relaxed);
             break;
@@ -110,7 +119,18 @@ bool process(int numInputs, const AudioSampleFrame* inputs, int numOutputs,
     if (numInputs > 0)
         daw::gInput.capture(inputs[0].data, int(inputs[0].numberOfChannels), kQuantum,
                             uint64_t(gTransport.position));
-    gPlayer.process(s, gTransport, out, out + kQuantum, kQuantum, peaks, master);
+    // Plug-in tracks: processed audio from the bridge, or dry when it is late.
+    // While the streams cue up at play the transport waits, in silence.
+    const float* ext[kMaxTracks];
+    const daw::BridgeTempo tempo{gBpm.load(std::memory_order_relaxed), gSigNum.load(std::memory_order_relaxed),
+                                 gSigDen.load(std::memory_order_relaxed)};
+    if (gStreams.prepare(s, gTransport, restart, kQuantum, tempo, ext, kMaxTracks)) {
+        gPlayer.process(s, gTransport, out, out + kQuantum, kQuantum, peaks, master, ext);
+        gStreams.advance(kQuantum);
+    } else {
+        std::memset(out, 0, sizeof(float) * 2 * kQuantum);
+        std::fill(peaks, peaks + (s.tracks.size() < kMaxTracks ? s.tracks.size() : kMaxTracks), 0.0f);
+    }
     float* outs[2] = {out, out + kQuantum};
     daw::gTestSignal.render(outs, 2, kQuantum, gQuanta.load(std::memory_order_relaxed) * uint64_t(kQuantum));
 
@@ -185,9 +205,9 @@ EMSCRIPTEN_KEEPALIVE void daw_project_begin(int tracks, int clips) {
     gBuilding->tracks.resize(std::size_t(tracks > kMaxTracks ? kMaxTracks : tracks));
     gBuilding->clips.reserve(std::size_t(clips));
 }
-EMSCRIPTEN_KEEPALIVE void daw_project_track(int i, float gain, float pan, int mute, int solo) {
+EMSCRIPTEN_KEEPALIVE void daw_project_track(int i, float gain, float pan, int mute, int solo, int link) {
     if (!gBuilding || i < 0 || i >= int(gBuilding->tracks.size())) return;
-    gBuilding->tracks[std::size_t(i)] = {gain, pan, mute != 0, solo != 0};
+    gBuilding->tracks[std::size_t(i)] = {gain, pan, mute != 0, solo != 0, link};
 }
 EMSCRIPTEN_KEEPALIVE void daw_project_clip(int track, double start, double length, int source,
                                            double offset, int channel, float gain, int fadeIn,
@@ -278,6 +298,21 @@ EMSCRIPTEN_KEEPALIVE void daw_export_end() {
 EMSCRIPTEN_KEEPALIVE int daw_wav_header(int channels, int rate, int format, double frames, uint8_t* out) {
     return daw::wavHeader(out, channels, rate, format ? daw::SampleFormat::Float32 : daw::SampleFormat::Int24,
                           int64_t(frames));
+}
+
+// Plug-in tracks (daw/bridge.h). The bridge worker reads and writes the
+// links directly in the shared heap; the main thread turns links on and off.
+EMSCRIPTEN_KEEPALIVE daw::BridgeLink* daw_bridge_links() { return gLinks; }
+EMSCRIPTEN_KEEPALIVE int daw_bridge_link_size() { return int(sizeof(daw::BridgeLink)); }
+EMSCRIPTEN_KEEPALIVE void daw_bridge_set(int k, int on, int horizon) {
+    if (k < 0 || k >= daw::kBridgeLinks) return;
+    gLinks[k].horizon.store(horizon, std::memory_order_relaxed);
+    gLinks[k].on.store(on, std::memory_order_release);
+}
+EMSCRIPTEN_KEEPALIVE void daw_set_tempo(double bpm, int num, int den) {
+    gBpm.store(bpm, std::memory_order_relaxed);
+    gSigNum.store(num, std::memory_order_relaxed);
+    gSigDen.store(den, std::memory_order_relaxed);
 }
 
 // Transport (local, ENG-117).

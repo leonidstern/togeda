@@ -40,6 +40,7 @@ struct TrackPlay {
     float pan = 0.0f;   // -1 left .. +1 right (balance law, unity at centre)
     bool mute = false;
     bool solo = false;
+    int link = -1;      // bridge link (daw/bridge.h) when the track runs through plug-ins
 };
 
 struct Snapshot {
@@ -68,12 +69,20 @@ public:
     // Renders `frames` (<= kMaxBlock) into outL/outR (overwritten) and
     // advances the transport. trackPeaks (size >= tracks) and masterPeak
     // receive the block's absolute peaks, post fader, or zero when stopped.
+    // ext (optional, size >= tracks): a track's audio for this block, already
+    // processed (left at ext[t], right at ext[t] + kMaxBlock), used instead of
+    // its clips; null entries render the clips.
     void process(const Snapshot& s, Transport& t, float* outL, float* outR, int frames,
-                 float* trackPeaks, float& masterPeak);
+                 float* trackPeaks, float& masterPeak, const float* const* ext = nullptr);
+
+    // One track's clips, before fader and pan, for `frames` (<= kMaxBlock)
+    // from `pos` with no loop: what the bridge's plug-ins get (ENG-110).
+    static void renderDry(const Snapshot& s, int track, int64_t pos, float* outL, float* outR,
+                          int frames);
 
 private:
     void renderSpan(const Snapshot& s, int64_t pos, float* outL, float* outR, int frames,
-                    float* trackPeaks);
+                    float* trackPeaks, const float* const* ext, int extOffset);
 };
 
 }  // namespace daw

@@ -10,6 +10,7 @@
 #import <AVFoundation/AVFoundation.h>
 #import <AppKit/AppKit.h>
 #import <AudioToolbox/AudioToolbox.h>
+#import <AudioUnit/AUCocoaUIView.h>
 #import <CoreAudioKit/CoreAudioKit.h>
 
 #include <atomic>
@@ -186,7 +187,7 @@ public:
         ts.mSampleTime = sampleTime_;
         ts.mFlags = kAudioTimeStampSampleTimeValid;
         AudioUnitRenderActionFlags flags = 0;
-        const AUAudioUnitStatus st = render_(&flags, &ts, AUAudioFrameCount(frames), 0, abl_, nil, pull_);
+        const AUAudioUnitStatus st = render_(&flags, &ts, AUAudioFrameCount(frames), 0, abl_, pull_);
         sampleTime_ += frames;
         if (st != noErr) return;  // leave the dry audio
         float* dst[2] = {left, right};
