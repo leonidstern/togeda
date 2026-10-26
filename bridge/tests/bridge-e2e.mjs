@@ -214,6 +214,8 @@ try {
     let chain = await b.msg("chain");
     while (chain.slots?.some((s) => s.status !== "ok")) chain = await b.msg("chain");
     ok(chain.latency === 1000 && chain.slots.length === 2, `chain loads, latency ${chain.latency}`);
+    // The bridge's log comes through a pipe and can land after the chain event.
+    for (let i = 0; i < 40 && !out.includes("approval granted for Test Delay in Test"); i++) await new Promise((r) => setTimeout(r, 50));
     ok(out.includes("approval granted for Test Delay in Test"), "asks locally before loading");
 
     const sig = signal(1, 1024 * 24);
