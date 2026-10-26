@@ -18,9 +18,20 @@ export type FadeShape = "lin" | "eqp";
 export type Fades = [number, number, FadeShape, FadeShape];
 
 export type Lane = { id: string; name: string; by: string; src: string; n: number };
+/**
+ * One insert on a track, run by DAW Bridge (bridge/). The chain is the track
+ * key `fx`, top to bottom, written whole (last writer wins). `state` is the
+ * plug-in's own settings blob, base64, capped at MAX_FX_STATE; `by` is who
+ * saved it last, which the bridge shows before it loads the plug-in.
+ */
+export type FxSlot = {
+  key: string; plugin: string; name: string; vendor: string; format: string;
+  bypass: boolean; state: string | null; by: string;
+};
+export const MAX_FX_STATE = 1_400_000; // base64 chars, about 1 MB
 export type Track = {
   id: string; name: string; color: number; volumeDb: number; pan: number; mute: boolean;
-  lanes: Lane[]; comp: Record<string, string>;
+  lanes: Lane[]; comp: Record<string, string>; fx: FxSlot[];
 };
 export type Clip = {
   id: string; span: Span; name: string; blob: string | null; ch: number | null;
@@ -76,6 +87,7 @@ export class Model {
           id: n.id, name: (d.get("name") as string) ?? "Track", color: (d.get("color") as number) ?? 0,
           volumeDb: (d.get("volumeDb") as number) ?? 0, pan: (d.get("pan") as number) ?? 0,
           mute: !!d.get("mute"), lanes, comp,
+          fx: Array.isArray(d.get("fx")) ? (d.get("fx") as FxSlot[]) : [],
         };
       });
   }
@@ -181,6 +193,12 @@ export class Model {
     const node = id ? this.trackNode(id) : undefined;
     if (!node) return;
     node.data.set("volumeDb", db);
+    this.doc.commit();
+  }
+  setFx(trackId: string, fx: FxSlot[]) {
+    const node = this.trackNode(trackId);
+    if (!node) return;
+    node.data.set("fx", fx.map((s) => ({ ...s, state: s.state && s.state.length <= MAX_FX_STATE ? s.state : null })));
     this.doc.commit();
   }
   deleteTrack(id: string) {

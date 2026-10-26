@@ -1,0 +1,50 @@
+# DAW Bridge (bridge/): the core's end-to-end test on Linux with the built-in
+# test plug-ins, and on macOS the app, the same test against Apple's own Audio
+# Units, and a zipped "DAW Bridge.app" to download from the run.
+name: Bridge
+
+on:
+  push:
+    paths: ["bridge/**", ".github/workflows/bridge.yml"]
+  pull_request:
+    paths: ["bridge/**", ".github/workflows/bridge.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: bridge-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get install -y ninja-build
+      - run: cmake -S bridge -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build
+      - run: node bridge/tests/bridge-e2e.mjs build/daw-bridge-headless test
+
+  macos:
+    runs-on: macos-14
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '12.0'
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew list ninja >/dev/null 2>&1 || brew install ninja
+      - name: Build (universal, macOS 12 and later)
+        run: cmake -S bridge -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 && cmake --build build
+      - name: End-to-end with Apple's AUDelay and AUPeakLimiter
+        run: node bridge/tests/bridge-e2e.mjs build/daw-bridge-headless au,test
+      - name: Sign (ad hoc) and zip
+        run: |
+          APP="build/DAW Bridge.app"
+          strip -x "$APP/Contents/MacOS/DAW Bridge"
+          codesign --force --deep --sign - "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          mkdir -p dist
+          ditto -c -k --keepParent "$APP" "dist/DAW-Bridge-macos.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DAW-Bridge-macos
+          path: dist/DAW-Bridge-macos.zip
+          retention-days: 30

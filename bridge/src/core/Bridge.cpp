@@ -1,0 +1,684 @@
+#include "Bridge.h"
+
+#include <mbedtls/md.h>
+#include <sys/resource.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cstring>
+#include <regex>
+
+#include "Protocol.h"
+
+using nlohmann::json;
+
+namespace bridge {
+
+namespace {
+
+const char* kVersion = "0.1.0";
+
+// Pages origins of the DAW. Anything else is refused at the upgrade.
+const std::vector<std::string> kOrigins = {
+    "https://browser-daw-staging.pages.dev",
+    "http://localhost:5173",  // vite dev
+    "http://localhost:4173",  // vite preview
+};
+
+std::string randomHex(size_t bytes) {
+    std::vector<uint8_t> b(bytes);
+    random().fill(b.data(), b.size());
+    return hex(b.data(), b.size());
+}
+
+std::vector<uint8_t> unhex(const std::string& s) {
+    std::vector<uint8_t> out;
+    for (size_t i = 0; i + 1 < s.size(); i += 2) out.push_back(uint8_t(std::stoi(s.substr(i, 2), nullptr, 16)));
+    return out;
+}
+
+std::string hmacHex(const std::string& tokenHex, const std::string& text) {
+    const auto key = unhex(tokenHex);
+    uint8_t mac[32];
+    mbedtls_md_hmac(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), key.data(), key.size(),
+                    reinterpret_cast<const unsigned char*>(text.data()), text.size(), mac);
+    return hex(mac, sizeof mac);
+}
+
+bool sameText(const std::string& a, const std::string& b) {
+    if (a.size() != b.size()) return false;
+    unsigned char d = 0;
+    for (size_t i = 0; i < a.size(); ++i) d |= static_cast<unsigned char>(a[i] ^ b[i]);
+    return d == 0;
+}
+
+double cpuMs() {
+    rusage u{};
+    getrusage(RUSAGE_SELF, &u);
+    return (u.ru_utime.tv_sec + u.ru_stime.tv_sec) * 1000.0 + (u.ru_utime.tv_usec + u.ru_stime.tv_usec) / 1000.0;
+}
+
+std::string str(const json& j, const char* key, size_t max = 200) {
+    auto it = j.find(key);
+    if (it == j.end() || !it->is_string()) return {};
+    std::string s = it->get<std::string>();
+    if (s.size() > max) s.resize(max);
+    return s;
+}
+
+}  // namespace
+
+struct Bridge::TrackState {
+    std::shared_ptr<Chain> chain;
+    json spec;
+    std::map<std::string, std::shared_ptr<Slot>> ready;  // created, not yet placed
+    std::set<std::string> creating;                      // slot keys
+    std::map<std::string, std::string> errors;           // slot key -> error
+    std::set<std::string> stateFailed;                   // slot keys
+};
+
+struct Bridge::Session {
+    Connection::Ptr conn;
+    bool authed = false;
+    std::string pairingId, name, nonce;
+    std::map<std::string, TrackState> tracks;
+    int nextStream = 1;
+    std::set<std::string> denied;  // plug-in ids refused in this session
+    std::set<std::string> asking;  // origin|project|plug-in being asked about
+    std::mutex paramMutex;         // parameter changes come from any thread
+    std::map<std::pair<std::string, std::string>, std::set<int>> changed;
+};
+
+Bridge::Bridge(BridgeOptions options, Platform platform)
+    : options_(std::move(options)), platform_(std::move(platform)) {
+    loadState();
+    newCode();
+    if (!options_.fixedCode.empty()) code_ = options_.fixedCode;
+}
+
+Bridge::~Bridge() {
+    stop();
+    *alive_ = false;
+}
+
+void Bridge::addHost(std::unique_ptr<Host> host) { hosts_.push_back(std::move(host)); }
+
+bool Bridge::start() {
+    std::string err;
+    identity_ = loadOrCreateIdentity(options_.dataDir, err);
+    if (!identity_) error_ = "Certificate: " + err;  // plain ws still works (Chrome)
+
+    std::weak_ptr<bool> alive = alive_;
+    auto onMain = [this, alive](std::function<void()> fn) {
+        platform_.postMain([alive, fn = std::move(fn)] {
+            if (auto a = alive.lock(); a && *a) fn();
+        });
+    };
+    ServerHandlers h;
+    h.originAllowed = [this](const std::string& o) { return originAllowed(o); };
+    h.onOpen = [this, onMain](Connection::Ptr c) { onMain([this, c] { onOpen(c); }); };
+    h.onText = [this, onMain](Connection::Ptr c, std::string&& t) {
+        onMain([this, c, t = std::move(t)] { onText(c, t); });
+    };
+    h.onClose = [this, onMain](Connection::Ptr c) { onMain([this, c] { onClose(c); }); };
+    h.onBinary = [this](Connection::Ptr c, std::vector<uint8_t>&& data) {
+        if (data.size() < sizeof(BlockHeader)) return;
+        BlockHeader hd;
+        std::memcpy(&hd, data.data(), sizeof hd);
+        std::shared_ptr<Chain> chain;
+        {
+            std::lock_guard<std::mutex> lock(ioMutex_);
+            auto conn = streams_.find(c->id);  // only authenticated sessions have streams
+            if (conn == streams_.end()) return;
+            auto it = conn->second.find(hd.stream);
+            if (it == conn->second.end()) return;
+            chain = it->second;
+        }
+        chain->push(std::move(data));
+    };
+    server_ = std::make_unique<Server>(std::move(h), identity_.get());
+    if (!server_->start(options_.port)) {
+        error_ = "Port " + std::to_string(options_.port) + " is in use. Is DAW Bridge already running?";
+        server_.reset();
+        if (platform_.changed) platform_.changed();
+        return false;
+    }
+    catalog();
+    lastCpuMs_ = cpuMs();
+    lastCpuWall_ = nowMs();
+    ticker_ = std::thread([this, onMain] {
+        int n = 0;
+        while (!quit_) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            onMain([this] { flushParams(); });
+            if (++n % 20 == 0) onMain([this] { tick(); });
+        }
+    });
+    if (platform_.changed) platform_.changed();
+    return true;
+}
+
+void Bridge::stop() {
+    quit_ = true;
+    if (ticker_.joinable()) ticker_.join();
+    if (server_) server_->stop();
+    server_.reset();
+    {
+        std::lock_guard<std::mutex> lock(ioMutex_);
+        streams_.clear();
+    }
+    sessions_.clear();
+}
+
+// ---------- Pairing, origins, approvals ----------
+
+void Bridge::newCode() {
+    uint32_t r = 0;
+    random().fill(&r, sizeof r);
+    char buf[8];
+    std::snprintf(buf, sizeof buf, "%06u", r % 1000000u);
+    code_ = buf;
+    wrongCodes_ = 0;
+    if (platform_.changed) platform_.changed();
+}
+
+void Bridge::forgetPairings() {
+    pairings_.clear();
+    saveState();
+    for (auto& [id, s] : sessions_) s->conn->close();
+    if (platform_.changed) platform_.changed();
+}
+
+void Bridge::rescan() {
+    catalogLoaded_ = false;
+    catalog();
+    if (platform_.changed) platform_.changed();
+}
+
+bool Bridge::trustForSafari(std::string& error) {
+    const bool ok = trustAuthority(options_.dataDir, error);
+    if (platform_.changed) platform_.changed();
+    return ok;
+}
+
+bool Bridge::safariTrusted() const { return identityTrusted(options_.dataDir); }
+
+bool Bridge::originAllowed(const std::string& origin) const {
+    if (std::find(kOrigins.begin(), kOrigins.end(), origin) != kOrigins.end()) return true;
+    if (std::find(options_.extraOrigins.begin(), options_.extraOrigins.end(), origin) != options_.extraOrigins.end())
+        return true;
+    // Pages preview deployments.
+    static const std::regex preview(R"(^https://[a-z0-9-]{1,63}\.browser-daw-staging\.pages\.dev$)");
+    return std::regex_match(origin, preview);
+}
+
+bool Bridge::approved(const std::string& origin, const std::string& project, const std::string& plugin) const {
+    auto it = approvals_.find(origin + "|" + project);
+    return it != approvals_.end() && it->second.count(plugin) > 0;
+}
+
+void Bridge::loadState() {
+    try {
+        const auto p = json::parse(readFile(options_.dataDir / "pairings.json"));
+        for (const auto& e : p)
+            pairings_.push_back({e.value("id", ""), e.value("token", ""), e.value("origin", ""),
+                                 e.value("name", ""), e.value("created", 0.0)});
+    } catch (...) {
+    }
+    try {
+        const auto a = json::parse(readFile(options_.dataDir / "approvals.json"));
+        for (auto it = a.begin(); it != a.end(); ++it)
+            for (const auto& id : it.value()) approvals_[it.key()].insert(id.get<std::string>());
+    } catch (...) {
+    }
+}
+
+void Bridge::saveState() const {
+    json p = json::array();
+    for (const auto& e : pairings_)
+        p.push_back({{"id", e.id}, {"token", e.token}, {"origin", e.origin}, {"name", e.name}, {"created", e.created}});
+    writeFile(options_.dataDir / "pairings.json", p.dump(2), true);
+    json a = json::object();
+    for (const auto& [k, v] : approvals_) a[k] = v;
+    writeFile(options_.dataDir / "approvals.json", a.dump(2));
+}
+
+// ---------- Plug-ins ----------
+
+std::vector<PluginDesc> Bridge::catalog() {
+    if (!catalogLoaded_) {
+        catalog_.clear();
+        for (auto& h : hosts_) {
+            auto l = h->list();
+            catalog_.insert(catalog_.end(), l.begin(), l.end());
+        }
+        std::sort(catalog_.begin(), catalog_.end(), [](const PluginDesc& a, const PluginDesc& b) {
+            return a.vendor != b.vendor ? a.vendor < b.vendor : a.name < b.name;
+        });
+        catalogLoaded_ = true;
+    }
+    return catalog_;
+}
+
+const PluginDesc* Bridge::findPlugin(const std::string& id) {
+    catalog();
+    for (const auto& d : catalog_)
+        if (d.id == id) return &d;
+    return nullptr;
+}
+
+Host* Bridge::hostFor(const std::string& id) {
+    const auto colon = id.find(':');
+    const std::string format = id.substr(0, colon);
+    for (auto& h : hosts_)
+        if (h->format() == format) return h.get();
+    return nullptr;
+}
+
+// ---------- Connections ----------
+
+void Bridge::send(const Session& s, const json& msg) const { s.conn->sendText(msg.dump()); }
+
+void Bridge::onOpen(Connection::Ptr c) {
+    auto s = std::make_shared<Session>();
+    s->conn = c;
+    s->nonce = randomHex(16);
+    sessions_[c->id] = s;
+    json formats = json::array();
+    for (auto& h : hosts_) formats.push_back(h->format());
+    send(*s, {{"t", "hello"}, {"v", 1}, {"app", "DAW Bridge"}, {"version", kVersion}, {"nonce", s->nonce},
+              {"formats", formats}, {"tls", c->tls}});
+    if (platform_.changed) platform_.changed();
+}
+
+void Bridge::onClose(Connection::Ptr c) {
+    {
+        std::lock_guard<std::mutex> lock(ioMutex_);
+        streams_.erase(c->id);
+    }
+    sessions_.erase(c->id);  // chains and plug-ins go with it, on this thread
+    if (platform_.changed) platform_.changed();
+}
+
+void Bridge::onText(Connection::Ptr c, const std::string& text) {
+    auto it = sessions_.find(c->id);
+    if (it == sessions_.end()) return;
+    json msg;
+    try {
+        msg = json::parse(text);
+    } catch (...) {
+        send(*it->second, {{"t", "error"}, {"code", "bad-json"}});
+        return;
+    }
+    if (!msg.is_object()) return;
+    handle(it->second, msg);
+}
+
+void Bridge::handle(const SessionPtr& sp, const json& msg) {
+    Session& s = *sp;
+    const std::string t = str(msg, "t");
+    const auto fail = [&](const std::string& code, const std::string& text = {}) {
+        json e = {{"t", "error"}, {"code", code}, {"for", t}};
+        if (!text.empty()) e["message"] = text;
+        send(s, e);
+    };
+
+    if (t == "pair") {
+        if (str(msg, "code", 12) != code_ || code_.empty()) {
+            if (++wrongCodes_ >= 5) newCode();  // no guessing a 6-digit code
+            return fail("bad-code", "That code doesn't match the one in DAW Bridge.");
+        }
+        Pairing p{randomHex(8), randomHex(32), s.conn->origin, str(msg, "name", 60),
+                  double(std::chrono::duration_cast<std::chrono::seconds>(
+                             std::chrono::system_clock::now().time_since_epoch()).count())};
+        pairings_.push_back(p);
+        saveState();
+        s.authed = true;
+        s.pairingId = p.id;
+        s.name = p.name;
+        newCode();  // one code, one pairing
+        send(s, {{"t", "paired"}, {"id", p.id}, {"token", p.token}});
+        send(s, {{"t", "ready"}});
+        if (platform_.changed) platform_.changed();
+        return;
+    }
+    if (t == "auth") {
+        const std::string id = str(msg, "id"), nonce = str(msg, "nonce", 64), mac = str(msg, "mac", 64);
+        for (const auto& p : pairings_) {
+            if (p.id != id || p.origin != s.conn->origin || nonce.size() < 16) continue;
+            if (!sameText(mac, hmacHex(p.token, "client|" + s.nonce + "|" + nonce))) break;
+            s.authed = true;
+            s.pairingId = p.id;
+            s.name = p.name;
+            // The page checks this to know it reached our bridge, not a squatter (critique 9).
+            send(s, {{"t", "ready"}, {"mac", hmacHex(p.token, "bridge|" + nonce + "|" + s.nonce)}});
+            if (platform_.changed) platform_.changed();
+            return;
+        }
+        return fail("unpaired", "Pair this browser again: DAW Bridge does not know it.");
+    }
+    if (t == "ping") return send(s, {{"t", "pong"}, {"at", msg.value("at", 0.0)}});
+    if (!s.authed) return fail("unauthenticated");
+
+    if (t == "plugins" || t == "scan") {
+        if (t == "scan") catalogLoaded_ = false;
+        json list = json::array();
+        for (const auto& d : catalog())
+            list.push_back({{"id", d.id}, {"format", d.format}, {"name", d.name}, {"vendor", d.vendor},
+                            {"version", d.version}, {"category", d.category}});
+        if (platform_.changed) platform_.changed();
+        return send(s, {{"t", "plugins"}, {"list", list}});
+    }
+
+    const std::string track = str(msg, "track", 100);
+    if (track.empty()) return fail("bad-request", "missing track");
+
+    if (t == "chain") {
+        const double rate = msg.value("rate", 48000.0);
+        if (!msg.contains("slots") || !msg["slots"].is_array() || rate < 8000 || rate > 384000)
+            return fail("bad-request");
+        s.tracks[track].spec = msg;
+        return applyChain(sp, track);
+    }
+    if (t == "unchain") {
+        auto it = s.tracks.find(track);
+        if (it == s.tracks.end()) return;
+        if (it->second.chain) {
+            std::lock_guard<std::mutex> lock(ioMutex_);
+            streams_[s.conn->id].erase(it->second.chain->stream());
+        }
+        s.tracks.erase(it);
+        if (platform_.changed) platform_.changed();
+        return;
+    }
+
+    // Commands on one slot.
+    auto ts = s.tracks.find(track);
+    if (ts == s.tracks.end() || !ts->second.chain) return fail("no-chain");
+    const std::string key = str(msg, "key", 100);
+    std::shared_ptr<Slot> slot;
+    for (auto& x : ts->second.chain->slots())
+        if (x->key == key) slot = x;
+    if (!slot) return fail("no-slot");
+    Plugin& p = *slot->plugin;
+
+    if (t == "params") {
+        json list = json::array();
+        for (const auto& pi : p.params()) {
+            if (list.size() >= 2000) break;
+            list.push_back({{"i", pi.index}, {"id", pi.id}, {"name", pi.name}, {"unit", pi.unit},
+                            {"v", pi.value}, {"text", pi.text}, {"steps", pi.steps}});
+        }
+        return send(s, {{"t", "params"}, {"track", track}, {"key", key}, {"list", list}});
+    }
+    if (t == "set") {
+        const int i = msg.value("i", -1);
+        const float v = std::clamp(msg.value("v", 0.0f), 0.0f, 1.0f);
+        if (i >= 0) p.setParam(i, v);
+        return;
+    }
+    if (t == "state") {
+        const auto st = p.state();
+        return send(s, {{"t", "state"}, {"track", track}, {"key", key}, {"plugin", slot->pluginId},
+                        {"data", base64Encode(st)}});
+    }
+    if (t == "editor") {
+        if (!p.hasEditor()) return fail("no-editor", slot->name + " has no editor window.");
+        std::string title = slot->name;
+        if (auto tn = str(ts->second.spec, "trackName", 80); !tn.empty()) title = tn + " · " + title;
+        p.openEditor(title);
+        return send(s, {{"t", "editor"}, {"track", track}, {"key", key}, {"open", true}});
+    }
+    fail("unknown");
+}
+
+void Bridge::applyChain(const SessionPtr& sp, const std::string& track) {
+    Session& s = *sp;
+    auto tsIt = s.tracks.find(track);
+    if (tsIt == s.tracks.end()) return;
+    TrackState& ts = tsIt->second;
+    const json& spec = ts.spec;
+    const double rate = spec.value("rate", 48000.0);
+    const std::string project = str(spec, "project", 100);
+    std::weak_ptr<Session> weak = sp;
+    std::weak_ptr<bool> alive = alive_;
+
+    if (!ts.chain || ts.chain->rate() != rate) {
+        if (ts.chain) {
+            std::lock_guard<std::mutex> lock(ioMutex_);
+            streams_[s.conn->id].erase(ts.chain->stream());
+        }
+        std::weak_ptr<Connection> wc = s.conn;
+        ts.chain = std::make_shared<Chain>(s.nextStream++, rate, [wc](std::vector<uint8_t> b) {
+            if (auto c = wc.lock()) c->sendBinary(std::move(b));
+        });
+        std::lock_guard<std::mutex> lock(ioMutex_);
+        streams_[s.conn->id][ts.chain->stream()] = ts.chain;
+    }
+
+    int instances = 0;
+    for (auto& [id, other] : s.tracks)
+        if (id != track && other.chain) instances += int(other.chain->slots().size());
+
+    std::map<std::string, std::shared_ptr<Slot>> current;
+    for (auto& x : ts.chain->slots()) current[x->key] = x;
+
+    Chain::SlotList next;
+    json statuses = json::array();
+    const json& slots = spec["slots"];
+    for (size_t i = 0; i < slots.size() && i < size_t(kMaxSlots); ++i) {
+        const json& sl = slots[i];
+        if (!sl.is_object()) continue;
+        const std::string key = str(sl, "key", 100), plugin = str(sl, "plugin", 300);
+        const bool bypass = sl.value("bypass", false);
+        json st = {{"key", key}, {"plugin", plugin}};
+        std::shared_ptr<Slot> slot;
+        if (auto c = current.find(key); c != current.end() && c->second->pluginId == plugin) slot = c->second;
+        if (auto r = ts.ready.find(key); !slot && r != ts.ready.end() && r->second->pluginId == plugin) {
+            slot = r->second;
+            ts.ready.erase(r);
+        }
+        const PluginDesc* desc = findPlugin(plugin);
+        if (desc) st["name"] = desc->name;
+        if (slot) {
+            slot->bypass = bypass;
+            next.push_back(slot);
+            st["status"] = "ok";
+            st["latency"] = slot->plugin->latency();
+            st["editor"] = slot->plugin->hasEditor();
+            if (ts.stateFailed.count(key)) st["warning"] = "Saved settings did not load; using defaults.";
+        } else if (!desc) {
+            st["status"] = "missing";
+        } else if (s.denied.count(plugin)) {
+            st["status"] = "denied";
+        } else if (!approved(s.conn->origin, project, plugin)) {
+            st["status"] = "pending";
+            askApproval(sp, {s.conn->origin, project, str(spec, "projectName", 100), plugin, desc->name,
+                             desc->vendor, str(sl, "by", 60)},
+                        track);
+        } else if (auto e = ts.errors.find(key); e != ts.errors.end()) {
+            st["status"] = "failed";
+            st["error"] = e->second;
+        } else if (ts.creating.count(key)) {
+            st["status"] = "loading";
+        } else if (instances + int(next.size()) >= kMaxInstances) {
+            st["status"] = "limit";
+        } else if (Host* host = hostFor(plugin)) {
+            st["status"] = "loading";
+            ts.creating.insert(key);
+            std::vector<uint8_t> state;
+            if (sl.contains("state") && sl["state"].is_string()) {
+                const auto& b64 = sl["state"].get_ref<const std::string&>();
+                if (b64.size() <= kMaxState * 4 / 3 + 4) base64Decode(b64, state);
+            }
+            const std::string name = desc->name;
+            host->create(plugin, rate, kMaxFrames,
+                         [this, weak, alive, track, key, plugin, name, state](std::unique_ptr<Plugin> p,
+                                                                             std::string err) {
+                // Always continue on a fresh main-thread turn: some hosts call back inline.
+                std::shared_ptr<Plugin> holder(std::move(p));
+                platform_.postMain([this, weak, alive, track, key, plugin, name, state, holder, err] {
+                    auto a = alive.lock();
+                    auto sess = weak.lock();
+                    if (!a || !*a || !sess) return;
+                    auto it = sess->tracks.find(track);
+                    if (it == sess->tracks.end()) return;
+                    TrackState& t = it->second;
+                    t.creating.erase(key);
+                    if (!holder) {
+                        t.errors[key] = err.empty() ? "could not load" : err;
+                    } else {
+                        // Default settings when the saved ones don't load; the page is told.
+                        if (!state.empty() && !holder->setState(state)) t.stateFailed.insert(key);
+                        auto slot = std::make_shared<Slot>();
+                        slot->key = key;
+                        slot->pluginId = plugin;
+                        slot->name = name;
+                        slot->plugin = holder;
+                        Session* raw = sess.get();
+                        slot->plugin->onParamChanged = [weak, raw, track, key](int index) {
+                            if (weak.expired()) return;
+                            std::lock_guard<std::mutex> lock(raw->paramMutex);
+                            raw->changed[{track, key}].insert(index);
+                        };
+                        slot->plugin->onLatencyChanged = [this, weak, alive, track] {
+                            platform_.postMain([this, weak, alive, track] {
+                                auto a2 = alive.lock();
+                                auto s2 = weak.lock();
+                                if (!a2 || !*a2 || !s2) return;
+                                auto it2 = s2->tracks.find(track);
+                                if (it2 == s2->tracks.end() || !it2->second.chain) return;
+                                send(*s2, {{"t", "latency"}, {"track", track},
+                                           {"samples", it2->second.chain->refreshLatency()}});
+                            });
+                        };
+                        slot->plugin->onEditorClosed = [this, weak, alive, track, key] {
+                            platform_.postMain([this, weak, alive, track, key] {
+                                auto a2 = alive.lock();
+                                auto s2 = weak.lock();
+                                if (!a2 || !*a2 || !s2) return;
+                                send(*s2, {{"t", "editor"}, {"track", track}, {"key", key}, {"open", false}});
+                                send(*s2, {{"t", "dirty"}, {"track", track}, {"key", key}});
+                            });
+                        };
+                        t.ready[key] = slot;
+                    }
+                    applyChain(sess, track);
+                });
+            });
+        } else {
+            st["status"] = "missing";
+        }
+        statuses.push_back(st);
+    }
+    // Plug-ins created for slots the page has since removed.
+    for (auto it = ts.ready.begin(); it != ts.ready.end();) {
+        bool wanted = false;
+        for (const auto& sl : slots)
+            if (sl.is_object() && str(sl, "key", 100) == it->first) wanted = true;
+        it = wanted ? std::next(it) : ts.ready.erase(it);
+    }
+    ts.chain->setSlots(std::move(next));
+    send(s, {{"t", "chain"}, {"track", track}, {"stream", ts.chain->stream()}, {"latency", ts.chain->latency()},
+             {"slots", statuses}});
+    if (platform_.changed) platform_.changed();
+}
+
+void Bridge::askApproval(const SessionPtr& sp, const ApprovalRequest& r, const std::string& track) {
+    const std::string k = r.origin + "|" + r.project + "|" + r.pluginId;
+    if (sp->asking.count(k)) return;
+    sp->asking.insert(k);
+    std::weak_ptr<Session> weak = sp;
+    std::weak_ptr<bool> alive = alive_;
+    platform_.askApproval(r, [this, weak, alive, r, k, track](bool allow) {
+        auto a = alive.lock();
+        if (!a || !*a) return;
+        if (allow) {
+            approvals_[r.origin + "|" + r.project].insert(r.pluginId);
+            saveState();
+        }
+        auto sess = weak.lock();
+        if (!sess) return;
+        sess->asking.erase(k);
+        if (!allow) sess->denied.insert(r.pluginId);
+        // Every track of this session that uses the plug-in can go on now.
+        for (auto& [id, t] : sess->tracks) applyChain(sess, id);
+    });
+}
+
+// ---------- Periodic work ----------
+
+void Bridge::flushParams() {
+    for (auto& [id, sp] : sessions_) {
+        std::map<std::pair<std::string, std::string>, std::set<int>> changed;
+        {
+            std::lock_guard<std::mutex> lock(sp->paramMutex);
+            changed.swap(sp->changed);
+        }
+        for (auto& [tk, indices] : changed) {
+            auto ts = sp->tracks.find(tk.first);
+            if (ts == sp->tracks.end() || !ts->second.chain) continue;
+            for (auto& slot : ts->second.chain->slots()) {
+                if (slot->key != tk.second) continue;
+                int n = 0;
+                for (int i : indices) {
+                    float v;
+                    std::string text;
+                    if (++n > 200 || !slot->plugin->paramValue(i, v, text)) continue;
+                    send(*sp, {{"t", "param"}, {"track", tk.first}, {"key", tk.second}, {"i", i}, {"v", v},
+                               {"text", text}});
+                }
+                send(*sp, {{"t", "dirty"}, {"track", tk.first}, {"key", tk.second}});
+            }
+        }
+    }
+}
+
+void Bridge::tick() {
+    const double c = cpuMs(), w = nowMs();
+    if (w > lastCpuWall_) cpu_ = 100.0 * (c - lastCpuMs_) / (w - lastCpuWall_);
+    lastCpuMs_ = c;
+    lastCpuWall_ = w;
+    sendStats();
+    if (platform_.changed) platform_.changed();
+}
+
+void Bridge::sendStats() {
+    for (auto& [id, sp] : sessions_) {
+        if (!sp->authed) continue;
+        json tracks = json::array();
+        for (auto& [track, ts] : sp->tracks) {
+            if (!ts.chain) continue;
+            tracks.push_back({{"track", track}, {"load", ts.chain->takeLoad()}, {"latency", ts.chain->latency()},
+                              {"backlog", ts.chain->backlog()}});
+        }
+        send(*sp, {{"t", "stats"}, {"cpu", cpu_}, {"queued", sp->conn->queued()}, {"tracks", tracks}});
+    }
+}
+
+BridgeStatus Bridge::status() const {
+    BridgeStatus st;
+    st.listening = server_ != nullptr;
+    st.port = options_.port;
+    st.error = error_;
+    st.code = code_;
+    st.tls = identity_ != nullptr;
+    st.plugins = int(catalog_.size());
+    st.pairings = int(pairings_.size());
+    st.cpu = cpu_;
+    for (const auto& [id, sp] : sessions_) {
+        BridgeStatus::Client c;
+        c.origin = sp->conn->origin;
+        c.name = sp->name;
+        c.authed = sp->authed;
+        for (const auto& [track, ts] : sp->tracks) {
+            if (!ts.chain) continue;
+            ++c.tracks;
+            c.instances += int(ts.chain->slots().size());
+        }
+        st.clients.push_back(c);
+    }
+    return st;
+}
+
+}  // namespace bridge

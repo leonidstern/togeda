@@ -27,7 +27,7 @@ export type DawArrange = {
   _daw_source_new(frames: number, channels: number): number;
   _daw_source_data(id: number): number;
   _daw_project_begin(tracks: number, clips: number): void;
-  _daw_project_track(i: number, gain: number, pan: number, mute: number, solo: number): void;
+  _daw_project_track(i: number, gain: number, pan: number, mute: number, solo: number, link: number): void;
   _daw_project_clip(track: number, start: number, length: number, source: number, offset: number, channel: number,
     gain: number, fadeIn: number, fadeOut: number, inShape: number, outShape: number, order: number): void;
   _daw_project_commit(): void;
@@ -38,6 +38,10 @@ export type DawArrange = {
   _daw_position(): number;
   _daw_take_peak(track: number): number;
   _daw_quanta(): number;
+  _daw_bridge_links(): number;
+  _daw_bridge_link_size(): number;
+  _daw_bridge_set(k: number, on: number, horizon: number): void;
+  _daw_set_tempo(bpm: number, num: number, den: number): void;
 };
 
 export const dbToGain = (db: number) => (db <= -60 ? 0 : Math.pow(10, db / 20));
@@ -93,15 +97,23 @@ export class Engine {
     return id;
   }
 
-  /** Publishes the whole project. Cheap at MVP sizes; called once per frame at most. */
+  /**
+   * Publishes the whole project. Cheap at MVP sizes; called once per frame at most.
+   * linkOf: the bridge link a track plays through (./bridge/client.ts), or -1.
+   */
   sync(model: Model, media: Media, local: LocalPlayState,
-    liveVol: Map<string, number> = new Map(), livePan: Map<string, number> = new Map()) {
+    liveVol: Map<string, number> = new Map(), livePan: Map<string, number> = new Map(),
+    linkOf: (trackId: string) => number = () => -1) {
     const m = this.mod;
     if (!m) return;
     const master = dbToGain(liveVol.get("master") ?? model.master().volumeDb);
-    this.fill(m, model, media, local, (t) => dbToGain(liveVol.get(t.id) ?? t.volumeDb) * master, livePan);
+    this.fill(m, model, media, local, (t) => dbToGain(liveVol.get(t.id) ?? t.volumeDb) * master, livePan, linkOf);
+    const [num, den] = model.sig();
+    m._daw_set_tempo(model.bpm(), num, den);
     m._daw_project_commit();
   }
+  /** The module, for the bridge client. */
+  module(): DawArrange | null { return this.mod; }
 
   /**
    * Builds the export snapshot: shared state only (saved faders without the
@@ -118,13 +130,13 @@ export class Engine {
   trackIndexOf(trackId: string): number | undefined { return this.trackIndex.get(trackId); }
 
   private fill(m: DawArrange, model: Model, media: Media, local: LocalPlayState,
-    gain: (t: Track) => number, livePan: Map<string, number>) {
+    gain: (t: Track) => number, livePan: Map<string, number>, linkOf: (trackId: string) => number = () => -1) {
     const tracks = model.tracks();
     const clips = model.clips();
     this.trackIndex = new Map(tracks.map((t, i) => [t.id, i]));
     m._daw_project_begin(tracks.length, clips.length);
     tracks.forEach((t, i) =>
-      m._daw_project_track(i, gain(t), livePan.get(t.id) ?? t.pan, t.mute ? 1 : 0, local.solo.has(t.id) ? 1 : 0));
+      m._daw_project_track(i, gain(t), livePan.get(t.id) ?? t.pan, t.mute ? 1 : 0, local.solo.has(t.id) ? 1 : 0, linkOf(t.id)));
 
     const push = (ti: number, c: (typeof clips)[number], s: number, e: number) => {
       const start = model.ticksToFrames(s);

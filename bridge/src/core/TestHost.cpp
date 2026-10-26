@@ -1,0 +1,128 @@
+#include <atomic>
+#include <cstring>
+#include <vector>
+
+#include "Host.h"
+
+namespace bridge {
+
+namespace {
+
+class TestPlugin final : public Plugin {
+public:
+    TestPlugin(bool delay, int maxFrames) : delay_(delay) {
+        for (auto& b : buf_) b.assign(size_t(kMaxDelay + maxFrames), 0.0f);
+    }
+    int latency() override { return delay_ ? (long_.load() ? 2000 : 1000) : 0; }
+    double tailSeconds() override { return 0; }
+    void reset() override {
+        for (auto& b : buf_) std::fill(b.begin(), b.end(), 0.0f);
+        w_ = 0;
+    }
+    void process(float* left, float* right, int frames, const BlockTime&) override {
+        const float g = gain_.load() * 2.0f;
+        if (!delay_) {
+            for (int i = 0; i < frames; ++i) left[i] *= g, right[i] *= g;
+            return;
+        }
+        const int d = latency();
+        const size_t n = buf_[0].size();
+        float* ch[2] = {left, right};
+        for (int c = 0; c < 2; ++c) {
+            size_t w = w_;
+            for (int i = 0; i < frames; ++i) {
+                buf_[c][w] = ch[c][i];
+                ch[c][i] = g * buf_[c][(w + n - size_t(d)) % n];
+                w = (w + 1) % n;
+            }
+        }
+        w_ = (w_ + size_t(frames)) % n;
+    }
+    std::vector<ParamInfo> params() override {
+        std::vector<ParamInfo> out;
+        ParamInfo p;
+        p.index = 0;
+        p.id = "gain";
+        p.name = "Gain";
+        paramValue(0, p.value, p.text);
+        out.push_back(p);
+        if (delay_) {
+            ParamInfo l;
+            l.index = 1;
+            l.id = "latency";
+            l.name = "Latency";
+            l.steps = 2;
+            paramValue(1, l.value, l.text);
+            out.push_back(l);
+        }
+        return out;
+    }
+    void setParam(int index, float v) override {
+        if (index == 0) gain_ = v;
+        if (index == 1 && delay_) {
+            const bool was = long_.exchange(v >= 0.5f);
+            if (was != long_.load() && onLatencyChanged) onLatencyChanged();
+        }
+        if (onParamChanged) onParamChanged(index);
+    }
+    bool paramValue(int index, float& v, std::string& text) override {
+        if (index == 0) {
+            v = gain_;
+            text = std::to_string(gain_.load() * 2.0f).substr(0, 4) + "x";
+            return true;
+        }
+        if (index == 1 && delay_) {
+            v = long_ ? 1.0f : 0.0f;
+            text = long_ ? "2000" : "1000";
+            return true;
+        }
+        return false;
+    }
+    std::vector<uint8_t> state() override {
+        std::vector<uint8_t> s(5);
+        const float g = gain_;
+        std::memcpy(s.data(), &g, 4);
+        s[4] = long_ ? 1 : 0;
+        return s;
+    }
+    bool setState(const std::vector<uint8_t>& s) override {
+        if (s.size() != 5) return false;
+        float g;
+        std::memcpy(&g, s.data(), 4);
+        gain_ = g;
+        long_ = s[4] != 0;
+        return true;
+    }
+    bool hasEditor() override { return false; }
+    void openEditor(const std::string&) override {}
+    void closeEditor() override {}
+
+private:
+    static constexpr int kMaxDelay = 2000;
+    bool delay_;
+    std::atomic<float> gain_{0.5f};
+    std::atomic<bool> long_{false};
+    std::vector<float> buf_[2];
+    size_t w_ = 0;
+};
+
+class TestHost final : public Host {
+public:
+    std::string format() const override { return "Test"; }
+    std::vector<PluginDesc> list() override {
+        return {{"Test:Bridge:Delay:1", "Test", "Test Delay", "DAW Bridge", "1.0", "Effect"},
+                {"Test:Bridge:Gain:1", "Test", "Test Gain", "DAW Bridge", "1.0", "Effect"}};
+    }
+    void create(const std::string& id, double, int maxFrames,
+                std::function<void(std::unique_ptr<Plugin>, std::string)> done) override {
+        if (id == "Test:Bridge:Delay:1") return done(std::make_unique<TestPlugin>(true, maxFrames), {});
+        if (id == "Test:Bridge:Gain:1") return done(std::make_unique<TestPlugin>(false, maxFrames), {});
+        done(nullptr, "no such test plug-in");
+    }
+};
+
+}  // namespace
+
+std::unique_ptr<Host> makeTestHost() { return std::make_unique<TestHost>(); }
+
+}  // namespace bridge

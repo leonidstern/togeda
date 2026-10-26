@@ -1,0 +1,402 @@
+// Audio Unit hosting with Apple's own APIs (AVAudioUnit / AUAudioUnit), AUv2
+// and AUv3 effects. Each unit is loaded out of process when macOS can do it
+// (kAudioComponentInstantiation_LoadOutOfProcess): a crashing plug-in then
+// takes down Apple's AU hosting service, not the bridge, and Intel-only AUv2
+// still load on Apple silicon (the service runs them under Rosetta). Units
+// that refuse are loaded in process.
+//
+// Plug-in ids: "AU:<type>:<subtype>:<manufacturer>" (four-char codes), the
+// same on every Mac.
+#import <AVFoundation/AVFoundation.h>
+#import <AppKit/AppKit.h>
+#import <AudioToolbox/AudioToolbox.h>
+#import <AudioUnit/AUCocoaUIView.h>
+#import <CoreAudioKit/CoreAudioKit.h>
+
+#include <atomic>
+#include <cmath>
+#include <map>
+#include <mutex>
+
+#include "Host.h"
+
+namespace bridge {
+class AuPlugin;
+}
+
+@interface DawLatencyObserver : NSObject
+@property(nonatomic, copy) void (^onChange)(void);
+@end
+@implementation DawLatencyObserver
+- (void)observeValueForKeyPath:(NSString*)keyPath
+                      ofObject:(id)object
+                        change:(NSDictionary*)change
+                       context:(void*)context {
+    if (self.onChange) self.onChange();
+}
+@end
+
+@interface DawEditorWindowDelegate : NSObject <NSWindowDelegate>
+@property(nonatomic, copy) void (^onClose)(void);
+@end
+@implementation DawEditorWindowDelegate
+- (void)windowWillClose:(NSNotification*)n {
+    if (self.onClose) self.onClose();
+}
+@end
+
+namespace bridge {
+
+namespace {
+
+std::string fourcc(OSType t) {
+    char c[5] = {char(t >> 24), char(t >> 16), char(t >> 8), char(t), 0};
+    for (int i = 0; i < 4; ++i)
+        if (c[i] == 0) c[i] = ' ';
+    return c;
+}
+OSType fromFourcc(const std::string& s, size_t at) {
+    return (OSType(uint8_t(s[at])) << 24) | (OSType(uint8_t(s[at + 1])) << 16) | (OSType(uint8_t(s[at + 2])) << 8) |
+           OSType(uint8_t(s[at + 3]));
+}
+// "AU:aufx:dely:appl"
+bool parseId(const std::string& id, AudioComponentDescription& d) {
+    if (id.size() != 17 || id.compare(0, 3, "AU:") != 0 || id[7] != ':' || id[12] != ':') return false;
+    d = {};
+    d.componentType = fromFourcc(id, 3);
+    d.componentSubType = fromFourcc(id, 8);
+    d.componentManufacturer = fromFourcc(id, 13);
+    return true;
+}
+std::string idOf(const AudioComponentDescription& d) {
+    return "AU:" + fourcc(d.componentType) + ":" + fourcc(d.componentSubType) + ":" + fourcc(d.componentManufacturer);
+}
+std::string utf8(NSString* s) { return s ? std::string(s.UTF8String) : std::string(); }
+
+}  // namespace
+
+class AuPlugin final : public Plugin {
+public:
+    AuPlugin(AVAudioUnit* unit, double rate, int maxFrames) : unit_(unit), au_(unit.AUAudioUnit), rate_(rate) {
+        for (auto& b : out_) b.assign(size_t(maxFrames), 0.0f);
+        abl_ = static_cast<AudioBufferList*>(calloc(1, sizeof(AudioBufferList) + sizeof(AudioBuffer)));
+    }
+    ~AuPlugin() override {
+        closeEditor();
+        if (token_) [au_.parameterTree removeParameterObserver:token_];
+        if (latencyObserver_) [au_ removeObserver:latencyObserver_ forKeyPath:@"latency"];
+        [au_ deallocateRenderResources];
+        free(abl_);
+    }
+
+    // Formats, maximum block, host timing; then render resources.
+    bool setup(int maxFrames, std::string& error) {
+        AVAudioFormat* fmt = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:rate_ channels:2];
+        NSError* err = nil;
+        if (au_.inputBusses.count < 1 || au_.outputBusses.count < 1) {
+            error = "not an effect with an audio input";
+            return false;
+        }
+        if (![au_.inputBusses[0] setFormat:fmt error:&err] || ![au_.outputBusses[0] setFormat:fmt error:&err]) {
+            error = "this Audio Unit does not take stereo audio";
+            return false;
+        }
+        au_.maximumFramesToRender = AUAudioFrameCount(maxFrames);
+        AuPlugin* me = this;
+        au_.musicalContextBlock = ^BOOL(double* tempo, double* num, NSInteger* den, double* beat,
+                                        NSInteger* toNextBeat, double* downbeat) {
+          const BlockTime& t = me->time_;
+          const double beats = t.sample / t.rate * t.bpm / 60.0 * (t.sigDen / 4.0);
+          if (tempo) *tempo = t.bpm;
+          if (num) *num = t.sigNum;
+          if (den) *den = t.sigDen;
+          if (beat) *beat = beats;
+          if (toNextBeat) {
+              const double frac = beats - std::floor(beats);
+              *toNextBeat = frac == 0 ? 0 : NSInteger((1.0 - frac) * 60.0 / t.bpm * t.rate);
+          }
+          if (downbeat) *downbeat = std::floor(beats / t.sigNum) * t.sigNum;
+          return YES;
+        };
+        au_.transportStateBlock = ^BOOL(AUHostTransportStateFlags* flags, double* pos, double* cycleStart,
+                                        double* cycleEnd) {
+          const BlockTime& t = me->time_;
+          if (flags) {
+              *flags = AUHostTransportStateChanged;
+              if (t.playing) *flags |= AUHostTransportStateMoving;
+              if (t.looping) *flags |= AUHostTransportStateCycling;
+          }
+          if (pos) *pos = t.sample;
+          if (cycleStart) *cycleStart = 0;
+          if (cycleEnd) *cycleEnd = 0;
+          return YES;
+        };
+        if (![au_ allocateRenderResourcesAndReturnError:&err]) {
+            error = utf8(err.localizedDescription);
+            if (error.empty()) error = "could not start the Audio Unit";
+            return false;
+        }
+        render_ = au_.renderBlock;
+        pull_ = ^AUAudioUnitStatus(AudioUnitRenderActionFlags*, const AudioTimeStamp*, AUAudioFrameCount n,
+                                  NSInteger, AudioBufferList* in) {
+          for (UInt32 c = 0; c < in->mNumberBuffers && c < 2; ++c) {
+              const float* src = me->in_[c];
+              if (!in->mBuffers[c].mData) {
+                  in->mBuffers[c].mData = const_cast<float*>(src);
+              } else {
+                  memcpy(in->mBuffers[c].mData, src, n * sizeof(float));
+              }
+              in->mBuffers[c].mDataByteSize = n * sizeof(float);
+          }
+          return noErr;
+        };
+
+        // Parameters, by index for the browser.
+        params_ = au_.parameterTree.allParameters ?: @[];
+        for (NSUInteger i = 0; i < params_.count; ++i) index_[params_[i].address] = int(i);
+        token_ = [au_.parameterTree tokenByAddingParameterObserver:^(AUParameterAddress address, AUValue) {
+          auto it = me->index_.find(address);
+          if (it != me->index_.end() && me->onParamChanged) me->onParamChanged(it->second);
+        }];
+        latencyObserver_ = [DawLatencyObserver new];
+        latencyObserver_.onChange = ^{
+          if (me->onLatencyChanged) me->onLatencyChanged();
+        };
+        [au_ addObserver:latencyObserver_ forKeyPath:@"latency" options:0 context:nullptr];
+        return true;
+    }
+
+    int latency() override { return int(std::lround(au_.latency * rate_)); }
+    double tailSeconds() override { return au_.tailTime; }
+    void reset() override {
+        [au_ reset];
+        sampleTime_ = 0;
+    }
+
+    void process(float* left, float* right, int frames, const BlockTime& t) override {
+        time_ = t;
+        in_[0] = left;
+        in_[1] = right;
+        abl_->mNumberBuffers = 2;
+        for (int c = 0; c < 2; ++c) {
+            abl_->mBuffers[c].mNumberChannels = 1;
+            abl_->mBuffers[c].mDataByteSize = UInt32(frames) * sizeof(float);
+            abl_->mBuffers[c].mData = out_[c].data();
+        }
+        AudioTimeStamp ts = {};
+        ts.mSampleTime = sampleTime_;
+        ts.mFlags = kAudioTimeStampSampleTimeValid;
+        AudioUnitRenderActionFlags flags = 0;
+        const AUAudioUnitStatus st = render_(&flags, &ts, AUAudioFrameCount(frames), 0, abl_, pull_);
+        sampleTime_ += frames;
+        if (st != noErr) return;  // leave the dry audio
+        float* dst[2] = {left, right};
+        for (int c = 0; c < 2; ++c)
+            if (abl_->mBuffers[c].mData != dst[c]) memcpy(dst[c], abl_->mBuffers[c].mData, size_t(frames) * sizeof(float));
+    }
+
+    std::vector<ParamInfo> params() override {
+        std::vector<ParamInfo> out;
+        for (NSUInteger i = 0; i < params_.count; ++i) {
+            AUParameter* p = params_[i];
+            ParamInfo pi;
+            pi.index = int(i);
+            pi.id = std::to_string(p.address);
+            pi.name = utf8(p.displayName);
+            pi.unit = utf8(p.unitName);
+            paramValue(int(i), pi.value, pi.text);
+            if (p.valueStrings.count) pi.steps = int(p.valueStrings.count);
+            else if (p.unit == kAudioUnitParameterUnit_Boolean) pi.steps = 2;
+            else if (p.unit == kAudioUnitParameterUnit_Indexed) pi.steps = int(p.maxValue - p.minValue) + 1;
+            out.push_back(pi);
+        }
+        return out;
+    }
+    void setParam(int index, float v) override {
+        if (index < 0 || NSUInteger(index) >= params_.count) return;
+        AUParameter* p = params_[NSUInteger(index)];
+        p.value = AUValue(p.minValue + v * (p.maxValue - p.minValue));
+    }
+    bool paramValue(int index, float& v, std::string& text) override {
+        if (index < 0 || NSUInteger(index) >= params_.count) return false;
+        AUParameter* p = params_[NSUInteger(index)];
+        const double range = p.maxValue - p.minValue;
+        v = range > 0 ? float((p.value - p.minValue) / range) : 0.0f;
+        text = utf8([p stringFromValue:nil]);
+        return true;
+    }
+
+    std::vector<uint8_t> state() override {
+        NSDictionary* s = au_.fullState;
+        if (!s) return {};
+        NSData* d = [NSPropertyListSerialization dataWithPropertyList:s
+                                                               format:NSPropertyListBinaryFormat_v1_0
+                                                              options:0
+                                                                error:nil];
+        if (!d) return {};
+        const auto* b = static_cast<const uint8_t*>(d.bytes);
+        return std::vector<uint8_t>(b, b + d.length);
+    }
+    bool setState(const std::vector<uint8_t>& data) override {
+        NSData* d = [NSData dataWithBytes:data.data() length:data.size()];
+        id plist = [NSPropertyListSerialization propertyListWithData:d options:0 format:nil error:nil];
+        if (![plist isKindOfClass:[NSDictionary class]]) return false;
+        au_.fullState = plist;
+        return true;
+    }
+
+    bool hasEditor() override { return true; }  // a generic panel when the unit has no view
+
+    void openEditor(const std::string& title) override {
+        if (window_) {
+            [window_ makeKeyAndOrderFront:nil];
+            [NSApp activateIgnoringOtherApps:YES];
+            return;
+        }
+        AuPlugin* me = this;
+        NSString* t = [NSString stringWithUTF8String:title.c_str()];
+        [au_ requestViewControllerWithCompletionHandler:^(AUViewControllerBase* vc) {
+          dispatch_async(dispatch_get_main_queue(), ^{
+            NSView* view = vc ? vc.view : me->cocoaView();
+            if (!view) view = [[AUGenericView alloc] initWithAudioUnit:me->unit_.audioUnit];
+            me->showWindow(view, vc, t);
+          });
+        }];
+    }
+    void closeEditor() override {
+        if (!window_) return;
+        NSWindow* w = window_;
+        window_ = nil;
+        delegate_.onClose = nil;
+        [w close];
+        if (onEditorClosed) onEditorClosed();
+    }
+
+private:
+    // AUv2 Cocoa view (kAudioUnitProperty_CocoaUI), for units whose view
+    // isn't offered through requestViewController.
+    NSView* cocoaView() {
+        AudioUnit unit = unit_.audioUnit;
+        UInt32 size = 0;
+        Boolean writable = false;
+        if (AudioUnitGetPropertyInfo(unit, kAudioUnitProperty_CocoaUI, kAudioUnitScope_Global, 0, &size, &writable) !=
+                noErr ||
+            size < sizeof(AudioUnitCocoaViewInfo))
+            return nil;
+        std::vector<uint8_t> buf(size);
+        auto* info = reinterpret_cast<AudioUnitCocoaViewInfo*>(buf.data());
+        if (AudioUnitGetProperty(unit, kAudioUnitProperty_CocoaUI, kAudioUnitScope_Global, 0, info, &size) != noErr)
+            return nil;
+        NSURL* url = (__bridge_transfer NSURL*)info->mCocoaAUViewBundleLocation;
+        NSString* cls = (__bridge_transfer NSString*)info->mCocoaAUViewClass[0];
+        NSBundle* bundle = url ? [NSBundle bundleWithURL:url] : nil;
+        Class c = bundle ? [bundle classNamed:cls] : nil;
+        if (!c || ![c conformsToProtocol:@protocol(AUCocoaUIBase)]) return nil;
+        id<AUCocoaUIBase> factory = [c new];
+        return [factory uiViewForAudioUnit:unit withSize:NSMakeSize(0, 0)];
+    }
+
+    void showWindow(NSView* view, AUViewControllerBase* vc, NSString* title) {
+        NSSize size = vc && vc.preferredContentSize.width > 0 ? vc.preferredContentSize : view.frame.size;
+        if (size.width < 200) size.width = 400;
+        if (size.height < 100) size.height = 300;
+        NSWindow* w = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, size.width, size.height)
+                                                  styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
+                                                            NSWindowStyleMaskMiniaturizable
+                                                    backing:NSBackingStoreBuffered
+                                                      defer:NO];
+        w.releasedWhenClosed = NO;
+        w.title = title;
+        if (vc) w.contentViewController = vc;
+        else w.contentView = view;
+        vc_ = vc;
+        delegate_ = [DawEditorWindowDelegate new];
+        AuPlugin* me = this;
+        delegate_.onClose = ^{
+          me->window_ = nil;
+          me->vc_ = nil;
+          if (me->onEditorClosed) me->onEditorClosed();
+        };
+        w.delegate = delegate_;
+        [w center];
+        window_ = w;
+        [w makeKeyAndOrderFront:nil];
+        [NSApp activateIgnoringOtherApps:YES];
+    }
+
+    AVAudioUnit* unit_;
+    AUAudioUnit* au_;
+    double rate_;
+    AURenderBlock render_;
+    AURenderPullInputBlock pull_;
+    AudioBufferList* abl_ = nullptr;
+    std::vector<float> out_[2];
+    const float* in_[2] = {nullptr, nullptr};
+    BlockTime time_;
+    double sampleTime_ = 0;
+    NSArray<AUParameter*>* params_ = @[];
+    std::map<AUParameterAddress, int> index_;
+    AUParameterObserverToken token_ = nullptr;
+    DawLatencyObserver* latencyObserver_ = nil;
+    NSWindow* window_ = nil;
+    AUViewControllerBase* vc_ = nil;
+    DawEditorWindowDelegate* delegate_ = nil;
+};
+
+class AuHost final : public Host {
+public:
+    std::string format() const override { return "AU"; }
+
+    std::vector<PluginDesc> list() override {
+        std::vector<PluginDesc> out;
+        AVAudioUnitComponentManager* m = [AVAudioUnitComponentManager sharedAudioUnitComponentManager];
+        for (OSType type : {kAudioUnitType_Effect, kAudioUnitType_MusicEffect}) {
+            AudioComponentDescription d = {};
+            d.componentType = type;
+            for (AVAudioUnitComponent* c in [m componentsMatchingDescription:d]) {
+                PluginDesc p;
+                p.id = idOf(c.audioComponentDescription);
+                p.format = "AU";
+                p.name = utf8(c.name);
+                p.vendor = utf8(c.manufacturerName);
+                p.version = utf8(c.versionString);
+                p.category = type == kAudioUnitType_Effect ? "Effect" : "Music Effect";
+                out.push_back(p);
+            }
+        }
+        return out;
+    }
+
+    void create(const std::string& id, double rate, int maxFrames,
+                std::function<void(std::unique_ptr<Plugin>, std::string)> done) override {
+        AudioComponentDescription d;
+        if (!parseId(id, d)) return done(nullptr, "not an Audio Unit id");
+        auto cb = std::make_shared<std::function<void(std::unique_ptr<Plugin>, std::string)>>(std::move(done));
+        instantiate(d, kAudioComponentInstantiation_LoadOutOfProcess, rate, maxFrames, cb, true);
+    }
+
+private:
+    using Done = std::shared_ptr<std::function<void(std::unique_ptr<Plugin>, std::string)>>;
+    void instantiate(AudioComponentDescription d, AudioComponentInstantiationOptions opts, double rate,
+                     int maxFrames, Done done, bool retryInProcess) {
+        [AVAudioUnit instantiateWithComponentDescription:d
+                                                 options:opts
+                                       completionHandler:^(AVAudioUnit* unit, NSError* err) {
+          if (!unit) {
+              if (retryInProcess) return instantiate(d, 0, rate, maxFrames, done, false);
+              return (*done)(nullptr, err ? utf8(err.localizedDescription) : "could not load");
+          }
+          auto p = std::make_unique<AuPlugin>(unit, rate, maxFrames);
+          std::string error;
+          if (!p->setup(maxFrames, error)) {
+              if (retryInProcess) return instantiate(d, 0, rate, maxFrames, done, false);
+              return (*done)(nullptr, error);
+          }
+          (*done)(std::move(p), {});
+        }];
+    }
+};
+
+std::unique_ptr<Host> makeAuHost() { return std::make_unique<AuHost>(); }
+
+}  // namespace bridge

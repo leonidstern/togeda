@@ -16,6 +16,8 @@ import { Media } from "./media";
 import { MediaPipeline } from "../media";
 import { ScratchRecorder } from "../media/recorder";
 import { Model, PPQ, type Clip, type Span, type Track } from "./model";
+import { BridgeClient } from "./bridge/client";
+import { createPluginPanel } from "./bridge/panel";
 import "./arrange.css";
 
 const params = new URLSearchParams(location.search);
@@ -64,6 +66,9 @@ const [canvas] = await Promise.all([
   engine.load().catch((e) => console.warn("engine", e)),
 ]);
 $("#loading").remove();
+// Plug-in tracks through DAW Bridge (bridge/ in the repo).
+const bridge = new BridgeClient();
+if (engine.module()) bridge.attach(engine.module()!);
 
 // ---------- Local state (PUX 1.1: never shared) ----------
 
@@ -82,6 +87,7 @@ const st = {
   scrollTick: 0,
   scrollY: 0,
   mixer: false,
+  fx: false,                            // bottom panel shows the plug-ins of the selected track
   clock: "bars" as "bars" | "time",
   liveVol: new Map<string, number>(),   // fader drags: heard live, saved on release (ENG-113)
   livePan: new Map<string, number>(),
@@ -284,6 +290,7 @@ function renderHeaders() {
       <div class="body">
         <div class="row">${fold}<span class="name" data-rename="${t.id}" title="Double-click to rename">${esc(t.name)}</span>
           ${t.lanes.length ? `<span class="chip">${t.lanes.length} take${t.lanes.length === 1 ? "" : "s"}</span>` : ""}
+          ${t.fx.length ? `<button class="chip fx${fxTrouble(t) ? " warn" : ""}" data-fxopen="${t.id}" title="Plug-ins">FX ${t.fx.length}</button>` : ""}
           <span class="flex"></span>
           <button class="tb mute" data-mute="${t.id}" aria-pressed="${t.mute}" aria-label="Mute ${esc(t.name)}">M</button>
           <button class="tb solo" data-solo="${t.id}" aria-pressed="${st.solo.has(t.id)}" aria-label="Solo ${esc(t.name)}">S</button>
@@ -299,6 +306,13 @@ function renderHeaders() {
   $("#track-count").textContent = `${tracks.length} track${tracks.length === 1 ? "" : "s"}`;
 }
 
+// A plug-in on the track isn't running (bridge off, not installed, waiting for approval).
+function fxTrouble(t: Track): boolean {
+  if (!t.fx.length) return false;
+  const c = bridge.chains.get(t.id);
+  return bridge.state !== "ready" || !c || c.slots.some((s) => s.status !== "ok");
+}
+
 function personColor(name: string): string {
   if (name === sync.user) return myColor();
   for (const [, p] of others()) if (p.user === name) return PEOPLE[p.colorIdx % 12];
@@ -312,6 +326,12 @@ function personColor(name: string): string {
 function renderBottom() {
   const el = $("#bottom");
   if (headerDrag && st.mixer) return;
+  if (st.fx && !st.mixer) {
+    el.className = "fx";
+    fxPanel.render(el);
+    return;
+  }
+  fxPanel.reset(el);
   el.className = st.mixer ? "mixer" : "";
   if (st.mixer) { setHtml(el, mixerHtml()); return; }
   const clips = model.clips();
@@ -413,6 +433,7 @@ function renderToolbar() {
   $("#sig").textContent = model.sig().join("/");
   $("#loop").setAttribute("aria-pressed", String(st.loop.on));
   $("#mixer-toggle").setAttribute("aria-pressed", String(st.mixer));
+  $("#fx-toggle").setAttribute("aria-pressed", String(st.fx && !st.mixer));
   const people = [[me, { ...sync.local(), colorIdx: sync.colorIdx() }] as [string, Presence], ...others()];
   setHtml($("#people"), people.slice(0, 5).map(([k, p]) =>
     `<span class="avatar" title="${esc(p.user)}${k === me ? " (you)" : ""}" style="background:${PEOPLE[p.colorIdx % 12]}">${esc((p.user[0] ?? "?").toUpperCase())}</span>`).join("")
@@ -429,6 +450,7 @@ function invalidate(model = true) {
 let lastPresencePlay = 0;
 function frame() {
   frameQueued = false;
+  if (dirtyModel) bridge.sync(model, project, $("#project-name").textContent ?? "");
   if (dirtyModel) {
     dirtyModel = false;
     openMedia();
@@ -440,7 +462,7 @@ function frame() {
   }
   if (dirtyEngine && engine.ready) {
     dirtyEngine = false;
-    engine.sync(model, media, { solo: st.solo, audition: st.audition }, st.liveVol, st.livePan);
+    engine.sync(model, media, { solo: st.solo, audition: st.audition }, st.liveVol, st.livePan, (id) => bridge.linkOf(id));
   }
   const playing = engine.playing();
   const ph = playheadTick();
@@ -506,7 +528,7 @@ media.onReady(() => invalidate());
 function play() {
   if (!engine.ready) return;
   if (!engine.started) engine.start();
-  engine.sync(model, media, { solo: st.solo, audition: st.audition }, st.liveVol, st.livePan);
+  engine.sync(model, media, { solo: st.solo, audition: st.audition }, st.liveVol, st.livePan, (id) => bridge.linkOf(id));
   engine.play(model.ticksToFrames(st.stopTick));
   invalidate(false);
 }
@@ -618,6 +640,7 @@ $("#bpm").addEventListener("change", (e) => {
 });
 $("#sidebar-toggle").onclick = () => { document.body.classList.toggle("no-sidebar"); queueMicrotask(resize); };
 $("#mixer-toggle").onclick = () => { st.mixer = !st.mixer; invalidate(); };
+$("#fx-toggle").onclick = () => { st.fx = !(st.fx && !st.mixer); st.mixer = false; invalidate(); };
 
 // ---------- Canvas input ----------
 
@@ -801,10 +824,12 @@ $("#header-rows").addEventListener("click", (ev) => {
   if (b?.dataset.solo) { toggleSolo(b.dataset.solo); return; }
   if (b?.dataset.arm && !rec.on) { st.armed = st.armed === b.dataset.arm ? null : b.dataset.arm; invalidate(); return; }
   if (b?.dataset.audition) { toggleAudition(b.dataset.audition); return; }
+  if (b?.dataset.fxopen) { st.selectedTrack = b.dataset.fxopen; st.fx = true; st.mixer = false; invalidate(); return; }
   const th = t.closest<HTMLElement>(".th[data-track]");
   if (th) { st.selectedTrack = th.dataset.track!; invalidate(); }
 });
 $("#bottom").addEventListener("click", (ev) => {
+  if (st.fx && !st.mixer && fxPanel.onClick(ev)) { invalidate(); return; }
   const b = (ev.target as HTMLElement).closest("button");
   if (!b) return;
   if (b.dataset.audition) toggleAudition(b.dataset.audition);
@@ -812,6 +837,10 @@ $("#bottom").addEventListener("click", (ev) => {
   if (b.dataset.mute && canEdit()) { const tr = model.tracks().find((x) => x.id === b.dataset.mute); if (tr) model.setTrack(tr.id, { mute: !tr.mute }); }
   if (b.dataset.solo) toggleSolo(b.dataset.solo);
 });
+$("#bottom").addEventListener("input", (ev) => { if (st.fx && fxPanel.onInput(ev)) renderBottom(); });
+$("#bottom").addEventListener("keydown", (ev) => { if (st.fx) { ev.stopPropagation(); fxPanel.onKey(ev); invalidate(false); renderBottom(); } });
+$("#bottom").addEventListener("pointerdown", (ev) => { if ((ev.target as HTMLElement).dataset.fxParam) fxPanel.setDragging(true); });
+addEventListener("pointerup", () => { fxPanel.setDragging(false); if (st.fx) renderBottom(); });
 $("#bottom").addEventListener("change", (ev) => {
   const i = ev.target as HTMLInputElement;
   if (i.id === "clip-gain") {
@@ -1050,6 +1079,25 @@ $("#demo").onclick = () => {
   doc.commit();
 };
 
+// ---------- Plug-ins (DAW Bridge) ----------
+
+const fxPanel = createPluginPanel({
+  bridge, model, canEdit, toast,
+  track: () => model.tracks().find((t) => t.id === st.selectedTrack) ?? null,
+  user: () => sync.user,
+});
+bridge.onState = (track, key, plugin, data) => fxPanel.saveState(track, key, plugin, data);
+let lastBridge = "";
+bridge.onChange = () => {
+  // Chains switching on or off change what the engine plays; the rest is panel and header text.
+  const now = `${bridge.state}|${[...bridge.chains.values()].map((c) => c.slots.map((s) => s.status).join()).join()}`;
+  if (now !== lastBridge) { lastBridge = now; dirtyEngine = true; renderHeaders(); bridge.sync(model, project, $("#project-name").textContent ?? ""); }
+  if (st.fx && !st.mixer) renderBottom();
+  invalidate(false);
+};
+// A browser paired before reconnects by itself; the first time is the user's click.
+if (localStorage.getItem("daw.bridge") && model.tracks().some((t) => t.fx.length)) void bridge.connect();
+
 // ---------- Layout ----------
 
 function resize() {
@@ -1064,7 +1112,7 @@ addEventListener("beforeunload", (e) => { if (sync.unacked() > 0) e.preventDefau
 
 // Test and debugging hook.
 (window as unknown as { __arrange: unknown }).__arrange = {
-  model, media, pipe, engine, st, sync, rec,
+  model, media, pipe, engine, st, sync, rec, bridge,
   scene: () => scene,
   rows: () => rows,
   status: () => ({ text: sync.statusText(), unacked: sync.unacked(), joined: sync.joined(), engine: engine.ready, quanta: engine.quanta() }),

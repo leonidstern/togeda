@@ -1,0 +1,89 @@
+// One track's plug-in chain and its audio stream. Blocks arrive from the
+// connection's I/O thread and are processed in order on the chain's own
+// thread; the slot list is swapped in from the main thread under a lock.
+#pragma once
+
+#include <atomic>
+#include <condition_variable>
+#include <deque>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "Host.h"
+#include "Protocol.h"
+
+namespace bridge {
+
+struct Slot {
+    std::string key;       // the browser's slot id (stable across reorders)
+    std::string pluginId;
+    std::string name;
+    std::shared_ptr<Plugin> plugin;
+    std::atomic<bool> bypass{false};
+    // Chain thread state. A bypassed slot still delays by its latency, so
+    // the chain's latency (and the alignment) doesn't change on bypass.
+    int latency = 0;
+    std::vector<float> delay[2];
+    size_t delayPos = 0;
+    ~Slot();
+};
+
+class Chain {
+public:
+    using Sender = std::function<void(std::vector<uint8_t>)>;
+    using SlotList = std::vector<std::shared_ptr<Slot>>;
+
+    Chain(int stream, double rate, Sender send);
+    ~Chain();
+
+    int stream() const { return stream_; }
+    double rate() const { return rate_; }
+
+    // Main thread.
+    void setSlots(SlotList slots);
+    SlotList slots() const;
+    // Re-reads each plug-in's latency. Returns the chain's new latency; the
+    // running epoch keeps its alignment until the browser starts a new one.
+    int refreshLatency();
+    int latency() const { return latency_.load(); }
+
+    // I/O thread.
+    void push(std::vector<uint8_t> block);
+    size_t backlog() const;
+
+    // Share of real time spent processing since the last call (0.1 = 10 %).
+    double takeLoad();
+
+private:
+    void run();
+    void process(std::vector<uint8_t>& block);
+
+    const int stream_;
+    const double rate_;
+    Sender send_;
+
+    mutable std::mutex slotsMutex_;
+    SlotList slots_;
+    std::atomic<int> latency_{0};
+
+    mutable std::mutex queueMutex_;
+    std::condition_variable cv_;
+    std::deque<std::vector<uint8_t>> queue_;
+    bool quit_ = false;
+    std::thread thread_;
+
+    // Chain thread.
+    int epoch_ = -1;
+    int32_t nextIn_ = 0;
+    int32_t base_ = 0;
+    int epochLatency_ = 0;
+
+    std::atomic<double> busyMs_{0};
+    std::atomic<double> audioMs_{0};
+};
+
+}  // namespace bridge

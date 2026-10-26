@@ -1,0 +1,148 @@
+#include "daw/bridge.h"
+
+#include <algorithm>
+#include <climits>
+#include <cstddef>
+
+namespace daw {
+
+static_assert(offsetof(BridgeLink, resetReq) == 44, "worker.ts offsets");
+static_assert(offsetof(BridgeLink, ret) == 48, "worker.ts offsets");
+static_assert(offsetof(BridgeLink, send) == 64, "worker.ts offsets");
+static_assert(sizeof(BridgeSendSlot) == 64 + 8 * kBridgeBlock, "worker.ts offsets");
+
+void BridgeStreams::start(int k, const Transport& t) {
+    Lane& L = lanes_[k];
+    BridgeLink& B = links_[k];
+    int64_t pre = kPreroll;
+    // Starting after the loop's end: the pre-roll must not cross back into it.
+    if (t.loop && t.loopEnd > t.loopStart && t.position >= t.loopEnd)
+        pre = std::min<int64_t>(pre, t.position - t.loopEnd);
+    L.active = true;
+    L.epoch = B.epoch.load(std::memory_order_relaxed) + 1;
+    L.render = t;
+    L.render.playing = true;
+    L.render.position = t.position - pre;
+    L.loop = t.loop;
+    L.loopStart = t.loopStart;
+    L.loopEnd = t.loopEnd;
+    L.returned = false;
+    B.ret.store(int64_t(L.epoch) << 32, std::memory_order_release);
+    B.sendPos.store(0, std::memory_order_relaxed);
+    B.playPos.store(int32_t(pre), std::memory_order_relaxed);
+    B.minAhead.store(INT_MAX, std::memory_order_relaxed);
+    B.resetReq.store(0, std::memory_order_relaxed);
+    B.epoch.store(L.epoch, std::memory_order_release);
+}
+
+void BridgeStreams::fill(int k, const Snapshot& s, int track, const BridgeTempo& tempo) {
+    Lane& L = lanes_[k];
+    BridgeLink& B = links_[k];
+    const int latency = std::max(0, B.latency.load(std::memory_order_relaxed));
+    const int horizon = std::clamp(std::max(B.horizon.load(std::memory_order_relaxed), latency + 2 * kBridgeBlock),
+                                   2 * kBridgeBlock, kBridgeRet - 4 * kBridgeBlock);
+    int budget = cueing_ ? kBridgeSlots : 4;  // blocks per quantum: a burst at the start, then steady
+    int32_t w = B.sendW.load(std::memory_order_relaxed);
+    while (budget-- > 0) {
+        const int32_t sendPos = B.sendPos.load(std::memory_order_relaxed);
+        if (sendPos >= B.playPos.load(std::memory_order_relaxed) + horizon) break;
+        if (w - B.sendR.load(std::memory_order_acquire) >= kBridgeSlots) break;  // worker behind
+        BridgeSendSlot& slot = B.send[uint32_t(w) % kBridgeSlots];
+        slot.epoch = L.epoch;
+        slot.pos = sendPos;
+        slot.frames = kBridgeBlock;
+        slot.flags = 1 | (L.loop ? 2 : 0);
+        slot.sigNum = tempo.sigNum;
+        slot.sigDen = tempo.sigDen;
+        slot.timeline = double(L.render.position);
+        slot.bpm = tempo.bpm;
+        // Same loop rule as Player::process, so the stream is what playback hears.
+        Transport& r = L.render;
+        const bool looping = r.loop && r.loopEnd > r.loopStart;
+        for (int done = 0; done < kBridgeBlock;) {
+            const bool inside = looping && r.position < r.loopEnd;
+            int n = std::min(kBridgeBlock - done, Player::kMaxBlock);
+            if (inside) n = int(std::min<int64_t>(n, r.loopEnd - r.position));
+            Player::renderDry(s, track, r.position, slot.left + done, slot.right + done, n);
+            r.position += n;
+            done += n;
+            if (inside && r.position == r.loopEnd) r.position = r.loopStart;
+        }
+        B.sendPos.store(sendPos + kBridgeBlock, std::memory_order_relaxed);
+        B.sendW.store(++w, std::memory_order_release);
+    }
+}
+
+bool BridgeStreams::ready(int k, int frames) const {
+    const BridgeLink& B = links_[k];
+    const int64_t r = B.ret.load(std::memory_order_acquire);
+    return int32_t(r >> 32) == lanes_[k].epoch &&
+           int64_t(uint32_t(r)) >= int64_t(B.playPos.load(std::memory_order_relaxed)) + frames;
+}
+
+bool BridgeStreams::prepare(const Snapshot& s, const Transport& t, bool restart, int frames,
+                            const BridgeTempo& tempo, const float** ext, int extSize) {
+    const int n = std::min(int(s.tracks.size()), extSize);
+    std::fill(ext, ext + n, nullptr);
+    bool seen[kBridgeLinks] = {};
+    if (restart) {
+        for (auto& L : lanes_) L.active = false;
+        cueing_ = false;
+        cued_ = 0;
+    }
+    if (t.playing) {
+        for (int ti = 0; ti < n; ++ti) {
+            const int k = s.tracks[std::size_t(ti)].link;
+            if (k < 0 || k >= kBridgeLinks || seen[k] || !links_[k].on.load(std::memory_order_relaxed)) continue;
+            seen[k] = true;
+            Lane& L = lanes_[k];
+            if (!L.active || links_[k].resetReq.load(std::memory_order_relaxed) || L.loop != t.loop ||
+                L.loopStart != t.loopStart || L.loopEnd != t.loopEnd) {
+                start(k, t);
+                if (restart) cueing_ = true;
+            }
+            fill(k, s, ti, tempo);
+        }
+    }
+    for (int k = 0; k < kBridgeLinks; ++k)
+        if (!seen[k]) lanes_[k].active = false;
+    if (!t.playing) return true;
+
+    if (cueing_) {
+        bool all = true;
+        for (int k = 0; k < kBridgeLinks; ++k)
+            if (lanes_[k].active && !ready(k, kBridgeBlock)) all = false;
+        cued_ += frames;
+        if (!all && cued_ < kCueMax) return false;
+        cueing_ = false;
+    }
+
+    for (int ti = 0; ti < n; ++ti) {
+        const int k = s.tracks[std::size_t(ti)].link;
+        if (k < 0 || k >= kBridgeLinks || !lanes_[k].active) continue;
+        Lane& L = lanes_[k];
+        BridgeLink& B = links_[k];
+        if (!ready(k, frames)) {
+            (L.returned ? B.dropouts : B.warmup).fetch_add(1, std::memory_order_relaxed);
+            continue;  // play the dry clips this quantum
+        }
+        const int32_t pos = B.playPos.load(std::memory_order_relaxed);
+        for (int i = 0; i < frames; ++i) {
+            const uint32_t at = uint32_t(pos + i) % kBridgeRet;
+            L.buf[i] = B.retLeft[at];
+            L.buf[Player::kMaxBlock + i] = B.retRight[at];
+        }
+        ext[ti] = L.buf;
+        L.returned = true;
+        const int32_t ahead = int32_t(uint32_t(B.ret.load(std::memory_order_relaxed))) - pos - frames;
+        if (ahead < B.minAhead.load(std::memory_order_relaxed)) B.minAhead.store(ahead, std::memory_order_relaxed);
+    }
+    return true;
+}
+
+void BridgeStreams::advance(int frames) {
+    for (int k = 0; k < kBridgeLinks; ++k)
+        if (lanes_[k].active) links_[k].playPos.fetch_add(frames, std::memory_order_relaxed);
+}
+
+}  // namespace daw

@@ -51,51 +51,73 @@ void Snapshot::prepare() {
     });
 }
 
+namespace {
+
+// Clips of track t from clip index ci (the track's first) into tl/tr.
+void renderClips(const Snapshot& s, int t, std::size_t ci, int64_t pos, int frames, float* tl, float* tr) {
+    bool covered[Player::kMaxBlock];
+    std::fill(tl, tl + frames, 0.0f);
+    std::fill(tr, tr + frames, 0.0f);
+    std::fill(covered, covered + frames, false);
+    const int64_t blockEnd = pos + frames;
+    for (; ci < s.clips.size() && s.clips[ci].track == t; ++ci) {
+        const ClipPlay& c = s.clips[ci];
+        const int64_t lo = std::max(pos, c.start);
+        const int64_t hi = std::min(blockEnd, c.start + c.length);
+        if (lo >= hi) continue;
+        const Source* src = c.source >= 0 && c.source < int(s.sources.size())
+                                ? &s.sources[std::size_t(c.source)]
+                                : nullptr;
+        for (int64_t f = lo; f < hi; ++f) {
+            const int i = int(f - pos);
+            if (covered[i]) continue;
+            covered[i] = true;  // a clip without audio still hides what is under it
+            if (!src || !src->data) continue;
+            const int64_t k = f - c.start;
+            const int64_t sf = c.offset + k;
+            if (sf < 0 || sf >= src->frames) continue;
+            const float g = c.gain * envelope(c, k);
+            float l, r;
+            if (c.channel >= 0 && c.channel < src->channels) {
+                l = r = src->data[c.channel * src->frames + sf];
+            } else if (src->channels == 1) {
+                l = r = src->data[sf];
+            } else {
+                l = src->data[sf];
+                r = src->data[src->frames + sf];
+            }
+            tl[i] = l * g;
+            tr[i] = r * g;
+        }
+    }
+}
+
+}  // namespace
+
+void Player::renderDry(const Snapshot& s, int track, int64_t pos, float* outL, float* outR, int frames) {
+    frames = std::clamp(frames, 0, kMaxBlock);
+    const auto first = std::lower_bound(s.clips.begin(), s.clips.end(), track,
+                                        [](const ClipPlay& c, int t) { return c.track < t; });
+    renderClips(s, track, std::size_t(first - s.clips.begin()), pos, frames, outL, outR);
+}
+
 void Player::renderSpan(const Snapshot& s, int64_t pos, float* outL, float* outR, int frames,
-                        float* trackPeaks) {
+                        float* trackPeaks, const float* const* ext, int extOffset) {
     float tl[kMaxBlock];
     float tr[kMaxBlock];
-    bool covered[kMaxBlock];
     const bool anySolo = std::any_of(s.tracks.begin(), s.tracks.end(),
                                      [](const TrackPlay& t) { return t.solo; });
-    const int64_t blockEnd = pos + frames;
     std::size_t ci = 0;
     const int trackCount = int(s.tracks.size());
 
     for (int t = 0; t < trackCount; ++t) {
-        std::fill(tl, tl + frames, 0.0f);
-        std::fill(tr, tr + frames, 0.0f);
-        std::fill(covered, covered + frames, false);
         while (ci < s.clips.size() && s.clips[ci].track < t) ++ci;
-        for (; ci < s.clips.size() && s.clips[ci].track == t; ++ci) {
-            const ClipPlay& c = s.clips[ci];
-            const int64_t lo = std::max(pos, c.start);
-            const int64_t hi = std::min(blockEnd, c.start + c.length);
-            if (lo >= hi) continue;
-            const Source* src = c.source >= 0 && c.source < int(s.sources.size())
-                                    ? &s.sources[std::size_t(c.source)]
-                                    : nullptr;
-            for (int64_t f = lo; f < hi; ++f) {
-                const int i = int(f - pos);
-                if (covered[i]) continue;
-                covered[i] = true;  // a clip without audio still hides what is under it
-                if (!src || !src->data) continue;
-                const int64_t k = f - c.start;
-                const int64_t sf = c.offset + k;
-                if (sf < 0 || sf >= src->frames) continue;
-                const float g = c.gain * envelope(c, k);
-                float l, r;
-                if (c.channel >= 0 && c.channel < src->channels) {
-                    l = r = src->data[c.channel * src->frames + sf];
-                } else if (src->channels == 1) {
-                    l = r = src->data[sf];
-                } else {
-                    l = src->data[sf];
-                    r = src->data[src->frames + sf];
-                }
-                tl[i] = l * g;
-                tr[i] = r * g;
-            }
+        const float* e = ext ? ext[t] : nullptr;
+        if (e) {
+            std::copy(e + extOffset, e + extOffset + frames, tl);
+            std::copy(e + kMaxBlock + extOffset, e + kMaxBlock + extOffset + frames, tr);
+        } else {
+            renderClips(s, t, ci, pos, frames, tl, tr);
         }
 
         const TrackPlay& tp = s.tracks[std::size_t(t)];
@@ -116,7 +138,7 @@ void Player::renderSpan(const Snapshot& s, int64_t pos, float* outL, float* outR
 }
 
 void Player::process(const Snapshot& s, Transport& t, float* outL, float* outR, int frames,
-                     float* trackPeaks, float& masterPeak) {
+                     float* trackPeaks, float& masterPeak, const float* const* ext) {
     frames = std::clamp(frames, 0, kMaxBlock);
     std::fill(outL, outL + frames, 0.0f);
     std::fill(outR, outR + frames, 0.0f);
@@ -132,7 +154,7 @@ void Player::process(const Snapshot& s, Transport& t, float* outL, float* outR, 
         const bool inside = looping && t.position < t.loopEnd;
         int n = frames - done;
         if (inside) n = int(std::min<int64_t>(n, t.loopEnd - t.position));
-        renderSpan(s, t.position, outL + done, outR + done, n, trackPeaks);
+        renderSpan(s, t.position, outL + done, outR + done, n, trackPeaks, ext, done);
         t.position += n;
         done += n;
         if (inside && t.position == t.loopEnd) t.position = t.loopStart;

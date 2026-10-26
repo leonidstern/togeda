@@ -1,0 +1,103 @@
+// Plug-in tracks through DAW Bridge (the desktop app in bridge/): the engine
+// side of one continuous stream per track chain (host critique 1, ENG-110).
+//
+// The audio thread renders each bridged track's dry audio a horizon ahead of
+// playback (250-500 ms: plug-ins have latency, and nobody monitors through
+// them) into a send ring. The bridge worker (web/src/arrange/bridge/worker.ts)
+// ships those blocks over the WebSocket and writes what comes back into a
+// return ring, indexed by stream position: the bridge returns every sample
+// at the position it went in, so no latency maths here. Playback reads the
+// return ring; when a block isn't back in time it plays the dry clips for
+// that quantum and counts a dropout (host critique 3: never silence).
+//
+// A new epoch restarts the stream: play, locate, loop change, a latency
+// change the worker asks for. Each epoch starts `preroll` before the play
+// position so reverbs and delays already ring at the first sample.
+//
+// BridgeLink is shared memory: the worker reads and writes it through
+// typed-array views at the offsets below. Keep them in step with worker.ts.
+#pragma once
+
+#include <atomic>
+#include <cstdint>
+
+#include "daw/player.h"
+
+namespace daw {
+
+constexpr int kBridgeLinks = 16;
+constexpr int kBridgeBlock = 1024;        // frames per send block
+constexpr int kBridgeSlots = 32;          // send ring blocks (0.68 s at 48 kHz)
+constexpr int kBridgeRet = 1 << 16;       // return ring frames (1.37 s at 48 kHz)
+
+struct BridgeSendSlot {                   // 64-byte header, then audio
+    int32_t epoch, pos, frames, flags, sigNum, sigDen, pad0, pad1;
+    double timeline, bpm, pad2, pad3;
+    float left[kBridgeBlock];
+    float right[kBridgeBlock];
+};
+
+struct BridgeLink {
+    // Byte offsets for the worker in brackets.
+    std::atomic<int32_t> on;              // [0]  main: 1 = the track plays through the bridge
+    std::atomic<int32_t> epoch;           // [4]  audio: current epoch
+    std::atomic<int32_t> sendW;           // [8]  audio: blocks written
+    std::atomic<int32_t> sendR;           // [12] worker: blocks sent
+    std::atomic<int32_t> latency;         // [16] worker: chain latency, frames
+    std::atomic<int32_t> horizon;         // [20] main/worker: frames to stay ahead of playback
+    std::atomic<int32_t> dropouts;        // [24] audio: quanta played dry after the epoch got going
+    std::atomic<int32_t> warmup;          // [28] audio: quanta played dry while it was starting
+    std::atomic<int32_t> playPos;         // [32] audio: stream position of the next quantum
+    std::atomic<int32_t> sendPos;         // [36] audio: stream position of the next send block
+    std::atomic<int32_t> minAhead;        // [40] audio: least returned-but-unplayed frames; worker resets
+    std::atomic<int32_t> resetReq;        // [44] worker: 1 = start a new epoch at the play position
+    std::atomic<int64_t> ret;             // [48] worker: epoch << 32 | frames returned
+    int32_t pad[2];                       // [56]
+    BridgeSendSlot send[kBridgeSlots];    // [64]
+    float retLeft[kBridgeRet];
+    float retRight[kBridgeRet];
+};
+
+struct BridgeTempo {
+    double bpm = 120;
+    int sigNum = 4, sigDen = 4;
+};
+
+// Audio-thread side of all links.
+class BridgeStreams {
+public:
+    explicit BridgeStreams(BridgeLink* links) : links_(links) {}
+
+    // Once per quantum, before Player::process. `restart` is a play or locate
+    // command. Fills `ext` (size >= tracks; see Player::process). Returns
+    // false while cueing at play: the caller holds the transport and plays
+    // silence until each stream's first audio is back (or kCueMax passes).
+    bool prepare(const Snapshot& s, const Transport& t, bool restart, int frames, const BridgeTempo& tempo,
+                 const float** ext, int extSize);
+    // After Player::process (only when prepare returned true).
+    void advance(int frames);
+
+    static constexpr int kPreroll = 12000;   // frames: 250 ms at 48 kHz
+    static constexpr int kCueMax = 300 * 48; // frames: give up waiting after 300 ms
+
+private:
+    struct Lane {
+        bool active = false;
+        int epoch = 0;
+        Transport render;   // where the next send block starts on the timeline
+        bool loop = false;
+        int64_t loopStart = 0, loopEnd = 0;
+        bool returned = false;  // this epoch has played returned audio
+        float buf[2 * Player::kMaxBlock];
+    };
+    void start(int k, const Transport& t);
+    void fill(int k, const Snapshot& s, int track, const BridgeTempo& tempo);
+    bool ready(int k, int frames) const;
+
+    BridgeLink* links_;
+    Lane lanes_[kBridgeLinks];
+    bool cueing_ = false;
+    int cued_ = 0;
+};
+
+}  // namespace daw
