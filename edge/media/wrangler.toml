@@ -1,0 +1,13 @@
+# Media edge (CD-83): checks a per-hash token, then serves audio from R2.
+# Secret MEDIA_TOKEN_SECRET is set by the deploy workflow (shared with api).
+name = "daw-staging-media"
+main = "src/index.ts"
+compatibility_date = "2025-06-01"
+workers_dev = true
+
+[vars]
+APP_ORIGIN = "https://daw-staging.pages.dev"
+
+[[r2_buckets]]
+binding = "AUDIO"
+bucket_name = "daw-staging-audio"

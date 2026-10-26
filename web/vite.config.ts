@@ -1,0 +1,15 @@
+import { defineConfig } from "vite";
+
+// The engine needs SharedArrayBuffer, so every response must be
+// cross-origin isolated (CD-93). Production gets the same headers
+// from public/_headers on Cloudflare Pages.
+const isolation = {
+  "Cross-Origin-Opener-Policy": "same-origin",
+  "Cross-Origin-Embedder-Policy": "require-corp",
+};
+
+export default defineConfig({
+  server: { headers: isolation },
+  preview: { headers: isolation },
+  build: { target: "es2022" },
+});

@@ -1,0 +1,137 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  EMSDK_VERSION: 4.0.10
+
+jobs:
+  engine-native:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get install -y ninja-build
+      - run: cmake -S engine -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build
+      - run: ctest --test-dir build --output-on-failure
+
+  engine-wasm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: ${{ env.EMSDK_VERSION }}
+          actions-cache-folder: emsdk-cache
+      - run: sudo apt-get install -y ninja-build
+      - run: emcmake cmake -S engine -B build-wasm -G Ninja -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build-wasm
+      - uses: actions/upload-artifact@v4
+        with:
+          name: engine-wasm
+          path: |
+            build-wasm/daw_engine.js
+            build-wasm/daw_engine.wasm
+          retention-days: 7
+
+  services:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: services
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: |
+            web/pnpm-lock.yaml
+            edge/media/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+        working-directory: web
+      - run: pnpm build
+        working-directory: web
+      - run: pnpm install --frozen-lockfile
+        working-directory: edge/media
+      - run: pnpm typecheck
+        working-directory: edge/media
+
+  # Whole stack on one runner: Postgres, relay, api, the built web app and
+  # engine, checked in headless Chromium by the same script staging uses.
+  smoke:
+    needs: [engine-wasm]
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: services
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - uses: actions/download-artifact@v4
+        with:
+          name: engine-wasm
+          path: web/public/engine
+      - run: cargo build --locked -p relay -p api
+        working-directory: services
+      - name: Start relay and api
+        working-directory: services
+        run: |
+          PORT=8080 ./target/debug/relay > relay.log 2>&1 &
+          PORT=8081 DATABASE_URL=postgres://postgres:postgres@localhost:5432/postgres ./target/debug/api > api.log 2>&1 &
+      - run: pnpm install --frozen-lockfile && pnpm build
+        working-directory: web
+        env:
+          VITE_API_URL: http://localhost:8081
+          VITE_RELAY_URL: ws://localhost:8080/v1
+      - run: pnpm exec playwright install --with-deps chromium
+        working-directory: web
+      - name: Smoke test
+        working-directory: web
+        run: |
+          npx vite preview --port 4173 --strictPort &
+          sleep 3
+          node scripts/smoke.mjs http://localhost:4173/
+      - if: failure()
+        run: cat services/relay.log services/api.log

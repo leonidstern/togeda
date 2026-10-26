@@ -1,0 +1,8 @@
+target/
+node_modules/
+dist/
+build*/
+.wrangler/
+.env.local
+web/public/engine/
+/railway.json

@@ -1,0 +1,11 @@
+[package]
+name = "media-jobs"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+common.workspace = true
+axum.workspace = true
+tokio.workspace = true
+tracing.workspace = true

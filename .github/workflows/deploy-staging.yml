@@ -1,0 +1,173 @@
+# Deploys main to staging after CI passes. See deploy/STAGING.md.
+# Every secret lives in GitHub; this workflow copies what each host needs.
+name: Deploy staging
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-staging
+  cancel-in-progress: false
+
+env:
+  EMSDK_VERSION: 4.0.10
+  PAGES_PROJECT: browser-daw-staging
+  # Cloudflare may give the Pages project another subdomain if this one is
+  # taken; then set the repo variable STAGING_WEB_ORIGIN.
+  WEB_ORIGIN: ${{ vars.STAGING_WEB_ORIGIN || 'https://browser-daw-staging.pages.dev' }}
+
+jobs:
+  check:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    outputs:
+      ready: ${{ steps.secrets.outputs.ready }}
+    steps:
+      - id: secrets
+        env:
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          if [ -n "$RAILWAY_TOKEN" ] && [ -n "$CLOUDFLARE_API_TOKEN" ] && [ -n "$DATABASE_URL" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Staging secrets are not set yet; skipping deploy (see deploy/STAGING.md)."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  services:
+    needs: check
+    if: needs.check.outputs.ready == 'true'
+    runs-on: ubuntu-latest
+    outputs:
+      api_url: ${{ steps.domains.outputs.api }}
+      relay_url: ${{ steps.domains.outputs.relay }}
+    env:
+      RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+      - run: npm install -g @railway/cli@4
+      - name: Derive the media token key
+        # Shared by api (issues tokens) and the media edge (checks them).
+        # Derived so there is one secret fewer to manage; rotating the
+        # Supabase service key rotates it.
+        run: |
+          key=$(printf 'daw-media-token:%s' "${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}" | sha256sum | cut -c1-64)
+          echo "::add-mask::$key"
+          echo "MEDIA_TOKEN_SECRET=$key" >> "$GITHUB_ENV"
+      - name: Create services if missing
+        run: |
+          for s in relay api media-jobs; do
+            railway add --service "$s" >/dev/null 2>&1 || true
+          done
+      - name: Set service variables
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_ENDPOINT: https://${{ secrets.CLOUDFLARE_ACCOUNT_ID }}.r2.cloudflarestorage.com
+        run: |
+          sha=${{ github.event.workflow_run.head_sha || github.sha }}
+          common=(--set "GIT_SHA=$sha" --set "ALLOWED_ORIGINS=$WEB_ORIGIN" --set "DATABASE_URL=$DATABASE_URL")
+          railway variables --service relay --skip-deploys "${common[@]}" --set SERVICE=relay
+          railway variables --service api --skip-deploys "${common[@]}" --set SERVICE=api \
+            --set "SUPABASE_URL=$SUPABASE_URL" --set "MEDIA_TOKEN_SECRET=$MEDIA_TOKEN_SECRET"
+          railway variables --service media-jobs --skip-deploys "${common[@]}" --set SERVICE=media-jobs \
+            --set "R2_ENDPOINT=$R2_ENDPOINT" --set R2_BUCKET=daw-staging-audio \
+            --set "R2_ACCESS_KEY_ID=$R2_ACCESS_KEY_ID" --set "R2_SECRET_ACCESS_KEY=$R2_SECRET_ACCESS_KEY"
+      - name: Deploy
+        run: |
+          for s in api relay media-jobs; do
+            cp "deploy/railway/$s.json" railway.json
+            railway up --service "$s" --ci
+          done
+      - id: domains
+        name: Public URLs
+        run: |
+          api=$(railway domain --service api 2>&1 | grep -o 'https://[A-Za-z0-9.-]*' | head -1)
+          relay=$(railway domain --service relay 2>&1 | grep -o 'https://[A-Za-z0-9.-]*' | head -1)
+          test -n "$api" && test -n "$relay"
+          echo "api=$api" >> "$GITHUB_OUTPUT"
+          echo "relay=${relay/https:/wss:}/v1" >> "$GITHUB_OUTPUT"
+          echo "api $api, relay $relay"
+
+  web:
+    needs: services
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: ${{ env.EMSDK_VERSION }}
+          actions-cache-folder: emsdk-cache
+      - run: sudo apt-get install -y ninja-build
+      - name: Build engine
+        run: |
+          emcmake cmake -S engine -B build-wasm -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-wasm
+          mkdir -p web/public/engine
+          cp build-wasm/daw_engine.js build-wasm/daw_engine.wasm web/public/engine/
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: |
+            web/pnpm-lock.yaml
+            edge/media/pnpm-lock.yaml
+      - name: Build web
+        working-directory: web
+        env:
+          VITE_API_URL: ${{ needs.services.outputs.api_url }}
+          VITE_RELAY_URL: ${{ needs.services.outputs.relay_url }}
+          VITE_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: pnpm install --frozen-lockfile && pnpm build
+      - name: Deploy web to Cloudflare Pages
+        working-directory: edge/media
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec wrangler pages project create "$PAGES_PROJECT" --production-branch main || true
+          pnpm exec wrangler pages deploy ../../web/dist --project-name "$PAGES_PROJECT" --branch main
+      - name: Deploy media edge worker
+        working-directory: edge/media
+        run: |
+          key=$(printf 'daw-media-token:%s' "${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}" | sha256sum | cut -c1-64)
+          echo "::add-mask::$key"
+          pnpm exec wrangler deploy --var "APP_ORIGIN:$WEB_ORIGIN"
+          printf %s "$key" | pnpm exec wrangler secret put MEDIA_TOKEN_SECRET
+
+  smoke:
+    needs: web
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile && pnpm exec playwright install --with-deps chromium
+        working-directory: web
+      - run: node scripts/smoke.mjs "$WEB_ORIGIN"
+        working-directory: web
