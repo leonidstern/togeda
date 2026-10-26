@@ -1198,10 +1198,16 @@ st.loading = false;
 
 function resize() {
   const r = timeline.getBoundingClientRect();
-  size = { w: Math.max(100, Math.floor(r.width)), h: Math.max(100, Math.floor(r.height)) };
+  const next = { w: Math.max(100, Math.floor(r.width)), h: Math.max(100, Math.floor(r.height)) };
+  if (next.w === size.w && next.h === size.h && canvasSized) return;
+  size = next;
+  canvasSized = true;
   canvas.resize(size.w, size.h);
-  invalidate(false);
+  // Resizing clears the canvas: draw again before this frame is painted, or
+  // opening a side panel flashes an empty timeline for one frame.
+  frame();
 }
+let canvasSized = false;
 new ResizeObserver(resize).observe(timeline);
 resize();
 addEventListener("beforeunload", (e) => { if (sync.unacked() > 0) e.preventDefault(); }); // PUX-7
