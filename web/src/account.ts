@@ -1,0 +1,138 @@
+// Sign-in and the api (product-ux.md PUX-35, PUX-160; collab-data.md CD-94).
+// Supabase holds the session; every api call and relay join carries its
+// access token. Sign-in is a full-page redirect (no pop-ups: COOP blocks
+// them). Dev: ?dev_user=name (services without SUPABASE_URL) is kept for
+// the tab in sessionStorage and sent as X-Dev-User.
+// A share link is the page URL with ?link=<token>; the token is kept per
+// project in localStorage and sent as X-Share-Link and in the relay join.
+
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+
+const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL as string | undefined;
+const SUPABASE_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
+export const API_URL = (import.meta.env.VITE_API_URL as string | undefined) ?? "http://localhost:8081";
+
+let client: SupabaseClient | null = null;
+export function supabase(): SupabaseClient | null {
+  if (!SUPABASE_URL || !SUPABASE_KEY) return null;
+  client ??= createClient(SUPABASE_URL, SUPABASE_KEY);
+  return client;
+}
+
+const params = new URLSearchParams(location.search);
+
+function store(kind: "session" | "local"): Storage | null {
+  try { return kind === "session" ? sessionStorage : localStorage; } catch { return null; }
+}
+
+/** Dev sign-in name, from ?dev_user= or earlier in this tab. */
+export function devUser(): string | null {
+  const q = params.get("dev_user");
+  if (q) store("session")?.setItem("dev_user", q);
+  return q ?? store("session")?.getItem("dev_user") ?? null;
+}
+
+/** The share link token for a project, from ?link= or an earlier visit. */
+export function linkToken(project: string): string | null {
+  const q = params.get("link");
+  if (q) store("local")?.setItem(`link:${project}`, q);
+  return q ?? store("local")?.getItem(`link:${project}`) ?? null;
+}
+
+export async function accessToken(): Promise<string> {
+  if (devUser()) return "";
+  const sb = supabase();
+  if (!sb) return "";
+  const { data } = await sb.auth.getSession();
+  return data.session?.access_token ?? "";
+}
+
+export async function signedIn(): Promise<boolean> {
+  return Boolean(devUser() || (await accessToken()));
+}
+
+/** Name shown to others: Google name, else the part of the email before @. */
+export async function displayName(): Promise<string> {
+  const dev = devUser();
+  if (dev) return dev;
+  const { data } = (await supabase()?.auth.getSession()) ?? { data: { session: null } };
+  const u = data.session?.user;
+  if (!u) return "Guest";
+  const meta = u.user_metadata as { full_name?: string; name?: string } | undefined;
+  return meta?.full_name || meta?.name || (u.email ?? "").split("@")[0] || "Guest";
+}
+
+/** Back to the same page after sign-in (PUX-35). */
+export async function signInWithGoogle(): Promise<string | null> {
+  const sb = supabase();
+  if (!sb) return "Sign-in is not set up here.";
+  const { error } = await sb.auth.signInWithOAuth({ provider: "google", options: { redirectTo: location.href } });
+  return error?.message ?? null;
+}
+
+export async function signInWithEmail(email: string): Promise<string | null> {
+  const sb = supabase();
+  if (!sb) return "Sign-in is not set up here.";
+  const { error } = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: location.href } });
+  return error?.message ?? null;
+}
+
+export async function signOut(): Promise<void> {
+  store("session")?.removeItem("dev_user");
+  await supabase()?.auth.signOut();
+}
+
+export class ApiError extends Error {
+  constructor(readonly status: number, readonly body: Record<string, unknown>) {
+    super(String(body.error ?? `HTTP ${status}`));
+  }
+}
+
+/** JSON api call as the signed-in user (or a link visitor for `project`). */
+export async function api<T = unknown>(path: string, init: { method?: string; body?: unknown; project?: string; raw?: boolean } = {}): Promise<T> {
+  const headers: Record<string, string> = { "X-Daw": "1" };
+  const token = await accessToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const dev = devUser();
+  if (dev) headers["X-Dev-User"] = dev;
+  const link = init.project ? linkToken(init.project) : null;
+  if (link) headers["X-Share-Link"] = link;
+  if (init.body !== undefined) headers["Content-Type"] = "application/json";
+  const res = await fetch(`${API_URL}${path}`, {
+    method: init.method ?? "GET", headers,
+    body: init.body === undefined ? undefined : JSON.stringify(init.body),
+  });
+  if (!res.ok) throw new ApiError(res.status, await res.json().catch(() => ({})));
+  if (init.raw) return (await res.arrayBuffer()) as T;
+  return (res.status === 204 ? undefined : await res.json()) as T;
+}
+
+export type Me = { id: string; email: string; name: string };
+export type Person = { id: string; name: string; email: string; role: string };
+export type ProjectInfo = {
+  id: string; name: string; owner: string; role: "owner" | "editor" | "commenter" | "viewer";
+  me: string | null; people: Person[];
+  invites?: { email: string; role: string }[];
+  link?: { mode: "off" | "view" | "comment" | "edit"; token: string | null };
+};
+
+export function projectUrl(id: string, extra = ""): string {
+  const dev = devUser();
+  return `/arrange.html?project=${id}${dev ? `&dev_user=${encodeURIComponent(dev)}` : ""}${extra}`;
+}
+
+export function homeUrl(): string {
+  const dev = devUser();
+  return `/${dev ? `?dev_user=${encodeURIComponent(dev)}` : ""}`;
+}
+
+export const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+
+export function ago(ms: number): string {
+  const s = Math.max(0, (Date.now() - ms) / 1000);
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+  if (s < 7 * 86400) return `${Math.floor(s / 86400)} d ago`;
+  return new Date(ms).toLocaleDateString();
+}

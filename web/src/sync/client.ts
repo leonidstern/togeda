@@ -6,7 +6,7 @@
 import { EphemeralStore, LoroDoc, UndoManager, VersionVector } from "loro-crdt/web";
 import init from "loro-crdt/web/loro_wasm.js";
 import wasmUrl from "loro-crdt/web/loro_wasm_bg.wasm?url";
-import { createClient } from "@supabase/supabase-js";
+import { accessToken, displayName, linkToken } from "../account";
 
 const JOIN = 1, JOINED = 2, UPDATE = 3, ACK = 4, REJECT = 5, PRESENCE = 6;
 const R_MISSING_DEPS = 2, R_UNAUTHORIZED = 5;
@@ -15,6 +15,8 @@ export type SyncOptions = {
   project: string;
   relayUrl: string;
   devUser: string | null; // dev sign-in (relay without SUPABASE_URL)
+  /** The comments doc has its own socket and no presence (CD-7). */
+  doc?: "project" | "comments";
 };
 
 export type NetState = "connecting" | "online" | "offline";
@@ -30,6 +32,8 @@ export interface SyncClient<P extends { colorIdx: number }> {
   setPresence(p: Partial<P>): void;
   colorIdx(): number;
   canEdit(): boolean;
+  /** 0 owner, 1 editor, 2 commenter, 3 viewer; -1 before joining. */
+  role(): number;
   joined(): boolean;
   net(): NetState;
   unacked(): number;
@@ -42,11 +46,8 @@ export interface SyncClient<P extends { colorIdx: number }> {
 }
 
 async function signIn(opts: SyncOptions): Promise<{ token: string; user: string }> {
-  const url = import.meta.env.VITE_SUPABASE_URL as string | undefined;
-  const key = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
-  if (opts.devUser || !url || !key) return { token: "", user: opts.devUser ?? "guest" };
-  const { data } = await createClient(url, key).auth.getSession();
-  return { token: data.session?.access_token ?? "", user: data.session?.user.email ?? "guest" };
+  if (opts.devUser) return { token: "", user: opts.devUser };
+  return { token: await accessToken(), user: await displayName() };
 }
 
 // ---------- IndexedDB (CD-61, CD-62) ----------
@@ -63,9 +64,12 @@ type Meta = { peer: string; ackedOwn: number; pendingEnds: number[] };
 export async function openProject<P extends { colorIdx: number }>(
   opts: SyncOptions, initial: Omit<P, "colorIdx" | "user">,
 ): Promise<SyncClient<P>> {
-  const { token, user } = await signIn(opts);
+  const signedIn = await signIn(opts);
+  const user = signedIn.user;
+  let token = signedIn.token;
   const idb: IDBDatabase = await new Promise((ok, err) => {
-    const r = indexedDB.open(`daw-${opts.project}`, 1);
+    const comments = opts.doc === "comments";
+    const r = indexedDB.open(`daw-${opts.project}${comments ? "-comments" : ""}`, 1);
     r.onupgradeneeded = () => { r.result.createObjectStore("kv"); r.result.createObjectStore("log", { autoIncrement: true }); };
     r.onsuccess = () => ok(r.result);
     r.onerror = () => err(r.error);
@@ -151,8 +155,11 @@ export async function openProject<P extends { colorIdx: number }>(
       presence.set(me, local);
     }, wait);
   }
-  setInterval(() => presence.set(me, local), 10_000); // heartbeat
-  presence.subscribeLocalUpdates((bytes) => send(PRESENCE, 0, bytes));
+  const withPresence = opts.doc !== "comments";
+  if (withPresence) {
+    setInterval(() => presence.set(me, local), 10_000); // heartbeat
+    presence.subscribeLocalUpdates((bytes) => send(PRESENCE, 0, bytes));
+  }
   presence.subscribe(() => changed());
 
   // ---------- Network (CD-50 to CD-56, CD-65) ----------
@@ -165,6 +172,7 @@ export async function openProject<P extends { colorIdx: number }>(
   let retryTimer: number | null = null;
   let syncProblem = "";
   let canEdit = true;
+  let role = -1;
 
   function frame(kind: number, s: number, body: Uint8Array): Uint8Array {
     const out = new Uint8Array(new ArrayBuffer(5 + body.length));
@@ -188,10 +196,14 @@ export async function openProject<P extends { colorIdx: number }>(
     if (ws || !navigator.onLine) { if (!navigator.onLine) netState = "offline"; changed(); return; }
     netState = "connecting";
     const dev = opts.devUser ? `&dev_user=${encodeURIComponent(opts.devUser)}` : "";
-    const sock = new WebSocket(`${opts.relayUrl}?project=${encodeURIComponent(opts.project)}&key=${me}${dev}`);
+    const link = linkToken(opts.project);
+    const extra = `${opts.doc === "comments" ? "&doc=comments" : ""}${link ? `&link=${encodeURIComponent(link)}` : ""}`;
+    const sock = new WebSocket(`${opts.relayUrl}?project=${encodeURIComponent(opts.project)}&key=${me}${dev}${extra}`);
     sock.binaryType = "arraybuffer";
     ws = sock;
-    sock.onopen = () => {
+    sock.onopen = async () => {
+      // A long-open tab needs a fresh token (Supabase refreshes it hourly).
+      if (!opts.devUser) token = await accessToken();
       const t = new TextEncoder().encode(token);
       const vv = doc.oplogVersion().encode();
       const body = new Uint8Array(2 + t.length + vv.length);
@@ -222,7 +234,8 @@ export async function openProject<P extends { colorIdx: number }>(
     const body = f.subarray(5);
     if (kind === JOINED) {
       const dv = new DataView(body.buffer, body.byteOffset);
-      canEdit = body[0] <= 1; // owner or editor
+      role = body[0];
+      canEdit = opts.doc === "comments" ? role <= 2 : role <= 1; // CD-7
       colorIdx = dv.getUint32(1);
       const vvLen = dv.getUint32(5);
       const serverVV = VersionVector.decode(body.slice(9, 9 + vvLen));
@@ -233,7 +246,7 @@ export async function openProject<P extends { colorIdx: number }>(
       await writeChain; // nothing goes out before it is on disk (CD-1)
       joined = true; attempt = 0; netState = "online"; syncProblem = "";
       local = { ...local, colorIdx };
-      presence.set(me, local);
+      if (withPresence) presence.set(me, local);
       sendOwn(doc.export({ mode: "update", from: serverVV }));
       putMeta(idb.transaction("kv", "readwrite"));
       changed();
@@ -284,10 +297,36 @@ export async function openProject<P extends { colorIdx: number }>(
     setPresence,
     colorIdx: () => colorIdx,
     canEdit: () => canEdit,
+    role: () => role,
     joined: () => joined,
     net: () => netState,
     unacked, statusText, statusState,
     onChange: (cb) => { listeners.push(cb); },
     connect,
+  };
+}
+
+/** A read-only doc from a version snapshot (CD-71): same shape, no network. */
+export async function openSnapshot<P extends { colorIdx: number }>(
+  bytes: Uint8Array, initial: Omit<P, "colorIdx" | "user">,
+): Promise<SyncClient<P>> {
+  await init({ module_or_path: wasmUrl });
+  const doc = new LoroDoc();
+  doc.import(bytes);
+  const local = { user: "", ...initial, colorIdx: 0 } as unknown as P;
+  return {
+    doc, me: "0", user: "", undo: new UndoManager(doc, {}), presence: new EphemeralStore<Record<string, P>>(30_000), loadMs: 0,
+    local: () => local,
+    setPresence: () => {},
+    colorIdx: () => 0,
+    canEdit: () => false,
+    role: () => 3,
+    joined: () => true,
+    net: () => "online",
+    unacked: () => 0,
+    statusText: () => "Earlier version, read-only",
+    statusState: () => "saved",
+    onChange: () => {},
+    connect: () => {},
   };
 }

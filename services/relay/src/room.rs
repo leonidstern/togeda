@@ -403,6 +403,17 @@ impl Room {
                 else {
                     return true;
                 };
+                let Ok(meta) = LoroDoc::decode_import_blob_meta(&bytes, true) else {
+                    self.reject(conn, seq, Reason::Invalid);
+                    return true;
+                };
+                let have = self.doc.oplog_vv();
+                // Nothing new (a client's catch-up after join, or a resend
+                // after a lost ack): acked for every role.
+                if have.includes_vv(&meta.partial_end_vv) {
+                    self.send(conn, frame(ACK, seq, &[]));
+                    return true;
+                }
                 let allowed = match self.kind {
                     DocKind::Project => role.edits(),
                     DocKind::Comments => role.comments(),
@@ -411,11 +422,6 @@ impl Room {
                     self.reject(conn, seq, Reason::Forbidden);
                     return true;
                 }
-                let Ok(meta) = LoroDoc::decode_import_blob_meta(&bytes, true) else {
-                    self.reject(conn, seq, Reason::Invalid);
-                    return true;
-                };
-                let have = self.doc.oplog_vv();
                 // CD-56: the update must start where the server's copy of each peer ends.
                 for (peer, start) in meta.partial_start_vv.iter() {
                     if have.get(peer).copied().unwrap_or(0) < *start {
@@ -438,11 +444,6 @@ impl Room {
                         Some(_) => {}
                         None => new_peers.push(*peer),
                     }
-                }
-                if have.includes_vv(&meta.partial_end_vv) {
-                    // A resend after a lost ack: already durable.
-                    self.send(conn, frame(ACK, seq, &[]));
-                    return true;
                 }
                 if self.kind == DocKind::Comments && !self.comment_rules_ok(&user, role, &bytes) {
                     self.reject(conn, seq, Reason::Forbidden);

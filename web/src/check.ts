@@ -1,4 +1,4 @@
-// Thin shell. For now this is the staging check page: it shows that the
+// Staging check page (/check.html): it shows that the
 // page is cross-origin isolated, the services answer, sign-in works and the
 // Wasm engine plays on its Audio Worklet thread. No audio or drawing in JS.
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";

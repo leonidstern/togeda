@@ -142,7 +142,7 @@ impl Auth {
                     return Err("dev_user must be 1-32 of a-z, 0-9, -".into());
                 }
                 // Same uuid as db/seeds/dev.sql: md5('dev:' || name).
-                sqlx::query_scalar(
+                let id: String = sqlx::query_scalar(
                     "insert into users (id, email, name)
                      values (md5('dev:' || $1)::uuid, $1 || '@dev.local', $1)
                      on conflict (id) do update set name = excluded.name
@@ -151,7 +151,11 @@ impl Auth {
                 .bind(name)
                 .fetch_one(db)
                 .await
-                .map_err(|e| e.to_string())
+                .map_err(|e| e.to_string())?;
+                accept_invites(db, &id, &format!("{name}@dev.local"))
+                    .await
+                    .map_err(|e| e.to_string())?;
+                Ok(id)
             }
             Auth::Jwt(jwks) => {
                 let claims = jwks.verify(token).await?;

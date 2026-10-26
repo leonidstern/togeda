@@ -13,7 +13,7 @@ export default defineConfig({
   preview: { headers: isolation },
   build: {
     target: "es2022",
-    rollupOptions: { input: { main: "index.html", sync: "sync.html", media: "media.html", arrange: "arrange.html" } },
+    rollupOptions: { input: { main: "index.html", check: "check.html", sync: "sync.html", media: "media.html", arrange: "arrange.html" } },
   },
   // loro-crdt loads its own .wasm; keep it out of dependency pre-bundling.
   optimizeDeps: { exclude: ["loro-crdt", "canvaskit-wasm"] },

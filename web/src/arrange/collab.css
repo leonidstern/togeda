@@ -1,0 +1,45 @@
+/* Comments, history, share and banners in the arrangement view. */
+#panel { width: 300px; flex: none; display: flex; flex-direction: column; background: var(--side); border-left: 1px solid var(--line); min-height: 0; }
+#panel[hidden] { display: none; }
+#panel .ph { display: flex; align-items: center; gap: 6px; padding: 10px 10px 6px 12px; }
+#panel h2 { margin: 0; font-size: 13px; font-weight: 600; }
+#panel .close { color: var(--text2); min-width: 24px; height: 24px; }
+#panel .pb { flex: 1; overflow: auto; padding: 6px 10px 16px; display: flex; flex-direction: column; gap: 8px; user-select: text; }
+#panel .muted, #panel small { color: var(--text2); font-size: 11px; }
+#panel .check { display: flex; gap: 6px; align-items: center; padding: 0 12px 6px; color: var(--text2); font-size: 12px; }
+.seg-sm { display: flex; gap: 2px; padding: 2px; margin: 0 10px 6px; border-radius: 7px; background: var(--seg); }
+.seg-sm button { flex: 1; height: 22px; border: 0; border-radius: 5px; background: transparent; font-size: 12px; }
+.seg-sm button[aria-selected="true"] { background: var(--sel); }
+.thread { border-radius: 8px; background: var(--head); padding: 8px 9px; display: flex; flex-direction: column; gap: 6px; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.05); }
+.thread.open { box-shadow: inset 0 0 0 1px var(--accent); }
+.thread.resolved { opacity: 0.7; }
+.thread .where { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text2); }
+.thread .num { min-width: 16px; height: 16px; border-radius: 8px; background: var(--ctl); color: var(--text); display: grid; place-items: center; font-size: 10px; font-weight: 600; }
+.thread .msg { display: flex; gap: 8px; }
+.thread .msg .avatar { width: 20px; height: 20px; font-size: 10px; }
+.thread .mb { flex: 1; min-width: 0; }
+.thread .mh { display: flex; align-items: baseline; gap: 6px; }
+.thread .mh b { font-weight: 600; }
+.thread p { margin: 2px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.thread .more { font-size: 11px; color: var(--accent); padding-left: 28px; }
+.thread textarea, #panel textarea { width: 100%; resize: vertical; padding: 6px 8px; height: auto; line-height: 1.35; }
+.thread .acts, .version .acts { display: flex; gap: 6px; justify-content: flex-end; }
+.thread .reply { display: flex; gap: 6px; align-items: flex-end; }
+.mention { color: var(--accent); }
+button.link { border: 0; background: transparent; color: var(--accent); padding: 0 2px; font-size: 11px; }
+.version { border-radius: 8px; background: var(--head); padding: 8px 9px; display: flex; flex-direction: column; gap: 3px; }
+.version.named .vt b, .version.restore .vt b { font-weight: 700; }
+.version p { margin: 2px 0; color: var(--text2); }
+.version a.push { text-decoration: none; display: inline-flex; align-items: center; }
+#pins { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.pin { position: absolute; top: 20px; transform: translateX(-50%); pointer-events: auto; min-width: 18px; height: 18px; padding: 0 4px; border: 0;
+  border-radius: 9px 9px 9px 2px; background: var(--c); color: #1c1c1e; font-size: 10px; font-weight: 700; box-shadow: 0 1px 3px rgba(0,0,0,0.5); }
+.pin.on { outline: 2px solid #fff; }
+.pin-dot { position: absolute; width: 6px; height: 6px; border-radius: 3px; background: var(--c); transform: translateX(-50%); box-shadow: 0 0 0 1.5px rgba(0,0,0,0.6); }
+#comment-hint { position: absolute; left: 50%; top: 48px; transform: translateX(-50%); background: rgba(44,44,46,0.95); color: var(--text);
+  padding: 6px 12px; border-radius: 8px; font-size: 12px; box-shadow: 0 4px 14px rgba(0,0,0,0.5); pointer-events: none; }
+#collab-banner { flex: none; display: flex; align-items: center; gap: 10px; padding: 6px 12px; background: #3a3a3c; border-bottom: 1px solid var(--line); font-size: 12px; }
+#collab-banner a.push { text-decoration: none; display: inline-flex; align-items: center; }
+#toast { position: fixed; left: 50%; bottom: 24px; transform: translate(-50%, 20px); opacity: 0; transition: 0.2s; z-index: 50;
+  background: #2c2c2e; color: var(--text); padding: 9px 14px; border-radius: 9px; box-shadow: 0 8px 30px rgba(0,0,0,0.6), inset 0 0 0 1px rgba(255,255,255,0.1); pointer-events: none; }
+#toast.show { opacity: 1; transform: translate(-50%, 0); }
