@@ -165,7 +165,10 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm exec wrangler pages project create "$PAGES_PROJECT" --production-branch main || true
           pnpm exec wrangler pages deploy ../../web/dist --project-name "$PAGES_PROJECT" --branch main
+      # Nothing uses the media edge yet, so a failure here (e.g. no
+      # workers.dev subdomain registered) warns instead of blocking the site.
       - name: Deploy media edge worker
+        continue-on-error: true
         working-directory: edge/media
         run: |
           key=$(printf 'daw-media-token:%s' "${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}" | sha256sum | cut -c1-64)
