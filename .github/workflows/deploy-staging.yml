@@ -120,6 +120,7 @@ jobs:
           cmake --build build-wasm
           mkdir -p web/public/engine
           cp build-wasm/daw_engine.js build-wasm/daw_engine.wasm web/public/engine/
+          cp build-wasm/daw_spike.js build-wasm/daw_spike.wasm web/public/spike/
       - uses: pnpm/action-setup@v4
         with:
           version: 9
