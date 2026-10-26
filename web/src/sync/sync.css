@@ -1,0 +1,20 @@
+  :root { --bg: #16171a; --panel: #1e2024; --line: #2b2e34; --text: #e7e8ea; --muted: #8b8f98; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.3 system-ui, sans-serif; }
+  header { display: flex; gap: 12px; align-items: center; padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  #who { font-weight: 600; }
+  #status { margin-left: auto; color: var(--muted); }
+  #status[data-state="saved"] { color: #46a758; }
+  #people { display: flex; gap: 4px; }
+  .dot { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 700; color: #111; }
+  main { overflow: auto; padding: 12px; }
+  #lanes { position: relative; width: 1800px; user-select: none; touch-action: none; }
+  .lane { position: absolute; left: 0; right: 0; height: 64px; border-bottom: 1px solid var(--line);
+    background: repeating-linear-gradient(90deg, transparent 0 111px, var(--line) 111px 112px); }
+  .tname { position: sticky; left: 0; color: var(--muted); font-size: 11px; padding: 2px 4px; }
+  .clip { position: absolute; height: 52px; border-radius: 4px; padding: 4px 6px; box-sizing: border-box; color: #111; font-weight: 600; overflow: hidden; cursor: grab; }
+  .edge { position: absolute; right: 0; top: 0; bottom: 0; width: 8px; cursor: ew-resize; }
+  .ghost { position: absolute; height: 52px; border: 2px dashed; border-radius: 4px; box-sizing: border-box; pointer-events: none; }
+  .cursor { position: absolute; width: 0; height: 0; pointer-events: none; }
+  .cursor::before { content: ""; position: absolute; left: -1px; top: -10px; width: 2px; height: 20px; background: var(--c); }
+  .cursor b { position: absolute; left: 4px; top: -22px; background: var(--c); color: #111; font-size: 11px; padding: 1px 5px; border-radius: 3px; white-space: nowrap; }
+  footer { padding: 0 12px; color: var(--muted); }

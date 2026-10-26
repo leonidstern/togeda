@@ -65,7 +65,7 @@ async function checkApi(): Promise<void> {
 
 function checkRelay(): void {
   if (!env.relay) return mark("relay", false, "VITE_RELAY_URL not set");
-  const ws = new WebSocket(`${env.relay}?room=staging-check`);
+  const ws = new WebSocket(`${env.relay}?project=00000000-0000-0000-0000-000000000000`);
   const timer = setTimeout(() => {
     mark("relay", false, "timeout");
     ws.close();

@@ -1,12 +1,19 @@
 //! Sync relay (CD-50 to CD-60).
 //!
-//! Placeholder until the live sync prototype moves in: it forwards binary
-//! frames between the sockets of one room. No auth, no Loro, no Postgres
-//! writes yet, so nothing here is durable.
+//! One room per project on this node, holding the project's Loro doc. An
+//! update is validated, imported, written to Postgres (group commit), and
+//! only then forwarded and acked (CD-53, CD-54). Not yet here: the comments
+//! doc, compaction to snapshots (CD-58), consistent hashing over several
+//! nodes, presence rate limits, and loro-protocol framing.
+
+mod auth;
+mod proto;
+mod room;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use std::time::Duration;
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Query, State};
@@ -16,28 +23,109 @@ use axum::routing::get;
 use axum::{Json, Router};
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
-use tokio::sync::broadcast;
+use sqlx::postgres::PgPoolOptions;
+use sqlx::PgPool;
+use tokio::sync::{mpsc, Mutex};
 
-type Frame = (u64, axum::body::Bytes);
+use auth::Auth;
+use proto::{frame, Reason, JOIN, PRESENCE, REJECT, UPDATE};
+use room::{Room, RoomMsg};
 
-#[derive(Clone, Default)]
-struct AppState {
-    rooms: Arc<Mutex<HashMap<String, broadcast::Sender<Frame>>>>,
-    next_id: Arc<AtomicU64>,
+/// A room with no connections unloads after this long (CD-57).
+const IDLE: Duration = Duration::from_secs(300);
+
+struct App {
+    db: PgPool,
+    auth: Auth,
+    node: String,
     /// Allowed `Origin` values (CD-102). Empty allows any, for local dev.
-    origins: Arc<Vec<String>>,
+    origins: Vec<String>,
+    writes: mpsc::UnboundedSender<room::WriteReq>,
+    rooms: Mutex<HashMap<String, mpsc::UnboundedSender<RoomMsg>>>,
+    next_conn: AtomicU64,
+}
+
+type Shared = Arc<App>;
+
+impl App {
+    fn new(db: PgPool, auth: Auth, origins: Vec<String>) -> Shared {
+        let (writes, rx) = mpsc::unbounded_channel();
+        tokio::spawn(room::writer(db.clone(), rx));
+        let node = std::env::var("RAILWAY_REPLICA_ID")
+            .unwrap_or_else(|_| format!("relay-{}", std::process::id()));
+        Arc::new(App {
+            db,
+            auth,
+            node,
+            origins,
+            writes,
+            rooms: Mutex::new(HashMap::new()),
+            next_conn: AtomicU64::new(1),
+        })
+    }
+
+    async fn room(self: &Shared, project: &str) -> Result<mpsc::UnboundedSender<RoomMsg>, String> {
+        let mut rooms = self.rooms.lock().await;
+        if let Some(tx) = rooms.get(project) {
+            if !tx.is_closed() {
+                return Ok(tx.clone());
+            }
+        }
+        let room = Room::load(
+            project.to_string(),
+            &self.node,
+            &self.db,
+            self.writes.clone(),
+        )
+        .await?;
+        let (tx, rx) = mpsc::unbounded_channel();
+        rooms.insert(project.to_string(), tx.clone());
+        tokio::spawn(run_room(room, rx, self.clone()));
+        Ok(tx)
+    }
+}
+
+async fn run_room(mut room: Room, mut rx: mpsc::UnboundedReceiver<RoomMsg>, app: Shared) {
+    loop {
+        let msg = if room.is_idle() {
+            match tokio::time::timeout(IDLE, rx.recv()).await {
+                Ok(m) => m,
+                Err(_) => {
+                    // Unload under the map lock, unless something arrived meanwhile.
+                    let mut rooms = app.rooms.lock().await;
+                    match rx.try_recv() {
+                        Ok(m) => Some(m),
+                        Err(_) => {
+                            rooms.remove(&room.project);
+                            tracing::info!(project = %room.project, "room unloaded");
+                            return;
+                        }
+                    }
+                }
+            }
+        } else {
+            rx.recv().await
+        };
+        let Some(msg) = msg else { break };
+        if !room.handle(msg).await {
+            break;
+        }
+    }
+    app.rooms.lock().await.remove(&room.project);
+    room.close_all();
 }
 
 #[derive(Deserialize)]
 struct JoinQuery {
-    room: String,
+    project: String,
+    /// Presence key of this tab (its Loro peer ID).
+    #[serde(default)]
+    key: String,
+    /// Dev sign-in, only when SUPABASE_URL is unset.
+    dev_user: Option<String>,
 }
 
-pub fn app(origins: Vec<String>) -> Router {
-    let state = AppState {
-        origins: Arc::new(origins),
-        ..Default::default()
-    };
+fn app(state: Shared) -> Router {
     Router::new()
         .route(
             "/healthz",
@@ -51,68 +139,115 @@ async fn join(
     ws: WebSocketUpgrade,
     headers: HeaderMap,
     Query(q): Query<JoinQuery>,
-    State(state): State<AppState>,
+    State(app): State<Shared>,
 ) -> Response {
     let origin = headers
         .get("origin")
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
-    if !state.origins.is_empty() && !state.origins.iter().any(|o| o == origin) {
+    if !app.origins.is_empty() && !app.origins.iter().any(|o| o == origin) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    if q.room.is_empty() || q.room.len() > 64 {
+    if !auth::is_uuid(&q.project) || q.key.len() > 32 {
         return StatusCode::BAD_REQUEST.into_response();
     }
     ws.max_message_size(256 * 1024) // loro-protocol message cap (CD-50)
-        .on_upgrade(move |socket| run(socket, q.room, state))
+        .on_upgrade(move |socket| client(socket, q, app))
 }
 
-async fn run(socket: WebSocket, room: String, state: AppState) {
-    let id = state.next_id.fetch_add(1, Ordering::Relaxed);
-    let tx = {
-        let mut rooms = state.rooms.lock().unwrap();
-        rooms
-            .entry(room.clone())
-            .or_insert_with(|| broadcast::channel(256).0)
-            .clone()
-    };
-    let mut rx = tx.subscribe();
+/// Waits for `join`, signs the user in, checks the role, then relays frames.
+async fn client(socket: WebSocket, q: JoinQuery, app: Shared) {
     let (mut sink, mut stream) = socket.split();
-
-    let forward = async {
-        loop {
-            match rx.recv().await {
-                Ok((from, bytes)) if from != id => {
-                    if sink.send(Message::Binary(bytes)).await.is_err() {
-                        break;
-                    }
-                }
-                Ok(_) => {}
-                Err(broadcast::error::RecvError::Lagged(n)) => {
-                    tracing::warn!(%room, id, n, "slow client dropped frames");
-                    break;
-                }
-                Err(broadcast::error::RecvError::Closed) => break,
-            }
-        }
+    let first = tokio::time::timeout(Duration::from_secs(10), stream.next()).await;
+    let Ok(Some(Ok(Message::Binary(data)))) = first else {
+        return;
     };
-    let receive = async {
-        while let Some(Ok(msg)) = stream.next().await {
-            match msg {
-                Message::Binary(bytes) => {
-                    let _ = tx.send((id, bytes));
-                }
-                Message::Close(_) => break,
-                _ => {}
-            }
+    let joined = async {
+        if data.len() < 5 || data[0] != JOIN {
+            return Err("expected join".to_string());
         }
-    };
-    tokio::select! { _ = forward => {}, _ = receive => {} }
-
-    let mut rooms = state.rooms.lock().unwrap();
-    if tx.receiver_count() <= 1 {
-        rooms.remove(&room);
+        let (token, vv) = proto::parse_join(&data[5..]).ok_or("bad join")?;
+        let user = app
+            .auth
+            .identify(&app.db, q.dev_user.as_deref(), token)
+            .await?;
+        let role = app
+            .auth
+            .role(&app.db, &q.project, &user)
+            .await?
+            .ok_or("no access to this project")?;
+        let room = app.room(&q.project).await?;
+        Ok((user, role, vv.to_vec(), room))
     }
+    .await;
+    let (user, role, vv, room) = match joined {
+        Ok(j) => j,
+        Err(e) => {
+            tracing::info!(project = %q.project, "join refused: {e}");
+            let _ = sink
+                .send(frame(REJECT, 0, &[Reason::Unauthorized as u8]))
+                .await;
+            let _ = sink.close().await;
+            return;
+        }
+    };
+
+    let conn = app.next_conn.fetch_add(1, Ordering::Relaxed);
+    let (out, mut out_rx) = mpsc::unbounded_channel::<Message>();
+    let pump = tokio::spawn(async move {
+        while let Some(m) = out_rx.recv().await {
+            let close = matches!(m, Message::Close(_));
+            if sink.send(m).await.is_err() || close {
+                break;
+            }
+        }
+    });
+    let join = RoomMsg::Join {
+        conn,
+        user,
+        role,
+        key: q.key.clone(),
+        vv,
+        out,
+    };
+    if room.send(join).is_ok() {
+        while let Some(Ok(msg)) = stream.next().await {
+            let Message::Binary(data) = msg else { continue };
+            if data.len() < 5 {
+                continue;
+            }
+            let seq = u32::from_be_bytes([data[1], data[2], data[3], data[4]]);
+            let bytes = data[5..].to_vec();
+            let m = match data[0] {
+                UPDATE => RoomMsg::Update { conn, seq, bytes },
+                PRESENCE => RoomMsg::Presence { conn, bytes },
+                _ => continue,
+            };
+            if room.send(m).is_err() {
+                break;
+            }
+        }
+        let _ = room.send(RoomMsg::Leave { conn });
+    }
+    pump.abort();
+}
+
+/// Pool with `search_path = daw`, where the api's migrations put our tables.
+async fn connect(url: &str) -> PgPool {
+    PgPoolOptions::new()
+        .max_connections(5)
+        .acquire_timeout(Duration::from_secs(5))
+        .after_connect(|conn, _| {
+            Box::pin(async move {
+                sqlx::query("set search_path = daw")
+                    .execute(&mut *conn)
+                    .await?;
+                Ok(())
+            })
+        })
+        .connect(url)
+        .await
+        .expect("connect to DATABASE_URL")
 }
 
 #[tokio::main]
@@ -125,33 +260,11 @@ async fn main() -> std::io::Result<()> {
         .filter(|s| !s.is_empty())
         .map(String::from)
         .collect();
-    let app = app(origins).layer(tower_http::trace::TraceLayer::new_for_http());
+    let db = connect(&common::env("DATABASE_URL")).await;
+    let state = App::new(db, Auth::from_env(), origins);
+    let app = app(state).layer(tower_http::trace::TraceLayer::new_for_http());
     common::serve(app, 8080).await
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use tokio_tungstenite::tungstenite::Message as T;
-
-    #[tokio::test]
-    async fn forwards_binary_frames_within_a_room_only() {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        tokio::spawn(async move { axum::serve(listener, app(vec![])).await.unwrap() });
-
-        let url = |room: &str| format!("ws://{addr}/v1?room={room}");
-        let (mut a, _) = tokio_tungstenite::connect_async(url("p1")).await.unwrap();
-        let (mut b, _) = tokio_tungstenite::connect_async(url("p1")).await.unwrap();
-        let (mut c, _) = tokio_tungstenite::connect_async(url("p2")).await.unwrap();
-        // Let all three subscribe before sending.
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-
-        a.send(T::Binary(vec![1, 2, 3].into())).await.unwrap();
-        let got = b.next().await.unwrap().unwrap();
-        assert_eq!(got.into_data().as_ref(), &[1, 2, 3]);
-
-        let other = tokio::time::timeout(std::time::Duration::from_millis(100), c.next()).await;
-        assert!(other.is_err(), "another room must not receive the frame");
-    }
-}
+mod tests;

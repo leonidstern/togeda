@@ -44,6 +44,17 @@ jobs:
 
   services:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 15
+    env:
+      # Relay tests run against it (they skip when it is unset).
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
     defaults:
       run:
         working-directory: services
@@ -115,11 +126,15 @@ jobs:
           path: web/public/engine
       - run: cargo build --locked -p relay -p api
         working-directory: services
-      - name: Start relay and api
+      - name: Start api (migrations), seed dev data, start relay
         working-directory: services
+        env:
+          DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
         run: |
+          PORT=8081 ./target/debug/api > api.log 2>&1 &
+          for i in $(seq 30); do curl -sf localhost:8081/healthz && break; sleep 1; done
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f ../db/seeds/dev.sql
           PORT=8080 ./target/debug/relay > relay.log 2>&1 &
-          PORT=8081 DATABASE_URL=postgres://postgres:postgres@localhost:5432/postgres ./target/debug/api > api.log 2>&1 &
       - run: pnpm install --frozen-lockfile && pnpm build
         working-directory: web
         env:
@@ -133,5 +148,9 @@ jobs:
           npx vite preview --port 4173 --strictPort &
           sleep 3
           node scripts/smoke.mjs http://localhost:4173/
+          # Two browsers co-editing; starts and kills its own relay on :8090.
+          RELAY_BIN=../services/target/debug/relay \
+          DATABASE_URL=postgres://postgres:postgres@localhost:5432/postgres \
+          node scripts/sync-e2e.mjs http://localhost:4173/
       - if: failure()
         run: cat services/relay.log services/api.log
