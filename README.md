@@ -72,7 +72,8 @@ RELAY_BIN=services/target/debug/relay node web/scripts/sync-e2e.mjs http://local
 # Arrangement view (needs the engine build in web/public/engine:
 # cp build-wasm/daw_arrange.* web/public/engine/), then "Load Demo Song"
 #   http://localhost:5173/arrange.html?dev_user=anna
-# two-browser test: demo song, playback, clip drag, cursors, takes (relay on :8091)
+# two-browser test: demo song, playback, clip drag, cursors, takes (relay on :8091);
+# with MEDIA_JOBS_BIN, DAW_MEDIA and MEDIA_TOKEN_SECRET also upload and scratch recording
 RELAY_BIN=services/target/debug/relay node web/scripts/arrange-e2e.mjs http://localhost:4173/
 ```
 
