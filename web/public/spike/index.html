@@ -1,0 +1,299 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Engine spike</title>
+<style>
+  :root { --bg:#16181c; --fg:#e8e8e8; --dim:#8a8f98; --acc:#4fb3ff; --bad:#ff6b6b; --ok:#5ad17a; --strip:#22252b; }
+  body { background:var(--bg); color:var(--fg); font:14px/1.4 system-ui, sans-serif; margin:16px; }
+  h1 { font-size:18px; margin:0 0 8px; }
+  button { background:#2b3038; color:var(--fg); border:1px solid #3a404a; border-radius:6px; padding:6px 12px; font:inherit; cursor:pointer; }
+  button.on { background:var(--acc); color:#000; }
+  button:disabled { opacity:.4; cursor:default; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:8px 0; }
+  #mixer { display:grid; grid-template-columns:repeat(auto-fill, minmax(64px, 1fr)); gap:4px; margin:12px 0; }
+  .strip { background:var(--strip); border-radius:6px; padding:4px; display:flex; flex-direction:column; gap:3px; align-items:stretch; font-size:11px; }
+  .strip input[type=range] { width:100%; }
+  .strip .ms { display:flex; gap:2px; } .strip .ms button { flex:1; padding:1px 0; font-size:11px; }
+  .meter { height:5px; background:#000; border-radius:2px; overflow:hidden; } .meter div { height:100%; background:var(--ok); width:0; }
+  pre { background:#0d0e10; padding:8px; border-radius:6px; white-space:pre-wrap; font-size:12px; max-height:340px; overflow:auto; }
+  .bad { color:var(--bad); } .ok { color:var(--ok); } .dim { color:var(--dim); }
+</style>
+</head>
+<body>
+<h1>Browser audio engine spike</h1>
+<div class="dim">C++ engine in WebAssembly: 1 audio worklet thread + render-ahead workers. No effects. Press Start, then Run benchmark (about 3 minutes, keep this tab in front, plug in the laptop).</div>
+<div class="row">
+  <button id="start">Start engine</button>
+  <button id="play" disabled>Play</button>
+  <button id="stop" disabled>Stop</button>
+  <label>Tracks <select id="tracks"><option>8</option><option selected>32</option><option>64</option><option>128</option><option>256</option></select></label>
+  <button id="bench" disabled>Run benchmark</button>
+  <button id="copy" disabled>Copy results</button>
+</div>
+<div id="checks" class="dim"></div>
+<pre id="stats">not started</pre>
+<div id="mixer"></div>
+<pre id="log"></pre>
+<script>
+'use strict';
+const $ = (id) => document.getElementById(id);
+const logEl = $('log');
+function log(s) { logEl.textContent += s + '\n'; logEl.scrollTop = 1e9; }
+const params = new URLSearchParams(location.search);
+const hc = navigator.hardwareConcurrency || 4;
+const nWorkers = +params.get('workers') || Math.max(1, Math.min(4, Math.floor(hc / 2)));
+const results = { when: new Date().toISOString(), ua: navigator.userAgent, platform: (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform, cores: hc, workers: nWorkers, phases: [] };
+
+// ---------- feature checks (ENG-4, ENG-5) ----------
+function wasmFeature(bytes) { try { return WebAssembly.validate(new Uint8Array(bytes)); } catch (e) { return false; } }
+const simd = wasmFeature([0,97,115,109,1,0,0,0,1,5,1,96,0,1,123,3,2,1,0,10,10,1,8,0,65,0,253,15,253,98,11]);
+let sharedMem = false; try { new WebAssembly.Memory({ initial: 1, maximum: 1, shared: true }); sharedMem = true; } catch (e) {}
+results.checks = { crossOriginIsolated: self.crossOriginIsolated === true, sharedArrayBuffer: typeof SharedArrayBuffer !== 'undefined', wasmSimd: simd, wasmSharedMemory: sharedMem, audioWorklet: typeof AudioWorkletNode !== 'undefined' };
+$('checks').innerHTML = Object.entries(results.checks).map(([k, v]) => `<span class="${v ? 'ok' : 'bad'}">${k} ${v ? 'yes' : 'NO'}</span>`).join(' · ') + ` · cores ${hc} · workers ${nWorkers}`;
+
+// Largest shared Wasm memory this tab may allocate besides the engine (spike item 1).
+function probeMemory() {
+  const out = {};
+  for (const mb of [1024, 2048, 3072, 4032]) {
+    try { const m = new WebAssembly.Memory({ initial: mb * 16, maximum: mb * 16, shared: true }); out[mb + 'MB'] = m.buffer.byteLength > 0; } catch (e) { out[mb + 'MB'] = false; break; }
+  }
+  return out;
+}
+
+// ---------- engine glue ----------
+var Module = { print: log, printErr: log };
+let E = null, ctx = null, sr = 0, ready = false;
+const histBins = 1001;
+let histPtr = 0, spikePtr = 0;
+let dateAcc = { sumUs: 0, n: 0, spikes: 0 };
+function takeDate() { const m = E.take_date_mean_us(spikePtr); if (m >= 0) { dateAcc.sumUs += m; dateAcc.n++; } dateAcc.spikes += Module.HEAPU32[spikePtr >> 2]; }
+
+function bindEngine() {
+  const f = (n) => Module['_' + n];
+  E = {};
+  for (const n of ['engine_init','engine_play','engine_stop','engine_nudge','engine_set_vol','engine_set_pan','engine_set_mute','engine_set_solo','engine_get_vol','engine_get_pan','engine_set_biquads','engine_set_lookahead','engine_take_peak','engine_take_master_peak','engine_state','engine_late_blocks','engine_quanta','engine_transport_frame','engine_start_ctx_time','engine_start_count','engine_lookahead','engine_take_min_margin','engine_clock_ok','engine_clipped','engine_workers','engine_worker_busy','engine_worker_loops','engine_take_hist','engine_take_date_mean_us','engine_bench_mix','engine_bench_render']) E[n.replace('engine_', '')] = f(n);
+  histPtr = Module._malloc(histBins * 4);
+  spikePtr = Module._malloc(4);
+}
+
+$('start').onclick = () => {
+  if (!results.checks.crossOriginIsolated) { log('This page is not cross-origin isolated (COOP/COEP headers missing): the engine cannot start.'); return; }
+  $('start').disabled = true;
+  if (!E) bindEngine();
+  results.memoryProbe = probeMemory();
+  const t0 = performance.now();
+  Module.onEngineReady = (ok) => {
+    if (!ok) { log('Audio worklet failed to start.'); results.workletStarted = false; return; }
+    results.workletStarted = true;
+    results.workletStartMs = Math.round(performance.now() - t0);
+    ready = true;
+    ['play', 'stop', 'bench'].forEach((id) => $(id).disabled = false);
+    log(`Engine ready in ${results.workletStartMs} ms, ${sr} Hz, ${E.workers()} workers.`);
+    buildMixer(32);
+  };
+  sr = E.init(nWorkers, 0);
+  ctx = Module.audioCtx;
+  ctx.resume();  // inside the click, for Safari
+  results.sampleRate = sr;
+};
+
+// The audio thread never notifies (ENG-13): main wakes the workers once the audio thread took the play request.
+function play(n, startFrame = 0) {
+  E.play(n, startFrame);
+  const t0 = performance.now();
+  const poke = () => { if (E.state() !== 0) E.nudge(); else if (performance.now() - t0 < 2000) setTimeout(poke, 0); };
+  poke();
+}
+$('play').onclick = () => { play(+$('tracks').value); };
+$('stop').onclick = () => E.stop();
+$('tracks').onchange = () => { buildMixer(+$('tracks').value); if (E && E.state()) play(+$('tracks').value); };
+
+// ---------- mixer ----------
+let strips = [];
+function buildMixer(n) {
+  const m = $('mixer'); m.innerHTML = ''; strips = [];
+  const shown = Math.min(n, 64);
+  for (let t = 0; t < shown; ++t) {
+    const d = document.createElement('div'); d.className = 'strip';
+    d.innerHTML = `<div>${t + 1}</div><input type="range" min="-60" max="6" step="0.5" title="volume dB"><input type="range" min="-1" max="1" step="0.01" title="pan"><div class="ms"><button>M</button><button>S</button></div><div class="meter"><div></div></div>`;
+    const [vol, pan] = d.querySelectorAll('input'); const [mb, sb] = d.querySelectorAll('button');
+    vol.value = E.get_vol(t); pan.value = E.get_pan(t);
+    vol.oninput = () => E.set_vol(t, +vol.value);
+    pan.oninput = () => E.set_pan(t, +pan.value);
+    pan.ondblclick = () => { pan.value = 0; E.set_pan(t, 0); };
+    mb.onclick = () => { mb.classList.toggle('on'); E.set_mute(t, mb.classList.contains('on') ? 1 : 0); };
+    sb.onclick = () => { sb.classList.toggle('on'); E.set_solo(t, sb.classList.contains('on') ? 1 : 0); };
+    m.appendChild(d); strips.push(d.querySelector('.meter div'));
+  }
+}
+const meterVal = new Float32Array(256);
+function drawMeters() {
+  if (ready) {
+    for (let t = 0; t < strips.length; ++t) {
+      const p = E.take_peak(t);
+      meterVal[t] = Math.max(p, meterVal[t] * 0.85);
+      const db = 20 * Math.log10(meterVal[t] + 1e-9);
+      strips[t].style.width = Math.max(0, Math.min(100, (db + 60) / 60 * 100)) + '%';
+    }
+  }
+  requestAnimationFrame(drawMeters);
+}
+requestAnimationFrame(drawMeters);
+
+// ---------- stats ----------
+function takeHist() {
+  E.take_hist(histPtr);
+  return Array.from(Module.HEAPU32.subarray(histPtr >> 2, (histPtr >> 2) + histBins));
+}
+function histPct(h, p) {
+  const total = h.reduce((a, b) => a + b, 0); if (!total) return null;
+  let acc = 0; for (let i = 0; i < h.length; ++i) { acc += h[i]; if (acc >= total * p) return i * 10 + 5; }
+  return (h.length - 1) * 10;
+}
+function histMax(h) { for (let i = h.length - 1; i >= 0; --i) if (h[i]) return i * 10 + 10; return null; }
+function playbackStats() {
+  const s = ctx && ctx.playbackStats; if (!s) return null;
+  const o = {}; for (const k in s) { const v = s[k]; if (typeof v === 'number') o[k] = Math.round(v * 1000) / 1000; }
+  return o;
+}
+let hist = new Array(histBins).fill(0), margin = 1 << 30;
+let lastStats = null;
+function tick() {
+  if (!ready) return;
+  const h = takeHist(); for (let i = 0; i < histBins; ++i) hist[i] += h[i];
+  margin = Math.min(margin, E.take_min_margin());
+  takeDate();
+  const busy = []; for (let i = 0; i < E.workers(); ++i) busy.push(Math.round(E.worker_busy(i) / 10));
+  const quantumUs = 128 / sr * 1e6;
+  const s = {
+    state: ['stopped', 'priming', 'playing'][E.state()],
+    lateBlocks: E.late_blocks(),
+    lookaheadMs: +(E.lookahead() / sr * 1000).toFixed(1),
+    audioClock: E.clock_ok() === 1,
+    workerBusyPct: busy,
+    baseLatencyMs: ctx.baseLatency !== undefined ? +(ctx.baseLatency * 1000).toFixed(1) : null,
+    outputLatencyMs: ctx.outputLatency !== undefined ? +(ctx.outputLatency * 1000).toFixed(1) : null,
+    playbackStats: playbackStats(),
+  };
+  lastStats = s;
+  const p50 = histPct(hist, 0.5), p999 = histPct(hist, 0.999);
+  $('stats').textContent =
+    `state ${s.state} · late blocks ${s.lateBlocks} · lookahead ${s.lookaheadMs} ms · workers busy ${busy.join('/')} %\n` +
+    (s.audioClock ? `audio thread per quantum: p50 ${p50} us, p99.9 ${p999} us, max ${histMax(hist)} us (quantum ${quantumUs.toFixed(0)} us)\n` : `audio thread (Date.now estimate): mean ${dateAcc.n ? (dateAcc.sumUs / dateAcc.n).toFixed(0) : '?'} us per quantum, quanta over 1 ms: ${dateAcc.spikes} (quantum ${quantumUs.toFixed(0)} us)\n`) +
+    `latency: base ${s.baseLatencyMs} ms, output ${s.outputLatencyMs} ms · ring margin min ${(margin / sr * 1000).toFixed(1)} ms\n` +
+    (s.playbackStats ? 'playbackStats ' + JSON.stringify(s.playbackStats) : '');
+}
+setInterval(tick, 1000);
+
+// ---------- benchmark ----------
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let busyTimer = null;
+function busyUi(on) {  // ~60% main-thread load in 30 ms slices plus layout churn, like scrolling a big arrangement
+  clearInterval(busyTimer); busyTimer = null;
+  if (on) busyTimer = setInterval(() => { const t = performance.now(); let x = 0; while (performance.now() - t < 30) x += Math.sqrt(x + 1); document.body.style.setProperty('--x', x % 7); }, 50);
+}
+async function waitPlaying(n) {
+  const c = E.start_count(); const t0 = performance.now();
+  play(n);
+  while (E.start_count() === c) { await sleep(1); if (performance.now() - t0 > 5000) return null; }
+  return performance.now() - t0;
+}
+async function phase(name, opts, seconds) {
+  log(`phase: ${name} (${seconds} s)`);
+  E.set_biquads(opts.biquads || 0);
+  busyUi(!!opts.busy);
+  E.stop(); await sleep(150);
+  E.set_lookahead(2048, 0);
+  await waitPlaying(opts.tracks);
+  const late0 = E.late_blocks(); takeHist(); E.take_min_margin(); hist = new Array(histBins).fill(0); margin = 1 << 30; takeDate(); dateAcc = { sumUs: 0, n: 0, spikes: 0 };
+  const ps0 = playbackStats();
+  const w0 = performance.now(), c0 = ctx.currentTime;
+  const busySamples = [];
+  for (let s = 0; s < seconds; ++s) { await sleep(1000); tick(); busySamples.push(Math.max(...lastStats.workerBusyPct)); }
+  const wall = (performance.now() - w0) / 1000, ctxSec = ctx.currentTime - c0;
+  const r = {
+    name, ...opts, seconds,
+    lateBlocks: E.late_blocks() - late0,
+    lookaheadEndMs: +(E.lookahead() / sr * 1000).toFixed(1),
+    minRingMarginMs: +(margin / sr * 1000).toFixed(1),
+    workerBusyMaxPct: Math.max(...busySamples),
+    workerBusyAvgPct: Math.round(busySamples.reduce((a, b) => a + b, 0) / busySamples.length),
+    audioMeanUsDateNow: dateAcc.n ? Math.round(dateAcc.sumUs / dateAcc.n) : null, audioQuantaOver1ms: dateAcc.spikes,
+    audioP50us: histPct(hist, 0.5), audioP999us: histPct(hist, 0.999), audioMaxUs: histMax(hist),
+    ctxClockVsWallPpm: Math.round((ctxSec - wall) / wall * 1e6),
+    playbackStatsStart: ps0, playbackStatsEnd: playbackStats(),
+  };
+  busyUi(false);
+  results.phases.push(r);
+  log(`  late ${r.lateBlocks}, workers max ${r.workerBusyMaxPct}%, margin ${r.minRingMarginMs} ms` + (r.audioP999us !== null ? `, audio p99.9 ${r.audioP999us} us` : ''));
+  return r;
+}
+async function playStarts(n, count) {
+  const out = [];
+  for (let i = 0; i < count; ++i) {
+    E.stop(); await sleep(300);
+    const start = Math.floor(Math.random() * sr * 60);
+    const c = E.start_count(); const t0 = performance.now();
+    play(n, start);
+    while (E.start_count() === c) await sleep(0);
+    const startCtx = E.start_ctx_time();
+    await sleep(50);
+    let ms = null;
+    if (ctx.getOutputTimestamp) {
+      const ts = ctx.getOutputTimestamp();
+      if (ts.performanceTime) ms = ts.performanceTime + (startCtx - ts.contextTime) * 1000 - t0;
+    }
+    if (ms === null) ms = (startCtx - ctx.currentTime) * 1000 + (performance.now() - t0) + ((ctx.outputLatency || 0) + (ctx.baseLatency || 0)) * 1000;
+    out.push(Math.round(ms));
+  }
+  out.sort((a, b) => a - b);
+  return { median: out[Math.floor(out.length / 2)], max: out[out.length - 1], all: out };
+}
+$('bench').onclick = async () => {
+  ['bench', 'play', 'stop', 'tracks'].forEach((id) => $(id).disabled = true);
+  results.phases = [];
+  results.micro = { mix32us: +E.bench_mix(20000).toFixed(2), renderTrackUs: +E.bench_render(20000, 0).toFixed(2), renderTrack16BiquadsUs: +E.bench_render(5000, 16).toFixed(2), note: 'main thread, per 128-frame quantum' };
+  log(`micro: 32-track mix ${results.micro.mix32us} us/quantum, track render ${results.micro.renderTrackUs} us/block`);
+  await phase('32 tracks', { tracks: 32 }, 45);
+  await phase('32 tracks, busy UI', { tracks: 32, busy: true }, 20);
+  for (const n of [64, 128, 256]) { const r = await phase(`${n} tracks`, { tracks: n }, 10); if (r.lateBlocks > 0) break; }
+  for (const b of [8, 16, 32, 64, 128]) { const r = await phase(`32 tracks + ${b} biquads each`, { tracks: 32, biquads: b }, 8); if (r.lateBlocks > 0 || r.workerBusyMaxPct > 85) break; }
+  E.set_biquads(0);
+  log('phase: play-start latency x10');
+  results.playStartMs = await playStarts(32, 10);
+  log(`  median ${results.playStartMs.median} ms, max ${results.playStartMs.max} ms`);
+  E.stop();
+  results.latency = { baseMs: lastStats.baseLatencyMs, outputMs: lastStats.outputLatencyMs, lookaheadDefaultMs: +(2048 / sr * 1000).toFixed(1) };
+  results.summary = summarize();
+  log('\n' + results.summary);
+  ['bench', 'play', 'stop', 'tracks', 'copy'].forEach((id) => $(id).disabled = false);
+};
+function summarize() {
+  const p = results.phases;
+  const main = p[0], busy = p[1];
+  const tracksOk = p.filter((x) => !x.biquads && x.lateBlocks === 0).map((x) => x.tracks);
+  const bqOk = p.filter((x) => x.biquads && x.lateBlocks === 0 && x.workerBusyMaxPct <= 85).map((x) => x.biquads);
+  const ua = results.ua;
+  const browser = /Edg\//.test(ua) ? 'Edge' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : '?';
+  const ver = (ua.match(/(Edg|Firefox|Chrome|Version)\/([\d.]+)/) || [])[2] || '';
+  return [
+    `${browser} ${ver} on ${results.platform}, ${results.cores} threads, ${results.workers} workers, ${results.sampleRate} Hz`,
+    `32 tracks 45 s: ${main.lateBlocks} late blocks, workers ${main.workerBusyAvgPct}% avg / ${main.workerBusyMaxPct}% max, ring margin ${main.minRingMarginMs} ms` + (main.audioP999us !== null ? `, audio thread p50 ${main.audioP50us} us p99.9 ${main.audioP999us} us max ${main.audioMaxUs} us` : `, audio thread mean ~${main.audioMeanUsDateNow} us (Date.now), ${main.audioQuantaOver1ms} quanta over 1 ms`),
+    `busy UI 20 s: ${busy.lateBlocks} late blocks, margin ${busy.minRingMarginMs} ms`,
+    `max clean tracks: ${Math.max(...tracksOk, 0)}; headroom: ${Math.max(...bqOk, 0)} biquads per track at 32 tracks`,
+    `latency: base ${results.latency.baseMs} ms, output ${results.latency.outputMs} ms, edits +${results.latency.lookaheadDefaultMs} ms lookahead; play start median ${results.playStartMs.median} ms, max ${results.playStartMs.max} ms`,
+    `micro: 32-track mix ${results.micro.mix32us} us per quantum (${(results.micro.mix32us / (128 / results.sampleRate * 1e6) * 100).toFixed(1)}% of it)`,
+    `memory probe: ${JSON.stringify(results.memoryProbe)}; worklet clock ${main.audioP50us !== null ? 'yes' : 'no'}; playbackStats ${main.playbackStatsEnd ? 'yes' : 'no'}`,
+  ].join('\n');
+}
+$('copy').onclick = async () => {
+  const text = results.summary + '\n\n' + JSON.stringify(results);
+  try { await navigator.clipboard.writeText(text); log('Copied. Paste it into the thread.'); }
+  catch (e) { const ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); log('Copied (fallback).'); }
+};
+</script>
+<script src="daw_spike.js"></script>
+</body>
+</html>
