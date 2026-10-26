@@ -1,0 +1,136 @@
+// Accounts, sharing, comments and versions end to end: three browsers
+// (owner, invited commenter, signed-out link visitor) on the home page and
+// arrange.html, against the api and relay the app was built for (dev
+// sign-in, so both run without SUPABASE_URL).
+// Usage: node web/scripts/collab-e2e.mjs http://localhost:4173/ [screenshot dir]
+
+import { chromium } from "playwright";
+
+const APP = process.argv[2];
+const SHOTS = process.argv[3];
+const API = process.env.API_URL ?? "http://localhost:8081";
+if (!APP) throw new Error("usage: collab-e2e.mjs <app url> [shots dir]");
+let failed = 0;
+const ok = (name, cond, detail = "") => {
+  if (!cond) failed++;
+  console.log(`${cond ? "PASS" : "FAIL"} ${name}${detail ? `: ${detail}` : ""}`);
+};
+const browser = await chromium.launch();
+
+async function context(user) {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 860 }, deviceScaleFactor: 2 });
+  const page = await ctx.newPage();
+  page.on("pageerror", (e) => { failed++; console.log(`[${user}] error`, e.message); });
+  page.on("console", (m) => { if (m.type() === "error" && !/Failed to load resource|engine/.test(m.text())) console.log(`[${user}] console`, m.text()); });
+  return page;
+}
+const until = async (page, fn, arg, ms = 8000) => {
+  try { await page.waitForFunction(fn, arg, { timeout: ms }); return true; } catch { return false; }
+};
+const joined = (page) => until(page, () => window.__arrange?.status().joined, null, 20000);
+const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png` }); };
+const api = (user, path, method = "GET", body) => fetch(`${API}${path}`, {
+  method, headers: { "X-Dev-User": user, "Content-Type": "application/json" }, body: body && JSON.stringify(body),
+});
+
+// 1. Anna signs in (dev), makes a project from the home page.
+const A = await context("anna");
+await A.goto(`${APP}?dev_user=anna`);
+await A.click("#new");
+await A.waitForURL(/arrange\.html\?project=/);
+const project = new URL(A.url()).searchParams.get("project");
+ok("New Project opens the arrangement", await joined(A));
+ok("title is the project name", await until(A, () => document.querySelector("#project-name")?.textContent === "Untitled project"));
+
+// 2. Share: Ben as commenter, link on for viewers.
+await A.click("#share");
+await A.fill("dialog [name=email]", "ben@dev.local");
+await A.selectOption("dialog [name=invite-role]", "commenter");
+await A.click("dialog [data-invite]");
+ok("invite adds Ben", await until(A, () => /ben@dev\.local/.test(document.querySelector("dialog .msg")?.textContent ?? "")));
+await A.selectOption("dialog [name=link]", "view");
+ok("link appears", await until(A, () => document.querySelector("dialog .linkbox input")?.value.includes("link=")));
+const link = await A.inputValue("dialog .linkbox input");
+await shot(A, "share-dialog");
+await A.click("dialog .foot .push");
+
+// 3. Ben finds it under Shared with Me and comments on the timeline.
+const B = await context("ben");
+await B.goto(`${APP}?dev_user=ben`);
+await B.click("[data-filter=shared]");
+ok("shared project listed for Ben", await until(B, (id) => Boolean(document.querySelector(`[data-open="${id}"]`)), project));
+await B.click(`[data-open="${project}"]`);
+await joined(B);
+ok("Ben joins as commenter", (await B.evaluate(() => __arrange.sync.role())) === 2);
+ok("no sync problem for a commenter", await until(B, () => __arrange.status().text === "View only"), await B.evaluate(() => __arrange.status().text));
+await B.keyboard.press("c");
+const box = await B.locator("#canvas").boundingBox();
+await B.mouse.click(box.x + 300, box.y + 90);
+await B.fill("#draft-body", "Bass is too loud here");
+await B.click("[data-post]");
+ok("Anna sees Ben's pin", await until(A, () => document.querySelectorAll("#pins .pin").length === 1));
+
+// 4. Anna replies and resolves; Ben sees both.
+await A.click("#pins .pin");
+ok("pin opens the thread", await until(A, () => document.querySelector("#panel .thread.open")?.textContent.includes("Bass is too loud")));
+await A.fill("#reply-body", "Fixed in the mix");
+await A.click("[data-reply]");
+ok("Ben sees the reply", await until(B, () => document.querySelector("#panel")?.textContent.includes("Fixed in the mix")));
+await shot(B, "comments");
+await A.click("[data-resolve]");
+ok("resolved pin goes away for Ben", await until(B, () => document.querySelectorAll("#pins .pin").length === 0));
+
+// 5. A signed-out visitor opens the view link.
+const V = await context("visitor");
+await V.goto(link);
+ok("visitor joins through the link", await joined(V));
+ok("visitor is view-only", (await V.evaluate(() => __arrange.sync.role())) === 3);
+ok("view banner shown", await until(V, () => document.querySelector("#collab-banner")?.textContent.includes("You can view")));
+
+// 6. Versions: save, change, restore, undo.
+const tracks = () => A.evaluate(() => __arrange.model.tracks().length);
+const t0 = await tracks();
+A.once("dialog", (d) => d.accept("Before changes"));
+await A.click("#history-toggle");
+await A.click("[data-save-version]");
+ok("named version listed", await until(A, () => document.querySelector("#panel .version.named")?.textContent.includes("Before changes")));
+await A.click("#add-track");
+await A.click("#add-track");
+ok("two tracks added", await until(A, (n) => __arrange.model.tracks().length === n + 2, t0));
+A.once("dialog", (d) => d.accept());
+await A.click("#panel .version.named [data-restore]");
+ok("restore brings the old track list back", await until(A, (n) => __arrange.model.tracks().length === n, t0));
+ok("Ben gets the restore toast", await until(B, () => /restored the version/.test(document.querySelector("#toast")?.textContent ?? "")));
+ok("restore version listed", await until(A, () => document.querySelector("#panel .version.restore") !== null));
+await shot(A, "history");
+await A.keyboard.press("Control+z");
+ok("undo the restore", await until(A, (n) => __arrange.model.tracks().length === n + 2, t0));
+
+// 7. Preview an earlier version read-only.
+const vid = (await (await api("anna", `/v1/projects/${project}/versions`)).json()).versions.find((v) => v.kind === "named").id;
+const P = await context("anna-preview");
+await P.goto(`${APP}arrange.html?project=${project}&dev_user=anna&version=${vid}`);
+ok("preview shows the old state", await until(P, (n) => window.__arrange?.model.tracks().length === n, t0, 15000));
+ok("preview banner", await until(P, () => document.querySelector("#collab-banner")?.textContent.includes("Viewing")));
+await shot(P, "preview");
+
+// 8. Live role change: Ben becomes a viewer and is told at once.
+const people = (await (await api("anna", `/v1/projects/${project}`)).json()).people;
+const ben = people.find((p) => p.name === "ben").id;
+await api("anna", `/v1/projects/${project}/members/${ben}`, "PATCH", { role: "viewer" });
+ok("Ben rejoins as viewer", await until(B, () => __arrange.sync.role() === 3, null, 10000));
+
+// 9. Trash hides it from Ben; restore brings it back.
+await api("anna", `/v1/projects/${project}`, "PATCH", { trashed: true });
+const shared = async () => (await (await api("ben", "/v1/projects?filter=shared")).json()).projects.map((p) => p.id);
+ok("trashed project leaves Ben's list", !(await shared()).includes(project));
+await api("anna", `/v1/projects/${project}`, "PATCH", { trashed: false });
+ok("restored project is back", (await shared()).includes(project));
+
+// 10. A stranger gets no access.
+const res = await api("carl", `/v1/projects/${project}`);
+ok("stranger is refused", res.status === 403, String(res.status));
+
+await browser.close();
+console.log(failed ? `${failed} failed` : "all passed");
+process.exit(failed ? 1 : 0);

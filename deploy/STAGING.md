@@ -18,8 +18,14 @@ Supabase Realtime is not used: sync goes through our relay.
    - Authentication → URL Configuration: Site URL
      `https://browser-daw-staging.pages.dev`, and add the same URL to
      Redirect URLs.
-   - Email magic link is on by default. Google sign-in comes later
-     (needs a Google OAuth client).
+   - Also add `https://browser-daw-staging.pages.dev/**` to Redirect URLs,
+     so sign-in returns to the project page it started from (PUX-35).
+   - Email magic link is on by default.
+   - Google: Google Cloud Console → APIs & Services → OAuth consent screen
+     (External), then Credentials → OAuth client ID → Web application with
+     the redirect URI `https://<ref>.supabase.co/auth/v1/callback`. Paste
+     its Client ID and Client Secret into Supabase → Authentication →
+     Sign In / Providers → Google. The secret stays in Supabase.
 2. Railway: create project `daw-staging` and a project token (Project
    settings → Tokens). The deploy creates the services `relay`, `api` and
    `media-jobs`; if that fails, create three empty services with those names.
@@ -32,7 +38,7 @@ Supabase Realtime is not used: sync goes through our relay.
 
 | Secret | From |
 |---|---|
-| `SUPABASE_URL` | Supabase → Project Settings → API (Project URL) |
+| `SUPABASE_URL` | Supabase → Project Settings → API (Project URL, `https://<ref>.supabase.co`; not the Pages URL) |
 | `SUPABASE_ANON_KEY` | same page: anon or publishable key |
 | `SUPABASE_SERVICE_ROLE_KEY` | same page: service_role or secret key |
 | `DATABASE_URL` | Connect → Session pooler string (port 5432), with the password filled in. The direct string is IPv6 only and unreachable from GitHub and Railway |
@@ -60,6 +66,13 @@ deploy workflow skips with a notice instead of failing.
 The media token key is derived from `SUPABASE_SERVICE_ROLE_KEY`, so there is
 no extra secret. Our tables live in Postgres schema `daw`, which Supabase's
 REST API does not expose.
+
+## Pages
+
+`/` is the home (sign-in and project list), `/arrange.html?project=<id>` a
+project (`&link=<token>` for share links, `&version=<id>` for a read-only
+earlier version), `/check.html` the staging check that the deploy smoke
+test opens.
 
 ## Open points
 

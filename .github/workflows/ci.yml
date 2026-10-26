@@ -183,5 +183,7 @@ jobs:
           DATABASE_URL=postgres://postgres:postgres@localhost:5432/postgres \
           MEDIA_TOKEN_SECRET=ci-media-secret \
           node scripts/arrange-e2e.mjs http://localhost:4173/
+          # Sign-in (dev), sharing, comments and versions; uses the api and relay above.
+          node scripts/collab-e2e.mjs http://localhost:4173/
       - if: failure()
         run: cat services/relay.log services/api.log

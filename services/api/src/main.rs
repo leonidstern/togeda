@@ -1,7 +1,9 @@
 //! REST API (CD-94). Health with a database check, schema migrations from
-//! db/migrations applied at start-up, and the audio blob endpoints (blobs.rs).
+//! db/migrations applied at start-up, the audio blob endpoints (blobs.rs),
+//! and projects, people, share links and versions (projects.rs).
 
 mod blobs;
+mod projects;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -9,7 +11,7 @@ use std::time::Duration;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::http::{HeaderValue, Method};
-use axum::routing::{get, post};
+use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use sqlx::postgres::PgPoolOptions;
 use sqlx::PgPool;
@@ -77,6 +79,7 @@ fn cors(origins: &str) -> CorsLayer {
             axum::http::header::AUTHORIZATION,
             axum::http::HeaderName::from_static("x-daw"), // CSRF header (CD-103)
             axum::http::HeaderName::from_static("x-dev-user"), // dev sign-in only
+            axum::http::HeaderName::from_static("x-share-link"), // CD-89
         ])
 }
 
@@ -131,6 +134,38 @@ async fn main() -> std::io::Result<()> {
         .route("/v1/blobs/{hash}/complete", post(blobs::complete))
         .route("/v1/blobs/tokens", post(blobs::download_tokens))
         .route("/v1/blobs/status", post(blobs::status))
+        .route("/v1/me", get(projects::me).patch(projects::patch_me))
+        .route("/v1/projects", get(projects::list).post(projects::create))
+        .route(
+            "/v1/projects/{id}",
+            get(projects::get).patch(projects::patch),
+        )
+        .route("/v1/projects/{id}/members", post(projects::add_member))
+        .route(
+            "/v1/projects/{id}/members/{user}",
+            patch(projects::patch_member).delete(projects::remove_member),
+        )
+        .route(
+            "/v1/projects/{id}/invites/{email}",
+            axum::routing::delete(projects::remove_invite),
+        )
+        .route(
+            "/v1/projects/{id}/link",
+            axum::routing::put(projects::put_link),
+        )
+        .route("/v1/projects/{id}/link/reset", post(projects::reset_link))
+        .route(
+            "/v1/projects/{id}/versions",
+            get(projects::versions).post(projects::create_version),
+        )
+        .route(
+            "/v1/projects/{id}/versions/{v}/snapshot",
+            get(projects::version_snapshot),
+        )
+        .route(
+            "/v1/projects/{id}/restore-lock",
+            post(projects::lock_restore).delete(projects::unlock_restore),
+        )
         .with_state(state)
         .layer(cors(&std::env::var("ALLOWED_ORIGINS").unwrap_or_default()))
         .layer(tower_http::trace::TraceLayer::new_for_http());

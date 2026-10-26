@@ -1,4 +1,4 @@
-// Staging smoke test: opens the check page in headless Chromium and fails
+// Staging smoke test: opens the check page (/check.html) in headless Chromium and fails
 // unless the page is cross-origin isolated, the api and relay answer, and
 // the Wasm engine renders audio on its worklet thread.
 // Usage: node web/scripts/smoke.mjs https://browser-daw-staging.pages.dev
@@ -10,7 +10,7 @@ if (!url) throw new Error("usage: smoke.mjs <url>");
 const browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required"] });
 const page = await browser.newPage();
 page.on("pageerror", (e) => console.log(`pageerror: ${e}`));
-await page.goto(url);
+await page.goto(new URL("check.html", url.endsWith("/") ? url : `${url}/`).href);
 await page.waitForSelector("#play:not([disabled])", { timeout: 20000 });
 await page.click("#play");
 await page.waitForFunction(

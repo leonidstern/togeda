@@ -5,7 +5,9 @@
 //! `join` frame, or as `Authorization: Bearer` to the api), checked against
 //! the project's JWKS. Dev (only when `SUPABASE_URL` is unset): a dev user
 //! name (`?dev_user=` on the relay, `X-Dev-User` on the api) maps to a fixed
-//! uuid, and a missing project row is created with that user as owner.
+//! uuid, and a missing project row is created with that user as owner. Other
+//! dev users join such auto-created "Dev project"s as editors; projects made
+//! through the api keep real roles.
 
 use std::time::{Duration, Instant};
 
@@ -32,6 +34,9 @@ struct Claims {
     sub: String,
     #[serde(default)]
     email: Option<String>,
+    /// Google puts the person's name here (`full_name` or `name`).
+    #[serde(default)]
+    user_metadata: Option<serde_json::Value>,
 }
 
 /// Role in a project, as stored in `members.role`.
@@ -54,10 +59,40 @@ impl Role {
         })
     }
 
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Role::Owner => "owner",
+            Role::Editor => "editor",
+            Role::Commenter => "commenter",
+            Role::Viewer => "viewer",
+        }
+    }
+
     /// Only editors and the owner write the project doc (CD-7).
     pub fn edits(self) -> bool {
         matches!(self, Role::Owner | Role::Editor)
     }
+
+    /// Commenters and above write the comments doc (CD-7).
+    pub fn comments(self) -> bool {
+        self != Role::Viewer
+    }
+
+    /// Higher is more access.
+    pub fn rank(self) -> u8 {
+        match self {
+            Role::Owner => 3,
+            Role::Editor => 2,
+            Role::Commenter => 1,
+            Role::Viewer => 0,
+        }
+    }
+}
+
+/// SHA-256 of a share link token, as stored in `share_links.token_hash`.
+pub fn link_hash(token: &str) -> Vec<u8> {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(token.as_bytes()).to_vec()
 }
 
 impl Auth {
@@ -107,7 +142,7 @@ impl Auth {
                     return Err("dev_user must be 1-32 of a-z, 0-9, -".into());
                 }
                 // Same uuid as db/seeds/dev.sql: md5('dev:' || name).
-                sqlx::query_scalar(
+                let id: String = sqlx::query_scalar(
                     "insert into users (id, email, name)
                      values (md5('dev:' || $1)::uuid, $1 || '@dev.local', $1)
                      on conflict (id) do update set name = excluded.name
@@ -116,27 +151,127 @@ impl Auth {
                 .bind(name)
                 .fetch_one(db)
                 .await
-                .map_err(|e| e.to_string())
+                .map_err(|e| e.to_string())?;
+                accept_invites(db, &id, &format!("{name}@dev.local"))
+                    .await
+                    .map_err(|e| e.to_string())?;
+                Ok(id)
             }
             Auth::Jwt(jwks) => {
                 let claims = jwks.verify(token).await?;
-                sqlx::query_scalar(
-                    "insert into users (id, email) values ($1::uuid, $2)
-                     on conflict (id) do update set email = excluded.email
+                let meta = claims.user_metadata.unwrap_or_default();
+                let name = meta
+                    .get("full_name")
+                    .or_else(|| meta.get("name"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let email = claims.email.unwrap_or_default();
+                let id: String = sqlx::query_scalar(
+                    "insert into users (id, email, name) values ($1::uuid, $2, $3)
+                     on conflict (id) do update set email = excluded.email,
+                       name = case when users.name = '' then excluded.name else users.name end
                      returning id::text",
                 )
                 .bind(&claims.sub)
-                .bind(claims.email.unwrap_or_default())
+                .bind(&email)
+                .bind(name)
                 .fetch_one(db)
                 .await
-                .map_err(|e| e.to_string())
+                .map_err(|e| e.to_string())?;
+                accept_invites(db, &id, &email)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                Ok(id)
             }
         }
     }
 
-    /// The user's role in the project, or None (CD-87). In dev mode a missing
-    /// project is created with this user as owner, and others join as editors.
+    /// Like `identify`, but a request with neither a token nor a dev user is
+    /// a signed-out visitor (None), who may still view through a link.
+    pub async fn identify_opt(
+        &self,
+        db: &PgPool,
+        dev_user: Option<&str>,
+        token: &str,
+    ) -> Result<Option<String>, String> {
+        if token.is_empty() && dev_user.unwrap_or_default().is_empty() {
+            return Ok(None);
+        }
+        self.identify(db, dev_user, token).await.map(Some)
+    }
+
+    /// The user's role in the project, or None (CD-87): the member role or
+    /// the share link's role, whichever is higher. `user` is None for a
+    /// signed-out visitor, who can only view, and only through a link.
+    /// `link` is the link token from the URL, if any (CD-89). In dev mode a
+    /// missing project is created with this user as owner, and others join
+    /// as editors.
     pub async fn role(
+        &self,
+        db: &PgPool,
+        project: &str,
+        user: Option<&str>,
+        link: Option<&str>,
+    ) -> Result<Option<Role>, String> {
+        let err = |e: sqlx::Error| e.to_string();
+        let member = match user {
+            Some(u) => self.member_role(db, project, u).await?,
+            None => None,
+        };
+        let row: Option<(String, Vec<u8>)> = sqlx::query_as(
+            "select l.mode::text, l.token_hash from share_links l join projects p on p.id = l.project
+             where l.project = $1::uuid and p.trashed_at is null and l.mode <> 'off'",
+        )
+        .bind(project)
+        .fetch_optional(db)
+        .await
+        .map_err(err)?;
+        let mut via_link = None;
+        if let Some((mode, hash)) = row {
+            let mode = match mode.as_str() {
+                "edit" => Role::Editor,
+                "comment" => Role::Commenter,
+                _ => Role::Viewer,
+            };
+            let token_ok = link.is_some_and(|t| link_hash(t) == hash);
+            match user {
+                // Comment and edit links need sign-in (CD-89, PUX-35).
+                None if token_ok => via_link = Some(Role::Viewer),
+                None => {}
+                Some(u) if token_ok => {
+                    sqlx::query(
+                        "insert into link_users (project, \"user\") values ($1::uuid, $2::uuid)
+                         on conflict do nothing",
+                    )
+                    .bind(project)
+                    .bind(u)
+                    .execute(db)
+                    .await
+                    .map_err(err)?;
+                    via_link = Some(mode);
+                }
+                Some(u) => {
+                    let seen: Option<i32> = sqlx::query_scalar(
+                        "select 1 from link_users where project = $1::uuid and \"user\" = $2::uuid",
+                    )
+                    .bind(project)
+                    .bind(u)
+                    .fetch_optional(db)
+                    .await
+                    .map_err(err)?;
+                    if seen.is_some() {
+                        via_link = Some(mode);
+                    }
+                }
+            }
+        }
+        Ok(match (member, via_link) {
+            (Some(a), Some(b)) => Some(if a.rank() >= b.rank() { a } else { b }),
+            (a, b) => a.or(b),
+        })
+    }
+
+    async fn member_role(
         &self,
         db: &PgPool,
         project: &str,
@@ -155,7 +290,7 @@ impl Auth {
             sqlx::query(
                 "insert into members (project, \"user\", role)
                  select p.id, $2::uuid, case when p.owner = $2::uuid then 'owner' else 'editor' end::role
-                 from projects p where p.id = $1::uuid
+                 from projects p where p.id = $1::uuid and p.name = 'Dev project'
                  on conflict do nothing",
             )
             .bind(project)
@@ -175,6 +310,27 @@ impl Auth {
         .map_err(|e| e.to_string())?;
         Ok(role.as_deref().and_then(Role::parse))
     }
+}
+
+/// Turns open invites for this email into memberships (CD-88). Supabase
+/// only issues tokens for confirmed emails (magic link, Google).
+async fn accept_invites(db: &PgPool, user: &str, email: &str) -> Result<(), sqlx::Error> {
+    if email.is_empty() {
+        return Ok(());
+    }
+    sqlx::query(
+        "with taken as (
+           delete from invites where lower(email) = lower($2) returning project, role, expires_at
+         )
+         insert into members (project, \"user\", role)
+         select project, $1::uuid, role from taken where expires_at > now()
+         on conflict (project, \"user\") do nothing",
+    )
+    .bind(user)
+    .bind(email)
+    .execute(db)
+    .await?;
+    Ok(())
 }
 
 impl Jwks {
@@ -235,4 +391,53 @@ pub fn is_uuid(s: &str) -> bool {
             8 | 13 | 18 | 23 => b == b'-',
             _ => b.is_ascii_hexdigit(),
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jsonwebtoken::{encode, EncodingKey, Header};
+
+    /// Serves a JWKS with one HMAC key ("secret") the way Supabase serves
+    /// its signing keys, and checks tokens against it.
+    #[tokio::test]
+    async fn verifies_supabase_style_tokens_from_jwks() {
+        let jwks = r#"{"keys":[{"kty":"oct","kid":"k1","alg":"HS256","k":"c2VjcmV0"}]}"#;
+        let app = axum::Router::new().route(
+            "/auth/v1/.well-known/jwks.json",
+            axum::routing::get(move || async move { jwks }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let auth = Jwks {
+            issuer: format!("{base}/auth/v1"),
+            url: format!("{base}/auth/v1/.well-known/jwks.json"),
+            http: reqwest::Client::new(),
+            keys: RwLock::new((JwkSet { keys: vec![] }, None)),
+        };
+        let exp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            + 600;
+        let token = |iss: &str, kid: &str| {
+            let mut h = Header::new(jsonwebtoken::Algorithm::HS256);
+            h.kid = Some(kid.into());
+            let claims = serde_json::json!({
+                "sub": "6f1c3a52-6b1e-4c39-9d1f-6a0e2f0c9b11", "email": "leo@example.com",
+                "aud": "authenticated", "iss": iss, "exp": exp,
+                "user_metadata": { "full_name": "Leo" },
+            });
+            encode(&h, &claims, &EncodingKey::from_secret(b"secret")).unwrap()
+        };
+        let ok = auth.verify(&token(&auth.issuer, "k1")).await.unwrap();
+        assert_eq!(ok.sub, "6f1c3a52-6b1e-4c39-9d1f-6a0e2f0c9b11");
+        assert_eq!(ok.email.as_deref(), Some("leo@example.com"));
+        assert!(auth
+            .verify(&token("https://evil/auth/v1", "k1"))
+            .await
+            .is_err());
+        assert!(auth.verify(&token(&auth.issuer, "k2")).await.is_err());
+    }
 }

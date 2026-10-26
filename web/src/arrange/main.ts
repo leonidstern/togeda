@@ -3,8 +3,12 @@
 // Loro model (./model.ts, synced by ../sync/client.ts) and the Wasm engine
 // (./engine.ts). Design: https://claude.ai/artifact/Cbx4bVXe1CdE556RwaRtdR
 // Dev: arrange.html?dev_user=anna (relay without SUPABASE_URL).
+// Sharing, comments and versions: ./collab.ts. ?version=<id> opens an
+// earlier version read-only.
 
-import { openProject } from "../sync/client";
+import { api, devUser as savedDevUser, homeUrl } from "../account";
+import { openProject, openSnapshot } from "../sync/client";
+import { mountCollab } from "./collab";
 import { ArrangeCanvas, RULER_H, type DrawClip, type Row, type Scene, type View } from "./canvas";
 import { Engine, dbToGain } from "./engine";
 import { openExport } from "./export";
@@ -15,8 +19,10 @@ import { Model, PPQ, type Clip, type Span, type Track } from "./model";
 import "./arrange.css";
 
 const params = new URLSearchParams(location.search);
+const devUser = savedDevUser();
+if (!params.get("project") && !devUser) location.replace(homeUrl());
 const project = params.get("project") ?? "00000000-0000-4000-8000-00000000da00"; // db/seeds/dev.sql
-const devUser = params.get("dev_user");
+const version = params.get("version");
 const relayUrl = params.get("relay") ?? (import.meta.env.VITE_RELAY_URL as string | undefined) ?? "ws://localhost:8080/v1";
 const apiUrl = (import.meta.env.VITE_API_URL as string | undefined) ?? "http://localhost:8081";
 const mediaUrl = (import.meta.env.VITE_MEDIA_URL as string | undefined) ?? "http://localhost:8787";
@@ -40,7 +46,10 @@ const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&l
 
 // ---------- Startup ----------
 
-const sync = await openProject<Presence>({ project, relayUrl, devUser }, { area: "arr", cursor: null, sel: [], drag: null, play: null });
+const initial: Omit<Presence, "colorIdx" | "user"> = { area: "arr", cursor: null, sel: [], drag: null, play: null };
+const sync = version
+  ? await openSnapshot<Presence>(project, devUser, new Uint8Array(await api<ArrayBuffer>(`/v1/projects/${project}/versions/${version}/snapshot`, { project, raw: true })), initial)
+  : await openProject<Presence>({ project, relayUrl, devUser }, initial);
 const { doc, me } = sync;
 const model = new Model(doc, sync.user);
 // The engine asks for 48 kHz, so that is the device rate (ENG-87 later).
@@ -88,6 +97,7 @@ let drag: null | {
   kind: "loop"; tick0: number; moved: boolean;
 } = null;
 let headerDrag = false;
+let collab: { frame(v: View): void } | null = null;
 
 const myColor = () => PEOPLE[sync.colorIdx() % PEOPLE.length];
 const others = () => Object.entries(sync.presence.getAllStates()).filter(([k, v]) => k !== me && v) as [string, Presence][];
@@ -442,6 +452,7 @@ function frame() {
     if (performance.now() - lastPresencePlay > 200) { lastPresencePlay = performance.now(); sync.setPresence({ play: Math.round(ph) }); }
   }
   canvas.draw(scene, view());
+  collab?.frame(view());
   $("#position").textContent = fmtPos(ph);
   $("#play").classList.toggle("on", playing);
   updateMeters();
@@ -1060,5 +1071,17 @@ addEventListener("beforeunload", (e) => { if (sync.unacked() > 0) e.preventDefau
   play, stop, locate,
 };
 
+collab = await mountCollab({
+  project, relayUrl, sync, model, version, canvasEl, timeline, fmtPos,
+  rows: () => rows,
+  hit: (x, y) => {
+    const hh = canvas.hit(scene, view(), x, y);
+    if (hh.area !== "lane") return { tick: hh.tick, trackId: null, clipId: null };
+    const row = hh.row !== null ? rows[hh.row] : null;
+    return { tick: hh.tick, trackId: row && row.kind !== "master" ? row.trackId : null, clipId: hh.clip?.editable ? hh.clip.clipId : null };
+  },
+  reveal: (tick) => { st.scrollTick = Math.max(0, tick - (size.w * 0.25) / st.pxPerTick); locate(tick); },
+  invalidate: () => invalidate(),
+});
 invalidate();
 sync.connect();

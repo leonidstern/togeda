@@ -36,6 +36,7 @@ async fn setup() -> Option<(String, PgPool)> {
     let addr = listener.local_addr().unwrap();
     let state = App::new(db.clone(), Auth::Dev, vec![]);
     tokio::spawn(blob_events(state.clone()));
+    tokio::spawn(role_events(state.clone()));
     tokio::spawn(async move { axum::serve(listener, app(state)).await.unwrap() });
     Some((format!("ws://{addr}/v1"), db))
 }
@@ -240,4 +241,241 @@ async fn blob_state_reaches_rooms_that_reference_the_hash() {
         }
     }
     panic!("no blob frame");
+}
+
+/// Joins with any query (doc, link, dev user or none) and an empty token.
+async fn join_q(url: &str, project: &str, query: &str, peer: u64) -> (Ws, Option<(LoroDoc, u8)>) {
+    let (mut ws, _) =
+        tokio_tungstenite::connect_async(format!("{url}?project={project}&key={peer}{query}"))
+            .await
+            .unwrap();
+    let mut body = vec![0, 0];
+    body.extend_from_slice(&VersionVector::default().encode());
+    ws.send(msg(1, 0, &body)).await.unwrap();
+    let f = next(&mut ws).await;
+    if f[0] != 2 {
+        assert_eq!((f[0], f[5]), (5, Reason::Unauthorized as u8));
+        return (ws, None);
+    }
+    let vv_len = u32::from_be_bytes(f[10..14].try_into().unwrap()) as usize;
+    let doc = LoroDoc::new();
+    doc.import(&f[14 + vv_len..]).unwrap();
+    doc.set_peer_id(peer).unwrap();
+    (ws, Some((doc, f[5])))
+}
+
+async fn dev_id(db: &PgPool, name: &str) -> String {
+    sqlx::query_scalar("select md5('dev:' || $1)::uuid::text")
+        .bind(name)
+        .fetch_one(db)
+        .await
+        .unwrap()
+}
+
+async fn set_role(db: &PgPool, project: &str, name: &str, role: &str) {
+    sqlx::query(
+        "update members set role = $3::role where project = $1::uuid and \"user\" = md5('dev:' || $2)::uuid",
+    )
+    .bind(project)
+    .bind(name)
+    .bind(role)
+    .execute(db)
+    .await
+    .unwrap();
+}
+
+/// Applies `edit` to the comments map and returns the update.
+fn comment_edit(doc: &LoroDoc, edit: impl FnOnce(&LoroMap)) -> Vec<u8> {
+    let from = doc.oplog_vv();
+    edit(&doc.get_map("comments"));
+    doc.commit();
+    doc.export(ExportMode::updates(&from)).unwrap()
+}
+
+async fn answer(ws: &mut Ws, update: Vec<u8>, seq: u32) -> u8 {
+    ws.send(msg(3, seq, &update)).await.unwrap();
+    loop {
+        let f = next(ws).await;
+        if f[0] == 4 {
+            return 0;
+        }
+        if f[0] == 5 {
+            return f[5];
+        }
+    }
+}
+
+#[tokio::test]
+async fn comments_doc_follows_the_comment_rules() {
+    let Some((url, db)) = setup().await else {
+        return;
+    };
+    let project = new_project(&db).await;
+    let (_a0, _, _) = join(&url, &project, "anna", 5001).await;
+    let (_b0, _, _) = join(&url, &project, "ben", 5002).await;
+    set_role(&db, &project, "ben", "commenter").await;
+    let (anna, ben) = (dev_id(&db, "anna").await, dev_id(&db, "ben").await);
+
+    // A commenter cannot write the project doc ...
+    let (mut bp, Some((doc_bp, 2))) = join_q(&url, &project, "&dev_user=ben", 5003).await else {
+        panic!("ben joins as commenter");
+    };
+    assert_eq!(
+        answer(&mut bp, add_clip(&doc_bp, "x"), 1).await,
+        Reason::Forbidden as u8
+    );
+
+    // ... but adds a comment as himself to the comments doc.
+    let (mut b, Some((doc_b, _))) =
+        join_q(&url, &project, "&doc=comments&dev_user=ben", 5004).await
+    else {
+        panic!("ben joins comments");
+    };
+    let u = comment_edit(&doc_b, |c| {
+        let m = c.insert_container("c1", LoroMap::new()).unwrap();
+        m.insert("author", ben.as_str()).unwrap();
+        m.insert("body", "Too loud here").unwrap();
+        m.insert_container("replies", LoroMap::new()).unwrap();
+    });
+    assert_eq!(answer(&mut b, u, 2).await, 0);
+    // Comments live in their own room: the project doc did not change.
+    let n: i64 = sqlx::query_scalar(
+        "select count(*) from update_log where project = $1::uuid and doc = 'comments'",
+    )
+    .bind(&project)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(n, 1);
+
+    // Posing as someone else is refused.
+    let forged = comment_edit(&doc_b, |c| {
+        let m = c.insert_container("c2", LoroMap::new()).unwrap();
+        m.insert("author", anna.as_str()).unwrap();
+    });
+    assert_eq!(answer(&mut b, forged, 3).await, Reason::Forbidden as u8);
+
+    // The owner cannot rewrite Ben's words, but may resolve his thread.
+    let (mut a, Some((doc_a, 0))) =
+        join_q(&url, &project, "&doc=comments&dev_user=anna", 5005).await
+    else {
+        panic!("anna joins comments");
+    };
+    let rewrite = comment_edit(&doc_a, |c| {
+        let m = c
+            .get("c1")
+            .unwrap()
+            .into_container()
+            .unwrap()
+            .into_map()
+            .unwrap();
+        m.insert("body", "Fine").unwrap();
+    });
+    assert_eq!(answer(&mut a, rewrite, 1).await, Reason::Forbidden as u8);
+    let (mut a2, Some((doc_a2, _))) =
+        join_q(&url, &project, "&doc=comments&dev_user=anna", 5006).await
+    else {
+        panic!("anna joins comments");
+    };
+    let resolve = comment_edit(&doc_a2, |c| {
+        let m = c
+            .get("c1")
+            .unwrap()
+            .into_container()
+            .unwrap()
+            .into_map()
+            .unwrap();
+        m.insert("resolved", anna.as_str()).unwrap();
+        let r = m
+            .get("replies")
+            .unwrap()
+            .into_container()
+            .unwrap()
+            .into_map()
+            .unwrap();
+        let reply = r.insert_container("r1", LoroMap::new()).unwrap();
+        reply.insert("author", anna.as_str()).unwrap();
+        reply.insert("body", "Fixed").unwrap();
+    });
+    assert_eq!(answer(&mut a2, resolve, 1).await, 0);
+}
+
+#[tokio::test]
+async fn share_link_lets_visitors_view_and_signed_in_users_comment() {
+    let Some((url, db)) = setup().await else {
+        return;
+    };
+    let project = new_project(&db).await;
+    let (_a, _, _) = join(&url, &project, "anna", 6001).await;
+    sqlx::query(
+        "insert into share_links (project, mode, token_hash) values ($1::uuid, 'comment', sha256('tok'))",
+    )
+    .bind(&project)
+    .execute(&db)
+    .await
+    .unwrap();
+    // Projects made through the api keep real roles: no dev auto-join.
+    sqlx::query("update projects set name = 'Song' where id = $1::uuid")
+        .bind(&project)
+        .execute(&db)
+        .await
+        .unwrap();
+
+    let (_, none) = join_q(&url, &project, "", 6002).await;
+    assert!(none.is_none(), "no link, no sign-in");
+    let (_, none) = join_q(&url, &project, "&link=wrong", 6003).await;
+    assert!(none.is_none(), "wrong link");
+    let (_, viewer) = join_q(&url, &project, "&link=tok", 6004).await;
+    assert_eq!(viewer.map(|v| v.1), Some(3), "signed out: view only");
+    let (_, carl) = join_q(&url, &project, "&link=tok&dev_user=carl", 6005).await;
+    assert_eq!(carl.map(|v| v.1), Some(2), "signed in: the link's role");
+    // Carl keeps the role without the token while the link stays on ...
+    let (_, carl) = join_q(&url, &project, "&dev_user=carl", 6006).await;
+    assert_eq!(carl.map(|v| v.1), Some(2));
+    // ... and loses it when the owner turns the link off.
+    sqlx::query("update share_links set mode = 'off' where project = $1::uuid")
+        .bind(&project)
+        .execute(&db)
+        .await
+        .unwrap();
+    let (_, carl) = join_q(&url, &project, "&dev_user=carl", 6007).await;
+    assert!(carl.is_none());
+}
+
+#[tokio::test]
+async fn auto_version_after_a_quiet_spell_and_rejoin_on_role_change() {
+    let Some((url, db)) = setup().await else {
+        return;
+    };
+    let project = new_project(&db).await;
+    let (mut a, doc_a, _) = join(&url, &project, "anna", 7001).await;
+    assert_eq!(answer(&mut a, add_clip(&doc_a, "v1"), 1).await, 0);
+    assert_eq!(answer(&mut a, add_clip(&doc_a, "v2"), 2).await, 0);
+    let mut summary: Option<String> = None;
+    for _ in 0..30 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        summary = sqlx::query_scalar("select summary from versions where project = $1::uuid")
+            .bind(&project)
+            .fetch_optional(&db)
+            .await
+            .unwrap();
+        if summary.is_some() {
+            break;
+        }
+    }
+    assert_eq!(summary.as_deref(), Some("anna: 2 edits"));
+
+    // A role change closes the socket so the client rejoins.
+    for _ in 0..20 {
+        sqlx::query("select pg_notify('role_change', $1)")
+            .bind(&project)
+            .execute(&db)
+            .await
+            .unwrap();
+        match tokio::time::timeout(Duration::from_millis(250), a.next()).await {
+            Ok(Some(Ok(T::Close(_)))) | Ok(None) | Ok(Some(Err(_))) => return,
+            _ => {}
+        }
+    }
+    panic!("socket stayed open");
 }

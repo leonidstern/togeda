@@ -55,30 +55,11 @@ fn is_hash(s: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-/// Signs the caller in and returns (user id, role in the project).
+/// Signs the caller in and returns (user id, role in the project). A
+/// signed-out link viewer has an empty user id and can only read.
 async fn caller(state: &AppState, headers: &HeaderMap, project: &str) -> Result<(String, Role)> {
-    let db = state.db()?;
-    if !is_uuid(project) {
-        return Err(ApiError(StatusCode::BAD_REQUEST, "bad project"));
-    }
-    let token = headers
-        .get("authorization")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "))
-        .unwrap_or("");
-    let dev_user = headers.get("x-dev-user").and_then(|v| v.to_str().ok());
-    let user = state
-        .auth
-        .identify(db, dev_user, token)
-        .await
-        .map_err(|_| ApiError(StatusCode::UNAUTHORIZED, "sign in"))?;
-    let role = state
-        .auth
-        .role(db, project, &user)
-        .await
-        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "database"))?
-        .ok_or(ApiError(StatusCode::FORBIDDEN, "no access"))?;
-    Ok((user, role))
+    let (user, role) = crate::projects::access(state, headers, project).await?;
+    Ok((user.unwrap_or_default(), role))
 }
 
 fn secret(state: &AppState) -> Result<&str> {
@@ -284,6 +265,9 @@ pub async fn complete(
     .await?;
     let project = project.ok_or(ApiError(StatusCode::NOT_FOUND, "no such upload"))?;
     let (user, _) = caller(&state, &headers, &project).await?;
+    if user.is_empty() {
+        return Err(ApiError(StatusCode::UNAUTHORIZED, "sign in"));
+    }
     let mut tx = db.begin().await?;
     let done = sqlx::query(
         "update uploads set state = 'complete'

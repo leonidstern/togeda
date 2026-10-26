@@ -16,3 +16,4 @@ serde.workspace = true
 hmac.workspace = true
 sha2.workspace = true
 hex.workspace = true
+loro = "1.17.1"
