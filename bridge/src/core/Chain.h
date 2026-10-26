@@ -29,6 +29,10 @@ struct Slot {
     int latency = 0;
     std::vector<float> delay[2];
     size_t delayPos = 0;
+    // 1 = processing, 0 = bypassed; ramps between them so on/off doesn't click.
+    // Negative until the slot's first block.
+    float mix = -1;
+    std::vector<float> dry[2];
     ~Slot();
 };
 

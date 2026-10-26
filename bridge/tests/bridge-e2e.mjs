@@ -208,8 +208,8 @@ try {
     ok(ids.includes("Test:Bridge:Delay:1") && !ids.some((i) => i.includes("/")), "lists plug-ins by id, no paths");
     // Delay (latency 1000, gain 1x) then Gain (state: 0.25 -> 0.5x).
     const gainState = Buffer.alloc(5); gainState.writeFloatLE(0.25, 0);
-    const spec = (bypass = false) => ({ t: "chain", track: "t1", project: "p1", projectName: "Test", rate: 48000,
-      slots: [{ key: "a", plugin: "Test:Bridge:Delay:1", bypass }, { key: "b", plugin: "Test:Bridge:Gain:1", state: gainState.toString("base64"), by: "anna" }] });
+    const spec = (bypass = false, bypassGain = false) => ({ t: "chain", track: "t1", project: "p1", projectName: "Test", rate: 48000,
+      slots: [{ key: "a", plugin: "Test:Bridge:Delay:1", bypass }, { key: "b", plugin: "Test:Bridge:Gain:1", bypass: bypassGain, state: gainState.toString("base64"), by: "anna" }] });
     b.send(spec());
     let chain = await b.msg("chain");
     while (chain.slots?.some((s) => s.status !== "ok")) chain = await b.msg("chain");
@@ -259,6 +259,20 @@ try {
     b.send(block({ stream: chain.stream, epoch: 4, pos: 2048, left: one.l, right: one.r }), true);
     await b.next((x) => x.readInt32LE(4) === 4, true);
     console.log(`  first output of a new epoch after ${(performance.now() - t0).toFixed(1)} ms`);
+
+    // Turning a plug-in off mid-stream crossfades instead of jumping (a click).
+    b.send({ t: "set", track: "t1", key: "b", i: 0, v: 0.25 });  // 0.5x
+    await b.msg("param");
+    const dc = { l: new Float32Array(1024 * 8).fill(0.2), r: new Float32Array(1024 * 8).fill(0.2) };
+    const before = await stream(b, chain.stream, 5, 0, dc, dc.l.length - 2000);
+    b.send(spec(false, true));
+    await b.msg("chain");
+    const after = await stream(b, chain.stream, 5, dc.l.length, dc, dc.l.length);
+    const seq = [...before, ...after].sort((x, y) => x[0] - y[0]).map(([, v]) => v[0]);
+    let jump = 0;
+    for (let i = 1; i < seq.length; i++) jump = Math.max(jump, Math.abs(seq[i] - seq[i - 1]));
+    ok(Math.abs(seq[0] - 0.1) < 1e-6 && Math.abs(seq.at(-1) - 0.2) < 1e-6 && jump < 0.001,
+      `bypass crossfades (from ${seq[0].toFixed(3)} to ${seq.at(-1).toFixed(3)}, largest step ${jump.toFixed(4)})`);
   }
 
   if (formats.includes("au")) {
