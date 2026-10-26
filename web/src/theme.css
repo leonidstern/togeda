@@ -7,8 +7,19 @@
 /* Leave the dev pages (sync, media, check) and the engine spike out. */
 @source not "../public";
 
+/* The Mac's own font (SF Pro) on Apple devices; everywhere else Inter, which
+   ships with the app (SIL OFL, fonts/Inter-LICENSE.txt). Browsers only fetch
+   it when the system font is missing. */
+@font-face {
+  font-family: Inter;
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("./fonts/InterVariable.woff2") format("woff2");
+}
+
 @theme static {
-  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, system-ui, sans-serif;
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, sans-serif;
 
   --color-bg: #1e1e1e;
   --color-toolbar: #2c2c2e;

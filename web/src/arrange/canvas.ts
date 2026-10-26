@@ -67,7 +67,7 @@ export class ArrangeCanvas {
   static async create(el: HTMLCanvasElement): Promise<ArrangeCanvas> {
     const [ck, font] = await Promise.all([
       CanvasKitInit({ locateFile: () => ckWasm }),
-      fetch("/fonts/Roboto-Medium.ttf").then((r) => r.arrayBuffer()),
+      fetch("/fonts/Inter-Medium.ttf").then((r) => r.arrayBuffer()),
     ]);
     return new ArrangeCanvas(ck, el, font);
   }
