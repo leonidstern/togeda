@@ -35,16 +35,26 @@ emcmake cmake -S engine -B build-wasm -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build-wasm
 mkdir -p web/public/engine && cp build-wasm/daw_engine.{js,wasm} web/public/engine/
 
-# Services (each serves GET /healthz)
+# Services (each serves GET /healthz). The api applies db/migrations at
+# start-up; then load the dev users and project (never on staging).
 cd services
-PORT=8080 cargo run -p relay
-PORT=8081 DATABASE_URL=postgres://postgres@localhost/postgres cargo run -p api
+export DATABASE_URL=postgres://postgres@localhost/postgres
+PORT=8081 cargo run -p api
+psql "$DATABASE_URL" -f ../db/seeds/dev.sql
+PORT=8080 cargo run -p relay   # dev sign-in while SUPABASE_URL is unset
+cargo test                     # relay tests use DATABASE_URL when set
 
 # Web app (dev server sends COOP/COEP, so SharedArrayBuffer works)
 cd web && cp .env.example .env.local && pnpm install && pnpm dev
 
 # Whole-stack check in headless Chromium
 cd web && pnpm build && pnpm preview & node scripts/smoke.mjs http://localhost:4173/
+
+# Live sync: open these in two browsers, then
+#   http://localhost:5173/sync.html?dev_user=anna
+#   http://localhost:5173/sync.html?dev_user=ben
+# or run the two-browser test (starts and kills its own relay on :8090)
+RELAY_BIN=services/target/debug/relay node web/scripts/sync-e2e.mjs http://localhost:4173/
 ```
 
 The page at `/` is a staging check for now: it shows cross-origin

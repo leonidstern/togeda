@@ -10,7 +10,8 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@supabase/supabase-js": "^2.45.0"
+    "@supabase/supabase-js": "^2.45.0",
+    "loro-crdt": "1.17.1"
   },
   "devDependencies": {
     "playwright": "1.63.0",

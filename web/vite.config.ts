@@ -11,5 +11,10 @@ const isolation = {
 export default defineConfig({
   server: { headers: isolation },
   preview: { headers: isolation },
-  build: { target: "es2022" },
+  build: {
+    target: "es2022",
+    rollupOptions: { input: { main: "index.html", sync: "sync.html" } },
+  },
+  // loro-crdt loads its own .wasm; keep it out of dependency pre-bundling.
+  optimizeDeps: { exclude: ["loro-crdt"] },
 });
