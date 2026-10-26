@@ -1,12 +1,18 @@
 // Arrangement view end-to-end test: two browsers on arrange.html through the
 // relay. Loads the demo song, plays it through the Wasm engine, moves a clip
 // on the canvas, checks live cursors and take choice, and saves screenshots.
+// With MEDIA_JOBS_BIN, DAW_MEDIA and MEDIA_TOKEN_SECRET set (as for
+// media-e2e.mjs) it also starts media-jobs and the edge and checks that an
+// imported file and a scratch take (fake microphone) reach the other user.
 // Usage: RELAY_BIN=services/target/debug/relay DATABASE_URL=... \
 //        node web/scripts/arrange-e2e.mjs http://localhost:4173/ [screenshot dir]
 
 import { spawn } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { chromium } from "playwright";
 
 const APP = process.argv[2];
@@ -24,10 +30,30 @@ const ok = (name, cond, detail = "") => {
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const relay = spawn(process.env.RELAY_BIN, [], { env: { ...process.env, PORT, SUPABASE_URL: "" }, stdio: ["ignore", "ignore", "inherit"] });
-process.on("exit", () => relay.kill());
+const procs = [];
+const run = (cmd, args, env, cwd, out = "ignore") => {
+  const p = spawn(cmd, args, { env: { ...process.env, ...env }, cwd, stdio: ["ignore", out, "inherit"] });
+  procs.push(p);
+  return p;
+};
+process.on("exit", () => procs.forEach((p) => p.kill()));
+run(process.env.RELAY_BIN, [], { PORT, SUPABASE_URL: "" });
+const { MEDIA_JOBS_BIN, DAW_MEDIA, MEDIA_TOKEN_SECRET } = process.env;
+const withMedia = !!(MEDIA_JOBS_BIN && DAW_MEDIA && MEDIA_TOKEN_SECRET);
+const tmp = mkdtempSync(join(tmpdir(), "arrange-e2e-"));
+if (withMedia) {
+  const edgeDir = resolve(new URL("../../edge/media", import.meta.url).pathname);
+  run("pnpm", ["exec", "wrangler", "dev", "--local", "--port", "8787", "--persist-to", join(tmp, "r2"),
+    "--var", `APP_ORIGIN:${new URL(APP).origin}`, "--var", `MEDIA_TOKEN_SECRET:${MEDIA_TOKEN_SECRET}`], {}, edgeDir);
+  run(MEDIA_JOBS_BIN, [], { PORT: "8093", MEDIA_EDGE_URL: "http://localhost:8787", DAW_MEDIA: resolve(DAW_MEDIA) });
+  for (const url of ["http://localhost:8787/healthz", "http://localhost:8093/healthz"]) {
+    for (let i = 0; i < 120; i++) { try { if ((await fetch(url)).ok) break; } catch {} await sleep(500); }
+  }
+}
 await sleep(1000);
-const browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required"] });
+const browser = await chromium.launch({
+  args: ["--autoplay-policy=no-user-gesture-required", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"],
+});
 
 async function open(user) {
   const ctx = await browser.newContext({ acceptDownloads: true, viewport: { width: 1440, height: 860 }, deviceScaleFactor: 2 });
@@ -111,7 +137,49 @@ const chosen = await until(A, (t) => {
 }, take);
 ok("B chooses another chorus take, A gets it", chosen);
 
-// 6. Export: stems ZIP and the mix for mastering (mix engineer review).
+// 6. Audio pipeline: an imported file and a scratch take reach the other user.
+if (withMedia) {
+  const wav = (seconds, freq) => {
+    const rate = 48000, frames = seconds * rate, data = Buffer.alloc(frames * 2);
+    for (let i = 0; i < frames; i++) data.writeInt16LE(Math.round(Math.sin((2 * Math.PI * freq * i) / rate) * 12000), i * 2);
+    const h = Buffer.alloc(44);
+    h.write("RIFF", 0); h.writeUInt32LE(36 + data.length, 4); h.write("WAVEfmt ", 8); h.writeUInt32LE(16, 16);
+    h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22); h.writeUInt32LE(rate, 24); h.writeUInt32LE(rate * 2, 28);
+    h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34); h.write("data", 36); h.writeUInt32LE(data.length, 40);
+    return Buffer.concat([h, data]);
+  };
+  const file = join(tmp, "Pad.wav");
+  writeFileSync(file, wav(4, 330));
+  await A.page.setInputFiles("#file", file);
+  const hash = await A.page.waitForFunction(() => __arrange.model.clips().find((c) => c.name === "Pad")?.blob, null, { timeout: 30000 })
+    .then((h) => h.jsonValue()).catch(() => null);
+  ok("A imports a file: new track and clip", !!hash);
+  const up = await until(A, (h) => __arrange.media.state(h)?.state === "ready", hash, 60000);
+  ok("the file uploads and is verified", up, await A.page.evaluate((h) => JSON.stringify(__arrange.media.state(h)), hash));
+  const got = await until(B, (h) => !!__arrange.media.get(h) && !!__arrange.media.wave(h), hash, 60000);
+  ok("B gets the waveform and the audio", got);
+
+  // Ben records a take on Bass with Chromium's fake microphone (a beep each second).
+  const bassId = await B.page.evaluate(() => __arrange.model.tracks().find((t) => t.name === "Bass").id);
+  await B.page.click(`[data-arm="${bassId}"]`);
+  await B.page.evaluate(() => __arrange.locate(__arrange.model.ticksPerBar() * 8));
+  await B.page.click("#record");
+  const recording = await until(B, () => __arrange.rec.on, null, 10000);
+  ok("B starts recording", recording, await B.page.textContent("#toast").catch(() => ""));
+  await sleep(2500);
+  await B.page.click("#record");
+  const saved = await until(B, (id) => __arrange.model.tracks().find((t) => t.id === id)?.lanes.length === 1, bassId, 20000);
+  ok("the take is saved as a take lane on Bass", saved, await B.page.textContent("#toast"));
+  const take = await B.page.evaluate((id) => {
+    const c = __arrange.model.clips().find((x) => x.span.t === id && x.lane);
+    return c && { blob: c.blob, bar: c.span.s / __arrange.model.ticksPerBar(), secs: c.span.n / 48000 };
+  }, bassId);
+  ok("take sits where recording started (minus latency), 2.5 s or a bit more", take && Math.abs(take.bar - 8) < 0.1 && take.secs > 2.3 && take.secs < 5, JSON.stringify(take));
+  const heard = take && await until(A, (h) => !!__arrange.media.get(h), take.blob, 60000);
+  ok("A gets the take's audio", heard);
+}
+
+// 7. Export: stems ZIP and the mix for mastering (mix engineer review).
 const wavInfo = (b) => {
   const fmt = b.indexOf("fmt ");
   const data = b.indexOf("data");
@@ -185,6 +253,6 @@ if (SHOTS) {
 }
 
 await browser.close();
-relay.kill();
+procs.forEach((p) => p.kill());
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);

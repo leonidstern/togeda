@@ -8,7 +8,9 @@ import { openProject } from "../sync/client";
 import { ArrangeCanvas, RULER_H, type DrawClip, type Row, type Scene, type View } from "./canvas";
 import { Engine, dbToGain } from "./engine";
 import { openExport } from "./export";
-import { Media, PEAK_FRAMES } from "./media";
+import { Media } from "./media";
+import { MediaPipeline } from "../media";
+import { ScratchRecorder } from "../media/recorder";
 import { Model, PPQ, type Clip, type Span, type Track } from "./model";
 import "./arrange.css";
 
@@ -16,6 +18,8 @@ const params = new URLSearchParams(location.search);
 const project = params.get("project") ?? "00000000-0000-4000-8000-00000000da00"; // db/seeds/dev.sql
 const devUser = params.get("dev_user");
 const relayUrl = params.get("relay") ?? (import.meta.env.VITE_RELAY_URL as string | undefined) ?? "ws://localhost:8080/v1";
+const apiUrl = (import.meta.env.VITE_API_URL as string | undefined) ?? "http://localhost:8081";
+const mediaUrl = (import.meta.env.VITE_MEDIA_URL as string | undefined) ?? "http://localhost:8787";
 
 // macOS system colours. Presence colours by the relay's colour index (CD-48);
 // track colours by the model's colour index (CD-10).
@@ -39,7 +43,10 @@ const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&l
 const sync = await openProject<Presence>({ project, relayUrl, devUser }, { area: "arr", cursor: null, sel: [], drag: null, play: null });
 const { doc, me } = sync;
 const model = new Model(doc, sync.user);
-const media = new Media();
+// The engine asks for 48 kHz, so that is the device rate (ENG-87 later).
+const pipe = new MediaPipeline({ api: apiUrl, media: mediaUrl, project, rate: 48000, auth: () => sync.auth() });
+sync.onBlob((json) => pipe.onBlobFrame(json));
+const media = new Media(pipe);
 const engine = new Engine();
 const canvasEl = $<HTMLCanvasElement>("#canvas");
 const timeline = $("#timeline");
@@ -54,6 +61,7 @@ $("#loading").remove();
 const st = {
   selection: [] as string[],            // clip ids, or comp piece keys
   selectedTrack: null as string | null,
+  armed: null as string | null,         // track that records (one at a time in the MVP)
   solo: new Set<string>(),
   audition: null as { track: string; lane: string } | null,
   takeFocus: null as { track: string; section: string } | null,
@@ -154,9 +162,9 @@ function buildScene(): Scene {
     return p && !mine.has(key) ? { text: p.user, color: PEOPLE[p.colorIdx % 12] } : null;
   };
   const wave = (c: Clip, s: number) => {
-    const a = c.blob ? media.get(c.blob) : undefined;
-    if (!a) return null;
-    return { peaks: a.peaks, perPeak: PEAK_FRAMES, frameAtS: c.span.o + model.ticksToFrames(s - c.span.s),
+    const w = c.blob ? media.wave(c.blob) : undefined;
+    if (!w) return null;
+    return { peaks: w.peaks, perPeak: w.perPeak, frameAtS: c.span.o + model.ticksToFrames(s - c.span.s),
       framesPerTick: model.ticksToFrames(PPQ) / PPQ, gain: dbToGain(c.gainDb) };
   };
   const usedBy = new Map<string, { s: number; e: number; label: string }[]>();
@@ -170,7 +178,7 @@ function buildScene(): Scene {
       out.push({
         key, clipId: p.clip.id, row: rowOf.get(t.id)!, s: p.s, e: p.e,
         name: `${p.section.key === "all" ? "" : `${p.section.name} · `}${lane.name}${lane.by ? ` ${lane.by}` : ""}`,
-        color: trackColor(t), muted: t.mute, pending: !!p.clip.blob && !media.get(p.clip.blob),
+        color: trackColor(t), muted: t.mute, pending: missing(p.clip.blob),
         wave: wave(p.clip, p.s), ring: ring(key), tag: null, editable: false,
       });
     }
@@ -185,7 +193,7 @@ function buildScene(): Scene {
     const s = span.s, e = span.s + model.lengthTicks(c);
     out.push({
       key: c.id, clipId: c.id, row, s, e, name: c.name, color: trackColor(trackById.get(span.t) ?? t), muted: t.mute,
-      pending: !!c.blob && !media.get(c.blob), wave: wave(c, s), ring: ring(c.id), tag: tag(c.id),
+      pending: missing(c.blob), wave: wave(c, s), ring: ring(c.id), tag: tag(c.id),
       dim: !!c.lane, highlights: c.lane ? usedBy.get(c.id) ?? [] : undefined, editable: true,
     });
   }
@@ -269,7 +277,7 @@ function renderHeaders() {
           <span class="flex"></span>
           <button class="tb mute" data-mute="${t.id}" aria-pressed="${t.mute}" aria-label="Mute ${esc(t.name)}">M</button>
           <button class="tb solo" data-solo="${t.id}" aria-pressed="${st.solo.has(t.id)}" aria-label="Solo ${esc(t.name)}">S</button>
-          <button class="tb arm" disabled aria-label="Arm for recording (coming with scratch recording)"><svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true"><circle cx="4" cy="4" r="3.5"></circle></svg></button>
+          <button class="tb arm" data-arm="${t.id}" aria-pressed="${st.armed === t.id}" aria-label="Arm ${esc(t.name)} for recording" ${canEdit() ? "" : "disabled"}><svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true"><circle cx="4" cy="4" r="3.5"></circle></svg></button>
         </div>
         <div class="row">${volume(t.id, db)}<span class="db">${fmtDb(db)}</span>
           <span data-pan="${t.id}" title="Pan: drag up or down, double-click to centre">${knob(pan)}</span><span class="panv">${fmtPan(pan)}</span></div>
@@ -309,7 +317,7 @@ function renderBottom() {
       <span>Gain:</span><span><input id="clip-gain" value="${c.gainDb.toFixed(1)}" aria-label="Clip gain in dB" ${canEdit() ? "" : "disabled"}> dB</span>
       <span>Start:</span><span>${fmtPos(c.span.s)}</span>
       <span>Length:</span><span>${(len / model.ticksPerBar()).toFixed(2)} bars</span>
-      <span>Audio:</span><span>${c.blob ? (media.get(c.blob) ? "On this device" : "Waiting for audio") : "None"}</span></div></div>`;
+      <span>Audio:</span><span>${esc(audioState(c.blob))}</span></div></div>`;
   } else {
     html += `<div class="inspector"><div class="empty">${st.selection.length > 1 ? `${st.selection.length} clips selected` : "Select a clip to see its details."}</div></div>`;
   }
@@ -349,6 +357,25 @@ function mixerHtml(): string {
 
 // ---------- Sidebar ----------
 
+const missing = (blob: string | null) => !!blob && !media.get(blob) && !media.wave(blob);
+/** The clip badge text (CD-86, PUX-52). */
+function audioState(blob: string | null): string {
+  if (!blob) return "None";
+  if (blob.startsWith("gen:")) return "Demo audio";
+  const s = media.state(blob);
+  const here = media.get(blob) ? "on this device" : media.wave(blob) ? "loading" : "";
+  switch (s?.state) {
+    case "local": return "Saved on this device, upload waiting";
+    case "uploading": return `Uploading ${Math.round((s.progress ?? 0) * 100)}%`;
+    case "verifying": return "Checking upload";
+    case "ready": return here === "on this device" ? "Ready" : "Downloading";
+    case "waiting": return s.holderName ? `Waiting for audio from ${s.holderName}` : "Waiting for audio";
+    case "failed": return `Upload failed${s.error ? `: ${s.error}` : ""}. It retries when you are online.`;
+    case "invalid": return "Not a readable audio file";
+    default: return here ? `Audio ${here}` : "Waiting for audio";
+  }
+}
+
 function renderSidebar() {
   const used = new Map<string, string>();
   for (const c of model.clips()) if (c.blob && !used.has(c.blob)) used.set(c.blob, c.name);
@@ -359,7 +386,7 @@ function renderSidebar() {
     const len = a ? `${Math.floor(secs / 60)}:${String(Math.round(secs % 60)).padStart(2, "0")}` : "…";
     return `<div class="file" draggable="true" data-blob="${esc(hash)}" title="${a ? "Drag onto a track" : "Waiting for audio"}">
       <svg width="14" height="12" viewBox="0 0 14 12" class="stroke" aria-hidden="true" style="stroke:${a ? "#64d2ff" : "#636366"}"><path d="M1.5 5v2M4 3v6M6.5 1v10M9 3.5v5M11.5 5v2"></path></svg>
-      <span>${esc(media.name(hash) ?? name)}</span><span class="len">${len}</span></div>`;
+      <span>${esc(media.name(hash) || name)}</span><span class="len">${len}</span></div>`;
   });
   setHtml($("#audio-list"), list.join("") || `<p class="hint">No audio yet.</p>`);
   $("#demo").hidden = !canEdit() || model.clips().length > 0;
@@ -369,6 +396,8 @@ function renderToolbar() {
   const s = $("#sync");
   s.dataset.state = sync.statusState();
   $("#sync-text").textContent = sync.statusText();
+  $("#record").classList.toggle("on", rec.on);
+  $<HTMLButtonElement>("#record").disabled = !canEdit() || rec.saving;
   const bpm = $<HTMLInputElement>("#bpm");
   if (document.activeElement !== bpm) bpm.value = model.bpm().toFixed(2);
   $("#sig").textContent = model.sig().join("/");
@@ -392,7 +421,7 @@ function frame() {
   frameQueued = false;
   if (dirtyModel) {
     dirtyModel = false;
-    for (const c of model.clips()) if (c.blob) media.ensure(c.blob);
+    openMedia();
     scene = buildScene();
     renderHeaders();
     renderBottom();
@@ -442,6 +471,22 @@ function updateMeters() {
   }
 }
 
+// Cold open (CD-84): every clip's audio, the visible ones and those nearest the playhead first.
+function openMedia() {
+  const ph = playheadTick();
+  const v0 = st.scrollTick, v1 = st.scrollTick + size.w / st.pxPerTick;
+  const items = new Map<string, { hash: string; distance: number; visible: boolean }>();
+  for (const c of model.clips()) {
+    if (!c.blob) continue;
+    media.ensure(c.blob);
+    const s = c.span.s, e = s + model.lengthTicks(c);
+    const distance = model.ticksToFrames(s <= ph && ph < e ? 0 : Math.min(Math.abs(s - ph), Math.abs(e - ph))) / 48000;
+    const prev = items.get(c.blob);
+    items.set(c.blob, { hash: c.blob, distance: Math.min(distance, prev?.distance ?? Infinity), visible: (prev?.visible ?? false) || (e > v0 && s < v1) });
+  }
+  media.open([...items.values()]);
+}
+
 sync.onChange(() => invalidate());
 media.onReady(() => invalidate());
 
@@ -471,7 +516,78 @@ function applyLoop() {
   invalidate(false);
 }
 $("#play").onclick = () => { if (!engine.playing()) play(); };
-$("#stop").onclick = () => { if (engine.playing()) st.stopTick = playheadTick(); stop(); };
+$("#stop").onclick = () => { if (rec.on) { void stopRecording(); return; } if (engine.playing()) st.stopTick = playheadTick(); stop(); };
+$("#record").onclick = () => void (rec.on ? stopRecording() : startRecording());
+
+// ---------- Scratch recording (MVP: one mono take over playback, PUX takes) ----------
+
+const rec = { on: false, saving: false, track: "" };
+let recorder: ScratchRecorder | null = null;
+let toastTimer = 0;
+function toast(text: string) {
+  const el = $("#toast");
+  el.textContent = text;
+  el.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => (el.hidden = true), 6000);
+}
+async function startRecording() {
+  if (!canEdit() || rec.on || rec.saving || !engine.ready) return;
+  const track = st.armed ?? st.selectedTrack ?? model.tracks()[0]?.id ?? model.addTrack("Audio 1");
+  st.armed = track;
+  if (!engine.started) engine.start(); // inside the click: browsers start audio only on a gesture
+  try {
+    const h = engine.handle()!;
+    for (let i = 0; i < 60 && !h._daw_node(); i++) await new Promise((r) => setTimeout(r, 50));
+    if (!recorder) {
+      recorder = new ScratchRecorder(h, pipe);
+      await recorder.openInput();
+    }
+  } catch (e) {
+    recorder = null;
+    toast(`Can't open the microphone: ${e instanceof Error ? e.message : e}`);
+    return;
+  }
+  rec.on = true;
+  rec.track = track;
+  engine.setLoop(false, 0, 0); // a take runs straight through
+  play();
+  recorder.start(); // after play: the take's first frame is where playback starts
+  renderToolbar();
+  invalidate();
+}
+async function stopRecording() {
+  if (!rec.on || !recorder) return;
+  rec.on = false;
+  rec.saving = true;
+  engine.stop();
+  sync.setPresence({ play: null });
+  applyLoop();
+  renderToolbar();
+  try {
+    const t = model.tracks().find((x) => x.id === rec.track);
+    const n = (t?.lanes.length ?? 0) + 1;
+    const take = await recorder.stop(`${t?.name ?? "Audio"} take ${n}`);
+    const info = await media.added(take.meta);
+    if (!t) return;
+    // The latency correction can put the start before the song: trim the head.
+    const offset = Math.max(0, -take.startFrame);
+    const tick = model.framesToTicks(Math.max(0, take.startFrame));
+    const lane = model.addLane(t.id, { name: `Take ${n}`, by: sync.user, src: "Scratch take" }, false);
+    model.addClip({ track: t.id, tick, blob: take.meta.hash, frames: info.frames - offset, offset, name: info.name, lane }, false);
+    // The newest take plays wherever it was recorded.
+    const end = tick + model.framesToTicks(info.frames - offset);
+    for (const sec of model.sections()) if (sec.start < end && sec.end > tick) model.chooseTake(t.id, sec.key, lane, false);
+    doc.commit();
+    toast(`Saved Take ${n} on ${t.name}`);
+  } catch (e) {
+    toast(`Recording not saved: ${e instanceof Error ? e.message : e}`);
+  } finally {
+    rec.saving = false;
+    renderToolbar();
+    invalidate();
+  }
+}
 $("#loop").onclick = () => toggleLoop();
 function toggleLoop() {
   if (st.loop.e <= st.loop.s) { const b = model.ticksPerBar(); const s = Math.floor(st.stopTick / b) * b; st.loop = { on: true, s, e: s + 4 * b }; }
@@ -672,6 +788,7 @@ $("#header-rows").addEventListener("click", (ev) => {
   if (b?.dataset.fold) { const id = b.dataset.fold; st.folded.has(id) ? st.folded.delete(id) : st.folded.add(id); invalidate(); return; }
   if (b?.dataset.mute && canEdit()) { const tr = model.tracks().find((x) => x.id === b.dataset.mute); if (tr) model.setTrack(tr.id, { mute: !tr.mute }); return; }
   if (b?.dataset.solo) { toggleSolo(b.dataset.solo); return; }
+  if (b?.dataset.arm && !rec.on) { st.armed = st.armed === b.dataset.arm ? null : b.dataset.arm; invalidate(); return; }
   if (b?.dataset.audition) { toggleAudition(b.dataset.audition); return; }
   const th = t.closest<HTMLElement>(".th[data-track]");
   if (th) { st.selectedTrack = th.dataset.track!; invalidate(); }
@@ -798,7 +915,7 @@ addEventListener("keydown", (ev) => {
   const cmd = ev.metaKey || ev.ctrlKey;
   const k = ev.key.toLowerCase();
   const ids = st.selection.filter((s) => !s.includes("@"));
-  if (ev.key === " ") { ev.preventDefault(); togglePlay(); return; }
+  if (ev.key === " ") { ev.preventDefault(); if (rec.on) void stopRecording(); else togglePlay(); return; }
   if (cmd && k === "s") { ev.preventDefault(); return; } // PUX-2: no save, always saved
   if (cmd && k === "z") { ev.preventDefault(); ev.shiftKey ? sync.undo.redo() : sync.undo.undo(); return; }
   if (cmd && (k === "=" || k === "+")) { ev.preventDefault(); zoomAt(size.w / 2, 1.5); return; }
@@ -936,7 +1053,7 @@ addEventListener("beforeunload", (e) => { if (sync.unacked() > 0) e.preventDefau
 
 // Test and debugging hook.
 (window as unknown as { __arrange: unknown }).__arrange = {
-  model, media, engine, st, sync,
+  model, media, pipe, engine, st, sync, rec,
   scene: () => scene,
   rows: () => rows,
   status: () => ({ text: sync.statusText(), unacked: sync.unacked(), joined: sync.joined(), engine: engine.ready, quanta: engine.quanta() }),

@@ -18,6 +18,7 @@
 
 #include "daw/export.h"
 #include "daw/player.h"
+#include "input_ring.h"
 
 namespace {
 
@@ -28,6 +29,7 @@ constexpr int kRetired = 16;
 
 alignas(16) uint8_t gWorkletStack[64 * 1024];
 EMSCRIPTEN_WEBAUDIO_T gContext = 0;
+EMSCRIPTEN_AUDIO_WORKLET_NODE_T gNode = 0;
 
 daw::Source gSources[kMaxSources];  // written on the main thread only
 int gSourceCount = 0;
@@ -71,8 +73,8 @@ void freeRetired() {
     }
 }
 
-bool process(int, const AudioSampleFrame*, int numOutputs, AudioSampleFrame* outputs, int,
-             const AudioParamFrame*, void*) {
+bool process(int numInputs, const AudioSampleFrame* inputs, int numOutputs,
+             AudioSampleFrame* outputs, int, const AudioParamFrame*, void*) {
     if (numOutputs < 1 || outputs[0].numberOfChannels < 2) return true;
 
     if (daw::Snapshot* next = gPending.exchange(nullptr, std::memory_order_acq_rel)) {
@@ -103,7 +105,14 @@ bool process(int, const AudioSampleFrame*, int numOutputs, AudioSampleFrame* out
     float master = 0.0f;
     static const daw::Snapshot kEmpty;
     const daw::Snapshot& s = gCurrent ? *gCurrent : kEmpty;
+    // Scratch recording (ENG-74): the ring's frame clock is the timeline, so
+    // a take's start frame is where it sits in the song.
+    if (numInputs > 0)
+        daw::gInput.capture(inputs[0].data, int(inputs[0].numberOfChannels), kQuantum,
+                            uint64_t(gTransport.position));
     gPlayer.process(s, gTransport, out, out + kQuantum, kQuantum, peaks, master);
+    float* outs[2] = {out, out + kQuantum};
+    daw::gTestSignal.render(outs, 2, kQuantum, gQuanta.load(std::memory_order_relaxed) * uint64_t(kQuantum));
 
     const int n = int(s.tracks.size()) < kMaxTracks ? int(s.tracks.size()) : kMaxTracks;
     for (int t = 0; t < n; ++t) {
@@ -122,11 +131,11 @@ bool process(int, const AudioSampleFrame*, int numOutputs, AudioSampleFrame* out
 void onProcessorCreated(EMSCRIPTEN_WEBAUDIO_T ctx, bool ok, void*) {
     if (!ok) return;
     int outChannels[1] = {2};
+    // One input: web/src/media/recorder.ts connects the microphone to it.
     EmscriptenAudioWorkletNodeCreateOptions opts = {
-        .numberOfInputs = 0, .numberOfOutputs = 1, .outputChannelCounts = outChannels};
-    EMSCRIPTEN_AUDIO_WORKLET_NODE_T node =
-        emscripten_create_wasm_audio_worklet_node(ctx, "daw-arrange", &opts, &process, nullptr);
-    emscripten_audio_node_connect(node, ctx, 0, 0);
+        .numberOfInputs = 1, .numberOfOutputs = 1, .outputChannelCounts = outChannels};
+    gNode = emscripten_create_wasm_audio_worklet_node(ctx, "daw-arrange", &opts, &process, nullptr);
+    emscripten_audio_node_connect(gNode, ctx, 0, 0);
 }
 
 void onWorkletThreadReady(EMSCRIPTEN_WEBAUDIO_T ctx, bool ok, void*) {
@@ -292,6 +301,10 @@ EMSCRIPTEN_KEEPALIVE float daw_take_peak(int track) {
     if (i > kMaxTracks) return 0.0f;
     return gPeaks[i].exchange(0.0f, std::memory_order_relaxed);
 }
+// Web Audio handles for the recorder (Module.emscriptenGetAudioObject). 0 until started.
+EMSCRIPTEN_KEEPALIVE EMSCRIPTEN_WEBAUDIO_T daw_context() { return gContext; }
+EMSCRIPTEN_KEEPALIVE EMSCRIPTEN_AUDIO_WORKLET_NODE_T daw_node() { return gNode; }
+
 EMSCRIPTEN_KEEPALIVE uint32_t daw_quanta() { return gQuanta.load(std::memory_order_relaxed); }
 
 }  // extern "C"

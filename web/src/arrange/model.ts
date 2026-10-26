@@ -198,9 +198,9 @@ export class Model {
     if (commit) this.doc.commit();
     return id;
   }
-  chooseTake(trackId: string, sectionKey: string, laneId: string) {
+  chooseTake(trackId: string, sectionKey: string, laneId: string, commit = true) {
     this.trackNode(trackId)?.data.set(`comp:${sectionKey}`, laneId);
-    this.doc.commit();
+    if (commit) this.doc.commit();
   }
 
   addClip(c: { track: string; tick: number; blob: string | null; frames: number; name: string;
