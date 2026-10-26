@@ -1,0 +1,298 @@
+// End-to-end test of the bridge core against daw-bridge-headless and its
+// built-in test plug-ins: origin and host checks, wss with our certificate,
+// pairing and authentication, chains, and sample-exact latency alignment.
+//
+//   node bridge/tests/bridge-e2e.mjs <path to daw-bridge-headless> [formats]
+//
+// With formats "au" (macOS CI) it also loads Apple's AUDelay and AUPeakLimiter.
+import { spawn } from "node:child_process";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+import tls from "node:tls";
+
+const bin = process.argv[2];
+const formats = process.argv[3] ?? "test";
+const PORT = 47911;
+const ORIGIN = "http://localhost:5173";
+const CODE = "424242";
+const data = fs.mkdtempSync(path.join(os.tmpdir(), "bridge-e2e-"));
+
+let failures = 0;
+const ok = (cond, what) => {
+  console.log(`${cond ? "ok  " : "FAIL"} ${what}`);
+  if (!cond) failures++;
+};
+
+// ---------- A small WebSocket client (sets Origin and Host like a browser) ----------
+
+function connect({ secure = true, origin = ORIGIN, host = `127.0.0.1:${PORT}` } = {}) {
+  return new Promise((resolve, reject) => {
+    const sock = secure
+      ? tls.connect({ host: "127.0.0.1", port: PORT, ca: fs.readFileSync(path.join(data, "ca.pem")), ALPNProtocols: ["http/1.1"] })
+      : net.connect({ host: "127.0.0.1", port: PORT });
+    const key = crypto.randomBytes(16).toString("base64");
+    sock.once(secure ? "secureConnect" : "connect", () => {
+      sock.write(`GET /v1 HTTP/1.1\r\nHost: ${host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n` +
+        `Sec-WebSocket-Key: ${key}\r\nSec-WebSocket-Version: 13\r\nOrigin: ${origin}\r\n\r\n`);
+    });
+    let buf = Buffer.alloc(0);
+    let open = false;
+    const ws = { texts: [], bins: [], waiters: [], sock, closed: false };
+    const deliver = () => {
+      for (const w of [...ws.waiters]) {
+        const i = (w.bin ? ws.bins : ws.texts).findIndex(w.pred);
+        if (i >= 0) {
+          ws.waiters.splice(ws.waiters.indexOf(w), 1);
+          w.resolve((w.bin ? ws.bins : ws.texts).splice(i, 1)[0]);
+        }
+      }
+    };
+    sock.on("data", (d) => {
+      buf = Buffer.concat([buf, d]);
+      if (!open) {
+        const end = buf.indexOf("\r\n\r\n");
+        if (end < 0) return;
+        const head = buf.subarray(0, end).toString();
+        buf = buf.subarray(end + 4);
+        if (!head.startsWith("HTTP/1.1 101")) { sock.destroy(); resolve({ status: head.split("\r\n")[0] }); return; }
+        const want = crypto.createHash("sha1").update(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest("base64");
+        if (!head.includes(`Sec-WebSocket-Accept: ${want}`)) { reject(new Error("bad accept")); return; }
+        open = true;
+        resolve(ws);
+      }
+      for (;;) {
+        if (buf.length < 2) break;
+        const op = buf[0] & 15;
+        let len = buf[1] & 127, hl = 2;
+        if (len === 126) { if (buf.length < 4) break; len = buf.readUInt16BE(2); hl = 4; }
+        else if (len === 127) { if (buf.length < 10) break; len = Number(buf.readBigUInt64BE(2)); hl = 10; }
+        if (buf.length < hl + len) break;
+        const payload = buf.subarray(hl, hl + len);
+        buf = buf.subarray(hl + len);
+        if (op === 1) ws.texts.push(JSON.parse(payload.toString()));
+        else if (op === 2) ws.bins.push(Buffer.from(payload));
+        else if (op === 8) ws.closed = true;
+      }
+      deliver();
+    });
+    sock.on("error", (e) => (open ? (ws.closed = true) : reject(e)));
+    sock.on("close", () => { ws.closed = true; if (!open) resolve({ status: "closed" }); });
+    ws.send = (payload, binary = false) => {
+      const body = Buffer.isBuffer(payload) ? payload : Buffer.from(JSON.stringify(payload));
+      const mask = crypto.randomBytes(4);
+      const len = body.length;
+      const head = len < 126 ? Buffer.from([binary ? 0x82 : 0x81, 0x80 | len])
+        : len < 65536 ? Buffer.from([binary ? 0x82 : 0x81, 0x80 | 126, len >> 8, len & 255])
+        : (() => { const h = Buffer.alloc(10); h[0] = binary ? 0x82 : 0x81; h[1] = 0x80 | 127; h.writeBigUInt64BE(BigInt(len), 2); return h; })();
+      const masked = Buffer.alloc(len);
+      for (let i = 0; i < len; i++) masked[i] = body[i] ^ mask[i & 3];
+      sock.write(Buffer.concat([head, mask, masked]));
+    };
+    ws.next = (pred = () => true, bin = false, ms = 10000) => new Promise((res, rej) => {
+      const w = { pred, bin, resolve: res };
+      ws.waiters.push(w);
+      deliver();
+      setTimeout(() => { if (ws.waiters.includes(w)) { ws.waiters.splice(ws.waiters.indexOf(w), 1); rej(new Error(`timeout waiting${bin ? " (binary)" : ""}`)); } }, ms);
+    });
+    ws.msg = (t, ms) => ws.next((m) => m.t === t || m.t === "error", false, ms);
+    ws.close = () => sock.destroy();
+  });
+}
+
+// ---------- Audio blocks ----------
+
+const HEADER = 64;
+function block({ stream, epoch, pos, left, right, timeline = pos, bpm = 120, playing = true }) {
+  const frames = left.length;
+  const b = Buffer.alloc(HEADER + frames * 8);
+  b.writeUInt8(1, 0); b.writeUInt8(2, 1); b.writeUInt16LE(stream, 2);
+  b.writeInt32LE(epoch, 4); b.writeInt32LE(pos, 8); b.writeInt32LE(frames, 12);
+  b.writeInt32LE(playing ? 1 : 0, 16); b.writeInt32LE(4, 20); b.writeInt32LE(4, 24);
+  b.writeDoubleLE(timeline, 32); b.writeDoubleLE(bpm, 40); b.writeDoubleLE(performance.now(), 48);
+  Buffer.from(left.buffer, left.byteOffset, frames * 4).copy(b, HEADER);
+  Buffer.from(right.buffer, right.byteOffset, frames * 4).copy(b, HEADER + frames * 4);
+  return b;
+}
+function parseOut(b) {
+  const frames = b.readInt32LE(12);
+  const f = new Float32Array(b.buffer.slice(b.byteOffset + HEADER, b.byteOffset + HEADER + frames * 8));
+  return { stream: b.readUInt16LE(2), epoch: b.readInt32LE(4), pos: b.readInt32LE(8), frames,
+    sendTime: b.readDoubleLE(48), left: f.subarray(0, frames), right: f.subarray(frames) };
+}
+const signal = (seed, n) => {
+  const l = new Float32Array(n), r = new Float32Array(n);
+  let x = seed;
+  for (let i = 0; i < n; i++) { x = (x * 1103515245 + 12345) >>> 0; l[i] = ((x >>> 8) / 2 ** 24 - 0.5) * 0.5; r[i] = -l[i] * 0.5; }
+  return { l, r };
+};
+
+/** Streams `n` frames from `pos` in 1024-frame blocks; returns output by stream position. */
+async function stream(ws, s, epoch, pos, sig, expectFrames) {
+  const got = new Map();
+  const N = sig.l.length;
+  for (let o = 0; o < N; o += 1024) {
+    ws.send(block({ stream: s, epoch, pos: pos + o, left: sig.l.subarray(o, o + 1024), right: sig.r.subarray(o, o + 1024) }), true);
+  }
+  let total = 0;
+  while (total < expectFrames) {
+    const out = parseOut(await ws.next((b) => b.readInt32LE(4) === epoch, true));
+    for (let i = 0; i < out.frames; i++) got.set(out.pos + i, [out.left[i], out.right[i]]);
+    total += out.frames;
+  }
+  return got;
+}
+function checkAligned(got, pos, sig, gain, upTo, what) {
+  let bad = 0, first = -1, max = 0;
+  for (let k = 0; k < upTo; k++) {
+    const v = got.get(pos + k);
+    if (!v) { bad++; if (first < 0) first = k; continue; }
+    const el = sig.l[k] * gain, er = sig.r[k] * gain;
+    const d = Math.max(Math.abs(v[0] - el), Math.abs(v[1] - er));
+    max = Math.max(max, d);
+    if (d > 1e-6) { bad++; if (first < 0) first = k; }
+  }
+  ok(bad === 0, `${what}: ${upTo} frames line up with the input (first bad ${first}, max error ${max.toExponential(1)})`);
+}
+
+// ---------- Run ----------
+
+const proc = spawn(bin, [], {
+  env: { ...process.env, DAW_BRIDGE_DATA: data, DAW_BRIDGE_PORT: String(PORT), DAW_BRIDGE_CODE: CODE,
+    DAW_BRIDGE_APPROVE: "1", DAW_BRIDGE_FORMATS: formats },
+  stdio: ["ignore", "pipe", "inherit"],
+});
+let out = "";
+proc.stdout.on("data", (d) => { out += d; process.stdout.write(`  [bridge] ${d}`); });
+const deadline = Date.now() + 15000;
+while (!out.includes("listening") && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
+
+try {
+  // Origin and host checks (security critique 2a, 5).
+  ok((await connect({ origin: "https://evil.example" })).status?.includes("403"), "refuses a foreign Origin");
+  ok((await connect({ host: `evil.example:${PORT}` })).status?.includes("421"), "refuses a foreign Host (DNS rebinding)");
+  ok((await connect({ secure: false, origin: "" })).status?.includes("403"), "refuses a missing Origin");
+
+  // Pairing over wss, with the bridge's own authority as the only trusted CA.
+  const a = await connect();
+  ok(!!a.send, "wss handshake with the bridge's certificate");
+  const hello = await a.msg("hello");
+  ok(hello.nonce?.length === 32 && hello.tls === true, "hello with a nonce over TLS");
+  a.send({ t: "plugins" });
+  ok((await a.msg("error")).code === "unauthenticated", "nothing works before pairing");
+  a.send({ t: "pair", code: "000000", name: "test" });
+  ok((await a.msg("paired")).code === "bad-code", "wrong code refused");
+  a.send({ t: "pair", code: CODE, name: "Chrome on test" });
+  const paired = await a.msg("paired");
+  ok(paired.t === "paired" && paired.token?.length === 64, "pairs with the code");
+  await a.msg("ready");
+  a.close();
+
+  // Reconnect with the token: mutual HMAC check, over plain ws this time.
+  const b = await connect({ secure: false });
+  const h2 = await b.msg("hello");
+  const nonce = crypto.randomBytes(16).toString("hex");
+  const hmac = (s) => crypto.createHmac("sha256", Buffer.from(paired.token, "hex")).update(s).digest("hex");
+  b.send({ t: "auth", id: paired.id, nonce, mac: hmac(`client|${h2.nonce}|${nonce}`) });
+  const ready = await b.msg("ready");
+  ok(ready.mac === hmac(`bridge|${nonce}|${h2.nonce}`), "token auth, and the bridge proves it knows the token");
+
+  b.send({ t: "plugins" });
+  const list = (await b.msg("plugins")).list;
+  const ids = list.map((p) => p.id);
+  console.log(`  ${list.length} plug-ins`);
+
+  if (formats.includes("test")) {
+    ok(ids.includes("Test:Bridge:Delay:1") && !ids.some((i) => i.includes("/")), "lists plug-ins by id, no paths");
+    // Delay (latency 1000, gain 1x) then Gain (state: 0.25 -> 0.5x).
+    const gainState = Buffer.alloc(5); gainState.writeFloatLE(0.25, 0);
+    const spec = (bypass = false) => ({ t: "chain", track: "t1", project: "p1", projectName: "Test", rate: 48000,
+      slots: [{ key: "a", plugin: "Test:Bridge:Delay:1", bypass }, { key: "b", plugin: "Test:Bridge:Gain:1", state: gainState.toString("base64"), by: "anna" }] });
+    b.send(spec());
+    let chain = await b.msg("chain");
+    while (chain.slots?.some((s) => s.status !== "ok")) chain = await b.msg("chain");
+    ok(chain.latency === 1000 && chain.slots.length === 2, `chain loads, latency ${chain.latency}`);
+    ok(out.includes("approval granted for Test Delay in Test"), "asks locally before loading");
+
+    const sig = signal(1, 1024 * 24);
+    let got = await stream(b, chain.stream, 1, 0, sig, sig.l.length - 1000);
+    checkAligned(got, 0, sig, 0.5, sig.l.length - 1000, "epoch 1");
+
+    // Bypass keeps the latency, so alignment holds.
+    b.send(spec(true));
+    chain = await b.msg("chain");
+    ok(chain.latency === 1000, "bypass keeps the chain latency");
+    const sig2 = signal(2, 1024 * 8);
+    got = await stream(b, chain.stream, 2, 10_000, sig2, sig2.l.length - 1000);
+    checkAligned(got, 10_000, sig2, 0.5, sig2.l.length - 1000, "epoch 2, bypassed, at position 10000");
+
+    // Parameters, state, change notifications.
+    b.send(spec(false));
+    await b.msg("chain");
+    b.send({ t: "params", track: "t1", key: "b" });
+    const params = await b.msg("params");
+    ok(params.list?.[0]?.name === "Gain" && Math.abs(params.list[0].v - 0.25) < 1e-6, "parameter list with the saved value");
+    b.send({ t: "set", track: "t1", key: "b", i: 0, v: 0.5 });
+    const p = await b.msg("param");
+    ok(p.v === 0.5 && p.text === "1.00x", "parameter change comes back with its text");
+    await b.msg("dirty");
+    b.send({ t: "state", track: "t1", key: "b" });
+    const st = await b.msg("state");
+    ok(Buffer.from(st.data, "base64").readFloatLE(0) === 0.5, "state blob round trip");
+
+    // Latency change: reported, applied from the next epoch.
+    b.send({ t: "set", track: "t1", key: "a", i: 1, v: 1 });
+    ok((await b.msg("latency")).samples === 2000, "latency change reported");
+    const sig3 = signal(3, 1024 * 8);
+    got = await stream(b, chain.stream, 3, 0, sig3, sig3.l.length - 2000);
+    checkAligned(got, 0, sig3, 1.0, sig3.l.length - 2000, "epoch 3, latency 2000");
+
+    // Round trip of one block on loopback.
+    const t0 = performance.now();
+    const one = signal(4, 1024);
+    b.send(block({ stream: chain.stream, epoch: 4, pos: 0, left: one.l, right: one.r }), true);
+    b.send(block({ stream: chain.stream, epoch: 4, pos: 1024, left: one.l, right: one.r }), true);
+    b.send(block({ stream: chain.stream, epoch: 4, pos: 2048, left: one.l, right: one.r }), true);
+    await b.next((x) => x.readInt32LE(4) === 4, true);
+    console.log(`  first output of a new epoch after ${(performance.now() - t0).toFixed(1)} ms`);
+  }
+
+  if (formats.includes("au")) {
+    const want = ["AU:aufx:dely:appl", "AU:aufx:lmtr:appl"];
+    ok(want.every((w) => ids.includes(w)), "lists Apple's AUDelay and AUPeakLimiter");
+    b.send({ t: "chain", track: "au", project: "p1", projectName: "Test", rate: 48000,
+      slots: [{ key: "d", plugin: want[0] }, { key: "l", plugin: want[1] }] });
+    let chain = await b.msg("chain", 30000);
+    while (chain.slots?.some((s) => s.status === "loading" || s.status === "pending")) chain = await b.msg("chain", 30000);
+    ok(chain.slots?.every((s) => s.status === "ok"), `AUs load out of process (${chain.slots?.map((s) => s.status).join(", ")})`);
+    console.log(`  AU chain latency ${chain.latency}`);
+    const sig = signal(5, 1024 * 16);
+    const got = await stream(b, chain.stream, 1, 0, sig, sig.l.length - chain.latency);
+    let energy = 0;
+    for (const [, v] of got) energy += v[0] * v[0];
+    ok(got.size >= sig.l.length - chain.latency && energy > 0, `AU chain returns audio (${got.size} frames)`);
+    b.send({ t: "params", track: "au", key: "d" });
+    const params = await b.msg("params");
+    ok(params.list?.length > 0, `AUDelay parameters: ${params.list?.slice(0, 4).map((x) => x.name).join(", ")}`);
+    b.send({ t: "state", track: "au", key: "d" });
+    ok((await b.msg("state")).data?.length > 10, "AU state blob");
+  }
+
+  // A stranger with a made-up pairing.
+  const c = await connect();
+  const h3 = await c.msg("hello");
+  c.send({ t: "auth", id: "deadbeef", nonce: "0".repeat(32), mac: "x" });
+  ok((await c.msg("error")).code === "unpaired", "unknown pairing refused");
+  void h3;
+  b.close();
+  c.close();
+} catch (e) {
+  console.error(e);
+  failures++;
+} finally {
+  proc.kill("SIGTERM");
+}
+console.log(failures ? `${failures} failed` : "all passed");
+process.exit(failures ? 1 : 0);

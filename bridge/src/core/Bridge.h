@@ -1,0 +1,138 @@
+// The bridge core: pairing and authentication, the plug-in catalogue, track
+// chains and their audio streams, local approval before any plug-in loads.
+// Platform code (mac/ or headless/) supplies the main thread, the approval
+// prompt and the plug-in hosts; everything here except the I/O callbacks runs
+// on that main thread.
+#pragma once
+
+#include <map>
+#include <memory>
+#include <mutex>
+#include <set>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include <nlohmann/json.hpp>
+
+#include "Cert.h"
+#include "Chain.h"
+#include "Host.h"
+#include "Server.h"
+#include "Util.h"
+
+namespace bridge {
+
+struct ApprovalRequest {
+    std::string origin, project, projectName;
+    std::string pluginId, pluginName, vendor;
+    std::string by;  // who last saved this plug-in's settings in the project
+};
+
+struct Platform {
+    // Runs fn on the main thread, later.
+    std::function<void(std::function<void()>)> postMain;
+    // Shows the local "Load plug-in?" prompt; answer on the main thread.
+    std::function<void(const ApprovalRequest&, std::function<void(bool allow)>)> askApproval;
+    // Status changed (main thread), for the window.
+    std::function<void()> changed;
+};
+
+struct BridgeOptions {
+    fs::path dataDir;
+    int port = 47800;
+    std::vector<std::string> extraOrigins;  // DAW_BRIDGE_ORIGINS, for local dev and tests
+    std::string fixedCode;                  // tests only
+};
+
+struct BridgeStatus {
+    bool listening = false;
+    int port = 0;
+    std::string error;
+    std::string code;          // pairing code shown in the window
+    bool tls = false;          // certificate ready
+    int plugins = 0;
+    struct Client {
+        std::string origin, name;
+        bool authed = false;
+        int tracks = 0, instances = 0;
+        double load = 0;       // summed chain load, share of real time
+    };
+    std::vector<Client> clients;
+    int pairings = 0;
+    double cpu = 0;            // process CPU, % of one core
+};
+
+class Bridge {
+public:
+    Bridge(BridgeOptions options, Platform platform);
+    ~Bridge();
+
+    void addHost(std::unique_ptr<Host> host);
+    bool start();
+    void stop();
+
+    // Main thread, for the window.
+    BridgeStatus status() const;
+    void newCode();
+    void forgetPairings();
+    void rescan();
+    bool trustForSafari(std::string& error);
+    bool safariTrusted() const;
+    const fs::path& dataDir() const { return options_.dataDir; }
+
+private:
+    struct TrackState;
+    struct Session;
+    using SessionPtr = std::shared_ptr<Session>;
+
+    // Main thread.
+    void onOpen(Connection::Ptr c);
+    void onText(Connection::Ptr c, const std::string& text);
+    void onClose(Connection::Ptr c);
+    void handle(const SessionPtr& s, const nlohmann::json& msg);
+    void send(const Session& s, const nlohmann::json& msg) const;
+    void applyChain(const SessionPtr& s, const std::string& track);
+    void askApproval(const SessionPtr& s, const ApprovalRequest& r, const std::string& track);
+    void tick();
+    void sendStats();
+    void flushParams();
+
+    bool originAllowed(const std::string& origin) const;
+    bool approved(const std::string& origin, const std::string& project, const std::string& plugin) const;
+    void loadState();
+    void saveState() const;
+    std::vector<PluginDesc> catalog();
+    const PluginDesc* findPlugin(const std::string& id);
+    Host* hostFor(const std::string& id);
+
+    BridgeOptions options_;
+    Platform platform_;
+    std::vector<std::unique_ptr<Host>> hosts_;
+    std::vector<PluginDesc> catalog_;
+    bool catalogLoaded_ = false;
+    std::unique_ptr<TlsIdentity> identity_;
+    std::unique_ptr<Server> server_;
+    std::string error_;
+    std::string code_;
+    int wrongCodes_ = 0;
+
+    struct Pairing {
+        std::string id, token, origin, name;
+        double created = 0;
+    };
+    std::vector<Pairing> pairings_;
+    std::map<std::string, std::set<std::string>> approvals_;  // origin|project -> plug-in ids
+
+    std::map<int, SessionPtr> sessions_;  // main thread
+    // I/O threads look streams up here.
+    mutable std::mutex ioMutex_;
+    std::map<int, std::map<int, std::shared_ptr<Chain>>> streams_;  // connection -> stream -> chain
+
+    std::thread ticker_;
+    std::atomic<bool> quit_{false};
+    double lastCpuMs_ = 0, lastCpuWall_ = 0, cpu_ = 0;
+    std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
+};
+
+}  // namespace bridge
