@@ -272,11 +272,19 @@ try {
     while (chain.slots?.some((s) => s.status === "loading" || s.status === "pending")) chain = await auChain();
     ok(chain.slots?.every((s) => s.status === "ok"), `AUs load out of process (${chain.slots?.map((s) => s.status).join(", ")})`);
     console.log(`  AU chain latency ${chain.latency}`);
-    const sig = signal(5, 1024 * 16);
+    // One second of noise, then silence: AUDelay's default is a 1 s echo at 50% mix, so the
+    // output must differ from the input and the silence must carry the echo.
+    const sig = signal(5, 1024 * 72);
+    sig.l.fill(0, 48000); sig.r.fill(0, 48000);
     const got = await stream(b, chain.stream, 1, 0, sig, sig.l.length - chain.latency);
-    let energy = 0;
-    for (const [, v] of got) energy += v[0] * v[0];
-    ok(got.size >= sig.l.length - chain.latency && energy > 0, `AU chain returns audio (${got.size} frames)`);
+    let diff = 0, echo = 0;
+    for (const [k, v] of got) {
+      if (k < 48000) diff = Math.max(diff, Math.abs(v[0] - sig.l[k]));
+      else if (k >= 49000) echo = Math.max(echo, Math.abs(v[0]));
+    }
+    ok(got.size >= sig.l.length - chain.latency, `AU chain returns audio (${got.size} frames)`);
+    ok(diff > 0.01, `AUs process the audio (largest change ${diff.toFixed(3)})`);
+    ok(echo > 0.01, `AUDelay echoes after 1 s (peak ${echo.toFixed(3)})`);
     b.send({ t: "params", track: "au", key: "d" });
     const params = await b.msg("params");
     ok(params.list?.length > 0, `AUDelay parameters: ${params.list?.slice(0, 4).map((x) => x.name).join(", ") ?? JSON.stringify(params)}`);
