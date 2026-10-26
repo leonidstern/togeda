@@ -14,6 +14,7 @@ import { createRoot } from "react-dom/client";
 import { api, devUser as savedDevUser, homeUrl } from "../account";
 import { openProject, openSnapshot } from "../sync/client";
 import { PEOPLE, TRACK } from "../palette";
+import { askConfirm } from "../ui/ask";
 import { signal } from "../ui/store";
 import { mountCollab, type Collab } from "./collab";
 import { ArrangeCanvas, RULER_H, type DrawClip, type Hit, type Row, type Scene, type View } from "./canvas";
@@ -86,6 +87,7 @@ const st: LocalState = {
   menu: null,
   shortcuts: false,
   renaming: null,
+  inlineEdit: null,
 };
 let size = { w: 800, h: 400 };
 let rows: Row[] = [];
@@ -159,6 +161,12 @@ const ctx: Ctx = {
     trackMenu(id, x, y) { st.selectedTrack = id; openMenu(x, y, trackMenu(id)); invalidate(); },
     closeMenu() { st.menu = null; ui.bump(); },
     setShortcuts(open) { st.shortcuts = open; ui.bump(); },
+    endEdit(value) {
+      const e = st.inlineEdit;
+      st.inlineEdit = null;
+      ui.bump();
+      if (e && value && value !== e.value && canEdit()) e.commit(value.slice(0, 64));
+    },
     invalidate: () => invalidate(),
   },
 };
@@ -503,12 +511,11 @@ function toggleLoop() {
   applyLoop();
   ui.bump();
 }
-function setTempo(v: number): boolean {
-  if (!canEdit() || !(v >= 20 && v <= 999)) { ui.bump(); return false; }
+async function setTempo(v: number) {
+  if (!canEdit() || !(v >= 20 && v <= 999)) { ui.bump(); return; }
   // PUX-72: audio does not stretch in R1.
-  if (model.clips().length && !confirm("Audio clips won't stretch to the new tempo. Change anyway?")) { ui.bump(); return false; }
+  if (model.clips().length && !(await askConfirm({ title: `Change the tempo to ${v} BPM?`, message: "Audio clips won't stretch to the new tempo.", ok: "Change Tempo" }))) { ui.bump(); return; }
   model.setTempo(v);
-  return true;
 }
 
 // ---------- Canvas input ----------
@@ -877,19 +884,28 @@ function newTrack() {
   st.selectedTrack = model.addTrack(`Audio ${model.tracks().length + 1}`);
   invalidate();
 }
+/** Adds a section and opens its name for typing, as Logic does with a new marker. */
 function addSection(tick: number) {
-  if (canEdit()) model.addMarker(tick, SECTION_NAMES[model.markers().length % SECTION_NAMES.length]);
+  if (!canEdit()) return;
+  const id = model.addMarker(tick, SECTION_NAMES[model.markers().length % SECTION_NAMES.length]);
+  renameSection(id);
 }
+// Names are edited in place on the timeline, never in a browser dialog.
 function renameSection(id: string) {
   const m = model.markers().find((x) => x.id === id);
-  const name = m && prompt("Section name", m.name)?.trim();
-  if (name) model.setMarker(id, { name: name.slice(0, 64) });
+  if (!m || !canEdit()) return;
+  const x = (m.tick - st.scrollTick) * st.pxPerTick;
+  editInPlace({ key: `section:${id}`, x: Math.max(0, x), y: 1, w: 140, h: 16, value: m.name, commit: (name) => model.setMarker(id, { name }) });
 }
 function renameClip(id: string) {
-  const c = model.clips().find((x) => x.id === id);
-  const name = c && prompt("Clip name", c.name)?.trim();
-  if (name) model.setClip(id, { name: name.slice(0, 64) });
+  const c = scene.clips.find((x) => x.clipId === id && x.editable);
+  const r = c && rows[c.row];
+  if (!c || !r || !canEdit()) return;
+  const x0 = Math.max(0, (c.s - st.scrollTick) * st.pxPerTick), x1 = Math.min(size.w, (c.e - st.scrollTick) * st.pxPerTick);
+  editInPlace({ key: `clip:${id}`, x: x0, y: RULER_H + r.y - st.scrollY, w: Math.max(140, Math.min(260, x1 - x0)), h: 16, value: c.name,
+    commit: (name) => model.setClip(id, { name }) });
 }
+function editInPlace(e: NonNullable<LocalState["inlineEdit"]>) { closeMenu(); st.inlineEdit = e; ui.bump(); }
 const selected = () => model.tracks().find((t) => t.id === st.selectedTrack);
 const hasClips = () => clipIds().length > 0;
 

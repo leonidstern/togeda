@@ -2,6 +2,7 @@
 
 import "../theme.css";
 import { createRoot } from "react-dom/client";
+import { AskHost } from "../ui/ask";
 import { api, ApiError, displayName, signedIn, type Me } from "../account";
 import { Bar, Projects, SignIn } from "./Home";
 
@@ -20,5 +21,5 @@ if (!(await signedIn())) {
       ? "The server did not accept your sign-in. Sign out and sign in again."
       : `Could not reach the server: ${String(e)}`;
   }
-  root.render(<Projects initialMe={me} initialNote={note} />);
+  root.render(<><Projects initialMe={me} initialNote={note} /><AskHost /></>);
 }

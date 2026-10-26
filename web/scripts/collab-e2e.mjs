@@ -90,15 +90,18 @@ ok("view banner shown", await until(V, () => document.querySelector("#collab-ban
 // 6. Versions: save, change, restore, undo.
 const tracks = () => A.evaluate(() => __arrange.model.tracks().length);
 const t0 = await tracks();
-A.once("dialog", (d) => d.accept("Before changes"));
 await A.click("#history-toggle");
 await A.click("[data-save-version]");
+await A.fill("#ask [name=answer]", "Before changes");
+await A.waitForTimeout(350); // the sheet ignores answers in its first 300 ms (src/ui/ask.tsx)
+await A.click("#ask [data-ok]");
 ok("named version listed", await until(A, () => document.querySelector("#panel .version.named")?.textContent.includes("Before changes")));
 await A.click("#add-track");
 await A.click("#add-track");
 ok("two tracks added", await until(A, (n) => __arrange.model.tracks().length === n + 2, t0));
-A.once("dialog", (d) => d.accept());
 await A.click("#panel .version.named [data-restore]");
+await A.waitForTimeout(350);
+await A.click("#ask [data-ok]");
 ok("restore brings the old track list back", await until(A, (n) => __arrange.model.tracks().length === n, t0));
 ok("Ben gets the restore toast", await until(B, () => /restored the version/.test(document.querySelector("#toast")?.textContent ?? "")));
 ok("restore version listed", await until(A, () => document.querySelector("#panel .version.restore") !== null));

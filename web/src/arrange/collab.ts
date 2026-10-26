@@ -14,6 +14,7 @@
 import { isContainer, LoroDoc, LoroMap, LoroTree, type Container, type TreeID } from "loro-crdt/web";
 import { api, ApiError, devUser, projectUrl, signedIn, type ProjectInfo } from "../account";
 import { openProject, type SyncClient } from "../sync/client";
+import { askConfirm, askText } from "../ui/ask";
 import { signal } from "../ui/store";
 import type { Row, View } from "./canvas";
 import { Model } from "./model";
@@ -187,11 +188,11 @@ export async function mountCollab(h: CollabHooks) {
       comments!.doc.commit();
     },
     /** key is kind:thread:message, kind c (the comment) or r (a reply). body null deletes. */
-    edit(key: string, body: string | null) {
+    async edit(key: string, body: string | null) {
       const [kind, tid, id] = key.split(":");
       const m = thread(tid);
       if (!m) return;
-      if (body === null && !confirm("Delete this comment?")) return;
+      if (body === null && !(await askConfirm({ title: "Delete this comment?", ok: "Delete", danger: true }))) return;
       const text = (body ?? "").trim().slice(0, 4000);
       if (kind === "c") {
         if (body === null) m.set("deleted", { by: c.myId(), at: Date.now() });
@@ -299,7 +300,7 @@ export async function mountCollab(h: CollabHooks) {
   }
 
   async function saveVersion() {
-    const name = prompt("Name this version")?.trim();
+    const name = await askText({ title: "Save Version", label: "Version name", ok: "Save" });
     if (!name) return;
     await settle();
     try {
@@ -321,7 +322,7 @@ export async function mountCollab(h: CollabHooks) {
     const v = c.versions.find((x) => x.id === id) ?? (await api<{ versions: Version[] }>(`/v1/projects/${project}/versions`, { project })).versions.find((x) => x.id === id);
     if (!v || !c.canEditProject()) return;
     const when = new Date(v.at).toLocaleString();
-    if (!confirm(`Restore the version from ${when}? Everyone sees the project change. You can undo it.`)) return;
+    if (!(await askConfirm({ title: `Restore the version from ${when}?`, message: "Everyone sees the project change. You can undo it.", ok: "Restore" }))) return;
     try {
       await api(`/v1/projects/${project}/restore-lock`, { method: "POST", project });
     } catch (e) {

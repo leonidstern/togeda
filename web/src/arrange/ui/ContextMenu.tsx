@@ -12,6 +12,9 @@ const pop = "min-w-[220px] p-[5px] rounded-lg bg-sheet outline-none shadow-[0_10
 const item = "group flex items-center gap-2 text-text text-[13px] pl-1.5 pr-2.5 py-[3px] rounded outline-none cursor-default "
   + "data-focused:bg-accent data-focused:text-white data-disabled:text-text3";
 
+/** Runs once the closing menu has handed focus back, so a name field it opens keeps the focus. */
+const afterFocusReturns = (f: () => void) => requestAnimationFrame(() => requestAnimationFrame(f));
+
 export function ContextMenu() {
   const { ui, st, act } = useApp();
   useSignal(ui);
@@ -47,7 +50,7 @@ function Entries({ items, done }: { items: MenuEntry[]; done: () => void }) {
         }
         return (
           <MenuItem key={e.id} id={e.id} data-menu={e.id} textValue={e.label} isDisabled={e.disabled}
-            onAction={() => { done(); e.run(); }} className={cx(item, e.danger && "text-red")}>
+            onAction={() => { done(); afterFocusReturns(e.run); }} className={cx(item, e.danger && "text-red")}>
             <span className="w-3.5 text-center text-[11px]" aria-hidden="true">{e.checked ? "✓" : ""}</span>
             {e.swatch && <span className="size-2.5 rounded-full flex-none" style={{ background: e.swatch }} />}
             <span className="flex-1 whitespace-nowrap">{e.label}</span>

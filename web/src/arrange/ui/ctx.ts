@@ -48,6 +48,7 @@ export type LocalState = {
   menu: MenuState | null;                    // right-click menu
   shortcuts: boolean;                        // shortcut sheet (Cmd+/)
   renaming: string | null;                   // track whose name field is open
+  inlineEdit: { key: string; x: number; y: number; w: number; h: number; value: string; commit: (v: string) => void } | null; // a name typed on the timeline
 };
 
 /** A right-click menu entry; "-" is a separator. */
@@ -82,7 +83,7 @@ export type Ctx = {
   commands: Command[];
   act: {
     play(): void; stop(): void; record(): void; toggleLoop(): void; toggleClock(): void;
-    setSnap(v: string): void; setTempo(bpm: number): boolean;
+    setSnap(v: string): void; setTempo(bpm: number): void;
     toggleSidebar(): void; toggleMixer(): void; toggleFx(): void; exportDialog(): void;
     importFiles(files: File[]): void; addTrack(): void; loadDemo(): void;
     fold(track: string): void; mute(track: string): void; solo(track: string): void; arm(track: string): void;
@@ -96,6 +97,7 @@ export type Ctx = {
     trackMenu(track: string, x: number, y: number): void;
     closeMenu(): void;
     setShortcuts(open: boolean): void;
+    endEdit(value: string | null): void;
     invalidate(): void;
   };
 };

@@ -7,6 +7,7 @@ import { useEffect, useState } from "react";
 import { Button, Menu, MenuItem, MenuTrigger, Popover, Tab, TabList, Tabs } from "react-aria-components";
 import { ago, api, ApiError, projectUrl, signInWithEmail, signInWithGoogle, signOut, type Me } from "../account";
 import { personColor } from "../palette";
+import { askConfirm, askText } from "../ui/ask";
 import { ShareDialog } from "../ShareDialog";
 import { Avatar, cx, fieldClass, Push, segItem, segOn } from "../ui/kit";
 
@@ -114,7 +115,7 @@ export function Projects({ initialMe, initialNote }: { initialMe: Me; initialNot
       if (a === "open") location.href = projectUrl(c.id);
       else if (a === "share") { setSharing(c.id); return; }
       else if (a === "rename") {
-        const name = prompt("Project name", c.name)?.trim();
+        const name = await askText({ title: "Rename Project", label: "Project name", value: c.name, ok: "Rename" });
         if (name && name !== c.name) await api(`/v1/projects/${c.id}`, { method: "PATCH", body: { name } });
       } else if (a === "trash") {
         await api(`/v1/projects/${c.id}`, { method: "PATCH", body: { trashed: true } });
@@ -123,7 +124,7 @@ export function Projects({ initialMe, initialNote }: { initialMe: Me; initialNot
         await api(`/v1/projects/${c.id}`, { method: "PATCH", body: { trashed: false } });
         setNote(`Restored “${c.name}”.`);
       } else if (a === "leave") {
-        if (!me.id || !confirm(`Leave “${c.name}”? You lose access until someone shares it again.`)) return;
+        if (!me.id || !(await askConfirm({ title: `Leave “${c.name}”?`, message: "You lose access until someone shares it again.", ok: "Leave", danger: true }))) return;
         await api(`/v1/projects/${c.id}/members/${me.id}`, { method: "DELETE", project: c.id });
       }
     } catch (e) { setNote(`That did not work: ${String(e)}`); }

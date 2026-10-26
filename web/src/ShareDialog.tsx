@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, ApiError, type ProjectInfo } from "./account";
 import { personColor } from "./palette";
 import { Avatar, cx, fieldClass, Push, Sheet, sheetBody, sheetH2, sheetH3 } from "./ui/kit";
+import { askConfirm } from "./ui/ask";
 
 const ROLES = ["editor", "commenter", "viewer"] as const;
 const ROLE_NAME: Record<string, string> = { owner: "Owner", editor: "Can edit", commenter: "Can comment", viewer: "Can view", link: "Via link" };
@@ -56,7 +57,7 @@ export function ShareDialog({ project, isOpen, onOpenChange, onChange }: {
     if (!isOpen) { setInfo(null); setMsg({ text: "", err: false }); setEmail(""); return; }
     load().catch((e) => {
       onOpenChange(false);
-      alert(e instanceof ApiError && e.status === 401 ? "Sign in to share this project." : `Could not open sharing: ${String(e)}`);
+      void askConfirm({ title: e instanceof ApiError && e.status === 401 ? "Sign in to share this project." : `Could not open sharing: ${String(e)}`, cancel: null });
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, project]);

@@ -2,7 +2,8 @@
 // the CanvasKit timeline, the comments/history panel and the bottom panel.
 // The canvas element is React's, but main.ts draws into it.
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { AskHost } from "../../ui/ask";
 import { useSignal } from "../../ui/store";
 import { cx } from "../../ui/kit";
 import { Bottom } from "./Bottom";
@@ -26,6 +27,7 @@ export function App({ ctx, project }: { ctx: Ctx; project: string }) {
           <div id="timeline" className="flex-1 min-w-0 relative overflow-hidden">
             <canvas id="canvas" className="block absolute left-0 top-0 touch-none" />
             <div id="marquee" hidden className="absolute pointer-events-none rounded-[2px] border border-accent bg-accent/15" />
+            <InlineEdit />
             <Pins />
             <Loading />
           </div>
@@ -38,6 +40,7 @@ export function App({ ctx, project }: { ctx: Ctx; project: string }) {
       <CollabSheets project={project} />
       <ContextMenu />
       <Shortcuts />
+      <AskHost />
     </AppContext.Provider>
   );
 }
@@ -46,6 +49,27 @@ function Loading() {
   const { ui, st } = useApp();
   useSignal(ui);
   return st.loading ? <div id="loading" className="absolute inset-0 grid place-items-center text-text3">Loading…</div> : null;
+}
+
+/** A section or clip name typed in place on the timeline: Enter or clicking away saves, Esc cancels. */
+function InlineEdit() {
+  const { ui, st } = useApp();
+  useSignal(ui);
+  const e = st.inlineEdit;
+  return e ? <InlineField key={e.key} e={e} /> : null;
+}
+function InlineField({ e }: { e: NonNullable<Ctx["st"]["inlineEdit"]> }) {
+  const { act } = useApp();
+  const [v, setV] = useState(e.value);
+  const done = useRef(false);
+  const finish = (save: boolean) => { if (!done.current) { done.current = true; act.endEdit(save ? v.trim() : null); } };
+  return (
+    <input id="inline-edit" aria-label="Name" autoFocus value={v} maxLength={64}
+      className="absolute z-10 rounded-[4px] bg-lane text-text text-[11px] font-semibold px-1.5 outline-none shadow-[0_0_0_2px_var(--color-accent),0_4px_12px_rgba(0,0,0,0.5)]"
+      style={{ left: e.x, top: e.y, width: e.w, height: e.h }}
+      onFocus={(ev) => ev.target.select()} onChange={(ev) => setV(ev.target.value)} onBlur={() => finish(true)}
+      onKeyDown={(ev) => { if (ev.key === "Enter") finish(true); else if (ev.key === "Escape") finish(false); }} />
+  );
 }
 
 function Export() {
