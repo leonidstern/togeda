@@ -264,8 +264,10 @@ try {
     ok(want.every((w) => ids.includes(w)), "lists Apple's AUDelay and AUPeakLimiter");
     b.send({ t: "chain", track: "au", project: "p1", projectName: "Test", rate: 48000,
       slots: [{ key: "d", plugin: want[0] }, { key: "l", plugin: want[1] }] });
-    let chain = await b.msg("chain", 30000);
-    while (chain.slots?.some((s) => s.status === "loading" || s.status === "pending")) chain = await b.msg("chain", 30000);
+    // Only this track's chain events: the test track may still report (latency change above).
+    const auChain = () => b.next((m) => (m.t === "chain" && m.track === "au") || m.t === "error", false, 30000);
+    let chain = await auChain();
+    while (chain.slots?.some((s) => s.status === "loading" || s.status === "pending")) chain = await auChain();
     ok(chain.slots?.every((s) => s.status === "ok"), `AUs load out of process (${chain.slots?.map((s) => s.status).join(", ")})`);
     console.log(`  AU chain latency ${chain.latency}`);
     const sig = signal(5, 1024 * 16);
