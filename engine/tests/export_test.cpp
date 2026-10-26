@@ -1,0 +1,180 @@
+#include "daw/export.h"
+
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <vector>
+
+namespace {
+
+int failures = 0;
+
+void check(bool ok, const char* what) {
+    if (!ok) {
+        std::fprintf(stderr, "FAIL: %s\n", what);
+        ++failures;
+    }
+}
+
+bool near(double a, double b, double eps = 1e-6) { return std::fabs(a - b) < eps; }
+
+struct Pass {
+    std::vector<float> l, r;
+    int channels = 0;
+};
+
+Pass run(const daw::Snapshot& s, int track, daw::StemMode mode, float master = 1.0f) {
+    const int ch = track < 0 || mode == daw::StemMode::AsHeard ? 2 : daw::trackChannels(s, track);
+    daw::Exporter e(daw::exportView(s, track, mode, master), ch, daw::exportLength(s));
+    Pass p;
+    p.channels = e.channels();
+    float l[1000], r[1000];
+    while (int n = e.render(l, r, 1000)) {
+        p.l.insert(p.l.end(), l, l + n);
+        if (ch == 2) p.r.insert(p.r.end(), r, r + n);
+    }
+    return p;
+}
+
+daw::ClipPlay clip(int track, int64_t start, int64_t length, int source, int channel = -1) {
+    daw::ClipPlay c;
+    c.track = track;
+    c.start = start;
+    c.length = length;
+    c.source = source;
+    c.channel = channel;
+    return c;
+}
+
+std::vector<float> sine(double hz, double amp, int rate, double seconds, double phase = 0) {
+    std::vector<float> v(std::size_t(seconds * rate));
+    for (std::size_t i = 0; i < v.size(); ++i)
+        v[i] = float(amp * std::sin(2 * 3.14159265358979323846 * hz * double(i) / rate + phase));
+    return v;
+}
+
+double meter(const std::vector<float>& l, const std::vector<float>& r, int rate, double* tp = nullptr,
+             double* lra = nullptr) {
+    daw::LoudnessMeter m(rate);
+    m.add(l.data(), r.data(), int(l.size()));
+    if (tp) *tp = m.truePeakDb();
+    if (lra) *lra = m.range();
+    return m.integrated();
+}
+
+}  // namespace
+
+int main() {
+    // Sources: a mono ramp and a stereo pair.
+    std::vector<float> mono(4000), stereo(2 * 3000);
+    for (int i = 0; i < 4000; ++i) mono[std::size_t(i)] = 0.5f * float(i % 100) / 100.0f;
+    for (int i = 0; i < 3000; ++i) {
+        stereo[std::size_t(i)] = 0.25f;
+        stereo[std::size_t(3000 + i)] = -0.125f;
+    }
+    daw::Snapshot s;
+    s.sources = {{mono.data(), 4000, 1}, {stereo.data(), 3000, 2}};
+    s.tracks.resize(4);
+    s.tracks[0] = {0.5f, 1.0f, false, false};   // mono, fader -6 dB, hard right
+    s.tracks[1] = {1.0f, -0.5f, false, true};   // stereo, soloed locally
+    s.tracks[2] = {1.0f, 0.0f, true, false};    // muted, plays one channel of the pair
+    s.tracks[3] = {1.0f, 0.0f, false, false};   // empty
+    s.clips = {clip(0, 1000, 2000, 0), clip(1, 0, 3000, 1, -1), clip(2, 500, 5000, 1, 1)};
+
+    // Length and channel count.
+    check(daw::exportLength(s) == 5500, "length is bar 1 to the last clip end");
+    check(daw::trackChannels(s, 0) == 1, "mono clips give a mono stem");
+    check(daw::trackChannels(s, 1) == 2, "stereo clips give a stereo stem");
+    check(daw::trackChannels(s, 2) == 1, "a picked channel gives a mono stem");
+    check(daw::trackChannels(s, 3) == 1, "an empty track is mono");
+
+    // For mixing: pre-fader, pre-pan, mute ignored, digital zero where no clip plays.
+    const Pass m0 = run(s, 0, daw::StemMode::ForMixing);
+    check(m0.channels == 1 && m0.l.size() == 5500, "mono stem: one channel, full length");
+    bool exact = true;
+    for (int i = 0; i < 5500; ++i) {
+        const float want = i >= 1000 && i < 3000 ? mono[std::size_t(i - 1000)] : 0.0f;
+        exact = exact && m0.l[std::size_t(i)] == want;
+    }
+    check(exact, "for-mixing stem is the clip audio exactly, zero elsewhere");
+    const Pass m2 = run(s, 2, daw::StemMode::ForMixing);
+    check(m2.l.size() == 5500 && m2.l[600] == -0.125f && m2.l[400] == 0.0f, "muted track still exports its stem");
+
+    // As heard: fader, pan and master gain; always stereo; solo and mute ignored.
+    const Pass h0 = run(s, 0, daw::StemMode::AsHeard, 0.5f);
+    check(h0.channels == 2 && h0.l.size() == 5500 && h0.r.size() == 5500, "as-heard stem is stereo, full length");
+    check(near(h0.l[1050], 0.0) && near(h0.r[1050], mono[50] * 0.25), "as-heard stem has fader, pan, master");
+
+    // The mix ignores solo, respects mute, and equals the sum of as-heard stems of unmuted tracks.
+    const Pass mix = run(s, -1, daw::StemMode::AsHeard, 0.5f);
+    const Pass h1 = run(s, 1, daw::StemMode::AsHeard, 0.5f);
+    double worst = 0;
+    for (std::size_t i = 0; i < 5500; ++i) {
+        worst = std::max(worst, double(std::fabs(mix.l[i] - h0.l[i] - h1.l[i])));
+        worst = std::max(worst, double(std::fabs(mix.r[i] - h0.r[i] - h1.r[i])));
+    }
+    check(mix.l.size() == 5500 && worst < 1e-6, "as-heard stems of unmuted tracks sum to the mix");
+    check(mix.l[4000] == 0.0f, "the mix leaves the muted track out");
+
+    // WAV headers and samples.
+    uint8_t hdr[daw::kWavHeaderMax];
+    check(daw::wavHeader(hdr, 2, 48000, daw::SampleFormat::Int24, 10) == 44, "24-bit header is 44 bytes");
+    check(hdr[20] == 1 && hdr[22] == 2 && hdr[34] == 24 && hdr[40] == 60 && hdr[4] == 96, "24-bit header fields");
+    check(daw::wavHeader(hdr, 1, 44100, daw::SampleFormat::Float32, 7) == 58, "float header is 58 bytes");
+    check(hdr[20] == 3 && hdr[34] == 32 && hdr[46] == 7 && hdr[54] == 28, "float header fields");
+    check(daw::wavHeader(hdr, 1, 48000, daw::SampleFormat::Int24, 3) == 44 && hdr[40] == 9 && hdr[4] == 46,
+          "odd data size: RIFF size counts the pad byte");
+
+    const float L[3] = {0.5f, 1.5f, -1.0f}, R[3] = {0.0f, -0.25f, 0.0f};
+    uint8_t buf[24];
+    daw::EncodeStats st;
+    check(daw::encode(L, R, 2, 3, daw::SampleFormat::Int24, 1.0f, buf, st) == 18, "24-bit stereo: 6 bytes a frame");
+    check(buf[0] == 0 && buf[1] == 0 && buf[2] == 0x40, "0.5 is 0x400000");
+    check(buf[6] == 0xff && buf[7] == 0xff && buf[8] == 0x7f, "1.5 clamps to full scale");
+    check(buf[12] == 0 && buf[13] == 0 && buf[14] == 0x80, "-1.0 is -2^23, no clip");
+    check(st.overs == 1 && near(st.peak, 1.5), "one over, peak 1.5 reported");
+    daw::EncodeStats sf;
+    daw::encode(L, R, 1, 3, daw::SampleFormat::Float32, 0.5f, buf, sf);
+    float back;
+    std::memcpy(&back, buf + 4, 4);
+    check(back == 0.75f && sf.overs == 0, "float keeps the value, gain applied");
+
+    // Loudness (EBU Tech 3341 / 3342 cases).
+    for (int rate : {48000, 44100}) {
+        const std::vector<float> a = sine(1000, std::pow(10.0, -23.0 / 20.0), rate, 20);
+        double tp = 0;
+        const double lufs = meter(a, a, rate, &tp);
+        char what[96];
+        std::snprintf(what, sizeof what, "1 kHz stereo at -23 dBFS reads -23.0 LUFS at %d Hz (got %.2f)", rate, lufs);
+        check(near(lufs, -23.0, 0.1), what);
+        check(near(tp, -23.0, 0.2), "true peak of a 1 kHz sine is its peak");
+    }
+    {
+        std::vector<float> a = sine(1000, std::pow(10.0, -20.0 / 20.0), 48000, 20);
+        const std::vector<float> b = sine(1000, std::pow(10.0, -30.0 / 20.0), 48000, 20);
+        a.insert(a.end(), b.begin(), b.end());
+        double lra = 0;
+        meter(a, a, 48000, nullptr, &lra);
+        char what[64];
+        std::snprintf(what, sizeof what, "LRA of -20 then -30 dBFS is 10 LU (got %.2f)", lra);
+        check(near(lra, 10.0, 1.0), what);
+    }
+    {
+        // A 12 kHz sine sampled 45 degrees off its peaks: samples at -3 dB, true peak 0 dBTP.
+        const std::vector<float> a = sine(12000, 1.0, 48000, 1, 3.14159265358979323846 / 4);
+        daw::LoudnessMeter m(48000);
+        m.add(a.data(), a.data(), int(a.size()));
+        char what[80];
+        std::snprintf(what, sizeof what, "true peak finds inter-sample peaks (got %.2f dBTP, sample %.2f)",
+                      m.truePeakDb(), m.samplePeakDb());
+        check(near(m.samplePeakDb(), -3.01, 0.05) && near(m.truePeakDb(), 0.0, 0.5), what);
+    }
+    {
+        const std::vector<float> z(48000, 0.0f);
+        check(std::isinf(meter(z, z, 48000)), "silence reads -inf LUFS");
+    }
+
+    if (failures) return 1;
+    std::printf("export_test: all checks passed\n");
+    return 0;
+}

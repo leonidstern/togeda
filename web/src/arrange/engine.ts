@@ -3,11 +3,25 @@
 // engine/src/arrange_main.cpp, which plays it on the Audio Worklet thread.
 // Transport and loop are local commands (ENG-117). No audio in JS.
 
-import { DEFAULT_FADE_FRAMES, Model } from "./model";
+import { DEFAULT_FADE_FRAMES, Model, type Track } from "./model";
 import { Media } from "./media";
 
-type DawArrange = {
+export type DawArrange = {
   HEAPF32: Float32Array;
+  HEAPU8: Uint8Array;
+  HEAPF64: Float64Array;
+  _malloc(bytes: number): number;
+  _free(ptr: number): void;
+  _daw_project_commit_export(): void;
+  _daw_export_length(): number;
+  _daw_export_channels(track: number): number;
+  _daw_export_begin(track: number, mode: number, masterGain: number, channels: number, measure: number, rate: number): number;
+  _daw_export_render(frames: number, format: number, gain: number, out: number): number;
+  _daw_export_peak(): number;
+  _daw_export_overs(): number;
+  _daw_export_loudness(out: number): void;
+  _daw_export_end(): void;
+  _daw_wav_header(channels: number, rate: number, format: number, frames: number, out: number): number;
   _daw_start(): void;
   _daw_source_new(frames: number, channels: number): number;
   _daw_source_data(id: number): number;
@@ -80,22 +94,45 @@ export class Engine {
     liveVol: Map<string, number> = new Map(), livePan: Map<string, number> = new Map()) {
     const m = this.mod;
     if (!m) return;
+    const master = dbToGain(liveVol.get("master") ?? model.master().volumeDb);
+    this.fill(m, model, media, local, (t) => dbToGain(liveVol.get(t.id) ?? t.volumeDb) * master, livePan);
+    m._daw_project_commit();
+  }
+
+  /**
+   * Builds the export snapshot: shared state only (saved faders without the
+   * master, shared mute, no local solo or audition, PUX-152) and returns the
+   * engine for the export passes (./export.ts).
+   */
+  prepareExport(model: Model, media: Media): DawArrange | null {
+    const m = this.mod;
+    if (!m) return null;
+    this.fill(m, model, media, { solo: new Set(), audition: null }, (t) => dbToGain(t.volumeDb), new Map());
+    m._daw_project_commit_export();
+    return m;
+  }
+  trackIndexOf(trackId: string): number | undefined { return this.trackIndex.get(trackId); }
+
+  private fill(m: DawArrange, model: Model, media: Media, local: LocalPlayState,
+    gain: (t: Track) => number, livePan: Map<string, number>) {
     const tracks = model.tracks();
     const clips = model.clips();
-    const master = dbToGain(liveVol.get("master") ?? model.master().volumeDb);
     this.trackIndex = new Map(tracks.map((t, i) => [t.id, i]));
     m._daw_project_begin(tracks.length, clips.length);
     tracks.forEach((t, i) =>
-      m._daw_project_track(i, dbToGain(liveVol.get(t.id) ?? t.volumeDb) * master, livePan.get(t.id) ?? t.pan,
-        t.mute ? 1 : 0, local.solo.has(t.id) ? 1 : 0));
+      m._daw_project_track(i, gain(t), livePan.get(t.id) ?? t.pan, t.mute ? 1 : 0, local.solo.has(t.id) ? 1 : 0));
 
     const push = (ti: number, c: (typeof clips)[number], s: number, e: number) => {
       const start = model.ticksToFrames(s);
       const skip = model.ticksToFrames(s - c.span.s);
       const length = Math.min(c.span.n - skip, model.ticksToFrames(e) - start);
       if (length <= 0) return;
-      const f = c.fades ?? [DEFAULT_FADE_FRAMES, DEFAULT_FADE_FRAMES, "lin", "lin"];
-      m._daw_project_clip(ti, start, length, this.source(media, c.blob), c.span.o + skip, c.ch ?? -1,
+      const offset = c.span.o + skip;
+      // The 4 ms declick (PUX-69) goes only on edges that cut into the source,
+      // so a kick on the file's first sample plays and exports untouched.
+      const frames = c.blob ? media.get(c.blob)?.frames ?? Infinity : Infinity;
+      const f = c.fades ?? [offset > 0 ? DEFAULT_FADE_FRAMES : 0, offset + length < frames ? DEFAULT_FADE_FRAMES : 0, "lin", "lin"];
+      m._daw_project_clip(ti, start, length, this.source(media, c.blob), offset, c.ch ?? -1,
         dbToGain(c.gainDb), f[0], f[1], f[2] === "eqp" ? 1 : 0, f[3] === "eqp" ? 1 : 0, c.ct);
     };
     for (const c of clips) {
@@ -107,7 +144,6 @@ export class Engine {
       const audition = local.audition?.track === t.id ? local.audition.lane : null;
       for (const p of model.compPieces(t, clips, audition)) push(this.trackIndex.get(t.id)!, p.clip, p.s, p.e);
     }
-    m._daw_project_commit();
   }
 
   // Commands take effect on the next audio quantum; until the worklet has

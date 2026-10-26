@@ -148,3 +148,29 @@ body.no-sidebar #sidebar { display: none; }
 .vfader::before { content: ""; width: 4px; height: 100%; background: var(--ctl); border-radius: 2px; }
 .vfader .k { position: absolute; left: 0; width: 22px; height: 22px; margin-top: -11px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,0.6); }
 .strip-m .db { width: auto; text-align: center; }
+
+/* Export dialog (PUX-150) */
+#export-dialog { width: 520px; max-height: 86vh; border: 0; border-radius: 12px; padding: 18px 20px 16px; background: #2c2c2e; color: var(--text);
+  box-shadow: 0 0 0 0.5px rgba(255,255,255,0.15), 0 20px 50px rgba(0,0,0,0.55); overflow: auto; user-select: text; }
+#export-dialog::backdrop { background: rgba(0,0,0,0.35); }
+#export-dialog h2 { margin: 0 0 12px; font-size: 15px; font-weight: 600; text-align: center; }
+#export-dialog .seg.wide { display: flex; }
+#export-dialog .seg.wide button { flex: 1; width: auto; padding: 0 10px; font-size: 12px; }
+#export-dialog .sub { margin: 6px 0 10px; color: var(--text2); font-size: 11px; line-height: 1.4; }
+#export-dialog .grid { display: grid; grid-template-columns: 64px 1fr; align-items: center; column-gap: 10px; }
+#export-dialog .grid > span { color: var(--text2); font-size: 12px; text-align: right; }
+#export-dialog .grid .sub { margin: 4px 0 10px; }
+#export-dialog .tracks { max-height: 190px; overflow: auto; border-radius: 8px; background: var(--lane); padding: 4px 0; margin-bottom: 10px; }
+#export-dialog .tracks label { display: flex; align-items: center; gap: 8px; height: 26px; padding: 0 10px; font-size: 12px; }
+#export-dialog .tracks .n { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#export-dialog .tracks .ch { color: var(--text3); font-size: 11px; }
+#export-dialog input[type="checkbox"] { accent-color: var(--accent); margin: 0; }
+#export-dialog .notes { display: flex; flex-direction: column; gap: 4px; color: var(--text2); font-size: 11px; }
+#export-dialog textarea { resize: vertical; border: 0; border-radius: 6px; background: var(--lane); color: var(--text); padding: 6px 8px; font: 12px/1.4 var(--font);
+  box-shadow: inset 0 0 0 1px var(--seg); outline: none; }
+#export-dialog .warn, #export-dialog .ok { margin: 10px 0 0; padding: 8px 10px; border-radius: 8px; font-size: 12px; line-height: 1.4; }
+#export-dialog .warn { background: color-mix(in srgb, var(--yellow) 14%, transparent); }
+#export-dialog .ok { background: color-mix(in srgb, var(--green) 14%, transparent); }
+#export-dialog ul { margin: 4px 0; padding-left: 18px; }
+#export-dialog .foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+#export-dialog progress { flex: 1; height: 6px; accent-color: var(--accent); }

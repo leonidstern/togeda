@@ -5,6 +5,7 @@
 //        node web/scripts/arrange-e2e.mjs http://localhost:4173/ [screenshot dir]
 
 import { spawn } from "node:child_process";
+import { readFile, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { chromium } from "playwright";
 
@@ -29,7 +30,7 @@ await sleep(1000);
 const browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required"] });
 
 async function open(user) {
-  const ctx = await browser.newContext({ viewport: { width: 1440, height: 860 }, deviceScaleFactor: 2 });
+  const ctx = await browser.newContext({ acceptDownloads: true, viewport: { width: 1440, height: 860 }, deviceScaleFactor: 2 });
   const page = await ctx.newPage();
   page.on("pageerror", (e) => { failed++; console.log(`[${user}] error`, e.message); });
   page.on("console", (m) => { if (m.type() === "error") console.log(`[${user}] console`, m.text()); });
@@ -109,6 +110,69 @@ const chosen = await until(A, (t) => {
   return m.compLane(m.tracks().find((x) => x.id === t.track), t.key) === t.lane;
 }, take);
 ok("B chooses another chorus take, A gets it", chosen);
+
+// 6. Export: stems ZIP and the mix for mastering (mix engineer review).
+const wavInfo = (b) => {
+  const fmt = b.indexOf("fmt ");
+  const data = b.indexOf("data");
+  return { channels: b.readUInt16LE(fmt + 10), rate: b.readUInt32LE(fmt + 12), bits: b.readUInt16LE(fmt + 22),
+    code: b.readUInt16LE(fmt + 8), frames: b.readUInt32LE(data + 4) / (b.readUInt16LE(fmt + 10) * b.readUInt16LE(fmt + 22) / 8) };
+};
+const unzip = (b) => {
+  const end = b.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+  let p = b.readUInt32LE(end + 16);
+  const out = new Map();
+  for (let i = 0; i < b.readUInt16LE(end + 10); i++) {
+    const n = b.readUInt16LE(p + 28), size = b.readUInt32LE(p + 20), off = b.readUInt32LE(p + 42);
+    const name = b.subarray(p + 46, p + 46 + n).toString("utf8");
+    const ln = b.readUInt16LE(off + 26);
+    out.set(name, b.subarray(off + 30 + ln, off + 30 + ln + size));
+    p += 46 + n;
+  }
+  return out;
+};
+async function exportOnce(kind) {
+  await A.page.click("#export");
+  if (kind === "mix") await A.page.click('#export-dialog [data-group="kind"] [data-v="mix"]');
+  else await A.page.fill("#export-notes", "Vocals are comped from two takes.");
+  if (SHOTS && kind === "stems") await A.page.locator("#export-dialog").screenshot({ path: `${SHOTS}/export-dialog.png` });
+  const dl = A.page.waitForEvent("download", { timeout: 60000 });
+  await A.page.click('#export-dialog [data-act="go"]');
+  const clip = await A.page.waitForSelector('#export-dialog [data-act="float"], #export-dialog .ok', { timeout: 60000 });
+  if (await clip.getAttribute("data-act")) {
+    console.log("clip warning shown; exporting as float");
+    if (SHOTS && kind === "stems") await A.page.locator("#export-dialog").screenshot({ path: `${SHOTS}/export-clip-warning.png` });
+    await clip.click();
+  }
+  const file = await readFile(await (await dl).path());
+  const summary = await A.page.evaluate(() => window.__lastExport);
+  if (SHOTS) await A.page.locator("#export-dialog").screenshot({ path: `${SHOTS}/export-${kind}-done.png` });
+  await A.page.click('#export-dialog [data-act="close"]');
+  return { file, name: (await dl).suggestedFilename(), summary };
+}
+{
+  const t0 = Date.now();
+  const { file, name, summary } = await exportOnce("stems");
+  const files = unzip(file);
+  const wavs = [...files.keys()].filter((n) => n.endsWith(".wav"));
+  const infos = wavs.map((n) => ({ n, ...wavInfo(files.get(n)) }));
+  const tracks = await A.page.evaluate(() => __arrange.model.tracks().length);
+  ok("stems ZIP name carries project, BPM and format", /^.+ - 120bpm - 48k(24|32f) - stems\.zip$/.test(name), name);
+  ok("ZIP holds the reference mix, Session info.txt and one stem per track",
+    files.has("00 Reference Mix.wav") && files.has("Session info.txt") && wavs.length === tracks + 1, [...files.keys()].join(" | "));
+  ok("stems are named NN Track Name.wav in session order", wavs.filter((n) => n !== "00 Reference Mix.wav").every((n, i) => n.startsWith(String(i + 1).padStart(2, "0") + " ")));
+  ok("every file has the same length in samples", new Set(infos.map((i) => i.frames)).size === 1 && infos[0].frames > 48000, infos.map((i) => i.frames).join(","));
+  ok("mono demo tracks export as 1-channel files, the reference mix as stereo",
+    infos.every((i) => i.channels === (i.n.startsWith("00 ") ? 2 : 1)), infos.map((i) => `${i.n}:${i.channels}`).join(", "));
+  ok("24-bit PCM at 48 kHz", infos.every((i) => i.rate === 48000 && ((i.code === 1 && i.bits === 24) || (i.code === 3 && i.bits === 32))));
+  const info = files.get("Session info.txt").toString("utf8");
+  if (SHOTS) await writeFile(`${SHOTS}/Session info.txt`, info);
+  ok("Session info lists tempo, loudness, tracks and notes", /120 BPM, 4\/4/.test(info) && /Integrated: +-?\d+\.\d LUFS/.test(info) && /Vocals are comped/.test(info) && /Pan law/.test(info), "");
+  console.log(`stems export: ${(file.length / 1e6).toFixed(1)} MB in ${Date.now() - t0} ms; mix ${summary.loudness.lufs.toFixed(1)} LUFS, TP ${summary.loudness.truePeak.toFixed(1)} dBTP`);
+  const mix = await exportOnce("mix");
+  const mi = wavInfo(mix.file);
+  ok("mix for mastering: one stereo WAV, same length as the stems", mix.name.endsWith(" - mix.wav") && mi.channels === 2 && mi.frames === infos[0].frames, `${mix.name} ${JSON.stringify(mi)}`);
+}
 
 if (SHOTS) {
   await B.page.mouse.move(canvasBox.x + 700, canvasBox.y + 260);
