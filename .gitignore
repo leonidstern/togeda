@@ -6,4 +6,3 @@ build*/
 .env.local
 web/public/engine/
 web/public/spike/daw_spike.*
-/railway.json
