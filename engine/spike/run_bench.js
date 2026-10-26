@@ -9,6 +9,7 @@ const { chromium } = require('playwright');
   p.on('pageerror', (e) => console.log('pageerror:', e.message));
   await p.goto(url);
   console.log(await p.textContent('#checks'));
+  await p.waitForFunction(() => !document.getElementById('start').disabled);
   await p.click('#start');
   await p.waitForFunction(() => !document.getElementById('play').disabled, null, { timeout: 20000 });
   if (quick) {

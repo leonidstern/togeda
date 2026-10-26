@@ -25,7 +25,7 @@
 <h1>Browser audio engine spike</h1>
 <div class="dim">C++ engine in WebAssembly: 1 audio worklet thread + render-ahead workers. No effects. Press Start, then Run benchmark (about 3 minutes, keep this tab in front, plug in the laptop).</div>
 <div class="row">
-  <button id="start">Start engine</button>
+  <button id="start" disabled>Loading…</button>
   <button id="play" disabled>Play</button>
   <button id="stop" disabled>Stop</button>
   <label>Tracks <select id="tracks"><option>8</option><option selected>32</option><option>64</option><option>128</option><option>256</option></select></label>
@@ -63,7 +63,7 @@ function probeMemory() {
 }
 
 // ---------- engine glue ----------
-var Module = { print: log, printErr: log };
+var Module = { print: log, printErr: log, onRuntimeInitialized: () => { $('start').disabled = false; $('start').textContent = 'Start engine'; } };
 let E = null, ctx = null, sr = 0, ready = false;
 const histBins = 1001;
 let histPtr = 0, spikePtr = 0;
