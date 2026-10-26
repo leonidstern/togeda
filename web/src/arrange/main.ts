@@ -7,6 +7,7 @@
 import { openProject } from "../sync/client";
 import { ArrangeCanvas, RULER_H, type DrawClip, type Row, type Scene, type View } from "./canvas";
 import { Engine, dbToGain } from "./engine";
+import { openExport } from "./export";
 import { Media } from "./media";
 import { MediaPipeline } from "../media";
 import { ScratchRecorder } from "../media/recorder";
@@ -924,6 +925,7 @@ addEventListener("keydown", (ev) => {
   if (ev.key === "Escape") { st.selection = []; sync.setPresence({ sel: [] }); invalidate(); return; }
   if (ev.key === "Home") { locate(0); return; }
   if (k === "l" && !cmd) { toggleLoop(); return; }
+  if (cmd && ev.shiftKey && k === "e") { ev.preventDefault(); exportDialog(); return; }
   if (!canEdit()) return;
   if ((ev.key === "Delete" || ev.key === "Backspace") && ids.length) {
     model.softDelete(ids);
@@ -957,6 +959,13 @@ async function importAt(files: File[], trackId: string | null, tick: number) {
     model.addClip({ track: t, tick, blob: f.hash, frames: f.frames, name: f.name.slice(0, 64) });
   });
 }
+// ---------- Export (PUX-150, ./export.ts) ----------
+
+function exportDialog() {
+  openExport({ model, media, engine, user: sync.user, project: (model.meta.get("name") as string) || $("#project-name").textContent || "Project" });
+}
+$("#export").onclick = exportDialog;
+
 $("#import").onclick = () => $<HTMLInputElement>("#file").click();
 $<HTMLInputElement>("#file").onchange = (e) => {
   const input = e.target as HTMLInputElement;

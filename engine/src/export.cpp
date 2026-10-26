@@ -1,0 +1,296 @@
+#include "daw/export.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <limits>
+
+namespace daw {
+
+int64_t exportLength(const Snapshot& s) {
+    int64_t end = 0;
+    for (const ClipPlay& c : s.clips) end = std::max(end, c.start + c.length);
+    return end;
+}
+
+int trackChannels(const Snapshot& s, int track) {
+    for (const ClipPlay& c : s.clips) {
+        if (c.track != track || c.channel >= 0) continue;
+        if (c.source < 0 || c.source >= int(s.sources.size())) continue;  // missing audio
+        if (s.sources[std::size_t(c.source)].channels > 1) return 2;
+    }
+    return 1;
+}
+
+Snapshot exportView(const Snapshot& s, int track, StemMode mode, float masterGain) {
+    Snapshot v;
+    v.sources = s.sources;
+    v.tracks = s.tracks;
+    if (track < 0) {
+        v.clips = s.clips;
+        for (TrackPlay& t : v.tracks) {
+            t.solo = false;  // solo is local (PUX-152)
+            t.gain *= masterGain;
+        }
+    } else {
+        for (const ClipPlay& c : s.clips)
+            if (c.track == track) v.clips.push_back(c);
+        for (std::size_t i = 0; i < v.tracks.size(); ++i) {
+            TrackPlay& t = v.tracks[i];
+            t.solo = false;
+            t.mute = int(i) != track;
+            if (int(i) != track) continue;
+            if (mode == StemMode::ForMixing) {
+                t.gain = 1.0f;
+                t.pan = 0.0f;  // balance law: unity on both sides at centre
+            } else {
+                t.gain *= masterGain;
+            }
+        }
+    }
+    v.prepare();
+    return v;
+}
+
+// ---------- Loudness ----------
+
+double LoudnessMeter::Biquad::run(int ch, double x) {
+    const double y = b0 * x + z1[ch];
+    z1[ch] = b1 * x - a1 * y + z2[ch];
+    z2[ch] = b2 * x - a2 * y;
+    return y;
+}
+
+LoudnessMeter::LoudnessMeter(int rate) : step_(std::max(1, rate / 10)) {
+    // K-weighting for any rate (the BS.1770 48 kHz coefficients, re-derived
+    // through the bilinear transform as libebur128 does).
+    const double pi = 3.14159265358979323846;
+    {
+        const double f0 = 1681.974450955533, g = 3.999843853973347, q = 0.7071752369554196;
+        const double k = std::tan(pi * f0 / rate);
+        const double vh = std::pow(10.0, g / 20.0);
+        const double vb = std::pow(vh, 0.4996667741545416);
+        const double a0 = 1.0 + k / q + k * k;
+        shelf_.b0 = (vh + vb * k / q + k * k) / a0;
+        shelf_.b1 = 2.0 * (k * k - vh) / a0;
+        shelf_.b2 = (vh - vb * k / q + k * k) / a0;
+        shelf_.a1 = 2.0 * (k * k - 1.0) / a0;
+        shelf_.a2 = (1.0 - k / q + k * k) / a0;
+    }
+    {
+        const double f0 = 38.13547087602444, q = 0.5003270373238773;
+        const double k = std::tan(pi * f0 / rate);
+        const double a0 = 1.0 + k / q + k * k;
+        highpass_.b0 = 1.0;
+        highpass_.b1 = -2.0;
+        highpass_.b2 = 1.0;
+        highpass_.a1 = 2.0 * (k * k - 1.0) / a0;
+        highpass_.a2 = (1.0 - k / q + k * k) / a0;
+    }
+    // True peak: 4x polyphase interpolator, 48-tap Blackman-windowed sinc,
+    // each phase normalised to unity gain at DC.
+    constexpr int n = 4 * kTaps;
+    taps_.assign(n, 0.0f);
+    for (int p = 0; p < 4; ++p) {
+        double sum = 0;
+        for (int k = 0; k < kTaps; ++k) {
+            const int i = k * 4 + p;
+            const double x = (i - (n - 1) / 2.0) / 4.0;
+            const double sinc = x == 0 ? 1.0 : std::sin(pi * x) / (pi * x);
+            const double w = 0.42 - 0.5 * std::cos(2 * pi * (i + 0.5) / n) +
+                             0.08 * std::cos(4 * pi * (i + 0.5) / n);
+            taps_[std::size_t(p * kTaps + k)] = float(sinc * w);
+            sum += sinc * w;
+        }
+        for (int k = 0; k < kTaps; ++k) taps_[std::size_t(p * kTaps + k)] = float(taps_[std::size_t(p * kTaps + k)] / sum);
+    }
+    hist_.assign(2 * kTaps, 0.0f);
+}
+
+void LoudnessMeter::add(const float* l, const float* r, int frames) {
+    for (int i = 0; i < frames; ++i) {
+        const float x[2] = {l[i], r[i]};
+        histPos_ = (histPos_ + 1) % kTaps;
+        for (int ch = 0; ch < 2; ++ch) {
+            samplePeak_ = std::max(samplePeak_, std::fabs(x[ch]));
+            float* h = &hist_[std::size_t(ch * kTaps)];
+            h[histPos_] = x[ch];
+            for (int p = 0; p < 4; ++p) {
+                const float* t = &taps_[std::size_t(p * kTaps)];
+                float y = 0;
+                for (int k = 0; k < kTaps; ++k) y += t[k] * h[(histPos_ - k + kTaps) % kTaps];
+                truePeak_ = std::max(truePeak_, std::fabs(y));
+            }
+            const double k = highpass_.run(ch, shelf_.run(ch, x[ch]));
+            acc_ += k * k;
+        }
+        if (++filled_ == step_) {
+            sub_.push_back(acc_);
+            acc_ = 0;
+            filled_ = 0;
+        }
+    }
+}
+
+namespace {
+
+double lufs(double meanSquare) {
+    return meanSquare > 0 ? -0.691 + 10.0 * std::log10(meanSquare)
+                          : -std::numeric_limits<double>::infinity();
+}
+
+// Mean-square energies of windows of `len` 100 ms steps, hopping by one step.
+std::vector<double> windows(const std::vector<double>& sub, std::size_t len, int step) {
+    std::vector<double> out;
+    if (sub.size() < len) return out;
+    double sum = 0;
+    for (std::size_t i = 0; i < sub.size(); ++i) {
+        sum += sub[i];
+        if (i >= len) sum -= sub[i - len];
+        if (i + 1 >= len) out.push_back(std::max(0.0, sum) / double(len * std::size_t(step)));
+    }
+    return out;
+}
+
+}  // namespace
+
+double LoudnessMeter::integrated() const {
+    const std::vector<double> blocks = windows(sub_, 4, step_);  // 400 ms, 75% overlap
+    double sum = 0;
+    int n = 0;
+    for (double e : blocks)
+        if (lufs(e) > -70.0) sum += e, ++n;
+    if (!n) return -std::numeric_limits<double>::infinity();
+    const double gate = lufs(sum / n) - 10.0;
+    double gated = 0;
+    int m = 0;
+    for (double e : blocks)
+        if (lufs(e) > -70.0 && lufs(e) > gate) gated += e, ++m;
+    return lufs(gated / m);
+}
+
+double LoudnessMeter::range() const {
+    const std::vector<double> st = windows(sub_, 30, step_);  // 3 s short-term
+    double sum = 0;
+    int n = 0;
+    for (double e : st)
+        if (lufs(e) > -70.0) sum += e, ++n;
+    if (!n) return 0;
+    const double gate = lufs(sum / n) - 20.0;
+    std::vector<double> l;
+    for (double e : st)
+        if (lufs(e) > -70.0 && lufs(e) > gate) l.push_back(lufs(e));
+    if (l.size() < 2) return 0;
+    std::sort(l.begin(), l.end());
+    const auto at = [&](double p) { return l[std::size_t(std::lround(p * double(l.size() - 1)))]; };
+    return at(0.95) - at(0.10);
+}
+
+double LoudnessMeter::truePeakDb() const {
+    const float p = std::max(truePeak_, samplePeak_);
+    return p > 0 ? 20.0 * std::log10(p) : -std::numeric_limits<double>::infinity();
+}
+
+double LoudnessMeter::samplePeakDb() const {
+    return samplePeak_ > 0 ? 20.0 * std::log10(samplePeak_)
+                           : -std::numeric_limits<double>::infinity();
+}
+
+// ---------- Rendering ----------
+
+Exporter::Exporter(Snapshot view, int channels, int64_t length)
+    : view_(std::move(view)), channels_(channels == 1 ? 1 : 2), length_(std::max<int64_t>(0, length)),
+      peaks_(view_.tracks.size() + 1) {
+    transport_.playing = true;
+    transport_.position = 0;
+}
+
+int Exporter::render(float* l, float* r, int frames) {
+    const int n = int(std::min<int64_t>(frames, length_ - transport_.position));
+    if (n <= 0) return 0;
+    float scratch[Player::kMaxBlock];
+    float master = 0;
+    for (int done = 0; done < n; done += Player::kMaxBlock) {
+        const int m = std::min(Player::kMaxBlock, n - done);
+        player_.process(view_, transport_, l + done, channels_ == 2 ? r + done : scratch, m,
+                        peaks_.data(), master);
+    }
+    return n;
+}
+
+// ---------- WAV ----------
+
+namespace {
+
+uint8_t* put16(uint8_t* p, uint32_t v) {
+    p[0] = uint8_t(v);
+    p[1] = uint8_t(v >> 8);
+    return p + 2;
+}
+uint8_t* put32(uint8_t* p, uint32_t v) {
+    p = put16(p, v & 0xffff);
+    return put16(p, v >> 16);
+}
+uint8_t* tag(uint8_t* p, const char* t) {
+    std::memcpy(p, t, 4);
+    return p + 4;
+}
+
+}  // namespace
+
+int wavHeader(uint8_t* out, int channels, int rate, SampleFormat fmt, int64_t frames) {
+    const bool flt = fmt == SampleFormat::Float32;
+    const uint32_t bytes = flt ? 4 : 3;
+    const uint32_t data = uint32_t(frames) * uint32_t(channels) * bytes;
+    const uint32_t pad = data & 1;  // the caller appends one zero byte
+    uint8_t* p = out;
+    p = tag(p, "RIFF");
+    p = put32(p, (flt ? 50 : 36) + data + pad);
+    p = tag(p, "WAVE");
+    p = tag(p, "fmt ");
+    p = put32(p, flt ? 18 : 16);
+    p = put16(p, flt ? 3 : 1);
+    p = put16(p, uint32_t(channels));
+    p = put32(p, uint32_t(rate));
+    p = put32(p, uint32_t(rate) * uint32_t(channels) * bytes);
+    p = put16(p, uint32_t(channels) * bytes);
+    p = put16(p, bytes * 8);
+    if (flt) {
+        p = put16(p, 0);
+        p = tag(p, "fact");
+        p = put32(p, 4);
+        p = put32(p, uint32_t(frames));
+    }
+    p = tag(p, "data");
+    p = put32(p, data);
+    return int(p - out);
+}
+
+std::size_t encode(const float* l, const float* r, int channels, int frames, SampleFormat fmt,
+                   float gain, uint8_t* out, EncodeStats& stats) {
+    uint8_t* p = out;
+    for (int i = 0; i < frames; ++i) {
+        for (int ch = 0; ch < channels; ++ch) {
+            float v = (ch == 0 ? l[i] : r[i]) * gain;
+            if (std::isnan(v)) v = 0.0f;
+            stats.peak = std::max(stats.peak, std::fabs(v));
+            if (fmt == SampleFormat::Float32) {
+                if (std::fabs(v) > 1.0f) ++stats.overs;
+                std::memcpy(p, &v, 4);
+                p += 4;
+                continue;
+            }
+            double s = std::nearbyint(double(v) * 8388608.0);
+            if (s > 8388607.0) s = 8388607.0, ++stats.overs;
+            if (s < -8388608.0) s = -8388608.0, ++stats.overs;
+            const int32_t q = int32_t(s);
+            p[0] = uint8_t(q);
+            p[1] = uint8_t(q >> 8);
+            p[2] = uint8_t(q >> 16);
+            p += 3;
+        }
+    }
+    return std::size_t(p - out);
+}
+
+}  // namespace daw

@@ -13,7 +13,10 @@
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
+#include <vector>
 
+#include "daw/export.h"
 #include "daw/player.h"
 #include "input_ring.h"
 
@@ -53,6 +56,14 @@ std::atomic<uint32_t> gQuanta{0};
 
 daw::Player gPlayer;
 daw::Transport gTransport;
+
+// Export (main thread only): its own snapshot and renderer, so playback and
+// editing are untouched (ENG-86). Sources are shared read-only.
+daw::Snapshot* gExportSrc = nullptr;
+std::unique_ptr<daw::Exporter> gExporter;
+std::unique_ptr<daw::LoudnessMeter> gMeter;
+std::vector<float> gExportL, gExportR;
+daw::EncodeStats gExportStats;
 
 void freeRetired() {
     const uint32_t w = gRetireW.load(std::memory_order_acquire);
@@ -204,6 +215,69 @@ EMSCRIPTEN_KEEPALIVE void daw_project_commit() {
     // A snapshot the audio thread never picked up can be freed right away.
     delete gPending.exchange(gBuilding, std::memory_order_acq_rel);
     gBuilding = nullptr;
+}
+
+// Export snapshot: built with begin/track/clip like playback, track gains
+// without the master and no local solo, then kept here instead of played.
+EMSCRIPTEN_KEEPALIVE void daw_project_commit_export() {
+    if (!gBuilding) return;
+    gBuilding->sources.assign(gSources, gSources + gSourceCount);
+    delete gExportSrc;
+    gExportSrc = gBuilding;
+    gBuilding = nullptr;
+}
+EMSCRIPTEN_KEEPALIVE double daw_export_length() {
+    return gExportSrc ? double(daw::exportLength(*gExportSrc)) : 0.0;
+}
+EMSCRIPTEN_KEEPALIVE int daw_export_channels(int track) {
+    return gExportSrc ? daw::trackChannels(*gExportSrc, track) : 1;
+}
+// One pass: track -1 is the mix. channels 1 or 2. measure adds loudness and
+// true peak (stereo only). Returns the channel count, 0 without a snapshot.
+EMSCRIPTEN_KEEPALIVE int daw_export_begin(int track, int mode, float masterGain, int channels,
+                                          int measure, int rate) {
+    if (!gExportSrc) return 0;
+    const auto m = mode ? daw::StemMode::AsHeard : daw::StemMode::ForMixing;
+    gExporter = std::make_unique<daw::Exporter>(daw::exportView(*gExportSrc, track, m, masterGain),
+                                                channels, daw::exportLength(*gExportSrc));
+    gMeter = measure && gExporter->channels() == 2 ? std::make_unique<daw::LoudnessMeter>(rate) : nullptr;
+    gExportStats = {};
+    return gExporter->channels();
+}
+// Renders up to `frames` and writes them as WAV sample data at `out`
+// (frames x channels x 3 or 4 bytes). Returns the frames written, 0 at the end.
+EMSCRIPTEN_KEEPALIVE int daw_export_render(int frames, int format, float gain, uint8_t* out) {
+    if (!gExporter || frames <= 0) return 0;
+    gExportL.resize(std::size_t(frames));
+    gExportR.resize(std::size_t(frames));
+    const int n = gExporter->render(gExportL.data(), gExportR.data(), frames);
+    const int ch = gExporter->channels();
+    if (gain != 1.0f)
+        for (int i = 0; i < n; ++i) gExportL[std::size_t(i)] *= gain, gExportR[std::size_t(i)] *= gain;
+    if (gMeter) gMeter->add(gExportL.data(), gExportR.data(), n);
+    daw::encode(gExportL.data(), gExportR.data(), ch, n,
+                format ? daw::SampleFormat::Float32 : daw::SampleFormat::Int24, 1.0f, out, gExportStats);
+    return n;
+}
+EMSCRIPTEN_KEEPALIVE float daw_export_peak() { return gExportStats.peak; }
+EMSCRIPTEN_KEEPALIVE double daw_export_overs() { return double(gExportStats.overs); }
+// out[0..3]: integrated LUFS, true peak dBTP, loudness range LU, sample peak dBFS.
+EMSCRIPTEN_KEEPALIVE void daw_export_loudness(double* out) {
+    if (!gMeter) return;
+    out[0] = gMeter->integrated();
+    out[1] = gMeter->truePeakDb();
+    out[2] = gMeter->range();
+    out[3] = gMeter->samplePeakDb();
+}
+EMSCRIPTEN_KEEPALIVE void daw_export_end() {
+    gExporter.reset();
+    gMeter.reset();
+    gExportL = {};
+    gExportR = {};
+}
+EMSCRIPTEN_KEEPALIVE int daw_wav_header(int channels, int rate, int format, double frames, uint8_t* out) {
+    return daw::wavHeader(out, channels, rate, format ? daw::SampleFormat::Float32 : daw::SampleFormat::Int24,
+                          int64_t(frames));
 }
 
 // Transport (local, ENG-117).
