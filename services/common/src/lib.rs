@@ -1,6 +1,10 @@
 //! Shared start-up code for every service: logging, port, health route,
 //! graceful shutdown. Each service has `GET /healthz` (CD-93).
 
+pub mod auth;
+pub mod media;
+pub mod tokens;
+
 use std::net::SocketAddr;
 
 use axum::Router;

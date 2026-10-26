@@ -6,7 +6,7 @@ compatibility_date = "2025-06-01"
 workers_dev = true
 
 [vars]
-APP_ORIGIN = "https://daw-staging.pages.dev"
+APP_ORIGIN = "https://browser-daw-staging.pages.dev"
 
 [[r2_buckets]]
 binding = "AUDIO"

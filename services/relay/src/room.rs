@@ -11,8 +11,8 @@ use loro::{ExportMode, LoroDoc, LoroMap, LoroValue, VersionVector};
 use sqlx::PgPool;
 use tokio::sync::{mpsc, oneshot};
 
-use crate::auth::Role;
-use crate::proto::{frame, Reason, ACK, JOINED, PRESENCE, REJECT, UPDATE};
+use crate::proto::{frame, Reason, ACK, BLOB, JOINED, PRESENCE, REJECT, UPDATE};
+use common::auth::Role;
 
 /// The genesis peer (CD-15). Clients may never write as this peer.
 pub const SYS_PEER: u64 = 1;
@@ -114,6 +114,10 @@ pub enum RoomMsg {
     },
     Leave {
         conn: u64,
+    },
+    /// A blob state change from media-jobs, forwarded to every connection.
+    Blob {
+        json: String,
     },
 }
 
@@ -393,6 +397,9 @@ impl Room {
                 if self.presence.apply(&bytes).is_ok() {
                     self.broadcast(conn, &frame(PRESENCE, 0, &bytes));
                 }
+            }
+            RoomMsg::Blob { json } => {
+                self.broadcast(0, &frame(BLOB, 0, json.as_bytes()));
             }
             RoomMsg::Leave { conn } => {
                 if let Some(c) = self.conns.remove(&conn) {

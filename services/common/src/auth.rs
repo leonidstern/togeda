@@ -1,9 +1,11 @@
-//! Who is on a connection, and what they may do in a project (CD-87, CD-93).
+//! Who is calling, and what they may do in a project (CD-87, CD-93). Shared
+//! by the relay and the api.
 //!
-//! Production: the client sends its Supabase access token in the `join`
-//! frame and the relay checks it against the project's JWKS. Dev (only when
-//! `SUPABASE_URL` is unset): `?dev_user=<name>` maps to a fixed uuid, and a
-//! missing project row is created with that user as owner.
+//! Production: the client sends its Supabase access token (in the relay's
+//! `join` frame, or as `Authorization: Bearer` to the api), checked against
+//! the project's JWKS. Dev (only when `SUPABASE_URL` is unset): a dev user
+//! name (`?dev_user=` on the relay, `X-Dev-User` on the api) maps to a fixed
+//! uuid, and a missing project row is created with that user as owner.
 
 use std::time::{Duration, Instant};
 
@@ -42,7 +44,7 @@ pub enum Role {
 }
 
 impl Role {
-    fn parse(s: &str) -> Option<Role> {
+    pub fn parse(s: &str) -> Option<Role> {
         Some(match s {
             "owner" => Role::Owner,
             "editor" => Role::Editor,

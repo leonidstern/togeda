@@ -19,6 +19,8 @@ env:
   # Cloudflare may give the Pages project another subdomain if this one is
   # taken; then set the repo variable STAGING_WEB_ORIGIN.
   WEB_ORIGIN: ${{ vars.STAGING_WEB_ORIGIN || 'https://browser-daw-staging.pages.dev' }}
+  # The media edge worker on the account's workers.dev subdomain.
+  MEDIA_URL: ${{ vars.STAGING_MEDIA_URL || 'https://daw-staging-media.stern-54b.workers.dev' }}
 
 jobs:
   check:
@@ -71,9 +73,6 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          R2_ENDPOINT: https://${{ secrets.CLOUDFLARE_ACCOUNT_ID }}.r2.cloudflarestorage.com
         run: |
           sha=${{ github.event.workflow_run.head_sha || github.sha }}
           # Railway rejects empty values, so a missing secret is skipped with a warning.
@@ -91,9 +90,9 @@ jobs:
           set_vars relay "${common[@]}" SERVICE=relay "SUPABASE_URL=$SUPABASE_URL"
           set_vars api "${common[@]}" SERVICE=api \
             "SUPABASE_URL=$SUPABASE_URL" "MEDIA_TOKEN_SECRET=$MEDIA_TOKEN_SECRET"
+          # media-jobs reaches the bucket only through the edge's internal routes.
           set_vars media-jobs "${common[@]}" SERVICE=media-jobs \
-            "R2_ENDPOINT=$R2_ENDPOINT" R2_BUCKET=daw-staging-audio \
-            "R2_ACCESS_KEY_ID=$R2_ACCESS_KEY_ID" "R2_SECRET_ACCESS_KEY=$R2_SECRET_ACCESS_KEY"
+            "MEDIA_EDGE_URL=$MEDIA_URL" "MEDIA_TOKEN_SECRET=$MEDIA_TOKEN_SECRET"
       - name: Deploy
         run: |
           # railway.json must not be git-ignored: `railway up` skips ignored files.
@@ -140,6 +139,7 @@ jobs:
           cmake --build build-wasm
           mkdir -p web/public/engine
           cp build-wasm/daw_engine.js build-wasm/daw_engine.wasm web/public/engine/
+          cp build-wasm/daw_media.js build-wasm/daw_media.wasm web/public/engine/
           cp build-wasm/daw_spike.js build-wasm/daw_spike.wasm web/public/spike/
       - uses: pnpm/action-setup@v4
         with:
@@ -156,6 +156,7 @@ jobs:
         env:
           VITE_API_URL: ${{ needs.services.outputs.api_url }}
           VITE_RELAY_URL: ${{ needs.services.outputs.relay_url }}
+          VITE_MEDIA_URL: ${{ env.MEDIA_URL }}
           VITE_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
         run: pnpm install --frozen-lockfile && pnpm build
@@ -165,10 +166,7 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm exec wrangler pages project create "$PAGES_PROJECT" --production-branch main || true
           pnpm exec wrangler pages deploy ../../web/dist --project-name "$PAGES_PROJECT" --branch main
-      # Nothing uses the media edge yet, so a failure here (e.g. no
-      # workers.dev subdomain registered) warns instead of blocking the site.
       - name: Deploy media edge worker
-        continue-on-error: true
         working-directory: edge/media
         run: |
           key=$(printf 'daw-media-token:%s' "${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}" | sha256sum | cut -c1-64)
