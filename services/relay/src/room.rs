@@ -2,12 +2,16 @@
 //! memory. Every update is validated, imported, written to Postgres, and
 //! only then forwarded to the other clients and acked to its sender.
 //! Presence is forwarded at once and never stored (CD-44, CD-47).
+//! The comments doc has its own room with per-comment rules (CD-90). The
+//! project room cuts auto versions (CD-70).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use std::time::Duration;
 
 use axum::extract::ws::Message;
 use loro::awareness::EphemeralStore;
 use loro::{ExportMode, LoroDoc, LoroMap, LoroValue, VersionVector};
+use serde_json::Value;
 use sqlx::PgPool;
 use tokio::sync::{mpsc, oneshot};
 
@@ -18,10 +22,47 @@ use common::auth::Role;
 pub const SYS_PEER: u64 = 1;
 const COLOURS: u32 = 12;
 
+/// How often a room checks for a version to cut and for idleness.
+#[cfg(not(test))]
+pub const TICK: Duration = Duration::from_secs(10);
+#[cfg(test)]
+pub const TICK: Duration = Duration::from_millis(100);
+/// CD-70: an auto version after this long with no edits by anyone ...
+#[cfg(not(test))]
+const QUIET: Duration = Duration::from_secs(120);
+#[cfg(test)]
+const QUIET: Duration = Duration::from_millis(300);
+/// ... or after this long of continuous editing.
+const BUSY: Duration = Duration::from_secs(30 * 60);
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum DocKind {
+    Project,
+    Comments,
+}
+
+impl DocKind {
+    pub fn parse(s: &str) -> Option<DocKind> {
+        match s {
+            "" | "project" => Some(DocKind::Project),
+            "comments" => Some(DocKind::Comments),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DocKind::Project => "project",
+            DocKind::Comments => "comments",
+        }
+    }
+}
+
 // ---------- Postgres writer (group commit, CD-54) ----------
 
 pub struct WriteReq {
     project: String,
+    doc: DocKind,
     epoch: i64,
     seq: i64,
     peer: u64,
@@ -59,17 +100,25 @@ pub async fn writer(db: PgPool, mut rx: mpsc::UnboundedReceiver<WriteReq>) {
                 }
                 let r = sqlx::query(
                     "insert into update_log (project, doc, seq, epoch, peer, bytes)
-                     select $1::uuid, 'project', $2, $3, $4, $5
-                     where exists (select 1 from room_leases where project = $1::uuid and epoch = $3)",
+                     select $1::uuid, $6::doc_kind, $2, $3, $4, $5
+                     where exists (select 1 from room_leases
+                                   where project = $1::uuid and doc = $6::doc_kind and epoch = $3)",
                 )
                 .bind(&w.project)
                 .bind(w.seq)
                 .bind(w.epoch)
                 .bind(w.peer as i64)
                 .bind(&w.bytes)
+                .bind(w.doc.as_str())
                 .execute(&mut *tx)
                 .await?;
                 leased.push(r.rows_affected() == 1);
+                if w.doc == DocKind::Project && w.user.is_some() {
+                    sqlx::query("update projects set edited_at = now() where id = $1::uuid")
+                        .bind(&w.project)
+                        .execute(&mut *tx)
+                        .await?;
+                }
             }
             tx.commit().await?;
             Ok(leased)
@@ -119,6 +168,8 @@ pub enum RoomMsg {
     Blob {
         json: String,
     },
+    /// Roles or the share link changed: every connection rejoins (CD-91).
+    Rejoin,
 }
 
 struct Conn {
@@ -131,6 +182,8 @@ struct Conn {
 
 pub struct Room {
     pub project: String,
+    pub kind: DocKind,
+    db: PgPool,
     doc: LoroDoc,
     presence: EphemeralStore,
     peers: HashMap<u64, String>,
@@ -139,31 +192,38 @@ pub struct Room {
     epoch: i64,
     next_seq: i64,
     writes: mpsc::UnboundedSender<WriteReq>,
+    /// Edits since the last version, per user, for the next auto version.
+    edits: BTreeMap<String, u32>,
+    first_edit: Option<tokio::time::Instant>,
+    last_edit: tokio::time::Instant,
 }
 
 impl Room {
     /// Takes the lease (bumping its epoch), then loads the update log (CD-57).
     pub async fn load(
         project: String,
+        kind: DocKind,
         node: &str,
         db: &PgPool,
         writes: mpsc::UnboundedSender<WriteReq>,
     ) -> Result<Room, String> {
         let err = |e: sqlx::Error| e.to_string();
         let epoch: i64 = sqlx::query_scalar(
-            "insert into room_leases (project, node, epoch) values ($1::uuid, $2, 1)
-             on conflict (project) do update set node = excluded.node, epoch = room_leases.epoch + 1
+            "insert into room_leases (project, doc, node, epoch) values ($1::uuid, $3::doc_kind, $2, 1)
+             on conflict (project, doc) do update set node = excluded.node, epoch = room_leases.epoch + 1
              returning epoch",
         )
         .bind(&project)
         .bind(node)
+        .bind(kind.as_str())
         .fetch_one(db)
         .await
         .map_err(err)?;
         let rows: Vec<(i64, Vec<u8>)> = sqlx::query_as(
-            "select seq, bytes from update_log where project = $1::uuid and doc = 'project' order by seq",
+            "select seq, bytes from update_log where project = $1::uuid and doc = $2::doc_kind order by seq",
         )
         .bind(&project)
+        .bind(kind.as_str())
         .fetch_all(db)
         .await
         .map_err(err)?;
@@ -180,6 +240,8 @@ impl Room {
                 .map_err(err)?;
         let mut room = Room {
             project,
+            kind,
+            db: db.clone(),
             doc,
             presence: EphemeralStore::new(30_000),
             peers: peers.into_iter().map(|(p, u)| (p as u64, u)).collect(),
@@ -188,8 +250,11 @@ impl Room {
             epoch,
             next_seq: rows.last().map_or(1, |(s, _)| s + 1),
             writes,
+            edits: BTreeMap::new(),
+            first_edit: None,
+            last_edit: tokio::time::Instant::now(),
         };
-        if rows.is_empty() {
+        if rows.is_empty() && kind == DocKind::Project {
             room.genesis().await?;
         }
         tracing::info!(project = %room.project, updates = rows.len(), epoch, "room loaded");
@@ -244,6 +309,7 @@ impl Room {
         self.next_seq += 1;
         let req = WriteReq {
             project: self.project.clone(),
+            doc: self.kind,
             epoch: self.epoch,
             seq,
             peer,
@@ -337,7 +403,11 @@ impl Room {
                 else {
                     return true;
                 };
-                if !role.edits() {
+                let allowed = match self.kind {
+                    DocKind::Project => role.edits(),
+                    DocKind::Comments => role.comments(),
+                };
+                if !allowed {
                     self.reject(conn, seq, Reason::Forbidden);
                     return true;
                 }
@@ -374,6 +444,10 @@ impl Room {
                     self.send(conn, frame(ACK, seq, &[]));
                     return true;
                 }
+                if self.kind == DocKind::Comments && !self.comment_rules_ok(&user, role, &bytes) {
+                    self.reject(conn, seq, Reason::Forbidden);
+                    return true;
+                }
                 if self.doc.import(&bytes).is_err() {
                     self.reject(conn, seq, Reason::Invalid);
                     return true;
@@ -390,16 +464,28 @@ impl Room {
                 for p in new_peers {
                     self.peers.insert(p, user.clone());
                 }
+                if self.kind == DocKind::Project {
+                    let now = tokio::time::Instant::now();
+                    *self.edits.entry(user.clone()).or_default() += 1;
+                    self.first_edit.get_or_insert(now);
+                    self.last_edit = now;
+                }
                 self.broadcast(conn, &frame(UPDATE, 0, &bytes));
                 self.send(conn, frame(ACK, seq, &[]));
             }
             RoomMsg::Presence { conn, bytes } => {
-                if self.presence.apply(&bytes).is_ok() {
+                if self.kind == DocKind::Project && self.presence.apply(&bytes).is_ok() {
                     self.broadcast(conn, &frame(PRESENCE, 0, &bytes));
                 }
             }
             RoomMsg::Blob { json } => {
                 self.broadcast(0, &frame(BLOB, 0, json.as_bytes()));
+            }
+            RoomMsg::Rejoin => {
+                // Leave messages for these connections find nothing; their
+                // presence times out on the other clients.
+                self.close_all();
+                self.conns.clear();
             }
             RoomMsg::Leave { conn } => {
                 if let Some(c) = self.conns.remove(&conn) {
@@ -423,5 +509,117 @@ impl Room {
 impl Room {
     pub fn is_idle(&self) -> bool {
         self.conns.is_empty()
+    }
+
+    /// Cuts an auto version after 2 minutes with no edits, or after 30
+    /// minutes of continuous editing (CD-70).
+    pub async fn tick(&mut self) {
+        let Some(first) = self.first_edit else { return };
+        if self.last_edit.elapsed() >= QUIET || first.elapsed() >= BUSY {
+            self.cut_version().await;
+        }
+    }
+
+    /// Before unloading, keeps the last edits as a version.
+    pub async fn unload(&mut self) {
+        if self.first_edit.is_some() {
+            self.cut_version().await;
+        }
+    }
+
+    async fn cut_version(&mut self) {
+        let authors: Vec<String> = self.edits.keys().cloned().collect();
+        let n: u32 = self.edits.values().sum();
+        let r = sqlx::query(
+            "insert into versions (project, seq, kind, authors, summary)
+             select $1::uuid, $2, 'auto', $3::uuid[],
+                    coalesce(string_agg(coalesce(nullif(u.name, ''), split_part(u.email, '@', 1)), ', '
+                                        order by u.name), 'Someone') || ': ' || $4
+             from users u where u.id = any($3::uuid[])",
+        )
+        .bind(&self.project)
+        .bind(self.next_seq - 1)
+        .bind(&authors)
+        .bind(format!("{n} edit{}", if n == 1 { "" } else { "s" }))
+        .execute(&self.db)
+        .await;
+        match r {
+            Ok(_) => {
+                self.edits.clear();
+                self.first_edit = None;
+            }
+            Err(e) => tracing::error!(project = %self.project, "version: {e}"),
+        }
+    }
+
+    /// CD-90 on a fork: comments and replies carry their sender as author,
+    /// only the author changes a body, commenters resolve only their own
+    /// threads, nothing is hard-deleted, and no other root changes.
+    fn comment_rules_ok(&self, user: &str, role: Role, bytes: &[u8]) -> bool {
+        let after = self.doc.fork();
+        if after.import(bytes).is_err() {
+            return false;
+        }
+        let json = |d: &LoroDoc| serde_json::to_value(d.get_deep_value()).unwrap_or(Value::Null);
+        let (before, after) = (json(&self.doc), json(&after));
+        let empty = serde_json::Map::new();
+        let roots = |v: &Value| v.as_object().cloned().unwrap_or_default();
+        let (b, a) = (roots(&before), roots(&after));
+        for (k, v) in &a {
+            if k != "comments" && b.get(k) != Some(v) {
+                return false;
+            }
+        }
+        let obj = |v: Option<&Value>| v.and_then(Value::as_object).unwrap_or(&empty).clone();
+        let (bc, ac) = (obj(b.get("comments")), obj(a.get("comments")));
+        if bc.keys().any(|k| !ac.contains_key(k)) {
+            return false;
+        }
+        let author = |v: &Value| v.get("author").and_then(Value::as_str).map(str::to_string);
+        for (id, c) in &ac {
+            let Some(old) = bc.get(id) else {
+                if author(c).as_deref() != Some(user) {
+                    return false;
+                }
+                let replies = obj(c.get("replies"));
+                if replies.values().any(|r| author(r).as_deref() != Some(user)) {
+                    return false;
+                }
+                continue;
+            };
+            if old == c {
+                continue;
+            }
+            let owner = author(old);
+            if author(c) != owner {
+                return false;
+            }
+            let mine = owner.as_deref() == Some(user);
+            for key in ["body", "anchor", "mentions", "editedAt", "deleted", "at"] {
+                if c.get(key) != old.get(key) && !mine {
+                    return false;
+                }
+            }
+            if c.get("resolved") != old.get("resolved") && !(mine || role.edits()) {
+                return false;
+            }
+            let (br, ar) = (obj(old.get("replies")), obj(c.get("replies")));
+            if br.keys().any(|k| !ar.contains_key(k)) {
+                return false;
+            }
+            for (rid, r) in &ar {
+                match br.get(rid) {
+                    None if author(r).as_deref() != Some(user) => return false,
+                    Some(o)
+                        if o != r
+                            && (author(o).as_deref() != Some(user) || author(r) != author(o)) =>
+                    {
+                        return false
+                    }
+                    _ => {}
+                }
+            }
+        }
+        true
     }
 }

@@ -1,10 +1,13 @@
 //! Sync relay (CD-50 to CD-60).
 //!
-//! One room per project on this node, holding the project's Loro doc. An
+//! One room per project doc on this node: the project doc and the comments
+//! doc (CD-7) each have their own room and socket (`?doc=comments`). An
 //! update is validated, imported, written to Postgres (group commit), and
-//! only then forwarded and acked (CD-53, CD-54). Not yet here: the comments
-//! doc, compaction to snapshots (CD-58), consistent hashing over several
-//! nodes, presence rate limits, and loro-protocol framing.
+//! only then forwarded and acked (CD-53, CD-54). Role and link changes from
+//! the api arrive as `NOTIFY role_change` and make the project's rooms
+//! close their sockets, so clients rejoin with their new role (CD-91). Not
+//! yet here: compaction to snapshots (CD-58), consistent hashing over
+//! several nodes, presence rate limits, and loro-protocol framing.
 
 mod proto;
 mod room;
@@ -28,7 +31,7 @@ use tokio::sync::{mpsc, Mutex};
 
 use common::auth::{self, Auth};
 use proto::{frame, Reason, JOIN, PRESENCE, REJECT, UPDATE};
-use room::{Room, RoomMsg};
+use room::{DocKind, Room, RoomMsg};
 
 /// A room with no connections unloads after this long (CD-57).
 const IDLE: Duration = Duration::from_secs(300);
@@ -63,24 +66,63 @@ impl App {
         })
     }
 
-    async fn room(self: &Shared, project: &str) -> Result<mpsc::UnboundedSender<RoomMsg>, String> {
+    async fn room(
+        self: &Shared,
+        project: &str,
+        kind: DocKind,
+    ) -> Result<mpsc::UnboundedSender<RoomMsg>, String> {
+        let key = room_key(project, kind);
         let mut rooms = self.rooms.lock().await;
-        if let Some(tx) = rooms.get(project) {
+        if let Some(tx) = rooms.get(&key) {
             if !tx.is_closed() {
                 return Ok(tx.clone());
             }
         }
         let room = Room::load(
             project.to_string(),
+            kind,
             &self.node,
             &self.db,
             self.writes.clone(),
         )
         .await?;
         let (tx, rx) = mpsc::unbounded_channel();
-        rooms.insert(project.to_string(), tx.clone());
+        rooms.insert(key, tx.clone());
         tokio::spawn(run_room(room, rx, self.clone()));
         Ok(tx)
+    }
+}
+
+/// Rooms are keyed by project id and doc.
+fn room_key(project: &str, kind: DocKind) -> String {
+    format!("{project}/{}", kind.as_str())
+}
+
+/// The api sends `NOTIFY role_change, '<project id>'` after any change to
+/// members or the share link. Every connection to that project rejoins.
+async fn role_events(app: Shared) {
+    loop {
+        let mut listener = match PgListener::connect_with(&app.db).await {
+            Ok(l) => l,
+            Err(e) => {
+                tracing::error!("role listener: {e}");
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                continue;
+            }
+        };
+        if let Err(e) = listener.listen("role_change").await {
+            tracing::error!("listen role_change: {e}");
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            continue;
+        }
+        while let Ok(n) = listener.recv().await {
+            let rooms = app.rooms.lock().await;
+            for kind in [DocKind::Project, DocKind::Comments] {
+                if let Some(room) = rooms.get(&room_key(n.payload(), kind)) {
+                    let _ = room.send(RoomMsg::Rejoin);
+                }
+            }
+        }
     }
 }
 
@@ -119,7 +161,7 @@ async fn blob_events(app: Shared) {
             .unwrap_or_default();
             let rooms = app.rooms.lock().await;
             for p in projects {
-                if let Some(room) = rooms.get(&p) {
+                if let Some(room) = rooms.get(&room_key(&p, DocKind::Project)) {
                     let _ = room.send(RoomMsg::Blob {
                         json: payload.clone(),
                     });
@@ -130,32 +172,41 @@ async fn blob_events(app: Shared) {
 }
 
 async fn run_room(mut room: Room, mut rx: mpsc::UnboundedReceiver<RoomMsg>, app: Shared) {
+    let key = room_key(&room.project, room.kind);
+    let mut tick = tokio::time::interval(room::TICK);
+    let mut idle_since = tokio::time::Instant::now();
     loop {
-        let msg = if room.is_idle() {
-            match tokio::time::timeout(IDLE, rx.recv()).await {
-                Ok(m) => m,
-                Err(_) => {
-                    // Unload under the map lock, unless something arrived meanwhile.
-                    let mut rooms = app.rooms.lock().await;
-                    match rx.try_recv() {
-                        Ok(m) => Some(m),
-                        Err(_) => {
-                            rooms.remove(&room.project);
-                            tracing::info!(project = %room.project, "room unloaded");
-                            return;
-                        }
+        let msg = tokio::select! {
+            m = rx.recv() => m,
+            _ = tick.tick() => {
+                room.tick().await;
+                if !room.is_idle() {
+                    idle_since = tokio::time::Instant::now();
+                    continue;
+                }
+                if idle_since.elapsed() < IDLE {
+                    continue;
+                }
+                // Unload under the map lock, unless something arrived meanwhile.
+                let mut rooms = app.rooms.lock().await;
+                match rx.try_recv() {
+                    Ok(m) => Some(m),
+                    Err(_) => {
+                        rooms.remove(&key);
+                        drop(rooms);
+                        room.unload().await;
+                        tracing::info!(project = %room.project, "room unloaded");
+                        return;
                     }
                 }
             }
-        } else {
-            rx.recv().await
         };
         let Some(msg) = msg else { break };
         if !room.handle(msg).await {
             break;
         }
     }
-    app.rooms.lock().await.remove(&room.project);
+    app.rooms.lock().await.remove(&key);
     room.close_all();
 }
 
@@ -167,6 +218,11 @@ struct JoinQuery {
     key: String,
     /// Dev sign-in, only when SUPABASE_URL is unset.
     dev_user: Option<String>,
+    /// "comments" for the comments doc; the project doc otherwise.
+    #[serde(default)]
+    doc: String,
+    /// Share link token from the page URL (CD-89).
+    link: Option<String>,
 }
 
 fn app(state: Shared) -> Router {
@@ -192,7 +248,7 @@ async fn join(
     if !app.origins.is_empty() && !app.origins.iter().any(|o| o == origin) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    if !auth::is_uuid(&q.project) || q.key.len() > 32 {
+    if !auth::is_uuid(&q.project) || q.key.len() > 32 || DocKind::parse(&q.doc).is_none() {
         return StatusCode::BAD_REQUEST.into_response();
     }
     ws.max_message_size(256 * 1024) // loro-protocol message cap (CD-50)
@@ -213,14 +269,17 @@ async fn client(socket: WebSocket, q: JoinQuery, app: Shared) {
         let (token, vv) = proto::parse_join(&data[5..]).ok_or("bad join")?;
         let user = app
             .auth
-            .identify(&app.db, q.dev_user.as_deref(), token)
+            .identify_opt(&app.db, q.dev_user.as_deref(), token)
             .await?;
         let role = app
             .auth
-            .role(&app.db, &q.project, &user)
+            .role(&app.db, &q.project, user.as_deref(), q.link.as_deref())
             .await?
             .ok_or("no access to this project")?;
-        let room = app.room(&q.project).await?;
+        let kind = DocKind::parse(&q.doc).unwrap_or(DocKind::Project);
+        let room = app.room(&q.project, kind).await?;
+        // A signed-out visitor only views; the name keeps presence apart.
+        let user = user.unwrap_or_else(|| format!("anon:{}", q.key));
         Ok((user, role, vv.to_vec(), room))
     }
     .await;
@@ -307,6 +366,7 @@ async fn main() -> std::io::Result<()> {
     let db = connect(&common::env("DATABASE_URL")).await;
     let state = App::new(db, Auth::from_env(), origins);
     tokio::spawn(blob_events(state.clone()));
+    tokio::spawn(role_events(state.clone()));
     let app = app(state).layer(tower_http::trace::TraceLayer::new_for_http());
     common::serve(app, 8080).await
 }

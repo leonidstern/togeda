@@ -38,6 +38,7 @@ dependencies = [
  "common",
  "hex",
  "hmac",
+ "loro",
  "serde",
  "serde_json",
  "sha2",

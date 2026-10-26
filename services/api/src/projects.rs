@@ -1,0 +1,815 @@
+//! Projects, people, share links and versions (collab-data.md sections 8
+//! and 10, CD-94; product-ux.md sections 2.1, 3 and 11).
+//!
+//! - `GET /v1/me`, `PATCH /v1/me {name}`: the signed-in user.
+//! - `GET /v1/projects?filter=mine|shared|trash`: the home grid (PUX-10).
+//! - `POST /v1/projects {name}`: new project, caller is owner. The relay
+//!   writes the genesis when the project first opens (CD-15).
+//! - `GET /v1/projects/{id}`: name, my role, people, invites and the link.
+//! - `PATCH /v1/projects/{id} {name?, trashed?}`: rename (editors), trash
+//!   and restore (owner, CD-95).
+//! - `POST .../members {email, role}`: adds a known user at once, else an
+//!   invite that turns into a membership when that email signs in (CD-88).
+//!   `PATCH`/`DELETE .../members/{user}`, `DELETE .../invites/{email}`.
+//! - `PUT .../link {mode}`, `POST .../link/reset` (owner, CD-89).
+//! - `GET`/`POST .../versions`, `GET .../versions/{v}/snapshot` (CD-69 to
+//!   CD-74), `POST`/`DELETE .../restore-lock` (CD-72).
+//!
+//! Every change to people or the link sends `NOTIFY role_change`, so the
+//! relay makes open connections rejoin with their new role (CD-91).
+
+use axum::extract::{Path, Query, State};
+use axum::http::{header, HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+use hmac::{Hmac, Mac};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use sha2::Sha256;
+use sqlx::PgPool;
+
+use common::auth::{is_uuid, link_hash, Role};
+
+use crate::blobs::ApiError;
+use crate::AppState;
+
+type Result<T> = std::result::Result<T, ApiError>;
+
+const NAME_MAX: usize = 120;
+/// How a user is shown: their name, else the part of the email before @.
+const DISPLAY: &str = "coalesce(nullif(u.name, ''), split_part(u.email, '@', 1))";
+
+fn bad(msg: &'static str) -> ApiError {
+    ApiError(StatusCode::BAD_REQUEST, msg)
+}
+fn forbidden(msg: &'static str) -> ApiError {
+    ApiError(StatusCode::FORBIDDEN, msg)
+}
+
+/// The signed-in user, or None for a signed-out visitor.
+async fn user_opt(state: &AppState, headers: &HeaderMap) -> Result<Option<String>> {
+    let db = state.db()?;
+    let token = headers
+        .get("authorization")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .unwrap_or("");
+    let dev_user = headers.get("x-dev-user").and_then(|v| v.to_str().ok());
+    state
+        .auth
+        .identify_opt(db, dev_user, token)
+        .await
+        .map_err(|_| ApiError(StatusCode::UNAUTHORIZED, "sign in"))
+}
+
+async fn user(state: &AppState, headers: &HeaderMap) -> Result<String> {
+    user_opt(state, headers)
+        .await?
+        .ok_or(ApiError(StatusCode::UNAUTHORIZED, "sign in"))
+}
+
+/// Who is calling and their role in the project: membership, or the share
+/// link in `X-Share-Link` (CD-87, CD-89). Signed-out callers only view.
+pub async fn access(
+    state: &AppState,
+    headers: &HeaderMap,
+    project: &str,
+) -> Result<(Option<String>, Role)> {
+    let db = state.db()?;
+    if !is_uuid(project) {
+        return Err(bad("bad project"));
+    }
+    let user = user_opt(state, headers).await?;
+    let link = headers.get("x-share-link").and_then(|v| v.to_str().ok());
+    let role = state
+        .auth
+        .role(db, project, user.as_deref(), link)
+        .await
+        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "database"))?;
+    match (role, &user) {
+        (Some(r), _) => Ok((user, r)),
+        (None, None) => Err(ApiError(StatusCode::UNAUTHORIZED, "sign in")),
+        (None, Some(_)) => Err(forbidden("no access")),
+    }
+}
+
+async fn notify_roles(db: &PgPool, project: &str) -> Result<()> {
+    sqlx::query("select pg_notify('role_change', $1)")
+        .bind(project)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+fn link_secret(state: &AppState) -> Result<&str> {
+    state.media_secret.as_deref().ok_or(ApiError(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "links not configured",
+    ))
+}
+
+/// The link token for a generation: 128 bits of HMAC, so it can be shown
+/// again without storing it (CD-89).
+fn link_token(secret: &str, project: &str, generation: i32) -> String {
+    let mut mac = Hmac::<Sha256>::new_from_slice(secret.as_bytes()).expect("any key length");
+    mac.update(format!("link:{project}:{generation}").as_bytes());
+    hex::encode(&mac.finalize().into_bytes()[..16])
+}
+
+// ---------- Me ----------
+
+pub async fn me(State(state): State<AppState>, headers: HeaderMap) -> Result<Json<Value>> {
+    let id = user(&state, &headers).await?;
+    let (email, name): (String, String) = sqlx::query_as(&format!(
+        "select u.email, {DISPLAY} from users u where u.id = $1::uuid"
+    ))
+    .bind(&id)
+    .fetch_one(state.db()?)
+    .await?;
+    Ok(Json(json!({ "id": id, "email": email, "name": name })))
+}
+
+#[derive(Deserialize)]
+pub struct MePatch {
+    name: String,
+}
+
+pub async fn patch_me(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<MePatch>,
+) -> Result<StatusCode> {
+    let id = user(&state, &headers).await?;
+    let name = req.name.trim();
+    if name.chars().count() > 64 {
+        return Err(bad("name too long"));
+    }
+    sqlx::query("update users set name = $2 where id = $1::uuid")
+        .bind(&id)
+        .bind(name)
+        .execute(state.db()?)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+// ---------- Projects ----------
+
+#[derive(Deserialize)]
+pub struct ListQuery {
+    #[serde(default)]
+    filter: String,
+}
+
+pub async fn list(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<ListQuery>,
+) -> Result<Json<Value>> {
+    let id = user(&state, &headers).await?;
+    let filter = match q.filter.as_str() {
+        "" | "mine" => "mine",
+        "shared" => "shared",
+        "trash" => "trash",
+        _ => return Err(bad("bad filter")),
+    };
+    type Row = (
+        String,
+        String,
+        i64,
+        Option<i64>,
+        String,
+        String,
+        Vec<String>,
+    );
+    let rows: Vec<Row> = sqlx::query_as(&format!(
+        "select p.id::text, p.name,
+                (extract(epoch from p.edited_at) * 1000)::bigint,
+                (extract(epoch from p.trashed_at) * 1000)::bigint,
+                coalesce(m.role::text, case l.mode when 'edit' then 'editor'
+                         when 'comment' then 'commenter' else 'viewer' end),
+                (select {DISPLAY} from users u where u.id = p.owner),
+                array(select {DISPLAY} from members mm join users u on u.id = mm.\"user\"
+                      where mm.project = p.id order by mm.role, u.name limit 5)
+         from projects p
+         left join members m on m.project = p.id and m.\"user\" = $1::uuid
+         left join link_users lu on lu.project = p.id and lu.\"user\" = $1::uuid
+         left join share_links l on l.project = p.id and l.mode <> 'off' and lu.\"user\" is not null
+         where (m.\"user\" is not null or l.project is not null)
+           and case $2
+                 when 'trash' then p.trashed_at is not null and p.owner = $1::uuid
+                 when 'mine' then p.trashed_at is null and p.owner = $1::uuid
+                 else p.trashed_at is null and p.owner <> $1::uuid
+               end
+         order by p.edited_at desc
+         limit 500"
+    ))
+    .bind(&id)
+    .bind(filter)
+    .fetch_all(state.db()?)
+    .await?;
+    let out: Vec<Value> = rows
+        .into_iter()
+        .map(|(id, name, edited, trashed, role, owner, people)| {
+            json!({ "id": id, "name": name, "editedAt": edited, "trashedAt": trashed,
+                    "role": role, "owner": owner, "people": people })
+        })
+        .collect();
+    Ok(Json(json!({ "projects": out })))
+}
+
+#[derive(Deserialize)]
+pub struct NewProject {
+    #[serde(default)]
+    name: String,
+}
+
+pub async fn create(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<NewProject>,
+) -> Result<Json<Value>> {
+    let id = user(&state, &headers).await?;
+    let name = match req.name.trim() {
+        "" => "Untitled project",
+        n => n,
+    };
+    if name.chars().count() > NAME_MAX {
+        return Err(bad("name too long"));
+    }
+    let db = state.db()?;
+    let mut tx = db.begin().await?;
+    let project: String = sqlx::query_scalar(
+        "insert into projects (owner, name) values ($1::uuid, $2) returning id::text",
+    )
+    .bind(&id)
+    .bind(name)
+    .fetch_one(&mut *tx)
+    .await?;
+    sqlx::query(
+        "insert into members (project, \"user\", role) values ($1::uuid, $2::uuid, 'owner')",
+    )
+    .bind(&project)
+    .bind(&id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(Json(json!({ "id": project, "name": name })))
+}
+
+pub async fn get(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(project): Path<String>,
+) -> Result<Json<Value>> {
+    let (me, role) = access(&state, &headers, &project).await?;
+    let db = state.db()?;
+    let (name, owner): (String, String) =
+        sqlx::query_as("select name, owner::text from projects where id = $1::uuid")
+            .bind(&project)
+            .fetch_one(db)
+            .await?;
+    // Names for everyone (comments and avatars); emails for members only.
+    let people: Vec<(String, String, String, String)> = sqlx::query_as(&format!(
+        "select u.id::text, {DISPLAY}, u.email, m.role::text from members m
+         join users u on u.id = m.\"user\" where m.project = $1::uuid
+         union all
+         select u.id::text, {DISPLAY}, u.email, 'link' from link_users lu
+         join users u on u.id = lu.\"user\"
+         where lu.project = $1::uuid
+           and not exists (select 1 from members m where m.project = lu.project and m.\"user\" = lu.\"user\")
+         order by 4, 2"
+    ))
+    .bind(&project)
+    .fetch_all(db)
+    .await?;
+    let member = role.edits();
+    let people: Vec<Value> = people
+        .into_iter()
+        .map(|(id, name, email, role)| {
+            json!({ "id": id, "name": name, "email": if member { email } else { String::new() }, "role": role })
+        })
+        .collect();
+    let mut out = json!({
+        "id": project, "name": name, "owner": owner, "role": role.as_str(),
+        "me": me, "people": people,
+    });
+    if role.edits() {
+        let invites: Vec<(String, String)> = sqlx::query_as(
+            "select email, role::text from invites where project = $1::uuid and expires_at > now() order by email",
+        )
+        .bind(&project)
+        .fetch_all(db)
+        .await?;
+        out["invites"] = json!(invites
+            .into_iter()
+            .map(|(email, role)| json!({ "email": email, "role": role }))
+            .collect::<Vec<_>>());
+        let link: Option<(String, i32)> = sqlx::query_as(
+            "select mode::text, generation from share_links where project = $1::uuid",
+        )
+        .bind(&project)
+        .fetch_optional(db)
+        .await?;
+        let (mode, generation) = link.unwrap_or(("off".into(), 0));
+        let token = match (mode.as_str(), state.media_secret.as_deref()) {
+            ("off", _) | (_, None) => None,
+            (_, Some(secret)) => Some(link_token(secret, &project, generation)),
+        };
+        out["link"] = json!({ "mode": mode, "token": token });
+    }
+    Ok(Json(out))
+}
+
+#[derive(Deserialize)]
+pub struct ProjectPatch {
+    name: Option<String>,
+    trashed: Option<bool>,
+}
+
+pub async fn patch(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(project): Path<String>,
+    Json(req): Json<ProjectPatch>,
+) -> Result<StatusCode> {
+    if !is_uuid(&project) {
+        return Err(bad("bad project"));
+    }
+    let id = user(&state, &headers).await?;
+    let db = state.db()?;
+    // The owner can still reach a trashed project, to restore it.
+    let owner: Option<String> =
+        sqlx::query_scalar("select owner::text from projects where id = $1::uuid")
+            .bind(&project)
+            .fetch_optional(db)
+            .await?;
+    let is_owner = owner.as_deref() == Some(id.as_str());
+    if let Some(name) = &req.name {
+        let name = name.trim();
+        if name.is_empty() || name.chars().count() > NAME_MAX {
+            return Err(bad("bad name"));
+        }
+        if !is_owner {
+            let (_, role) = access(&state, &headers, &project).await?;
+            if !role.edits() {
+                return Err(forbidden("editors only"));
+            }
+        }
+        sqlx::query("update projects set name = $2 where id = $1::uuid")
+            .bind(&project)
+            .bind(name)
+            .execute(db)
+            .await?;
+    }
+    if let Some(trashed) = req.trashed {
+        if !is_owner {
+            return Err(forbidden("owner only"));
+        }
+        sqlx::query(
+            "update projects set trashed_at = case when $2 then now() end where id = $1::uuid",
+        )
+        .bind(&project)
+        .bind(trashed)
+        .execute(db)
+        .await?;
+        notify_roles(db, &project).await?;
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+// ---------- People ----------
+
+fn grantable(role: &str) -> Result<&str> {
+    match role {
+        "editor" | "commenter" | "viewer" => Ok(role),
+        _ => Err(bad("role must be editor, commenter or viewer")),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct AddMember {
+    email: String,
+    role: String,
+}
+
+pub async fn add_member(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(project): Path<String>,
+    Json(req): Json<AddMember>,
+) -> Result<Json<Value>> {
+    let (me, role) = access(&state, &headers, &project).await?;
+    // Owner and editors invite, up to editor (PUX 3.1, CD-88).
+    if !role.edits() {
+        return Err(forbidden("editors only"));
+    }
+    let new_role = grantable(&req.role)?;
+    let email = req.email.trim().to_lowercase();
+    if email.len() > 254 || !email.contains('@') || email.contains(char::is_whitespace) {
+        return Err(bad("bad email"));
+    }
+    let db = state.db()?;
+    let known: Option<String> = sqlx::query_scalar(
+        "select id::text from users where lower(email) = $1 and deleted_at is null",
+    )
+    .bind(&email)
+    .fetch_optional(db)
+    .await?;
+    let status = if let Some(user) = known {
+        // An existing member keeps a higher role; the owner stays owner.
+        sqlx::query(
+            "insert into members (project, \"user\", role) values ($1::uuid, $2::uuid, $3::role)
+             on conflict (project, \"user\") do update set role = excluded.role
+             where members.role <> 'owner'",
+        )
+        .bind(&project)
+        .bind(&user)
+        .bind(new_role)
+        .execute(db)
+        .await?;
+        notify_roles(db, &project).await?;
+        "added"
+    } else {
+        let mut token = [0u8; 16];
+        getrandom(&mut token);
+        sqlx::query(
+            "insert into invites (token_hash, project, email, role, invited_by, expires_at)
+             values ($1, $2::uuid, $3, $4::role, $5::uuid, now() + interval '14 days')
+             on conflict (project, lower(email)) do update
+               set role = excluded.role, invited_by = excluded.invited_by, expires_at = excluded.expires_at",
+        )
+        .bind(link_hash(&hex::encode(token)))
+        .bind(&project)
+        .bind(&email)
+        .bind(new_role)
+        .bind(me.as_deref())
+        .execute(db)
+        .await?;
+        "invited"
+    };
+    Ok(Json(json!({ "status": status })))
+}
+
+/// 128 random bits from the OS.
+fn getrandom(out: &mut [u8; 16]) {
+    use std::io::Read;
+    if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
+        if f.read_exact(out).is_ok() {
+            return;
+        }
+    }
+    panic!("no OS randomness");
+}
+
+#[derive(Deserialize)]
+pub struct RolePatch {
+    role: String,
+}
+
+pub async fn patch_member(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((project, member)): Path<(String, String)>,
+    Json(req): Json<RolePatch>,
+) -> Result<StatusCode> {
+    let (_, role) = access(&state, &headers, &project).await?;
+    if role != Role::Owner {
+        return Err(forbidden("owner only"));
+    }
+    if !is_uuid(&member) {
+        return Err(bad("bad user"));
+    }
+    let new_role = grantable(&req.role)?;
+    let db = state.db()?;
+    sqlx::query(
+        "update members set role = $3::role
+         where project = $1::uuid and \"user\" = $2::uuid and role <> 'owner'",
+    )
+    .bind(&project)
+    .bind(&member)
+    .bind(new_role)
+    .execute(db)
+    .await?;
+    notify_roles(db, &project).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// The owner removes anyone else; anyone else can leave.
+pub async fn remove_member(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((project, member)): Path<(String, String)>,
+) -> Result<StatusCode> {
+    let (me, role) = access(&state, &headers, &project).await?;
+    if !is_uuid(&member) {
+        return Err(bad("bad user"));
+    }
+    if role != Role::Owner && me.as_deref() != Some(member.as_str()) {
+        return Err(forbidden("owner only"));
+    }
+    let db = state.db()?;
+    sqlx::query(
+        "delete from members where project = $1::uuid and \"user\" = $2::uuid and role <> 'owner'",
+    )
+    .bind(&project)
+    .bind(&member)
+    .execute(db)
+    .await?;
+    sqlx::query("delete from link_users where project = $1::uuid and \"user\" = $2::uuid")
+        .bind(&project)
+        .bind(&member)
+        .execute(db)
+        .await?;
+    notify_roles(db, &project).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn remove_invite(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((project, email)): Path<(String, String)>,
+) -> Result<StatusCode> {
+    let (_, role) = access(&state, &headers, &project).await?;
+    if !role.edits() {
+        return Err(forbidden("editors only"));
+    }
+    sqlx::query("delete from invites where project = $1::uuid and lower(email) = lower($2)")
+        .bind(&project)
+        .bind(&email)
+        .execute(state.db()?)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+// ---------- Share link (CD-89) ----------
+
+#[derive(Deserialize)]
+pub struct LinkPut {
+    mode: String,
+}
+
+async fn set_link(state: &AppState, project: &str, mode: &str, reset: bool) -> Result<Json<Value>> {
+    let secret = link_secret(state)?.to_string();
+    let db = state.db()?;
+    let mut tx = db.begin().await?;
+    let generation: i32 = sqlx::query_scalar(
+        "insert into share_links (project, mode, token_hash, generation)
+         values ($1::uuid, coalesce($2::link_mode, 'off'), '', 1)
+         on conflict (project) do update
+           set mode = coalesce($2::link_mode, share_links.mode),
+               generation = share_links.generation + case when $3 then 1 else 0 end
+         returning generation",
+    )
+    .bind(project)
+    .bind(if mode.is_empty() { None } else { Some(mode) })
+    .bind(reset)
+    .fetch_one(&mut *tx)
+    .await?;
+    let token = link_token(&secret, project, generation);
+    sqlx::query("update share_links set token_hash = $2 where project = $1::uuid")
+        .bind(project)
+        .bind(link_hash(&token))
+        .execute(&mut *tx)
+        .await?;
+    if reset {
+        // People who came through the old link lose that access.
+        sqlx::query("delete from link_users where project = $1::uuid")
+            .bind(project)
+            .execute(&mut *tx)
+            .await?;
+    }
+    let mode: String =
+        sqlx::query_scalar("select mode::text from share_links where project = $1::uuid")
+            .bind(project)
+            .fetch_one(&mut *tx)
+            .await?;
+    tx.commit().await?;
+    notify_roles(db, project).await?;
+    let token = (mode != "off").then_some(token);
+    Ok(Json(json!({ "mode": mode, "token": token })))
+}
+
+pub async fn put_link(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(project): Path<String>,
+    Json(req): Json<LinkPut>,
+) -> Result<Json<Value>> {
+    let (_, role) = access(&state, &headers, &project).await?;
+    if role != Role::Owner {
+        return Err(forbidden("owner only"));
+    }
+    if !matches!(req.mode.as_str(), "off" | "view" | "comment" | "edit") {
+        return Err(bad("bad mode"));
+    }
+    set_link(&state, &project, &req.mode, false).await
+}
+
+pub async fn reset_link(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(project): Path<String>,
+) -> Result<Json<Value>> {
+    let (_, role) = access(&state, &headers, &project).await?;
+    if role != Role::Owner {
+        return Err(forbidden("owner only"));
+    }
+    set_link(&state, &project, "", true).await
+}
+
+// ---------- Versions (section 8) ----------
+
+pub async fn versions(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(project): Path<String>,
+) -> Result<Json<Value>> {
+    access(&state, &headers, &project).await?;
+    type Row = (
+        String,
+        String,
+        Option<String>,
+        Option<String>,
+        String,
+        i64,
+        i64,
+        Vec<String>,
+    );
+    // CD-74: auto versions older than 30 days thin to the last one per day.
+    let rows: Vec<Row> = sqlx::query_as(&format!(
+        "select v.id::text, v.kind, v.label, v.note, v.summary,
+                (extract(epoch from v.created_at) * 1000)::bigint, v.seq,
+                array(select {DISPLAY} from users u where u.id = any(v.authors))
+         from versions v
+         where v.project = $1::uuid
+           and (v.kind <> 'auto' or v.created_at > now() - interval '30 days'
+                or v.id in (select distinct on (date_trunc('day', created_at)) id from versions
+                            where project = $1::uuid and kind = 'auto'
+                            order by date_trunc('day', created_at), created_at desc))
+         order by v.created_at desc
+         limit 1000"
+    ))
+    .bind(&project)
+    .fetch_all(state.db()?)
+    .await?;
+    let out: Vec<Value> = rows
+        .into_iter()
+        .map(|(id, kind, name, note, summary, at, seq, authors)| {
+            json!({ "id": id, "kind": kind, "name": name, "note": note, "summary": summary,
+                    "at": at, "seq": seq, "authors": authors })
+        })
+        .collect();
+    Ok(Json(json!({ "versions": out })))
+}
+
+#[derive(Deserialize)]
+pub struct NewVersion {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    note: String,
+    /// "named" (Save version, PUX-141) or "restore" (after a restore, CD-72).
+    #[serde(default)]
+    kind: String,
+}
+
+pub async fn create_version(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(project): Path<String>,
+    Json(req): Json<NewVersion>,
+) -> Result<Json<Value>> {
+    let (me, role) = access(&state, &headers, &project).await?;
+    if !role.edits() {
+        return Err(forbidden("editors only"));
+    }
+    let kind = match req.kind.as_str() {
+        "" | "named" => "named",
+        "restore" => "restore",
+        _ => return Err(bad("bad kind")),
+    };
+    let name = req.name.trim();
+    if name.chars().count() > NAME_MAX || req.note.chars().count() > 1000 {
+        return Err(bad("too long"));
+    }
+    if kind == "named" && name.is_empty() {
+        return Err(bad("name required"));
+    }
+    let db = state.db()?;
+    let id: String = sqlx::query_scalar(&format!(
+        "insert into versions (project, seq, kind, label, note, created_by, authors, summary)
+         select $1::uuid,
+                (select coalesce(max(seq), 0) from update_log where project = $1::uuid and doc = 'project'),
+                $2, nullif($3, ''), nullif($4, ''), $5::uuid, array[$5::uuid],
+                (select {DISPLAY} from users u where u.id = $5::uuid)
+         returning id::text"
+    ))
+    .bind(&project)
+    .bind(kind)
+    .bind(name)
+    .bind(req.note.trim())
+    .bind(me.as_deref())
+    .fetch_one(db)
+    .await?;
+    Ok(Json(json!({ "id": id })))
+}
+
+/// State-only snapshot of the project doc as it was at the version (CD-71).
+pub async fn version_snapshot(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((project, version)): Path<(String, String)>,
+) -> Result<Response> {
+    access(&state, &headers, &project).await?;
+    if !is_uuid(&version) {
+        return Err(bad("bad version"));
+    }
+    let db = state.db()?;
+    let seq: Option<i64> =
+        sqlx::query_scalar("select seq from versions where id = $1::uuid and project = $2::uuid")
+            .bind(&version)
+            .bind(&project)
+            .fetch_optional(db)
+            .await?;
+    let seq = seq.ok_or(ApiError(StatusCode::NOT_FOUND, "no such version"))?;
+    let rows: Vec<Vec<u8>> = sqlx::query_scalar(
+        "select bytes from update_log where project = $1::uuid and doc = 'project' and seq <= $2 order by seq",
+    )
+    .bind(&project)
+    .bind(seq)
+    .fetch_all(db)
+    .await?;
+    let bytes = tokio::task::spawn_blocking(move || -> std::result::Result<Vec<u8>, String> {
+        let doc = loro::LoroDoc::new();
+        if !rows.is_empty() {
+            doc.import_batch(&rows).map_err(|e| e.to_string())?;
+        }
+        doc.export(loro::ExportMode::state_only(None))
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "snapshot"))?
+    .map_err(|e| {
+        tracing::error!("snapshot: {e}");
+        ApiError(StatusCode::INTERNAL_SERVER_ERROR, "snapshot")
+    })?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/octet-stream"),
+            (header::CACHE_CONTROL, "private, max-age=86400"),
+        ],
+        bytes,
+    )
+        .into_response())
+}
+
+/// Takes the restore lock for 30 s (CD-72). 409 names who holds it.
+pub async fn lock_restore(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(project): Path<String>,
+) -> Result<Response> {
+    let (me, role) = access(&state, &headers, &project).await?;
+    if !role.edits() {
+        return Err(forbidden("editors only"));
+    }
+    let db = state.db()?;
+    let got: Option<String> = sqlx::query_scalar(
+        "insert into restore_locks (project, \"user\", until) values ($1::uuid, $2::uuid, now() + interval '30 seconds')
+         on conflict (project) do update set \"user\" = excluded.\"user\", until = excluded.until
+           where restore_locks.until < now() or restore_locks.\"user\" = excluded.\"user\"
+         returning \"user\"::text",
+    )
+    .bind(&project)
+    .bind(me.as_deref())
+    .fetch_optional(db)
+    .await?;
+    if got.is_some() {
+        return Ok(StatusCode::NO_CONTENT.into_response());
+    }
+    let by: String = sqlx::query_scalar(&format!(
+        "select {DISPLAY} from restore_locks l join users u on u.id = l.\"user\" where l.project = $1::uuid"
+    ))
+    .bind(&project)
+    .fetch_one(db)
+    .await?;
+    Ok((
+        StatusCode::CONFLICT,
+        Json(json!({ "error": "busy", "by": by })),
+    )
+        .into_response())
+}
+
+pub async fn unlock_restore(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(project): Path<String>,
+) -> Result<StatusCode> {
+    let (me, _) = access(&state, &headers, &project).await?;
+    sqlx::query("delete from restore_locks where project = $1::uuid and \"user\" = $2::uuid")
+        .bind(&project)
+        .bind(me.as_deref())
+        .execute(state.db()?)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
