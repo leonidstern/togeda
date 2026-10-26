@@ -1,0 +1,310 @@
+// DAW Bridge client (main thread): finds the bridge app on this computer,
+// pairs, keeps each track's plug-in chain on the bridge in step with the
+// project, and turns the engine's links on for tracks whose chain is
+// running. Audio flows in ./worker.ts, never here.
+//
+// Safari only reaches the bridge over wss (it blocks ws:// to 127.0.0.1 from
+// https pages), so we try wss first; Chrome can fall back to ws.
+
+import type { DawArrange } from "../engine";
+import type { FxSlot, Model } from "../model";
+import type { FromWorker, LinkStats, ToWorker } from "./worker";
+
+const PORT = 47800;
+const URLS = [`wss://127.0.0.1:${PORT}/v1`, `ws://127.0.0.1:${PORT}/v1`];
+const LINKS = 16;              // daw::kBridgeLinks
+const STORE = "daw.bridge";    // pairing for this origin: { id, token }
+
+export type PluginInfo = { id: string; format: string; name: string; vendor: string; version: string; category: string };
+export type SlotStatus = { key: string; plugin: string; name?: string; status: string; error?: string; warning?: string;
+  latency?: number; editor?: boolean };
+export type Param = { i: number; id: string; name: string; unit: string; v: number; text: string; steps: number };
+export type BridgeState = "off" | "connecting" | "unreachable" | "pairing" | "ready";
+
+const hexBytes = (h: string) => new Uint8Array(h.match(/../g)!.map((x) => parseInt(x, 16)));
+const toHex = (b: ArrayBuffer) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
+async function hmac(tokenHex: string, text: string): Promise<string> {
+  const key = await crypto.subtle.importKey("raw", hexBytes(tokenHex), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return toHex(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(text)));
+}
+const isSafari = () => /^((?!chrome|android|crios|fxios).)*safari/i.test(navigator.userAgent);
+
+export class BridgeClient {
+  state: BridgeState = "off";
+  message = "";
+  url = "";
+  version = "";
+  plugins: PluginInfo[] = [];
+  chains = new Map<string, { stream: number; latency: number; slots: SlotStatus[] }>();
+  params = new Map<string, Param[]>();     // "track|key"
+  editors = new Set<string>();             // "track|key" with an open native window
+  links = new Map<string, number>();       // track id -> engine link
+  linkStats: LinkStats[] = [];
+  bridgeStats: { cpu: number; tracks: { track: string; load: number; latency: number; backlog: number }[] } | null = null;
+  traffic = { sentKBs: 0, recvKBs: 0 };
+  /** Saves a plug-in's settings into the project (main.ts writes the model). */
+  onState: (track: string, key: string, plugin: string, data: string) => void = () => {};
+  onChange: () => void = () => {};
+
+  private worker: Worker | null = null;
+  private nonce = "";
+  private sent = new Map<string, string>();  // track -> chain signature last sent
+  private on = new Set<number>();            // links switched on in the engine
+  private stateTimers = new Map<string, number>();
+  private mod: DawArrange | null = null;
+
+  /** Call once the engine has loaded. */
+  attach(mod: DawArrange) {
+    this.mod = mod;
+  }
+
+  private change(state?: BridgeState, message?: string) {
+    if (state) this.state = state;
+    if (message !== undefined) this.message = message;
+    this.onChange();
+  }
+
+  /** Looks for the bridge; pairs if this browser is already known to it. */
+  async connect() {
+    if (!this.mod) return this.change("unreachable", "The audio engine hasn't loaded.");
+    this.change("connecting", "");
+    // A first socket on the page: Chrome shows its local-network prompt for
+    // the page, then the worker's socket is allowed too.
+    let url = "";
+    for (const u of URLS) {
+      if (await probe(u)) { url = u; break; }
+    }
+    if (!url) {
+      return this.change("unreachable", isSafari()
+        ? "Safari can't reach DAW Bridge. Open DAW Bridge, click “Trust for Safari…” once, then Connect again."
+        : "Can't reach DAW Bridge. Is it running? If your browser asked about apps on this device, allow it.");
+    }
+    this.url = url;
+    if (!this.worker) {
+      this.worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
+      this.worker.onmessage = (e: MessageEvent<FromWorker>) => this.fromWorker(e.data);
+      this.post({ type: "init", buffer: this.mod.HEAPU8.buffer as SharedArrayBuffer, links: this.mod._daw_bridge_links(),
+        linkSize: this.mod._daw_bridge_link_size() });
+    }
+    this.post({ type: "connect", url });
+  }
+
+  disconnect() {
+    this.post({ type: "close" });
+    this.change("off", "");
+  }
+
+  async pair(code: string) {
+    this.send({ t: "pair", code: code.replace(/\D/g, ""), name: browserName() });
+  }
+
+  private post(m: ToWorker) { this.worker?.postMessage(m); }
+  send(msg: Record<string, unknown>) { this.post({ type: "json", msg }); }
+
+  private async fromWorker(m: FromWorker) {
+    if (m.type === "open") return;
+    if (m.type === "closed") {
+      const was = this.state;
+      this.state = was === "off" ? "off" : "unreachable";
+      this.chains.clear();
+      this.sent.clear();
+      this.syncLinks();
+      return this.change(undefined, was === "off" ? "" : "DAW Bridge closed the connection. Tracks play without their plug-ins.");
+    }
+    if (m.type === "stats") {
+      this.linkStats = m.links;
+      this.traffic = { sentKBs: m.sentKBs, recvKBs: m.recvKBs };
+      return this.onChange();
+    }
+    const msg = m.msg;
+    switch (msg.t) {
+      case "hello": {
+        this.nonce = String(msg.nonce);
+        this.version = String(msg.version ?? "");
+        const saved = loadPairing();
+        if (!saved) return this.change("pairing", "");
+        const mine = toHex(crypto.getRandomValues(new Uint8Array(16)).buffer);
+        this.pending = { token: saved.token, nonce: mine };
+        this.send({ t: "auth", id: saved.id, nonce: mine, mac: await hmac(saved.token, `client|${this.nonce}|${mine}`) });
+        return;
+      }
+      case "paired":
+        localStorage.setItem(STORE, JSON.stringify({ id: msg.id, token: msg.token }));
+        this.pending = null;
+        return;
+      case "ready": {
+        // The bridge proves it holds our token: not some other app on the port (security critique 9).
+        if (this.pending && msg.mac !== await hmac(this.pending.token, `bridge|${this.pending.nonce}|${this.nonce}`)) {
+          this.disconnect();
+          return this.change("unreachable", "Something else is answering on DAW Bridge's port. Quit it and start DAW Bridge.");
+        }
+        this.pending = null;
+        this.change("ready", "");
+        this.send({ t: "plugins" });
+        return;
+      }
+      case "plugins":
+        this.plugins = (msg.list as PluginInfo[]) ?? [];
+        return this.onChange();
+      case "chain": {
+        const track = String(msg.track);
+        this.chains.set(track, { stream: Number(msg.stream), latency: Number(msg.latency), slots: msg.slots as SlotStatus[] });
+        this.syncLinks();
+        return this.onChange();
+      }
+      case "latency": {
+        const c = this.chains.get(String(msg.track));
+        if (c) c.latency = Number(msg.samples);
+        return this.onChange();
+      }
+      case "params":
+        this.params.set(`${msg.track}|${msg.key}`, msg.list as Param[]);
+        return this.onChange();
+      case "param": {
+        const p = this.params.get(`${msg.track}|${msg.key}`)?.find((x) => x.i === msg.i);
+        if (p) { p.v = Number(msg.v); p.text = String(msg.text); }
+        return this.onChange();
+      }
+      case "dirty":
+        return this.saveSoon(String(msg.track), String(msg.key));
+      case "state":
+        return this.onState(String(msg.track), String(msg.key), String(msg.plugin), String(msg.data));
+      case "editor": {
+        const k = `${msg.track}|${msg.key}`;
+        msg.open ? this.editors.add(k) : this.editors.delete(k);
+        return this.onChange();
+      }
+      case "stats":
+        this.bridgeStats = msg as unknown as BridgeClient["bridgeStats"];
+        return this.onChange();
+      case "error":
+        if (msg.code === "unpaired") {
+          localStorage.removeItem(STORE);
+          return this.change("pairing", "DAW Bridge doesn't know this browser any more. Pair again.");
+        }
+        if (msg.code === "bad-code") return this.change("pairing", String(msg.message ?? "Wrong code."));
+        if (msg.message) this.change(undefined, String(msg.message));
+        return;
+    }
+  }
+  private pending: { token: string; nonce: string } | null = null;
+
+  /** Sends changed chains to the bridge. Call after model changes. */
+  sync(model: Model, project: string, projectName: string) {
+    if (this.state !== "ready") return;
+    const want = new Map<string, string>();
+    for (const t of model.tracks()) {
+      if (!t.fx.length) continue;
+      const sig = JSON.stringify(t.fx.map((s) => [s.key, s.plugin, s.bypass]));
+      want.set(t.id, sig);
+      if (this.sent.get(t.id) === sig) continue;
+      this.send({ t: "chain", track: t.id, trackName: t.name, project, projectName, rate: 48000,
+        slots: t.fx.map((s: FxSlot) => ({ key: s.key, plugin: s.plugin, bypass: s.bypass, state: s.state, by: s.by })) });
+    }
+    for (const id of this.sent.keys()) {
+      if (want.has(id)) continue;
+      this.send({ t: "unchain", track: id });
+      this.chains.delete(id);
+    }
+    this.sent = want;
+    // Engine links for every track with a chain; free ones are reused.
+    let changed = false;
+    for (const id of [...this.links.keys()]) if (!want.has(id)) { this.links.delete(id); changed = true; }
+    for (const id of want.keys()) {
+      if (this.links.has(id)) continue;
+      const used = new Set(this.links.values());
+      const k = [...Array(LINKS).keys()].find((i) => !used.has(i));
+      if (k === undefined) break; // more plug-in tracks than links: the rest play dry
+      this.links.set(id, k);
+      changed = true;
+    }
+    if (changed) this.post({ type: "links", tracks: Object.fromEntries(this.links) });
+    this.syncLinks();
+  }
+
+  /** The engine link a track plays through, or -1 to play its clips dry. */
+  linkOf(trackId: string): number {
+    const k = this.links.get(trackId);
+    return k !== undefined && this.on.has(k) ? k : -1;
+  }
+
+  // A link is on when the bridge runs at least one plug-in of its chain.
+  private syncLinks() {
+    if (!this.mod) return;
+    const want = new Set<number>();
+    if (this.state === "ready")
+      for (const [track, k] of this.links)
+        if (this.chains.get(track)?.slots.some((s) => s.status === "ok")) want.add(k);
+    for (let k = 0; k < LINKS; k++) {
+      const on = want.has(k);
+      if (on !== this.on.has(k)) {
+        const latency = [...this.chains.entries()].find(([t]) => this.links.get(t) === k)?.[1].latency ?? 0;
+        this.mod._daw_bridge_set(k, on ? 1 : 0, 14400 + latency);
+        on ? this.on.add(k) : this.on.delete(k);
+      }
+    }
+  }
+
+  requestParams(track: string, key: string) { this.send({ t: "params", track, key }); }
+  setParam(track: string, key: string, i: number, v: number) {
+    const p = this.params.get(`${track}|${key}`)?.find((x) => x.i === i);
+    if (p) p.v = v;
+    this.send({ t: "set", track, key, i, v });
+  }
+  openEditor(track: string, key: string) { this.send({ t: "editor", track, key }); }
+  rescan() { this.send({ t: "scan" }); }
+
+  // Settings go into the project a moment after the last change (one write, not one per knob step).
+  private saveSoon(track: string, key: string) {
+    const k = `${track}|${key}`;
+    clearTimeout(this.stateTimers.get(k));
+    this.stateTimers.set(k, window.setTimeout(() => {
+      this.stateTimers.delete(k);
+      this.send({ t: "state", track, key });
+    }, 1500));
+  }
+
+  /** One line per measure, for the panel and for benchmarks. */
+  summary(): string[] {
+    const ls = this.linkStats.filter((l) => l.blocks > 0 || l.dropouts > 0);
+    if (!ls.length) return [];
+    const med = (a: number[]) => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)];
+    const ahead = ls.map((l) => l.minAheadMs).filter((x) => x >= 0);
+    const lines = [
+      `Round trip ${med(ls.map((l) => l.rtt50)).toFixed(1)} ms median, ${Math.max(...ls.map((l) => l.rtt95)).toFixed(1)} ms p95, ${Math.max(...ls.map((l) => l.rttMax)).toFixed(1)} ms max`,
+      `Dropouts ${ls.reduce((a, l) => a + l.dropouts, 0)} (dry blocks while playing), start-up ${ls.reduce((a, l) => a + l.warmup, 0)}`,
+    ];
+    if (ahead.length) lines.push(`Headroom: processed audio at least ${Math.min(...ahead).toFixed(0)} ms ahead of playback`);
+    if (this.bridgeStats) {
+      const load = this.bridgeStats.tracks.reduce((a, t) => a + t.load, 0);
+      lines.push(`DAW Bridge CPU ${this.bridgeStats.cpu.toFixed(0)}% of one core, plug-ins ${(load * 100).toFixed(1)}% of real time (${this.bridgeStats.tracks.length} chains)`);
+    }
+    lines.push(`Traffic ${(this.traffic.sentKBs / 1024).toFixed(1)} MB/s out, ${(this.traffic.recvKBs / 1024).toFixed(1)} MB/s back`);
+    return lines;
+  }
+}
+
+function probe(url: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    let ws: WebSocket;
+    try { ws = new WebSocket(url); } catch { resolve(false); return; } // Safari: ws:// from https throws
+    const done = (ok: boolean) => { clearTimeout(timer); ws.onmessage = ws.onerror = ws.onclose = null; ws.close(); resolve(ok); };
+    const timer = setTimeout(() => done(false), 4000);
+    ws.onmessage = (e) => done(typeof e.data === "string" && e.data.includes('"hello"'));
+    ws.onerror = () => done(false);
+    ws.onclose = () => done(false);
+  });
+}
+
+function loadPairing(): { id: string; token: string } | null {
+  try {
+    const p = JSON.parse(localStorage.getItem(STORE) ?? "null");
+    return p && typeof p.id === "string" && typeof p.token === "string" ? p : null;
+  } catch { return null; }
+}
+
+function browserName(): string {
+  const ua = navigator.userAgent;
+  const b = /Edg\//.test(ua) ? "Edge" : /Firefox\//.test(ua) ? "Firefox" : /Chrome\//.test(ua) ? "Chrome" : isSafari() ? "Safari" : "Browser";
+  return `${b} on ${/Mac/.test(ua) ? "Mac" : /Win/.test(ua) ? "Windows" : "this computer"}`;
+}

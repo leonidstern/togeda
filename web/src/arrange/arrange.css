@@ -182,3 +182,38 @@ body.no-sidebar #sidebar { display: none; }
 #export-dialog ul { margin: 4px 0; padding-left: 18px; }
 #export-dialog .foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 14px; }
 #export-dialog progress { flex: 1; height: 6px; accent-color: var(--accent); }
+
+/* Plug-ins panel (DAW Bridge): chain on the left, parameters on the right */
+#bottom.fx { gap: 0; }
+.fx-left { width: 52%; min-width: 360px; padding: 10px 14px; border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; overflow-y: auto; }
+.fx-right { flex: 1; min-width: 0; padding: 10px 14px; display: flex; flex-direction: column; gap: 6px; }
+.fx-conn { display: flex; align-items: center; gap: 8px; min-height: 26px; color: var(--text2); font-size: 12px; flex-wrap: wrap; }
+.fx-conn input { width: 90px; height: 24px; border: 0; border-radius: 5px; background: var(--ctl); padding: 0 8px; letter-spacing: 1px; }
+.fx-msg { color: var(--yellow); }
+.fx-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text3); flex: none; }
+.fx-dot.on { background: var(--green); }
+.fx-left h3, .fx-right h3 { margin: 0; font-size: 13px; font-weight: 600; }
+.fx-chain { display: flex; flex-direction: column; gap: 3px; }
+.fx-slot { display: flex; align-items: center; gap: 6px; padding: 4px 6px; border-radius: 6px; background: var(--head); }
+.fx-slot.sel { background: var(--seg); box-shadow: inset 0 0 0 1px var(--accent); }
+.fx-slot .nm { flex: 1; min-width: 0; display: flex; flex-direction: column; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fx-slot .nm small, .fx-result small { color: var(--text3); font-size: 10px; }
+.fx-slot .note { font-size: 11px; color: var(--text2); max-width: 190px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fx-slot.off .note { color: var(--yellow); }
+.fx-pwr { width: 22px; height: 22px; border: 0; border-radius: 11px; padding: 0; background: var(--ctl); color: var(--text3); display: grid; place-items: center; }
+.fx-pwr[aria-pressed="true"] { background: var(--accent); color: #fff; }
+.fx-add { display: flex; gap: 6px; align-items: center; }
+.fx-add input { flex: 1; height: 24px; border: 0; border-radius: 5px; background: var(--ctl); padding: 0 8px; }
+.fx-results { display: flex; flex-direction: column; gap: 1px; max-height: 120px; overflow-y: auto; }
+.fx-result { text-align: left; border: 0; background: transparent; padding: 3px 6px; border-radius: 5px; display: flex; gap: 8px; align-items: baseline; }
+.fx-result:hover { background: var(--accent); color: #fff; }
+.fx-phead { display: flex; align-items: center; gap: 8px; }
+.fx-phead input { width: 140px; height: 22px; border: 0; border-radius: 5px; background: var(--ctl); padding: 0 8px; }
+.fx-plist { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+.fx-p { display: grid; grid-template-columns: minmax(80px, 1fr) 2fr 90px; align-items: center; gap: 8px; font-size: 12px; }
+.fx-p .pn { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text2); }
+.fx-p .pv { font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fx-p input { width: 100%; accent-color: var(--accent); }
+.fx-stats { font-size: 11px; color: var(--text3); line-height: 1.5; }
+.chip.fx { border: 0; color: var(--text); cursor: default; }
+.chip.fx.warn { background: color-mix(in srgb, var(--yellow) 35%, var(--ctl)); }
