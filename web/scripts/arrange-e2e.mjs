@@ -363,6 +363,12 @@ async function exportOnce(kind) {
 {
   await A.page.click("#view-arrange");
   const drumsT = await A.page.evaluate(() => __arrange.model.tracks().find((t) => t.name === "Drums").id);
+  // The steps before leave the track list scrolled down; Drums (the first track) is above the
+  // header viewport, where a click lands on the toolbar. Scroll back to the top first.
+  const hv = await A.page.locator("#header-viewport").boundingBox();
+  await A.page.mouse.move(hv.x + hv.width / 2, hv.y + hv.height / 2);
+  await A.page.mouse.wheel(0, -100000);
+  await A.page.waitForFunction(() => __arrange.st.scrollY === 0, null, { timeout: 5000 });
   await A.page.click(`.th[data-track="${drumsT}"] .name`);
   await A.page.waitForSelector("#bottom");
   const clip = await A.page.evaluate((t) => {
