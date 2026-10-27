@@ -14,12 +14,18 @@ import { useApp } from "./ctx";
 const toKnob = (db: number) => dbToPos(Math.min(0, db)) / 0.8;
 const fromKnob = (v: number) => (v <= 0.001 ? SEND_OFF_DB : posToDb(Math.min(1, v) * 0.8));
 
+/** As tall as a row of sends, on strips without any (returns, master), and on
+ * every strip before the first return, so adding one moves no fader (R1). */
+export function SendsRoom() {
+  return <div className="sends-room h-[44px] flex-none" aria-hidden="true" />;
+}
+
 export function Sends({ t }: { t: Track }) {
   const { model, st, act, canEdit } = useApp();
   const returns = model.returns();
-  if (!returns.length || t.kind !== "audio") return null;
+  if (!returns.length || t.kind !== "audio") return <SendsRoom />;
   return (
-    <div className="sends flex gap-[3px] justify-center" role="group" aria-label={`Sends of ${t.name}`}>
+    <div className="sends h-[44px] flex-none flex gap-[3px] justify-center" role="group" aria-label={`Sends of ${t.name}`}>
       {returns.map((r, i) => {
         const s = t.sends[r.id];
         const db = st.liveVol.get(sendKey(t.id, r.id)) ?? s?.[0] ?? SEND_OFF_DB;
@@ -33,6 +39,7 @@ export function Sends({ t }: { t: Track }) {
               className="w-[18px] h-3 border-0 rounded-[3px] p-0 text-[9px] leading-3 font-semibold bg-transparent text-text3 data-selected:bg-accent data-selected:text-white disabled:opacity-40">
               {letter}
             </ToggleButton>
+            <span className="text-[8px] leading-[10px] text-text3 tabular-nums">{db <= -60 ? "off" : Math.round(db)}</span>
           </div>
         );
       })}

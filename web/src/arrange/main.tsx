@@ -1116,7 +1116,7 @@ commands.push(
   { id: "nudge-right", label: "Move Right by Grid", group: "Edit", keys: ["ArrowRight"], run: () => nudge(1), viewer: true },
 
   { id: "new-track", label: "New Audio Track", group: "Tracks", keys: ["Mod+Alt+T"], run: newTrack },
-  { id: "new-return", label: "New Return Track", group: "Tracks", keys: [], run: addReturn, enabled: () => model.returns().length < MAX_RETURNS },
+  { id: "new-return", label: "New Return Track", group: "Tracks", keys: ["Mod+Alt+R"], run: addReturn, enabled: () => model.returns().length < MAX_RETURNS },
   { id: "track-up", label: "Select Track Above", group: "Tracks", keys: ["ArrowUp"], run: () => selectTrackBy(-1), viewer: true },
   { id: "track-down", label: "Select Track Below", group: "Tracks", keys: ["ArrowDown"], run: () => selectTrackBy(1), viewer: true },
   { id: "solo", label: "Solo Selected Track", group: "Tracks", keys: ["S"], run: () => { const t = selected(); if (t) toggleSolo(t.id); }, viewer: true },
@@ -1324,6 +1324,7 @@ function trackMenu(id: string): MenuEntry[] {
     { id: "plugins", label: "Plug-ins…", run: () => ctx.act.openFx(id) },
     "-",
     cmd("new-track"),
+    cmd("new-return"),
     { id: "delete-track", label: "Delete Track", danger: true, disabled: ro, run: () => {
       model.deleteTrack(id);
       if (st.selectedTrack === id) st.selectedTrack = null;

@@ -212,7 +212,7 @@ function TrackRow({ r, t, grab, dragging }: { r: Row; t: Track; grab: Grab; drag
   );
 }
 
-function RenameField({ name, onDone }: { name: string; onDone: (name: string | null) => void }) {
+export function RenameField({ name, onDone }: { name: string; onDone: (name: string | null) => void }) {
   const [v, setV] = useState(name);
   const done = useRef(false);
   const finish = (save: boolean) => { if (done.current) return; done.current = true; onDone(save && v.trim() ? v.trim().slice(0, 64) : null); };

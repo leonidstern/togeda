@@ -13,7 +13,8 @@ import { Fader, Pan, panLabel } from "./Controls";
 import { ClipEditor, fadesOf } from "./ClipEditor";
 import { useApp } from "./ctx";
 import { BridgeStatus, TrackView } from "./TrackView";
-import { Sends } from "./Sends";
+import { Sends, SendsRoom } from "./Sends";
+import { RenameField } from "./Headers";
 
 const emptyCls = "empty flex-1 grid place-items-center text-text3";
 const label = "text-text2 text-right";
@@ -204,11 +205,14 @@ function Strip({ id, name, color, db, pan, t }: { id: string; name: string; colo
     <div className={cx("strip-m w-[92px] flex-none rounded-[10px] bg-head flex flex-col items-center gap-[5px] px-1.5 py-[7px] relative overflow-hidden", isReturn && "return")}
       data-strip={id} onContextMenu={t ? (ev) => { ev.preventDefault(); act.trackMenu(id, ev.clientX, ev.clientY); } : undefined}>
       <span className="bar absolute inset-x-0 top-0 h-[3px]" style={{ background: color }} />
-      {isReturn
+      {t && st.renaming === id
+        ? <RenameField name={t.name} onDone={(n) => { st.renaming = null; if (n) act.rename(id, n); else act.invalidate(); }} />
+        : isReturn
         ? <Button className="nm border-0 bg-transparent p-0 text-text text-[11px] font-semibold max-w-full whitespace-nowrap overflow-hidden text-ellipsis hover:underline"
             aria-label={`${name}: plug-ins`} onPress={() => act.openFx(id)}>{name}</Button>
         : <span className="nm text-[11px] font-semibold max-w-full whitespace-nowrap overflow-hidden text-ellipsis">{name}</span>}
-      {t && <Sends t={t} />}
+      {/* Every strip keeps the sends' room, so the faders' 0 dB lines up (R1). */}
+      {t?.kind === "audio" ? <Sends t={t} /> : <SendsRoom />}
       <div className="h-5 flex items-center gap-1">{pan !== null && <><Pan id={id} pan={pan} /><span className={panLabel}>{fmtPan(pan)}</span></>}</div>
       <div className="fz flex-1 flex gap-2.5 items-stretch">
         <div className="vmeter flex gap-0.5" data-meter={id}>
@@ -218,6 +222,8 @@ function Strip({ id, name, color, db, pan, t }: { id: string; name: string; colo
         <Fader id={id} db={db} name={name} />
       </div>
       <span className="db text-center text-text2 text-[10px]">{fmtDb(db)}</span>
+      {/* The master has no M/S but keeps their room, so its 0 dB lines up too. */}
+      {!t && <div className="h-[18px] flex-none" aria-hidden="true" />}
       {t && (
         <div className="flex gap-[3px]">
           <ToggleButton className={cx(tb, "mute data-selected:bg-yellow data-selected:text-ink")} data-mute={id} isSelected={t.mute} onChange={() => act.mute(id)}>M</ToggleButton>
