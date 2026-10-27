@@ -628,6 +628,9 @@ sync.onChange((w) => {
   else if (w.presence) { dirtyPresence = true; invalidate(false); }
   if (w.status && !w.doc) ui.bump(); // save and connection status in the toolbar
 });
+media.onImportFailed((name, error) => toast(/quota|storage/i.test(error)
+  ? `Couldn't add ${name}: this browser has no more storage space for audio`
+  : `Couldn't add ${name}: ${error}`));
 media.onReady((hash) => {
   if (pendingPreview?.hash === hash && media.get(hash)) {
     const p = pendingPreview;
