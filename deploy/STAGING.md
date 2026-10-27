@@ -72,7 +72,28 @@ REST API does not expose.
 `/` is the home (sign-in and project list), `/arrange.html?project=<id>` a
 project (`&link=<token>` for share links, `&version=<id>` for a read-only
 earlier version), `/check.html` the staging check that the deploy smoke
-test opens.
+test opens, `/connect` the consent page for AI assistants (MCP).
+
+## AI assistants (MCP)
+
+The relay serves an MCP server at
+`https://relay-production-4f7a.up.railway.app/mcp` for Claude and other
+assistants: projects, song layout, and comments (list, add, reply,
+resolve), acting as the signed-in user with their roles. Supabase Auth is
+the OAuth 2.1 server; `/connect` is the consent page.
+
+One-time setup (Leo), in Supabase → Authentication → OAuth Server:
+
+1. Turn on the OAuth 2.1 server.
+2. Authorization Path: `/connect` (added to the Site URL above).
+3. Allow dynamic client registration (Claude registers itself).
+
+Check: `https://<ref>.supabase.co/.well-known/oauth-authorization-server/auth/v1`
+returns JSON instead of "OAuth server is disabled".
+
+Connect in Claude: Settings → Connectors → Add custom connector, paste the
+`/mcp` URL, then sign in and allow on the consent page. Revoke under the
+same connector, or by turning the OAuth server off.
 
 ## Open points
 

@@ -13,7 +13,7 @@ AGPL code is reading material only.
 |---|---|---|
 | `engine/` | Audio engine: native build for tests and servers, Emscripten build for the AudioWorklet | C++20, CMake |
 | `engine/src/media`, `engine/tools` | Media library (decode, SHA-256, peaks, Opus proxies, FLAC takes, latency calibration): `media.wasm` for the browser's media worker, `daw-media` for media-jobs | C++20; dr_libs (MIT-0), libopus and libFLAC (BSD) |
-| `services/relay` | Sync relay: WebSocket rooms (section 6 of collab-data) | Rust |
+| `services/relay` | Sync relay: WebSocket rooms (section 6 of collab-data); MCP server for AI assistants at `/mcp` (comments) | Rust |
 | `services/api` | REST API, runs `db/migrations` at start-up | Rust |
 | `services/media-jobs` | Upload verification, peaks, Opus proxies (runs `daw-media`) | Rust |
 | `services/common` | Shared start-up code (logging, `/healthz`, shutdown) | Rust |
@@ -46,6 +46,9 @@ PORT=8081 cargo run -p api
 psql "$DATABASE_URL" -f ../db/seeds/dev.sql
 PORT=8080 cargo run -p relay   # dev sign-in while SUPABASE_URL is unset
 cargo test                     # relay tests use DATABASE_URL when set
+# MCP (comments for AI assistants), dev sign-in by header:
+curl -s localhost:8080/mcp -H 'X-Dev-User: anna' -H 'Content-Type: application/json' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
 
 # Web app (dev server sends COOP/COEP, so SharedArrayBuffer works)
 cd web && cp .env.example .env.local && pnpm install && pnpm dev
