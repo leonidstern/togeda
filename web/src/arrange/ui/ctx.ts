@@ -16,6 +16,7 @@ import type { ImportReport } from "../dawproject/apply";
 import type { Command } from "../keys";
 import type { Engine } from "../engine";
 import type { LatencyMode } from "../latency";
+import type { LibraryFile, Preview } from "../browser";
 
 export type Presence = {
   user: string; colorIdx: number; area: "arr";
@@ -91,6 +92,28 @@ export type Ctx = {
   /** The last DAWproject import's report while its sheet is open. */
   importReport: () => ImportReport | null;
   commands: Command[];
+  /** The browser panel (ui/Browser.tsx, ../browser.ts). Item types and data are DRAG types and their payloads. */
+  browse: {
+    preview: Preview;
+    previewOn(): boolean;
+    setPreviewOn(on: boolean): void;
+    /** Plays an item, or stops it if it is the one playing. */
+    play(key: string, type: string, data: string, title?: string): void;
+    /** Adds an item to the project: on `track` at `tick`, else the selected track (or a new one) at the playhead. */
+    add(type: string, data: string, track?: string | null, tick?: number | null): void;
+    /** A drop from the panel or the desktop; false if it carried nothing for us. */
+    drop(dt: DataTransfer, track: string | null, tick: number | null): boolean;
+    selectClips(ids: string[]): void;
+    /** Files dropped on the panel: into Project Audio, not onto the timeline. */
+    importOnly(files: File[]): void;
+    library(): { files: LibraryFile[] | null; error: string; loading: boolean };
+    loadLibrary(): void;
+    /** Save to Computer: the file as it came in. */
+    save(hash: string): void;
+    /** Drag to the desktop (Chrome, Edge): readies the file, then out() gives the DownloadURL value. */
+    prepareOut(hash: string): void;
+    out(hash: string): string | null;
+  };
   act: {
     play(): void; stop(): void; record(): void; toggleLoop(): void; toggleClock(): void;
     setSnap(v: string): void; setTempo(bpm: number): void;

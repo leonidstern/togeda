@@ -200,5 +200,8 @@ jobs:
           node scripts/dawproject-e2e.mjs http://localhost:4173/
           # Sign-in (dev), sharing, comments and versions; uses the api and relay above.
           node scripts/collab-e2e.mjs http://localhost:4173/
+          # Browser panel: sections, drags, a library file reused without uploading, Save to Computer.
+          DATABASE_URL=postgres://postgres:postgres@localhost:5432/postgres \
+          node scripts/browser-e2e.mjs http://localhost:4173/
       - if: failure()
         run: cat services/relay.log services/api.log

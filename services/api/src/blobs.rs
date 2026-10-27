@@ -11,6 +11,8 @@
 //!   tokens for hashes verified in the project (CD-83).
 //! - `POST /v1/blobs/status {project, hashes}` (any role): state per hash as
 //!   this project sees it (CD-86).
+//! - `GET /v1/library`: the caller's own audio from all their projects (My
+//!   Library in the browser panel). Files claimed with a `name` land there.
 
 use std::collections::HashMap;
 
@@ -31,6 +33,8 @@ use crate::AppState;
 const TOKEN_SECONDS: u64 = 3600;
 const UPLOAD_TOKEN_SECONDS: u64 = 24 * 3600;
 const MAX_HASHES: usize = 1000;
+const LIBRARY_NAME_MAX: usize = 200;
+const LIBRARY_MAX: i64 = 2000;
 
 pub struct ApiError(pub StatusCode, pub &'static str);
 
@@ -73,6 +77,9 @@ fn secret(state: &AppState) -> Result<&str> {
 pub struct FileClaim {
     hash: String,
     size: i64,
+    /// The file's name, for the caller's library.
+    #[serde(default)]
+    name: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -124,9 +131,32 @@ pub async fn check(
         } else {
             claim(db, &req.project, &user, &f, &secret).await?
         };
+        if let (Some(name), false) = (&f.name, matches!(answer, Answer::Refused { .. })) {
+            remember(db, &user, &req.project, &f.hash, name).await?;
+        }
         out.insert(f.hash, answer);
     }
     Ok(Json(json!({ "files": out })))
+}
+
+/// Adds a file to the caller's library; the first name it came with stays.
+async fn remember(db: &PgPool, user: &str, project: &str, hash: &str, name: &str) -> Result<()> {
+    let name: String = name.trim().chars().take(LIBRARY_NAME_MAX).collect();
+    if user.is_empty() || name.is_empty() {
+        return Ok(());
+    }
+    sqlx::query(
+        "insert into library_items (\"user\", hash, name, project)
+         values ($1::uuid, decode($2, 'hex'), $3, $4::uuid)
+         on conflict do nothing",
+    )
+    .bind(user)
+    .bind(hash)
+    .bind(&name)
+    .bind(project)
+    .execute(db)
+    .await?;
+    Ok(())
 }
 
 async fn claim(
@@ -384,4 +414,59 @@ pub async fn status(
         })
         .collect();
     Ok(Json(json!({ "blobs": out })))
+}
+
+#[derive(sqlx::FromRow)]
+struct LibraryRow {
+    hash: String,
+    name: String,
+    size: i64,
+    rate: Option<i32>,
+    frames: Option<i64>,
+    project: Option<String>,
+    project_name: Option<String>,
+    added: f64,
+}
+
+/// The caller's library, newest first: files they brought in that are
+/// verified and still readable through a project they belong to (CD-80), so
+/// a check from any project they edit answers `have`. The project is where
+/// the file first came in, while the caller can still open it.
+pub async fn library(State(state): State<AppState>, headers: HeaderMap) -> Result<Json<Value>> {
+    let user = crate::projects::user(&state, &headers).await?;
+    let rows: Vec<LibraryRow> = sqlx::query_as(
+        "select encode(l.hash, 'hex') as hash, l.name, b.size, b.rate, b.frames,
+                p.id::text as project, p.name as project_name,
+                extract(epoch from l.added_at)::float8 * 1000 as added
+         from library_items l
+         join blobs b on b.hash = l.hash and b.state = 'ready'
+         left join projects p on p.id = l.project and p.trashed_at is null
+           and exists (select 1 from members m where m.project = p.id and m.\"user\" = l.\"user\")
+         where l.\"user\" = $1::uuid
+           and exists (
+             select 1 from blob_refs r
+             join members m on m.project = r.project and m.\"user\" = l.\"user\"
+             join projects q on q.id = r.project and q.trashed_at is null
+             where r.hash = l.hash and r.state = 'verified')
+         order by l.added_at desc
+         limit $2",
+    )
+    .bind(&user)
+    .bind(LIBRARY_MAX)
+    .fetch_all(state.db()?)
+    .await?;
+    let files: Vec<Value> = rows
+        .into_iter()
+        .map(|r| {
+            json!({
+                "hash": r.hash, "name": r.name, "size": r.size,
+                "seconds": match (r.rate, r.frames) {
+                    (Some(rate), Some(frames)) if rate > 0 => Some(frames as f64 / rate as f64),
+                    _ => None,
+                },
+                "project": r.project, "projectName": r.project_name, "added": r.added.round() as i64,
+            })
+        })
+        .collect();
+    Ok(Json(json!({ "files": files })))
 }

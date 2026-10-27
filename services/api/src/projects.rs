@@ -62,7 +62,7 @@ async fn user_opt(state: &AppState, headers: &HeaderMap) -> Result<Option<String
         .map_err(|_| ApiError(StatusCode::UNAUTHORIZED, "sign in"))
 }
 
-async fn user(state: &AppState, headers: &HeaderMap) -> Result<String> {
+pub(crate) async fn user(state: &AppState, headers: &HeaderMap) -> Result<String> {
     user_opt(state, headers)
         .await?
         .ok_or(ApiError(StatusCode::UNAUTHORIZED, "sign in"))
