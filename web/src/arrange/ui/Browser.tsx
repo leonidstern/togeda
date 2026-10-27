@@ -5,10 +5,11 @@
 // Click previews, double-click or Return adds, drag onto a track or empty
 // space. Data and preview: ../browser.ts; drops: main.tsx.
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "react-aria-components";
 import { useSignal } from "../../ui/store";
 import { cx, Push } from "../../ui/kit";
+import { Icon, type IconName } from "../../ui/Icon";
 import {
   DRAG, addPlace, bridgeFolder, fmtLength, jamDrag, loadPlaces, matches, placeFiles, placesSupported,
   projectAudio, recordings, removePlace, when, type Entry, type Folder, type Place, type Section,
@@ -19,14 +20,14 @@ import { BridgeStatus } from "./TrackView";
 
 // ---------- Rows ----------
 
-type Icon = "wave" | "jam" | "plug" | "folder" | "person";
+type RowIcon = "wave" | "jam" | "plug" | "folder" | "person";
 /** One line in a list: a group header (`group`) or an item. */
 type Item = {
   key: string;
   group?: string;            // header text; nothing else applies
   count?: string;            // header's right side
   title: string; sub?: string; len?: string;
-  icon?: Icon; color?: string; initial?: string;
+  icon?: RowIcon; color?: string; initial?: string;
   dim?: boolean; indent?: boolean;
   open?: boolean; toggle?: () => void; // disclosure
   type?: string; data?: string;        // DRAG type and payload: drag, preview, add
@@ -36,28 +37,9 @@ type Item = {
   tag?: string;                        // plug-in format
 };
 
-const ICONS: Record<Icon, ReactNode> = {
-  wave: <path d="M2 7v2M5 4.5v7M8 2v12M11 5v6M14 7v2" />,
-  jam: <><circle cx="5.5" cy="6" r="2.25" /><circle cx="11" cy="6" r="2.25" /><path d="M1.75 13c.4-2 1.9-3.25 3.75-3.25S8.85 11 9.25 13M8.5 10.3c.7-.4 1.5-.55 2.5-.55 1.85 0 3.35 1.25 3.75 3.25" /></>,
-  plug: <path d="M6 1.5v3.5M10 1.5v3.5M3.5 5h9v3a4.5 4.5 0 0 1-9 0zM8 12.5v2" />,
-  folder: <path d="M1.75 4.5c0-.7.55-1.25 1.25-1.25h3l1.5 1.5h5.5c.7 0 1.25.55 1.25 1.25v6c0 .7-.55 1.25-1.25 1.25H3c-.7 0-1.25-.55-1.25-1.25z" />,
-  person: null,
-};
-const SECTION_ICONS: Record<Section, ReactNode> = {
-  project: ICONS.wave,
-  recordings: <><rect x="5.75" y="1.75" width="4.5" height="8" rx="2.25" /><path d="M3.5 8a4.5 4.5 0 0 0 9 0M8 12.5v2" /></>,
-  library: <path d="M3 2.5v11M6.5 2.5v11M10 3l3 10.5" />,
-  plugins: ICONS.plug,
-  places: ICONS.folder,
-};
-const glyph = (d: ReactNode, color: string, size = 15) => (
-  <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke={color} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="flex-none">{d}</svg>
-);
-const chevron = (open: boolean) => (
-  <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <path d={open ? "M3.5 6l4.5 4.5L12.5 6" : "M6 3.5l4.5 4.5L6 12.5"} />
-  </svg>
-);
+const SECTION_ICONS: Record<Section, IconName> = { project: "wave", recordings: "mic", library: "library", plugins: "plug", places: "folder" };
+const glyph = (name: IconName, color: string) => <Icon name={name} style={{ color }} />;
+const chevron = (open: boolean) => <Icon name="chevron" className={open ? "" : "-rotate-90"} />;
 
 const WIDTH_KEY = "daw.browserWidth";
 const SECTION_KEY = "daw.browserSection";
@@ -108,7 +90,7 @@ export function Browser() {
     const date = new Date(j.started);
     return [
       { key: k, title: `${date.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })}, ${date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`,
-        sub: `${j.players.length} player${j.players.length === 1 ? "" : "s"} · ${fmtLength(j.frames)}`, icon: "jam" as Icon, color: "#0a84ff",
+        sub: `${j.players.length} player${j.players.length === 1 ? "" : "s"} · ${fmtLength(j.frames)}`, icon: "jam" as RowIcon, color: "#0a84ff",
         open: o, toggle: () => toggle(k), type: DRAG.jam, data: JSON.stringify(jamDrag(j)) },
       ...(o ? j.players.map((p): Item => ({
         key: `jp:${p.clip}`, title: p.name, len: fmtLength(p.frames), icon: "person", color: personColor(p.name),
@@ -249,9 +231,9 @@ export function Browser() {
       onDragOver={(e) => { if (e.dataTransfer.types.includes("Files") && canEdit()) { e.preventDefault(); setDropping(true); } }}
       onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDropping(false); }}
       onDrop={(e) => { setDropping(false); if (e.dataTransfer.files.length) { e.preventDefault(); browse.importOnly(Array.from(e.dataTransfer.files)); } }}>
-      <div className="h-10 flex-none flex items-center px-2.5 bg-head border-b border-line">
-        <label className="flex-1 h-[26px] flex items-center gap-1.5 pl-2 pr-1 rounded-md bg-lane text-text3 shadow-[inset_0_0_0_1px_var(--color-seg)] focus-within:shadow-[inset_0_0_0_2px_var(--color-accent)]">
-          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><circle cx="7" cy="7" r="4.75" /><path d="M10.5 10.5 14 14" /></svg>
+      <div className="h-bar flex-none flex items-center px-2.5 bg-head border-b border-line">
+        <label className="flex-1 h-ctl flex items-center gap-1 pl-1.5 pr-1 rounded-md bg-lane text-text3 shadow-[inset_0_0_0_1px_var(--color-seg)] focus-within:shadow-[inset_0_0_0_2px_var(--color-accent)]">
+          <Icon name="search" />
           <input id="browser-search" aria-label="Search the browser" placeholder="Search" value={query} spellCheck={false}
             className="flex-1 min-w-0 border-0 outline-none bg-transparent text-text text-[12px] p-0 placeholder:text-text3"
             onChange={(e) => { setQuery(e.target.value); setSel(null); }}
@@ -260,8 +242,8 @@ export function Browser() {
               if (e.key === "ArrowDown") { e.preventDefault(); document.getElementById("browser-list")?.focus(); if (selectable[0]) choose(selectable[0], true); }
             }} />
           {query && <Button aria-label="Clear search" onPress={() => setQuery("")}
-            className="size-[18px] flex-none border-0 p-0 rounded-full bg-sel text-ink grid place-items-center">
-            <svg width="8" height="8" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M2 2l6 6M8 2l-6 6" /></svg>
+            className="size-5 flex-none border-0 p-0 rounded-full bg-sel text-ink grid place-items-center">
+            <Icon name="clear" />
           </Button>}
         </label>
       </div>
@@ -273,9 +255,9 @@ export function Browser() {
           const none = results && !n;
           return (
             <button key={s} data-section={s} aria-current={on || undefined} onClick={() => setSection(s)}
-              className={cx("h-[26px] flex items-center gap-2 px-2 border-0 rounded-md text-left text-[12px]", on ? "bg-ctl text-white font-medium" : "bg-transparent text-text hover:bg-white/5", none && "text-text2")}>
+              className={cx("h-ctl flex items-center gap-2 px-2 border-0 rounded-md text-left text-[12px]", on ? "bg-ctl text-white font-medium" : "bg-transparent text-text hover:bg-white/5", none && "text-text2")}>
               {glyph(SECTION_ICONS[s], none ? "var(--color-sel)" : "var(--color-accent)")}
-              <span className="flex-1">{{ project: "Project Audio", recordings: "Recordings", library: "My Library", plugins: "Plug-ins", places: "Places" }[s]}</span>
+              <span className="lbl flex-1">{{ project: "Project Audio", recordings: "Recordings", library: "My Library", plugins: "Plug-ins", places: "Places" }[s]}</span>
               <span className={cx("text-[11px]", results ? (n ? "font-semibold text-text" : "text-text3") : on ? "text-text2" : "text-text3")}>
                 {results ? n ?? 0 : sectionCount[s]}
               </span>
@@ -296,10 +278,10 @@ export function Browser() {
         )}
         {!results && section === "library" && (
           <Button aria-label="Reload library" onPress={browse.loadLibrary} isDisabled={lib.loading}
-            className="h-5 px-2 border-0 rounded bg-seg text-text text-[11px] disabled:opacity-40">Reload</Button>
+            className="lbl h-5 px-2 border-0 rounded bg-seg text-text text-[11px] disabled:opacity-40">Reload</Button>
         )}
         {!results && section === "places" && places.canAdd && canEdit() && (
-          <Button onPress={() => void places.add()} className="h-5 px-2 border-0 rounded bg-seg text-text text-[11px]">Add Folder…</Button>
+          <Button onPress={() => void places.add()} className="lbl h-5 px-2 border-0 rounded bg-seg text-text text-[11px]">Add Folder…</Button>
         )}
       </div>
 
@@ -340,7 +322,7 @@ function Segs({ value, onChange, options }: { value: string; onChange: (v: strin
     <div role="group" className="flex gap-0.5 p-0.5 rounded-md bg-seg">
       {options.map(([v, label]) => (
         <button key={v} aria-pressed={value === v} onClick={() => onChange(v)}
-          className={cx("h-5 px-2 border-0 rounded text-[11px] font-medium whitespace-nowrap", value === v ? "bg-sel text-white shadow-[0_1px_1px_rgba(0,0,0,0.3)]" : "bg-transparent text-text")}>{label}</button>
+          className={cx("lbl h-5 px-2 border-0 rounded text-[11px] font-medium whitespace-nowrap", value === v ? "bg-sel text-white shadow-[0_1px_1px_rgba(0,0,0,0.3)]" : "bg-transparent text-text")}>{label}</button>
       ))}
     </div>
   );
@@ -354,7 +336,7 @@ function Row({ item: i, selected, playing, onSelect, onAdd, onMenu }: {
   return (
     <div id={`b-${i.key}`} role="option" aria-selected={selected} aria-expanded={i.toggle ? !!i.open : undefined}
       data-item={i.key} draggable={!!i.type}
-      className={cx("flex-none flex items-center gap-2 rounded-md pr-2 cursor-default select-none", tall ? "h-[38px]" : "h-[26px]",
+      className={cx("flex-none flex items-center gap-2 rounded-md pr-2 cursor-default select-none", tall ? "h-10" : "h-ctl",
         i.indent ? "pl-[30px]" : i.toggle ? "pl-1" : "pl-2", selected ? "bg-accent text-white" : "hover:bg-white/5")}
       onClick={onSelect} onDoubleClick={onAdd}
       onPointerEnter={() => { if (i.hash) browse.prepareOut(i.hash); }}
@@ -374,14 +356,14 @@ function Row({ item: i, selected, playing, onSelect, onAdd, onMenu }: {
       )}
       {i.icon === "person"
         ? <span className="size-[18px] flex-none rounded-full grid place-items-center text-[10px] font-bold text-ink" style={{ background: i.color }}>{(i.initial?.[0] ?? "?").toUpperCase()}</span>
-        : i.icon ? glyph(ICONS[i.icon], selected ? "#ffffff" : i.color ?? "var(--color-accent)", i.icon === "wave" ? 17 : 16) : null}
+        : i.icon ? glyph(i.icon, selected ? "#ffffff" : i.color ?? "var(--color-accent)") : null}
       <span className="flex-1 min-w-0 flex flex-col gap-px">
         <span className={cx("text-[12px] whitespace-nowrap overflow-hidden text-ellipsis", !selected && i.dim && "text-text2", i.toggle && !i.indent && !i.icon && "font-semibold")}>
           {playing && <span className="sr-only">Playing: </span>}{i.title}
         </span>
         {i.sub && <span className={cx("text-[11px] whitespace-nowrap overflow-hidden text-ellipsis", selected ? "text-white/85" : "text-text3")}>{i.sub}</span>}
       </span>
-      {playing && <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true" className="flex-none" fill="currentColor"><path d="M2 6h2v4H2zM6 3h2v10H6zM10 5h2v6h-2z" /></svg>}
+      {playing && <Icon name="bars" />}
       {i.count && <span className={cx("text-[11px]", selected ? "text-white/85" : "text-text3")}>{i.count}</span>}
       {i.tag && <span className={cx("text-[10px] font-semibold px-[5px] py-px rounded", selected ? "text-white shadow-[inset_0_0_0_1px_rgba(255,255,255,0.6)]" : "text-text2 shadow-[inset_0_0_0_1px_var(--color-ctl)]")}>{i.tag}</span>}
       {i.len && <span className={cx("text-[11px] tabular-nums", selected ? "text-white/85" : "text-text3")}>{i.len}</span>}
@@ -418,15 +400,15 @@ function PreviewBar({ current }: { current: Item | null }) {
     <div className="h-11 flex-none flex items-center gap-2 px-2.5 bg-head border-t border-line">
       <button aria-label="Preview on click" aria-pressed={on} onClick={() => browse.setPreviewOn(!on)}
         title={on ? "Preview on click is on" : "Preview on click is off"}
-        className={cx("w-7 h-[26px] flex-none border-0 rounded-md grid place-items-center", on ? "bg-accent/20 text-accent" : "bg-transparent text-text2 hover:bg-white/5")}>
-        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><path d="M2.5 10V8a5.5 5.5 0 0 1 11 0v2" /><rect x="1.75" y="9.5" width="3" height="4.75" rx="1" /><rect x="11.25" y="9.5" width="3" height="4.75" rx="1" /></svg>
+        className={cx("size-ctl flex-none border-0 rounded-md grid place-items-center", on ? "bg-accent/20 text-accent" : "bg-transparent text-text2 hover:bg-white/5")}>
+        <Icon name="headphones" />
       </button>
       <button aria-label={playing ? "Stop preview" : "Play preview"} disabled={!playing && !target}
         onClick={() => { if (playing) browse.preview.stop(); else if (target) browse.play(target.key, target.type!, target.data!, target.title); }}
-        className="w-7 h-[26px] flex-none border-0 rounded-md bg-seg text-text grid place-items-center disabled:opacity-40">
+        className="size-ctl flex-none border-0 rounded-md bg-seg text-text grid place-items-center disabled:opacity-40">
         {playing
-          ? <svg width="9" height="9" viewBox="0 0 10 10" fill="currentColor" aria-hidden="true"><rect width="10" height="10" rx="1.5" /></svg>
-          : <svg width="11" height="11" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 2.5v11l9-5.5z" /></svg>}
+          ? <Icon name="stopSm" />
+          : <Icon name="playSm" />}
       </button>
       <div className="flex-1 min-w-0 flex flex-col gap-[3px]">
         <span className="text-[11px] whitespace-nowrap overflow-hidden text-ellipsis">

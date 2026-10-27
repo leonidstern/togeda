@@ -21,6 +21,20 @@
 @theme static {
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, sans-serif;
 
+  /* Sizes on the 4 px grid (Tailwind's spacing step is 4 px: p-1, gap-2).
+     Control heights as on the Mac: h-ctl-sm, h-ctl and h-ctl-lg. A segmented
+     control is h-ctl outside, with h-seg items inside its 2 px padding. Bars
+     (the ruler, the panel tops) are h-bar; the timeline rows read track,
+     take and master. The canvas reads these too (../ui/sizes.ts). */
+  --spacing-ctl-sm: 22px;
+  --spacing-ctl: 28px;
+  --spacing-ctl-lg: 32px;
+  --spacing-seg: 24px;
+  --spacing-bar: 40px;
+  --spacing-track: 64px;
+  --spacing-take: 32px;
+  --spacing-master: 40px;
+
   --color-bg: #1e1e1e;
   --color-toolbar: #2c2c2e;
   --color-side: #262628;
@@ -105,8 +119,14 @@
   body { background: var(--color-bg); color: var(--color-text); font: 13px/1.35 var(--font-sans); -webkit-font-smoothing: antialiased; }
   button { cursor: default; }
   button:disabled { opacity: 0.4; }
-  svg.stroke, .stroke { fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+  svg.stroke, .stroke { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
   svg:not(.stroke) { fill: currentColor; }
+  /* Icons keep a 1.5 px line at every size (ui/Icon.tsx). */
+  svg.icon * { vector-effect: non-scaling-stroke; }
+  /* A label's box is trimmed to its capital letters, so flex centring puts
+     the letters, not the font's extra space above them, in the middle
+     (Safari 18.2, Chrome 133; elsewhere it sits as before). */
+  .lbl { text-box: trim-both cap alphabetic; }
   :focus-visible { outline: 3px solid color-mix(in srgb, var(--color-accent) 60%, transparent); outline-offset: 1px; }
 }
 

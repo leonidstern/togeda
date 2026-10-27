@@ -13,6 +13,7 @@ import type { FxSlot, Track } from "../model";
 import { fmtPan } from "../values";
 import { Pan, Volume } from "./Controls";
 import { useApp } from "./ctx";
+import { Icon } from "../../ui/Icon";
 
 const STATUS: Record<string, string> = {
   loading: "Loading…",
@@ -35,7 +36,7 @@ export function BridgeStatus() {
       <span className="flex items-center gap-2 text-[12px] text-text2">
         {dot(true)}DAW Bridge {b.version} · {b.plugins.length} plug-ins{b.url.startsWith("wss") ? "" : " · unencrypted"}
         <MenuTrigger>
-          <Button aria-label="DAW Bridge" className="h-[22px] w-6 rounded-[5px] grid place-items-center hover:bg-ctl"><Dots /></Button>
+          <Button aria-label="DAW Bridge" className="h-ctl-sm w-6 rounded-[5px] grid place-items-center hover:bg-ctl"><Dots /></Button>
           <Popover className="min-w-[200px] p-[5px] rounded-lg bg-sheet outline-none shadow-[0_10px_30px_rgba(0,0,0,0.55),inset_0_0_0_1px_rgba(255,255,255,0.1)]">
             <Menu className="outline-none" onAction={(k) => {
               if (k === "rescan") b.rescan();
@@ -73,7 +74,7 @@ export function BridgeStatus() {
 }
 
 const menuItem = "flex items-center text-text text-[13px] px-2.5 py-[3px] rounded outline-none cursor-default data-focused:bg-accent data-focused:text-white data-disabled:text-text3";
-const Dots = () => <svg width="14" height="4" viewBox="0 0 14 4" aria-hidden="true" className="fill-current"><circle cx="2" cy="2" r="1.5" /><circle cx="7" cy="2" r="1.5" /><circle cx="12" cy="2" r="1.5" /></svg>;
+const Dots = () => <Icon name="dots" />;
 
 export function TrackView({ t }: { t: Track }) {
   return (
@@ -99,7 +100,7 @@ function TrackProps({ t }: { t: Track }) {
       <span className={head}>Track</span>
       <div className="grid grid-cols-[62px_minmax(0,1fr)] gap-2 items-center text-[12px]">
         <label htmlFor="track-name" className={label}>Name</label>
-        <input id="track-name" value={name ?? t.name} disabled={!edit} className={cx(fieldClass, "h-[22px] text-[12px] px-[7px] rounded-[5px]")}
+        <input id="track-name" value={name ?? t.name} disabled={!edit} className={cx(fieldClass, "h-ctl-sm text-[12px] px-2 rounded-[5px]")}
           onChange={(e) => setName(e.target.value)} onBlur={commitName}
           onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") (e.target as HTMLInputElement).blur(); if (e.key === "Escape") setName(null); }} />
         <span className={label}>Colour</span>
@@ -134,7 +135,7 @@ function Chain({ t }: { t: Track }) {
       {t.fx.map((s, i) => (
         <div key={s.key} className="flex items-center gap-2 flex-none">
           <Card t={t} s={s} i={i} status={bridge.chains.get(t.id)?.slots.find((x) => x.key === s.key)} />
-          <svg width="14" height="12" viewBox="0 0 14 12" aria-hidden="true" className="flex-none fill-none stroke-sel stroke-[1.5] [stroke-linecap:round] [stroke-linejoin:round]"><path d="M1 6h11M8 2l4 4-4 4" /></svg>
+          <Icon name="arrow" className="text-sel" />
         </div>
       ))}
       <AddSlot t={t} disabled={!canEdit()} ready={bridge.state === "ready"} />
@@ -161,18 +162,18 @@ function Card({ t, s, i, status }: { t: Track; s: FxSlot; i: number; status: Slo
   return (
     <div data-fx-slot={s.key} className={cx("w-[280px] h-full rounded-[10px] bg-head flex flex-col overflow-hidden",
       warn ? "shadow-[inset_0_0_0_1px_rgba(255,159,10,0.6)]" : "shadow-[inset_0_0_0_1px_var(--color-seg)]")}>
-      <div className="h-[34px] flex-none flex items-center gap-2 pl-2.5 pr-2 border-b border-line">
+      <div className="h-8 flex-none flex items-center gap-2 pl-2.5 pr-2 border-b border-line">
         <Button data-fx-bypass={s.key} aria-label={s.bypass ? `Turn on ${s.name}` : `Turn off ${s.name}`} aria-pressed={!s.bypass} isDisabled={!edit}
           className={cx("size-5 rounded-full grid place-items-center text-white flex-none", s.bypass ? "bg-ctl text-text3" : "bg-accent", !ok && "opacity-50")}
           onPress={() => model.setFxBypass(t.id, s.key, !s.bypass)}>
-          <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" className="fill-none stroke-current stroke-[1.5] [stroke-linecap:round]"><path d="M5 1v4" /><path d="M2.6 2.8a3.4 3.4 0 1 0 4.8 0" /></svg>
+          <Icon name="power" />
         </Button>
         <span className="nm flex flex-col flex-1 min-w-0 leading-[1.2]">
           <span className="text-[12px] font-semibold truncate">{s.name}</span>
           <span className="text-[10px] text-text2 truncate">{s.vendor} · {s.format}</span>
         </span>
         <MenuTrigger>
-          <Button aria-label={`More for ${s.name}`} className="h-[22px] w-6 rounded-[5px] grid place-items-center text-text2 hover:bg-ctl"><Dots /></Button>
+          <Button aria-label={`More for ${s.name}`} className="h-ctl-sm w-6 rounded-[5px] grid place-items-center text-text2 hover:bg-ctl"><Dots /></Button>
           <Popover className="min-w-[180px] p-[5px] rounded-lg bg-sheet outline-none shadow-[0_10px_30px_rgba(0,0,0,0.55),inset_0_0_0_1px_rgba(255,255,255,0.1)]">
             <Menu className="outline-none" disabledKeys={[...(i === 0 || !edit ? ["left"] : []), ...(i === t.fx.length - 1 || !edit ? ["right"] : []), ...(edit ? [] : ["remove"])]}
               onAction={(k) => { if (k === "left") model.moveFx(t.id, s.key, -1); if (k === "right") model.moveFx(t.id, s.key, 1); if (k === "remove") model.removeFx(t.id, s.key); }}>
@@ -185,7 +186,7 @@ function Card({ t, s, i, status }: { t: Track; s: FxSlot; i: number; status: Slo
       </div>
       {badge && (
         <div className={cx("flex-none flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium", warn ? "bg-[rgba(255,159,10,0.14)] text-[#ffb340]" : "bg-white/6 text-text2")}>
-          <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" className="flex-none fill-none stroke-current stroke-[1.4] [stroke-linecap:round]"><circle cx="6" cy="6" r="5" /><path d="M6 3.5v3M6 8.5v0.2" /></svg>
+          <Icon name="info" />
           <span className="truncate" title={badge}>{badge}</span>
         </div>
       )}
@@ -234,7 +235,7 @@ function AddSlot({ t, disabled, ready }: { t: Track; disabled: boolean; ready: b
     return (
       <Button data-fx="add" isDisabled={disabled || !ready} onPress={() => { setOpen(true); setTimeout(() => input.current?.focus()); }}
         className="w-[180px] flex-none rounded-[10px] border border-dashed border-ctl text-text2 flex flex-col items-center justify-center gap-1.5 text-[12px] data-disabled:opacity-40 data-hovered:bg-white/4">
-        <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" className="fill-none stroke-current stroke-[1.6] [stroke-linecap:round]"><path d="M8 2v12M2 8h12" /></svg>
+        <Icon name="plus" />
         Add Plug-in{!ready && <span className="text-[10px] text-text3">Needs DAW Bridge</span>}
       </Button>
     );

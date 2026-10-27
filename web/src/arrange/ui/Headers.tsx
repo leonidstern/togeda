@@ -6,6 +6,7 @@ import { useRef, useState } from "react";
 import { Button, ToggleButton } from "react-aria-components";
 import { useSignal } from "../../ui/store";
 import { cx, Push } from "../../ui/kit";
+import { Icon } from "../../ui/Icon";
 import type { Row } from "../canvas";
 import { isMac } from "../keys";
 import type { Track } from "../model";
@@ -26,7 +27,7 @@ export function Headers() {
   const grab = useTrackDrag(app, rows, tracks, rowsEl, setDrop);
   return (
     <div id="headers" className="w-[240px] flex-none flex flex-col border-r border-line">
-      <div id="headers-top" className="h-10 flex-none flex items-center gap-2 px-2.5 bg-head border-b border-line">
+      <div id="headers-top" className="h-bar flex-none flex items-center gap-2 px-2.5 bg-head border-b border-line">
         <Push small id="add-track" onPress={act.addTrack}>+ Add Track</Push>
         <span id="track-count" className="text-text3 text-[11px]">{tracks.length} track{tracks.length === 1 ? "" : "s"}</span>
       </div>
@@ -59,8 +60,7 @@ function MasterRow({ r }: { r: Row }) {
   );
 }
 
-const playIcon = (w: number, h: number) => <svg width={w} height={h} viewBox="0 0 8 9" aria-hidden="true"><path d="M1.5 0.8l6 3.7-6 3.7z" /></svg>;
-export const auditionBtn = "audition size-[22px] flex-none border-0 rounded-full p-0 bg-ctl text-white grid place-items-center data-selected:bg-accent";
+export const auditionBtn = "audition size-ctl-sm flex-none border-0 rounded-full p-0 bg-ctl text-white grid place-items-center data-selected:bg-accent";
 
 function LaneRow({ r, t }: { r: Row; t: Track }) {
   const { st, act, personColor } = useApp();
@@ -69,7 +69,7 @@ function LaneRow({ r, t }: { r: Row; t: Track }) {
   return (
     <div className={cx(th, "lane bg-th-lane border-th-lane-line items-center gap-[7px] pr-2 pl-5")} style={{ top: r.y, height: r.h }}>
       <ToggleButton className={auditionBtn} data-audition={`${t.id}/${lane.id}`} isSelected={on} aria-label={`Audition ${lane.name}`}
-        onChange={() => act.audition(`${t.id}/${lane.id}`)}>{playIcon(8, 9)}</ToggleButton>
+        onChange={() => act.audition(`${t.id}/${lane.id}`)}><Icon name="playSm" /></ToggleButton>
       <span className="dot size-2 rounded-full flex-none" style={{ background: personColor(lane.by) }} />
       <span className="lane-name text-[11px] font-semibold whitespace-nowrap">{lane.name}{lane.by ? ` · ${lane.by}` : ""}</span>
       <span className="lane-src flex-1 text-right text-text3 text-[10px] whitespace-nowrap overflow-hidden text-ellipsis">{lane.src}</span>
@@ -151,7 +151,7 @@ function TrackRow({ r, t, grab, dragging }: { r: Row; t: Track; grab: Grab; drag
           {t.lanes.length > 0 && (
             <Button className="fold size-4 border-0 p-0 bg-transparent text-text2 grid place-items-center" data-fold={t.id}
               aria-expanded={!folded} aria-label="Show takes" onPress={() => act.fold(t.id)}>
-              <svg width="9" height="9" viewBox="0 0 9 9" className={cx("stroke transition-transform duration-150", folded && "-rotate-90")} aria-hidden="true"><path d="M1.5 3l3 3 3-3" /></svg>
+              <Icon name="chevron" className={cx("transition-transform duration-150", folded && "-rotate-90")} />
             </Button>
           )}
           {renaming
@@ -166,12 +166,12 @@ function TrackRow({ r, t, grab, dragging }: { r: Row; t: Track; grab: Grab; drag
           )}
           <span className="flex-1" />
           <ToggleButton className={cx(tb, "mute data-selected:bg-yellow data-selected:text-ink")} data-mute={t.id} isSelected={t.mute}
-            aria-label={`Mute ${t.name}`} onChange={() => act.mute(t.id)}>M</ToggleButton>
+            aria-label={`Mute ${t.name}`} onChange={() => act.mute(t.id)}><span className="lbl">M</span></ToggleButton>
           <ToggleButton className={cx(tb, "solo data-selected:bg-accent data-selected:text-white")} data-solo={t.id} isSelected={st.solo.has(t.id)}
-            aria-label={`Solo ${t.name}`} onChange={() => act.solo(t.id)}>S</ToggleButton>
+            aria-label={`Solo ${t.name}`} onChange={() => act.solo(t.id)}><span className="lbl">S</span></ToggleButton>
           <ToggleButton className={cx(tb, "arm text-red data-selected:bg-red data-selected:text-white")} data-arm={t.id} isSelected={st.armed === t.id}
             aria-label={`Arm ${t.name} for recording`} isDisabled={!canEdit()} onChange={() => act.arm(t.id)}>
-            <svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true"><circle cx="4" cy="4" r="3.5" /></svg>
+            <Icon name="arm" />
           </ToggleButton>
         </div>
         <div className="flex items-center gap-1 min-w-0">

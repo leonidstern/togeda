@@ -8,7 +8,8 @@
     "dev:staging": "node scripts/engine-from-staging.mjs && vite --mode staging --port 5173 --strictPort",
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "ui:check": "node scripts/align-check.mjs http://localhost:4173/ ws://localhost:8080/v1 ui-shots"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.45.0",
