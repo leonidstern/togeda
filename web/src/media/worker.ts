@@ -278,8 +278,23 @@ async function importBlob(id: number, blob: Blob, name: string, rate: number, kn
 }
 
 async function pcm(hash: string, rate: number, start: number, frames: number): Promise<PcmResult | null> {
-  const meta = await readMeta(hash);
+  let meta = await readMeta(hash);
   if (!meta) return null;
+  // A cache file the meta lists can be gone or empty (B4: an import was
+  // silent after a reload): take it off the meta, and decode the original again.
+  for (const field of ["decoded", "proxies"] as const) {
+    const f = meta[field].includes(rate) ? await store.file(`cache/${hash}@${rate}.${field === "decoded" ? "f32" : "pxy"}`) : null;
+    if (meta[field].includes(rate) && !f?.size) {
+      meta = { ...meta, [field]: meta[field].filter((r) => r !== rate) };
+      await writeMeta(meta);
+    }
+  }
+  if (!meta.decoded.includes(rate)) {
+    const original = await store.file(`originals/${hash}`);
+    if (original?.size) {
+      try { meta = await decode(hash, original, rate, meta.name, () => {}); } catch { /* the proxy, if any, still plays */ }
+    }
+  }
   const kind = meta.decoded.includes(rate) ? "f32" : meta.proxies.includes(rate) ? "pxy" : null;
   if (!kind) return null;
   const ch = meta.channels;
