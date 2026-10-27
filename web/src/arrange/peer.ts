@@ -20,6 +20,12 @@ export const send = z.tuple([finite, z.optional(z.unknown())]);
 /** A clip's warp settings: [on, mode, transpose in semitones, formants] (model.ts Warp). */
 export const warp = z.tuple([z.boolean(), z.string(), z.number().check(z.gte(-48), z.lte(48)), z.boolean()]);
 export const marker = z.object({ tick: z.number().check(z.gte(0)), name: z.string() });
+/** A Project Audio file everyone in the project sees, and the folders they sit in (Leo 2026-10-27). */
+export const file = z.object({
+  name: z.string(), frames: z.number().check(z.gte(0)), folder: z.nullable(z.string()),
+  by: z.string(), at: z.number(), deleted: z.optional(z.boolean()),
+});
+export const folder = z.object({ name: z.string(), pos: z.number() });
 export const paramInfo = z.array(z.object({ id: z.string(), name: z.string(), unit: z.string(), text: z.string() }));
 /** A macro mapping's range: [min, max], 0..1 each (model.ts MacroMap). */
 export const range = z.tuple([z.number().check(z.gte(0), z.lte(1)), z.number().check(z.gte(0), z.lte(1))]);

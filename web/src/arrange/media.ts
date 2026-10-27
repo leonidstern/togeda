@@ -185,9 +185,16 @@ export class Media {
   added(meta: Meta): Promise<MediaInfo> {
     this.remember(meta);
     this.mine.add(meta.hash);
-    return this.loadPcm(meta.hash).then(() => ({
-      hash: meta.hash, name: this.names.get(meta.hash) ?? "Audio", rate: RATE, channels: meta.channels,
-      frames: this.audio.get(meta.hash)?.frames ?? Math.ceil((meta.frames * RATE) / meta.rate),
-    }));
+    return this.loadPcm(meta.hash).then(() => {
+      const info = {
+        hash: meta.hash, name: this.names.get(meta.hash) ?? "Audio", rate: RATE, channels: meta.channels,
+        frames: this.audio.get(meta.hash)?.frames ?? Math.ceil((meta.frames * RATE) / meta.rate),
+      };
+      for (const cb of this.addedListeners) cb(info);
+      return info;
+    });
   }
+  private addedListeners: ((m: MediaInfo) => void)[] = [];
+  /** Each file this browser imports or records, once it is ready (Project Audio lists it for everyone). */
+  onAdded(cb: (m: MediaInfo) => void) { this.addedListeners.push(cb); }
 }

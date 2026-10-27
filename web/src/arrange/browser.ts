@@ -43,29 +43,33 @@ export type FileItem = {
   hash: string; name: string; frames: number;
   clips: string[];       // the clips that use it (selected on click)
   status: string;        // upload or download state, when not ready
+  folder: string | null; // Project Audio folder, null at the top
+  by: string;            // who added it, when listed
 };
 
 /** Every file in the project: those clips use first, then unused ones (imported here, or left by deleted clips). */
 export function projectAudio(model: Model, media: Media): FileItem[] {
-  const used = new Map<string, FileItem>();
+  // The shared list (model.files) plus any audio clips use that isn't in it yet (older projects).
+  const listed = new Map(model.files().map((f) => [f.hash, f]));
+  const out = new Map<string, FileItem>();
+  const item = (hash: string, name: string, frames: number): FileItem => {
+    const f = listed.get(hash);
+    return { hash, name: media.name(hash) || f?.name || name || "Audio", frames: f?.frames ?? frames, clips: [], status: "", folder: f?.folder ?? null, by: f?.by ?? "" };
+  };
   for (const c of model.clips()) {
     if (!c.blob) continue;
-    let f = used.get(c.blob);
-    if (!f) used.set(c.blob, (f = { hash: c.blob, name: media.name(c.blob) || c.name || "Audio", frames: 0, clips: [], status: "" }));
+    let f = out.get(c.blob);
+    if (!f) out.set(c.blob, (f = item(c.blob, c.name, 0)));
     f.clips.push(c.id);
     f.frames = Math.max(f.frames, c.span.o + c.span.n);
   }
-  const unused = new Map<string, FileItem>();
-  const add = (hash: string, name: string, frames: number) => {
-    if (!used.has(hash) && !unused.has(hash)) unused.set(hash, { hash, name: media.name(hash) || name || "Audio", frames, clips: [], status: "" });
-  };
-  for (const f of media.local()) add(f.hash, f.name, f.frames);
+  for (const f of listed.values()) if (!f.deleted && !out.has(f.hash)) out.set(f.hash, item(f.hash, f.name, f.frames));
   for (const id of model.clipMap.keys()) {
     const c = model.clip(id);
     const blob = c?.get("blob");
-    if (c?.get("deleted") && typeof blob === "string") add(blob, String(c.get("name") ?? ""), 0);
+    if (c?.get("deleted") && typeof blob === "string" && !out.has(blob) && !listed.get(blob)?.deleted) out.set(blob, item(blob, String(c.get("name") ?? ""), 0));
   }
-  const all = [...used.values(), ...unused.values()];
+  const all = [...out.values()];
   for (const f of all) {
     const a = media.get(f.hash);
     if (a) f.frames = a.frames;
@@ -74,7 +78,7 @@ export function projectAudio(model: Model, media: Media): FileItem[] {
       : s?.state === "local" || s?.state === "verifying" ? "Uploading"
       : s?.state === "waiting" ? (s.holderName ? `Waiting for ${s.holderName}` : "Waiting")
       : s?.state === "failed" || s?.state === "invalid" ? "Couldn't upload"
-      : !a && !f.hash.startsWith("gen:") ? "Loading" : "";
+      : !a && f.clips.length && !f.hash.startsWith("gen:") ? "Loading" : "";
   }
   return all;
 }

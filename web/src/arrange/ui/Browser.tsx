@@ -10,6 +10,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "react-aria-components";
 import { useSignal } from "../../ui/store";
 import { cx, Push } from "../../ui/kit";
+import { askText } from "../../ui/ask";
 import { Icon, type IconName } from "../../ui/Icon";
 import {
   DRAG, addPlace, bridgeFolder, fmtLength, jamDrag, loadPlaces, matches, placeFiles, placesSupported,
@@ -41,6 +42,7 @@ type Item = {
   menu?: MenuEntry[];
   tag?: string;                        // plug-in format
   go?: () => void;                     // a click goes there (another project)
+  dropTo?: string | null;              // a Project Audio folder (null: the top level) that takes dropped files
 };
 
 const SECTION_NAMES: Record<Section, string> = { projects: "Projects", project: "Project Audio", recordings: "Recordings", library: "My Library", plugins: "Plug-ins", places: "Places" };
@@ -95,7 +97,44 @@ export function Browser() {
     len: fmtLength(f.frames), type: DRAG.blob, data: f.hash, hash: f.hash,
     click: () => { if (f.clips.length) browse.selectClips(f.clips); },
   });
-  const projectItems = (): Item[] => files.filter((f) => !unusedOnly || !f.clips.length).map(fileItem);
+  // Project Audio folders, shared by everyone in the project (Leo 2026-10-27: one level, none to start).
+  const folders = model.folders();
+  const fileTo = (hashes: string[], folder: string | null) => {
+    if (!canEdit()) return;
+    for (const h of hashes) {
+      const f = files.find((x) => x.hash === h);
+      if (f && !model.files().some((x) => x.hash === h && !x.deleted)) model.addFile(h, f.name, f.frames, null, false); // older projects: list it first
+    }
+    model.moveFiles(hashes, folder);
+  };
+  const newFolder = async () => {
+    const name = (await askText({ title: "New Folder", label: "Name", value: "", ok: "Create" }))?.trim();
+    if (name) { const id = model.addFolder(name); setOpen((o) => new Set(o).add(`fd:${id}`)); }
+  };
+  const fileMenu = (f: (typeof files)[number]): MenuEntry[] => !canEdit() ? [] : [
+    ...(f.folder ? [{ id: "b-move-top", label: "Move Out of Folder", run: () => fileTo([f.hash], null) }] : []),
+    ...folders.filter((d) => d.id !== f.folder).map((d) => ({ id: `b-move-${d.id}`, label: `Move to ${d.name}`, run: () => fileTo([f.hash], d.id) })),
+    ...(!f.clips.length ? [{ id: "b-del-file", label: "Delete from Project", run: () => model.deleteFiles([f.hash]) }] : []),
+  ];
+  const projectItems = (): Item[] => {
+    const shown = files.filter((f) => !unusedOnly || !f.clips.length);
+    const known = new Set(folders.map((d) => d.id));
+    const item = (f: (typeof files)[number], indent: boolean): Item => { const m = fileMenu(f); return { ...fileItem(f), indent, menu: m.length ? m : undefined }; };
+    return [
+      ...folders.flatMap((d): Item[] => {
+        const k = `fd:${d.id}`, o = isOpen(k, false), inside = shown.filter((f) => f.folder === d.id);
+        return [
+          { key: k, title: d.name, icon: "folder", count: String(inside.length), open: o, toggle: () => toggle(k), dropTo: d.id,
+            menu: !canEdit() ? undefined : [
+              { id: "b-rename-folder", label: "Rename Folder…", run: () => void askText({ title: "Rename Folder", label: "Name", value: d.name, ok: "Rename" }).then((n) => { if (n?.trim()) model.renameFolder(d.id, n.trim()); }) },
+              { id: "b-del-folder", label: "Delete Folder", run: () => model.deleteFolder(d.id) },
+            ] },
+          ...(o ? inside.map((f) => item(f, true)) : []),
+        ];
+      }),
+      ...shown.filter((f) => !f.folder || !known.has(f.folder)).map((f) => ({ ...item(f, false), dropTo: null })),
+    ];
+  };
 
   const jamItems = (all: boolean): Item[] => rec.jams.flatMap((j) => {
     const k = `j:${j.key}`, o = all || isOpen(k, rec.jams[0] === j);
@@ -235,6 +274,7 @@ export function Browser() {
       ]
       : s === "project" ? [
         { id: "b-import", label: "Import Audio…", disabled: !canEdit(), gesture: true, run: () => importer.current?.click() },
+        { id: "b-new-folder", label: "New Folder…", disabled: !canEdit(), run: () => void newFolder() },
         { id: "b-unused", label: "Show Unused Only", checked: unusedOnly, run: () => setUnusedOnly(!unusedOnly) },
         ...(canEdit() && model.clips().length === 0 ? [{ id: "b-demo", label: "Load Demo Song", run: app.act.loadDemo }] : []),
       ]
@@ -287,9 +327,17 @@ export function Browser() {
     <aside id="browser" aria-label="Browser" hidden={!st.sidebar}
       className={cx("relative flex-none bg-side border-r border-line flex flex-col min-h-0", dropping && "shadow-[inset_0_0_0_2px_var(--color-accent)]")}
       style={{ width }}
-      onDragOver={(e) => { if (e.dataTransfer.types.includes("Files") && canEdit()) { e.preventDefault(); setDropping(true); } }}
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes("Files") && canEdit()) { e.preventDefault(); setDropping(true); }
+        else if (e.dataTransfer.types.includes(DRAG.blob) && section === "project" && !results && canEdit()) e.preventDefault();
+      }}
       onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDropping(false); }}
-      onDrop={(e) => { setDropping(false); if (e.dataTransfer.files.length) { e.preventDefault(); browse.importOnly(Array.from(e.dataTransfer.files)); } }}
+      onDrop={(e) => {
+        setDropping(false);
+        if (e.dataTransfer.files.length) { e.preventDefault(); browse.importOnly(Array.from(e.dataTransfer.files)); return; }
+        const h = e.dataTransfer.getData(DRAG.blob);
+        if (h && section === "project" && !results) { e.preventDefault(); fileTo([h], null); }
+      }}
       onContextMenu={(e) => {
         // Rows, sections and the preview bar open their own; anywhere else is the section on show.
         if (inTextField(e.target)) return;
@@ -373,10 +421,17 @@ export function Browser() {
               ? <div key={i.key} role="presentation" className="flex-none h-ctl flex items-center px-2 pt-2.5 pb-1 text-[11px] font-medium text-text3"><span className="flex-1">{i.group}</span>{i.count}</div>
               : <Row key={i.key} item={i} selected={i.key === sel} playing={browse.preview.key === i.key}
                   onSelect={() => choose(i)} onAdd={() => open2(i)}
+                  onDropFiles={i.dropTo !== undefined && canEdit() ? (fs, hash) => { setDropping(false); if (fs.length) browse.importOnly(fs, i.dropTo); else if (hash) fileTo([hash], i.dropTo!); } : undefined}
                   onMenu={(x, y) => { setSel(i.key); if (i.hash) browse.prepareOut(i.hash); rowMenu(i, x, y); }} />)}
           </div>
         )}
         {!items.length && empty && <p className="m-0 px-2 py-2 text-[11px] leading-[1.4] text-text3">{empty}</p>}
+        {!results && section === "project" && canEdit() && (
+          <Button id="new-folder" onPress={() => void newFolder()}
+            className="h-ctl flex-none flex items-center gap-2 pl-2 border-0 rounded-md bg-transparent text-text2 text-[12px] text-left hover:bg-white/5">
+            <Icon name="plus" />New Folder
+          </Button>
+        )}
         {!results && section === "project" && canEdit() && model.clips().length === 0 && <div className="px-1 py-1"><Push id="demo" wide onPress={app.act.loadDemo}>Load Demo Song</Push></div>}
         {!results && section === "places" && !places.available && <PlacesUnsupported />}
         <span className="flex-1" />
@@ -446,17 +501,29 @@ function Segs({ value, onChange, options }: { value: string; onChange: (v: strin
   );
 }
 
-function Row({ item: i, selected, playing, onSelect, onAdd, onMenu }: {
+function Row({ item: i, selected, playing, onSelect, onAdd, onMenu, onDropFiles }: {
   item: Item; selected: boolean; playing: boolean; onSelect: () => void; onAdd: () => void; onMenu: (x: number, y: number) => void;
+  /** A folder (or a top-level file) takes files from the desktop, or a file from the list, dropped on it. */
+  onDropFiles?: (files: File[], hash: string | null) => void;
 }) {
   const { browse } = useApp();
+  const [over, setOver] = useState(false);
+  const takes = (e: React.DragEvent) => !!onDropFiles && (e.dataTransfer.types.includes("Files") || e.dataTransfer.types.includes(DRAG.blob));
   const tall = !!i.sub;
   return (
     <div id={`b-${i.key}`} role="option" aria-selected={selected} aria-expanded={i.toggle ? !!i.open : undefined}
       data-item={i.key} draggable={!!i.type}
       className={cx("flex-none flex items-center gap-2 rounded-md pr-2 cursor-default select-none", tall ? "h-10" : "h-ctl",
-        i.indent ? "pl-[30px]" : i.toggle ? "pl-1" : "pl-2", selected ? "bg-accent text-white" : "hover:bg-white/5")}
+        i.indent ? "pl-[30px]" : i.toggle ? "pl-1" : "pl-2", selected ? "bg-accent text-white" : "hover:bg-white/5",
+        over && i.dropTo !== null && "shadow-[inset_0_0_0_1px_var(--color-accent)] bg-accent/15")}
       onClick={onSelect} onDoubleClick={onAdd}
+      onDragOver={(e) => { if (!takes(e)) return; e.preventDefault(); e.stopPropagation(); if (i.dropTo !== null) setOver(true); }}
+      onDragLeave={() => setOver(false)}
+      onDrop={(e) => {
+        if (!takes(e)) return;
+        e.preventDefault(); e.stopPropagation(); setOver(false);
+        onDropFiles!(Array.from(e.dataTransfer.files), e.dataTransfer.getData(DRAG.blob) || null);
+      }}
       onPointerEnter={() => { if (i.hash) browse.prepareOut(i.hash); }}
       onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); onMenu(e.clientX, e.clientY); }}
       onDragStart={(e) => {
