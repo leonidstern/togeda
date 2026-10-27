@@ -55,6 +55,8 @@ export type FxSlot = {
   key: string; plugin: string; name: string; vendor: string; format: string;
   bypass: boolean; state: string | null; stateHash: string | null; by: string; pos: number;
   params: Record<string, number>; info: FxParamInfo[] | null; rack: string | null;
+  /** Configure (Leo 2026-10-27, as Live's): the picture kind ("none" for none) and the knobs shown, by parameter id; null for automatic. */
+  look: { kind: string | null; knobs: string[] | null };
 };
 /**
  * Plug-ins grouped together, as Live's Audio Effect Rack (Leo 2026-10-27;
@@ -566,6 +568,14 @@ export class Model {
     const m = this.fxSlot(trackId, key);
     if (!m) return;
     m.set("bypass", bypass);
+    this.doc.commit();
+  }
+  /** Configure: a device's picture kind and knobs; null puts either back to automatic. */
+  setFxLook(trackId: string, key: string, look: { kind?: string | null; knobs?: string[] | null }) {
+    const m = this.fxSlot(trackId, key);
+    if (!m) return;
+    if (look.kind !== undefined) { if (look.kind === null) m.delete("kind"); else m.set("kind", look.kind); }
+    if (look.knobs !== undefined) { if (look.knobs === null) m.delete("knobs"); else m.set("knobs", look.knobs.slice(0, 16)); }
     this.doc.commit();
   }
   /** Moves a slot one place up (-1) or down (+1). */
@@ -1209,10 +1219,11 @@ function readFx(d: LoroMap): FxSlot[] {
       by: peer.or(peer.str, m.get("by"), ""),
       pos: peer.or(peer.num, m.get("pos"), 0), params, info: peer.or(peer.paramInfo, m.get("info"), null),
       rack: peer.or(peer.str, m.get("rack"), null),
+      look: { kind: peer.or(peer.str, m.get("kind"), null), knobs: peer.or(peer.knobs, m.get("knobs"), null) },
     });
   }
   const legacy = out.length ? null : peer.or(peer.legacyFx, d.get("fx"), null);
-  if (legacy) return legacy.map((s, i) => ({ ...s, stateHash: null, pos: i, params: {}, info: null, rack: null }));
+  if (legacy) return legacy.map((s, i) => ({ ...s, stateHash: null, pos: i, params: {}, info: null, rack: null, look: { kind: null, knobs: null } }));
   // A slot naming a rack that is gone plays on its own.
   for (const s of out) {
     const r = s.rack ? d.get(`rack:${s.rack}`) : null;
