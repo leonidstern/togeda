@@ -4,7 +4,8 @@
 import { useRef, useState, type ReactNode } from "react";
 import { Button } from "react-aria-components";
 import { cx, Push, Seg, Sheet } from "../../ui/kit";
-import { download, fmtDb, missingAudio, pack, render, stemNames, type ExportContext, type ExportOptions } from "../export";
+import { writeDawproject } from "../dawproject/write";
+import { download, exportFileName, fmtDb, missingAudio, pack, render, stemNames, type ExportContext, type ExportOptions } from "../export";
 import { RATE } from "../media";
 
 type Result = Awaited<ReturnType<typeof render>>;
@@ -40,6 +41,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
   const abort = useRef<AbortController | null>(null);
 
   const stems = opts.kind === "stems";
+  const project = opts.kind === "project";
   const busy = stage !== "setup";
   const set = (patch: Partial<ExportOptions>) => { setOpts((o) => ({ ...o, ...patch, gainDb: new Map() })); setStage("setup"); setDetail(null); };
 
@@ -57,7 +59,20 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
       files: r.files.map((f) => ({ name: f.name, channels: f.channels, frames: f.frames, peakDb: f.peakDb, overs: f.overs, gainDb: f.gainDb })) };
   };
 
+  // A .dawproject: the arrangement, audio files and plug-in settings, nothing rendered.
+  const goProject = (o: ExportOptions) => {
+    setMissing(missingAudio(model, media));
+    const r = writeDawproject(model, { title: ctx.project, format: o.format, audio: (h) => media.get(h), audioName: (h) => media.name(h) });
+    const name = exportFileName(ctx, "project", o.format);
+    download(name, r.blob);
+    setDetail(<div className={ok}><b>Saved {name}</b><br />{r.files} audio file{r.files === 1 ? "" : "s"}{r.lanes ? `, ${r.lanes} automation lane${r.lanes === 1 ? "" : "s"}` : ""}.
+      {r.report.length > 0 && <ul className="mt-1 mb-0 pl-[18px] list-disc">{r.report.map((l) => <li key={l}>{l}</li>)}</ul>}</div>);
+    setStage("done");
+    (window as unknown as { __lastExport?: unknown }).__lastExport = { name, size: r.blob.size, report: r.report, files: r.files, plugins: r.plugins, lanes: r.lanes };
+  };
+
   const go = async (o: ExportOptions) => {
+    if (o.kind === "project") { goProject(o); return; }
     lastNotes = o.notes;
     const miss = missingAudio(model, media);
     setMissing(miss);
@@ -97,9 +112,10 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     <Sheet isOpen onOpenChange={(open) => { if (!open) { abort.current?.abort(); onClose(); } }} id="export-dialog" label="Export" dismissable={false}
       className="w-[520px] px-5 pt-[18px] pb-4">
       <h2 className="m-0 mb-3 text-[15px] font-semibold text-center">Export</h2>
-      {seg("kind", [["stems", "Stems for Mixing"], ["mix", "Mix for Mastering"]], opts.kind)}
+      {seg("kind", [["stems", "Stems for Mixing"], ["mix", "Mix for Mastering"], ["project", "DAW Project"]], opts.kind)}
       <p className={cx(sub, "mt-1.5 mb-2.5")}>{stems
         ? "One ZIP: a WAV per track from bar 1, all the same length, mono tracks as mono files, plus the reference mix and Session info.txt."
+        : project ? "One .dawproject file for Bitwig Studio, Cubase, Studio One and others: tracks, clips with their audio, sends, plug-ins with their settings, automation and markers."
         : "One stereo WAV of the whole song from bar 1. No limiter, no normalising, no dither."}</p>
       <div className="grid grid-cols-[64px_1fr] items-center gap-x-2.5 [&>span]:text-text2 [&>span]:text-[12px] [&>span]:text-right">
         {stems && <>
@@ -107,7 +123,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
           <span /><p className={cx(sub, "mt-1 mb-2.5")}>{opts.mode === "mixing" ? "Pre-fader and pre-pan at unity gain: raw tracks for the engineer." : "Post-fader and post-pan, always stereo: the stems add up to the mix."}</p>
         </>}
         <span>Format</span>{seg("format", [["int24", "24-bit WAV"], ["float32", "32-bit Float WAV"]], opts.format)}
-        <span /><p className={cx(sub, "mt-1 mb-2.5")}>{RATE / 1000} kHz, the project rate.</p>
+        <span /><p className={cx(sub, "mt-1 mb-2.5")}>{RATE / 1000} kHz, the project rate.{project ? " For the audio files in the project." : ""}</p>
       </div>
       {stems && <>
         <div className="tracks max-h-[190px] overflow-auto rounded-lg bg-lane py-1 mb-2.5">
@@ -132,7 +148,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
             {missing.slice(0, 6).map((g, i) => <li key={i}>{g.clip} on {g.track}, bar {g.bar}</li>)}
             {missing.length > 6 && <li>and {missing.length - 6} more</li>}
           </ul>
-          They export as silence and are listed in Session info.txt.</div>
+          {project ? "They're left out of the project." : "They export as silence and are listed in Session info.txt."}</div>
       )}
       {detail}
       <div className="foot flex items-center justify-end gap-2 mt-3.5">
