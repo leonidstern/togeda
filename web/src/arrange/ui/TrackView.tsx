@@ -13,6 +13,8 @@ import type { FxSlot, Track } from "../model";
 import { fmtPan } from "../values";
 import { Pan, Volume } from "./Controls";
 import { Knob } from "./Knob";
+import { FxPicture } from "./FxPicture";
+import { kindOf, picture, shortName } from "./pluginPicture";
 import { useApp } from "./ctx";
 import { Icon } from "../../ui/Icon";
 
@@ -145,7 +147,10 @@ function Chain({ t }: { t: Track }) {
 }
 
 const requested = new Set<string>(); // "track|key": parameter lists asked of the bridge
-const KNOBS = 8; // two rows of four
+const KNOBS = 8; // two rows of four, when there's no picture
+const SHAPES = { bell: "Bell", lshelf: "Low shelf", hshelf: "High shelf", lcut: "Low cut", hcut: "High cut", notch: "Notch" } as const;
+/** The band an EQ opens on: the one doing the most. */
+const loudest = (bands: { g: number }[]) => bands.reduce((best, b, i) => (Math.abs(b.g) > Math.abs(bands[best].g) ? i : best), 0);
 
 function Card({ t, s, i, status }: { t: Track; s: FxSlot; i: number; status: SlotStatus | undefined }) {
   const { bridge, model, canEdit, fxPanel } = useApp();
@@ -163,10 +168,16 @@ function Card({ t, s, i, status }: { t: Track; s: FxSlot; i: number; status: Slo
   const saved: Param[] = (s.info ?? []).map((p, n) => ({ i: n, id: p.id, name: p.name, unit: p.unit, text: p.text, v: s.params[p.id] ?? 0, steps: 0 }));
   const shown = params ?? (!ok ? saved : []);
   const count = params ? params.length : saved.length;
+  // A picture for an EQ, compressor, delay or reverb, with its four main knobs.
+  const pic = shown.length ? picture(kindOf(bridge.plugins.find((x) => x.id === s.plugin)?.tags ?? "", s.name), shown, s.name) : null;
+  const [band, setBand] = useState<number | null>(null);
+  const sel = pic?.kind === "eq" ? Math.min(band ?? loudest(pic.bands), pic.bands.length - 1) : -1;
+  const knobs = !pic ? shown.slice(0, KNOBS)
+    : pic.kind === "eq" ? [...pic.bands[sel].knobs, ...(pic.out ? [pic.out] : [])].slice(0, 4) : pic.knobs.slice(0, 4);
   // As wide as its knobs (up to four across), as Live's devices are.
-  const cols = Math.min(4, Math.max(3, shown.length));
+  const cols = pic ? 4 : Math.min(4, Math.max(3, shown.length));
   return (
-    <div data-fx-slot={s.key} role="group" aria-label={s.name} style={{ width: cols * 48 + 12 }}
+    <div data-fx-slot={s.key} role="group" aria-label={s.name} style={{ width: cols * 56 + 12 }}
       className={cx("bg-head flex flex-col overflow-hidden", warn && "shadow-[inset_0_0_0_1px_rgba(255,159,10,0.6)]")}>
       <div className="h-5 flex-none flex items-center gap-1 pr-0.5 bg-seg" title={`${s.name} · ${s.vendor} · ${s.format}`}>
         <Button data-fx-bypass={s.key} aria-label={s.bypass ? `Turn on ${s.name}` : `Turn off ${s.name}`} aria-pressed={!s.bypass} isDisabled={!edit}
@@ -177,6 +188,7 @@ function Card({ t, s, i, status }: { t: Track; s: FxSlot; i: number; status: Slo
         </Button>
         <span className="nm text-[11px] font-semibold truncate flex-1 min-w-0">{s.name}</span>
         {s.bypass && <span className="text-[10px] leading-[14px] px-1 border border-sel text-text2 flex-none">Off</span>}
+        {pic?.approx && <span className="text-[10px] leading-[14px] px-1 border border-sel text-text2 flex-none" title="The picture is a sketch from the plug-in's settings">approx.</span>}
         <MenuTrigger>
           <Button aria-label={`More for ${s.name}`} className="h-5 w-5 grid place-items-center text-text2 hover:bg-ctl outline-none data-focus-visible:outline-2 data-focus-visible:outline-accent"><Dots /></Button>
           <Popover className="min-w-[180px] p-[5px] rounded-lg bg-sheet outline-none shadow-[0_10px_30px_rgba(0,0,0,0.55),inset_0_0_0_1px_rgba(255,255,255,0.1)]">
@@ -196,10 +208,13 @@ function Card({ t, s, i, status }: { t: Track; s: FxSlot; i: number; status: Slo
         </div>
       )}
       <div className={cx("flex-1 min-h-0 px-1.5 py-1.5 overflow-y-auto", s.bypass && "opacity-55")}>
+        {pic && <FxPicture pic={pic} sel={sel} onBand={setBand} />}
+        {pic?.kind === "eq" && <div className="text-[11px] leading-[13px] text-text3 mt-1 truncate"
+          title={pic.bands.length > 1 ? "Click a dot on the curve for another band" : undefined}>{pic.bands[sel].label} · {SHAPES[pic.bands[sel].shape]}</div>}
         {shown.length ? (
-          <div className="grid gap-x-1 gap-y-1.5 justify-items-center" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
-            {shown.slice(0, KNOBS).map((p) => (
-              <Knob key={p.id || p.i} name={p.name} value={p.v} steps={p.steps} disabled={!edit || !params}
+          <div className={cx("grid gap-x-1 gap-y-1.5 justify-items-center", pic && "mt-1")} style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
+            {knobs.map((p) => (
+              <Knob key={p.id || p.i} name={p.name} label={pic ? shortName(p.name) : undefined} value={p.v} steps={p.steps} def={p.def} disabled={!edit || !params}
                 text={`${p.text}${p.unit && !p.text.includes(p.unit) ? ` ${p.unit}` : ""}`}
                 onStart={() => fxPanel.setDragging(true)} onChange={(v) => fxPanel.setParam(t.id, s.key, p.i, v)} onEnd={() => fxPanel.setDragging(false)} />
             ))}
@@ -208,7 +223,7 @@ function Card({ t, s, i, status }: { t: Track; s: FxSlot; i: number; status: Slo
       </div>
       <div className="h-[22px] flex-none flex items-center gap-1 px-1.5 border-t border-line">
         <Button data-fx-edit={s.key} isDisabled={!ok} onPress={() => bridge.openEditor(t.id, s.key)}
-          className="h-4 px-1.5 text-[11px] leading-none bg-ctl text-text rounded-[3px] outline-none data-hovered:bg-sel data-disabled:opacity-40 data-focus-visible:outline-2 data-focus-visible:outline-accent">
+          className="h-4 px-1.5 text-[11px] leading-none whitespace-nowrap flex-none bg-ctl text-text rounded-[3px] outline-none data-hovered:bg-sel data-disabled:opacity-40 data-focus-visible:outline-2 data-focus-visible:outline-accent">
           Plug-in Window
         </Button>
         <span className="flex-1" />

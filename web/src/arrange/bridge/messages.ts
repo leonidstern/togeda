@@ -10,12 +10,12 @@ const num = z.pipe(z.nullable(z.number()), z.transform((v) => v ?? 0));
 const str = z.string().check(z.maxLength(10_000));
 const id = z.string().check(z.maxLength(200));
 
-const plugin = z.object({ id, format: id, name: str, vendor: str, version: str, category: str });
+const plugin = z.object({ id, format: id, name: str, vendor: str, version: str, category: str, tags: z.optional(str) });
 const slot = z.object({
   key: id, plugin: id, name: z.optional(str), status: id, error: z.optional(str), warning: z.optional(str),
   latency: z.optional(num), editor: z.optional(z.boolean()),
 });
-const param = z.object({ i: z.int(), id: str, name: str, unit: str, v: num, text: str, steps: z.int() });
+const param = z.object({ i: z.int(), id: str, name: str, unit: str, v: num, text: str, steps: z.int(), def: z.optional(num) });
 const info = z.object({ id: str, name: str, unit: str, v: num, text: str });
 
 const message = z.discriminatedUnion("t", [

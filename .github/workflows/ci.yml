@@ -106,6 +106,9 @@ jobs:
       - name: A collaborator's bad values are skipped
         run: node scripts/peer-test.mjs
         working-directory: web
+      - name: Plug-in pictures (EQ, compressor, delay, reverb)
+        run: node scripts/plugin-picture-test.mjs
+        working-directory: web
       - run: node scripts/dawproject-test.mjs
         working-directory: web
       - run: pnpm install --frozen-lockfile

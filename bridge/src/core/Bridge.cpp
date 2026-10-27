@@ -223,7 +223,7 @@ void Bridge::sendPlugins(const Session& s) {
     for (const auto& d : catalog())
         if (formatShown(d.format))
             list.push_back({{"id", d.id}, {"format", d.format}, {"name", d.name}, {"vendor", d.vendor},
-                            {"version", d.version}, {"category", d.category}});
+                            {"version", d.version}, {"category", d.category}, {"tags", d.tags}});
     send(s, {{"t", "plugins"}, {"list", list}});
 }
 
@@ -458,8 +458,10 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
         }
         for (const auto& pi : all) {
             if (list.size() >= 2000) break;
-            list.push_back({{"i", pi.index}, {"id", pi.id}, {"name", pi.name}, {"unit", pi.unit},
-                            {"v", pi.value}, {"text", pi.text}, {"steps", pi.steps}});
+            json item = {{"i", pi.index}, {"id", pi.id}, {"name", pi.name}, {"unit", pi.unit},
+                         {"v", pi.value}, {"text", pi.text}, {"steps", pi.steps}};
+            if (pi.def >= 0) item["def"] = pi.def;
+            list.push_back(item);
         }
         return send(s, {{"t", "params"}, {"track", track}, {"key", key}, {"list", list}});
     }

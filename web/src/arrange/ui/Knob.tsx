@@ -1,7 +1,8 @@
 // Plug-in parameter knob, Ableton style (Leo 2026-10-27, mockup
 // https://claude.ai/artifact/PQRDsH43JzHXEyAnH2vyPA): name above, the
 // plug-in's own value text below. Drag up or down (Shift for fine), the wheel
-// over it (no click first, as in Live), arrow keys, Home/End. A parameter
+// over it (no click first, as in Live), arrow keys, Home/End, double-click
+// (or Delete) for the plug-in's default when it says one. A parameter
 // with two steps is an on/off button instead. Values are 0..1 as the bridge
 // sends them; a stepped parameter snaps to its steps.
 
@@ -10,9 +11,13 @@ import { cx } from "../../ui/kit";
 
 type Props = {
   name: string;
+  /** What the knob shows above itself when it isn't the name (screen readers read the name). */
+  label?: string;
   value: number;
   text: string;
   steps: number;
+  /** The default, 0..1: double-click goes back to it. */
+  def?: number;
   disabled?: boolean;
   /** A move in progress: heard now, written to the project on end(). */
   onChange?: (v: number) => void;
@@ -30,7 +35,7 @@ function arc(v: number): string {
   return `M ${p(A0)} A ${R} ${R} 0 ${v * SWEEP > 180 ? 1 : 0} 1 ${p(A0 + v * SWEEP)}`;
 }
 
-export function Knob({ name, value, text, steps, disabled, onChange, onStart, onEnd }: Props) {
+export function Knob({ name, label, value, text, steps, def, disabled, onChange, onStart, onEnd }: Props) {
   const [live, setLive] = useState<number | null>(null);
   const v = live ?? value;
   const snap = (x: number) => (steps > 2 ? Math.round(clamp(x) * (steps - 1)) / (steps - 1) : clamp(x));
@@ -74,8 +79,8 @@ export function Knob({ name, value, text, steps, disabled, onChange, onStart, on
   if (steps === 2) {
     const on = v >= 0.5;
     return (
-      <span className="fx-k flex flex-col items-center gap-0.5 w-11 min-w-0">
-        <span className="text-[11px] leading-[13px] text-text3 truncate max-w-full" title={name} aria-hidden="true">{name}</span>
+      <span className="fx-k flex flex-col items-center gap-0.5 w-[52px] min-w-0">
+        <span className="text-[11px] leading-[13px] text-text3 truncate max-w-full" title={name} aria-hidden="true">{label ?? name}</span>
         <button type="button" aria-pressed={on} aria-label={name} disabled={disabled}
           className={cx("h-4 max-w-full px-1.5 text-[10px] leading-none truncate border", on ? "bg-accent border-accent text-white" : "bg-lane border-seg text-text2",
             disabled && "opacity-60")}
@@ -85,8 +90,8 @@ export function Knob({ name, value, text, steps, disabled, onChange, onStart, on
   }
 
   return (
-    <span className="fx-k flex flex-col items-center gap-0.5 w-11 min-w-0">
-      <span className="text-[11px] leading-[13px] text-text3 truncate max-w-full" title={name} aria-hidden="true">{name}</span>
+    <span className="fx-k flex flex-col items-center gap-0.5 w-[52px] min-w-0">
+      <span className="text-[11px] leading-[13px] text-text3 truncate max-w-full" title={name} aria-hidden="true">{label ?? name}</span>
       <span ref={ref} role="slider" tabIndex={0} aria-label={name} aria-valuemin={0} aria-valuemax={1} aria-valuenow={Math.round(v * 1000) / 1000}
         aria-valuetext={text} aria-orientation="vertical" aria-readonly={disabled || undefined}
         className={cx("size-7 grid place-items-center rounded-[3px] outline-none focus-visible:outline-2 focus-visible:outline-accent",
@@ -118,12 +123,14 @@ export function Knob({ name, value, text, steps, disabled, onChange, onStart, on
           el.addEventListener("pointerup", up);
           el.addEventListener("pointercancel", up);
         }}
+        onDoubleClick={() => { if (!disabled && def !== undefined) nudge(def); }}
         onKeyDown={(e) => {
           if (disabled) return;
           const fine = e.shiftKey ? 0.01 : 0.05;
           const step = steps > 2 ? 1 / (steps - 1) : fine;
           const to = e.key === "ArrowUp" || e.key === "ArrowRight" ? v + step : e.key === "ArrowDown" || e.key === "ArrowLeft" ? v - step
             : e.key === "PageUp" ? v + 0.2 : e.key === "PageDown" ? v - 0.2 : e.key === "Home" ? 0 : e.key === "End" ? 1 : null;
+          if (to === null && def !== undefined && (e.key === "Delete" || e.key === "Backspace")) { e.preventDefault(); e.stopPropagation(); nudge(def); return; }
           if (to === null) return;
           e.preventDefault();
           e.stopPropagation();

@@ -80,6 +80,13 @@ bool hasFeature(const char* const* features, const char* f) {
     return false;
 }
 
+/** A descriptor's features, "|" between, for the page to tell an EQ from a reverb. */
+std::string features(const char* const* fs) {
+    std::string out;
+    for (auto p = fs; p && *p; ++p) out += (out.empty() ? "" : "|") + std::string(*p);
+    return out;
+}
+
 // ---------- One plug-in instance ----------
 
 class ClapPlugin final : public Plugin {
@@ -250,6 +257,8 @@ public:
             p.id = std::to_string(info.id);
             p.name = info.name;
             p.steps = (info.flags & CLAP_PARAM_IS_STEPPED) ? int(info.max_value - info.min_value) + 1 : 0;
+            const double range = info.max_value - info.min_value;
+            if (range > 0) p.def = float(std::clamp((info.default_value - info.min_value) / range, 0.0, 1.0));
             paramValue(int(i), p.value, p.text);
             out.push_back(p);
         }
@@ -504,7 +513,8 @@ public:
             const auto stamp = fs::last_write_time(path, ec).time_since_epoch().count();
             json entry;
             if (cache.contains("files") && cache["files"].contains(path) &&
-                cache["files"][path].value("stamp", int64_t(0)) == int64_t(stamp)) {
+                cache["files"][path].value("stamp", int64_t(0)) == int64_t(stamp) &&
+                cache["files"][path].value("tags", false)) {  // scanned before tags were kept: again
                 entry = cache["files"][path];
             } else {
                 writeFile(marker, path);
@@ -521,6 +531,7 @@ public:
                 d.vendor = c.value("vendor", "");
                 d.version = c.value("version", "");
                 d.category = "Effect";
+                d.tags = c.value("features", "");
                 paths_[d.id] = path;
                 out.push_back(d);
             }
@@ -592,9 +603,10 @@ private:
             plugins.push_back({{"id", d->id},
                                {"name", d->name ? d->name : d->id},
                                {"vendor", d->vendor ? d->vendor : ""},
-                               {"version", d->version ? d->version : ""}});
+                               {"version", d->version ? d->version : ""},
+                               {"features", features(d->features)}});
         }
-        return {{"plugins", plugins}};
+        return {{"plugins", plugins}, {"tags", true}};
     }
 
     std::shared_ptr<Module> load(const std::string& path, std::string& error) {
