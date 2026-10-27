@@ -7,7 +7,7 @@
 // The panel keeps a fixed skeleton and refreshes its parts separately, so a
 // stats tick never replaces a slider mid-drag or a search box mid-word.
 
-import { newId, type FxSlot, type Model, type Track } from "../model";
+import { newId, type FxParamInfo, type Model, type Track } from "../model";
 import type { BridgeClient, PluginInfo, SlotStatus } from "./client";
 
 export type PanelHost = {
@@ -148,15 +148,14 @@ export function createPluginPanel(h: PanelHost) {
       || (b.state === "ready" ? `<div>Numbers appear while plug-in tracks play.</div>` : ""));
   }
   const requested = new Set<string>();
-
-  function setFx(t: Track, fx: FxSlot[]) { h.model.setFx(t.id, fx); }
+  let lastParamCommit = 0;
 
   function insert(p: PluginInfo) {
     const t = h.track();
     if (!t || !h.canEdit()) return;
-    const slot: FxSlot = { key: newId(), plugin: p.id, name: p.name, vendor: p.vendor, format: p.format, bypass: false, state: null, by: h.user() };
-    setFx(t, [...t.fx, slot]);
-    ui.slot = slot.key;
+    const key = newId();
+    h.model.addFx(t.id, { key, plugin: p.id, name: p.name, vendor: p.vendor, format: p.format });
+    ui.slot = key;
     ui.adding = false;
     ui.search = "";
   }
@@ -180,11 +179,11 @@ export function createPluginPanel(h: PanelHost) {
       tracks = m.tracks().filter((t) => m.clips().some((c) => c.span.t === t.id));
     }
     for (const t of tracks.slice(0, 8)) {
-      const slots = fx.map((id) => {
+      for (const id of fx) {
         const p = h.bridge.plugins.find((x) => x.id === id)!;
-        return { key: newId(), plugin: p.id, name: p.name, vendor: p.vendor, format: p.format, bypass: false, state: null, by: h.user() };
-      });
-      m.setFx(t.id, slots);
+        m.addFx(t.id, { key: newId(), plugin: p.id, name: p.name, vendor: p.vendor, format: p.format }, false);
+      }
+      m.doc.commit();
     }
     h.toast("Added two effects to 8 tracks. Allow them in DAW Bridge, then play for a minute and read the numbers.");
   }
@@ -215,15 +214,15 @@ export function createPluginPanel(h: PanelHost) {
     if (d.fx === "bench") { bench(); return true; }
     if (d.fxInsert) { const p = b.plugins.find((x) => x.id === d.fxInsert); if (p) insert(p); return true; }
     if (!t) return false;
-    if (d.fxBypass && h.canEdit()) { setFx(t, t.fx.map((s) => (s.key === d.fxBypass ? { ...s, bypass: !s.bypass } : s))); return true; }
-    if (d.fxRemove && h.canEdit()) { setFx(t, t.fx.filter((s) => s.key !== d.fxRemove)); return true; }
+    if (d.fxBypass && h.canEdit()) {
+      const s = t.fx.find((x) => x.key === d.fxBypass);
+      if (s) h.model.setFxBypass(t.id, s.key, !s.bypass);
+      return true;
+    }
+    if (d.fxRemove && h.canEdit()) { h.model.removeFx(t.id, d.fxRemove); return true; }
     if (d.fxMove && h.canEdit()) {
       const [key, dir] = d.fxMove.split("|");
-      const i = t.fx.findIndex((s) => s.key === key), j = i + Number(dir);
-      if (i < 0 || j < 0 || j >= t.fx.length) return true;
-      const fx = [...t.fx];
-      [fx[i], fx[j]] = [fx[j], fx[i]];
-      setFx(t, fx);
+      h.model.moveFx(t.id, key, Number(dir) < 0 ? -1 : 1);
       return true;
     }
     if (d.fxEdit) { ui.slot = d.fxEdit; b.openEditor(t.id, d.fxEdit); return true; }
@@ -236,7 +235,13 @@ export function createPluginPanel(h: PanelHost) {
     if (i.id === "fx-pfilter") { ui.filter = i.value; return true; }
     if (i.dataset.fxParam) {
       const t = h.track();
-      if (t && ui.slot && h.canEdit()) h.bridge.setParam(t.id, ui.slot, Number(i.dataset.fxParam), Number(i.value));
+      if (t && ui.slot && h.canEdit()) {
+        const id = h.bridge.setParam(t.id, ui.slot, Number(i.dataset.fxParam), Number(i.value));
+        // Collaborators hear a drag about ten times a second; it ends with a commit on release.
+        const now = performance.now(), live = !ui.dragging || now - lastParamCommit > 100;
+        if (id) h.model.setFxParam(t.id, ui.slot, id, Number(i.value), live);
+        if (live) lastParamCommit = now;
+      }
       return true;
     }
     return false;
@@ -262,15 +267,15 @@ export function createPluginPanel(h: PanelHost) {
     onInput,
     onKey,
     /** Slider drags: hold the parameter list still until release. */
-    setDragging(on: boolean) { ui.dragging = on; },
+    setDragging(on: boolean) { ui.dragging = on; if (!on) h.model.doc.commit(); },
     reset(el: HTMLElement) { delete el.dataset.mode; },
     /** Saved settings for a slot (from the bridge's "state" reply). */
-    saveState(track: string, key: string, plugin: string, data: string) {
-      const t = h.model.tracks().find((x) => x.id === track);
-      if (!t || !h.canEdit()) return;
-      const s = t.fx.find((x) => x.key === key && x.plugin === plugin);
-      if (!s || s.state === data) return;
-      setFx(t, t.fx.map((x) => (x === s ? { ...x, state: data, by: h.user() } : x)));
+    saveState(track: string, key: string, plugin: string, data: string, params: (FxParamInfo & { v: number })[]) {
+      if (h.canEdit()) h.model.setFxState(track, key, plugin, data, params);
+    },
+    /** A parameter the plug-in changed itself (its own window): into the project. */
+    saveParam(track: string, key: string, id: string, v: number) {
+      if (h.canEdit()) h.model.setFxParam(track, key, id, v);
     },
   };
 }

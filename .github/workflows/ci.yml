@@ -97,6 +97,9 @@ jobs:
         working-directory: web
       - run: pnpm build
         working-directory: web
+      - name: Plug-in slots merge (two people editing one chain)
+        run: node scripts/fx-merge-test.mjs
+        working-directory: web
       - run: pnpm install --frozen-lockfile
         working-directory: edge/media
       - run: pnpm typecheck

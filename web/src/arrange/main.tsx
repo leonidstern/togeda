@@ -1176,7 +1176,8 @@ function loadDemo() {
 
 // ---------- Plug-ins (DAW Bridge) ----------
 
-bridge.onState = (track, key, plugin, data) => fxPanel.saveState(track, key, plugin, data);
+bridge.onState = (track, key, plugin, data, params) => fxPanel.saveState(track, key, plugin, data, params);
+bridge.onParam = (track, key, id, v) => fxPanel.saveParam(track, key, id, v);
 let lastBridge = "";
 bridge.onChange = () => {
   // Chains switching on or off change what the engine plays; the rest is panel and header text.

@@ -243,6 +243,24 @@ try {
     b.send({ t: "state", track: "t1", key: "b" });
     const st = await b.msg("state");
     ok(Buffer.from(st.data, "base64").readFloatLE(0) === 0.5, "state blob round trip");
+    ok(p.id === "gain", "parameter changes carry the parameter's id");
+    ok(st.params?.some((x) => x.id === "gain" && x.name === "Gain" && x.text === "1.00x"),
+      `state comes with parameter names and shown values: ${JSON.stringify(st.params)}`);
+    // Values from the project, by id: live, and on top of the state blob at load.
+    b.send({ t: "set", track: "t1", key: "b", id: "gain", v: 0.75 });
+    const byId = await b.next((m) => (m.t === "param" && m.v === 0.75) || m.t === "error");
+    ok(byId.id === "gain" && byId.v === 0.75, "a parameter set by id");
+    b.send({ t: "set", track: "t1", key: "b", id: "gain", v: 0.5 });  // back to 1.0x for the epochs below
+    await b.next((m) => (m.t === "param" && m.v === 0.5) || m.t === "error");
+    b.send({ t: "chain", track: "t2", project: "p1", projectName: "Test", rate: 48000,
+      slots: [{ key: "g", plugin: "Test:Bridge:Gain:1", state: gainState.toString("base64"), params: { gain: 0.125, nope: 1 } }] });
+    const t2 = (t) => b.next((m) => (m.t === t && m.track === "t2") || m.t === "error");
+    let c2 = await t2("chain");
+    while (c2.slots?.some((s) => s.status !== "ok")) c2 = await t2("chain");
+    b.send({ t: "params", track: "t2", key: "g" });
+    const p2 = await t2("params");
+    ok(Math.abs((p2.list?.[0]?.v ?? 0) - 0.125) < 1e-6, `saved values go on top of the state blob at load: ${p2.list?.[0]?.v}`);
+    b.send({ t: "unchain", track: "t2" });
 
     // Latency change: reported, applied from the next epoch.
     b.send({ t: "set", track: "t1", key: "a", i: 1, v: 1 });
