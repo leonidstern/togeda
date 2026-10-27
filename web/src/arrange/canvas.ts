@@ -516,7 +516,7 @@ export class ArrangeCanvas {
     // Loop brace (local, PUX-76).
     if (scene.loop.e > scene.loop.s) {
       p.setColor(scene.loop.on ? hex(ck, scene.accent, 0.85) : hex(ck, C.tickBar));
-      c.drawRRect(ck.RRectXY(ck.LTRBRect(this.x(view, scene.loop.s), MARKERS_H + 1, this.x(view, scene.loop.e), MARKERS_H + 5), 2, 2), p);
+      c.drawRRect(ck.RRectXY(ck.LTRBRect(this.x(view, scene.loop.s), MARKERS_H + 1, this.x(view, scene.loop.e), MARKERS_H + 7), 3, 3), p);
     }
     // Bar numbers.
     const { minor } = this.gridStep(scene, view);
@@ -527,7 +527,7 @@ export class ArrangeCanvas {
       const x = Math.round(this.x(view, t)) + 0.5;
       const isBar = Math.abs(t % scene.ticksPerBar) < 1e-6;
       p.setColor(hex(ck, isBar ? C.tickBar : C.tick));
-      c.drawRect(ck.XYWHRect(x, isBar ? MARKERS_H + 6 : RULER_H - 6, 1, isBar ? RULER_H - MARKERS_H - 6 : 5), p);
+      c.drawRect(ck.XYWHRect(x, isBar ? MARKERS_H + 8 : RULER_H - 6, 1, isBar ? RULER_H - MARKERS_H - 8 : 5), p);
     }
     for (let t = Math.floor(view.scrollTick / step) * step; t <= t1; t += step) {
       if (t < 0) continue;

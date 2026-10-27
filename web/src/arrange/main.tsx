@@ -485,6 +485,7 @@ function frame() {
   const playing = engine.playing();
   const ph = playheadTick();
   scene.playhead = ph;
+  scene.loop = st.loop; // a loop drag or the toolbar's loop fields move it without rebuilding the scene
   if (playing) {
     // Page along when the playhead leaves the view.
     const x = (ph - st.scrollTick) * st.pxPerTick;
@@ -906,7 +907,7 @@ function focusSection(trackId: string, tick: number) {
   if (sec) st.takeFocus = { track: trackId, section: sec.key };
 }
 
-let hoverEdge = false, hoverHeight = false, hoverCurve = false;
+let hoverEdge = false, hoverHeight = false, hoverCurve = false, hoverLoop = false;
 /** The track whose bottom edge is under the pointer, as in Live the line between tracks resizes the one above. */
 function heightEdge(y: number): Row | null {
   if (y < RULER_H) return null;
@@ -918,10 +919,10 @@ function loopEdge(x: number): "s" | "e" | null {
   const L = st.loop;
   if (L.e <= L.s) return null;
   const px = (t: number) => (t - st.scrollTick) * st.pxPerTick;
-  return Math.abs(x - px(L.s)) <= 5 ? "s" : Math.abs(x - px(L.e)) <= 5 ? "e" : null;
+  return Math.abs(x - px(L.s)) <= 7 ? "s" : Math.abs(x - px(L.e)) <= 7 ? "e" : null;
 }
 function setCursor() {
-  canvasEl.style.cursor = drag?.kind === "pan" ? "grabbing" : space ? "grab" : collab?.commentMode ? "crosshair" : drag?.kind === "height" || hoverHeight ? "ns-resize" : hoverEdge ? "ew-resize" : hoverCurve ? "pointer" : "default";
+  canvasEl.style.cursor = drag?.kind === "pan" ? "grabbing" : space ? "grab" : collab?.commentMode ? "crosshair" : drag?.kind === "height" || hoverHeight ? "ns-resize" : hoverEdge ? "ew-resize" : drag?.kind === "loop" && drag.move !== undefined ? "grabbing" : hoverLoop ? "grab" : hoverCurve ? "pointer" : "default";
 }
 
 canvasEl.addEventListener("pointermove", (ev) => {
@@ -941,6 +942,7 @@ canvasEl.addEventListener("pointermove", (ev) => {
   if (h.area === "lane" && h.row !== null) sync.setPresence({ cursor: [Math.round(h.tick), rows[h.row].key] });
   hoverEdge = (h.area === "lane" && !!h.clip?.editable && (h.part === "left" || h.part === "right" || h.part === "fade-in" || h.part === "fade-out")) || (h.area === "bars" && !!loopEdge(x));
   hoverCurve = h.area === "lane" && (h.part === "curve-in" || h.part === "curve-out");
+  hoverLoop = h.area === "bars" && st.loop.e > st.loop.s && h.tick > st.loop.s && h.tick < st.loop.e;
   setCursor();
   if (!drag) return;
   if (drag.kind === "marquee") { marquee(drag, x, y, h.tick); return; }
@@ -1086,6 +1088,7 @@ canvasEl.addEventListener("pointerup", () => {
   }
   if (d.kind === "loop") {
     if (!d.moved) locate(d.at);
+    else ui.bump(); // the toolbar's loop fields
     return;
   }
   if (d.kind === "comp") {
@@ -1113,6 +1116,8 @@ canvasEl.addEventListener("dblclick", (ev) => {
   const edge = heightEdge(y);
   if (edge) { setTrackHeight(ev.altKey ? null : edge.trackId, TRACK_H, true); return; }
   const h = canvas.hit(scene, view(), x, y);
+  // Double-click the loop brace: loop on or off, as in Live (the loop is this browser's own, so viewers too).
+  if (h.area === "bars" && st.loop.e > st.loop.s && h.tick >= st.loop.s && h.tick <= st.loop.e) { toggleLoop(); return; }
   if (!canEdit()) return;
   // A take lane: use this take in the section under the pointer (the Takes list left the bottom panel, Leo 2026-10-27).
   const row = h.area === "lane" && h.row !== null ? rows[h.row] : null;

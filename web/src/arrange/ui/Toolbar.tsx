@@ -113,14 +113,16 @@ function LoopField({ which }: { which: "start" | "length" }) {
   const tpb = model.ticksPerBar(), beat = (PPQ * 4) / model.sig()[1];
   const L = st.loop, has = L.e > L.s, len = which === "length";
   const value = !has ? (len ? 4 * tpb : 0) : len ? L.e - L.s : L.s;
+  // The loop is this browser's own setting with no undo step, so it follows the field as it moves.
+  const set = (v: number) => { const s = len ? (has ? L.s : 0) : v, n = len ? v : has ? L.e - L.s : 4 * tpb; act.setLoop(s, s + n); };
   return (
     <Tip text={len ? "Loop length" : "Loop start"}>
       <ScrubField id={`loop-${which}`} label={len ? "Loop length, bars.beats.sixteenths" : "Loop start, bars.beats.sixteenths"}
-        value={value} digits={0} min={len ? beat / 4 : 0} max={tpb * 9999} step={tpb} fine={beat / 4} perPx={tpb / 8}
+        value={value} digits={0} min={len ? beat / 4 : 0} max={tpb * 9999} step={tpb} fine={beat / 4} perPx={tpb / 8} dragStep={tpb}
         format={(t) => fmtBars(t, tpb, beat, len)} parse={(s) => parseBars(s, tpb, beat, len)}
         className={cx("w-[50px] h-seg border-0 rounded-[5px] bg-transparent text-text text-[12px] font-medium text-center tabular-nums outline-none",
           !L.on && "text-text2")}
-        onSet={(v) => { const s = len ? (has ? L.s : 0) : v, n = len ? v : has ? L.e - L.s : 4 * tpb; act.setLoop(s, s + n); }} />
+        onSet={set} onLive={set} />
     </Tip>
   );
 }
