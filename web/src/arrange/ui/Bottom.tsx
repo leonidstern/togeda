@@ -9,7 +9,7 @@ import { useSignal } from "../../ui/store";
 import { cx, fieldClass, Seg } from "../../ui/kit";
 import { MAX_RETURNS, PPQ, returnLetter, type Clip, type FadeShape, type Track } from "../model";
 import { fmtDb, fmtPan } from "../values";
-import { Fader, Pan, panLabel } from "./Controls";
+import { Fader, Pan, panLabel, Volume } from "./Controls";
 import { ClipEditor, fadesOf } from "./ClipEditor";
 import { useApp } from "./ctx";
 import { BridgeStatus, TrackView } from "./TrackView";
@@ -19,7 +19,7 @@ import { RenameField } from "./Headers";
 import { TrackIO } from "./Routing";
 
 const emptyCls = "empty flex-1 grid place-items-center text-text3";
-const label = "text-text2 text-right";
+const label = "text-text2 text-right whitespace-nowrap";
 const head = "text-[11px] font-semibold text-text2";
 
 // The panel's height: drag its top edge (Live's Detail View resizes too).
@@ -92,6 +92,7 @@ function Detail() {
         )}
         {view === "track" && (
           <>
+            {st.selectedTrack === "master" && <span className="flex items-center gap-[7px] font-semibold text-[13px] min-w-0"><span className="size-[9px] rounded-[3px] flex-none bg-[#e5e5e7]" /><span className="truncate">Master</span></span>}
             {track && <span className="flex items-center gap-[7px] font-semibold text-[13px] min-w-0"><span className="size-[9px] rounded-[3px] flex-none" style={{ background: color }} /><span className="truncate">{track.name}</span></span>}
             {track && <span className="text-text2 text-[12px] whitespace-nowrap">{track.fx.length} plug-in{track.fx.length === 1 ? "" : "s"}{chain ? ` · latency ${((chain.latency / 48000) * 1000).toFixed(1)} ms` : ""}</span>}
             <span className="flex-1" />
@@ -100,10 +101,29 @@ function Detail() {
         )}
       </div>
       {view === "track"
-        ? track ? <TrackView key={track.id} t={track} /> : <div className={emptyCls}>Select a track to see its settings and plug-ins.</div>
+        ? st.selectedTrack === "master" ? <MasterView />
+        : track ? <TrackView key={track.id} t={track} /> : <div className={emptyCls}>Select a track to see its settings and plug-ins.</div>
         : clip ? <div className="flex-1 min-h-0 flex"><ClipProps key={clip.id} c={clip} /><ClipEditor clip={clip} color={color} /></div>
         : <div className={emptyCls}>{st.selection.length > 1 ? `${st.selection.length} clips selected` : "Select a clip to see its details."}</div>}
     </>
+  );
+}
+
+/** The Master's settings: everything plays through it. No plug-ins and no limiter on it in the MVP (export spec). */
+function MasterView() {
+  const { st, model } = useApp();
+  const db = st.liveVol.get("master") ?? model.master().volumeDb;
+  return (
+    <div className="flex-1 min-h-0 flex">
+      <div className="w-[264px] flex-none px-3.5 py-3 border-r border-line flex flex-col gap-2.5 overflow-y-auto">
+        <span className={head}>Master</span>
+        <div className="grid grid-cols-[62px_minmax(0,1fr)] gap-2 items-center text-[12px]">
+          <span className={label}>Volume</span>
+          <span className="flex items-center gap-2"><Volume id="master" db={db} /><span className="w-[60px] flex-none text-right tabular-nums whitespace-nowrap">{fmtDb(db)}</span></span>
+        </div>
+      </div>
+      <div className={emptyCls}>Every track and return plays through the Master. Exports have no limiter on it.</div>
+    </div>
   );
 }
 
@@ -128,8 +148,9 @@ function ClipProps({ c }: { c: Clip }) {
   const maxFrames = c.span.n;
   const commitName = () => { const v = name?.trim(); if (v && v !== c.name) model.setClip(c.id, { name: v.slice(0, 64) }); setName(null); };
   return (
-    <div className="inspector w-[264px] flex-none px-3.5 py-3 border-r border-line flex flex-col gap-3 overflow-y-auto">
-      <div className="flex flex-col gap-1.5">
+    // Clip and Audio side by side, as Live's clip boxes, so both fit a short panel without scrolling.
+    <div className="inspector flex-none flex border-r border-line">
+      <div className="w-[236px] px-3.5 py-3 flex flex-col gap-1.5 overflow-y-auto">
         <span className={head}>Clip</span>
         <div className="grid grid-cols-[62px_minmax(0,1fr)] gap-x-2 gap-y-1.5 items-center text-[12px]">
           <label htmlFor="clip-name" className={label}>Name</label>
@@ -144,20 +165,19 @@ function ClipProps({ c }: { c: Clip }) {
           <span className="text-text2 truncate" title={c.blob ? media.name(c.blob) : undefined}>{c.blob ? `${media.name(c.blob) ?? "Audio"} · ${audioState(c.blob)}` : "No audio"}</span>
         </div>
       </div>
-      <div className="h-px bg-seg flex-none" />
-      <div className="flex flex-col gap-1.5">
+      <div className="w-px my-3 bg-seg flex-none" />
+      <div className="w-[236px] px-3.5 py-3 flex flex-col gap-1.5 overflow-y-auto">
         <span className={head}>Audio</span>
         <div className="grid grid-cols-[62px_minmax(0,1fr)] gap-x-2 gap-y-1.5 items-center text-[12px]">
           <label htmlFor="clip-gain" className={label}>Gain</label>
           <span className="flex items-center gap-1.5"><NumberField id="clip-gain" label="Clip gain in dB" value={c.gainDb} digits={1} step={0.5} fine={0.1} min={-70} max={24} disabled={!edit}
             onSet={(db) => model.setClip(c.id, { gainDb: db })} /> dB</span>
-          <span className={label}>Fades</span>
-          <span className="flex items-center gap-1.5">
-            In <NumberField id="fade-in" label="Fade in, ms" value={ms(fades[0])} digits={0} step={10} fine={1} min={0} max={ms(maxFrames - fades[1])} disabled={!edit}
-              onSet={(v) => setFades([Math.round((v / 1000) * 48000), fades[1], fades[2], fades[3]])} />
-            Out <NumberField id="fade-out" label="Fade out, ms" value={ms(fades[1])} digits={0} step={10} fine={1} min={0} max={ms(maxFrames - fades[0])} disabled={!edit}
-              onSet={(v) => setFades([fades[0], Math.round((v / 1000) * 48000), fades[2], fades[3]])} /> ms
-          </span>
+          <label htmlFor="fade-in" className={label}>Fade In</label>
+          <span className="flex items-center gap-1.5"><NumberField id="fade-in" label="Fade in, ms" value={ms(fades[0])} digits={0} step={10} fine={1} min={0} max={ms(maxFrames - fades[1])} disabled={!edit}
+            onSet={(v) => setFades([Math.round((v / 1000) * 48000), fades[1], fades[2], fades[3]])} /> ms</span>
+          <label htmlFor="fade-out" className={label}>Fade Out</label>
+          <span className="flex items-center gap-1.5"><NumberField id="fade-out" label="Fade out, ms" value={ms(fades[1])} digits={0} step={10} fine={1} min={0} max={ms(maxFrames - fades[0])} disabled={!edit}
+            onSet={(v) => setFades([fades[0], Math.round((v / 1000) * 48000), fades[2], fades[3]])} /> ms</span>
           <label htmlFor="fade-shape" className={label}>Shape</label>
           <select id="fade-shape" value={fades[2]} disabled={!edit} onChange={(e) => { const sh = e.target.value as FadeShape; setFades([fades[0], fades[1], sh, sh]); }}
             className="h-ctl-sm w-fit border-0 rounded-[5px] px-1 bg-ctl text-text text-[12px]">
@@ -175,7 +195,7 @@ function NumberField({ id, label, value, digits, min, max, step, fine, disabled,
   id: string; label: string; value: number; digits: number; min: number; max: number; step: number; fine: number; disabled: boolean; onSet: (v: number) => void;
 }) {
   return <ScrubField id={id} label={label} value={value} digits={digits} min={min} max={max} step={step} fine={fine} disabled={disabled} onSet={onSet}
-    className="w-[52px] h-ctl-sm bg-lane border-0 rounded-[5px] px-2 text-[12px] shadow-[inset_0_0_0_1px_var(--color-seg)] disabled:opacity-40" />;
+    className="w-[52px] h-ctl-sm bg-lane border-0 rounded-[5px] px-2 text-[12px] shadow-[inset_0_0_0_1px_var(--color-seg)] focus:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3)] disabled:opacity-40" />;
 }
 
 const tb = "tb relative before:absolute before:-inset-x-[2px] before:-inset-y-[3px] before:content-[''] w-6 h-[18px] border-0 rounded-[5px] p-0 bg-ctl text-[10px] font-semibold grid place-items-center";
@@ -222,7 +242,7 @@ function Strip({ id, name, color, db, pan, t }: { id: string; name: string; colo
         </div>
         <Fader id={id} db={db} name={name} />
       </div>
-      <span className="db text-center text-text2 text-[10px]">{fmtDb(db)}</span>
+      <span className="db text-center text-text2 text-[10px] tabular-nums whitespace-nowrap">{fmtDb(db)}</span>
       {/* The master has no M/S but keeps their room, so its 0 dB lines up too. */}
       {!t && <div className="h-[18px] flex-none" aria-hidden="true" />}
       {t && (

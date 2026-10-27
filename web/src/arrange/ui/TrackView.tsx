@@ -15,6 +15,7 @@ import { Pan, Volume } from "./Controls";
 import { Sends } from "./Sends";
 import { useApp } from "./ctx";
 import { Icon } from "../../ui/Icon";
+import { DRAG } from "../browser";
 
 const STATUS: Record<string, string> = {
   loading: "Loading…",
@@ -23,7 +24,7 @@ const STATUS: Record<string, string> = {
   denied: "Not allowed in DAW Bridge",
   limit: "Too many plug-ins",
 };
-const label = "text-text2 text-right";
+const label = "text-text2 text-right whitespace-nowrap";
 const head = "text-[11px] font-semibold text-text2";
 
 /** The header's right side in Track View: DAW Bridge's state and what to do about it. */
@@ -114,9 +115,9 @@ function TrackProps({ t }: { t: Track }) {
           ))}
         </span>
         <span className={label}>Volume</span>
-        <span className="flex items-center gap-2"><Volume id={t.id} db={db} /><span className="w-[52px] text-right">{db <= -70 ? "−∞ dB" : `${db.toFixed(1).replace("-", "−")} dB`}</span></span>
+        <span className="flex items-center gap-2"><Volume id={t.id} db={db} /><span className="w-[60px] flex-none text-right tabular-nums whitespace-nowrap">{db <= -70 ? "−∞ dB" : `${db.toFixed(1).replace("-", "−")} dB`}</span></span>
         <span className={label}>Pan</span>
-        <span className="flex items-center gap-2"><Pan id={t.id} pan={pan} /><span className="flex-1" /><span className="w-[52px] text-right">{fmtPan(pan)}</span></span>
+        <span className="flex items-center gap-2"><Pan id={t.id} pan={pan} /><span className="flex-1" /><span className="w-[60px] flex-none text-right tabular-nums whitespace-nowrap">{fmtPan(pan)}</span></span>
         {t.kind === "audio" && model.returns().length > 0 && <>
           <span className={label}>Sends</span>
           <span className="flex"><Sends t={t} /></span>
@@ -134,15 +135,44 @@ function TrackProps({ t }: { t: Track }) {
 }
 
 function Chain({ t }: { t: Track }) {
-  const { bridge, canEdit } = useApp();
+  const { bridge, canEdit, model, fxPanel } = useApp();
+  const box = useRef<HTMLDivElement>(null);
+  const [at, setAt] = useState<number | null>(null); // where a dragged plug-in would go
+  // Drop a plug-in from the browser into the chain, or drag a card by its title
+  // bar to another place, as in Live's device view.
+  const accepts = (dt: DataTransfer) => canEdit() && (dt.types.includes(DRAG.plugin) || dt.types.includes(DRAG.fx));
+  const indexAt = (x: number) => {
+    const slots = [...(box.current?.querySelectorAll<HTMLElement>("[data-fx-slot]") ?? [])];
+    const i = slots.findIndex((el) => { const r = el.getBoundingClientRect(); return x < r.left + r.width / 2; });
+    return i < 0 ? slots.length : i;
+  };
   return (
-    <div className="fx-chain flex-1 min-w-0 p-3 flex items-stretch gap-2 bg-lane overflow-x-auto">
+    <div ref={box} className="fx-chain flex-1 min-w-0 p-3 flex items-stretch gap-2 bg-lane overflow-x-auto relative"
+      onDragOver={(e) => { if (!accepts(e.dataTransfer)) return; e.preventDefault(); e.dataTransfer.dropEffect = e.dataTransfer.types.includes(DRAG.fx) ? "move" : "copy"; setAt(indexAt(e.clientX)); }}
+      onDragLeave={(e) => { if (!box.current?.contains(e.relatedTarget as Node)) setAt(null); }}
+      onDrop={(e) => {
+        setAt(null);
+        if (!accepts(e.dataTransfer)) return;
+        e.preventDefault();
+        const i = indexAt(e.clientX);
+        const id = e.dataTransfer.getData(DRAG.plugin), moved = e.dataTransfer.getData(DRAG.fx);
+        const p = id && bridge.plugins.find((x) => x.id === id);
+        if (p) fxPanel.insert(p, t.id, i);
+        else if (moved) {
+          const [track, key] = moved.split("|");
+          if (track !== t.id) return; // another track's chain: not yet
+          const from = t.fx.findIndex((s) => s.key === key);
+          model.placeFx(t.id, key, from >= 0 && from < i ? i - 1 : i); // the slot itself no longer counts
+        }
+      }}>
       {t.fx.map((s, i) => (
-        <div key={s.key} className="flex items-center gap-2 flex-none">
+        <div key={s.key} className="flex items-center gap-2 flex-none relative">
+          {at === i && <div className="absolute -left-[5px] inset-y-0 w-0.5 rounded bg-accent pointer-events-none" />}
           <Card t={t} s={s} i={i} status={bridge.chains.get(t.id)?.slots.find((x) => x.key === s.key)} />
           <Icon name="arrow" className="text-sel" />
         </div>
       ))}
+      {at === t.fx.length && <div className="w-0.5 -mx-[5px] flex-none rounded bg-accent pointer-events-none" />}
       <AddSlot t={t} disabled={!canEdit()} ready={bridge.state === "ready"} />
     </div>
   );
@@ -167,7 +197,13 @@ function Card({ t, s, i, status }: { t: Track; s: FxSlot; i: number; status: Slo
   return (
     <div data-fx-slot={s.key} className={cx("w-[280px] h-full rounded-[10px] bg-head flex flex-col overflow-hidden",
       warn ? "shadow-[inset_0_0_0_1px_rgba(255,159,10,0.6)]" : "shadow-[inset_0_0_0_1px_var(--color-seg)]")}>
-      <div className="h-8 flex-none flex items-center gap-2 pl-2.5 pr-2 border-b border-line">
+      <div className={cx("h-8 flex-none flex items-center gap-2 pl-2.5 pr-2 border-b border-line", edit && "cursor-grab")} draggable={edit}
+        onDragStart={(e) => {
+          e.dataTransfer.setData(DRAG.fx, `${t.id}|${s.key}`);
+          e.dataTransfer.effectAllowed = "move";
+          const card = e.currentTarget.parentElement;
+          if (card) e.dataTransfer.setDragImage(card, e.nativeEvent.offsetX, e.nativeEvent.offsetY);
+        }}>
         <Button data-fx-bypass={s.key} aria-label={s.bypass ? `Turn on ${s.name}` : `Turn off ${s.name}`} aria-pressed={!s.bypass} isDisabled={!edit}
           className={cx("size-5 rounded-full grid place-items-center text-white flex-none", s.bypass ? "bg-ctl text-text3" : "bg-accent", !ok && "opacity-50")}
           onPress={() => model.setFxBypass(t.id, s.key, !s.bypass)}>

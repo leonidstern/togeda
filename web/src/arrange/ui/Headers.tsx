@@ -51,10 +51,11 @@ const th = "th absolute inset-x-0 flex border-b overflow-hidden";
 const strip = "strip w-1 my-[5px] ml-1 rounded-sm flex-none";
 
 function MasterRow({ r }: { r: Row }) {
-  const { model, st } = useApp();
+  const { model, st, act } = useApp();
   const db = st.liveVol.get("master") ?? model.master().volumeDb;
   return (
-    <div className={cx(th, "master bg-th-master border-line")} style={{ top: r.y, height: r.h }}>
+    <div className={cx(th, "master border-line select-none", st.selectedTrack === "master" ? "selected bg-th-selected" : "bg-th-master")} style={{ top: r.y, height: r.h }}
+      data-track="master" onClick={(e) => { if (!(e.target as HTMLElement).closest("button, input, [role=slider]")) act.selectTrack("master"); }}>
       <div className={strip} style={{ background: "#e5e5e7" }} />
       <div className="body flex-1 min-w-0 px-2 py-1.5 flex flex-row items-center gap-2">
         <span className="name text-[12px] font-semibold whitespace-nowrap overflow-hidden text-ellipsis">Master</span>

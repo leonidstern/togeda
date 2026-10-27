@@ -68,7 +68,7 @@ function InlineField({ e }: { e: NonNullable<Ctx["st"]["inlineEdit"]> }) {
   const finish = (save: boolean) => { if (!done.current) { done.current = true; act.endEdit(save ? v.trim() : null); } };
   return (
     <input id="inline-edit" aria-label="Name" autoFocus value={v} maxLength={64}
-      className="absolute z-10 rounded-[4px] bg-lane text-text text-[11px] font-semibold px-1.5 outline-none shadow-[0_0_0_2px_var(--color-accent),0_4px_12px_rgba(0,0,0,0.5)]"
+      className="absolute z-10 rounded-[4px] bg-lane text-text text-[11px] font-semibold px-1.5 outline-none shadow-[0_0_0_1px_rgba(255,255,255,0.3),0_4px_12px_rgba(0,0,0,0.5)]"
       style={{ left: e.x, top: e.y, width: e.w, height: e.h }}
       onFocus={(ev) => ev.target.select()} onChange={(ev) => setV(ev.target.value)} onBlur={() => finish(true)}
       onKeyDown={(ev) => { if (ev.key === "Enter") finish(true); else if (ev.key === "Escape") finish(false); }} />

@@ -106,7 +106,7 @@ function PanelHead({ c, title, children }: { c: Collab; title: string; children?
   );
 }
 
-const panelBody = "pb flex-1 overflow-auto px-2.5 pt-1.5 pb-4 flex flex-col gap-2 select-text";
+const panelBody = "pb flex-1 overflow-auto px-2.5 pt-1.5 pb-4 flex flex-col gap-2";
 const card = "rounded-lg bg-head px-[9px] py-2 flex flex-col";
 
 function Comments({ c }: { c: Collab }) {
@@ -167,7 +167,7 @@ function ThreadCard({ c, t, n }: { c: Collab; t: Thread; n: number }) {
   const send = () => { c.reply(t.id, reply); setReply(""); };
   return (
     <div data-open-thread={t.id}
-      className={cx(card, "thread gap-1.5", open ? "open shadow-[inset_0_0_0_1px_var(--color-accent)]" : "shadow-[inset_0_0_0_1px_rgba(255,255,255,0.05)]", t.resolved && "resolved opacity-70")}
+      className={cx(card, "thread gap-1.5", open ? "open shadow-[inset_0_0_0_1px_rgba(255,255,255,0.22)]" : "shadow-[inset_0_0_0_1px_rgba(255,255,255,0.05)]", t.resolved && "resolved opacity-70")}
       onClick={(e) => { if (!(e.target as HTMLElement).closest("button, textarea, a")) c.toggleThread(t.id); }}>
       <div className={cx("where flex items-center gap-1.5", small)}>
         <span className="num min-w-4 h-4 rounded-lg bg-ctl text-text grid place-items-center text-[10px] font-semibold">{n}</span>

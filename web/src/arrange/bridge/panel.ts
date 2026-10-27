@@ -151,10 +151,12 @@ export function createPluginPanel(h: PanelHost) {
   let lastParamCommit = 0;
   const warned = new Set<string>(); // slots whose settings were too big to save, told once
 
-  function insert(p: PluginInfo, trackId = h.track()?.id) {
+  /** Adds `p` to the track's chain, at the end or at `index`, as one undo step. */
+  function insert(p: PluginInfo, trackId = h.track()?.id, index?: number) {
     if (!trackId || !h.canEdit()) return;
     const key = newId();
-    h.model.addFx(trackId, { key, plugin: p.id, name: p.name, vendor: p.vendor, format: p.format });
+    h.model.addFx(trackId, { key, plugin: p.id, name: p.name, vendor: p.vendor, format: p.format }, index === undefined);
+    if (index !== undefined) h.model.placeFx(trackId, key, index);
     ui.slot = key;
     ui.adding = false;
     ui.search = "";
