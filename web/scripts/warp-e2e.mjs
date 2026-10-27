@@ -9,6 +9,9 @@
 // Step 4: a 40 s song comes in unwarped with an offer; Warp finds its tempo,
 // puts a marker on every bar (on the beat while the band drifts), lines its
 // first downbeat up with a bar, and one Cmd+Z undoes it all.
+// Test rerun fixes: Re-Pitch and Beats clips keep sounding after a tempo
+// change near their end (a live stream, as Complex), and a new render
+// swaps in with no gap.
 // Usage: RELAY_BIN=services/target/debug/relay DATABASE_URL=... \
 //        node web/scripts/warp-e2e.mjs http://localhost:4173/
 
@@ -324,6 +327,72 @@ const live = await page.evaluate(async () => {
   b = await band();
   ok("one Cmd+Z undoes it all", !b.warp?.on && !b.wb && !b.wm.length && b.span.s === 0, JSON.stringify({ warp: b.warp, wb: b.wb, wm: b.wm.length, s: b.span.s }));
   await p2.close();
+}
+
+// 11. A tempo change near the end of a long Re-Pitch or Beats clip (test
+// rerun 2026-10-27): the old render ran out (2.5 s of silence) and a new
+// one swapped in with a 90-125 ms gap. A steady tone shows any gap.
+{
+  const SEC = 64, n = SEC * RATE, d = Buffer.alloc(n * 4);
+  for (let i = 0; i < n; i++) { const v = Math.round(0.2 * Math.sin((2 * Math.PI * 220 * i) / RATE) * 32767); d.writeInt16LE(v, i * 4); d.writeInt16LE(v, i * 4 + 2); }
+  const h = Buffer.from(head);
+  h.writeUInt32LE(36 + d.length, 4); h.writeUInt32LE(d.length, 40);
+  const padFile = join(dir, "Pad.wav");
+  writeFileSync(padFile, Buffer.concat([h, d]));
+  const gapsAfterChange = async (mode, hold) => {
+    const p3 = await ctx.newPage();
+    p3.on("pageerror", (e) => { failed++; console.log("pageerror", e.message); });
+    await p3.goto(`${APP}arrange.html?project=${randomUUID()}&dev_user=anna&relay=ws://localhost:${PORT}/v1`);
+    await p3.waitForFunction(() => window.__arrange?.status().text === "Saved", null, { timeout: 20000 });
+    await p3.evaluate(() => __arrange.model.setTempo(120));
+    await p3.setInputFiles("#file", padFile);
+    await p3.waitForFunction(() => __arrange.model.clips().some((c) => c.name === "Pad"), null, { timeout: 30000 });
+    await p3.evaluate((mode) => { const m = __arrange.model, c = m.clips().find((c) => c.name === "Pad"); m.setWarp(c.id, { on: true, mode, transpose: 0, formants: false }, 120); }, mode);
+    await p3.waitForFunction(() => { const e = __arrange.engine, c = __arrange.model.clips().find((x) => x.name === "Pad");
+      return !e.warps.working() && !e.warps.pending(c, 120); }, null, { timeout: 30000 }).catch(() => {});
+    const gaps = await p3.evaluate(async (hold) => {
+      const A = __arrange, e = A.engine, sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      A.locate(121 * 960); // 1.5 bars before the end at 120: past the old render's end within 4 s at 100
+      A.play();
+      for (let i = 0; i < 60 && !e.context(); i++) await sleep(50);
+      await e.setMode("safe");
+      const mod = e.module();
+      for (let i = 0; i < 60 && !(e.context() && mod._daw_node()); i++) await sleep(50);
+      const ac = e.context(), node = mod.emscriptenGetAudioObject(mod._daw_node());
+      const code = `registerProcessor("tap", class extends AudioWorkletProcessor {
+        process(i) { if (i[0][0]) this.port.postMessage([currentFrame, i[0][0].slice()]); return true; } })`;
+      await ac.audioWorklet.addModule(URL.createObjectURL(new Blob([code], { type: "application/javascript" })));
+      const tap = new AudioWorkletNode(ac, "tap", { numberOfInputs: 1, numberOfOutputs: 0 }), rec = [];
+      tap.port.onmessage = (ev) => rec.push(ev.data);
+      node.connect(tap);
+      await sleep(1000);
+      if (hold) e.warps.request = () => {};
+      const changedAt = Math.round(ac.currentTime * ac.sampleRate);
+      A.model.setTempo(100);
+      await sleep(5000);
+      A.stop(); node.disconnect(tap); await sleep(100);
+      const f0 = rec[0][0], y = new Float32Array(rec[rec.length - 1][0] + 128 - f0);
+      for (const [f, b] of rec) y.set(b, f - f0);
+      // Runs of silent 5 ms windows after the change, in ms.
+      const W = 240, out = [];
+      let run = 0;
+      for (let i = changedAt - f0; i + W < y.length; i += W) {
+        let m = 0;
+        for (let k = 0; k < W; k++) m = Math.max(m, Math.abs(y[i + k]));
+        if (m < 0.01) run += W; else { if (run) out.push(run / 48); run = 0; }
+      }
+      if (run) out.push(run / 48);
+      return out;
+    }, hold);
+    await p3.close();
+    return gaps.map((g) => Math.round(g));
+  };
+  for (const mode of ["repitch", "beats"]) {
+    const held = await gapsAfterChange(mode, true);
+    ok(`${mode}: with its render held back, it plays on past the old render's end`, held.length === 0, `silent ms: ${JSON.stringify(held)}`);
+  }
+  const swap = await gapsAfterChange("repitch", false);
+  ok("repitch: the new render swaps in with no gap", swap.length === 0, `silent ms: ${JSON.stringify(swap)}`);
 }
 
 await browser.close();
