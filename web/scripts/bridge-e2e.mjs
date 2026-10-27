@@ -220,7 +220,16 @@ await sleep(1200);
 const mixQuiet = await peak();
 ok("the mix plays through the Master's plug-ins (gain 0 silences everything)", mixLoud > 0.05 && mixQuiet < 0.001,
   `peak ${mixLoud.toFixed(3)} -> ${mixQuiet.toFixed(4)}`);
-const ms = await page.evaluate((id) => __arrange.bridge.linkStats.find((l) => l.track === id), master);
+// Bypass on Main: every plug-in out, so the mix is back; off again, silent again.
+await page.click("#headers [data-bypass-all]");
+await sleep(1200);
+const bypassed = await peak();
+await page.click("#headers [data-bypass-all]");
+await sleep(1500);
+const back = await peak();
+ok("Bypass takes Main's plug-ins out and puts them back", bypassed > 0.05 && back < 0.001,
+  `peak ${bypassed.toFixed(3)} bypassed -> ${back.toFixed(4)}`);
+const ms =await page.evaluate((id) => __arrange.bridge.linkStats.find((l) => l.track === id), master);
 ok("the Master's chain plays without dropouts", ms && ms.blocks > 20 && ms.dropouts === 0, JSON.stringify(ms));
 if (SHOTS) await page.screenshot({ path: join(SHOTS, "plugins-master.png") });
 
