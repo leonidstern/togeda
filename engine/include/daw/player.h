@@ -33,6 +33,10 @@ struct ClipPlay {
     int32_t fadeOut = 0;
     FadeShape inShape = FadeShape::Linear;
     FadeShape outShape = FadeShape::Linear;
+    // Bend of a Linear fade, -1..1 (0 straight, above 0 rises fast, below 0
+    // slow): gain = x^(4^-curve), as Live's fade diamond (Leo 2026-10-27).
+    float inCurve = 0.0f;
+    float outCurve = 0.0f;
     int64_t order = 0;      // CD-28: higher plays on top where clips overlap
 };
 

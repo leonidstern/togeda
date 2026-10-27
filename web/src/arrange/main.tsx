@@ -27,14 +27,15 @@ import { MediaPipeline } from "../media";
 import { ScratchRecorder } from "../media/recorder";
 import { RECORDING } from "./features";
 import { HIGH_LATENCY_MS } from "./latency";
-import { MAX_RETURNS, Model, PPQ, SEND_OFF_DB, sendKey, type Clip, type Fades, type Span, type Track } from "./model";
+import { MAX_RETURNS, Model, PPQ, SEND_OFF_DB, bendOf, sendKey, type Clip, type Fades, type Span, type Track } from "./model";
 import { fadesOf } from "./ui/ClipEditor";
 import { BridgeClient } from "./bridge/client";
 import { createPluginPanel } from "./bridge/panel";
 import { App } from "./ui/App";
 import { isMac, keyLabel, matches, type Command } from "./keys";
 import type { Ctx, LocalState, MenuEntry, Presence } from "./ui/ctx";
-import { meterPct } from "./values";
+import { fmtBars, meterPct } from "./values";
+import { info } from "./info";
 import { keepStorage, registerServiceWorker } from "../offline";
 import { blockNativeMenu } from "../ui/nativeMenu";
 import { DRAG, Preview, clipWav, decodeFile, loadLibrary, placeFiles, saveBlob, type JamDrag, type LibraryFile } from "./browser";
@@ -73,7 +74,7 @@ const pipe = new MediaPipeline({ api: apiUrl, media: mediaUrl, project, rate: 48
 sync.onBlob((json) => pipe.onBlobFrame(json));
 const media = new Media(pipe);
 const engine = new Engine();
-// Plug-in tracks through DAW Bridge (bridge/ in the repo).
+// Plug-in tracks through Togeda Bridge (bridge/ in the repo).
 const bridge = new BridgeClient();
 
 // ---------- Local state (PUX 1.1: never shared) ----------
@@ -118,6 +119,8 @@ let drag: null | {
   kind: "loop"; tick0: number; moved: boolean; loop0: LocalState["loop"];
   at: number; move?: number; // where the press was (a click locates there); move: grabbed inside the loop, ticks from its start
 } | {
+  kind: "zoom"; x0: number; y0: number; tick: number; px0: number; scroll0: number; moved: boolean; // the bar numbers (Live)
+} | {
   kind: "pan"; x0: number; y0: number; scrollTick: number; scrollY: number; // Space+drag (hand)
 } | {
   kind: "marquee"; tick0: number; y0: number; base: string[]; moved: boolean; x0: number; free: boolean; // rubber band
@@ -128,6 +131,7 @@ let drag: null | {
   kind: "height"; id: string | null; h0: number; y0: number; last: number; // a track's bottom edge (Alt: every track)
 } | {
   kind: "fade"; clip: string; which: "in" | "out"; fades: Fades; moved: boolean; // a fade handle on a clip
+  bend?: { y0: number; b0: number }; // its curve's diamond: up or down bends it (Live)
 } = null;
 /** The fade being dragged, drawn before it is written. */
 let fadeDraft: { clip: string; fades: Fades } | null = null;
@@ -203,6 +207,7 @@ const ctx: Ctx = {
     toggleClock() { st.clock = st.clock === "bars" ? "time" : "bars"; invalidate(false); },
     setSnap(v) { st.snap = v; ui.bump(); },
     setTempo,
+    setSig(n, d) { if (canEdit() && (n !== model.sig()[0] || d !== model.sig()[1])) model.setSig(n, d); else ui.bump(); },
     toggleSidebar() { st.sidebar = !st.sidebar; ui.bump(); },
     toggleMixer() { st.mixer = !st.mixer; invalidate(); },
     setDetail(view) { st.fx = view === "track"; st.mixer = false; showDetail(true); },
@@ -485,6 +490,7 @@ function frame() {
   const playing = engine.playing();
   const ph = playheadTick();
   scene.playhead = ph;
+  scene.loop = st.loop; // a loop drag or the toolbar's loop fields move it without rebuilding the scene
   if (playing) {
     // Page along when the playhead leaves the view.
     const x = (ph - st.scrollTick) * st.pxPerTick;
@@ -823,7 +829,14 @@ canvasEl.addEventListener("pointerdown", (ev) => {
   }
   const h = canvas.hit(scene, view(), x, y);
   if (h.area === "bars") {
-    // On a loop edge the other edge stays put; inside the loop the whole loop moves (C6).
+    // The bar numbers, as in Live: drag down to zoom in, up to zoom out, sideways to scroll; a click places the playhead.
+    drag = { kind: "zoom", x0: x, y0: y, tick: h.tick, px0: st.pxPerTick, scroll0: st.scrollTick, moved: false };
+    canvasEl.setPointerCapture(ev.pointerId);
+    dragStarted(cancelDrag);
+    return;
+  }
+  if (h.area === "play") {
+    // The play strip: a click plays from there; on a loop edge the other edge stays put; inside the loop the whole loop moves (C6).
     const edge = loopEdge(x), L = st.loop;
     const inside = L.e > L.s && h.tick > L.s && h.tick < L.e;
     const tick0 = edge === "s" ? L.e : edge === "e" ? L.s : snap(h.tick);
@@ -849,11 +862,10 @@ canvasEl.addEventListener("pointerdown", (ev) => {
   if ((h.part === "curve-in" || h.part === "curve-out") && canEdit()) {
     const c = model.clips().find((x) => x.id === clip.clipId);
     if (c?.blob) {
-      const f: Fades = [...fadesOf(c, media.get(c.blob)?.frames)];
-      const i = h.part === "curve-in" ? 2 : 3;
-      f[i] = f[i] === "eqp" ? "lin" : "eqp";
-      model.setClip(c.id, { fades: f });
-      toast(`Fade ${i === 2 ? "in" : "out"}: ${f[i] === "eqp" ? "Equal Power" : "Linear"}`);
+      const fades = fadesOf(c, media.get(c.blob)?.frames), which = h.part === "curve-in" ? "in" : "out";
+      drag = { kind: "fade", clip: c.id, which, fades, moved: false, bend: { y0: y, b0: bendOf(fades[which === "in" ? 2 : 3]) } };
+      canvasEl.setPointerCapture(ev.pointerId);
+      dragStarted(cancelDrag);
       return;
     }
   }
@@ -906,7 +918,13 @@ function focusSection(trackId: string, tick: number) {
   if (sec) st.takeFocus = { track: trackId, section: sec.key };
 }
 
-let hoverEdge = false, hoverHeight = false, hoverCurve = false;
+let hoverEdge = false, hoverHeight = false, hoverCurve = false, hoverLoop = false;
+let hoverRuler: "zoom" | "play" | null = null;
+// Live's ruler cursors: a magnifier over the bar numbers, a speaker over the play strip.
+const svgCursor = (body: string, x: number, y: number, fallback: string) =>
+  `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' width='20' height='20'>${body}</svg>`)}") ${x} ${y}, ${fallback}`;
+const ZOOM_CURSOR = svgCursor("<g fill='none' stroke-linecap='round'><circle cx='8' cy='8' r='5.5' stroke='black' stroke-width='3.5'/><path d='M12 12l5 5' stroke='black' stroke-width='4'/><circle cx='8' cy='8' r='5.5' stroke='white' stroke-width='1.6'/><path d='M12 12l5 5' stroke='white' stroke-width='2'/></g>", 8, 8, "zoom-in");
+const PLAY_CURSOR = svgCursor("<g stroke='black' stroke-width='1.2' stroke-linejoin='round'><path d='M3 8h3l5-4v12l-5-4H3z' fill='white'/><path d='M13.5 6.5a5 5 0 0 1 0 7' fill='none' stroke='white' stroke-width='1.6' stroke-linecap='round'/></g>", 4, 10, "pointer");
 /** The track whose bottom edge is under the pointer, as in Live the line between tracks resizes the one above. */
 function heightEdge(y: number): Row | null {
   if (y < RULER_H) return null;
@@ -918,10 +936,10 @@ function loopEdge(x: number): "s" | "e" | null {
   const L = st.loop;
   if (L.e <= L.s) return null;
   const px = (t: number) => (t - st.scrollTick) * st.pxPerTick;
-  return Math.abs(x - px(L.s)) <= 5 ? "s" : Math.abs(x - px(L.e)) <= 5 ? "e" : null;
+  return Math.abs(x - px(L.s)) <= 7 ? "s" : Math.abs(x - px(L.e)) <= 7 ? "e" : null;
 }
 function setCursor() {
-  canvasEl.style.cursor = drag?.kind === "pan" ? "grabbing" : space ? "grab" : collab?.commentMode ? "crosshair" : drag?.kind === "height" || hoverHeight ? "ns-resize" : hoverEdge ? "ew-resize" : hoverCurve ? "pointer" : "default";
+  canvasEl.style.cursor = drag?.kind === "pan" ? "grabbing" : space ? "grab" : collab?.commentMode ? "crosshair" : drag?.kind === "height" || hoverHeight ? "ns-resize" : hoverEdge ? "ew-resize" : drag?.kind === "loop" && drag.move !== undefined ? "grabbing" : hoverLoop ? "grab" : drag?.kind === "zoom" || (!drag && hoverRuler === "zoom") ? ZOOM_CURSOR : !drag && hoverRuler === "play" ? PLAY_CURSOR : hoverCurve ? "pointer" : "default";
 }
 
 canvasEl.addEventListener("pointermove", (ev) => {
@@ -933,14 +951,26 @@ canvasEl.addEventListener("pointermove", (ev) => {
     return;
   }
   if (drag?.kind === "height") { drag.last = drag.h0 + y - drag.y0; setTrackHeight(drag.id, drag.last, false); return; }
+  if (drag?.kind === "zoom") {
+    if (!drag.moved && Math.abs(x - drag.x0) < 3 && Math.abs(y - drag.y0) < 3) return;
+    drag.moved = true;
+    // The tick under the press stays under the pointer.
+    st.pxPerTick = clampZoom(drag.px0 * Math.exp((y - drag.y0) * 0.012));
+    st.scrollTick = Math.max(0, drag.tick - x / st.pxPerTick);
+    if (engine.playing()) followPaused = true;
+    invalidate(false);
+    return;
+  }
   const h = canvas.hit(scene, view(), x, y);
   hoverHeight = !drag && !space && !collab?.commentMode && !!heightEdge(y);
   const hc = h.area === "lane" && h.clip && !h.clip.dim ? h.clip.clipId : null;
   if (hc !== hoverClip && !drag) { hoverClip = hc; scene = buildScene(); invalidate(false); }
-  if (drag?.kind === "fade") { dragFade(drag, h.tick, ev.shiftKey); return; }
+  if (drag?.kind === "fade") { if (drag.bend) dragBend(drag, y, ev.shiftKey); else dragFade(drag, h.tick, ev.shiftKey); return; }
   if (h.area === "lane" && h.row !== null) sync.setPresence({ cursor: [Math.round(h.tick), rows[h.row].key] });
-  hoverEdge = (h.area === "lane" && !!h.clip?.editable && (h.part === "left" || h.part === "right" || h.part === "fade-in" || h.part === "fade-out")) || (h.area === "bars" && !!loopEdge(x));
+  hoverEdge = (h.area === "lane" && !!h.clip?.editable && (h.part === "left" || h.part === "right" || h.part === "fade-in" || h.part === "fade-out")) || (h.area === "play" && !!loopEdge(x));
   hoverCurve = h.area === "lane" && (h.part === "curve-in" || h.part === "curve-out");
+  hoverLoop = h.area === "play" && st.loop.e > st.loop.s && h.tick > st.loop.s && h.tick < st.loop.e;
+  hoverRuler = h.area === "bars" ? "zoom" : h.area === "play" ? "play" : null;
   setCursor();
   if (!drag) return;
   if (drag.kind === "marquee") { marquee(drag, x, y, h.tick); return; }
@@ -1012,6 +1042,20 @@ function dragFade(d: Extract<NonNullable<typeof drag>, { kind: "fade" }>, tick: 
   invalidate(false);
 }
 
+/** A fade's diamond: up bends the curve towards a fast start, down a slow one (Shift: finer); near straight snaps straight. */
+function dragBend(d: Extract<NonNullable<typeof drag>, { kind: "fade" }>, y: number, fine: boolean) {
+  const b = d.bend!;
+  if (!d.moved && Math.abs(y - b.y0) < 2) return;
+  let v = Math.max(-1, Math.min(1, b.b0 - (y - b.y0) / (fine ? 240 : 60)));
+  if (Math.abs(v) < 0.04) v = 0;
+  const f: Fades = [...d.fades];
+  f[d.which === "in" ? 2 : 3] = v === 0 ? "lin" : Math.round(v * 100) / 100;
+  d.moved = true;
+  fadeDraft = { clip: d.clip, fades: f };
+  scene = buildScene();
+  invalidate(false);
+}
+
 /** Swipe comping: the take plays in every section between the press and the pointer, within the take. */
 function swipeComp(d: Extract<NonNullable<typeof drag>, { kind: "comp" }>, tick: number) {
   if (!d.moved && Math.abs((tick - d.tick0) * st.pxPerTick) < 4) return;
@@ -1054,6 +1098,7 @@ function cancelDrag() {
   drag = null;
   if (!d) return;
   if (d.kind === "pan") { st.scrollTick = d.scrollTick; scrollYTo(d.scrollY); }
+  else if (d.kind === "zoom") { st.pxPerTick = d.px0; st.scrollTick = d.scroll0; invalidate(false); }
   else if (d.kind === "loop") { st.loop = d.loop0; applyLoop(); }
   else if (d.kind === "marquee") { $("#marquee").hidden = true; select(d.base); }
   else if (d.kind === "comp") { for (const [sec, lane] of d.prev) model.chooseTake(d.track, sec, lane, false); doc.commit(); }
@@ -1084,8 +1129,13 @@ canvasEl.addEventListener("pointerup", () => {
     if (!d.moved) locate(snap(d.tick0, d.free));
     return;
   }
+  if (d.kind === "zoom") {
+    if (!d.moved) locate(snap(d.tick));
+    return;
+  }
   if (d.kind === "loop") {
-    if (!d.moved) locate(d.at);
+    if (!d.moved) { locate(d.at); if (!engine.playing()) play(); } // the play strip plays from there (Live)
+    else ui.bump(); // the toolbar's loop fields
     return;
   }
   if (d.kind === "comp") {
@@ -1108,12 +1158,89 @@ canvasEl.addEventListener("pointerup", () => {
 });
 canvasEl.addEventListener("pointerleave", () => sync.setPresence({ cursor: null }));
 
+// The info bar's words for the timeline (Live's Info View): the drag in progress, else what is under the pointer.
+const shiftFree = " · Shift: no snap";
+function dragText(): string {
+  const d = drag;
+  if (!d) return "";
+  const tpb = model.ticksPerBar(), beat = (PPQ * 4) / model.sig()[1];
+  switch (d.kind) {
+    case "clips": {
+      const p = d.preview.get(d.primary);
+      if (!p || !d.moved) return "";
+      if (d.mode === "move") return `${d.copy ? "Copy" : "Move"} to ${fmtPos(p.s)}${shiftFree}${d.copy ? "" : " · Alt: copy"}`;
+      return d.mode === "left" ? `Clip starts at ${fmtPos(p.s)}${shiftFree}` : `Clip ends at ${fmtPos(p.s + model.framesToTicks(p.n))}${shiftFree}`;
+    }
+    case "fade": {
+      const f = fadeDraft?.clip === d.clip ? fadeDraft.fades : d.fades, which = d.which === "in" ? "Fade in" : "Fade out";
+      if (d.bend) {
+        const b = bendOf(f[d.which === "in" ? 2 : 3]);
+        return `${which} curve: ${b === 0 ? "straight" : `${b > 0 ? "fast" : "slow"} start (${b > 0 ? "+" : ""}${b.toFixed(2)})`} · Shift: finer · double-click: straight`;
+      }
+      return `${which}: ${(f[d.which === "in" ? 0 : 1] / model.rate()).toFixed(2)} s${shiftFree}`;
+    }
+    case "loop": return st.loop.e > st.loop.s ? `Loop from ${fmtPos(st.loop.s)}, ${fmtBars(st.loop.e - st.loop.s, tpb, beat, true)} long` : "";
+    case "zoom": return "Zoom: drag up or down · scroll: drag sideways";
+    case "height": return `Track height: ${Math.round(d.last)} px · Alt: every track`;
+    case "marquee": return `${st.selection.length} selected · Shift: add to the selection`;
+    default: return "";
+  }
+}
+function hoverText(h: Hit, x: number, y: number): string {
+  const edit = canEdit();
+  if (heightEdge(y)) return "Track edge: drag to resize the track · double-click: standard height (Alt: every track)";
+  if (h.area === "markers") return edit ? "Sections: double-click to add a section · double-click a name to rename it" : "Sections";
+  if (h.area === "bars") return "Bar numbers: drag up or down to zoom, sideways to scroll · click: move the playhead · double-click: fit the song";
+  if (h.area === "play") {
+    if (loopEdge(x)) return "Loop edge: drag to change the loop";
+    if (st.loop.e > st.loop.s && h.tick > st.loop.s && h.tick < st.loop.e) return `Loop ${fmtPos(st.loop.s)}, ${fmtBars(st.loop.e - st.loop.s, model.ticksPerBar(), (PPQ * 4) / model.sig()[1], true)} long: drag to move it · double-click: loop ${st.loop.on ? "off" : "on"}`;
+    return "Play strip: click to play from here · drag to draw a loop";
+  }
+  if (h.area !== "lane") return "";
+  const row = h.row !== null ? rows[h.row] : null;
+  const c = h.clip;
+  if (!c) return row?.kind === "lane" ? "Take lane: double-click to use this take here" : row && edit ? "Drag to select clips · drop audio files here · right-click for more" : "";
+  if (c.dim) return `Take “${c.name}”: double-click to use it here · drag across sections to swipe it in`;
+  const where = `“${c.name}” ${fmtPos(c.s)} to ${fmtPos(c.e)}`;
+  if (!c.editable || !edit) return where;
+  switch (h.part) {
+    case "left": return `${where} · drag to trim the start`;
+    case "right": return `${where} · drag to trim the end`;
+    case "fade-in": return "Fade in: drag to change its length";
+    case "fade-out": return "Fade out: drag to change its length";
+    case "curve-in": case "curve-out": return "Fade curve: drag up or down to bend it · double-click: straight";
+    default: return `${where} · drag to move · Alt-drag: copy · right-click for more`;
+  }
+}
+canvasEl.addEventListener("pointermove", (ev) => {
+  info.drag(dragText());
+  if (drag) return;
+  const { x, y } = local(ev);
+  info.canvas(hoverText(canvas.hit(scene, view(), x, y), x, y));
+});
+canvasEl.addEventListener("pointerleave", () => info.canvas(""));
+addEventListener("pointerup", () => queueMicrotask(() => info.drag(dragText())));
+addEventListener("keyup", () => info.drag(dragText()));
+
 canvasEl.addEventListener("dblclick", (ev) => {
   const { x, y } = local(ev);
   const edge = heightEdge(y);
   if (edge) { setTrackHeight(ev.altKey ? null : edge.trackId, TRACK_H, true); return; }
   const h = canvas.hit(scene, view(), x, y);
+  if (h.area === "bars") { fitSong(); return; } // the bar numbers: the whole song
+  // Double-click the loop brace: loop on or off, as in Live (the loop is this browser's own, so viewers too).
+  if (h.area === "play" && st.loop.e > st.loop.s && h.tick >= st.loop.s && h.tick <= st.loop.e) { toggleLoop(); return; }
   if (!canEdit()) return;
+  // A fade's diamond: straight again.
+  if (h.area === "lane" && h.clip && (h.part === "curve-in" || h.part === "curve-out")) {
+    const c = model.clips().find((x) => x.id === h.clip!.clipId);
+    if (c?.blob) {
+      const f: Fades = [...fadesOf(c, media.get(c.blob)?.frames)];
+      f[h.part === "curve-in" ? 2 : 3] = "lin";
+      model.setClip(c.id, { fades: f });
+    }
+    return;
+  }
   // A take lane: use this take in the section under the pointer (the Takes list left the bottom panel, Leo 2026-10-27).
   const row = h.area === "lane" && h.row !== null ? rows[h.row] : null;
   if (row?.kind === "lane" && row.laneId) { useTakeAt(row.trackId, row.laneId, h.tick); return; }
@@ -1402,6 +1529,7 @@ commands.push(
   { id: "grid-wide", label: "Widen Grid", group: "View", keys: ["Alt+2"], run: () => stepSnap(-1), viewer: true },
   { id: "snap", label: "Snap On or Off", group: "View", keys: ["Alt+4"], run: toggleSnap, viewer: true },
   { id: "export", label: "Export…", group: "View", keys: ["Mod+Shift+E"], run: exportDialog, viewer: true },
+  { id: "info-help", label: "Show or Hide Info Bar Help", group: "View", keys: ["?"], run: info.toggleHelp, viewer: true },
   { id: "shortcuts", label: "Keyboard Shortcuts", group: "View", keys: ["Mod+/"], run: () => ctx.act.setShortcuts(!st.shortcuts), viewer: true },
 );
 
@@ -1898,7 +2026,7 @@ function saveClip(c: Clip) {
   const a = c.blob ? media.get(c.blob) : undefined;
   if (!a) return;
   const f = c.fades ?? [0, 0];
-  saveBlob(clipWav(a.channels, c.span.o, c.span.n, c.gainDb, f[0], f[1]), `${(c.name || "Clip").replace(/[\\/:*?"<>|]/g, "_")}.wav`);
+  saveBlob(clipWav(a.channels, c.span.o, c.span.n, c.gainDb, f[0], f[1], f[2], f[3]), `${(c.name || "Clip").replace(/[\\/:*?"<>|]/g, "_")}.wav`);
 }
 
 const MIME: Record<string, string> = { wav: "audio/wav", wave: "audio/wav", aif: "audio/aiff", aiff: "audio/aiff", mp3: "audio/mpeg", flac: "audio/flac", ogg: "audio/ogg", opus: "audio/ogg", m4a: "audio/mp4" };
@@ -1954,7 +2082,7 @@ function writeDemo() {
   doc.commit();
 }
 
-// ---------- Plug-ins (DAW Bridge) ----------
+// ---------- Plug-ins (Togeda Bridge) ----------
 
 bridge.onState = (track, key, plugin, data, params) => fxPanel.saveState(track, key, plugin, data, params);
 bridge.onParam = (track, key, id, v) => fxPanel.saveParam(track, key, id, v);
@@ -2003,6 +2131,7 @@ addEventListener("beforeunload", (e) => { if (sync.unacked() > 0) e.preventDefau
   rows: () => rows,
   status: () => ({ text: sync.statusText(), unacked: sync.unacked(), joined: sync.joined(), engine: engine.ready, quanta: engine.quanta() }),
   play, stop, locate,
+  rulerH: RULER_H,
 };
 
 collab = await mountCollab({

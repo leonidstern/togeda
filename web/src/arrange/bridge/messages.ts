@@ -1,4 +1,4 @@
-// Messages from DAW Bridge (bridge/src/core/Bridge.cpp), checked before the
+// Messages from Togeda Bridge (bridge/src/core/Bridge.cpp), checked before the
 // page acts on them: anything on the bridge's port can talk to us, and a
 // plug-in can hand back odd values. A message that doesn't match is dropped
 // (logged once per kind), so it can't put bad values into the project.
@@ -59,7 +59,7 @@ export function parseBridgeMessage(text: string): BridgeMessage | null {
   const kind = String((raw as { t?: unknown } | null)?.t ?? "not JSON");
   if (!warned.has(kind)) {
     warned.add(kind);
-    console.warn(`DAW Bridge: ignored a "${kind}" message that doesn't match:`, z.prettifyError(r.error));
+    console.warn(`Togeda Bridge: ignored a "${kind}" message that doesn't match:`, z.prettifyError(r.error));
   }
   return null;
 }

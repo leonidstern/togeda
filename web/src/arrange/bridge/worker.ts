@@ -1,4 +1,4 @@
-// Bridge worker: owns the WebSocket to DAW Bridge (bridge/ in the repo) and
+// Bridge worker: owns the WebSocket to Togeda Bridge (bridge/ in the repo) and
 // moves audio between it and the engine's shared links (engine/include/daw/
 // bridge.h), so audio never touches the main thread (host critique 3).
 // Binary frames only for audio. JSON commands pass through to the page.

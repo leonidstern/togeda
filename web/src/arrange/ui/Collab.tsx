@@ -59,7 +59,7 @@ export function CollabSheets({ project }: { project: string }) {
   if (!c) return null;
   return (
     <>
-      <ShareDialog project={project} isOpen={c.shareOpen} onOpenChange={c.setShareOpen} onChange={c.reloadInfo} />
+      <ShareDialog project={project} isOpen={c.shareOpen} onOpenChange={c.setShareOpen} onChange={c.reloadInfo} initial={c.info} />
       <SignInSheet c={c} />
     </>
   );

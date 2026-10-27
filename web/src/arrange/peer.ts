@@ -12,7 +12,7 @@ const finite = z.number();
 export const span = z.object({
   t: z.string(), s: finite, o: z.number().check(z.gte(0)), n: z.number().check(z.gt(0)),
 });
-const shape = z.enum(["lin", "eqp"]);
+const shape = z.union([z.enum(["lin", "eqp"]), z.number().check(z.gte(-1), z.lte(1))]);
 export const fades = z.tuple([z.number().check(z.gte(0)), z.number().check(z.gte(0)), shape, shape]);
 export const lane = z.object({ name: z.string(), by: z.string(), src: z.string(), n: finite });
 /** A send to a return: [dB, pre-fader]. */

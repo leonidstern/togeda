@@ -10,23 +10,36 @@ import { dragEnded, dragStarted } from "../drags";
 
 const PAUSE_MS = 500;
 
-export function ScrubField({ id, label, value, digits, min, max, step, fine, perPx, format, parse: read, disabled, className, onSet }: {
+export function ScrubField({ id, label, value, digits, min, max, step, fine, perPx, dragStep, format, parse: read, disabled, className, onSet, onLive }: {
   id: string; label: string; value: number; digits: number; min: number; max: number;
   /** Per arrow press or wheel notch; Shift uses `fine`. A drag moves `perPx` (step/2) per pixel. */
   step: number; fine: number; perPx?: number;
+  /** A drag lands on multiples of this (Shift: `fine`); by default on `fine`. */
+  dragStep?: number;
   /** For values that aren't plain numbers, such as bars.beats.sixteenths. */
   format?: (n: number) => string; parse?: (s: string) => number | null;
   disabled?: boolean; className: string; onSet: (v: number) => void;
+  /** Each value shown during a drag, wheel or arrow run, for settings that apply at once (no undo step), such as the loop. */
+  onLive?: (v: number) => void;
 }) {
   const [text, setText] = useState<string | null>(null);
   const [live, setLive] = useState<number | null>(null);
   const ref = useRef<HTMLInputElement>(null);
   const timer = useRef(0);
-  const cur = useRef({ value, live, text, onSet });
-  cur.current = { value, live, text, onSet };
+  const cur = useRef({ value, live, text, onSet, onLive });
+  cur.current = { value, live, text, onSet, onLive };
   useEffect(() => { if (document.activeElement !== ref.current) setText(null); }, [value]);
 
-  const clamp = (n: number) => Math.min(max, Math.max(min, Math.round(n / fine) * fine));
+  const clamp = (n: number, g = fine) => Math.min(max, Math.max(min, Math.round(n / g) * g));
+  // With onLive the value is applied as it moves, so Esc puts back the one from before the gesture.
+  const orig = useRef<number | null>(null);
+  const show = (n: number | null) => {
+    if (n !== null && orig.current === null) orig.current = cur.current.value;
+    setLive(n);
+    const o = orig.current;
+    if (n === null) orig.current = null;
+    if (cur.current.onLive && (n ?? o) !== null) cur.current.onLive((n ?? o)!);
+  };
   const parse = (s: string | null) => {
     if (s === null || s.trim() === "") return null;
     if (read) return read(s);
@@ -34,7 +47,7 @@ export function ScrubField({ id, label, value, digits, min, max, step, fine, per
     return Number.isFinite(n) ? n : null;
   };
   const fmt = (n: number) => (format ? format(n) : n.toFixed(digits));
-  const commit = (n: number) => { clearTimeout(timer.current); setLive(null); if (n !== cur.current.value) cur.current.onSet(n); };
+  const commit = (n: number) => { clearTimeout(timer.current); setLive(null); orig.current = null; if (n !== cur.current.value) cur.current.onSet(n); };
   const flush = () => { const l = cur.current.live; if (l !== null) commit(clamp(l)); };
 
   /** One wheel notch or arrow press: shown now, written once the run pauses. */
@@ -42,7 +55,7 @@ export function ScrubField({ id, label, value, digits, min, max, step, fine, per
     const c = cur.current;
     const base = c.live ?? parse(c.text) ?? c.value;
     const n = clamp(base + dir * (shift ? fine : step));
-    setLive(n);
+    show(n);
     setText(null);
     clearTimeout(timer.current);
     timer.current = window.setTimeout(() => commit(n), PAUSE_MS);
@@ -72,14 +85,15 @@ export function ScrubField({ id, label, value, digits, min, max, step, fine, per
         if (disabled || ev.button !== 0 || document.activeElement === el) return;
         ev.preventDefault(); // no focus and no text selection until we know it's a click
         el.setPointerCapture(ev.pointerId);
-        let y = ev.clientY, acc = cur.current.value, moved = false;
+        let y = ev.clientY, acc = cur.current.value, moved = false, last = acc;
         const move = (e: PointerEvent) => {
           if (!moved && Math.abs(e.clientY - ev.clientY) < 3) return;
-          if (!moved) { moved = true; dragStarted(() => { setLive(null); end(); }); }
+          if (!moved) { moved = true; dragStarted(() => { show(null); end(); }); }
           acc += (y - e.clientY) * (e.shiftKey ? fine : perPx ?? step / 2);
           y = e.clientY;
           acc = Math.min(max, Math.max(min, acc));
-          setLive(clamp(acc));
+          last = clamp(acc, e.shiftKey ? fine : dragStep ?? fine);
+          show(last);
         };
         const end = () => {
           el.removeEventListener("pointermove", move);
@@ -89,7 +103,7 @@ export function ScrubField({ id, label, value, digits, min, max, step, fine, per
         };
         const up = () => {
           end();
-          if (moved) commit(clamp(acc));
+          if (moved) commit(last);
           else { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } // a caret, no selected text (Leo 2026-10-27)
         };
         el.addEventListener("pointermove", move);
@@ -117,6 +131,7 @@ export function ScrubField({ id, label, value, digits, min, max, step, fine, per
         }
         if (e.key === "Escape") {
           clearTimeout(timer.current);
+          if (live !== null) show(null);
           setLive(null); setText(null);
           cur.current.live = null; cur.current.text = null;
           el.blur();

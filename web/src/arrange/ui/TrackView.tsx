@@ -1,6 +1,6 @@
 // Track View (Detail View, Leo 2026-10-27): the selected track's settings on
 // the left and its plug-in chain as cards, signal flowing left to right, as
-// Live's device view. DAW Bridge runs the plug-ins; without it, or without a
+// Live's device view. Togeda Bridge runs the plug-ins; without it, or without a
 // plug-in on this Mac, a card is read-only and says the track plays without
 // it (rendered copies for collaborators come later: bridge/conflicts.md).
 
@@ -28,7 +28,7 @@ const STATUS: Record<string, string> = {
 const label = "text-text2 text-right whitespace-nowrap";
 const head = "text-[11px] font-medium text-text2";
 
-/** The header's right side in Track View: DAW Bridge's state and what to do about it. */
+/** The header's right side in Track View: Togeda Bridge's state and what to do about it. */
 export function BridgeStatus() {
   const { bridge: b, canEdit, fxPanel } = useApp();
   const [code, setCode] = useState("");
@@ -37,9 +37,9 @@ export function BridgeStatus() {
   if (b.state === "ready") {
     return (
       <span className="flex items-center gap-2 text-[12px] text-text2">
-        {dot(true)}DAW Bridge {b.version} · {b.plugins.length} plug-ins{b.url.startsWith("wss") ? "" : " · unencrypted"}
+        {dot(true)}Togeda Bridge {b.version} · {b.plugins.length} plug-ins{b.url.startsWith("wss") ? "" : " · unencrypted"}
         <MenuTrigger>
-          <Button aria-label="DAW Bridge" className="h-ctl-sm w-6 rounded-[5px] grid place-items-center hover:bg-ctl"><Dots /></Button>
+          <Button aria-label="Togeda Bridge" className="h-ctl-sm w-6 rounded-[5px] grid place-items-center hover:bg-ctl"><Dots /></Button>
           <Popover className="min-w-[200px] p-[5px] rounded-lg bg-sheet outline-none shadow-[0_10px_30px_rgba(0,0,0,0.55),inset_0_0_0_1px_rgba(255,255,255,0.1)]">
             <Menu className="outline-none" onAction={(k) => {
               if (k === "rescan") b.rescan();
@@ -55,11 +55,11 @@ export function BridgeStatus() {
       </span>
     );
   }
-  if (b.state === "connecting") return <span className="flex items-center gap-2 text-[12px] text-text2">{dot(false)}Looking for DAW Bridge…</span>;
+  if (b.state === "connecting") return <span className="flex items-center gap-2 text-[12px] text-text2">{dot(false)}Looking for Togeda Bridge…</span>;
   if (b.state === "pairing") {
     return (
       <span className="flex items-center gap-2 text-[12px] text-text2">
-        Enter the code shown in DAW Bridge:
+        Enter the code shown in Togeda Bridge:
         <input id="fx-code" inputMode="numeric" maxLength={7} placeholder="123 456" autoComplete="off" aria-label="Pairing code"
           value={code} onChange={(e) => setCode(e.target.value)} onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") pair(); }}
           className={cx(fieldClass, "h-6 w-[90px] tracking-[1px]")} />
@@ -70,8 +70,8 @@ export function BridgeStatus() {
   }
   return (
     <span className="flex items-center gap-2 text-[12px] text-text2 min-w-0">
-      {dot(false)}<span className="truncate" title={b.message}>{b.message || "DAW Bridge isn't running"}</span>
-      <Push small primary data-fx="connect" onPress={() => void b.connect()}>Connect to DAW Bridge</Push>
+      {dot(false)}<span className="truncate" data-info={b.message}>{b.message || "Togeda Bridge isn't running"}</span>
+      <Push small primary data-fx="connect" onPress={() => void b.connect()}>Connect to Togeda Bridge</Push>
     </span>
   );
 }
@@ -95,9 +95,9 @@ function TrackProps({ t }: { t: Track }) {
   const pan = st.livePan.get(t.id) ?? t.pan;
   const edit = canEdit();
   const commitName = () => { const v = name?.trim(); if (v && v !== t.name) act.rename(t.id, v.slice(0, 64)); setName(null); };
-  const note = !t.fx.length ? "Add a plug-in: DAW Bridge runs it on this computer."
-    : bridge.state !== "ready" ? "The track plays without its plug-ins here. Volume, pan and mute still work. Connect DAW Bridge to hear and change them."
-    : "Collaborators without DAW Bridge or these plug-ins hear the track without them for now.";
+  const note = !t.fx.length ? "Add a plug-in: Togeda Bridge runs it on this computer."
+    : bridge.state !== "ready" ? "The track plays without its plug-ins here. Volume, pan and mute still work. Connect Togeda Bridge to hear and change them."
+    : "Collaborators without Togeda Bridge or these plug-ins hear the track without them for now.";
   return (
     <div className="w-[264px] flex-none px-3.5 py-3 border-r border-line flex flex-col gap-2.5 overflow-y-auto">
       <span className={head}>Track</span>
@@ -192,7 +192,7 @@ function Card({ t, s, i, status }: { t: Track; s: FxSlot; i: number; status: Slo
   const ready = bridge.state === "ready";
   const ok = ready && status?.status === "ok";
   const warn = ready && !!status && status.status !== "ok" && status.status !== "loading";
-  const badge = !ready ? "Plays without it: DAW Bridge isn't running"
+  const badge = !ready ? "Plays without it: Togeda Bridge isn't running"
     : !status ? "" : status.status === "ok" ? status.warning ?? ""
     : status.status === "failed" ? `Didn't load: ${status.error ?? ""}` : `${STATUS[status.status] ?? status.status}${status.status === "loading" ? "" : " · plays without it"}`;
   const pk = `${t.id}|${s.key}`;
@@ -213,7 +213,7 @@ function Card({ t, s, i, status }: { t: Track; s: FxSlot; i: number; status: Slo
   return (
     <div data-fx-slot={s.key} role="group" aria-label={s.name} style={{ width: cols * 56 + 12 }}
       className={cx("bg-head flex flex-col overflow-hidden", warn && "shadow-[inset_0_0_0_1px_rgba(255,159,10,0.6)]")}>
-      <div className={cx("h-5 flex-none flex items-center gap-1 pr-0.5 bg-seg", edit && "cursor-grab")} title={`${s.name} · ${s.vendor} · ${s.format}`} draggable={edit}
+      <div className={cx("h-5 flex-none flex items-center gap-1 pr-0.5 bg-seg", edit && "cursor-grab")} data-info={`${s.name} · ${s.vendor} · ${s.format}`} draggable={edit}
         onDragStart={(e) => { // drag the title bar to move the device (Chain takes the drop)
           e.dataTransfer.setData(DRAG.fx, `${t.id}|${s.key}`);
           e.dataTransfer.effectAllowed = "move";
@@ -228,7 +228,7 @@ function Card({ t, s, i, status }: { t: Track; s: FxSlot; i: number; status: Slo
         </Button>
         <span className="nm text-[11px] font-medium truncate flex-1 min-w-0">{s.name}</span>
         {s.bypass && <span className="text-[10px] leading-[14px] px-1 border border-sel text-text2 flex-none">Off</span>}
-        {pic?.approx && <span className="text-[10px] leading-[14px] px-1 border border-sel text-text2 flex-none" title="The picture is a sketch from the plug-in's settings">approx.</span>}
+        {pic?.approx && <span className="text-[10px] leading-[14px] px-1 border border-sel text-text2 flex-none" data-info="The picture is a sketch from the plug-in's settings">approx.</span>}
         <MenuTrigger>
           <Button aria-label={`More for ${s.name}`} className="h-5 w-5 grid place-items-center text-text2 hover:bg-ctl outline-none data-focus-visible:outline-2 data-focus-visible:outline-accent"><Dots /></Button>
           <Popover className="min-w-[180px] p-[5px] rounded-lg bg-sheet outline-none shadow-[0_10px_30px_rgba(0,0,0,0.55),inset_0_0_0_1px_rgba(255,255,255,0.1)]">
@@ -244,13 +244,13 @@ function Card({ t, s, i, status }: { t: Track; s: FxSlot; i: number; status: Slo
       {badge && (
         <div className={cx("flex-none flex items-center gap-1 px-1.5 py-0.5 text-[11px] leading-[14px]", warn ? "bg-[rgba(255,159,10,0.14)] text-[#ffb340]" : "bg-white/6 text-text2")}>
           <Icon name="info" />
-          <span className="truncate" title={badge}>{badge}</span>
+          <span className="truncate" data-info={badge}>{badge}</span>
         </div>
       )}
       <div className={cx("flex-1 min-h-0 px-1.5 py-1.5 overflow-y-auto", s.bypass && "opacity-55")}>
         {pic && <FxPicture pic={pic} sel={sel} onBand={setBand} />}
         {pic?.kind === "eq" && <div className="text-[11px] leading-[13px] text-text3 mt-1 truncate"
-          title={pic.bands.length > 1 ? "Click a dot on the curve for another band" : undefined}>{pic.bands[sel].label} · {SHAPES[pic.bands[sel].shape]}</div>}
+          data-info={pic.bands.length > 1 ? "Click a dot on the curve for another band" : undefined}>{pic.bands[sel].label} · {SHAPES[pic.bands[sel].shape]}</div>}
         {shown.length ? (
           <div className={cx("grid gap-x-1 gap-y-1.5 justify-items-center", pic && "mt-1")} style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
             {knobs.map((p) => (
@@ -291,7 +291,7 @@ function AddSlot({ t, disabled, ready }: { t: Track; disabled: boolean; ready: b
       <Button data-fx="add" isDisabled={disabled || !ready} onPress={() => { setOpen(true); setTimeout(() => input.current?.focus()); }}
         className="w-[180px] flex-none rounded-[10px] border border-dashed border-ctl text-text2 flex flex-col items-center justify-center gap-1.5 text-[12px] data-disabled:opacity-40 data-hovered:bg-white/4">
         <Icon name="plus" />
-        Add Plug-in{!ready && <span className="text-[10px] text-text3">Needs DAW Bridge</span>}
+        Add Plug-in{!ready && <span className="text-[10px] text-text3">Needs Togeda Bridge</span>}
       </Button>
     );
   }

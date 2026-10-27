@@ -1,4 +1,4 @@
-// Places: folders the user picked in DAW Bridge's own folder dialog, which
+// Places: folders the user picked in Togeda Bridge's own folder dialog, which
 // paired pages may list and read audio files from. This is how Safari and
 // Firefox, which can't open local folders themselves, get the browser
 // panel's Places. A page names a file by place id and a path relative to the

@@ -33,6 +33,7 @@ export function matches(ev: KeyboardEvent, combo: string): boolean {
   const key = parts.pop() || "+";
   const mod = parts.includes("Mod"), alt = parts.includes("Alt"), shift = parts.includes("Shift");
   if ((ev.metaKey || ev.ctrlKey) !== mod || ev.altKey !== alt) return false;
+  if (key === "?") return ev.key === "?"; // wherever the layout puts it
   if (ev.shiftKey !== shift && key !== "=") return false; // Cmd+= and Cmd++ are one key
   return code(key).includes(ev.code);
 }

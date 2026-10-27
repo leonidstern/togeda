@@ -80,7 +80,7 @@ export function Knob({ name, label, value, text, steps, def, disabled, onChange,
     const on = v >= 0.5;
     return (
       <span className="fx-k flex flex-col items-center gap-0.5 w-[52px] min-w-0">
-        <span className="text-[11px] leading-[13px] text-text3 truncate max-w-full" title={name} aria-hidden="true">{label ?? name}</span>
+        <span className="text-[11px] leading-[13px] text-text3 truncate max-w-full" data-info={name} aria-hidden="true">{label ?? name}</span>
         <button type="button" aria-pressed={on} aria-label={name} disabled={disabled}
           className={cx("h-4 max-w-full px-1.5 text-[10px] leading-none truncate border", on ? "bg-accent border-accent text-white" : "bg-lane border-seg text-text2",
             disabled && "opacity-60")}
@@ -91,7 +91,7 @@ export function Knob({ name, label, value, text, steps, def, disabled, onChange,
 
   return (
     <span className="fx-k flex flex-col items-center gap-0.5 w-[52px] min-w-0">
-      <span className="text-[11px] leading-[13px] text-text3 truncate max-w-full" title={name} aria-hidden="true">{label ?? name}</span>
+      <span className="text-[11px] leading-[13px] text-text3 truncate max-w-full" data-info={name} aria-hidden="true">{label ?? name}</span>
       <span ref={ref} role="slider" tabIndex={0} aria-label={name} aria-valuemin={0} aria-valuemax={1} aria-valuenow={Math.round(v * 1000) / 1000}
         aria-valuetext={text} aria-orientation="vertical" aria-readonly={disabled || undefined}
         className={cx("size-7 grid place-items-center rounded-[3px] outline-none focus-visible:outline-2 focus-visible:outline-accent",
@@ -142,7 +142,7 @@ export function Knob({ name, label, value, text, steps, def, disabled, onChange,
           <line x1="13" y1="10" x2="13" y2="3" transform={`rotate(${A0 + v * SWEEP} 13 13)`} className="stroke-text [stroke-width:1.5] [stroke-linecap:round]" />
         </svg>
       </span>
-      <span className="text-[11px] leading-[13px] tabular-nums truncate max-w-full" title={text} aria-hidden="true">{text}</span>
+      <span className="text-[11px] leading-[13px] tabular-nums truncate max-w-full" data-info={text} aria-hidden="true">{text}</span>
     </span>
   );
 }

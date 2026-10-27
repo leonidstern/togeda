@@ -122,12 +122,12 @@ await A.page.click("#stop");
 
 // 3. Move a clip on the canvas: B sees the new position.
 const canvasBox = await A.page.locator("#canvas").boundingBox();
-const view = await A.page.evaluate(() => ({ ppt: __arrange.st.pxPerTick, scroll: __arrange.st.scrollTick, scrollY: __arrange.st.scrollY, bar: __arrange.model.ticksPerBar() }));
+const view = await A.page.evaluate(() => ({ ppt: __arrange.st.pxPerTick, scroll: __arrange.st.scrollTick, scrollY: __arrange.st.scrollY, bar: __arrange.model.ticksPerBar(), ruler: __arrange.rulerH }));
 const sa = await scene(A);
 const bass = sa.clips.find((c) => c.name === "Bass" && c.editable);
 const row = sa.rows[bass.row];
 const x = canvasBox.x + (bass.s - view.scroll) * view.ppt + 40;
-const y = canvasBox.y + 40 + row.y - view.scrollY + row.h / 2;
+const y = canvasBox.y + view.ruler + row.y - view.scrollY + row.h / 2;
 await A.page.mouse.move(x, y);
 await A.page.mouse.down();
 await A.page.mouse.move(x + view.bar * view.ppt * 0.5, y, { steps: 6 });

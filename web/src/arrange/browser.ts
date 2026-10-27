@@ -7,7 +7,7 @@ import * as z from "zod/mini";
 import { api } from "../account";
 import { checked } from "../replies";
 import { RATE, type Media } from "./media";
-import type { Model } from "./model";
+import { fadeGain, type FadeShape, type Model } from "./model";
 import type { BridgeClient } from "./bridge/client";
 
 export type Section = "project" | "recordings" | "library" | "plugins" | "places";
@@ -18,7 +18,7 @@ export const DRAG = {
   jam: "application/x-daw-jam",         // JamDrag JSON: every player, lined up
   library: "application/x-daw-library", // LibraryFile JSON: from another project
   place: "application/x-daw-place",     // a file in a pinned folder: its key in placeFiles
-  plugin: "application/x-daw-plugin",   // a DAW Bridge plug-in id
+  plugin: "application/x-daw-plugin",   // a Togeda Bridge plug-in id
   fx: "application/x-daw-fx",           // a plug-in slot dragged within Track View: "track|key"
 };
 
@@ -158,7 +158,7 @@ export async function loadLibrary(): Promise<LibraryFile[]> {
 // ---------- Places (pinned folders) ----------
 // Chrome and Edge open folders themselves (File System Access); the folders
 // stay in this browser. Safari and Firefox can't, so there Places are the
-// folders picked in DAW Bridge, which lists and reads them for the page.
+// folders picked in Togeda Bridge, which lists and reads them for the page.
 
 export type FileRef = { getFile(): Promise<File> };
 export type Folder = { list(ask: boolean): Promise<Entry[] | "locked"> };
@@ -229,7 +229,7 @@ export function removePlace(id: string): Promise<unknown> {
   return placesStore("readwrite", (s) => s.delete(id));
 }
 
-/** A folder in DAW Bridge's Places, listed and read through the bridge. */
+/** A folder in Togeda Bridge's Places, listed and read through the bridge. */
 type BridgeFiles = Pick<BridgeClient, "listPlace" | "readPlace">;
 export function bridgeFolder(bridge: BridgeFiles, place: string, path = ""): Folder {
   return {
@@ -310,7 +310,8 @@ export async function decodeFile(ctx: AudioContext, file: File): Promise<{ chann
 }
 
 /** A clip's own audio as a 24-bit WAV (Save to Computer on a clip): its trimmed part, clip gain and fades. */
-export function clipWav(channels: Float32Array[], offset: number, frames: number, gainDb: number, fadeIn: number, fadeOut: number): Blob {
+export function clipWav(channels: Float32Array[], offset: number, frames: number, gainDb: number, fadeIn: number, fadeOut: number,
+  inShape: FadeShape = "lin", outShape: FadeShape = "lin"): Blob {
   const ch = Math.min(2, channels.length);
   const n = Math.max(0, Math.min(frames, (channels[0]?.length ?? 0) - offset));
   const g = gainDb <= -60 ? 0 : Math.pow(10, gainDb / 20);
@@ -324,8 +325,8 @@ export function clipWav(channels: Float32Array[], offset: number, frames: number
   let o = 44;
   for (let i = 0; i < n; i++) {
     let env = g;
-    if (fadeIn > 0 && i < fadeIn) env *= i / fadeIn;
-    if (fadeOut > 0 && i >= n - fadeOut) env *= (n - i) / fadeOut;
+    if (fadeIn > 0 && i < fadeIn) env *= fadeGain(inShape, i / fadeIn);
+    if (fadeOut > 0 && i >= n - fadeOut) env *= fadeGain(outShape, (n - i - 1) / fadeOut); // as the engine plays it
     for (let c = 0; c < ch; c++) {
       const s = Math.max(-1, Math.min(1, channels[c][offset + i] * env));
       const x = Math.round(s < 0 ? s * 0x800000 : s * 0x7fffff);

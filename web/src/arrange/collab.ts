@@ -235,7 +235,7 @@ export async function mountCollab(h: CollabHooks) {
     try {
       c.info = await api(`/v1/projects/${project}`, { project, schema: projectInfoReply });
       for (const p of c.info.people) names.set(p.id, p.name);
-      document.title = c.info.name;
+      document.title = `${c.info.name} · Togeda`;
     } catch (e) {
       if (e instanceof ApiError && (e.status === 401 || e.status === 403)) c.banner = { kind: e.status === 401 ? "signin" : "noaccess", text: "" };
     }

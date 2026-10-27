@@ -340,7 +340,7 @@ EMSCRIPTEN_KEEPALIVE void daw_project_master(float gain) {
 }
 EMSCRIPTEN_KEEPALIVE void daw_project_clip(int track, double start, double length, int source,
                                            double offset, int channel, float gain, int fadeIn,
-                                           int fadeOut, int inShape, int outShape, double order) {
+                                           int fadeOut, float inShape, float outShape, double order) {
     if (!gBuilding) return;
     daw::ClipPlay c;
     c.track = track;
@@ -352,8 +352,13 @@ EMSCRIPTEN_KEEPALIVE void daw_project_clip(int track, double start, double lengt
     c.gain = gain;
     c.fadeIn = fadeIn;
     c.fadeOut = fadeOut;
-    c.inShape = inShape ? daw::FadeShape::EqualPower : daw::FadeShape::Linear;
-    c.outShape = outShape ? daw::FadeShape::EqualPower : daw::FadeShape::Linear;
+    // A shape: 2 for equal power, otherwise a linear fade's bend (-1..1).
+    auto shape = [](float v, daw::FadeShape& s, float& curve) {
+        s = v > 1.5f ? daw::FadeShape::EqualPower : daw::FadeShape::Linear;
+        curve = v > 1.5f ? 0.0f : std::clamp(v, -1.0f, 1.0f);
+    };
+    shape(inShape, c.inShape, c.inCurve);
+    shape(outShape, c.outShape, c.outCurve);
     c.order = int64_t(order);
     gBuilding->clips.push_back(c);
 }

@@ -24,13 +24,15 @@
   /* Sizes on the 4 px grid (Tailwind's spacing step is 4 px: p-1, gap-2).
      Control heights as on the Mac: h-ctl-sm, h-ctl and h-ctl-lg. A segmented
      control is h-ctl outside, with h-seg items inside its 2 px padding. Bars
-     (the ruler, the panel tops) are h-bar; the timeline rows read track,
+     (the panel tops) are h-bar; the timeline ruler and the bars level with
+     it (track headers, browser search) are h-ruler; the timeline rows read track,
      take and master. The canvas reads these too (../ui/sizes.ts). */
   --spacing-ctl-sm: 22px;
   --spacing-ctl: 28px;
   --spacing-ctl-lg: 32px;
   --spacing-seg: 24px;
   --spacing-bar: 40px;
+  --spacing-ruler: 56px;
   --spacing-track: 64px;
   --spacing-take: 32px;
   --spacing-master: 40px;

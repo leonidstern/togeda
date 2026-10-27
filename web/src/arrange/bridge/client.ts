@@ -1,4 +1,4 @@
-// DAW Bridge client (main thread): finds the bridge app on this computer,
+// Togeda Bridge client (main thread): finds the bridge app on this computer,
 // pairs, keeps each track's plug-in chain on the bridge in step with the
 // project, and turns the engine's links on for tracks whose chain is
 // running. Audio flows in ./worker.ts, never here.
@@ -47,7 +47,7 @@ export class BridgeClient {
   linkStats: LinkStats[] = [];
   bridgeStats: { cpu: number; tracks: { track: string; load: number; latency: number; backlog: number }[] } | null = null;
   traffic = { sentKBs: 0, recvKBs: 0 };
-  /** Folders picked in DAW Bridge (Places for browsers that can't open folders). */
+  /** Folders picked in Togeda Bridge (Places for browsers that can't open folders). */
   places: BridgePlace[] = [];
   canAddPlace = false;
   /** Saves a plug-in's settings into the project (main.ts writes the model). */
@@ -80,7 +80,7 @@ export class BridgeClient {
 
   /** Looks for the bridge; pairs if this browser is already known to it.
    *  quiet: the page's own reconnect on load, which stays off without a
-   *  message when DAW Bridge isn't running. */
+   *  message when Togeda Bridge isn't running. */
   async connect(quiet = false) {
     if (!this.mod) return this.change("unreachable", "The audio engine hasn't loaded.");
     this.change("connecting", "");
@@ -93,8 +93,8 @@ export class BridgeClient {
     if (!url) {
       if (quiet) return this.change("off", "");
       return this.change("unreachable", isSafari()
-        ? "Safari can't reach DAW Bridge. Open DAW Bridge, click “Trust for Safari…” once, then Connect again."
-        : "Can't reach DAW Bridge. Is it running? If your browser asked about apps on this device, allow it.");
+        ? "Safari can't reach Togeda Bridge. Open Togeda Bridge, click “Trust for Safari…” once, then Connect again."
+        : "Can't reach Togeda Bridge. Is it running? If your browser asked about apps on this device, allow it.");
     }
     this.url = url;
     if (!this.worker) {
@@ -126,12 +126,12 @@ export class BridgeClient {
       this.chains.clear();
       this.sent.clear();
       this.places = [];
-      for (const w of this.waiting.values()) w.fail(new Error("DAW Bridge closed the connection."));
+      for (const w of this.waiting.values()) w.fail(new Error("Togeda Bridge closed the connection."));
       this.waiting.clear();
       this.adding?.(null);
       this.adding = null;
       this.syncLinks();
-      return this.change(undefined, was === "off" ? "" : "DAW Bridge closed the connection. Tracks play without their plug-ins.");
+      return this.change(undefined, was === "off" ? "" : "Togeda Bridge closed the connection. Tracks play without their plug-ins.");
     }
     if (m.type === "stats") {
       this.linkStats = m.links;
@@ -158,7 +158,7 @@ export class BridgeClient {
         // The bridge proves it holds our token: not some other app on the port (security critique 9).
         if (this.pending && msg.mac !== await hmac(this.pending.token, `bridge|${this.pending.nonce}|${this.nonce}`)) {
           this.disconnect();
-          return this.change("unreachable", "Something else is answering on DAW Bridge's port. Quit it and start DAW Bridge.");
+          return this.change("unreachable", "Something else is answering on Togeda Bridge's port. Quit it and start Togeda Bridge.");
         }
         this.pending = null;
         this.change("ready", "");
@@ -217,14 +217,14 @@ export class BridgeClient {
         return;
       case "error":
         if (msg.req !== undefined && this.waiting.has(msg.req)) {
-          this.waiting.get(msg.req)!.fail(new Error(msg.message ?? "DAW Bridge refused."));
+          this.waiting.get(msg.req)!.fail(new Error(msg.message ?? "Togeda Bridge refused."));
           this.waiting.delete(msg.req);
           return;
         }
         if (msg.for === "addPlace" && this.adding) { this.adding(null); this.adding = null; }
         if (msg.code === "unpaired") {
           localStorage.removeItem(STORE);
-          return this.change("pairing", "DAW Bridge doesn't know this browser any more. Pair again.");
+          return this.change("pairing", "Togeda Bridge doesn't know this browser any more. Pair again.");
         }
         if (msg.code === "bad-code") return this.change("pairing", msg.message ?? "Wrong code.");
         if (msg.message) this.change(undefined, msg.message);
@@ -240,7 +240,7 @@ export class BridgeClient {
       this.send({ ...msg, req });
     });
   }
-  /** Shows DAW Bridge's folder dialog; the new place's id, or null if cancelled. */
+  /** Shows Togeda Bridge's folder dialog; the new place's id, or null if cancelled. */
   addPlace(): Promise<string | null> {
     this.adding?.(null);
     return new Promise((ok) => { this.adding = ok; this.send({ t: "addPlace" }); });
@@ -256,13 +256,13 @@ export class BridgeClient {
     const parts: Uint8Array[] = [];
     for (let offset = 0, size = 1; offset < size;) {
       const m = await this.request({ t: "read", place, path, offset });
-      if (m.t !== "file" || m.offset !== offset) throw new Error("DAW Bridge sent the wrong part of the file.");
+      if (m.t !== "file" || m.offset !== offset) throw new Error("Togeda Bridge sent the wrong part of the file.");
       const bin = atob(m.data), bytes = new Uint8Array(bin.length);
       for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
       parts.push(bytes);
       size = m.size;
       offset += bytes.length;
-      if (!bytes.length && offset < size) throw new Error("DAW Bridge stopped reading the file.");
+      if (!bytes.length && offset < size) throw new Error("Togeda Bridge stopped reading the file.");
     }
     return new File(parts, name);
   }
@@ -384,7 +384,7 @@ export class BridgeClient {
     if (ahead.length) lines.push(`Headroom: processed audio at least ${Math.min(...ahead).toFixed(0)} ms ahead of playback`);
     if (this.bridgeStats) {
       const load = this.bridgeStats.tracks.reduce((a, t) => a + t.load, 0);
-      lines.push(`DAW Bridge CPU ${this.bridgeStats.cpu.toFixed(0)}% of one core, plug-ins ${(load * 100).toFixed(1)}% of real time (${this.bridgeStats.tracks.length} chains)`);
+      lines.push(`Togeda Bridge CPU ${this.bridgeStats.cpu.toFixed(0)}% of one core, plug-ins ${(load * 100).toFixed(1)}% of real time (${this.bridgeStats.tracks.length} chains)`);
     }
     lines.push(`Traffic ${(this.traffic.sentKBs / 1024).toFixed(1)} MB/s out, ${(this.traffic.recvKBs / 1024).toFixed(1)} MB/s back`);
     return lines;

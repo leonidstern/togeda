@@ -61,10 +61,10 @@ await shot("menu-section-recordings");
 await page.locator("[role=menu] [data-menu=b-rec-takes]").click();
 ok("Takes Only filters the list", await until(() => !document.querySelector("#browser [data-item^='j:']") && !!document.querySelector("#browser [data-item^='t:']")));
 
-// 2. Plug-ins and Places (the screenshot's spot) without DAW Bridge.
+// 2. Plug-ins and Places (the screenshot's spot) without Togeda Bridge.
 await rightClick(page.locator("[data-section=plugins]"));
 items = await menuItems();
-ok("Plug-ins opens our menu", items.some((t) => /Connect to DAW Bridge/.test(t)) && items.some((t) => /Hide Browser/.test(t)) && !(await nativeShown()), items.join(" | "));
+ok("Plug-ins opens our menu", items.some((t) => /Connect to Togeda Bridge/.test(t)) && items.some((t) => /Hide Browser/.test(t)) && !(await nativeShown()), items.join(" | "));
 await shot("menu-section-plugins");
 await closeMenu();
 await rightClick(page.locator("[data-section=places]"));
