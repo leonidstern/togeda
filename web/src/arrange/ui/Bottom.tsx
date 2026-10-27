@@ -8,7 +8,8 @@ import { Button, ToggleButton } from "react-aria-components";
 import { useSignal } from "../../ui/store";
 import { cx, fieldClass, Seg, Select } from "../../ui/kit";
 import { isWarped, MAX_RETURNS, PPQ, returnLetter, WARP_MODES, type Clip, type FadeShape, type Track, type WarpMode } from "../model";
-import { fmtBars, fmtDb, fmtPan } from "../values";
+import { fmtBars, fmtDb, fmtPan, parseBars } from "../values";
+import { LAUNCH_Q, type SessionClip } from "../session";
 import { Fader, Pan, panLabel, Volume } from "./Controls";
 import { ClipEditor, fadesOf } from "./ClipEditor";
 import { useApp } from "./ctx";
@@ -51,18 +52,21 @@ export function Bottom() {
     addEventListener("pointermove", move);
     addEventListener("pointerup", up);
   };
-  if (st.detailHidden && !st.mixer) return null;
+  const mixer = st.mixer && st.view === "arrange"; // the Session View has its mixer under the clips
+  if (st.detailHidden && !mixer) return null;
   return (
-    <section id="bottom" className={cx("flex-none flex flex-col border-t border-line relative", st.mixer ? "mixer bg-bg" : "detail bg-side")} style={{ height }}>
+    <section id="bottom" className={cx("flex-none flex flex-col border-t border-line relative", mixer ? "mixer bg-bg" : "detail bg-side")} style={{ height }}>
       <div aria-hidden="true" className="absolute inset-x-0 -top-1 h-2 cursor-ns-resize z-10" onPointerDown={grip} />
-      {st.mixer ? <div className="flex-1 min-h-0 flex gap-1.5 p-2 overflow-x-auto"><Mixer /></div> : <Detail />}
+      {mixer ? <div className="flex-1 min-h-0 flex gap-1.5 p-2 overflow-x-auto"><Mixer /></div> : <Detail />}
     </section>
   );
 }
 
 function Detail() {
-  const { st, act, model, trackColor, commands, bridge } = useApp();
+  const { st, act, model, trackColor, commands, bridge, session } = useApp();
   const view = st.fx ? "track" : "clip";
+  // In the Session View the Clip View shows the selected Session clip.
+  const sclip = st.view === "session" && st.sessionSel.length === 1 ? session.data.clips().find((x) => x.id === st.sessionSel[0]) : undefined;
   const ids = st.selection.map((k) => k.split("@")[0]);
   const clip = ids.length === 1 ? model.clips().find((x) => x.id === ids[0]) : undefined;
   const track = view === "track"
@@ -82,7 +86,14 @@ function Detail() {
             </Button>
           ))}
         </Seg>
-        {view === "clip" && clip && (
+        {view === "clip" && sclip && (
+          <span className="flex items-center gap-[7px] font-medium text-[13px] min-w-0">
+            <span className="size-[9px] rounded-[1px] flex-none" style={{ background: (() => { const t = model.track(sclip.track); return t ? trackColor(t) : color; })() }} />
+            <span className="truncate">{sclip.name}</span>
+            <span className="text-text2 text-[12px] font-normal whitespace-nowrap">Session clip on {model.track(sclip.track)?.name ?? "?"}, scene {(() => { const i = session.data.scenes().findIndex((x) => x.id === sclip.scene); const n = session.data.scenes()[i]?.name; return n || String(i + 1); })()}</span>
+          </span>
+        )}
+        {view === "clip" && !sclip && st.view !== "session" && clip && (
           <>
             <span className="flex items-center gap-[7px] font-medium text-[13px] min-w-0"><span className="size-[9px] rounded-[3px] flex-none" style={{ background: color }} /><span className="truncate">{clip.name}</span></span>
             <span className="text-text2 text-[12px] whitespace-nowrap">on {track?.name ?? "?"}, bars {Math.floor(clip.span.s / tpb) + 1}–{Math.ceil((clip.span.s + model.lengthTicks(clip)) / tpb - 1e-3)}</span>
@@ -103,6 +114,8 @@ function Detail() {
       {view === "track"
         ? st.selectedTrack === "master" ? <MasterView />
         : track ? <TrackView key={track.id} t={track} /> : <div className={emptyCls}>Select a track to see its settings and plug-ins.</div>
+        : st.view === "session" ? sclip ? <SessionClipProps key={sclip.id} c={sclip} />
+          : <div className={emptyCls}>{st.sessionSel.length > 1 ? `${st.sessionSel.length} clips selected` : "Select a clip to see its details."}</div>
         : clip ? <div className="flex-1 min-h-0 flex"><ClipProps key={clip.id} c={clip} /><ClipEditor clip={clip} color={color} /></div>
         : <div className={emptyCls}>{st.selection.length > 1 ? `${st.selection.length} clips selected` : "Select a clip to see its details."}</div>}
     </>
@@ -216,6 +229,60 @@ function ClipProps({ c }: { c: Clip }) {
   );
 }
 const halfDouble = "h-ctl-sm px-1.5 border-0 rounded-[2px] bg-ctl text-text text-[12px] disabled:opacity-40";
+
+/** A Session clip's Clip View: name, gain, and how it launches (Loop, Length, Launch quantise). */
+function SessionClipProps({ c }: { c: SessionClip }) {
+  const { model, media, canEdit, session, audioState } = useApp();
+  const edit = canEdit();
+  const tpb = model.ticksPerBar(), beat = (PPQ * 4) / model.sig()[1];
+  const [name, setName] = useState<string | null>(null);
+  const commitName = () => { const v = name?.trim(); if (v && v !== c.name) session.data.renameClip(c.id, v); setName(null); };
+  return (
+    <div className="flex-1 min-h-0 flex">
+      <div className="inspector flex-none flex border-r border-line">
+        <div className="w-[236px] px-3.5 py-3 flex flex-col gap-1.5 overflow-y-auto">
+          <span className={head}>Clip</span>
+          <div className="grid grid-cols-[62px_minmax(0,1fr)] gap-x-2 gap-y-1.5 items-center text-[12px]">
+            <label htmlFor="sclip-name" className={label}>Name</label>
+            <input id="sclip-name" value={name ?? c.name} disabled={!edit} className={cx(fieldClass, "h-ctl-sm text-[12px] px-2 rounded-[2px]")}
+              onChange={(e) => setName(e.target.value)} onBlur={commitName}
+              onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") (e.target as HTMLInputElement).blur(); if (e.key === "Escape") setName(null); }} />
+            <span className={label}>Audio</span>
+            <span>{fmtBars(model.srcToTicks(c, c.n), tpb, beat, true)} bars{isWarped(c) ? `, warped from ${c.wb} BPM` : ""}</span>
+            <span className={label}>Source</span>
+            <span className="text-text2 truncate">{c.blob ? `${media.name(c.blob) ?? "Audio"} · ${audioState(c.blob)}` : "No audio"}</span>
+            <span className={label}>By</span><span className="text-text2 truncate">{c.by || "?"}</span>
+          </div>
+        </div>
+        <div className="w-px my-3 bg-seg flex-none" />
+        <div className="w-[236px] px-3.5 py-3 flex flex-col gap-1.5 overflow-y-auto">
+          <span className={head}>Launch</span>
+          <div className="grid grid-cols-[62px_minmax(0,1fr)] gap-x-2 gap-y-1.5 items-center text-[12px]">
+            <span className={label}>Loop</span>
+            <Seg role="group" aria-label="Loop" className="w-fit">
+              {([true, false] as const).map((v) => (
+                <Button key={String(v)} id={`sclip-loop-${v ? "on" : "off"}`} aria-pressed={c.loop === v} isDisabled={!edit} onPress={() => session.setClip(c.id, { loop: v })}
+                  className={cx("lbl h-seg px-3 rounded-[2px] text-[12px] font-medium", c.loop === v && "bg-sel text-white")}>{v ? "On" : "Off"}</Button>
+              ))}
+            </Seg>
+            <label htmlFor="sclip-len" className={label}>Length</label>
+            <span className="flex items-center gap-1.5">
+              <ScrubField id="sclip-len" label="Loop length, bars.beats.sixteenths" value={c.len} digits={0} min={beat / 4} max={tpb * 999} step={tpb} fine={beat / 4} perPx={tpb / 8} dragStep={tpb}
+                format={(t) => fmtBars(t, tpb, beat, true)} parse={(v) => parseBars(v, tpb, beat, true)} disabled={!edit || !c.loop}
+                className="w-[64px] h-ctl-sm bg-lane border-0 rounded-[2px] px-2 text-[12px] shadow-[inset_0_0_0_1px_var(--color-seg)] disabled:opacity-40"
+                onSet={(v) => session.setClip(c.id, { len: v })} /> bars
+            </span>
+            <span className={label}>Quantise</span>
+            <Select id="sclip-lq" label="Launch quantise" small isDisabled={!edit} className="w-fit" value={c.lq}
+              options={[{ id: "global", label: `Global (${LAUNCH_Q.find((q) => q.v === session.data.launchQ())?.label})` }, ...LAUNCH_Q.map((q) => ({ id: q.v, label: q.label }))]}
+              onChange={(v) => session.setClip(c.id, { lq: v })} />
+          </div>
+        </div>
+      </div>
+      <div className={emptyCls}>A launched clip loops on its track until you stop it or go Back to Arrangement. Changes here apply from its next launch.</div>
+    </div>
+  );
+}
 
 /** A number typed in place: saved on Return or leaving the field, if it is in range (PUX-70). */
 function NumberField({ id, label, value, digits, min, max, step, fine, disabled, onSet }: {

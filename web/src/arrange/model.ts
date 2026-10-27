@@ -795,8 +795,8 @@ export class Model {
   }
 }
 
-const warpValue = (w: Warp) => [w.on, w.mode, w.transpose, w.formants];
-function readWarp(v: unknown): Warp | null {
+export const warpValue = (w: Warp) => [w.on, w.mode, w.transpose, w.formants];
+export function readWarp(v: unknown): Warp | null {
   const w = peer.or(peer.warp, v, null);
   // A mode from a newer page plays as Complex here.
   return w ? { on: w[0], mode: w[1] === "repitch" ? "repitch" : "complex", transpose: w[2], formants: w[3] } : null;

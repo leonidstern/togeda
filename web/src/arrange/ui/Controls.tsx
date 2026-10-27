@@ -29,7 +29,7 @@ function useValueText(text: string) {
  * moves the value from where it was, Shift for fine, Alt/Option-click and
  * double-click reset to 0 dB. Keyboard stays with React Aria's slider.
  */
-function useFaderDrag(id: string, db: number, axis: "x" | "y") {
+export function useFaderDrag(id: string, db: number, axis: "x" | "y") {
   const { act, canEdit } = useApp();
   return (ev: React.PointerEvent<HTMLElement>) => {
     if (ev.button !== 0) return;
