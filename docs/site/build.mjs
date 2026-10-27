@@ -8,6 +8,7 @@
 // Pages: README.md -> /docs/, 03-arrangement.md -> /docs/arrangement.
 // `/` sends people to /docs/ until togeda.app has a home page of its own.
 import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -19,6 +20,10 @@ const docs = join(out, "docs");
 const files = readdirSync(guide).filter((f) => f.endsWith(".md")).sort((a, b) => (a === "README.md" ? -1 : b === "README.md" ? 1 : a.localeCompare(b)));
 const slug = (file) => (file === "README.md" ? "./" : file.replace(/^\d+-/, "").replace(/\.md$/, ""));
 const anchor = (text) => text.toLowerCase().replace(/<[^>]+>/g, "").replace(/[^a-z0-9 -]/g, "").trim().replace(/\s+/g, "-");
+// Screenshots are cached for hours, so each URL carries a hash of the file: a new picture gets a new URL.
+const version = (src) => {
+  try { return `${src}?v=${createHash("sha1").update(readFileSync(join(guide, src))).digest("hex").slice(0, 8)}`; } catch { return src; }
+};
 const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 /** Bold, code, images and links inside one line. Links to other guide files become page links. */
@@ -26,7 +31,7 @@ function inline(s) {
   const code = [];
   s = s.replace(/`([^`]+)`/g, (_, c) => `\u0000${code.push(c) - 1}\u0000`);
   s = esc(s);
-  s = s.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, (_, alt, src) => `<img src="${src}" alt="${alt}" loading="lazy">`);
+  s = s.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, (_, alt, src) => `<img src="${version(src)}" alt="${alt}" loading="lazy">`);
   s = s.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_, text, href) => {
     const m = href.match(/^([\w-]+\.md)(#.*)?$/);
     if (m) href = slug(m[1]) + (m[2] ?? "");
