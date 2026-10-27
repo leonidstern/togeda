@@ -46,7 +46,10 @@ export class BridgeClient {
   editors = new Set<string>();             // "track|key" with an open native window
   links = new Map<string, number>();       // track id -> engine link
   linkStats: LinkStats[] = [];
-  bridgeStats: { cpu: number; tracks: { track: string; load: number; latency: number; backlog: number }[] } | null = null;
+  bridgeStats: { cpu: number; tracks: { track: string; load: number; latency: number; backlog: number; resets?: number;
+    slots?: { key: string; load: number }[] }[] } | null = null;
+  /** A plug-in's share of one core while playing, smoothed over the last few seconds; undefined before it has played. */
+  slotLoad = new Map<string, number>(); // "track|key"
   traffic = { sentKBs: 0, recvKBs: 0 };
   /** Folders picked in Togeda Bridge (Places for browsers that can't open folders). */
   places: BridgePlace[] = [];
@@ -206,6 +209,13 @@ export class BridgeClient {
       }
       case "stats":
         this.bridgeStats = { cpu: msg.cpu, tracks: msg.tracks };
+        for (const t of msg.tracks) {
+          if (t.load <= 0) continue; // stopped: keep the last playing figure
+          for (const s of t.slots ?? []) {
+            const k = `${t.track}|${s.key}`, was = this.slotLoad.get(k);
+            this.slotLoad.set(k, was === undefined ? s.load : was * 0.6 + s.load * 0.4);
+          }
+        }
         return this.onChange();
       case "places":
         this.places = msg.list;
@@ -387,6 +397,8 @@ export class BridgeClient {
     if (this.bridgeStats) {
       const load = this.bridgeStats.tracks.reduce((a, t) => a + t.load, 0);
       lines.push(`Togeda Bridge CPU ${this.bridgeStats.cpu.toFixed(0)}% of one core, plug-ins ${(load * 100).toFixed(1)}% of real time (${this.bridgeStats.tracks.length} chains)`);
+      const resets = this.bridgeStats.tracks.reduce((a, t) => a + (t.resets ?? 0), 0);
+      if (resets) lines.push(`Plug-ins reset ${resets} time${resets === 1 ? "" : "s"} in the last second (play, seek or edit)`);
     }
     lines.push(`Traffic ${(this.traffic.sentKBs / 1024).toFixed(1)} MB/s out, ${(this.traffic.recvKBs / 1024).toFixed(1)} MB/s back`);
     return lines;

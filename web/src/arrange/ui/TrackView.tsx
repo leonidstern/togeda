@@ -428,6 +428,7 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
     : !status ? "" : status.status === "ok" ? status.warning ?? ""
     : status.status === "failed" ? `Didn't load: ${status.error ?? ""}` : `${STATUS[status.status] ?? status.status}${status.status === "loading" ? "" : " · plays without it"}`;
   const pk = `${t.id}|${s.key}`;
+  const cpu = bridge.slotLoad.get(pk);
   if (ok && !bridge.params.has(pk) && !requested.has(pk)) { requested.add(pk); bridge.requestParams(t.id, s.key); }
   const params = ok ? bridge.params.get(pk) : undefined;
   // Without the plug-in: the names and values saved with the project, read-only.
@@ -534,6 +535,8 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
           Plug-in Window
         </Button>
         <span className="flex-1" />
+        {/* Its CPU while playing (Leo 2026-10-27: which plug-in costs what), as a share of one core. */}
+        {ok && cpu !== undefined && !s.bypass && <span className="text-[11px] text-text3 tabular-nums whitespace-nowrap" data-fx-cpu={s.key}>CPU {(cpu * 100).toFixed(cpu < 0.1 ? 1 : 0)}%</span>}
         <span className="text-[11px] text-text3 truncate">{params ? (count ? `${count} param${count === 1 ? "" : "s"}` : "") : saved.length ? `Saved by ${s.by}` : s.state ? "Saved settings" : ""}</span>
       </div>
       </>}

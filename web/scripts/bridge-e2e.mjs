@@ -116,6 +116,8 @@ await sleep(800);
 const quiet = await peak();
 ok("plays the processed audio (gain 0 silences the soloed track)", loud > 0.05 && quiet < 0.001, `peak ${loud.toFixed(3)} -> ${quiet.toFixed(4)}`);
 
+ok("each plug-in card shows its CPU while playing", await until(() => document.querySelectorAll("[data-fx-cpu]").length > 0, null, 4000));
+
 // The settings are saved into the project.
 ok("saves the plug-in's settings in the project", await until((args) => {
   const s = __arrange.model.tracks().find((t) => t.id === args.id).fx.find((x) => x.key === args.key);

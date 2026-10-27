@@ -105,9 +105,16 @@ size_t Chain::backlog() const {
     return queue_.size();
 }
 
-double Chain::takeLoad() {
+Chain::Stats Chain::takeStats() {
+    Stats st;
     const double busy = busyMs_.exchange(0), audio = audioMs_.exchange(0);
-    return audio > 0 ? busy / audio : 0;
+    st.load = audio > 0 ? busy / audio : 0;
+    st.resets = resets_.exchange(0);
+    for (auto& s : slots()) {
+        const double b = s->busyMs.exchange(0);
+        st.slots.emplace_back(s->key, audio > 0 ? b / audio : 0);
+    }
+    return st;
 }
 
 void Chain::run() {
@@ -158,6 +165,7 @@ void Chain::process(std::vector<uint8_t>& block) {
             base_ = h.pos;
             nextIn_ = h.pos;
             epochLatency_ = latency_;
+            ++resets_;
             for (auto& s : slots_) {
                 s->plugin->reset();
                 for (auto& d : s->delay) std::fill(d.begin(), d.end(), 0.0f);
@@ -193,7 +201,9 @@ void Chain::process(std::vector<uint8_t>& block) {
                 for (int c = 0; c < 2; ++c) std::memcpy(ch[c], s->dry[c].data(), size_t(h.frames) * sizeof(float));
                 continue;
             }
+            const double p0 = threadCpuMs();
             s->plugin->process(left, right, h.frames, time);
+            s->busyMs = s->busyMs + (threadCpuMs() - p0);
             if (s->mix == 1 && target == 1) continue;  // on
             float m = s->mix;
             for (int i = 0; i < h.frames; ++i) {
