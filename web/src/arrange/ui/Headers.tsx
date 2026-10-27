@@ -34,7 +34,9 @@ export function Headers() {
       </div>
       <div id="header-viewport" className="flex-1 overflow-hidden relative">
         <div id="header-rows" ref={rowsEl} className="absolute inset-x-0 top-0" style={{ height: last ? last.y + last.h : 0 }}>
+          {/* Rows are rebuilt on the next frame, so a track deleted since then has none to draw. */}
           {rows.map((r) => r.kind === "master" ? <MasterRow key="master" r={r} />
+            : !byId.has(r.trackId) ? null
             : r.kind === "lane" ? <LaneRow key={r.key} r={r} t={byId.get(r.trackId)!} />
             : <TrackRow key={r.key} r={r} t={byId.get(r.trackId)!} grab={grab} dragging={drop?.id === r.trackId} />)}
           {drop && <div id="track-drop" className="absolute inset-x-0 h-0.5 -mt-px bg-accent z-10 pointer-events-none" style={{ top: drop.y }} />}
@@ -65,7 +67,8 @@ export const auditionBtn = "audition size-ctl-sm flex-none border-0 rounded-full
 
 function LaneRow({ r, t }: { r: Row; t: Track }) {
   const { st, act, personColor } = useApp();
-  const lane = t.lanes.find((l) => l.id === r.laneId)!;
+  const lane = t.lanes.find((l) => l.id === r.laneId);
+  if (!lane) return null; // deleted since the rows were built
   const on = st.audition?.track === t.id && st.audition.lane === lane.id;
   return (
     <div className={cx(th, "lane bg-th-lane border-th-lane-line items-center gap-[7px] pr-2 pl-5")} style={{ top: r.y, height: r.h }}>
