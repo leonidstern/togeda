@@ -8,7 +8,11 @@
 //! close their sockets, so clients rejoin with their new role (CD-91). Not
 //! yet here: compaction to snapshots (CD-58), consistent hashing over
 //! several nodes, presence rate limits, and loro-protocol framing.
+//!
+//! `POST /mcp` is an MCP server for AI assistants over the comments doc
+//! (`mcp.rs`).
 
+mod mcp;
 mod proto;
 mod room;
 
@@ -232,6 +236,15 @@ fn app(state: Shared) -> Router {
             get(|| async { Json(common::Health::ok("relay")) }),
         )
         .route("/v1", get(join))
+        .route("/mcp", get(mcp::get).post(mcp::post))
+        .route(
+            "/.well-known/oauth-protected-resource",
+            get(mcp::resource_metadata),
+        )
+        .route(
+            "/.well-known/oauth-protected-resource/mcp",
+            get(mcp::resource_metadata),
+        )
         .with_state(state)
 }
 

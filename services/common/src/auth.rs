@@ -119,6 +119,15 @@ impl Auth {
         }
     }
 
+    /// Supabase Auth's issuer URL, which is also its OAuth 2.1
+    /// authorization server (MCP sign-in). None in dev mode.
+    pub fn issuer(&self) -> Option<&str> {
+        match self {
+            Auth::Dev => None,
+            Auth::Jwt(j) => Some(&j.issuer),
+        }
+    }
+
     pub fn is_dev(&self) -> bool {
         matches!(self, Auth::Dev)
     }

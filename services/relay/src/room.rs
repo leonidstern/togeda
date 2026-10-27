@@ -143,6 +143,9 @@ pub async fn writer(db: PgPool, mut rx: mpsc::UnboundedReceiver<WriteReq>) {
 
 // ---------- Room ----------
 
+/// An edit to a fork of a room's doc (see `RoomMsg::Edit`).
+pub type EditFn = Box<dyn FnOnce(&LoroDoc) -> Result<(), String> + Send>;
+
 pub enum RoomMsg {
     Join {
         conn: u64,
@@ -170,6 +173,18 @@ pub enum RoomMsg {
     },
     /// Roles or the share link changed: every connection rejoins (CD-91).
     Rejoin,
+    /// Runs on the room's current doc (MCP reads).
+    Read {
+        read: Box<dyn FnOnce(&LoroDoc) + Send>,
+    },
+    /// A change the relay makes for a user (MCP): `edit` runs on a fork,
+    /// and the result goes through the same checks as a client's update.
+    Edit {
+        user: String,
+        role: Role,
+        edit: EditFn,
+        done: oneshot::Sender<Result<(), String>>,
+    },
 }
 
 struct Conn {
@@ -196,6 +211,8 @@ pub struct Room {
     edits: BTreeMap<String, u32>,
     first_edit: Option<tokio::time::Instant>,
     last_edit: tokio::time::Instant,
+    /// Peers for edits the relay makes for a user (MCP).
+    local_peers: HashMap<String, u64>,
 }
 
 impl Room {
@@ -253,6 +270,7 @@ impl Room {
             edits: BTreeMap::new(),
             first_edit: None,
             last_edit: tokio::time::Instant::now(),
+            local_peers: HashMap::new(),
         };
         if rows.is_empty() && kind == DocKind::Project {
             room.genesis().await?;
@@ -403,76 +421,59 @@ impl Room {
                 else {
                     return true;
                 };
-                let Ok(meta) = LoroDoc::decode_import_blob_meta(&bytes, true) else {
-                    self.reject(conn, seq, Reason::Invalid);
-                    return true;
-                };
-                let have = self.doc.oplog_vv();
-                // Nothing new (a client's catch-up after join, or a resend
-                // after a lost ack): acked for every role.
-                if have.includes_vv(&meta.partial_end_vv) {
-                    self.send(conn, frame(ACK, seq, &[]));
-                    return true;
+                match self.apply(&user, role, &bytes).await {
+                    Applied::Done => {
+                        self.broadcast(conn, &frame(UPDATE, 0, &bytes));
+                        self.send(conn, frame(ACK, seq, &[]));
+                    }
+                    // A client's catch-up after join, or a resend after a lost ack.
+                    Applied::Nothing => self.send(conn, frame(ACK, seq, &[])),
+                    Applied::Reject(r) => self.reject(conn, seq, r),
+                    Applied::Lost => return false,
                 }
-                let allowed = match self.kind {
-                    DocKind::Project => role.edits(),
-                    DocKind::Comments => role.comments(),
-                };
-                if !allowed {
-                    self.reject(conn, seq, Reason::Forbidden);
-                    return true;
-                }
-                // CD-56: the update must start where the server's copy of each peer ends.
-                for (peer, start) in meta.partial_start_vv.iter() {
-                    if have.get(peer).copied().unwrap_or(0) < *start {
-                        self.reject(conn, seq, Reason::MissingDeps);
+            }
+            RoomMsg::Read { read } => read(&self.doc),
+            RoomMsg::Edit {
+                user,
+                role,
+                edit,
+                done,
+            } => {
+                let peer = *self
+                    .local_peers
+                    .entry(user.clone())
+                    .or_insert_with(new_peer);
+                let fork = self.doc.fork();
+                let made = fork
+                    .set_peer_id(peer)
+                    .map_err(|e| e.to_string())
+                    .and_then(|_| edit(&fork));
+                let bytes = match made {
+                    Ok(()) => {
+                        fork.set_next_commit_origin("mcp");
+                        fork.commit();
+                        fork.export(ExportMode::updates(&self.doc.oplog_vv()))
+                            .unwrap_or_default()
+                    }
+                    Err(e) => {
+                        let _ = done.send(Err(e));
                         return true;
                     }
-                }
-                // CD-55: a peer belongs to the first user who sent it.
-                let mut new_peers = Vec::new();
-                for peer in meta.partial_end_vv.keys() {
-                    match self.peers.get(peer) {
-                        _ if *peer == SYS_PEER => {
-                            self.reject(conn, seq, Reason::BadPeer);
-                            return true;
-                        }
-                        Some(owner) if *owner != user => {
-                            self.reject(conn, seq, Reason::BadPeer);
-                            return true;
-                        }
-                        Some(_) => {}
-                        None => new_peers.push(*peer),
+                };
+                let result = match self.apply(&user, role, &bytes).await {
+                    Applied::Done => {
+                        self.broadcast(0, &frame(UPDATE, 0, &bytes));
+                        Ok(())
                     }
-                }
-                if self.kind == DocKind::Comments && !self.comment_rules_ok(&user, role, &bytes) {
-                    self.reject(conn, seq, Reason::Forbidden);
-                    return true;
-                }
-                if self.doc.import(&bytes).is_err() {
-                    self.reject(conn, seq, Reason::Invalid);
-                    return true;
-                }
-                let author = meta.partial_end_vv.keys().next().copied().unwrap_or(0);
-                if let Err(e) = self
-                    .durable_write(author, Some(user.clone()), bytes.clone(), new_peers.clone())
-                    .await
-                {
-                    // The doc now holds ops Postgres lacks: drop the room. Nothing was forwarded.
-                    tracing::error!(project = %self.project, "write failed: {e}");
-                    return false;
-                }
-                for p in new_peers {
-                    self.peers.insert(p, user.clone());
-                }
-                if self.kind == DocKind::Project {
-                    let now = tokio::time::Instant::now();
-                    *self.edits.entry(user.clone()).or_default() += 1;
-                    self.first_edit.get_or_insert(now);
-                    self.last_edit = now;
-                }
-                self.broadcast(conn, &frame(UPDATE, 0, &bytes));
-                self.send(conn, frame(ACK, seq, &[]));
+                    Applied::Nothing => Ok(()),
+                    Applied::Reject(Reason::Forbidden) => Err("not allowed".to_string()),
+                    Applied::Reject(_) => Err("the change was refused".to_string()),
+                    Applied::Lost => {
+                        let _ = done.send(Err("could not save, try again".into()));
+                        return false;
+                    }
+                };
+                let _ = done.send(result);
             }
             RoomMsg::Presence { conn, bytes } => {
                 if self.kind == DocKind::Project && self.presence.apply(&bytes).is_ok() {
@@ -507,7 +508,90 @@ impl Room {
     }
 }
 
+/// What became of an update.
+enum Applied {
+    Done,
+    /// The server already had all of it.
+    Nothing,
+    Reject(Reason),
+    /// Imported but not written: the room must be dropped and reloaded.
+    Lost,
+}
+
+/// A random peer for edits the relay makes for a user (MCP), kept per user
+/// while the room is loaded. Never the genesis peer.
+fn new_peer() -> u64 {
+    let mut b = [0u8; 8];
+    getrandom::getrandom(&mut b).expect("random peer");
+    (u64::from_be_bytes(b) >> 12).max(SYS_PEER + 1)
+}
+
 impl Room {
+    /// Validates, imports and durably writes one update (CD-53 to CD-56,
+    /// CD-90). The caller forwards and acks it.
+    async fn apply(&mut self, user: &str, role: Role, bytes: &[u8]) -> Applied {
+        let Ok(meta) = LoroDoc::decode_import_blob_meta(bytes, true) else {
+            return Applied::Reject(Reason::Invalid);
+        };
+        let have = self.doc.oplog_vv();
+        if have.includes_vv(&meta.partial_end_vv) {
+            return Applied::Nothing;
+        }
+        let allowed = match self.kind {
+            DocKind::Project => role.edits(),
+            DocKind::Comments => role.comments(),
+        };
+        if !allowed {
+            return Applied::Reject(Reason::Forbidden);
+        }
+        // CD-56: the update must start where the server's copy of each peer ends.
+        for (peer, start) in meta.partial_start_vv.iter() {
+            if have.get(peer).copied().unwrap_or(0) < *start {
+                return Applied::Reject(Reason::MissingDeps);
+            }
+        }
+        // CD-55: a peer belongs to the first user who sent it.
+        let mut new_peers = Vec::new();
+        for peer in meta.partial_end_vv.keys() {
+            match self.peers.get(peer) {
+                _ if *peer == SYS_PEER => return Applied::Reject(Reason::BadPeer),
+                Some(owner) if owner != user => return Applied::Reject(Reason::BadPeer),
+                Some(_) => {}
+                None => new_peers.push(*peer),
+            }
+        }
+        if self.kind == DocKind::Comments && !self.comment_rules_ok(user, role, bytes) {
+            return Applied::Reject(Reason::Forbidden);
+        }
+        if self.doc.import(bytes).is_err() {
+            return Applied::Reject(Reason::Invalid);
+        }
+        let author = meta.partial_end_vv.keys().next().copied().unwrap_or(0);
+        if let Err(e) = self
+            .durable_write(
+                author,
+                Some(user.to_string()),
+                bytes.to_vec(),
+                new_peers.clone(),
+            )
+            .await
+        {
+            // The doc now holds ops Postgres lacks: drop the room. Nothing was forwarded.
+            tracing::error!(project = %self.project, "write failed: {e}");
+            return Applied::Lost;
+        }
+        for p in new_peers {
+            self.peers.insert(p, user.to_string());
+        }
+        if self.kind == DocKind::Project {
+            let now = tokio::time::Instant::now();
+            *self.edits.entry(user.to_string()).or_default() += 1;
+            self.first_edit.get_or_insert(now);
+            self.last_edit = now;
+        }
+        Applied::Done
+    }
+
     pub fn is_idle(&self) -> bool {
         self.conns.is_empty()
     }

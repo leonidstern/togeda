@@ -16,6 +16,8 @@ loro = "1.17.1"
 jsonwebtoken = "9"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
 serde_json.workspace = true
+getrandom = "0.2"
+base64 = "0.22"
 sqlx.workspace = true
 
 [dev-dependencies]

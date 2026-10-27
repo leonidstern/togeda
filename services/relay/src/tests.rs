@@ -4,6 +4,7 @@
 use super::*;
 use futures_util::{SinkExt, StreamExt};
 use loro::{ExportMode, LoroDoc, LoroMap, VersionVector};
+use serde_json::Value;
 use tokio_tungstenite::tungstenite::Message as T;
 
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../../db/migrations");
@@ -478,4 +479,220 @@ async fn auto_version_after_a_quiet_spell_and_rejoin_on_role_change() {
         }
     }
     panic!("socket stayed open");
+}
+
+/// One MCP call; returns the HTTP status and the JSON body (Null when empty).
+async fn mcp(base: &str, user: Option<&str>, method: &str, params: Value) -> (u16, Value) {
+    let mut req = reqwest::Client::new().post(format!("{base}/mcp")).json(
+        &serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params }),
+    );
+    if let Some(u) = user {
+        req = req.header("x-dev-user", u);
+    }
+    let r = req.send().await.unwrap();
+    let status = r.status().as_u16();
+    let www = r
+        .headers()
+        .get("www-authenticate")
+        .map(|v| v.to_str().unwrap().to_string());
+    let mut body: Value = r.json().await.unwrap_or(Value::Null);
+    if let Some(w) = www {
+        body["www"] = Value::String(w);
+    }
+    (status, body)
+}
+
+/// A tool call's structured result, or its error text.
+async fn tool(base: &str, user: &str, name: &str, args: Value) -> Result<Value, String> {
+    let (status, body) = mcp(
+        base,
+        Some(user),
+        "tools/call",
+        serde_json::json!({ "name": name, "arguments": args }),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let r = &body["result"];
+    if r["isError"] == true {
+        return Err(r["content"][0]["text"].as_str().unwrap().to_string());
+    }
+    Ok(r["structuredContent"].clone())
+}
+
+#[tokio::test]
+async fn mcp_reads_and_writes_comments_for_the_signed_in_user() {
+    let Some((url, db)) = setup().await else {
+        return;
+    };
+    let base = url.replace("ws://", "http://").replace("/v1", "");
+    let project = new_project(&db).await;
+    let (mut a, doc_a, _) = join(&url, &project, "anna", 7001).await;
+    let (mut ac, _) = join_q(&url, &project, "&dev_user=anna&doc=comments", 7002).await;
+
+    // A 4-second clip at bar 9 on Bass (120 BPM: two bars).
+    let bass = doc_a
+        .get_tree("structure")
+        .roots()
+        .into_iter()
+        .find(|id| {
+            let m = doc_a.get_tree("structure").get_meta(*id).unwrap();
+            serde_json::to_value(m.get_deep_value()).unwrap()["name"] == "Bass"
+        })
+        .unwrap();
+    let from = doc_a.oplog_vv();
+    let clip = doc_a
+        .get_map("clips")
+        .insert_container("bassdi", LoroMap::new())
+        .unwrap();
+    clip.insert("kind", "audio").unwrap();
+    clip.insert("name", "Bass DI").unwrap();
+    let span: HashMap<String, loro::LoroValue> = [
+        ("t", loro::LoroValue::from(bass.to_string().as_str())),
+        ("s", 30720.0.into()),
+        ("o", 0.0.into()),
+        ("n", 192000.0.into()),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_string(), v))
+    .collect();
+    clip.insert("span", span).unwrap();
+    doc_a.commit();
+    a.send(msg(
+        3,
+        1,
+        &doc_a.export(ExportMode::updates(&from)).unwrap(),
+    ))
+    .await
+    .unwrap();
+    assert_eq!(next(&mut a).await[0], 4);
+
+    // No sign-in: 401 pointing at the resource metadata.
+    let (status, body) = mcp(&base, None, "tools/list", Value::Null).await;
+    assert_eq!(status, 401);
+    assert!(body["www"]
+        .as_str()
+        .unwrap()
+        .contains("/.well-known/oauth-protected-resource/mcp"));
+    let meta: Value = reqwest::get(format!("{base}/.well-known/oauth-protected-resource"))
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(meta["resource"].as_str().unwrap().ends_with("/mcp"));
+
+    let (_, init) = mcp(
+        &base,
+        Some("anna"),
+        "initialize",
+        serde_json::json!({ "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "t", "version": "1" } }),
+    )
+    .await;
+    assert_eq!(init["result"]["protocolVersion"], "2025-06-18");
+    let (_, list) = mcp(&base, Some("anna"), "tools/list", Value::Null).await;
+    assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 6);
+
+    let projects = tool(&base, "anna", "list_projects", serde_json::json!({}))
+        .await
+        .unwrap();
+    assert!(projects["projects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|p| p["id"] == project.as_str() && p["role"] == "owner"));
+    let p = serde_json::json!({ "project": project });
+    let info = tool(&base, "anna", "get_project", p.clone()).await.unwrap();
+    assert_eq!(info["bpm"], 120.0);
+    assert_eq!(info["tracks"][1]["clips"][0]["start"], "9.1.1");
+    assert_eq!(info["tracks"][1]["clips"][0]["end"], "11.1.1");
+
+    // On a track inside a clip: pinned to the clip, as a click in the app.
+    let added = tool(
+        &base,
+        "anna",
+        "add_comment",
+        serde_json::json!({ "project": project, "body": "Bass too loud here", "position": "10", "track": "bass" }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        (&added["position"], &added["clip"], &added["track"]),
+        (
+            &Value::from("10.1.1"),
+            &Value::from("Bass DI"),
+            &Value::from("Bass")
+        )
+    );
+    // Open browsers get it live.
+    let f = next(&mut ac).await;
+    assert_eq!(f[0], 3);
+    let thread = added["id"].as_str().unwrap().to_string();
+    tool(
+        &base,
+        "anna",
+        "add_comment",
+        serde_json::json!({ "project": project, "body": "Intro", "position": "0:01" }),
+    )
+    .await
+    .unwrap();
+
+    // Cara comments; Vic only views.
+    tool(&base, "cara", "get_project", p.clone()).await.unwrap();
+    set_role(&db, &project, "cara", "commenter").await;
+    tool(&base, "vic", "get_project", p.clone()).await.unwrap();
+    set_role(&db, &project, "vic", "viewer").await;
+    let t = serde_json::json!({ "project": project, "comment": thread, "body": "Agreed, -3 dB?" });
+    tool(&base, "cara", "reply_to_comment", t.clone())
+        .await
+        .unwrap();
+    assert!(tool(&base, "vic", "reply_to_comment", t)
+        .await
+        .unwrap_err()
+        .contains("only view"));
+    let r = serde_json::json!({ "project": project, "comment": thread });
+    assert!(tool(&base, "cara", "resolve_comment", r.clone())
+        .await
+        .unwrap_err()
+        .contains("their own"));
+    tool(&base, "anna", "resolve_comment", r).await.unwrap();
+
+    let open = tool(&base, "vic", "list_comments", p.clone())
+        .await
+        .unwrap();
+    assert_eq!(open["count"], 1);
+    assert_eq!(open["comments"][0]["position"], "1.3.1");
+    let done = tool(
+        &base,
+        "vic",
+        "list_comments",
+        serde_json::json!({ "project": project, "status": "resolved" }),
+    )
+    .await
+    .unwrap();
+    let c = &done["comments"][0];
+    assert_eq!(
+        (&c["author"], &c["resolvedBy"]),
+        (&Value::from("anna"), &Value::from("anna"))
+    );
+    assert_eq!(c["replies"][0]["author"], "cara");
+    assert_eq!(c["track"], "Bass");
+
+    // Written durably, as the users themselves.
+    let room_rows: i64 = sqlx::query_scalar(
+        "select count(*) from update_log where project = $1::uuid and doc = 'comments'",
+    )
+    .bind(&project)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(room_rows, 4);
+    let cara_peers: i64 = sqlx::query_scalar(
+        "select count(*) from peers where project = $1::uuid and \"user\" = $2::uuid",
+    )
+    .bind(&project)
+    .bind(dev_id(&db, "cara").await)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(cara_peers, 1);
 }
