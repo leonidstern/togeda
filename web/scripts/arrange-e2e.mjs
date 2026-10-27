@@ -98,6 +98,15 @@ const meters = await A.page.evaluate(() => [...document.querySelectorAll(".vol .
 ok("track meters light up", meters > 0, `${meters} meter bars moving`);
 const seen = await until(B, () => __arrange.scene().others.length > 0);
 ok("B sees A's playhead", seen);
+// Latency: Low by default; switching to Safe replaces the AudioContext and playback goes on.
+await A.page.click("#audio-toggle");
+const low = await A.page.textContent("#audio-status [data-field=latency]");
+await A.page.click("#audio-menu [data-mode=safe]");
+await sleep(1500);
+const safe = await A.page.evaluate(() => ({ s: __arrange.engine.audioStatus(), pos: __arrange.engine.position(), playing: __arrange.engine.playing() }));
+ok("Audio menu: Safe latency restarts audio and playback goes on",
+  safe.s.mode === "safe" && safe.playing && safe.pos > play.pos && safe.s.baseMs !== null, `${low} -> ${JSON.stringify(safe)}`);
+await A.page.keyboard.press("Escape");
 await A.page.click("#stop");
 
 // 3. Move a clip on the canvas: B sees the new position.

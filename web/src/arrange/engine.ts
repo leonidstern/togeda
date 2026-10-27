@@ -6,6 +6,7 @@
 import { DEFAULT_FADE_FRAMES, Model, sendKey, type Track } from "./model";
 import { Media } from "./media";
 import type { EngineHandle } from "../media/recorder";
+import { createContext, deviceRate, dropouts, DropoutWatch, saveMode, savedMode, type LatencyMode } from "./latency";
 
 export type DawArrange = {
   HEAPF32: Float32Array;
@@ -23,7 +24,8 @@ export type DawArrange = {
   _daw_export_loudness(out: number): void;
   _daw_export_end(): void;
   _daw_wav_header(channels: number, rate: number, format: number, frames: number, out: number): number;
-  _daw_start(): void;
+  _daw_start(ctx: number): void;
+  emscriptenRegisterAudioObject(o: unknown): number;
   _daw_source_new(frames: number, channels: number): number;
   _daw_source_data(id: number): number;
   _daw_project_begin(tracks: number, clips: number): void;
@@ -80,8 +82,76 @@ export class Engine {
   /** Must run inside a user gesture. */
   start() {
     if (!this.mod) return;
-    this.mod._daw_start();
+    if (!this.ctx) {
+      this.ctx = createContext(this.mode);
+      this.mod._daw_start(this.mod.emscriptenRegisterAudioObject(this.ctx));
+      void deviceRate().then((r) => { this.deviceRate = r; this.changed(); });
+    } else this.mod._daw_start(0); // resume
     this.started = true;
+  }
+
+  // ---------- Output latency (./latency.ts) ----------
+
+  private ctx: AudioContext | null = null;
+  mode: LatencyMode = savedMode();
+  deviceRate: number | null = null;
+  private watch = new DropoutWatch();
+  private switching = false;
+  private listeners = new Set<() => void>();
+  /** Called after a mode change and when the device rate is known. */
+  onChange(f: () => void): () => void { this.listeners.add(f); return () => this.listeners.delete(f); }
+  private changed() { this.listeners.forEach((f) => f()); }
+
+  /** What the Audio menu shows. Latencies in ms; dropouts null outside Chrome. */
+  audioStatus() {
+    const c = this.ctx;
+    return {
+      mode: this.mode,
+      rate: c?.sampleRate ?? null,
+      deviceRate: this.deviceRate,
+      baseMs: c ? (c.baseLatency ?? 0) * 1000 : null,
+      outputMs: c ? (c.outputLatency ?? 0) * 1000 : null,
+      dropouts: c ? dropouts(c) : null,
+    };
+  }
+
+  /**
+   * Replaces the AudioContext with one at the new buffer size. Playback goes
+   * on from where it was after a gap of a few blocks. A microphone opened on
+   * the old context must be opened again (the caller's onChange does that).
+   */
+  async setMode(mode: LatencyMode): Promise<void> {
+    saveMode(mode);
+    if (mode === this.mode || this.switching) { this.mode = mode; return; }
+    this.mode = mode;
+    const m = this.mod, old = this.ctx;
+    if (!m || !old) { this.changed(); return; }
+    this.switching = true;
+    try {
+      const ctx = createContext(mode);
+      void ctx.resume(); // now, while a click may still count as the gesture (Safari)
+      await old.close(); // the old worklet thread stops before the new one starts
+      this.ctx = ctx;
+      m._daw_start(m.emscriptenRegisterAudioObject(ctx));
+      this.watch.reset();
+    } finally {
+      this.switching = false;
+      this.changed();
+    }
+  }
+
+  /**
+   * Call about once a second. At Low, BACKOFF_EVENTS dropouts within
+   * BACKOFF_WINDOW_MS move to Safe; returns true when it did. hold: true
+   * while a take is recording, so the switch waits for the take to end.
+   */
+  checkDropouts(hold: boolean): boolean {
+    const c = this.ctx;
+    const n = c && c.state === "running" ? dropouts(c) : null;
+    if (n === null || this.mode !== "low" || this.switching) return false;
+    if (!this.watch.update(n, performance.now()) || hold) return false;
+    void this.setMode("safe");
+    return true;
   }
 
   private source(media: Media, hash: string | null): number {

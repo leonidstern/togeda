@@ -14,6 +14,8 @@ import type { Collab } from "../collab";
 import type { ExportContext } from "../export";
 import type { ImportReport } from "../dawproject/apply";
 import type { Command } from "../keys";
+import type { Engine } from "../engine";
+import type { LatencyMode } from "../latency";
 
 export type Presence = {
   user: string; colorIdx: number; area: "arr";
@@ -85,6 +87,7 @@ export type Ctx = {
   toast: (text: string) => void;
   toasts: { listen(f: (text: string) => void): () => void };
   exporting: () => ExportContext | null;
+  audio: () => ReturnType<Engine["audioStatus"]> & { started: boolean; recording: boolean };
   /** The last DAWproject import's report while its sheet is open. */
   importReport: () => ImportReport | null;
   commands: Command[];
@@ -108,6 +111,7 @@ export type Ctx = {
     useTake(track: string, section: string, lane: string): void;
     clipGain(db: number): void;
     closeExport(): void;
+    setLatency(mode: LatencyMode): void;
     closeImportReport(): void;
     trackMenu(track: string, x: number, y: number): void;
     /** Moves a track before another one, or to the end (null). */

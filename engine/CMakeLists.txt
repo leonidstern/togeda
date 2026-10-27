@@ -92,7 +92,7 @@ if(EMSCRIPTEN)
     -sINITIAL_MEMORY=256MB
     -sMAXIMUM_MEMORY=2GB
     -sEXPORTED_FUNCTIONS=_daw_start,_daw_source_new,_daw_source_data,_daw_project_begin,_daw_project_track,_daw_project_clip,_daw_project_commit,_daw_play,_daw_stop,_daw_set_loop,_daw_playing,_daw_position,_daw_take_peak,_daw_quanta,_daw_project_commit_export,_daw_export_length,_daw_export_channels,_daw_export_begin,_daw_export_render,_daw_export_peak,_daw_export_overs,_daw_export_loudness,_daw_export_end,_daw_wav_header,_daw_bridge_links,_daw_bridge_link_size,_daw_bridge_set,_daw_set_tempo,_malloc,_free
-    -sEXPORTED_RUNTIME_METHODS=HEAPF32,HEAPU8,HEAPF64,emscriptenGetAudioObject)
+    -sEXPORTED_RUNTIME_METHODS=HEAPF32,HEAPU8,HEAPF64,emscriptenGetAudioObject,emscriptenRegisterAudioObject)
 
   # First spike (engine-media.md): 32-track playback benchmark, served at /spike/.
   # Fixed 768 MB shared heap as in ENG-68. See spike/README.md.

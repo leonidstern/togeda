@@ -24,6 +24,7 @@ import { importDawproject, type ImportReport } from "./dawproject/apply";
 import { Media } from "./media";
 import { MediaPipeline } from "../media";
 import { ScratchRecorder } from "../media/recorder";
+import { HIGH_LATENCY_MS } from "./latency";
 import { MAX_RETURNS, Model, PPQ, SEND_OFF_DB, sendKey, type Clip, type Span, type Track } from "./model";
 import { BridgeClient } from "./bridge/client";
 import { createPluginPanel } from "./bridge/panel";
@@ -139,6 +140,7 @@ const ctx: Ctx = {
   snap: (tick, free) => snap(tick, free),
   toasts: { listen(f) { toastListeners.add(f); return () => toastListeners.delete(f); } },
   exporting: () => exporting,
+  audio: () => ({ ...engine.audioStatus(), started: engine.started, recording: rec.on }),
   importReport: () => importReport,
   commands,
   act: {
@@ -177,6 +179,7 @@ const ctx: Ctx = {
     useTake(track, sec, lane) { if (canEdit()) model.chooseTake(track, sec, lane); },
     clipGain(db) { const id = st.selection[0]?.split("@")[0]; if (id && canEdit()) model.setClip(id, { gainDb: db }); },
     closeExport() { exporting = null; ui.bump(); },
+    setLatency(mode) { if (!rec.on) void engine.setMode(mode); },
     closeImportReport() { importReport = null; ui.bump(); },
     trackMenu(id, x, y) { st.selectedTrack = id; openMenu(x, y, trackMenu(id)); invalidate(); },
     moveTrack(id, before) { if (canEdit()) model.moveTrack(id, before); },
@@ -468,6 +471,21 @@ function applyLoop() {
 
 let recorder: ScratchRecorder | null = null;
 function toast(text: string) { toastListeners.forEach((f) => f(text)); }
+// A latency change replaces the AudioContext: the microphone opens again on the next take.
+engine.onChange(() => { if (recorder && !rec.on) { recorder.closeInput(); recorder = null; } ui.bump(); });
+setInterval(() => {
+  if (engine.checkDropouts(rec.on)) toast("Audio dropped out at low latency, so it switched to Safe. Change it in the Audio menu.");
+}, 1000);
+// Once per opened input: slow outputs (ENG-120) and separate input and output clocks.
+async function warnAboutDevices(r: ScratchRecorder) {
+  const a = engine.audioStatus();
+  const total = (a.baseMs ?? 0) + (a.outputMs ?? 0);
+  if (total > HIGH_LATENCY_MS) {
+    toast(`Your output adds ${Math.round(total)} ms, likely Bluetooth. Record with wired headphones or your audio interface.`);
+  } else if ((await r.sameDevice()) === false) {
+    toast("Your microphone and speakers are different devices, so long takes can drift. An audio interface for both avoids it.");
+  }
+}
 async function startRecording() {
   if (!canEdit() || rec.on || rec.saving || !engine.ready) return;
   const track = st.armed ?? st.selectedTrack ?? model.tracks()[0]?.id ?? model.addTrack("Audio 1");
@@ -479,6 +497,7 @@ async function startRecording() {
     if (!recorder) {
       recorder = new ScratchRecorder(h, pipe);
       await recorder.openInput();
+      void warnAboutDevices(recorder);
     }
   } catch (e) {
     recorder = null;
