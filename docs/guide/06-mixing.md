@@ -44,6 +44,26 @@ cards with knobs, left to right.
   it to a macro. One macro can turn several controls at once. **Rand** sets
   the macros at random. **Cmd+Shift+G** ungroups.
 
+### Pictures and meters
+
+An EQ, compressor, gate, delay or reverb gets a picture of what it does above
+its four main knobs: the EQ curve (click a dot to pick a band), the
+compressor's curve, the delay's repeats or the reverb's tail. **approx.** in
+the title bar means the picture is a sketch from the plug-in's settings.
+
+While a plug-in runs in your Bridge and its card is on screen:
+
+- Two thin bars at the card's right edge show the level going in and coming
+  out.
+- A dot on a compressor's or gate's curve shows where the signal sits now. On
+  a gate the dot turns green while the gate is open; the line marks its
+  threshold.
+- A compressor shows how much it squashes in an orange bar hanging from the
+  top. **GR** is the plug-in's own figure; **GR ≈** is worked out from the
+  levels in and out, for plug-ins that don't report it.
+
+![Device meters while playing](images/device-meters.png)
+
 Plug-ins need Togeda Bridge on each listener's computer; without it, a track
 plays dry.
 

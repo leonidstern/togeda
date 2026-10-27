@@ -20,6 +20,8 @@ const STORE = "daw.bridge";    // pairing for this origin: { id, token }
 export type PluginInfo = { id: string; format: string; name: string; vendor: string; version: string; category: string; tags?: string };
 export type SlotStatus = { key: string; plugin: string; name?: string; status: string; error?: string; warning?: string;
   latency?: number; editor?: boolean };
+/** One block's levels after a device, in dB: what went in, what came out, and the gain reduction the plug-in reports (null when it doesn't). */
+export type Level = { epoch: number; pos: number; frames: number; in: number; out: number; gr: number | null };
 /** def: the default, 0..1, when the plug-in says. */
 export type Param = { i: number; id: string; name: string; unit: string; v: number; text: string; steps: number; def?: number };
 export type BridgeState = "off" | "connecting" | "unreachable" | "pairing" | "ready";
@@ -51,6 +53,9 @@ export class BridgeClient {
   /** A plug-in's share of one core while playing, smoothed over the last few seconds; undefined before it has played. */
   slotLoad = new Map<string, number>(); // "track|key"
   traffic = { sentKBs: 0, recvKBs: 0 };
+  /** Recent levels per "track|key" with its meters on (meter()), oldest first. Not reactive: meters read them each frame. */
+  levels = new Map<string, Level[]>();
+  private seen = new Map<number, { pos: number; at: number }>(); // link -> position last read, and when it last moved
   /** Folders picked in Togeda Bridge (Places for browsers that can't open folders). */
   places: BridgePlace[] = [];
   canAddPlace = false;
@@ -217,6 +222,15 @@ export class BridgeClient {
           }
         }
         return this.onChange();
+      case "levels":
+        // 20 a second: kept for the meters to read, no re-render.
+        for (const sl of msg.slots) {
+          const k = `${msg.track}|${sl.key}`, list = this.levels.get(k);
+          if (!list) continue;  // turned off since
+          for (const [epoch, pos, frames, i, o, gr] of sl.w) list.push({ epoch, pos, frames, in: i, out: o, gr });
+          if (list.length > 128) list.splice(0, list.length - 128);
+        }
+        return;
       case "places":
         this.places = msg.list;
         this.canAddPlace = !!msg.canAdd;
@@ -283,7 +297,7 @@ export class BridgeClient {
   sync(model: Model, project: string, projectName: string) {
     if (this.state !== "ready") return;
     const want = new Map<string, string>();
-    for (const t of model.allTracks()) { // returns run plug-ins too (ENG-24)
+    for (const t of model.fxTracks()) { // returns and the Master run plug-ins too (ENG-24)
       if (!t.fx.length) continue;
       const sig = JSON.stringify(t.fx.map((s) => [s.key, s.plugin, fxOff(t, s)])); // off with its rack too
       want.set(t.id, sig);
@@ -318,7 +332,7 @@ export class BridgeClient {
   // with values older than the project's).
   private syncValues(model: Model) {
     const running = new Set<string>();
-    for (const t of model.allTracks()) {
+    for (const t of model.fxTracks()) {
       const chain = this.chains.get(t.id);
       for (const s of t.fx) {
         const k = `${t.id}|${s.key}`;
@@ -359,6 +373,30 @@ export class BridgeClient {
   }
 
   requestParams(track: string, key: string) { this.send({ t: "params", track, key }); }
+  /** A device's meters are on screen (or not): the bridge sends its levels while on. */
+  meter(track: string, key: string, on: boolean) {
+    const k = `${track}|${key}`;
+    if (on && !this.levels.has(k)) this.levels.set(k, []);
+    if (!on) this.levels.delete(k);
+    this.send({ t: "meter", track, key, on });
+  }
+  /** The levels of the block playing now on a device's track, or null when nothing of it is playing. */
+  levelNow(track: string, key: string): Level | null {
+    const list = this.levels.get(`${track}|${key}`), link = this.links.get(track), mod = this.mod;
+    if (!list?.length || link === undefined || !mod || !this.on.has(link)) return null;
+    // The engine's link (daw::BridgeLink): epoch at word 1, the stream position playing now at word 8.
+    const w = new Int32Array(mod.HEAPU8.buffer, mod._daw_bridge_links() + link * mod._daw_bridge_link_size(), 9);
+    const epoch = w[1], pos = w[8], now = performance.now();
+    // Stopped: the position stands still, and the meters fall.
+    const seen = this.seen.get(link);
+    if (!seen || seen.pos !== pos) this.seen.set(link, { pos, at: now });
+    else if (now - seen.at > 150) return null;
+    for (let i = list.length - 1; i >= 0; i--) {
+      const l = list[i];
+      if (l.epoch === epoch && pos >= l.pos && pos < l.pos + l.frames) return l;
+    }
+    return null;
+  }
   /** Returns the parameter's id, for the project. */
   setParam(track: string, key: string, i: number, v: number): string | null {
     const k = `${track}|${key}`;

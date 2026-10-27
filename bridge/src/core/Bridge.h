@@ -104,6 +104,7 @@ private:
     void tick();
     void sendStats();
     void flushParams();
+    void flushLevels();
 
     bool originAllowed(const std::string& origin) const;
     void loadState();

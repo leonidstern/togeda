@@ -1,25 +1,10 @@
-// Volume and pan controls. Drags are heard live and written once on release
+// Fader drags as in a DAW. Drags are heard live and written once on release
 // (CD-31, ENG-113): the slider's onChange sets the live value, onChangeEnd
-// commits it. Meters inside them are filled by the frame loop in main.ts
-// ([data-vol] .m and [data-meter] b), not by React.
+// commits it.
 
-import { useEffect, useRef } from "react";
-import { Slider, SliderThumb, SliderTrack } from "react-aria-components";
-import { cx } from "../../ui/kit";
-import { dbToPos, fmtDb, posToDb } from "../values";
+import { dbToPos, posToDb } from "../values";
 import { dragEnded, dragStarted } from "../drags";
 import { useApp } from "./ctx";
-
-/** Volume cap: a small upright pill with a centre line (Leo 2026-10-27). */
-const volumeCap = "rounded-full bg-white shadow-[0_1px_3px_rgba(0,0,0,0.6)] w-[11px] h-[22px] grid place-items-center outline-none "
-  + "after:content-[''] after:h-3 after:w-px after:bg-black/35 data-focus-visible:outline-3 data-focus-visible:outline-solid data-focus-visible:outline-accent/60";
-
-/** Sets the screen reader value text, which React Aria would give as a number. */
-function useValueText(text: string) {
-  const ref = useRef<HTMLInputElement>(null);
-  useEffect(() => { ref.current?.setAttribute("aria-valuetext", text); });
-  return ref;
-}
 
 /**
  * A fader as in a DAW (F6): pressing anywhere on it doesn't jump, a drag
@@ -61,19 +46,3 @@ export function useFaderDrag(id: string, db: number, axis: "x" | "y") {
 }
 
 /** Meter slider (option B, Leo 2026-10-26 19:23): the meter is the slider track. */
-export function Volume({ id, db, label = "Volume" }: { id: string; db: number; label?: string }) {
-  const { act, canEdit } = useApp();
-  const input = useValueText(fmtDb(db));
-  const drag = useFaderDrag(id, db, "x");
-  return (
-    <Slider aria-label={label} className="flex-1" minValue={0} maxValue={1} step={0.005} value={dbToPos(db)} isDisabled={!canEdit()}
-      onChange={(p) => act.volume(id, posToDb(p), false)} onChangeEnd={(p) => act.volume(id, posToDb(p), true)}>
-      <SliderTrack data-vol={id} className="vol h-3 relative rounded-md bg-lane flex flex-col justify-center gap-0.5 px-[3px] touch-none"
-        onPointerDownCapture={drag} onDoubleClick={() => { if (canEdit()) act.volume(id, 0, true); }}>
-        <i className="m block h-[3px] rounded-sm w-0 bg-green [&.hot]:bg-[linear-gradient(90deg,var(--color-green)_75%,var(--color-yellow)_90%,var(--color-red))]" />
-        <i className="m block h-[3px] rounded-sm w-0 bg-green [&.hot]:bg-[linear-gradient(90deg,var(--color-green)_75%,var(--color-yellow)_90%,var(--color-red))]" />
-        <SliderThumb inputRef={input} className={cx("k top-1/2", volumeCap)} />
-      </SliderTrack>
-    </Slider>
-  );
-}

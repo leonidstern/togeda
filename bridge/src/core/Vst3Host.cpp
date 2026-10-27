@@ -246,6 +246,16 @@ public:
         const tresult r = processor_->process(data_);
         sampleTime_ += frames;
         if (r != kResultOk) return;  // leave the dry audio
+        if (hasMeter_) {  // the meter's last value in this block, when it moved
+            for (int32 i = 0, n = outChanges_.getParameterCount(); i < n; ++i) {
+                IParamValueQueue* q = outChanges_.getParameterData(i);
+                int32 at = 0;
+                ParamValue v = 0;
+                if (q && q->getParameterId() == meterId_ && q->getPointCount() > 0 &&
+                    q->getPoint(q->getPointCount() - 1, at, v) == kResultOk)
+                    meterRaw_ = float(v);
+            }
+        }
         std::memcpy(left, data_.outputs[0].channelBuffers32[0], size_t(frames) * sizeof(float));
         std::memcpy(right, data_.outputs[0].channelBuffers32[1], size_t(frames) * sizeof(float));
     }
@@ -272,6 +282,23 @@ public:
         controller_->setParamNormalized(ids_[size_t(index)], v);
         queue(ids_[size_t(index)], v);
         if (onParamChanged) onParamChanged(index);
+    }
+    bool meter(float& raw) override {
+        if (!hasMeter_) return false;
+        raw = meterRaw_;
+        return true;
+    }
+    float meterDb(float raw) override {
+        String128 s{};
+        if (!hasMeter_ || controller_->getParamStringByValue(meterId_, raw, s) != kResultOk) return NAN;
+        const float db = dbFromText(utf8(s));
+        if (!std::isnan(db)) return db;
+        // No unit in the text: the parameter's own unit says whether it's dB.
+        ParameterInfo info{};
+        for (int32 i = 0, n = controller_->getParameterCount(); i < n; ++i)
+            if (controller_->getParameterInfo(i, info) == kResultOk && info.id == meterId_)
+                return dbFromText(utf8(s) + " " + utf8(info.units));
+        return NAN;
     }
     bool paramValue(int index, float& v, std::string& text) override {
         if (index < 0 || size_t(index) >= ids_.size()) return false;
@@ -358,6 +385,11 @@ private:
         for (int32 i = 0; i < n; ++i) {
             ParameterInfo info{};
             if (controller_->getParameterInfo(i, info) != kResultOk) continue;
+            if ((info.flags & ParameterInfo::kIsReadOnly) && !hasMeter_ && isReductionMeter(utf8(info.title))) {
+                meterId_ = info.id;
+                meterRaw_ = float(controller_->getParamNormalized(info.id));
+                hasMeter_ = true;
+            }
             if (info.flags & (ParameterInfo::kIsReadOnly | ParameterInfo::kIsHidden | ParameterInfo::kIsBypass)) continue;
             indexOf_[info.id] = int(ids_.size());
             ids_.push_back(info.id);
@@ -386,6 +418,10 @@ private:
     std::vector<ParamID> ids_;
     std::vector<int32> indexIn_;
     std::map<ParamID, int> indexOf_;
+    // A read-only gain-reduction parameter (see Plugin::meter): normalised, from the plug-in's output changes.
+    std::atomic<bool> hasMeter_{false};
+    std::atomic<ParamID> meterId_{0};
+    std::atomic<float> meterRaw_{0};
     int hasEditor_ = -1;
     IPtr<IPlugView> view_;
     Vst3Window* window_ = nullptr;

@@ -180,7 +180,7 @@ const outFiles = new Map<string, string | null>(); // drag to the desktop: hash 
 
 const fxPanel = createPluginPanel({
   bridge, model, canEdit, toast,
-  track: () => model.track(st.selectedTrack) ?? null,
+  track: () => (st.selectedTrack === "master" ? model.masterTrack() : model.track(st.selectedTrack)) ?? null,
   user: () => sync.user,
 });
 engine.warps.onOnsets = () => ui.bump();
@@ -190,6 +190,7 @@ const ctx: Ctx = {
   rows: () => rows,
   canEdit, myColor, others, trackColor, personColor, fmtPos, audioState, fxTrouble, projectName, projectId: () => project, toast,
   warpPending: (c) => isWarped(c) && engine.warps.pending(c, model.bpm()),
+  warpFailed: (c) => isWarped(c) && engine.warps.failedFor(c, model.bpm()),
   onsets: (blob) => engine.warps.onsets(media, blob),
   playhead: () => playheadTick(),
   snap: (tick, free) => snap(tick, free),
@@ -626,8 +627,13 @@ function openMedia() {
     items.set(c.blob, { hash: c.blob, distance: st.view === "session" ? 0 : 3600, visible: st.view === "session" });
   }
   for (const h of previewWanted) if (!items.has(h)) items.set(h, { hash: h, distance: 0, visible: false });
+  if (pendingPreview && !items.has(pendingPreview.hash)) items.set(pendingPreview.hash, { hash: pendingPreview.hash, distance: 0, visible: false });
   media.open([...items.values()]);
+  neededAudio = new Set(items.keys());
+  if (engine.prune(media, neededAudio)) invalidate(); // out of memory: free what deleted clips used, at once
 }
+// Files the project uses; the rest is freed after a while (engine.ts prune, N6).
+let neededAudio = new Set<string>();
 
 // Once in: remember this project, so studio.togeda.app opens it next time
 // (../home/main.tsx), and fill a first project's demo song (?demo=1, from
@@ -724,6 +730,7 @@ engine.onMemoryFull(() => toast("Out of audio memory, so some clips won't play. 
 engine.onChange(() => { if (recorder && !rec.on) { recorder.closeInput(); recorder = null; } ui.bump(); });
 setInterval(() => {
   if (engine.checkDropouts(rec.on)) toast("Audio dropped out at low latency, so it switched to Safe. Change it in the Audio menu.");
+  if (engine.prune(media, neededAudio)) invalidate();
 }, 1000);
 // Once per opened input: slow outputs (ENG-120) and separate input and output clocks.
 async function warnAboutDevices(r: ScratchRecorder) {
@@ -1640,7 +1647,8 @@ const selected = () => model.tracks().find((t) => t.id === st.selectedTrack);
 // ---------- Racks (Track View's device groups, model.ts FxRack) ----------
 
 /** The track whose devices Track View shows, when it is open. */
-const fxTrack = () => (st.fx && !st.detailHidden ? model.track(st.selectedTrack) : undefined);
+const fxTrack = () => (st.fx && !st.detailHidden
+  ? (st.selectedTrack === "master" ? model.masterTrack() ?? undefined : model.track(st.selectedTrack)) : undefined);
 /** The slots a selection (or one unit) stands for, in chain order: a rack stands for its slots. */
 function fxUnits(t: Track, units: string[]) {
   return t.fx.filter((s) => units.includes(s.key) || (!!s.rack && units.includes(`rack:${s.rack}`)));
@@ -2098,6 +2106,7 @@ async function autoWarpSong(id: string, turningOn = false) {
   const map = new WarpMap(markers, bpm, RATE), o = c.span.o;
   const at = c.span.s + (map.beat(bars[0]) - map.beat(o)) * PPQ, bar = model.ticksPerBar();
   let s = Math.round(c.span.s + Math.round(at / bar) * bar - at);
+  if (s < 0 && s > -PPQ / 32) s = 0; // a few ms early at the very start: start at 0 instead of a bar later
   while (s < 0) s += bar;
   sync.undo.groupStart();
   try {
@@ -2256,7 +2265,7 @@ async function addItem(type: string, data: string, track: string | null, tick: n
   const at = tick;
   if (type === DRAG.blob) {
     const a = media.get(data);
-    if (!a) { toast("That audio is still loading"); return; }
+    if (!a) { void media.ensure(data); toast("That audio is still loading"); return; }
     // After a reload media has no name for it: the panel's title, else a clip's (C6).
     const name = media.name(data) || title || model.clips().find((c) => c.blob === data)?.name || "Audio";
     placeAudio([{ hash: data, frames: a.frames, name }], track, at);
@@ -2395,7 +2404,7 @@ bridge.onState = (track, key, plugin, data, params) => fxPanel.saveState(track, 
 bridge.onParam = (track, key, id, v) => {
   fxPanel.saveParam(track, key, id, v);
   // Map mode (Track View racks): a control moved in a Plug-in Window maps to the chosen macro, as in Live.
-  const rack = model.track(track)?.fx.find((s) => s.key === key)?.rack;
+  const rack = model.fxTracks().find((t) => t.id === track)?.fx.find((s) => s.key === key)?.rack;
   if (st.macroMap && rack === st.macroMap.rack && canEdit()) model.mapMacro(track, rack, st.macroMap.n, key, id, v, false);
 };
 let lastBridge = "";
@@ -2439,7 +2448,7 @@ addEventListener("beforeunload", (e) => { if (sync.unacked() > 0) e.preventDefau
 
 // Test and debugging hook.
 (window as unknown as { __arrange: unknown }).__arrange = {
-  model, media, pipe, engine, st, sync, rec, bridge, session: ctx.session,
+  model, media, pipe, engine, st, sync, rec, bridge, fxPanel, session: ctx.session,
   scene: () => scene,
   rows: () => rows,
   status: () => ({ text: sync.statusText(), unacked: sync.unacked(), joined: sync.joined(), engine: engine.ready, quanta: engine.quanta() }),

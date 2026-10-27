@@ -39,6 +39,7 @@ export type DawArrange = {
   _daw_project_send(i: number, ret: number, gain: number, pre: number): void;
   _daw_project_out(i: number, to: number): void;
   _daw_project_master(gain: number): void;
+  _daw_project_master_link?(link: number): void; // optional: engine builds before master plug-ins
   _daw_project_clip(track: number, start: number, length: number, source: number, offset: number, channel: number,
     gain: number, fadeIn: number, fadeOut: number, inShape: number, outShape: number, order: number): void; // shape: 2 equal power, else a bend -1..1
   _daw_project_commit(): void;
@@ -61,6 +62,7 @@ export type DawArrange = {
 };
 
 const COPY_SLICE = 1 << 20; // samples per slice when a long file goes into the engine heap (a few ms)
+const PRUNE_AFTER_MS = 30_000; // unused audio is freed after this, or at once when memory is full
 const STREAM_SLOTS = 32; // WarpStreams::kSlots
 
 /** A live warp stream (engine/include/daw/stream.h) of one wanted render. */
@@ -205,19 +207,42 @@ export class Engine {
     this.refused.clear();
   }
 
+  // Audio nothing needs, by hash: since when (N6).
+  private unusedSince = new Map<string, number>();
+  /**
+   * Frees the audio of files no clip, Session slot or preview uses any more
+   * (deleted clips, a deleted track): the engine's copy and media's (N6).
+   * Waveforms stay, and undo loads the audio again from this browser's cache.
+   * Waits PRUNE_AFTER_MS so undo right after a delete doesn't reload, unless
+   * the engine is out of memory. True when it freed something.
+   */
+  prune(media: Media, needed: Set<string>, now = performance.now()): boolean {
+    const urgent = this.refused.size > 0;
+    let freed = false;
+    for (const hash of media.files()) {
+      if (needed.has(hash)) { this.unusedSince.delete(hash); continue; }
+      const since = this.unusedSince.get(hash) ?? now;
+      this.unusedSince.set(hash, since);
+      if (!urgent && now - since < PRUNE_AFTER_MS) continue;
+      this.unusedSince.delete(hash);
+      this.release(hash);
+      media.drop(hash);
+      freed = true;
+    }
+    return freed;
+  }
+
   private source(media: Media, hash: string | null): number {
     if (!this.mod || !hash) return -1;
     const a = media.get(hash);
     if (!a || !(a.frames > 0) || !a.channels.length) return -1;
     const known = this.sources.get(hash);
     if (known?.version === a.version) return known.id;
-    if (known) { // a proxy replaced by the original: drop the old copy
-      this.mod._daw_source_free(known.id);
-      this.sources.delete(hash);
-      this.refused.clear();
-    }
+    // A proxy replaced by the original: the old copy plays until the new one
+    // is in (N4), and adopt() frees it.
+    const old = known?.id ?? -1;
     const key = `${hash}#${a.version}`;
-    if (this.refused.has(key) || this.copying.has(key)) return -1;
+    if (this.refused.has(key) || this.copying.has(key)) return old;
     const id = this.mod._daw_source_new(a.frames, a.channels.length);
     if (id < 0) {
       // Near the 2 GB ceiling it is memory (ENG-69); otherwise log it, but don't blame memory.
@@ -226,12 +251,12 @@ export class Engine {
         if (!this.refused.size) this.fullListeners.forEach((f) => f());
       } else console.warn("engine refused a source", hash, a.frames, a.channels.length, heap);
       this.refused.add(key);
-      return -1;
+      return old;
     }
     if (a.frames * a.channels.length > COPY_SLICE) { // a long file: copy it in slices, play it once it is in
       this.copying.add(key);
       void this.copyIn(media, hash, a, id).finally(() => this.copying.delete(key));
-      return -1;
+      return old;
     }
     const base = this.mod._daw_source_data(id) >>> 2;
     const heap = this.mod.HEAPF32; // read after the allocation: memory may have grown
@@ -251,7 +276,7 @@ export class Engine {
         // Read each time: memory may have grown.
         this.mod.HEAPF32.set(a.channels[c].subarray(f, Math.min(a.frames, f + COPY_SLICE)), base + c * a.frames + f);
       }
-    if (media.get(hash)?.version !== a.version || this.sources.has(hash)) { this.mod?._daw_source_free(id); return; }
+    if (media.get(hash)?.version !== a.version || this.sources.get(hash)?.version === a.version) { this.mod?._daw_source_free(id); return; }
     this.adopt(media, hash, a, id);
   }
 
@@ -259,6 +284,11 @@ export class Engine {
   // Views on shared memory stay valid when the heap grows.
   private adopt(media: Media, hash: string, a: { version: number; frames: number; channels: Float32Array[] }, id: number) {
     const heap = this.mod!.HEAPF32, base = this.mod!._daw_source_data(id) >>> 2;
+    const old = this.sources.get(hash);
+    if (old && old.id !== id) { // the copy it replaces: freed once the audio thread moves on
+      this.mod!._daw_source_free(old.id);
+      this.refused.clear();
+    }
     this.sources.set(hash, { version: a.version, id });
     media.useEngineCopy(hash, a.version, a.channels.map((_, c) => heap.subarray(base + c * a.frames, base + (c + 1) * a.frames)));
   }
@@ -274,6 +304,8 @@ export class Engine {
     if (!m) return;
     this.fill(m, model, media, local, (t) => dbToGain(liveVol.get(t.id) ?? t.volumeDb), livePan, linkOf, liveVol, true);
     m._daw_project_master(dbToGain(liveVol.get("master") ?? model.master().volumeDb));
+    const masterId = model.masterId();
+    m._daw_project_master_link?.(masterId ? linkOf(masterId) : -1);
     const [num, den] = model.sig();
     m._daw_set_tempo(model.bpm(), num, den);
     m._daw_project_commit();
@@ -383,9 +415,9 @@ export class Engine {
     const cuts = local.launch?.cuts;
     const push = (ti: number, c: (typeof clips)[number], s: number, e: number) => {
       const start = model.ticksToFrames(s);
-      const w = isWarped(c) ? this.warps.play(media, c, bpm) : null;
+      const w = isWarped(c) ? this.warps.play(media, c, bpm, live ? (k) => this.source(media, k) >= 0 : undefined) : null;
       const key = w?.key ?? c.blob, played = w?.at ?? same;
-      // While a Complex clip's new render is made, a live stream of it plays
+      // While a warped clip's new render is made, a live stream of it plays
       // (falling back to what `w` plays), so the clip sits where the new map puts it.
       const lw = live && c.blob && isWarped(c) ? this.warps.live(c, bpm) : null;
       const st = lw ? this.streamFor(m, media, c.blob!, c.ch ?? -1, lw) : null;

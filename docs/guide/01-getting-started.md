@@ -2,8 +2,8 @@
 
 ## Sign in
 
-Open **https://studio.togeda.app** and choose **Continue with Google**, or type
-your email and choose **Email Me a Sign-in Link**.
+Open **https://studio.togeda.app** and choose **Continue with Google**. Google
+is the only way to sign in.
 
 The first time, Togeda opens a project of your own called **Demo Song**, with
 a short song already in it, so you can press Space and start playing with it

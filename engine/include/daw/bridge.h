@@ -17,6 +17,10 @@
 // Tracks that others play into (Audio To) work the same way: their input is
 // their clips plus those tracks' output, so each level of plug-ins along a
 // route adds one more round trip.
+// The master's plug-ins (Snapshot::masterLink) stream the mix the same way,
+// with every bridged track's and return's processed audio in it, so the
+// master is one more round trip ahead. A late master block plays the mix
+// without the master's plug-ins.
 // Lanes advance together, so the same moment sits at a fixed offset between
 // any two lanes' stream positions. A late return plays silence, not its dry
 // input: a reverb return playing dry would double the tracks.
@@ -85,6 +89,9 @@ public:
     // silence until each stream's first audio is back (or kCueMax passes).
     bool prepare(const Snapshot& s, const Transport& t, bool restart, int frames, const BridgeTempo& tempo,
                  const float** ext, int extSize);
+    // After prepare: the master's processed audio for this quantum (planar,
+    // for Player::process masterExt), or null to play the mix as it is.
+    const float* master() const { return master_; }
     // After Player::process (only when prepare returned true).
     void advance(int frames);
 
@@ -102,17 +109,18 @@ private:
         float buf[2 * Player::kMaxBlock];
     };
     void start(int k, const Transport& t);
-    void fill(int k, const Snapshot& s, int track, const BridgeTempo& tempo);
+    void fill(int k, const Snapshot& s, int track, const BridgeTempo& tempo);  // track -1: the master
     bool ready(int k, int frames) const;
     int64_t returned(int k) const;  // frames back from the bridge in the lane's epoch, -1 if none
     // For a lane whose track others play or send into: points extTmp_ at
     // each bridged upstream track's processed audio for the block at stream
     // position `sendPos`, or leaves it null to render that track dry. False
-    // to wait for audio still out.
+    // to wait for audio still out. target -1: the master (every track).
     bool gather(int k, const Snapshot& s, int target, int32_t sendPos, bool mayWait);
 
     BridgeLink* links_;
     Lane lanes_[kBridgeLinks];
+    const float* master_ = nullptr;
     bool cueing_ = false;
     int cued_ = 0;
     // Return lanes' scratch: source track audio copied out of the return rings.

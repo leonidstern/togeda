@@ -20,7 +20,8 @@ Supabase Realtime is not used: sync goes through our relay.
      Redirect URLs.
    - Also add `https://browser-daw-staging.pages.dev/**` to Redirect URLs,
      so sign-in returns to the project page it started from (PUX-35).
-   - Email magic link is on by default.
+   - Email sign-in is on by default; turn it off (Sign In / Providers →
+     Email), since the app only offers Google.
    - Google: Google Cloud Console → APIs & Services → OAuth consent screen
      (External), then Credentials → OAuth client ID → Web application with
      the redirect URI `https://<ref>.supabase.co/auth/v1/callback`. Paste

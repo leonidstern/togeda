@@ -90,6 +90,7 @@ struct Snapshot {
     std::vector<ClipPlay> clips;
     std::vector<Source> sources;
     float master = 1.0f;  // linear master volume, applied to the sum
+    int masterLink = -1;  // bridge link (daw/bridge.h) when the master runs through plug-ins
     uint64_t seq = 0;     // commit number (arrange_main.cpp frees sources by it)
     const WarpStreams* streams = nullptr;  // live warp streams the clips' `stream` index (playback only)
 
@@ -146,9 +147,12 @@ public:
     // tap (Audio From recording): when >= 0, tapOut (2 * kMaxBlock, planar)
     // receives that track's output after fader and pan, silent when the
     // track is muted, whatever is soloed.
+    // masterExt (optional, planar 2 * kMaxBlock): the master's plug-ins'
+    // output for this block, before the master volume, played instead of
+    // the mix.
     void process(const Snapshot& s, Transport& t, float* outL, float* outR, int frames,
                  float* trackPeaks, float& masterPeak, const float* const* ext = nullptr,
-                 int tap = -1, float* tapOut = nullptr);
+                 int tap = -1, float* tapOut = nullptr, const float* masterExt = nullptr);
 
     // One track's clips, before fader and pan, for `frames` (<= kMaxBlock)
     // from `pos` with no loop.
@@ -162,6 +166,12 @@ public:
     // entries render dry.
     static void renderInput(const Snapshot& s, int track, int64_t pos, float* outL, float* outR, int frames,
                             RouteBuffers& rb, const float* const* ext = nullptr);
+
+    // What the master's plug-ins get: the mix before the master volume, as
+    // process would play it, for `frames` (<= kMaxBlock) from `pos` with no
+    // loop. ext as in renderInput.
+    static void renderMix(const Snapshot& s, int64_t pos, float* outL, float* outR, int frames, RouteBuffers& rb,
+                          const float* const* ext = nullptr);
 
 private:
     // One routing pass. target -1: the mix into outL/outR (added), with

@@ -94,7 +94,7 @@ const peak = () => page.evaluate(async () => {
   while (performance.now() < end) { m = Math.max(m, __arrange.engine.peak(null)); await new Promise((r) => setTimeout(r, 5)); }
   return m;
 });
-await page.click(`.th[data-track="${drums}"] .solo`);
+await page.click(`.th[data-track="${drums}"] [data-solo]`);
 await sleep(400);
 const loud = await peak();
 const gainKey = await page.evaluate((id) => __arrange.model.tracks().find((t) => t.id === id).fx[1].key, drums);
@@ -112,16 +112,54 @@ ok("the wheel turns a knob and shows the plug-in's text", await until((args) => 
 }, { key: gainKey, before }), `${before} -> ${await knob.getAttribute("aria-valuetext")}`);
 if (SHOTS) await page.screenshot({ path: join(SHOTS, "plugins-knobs.png") });
 await sleep(600); // the wheel move is written to the project 400 ms after the last notch
-await page.evaluate((args) => __arrange.bridge.setParam(args.id, args.key, 0, 0), { id: drums, key: gainKey });
+await page.evaluate((args) => __arrange.fxPanel.setParam(args.id, args.key, 0, 0), { id: drums, key: gainKey });
 await sleep(800);
 const quiet = await peak();
 ok("plays the processed audio (gain 0 silences the soloed track)", loud > 0.05 && quiet < 0.001, `peak ${loud.toFixed(3)} -> ${quiet.toFixed(4)}`);
+
+// Meters: in/out bars on the devices on screen, from levels of the block
+// playing now; Test Gain reports its cut as gain reduction.
+ok("devices on screen show in/out meters", await until(() => document.querySelectorAll("[data-fx-io]").length === 2));
+const lv = await until((args) => {
+  const l = __arrange.bridge.levelNow(args.id, args.key);
+  return l && l.in > -60 && l.out < -100 && l.gr !== null && l.gr < -40 ? l : null;
+}, { id: drums, key: gainKey });
+ok("levels follow the playhead: signal in, silence out, the plug-in's own gain reduction", !!lv,
+  JSON.stringify(await page.evaluate((args) => __arrange.bridge.levelNow(args.id, args.key), { id: drums, key: gainKey })));
+if (SHOTS) { // the user guide's picture (docs/guide/images/device-meters.png), with some signal coming out
+  await page.evaluate((args) => __arrange.fxPanel.setParam(args.id, args.key, 0, 0.4), { id: drums, key: gainKey });
+  await sleep(900);
+  const r = await page.locator(`[data-fx-slot="${gainKey}"]`).boundingBox();
+  await page.screenshot({ path: join(SHOTS, "device-meters.png"), clip: { x: 0, y: r.y - 44, width: Math.min(1440, r.x + r.width + 12), height: r.height + 52 } });
+  await page.evaluate((args) => __arrange.fxPanel.setParam(args.id, args.key, 0, 0), { id: drums, key: gainKey });
+}
 
 // The settings are saved into the project.
 ok("saves the plug-in's settings in the project", await until((args) => {
   const s = __arrange.model.tracks().find((t) => t.id === args.id).fx.find((x) => x.key === args.key);
   return s?.state && atob(s.state).length === 5;
 }, { id: drums, key: gainKey }, 6000));
+
+// The Master's plug-ins: the whole mix goes through them.
+await page.click(`.th[data-track="${drums}"] [data-solo]`);
+await page.click(`.th[data-track="master"]`);
+await page.click("[data-fx=add]");
+await page.fill("#fx-search", "Test Gain");
+await page.press("#fx-search", "Enter");
+const master = await page.evaluate(() => __arrange.model.masterId());
+ok("inserts a plug-in on the Master", await until(() => __arrange.model.masterTrack()?.fx.map((s) => s.name).join() === "Test Gain"));
+ok("the bridge runs the Master's chain", await until((id) => __arrange.bridge.chains.get(id)?.slots.every((s) => s.status === "ok"), master));
+await sleep(1500);
+const mixLoud = await peak();
+const masterKey = await page.evaluate(() => __arrange.model.masterTrack().fx[0].key);
+await page.evaluate((args) => __arrange.fxPanel.setParam(args.id, args.key, 0, 0), { id: master, key: masterKey });
+await sleep(1200);
+const mixQuiet = await peak();
+ok("the mix plays through the Master's plug-ins (gain 0 silences everything)", mixLoud > 0.05 && mixQuiet < 0.001,
+  `peak ${mixLoud.toFixed(3)} -> ${mixQuiet.toFixed(4)}`);
+const ms = await page.evaluate((id) => __arrange.bridge.linkStats.find((l) => l.track === id), master);
+ok("the Master's chain plays without dropouts", ms && ms.blocks > 20 && ms.dropouts === 0, JSON.stringify(ms));
+if (SHOTS) await page.screenshot({ path: join(SHOTS, "plugins-master.png") });
 
 await page.click("#stop");
 

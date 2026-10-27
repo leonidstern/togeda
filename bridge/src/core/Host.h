@@ -5,7 +5,10 @@
 #pragma once
 
 #include <atomic>
+#include <cctype>
+#include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <functional>
 #include <memory>
 #include <string>
@@ -64,6 +67,13 @@ public:
     virtual bool paramValue(int index, float& normalised, std::string& text) = 0;
     virtual std::vector<uint8_t> state() = 0;
     virtual bool setState(const std::vector<uint8_t>& data) = 0;
+    // A gain-reduction meter the plug-in reports itself (a read-only
+    // parameter such as "Gain Reduction"), for the compressor picture's
+    // meter. Chain thread, right after process(): its raw value, or false
+    // when the plug-in has none. meterDb (main thread) turns that value into
+    // dB, NaN when it can't tell.
+    virtual bool meter(float& raw) { (void)raw; return false; }
+    virtual float meterDb(float raw) { return raw; }
     virtual bool hasEditor() = 0;
     virtual void openEditor(const std::string& title) = 0;
     virtual void closeEditor() = 0;
@@ -73,6 +83,24 @@ public:
     std::function<void()> onLatencyChanged;
     std::function<void()> onEditorClosed;
 };
+
+// A read-only parameter that meters gain reduction, by its name.
+inline bool isReductionMeter(std::string name) {
+    for (auto& c : name) c = char(std::tolower(static_cast<unsigned char>(c)));
+    return name.find("reduction") != std::string::npos || name.find("compression amount") != std::string::npos ||
+           name == "gr" || name.rfind("gr ", 0) == 0;
+}
+// dB from a plug-in's text for a meter ("-4.2 dB"); NaN when it isn't dB.
+inline float dbFromText(const std::string& text) {
+    std::string t;
+    for (char c : text) t += char(std::tolower(static_cast<unsigned char>(c)));
+    if (t.find("db") == std::string::npos) return NAN;
+    const char* p = t.c_str();
+    while (*p && !(std::isdigit(static_cast<unsigned char>(*p)) || *p == '-' || *p == '+' || *p == '.')) ++p;
+    char* end = nullptr;
+    const float v = std::strtof(p, &end);
+    return end == p ? NAN : v;
+}
 
 class Host {
 public:

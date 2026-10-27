@@ -54,6 +54,7 @@
   --color-green: #30d158;
   --color-yellow: #ffd60a;
   --color-red: #ff453a;
+  --color-orange: #ff9f0a; /* a compressor's squash meter, as in Live */
   --color-ink: #1c1c1e; /* text on light fills: avatars, pins, mute */
   --color-sheet: #2c2c2e;
 

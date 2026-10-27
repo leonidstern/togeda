@@ -8,13 +8,12 @@ import { Button, ToggleButton } from "react-aria-components";
 import { useSignal } from "../../ui/store";
 import { cx, fieldClass, Seg, Select } from "../../ui/kit";
 import { isWarped, PPQ, WARP_MODES, type Clip, type FadeShape, type WarpMode } from "../model";
-import { fmtBars, fmtDb, parseBars } from "../values";
+import { fmtBars, parseBars } from "../values";
 import { LAUNCH_Q, type SessionClip } from "../session";
 import { LOOP_SECONDS } from "../tempo";
-import { Volume } from "./Controls";
 import { ClipEditor, fadesOf } from "./ClipEditor";
 import { useApp } from "./ctx";
-import { BridgeStatus, TrackView } from "./TrackView";
+import { BridgeStatus, Chain, TrackView } from "./TrackView";
 import { ScrubField } from "./ScrubField";
 
 const emptyCls = "empty flex-1 grid place-items-center text-text3";
@@ -72,6 +71,8 @@ function Detail() {
   const color = track ? trackColor(track) : "#98989d";
   const tpb = model.ticksPerBar();
   const chain = track && bridge.chains.get(track.id);
+  const masterFx = st.selectedTrack === "master" ? model.masterTrack() : null;
+  const masterChain = masterFx && bridge.chains.get(masterFx.id);
   return (
     <>
       <div className="h-bar flex-none flex items-center gap-3 px-3 border-b border-line bg-head min-w-0">
@@ -101,6 +102,7 @@ function Detail() {
         {view === "track" && (
           <>
             {st.selectedTrack === "master" && <span className="flex items-center gap-[7px] font-medium text-[13px] min-w-0"><span className="size-[9px] rounded-[3px] flex-none bg-[#e5e5e7]" /><span className="truncate">Master</span></span>}
+            {st.selectedTrack === "master" && masterFx && <span className="text-text2 text-[12px] whitespace-nowrap">{masterFx.fx.length} plug-in{masterFx.fx.length === 1 ? "" : "s"}{masterChain ? ` · latency ${((masterChain.latency / 48000) * 1000).toFixed(1)} ms` : ""}</span>}
             {track && <span className="flex items-center gap-[7px] font-medium text-[13px] min-w-0"><span className="size-[9px] rounded-[3px] flex-none" style={{ background: color }} /><span className="truncate">{track.name}</span></span>}
             {track && <span className="text-text2 text-[12px] whitespace-nowrap">{track.fx.length} plug-in{track.fx.length === 1 ? "" : "s"}{chain ? ` · latency ${((chain.latency / 48000) * 1000).toFixed(1)} ms` : ""}</span>}
             <span className="flex-1" />
@@ -119,26 +121,19 @@ function Detail() {
   );
 }
 
-/** The Master's settings: everything plays through it. No plug-ins and no limiter on it in the MVP (export spec). */
+/** The Master's plug-ins, as Track View shows a track's (its volume is in the header and the Mixer). */
 function MasterView() {
-  const { st, model } = useApp();
-  const db = st.liveVol.get("master") ?? model.master().volumeDb;
+  const { model } = useApp();
+  const master = model.masterTrack();
   return (
     <div className="flex-1 min-h-0 flex">
-      <div className="w-[264px] flex-none px-3.5 py-3 border-r border-line flex flex-col gap-2.5 overflow-y-auto">
-        <span className={head}>Master</span>
-        <div className="grid grid-cols-[62px_minmax(0,1fr)] gap-2 items-center text-[12px]">
-          <span className={label}>Volume</span>
-          <span className="flex items-center gap-2"><Volume id="master" db={db} /><span className="w-[60px] flex-none text-right tabular-nums whitespace-nowrap">{fmtDb(db)}</span></span>
-        </div>
-      </div>
-      <div className={emptyCls}>Every track and return plays through the Master. Exports have no limiter on it.</div>
+      {master ? <Chain t={master} /> : <div className={emptyCls}>Every track and return plays through the Master.</div>}
     </div>
   );
 }
 
 function ClipProps({ c }: { c: Clip }) {
-  const { model, media, canEdit, fmtPos, audioState, act, warpPending } = useApp();
+  const { model, media, canEdit, fmtPos, audioState, act, warpPending, warpFailed } = useApp();
   const [name, setName] = useState<string | null>(null);
   const edit = canEdit();
   const t = model.tracks().find((x) => x.id === c.span.t);
@@ -215,6 +210,7 @@ function ClipProps({ c }: { c: Clip }) {
           {warped && <>
             <span className={rowLabel}>Speed</span>
             <span id="warp-speed">{c.wm.length ? "Along its markers" : `${speed.toFixed(2)}×`}{rendering ? ", rendering…" : ""}</span>
+            {warpFailed(c) && <span id="warp-failed" className="col-span-2 text-text2 text-[11px] leading-[1.35]">Couldn't stretch this audio to the project tempo.</span>}
             <label htmlFor="warp-transpose" className={rowLabel}>Transpose</label>
             {mode === "repitch"
               ? <span className="text-text2">Follows the speed</span>

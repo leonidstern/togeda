@@ -98,6 +98,8 @@ export type Ctx = {
   audioState: (blob: string | null) => string;
   /** A warped clip whose render at the current tempo is still on the way (./warp.ts). */
   warpPending: (c: Clip) => boolean;
+  /** Its render at the project tempo failed (shown in the Clip View). */
+  warpFailed: (c: Clip) => boolean;
   /** A file's transients (source frames) once found; asks for them the first time (./warp.ts). */
   onsets: (blob: string) => Uint32Array | null;
   fxTrouble: (t: Track) => boolean;
