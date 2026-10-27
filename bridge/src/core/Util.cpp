@@ -3,16 +3,24 @@
 #include <mbedtls/base64.h>
 
 #include <chrono>
-#include <csignal>
+#include <cstring>
 #include <fstream>
-#include <spawn.h>
 #include <sstream>
+#include <thread>
+
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <csignal>
+#include <spawn.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
-#include <thread>
 #include <unistd.h>
-
 extern char** environ;
+#endif
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
 
 namespace bridge {
 
@@ -31,7 +39,11 @@ bool writeFile(const fs::path& p, const std::string& data, bool privateFile) {
     {
         std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
         if (!f) return false;
-        if (privateFile) ::chmod(tmp.c_str(), 0600);
+#ifndef _WIN32
+        if (privateFile) ::chmod(tmp.c_str(), 0600);  // Windows: the user's profile folder is private already
+#else
+        (void)privateFile;
+#endif
         f.write(data.data(), std::streamsize(data.size()));
         if (!f) return false;
     }
@@ -39,7 +51,70 @@ bool writeFile(const fs::path& p, const std::string& data, bool privateFile) {
     return !ec;
 }
 
-int runProcess(const std::vector<std::string>& argv, int timeoutMs) {
+#ifdef _WIN32
+std::wstring toWide(const std::string& s) {
+    if (s.empty()) return {};
+    std::wstring w(size_t(MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), nullptr, 0)), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), w.data(), int(w.size()));
+    return w;
+}
+
+std::string toUtf8(const std::wstring& w) {
+    if (w.empty()) return {};
+    std::string s(size_t(WideCharToMultiByte(CP_UTF8, 0, w.data(), int(w.size()), nullptr, 0, nullptr, nullptr)), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w.data(), int(w.size()), s.data(), int(s.size()), nullptr, nullptr);
+    return s;
+}
+
+namespace {
+// One argument for CreateProcess's command line (the rules CommandLineToArgvW reads back).
+std::wstring quoteArg(const std::wstring& a) {
+    if (!a.empty() && a.find_first_of(L" \t\"") == std::wstring::npos) return a;
+    std::wstring q = L"\"";
+    for (size_t i = 0;; ++i) {
+        size_t slashes = 0;
+        while (i < a.size() && a[i] == L'\\') ++i, ++slashes;
+        if (i == a.size()) {
+            q.append(slashes * 2, L'\\');
+            break;
+        }
+        q.append(a[i] == L'"' ? slashes * 2 + 1 : slashes, L'\\');
+        q.push_back(a[i]);
+    }
+    return q + L"\"";
+}
+}  // namespace
+
+int runProcess(const std::vector<std::string>& argv, int timeoutMs, const std::atomic<bool>* cancel) {
+    std::wstring cmd;
+    for (const auto& a : argv) cmd += (cmd.empty() ? L"" : L" ") + quoteArg(toWide(a));
+    STARTUPINFOW si{};
+    si.cb = sizeof si;
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(toWide(argv[0]).c_str(), cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr,
+                        nullptr, &si, &pi))
+        return -1;
+    CloseHandle(pi.hThread);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+    int rc = -1;
+    for (;;) {
+        if (WaitForSingleObject(pi.hProcess, 20) == WAIT_OBJECT_0) {
+            DWORD code = 0;
+            GetExitCodeProcess(pi.hProcess, &code);
+            rc = (code & 0xC0000000u) == 0xC0000000u ? -2 : int(code);  // an NTSTATUS error: it crashed
+            break;
+        }
+        if (std::chrono::steady_clock::now() > deadline || (cancel && *cancel)) {
+            TerminateProcess(pi.hProcess, 1);
+            WaitForSingleObject(pi.hProcess, 5000);
+            break;
+        }
+    }
+    CloseHandle(pi.hProcess);
+    return rc;
+}
+#else
+int runProcess(const std::vector<std::string>& argv, int timeoutMs, const std::atomic<bool>* cancel) {
     std::vector<char*> args;
     for (const auto& a : argv) args.push_back(const_cast<char*>(a.c_str()));
     args.push_back(nullptr);
@@ -49,15 +124,38 @@ int runProcess(const std::vector<std::string>& argv, int timeoutMs) {
     for (;;) {
         int status = 0;
         const pid_t r = waitpid(pid, &status, WNOHANG);
-        if (r == pid) return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+        if (r == pid) return WIFEXITED(status) ? WEXITSTATUS(status) : WIFSIGNALED(status) ? -2 : -1;
         if (r < 0) return -1;
-        if (std::chrono::steady_clock::now() > deadline) {
+        if (std::chrono::steady_clock::now() > deadline || (cancel && *cancel)) {
             kill(pid, SIGKILL);
             waitpid(pid, &status, 0);
             return -1;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
     }
+}
+#endif
+
+std::string selfPath() {
+#ifdef _WIN32
+    std::wstring w(32768, L'\0');
+    w.resize(GetModuleFileNameW(nullptr, w.data(), DWORD(w.size())));
+    return toUtf8(w);
+#elif defined(__APPLE__)
+    uint32_t size = 0;
+    _NSGetExecutablePath(nullptr, &size);
+    std::string p(size, '\0');
+    if (_NSGetExecutablePath(p.data(), &size) != 0) return {};
+    p.resize(std::strlen(p.c_str()));
+#else
+    std::error_code ec;
+    std::string p = fs::read_symlink("/proc/self/exe", ec).string();
+#endif
+#ifndef _WIN32
+    std::error_code ec2;
+    const auto canon = fs::canonical(p, ec2);
+    return ec2 ? p : canon.string();
+#endif
 }
 
 std::string base64Encode(const uint8_t* data, size_t n) {

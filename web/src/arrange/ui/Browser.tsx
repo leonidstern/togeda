@@ -335,7 +335,7 @@ export function Browser() {
       {!results && section === "plugins" && (
         <div className="flex-none px-3 pb-1.5">
           {bridge.state === "ready"
-            ? <span className="flex items-center gap-[7px] text-[11px] text-text2"><span className="size-[7px] rounded-full bg-green" />Togeda Bridge connected · {bridge.plugins.length} plug-ins</span>
+            ? <span className="flex items-center gap-[7px] text-[11px] text-text2"><span className="size-[7px] rounded-full bg-green" />Togeda Bridge connected · {bridge.plugins.length} plug-ins{bridge.scanning ? ", looking for more…" : ""}</span>
             : <div className="flex flex-col gap-2 text-[12px]"><BridgeStatus /></div>}
         </div>
       )}

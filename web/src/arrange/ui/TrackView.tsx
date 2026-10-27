@@ -37,7 +37,7 @@ export function BridgeStatus() {
   if (b.state === "ready") {
     return (
       <span className="flex items-center gap-2 text-[12px] text-text2">
-        {dot(true)}Togeda Bridge {b.version} · {b.plugins.length} plug-ins{b.url.startsWith("wss") ? "" : " · unencrypted"}
+        {dot(true)}Togeda Bridge {b.version} · {b.plugins.length} plug-ins{b.scanning ? ", looking for more…" : ""}{b.url.startsWith("wss") ? "" : " · unencrypted"}
         <MenuTrigger>
           <Button aria-label="Togeda Bridge" className="h-ctl-sm w-6 rounded-[5px] grid place-items-center hover:bg-ctl"><Dots /></Button>
           <Popover className="min-w-[200px] p-[5px] rounded-lg bg-sheet outline-none shadow-[0_10px_30px_rgba(0,0,0,0.55),inset_0_0_0_1px_rgba(255,255,255,0.1)]">

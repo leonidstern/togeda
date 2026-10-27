@@ -11,6 +11,7 @@
 #include <memory>
 
 #include "Bridge.h"
+#include "Scan.h"
 #include "ClapHost.h"
 #include "Vst3Host.h"
 
@@ -263,7 +264,7 @@ std::string host(const std::string& origin) {
     BridgeStatus st = _bridge->status();
     if (const char* fake = getenv("DAW_BRIDGE_SNAPSHOT_STATE"); fake && strcmp(fake, "connected") == 0) {
         BridgeStatus::Client c;
-        c.origin = "https://browser-daw-staging.pages.dev";
+        c.origin = "https://studio.togeda.app";
         c.name = "Chrome";
         c.authed = true;
         c.tracks = 3;
@@ -309,7 +310,8 @@ std::string host(const std::string& origin) {
     _safari.hidden = _trusted || !st.tls;
     for (NSButton* b in _formats.arrangedSubviews)
         b.state = _bridge->formatShown(b.identifier.UTF8String) ? NSControlStateValueOn : NSControlStateValueOff;
-    _footer.stringValue = [NSString stringWithFormat:@"%d plug-ins · CPU %.0f%%", st.plugins, st.cpu];
+    _footer.stringValue = [NSString stringWithFormat:@"%d plug-ins%@ · CPU %.0f%%", st.plugins,
+                                                     st.scanning ? @", looking for more…" : @"", st.cpu];
 }
 
 - (void)checkTrust {
@@ -385,6 +387,10 @@ std::string host(const std::string& origin) {
 
 int main(int argc, const char* argv[]) {
     @autoreleasepool {
+        int rc = 0;
+        // A scan helper (Scan.h), only when Contents/Helpers/togeda-scan is
+        // missing: run from here, each helper shows in the Dock.
+        if (runScanHelper(argc, argv, rc)) return rc;
         NSApplication* app = [NSApplication sharedApplication];
         app.activationPolicy = NSApplicationActivationPolicyRegular;
         AppDelegate* d = [AppDelegate new];

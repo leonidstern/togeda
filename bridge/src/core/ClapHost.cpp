@@ -1,7 +1,11 @@
 #include "ClapHost.h"
 
 #include <clap/clap.h>
+#ifdef _WIN32
+#include <windows.h>
+#else
 #include <dlfcn.h>
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -16,6 +20,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "Scan.h"
 #include "Util.h"
 
 #ifdef __APPLE__
@@ -26,6 +31,12 @@ namespace bridge {
 
 using json = nlohmann::json;
 using PostMain = std::function<void(std::function<void()>)>;
+
+#ifdef _WIN32
+constexpr const char* kWindowApi = CLAP_WINDOW_API_WIN32;
+#else
+constexpr const char* kWindowApi = CLAP_WINDOW_API_COCOA;
+#endif
 
 namespace {
 
@@ -54,6 +65,13 @@ std::shared_ptr<Module> loadModule(const std::string& path, std::string& error) 
         return nullptr;
     }
     m->entry = static_cast<const clap_plugin_entry_t*>(CFBundleGetDataPointerForName(bundle, CFSTR("clap_entry")));
+#elif defined(_WIN32)
+    HMODULE lib = LoadLibraryW(toWide(path).c_str());
+    if (!lib) {
+        error = "could not load the plug-in (error " + std::to_string(GetLastError()) + ")";
+        return nullptr;
+    }
+    m->entry = reinterpret_cast<const clap_plugin_entry_t*>(GetProcAddress(lib, "clap_entry"));
 #else
     void* lib = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
     if (!lib) {
@@ -322,18 +340,21 @@ public:
     }
 
     bool hasEditor() override {
-        return clapWindowsSupported() && gui_ && gui_->is_api_supported(plugin_, CLAP_WINDOW_API_COCOA, false);
+        return clapWindowsSupported() && gui_ && gui_->is_api_supported(plugin_, kWindowApi, false);
     }
     void openEditor(const std::string& title) override {
-        if (window_ || !hasEditor() || !gui_->create(plugin_, CLAP_WINDOW_API_COCOA, false)) return;
+        if (window_ || !hasEditor() || !gui_->create(plugin_, kWindowApi, false)) return;
+#ifdef _WIN32
+        gui_->set_scale(plugin_, clapWindowScale());  // win32 sizes are pixels; Cocoa's are points
+#endif
         uint32_t w = 0, h = 0;
         if (!gui_->get_size(plugin_, &w, &h) || !w || !h) w = 400, h = 300;
         window_ = clapOpenWindow(
             title, int(w), int(h), gui_->can_resize(plugin_),
             [this](void* view) {
                 clap_window_t win{};
-                win.api = CLAP_WINDOW_API_COCOA;
-                win.cocoa = view;
+                win.api = kWindowApi;
+                win.ptr = view;  // an NSView or an HWND
                 return gui_->set_parent(plugin_, &win) && gui_->show(plugin_);
             },
             [this] {
@@ -476,53 +497,24 @@ private:
 
 // ---------- Scanning ----------
 
-// Scans plug-in files once and caches what they hold by path and modification
-// time. A plug-in that crashes the bridge while being scanned is skipped from
-// then on: its path is written to a marker file before loading and removed after.
+// Plug-in files are read in helper processes (Scan.h) and cached by path and
+// modification time.
 class ClapHost final : public Host {
 public:
     ClapHost(fs::path dataDir, std::vector<std::string> extraDirs, PostMain post)
         : dataDir_(std::move(dataDir)), extraDirs_(std::move(extraDirs)), post_(std::move(post)) {
         gMainThread = std::this_thread::get_id();
+        std::error_code ec;
+        fs::remove(dataDir_ / "clap-scanning", ec);  // the crash marker before helpers
     }
 
     std::string format() const override { return "CLAP"; }
 
-    std::vector<PluginDesc> list() override {
-        json cache;
-        try {
-            cache = json::parse(readFile(dataDir_ / "clap-cache.json"));
-        } catch (...) {
-            cache = json::object();
-        }
-        std::set<std::string> blocked;
-        if (cache.contains("blocked"))
-            for (const auto& b : cache["blocked"]) blocked.insert(b.get<std::string>());
-        const fs::path marker = dataDir_ / "clap-scanning";
-        if (fs::exists(marker)) {
-            blocked.insert(readFile(marker));  // the last scan died inside this one
-            fs::remove(marker);
-        }
-
-        json files = json::object();
+    std::vector<PluginDesc> list(const std::atomic<bool>& cancel) override {
+        const json files = scanInHelpers({"CLAP", dataDir_ / "clap-cache.json", "files"}, pluginPaths(), cancel);
         std::vector<PluginDesc> out;
-        paths_.clear();
-        for (const auto& path : pluginPaths()) {
-            if (blocked.count(path)) continue;
-            std::error_code ec;
-            const auto stamp = fs::last_write_time(path, ec).time_since_epoch().count();
-            json entry;
-            if (cache.contains("files") && cache["files"].contains(path) &&
-                cache["files"][path].value("stamp", int64_t(0)) == int64_t(stamp) &&
-                cache["files"][path].value("tags", false)) {  // scanned before tags were kept: again
-                entry = cache["files"][path];
-            } else {
-                writeFile(marker, path);
-                entry = scan(path);
-                fs::remove(marker, ec);
-                entry["stamp"] = int64_t(stamp);
-            }
-            files[path] = entry;
+        std::map<std::string, std::string> paths;
+        for (const auto& [path, entry] : files.items()) {
             for (const auto& c : entry.value("plugins", json::array())) {
                 PluginDesc d;
                 d.id = kPrefix + c.value("id", "");
@@ -532,22 +524,25 @@ public:
                 d.version = c.value("version", "");
                 d.category = "Effect";
                 d.tags = c.value("features", "");
-                paths_[d.id] = path;
+                paths[d.id] = path;
                 out.push_back(d);
             }
         }
-        json saved = {{"files", files}, {"blocked", blocked}};
-        writeFile(dataDir_ / "clap-cache.json", saved.dump(1));
+        std::lock_guard<std::mutex> lock(pathsMutex_);
+        paths_ = std::move(paths);
         return out;
     }
 
     void create(const std::string& id, double rate, int maxFrames,
                 std::function<void(std::unique_ptr<Plugin>, std::string)> done) override {
-        if (paths_.empty()) list();
-        auto p = paths_.find(id);
-        if (p == paths_.end() || id.size() <= std::strlen(kPrefix)) return done(nullptr, "plug-in not found");
+        std::string file;
+        {
+            std::lock_guard<std::mutex> lock(pathsMutex_);
+            if (auto p = paths_.find(id); p != paths_.end()) file = p->second;
+        }
+        if (file.empty() || id.size() <= std::strlen(kPrefix)) return done(nullptr, "plug-in not found");
         std::string error;
-        auto module = load(p->second, error);
+        auto module = load(file, error);
         if (!module) return done(nullptr, error.empty() ? "could not load the plug-in" : error);
         auto plugin = std::make_unique<ClapPlugin>(module, rate, post_);
         if (!plugin->setup(id.substr(std::strlen(kPrefix)), maxFrames, error)) return done(nullptr, error);
@@ -562,6 +557,10 @@ private:
 #ifdef __APPLE__
         if (home) dirs.push_back(fs::path(home) / "Library/Audio/Plug-Ins/CLAP");
         dirs.push_back("/Library/Audio/Plug-Ins/CLAP");
+#elif defined(_WIN32)
+        (void)home;
+        if (const char* common = std::getenv("COMMONPROGRAMFILES")) dirs.push_back(fs::path(common) / "CLAP");
+        if (const char* local = std::getenv("LOCALAPPDATA")) dirs.push_back(fs::path(local) / "Programs/Common/CLAP");
 #else
         if (home) dirs.push_back(fs::path(home) / ".clap");
         dirs.push_back("/usr/lib/clap");
@@ -569,7 +568,7 @@ private:
         if (const char* env = std::getenv("CLAP_PATH")) {
             std::string s = env;
             for (size_t at = 0; at <= s.size();) {
-                const size_t end = std::min(s.find(':', at), s.size());
+                const size_t end = std::min(s.find(kPathListSeparator, at), s.size());
                 if (end > at) dirs.push_back(s.substr(at, end - at));
                 at = end + 1;
             }
@@ -591,24 +590,6 @@ private:
         return paths;
     }
 
-    // Audio effects only: instruments and note effects wait for armed tracks.
-    json scan(const std::string& path) {
-        json plugins = json::array();
-        std::string error;
-        auto module = load(path, error);
-        if (!module) return {{"plugins", plugins}, {"error", error}};
-        for (uint32_t i = 0, n = module->factory->get_plugin_count(module->factory); i < n; ++i) {
-            const clap_plugin_descriptor_t* d = module->factory->get_plugin_descriptor(module->factory, i);
-            if (!d || !d->id || !hasFeature(d->features, CLAP_PLUGIN_FEATURE_AUDIO_EFFECT)) continue;
-            plugins.push_back({{"id", d->id},
-                               {"name", d->name ? d->name : d->id},
-                               {"vendor", d->vendor ? d->vendor : ""},
-                               {"version", d->version ? d->version : ""},
-                               {"features", features(d->features)}});
-        }
-        return {{"plugins", plugins}, {"tags", true}};
-    }
-
     std::shared_ptr<Module> load(const std::string& path, std::string& error) {
         auto it = modules_.find(path);
         if (it != modules_.end()) return it->second;
@@ -620,17 +601,37 @@ private:
     fs::path dataDir_;
     std::vector<std::string> extraDirs_;
     PostMain post_;
+    std::mutex pathsMutex_;                                   // list() runs on the scan thread
     std::map<std::string, std::string> paths_;                // plug-in id -> file or bundle
     std::map<std::string, std::shared_ptr<Module>> modules_;  // stay loaded once used
 };
 
 }  // namespace
 
+// Audio effects only: instruments and note effects wait for armed tracks.
+json clapScanFile(const std::string& path) {
+    gMainThread = std::this_thread::get_id();  // the helper's main thread
+    json plugins = json::array();
+    std::string error;
+    auto module = loadModule(path, error);
+    if (!module) return {{"plugins", plugins}, {"error", error}};
+    for (uint32_t i = 0, n = module->factory->get_plugin_count(module->factory); i < n; ++i) {
+        const clap_plugin_descriptor_t* d = module->factory->get_plugin_descriptor(module->factory, i);
+        if (!d || !d->id || !hasFeature(d->features, CLAP_PLUGIN_FEATURE_AUDIO_EFFECT)) continue;
+        plugins.push_back({{"id", d->id},
+                           {"name", d->name ? d->name : d->id},
+                           {"vendor", d->vendor ? d->vendor : ""},
+                           {"version", d->version ? d->version : ""},
+                           {"features", features(d->features)}});
+    }
+    return {{"plugins", plugins}, {"tags", true}};
+}
+
 std::unique_ptr<Host> makeClapHost(fs::path dataDir, std::vector<std::string> extraDirs, PostMain postMain) {
     return std::make_unique<ClapHost>(std::move(dataDir), std::move(extraDirs), std::move(postMain));
 }
 
-#ifndef __APPLE__
+#if !defined(__APPLE__) && !defined(_WIN32)
 bool clapWindowsSupported() { return false; }
 ClapWindow* clapOpenWindow(const std::string&, int, int, bool, std::function<bool(void*)>, std::function<void()>) {
     return nullptr;
