@@ -188,7 +188,7 @@ const fxPanel = createPluginPanel({
   track: () => (st.selectedTrack === "master" ? model.masterTrack() : model.track(st.selectedTrack)) ?? null,
   user: () => sync.user,
 });
-engine.warps.onOnsets = () => ui.bump();
+engine.warps.onChange = () => ui.bump();
 const ctx: Ctx = {
   ui, model, sync, media, bridge, fxPanel, st, rec,
   collab: () => collab,

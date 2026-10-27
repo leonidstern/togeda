@@ -65,8 +65,8 @@ export class Warps {
   private onsetQueue: string[] = [];
   private beatsOf = new Map<string, Promise<BeatGrid | null>>();
   private beatQueue: { blob: string; done: (g: BeatGrid | null) => void }[] = [];
-  /** Called when a file's transients arrive (the Clip View redraws). */
-  onOnsets: () => void = () => {};
+  /** Called when a file's transients arrive or a render fails (the Clip View redraws). */
+  onChange: () => void = () => {};
 
   /** Call before a pass over the clips (Engine.fill). */
   begin() { this.wanted.clear(); }
@@ -216,6 +216,7 @@ export class Warps {
         } else {
           console.warn("warp render failed", key, error);
           this.failed.set(key, version);
+          this.onChange(); // nothing else redraws on a failure: no render reaches the media store
         }
         this.next(media);
       };
@@ -231,7 +232,7 @@ export class Warps {
       this.worker!.onmessage = (e: MessageEvent<{ key: string; onsets: Uint32Array | null }>) => {
         this.busy = null;
         this.onsetsOf.set(blob, e.data.onsets ?? new Uint32Array(0));
-        this.onOnsets();
+        this.onChange();
         this.next(media);
       };
       return;
