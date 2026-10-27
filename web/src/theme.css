@@ -127,7 +127,12 @@
      the letters, not the font's extra space above them, in the middle
      (Safari 18.2, Chrome 133; elsewhere it sits as before). */
   .lbl { text-box: trim-both cap alphabetic; }
-  :focus-visible { outline: 3px solid color-mix(in srgb, var(--color-accent) 60%, transparent); outline-offset: 1px; }
+  /* Focus ring only while someone moves through the controls with Tab or
+     the arrow keys (html[data-kbd], set in ui/kit.tsx), as on the Mac. The
+     browser and React Aria also count Escape or a shortcut as keyboard use,
+     so closing a menu with Escape lit up the button that opened it. */
+  :root[data-kbd] :focus-visible:not([data-rac]), :root[data-kbd] [data-rac][data-focus-visible] { outline: 2px solid color-mix(in srgb, var(--color-accent) 55%, transparent); outline-offset: 1px; }
+  :root:not([data-kbd]) :focus-visible { outline: none; }
 }
 
 @keyframes rec-blink { 50% { opacity: 0.35; } }

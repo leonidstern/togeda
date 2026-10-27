@@ -8,6 +8,14 @@ import {
   type ButtonProps, type ToggleButtonProps,
 } from "react-aria-components";
 
+// Focus rings show only after Tab or an arrow key, until the next click or
+// tap (theme.css, html[data-kbd]).
+if (typeof document !== "undefined") {
+  const root = document.documentElement;
+  addEventListener("keydown", (e) => { if (e.key === "Tab" || e.key.startsWith("Arrow")) root.dataset.kbd = ""; }, true);
+  addEventListener("pointerdown", () => { delete root.dataset.kbd; }, true);
+}
+
 export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ");
 
 /** Wraps plain text children in a label trimmed to its capital letters

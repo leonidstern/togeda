@@ -60,13 +60,16 @@ export function Toolbar() {
         <span className="w-px h-4 bg-seg" />
         <span id="sig" className="px-2 font-semibold">{model.sig().join("/")}</span>
       </div>
-      <label className="popup flex items-center gap-1.5 h-ctl rounded-md bg-ctl-raised pl-2 pr-1 shadow-[0_0.5px_1px_rgba(0,0,0,0.4),inset_0_0.5px_0_rgba(255,255,255,0.1)]"><span className="lbl">Snap</span>
+      {/* A neutral pop-up button as on the Mac: blue is for what is on or selected. */}
+      <label className="popup relative flex items-center gap-1.5 h-ctl rounded-md bg-ctl-raised pl-2 pr-1 shadow-[0_0.5px_1px_rgba(0,0,0,0.4),inset_0_0.5px_0_rgba(255,255,255,0.1)]">
+        <span className="lbl text-text2">Snap</span>
         <select id="snap" aria-label="Snap value" value={st.snap} onChange={(e) => act.setSnap(e.target.value)}
-          className="border-0 bg-accent text-white rounded h-5 px-1 outline-none">
+          className="appearance-none border-0 bg-transparent text-text font-semibold h-5 pl-0.5 pr-5">
           <option value="bar">Bar</option><option value="2">1/2</option><option value="4">1/4</option>
           <option value="8">1/8</option><option value="16">1/16</option><option value="32">1/32</option>
           <option value="off">Off</option>
         </select>
+        <Icon name="updown" className="absolute right-1.5 top-1/2 -translate-y-1/2 pointer-events-none text-text2" />
       </label>
       <span className="flex-1" />
       <span id="people" className="flex items-center">
