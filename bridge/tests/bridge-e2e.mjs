@@ -322,6 +322,41 @@ try {
     ok(st.data?.length > 10, `AU state blob ${st.data ? `${st.data.length} chars` : JSON.stringify(st)}`);
   }
 
+  if (formats.includes("vst3")) {
+    // The VST3 SDK's sample "ADelay": output = input exactly `Delay` seconds later (default 1 s).
+    const adelay = list.find((p) => p.format === "VST3" && p.name === "ADelay");
+    ok(adelay && /^VST3:[0-9A-F]{32}$/.test(adelay.id), `lists the VST3 ADelay by class id (${adelay?.id})`);
+    b.send({ t: "chain", track: "v3", project: "p1", projectName: "Test", rate: 48000, slots: [{ key: "v", plugin: adelay?.id }] });
+    const next = () => b.next((m) => (m.t === "chain" && m.track === "v3") || m.t === "error", false, 30000);
+    let chain = await next();
+    while (chain.slots?.some((s) => s.status === "loading" || s.status === "pending")) chain = await next();
+    ok(chain.slots?.[0]?.status === "ok", `VST3 loads (${chain.slots?.[0]?.status} ${chain.slots?.[0]?.error ?? ""})`);
+    const sig = signal(11, 1024 * 72);
+    const got = await stream(b, chain.stream, 1, 0, sig, sig.l.length - chain.latency);
+    let bad = 0;
+    for (const [k, v] of got) {
+      const want = k >= 48000 ? sig.l[k - 48000] : 0;
+      if (Math.abs(v[0] - want) > 1e-6) bad++;
+    }
+    ok(got.size === sig.l.length && bad === 0, `VST3 processes: the output is the input 1 s later (${bad} frames off)`);
+    b.send({ t: "params", track: "v3", key: "v" });
+    const params = await b.msg("params");
+    const delay = params.list?.find((x) => x.name === "Delay");
+    ok(delay && !params.list.some((x) => x.name === "Bypass"), `VST3 parameters, without its own bypass: ${params.list?.map((x) => `${x.name} ${x.text}`).join(", ")}`);
+    b.send({ t: "set", track: "v3", key: "v", i: delay?.i ?? 0, v: 0.25 });
+    const p = await b.next((m) => (m.t === "param" && m.track === "v3") || m.t === "error");
+    ok(Math.abs(p.v - 0.25) < 1e-6, `VST3 parameter change comes back (${p.text})`);
+    const sig2 = signal(12, 1024 * 24);
+    const got2 = await stream(b, chain.stream, 2, 0, sig2, sig2.l.length);
+    let bad2 = 0;
+    for (const [k, v] of got2) if (Math.abs(v[0] - (k >= 12000 ? sig2.l[k - 12000] : 0)) > 1e-6) bad2++;
+    ok(bad2 === 0, `and the plug-in processes with it: 0.25 s delay (${bad2} frames off)`);
+    b.send({ t: "state", track: "v3", key: "v" });
+    const st = await b.msg("state");
+    const blob = Buffer.from(st.data ?? "", "base64");
+    ok(blob.subarray(0, 4).toString() === "DBV3" && blob.length > 12, `VST3 state blob (${blob.length} bytes)`);
+  }
+
   // A stranger with a made-up pairing.
   const c = await connect();
   const h3 = await c.msg("hello");

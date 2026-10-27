@@ -6,7 +6,9 @@
 //   DAW_BRIDGE_ORIGINS  extra allowed origins, comma separated
 //   DAW_BRIDGE_CODE     fixed pairing code
 //   DAW_BRIDGE_APPROVE  1: allow every plug-in load; anything else: refuse
-//   DAW_BRIDGE_FORMATS  "test" (default on Linux), "au", or "au,test"
+//   DAW_BRIDGE_FORMATS  any of "au", "vst3", "test", comma separated
+//                       (default "au,vst3" on macOS, "test" elsewhere)
+//   DAW_BRIDGE_VST3_PATH  extra folders with .vst3 bundles, colon separated
 #include <condition_variable>
 #include <csignal>
 #include <cstdio>
@@ -16,6 +18,9 @@
 #include <sstream>
 
 #include "Bridge.h"
+#ifdef DAW_BRIDGE_VST3
+#include "Vst3Host.h"
+#endif
 
 #ifdef DAW_BRIDGE_AU
 #include <dispatch/dispatch.h>
@@ -85,12 +90,21 @@ int main() {
     static std::unique_ptr<Bridge> b;  // lives until exit (dispatch_main never returns)
     b = std::make_unique<Bridge>(o, p);
 #ifdef DAW_BRIDGE_AU
-    const std::string formats = env("DAW_BRIDGE_FORMATS", "au");
+    const std::string formats = env("DAW_BRIDGE_FORMATS", "au,vst3");
 #else
     const std::string formats = env("DAW_BRIDGE_FORMATS", "test");
 #endif
 #ifdef DAW_BRIDGE_AU
     if (formats.find("au") != std::string::npos) b->addHost(makeAuHost());
+#endif
+#ifdef DAW_BRIDGE_VST3
+    if (formats.find("vst3") != std::string::npos) {
+        std::vector<std::string> dirs;
+        std::stringstream ss(env("DAW_BRIDGE_VST3_PATH"));
+        for (std::string d; std::getline(ss, d, ':');)
+            if (!d.empty()) dirs.push_back(d);
+        b->addHost(makeVst3Host(o.dataDir, dirs));
+    }
 #endif
     if (formats.find("test") != std::string::npos) b->addHost(makeTestHost());
     if (!b->start()) {

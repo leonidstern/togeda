@@ -9,6 +9,7 @@
 #include <memory>
 
 #include "Bridge.h"
+#include "Vst3Host.h"
 
 namespace bridge {
 std::unique_ptr<Host> makeAuHost();
@@ -88,6 +89,7 @@ std::string host(const std::string& origin) {
     p.changed = [weakSelf] { [weakSelf refresh]; };
     _bridge = std::make_unique<Bridge>(o, p);
     _bridge->addHost(makeAuHost());
+    _bridge->addHost(makeVst3Host(o.dataDir, {}));
     _bridge->start();
     [self checkTrust];
     [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES block:^(NSTimer*) { [weakSelf refresh]; }];
@@ -221,8 +223,8 @@ std::string host(const std::string& origin) {
     _safari.stringValue = _trusted ? @"Safari: certificate trusted ✓"
                                    : @"Safari needs this Mac to trust DAW Bridge's own certificate (once).";
     _trust.hidden = _trusted || !st.tls;
-    _plugins.stringValue = st.plugins ? [NSString stringWithFormat:@"%d Audio Units found", st.plugins]
-                                      : @"No Audio Unit effects found.";
+    _plugins.stringValue = st.plugins ? [NSString stringWithFormat:@"%d plug-ins found (Audio Unit and VST3)", st.plugins]
+                                      : @"No Audio Unit or VST3 effects found.";
     NSMutableString* clients = [NSMutableString new];
     for (const auto& c : st.clients) {
         [clients appendFormat:@"%@%s · %s", clients.length ? @"\n" : @"",
@@ -298,7 +300,7 @@ std::string host(const std::string& origin) {
     NSAlert* a = [NSAlert new];
     a.messageText = [NSString stringWithFormat:@"Load “%@” by %@?", ns(r.pluginName), ns(r.vendor)];
     NSMutableString* info = [NSMutableString
-        stringWithFormat:@"The project “%@” on %@ wants to run this Audio Unit on your Mac.",
+        stringWithFormat:@"The project “%@” on %@ wants to run this plug-in on your Mac.",
                          ns(r.projectName.empty() ? "Untitled" : r.projectName), ns(host(r.origin))];
     if (!r.by.empty()) [info appendFormat:@" Its settings were last saved by %@.", ns(r.by)];
     [info appendString:@"\n\nPlug-ins run with your account's rights. Allow only projects and people you trust. "
