@@ -1,0 +1,16 @@
+// Sizes in TypeScript, read from the theme variables in ../theme.css, so the
+// CanvasKit timeline and the panels next to it use one set of numbers (the
+// ruler is as tall as the bar above the track headers, a timeline row as
+// tall as its header).
+
+const css = typeof document === "undefined" ? null : getComputedStyle(document.documentElement);
+const px = (name: string, fallback: number) => parseFloat(css?.getPropertyValue(`--spacing-${name}`) ?? "") || fallback;
+
+export const SIZE = {
+  /** Bars: the timeline ruler, the panel tops. */
+  bar: px("bar", 40),
+  /** Timeline rows: a track, one of its takes, the master. */
+  track: px("track", 64),
+  take: px("take", 32),
+  master: px("master", 40),
+};

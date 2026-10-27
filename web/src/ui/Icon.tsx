@@ -1,0 +1,67 @@
+// Every icon in the app: a fixed square box (16 or 20 px) with the drawing
+// centred in it by its own bounds, a 1.5 px line at any size, and a small
+// optical nudge for shapes whose middle is not where the eye puts it (a play
+// triangle looks centred a little right of its box). scripts/align-check.mjs
+// measures the drawings against their buttons and reads the nudge from
+// data-nudge.
+
+import type { CSSProperties, ReactNode } from "react";
+import { cx } from "./kit";
+
+type Glyph = {
+  /** Drawn in px, any origin. */
+  body: ReactNode;
+  /** Centre of the drawing's bounds, line width included. */
+  c: [number, number];
+  /** Outline (currentColor line) rather than a filled shape. */
+  line?: boolean;
+  /** Optical offset from the geometric centre, in px. */
+  nudge?: [number, number];
+};
+
+const GLYPHS = {
+  // Transport
+  play: { body: <path d="M1.5 1.2c0-.6.6-.9 1.1-.6l7.6 4.8c.5.3.5.9 0 1.2L2.6 11.4c-.5.3-1.1 0-1.1-.6z" />, c: [6.04, 6], nudge: [0.75, 0] },
+  playSm: { body: <path d="M1.5 0.8l6 3.7-6 3.7z" />, c: [4.5, 4.5], nudge: [0.5, 0] },
+  stop: { body: <rect width="10" height="10" rx="1.5" />, c: [5, 5] },
+  stopSm: { body: <rect width="8" height="8" rx="1.5" />, c: [4, 4] },
+  record: { body: <circle cx="5" cy="5" r="5" />, c: [5, 5] },
+  arm: { body: <circle cx="4" cy="4" r="4" />, c: [4, 4] },
+  loop: { body: <path d="M3 5V4.5A2.5 2.5 0 0 1 5.5 2H13l-2-1.5M13 7v.5A2.5 2.5 0 0 1 10.5 10H3l2 1.5" />, c: [8, 6], line: true },
+  // Toolbar
+  sidebar: { body: <><rect x="1" y="1" width="16" height="12" rx="2.5" /><path d="M6.5 1v12M2.8 4h2M2.8 6.5h2" /></>, c: [9, 7], line: true },
+  speaker: { body: <path d="M1.5 5h3l4-3.5v11l-4-3.5h-3zM11.5 4.5a3.5 3.5 0 0 1 0 5M13.8 2.2a6.8 6.8 0 0 1 0 9.6" />, c: [8.64, 7], line: true },
+  // Browser
+  wave: { body: <path d="M2 7v2M5 4.5v7M8 2v12M11 5v6M14 7v2" />, c: [8, 8], line: true },
+  jam: { body: <><circle cx="5.5" cy="6" r="2.25" /><circle cx="11" cy="6" r="2.25" /><path d="M1.75 13c.4-2 1.9-3.25 3.75-3.25S8.85 11 9.25 13M8.5 10.3c.7-.4 1.5-.55 2.5-.55 1.85 0 3.35 1.25 3.75 3.25" /></>, c: [8.25, 8.38], line: true },
+  plug: { body: <path d="M6 1.5v3.5M10 1.5v3.5M3.5 5h9v3a4.5 4.5 0 0 1-9 0zM8 12.5v2" />, c: [8, 8], line: true },
+  folder: { body: <path d="M1.75 4.5c0-.7.55-1.25 1.25-1.25h3l1.5 1.5h5.5c.7 0 1.25.55 1.25 1.25v6c0 .7-.55 1.25-1.25 1.25H3c-.7 0-1.25-.55-1.25-1.25z" />, c: [8, 8.25], line: true },
+  mic: { body: <><rect x="5.75" y="1.75" width="4.5" height="8" rx="2.25" /><path d="M3.5 8a4.5 4.5 0 0 0 9 0M8 12.5v2" /></>, c: [8, 8.13], line: true },
+  library: { body: <path d="M3 2.5v11M6.5 2.5v11M10 3l3 10.5" />, c: [8, 8], line: true },
+  headphones: { body: <><path d="M2.5 10V8a5.5 5.5 0 0 1 11 0v2" /><rect x="1.75" y="9.5" width="3" height="4.75" rx="1" /><rect x="11.25" y="9.5" width="3" height="4.75" rx="1" /></>, c: [8, 8.38], line: true },
+  search: { body: <><circle cx="6.5" cy="6.5" r="4" /><path d="M9.5 9.5l3 3" /></>, c: [7.5, 7.5], line: true },
+  clear: { body: <path d="M0 0l5 5M5 0l-5 5" />, c: [2.5, 2.5], line: true },
+  bars: { body: <path d="M0 2h2v4H0zM3 0h2v8H3zM6 1h2v6H6z" />, c: [4, 4] },
+  // Down; rotate the Icon for right.
+  chevron: { body: <path d="M0 0l3 3 3-3" />, c: [3, 1.5], line: true },
+  // Plug-in chain
+  dots: { body: <><circle cx="2" cy="2" r="1.5" /><circle cx="7" cy="2" r="1.5" /><circle cx="12" cy="2" r="1.5" /></>, c: [7, 2] },
+  arrow: { body: <path d="M1 6h11M8 2l4 4-4 4" />, c: [6.5, 6], line: true },
+  power: { body: <path d="M5 1v4M2.6 2.8a3.4 3.4 0 1 0 4.8 0" />, c: [5, 4.8], line: true },
+  info: { body: <><circle cx="6" cy="6" r="5" /><path d="M6 3.5v3M6 8.5v0.2" /></>, c: [6, 6], line: true },
+  plus: { body: <path d="M8 2v12M2 8h12" />, c: [8, 8], line: true },
+} satisfies Record<string, Glyph>;
+
+export type IconName = keyof typeof GLYPHS;
+
+export function Icon({ name, size = 16, className, style }: { name: IconName; size?: 16 | 20; className?: string; style?: CSSProperties }) {
+  const g: Glyph = GLYPHS[name];
+  const [nx, ny] = g.nudge ?? [0, 0];
+  const x = size / 2 - g.c[0] + nx, y = size / 2 - g.c[1] + ny;
+  return (
+    <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden="true" data-icon={name} data-nudge={g.nudge ? `${nx} ${ny}` : undefined}
+      className={cx("icon flex-none block", g.line && "stroke", className)} style={style}>
+      <g transform={`translate(${x} ${y})`}>{g.body}</g>
+    </svg>
+  );
+}

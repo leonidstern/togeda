@@ -31,7 +31,7 @@ export function SignIn({ backTo = "here" }: { backTo?: string }) {
     <section className="signin max-w-[360px] mx-auto mt-[10vh] flex flex-col gap-3 text-center">
       <h1 className="m-0 text-[22px] font-bold">Make music together</h1>
       <p className="m-0 text-text2">Sign in to see your projects and the ones shared with you.</p>
-      <Push id="google" className="!h-[34px] inline-flex items-center justify-center gap-2 !bg-white !text-ink font-medium"
+      <Push id="google" className="!h-ctl-lg !bg-white !text-ink font-medium"
         onPress={async () => { const e = await signInWithGoogle(); if (e) setMsg({ text: e, err: true }); }}>{GOOGLE}Continue with Google</Push>
       <div className="flex items-center gap-2 text-text3 text-[11px] before:flex-1 before:h-px before:bg-seg after:flex-1 after:h-px after:bg-seg"><span>or</span></div>
       <form id="email-form" className="flex flex-col gap-2" onSubmit={async (ev) => {
@@ -39,9 +39,9 @@ export function SignIn({ backTo = "here" }: { backTo?: string }) {
         const e = await signInWithEmail(email.trim());
         setMsg({ text: e ?? `Check ${email.trim()} for a sign-in link. It brings you back ${backTo}.`, err: Boolean(e) });
       }}>
-        <input className={cx(fieldClass, "!h-[34px]")} id="email" type="email" placeholder="name@example.com" aria-label="Email" required autoComplete="email"
+        <input className={cx(fieldClass, "!h-ctl-lg")} id="email" type="email" placeholder="name@example.com" aria-label="Email" required autoComplete="email"
           value={email} onChange={(e) => setEmail(e.target.value)} />
-        <Push primary type="submit" className="!h-[34px]">Email Me a Sign-in Link</Push>
+        <Push primary type="submit" className="!h-ctl-lg">Email Me a Sign-in Link</Push>
       </form>
       <p className={cx("msg m-0", msg.err ? "text-red" : "text-text2")} role="status" id="msg">{msg.text}</p>
     </section>
@@ -70,7 +70,7 @@ function ProjectCard({ c, filter, onAct }: { c: Card; filter: Filter; onAct: (a:
         <div className="flex items-center gap-1.5">
           <h2 className="m-0 text-[13px] font-semibold flex-1 overflow-hidden text-ellipsis whitespace-nowrap">{c.name}</h2>
           <MenuTrigger>
-            <Button className="dots border-0 bg-transparent text-text2 rounded-[5px] h-[22px] px-1.5 text-[10px] tracking-[1px] hover:bg-white/8 data-pressed:bg-white/8"
+            <Button className="dots border-0 bg-transparent text-text2 rounded-[5px] h-ctl-sm px-1.5 text-[10px] tracking-[1px] hover:bg-white/8 data-pressed:bg-white/8"
               data-menu={c.id} aria-label={`More for ${c.name}`}>•••</Button>
             <Popover placement="bottom end" className="min-w-[170px] p-[5px] rounded-lg bg-sheet outline-none shadow-[0_10px_30px_rgba(0,0,0,0.55),inset_0_0_0_1px_rgba(255,255,255,0.1)]">
               <Menu className="flex flex-col outline-none" onAction={(k) => onAct(String(k), c)}>
@@ -85,7 +85,7 @@ function ProjectCard({ c, filter, onAct }: { c: Card; filter: Filter; onAct: (a:
         <p className="m-0 text-text2 text-[11px] overflow-hidden text-ellipsis whitespace-nowrap">
           {filter === "trash" ? `Trashed ${ago(c.trashedAt ?? 0)}` : `Edited ${ago(c.editedAt)}`}{filter === "shared" ? ` · ${c.owner} · ${roleName(c.role)}` : ""}
         </p>
-        <div className="people flex min-h-[22px]">
+        <div className="people flex min-h-ctl-sm">
           {shown.map((n, i) => <Avatar key={i} name={n} title={n} color={personColor(n)} size={22} ring="var(--color-side)" className={i ? "-ml-[5px]" : ""} />)}
           {c.people.length > 4 && <span className="avatar more -ml-[5px] size-[22px] rounded-full inline-grid place-items-center text-[10px] font-semibold bg-ctl text-text border-2 border-side">+{c.people.length - 4}</span>}
         </div>
@@ -152,7 +152,7 @@ export function Projects({ initialMe, initialNote }: { initialMe: Me; initialNot
             className="max-[520px]:order-2 max-[520px]:w-full">
             <TabList aria-label="Projects" className="seg flex gap-0.5 p-0.5 rounded-[7px] bg-seg">
               {TABS.map(([f, label]) => (
-                <Tab key={f} id={f} data-filter={f} className={({ isSelected }) => cx(segItem, "outline-none max-[520px]:flex-1 max-[520px]:px-1.5", isSelected && segOn)}>{label}</Tab>
+                <Tab key={f} id={f} data-filter={f} className={({ isSelected }) => cx(segItem, "outline-none max-[520px]:flex-1 max-[520px]:px-1.5", isSelected && segOn)}><span className="lbl">{label}</span></Tab>
               ))}
             </TabList>
           </Tabs>

@@ -57,7 +57,7 @@ function Connect({ me }: { me: Me }) {
           <span className="flex-1">New project</span>
         </label>
         {pick === "new" && (
-          <input className={cx(fieldClass, "!h-[34px]")} id="new-name" aria-label="New project's name" value={name} maxLength={120}
+          <input className={cx(fieldClass, "!h-ctl-lg")} id="new-name" aria-label="New project's name" value={name} maxLength={120}
             onChange={(e) => setName(e.target.value)} />
         )}
         {projects.map((p) => (
@@ -67,7 +67,7 @@ function Connect({ me }: { me: Me }) {
           </label>
         ))}
       </fieldset>
-      <Push primary id="connect-go" className="!h-[38px]" isDisabled={busy || (pick === "new" && !name.trim())} onPress={async () => {
+      <Push primary id="connect-go" className="!h-ctl-lg" isDisabled={busy || (pick === "new" && !name.trim())} onPress={async () => {
         setBusy(true);
         try {
           const project = pick === "new"
@@ -81,7 +81,7 @@ function Connect({ me }: { me: Me }) {
           setMsg(e instanceof ApiError && e.status === 401 ? "Your sign-in ran out. Sign out and sign in again." : `Could not connect: ${String(e)}`);
         }
       }}>Connect</Push>
-      <Push id="connect-cancel" className="!h-[38px]" onPress={() => back({ error: "cancelled" })}>Cancel</Push>
+      <Push id="connect-cancel" className="!h-ctl-lg" onPress={() => back({ error: "cancelled" })}>Cancel</Push>
       <p className="m-0 text-[12px] text-text3">
         Signed in as {me.name}. Not you? <button className="border-0 bg-transparent p-0 text-accent underline cursor-pointer" onClick={async () => { await signOut(); location.reload(); }}>Sign out</button>
       </p>

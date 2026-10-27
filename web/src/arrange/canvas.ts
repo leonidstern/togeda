@@ -10,8 +10,10 @@
 import CanvasKitInit, { type Canvas, type CanvasKit, type Font, type Paint, type Path, type Surface } from "canvaskit-wasm";
 import ckWasm from "canvaskit-wasm/bin/canvaskit.wasm?url";
 import { C } from "../palette";
+import { SIZE } from "../ui/sizes";
 
-export const RULER_H = 40;
+/** As tall as the bar above the track headers (the bar size token). */
+export const RULER_H = SIZE.bar;
 const MARKERS_H = 18;
 const CLIP_HEAD = 15;
 const EDGE_PX = 6;

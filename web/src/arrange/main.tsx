@@ -17,6 +17,7 @@ import { PEOPLE, TRACK } from "../palette";
 import { askConfirm } from "../ui/ask";
 import { signal } from "../ui/store";
 import { mountCollab, type Collab } from "./collab";
+import { SIZE } from "../ui/sizes";
 import { ArrangeCanvas, RULER_H, type DrawClip, type Hit, type Row, type Scene, type View } from "./canvas";
 import { Engine, dbToGain } from "./engine";
 import type { ExportContext } from "./export";
@@ -52,7 +53,7 @@ const relayUrl = params.get("relay") ?? (import.meta.env.VITE_RELAY_URL as strin
 const apiUrl = (import.meta.env.VITE_API_URL as string | undefined) ?? "http://localhost:8081";
 const mediaUrl = (import.meta.env.VITE_MEDIA_URL as string | undefined) ?? "http://localhost:8787";
 
-const TRACK_H = 64, LANE_H = 30, MASTER_H = 40;
+const { track: TRACK_H, take: LANE_H, master: MASTER_H } = SIZE; // ../ui/sizes.ts, the same as the headers
 
 const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector(s) as T;
 

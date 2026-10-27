@@ -115,8 +115,8 @@ function Comments({ c }: { c: Collab }) {
       <Tabs selectedKey={c.filter} onSelectionChange={(k) => c.setFilter(k as typeof c.filter)}>
         <TabList aria-label="Show" className="seg-sm flex gap-0.5 p-0.5 mx-2.5 mb-1.5 rounded-[7px] bg-seg">
           {(["open", "resolved", "mine"] as const).map((f) => (
-            <Tab key={f} id={f} data-cfilter={f} className={({ isSelected }) => cx("flex-1 h-[22px] rounded-[5px] text-[12px] grid place-items-center outline-none", isSelected && "bg-sel")}>
-              {f === "open" ? "Open" : f === "resolved" ? "Resolved" : "Mine"}
+            <Tab key={f} id={f} data-cfilter={f} className={({ isSelected }) => cx("flex-1 h-ctl-sm rounded-[5px] text-[12px] grid place-items-center outline-none", isSelected && "bg-sel")}>
+              <span className="lbl">{f === "open" ? "Open" : f === "resolved" ? "Resolved" : "Mine"}</span>
             </Tab>
           ))}
         </TabList>
