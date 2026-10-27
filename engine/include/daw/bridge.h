@@ -14,6 +14,9 @@
 // the sum of the sends into them, which for a bridged track is that track's
 // processed audio: a return's send block waits until those tracks' audio is
 // back from the bridge, so a return is two round trips ahead of playback.
+// Tracks that others play into (Audio To) work the same way: their input is
+// their clips plus those tracks' output, so each level of plug-ins along a
+// route adds one more round trip.
 // Lanes advance together, so the same moment sits at a fixed offset between
 // any two lanes' stream positions. A late return plays silence, not its dry
 // input: a reverb return playing dry would double the tracks.
@@ -102,10 +105,11 @@ private:
     void fill(int k, const Snapshot& s, int track, const BridgeTempo& tempo);
     bool ready(int k, int frames) const;
     int64_t returned(int k) const;  // frames back from the bridge in the lane's epoch, -1 if none
-    // For a return lane: points extTmp_ at each bridged source track's
-    // processed audio for the block at stream position `sendPos`, or leaves
-    // it null to render that track dry. False to wait for audio still out.
-    bool gather(int k, const Snapshot& s, int ret, int32_t sendPos, bool mayWait);
+    // For a lane whose track others play or send into: points extTmp_ at
+    // each bridged upstream track's processed audio for the block at stream
+    // position `sendPos`, or leaves it null to render that track dry. False
+    // to wait for audio still out.
+    bool gather(int k, const Snapshot& s, int target, int32_t sendPos, bool mayWait);
 
     BridgeLink* links_;
     Lane lanes_[kBridgeLinks];
@@ -116,6 +120,7 @@ private:
     float tmp_[kBridgeLinks][2 * Player::kMaxBlock];
     const float* extTmp_[kMaxTracks] = {};
     float zero_[2 * Player::kMaxBlock] = {};
+    RouteBuffers rb_;
 };
 
 }  // namespace daw

@@ -50,11 +50,22 @@ export const MAX_FX_INFO = 512;        // parameters kept with names
  * Returns have no clips, lanes or sends. A track's sends are flat keys
  * `send:<returnId> → [db, pre]` on its node (-200 dB is off, CD-4); a key
  * naming a deleted or missing return is ignored.
+ *
+ * Routing between tracks (Audio To / Audio From, like Live's I/O): the key
+ * `out` names the track or return this audio track plays into (absent or
+ * null: the master); `in` names the track a take records from (absent or
+ * null: the microphone). Both are shared, so everyone hears the same mix.
+ * A route that would close a loop (two people routing A into B and B into
+ * A at once) is dropped in track order by routes(), and the engine
+ * (Snapshot::prepare) drops the same one.
  */
 export type Track = {
   id: string; kind: "audio" | "return"; name: string; color: number; volumeDb: number; pan: number; mute: boolean;
   lanes: Lane[]; comp: Record<string, string>; fx: FxSlot[]; sends: Record<string, Send>;
+  out: string | null; input: string | null;
 };
+/** Where a track plays, after loop checks. `wanted` is what its Audio To says. */
+export type Route = { to: string | null; wanted: string | null; problem: "loop" | "missing" | null };
 export type Send = [db: number, pre: boolean];
 export const MAX_RETURNS = 4;     // ENG-24, PUX-228
 export const SEND_OFF_DB = -200;  // -inf (CD-4)
@@ -79,6 +90,8 @@ export type ImportTrack = {
   kind: "audio" | "return"; name: string; color: number; volumeDb: number; pan: number; mute: boolean;
   fx: ImportFx[];
   sends: { to: number; db: number; pre: boolean }[];
+  /** Audio To, by index into `tracks`; null for the master. */
+  out: number | null;
   clips: { tick: number; blob: string; frames: number; offset: number; name: string; fades: Fades | null }[];
   auto: ImportLane[];
 };
@@ -177,8 +190,49 @@ export class Model {
           mute: !!d.get("mute"), lanes, comp,
           fx: readFx(d),
           sends,
+          out: kind === "audio" ? peer.or(peer.str, d.get("out"), null) : null,
+          input: kind === "audio" ? peer.or(peer.str, d.get("in"), null) : null,
         };
       });
+  }
+  /**
+   * Audio To for every audio track, in track order (the engine's order):
+   * a route to a missing track, or one that would close a loop with the
+   * routes before it, plays to the master instead.
+   */
+  routes(tracks?: Track[], returns?: Track[]): Map<string, Route> {
+    // Read once per doc version: every strip and header asks.
+    const key = tracks || returns ? null : JSON.stringify(this.doc.frontiers());
+    if (key !== null && this.routeCache?.key === key) return this.routeCache.routes;
+    const routes = this.resolveRoutes(tracks ?? this.tracks(), returns ?? this.returns());
+    if (key !== null) this.routeCache = { key, routes };
+    return routes;
+  }
+  private routeCache: { key: string; routes: Map<string, Route> } | null = null;
+  private resolveRoutes(tracks: Track[], returns: Track[]): Map<string, Route> {
+    const ids = new Set([...tracks, ...returns].map((t) => t.id));
+    const out = new Map<string, Route>();
+    for (const t of tracks) {
+      const wanted = t.out && t.out !== t.id ? t.out : null;
+      let problem: Route["problem"] = null;
+      let to = wanted;
+      if (to && !ids.has(to)) { problem = "missing"; to = null; }
+      for (let x = to, k = 0; x && k <= tracks.length; x = out.get(x)?.to ?? null, k++)
+        if (x === t.id) { problem = "loop"; to = null; break; }
+      out.set(t.id, { to, wanted, problem });
+    }
+    return out;
+  }
+  /** Whether `from` can play into `to` without a loop. */
+  canRoute(from: string, to: string, routes = this.routes()): boolean {
+    if (from === to) return false;
+    for (let x: string | null = to, k = 0; x && k <= routes.size; x = routes.get(x)?.to ?? null, k++)
+      if (x === from) return false;
+    return true;
+  }
+  /** Tracks that play into `id`, directly. */
+  sourcesOf(id: string, routes = this.routes()): string[] {
+    return [...routes].filter(([, r]) => r.to === id).map(([t]) => t);
   }
   masterId(): string | null { return peer.or(peer.str, this.meta.get("masterId"), null); }
   master(): { volumeDb: number } {
@@ -314,6 +368,20 @@ export class Model {
     const node = this.trackNode(trackId);
     if (!node) return;
     node.data.set(`send:${returnId}`, [db <= -60 ? SEND_OFF_DB : Math.round(db * 10) / 10, pre] satisfies Send);
+    this.doc.commit();
+  }
+  /** Audio To: the track or return `id` plays into; null for the master. */
+  setAudioTo(id: string, to: string | null) {
+    const node = this.trackNode(id);
+    if (!node || node.data.get("kind") !== "audio" || to === id) return;
+    node.data.set("out", to);
+    this.doc.commit();
+  }
+  /** Audio From: the track a take on `id` records from; null for the microphone. */
+  setAudioFrom(id: string, from: string | null) {
+    const node = this.trackNode(id);
+    if (!node || node.data.get("kind") !== "audio" || from === id) return;
+    node.data.set("in", from);
     this.doc.commit();
   }
   setTrack(id: string, fields: Partial<Pick<Track, "name" | "volumeDb" | "pan" | "mute" | "color">>) {
@@ -635,6 +703,7 @@ export class Model {
     spec.tracks.forEach((t, i) => {
       const { id, d } = ids[i];
       for (const s of t.sends) if (ids[s.to]) d.set(`send:${ids[s.to].id}`, [s.db, s.pre]);
+      if (t.kind === "audio" && t.out !== null && ids[t.out] && t.out !== i) d.set("out", ids[t.out].id);
       for (const c of t.clips) {
         const cid = this.addClip({ track: id, tick: c.tick, blob: c.blob, frames: c.frames, name: c.name, offset: c.offset }, false);
         if (c.fades) this.clip(cid)!.set("fades", c.fades);

@@ -16,6 +16,7 @@ import { BridgeStatus, TrackView } from "./TrackView";
 import { Sends, SendsRoom } from "./Sends";
 import { ScrubField } from "./ScrubField";
 import { RenameField } from "./Headers";
+import { TrackIO } from "./Routing";
 
 const emptyCls = "empty flex-1 grid place-items-center text-text3";
 const label = "text-text2 text-right";
@@ -209,7 +210,8 @@ function Strip({ id, name, color, db, pan, t }: { id: string; name: string; colo
         ? <Button className="nm border-0 bg-transparent p-0 text-text text-[11px] font-semibold max-w-full whitespace-nowrap overflow-hidden text-ellipsis hover:underline"
             aria-label={`${name}: plug-ins`} onPress={() => act.openFx(id)}>{name}</Button>
         : <span className="nm text-[11px] font-semibold max-w-full whitespace-nowrap overflow-hidden text-ellipsis">{name}</span>}
-      {/* Every strip keeps the sends' room, so the faders' 0 dB lines up (R1). */}
+      {/* Every strip keeps the I/O and sends' room, so the faders' 0 dB lines up (R1). */}
+      {t?.kind === "audio" ? <TrackIO t={t} /> : <div className="io-room h-[39px] flex-none" aria-hidden="true" />}
       {t?.kind === "audio" ? <Sends t={t} /> : <SendsRoom />}
       <div className="h-5 flex items-center gap-1">{pan !== null && <><Pan id={id} pan={pan} /><span className={panLabel}>{fmtPan(pan)}</span></>}</div>
       <div className="fz flex-1 flex gap-2.5 items-stretch">

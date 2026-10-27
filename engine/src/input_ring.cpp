@@ -14,19 +14,36 @@ namespace daw {
 InputRing gInput;
 TestSignal gTestSignal;
 
-void InputRing::capture(const float* in, int channels, int frames, uint64_t frame) {
+bool InputRing::begin(int frames, uint64_t frame, uint64_t& w) {
     uint32_t s = state_.load(std::memory_order_acquire);
-    if (s == kIdle) return;
+    if (s == kIdle) return false;
     if (s == kArmed) {
         start_.store(frame, std::memory_order_relaxed);
         state_.store(kRecording, std::memory_order_release);
     }
-    uint64_t w = written_.load(std::memory_order_relaxed);
-    if (w + uint64_t(frames) - read_.load(std::memory_order_acquire) > kFrames)
+    w = written_.load(std::memory_order_relaxed);
+    const uint64_t capacity = kFrames / uint64_t(std::max(1, channels()));
+    if (w + uint64_t(frames) - read_.load(std::memory_order_acquire) > capacity)
         overflow_.store(1, std::memory_order_relaxed);  // reader too slow: ENG_RECORD_OVERFLOW
+    return true;
+}
+
+void InputRing::capture(const float* in, int channels, int frames, uint64_t frame) {
+    uint64_t w;
+    if (track() >= 0 || !begin(frames, frame, w)) return;
     int c = std::min(channel_.load(std::memory_order_relaxed), channels - 1);
     for (int i = 0; i < frames; ++i)
         data_[(w + i) % kFrames] = c >= 0 ? in[c * frames + i] : 0.0f;  // no input: silence
+    written_.store(w + uint64_t(frames), std::memory_order_release);
+}
+
+void InputRing::captureTrack(const float* l, const float* r, int frames, uint64_t frame) {
+    uint64_t w;
+    if (track() < 0 || !begin(frames, frame, w)) return;
+    for (int i = 0; i < frames; ++i) {
+        data_[(2 * (w + i)) % kFrames] = l[i];
+        data_[(2 * (w + i) + 1) % kFrames] = r[i];
+    }
     written_.store(w + uint64_t(frames), std::memory_order_release);
 }
 
@@ -54,10 +71,15 @@ bool TestSignal::render(float* const* out, int channels, int frames, uint64_t fr
 extern "C" {
 
 EMSCRIPTEN_KEEPALIVE void daw_rec_arm(int channel) { daw::gInput.arm(channel); }
+// Records track `track`'s output (arrangement engine only): 2 channels, interleaved.
+EMSCRIPTEN_KEEPALIVE void daw_rec_arm_track(int track) { daw::gInput.armTrack(track); }
+EMSCRIPTEN_KEEPALIVE int daw_rec_channels() { return daw::gInput.channels(); }
 EMSCRIPTEN_KEEPALIVE void daw_rec_stop() { daw::gInput.stop(); }
 EMSCRIPTEN_KEEPALIVE float* daw_rec_ring() { return daw::gInput.data(); }
 EMSCRIPTEN_KEEPALIVE uint32_t daw_rec_ring_frames() { return daw::InputRing::kFrames; }
 // Frames written since the take started (doubles hold 2^53, years of audio).
+// The ring holds daw_rec_ring_frames() floats: that many frames of one
+// channel, or half as many of two, interleaved.
 EMSCRIPTEN_KEEPALIVE double daw_rec_written() { return double(daw::gInput.written()); }
 EMSCRIPTEN_KEEPALIVE double daw_rec_start_frame() { return double(daw::gInput.startFrame()); }
 EMSCRIPTEN_KEEPALIVE int daw_rec_overflow() { return daw::gInput.overflow(); }

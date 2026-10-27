@@ -219,6 +219,69 @@ await A.page.click("#stop");
 if (SHOTS) await A.page.locator("#bottom").screenshot({ path: `${SHOTS}/mixer-returns.png` });
 await A.page.click("#mixer-toggle");
 
+// 7b. Audio To / Audio From (track routing): A routes Bass into Drums from
+// the mixer; B gets the route and the header tag; the reverse route is
+// greyed out; solo and mute follow the route in the engine; with the media
+// services, a new track records the Drums' output as a stereo take.
+await A.page.click("#mixer-toggle");
+const bassT = await A.page.evaluate(() => __arrange.model.tracks().find((t) => t.name === "Bass").id);
+await A.page.selectOption(`[data-audio-to="${bassT}"]`, drums);
+const routed = await until(B, ([b, d]) => __arrange.model.routes().get(b)?.to === d, [bassT, drums], 15000);
+ok("A routes Bass into Drums; B gets it", routed);
+const tag = await until(B, (b) => document.querySelector(`[data-to-tag="${b}"]`)?.textContent?.includes("Drums"), bassT, 5000);
+ok("B's Bass header shows → Drums", tag);
+const reverseOff = await A.page.evaluate(([b, d]) => document.querySelector(`[data-audio-to="${d}"] option[value="${b}"]`)?.disabled, [bassT, drums]);
+ok("Drums can't route into Bass (a loop)", reverseOff === true);
+// The master's highest peak over `ms`, after `settle` ms: read where the
+// meters read it, since the meters themselves fall slowly.
+await A.page.evaluate(() => {
+  const e = __arrange.engine, peak = e.peak.bind(e);
+  window.__masterTop = 0;
+  e.peak = (id) => { const v = peak(id); if (id === null) window.__masterTop = Math.max(window.__masterTop, v); return v; };
+});
+const masterMoves = async (p, settle = 0, ms = 1000) => {
+  await sleep(settle);
+  await p.page.evaluate(() => { window.__masterTop = 0; });
+  await sleep(ms);
+  return p.page.evaluate(() => window.__masterTop);
+};
+await A.page.evaluate(() => __arrange.locate(__arrange.model.ticksPerBar() * 8)); // inside the Bass clip
+await A.page.click(`[data-solo="${bassT}"]`);
+await A.page.click("#play");
+const soloLevel = await masterMoves(A, 300);
+await A.page.click(`[data-mute="${drums}"]`);
+const mutedLevel = await masterMoves(A, 500);
+ok("solo Bass plays through Drums; muting Drums silences it", soloLevel > 0 && mutedLevel === 0, `${soloLevel} then ${mutedLevel}`);
+await A.page.click("#stop");
+await A.page.click(`[data-mute="${drums}"]`);
+await A.page.click(`[data-solo="${bassT}"]`);
+if (SHOTS) await A.page.locator("#bottom").screenshot({ path: `${SHOTS}/mixer-routing.png` });
+if (withMedia) {
+  await A.page.evaluate(() => __arrange.model.addTrack("Resample"));
+  const resample = await A.page.evaluate(() => __arrange.model.tracks().find((t) => t.name === "Resample").id);
+  await A.page.selectOption(`[data-audio-from="${resample}"]`, drums);
+  await A.page.click(`[data-arm="${resample}"]`);
+  await A.page.evaluate(() => __arrange.locate(0));
+  await A.page.click("#record");
+  ok("A records from Drums", await until(A, () => __arrange.rec.on, null, 10000), await A.page.textContent("#toast").catch(() => ""));
+  await sleep(2500);
+  await A.page.click("#record");
+  const got = await until(A, (id) => __arrange.model.tracks().find((t) => t.id === id)?.lanes.length === 1, resample, 20000);
+  const take = await A.page.evaluate((id) => {
+    const t = __arrange.model.tracks().find((x) => x.id === id);
+    const c = __arrange.model.clips().find((x) => x.span.t === id && x.lane);
+    const a = c && __arrange.media.get(c.blob);
+    return c && { src: t.lanes[0].src, start: c.span.s, secs: c.span.n / 48000, channels: a?.channels.length,
+      loud: a ? Math.max(...a.channels[0].slice(0, 48000).map(Math.abs)) : null };
+  }, resample);
+  ok("the take is the Drums' output: stereo, from bar 1, not silent", got && take?.src === "Recorded from Drums" && take.start === 0 &&
+    take.channels === 2 && take.loud > 0.01 && take.secs > 2.3, JSON.stringify(take));
+  await A.page.evaluate((id) => __arrange.model.deleteTrack(id), resample); // the export checks below expect the demo tracks
+}
+await A.page.selectOption(`[data-audio-to="${bassT}"]`, "");
+await until(B, (b) => __arrange.model.routes().get(b)?.to === null, bassT, 15000);
+await A.page.click("#mixer-toggle");
+
 // 8. Export: stems ZIP and the mix for mastering (mix engineer review).
 const wavInfo = (b) => {
   const fmt = b.indexOf("fmt ");

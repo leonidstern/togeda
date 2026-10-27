@@ -6,6 +6,7 @@
 // the project rate (48 kHz), so source frames and timeline frames match.
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <vector>
 
@@ -48,6 +49,18 @@ struct ClipPlay {
 constexpr int kMaxReturns = 4;
 constexpr int kMaxTracks = 256;  // tracks and returns in one snapshot
 
+// Audio To (track routing): an audio track can play into another audio
+// track or a return instead of the master. What it sends is its output after
+// fader and pan; the receiving track adds it to its own clips before its
+// plug-ins, then treats the sum as its own audio (fader, pan, sends, its own
+// Audio To). Returns always play to the master. A route that would close a
+// loop is dropped by Snapshot::prepare, in track order, so that track plays
+// to the master (the shell resolves loops the same way and shows why).
+//
+// Solo with routing (as Live's groups): a soloed track keeps every track it
+// plays into audible, and every track that plays into it. Mute on a track
+// that others play into silences them too.
+
 struct TrackPlay {
     float gain = 1.0f;  // linear
     float pan = 0.0f;   // -1 left .. +1 right (balance law, unity at centre)
@@ -57,7 +70,10 @@ struct TrackPlay {
     int ret = -1;       // 0..kMaxReturns-1 when this is a return track
     float send[kMaxReturns] = {};     // linear send level to each return; 0 is off
     bool sendPre[kMaxReturns] = {};   // pre-fader (and pre-pan) send
+    int out = -1;       // Audio To: the track index this one plays into, -1 the master
 };
+
+using TrackSet = std::array<uint64_t, kMaxTracks / 64>;
 
 struct Snapshot {
     std::vector<TrackPlay> tracks;
@@ -69,7 +85,31 @@ struct Snapshot {
     // Call once after filling, before handing to the audio thread: sorts
     // clips by track then order (top first), and drops the edge fade where
     // a clip continues seamlessly into its neighbour (a split, PUX-66).
+    // Also checks the routing (drops a bad or looping `out`) and fills the
+    // fields below.
     void prepare();
+
+    // Filled by prepare().
+    std::vector<int> order;          // render order: a track before every track it plays or sends into
+    std::vector<uint8_t> receives;   // a track or send plays into this track
+    std::vector<uint8_t> soloPath;   // soloed, or on a soloed track's Audio To path (either way)
+    std::vector<TrackSet> upstream;  // every track whose audio reaches this one's input
+    int retTrack[kMaxReturns] = {-1, -1, -1, -1};  // the track index of each return
+    bool soloTracks = false;         // an audio track is soloed
+    bool soloReturns = false;        // a return is soloed
+
+    bool feeds(int from, int to) const {
+        return to >= 0 && std::size_t(to) < upstream.size() && from >= 0 && from < kMaxTracks &&
+               (upstream[std::size_t(to)][std::size_t(from) / 64] >> (from % 64) & 1);
+    }
+};
+
+// Scratch for a routing pass: each receiving track's input for one block.
+// Owned by whoever renders, allocated up front (never on the audio thread).
+struct RouteBuffers {
+    std::vector<float> in = std::vector<float>(std::size_t(kMaxTracks) * 2 * 128);
+    float* left(int t) { return in.data() + std::size_t(t) * 2 * 128; }
+    float* right(int t) { return left(t) + 128; }
 };
 
 struct Transport {
@@ -92,24 +132,35 @@ public:
     // processed (left at ext[t], right at ext[t] + kMaxBlock), used instead of
     // its clips (for a return: instead of the sum of its sends); null entries
     // render the clips.
+    // tap (Audio From recording): when >= 0, tapOut (2 * kMaxBlock, planar)
+    // receives that track's output after fader and pan, silent when the
+    // track is muted, whatever is soloed.
     void process(const Snapshot& s, Transport& t, float* outL, float* outR, int frames,
-                 float* trackPeaks, float& masterPeak, const float* const* ext = nullptr);
+                 float* trackPeaks, float& masterPeak, const float* const* ext = nullptr,
+                 int tap = -1, float* tapOut = nullptr);
 
     // One track's clips, before fader and pan, for `frames` (<= kMaxBlock)
-    // from `pos` with no loop: what the bridge's plug-ins get (ENG-110).
+    // from `pos` with no loop.
     static void renderDry(const Snapshot& s, int track, int64_t pos, float* outL, float* outR,
                           int frames);
 
-    // A return track's input: every audio track's send to return `ret`, for
-    // `frames` (<= kMaxBlock) from `pos` with no loop. ext as in process
-    // (a bridged track's processed audio, offset 0); null entries render
-    // the clips dry. What a return's plug-ins get.
-    static void renderSends(const Snapshot& s, int ret, int64_t pos, float* outL, float* outR, int frames,
-                            const float* const* ext = nullptr);
+    // What a track's plug-ins get (ENG-110), for `frames` (<= kMaxBlock)
+    // from `pos` with no loop: an audio track's clips plus every track that
+    // plays into it; a return's sends plus every track that plays into it.
+    // ext as in process (a bridged track's processed audio, offset 0); null
+    // entries render dry.
+    static void renderInput(const Snapshot& s, int track, int64_t pos, float* outL, float* outR, int frames,
+                            RouteBuffers& rb, const float* const* ext = nullptr);
 
 private:
-    void renderSpan(const Snapshot& s, int64_t pos, float* outL, float* outR, int frames,
-                    float* trackPeaks, const float* const* ext, int extOffset);
+    // One routing pass. target -1: the mix into outL/outR (added), with
+    // peaks and the tap. target >= 0: only the tracks that reach it, and its
+    // input into outL/outR (overwritten).
+    static void route(const Snapshot& s, int64_t pos, int frames, const float* const* ext, int extOffset,
+                      int target, RouteBuffers& rb, float* outL, float* outR, float* trackPeaks, int tap,
+                      float* tapL, float* tapR);
+
+    RouteBuffers rb_;
 };
 
 }  // namespace daw
