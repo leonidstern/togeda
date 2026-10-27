@@ -9,6 +9,8 @@
 #include <string>
 #include <vector>
 
+#include <nlohmann/json.hpp>
+
 #include "Host.h"
 
 namespace Steinberg {
@@ -17,9 +19,13 @@ class IPlugView;
 
 namespace bridge {
 
-// `dataDir` keeps the scan cache and the crash marker; `extraDirs` are
-// searched for .vst3 bundles besides the system folders (tests).
+// `dataDir` keeps the scan cache; `extraDirs` are searched for .vst3 bundles
+// besides the system folders (tests).
 std::unique_ptr<Host> makeVst3Host(std::filesystem::path dataDir, std::vector<std::string> extraDirs);
+
+// Loads one bundle in this process and lists its effects: the scan helper's
+// work (Scan.h), never called in the bridge itself.
+nlohmann::json vst3ScanFile(const std::string& path);
 
 // Native editor window (macOS: mac/Vst3Editor.mm; elsewhere none yet).
 // Attaches the view, follows its resize requests; `onClose` runs when the

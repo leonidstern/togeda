@@ -8,16 +8,22 @@
 #include <string>
 #include <vector>
 
+#include <nlohmann/json.hpp>
+
 #include "Host.h"
 
 namespace bridge {
 
-// `dataDir` keeps the scan cache and the crash marker; `extraDirs` are
-// searched for .clap plug-ins besides the system folders (tests). CLAP
-// plug-ins ask the host to call them back on the main thread: `postMain`
-// does that. Create the host on the main thread.
+// `dataDir` keeps the scan cache; `extraDirs` are searched for .clap
+// plug-ins besides the system folders (tests). CLAP plug-ins ask the host to
+// call them back on the main thread: `postMain` does that. Create the host on
+// the main thread.
 std::unique_ptr<Host> makeClapHost(std::filesystem::path dataDir, std::vector<std::string> extraDirs,
                                    std::function<void(std::function<void()>)> postMain);
+
+// Loads one file in this process and lists its audio effects: the scan
+// helper's work (Scan.h), never called in the bridge itself.
+nlohmann::json clapScanFile(const std::string& path);
 
 // Native editor window (macOS: mac/ClapEditor.mm; elsewhere none yet). The
 // window calls `attach` with its content view (an NSView) and closes again

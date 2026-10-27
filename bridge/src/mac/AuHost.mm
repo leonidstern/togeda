@@ -410,7 +410,7 @@ class AuHost final : public Host {
 public:
     std::string format() const override { return "AU"; }
 
-    std::vector<PluginDesc> list() override {
+    std::vector<PluginDesc> list(const std::atomic<bool>&) override {
         std::vector<PluginDesc> out;
         AVAudioUnitComponentManager* m = [AVAudioUnitComponentManager sharedAudioUnitComponentManager];
         for (OSType type : {kAudioUnitType_Effect, kAudioUnitType_MusicEffect}) {

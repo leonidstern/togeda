@@ -3,6 +3,7 @@
 #include <mbedtls/base64.h>
 
 #include <chrono>
+#include <cstring>
 #include <csignal>
 #include <fstream>
 #include <spawn.h>
@@ -11,6 +12,10 @@
 #include <sys/wait.h>
 #include <thread>
 #include <unistd.h>
+
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
 
 extern char** environ;
 
@@ -39,7 +44,7 @@ bool writeFile(const fs::path& p, const std::string& data, bool privateFile) {
     return !ec;
 }
 
-int runProcess(const std::vector<std::string>& argv, int timeoutMs) {
+int runProcess(const std::vector<std::string>& argv, int timeoutMs, const std::atomic<bool>* cancel) {
     std::vector<char*> args;
     for (const auto& a : argv) args.push_back(const_cast<char*>(a.c_str()));
     args.push_back(nullptr);
@@ -49,15 +54,31 @@ int runProcess(const std::vector<std::string>& argv, int timeoutMs) {
     for (;;) {
         int status = 0;
         const pid_t r = waitpid(pid, &status, WNOHANG);
-        if (r == pid) return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+        if (r == pid) return WIFEXITED(status) ? WEXITSTATUS(status) : WIFSIGNALED(status) ? -2 : -1;
         if (r < 0) return -1;
-        if (std::chrono::steady_clock::now() > deadline) {
+        if (std::chrono::steady_clock::now() > deadline || (cancel && *cancel)) {
             kill(pid, SIGKILL);
             waitpid(pid, &status, 0);
             return -1;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
     }
+}
+
+std::string selfPath() {
+#ifdef __APPLE__
+    uint32_t size = 0;
+    _NSGetExecutablePath(nullptr, &size);
+    std::string p(size, '\0');
+    if (_NSGetExecutablePath(p.data(), &size) != 0) return {};
+    p.resize(std::strlen(p.c_str()));
+#else
+    std::error_code ec;
+    std::string p = fs::read_symlink("/proc/self/exe", ec).string();
+#endif
+    std::error_code ec2;
+    const auto canon = fs::canonical(p, ec2);
+    return ec2 ? p : canon.string();
 }
 
 std::string base64Encode(const uint8_t* data, size_t n) {

@@ -213,8 +213,12 @@ try {
   const ready = await b.msg("ready");
   ok(ready.mac === hmac(`bridge|${nonce}|${h2.nonce}`), "token auth, and the bridge proves it knows the token");
 
+  // Plug-in files are read in helper processes after start-up; the list grows
+  // as each format is done and says so until the last one is.
   b.send({ t: "plugins" });
-  const list = (await b.msg("plugins")).list;
+  let plugins = await b.msg("plugins");
+  while (plugins.scanning) plugins = await b.msg("plugins");
+  const list = plugins.list;
   const ids = list.map((p) => p.id);
   console.log(`  ${list.length} plug-ins`);
 

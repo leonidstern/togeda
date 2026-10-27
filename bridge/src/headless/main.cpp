@@ -22,6 +22,7 @@
 #include <sstream>
 
 #include "Bridge.h"
+#include "Scan.h"
 #ifdef DAW_BRIDGE_VST3
 #include "Vst3Host.h"
 #endif
@@ -73,8 +74,9 @@ void post(std::function<void()> fn) {
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
     using namespace bridge;
+    if (int rc = 0; runScanHelper(argc, argv, rc)) return rc;  // a scan helper (Scan.h)
     BridgeOptions o;
     o.dataDir = env("DAW_BRIDGE_DATA", "bridge-data");
     o.port = std::stoi(env("DAW_BRIDGE_PORT", "47800"));

@@ -148,7 +148,7 @@ bool Bridge::start() {
         if (platform_.changed) platform_.changed();
         return false;
     }
-    catalog();
+    startScan();
     lastCpuMs_ = cpuMs();
     lastCpuWall_ = nowMs();
     ticker_ = std::thread([this, onMain] {
@@ -165,6 +165,8 @@ bool Bridge::start() {
 
 void Bridge::stop() {
     quit_ = true;
+    scanCancel_ = true;  // helpers are killed; the scan thread ends within ~20 ms
+    if (scanner_.joinable()) scanner_.join();
     if (ticker_.joinable()) ticker_.join();
     if (server_) server_->stop();
     server_.reset();
@@ -195,8 +197,7 @@ void Bridge::forgetPairings() {
 }
 
 void Bridge::rescan() {
-    catalogLoaded_ = false;
-    catalog();
+    startScan();
     if (platform_.changed) platform_.changed();
 }
 
@@ -222,7 +223,7 @@ void Bridge::sendPlugins(const Session& s) {
         if (formatShown(d.format))
             list.push_back({{"id", d.id}, {"format", d.format}, {"name", d.name}, {"vendor", d.vendor},
                             {"version", d.version}, {"category", d.category}, {"tags", d.tags}});
-    send(s, {{"t", "plugins"}, {"list", list}});
+    send(s, {{"t", "plugins"}, {"list", list}, {"scanning", scanning_}});
 }
 
 bool Bridge::trustForSafari(std::string& error) {
@@ -272,23 +273,45 @@ void Bridge::saveState() const {
 
 // ---------- Plug-ins ----------
 
-std::vector<PluginDesc> Bridge::catalog() {
-    if (!catalogLoaded_) {
-        catalog_.clear();
-        for (auto& h : hosts_) {
-            auto l = h->list();
-            catalog_.insert(catalog_.end(), l.begin(), l.end());
+void Bridge::startScan() {
+    if (scanning_ || hosts_.empty()) return;
+    if (scanner_.joinable()) scanner_.join();  // the last scan has finished
+    scanning_ = true;
+    scanCancel_ = false;
+    std::weak_ptr<bool> alive = alive_;
+    scanner_ = std::thread([this, alive] {
+        for (size_t i = 0; i < hosts_.size() && !scanCancel_; ++i) {
+            auto list = hosts_[i]->list(scanCancel_);
+            if (scanCancel_) return;
+            platform_.postMain([this, alive, format = hosts_[i]->format(), list = std::move(list),
+                                last = i + 1 == hosts_.size()] {
+                if (auto a = alive.lock(); !a || !*a) return;
+                catalog_.erase(std::remove_if(catalog_.begin(), catalog_.end(),
+                                              [&](const PluginDesc& d) { return d.format == format; }),
+                               catalog_.end());
+                catalog_.insert(catalog_.end(), list.begin(), list.end());
+                std::sort(catalog_.begin(), catalog_.end(), [](const PluginDesc& a, const PluginDesc& b) {
+                    return a.vendor != b.vendor ? a.vendor < b.vendor : a.name < b.name;
+                });
+                if (last) scanning_ = false;
+                publishCatalog();
+            });
         }
-        std::sort(catalog_.begin(), catalog_.end(), [](const PluginDesc& a, const PluginDesc& b) {
-            return a.vendor != b.vendor ? a.vendor < b.vendor : a.name < b.name;
-        });
-        catalogLoaded_ = true;
+    });
+}
+
+void Bridge::publishCatalog() {
+    for (auto& [id, s] : sessions_) {
+        if (!s->authed) continue;
+        sendPlugins(*s);
+        std::vector<std::string> tracks;
+        for (const auto& [track, t] : s->tracks) tracks.push_back(track);
+        for (const auto& track : tracks) applyChain(s, track);  // slots that waited for the scan
     }
-    return catalog_;
+    if (platform_.changed) platform_.changed();
 }
 
 const PluginDesc* Bridge::findPlugin(const std::string& id) {
-    catalog();
     for (const auto& d : catalog_)
         if (d.id == id) return &d;
     return nullptr;
@@ -392,7 +415,7 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
     if (!s.authed) return fail("unauthenticated");
 
     if (t == "plugins" || t == "scan") {
-        if (t == "scan") catalogLoaded_ = false;
+        if (t == "scan") startScan();  // its lists follow as each format is done
         sendPlugins(s);
         if (platform_.changed) platform_.changed();
         return;
@@ -639,7 +662,7 @@ void Bridge::applyChain(const SessionPtr& sp, const std::string& track) {
             st["editor"] = slot->plugin->hasEditor();
             if (ts.stateFailed.count(key)) st["warning"] = "Saved settings did not load; using defaults.";
         } else if (!desc) {
-            st["status"] = "missing";
+            st["status"] = scanning_ ? "loading" : "missing";  // it may not be listed yet
         } else if (auto e = ts.errors.find(key); e != ts.errors.end()) {
             st["status"] = "failed";
             st["error"] = e->second;
@@ -798,6 +821,7 @@ BridgeStatus Bridge::status() const {
     st.error = error_;
     st.code = code_;
     st.tls = identity_ != nullptr;
+    st.scanning = scanning_;
     st.plugins = int(std::count_if(catalog_.begin(), catalog_.end(),
                                    [this](const PluginDesc& d) { return formatShown(d.format); }));
     st.pairings = int(pairings_.size());

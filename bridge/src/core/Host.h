@@ -4,6 +4,7 @@
 // the end-to-end tests (TestHost.cpp).
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -77,7 +78,10 @@ class Host {
 public:
     virtual ~Host() = default;
     virtual std::string format() const = 0;
-    virtual std::vector<PluginDesc> list() = 0;
+    // What is installed. Runs on the bridge's scan thread, never the main
+    // thread: formats that must open plug-in files do so in helper processes
+    // (Scan.h). Return early when `cancel` turns true (the bridge is quitting).
+    virtual std::vector<PluginDesc> list(const std::atomic<bool>& cancel) = 0;
     // Main thread. `done` may run on any thread, with a plug-in or an error.
     virtual void create(const std::string& id, double rate, int maxFrames,
                         std::function<void(std::unique_ptr<Plugin>, std::string error)> done) = 0;

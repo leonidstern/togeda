@@ -40,6 +40,7 @@ export class BridgeClient {
   url = "";
   version = "";
   plugins: PluginInfo[] = [];
+  scanning = false;                        // the bridge is still reading installed plug-ins; the list grows
   chains = new Map<string, { stream: number; latency: number; slots: SlotStatus[] }>();
   params = new Map<string, Param[]>();     // "track|key"
   editors = new Set<string>();             // "track|key" with an open native window
@@ -167,6 +168,7 @@ export class BridgeClient {
       }
       case "plugins":
         this.plugins = msg.list;
+        this.scanning = msg.scanning ?? false;
         return this.onChange();
       case "chain": {
         this.chains.set(msg.track, { stream: msg.stream, latency: msg.latency, slots: msg.slots });

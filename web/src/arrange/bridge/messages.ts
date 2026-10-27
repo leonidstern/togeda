@@ -22,7 +22,7 @@ const message = z.discriminatedUnion("t", [
   z.object({ t: z.literal("hello"), nonce: id, version: z.optional(str) }),
   z.object({ t: z.literal("paired"), id, token: id }),
   z.object({ t: z.literal("ready"), mac: z.optional(id) }),
-  z.object({ t: z.literal("plugins"), list: z.array(plugin).check(z.maxLength(20_000)) }),
+  z.object({ t: z.literal("plugins"), list: z.array(plugin).check(z.maxLength(20_000)), scanning: z.optional(z.boolean()) }),
   z.object({ t: z.literal("chain"), track: id, stream: z.int(), latency: num, slots: z.array(slot).check(z.maxLength(256)) }),
   z.object({ t: z.literal("latency"), track: id, samples: num }),
   z.object({ t: z.literal("params"), track: id, key: id, list: z.array(param).check(z.maxLength(4000)) }),

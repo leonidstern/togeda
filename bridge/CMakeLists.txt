@@ -116,6 +116,7 @@ add_library(daw_bridge_core STATIC
   src/core/Cert.cpp
   src/core/Server.cpp
   src/core/TestHost.cpp
+  src/core/Scan.cpp
   src/core/Util.cpp)
 target_include_directories(daw_bridge_core PUBLIC src/core)
 target_link_libraries(daw_bridge_core PUBLIC mbedtls mbedx509 mbedcrypto nlohmann_json::nlohmann_json)
