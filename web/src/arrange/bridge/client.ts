@@ -7,7 +7,7 @@
 // https pages), so we try wss first; Chrome can fall back to ws.
 
 import type { DawArrange } from "../engine";
-import type { FxParamInfo, FxSlot, Model } from "../model";
+import { fxOff, type FxParamInfo, type FxSlot, type Model } from "../model";
 import type { BridgeMessage } from "./messages";
 import type { FromWorker, LinkStats, ToWorker } from "./worker";
 
@@ -275,11 +275,11 @@ export class BridgeClient {
     const want = new Map<string, string>();
     for (const t of model.allTracks()) { // returns run plug-ins too (ENG-24)
       if (!t.fx.length) continue;
-      const sig = JSON.stringify(t.fx.map((s) => [s.key, s.plugin, s.bypass]));
+      const sig = JSON.stringify(t.fx.map((s) => [s.key, s.plugin, fxOff(t, s)])); // off with its rack too
       want.set(t.id, sig);
       if (this.sent.get(t.id) === sig) continue;
       this.send({ t: "chain", track: t.id, trackName: t.name, project, projectName, rate: 48000,
-        slots: t.fx.map((s: FxSlot) => ({ key: s.key, plugin: s.plugin, bypass: s.bypass, state: s.state, by: s.by, params: s.params })) });
+        slots: t.fx.map((s: FxSlot) => ({ key: s.key, plugin: s.plugin, bypass: fxOff(t, s), state: s.state, by: s.by, params: s.params })) });
     }
     this.syncValues(model);
     for (const id of this.sent.keys()) {

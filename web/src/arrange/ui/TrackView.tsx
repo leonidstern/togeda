@@ -9,7 +9,8 @@ import { Button, Menu, MenuItem, MenuTrigger, Popover } from "react-aria-compone
 import { Checkbox, cx, fieldClass, Push } from "../../ui/kit";
 import { TRACK } from "../../palette";
 import type { Param, SlotStatus } from "../bridge/client";
-import type { FxSlot, Track } from "../model";
+import type { FxRack, FxSlot, Track } from "../model";
+import { keyLabel } from "../keys";
 import { fmtPan } from "../values";
 import { Pan, Volume } from "./Controls";
 import { Knob } from "./Knob";
@@ -133,20 +134,111 @@ function TrackProps({ t }: { t: Track }) {
   );
 }
 
+/** The chain as Track View shows it: single slots, and racks with their slots. */
+function units(t: Track) {
+  const out: { rack: FxRack | null; slots: FxSlot[] }[] = [];
+  for (const s of t.fx) {
+    const rack = s.rack ? t.racks.find((r) => r.id === s.rack) ?? null : null;
+    const last = out.at(-1);
+    if (rack && last?.rack === rack) last.slots.push(s);
+    else out.push({ rack, slots: [s] });
+  }
+  return out;
+}
+
+/** Device title bars: a click selects (Shift or Cmd adds), as in Live; buttons in them don't. */
+function selectOnClick(act: ReturnType<typeof useApp>["act"], unit: string) {
+  return (e: React.MouseEvent) => {
+    if ((e.target as HTMLElement).closest("button, input")) return;
+    act.selectFx(unit, e.shiftKey || e.metaKey || e.ctrlKey);
+  };
+}
+
+/** A rack (model.ts FxRack): its title bar, then its devices, or their names when folded. */
+function Rack({ t, rack, slots }: { t: Track; rack: FxRack; slots: FxSlot[] }) {
+  const { model, canEdit, act, st } = useApp();
+  const [name, setName] = useState<string | null>(null);
+  const edit = canEdit();
+  const unit = `rack:${rack.id}`;
+  const sel = st.fxSel.includes(unit);
+  const first = t.fx.indexOf(slots[0]);
+  const i = units(t).findIndex((u) => u.rack?.id === rack.id), count = units(t).length;
+  const commit = () => { const v = name?.trim(); if (v && v !== rack.name) model.setRack(t.id, rack.id, { name: v.slice(0, 64) }); setName(null); };
+  return (
+    <div data-fx-rack={rack.id} role="group" aria-label={rack.name} className="flex flex-col bg-head shadow-[inset_0_0_0_1px_var(--color-sel)]"
+      {...(rack.folded ? { "data-fx-at": first } : {})}>
+      <div className={cx("h-5 flex-none flex items-center gap-1 pr-0.5", sel ? "bg-accent/35" : "bg-ctl", edit && "cursor-grab")}
+        draggable={edit && name === null} onClick={selectOnClick(act, unit)}
+        onDragStart={(e) => {
+          e.dataTransfer.setData(DRAG.fx, `${t.id}|${unit}`);
+          e.dataTransfer.effectAllowed = "move";
+          const card = e.currentTarget.parentElement;
+          if (card) e.dataTransfer.setDragImage(card, e.nativeEvent.offsetX, e.nativeEvent.offsetY);
+        }}>
+        <Button aria-label={rack.bypass ? `Turn on ${rack.name}` : `Turn off ${rack.name}`} aria-pressed={!rack.bypass} isDisabled={!edit}
+          onPress={() => model.setRack(t.id, rack.id, { bypass: !rack.bypass })}
+          className="size-5 grid place-items-center flex-none outline-none data-focus-visible:outline-2 data-focus-visible:outline-accent">
+          <i className={cx("block size-2.5", rack.bypass ? "shadow-[inset_0_0_0_1.5px_var(--color-text3)]" : "bg-accent")} />
+        </Button>
+        <Button aria-label={rack.folded ? `Unfold ${rack.name}` : `Fold ${rack.name}`} aria-expanded={!rack.folded}
+          onPress={() => model.setRack(t.id, rack.id, { folded: !rack.folded })}
+          className="h-5 w-4 grid place-items-center flex-none text-text2 outline-none data-focus-visible:outline-2 data-focus-visible:outline-accent">
+          <Icon name="chevron" className={rack.folded ? "-rotate-90" : ""} />
+        </Button>
+        {name !== null
+          ? <input autoFocus value={name} aria-label="Rack name" className={cx(fieldClass, "h-4 text-[11px] px-1 flex-1 min-w-0")}
+              onChange={(e) => setName(e.target.value)} onBlur={commit}
+              onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") commit(); if (e.key === "Escape") setName(null); }} />
+          : <span className="text-[11px] font-medium flex-1 min-w-0 whitespace-nowrap" onDoubleClick={() => { if (edit) setName(rack.name); }}>{rack.name}</span>}
+        {rack.bypass && <span className="text-[10px] leading-[14px] px-1 border border-sel text-text2 flex-none">Off</span>}
+        <MenuTrigger>
+          <Button aria-label={`More for ${rack.name}`} className="h-5 w-5 grid place-items-center text-text2 hover:bg-sel outline-none data-focus-visible:outline-2 data-focus-visible:outline-accent"><Dots /></Button>
+          <Popover className="min-w-[180px] p-[5px] rounded-lg bg-sheet outline-none shadow-[0_10px_30px_rgba(0,0,0,0.55),inset_0_0_0_1px_rgba(255,255,255,0.1)]">
+            <Menu className="outline-none" disabledKeys={edit ? [...(i === 0 ? ["left"] : []), ...(i === count - 1 ? ["right"] : [])] : ["left", "right", "rename", "ungroup", "remove"]}
+              onAction={(k) => {
+                if (k === "left" || k === "right") model.moveRack(t.id, rack.id, k === "left" ? -1 : 1);
+                if (k === "rename") setName(rack.name);
+                if (k === "ungroup") act.ungroupFx(unit);
+                if (k === "remove") model.removeRack(t.id, rack.id);
+              }}>
+              <MenuItem id="left" className={menuItem}>Move Left</MenuItem>
+              <MenuItem id="right" className={menuItem}>Move Right</MenuItem>
+              <MenuItem id="rename" className={menuItem}>Rename…</MenuItem>
+              <MenuItem id="ungroup" className={menuItem}><span className="flex-1">Ungroup</span><span className="text-text3 ml-4">{keyLabel("Mod+Shift+G")}</span></MenuItem>
+              <MenuItem id="remove" className={cx(menuItem, "text-red")}>Remove {rack.name} and Its Plug-ins</MenuItem>
+            </Menu>
+          </Popover>
+        </MenuTrigger>
+      </div>
+      {rack.folded
+        ? <ul className="m-0 px-2 py-1.5 list-none flex flex-col gap-0.5 text-[11px] text-text2 w-[140px]">
+            {slots.map((s) => <li key={s.key} className={cx(s.bypass && "text-text3")}>{s.name}{s.bypass ? " (off)" : ""}</li>)}
+          </ul>
+        : <div className={cx("flex-1 flex items-stretch gap-px bg-line", rack.bypass && "opacity-55")}>
+            {slots.map((s) => <Card key={s.key} t={t} s={s} />)}
+          </div>}
+    </div>
+  );
+}
+
 function Chain({ t }: { t: Track }) {
-  const { bridge, canEdit, model, fxPanel } = useApp();
+  const { bridge, canEdit, model, fxPanel, act } = useApp();
   const box = useRef<HTMLDivElement>(null);
   const [at, setAt] = useState<{ i: number; x: number } | null>(null); // where a dragged plug-in would go
   // Drop a plug-in from the browser into the chain, or drag a card by its title
   // bar to another place, as in Live's device view.
   const accepts = (dt: DataTransfer) => canEdit() && (dt.types.includes(DRAG.plugin) || dt.types.includes(DRAG.fx));
-  /** The slot index under `x`, and where its marker goes in the chain's own coordinates. */
+  /**
+   * The chain index under `x`, and where its marker goes in the chain's own
+   * coordinates. Each card is a place; a folded rack is one place standing
+   * for all its slots (data-fx-at: its first slot's index).
+   */
   const dropAt = (x: number) => {
     const el = box.current!, b = el.getBoundingClientRect();
-    const slots = [...el.querySelectorAll<HTMLElement>("[data-fx-slot]")].map((s) => s.getBoundingClientRect());
-    const found = slots.findIndex((r) => x < r.left + r.width / 2);
-    const i = found < 0 ? slots.length : found;
-    const edge = slots[i]?.left ?? slots.at(-1)?.right ?? b.left + 8;
+    const places = [...el.querySelectorAll<HTMLElement>("[data-fx-at]")].map((s) => ({ r: s.getBoundingClientRect(), at: Number(s.dataset.fxAt) }));
+    const found = places.findIndex((p) => x < p.r.left + p.r.width / 2);
+    const i = found < 0 ? t.fx.length : places[found].at;
+    const edge = found < 0 ? places.at(-1)?.r.right ?? b.left + 8 : places[found].r.left;
     return { i, x: edge - b.left + el.scrollLeft };
   };
   return (
@@ -162,16 +254,20 @@ function Chain({ t }: { t: Track }) {
         const p = id && bridge.plugins.find((x) => x.id === id);
         if (p) fxPanel.insert(p, t.id, i);
         else if (moved) {
-          const [track, key] = moved.split("|");
+          const [track, unit] = moved.split("|");
           if (track !== t.id) return; // another track's chain: not yet
-          const from = t.fx.findIndex((s) => s.key === key);
-          model.placeFx(t.id, key, from >= 0 && from < i ? i - 1 : i); // the slot itself no longer counts
+          // a slot, or a rack's slots: they no longer count where they were
+          const before = t.fx.slice(0, i).filter((s) => (unit.startsWith("rack:") ? s.rack === unit.slice(5) : s.key === unit)).length;
+          model.placeUnit(t.id, unit, i - before);
         }
-      }}>
+      }}
+      onClick={(e) => { if (!(e.target as HTMLElement).closest("[data-fx-slot], [data-fx-rack]")) act.selectFx(null); }}>
       {t.fx.length > 0 && (
         // Devices sit edge to edge with 1 px between them, as in Live.
         <div className="flex items-stretch gap-px bg-line border border-line flex-none">
-          {t.fx.map((s, i) => <Card key={s.key} t={t} s={s} i={i} status={bridge.chains.get(t.id)?.slots.find((x) => x.key === s.key)} />)}
+          {units(t).map((u) => u.rack
+            ? <Rack key={u.rack.id} t={t} rack={u.rack} slots={u.slots} />
+            : <Card key={u.slots[0].key} t={t} s={u.slots[0]} />)}
         </div>
       )}
       {at && <div className="absolute top-2 bottom-2 w-0.5 -ml-px rounded bg-accent pointer-events-none z-10" style={{ left: at.x }} />}
@@ -186,9 +282,12 @@ const SHAPES = { bell: "Bell", lshelf: "Low shelf", hshelf: "High shelf", lcut: 
 /** The band an EQ opens on: the one doing the most. */
 const loudest = (bands: { g: number }[]) => bands.reduce((best, b, i) => (Math.abs(b.g) > Math.abs(bands[best].g) ? i : best), 0);
 
-function Card({ t, s, i, status }: { t: Track; s: FxSlot; i: number; status: SlotStatus | undefined }) {
-  const { bridge, model, canEdit, fxPanel } = useApp();
+function Card({ t, s }: { t: Track; s: FxSlot }) {
+  const { bridge, model, canEdit, fxPanel, act, st } = useApp();
+  const status: SlotStatus | undefined = bridge.chains.get(t.id)?.slots.find((x) => x.key === s.key);
   const edit = canEdit();
+  const i = t.fx.indexOf(s);
+  const picked = st.fxSel.includes(s.key);
   const ready = bridge.state === "ready";
   const ok = ready && status?.status === "ok";
   const warn = ready && !!status && status.status !== "ok" && status.status !== "loading";
@@ -211,9 +310,10 @@ function Card({ t, s, i, status }: { t: Track; s: FxSlot; i: number; status: Slo
   // As wide as its knobs (up to four across), as Live's devices are.
   const cols = pic ? 4 : Math.min(4, Math.max(3, shown.length));
   return (
-    <div data-fx-slot={s.key} role="group" aria-label={s.name} style={{ width: cols * 56 + 12 }}
+    <div data-fx-slot={s.key} data-fx-at={i} role="group" aria-label={s.name} style={{ width: cols * 56 + 12 }}
       className={cx("bg-head flex flex-col overflow-hidden", warn && "shadow-[inset_0_0_0_1px_rgba(255,159,10,0.6)]")}>
-      <div className={cx("h-5 flex-none flex items-center gap-1 pr-0.5 bg-seg", edit && "cursor-grab")} data-info={`${s.name} · ${s.vendor} · ${s.format}`} draggable={edit}
+      <div className={cx("h-5 flex-none flex items-center gap-1 pr-0.5", picked ? "bg-accent/35" : "bg-seg", edit && "cursor-grab")} data-info={`${s.name} · ${s.vendor} · ${s.format}`} draggable={edit}
+        onClick={selectOnClick(act, s.key)}
         onDragStart={(e) => { // drag the title bar to move the device (Chain takes the drop)
           e.dataTransfer.setData(DRAG.fx, `${t.id}|${s.key}`);
           e.dataTransfer.effectAllowed = "move";
@@ -232,10 +332,19 @@ function Card({ t, s, i, status }: { t: Track; s: FxSlot; i: number; status: Slo
         <MenuTrigger>
           <Button aria-label={`More for ${s.name}`} className="h-5 w-5 grid place-items-center text-text2 hover:bg-ctl outline-none data-focus-visible:outline-2 data-focus-visible:outline-accent"><Dots /></Button>
           <Popover className="min-w-[180px] p-[5px] rounded-lg bg-sheet outline-none shadow-[0_10px_30px_rgba(0,0,0,0.55),inset_0_0_0_1px_rgba(255,255,255,0.1)]">
-            <Menu className="outline-none" disabledKeys={[...(i === 0 || !edit ? ["left"] : []), ...(i === t.fx.length - 1 || !edit ? ["right"] : []), ...(edit ? [] : ["remove"])]}
-              onAction={(k) => { if (k === "left") model.moveFx(t.id, s.key, -1); if (k === "right") model.moveFx(t.id, s.key, 1); if (k === "remove") model.removeFx(t.id, s.key); }}>
+            <Menu className="outline-none" disabledKeys={[...(i === 0 || !edit ? ["left"] : []), ...(i === t.fx.length - 1 || !edit ? ["right"] : []), ...(edit ? [] : ["remove", "group", "ungroup"])]}
+              onAction={(k) => {
+                // one place left or right; past a rack's edge it leaves the rack or joins the one next to it
+                if (k === "left") model.placeUnit(t.id, s.key, i - 1);
+                if (k === "right") model.placeUnit(t.id, s.key, i + 1);
+                if (k === "group") act.groupFx(s.key);
+                if (k === "ungroup") act.ungroupFx(s.key);
+                if (k === "remove") model.removeFx(t.id, s.key);
+              }}>
               <MenuItem id="left" className={menuItem}>Move Left</MenuItem>
               <MenuItem id="right" className={menuItem}>Move Right</MenuItem>
+              <MenuItem id="group" className={menuItem}><span className="flex-1">{picked && st.fxSel.length > 1 ? "Group Selected" : "Group"}</span><span className="text-text3 ml-4">{keyLabel("Mod+G")}</span></MenuItem>
+              {s.rack && <MenuItem id="ungroup" className={menuItem}><span className="flex-1">Ungroup</span><span className="text-text3 ml-4">{keyLabel("Mod+Shift+G")}</span></MenuItem>}
               <MenuItem id="remove" className={cx(menuItem, "text-red")}>Remove {s.name}</MenuItem>
             </Menu>
           </Popover>

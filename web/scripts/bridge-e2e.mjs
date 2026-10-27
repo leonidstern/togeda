@@ -54,7 +54,7 @@ await until(() => __arrange.model.tracks().length >= 5);
 const drums = await page.evaluate(() => __arrange.model.tracks().find((t) => t.name === "Drums").id);
 await page.click(`.th[data-track="${drums}"] .name`);
 // Selecting a track opens its Track View; the toolbar button is only needed if it did not.
-if (!(await page.locator("[data-fx=connect]").count())) await page.click("#fx-toggle");
+if (!(await until(() => !!document.querySelector("[data-fx=connect]"), null, 2000))) await page.click("#fx-toggle");
 await page.click("[data-fx=connect]");
 ok("asks for the pairing code", await until(() => __arrange.bridge.state === "pairing"));
 await page.fill("#fx-code", CODE);
@@ -121,6 +121,32 @@ ok("saves the plug-in's settings in the project", await until((args) => {
   const s = __arrange.model.tracks().find((t) => t.id === args.id).fx.find((x) => x.key === args.key);
   return s?.state && atob(s.state).length === 5;
 }, { id: drums, key: gainKey }, 6000));
+
+// Racks, as in Live: select both devices, Cmd+G, then the rack's switch turns
+// all of it off (the soloed track is heard again, unprocessed).
+const delayKey = await page.evaluate((id) => __arrange.model.tracks().find((t) => t.id === id).fx[0].key, drums);
+await page.click(`[data-fx-slot="${delayKey}"] .nm`);
+await page.click(`[data-fx-slot="${gainKey}"] .nm`, { modifiers: ["Shift"] });
+await page.keyboard.press("Control+g");
+const rack = await page.evaluate((id) => __arrange.model.tracks().find((t) => t.id === id).racks[0], drums);
+ok("Cmd+G groups the selected devices into a rack", !!rack && await page.evaluate((args) =>
+  __arrange.model.tracks().find((t) => t.id === args.id).fx.every((s) => s.rack === args.rack), { id: drums, rack: rack?.id }));
+if (SHOTS) await page.screenshot({ path: join(SHOTS, "plugins-rack.png") });
+await page.click(`[data-fx-rack="${rack?.id}"] [aria-label^="Turn off"]`);
+await sleep(800);
+const dry = await peak();
+ok("the rack's switch turns its devices off", dry > 0.05, `peak ${dry.toFixed(3)}`);
+await page.click(`[data-fx-rack="${rack?.id}"] [aria-label^="Turn on"]`);
+await page.click(`[data-fx-rack="${rack?.id}"] [aria-label^="Fold"]`);
+ok("a folded rack lists its devices", await until((id) => {
+  const el = document.querySelector(`[data-fx-rack="${id}"]`);
+  return el && !el.querySelector("[data-fx-slot]") && el.textContent.includes("Test Delay") && el.textContent.includes("Test Gain");
+}, rack?.id));
+if (SHOTS) await page.screenshot({ path: join(SHOTS, "plugins-rack-folded.png") });
+await page.click(`[data-fx-rack="${rack?.id}"] [aria-label^="Unfold"]`);
+await page.click(`[data-fx-rack="${rack?.id}"] span.font-medium`);
+await page.keyboard.press("Control+Shift+g");
+ok("Cmd+Shift+G ungroups", await until((id) => __arrange.model.tracks().find((t) => t.id === id).racks.length === 0, drums));
 
 await page.click("#stop");
 

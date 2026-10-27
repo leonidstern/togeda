@@ -46,6 +46,7 @@ export type LocalState = {
   sidebar: boolean;
   mixer: boolean;
   fx: boolean;                               // Detail View shows the selected track (Track View), else the clip
+  fxSel: string[];                           // devices selected in Track View: slot keys, or "rack:<id>"
   clock: "bars" | "time";
   liveVol: Map<string, number>;              // fader drags: heard live, saved on release (ENG-113)
   livePan: Map<string, number>;
@@ -148,6 +149,10 @@ export type Ctx = {
     setLatency(mode: LatencyMode): void;
     closeImportReport(): void;
     trackMenu(track: string, x: number, y: number): void;
+    /** Track View's devices (Live's racks): select one (`add`: Shift or Cmd held), group the selection (Cmd+G), ungroup (Cmd+Shift+G). */
+    selectFx(unit: string | null, add?: boolean): void;
+    groupFx(only?: string): void;
+    ungroupFx(only?: string): void;
     /** Drops a volume, pan or send drag's live value (Esc): back to what is written. */
     dropLive(key: string): void;
     /** One track's height, or every track's (null); written to this browser on commit. */

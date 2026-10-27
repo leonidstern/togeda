@@ -99,6 +99,7 @@ const st: LocalState = {
   sidebar: true,
   mixer: false,
   fx: false,
+  fxSel: [],
   clock: "bars",
   liveVol: new Map<string, number>(),
   livePan: new Map<string, number>(),
@@ -230,6 +231,12 @@ const ctx: Ctx = {
     audition: toggleAudition,
     openFx(id) { st.selectedTrack = id; st.fx = true; st.mixer = false; invalidate(); },
     selectTrack(id) { st.selectedTrack = id; st.fx = true; invalidate(); }, // as in Live: a track header shows its devices
+    selectFx(unit, add = false) {
+      st.fxSel = !unit ? [] : !add ? [unit] : st.fxSel.includes(unit) ? st.fxSel.filter((u) => u !== unit) : [...st.fxSel, unit];
+      ui.bump();
+    },
+    groupFx: groupFx,
+    ungroupFx: ungroupFx,
     rename(id, name) { if (canEdit()) model.setTrack(id, { name }); },
     volume: setVolume,
     dropLive(key) { st.liveVol.delete(key); st.livePan.delete(key); dirtyEngine = true; invalidate(false); ui.bump(); },
@@ -1519,6 +1526,30 @@ function renameClip(id: string) {
 }
 function editInPlace(e: NonNullable<LocalState["inlineEdit"]>) { closeMenu(); st.inlineEdit = e; ui.bump(); }
 const selected = () => model.tracks().find((t) => t.id === st.selectedTrack);
+
+// ---------- Racks (Track View's device groups, model.ts FxRack) ----------
+
+/** The track whose devices Track View shows, when it is open. */
+const fxTrack = () => (st.fx && !st.mixer && !st.detailHidden ? model.track(st.selectedTrack) : undefined);
+/** The slots a selection (or one unit) stands for, in chain order: a rack stands for its slots. */
+function fxUnits(t: Track, units: string[]) {
+  return t.fx.filter((s) => units.includes(s.key) || (!!s.rack && units.includes(`rack:${s.rack}`)));
+}
+function groupFx(only?: string) {
+  const t = fxTrack();
+  if (!t || !canEdit()) return;
+  const slots = fxUnits(t, only && !st.fxSel.includes(only) ? [only] : st.fxSel);
+  const id = slots.length ? model.groupFx(t.id, slots.map((s) => s.key)) : null;
+  if (id) { st.fxSel = [`rack:${id}`]; ui.bump(); }
+}
+function ungroupFx(only?: string) {
+  const t = fxTrack();
+  if (!t || !canEdit()) return;
+  const slots = fxUnits(t, only && !st.fxSel.includes(only) ? [only] : st.fxSel);
+  const racks = new Set(slots.map((s) => s.rack).filter((r): r is string => !!r));
+  for (const r of racks) model.ungroupFx(t.id, r);
+  if (racks.size) { st.fxSel = t.fx.filter((s) => s.rack && racks.has(s.rack)).map((s) => s.key); ui.bump(); }
+}
 const hasClips = () => clipIds().length > 0;
 
 commands.push(
@@ -1542,6 +1573,9 @@ commands.push(
   { id: "nudge-left", label: "Move Left by Grid", group: "Edit", keys: ["ArrowLeft"], run: () => nudge(-1), viewer: true },
   { id: "nudge-right", label: "Move Right by Grid", group: "Edit", keys: ["ArrowRight"], run: () => nudge(1), viewer: true },
 
+  { id: "group-fx", label: "Group Plug-ins", group: "Tracks", keys: ["Mod+G"], run: () => groupFx(), enabled: () => !!fxTrack() && st.fxSel.length > 0 },
+  { id: "ungroup-fx", label: "Ungroup Plug-ins", group: "Tracks", keys: ["Mod+Shift+G"], run: () => ungroupFx(),
+    enabled: () => { const t = fxTrack(); return !!t && fxUnits(t, st.fxSel).some((s) => s.rack); } },
   { id: "new-track", label: "New Audio Track", group: "Tracks", keys: ["Mod+Alt+T"], run: newTrack },
   { id: "new-return", label: "New Return Track", group: "Tracks", keys: ["Mod+Alt+R"], run: addReturn, enabled: () => model.returns().length < MAX_RETURNS },
   { id: "taller", label: "Taller Tracks", group: "View", keys: ["Alt+="], run: () => zoomTracks(1.25), viewer: true },

@@ -18,7 +18,7 @@ const strip = async (name, out, edit = (c) => c) => {
 const peerTmp = await strip("peer.ts", "./.fx-merge-peer.mjs");
 const tmp = await strip("model.ts", "./.fx-merge-model.mjs",
   (c) => c.replace(/"loro-crdt\/web"/g, '"loro-crdt"').replace(/"\.\/peer"/g, '"./.fx-merge-peer.mjs"'));
-const { Model } = await import(tmp.href);
+const { Model, fxOff } = await import(tmp.href);
 rmSync(tmp);
 rmSync(peerTmp);
 const { LoroDoc } = await import("loro-crdt");
@@ -125,6 +125,31 @@ const names = (m, t) => chain(m, t).map((s) => s.name).join(", ");
   const c = chain(a, t);
   ok("an imported chain is stored as slot maps", names(a, t) === "Delay, Reverb" && c[0].bypass && c[0].state === "QUFBQQ=="
     && a.tree.getNodeByID(t).data.get("fx") === undefined, names(a, t));
+}
+
+{
+  // Racks (FxRack): grouping, its switch, and moving slots in and out while someone else edits.
+  const { a, b, t } = pair();
+  for (const [k, n] of [["v", "EQ"], ["w", "Comp"], ["x", "Delay"], ["y", "Reverb"], ["z", "Limiter"]]) a.addFx(t, slot(k, n));
+  merge(a, b);
+  const rack = a.groupFx(t, ["w", "y"]);
+  ok("grouping pulls the slots together at the first one's place", names(a, t) === "EQ, Comp, Reverb, Delay, Limiter"
+    && chain(a, t).filter((s) => s.rack === rack).length === 2, names(a, t));
+  b.placeUnit(t, "v", 5); // meanwhile: EQ to the end
+  merge(a, b);
+  ok("a rack and a concurrent move both stay", names(a, t) === names(b, t) && names(b, t) === "Comp, Reverb, Delay, Limiter, EQ", names(b, t));
+  a.setRack(t, rack, { bypass: true });
+  merge(a, b);
+  const track = b.tracks().find((x) => x.id === t);
+  ok("the rack's switch turns its slots off for everyone", track.racks[0].bypass
+    && track.fx.filter((s) => s.rack === rack).every((s) => fxOff(track, s)) && !fxOff(track, track.fx.find((s) => s.key === "x")));
+  b.placeUnit(t, "x", 1); // Delay dropped between Comp and Reverb: joins the rack
+  ok("a slot dropped inside a rack joins it", chain(b, t).find((s) => s.key === "x").rack === rack && names(b, t) === "Comp, Delay, Reverb, Limiter, EQ", names(b, t));
+  b.placeUnit(t, `rack:${rack}`, 2); // to the end: the index counts the chain without the rack
+  ok("a rack moves as one", names(b, t) === "Limiter, EQ, Comp, Delay, Reverb", names(b, t));
+  a.ungroupFx(t, rack);
+  merge(a, b);
+  ok("ungrouping keeps the slots where they are", names(a, t) === names(b, t) && chain(b, t).every((s) => !s.rack) && b.tracks()[0].racks.length === 0, names(b, t));
 }
 
 console.log(failed ? `${failed} failed` : "all passed");
