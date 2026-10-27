@@ -17,8 +17,9 @@ void check(bool ok, const char* what) {
 }
 
 // The worker and the bridge in one: takes every sent block of the current
-// epoch, halves it and writes it back at the same stream position.
-void fakeBridge(daw::BridgeLink& b) {
+// epoch, scales it (halves by default) and writes it back at the same stream
+// position.
+void fakeBridge(daw::BridgeLink& b, float gain = 0.5f) {
     int32_t r = b.sendR.load();
     const int32_t w = b.sendW.load();
     for (; r < w; ++r) {
@@ -26,8 +27,8 @@ void fakeBridge(daw::BridgeLink& b) {
         if (s.epoch != b.epoch.load()) continue;
         for (int i = 0; i < s.frames; ++i) {
             const uint32_t at = uint32_t(s.pos + i) % daw::kBridgeRet;
-            b.retLeft[at] = s.left[i] * 0.5f;
-            b.retRight[at] = s.right[i] * 0.5f;
+            b.retLeft[at] = s.left[i] * gain;
+            b.retRight[at] = s.right[i] * gain;
         }
         int64_t cur = b.ret.load();
         const int64_t next = (int64_t(s.epoch) << 32) | uint32_t(s.pos + s.frames);
@@ -137,6 +138,138 @@ int main() {
         rig.link->resetReq = 1;
         rig.play(100, 1, false);
         check(rig.link->epoch == e + 1 && rig.link->resetReq == 0, "reset request starts a new epoch");
+    }
+
+    {
+        // A return with plug-ins, fed by a bridged track's pre-fader send: the
+        // return's input is the track's processed audio, aligned.
+        std::vector<float> audio(48000 * 4);
+        for (std::size_t i = 0; i < audio.size(); ++i) audio[i] = std::sin(float(i) * 0.01f) * 0.5f;
+        daw::Snapshot snap;
+        snap.sources.push_back({audio.data(), int64_t(audio.size()), 1});
+        snap.tracks.resize(3);
+        snap.tracks[0].link = 0;         // bridged track: x0.5
+        snap.tracks[0].send[0] = 1.0f;
+        snap.tracks[0].sendPre[0] = true;
+        snap.tracks[0].gain = 0.5f;      // a pre send ignores the fader
+        snap.tracks[1].send[0] = 0.5f;   // plain track, post send
+        snap.tracks[2].ret = 0;          // return A, bridged: x0.25
+        snap.tracks[2].link = 1;
+        for (int t = 0; t < 2; ++t) {
+            daw::ClipPlay c;
+            c.track = t;
+            c.length = int64_t(audio.size());
+            c.source = 0;
+            snap.clips.push_back(c);
+        }
+        snap.prepare();
+        std::unique_ptr<daw::BridgeLink[]> links(new daw::BridgeLink[2]());
+        for (int k = 0; k < 2; ++k) {
+            links[k].on = 1;
+            links[k].horizon = 14400;
+        }
+        auto streams = std::make_unique<daw::BridgeStreams>(links.get());
+        daw::Player player;
+        daw::Transport t;
+        t.playing = true;
+        t.position = 48000;
+        auto bridge = [&] {
+            fakeBridge(links[0], 0.5f);
+            fakeBridge(links[1], 0.25f);
+        };
+        std::vector<float> out;
+        int cue = 0;
+        const float* ext[3];
+        float peaks[3], master;
+        for (int q = 0; q < 600; ++q) {
+            if (q % 3 == 0) bridge();  // the worker runs every few quanta
+            float l[128], r[128];
+            if (!streams->prepare(snap, t, q == 0, 128, {}, ext, 3)) {
+                ++cue;
+                bridge();
+                continue;
+            }
+            player.process(snap, t, l, r, 128, peaks, master, ext);
+            streams->advance(128);
+            out.insert(out.end(), l, l + 128);
+        }
+        bool good = true;
+        for (std::size_t i = 0; i < out.size(); ++i) {
+            const float x = audio[48000 + i];
+            const float want = 0.5f * x * 0.5f              // track 0: processed, fader 0.5
+                               + x                          // track 1: dry, unity
+                               + 0.25f * (0.5f * x + 0.5f * x);  // return: (pre processed + post dry) x0.25
+            if (std::fabs(out[i] - want) > 1e-5f) good = false;
+        }
+        check(cue >= 1 && cue < 10, "return lane: cues, then starts");
+        check(good && links[0].dropouts == 0 && links[1].dropouts == 0,
+              "return plugs in after its tracks' plug-ins, aligned, no dropouts");
+
+        // The bridge stops: the track plays dry, the return goes silent.
+        out.clear();
+        for (int q = 0; q < 400; ++q) {
+            float l[128], r[128];
+            streams->prepare(snap, t, false, 128, {}, ext, 3);
+            player.process(snap, t, l, r, 128, peaks, master, ext);
+            streams->advance(128);
+            out.insert(out.end(), l, l + 128);
+        }
+        const float x = audio[std::size_t(t.position - 1)];
+        check(links[1].dropouts > 0 && std::fabs(out.back() - (0.5f * x + x)) < 1e-5f,
+              "a stalled return is silent while its tracks play dry");
+    }
+
+    {
+        // Same through a loop shorter than the horizon, bridge every other quantum.
+        std::vector<float> audio(48000);
+        for (std::size_t i = 0; i < audio.size(); ++i) audio[i] = std::sin(float(i) * 0.013f) * 0.5f;
+        daw::Snapshot snap;
+        snap.sources.push_back({audio.data(), int64_t(audio.size()), 1});
+        snap.tracks.resize(2);
+        snap.tracks[0].link = 0;
+        snap.tracks[0].send[0] = 1.0f;   // post send at unity
+        snap.tracks[1].ret = 0;
+        snap.tracks[1].link = 1;
+        daw::ClipPlay c;
+        c.length = int64_t(audio.size());
+        c.source = 0;
+        snap.clips.push_back(c);
+        snap.prepare();
+        std::unique_ptr<daw::BridgeLink[]> links(new daw::BridgeLink[2]());
+        for (int k = 0; k < 2; ++k) {
+            links[k].on = 1;
+            links[k].horizon = 14400;
+        }
+        auto streams = std::make_unique<daw::BridgeStreams>(links.get());
+        daw::Player player;
+        daw::Transport t;
+        t.playing = true;
+        t.position = 2000;
+        t.loop = true;
+        t.loopStart = 1000;
+        t.loopEnd = 9000;
+        std::vector<float> out;
+        const float* ext[2];
+        float peaks[2], master;
+        for (int q = 0; q < 800; ++q) {
+            if (q % 2 == 0) {
+                fakeBridge(links[0], 0.5f);
+                fakeBridge(links[1], 0.25f);
+            }
+            float l[128], r[128];
+            if (!streams->prepare(snap, t, q == 0, 128, {}, ext, 2)) continue;
+            player.process(snap, t, l, r, 128, peaks, master, ext);
+            streams->advance(128);
+            out.insert(out.end(), l, l + 128);
+        }
+        bool good = true;
+        int64_t pos = 2000;
+        for (std::size_t i = 0; i < out.size(); ++i) {
+            const float x = 0.5f * audio[std::size_t(pos)];
+            if (std::fabs(out[i] - (x + 0.25f * x)) > 1e-5f) good = false;
+            if (++pos == 9000) pos = 1000;
+        }
+        check(good && links[0].dropouts == 0 && links[1].dropouts == 0, "return lane follows the loop");
     }
     return failures ? 1 : 0;
 }

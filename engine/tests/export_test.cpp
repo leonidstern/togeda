@@ -116,6 +116,46 @@ int main() {
     check(mix.l.size() == 5500 && worst < 1e-6, "as-heard stems of unmuted tracks sum to the mix");
     check(mix.l[4000] == 0.0f, "the mix leaves the muted track out");
 
+    {
+        // Returns (ENG-24): in the mix, as their own stems, and the as-heard
+        // stems of tracks and returns sum to the mix.
+        daw::Snapshot r = s;
+        r.tracks[0].send[0] = 0.5f;        // post send to A
+        r.tracks[1].send[0] = 1.0f;        // pre send to A
+        r.tracks[1].sendPre[0] = true;
+        r.tracks[2].send[1] = 1.0f;        // muted track: sends nothing
+        daw::TrackPlay a, b;
+        a.ret = 0;
+        a.gain = 0.5f;
+        a.pan = -0.5f;
+        b.ret = 1;
+        r.tracks.push_back(a);             // track 4: return A
+        r.tracks.push_back(b);             // track 5: return B
+        check(daw::trackChannels(r, 4) == 2, "a return's stem is stereo");
+        const Pass rmix = run(r, -1, daw::StemMode::AsHeard, 0.5f);
+        const Pass ra = run(r, 4, daw::StemMode::AsHeard, 0.5f);
+        const Pass rb = run(r, 5, daw::StemMode::AsHeard, 0.5f);
+        const Pass t0 = run(r, 0, daw::StemMode::AsHeard, 0.5f);
+        const Pass t1 = run(r, 1, daw::StemMode::AsHeard, 0.5f);
+        double worst = 0;
+        for (std::size_t i = 0; i < 5500; ++i) {
+            worst = std::max(worst, double(std::fabs(rmix.l[i] - t0.l[i] - t1.l[i] - ra.l[i] - rb.l[i])));
+            worst = std::max(worst, double(std::fabs(rmix.r[i] - t0.r[i] - t1.r[i] - ra.r[i] - rb.r[i])));
+        }
+        check(worst < 1e-6, "as-heard stems of tracks and returns sum to the mix");
+        check(t0.l == h0.l && t0.r == h0.r, "a track's stem leaves its sends out");
+        bool silent = true;
+        for (float x : rb.l) silent = silent && x == 0.0f;
+        check(silent, "a muted track sends nothing to its return's stem");
+        // Return A for mixing: its input at unity. At 1500 track 0 (mono ramp,
+        // fader 0.5, hard right) sends 0.5 post; track 1 sends its pair pre.
+        const Pass fa = run(r, 4, daw::StemMode::ForMixing);
+        check(fa.channels == 2 && near(fa.l[1500], 0.25) && near(fa.r[1500], 0.5 * 0.5 * mono[500] - 0.125),
+              "for-mixing return stem: the sends at unity");
+        check(near(ra.l[1500], 0.5 * 0.5 * 0.25) && near(ra.r[1500], 0.25 * 0.5 * fa.r[1500]),
+              "as-heard return stem: its fader, pan and the master");
+    }
+
     // WAV headers and samples.
     uint8_t hdr[daw::kWavHeaderMax];
     check(daw::wavHeader(hdr, 2, 48000, daw::SampleFormat::Int24, 10) == 44, "24-bit header is 44 bytes");

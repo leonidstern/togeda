@@ -25,7 +25,7 @@ import { Media } from "./media";
 import { MediaPipeline } from "../media";
 import { ScratchRecorder } from "../media/recorder";
 import { HIGH_LATENCY_MS } from "./latency";
-import { Model, PPQ, type Clip, type Span, type Track } from "./model";
+import { MAX_RETURNS, Model, PPQ, SEND_OFF_DB, sendKey, type Clip, type Span, type Track } from "./model";
 import { BridgeClient } from "./bridge/client";
 import { createPluginPanel } from "./bridge/panel";
 import { App } from "./ui/App";
@@ -128,7 +128,7 @@ const commands: Command[] = []; // filled under "Commands" below; the panels rea
 
 const fxPanel = createPluginPanel({
   bridge, model, canEdit, toast,
-  track: () => model.tracks().find((t) => t.id === st.selectedTrack) ?? null,
+  track: () => model.track(st.selectedTrack) ?? null,
   user: () => sync.user,
 });
 const ctx: Ctx = {
@@ -169,6 +169,12 @@ const ctx: Ctx = {
     selectTrack(id) { st.selectedTrack = id; st.fx = true; invalidate(); }, // as in Live: a track header shows its devices
     rename(id, name) { if (canEdit()) model.setTrack(id, { name }); },
     volume: setVolume,
+    send: setSend,
+    sendPre(track, ret, pre) {
+      const s = model.tracks().find((t) => t.id === track)?.sends[ret];
+      if (canEdit()) model.setSend(track, ret, s?.[0] ?? SEND_OFF_DB, pre);
+    },
+    addReturn,
     pan: setPan,
     useTake(track, sec, lane) { if (canEdit()) model.chooseTake(track, sec, lane); },
     clipGain(db) { const id = st.selection[0]?.split("@")[0]; if (id && canEdit()) model.setClip(id, { gainDb: db }); },
@@ -398,7 +404,7 @@ let metersActive = false;
 const meterHold = new Map<string, number>();
 function updateMeters() {
   metersActive = false;
-  const ids = [...model.tracks().map((t) => t.id), "master"];
+  const ids = [...model.allTracks().map((t) => t.id), "master"];
   for (const id of ids) {
     const peak = engine.peak(id === "master" ? null : id);
     // Fall at 20 dB/s (PUX-125), roughly per frame.
@@ -804,7 +810,7 @@ function toggleAudition(key: string) {
   if (st.audition && !engine.playing()) play();
 }
 function toggleMute(id: string) {
-  const tr = model.tracks().find((x) => x.id === id);
+  const tr = model.track(id);
   if (tr && canEdit()) model.setTrack(tr.id, { mute: !tr.mute });
 }
 
@@ -821,6 +827,26 @@ function setVolume(id: string, db: number, commit: boolean) {
     invalidate(false);
   }
   ui.bump();
+}
+function setSend(track: string, ret: string, db: number, commit: boolean) {
+  if (!canEdit()) return;
+  const key = sendKey(track, ret);
+  if (commit) {
+    st.liveVol.delete(key);
+    model.setSend(track, ret, db, model.tracks().find((t) => t.id === track)?.sends[ret]?.[1] ?? false);
+  } else {
+    st.liveVol.set(key, db);
+    dirtyEngine = true;
+    invalidate(false);
+  }
+  ui.bump();
+}
+function addReturn() {
+  if (!canEdit()) return;
+  const id = model.addReturn();
+  if (!id) { toast(`A project has at most ${MAX_RETURNS} return tracks.`); return; }
+  st.mixer = true;
+  invalidate();
 }
 function setPan(id: string, v: number, commit: boolean) {
   if (!canEdit()) return;
@@ -975,6 +1001,7 @@ commands.push(
   { id: "nudge-right", label: "Move Right by Grid", group: "Edit", keys: ["ArrowRight"], run: () => nudge(1), viewer: true },
 
   { id: "new-track", label: "New Audio Track", group: "Tracks", keys: ["Mod+Alt+T"], run: newTrack },
+  { id: "new-return", label: "New Return Track", group: "Tracks", keys: [], run: addReturn, enabled: () => model.returns().length < MAX_RETURNS },
   { id: "track-up", label: "Select Track Above", group: "Tracks", keys: ["ArrowUp"], run: () => selectTrackBy(-1), viewer: true },
   { id: "track-down", label: "Select Track Below", group: "Tracks", keys: ["ArrowDown"], run: () => selectTrackBy(1), viewer: true },
   { id: "solo", label: "Solo Selected Track", group: "Tracks", keys: ["S"], run: () => { const t = selected(); if (t) toggleSolo(t.id); }, viewer: true },
@@ -1045,7 +1072,7 @@ function closeMenu() { if (st.menu) { st.menu = null; ui.bump(); } }
 function cmd(id: string, over: { label?: string; run?: () => void; disabled?: boolean } = {}): MenuEntry {
   const c = commands.find((x) => x.id === id)!;
   return {
-    id, label: over.label ?? c.label, keys: keyLabel(c.keys[0]), run: over.run ?? c.run,
+    id, label: over.label ?? c.label, keys: c.keys[0] ? keyLabel(c.keys[0]) : undefined, run: over.run ?? c.run,
     disabled: over.disabled ?? ((!c.viewer && !canEdit()) || (c.enabled ? !c.enabled() : false)),
   };
 }
@@ -1122,9 +1149,24 @@ function rulerMenu(tick: number): MenuEntry[] {
 }
 
 function trackMenu(id: string): MenuEntry[] {
-  const t = model.tracks().find((x) => x.id === id);
+  const t = model.track(id);
   if (!t) return [];
   const ro = !canEdit();
+  if (t.kind === "return") return [
+    { id: "rename-track", label: "Rename Return Track", disabled: ro, run: () => { st.renaming = id; ui.bump(); } },
+    "-",
+    { id: "mute", label: "Mute", checked: t.mute, disabled: ro, run: () => toggleMute(id) },
+    { id: "solo", label: "Solo", checked: st.solo.has(id), run: () => toggleSolo(id) },
+    "-",
+    { id: "plugins", label: "Plug-ins…", run: () => ctx.act.openFx(id) },
+    "-",
+    cmd("new-return"),
+    { id: "delete-track", label: "Delete Return Track", danger: true, disabled: ro, run: () => {
+      model.deleteTrack(id);
+      if (st.selectedTrack === id) st.selectedTrack = null;
+      toast(`Deleted ${t.name}. ${isMac ? "Cmd" : "Ctrl"}+Z brings it back.`);
+    } },
+  ];
   return [
     { id: "rename-track", label: "Rename Track", disabled: ro, run: () => { st.renaming = id; ui.bump(); } },
     { id: "color", label: "Colour", items: TRACK.map((c, i) => ({
@@ -1270,7 +1312,7 @@ bridge.onChange = () => {
   invalidate(false);
 };
 // A browser paired before reconnects by itself; the first time is the user's click.
-if (localStorage.getItem("daw.bridge") && model.tracks().some((t) => t.fx.length)) void bridge.connect();
+if (localStorage.getItem("daw.bridge") && model.allTracks().some((t) => t.fx.length)) void bridge.connect();
 
 // ---------- Canvas, engine, layout ----------
 

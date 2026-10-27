@@ -35,18 +35,35 @@ struct ClipPlay {
     int64_t order = 0;      // CD-28: higher plays on top where clips overlap
 };
 
+// Return tracks (ENG-24, PUX-228): up to four. A return has no clips; its
+// input is the sum of every audio track's send to it, pre-fader (after the
+// track's plug-ins) or post-fader (after volume and pan). Returns render
+// after all tracks are summed and add to the master. Return-to-return sends
+// are not supported.
+//
+// Solo (Live's rules): a soloed audio track silences the other tracks and
+// their sends, but returns stay audible so its reverb is heard. A soloed
+// return silences the other returns and every unsoloed track's own output;
+// the sends into it keep running.
+constexpr int kMaxReturns = 4;
+constexpr int kMaxTracks = 256;  // tracks and returns in one snapshot
+
 struct TrackPlay {
     float gain = 1.0f;  // linear
     float pan = 0.0f;   // -1 left .. +1 right (balance law, unity at centre)
     bool mute = false;
     bool solo = false;
     int link = -1;      // bridge link (daw/bridge.h) when the track runs through plug-ins
+    int ret = -1;       // 0..kMaxReturns-1 when this is a return track
+    float send[kMaxReturns] = {};     // linear send level to each return; 0 is off
+    bool sendPre[kMaxReturns] = {};   // pre-fader (and pre-pan) send
 };
 
 struct Snapshot {
     std::vector<TrackPlay> tracks;
     std::vector<ClipPlay> clips;
     std::vector<Source> sources;
+    float master = 1.0f;  // linear master volume, applied to the sum
 
     // Call once after filling, before handing to the audio thread: sorts
     // clips by track then order (top first), and drops the edge fade where
@@ -68,10 +85,12 @@ public:
 
     // Renders `frames` (<= kMaxBlock) into outL/outR (overwritten) and
     // advances the transport. trackPeaks (size >= tracks) and masterPeak
-    // receive the block's absolute peaks, post fader, or zero when stopped.
+    // receive the block's absolute peaks, post fader (before the master
+    // volume for tracks and returns), or zero when stopped.
     // ext (optional, size >= tracks): a track's audio for this block, already
     // processed (left at ext[t], right at ext[t] + kMaxBlock), used instead of
-    // its clips; null entries render the clips.
+    // its clips (for a return: instead of the sum of its sends); null entries
+    // render the clips.
     void process(const Snapshot& s, Transport& t, float* outL, float* outR, int frames,
                  float* trackPeaks, float& masterPeak, const float* const* ext = nullptr);
 
@@ -79,6 +98,13 @@ public:
     // from `pos` with no loop: what the bridge's plug-ins get (ENG-110).
     static void renderDry(const Snapshot& s, int track, int64_t pos, float* outL, float* outR,
                           int frames);
+
+    // A return track's input: every audio track's send to return `ret`, for
+    // `frames` (<= kMaxBlock) from `pos` with no loop. ext as in process
+    // (a bridged track's processed audio, offset 0); null entries render
+    // the clips dry. What a return's plug-ins get.
+    static void renderSends(const Snapshot& s, int ret, int64_t pos, float* outL, float* outR, int frames,
+                            const float* const* ext = nullptr);
 
 private:
     void renderSpan(const Snapshot& s, int64_t pos, float* outL, float* outR, int frames,

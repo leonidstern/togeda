@@ -7,12 +7,13 @@ import { useEffect, useRef, useState } from "react";
 import { Button, ToggleButton } from "react-aria-components";
 import { useSignal } from "../../ui/store";
 import { cx, fieldClass, Seg } from "../../ui/kit";
-import { PPQ, type Clip, type FadeShape, type Track } from "../model";
+import { MAX_RETURNS, PPQ, returnLetter, type Clip, type FadeShape, type Track } from "../model";
 import { fmtDb, fmtPan } from "../values";
 import { Fader, Pan, panLabel } from "./Controls";
 import { ClipEditor, fadesOf } from "./ClipEditor";
 import { useApp } from "./ctx";
 import { BridgeStatus, TrackView } from "./TrackView";
+import { Sends } from "./Sends";
 
 const emptyCls = "empty flex-1 grid place-items-center text-text3";
 const label = "text-text2 text-right";
@@ -56,7 +57,7 @@ function Detail() {
   const ids = st.selection.map((k) => k.split("@")[0]);
   const clip = ids.length === 1 ? model.clips().find((x) => x.id === ids[0]) : undefined;
   const track = view === "track"
-    ? model.tracks().find((t) => t.id === st.selectedTrack)
+    ? model.track(st.selectedTrack)
     : clip && model.tracks().find((t) => t.id === clip.span.t);
   const color = track ? trackColor(track) : "#98989d";
   const tpb = model.ticksPerBar();
@@ -179,10 +180,18 @@ function NumberField({ id, label, value, digits, min, max, disabled, onSet }: {
 const tb = "tb w-6 h-[18px] border-0 rounded-[5px] p-0 bg-ctl text-[10px] font-semibold grid place-items-center";
 
 function Mixer() {
-  const { model, st, trackColor } = useApp();
+  const { model, st, act, canEdit, trackColor } = useApp();
+  const returns = model.returns();
   return (
     <>
       {model.tracks().map((t) => <Strip key={t.id} id={t.id} name={t.name} color={trackColor(t)} db={st.liveVol.get(t.id) ?? t.volumeDb} pan={st.livePan.get(t.id) ?? t.pan} t={t} />)}
+      {returns.map((r, i) => <Strip key={r.id} id={r.id} name={`${returnLetter(i)} ${r.name}`} color={trackColor(r)} db={st.liveVol.get(r.id) ?? r.volumeDb} pan={st.livePan.get(r.id) ?? r.pan} t={r} />)}
+      {returns.length < MAX_RETURNS && (
+        <Button data-act="add-return" isDisabled={!canEdit()} onPress={act.addReturn} aria-label="New return track"
+          className="add-return w-[34px] flex-none rounded-[10px] border-0 bg-head/50 text-text3 text-[11px] font-semibold [writing-mode:vertical-rl] rotate-180 hover:bg-head disabled:opacity-40">
+          + Return
+        </Button>
+      )}
       <Strip id="master" name="Master" color="#e5e5e7" db={st.liveVol.get("master") ?? model.master().volumeDb} pan={null} />
     </>
   );
@@ -190,10 +199,16 @@ function Mixer() {
 
 function Strip({ id, name, color, db, pan, t }: { id: string; name: string; color: string; db: number; pan: number | null; t?: Track }) {
   const { st, act } = useApp();
+  const isReturn = t?.kind === "return";
   return (
-    <div className="strip-m w-[92px] flex-none rounded-[10px] bg-head flex flex-col items-center gap-[5px] px-1.5 py-[7px] relative overflow-hidden">
+    <div className={cx("strip-m w-[92px] flex-none rounded-[10px] bg-head flex flex-col items-center gap-[5px] px-1.5 py-[7px] relative overflow-hidden", isReturn && "return")}
+      data-strip={id} onContextMenu={t ? (ev) => { ev.preventDefault(); act.trackMenu(id, ev.clientX, ev.clientY); } : undefined}>
       <span className="bar absolute inset-x-0 top-0 h-[3px]" style={{ background: color }} />
-      <span className="nm text-[11px] font-semibold max-w-full whitespace-nowrap overflow-hidden text-ellipsis">{name}</span>
+      {isReturn
+        ? <Button className="nm border-0 bg-transparent p-0 text-text text-[11px] font-semibold max-w-full whitespace-nowrap overflow-hidden text-ellipsis hover:underline"
+            aria-label={`${name}: plug-ins`} onPress={() => act.openFx(id)}>{name}</Button>
+        : <span className="nm text-[11px] font-semibold max-w-full whitespace-nowrap overflow-hidden text-ellipsis">{name}</span>}
+      {t && <Sends t={t} />}
       <div className="h-5 flex items-center gap-1">{pan !== null && <><Pan id={id} pan={pan} /><span className={panLabel}>{fmtPan(pan)}</span></>}</div>
       <div className="fz flex-1 flex gap-2.5 items-stretch">
         <div className="vmeter flex gap-0.5" data-meter={id}>

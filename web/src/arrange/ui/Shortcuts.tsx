@@ -42,7 +42,7 @@ export function Shortcuts() {
           <section key={g}>
             <h3 className={sheetH3}>{g}</h3>
             <div className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-1">
-              {commands.filter((c) => c.group === g).map((c) => row(c.label, c.keys.map(keyLabel).join("  or  ")))}
+              {commands.filter((c) => c.group === g && c.keys.length).map((c) => row(c.label, c.keys.map(keyLabel).join("  or  ")))}
               {g === "View" && OTHER.map(([l, k]) => row(l, k))}
             </div>
           </section>

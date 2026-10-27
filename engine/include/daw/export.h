@@ -26,13 +26,17 @@ enum class SampleFormat : uint8_t { Int24 = 0, Float32 = 1 };
 int64_t exportLength(const Snapshot& s);
 
 // 1 when every clip on the track reads one channel (a mono source or a
-// picked channel, CD-11 `ch`), else 2. An empty track is mono.
+// picked channel, CD-11 `ch`), else 2. An empty track is mono; a return is
+// stereo.
 int trackChannels(const Snapshot& s, int track);
 
 // The snapshot one export pass plays, prepared. track -1 is the mix: shared
-// mute respected, solo ignored (PUX-152). track >= 0 is that track's stem,
-// alone, mute and solo ignored: ForMixing at unity and centre, AsHeard with
-// its fader, pan and the master gain. `s` is an unprepared snapshot whose
+// mute respected, solo ignored (PUX-152), returns included. track >= 0 is
+// that track's stem, alone, its own mute and solo ignored: ForMixing at
+// unity and centre, AsHeard with its fader, pan and the master gain. A
+// track's stem is its own output, without its sends; a return's stem is the
+// sends into it (other tracks' shared mutes kept), so the AsHeard stems of
+// all tracks and returns sum to the mix. `s` is an unprepared snapshot whose
 // track gains are the faders without the master.
 Snapshot exportView(const Snapshot& s, int track, StemMode mode, float masterGain);
 

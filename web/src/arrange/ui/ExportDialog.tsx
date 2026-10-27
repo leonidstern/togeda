@@ -19,7 +19,7 @@ const ok = cx("ok", box, "bg-[color-mix(in_srgb,var(--color-green)_14%,transpare
 
 export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: () => void }) {
   const { model, media } = ctx;
-  const [tracks] = useState(() => model.tracks());
+  const [tracks] = useState(() => model.allTracks());
   const [names] = useState(() => stemNames(tracks));
   const [channels] = useState(() => {
     const eng = ctx.engine.prepareExport(model, media);

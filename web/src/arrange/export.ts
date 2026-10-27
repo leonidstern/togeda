@@ -8,7 +8,7 @@
 
 import { dbToGain, type Engine } from "./engine";
 import { RATE, type Media } from "./media";
-import { PPQ, type Model, type Track } from "./model";
+import { PPQ, returnLetter, type Model, type Track } from "./model";
 
 export type ExportKind = "stems" | "mix";
 export type StemMode = "mixing" | "heard";
@@ -100,7 +100,7 @@ export async function render(ctx: ExportContext, opts: ExportOptions,
   if (frames <= 0) throw new Error("There is no audio to export.");
   if (frames > 0xffffffff / 8) throw new Error("The song is too long for one WAV file.");
 
-  const tracks = ctx.model.tracks();
+  const tracks = ctx.model.allTracks();
   const names = stemNames(tracks);
   const master = dbToGain(ctx.model.master().volumeDb);
   const passes: { key: string; name: string; track: number; channels: number; measure: boolean }[] = [
@@ -175,7 +175,7 @@ const stamp = (ms: number) => new Date(ms).toISOString().replace("T", " ").slice
 export function sessionInfo(ctx: ExportContext, opts: ExportOptions, files: Rendered[], loudness: Loudness,
   frames: number, missing: Missing[]): string {
   const { model } = ctx;
-  const tracks = model.tracks();
+  const tracks = model.allTracks();
   const names = stemNames(tracks);
   const byKey = new Map(files.map((f) => [f.key, f]));
   const tickTime = (t: number) => (t / PPQ) * (60 / model.bpm());
@@ -219,6 +219,19 @@ export function sessionInfo(ctx: ExportContext, opts: ExportOptions, files: Rend
     L.push(`${(f ? f.name : names.get(t.id)!).padEnd(width)}  ${ch.padEnd(6)}  ${fmtDb(t.volumeDb, "dB").padStart(9)}  ${fmtPan(t.pan).padEnd(4)}  ${status.padEnd(9)}  ${f ? fmtDb(f.peakDb, "dBFS") : "-"}`);
   }
   L.push(`Master fader: ${fmtDb(model.master().volumeDb, "dB")}` + (opts.mode === "mixing" ? " (in the reference mix only)" : ""));
+  const returns = model.returns();
+  if (returns.length) {
+    h("Sends and returns");
+    L.push("A track's stem leaves out its sends. A return's stem is everything sent to it, through the return;",
+      "plug-ins are not in exports yet, so returns export dry." + (opts.mode === "mixing" ? " For mixing: return fader and pan at unity." : ""));
+    for (const t of model.tracks()) {
+      const sends = returns.flatMap((r, i) => {
+        const s = t.sends[r.id];
+        return s && s[0] > -60 ? [`${returnLetter(i)} ${fmtDb(s[0], "dB")} ${s[1] ? "pre" : "post"}`] : [];
+      });
+      if (sends.length) L.push(`${names.get(t.id)!}: ${sends.join(", ")}`);
+    }
+  }
 
   h("Markers");
   const ms = model.markers();

@@ -203,7 +203,7 @@ export class BridgeClient {
   sync(model: Model, project: string, projectName: string) {
     if (this.state !== "ready") return;
     const want = new Map<string, string>();
-    for (const t of model.tracks()) {
+    for (const t of model.allTracks()) { // returns run plug-ins too (ENG-24)
       if (!t.fx.length) continue;
       const sig = JSON.stringify(t.fx.map((s) => [s.key, s.plugin, s.bypass]));
       want.set(t.id, sig);
@@ -238,7 +238,7 @@ export class BridgeClient {
   // with values older than the project's).
   private syncValues(model: Model) {
     const running = new Set<string>();
-    for (const t of model.tracks()) {
+    for (const t of model.allTracks()) {
       const chain = this.chains.get(t.id);
       for (const s of t.fx) {
         const k = `${t.id}|${s.key}`;
