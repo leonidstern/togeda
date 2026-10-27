@@ -159,6 +159,7 @@ const ctx: Ctx = {
     clipGain(db) { const id = st.selection[0]?.split("@")[0]; if (id && canEdit()) model.setClip(id, { gainDb: db }); },
     closeExport() { exporting = null; ui.bump(); },
     trackMenu(id, x, y) { st.selectedTrack = id; openMenu(x, y, trackMenu(id)); invalidate(); },
+    moveTrack(id, before) { if (canEdit()) model.moveTrack(id, before); },
     closeMenu() { st.menu = null; ui.bump(); },
     setShortcuts(open) { st.shortcuts = open; ui.bump(); },
     endEdit(value) {

@@ -18,6 +18,7 @@ const GESTURES: [string, string][] = [
   ["Zoom", `${mod}scroll, ${alt}scroll or pinch`],
   ["Scroll sideways", `${shift}scroll`],
   ["Set the loop", "Drag on the bar numbers"],
+  ["Reorder tracks", "Drag a track header (left or right button)"],
   ["Add or rename a section", "Double-click the section strip"],
   ["More actions", isMac ? "Right-click or Control-click" : "Right-click"],
 ];

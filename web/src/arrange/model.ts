@@ -201,6 +201,15 @@ export class Model {
     node.data.set("fx", fx.map((s) => ({ ...s, state: s.state && s.state.length <= MAX_FX_STATE ? s.state : null })));
     this.doc.commit();
   }
+  /** Moves a track before another one, or after the last one when `before` is null. */
+  moveTrack(id: string, before: string | null) {
+    const node = this.trackNode(id);
+    const lastId = this.tracks().at(-1)?.id;
+    const target = before ? this.trackNode(before) : lastId && lastId !== id ? this.trackNode(lastId) : undefined;
+    if (!node || !target || before === id) return;
+    if (before) node.moveBefore(target); else node.moveAfter(target);
+    this.doc.commit();
+  }
   deleteTrack(id: string) {
     const node = this.trackNode(id);
     if (!node) return;

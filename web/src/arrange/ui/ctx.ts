@@ -95,6 +95,8 @@ export type Ctx = {
     clipGain(db: number): void;
     closeExport(): void;
     trackMenu(track: string, x: number, y: number): void;
+    /** Moves a track before another one, or to the end (null). */
+    moveTrack(track: string, before: string | null): void;
     closeMenu(): void;
     setShortcuts(open: boolean): void;
     endEdit(value: string | null): void;
