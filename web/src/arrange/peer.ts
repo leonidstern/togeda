@@ -26,7 +26,7 @@ export const file = z.object({
   by: z.string(), at: z.number(), deleted: z.optional(z.boolean()),
 });
 export const folder = z.object({ name: z.string(), pos: z.number() });
-export const paramInfo = z.array(z.object({ id: z.string(), name: z.string(), unit: z.string(), text: z.string() }));
+export const paramInfo = z.array(z.object({ id: z.string(), name: z.string(), unit: z.string(), text: z.string(), steps: z.optional(z.int().check(z.gte(2), z.lte(1 << 20))) }));
 /** A macro mapping's range: [min, max], 0..1 each (model.ts MacroMap). */
 export const range = z.tuple([z.number().check(z.gte(0), z.lte(1)), z.number().check(z.gte(0), z.lte(1))]);
 export const legacyFx = z.array(z.object({

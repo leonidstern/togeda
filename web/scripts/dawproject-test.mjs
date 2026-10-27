@@ -4,7 +4,9 @@
 // AudioWARPED with fades, offsets and clip starts, the complex project with
 // plug-ins, cue markers, alias clips and volume automation), plus cases the
 // samples don't cover: VST3 and AU presets, groups, returns and sends, tempo
-// automation, looped clips, audio outside the file and a deflated project.xml.
+// automation, looped clips, audio outside the file, a deflated project.xml,
+// Session View scenes, warp modes and typed parameters; then export, read
+// back and import into a project.
 // Usage (from web/): node scripts/dawproject-test.mjs
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -197,7 +199,7 @@ test("AudioWARPEDOffset: playStart in beats inside a warped clip", async () => {
 
 // ---------- DawProjectTest.createDummyProject (complex) ----------
 
-test("complex project: notes only, cue markers, alias clips, master plug-in, volume automation", async () => {
+test("complex project: notes only, cue markers, alias clips, Main plug-in, volume automation", async () => {
   const tracks = [0, 1, 2].map((i) => `
     <Track contentType="notes" id="t${i}" name="Track ${i + 1}" color="#${String(i).repeat(6)}">
       <Channel role="regular" audioChannels="2" destination="mc" id="c${i}"><Volume unit="linear" value="1.0" id="v${i}"/><Pan unit="normalized" value="0.5" id="p${i}"/></Channel></Track>`).join("");
@@ -217,7 +219,7 @@ test("complex project: notes only, cue markers, alias clips, master plug-in, vol
   assert.deepEqual(plan.markers, [{ sec: 0, name: "Verse" }, { sec: 12, name: "Chorus" }]);
   const midi = plan.report.skipped.find((s) => s.startsWith("MIDI tracks"));
   assert.ok(midi?.includes("Track 1 (16 notes)"), "alias clips count their notes too");
-  assert.ok(plan.report.skipped.some((s) => s.startsWith("Master: Limiter")), plan.report.skipped.join("\n"));
+  assert.ok(plan.report.skipped.some((s) => s.startsWith("Main: Limiter (no plug-in id)")), plan.report.skipped.join("\n"));
 });
 
 // ---------- Beyond the samples ----------
@@ -257,12 +259,13 @@ test("plug-ins: VST3 preset becomes the bridge's DBV3 blob, AU preset gives the 
   assert.deepEqual(lane.points.map((p) => [p.sec, p.value, p.hold]), [[0, 0.2, false], [(4 * 60) / 155, 0.8, true]]);
 });
 
-test("groups fold into their tracks; returns and sends; volume, pan and master automation", async () => {
+test("groups come in as tracks their tracks play into; returns and sends; volume, pan and Main automation", async () => {
   const plan = await read(`<Project version="1.0"><Application name="Cubase" version="14"/>
     <Transport><Tempo unit="bpm" value="100"/></Transport>
     <Structure>
-      <Track id="g" name="Drums" contentType="audio"><Channel id="gc" role="submix" destination="mc">
-        <Volume unit="decibel" value="-6" id="gv"/><Mute value="false" id="gm"/></Channel>
+      <Track id="g" name="Drums" contentType="tracks"><Channel id="gc" role="submix" destination="mc">
+        <Devices><Vst3Plugin deviceID="ABCDEF0123456789ABCDEF0123456789" deviceName="Glue" deviceRole="audioFX" id="gd"/></Devices>
+        <Volume unit="decibel" value="-6" id="gv"/><Pan unit="normalized" value="0.75" id="gp"/><Mute value="true" id="gm"/></Channel>
         <Track id="k" name="Kick" contentType="audio"><Channel id="kc" destination="gc"><Volume unit="decibel" value="-3" id="kv"/>
           <Pan unit="normalized" value="0.25" id="kp"/>
           <Sends><Send destination="rc" type="pre" id="s1"><Volume unit="decibel" value="-12" id="s1v"/></Send>
@@ -279,40 +282,47 @@ test("groups fold into their tracks; returns and sends; volume, pan and master a
         <Points><Target parameter="s1v"/><RealPoint time="0" value="0"/></Points></Lanes>
       <Points track="m"><Target parameter="mv"/><RealPoint time="8" value="-10"/></Points>
     </Lanes></Arrangement></Project>`, { "kick.wav": wav() });
-  assert.deepEqual(plan.tracks.map((t) => [t.name, t.kind]), [["Kick", "audio"], ["Reverb", "return"], ["Delay", "return"]]);
-  const kick = plan.tracks[0];
-  assert.equal(kick.volumeDb, -9, "the group's -6 dB folds into the track's -3 dB");
+  assert.deepEqual(plan.tracks.map((t) => [t.name, t.kind]), [["Drums", "audio"], ["Kick", "audio"], ["Reverb", "return"], ["Delay", "return"]]);
+  const [drums, kick] = plan.tracks;
+  assert.deepEqual([drums.volumeDb, drums.pan, drums.mute, drums.fx.map((f) => f.name), drums.clips.length], [-6, 0.5, true, ["Glue"], 0], "the group keeps its own mixer and plug-ins");
+  assert.equal(kick.out, drums.key, "Kick plays into the group");
+  assert.equal(drums.out, undefined, "the group plays to Main");
+  assert.equal(kick.volumeDb, -3, "nothing folded in");
+  assert.equal(kick.mute, false);
   assert.equal(kick.pan, -0.5);
   near(kick.clips[0].start, 2.4, 1e-9, "beat 4 at 100 BPM");
   near(kick.clips[0].length, 2.4, 1e-9, "clip end before the file end");
-  assert.deepEqual(kick.sends, [{ to: plan.tracks[1].key, db: -12, pre: true }], "the -inf send is dropped");
+  assert.deepEqual(kick.sends, [{ to: plan.tracks[2].key, db: -12, pre: true }], "the -inf send is dropped");
   assert.deepEqual(kick.auto.map((a) => a.target), ["vol", "pan"]);
   assert.deepEqual(kick.auto[0].points.map((p) => [p.sec, p.value, p.hold]), [[0, 0, true], [2.4, -200, false]]);
   assert.deepEqual(kick.auto[1].points.map((p) => [p.sec, p.value]), [[0, -1], [1.2, 1]]);
-  assert.equal(plan.tracks[1].volumeDb, -2);
+  assert.equal(plan.tracks[2].volumeDb, -2);
   assert.equal(plan.master.volumeDb, -1);
   assert.deepEqual(plan.master.auto[0].points.map((p) => [p.sec, p.value]), [[4.8, -10]]);
-  assert.ok(plan.report.changed.some((s) => s.startsWith('Group "Drums" was flattened')));
+  assert.ok(plan.report.changed.some((s) => s.startsWith('Group "Drums" comes in as a track that its 1 track play')), plan.report.changed.join("\n"));
   assert.ok(plan.report.skipped.some((s) => s === "Kick: automation of send levels"), plan.report.skipped.join("\n"));
 });
 
-test("Audio To: a channel routed into another track or a return, also through a flattened group", async () => {
+test("Audio To: a channel routed into another track, a group or a return; a track inside a group with no destination plays into it", async () => {
   const clip = (t) => `<Lanes track="${t}"><Clips><Clip time="0" duration="4" contentTimeUnit="seconds"><Audio duration="3" channels="2" sampleRate="48000"><File path="a.wav"/></Audio></Clip></Clips></Lanes>`;
   const plan = await read(`<Project version="1.0"><Transport><Tempo unit="bpm" value="120"/></Transport>
     <Structure>
       <Track id="b" name="Bus" contentType="audio"><Channel id="bc" destination="mc"/></Track>
       <Track id="s" name="Snare" contentType="audio"><Channel id="sc" destination="bc"/></Track>
       <Track id="g" name="Group" contentType="audio"><Channel id="gc" role="submix" destination="bc"/>
-        <Track id="h" name="Hat" contentType="audio"><Channel id="hc" destination="gc"/></Track></Track>
+        <Track id="h" name="Hat" contentType="audio"><Channel id="hc" destination="gc"/></Track>
+        <Track id="c" name="Clap" contentType="audio"><Channel id="cc"/></Track></Track>
       <Track id="v" name="Vox" contentType="audio"><Channel id="vc" destination="rc"/></Track>
       <Track id="k" name="Keys" contentType="audio"><Channel id="kc" destination="mc"/></Track>
       <Track id="r" name="Verb" contentType="audio"><Channel id="rc" role="effect" destination="mc"/></Track>
       <Track id="m" name="Master"><Channel id="mc" role="master"/></Track>
     </Structure>
-    <Arrangement><Lanes timeUnit="beats">${["b", "s", "h", "v", "k"].map(clip).join("")}</Lanes></Arrangement></Project>`, { "a.wav": wav() });
+    <Arrangement><Lanes timeUnit="beats">${["b", "s", "h", "c", "v", "k"].map(clip).join("")}</Lanes></Arrangement></Project>`, { "a.wav": wav() });
   const by = Object.fromEntries(plan.tracks.map((t) => [t.name, t]));
   assert.equal(by.Snare.out, by.Bus.key, "into an audio track");
-  assert.equal(by.Hat.out, by.Bus.key, "through a flattened group");
+  assert.equal(by.Hat.out, by.Group.key, "into the group");
+  assert.equal(by.Clap.out, by.Group.key, "no destination: the group it sits in");
+  assert.equal(by.Group.out, by.Bus.key, "the group into the bus");
   assert.equal(by.Vox.out, by.Verb.key, "into a return");
   assert.equal(by.Keys.out, undefined, "the master");
   assert.equal(by.Bus.out, undefined);
@@ -400,7 +410,7 @@ test("export: tracks, comp-free clips, sends, Audio To, plug-ins with settings a
   ];
   const [gtr, ret] = m.importProject({
     bpm: 100, sig: [3, 4], clearEmpty: false, markers: [{ tick: 960 * 3, name: "Verse" }],
-    master: { volumeDb: -3, auto: [{ target: "vol", meta: {}, points: [[0, -3, 0], [960 * 6, -9, 0]] }] },
+    master: { volumeDb: -3, auto: [{ target: "vol", meta: {}, points: [[0, -3, 0], [960 * 6, -9, 0]] }], fx: [] },
     tracks: [
       { kind: "audio", name: "Gtr", color: 2, volumeDb: -6, pan: -0.5, mute: true, fx, sends: [{ to: 1, db: -12, pre: true }],
         clips: [{ tick: 960 * 2, blob: "h1", frames: rate / 2, offset: rate / 4, name: "Riff", fades: [480, 960, "lin", "lin"] },
@@ -419,7 +429,7 @@ test("export: tracks, comp-free clips, sends, Audio To, plug-ins with settings a
   assert.ok(out.report.some((l) => l.includes("Lost on Gtr")), "audio still loading is reported");
 
   const { plan } = await readDawproject(out.blob);
-  assert.equal(plan.app, "Browser DAW 1.0");
+  assert.equal(plan.app, "Togeda 1.0");
   assert.equal(plan.bpm, 100);
   assert.deepEqual(plan.sig, [3, 4]);
   assert.deepEqual(plan.markers, [{ sec: 1.8, name: "Verse" }]);
@@ -451,6 +461,105 @@ test("export: tracks, comp-free clips, sends, Audio To, plug-ins with settings a
   assert.deepEqual(knob.points.map((p) => +p.value.toFixed(6)), [0.2, 0.8]);
   assert.equal(vstPresetFile("ABCDEF0123456789ABCDEF0123456789", new Uint8Array(4)), null, "a broken blob gives no preset");
   assert.deepEqual([...fromBase64("AQID")], [1, 2, 3]);
+});
+
+test("Session View, Main plug-ins, warp modes and typed parameters: export, read back and import into a project", async () => {
+  const { Model } = await vite.ssrLoadModule("/src/arrange/model.ts");
+  const { Session } = await vite.ssrLoadModule("/src/arrange/session.ts");
+  const { writeDawproject } = await vite.ssrLoadModule("/src/arrange/dawproject/write.ts");
+  const { importDawproject } = await vite.ssrLoadModule("/src/arrange/dawproject/apply.ts");
+  const { Zip } = await vite.ssrLoadModule("/src/arrange/dawproject/zip.ts");
+  const { LoroDoc } = loro;
+  const project = (user) => {
+    const m = new Model(new LoroDoc(), user);
+    const main = m.tree.createNode();
+    main.data.set("kind", "master");
+    m.meta.set("masterId", main.id);
+    return m;
+  };
+  const m = project("anna");
+  const rate = m.rate();
+  const pcm = new Map([["h1", { channels: [new Float32Array(rate).fill(0.25), new Float32Array(rate).fill(-0.25)], frames: rate }]]);
+  const dbv3 = new Uint8Array([0x44, 0x42, 0x56, 0x33, 3, 0, 0, 0, 1, 2, 3, 0, 0, 0, 0]);
+  const lim = { key: "lim", plugin: "VST3:00112233445566778899AABBCCDDEEFF", name: "Limiter", vendor: "Test", format: "VST3", bypass: false,
+    state: Buffer.from(dbv3).toString("base64"), by: "anna" };
+  const [loopT, padT] = m.importProject({
+    bpm: 120, sig: [4, 4], clearEmpty: false, markers: [],
+    master: { volumeDb: 0, fx: [lim], auto: [{ target: "fx:lim:5", meta: { steps: 2 }, points: [[0, 0, 0], [960, 1, 0]] }] },
+    tracks: [
+      { kind: "audio", name: "Loop", color: 1, volumeDb: 0, pan: 0, mute: false, fx: [], sends: [], out: null, auto: [],
+        // One second of audio over 4 beats at 120 BPM: warped to half speed, Re-Pitch.
+        clips: [{ tick: 0, blob: "h1", frames: rate, offset: 0, name: "Slow", fades: null, warp: { wb: 120, wm: [{ f: 0, b: 0 }, { f: rate, b: 4 }], mode: "repitch" } }] },
+      { kind: "audio", name: "Pad", color: 2, volumeDb: 0, pan: 0, mute: false, fx: [], sends: [], out: null, auto: [], clips: [] },
+    ],
+  });
+  const mainId = m.masterId();
+  m.setFxState(mainId, "lim", lim.plugin, lim.state, [{ id: "5", name: "Soft Clip", unit: "", text: "On", v: 1, steps: 2 }, { id: "6", name: "Mode", unit: "", text: "B", v: 0.5, steps: 3 }]);
+  m.setFxParam(mainId, "lim", "5", 1, true);
+  m.setFxParam(mainId, "lim", "6", 0.5, true);
+  const s = new Session(m, "anna");
+  const intro = s.addScene("Intro"), drop = s.addScene("Drop");
+  s.addClip({ track: loopT, scene: intro, blob: "h1", frames: rate, name: "Loop A", len: 960 * 4, loop: true });
+  s.addClip({ track: padT, scene: drop, blob: "h1", frames: rate / 2, offset: rate / 4, name: "Hit", len: 960 * 4, loop: false });
+
+  const out = writeDawproject(m, { title: "Song", format: "int24", audio: (h) => pcm.get(h), audioName: () => "loop" });
+  const zipped = await Zip.open(out.blob);
+  const xml = await zipped.text(zipped.find("project.xml"));
+  assert.ok(xml.includes('<Application name="Togeda"'), "named Togeda");
+  assert.ok(/<Track [^>]*name="Main"/.test(xml), "the main track is Main");
+  assert.ok(/<BoolParameter parameterID="5" name="Soft Clip" value="true"/.test(xml), "an on/off parameter is a BoolParameter");
+  assert.ok(/<IntegerParameter parameterID="6" name="Mode" min="0" max="2" value="1"/.test(xml), "a stepped parameter is an IntegerParameter");
+  assert.ok(xml.includes('<BoolPoint time="0" value="false"/><BoolPoint time="1" value="true"/>'), "its automation steps as BoolPoints");
+  assert.ok(xml.includes('algorithm="repitch"'), "the warp mode is the audio's algorithm");
+
+  const { plan } = await readDawproject(out.blob);
+  assert.deepEqual(plan.master.fx.map((f) => [f.plugin, f.name, f.state]), [[lim.plugin, "Limiter", lim.state]], "Main's plug-in with its settings");
+  const mainLane = plan.master.auto.find((a) => a.target.startsWith("fx:"));
+  assert.deepEqual(mainLane.points.map((p) => p.value), [0, 1], "Main plug-in automation back as 0 and 1");
+  assert.equal(plan.tracks[0].clips[0].mode, "repitch");
+  assert.deepEqual(plan.scenes, ["Intro", "Drop"]);
+  const [lp, pd] = plan.tracks;
+  assert.deepEqual(lp.slots.map((x) => [x.scene, x.loop, +x.len.toFixed(6), x.clip.name]), [[0, true, 2, "Loop A"]], "4 beats at 120 BPM");
+  assert.deepEqual(pd.slots.map((x) => [x.scene, x.loop, +x.len.toFixed(6), +x.clip.offset.toFixed(6), +x.clip.length.toFixed(6)]), [[1, false, 0.5, 0.25, 0.5]],
+    "played once: as long as its audio");
+  assert.ok(!plan.report.skipped.some((l) => /clip slot|Clip launcher|Main:/.test(l)), plan.report.skipped.join("\n"));
+
+  // Into a new project, with media that only counts frames.
+  const m2 = project("ben");
+  const media = { importFile: async (f) => ({ hash: `h:${f.name}`, name: f.name, rate, channels: 2, frames: Math.floor((f.size - 44) / 6) }) };
+  const report = await importDawproject(new File([out.blob], "song.dawproject"), { model: m2, media, user: "ben", group: (w) => w(), progress: () => {} });
+  assert.equal(m2.masterTrack().fx.map((f) => f.name).join(), "Limiter", "Main gets the plug-in");
+  assert.equal(m2.clips()[0].warp.mode, "repitch", "the arrangement clip keeps Re-Pitch");
+  const s2 = new Session(m2, "ben");
+  assert.deepEqual(s2.scenes().map((x) => x.name), ["Intro", "Drop"]);
+  const byTrack = new Map(m2.tracks().map((t) => [t.id, t.name]));
+  assert.deepEqual(s2.clips().map((c) => [byTrack.get(c.track), s2.scenes().find((x) => x.id === c.scene).name, c.loop, c.len, c.o, c.n]),
+    [["Loop", "Intro", true, 960 * 4, 0, rate], ["Pad", "Drop", false, 960, rate / 4, rate / 2]], "slots in their scenes, from where they start in the file");
+  assert.ok(report.imported[0].includes("2 scenes with 2 Session View clips"), report.imported.join("\n"));
+});
+
+test("Session View slots, warp mode names from other DAWs and stepped parameters on import", async () => {
+  const { warpMode } = await vite.ssrLoadModule("/src/arrange/dawproject/read.ts");
+  assert.deepEqual(["Complex Pro", "elastique Pro", "Repitch", "Varispeed", "Beats", "Slicing", "Stretch", undefined].map(warpMode),
+    ["complex", "complex", "repitch", "repitch", "beats", "beats", "complex", "complex"]);
+  const plan = await read(audioProject({ unit: "beats", clip: "" })
+    .replace(`<Volume unit="linear" value="1.0" id="id7"/>`, `<Devices>
+      <ClapPlugin deviceID="com.test.gate" deviceName="Gate" deviceRole="audioFX" id="d1">
+        <Parameters><BoolParameter parameterID="1" name="On" value="true" id="b1"/><EnumParameter parameterID="2" name="Mode" count="5" value="2" id="e1"/></Parameters></ClapPlugin>
+    </Devices><Volume unit="linear" value="1.0" id="id7"/>`)
+    .replace("</Lanes></Arrangement>", `<Points track="id5"><Target parameter="b1"/><BoolPoint time="0" value="false"/><BoolPoint time="4" value="true"/></Points>
+      <Points track="id5"><Target parameter="e1"/><EnumPoint time="0" value="4"/></Points></Lanes></Arrangement>`)
+    .replace("<Scenes/>", `<Scenes>
+      <Scene id="sc1" name="A"><Lanes timeUnit="beats"><ClipSlot track="id5" hasStop="true" id="cs1">
+        <Clip time="0" duration="8" contentTimeUnit="seconds" playStart="0.5" loopStart="0.5" loopEnd="1.5"><Audio channels="2" duration="3.097" sampleRate="44100" algorithm="Slicing" id="a1"><File path="white-glasses.wav"/></Audio></Clip></ClipSlot></Lanes></Scene>
+      <Scene id="sc2" name="B"><Lanes timeUnit="beats"/></Scene>
+    </Scenes>`));
+  assert.deepEqual(plan.scenes, ["A", "B"]);
+  const slot = plan.tracks[0].slots[0];
+  assert.deepEqual([slot.scene, slot.loop, slot.len, slot.clip.offset, slot.clip.length, slot.clip.mode], [0, true, 1, 0.5, 1, "beats"], "one loop from the loop start");
+  const [on, mode] = plan.tracks[0].auto;
+  assert.deepEqual(on.points.map((p) => p.value), [0, 1], "BoolPoints as 0 and 1");
+  assert.deepEqual(mode.points.map((p) => p.value), [1], "enum index 4 of 5 is the top");
 });
 
 test("not a DAWproject file", async () => {
