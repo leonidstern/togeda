@@ -1,0 +1,103 @@
+# Run Togeda locally
+
+Needs CMake, Ninja, Rust stable, Node 22 with pnpm, Postgres 16, and
+emsdk 4.0.10 for the browser engine.
+
+```sh
+# Engine tests
+cmake -S engine -B build -G Ninja && cmake --build build && ctest --test-dir build
+
+# Engine for the browser
+emcmake cmake -S engine -B build-wasm -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build-wasm
+mkdir -p web/public/engine && cp build-wasm/daw_{engine,media}.{js,wasm} web/public/engine/
+
+# Services (each serves GET /healthz). The api applies db/migrations at
+# start-up; then load the dev users and project (never on staging).
+cd services
+export DATABASE_URL=postgres://postgres@localhost/postgres
+PORT=8081 cargo run -p api
+psql "$DATABASE_URL" -f ../db/seeds/dev.sql
+PORT=8080 cargo run -p relay   # dev sign-in while SUPABASE_URL is unset
+cargo test                     # relay tests use DATABASE_URL when set
+
+# Web app (dev server sends COOP/COEP, so SharedArrayBuffer works)
+cd web && cp .env.example .env.local && pnpm install && pnpm dev
+
+# Or only the frontend, against the staging servers (no Postgres, Rust or
+# Emscripten: the engine is copied from staging). Open
+# http://localhost:5173/arrange; staging lets this origin in.
+cd web && pnpm install && pnpm dev:staging
+
+# Whole-stack check in headless Chromium
+cd web && pnpm build && pnpm preview & node scripts/smoke.mjs http://localhost:4173/
+
+# Alignment check, on your own machine (not in CI): with the api and relay
+# above and pnpm preview running, measures every icon and label against its
+# button (fails past 0.5 px) and saves each view to web/ui-shots/. Pass an
+# earlier run's folder as a baseline to see what moved:
+#   node scripts/align-check.mjs http://localhost:4173/ ws://localhost:8080/v1 ui-shots ui-shots-before
+cd web && pnpm ui:check
+
+# Audio pipeline: the media edge with local R2, then media-jobs
+cd edge/media && pnpm install && pnpm exec wrangler dev --local --port 8787 \
+  --var APP_ORIGIN:http://localhost:5173 --var MEDIA_TOKEN_SECRET:dev
+cd services && MEDIA_TOKEN_SECRET=dev MEDIA_EDGE_URL=http://localhost:8787 \
+  DAW_MEDIA=../build/daw-media PORT=8082 cargo run -p media-jobs
+# (start the api with MEDIA_TOKEN_SECRET=dev too), then open
+#   http://localhost:5173/media.html?dev_user=anna
+# or run the end-to-end test (starts its own edge and media-jobs):
+MEDIA_JOBS_BIN=services/target/debug/media-jobs DAW_MEDIA=build/daw-media \
+  DATABASE_URL=... MEDIA_TOKEN_SECRET=dev node web/scripts/media-e2e.mjs http://localhost:4173/
+
+# Live sync: open these in two browsers, then
+#   http://localhost:5173/sync.html?dev_user=anna
+#   http://localhost:5173/sync.html?dev_user=ben
+# or run the two-browser test (starts and kills its own relay on :8090)
+RELAY_BIN=services/target/debug/relay node web/scripts/sync-e2e.mjs http://localhost:4173/
+
+# Arrangement view (needs the engine build in web/public/engine:
+# cp build-wasm/daw_arrange.* web/public/engine/), then "Load Demo Song"
+#   http://localhost:5173/arrange.html?dev_user=anna
+# two-browser test: demo song, playback, clip drag, cursors, takes (relay on :8091);
+# with MEDIA_JOBS_BIN, DAW_MEDIA and MEDIA_TOKEN_SECRET also upload and scratch recording
+RELAY_BIN=services/target/debug/relay node web/scripts/arrange-e2e.mjs http://localhost:4173/
+
+# DAWproject import and export: reader and writer on their own, then end to end in the app
+# (a stretched clip rendered by media.wasm, a second browser, one undo)
+cd web && node scripts/dawproject-test.mjs
+RELAY_BIN=services/target/debug/relay node web/scripts/dawproject-e2e.mjs http://localhost:4173/
+```
+
+## Pages
+
+| Address | What |
+|---|---|
+| `/` | Home: sign-in and the project list |
+| `/p/<id>` (or `/arrange?project=<id>`) | A project. `&link=<token>` opens a share link, `&version=<id>` an earlier version read-only |
+| `/connect` | The Session app's "Connect with DAW" sign-in sheet |
+| `/check.html` | Staging check: cross-origin isolation, api and database health, relay, sign-in, a test tone through the Wasm mixer |
+| `/media.html` | Audio pipeline check: drop files, watch them upload and verify, record a scratch take, calibrate latency; `?open=<hash>,<hash>` cold-opens blobs as a collaborator would |
+
+With the dev services, add `?dev_user=anna` (or `ben`, `carl`) to sign in
+without Supabase. `?record=1` shows the hidden recording controls.
+
+## A quick stack for screenshots
+
+No Emscripten needed: the engine comes from staging.
+
+```sh
+service postgresql start            # Postgres 16, user postgres
+cd services && cargo build -p api -p relay
+DATABASE_URL=postgres://postgres:pg@localhost/postgres MEDIA_TOKEN_SECRET=dev PORT=8081 ./target/debug/api &
+psql postgres://postgres:pg@localhost/postgres -f ../db/seeds/dev.sql
+DATABASE_URL=postgres://postgres:pg@localhost/postgres PORT=8080 ./target/debug/relay &
+cd ../web && cp .env.example .env.local && pnpm install && node scripts/engine-from-staging.mjs
+pnpm build && pnpm preview --port 4173
+# open http://localhost:4173/p/00000000-0000-4000-8000-00000000da00?dev_user=anna
+```
+
+For Track View with plug-ins, run the bridge's headless build with its test
+plug-ins (see [bridge.md](bridge.md)):
+`DAW_BRIDGE_CODE=123456 DAW_BRIDGE_FORMATS=test build/daw-bridge-headless`,
+then pair with 123456.

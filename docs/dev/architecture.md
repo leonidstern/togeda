@@ -1,0 +1,62 @@
+# How the code is laid out
+
+| Path | What | Language |
+|---|---|---|
+| `engine/` | Audio engine: native build for tests and servers, Emscripten build for the AudioWorklet | C++20, CMake |
+| `engine/src/media`, `engine/tools` | Media library (decode, SHA-256, peaks, Opus proxies, FLAC takes, latency calibration): `media.wasm` for the browser's media worker, `daw-media` for media-jobs | C++20; dr_libs (MIT-0), libopus and libFLAC (BSD) |
+| `services/relay` | Sync relay: WebSocket rooms (section 6 of collab-data) | Rust |
+| `services/api` | REST API, runs `db/migrations` at start-up | Rust |
+| `services/media-jobs` | Upload verification, peaks, Opus proxies (runs `daw-media`) | Rust |
+| `services/common` | Shared start-up code (logging, `/healthz`, shutdown) | Rust |
+| `web/` | Shell: panels and menus (React with React Aria, styled with Tailwind 4; colours in `src/theme.css`), the CanvasKit timeline, sign-in, networking | TypeScript, Vite |
+| `edge/media/` | The only door to R2: token-checked downloads (CD-83), uploads to staging (CD-78), internal routes for media-jobs | TypeScript, Cloudflare Worker |
+| `web/src/arrange/` | The project page: `main.tsx` (commands, drags, sync), `model.ts` (the shared document), `canvas.ts` (timeline), `ui/` (panels), `session.ts` and `launcher.ts` (Session View), `warp.ts` and `warpmap.ts` (warping), `bridge/` (Togeda Bridge client) | TypeScript |
+| `web/src/media/` | Audio pipeline in the browser: import, upload, cold-open loading, scratch recording | TypeScript |
+| `web/src/arrange/dawproject/` | DAWproject (.dawproject) import and export: reader, writer, plug-in presets, import report; stretched clips render with Signalsmith Stretch (MIT, vendored in `engine/third_party/signalsmith`) | TypeScript, C++ |
+| `db/migrations/` | Postgres schema, in schema `daw` | SQL |
+| `bridge/` | Togeda Bridge: hosts AU, VST3 and CLAP plug-ins for the browser over a local WebSocket; Mac app, Windows app and a headless build for tests | C++20, Objective-C++ |
+| `deploy/` | Staging setup and Railway service configs | |
+| `docs/guide/` | The user guide, published at https://togeda.app/docs by `docs/site/build.mjs` | Markdown |
+
+
+Specs live outside the repo (`browser-daw/specs` in the project files);
+requirement IDs such as CD-54 or ENG-87 in code comments point there.
+
+## Collaboration
+
+A project is one Loro document (CRDT). Each browser edits its own copy and
+sends changes through the relay (`services/relay`), which keeps the document
+in Postgres and passes changes to everyone in the room. Presence (cursors,
+playheads) goes through the same socket. Plug-in slots, racks, Session View
+slots and warp markers are stored as flat keys so that edits by two people at
+once merge instead of overwriting each other.
+
+## Engine
+
+The arranger engine (`daw_arrange`) runs in an AudioWorklet and renders the
+project at 48 kHz from a snapshot the main thread sends after each change.
+Warped clips are rendered ahead in a worker (`web/src/arrange/warp.ts`,
+Signalsmith Stretch); Complex warps also stream live from two Wasm Workers
+while that render is made. Tracks with plug-ins send their audio to Togeda
+Bridge and play its processed audio a few blocks later, aligned to the
+sample.
+
+## Audio pipeline
+
+1. Drop a file: the media worker hashes it (SHA-256, CD-76), keeps the
+   original in OPFS, decodes it at the device rate into the OPFS cache and
+   builds peaks. The clip can play at once, offline too.
+2. `POST /v1/blobs/check` answers `have` (the user already proved they have
+   these bytes) or `upload` with a session. Bytes go to the media edge at
+   `staging/<upload>`: one PUT up to 16 MiB, else 8 MiB parts, resumable
+   after a reload. `POST /v1/blobs/{hash}/complete` queues verification.
+3. media-jobs streams the staged copy, checks the hash, runs `daw-media` for
+   format, peaks (`peaks-v1`) and the 160 kbps Opus proxy (`opus-v1`),
+   copies the original to its content key, and notifies; the relay sends a
+   `BLOB` frame to every room that uses the hash.
+4. Cold open: peaks for visible clips, then proxies, then originals, nearest
+   the playhead first, 6 at a time, with 1-hour per-hash tokens.
+5. Scratch recording: the engine worklet copies one input channel into a
+   ring; the take is shifted by the calibrated (or estimated) latency,
+   stored as 24-bit FLAC and uploaded like a dropped file.
+

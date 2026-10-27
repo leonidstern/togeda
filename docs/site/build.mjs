@@ -1,0 +1,118 @@
+// Builds the user guide (docs/guide/*.md) into a static site for
+// https://togeda.app/docs: one page per file, the screenshots, our own
+// stylesheet. No dependencies: the guide sticks to the Markdown below
+// (headings, paragraphs, lists, tables, images, links, bold, code).
+//
+//   node docs/site/build.mjs [out]      # default out: docs/site/dist
+//
+// Pages: README.md -> /docs/, 03-arrangement.md -> /docs/arrangement.
+// `/` sends people to /docs/ until togeda.app has a home page of its own.
+import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const guide = resolve(here, "../guide");
+const out = resolve(process.argv[2] ?? join(here, "dist"));
+const docs = join(out, "docs");
+
+const files = readdirSync(guide).filter((f) => f.endsWith(".md")).sort((a, b) => (a === "README.md" ? -1 : b === "README.md" ? 1 : a.localeCompare(b)));
+const slug = (file) => (file === "README.md" ? "./" : file.replace(/^\d+-/, "").replace(/\.md$/, ""));
+const anchor = (text) => text.toLowerCase().replace(/<[^>]+>/g, "").replace(/[^a-z0-9 -]/g, "").trim().replace(/\s+/g, "-");
+const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+/** Bold, code, images and links inside one line. Links to other guide files become page links. */
+function inline(s) {
+  const code = [];
+  s = s.replace(/`([^`]+)`/g, (_, c) => `\u0000${code.push(c) - 1}\u0000`);
+  s = esc(s);
+  s = s.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, (_, alt, src) => `<img src="${src}" alt="${alt}" loading="lazy">`);
+  s = s.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_, text, href) => {
+    const m = href.match(/^([\w-]+\.md)(#.*)?$/);
+    if (m) href = slug(m[1]) + (m[2] ?? "");
+    const ext = /^https?:/.test(href) ? ' rel="noopener"' : "";
+    return `<a href="${href}"${ext}>${text}</a>`;
+  });
+  s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+  s = s.replace(/https?:\/\/[^\s<]+(?![^<]*<\/a>)(?![^<]*">)/g, (u) => (u.endsWith(".") ? `<a href="${u.slice(0, -1)}">${u.slice(0, -1)}</a>.` : `<a href="${u}">${u}</a>`));
+  return s.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${esc(code[+i])}</code>`);
+}
+
+function render(md) {
+  const lines = md.split("\n");
+  const html = [];
+  let title = "";
+  for (let i = 0; i < lines.length; ) {
+    const line = lines[i];
+    if (!line.trim()) { i++; continue; }
+    const h = line.match(/^(#{1,3}) (.*)$/);
+    if (h) {
+      const n = h[1].length, text = inline(h[2]);
+      if (n === 1) title = h[2];
+      html.push(n === 1 ? `<h1>${text}</h1>` : `<h${n} id="${anchor(h[2])}">${text}</h${n}>`);
+      i++; continue;
+    }
+    if (line.startsWith("|")) {
+      const rows = [];
+      while (i < lines.length && lines[i].startsWith("|")) rows.push(lines[i++]);
+      const cells = (r) => r.replace(/^\||\|$/g, "").split("|").map((c) => inline(c.trim()));
+      const head = cells(rows[0]), body = rows.slice(2).map(cells);
+      const th = head.some((c) => c) ? `<thead><tr>${head.map((c) => `<th>${c}</th>`).join("")}</tr></thead>` : "";
+      html.push(`<div class="table"><table>${th}<tbody>${body.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`);
+      continue;
+    }
+    const list = line.match(/^(\d+\.|-) /);
+    if (list) {
+      const tag = list[1] === "-" ? "ul" : "ol", items = [];
+      while (i < lines.length && /^(\d+\.|-) /.test(lines[i])) {
+        let item = lines[i++].replace(/^(\d+\.|-) /, "");
+        while (i < lines.length && /^ {2,}\S/.test(lines[i])) item += " " + lines[i++].trim();
+        items.push(`<li>${inline(item)}</li>`);
+      }
+      html.push(`<${tag}>${items.join("")}</${tag}>`);
+      continue;
+    }
+    let para = line;
+    i++;
+    while (i < lines.length && lines[i].trim() && !/^(#{1,3} |\||(\d+\.|-) )/.test(lines[i])) para += " " + lines[i++].trim();
+    const one = inline(para);
+    html.push(/^<img [^>]+>$/.test(one) ? `<figure>${one}</figure>` : `<p>${one}</p>`);
+  }
+  return { title, body: html.join("\n") };
+}
+
+const pages = files.map((f) => ({ file: f, slug: slug(f), ...render(readFileSync(join(guide, f), "utf8")) }));
+const nav = (cur) => pages.map((p) => `<a href="${p.slug}"${p === cur ? ' aria-current="page"' : ""}>${p.file === "README.md" ? "Overview" : esc(p.title)}</a>`).join("");
+
+rmSync(out, { recursive: true, force: true });
+mkdirSync(docs, { recursive: true });
+cpSync(join(guide, "images"), join(docs, "images"), { recursive: true });
+cpSync(join(here, "style.css"), join(docs, "style.css"));
+pages.forEach((p, n) => {
+  const prev = pages[n - 1], next = pages[n + 1];
+  const pager = `<nav class="pager">${prev ? `<a href="${prev.slug}">‹ ${esc(prev.file === "README.md" ? "Overview" : prev.title)}</a>` : "<span></span>"}${next ? `<a href="${next.slug}">${esc(next.title)} ›</a>` : ""}</nav>`;
+  const doc = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${esc(p.file === "README.md" ? "Togeda guide" : `${p.title} · Togeda guide`)}</title>
+<base href="/docs/">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header><a class="brand" href="./">Togeda <span>guide</span></a><a class="open" href="https://studio.togeda.app">Open Togeda</a></header>
+<div class="wrap">
+<nav class="toc" aria-label="Guide">${nav(p)}</nav>
+<main>
+${p.body}
+${pager}
+</main>
+</div>
+</body>
+</html>
+`;
+  writeFileSync(join(docs, p.file === "README.md" ? "index.html" : `${p.slug}.html`), doc);
+});
+writeFileSync(join(out, "_redirects"), "/ /docs/ 302\n");
+console.log(`${pages.length} pages in ${docs}`);

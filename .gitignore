@@ -7,3 +7,4 @@ build*/
 web/public/engine/
 web/public/spike/daw_spike.*
 web/ui-shots*/
+docs/site/dist/

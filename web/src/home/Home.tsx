@@ -181,7 +181,7 @@ export function Projects({ initialMe, initialNote }: { initialMe: Me; initialNot
 export function Bar({ me }: { me: Me | null }) {
   return (
     <header id="bar" className="h-[52px] flex items-center gap-3 px-4 bg-toolbar border-b border-line shadow-[inset_0_-1px_0_rgba(255,255,255,0.04)]">
-      <span className="brand font-medium tracking-[0.3px]">DAW</span>
+      <span className="brand font-medium tracking-[0.3px]">Togeda</span>
       <span className="flex-1" />
       {me && (
         <span id="who" className="flex items-center gap-2">
