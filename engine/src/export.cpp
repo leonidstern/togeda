@@ -14,6 +14,7 @@ int64_t exportLength(const Snapshot& s) {
 }
 
 int trackChannels(const Snapshot& s, int track) {
+    if (track >= 0 && track < int(s.tracks.size()) && s.tracks[std::size_t(track)].ret >= 0) return 2;
     for (const ClipPlay& c : s.clips) {
         if (c.track != track || c.channel >= 0) continue;
         if (c.source < 0 || c.source >= int(s.sources.size())) continue;  // missing audio
@@ -26,25 +27,31 @@ Snapshot exportView(const Snapshot& s, int track, StemMode mode, float masterGai
     Snapshot v;
     v.sources = s.sources;
     v.tracks = s.tracks;
+    for (TrackPlay& t : v.tracks) t.solo = false;  // solo is local (PUX-152)
+    v.master = track < 0 || mode == StemMode::AsHeard ? masterGain : 1.0f;
     if (track < 0) {
         v.clips = s.clips;
-        for (TrackPlay& t : v.tracks) {
-            t.solo = false;  // solo is local (PUX-152)
-            t.gain *= masterGain;
+    } else if (s.tracks[std::size_t(track)].ret >= 0) {
+        // A return's stem: every send into it (shared mutes kept), through it,
+        // alone. Soloing it does exactly that (see daw/player.h).
+        v.clips = s.clips;
+        TrackPlay& r = v.tracks[std::size_t(track)];
+        r.mute = false;
+        r.solo = true;
+        if (mode == StemMode::ForMixing) {
+            r.gain = 1.0f;
+            r.pan = 0.0f;
         }
     } else {
+        // A track's stem: its own output only. Its sends are in the returns' stems.
         for (const ClipPlay& c : s.clips)
             if (c.track == track) v.clips.push_back(c);
         for (std::size_t i = 0; i < v.tracks.size(); ++i) {
             TrackPlay& t = v.tracks[i];
-            t.solo = false;
             t.mute = int(i) != track;
-            if (int(i) != track) continue;
-            if (mode == StemMode::ForMixing) {
+            if (int(i) == track && mode == StemMode::ForMixing) {
                 t.gain = 1.0f;
                 t.pan = 0.0f;  // balance law: unity on both sides at centre
-            } else {
-                t.gain *= masterGain;
             }
         }
     }

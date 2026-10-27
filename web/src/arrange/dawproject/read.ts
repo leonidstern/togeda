@@ -674,7 +674,6 @@ export async function buildPlan(project: El, zip: Zip): Promise<Plan> {
       plan.sends.push({ to, db, pre: s.attrs.type === "pre" });
     }
   }
-  if (tracks.some((p) => p.sends.length) || returns) change("Sends and return tracks are saved with the project; they play once the mixer has sends.");
   if (tracks.some((p) => p.auto.length) || master.auto.length) change("Automation is saved with the project; it plays once automation lands in the engine.");
 
   if (midi.length) skip(`MIDI tracks: ${midi.join("; ")}. Bounce them to audio in the source DAW and import again.`);
