@@ -1,0 +1,18 @@
+// Esc cancels the drag in progress, wherever it runs (timeline, track
+// headers, Clip View), and leaves things as they were before it (F3). A drag
+// registers how to undo itself when it starts and clears that when it ends;
+// while one runs, Esc does nothing else (it would deselect).
+
+let cancel: (() => void) | null = null;
+
+export function dragStarted(undo: () => void) { cancel = undo; }
+export function dragEnded() { cancel = null; }
+
+addEventListener("keydown", (ev) => {
+  if (ev.key !== "Escape" || !cancel) return;
+  ev.preventDefault();
+  ev.stopImmediatePropagation();
+  const c = cancel;
+  cancel = null;
+  c();
+}, { capture: true });

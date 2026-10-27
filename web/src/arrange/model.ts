@@ -435,8 +435,11 @@ export class Model {
     if (commit) this.doc.commit();
     return id;
   }
-  chooseTake(trackId: string, sectionKey: string, laneId: string, commit = true) {
-    this.trackNode(trackId)?.data.set(`comp:${sectionKey}`, laneId);
+  /** `laneId` null: no choice, the first lane plays. */
+  chooseTake(trackId: string, sectionKey: string, laneId: string | null, commit = true) {
+    const d = this.trackNode(trackId)?.data;
+    if (laneId === null) d?.delete(`comp:${sectionKey}`);
+    else d?.set(`comp:${sectionKey}`, laneId);
     if (commit) this.doc.commit();
   }
 

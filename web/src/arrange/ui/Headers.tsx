@@ -7,6 +7,7 @@ import { Button, ToggleButton } from "react-aria-components";
 import { useSignal } from "../../ui/store";
 import { cx, Push } from "../../ui/kit";
 import type { Row } from "../canvas";
+import { dragEnded, dragStarted } from "../drags";
 import { isMac } from "../keys";
 import type { Track } from "../model";
 import { fmtDb, fmtPan } from "../values";
@@ -125,7 +126,7 @@ function useTrackDrag(app: ReturnType<typeof useApp>, rows: Row[], tracks: Track
       if (e.button !== 0 || (isMac && e.ctrlKey)) return; // right button or Ctrl-click: the menu
       if ((e.target as HTMLElement).closest("input, button, [role=slider]")) return;
       const x0 = e.clientX, y0 = e.clientY;
-      let moving = false;
+      let moving = false, cancelled = false;
       const slot = (y: number) => {
         const ly = y - (rowsEl.current?.getBoundingClientRect().top ?? 0);
         const i = blocks.findIndex((b) => ly < (b.top + b.bottom) / 2);
@@ -133,7 +134,11 @@ function useTrackDrag(app: ReturnType<typeof useApp>, rows: Row[], tracks: Track
       };
       const move = (ev: PointerEvent) => {
         if (!moving && (Math.hypot(ev.clientX - x0, ev.clientY - y0) < 4 || !app.canEdit())) return;
-        if (!moving) { moving = true; app.act.selectTrack(t.id); document.body.style.cursor = "grabbing"; }
+        if (cancelled) return;
+        if (!moving) {
+          moving = true; app.act.selectTrack(t.id); document.body.style.cursor = "grabbing";
+          dragStarted(() => { cancelled = true; document.body.style.cursor = ""; setDrop(null); }); // Esc: the track stays
+        }
         const i = slot(ev.clientY);
         setDrop({ id: t.id, y: i < blocks.length ? blocks[i].top : blocks.at(-1)!.bottom });
       };
@@ -143,7 +148,8 @@ function useTrackDrag(app: ReturnType<typeof useApp>, rows: Row[], tracks: Track
         removeEventListener("pointercancel", up);
         document.body.style.cursor = "";
         setDrop(null);
-        if (moving) app.act.moveTrack(t.id, blocks[slot(ev.clientY)]?.id ?? null);
+        if (moving) dragEnded();
+        if (moving && !cancelled) app.act.moveTrack(t.id, blocks[slot(ev.clientY)]?.id ?? null);
       };
       addEventListener("pointermove", move);
       addEventListener("pointerup", up);

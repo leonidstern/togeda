@@ -21,6 +21,7 @@ import { ArrangeCanvas, RULER_H, type DrawClip, type Hit, type Row, type Scene, 
 import { Engine, dbToGain } from "./engine";
 import type { ExportContext } from "./export";
 import { importDawproject, type ImportReport } from "./dawproject/apply";
+import { dragEnded, dragStarted } from "./drags";
 import { Media } from "./media";
 import { MediaPipeline } from "../media";
 import { ScratchRecorder } from "../media/recorder";
@@ -104,16 +105,17 @@ let size = { w: 800, h: 400 };
 let rows: Row[] = [];
 let scene: Scene;
 let drag: null | {
-  kind: "clips"; mode: "move" | "left" | "right"; x0: number; row0: number; tick0: number; copy: boolean;
+  kind: "clips"; mode: "move" | "left" | "right"; x0: number; y0: number; row0: number; tick0: number; copy: boolean;
   orig: Map<string, Span>; preview: Map<string, Span>; moved: boolean; primary: string;
 } | {
-  kind: "loop"; tick0: number; moved: boolean;
+  kind: "loop"; tick0: number; moved: boolean; loop0: LocalState["loop"];
 } | {
   kind: "pan"; x0: number; y0: number; scrollTick: number; scrollY: number; // Space+drag (hand)
 } | {
   kind: "marquee"; tick0: number; y0: number; base: string[]; moved: boolean; x0: number; free: boolean; // rubber band
 } | {
   kind: "comp"; track: string; lane: string; tick0: number; s: number; e: number; moved: boolean; // swipe over a take
+  prev: Map<string, string | null>; // section → its choice before the swipe, for Esc
 } = null;
 let collab: Collab | null = null;
 let exporting: ExportContext | null = null;
@@ -278,7 +280,7 @@ function buildScene(): Scene {
       const lane = t.lanes.find((l) => l.id === p.clip.lane)!;
       const key = `${p.clip.id}@${p.section.key}`;
       const list = usedBy.get(p.clip.id) ?? [];
-      list.push({ s: p.s, e: p.e, label: p.section.name });
+      if (p.e - p.s > model.framesToTicks(model.rate() / 10)) list.push({ s: p.s, e: p.e, label: p.section.name }); // no tag for a sliver (F4)
       usedBy.set(p.clip.id, list);
       out.push({
         key, clipId: p.clip.id, row: rowOf.get(t.id)!, s: p.s, e: p.e,
@@ -595,7 +597,9 @@ async function stopRecording() {
     model.addClip({ track: t.id, tick, blob: take.meta.hash, frames: info.frames - offset, offset, name: info.name, lane }, false);
     // The newest take plays wherever it was recorded.
     const end = tick + model.framesToTicks(info.frames - offset);
-    for (const sec of model.sections()) if (sec.start < end && sec.end > tick) model.chooseTake(t.id, sec.key, lane, false);
+    // Not where it only overlaps by the latency correction: a take punched in at bar 5 isn't "used in" the bar before (F4).
+    const min = model.framesToTicks(model.rate() / 10);
+    for (const sec of model.sections()) if (Math.min(end, sec.end) - Math.max(tick, sec.start) > min) model.chooseTake(t.id, sec.key, lane, false);
     doc.commit();
     toast(`Saved Take ${n} on ${t.name}`);
   } catch (e) {
@@ -636,14 +640,16 @@ canvasEl.addEventListener("pointerdown", (ev) => {
     if (space) space.used = true;
     drag = { kind: "pan", x0: x, y0: y, scrollTick: st.scrollTick, scrollY: st.scrollY };
     canvasEl.setPointerCapture(ev.pointerId);
+    dragStarted(cancelDrag);
     setCursor();
     return;
   }
   if (ev.button !== 0 || (isMac && ev.ctrlKey)) return; // right button or Ctrl-click: the context menu
   const h = canvas.hit(scene, view(), x, y);
   if (h.area === "bars") {
-    drag = { kind: "loop", tick0: snap(h.tick), moved: false };
+    drag = { kind: "loop", tick0: snap(h.tick), moved: false, loop0: { ...st.loop } };
     canvasEl.setPointerCapture(ev.pointerId);
+    dragStarted(cancelDrag);
     return;
   }
   if (h.area !== "lane") return;
@@ -655,12 +661,13 @@ canvasEl.addEventListener("pointerdown", (ev) => {
     if (row?.kind === "lane") focusSection(row.trackId, h.tick);
     drag = { kind: "marquee", tick0: h.tick, y0: y - RULER_H + st.scrollY, x0: x, base: [...st.selection], moved: false, free: ev.shiftKey };
     canvasEl.setPointerCapture(ev.pointerId);
+    dragStarted(cancelDrag);
     invalidate();
     return;
   }
   const clip = h.clip;
   if (row && (row.kind === "lane" || !clip.editable)) focusSection(row.trackId, h.tick);
-  if (ev.shiftKey || ev.metaKey) {
+  if (ev.shiftKey || ev.metaKey || (!isMac && ev.ctrlKey)) { // Cmd-click on a Mac, Ctrl-click elsewhere (F5)
     st.selection = st.selection.includes(clip.key) ? st.selection.filter((k) => k !== clip.key) : [...st.selection, clip.key];
   } else if (!st.selection.includes(clip.key)) {
     st.selection = [clip.key];
@@ -672,8 +679,9 @@ canvasEl.addEventListener("pointerdown", (ev) => {
   if (row?.kind === "lane" && row.laneId && h.part === "body") {
     // A take lane comps: dragging across a take uses it in each section it
     // sweeps, as Logic's swipe comping; moving it would put it out of time (B6).
-    drag = { kind: "comp", track: row.trackId, lane: row.laneId, tick0: h.tick, s: clip.s, e: clip.e, moved: false };
+    drag = { kind: "comp", track: row.trackId, lane: row.laneId, tick0: h.tick, s: clip.s, e: clip.e, moved: false, prev: new Map() };
     canvasEl.setPointerCapture(ev.pointerId);
+    dragStarted(cancelDrag);
     return;
   }
   const all = model.clips();
@@ -681,8 +689,9 @@ canvasEl.addEventListener("pointerdown", (ev) => {
   for (const k of st.selection) { const c = all.find((x) => x.id === k); if (c) orig.set(c.id, c.span); }
   if (!orig.size) return;
   const mode = h.part === "left" ? "left" : h.part === "right" ? "right" : "move";
-  drag = { kind: "clips", mode, x0: x, row0: h.row!, tick0: h.tick, copy: ev.altKey, orig, preview: new Map(orig), moved: false, primary: clip.clipId };
+  drag = { kind: "clips", mode, x0: x, y0: y, row0: h.row!, tick0: h.tick, copy: ev.altKey, orig, preview: new Map(orig), moved: false, primary: clip.clipId };
   canvasEl.setPointerCapture(ev.pointerId);
+  dragStarted(cancelDrag);
 });
 canvasEl.addEventListener("mousedown", (ev) => { if (ev.button === 1) ev.preventDefault(); }); // no autoscroll
 
@@ -729,7 +738,7 @@ canvasEl.addEventListener("pointermove", (ev) => {
   const d = drag;
   const free = ev.shiftKey; // Shift+drag: no snap (PUX-64)
   const dt = h.tick - d.tick0;
-  if (Math.abs(x - d.x0) > 2) d.moved = true;
+  if (Math.abs(x - d.x0) > 2 || Math.abs(y - d.y0) > 2) d.moved = true; // a move to another track can be straight down (F1)
   const tracksRows = trackRows();
   const rowShift = h.area === "lane" && h.row !== null && rows[h.row].kind === "track" && rows[d.row0].kind === "track"
     ? tracksRows.indexOf(h.row) - tracksRows.indexOf(d.row0) : 0;
@@ -773,7 +782,10 @@ function swipeComp(d: Extract<NonNullable<typeof drag>, { kind: "comp" }>, tick:
   const t0 = Math.max(d.s, Math.min(d.tick0, tick)), t1 = Math.min(d.e, Math.max(d.tick0, tick));
   const t = model.track(d.track);
   for (const sec of model.sections()) {
-    if (sec.start <= t1 && sec.end > t0 && t && model.compLane(t, sec.key) !== d.lane) model.chooseTake(d.track, sec.key, d.lane, false);
+    if (sec.start <= t1 && sec.end > t0 && t && model.compLane(t, sec.key) !== d.lane) {
+      if (!d.prev.has(sec.key)) d.prev.set(sec.key, t.comp[sec.key] ?? null);
+      model.chooseTake(d.track, sec.key, d.lane, false);
+    }
   }
   invalidate(); // committed on release: one undo step
 }
@@ -799,9 +811,24 @@ function marquee(d: Extract<NonNullable<typeof drag>, { kind: "marquee" }>, x: n
   box.hidden = false;
 }
 
+/** Esc while dragging: everything as it was before the drag (F3). */
+function cancelDrag() {
+  const d = drag;
+  drag = null;
+  if (!d) return;
+  if (d.kind === "pan") { st.scrollTick = d.scrollTick; scrollYTo(d.scrollY); }
+  else if (d.kind === "loop") { st.loop = d.loop0; applyLoop(); }
+  else if (d.kind === "marquee") { $("#marquee").hidden = true; select(d.base); }
+  else if (d.kind === "comp") { for (const [sec, lane] of d.prev) model.chooseTake(d.track, sec, lane, false); doc.commit(); }
+  else { sync.setPresence({ drag: null }); scene = buildScene(); }
+  setCursor();
+  invalidate();
+}
+
 canvasEl.addEventListener("pointerup", () => {
   const d = drag;
   drag = null;
+  dragEnded();
   if (!d) return;
   if (d.kind === "pan") { setCursor(); return; }
   if (d.kind === "marquee") {
@@ -1127,6 +1154,18 @@ const keysTaken = (t: HTMLElement, ev: KeyboardEvent) => {
 // Space: a tap plays or stops; holding it turns the pointer into a hand that
 // drags the timeline (as in Figma). Caught before a focused button can take
 // it as a press, on the way down and up.
+// A mouse click doesn't leave the keyboard on a button or slider (F2): Enter,
+// Space and the arrows stay with the arrangement, as in a desktop DAW. Tab
+// still moves focus for keyboard use; dialogs and menus keep theirs.
+addEventListener("pointerup", (ev) => {
+  if (ev.pointerType !== "mouse") return;
+  setTimeout(() => {
+    const a = document.activeElement as HTMLElement | null;
+    if (!a || a === document.body || a.closest("[role=dialog], [role=menu], [role=listbox]")) return;
+    if (a.matches("button, a, [role=button], [role=slider], [role=tab], [role=switch], input[type=range], input[type=checkbox]")) a.blur();
+  });
+}, { capture: true });
+
 // The hand only works over the timeline: elsewhere Space plays on the way
 // down, without waiting for the key to come up (S7).
 let space: { used: boolean } | null = null;

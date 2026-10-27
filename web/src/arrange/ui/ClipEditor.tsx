@@ -5,6 +5,7 @@
 // the clip, the playhead or someone's cursor moves.
 
 import { useEffect, useRef, useState } from "react";
+import { dragEnded, dragStarted } from "../drags";
 import { DEFAULT_FADE_FRAMES, PPQ, type Clip, type Fades, type Span } from "../model";
 import { useApp } from "./ctx";
 
@@ -247,6 +248,7 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
     const r = box.current!.getBoundingClientRect();
     const k = editable ? hitTest(ev.clientX - r.left, ev.clientY - r.top) : null;
     grab.current = k ? { kind: k, moved: false } : null;
+    if (k) dragStarted(() => { grab.current = null; setDraft({}); }); // Esc: as before the drag
     (ev.target as HTMLElement).setPointerCapture(ev.pointerId);
     if (!k) app.act.locate(app.snap(geom().tick(ev.clientX - r.left), ev.shiftKey));
   }
@@ -284,6 +286,7 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
   function onUp() {
     const gb = grab.current;
     grab.current = null;
+    if (gb) dragEnded();
     if (!gb?.moved || !editable) { setDraft({}); return; }
     if (draft.span) model.placeClips([{ id: clip.id, span: draft.span }]);
     if (draft.fades) model.setClip(clip.id, { fades: draft.fades });
