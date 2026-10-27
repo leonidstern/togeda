@@ -83,7 +83,7 @@ export const sheetH3 = "m-0 mb-1.5 text-[11px] font-semibold text-text2";
 /** Help tag shown on hover or keyboard focus (in place of a title attribute). */
 export function Tip({ text, children }: { text: string; children: ReactElement }) {
   return (
-    <TooltipTrigger delay={700} closeDelay={0}>
+    <TooltipTrigger delay={450} closeDelay={0}>
       {children}
       <Tooltip offset={6} className="z-50 max-w-64 rounded-[5px] bg-[#3a3a3c] text-text text-[11px] px-2 py-1 shadow-[0_4px_14px_rgba(0,0,0,0.5),inset_0_0_0_0.5px_rgba(255,255,255,0.12)] pointer-events-none">
         {text}

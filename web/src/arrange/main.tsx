@@ -111,6 +111,7 @@ let drag: null | {
   orig: Map<string, Span>; preview: Map<string, Span>; moved: boolean; primary: string;
 } | {
   kind: "loop"; tick0: number; moved: boolean; loop0: LocalState["loop"];
+  at: number; move?: number; // where the press was (a click locates there); move: grabbed inside the loop, ticks from its start
 } | {
   kind: "pan"; x0: number; y0: number; scrollTick: number; scrollY: number; // Space+drag (hand)
 } | {
@@ -689,7 +690,11 @@ canvasEl.addEventListener("pointerdown", (ev) => {
   if (ev.button !== 0 || (isMac && ev.ctrlKey)) return; // right button or Ctrl-click: the context menu
   const h = canvas.hit(scene, view(), x, y);
   if (h.area === "bars") {
-    drag = { kind: "loop", tick0: snap(h.tick), moved: false, loop0: { ...st.loop } };
+    // On a loop edge the other edge stays put; inside the loop the whole loop moves (C6).
+    const edge = loopEdge(x), L = st.loop;
+    const inside = L.e > L.s && h.tick > L.s && h.tick < L.e;
+    const tick0 = edge === "s" ? L.e : edge === "e" ? L.s : snap(h.tick);
+    drag = { kind: "loop", tick0, at: snap(h.tick), moved: false, loop0: { ...L }, move: !edge && inside ? h.tick - L.s : undefined };
     canvasEl.setPointerCapture(ev.pointerId);
     dragStarted(cancelDrag);
     return;
@@ -749,6 +754,13 @@ function focusSection(trackId: string, tick: number) {
 }
 
 let hoverEdge = false;
+/** Which loop edge is under the pointer in the bar strip, if any. */
+function loopEdge(x: number): "s" | "e" | null {
+  const L = st.loop;
+  if (L.e <= L.s) return null;
+  const px = (t: number) => (t - st.scrollTick) * st.pxPerTick;
+  return Math.abs(x - px(L.s)) <= 5 ? "s" : Math.abs(x - px(L.e)) <= 5 ? "e" : null;
+}
 function setCursor() {
   canvasEl.style.cursor = drag?.kind === "pan" ? "grabbing" : space ? "grab" : collab?.commentMode ? "crosshair" : hoverEdge ? "ew-resize" : "default";
 }
@@ -763,14 +775,17 @@ canvasEl.addEventListener("pointermove", (ev) => {
   }
   const h = canvas.hit(scene, view(), x, y);
   if (h.area === "lane" && h.row !== null) sync.setPresence({ cursor: [Math.round(h.tick), rows[h.row].key] });
-  hoverEdge = h.area === "lane" && !!h.clip?.editable && (h.part === "left" || h.part === "right");
+  hoverEdge = (h.area === "lane" && !!h.clip?.editable && (h.part === "left" || h.part === "right")) || (h.area === "bars" && !!loopEdge(x));
   setCursor();
   if (!drag) return;
   if (drag.kind === "marquee") { marquee(drag, x, y, h.tick); return; }
   if (drag.kind === "comp") { swipeComp(drag, h.tick); return; }
   if (drag.kind === "loop") {
     const t = snap(h.tick);
-    if (Math.abs(t - drag.tick0) > 0) {
+    if (drag.move !== undefined) {
+      const L = drag.loop0, s = Math.max(0, snap(h.tick - drag.move));
+      if (s !== L.s || drag.moved) { drag.moved = true; st.loop = { on: true, s, e: s + (L.e - L.s) }; applyLoop(); }
+    } else if (Math.abs(t - drag.tick0) > 0) {
       drag.moved = true;
       st.loop = { on: true, s: Math.min(t, drag.tick0), e: Math.max(t, drag.tick0) };
       applyLoop();
@@ -879,7 +894,7 @@ canvasEl.addEventListener("pointerup", () => {
     return;
   }
   if (d.kind === "loop") {
-    if (!d.moved) locate(d.tick0);
+    if (!d.moved) locate(d.at);
     return;
   }
   if (d.kind === "comp") {
@@ -1075,6 +1090,22 @@ function selectTrackBy(dir: number) {
   if (!order.length) return;
   const i = st.selectedTrack ? order.indexOf(st.selectedTrack) : -1;
   st.selectedTrack = order[Math.max(0, Math.min(order.length - 1, i < 0 ? 0 : i + dir))];
+  reveal(st.selectedTrack, null);
+}
+/** Splits and keeps both halves selected, as in Live (C6). */
+function splitKeep(ids: string[], tick: number) {
+  const right = model.split(ids, tick);
+  if (right.length) select([...st.selection, ...right]);
+}
+/** Scrolls a track's row, and a tick if given, into view (C6). */
+function reveal(trackId: string, tick: number | null) {
+  scene = buildScene(); // rows for tracks that just came in
+  const r = rows.find((x) => x.key === trackId);
+  const h = size.h - RULER_H;
+  if (r && r.y < st.scrollY) scrollYTo(r.y);
+  else if (r && r.y + r.h > st.scrollY + h) scrollYTo(r.y + r.h - h);
+  const w = size.w / st.pxPerTick;
+  if (tick !== null && (tick < st.scrollTick || tick > st.scrollTick + w * 0.9)) st.scrollTick = Math.max(0, tick - w * 0.1);
   invalidate();
 }
 function zoomTo(t0: number, t1: number) {
@@ -1150,7 +1181,7 @@ commands.push(
   { id: "copy", label: "Copy", group: "Edit", keys: ["Mod+C"], run: copySelection, enabled: hasClips, viewer: true },
   { id: "paste", label: "Paste at Playhead", group: "Edit", keys: ["Mod+V"], run: () => paste(), enabled: () => clipboard.length > 0 },
   { id: "duplicate", label: "Duplicate", group: "Edit", keys: ["Mod+D"], run: () => select(model.duplicate(clipIds())), enabled: hasClips },
-  { id: "split", label: "Split at Playhead", group: "Edit", keys: ["Mod+E"], run: () => { model.split(clipIds(), playheadTick()); }, enabled: hasClips },
+  { id: "split", label: "Split at Playhead", group: "Edit", keys: ["Mod+E"], run: () => splitKeep(clipIds(), playheadTick()), enabled: hasClips },
   { id: "delete", label: "Delete", group: "Edit", keys: ["Delete"], run: deleteSelection, enabled: hasClips },
   { id: "select-all", label: "Select All Clips", group: "Edit", keys: ["Mod+A"], run: () => select(scene.clips.filter((c) => c.editable).map((c) => c.key)), viewer: true },
   { id: "deselect", label: "Deselect", group: "Edit", keys: ["Escape"], run: () => select([]), viewer: true },
@@ -1289,7 +1320,7 @@ function canvasMenu(h: Hit): MenuEntry[] {
       cmd("cut"), cmd("copy"), cmd("paste"), cmd("duplicate"), cmd("delete"),
       "-",
       cmd("split"),
-      { id: "split-here", label: "Split Here", disabled: ro || !one, run: () => { if (one) model.split([one], at); } },
+      { id: "split-here", label: "Split Here", disabled: ro || !one, run: () => { if (one) splitKeep([one], at); } },
       "-",
       { id: "rename-clip", label: "Rename Clip…", disabled: ro || !one, run: () => { if (one) renameClip(one); } },
       { id: "reset-gain", label: "Reset Clip Gain", disabled: ro || !c?.gainDb, run: () => { if (one) model.setClip(one, { gainDb: 0 }); } },
@@ -1424,20 +1455,29 @@ addEventListener("keydown", (ev) => {
 
 async function importAt(files: File[], trackId: string | null, tick: number) {
   if (!canEdit() || !files.length) return;
+  const before = new Set(model.tracks().map((t) => t.id));
   const projects = files.filter((f) => /\.dawproject$/i.test(f.name));
   for (const f of projects) await importProjectFile(f);
   files = files.filter((f) => !projects.includes(f));
-  if (!files.length) return;
-  const infos = await media.importFiles(files);
-  // One undo step for the new tracks and their clips.
-  sync.undo.groupStart();
-  try {
-    infos.forEach((f, i) => {
-      let t = i === 0 ? trackId : null;
-      if (!t) t = model.addTrack(f.name.slice(0, 64));
-      model.addClip({ track: t, tick, blob: f.hash, frames: f.frames, name: f.name.slice(0, 64) });
-    });
-  } finally { sync.undo.groupEnd(); }
+  const added: string[] = [];
+  if (files.length) {
+    const infos = await media.importFiles(files);
+    // One undo step for the new tracks and their clips.
+    sync.undo.groupStart();
+    try {
+      infos.forEach((f, i) => {
+        let t = i === 0 ? trackId : null;
+        if (!t) t = model.addTrack(f.name.slice(0, 64));
+        added.push(model.addClip({ track: t, tick, blob: f.hash, frames: f.frames, name: f.name.slice(0, 64) }));
+      });
+    } finally { sync.undo.groupEnd(); }
+  }
+  // What came in is selected and on screen (C6).
+  const fresh = model.tracks().find((t) => !before.has(t.id));
+  if (added.length) select(added);
+  if (fresh) st.selectedTrack = fresh.id;
+  const first = added.length ? model.clips().find((c) => c.id === added[0])?.span.t : fresh?.id;
+  if (first) reveal(first, added.length ? tick : null);
 }
 /** A .dawproject (./dawproject/): its tracks join this project as one undo step; a report sheet follows. */
 async function importProjectFile(file: File) {

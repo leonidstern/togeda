@@ -176,7 +176,7 @@ function NumberField({ id, label, value, digits, min, max, step, fine, disabled,
     className="w-[52px] h-[22px] bg-lane border-0 rounded-[5px] px-[7px] text-[12px] shadow-[inset_0_0_0_1px_var(--color-seg)] disabled:opacity-40" />;
 }
 
-const tb = "tb w-6 h-[18px] border-0 rounded-[5px] p-0 bg-ctl text-[10px] font-semibold grid place-items-center";
+const tb = "tb relative before:absolute before:-inset-x-[2px] before:-inset-y-[3px] before:content-[''] w-6 h-[18px] border-0 rounded-[5px] p-0 bg-ctl text-[10px] font-semibold grid place-items-center";
 
 function Mixer() {
   const { model, st, act, canEdit, trackColor } = useApp();

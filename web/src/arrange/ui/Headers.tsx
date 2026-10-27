@@ -162,7 +162,8 @@ function useTrackDrag(app: ReturnType<typeof useApp>, rows: Row[], tracks: Track
   };
 }
 
-const tb = "tb w-6 flex-none h-[18px] border-0 rounded-[5px] p-0 bg-ctl text-[10px] font-semibold grid place-items-center";
+// The before: box gives the small buttons a few more px to hit, without changing their look (C6).
+const tb = "tb relative before:absolute before:-inset-x-[2px] before:-inset-y-[3px] before:content-[''] w-6 flex-none h-[18px] border-0 rounded-[5px] p-0 bg-ctl text-[10px] font-semibold grid place-items-center";
 
 /** The header's bottom edge: drag for this track's height, Option/Alt+drag for every track, double-click to reset (C5). */
 function HeightGrip({ id, h }: { id: string; h: number }) {
@@ -196,7 +197,7 @@ function TrackRow({ r, t, grab, dragging }: { r: Row; t: Track; grab: Grab; drag
   const pan = st.livePan.get(t.id) ?? t.pan;
   const folded = st.folded.has(t.id);
   return (
-    <div className={cx(th, "border-line select-none", t.mute && "muted", dragging && "opacity-50", st.selectedTrack === t.id ? "selected bg-th-selected" : "bg-head")}
+    <div className={cx(th, "border-line select-none", t.mute && "muted", dragging && "opacity-50", st.selectedTrack === t.id ? "selected bg-th-selected" : "bg-head hover:bg-[color-mix(in_srgb,var(--color-head),white_3%)]")}
       data-track={t.id} style={{ top: r.y, height: r.h }}
       onClick={(e) => { if (!(e.target as HTMLElement).closest("button, input, [role=slider], [data-height-grip]")) act.selectTrack(t.id); }}
       onPointerDown={(e) => grab.down(e, t)}
