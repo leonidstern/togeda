@@ -9,6 +9,7 @@ import { useSignal } from "../../ui/store";
 import { Avatar, cx, Push, Seg, Tip, Tool, ToolToggle } from "../../ui/kit";
 import { PEOPLE } from "../../palette";
 import { useApp } from "./ctx";
+import { AudioMenu } from "./Audio";
 
 const segBtn = "w-9 h-[26px] border-0 rounded-[5px] text-text flex items-center justify-center";
 
@@ -70,6 +71,7 @@ export function Toolbar() {
         ))}
         {people.length > 5 && <span className="avatar -ml-1.5 size-6 rounded-full grid place-items-center text-[11px] font-semibold bg-ctl text-white border-2 border-toolbar">+{people.length - 5}</span>}
       </span>
+      <AudioMenu />
       <Tip text="Track View: the selected track and its plug-ins (Shift+Tab)"><ToolToggle id="fx-toggle" isSelected={st.fx && !st.mixer} onChange={act.toggleFx}>Plug-ins</ToolToggle></Tip>
       <Tip text="Mixer (Alt+M)"><ToolToggle id="mixer-toggle" isSelected={st.mixer} onChange={act.toggleMixer}>Mixer</ToolToggle></Tip>
       {collab && <>

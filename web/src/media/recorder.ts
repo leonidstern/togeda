@@ -104,7 +104,28 @@ export class ScratchRecorder extends EventTarget {
     const ua = (navigator as Navigator & { userAgentData?: { brands: { brand: string }[] } }).userAgentData;
     const browser = ua?.brands.map((b) => b.brand).join(",") ?? navigator.userAgent;
     const ctx = this.context as AudioContext & { sinkId?: string };
-    return `daw-cal:${track?.label ?? ""}|${ctx.sinkId ?? "default"}|${ctx.sampleRate}|${browser}`;
+    // The buffer size is part of the round trip: Low and Safe latency calibrate apart.
+    const buffer = Math.round((ctx.baseLatency ?? 0) * ctx.sampleRate);
+    return `daw-cal:${track?.label ?? ""}|${ctx.sinkId ?? "default"}|${ctx.sampleRate}|${buffer}|${browser}`;
+  }
+
+  /**
+   * False when the input and the output are different devices (a USB mic
+   * with laptop speakers): two clocks that drift apart over a long take.
+   * null when the browser does not say (Safari lists no outputs).
+   */
+  async sameDevice(): Promise<boolean | null> {
+    const input = (this.stream?.getAudioTracks()[0]?.getSettings() as { groupId?: string } | undefined)?.groupId;
+    const sink = (this.context as AudioContext & { sinkId?: unknown }).sinkId;
+    const out = typeof sink === "string" && sink ? sink : "default";
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const output = devices.find((d) => d.kind === "audiooutput" && d.deviceId === out);
+      if (!input || !output?.groupId) return null;
+      return input === output.groupId;
+    } catch {
+      return null;
+    }
   }
 
   /** Calibrated round trip if there is one, else the browser's estimate, else 20 ms (ENG-76). */

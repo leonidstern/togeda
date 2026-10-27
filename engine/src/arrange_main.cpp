@@ -28,7 +28,10 @@ constexpr int kMaxTracks = 256;
 constexpr int kMaxSources = 4096;
 constexpr int kRetired = 16;
 
-alignas(16) uint8_t gWorkletStack[64 * 1024];
+// Two worklet stacks: a restart (daw_start with a new context) starts the new
+// worklet thread on the other one, never on a stack the old thread used last.
+alignas(16) uint8_t gWorkletStacks[2][64 * 1024];
+int gStack = 0;
 EMSCRIPTEN_WEBAUDIO_T gContext = 0;
 EMSCRIPTEN_AUDIO_WORKLET_NODE_T gNode = 0;
 
@@ -154,12 +157,13 @@ void onProcessorCreated(EMSCRIPTEN_WEBAUDIO_T ctx, bool ok, void*) {
     // One input: web/src/media/recorder.ts connects the microphone to it.
     EmscriptenAudioWorkletNodeCreateOptions opts = {
         .numberOfInputs = 1, .numberOfOutputs = 1, .outputChannelCounts = outChannels};
+    if (ctx != gContext) return;  // replaced by a restart meanwhile
     gNode = emscripten_create_wasm_audio_worklet_node(ctx, "daw-arrange", &opts, &process, nullptr);
     emscripten_audio_node_connect(gNode, ctx, 0, 0);
 }
 
 void onWorkletThreadReady(EMSCRIPTEN_WEBAUDIO_T ctx, bool ok, void*) {
-    if (!ok) return;
+    if (!ok || ctx != gContext) return;
     WebAudioWorkletProcessorCreateOptions opts = {.name = "daw-arrange"};
     emscripten_create_wasm_audio_worklet_processor_async(ctx, &opts, &onProcessorCreated,
                                                          nullptr);
@@ -170,16 +174,27 @@ void onWorkletThreadReady(EMSCRIPTEN_WEBAUDIO_T ctx, bool ok, void*) {
 extern "C" {
 
 // Call from a user gesture (click or key), since browsers start audio only then.
-EMSCRIPTEN_KEEPALIVE void daw_start() {
-    if (gContext) {
+// ctx: an AudioContext the shell created and registered with
+// emscriptenRegisterAudioObject, so the shell picks the latency hint
+// (web/src/arrange/latency.ts); 0 creates one with the "interactive" hint.
+// A different handle replaces the running context: the shell closes the old
+// one first, so two worklet threads never run the player at once. Player,
+// transport and sources live in the heap and carry over.
+EMSCRIPTEN_KEEPALIVE void daw_start(EMSCRIPTEN_WEBAUDIO_T ctx) {
+    if (gContext && (!ctx || ctx == gContext)) {
         emscripten_resume_audio_context_sync(gContext);
         return;
     }
-    EmscriptenWebAudioCreateAttributes attrs = {.latencyHint = "interactive",
-                                                 .sampleRate = 48000};
-    gContext = emscripten_create_audio_context(&attrs);
-    emscripten_start_wasm_audio_worklet_thread_async(gContext, gWorkletStack,
-                                                     sizeof(gWorkletStack),
+    if (!ctx) {
+        EmscriptenWebAudioCreateAttributes attrs = {.latencyHint = "interactive",
+                                                     .sampleRate = 48000};
+        ctx = emscripten_create_audio_context(&attrs);
+    }
+    if (gContext) gStack ^= 1;
+    gContext = ctx;
+    gNode = 0;
+    emscripten_start_wasm_audio_worklet_thread_async(gContext, gWorkletStacks[gStack],
+                                                     sizeof(gWorkletStacks[gStack]),
                                                      &onWorkletThreadReady, nullptr);
     emscripten_resume_audio_context_sync(gContext);
 }
