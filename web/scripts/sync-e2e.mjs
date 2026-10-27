@@ -241,6 +241,59 @@ const lane = (p, i) => p.page.locator(".lane").nth(i).boundingBox();
   ok("update carrying another user's peer ID is rejected (CD-55b)", verdict === "reject reason 3" && !leaked, verdict);
 }
 
+// 7. Two tabs of one person (stress Y1): each tab is its own peer, so both tabs' edits are kept.
+{
+  const A2page = await A.ctx.newPage();
+  await A2page.goto(`${APP}sync.html?project=${project}&dev_user=anna&relay=${RELAY_URL}`);
+  await A2page.waitForFunction(() => window.__daw?.status().text === "Saved", null, { timeout: 15000 });
+  const A2 = { page: A2page, user: "anna (tab 2)" };
+  const [p1, p2] = await Promise.all([A.page.evaluate(() => __daw.me), A2page.evaluate(() => __daw.me)]);
+  const t0 = (await A.page.evaluate(() => __daw.tracks()))[2].id;
+  const before = await B.page.evaluate(() => __daw.doc.getMap("clips").size);
+  await Promise.all([A, A2].map((p, k) => p.page.evaluate(([t, k]) => { for (let i = 0; i < 20; i++) __daw.addClip(t, 960 * 4 * (100 + k * 40 + i)); }, [t0, k])));
+  const t = await converged(A2, B);
+  const after = await Promise.all([A, A2, B].map((p) => p.page.evaluate(() => __daw.doc.getMap("clips").size)));
+  ok("two tabs of one person have their own peers", p1 !== p2, `${p1} / ${p2}`);
+  ok("both tabs' edits are kept and reach the other user", t >= 0 && after.every((n) => n === before + 40), `${after.join(", ")} clips (was ${before})`);
+  await A2page.close();
+}
+
+// 8. One change over the relay's 256 KiB message cap (stress Y2): it goes out in pieces, and edits after it still save.
+{
+  const before = await B.page.evaluate(() => __daw.doc.getMap("bigtest").size);
+  const bytes = await A.page.evaluate(() => {
+    const m = __daw.doc.getMap("bigtest"), from = __daw.doc.oplogVersion();
+    for (let i = 0; i < 5000; i++) m.set(`big${i}`, `a long enough name for clip number ${i} so the change is big`);
+    __daw.doc.commit();
+    return __daw.doc.export({ mode: "update", from }).length;
+  });
+  await B.page.waitForFunction((n) => __daw.doc.getMap("bigtest").size >= n, before + 5000, { timeout: 30000 }).catch(() => {});
+  const t0 = (await A.page.evaluate(() => __daw.tracks()))[0].id;
+  const id = await A.page.evaluate((t) => __daw.addClip(t, 960 * 4 * 300), t0);
+  const got = await B.page.waitForFunction((id) => !!__daw.clips()[id], id, { timeout: 15000 }).then(() => true, () => false);
+  const st = await status(A);
+  ok("a change over 256 KiB saves in pieces", (await B.page.evaluate(() => __daw.doc.getMap("bigtest").size)) >= before + 5000, `${Math.round(bytes / 1024)} KiB`);
+  ok("an edit after the big change still saves", got && st.unacked === 0, st.text);
+}
+
+// 9. A burst of 2000 edits with the relay down, a reload one second later (stress Y3, CD-61): all on disk.
+{
+  relay.kill("SIGKILL");
+  await sleep(300);
+  const t0 = (await A.page.evaluate(() => __daw.tracks()))[1].id;
+  const before = await A.page.evaluate(() => __daw.doc.getMap("clips").size);
+  await A.page.evaluate((t) => { for (let i = 0; i < 2000; i++) __daw.addClip(t, 960 * (2000 + i)); }, t0);
+  await sleep(1000);
+  await A.page.reload();
+  await A.page.waitForFunction(() => window.__daw?.doc, null, { timeout: 15000 });
+  await sleep(500);
+  const after = await A.page.evaluate(() => __daw.doc.getMap("clips").size);
+  ok("2000 quick edits are on disk a second later", after === before + 2000, `${after - before} of 2000 after reload`);
+  await startRelay();
+  const t = await converged(A, B, 60000);
+  ok("and reach the other user once the relay is back", t >= 0, `${t} ms`);
+}
+
 await browser.close();
 relay.kill("SIGKILL");
 const failed = results.filter((r) => !r.pass).length;
