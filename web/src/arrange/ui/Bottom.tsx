@@ -1,24 +1,21 @@
 // Bottom panel: the Detail View (Leo 2026-10-27, as Live's): Clip View for
 // the selected clip, Track View for the selected track and its plug-ins,
-// switched with Shift+Tab; or the mixer (Alt+M). Takes are chosen in the
-// arrangement's take lanes, not here.
+// switched with Shift+Tab. The mixer is the Session View's (Tab), as in
+// Live. Takes are chosen in the arrangement's take lanes, not here.
 
 import { useEffect, useState } from "react";
 import { Button, ToggleButton } from "react-aria-components";
 import { useSignal } from "../../ui/store";
 import { cx, fieldClass, Seg, Select } from "../../ui/kit";
-import { isWarped, MAX_RETURNS, PPQ, returnLetter, WARP_MODES, type Clip, type FadeShape, type Track, type WarpMode } from "../model";
-import { fmtBars, fmtDb, fmtPan, parseBars } from "../values";
+import { isWarped, PPQ, WARP_MODES, type Clip, type FadeShape, type WarpMode } from "../model";
+import { fmtBars, fmtDb, parseBars } from "../values";
 import { LAUNCH_Q, type SessionClip } from "../session";
 import { LOOP_SECONDS } from "../tempo";
-import { Fader, Pan, panLabel, Volume } from "./Controls";
+import { Volume } from "./Controls";
 import { ClipEditor, fadesOf } from "./ClipEditor";
 import { useApp } from "./ctx";
 import { BridgeStatus, TrackView } from "./TrackView";
-import { Sends, SendsRoom } from "./Sends";
 import { ScrubField } from "./ScrubField";
-import { RenameField } from "./Headers";
-import { TrackIO } from "./Routing";
 
 const emptyCls = "empty flex-1 grid place-items-center text-text3";
 const label = "text-text2 text-right whitespace-nowrap";
@@ -53,12 +50,11 @@ export function Bottom() {
     addEventListener("pointermove", move);
     addEventListener("pointerup", up);
   };
-  const mixer = st.mixer && st.view === "arrange"; // the Session View has its mixer under the clips
-  if (st.detailHidden && !mixer) return null;
+  if (st.detailHidden) return null;
   return (
-    <section id="bottom" className={cx("flex-none flex flex-col border-t border-line relative", mixer ? "mixer bg-bg" : "detail bg-side")} style={{ height }}>
+    <section id="bottom" className="detail flex-none flex flex-col border-t border-line relative bg-side" style={{ height }}>
       <div aria-hidden="true" className="absolute inset-x-0 -top-1 h-2 cursor-ns-resize z-10" onPointerDown={grip} />
-      {mixer ? <div className="flex-1 min-h-0 flex gap-1.5 p-2 overflow-x-auto"><Mixer /></div> : <Detail />}
+      <Detail />
     </section>
   );
 }
@@ -316,59 +312,3 @@ function NumberField({ id, label, value, digits, min, max, step, fine, disabled,
     className={cx(wide ? "w-[62px]" : "w-[52px]", "h-ctl-sm bg-lane border-0 rounded-[2px] px-2 text-[12px] shadow-[inset_0_0_0_1px_var(--color-seg)] focus:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3)] disabled:opacity-40")} />;
 }
 
-const tb = "tb relative before:absolute before:-inset-x-[2px] before:-inset-y-[3px] before:content-[''] w-6 h-[18px] border-0 rounded-[5px] p-0 bg-ctl text-[10px] font-medium grid place-items-center";
-
-function Mixer() {
-  const { model, st, act, canEdit, trackColor } = useApp();
-  const returns = model.returns();
-  return (
-    <>
-      {model.tracks().map((t) => <Strip key={t.id} id={t.id} name={t.name} color={trackColor(t)} db={st.liveVol.get(t.id) ?? t.volumeDb} pan={st.livePan.get(t.id) ?? t.pan} t={t} />)}
-      {returns.map((r, i) => <Strip key={r.id} id={r.id} name={`${returnLetter(i)} ${r.name}`} color={trackColor(r)} db={st.liveVol.get(r.id) ?? r.volumeDb} pan={st.livePan.get(r.id) ?? r.pan} t={r} />)}
-      {returns.length < MAX_RETURNS && (
-        <Button data-act="add-return" isDisabled={!canEdit()} onPress={act.addReturn} aria-label="New return track"
-          className="add-return w-[34px] flex-none rounded-[10px] border-0 bg-head/50 text-text3 text-[11px] font-medium [writing-mode:vertical-rl] rotate-180 hover:bg-head disabled:opacity-40">
-          + Return
-        </Button>
-      )}
-      <Strip id="master" name="Master" color="#e5e5e7" db={st.liveVol.get("master") ?? model.master().volumeDb} pan={null} />
-    </>
-  );
-}
-
-function Strip({ id, name, color, db, pan, t }: { id: string; name: string; color: string; db: number; pan: number | null; t?: Track }) {
-  const { st, act } = useApp();
-  const isReturn = t?.kind === "return";
-  return (
-    <div className={cx("strip-m w-[92px] flex-none rounded-[10px] bg-head flex flex-col items-center gap-[5px] px-1.5 py-[7px] relative overflow-hidden", isReturn && "return")}
-      data-strip={id} onContextMenu={t ? (ev) => { ev.preventDefault(); act.trackMenu(id, ev.clientX, ev.clientY); } : undefined}>
-      <span className="bar absolute inset-x-0 top-0 h-[3px]" style={{ background: color }} />
-      {t && st.renaming === id
-        ? <RenameField name={t.name} onDone={(n) => { st.renaming = null; if (n) act.rename(id, n); else act.invalidate(); }} />
-        : isReturn
-        ? <Button className="nm border-0 bg-transparent p-0 text-text text-[11px] font-medium max-w-full whitespace-nowrap overflow-hidden text-ellipsis hover:underline"
-            aria-label={`${name}: plug-ins`} onPress={() => act.openFx(id)}>{name}</Button>
-        : <span className="nm text-[11px] font-medium max-w-full whitespace-nowrap overflow-hidden text-ellipsis">{name}</span>}
-      {/* Every strip keeps the I/O and sends' room, so the faders' 0 dB lines up (R1). */}
-      {t?.kind === "audio" ? <TrackIO t={t} /> : <div className="io-room h-[39px] flex-none" aria-hidden="true" />}
-      {t?.kind === "audio" ? <Sends t={t} /> : <SendsRoom />}
-      <div className="h-5 flex items-center gap-1">{pan !== null && <><Pan id={id} pan={pan} /><span className={panLabel}>{fmtPan(pan)}</span></>}</div>
-      <div className="fz flex-1 flex gap-2.5 items-stretch">
-        <div className="vmeter flex gap-0.5" data-meter={id}>
-          <i className="w-[5px] bg-lane rounded-[3px] relative overflow-hidden"><b className="absolute inset-x-0 bottom-0 bg-green" /></i>
-          <i className="w-[5px] bg-lane rounded-[3px] relative overflow-hidden"><b className="absolute inset-x-0 bottom-0 bg-green" /></i>
-        </div>
-        <Fader id={id} db={db} name={name} />
-      </div>
-      <span className="db text-center text-text2 text-[10px] tabular-nums whitespace-nowrap">{fmtDb(db)}</span>
-      {/* The master has no M/S but keeps their room, so its 0 dB lines up too. */}
-      {!t && <div className="h-[18px] flex-none" aria-hidden="true" />}
-      {t && (
-        <div className="flex gap-[3px]">
-          <ToggleButton className={cx(tb, "mute data-selected:bg-yellow data-selected:text-ink")} data-mute={id} isSelected={t.mute} onChange={() => act.mute(id)}><span className="lbl">M</span></ToggleButton>
-          <ToggleButton className={cx(tb, "solo data-selected:bg-accent data-selected:text-white")} data-solo={id} isSelected={st.solo.has(id)} onChange={() => act.solo(id)}><span className="lbl">S</span></ToggleButton>
-        </div>
-      )}
-    </div>
-  );
-}

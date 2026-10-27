@@ -36,7 +36,6 @@ On Windows, read **Ctrl** for **Cmd** and **Alt** for **Option**.
 | Select Track Above or Below | ↑ ↓ |
 | Solo Selected Track | S |
 | Show or Hide Takes | U |
-| Mixer | Option+M |
 | Group Plug-ins into a rack | Cmd+G |
 | Ungroup Plug-ins | Cmd+Shift+G |
 

@@ -104,9 +104,9 @@ export function measure(page) {
 /** The views that are checked and photographed, in order. */
 export const VIEWS = [
   { name: "arrange", open: async () => {} },
-  { name: "mixer", open: async (page) => { await page.click("#mixer-toggle"); } },
+  { name: "session", open: async (page) => { await page.click("#view-session"); } },
   { name: "track", open: async (page) => {
-    await page.click("#mixer-toggle");
+    await page.click("#view-arrange");
     await page.click("#fx-toggle");
     await page.evaluate(() => document.querySelector("[data-track]").click()); // selects the first track
     await page.click("#detail-track");
