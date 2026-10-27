@@ -204,7 +204,7 @@ function TrackRow({ r, t, grab, dragging }: { r: Row; t: Track; grab: Grab; drag
             <Icon name="arm" />
           </ToggleButton>
         </div>
-        {r.h >= 56 && (
+        {r.h >= 48 && (
           <div className="flex items-center gap-1 min-w-0">
             <Volume id={t.id} db={db} /><span className={dbLabel}>{fmtDb(db)}</span>
             <Pan id={t.id} pan={pan} /><span className={panLabel}>{fmtPan(pan)}</span>

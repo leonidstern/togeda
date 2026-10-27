@@ -7,6 +7,8 @@ let cancel: (() => void) | null = null;
 
 export function dragStarted(undo: () => void) { cancel = undo; }
 export function dragEnded() { cancel = null; }
+/** A drag is running: edit keys wait for it to end (N4). */
+export const dragging = () => cancel !== null;
 
 /** The Project Audio file being dragged, for the drop ghost (C3): drag events
  * don't tell the timeline what they carry until the drop. */

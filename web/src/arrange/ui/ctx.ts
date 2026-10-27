@@ -35,7 +35,8 @@ export type LocalState = {
   audition: { track: string; lane: string } | null;
   takeFocus: { track: string; section: string } | null;
   folded: Set<string>;
-  heights: Map<string, number>;              // this browser's track heights (C5)
+  heights: Map<string, number>;
+  detailHidden: boolean;                     // Detail View folded away (Alt+D, N9); the Mixer still opens              // this browser's track heights (C5)
   loop: { on: boolean; s: number; e: number };
   stopTick: number;
   snap: string;
@@ -141,6 +142,8 @@ export type Ctx = {
     setLatency(mode: LatencyMode): void;
     closeImportReport(): void;
     trackMenu(track: string, x: number, y: number): void;
+    /** Drops a volume, pan or send drag's live value (Esc): back to what is written. */
+    dropLive(key: string): void;
     /** One track's height, or every track's (null); written to this browser on commit. */
     trackHeight(track: string | null, h: number, commit: boolean): void;
     /** Moves a track before another one, or to the end (null). */

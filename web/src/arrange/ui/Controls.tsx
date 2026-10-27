@@ -7,6 +7,7 @@ import { useEffect, useRef } from "react";
 import { Slider, SliderThumb, SliderTrack } from "react-aria-components";
 import { cx } from "../../ui/kit";
 import { dbToPos, fmtDb, fmtPan, posToDb } from "../values";
+import { dragEnded, dragStarted } from "../drags";
 import { useApp } from "./ctx";
 
 /** Mixer fader cap: a small horizontal pill with a centre line (Leo 2026-10-27). */
@@ -41,6 +42,7 @@ function useFaderDrag(id: string, db: number, axis: "x" | "y") {
     const len = Math.max(1, axis === "x" ? r.width : r.height);
     let pos = dbToPos(db), last = axis === "x" ? ev.clientX : ev.clientY, moved = false;
     el.setPointerCapture(ev.pointerId);
+    dragStarted(() => { end(); act.dropLive(id); }); // Esc: back to where it was (N5)
     const move = (e: PointerEvent) => {
       const at = axis === "x" ? e.clientX : e.clientY;
       pos = Math.max(0, Math.min(1, pos + ((axis === "x" ? at - last : last - at) / len) * (e.shiftKey ? 0.2 : 1)));
@@ -48,12 +50,13 @@ function useFaderDrag(id: string, db: number, axis: "x" | "y") {
       moved = true;
       act.volume(id, posToDb(pos), false);
     };
-    const up = () => {
+    const end = () => {
       el.removeEventListener("pointermove", move);
       el.removeEventListener("pointerup", up);
       el.removeEventListener("pointercancel", up);
-      if (moved) act.volume(id, posToDb(pos), true);
+      dragEnded();
     };
+    const up = () => { end(); if (moved) act.volume(id, posToDb(pos), true); };
     el.addEventListener("pointermove", move);
     el.addEventListener("pointerup", up);
     el.addEventListener("pointercancel", up);
@@ -110,14 +113,21 @@ export function Pan({ id, pan }: { id: string; pan: number }) {
         const y0 = ev.clientY, start = pan;
         el.setPointerCapture(ev.pointerId);
         const move = (e: PointerEvent) => { live.current = start + (y0 - e.clientY) / (e.shiftKey ? 400 : 100); set(live.current, false); };
-        const up = () => {
+        const end = () => {
           el.removeEventListener("pointermove", move);
           el.removeEventListener("pointerup", up);
-          if (live.current !== null) set(Math.round(Math.max(-1, Math.min(1, live.current)) * 100) / 100, true);
+          el.removeEventListener("pointercancel", end);
           live.current = null;
+          dragEnded();
         };
+        const up = () => {
+          if (live.current !== null) set(Math.round(Math.max(-1, Math.min(1, live.current)) * 100) / 100, true);
+          end();
+        };
+        dragStarted(() => { end(); act.dropLive(id); }); // Esc: back to where it was (N5)
         el.addEventListener("pointermove", move);
         el.addEventListener("pointerup", up);
+        el.addEventListener("pointercancel", end);
       }}
       onDoubleClick={() => { if (canEdit()) set(0, true); }}
       onKeyDown={(e) => {

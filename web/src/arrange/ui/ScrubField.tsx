@@ -3,7 +3,7 @@
 // click without a drag edits the text. Enter writes it and keeps the field
 // focused so the arrows go on stepping; Esc or a click elsewhere leaves it.
 // Drags write once on release and wheel or arrow runs once they pause, so a
-// gesture is one undo step (and one tempo prompt).
+// gesture is one undo step.
 
 import { useEffect, useRef, useState } from "react";
 import { dragEnded, dragStarted } from "../drags";
@@ -89,7 +89,7 @@ export function ScrubField({ id, label, value, digits, min, max, step, fine, dis
         el.addEventListener("pointerup", up);
         el.addEventListener("pointercancel", end);
       }}
-      onFocus={(e) => { setText(fmt(cur.current.live ?? value)); e.currentTarget.select(); }}
+      onFocus={(e) => e.currentTarget.select() /* the text stays the live value until something is typed (N2) */}
       onChange={(e) => { setText(e.target.value); setLive(null); clearTimeout(timer.current); }}
       onBlur={() => {
         // From the ref: Esc clears it just before it blurs.

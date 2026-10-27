@@ -8,6 +8,7 @@ import { ToggleButton } from "react-aria-components";
 import { cx } from "../../ui/kit";
 import { returnLetter, sendKey, SEND_OFF_DB, type Track } from "../model";
 import { dbToPos, fmtDb, posToDb } from "../values";
+import { dragEnded, dragStarted } from "../drags";
 import { useApp } from "./ctx";
 
 // Knob travel 0..1 is the fader law's -inf..0 dB part.
@@ -65,14 +66,18 @@ function SendKnob({ track, ret, db, label }: { track: string; ret: string; db: n
         const y0 = ev.clientY, start = v;
         el.setPointerCapture(ev.pointerId);
         const move = (e: PointerEvent) => { live.current = start + (y0 - e.clientY) / (e.shiftKey ? 400 : 100); set(live.current, false); };
-        const up = () => {
+        const end = () => {
           el.removeEventListener("pointermove", move);
           el.removeEventListener("pointerup", up);
-          if (live.current !== null) set(live.current, true);
+          el.removeEventListener("pointercancel", end);
           live.current = null;
+          dragEnded();
         };
+        const up = () => { if (live.current !== null) set(live.current, true); end(); };
+        dragStarted(() => { end(); act.dropLive(sendKey(track, ret)); }); // Esc: back to where it was (N5)
         el.addEventListener("pointermove", move);
         el.addEventListener("pointerup", up);
+        el.addEventListener("pointercancel", end);
       }}
       onDoubleClick={() => { if (canEdit()) set(0, true); }}
       onKeyDown={(e) => {

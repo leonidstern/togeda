@@ -51,6 +51,7 @@ export function Bottom() {
     addEventListener("pointermove", move);
     addEventListener("pointerup", up);
   };
+  if (st.detailHidden && !st.mixer) return null;
   return (
     <section id="bottom" className={cx("flex-none flex flex-col border-t border-line relative", st.mixer ? "mixer bg-bg" : "detail bg-side")} style={{ height }}>
       <div aria-hidden="true" className="absolute inset-x-0 -top-1 h-2 cursor-ns-resize z-10" onPointerDown={grip} />

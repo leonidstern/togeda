@@ -28,6 +28,7 @@ export type DrawClip = {
   dim?: boolean;                                   // take-lane clip
   highlights?: { s: number; e: number; label: string }[]; // used parts of a take lane
   editable: boolean;                               // comp pieces are not dragged
+  top?: boolean;                                   // being dragged: drawn over the others (N3)
 };
 export type Scene = {
   rows: Row[]; clips: DrawClip[];
@@ -42,6 +43,8 @@ export type Scene = {
   dropRow: number | null;
   /** While moving or trimming (C3): a line at the edge that snaps and a tag with where it is. */
   guide: { tick: number; row: number; text: string } | null;
+  /** A take being recorded: drawn from where it started to the playhead (F4). */
+  recording: { row: number; s: number } | null;
 };
 export type View = { pxPerTick: number; scrollTick: number; scrollY: number; width: number; height: number };
 export type Hit =
@@ -185,7 +188,8 @@ export class ArrangeCanvas {
       c.drawRect(ck.XYWHRect(0, below, w, 64), p);
     }
 
-    for (const clip of scene.clips) {
+    // Dragged clips last, so they show over what they would cover (N3).
+    for (const clip of scene.clips.some((c) => c.top) ? [...scene.clips.filter((c) => !c.top), ...scene.clips.filter((c) => c.top)] : scene.clips) {
       const r = scene.rows[clip.row];
       if (!r || r.y + r.h < visibleTop || r.y > visibleBottom) continue;
       const x0 = this.x(view, clip.s), x1 = this.x(view, clip.e);
@@ -206,6 +210,17 @@ export class ArrangeCanvas {
       dash.delete();
     }
     p.setStyle(ck.PaintStyle.Fill);
+    const rc = scene.recording, rcr = rc && scene.rows[rc.row];
+    if (rc && rcr && scene.playhead > rc.s) {
+      const x0 = this.x(view, rc.s), x1 = this.x(view, scene.playhead);
+      const rr = ck.RRectXY(ck.LTRBRect(x0, rcr.y + 3, x1, rcr.y + rcr.h - 3), 5, 5);
+      p.setColor(hex(ck, C.red, 0.28));
+      c.drawRRect(rr, p);
+      p.setColor(hex(ck, C.red));
+      c.drawRect(ck.LTRBRect(x0, rcr.y + 3, x1, rcr.y + 3 + CLIP_HEAD), p);
+      p.setColor(hex(ck, C.text));
+      this.text(c, "Recording", Math.max(x0, 0) + 6, rcr.y + 14, x1 - Math.max(x0, 0) - 12, this.smallFont);
+    }
     const g = scene.guide, gr = g && scene.rows[g.row];
     if (g && gr) {
       const x = Math.round(this.x(view, g.tick)) + 0.5;
@@ -268,6 +283,7 @@ export class ArrangeCanvas {
     const a = clip.muted ? 0.4 : 1;
     c.save();
     c.clipRRect(rr, ck.ClipOp.Intersect, true);
+    if (clip.top) { p.setColor(hex(ck, C.track)); c.drawRect(rect, p); } // hides what it covers
     if (clip.pending) {
       p.setColor(hex(ck, C.section));
       c.drawRect(rect, p);

@@ -14,7 +14,13 @@ import { useApp } from "./ctx";
 
 const small = "text-text2 text-[11px]";
 const linkBtn = "border-0 bg-transparent text-accent px-0.5 text-[11px]";
-const textarea = cx(fieldClass, "w-full h-auto resize-y px-2 py-1.5 leading-[1.35]");
+// Comment boxes grow with their text up to about eight lines (N8).
+const textarea = cx(fieldClass, "w-full h-auto resize-y px-2 py-1.5 leading-[1.35] max-h-[11.5em]");
+/** Grows the box to its text (an inline height, as fieldClass sets one). */
+const grow = (el: HTMLTextAreaElement) => {
+  el.style.height = "auto";
+  el.style.height = `${Math.min(el.scrollHeight + 2, 180)}px`;
+};
 
 export function CollabBanner() {
   const { ui, collab } = useApp();
@@ -143,8 +149,8 @@ function Draft({ c }: { c: Collab }) {
   return (
     <div className={cx(card, "thread new gap-1.5 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.05)]")}>
       <div className={cx("where flex items-center gap-1.5", small)}>{c.fmtPos(c.tickOf(c.draft!))}{c.trackName(c.trackOf(c.draft!))}</div>
-      <textarea className={textarea} id="draft-body" rows={3} placeholder="Add a comment…" maxLength={4000} autoFocus
-        value={body} onChange={(e) => setBody(e.target.value)} onKeyDown={sendKeys(post, () => c.cancelDraft())} />
+      <textarea className={cx(textarea, "min-h-[4.5em]")} id="draft-body" rows={3} placeholder="Add a comment…" maxLength={4000} autoFocus
+        value={body} onChange={(e) => { setBody(e.target.value); grow(e.target); }} onKeyDown={sendKeys(post, () => c.cancelDraft())} />
       <div className="acts flex gap-1.5 justify-end">
         <Push small data-cancel-draft onPress={() => c.cancelDraft()}>Cancel</Push>
         <Push small primary data-post onPress={post}>Comment</Push>
@@ -176,7 +182,7 @@ function ThreadCard({ c, t, n }: { c: Collab; t: Thread; n: number }) {
       {open && c.canComment() && (
         <div className="reply flex gap-1.5 items-end">
           <textarea className={textarea} id="reply-body" rows={1} placeholder="Reply…" maxLength={4000}
-            value={reply} onChange={(e) => setReply(e.target.value)} onKeyDown={sendKeys(send, () => { setReply(""); (document.activeElement as HTMLElement | null)?.blur(); })} />
+            value={reply} onChange={(e) => { setReply(e.target.value); grow(e.target); }} onKeyDown={sendKeys(send, () => { setReply(""); (document.activeElement as HTMLElement | null)?.blur(); })} />
           <Push small primary data-reply={t.id} onPress={send}>Reply</Push>
         </div>
       )}
@@ -205,8 +211,8 @@ function Message({ c, t, id, author, at, body, edited, kind, open }: {
           </>}
         </div>
         {isEditing ? <>
-          <textarea className={textarea} id="edit-body" rows={3} maxLength={4000} autoFocus value={text}
-            onChange={(e) => setText(e.target.value)} onKeyDown={sendKeys(() => c.edit(key, text), () => c.setEditing(null))} />
+          <textarea className={cx(textarea, "min-h-[4.5em]")} id="edit-body" rows={3} maxLength={4000} autoFocus value={text}
+            onChange={(e) => { setText(e.target.value); grow(e.target); }} onKeyDown={sendKeys(() => c.edit(key, text), () => c.setEditing(null))} />
           <div className="acts flex gap-1.5 justify-end">
             <Push small data-edit-cancel onPress={() => c.setEditing(null)}>Cancel</Push>
             <Push small primary data-edit-save={key} onPress={() => c.edit(key, text)}>Save</Push>
