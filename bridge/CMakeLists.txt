@@ -167,12 +167,20 @@ if(APPLE)
   target_compile_options(daw-bridge-headless PRIVATE $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
   target_link_libraries(daw-bridge-headless PRIVATE ${MAC_FRAMEWORKS})
 
-  # The scan helper, copied into the app's Contents/Helpers (src/scan/main.cpp).
-  add_executable(togeda-scan src/scan/main.cpp src/mac/Vst3Editor.mm src/mac/ClapEditor.mm)
-  target_link_libraries(togeda-scan PRIVATE daw_bridge_core ${MAC_FRAMEWORKS})
-  target_compile_options(togeda-scan PRIVATE $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
+  # The scan helper, a background-only app copied into the app's Contents/Helpers (src/mac/Helper.cpp).
+  add_executable(DawBridgeHelper MACOSX_BUNDLE src/mac/Helper.cpp src/mac/Vst3Editor.mm src/mac/ClapEditor.mm)
+  target_link_libraries(DawBridgeHelper PRIVATE daw_bridge_core ${MAC_FRAMEWORKS})
+  target_compile_options(DawBridgeHelper PRIVATE $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
+  set_target_properties(DawBridgeHelper PROPERTIES
+    OUTPUT_NAME "Togeda Bridge Helper"
+    MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/src/mac/HelperInfo.plist.in
+    MACOSX_BUNDLE_GUI_IDENTIFIER com.leonidstern.dawbridge.helper
+    MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
+    MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION})
 
-  add_executable(DawBridge MACOSX_BUNDLE src/mac/App.mm src/mac/AuHost.mm src/mac/Vst3Editor.mm src/mac/ClapEditor.mm)
+  set_source_files_properties(src/mac/AppIcon.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+  add_executable(DawBridge MACOSX_BUNDLE src/mac/App.mm src/mac/AuHost.mm src/mac/Vst3Editor.mm src/mac/ClapEditor.mm
+    src/mac/AppIcon.icns)
   target_link_libraries(DawBridge PRIVATE daw_bridge_core ${MAC_FRAMEWORKS})
   target_compile_options(DawBridge PRIVATE -fobjc-arc)
   set_target_properties(DawBridge PROPERTIES
@@ -181,10 +189,10 @@ if(APPLE)
     MACOSX_BUNDLE_GUI_IDENTIFIER com.leonidstern.dawbridge
     MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
     MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION})
-  add_dependencies(DawBridge togeda-scan)
+  add_dependencies(DawBridge DawBridgeHelper)
   add_custom_command(TARGET DawBridge POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:DawBridge>/Helpers"
-    COMMAND ${CMAKE_COMMAND} -E copy "$<TARGET_FILE:togeda-scan>" "$<TARGET_BUNDLE_CONTENT_DIR:DawBridge>/Helpers/")
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "$<TARGET_BUNDLE_DIR:DawBridgeHelper>"
+      "$<TARGET_BUNDLE_CONTENT_DIR:DawBridge>/Helpers/Togeda Bridge Helper.app")
 elseif(WIN32)
   set(WIN_SOURCES src/win/PluginWindow.cpp src/win/Vst3Editor.cpp src/win/ClapEditor.cpp src/win/TogedaBridge.rc)
   set(WIN_LIBS user32 gdi32 ole32 shell32 comctl32)
