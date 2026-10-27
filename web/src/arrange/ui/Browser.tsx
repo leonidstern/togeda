@@ -157,7 +157,7 @@ export function Browser() {
     empty = unusedOnly ? "Every file is used." : "No audio yet. Drop files here or onto a track.";
   } else if (section === "recordings") {
     items = recordingItems();
-    empty = "Jams from Togeda rooms and takes recorded here show up here.";
+    empty = "Jams from Session rooms and takes recorded here show up here.";
   } else if (section === "library") {
     items = libraryItems();
     empty = lib.error || (lib.loading || !lib.files ? "Loading…" : "Audio you add to any of your projects shows up here.");
