@@ -9,6 +9,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "Scan.h"
 #include "Util.h"
 #include "pluginterfaces/base/funknownimpl.h"
 #include "pluginterfaces/gui/iplugview.h"
@@ -399,51 +400,23 @@ tresult PLUGIN_API Handler::restartComponent(int32 flags) {
     return kResultOk;
 }
 
-// Scans bundles once and caches what they hold by path and modification time.
-// A plug-in that crashes the bridge while being scanned is skipped from then on:
-// its path is written to a marker file before loading and removed after.
+// Bundles are read in helper processes (Scan.h) and cached by path and
+// modification time.
 class Vst3Host final : public Host {
 public:
     Vst3Host(fs::path dataDir, std::vector<std::string> extraDirs)
-        : dataDir_(std::move(dataDir)), extraDirs_(std::move(extraDirs)) {}
+        : dataDir_(std::move(dataDir)), extraDirs_(std::move(extraDirs)) {
+        std::error_code ec;
+        fs::remove(dataDir_ / "vst3-scanning", ec);  // the crash marker before helpers
+    }
 
     std::string format() const override { return "VST3"; }
 
-    std::vector<PluginDesc> list() override {
-        json cache;
-        try {
-            cache = json::parse(readFile(dataDir_ / "vst3-cache.json"));
-        } catch (...) {
-            cache = json::object();
-        }
-        std::set<std::string> blocked;
-        if (cache.contains("blocked"))
-            for (const auto& b : cache["blocked"]) blocked.insert(b.get<std::string>());
-        const fs::path marker = dataDir_ / "vst3-scanning";
-        if (fs::exists(marker)) {
-            blocked.insert(readFile(marker));  // the last scan died inside this one
-            fs::remove(marker);
-        }
-
-        json bundles = json::object();
+    std::vector<PluginDesc> list(const std::atomic<bool>& cancel) override {
+        const json bundles = scanInHelpers({"VST3", dataDir_ / "vst3-cache.json", "bundles"}, modulePaths(), cancel);
         std::vector<PluginDesc> out;
-        paths_.clear();
-        for (const auto& path : modulePaths()) {
-            if (blocked.count(path)) continue;
-            std::error_code ec;
-            const auto stamp = fs::last_write_time(path, ec).time_since_epoch().count();
-            json entry;
-            if (cache.contains("bundles") && cache["bundles"].contains(path) &&
-                cache["bundles"][path].value("stamp", int64_t(0)) == int64_t(stamp) &&
-                cache["bundles"][path].value("tags", false)) {  // scanned before tags were kept: again
-                entry = cache["bundles"][path];
-            } else {
-                writeFile(marker, path);
-                entry = scan(path);
-                fs::remove(marker, ec);
-                entry["stamp"] = int64_t(stamp);
-            }
-            bundles[path] = entry;
+        std::map<std::string, std::string> paths;
+        for (const auto& [path, entry] : bundles.items()) {
             for (const auto& c : entry.value("classes", json::array())) {
                 PluginDesc d;
                 d.id = kPrefix + c.value("uid", "");
@@ -453,24 +426,27 @@ public:
                 d.version = c.value("version", "");
                 d.category = "Effect";
                 d.tags = c.value("sub", "");
-                paths_[d.id] = path;
+                paths[d.id] = path;
                 out.push_back(d);
             }
         }
-        json saved = {{"bundles", bundles}, {"blocked", blocked}};
-        writeFile(dataDir_ / "vst3-cache.json", saved.dump(1));
+        std::lock_guard<std::mutex> lock(pathsMutex_);
+        paths_ = std::move(paths);
         return out;
     }
 
     void create(const std::string& id, double rate, int maxFrames,
                 std::function<void(std::unique_ptr<Plugin>, std::string)> done) override {
-        if (paths_.empty()) list();
-        auto p = paths_.find(id);
-        if (p == paths_.end() || id.size() <= std::strlen(kPrefix)) return done(nullptr, "plug-in not found");
+        std::string bundle;
+        {
+            std::lock_guard<std::mutex> lock(pathsMutex_);
+            if (auto p = paths_.find(id); p != paths_.end()) bundle = p->second;
+        }
+        if (bundle.empty() || id.size() <= std::strlen(kPrefix)) return done(nullptr, "plug-in not found");
         const auto uid = VST3::UID::fromString(id.substr(std::strlen(kPrefix)), false);
         if (!uid) return done(nullptr, "not a VST3 id");
         std::string error;
-        auto module = load(p->second, error);
+        auto module = load(bundle, error);
         if (!module) return done(nullptr, error.empty() ? "could not load the plug-in" : error);
         auto plugin = std::make_unique<Vst3Plugin>(module, rate);
         if (!plugin->setup(*uid, maxFrames, error)) return done(nullptr, error);
@@ -490,28 +466,6 @@ private:
         return paths;
     }
 
-    json scan(const std::string& path) {
-        json classes = json::array();
-        std::string error;
-        auto module = VST3::Hosting::Module::create(path, error);
-        if (!module) return {{"classes", classes}, {"error", error}};
-        const auto& factory = module->getFactory();
-        const std::string vendor = factory.info().vendor();
-        for (const auto& c : factory.classInfos()) {
-            if (c.category() != kVstAudioEffectClass) continue;
-            const auto& sub = c.subCategories();
-            const bool fx = std::any_of(sub.begin(), sub.end(), [](const std::string& s) { return s.rfind("Fx", 0) == 0; });
-            const bool instrument = std::find(sub.begin(), sub.end(), "Instrument") != sub.end();
-            if (instrument && !fx) continue;  // synths wait for armed tracks (out of scope)
-            classes.push_back({{"uid", c.ID().toString(false)},  // same id on every platform
-                               {"name", c.name()},
-                               {"vendor", c.vendor().empty() ? vendor : c.vendor()},
-                               {"version", c.version()},
-                               {"sub", c.subCategoriesString()}});
-        }
-        return {{"classes", classes}, {"tags", true}};
-    }
-
     VST3::Hosting::Module::Ptr load(const std::string& path, std::string& error) {
         auto it = modules_.find(path);
         if (it != modules_.end()) return it->second;
@@ -522,17 +476,40 @@ private:
 
     fs::path dataDir_;
     std::vector<std::string> extraDirs_;
+    std::mutex pathsMutex_;                                 // list() runs on the scan thread
     std::map<std::string, std::string> paths_;              // plug-in id -> bundle
     std::map<std::string, VST3::Hosting::Module::Ptr> modules_;  // stay loaded once used
 };
 
 }  // namespace
 
+json vst3ScanFile(const std::string& path) {
+    json classes = json::array();
+    std::string error;
+    auto module = VST3::Hosting::Module::create(path, error);
+    if (!module) return {{"classes", classes}, {"error", error}};
+    const auto& factory = module->getFactory();
+    const std::string vendor = factory.info().vendor();
+    for (const auto& c : factory.classInfos()) {
+        if (c.category() != kVstAudioEffectClass) continue;
+        const auto& sub = c.subCategories();
+        const bool fx = std::any_of(sub.begin(), sub.end(), [](const std::string& s) { return s.rfind("Fx", 0) == 0; });
+        const bool instrument = std::find(sub.begin(), sub.end(), "Instrument") != sub.end();
+        if (instrument && !fx) continue;  // synths wait for armed tracks (out of scope)
+        classes.push_back({{"uid", c.ID().toString(false)},  // same id on every platform
+                           {"name", c.name()},
+                           {"vendor", c.vendor().empty() ? vendor : c.vendor()},
+                           {"version", c.version()},
+                           {"sub", c.subCategoriesString()}});
+    }
+    return {{"classes", classes}, {"tags", true}};
+}
+
 std::unique_ptr<Host> makeVst3Host(fs::path dataDir, std::vector<std::string> extraDirs) {
     return std::make_unique<Vst3Host>(std::move(dataDir), std::move(extraDirs));
 }
 
-#ifndef __APPLE__
+#if !defined(__APPLE__) && !defined(_WIN32)
 bool vst3WindowsSupported() { return false; }
 Vst3Window* vst3OpenWindow(IPlugView*, const std::string&, std::function<void()>) { return nullptr; }
 void vst3CloseWindow(Vst3Window*) {}

@@ -171,7 +171,7 @@ const ctx: Ctx = {
   ui, model, sync, media, bridge, fxPanel, st, rec,
   collab: () => collab,
   rows: () => rows,
-  canEdit, myColor, others, trackColor, personColor, fmtPos, audioState, fxTrouble, projectName, toast,
+  canEdit, myColor, others, trackColor, personColor, fmtPos, audioState, fxTrouble, projectName, projectId: () => project, toast,
   warpPending: (c) => isWarped(c) && engine.warps.pending(c, model.warpSpeed(c)),
   playhead: () => playheadTick(),
   snap: (tick, free) => snap(tick, free),
@@ -678,6 +678,32 @@ function setArmed(id: string | null) {
   try { if (id) localStorage.setItem(ARMED_KEY, id); else localStorage.removeItem(ARMED_KEY); } catch { /* private window */ }
 }
 try { st.armed = localStorage.getItem(ARMED_KEY); } catch { /* private window */ }
+
+// Where you were (Leo 2026-10-27: a reload puts you back): view, playhead, loop,
+// selection and panels, this browser's per project. Saved as the page goes away.
+const VIEW_KEY = `daw.view.${project}`;
+function saveView() {
+  const { scrollTick, pxPerTick, scrollY, stopTick, loop, selection, selectedTrack, fx, mixer, sidebar, snap, clock } = st;
+  try { localStorage.setItem(VIEW_KEY, JSON.stringify({ scrollTick, pxPerTick, scrollY, stopTick, loop, selection, selectedTrack, fx, mixer, sidebar, snap, clock })); } catch { /* private window */ }
+}
+addEventListener("pagehide", saveView);
+document.addEventListener("visibilitychange", () => { if (document.hidden) saveView(); });
+try {
+  const v = JSON.parse(localStorage.getItem(VIEW_KEY) ?? "null");
+  const num = (x: unknown, d: number) => (typeof x === "number" && Number.isFinite(x) && x >= 0 ? x : d);
+  if (v && typeof v === "object") {
+    st.scrollTick = num(v.scrollTick, 0);
+    st.pxPerTick = num(v.pxPerTick, 0) || st.pxPerTick;
+    st.scrollY = num(v.scrollY, 0);
+    st.stopTick = num(v.stopTick, 0);
+    if (v.loop && typeof v.loop.on === "boolean") st.loop = { on: v.loop.on, s: num(v.loop.s, 0), e: num(v.loop.e, 0) };
+    if (Array.isArray(v.selection)) st.selection = v.selection.filter((x: unknown) => typeof x === "string");
+    if (typeof v.selectedTrack === "string") st.selectedTrack = v.selectedTrack;
+    for (const k of ["fx", "mixer", "sidebar"] as const) if (typeof v[k] === "boolean") st[k] = v[k];
+    if (typeof v.snap === "string") st.snap = v.snap;
+    if (v.clock === "bars" || v.clock === "time") st.clock = v.clock;
+  }
+} catch { /* private window or an old value */ }
 async function startRecording() {
   if (!canEdit() || rec.on || rec.saving || !engine.ready) return;
   // Nothing armed: the selected track if it has no audio yet, else a new
@@ -2167,6 +2193,7 @@ if (engine.module()) bridge.attach(engine.module()!);
 if (localStorage.getItem("daw.bridge")) void bridge.connect(true);
 canvas.onSettled = () => invalidate(false); // sharp waveforms once a zoom stops
 st.loading = false;
+if (st.loop.e > st.loop.s) applyLoop(); // a loop kept from before the reload
 
 function resize() {
   const r = timeline.getBoundingClientRect();

@@ -19,6 +19,8 @@ import type { BridgeClient } from "../bridge/client";
 import { fileDrag } from "../drags";
 import { inTextField } from "../../ui/nativeMenu";
 import { useApp, type MenuEntry } from "./ctx";
+import { ago, api, ApiError, projectUrl } from "../../account";
+import { createdReply, projectsReply } from "../../replies";
 import { BridgeStatus } from "./TrackView";
 
 // ---------- Rows ----------
@@ -38,10 +40,11 @@ type Item = {
   click?: () => void;                  // besides selecting (e.g. select its clips)
   menu?: MenuEntry[];
   tag?: string;                        // plug-in format
+  go?: () => void;                     // a click goes there (another project)
 };
 
-const SECTION_NAMES: Record<Section, string> = { project: "Project Audio", recordings: "Recordings", library: "My Library", plugins: "Plug-ins", places: "Places" };
-const SECTION_ICONS: Record<Section, IconName> = { project: "wave", recordings: "mic", library: "library", plugins: "plug", places: "folder" };
+const SECTION_NAMES: Record<Section, string> = { projects: "Projects", project: "Project Audio", recordings: "Recordings", library: "My Library", plugins: "Plug-ins", places: "Places" };
+const SECTION_ICONS: Record<Section, IconName> = { projects: "projects", project: "wave", recordings: "mic", library: "library", plugins: "plug", places: "folder" };
 const glyph = (name: IconName, color: string) => <Icon name={name} style={{ color }} />;
 const chevron = (open: boolean) => <Icon name="chevron" className={open ? "" : "-rotate-90"} />;
 
@@ -65,6 +68,7 @@ export function Browser() {
   const [width, setWidth] = useState(() => Math.max(220, Math.min(420, Number(stored(WIDTH_KEY)) || 280)));
   const [dropping, setDropping] = useState(false);
   const places = usePlaces(bridge);
+  const projects = useProjects(app.projectId());
   const importer = useRef<HTMLInputElement>(null);
   const setSection = (s: Section) => { setSectionState(s); setQuery(""); setSel(null); store(SECTION_KEY, s); };
   const toggle = (k: string) => setOpen((o) => { const n = new Set(o); n.has(k) ? n.delete(k) : n.add(k); return n; });
@@ -156,6 +160,9 @@ export function Browser() {
   if (results) {
     items = results.flatMap(([g, l]) => (l.length ? [{ key: `g:${g}`, group: g, title: "", count: String(l.length) } as Item, ...l] : []));
     empty = `Nothing matches “${query.trim()}”.`;
+  } else if (section === "projects") {
+    items = projects.items();
+    empty = projects.message;
   } else if (section === "project") {
     items = projectItems();
     empty = unusedOnly ? "Every file is used." : "No audio yet. Drop files here or onto a track.";
@@ -180,6 +187,7 @@ export function Browser() {
     : section === "library" ? "Audio you uploaded to any of your projects. Dragging it into this one reuses the stored file, so nothing uploads again."
     : section === "plugins" ? "Drag onto a track to add it to that track’s chain. Double-click adds it to the selected track."
     : section === "places" ? places.hint
+    : section === "projects" ? "Click a project to open it. This one keeps its place, so you come back to where you were."
     : "Drag onto a track, or onto empty space for a new track.";
 
   // ----- selection and keys -----
@@ -187,6 +195,7 @@ export function Browser() {
   const current = selectable.find((i) => i.key === sel) ?? null;
   const choose = (i: Item, viaKeys = false) => {
     setSel(i.key);
+    i.go?.();
     i.click?.();
     if (i.type && i.data && browse.previewOn() && i.type !== DRAG.plugin && (i.type !== DRAG.jam || i.indent || viaKeys)) browse.play(i.key, i.type, i.data, i.title);
     if (i.hash) browse.prepareOut(i.hash);
@@ -213,7 +222,11 @@ export function Browser() {
   const connectBridge: MenuEntry = { id: "b-bridge", label: "Connect to Togeda Bridge", disabled: bridge.state === "connecting" || bridge.state === "pairing", run: () => void bridge.connect() };
   const sectionMenu = (s: Section): MenuEntry[] => {
     const own: MenuEntry[] =
-      s === "project" ? [
+      s === "projects" ? [
+        { id: "b-new-project", label: "New Project", run: () => void projects.create() },
+        { id: "b-reload-projects", label: "Reload Projects", run: () => void projects.load() },
+      ]
+      : s === "project" ? [
         { id: "b-import", label: "Import Audio…", disabled: !canEdit(), gesture: true, run: () => importer.current?.click() },
         { id: "b-unused", label: "Show Unused Only", checked: unusedOnly, run: () => setUnusedOnly(!unusedOnly) },
         ...(canEdit() && model.clips().length === 0 ? [{ id: "b-demo", label: "Load Demo Song", run: app.act.loadDemo }] : []),
@@ -250,6 +263,7 @@ export function Browser() {
   };
 
   const sectionCount: Record<Section, string> = {
+    projects: projects.count ? String(projects.count) : "",
     project: String(files.length),
     recordings: rec.jams.length || rec.takes.length
       ? [rec.jams.length && `${rec.jams.length} jam${rec.jams.length === 1 ? "" : "s"}`, rec.takes.length && `${rec.takes.length} take${rec.takes.length === 1 ? "" : "s"}`].filter(Boolean).join(" · ")
@@ -259,7 +273,7 @@ export function Browser() {
     places: places.list.length ? String(places.list.length) : "",
   };
   const searchCount: Partial<Record<Section, number>> = counts
-    ? { project: counts["Project Audio"], recordings: counts["Recordings"], library: counts["My Library"], plugins: counts["Plug-ins"], places: 0 }
+    ? { projects: 0, project: counts["Project Audio"], recordings: counts["Recordings"], library: counts["My Library"], plugins: counts["Plug-ins"], places: 0 }
     : {};
 
   return (
@@ -295,7 +309,7 @@ export function Browser() {
       </div>
 
       <nav aria-label="Browser sections" className="flex-none flex flex-col gap-px px-2 py-1.5">
-        {(["project", "recordings", "library", "plugins", "places"] as Section[]).map((s) => {
+        {(["projects", "project", "recordings", "library", "plugins", "places"] as Section[]).map((s) => {
           const on = !results && section === s;
           const n = searchCount[s];
           const none = results && !n;
@@ -327,6 +341,9 @@ export function Browser() {
           <Button aria-label="Reload library" onPress={browse.loadLibrary} isDisabled={lib.loading}
             className="lbl h-5 px-2 border-0 rounded bg-seg text-text text-[11px] disabled:opacity-40">Reload</Button>
         )}
+        {!results && section === "projects" && (
+          <Button onPress={() => void projects.create()} className="lbl h-5 px-2 border-0 rounded bg-seg text-text text-[11px]">New Project</Button>
+        )}
         {!results && section === "places" && places.canAdd && canEdit() && (
           <Button onPress={() => void places.add()} className="lbl h-5 px-2 border-0 rounded bg-seg text-text text-[11px]">Add Folder…</Button>
         )}
@@ -335,7 +352,7 @@ export function Browser() {
       {!results && section === "plugins" && (
         <div className="flex-none px-3 pb-1.5">
           {bridge.state === "ready"
-            ? <span className="flex items-center gap-[7px] text-[11px] text-text2"><span className="size-[7px] rounded-full bg-green" />Togeda Bridge connected · {bridge.plugins.length} plug-ins</span>
+            ? <span className="flex items-center gap-[7px] text-[11px] text-text2"><span className="size-[7px] rounded-full bg-green" />Togeda Bridge connected · {bridge.plugins.length} plug-ins{bridge.scanning ? ", looking for more…" : ""}</span>
             : <div className="flex flex-col gap-2 text-[12px]"><BridgeStatus /></div>}
         </div>
       )}
@@ -482,6 +499,45 @@ function PreviewBar({ current }: { current: Item | null }) {
       </div>
     </div>
   );
+}
+
+// ---------- Projects (Leo 2026-10-27: open another project from here) ----------
+
+type ProjectRow = { id: string; name: string; editedAt: number; owner: string };
+
+function useProjects(current: string) {
+  const [list, setList] = useState<{ mine: ProjectRow[]; shared: ProjectRow[] } | null>(null);
+  const [message, setMessage] = useState("Loading…");
+  const load = async () => {
+    try {
+      const get = async (f: string) => (await api(`/v1/projects?filter=${f}`, { schema: projectsReply })).projects;
+      const [mine, shared] = await Promise.all([get("mine"), get("shared")]);
+      setList({ mine, shared });
+      setMessage("No other projects yet.");
+    } catch (e) {
+      setMessage(e instanceof ApiError && e.status === 401 ? "Sign in to see your projects." : "Could not load your projects.");
+    }
+  };
+  useEffect(() => { void load(); }, []);
+  const open = (id: string, tab = false) => { const url = projectUrl(id); if (tab) window.open(url, "_blank"); else location.assign(url); };
+  const row = (p: ProjectRow, shared: boolean): Item => p.id === current
+    ? { key: `p:${p.id}`, title: p.name, sub: "Open now", dim: true }
+    : {
+      key: `p:${p.id}`, title: p.name, sub: `Edited ${ago(p.editedAt)}${shared ? ` · ${p.owner}` : ""}`, go: () => open(p.id),
+      menu: [{ id: "b-open", label: "Open", run: () => open(p.id) }, { id: "b-open-tab", label: "Open in New Tab", run: () => open(p.id, true) }],
+    };
+  const group = (name: string, rows: ProjectRow[], shared: boolean): Item[] =>
+    rows.length ? [{ key: `g:${name}`, group: name, title: "", count: String(rows.length) }, ...[...rows].sort((a, b) => b.editedAt - a.editedAt).map((p) => row(p, shared))] : [];
+  return {
+    load,
+    message,
+    count: list ? list.mine.length + list.shared.length : 0,
+    items: (): Item[] => (list ? [...group("My Projects", list.mine, false), ...group("Shared with Me", list.shared, true)] : []),
+    async create() {
+      try { open((await api("/v1/projects", { method: "POST", body: { name: "Untitled project" }, schema: createdReply })).id); }
+      catch { setMessage("Could not make a project."); }
+    },
+  };
 }
 
 // ---------- Places ----------

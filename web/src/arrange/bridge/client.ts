@@ -40,6 +40,7 @@ export class BridgeClient {
   url = "";
   version = "";
   plugins: PluginInfo[] = [];
+  scanning = false;                        // the bridge is still reading installed plug-ins; the list grows
   chains = new Map<string, { stream: number; latency: number; slots: SlotStatus[] }>();
   params = new Map<string, Param[]>();     // "track|key"
   editors = new Set<string>();             // "track|key" with an open native window
@@ -93,7 +94,7 @@ export class BridgeClient {
     if (!url) {
       if (quiet) return this.change("off", "");
       return this.change("unreachable", isSafari()
-        ? "Safari can't reach Togeda Bridge. Open Togeda Bridge, click “Trust for Safari…” once, then Connect again."
+        ? "Safari can't reach Togeda Bridge. Is it running? If it is and its window shows “Set up Safari”, click that once, then Connect again."
         : "Can't reach Togeda Bridge. Is it running? If your browser asked about apps on this device, allow it.");
     }
     this.url = url;
@@ -167,6 +168,7 @@ export class BridgeClient {
       }
       case "plugins":
         this.plugins = msg.list;
+        this.scanning = msg.scanning ?? false;
         return this.onChange();
       case "chain": {
         this.chains.set(msg.track, { stream: msg.stream, latency: msg.latency, slots: msg.slots });

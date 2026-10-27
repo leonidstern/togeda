@@ -91,6 +91,7 @@ export type Ctx = {
   warpPending: (c: Clip) => boolean;
   fxTrouble: (t: Track) => boolean;
   projectName: () => string;
+  projectId: () => string;
   toast: (text: string) => void;
   toasts: { listen(f: (text: string) => void): () => void };
   exporting: () => ExportContext | null;

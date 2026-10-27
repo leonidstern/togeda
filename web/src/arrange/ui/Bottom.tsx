@@ -180,7 +180,7 @@ function ClipProps({ c }: { c: Clip }) {
             onSet={(v) => setFades([fades[0], fadeFrames(v), fades[2], fades[3]])} /> ms</span>
           <span className={label}>Shape</span>
           {/* A bent fade (its diamond dragged) shows as Curved; picking a shape sets both fades. */}
-          <Select id="fade-shape" label="Fade shape" isDisabled={!edit} className="w-fit"
+          <Select id="fade-shape" label="Fade shape" small isDisabled={!edit} className="w-fit"
             value={typeof fades[2] === "number" || typeof fades[3] === "number" || fades[2] !== fades[3] ? "curve" : fades[2]}
             options={[{ id: "eqp", label: "Equal Power" }, { id: "lin", label: "Linear" }, { id: "curve", label: "Curved", disabled: true }]}
             onChange={(v) => { const sh = v as FadeShape; setFades([fades[0], fades[1], sh, sh]); }} />
@@ -197,7 +197,7 @@ function ClipProps({ c }: { c: Clip }) {
             {c.warp?.on ? "On" : "Off"}
           </ToggleButton>
           <span className={label}>Mode</span>
-          <Select id="warp-mode" label="Warp mode" isDisabled={!edit || !c.blob} className="w-fit" value={c.warp?.mode ?? "complex"}
+          <Select id="warp-mode" label="Warp mode" small isDisabled={!edit || !c.blob} className="w-fit" value={c.warp?.mode ?? "complex"}
             options={WARP_MODES} onChange={(v) => act.warpMode(c.id, v as WarpMode)} />
           <label htmlFor="seg-bpm" className={label}>Seg. BPM</label>
           <span className="flex items-center gap-1">

@@ -5,6 +5,7 @@
 // on that main thread.
 #pragma once
 
+#include <atomic>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -48,6 +49,7 @@ struct BridgeStatus {
     std::string code;          // pairing code shown in the window
     bool tls = false;          // certificate ready
     int plugins = 0;           // listed in the DAW (shown formats)
+    bool scanning = false;     // reading installed plug-ins (Scan.h); the list grows as each format is done
     struct Client {
         std::string origin, name;
         bool authed = false;
@@ -105,7 +107,11 @@ private:
     bool originAllowed(const std::string& origin) const;
     void loadState();
     void saveState() const;
-    std::vector<PluginDesc> catalog();
+    const std::vector<PluginDesc>& catalog() const { return catalog_; }
+    // Lists installed plug-ins on the scan thread, one format after another;
+    // each format's list replaces its part of the catalogue when it's done.
+    void startScan();
+    void publishCatalog();  // to paired pages, and chains waiting for a plug-in
     const PluginDesc* findPlugin(const std::string& id);
     Host* hostFor(const std::string& id);
 
@@ -113,7 +119,9 @@ private:
     Platform platform_;
     std::vector<std::unique_ptr<Host>> hosts_;
     std::vector<PluginDesc> catalog_;
-    bool catalogLoaded_ = false;
+    bool scanning_ = false;
+    std::thread scanner_;
+    std::atomic<bool> scanCancel_{false};
     std::unique_ptr<TlsIdentity> identity_;
     std::unique_ptr<Server> server_;
     std::string error_;

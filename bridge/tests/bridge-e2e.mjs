@@ -30,7 +30,7 @@ fs.writeFileSync(path.join(samples, "Loops", "bass 92.aif"), Buffer.alloc(100));
 fs.writeFileSync(path.join(samples, "notes.txt"), "not audio");
 fs.writeFileSync(path.join(samples, ".hidden.wav"), "hidden");
 fs.writeFileSync(path.join(path.dirname(samples), "secret.wav"), "outside");
-fs.symlinkSync(path.dirname(samples), path.join(samples, "up"));
+fs.symlinkSync(path.dirname(samples), path.join(samples, "up"), "junction");  // "junction": Windows without admin rights
 
 let failures = 0;
 const ok = (cond, what) => {
@@ -213,8 +213,12 @@ try {
   const ready = await b.msg("ready");
   ok(ready.mac === hmac(`bridge|${nonce}|${h2.nonce}`), "token auth, and the bridge proves it knows the token");
 
+  // Plug-in files are read in helper processes after start-up; the list grows
+  // as each format is done and says so until the last one is.
   b.send({ t: "plugins" });
-  const list = (await b.msg("plugins")).list;
+  let plugins = await b.msg("plugins");
+  while (plugins.scanning) plugins = await b.msg("plugins");
+  const list = plugins.list;
   const ids = list.map((p) => p.id);
   console.log(`  ${list.length} plug-ins`);
 

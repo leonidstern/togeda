@@ -1,0 +1,409 @@
+// Togeda Bridge for Windows: the same small window as the Mac app (mac/App.mm).
+// It shows the pairing code or who is connected, which plug-in formats the DAW
+// lists, and a footer with the plug-in count and CPU. New code, rescan, forget
+// browsers and quit are in the Bridge menu. Closing the window minimizes it:
+// the DAW's plug-ins keep running until Quit.
+//
+// Browsers on Windows reach ws://127.0.0.1 from https pages, so there is no
+// certificate step like Safari's.
+#include <windows.h>
+#include <commctrl.h>
+#include <ole2.h>
+#include <shellapi.h>
+#include <shlobj.h>
+#include <shobjidl.h>
+
+#include <cstdarg>
+#include <cstdio>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "Bridge.h"
+#include "ClapHost.h"
+#include "Scan.h"
+#include "Vst3Host.h"
+
+using namespace bridge;
+
+namespace {
+
+constexpr const wchar_t* kClass = L"TogedaBridgeWindow";
+constexpr UINT kRun = WM_APP + 1;  // lParam: a std::function<void()>* from postMain
+constexpr UINT_PTR kRefreshTimer = 1, kSnapshotTimer = 2;
+enum : UINT { kNewCode = 100, kRescan, kForget, kQuit, kFormatBase = 200 };
+
+HWND gWindow = nullptr;
+std::unique_ptr<Bridge> gBridge;
+std::vector<std::pair<HWND, std::string>> gFormats;  // checkbox, format
+int gDpi = 96;
+HFONT gStateFont, gCodeFont, gNameFont, gSmallFont, gFooterFont;
+
+// What the window shows, from the last refresh.
+struct View {
+    std::wstring state, code, detail, footer;
+    COLORREF dot = RGB(170, 170, 170);
+    bool name = false;  // `code` holds the connected browser's name
+} gView;
+
+int px(int v) { return MulDiv(v, gDpi, 96); }
+
+HFONT font(int size, int weight) {
+    return CreateFontW(-px(size), 0, 0, 0, weight, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                       CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+}
+
+void postMain(std::function<void()> fn) {
+    auto* heap = new std::function<void()>(std::move(fn));
+    if (!gWindow || !PostMessageW(gWindow, kRun, 0, reinterpret_cast<LPARAM>(heap))) delete heap;
+}
+
+std::string host(const std::string& origin) {
+    const auto p = origin.find("://");
+    return p == std::string::npos ? origin : origin.substr(p + 3);
+}
+
+std::wstring wformat(const char* fmt, ...) {
+    char buf[512];
+    va_list args;
+    va_start(args, fmt);
+    std::vsnprintf(buf, sizeof buf, fmt, args);
+    va_end(args);
+    return toWide(buf);
+}
+
+void refresh() {
+    if (!gBridge || !gWindow) return;
+    BridgeStatus st = gBridge->status();
+    if (const char* fake = std::getenv("DAW_BRIDGE_SNAPSHOT_STATE"); fake && std::string(fake) == "connected") {
+        BridgeStatus::Client c;
+        c.origin = "https://studio.togeda.app";
+        c.name = "Chrome";
+        c.authed = true;
+        c.tracks = 3;
+        c.instances = 5;
+        st.clients = {c};
+    }
+    int instances = 0;
+    const BridgeStatus::Client* paired = nullptr;
+    for (const auto& c : st.clients) {
+        instances += c.instances;
+        if (c.authed && !paired) paired = &c;
+    }
+    View v;
+    if (!st.error.empty() || !st.listening) {
+        v.dot = RGB(255, 59, 48);
+        v.state = toWide(st.error.empty() ? "Not running" : st.error);
+    } else if (paired) {
+        v.dot = RGB(52, 199, 89);
+        v.state = st.clients.size() > 1 ? wformat("%zu browsers connected", st.clients.size()) : L"Connected";
+    } else {
+        v.state = L"Waiting for the DAW";
+    }
+    if (paired) {
+        v.name = true;
+        v.code = toWide(paired->name.empty() ? "Browser" : paired->name);
+        v.detail = instances ? wformat("%s\n%d plug-in%s running", host(paired->origin).c_str(), instances,
+                                       instances == 1 ? "" : "s")
+                             : toWide(host(paired->origin));
+    } else {
+        v.code = toWide(st.code.size() == 6 ? st.code.substr(0, 3) + " " + st.code.substr(3) : st.code);
+        v.detail = L"Enter this code in the DAW to connect.";
+    }
+    v.footer = wformat("%d plug-ins%s · CPU %.0f%%", st.plugins, st.scanning ? ", looking for more…" : "",
+                       st.cpu);
+    gView = v;
+    for (const auto& [box, format] : gFormats)
+        SendMessageW(box, BM_SETCHECK, gBridge->formatShown(format) ? BST_CHECKED : BST_UNCHECKED, 0);
+    InvalidateRect(gWindow, nullptr, TRUE);
+}
+
+// Layout, in 96-dpi pixels: status line, code, detail, format checkboxes, footer.
+constexpr int kWidth = 300, kHeight = 206;
+constexpr RECT kStateRow{0, 16, kWidth, 34}, kCode{0, 40, kWidth, 92}, kDetail{20, 94, kWidth - 20, 134};
+constexpr int kFormatsTop = 142, kFormatsHeight = 20;
+constexpr RECT kFooter{0, 176, kWidth, 194};
+
+RECT scaled(RECT r) { return {px(r.left), px(r.top), px(r.right), px(r.bottom)}; }
+
+void text(HDC dc, const std::wstring& s, RECT r, HFONT f, COLORREF color, UINT flags) {
+    SelectObject(dc, f);
+    SetTextColor(dc, color);
+    DrawTextW(dc, s.c_str(), int(s.size()), &r, flags | DT_NOPREFIX);
+}
+
+void paint(HDC dc) {
+    RECT client;
+    GetClientRect(gWindow, &client);
+    FillRect(dc, &client, GetSysColorBrush(COLOR_WINDOW));
+    SetBkMode(dc, TRANSPARENT);
+    const COLORREF secondary = RGB(96, 96, 100), tertiary = RGB(140, 140, 145);
+
+    // Status line, centred: a dot and the state.
+    SelectObject(dc, gStateFont);
+    SIZE size{};
+    GetTextExtentPoint32W(dc, gView.state.c_str(), int(gView.state.size()), &size);
+    const RECT row = scaled(kStateRow);
+    const int dot = px(7), gap = px(6);
+    const int x = (client.right - (dot + gap + size.cx)) / 2, mid = (row.top + row.bottom) / 2;
+    HBRUSH brush = CreateSolidBrush(gView.dot);
+    HGDIOBJ oldBrush = SelectObject(dc, brush), oldPen = SelectObject(dc, GetStockObject(NULL_PEN));
+    Ellipse(dc, x, mid - dot / 2, x + dot + 1, mid - dot / 2 + dot + 1);
+    SelectObject(dc, oldBrush);
+    SelectObject(dc, oldPen);
+    DeleteObject(brush);
+    text(dc, gView.state, {x + dot + gap, row.top, client.right, row.bottom}, gStateFont, secondary,
+         DT_SINGLELINE | DT_VCENTER | DT_LEFT);
+
+    text(dc, gView.code, scaled(kCode), gView.name ? gNameFont : gCodeFont, GetSysColor(COLOR_WINDOWTEXT),
+         DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_END_ELLIPSIS);
+    text(dc, gView.detail, scaled(kDetail), gSmallFont, secondary, DT_CENTER | DT_WORDBREAK);
+    text(dc, gView.footer, scaled(kFooter), gFooterFont, tertiary, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+}
+
+// Which plug-in formats the DAW lists, as a centred row of checkboxes.
+void buildFormats() {
+    HDC dc = GetDC(gWindow);
+    SelectObject(dc, gSmallFont);
+    std::vector<std::pair<std::string, int>> boxes;
+    int total = 0;
+    for (const auto& f : gBridge->formats()) {
+        if (f == "Test") continue;
+        SIZE size{};
+        const std::wstring w = toWide(f);
+        GetTextExtentPoint32W(dc, w.c_str(), int(w.size()), &size);
+        const int width = size.cx + px(22);
+        boxes.emplace_back(f, width);
+        total += width + (boxes.size() > 1 ? px(12) : 0);
+    }
+    ReleaseDC(gWindow, dc);
+    int x = (px(kWidth) - total) / 2;
+    for (size_t i = 0; i < boxes.size(); ++i) {
+        const auto& [format, width] = boxes[i];
+        HWND box = CreateWindowExW(0, L"BUTTON", toWide(format).c_str(), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX,
+                                   x, px(kFormatsTop), width, px(kFormatsHeight), gWindow,
+                                   reinterpret_cast<HMENU>(UINT_PTR(kFormatBase + i)), GetModuleHandleW(nullptr), nullptr);
+        SendMessageW(box, WM_SETFONT, reinterpret_cast<WPARAM>(gSmallFont), TRUE);
+        gFormats.emplace_back(box, format);
+        x += width + px(12);
+    }
+}
+
+// "Add Folder…" in a page's Places: the folder is picked here, never by the page.
+void pickFolder(std::function<void(std::string)> done) {
+    postMain([done = std::move(done)] {
+        std::string picked;
+        IFileOpenDialog* dialog = nullptr;
+        if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog)))) {
+            DWORD options = 0;
+            dialog->GetOptions(&options);
+            dialog->SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
+            dialog->SetTitle(L"Choose a folder of samples or stems. Browsers paired with Togeda Bridge can list and "
+                             L"read the audio files in it.");
+            dialog->SetOkButtonLabel(L"Add to Places");
+            SetForegroundWindow(gWindow);
+            IShellItem* item = nullptr;
+            if (SUCCEEDED(dialog->Show(gWindow)) && SUCCEEDED(dialog->GetResult(&item))) {
+                PWSTR path = nullptr;
+                if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path))) {
+                    picked = toUtf8(path);
+                    CoTaskMemFree(path);
+                }
+                item->Release();
+            }
+            dialog->Release();
+        }
+        done(picked);
+    });
+}
+
+// CI: DAW_BRIDGE_SNAPSHOT=<file.bmp> saves the window and quits.
+void saveSnapshot(const std::string& path) {
+    RECT r;
+    GetWindowRect(gWindow, &r);
+    const int w = r.right - r.left, h = r.bottom - r.top;
+    BITMAPINFOHEADER info{};
+    info.biSize = sizeof info;
+    info.biWidth = w;
+    info.biHeight = h;  // bottom-up, as .bmp files store it
+    info.biPlanes = 1;
+    info.biBitCount = 32;
+    info.biCompression = BI_RGB;
+    void* bits = nullptr;
+    HDC screen = GetDC(nullptr), mem = CreateCompatibleDC(screen);
+    HBITMAP bmp = CreateDIBSection(screen, reinterpret_cast<BITMAPINFO*>(&info), DIB_RGB_COLORS, &bits, nullptr, 0);
+    HGDIOBJ old = SelectObject(mem, bmp);
+    PrintWindow(gWindow, mem, 2 /* PW_RENDERFULLCONTENT */);
+    GdiFlush();
+    const DWORD size = DWORD(w) * h * 4;
+    BITMAPFILEHEADER file{};
+    file.bfType = 0x4d42;  // "BM"
+    file.bfOffBits = sizeof file + sizeof info;
+    file.bfSize = file.bfOffBits + size;
+    std::string data(reinterpret_cast<const char*>(&file), sizeof file);
+    data.append(reinterpret_cast<const char*>(&info), sizeof info);
+    data.append(static_cast<const char*>(bits), size);
+    writeFile(fs::path(toWide(path)), data);
+    SelectObject(mem, old);
+    DeleteObject(bmp);
+    DeleteDC(mem);
+    ReleaseDC(nullptr, screen);
+}
+
+LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    switch (msg) {
+    case kRun: {
+        std::unique_ptr<std::function<void()>> fn(reinterpret_cast<std::function<void()>*>(lp));
+        (*fn)();
+        return 0;
+    }
+    case WM_TIMER:
+        if (wp == kRefreshTimer) refresh();
+        if (wp == kSnapshotTimer) {
+            KillTimer(hwnd, kSnapshotTimer);
+            refresh();
+            UpdateWindow(hwnd);
+            if (const char* shot = std::getenv("DAW_BRIDGE_SNAPSHOT")) saveSnapshot(shot);
+            DestroyWindow(hwnd);
+        }
+        return 0;
+    case WM_COMMAND: {
+        const UINT id = LOWORD(wp);
+        if (id >= kFormatBase && id < kFormatBase + gFormats.size()) {
+            const auto& [box, format] = gFormats[id - kFormatBase];
+            gBridge->setFormatShown(format, SendMessageW(box, BM_GETCHECK, 0, 0) == BST_CHECKED);
+        } else if (id == kNewCode) {
+            gBridge->newCode();
+        } else if (id == kRescan) {
+            gBridge->rescan();
+        } else if (id == kForget) {
+            gBridge->forgetPairings();
+        } else if (id == kQuit) {
+            DestroyWindow(hwnd);
+        }
+        return 0;
+    }
+    case WM_CTLCOLORSTATIC:  // the checkboxes, on the window's background
+        SetBkColor(reinterpret_cast<HDC>(wp), GetSysColor(COLOR_WINDOW));
+        return reinterpret_cast<LRESULT>(GetSysColorBrush(COLOR_WINDOW));
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(hwnd, &ps);
+        paint(dc);
+        EndPaint(hwnd, &ps);
+        return 0;
+    }
+    case WM_ERASEBKGND:
+        return 1;
+    case WM_CLOSE:  // keeps running for the DAW; Quit is in the menu
+        ShowWindow(hwnd, SW_MINIMIZE);
+        return 0;
+    case WM_DESTROY:
+        KillTimer(hwnd, kRefreshTimer);
+        gWindow = nullptr;  // postMain drops what comes in while the bridge stops
+        gBridge.reset();
+        PostQuitMessage(0);
+        return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+HMENU buildMenu() {
+    HMENU bar = CreateMenu(), menu = CreatePopupMenu();
+    AppendMenuW(menu, MF_STRING, kNewCode, L"&New Pairing Code\tCtrl+N");
+    AppendMenuW(menu, MF_STRING, kRescan, L"&Rescan Plug-ins\tCtrl+R");
+    AppendMenuW(menu, MF_STRING, kForget, L"&Forget Paired Browsers");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, kQuit, L"&Quit Togeda Bridge\tCtrl+Q");
+    AppendMenuW(bar, MF_POPUP, reinterpret_cast<UINT_PTR>(menu), L"&Bridge");
+    return bar;
+}
+
+fs::path dataDir() {
+    PWSTR local = nullptr;
+    fs::path dir = "Togeda Bridge";
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local))) dir = fs::path(local) / dir;
+    CoTaskMemFree(local);
+    return dir;
+}
+
+}  // namespace
+
+int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show) {
+    // UTF-8 arguments, for the scan helper (Scan.h), which runs first.
+    int argc = 0;
+    LPWSTR* wargv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    std::vector<std::string> args;
+    for (int i = 0; i < argc; ++i) args.push_back(toUtf8(wargv[i]));
+    LocalFree(wargv);
+    std::vector<const char*> argv;
+    for (const auto& a : args) argv.push_back(a.c_str());
+    OleInitialize(nullptr);  // plug-in editors (drag and drop) and the folder dialog
+    if (int rc = 0; runScanHelper(argc, argv.data(), rc)) return rc;
+
+    // One bridge per user: a second start shows the first one's window.
+    CreateMutexW(nullptr, TRUE, L"Local\\TogedaBridge");
+    if (GetLastError() == ERROR_ALREADY_EXISTS) {
+        if (HWND other = FindWindowW(kClass, nullptr)) {
+            ShowWindow(other, SW_RESTORE);
+            SetForegroundWindow(other);
+        }
+        return 0;
+    }
+
+    INITCOMMONCONTROLSEX cc{sizeof cc, ICC_STANDARD_CLASSES};
+    InitCommonControlsEx(&cc);
+    HDC screen = GetDC(nullptr);
+    gDpi = GetDeviceCaps(screen, LOGPIXELSY);
+    ReleaseDC(nullptr, screen);
+    gStateFont = font(12, FW_SEMIBOLD);
+    gCodeFont = font(34, FW_LIGHT);
+    gNameFont = font(22, FW_NORMAL);
+    gSmallFont = font(11, FW_NORMAL);
+    gFooterFont = font(10, FW_NORMAL);
+
+    WNDCLASSEXW wc{};
+    wc.cbSize = sizeof wc;
+    wc.lpfnWndProc = windowProc;
+    wc.hInstance = instance;
+    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    wc.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(1));
+    wc.lpszClassName = kClass;
+    RegisterClassExW(&wc);
+    const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
+    RECT r{0, 0, px(kWidth), px(kHeight)};
+    AdjustWindowRectEx(&r, style, TRUE, 0);
+    const int w = r.right - r.left, h = r.bottom - r.top;
+    gWindow = CreateWindowExW(0, kClass, L"Togeda Bridge", style, (GetSystemMetrics(SM_CXSCREEN) - w) / 2,
+                              (GetSystemMetrics(SM_CYSCREEN) - h) / 2, w, h, nullptr, buildMenu(), instance, nullptr);
+
+    BridgeOptions o;
+    o.dataDir = dataDir();
+    if (const char* extra = std::getenv("DAW_BRIDGE_ORIGINS")) o.extraOrigins.push_back(extra);
+    Platform p;
+    p.postMain = postMain;
+    p.changed = [] { refresh(); };
+    p.pickFolder = pickFolder;
+    gBridge = std::make_unique<Bridge>(o, p);
+    gBridge->addHost(makeVst3Host(o.dataDir, {}));
+    gBridge->addHost(makeClapHost(o.dataDir, {}, postMain));
+    buildFormats();
+    gBridge->start();
+    refresh();
+    SetTimer(gWindow, kRefreshTimer, 1000, nullptr);
+    if (std::getenv("DAW_BRIDGE_SNAPSHOT")) SetTimer(gWindow, kSnapshotTimer, 2000, nullptr);
+    ShowWindow(gWindow, show == SW_HIDE ? SW_SHOWNORMAL : show);
+
+    ACCEL keys[] = {{FCONTROL | FVIRTKEY, 'N', kNewCode}, {FCONTROL | FVIRTKEY, 'R', kRescan},
+                    {FCONTROL | FVIRTKEY, 'Q', kQuit}};
+    HACCEL accel = CreateAcceleratorTableW(keys, 3);
+    MSG msg;
+    while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        // The shortcuts only in this window: plug-in editors get their own keys.
+        if (GetAncestor(msg.hwnd, GA_ROOT) == gWindow && TranslateAcceleratorW(gWindow, accel, &msg)) continue;
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+    OleUninitialize();
+    return 0;
+}

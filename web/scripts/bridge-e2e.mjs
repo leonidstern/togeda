@@ -37,7 +37,7 @@ run(BRIDGE_BIN, { DAW_BRIDGE_DATA: mkdtempSync(join(tmpdir(), "bridge-")), DAW_B
   DAW_BRIDGE_FORMATS: "test", DAW_BRIDGE_ORIGINS: new URL(APP).origin });
 await sleep(1000);
 
-// The bridge's certificate is trusted on a Mac by "Trust for Safari"; here Chromium just accepts it.
+// The bridge's certificate is trusted on a Mac by "Set up Safari"; here Chromium just accepts it.
 const browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required", "--ignore-certificate-errors"] });
 const ctx = await browser.newContext({ viewport: { width: 1440, height: 860 }, deviceScaleFactor: 2 });
 const page = await ctx.newPage();

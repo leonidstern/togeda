@@ -1,12 +1,13 @@
 # Togeda Bridge (bridge/): the core's end-to-end test on Linux with the built-in
-# test plug-ins, the VST3 SDK's sample delay and our test CLAP, and on macOS
-# the app, the same test against Apple's own Audio Units too, and a zipped
+# test plug-ins, the VST3 SDK's sample delay and our test CLAP; on macOS the
+# app, the same test against Apple's own Audio Units too, and a zipped
 # "Togeda Bridge.app" to download from the run (Developer ID signed and
-# notarized when the signing secrets are set).
+# notarized when the signing secrets are set); on Windows the same test and a
+# zipped "Togeda Bridge.exe" (not code signed yet: SmartScreen asks first).
 #
-# To save Actions minutes (macOS counts 10x): a branch runs once, as its pull
-# request, not also as a push; and the macOS job runs on main and manual runs
-# only, so pull requests get the Linux job.
+# To save Actions minutes (macOS counts 10x, Windows 2x): a branch runs once,
+# as its pull request, not also as a push; and the macOS and Windows jobs run
+# on main and manual runs only, so pull requests get the Linux job.
 name: Bridge
 
 on:
@@ -34,6 +35,46 @@ jobs:
         env:
           DAW_BRIDGE_VST3_PATH: ${{ runner.temp }}/vst3
           DAW_BRIDGE_CLAP_PATH: ${{ github.workspace }}/build/test-clap
+
+  windows:
+    if: github.event_name != 'pull_request'
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: bash
+    env:
+      CMAKE_GENERATOR: Visual Studio 17 2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build (x64, Windows 10 1903 and later)
+        run: cmake -S bridge -B build -A x64 && cmake --build build --config Release
+      - run: bridge/tests/build-vst3-sample.sh "$RUNNER_TEMP/vst3"
+      - name: End-to-end with the VST3 sample delay and our test CLAP
+        run: node bridge/tests/bridge-e2e.mjs build/Release/daw-bridge-headless.exe vst3,clap,test
+        env:
+          DAW_BRIDGE_VST3_PATH: ${{ runner.temp }}\vst3
+          DAW_BRIDGE_CLAP_PATH: ${{ github.workspace }}\build\test-clap\Release
+      - name: Window screenshots (waiting, connected)
+        run: |
+          mkdir -p shots
+          for state in waiting connected; do
+            DAW_BRIDGE_SNAPSHOT_STATE=$state DAW_BRIDGE_SNAPSHOT="$(cygpath -w "$PWD/shots/bridge-$state-windows.bmp")" \
+              timeout 60 "build/Release/Togeda Bridge.exe"
+          done
+          ls -l shots
+          test "$(ls shots/*.bmp | wc -l)" -eq 2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Togeda-Bridge-windows-screens
+          path: shots
+          retention-days: 7
+      - name: Zip
+        run: mkdir -p dist && 7z a dist/Togeda-Bridge-windows.zip "./build/Release/Togeda Bridge.exe"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Togeda-Bridge-windows
+          path: dist/Togeda-Bridge-windows.zip
+          retention-days: 7
 
   macos:
     if: github.event_name != 'pull_request'
@@ -69,7 +110,11 @@ jobs:
       - name: Sign (ad hoc)
         run: |
           APP="build/Togeda Bridge.app"
-          strip -x "$APP/Contents/MacOS/Togeda Bridge"
+          HELPER="$APP/Contents/Helpers/Togeda Bridge Helper.app"
+          test -x "$HELPER/Contents/MacOS/Togeda Bridge Helper"
+          test -f "$APP/Contents/Resources/AppIcon.icns"
+          strip -x "$APP/Contents/MacOS/Togeda Bridge" "$HELPER/Contents/MacOS/Togeda Bridge Helper"
+          codesign --force --sign - "$HELPER"
           codesign --force --deep --sign - "$APP"
           codesign --verify --deep --strict --verbose=2 "$APP"
 
@@ -114,6 +159,9 @@ jobs:
           IDENTITY=$(security find-identity -v -p codesigning "$KEYCHAIN" | grep "Developer ID Application" | head -1 | sed -E 's/.*"(.*)".*/\1/')
           if [ -z "$IDENTITY" ]; then echo "MACOS_CERT_P12 has no Developer ID Application certificate"; exit 1; fi
 
+          # The scan helper loads plug-ins too: same entitlements, signed first.
+          codesign --force --options runtime --timestamp \
+            --entitlements bridge/src/mac/DawBridge.entitlements --sign "$IDENTITY" "$APP/Contents/Helpers/Togeda Bridge Helper.app"
           codesign --force --deep --options runtime --timestamp \
             --entitlements bridge/src/mac/DawBridge.entitlements --sign "$IDENTITY" "$APP"
           codesign --verify --deep --strict --verbose=2 "$APP"
