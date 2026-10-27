@@ -137,6 +137,24 @@ await sleep(800);
 const dry = await peak();
 ok("the rack's switch turns its devices off", dry > 0.05, `peak ${dry.toFixed(3)}`);
 await page.click(`[data-fx-rack="${rack?.id}"] [aria-label^="Turn on"]`);
+// Macros, as in Live: Map, click Test Gain's knob (at 0, silent), leave Map,
+// then turn Macro 1 all the way up: the gain follows and the track is heard.
+await page.click(`[data-rack-map="${rack?.id}"]`);
+await page.click(`[data-fx-slot="${gainKey}"] [data-map-param]`);
+ok("Map mode maps a knob to the chosen macro", await until((id) => {
+  const r = __arrange.model.tracks().find((t) => t.id === id).racks[0];
+  return r?.macros[0].maps.length === 1 && document.querySelector("[data-macro-map]");
+}, drums));
+if (SHOTS) await page.screenshot({ path: join(SHOTS, "plugins-macro-map.png") });
+await page.click(`[data-rack-map="${rack?.id}"]`);
+await page.focus(`[data-rack-macros="${rack?.id}"] [data-macro="0"] [role=slider]`);
+await page.keyboard.press("End");
+await sleep(1000);
+const turned = await peak();
+ok("turning the macro turns the mapped parameter", turned > 0.05, `peak ${turned.toFixed(3)}`);
+ok("a macro with one mapping is named after it", await page.evaluate((id) =>
+  document.querySelector(`[data-rack-macros="${id}"] [data-macro="0"] button`)?.textContent, rack?.id) === "Gain");
+if (SHOTS) await page.screenshot({ path: join(SHOTS, "plugins-macros.png") });
 await page.click(`[data-fx-rack="${rack?.id}"] [aria-label^="Fold"]`);
 ok("a folded rack lists its devices", await until((id) => {
   const el = document.querySelector(`[data-fx-rack="${id}"]`);
@@ -147,6 +165,22 @@ await page.click(`[data-fx-rack="${rack?.id}"] [aria-label^="Unfold"]`);
 await page.click(`[data-fx-rack="${rack?.id}"] span.font-medium`);
 await page.keyboard.press("Control+Shift+g");
 ok("Cmd+Shift+G ungroups", await until((id) => __arrange.model.tracks().find((t) => t.id === id).racks.length === 0, drums));
+
+// Swap, as Live's hot-swap: Test Delay becomes Test Gain in its place.
+await page.click(`[data-fx-swap="${delayKey}"]`);
+await page.fill("#fx-search", "Test Gain");
+await page.keyboard.press("Enter");
+ok("the swap button replaces a plug-in in place", await until((id) =>
+  __arrange.model.tracks().find((t) => t.id === id).fx.map((s) => s.name).join() === "Test Gain,Test Gain", drums),
+  await page.evaluate((id) => __arrange.model.tracks().find((t) => t.id === id).fx.map((s) => s.name).join(), drums));
+
+// Select a device and press Delete: it's gone; Cmd+Z brings it back.
+const fxCount = () => page.evaluate((id) => __arrange.model.tracks().find((t) => t.id === id).fx.length, drums);
+await page.click(`[data-fx-slot="${gainKey}"] .nm`);
+await page.keyboard.press("Delete");
+ok("Delete removes the selected plug-in", await until((id) => __arrange.model.tracks().find((t) => t.id === id).fx.length === 1, drums), String(await fxCount()));
+await page.keyboard.press("Control+z");
+ok("…and undo brings it back", await until((id) => __arrange.model.tracks().find((t) => t.id === id).fx.length === 2, drums), String(await fxCount()));
 
 await page.click("#stop");
 

@@ -100,6 +100,7 @@ const st: LocalState = {
   mixer: false,
   fx: false,
   fxSel: [],
+  macroMap: null,
   clock: "bars",
   liveVol: new Map<string, number>(),
   livePan: new Map<string, number>(),
@@ -233,10 +234,12 @@ const ctx: Ctx = {
     selectTrack(id) { st.selectedTrack = id; st.fx = true; invalidate(); }, // as in Live: a track header shows its devices
     selectFx(unit, add = false) {
       st.fxSel = !unit ? [] : !add ? [unit] : st.fxSel.includes(unit) ? st.fxSel.filter((u) => u !== unit) : [...st.fxSel, unit];
+      if (unit && st.selection.length) select([]);
       ui.bump();
     },
     groupFx: groupFx,
     ungroupFx: ungroupFx,
+    macroMap(v) { st.macroMap = v; ui.bump(); },
     rename(id, name) { if (canEdit()) model.setTrack(id, { name }); },
     volume: setVolume,
     dropLive(key) { st.liveVol.delete(key); st.livePan.delete(key); dirtyEngine = true; invalidate(false); ui.bump(); },
@@ -1407,7 +1410,12 @@ const SECTION_NAMES = ["Intro", "Verse", "Chorus", "Bridge", "Outro"];
 
 const clipIds = () => st.selection.filter((s) => !s.includes("@"));
 const selectedClips = () => { const ids = new Set(clipIds()); return model.clips().filter((c) => ids.has(c.id)); };
-function select(keys: string[]) { st.selection = keys; sync.setPresence({ sel: keys }); invalidate(); }
+function select(keys: string[]) {
+  st.selection = keys;
+  if (keys.length) st.fxSel = []; // one selection at a time: Delete acts on what was picked last
+  sync.setPresence({ sel: keys });
+  invalidate();
+}
 /** Tick range of the selected clips and comp pieces. */
 function selectionRange(): [number, number] | null {
   const keys = new Set(st.selection);
@@ -1421,7 +1429,12 @@ function jumpBars(dir: number) {
   locate((dir < 0 ? Math.ceil(at - 1e-6) - 1 : Math.floor(at + 1e-6) + 1) * bar);
 }
 function copySelection() { const sel = selectedClips(); if (sel.length) clipboard = sel; }
-function deleteSelection() { const ids = clipIds(); if (ids.length) { model.softDelete(ids); select([]); } }
+function deleteSelection() {
+  const t = fxTrack();
+  if (t && st.fxSel.length) { model.removeUnits(t.id, st.fxSel); st.fxSel = []; ui.bump(); return; } // Track View's devices
+  const ids = clipIds();
+  if (ids.length) { model.softDelete(ids); select([]); }
+}
 /** Pastes at `at` on `track`, keeping the copied clips' track layout below it (Logic, Live). */
 function paste(at = playheadTick(), track = st.selectedTrack) {
   if (!clipboard.length || !canEdit()) return;
@@ -1567,7 +1580,7 @@ commands.push(
   { id: "paste", label: "Paste at Playhead", group: "Edit", keys: ["Mod+V"], run: () => paste(), enabled: () => clipboard.length > 0 },
   { id: "duplicate", label: "Duplicate", group: "Edit", keys: ["Mod+D"], run: () => select(model.duplicate(clipIds())), enabled: hasClips },
   { id: "split", label: "Split at Playhead", group: "Edit", keys: ["Mod+E"], run: () => splitKeep(clipIds(), playheadTick()), enabled: hasClips },
-  { id: "delete", label: "Delete", group: "Edit", keys: ["Delete"], run: deleteSelection, enabled: hasClips },
+  { id: "delete", label: "Delete", group: "Edit", keys: ["Delete"], run: deleteSelection, enabled: () => hasClips() || (!!fxTrack() && st.fxSel.length > 0) },
   { id: "select-all", label: "Select All Clips", group: "Edit", keys: ["Mod+A"], run: () => select(scene.clips.filter((c) => c.editable).map((c) => c.key)), viewer: true },
   { id: "deselect", label: "Deselect", group: "Edit", keys: ["Escape"], run: () => select([]), viewer: true },
   { id: "nudge-left", label: "Move Left by Grid", group: "Edit", keys: ["ArrowLeft"], run: () => nudge(-1), viewer: true },
@@ -2205,7 +2218,12 @@ function writeDemo() {
 // ---------- Plug-ins (Togeda Bridge) ----------
 
 bridge.onState = (track, key, plugin, data, params) => fxPanel.saveState(track, key, plugin, data, params);
-bridge.onParam = (track, key, id, v) => fxPanel.saveParam(track, key, id, v);
+bridge.onParam = (track, key, id, v) => {
+  fxPanel.saveParam(track, key, id, v);
+  // Map mode (Track View racks): a control moved in a Plug-in Window maps to the chosen macro, as in Live.
+  const rack = model.track(track)?.fx.find((s) => s.key === key)?.rack;
+  if (st.macroMap && rack === st.macroMap.rack && canEdit()) model.mapMacro(track, rack, st.macroMap.n, key, id, v, false);
+};
 let lastBridge = "";
 bridge.onChange = () => {
   // Chains switching on or off change what the engine plays; the rest is panel and header text.

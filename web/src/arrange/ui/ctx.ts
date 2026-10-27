@@ -47,6 +47,7 @@ export type LocalState = {
   mixer: boolean;
   fx: boolean;                               // Detail View shows the selected track (Track View), else the clip
   fxSel: string[];                           // devices selected in Track View: slot keys, or "rack:<id>"
+  macroMap: { rack: string; n: number } | null; // a rack in Map mode, and the macro a click maps to
   clock: "bars" | "time";
   liveVol: Map<string, number>;              // fader drags: heard live, saved on release (ENG-113)
   livePan: Map<string, number>;
@@ -153,6 +154,7 @@ export type Ctx = {
     selectFx(unit: string | null, add?: boolean): void;
     groupFx(only?: string): void;
     ungroupFx(only?: string): void;
+    macroMap(v: { rack: string; n: number } | null): void;
     /** Drops a volume, pan or send drag's live value (Esc): back to what is written. */
     dropLive(key: string): void;
     /** One track's height, or every track's (null); written to this browser on commit. */

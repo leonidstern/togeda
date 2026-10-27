@@ -52,6 +52,8 @@ const GLYPHS = {
   arrow: { body: <path d="M1 6h11M8 2l4 4-4 4" />, c: [6.5, 6], line: true },
   power: { body: <path d="M5 1v4M2.6 2.8a3.4 3.4 0 1 0 4.8 0" />, c: [5, 4.8], line: true },
   info: { body: <><circle cx="6" cy="6" r="5" /><path d="M6 3.5v3M6 8.5v0.2" /></>, c: [6, 6], line: true },
+  // Live's hot-swap arrows: swap a plug-in for another
+  swap: { body: <path d="M10.5 5A4.6 4.6 0 0 0 2.3 3.6M1.5 7a4.6 4.6 0 0 0 8.2 1.4M2.3 1v2.6h2.6M9.7 11V8.4H7.1" />, c: [6, 6], line: true },
   plus: { body: <path d="M8 2v12M2 8h12" />, c: [8, 8], line: true },
 } satisfies Record<string, Glyph>;
 

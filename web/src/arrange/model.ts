@@ -60,7 +60,21 @@ export type FxSlot = {
  * people moving slots at once can't split a rack. A rack with no slots
  * left isn't shown; ungrouping marks it `deleted`.
  */
-export type FxRack = { id: string; name: string; bypass: boolean; folded: boolean };
+export type FxRack = { id: string; name: string; bypass: boolean; folded: boolean; showMacros: boolean; macros: Macro[] };
+/**
+ * A rack's macro knob, as in Live. Its value is in the rack map at `mv:<n>`,
+ * a name someone gave it at `mn:<n>`, and each parameter it turns at
+ * `map:<n>:<slot key>:<param id>` = [min, max] (0..1 each, min above max
+ * turns it backwards). One key per mapping, so two people mapping at once
+ * both keep theirs. The parameters' own values (`p:`) still carry the sound:
+ * moving a macro writes them, so the bridge, export and anyone without the
+ * rack open hear it the same.
+ */
+export type Macro = { v: number; name: string | null; maps: MacroMap[] };
+export type MacroMap = { slot: string; param: string; min: number; max: number };
+export const MACROS = 8;
+/** What a mapped parameter is at a macro value. */
+export const macroValue = (m: MacroMap, v: number) => m.min + (m.max - m.min) * v;
 /** Whether a slot is off: its own switch, or its rack's. */
 export const fxOff = (t: Pick<Track, "racks">, s: FxSlot) => s.bypass || (!!s.rack && !!t.racks.find((r) => r.id === s.rack)?.bypass);
 export type FxParamInfo = { id: string; name: string; unit: string; text: string };
@@ -546,10 +560,91 @@ export class Model {
     if (rack instanceof LoroMap) rack.set("deleted", { by: this.user, at: Date.now() });
     this.doc.commit();
   }
-  setRack(trackId: string, rackId: string, patch: Partial<Pick<FxRack, "name" | "bypass" | "folded">>) {
+  setRack(trackId: string, rackId: string, patch: Partial<Pick<FxRack, "name" | "bypass" | "folded" | "showMacros">>) {
+    const rack = this.rackMap(trackId, rackId);
+    if (!rack) return;
+    for (const [k, v] of Object.entries(patch)) rack.set(k === "showMacros" ? "macros" : k, v as never);
+    this.doc.commit();
+  }
+  private rackMap(trackId: string, rackId: string): LoroMap | undefined {
     const rack = this.fxNode(trackId)?.get(`rack:${rackId}`);
-    if (!(rack instanceof LoroMap) || rack.get("deleted")) return;
-    for (const [k, v] of Object.entries(patch)) rack.set(k, v as never);
+    return rack instanceof LoroMap && !rack.get("deleted") ? rack : undefined;
+  }
+  /** A macro's value, 0..1. The caller moves the mapped parameters (macroValue). `commit` false while a drag goes on. */
+  setMacro(trackId: string, rackId: string, n: number, v: number, commit = true) {
+    const rack = this.rackMap(trackId, rackId);
+    if (!rack || n < 0 || n >= MACROS) return;
+    rack.set(`mv:${n}`, Math.max(0, Math.min(1, v)));
+    if (commit) this.doc.commit();
+  }
+  /** A macro's name; null or empty: named after what it turns. */
+  setMacroName(trackId: string, rackId: string, n: number, name: string | null) {
+    const rack = this.rackMap(trackId, rackId);
+    if (!rack) return;
+    if (name?.trim()) rack.set(`mn:${n}`, name.trim().slice(0, 64));
+    else rack.delete(`mn:${n}`);
+    this.doc.commit();
+  }
+  /**
+   * Maps a parameter to macro `n`, over its whole range; mapped to `n`
+   * already, it's unmapped instead. A parameter turns with one macro only: a
+   * mapping to another one moves here. A macro's first mapping takes the
+   * parameter's value `now` as its own, so nothing jumps. `toggle` false:
+   * only maps (a Plug-in Window drag sends many moves).
+   */
+  mapMacro(trackId: string, rackId: string, n: number, slot: string, param: string, now: number, toggle = true) {
+    const rack = this.rackMap(trackId, rackId);
+    if (!rack || n < 0 || n >= MACROS) return;
+    const key = `map:${n}:${slot}:${param}`, had = rack.get(key) !== undefined;
+    if (had && !toggle) return;
+    for (let i = 0; i < MACROS; i++) if (rack.get(`map:${i}:${slot}:${param}`) !== undefined) rack.delete(`map:${i}:${slot}:${param}`);
+    if (!had) {
+      const empty = !rack.keys().some((k) => k.startsWith(`map:${n}:`));
+      rack.set(key, [0, 1]);
+      if (empty) rack.set(`mv:${n}`, Math.max(0, Math.min(1, now)));
+    }
+    this.doc.commit();
+  }
+  setMacroRange(trackId: string, rackId: string, n: number, slot: string, param: string, min: number, max: number) {
+    const rack = this.rackMap(trackId, rackId), key = `map:${n}:${slot}:${param}`;
+    if (!rack || rack.get(key) === undefined) return;
+    const c = (x: number) => Math.max(0, Math.min(1, x));
+    rack.set(key, [c(min), c(max)]);
+    this.doc.commit();
+  }
+  unmapMacro(trackId: string, rackId: string, n: number, slot: string, param: string) {
+    const rack = this.rackMap(trackId, rackId);
+    if (!rack) return;
+    rack.delete(`map:${n}:${slot}:${param}`);
+    this.doc.commit();
+  }
+  /**
+   * Swaps a plug-in for another, as Live's hot-swap: the new one takes the
+   * old one's place, rack and on/off, under a new key (the bridge loads it
+   * fresh); its settings and macro mappings start empty.
+   */
+  swapFx(trackId: string, key: string, slot: Pick<FxSlot, "key" | "plugin" | "name" | "vendor" | "format">) {
+    const data = this.fxNode(trackId);
+    const old = this.fxSlot(trackId, key);
+    if (!data || !old) return;
+    const m = data.setContainer(`fx:${slot.key}`, new LoroMap());
+    for (const [k, v] of Object.entries({ plugin: slot.plugin, name: slot.name, vendor: slot.vendor, format: slot.format,
+      bypass: !!old.get("bypass"), pos: old.get("pos") ?? 0, by: this.user })) m.set(k, v as never);
+    if (typeof old.get("rack") === "string") m.set("rack", old.get("rack") as string);
+    old.set("deleted", { by: this.user, at: Date.now() });
+    this.doc.commit();
+  }
+  /** Removes slots and racks (`rack:<id>`, with their plug-ins) as one undo step: Delete in Track View. */
+  removeUnits(trackId: string, units: string[]) {
+    const data = this.fxNode(trackId);
+    if (!data) return;
+    const gone = { by: this.user, at: Date.now() };
+    for (const s of readFx(data))
+      if (units.includes(s.key) || (s.rack && units.includes(`rack:${s.rack}`))) (data.get(`fx:${s.key}`) as LoroMap).set("deleted", gone);
+    for (const u of units) {
+      const rack = u.startsWith("rack:") ? data.get(u) : null;
+      if (rack instanceof LoroMap) rack.set("deleted", gone);
+    }
     this.doc.commit();
   }
   /** Removes a rack and its plug-ins. */
@@ -952,9 +1047,22 @@ function readFx(d: LoroMap): FxSlot[] {
 
 /** A track's racks that hold at least one slot, in chain order. */
 function readRacks(d: LoroMap): FxRack[] {
-  const ids = [...new Set(readFx(d).map((s) => s.rack).filter((r): r is string => !!r))];
+  const fx = readFx(d);
+  const ids = [...new Set(fx.map((s) => s.rack).filter((r): r is string => !!r))];
   return ids.map((id) => {
     const m = d.get(`rack:${id}`) as LoroMap;
-    return { id, name: peer.or(peer.str, m.get("name"), "Rack"), bypass: !!m.get("bypass"), folded: !!m.get("folded") };
+    const members = new Set(fx.filter((s) => s.rack === id).map((s) => s.key));
+    const macros: Macro[] = Array.from({ length: MACROS }, (_, n) => ({
+      v: peer.or(peer.unit, m.get(`mv:${n}`), 0), name: peer.or(peer.str, m.get(`mn:${n}`), null), maps: [] }));
+    for (const k of m.keys()) {
+      if (!k.startsWith("map:")) continue;
+      // map:<n>:<slot>:<param id>; a slot that left the rack or is gone keeps no mapping
+      const a = k.indexOf(":", 4), b = k.indexOf(":", a + 1);
+      const n = Number(k.slice(4, a)), slot = k.slice(a + 1, b), r = peer.or(peer.range, m.get(k), null);
+      if (a <= 4 || b < 0 || !macros[n] || !members.has(slot) || !r) continue;
+      macros[n].maps.push({ slot, param: k.slice(b + 1), min: r[0], max: r[1] });
+    }
+    return { id, name: peer.or(peer.str, m.get("name"), "Rack"), bypass: !!m.get("bypass"), folded: !!m.get("folded"),
+      showMacros: m.get("macros") !== false, macros };
   });
 }

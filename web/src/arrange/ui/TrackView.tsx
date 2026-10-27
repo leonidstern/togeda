@@ -8,8 +8,8 @@ import { useRef, useState } from "react";
 import { Button, Menu, MenuItem, MenuTrigger, Popover } from "react-aria-components";
 import { Checkbox, cx, fieldClass, Push } from "../../ui/kit";
 import { TRACK } from "../../palette";
-import type { Param, SlotStatus } from "../bridge/client";
-import type { FxRack, FxSlot, Track } from "../model";
+import type { Param, PluginInfo, SlotStatus } from "../bridge/client";
+import { macroValue, newId, type FxRack, type FxSlot, type Track } from "../model";
 import { keyLabel } from "../keys";
 import { fmtPan } from "../values";
 import { Pan, Volume } from "./Controls";
@@ -146,17 +146,19 @@ function units(t: Track) {
   return out;
 }
 
-/** Device title bars: a click selects (Shift or Cmd adds), as in Live; buttons in them don't. */
+/** A click on a device selects just it (Shift or Cmd adds), as in Live; its controls don't. */
 function selectOnClick(act: ReturnType<typeof useApp>["act"], unit: string) {
   return (e: React.MouseEvent) => {
-    if ((e.target as HTMLElement).closest("button, input")) return;
+    if ((e.target as HTMLElement).closest("button, input, [role=slider], [role=listbox]")) return;
     act.selectFx(unit, e.shiftKey || e.metaKey || e.ctrlKey);
   };
 }
 
 /** A rack (model.ts FxRack): its title bar, then its devices, or their names when folded. */
 function Rack({ t, rack, slots }: { t: Track; rack: FxRack; slots: FxSlot[] }) {
-  const { model, canEdit, act, st } = useApp();
+  const app = useApp();
+  const { model, canEdit, act, st } = app;
+  const mapping = st.macroMap?.rack === rack.id;
   const [name, setName] = useState<string | null>(null);
   const edit = canEdit();
   const unit = `rack:${rack.id}`;
@@ -167,7 +169,7 @@ function Rack({ t, rack, slots }: { t: Track; rack: FxRack; slots: FxSlot[] }) {
   return (
     <div data-fx-rack={rack.id} role="group" aria-label={rack.name} className="flex flex-col bg-head shadow-[inset_0_0_0_1px_var(--color-sel)]"
       {...(rack.folded ? { "data-fx-at": first } : {})}>
-      <div className={cx("h-5 flex-none flex items-center gap-1 pr-0.5", sel ? "bg-accent/35" : "bg-ctl", edit && "cursor-grab")}
+      <div className={cx("h-5 flex-none flex items-center gap-1 pr-0.5", sel ? "bg-accent/35" : "bg-ctl")}
         draggable={edit && name === null} onClick={selectOnClick(act, unit)}
         onDragStart={(e) => {
           e.dataTransfer.setData(DRAG.fx, `${t.id}|${unit}`);
@@ -191,6 +193,15 @@ function Rack({ t, rack, slots }: { t: Track; rack: FxRack; slots: FxSlot[] }) {
               onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") commit(); if (e.key === "Escape") setName(null); }} />
           : <span className="text-[11px] font-medium flex-1 min-w-0 whitespace-nowrap" onDoubleClick={() => { if (edit) setName(rack.name); }}>{rack.name}</span>}
         {rack.bypass && <span className="text-[10px] leading-[14px] px-1 border border-sel text-text2 flex-none">Off</span>}
+        {!rack.folded && <>
+          <Button aria-pressed={rack.showMacros} isDisabled={!edit} onPress={() => { if (rack.showMacros && mapping) act.macroMap(null); model.setRack(t.id, rack.id, { showMacros: !rack.showMacros }); }}
+            className={cx(tiny, rack.showMacros && "bg-sel")}>Macros</Button>
+          {rack.showMacros && <>
+            <Button data-rack-map={rack.id} aria-pressed={mapping} isDisabled={!edit} onPress={() => act.macroMap(mapping ? null : { rack: rack.id, n: 0 })}
+              className={cx(tiny, mapping && "bg-accent text-white data-hovered:bg-accent")}>Map</Button>
+            <Button isDisabled={!edit || !rack.macros.some((m) => m.maps.length)} onPress={() => randomize(app, t, rack)} className={tiny}>Rand</Button>
+          </>}
+        </>}
         <MenuTrigger>
           <Button aria-label={`More for ${rack.name}`} className="h-5 w-5 grid place-items-center text-text2 hover:bg-sel outline-none data-focus-visible:outline-2 data-focus-visible:outline-accent"><Dots /></Button>
           <Popover className="min-w-[180px] p-[5px] rounded-lg bg-sheet outline-none shadow-[0_10px_30px_rgba(0,0,0,0.55),inset_0_0_0_1px_rgba(255,255,255,0.1)]">
@@ -215,9 +226,125 @@ function Rack({ t, rack, slots }: { t: Track; rack: FxRack; slots: FxSlot[] }) {
             {slots.map((s) => <li key={s.key} className={cx(s.bypass && "text-text3")}>{s.name}{s.bypass ? " (off)" : ""}</li>)}
           </ul>
         : <div className={cx("flex-1 flex items-stretch gap-px bg-line", rack.bypass && "opacity-55")}>
+            {rack.showMacros && <Macros t={t} rack={rack} slots={slots} />}
             {slots.map((s) => <Card key={s.key} t={t} s={s} />)}
           </div>}
     </div>
+  );
+}
+
+const tiny = "h-4 px-1.5 text-[11px] leading-none whitespace-nowrap flex-none bg-ctl text-text outline-none data-hovered:bg-sel data-disabled:opacity-40 data-focus-visible:outline-2 data-focus-visible:outline-accent";
+type App = ReturnType<typeof useApp>;
+
+/** A parameter's name and shown value: the bridge's when the plug-in runs here, else the ones saved with the project. */
+function paramOf(app: App, t: Track, slot: string, id: string) {
+  const live = app.bridge.params.get(`${t.id}|${slot}`)?.find((p) => p.id === id);
+  const s = t.fx.find((x) => x.key === slot);
+  const saved = s?.info?.find((p) => p.id === id);
+  const name = live?.name ?? saved?.name ?? `Parameter ${id}`;
+  const text = live ? `${live.text}${live.unit && !live.text.includes(live.unit) ? ` ${live.unit}` : ""}` : saved?.text ?? "";
+  return { name, text, live, slotName: s?.name ?? "" };
+}
+
+/** Turns macro `n`: its value, and every parameter it's mapped to. Commit comes with setDragging(false). */
+function turnMacro(app: App, t: Track, rack: FxRack, n: number, v: number) {
+  app.model.setMacro(t.id, rack.id, n, v, false);
+  for (const m of rack.macros[n].maps) {
+    const pv = macroValue(m, v), p = paramOf(app, t, m.slot, m.param).live;
+    if (p) app.fxPanel.setParam(t.id, m.slot, p.i, pv);
+    else app.model.setFxParam(t.id, m.slot, m.param, pv, false); // not running here: collaborators who have it hear it
+  }
+}
+
+/** Rand, as in Live: every macro that turns something jumps somewhere new. */
+function randomize(app: App, t: Track, rack: FxRack) {
+  rack.macros.forEach((m, n) => { if (m.maps.length) turnMacro(app, t, rack, n, Math.random()); });
+  app.model.doc.commit();
+}
+
+const macroName = (app: App, t: Track, rack: FxRack, n: number) => {
+  const m = rack.macros[n];
+  return m.name ?? (m.maps.length ? paramOf(app, t, m.maps[0].slot, m.maps[0].param).name : `Macro ${n + 1}`);
+};
+
+/** A rack's eight macro knobs (Live's Macro Controls), and in Map mode what the chosen one turns. */
+function Macros({ t, rack, slots }: { t: Track; rack: FxRack; slots: FxSlot[] }) {
+  const app = useApp();
+  const { model, canEdit, fxPanel, act, st } = app;
+  const edit = canEdit();
+  const sel = st.macroMap?.rack === rack.id ? st.macroMap.n : null;
+  const [naming, setNaming] = useState<{ n: number; v: string } | null>(null);
+  const commitName = () => { if (naming) model.setMacroName(t.id, rack.id, naming.n, naming.v); setNaming(null); };
+  return (
+    <div data-rack-macros={rack.id} className="w-[236px] flex-none bg-head flex flex-col gap-1.5 p-1.5 min-h-0 overflow-y-auto">
+      <div className="grid grid-cols-4 gap-x-1 gap-y-1.5">
+        {rack.macros.map((m, n) => {
+          const name = macroName(app, t, rack, n);
+          const one = m.maps.length === 1 ? paramOf(app, t, m.maps[0].slot, m.maps[0].param) : null;
+          return (
+            <div key={n} data-macro={n} className="flex flex-col items-center gap-0.5 min-w-0">
+              {naming?.n === n
+                ? <input autoFocus value={naming.v} aria-label={`Macro ${n + 1} name`} className={cx(fieldClass, "h-[28px] w-full text-[11px] px-1")}
+                    onChange={(e) => setNaming({ n, v: e.target.value })} onBlur={commitName}
+                    onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") commitName(); if (e.key === "Escape") setNaming(null); }} />
+                : <button type="button" aria-pressed={sel === null ? undefined : sel === n}
+                    className={cx("w-full min-h-[28px] px-0.5 text-[11px] leading-[12px] text-center break-words border-0",
+                      sel === n ? "bg-accent text-white" : m.maps.length ? "bg-ctl text-text" : "bg-seg text-text3")}
+                    onClick={() => { if (sel !== null) act.macroMap({ rack: rack.id, n }); }}
+                    onDoubleClick={() => { if (edit) setNaming({ n, v: m.name ?? "" }); }}>{name}</button>}
+              <Knob name={name} noLabel value={m.v} steps={0} disabled={!edit}
+                text={one?.text || String(Math.round(m.v * 127))}
+                onStart={() => fxPanel.setDragging(true)} onChange={(v) => turnMacro(app, t, rack, n, v)} onEnd={() => fxPanel.setDragging(false)} />
+            </div>
+          );
+        })}
+      </div>
+      {sel !== null && <MacroMaps t={t} rack={rack} n={sel} slots={slots} />}
+    </div>
+  );
+}
+
+/** Map mode: what the chosen macro turns, each with its range in % (Live's Min and Max). */
+function MacroMaps({ t, rack, n, slots }: { t: Track; rack: FxRack; n: number; slots: FxSlot[] }) {
+  const app = useApp();
+  const maps = rack.macros[n].maps.filter((m) => slots.some((s) => s.key === m.slot));
+  const name = macroName(app, t, rack, n);
+  return (
+    <div className="flex flex-col gap-1 border-t border-line pt-1.5">
+      <p className="m-0 text-[11px] text-text2 leading-[1.4]">Click a knob in this rack's plug-ins, or move a control in a Plug-in Window, to map it to {name}. Click a mapped knob again to unmap it.</p>
+      {maps.map((m) => {
+        const p = paramOf(app, t, m.slot, m.param);
+        return (
+          <div key={`${m.slot}:${m.param}`} data-macro-map={m.param} className="flex flex-col gap-0.5">
+            <span className="text-[11px] text-text leading-[13px]">{p.slotName}: {p.name}</span>
+            <div className="flex items-center gap-1 text-[11px] text-text2">
+              Min <Percent value={m.min} label={`${p.name} minimum`} onSet={(v) => app.model.setMacroRange(t.id, rack.id, n, m.slot, m.param, v, m.max)} />
+              Max <Percent value={m.max} label={`${p.name} maximum`} onSet={(v) => app.model.setMacroRange(t.id, rack.id, n, m.slot, m.param, m.min, v)} />
+              <span className="flex-1" />
+              <Button aria-label={`Unmap ${p.name}`} onPress={() => app.model.unmapMacro(t.id, rack.id, n, m.slot, m.param)}
+                className="h-4 px-1.5 text-[11px] leading-none text-text2 bg-ctl outline-none data-hovered:bg-sel">Unmap</Button>
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/** A 0..1 value typed as 0 to 100 %. */
+function Percent({ value, label, onSet }: { value: number; label: string; onSet: (v: number) => void }) {
+  const [v, setV] = useState<string | null>(null);
+  const cancel = useRef(false);
+  const done = () => {
+    const x = Number((v ?? "").replace("%", "").trim());
+    if (!cancel.current && v !== null && v.trim() !== "" && Number.isFinite(x)) onSet(x / 100);
+    cancel.current = false;
+    setV(null);
+  };
+  return (
+    <input aria-label={label} value={v ?? `${Math.round(value * 100)} %`} className={cx(fieldClass, "h-4 w-[46px] text-[11px] px-1 tabular-nums")}
+      onFocus={(e) => { setV(String(Math.round(value * 100))); requestAnimationFrame(() => e.target.select()); }} onChange={(e) => setV(e.target.value)} onBlur={done}
+      onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") e.currentTarget.blur(); if (e.key === "Escape") { cancel.current = true; e.currentTarget.blur(); } }} />
   );
 }
 
@@ -284,6 +411,12 @@ const loudest = (bands: { g: number }[]) => bands.reduce((best, b, i) => (Math.a
 
 function Card({ t, s }: { t: Track; s: FxSlot }) {
   const { bridge, model, canEdit, fxPanel, act, st } = useApp();
+  const [swapping, setSwapping] = useState(false);
+  // In a rack: which macro turns each parameter, and whether the rack is in Map mode.
+  const rack = s.rack ? t.racks.find((r) => r.id === s.rack) : undefined;
+  const macroOf = new Map<string, number>();
+  rack?.macros.forEach((m, n) => m.maps.forEach((x) => { if (x.slot === s.key) macroOf.set(x.param, n); }));
+  const mapN = rack && st.macroMap?.rack === rack.id ? st.macroMap.n : null;
   const status: SlotStatus | undefined = bridge.chains.get(t.id)?.slots.find((x) => x.key === s.key);
   const edit = canEdit();
   const i = t.fx.indexOf(s);
@@ -310,10 +443,9 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
   // As wide as its knobs (up to four across), as Live's devices are.
   const cols = pic ? 4 : Math.min(4, Math.max(3, shown.length));
   return (
-    <div data-fx-slot={s.key} data-fx-at={i} role="group" aria-label={s.name} style={{ width: cols * 56 + 12 }}
-      className={cx("bg-head flex flex-col overflow-hidden", warn && "shadow-[inset_0_0_0_1px_rgba(255,159,10,0.6)]")}>
-      <div className={cx("h-5 flex-none flex items-center gap-1 pr-0.5", picked ? "bg-accent/35" : "bg-seg", edit && "cursor-grab")} data-info={`${s.name} · ${s.vendor} · ${s.format}`} draggable={edit}
-        onClick={selectOnClick(act, s.key)}
+    <div data-fx-slot={s.key} data-fx-at={i} role="group" aria-label={s.name} style={{ width: cols * 56 + 12 }} onClick={selectOnClick(act, s.key)}
+      className={cx("bg-head flex flex-col overflow-hidden", warn && "shadow-[inset_0_0_0_1px_rgba(255,159,10,0.6)]", picked && "shadow-[inset_0_0_0_1px_var(--color-accent)]")}>
+      <div className={cx("h-5 flex-none flex items-center gap-1 pr-0.5", picked ? "bg-accent/35" : "bg-seg")} data-info={`${s.name} · ${s.vendor} · ${s.format}`} draggable={edit}
         onDragStart={(e) => { // drag the title bar to move the device (Chain takes the drop)
           e.dataTransfer.setData(DRAG.fx, `${t.id}|${s.key}`);
           e.dataTransfer.effectAllowed = "move";
@@ -329,6 +461,10 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
         <span className="nm text-[11px] font-medium truncate flex-1 min-w-0">{s.name}</span>
         {s.bypass && <span className="text-[10px] leading-[14px] px-1 border border-sel text-text2 flex-none">Off</span>}
         {pic?.approx && <span className="text-[10px] leading-[14px] px-1 border border-sel text-text2 flex-none" data-info="The picture is a sketch from the plug-in's settings">approx.</span>}
+        <Button data-fx-swap={s.key} aria-label={`Swap ${s.name} for another plug-in`} aria-pressed={swapping} isDisabled={!edit || !ready} onPress={() => setSwapping(!swapping)}
+          className={cx("h-5 w-5 grid place-items-center flex-none text-text2 hover:bg-ctl outline-none data-disabled:opacity-40 data-focus-visible:outline-2 data-focus-visible:outline-accent", swapping && "bg-accent text-white")}>
+          <Icon name="swap" />
+        </Button>
         <MenuTrigger>
           <Button aria-label={`More for ${s.name}`} className="h-5 w-5 grid place-items-center text-text2 hover:bg-ctl outline-none data-focus-visible:outline-2 data-focus-visible:outline-accent"><Dots /></Button>
           <Popover className="min-w-[180px] p-[5px] rounded-lg bg-sheet outline-none shadow-[0_10px_30px_rgba(0,0,0,0.55),inset_0_0_0_1px_rgba(255,255,255,0.1)]">
@@ -345,7 +481,7 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
               <MenuItem id="right" className={menuItem}>Move Right</MenuItem>
               <MenuItem id="group" className={menuItem}><span className="flex-1">{picked && st.fxSel.length > 1 ? "Group Selected" : "Group"}</span><span className="text-text3 ml-4">{keyLabel("Mod+G")}</span></MenuItem>
               {s.rack && <MenuItem id="ungroup" className={menuItem}><span className="flex-1">Ungroup</span><span className="text-text3 ml-4">{keyLabel("Mod+Shift+G")}</span></MenuItem>}
-              <MenuItem id="remove" className={cx(menuItem, "text-red")}>Remove {s.name}</MenuItem>
+              <MenuItem id="remove" className={cx(menuItem, "text-red")}><span className="flex-1">Remove {s.name}</span><span className="text-text3 ml-4">{keyLabel("Delete")}</span></MenuItem>
             </Menu>
           </Popover>
         </MenuTrigger>
@@ -356,17 +492,39 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
           <span className="truncate" data-info={badge}>{badge}</span>
         </div>
       )}
+      {swapping
+        ? <div className="flex-1 min-h-0 p-1.5 flex flex-col">
+            <PluginPicker label={`Swap ${s.name} for`} onClose={() => setSwapping(false)} onPick={(p) => {
+              const key = newId();
+              model.swapFx(t.id, s.key, { key, plugin: p.id, name: p.name, vendor: p.vendor, format: p.format });
+              if (picked) act.selectFx(key);
+              setSwapping(false);
+            }} />
+          </div>
+        : <>
       <div className={cx("flex-1 min-h-0 px-1.5 py-1.5 overflow-y-auto", s.bypass && "opacity-55")}>
         {pic && <FxPicture pic={pic} sel={sel} onBand={setBand} />}
         {pic?.kind === "eq" && <div className="text-[11px] leading-[13px] text-text3 mt-1 truncate"
           data-info={pic.bands.length > 1 ? "Click a dot on the curve for another band" : undefined}>{pic.bands[sel].label} · {SHAPES[pic.bands[sel].shape]}</div>}
         {shown.length ? (
           <div className={cx("grid gap-x-1 gap-y-1.5 justify-items-center", pic && "mt-1")} style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
-            {knobs.map((p) => (
-              <Knob key={p.id || p.i} name={p.name} label={pic ? shortName(p.name) : undefined} value={p.v} steps={p.steps} def={p.def} disabled={!edit || !params}
+            {knobs.map((p) => {
+              const macro = macroOf.get(p.id);
+              const knob = <Knob name={p.name} label={pic ? shortName(p.name) : undefined} value={p.v} steps={p.steps} def={p.def}
+                // a mapped parameter follows its macro, as in Live
+                disabled={!edit || !params || mapN !== null || macro !== undefined}
                 text={`${p.text}${p.unit && !p.text.includes(p.unit) ? ` ${p.unit}` : ""}`}
-                onStart={() => fxPanel.setDragging(true)} onChange={(v) => fxPanel.setParam(t.id, s.key, p.i, v)} onEnd={() => fxPanel.setDragging(false)} />
-            ))}
+                onStart={() => fxPanel.setDragging(true)} onChange={(v) => fxPanel.setParam(t.id, s.key, p.i, v)} onEnd={() => fxPanel.setDragging(false)} />;
+              const badge = macro !== undefined && <span className={cx("absolute -top-0.5 right-0 text-[10px] leading-[12px] px-0.5",
+                macro === mapN ? "bg-accent text-white" : "bg-ctl text-text2")}>M{macro + 1}</span>;
+              return mapN !== null && rack && edit && p.id
+                ? <button key={p.id || p.i} type="button" data-map-param={p.id} aria-pressed={macro === mapN}
+                    aria-label={macro === mapN ? `Unmap ${p.name} from macro ${mapN + 1}` : `Map ${p.name} to macro ${mapN + 1}`}
+                    className={cx("relative p-0 border-0 bg-transparent outline-1 outline-offset-1 cursor-pointer",
+                      macro === mapN ? "outline-accent outline bg-accent/20" : "outline-dashed outline-sel")}
+                    onClick={() => model.mapMacro(t.id, rack.id, mapN, s.key, p.id, p.v)}>{knob}{badge}</button>
+                : <span key={p.id || p.i} className="relative">{knob}{badge}</span>;
+            })}
           </div>
         ) : <p className="m-0 text-[11px] text-text3 leading-[1.4]">{ok ? (params ? "This plug-in shows no parameters. Change its settings in the Plug-in Window." : "Loading parameters…") : s.state ? `Settings saved in the project by ${s.by}.` : "No saved settings yet."}</p>}
       </div>
@@ -378,26 +536,17 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
         <span className="flex-1" />
         <span className="text-[11px] text-text3 truncate">{params ? (count ? `${count} param${count === 1 ? "" : "s"}` : "") : saved.length ? `Saved by ${s.by}` : s.state ? "Saved settings" : ""}</span>
       </div>
+      </>}
     </div>
   );
 }
 
 function AddSlot({ t, disabled, ready }: { t: Track; disabled: boolean; ready: boolean }) {
-  const { bridge, fxPanel } = useApp();
+  const { fxPanel } = useApp();
   const [open, setOpen] = useState(false);
-  const [q, setQ] = useState("");
-  const input = useRef<HTMLInputElement>(null);
-  const list = bridge.plugins.filter((p) => !q.trim() || `${p.name} ${p.vendor} ${p.category}`.toLowerCase().includes(q.trim().toLowerCase())).slice(0, 60);
-  const insert = (id: string) => {
-    const p = bridge.plugins.find((x) => x.id === id);
-    if (!p) return;
-    fxPanel.insert(p, t.id);
-    setOpen(false);
-    setQ("");
-  };
   if (!open) {
     return (
-      <Button data-fx="add" isDisabled={disabled || !ready} onPress={() => { setOpen(true); setTimeout(() => input.current?.focus()); }}
+      <Button data-fx="add" isDisabled={disabled || !ready} onPress={() => setOpen(true)}
         className="w-[180px] flex-none rounded-[10px] border border-dashed border-ctl text-text2 flex flex-col items-center justify-center gap-1.5 text-[12px] data-disabled:opacity-40 data-hovered:bg-white/4">
         <Icon name="plus" />
         Add Plug-in{!ready && <span className="text-[10px] text-text3">Needs Togeda Bridge</span>}
@@ -405,17 +554,29 @@ function AddSlot({ t, disabled, ready }: { t: Track; disabled: boolean; ready: b
     );
   }
   return (
-    <div className="w-[240px] flex-none rounded-[10px] bg-head shadow-[inset_0_0_0_1px_var(--color-seg)] flex flex-col p-2 gap-1.5 min-h-0">
-      <input id="fx-search" ref={input} placeholder="Search plug-ins" aria-label="Search plug-ins" value={q} className={cx(fieldClass, "h-6 text-[12px]")}
+    <div className="w-[240px] flex-none rounded-[10px] bg-head shadow-[inset_0_0_0_1px_var(--color-seg)] flex flex-col p-2 min-h-0">
+      <PluginPicker label="Search plug-ins" onClose={() => setOpen(false)} onPick={(p) => { fxPanel.insert(p, t.id); setOpen(false); }} />
+    </div>
+  );
+}
+
+/** Search the bridge's plug-ins and pick one: Add Plug-in, and a card's swap button. */
+function PluginPicker({ label, onPick, onClose }: { label: string; onPick: (p: PluginInfo) => void; onClose: () => void }) {
+  const { bridge } = useApp();
+  const [q, setQ] = useState("");
+  const list = bridge.plugins.filter((p) => !q.trim() || `${p.name} ${p.vendor} ${p.category}`.toLowerCase().includes(q.trim().toLowerCase())).slice(0, 60);
+  return (
+    <div className="flex-1 min-h-0 flex flex-col gap-1.5">
+      <input id="fx-search" autoFocus placeholder={label} aria-label={label} value={q} className={cx(fieldClass, "h-6 text-[12px]")}
         onChange={(e) => setQ(e.target.value)}
         onKeyDown={(e) => {
           e.stopPropagation();
-          if (e.key === "Enter" && list[0]) insert(list[0].id);
-          if (e.key === "Escape") setOpen(false);
-        }} onBlur={(e) => { if (!e.currentTarget.parentElement?.contains(e.relatedTarget as Node)) setOpen(false); }} />
+          if (e.key === "Enter" && list[0]) onPick(list[0]);
+          if (e.key === "Escape") onClose();
+        }} onBlur={(e) => { if (!e.currentTarget.parentElement?.contains(e.relatedTarget as Node)) onClose(); }} />
       <div className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-px" role="listbox" aria-label="Plug-ins">
         {list.length ? list.map((p) => (
-          <button key={p.id} role="option" aria-selected={false} data-fx-insert={p.id} onMouseDown={(e) => e.preventDefault()} onClick={() => insert(p.id)}
+          <button key={p.id} role="option" aria-selected={false} data-fx-insert={p.id} onMouseDown={(e) => e.preventDefault()} onClick={() => onPick(p)}
             className="text-left border-0 bg-transparent px-1.5 py-[3px] rounded-[5px] flex flex-col hover:bg-accent hover:text-white text-[12px]">
             {p.name}<small className="text-[10px] opacity-70">{p.vendor} · {p.category} · {p.format}</small>
           </button>
