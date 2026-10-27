@@ -12,7 +12,9 @@ import { useApp } from "./ctx";
 /** Mixer fader cap: a small horizontal pill with a centre line (Leo 2026-10-27). */
 const faderCap = "rounded-full bg-white shadow-[0_1px_3px_rgba(0,0,0,0.6)] w-[26px] h-[11px] grid place-items-center outline-none "
   + "after:content-[''] after:w-3 after:h-px after:bg-black/35 data-focus-visible:outline-3 data-focus-visible:outline-solid data-focus-visible:outline-accent/60";
-const knobDot = "rounded-full bg-white shadow-[0_1px_3px_rgba(0,0,0,0.6)] size-[22px] outline-none data-focus-visible:outline-3 data-focus-visible:outline-solid data-focus-visible:outline-accent/60";
+/** Header volume cap: the same pill, upright. */
+const volumeCap = "rounded-full bg-white shadow-[0_1px_3px_rgba(0,0,0,0.6)] w-[11px] h-[22px] grid place-items-center outline-none "
+  + "after:content-[''] after:h-3 after:w-px after:bg-black/35 data-focus-visible:outline-3 data-focus-visible:outline-solid data-focus-visible:outline-accent/60";
 
 /** Sets the screen reader value text, which React Aria would give as a number. */
 function useValueText(text: string) {
@@ -32,7 +34,7 @@ export function Volume({ id, db, label = "Volume" }: { id: string; db: number; l
         onDoubleClick={() => { if (canEdit()) act.volume(id, 0, true); }}>
         <i className="m block h-[3px] rounded-sm w-0 bg-green [&.hot]:bg-[linear-gradient(90deg,var(--color-green)_75%,var(--color-yellow)_90%,var(--color-red))]" />
         <i className="m block h-[3px] rounded-sm w-0 bg-green [&.hot]:bg-[linear-gradient(90deg,var(--color-green)_75%,var(--color-yellow)_90%,var(--color-red))]" />
-        <SliderThumb inputRef={input} className={cx("k top-[-5px]", knobDot)} />
+        <SliderThumb inputRef={input} className={cx("k top-1/2", volumeCap)} />
       </SliderTrack>
     </Slider>
   );
