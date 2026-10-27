@@ -475,6 +475,7 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
                 x->analyser = x->spectrum.get();
             }
             x->spectrumOn = spectrum;
+            x->stereoOn = on && msg.value("stereo", false);
             x->metered = on;
         }
         return;
@@ -829,7 +830,8 @@ void Bridge::flushParams() {
 
 // Each metered device's levels since the last call, in dB to 0.1:
 // [epoch, stream position, frames, in, out, gain reduction or null]; with
-// the spectrum on, "s" has each block's band levels [in[48], out[48]].
+// the spectrum on, "s" has each block's band levels [in[48], out[48]]; with
+// stereo on, "c" has each block's output L/R correlation (null when silent).
 void Bridge::flushLevels() {
     const auto db = [](float lin) { return std::round(20.0 * std::log10(std::max(lin, 1e-6f)) * 10.0) / 10.0; };
     for (auto& [id, sp] : sessions_) {
@@ -838,7 +840,7 @@ void Bridge::flushLevels() {
             if (!ts.chain) continue;
             json slots = json::array();
             for (auto& [slot, levels] : ts.chain->takeLevels()) {
-                json w = json::array(), sp = json::array();
+                json w = json::array(), sp = json::array(), c = json::array();
                 for (const auto& l : levels) {
                     const float gr = std::isnan(l.gr) ? NAN : slot->plugin->meterDb(l.gr);
                     json g = std::isnan(gr) ? json(nullptr) : json(std::round(-std::fabs(gr) * 10.0) / 10.0);
@@ -849,9 +851,11 @@ void Bridge::flushLevels() {
                                       std::vector<int>(l.bandsOut, l.bandsOut + Spectrum::kBands)});
                     else
                         sp.push_back(nullptr);
+                    c.push_back(std::isnan(l.corr) ? json(nullptr) : json(std::round(l.corr * 100.0) / 100.0));
                 }
                 json item = {{"key", slot->key}, {"w", w}};
                 if (slot->spectrumOn) item["s"] = sp;
+                if (slot->stereoOn) item["c"] = c;
                 slots.push_back(item);
             }
             if (!slots.empty()) send(*sp, {{"t", "levels"}, {"track", track}, {"slots", slots}});

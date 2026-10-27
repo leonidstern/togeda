@@ -47,6 +47,8 @@ const message = z.discriminatedUnion("t", [
       key: id, w: z.array(z.tuple([z.int(), z.int(), z.int(), num, num, z.nullable(z.number())])).check(z.maxLength(256)),
       // With the spectrum on: each block's band levels in dB, [in, out], or null.
       s: z.optional(z.array(z.nullable(z.tuple([bands, bands]))).check(z.maxLength(256))),
+      // With stereo on: each block's output correlation, -1..1, or null when silent.
+      c: z.optional(z.array(z.nullable(num)).check(z.maxLength(256))),
     })).check(z.maxLength(64)),
   }),
   z.object({

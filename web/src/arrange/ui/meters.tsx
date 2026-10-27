@@ -24,11 +24,12 @@ export function onFrame(fn: Tick): () => void {
 }
 
 /**
- * Asks the bridge for a device's levels (and its spectrum, for an EQ)
+ * Asks the bridge for a device's levels (and its spectrum, for an EQ or
+ * filter; its output's correlation, for a stereo width device)
  * while its card is on screen and the plug-in runs here; true while on.
  */
 export function useMeterOn(bridge: BridgeClient, track: string, key: string, running: boolean, el: RefObject<HTMLElement | null>,
-  spectrum = false): boolean {
+  spectrum = false, stereo = false): boolean {
   const [seen, setSeen] = useState(false);
   useEffect(() => {
     const node = el.current;
@@ -40,9 +41,9 @@ export function useMeterOn(bridge: BridgeClient, track: string, key: string, run
   const on = running && seen;
   useEffect(() => {
     if (!on) return;
-    bridge.meter(track, key, true, spectrum);
+    bridge.meter(track, key, true, spectrum, stereo);
     return () => bridge.meter(track, key, false);
-  }, [bridge, track, key, on, spectrum]);
+  }, [bridge, track, key, on, spectrum, stereo]);
   return on;
 }
 

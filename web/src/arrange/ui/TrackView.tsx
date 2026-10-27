@@ -413,10 +413,12 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
   const saved: Param[] = (s.info ?? []).map((p, n) => ({ i: n, id: p.id, name: p.name, unit: p.unit, text: p.text, v: s.params[p.id] ?? 0, steps: 0 }));
   const shown = params ?? (!ok ? saved : []);
   const count = params ? params.length : saved.length;
-  // A picture for an EQ, compressor, delay or reverb, with its four main knobs.
+  // A picture for an EQ, compressor, delay, reverb, filter, saturator, modulation, tremolo, bitcrusher or width, with its four main knobs.
   const kind = kindOf(bridge.plugins.find((x) => x.id === s.plugin)?.tags ?? "", s.name);
   // An EQ whose parameters don't say its bands still gets a curve, measured from the sound while it plays here.
-  const pic = (shown.length ? picture(kind, shown, s.name) : null) ?? (kind === "eq" && ok ? measuredEq() : null);
+  const found = (shown.length ? picture(kind, shown, s.name) : null) ?? (kind === "eq" && ok ? measuredEq() : null);
+  // a synced LFO's length follows the project's tempo
+  const pic = found?.kind === "lfo" && found.beats !== null ? { ...found, bpm: model.bpm() } : found;
   const [band, setBand] = useState<number | null>(null);
   const sel = pic?.kind === "eq" && pic.bands.length ? Math.min(band ?? loudest(pic.bands), pic.bands.length - 1) : -1;
   const knobs = !pic || (pic.kind === "eq" && sel < 0) ? shown.slice(0, pic ? 4 : KNOBS)
@@ -424,16 +426,16 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
   // As wide as its knobs (up to four across), as Live's devices are.
   const cols = pic ? 4 : Math.min(4, Math.max(3, shown.length));
   // Levels while the device is on screen and runs here: in/out bars, the dot on a compressor's or gate's curve,
-  // a compressor's squash, an EQ's spectrum.
+  // a compressor's squash, an EQ's or filter's spectrum, a width's correlation.
   const cardRef = useRef<HTMLDivElement>(null);
-  const metered = useMeterOn(bridge, t.id, s.key, ok, cardRef, pic?.kind === "eq");
+  const metered = useMeterOn(bridge, t.id, s.key, ok, cardRef, pic?.kind === "eq" || pic?.kind === "filter", pic?.kind === "width");
   const dyn = pic?.kind === "dyn" ? pic : null;
-  const live = metered && (dyn || pic?.kind === "eq") ? () => {
+  const live = metered && pic && pic.kind !== "delay" && pic.kind !== "reverb" && pic.kind !== "crush" ? () => {
     const l = bridge.levelNow(t.id, s.key);
     if (!l) return null;
     // The plug-in's own figure; else out minus in, less its makeup (an estimate: "GR ≈").
     const gr = !dyn ? null : l.gr ?? (l.in < -60 ? 0 : Math.min(0, l.out - l.in - dyn.mk));
-    return { inDb: l.in, gr, reported: l.gr !== null, bandsIn: l.bandsIn, bandsOut: l.bandsOut };
+    return { inDb: l.in, outDb: l.out, gr, reported: l.gr !== null, bandsIn: l.bandsIn, bandsOut: l.bandsOut, corr: l.corr };
   } : undefined;
   return (
     <div ref={cardRef} data-fx-slot={s.key} data-fx-at={i} role="group" aria-label={s.name} style={{ width: cols * 56 + (metered ? 15 : 12) }} onClick={selectOnClick(act, s.key)}

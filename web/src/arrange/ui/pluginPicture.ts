@@ -1,13 +1,16 @@
 // Pictures for well-known kinds of plug-in on Track View's devices (Leo
 // 2026-10-27, mockup https://claude.ai/artifact/PQRDsH43JzHXEyAnH2vyPA): an
-// EQ curve, a compressor's curve, delay taps and a reverb tail. Our own
+// EQ curve, a compressor's curve, delay taps and a reverb tail; and (Leo's
+// picks from https://claude.ai/artifact/N5FYSBBZ2R145jPfjstPiE) a filter's
+// curve, a saturator's transfer curve, a modulation or tremolo LFO, a
+// bitcrusher's steps and a stereo width arc. Our own
 // drawings, never a vendor's look. The kind comes from what the plug-in says
 // it is (VST3 sub-categories, CLAP features, AU tags), else its name, else its
 // parameter names; values come from the plug-in's own text ("1.2 kHz",
 // "-12.0 dB"), so they read the same as in its window. When a picture needs a
 // parameter that isn't there, there's no picture: the device keeps its knobs.
 
-export type Kind = "eq" | "dyn" | "delay" | "reverb";
+export type Kind = "eq" | "dyn" | "delay" | "reverb" | "filter" | "trem" | "mod" | "crush" | "sat" | "width";
 /** What the picture reads: a parameter's name, text, unit and 0..1 value. */
 export type PParam = { i: number; id: string; name: string; unit: string; text: string; v: number; steps: number; def?: number };
 
@@ -17,13 +20,26 @@ export type Picture =
   | { kind: "eq"; bands: Band[]; out: PParam | null; approx: boolean; measured?: boolean }
   | { kind: "dyn"; th: number; ratio: number; approx: boolean; knobs: PParam[]; gate: boolean; mk: number }
   | { kind: "delay"; seconds: number | null; beats: number | null; fb: number; mix: number; approx: boolean; knobs: PParam[] }
-  | { kind: "reverb"; decay: number; pre: number; damp: number; mix: number; approx: boolean; knobs: PParam[] };
+  | { kind: "reverb"; decay: number; pre: number; damp: number; mix: number; approx: boolean; knobs: PParam[] }
+  | { kind: "filter"; f: number; q: number; type: FilterType; slope: number; approx: boolean; knobs: PParam[] }
+  | { kind: "sat"; drive: number; hard: boolean; approx: boolean; knobs: PParam[] }
+  | { kind: "lfo"; what: "mod" | "trem" | "pan"; hz: number | null; beats: number | null; rate: string; depth: number; approx: boolean; knobs: PParam[]; bpm?: number }
+  | { kind: "crush"; bits: number | null; hz: number | null; approx: boolean; knobs: PParam[] }
+  | { kind: "width"; width: number; approx: boolean; knobs: PParam[] };
+export type FilterType = "lp" | "hp" | "bp" | "notch";
 
 const KIND_WORDS: [Kind, RegExp][] = [
-  ["eq", /\beq\b|equali[sz]|\bfilter\b/],
+  ["eq", /\beq\b|equali[sz]/],
   ["dyn", /dynamics|compress|limit|\bcomp\b|glue|gate|expander/],
   ["delay", /delay|echo/],
   ["reverb", /reverb|verb\b|plate|\broom\b|\bhall\b|space/],
+  ["filter", /filter|low.?pass|high.?pass|band.?pass|\bwah\b/],
+  ["trem", /tremolo|auto.?pan/],
+  ["mod", /chorus|flang|phaser|ensemble|modulation|vibrato|rotary|\bleslie\b/],
+  ["crush", /crush|redux|decimat|down.?sampl|lo.?fi|bit.?reduc/],
+  ["sat", /saturat|distort|overdrive|\bdrive\b|fuzz|clipper|\btape\b|\btube\b|waveshap|exciter/],
+  // not CLAP's "stereo" feature, which only says how many channels
+  ["width", /imager|widen|\bwidth\b|stereo.?(tool|enhanc|spread|shap|imag|field)|spatiali[sz]/],
 ];
 
 /** The plug-in's kind from its own tags, then its name; null when neither says. */
@@ -184,6 +200,94 @@ function reverb(ps: PParam[]): Picture | null {
     knobs: [d !== null ? dp : sp, pp, damp, mp].filter((x): x is PParam => !!x) };
 }
 
+const notNull = (x: PParam | null): x is PParam => !!x;
+
+function filterTypeOf(text: string): FilterType | null {
+  const t = text.toLowerCase();
+  if (/high\s*-?pass|\bhp|hpf|low\s*-?cut/.test(t)) return "hp";
+  if (/band\s*-?pass|\bbp|bpf/.test(t)) return "bp";
+  if (/notch|band\s*-?reject|\bbr\b/.test(t)) return "notch";
+  if (/low\s*-?pass|\blp|lpf|high\s*-?cut/.test(t)) return "lp";
+  return null;
+}
+
+function filter(ps: PParam[], name: string): Picture | null {
+  const fp = find(ps, /cutoff|cut-off|freq/);
+  const f = fp && parse(fp.text, fp.unit);
+  if (!fp || !f || (f.u !== "hz" && f.u !== "") || f.x < 10 || f.x > 30000) return null;
+  const rp = find(ps, /reso|\bq\b|emphasis|peak/);
+  const r = rp && parse(rp.text, rp.unit);
+  // Resonance in dB, %, 0..1 or a Q; 0.71 is none.
+  const q = !r ? 0.71 : r.u === "db" ? 0.71 * Math.pow(10, r.x / 20) : r.u === "%" ? 0.71 + (r.x / 100) * 8
+    : r.x <= 1 && !find(ps, /\bq\b/) ? 0.71 + r.x * 8 : r.x;
+  const tp = find(ps, /type|mode|shape|response/);
+  const type = filterTypeOf(tp?.text ?? "") ?? filterTypeOf(name) ?? "lp";
+  const sp = find(ps, /slope|pole|order/);
+  const st = `${sp?.text ?? ""} ${tp?.text ?? ""}`.match(/(6|12|18|24|36|48)\s*(db)?|([1-8])\s*-?\s*pole/i);
+  const slope = !st ? 12 : st[3] ? 6 * Number(st[3]) : Number(st[1]);
+  return { kind: "filter", f: f.x, q: Math.max(0.3, Math.min(20, q)), type, slope, approx: false,
+    knobs: [fp, rp, tp ?? sp, find(ps, /drive|mix|wet|env|amount/)].filter(notNull) };
+}
+
+/** A filter's level in dB at f: 2-pole sections, the first with the resonance. */
+export function filterAt(pic: { f: number; q: number; type: FilterType; slope: number }, f: number): number {
+  const x = f / pic.f, n = Math.max(1, pic.slope / 12);
+  const lp = (x: number, q: number) => -10 * Math.log10(Math.pow(1 - x * x, 2) + Math.pow(x / q, 2));
+  const bp = (x: number) => -10 * Math.log10(1 + Math.pow(pic.q * (x - 1 / x), 2));
+  let d = pic.type === "lp" ? lp(x, pic.q) + (n - 1) * lp(x, 0.71) : pic.type === "hp" ? lp(1 / x, pic.q) + (n - 1) * lp(1 / x, 0.71)
+    : pic.type === "bp" ? bp(x) * n : -10 * Math.log10(1 + 1 / Math.max(1e-6, Math.pow(pic.q * (x - 1 / x), 2)));
+  if (pic.slope === 6 && (pic.type === "lp" || pic.type === "hp")) d = -10 * Math.log10(1 + Math.pow(pic.type === "lp" ? x : 1 / x, 2));
+  return Math.max(-60, d);
+}
+
+function sat(ps: PParam[], name: string): Picture | null {
+  const dp = find(ps, /drive|saturat|distort|\bgain\b|amount|input|\bdrv\b/, /output|out gain|mix/);
+  if (!dp) return null;
+  const r = parse(dp.text, dp.unit);
+  const drive = r && r.u === "db" ? r.x : r && r.u === "%" ? (r.x / 100) * 24 : dp.v * 24;
+  const tp = find(ps, /type|mode|shape|character|style|curve/);
+  return { kind: "sat", drive: Math.max(0, Math.min(48, drive)), hard: /hard|clip|fuzz|square/.test(`${tp?.text ?? ""} ${name}`.toLowerCase()),
+    // the curve is a soft or hard clip at that drive, not this plug-in's own
+    approx: true, knobs: [dp, tp, find(ps, /output|out gain|level/, /input/), find(ps, /mix|wet|dry/)].filter(notNull) };
+}
+
+/** A note value ("1/8", "1/4 D", "1/16T") in beats, or null. */
+const noteBeats = (text: string) => {
+  const m = text.match(/(\d+)\s*\/\s*(\d+)\s*([.dt]?)/i);
+  return m ? (4 * Number(m[1])) / Number(m[2]) * (/[.d]/i.test(m[3]) ? 1.5 : /t/i.test(m[3]) ? 2 / 3 : 1) : null;
+};
+
+function lfo(ps: PParam[], what: "mod" | "trem", name: string): Picture | null {
+  const rp = find(ps, /rate|speed|freq|lfo/, /mix|cutoff|sample/);
+  if (!rp) return null;
+  const beats = noteBeats(rp.text), r = beats === null ? parse(rp.text, rp.unit) : null;
+  const hz = r && r.u === "hz" && r.x > 0 ? r.x : null;
+  const dp = find(ps, /depth|amount|intensity|width/);
+  return { kind: "lfo", what: what === "trem" && /pan/.test(name.toLowerCase()) ? "pan" : what, hz,
+    // a rate without Hz or a note: drawn at a guessed speed, marked approx.
+    beats, rate: rp.text, depth: pct(dp, 0.5), approx: hz === null && beats === null,
+    knobs: [rp, dp, find(ps, /feedback|shape|wave|voices|stages/), find(ps, /mix|wet|dry/)].filter(notNull) };
+}
+
+function crush(ps: PParam[]): Picture | null {
+  const bp = find(ps, /\bbits?\b|bit.?depth|resolution|crush/);
+  const sp = find(ps, /down.?sampl|sample.?rate|\brate\b|\bsr\b|decimat|redux|freq/);
+  const b = bp && parse(bp.text, bp.unit), r = sp && parse(sp.text, sp.unit);
+  const bits = b && b.u !== "%" && b.x >= 1 && b.x <= 32 ? b.x : null;
+  // in Hz, or a factor of the sample rate ("x4", "4")
+  const hz = !r ? null : r.u === "hz" ? r.x : r.u === "" || r.u === "x" ? (r.x >= 1 && r.x <= 256 ? 48000 / r.x : null) : null;
+  if (bits === null && hz === null) return null;
+  return { kind: "crush", bits, hz, approx: false, knobs: [bp, sp, find(ps, /drive|gain/), find(ps, /mix|wet|dry/)].filter(notNull) };
+}
+
+function width(ps: PParam[]): Picture | null {
+  const wp = find(ps, /width|stereo|spread|separation|image/, /band|freq|\bq\b|cross/);
+  if (!wp) return null;
+  const r = parse(wp.text, wp.unit);
+  return { kind: "width", width: Math.max(0, Math.min(4, r && r.u === "%" ? r.x / 100 : wp.v * 2)), approx: !(r && r.u === "%"),
+    knobs: [wp, find(ps, /mono|bass|low/, /width/), find(ps, /gain|output|level/), find(ps, /pan|balance/)].filter(notNull) };
+}
+
 /** The picture for these parameters, or null to show knobs only. */
 export function picture(kind: Kind | null, ps: PParam[], name = ""): Picture | null {
   const named = (re: RegExp) => ps.some((p) => re.test(p.name.toLowerCase()));
@@ -194,6 +298,11 @@ export function picture(kind: Kind | null, ps: PParam[], name = ""): Picture | n
   if (k === "dyn") return dyn(ps, name);
   if (k === "delay") return delay(ps);
   if (k === "reverb") return reverb(ps);
+  if (k === "filter") return filter(ps, name);
+  if (k === "sat") return sat(ps, name);
+  if (k === "mod" || k === "trem") return lfo(ps, k, name);
+  if (k === "crush") return crush(ps);
+  if (k === "width") return width(ps);
   return null;
 }
 
@@ -204,7 +313,9 @@ export type Colors = { curve: string; grid: string; text: string; dot: string; d
  *  An EQ's spectrum: what comes out, per band (BANDS), and its curve measured from out minus in, null where unknown. */
 export type Live = { inDb: number | null; gr: number | null; reported: boolean;
   bandsIn?: ArrayLike<number> | null; bandsOut?: ArrayLike<number> | null;
-  spectrum?: ArrayLike<number> | null; curve?: ArrayLike<number | null> | null };
+  spectrum?: ArrayLike<number> | null; curve?: ArrayLike<number | null> | null;
+  /** What comes out in dB; the output's L/R correlation, -1..1; seconds played, for an LFO's dot. */
+  outDb?: number | null; corr?: number | null; t?: number };
 /** The bridge's spectrum bands (Spectrum::kBands): log-spaced, 20 Hz to 20 kHz. */
 export const BANDS = 48;
 /** An EQ with no picture from its parameters: drawn from what it measurably does. */
@@ -220,17 +331,21 @@ export function draw(g: CanvasRenderingContext2D, w: number, h: number, pic: Pic
   g.lineWidth = 1;
   const vline = (x: number) => { g.strokeStyle = c.grid; g.beginPath(); g.moveTo(Math.round(x) + 0.5, 0); g.lineTo(Math.round(x) + 0.5, h); g.stroke(); };
   const label = (t: string, x: number) => { g.fillStyle = c.text; g.font = "10px -apple-system, system-ui, sans-serif"; g.fillText(t, x + 3, h - 3); };
+  const corner = (t: string) => { g.fillStyle = c.text; g.font = "10px -apple-system, system-ui, sans-serif"; g.textAlign = "right"; g.fillText(t, w - 4, 11); g.textAlign = "left"; };
+  const spectrum = () => {
+    const sp = live?.spectrum;
+    if (!sp) return;
+    const SY = (d: number) => Math.max(1, h - ((d + 84) / 78) * h), bx = (i: number) => ((i + 0.5) / BANDS) * w;
+    const area = new Path2D(); area.moveTo(0, h);
+    for (let i = 0; i < BANDS; i++) area.lineTo(bx(i), SY(sp[i]));
+    area.lineTo(w, h); area.closePath();
+    g.fillStyle = c.text; g.globalAlpha = 0.2; g.fill(area); g.globalAlpha = 1;
+  };
+  const dot = (x: number, y: number, col = c.dot) => { g.fillStyle = col; g.beginPath(); g.arc(x, y, 3.5, 0, Math.PI * 2); g.fill(); };
   if (pic.kind === "eq") {
     const X = (f: number) => (Math.log(f / 20) / Math.log(1000)) * w, Y = (d: number) => h / 2 - (d / 18) * (h / 2 - 4);
     [100, 1000, 10000].forEach((f) => vline(X(f)));
-    const sp = live?.spectrum;
-    if (sp) { // what comes out, faint behind the curve, as in EQ Eight
-      const SY = (d: number) => Math.max(1, h - ((d + 84) / 78) * h), bx = (i: number) => ((i + 0.5) / BANDS) * w;
-      const area = new Path2D(); area.moveTo(0, h);
-      for (let i = 0; i < BANDS; i++) area.lineTo(bx(i), SY(sp[i]));
-      area.lineTo(w, h); area.closePath();
-      g.fillStyle = c.text; g.globalAlpha = 0.2; g.fill(area); g.globalAlpha = 1;
-    }
+    spectrum(); // what comes out, faint behind the curve, as in EQ Eight
     g.strokeStyle = c.grid; g.beginPath(); g.moveTo(0, Math.round(h / 2) + 0.5); g.lineTo(w, Math.round(h / 2) + 0.5); g.stroke();
     if (pic.measured) { // out minus in: what the EQ does, whatever its parameters are called
       const cv = live?.curve, line = new Path2D();
@@ -309,7 +424,7 @@ export function draw(g: CanvasRenderingContext2D, w: number, h: number, pic: Pic
       a *= pic.fb * 0.95;
     }
     for (let t = every; t < span; t += every) label(pic.beats !== null ? (t === 1 ? "beat 2" : String(t + 1)) : `${t} s`, X(t));
-  } else {
+  } else if (pic.kind === "reverb") {
     const span = Math.max(2, Math.ceil(pic.pre + pic.decay * 1.1)), X = (t: number) => 3 + (t / span) * (w - 6), base = h - 13, top = 4;
     const every = secondsStep(span, w - 6);
     for (let t = every; t < span; t += every) vline(X(t));
@@ -323,12 +438,108 @@ export function draw(g: CanvasRenderingContext2D, w: number, h: number, pic: Pic
     g.fillStyle = c.curve; g.globalAlpha = 0.15 + 0.25 * (1 - pic.damp); g.fill(tail); g.globalAlpha = 1;
     g.strokeStyle = c.curve; g.lineWidth = 1.5; g.stroke(tail);
     for (let t = every; t < span; t += every) label(`${t} s`, X(t));
+  } else if (pic.kind === "filter") {
+    // Its response over what comes out (Leo's pick F1), 0 dB a third down so a resonant peak shows.
+    const X = (f: number) => (Math.log(f / 20) / Math.log(1000)) * w, Y = (d: number) => Math.max(2, h * 0.35 - (d / 36) * h * 0.65);
+    [100, 1000, 10000].forEach((f) => vline(X(f)));
+    spectrum();
+    const line = new Path2D();
+    for (let x = 0; x <= w; x += 1.5) { const y = Math.min(h + 2, Y(filterAt(pic, 20 * Math.pow(1000, x / w)))); if (x) line.lineTo(x, y); else line.moveTo(x, y); }
+    const fill = new Path2D(line); fill.lineTo(w, h); fill.lineTo(0, h); fill.closePath();
+    g.fillStyle = c.curve; g.globalAlpha = 0.15; g.fill(fill); g.globalAlpha = 1;
+    g.strokeStyle = c.curve; g.lineWidth = 1.5; g.stroke(line);
+    dot(X(pic.f), Math.min(h - 4, Y(filterAt(pic, pic.f))));
+    label("1k", X(1000)); label("10k", X(10000));
+    corner(`${FILTER_NAMES[pic.type]}${pic.type === "lp" || pic.type === "hp" ? ` ${pic.slope}` : ""}`);
+  } else if (pic.kind === "sat") {
+    // In against out (Leo's pick S1); the dot is where the signal's peaks sit now.
+    const s = h - 6, ox = 3, oy = 3, k = Math.pow(10, pic.drive / 20);
+    const X = (v: number) => ox + ((v + 1) / 2) * s, Y = (v: number) => oy + s - ((v + 1) / 2) * s;
+    const bend = (v: number) => pic.hard ? Math.max(-1, Math.min(1, v * k)) : Math.tanh(v * k) / Math.tanh(Math.max(1, k));
+    g.strokeStyle = c.grid; g.strokeRect(ox + 0.5, oy + 0.5, s, s);
+    g.setLineDash([2, 3]); g.beginPath(); g.moveTo(X(-1), Y(-1)); g.lineTo(X(1), Y(1)); g.stroke(); g.setLineDash([]);
+    const knee = Math.min(1, 1 / k); // past here it bends
+    if (knee < 0.98) {
+      g.fillStyle = c.gr ?? c.mark; g.globalAlpha = 0.12;
+      g.fillRect(X(-1), oy, X(-knee) - X(-1), s); g.fillRect(X(knee), oy, X(1) - X(knee), s); g.globalAlpha = 1;
+    }
+    g.strokeStyle = c.curve; g.lineWidth = 1.5; g.beginPath();
+    for (let i = 0; i <= 80; i++) { const v = -1 + i / 40; if (i) g.lineTo(X(v), Y(bend(v))); else g.moveTo(X(v), Y(bend(v))); }
+    g.stroke();
+    const tx = ox + s + 10;
+    g.fillStyle = c.text; g.font = "11px -apple-system, system-ui, sans-serif";
+    g.fillText(pic.hard ? "Hard clip" : "Soft clip", tx, oy + 14);
+    g.fillText(`Drive ${pic.drive.toFixed(1)} dB`, tx, oy + 30);
+    if (live?.inDb != null && live.inDb > -60) {
+      const v = Math.min(1, Math.pow(10, live.inDb / 20));
+      dot(X(v), Y(bend(v)), v > knee ? c.gr ?? c.mark : c.dot);
+      if (live.outDb != null) { g.fillStyle = c.text; g.fillText(`Out ${live.outDb - live.inDb >= 0 ? "+" : "−"}${Math.abs(live.outDb - live.inDb).toFixed(1)} dB`, tx, oy + 46); }
+    }
+  } else if (pic.kind === "lfo") {
+    // The LFO over a few seconds (Leo's pick M1); the dot runs along it while playing.
+    const per = pic.hz ? 1 / pic.hz : pic.beats !== null ? (pic.beats * 60) / (pic.bpm ?? 120) : 1;
+    const span = Math.min(8, Math.max(1, per * 2)), X = (t: number) => (t / span) * w;
+    const every = secondsStep(span, w);
+    for (let t = every; t < span; t += every) vline(X(t));
+    const wave = (t: number) => Math.sin((t / per) * Math.PI * 2);
+    const pan = pic.what === "pan", top = 16, bot = h - 6;
+    // A tremolo dips from full level by its depth; an auto-pan swings L to R; a chorus or phaser swings around the middle.
+    const Y = (t: number) => pic.what === "trem" ? top + (bot - top) * pic.depth * (0.5 - 0.5 * wave(t))
+      : (top + bot) / 2 - wave(t) * ((bot - top) / 2) * (pan ? pic.depth : Math.max(0.15, pic.depth));
+    if (!pan && pic.what !== "trem") { g.strokeStyle = c.grid; g.beginPath(); g.moveTo(0, Math.round((top + bot) / 2) + 0.5); g.lineTo(w, Math.round((top + bot) / 2) + 0.5); g.stroke(); }
+    const x0 = pan ? 12 : 0;
+    g.strokeStyle = c.curve; g.lineWidth = 1.5; g.beginPath();
+    for (let x = x0; x <= w; x += 1.5) { const y = Y((x / w) * span); if (x > x0) g.lineTo(x, y); else g.moveTo(x, y); }
+    g.stroke();
+    if (pan) { g.fillStyle = c.text; g.font = "10px -apple-system, system-ui, sans-serif"; g.fillText("L", 2, top + 4); g.fillText("R", 2, bot + 2); }
+    if (live?.t !== undefined) { const t = live.t % span; dot(Math.max(x0, X(t)), Y(t)); }
+    corner(`${pic.hz ? `${pic.hz < 10 ? pic.hz.toFixed(2) : pic.hz.toFixed(1)} Hz` : pic.rate} · Depth ${Math.round(pic.depth * 100)} %`);
+  } else if (pic.kind === "crush") {
+    // A 1 kHz sine over 2 ms, and what's left of it: steps for the bits, holds for the rate.
+    const mid = h / 2 + 4, amp = h / 2 - 12;
+    g.strokeStyle = c.grid; g.beginPath(); g.moveTo(0, Math.round(mid) + 0.5); g.lineTo(w, Math.round(mid) + 0.5); g.stroke();
+    const sine = (x: number) => Math.sin((x / w) * Math.PI * 4);
+    g.strokeStyle = c.text; g.lineWidth = 1; g.beginPath();
+    for (let x = 0; x <= w; x++) { const y = mid - sine(x) * amp; if (x) g.lineTo(x, y); else g.moveTo(x, y); }
+    g.stroke();
+    const step = pic.bits === null ? 0 : 2 / (Math.pow(2, Math.min(8, pic.bits)) - 1);
+    const hold = pic.hz === null ? 1 : Math.max(1, (w / 0.002) / pic.hz);
+    const q = (v: number) => (step ? -1 + Math.round((v + 1) / step) * step : v);
+    g.strokeStyle = c.curve; g.lineWidth = 1.5; g.beginPath();
+    for (let x = 0; x <= w; x += hold) { const y = mid - q(sine(x)) * amp; if (x) g.lineTo(x, y); else g.moveTo(x, y); g.lineTo(Math.min(w, x + hold), y); }
+    g.stroke();
+    const bits = pic.bits === null ? "" : `${Number.isInteger(pic.bits) ? pic.bits : pic.bits.toFixed(1)} bit${pic.bits === 1 ? "" : "s"}`;
+    const rate = pic.hz === null ? "" : pic.hz >= 1000 ? `${(pic.hz / 1000).toFixed(1)} kHz` : `${Math.round(pic.hz)} Hz`;
+    corner([bits, rate].filter(Boolean).join(" · "));
+  } else {
+    // The width as an arc (Leo's pick); the needle is the output's correlation: up-left mono, right wide or out of phase.
+    const r = h - 14, cx = Math.min(w / 2 - 30, r + 6), cy = h - 6;
+    g.strokeStyle = c.grid; g.lineWidth = 1; g.beginPath(); g.arc(cx, cy, r, Math.PI, 0); g.stroke();
+    const spread = Math.min(Math.PI / 2, (Math.PI / 4) * pic.width);
+    g.fillStyle = c.curve; g.globalAlpha = 0.18; g.beginPath(); g.moveTo(cx, cy); g.arc(cx, cy, r, -Math.PI / 2 - spread, -Math.PI / 2 + spread); g.closePath(); g.fill(); g.globalAlpha = 1;
+    g.strokeStyle = c.curve; g.lineWidth = 1.5; g.beginPath(); g.arc(cx, cy, r, -Math.PI / 2 - spread, -Math.PI / 2 + spread); g.stroke();
+    const corr = live?.corr ?? null;
+    if (corr !== null) {
+      const a = Math.PI + (1 - (corr + 1) / 2) * Math.PI;
+      g.strokeStyle = corr < 0 ? c.gr ?? c.dot : c.dot; g.lineWidth = 1.5;
+      g.beginPath(); g.moveTo(cx, cy); g.lineTo(cx + Math.cos(a) * (r - 4), cy + Math.sin(a) * (r - 4)); g.stroke();
+    }
+    g.fillStyle = c.text; g.font = "10px -apple-system, system-ui, sans-serif";
+    g.fillText("mono", cx - r, cy + 4 > h ? h - 1 : cy + 4); g.textAlign = "right"; g.fillText("wide", cx + r, cy + 4 > h ? h - 1 : cy + 4); g.textAlign = "left";
+    const tx = cx + r + 12;
+    g.font = "11px -apple-system, system-ui, sans-serif";
+    g.fillText(`Width ${Math.round(pic.width * 100)} %`, tx, 16);
+    g.fillText("Correlation", tx, 34);
+    g.fillStyle = c.dot;
+    g.fillText(corr === null ? "—" : `${corr >= 0 ? "+" : "−"}${Math.abs(corr).toFixed(2)}`, tx, 48);
   }
 }
 
+const FILTER_NAMES: Record<FilterType, string> = { lp: "Low-pass", hp: "High-pass", bp: "Band-pass", notch: "Notch" };
+
 const SHORT: [RegExp, string][] = [[/frequency|freq\b/, "Freq"], [/threshold/, "Thresh"], [/feedback/, "Fdbk"], [/pre.?delay/, "Pre-dly"],
   [/damping/, "Damp"], [/high.?cut/, "Hi Cut"], [/low.?cut/, "Lo Cut"], [/bandwidth/, "Width"], [/makeup/, "Makeup"], [/output|master/, "Output"],
-  [/decay/, "Decay"], [/dry.?\/?.?wet|\bmix\b/, "Mix"]];
+  [/decay/, "Decay"], [/dry.?\/?.?wet|\bmix\b/, "Mix"], [/resonance/, "Res"], [/cutoff/, "Cutoff"]];
 /** A knob's label on a picture device: Live-short, without the band ("Band 2 Frequency" → "Freq"). */
 export function shortName(name: string): string {
   const n = name.toLowerCase();
@@ -345,5 +556,10 @@ export function describe(pic: Picture, sel: number): string {
   }
   if (pic.kind === "dyn") return pic.gate ? `Gate: threshold ${pic.th.toFixed(1)} dB` : `Compressor curve: threshold ${pic.th.toFixed(1)} dB, ratio ${pic.ratio.toFixed(1)} to 1`;
   if (pic.kind === "delay") return `Delay repeats, feedback ${Math.round(pic.fb * 100)} %`;
+  if (pic.kind === "filter") return `${FILTER_NAMES[pic.type]} filter at ${Math.round(pic.f)} Hz`;
+  if (pic.kind === "sat") return `Saturation curve, drive ${pic.drive.toFixed(1)} dB`;
+  if (pic.kind === "lfo") return `${pic.what === "trem" ? "Tremolo" : pic.what === "pan" ? "Auto-pan" : "Modulation"}: rate ${pic.hz ? `${pic.hz.toFixed(2)} Hz` : pic.rate}, depth ${Math.round(pic.depth * 100)} %`;
+  if (pic.kind === "crush") return `Bitcrusher${pic.bits !== null ? `, ${pic.bits} bits` : ""}${pic.hz !== null ? `, ${Math.round(pic.hz)} Hz` : ""}`;
+  if (pic.kind === "width") return `Stereo width ${Math.round(pic.width * 100)} %`;
   return `Reverb tail, about ${pic.decay.toFixed(1)} s`;
 }

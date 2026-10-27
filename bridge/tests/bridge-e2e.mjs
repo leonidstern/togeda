@@ -354,6 +354,21 @@ try {
     ok(bands[0].length === 48 && Math.abs(bands[0][k] + 6) <= 2 && Math.abs(bands[1][k] + 12) <= 2 && bands[0][at(100)] < -50 && bands[0][at(10000)] < -50,
       `spectrum: 1 kHz in ${bands[0][k]} dB, out ${bands[1][k]} dB; 100 Hz ${bands[0][at(100)]}, 10 kHz ${bands[0][at(10000)]}`);
 
+    // The output's correlation, for width pictures: R is L upside down, so -1.
+    b.send({ t: "meter", track: "t1", key: "b", on: true, stereo: true });
+    b.send({ t: "ping", at: 4 });
+    await b.next((m) => m.t === "pong" && m.at === 4);
+    const flip = { l: sine.l, r: sine.l.map((v) => -v) };
+    await stream(b, chain.stream, 9, 0, flip, flip.l.length - 2000);
+    let corr;
+    while (corr === undefined) {
+      const m = await b.next((x) => (x.t === "levels" && x.track === "t1") || x.t === "error", false, 3000);
+      const sl = m.slots?.find((x) => x.key === "b");
+      const i = sl?.w.findLastIndex((w) => w[0] === 9 && w[1] >= 4096);
+      if (i >= 0 && sl.c) corr = sl.c[i];
+    }
+    ok(corr !== null && corr < -0.99, `correlation of L against R upside down: ${corr}`);
+
     b.send({ t: "meter", track: "t1", key: "a", on: false });
     b.send({ t: "meter", track: "t1", key: "b", on: false });
     b.send({ t: "ping", at: 1 });

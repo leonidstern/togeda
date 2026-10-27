@@ -250,6 +250,12 @@ void Chain::process(std::vector<uint8_t>& block) {
                 l.in = peak(s->dry[0].data(), s->dry[1].data(), h.frames);
                 l.out = peak(left, right, h.frames);
                 l.gr = gr;
+                l.corr = NAN;
+                if (s->stereoOn.load(std::memory_order_relaxed)) {
+                    double lr = 0, ll = 0, rr = 0;
+                    for (int n = 0; n < h.frames; n++) { lr += left[n] * right[n]; ll += left[n] * left[n]; rr += right[n] * right[n]; }
+                    if (ll > 1e-9 && rr > 1e-9) l.corr = static_cast<float>(lr / std::sqrt(ll * rr));
+                }
                 Spectrum* an = s->spectrumOn.load(std::memory_order_relaxed) ? s->analyser.load(std::memory_order_acquire) : nullptr;
                 if (an) {
                     an->feed(s->dry[0].data(), s->dry[1].data(), left, right, h.frames, l.bandsIn, l.bandsOut);
