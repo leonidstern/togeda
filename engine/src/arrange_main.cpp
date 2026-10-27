@@ -24,7 +24,7 @@
 namespace {
 
 constexpr int kQuantum = 128;
-constexpr int kMaxTracks = 256;
+constexpr int kMaxTracks = daw::kMaxTracks;
 constexpr int kMaxSources = 4096;
 constexpr int kRetired = 16;
 
@@ -209,6 +209,21 @@ EMSCRIPTEN_KEEPALIVE void daw_project_track(int i, float gain, float pan, int mu
     if (!gBuilding || i < 0 || i >= int(gBuilding->tracks.size())) return;
     gBuilding->tracks[std::size_t(i)] = {gain, pan, mute != 0, solo != 0, link};
 }
+// Return tracks (ENG-24): after daw_project_track, mark track i as return
+// `ret` (0-3), and set a track's send level (linear) to a return.
+EMSCRIPTEN_KEEPALIVE void daw_project_return(int i, int ret) {
+    if (!gBuilding || i < 0 || i >= int(gBuilding->tracks.size()) || ret < 0 || ret >= daw::kMaxReturns) return;
+    gBuilding->tracks[std::size_t(i)].ret = ret;
+}
+EMSCRIPTEN_KEEPALIVE void daw_project_send(int i, int ret, float gain, int pre) {
+    if (!gBuilding || i < 0 || i >= int(gBuilding->tracks.size()) || ret < 0 || ret >= daw::kMaxReturns) return;
+    gBuilding->tracks[std::size_t(i)].send[ret] = gain;
+    gBuilding->tracks[std::size_t(i)].sendPre[ret] = pre != 0;
+}
+// Master volume (linear), applied to the sum. Playback only: export passes it to daw_export_begin.
+EMSCRIPTEN_KEEPALIVE void daw_project_master(float gain) {
+    if (gBuilding) gBuilding->master = gain;
+}
 EMSCRIPTEN_KEEPALIVE void daw_project_clip(int track, double start, double length, int source,
                                            double offset, int channel, float gain, int fadeIn,
                                            int fadeOut, int inShape, int outShape, double order) {
@@ -237,8 +252,8 @@ EMSCRIPTEN_KEEPALIVE void daw_project_commit() {
     gBuilding = nullptr;
 }
 
-// Export snapshot: built with begin/track/clip like playback, track gains
-// without the master and no local solo, then kept here instead of played.
+// Export snapshot: built with begin/track/clip like playback, no local solo
+// and no master (daw_export_begin takes it), then kept here instead of played.
 EMSCRIPTEN_KEEPALIVE void daw_project_commit_export() {
     if (!gBuilding) return;
     gBuilding->sources.assign(gSources, gSources + gSourceCount);

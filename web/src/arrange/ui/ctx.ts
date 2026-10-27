@@ -90,6 +90,10 @@ export type Ctx = {
     audition(key: string): void; openFx(track: string): void; selectTrack(track: string): void;
     rename(track: string, name: string): void;
     volume(id: string, db: number, commit: boolean): void;
+    /** A track's send to a return (ENG-24): level heard live while dragging, saved on commit. */
+    send(track: string, ret: string, db: number, commit: boolean): void;
+    sendPre(track: string, ret: string, pre: boolean): void;
+    addReturn(): void;
     pan(id: string, v: number, commit: boolean): void;
     useTake(track: string, section: string, lane: string): void;
     clipGain(db: number): void;

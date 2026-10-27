@@ -146,6 +146,83 @@ int main() {
         check(l[10] == 0.0f && peaks[0] == 0.0f && master == 0.0f && t.position == 0, "stopped");
     }
 
+    // ---------- Sends and returns (ENG-24, PUX-228) ----------
+    // Track 0 plays the sine; track 1 is return A.
+    auto withReturn = [&](float send, bool pre) {
+        auto s = oneTrack(sine);
+        s.clips.push_back({.track = 0, .start = 0, .length = 4096, .source = 0});
+        daw::TrackPlay ret;
+        ret.ret = 0;
+        s.tracks.push_back(ret);
+        s.tracks[0].send[0] = send;
+        s.tracks[0].sendPre[0] = pre;
+        return s;
+    };
+    {  // PUX-228 AC: a 0 dB send to an empty return, track at 0 dB, raises the master by 6 dB.
+        auto out = render(withReturn(1.0f, false), 0, 1024);
+        check(near(out[100], 2.0f * sine[100], 1e-5f), "0 dB post send to an empty return doubles the level");
+        auto dry = render(withReturn(0.0f, false), 0, 1024);
+        check(near(dry[100], sine[100]), "a send at -inf adds nothing");
+    }
+    {  // Post-fader sends follow the fader and pan; pre-fader sends don't.
+        auto post = withReturn(0.5f, false);
+        post.tracks[0].gain = 0.25f;
+        post.tracks[0].pan = 1.0f;  // hard right: left side silent
+        std::vector<float> postR;
+        auto postL = render(post, 0, 1024, {}, &postR);
+        check(near(postL[100], 0.0f) && near(postR[100], sine[100] * (0.25f + 0.25f * 0.5f), 1e-5f),
+              "post send: after volume and pan");
+        auto pre = post;
+        pre.tracks[0].sendPre[0] = true;
+        std::vector<float> preR;
+        auto preL = render(pre, 0, 1024, {}, &preR);
+        check(near(preL[100], 0.5f * sine[100], 1e-5f) && near(preR[100], (0.25f + 0.5f) * sine[100], 1e-5f),
+              "pre send: before volume and pan");
+    }
+    {  // The return's own fader, pan and mute; the master volume on the sum.
+        auto s = withReturn(1.0f, true);
+        s.tracks[1].gain = 0.5f;
+        s.master = 0.5f;
+        auto out = render(s, 0, 1024);
+        check(near(out[100], 0.5f * 1.5f * sine[100], 1e-5f), "return fader, then the master volume");
+        s.tracks[1].mute = true;
+        out = render(s, 0, 1024);
+        check(near(out[100], 0.5f * sine[100], 1e-5f), "a muted return is silent");
+        s.tracks[1].mute = false;
+        s.tracks[0].mute = true;
+        out = render(s, 0, 1024);
+        check(out[100] == 0.0f, "a muted track sends nothing, even pre-fader");
+    }
+    {  // Solo: a soloed track keeps its reverb; a soloed return keeps its sends.
+        auto s = withReturn(1.0f, false);
+        s.clips.push_back({.track = 2, .start = 0, .length = 4096, .source = 0, .gain = 0.25f});
+        s.tracks.push_back({});  // track 2: another sine, sending too
+        s.tracks[2].send[0] = 1.0f;
+        s.tracks[0].solo = true;
+        auto out = render(s, 0, 1024);
+        check(near(out[100], 2.0f * sine[100], 1e-5f), "solo track: its return stays, other track and its send go");
+        s.tracks[0].solo = false;
+        s.tracks[1].solo = true;
+        out = render(s, 0, 1024);
+        check(near(out[100], 1.25f * sine[100], 1e-5f), "solo return: only the return, fed by every send");
+    }
+    {  // Bridged return: ext replaces the sum of the sends; renderSends gives its input.
+        auto s = withReturn(0.5f, true);
+        s.prepare();
+        float l[128], r[128];
+        daw::Player::renderSends(s, 0, 64, l, r, 128);
+        check(near(l[0], 0.5f * sine[64]) && near(r[127], 0.5f * sine[191]), "renderSends: the return's input");
+        float wet[256] = {};
+        for (int i = 0; i < 128; ++i) wet[i] = wet[128 + i] = 0.125f;
+        const float* ext[2] = {nullptr, wet};
+        daw::Player p;
+        daw::Transport t;
+        t.playing = true;
+        float peaks[2], master;
+        p.process(s, t, l, r, 128, peaks, master, ext);
+        check(near(l[5], sine[5] + 0.125f) && near(peaks[1], 0.125f), "a bridged return plays its processed audio");
+    }
+
     if (failures == 0) std::puts("player_test: all passed");
     return failures == 0 ? 0 : 1;
 }

@@ -29,10 +29,22 @@ export type FxSlot = {
   bypass: boolean; state: string | null; by: string;
 };
 export const MAX_FX_STATE = 1_400_000; // base64 chars, about 1 MB
+/**
+ * An audio track or a return track (ENG-24, CD-9: tree node kind "return").
+ * Returns have no clips, lanes or sends. A track's sends are flat keys
+ * `send:<returnId> → [db, pre]` on its node (-200 dB is off, CD-4); a key
+ * naming a deleted or missing return is ignored.
+ */
 export type Track = {
-  id: string; name: string; color: number; volumeDb: number; pan: number; mute: boolean;
-  lanes: Lane[]; comp: Record<string, string>; fx: FxSlot[];
+  id: string; kind: "audio" | "return"; name: string; color: number; volumeDb: number; pan: number; mute: boolean;
+  lanes: Lane[]; comp: Record<string, string>; fx: FxSlot[]; sends: Record<string, Send>;
 };
+export type Send = [db: number, pre: boolean];
+export const MAX_RETURNS = 4;     // ENG-24, PUX-228
+export const SEND_OFF_DB = -200;  // -inf (CD-4)
+export const returnLetter = (i: number) => String.fromCharCode(65 + i);
+/** Key for a send drag's live value in LocalState.liveVol. */
+export const sendKey = (track: string, ret: string) => `send:${track}:${ret}`;
 export type Clip = {
   id: string; span: Span; name: string; blob: string | null; ch: number | null;
   gainDb: number; fades: Fades | null; ct: number; lane: string | null;
@@ -67,27 +79,44 @@ export class Model {
   framesToTicks(n: number): number { return (n / this.rate()) * (this.bpm() / 60) * PPQ; }
   ticksToFrames(t: number): number { return Math.round((t / PPQ) * (60 / this.bpm()) * this.rate()); }
 
-  tracks(): Track[] {
+  tracks(): Track[] { return this.nodes("audio"); }
+  /** Return tracks in order, at most MAX_RETURNS (the engine's A to D). */
+  returns(): Track[] { return this.nodes("return").slice(0, MAX_RETURNS); }
+  /** Audio tracks, then returns named with their letter ("A Reverb"): for lists such as export. */
+  allTracks(): Track[] {
+    return [...this.tracks(), ...this.returns().map((r, i) => ({ ...r, name: `${returnLetter(i)} ${r.name}` }))];
+  }
+  /** An audio or return track by id. */
+  track(id: string | null): Track | undefined {
+    return id ? this.tracks().find((t) => t.id === id) ?? this.returns().find((t) => t.id === id) : undefined;
+  }
+  private nodes(kind: Track["kind"]): Track[] {
     return this.tree.roots()
-      .filter((n) => n.data.get("kind") === "audio" && !n.data.get("deleted"))
+      .filter((n) => n.data.get("kind") === kind && !n.data.get("deleted"))
       .map((n) => {
         const d = n.data;
         const lanes: Lane[] = [];
         const comp: Record<string, string> = {};
+        const sends: Record<string, Send> = {};
         for (const k of d.keys()) {
           if (k.startsWith("lane:")) {
             const v = d.get(k) as Omit<Lane, "id"> | null;
             if (v) lanes.push({ id: k.slice(5), ...v });
           } else if (k.startsWith("comp:")) {
             comp[k.slice(5)] = d.get(k) as string;
+          } else if (k.startsWith("send:") && kind === "audio") {
+            const v = d.get(k) as Send | null;
+            if (Array.isArray(v) && typeof v[0] === "number") sends[k.slice(5)] = [v[0], !!v[1]];
           }
         }
         lanes.sort((a, b) => a.n - b.n || (a.id < b.id ? -1 : 1));
         return {
-          id: n.id, name: (d.get("name") as string) ?? "Track", color: (d.get("color") as number) ?? 0,
+          id: n.id, kind, name: (d.get("name") as string) ?? (kind === "return" ? "Return" : "Track"),
+          color: (d.get("color") as number) ?? 0,
           volumeDb: (d.get("volumeDb") as number) ?? 0, pan: (d.get("pan") as number) ?? 0,
           mute: !!d.get("mute"), lanes, comp,
           fx: Array.isArray(d.get("fx")) ? (d.get("fx") as FxSlot[]) : [],
+          sends,
         };
       });
   }
@@ -181,6 +210,29 @@ export class Model {
     d.set("mute", false);
     this.doc.commit();
     return node.id;
+  }
+  /** A return track (ENG-24), after the last one; null when there are MAX_RETURNS. */
+  addReturn(name = "Return"): string | null {
+    const rets = this.returns();
+    if (rets.length >= MAX_RETURNS) return null;
+    const node = this.tree.createNode();
+    if (rets.length) node.moveAfter(this.trackNode(rets[rets.length - 1].id)!);
+    const d = node.data;
+    d.set("kind", "return");
+    d.set("name", name);
+    d.set("color", 8 + rets.length);
+    d.set("volumeDb", 0);
+    d.set("pan", 0);
+    d.set("mute", false);
+    this.doc.commit();
+    return node.id;
+  }
+  /** A track's send to a return: level in dB (SEND_OFF_DB or below is off) and pre-fader. */
+  setSend(trackId: string, returnId: string, db: number, pre: boolean) {
+    const node = this.trackNode(trackId);
+    if (!node) return;
+    node.data.set(`send:${returnId}`, [db <= -60 ? SEND_OFF_DB : Math.round(db * 10) / 10, pre] satisfies Send);
+    this.doc.commit();
   }
   setTrack(id: string, fields: Partial<Pick<Track, "name" | "volumeDb" | "pan" | "mute" | "color">>) {
     const node = this.trackNode(id);

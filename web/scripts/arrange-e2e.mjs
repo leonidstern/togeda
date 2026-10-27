@@ -179,7 +179,32 @@ if (withMedia) {
   ok("A gets the take's audio", heard);
 }
 
-// 7. Export: stems ZIP and the mix for mastering (mix engineer review).
+// 7. Sends and returns (ENG-24): A adds a return in the mixer and sends Drums
+// to it; B gets both; the return's meter moves while A plays.
+await A.page.click("#mixer-toggle");
+await A.page.click('[data-act="add-return"]');
+const ret = await A.page.waitForFunction(() => __arrange.model.returns()[0]?.id, null, { timeout: 5000 }).then((h) => h.jsonValue()).catch(() => null);
+ok("A adds a return track from the mixer", !!ret);
+const drums = await A.page.evaluate(() => __arrange.model.tracks().find((t) => t.name === "Drums").id);
+await A.page.focus(`[data-send="${drums}|${ret}"]`);
+for (let i = 0; i < 20; i++) await A.page.keyboard.press("ArrowUp");
+await A.page.click(`[data-send-pre="${drums}|${ret}"]`);
+const tSend = Date.now();
+const sendSynced = await until(B, ([t, r]) => {
+  const s = __arrange.model.tracks().find((x) => x.id === t)?.sends[r];
+  return __arrange.model.returns()[0]?.id === r && s && s[0] === 0 && s[1] === true;
+}, [drums, ret], 30000);
+const sendOf = (p) => p.page.evaluate(([t, r]) => JSON.stringify(__arrange.model.tracks().find((x) => x.id === t)?.sends[r]), [drums, ret]);
+ok("Drums send to A Return at 0 dB pre-fader; B gets the return and the send", sendSynced, `A ${await sendOf(A)}, B ${await sendOf(B)} after ${Date.now() - tSend} ms`);
+await A.page.evaluate(() => __arrange.locate(0));
+await A.page.click("#play");
+const retMeter = await until(A, (r) => [...document.querySelectorAll(`[data-meter="${r}"] b`)].some((b) => parseFloat(b.style.height) > 0), ret, 5000);
+ok("the return's meter moves while A plays", retMeter);
+await A.page.click("#stop");
+if (SHOTS) await A.page.locator("#bottom").screenshot({ path: `${SHOTS}/mixer-returns.png` });
+await A.page.click("#mixer-toggle");
+
+// 8. Export: stems ZIP and the mix for mastering (mix engineer review).
 const wavInfo = (b) => {
   const fmt = b.indexOf("fmt ");
   const data = b.indexOf("data");
@@ -224,18 +249,20 @@ async function exportOnce(kind) {
   const files = unzip(file);
   const wavs = [...files.keys()].filter((n) => n.endsWith(".wav"));
   const infos = wavs.map((n) => ({ n, ...wavInfo(files.get(n)) }));
-  const tracks = await A.page.evaluate(() => __arrange.model.tracks().length);
+  const tracks = await A.page.evaluate(() => __arrange.model.allTracks().length);
   ok("stems ZIP name carries project, BPM and format", /^.+ - 120bpm - 48k(24|32f) - stems\.zip$/.test(name), name);
   ok("ZIP holds the reference mix, Session info.txt and one stem per track",
     files.has("00 Reference Mix.wav") && files.has("Session info.txt") && wavs.length === tracks + 1, [...files.keys()].join(" | "));
   ok("stems are named NN Track Name.wav in session order", wavs.filter((n) => n !== "00 Reference Mix.wav").every((n, i) => n.startsWith(String(i + 1).padStart(2, "0") + " ")));
   ok("every file has the same length in samples", new Set(infos.map((i) => i.frames)).size === 1 && infos[0].frames > 48000, infos.map((i) => i.frames).join(","));
-  ok("mono demo tracks export as 1-channel files, the reference mix as stereo",
-    infos.every((i) => i.channels === (i.n.startsWith("00 ") ? 2 : 1)), infos.map((i) => `${i.n}:${i.channels}`).join(", "));
+  ok("mono demo tracks export as 1-channel files, the reference mix and the return as stereo",
+    infos.every((i) => i.channels === (i.n.startsWith("00 ") || i.n.endsWith(" A Return.wav") ? 2 : 1)), infos.map((i) => `${i.n}:${i.channels}`).join(", "));
+  const retWav = files.get(wavs.find((n) => n.endsWith(" A Return.wav")) ?? "");
+  ok("the return's stem holds the Drums send", !!retWav && retWav.subarray(200).some((b) => b !== 0));
   ok("24-bit PCM at 48 kHz", infos.every((i) => i.rate === 48000 && ((i.code === 1 && i.bits === 24) || (i.code === 3 && i.bits === 32))));
   const info = files.get("Session info.txt").toString("utf8");
   if (SHOTS) await writeFile(`${SHOTS}/Session info.txt`, info);
-  ok("Session info lists tempo, loudness, tracks and notes", /120 BPM, 4\/4/.test(info) && /Integrated: +-?\d+\.\d LUFS/.test(info) && /Vocals are comped/.test(info) && /Pan law/.test(info), "");
+  ok("Session info lists tempo, loudness, tracks and notes", /120 BPM, 4\/4/.test(info) && /Integrated: +-?\d+\.\d LUFS/.test(info) && /Vocals are comped/.test(info) && /Pan law/.test(info) && /Sends and returns/.test(info) && /Bass\.wav: A \+?0\.0 dB pre/.test(info), "");
   console.log(`stems export: ${(file.length / 1e6).toFixed(1)} MB in ${Date.now() - t0} ms; mix ${summary.loudness.lufs.toFixed(1)} LUFS, TP ${summary.loudness.truePeak.toFixed(1)} dBTP`);
   const mix = await exportOnce("mix");
   const mi = wavInfo(mix.file);

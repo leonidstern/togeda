@@ -266,7 +266,7 @@ export function createPluginPanel(h: PanelHost) {
     reset(el: HTMLElement) { delete el.dataset.mode; },
     /** Saved settings for a slot (from the bridge's "state" reply). */
     saveState(track: string, key: string, plugin: string, data: string) {
-      const t = h.model.tracks().find((x) => x.id === track);
+      const t = h.model.track(track);
       if (!t || !h.canEdit()) return;
       const s = t.fx.find((x) => x.key === key && x.plugin === plugin);
       if (!s || s.state === data) return;
