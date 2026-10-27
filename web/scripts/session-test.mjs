@@ -65,6 +65,20 @@ ok("bass in the chorus scene", anna.s.at(bass, scenes[1].id)?.name === "Line");
 ok("Session clips stay out of the arrangement", m.clips().length === 2 && m.clips().every((c) => c.id !== chorusDrums?.id));
 ok("the arrangement clip is unchanged", m.clips().find((c) => c.id === dClip).span.s === 0);
 
+// A warped loop (recorded at 60 BPM, the project is at 120): its scene clip keeps the warp and covers the section in source frames.
+const wu = user("wanda", 9n), wm = wu.model;
+const keys = wm.addTrack("Keys");
+const kc = wm.addClip({ track: keys, tick: 0, blob: "k".repeat(64), frames: wm.ticksToFrames(8 * bar), name: "Pad" });
+wm.setWarp(kc, { on: true, mode: "complex", transpose: 0, formants: false }, wm.bpm() / 2);
+wm.markerMap.set("v", { tick: 0, name: "Verse" });
+wm.markerMap.set("c", { tick: 2 * bar, name: "Chorus" });
+wm.doc.commit();
+wu.s.fromSections();
+const wv = wu.s.at(keys, wu.s.scenes()[0].id), wc = wu.s.at(keys, wu.s.scenes()[1].id);
+ok("Scenes from Sections keeps a clip's warp", wv?.warp?.on === true && wv.wb === wm.bpm() / 2);
+ok("a warped clip is cut in source frames", wv?.o === 0 && wv.n === wm.ticksToFrames(4 * bar) && wc?.o === wm.ticksToFrames(4 * bar) && wv.len === 2 * bar,
+  JSON.stringify(wv && { o: wv.o, n: wv.n, len: wv.len, co: wc?.o }));
+
 // Ben joins; both drop a clip into the same empty slot (Bass, Verse) at once.
 const ben = user("ben", 2n);
 ben.doc.import(anna.doc.export({ mode: "snapshot" }));
