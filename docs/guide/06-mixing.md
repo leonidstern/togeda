@@ -74,6 +74,18 @@ Many plug-ins get a picture of what they do above their four main knobs:
 **approx.** in the title bar means the picture is a sketch from the plug-in's
 settings.
 
+To choose for yourself, pick **Configure…** in a card's **…** menu:
+
+- **Picture**: **Automatic** (what Togeda found), **No picture**, or any of
+  the kinds above. If the plug-in's controls don't fit the kind you pick, the
+  card says so and shows knobs only.
+- **Knobs**: tick up to eight controls to show, in the order you tick them.
+- **Automatic** goes back to Togeda's picture and knobs; **Done** closes it.
+
+Your choice is saved in the project, so everyone sees the same card.
+
+![Configure](images/configure.png)
+
 ![Device pictures](images/device-pictures.png)
 
 While a plug-in runs in your Bridge and its card is on screen:
