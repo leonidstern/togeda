@@ -145,7 +145,7 @@ bool Bridge::start() {
     };
     server_ = std::make_unique<Server>(std::move(h), identity_.get());
     if (!server_->start(options_.port)) {
-        error_ = "Port " + std::to_string(options_.port) + " is in use. Is DAW Bridge already running?";
+        error_ = "Port " + std::to_string(options_.port) + " is in use. Is Togeda Bridge already running?";
         server_.reset();
         if (platform_.changed) platform_.changed();
         return false;
@@ -331,7 +331,7 @@ void Bridge::onOpen(Connection::Ptr c) {
     sessions_[c->id] = s;
     json formats = json::array();
     for (auto& h : hosts_) formats.push_back(h->format());
-    send(*s, {{"t", "hello"}, {"v", 1}, {"app", "DAW Bridge"}, {"version", kVersion}, {"nonce", s->nonce},
+    send(*s, {{"t", "hello"}, {"v", 1}, {"app", "Togeda Bridge"}, {"version", kVersion}, {"nonce", s->nonce},
               {"formats", formats}, {"tls", c->tls}});
     if (platform_.changed) platform_.changed();
 }
@@ -371,7 +371,7 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
     if (t == "pair") {
         if (str(msg, "code", 12) != code_ || code_.empty()) {
             if (++wrongCodes_ >= 5) newCode();  // no guessing a 6-digit code
-            return fail("bad-code", "That code doesn't match the one in DAW Bridge.");
+            return fail("bad-code", "That code doesn't match the one in Togeda Bridge.");
         }
         Pairing p{randomHex(8), randomHex(32), s.conn->origin, str(msg, "name", 60),
                   double(std::chrono::duration_cast<std::chrono::seconds>(
@@ -402,7 +402,7 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
             if (platform_.changed) platform_.changed();
             return;
         }
-        return fail("unpaired", "Pair this browser again: DAW Bridge does not know it.");
+        return fail("unpaired", "Pair this browser again: Togeda Bridge does not know it.");
     }
     if (t == "ping") return send(s, {{"t", "pong"}, {"at", msg.value("at", 0.0)}});
     if (!s.authed) return fail("unauthenticated");
@@ -553,7 +553,7 @@ bool Bridge::handlePlaces(const SessionPtr& sp, const std::string& t, const json
     };
     if (t == "places") return send(s, placesMessage()), true;
     if (t == "addPlace") {
-        if (!platform_.pickFolder) return fail("unsupported", "This DAW Bridge can't show a folder dialog.");
+        if (!platform_.pickFolder) return fail("unsupported", "This Togeda Bridge can't show a folder dialog.");
         std::weak_ptr<Session> weak = sp;
         std::weak_ptr<bool> alive = alive_;
         platform_.pickFolder([this, weak, alive](std::string path) {
@@ -573,14 +573,14 @@ bool Bridge::handlePlaces(const SessionPtr& sp, const std::string& t, const json
 
     const std::string id = str(msg, "place", 40), rel = str(msg, "path", 4096);
     const auto place = std::find_if(places_.begin(), places_.end(), [&](const Place& p) { return p.id == id; });
-    if (place == places_.end()) return fail("no-place", "That folder isn't in DAW Bridge's Places any more.");
+    if (place == places_.end()) return fail("no-place", "That folder isn't in Togeda Bridge's Places any more.");
     const fs::path real = resolveInPlace(place->path, rel);
-    if (real.empty()) return fail("not-found", "DAW Bridge can't find that in " + place->name + ".");
+    if (real.empty()) return fail("not-found", "Togeda Bridge can't find that in " + place->name + ".");
     const json req = msg.value("req", 0);
 
     if (t == "list") {
         std::vector<PlaceEntry> entries;
-        if (!listPlace(place->path, real, entries)) return fail("unreadable", "DAW Bridge can't open that folder.");
+        if (!listPlace(place->path, real, entries)) return fail("unreadable", "Togeda Bridge can't open that folder.");
         json list = json::array();
         for (const auto& e : entries) {
             json j = {{"name", e.name}};
@@ -595,7 +595,7 @@ bool Bridge::handlePlaces(const SessionPtr& sp, const std::string& t, const json
     std::vector<uint8_t> data;
     uint64_t size = 0;
     if (offset < 0 || !readPlaceChunk(real, uint64_t(offset), kPlaceChunk, data, size))
-        return fail("unreadable", "DAW Bridge can't read that file.");
+        return fail("unreadable", "Togeda Bridge can't read that file.");
     return send(s, {{"t", "file"}, {"req", req}, {"offset", uint64_t(offset)}, {"size", size}, {"data", base64Encode(data)}}),
            true;
 }

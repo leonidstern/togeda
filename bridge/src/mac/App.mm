@@ -1,4 +1,4 @@
-// DAW Bridge for macOS: a small window around the bridge core. It shows the
+// Togeda Bridge for macOS: a small window around the bridge core. It shows the
 // pairing code or who is connected, which plug-in formats the DAW lists, a
 // Safari set-up link when needed, and it asks before any plug-in loads
 // (security critique 1). Everything else (new code, rescan, forget browsers)
@@ -84,6 +84,8 @@ std::string host(const std::string& origin) {
     NSURL* support = [[NSFileManager defaultManager] URLsForDirectory:NSApplicationSupportDirectory
                                                             inDomains:NSUserDomainMask].firstObject;
     BridgeOptions o;
+    // its data keeps the folder of the bridge's first name, so pairings, the certificate and Places
+    // survive the rename to Togeda Bridge (2026-10-27)
     o.dataDir = fs::path(support.path.UTF8String) / "DAW Bridge";
     if (const char* extra = getenv("DAW_BRIDGE_ORIGINS")) o.extraOrigins.push_back(extra);
 
@@ -136,15 +138,15 @@ std::string host(const std::string& origin) {
     NSMenuItem* appItem = [NSMenuItem new];
     [bar addItem:appItem];
     NSMenu* appMenu = [NSMenu new];
-    [appMenu addItemWithTitle:@"Show DAW Bridge" action:@selector(showWindow:) keyEquivalent:@"0"];
+    [appMenu addItemWithTitle:@"Show Togeda Bridge" action:@selector(showWindow:) keyEquivalent:@"0"];
     [appMenu addItem:[NSMenuItem separatorItem]];
     [appMenu addItemWithTitle:@"New Pairing Code" action:@selector(newCode:) keyEquivalent:@"n"];
     [appMenu addItemWithTitle:@"Rescan Plug-ins" action:@selector(rescan:) keyEquivalent:@"r"];
     [appMenu addItemWithTitle:@"Set Up Safari…" action:@selector(trust:) keyEquivalent:@""];
     [appMenu addItemWithTitle:@"Forget Paired Browsers" action:@selector(forget:) keyEquivalent:@""];
     [appMenu addItem:[NSMenuItem separatorItem]];
-    [appMenu addItemWithTitle:@"Hide DAW Bridge" action:@selector(hide:) keyEquivalent:@"h"];
-    [appMenu addItemWithTitle:@"Quit DAW Bridge" action:@selector(terminate:) keyEquivalent:@"q"];
+    [appMenu addItemWithTitle:@"Hide Togeda Bridge" action:@selector(hide:) keyEquivalent:@"h"];
+    [appMenu addItemWithTitle:@"Quit Togeda Bridge" action:@selector(terminate:) keyEquivalent:@"q"];
     appItem.submenu = appMenu;
     // Edit menu: plug-in editors need copy, paste and select all in their text fields.
     NSMenuItem* editItem = [NSMenuItem new];
@@ -182,7 +184,7 @@ std::string host(const std::string& origin) {
                                                     NSWindowStyleMaskFullSizeContentView
                                             backing:NSBackingStoreBuffered
                                               defer:NO];
-    _window.title = @"DAW Bridge";
+    _window.title = @"Togeda Bridge";
     _window.titleVisibility = NSWindowTitleHidden;
     _window.titlebarAppearsTransparent = YES;
     _window.movableByWindowBackground = YES;
@@ -343,7 +345,7 @@ std::string host(const std::string& origin) {
     NSAlert* a = [NSAlert new];
     a.messageText = @"Set up Safari?";
     a.informativeText =
-        @"Safari only connects to DAW Bridge over an encrypted connection. DAW Bridge made its own certificate for "
+        @"Safari only connects to Togeda Bridge over an encrypted connection. Togeda Bridge made its own certificate for "
         @"127.0.0.1 (this Mac only) when it first started, and threw away the key that signed it, so it can never "
         @"sign anything else.\n\nmacOS asks for your password next.";
     [a addButtonWithTitle:@"Continue"];
@@ -377,7 +379,7 @@ std::string host(const std::string& origin) {
       panel.canChooseFiles = NO;
       panel.allowsMultipleSelection = NO;
       panel.prompt = @"Add to Places";
-      panel.message = @"Choose a folder of samples or stems. Browsers paired with DAW Bridge can list and read "
+      panel.message = @"Choose a folder of samples or stems. Browsers paired with Togeda Bridge can list and read "
                       @"the audio files in it.";
       [NSApp activateIgnoringOtherApps:YES];
       const bool ok = [panel runModal] == NSModalResponseOK && panel.URL.path;
@@ -404,7 +406,7 @@ std::string host(const std::string& origin) {
                          ns(r.projectName.empty() ? "Untitled" : r.projectName), ns(host(r.origin))];
     if (!r.by.empty()) [info appendFormat:@" Its settings were last saved by %@.", ns(r.by)];
     [info appendString:@"\n\nPlug-ins run with your account's rights. Allow only projects and people you trust. "
-                       @"DAW Bridge remembers your answer for this project."];
+                       @"Togeda Bridge remembers your answer for this project."];
     a.informativeText = info;
     [a addButtonWithTitle:@"Allow"];
     [a addButtonWithTitle:@"Don't Allow"];

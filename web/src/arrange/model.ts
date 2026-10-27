@@ -20,7 +20,7 @@ export type Fades = [number, number, FadeShape, FadeShape];
 
 export type Lane = { id: string; name: string; by: string; src: string; n: number };
 /**
- * One insert on a track, run by DAW Bridge (bridge/). Each slot is its own
+ * One insert on a track, run by Togeda Bridge (bridge/). Each slot is its own
  * map under the track key `fx:<key>`, so two people inserting, bypassing,
  * moving or tweaking plug-ins on one track never overwrite each other: every
  * field merges on its own (last writer wins per field). `pos` orders the

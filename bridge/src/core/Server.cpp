@@ -257,7 +257,7 @@ private:
         if (host != "127.0.0.1:" + p && host != "localhost:" + p) return reply("421 Misdirected Request");
         if (method != "GET") return reply("405 Method Not Allowed");
         if (path == "/" && tls && hdr.count("upgrade") == 0)
-            return reply("200 OK", "DAW Bridge is running. You can close this tab.\n");
+            return reply("200 OK", "Togeda Bridge is running. You can close this tab.\n");
         if (path != "/v1" || lower(hdr["upgrade"]) != "websocket" || hdr["sec-websocket-key"].empty())
             return reply("404 Not Found");
         origin = hdr["origin"];

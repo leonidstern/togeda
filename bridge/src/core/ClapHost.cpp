@@ -95,8 +95,8 @@ public:
         : module_(std::move(module)), rate_(rate), post_(std::move(post)) {
         host_.clap_version = CLAP_VERSION;
         host_.host_data = this;
-        host_.name = "DAW Bridge";
-        host_.vendor = "DAW Bridge";
+        host_.name = "Togeda Bridge";
+        host_.vendor = "Togeda Bridge";
         host_.url = "";
         host_.version = DAW_BRIDGE_VERSION;
         host_.get_extension = hostExtension;

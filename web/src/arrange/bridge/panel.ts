@@ -1,5 +1,5 @@
 // Plug-ins panel (bottom panel, "Plug-ins" in the toolbar): the selected
-// track's insert chain run by DAW Bridge. Search, insert, reorder, bypass,
+// track's insert chain run by Togeda Bridge. Search, insert, reorder, bypass,
 // remove and a generic parameter list all live here; "Edit" opens the
 // plug-in's own window on the desktop (Leo 2026-10-26: the bridge only runs
 // plug-ins).
@@ -26,9 +26,9 @@ const BENCH = ["AU:aufx:mrev:appl", "AU:aufx:lmtr:appl"];
 
 const STATUS: Record<string, string> = {
   loading: "Loading…",
-  pending: "Allow it in DAW Bridge",
+  pending: "Allow it in Togeda Bridge",
   missing: "Not installed on this Mac",
-  denied: "Not allowed in DAW Bridge",
+  denied: "Not allowed in Togeda Bridge",
   limit: "Too many plug-ins",
 };
 
@@ -51,7 +51,7 @@ export function createPluginPanel(h: PanelHost) {
     const rows = t.fx.map((s, i) => {
       const st = slotStatus(t, s.key);
       let note = "";
-      if (b.state !== "ready") note = "Plays without it: DAW Bridge isn't connected";
+      if (b.state !== "ready") note = "Plays without it: Togeda Bridge isn't connected";
       else if (!st) note = "…";
       else if (st.status === "ok") note = st.warning ?? (st.latency ? `${((st.latency / 48000) * 1000).toFixed(1)} ms latency` : "");
       else note = st.status === "failed" ? `Didn't load: ${st.error ?? ""}` : STATUS[st.status] ?? st.status;
@@ -75,17 +75,17 @@ export function createPluginPanel(h: PanelHost) {
     const b = h.bridge;
     switch (b.state) {
       case "ready":
-        return `<span class="fx-dot on"></span>DAW Bridge ${esc(b.version)} · ${b.plugins.length} plug-ins${b.url.startsWith("wss") ? "" : " · unencrypted"}
+        return `<span class="fx-dot on"></span>Togeda Bridge ${esc(b.version)} · ${b.plugins.length} plug-ins${b.url.startsWith("wss") ? "" : " · unencrypted"}
           <span class="flex"></span><button class="push small" data-fx="rescan">Rescan</button><button class="push small" data-fx="disconnect">Disconnect</button>`;
       case "connecting":
-        return `<span class="fx-dot"></span>Looking for DAW Bridge…`;
+        return `<span class="fx-dot"></span>Looking for Togeda Bridge…`;
       case "pairing":
-        return `<span class="fx-dot"></span><span>Enter the code shown in DAW Bridge:</span>
+        return `<span class="fx-dot"></span><span>Enter the code shown in Togeda Bridge:</span>
           <input id="fx-code" inputmode="numeric" maxlength="7" placeholder="123 456" autocomplete="off" aria-label="Pairing code">
           <button class="push small primary" data-fx="pair">Pair</button>${b.message ? `<span class="fx-msg">${esc(b.message)}</span>` : ""}`;
       default:
-        return `<span class="fx-dot"></span><span>${esc(b.message || "DAW Bridge runs your Audio Units for this project's tracks, on this Mac.")}</span>
-          <span class="flex"></span><button class="push small primary" data-fx="connect">Connect to DAW Bridge</button>`;
+        return `<span class="fx-dot"></span><span>${esc(b.message || "Togeda Bridge runs your Audio Units for this project's tracks, on this Mac.")}</span>
+          <span class="flex"></span><button class="push small primary" data-fx="connect">Connect to Togeda Bridge</button>`;
     }
   }
 
@@ -168,7 +168,7 @@ export function createPluginPanel(h: PanelHost) {
     const m = h.model;
     const ids = BENCH.filter((id) => h.bridge.plugins.some((p) => p.id === id));
     const fx = ids.length === 2 ? ids : h.bridge.plugins.filter((p) => p.category === "Effect").slice(0, 2).map((p) => p.id);
-    if (fx.length < 2) return h.toast("DAW Bridge lists fewer than two effects.");
+    if (fx.length < 2) return h.toast("Togeda Bridge lists fewer than two effects.");
     let tracks = m.tracks().filter((t) => m.clips().some((c) => c.span.t === t.id));
     if (!tracks.length) return h.toast("Add some audio first (Load Demo Song works).");
     const sources = tracks.filter((t) => !t.lanes.length);
@@ -187,7 +187,7 @@ export function createPluginPanel(h: PanelHost) {
       }
       m.doc.commit();
     }
-    h.toast("Added two effects to 8 tracks. Allow them in DAW Bridge, then play for a minute and read the numbers.");
+    h.toast("Added two effects to 8 tracks. Allow them in Togeda Bridge, then play for a minute and read the numbers.");
   }
 
   function onClick(ev: MouseEvent) {
@@ -209,7 +209,7 @@ export function createPluginPanel(h: PanelHost) {
     }
     if (d.fx === "add") {
       ui.adding = !ui.adding;
-      if (ui.adding && b.state !== "ready") h.toast("Connect to DAW Bridge to see your plug-ins.");
+      if (ui.adding && b.state !== "ready") h.toast("Connect to Togeda Bridge to see your plug-ins.");
       setTimeout(() => document.querySelector<HTMLInputElement>("#fx-search")?.focus());
       return true;
     }

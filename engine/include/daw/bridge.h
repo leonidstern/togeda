@@ -1,4 +1,4 @@
-// Plug-in tracks through DAW Bridge (the desktop app in bridge/): the engine
+// Plug-in tracks through Togeda Bridge (the desktop app in bridge/): the engine
 // side of one continuous stream per track chain (host critique 1, ENG-110).
 //
 // The audio thread renders each bridged track's dry audio a horizon ahead of

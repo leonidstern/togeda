@@ -50,7 +50,7 @@ function AudioBody() {
       </div>
       <p className="m-0 text-text2 text-[12px]">
         Low uses the smallest buffer your browser allows. Safe uses a larger one: pick it if you hear clicks.
-        {a.dropouts !== null && " Session switches to Safe by itself after repeated dropouts."}
+        {a.dropouts !== null && " Togeda switches to Safe by itself after repeated dropouts."}
       </p>
       <dl id="audio-status" className="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[12px]">
         <dt className="text-text2">Output latency</dt>

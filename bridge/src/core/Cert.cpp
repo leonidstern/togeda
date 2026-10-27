@@ -90,7 +90,7 @@ bool create(const fs::path& dir, std::string& error) {
     std::string caPem, leafPem;
     const std::time_t now = std::time(nullptr);
     const std::string caName =
-        "CN=DAW Bridge local authority " + stamp(now).substr(0, 8) + ",O=DAW Bridge";
+        "CN=Togeda Bridge local authority " + stamp(now).substr(0, 8) + ",O=Togeda Bridge";
     do {
         if (!makeKey(caKey) || !makeKey(leafKey)) { error = "key generation failed"; break; }
 
@@ -115,7 +115,7 @@ bool create(const fs::path& dir, std::string& error) {
         mbedtls_x509write_crt_set_md_alg(&leaf, MBEDTLS_MD_SHA256);
         mbedtls_x509write_crt_set_subject_key(&leaf, &leafKey);
         mbedtls_x509write_crt_set_issuer_key(&leaf, &caKey);
-        mbedtls_x509write_crt_set_subject_name(&leaf, "CN=127.0.0.1,O=DAW Bridge");
+        mbedtls_x509write_crt_set_subject_name(&leaf, "CN=127.0.0.1,O=Togeda Bridge");
         mbedtls_x509write_crt_set_issuer_name(&leaf, caName.c_str());
         serial(leaf);
         mbedtls_x509write_crt_set_validity(&leaf, stamp(now - 3600).c_str(),
