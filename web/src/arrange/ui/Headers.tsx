@@ -12,6 +12,7 @@ import { dragEnded, dragStarted } from "../drags";
 import { isMac } from "../keys";
 import { returnLetter, type Track } from "../model";
 import { useApp } from "./ctx";
+import { BypassButton, Loudness, MonoButton } from "./MainChecks";
 import { RECORDING } from "../features";
 import { Activator, BackToArrangement, Meter, PanBox, SoloButton, VolumeBox, type Col } from "./Session";
 
@@ -60,9 +61,14 @@ function MasterRow({ r }: { r: Row }) {
     <div className={cx(th, "master border-line select-none", st.selectedTrack === "master" ? "selected bg-th-selected" : "bg-th-master")} style={{ top: r.y, height: r.h }}
       data-track="master" onClick={(e) => { if (!(e.target as HTMLElement).closest("button, input, [role=slider]")) act.selectTrack("master"); }}>
       <div className={strip} style={{ background: "#e5e5e7" }} />
-      <div className="body flex-1 min-w-0 px-2 py-1.5 flex flex-row items-center gap-2">
-        <span className="name text-[12px] font-medium whitespace-nowrap overflow-hidden text-ellipsis flex-1">Master</span>
-        <VolumeBox id="master" db={db} name="Master" at="h" className="!h-[18px] !w-10 flex-none" />
+      <div className="body flex-1 min-w-0 px-2 py-1.5 flex flex-col justify-center gap-1">
+        <div className="flex flex-row items-center gap-1.5">
+          <span className="name text-[12px] font-medium whitespace-nowrap overflow-hidden text-ellipsis flex-1">Main</span>
+          <MonoButton />
+          <BypassButton />
+          <VolumeBox id="master" db={db} name="Main" at="h" className="!h-[18px] !w-10 flex-none" />
+        </div>
+        <Loudness />
       </div>
       <Meter id="master" className="w-[5px] my-[5px] mr-1.5 flex-none" />
     </div>
@@ -220,7 +226,7 @@ function TrackRow({ r, t, grab, dragging }: { r: Row; t: Track; grab: Grab; drag
             {RECORDING && fromName && <span className={cx(chip, "from")} data-from-tag={t.id} data-info={`Records from ${fromName}`}>← {fromName}</span>}
             {toName && <span className={cx(chip, "to")} data-to-tag={t.id} data-info={`Plays into ${toName}`}>→ {toName}</span>}
             {route?.problem === "loop" && <span className={cx(chip, "loop text-red")} data-to-tag={t.id}
-              data-info="Its Audio To would make a loop, so it plays to the Master">Loop</span>}
+              data-info="Its Audio To would make a loop, so it plays to Main">Loop</span>}
             <span className="flex-1" />
             {/* Volume and pan under the track number and S, as in Live. */}
             <VolumeBox id={t.id} db={db} name={t.name} at="h" className="!h-[18px] !w-10 flex-none" />

@@ -213,6 +213,26 @@ int main() {
         const std::vector<float> z(48000, 0.0f);
         check(std::isinf(meter(z, z, 48000)), "silence reads -inf LUFS");
     }
+    {  // Live loudness (Main while playing) matches the export meter, in 128-frame blocks.
+        std::vector<float> a = sine(1000, 0.1, 48000, 6);
+        const std::vector<float> loud = sine(1000, 0.5, 48000, 4);
+        a.insert(a.end(), loud.begin(), loud.end());
+        daw::LiveLoudness live(48000);
+        for (std::size_t i = 0; i + 128 <= a.size(); i += 128) live.add(&a[i], &a[i], 128);
+        const double whole = meter(a, a, 48000);
+        char what[120];
+        std::snprintf(what, sizeof what, "live integrated matches the export meter (%.2f vs %.2f LUFS)", live.integrated(), whole);
+        check(near(live.integrated(), whole, 0.1), what);
+        const std::vector<float> last(loud.end() - 48000 * 3, loud.end());
+        const double st = meter(last, last, 48000);
+        std::snprintf(what, sizeof what, "live short-term is the last 3 s (%.2f vs %.2f LUFS)", live.shortTerm(), st);
+        check(near(live.shortTerm(), st, 0.1), what);
+        live.reset();
+        check(std::isinf(live.integrated()) && std::isinf(live.truePeakDb()) && std::isfinite(live.shortTerm()),
+              "live reset starts integrated and true peak again, short-term goes on");
+        live.clear();
+        check(std::isinf(live.shortTerm()), "live clear starts everything again");
+    }
 
     {  // Audio To: track 0 plays into bus 1 (with a clip of its own), the bus and track 2 reach the master.
         auto a = sine(440, 0.25, 48000, 0.5);

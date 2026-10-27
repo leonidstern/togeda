@@ -288,7 +288,7 @@ if (withMedia) {
   await A.page.evaluate((id) => __arrange.model.deleteTrack(id), resample); // the export checks below expect the demo tracks
   await A.page.click("#view-session");
 }
-await pick(A.page, `[data-audio-to="${bassT}"]`, "Master");
+await pick(A.page, `[data-audio-to="${bassT}"]`, "Main");
 await until(B, (b) => __arrange.model.routes().get(b)?.to === null, bassT, 15000);
 await A.page.click("#view-arrange");
 

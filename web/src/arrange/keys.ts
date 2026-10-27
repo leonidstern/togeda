@@ -12,6 +12,8 @@ export type Command = {
   keys: string[];
   run: () => void;
   enabled?: () => boolean;
+  /** How the shortcut sheet writes the keys, when listing them all is too long ("1 to 9"). */
+  keyText?: string;
   /** Also runs while the user can only view (zoom, transport, selection). */
   viewer?: boolean;
 };

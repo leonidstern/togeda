@@ -11,6 +11,25 @@ has the same number, **S**, volume and pan boxes.
 
 ![Mixer](images/mixer.png)
 
+## Checking the mix on Main
+
+**Main** is where every track ends up: the last row in Arrangement View and
+the last strip in Session View. Next to its volume:
+
+- **Mono** folds the mix to mono, to hear what cancels or gets lost on a phone
+  or a club speaker.
+- **Bypass** turns off every plug-in in the project, so you can hear the mix
+  before and after them.
+- The **loudness** line shows, while playing, the last 3 seconds
+  (**short**), everything since you pressed Play (**int**, integrated) in LUFS,
+  and the highest true peak (**TP**) in dB. TP turns red above −1 dB. Click it
+  to start int and TP again.
+
+Mono and Bypass change only what you hear; nobody else in the project hears
+them, and exports leave them out.
+
+![Main with Mono, Bypass and loudness](images/main-checks.png)
+
 ## Sends and returns
 
 **+ Return** after the last column in Session View, or **Cmd+Option+R**, adds a
@@ -23,7 +42,7 @@ no returns.
 ## Routing
 
 The **Out** pop-up at the top of a mixer strip sends a track to another track
-or a return instead of the Master, for example to put several tracks through one
+or a return instead of Main, for example to put several tracks through one
 plug-in. Solo keeps the path open, as in Ableton Live.
 
 ## Plug-ins and racks

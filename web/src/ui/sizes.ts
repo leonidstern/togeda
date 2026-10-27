@@ -14,5 +14,5 @@ export const SIZE = {
   /** Timeline rows: a track, one of its takes, the master. */
   track: px("track", 64),
   take: px("take", 32),
-  master: px("master", 40),
+  master: px("master", 52),
 };

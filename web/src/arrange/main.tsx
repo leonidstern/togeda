@@ -128,7 +128,11 @@ const st: LocalState = {
   slot: null,
   sessionMixerH: savedMixerHeight(),
   sessionRename: null,
+  mono: false,
+  bypass: false,
 };
+/** The bridge link a track plays through: none while every plug-in is bypassed (only I hear that). */
+const linkFor = (id: string) => (st.bypass ? -1 : bridge.linkOf(id));
 let size = { w: 800, h: 400 };
 let rows: Row[] = [];
 let scene: Scene;
@@ -201,6 +205,7 @@ const ctx: Ctx = {
   toasts: { listen(f) { toastListeners.add(f); return () => toastListeners.delete(f); } },
   exporting: () => exporting,
   audio: () => ({ ...engine.audioStatus(), started: engine.started, recording: rec.on }),
+  loudness: (reset) => engine.loudness(reset),
   importReport: () => importReport,
   commands,
   session: sessionActions({
@@ -293,6 +298,8 @@ const ctx: Ctx = {
     audioFrom(track, from) { if (canEdit() && from !== track) model.setAudioFrom(track, from); },
     pan: setPan,
     useTake(track, sec, lane) { if (canEdit()) model.chooseTake(track, sec, lane); },
+    toggleMono() { st.mono = !st.mono; engine.setMono(st.mono); ui.bump(); },
+    toggleBypass() { st.bypass = !st.bypass; dirtyEngine = true; invalidate(false); ui.bump(); },
     clipGain(db) { const id = st.selection[0]?.split("@")[0]; if (id && canEdit()) model.setClip(id, { gainDb: db }); },
     closeExport() { exporting = null; ui.bump(); },
     setLatency(mode) { if (!rec.on) void engine.setMode(mode); },
@@ -542,7 +549,7 @@ function frame() {
   }
   if (dirtyEngine && engine.ready) {
     dirtyEngine = false;
-    engine.sync(model, media, localPlay(), st.liveVol, st.livePan, (id) => bridge.linkOf(id));
+    engine.sync(model, media, localPlay(), st.liveVol, st.livePan, linkFor);
   }
   const playing = engine.playing();
   const ph = playheadTick();
@@ -680,7 +687,7 @@ media.onReady((hash) => {
 function play() {
   if (!engine.ready) return;
   if (!engine.started) engine.start();
-  engine.sync(model, media, localPlay(model.ticksToFrames(st.stopTick)), st.liveVol, st.livePan, (id) => bridge.linkOf(id));
+  engine.sync(model, media, localPlay(model.ticksToFrames(st.stopTick)), st.liveVol, st.livePan, linkFor);
   engine.play(model.ticksToFrames(st.stopTick));
   followPaused = false;
   invalidate(false);
@@ -722,7 +729,7 @@ function locate(tick: number) {
   if (engine.playing()) {
     // Launched clips play on through the jump, at the same place in their loops.
     launcher.jump(engine.position(), model.ticksToFrames(st.stopTick));
-    engine.sync(model, media, localPlay(model.ticksToFrames(st.stopTick)), st.liveVol, st.livePan, (id) => bridge.linkOf(id));
+    engine.sync(model, media, localPlay(model.ticksToFrames(st.stopTick)), st.liveVol, st.livePan, linkFor);
     engine.play(model.ticksToFrames(st.stopTick));
   }
   invalidate(false);
@@ -1691,6 +1698,11 @@ commands.push(
   { id: "forward", label: "Forward One Bar", group: "Transport", keys: ["."], run: () => jumpBars(1), viewer: true },
   ...(RECORDING ? [{ id: "record", label: "Record", group: "Transport", keys: ["R", "F9"], run: () => ctx.act.record() } as Command] : []),
   { id: "loop", label: "Loop Selection / Loop On or Off", group: "Transport", keys: ["L"], run: loopSelection, viewer: true },
+  // Pro Tools' memory locations: the number keys jump to the sections, numbered on the ruler.
+  { id: "go-section", label: "Go to Section 1 to 9", group: "Transport", keys: ["1", "2", "3", "4", "5", "6", "7", "8", "9"], keyText: "1 to 9",
+    run: () => { const m = model.markers()[Number(lastKey.slice(-1)) - 1]; if (m) locate(m.tick); }, viewer: true },
+  { id: "mono", label: "Mono (only you hear it)", group: "Transport", keys: [], run: () => ctx.act.toggleMono(), viewer: true },
+  { id: "bypass-all", label: "Bypass All Plug-ins (only you hear it)", group: "Transport", keys: [], run: () => ctx.act.toggleBypass(), viewer: true },
 
   { id: "undo", label: "Undo", group: "Edit", keys: ["Mod+Z"], run: () => undoRedo("Undo") },
   { id: "redo", label: "Redo", group: "Edit", keys: ["Mod+Shift+Z"], run: () => undoRedo("Redo") },
@@ -1734,6 +1746,8 @@ commands.push(
 );
 
 // ---------- Keyboard ----------
+
+let lastKey = ""; // the key that ran the command (go-section reads its digit)
 
 /**
  * Typing in a field, or a dialog or menu that has the keyboard. A slider or
@@ -1800,6 +1814,7 @@ addEventListener("keydown", (ev) => {
     && sessionKey(ev, ctx.session, st, model.tracks().map((x) => x.id))) { ev.preventDefault(); return; }
   const c = commands.find((x) => x.id !== "play" && x.keys.some((k) => matches(ev, k)));
   if (!c) return;
+  lastKey = ev.code;
   // Tab switches views from anywhere but a control someone tabbed to: there it moves the focus on.
   if (c.id === "view" && t !== document.body && t.matches("button, a, input, [tabindex], [role=button], [role=slider]")) return;
   if (st.view === "session" && ARRANGE_ONLY.has(c.id)) return;
@@ -1911,7 +1926,7 @@ function ioMenu(id: string, ro: boolean): MenuEntry[] {
   const others = model.allTracks().filter((x) => x.id !== id);
   return [
     { id: "audio-to", label: "Audio To", items: [
-      { id: "to-master", label: "Master", checked: to === null, disabled: ro, run: () => ctx.act.audioTo(id, null) },
+      { id: "to-master", label: "Main", checked: to === null, disabled: ro, run: () => ctx.act.audioTo(id, null) },
       ...(others.length ? ["-" as const] : []),
       ...others.map((x) => ({ id: `to-${x.id}`, label: x.name, checked: to === x.id,
         disabled: ro || !model.canRoute(id, x.id, routes), run: () => ctx.act.audioTo(id, x.id) })),

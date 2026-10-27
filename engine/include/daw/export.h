@@ -42,6 +42,17 @@ int trackChannels(const Snapshot& s, int track);
 // track gains are the faders without the master.
 Snapshot exportView(const Snapshot& s, int track, StemMode mode, float masterGain);
 
+// BS.1770 K-weighting (a shelf, then a high-pass) and a 4x polyphase
+// true-peak interpolator, for both loudness meters below.
+struct KBiquad {
+    double b0, b1, b2, a1, a2;
+    double z1[2] = {0, 0}, z2[2] = {0, 0};
+    double run(int ch, double x);
+};
+void kWeighting(int rate, KBiquad& shelf, KBiquad& highpass);
+constexpr int kTruePeakTaps = 12;
+std::vector<float> truePeakTaps();  // 4 phases x kTruePeakTaps
+
 // ITU-R BS.1770-4 integrated loudness, EBU Tech 3342 loudness range and a
 // 4x oversampled true peak, for 44.1 or 48 kHz stereo.
 class LoudnessMeter {
@@ -55,11 +66,7 @@ public:
     double samplePeakDb() const;
 
 private:
-    struct Biquad {
-        double b0, b1, b2, a1, a2;
-        double z1[2] = {0, 0}, z2[2] = {0, 0};
-        double run(int ch, double x);
-    };
+    using Biquad = KBiquad;
     Biquad shelf_{}, highpass_{};
     int step_;                  // frames per 100 ms
     int filled_ = 0;
@@ -69,7 +76,42 @@ private:
     std::vector<float> hist_;   // last kTaps samples per channel
     int histPos_ = 0;
     float truePeak_ = 0, samplePeak_ = 0;
-    static constexpr int kTaps = 12;
+    static constexpr int kTaps = kTruePeakTaps;
+};
+
+// The same measures live, on the audio thread (Main's loudness while
+// playing): momentary (400 ms) and short-term (3 s) loudness, integrated
+// loudness and true peak since the last reset. Realtime safe: no allocation
+// after construction. Integrated gating works on a histogram of the 400 ms
+// blocks (0.1 LU bins), so it costs the same after an hour as after a minute.
+class LiveLoudness {
+public:
+    explicit LiveLoudness(int rate);
+    void add(const float* l, const float* r, int frames);
+    void reset();  // integrated and true peak start again
+    void clear();  // everything starts again (a new play)
+
+    double momentary() const { return momentary_; }
+    double shortTerm() const { return shortTerm_; }
+    double integrated() const { return integrated_; }
+    double truePeakDb() const;
+
+private:
+    void step();
+    KBiquad shelf_{}, highpass_{};
+    int step_;
+    int filled_ = 0;
+    double acc_ = 0;
+    static constexpr int kSteps = 30;  // 3 s of 100 ms steps
+    double ring_[kSteps] = {};
+    int ringPos_ = 0, ringFilled_ = 0;
+    static constexpr int kBins = 800;  // -70 to +10 LUFS in 0.1 LU
+    double binEnergy_[kBins] = {};
+    uint32_t binCount_[kBins] = {};
+    std::vector<float> taps_, hist_;
+    int histPos_ = 0;
+    float truePeak_ = 0;
+    double momentary_, shortTerm_, integrated_;
 };
 
 // Renders one export pass block by block from frame 0 to `length`.

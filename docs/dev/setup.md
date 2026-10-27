@@ -67,6 +67,11 @@ RELAY_BIN=services/target/debug/relay node web/scripts/arrange-e2e.mjs http://lo
 # adds, drags and removes them (relay on :8095). Optional screenshot folder.
 RELAY_BIN=services/target/debug/relay node web/scripts/clip-gain-e2e.mjs http://localhost:4173/
 
+# Main's checks: the live loudness meter while playing, Mono and Bypass all
+# plug-ins, and 1 to 9 jumping to sections (relay on :8097). Optional
+# screenshot folder.
+RELAY_BIN=services/target/debug/relay node web/scripts/main-checks-e2e.mjs http://localhost:4173/
+
 # Update bar (src/update.ts): a newer build, then pages the relay, the api or
 # version.json turn away; no services needed. Optional screenshot folder.
 cd web && node scripts/update-e2e.mjs http://localhost:4173/

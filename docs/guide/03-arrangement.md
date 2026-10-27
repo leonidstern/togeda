@@ -10,7 +10,8 @@ The ruler has three rows:
 
 - **Sections** (top): named parts of the song such as Intro or Chorus.
   Double-click the strip to add or rename one; right-click a section to play
-  or loop from it.
+  or loop from it. The first nine are numbered: press **1** to **9** to jump
+  to one.
 - **Bar numbers**: drag up or down to zoom, sideways to scroll; double-click
   to fit the whole song. Drag on the bar numbers to set the loop.
 - **Play strip** (bottom): click to play from there. The loop brace sits here;
@@ -76,6 +77,7 @@ take lane to use that take in the section under the pointer.
 | Play or stop | **Space** |
 | Go to the start | **Return** or **Home** |
 | One bar back or forward | **,** and **.** |
+| Go to section 1 to 9 | **1** to **9** |
 | Zoom | **Cmd+scroll**, pinch, or **=** and **-** |
 | Zoom to the selection, and back | **Z**, then **X** |
 | Fit the song in the window | **W** |

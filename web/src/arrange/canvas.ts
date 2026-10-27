@@ -646,16 +646,19 @@ export class ArrangeCanvas {
       c.drawText(String(Math.round(t / scene.ticksPerBar) + 1), this.x(view, t) + 4, BARS_END - 6, p, this.smallFont);
     }
     // Markers (PUX-77) as pills.
-    for (const m of scene.markers) {
+    // The first nine carry their number: that key jumps there (Pro Tools' memory locations).
+    scene.markers.forEach((m, i) => {
       const x = this.x(view, m.tick);
-      if (x > w) continue;
-      const tw = this.width(m.name, this.smallFont) + 12;
-      if (x + tw < 0) continue;
+      if (x > w) return;
+      const num = i < 9 ? String(i + 1) : "", nw = num ? this.width(num, this.smallFont) + 5 : 0;
+      const tw = nw + this.width(m.name, this.smallFont) + 12;
+      if (x + tw < 0) return;
       p.setColor(hex(ck, C.marker));
       c.drawRRect(ck.RRectXY(ck.XYWHRect(x + 1, 2, tw, 14), 7, 7), p);
+      if (num) { p.setColor(hex(ck, C.text2)); c.drawText(num, x + 7, 13, p, this.smallFont); }
       p.setColor(hex(ck, C.text));
-      c.drawText(m.name, x + 7, 13, p, this.smallFont);
-    }
+      c.drawText(m.name, x + 7 + nw, 13, p, this.smallFont);
+    });
     // Others' playheads on the ruler only (PUX-44).
     for (const o of scene.others) {
       const x = this.x(view, o.tick);

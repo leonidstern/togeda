@@ -298,8 +298,8 @@ export function sessionInfo(ctx: ExportContext, opts: ExportOptions, files: Rend
     for (const [id, r] of routes) L.push(`${names.get(id)!} -> ${names.get(r.to!)!}`);
   }
   if (model.masterTrack()?.fx.length) {
-    h("Master");
-    L.push("The Master's plug-ins are not in exports yet, so the mix exports without them.");
+    h("Main");
+    L.push("Main's plug-ins are not in exports yet, so the mix exports without them.");
   }
   const returns = model.returns();
   if (returns.length) {

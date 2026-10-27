@@ -14,6 +14,7 @@
 #include <emscripten/webaudio.h>
 
 #include <atomic>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
@@ -80,6 +81,12 @@ daw::Transport gTransport;
 // Plug-in tracks (daw/bridge.h): shared with the bridge worker.
 daw::BridgeLink gLinks[daw::kBridgeLinks];
 daw::BridgeStreams gStreams(gLinks);
+// Main's live loudness (daw::LiveLoudness), measured on the mix while
+// playing, before Mono folds it: momentary, short-term, integrated, true peak.
+daw::LiveLoudness gLoudness(48000);
+std::atomic<double> gLoud[4] = {-INFINITY, -INFINITY, -INFINITY, -INFINITY};
+std::atomic<int> gLoudReset{0};
+std::atomic<int> gMono{0};  // local: Main folded to mono (both sides L+R / 2)
 std::atomic<double> gBpm{120};
 std::atomic<int> gSigNum{4}, gSigDen{4};
 
@@ -214,6 +221,17 @@ bool process(int numInputs, const AudioSampleFrame* inputs, int numOutputs,
         std::memset(out, 0, sizeof(float) * 2 * kQuantum);
         std::fill(peaks, peaks + (s.tracks.size() < kMaxTracks ? s.tracks.size() : kMaxTracks), 0.0f);
     }
+    if (restart) gLoudness.clear();
+    if (gLoudReset.exchange(0, std::memory_order_relaxed)) gLoudness.reset();
+    if (gTransport.playing) {
+        gLoudness.add(out, out + kQuantum, kQuantum);
+        gLoud[0].store(gLoudness.momentary(), std::memory_order_relaxed);
+        gLoud[1].store(gLoudness.shortTerm(), std::memory_order_relaxed);
+        gLoud[2].store(gLoudness.integrated(), std::memory_order_relaxed);
+        gLoud[3].store(gLoudness.truePeakDb(), std::memory_order_relaxed);
+    }
+    if (gMono.load(std::memory_order_relaxed))
+        for (int i = 0; i < kQuantum; ++i) out[i] = out[kQuantum + i] = 0.5f * (out[i] + out[kQuantum + i]);
     float* outs[2] = {out, out + kQuantum};
     daw::gTestSignal.render(outs, 2, kQuantum, gQuanta.load(std::memory_order_relaxed) * uint64_t(kQuantum));
 
@@ -557,6 +575,19 @@ EMSCRIPTEN_KEEPALIVE double daw_position() {
     return double(gPosition.load(std::memory_order_relaxed));
 }
 // Peak since the last read, then cleared. Track -1 is the master.
+// Main's live loudness into out[0..3]: momentary, short-term and integrated
+// LUFS and true peak dBTP (-inf before there is any). reset: integrated and
+// true peak start again at the next block.
+EMSCRIPTEN_KEEPALIVE void daw_loudness(double* out, int reset) {
+    for (int i = 0; i < 4; ++i) out[i] = gLoud[i].load(std::memory_order_relaxed);
+    if (reset) {
+        gLoudReset.store(1, std::memory_order_relaxed);
+        gLoud[2].store(-INFINITY, std::memory_order_relaxed);
+        gLoud[3].store(-INFINITY, std::memory_order_relaxed);
+    }
+}
+// Main folded to mono, for me only (a mono check).
+EMSCRIPTEN_KEEPALIVE void daw_set_mono(int on) { gMono.store(on ? 1 : 0, std::memory_order_relaxed); }
 EMSCRIPTEN_KEEPALIVE float daw_take_peak(int track) {
     const int i = track < 0 ? kMaxTracks : track;
     if (i > kMaxTracks) return 0.0f;

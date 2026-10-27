@@ -11,6 +11,7 @@ On Windows, read **Ctrl** for **Cmd** and **Alt** for **Option**.
 | Go to Start | Return or Home |
 | Back One Bar | , |
 | Forward One Bar | . |
+| Go to Section 1 to 9 | 1 to 9 |
 | Loop Selection / Loop On or Off | L |
 
 ## Edit

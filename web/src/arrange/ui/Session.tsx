@@ -22,6 +22,7 @@ import { useFaderDrag } from "./Controls";
 import { ScrubField } from "./ScrubField";
 import { TrackIO } from "./Routing";
 import { useApp, type Presence } from "./ctx";
+import { BypassButton, Loudness, MonoButton } from "./MainChecks";
 
 const COL = 124;          // a track's column, its slots and its mixer
 const MAIN = 156;         // the Main column: scene names, the Main mixer
@@ -452,7 +453,7 @@ function stripSig(app: ReturnType<typeof useApp>, c: Col | null): string {
   const { st, model, canEdit, rec } = app;
   const id = c?.id ?? "master";
   const sends = c ? model.returns().map((r) => st.liveVol.get(sendKey(id, r.id)) ?? "").join(",") : "";
-  return `${st.liveVol.get(id) ?? ""}|${st.livePan.get(id) ?? ""}|${st.solo.has(id)}|${st.armed === id}|${canEdit()}|${rec.on}|${sends}|${c ? "" : model.master().volumeDb}`;
+  return `${st.liveVol.get(id) ?? ""}|${st.livePan.get(id) ?? ""}|${st.solo.has(id)}|${st.armed === id}|${canEdit()}|${rec.on}|${sends}|${c ? "" : `${model.master().volumeDb}|${st.mono}|${st.bypass}`}`;
 }
 const Strip = memo(function Strip({ c, compact }: { c: Col | null; compact: boolean; sig: string }) {
   return compact ? <CompactStrip c={c} /> : <LiveStrip c={c} />;
@@ -572,9 +573,13 @@ function LiveStrip({ c }: { c: Col | null }) {
     <div data-strip={c ? id : undefined} className="h-full flex-none flex flex-col gap-1.5 px-1.5 pt-1.5 pb-2 bg-head rounded-[1px] overflow-hidden"
       style={{ width: c ? COL : MAIN }}>
       {/* Every strip keeps the I/O's and the sends' room, so the faders line up. */}
-      <div className="flex-none" style={{ height: IO_H }}>{c?.kind === "audio" && <TrackIO t={c.t} />}</div>
+      <div className="flex-none flex items-start gap-1" style={{ height: IO_H }}>
+        {c?.kind === "audio" && <TrackIO t={c.t} />}
+        {!c && <><MonoButton className="flex-1" /><BypassButton className="flex-1" /></>}
+      </div>
       <div className="h-[34px] flex-none flex items-start justify-center gap-1" role="group" aria-label={sends.length ? `Sends of ${name}` : undefined}>
         {sends.map((r, i) => <SendKnob key={r.id} t={c!.t} ret={r} letter={returnLetter(i)} />)}
+        {!c && <Loudness stacked className="w-full" />}
       </div>
       <div className="flex-1 min-h-0 flex gap-1.5">
         <div className="w-[52px] flex-none flex flex-col items-stretch gap-1">

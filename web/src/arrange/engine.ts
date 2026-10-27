@@ -56,6 +56,8 @@ export type DawArrange = {
   _daw_set_tempo(bpm: number, num: number, den: number): void;
   _daw_project_clip_stream(stream: number, streamAt: number): void;
   _daw_project_env(at: number, db: number, n: number): number;
+  _daw_loudness(out: number, reset: number): void;
+  _daw_set_mono(on: number): void;
   _daw_project_clip_env(env: number): void;
   _daw_stream_set(slot: number, source: number, channel: number, map: number, points: number, transpose: number,
     formants: number, core: number, spans: number, count: number, ready: number): void;
@@ -502,6 +504,18 @@ export class Engine {
   playing(): boolean { return this.settled() ? !!this.mod?._daw_playing() : this.cmd!.playing; }
   position(): number { return this.settled() ? this.mod?._daw_position() ?? 0 : this.cmd!.from; }
   quanta(): number { return this.mod?._daw_quanta() ?? 0; }
+  private loudBuf = 0;
+  /** Main's loudness while playing (LUFS; true peak in dBTP), -Infinity before there is any. reset: integrated and true peak start again. */
+  loudness(reset = false): { momentary: number; shortTerm: number; integrated: number; truePeak: number } | null {
+    const m = this.mod;
+    if (!m) return null;
+    if (!this.loudBuf) this.loudBuf = m._malloc(32);
+    m._daw_loudness(this.loudBuf, reset ? 1 : 0);
+    const v = m.HEAPF64.subarray(this.loudBuf >> 3, (this.loudBuf >> 3) + 4);
+    return { momentary: v[0], shortTerm: v[1], integrated: v[2], truePeak: v[3] };
+  }
+  /** Main folded to mono, for me only (a mono check). */
+  setMono(on: boolean) { this.mod?._daw_set_mono(on ? 1 : 0); }
   /** Peak since the last call, linear. null id is the master. */
   peak(trackId: string | null): number {
     if (!this.mod) return 0;
