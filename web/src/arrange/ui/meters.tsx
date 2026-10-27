@@ -1,6 +1,6 @@
 // Meters on plug-in devices (Leo 2026-10-27, designs
 // https://claude.ai/artifact/UEF3ZvnHBucMZY22um8r11): in and out bars at a
-// device's right edge, as between Live's devices, and a gate's light. They
+// device's right edge, as between Live's devices. They
 // read the bridge's levels for the block playing now (BridgeClient.levelNow)
 // once a frame, from one shared animation loop, and draw outside React.
 
@@ -94,22 +94,4 @@ export function IoMeter({ bridge, track, slot }: { bridge: BridgeClient; track: 
       <canvas ref={outRef} className="block w-[3px] h-full" />
     </div>
   );
-}
-
-/** A gate's light: green while the signal is over its threshold. */
-export function GateLed({ bridge, track, slot, th }: { bridge: BridgeClient; track: string; slot: string; th: number }) {
-  const ref = useRef<HTMLElement>(null);
-  useEffect(() => {
-    let hold = 0, was = false;
-    return onFrame((dt) => {
-      const l = bridge.levelNow(track, slot);
-      hold = l && l.in > th ? 0.05 : Math.max(0, hold - dt);
-      const open = hold > 0;
-      if (open === was || !ref.current) return;
-      was = open;
-      ref.current.dataset.open = open ? "1" : "";
-    });
-  }, [bridge, track, slot, th]);
-  return <i ref={ref} data-fx-gate={slot} aria-hidden="true"
-    className="block size-[7px] rounded-full flex-none bg-ctl data-[open=1]:bg-green data-[open=1]:shadow-[0_0_5px_var(--color-green)]" />;
 }

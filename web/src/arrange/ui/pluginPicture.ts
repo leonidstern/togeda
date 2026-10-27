@@ -235,13 +235,18 @@ export function draw(g: CanvasRenderingContext2D, w: number, h: number, pic: Pic
     const out = (i: number) => pic.gate ? (i < pic.th ? -60 + (i + 60) * 0.15 : i) : i < pic.th ? i : pic.th + (i - pic.th) / pic.ratio;
     g.strokeStyle = c.grid; g.strokeRect(ox + 0.5, oy + 0.5, s, s);
     g.setLineDash([2, 3]); g.beginPath(); g.moveTo(X(-60), Y(-60)); g.lineTo(X(0), Y(0)); g.stroke(); g.setLineDash([]);
+    if (pic.gate) { // where it opens (Leo 2026-10-27 picked the line over a light)
+      const x = Math.round(X(Math.max(-60, pic.th))) + 0.5;
+      g.strokeStyle = c.text; g.globalAlpha = 0.5; g.beginPath(); g.moveTo(x, oy); g.lineTo(x, oy + s); g.stroke(); g.globalAlpha = 1;
+    }
     g.strokeStyle = c.curve; g.lineWidth = 1.5; g.beginPath();
     for (let i = -60; i <= 0; i++) { if (i > -60) g.lineTo(X(i), Y(out(i))); else g.moveTo(X(i), Y(out(i))); }
     g.stroke();
     g.fillStyle = c.mark; g.beginPath(); g.arc(X(Math.max(-60, pic.th)), Y(out(Math.max(-60, pic.th))), 3, 0, Math.PI * 2); g.fill();
     if (live?.inDb != null && live.inDb > -60) { // where the signal sits right now
       const i = Math.min(0, live.inDb);
-      g.fillStyle = c.dot; g.beginPath(); g.arc(X(i), Y(out(i)), 3.5, 0, Math.PI * 2); g.fill();
+      // on a gate, green while it's open
+      g.fillStyle = pic.gate && i >= pic.th ? c.open ?? c.dot : c.dot; g.beginPath(); g.arc(X(i), Y(out(i)), 3.5, 0, Math.PI * 2); g.fill();
     }
     g.fillStyle = c.text; g.font = "11px -apple-system, system-ui, sans-serif";
     const tx = ox + s + 10;

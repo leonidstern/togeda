@@ -1,7 +1,8 @@
 // The picture on a plug-in device (pluginPicture.ts draws it). On an EQ a
 // click picks the nearest band, whose knobs the device then shows. With
 // `live` (a compressor or gate running here) it redraws each frame while
-// the signal moves: the dot on the curve and the squash bar.
+// the signal moves: the dot on the curve (green while a gate is open) and
+// a compressor's squash bar.
 
 import { useEffect, useRef } from "react";
 import { describe, draw, type Live, type Picture } from "./pluginPicture";
@@ -25,7 +26,7 @@ export function FxPicture({ pic, sel, onBand, live }: { pic: Picture; sel: numbe
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     draw(g, r.width, r.height, pic, sel, {
       curve: token("--color-accent"), grid: token("--color-seg"), text: token("--color-text3"),
-      dot: token("--color-text"), disp: token("--color-lane"), mark: token("--color-yellow"), gr: token("--color-orange"),
+      dot: token("--color-text"), disp: token("--color-lane"), mark: token("--color-yellow"), gr: token("--color-orange"), open: token("--color-green"),
     }, now);
   };
   const paintRef = useRef(paint);
