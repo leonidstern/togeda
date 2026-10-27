@@ -1,4 +1,6 @@
+#include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstring>
 #include <vector>
 
@@ -91,6 +93,12 @@ public:
         std::memcpy(&g, s.data(), 4);
         gain_ = g;
         long_ = s[4] != 0;
+        return true;
+    }
+    // Test Gain meters its cut as gain reduction (dB), like a compressor.
+    bool meter(float& raw) override {
+        if (delay_) return false;
+        raw = std::min(0.0f, 20.0f * std::log10(std::max(gain_.load() * 2.0f, 1e-6f)));
         return true;
     }
     bool hasEditor() override { return false; }

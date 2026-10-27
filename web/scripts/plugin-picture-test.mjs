@@ -62,6 +62,10 @@ ok("compressor: threshold and ratio", comp?.kind === "dyn" && comp.th === -20 &&
 ok("compressor: four main knobs", comp?.knobs.map((p) => p.name).join() === "Threshold,Ratio,Attack,Release");
 const noRatio = picture("dyn", [P("Threshold", "-30 dB"), P("Head Room", "5 dB"), P("Master Gain", "0 dB")]);
 ok("no ratio: a sketch, marked approx.", noRatio?.approx === true && noRatio.ratio === 4);
+ok("compressor: its makeup, so out minus in can tell the squash apart", comp?.mk === 3 && comp.gate === false);
+const gate = picture(kindOf("", "Noise Gate"), [P("Threshold", "-40 dB"), P("Attack", "0.5 ms"), P("Hold", "20 ms"), P("Release", "120 ms")], "Noise Gate");
+ok("gate: no ratio, hold on its knobs, not marked approx.", gate?.kind === "dyn" && gate.gate && !gate.approx && gate.knobs.map((p) => p.name).join() === "Threshold,Attack,Hold,Release",
+  JSON.stringify(gate?.knobs.map((p) => p.name)));
 ok("a threshold and attack say compressor without a name", picture(null, [P("Threshold", "-10 dB"), P("Attack", "5 ms")])?.kind === "dyn");
 
 const clap = picture(kindOf("audio-effect|delay|stereo", "Test CLAP Delay"), [P("Delay", "1.000 s")]);
