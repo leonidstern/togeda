@@ -338,7 +338,7 @@ function buildScene(): Scene {
       usedBy.set(p.clip.id, list);
       out.push({
         key, clipId: p.clip.id, row: rowOf.get(t.id)!, s: p.s, e: p.e,
-        name: `${p.section.key === "all" ? "" : `${p.section.name} · `}${lane.name}${lane.by ? ` ${lane.by}` : ""}`,
+        name: `${p.section.key === "all" ? "" : `${p.section.name} · `}${lane.name}${lane.by ? ` · ${lane.by}` : ""}`,
         color: trackColor(t), muted: t.mute, pending: missing(p.clip.blob),
         wave: wave(p.clip, p.s), ring: ring(key), tag: null, editable: false,
       });

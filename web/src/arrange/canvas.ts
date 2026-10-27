@@ -94,6 +94,15 @@ export class ArrangeCanvas {
     const face = ck.Typeface.MakeTypefaceFromData(typeface);
     this.font = new ck.Font(face, 11);
     this.smallFont = new ck.Font(face, 10);
+    // Glyphs placed at their exact advances, not whole 10 or 11 px pixels: the
+    // canvas is drawn at 2x on Retina, so rounded advances showed as uneven
+    // letter spacing ("Leonid" with gaps). Light hinting keeps the shapes.
+    for (const f of [this.font, this.smallFont]) {
+      f.setSubpixel(true);
+      f.setLinearMetrics(true);
+      f.setHinting(ck.FontHinting.Slight);
+      f.setEdging(ck.FontEdging.AntiAlias);
+    }
   }
 
   static async create(el: HTMLCanvasElement): Promise<ArrangeCanvas> {
