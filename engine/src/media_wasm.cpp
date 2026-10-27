@@ -201,6 +201,23 @@ EMSCRIPTEN_KEEPALIVE float* media_warp(int src, double size, uint32_t outRate, c
     return result;
 }
 
+// A warped clip at the project tempo (web/src/arrange/warp.ts): plays
+// interleaved `src` at `speed` source frames per output frame, mode 0 Complex
+// or 1 Re-Pitch. Returns a malloc'ed interleaved buffer (free with _free) and
+// its length in *frames, or null after calling onError.
+EMSCRIPTEN_KEEPALIVE float* media_speed(const float* src, int frames, uint32_t channels, uint32_t rate, double speed,
+                                        int mode, uint32_t* outFrames) {
+    auto out = renderSpeed(src, size_t(frames), channels, rate, speed, mode == 1 ? WarpMode::Repitch : WarpMode::Complex);
+    if (out.empty()) {
+        js_error("could not warp this audio");
+        return nullptr;
+    }
+    *outFrames = uint32_t(out.size() / channels);
+    auto* result = static_cast<float*>(std::malloc(out.size() * sizeof(float)));
+    if (result) std::memcpy(result, out.data(), out.size() * sizeof(float));
+    return result;
+}
+
 // 24-bit FLAC for recorded takes (ENG-80).
 EMSCRIPTEN_KEEPALIVE FlacEncoder* media_flac_new(uint32_t rate, uint32_t channels) {
     return new FlacEncoder(rate, channels);

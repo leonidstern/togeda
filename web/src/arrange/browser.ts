@@ -10,7 +10,7 @@ import { RATE, type Media } from "./media";
 import { fadeGain, type FadeShape, type Model } from "./model";
 import type { BridgeClient } from "./bridge/client";
 
-export type Section = "project" | "recordings" | "library" | "plugins" | "places";
+export type Section = "projects" | "project" | "recordings" | "library" | "plugins" | "places";
 
 /** dataTransfer types for drags out of the panel (main.tsx reads them on drop). */
 export const DRAG = {

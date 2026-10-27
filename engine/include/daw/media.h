@@ -224,6 +224,20 @@ struct WarpPoint {
 std::vector<float> renderWarp(const float* src, size_t srcFrames, uint32_t channels, uint32_t rate,
                               const std::vector<WarpPoint>& map);
 
+// ---------- Warped clips at the project tempo (ENG-81, step 1) ----------
+
+// Complex keeps the pitch (Signalsmith Stretch); Repitch changes pitch with
+// the speed, like tape. Values match the web app's mode codes.
+enum class WarpMode { Complex = 0, Repitch = 1 };
+
+// Plays the whole interleaved source at `speed` source frames per output
+// frame (a 92 BPM loop in a 120 BPM project: 120 / 92), from source frame 0.
+// Output frame k is source time k * speed; the length is
+// ceil(srcFrames / speed). Returns interleaved float, or empty for a speed
+// outside 1/8..8 or an output over kMaxSeconds.
+std::vector<float> renderSpeed(const float* src, size_t srcFrames, uint32_t channels, uint32_t rate, double speed,
+                               WarpMode mode);
+
 // ---------- Latency calibration (ENG-76, ENG-77) ----------
 
 // Three 2 s logarithmic sweeps, each after 0.5 s of silence, then 1 s of

@@ -48,10 +48,10 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
   const audio = clip.blob ? media.get(clip.blob) : undefined;
   const fades = draft.fades ?? fadesOf(clip, audio?.frames);
   const gainDb = draft.gainDb ?? clip.gainDb;
-  const s = span.s, e = span.s + model.framesToTicks(span.n);
+  const s = span.s, e = span.s + model.srcToTicks(clip, span.n);
   // The view: the clip, plus a tenth of it (at least a beat) on either side.
-  const pad = Math.max((clip.span.n ? model.framesToTicks(clip.span.n) : PPQ) * 0.1, PPQ);
-  const v0 = Math.max(0, clip.span.s - pad), v1 = clip.span.s + model.framesToTicks(clip.span.n) + pad;
+  const pad = Math.max((clip.span.n ? model.srcToTicks(clip, clip.span.n) : PPQ) * 0.1, PPQ);
+  const v0 = Math.max(0, clip.span.s - pad), v1 = clip.span.s + model.srcToTicks(clip, clip.span.n) + pad;
 
   const geom = () => {
     const w = box.current?.clientWidth ?? 1, h = box.current?.clientHeight ?? 1;
@@ -112,7 +112,7 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
         const gain = dbToGain(gainDb);
         for (let px = 0; px < w; px++) {
           const t0 = v0 + (px / w) * (v1 - v0), t1 = v0 + ((px + 1) / w) * (v1 - v0);
-          const f0 = span.o + model.ticksToFrames(t0 - s), f1 = span.o + model.ticksToFrames(t1 - s);
+          const f0 = span.o + model.ticksToSrc(clip, t0 - s), f1 = span.o + model.ticksToSrc(clip, t1 - s);
           if (f1 <= 0 || f0 >= audio.frames) continue;
           const i0 = Math.max(0, Math.floor(f0 / wave.perPeak)), i1 = Math.min(wave.peaks.length - 1, Math.floor(f1 / wave.perPeak));
           let p = 0;
@@ -142,7 +142,7 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
 
       // Fades: a dark wedge and its curve, a handle on top.
       const len = e - s;
-      const fin = Math.min(model.framesToTicks(fades[0]), len), fout = Math.min(model.framesToTicks(fades[1]), len);
+      const fin = Math.min(model.srcToTicks(clip, fades[0]), len), fout = Math.min(model.srcToTicks(clip, fades[1]), len);
       const curve = (x0: number, x1: number, rising: boolean, shape: FadeShape) => {
         g.beginPath();
         for (let i = 0; i <= 24; i++) {
@@ -250,7 +250,7 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
   const hitTest = (px: number, py: number): Grab | null => {
     const { x, top, bottom, gainY } = geom();
     const len = e - s;
-    const fin = Math.min(model.framesToTicks(fades[0]), len), fout = Math.min(model.framesToTicks(fades[1]), len);
+    const fin = Math.min(model.srcToTicks(clip, fades[0]), len), fout = Math.min(model.srcToTicks(clip, fades[1]), len);
     if (Math.abs(py - top) <= 8 && Math.abs(px - x(s + fin)) <= 8) return "fade-in";
     if (Math.abs(py - top) <= 8 && Math.abs(px - x(e - fout)) <= 8) return "fade-out";
     for (const [x0, x1, shape, k] of [[x(s), x(s + fin), fades[2], "curve-in"], [x(e - fout), x(e), fades[3], "curve-out"]] as const) {
@@ -283,12 +283,12 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
     if (!gb) { cv.current!.style.cursor = editable ? cursorFor(hitTest(px, py)) : "default"; return; }
     gb.moved = true;
     const { tick, top, bottom } = geom();
-    const t = tick(px), o = clip.span, oe = o.s + model.framesToTicks(o.n);
-    const len = model.framesToTicks(o.n);
+    const t = tick(px), o = clip.span, oe = o.s + model.srcToTicks(clip, o.n);
+    const len = model.srcToTicks(clip, o.n);
     if (gb.kind === "fade-in" || gb.kind === "fade-out") {
-      const other = model.framesToTicks(gb.kind === "fade-in" ? fades[1] : fades[0]);
+      const other = model.srcToTicks(clip, gb.kind === "fade-in" ? fades[1] : fades[0]);
       const ticks = clamp(gb.kind === "fade-in" ? t - o.s : oe - t, 0, len - other);
-      const f = model.ticksToFrames(ticks);
+      const f = model.ticksToSrc(clip, ticks);
       setDraft({ fades: gb.kind === "fade-in" ? [f, fades[1], fades[2], fades[3]] : [fades[0], f, fades[2], fades[3]] });
     } else if (gb.kind === "curve-in" || gb.kind === "curve-out") {
       // Up: a fast start, down: a slow one (Shift: finer); near straight is straight.
@@ -301,12 +301,12 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
       setDraft({ gainDb: Math.round(clamp(db, GAIN_MIN, GAIN_MAX) * 10) / 10 });
     } else if (gb.kind === "start") {
       // As the timeline's edge trim: not before the source's first sample (PUX-65).
-      const minS = o.s - model.framesToTicks(o.o);
+      const minS = o.s - model.srcToTicks(clip, o.o);
       const ns = Math.min(oe - PPQ / 8, Math.max(minS, app.snap(t, ev.shiftKey)));
-      const cut = model.ticksToFrames(ns - o.s);
+      const cut = model.ticksToSrc(clip, ns - o.s);
       setDraft({ span: { ...o, s: ns, o: o.o + cut, n: o.n - cut } });
     } else {
-      let n = Math.max(model.ticksToFrames(PPQ / 8), model.ticksToFrames(app.snap(t, ev.shiftKey) - o.s));
+      let n = Math.max(model.ticksToSrc(clip, PPQ / 8), model.ticksToSrc(clip, app.snap(t, ev.shiftKey) - o.s));
       if (audio) n = Math.min(n, audio.frames - o.o); // not past the end of the source
       setDraft({ span: { ...o, n } });
     }
