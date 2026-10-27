@@ -76,7 +76,7 @@ export class Media {
    */
   useEngineCopy(hash: string, version: number, channels: Float32Array[]) {
     const a = this.audio.get(hash);
-    if (a && a.version === version) a.channels = channels;
+    if (a && a.version === version) { a.channels = channels; this.notify(hash); }
   }
 
   /** A warped clip's render (./warp.ts): playable by its key like a source, but not a file. */
@@ -148,11 +148,19 @@ export class Media {
   async importFiles(files: File[]): Promise<MediaInfo[]> {
     const out: MediaInfo[] = [];
     for (const r of await this.pipe.importFiles(files)) {
-      if ("error" in r) { console.warn("import failed", r.file.name, r.error); continue; }
+      if ("error" in r) {
+        console.warn("import failed", r.file.name, r.error);
+        for (const cb of this.failedListeners) cb(r.file.name, r.error);
+        continue;
+      }
       out.push(await this.added(r.meta));
     }
     return out;
   }
+
+  private failedListeners: ((name: string, error: string) => void)[] = [];
+  /** A file that couldn't be imported (importFiles skips it), with the reason. */
+  onImportFailed(cb: (name: string, error: string) => void) { this.failedListeners.push(cb); }
 
   /** One file, throwing with the reason when it can't be imported. */
   async importFile(file: File): Promise<MediaInfo> {

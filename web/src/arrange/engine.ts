@@ -55,6 +55,7 @@ export type DawArrange = {
   _daw_set_tempo(bpm: number, num: number, den: number): void;
 };
 
+const COPY_SLICE = 1 << 20; // samples per slice when a long file goes into the engine heap (a few ms)
 export const dbToGain = (db: number) => (db <= -60 ? 0 : Math.pow(10, db / 20));
 
 export type LocalPlayState = {
@@ -171,6 +172,7 @@ export class Engine {
   // Sources by hash: the engine copy of the newest version media has.
   private sources = new Map<string, { version: number; id: number }>();
   private refused = new Set<string>(); // `hash#version` the heap had no room for; retried after a free
+  private copying = new Set<string>(); // `hash#version` going into the heap a slice at a time
   private fullListeners = new Set<() => void>();
   /** Called when the engine runs out of memory for audio (once until memory is freed). */
   onMemoryFull(f: () => void): () => void { this.fullListeners.add(f); return () => this.fullListeners.delete(f); }
@@ -198,7 +200,7 @@ export class Engine {
       this.refused.clear();
     }
     const key = `${hash}#${a.version}`;
-    if (this.refused.has(key)) return -1;
+    if (this.refused.has(key) || this.copying.has(key)) return -1;
     const id = this.mod._daw_source_new(a.frames, a.channels.length);
     if (id < 0) {
       // Near the 2 GB ceiling it is memory (ENG-69); otherwise log it, but don't blame memory.
@@ -209,14 +211,39 @@ export class Engine {
       this.refused.add(key);
       return -1;
     }
+    if (a.frames * a.channels.length > COPY_SLICE) { // a long file: copy it in slices, play it once it is in
+      this.copying.add(key);
+      void this.copyIn(media, hash, a, id).finally(() => this.copying.delete(key));
+      return -1;
+    }
     const base = this.mod._daw_source_data(id) >>> 2;
     const heap = this.mod.HEAPF32; // read after the allocation: memory may have grown
     a.channels.forEach((ch, c) => heap.set(ch, base + c * a.frames));
-    // One copy of the audio: media reads the engine's from now on. Views on
-    // shared memory stay valid when the heap grows.
-    media.useEngineCopy(hash, a.version, a.channels.map((_, c) => heap.subarray(base + c * a.frames, base + (c + 1) * a.frames)));
-    this.sources.set(hash, { version: a.version, id });
+    this.adopt(media, hash, a, id);
     return id;
+  }
+
+  // Copying a long file in one go held the page up (about half a second for
+  // 30 MB of WAV), so it goes in slices between frames.
+  private async copyIn(media: Media, hash: string, a: { version: number; frames: number; channels: Float32Array[] }, id: number) {
+    const base = this.mod!._daw_source_data(id) >>> 2;
+    for (let c = 0; c < a.channels.length; c++)
+      for (let f = 0; f < a.frames; f += COPY_SLICE) {
+        await new Promise((ok) => setTimeout(ok));
+        if (!this.mod) return;
+        // Read each time: memory may have grown.
+        this.mod.HEAPF32.set(a.channels[c].subarray(f, Math.min(a.frames, f + COPY_SLICE)), base + c * a.frames + f);
+      }
+    if (media.get(hash)?.version !== a.version || this.sources.has(hash)) { this.mod?._daw_source_free(id); return; }
+    this.adopt(media, hash, a, id);
+  }
+
+  // One copy of the audio: media reads the engine's from now on (and redraws).
+  // Views on shared memory stay valid when the heap grows.
+  private adopt(media: Media, hash: string, a: { version: number; frames: number; channels: Float32Array[] }, id: number) {
+    const heap = this.mod!.HEAPF32, base = this.mod!._daw_source_data(id) >>> 2;
+    this.sources.set(hash, { version: a.version, id });
+    media.useEngineCopy(hash, a.version, a.channels.map((_, c) => heap.subarray(base + c * a.frames, base + (c + 1) * a.frames)));
   }
 
   /**

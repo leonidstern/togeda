@@ -71,7 +71,35 @@ export type Hit =
   | { area: "lane"; tick: number; row: number | null; clip: DrawClip | null; part: "body" | "left" | "right" | "fade-in" | "fade-out" | "curve-in" | "curve-out" | null };
 
 type WavePaths = { outer: Path; inner: Path; sx: number; line: boolean };
-const rmsCache = new WeakMap<Float32Array, Float32Array>();
+// Loudness per overview bin, by decoded file; null while it is being made.
+const rmsCache = new WeakMap<Float32Array, Float32Array | null>();
+
+/**
+ * Loudness (RMS) per overview bin, both channels, a slice at a time so a long
+ * file never holds up the page (a 1 GB file is about a second of work).
+ * `per` is frames per bin and needn't be whole (files not at 48 kHz).
+ */
+async function makeRms(pcm: Float32Array[], per: number): Promise<Float32Array> {
+  const n = pcm[0].length, bins = Math.ceil(n / per), r = new Float32Array(bins);
+  const STEP = 1 << 21; // frames per slice, a few ms
+  for (let start = 0; start < bins;) {
+    const end = Math.min(bins, start + Math.max(1, Math.floor(STEP / per)));
+    for (const ch of pcm)
+      for (let i = start; i < end; i++) {
+        const e = Math.min(n, Math.floor((i + 1) * per));
+        let sq = 0;
+        for (let f = Math.floor(i * per); f < e; f++) { const v = ch[f]; sq += v * v; }
+        r[i] += sq;
+      }
+    for (let i = start; i < end; i++) {
+      const k = (Math.min(n, Math.floor((i + 1) * per)) - Math.floor(i * per)) * pcm.length;
+      r[i] = k > 0 ? Math.sqrt(r[i] / k) : 0;
+    }
+    start = end;
+    if (start < bins) await new Promise((ok) => setTimeout(ok));
+  }
+  return r;
+}
 
 /** A fill dark enough that its title needs light text (indigo velvet). */
 const dark = (c: string) => {
@@ -287,19 +315,13 @@ export class ArrangeCanvas {
     c.restore();
   }
 
-  /** Loudness (RMS) per overview bin, both channels, made once per decoded file. */
-  private rmsOf(pcm: Float32Array[], per: number): Float32Array {
-    let r = rmsCache.get(pcm[0]);
-    if (r) return r;
-    const n = pcm[0].length;
-    r = new Float32Array(Math.ceil(n / per));
-    for (let i = 0; i < r.length; i++) {
-      let sq = 0, k = 0;
-      for (const ch of pcm) for (let f = i * per; f < Math.min(n, (i + 1) * per); f++) { sq += ch[f] * ch[f]; k++; }
-      r[i] = k ? Math.sqrt(sq / k) : 0;
-    }
-    rmsCache.set(pcm[0], r);
-    return r;
+  /** Loudness per overview bin (makeRms), or null until it is made; a redraw follows. */
+  private rmsOf(pcm: Float32Array[], per: number): Float32Array | null {
+    const key = pcm[0];
+    if (rmsCache.has(key)) return rmsCache.get(key)!;
+    rmsCache.set(key, null);
+    void makeRms(pcm, per).then((r) => { rmsCache.set(key, r); this.onSettled(); });
+    return null;
   }
 
   // The waveform as Leo picked (design B, 2026-10-27): zoomed out, a light
@@ -315,7 +337,8 @@ export class ArrangeCanvas {
     // visible part, in 1024 px steps so scrolling rebuilds it now and then.
     const a0 = line ? Math.floor(Math.max(0, -x0) / 1024) * 1024 : 0;
     const a1 = line ? Math.min(width, Math.ceil(Math.max(0, view.width - x0) / 1024) * 1024 + 1024) : Math.min(Math.ceil(width), 20000);
-    const sig = `${clip.s}|${clip.e}|${wv.frameAtS}|${height}|${wv.peaks.length}|${wv.gain}|${line}|${!!wv.pcm}|${a0}|${a1}`;
+    const rms = !line && wv.pcm?.length ? this.rmsOf(wv.pcm, wv.perPeak) : null;
+    const sig = `${clip.s}|${clip.e}|${wv.frameAtS}|${height}|${wv.peaks.length}|${wv.gain}|${line}|${!!wv.pcm}|${!!rms}|${a0}|${a1}`;
     const cached = this.waves.get(clip.key);
     if (cached && cached.sig === sig) {
       if (cached.px === view.pxPerTick) return { ...cached, sx: 1 };
@@ -358,7 +381,6 @@ export class ArrangeCanvas {
       }
     } else {
       const mid = height / 2, amp = mid * 0.95;
-      const rms = wv.pcm?.length ? this.rmsOf(wv.pcm, wv.perPeak) : null;
       const top: number[] = [], loud: number[] = [];
       for (let x = a0; x <= a1; x++) {
         const f0 = wv.frameAtS + x * framesPerPx, f1 = f0 + Math.max(framesPerPx, wv.perPeak);
