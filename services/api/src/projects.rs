@@ -62,7 +62,7 @@ async fn user_opt(state: &AppState, headers: &HeaderMap) -> Result<Option<String
         .map_err(|_| ApiError(StatusCode::UNAUTHORIZED, "sign in"))
 }
 
-async fn user(state: &AppState, headers: &HeaderMap) -> Result<String> {
+pub(crate) async fn user(state: &AppState, headers: &HeaderMap) -> Result<String> {
     user_opt(state, headers)
         .await?
         .ok_or(ApiError(StatusCode::UNAUTHORIZED, "sign in"))
@@ -451,7 +451,7 @@ pub async fn add_member(
 }
 
 /// 128 random bits from the OS.
-fn getrandom(out: &mut [u8; 16]) {
+pub(crate) fn getrandom(out: &mut [u8; 16]) {
     use std::io::Read;
     if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
         if f.read_exact(out).is_ok() {
