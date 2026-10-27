@@ -7,6 +7,10 @@
 
 namespace bridge {
 
+namespace {
+constexpr double kBypassFadeSeconds = 0.01;  // on/off crossfade, short enough to feel instant
+}  // namespace
+
 Slot::~Slot() {
     if (plugin) plugin->closeEditor();
 }
@@ -124,26 +128,45 @@ void Chain::process(std::vector<uint8_t>& block) {
                 s->plugin->reset();
                 for (auto& d : s->delay) std::fill(d.begin(), d.end(), 0.0f);
                 s->delayPos = 0;
+                s->mix = -1;
             }
         }
+        float* ch[2] = {left, right};
+        const float step = float(1.0 / (rate_ * kBypassFadeSeconds));
         for (auto& s : slots_) {
-            if (!s->bypass) {
-                s->plugin->process(left, right, h.frames, time);
-                continue;
-            }
-            if (s->latency == 0) continue;
-            const size_t n = s->delay[0].size();
-            float* ch[2] = {left, right};
+            const float target = s->bypass ? 0.0f : 1.0f;
+            if (s->mix < 0) s->mix = target;
+            // The dry signal, delayed by the slot's latency so it lines up with the
+            // processed one. Kept running so either side of a fade is ready.
             for (int c = 0; c < 2; ++c) {
+                auto& dry = s->dry[c];
+                if (dry.size() < size_t(h.frames)) dry.resize(size_t(kMaxFrames));
+                if (s->latency == 0) {
+                    std::memcpy(dry.data(), ch[c], size_t(h.frames) * sizeof(float));
+                    continue;
+                }
+                const size_t n = s->delay[c].size();
                 size_t w = s->delayPos;
                 for (int i = 0; i < h.frames; ++i) {
-                    const float x = ch[c][i];
-                    ch[c][i] = s->delay[c][(w + 1) % n];  // written `latency` frames ago
-                    s->delay[c][w] = x;
+                    dry[size_t(i)] = s->delay[c][(w + 1) % n];  // written `latency` frames ago
+                    s->delay[c][w] = ch[c][i];
                     w = (w + 1) % n;
                 }
             }
-            s->delayPos = (s->delayPos + size_t(h.frames)) % n;
+            if (s->latency > 0) s->delayPos = (s->delayPos + size_t(h.frames)) % s->delay[0].size();
+
+            if (s->mix == 0 && target == 0) {  // off
+                for (int c = 0; c < 2; ++c) std::memcpy(ch[c], s->dry[c].data(), size_t(h.frames) * sizeof(float));
+                continue;
+            }
+            s->plugin->process(left, right, h.frames, time);
+            if (s->mix == 1 && target == 1) continue;  // on
+            float m = s->mix;
+            for (int i = 0; i < h.frames; ++i) {
+                m = target > m ? std::min(target, m + step) : std::max(target, m - step);
+                for (int c = 0; c < 2; ++c) ch[c][i] = s->dry[c][size_t(i)] + (ch[c][i] - s->dry[c][size_t(i)]) * m;
+            }
+            s->mix = m;
         }
         latency = epochLatency_;
     }

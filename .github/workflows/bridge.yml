@@ -1,6 +1,8 @@
 # DAW Bridge (bridge/): the core's end-to-end test on Linux with the built-in
-# test plug-ins, and on macOS the app, the same test against Apple's own Audio
-# Units, and a zipped "DAW Bridge.app" to download from the run.
+# test plug-ins, the VST3 SDK's sample delay and our test CLAP, and on macOS
+# the app, the same test against Apple's own Audio Units too, and a zipped
+# "DAW Bridge.app" to download from the run (Developer ID signed and
+# notarized when the signing secrets are set).
 name: Bridge
 
 on:
@@ -22,7 +24,11 @@ jobs:
       - run: sudo apt-get install -y ninja-build
       - run: cmake -S bridge -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build
-      - run: node bridge/tests/bridge-e2e.mjs build/daw-bridge-headless test
+      - run: bridge/tests/build-vst3-sample.sh "$RUNNER_TEMP/vst3"
+      - run: node bridge/tests/bridge-e2e.mjs build/daw-bridge-headless vst3,clap,test
+        env:
+          DAW_BRIDGE_VST3_PATH: ${{ runner.temp }}/vst3
+          DAW_BRIDGE_CLAP_PATH: ${{ github.workspace }}/build/test-clap
 
   macos:
     runs-on: macos-14
@@ -33,16 +39,105 @@ jobs:
       - run: brew list ninja >/dev/null 2>&1 || brew install ninja
       - name: Build (universal, macOS 12 and later)
         run: cmake -S bridge -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 && cmake --build build
-      - name: End-to-end with Apple's AUDelay and AUPeakLimiter
-        run: node bridge/tests/bridge-e2e.mjs build/daw-bridge-headless au,test
-      - name: Sign (ad hoc) and zip
+      - run: bridge/tests/build-vst3-sample.sh "$RUNNER_TEMP/vst3"
+      - name: End-to-end with Apple's AUDelay and AUPeakLimiter, the VST3 sample delay and our test CLAP
+        run: node bridge/tests/bridge-e2e.mjs build/daw-bridge-headless au,vst3,clap,test
+        env:
+          DAW_BRIDGE_VST3_PATH: ${{ runner.temp }}/vst3
+          DAW_BRIDGE_CLAP_PATH: ${{ github.workspace }}/build/test-clap
+      - name: Window screenshots (light, dark; waiting, connected)
+        run: |
+          mkdir -p shots
+          for look in light dark; do for state in waiting connected; do
+            DAW_BRIDGE_APPEARANCE=$look DAW_BRIDGE_SNAPSHOT_STATE=$state DAW_BRIDGE_SNAPSHOT="$PWD/shots/bridge-$state-$look.png" \
+              perl -e 'alarm 60; exec { $ARGV[0] } @ARGV or die "exec: $!"' "build/DAW Bridge.app/Contents/MacOS/DAW Bridge"
+          done; done
+          ls -l shots
+          test "$(ls shots/*.png | wc -l)" -eq 4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DAW-Bridge-screens
+          path: shots
+          retention-days: 30
+
+      - name: Sign (ad hoc)
         run: |
           APP="build/DAW Bridge.app"
           strip -x "$APP/Contents/MacOS/DAW Bridge"
           codesign --force --deep --sign - "$APP"
           codesign --verify --deep --strict --verbose=2 "$APP"
+
+      # Same secrets as the Session plug-in (o11-session); without them the app
+      # stays ad hoc signed and Gatekeeper asks before the first open.
+      - name: Are there Developer ID secrets?
+        id: devid
+        env:
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          if [ -n "$MACOS_CERT_P12" ] && [ -n "$MACOS_CERT_PASSWORD" ] && [ -n "$APPLE_ID" ] && [ -n "$APPLE_TEAM_ID" ] && [ -n "$APPLE_APP_PASSWORD" ]; then
+            echo "notarize=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "notarize=false" >> "$GITHUB_OUTPUT"
+            echo "No Developer ID secrets: the app stays ad hoc signed and isn't notarized."
+          fi
+
+      - name: Sign with Developer ID, notarize and staple
+        if: steps.devid.outputs.notarize == 'true'
+        env:
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          APP="build/DAW Bridge.app"
+          KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(openssl rand -base64 24)"
+          echo "$MACOS_CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/cert.p12" -P "$MACOS_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
+          rm -f "$RUNNER_TEMP/cert.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" >/dev/null
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          IDENTITY=$(security find-identity -v -p codesigning "$KEYCHAIN" | grep "Developer ID Application" | head -1 | sed -E 's/.*"(.*)".*/\1/')
+          if [ -z "$IDENTITY" ]; then echo "MACOS_CERT_P12 has no Developer ID Application certificate"; exit 1; fi
+
+          codesign --force --deep --options runtime --timestamp \
+            --entitlements bridge/src/mac/DawBridge.entitlements --sign "$IDENTITY" "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+
+          ditto -c -k --keepParent "$APP" "$RUNNER_TEMP/notarize.zip"
+          xcrun notarytool submit "$RUNNER_TEMP/notarize.zip" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" \
+            --password "$APPLE_APP_PASSWORD" --wait --output-format json > "$RUNNER_TEMP/notarize.json" || true
+          cat "$RUNNER_TEMP/notarize.json"
+          STATUS=$(plutil -extract status raw "$RUNNER_TEMP/notarize.json" 2>/dev/null || echo unknown)
+          if [ "$STATUS" != "Accepted" ]; then
+            echo "Notarization: $STATUS"
+            ID=$(plutil -extract id raw "$RUNNER_TEMP/notarize.json" 2>/dev/null || true)
+            if [ -n "$ID" ]; then
+              xcrun notarytool log "$ID" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" || true
+            fi
+            exit 1
+          fi
+          xcrun stapler staple "$APP"
+          xcrun stapler validate "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          spctl --assess --type execute --verbose=2 "$APP"
+
+      - name: Remove the signing keychain
+        if: always() && steps.devid.outputs.notarize == 'true'
+        run: security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
+
+      - name: Zip
+        run: |
           mkdir -p dist
-          ditto -c -k --keepParent "$APP" "dist/DAW-Bridge-macos.zip"
+          ditto -c -k --keepParent "build/DAW Bridge.app" "dist/DAW-Bridge-macos.zip"
       - uses: actions/upload-artifact@v4
         with:
           name: DAW-Bridge-macos

@@ -203,6 +203,18 @@ export class Media {
     return out;
   }
 
+  /** One file, throwing with the reason when it can't be imported. */
+  async importFile(file: File): Promise<MediaInfo> {
+    const [r] = await this.pipe.importFiles([file]);
+    if (!r || "error" in r) throw new Error(r && "error" in r ? r.error : "import failed");
+    return this.added(r.meta);
+  }
+
+  /** A warped clip rendered at its stretched length (MediaPipeline.importWarped). */
+  async importWarped(blob: Blob, map: number[], name: string, onProgress?: (done: number) => void): Promise<MediaInfo> {
+    return this.added(await this.pipe.importWarped(blob, map, name, onProgress));
+  }
+
   /** A recorded take, already imported by the recorder. */
   added(meta: Meta): Promise<MediaInfo> {
     this.remember(meta);

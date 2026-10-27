@@ -20,6 +20,7 @@ AGPL code is reading material only.
 | `web/` | Shell: panels and menus (React with React Aria, styled with Tailwind 4; colours in `src/theme.css`), the CanvasKit timeline, sign-in, networking | TypeScript, Vite |
 | `edge/media/` | The only door to R2: token-checked downloads (CD-83), uploads to staging (CD-78), internal routes for media-jobs | TypeScript, Cloudflare Worker |
 | `web/src/media/` | Audio pipeline in the browser: import, upload, cold-open loading, scratch recording | TypeScript |
+| `web/src/arrange/dawproject/` | DAWproject (.dawproject) import: reader, plug-in presets, import report; stretched clips render with Signalsmith Stretch (MIT, vendored in `engine/third_party/signalsmith`) | TypeScript, C++ |
 | `db/migrations/` | Postgres schema, in schema `daw` | SQL |
 | `deploy/` | Staging setup and Railway service configs | |
 
@@ -49,6 +50,11 @@ cargo test                     # relay tests use DATABASE_URL when set
 # Web app (dev server sends COOP/COEP, so SharedArrayBuffer works)
 cd web && cp .env.example .env.local && pnpm install && pnpm dev
 
+# Or only the frontend, against the staging servers (no Postgres, Rust or
+# Emscripten: the engine is copied from staging). Open
+# http://localhost:5173/arrange; staging lets this origin in.
+cd web && pnpm install && pnpm dev:staging
+
 # Whole-stack check in headless Chromium
 cd web && pnpm build && pnpm preview & node scripts/smoke.mjs http://localhost:4173/
 
@@ -75,6 +81,11 @@ RELAY_BIN=services/target/debug/relay node web/scripts/sync-e2e.mjs http://local
 # two-browser test: demo song, playback, clip drag, cursors, takes (relay on :8091);
 # with MEDIA_JOBS_BIN, DAW_MEDIA and MEDIA_TOKEN_SECRET also upload and scratch recording
 RELAY_BIN=services/target/debug/relay node web/scripts/arrange-e2e.mjs http://localhost:4173/
+
+# DAWproject import: the reader on its own, then end to end in the app
+# (a stretched clip rendered by media.wasm, a second browser, one undo)
+cd web && node scripts/dawproject-test.mjs
+RELAY_BIN=services/target/debug/relay node web/scripts/dawproject-e2e.mjs http://localhost:4173/
 ```
 
 The page at `/` is a staging check for now: it shows cross-origin

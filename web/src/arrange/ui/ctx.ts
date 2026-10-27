@@ -12,6 +12,7 @@ import type { Media } from "../media";
 import type { Model, Span, Track } from "../model";
 import type { Collab } from "../collab";
 import type { ExportContext } from "../export";
+import type { ImportReport } from "../dawproject/apply";
 import type { Command } from "../keys";
 
 export type Presence = {
@@ -39,7 +40,7 @@ export type LocalState = {
   scrollY: number;
   sidebar: boolean;
   mixer: boolean;
-  fx: boolean;                               // bottom panel shows the plug-ins of the selected track
+  fx: boolean;                               // Detail View shows the selected track (Track View), else the clip
   clock: "bars" | "time";
   liveVol: Map<string, number>;              // fader drags: heard live, saved on release (ENG-113)
   livePan: Map<string, number>;
@@ -74,17 +75,26 @@ export type Ctx = {
   trackColor: (t: { color: number }) => string;
   personColor: (name: string) => string;
   fmtPos: (tick: number) => string;
+  /** The playhead, in ticks (moves while playing). */
+  playhead: () => number;
+  /** A tick on the arrangement's snap grid (free: no snapping). */
+  snap: (tick: number, free?: boolean) => number;
   audioState: (blob: string | null) => string;
   fxTrouble: (t: Track) => boolean;
   projectName: () => string;
   toast: (text: string) => void;
   toasts: { listen(f: (text: string) => void): () => void };
   exporting: () => ExportContext | null;
+  /** The last DAWproject import's report while its sheet is open. */
+  importReport: () => ImportReport | null;
   commands: Command[];
   act: {
     play(): void; stop(): void; record(): void; toggleLoop(): void; toggleClock(): void;
     setSnap(v: string): void; setTempo(bpm: number): void;
     toggleSidebar(): void; toggleMixer(): void; toggleFx(): void; exportDialog(): void;
+    /** Detail View: the selected clip or the selected track (Shift+Tab). */
+    setDetail(view: "clip" | "track"): void;
+    locate(tick: number): void;
     importFiles(files: File[]): void; addTrack(): void; loadDemo(): void;
     fold(track: string): void; mute(track: string): void; solo(track: string): void; arm(track: string): void;
     audition(key: string): void; openFx(track: string): void; selectTrack(track: string): void;
@@ -98,6 +108,7 @@ export type Ctx = {
     useTake(track: string, section: string, lane: string): void;
     clipGain(db: number): void;
     closeExport(): void;
+    closeImportReport(): void;
     trackMenu(track: string, x: number, y: number): void;
     /** Moves a track before another one, or to the end (null). */
     moveTrack(track: string, before: string | null): void;

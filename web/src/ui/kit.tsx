@@ -29,7 +29,7 @@ export function Push({ primary, danger, small, wide, className, ...p }: ButtonPr
   return <Button {...p} className={cx(pushClass({ primary, danger, small, wide }), className)} />;
 }
 
-const toolClass = "h-7 min-w-8 border-0 rounded-md bg-transparent text-text px-2 inline-flex items-center justify-center gap-[5px] hover:bg-white/8";
+const toolClass = "h-7 min-w-8 border-0 rounded-md bg-transparent text-text px-2 inline-flex items-center justify-center gap-[5px] whitespace-nowrap hover:bg-white/8";
 
 /** Borderless toolbar button. */
 export function Tool({ className, ...p }: ButtonProps & { className?: string }) {

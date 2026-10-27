@@ -21,6 +21,7 @@ constexpr int kMaxFrames = 4096;       // per binary block
 constexpr int kMaxSlots = 16;          // plug-ins per track
 constexpr int kMaxInstances = 128;     // per browser connection (security critique 10)
 constexpr size_t kMaxState = 4u << 20; // plug-in state blob, bytes
+constexpr size_t kMaxSavedParams = 512; // parameter names sent with a state blob
 
 enum BlockType : uint8_t { kAudioIn = 1, kAudioOut = 2 };
 enum BlockFlags : int32_t { kPlaying = 1, kLooping = 2 };

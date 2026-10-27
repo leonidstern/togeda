@@ -262,7 +262,7 @@ async function exportOnce(kind) {
   ok("24-bit PCM at 48 kHz", infos.every((i) => i.rate === 48000 && ((i.code === 1 && i.bits === 24) || (i.code === 3 && i.bits === 32))));
   const info = files.get("Session info.txt").toString("utf8");
   if (SHOTS) await writeFile(`${SHOTS}/Session info.txt`, info);
-  ok("Session info lists tempo, loudness, tracks and notes", /120 BPM, 4\/4/.test(info) && /Integrated: +-?\d+\.\d LUFS/.test(info) && /Vocals are comped/.test(info) && /Pan law/.test(info) && /Sends and returns/.test(info) && /Bass\.wav: A \+?0\.0 dB pre/.test(info), "");
+  ok("Session info lists tempo, loudness, tracks and notes", /120 BPM, 4\/4/.test(info) && /Integrated: +-?\d+\.\d LUFS/.test(info) && /Vocals are comped/.test(info) && /Pan law/.test(info) && /Sends and returns/.test(info) && /Drums\.wav: A \+?0\.0 dB pre/.test(info), "");
   console.log(`stems export: ${(file.length / 1e6).toFixed(1)} MB in ${Date.now() - t0} ms; mix ${summary.loudness.lufs.toFixed(1)} LUFS, TP ${summary.loudness.truePeak.toFixed(1)} dBTP`);
   const mix = await exportOnce("mix");
   const mi = wavInfo(mix.file);

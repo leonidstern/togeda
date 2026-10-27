@@ -35,6 +35,7 @@ type MediaModule = {
   _media_sha256(data: number, size: number, out: number): void;
   _media_import(src: number, size: number, rate: number): number;
   _media_proxy_decode(data: number, size: number, rate: number, ch: number, frames: number): number;
+  _media_warp(src: number, size: number, rate: number, map: number, points: number, ch: number, frames: number): number;
   _media_flac_new(rate: number, channels: number): number;
   _media_flac_add(enc: number, data: number, frames: number): number;
   _media_flac_finish(enc: number, size: number): number;
@@ -320,6 +321,32 @@ async function storeProxy(hash: string, bytes: Uint8Array, rate: number, meta: P
   return true;
 }
 
+// A warped clip rendered from `blob` (media_warp): interleaved float at
+// `rate` and its channel count.
+function warp(blob: Blob, rate: number, map: number[], progress: (d: number) => void): { pcm: Float32Array; channels: number } {
+  const src = nextSource++;
+  sources.set(src, blob);
+  const points = map.length / 2;
+  const mp = mod._malloc(map.length * 8);
+  const out = mod._malloc(8);
+  let error = "";
+  new Float64Array(mod.HEAPU8.buffer, mp, map.length).set(map);
+  current = { onInfo() {}, onPcm() {}, onPeaks() {}, onError: (m) => (error = m), onProgress: progress };
+  try {
+    const p = mod._media_warp(src, blob.size, rate, mp, points, out, out + 4);
+    if (!p) throw new Error(error || "could not render the warped clip");
+    const channels = mod.HEAPU32[out >> 2], frames = mod.HEAPU32[(out >> 2) + 1];
+    const pcm = mod.HEAPF32.slice(p >> 2, (p >> 2) + frames * channels);
+    mod._free(p);
+    return { pcm, channels };
+  } finally {
+    current = null;
+    sources.delete(src);
+    mod._free(mp);
+    mod._free(out);
+  }
+}
+
 function flac(rate: number, channels: number, pcmData: Float32Array): Blob {
   const enc = mod._media_flac_new(rate, channels);
   const block = 65536 * channels;
@@ -374,7 +401,7 @@ function post(reply: Reply, transfer: Transferable[] = []): void {
 // Writes run one at a time (one sync handle owner, ENG-122); reads do not
 // wait behind a long import.
 let chain: Promise<unknown> = Promise.resolve();
-const writes = new Set(["import", "take", "storePeaks", "storeProxy"]);
+const writes = new Set(["import", "take", "warp", "storePeaks", "storeProxy"]);
 
 self.onmessage = (ev: MessageEvent<Request>) => {
   const req = ev.data;
@@ -385,6 +412,11 @@ self.onmessage = (ev: MessageEvent<Request>) => {
           return post(await importBlob(req.id, req.blob, req.name, req.rate, req.hash));
         case "take": {
           const blob = flac(req.rate, req.channels, req.pcm);
+          return post(await importBlob(req.id, blob, req.name, req.rate));
+        }
+        case "warp": {
+          const r = warp(req.blob, req.rate, req.map, (done) => post({ id: req.id, progress: { phase: "decode", done } }));
+          const blob = flac(req.rate, r.channels, r.pcm);
           return post(await importBlob(req.id, blob, req.name, req.rate));
         }
         case "pcm": {

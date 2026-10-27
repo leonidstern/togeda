@@ -1,98 +1,179 @@
-// Bottom panel: clip inspector and takes for the focused section, or the
-// mixer (Alt+M), or the plug-ins of the selected track. The Plug-ins panel
-// is the bridge thread's plain HTML (../bridge/panel.ts); it gets its own
-// element and draws into it.
+// Bottom panel: the Detail View (Leo 2026-10-27, as Live's): Clip View for
+// the selected clip, Track View for the selected track and its plug-ins,
+// switched with Shift+Tab; or the mixer (Alt+M). Takes are chosen in the
+// arrangement's take lanes, not here.
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button, ToggleButton } from "react-aria-components";
 import { useSignal } from "../../ui/store";
-import { Avatar, cx, Push } from "../../ui/kit";
-import { MAX_RETURNS, returnLetter, type Track } from "../model";
+import { cx, fieldClass, Seg } from "../../ui/kit";
+import { MAX_RETURNS, PPQ, returnLetter, type Clip, type FadeShape, type Track } from "../model";
 import { fmtDb, fmtPan } from "../values";
 import { Fader, Pan, panLabel } from "./Controls";
+import { ClipEditor, fadesOf } from "./ClipEditor";
 import { useApp } from "./ctx";
-import { auditionBtn } from "./Headers";
+import { BridgeStatus, TrackView } from "./TrackView";
 import { Sends } from "./Sends";
-import "../bridge/panel.css";
 
-const bottom = "h-[220px] flex-none flex border-t border-line";
 const emptyCls = "empty flex-1 grid place-items-center text-text3";
+const label = "text-text2 text-right";
+const head = "text-[11px] font-semibold text-text2";
+
+// The panel's height: drag its top edge (Live's Detail View resizes too).
+const HEIGHT_KEY = "daw.detailHeight";
+function useHeight(): [number, (h: number) => void] {
+  const [h, setH] = useState(() => {
+    try { return Number(localStorage.getItem(HEIGHT_KEY)) || 300; } catch { return 300; }
+  });
+  return [h, (v) => {
+    const n = Math.round(Math.max(160, Math.min(560, v)));
+    setH(n);
+    try { localStorage.setItem(HEIGHT_KEY, String(n)); } catch { /* private window */ }
+  }];
+}
 
 export function Bottom() {
   const { ui, st } = useApp();
   useSignal(ui);
-  if (st.fx && !st.mixer) return <FxHost key="fx" />;
-  if (st.mixer) return <section id="bottom" key="mixer" className={cx(bottom, "mixer bg-bg gap-1.5 p-2 overflow-x-auto")}><Mixer /></section>;
-  return <section id="bottom" key="clip" className={cx(bottom, "bg-side")}><Inspector /><Takes /></section>;
+  const [height, setHeight] = useHeight();
+  const grip = (ev: React.PointerEvent) => {
+    const y0 = ev.clientY, h0 = height;
+    const move = (e: PointerEvent) => setHeight(h0 + (y0 - e.clientY));
+    const up = () => { removeEventListener("pointermove", move); removeEventListener("pointerup", up); };
+    addEventListener("pointermove", move);
+    addEventListener("pointerup", up);
+  };
+  return (
+    <section id="bottom" className={cx("flex-none flex flex-col border-t border-line relative", st.mixer ? "mixer bg-bg" : "detail bg-side")} style={{ height }}>
+      <div aria-hidden="true" className="absolute inset-x-0 -top-1 h-2 cursor-ns-resize z-10" onPointerDown={grip} />
+      {st.mixer ? <div className="flex-1 min-h-0 flex gap-1.5 p-2 overflow-x-auto"><Mixer /></div> : <Detail />}
+    </section>
+  );
 }
 
-function Inspector() {
-  const { model, st, act, canEdit, trackColor, fmtPos, audioState } = useApp();
+function Detail() {
+  const { st, act, model, trackColor, commands, bridge } = useApp();
+  const view = st.fx ? "track" : "clip";
   const ids = st.selection.map((k) => k.split("@")[0]);
-  const c = ids.length === 1 ? model.clips().find((x) => x.id === ids[0]) : undefined;
-  const box = "inspector w-[260px] flex-none px-3.5 py-3 border-r border-line flex flex-col gap-2.5";
-  if (!c) return <div className={box}><div className={emptyCls}>{st.selection.length > 1 ? `${st.selection.length} clips selected` : "Select a clip to see its details."}</div></div>;
-  const t = model.tracks().find((x) => x.id === c.span.t);
-  const len = model.lengthTicks(c);
+  const clip = ids.length === 1 ? model.clips().find((x) => x.id === ids[0]) : undefined;
+  const track = view === "track"
+    ? model.track(st.selectedTrack)
+    : clip && model.tracks().find((t) => t.id === clip.span.t);
+  const color = track ? trackColor(track) : "#98989d";
+  const tpb = model.ticksPerBar();
+  const chain = track && bridge.chains.get(track.id);
   return (
-    <div className={box}>
-      <h3 className="m-0 text-[13px] font-semibold flex items-center gap-[7px]">
-        <span className="dot size-2 rounded-[3px] flex-none" style={{ background: t ? trackColor(t) : "#888" }} />{c.name}
-      </h3>
-      <div className="form grid grid-cols-[64px_1fr] gap-x-2 gap-y-1.5 text-[12px] items-center [&>span:nth-child(odd)]:text-text2 [&>span:nth-child(odd)]:text-right">
-        <span>Track:</span><span>{t?.name ?? ""}</span>
-        <span>Gain:</span><span><GainField key={c.id} db={c.gainDb} disabled={!canEdit()} onSet={act.clipGain} /> dB</span>
-        <span>Start:</span><span>{fmtPos(c.span.s)}</span>
-        <span>Length:</span><span>{(len / model.ticksPerBar()).toFixed(2)} bars</span>
-        <span>Audio:</span><span>{audioState(c.blob)}</span>
+    <>
+      <div className="h-[38px] flex-none flex items-center gap-3 px-3 border-b border-line bg-head min-w-0">
+        <Seg role="group" aria-label="Detail view">
+          {(["clip", "track"] as const).map((v) => (
+            <Button key={v} id={`detail-${v}`} aria-pressed={view === v} onPress={() => act.setDetail(v)}
+              className={cx("h-6 px-3 rounded-[5px] text-[12px] font-medium", view === v && "bg-sel text-white shadow-[0_1px_1px_rgba(0,0,0,0.3)]")}>
+              {v === "clip" ? "Clip" : "Track"}
+            </Button>
+          ))}
+        </Seg>
+        {view === "clip" && clip && (
+          <>
+            <span className="flex items-center gap-[7px] font-semibold text-[13px] min-w-0"><span className="size-[9px] rounded-[3px] flex-none" style={{ background: color }} /><span className="truncate">{clip.name}</span></span>
+            <span className="text-text2 text-[12px] whitespace-nowrap">on {track?.name ?? "?"}, bars {Math.floor(clip.span.s / tpb) + 1}–{Math.ceil((clip.span.s + model.lengthTicks(clip)) / tpb)}</span>
+            <span className="flex-1" />
+            <Button className="h-[26px] px-2.5 rounded-md text-text2 text-[12px] hover:bg-ctl" onPress={() => commands.find((c) => c.id === "zoom-sel")?.run()}>Zoom to Clip</Button>
+          </>
+        )}
+        {view === "track" && (
+          <>
+            {track && <span className="flex items-center gap-[7px] font-semibold text-[13px] min-w-0"><span className="size-[9px] rounded-[3px] flex-none" style={{ background: color }} /><span className="truncate">{track.name}</span></span>}
+            {track && <span className="text-text2 text-[12px] whitespace-nowrap">{track.fx.length} plug-in{track.fx.length === 1 ? "" : "s"}{chain ? ` · latency ${((chain.latency / 48000) * 1000).toFixed(1)} ms` : ""}</span>}
+            <span className="flex-1" />
+            <BridgeStatus />
+          </>
+        )}
+      </div>
+      {view === "track"
+        ? track ? <TrackView key={track.id} t={track} /> : <div className={emptyCls}>Select a track to see its settings and plug-ins.</div>
+        : clip ? <div className="flex-1 min-h-0 flex"><ClipProps key={clip.id} c={clip} /><ClipEditor clip={clip} color={color} /></div>
+        : <div className={emptyCls}>{st.selection.length > 1 ? `${st.selection.length} clips selected` : "Select a clip to see its details."}</div>}
+    </>
+  );
+}
+
+/** Bars.beats.sixteenths, as Live shows a length. */
+function fmtLength(ticks: number, tpb: number, beat: number): string {
+  const bars = Math.floor(ticks / tpb), rest = ticks - bars * tpb;
+  const beats = Math.floor(rest / beat), six = Math.floor((rest - beats * beat) / (beat / 4));
+  return `${bars}.${beats}.${six}`;
+}
+
+function ClipProps({ c }: { c: Clip }) {
+  const { model, media, canEdit, fmtPos, audioState } = useApp();
+  const [name, setName] = useState<string | null>(null);
+  const edit = canEdit();
+  const t = model.tracks().find((x) => x.id === c.span.t);
+  const lane = c.lane ? t?.lanes.find((l) => l.id === c.lane) : undefined;
+  const len = model.lengthTicks(c);
+  const audio = c.blob ? media.get(c.blob) : undefined;
+  const fades = fadesOf(c, audio?.frames);
+  const ms = (frames: number) => Math.round((frames / 48000) * 1000);
+  const setFades = (f: [number, number, FadeShape, FadeShape]) => { if (edit) model.setClip(c.id, { fades: f }); };
+  const maxFrames = c.span.n;
+  const commitName = () => { const v = name?.trim(); if (v && v !== c.name) model.setClip(c.id, { name: v.slice(0, 64) }); setName(null); };
+  return (
+    <div className="inspector w-[264px] flex-none px-3.5 py-3 border-r border-line flex flex-col gap-3 overflow-y-auto">
+      <div className="flex flex-col gap-1.5">
+        <span className={head}>Clip</span>
+        <div className="grid grid-cols-[62px_minmax(0,1fr)] gap-x-2 gap-y-1.5 items-center text-[12px]">
+          <label htmlFor="clip-name" className={label}>Name</label>
+          <input id="clip-name" value={name ?? c.name} disabled={!edit} className={cx(fieldClass, "h-[22px] text-[12px] px-[7px] rounded-[5px]")}
+            onChange={(e) => setName(e.target.value)} onBlur={commitName}
+            onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") (e.target as HTMLInputElement).blur(); if (e.key === "Escape") setName(null); }} />
+          <span className={label}>Start</span><span>{fmtPos(c.span.s)}</span>
+          <span className={label}>End</span><span>{fmtPos(c.span.s + len)}</span>
+          <span className={label}>Length</span><span>{fmtLength(len, model.ticksPerBar(), (PPQ * 4) / model.sig()[1])} bars</span>
+          {lane && <><span className={label}>Take</span><span>{lane.name}{lane.by ? ` · ${lane.by}` : ""}</span></>}
+          <span className={label}>Source</span>
+          <span className="text-text2 truncate" title={c.blob ? media.name(c.blob) : undefined}>{c.blob ? `${media.name(c.blob) ?? "Audio"} · ${audioState(c.blob)}` : "No audio"}</span>
+        </div>
+      </div>
+      <div className="h-px bg-seg flex-none" />
+      <div className="flex flex-col gap-1.5">
+        <span className={head}>Audio</span>
+        <div className="grid grid-cols-[62px_minmax(0,1fr)] gap-x-2 gap-y-1.5 items-center text-[12px]">
+          <label htmlFor="clip-gain" className={label}>Gain</label>
+          <span className="flex items-center gap-1.5"><NumberField id="clip-gain" label="Clip gain in dB" value={c.gainDb} digits={1} min={-70} max={24} disabled={!edit}
+            onSet={(db) => model.setClip(c.id, { gainDb: db })} /> dB</span>
+          <span className={label}>Fades</span>
+          <span className="flex items-center gap-1.5">
+            In <NumberField id="fade-in" label="Fade in, ms" value={ms(fades[0])} digits={0} min={0} max={ms(maxFrames - fades[1])} disabled={!edit}
+              onSet={(v) => setFades([Math.round((v / 1000) * 48000), fades[1], fades[2], fades[3]])} />
+            Out <NumberField id="fade-out" label="Fade out, ms" value={ms(fades[1])} digits={0} min={0} max={ms(maxFrames - fades[0])} disabled={!edit}
+              onSet={(v) => setFades([fades[0], Math.round((v / 1000) * 48000), fades[2], fades[3]])} /> ms
+          </span>
+          <label htmlFor="fade-shape" className={label}>Shape</label>
+          <select id="fade-shape" value={fades[2]} disabled={!edit} onChange={(e) => { const sh = e.target.value as FadeShape; setFades([fades[0], fades[1], sh, sh]); }}
+            className="h-[22px] w-fit border-0 rounded-[5px] px-1 bg-ctl text-text text-[12px]">
+            <option value="eqp">Equal Power</option>
+            <option value="lin">Linear</option>
+          </select>
+        </div>
       </div>
     </div>
   );
 }
 
-function GainField({ db, disabled, onSet }: { db: number; disabled: boolean; onSet: (db: number) => void }) {
+/** A number typed in place: saved on Return or leaving the field, if it is in range (PUX-70). */
+function NumberField({ id, label, value, digits, min, max, disabled, onSet }: {
+  id: string; label: string; value: number; digits: number; min: number; max: number; disabled: boolean; onSet: (v: number) => void;
+}) {
   const [v, setV] = useState<string | null>(null);
+  const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => { if (document.activeElement !== ref.current) setV(null); }, [value]);
   return (
-    <input id="clip-gain" aria-label="Clip gain in dB" disabled={disabled} value={v ?? db.toFixed(1)}
-      className="w-[72px] bg-lane border-0 rounded-[5px] px-1.5 py-0.5 shadow-[inset_0_0_0_1px_var(--color-seg)]"
+    <input id={id} ref={ref} aria-label={label} disabled={disabled} value={v ?? value.toFixed(digits)} inputMode="decimal"
+      className="w-[52px] h-[22px] bg-lane border-0 rounded-[5px] px-[7px] text-[12px] shadow-[inset_0_0_0_1px_var(--color-seg)] disabled:opacity-40"
       onChange={(e) => setV(e.target.value)}
-      onBlur={() => { const n = Number(v); if (v !== null && n >= -70 && n <= 24) onSet(n); setV(null); }} // PUX-70
-      onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} />
-  );
-}
-
-function Takes() {
-  const { model, st, act, canEdit, personColor } = useApp();
-  const focus = st.takeFocus;
-  const ft = focus && model.tracks().find((t) => t.id === focus.track);
-  const sec = ft && model.sections().find((s) => s.key === focus.section);
-  const box = "takes flex-1 min-w-0 px-3.5 py-3 flex flex-col gap-1 overflow-y-auto";
-  if (!ft || !sec || !ft.lanes.length) return <div className={box}><div className={emptyCls}>Click a section of a track with takes to choose a take there.</div></div>;
-  const using = model.compLane(ft, sec.key);
-  const range = sec.end === Infinity ? "to the end" : `bars ${Math.round(sec.start / model.ticksPerBar()) + 1}–${Math.round(sec.end / model.ticksPerBar())}`;
-  return (
-    <div className={box}>
-      <h3 className="m-0 text-[13px] font-semibold flex items-center gap-[7px]">
-        Takes for {sec.key === "all" ? ft.name : sec.name} <small className="text-text3 font-normal text-[11px]">{range}</small>
-      </h3>
-      {ft.lanes.map((l) => {
-        const on = st.audition?.track === ft.id && st.audition.lane === l.id;
-        return (
-          <div key={l.id} className="take flex items-center gap-[9px] min-h-10 px-2 rounded-[7px] even:bg-white/4">
-            <ToggleButton className={auditionBtn} data-audition={`${ft.id}/${l.id}`} isSelected={on} aria-label={`Audition ${l.name}`}
-              onChange={() => act.audition(`${ft.id}/${l.id}`)}>
-              <svg width="9" height="10" viewBox="0 0 8 9" aria-hidden="true"><path d="M1.5 0.8l6 3.7-6 3.7z" /></svg>
-            </ToggleButton>
-            <Avatar name={l.by} color={personColor(l.by)} size={22} className="who" />
-            <span className="t flex-1 min-w-0 text-[12px] font-semibold">{l.name}{l.by ? ` · ${l.by}` : ""}
-              <small className="block text-text3 font-normal text-[11px]">{l.src}</small></span>
-            {l.id === using
-              ? <span className="inuse text-green text-[11px] font-semibold">In Use</span>
-              : <Push small data-use={`${ft.id}|${sec.key}|${l.id}`} isDisabled={!canEdit()} onPress={() => act.useTake(ft.id, sec.key, l.id)}>Use Here</Push>}
-          </div>
-        );
-      })}
-    </div>
+      onBlur={() => { const n = Number(v?.replace("−", "-")); if (v !== null && v.trim() !== "" && n >= min && n <= max) onSet(n); setV(null); }}
+      onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") (e.target as HTMLInputElement).blur(); if (e.key === "Escape") { setV(null); (e.target as HTMLInputElement).blur(); } }} />
   );
 }
 
@@ -145,35 +226,4 @@ function Strip({ id, name, color, db, pan, t }: { id: string; name: string; colo
       )}
     </div>
   );
-}
-
-/** The bridge thread's Plug-ins panel draws its own HTML into this element. */
-function FxHost() {
-  const { ui, fxPanel, act } = useApp();
-  const v = useSignal(ui);
-  const ref = useRef<HTMLElement>(null);
-  useLayoutEffect(() => { if (ref.current) fxPanel.render(ref.current); }, [v, fxPanel]);
-  useEffect(() => {
-    const el = ref.current!;
-    const redraw = () => fxPanel.render(el);
-    const click = (ev: MouseEvent) => { if (fxPanel.onClick(ev)) act.invalidate(); };
-    const input = (ev: Event) => { if (fxPanel.onInput(ev)) redraw(); };
-    const key = (ev: KeyboardEvent) => { ev.stopPropagation(); fxPanel.onKey(ev); act.invalidate(); redraw(); };
-    const down = (ev: PointerEvent) => { if ((ev.target as HTMLElement).dataset.fxParam) fxPanel.setDragging(true); };
-    const up = () => { fxPanel.setDragging(false); redraw(); };
-    el.addEventListener("click", click);
-    el.addEventListener("input", input);
-    el.addEventListener("keydown", key);
-    el.addEventListener("pointerdown", down);
-    addEventListener("pointerup", up);
-    return () => {
-      el.removeEventListener("click", click);
-      el.removeEventListener("input", input);
-      el.removeEventListener("keydown", key);
-      el.removeEventListener("pointerdown", down);
-      removeEventListener("pointerup", up);
-      fxPanel.reset(el);
-    };
-  }, [fxPanel, act]);
-  return <section id="bottom" ref={ref} className={cx(bottom, "fx bg-side")} />;
 }

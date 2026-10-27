@@ -116,9 +116,16 @@ export type ProjectInfo = {
   link?: { mode: "off" | "view" | "comment" | "edit"; token: string | null };
 };
 
-export function projectUrl(id: string, extra = ""): string {
+/** A project's page: /p/<id>, plus query values such as version or link. */
+export function projectUrl(id: string, extra: Record<string, string> = {}): string {
   const dev = devUser();
-  return `/arrange.html?project=${id}${dev ? `&dev_user=${encodeURIComponent(dev)}` : ""}${extra}`;
+  const q = new URLSearchParams({ ...extra, ...(dev ? { dev_user: dev } : {}) }).toString();
+  return `/p/${id}${q ? `?${q}` : ""}`;
+}
+
+/** The project id in a /p/<id> path, or in the older ?project= form. */
+export function projectFromUrl(): string | null {
+  return /^\/p\/([0-9a-f-]{36})\/?$/.exec(location.pathname)?.[1] ?? new URLSearchParams(location.search).get("project");
 }
 
 export function homeUrl(): string {

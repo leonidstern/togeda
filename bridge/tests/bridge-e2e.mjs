@@ -161,7 +161,9 @@ function checkAligned(got, pos, sig, gain, upTo, what) {
 
 const proc = spawn(bin, [], {
   env: { ...process.env, DAW_BRIDGE_DATA: data, DAW_BRIDGE_PORT: String(PORT), DAW_BRIDGE_CODE: CODE,
-    DAW_BRIDGE_APPROVE: "1", DAW_BRIDGE_FORMATS: formats },
+    DAW_BRIDGE_APPROVE: "1", DAW_BRIDGE_FORMATS: formats,
+    // CLAP left out of the DAW's list (the window's checkboxes): a project that uses one still loads it.
+    DAW_BRIDGE_HIDE: formats.includes("clap") ? "CLAP" : "" },
   stdio: ["ignore", "pipe", "inherit"],
 });
 let out = "";
@@ -208,12 +210,14 @@ try {
     ok(ids.includes("Test:Bridge:Delay:1") && !ids.some((i) => i.includes("/")), "lists plug-ins by id, no paths");
     // Delay (latency 1000, gain 1x) then Gain (state: 0.25 -> 0.5x).
     const gainState = Buffer.alloc(5); gainState.writeFloatLE(0.25, 0);
-    const spec = (bypass = false) => ({ t: "chain", track: "t1", project: "p1", projectName: "Test", rate: 48000,
-      slots: [{ key: "a", plugin: "Test:Bridge:Delay:1", bypass }, { key: "b", plugin: "Test:Bridge:Gain:1", state: gainState.toString("base64"), by: "anna" }] });
+    const spec = (bypass = false, bypassGain = false) => ({ t: "chain", track: "t1", project: "p1", projectName: "Test", rate: 48000,
+      slots: [{ key: "a", plugin: "Test:Bridge:Delay:1", bypass }, { key: "b", plugin: "Test:Bridge:Gain:1", bypass: bypassGain, state: gainState.toString("base64"), by: "anna" }] });
     b.send(spec());
     let chain = await b.msg("chain");
     while (chain.slots?.some((s) => s.status !== "ok")) chain = await b.msg("chain");
     ok(chain.latency === 1000 && chain.slots.length === 2, `chain loads, latency ${chain.latency}`);
+    // The bridge's log comes through a pipe and can land after the chain event.
+    for (let i = 0; i < 40 && !out.includes("approval granted for Test Delay in Test"); i++) await new Promise((r) => setTimeout(r, 50));
     ok(out.includes("approval granted for Test Delay in Test"), "asks locally before loading");
 
     const sig = signal(1, 1024 * 24);
@@ -241,6 +245,24 @@ try {
     b.send({ t: "state", track: "t1", key: "b" });
     const st = await b.msg("state");
     ok(Buffer.from(st.data, "base64").readFloatLE(0) === 0.5, "state blob round trip");
+    ok(p.id === "gain", "parameter changes carry the parameter's id");
+    ok(st.params?.some((x) => x.id === "gain" && x.name === "Gain" && x.text === "1.00x"),
+      `state comes with parameter names and shown values: ${JSON.stringify(st.params)}`);
+    // Values from the project, by id: live, and on top of the state blob at load.
+    b.send({ t: "set", track: "t1", key: "b", id: "gain", v: 0.75 });
+    const byId = await b.next((m) => (m.t === "param" && m.v === 0.75) || m.t === "error");
+    ok(byId.id === "gain" && byId.v === 0.75, "a parameter set by id");
+    b.send({ t: "set", track: "t1", key: "b", id: "gain", v: 0.5 });  // back to 1.0x for the epochs below
+    await b.next((m) => (m.t === "param" && m.v === 0.5) || m.t === "error");
+    b.send({ t: "chain", track: "t2", project: "p1", projectName: "Test", rate: 48000,
+      slots: [{ key: "g", plugin: "Test:Bridge:Gain:1", state: gainState.toString("base64"), params: { gain: 0.125, nope: 1 } }] });
+    const t2 = (t) => b.next((m) => (m.t === t && m.track === "t2") || m.t === "error");
+    let c2 = await t2("chain");
+    while (c2.slots?.some((s) => s.status !== "ok")) c2 = await t2("chain");
+    b.send({ t: "params", track: "t2", key: "g" });
+    const p2 = await t2("params");
+    ok(Math.abs((p2.list?.[0]?.v ?? 0) - 0.125) < 1e-6, `saved values go on top of the state blob at load: ${p2.list?.[0]?.v}`);
+    b.send({ t: "unchain", track: "t2" });
 
     // Latency change: reported, applied from the next epoch.
     b.send({ t: "set", track: "t1", key: "a", i: 1, v: 1 });
@@ -257,30 +279,144 @@ try {
     b.send(block({ stream: chain.stream, epoch: 4, pos: 2048, left: one.l, right: one.r }), true);
     await b.next((x) => x.readInt32LE(4) === 4, true);
     console.log(`  first output of a new epoch after ${(performance.now() - t0).toFixed(1)} ms`);
+
+    // Turning a plug-in off mid-stream crossfades instead of jumping (a click).
+    b.send({ t: "set", track: "t1", key: "b", i: 0, v: 0.25 });  // 0.5x
+    // Wait for this change (not the latency one's event still queued): audio blocks can overtake text messages.
+    await b.next((m) => (m.t === "param" && m.key === "b" && m.v === 0.25) || m.t === "error");
+    const dc = { l: new Float32Array(1024 * 8).fill(0.2), r: new Float32Array(1024 * 8).fill(0.2) };
+    const before = await stream(b, chain.stream, 5, 0, dc, dc.l.length - 2000);
+    b.send(spec(false, true));
+    await b.msg("chain");
+    const after = await stream(b, chain.stream, 5, dc.l.length, dc, dc.l.length);
+    const seq = [...before, ...after].sort((x, y) => x[0] - y[0]).map(([, v]) => v[0]);
+    let jump = 0;
+    for (let i = 1; i < seq.length; i++) jump = Math.max(jump, Math.abs(seq[i] - seq[i - 1]));
+    ok(Math.abs(seq[0] - 0.1) < 1e-6 && Math.abs(seq.at(-1) - 0.2) < 1e-6 && jump < 0.001,
+      `bypass crossfades (from ${seq[0].toFixed(3)} to ${seq.at(-1).toFixed(3)}, largest step ${jump.toFixed(4)})`);
   }
 
   if (formats.includes("au")) {
     const want = ["AU:aufx:dely:appl", "AU:aufx:lmtr:appl"];
     ok(want.every((w) => ids.includes(w)), "lists Apple's AUDelay and AUPeakLimiter");
-    b.send({ t: "chain", track: "au", project: "p1", projectName: "Test", rate: 48000,
-      slots: [{ key: "d", plugin: want[0] }, { key: "l", plugin: want[1] }] });
     // Only this track's chain events: the test track may still report (latency change above).
-    const auChain = () => b.next((m) => (m.t === "chain" && m.track === "au") || m.t === "error", false, 30000);
-    let chain = await auChain();
-    while (chain.slots?.some((s) => s.status === "loading" || s.status === "pending")) chain = await auChain();
-    ok(chain.slots?.every((s) => s.status === "ok"), `AUs load out of process (${chain.slots?.map((s) => s.status).join(", ")})`);
-    console.log(`  AU chain latency ${chain.latency}`);
-    const sig = signal(5, 1024 * 16);
-    const got = await stream(b, chain.stream, 1, 0, sig, sig.l.length - chain.latency);
-    let energy = 0;
-    for (const [, v] of got) energy += v[0] * v[0];
-    ok(got.size >= sig.l.length - chain.latency && energy > 0, `AU chain returns audio (${got.size} frames)`);
+    const auChain = async (track, slots) => {
+      b.send({ t: "chain", track, project: "p1", projectName: "Test", rate: 48000, slots });
+      const next = () => b.next((m) => (m.t === "chain" && m.track === track) || m.t === "error", false, 30000);
+      let chain = await next();
+      while (chain.slots?.some((s) => s.status === "loading" || s.status === "pending")) chain = await next();
+      return chain;
+    };
+    // AUPeakLimiter alone, on quiet noise it leaves alone: checks the latency alignment.
+    let chain = await auChain("lim", [{ key: "l", plugin: want[1] }]);
+    ok(chain.slots?.every((s) => s.status === "ok"), `AUPeakLimiter loads out of process (latency ${chain.latency})`);
+    const quiet = signal(9, 1024 * 16);
+    for (let i = 0; i < quiet.l.length; i++) { quiet.l[i] *= 0.1; quiet.r[i] *= 0.1; }
+    let got = await stream(b, chain.stream, 1, 0, quiet, quiet.l.length - chain.latency);
+    let err = 0;
+    for (const [k, v] of got) err = Math.max(err, Math.abs(v[0] - quiet.l[k]));
+    ok(err < 0.005, `AUPeakLimiter output lines up with its input (max error ${err.toFixed(4)})`);
+
+    // AUDelay alone: one second of noise, then silence. Its default is a 1 s echo at 50% mix,
+    // so the output must differ from the input and the silence must carry the echo.
+    chain = await auChain("au", [{ key: "d", plugin: want[0] }]);
+    ok(chain.slots?.every((s) => s.status === "ok"), `AUDelay loads out of process (latency ${chain.latency})`);
+    b.send({ t: "params", track: "au", key: "d" });
+    const p0 = await b.msg("params");
+    console.log(`  AUDelay defaults: ${p0.list?.map((x) => `${x.name} ${x.text}`).join(", ")}`);
+    const sig = signal(5, 1024 * 72);
+    sig.l.fill(0, 48000); sig.r.fill(0, 48000);
+    got = await stream(b, chain.stream, 1, 0, sig, sig.l.length - chain.latency);
+    let diff = 0, echo = 0;
+    for (const [k, v] of got) {
+      if (k < 48000) diff = Math.max(diff, Math.abs(v[0] - sig.l[k]));
+      else if (k >= 49000) echo = Math.max(echo, Math.abs(v[0]));
+    }
+    ok(got.size >= sig.l.length - chain.latency, `AU chain returns audio (${got.size} frames)`);
+    ok(diff > 0.01, `AUDelay changes the audio (largest change ${diff.toFixed(3)})`);
+    ok(echo > 0.01, `AUDelay echoes after 1 s (peak ${echo.toFixed(3)})`);
     b.send({ t: "params", track: "au", key: "d" });
     const params = await b.msg("params");
     ok(params.list?.length > 0, `AUDelay parameters: ${params.list?.slice(0, 4).map((x) => x.name).join(", ") ?? JSON.stringify(params)}`);
     b.send({ t: "state", track: "au", key: "d" });
     const st = await b.msg("state");
     ok(st.data?.length > 10, `AU state blob ${st.data ? `${st.data.length} chars` : JSON.stringify(st)}`);
+  }
+
+  if (formats.includes("vst3")) {
+    // The VST3 SDK's sample "ADelay": output = input exactly `Delay` seconds later (default 1 s).
+    const adelay = list.find((p) => p.format === "VST3" && p.name === "ADelay");
+    ok(adelay && /^VST3:[0-9A-F]{32}$/.test(adelay.id), `lists the VST3 ADelay by class id (${adelay?.id})`);
+    b.send({ t: "chain", track: "v3", project: "p1", projectName: "Test", rate: 48000, slots: [{ key: "v", plugin: adelay?.id }] });
+    const next = () => b.next((m) => (m.t === "chain" && m.track === "v3") || m.t === "error", false, 30000);
+    let chain = await next();
+    while (chain.slots?.some((s) => s.status === "loading" || s.status === "pending")) chain = await next();
+    ok(chain.slots?.[0]?.status === "ok", `VST3 loads (${chain.slots?.[0]?.status} ${chain.slots?.[0]?.error ?? ""})`);
+    const sig = signal(11, 1024 * 72);
+    const got = await stream(b, chain.stream, 1, 0, sig, sig.l.length - chain.latency);
+    let bad = 0;
+    for (const [k, v] of got) {
+      const want = k >= 48000 ? sig.l[k - 48000] : 0;
+      if (Math.abs(v[0] - want) > 1e-6) bad++;
+    }
+    ok(got.size === sig.l.length && bad === 0, `VST3 processes: the output is the input 1 s later (${bad} frames off)`);
+    b.send({ t: "params", track: "v3", key: "v" });
+    const params = await b.msg("params");
+    const delay = params.list?.find((x) => x.name === "Delay");
+    ok(delay && !params.list.some((x) => x.name === "Bypass"), `VST3 parameters, without its own bypass: ${params.list?.map((x) => `${x.name} ${x.text}`).join(", ")}`);
+    b.send({ t: "set", track: "v3", key: "v", i: delay?.i ?? 0, v: 0.25 });
+    const p = await b.next((m) => (m.t === "param" && m.track === "v3") || m.t === "error");
+    ok(Math.abs(p.v - 0.25) < 1e-6, `VST3 parameter change comes back (${p.text})`);
+    const sig2 = signal(12, 1024 * 24);
+    const got2 = await stream(b, chain.stream, 2, 0, sig2, sig2.l.length);
+    let bad2 = 0;
+    for (const [k, v] of got2) if (Math.abs(v[0] - (k >= 12000 ? sig2.l[k - 12000] : 0)) > 1e-6) bad2++;
+    ok(bad2 === 0, `and the plug-in processes with it: 0.25 s delay (${bad2} frames off)`);
+    b.send({ t: "state", track: "v3", key: "v" });
+    const st = await b.msg("state");
+    const blob = Buffer.from(st.data ?? "", "base64");
+    ok(blob.subarray(0, 4).toString() === "DBV3" && blob.length > 12, `VST3 state blob (${blob.length} bytes)`);
+  }
+
+  if (formats.includes("clap")) {
+    // The bridge's own "Test CLAP Delay": output = input exactly `Delay` seconds later (default 1 s).
+    const id = "CLAP:com.dawbridge.test-delay";
+    ok(!list.some((p) => p.format === "CLAP"), "a hidden format is left out of the DAW's list");
+    b.send({ t: "chain", track: "c3", project: "p1", projectName: "Test", rate: 48000, slots: [{ key: "c", plugin: id }] });
+    const next = () => b.next((m) => (m.t === "chain" && m.track === "c3") || m.t === "error", false, 30000);
+    let chain = await next();
+    while (chain.slots?.some((s) => s.status === "loading" || s.status === "pending")) chain = await next();
+    ok(chain.slots?.[0]?.status === "ok", `but a project that uses it still loads it: CLAP (${chain.slots?.[0]?.status} ${chain.slots?.[0]?.error ?? ""})`);
+    const sig = signal(21, 1024 * 72);
+    const got = await stream(b, chain.stream, 1, 0, sig, sig.l.length - chain.latency);
+    let bad = 0;
+    for (const [k, v] of got) if (Math.abs(v[0] - (k >= 48000 ? sig.l[k - 48000] : 0)) > 1e-6) bad++;
+    ok(got.size === sig.l.length && bad === 0, `CLAP processes: the output is the input 1 s later (${bad} frames off)`);
+    b.send({ t: "params", track: "c3", key: "c" });
+    const params = await b.next((m) => (m.t === "params" && m.track === "c3") || m.t === "error");
+    const delay = params.list?.find((x) => x.name === "Delay");
+    ok(delay?.text === "1.000 s" && !params.list.some((x) => x.name === "Bypass"),
+      `CLAP parameters, without its own bypass: ${params.list?.map((x) => `${x.name} ${x.text}`).join(", ")}`);
+    b.send({ t: "set", track: "c3", key: "c", id: delay?.id ?? "", v: 0.25 });
+    const p = await b.next((m) => (m.t === "param" && m.track === "c3") || m.t === "error");
+    ok(Math.abs(p.v - 0.25) < 1e-6 && p.text === "0.250 s", `CLAP parameter change comes back (${p.text})`);
+    const sig2 = signal(22, 1024 * 24);
+    const got2 = await stream(b, chain.stream, 2, 0, sig2, sig2.l.length);
+    let bad2 = 0;
+    for (const [k, v] of got2) if (Math.abs(v[0] - (k >= 12000 ? sig2.l[k - 12000] : 0)) > 1e-6) bad2++;
+    ok(bad2 === 0, `and the plug-in processes with it: 0.25 s delay (${bad2} frames off)`);
+    b.send({ t: "state", track: "c3", key: "c" });
+    const st = await b.next((m) => (m.t === "state" && m.track === "c3") || m.t === "error");
+    const blob = Buffer.from(st.data ?? "", "base64");
+    ok(blob.length === 8 && blob.readDoubleLE(0) === 0.25, `CLAP state blob (${blob.length} bytes)`);
+    // Saved settings load into a new instance.
+    b.send({ t: "chain", track: "c4", project: "p1", projectName: "Test", rate: 48000, slots: [{ key: "c", plugin: id, state: st.data }] });
+    let c4 = await b.next((m) => (m.t === "chain" && m.track === "c4") || m.t === "error", false, 30000);
+    while (c4.slots?.some((s) => s.status === "loading" || s.status === "pending"))
+      c4 = await b.next((m) => (m.t === "chain" && m.track === "c4") || m.t === "error", false, 30000);
+    b.send({ t: "params", track: "c4", key: "c" });
+    const p4 = await b.next((m) => (m.t === "params" && m.track === "c4") || m.t === "error");
+    ok(p4.list?.[0]?.text === "0.250 s", `CLAP state loads into a new instance (${p4.list?.[0]?.text})`);
   }
 
   // A stranger with a made-up pairing.
