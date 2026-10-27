@@ -32,6 +32,7 @@ export const C = {
   text2: v("text2", "#a1a1a6"),
   ink: v("ink", "#1c1c1e"),
   green: v("green", "#30d158"),
+  red: v("red", "#ff453a"),
   white: "#ffffff",
 };
 

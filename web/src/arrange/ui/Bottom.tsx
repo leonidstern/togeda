@@ -3,7 +3,7 @@
 // switched with Shift+Tab; or the mixer (Alt+M). Takes are chosen in the
 // arrangement's take lanes, not here.
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { Button, ToggleButton } from "react-aria-components";
 import { useSignal } from "../../ui/store";
 import { cx, fieldClass, Seg } from "../../ui/kit";
@@ -13,7 +13,9 @@ import { Fader, Pan, panLabel } from "./Controls";
 import { ClipEditor, fadesOf } from "./ClipEditor";
 import { useApp } from "./ctx";
 import { BridgeStatus, TrackView } from "./TrackView";
-import { Sends } from "./Sends";
+import { Sends, SendsRoom } from "./Sends";
+import { ScrubField } from "./ScrubField";
+import { RenameField } from "./Headers";
 import { TrackIO } from "./Routing";
 
 const emptyCls = "empty flex-1 grid place-items-center text-text3";
@@ -23,8 +25,10 @@ const head = "text-[11px] font-semibold text-text2";
 // The panel's height: drag its top edge (Live's Detail View resizes too).
 const HEIGHT_KEY = "daw.detailHeight";
 function useHeight(): [number, (h: number) => void] {
+  // On a short screen it starts smaller, so the timeline keeps most of the room (C5).
   const [h, setH] = useState(() => {
-    try { return Number(localStorage.getItem(HEIGHT_KEY)) || 300; } catch { return 300; }
+    const fallback = Math.round(Math.max(160, Math.min(300, innerHeight * 0.3)));
+    try { return Number(localStorage.getItem(HEIGHT_KEY)) || fallback; } catch { return fallback; }
   });
   return [h, (v) => {
     const n = Math.round(Math.max(160, Math.min(560, v)));
@@ -36,7 +40,10 @@ function useHeight(): [number, (h: number) => void] {
 export function Bottom() {
   const { ui, st } = useApp();
   useSignal(ui);
-  const [height, setHeight] = useHeight();
+  const [stored, setHeight] = useHeight();
+  const [, resized] = useState(0);
+  useEffect(() => { const f = () => resized((n) => n + 1); addEventListener("resize", f); return () => removeEventListener("resize", f); }, []);
+  const height = Math.min(stored, Math.max(160, Math.round(innerHeight * 0.45))); // never more than about half the window
   const grip = (ev: React.PointerEvent) => {
     const y0 = ev.clientY, h0 = height;
     const move = (e: PointerEvent) => setHeight(h0 + (y0 - e.clientY));
@@ -44,6 +51,7 @@ export function Bottom() {
     addEventListener("pointermove", move);
     addEventListener("pointerup", up);
   };
+  if (st.detailHidden && !st.mixer) return null;
   return (
     <section id="bottom" className={cx("flex-none flex flex-col border-t border-line relative", st.mixer ? "mixer bg-bg" : "detail bg-side")} style={{ height }}>
       <div aria-hidden="true" className="absolute inset-x-0 -top-1 h-2 cursor-ns-resize z-10" onPointerDown={grip} />
@@ -141,13 +149,13 @@ function ClipProps({ c }: { c: Clip }) {
         <span className={head}>Audio</span>
         <div className="grid grid-cols-[62px_minmax(0,1fr)] gap-x-2 gap-y-1.5 items-center text-[12px]">
           <label htmlFor="clip-gain" className={label}>Gain</label>
-          <span className="flex items-center gap-1.5"><NumberField id="clip-gain" label="Clip gain in dB" value={c.gainDb} digits={1} min={-70} max={24} disabled={!edit}
+          <span className="flex items-center gap-1.5"><NumberField id="clip-gain" label="Clip gain in dB" value={c.gainDb} digits={1} step={0.5} fine={0.1} min={-70} max={24} disabled={!edit}
             onSet={(db) => model.setClip(c.id, { gainDb: db })} /> dB</span>
           <span className={label}>Fades</span>
           <span className="flex items-center gap-1.5">
-            In <NumberField id="fade-in" label="Fade in, ms" value={ms(fades[0])} digits={0} min={0} max={ms(maxFrames - fades[1])} disabled={!edit}
+            In <NumberField id="fade-in" label="Fade in, ms" value={ms(fades[0])} digits={0} step={10} fine={1} min={0} max={ms(maxFrames - fades[1])} disabled={!edit}
               onSet={(v) => setFades([Math.round((v / 1000) * 48000), fades[1], fades[2], fades[3]])} />
-            Out <NumberField id="fade-out" label="Fade out, ms" value={ms(fades[1])} digits={0} min={0} max={ms(maxFrames - fades[0])} disabled={!edit}
+            Out <NumberField id="fade-out" label="Fade out, ms" value={ms(fades[1])} digits={0} step={10} fine={1} min={0} max={ms(maxFrames - fades[0])} disabled={!edit}
               onSet={(v) => setFades([fades[0], Math.round((v / 1000) * 48000), fades[2], fades[3]])} /> ms
           </span>
           <label htmlFor="fade-shape" className={label}>Shape</label>
@@ -163,22 +171,14 @@ function ClipProps({ c }: { c: Clip }) {
 }
 
 /** A number typed in place: saved on Return or leaving the field, if it is in range (PUX-70). */
-function NumberField({ id, label, value, digits, min, max, disabled, onSet }: {
-  id: string; label: string; value: number; digits: number; min: number; max: number; disabled: boolean; onSet: (v: number) => void;
+function NumberField({ id, label, value, digits, min, max, step, fine, disabled, onSet }: {
+  id: string; label: string; value: number; digits: number; min: number; max: number; step: number; fine: number; disabled: boolean; onSet: (v: number) => void;
 }) {
-  const [v, setV] = useState<string | null>(null);
-  const ref = useRef<HTMLInputElement>(null);
-  useEffect(() => { if (document.activeElement !== ref.current) setV(null); }, [value]);
-  return (
-    <input id={id} ref={ref} aria-label={label} disabled={disabled} value={v ?? value.toFixed(digits)} inputMode="decimal"
-      className="w-[52px] h-ctl-sm bg-lane border-0 rounded-[5px] px-2 text-[12px] shadow-[inset_0_0_0_1px_var(--color-seg)] disabled:opacity-40"
-      onChange={(e) => setV(e.target.value)}
-      onBlur={() => { const n = Number(v?.replace("−", "-")); if (v !== null && v.trim() !== "" && n >= min && n <= max) onSet(n); setV(null); }}
-      onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") (e.target as HTMLInputElement).blur(); if (e.key === "Escape") { setV(null); (e.target as HTMLInputElement).blur(); } }} />
-  );
+  return <ScrubField id={id} label={label} value={value} digits={digits} min={min} max={max} step={step} fine={fine} disabled={disabled} onSet={onSet}
+    className="w-[52px] h-ctl-sm bg-lane border-0 rounded-[5px] px-2 text-[12px] shadow-[inset_0_0_0_1px_var(--color-seg)] disabled:opacity-40" />;
 }
 
-const tb = "tb w-6 h-[18px] border-0 rounded-[5px] p-0 bg-ctl text-[10px] font-semibold grid place-items-center";
+const tb = "tb relative before:absolute before:-inset-x-[2px] before:-inset-y-[3px] before:content-[''] w-6 h-[18px] border-0 rounded-[5px] p-0 bg-ctl text-[10px] font-semibold grid place-items-center";
 
 function Mixer() {
   const { model, st, act, canEdit, trackColor } = useApp();
@@ -205,12 +205,15 @@ function Strip({ id, name, color, db, pan, t }: { id: string; name: string; colo
     <div className={cx("strip-m w-[92px] flex-none rounded-[10px] bg-head flex flex-col items-center gap-[5px] px-1.5 py-[7px] relative overflow-hidden", isReturn && "return")}
       data-strip={id} onContextMenu={t ? (ev) => { ev.preventDefault(); act.trackMenu(id, ev.clientX, ev.clientY); } : undefined}>
       <span className="bar absolute inset-x-0 top-0 h-[3px]" style={{ background: color }} />
-      {isReturn
+      {t && st.renaming === id
+        ? <RenameField name={t.name} onDone={(n) => { st.renaming = null; if (n) act.rename(id, n); else act.invalidate(); }} />
+        : isReturn
         ? <Button className="nm border-0 bg-transparent p-0 text-text text-[11px] font-semibold max-w-full whitespace-nowrap overflow-hidden text-ellipsis hover:underline"
             aria-label={`${name}: plug-ins`} onPress={() => act.openFx(id)}>{name}</Button>
         : <span className="nm text-[11px] font-semibold max-w-full whitespace-nowrap overflow-hidden text-ellipsis">{name}</span>}
-      {t && <TrackIO t={t} />}
-      {t && <Sends t={t} />}
+      {/* Every strip keeps the I/O and sends' room, so the faders' 0 dB lines up (R1). */}
+      {t?.kind === "audio" ? <TrackIO t={t} /> : <div className="io-room h-[39px] flex-none" aria-hidden="true" />}
+      {t?.kind === "audio" ? <Sends t={t} /> : <SendsRoom />}
       <div className="h-5 flex items-center gap-1">{pan !== null && <><Pan id={id} pan={pan} /><span className={panLabel}>{fmtPan(pan)}</span></>}</div>
       <div className="fz flex-1 flex gap-2.5 items-stretch">
         <div className="vmeter flex gap-0.5" data-meter={id}>
@@ -220,6 +223,8 @@ function Strip({ id, name, color, db, pan, t }: { id: string; name: string; colo
         <Fader id={id} db={db} name={name} />
       </div>
       <span className="db text-center text-text2 text-[10px]">{fmtDb(db)}</span>
+      {/* The master has no M/S but keeps their room, so its 0 dB lines up too. */}
+      {!t && <div className="h-[18px] flex-none" aria-hidden="true" />}
       {t && (
         <div className="flex gap-[3px]">
           <ToggleButton className={cx(tb, "mute data-selected:bg-yellow data-selected:text-ink")} data-mute={id} isSelected={t.mute} onChange={() => act.mute(id)}><span className="lbl">M</span></ToggleButton>

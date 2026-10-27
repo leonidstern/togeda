@@ -14,7 +14,13 @@ import { useApp } from "./ctx";
 
 const small = "text-text2 text-[11px]";
 const linkBtn = "border-0 bg-transparent text-accent px-0.5 text-[11px]";
-const textarea = cx(fieldClass, "w-full h-auto resize-y px-2 py-1.5 leading-[1.35]");
+// Comment boxes grow with their text up to about eight lines (N8).
+const textarea = cx(fieldClass, "w-full h-auto resize-y px-2 py-1.5 leading-[1.35] max-h-[11.5em]");
+/** Grows the box to its text (an inline height, as fieldClass sets one). */
+const grow = (el: HTMLTextAreaElement) => {
+  el.style.height = "auto";
+  el.style.height = `${Math.min(el.scrollHeight + 2, 180)}px`;
+};
 
 export function CollabBanner() {
   const { ui, collab } = useApp();
@@ -131,9 +137,10 @@ function Comments({ c }: { c: Collab }) {
   );
 }
 
-/** Cmd+Enter in a comment box presses its main button. */
-const submitOnCmdEnter = (fn: () => void) => (e: React.KeyboardEvent) => {
-  if (e.key === "Enter" && !e.shiftKey && (e.metaKey || e.ctrlKey)) { e.preventDefault(); fn(); }
+/** Enter sends and Shift+Enter starts a new line, as in chat apps; Esc cancels (C6). */
+const sendKeys = (fn: () => void, cancel: () => void) => (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+  if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); fn(); }
+  if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); cancel(); }
 };
 
 function Draft({ c }: { c: Collab }) {
@@ -142,8 +149,8 @@ function Draft({ c }: { c: Collab }) {
   return (
     <div className={cx(card, "thread new gap-1.5 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.05)]")}>
       <div className={cx("where flex items-center gap-1.5", small)}>{c.fmtPos(c.tickOf(c.draft!))}{c.trackName(c.trackOf(c.draft!))}</div>
-      <textarea className={textarea} id="draft-body" rows={3} placeholder="Add a comment…" maxLength={4000} autoFocus
-        value={body} onChange={(e) => setBody(e.target.value)} onKeyDown={submitOnCmdEnter(post)} />
+      <textarea className={cx(textarea, "min-h-[4.5em]")} id="draft-body" rows={3} placeholder="Add a comment…" maxLength={4000} autoFocus
+        value={body} onChange={(e) => { setBody(e.target.value); grow(e.target); }} onKeyDown={sendKeys(post, () => c.cancelDraft())} />
       <div className="acts flex gap-1.5 justify-end">
         <Push small data-cancel-draft onPress={() => c.cancelDraft()}>Cancel</Push>
         <Push small primary data-post onPress={post}>Comment</Push>
@@ -175,7 +182,7 @@ function ThreadCard({ c, t, n }: { c: Collab; t: Thread; n: number }) {
       {open && c.canComment() && (
         <div className="reply flex gap-1.5 items-end">
           <textarea className={textarea} id="reply-body" rows={1} placeholder="Reply…" maxLength={4000}
-            value={reply} onChange={(e) => setReply(e.target.value)} onKeyDown={submitOnCmdEnter(send)} />
+            value={reply} onChange={(e) => { setReply(e.target.value); grow(e.target); }} onKeyDown={sendKeys(send, () => { setReply(""); (document.activeElement as HTMLElement | null)?.blur(); })} />
           <Push small primary data-reply={t.id} onPress={send}>Reply</Push>
         </div>
       )}
@@ -204,8 +211,8 @@ function Message({ c, t, id, author, at, body, edited, kind, open }: {
           </>}
         </div>
         {isEditing ? <>
-          <textarea className={textarea} id="edit-body" rows={3} maxLength={4000} autoFocus value={text}
-            onChange={(e) => setText(e.target.value)} onKeyDown={submitOnCmdEnter(() => c.edit(key, text))} />
+          <textarea className={cx(textarea, "min-h-[4.5em]")} id="edit-body" rows={3} maxLength={4000} autoFocus value={text}
+            onChange={(e) => { setText(e.target.value); grow(e.target); }} onKeyDown={sendKeys(() => c.edit(key, text), () => c.setEditing(null))} />
           <div className="acts flex gap-1.5 justify-end">
             <Push small data-edit-cancel onPress={() => c.setEditing(null)}>Cancel</Push>
             <Push small primary data-edit-save={key} onPress={() => c.edit(key, text)}>Save</Push>
@@ -279,6 +286,17 @@ export function Pins() {
             y >= RULER_H && <span key={`${t.id}.dot`} className="pin-dot absolute size-1.5 rounded-[3px] -translate-x-1/2 shadow-[0_0_0_1.5px_rgba(0,0,0,0.6)]" style={{ left: x, top: y, background: color }} />,
           ];
         })}
+        {v && c.draft && (() => {
+          // Where the comment being written will sit (C6).
+          const x = (c.tickOf(c.draft) - v.scrollTick) * v.pxPerTick;
+          const track = c.trackOf(c.draft);
+          const row = track ? rows.find((r) => r.kind === "track" && r.trackId === track) : undefined;
+          const y = row ? RULER_H + row.y - v.scrollY + 4 : -1;
+          return <>
+            <span id="draft-pin" className="pin absolute top-5 -translate-x-1/2 min-w-[18px] h-[18px] px-1 rounded-[9px_9px_9px_2px] bg-accent text-white text-[11px] font-bold leading-[18px] text-center outline-2 outline-dashed outline-white/70" style={{ left: x }}>+</span>
+            {y >= RULER_H && <span className="pin-dot absolute size-1.5 rounded-[3px] -translate-x-1/2 bg-accent shadow-[0_0_0_1.5px_rgba(0,0,0,0.6)]" style={{ left: x, top: y }} />}
+          </>;
+        })()}
       </div>
       {c.commentMode && (
         <div id="comment-hint" className="absolute left-1/2 top-12 -translate-x-1/2 bg-[rgba(44,44,46,0.95)] text-text px-3 py-1.5 rounded-lg text-[12px] shadow-[0_4px_14px_rgba(0,0,0,0.5)] pointer-events-none">
