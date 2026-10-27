@@ -628,8 +628,13 @@ function openMedia() {
     items.set(c.blob, { hash: c.blob, distance: st.view === "session" ? 0 : 3600, visible: st.view === "session" });
   }
   for (const h of previewWanted) if (!items.has(h)) items.set(h, { hash: h, distance: 0, visible: false });
+  if (pendingPreview && !items.has(pendingPreview.hash)) items.set(pendingPreview.hash, { hash: pendingPreview.hash, distance: 0, visible: false });
   media.open([...items.values()]);
+  neededAudio = new Set(items.keys());
+  if (engine.prune(media, neededAudio)) invalidate(); // out of memory: free what deleted clips used, at once
 }
+// Files the project uses; the rest is freed after a while (engine.ts prune, N6).
+let neededAudio = new Set<string>();
 
 // Once in: remember this project, so studio.togeda.app opens it next time
 // (../home/main.tsx), and fill a first project's demo song (?demo=1, from
@@ -726,6 +731,7 @@ engine.onMemoryFull(() => toast("Out of audio memory, so some clips won't play. 
 engine.onChange(() => { if (recorder && !rec.on) { recorder.closeInput(); recorder = null; } ui.bump(); });
 setInterval(() => {
   if (engine.checkDropouts(rec.on)) toast("Audio dropped out at low latency, so it switched to Safe. Change it in the Audio menu.");
+  if (engine.prune(media, neededAudio)) invalidate();
 }, 1000);
 // Once per opened input: slow outputs (ENG-120) and separate input and output clocks.
 async function warnAboutDevices(r: ScratchRecorder) {
@@ -2261,7 +2267,7 @@ async function addItem(type: string, data: string, track: string | null, tick: n
   const at = tick;
   if (type === DRAG.blob) {
     const a = media.get(data);
-    if (!a) { toast("That audio is still loading"); return; }
+    if (!a) { void media.ensure(data); toast("That audio is still loading"); return; }
     // After a reload media has no name for it: the panel's title, else a clip's (C6).
     const name = media.name(data) || title || model.clips().find((c) => c.blob === data)?.name || "Audio";
     placeAudio([{ hash: data, frames: a.frames, name }], track, at);
