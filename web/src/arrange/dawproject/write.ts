@@ -13,7 +13,7 @@
 //   - tempo, time signature and markers.
 // Positions are in beats (the project has one tempo), audio offsets in seconds.
 
-import { DEFAULT_FADE_FRAMES, isWarped, PPQ, SEND_OFF_DB, type FxSlot, type Model, type Track } from "../model";
+import { DEFAULT_FADE_FRAMES, fxOff, isWarped, PPQ, SEND_OFF_DB, type FxSlot, type Model, type Track } from "../model";
 import { TRACK } from "../../palette";
 import { dbToPos, posToDb } from "../values";
 import { crc32, zip } from "../zipwrite";
@@ -222,7 +222,7 @@ export function writeDawproject(model: Model, opts: WriteOptions): WriteResult {
         } else report.push(`${t.name}: the settings of ${s.name} weren't readable; it opens with its defaults.`);
       }
       out.push(tag(d.tag, { deviceID: d.deviceID, deviceName: s.name, deviceVendor: s.vendor || undefined, deviceRole: "audioFX", loaded: true, id: id(), name: s.name },
-        tag("Parameters", {}, params.join("")) + tag("Enabled", { value: !s.bypass, id: id(), name: "On/Off" }) + state));
+        tag("Parameters", {}, params.join("")) + tag("Enabled", { value: !fxOff(t, s), id: id(), name: "On/Off" }) + state));
       pluginCount++;
     }
     return out.length ? tag("Devices", {}, out.join("")) : "";

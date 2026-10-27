@@ -83,6 +83,10 @@ Vst3Window* vst3OpenWindow(IPlugView* view, const std::string& title, std::funct
     return w;
 }
 
+void vst3FocusWindow(Vst3Window* w) {
+    if (w) focusPluginWindow(w->hwnd);
+}
+
 // Closed from the bridge (plug-in removed): no onClose.
 void vst3CloseWindow(Vst3Window* w) {
     if (!w) return;

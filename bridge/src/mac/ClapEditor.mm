@@ -2,6 +2,7 @@
 #import <AppKit/AppKit.h>
 
 #include "ClapHost.h"
+#include "Front.h"
 
 namespace bridge {
 struct ClapWindow;
@@ -42,13 +43,16 @@ ClapWindow* clapOpenWindow(const std::string& title, int width, int height, bool
     w->delegate.owner = w;
     w->window.delegate = w->delegate;
     [w->window center];
-    [w->window makeKeyAndOrderFront:nil];
-    [NSApp activateIgnoringOtherApps:YES];
+    bringToFront(w->window);
     return w;
 }
 
 void clapResizeWindow(ClapWindow* w, int width, int height) {
     if (w && w->window) [w->window setContentSize:NSMakeSize(width, height)];
+}
+
+void clapFocusWindow(ClapWindow* w) {
+    if (w && w->window) bringToFront(w->window);
 }
 
 // Closed from the bridge (plug-in removed): no onClose.

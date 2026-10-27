@@ -19,7 +19,9 @@
 #include <cstdio>
 #include <map>
 #include <mutex>
+#include <set>
 
+#include "Front.h"
 #include "Host.h"
 
 namespace bridge {
@@ -156,6 +158,13 @@ public:
         AuPlugin* me = this;
         params_ = au_.parameterTree.allParameters ?: @[];
         for (NSUInteger i = 0; i < params_.count; ++i) index_[params_[i].address] = int(i);
+        // The unit's own global parameter IDs: for these, address == ID (setParam).
+        UInt32 size = 0;
+        if (AudioUnitGetPropertyInfo(u, kAudioUnitProperty_ParameterList, kAudioUnitScope_Global, 0, &size, nullptr) == noErr && size) {
+            std::vector<AudioUnitParameterID> ids(size / sizeof(AudioUnitParameterID));
+            if (AudioUnitGetProperty(u, kAudioUnitProperty_ParameterList, kAudioUnitScope_Global, 0, ids.data(), &size) == noErr)
+                for (auto id : ids) global_.insert(AUParameterAddress(id));
+        }
         token_ = [au_.parameterTree tokenByAddingParameterObserver:^(AUParameterAddress address, AUValue) {
           auto it = me->index_.find(address);
           if (it != me->index_.end() && me->onParamChanged) me->onParamChanged(it->second);
@@ -269,20 +278,41 @@ public:
         }
         return out;
     }
+    // A version 2 unit's parameters go straight to the unit (Leo 2026-10-27: a
+    // ValhallaRoom knob changed nothing until its window was open). Through
+    // AUParameter, AVAudioUnit's wrapper queues the change for its own render
+    // block, which we don't use (see setup); its window then listens for the
+    // notification.
     void setParam(int index, float v) override {
         if (index < 0 || NSUInteger(index) >= params_.count) return;
         AUParameter* p = params_[NSUInteger(index)];
-        p.value = AUValue(p.minValue + v * (p.maxValue - p.minValue));
+        const AUValue value = AUValue(p.minValue + v * (p.maxValue - p.minValue));
+        if (global_.count(p.address)) {
+            const AudioUnitParameterID id = AudioUnitParameterID(p.address);
+            AudioUnitSetParameter(unit_.audioUnit, id, kAudioUnitScope_Global, 0, value, 0);
+            AudioUnitParameter ref = {unit_.audioUnit, id, kAudioUnitScope_Global, 0};
+            AUParameterListenerNotify(nullptr, nullptr, &ref);
+        } else {
+            p.value = value;
+        }
+    }
+    AUValue current(AUParameter* p) {
+        AudioUnitParameterValue v = 0;
+        if (global_.count(p.address) &&
+            AudioUnitGetParameter(unit_.audioUnit, AudioUnitParameterID(p.address), kAudioUnitScope_Global, 0, &v) == noErr)
+            return v;
+        return p.value;
     }
     bool paramValue(int index, float& v, std::string& text) override {
         if (index < 0 || NSUInteger(index) >= params_.count) return false;
         AUParameter* p = params_[NSUInteger(index)];
         const double range = p.maxValue - p.minValue;
-        v = range > 0 ? float((p.value - p.minValue) / range) : 0.0f;
-        text = utf8([p stringFromValue:nil]);
+        AUValue now = current(p);
+        v = range > 0 ? float((now - p.minValue) / range) : 0.0f;
+        text = utf8([p stringFromValue:&now]);
         if (text.empty()) {  // version 2 units often leave it to the host
             char buf[64];
-            std::snprintf(buf, sizeof buf, "%.3g", double(p.value));
+            std::snprintf(buf, sizeof buf, "%.3g", double(now));
             text = buf;
             if (const std::string u = p.unitName.length ? utf8(p.unitName) : unitName(p.unit); !u.empty()) text += " " + u;
         }
@@ -311,11 +341,7 @@ public:
     bool hasEditor() override { return true; }  // a generic panel when the unit has no view
 
     void openEditor(const std::string& title) override {
-        if (window_) {
-            [window_ makeKeyAndOrderFront:nil];
-            [NSApp activateIgnoringOtherApps:YES];
-            return;
-        }
+        if (window_) return bringToFront(window_);
         AuPlugin* me = this;
         NSString* t = [NSString stringWithUTF8String:title.c_str()];
         [au_ requestViewControllerWithCompletionHandler:^(AUViewControllerBase* vc) {
@@ -383,8 +409,7 @@ private:
         w.delegate = delegate_;
         [w center];
         window_ = w;
-        [w makeKeyAndOrderFront:nil];
-        [NSApp activateIgnoringOtherApps:YES];
+        bringToFront(w);
     }
 
     AVAudioUnit* unit_;
@@ -399,6 +424,7 @@ private:
     NSArray<AUParameter*>* params_ = @[];
     std::atomic<bool> renderFailed_{false};
     std::map<AUParameterAddress, int> index_;
+    std::set<AUParameterAddress> global_;
     AUParameterObserverToken token_ = nullptr;
     DawLatencyObserver* latencyObserver_ = nil;
     NSWindow* window_ = nil;

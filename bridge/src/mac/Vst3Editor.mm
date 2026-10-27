@@ -1,6 +1,7 @@
 // A VST3 plug-in's own editor in a native window (NSView platform type).
 #import <AppKit/AppKit.h>
 
+#include "Front.h"
 #include "Vst3Host.h"
 #include "pluginterfaces/base/funknownimpl.h"
 #include "pluginterfaces/gui/iplugview.h"
@@ -78,9 +79,12 @@ Vst3Window* vst3OpenWindow(IPlugView* view, const std::string& title, std::funct
     w->delegate.owner = w;
     w->window.delegate = w->delegate;
     [w->window center];
-    [w->window makeKeyAndOrderFront:nil];
-    [NSApp activateIgnoringOtherApps:YES];
+    bringToFront(w->window);
     return w;
+}
+
+void vst3FocusWindow(Vst3Window* w) {
+    if (w && w->window) bringToFront(w->window);
 }
 
 // Closed from the bridge (plug-in removed): no onClose.

@@ -5,10 +5,41 @@
 
 #include "Util.h"
 
+#if defined(__APPLE__)
+#include <pthread/qos.h>
+#elif defined(_WIN32)
+#include <windows.h>
+#endif
+#if defined(__x86_64__) || defined(_M_X64)
+#include <xmmintrin.h>
+#endif
+
 namespace bridge {
 
 namespace {
 constexpr double kBypassFadeSeconds = 0.01;  // on/off crossfade, short enough to feel instant
+
+/**
+ * What DAWs do for their audio threads, on this chain's thread (Leo
+ * 2026-10-27: one plug-in showed 44 % of real time). Top priority, so macOS
+ * keeps it on a performance core at full clock instead of an efficiency
+ * core; and denormals flushed to zero, which many plug-ins count on (their
+ * reverb tails and filters slow down many times over without it).
+ */
+void audioThread() {
+#if defined(__APPLE__)
+    pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+#elif defined(_WIN32)
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+#endif
+#if defined(__x86_64__) || defined(_M_X64)
+    _mm_setcsr(_mm_getcsr() | 0x8040);  // FTZ and DAZ
+#elif defined(__aarch64__)
+    uint64_t fpcr;
+    __asm__ __volatile__("mrs %0, fpcr" : "=r"(fpcr));
+    __asm__ __volatile__("msr fpcr, %0" : : "r"(fpcr | (uint64_t(1) << 24)));  // FZ
+#endif
+}
 }  // namespace
 
 Slot::~Slot() {
@@ -74,12 +105,20 @@ size_t Chain::backlog() const {
     return queue_.size();
 }
 
-double Chain::takeLoad() {
+Chain::Stats Chain::takeStats() {
+    Stats st;
     const double busy = busyMs_.exchange(0), audio = audioMs_.exchange(0);
-    return audio > 0 ? busy / audio : 0;
+    st.load = audio > 0 ? busy / audio : 0;
+    st.resets = resets_.exchange(0);
+    for (auto& s : slots()) {
+        const double b = s->busyMs.exchange(0);
+        st.slots.emplace_back(s->key, audio > 0 ? b / audio : 0);
+    }
+    return st;
 }
 
 void Chain::run() {
+    audioThread();
     for (;;) {
         std::vector<uint8_t> block;
         {
@@ -100,7 +139,9 @@ void Chain::process(std::vector<uint8_t>& block) {
     if (h.type != kAudioIn || h.channels != 2 || h.frames <= 0 || h.frames > kMaxFrames ||
         block.size() != sizeof h + size_t(h.frames) * 2 * sizeof(float))
         return;
-    const double t0 = nowMs();
+    // The plug-ins' CPU time, not wall time: waiting for the slot lock or
+    // being preempted by other apps isn't the plug-ins' load.
+    const double t0 = threadCpuMs();
     // Samples are 4-byte aligned in the vector's heap buffer: 64-byte header.
     float* left = reinterpret_cast<float*>(block.data() + sizeof h);
     float* right = left + h.frames;
@@ -124,6 +165,7 @@ void Chain::process(std::vector<uint8_t>& block) {
             base_ = h.pos;
             nextIn_ = h.pos;
             epochLatency_ = latency_;
+            ++resets_;
             for (auto& s : slots_) {
                 s->plugin->reset();
                 for (auto& d : s->delay) std::fill(d.begin(), d.end(), 0.0f);
@@ -159,7 +201,9 @@ void Chain::process(std::vector<uint8_t>& block) {
                 for (int c = 0; c < 2; ++c) std::memcpy(ch[c], s->dry[c].data(), size_t(h.frames) * sizeof(float));
                 continue;
             }
+            const double p0 = threadCpuMs();
             s->plugin->process(left, right, h.frames, time);
+            s->busyMs = s->busyMs + (threadCpuMs() - p0);
             if (s->mix == 1 && target == 1) continue;  // on
             float m = s->mix;
             for (int i = 0; i < h.frames; ++i) {
@@ -176,7 +220,7 @@ void Chain::process(std::vector<uint8_t>& block) {
     // before the epoch's start are the chain filling up: dropped.
     const int32_t outStart = h.pos - latency;
     const int skip = std::max(0, base_ - outStart);
-    busyMs_ = busyMs_ + (nowMs() - t0);
+    busyMs_ = busyMs_ + (threadCpuMs() - t0);
     audioMs_ = audioMs_ + h.frames * 1000.0 / rate_;
     if (skip >= h.frames) return;
     const int n = h.frames - skip;

@@ -7,7 +7,7 @@
 // https pages), so we try wss first; Chrome can fall back to ws.
 
 import type { DawArrange } from "../engine";
-import type { FxParamInfo, FxSlot, Model } from "../model";
+import { fxOff, type FxParamInfo, type FxSlot, type Model } from "../model";
 import type { BridgeMessage } from "./messages";
 import type { FromWorker, LinkStats, ToWorker } from "./worker";
 
@@ -46,7 +46,10 @@ export class BridgeClient {
   editors = new Set<string>();             // "track|key" with an open native window
   links = new Map<string, number>();       // track id -> engine link
   linkStats: LinkStats[] = [];
-  bridgeStats: { cpu: number; tracks: { track: string; load: number; latency: number; backlog: number }[] } | null = null;
+  bridgeStats: { cpu: number; tracks: { track: string; load: number; latency: number; backlog: number; resets?: number;
+    slots?: { key: string; load: number }[] }[] } | null = null;
+  /** A plug-in's share of one core while playing, smoothed over the last few seconds; undefined before it has played. */
+  slotLoad = new Map<string, number>(); // "track|key"
   traffic = { sentKBs: 0, recvKBs: 0 };
   /** Folders picked in Togeda Bridge (Places for browsers that can't open folders). */
   places: BridgePlace[] = [];
@@ -206,6 +209,13 @@ export class BridgeClient {
       }
       case "stats":
         this.bridgeStats = { cpu: msg.cpu, tracks: msg.tracks };
+        for (const t of msg.tracks) {
+          if (t.load <= 0) continue; // stopped: keep the last playing figure
+          for (const s of t.slots ?? []) {
+            const k = `${t.track}|${s.key}`, was = this.slotLoad.get(k);
+            this.slotLoad.set(k, was === undefined ? s.load : was * 0.6 + s.load * 0.4);
+          }
+        }
         return this.onChange();
       case "places":
         this.places = msg.list;
@@ -275,11 +285,11 @@ export class BridgeClient {
     const want = new Map<string, string>();
     for (const t of model.allTracks()) { // returns run plug-ins too (ENG-24)
       if (!t.fx.length) continue;
-      const sig = JSON.stringify(t.fx.map((s) => [s.key, s.plugin, s.bypass]));
+      const sig = JSON.stringify(t.fx.map((s) => [s.key, s.plugin, fxOff(t, s)])); // off with its rack too
       want.set(t.id, sig);
       if (this.sent.get(t.id) === sig) continue;
       this.send({ t: "chain", track: t.id, trackName: t.name, project, projectName, rate: 48000,
-        slots: t.fx.map((s: FxSlot) => ({ key: s.key, plugin: s.plugin, bypass: s.bypass, state: s.state, by: s.by, params: s.params })) });
+        slots: t.fx.map((s: FxSlot) => ({ key: s.key, plugin: s.plugin, bypass: fxOff(t, s), state: s.state, by: s.by, params: s.params })) });
     }
     this.syncValues(model);
     for (const id of this.sent.keys()) {
@@ -386,6 +396,7 @@ export class BridgeClient {
       dropouts: ls.reduce((a, l) => a + l.dropouts, 0), warmup: ls.reduce((a, l) => a + l.warmup, 0),
       ahead: ahead.length ? Math.min(...ahead) : null,
       cpu: b ? b.cpu : null, load: b ? b.tracks.reduce((a, t) => a + t.load, 0) : null, chains: b ? b.tracks.length : 0,
+      resets: b ? b.tracks.reduce((a, t) => a + (t.resets ?? 0), 0) : 0,
       outMBs: this.traffic.sentKBs / 1024, backMBs: this.traffic.recvKBs / 1024,
     };
   }
@@ -400,6 +411,7 @@ export class BridgeClient {
     ];
     if (s.ahead !== null) lines.push(`Headroom: processed audio at least ${s.ahead.toFixed(0)} ms ahead of playback`);
     if (s.cpu !== null) lines.push(`Togeda Bridge CPU ${s.cpu.toFixed(0)}% of one core, plug-ins ${(s.load! * 100).toFixed(1)}% of real time (${s.chains} chains)`);
+    if (s.resets) lines.push(`Plug-ins reset ${s.resets} time${s.resets === 1 ? "" : "s"} in the last second (play, seek or edit)`);
     lines.push(`Traffic ${s.outMBs.toFixed(1)} MB/s out, ${s.backMBs.toFixed(1)} MB/s back`);
     return lines;
   }

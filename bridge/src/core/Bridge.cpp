@@ -819,8 +819,11 @@ void Bridge::sendStats() {
         json tracks = json::array();
         for (auto& [track, ts] : sp->tracks) {
             if (!ts.chain) continue;
-            tracks.push_back({{"track", track}, {"load", ts.chain->takeLoad()}, {"latency", ts.chain->latency()},
-                              {"backlog", ts.chain->backlog()}});
+            const Chain::Stats cs = ts.chain->takeStats();
+            json slots = json::array();
+            for (const auto& [key, load] : cs.slots) slots.push_back({{"key", key}, {"load", load}});
+            tracks.push_back({{"track", track}, {"load", cs.load}, {"latency", ts.chain->latency()},
+                              {"backlog", ts.chain->backlog()}, {"resets", cs.resets}, {"slots", slots}});
         }
         send(*sp, {{"t", "stats"}, {"cpu", cpu_}, {"queued", sp->conn->queued()}, {"tracks", tracks}});
     }
