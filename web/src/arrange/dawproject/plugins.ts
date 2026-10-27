@@ -4,8 +4,10 @@
 //         "DBV3" blob (u32 size + component state, u32 size + controller state).
 //   AU:   an .aupreset (the unit's ClassInfo property list). The bridge hands
 //         the plist to AUAudioUnit.fullState as is, XML or binary.
-// Plug-in ids follow the bridge: "VST3:<32 hex digits>" and
-// "AU:<type>:<subtype>:<manufacturer>".
+//   CLAP: the plug-in's own state stream (clap_plugin_state), as is.
+// Plug-in ids follow the bridge: "VST3:<32 hex digits>",
+// "AU:<type>:<subtype>:<manufacturer>" and "CLAP:<plug-in id>".
+// ./write.ts turns them back into these files for export.
 
 import { kid, kids, parseXml, type El } from "./xml";
 

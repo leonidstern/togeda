@@ -3,12 +3,14 @@
 // send, automation and markers in the model, that the stretched clip was
 // rendered at its new length with its hits moved to the right places, that
 // Ben (second browser) receives the whole import through the relay, and that
-// one Cmd+Z removes it.
+// one Cmd+Z removes it. Then exports the song as a .dawproject and imports
+// that file back.
 // Usage: RELAY_BIN=services/target/debug/relay DATABASE_URL=... \
 //        node web/scripts/dawproject-e2e.mjs http://localhost:4173/ [screenshot dir]
 
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { chromium } from "playwright";
 import { vstpreset, wav, zip } from "./dawproject-fixtures.mjs";
 
@@ -139,6 +141,21 @@ const hits = await A.evaluate(async (hash) => {
 ok("stretched audio is 2 s", Math.abs(hits.frames - 96000) <= 1, `${hits.frames}`);
 ok("its hits are 25% further apart", hits.hits.length === 4 && hits.hits.every((t, i) => Math.abs(t - i * 0.625) < 0.015), JSON.stringify(hits.hits));
 
+// Export it again as a .dawproject (read back at the end).
+await A.keyboard.press("Escape");
+await A.waitForSelector("#import-report", { state: "detached" });
+await A.click("#export");
+await A.click('#export-dialog [data-group="kind"] [data-v="project"]');
+const download = A.waitForEvent("download", { timeout: 60000 });
+await A.click('#export-dialog [data-act="go"]');
+await A.waitForSelector("#export-dialog .ok", { timeout: 60000 });
+const exported = await readFile(await (await download).path());
+const summary = await A.evaluate(() => window.__lastExport);
+ok("export: a .dawproject with both clips' audio and the plug-in", (await download).suggestedFilename().endsWith(".dawproject") && summary.files === 2 && summary.plugins === 1 && summary.lanes === 1,
+  JSON.stringify(summary));
+if (SHOTS) await A.locator("#export-dialog").screenshot({ path: `${SHOTS}/dawproject-export.png` });
+await A.click('#export-dialog [data-act="close"]');
+
 // Ben sees all of it; one undo takes it away for both.
 const B = await open("ben");
 const b = await state(B);
@@ -153,6 +170,20 @@ const undone = await A.waitForFunction((n) => __arrange.model.tracks().length ==
 ok("one Cmd+Z removes the whole import and brings the starter tracks back", undone, JSON.stringify(await A.evaluate(() => [__arrange.model.tracks().length, __arrange.model.clips().length])));
 const gone = await B.waitForFunction(() => __arrange.model.clips().length === 0, null, { timeout: 5000 }).then(() => true, () => false);
 ok("and Ben sees it go", gone);
+
+// The exported file imports back to the same song.
+await A.setInputFiles("#file", { name: "Again.dawproject", mimeType: "application/octet-stream", buffer: exported });
+await A.waitForSelector("#import-report", { timeout: 60000 });
+const again = await state(A);
+const same = (x, y) => Math.abs(x - y) < 1e-6;
+ok("round trip: track, mix and plug-in settings", again.tracks.length === 1 && again.tracks[0].name === "Drums" && same(again.tracks[0].volumeDb, a.tracks[0].volumeDb)
+  && same(again.tracks[0].pan, a.tracks[0].pan) && again.tracks[0].color === a.tracks[0].color && JSON.stringify(again.tracks[0].fx) === JSON.stringify(a.tracks[0].fx), JSON.stringify(again.tracks));
+ok("round trip: clips in place with their fades", JSON.stringify(again.clips.map((c) => [c.s, c.o, c.n, c.fades?.[0] ?? 0])) === JSON.stringify(a.clips.map((c) => [c.s, c.o, c.n, c.fades?.[0] ?? 0])),
+  JSON.stringify(again.clips));
+ok("round trip: return, send, markers, tempo", again.returns.join() === "Reverb" && again.sends.length === 1 && same(again.sends[0][0], a.sends[0][0])
+  && JSON.stringify(again.markers) === JSON.stringify(a.markers) && again.bpm === 120 && again.sig.join("/") === "3/4");
+ok("round trip: the volume ramp keeps its ends", again.lanes.includes("auto:vol") && same(again.points[0][2], 0) && same(again.points.at(-1)[2], a.points.at(-1)[2]) && again.points.at(-1)[1] === 3840,
+  JSON.stringify(again.points));
 
 await browser.close();
 console.log(failed ? `${failed} failed` : "dawproject e2e passed");
