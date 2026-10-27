@@ -33,6 +33,7 @@ import { MAX_MARKERS, WarpMap } from "./warpmap";
 import { fadesOf } from "./ui/ClipEditor";
 import { BridgeClient } from "./bridge/client";
 import { createPluginPanel } from "./bridge/panel";
+import { catalog } from "./bridge/catalog";
 import { App } from "./ui/App";
 import { isMac, keyLabel, matches, type Command } from "./keys";
 import type { Ctx, LocalState, MenuEntry, Presence } from "./ui/ctx";
@@ -727,6 +728,7 @@ function applyLoop() {
 
 let recorder: ScratchRecorder | null = null;
 function toast(text: string) { toastListeners.forEach((f) => f(text)); }
+catalog.notify = toast;
 // A latency change replaces the AudioContext: the microphone opens again on the next take.
 // The engine heap (2 GB, ENG-69) holds every decoded source whole until streaming from disk lands.
 engine.onMemoryFull(() => toast("Out of audio memory, so some clips won't play. The browser engine holds about 2 GB of decoded audio for now."));

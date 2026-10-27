@@ -8,7 +8,8 @@
 
 import { useRef, useState, type ReactNode } from "react";
 import { Button, Dialog, DialogTrigger, Menu, MenuItem, MenuTrigger, Popover } from "react-aria-components";
-import { cx, fieldClass, Push } from "../../ui/kit";
+import { Checkbox, cx, fieldClass, Push } from "../../ui/kit";
+import { catalogOn, setCatalogOn } from "../bridge/catalog";
 import type { Param, PluginInfo, SlotStatus } from "../bridge/client";
 import { macroValue, newId, type FxRack, type FxSlot, type Track } from "../model";
 import { keyLabel } from "../keys";
@@ -58,6 +59,7 @@ export function BridgeStatus() {
  *  2026-10-27: not in the Track View). Dropouts show on the button itself. */
 function BridgeMenu() {
   const { bridge: b, canEdit, fxPanel } = useApp();
+  const [share, setShare] = useState(catalogOn);
   const s = b.stats();
   const warn = !!s && s.dropouts > 0;
   const ms = (v: number) => `${v.toFixed(1)} ms`;
@@ -89,6 +91,10 @@ function BridgeMenu() {
               </> : row("Numbers", "Show while tracks with plug-ins play")}
             </dl>
             <p className="m-0 text-text3">Collaborators without Togeda Bridge or these plug-ins hear tracks without them for now.</p>
+            <div className="flex flex-col gap-1">
+              <Checkbox data-fx="catalog" isSelected={share} onChange={(on) => { setCatalogOn(on); setShare(on); }}>Share plug-in control names</Checkbox>
+              <p className="m-0 pl-5 text-text3">Sends each plug-in's name and the names of its controls once, so Togeda can draw better device pictures. Never audio, settings or who you are.</p>
+            </div>
             <div className="flex flex-wrap gap-1.5 border-t border-white/10 pt-2.5">
               <Push small onPress={() => { b.rescan(); close(); }}>Rescan Plug-ins</Push>
               {canEdit() && <Push small onPress={() => { fxPanel.bench(); close(); }}>Run 8 × 2 Test</Push>}
