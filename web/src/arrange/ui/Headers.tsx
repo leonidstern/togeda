@@ -15,6 +15,7 @@ import { fmtDb, fmtPan } from "../values";
 import { dbLabel, Pan, panLabel, Volume } from "./Controls";
 import { useApp } from "./ctx";
 import { RECORDING } from "../features";
+import { BackToArrangement } from "./Session";
 
 export function Headers() {
   const app = useApp();
@@ -31,7 +32,8 @@ export function Headers() {
     <div id="headers" className="w-[240px] flex-none flex flex-col border-r border-line">
       <div id="headers-top" className="h-ruler flex-none flex items-center gap-2 px-2.5 bg-head border-b border-line">
         <Push small id="add-track" onPress={act.addTrack}>+ Add Track</Push>
-        <span id="track-count" className="text-text3 text-[11px]">{tracks.length} track{tracks.length === 1 ? "" : "s"}</span>
+        {app.session.overriding() ? <BackToArrangement className="ml-auto !px-1.5 !text-[11px]" />
+          : <span id="track-count" className="text-text3 text-[11px]">{tracks.length} track{tracks.length === 1 ? "" : "s"}</span>}
       </div>
       <div id="header-viewport" className="flex-1 overflow-hidden relative">
         <div id="header-rows" ref={rowsEl} className="absolute inset-x-0 top-0" style={{ height: last ? last.y + last.h : 0 }}>

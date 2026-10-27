@@ -34,6 +34,7 @@ ClapWindow* clapOpenWindow(const std::string& title, int width, int height, bool
                            std::function<bool(void* view)> attach, std::function<void()> onClose);
 void clapResizeWindow(ClapWindow* window, int width, int height);
 void clapCloseWindow(ClapWindow* window);
+void clapFocusWindow(ClapWindow* window);  // Plug-in Window again: to the front
 bool clapWindowsSupported();
 #ifdef _WIN32
 double clapWindowScale();  // the display scale editors draw at

@@ -44,12 +44,39 @@ export type Lane = { id: string; name: string; by: string; src: string; n: numbe
  * and shown values for people without the plug-in. `by` is who changed it
  * last, which the bridge shows before it loads the plug-in. Projects saved
  * before this hold the whole chain under `fx`; the first edit moves it.
+ * `rack` names the rack (FxRack) the slot is grouped in.
  */
 export type FxSlot = {
   key: string; plugin: string; name: string; vendor: string; format: string;
   bypass: boolean; state: string | null; by: string; pos: number;
-  params: Record<string, number>; info: FxParamInfo[] | null;
+  params: Record<string, number>; info: FxParamInfo[] | null; rack: string | null;
 };
+/**
+ * Plug-ins grouped together, as Live's Audio Effect Rack (Leo 2026-10-27;
+ * macros come later). Its own map under the track key `rack:<id>` holds the
+ * name, a switch that turns all of it off, and whether it is folded; the
+ * slots name it in their `rack` field. Its slots always play one after
+ * another: readFx pulls them together at the first one's place, so two
+ * people moving slots at once can't split a rack. A rack with no slots
+ * left isn't shown; ungrouping marks it `deleted`.
+ */
+export type FxRack = { id: string; name: string; bypass: boolean; folded: boolean; showMacros: boolean; macros: Macro[] };
+/**
+ * A rack's macro knob, as in Live. Its value is in the rack map at `mv:<n>`,
+ * a name someone gave it at `mn:<n>`, and each parameter it turns at
+ * `map:<n>:<slot key>:<param id>` = [min, max] (0..1 each, min above max
+ * turns it backwards). One key per mapping, so two people mapping at once
+ * both keep theirs. The parameters' own values (`p:`) still carry the sound:
+ * moving a macro writes them, so the bridge, export and anyone without the
+ * rack open hear it the same.
+ */
+export type Macro = { v: number; name: string | null; maps: MacroMap[] };
+export type MacroMap = { slot: string; param: string; min: number; max: number };
+export const MACROS = 8;
+/** What a mapped parameter is at a macro value. */
+export const macroValue = (m: MacroMap, v: number) => m.min + (m.max - m.min) * v;
+/** Whether a slot is off: its own switch, or its rack's. */
+export const fxOff = (t: Pick<Track, "racks">, s: FxSlot) => s.bypass || (!!s.rack && !!t.racks.find((r) => r.id === s.rack)?.bypass);
 export type FxParamInfo = { id: string; name: string; unit: string; text: string };
 // base64 chars, 180 KB of settings: one doc update has to fit the relay's
 // 256 KiB message cap (CD-50), and the DAWproject importer uses the same cap.
@@ -71,7 +98,7 @@ export const MAX_FX_INFO = 512;        // parameters kept with names
  */
 export type Track = {
   id: string; kind: "audio" | "return"; name: string; color: number; volumeDb: number; pan: number; mute: boolean;
-  lanes: Lane[]; comp: Record<string, string>; fx: FxSlot[]; sends: Record<string, Send>;
+  lanes: Lane[]; comp: Record<string, string>; fx: FxSlot[]; racks: FxRack[]; sends: Record<string, Send>;
   out: string | null; input: string | null;
 };
 /** Where a track plays, after loop checks. `wanted` is what its Audio To says. */
@@ -221,6 +248,7 @@ export class Model {
           volumeDb: peer.or(peer.num, d.get("volumeDb"), 0), pan: peer.or(peer.pan, d.get("pan"), 0),
           mute: !!d.get("mute"), lanes, comp,
           fx: readFx(d),
+          racks: readRacks(d),
           sends,
           out: kind === "audio" ? peer.or(peer.str, d.get("out"), null) : null,
           input: kind === "audio" ? peer.or(peer.str, d.get("in"), null) : null,
@@ -516,6 +544,183 @@ export class Model {
     if (m.get("pos") === pos) return;
     m.set("pos", pos);
     if (commit) this.doc.commit();
+  }
+  /** Puts the chain in this order: slots get positions 0, 1, 2 … (only changed ones are written). */
+  private orderFx(data: LoroMap, keys: string[]) {
+    keys.forEach((key, i) => {
+      const m = data.get(`fx:${key}`);
+      if (m instanceof LoroMap && m.get("pos") !== i) m.set("pos", i);
+    });
+  }
+  /** Groups slots into a new rack at the first one's place, in chain order; returns the rack's id. */
+  groupFx(trackId: string, keys: string[]): string | null {
+    const data = this.fxNode(trackId);
+    if (!data) return null;
+    const fx = readFx(data), pick = new Set(keys);
+    const members = fx.filter((s) => pick.has(s.key));
+    if (!members.length) return null;
+    const id = newId();
+    const rack = data.setContainer(`rack:${id}`, new LoroMap());
+    rack.set("name", "Rack");
+    rack.set("by", this.user);
+    for (const s of members) (data.get(`fx:${s.key}`) as LoroMap).set("rack", id);
+    const rest = fx.filter((s) => !pick.has(s.key));
+    rest.splice(fx.indexOf(members[0]), 0, ...members); // nothing picked comes before the first one
+    this.orderFx(data, rest.map((s) => s.key));
+    this.doc.commit();
+    return id;
+  }
+  /** Takes a rack's slots out of it, where they are, and drops the rack. */
+  ungroupFx(trackId: string, rackId: string) {
+    const data = this.fxNode(trackId);
+    if (!data) return;
+    for (const s of readFx(data)) if (s.rack === rackId) (data.get(`fx:${s.key}`) as LoroMap).delete("rack");
+    const rack = data.get(`rack:${rackId}`);
+    if (rack instanceof LoroMap) rack.set("deleted", { by: this.user, at: Date.now() });
+    this.doc.commit();
+  }
+  setRack(trackId: string, rackId: string, patch: Partial<Pick<FxRack, "name" | "bypass" | "folded" | "showMacros">>) {
+    const rack = this.rackMap(trackId, rackId);
+    if (!rack) return;
+    for (const [k, v] of Object.entries(patch)) rack.set(k === "showMacros" ? "macros" : k, v as never);
+    this.doc.commit();
+  }
+  private rackMap(trackId: string, rackId: string): LoroMap | undefined {
+    const rack = this.fxNode(trackId)?.get(`rack:${rackId}`);
+    return rack instanceof LoroMap && !rack.get("deleted") ? rack : undefined;
+  }
+  /** A macro's value, 0..1. The caller moves the mapped parameters (macroValue). `commit` false while a drag goes on. */
+  setMacro(trackId: string, rackId: string, n: number, v: number, commit = true) {
+    const rack = this.rackMap(trackId, rackId);
+    if (!rack || n < 0 || n >= MACROS) return;
+    rack.set(`mv:${n}`, Math.max(0, Math.min(1, v)));
+    if (commit) this.doc.commit();
+  }
+  /** A macro's name; null or empty: named after what it turns. */
+  setMacroName(trackId: string, rackId: string, n: number, name: string | null) {
+    const rack = this.rackMap(trackId, rackId);
+    if (!rack) return;
+    if (name?.trim()) rack.set(`mn:${n}`, name.trim().slice(0, 64));
+    else rack.delete(`mn:${n}`);
+    this.doc.commit();
+  }
+  /**
+   * Maps a parameter to macro `n`, over its whole range; mapped to `n`
+   * already, it's unmapped instead. A parameter turns with one macro only: a
+   * mapping to another one moves here. A macro's first mapping takes the
+   * parameter's value `now` as its own, so nothing jumps. `toggle` false:
+   * only maps (a Plug-in Window drag sends many moves).
+   */
+  mapMacro(trackId: string, rackId: string, n: number, slot: string, param: string, now: number, toggle = true) {
+    const rack = this.rackMap(trackId, rackId);
+    if (!rack || n < 0 || n >= MACROS) return;
+    const key = `map:${n}:${slot}:${param}`, had = rack.get(key) !== undefined;
+    if (had && !toggle) return;
+    for (let i = 0; i < MACROS; i++) if (rack.get(`map:${i}:${slot}:${param}`) !== undefined) rack.delete(`map:${i}:${slot}:${param}`);
+    if (!had) {
+      const empty = !rack.keys().some((k) => k.startsWith(`map:${n}:`));
+      rack.set(key, [0, 1]);
+      if (empty) rack.set(`mv:${n}`, Math.max(0, Math.min(1, now)));
+    }
+    this.doc.commit();
+  }
+  setMacroRange(trackId: string, rackId: string, n: number, slot: string, param: string, min: number, max: number) {
+    const rack = this.rackMap(trackId, rackId), key = `map:${n}:${slot}:${param}`;
+    if (!rack || rack.get(key) === undefined) return;
+    const c = (x: number) => Math.max(0, Math.min(1, x));
+    rack.set(key, [c(min), c(max)]);
+    this.doc.commit();
+  }
+  unmapMacro(trackId: string, rackId: string, n: number, slot: string, param: string) {
+    const rack = this.rackMap(trackId, rackId);
+    if (!rack) return;
+    rack.delete(`map:${n}:${slot}:${param}`);
+    this.doc.commit();
+  }
+  /**
+   * Swaps a plug-in for another, as Live's hot-swap: the new one takes the
+   * old one's place, rack and on/off, under a new key (the bridge loads it
+   * fresh); its settings and macro mappings start empty.
+   */
+  swapFx(trackId: string, key: string, slot: Pick<FxSlot, "key" | "plugin" | "name" | "vendor" | "format">) {
+    const data = this.fxNode(trackId);
+    const old = this.fxSlot(trackId, key);
+    if (!data || !old) return;
+    const m = data.setContainer(`fx:${slot.key}`, new LoroMap());
+    for (const [k, v] of Object.entries({ plugin: slot.plugin, name: slot.name, vendor: slot.vendor, format: slot.format,
+      bypass: !!old.get("bypass"), pos: old.get("pos") ?? 0, by: this.user })) m.set(k, v as never);
+    if (typeof old.get("rack") === "string") m.set("rack", old.get("rack") as string);
+    old.set("deleted", { by: this.user, at: Date.now() });
+    this.doc.commit();
+  }
+  /** Removes slots and racks (`rack:<id>`, with their plug-ins) as one undo step: Delete in Track View. */
+  removeUnits(trackId: string, units: string[]) {
+    const data = this.fxNode(trackId);
+    if (!data) return;
+    const gone = { by: this.user, at: Date.now() };
+    for (const s of readFx(data))
+      if (units.includes(s.key) || (s.rack && units.includes(`rack:${s.rack}`))) (data.get(`fx:${s.key}`) as LoroMap).set("deleted", gone);
+    for (const u of units) {
+      const rack = u.startsWith("rack:") ? data.get(u) : null;
+      if (rack instanceof LoroMap) rack.set("deleted", gone);
+    }
+    this.doc.commit();
+  }
+  /** Removes a rack and its plug-ins. */
+  removeRack(trackId: string, rackId: string) {
+    const data = this.fxNode(trackId);
+    if (!data) return;
+    const gone = { by: this.user, at: Date.now() };
+    for (const s of readFx(data)) if (s.rack === rackId) (data.get(`fx:${s.key}`) as LoroMap).set("deleted", gone);
+    const rack = data.get(`rack:${rackId}`);
+    if (rack instanceof LoroMap) rack.set("deleted", gone);
+    this.doc.commit();
+  }
+  /**
+   * Moves a slot, or a whole rack (`rack:<id>`), so it starts at `index` in
+   * the chain as it is without it. A slot dropped between two slots of one
+   * rack joins that rack; dropped anywhere else, it leaves its rack. A rack
+   * dropped inside another rack goes after it.
+   */
+  placeUnit(trackId: string, unit: string, index: number) {
+    const data = this.fxNode(trackId);
+    if (!data) return;
+    const fx = readFx(data);
+    const rackId = unit.startsWith("rack:") ? unit.slice(5) : null;
+    const moving = fx.filter((s) => (rackId ? s.rack === rackId : s.key === unit));
+    if (!moving.length) return;
+    const rest = fx.filter((s) => !moving.includes(s));
+    let at = Math.max(0, Math.min(rest.length, index));
+    const inside = rest[at - 1]?.rack && rest[at - 1].rack === rest[at]?.rack ? rest[at].rack : null;
+    if (rackId && inside) while (at < rest.length && rest[at].rack === inside) at++;
+    rest.splice(at, 0, ...moving);
+    if (!rackId) {
+      const m = data.get(`fx:${unit}`) as LoroMap;
+      if (inside) m.set("rack", inside);
+      else if (m.get("rack") !== undefined) m.delete("rack");
+    }
+    this.orderFx(data, rest.map((s) => s.key));
+    this.doc.commit();
+  }
+  /** Moves a rack one place left (-1) or right (+1), past the slot or rack next to it. */
+  moveRack(trackId: string, rackId: string, dir: -1 | 1) {
+    const data = this.fxNode(trackId);
+    if (!data) return;
+    const fx = readFx(data);
+    const first = fx.findIndex((s) => s.rack === rackId);
+    if (first < 0) return;
+    const rest = fx.filter((s) => s.rack !== rackId);
+    let at = first;
+    if (dir < 0) {
+      if (at === 0) return;
+      const r = rest[--at].rack;
+      if (r) while (at > 0 && rest[at - 1].rack === r) at--;
+    } else {
+      if (at >= rest.length) return;
+      const r = rest[at++].rack;
+      if (r) while (at < rest.length && rest[at].rack === r) at++;
+    }
+    this.placeUnit(trackId, `rack:${rackId}`, at);
   }
   /** One parameter, as it changes. `commit` false while a drag goes on. */
   setFxParam(trackId: string, key: string, paramId: string, v: number, commit = true) {
@@ -852,8 +1057,8 @@ export class Model {
   }
 }
 
-const warpValue = (w: Warp) => [w.on, w.mode, w.transpose, w.formants];
-function readWarp(v: unknown): Warp | null {
+export const warpValue = (w: Warp) => [w.on, w.mode, w.transpose, w.formants];
+export function readWarp(v: unknown): Warp | null {
   const w = peer.or(peer.warp, v, null);
   // A mode from a newer page plays as Complex here.
   return w ? { on: w[0], mode: w[1] === "repitch" ? "repitch" : "complex", transpose: w[2], formants: w[3] } : null;
@@ -877,9 +1082,44 @@ function readFx(d: LoroMap): FxSlot[] {
       vendor: peer.or(peer.str, m.get("vendor"), ""), format: peer.or(peer.str, m.get("format"), ""),
       bypass: !!m.get("bypass"), state: peer.or(peer.str, m.get("state"), null), by: peer.or(peer.str, m.get("by"), ""),
       pos: peer.or(peer.num, m.get("pos"), 0), params, info: peer.or(peer.paramInfo, m.get("info"), null),
+      rack: peer.or(peer.str, m.get("rack"), null),
     });
   }
   const legacy = out.length ? null : peer.or(peer.legacyFx, d.get("fx"), null);
-  if (legacy) return legacy.map((s, i) => ({ ...s, pos: i, params: {}, info: null }));
-  return out.sort((a, b) => a.pos - b.pos || (a.key < b.key ? -1 : 1));
+  if (legacy) return legacy.map((s, i) => ({ ...s, pos: i, params: {}, info: null, rack: null }));
+  // A slot naming a rack that is gone plays on its own.
+  for (const s of out) {
+    const r = s.rack ? d.get(`rack:${s.rack}`) : null;
+    if (s.rack && (!(r instanceof LoroMap) || r.get("deleted"))) s.rack = null;
+  }
+  out.sort((a, b) => a.pos - b.pos || (a.key < b.key ? -1 : 1));
+  // A rack's slots play together, at its first slot's place (see FxRack).
+  const chain: FxSlot[] = [];
+  for (const s of out) {
+    if (chain.includes(s)) continue;
+    chain.push(...(s.rack ? out.filter((x) => x.rack === s.rack) : [s]));
+  }
+  return chain;
+}
+
+/** A track's racks that hold at least one slot, in chain order. */
+function readRacks(d: LoroMap): FxRack[] {
+  const fx = readFx(d);
+  const ids = [...new Set(fx.map((s) => s.rack).filter((r): r is string => !!r))];
+  return ids.map((id) => {
+    const m = d.get(`rack:${id}`) as LoroMap;
+    const members = new Set(fx.filter((s) => s.rack === id).map((s) => s.key));
+    const macros: Macro[] = Array.from({ length: MACROS }, (_, n) => ({
+      v: peer.or(peer.unit, m.get(`mv:${n}`), 0), name: peer.or(peer.str, m.get(`mn:${n}`), null), maps: [] }));
+    for (const k of m.keys()) {
+      if (!k.startsWith("map:")) continue;
+      // map:<n>:<slot>:<param id>; a slot that left the rack or is gone keeps no mapping
+      const a = k.indexOf(":", 4), b = k.indexOf(":", a + 1);
+      const n = Number(k.slice(4, a)), slot = k.slice(a + 1, b), r = peer.or(peer.range, m.get(k), null);
+      if (a <= 4 || b < 0 || !macros[n] || !members.has(slot) || !r) continue;
+      macros[n].maps.push({ slot, param: k.slice(b + 1), min: r[0], max: r[1] });
+    }
+    return { id, name: peer.or(peer.str, m.get("name"), "Rack"), bypass: !!m.get("bypass"), folded: !!m.get("folded"),
+      showMacros: m.get("macros") !== false, macros };
+  });
 }

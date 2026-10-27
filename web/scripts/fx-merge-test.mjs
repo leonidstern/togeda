@@ -18,7 +18,7 @@ const strip = async (name, out, edit = (c) => c) => {
 const peerTmp = await strip("peer.ts", "./.fx-merge-peer.mjs");
 const tmp = await strip("model.ts", "./.fx-merge-model.mjs",
   (c) => c.replace(/"loro-crdt\/web"/g, '"loro-crdt"').replace(/"\.\/peer"/g, '"./.fx-merge-peer.mjs"'));
-const { Model } = await import(tmp.href);
+const { Model, fxOff, macroValue } = await import(tmp.href);
 rmSync(tmp);
 rmSync(peerTmp);
 const { LoroDoc } = await import("loro-crdt");
@@ -125,6 +125,74 @@ const names = (m, t) => chain(m, t).map((s) => s.name).join(", ");
   const c = chain(a, t);
   ok("an imported chain is stored as slot maps", names(a, t) === "Delay, Reverb" && c[0].bypass && c[0].state === "QUFBQQ=="
     && a.tree.getNodeByID(t).data.get("fx") === undefined, names(a, t));
+}
+
+{
+  // Racks (FxRack): grouping, its switch, and moving slots in and out while someone else edits.
+  const { a, b, t } = pair();
+  for (const [k, n] of [["v", "EQ"], ["w", "Comp"], ["x", "Delay"], ["y", "Reverb"], ["z", "Limiter"]]) a.addFx(t, slot(k, n));
+  merge(a, b);
+  const rack = a.groupFx(t, ["w", "y"]);
+  ok("grouping pulls the slots together at the first one's place", names(a, t) === "EQ, Comp, Reverb, Delay, Limiter"
+    && chain(a, t).filter((s) => s.rack === rack).length === 2, names(a, t));
+  b.placeUnit(t, "v", 5); // meanwhile: EQ to the end
+  merge(a, b);
+  ok("a rack and a concurrent move both stay", names(a, t) === names(b, t) && names(b, t) === "Comp, Reverb, Delay, Limiter, EQ", names(b, t));
+  a.setRack(t, rack, { bypass: true });
+  merge(a, b);
+  const track = b.tracks().find((x) => x.id === t);
+  ok("the rack's switch turns its slots off for everyone", track.racks[0].bypass
+    && track.fx.filter((s) => s.rack === rack).every((s) => fxOff(track, s)) && !fxOff(track, track.fx.find((s) => s.key === "x")));
+  b.placeUnit(t, "x", 1); // Delay dropped between Comp and Reverb: joins the rack
+  ok("a slot dropped inside a rack joins it", chain(b, t).find((s) => s.key === "x").rack === rack && names(b, t) === "Comp, Delay, Reverb, Limiter, EQ", names(b, t));
+  b.placeUnit(t, `rack:${rack}`, 2); // to the end: the index counts the chain without the rack
+  ok("a rack moves as one", names(b, t) === "Limiter, EQ, Comp, Delay, Reverb", names(b, t));
+  a.ungroupFx(t, rack);
+  merge(a, b);
+  ok("ungrouping keeps the slots where they are", names(a, t) === names(b, t) && chain(b, t).every((s) => !s.rack) && b.tracks()[0].racks.length === 0, names(b, t));
+}
+
+{
+  // Macros (Macro): mapping from two places at once, ranges, slots leaving, and swapping a plug-in.
+  const { a, b, t } = pair();
+  for (const [k, n] of [["v", "EQ"], ["w", "Comp"], ["x", "Delay"]]) a.addFx(t, slot(k, n));
+  const rack = a.groupFx(t, ["v", "w", "x"]);
+  merge(a, b);
+  const macros = (m) => m.tracks().find((x) => x.id === t).racks[0].macros;
+  ok("a new rack has 8 macros at 0, shown", macros(a).length === 8 && macros(a).every((m) => m.v === 0 && !m.maps.length)
+    && a.tracks()[0].racks[0].showMacros);
+  a.mapMacro(t, rack, 0, "v", "freq", 0.3);
+  b.mapMacro(t, rack, 0, "w", "thresh", 0.9); // meanwhile, on the same macro
+  merge(a, b);
+  ok("two people mapping one macro both keep theirs", macros(a)[0].maps.length === 2 && macros(b)[0].maps.length === 2,
+    JSON.stringify(macros(b)[0]));
+  ok("a macro's first mapping takes the parameter's value", [0.3, 0.9].includes(macros(a)[0].v) && macros(a)[0].v === macros(b)[0].v);
+  a.mapMacro(t, rack, 1, "v", "freq", 0.3);
+  ok("a parameter turns with one macro: mapping it to another moves it", macros(a)[0].maps.length === 1 && macros(a)[1].maps[0]?.param === "freq");
+  a.mapMacro(t, rack, 1, "v", "freq", 0.3, false);
+  ok("mapping from a Plug-in Window doesn't unmap", macros(a)[1].maps.length === 1);
+  a.mapMacro(t, rack, 1, "v", "freq", 0.3);
+  ok("mapping it again unmaps it", macros(a)[1].maps.length === 0);
+  a.setMacroRange(t, rack, 0, "w", "thresh", 0.8, 0.2);
+  const m = macros(a)[0].maps[0];
+  ok("a range can run backwards", m.min === 0.8 && m.max === 0.2 && Math.abs(macroValue(m, 0.25) - 0.65) < 1e-9);
+  a.setMacro(t, rack, 0, 0.5);
+  a.setMacroName(t, rack, 0, "Squash");
+  merge(a, b);
+  ok("macro values and names sync", macros(b)[0].v === 0.5 && macros(b)[0].name === "Squash");
+  b.placeUnit(t, "w", 3); // Comp leaves the rack
+  ok("a slot that leaves the rack loses its mappings", macros(b)[0].maps.length === 0);
+  b.placeUnit(t, "w", 1); // and comes back: they're still there
+  ok("…and gets them back when it returns", macros(b)[0].maps.length === 1);
+  b.setFxBypass(t, "x", true);
+  b.swapFx(t, "x", slot("x2", "Echo"));
+  merge(a, b);
+  const s2 = chain(a, t).find((s) => s.key === "x2");
+  ok("swapping keeps the place, rack and switch", names(a, t) === "EQ, Comp, Echo" && s2.rack === rack && s2.bypass
+    && !chain(a, t).some((s) => s.key === "x"), names(a, t));
+  b.mapMacro(t, rack, 2, "x2", "time", 0.1);
+  b.swapFx(t, "x2", slot("x3", "Tape"));
+  ok("a swapped-out plug-in's mappings go with it", macros(b)[2].maps.length === 0);
 }
 
 console.log(failed ? `${failed} failed` : "all passed");

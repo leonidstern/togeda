@@ -34,6 +34,8 @@ struct Slot {
     // Negative until the slot's first block.
     float mix = -1;
     std::vector<float> dry[2];
+    // CPU time in this plug-in since the last stats (Chain::takeStats).
+    std::atomic<double> busyMs{0};
     ~Slot();
 };
 
@@ -60,8 +62,15 @@ public:
     void push(std::vector<uint8_t> block);
     size_t backlog() const;
 
-    // Share of real time spent processing since the last call (0.1 = 10 %).
-    double takeLoad();
+    // Since the last call: the share of real time spent processing (0.1 =
+    // 10 %), each slot's share, and how many times the plug-ins were reset (a
+    // new epoch: play, seek, edit), which is costly for big reverbs.
+    struct Stats {
+        double load = 0;
+        std::vector<std::pair<std::string, double>> slots;
+        int resets = 0;
+    };
+    Stats takeStats();
 
 private:
     void run();
@@ -89,6 +98,7 @@ private:
 
     std::atomic<double> busyMs_{0};
     std::atomic<double> audioMs_{0};
+    std::atomic<int> resets_{0};
 };
 
 }  // namespace bridge

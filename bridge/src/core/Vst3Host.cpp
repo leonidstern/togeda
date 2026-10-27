@@ -314,7 +314,7 @@ public:
         return hasEditor_ == 1;
     }
     void openEditor(const std::string& title) override {
-        if (window_) return;
+        if (window_) return vst3FocusWindow(window_);
         view_ = owned(controller_->createView(ViewType::kEditor));
         if (!view_) return;
         window_ = vst3OpenWindow(view_, title, [this] {
@@ -513,6 +513,7 @@ std::unique_ptr<Host> makeVst3Host(fs::path dataDir, std::vector<std::string> ex
 bool vst3WindowsSupported() { return false; }
 Vst3Window* vst3OpenWindow(IPlugView*, const std::string&, std::function<void()>) { return nullptr; }
 void vst3CloseWindow(Vst3Window*) {}
+void vst3FocusWindow(Vst3Window*) {}
 #endif
 
 }  // namespace bridge

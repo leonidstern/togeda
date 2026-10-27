@@ -245,6 +245,8 @@ export function Browser() {
     if (i.hash) browse.prepareOut(i.hash);
   };
   const add = (i: Item) => { if (i.type && i.data && canEdit()) browse.add(i.type, i.data); };
+  /** Double-click: a folder opens or closes (Leo 2026-10-27), anything else goes into the project. */
+  const open2 = (i: Item) => { if (i.toggle && !(i.type && i.data)) i.toggle(); else add(i); };
   const onKey = (e: React.KeyboardEvent) => {
     const at = current ? selectable.indexOf(current) : -1;
     const go = (n: number) => { const i = selectable[Math.max(0, Math.min(selectable.length - 1, n))]; if (i) { choose(i, true); rows.reveal(items.indexOf(i)); } };
@@ -418,7 +420,7 @@ export function Browser() {
             {items.slice(rows.first, rows.last + 1).map((i) => i.group
               ? <div key={i.key} role="presentation" className="flex-none h-ctl flex items-center px-2 pt-2.5 pb-1 text-[11px] font-medium text-text3"><span className="flex-1">{i.group}</span>{i.count}</div>
               : <Row key={i.key} item={i} selected={i.key === sel} playing={browse.preview.key === i.key}
-                  onSelect={() => choose(i)} onAdd={() => add(i)}
+                  onSelect={() => choose(i)} onAdd={() => open2(i)}
                   onDropFiles={i.dropTo !== undefined && canEdit() ? (fs, hash) => { setDropping(false); if (fs.length) browse.importOnly(fs, i.dropTo); else if (hash) fileTo([hash], i.dropTo!); } : undefined}
                   onMenu={(x, y) => { setSel(i.key); if (i.hash) browse.prepareOut(i.hash); rowMenu(i, x, y); }} />)}
           </div>

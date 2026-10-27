@@ -343,7 +343,8 @@ public:
         return clapWindowsSupported() && gui_ && gui_->is_api_supported(plugin_, kWindowApi, false);
     }
     void openEditor(const std::string& title) override {
-        if (window_ || !hasEditor() || !gui_->create(plugin_, kWindowApi, false)) return;
+        if (window_) return clapFocusWindow(window_);
+        if (!hasEditor() || !gui_->create(plugin_, kWindowApi, false)) return;
 #ifdef _WIN32
         gui_->set_scale(plugin_, clapWindowScale());  // win32 sizes are pixels; Cocoa's are points
 #endif
@@ -638,6 +639,7 @@ ClapWindow* clapOpenWindow(const std::string&, int, int, bool, std::function<boo
 }
 void clapResizeWindow(ClapWindow*, int, int) {}
 void clapCloseWindow(ClapWindow*) {}
+void clapFocusWindow(ClapWindow*) {}
 #endif
 
 }  // namespace bridge

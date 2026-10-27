@@ -15,6 +15,7 @@
 
 #include <cstdarg>
 #include <cstdio>
+#include <cstring>
 #include <memory>
 #include <string>
 #include <vector>
@@ -30,13 +31,14 @@ namespace {
 
 constexpr const wchar_t* kClass = L"TogedaBridgeWindow";
 constexpr UINT kRun = WM_APP + 1;  // lParam: a std::function<void()>* from postMain
-constexpr UINT_PTR kRefreshTimer = 1, kSnapshotTimer = 2;
-enum : UINT { kNewCode = 100, kRescan, kForget, kQuit, kFormatBase = 200 };
+constexpr UINT_PTR kRefreshTimer = 1, kSnapshotTimer = 2, kCopiedTimer = 3;
+enum : UINT { kNewCode = 100, kRescan, kForget, kQuit, kCopyCode, kFormatBase = 200 };
 
 HWND gWindow = nullptr;
 std::unique_ptr<Bridge> gBridge;
 std::vector<std::pair<HWND, std::string>> gFormats;  // checkbox, format
 int gDpi = 96;
+HWND gCopy = nullptr;
 HFONT gStateFont, gCodeFont, gNameFont, gSmallFont, gFooterFont;
 
 // What the window shows, from the last refresh.
@@ -113,16 +115,18 @@ void refresh() {
     v.footer = wformat("%d plug-ins%s · CPU %.0f%%", st.plugins, st.scanning ? ", looking for more…" : "",
                        st.cpu);
     gView = v;
+    ShowWindow(gCopy, !paired && st.code.size() == 6 ? SW_SHOW : SW_HIDE);
     for (const auto& [box, format] : gFormats)
         SendMessageW(box, BM_SETCHECK, gBridge->formatShown(format) ? BST_CHECKED : BST_UNCHECKED, 0);
     InvalidateRect(gWindow, nullptr, TRUE);
 }
 
 // Layout, in 96-dpi pixels: status line, code, detail, format checkboxes, footer.
-constexpr int kWidth = 300, kHeight = 206;
-constexpr RECT kStateRow{0, 16, kWidth, 34}, kCode{0, 40, kWidth, 92}, kDetail{20, 94, kWidth - 20, 134};
-constexpr int kFormatsTop = 142, kFormatsHeight = 20;
-constexpr RECT kFooter{0, 176, kWidth, 194};
+constexpr int kWidth = 300, kHeight = 224;
+constexpr RECT kStateRow{0, 16, kWidth, 34}, kCode{0, 40, kWidth, 86}, kCopy{kWidth / 2 - 45, 88, kWidth / 2 + 45, 112},
+    kDetail{20, 116, kWidth - 20, 152};
+constexpr int kFormatsTop = 160, kFormatsHeight = 20;
+constexpr RECT kFooter{0, 194, kWidth, 212};
 
 RECT scaled(RECT r) { return {px(r.left), px(r.top), px(r.right), px(r.bottom)}; }
 
@@ -159,6 +163,29 @@ void paint(HDC dc) {
          DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_END_ELLIPSIS);
     text(dc, gView.detail, scaled(kDetail), gSmallFont, secondary, DT_CENTER | DT_WORDBREAK);
     text(dc, gView.footer, scaled(kFooter), gFooterFont, tertiary, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+}
+
+// Leo 2026-10-27: a button to copy the pairing code, to paste it in the DAW.
+void buildCopy() {
+    const RECT r = scaled(kCopy);
+    gCopy = CreateWindowExW(0, L"BUTTON", L"Copy Code", WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON, r.left, r.top,
+                            r.right - r.left, r.bottom - r.top, gWindow, reinterpret_cast<HMENU>(UINT_PTR(kCopyCode)),
+                            GetModuleHandleW(nullptr), nullptr);
+    SendMessageW(gCopy, WM_SETFONT, reinterpret_cast<WPARAM>(gSmallFont), TRUE);
+}
+
+void copyCode() {
+    const std::wstring code = toWide(gBridge->status().code);
+    if (code.empty() || !OpenClipboard(gWindow)) return;
+    EmptyClipboard();
+    if (HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, (code.size() + 1) * sizeof(wchar_t))) {
+        std::memcpy(GlobalLock(mem), code.c_str(), (code.size() + 1) * sizeof(wchar_t));
+        GlobalUnlock(mem);
+        if (!SetClipboardData(CF_UNICODETEXT, mem)) GlobalFree(mem);
+    }
+    CloseClipboard();
+    SetWindowTextW(gCopy, L"Copied");
+    SetTimer(gWindow, kCopiedTimer, 1500, nullptr);
 }
 
 // Which plug-in formats the DAW lists, as a centred row of checkboxes.
@@ -259,6 +286,10 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_TIMER:
         if (wp == kRefreshTimer) refresh();
+        if (wp == kCopiedTimer) {
+            KillTimer(hwnd, kCopiedTimer);
+            SetWindowTextW(gCopy, L"Copy Code");
+        }
         if (wp == kSnapshotTimer) {
             KillTimer(hwnd, kSnapshotTimer);
             refresh();
@@ -272,6 +303,8 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (id >= kFormatBase && id < kFormatBase + gFormats.size()) {
             const auto& [box, format] = gFormats[id - kFormatBase];
             gBridge->setFormatShown(format, SendMessageW(box, BM_GETCHECK, 0, 0) == BST_CHECKED);
+        } else if (id == kCopyCode) {
+            copyCode();
         } else if (id == kNewCode) {
             gBridge->newCode();
         } else if (id == kRescan) {
@@ -387,6 +420,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show) {
     gBridge = std::make_unique<Bridge>(o, p);
     gBridge->addHost(makeVst3Host(o.dataDir, {}));
     gBridge->addHost(makeClapHost(o.dataDir, {}, postMain));
+    buildCopy();
     buildFormats();
     gBridge->start();
     refresh();

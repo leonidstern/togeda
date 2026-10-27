@@ -13,6 +13,8 @@ type Props = {
   name: string;
   /** What the knob shows above itself when it isn't the name (screen readers read the name). */
   label?: string;
+  /** No name above (the caller shows it, as a rack's macros do). */
+  noLabel?: boolean;
   value: number;
   text: string;
   steps: number;
@@ -35,7 +37,7 @@ function arc(v: number): string {
   return `M ${p(A0)} A ${R} ${R} 0 ${v * SWEEP > 180 ? 1 : 0} 1 ${p(A0 + v * SWEEP)}`;
 }
 
-export function Knob({ name, label, value, text, steps, def, disabled, onChange, onStart, onEnd }: Props) {
+export function Knob({ name, label, noLabel, value, text, steps, def, disabled, onChange, onStart, onEnd }: Props) {
   const [live, setLive] = useState<number | null>(null);
   const v = live ?? value;
   const snap = (x: number) => (steps > 2 ? Math.round(clamp(x) * (steps - 1)) / (steps - 1) : clamp(x));
@@ -91,7 +93,7 @@ export function Knob({ name, label, value, text, steps, def, disabled, onChange,
 
   return (
     <span className="fx-k flex flex-col items-center gap-0.5 w-[52px] min-w-0">
-      <span className="text-[11px] leading-[13px] text-text3 truncate max-w-full" data-info={name} aria-hidden="true">{label ?? name}</span>
+      {!noLabel && <span className="text-[11px] leading-[13px] text-text3 truncate max-w-full" data-info={name} aria-hidden="true">{label ?? name}</span>}
       <span ref={ref} role="slider" tabIndex={0} aria-label={name} aria-valuemin={0} aria-valuemax={1} aria-valuenow={Math.round(v * 1000) / 1000}
         aria-valuetext={text} aria-orientation="vertical" aria-readonly={disabled || undefined}
         className={cx("size-7 grid place-items-center rounded-[3px] outline-none focus-visible:outline-2 focus-visible:outline-accent",

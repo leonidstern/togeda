@@ -34,6 +34,7 @@ nlohmann::json vst3ScanFile(const std::string& path);
 struct Vst3Window;
 Vst3Window* vst3OpenWindow(Steinberg::IPlugView* view, const std::string& title, std::function<void()> onClose);
 void vst3CloseWindow(Vst3Window* window);
+void vst3FocusWindow(Vst3Window* window);  // Plug-in Window again: to the front
 bool vst3WindowsSupported();
 
 }  // namespace bridge

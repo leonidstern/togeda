@@ -195,6 +195,10 @@ export function picture(kind: Kind | null, ps: PParam[], name = ""): Picture | n
 
 export type Colors = { curve: string; grid: string; text: string; dot: string; disp: string; mark: string };
 
+/** Seconds between labelled grid lines, so labels sit at least `px` apart (Leo 2026-10-27: a 21 s tail crammed 1…23 s together). */
+const secondsStep = (span: number, width: number, px = 34) =>
+  [1, 2, 5, 10, 15, 30, 60, 120].find((st) => (st / span) * width >= px) ?? 120;
+
 export function draw(g: CanvasRenderingContext2D, w: number, h: number, pic: Picture, sel: number, c: Colors) {
   g.clearRect(0, 0, w, h);
   g.lineWidth = 1;
@@ -234,7 +238,8 @@ export function draw(g: CanvasRenderingContext2D, w: number, h: number, pic: Pic
     // Taps on a beat grid for a synced time, else on seconds; heights in dB.
     const step = pic.beats ?? pic.seconds ?? 0.5, span = pic.beats !== null ? 4 : Math.max(1, Math.ceil(step * 4));
     const X = (t: number) => 3 + (t / span) * (w - 6), base = h - 13, top = 4;
-    for (let t = 1; t < span; t++) vline(X(t));
+    const every = pic.beats !== null ? 1 : secondsStep(span, w - 6);
+    for (let t = every; t < span; t += every) vline(X(t));
     g.fillStyle = c.dot; g.fillRect(X(0) - 1, top, 2, base - top);
     let a = pic.mix;
     for (let t = step; t <= span + 1e-6 && a > 0.004 && step > 0.01; t += step) {
@@ -242,10 +247,11 @@ export function draw(g: CanvasRenderingContext2D, w: number, h: number, pic: Pic
       g.fillStyle = c.curve; g.fillRect(X(t) - 1.5, base - bh, 3, bh);
       a *= pic.fb * 0.95;
     }
-    for (let t = 1; t < span; t++) label(pic.beats !== null ? (t === 1 ? "beat 2" : String(t + 1)) : `${t} s`, X(t));
+    for (let t = every; t < span; t += every) label(pic.beats !== null ? (t === 1 ? "beat 2" : String(t + 1)) : `${t} s`, X(t));
   } else {
     const span = Math.max(2, Math.ceil(pic.pre + pic.decay * 1.1)), X = (t: number) => 3 + (t / span) * (w - 6), base = h - 13, top = 4;
-    for (let t = 1; t < span; t++) vline(X(t));
+    const every = secondsStep(span, w - 6);
+    for (let t = every; t < span; t += every) vline(X(t));
     g.fillStyle = c.dot; g.fillRect(X(0) - 1, top, 2, base - top);
     const tail = new Path2D(); tail.moveTo(X(pic.pre), base);
     for (let x = X(pic.pre); x <= w - 3; x += 2) {
@@ -255,7 +261,7 @@ export function draw(g: CanvasRenderingContext2D, w: number, h: number, pic: Pic
     tail.lineTo(w - 3, base); tail.closePath();
     g.fillStyle = c.curve; g.globalAlpha = 0.15 + 0.25 * (1 - pic.damp); g.fill(tail); g.globalAlpha = 1;
     g.strokeStyle = c.curve; g.lineWidth = 1.5; g.stroke(tail);
-    for (let t = 1; t < span; t++) label(`${t} s`, X(t));
+    for (let t = every; t < span; t += every) label(`${t} s`, X(t));
   }
 }
 
