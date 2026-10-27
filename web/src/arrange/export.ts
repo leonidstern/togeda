@@ -62,13 +62,28 @@ const CHUNK = 1 << 16; // frames per render call
 // Each WAV is written to the origin's private files (OPFS) as it renders,
 // so a stems export doesn't hold its hundreds of MB in memory; the ZIP is a
 // Blob made of those files. Without OPFS writers (older Safari) it stays in
-// memory as before. A finished export's files are removed at the next export
-// or a few minutes after its download started.
+// memory as before. A finished export's files are removed at the next export,
+// once the browser has had time to copy the download, or (the tab closed
+// first) when Togeda next opens. A Web Lock marks files a tab still uses, so
+// opening Togeda in another tab doesn't remove them mid-export.
 type Sink = { write(b: Uint8Array): Promise<void>; done(): Promise<Blob> };
-const EXPORT_DIR = "export";
+const EXPORT_DIR = "export", EXPORT_LOCK = "togeda-export-files";
 let cleanup: number | null = null;
+let unlock: (() => void) | null = null;
+const holdFiles = () => {
+  if (unlock || !navigator.locks) return;
+  void navigator.locks.request(EXPORT_LOCK, () => new Promise<void>((done) => { unlock = done; })).catch(() => {});
+};
+const removeFiles = () => navigator.storage.getDirectory().then((root) => root.removeEntry(EXPORT_DIR, { recursive: true })).catch(() => {});
+/** At startup: an earlier tab's export files, if no open tab still uses them. */
+export function sweepExportFiles() {
+  try {
+    void navigator.locks?.request(EXPORT_LOCK, { ifAvailable: true }, async (lock) => { if (lock) await removeFiles(); }).catch(() => {});
+  } catch { /* no OPFS or locks: nothing was written */ }
+}
 async function exportDir(): Promise<FileSystemDirectoryHandle | null> {
   try {
+    holdFiles();
     const root = await navigator.storage.getDirectory();
     if (cleanup !== null) { clearTimeout(cleanup); cleanup = null; }
     await root.removeEntry(EXPORT_DIR, { recursive: true }).catch(() => {});
@@ -92,13 +107,16 @@ async function sink(dir: FileSystemDirectoryHandle | null, name: string, type: s
   const parts: BlobPart[] = [];
   return { write: async (b) => void parts.push(b), done: async () => new Blob(parts, { type }) };
 }
-/** Frees the export's disk files once the browser has had time to save the download. */
-export function releaseExport() {
+/**
+ * Frees the export's disk files once the browser has had time to copy the
+ * download: a minute, or longer for a big ZIP (at 20 MB/s, a slow disk).
+ */
+export function releaseExport(bytes = 0) {
   if (cleanup !== null) clearTimeout(cleanup);
   cleanup = window.setTimeout(() => {
     cleanup = null;
-    void navigator.storage.getDirectory().then((root) => root.removeEntry(EXPORT_DIR, { recursive: true })).catch(() => {});
-  }, 5 * 60_000);
+    void removeFiles().then(() => { unlock?.(); unlock = null; });
+  }, Math.max(60_000, bytes / 20_000));
 }
 
 /**

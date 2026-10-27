@@ -343,10 +343,12 @@ function waveImage(wave: { peaks: ArrayLike<number>; perPeak: number }, clip: Se
   const per = clip.n / w, gain = Math.pow(10, clip.gainDb / 20);
   for (let x = 0; x < w; x++) {
     const f0 = clip.o + x * per;
+    // Only this column's own bins, on whole pixels: sharp, as in the arrangement.
     let m = 0;
-    for (let i = Math.floor(f0 / wave.perPeak); i <= Math.floor((f0 + per) / wave.perPeak) && i < wave.peaks.length; i++) if (wave.peaks[i] > m) m = wave.peaks[i];
-    const a = Math.min(1, m * gain) * h / 2;
-    g.fillRect(x, h / 2 - a, 1, Math.max(1, a * 2));
+    const i0 = Math.floor(f0 / wave.perPeak), i1 = Math.max(i0 + 1, Math.ceil((f0 + per) / wave.perPeak));
+    for (let i = Math.max(0, i0); i < i1 && i < wave.peaks.length; i++) if (wave.peaks[i] > m) m = wave.peaks[i];
+    const a = Math.round(Math.min(1, m * gain) * h / 2);
+    g.fillRect(x, Math.round(h / 2) - a, 1, Math.max(1, a * 2));
   }
   const url = scratch.toDataURL();
   if (waves.size > 2000) waves.clear();

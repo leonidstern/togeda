@@ -19,7 +19,7 @@ import { mountCollab, type Collab } from "./collab";
 import { SIZE } from "../ui/sizes";
 import { ArrangeCanvas, RULER_H, type DrawClip, type Hit, type Row, type Scene, type View } from "./canvas";
 import { Engine, dbToGain, type LocalPlayState } from "./engine";
-import type { ExportContext } from "./export";
+import { sweepExportFiles, type ExportContext } from "./export";
 import { importDawproject, type ImportReport } from "./dawproject/apply";
 import { dragEnded, dragging, dragStarted, fileDrag } from "./drags";
 import { Media, RATE } from "./media";
@@ -2577,3 +2577,4 @@ collab = await mountCollab({
 });
 invalidate();
 sync.connect();
+sweepExportFiles();

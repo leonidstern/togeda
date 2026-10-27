@@ -53,7 +53,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
   const finish = (o: ExportOptions, r: Result, miss: typeof missing) => {
     const out = pack(ctx, o, r, miss);
     download(out.name, out.blob);
-    releaseExport();
+    releaseExport(out.blob.size);
     const l = r.loudness;
     const line = `${fmtDb(l.lufs, "LUFS")}, true peak ${fmtDb(l.truePeak, "dBTP")}, LRA ${l.lra.toFixed(1)} LU`;
     setDetail(<>
