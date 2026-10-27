@@ -13,6 +13,8 @@ import type { Model, Span, Track } from "../model";
 import type { Collab } from "../collab";
 import type { ExportContext } from "../export";
 import type { Command } from "../keys";
+import type { Engine } from "../engine";
+import type { LatencyMode } from "../latency";
 
 export type Presence = {
   user: string; colorIdx: number; area: "arr";
@@ -80,6 +82,7 @@ export type Ctx = {
   toast: (text: string) => void;
   toasts: { listen(f: (text: string) => void): () => void };
   exporting: () => ExportContext | null;
+  audio: () => ReturnType<Engine["audioStatus"]> & { started: boolean; recording: boolean };
   commands: Command[];
   act: {
     play(): void; stop(): void; record(): void; toggleLoop(): void; toggleClock(): void;
@@ -94,6 +97,7 @@ export type Ctx = {
     useTake(track: string, section: string, lane: string): void;
     clipGain(db: number): void;
     closeExport(): void;
+    setLatency(mode: LatencyMode): void;
     trackMenu(track: string, x: number, y: number): void;
     /** Moves a track before another one, or to the end (null). */
     moveTrack(track: string, before: string | null): void;
