@@ -33,7 +33,6 @@ export function Toolbar() {
       </Tool>
       <div className="title flex flex-col w-40 min-w-12 shrink leading-[1.2]">
         <span id="project-name" className="font-semibold whitespace-nowrap overflow-hidden text-ellipsis">{app.projectName()}</span>
-        <SyncStatus />
       </div>
       <Seg role="group" aria-label="Transport">
         <Tip text="Play (Space)"><Button id="play" aria-label="Play (Space)" className={cx(segBtn, "[&.on]:bg-sel [&.on]:shadow-[0_1px_1px_rgba(0,0,0,0.3)]")} onPress={act.play}>
@@ -101,17 +100,6 @@ export function Toolbar() {
       <input ref={file} id="file" type="file" accept="audio/*,.wav,.aif,.aiff,.flac,.mp3,.ogg,.m4a,.dawproject" multiple hidden
         onChange={(e) => { act.importFiles(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
     </header>
-  );
-}
-
-function SyncStatus() {
-  const { sync } = useApp();
-  const state = sync.statusState();
-  const dot = state === "saved" ? "bg-green" : state === "offline" || state === "online" ? "bg-yellow" : state === "problem" ? "bg-red" : "bg-text3";
-  return (
-    <span id="sync" data-state={state} className="text-[11px] text-text2 flex items-center gap-[5px] whitespace-nowrap">
-      <i className={cx("size-1.5 rounded-full", dot)} /><span id="sync-text">{sync.statusText()}</span>
-    </span>
   );
 }
 

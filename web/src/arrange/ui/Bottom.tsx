@@ -155,7 +155,7 @@ function ClipProps({ c }: { c: Clip }) {
           <span className={label}>Length</span><span>{fmtBars(len, model.ticksPerBar(), (PPQ * 4) / model.sig()[1], true)} bars</span>
           {lane && <><span className={label}>Take</span><span>{lane.name}{lane.by ? ` · ${lane.by}` : ""}</span></>}
           <span className={label}>Source</span>
-          <span className="text-text2 truncate" title={c.blob ? media.name(c.blob) : undefined}>{c.blob ? `${media.name(c.blob) ?? "Audio"} · ${audioState(c.blob)}` : "No audio"}</span>
+          <span className="text-text2 truncate" data-info={c.blob ? media.name(c.blob) : undefined}>{c.blob ? `${media.name(c.blob) ?? "Audio"} · ${audioState(c.blob)}` : "No audio"}</span>
         </div>
       </div>
       <div className="w-px my-3 bg-seg flex-none" />

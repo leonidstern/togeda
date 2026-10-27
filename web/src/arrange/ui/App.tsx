@@ -14,6 +14,7 @@ import { ExportDialog } from "./ExportDialog";
 import { ImportReportSheet } from "./ImportReport";
 import { Browser } from "./Browser";
 import { Headers } from "./Headers";
+import { InfoBar } from "./InfoBar";
 import { Shortcuts } from "./Shortcuts";
 import { Toolbar } from "./Toolbar";
 
@@ -37,6 +38,7 @@ export function App({ ctx, project }: { ctx: Ctx; project: string }) {
         <SidePanel />
       </div>
       <Bottom />
+      <InfoBar />
       <Toast />
       <Export />
       <ImportReportSheet />

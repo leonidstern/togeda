@@ -4,7 +4,7 @@
 
 import type { ReactElement, ReactNode } from "react";
 import {
-  Button, Dialog, Modal, ModalOverlay, ToggleButton, Tooltip, TooltipTrigger,
+  Button, Dialog, Modal, ModalOverlay, ToggleButton,
   type ButtonProps, type ToggleButtonProps,
 } from "react-aria-components";
 
@@ -89,7 +89,7 @@ export const fieldClass = "h-ctl border-0 rounded-md bg-lane text-text px-2 min-
 export function Avatar({ name, color, size = 24, className, title, ring }: { name: string; color: string; size?: number; className?: string; title?: string; ring?: string }) {
   return (
     <span
-      title={title}
+      data-info={title}
       className={cx("avatar rounded-full inline-grid place-items-center font-semibold text-ink flex-none", className)}
       style={{ width: size, height: size, fontSize: size <= 22 ? 10 : 11, background: color, ...(ring ? { border: `2px solid ${ring}` } : {}) }}
     >{(name[0] ?? "?").toUpperCase()}</span>
@@ -115,14 +115,7 @@ export const sheetBody = "px-5 pt-[18px] pb-4 flex flex-col gap-3.5";
 export const sheetH2 = "m-0 text-[15px] font-semibold";
 export const sheetH3 = "m-0 mb-1.5 text-[11px] font-semibold text-text2";
 
-/** Help tag shown on hover or keyboard focus (in place of a title attribute). */
+/** Words for the info bar about the control inside (arrange/info.ts). No tooltip: Leo wants full text, not hovers (2026-10-27). */
 export function Tip({ text, children }: { text: string; children: ReactElement }) {
-  return (
-    <TooltipTrigger delay={450} closeDelay={0}>
-      {children}
-      <Tooltip offset={6} className="z-50 max-w-64 rounded-[5px] bg-[#3a3a3c] text-text text-[11px] px-2 py-1 shadow-[0_4px_14px_rgba(0,0,0,0.5),inset_0_0_0_0.5px_rgba(255,255,255,0.12)] pointer-events-none">
-        {text}
-      </Tooltip>
-    </TooltipTrigger>
-  );
+  return <span className="contents" data-info={text}>{children}</span>;
 }

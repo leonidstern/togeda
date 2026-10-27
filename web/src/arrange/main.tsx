@@ -34,7 +34,8 @@ import { createPluginPanel } from "./bridge/panel";
 import { App } from "./ui/App";
 import { isMac, keyLabel, matches, type Command } from "./keys";
 import type { Ctx, LocalState, MenuEntry, Presence } from "./ui/ctx";
-import { meterPct } from "./values";
+import { fmtBars, meterPct } from "./values";
+import { info } from "./info";
 import { keepStorage, registerServiceWorker } from "../offline";
 import { blockNativeMenu } from "../ui/nativeMenu";
 import { DRAG, Preview, clipWav, decodeFile, loadLibrary, placeFiles, saveBlob, type JamDrag, type LibraryFile } from "./browser";
@@ -1157,6 +1158,70 @@ canvasEl.addEventListener("pointerup", () => {
 });
 canvasEl.addEventListener("pointerleave", () => sync.setPresence({ cursor: null }));
 
+// The info bar's words for the timeline (Live's Info View): the drag in progress, else what is under the pointer.
+const shiftFree = " · Shift: no snap";
+function dragText(): string {
+  const d = drag;
+  if (!d) return "";
+  const tpb = model.ticksPerBar(), beat = (PPQ * 4) / model.sig()[1];
+  switch (d.kind) {
+    case "clips": {
+      const p = d.preview.get(d.primary);
+      if (!p || !d.moved) return "";
+      if (d.mode === "move") return `${d.copy ? "Copy" : "Move"} to ${fmtPos(p.s)}${shiftFree}${d.copy ? "" : " · Alt: copy"}`;
+      return d.mode === "left" ? `Clip starts at ${fmtPos(p.s)}${shiftFree}` : `Clip ends at ${fmtPos(p.s + model.framesToTicks(p.n))}${shiftFree}`;
+    }
+    case "fade": {
+      const f = fadeDraft?.clip === d.clip ? fadeDraft.fades : d.fades, which = d.which === "in" ? "Fade in" : "Fade out";
+      if (d.bend) {
+        const b = bendOf(f[d.which === "in" ? 2 : 3]);
+        return `${which} curve: ${b === 0 ? "straight" : `${b > 0 ? "fast" : "slow"} start (${b > 0 ? "+" : ""}${b.toFixed(2)})`} · Shift: finer · double-click: straight`;
+      }
+      return `${which}: ${(f[d.which === "in" ? 0 : 1] / model.rate()).toFixed(2)} s${shiftFree}`;
+    }
+    case "loop": return st.loop.e > st.loop.s ? `Loop from ${fmtPos(st.loop.s)}, ${fmtBars(st.loop.e - st.loop.s, tpb, beat, true)} long` : "";
+    case "zoom": return "Zoom: drag up or down · scroll: drag sideways";
+    case "height": return `Track height: ${Math.round(d.last)} px · Alt: every track`;
+    case "marquee": return `${st.selection.length} selected · Shift: add to the selection`;
+    default: return "";
+  }
+}
+function hoverText(h: Hit, x: number, y: number): string {
+  const edit = canEdit();
+  if (heightEdge(y)) return "Track edge: drag to resize the track · double-click: standard height (Alt: every track)";
+  if (h.area === "markers") return edit ? "Sections: double-click to add a section · double-click a name to rename it" : "Sections";
+  if (h.area === "bars") return "Bar numbers: drag up or down to zoom, sideways to scroll · click: move the playhead · double-click: fit the song";
+  if (h.area === "play") {
+    if (loopEdge(x)) return "Loop edge: drag to change the loop";
+    if (st.loop.e > st.loop.s && h.tick > st.loop.s && h.tick < st.loop.e) return `Loop ${fmtPos(st.loop.s)}, ${fmtBars(st.loop.e - st.loop.s, model.ticksPerBar(), (PPQ * 4) / model.sig()[1], true)} long: drag to move it · double-click: loop ${st.loop.on ? "off" : "on"}`;
+    return "Play strip: click to play from here · drag to draw a loop";
+  }
+  if (h.area !== "lane") return "";
+  const row = h.row !== null ? rows[h.row] : null;
+  const c = h.clip;
+  if (!c) return row?.kind === "lane" ? "Take lane: double-click to use this take here" : row && edit ? "Drag to select clips · drop audio files here · right-click for more" : "";
+  if (c.dim) return `Take “${c.name}”: double-click to use it here · drag across sections to swipe it in`;
+  const where = `“${c.name}” ${fmtPos(c.s)} to ${fmtPos(c.e)}`;
+  if (!c.editable || !edit) return where;
+  switch (h.part) {
+    case "left": return `${where} · drag to trim the start`;
+    case "right": return `${where} · drag to trim the end`;
+    case "fade-in": return "Fade in: drag to change its length";
+    case "fade-out": return "Fade out: drag to change its length";
+    case "curve-in": case "curve-out": return "Fade curve: drag up or down to bend it · double-click: straight";
+    default: return `${where} · drag to move · Alt-drag: copy · right-click for more`;
+  }
+}
+canvasEl.addEventListener("pointermove", (ev) => {
+  info.drag(dragText());
+  if (drag) return;
+  const { x, y } = local(ev);
+  info.canvas(hoverText(canvas.hit(scene, view(), x, y), x, y));
+});
+canvasEl.addEventListener("pointerleave", () => info.canvas(""));
+addEventListener("pointerup", () => queueMicrotask(() => info.drag(dragText())));
+addEventListener("keyup", () => info.drag(dragText()));
+
 canvasEl.addEventListener("dblclick", (ev) => {
   const { x, y } = local(ev);
   const edge = heightEdge(y);
@@ -1464,6 +1529,7 @@ commands.push(
   { id: "grid-wide", label: "Widen Grid", group: "View", keys: ["Alt+2"], run: () => stepSnap(-1), viewer: true },
   { id: "snap", label: "Snap On or Off", group: "View", keys: ["Alt+4"], run: toggleSnap, viewer: true },
   { id: "export", label: "Export…", group: "View", keys: ["Mod+Shift+E"], run: exportDialog, viewer: true },
+  { id: "info-help", label: "Show or Hide Info Bar Help", group: "View", keys: ["?"], run: info.toggleHelp, viewer: true },
   { id: "shortcuts", label: "Keyboard Shortcuts", group: "View", keys: ["Mod+/"], run: () => ctx.act.setShortcuts(!st.shortcuts), viewer: true },
 );
 

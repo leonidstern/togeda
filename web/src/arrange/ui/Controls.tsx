@@ -104,7 +104,7 @@ export function Pan({ id, pan }: { id: string; pan: number }) {
   const set = (v: number, commit: boolean) => act.pan(id, Math.max(-1, Math.min(1, v)), commit);
   return (
     <span data-pan={id} role="slider" tabIndex={0} aria-label="Pan" aria-valuemin={-1} aria-valuemax={1} aria-valuenow={pan} aria-valuetext={fmtPan(pan)}
-      aria-disabled={!canEdit()} title="Pan: drag up or down (Shift for fine), double-click or Alt-click to centre" className="touch-none"
+      aria-disabled={!canEdit()} data-info="Pan: drag up or down (Shift for fine), double-click or Alt-click to centre" className="touch-none"
       onPointerDown={(ev) => {
         if (!canEdit() || ev.button !== 0) return;
         ev.preventDefault();

@@ -460,7 +460,7 @@ function PreviewBar({ current }: { current: Item | null }) {
         ]);
       }}>
       <button aria-label="Preview on click" aria-pressed={on} onClick={() => browse.setPreviewOn(!on)}
-        title={on ? "Preview on click is on" : "Preview on click is off"}
+        data-info={on ? "Preview on click is on" : "Preview on click is off"}
         className={cx("size-ctl flex-none border-0 rounded-md grid place-items-center", on ? "bg-accent/20 text-accent" : "bg-transparent text-text2 hover:bg-white/5")}>
         <Icon name="headphones" />
       </button>

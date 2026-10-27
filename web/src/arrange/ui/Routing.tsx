@@ -32,7 +32,7 @@ export function TrackIO({ t }: { t: Track }) {
           {others.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
         </select>
       </label>}
-      <label className="flex items-center gap-1" title={warn || undefined}>
+      <label className="flex items-center gap-1" data-info={warn || undefined}>
         <span className={lbl}>Out</span>
         <select data-audio-to={t.id} aria-label={`Audio To for ${t.name}`} value={route?.to ?? ""} disabled={!canEdit()}
           className={cx(sel, warn && "text-red shadow-[inset_0_0_0_1px_var(--color-red)]")}
