@@ -1227,7 +1227,7 @@ addEventListener("keydown", (ev) => {
 
 // ---------- Right-click menus ----------
 
-function openMenu(x: number, y: number, items: MenuEntry[]) { st.menu = { x, y, items }; ui.bump(); }
+function openMenu(x: number, y: number, items: MenuEntry[], keyboard = false) { st.menu = { x, y, items, keyboard }; ui.bump(); }
 function closeMenu() { if (st.menu) { st.menu = null; ui.bump(); } }
 /** A menu entry for a command, with its shortcut. */
 function cmd(id: string, over: { label?: string; run?: () => void; disabled?: boolean } = {}): MenuEntry {
@@ -1353,7 +1353,48 @@ function trackMenu(id: string): MenuEntry[] {
   ];
 }
 // Right-clicking anywhere else while a menu is open just closes it.
-addEventListener("contextmenu", (ev) => { if (st.menu && !(ev.target as HTMLElement).closest("[role=menu]")) { ev.preventDefault(); closeMenu(); } }, { capture: true });
+addEventListener("contextmenu", (ev) => {
+  if (performance.now() - keyMenuAt < 500) { ev.preventDefault(); return; } // the browser's own event for Shift+F10
+  if (st.menu && !(ev.target as HTMLElement).closest("[role=menu]")) { ev.preventDefault(); closeMenu(); }
+}, { capture: true });
+// No browser menu on the app's own surfaces, as in a desktop app (C4); text
+// fields keep theirs for copy and paste.
+addEventListener("contextmenu", (ev) => {
+  const t = ev.target as HTMLElement;
+  if (!t.closest?.("textarea, [contenteditable=true], input:not([type=range]):not([type=checkbox]):not([type=color])")) ev.preventDefault();
+});
+
+// Shift+F10 or the Menu key opens the menu of what has the keyboard (C4):
+// a focused track header or strip, else the selected clips, else the
+// selected track, else the timeline at the playhead.
+let keyMenuAt = -1e9;
+addEventListener("keydown", (ev) => {
+  if (!(ev.key === "ContextMenu" || (ev.key === "F10" && ev.shiftKey))) return;
+  const t = ev.target as HTMLElement;
+  if (t.closest("[role=dialog], [role=menu], [role=listbox]") || t.matches("input:not([type=range]), textarea, select")) return;
+  ev.preventDefault();
+  keyMenuAt = performance.now();
+  const at = (el: Element | null) => { const r = el?.getBoundingClientRect(); return r ? { x: r.left + 16, y: r.top + Math.min(r.height, 24) } : null; };
+  const own = t.closest<HTMLElement>("[data-strip], #headers [data-track]");
+  const trackId = own?.dataset.strip ?? own?.dataset.track;
+  if (trackId) { const p = at(own)!; st.selectedTrack = trackId; openMenu(p.x, p.y, trackMenu(trackId), true); return; }
+  const cv = canvasEl.getBoundingClientRect();
+  const clip = scene.clips.find((c) => st.selection.includes(c.key));
+  if (clip) {
+    const r = rows[clip.row], v = view();
+    const x = Math.max(0, Math.min(cv.width - 40, (clip.s - v.scrollTick) * v.pxPerTick + 12));
+    const y = Math.max(RULER_H, Math.min(cv.height - 20, RULER_H + r.y - v.scrollY + 18));
+    openMenu(cv.left + x, cv.top + y, canvasMenu({ area: "lane", tick: clip.s, row: clip.row, clip, part: "body" }), true);
+    return;
+  }
+  if (st.selectedTrack) {
+    const p = at(document.querySelector(`#headers [data-track="${CSS.escape(st.selectedTrack)}"]`));
+    if (p) { openMenu(p.x, p.y, trackMenu(st.selectedTrack), true); return; }
+  }
+  const v = view(), tick = playheadTick();
+  const x = Math.max(0, Math.min(cv.width - 40, (tick - v.scrollTick) * v.pxPerTick + 8));
+  openMenu(cv.left + x, cv.top + RULER_H + 12, canvasMenu({ area: "lane", tick, row: null, clip: null, part: null }), true);
+});
 
 // ---------- Audio in: import button, file drop, sidebar drag ----------
 

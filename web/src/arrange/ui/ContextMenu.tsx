@@ -26,16 +26,17 @@ export function ContextMenu() {
       {m && (
         <Popover triggerRef={anchor} isOpen placement="bottom start" offset={2} containerPadding={8}
           onOpenChange={(open) => { if (!open) act.closeMenu(); }} className={pop}>
-          <Entries items={m.items} done={act.closeMenu} />
+          {/* The menu takes the keyboard as it opens (C4); from the keyboard its first item is lit. */}
+          <Entries items={m.items} done={act.closeMenu} autoFocus={m.keyboard ? "first" : true} />
         </Popover>
       )}
     </>
   );
 }
 
-function Entries({ items, done }: { items: MenuEntry[]; done: () => void }) {
+function Entries({ items, done, autoFocus }: { items: MenuEntry[]; done: () => void; autoFocus?: boolean | "first" }) {
   return (
-    <Menu aria-label="Actions" className="flex flex-col outline-none max-h-[inherit] overflow-auto">
+    <Menu aria-label="Actions" autoFocus={autoFocus} className="flex flex-col outline-none max-h-[inherit] overflow-auto">
       {items.map((e, i) => {
         if (e === "-") return <Separator key={`sep-${i}`} className="h-px bg-white/10 my-[5px] mx-2" />;
         if ("items" in e) {

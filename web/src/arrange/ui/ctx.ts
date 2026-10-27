@@ -58,7 +58,7 @@ export type LocalState = {
 export type MenuEntry = "-"
   | { id: string; label: string; keys?: string; run: () => void; disabled?: boolean; danger?: boolean; checked?: boolean; swatch?: string }
   | { id: string; label: string; items: MenuEntry[] };
-export type MenuState = { x: number; y: number; items: MenuEntry[] };
+export type MenuState = { x: number; y: number; items: MenuEntry[]; keyboard?: boolean }; // keyboard: opened with Shift+F10 or the Menu key
 
 export type Ctx = {
   ui: Signal;
