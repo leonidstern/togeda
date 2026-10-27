@@ -131,6 +131,16 @@ if (SHOTS) { // the user guide's picture (docs/guide/images/device-meters.png), 
   await sleep(900);
   const r = await page.locator(`[data-fx-slot="${gainKey}"]`).boundingBox();
   await page.screenshot({ path: join(SHOTS, "device-meters.png"), clip: { x: 0, y: r.y - 44, width: Math.min(1440, Math.max(r.x + r.width + 12, 460)), height: r.height + 52 } });
+  // The same two in a rack (docs/guide/images/rack.png), then out again.
+  const delayKey = await page.evaluate((id) => __arrange.model.tracks().find((t) => t.id === id).fx[0].key, drums);
+  await page.click(`[data-fx-slot="${delayKey}"] .nm`);
+  await page.click(`[data-fx-slot="${gainKey}"] .nm`, { modifiers: ["Shift"] });
+  await page.keyboard.press("Control+g");
+  await sleep(1200);
+  const g = await page.locator(`[data-fx-slot="${delayKey}"]`).boundingBox();
+  await page.screenshot({ path: join(SHOTS, "rack.png"), clip: { x: 0, y: g.y - 72, width: 1440, height: g.height + 80 } });
+  await page.keyboard.press("Control+Shift+g");
+  await sleep(300);
   await page.evaluate((args) => __arrange.fxPanel.setParam(args.id, args.key, 0, 0), { id: drums, key: gainKey });
 }
 
