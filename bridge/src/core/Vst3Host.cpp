@@ -260,6 +260,7 @@ public:
             p.name = utf8(info.title);
             p.unit = utf8(info.units);
             p.steps = info.stepCount > 0 ? int(info.stepCount) + 1 : 0;
+            p.def = float(info.defaultNormalizedValue);
             paramValue(int(i), p.value, p.text);
             out.push_back(p);
         }
@@ -433,7 +434,8 @@ public:
             const auto stamp = fs::last_write_time(path, ec).time_since_epoch().count();
             json entry;
             if (cache.contains("bundles") && cache["bundles"].contains(path) &&
-                cache["bundles"][path].value("stamp", int64_t(0)) == int64_t(stamp)) {
+                cache["bundles"][path].value("stamp", int64_t(0)) == int64_t(stamp) &&
+                cache["bundles"][path].value("tags", false)) {  // scanned before tags were kept: again
                 entry = cache["bundles"][path];
             } else {
                 writeFile(marker, path);
@@ -450,6 +452,7 @@ public:
                 d.vendor = c.value("vendor", "");
                 d.version = c.value("version", "");
                 d.category = "Effect";
+                d.tags = c.value("sub", "");
                 paths_[d.id] = path;
                 out.push_back(d);
             }
@@ -503,9 +506,10 @@ private:
             classes.push_back({{"uid", c.ID().toString(false)},  // same id on every platform
                                {"name", c.name()},
                                {"vendor", c.vendor().empty() ? vendor : c.vendor()},
-                               {"version", c.version()}});
+                               {"version", c.version()},
+                               {"sub", c.subCategoriesString()}});
         }
-        return {{"classes", classes}};
+        return {{"classes", classes}, {"tags", true}};
     }
 
     VST3::Hosting::Module::Ptr load(const std::string& path, std::string& error) {

@@ -1,0 +1,148 @@
+// Plug-in parameter knob, Ableton style (Leo 2026-10-27, mockup
+// https://claude.ai/artifact/PQRDsH43JzHXEyAnH2vyPA): name above, the
+// plug-in's own value text below. Drag up or down (Shift for fine), the wheel
+// over it (no click first, as in Live), arrow keys, Home/End, double-click
+// (or Delete) for the plug-in's default when it says one. A parameter
+// with two steps is an on/off button instead. Values are 0..1 as the bridge
+// sends them; a stepped parameter snaps to its steps.
+
+import { useEffect, useRef, useState } from "react";
+import { cx } from "../../ui/kit";
+
+type Props = {
+  name: string;
+  /** What the knob shows above itself when it isn't the name (screen readers read the name). */
+  label?: string;
+  value: number;
+  text: string;
+  steps: number;
+  /** The default, 0..1: double-click goes back to it. */
+  def?: number;
+  disabled?: boolean;
+  /** A move in progress: heard now, written to the project on end(). */
+  onChange?: (v: number) => void;
+  onStart?: () => void;
+  onEnd?: () => void;
+};
+
+const A0 = -135, SWEEP = 270, R = 11;
+const clamp = (v: number) => Math.max(0, Math.min(1, v));
+
+/** The lit part of the ring, from the knob's minimum to its value. */
+function arc(v: number): string {
+  const rad = (d: number) => (d - 90) * (Math.PI / 180);
+  const p = (d: number) => `${(13 + R * Math.cos(rad(d))).toFixed(2)} ${(13 + R * Math.sin(rad(d))).toFixed(2)}`;
+  return `M ${p(A0)} A ${R} ${R} 0 ${v * SWEEP > 180 ? 1 : 0} 1 ${p(A0 + v * SWEEP)}`;
+}
+
+export function Knob({ name, label, value, text, steps, def, disabled, onChange, onStart, onEnd }: Props) {
+  const [live, setLive] = useState<number | null>(null);
+  const v = live ?? value;
+  const snap = (x: number) => (steps > 2 ? Math.round(clamp(x) * (steps - 1)) / (steps - 1) : clamp(x));
+  const ref = useRef<HTMLSpanElement>(null);
+  const cur = useRef(v);
+  cur.current = v;
+  const cb = useRef({ onChange, onStart, onEnd, disabled });
+  cb.current = { onChange, onStart, onEnd, disabled };
+
+  // One move from the wheel or the keys: start, change, and end after a pause.
+  const idle = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const nudge = (to: number) => {
+    const n = snap(to);
+    if (n === cur.current) return;
+    if (!idle.current) cb.current.onStart?.();
+    else clearTimeout(idle.current);
+    setLive(n);
+    cb.current.onChange?.(n);
+    idle.current = setTimeout(() => { idle.current = null; setLive(null); cb.current.onEnd?.(); }, 400);
+  };
+  const nudgeRef = useRef(nudge);
+  nudgeRef.current = nudge;
+
+  // React's wheel handler is passive, so it can't stop the panel scrolling.
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const wheel = (e: WheelEvent) => {
+      if (cb.current.disabled || e.deltaY === 0 || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+      e.preventDefault();
+      // A mouse notch moves a step of 2 %; a trackpad's pixels move smoothly.
+      const d = e.deltaMode === 0 ? -e.deltaY / 600 : -Math.sign(e.deltaY) * 0.02;
+      const step = steps > 2 ? Math.sign(d) / (steps - 1) : d * (e.shiftKey ? 0.25 : 1);
+      nudgeRef.current(cur.current + step);
+    };
+    el.addEventListener("wheel", wheel, { passive: false });
+    return () => el.removeEventListener("wheel", wheel);
+  }, [steps]);
+  useEffect(() => () => { if (idle.current) clearTimeout(idle.current); }, []);
+
+  if (steps === 2) {
+    const on = v >= 0.5;
+    return (
+      <span className="fx-k flex flex-col items-center gap-0.5 w-[52px] min-w-0">
+        <span className="text-[11px] leading-[13px] text-text3 truncate max-w-full" title={name} aria-hidden="true">{label ?? name}</span>
+        <button type="button" aria-pressed={on} aria-label={name} disabled={disabled}
+          className={cx("h-4 max-w-full px-1.5 text-[10px] leading-none truncate border", on ? "bg-accent border-accent text-white" : "bg-lane border-seg text-text2",
+            disabled && "opacity-60")}
+          onClick={() => { onStart?.(); onChange?.(on ? 0 : 1); onEnd?.(); }}>{text || (on ? "On" : "Off")}</button>
+      </span>
+    );
+  }
+
+  return (
+    <span className="fx-k flex flex-col items-center gap-0.5 w-[52px] min-w-0">
+      <span className="text-[11px] leading-[13px] text-text3 truncate max-w-full" title={name} aria-hidden="true">{label ?? name}</span>
+      <span ref={ref} role="slider" tabIndex={0} aria-label={name} aria-valuemin={0} aria-valuemax={1} aria-valuenow={Math.round(v * 1000) / 1000}
+        aria-valuetext={text} aria-orientation="vertical" aria-readonly={disabled || undefined}
+        className={cx("size-7 grid place-items-center rounded-[3px] outline-none focus-visible:outline-2 focus-visible:outline-accent",
+          disabled ? "cursor-default" : "cursor-ns-resize", "touch-pan-x")}
+        onPointerDown={(ev) => {
+          if (disabled || ev.button !== 0) return;
+          ev.preventDefault();
+          ev.currentTarget.focus();
+          const el = ev.currentTarget;
+          const y0 = ev.clientY, start = cur.current;
+          let moved = false;
+          el.setPointerCapture(ev.pointerId);
+          const move = (e: PointerEvent) => {
+            const dy = y0 - e.clientY;
+            // On touch a drag starts after a 6 px move, so a sideways swipe still scrolls.
+            if (!moved && e.pointerType !== "mouse" && Math.abs(dy) < 6) return;
+            if (!moved) { moved = true; onStart?.(); }
+            const n = snap(start + dy / (e.shiftKey ? 600 : 150));
+            setLive(n);
+            onChange?.(n);
+          };
+          const up = () => {
+            el.removeEventListener("pointermove", move);
+            el.removeEventListener("pointerup", up);
+            el.removeEventListener("pointercancel", up);
+            if (moved) { setLive(null); onEnd?.(); }
+          };
+          el.addEventListener("pointermove", move);
+          el.addEventListener("pointerup", up);
+          el.addEventListener("pointercancel", up);
+        }}
+        onDoubleClick={() => { if (!disabled && def !== undefined) nudge(def); }}
+        onKeyDown={(e) => {
+          if (disabled) return;
+          const fine = e.shiftKey ? 0.01 : 0.05;
+          const step = steps > 2 ? 1 / (steps - 1) : fine;
+          const to = e.key === "ArrowUp" || e.key === "ArrowRight" ? v + step : e.key === "ArrowDown" || e.key === "ArrowLeft" ? v - step
+            : e.key === "PageUp" ? v + 0.2 : e.key === "PageDown" ? v - 0.2 : e.key === "Home" ? 0 : e.key === "End" ? 1 : null;
+          if (to === null && def !== undefined && (e.key === "Delete" || e.key === "Backspace")) { e.preventDefault(); e.stopPropagation(); nudge(def); return; }
+          if (to === null) return;
+          e.preventDefault();
+          e.stopPropagation();
+          nudge(to);
+        }}>
+        <svg className="size-[26px] block" viewBox="0 0 26 26" aria-hidden="true">
+          <path d={arc(1)} className="fill-none stroke-ctl [stroke-width:2]" />
+          {v > 0.004 && <path d={arc(v)} className={cx("fill-none [stroke-width:2]", disabled ? "stroke-sel" : "stroke-accent")} />}
+          <line x1="13" y1="10" x2="13" y2="3" transform={`rotate(${A0 + v * SWEEP} 13 13)`} className="stroke-text [stroke-width:1.5] [stroke-linecap:round]" />
+        </svg>
+      </span>
+      <span className="text-[11px] leading-[13px] tabular-nums truncate max-w-full" title={text} aria-hidden="true">{text}</span>
+    </span>
+  );
+}

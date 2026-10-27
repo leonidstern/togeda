@@ -19,6 +19,10 @@ struct PluginDesc {
     std::string vendor;
     std::string version;
     std::string category; // "Effect", "Music Effect"
+    // What the plug-in says it is, "|" between: VST3 sub-categories ("Fx|EQ"),
+    // CLAP features ("audio-effect|equalizer"), AU tags ("Equalizer"). The
+    // page draws a picture for EQs, dynamics, delays and reverbs from these.
+    std::string tags;
 };
 
 // Timeline state for one block, from the browser's render position (never
@@ -40,6 +44,7 @@ struct ParamInfo {
     float value = 0;      // normalised 0..1
     std::string text;     // the value as the plug-in shows it
     int steps = 0;        // 0 continuous, else the number of steps
+    float def = -1;       // default, normalised; below 0 when the plug-in doesn't say
 };
 
 class Plugin {
