@@ -11,6 +11,7 @@ import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { api, ApiError, displayName, signedIn, signOut, type Me } from "../account";
 import { Bar, SignIn } from "../home/Home";
+import { appCodeReply, createdReply, meReply, projectsReply } from "../replies";
 import { cx, fieldClass, Push } from "../ui/kit";
 
 /** Where each app gets its answer. Only these apps, so no one can borrow the page. */
@@ -42,7 +43,7 @@ function Connect({ me }: { me: Me }) {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
   useEffect(() => {
-    api<{ projects: Card[] }>("/v1/projects?filter=mine")
+    api("/v1/projects?filter=mine", { schema: projectsReply })
       .then((r) => setProjects(r.projects.filter((p) => p.role === "owner" && !p.trashedAt)), () => {});
   }, []);
   const row = "flex items-center gap-2.5 rounded-lg bg-side px-3 py-2.5 text-left cursor-pointer has-[:checked]:shadow-[inset_0_0_0_2px_var(--color-accent)]";
@@ -70,9 +71,9 @@ function Connect({ me }: { me: Me }) {
         setBusy(true);
         try {
           const project = pick === "new"
-            ? (await api<{ id: string }>("/v1/projects", { method: "POST", body: { name: name.trim() } })).id
+            ? (await api("/v1/projects", { method: "POST", body: { name: name.trim() }, schema: createdReply })).id
             : pick;
-          const { code } = await api<{ code: string }>("/v1/apps/code", { method: "POST", body: { app: q.get("app"), challenge, project, room } });
+          const { code } = await api("/v1/apps/code", { method: "POST", body: { app: q.get("app"), challenge, project, room }, schema: appCodeReply });
           setMsg(`Going back to ${app!.name}…`);
           back({ code });
         } catch (e) {
@@ -101,7 +102,7 @@ if (!valid) {
 } else {
   let me: Me;
   try {
-    me = await api<Me>("/v1/me");
+    me = await api("/v1/me", { schema: meReply });
   } catch {
     me = { id: "", email: "", name: await displayName() };
   }

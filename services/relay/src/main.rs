@@ -189,24 +189,48 @@ async fn jam_events(app: Shared) {
             tokio::time::sleep(Duration::from_secs(5)).await;
             continue;
         }
+        // a jam left half done by a node that stopped goes back in the queue
         let waiting: Vec<String> = sqlx::query_scalar(
-            "update jam_imports set state = 'pending' where state in ('pending', 'running')
+            "update jam_imports set state = 'pending'
+             where state = 'pending' or (state = 'running' and created_at < now() - interval '1 minute')
              returning project::text",
         )
         .fetch_all(&app.db)
         .await
         .unwrap_or_default();
         for project in waiting {
-            import_jam(&app, &project).await;
+            tokio::spawn(import_jam(app.clone(), project));
         }
         while let Ok(n) = listener.recv().await {
-            import_jam(&app, n.payload()).await;
+            tokio::spawn(import_jam(app.clone(), n.payload().to_string()));
         }
     }
 }
 
-async fn import_jam(app: &Shared, project: &str) {
-    match app.room(project, DocKind::Project).await {
+/// Every node hears the notice. The node with the room open imports at once;
+/// the others look again after a moment and load the room only if the jam is
+/// still waiting, so a room isn't taken from the node that has it open.
+async fn import_jam(app: Shared, project: String) {
+    let open = app
+        .rooms
+        .lock()
+        .await
+        .get(&room_key(&project, DocKind::Project))
+        .is_some_and(|r| !r.is_closed());
+    if !open {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let waiting: bool = sqlx::query_scalar(
+            "select exists (select 1 from jam_imports where project = $1::uuid and state = 'pending')",
+        )
+        .bind(&project)
+        .fetch_one(&app.db)
+        .await
+        .unwrap_or(false);
+        if !waiting {
+            return;
+        }
+    }
+    match app.room(&project, DocKind::Project).await {
         Ok(room) => {
             let _ = room.send(RoomMsg::Jam);
         }
