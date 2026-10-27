@@ -132,7 +132,9 @@ void Chain::process(std::vector<uint8_t>& block) {
     if (h.type != kAudioIn || h.channels != 2 || h.frames <= 0 || h.frames > kMaxFrames ||
         block.size() != sizeof h + size_t(h.frames) * 2 * sizeof(float))
         return;
-    const double t0 = nowMs();
+    // The plug-ins' CPU time, not wall time: waiting for the slot lock or
+    // being preempted by other apps isn't the plug-ins' load.
+    const double t0 = threadCpuMs();
     // Samples are 4-byte aligned in the vector's heap buffer: 64-byte header.
     float* left = reinterpret_cast<float*>(block.data() + sizeof h);
     float* right = left + h.frames;
@@ -208,7 +210,7 @@ void Chain::process(std::vector<uint8_t>& block) {
     // before the epoch's start are the chain filling up: dropped.
     const int32_t outStart = h.pos - latency;
     const int skip = std::max(0, base_ - outStart);
-    busyMs_ = busyMs_ + (nowMs() - t0);
+    busyMs_ = busyMs_ + (threadCpuMs() - t0);
     audioMs_ = audioMs_ + h.frames * 1000.0 / rate_;
     if (skip >= h.frames) return;
     const int n = h.frames - skip;

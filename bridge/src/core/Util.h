@@ -42,5 +42,7 @@ std::string hex(const uint8_t* data, size_t n);
 
 // Seconds since the epoch, and a monotonic clock in milliseconds.
 double nowMs();
+// CPU time the calling thread has used, in milliseconds (not time spent waiting).
+double threadCpuMs();
 
 }  // namespace bridge
