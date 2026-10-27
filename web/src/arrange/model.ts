@@ -85,7 +85,22 @@ export const sendKey = (track: string, ret: string) => `send:${track}:${ret}`;
 export type Clip = {
   id: string; span: Span; name: string; blob: string | null; ch: number | null;
   gainDb: number; fades: Fades | null; ct: number; lane: string | null;
+  warp: Warp | null; wb: number | null;
 };
+/** Warp modes so far (ENG-81, Live's names): Complex keeps the pitch, Re-Pitch is tape style. */
+export type WarpMode = "complex" | "repitch";
+export const WARP_MODES: { id: WarpMode; label: string }[] = [{ id: "complex", label: "Complex" }, { id: "repitch", label: "Re-Pitch" }];
+/**
+ * A clip's warp settings, one atomic value `warp` = [on, mode, transpose,
+ * formants] (CD-13); transpose and formants are kept for step 2. `wb` is
+ * the Seg. BPM: the tempo of the clip's audio. A warped clip's span stays in
+ * source frames, and its length in ticks comes from `wb`, so it stays the
+ * same number of beats at any project tempo and its audio is stretched to
+ * fit (./warp.ts). Turning Warp off keeps `wb`, as Live keeps its markers.
+ */
+export type Warp = { on: boolean; mode: WarpMode; transpose: number; formants: boolean };
+/** Whether a clip plays warped: Warp on and its tempo known. */
+export const isWarped = (c: Pick<Clip, "warp" | "wb">): boolean => !!c.warp?.on && !!c.wb;
 export type Marker = { id: string; tick: number; name: string };
 /** A file in Project Audio, shared by everyone in the project; `folder` null is the top level. */
 export type ProjectFile = { hash: string; name: string; frames: number; folder: string | null; by: string; at: number; deleted: boolean };
@@ -272,6 +287,7 @@ export class Model {
         blob: peer.or(peer.str, c.get("blob"), null), ch: peer.or(peer.int, c.get("ch"), null),
         gainDb: peer.or(peer.num, c.get("gainDb"), 0), fades: peer.or(peer.fades, c.get("fades"), null),
         ct: peer.or(peer.num, c.get("ct"), 0), lane: peer.or(peer.str, c.get("lane"), null),
+        warp: readWarp(c.get("warp")), wb: peer.or(peer.bpm, c.get("wb"), null),
       });
     }
     // CD-28: creation order, then id.
@@ -331,7 +347,15 @@ export class Model {
     }
     return out;
   }
-  lengthTicks(c: Clip): number { return this.framesToTicks(c.span.n); }
+  /** The tempo a clip's audio runs at on the timeline: its Seg. BPM when warped, else the project's. */
+  clipBpm(c: Pick<Clip, "warp" | "wb">): number { return isWarped(c) ? c.wb! : this.bpm(); }
+  /** Source frames per tick for a clip (its span is in source frames). */
+  srcPerTick(c: Pick<Clip, "warp" | "wb">): number { return (60 / this.clipBpm(c) / PPQ) * this.rate(); }
+  srcToTicks(c: Pick<Clip, "warp" | "wb">, frames: number): number { return frames / this.srcPerTick(c); }
+  ticksToSrc(c: Pick<Clip, "warp" | "wb">, ticks: number): number { return Math.round(ticks * this.srcPerTick(c)); }
+  /** Source frames a warped clip plays per project frame: project tempo / Seg. BPM (1 unwarped). */
+  warpSpeed(c: Pick<Clip, "warp" | "wb">): number { return isWarped(c) ? this.bpm() / c.wb! : 1; }
+  lengthTicks(c: Clip): number { return this.srcToTicks(c, c.span.n); }
   songEndTick(): number {
     let end = 0;
     for (const c of this.clips()) end = Math.max(end, c.span.s + this.lengthTicks(c));
@@ -570,6 +594,25 @@ export class Model {
     return id;
   }
 
+  /** A copy or a cut piece keeps how the clip sounds: gain, fades, warp. */
+  private copySound(id: string, src: Clip) {
+    const m = this.clip(id);
+    if (!m) return;
+    m.set("gainDb", src.gainDb);
+    if (src.fades) m.set("fades", src.fades);
+    if (src.warp) m.set("warp", warpValue(src.warp));
+    if (src.wb) m.set("wb", src.wb);
+  }
+
+  /** Warp on or off, its mode and the Seg. BPM, as one undo step. */
+  setWarp(id: string, warp: Warp, wb: number | null) {
+    const m = this.clip(id);
+    if (!m) return;
+    m.set("warp", warpValue(warp));
+    if (wb !== null) m.set("wb", Math.min(999, Math.max(20, wb)));
+    this.doc.commit();
+  }
+
   /**
    * Moves (or, with copy, duplicates) clips to new spans, and trims or splits
    * my clips underneath, as Live does (PUX-71). One commit.
@@ -583,9 +626,7 @@ export class Model {
       if (copy) {
         id = this.addClip({ track: mv.span.t, tick: mv.span.s, blob: src.blob, frames: mv.span.n, name: src.name,
           offset: mv.span.o, lane: src.lane, ch: src.ch }, false);
-        const m = this.clip(id)!;
-        m.set("gainDb", src.gainDb);
-        if (src.fades) m.set("fades", src.fades);
+        this.copySound(id, src);
       } else {
         const m = this.clip(id)!;
         m.set("span", mv.span);
@@ -612,16 +653,16 @@ export class Model {
       if (c0 >= s0 && c1 <= s1) {
         m.set("deleted", { by: this.user, at: Date.now() });
       } else if (c0 < s0 && c1 > s1) { // the new clip lands in the middle: split
-        const headFrames = this.ticksToFrames(s0 - c0);
-        const tailOffset = this.ticksToFrames(s1 - c0);
+        const headFrames = this.ticksToSrc(c, s0 - c0);
+        const tailOffset = this.ticksToSrc(c, s1 - c0);
         m.set("span", { ...c.span, n: headFrames });
         const tail = this.addClip({ track: c.span.t, tick: s1, blob: c.blob, frames: c.span.n - tailOffset,
           name: c.name, offset: c.span.o + tailOffset, lane: c.lane, ch: c.ch }, false);
-        this.clip(tail)!.set("gainDb", c.gainDb);
+        this.copySound(tail, { ...c, fades: null });
       } else if (c0 < s0) { // overlaps the start: trim the end
-        m.set("span", { ...c.span, n: this.ticksToFrames(s0 - c0) });
+        m.set("span", { ...c.span, n: this.ticksToSrc(c, s0 - c0) });
       } else { // overlaps the end: trim the start
-        const cut = this.ticksToFrames(s1 - c0);
+        const cut = this.ticksToSrc(c, s1 - c0);
         m.set("span", { ...c.span, s: s1, o: c.span.o + cut, n: c.span.n - cut });
       }
     }
@@ -642,11 +683,11 @@ export class Model {
       if (!ids.includes(c.id)) continue;
       const at = Math.round(tick);
       if (at <= c.span.s || at >= c.span.s + this.lengthTicks(c)) continue;
-      const head = this.ticksToFrames(at - c.span.s);
+      const head = this.ticksToSrc(c, at - c.span.s);
       this.clip(c.id)!.set("span", { ...c.span, n: head });
       const right = this.addClip({ track: c.span.t, tick: at, blob: c.blob, frames: c.span.n - head, name: c.name,
         offset: c.span.o + head, lane: c.lane, ch: c.ch }, false);
-      this.clip(right)!.set("gainDb", c.gainDb);
+      this.copySound(right, { ...c, fades: null });
       out.push(right);
     }
     if (out.length) this.doc.commit();
@@ -668,9 +709,7 @@ export class Model {
   pasteClips(items: { clip: Clip; span: Span; lane: string | null }[]): string[] {
     const placed = items.map(({ clip: c, span, lane }) => {
       const id = this.addClip({ track: span.t, tick: span.s, blob: c.blob, frames: span.n, name: c.name, offset: span.o, lane, ch: c.ch }, false);
-      const m = this.clip(id)!;
-      m.set("gainDb", c.gainDb);
-      if (c.fades) m.set("fades", c.fades);
+      this.copySound(id, c);
       return id;
     });
     for (const id of placed) this.clearUnder(id, placed);
@@ -811,6 +850,13 @@ export class Model {
     this.meta.set("bpm", Math.min(999, Math.max(20, bpm)));
     this.doc.commit();
   }
+}
+
+const warpValue = (w: Warp) => [w.on, w.mode, w.transpose, w.formants];
+function readWarp(v: unknown): Warp | null {
+  const w = peer.or(peer.warp, v, null);
+  // A mode from a newer page plays as Complex here.
+  return w ? { on: w[0], mode: w[1] === "repitch" ? "repitch" : "complex", transpose: w[2], formants: w[3] } : null;
 }
 
 /** A track's slots in chain order (see FxSlot), from slot maps or the older whole-chain value. */

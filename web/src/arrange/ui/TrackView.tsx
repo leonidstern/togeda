@@ -259,7 +259,7 @@ function Card({ t, s, i, status }: { t: Track; s: FxSlot; i: number; status: Slo
                 onStart={() => fxPanel.setDragging(true)} onChange={(v) => fxPanel.setParam(t.id, s.key, p.i, v)} onEnd={() => fxPanel.setDragging(false)} />
             ))}
           </div>
-        ) : <p className="m-0 text-[11px] text-text3 leading-[1.4]">{ok ? "Loading parameters…" : s.state ? `Settings saved in the project by ${s.by}.` : "No saved settings yet."}</p>}
+        ) : <p className="m-0 text-[11px] text-text3 leading-[1.4]">{ok ? (params ? "This plug-in shows no parameters. Change its settings in the Plug-in Window." : "Loading parameters…") : s.state ? `Settings saved in the project by ${s.by}.` : "No saved settings yet."}</p>}
       </div>
       <div className="h-[22px] flex-none flex items-center gap-1 px-1.5 border-t border-line">
         <Button data-fx-edit={s.key} isDisabled={!ok} onPress={() => bridge.openEditor(t.id, s.key)}
@@ -267,7 +267,7 @@ function Card({ t, s, i, status }: { t: Track; s: FxSlot; i: number; status: Slo
           Plug-in Window
         </Button>
         <span className="flex-1" />
-        <span className="text-[11px] text-text3 truncate">{params ? `${count} parameter${count === 1 ? "" : "s"}` : saved.length ? `Saved by ${s.by}` : s.state ? "Saved settings" : ""}</span>
+        <span className="text-[11px] text-text3 truncate">{params ? (count ? `${count} param${count === 1 ? "" : "s"}` : "") : saved.length ? `Saved by ${s.by}` : s.state ? "Saved settings" : ""}</span>
       </div>
     </div>
   );
