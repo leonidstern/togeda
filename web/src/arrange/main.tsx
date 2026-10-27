@@ -59,7 +59,7 @@ const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySele
 
 const initial: Omit<Presence, "colorIdx" | "user"> = { area: "arr", cursor: null, sel: [], drag: null, play: null };
 const sync = version
-  ? await openSnapshot<Presence>(project, devUser, new Uint8Array(await api<ArrayBuffer>(`/v1/projects/${project}/versions/${version}/snapshot`, { project, raw: true })), initial)
+  ? await openSnapshot<Presence>(project, devUser, new Uint8Array(await api(`/v1/projects/${project}/versions/${version}/snapshot`, { project, raw: true })), initial)
   : await openProject<Presence>({ project, relayUrl, devUser }, initial);
 const { doc, me } = sync;
 const model = new Model(doc, sync.user);

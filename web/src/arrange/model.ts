@@ -9,6 +9,7 @@
 // (default: the first lane). Flat keys keep concurrent choices conflict-free.
 
 import { LoroDoc, LoroMap, LoroTree } from "loro-crdt/web";
+import * as peer from "./peer";
 
 export const PPQ = 960;
 export const DEFAULT_FADE_FRAMES = 192; // 4 ms at 48 kHz (PUX-69)
@@ -113,9 +114,9 @@ export class Model {
 
   // ---------- Reading ----------
 
-  bpm(): number { return (this.meta.get("bpm") as number) ?? 120; }
-  rate(): number { return (this.meta.get("rate") as number) ?? 48000; }
-  sig(): [number, number] { return (this.meta.get("sig") as [number, number]) ?? [4, 4]; }
+  bpm(): number { return peer.or(peer.bpm, this.meta.get("bpm"), 120); }
+  rate(): number { return peer.or(peer.rate, this.meta.get("rate"), 48000); }
+  sig(): [number, number] { return peer.or(peer.sig, this.meta.get("sig"), [4, 4]); }
   ticksPerBar(): number { const [n, d] = this.sig(); return (PPQ * 4 * n) / d; }
   framesToTicks(n: number): number { return (n / this.rate()) * (this.bpm() / 60) * PPQ; }
   ticksToFrames(t: number): number { return Math.round((t / PPQ) * (60 / this.bpm()) * this.rate()); }
@@ -141,44 +142,48 @@ export class Model {
         const sends: Record<string, Send> = {};
         for (const k of d.keys()) {
           if (k.startsWith("lane:")) {
-            const v = d.get(k) as Omit<Lane, "id"> | null;
-            if (v) lanes.push({ id: k.slice(5), ...v });
+            const v = d.get(k);
+            const l = v === null ? undefined : peer.valid(peer.lane, v, `take lane ${k}`);
+            if (l) lanes.push({ id: k.slice(5), ...l });
           } else if (k.startsWith("comp:")) {
-            comp[k.slice(5)] = d.get(k) as string;
+            const v = peer.or(peer.str, d.get(k), null);
+            if (v !== null) comp[k.slice(5)] = v;
           } else if (k.startsWith("send:") && kind === "audio") {
-            const v = d.get(k) as Send | null;
-            if (Array.isArray(v) && typeof v[0] === "number") sends[k.slice(5)] = [v[0], !!v[1]];
+            const v = peer.or(peer.send, d.get(k), null);
+            if (v) sends[k.slice(5)] = [v[0], !!v[1]];
           }
         }
         lanes.sort((a, b) => a.n - b.n || (a.id < b.id ? -1 : 1));
         return {
-          id: n.id, kind, name: (d.get("name") as string) ?? (kind === "return" ? "Return" : "Track"),
-          color: (d.get("color") as number) ?? 0,
-          volumeDb: (d.get("volumeDb") as number) ?? 0, pan: (d.get("pan") as number) ?? 0,
+          id: n.id, kind, name: peer.or(peer.str, d.get("name"), kind === "return" ? "Return" : "Track"),
+          color: peer.or(peer.int, d.get("color"), 0),
+          volumeDb: peer.or(peer.num, d.get("volumeDb"), 0), pan: peer.or(peer.pan, d.get("pan"), 0),
           mute: !!d.get("mute"), lanes, comp,
           fx: readFx(d),
           sends,
         };
       });
   }
-  masterId(): string | null { return (this.meta.get("masterId") as string) ?? null; }
+  masterId(): string | null { return peer.or(peer.str, this.meta.get("masterId"), null); }
   master(): { volumeDb: number } {
     const id = this.masterId();
     const node = id ? this.tree.getNodeByID(id as `${number}@${number}`) : undefined;
-    return { volumeDb: (node?.data.get("volumeDb") as number) ?? 0 };
+    return { volumeDb: peer.or(peer.num, node?.data.get("volumeDb"), 0) };
   }
 
-  clip(id: string): LoroMap | undefined { return this.clipMap.get(id) as LoroMap | undefined; }
+  clip(id: string): LoroMap | undefined { const c = this.clipMap.get(id); return c instanceof LoroMap ? c : undefined; }
   clips(): Clip[] {
     const out: Clip[] = [];
     for (const id of this.clipMap.keys()) {
       const c = this.clip(id);
       if (!c || c.get("deleted") || c.get("kind") !== "audio") continue;
+      const span = peer.valid(peer.span, c.get("span"), `clip ${id}`);
+      if (!span) continue;
       out.push({
-        id, span: c.get("span") as Span, name: (c.get("name") as string) ?? "",
-        blob: (c.get("blob") as string) ?? null, ch: (c.get("ch") as number) ?? null,
-        gainDb: (c.get("gainDb") as number) ?? 0, fades: (c.get("fades") as Fades) ?? null,
-        ct: (c.get("ct") as number) ?? 0, lane: (c.get("lane") as string) ?? null,
+        id, span, name: peer.or(peer.str, c.get("name"), ""),
+        blob: peer.or(peer.str, c.get("blob"), null), ch: peer.or(peer.int, c.get("ch"), null),
+        gainDb: peer.or(peer.num, c.get("gainDb"), 0), fades: peer.or(peer.fades, c.get("fades"), null),
+        ct: peer.or(peer.num, c.get("ct"), 0), lane: peer.or(peer.str, c.get("lane"), null),
       });
     }
     // CD-28: creation order, then id.
@@ -187,8 +192,10 @@ export class Model {
 
   markers(): Marker[] {
     return this.markerMap.keys()
-      .map((id) => ({ id, ...(this.markerMap.get(id) as { tick: number; name: string }) }))
-      .filter((m) => m && typeof m.tick === "number")
+      .flatMap((id) => {
+        const m = peer.valid(peer.marker, this.markerMap.get(id), `marker ${id}`);
+        return m ? [{ id, ...m }] : [];
+      })
       .sort((a, b) => a.tick - b.tick || (a.id < b.id ? -1 : 1));
   }
   /** Song sections between markers; the whole song when there are none. */
@@ -235,7 +242,7 @@ export class Model {
   private trackNode(id: string) { return this.tree.getNodeByID(id as `${number}@${number}`); }
   private maxCt(): number {
     let m = 0;
-    for (const id of this.clipMap.keys()) m = Math.max(m, (this.clip(id)?.get("ct") as number) ?? 0);
+    for (const id of this.clipMap.keys()) m = Math.max(m, peer.or(peer.num, this.clip(id)?.get("ct"), 0));
     return m;
   }
   private nextCt(): number { return Math.max(Date.now(), this.maxCt() + 1); } // CD-28
@@ -623,16 +630,19 @@ function readFx(d: LoroMap): FxSlot[] {
     const m = d.get(k);
     if (!(m instanceof LoroMap) || m.get("deleted")) continue;
     const params: Record<string, number> = {};
-    for (const pk of m.keys()) if (pk.startsWith("p:")) params[pk.slice(2)] = m.get(pk) as number;
+    for (const pk of m.keys()) {
+      if (!pk.startsWith("p:")) continue;
+      const v = peer.or(peer.unit, m.get(pk), null);
+      if (v !== null) params[pk.slice(2)] = v;
+    }
     out.push({
-      key: k.slice(3), plugin: (m.get("plugin") as string) ?? "", name: (m.get("name") as string) ?? "",
-      vendor: (m.get("vendor") as string) ?? "", format: (m.get("format") as string) ?? "",
-      bypass: !!m.get("bypass"), state: (m.get("state") as string) ?? null, by: (m.get("by") as string) ?? "",
-      pos: (m.get("pos") as number) ?? 0, params, info: (m.get("info") as FxParamInfo[]) ?? null,
+      key: k.slice(3), plugin: peer.or(peer.str, m.get("plugin"), ""), name: peer.or(peer.str, m.get("name"), ""),
+      vendor: peer.or(peer.str, m.get("vendor"), ""), format: peer.or(peer.str, m.get("format"), ""),
+      bypass: !!m.get("bypass"), state: peer.or(peer.str, m.get("state"), null), by: peer.or(peer.str, m.get("by"), ""),
+      pos: peer.or(peer.num, m.get("pos"), 0), params, info: peer.or(peer.paramInfo, m.get("info"), null),
     });
   }
-  const legacy = d.get("fx");
-  if (!out.length && Array.isArray(legacy))
-    return (legacy as Omit<FxSlot, "pos" | "params" | "info">[]).map((s, i) => ({ ...s, pos: i, params: {}, info: null }));
+  const legacy = out.length ? null : peer.or(peer.legacyFx, d.get("fx"), null);
+  if (legacy) return legacy.map((s, i) => ({ ...s, pos: i, params: {}, info: null }));
   return out.sort((a, b) => a.pos - b.pos || (a.key < b.key ? -1 : 1));
 }

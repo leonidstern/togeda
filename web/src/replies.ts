@@ -1,0 +1,63 @@
+// What the api (services/api) and the relay send back, checked before the
+// page uses it (Leo 2026-10-27: Zod at the browser's trust boundaries). A
+// reply that doesn't match fails like a network error instead of leaving
+// undefined values around the page.
+
+import * as z from "zod/mini";
+
+/** A display string the server may leave null. */
+const text = z.pipe(z.nullable(z.string()), z.transform((v) => v ?? ""));
+const role = z.enum(["owner", "editor", "commenter", "viewer"]);
+
+export const meReply = z.object({ id: z.string(), email: text, name: text });
+
+export const projectInfoReply = z.object({
+  id: z.string(), name: text, owner: z.string(), role, me: z.nullable(z.string()),
+  people: z.array(z.object({ id: z.string(), name: text, email: text, role: z.string() })),
+  invites: z.optional(z.array(z.object({ email: z.string(), role: z.string() }))),
+  link: z.optional(z.object({ mode: z.enum(["off", "view", "comment", "edit"]), token: z.nullable(z.string()) })),
+});
+
+export const versionsReply = z.object({
+  versions: z.array(z.object({
+    id: z.string(), kind: z.enum(["auto", "named", "restore"]), name: z.nullable(z.string()), note: z.nullable(z.string()),
+    summary: text, at: z.number(), authors: z.array(text),
+  })),
+});
+
+export const projectsReply = z.object({
+  projects: z.array(z.object({
+    id: z.string(), name: text, editedAt: z.number(), trashedAt: z.nullable(z.number()),
+    role: z.string(), owner: text, people: z.array(text),
+  })),
+});
+
+export const createdReply = z.object({ id: z.string() });
+export const inviteReply = z.object({ status: z.string() });
+
+export const blobCheckReply = z.object({
+  files: z.record(z.string(), z.discriminatedUnion("action", [
+    z.object({ action: z.literal("have") }),
+    z.object({ action: z.literal("refused"), reason: z.string() }),
+    z.object({
+      action: z.literal("upload"), upload: z.string(), token: z.string(), size: z.number(),
+      multipart: z.boolean(), partSize: z.number().check(z.positive()),
+    }),
+  ])),
+});
+export const blobStatusReply = z.object({
+  blobs: z.record(z.string(), z.object({ state: z.string(), holderName: z.nullable(z.string()), error: z.nullable(z.string()) })),
+});
+export const blobTokensReply = z.object({ expires: z.number(), tokens: z.record(z.string(), z.string()) });
+
+/** A BLOB frame from the relay: media-jobs finished with a hash. */
+export const blobFrame = z.object({
+  hash: z.string(), state: z.enum(["ready", "invalid", "failed"]), error: z.optional(z.nullable(z.string())),
+});
+
+/** Parses a reply, or throws with what didn't match. */
+export function checked<S extends z.ZodMiniType>(schema: S, value: unknown, what: string): z.output<S> {
+  const r = schema.safeParse(value);
+  if (!r.success) throw new Error(`${what}: the server's reply didn't have the expected shape (${z.prettifyError(r.error)})`);
+  return r.data;
+}

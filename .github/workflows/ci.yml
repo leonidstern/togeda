@@ -100,6 +100,9 @@ jobs:
       - name: Plug-in slots merge (two people editing one chain)
         run: node scripts/fx-merge-test.mjs
         working-directory: web
+      - name: A collaborator's bad values are skipped
+        run: node scripts/peer-test.mjs
+        working-directory: web
       - run: node scripts/dawproject-test.mjs
         working-directory: web
       - run: pnpm install --frozen-lockfile

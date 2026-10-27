@@ -14,6 +14,7 @@
 // to the tempo) gets a warp map that the media worker renders with
 // Signalsmith Stretch (media.importWarped).
 
+import { checkPlan } from "./check";
 import { BUILTIN_TAGS, PLUGIN_TAGS, auIdFrom, auPresetId, deviceOff, devices, toBase64, vst3Uid, vstPreset } from "./plugins";
 import { kid, kids, parseXml, type El } from "./xml";
 import { Zip, normPath } from "./zip";
@@ -166,7 +167,7 @@ export async function readDawproject(file: Blob): Promise<{ plan: Plan; zip: Zip
   if (!entry) throw new Error("This file has no project.xml, so it isn't a DAWproject file");
   const project = parseXml(await zip.text(entry));
   if (project.name !== "Project") throw new Error("project.xml doesn't hold a DAWproject project");
-  const plan = await buildPlan(project, zip);
+  const plan = checkPlan(await buildPlan(project, zip));
   return { plan, zip };
 }
 

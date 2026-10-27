@@ -5,6 +5,8 @@
 //
 // Offsets below mirror daw::BridgeLink; engine/src/bridge.cpp asserts them.
 
+import { parseBridgeMessage, type BridgeMessage } from "./messages";
+
 const BLOCK = 1024, SLOTS = 32, RET = 1 << 16;
 const SLOT_BYTES = 64 + 8 * BLOCK;
 const RET_OFF = 64 + SLOTS * SLOT_BYTES;
@@ -26,7 +28,7 @@ export type LinkStats = { track: string; rtt50: number; rtt95: number; rttMax: n
 export type FromWorker =
   | { type: "open"; url: string }
   | { type: "closed"; code: number }
-  | { type: "json"; msg: Record<string, unknown> }
+  | { type: "json"; msg: BridgeMessage }
   | { type: "stats"; links: LinkStats[]; sentKBs: number; recvKBs: number };
 
 let buf: SharedArrayBuffer | null = null;
@@ -120,16 +122,16 @@ function receive(data: ArrayBuffer) {
   }
 }
 
-function onJson(msg: Record<string, unknown>) {
-  const k = typeof msg.track === "string" ? linkOfTrack.get(msg.track) : undefined;
-  if (msg.t === "chain" && k !== undefined && typeof msg.stream === "number") {
+function onJson(msg: BridgeMessage) {
+  const k = "track" in msg ? linkOfTrack.get(msg.track) : undefined;
+  if (msg.t === "chain" && k !== undefined) {
     const old = streamOfLink.get(k);
     if (old !== undefined && old !== msg.stream) linkOfStream.delete(old);
     streamOfLink.set(k, msg.stream);
     linkOfStream.set(msg.stream, k);
-    setLatency(k, Number(msg.latency) || 0);
+    setLatency(k, msg.latency);
   }
-  if (msg.t === "latency" && k !== undefined) setLatency(k, Number(msg.samples) || 0);
+  if (msg.t === "latency" && k !== undefined) setLatency(k, msg.samples);
   post({ type: "json", msg });
 }
 
@@ -163,7 +165,11 @@ self.onmessage = (ev: MessageEvent<ToWorker>) => {
       s.binaryType = "arraybuffer";
       s.onopen = () => post({ type: "open", url: m.url });
       s.onclose = (e) => { if (ws === s) { ws = null; streamOfLink.clear(); linkOfStream.clear(); post({ type: "closed", code: e.code }); } };
-      s.onmessage = (e) => (typeof e.data === "string" ? onJson(JSON.parse(e.data)) : receive(e.data));
+      s.onmessage = (e) => {
+        if (typeof e.data !== "string") return receive(e.data);
+        const msg = parseBridgeMessage(e.data);
+        if (msg) onJson(msg);
+      };
       ws = s;
       break;
     }

@@ -341,6 +341,17 @@ test("deflated project.xml and Windows paths", async () => {
   assert.equal(plan.tracks[0].clips[0].file, "audio/take 1.wav");
 });
 
+test("values out of range: a clip far past a day is left out; a bad tempo or pan fails the import", async () => {
+  const plan = await read(audioProject({ unit: "seconds", clip:
+    `<Clip time="1.0" duration="3.097" contentTimeUnit="seconds" playStart="0">${audioEl}</Clip>` +
+    `<Clip time="1e9" duration="3.097" contentTimeUnit="seconds" playStart="0">${audioEl}</Clip>` }));
+  assert.equal(plan.tracks[0].clips.length, 1, "the clip at 10^9 s is left out");
+  assert.ok(plan.report.skipped.some((s) => s.includes("1 clip with times out of range")), plan.report.skipped.join("\n"));
+  const { checkPlan } = await vite.ssrLoadModule("/src/arrange/dawproject/check.ts");
+  assert.throws(() => checkPlan({ ...plan, bpm: NaN }), /out of range/);
+  assert.throws(() => checkPlan({ ...plan, tracks: [{ ...plan.tracks[0], pan: 7 }] }), /out of range/);
+});
+
 test("not a DAWproject file", async () => {
   await assert.rejects(readDawproject(new Blob(["hello"])), /not a ZIP/);
   await assert.rejects(readDawproject(zip({ "a.txt": "x" })), /no project.xml/);
