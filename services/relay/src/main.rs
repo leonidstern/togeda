@@ -171,6 +171,73 @@ async fn blob_events(app: Shared) {
     }
 }
 
+/// The api's `NOTIFY jam_import, '<project id>'`: the Session app uploaded
+/// a jam, and the project's room (loaded for it if need be) imports it. At
+/// start, jams left waiting or half done are imported (one relay node).
+async fn jam_events(app: Shared) {
+    loop {
+        let mut listener = match PgListener::connect_with(&app.db).await {
+            Ok(l) => l,
+            Err(e) => {
+                tracing::error!("jam listener: {e}");
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                continue;
+            }
+        };
+        if let Err(e) = listener.listen("jam_import").await {
+            tracing::error!("listen jam_import: {e}");
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            continue;
+        }
+        // a jam left half done by a node that stopped goes back in the queue
+        let waiting: Vec<String> = sqlx::query_scalar(
+            "update jam_imports set state = 'pending'
+             where state = 'pending' or (state = 'running' and created_at < now() - interval '1 minute')
+             returning project::text",
+        )
+        .fetch_all(&app.db)
+        .await
+        .unwrap_or_default();
+        for project in waiting {
+            tokio::spawn(import_jam(app.clone(), project));
+        }
+        while let Ok(n) = listener.recv().await {
+            tokio::spawn(import_jam(app.clone(), n.payload().to_string()));
+        }
+    }
+}
+
+/// Every node hears the notice. The node with the room open imports at once;
+/// the others look again after a moment and load the room only if the jam is
+/// still waiting, so a room isn't taken from the node that has it open.
+async fn import_jam(app: Shared, project: String) {
+    let open = app
+        .rooms
+        .lock()
+        .await
+        .get(&room_key(&project, DocKind::Project))
+        .is_some_and(|r| !r.is_closed());
+    if !open {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let waiting: bool = sqlx::query_scalar(
+            "select exists (select 1 from jam_imports where project = $1::uuid and state = 'pending')",
+        )
+        .bind(&project)
+        .fetch_one(&app.db)
+        .await
+        .unwrap_or(false);
+        if !waiting {
+            return;
+        }
+    }
+    match app.room(&project, DocKind::Project).await {
+        Ok(room) => {
+            let _ = room.send(RoomMsg::Jam);
+        }
+        Err(e) => tracing::error!(project, "jam room: {e}"),
+    }
+}
+
 async fn run_room(mut room: Room, mut rx: mpsc::UnboundedReceiver<RoomMsg>, app: Shared) {
     let key = room_key(&room.project, room.kind);
     let mut tick = tokio::time::interval(room::TICK);
@@ -367,6 +434,7 @@ async fn main() -> std::io::Result<()> {
     let state = App::new(db, Auth::from_env(), origins);
     tokio::spawn(blob_events(state.clone()));
     tokio::spawn(role_events(state.clone()));
+    tokio::spawn(jam_events(state.clone()));
     let app = app(state).layer(tower_http::trace::TraceLayer::new_for_http());
     common::serve(app, 8080).await
 }

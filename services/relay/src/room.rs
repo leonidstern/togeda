@@ -170,6 +170,8 @@ pub enum RoomMsg {
     },
     /// Roles or the share link changed: every connection rejoins (CD-91).
     Rejoin,
+    /// The Session app uploaded a jam into this project (api apps.rs).
+    Jam,
 }
 
 struct Conn {
@@ -482,6 +484,7 @@ impl Room {
             RoomMsg::Blob { json } => {
                 self.broadcast(0, &frame(BLOB, 0, json.as_bytes()));
             }
+            RoomMsg::Jam => return self.import_jams().await,
             RoomMsg::Rejoin => {
                 // Leave messages for these connections find nothing; their
                 // presence times out on the other clients.
@@ -507,7 +510,179 @@ impl Room {
     }
 }
 
+/// A jam from the Session app (api apps.rs), as jam_imports keeps it.
+#[derive(serde::Deserialize)]
+struct Jam {
+    rate: i64,
+    bpm: f64,
+    tracks: Vec<JamTrack>,
+}
+
+#[derive(serde::Deserialize)]
+struct JamTrack {
+    name: String,
+    hash: String,
+    start: i64,
+    frames: i64,
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
+}
+
 impl Room {
+    /// Imports this project's waiting jams, each in one server commit.
+    /// Returns false when the room must be dropped (a failed write).
+    async fn import_jams(&mut self) -> bool {
+        loop {
+            let row: Result<Option<(String, String, i64, String)>, _> = sqlx::query_as(
+                "update jam_imports set state = 'running' where id = (
+                   select id from jam_imports where project = $1::uuid and state = 'pending'
+                   order by created_at limit 1 for update skip locked)
+                 returning id::text, \"user\"::text, started, jam::text",
+            )
+            .bind(&self.project)
+            .fetch_optional(&self.db)
+            .await;
+            let (id, user, started, jam) = match row {
+                Ok(Some(r)) => r,
+                Ok(None) => return true,
+                Err(e) => {
+                    tracing::error!(project = %self.project, "jam: {e}");
+                    return true;
+                }
+            };
+            let applied = serde_json::from_str::<Jam>(&jam)
+                .map_err(|e| e.to_string())
+                .and_then(|j| self.apply_jam(&user, started, &j));
+            let (bytes, state) = match applied {
+                Ok(b) => (Some(b), "done"),
+                Err(e) => {
+                    tracing::error!(project = %self.project, jam = %id, "jam: {e}");
+                    (None, "failed")
+                }
+            };
+            if let Some(bytes) = &bytes {
+                if let Err(e) = self
+                    .durable_write(SYS_PEER, None, bytes.clone(), vec![])
+                    .await
+                {
+                    // The doc holds ops Postgres lacks: drop the room; the jam is tried again.
+                    tracing::error!(project = %self.project, "jam write failed: {e}");
+                    let _ =
+                        sqlx::query("update jam_imports set state = 'pending' where id = $1::uuid")
+                            .bind(&id)
+                            .execute(&self.db)
+                            .await;
+                    return false;
+                }
+            }
+            let _ = sqlx::query("update jam_imports set state = $2 where id = $1::uuid")
+                .bind(&id)
+                .bind(state)
+                .execute(&self.db)
+                .await;
+            if let Some(bytes) = bytes {
+                let now = tokio::time::Instant::now();
+                *self.edits.entry(user).or_default() += 1;
+                self.first_edit.get_or_insert(now);
+                self.last_edit = now;
+                self.broadcast(0, &frame(UPDATE, 0, &bytes));
+                tracing::info!(project = %self.project, jam = %id, "jam imported");
+            }
+        }
+    }
+
+    /// One audio track per player with its clip where its audio starts. Into
+    /// a project with no clips yet, the jam also sets the tempo and rate and
+    /// hides the empty starting tracks (jams.md JAM-50, JAM-51).
+    fn apply_jam(&mut self, user: &str, started: i64, jam: &Jam) -> Result<Vec<u8>, String> {
+        let e = |e: loro::LoroError| e.to_string();
+        let before = self.doc.oplog_vv();
+        self.doc.set_peer_id(SYS_PEER).map_err(e)?;
+        let meta = self.doc.get_map("meta");
+        let tree = self.doc.get_tree("structure");
+        let clips = self.doc.get_map("clips");
+        let now = now_ms();
+        let audio: Vec<_> = tree
+            .roots()
+            .into_iter()
+            .filter(|id| {
+                tree.get_meta(*id).is_ok_and(|m| {
+                    m.get("kind").and_then(|v| v.into_value().ok())
+                        == Some(LoroValue::from("audio"))
+                        && m.get("deleted")
+                            .and_then(|v| v.into_value().ok())
+                            .is_none_or(|v| v.is_null())
+                })
+            })
+            .collect();
+        if clips.is_empty() {
+            for id in &audio {
+                let by: HashMap<String, LoroValue> = [
+                    ("by".to_string(), LoroValue::from(user)),
+                    ("at".to_string(), LoroValue::from(now)),
+                ]
+                .into();
+                tree.get_meta(*id)
+                    .map_err(e)?
+                    .insert("deleted", by)
+                    .map_err(e)?;
+            }
+            if jam.rate == 44100 || jam.rate == 48000 {
+                meta.insert("rate", jam.rate).map_err(e)?;
+            }
+            if jam.bpm > 0.0 {
+                meta.insert("bpm", (jam.bpm * 1000.0).round() / 1000.0)
+                    .map_err(e)?;
+            }
+        }
+        let number = |k: &str| match meta.get(k).and_then(|v| v.into_value().ok()) {
+            Some(LoroValue::I64(n)) => Some(n as f64),
+            Some(LoroValue::Double(n)) => Some(n),
+            _ => None,
+        };
+        let bpm = number("bpm").unwrap_or(120.0);
+        let ppq = number("ppq").unwrap_or(960.0);
+        let shown = if clips.is_empty() { 0 } else { audio.len() };
+        for (i, t) in jam.tracks.iter().enumerate() {
+            let node = tree.create(None).map_err(e)?;
+            let d: LoroMap = tree.get_meta(node).map_err(e)?;
+            d.insert("kind", "audio").map_err(e)?;
+            d.insert("name", t.name.as_str()).map_err(e)?;
+            d.insert("color", ((shown + i) * 3 % 12) as i64)
+                .map_err(e)?;
+            d.insert("volumeDb", 0.0).map_err(e)?;
+            d.insert("pan", 0.0).map_err(e)?;
+            d.insert("mute", false).map_err(e)?;
+            let tick = (t.start as f64 / jam.rate as f64 * bpm / 60.0 * ppq).round() as i64;
+            let span: HashMap<String, LoroValue> = [
+                ("t".to_string(), LoroValue::from(node.to_string())),
+                ("s".to_string(), LoroValue::from(tick)),
+                ("o".to_string(), LoroValue::from(0i64)),
+                ("n".to_string(), LoroValue::from(t.frames)),
+            ]
+            .into();
+            let c = clips
+                .insert_container(&format!("jam{started:x}t{i}"), LoroMap::new())
+                .map_err(e)?;
+            c.insert("kind", "audio").map_err(e)?;
+            c.insert("span", span).map_err(e)?;
+            c.insert("name", t.name.as_str()).map_err(e)?;
+            c.insert("blob", t.hash.as_str()).map_err(e)?;
+            c.insert("gainDb", 0.0).map_err(e)?;
+            c.insert("ct", now + i as i64).map_err(e)?;
+            c.insert("deleted", LoroValue::Null).map_err(e)?;
+        }
+        self.doc.set_next_commit_origin("sys:jam");
+        self.doc.commit();
+        self.doc
+            .export(ExportMode::updates(&before))
+            .map_err(|e| e.to_string())
+    }
+
     pub fn is_idle(&self) -> bool {
         self.conns.is_empty()
     }

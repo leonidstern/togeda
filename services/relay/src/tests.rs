@@ -37,6 +37,7 @@ async fn setup() -> Option<(String, PgPool)> {
     let state = App::new(db.clone(), Auth::Dev, vec![]);
     tokio::spawn(blob_events(state.clone()));
     tokio::spawn(role_events(state.clone()));
+    tokio::spawn(jam_events(state.clone()));
     tokio::spawn(async move { axum::serve(listener, app(state)).await.unwrap() });
     Some((format!("ws://{addr}/v1"), db))
 }
@@ -478,4 +479,87 @@ async fn auto_version_after_a_quiet_spell_and_rejoin_on_role_change() {
         }
     }
     panic!("socket stayed open");
+}
+
+#[tokio::test]
+async fn an_uploaded_jam_becomes_tracks_in_one_server_commit() {
+    let Some((url, db)) = setup().await else {
+        return;
+    };
+    let project = new_project(&db).await;
+    let (mut a, doc_a, _) = join(&url, &project, "anna", 1001).await;
+    let (h1, h2) = ("ab".repeat(32), "cd".repeat(32));
+    let jam = serde_json::json!({ "rate": 48000, "bpm": 100.0, "bpi": 4, "room": "Leo's room", "tracks": [
+        { "name": "Leo", "hash": h1, "start": 0, "frames": 480000 },
+        { "name": "Anna", "hash": h2, "start": 24000, "frames": 456000 },
+    ]});
+    let send = || async {
+        sqlx::query(
+            "insert into jam_imports (project, \"user\", started, jam)
+             values ($1::uuid, md5('dev:anna')::uuid, 1793092932886, $2::jsonb)
+             on conflict (project, started) do nothing",
+        )
+        .bind(&project)
+        .bind(jam.to_string())
+        .execute(&db)
+        .await
+        .unwrap();
+        sqlx::query("select pg_notify('jam_import', $1)")
+            .bind(&project)
+            .execute(&db)
+            .await
+            .unwrap();
+    };
+    send().await;
+    let f = next(&mut a).await;
+    assert_eq!(f[0], UPDATE, "the jam arrives as one update");
+    doc_a.import(&f[5..]).unwrap();
+
+    let v = serde_json::to_value(doc_a.get_deep_value()).unwrap();
+    let tracks: Vec<(String, bool)> = v["structure"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|n| n["meta"]["kind"] == "audio")
+        .map(|n| {
+            (
+                n["meta"]["name"].as_str().unwrap().to_string(),
+                n["meta"]["deleted"].is_object(),
+            )
+        })
+        .collect();
+    let shown: Vec<&str> = tracks
+        .iter()
+        .filter(|t| !t.1)
+        .map(|t| t.0.as_str())
+        .collect();
+    assert_eq!(
+        shown,
+        ["Leo", "Anna"],
+        "a track per player; the empty starting tracks hidden"
+    );
+    assert_eq!(tracks.len(), 6);
+    assert_eq!(v["meta"]["bpm"], 100.0);
+    let clips = v["clips"].as_object().unwrap();
+    assert_eq!(clips.len(), 2);
+    let anna = clips.values().find(|c| c["name"] == "Anna").unwrap();
+    assert_eq!(anna["blob"], h2.as_str());
+    assert_eq!(anna["span"]["s"], 800, "half a second in, at 100 BPM");
+    assert_eq!(anna["span"]["n"], 456000);
+    let state: String =
+        sqlx::query_scalar("select state from jam_imports where project = $1::uuid")
+            .bind(&project)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(state, "done");
+
+    // the app sending the same jam again changes nothing
+    send().await;
+    assert!(
+        tokio::time::timeout(Duration::from_millis(500), a.next())
+            .await
+            .is_err(),
+        "no second import"
+    );
 }

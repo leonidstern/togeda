@@ -79,6 +79,34 @@ pub async fn access(
     if !is_uuid(project) {
         return Err(bad("bad project"));
     }
+    // The Session app's token for a connected room (apps.rs): the user who
+    // connected it, as at most an editor, in that project only.
+    if let Some(token) = headers
+        .get("authorization")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("App "))
+    {
+        let user: Option<String> = sqlx::query_scalar(
+            "update app_links set used_at = now() where hash = $1 and project = $2::uuid
+             returning \"user\"::text",
+        )
+        .bind(link_hash(token))
+        .bind(project)
+        .fetch_optional(db)
+        .await?;
+        let Some(user) = user else {
+            return Err(ApiError(StatusCode::UNAUTHORIZED, "connect the room"));
+        };
+        let role = state
+            .auth
+            .role(db, project, Some(user.as_str()), None)
+            .await
+            .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "database"))?;
+        return match role {
+            Some(r) if r.edits() => Ok((Some(user), Role::Editor)),
+            _ => Err(forbidden("no access")),
+        };
+    }
     let user = user_opt(state, headers).await?;
     let link = headers.get("x-share-link").and_then(|v| v.to_str().ok());
     let role = state
@@ -101,7 +129,7 @@ async fn notify_roles(db: &PgPool, project: &str) -> Result<()> {
     Ok(())
 }
 
-fn link_secret(state: &AppState) -> Result<&str> {
+pub(crate) fn link_secret(state: &AppState) -> Result<&str> {
     state.media_secret.as_deref().ok_or(ApiError(
         StatusCode::SERVICE_UNAVAILABLE,
         "links not configured",
@@ -110,7 +138,7 @@ fn link_secret(state: &AppState) -> Result<&str> {
 
 /// The link token for a generation: 128 bits of HMAC, so it can be shown
 /// again without storing it (CD-89).
-fn link_token(secret: &str, project: &str, generation: i32) -> String {
+pub(crate) fn link_token(secret: &str, project: &str, generation: i32) -> String {
     let mut mac = Hmac::<Sha256>::new_from_slice(secret.as_bytes()).expect("any key length");
     mac.update(format!("link:{project}:{generation}").as_bytes());
     hex::encode(&mac.finalize().into_bytes()[..16])
@@ -451,7 +479,7 @@ pub async fn add_member(
 }
 
 /// 128 random bits from the OS.
-fn getrandom(out: &mut [u8; 16]) {
+pub(crate) fn getrandom(out: &mut [u8; 16]) {
     use std::io::Read;
     if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
         if f.read_exact(out).is_ok() {
@@ -548,7 +576,12 @@ pub struct LinkPut {
     mode: String,
 }
 
-async fn set_link(state: &AppState, project: &str, mode: &str, reset: bool) -> Result<Json<Value>> {
+pub(crate) async fn set_link(
+    state: &AppState,
+    project: &str,
+    mode: &str,
+    reset: bool,
+) -> Result<Json<Value>> {
     let secret = link_secret(state)?.to_string();
     let db = state.db()?;
     let mut tx = db.begin().await?;
