@@ -230,7 +230,7 @@ export function Browser() {
 
   const head = results ? `${items.filter((i) => !i.group).length} result${items.filter((i) => !i.group).length === 1 ? "" : "s"} for “${query.trim()}”`
     : SECTION_NAMES[section];
-  const hint = results ? "Up and Down move through results, Space previews, Return adds to the selected track."
+  const hint = results ? "Up and Down move through results, Return adds to the selected track."
     : section === "recordings" ? "Drag a jam to add every player as a track, lined up. Drag one player for just that track."
     : section === "library" ? "Audio you uploaded to any of your projects. Dragging it into this one reuses the stored file, so nothing uploads again."
     : section === "plugins" ? "Drag onto a track to add it to that track’s chain. Double-click adds it to the selected track."
@@ -261,7 +261,6 @@ export function Browser() {
     else if (e.key === "ArrowRight" && current?.toggle && !current.open) { e.preventDefault(); current.toggle(); }
     else if (e.key === "ArrowLeft" && current?.toggle && current.open) { e.preventDefault(); current.toggle(); }
     else if (e.key === "Enter" && current) { e.preventDefault(); add(current); }
-    else if (e.code === "Space" && current?.type && current.data && current.type !== DRAG.plugin) { e.preventDefault(); browse.play(current.key, current.type, current.data, current.title); }
     else if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
       e.preventDefault();
       const r = (current && document.getElementById(`b-${current.key}`) || e.currentTarget).getBoundingClientRect();

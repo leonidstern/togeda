@@ -43,7 +43,7 @@ export function Toolbar() {
         <Tip text="Play (Space)"><Button id="play" aria-label="Play (Space)" className={cx(segBtn, "[&.on]:bg-sel [&.on]:shadow-[0_1px_1px_rgba(0,0,0,0.3)]")} onPress={act.play}>
           <Icon name="play" />
         </Button></Tip>
-        <Tip text="Stop"><Button id="stop" aria-label="Stop" className={segBtn} onPress={act.stop}>
+        <Tip text="Stop. Click again (or double-click) to go back to the start."><Button id="stop" aria-label="Stop" className={segBtn} onPress={act.stop}>
           <Icon name="stop" />
         </Button></Tip>
         {RECORDING && <Tip text="Record a take on the armed track, or on a new track (R)"><Button id="record" aria-label="Record a take on the armed track, or on a new track" isDisabled={!app.canEdit() || rec.saving}
