@@ -5,6 +5,11 @@
 # notarized when the signing secrets are set); on Windows the same test and a
 # zipped "Togeda Bridge.exe" (not code signed yet: SmartScreen asks first).
 #
+# Mac updates (Sparkle): with the SPARKLE_PRIVATE_KEY secret the app gets the
+# matching public key and checks https://togeda-bridge.pages.dev/appcast.xml;
+# main builds are signed for Sparkle and published there with the appcast.
+# The same site keeps the latest build at /Togeda-Bridge-macos.zip.
+#
 # To save Actions minutes (macOS counts 10x, Windows 2x): a branch runs once,
 # as its pull request, not also as a push; and the macOS and Windows jobs run
 # on main and manual runs only, so pull requests get the Linux job.
@@ -84,8 +89,31 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: brew list ninja >/dev/null 2>&1 || brew install ninja
+      # The secret is the base64 key `generate_keys -x` exports: a 32-byte
+      # Ed25519 seed (or 96 bytes in Sparkle's older format, public key last).
+      - name: Sparkle public key from the SPARKLE_PRIVATE_KEY secret
+        id: sparkle
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: |
+          if [ -z "$SPARKLE_PRIVATE_KEY" ]; then echo "No SPARKLE_PRIVATE_KEY: this build doesn't update itself."; exit 0; fi
+          SEED="$RUNNER_TEMP/sparkle-seed"
+          printf %s "$SPARKLE_PRIVATE_KEY" | tr -d ' \n\r' | base64 --decode > "$SEED"
+          case "$(wc -c < "$SEED" | tr -d ' ')" in
+            32)
+              OPENSSL="$(brew --prefix openssl@3)/bin/openssl"
+              (printf '302e020100300506032b657004220420' | xxd -r -p; cat "$SEED") > "$RUNNER_TEMP/sparkle.der"
+              "$OPENSSL" pkey -inform DER -in "$RUNNER_TEMP/sparkle.der" -pubout -outform DER | tail -c 32 > "$RUNNER_TEMP/sparkle-pub" ;;
+            96) tail -c 32 "$SEED" > "$RUNNER_TEMP/sparkle-pub" ;;
+            *) echo "SPARKLE_PRIVATE_KEY isn't a key generate_keys -x exported"; exit 1 ;;
+          esac
+          rm -f "$SEED" "$RUNNER_TEMP/sparkle.der"
+          echo "key=$(base64 < "$RUNNER_TEMP/sparkle-pub" | tr -d '\n')" >> "$GITHUB_OUTPUT"
       - name: Build (universal, macOS 12 and later)
-        run: cmake -S bridge -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 && cmake --build build
+        run: >-
+          cmake -S bridge -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0
+          -DDAW_BRIDGE_BUILD=${{ github.run_number }} "-DDAW_BRIDGE_ED_KEY=${{ steps.sparkle.outputs.key }}"
+          && cmake --build build
       - run: bridge/tests/build-vst3-sample.sh "$RUNNER_TEMP/vst3"
       - name: End-to-end with Apple's AUDelay and AUPeakLimiter, the VST3 sample delay and our test CLAP
         run: node bridge/tests/bridge-e2e.mjs build/daw-bridge-headless au,vst3,clap,test
@@ -162,7 +190,13 @@ jobs:
           # The scan helper loads plug-ins too: same entitlements, signed first.
           codesign --force --options runtime --timestamp \
             --entitlements bridge/src/mac/DawBridge.entitlements --sign "$IDENTITY" "$APP/Contents/Helpers/Togeda Bridge Helper.app"
-          codesign --force --deep --options runtime --timestamp \
+          # Sparkle's helpers each signed on their own, then the app without
+          # --deep, so the app's entitlements don't spread to them (Sparkle's docs).
+          SPARKLE="$APP/Contents/Frameworks/Sparkle.framework"
+          codesign --force --options runtime --timestamp --sign "$IDENTITY" "$SPARKLE/Versions/B/Autoupdate"
+          codesign --force --options runtime --timestamp --sign "$IDENTITY" "$SPARKLE/Versions/B/Updater.app"
+          codesign --force --options runtime --timestamp --sign "$IDENTITY" "$SPARKLE"
+          codesign --force --options runtime --timestamp \
             --entitlements bridge/src/mac/DawBridge.entitlements --sign "$IDENTITY" "$APP"
           codesign --verify --deep --strict --verbose=2 "$APP"
 
@@ -192,6 +226,57 @@ jobs:
         run: |
           mkdir -p dist
           ditto -c -k --keepParent "build/Togeda Bridge.app" "dist/Togeda-Bridge-macos.zip"
+      # main only: sign the zip for Sparkle, check the signature against the
+      # app's public key, and publish it with the appcast on Cloudflare Pages.
+      - name: Publish the update
+        if: github.ref == 'refs/heads/main' && steps.sparkle.outputs.key != '' && steps.devid.outputs.notarize == 'true'
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          BUILD: ${{ github.run_number }}
+        run: |
+          VERSION="0.1.$BUILD"
+          SITE="https://togeda-bridge.pages.dev"
+          ZIP="Togeda-Bridge-$VERSION.zip"
+          mkdir -p site
+          cp dist/Togeda-Bridge-macos.zip "site/$ZIP"
+          cp dist/Togeda-Bridge-macos.zip site/Togeda-Bridge-macos.zip
+          SIGN="$(printf %s "$SPARKLE_PRIVATE_KEY" | build/_deps/sparkle-src/bin/sign_update --ed-key-file - "site/$ZIP")"
+          echo "$SIGN"
+          SIG="$(printf %s "$SIGN" | sed -E 's/.*sparkle:edSignature="([^"]+)".*/\1/')"
+          OPENSSL="$(brew --prefix openssl@3)/bin/openssl"
+          (printf '302a300506032b6570032100' | xxd -r -p; cat "$RUNNER_TEMP/sparkle-pub") > "$RUNNER_TEMP/pub.der"
+          printf %s "$SIG" | base64 --decode > "$RUNNER_TEMP/sig.bin"
+          "$OPENSSL" pkeyutl -verify -pubin -keyform DER -inkey "$RUNNER_TEMP/pub.der" -rawin -in "site/$ZIP" -sigfile "$RUNNER_TEMP/sig.bin"
+          cat > site/appcast.xml <<XML
+          <?xml version="1.0" encoding="utf-8"?>
+          <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+            <channel>
+              <title>Togeda Bridge</title>
+              <item>
+                <title>Togeda Bridge $VERSION</title>
+                <pubDate>$(LC_ALL=C date -u "+%a, %d %b %Y %H:%M:%S +0000")</pubDate>
+                <sparkle:version>$BUILD</sparkle:version>
+                <sparkle:shortVersionString>$VERSION</sparkle:shortVersionString>
+                <sparkle:minimumSystemVersion>12.0</sparkle:minimumSystemVersion>
+                <enclosure url="$SITE/$ZIP" type="application/octet-stream" $SIGN />
+              </item>
+            </channel>
+          </rss>
+          XML
+          printf '/appcast.xml\n  Cache-Control: no-cache\n/Togeda-Bridge-macos.zip\n  Cache-Control: no-cache\n' > site/_headers
+          cat site/appcast.xml
+          npx --yes wrangler@4.153.0 pages project create togeda-bridge --production-branch main || true
+          npx --yes wrangler@4.153.0 pages deploy site --project-name togeda-bridge --branch main --commit-dirty=true
+          for i in 1 2 3 4 5 6; do
+            curl -fsS "$SITE/appcast.xml" | grep -q "<sparkle:version>$BUILD</sparkle:version>" && exit 0
+            sleep 10
+          done
+          echo "$SITE/appcast.xml doesn't list build $BUILD"; exit 1
+      - name: Remove the Sparkle key files
+        if: always()
+        run: rm -f "$RUNNER_TEMP/sparkle-pub" "$RUNNER_TEMP/pub.der" "$RUNNER_TEMP/sig.bin"
       - uses: actions/upload-artifact@v4
         with:
           name: Togeda-Bridge-macos

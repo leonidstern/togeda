@@ -15,7 +15,10 @@
 # variables) for tests.
 # Licences: Mbed TLS Apache-2.0, nlohmann/json MIT, VST3 SDK MIT, CLAP MIT.
 cmake_minimum_required(VERSION 3.24)
-project(daw_bridge VERSION 0.1.0 LANGUAGES C CXX)
+# DAW_BRIDGE_BUILD is the CI run number: the version the app shows (0.1.<build>)
+# and the bundle version Sparkle compares when it updates the Mac app.
+set(DAW_BRIDGE_BUILD "0" CACHE STRING "Build number")
+project(daw_bridge VERSION 0.1.${DAW_BRIDGE_BUILD} LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -175,7 +178,7 @@ if(APPLE)
     OUTPUT_NAME "Togeda Bridge Helper"
     MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/src/mac/HelperInfo.plist.in
     MACOSX_BUNDLE_GUI_IDENTIFIER com.leonidstern.dawbridge.helper
-    MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
+    MACOSX_BUNDLE_BUNDLE_VERSION ${DAW_BRIDGE_BUILD}
     MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION})
 
   set_source_files_properties(src/mac/AppIcon.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
@@ -187,12 +190,33 @@ if(APPLE)
     OUTPUT_NAME "Togeda Bridge"
     MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/src/mac/Info.plist.in
     MACOSX_BUNDLE_GUI_IDENTIFIER com.leonidstern.dawbridge
-    MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
+    MACOSX_BUNDLE_BUNDLE_VERSION ${DAW_BRIDGE_BUILD}
     MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION})
   add_dependencies(DawBridge DawBridgeHelper)
   add_custom_command(TARGET DawBridge POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory "$<TARGET_BUNDLE_DIR:DawBridgeHelper>"
       "$<TARGET_BUNDLE_CONTENT_DIR:DawBridge>/Helpers/Togeda Bridge Helper.app")
+
+  # Sparkle 2.6.4 (MIT) updates the app from DAW_BRIDGE_FEED (Leo 2026-10-27).
+  # Updates are checked only when the build has the public key (CI derives it
+  # from the SPARKLE_PRIVATE_KEY secret). The app isn't sandboxed, so Sparkle's
+  # XPC services aren't needed (Sparkle's docs: they may be removed).
+  set(DAW_BRIDGE_FEED "https://togeda-bridge.pages.dev/appcast.xml" CACHE STRING "Sparkle appcast URL")
+  set(DAW_BRIDGE_ED_KEY "" CACHE STRING "Sparkle public EdDSA key (SUPublicEDKey)")
+  FetchContent_Declare(sparkle
+    URL https://github.com/sparkle-project/Sparkle/releases/download/2.6.4/Sparkle-2.6.4.tar.xz
+    URL_HASH SHA256=50612a06038abc931f16011d7903b8326a362c1074dabccb718404ce8e585f0b
+    DOWNLOAD_EXTRACT_TIMESTAMP ON
+    SOURCE_SUBDIR no-cmake)
+  FetchContent_MakeAvailable(sparkle)
+  target_compile_options(DawBridge PRIVATE "-F${sparkle_SOURCE_DIR}")
+  target_link_options(DawBridge PRIVATE "-F${sparkle_SOURCE_DIR}" -framework Sparkle "-Wl,-rpath,@executable_path/../Frameworks")
+  add_custom_command(TARGET DawBridge POST_BUILD
+    COMMAND rm -rf "$<TARGET_BUNDLE_CONTENT_DIR:DawBridge>/Frameworks/Sparkle.framework"
+    COMMAND mkdir -p "$<TARGET_BUNDLE_CONTENT_DIR:DawBridge>/Frameworks"
+    COMMAND ditto "${sparkle_SOURCE_DIR}/Sparkle.framework" "$<TARGET_BUNDLE_CONTENT_DIR:DawBridge>/Frameworks/Sparkle.framework"
+    COMMAND rm -rf "$<TARGET_BUNDLE_CONTENT_DIR:DawBridge>/Frameworks/Sparkle.framework/Versions/B/XPCServices"
+      "$<TARGET_BUNDLE_CONTENT_DIR:DawBridge>/Frameworks/Sparkle.framework/XPCServices")
 elseif(WIN32)
   set(WIN_SOURCES src/win/PluginWindow.cpp src/win/Vst3Editor.cpp src/win/ClapEditor.cpp src/win/TogedaBridge.rc)
   set(WIN_LIBS user32 gdi32 ole32 shell32 comctl32)

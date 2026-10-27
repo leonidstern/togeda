@@ -59,6 +59,7 @@ struct BridgeStatus {
     std::vector<Client> clients;
     int pairings = 0;
     double cpu = 0;            // process CPU, % of one core
+    bool playing = false;      // audio went through a chain in the last 10 s (an update waits)
 };
 
 class Bridge {

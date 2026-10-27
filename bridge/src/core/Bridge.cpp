@@ -20,7 +20,7 @@ namespace bridge {
 
 namespace {
 
-const char* kVersion = "0.1.0";
+const char* kVersion = DAW_BRIDGE_VERSION;
 
 // Pages origins of the DAW. Anything else is refused at the upgrade.
 const std::vector<std::string> kOrigins = {
@@ -854,6 +854,7 @@ BridgeStatus Bridge::status() const {
             if (!ts.chain) continue;
             ++c.tracks;
             c.instances += int(ts.chain->slots().size());
+            if (nowMs() - ts.chain->lastBlockMs() < 10000) st.playing = true;
         }
         st.clients.push_back(c);
     }
