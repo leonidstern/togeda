@@ -3,7 +3,7 @@
 
 import { useState } from "react";
 import { Button, Tab, TabList, Tabs } from "react-aria-components";
-import { ago, homeUrl, signInWithEmail, signInWithGoogle } from "../../account";
+import { ago, homeUrl, signInWithGoogle } from "../../account";
 import { personColor } from "../../palette";
 import { ShareDialog } from "../../ShareDialog";
 import { useSignal } from "../../ui/store";
@@ -67,20 +67,12 @@ export function CollabSheets({ project }: { project: string }) {
 }
 
 function SignInSheet({ c }: { c: Collab }) {
-  const [email, setEmail] = useState("");
   const [msg, setMsg] = useState("");
   return (
     <Sheet isOpen={c.signInOpen} onOpenChange={c.setSignInOpen} label="Sign In" className="w-[min(480px,calc(100vw-32px))]">
       <div className={sheetBody}>
         <h2 className={sheetH2}>Sign In</h2>
         <Push data-google onPress={async () => { const e = await signInWithGoogle(); if (e) setMsg(e); }}>Continue with Google</Push>
-        <div className="flex gap-2 items-center">
-          <input className={cx(fieldClass, "flex-1")} type="email" name="email" placeholder="name@example.com" aria-label="Email" value={email} onChange={(e) => setEmail(e.target.value)} />
-          <Push primary data-email onPress={async () => {
-            const e = await signInWithEmail(email.trim());
-            setMsg(e ?? `Check ${email.trim()} for a sign-in link. It brings you back to this project.`);
-          }}>Email Me a Sign-In Link</Push>
-        </div>
         <p className="msg my-3 text-[12px] min-h-4 text-text2" role="status">{msg}</p>
         <div className="foot flex gap-2 justify-end items-center"><Push slot="close">Cancel</Push></div>
       </div>

@@ -18,11 +18,13 @@ import { InfoBar } from "./InfoBar";
 import { SessionView } from "./Session";
 import { Shortcuts } from "./Shortcuts";
 import { Toolbar } from "./Toolbar";
+import { UpdateBar } from "./UpdateBar";
 
 export function App({ ctx, project }: { ctx: Ctx; project: string }) {
   return (
     <AppContext.Provider value={ctx}>
       <Toolbar />
+      <UpdateBar />
       <CollabBanner />
       <div id="middle" className="flex-1 min-h-0 flex">
         <Browser />

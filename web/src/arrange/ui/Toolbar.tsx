@@ -20,9 +20,9 @@ import { LaunchQuantize } from "./Session";
 
 const SNAP = [["bar", "Bar"], ["2", "1/2"], ["4", "1/4"], ["8", "1/8"], ["16", "1/16"], ["32", "1/32"], ["off", "Off"]].map(([id, label]) => ({ id, label }));
 // What goes, in order, while the toolbar doesn't fit: the Snap caption, the
-// Audio caption, all avatars but one, the six buttons in Toolbar's `tools`
+// Audio caption, all avatars but one, the five buttons in Toolbar's `tools`
 // (into More), the loop fields, then a narrower position and title.
-const SNAP_AT = 1, AUDIO_AT = 2, AVATARS_AT = 3, LOOP_AT = 10, FOLDS = 11;
+const SNAP_AT = 1, AUDIO_AT = 2, AVATARS_AT = 3, LOOP_AT = 9, FOLDS = 10;
 const segBtn = "w-9 h-seg border-0 rounded-[5px] text-text flex items-center justify-center";
 
 export function Toolbar() {
@@ -62,8 +62,7 @@ export function Toolbar() {
     { id: "export", label: "Export…", keys: keyLabel("Mod+Shift+E"), run: act.exportDialog },
     ...(collab ? [{ id: "history", label: "Version History", keys: keyLabel("Alt+H"), checked: collab.panel === "history", run: () => collab.togglePanel("history") }] : []),
     ...(collab && !collab.preview ? [{ id: "comments", label: "Comments", keys: "C", checked: collab.panel === "comments", run: () => collab.togglePanel("comments") }] : []),
-    { id: "mixer", label: "Mixer", keys: keyLabel("Alt+M"), checked: st.mixer, run: act.toggleMixer },
-    { id: "fx", label: "Track View", keys: keyLabel("Shift+Tab"), checked: st.fx && !st.mixer, run: act.toggleFx },
+    { id: "fx", label: "Track View", keys: keyLabel("Shift+Tab"), checked: st.fx, run: act.toggleFx },
   ];
   const folded = new Set(tools.slice(0, Math.max(0, n - AVATARS_AT)).map((t) => t.id));
   const more = tools.filter((t) => folded.has(t.id)).reverse();
@@ -125,8 +124,7 @@ export function Toolbar() {
         {people.length > shown && <span className="avatar -ml-1.5 h-6 min-w-6 px-1 rounded-full grid place-items-center text-[11px] font-medium bg-ctl text-white border-2 border-toolbar">+{people.length - shown}</span>}
       </span>
       <AudioMenu caption={n < AUDIO_AT} />
-      {!folded.has("fx") && <Tip text={`Track View: the selected track and its plug-ins (${keyLabel("Shift+Tab")})`}><ToolToggle id="fx-toggle" isSelected={st.fx && !st.mixer} onChange={act.toggleFx}>Track View</ToolToggle></Tip>}
-      {!folded.has("mixer") && <Tip text={`Mixer (${keyLabel("Alt+M")})`}><ToolToggle id="mixer-toggle" isSelected={st.mixer} onChange={act.toggleMixer}>Mixer</ToolToggle></Tip>}
+      {!folded.has("fx") && <Tip text={`Track View: the selected track and its plug-ins (${keyLabel("Shift+Tab")})`}><ToolToggle id="fx-toggle" isSelected={st.fx} onChange={act.toggleFx}>Track View</ToolToggle></Tip>}
       {collab && <>
         {!collab.preview && !folded.has("comments") && <Tip text="Comments (C to add one)"><ToolToggle id="comments-toggle" isSelected={collab.panel === "comments"} onChange={() => collab.togglePanel("comments")}>Comments</ToolToggle></Tip>}
         {!folded.has("history") && <Tip text={`Version History (${keyLabel("Alt+H")})`}><ToolToggle id="history-toggle" isSelected={collab.panel === "history"} onChange={() => collab.togglePanel("history")}>History</ToolToggle></Tip>}

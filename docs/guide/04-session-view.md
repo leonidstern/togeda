@@ -2,7 +2,9 @@
 
 Press **Tab** (or choose **Session** at the bottom right) for a grid of clips
 you can start and stop while the song plays, as in Ableton Live. Each column
-is a track, each row a **scene**. Under each column is that track's mixer.
+is a track, each row a **scene**. Under each column is that track's mixer;
+this is Togeda's mixer (see [Mixing](06-mixing.md)). With more tracks than fit,
+scroll sideways: the scene names in the **Main** column stay on the right.
 
 ![Session View](images/session-view.png)
 
@@ -26,5 +28,8 @@ is a track, each row a **scene**. Under each column is that track's mixer.
 Launching is personal: what you launch plays in your browser only, so each
 person can jam on their own. Changes to the clips and scenes themselves are
 shared like everything else.
+
+Scenes and their clips travel with **DAWproject** files: an import adds the
+other DAW's clip launcher scenes after yours, and an export writes yours.
 
 **Tab** goes back to the arrangement.

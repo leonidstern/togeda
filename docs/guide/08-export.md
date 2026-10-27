@@ -12,8 +12,9 @@
 - **Mix**: one stereo WAV, for mastering, of the whole song. No limiter, no
   normalizing, no dither.
 - **DAWproject**: one `.dawproject` file for Bitwig Studio, Cubase, Studio
-  One and others: tracks, clips with their audio, sends, plug-ins with their
-  settings, volume and pan automation, and sections (as markers).
+  One and others: tracks, clips with their audio and warp mode, Session View
+  scenes and clips, sends, plug-ins with their settings (Main's too), volume,
+  pan and plug-in automation, and sections (as markers).
 
 Formats: **24-bit WAV** or **32-bit Float WAV**, at 48 kHz. If a file would
 clip in 24-bit, Togeda says which and offers to turn just those down or

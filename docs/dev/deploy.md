@@ -10,6 +10,22 @@
 UI and screenshot checks (`pnpm ui:check`, `scripts/menus-e2e.mjs`) run on
 your own machine only, not in CI.
 
+## Open pages after a deploy
+
+Every web build has an id (a hash of its file names), written into the
+pages' `togeda-build` meta and into `/version.json`. Open pages check that
+file every 5 minutes and when the tab comes back, and show a bar with
+**Reload** when the id has changed (`web/src/update.ts`). They never reload
+on their own.
+
+When a change means an open page can no longer work with the new services,
+bump `PROTOCOL` in both `services/common/src/lib.rs` and `web/src/protocol.ts`.
+Older pages are then turned away (the relay closes with 4426, the api answers
+426 to their `X-Daw` header) and the bar says **Reload to keep working**.
+Services deploy before the web app, so for those few minutes a reload still
+gets the old page; the bar comes back until the new one is live. Pages keep
+unsent edits in IndexedDB, so nothing is lost.
+
 ## Where things live
 
 | Address | What | Host |
@@ -19,7 +35,7 @@ your own machine only, not in CI.
 | https://togeda-bridge.pages.dev | Togeda Bridge downloads and update feeds | Pages project `togeda-bridge` |
 | `*.up.railway.app` | api, relay, media-jobs | Railway project `daw-staging` |
 | `daw-staging-media.stern-54b.workers.dev` | Media edge (the only way to R2) | Cloudflare Worker |
-| | Postgres and sign-in (Google, email link) | Supabase project `daw-staging` (EU) |
+| | Postgres and sign-in (Google) | Supabase project `daw-staging` (EU) |
 
 Use the studio address: sign-in is set up for it, and a sign-in does not carry
 over to the `pages.dev` address.

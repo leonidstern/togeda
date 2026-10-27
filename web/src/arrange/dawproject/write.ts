@@ -1,19 +1,24 @@
 // Writes the project as a DAWproject file (https://github.com/bitwig/dawproject,
 // MIT) for Bitwig Studio, Cubase, Studio One and the others that read it, and
 // for ./read.ts. What goes in:
-//   - audio tracks, return tracks (role "effect") and the master, with volume,
-//     pan, mute, colour, sends and Audio To (the channel destination);
+//   - audio tracks, return tracks (role "effect") and Main (role "master"),
+//     with volume, pan, mute, colour, sends and Audio To (the channel
+//     destination);
 //   - what each track plays: clips, take lanes as their comp, with fades. Clip
 //     gain and a picked channel are baked into the audio file, since
-//     DAWproject clips have neither;
-//   - plug-ins with their settings in the plug-in's own preset format (VST3
-//     .vstpreset, AU .aupreset, CLAP state), on/off, parameter names and
-//     values;
-//   - volume, pan, master and plug-in parameter automation;
+//     DAWproject clips have neither. A warped clip's mode goes in the audio's
+//     `algorithm` (WARP_ALGORITHM);
+//   - Session View: each scene with its clips in clip slots;
+//   - plug-ins on tracks, returns and Main, with their settings in the
+//     plug-in's own preset format (VST3 .vstpreset, AU .aupreset, CLAP
+//     state), on/off, parameter names and values (on/off and stepped
+//     parameters as BoolParameter and IntegerParameter);
+//   - volume, pan, Main and plug-in parameter automation;
 //   - tempo, time signature and markers.
 // Positions are in beats (the project has one tempo), audio offsets in seconds.
 
-import { DEFAULT_FADE_FRAMES, fxOff, PPQ, SEND_OFF_DB, type FxSlot, type Model, type Track } from "../model";
+import { DEFAULT_FADE_FRAMES, fxOff, PPQ, SEND_OFF_DB, type FxSlot, type Model, type Track, type WarpMode } from "../model";
+import { Session, type SessionClip } from "../session";
 import { TRACK } from "../../palette";
 import { dbToPos, posToDb } from "../values";
 import { crc32, zip } from "../zipwrite";
@@ -31,7 +36,9 @@ export type WriteOptions = {
 };
 export type WriteResult = { blob: Blob; report: string[]; files: number; plugins: number; lanes: number };
 
-const APP = "Browser DAW";
+const APP = "Togeda";
+/** A warp mode as the audio's `algorithm`; ./read.ts reads these back, and other DAWs' names too. */
+export const WARP_ALGORITHM: Record<WarpMode, string> = { complex: "complex", repitch: "repitch", beats: "beats" };
 const VOL_STEPS = 8; // extra points per volume ramp, so other DAWs follow our fader-law curve (AUT-13)
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -193,6 +200,7 @@ export function writeDawproject(model: Model, opts: WriteOptions): WriteResult {
 
   // ----- Parameters a lane can target, per track -----
   const paramId = new Map<string, string>(); // "<trackId>/<target>" -> DAWproject parameter id
+  const paramSteps = new Map<string, number>(); // DAWproject parameter id -> steps (2: on/off, more: stepped)
 
   // ----- Plug-ins -----
   const devicesXml = (t: Track) => {
@@ -208,9 +216,14 @@ export function writeDawproject(model: Model, opts: WriteOptions): WriteResult {
         if (!/^-?\d+$/.test(pid)) continue; // DAWproject parameter ids are integers
         const info = s.info?.find((p) => p.id === pid);
         const el = id();
+        const steps = info?.steps ?? 0, v = s.params[pid];
         paramId.set(`${t.id}/fx:${s.key}:${pid}`, el);
-        params.push(tag("RealParameter", { parameterID: pid, name: info?.name || `Parameter ${pid}`, unit: "normalized", min: 0, max: 1,
-          value: s.params[pid], id: el }));
+        paramSteps.set(el, steps);
+        const base = { parameterID: pid, name: info?.name || `Parameter ${pid}` };
+        // Our values are 0-1; an on/off or stepped parameter goes as what it is.
+        if (steps === 2) params.push(tag("BoolParameter", { ...base, value: v === undefined ? undefined : v >= 0.5, id: el }));
+        else if (steps > 2) params.push(tag("IntegerParameter", { ...base, min: 0, max: steps - 1, value: v === undefined ? undefined : Math.round(v * (steps - 1)), id: el }));
+        else params.push(tag("RealParameter", { ...base, unit: "normalized", min: 0, max: 1, value: v, id: el }));
       }
       let state = "";
       if (s.state) {
@@ -256,9 +269,10 @@ export function writeDawproject(model: Model, opts: WriteOptions): WriteResult {
         + (sends.length ? tag("Sends", {}, sends.join("")) : "") + volume(t.volumeDb, t.id))));
   }
   const masterId = model.masterId();
+  const main = model.masterTrack();
   structure.push(tag("Track", { contentType: "audio", loaded: true, id: masterTrack, name: "Main" },
     tag("Channel", { audioChannels: 2, role: "master", solo: false, id: masterChannel },
-      tag("Mute", { value: false, id: id(), name: "Mute" }) + volume(model.master().volumeDb, masterId ?? "master"))));
+      (main ? devicesXml(main) : "") + tag("Mute", { value: false, id: id(), name: "Mute" }) + volume(model.master().volumeDb, masterId ?? "master"))));
 
   // ----- Audio files: one per source, channel pick and clip gain -----
   const audioFiles = new Map<string, { path: string; channels: number; seconds: number } | null>();
@@ -279,6 +293,15 @@ export function writeDawproject(model: Model, opts: WriteOptions): WriteResult {
     return out;
   };
 
+  const audioXml = (file: { path: string; channels: number; seconds: number }, mode?: WarpMode) =>
+    tag("Audio", { channels: file.channels, duration: file.seconds, sampleRate: rate, algorithm: mode && WARP_ALGORITHM[mode], id: id() }, tag("File", { path: file.path }));
+  /** Warp points for a warped clip's source: its start, every marker inside and its end, in beats from the source's start. */
+  const warpsXml = (map: NonNullable<ReturnType<Model["warpMap"]>>, frames: number, audio: string) => {
+    const srcBeats = (f: number) => map.beat(f) - map.beat(0);
+    const points = [0, ...map.markers.map((m) => m.f).filter((f) => f > 0 && f < frames), frames];
+    return tag("Warps", { contentTimeUnit: "seconds", timeUnit: "beats" }, audio + points.map((f) => tag("Warp", { time: srcBeats(f), contentTime: f / rate })).join(""));
+  };
+
   // ----- What each track plays (as engine.ts fill does) -----
   const clipXml = new Map<string, string[]>();
   // Lengths in the clip's source frames; a warped clip's audio follows its
@@ -294,12 +317,11 @@ export function writeDawproject(model: Model, opts: WriteOptions): WriteResult {
     const offset = c.span.o + skip;
     const frames = Math.round(file.seconds * rate);
     const fades = c.fades ?? [offset > 0 ? DEFAULT_FADE_FRAMES : 0, offset + length < frames ? DEFAULT_FADE_FRAMES : 0, "lin", "lin"];
-    const audio = tag("Audio", { channels: file.channels, duration: file.seconds, sampleRate: rate, id: id() }, tag("File", { path: file.path }));
     const map = model.warpMap(c);
+    const audio = audioXml(file, map ? c.warp?.mode : undefined);
     const srcBeats = (f: number) => (map ? map.beat(f) - map.beat(0) : 0);
     // Fades in timeline seconds (the fade out measured back from the end).
     const fadeSec = (frames: number, from: number) => (model.srcToTicks(c, Math.min(frames, length), from) / PPQ) * (60 / model.bpm());
-    const points = map ? [0, ...map.markers.map((m) => m.f).filter((f) => f > 0 && f < frames), frames] : [];
     const list = clipXml.get(t.id) ?? [];
     list.push(tag("Clip", {
       time: beats(s), duration: model.srcToTicks(c, length, offset) / PPQ,
@@ -308,14 +330,46 @@ export function writeDawproject(model: Model, opts: WriteOptions): WriteResult {
         : { contentTimeUnit: "seconds", playStart: offset / rate, playStop: (offset + length) / rate }),
       fadeTimeUnit: "seconds", fadeInTime: fadeSec(fades[0], offset), fadeOutTime: fadeSec(fades[1], offset + length - Math.min(fades[1], length)),
       name: c.name || undefined,
-    }, map
-      ? tag("Warps", { contentTimeUnit: "seconds", timeUnit: "beats" }, audio + points.map((f) => tag("Warp", { time: srcBeats(f), contentTime: f / rate })).join(""))
-      : audio));
+    }, map ? warpsXml(map, frames, audio) : audio));
     clipXml.set(t.id, list);
   };
   const ids = new Set(tracks.map((t) => t.id));
   for (const c of clips) if (!c.lane && ids.has(c.span.t)) play(tracks.find((t) => t.id === c.span.t)!, c, c.span.s, c.span.s + model.lengthTicks(c));
   for (const t of tracks) for (const p of model.compPieces(t, clips)) play(t, p.clip, p.s, p.e);
+
+  // ----- Session View: a clip slot per filled slot, scenes in order -----
+  // A slot's clip starts at 0 and lasts its loop length; a looping clip
+  // loops from its start for that length, one that plays once stops at the
+  // end of its audio (as launcher.ts plays them).
+  const session = new Session(model, "");
+  const slotClip = (t: Track, c: SessionClip) => {
+    if (!c.blob) return "";
+    const file = fileFor(c.blob, c.ch, c.gainDb, c.name);
+    if (!file) { missing.push(`${c.name || "Clip"} on ${t.name} (Session View)`); return ""; }
+    const map = model.warpMap(c);
+    const lenBeats = c.len / PPQ, outBeats = model.srcToTicks(c, c.n, c.o) / PPQ;
+    const beatsLong = c.loop ? lenBeats : Math.min(lenBeats, outBeats);
+    // Content units: beats from the source's start when warped, else source seconds.
+    const start = map ? map.beat(c.o) - map.beat(0) : c.o / rate;
+    const span = map ? beatsLong : (beatsLong * 60) / model.bpm();
+    const audio = audioXml(file, map ? c.warp?.mode : undefined);
+    return tag("Clip", {
+      time: 0, duration: beatsLong, contentTimeUnit: map ? "beats" : "seconds", playStart: start,
+      ...(c.loop ? { loopStart: start, loopEnd: start + span } : { playStop: start + span }),
+      name: c.name || undefined,
+    }, map ? warpsXml(map, Math.round(file.seconds * rate), audio) : audio);
+  };
+  const scenesXml: string[] = [];
+  for (const sc of session.scenes()) {
+    const slots: string[] = [];
+    for (const t of tracks) {
+      const c = session.at(t.id, sc.id);
+      const clip = c ? slotClip(t, c) : "";
+      if (clip) slots.push(tag("ClipSlot", { track: trackOf.get(t.id), hasStop: true, id: id() }, clip));
+    }
+    scenesXml.push(tag("Scene", { id: id(), name: sc.name || undefined }, tag("Lanes", { timeUnit: "beats", id: id() }, slots.join(""))));
+  }
+
   if (missing.length) report.push(`Still loading, left out: ${missing.slice(0, 5).join(", ")}${missing.length > 5 ? ` and ${missing.length - 5} more` : ""}.`);
 
   // ----- Automation -----
@@ -341,7 +395,11 @@ export function writeDawproject(model: Model, opts: WriteOptions): WriteResult {
       pts = dense;
     } else if (l.target === "pan") pts = pts.map((p) => ({ tick: p.tick, v: (p.v + 1) / 2 }));
     const hold = (l.meta.steps ?? 0) > 0;
+    const steps = paramSteps.get(el) ?? 0;
     laneCount++;
+    // Points match their parameter's type: on/off and stepped parameters step.
+    if (steps === 2) return tag("Points", { id: id() }, tag("Target", { parameter: el }) + pts.map((p) => tag("BoolPoint", { time: beats(p.tick), value: p.v >= 0.5 })).join(""));
+    if (steps > 2) return tag("Points", { id: id() }, tag("Target", { parameter: el }) + pts.map((p) => tag("IntegerPoint", { time: beats(p.tick), value: Math.round(p.v * (steps - 1)) })).join(""));
     return tag("Points", { id: id(), unit }, tag("Target", { parameter: el })
       + pts.map((p) => tag("RealPoint", { time: beats(p.tick), value: p.v, interpolation: hold ? "hold" : "linear" })).join(""));
   };
@@ -351,7 +409,7 @@ export function writeDawproject(model: Model, opts: WriteOptions): WriteResult {
     laneXml.push(tag("Lanes", { track: trackOf.get(t.id), id: id() }, tag("Clips", { id: id() }, (clipXml.get(t.id) ?? []).join("")) + auto));
   }
   if (masterId) {
-    const auto = lanesOf(model, masterId, autoPts).filter((l) => l.target === "vol").map((l) => pointsXml(masterId, l)).join("");
+    const auto = lanesOf(model, masterId, autoPts).filter((l) => l.target === "vol" || l.target.startsWith("fx:")).map((l) => pointsXml(masterId, l)).join("");
     if (auto) laneXml.push(tag("Lanes", { track: masterTrack, id: id() }, auto));
   }
 
@@ -365,7 +423,7 @@ export function writeDawproject(model: Model, opts: WriteOptions): WriteResult {
     + tag("Arrangement", { id: id() },
       (markers.length ? tag("Markers", { id: id() }, markers.map((m) => tag("Marker", { time: beats(m.tick), name: m.name })).join("")) : "")
       + tag("Lanes", { timeUnit: "beats", id: id() }, laneXml.join("")))
-    + tag("Scenes", {}));
+    + tag("Scenes", {}, scenesXml.join("")));
   const metadata = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` + tag("MetaData", {}, tag("Title", {}, esc(opts.title)));
 
   const enc = new TextEncoder();

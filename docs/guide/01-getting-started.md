@@ -2,8 +2,8 @@
 
 ## Sign in
 
-Open **https://studio.togeda.app** and choose **Continue with Google**, or type
-your email and choose **Email Me a Sign-in Link**.
+Open **https://studio.togeda.app** and choose **Continue with Google**. Google
+is the only way to sign in.
 
 The first time, Togeda opens a project of your own called **Demo Song**, with
 a short song already in it, so you can press Space and start playing with it
@@ -27,9 +27,10 @@ Me** and **Trash**.
 ## The project window
 
 - **Toolbar** (top): **‹ Projects** shows your other projects; transport, tempo, time
-  signature, loop and Snap; who else is here; **Audio**; **Track View**,
-  **Mixer**, **Comments**, **History**, **Share**, **Export…** and **Import…**.
-  In a narrow window the buttons on the right move into a **More** menu.
+  signature, loop and Snap; who else is here; **Audio**; **Track View** (the
+  selected track's plug-ins), **Comments**, **History**, **Share**, **Export…**
+  and **Import…**. In a narrow window the buttons on the right move into a
+  **More** menu.
 - **Browser** (left): Projects, Project Audio, Recordings, My Library,
   Plug-ins and Places. Drag anything from here onto a track.
 - **Arrangement** (middle): tracks and clips on a timeline. Press **Tab** for
@@ -48,6 +49,21 @@ as "Undo: Bass moved".
 Togeda remembers where you were: a reload brings back the same view, zoom and
 scroll.
 
+## When Togeda updates
+
+When a new version of Togeda comes out while a project is open, a bar under
+the toolbar says **New version is ready**. Choose **Reload** when it suits
+you: the project opens again where you were, with all your changes. Togeda
+never reloads by itself, so playback and an export are never cut off; if one
+is running, Reload asks first.
+
+![The update bar](images/update-bar.png)
+
+Now and then an update changes how Togeda talks to its servers. Then the bar
+adds **Reload to keep working**: the page can't save changes until you
+reload. Nothing is lost, as your changes wait on your computer and
+are sent after the reload.
+
 ## Add audio
 
 - Drag audio files (WAV, AIFF, FLAC, MP3, OGG, M4A) from your desktop onto a
@@ -62,10 +78,13 @@ before they finish uploading. Short loops come in
 warped to the project tempo; see [Warping](05-warping.md).
 
 You can also open a song from another DAW: **Import…** takes a `.dawproject`
-file from Bitwig Studio, Cubase, Studio One and others. Audio, fades, sends,
-volume and pan come across; VST3, AU and CLAP plug-ins come across with their
-settings and play through Togeda Bridge. MIDI and the other DAW's own devices
-are left out, and a short report lists what was skipped.
+file from Bitwig Studio, Cubase, Studio One and others. Audio, fades, warping
+(with its mode), sends, volume and pan come across, and so do clip launcher
+scenes, which land in [Session View](04-session-view.md). A group track comes
+in as a track that its tracks play into with **Audio To**, keeping its own
+volume, pan and plug-ins. VST3, AU and CLAP plug-ins come across with their
+settings, Main's too, and play through Togeda Bridge. MIDI and the other DAW's
+own devices are left out, and a short report lists what was skipped.
 
 ## Share
 

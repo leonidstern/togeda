@@ -7,9 +7,12 @@ import { EphemeralStore, LoroDoc, UndoManager, VersionVector } from "loro-crdt/w
 import init from "loro-crdt/web/loro_wasm.js";
 import wasmUrl from "loro-crdt/web/loro_wasm_bg.wasm?url";
 import { accessToken, displayName, linkToken } from "../account";
+import { PROTOCOL } from "../protocol";
+import { needReload } from "../update";
 
 const JOIN = 1, JOINED = 2, UPDATE = 3, ACK = 4, REJECT = 5, PRESENCE = 6, BLOB = 7;
 const R_MISSING_DEPS = 2, R_UNAUTHORIZED = 5;
+const CLOSE_RELOAD = 4426; // the relay is newer than this page (services/relay/src/main.rs)
 
 export type SyncOptions = {
   project: string;
@@ -49,6 +52,8 @@ export interface SyncClient<P extends { colorIdx: number }> {
   onChange(cb: (what: Changes) => void): void;
   /** media-jobs finished with a blob (BLOB frame JSON, for MediaPipeline.onBlobFrame). */
   onBlob(cb: (json: string) => void): void;
+  /** Resolves once every edit so far is in IndexedDB (before a reload). */
+  flush(): Promise<void>;
   /** Headers for the REST api: X-Dev-User in dev, else a fresh Supabase bearer token. */
   auth(): Promise<Record<string, string>>;
   connect(): void;
@@ -193,6 +198,7 @@ export async function openProject<P extends { colorIdx: number }>(
   let attempt = 0;
   let retryTimer: number | null = null;
   let syncProblem = "";
+  let stale = false; // the relay turned this page away: no more tries until a reload
   let canEdit = true;
   let role = -1;
 
@@ -215,13 +221,14 @@ export async function openProject<P extends { colorIdx: number }>(
   }
 
   function connect() {
+    if (stale) return;
     if (retryTimer !== null) { clearTimeout(retryTimer); retryTimer = null; }
     if (ws || !navigator.onLine) { if (!navigator.onLine) netState = "offline"; changed(); return; }
     netState = "connecting";
     const dev = opts.devUser ? `&dev_user=${encodeURIComponent(opts.devUser)}` : "";
     const link = linkToken(opts.project);
     const extra = `${opts.doc === "comments" ? "&doc=comments" : ""}${link ? `&link=${encodeURIComponent(link)}` : ""}`;
-    const sock = new WebSocket(`${opts.relayUrl}?project=${encodeURIComponent(opts.project)}&key=${me}${dev}${extra}`);
+    const sock = new WebSocket(`${opts.relayUrl}?project=${encodeURIComponent(opts.project)}&key=${me}&v=${PROTOCOL}${dev}${extra}`);
     sock.binaryType = "arraybuffer";
     ws = sock;
     sock.onopen = async () => {
@@ -236,9 +243,17 @@ export async function openProject<P extends { colorIdx: number }>(
       sock.send(frame(JOIN, 0, body));
     };
     sock.onmessage = (ev) => onFrame(new Uint8Array(ev.data as ArrayBuffer));
-    sock.onclose = () => {
+    sock.onclose = (ev) => {
       if (ws !== sock) return;
       ws = null; joined = false; inflight.clear();
+      if (ev.code === CLOSE_RELOAD) { // retrying can't help; edits wait in IndexedDB for the reload
+        stale = true;
+        syncProblem = "Reload to keep working";
+        netState = "connecting";
+        needReload();
+        changed();
+        return;
+      }
       netState = navigator.onLine ? "connecting" : "offline";
       changed();
       if (navigator.onLine) {
@@ -331,6 +346,13 @@ export async function openProject<P extends { colorIdx: number }>(
     unacked, statusText, statusState,
     onChange: (cb) => { listeners.push(cb); },
     onBlob: (cb) => { blobListeners.push(cb); },
+    flush: async () => {
+      doc.commit();
+      // A commit's update reaches persist() from Loro's callback; wait until the queue is idle.
+      await new Promise((ok) => setTimeout(ok, 0));
+      let w: Promise<void>;
+      do { w = writeChain; await w; } while (w !== writeChain || queued.length > 0);
+    },
     auth: async (): Promise<Record<string, string>> => {
       const link = linkToken(opts.project);
       const h: Record<string, string> = link ? { "X-Share-Link": link } : {};
@@ -364,6 +386,7 @@ export async function openSnapshot<P extends { colorIdx: number }>(
     statusState: () => "saved",
     onChange: () => {},
     onBlob: () => {},
+    flush: async () => {},
     auth: async () => {
       const link = linkToken(project);
       const h: Record<string, string> = link ? { "X-Share-Link": link } : {};

@@ -1,9 +1,11 @@
 // Reads a DAWproject file (https://github.com/bitwig/dawproject, MIT) into an
-// import plan for our project model: audio tracks, return tracks, audio clips
-// with fades, volume, pan, mute, sends, volume and pan automation, plug-ins
-// with their settings, markers, tempo and time signature. Everything the MVP
-// can't play (MIDI, the source DAW's own effects, groups, launcher clips...)
-// is listed in the plan's report instead of being dropped silently.
+// import plan for our project model: audio tracks, return tracks, group
+// tracks (as tracks their tracks play into with Audio To), audio clips with
+// fades and warp mode, volume, pan, mute, sends, volume and pan automation,
+// plug-ins with their settings (Main's too), Session View scenes and clip
+// slots, markers, tempo and time signature. Everything Togeda can't play
+// (MIDI, the source DAW's own effects, VCAs, video...) is listed in the
+// plan's report instead of being dropped silently.
 //
 // Times: DAWproject nests timelines (arrangement lanes, clips, clips inside
 // clips, warp maps) in beats or seconds. We walk the tree carrying, for each
@@ -13,6 +15,7 @@
 // A clip whose audio doesn't play at its natural speed (warped, or stretched
 // to the tempo) gets a warp map, which ./apply.ts turns into warp markers.
 
+import type { WarpMode } from "../model";
 import { checkPlan } from "./check";
 import { BUILTIN_TAGS, PLUGIN_TAGS, auIdFrom, auPresetId, deviceOff, devices, toBase64, vst3Uid, vstPreset } from "./plugins";
 import { kid, kids, parseXml, type El } from "./xml";
@@ -35,7 +38,11 @@ export type PlanClip = {
   fadeOut: number;
   /** For audio that doesn't play at its natural speed: (seconds from start, source seconds) points. */
   warp: [number, number][] | null;
+  /** The warp mode its audio's `algorithm` names (Complex when it names none we know). */
+  mode: WarpMode;
 };
+/** A Session View clip: `scene` indexes Plan.scenes; `clip` starts at 0; `len` is its loop length (or, played once, its length) in seconds. */
+export type PlanSlot = { scene: number; clip: PlanClip; loop: boolean; len: number };
 export type PlanTrack = {
   key: string;
   kind: "audio" | "return";
@@ -48,8 +55,9 @@ export type PlanTrack = {
   clips: PlanClip[];
   auto: PlanAuto[];
   sends: { to: string; db: number; pre: boolean }[];
-  /** Audio To: the key of the track or return this one plays into; absent for the master. */
+  /** Audio To: the key of the track or return this one plays into; absent for Main. */
   out?: string;
+  slots: PlanSlot[];
 };
 export type Report = { changed: string[]; skipped: string[] };
 export type Plan = {
@@ -57,8 +65,10 @@ export type Plan = {
   bpm: number;
   sig: [number, number];
   tracks: PlanTrack[];
-  master: { volumeDb: number; auto: PlanAuto[] };
+  master: { volumeDb: number; auto: PlanAuto[]; fx: PlanFx[] };
   markers: { sec: number; name: string }[];
+  /** Session View scene names, in order. */
+  scenes: string[];
   report: Report;
 };
 
@@ -77,6 +87,14 @@ const num = (s: string | undefined): number | undefined => {
 };
 const unitOf = (s: string | undefined): Unit | undefined => (s === "beats" || s === "seconds" ? s : undefined);
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** A warp mode from an audio `algorithm`: ours (write.ts WARP_ALGORITHM) and other DAWs' names for the same ideas. */
+export function warpMode(algorithm: string | undefined): WarpMode {
+  const a = (algorithm ?? "").toLowerCase().replace(/[^a-z]/g, "");
+  if (/repitch|varispeed|resample|tape|raw/.test(a)) return "repitch";
+  if (/beats|slice|slicing|drum|rhythm|transient/.test(a)) return "beats";
+  return "complex";
+}
 
 // ---------- Tempo map ----------
 
@@ -155,6 +173,9 @@ type Ctx = {
   fades: Fade[];
   inClip: boolean;
   name: string;
+  /** Where audio goes instead of its track's arrangement clips (a Session View slot). */
+  sink?: PlanClip[];
+  mode?: WarpMode;
 };
 
 type RawAuto = { param: string; unit: string | undefined; points: { sec: number; value: number; hold: boolean }[] };
@@ -219,19 +240,20 @@ export async function buildPlan(project: El, zip: Zip): Promise<Plan> {
   if (sigAuto && sigAuto.children.length > 1) change(`Time signature changes were left out; the project is in ${sig[0]}/${sig[1]}.`);
 
   // ----- Structure: tracks, channels, parameters -----
-  type Info = { el: El; channel: El | null; role: string; name: string; group: boolean; depth: number };
+  type Info = { el: El; channel: El | null; role: string; name: string; group: boolean; depth: number; parent: Info | null };
   const infos: Info[] = [];
   const byChannel = new Map<string, Info>();
   const params = new Map<string, Param>();
   const structure = kid(project, "Structure");
-  (function walkStructure(parent: El | undefined, depth: number) {
+  (function walkStructure(parent: El | undefined, depth: number, up: Info | null) {
     for (const el of parent?.children ?? []) {
-      if (el.name !== "Track" && el.name !== "Channel") continue;
+      // A Channel on its own (outside a Track) is a track too; a Track's own Channel isn't another one.
+      if (el.name !== "Track" && (el.name !== "Channel" || up)) continue;
       const channel = el.name === "Channel" ? el : kid(el, "Channel") ?? null;
       const children = el.name === "Track" ? kids(el, "Track") : [];
       const role = channel?.attrs.role ?? "regular";
       const info: Info = {
-        el, channel, role, depth,
+        el, channel, role, depth, parent: up,
         name: (el.attrs.name ?? channel?.attrs.name ?? "Track").slice(0, 64),
         group: children.length > 0 || role === "submix",
       };
@@ -251,9 +273,9 @@ export async function buildPlan(project: El, zip: Zip): Promise<Plan> {
           for (const c of kids(d, "Enabled")) if (c.attrs.id) params.set(c.attrs.id, { el: c, channel, kind: "other", device: d });
         }
       }
-      if (children.length) walkStructure(el, depth + 1);
+      if (children.length) walkStructure(el, depth + 1, info);
     }
-  })(structure, 0);
+  })(structure, 0, null);
   // Tracks are referenced by the Track's id; map them to their info too.
   const byTrack = new Map<string, Info>();
   for (const i of infos) if (i.el.attrs.id) byTrack.set(i.el.attrs.id, i);
@@ -315,7 +337,7 @@ export async function buildPlan(project: El, zip: Zip): Promise<Plan> {
         break;
       }
       case "ClipSlot":
-        launcher++;
+        if (!ctx.sink) launcher++; // only Scenes hold Session View slots
         break;
     }
   }
@@ -409,8 +431,9 @@ export async function buildPlan(project: El, zip: Zip): Promise<Plan> {
 
   function audio(a: El, ctx: Ctx) {
     const t = tally(ctx.track);
+    const list = ctx.sink ?? t?.audio;
     const f = kid(a, "File");
-    if (!t || !f?.attrs.path) return;
+    if (!t || !list || !f?.attrs.path) return;
     const path = normPath(f.attrs.path);
     const duration = num(a.attrs.duration) ?? Infinity;
     const from = Math.max(ctx.from, ctx.abs(0, "seconds"));
@@ -429,13 +452,14 @@ export async function buildPlan(project: El, zip: Zip): Promise<Plan> {
         const p: [number, number] = [b - from, Math.min(duration, Math.max(0, ctx.inv(b, "seconds")))];
         if (!warp.length || p[0] > warp[warp.length - 1][0] + 1e-6) warp.push(p);
       }
-      warpedRatios.push({ track: ctx.track, ratio });
+      if (!ctx.sink) warpedRatios.push({ track: ctx.track, ratio });
     }
     const fade = (out: boolean, at: number) => Math.max(0, ...ctx.fades.filter((x) => x.out === out && Math.abs(x.at - at) < 0.002).map((x) => x.len));
     const base = path.split("/").pop()!.replace(/\.[^.]+$/, "");
-    t.audio.push({
+    list.push({
       file: path, name: (ctx.name || base).slice(0, 64), start: from, length: to - from, offset: src0,
       fadeIn: Math.min(fade(false, from), to - from), fadeOut: Math.min(fade(true, to), to - from), warp,
+      mode: warpMode(a.attrs.algorithm),
     });
   }
 
@@ -461,8 +485,48 @@ export async function buildPlan(project: El, zip: Zip): Promise<Plan> {
 
   if (lanes) walk(lanes, root);
   for (const c of arrangement?.children ?? []) if (c.name !== "Lanes" && c.name !== "Markers" && CONTENT.has(c.name) && c !== tempoAuto && c !== sigAuto) walk(c, root);
-  const scenes = kid(project, "Scenes");
-  launcher += scenes ? kids(scenes, "Scene").length : 0;
+
+  // ----- Session View: each scene's clip slots -----
+  // A slot's clip plays from its loop start (or play start) for one loop,
+  // or once to its end; we read it as a clip at 0 with no loop and keep the
+  // first audio in it.
+  const sceneNames: string[] = [];
+  const slotsOf = new Map<Info, PlanSlot[]>();
+  let slotsLeft = 0;
+  const MAX_SCENES = 256;
+  for (const sc of kids(kid(project, "Scenes") ?? project, "Scene")) {
+    if (sceneNames.length >= MAX_SCENES) { slotsLeft++; continue; }
+    const scene = sceneNames.push((sc.attrs.name ?? "").slice(0, 64)) - 1;
+    const found: { clip: El; track: string | null; unit: Unit }[] = [];
+    (function find(el: El, track: string | null, unit: Unit) {
+      const tr = el.attrs.track ?? track, u = unitOf(el.attrs.timeUnit) ?? unit;
+      if (el.name === "Clip") { found.push({ clip: el, track: tr, unit: u }); return; }
+      for (const c of el.children) if (c.name === "Clip" || CONTENT.has(c.name)) find(c, tr, u);
+    })(sc, null, arrUnit);
+    const seen = new Set<Info>();
+    for (const f of found) {
+      const info = infoOf(f.track);
+      if (!info || seen.has(info)) continue;
+      const a = f.clip.attrs;
+      const loop = a.loopStart !== undefined && a.loopEnd !== undefined && Number(a.loopEnd) > Number(a.loopStart);
+      const once: El = {
+        ...f.clip,
+        attrs: { ...a, time: "0", duration: "", loopStart: "", loopEnd: "",
+          ...(loop ? { playStart: a.loopStart, playStop: a.loopEnd } : a.playStop === undefined && a.duration !== undefined ? { duration: a.duration } : {}) },
+      };
+      const sink: PlanClip[] = [];
+      clip(once, { ...root, track: f.track, unit: f.unit, sink });
+      const c = sink.find((x) => x.start < 0.001);
+      if (!c) continue;
+      c.start = 0;
+      // The loop (or the clip) can run past its audio: its length counts, not the audio's.
+      const secs = (v: number | undefined, u: Unit) => (v === undefined || !(v > 0) ? undefined : u === "beats" ? tempo.sec(v) - tempo.sec(0) : v);
+      const len = (loop ? secs(Number(a.loopEnd) - Number(a.loopStart), unitOf(a.contentTimeUnit) ?? f.unit) : secs(num(a.duration), f.unit)) ?? c.length;
+      seen.add(info);
+      slotsOf.set(info, [...(slotsOf.get(info) ?? []), { scene, clip: c, loop, len: Math.min(len, 3600) }]);
+    }
+  }
+  if (slotsLeft) skip(`${plural(slotsLeft, "scene")} past the first ${MAX_SCENES}`);
 
   // ----- Markers -----
   const markers: Plan["markers"] = [];
@@ -496,6 +560,8 @@ export async function buildPlan(project: El, zip: Zip): Promise<Plan> {
     return Math.min(1, Math.max(-1, ((v - lo) / (hi - lo)) * 2 - 1));
   };
   const toNorm = (v: number, unit: string | undefined, el: El): number => {
+    if (el.name === "BoolParameter") return v >= 0.5 ? 1 : 0;
+    if (el.name === "EnumParameter") { const n = num(el.attrs.count) ?? 2; return n > 1 ? Math.min(1, Math.max(0, Math.round(v) / (n - 1))) : 0; }
     if ((unit ?? el.attrs.unit) === "normalized") return Math.min(1, Math.max(0, v));
     const lo = num(el.attrs.min) ?? 0, hi = num(el.attrs.max) ?? 1;
     return hi > lo ? Math.min(1, Math.max(0, (v - lo) / (hi - lo))) : 0;
@@ -513,17 +579,6 @@ export async function buildPlan(project: El, zip: Zip): Promise<Plan> {
   };
   const muteOf = (ch: El | null) => value(ch, "Mute")?.attrs.value === "true";
 
-  // Groups we fold away: the chain of submix channels between a channel and the master.
-  const groupsAbove = (info: Info): Info[] => {
-    const out: Info[] = [];
-    for (let dest = info.channel?.attrs.destination, k = 0; dest && k < 32; k++) {
-      const g = byChannel.get(dest);
-      if (!g || g.role === "master" || g.role === "effect" || !g.group) break;
-      out.push(g);
-      dest = g.channel?.attrs.destination;
-    }
-    return out;
-  };
 
   // ----- Plug-ins -----
   const slotOf = new Map<El, string>();
@@ -606,7 +661,7 @@ export async function buildPlan(project: El, zip: Zip): Promise<Plan> {
 
   // ----- Tracks -----
   const tracks: PlanTrack[] = [];
-  const master = { volumeDb: 0, auto: [] as PlanAuto[] };
+  const master = { volumeDb: 0, auto: [] as PlanAuto[], fx: [] as PlanFx[] };
   const returnKey = new Map<string, string>(); // channel id -> plan key
   const planOf = new Map<Info, PlanTrack>();
   const midi: string[] = [];
@@ -616,43 +671,42 @@ export async function buildPlan(project: El, zip: Zip): Promise<Plan> {
     const t = tallies.get(info);
     if (info.role === "master") {
       master.volumeDb = volOf(info.channel);
-      master.auto = lanesFor(info, t?.auto ?? [], true);
-      const fx = info.channel ? devices(info.channel) : [];
-      if (fx.length) skip(`Main: ${fx.map((d) => d.attrs.deviceName || d.attrs.name || d.name).join(", ")} (plug-ins on the Main track don't import yet)`);
-      if (panOf(info.channel) !== 0) change("Main pan was left out (the Main track has no pan).");
+      master.fx = await plugins({ ...info, name: "Main" });
+      master.auto = lanesFor({ ...info, name: "Main" }, t?.auto ?? [], true);
+      if (panOf(info.channel) !== 0) change("Main pan was left out (Main has no pan).");
       continue;
     }
     if (info.role === "vca") { skip(`${info.name}: VCA fader`); continue; }
-    if (info.group) {
-      const fx = info.channel ? devices(info.channel) : [];
-      const extras = [fx.length ? plural(fx.length, "plug-in") : "", t?.auto.length ? "automation" : "", panOf(info.channel) ? "pan" : ""].filter(Boolean);
-      if (t?.audio.length) skip(`${info.name}: ${plural(t.audio.length, "clip")} on a group track`);
-      change(`Group “${info.name}” was flattened: its tracks come in as plain tracks with its volume${muteOf(info.channel) ? " and mute" : ""} folded in${extras.length ? `; its ${extras.join(", ")} didn't come across` : ""}.`);
-      continue;
-    }
     const isReturn = info.role === "effect";
+    // A group comes in as an audio track that its tracks play into (Audio To below).
+    const isGroup = info.group && !isReturn;
+    if (isGroup) {
+      const n = infos.filter((x) => x.parent === info || (x.channel?.attrs.destination && x.channel.attrs.destination === info.channel?.attrs.id)).length;
+      change(`Group “${info.name}” comes in as a track that its ${plural(n, "track")} play into (Audio To), with its volume, pan, plug-ins and automation.`);
+    }
     const audioClips = t?.audio ?? [];
     const content = info.el.attrs.contentType ?? "";
-    if (!isReturn && !audioClips.length && (t?.notes || (content && !content.includes("audio")))) {
+    if (!isReturn && !isGroup && !audioClips.length && !slotsOf.has(info) && (t?.notes || (content && !content.includes("audio")))) {
       const inst = info.channel ? devices(info.channel).filter((d) => d.attrs.deviceRole === "instrument").map((d) => d.attrs.deviceName || d.attrs.name).filter(Boolean) : [];
       midi.push(`${info.name} (${plural(t?.notes ?? 0, "note")}${inst.length ? `, ${inst.join(", ")}` : ""})`);
       continue;
     }
     if (isReturn && returns >= MAX_RETURNS) { skip(`${info.name}: return track (up to ${MAX_RETURNS} returns)`); continue; }
-    const groups = groupsAbove(info);
     const key = newKey();
     const plan: PlanTrack = {
       key, kind: isReturn ? "return" : "audio", name: info.name, color: info.el.attrs.color ?? info.channel?.attrs.color ?? null,
-      volumeDb: Math.min(6, Math.max(MIN_DB, volOf(info.channel) + groups.reduce((s, g) => s + volOf(g.channel), 0))),
+      volumeDb: Math.min(6, Math.max(MIN_DB, volOf(info.channel))),
       pan: panOf(info.channel),
-      mute: muteOf(info.channel) || groups.some((g) => muteOf(g.channel)),
+      mute: muteOf(info.channel),
       fx: await plugins(info), clips: isReturn ? [] : audioClips, auto: [], sends: [],
+      slots: isReturn ? [] : slotsOf.get(info) ?? [],
     };
     plan.auto = lanesFor(info, t?.auto ?? []);
     if (isReturn) {
       returns++;
       if (info.channel?.attrs.id) returnKey.set(info.channel.attrs.id, key);
       if (audioClips.length) skip(`${info.name}: ${plural(audioClips.length, "clip")} on a return track`);
+      if (slotsOf.get(info)?.length) skip(`${info.name}: ${plural(slotsOf.get(info)!.length, "Session View clip")} on a return track`);
     }
     if (t?.notes && audioClips.length) skip(`${info.name}: ${plural(t.notes, "MIDI note")}`);
     if (t?.clipAuto) skip(`${info.name}: ${plural(t.clipAuto, "clip automation lane")}`);
@@ -677,18 +731,24 @@ export async function buildPlan(project: El, zip: Zip): Promise<Plan> {
       plan.sends.push({ to, db, pre: s.attrs.type === "pre" });
     }
   }
-  // Audio To: a channel whose destination (past any flattened groups) is
-  // another imported track or a return plays into it.
+  // Audio To: a channel plays into the imported track or return its
+  // destination names (past any we left out, such as a VCA); with no
+  // destination, a track inside a group plays into the group.
   for (const info of infos) {
     const plan = planOf.get(info);
     if (!plan || plan.kind !== "audio") continue;
     let dest = info.channel?.attrs.destination;
+    if (!dest) {
+      let up = info.parent;
+      while (up && !planOf.has(up)) up = up.parent;
+      if (up && up.role !== "master") plan.out = planOf.get(up)!.key;
+      continue;
+    }
     for (let k = 0; dest && k < 32; k++) {
       const d = byChannel.get(dest);
       if (!d || d.role === "master") break;
       const target = planOf.get(d);
       if (target && target !== plan) { plan.out = target.key; break; }
-      if (!d.group) break;
       dest = d.channel?.attrs.destination;
     }
   }
@@ -696,7 +756,7 @@ export async function buildPlan(project: El, zip: Zip): Promise<Plan> {
 
   if (midi.length) skip(`MIDI tracks: ${midi.join("; ")}. Bounce them to audio in the source DAW and import again.`);
   if (missing.size) skip(`Audio stored outside the file: ${[...missing].map((m) => m.split(/[\\/]/).pop()).join(", ")}. Export again with “Include audio”, or import those files separately.`);
-  if (launcher) skip(`Clip launcher (${plural(launcher, "slot or scene", "slots and scenes")})`);
+  if (launcher) skip(`${plural(launcher, "clip slot")} outside a scene`);
   const warpedBy = new Map<string, number[]>();
   for (const w of warpedRatios) {
     const n = infoOf(w.track)?.name ?? "Track";
@@ -706,8 +766,8 @@ export async function buildPlan(project: El, zip: Zip): Promise<Plan> {
     const pct = rs.map((r) => Math.round(100 * r));
     const lo = Math.min(...pct), hi = Math.max(...pct);
     const one = rs.length === 1;
-    change(`${n}: ${plural(rs.length, "stretched clip")} at ${lo === hi ? `${lo}%` : `${lo}-${hi}%`} speed ${one ? "comes" : "come"} in warped (Complex) with ${one ? "its" : "their"} warp markers, so ${one ? "it follows" : "they follow"} tempo changes.`);
+    change(`${n}: ${plural(rs.length, "stretched clip")} at ${lo === hi ? `${lo}%` : `${lo}-${hi}%`} speed ${one ? "comes" : "come"} in warped with ${one ? "its" : "their"} warp markers, so ${one ? "it follows" : "they follow"} tempo changes.`);
   }
 
-  return { app: appName, bpm, sig, tracks, master, markers, report };
+  return { app: appName, bpm, sig, tracks, master, markers, scenes: sceneNames, report };
 }

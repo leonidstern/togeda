@@ -6,11 +6,15 @@ time in a 120 BPM song, and changes speed when you change the tempo.
 ## Loops and songs
 
 - **Loops** up to 30 seconds come in warped. Togeda guesses their tempo from
-  the file name, the file's own tempo tag or the loop's length.
-- **Longer files** (whole songs, stems) come in unwarped. Select the clip and
-  choose **Auto-Warp** in Clip View (or right-click its waveform): Togeda
-  finds the tempo and the bars, puts a warp marker on every bar and lines the
-  first downbeat up with a bar line. One **Cmd+Z** undoes it.
+  the file name, the file's own tempo tag or the loop's length (it prefers
+  tempos near 120, so a beat that could be 60 or 120 BPM comes in at 120).
+- **Longer files** (whole songs, stems) come in at their own speed, and Clip
+  View says so. Press **Warp** on one, or choose **Auto-Warp** in Clip View
+  (or right-click its waveform): Togeda finds the tempo and the bars, puts a
+  warp marker on every bar, so a band that speeds up or slows down stays on
+  the grid, and moves the clip so its first downbeat sits on a bar line. One
+  **Cmd+Z** undoes it. If the song has no steady beat, Togeda says so and
+  Warp comes on at a guessed tempo; set **Seg. BPM** or add markers by hand.
 
 ## Clip View
 
@@ -24,6 +28,9 @@ time in a 120 BPM song, and changes speed when you change the tempo.
   that is twice or half the real tempo.
 - **Transpose** shifts pitch in semitones; **Formants** keeps voices natural
   when transposed.
+- **Auto-Warp** (in the Beats row) finds the clip's tempo and bars again.
+- If a clip can't be stretched to the project tempo, a line under Speed says
+  so and it plays at its own speed.
 
 ## Warp markers
 
@@ -32,5 +39,7 @@ Clip View to add one (it snaps to a nearby hit, shown as a gray tick), drag it
 to move the audio there, and double-click it to delete it. **Remove all**
 clears them.
 
-You hear changes at once. In Complex mode Togeda plays a live stretch while it
-makes a cleaner version in the background, then switches to it.
+You hear changes at once. While Togeda makes a cleaner version in the
+background, it plays a live stretch (in Re-Pitch and Beats this sounds like
+Complex for a moment), then switches to the clean version when you stop or
+jump.

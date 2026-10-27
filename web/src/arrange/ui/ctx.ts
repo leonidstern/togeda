@@ -39,7 +39,7 @@ export type LocalState = {
   takeFocus: { track: string; section: string } | null;
   folded: Set<string>;
   heights: Map<string, number>;
-  detailHidden: boolean;                     // Detail View folded away (Alt+D, N9); the Mixer still opens              // this browser's track heights (C5)
+  detailHidden: boolean;                     // Detail View folded away (Alt+D, N9)              // this browser's track heights (C5)
   loop: { on: boolean; s: number; e: number };
   stopTick: number;
   snap: string;
@@ -47,7 +47,6 @@ export type LocalState = {
   scrollTick: number;
   scrollY: number;
   sidebar: boolean;
-  mixer: boolean;
   fx: boolean;                               // Detail View shows the selected track (Track View), else the clip
   fxSel: string[];                           // devices selected in Track View: slot keys, or "rack:<id>"
   macroMap: { rack: string; n: number } | null; // a rack in Map mode, and the macro a click maps to
@@ -99,6 +98,8 @@ export type Ctx = {
   audioState: (blob: string | null) => string;
   /** A warped clip whose render at the current tempo is still on the way (./warp.ts). */
   warpPending: (c: Clip) => boolean;
+  /** Its render at the project tempo failed (shown in the Clip View). */
+  warpFailed: (c: Clip) => boolean;
   /** A file's transients (source frames) once found; asks for them the first time (./warp.ts). */
   onsets: (blob: string) => Uint32Array | null;
   fxTrouble: (t: Track) => boolean;
@@ -176,7 +177,7 @@ export type Ctx = {
     autoWarp(clip: string): void;
     warpMode(clip: string, mode: WarpMode): void; segBpm(clip: string, bpm: number): void;
     warpSet(clip: string, patch: Partial<Pick<Warp, "transpose" | "formants">>): void;
-    toggleSidebar(): void; toggleMixer(): void; toggleFx(): void; exportDialog(): void;
+    toggleSidebar(): void; toggleFx(): void; exportDialog(): void;
     /** Arrangement or Session View (Tab). */
     setView(view: "arrange" | "session"): void;
     /** Detail View: the selected clip or the selected track (Shift+Tab). */

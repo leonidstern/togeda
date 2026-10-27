@@ -63,6 +63,10 @@ RELAY_BIN=services/target/debug/relay node web/scripts/sync-e2e.mjs http://local
 # with MEDIA_JOBS_BIN, DAW_MEDIA and MEDIA_TOKEN_SECRET also upload and scratch recording
 RELAY_BIN=services/target/debug/relay node web/scripts/arrange-e2e.mjs http://localhost:4173/
 
+# Update bar (src/update.ts): a newer build, then pages the relay, the api or
+# version.json turn away; no services needed. Optional screenshot folder.
+cd web && node scripts/update-e2e.mjs http://localhost:4173/
+
 # DAWproject import and export: reader and writer on their own, then end to end in the app
 # (a stretched clip rendered by media.wasm, a second browser, one undo)
 cd web && node scripts/dawproject-test.mjs

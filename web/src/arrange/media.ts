@@ -28,6 +28,7 @@ export class Media {
   private waves = new Map<string, Wave>();
   private names = new Map<string, string>();
   private mine = new Set<string>(); // imported or recorded here
+  private renders = new Set<string>(); // warp renders (putRender), not files
   private loading = new Map<string, Promise<void>>();
   private listeners: ((hash: string) => void)[] = [];
   private opened = "";
@@ -81,10 +82,22 @@ export class Media {
 
   /** A warped clip's render (./warp.ts): playable by its key like a source, but not a file. */
   putRender(key: string, channels: Float32Array[]) {
+    this.renders.add(key);
     this.audio.set(key, { channels, frames: channels[0]?.length ?? 0, version: (this.audio.get(key)?.version ?? 0) + 1 });
     this.notify(key);
   }
-  dropRender(key: string) { this.audio.delete(key); }
+  dropRender(key: string) { this.audio.delete(key); this.renders.delete(key); }
+
+  /** Files whose decoded audio is held (not warp renders). */
+  files(): string[] { return [...this.audio.keys()].filter((k) => !this.renders.has(k)); }
+  /**
+   * Lets a file's decoded audio go (engine.ts prune): nothing uses it. The
+   * waveform stays; ensure() loads the audio again, from this browser's cache.
+   */
+  drop(hash: string) {
+    this.audio.delete(hash);
+    this.loading.delete(hash);
+  }
 
   private putPcm(hash: string, channels: Float32Array[], peaks?: Float32Array) {
     const frames = channels[0]?.length ?? 0;

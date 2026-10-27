@@ -60,7 +60,7 @@ export class Warps {
   private wanted = new Map<string, Job>();     // asked for in the current pass
   private worker: Worker | null = null;
   private idleWaiters: (() => void)[] = [];
-  private failed = new Set<string>();
+  private failed = new Map<string, number>(); // render key → the source version it failed on
   private onsetsOf = new Map<string, Uint32Array>();
   private onsetQueue: string[] = [];
   private beatsOf = new Map<string, Promise<BeatGrid | null>>();
@@ -133,6 +133,11 @@ export class Warps {
       transpose, formants: job.warp.mode === "complex" && job.warp.formants, ready: this.latest.get(job.group)?.key === job.key };
   }
 
+  /** Whether a clip's render failed (it plays its source as it is); tried again when better audio arrives. */
+  failedFor(c: Warpable, bpm: number): boolean {
+    const job = this.job(c, bpm);
+    return !!job && this.failed.has(job.key);
+  }
   /** Whether a clip's wanted render is still on the way. */
   pending(c: Warpable, bpm: number): boolean {
     const job = this.job(c, bpm);
@@ -172,7 +177,12 @@ export class Warps {
   }
 
   private request(media: Media, job: Job) {
-    if (this.failed.has(job.key) || this.busy === job.key || this.queue.some((j) => j.key === job.key)) return;
+    const failedOn = this.failed.get(job.key);
+    if (failedOn !== undefined) {
+      if (failedOn === media.get(job.blob)?.version) return;
+      this.failed.delete(job.key); // a proxy replaced by the original, or audio still loading then: try again
+    }
+    if (this.busy === job.key || this.queue.some((j) => j.key === job.key)) return;
     if (!media.get(job.blob)) { void media.ensure(job.blob); return; } // asked again once the source arrives
     this.queue.push(job);
     this.next(media);
@@ -189,8 +199,9 @@ export class Warps {
     const job = this.queue.shift();
     if (job) {
       const src = media.get(job.blob);
-      if (!src) { this.next(media); return; }
+      if (!src?.frames) { this.next(media); return; } // asked again once the audio is in
       this.busy = job.key;
+      const version = src.version;
       const N = src.frames, map = mapPoints(job, N);
       // A copy: the source may live in the engine's shared heap.
       const channels = src.channels.map((ch) => ch.slice(0, N));
@@ -204,7 +215,7 @@ export class Warps {
           media.putRender(key, out);
         } else {
           console.warn("warp render failed", key, error);
-          this.failed.add(key);
+          this.failed.set(key, version);
         }
         this.next(media);
       };

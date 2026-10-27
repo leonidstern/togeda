@@ -3,6 +3,7 @@
 // thread; the slot list is swapped in from the main thread under a lock.
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <condition_variable>
 #include <deque>
@@ -36,6 +37,18 @@ struct Slot {
     std::vector<float> dry[2];
     // CPU time in this plug-in since the last stats (Chain::takeStats).
     std::atomic<double> busyMs{0};
+    // Levels for the page's meters, while its device is on screen (the
+    // "meter" command): per block, the peak going in and coming out (linear)
+    // and the gain reduction the plug-in reports (NaN when it doesn't), at
+    // the stream position the page plays them. A fixed ring under the
+    // chain's levelsMutex_, so the chain thread never allocates.
+    struct Level {
+        int32_t epoch = 0, pos = 0, frames = 0;
+        float in = 0, out = 0, gr = 0;
+    };
+    std::atomic<bool> metered{false};
+    std::array<Level, 64> levels{};
+    uint32_t levelsW = 0, levelsR = 0;
     ~Slot();
 };
 
@@ -73,6 +86,8 @@ public:
         int resets = 0;
     };
     Stats takeStats();
+    // Main thread: each metered slot's levels since the last call, oldest first.
+    std::vector<std::pair<std::shared_ptr<Slot>, std::vector<Slot::Level>>> takeLevels();
 
 private:
     void run();
@@ -85,6 +100,8 @@ private:
     mutable std::mutex slotsMutex_;
     SlotList slots_;
     std::atomic<int> latency_{0};
+
+    std::mutex levelsMutex_;
 
     mutable std::mutex queueMutex_;
     std::condition_variable cv_;

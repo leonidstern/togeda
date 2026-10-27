@@ -16,7 +16,9 @@ const clip = z.object({
   length: z.number().check(z.gt(0), z.lte(24 * 3600)), offset: sec,
   fadeIn: sec, fadeOut: sec,
   warp: z.nullable(z.array(z.tuple([finite, finite])).check(z.maxLength(100_000))),
+  mode: z.enum(["complex", "repitch", "beats"]),
 });
+const slot = z.object({ scene: z.int().check(z.gte(0)), clip, loop: z.boolean(), len: z.number().check(z.gt(0), z.lte(3600)) });
 const point = z.object({ sec, value: finite, hold: z.boolean() });
 const marker = z.object({ sec, name });
 const track = z.object({
@@ -29,6 +31,7 @@ const head = z.object({
   sig: z.tuple([z.int().check(z.gte(1), z.lte(64)), z.int().check(z.gte(1), z.lte(64))]),
   tracks: z.array(z.unknown()).check(z.maxLength(1000)),
   master: z.object({ volumeDb: finite }),
+  scenes: z.array(name).check(z.maxLength(256)),
 });
 
 /** Returns the plan with bad pieces left out (and reported); throws if the plan as a whole is unusable. */
@@ -48,6 +51,7 @@ export function checkPlan(plan: Plan): Plan {
     const r = track.safeParse(t);
     if (!r.success) { console.warn(z.prettifyError(r.error)); throw new Error(`Track “${String(t.name).slice(0, 60)}” has values out of range.`); }
     t.clips = keep(t.clips, clip, (n) => `${t.name}: ${n} clip${n === 1 ? "" : "s"} with times out of range`);
+    t.slots = keep(t.slots, slot, (n) => `${t.name}: ${n} Session View clip${n === 1 ? "" : "s"} with times out of range`).filter((x) => x.scene < plan.scenes.length);
     t.auto = points(t.auto, t.name);
   }
   plan.master.auto = points(plan.master.auto, "Main");

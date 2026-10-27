@@ -151,7 +151,8 @@ export function Select({ value, options, onChange, label, prefix, small, invalid
         small ? "h-[18px] rounded-[4px] gap-1 pl-1 pr-0.5 bg-ctl text-[10px]" : "h-ctl rounded-md gap-1.5 pl-2 pr-1 bg-ctl-raised",
         invalid ? "text-red shadow-[inset_0_0_0_1px_var(--color-red)]" : "text-text")}>
         {prefix}
-        <SelectValue className={cx("lbl flex-1 whitespace-nowrap", small ? "min-w-0 overflow-hidden" : "font-medium")} />
+        {/* Clipped across only: the trimmed text box ends at the baseline, and descenders hang below it. */}
+        <SelectValue className={cx("lbl flex-1 whitespace-nowrap", small ? "min-w-0 overflow-x-clip" : "font-medium")} />
         <Icon name="updown" className={cx("flex-none text-text2", small && "scale-75")} />
       </Button>
       <Popover offset={4} className={cx(menuPop, "min-w-(--trigger-width)")}>

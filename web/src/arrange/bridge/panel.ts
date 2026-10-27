@@ -279,7 +279,10 @@ export function createPluginPanel(h: PanelHost) {
     reset(el: HTMLElement) { delete el.dataset.mode; },
     /** Saved settings for a slot (from the bridge's "state" reply). */
     saveState(track: string, key: string, plugin: string, data: string, params: (FxParamInfo & { v: number })[]) {
-      if (!h.canEdit() || h.model.setFxState(track, key, plugin, data, params) || warned.has(`${track}|${key}`)) return;
+      // The state reply has no step counts; the slot's live parameter list does.
+      const live = new Map((h.bridge.params.get(`${track}|${key}`) ?? []).map((p) => [p.id, p.steps]));
+      const withSteps = params.map((p) => ({ ...p, steps: live.get(p.id) }));
+      if (!h.canEdit() || h.model.setFxState(track, key, plugin, data, withSteps) || warned.has(`${track}|${key}`)) return;
       warned.add(`${track}|${key}`);
       const name = h.model.fxTracks().find((t) => t.id === track)?.fx.find((s) => s.key === key)?.name ?? "This plug-in";
       h.toast(`${name}'s settings are too big to share (${Math.round((data.length * 3) / 4 / 1024)} KB). Others get its knob values only.`);
