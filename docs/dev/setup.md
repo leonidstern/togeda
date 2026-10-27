@@ -97,6 +97,10 @@ pnpm build && pnpm preview --port 4173
 # open http://localhost:4173/p/00000000-0000-4000-8000-00000000da00?dev_user=anna
 ```
 
+`node scripts/guide-shots.mjs http://localhost:4173/` retakes the guide's
+Arrangement, Clip View and Mixer pictures into docs/guide/images (a user guide
+change ships with its pictures).
+
 For Track View with plug-ins, run the bridge's headless build with its test
 plug-ins (see [bridge.md](bridge.md)):
 `DAW_BRIDGE_CODE=123456 DAW_BRIDGE_FORMATS=test build/daw-bridge-headless`,

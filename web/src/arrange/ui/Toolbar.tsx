@@ -3,7 +3,7 @@
 // Export and Import. The position text and the playing state are written
 // by the frame loop in main.ts (#position, #play.on), not by React.
 
-import { useRef } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Button, ToggleButton } from "react-aria-components";
 import { useSignal } from "../../ui/store";
 import { Avatar, cx, Push, Seg, Select, Tip, Tool, ToolToggle } from "../../ui/kit";
@@ -19,6 +19,7 @@ import { RECORDING } from "../features";
 import { LaunchQuantize } from "./Session";
 
 const SNAP = [["bar", "Bar"], ["2", "1/2"], ["4", "1/4"], ["8", "1/8"], ["16", "1/16"], ["32", "1/32"], ["off", "Off"]].map(([id, label]) => ({ id, label }));
+const FOLDS = 9; // the avatars, each of the six buttons in Toolbar's `tools`, then the loop fields and the Snap caption, then a narrower position and title
 const segBtn = "w-9 h-seg border-0 rounded-[5px] text-text flex items-center justify-center";
 
 export function Toolbar() {
@@ -28,12 +29,45 @@ export function Toolbar() {
   const collab = app.collab();
   const file = useRef<HTMLInputElement>(null);
   const people: [string, { user: string; colorIdx: number }][] = [[sync.me, { user: sync.user, colorIdx: sync.colorIdx() }], ...app.others()];
+  // A narrow window (half a 14-inch screen) can't fit the whole bar (U1, U2):
+  // first the avatars stack to one, then the buttons on the right go, the
+  // last first, into a More menu. Rechecked whenever the bar's width or what
+  // is on it changes.
+  const bar = useRef<HTMLElement>(null);
+  const [fold, setFold] = useState({ n: 0, at: "" });
+  const what = `${people.length}|${st.view}|${collab ? collab.preview : "-"}`;
+  const n = fold.at === what ? fold.n : 0;
+  useLayoutEffect(() => {
+    const el = bar.current;
+    if (fold.at !== what) { setFold({ n: 0, at: what }); return; }
+    if (el && el.scrollWidth > el.clientWidth + 1 && n < FOLDS) setFold({ n: n + 1, at: what });
+  });
+  useLayoutEffect(() => {
+    const el = bar.current;
+    if (!el) return;
+    let w = el.clientWidth;
+    const ro = new ResizeObserver(() => { if (el.clientWidth !== w) { w = el.clientWidth; setFold((f) => ({ ...f, n: 0 })); } });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const shown = n ? 1 : 5;
+  // What folds, in order (the last on the bar first). Each is also a More menu entry.
+  const tools = [
+    { id: "import", label: "Import…", run: () => file.current?.click(), gesture: true },
+    { id: "export", label: "Export…", keys: keyLabel("Shift+Mod+E"), run: act.exportDialog },
+    ...(collab ? [{ id: "history", label: "Version History", keys: keyLabel("Alt+H"), checked: collab.panel === "history", run: () => collab.togglePanel("history") }] : []),
+    ...(collab && !collab.preview ? [{ id: "comments", label: "Comments", keys: "C", checked: collab.panel === "comments", run: () => collab.togglePanel("comments") }] : []),
+    { id: "mixer", label: "Mixer", keys: keyLabel("Alt+M"), checked: st.mixer, run: act.toggleMixer },
+    { id: "fx", label: "Track View", keys: keyLabel("Shift+Tab"), checked: st.fx && !st.mixer, run: act.toggleFx },
+  ];
+  const folded = new Set(tools.slice(0, Math.max(0, n - 1)).map((t) => t.id));
+  const more = tools.filter((t) => folded.has(t.id)).reverse();
   return (
-    <header id="toolbar" className="h-[52px] flex-none flex items-center gap-1.5 min-[1360px]:gap-3 px-2 min-[1360px]:px-3 bg-toolbar border-b border-line shadow-[inset_0_-1px_0_rgba(255,255,255,0.04)]">
+    <header ref={bar} id="toolbar" className="h-[52px] flex-none flex items-center gap-1.5 min-[1360px]:gap-3 px-2 min-[1360px]:px-3 bg-toolbar border-b border-line shadow-[inset_0_-1px_0_rgba(255,255,255,0.04)]">
       <Tool id="sidebar-toggle" aria-label="Show or hide the sidebar" className="!text-text2" onPress={act.toggleSidebar}>
         <Icon name="sidebar" size={20} />
       </Tool>
-      <div className="title flex flex-col w-40 min-w-[72px] shrink leading-[1.2]">
+      <div className={cx("title flex flex-col max-w-80 shrink", "leading-[1.2]", n < FOLDS ? "min-w-[72px]" : "min-w-[60px]")}>
         {/* Your other projects, as a breadcrumb over the name: the browser panel's Projects section (Leo 2026-10-27). */}
         <button type="button" id="all-projects" onClick={act.showProjects}
           className="border-0 bg-transparent p-0 text-left text-[11px] text-text2 hover:text-text whitespace-nowrap w-fit cursor-default">‹ Projects</button>
@@ -55,20 +89,20 @@ export function Toolbar() {
       {/* Captions under the loop fields: full words, no hover needed (Leo 2026-10-27). The loop is the arrangement's, so the Session View leaves it out. */}
       <div className={cx("flex flex-col gap-px", st.view === "session" && "hidden")}>
       <Seg role="group" aria-label="Loop">
-        <LoopField which="start" />
+        {n < FOLDS && <LoopField which="start" />}
         <Tip text="Loop (L)"><ToggleButton id="loop" aria-label="Loop (L)" isSelected={st.loop.on} onChange={act.toggleLoop}
           className={cx(segBtn, "data-selected:bg-accent data-selected:text-white")}>
           <Icon name="loop" />
         </ToggleButton></Tip>
-        <LoopField which="length" />
+        {n < FOLDS && <LoopField which="length" />}
       </Seg>
       <div aria-hidden className="flex gap-0.5 px-0.5 text-[10px] leading-[11px] text-text3 text-center">
-        <span className="w-[50px]">Start</span><span className="w-9">Loop</span><span className="w-[50px]">Length</span>
+        {n < FOLDS && <span className="w-[50px]">Start</span>}<span className="w-9">Loop</span>{n < FOLDS && <span className="w-[50px]">Length</span>}
       </div>
       </div>
       <div className="lcd flex items-center h-ctl rounded-[7px] bg-lane shadow-[inset_0_0_0_1px_var(--color-seg)] px-1">
         <Tip text="Position: click to switch bars and time"><Button id="position"
-          className="lbl h-seg min-w-[92px] border-0 bg-transparent text-text font-medium text-[15px] tracking-[0.4px]" onPress={act.toggleClock} /></Tip>
+          className={cx("lbl h-seg border-0 bg-transparent text-text font-medium text-[15px] tracking-[0.4px]", n < FOLDS ? "min-w-[92px]" : "min-w-[72px]")} onPress={act.toggleClock} /></Tip>
         <span className="w-px h-4 bg-seg" />
         <label className="cap flex items-baseline gap-1 px-2 text-text2"><Tempo /><span className="text-[11px]">BPM</span></label>
         <span className="w-px h-4 bg-seg" />
@@ -77,24 +111,28 @@ export function Toolbar() {
       <LaunchQuantize />
       {/* A neutral pop-up button as on the Mac: blue is for what is on or selected. Snap is the timeline's. */}
       {st.view !== "session" && <Select id="snap" className="flex-none" label="Snap value" value={st.snap} onChange={act.setSnap} options={SNAP}
-        prefix={<span className="lbl text-text2 max-[1359px]:hidden">Snap</span>} />}
+        prefix={n < FOLDS - 1 ? <span className="lbl text-text2">Snap</span> : undefined} />}
       <span className="flex-1" />
       <span id="people" className="flex items-center">
-        {people.slice(0, 5).map(([k, p], i) => (
+        {people.slice(0, shown).map(([k, p], i) => (
           <Avatar key={k} name={p.user} title={`${p.user}${k === sync.me ? " (you)" : ""}`} color={PEOPLE[p.colorIdx % 12]} ring="var(--color-toolbar)" className={i ? "-ml-1.5" : ""} />
         ))}
-        {people.length > 5 && <span className="avatar -ml-1.5 size-6 rounded-full grid place-items-center text-[11px] font-medium bg-ctl text-white border-2 border-toolbar">+{people.length - 5}</span>}
+        {people.length > shown && <span className="avatar -ml-1.5 h-6 min-w-6 px-1 rounded-full grid place-items-center text-[11px] font-medium bg-ctl text-white border-2 border-toolbar">+{people.length - shown}</span>}
       </span>
       <AudioMenu />
-      <Tip text={`Track View: the selected track and its plug-ins (${keyLabel("Shift+Tab")})`}><ToolToggle id="fx-toggle" isSelected={st.fx && !st.mixer} onChange={act.toggleFx}>Plug-ins</ToolToggle></Tip>
-      <Tip text={`Mixer (${keyLabel("Alt+M")})`}><ToolToggle id="mixer-toggle" isSelected={st.mixer} onChange={act.toggleMixer}>Mixer</ToolToggle></Tip>
+      {!folded.has("fx") && <Tip text={`Track View: the selected track and its plug-ins (${keyLabel("Shift+Tab")})`}><ToolToggle id="fx-toggle" isSelected={st.fx && !st.mixer} onChange={act.toggleFx}>Plug-ins</ToolToggle></Tip>}
+      {!folded.has("mixer") && <Tip text={`Mixer (${keyLabel("Alt+M")})`}><ToolToggle id="mixer-toggle" isSelected={st.mixer} onChange={act.toggleMixer}>Mixer</ToolToggle></Tip>}
       {collab && <>
-        {!collab.preview && <Tip text="Comments (C to add one)"><ToolToggle id="comments-toggle" isSelected={collab.panel === "comments"} onChange={() => collab.togglePanel("comments")}>Comments</ToolToggle></Tip>}
-        <Tip text={`Version history (${keyLabel("Alt+H")})`}><ToolToggle id="history-toggle" isSelected={collab.panel === "history"} onChange={() => collab.togglePanel("history")}>History</ToolToggle></Tip>
+        {!collab.preview && !folded.has("comments") && <Tip text="Comments (C to add one)"><ToolToggle id="comments-toggle" isSelected={collab.panel === "comments"} onChange={() => collab.togglePanel("comments")}>Comments</ToolToggle></Tip>}
+        {!folded.has("history") && <Tip text={`Version history (${keyLabel("Alt+H")})`}><ToolToggle id="history-toggle" isSelected={collab.panel === "history"} onChange={() => collab.togglePanel("history")}>History</ToolToggle></Tip>}
         {!collab.preview && <Push id="share" primary onPress={() => collab.openShare()}>Share</Push>}
       </>}
-      <Tip text={`Export (${keyLabel("Shift+Mod+E")})`}><Push id="export" onPress={act.exportDialog}>Export…</Push></Tip>
-      <Tip text="Audio files, or a whole song from another DAW as a .dawproject file"><Push id="import" onPress={() => file.current?.click()}>Import…</Push></Tip>
+      {!folded.has("export") && <Tip text={`Export (${keyLabel("Shift+Mod+E")})`}><Push id="export" onPress={act.exportDialog}>Export…</Push></Tip>}
+      {!folded.has("import") && <Tip text="Audio files, or a whole song from another DAW as a .dawproject file"><Push id="import" onPress={() => file.current?.click()}>Import…</Push></Tip>}
+      {more.length > 0 && <Tool id="toolbar-more" className="!text-text2" onPress={(e) => {
+        const r = (e.target as HTMLElement).getBoundingClientRect();
+        act.openMenu(r.right - 220, r.bottom + 6, more.map(({ id, ...t }) => ({ id: `more-${id}`, ...t })), e.pointerType === "keyboard");
+      }}>More</Tool>}
       <input ref={file} id="file" type="file" accept="audio/*,.wav,.aif,.aiff,.flac,.mp3,.ogg,.m4a,.dawproject" multiple hidden
         onChange={(e) => { act.importFiles(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
     </header>

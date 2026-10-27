@@ -311,7 +311,9 @@ const unzip = (b) => {
   return out;
 };
 async function exportOnce(kind) {
-  await A.page.click("#export");
+  // A narrow toolbar folds Export into its More menu.
+  if (await A.page.locator("#export").count()) await A.page.click("#export");
+  else { await A.page.click("#toolbar-more"); await A.page.click('[data-menu="more-export"]'); }
   if (kind === "mix") await A.page.click('#export-dialog [data-group="kind"] [data-v="mix"]');
   else await A.page.fill("#export-notes", "Vocals are comped from two takes.");
   if (SHOTS && kind === "stems") await A.page.locator("#export-dialog").screenshot({ path: `${SHOTS}/export-dialog.png` });

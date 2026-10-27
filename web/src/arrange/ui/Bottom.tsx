@@ -14,6 +14,7 @@ import { LOOP_SECONDS } from "../tempo";
 import { Fader, Pan, panLabel } from "./Controls";
 import { ClipEditor, fadesOf } from "./ClipEditor";
 import { useApp } from "./ctx";
+import { keyLabel } from "../keys";
 import { BridgeStatus, Chain, TrackView } from "./TrackView";
 import { Sends, SendsRoom } from "./Sends";
 import { ScrubField } from "./ScrubField";
@@ -25,27 +26,30 @@ const label = "text-text2 text-right whitespace-nowrap";
 const head = "text-[11px] font-medium text-text2";
 
 // The panel's height: drag its top edge (Live's Detail View resizes too).
-const HEIGHT_KEY = "daw.detailHeight";
-function useHeight(): [number, (h: number) => void] {
-  // On a short screen it starts smaller, so the timeline keeps most of the room (C5).
+// The Mixer keeps its own height (U3): its faders need more room than the Detail View.
+function useHeight(key: string, start: () => number, max: number): [number, (h: number) => void] {
   const [h, setH] = useState(() => {
-    const fallback = Math.round(Math.max(160, Math.min(300, innerHeight * 0.3)));
-    try { return Number(localStorage.getItem(HEIGHT_KEY)) || fallback; } catch { return fallback; }
+    try { return Number(localStorage.getItem(key)) || start(); } catch { return start(); }
   });
   return [h, (v) => {
-    const n = Math.round(Math.max(160, Math.min(560, v)));
+    const n = Math.round(Math.max(160, Math.min(max, v)));
     setH(n);
-    try { localStorage.setItem(HEIGHT_KEY, String(n)); } catch { /* private window */ }
+    try { localStorage.setItem(key, String(n)); } catch { /* private window */ }
   }];
 }
 
 export function Bottom() {
   const { ui, st } = useApp();
   useSignal(ui);
-  const [stored, setHeight] = useHeight();
+  // On a short screen the Detail View starts smaller, so the timeline keeps most of the room (C5).
+  const detail = useHeight("daw.detailHeight", () => Math.round(Math.max(216, Math.min(300, innerHeight * 0.3))), 560);
+  const mixerH = useHeight("daw.mixerHeight", () => Math.round(Math.max(300, innerHeight * 0.5)), 900);
   const [, resized] = useState(0);
   useEffect(() => { const f = () => resized((n) => n + 1); addEventListener("resize", f); return () => removeEventListener("resize", f); }, []);
-  const height = Math.min(stored, Math.max(160, Math.round(innerHeight * 0.45))); // never more than about half the window
+  const mixer = st.mixer && st.view === "arrange"; // the Session View has its mixer under the clips
+  const [stored, setHeight] = mixer ? mixerH : detail;
+  // Never more than about half the window (the Mixer two thirds), so the timeline stays usable.
+  const height = Math.min(stored, Math.max(160, Math.round(innerHeight * (mixer ? 0.66 : 0.45))));
   const grip = (ev: React.PointerEvent) => {
     const y0 = ev.clientY, h0 = height;
     const move = (e: PointerEvent) => setHeight(h0 + (y0 - e.clientY));
@@ -53,11 +57,13 @@ export function Bottom() {
     addEventListener("pointermove", move);
     addEventListener("pointerup", up);
   };
-  const mixer = st.mixer && st.view === "arrange"; // the Session View has its mixer under the clips
   if (st.detailHidden && !mixer) return null;
   return (
     <section id="bottom" className={cx("flex-none flex flex-col border-t border-line relative", mixer ? "mixer bg-bg" : "detail bg-side")} style={{ height }}>
-      <div aria-hidden="true" className="absolute inset-x-0 -top-1 h-2 cursor-ns-resize z-10" onPointerDown={grip} />
+      {/* The resize grip, always visible (U4): a short bar on the top edge. */}
+      <div aria-hidden="true" className="absolute inset-x-0 -top-1 h-2 cursor-ns-resize z-10 grid place-items-center group" onPointerDown={grip}>
+        <span className="w-8 h-[3px] rounded-[1px] bg-text3/60 group-hover:bg-text2" />
+      </div>
       {mixer ? <div className="flex-1 min-h-0 flex gap-1.5 p-2 overflow-x-auto"><Mixer /></div> : <Detail />}
     </section>
   );
@@ -114,6 +120,9 @@ function Detail() {
             <BridgeStatus />
           </>
         )}
+        {/* Hiding it gives the timeline the room; the shortcut is on the button, not only in a tip (U4). */}
+        <Button id="detail-hide" className="lbl h-ctl px-2.5 rounded-md text-text2 text-[12px] whitespace-nowrap hover:bg-ctl flex-none ml-auto"
+          onPress={() => commands.find((c) => c.id === "detail-view")?.run()}>Hide {keyLabel("Alt+D")}</Button>
       </div>
       {view === "track"
         ? st.selectedTrack === "master" ? <MasterView />
@@ -166,12 +175,13 @@ function ClipProps({ c }: { c: Clip }) {
     // One small panel, as Live's Clip View (Leo 2026-10-27): the clip and its
     // audio on the left, Warp on the right, no headings, fits the panel's height.
     <div className="inspector flex-none flex border-r border-line text-[12px]">
-      <div className="w-[200px] px-2.5 py-2.5 flex flex-col gap-1.5 overflow-y-auto">
+      <div className="w-[200px] px-2.5 py-2 flex flex-col gap-1 overflow-y-auto">
         <input id="clip-name" aria-label="Clip name" value={name ?? c.name} disabled={!edit} className={cx(fieldClass, "h-ctl-sm flex-none text-[12px] px-2 rounded-[2px]")}
           onChange={(e) => setName(e.target.value)} onBlur={commitName}
           onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") (e.target as HTMLInputElement).blur(); if (e.key === "Escape") setName(null); }} />
         <span className="text-text2 leading-[1.35]">
-          {fmtPos(c.span.s)} to {fmtPos(c.span.s + len)}<br />{fmtBars(len, model.ticksPerBar(), (PPQ * 4) / model.sig()[1], true)} bars
+          {/* Place and length on one line, so the Shape row fits a short panel (U6). */}
+          {fmtPos(c.span.s)} to {fmtPos(c.span.s + len)} · {fmtBars(len, model.ticksPerBar(), (PPQ * 4) / model.sig()[1], true)} bars
           {lane && <><br />{lane.name}{lane.by ? ` · ${lane.by}` : ""}</>}
           {showSource && <><br />Source: {c.blob ? `${srcName ?? "Audio"} · ${srcState}` : "No audio"}</>}
         </span>

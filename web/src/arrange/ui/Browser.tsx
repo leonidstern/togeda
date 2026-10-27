@@ -370,7 +370,8 @@ export function Browser() {
         </label>
       </div>
 
-      <nav aria-label="Browser sections" className="flex-none flex flex-col gap-px px-2 py-1.5">
+      {/* On a short window the sections sit two to a row, so the list below keeps room for more than one row (U5). */}
+      <nav aria-label="Browser sections" className="flex-none flex flex-col gap-px px-2 py-1.5 [@media(max-height:760px)]:grid [@media(max-height:760px)]:grid-cols-2 [@media(max-height:760px)]:gap-x-1 [@media(max-height:760px)]:px-1.5">
         {(["projects", "project", "recordings", "library", "plugins", "places"] as Section[]).map((s) => {
           const on = !results && section === s;
           const n = searchCount[s];
@@ -378,11 +379,14 @@ export function Browser() {
           return (
             <button key={s} data-section={s} aria-current={on || undefined} onClick={() => setSection(s)}
               onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); if (!on) setSection(s); app.act.openMenu(e.clientX, e.clientY, sectionMenu(s)); }}
-              className={cx("h-ctl flex items-center gap-2 px-2 border-0 rounded-md text-left text-[12px]", on ? "bg-ctl text-white font-medium" : "bg-transparent text-text hover:bg-white/5", none && "text-text2")}>
+              className={cx("h-ctl flex items-center gap-2 px-2 [@media(max-height:760px)]:gap-1.5 [@media(max-height:760px)]:px-1.5 border-0 rounded-md text-left text-[12px]", on ? "bg-ctl text-white font-medium" : "bg-transparent text-text hover:bg-white/5", none && "text-text2")}>
               {glyph(SECTION_ICONS[s], none ? "var(--color-sel)" : "var(--color-accent)")}
-              <span className="lbl flex-1">{SECTION_NAMES[s]}</span>
-              <span className={cx("text-[11px]", results ? (n ? "font-medium text-text" : "text-text3") : on ? "text-text2" : "text-text3")}>
-                {results ? n ?? 0 : sectionCount[s]}
+              <span className="lbl flex-1 whitespace-nowrap">{SECTION_NAMES[s]}</span>
+              <span className={cx("text-[11px] whitespace-nowrap", results ? (n ? "font-medium text-text" : "text-text3") : on ? "text-text2" : "text-text3")}>
+                {results ? n ?? 0 : s === "recordings" && sectionCount[s]
+                  // Two to a row there is no room for "2 jams · 3 takes": the total stands in.
+                  ? <><span className="[@media(max-height:760px)]:hidden">{sectionCount[s]}</span><span className="hidden [@media(max-height:760px)]:inline">{rec.jams.length + rec.takes.length}</span></>
+                  : sectionCount[s]}
               </span>
             </button>
           );

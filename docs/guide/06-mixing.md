@@ -3,7 +3,8 @@
 ## Mixer
 
 **Option+M** opens the mixer: a strip per track with fader, pan, sends, mute,
-solo and meter. Session View shows the same controls under its columns.
+solo and meter. Drag its top edge to resize it; it keeps its own height, apart
+from the Detail View's. Session View shows the same controls under its columns.
 
 ![Mixer](images/mixer.png)
 
