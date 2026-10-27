@@ -70,10 +70,13 @@ Files play at once, even before they finish uploading. Short loops come in
 warped to the project tempo; see [Warping](05-warping.md).
 
 You can also open a song from another DAW: **Import…** takes a `.dawproject`
-file from Bitwig Studio, Cubase, Studio One and others. Audio, fades, sends,
-volume and pan come across; VST3, AU and CLAP plug-ins come across with their
-settings and play through Togeda Bridge. MIDI and the other DAW's own devices
-are left out, and a short report lists what was skipped.
+file from Bitwig Studio, Cubase, Studio One and others. Audio, fades, warping
+(with its mode), sends, volume and pan come across, and so do clip launcher
+scenes, which land in [Session View](04-session-view.md). A group track comes
+in as a track that its tracks play into with **Audio To**, keeping its own
+volume, pan and plug-ins. VST3, AU and CLAP plug-ins come across with their
+settings, Main's too, and play through Togeda Bridge. MIDI and the other DAW's
+own devices are left out, and a short report lists what was skipped.
 
 ## Share
 
