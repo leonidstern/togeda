@@ -20,7 +20,7 @@ import { TrackIO } from "./Routing";
 
 const emptyCls = "empty flex-1 grid place-items-center text-text3";
 const label = "text-text2 text-right whitespace-nowrap";
-const head = "text-[11px] font-semibold text-text2";
+const head = "text-[11px] font-medium text-text2";
 
 // The panel's height: drag its top edge (Live's Detail View resizes too).
 const HEIGHT_KEY = "daw.detailHeight";
@@ -84,7 +84,7 @@ function Detail() {
         </Seg>
         {view === "clip" && clip && (
           <>
-            <span className="flex items-center gap-[7px] font-semibold text-[13px] min-w-0"><span className="size-[9px] rounded-[3px] flex-none" style={{ background: color }} /><span className="truncate">{clip.name}</span></span>
+            <span className="flex items-center gap-[7px] font-medium text-[13px] min-w-0"><span className="size-[9px] rounded-[3px] flex-none" style={{ background: color }} /><span className="truncate">{clip.name}</span></span>
             <span className="text-text2 text-[12px] whitespace-nowrap">on {track?.name ?? "?"}, bars {Math.floor(clip.span.s / tpb) + 1}–{Math.ceil((clip.span.s + model.lengthTicks(clip)) / tpb)}</span>
             <span className="flex-1" />
             <Button className="lbl h-ctl px-2.5 rounded-md text-text2 text-[12px] hover:bg-ctl" onPress={() => commands.find((c) => c.id === "zoom-sel")?.run()}>Zoom to Clip</Button>
@@ -92,8 +92,8 @@ function Detail() {
         )}
         {view === "track" && (
           <>
-            {st.selectedTrack === "master" && <span className="flex items-center gap-[7px] font-semibold text-[13px] min-w-0"><span className="size-[9px] rounded-[3px] flex-none bg-[#e5e5e7]" /><span className="truncate">Master</span></span>}
-            {track && <span className="flex items-center gap-[7px] font-semibold text-[13px] min-w-0"><span className="size-[9px] rounded-[3px] flex-none" style={{ background: color }} /><span className="truncate">{track.name}</span></span>}
+            {st.selectedTrack === "master" && <span className="flex items-center gap-[7px] font-medium text-[13px] min-w-0"><span className="size-[9px] rounded-[3px] flex-none bg-[#e5e5e7]" /><span className="truncate">Master</span></span>}
+            {track && <span className="flex items-center gap-[7px] font-medium text-[13px] min-w-0"><span className="size-[9px] rounded-[3px] flex-none" style={{ background: color }} /><span className="truncate">{track.name}</span></span>}
             {track && <span className="text-text2 text-[12px] whitespace-nowrap">{track.fx.length} plug-in{track.fx.length === 1 ? "" : "s"}{chain ? ` · latency ${((chain.latency / 48000) * 1000).toFixed(1)} ms` : ""}</span>}
             <span className="flex-1" />
             <BridgeStatus />
@@ -191,7 +191,7 @@ function NumberField({ id, label, value, digits, min, max, step, fine, disabled,
     className="w-[52px] h-ctl-sm bg-lane border-0 rounded-[5px] px-2 text-[12px] shadow-[inset_0_0_0_1px_var(--color-seg)] focus:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3)] disabled:opacity-40" />;
 }
 
-const tb = "tb relative before:absolute before:-inset-x-[2px] before:-inset-y-[3px] before:content-[''] w-6 h-[18px] border-0 rounded-[5px] p-0 bg-ctl text-[10px] font-semibold grid place-items-center";
+const tb = "tb relative before:absolute before:-inset-x-[2px] before:-inset-y-[3px] before:content-[''] w-6 h-[18px] border-0 rounded-[5px] p-0 bg-ctl text-[10px] font-medium grid place-items-center";
 
 function Mixer() {
   const { model, st, act, canEdit, trackColor } = useApp();
@@ -202,7 +202,7 @@ function Mixer() {
       {returns.map((r, i) => <Strip key={r.id} id={r.id} name={`${returnLetter(i)} ${r.name}`} color={trackColor(r)} db={st.liveVol.get(r.id) ?? r.volumeDb} pan={st.livePan.get(r.id) ?? r.pan} t={r} />)}
       {returns.length < MAX_RETURNS && (
         <Button data-act="add-return" isDisabled={!canEdit()} onPress={act.addReturn} aria-label="New return track"
-          className="add-return w-[34px] flex-none rounded-[10px] border-0 bg-head/50 text-text3 text-[11px] font-semibold [writing-mode:vertical-rl] rotate-180 hover:bg-head disabled:opacity-40">
+          className="add-return w-[34px] flex-none rounded-[10px] border-0 bg-head/50 text-text3 text-[11px] font-medium [writing-mode:vertical-rl] rotate-180 hover:bg-head disabled:opacity-40">
           + Return
         </Button>
       )}
@@ -221,9 +221,9 @@ function Strip({ id, name, color, db, pan, t }: { id: string; name: string; colo
       {t && st.renaming === id
         ? <RenameField name={t.name} onDone={(n) => { st.renaming = null; if (n) act.rename(id, n); else act.invalidate(); }} />
         : isReturn
-        ? <Button className="nm border-0 bg-transparent p-0 text-text text-[11px] font-semibold max-w-full whitespace-nowrap overflow-hidden text-ellipsis hover:underline"
+        ? <Button className="nm border-0 bg-transparent p-0 text-text text-[11px] font-medium max-w-full whitespace-nowrap overflow-hidden text-ellipsis hover:underline"
             aria-label={`${name}: plug-ins`} onPress={() => act.openFx(id)}>{name}</Button>
-        : <span className="nm text-[11px] font-semibold max-w-full whitespace-nowrap overflow-hidden text-ellipsis">{name}</span>}
+        : <span className="nm text-[11px] font-medium max-w-full whitespace-nowrap overflow-hidden text-ellipsis">{name}</span>}
       {/* Every strip keeps the I/O and sends' room, so the faders' 0 dB lines up (R1). */}
       {t?.kind === "audio" ? <TrackIO t={t} /> : <div className="io-room h-[39px] flex-none" aria-hidden="true" />}
       {t?.kind === "audio" ? <Sends t={t} /> : <SendsRoom />}

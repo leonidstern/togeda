@@ -29,7 +29,7 @@ export function SignIn({ backTo = "here" }: { backTo?: string }) {
   const [msg, setMsg] = useState({ text: "", err: false });
   return (
     <section className="signin max-w-[360px] mx-auto mt-[10vh] flex flex-col gap-3 text-center">
-      <h1 className="m-0 text-[22px] font-bold">Make music together</h1>
+      <h1 className="m-0 text-[22px] font-medium">Make music together</h1>
       <p className="m-0 text-text2">Sign in to see your projects and the ones shared with you.</p>
       <Push id="google" className="!h-ctl-lg !bg-white !text-ink font-medium"
         onPress={async () => { const e = await signInWithGoogle(); if (e) setMsg({ text: e, err: true }); }}>{GOOGLE}Continue with Google</Push>
@@ -70,11 +70,11 @@ function ProjectCard({ c, filter, onAct }: { c: Card; filter: Filter; onAct: (a:
       onContextMenu={(e) => { e.preventDefault(); setMenu(true); }}>
       <div className="art h-[110px] max-[520px]:h-20 rounded-t-[10px] grid place-items-center"
         style={{ background: `linear-gradient(135deg, hsl(${hue(c.id)} 45% 34%), hsl(${hue(c.id) + 40} 45% 22%))` }}>
-        <span className="text-[34px] font-bold text-white/85">{(c.name[0] ?? "?").toUpperCase()}</span>
+        <span className="text-[34px] font-medium text-white/85">{(c.name[0] ?? "?").toUpperCase()}</span>
       </div>
       <div className="meta px-3 pt-2.5 pb-3 flex flex-col gap-1.5">
         <div className="flex items-center gap-1.5">
-          <h2 className="m-0 text-[13px] font-semibold flex-1 overflow-hidden text-ellipsis whitespace-nowrap">{c.name}</h2>
+          <h2 className="m-0 text-[13px] font-medium flex-1 overflow-hidden text-ellipsis whitespace-nowrap">{c.name}</h2>
           <MenuTrigger isOpen={menu} onOpenChange={setMenu}>
             <Button className="dots border-0 bg-transparent text-text2 rounded-[5px] h-ctl-sm px-1.5 text-[10px] tracking-[1px] hover:bg-white/8 data-pressed:bg-white/8"
               data-menu={c.id} aria-label={`More for ${c.name}`}>•••</Button>
@@ -93,7 +93,7 @@ function ProjectCard({ c, filter, onAct }: { c: Card; filter: Filter; onAct: (a:
         </p>
         <div className="people flex min-h-ctl-sm">
           {shown.map((n, i) => <Avatar key={i} name={n} title={n} color={personColor(n)} size={22} ring="var(--color-side)" className={i ? "-ml-[5px]" : ""} />)}
-          {c.people.length > 4 && <span className="avatar more -ml-[5px] size-[22px] rounded-full inline-grid place-items-center text-[10px] font-semibold bg-ctl text-text border-2 border-side">+{c.people.length - 4}</span>}
+          {c.people.length > 4 && <span className="avatar more -ml-[5px] size-[22px] rounded-full inline-grid place-items-center text-[10px] font-medium bg-ctl text-text border-2 border-side">+{c.people.length - 4}</span>}
         </div>
       </div>
     </article>
@@ -181,7 +181,7 @@ export function Projects({ initialMe, initialNote }: { initialMe: Me; initialNot
 export function Bar({ me }: { me: Me | null }) {
   return (
     <header id="bar" className="h-[52px] flex items-center gap-3 px-4 bg-toolbar border-b border-line shadow-[inset_0_-1px_0_rgba(255,255,255,0.04)]">
-      <span className="brand font-bold tracking-[0.3px]">DAW</span>
+      <span className="brand font-medium tracking-[0.3px]">DAW</span>
       <span className="flex-1" />
       {me && (
         <span id="who" className="flex items-center gap-2">

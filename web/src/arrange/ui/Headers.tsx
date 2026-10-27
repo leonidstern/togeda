@@ -58,7 +58,7 @@ function MasterRow({ r }: { r: Row }) {
       data-track="master" onClick={(e) => { if (!(e.target as HTMLElement).closest("button, input, [role=slider]")) act.selectTrack("master"); }}>
       <div className={strip} style={{ background: "#e5e5e7" }} />
       <div className="body flex-1 min-w-0 px-2 py-1.5 flex flex-row items-center gap-2">
-        <span className="name text-[12px] font-semibold whitespace-nowrap overflow-hidden text-ellipsis">Master</span>
+        <span className="name text-[12px] font-medium whitespace-nowrap overflow-hidden text-ellipsis">Master</span>
         <Volume id="master" db={db} /><span className={dbLabel}>{fmtDb(db)}</span>
       </div>
     </div>
@@ -77,7 +77,7 @@ function LaneRow({ r, t }: { r: Row; t: Track }) {
       <ToggleButton className={auditionBtn} data-audition={`${t.id}/${lane.id}`} isSelected={on} aria-label={`Audition ${lane.name}`}
         onChange={() => act.audition(`${t.id}/${lane.id}`)}><Icon name="playSm" /></ToggleButton>
       <span className="dot size-2 rounded-full flex-none" style={{ background: personColor(lane.by) }} />
-      <span className="lane-name text-[11px] font-semibold whitespace-nowrap">{lane.name}{lane.by ? ` · ${lane.by}` : ""}</span>
+      <span className="lane-name text-[11px] font-medium whitespace-nowrap">{lane.name}{lane.by ? ` · ${lane.by}` : ""}</span>
       <span className="lane-src flex-1 text-right text-text3 text-[10px] whitespace-nowrap overflow-hidden text-ellipsis">{lane.src}</span>
     </div>
   );
@@ -131,7 +131,7 @@ function useTrackDrag(app: ReturnType<typeof useApp>, rows: Row[], tracks: Track
 }
 
 // The before: box gives the small buttons a few more px to hit, without changing their look (C6).
-const tb = "tb relative before:absolute before:-inset-x-[2px] before:-inset-y-[3px] before:content-[''] w-6 flex-none h-[18px] border-0 rounded-[5px] p-0 bg-ctl text-[10px] font-semibold grid place-items-center";
+const tb = "tb relative before:absolute before:-inset-x-[2px] before:-inset-y-[3px] before:content-[''] w-6 flex-none h-[18px] border-0 rounded-[5px] p-0 bg-ctl text-[10px] font-medium grid place-items-center";
 
 /** The header's bottom edge: drag for this track's height, Option/Alt+drag for every track, double-click to reset (C5). */
 function HeightGrip({ id, h }: { id: string; h: number }) {
@@ -191,7 +191,7 @@ function TrackRow({ r, t, grab, dragging }: { r: Row; t: Track; grab: Grab; drag
           )}
           {renaming
             ? <RenameField name={t.name} onDone={(name) => { setRenaming(false); st.renaming = null; if (name) act.rename(t.id, name); }} />
-            : <span className={cx("name text-[12px] font-semibold whitespace-nowrap overflow-hidden text-ellipsis", t.mute && "text-text3")} data-rename={t.id}
+            : <span className={cx("name text-[12px] font-medium whitespace-nowrap overflow-hidden text-ellipsis", t.mute && "text-text3")} data-rename={t.id}
               title="Double-click to rename" onDoubleClick={() => { if (canEdit()) setRenaming(true); }}>{t.name}</span>}
           {t.lanes.length > 0 && <span className="chip text-[10px] bg-ctl rounded-lg px-1.5 py-px whitespace-nowrap">{t.lanes.length} take{t.lanes.length === 1 ? "" : "s"}</span>}
           {t.fx.length > 0 && (
@@ -231,7 +231,7 @@ export function RenameField({ name, onDone }: { name: string; onDone: (name: str
   const finish = (save: boolean) => { if (done.current) return; done.current = true; onDone(save && v.trim() ? v.trim().slice(0, 64) : null); };
   return (
     <input autoFocus value={v} aria-label="Track name" onChange={(e) => setV(e.target.value)} onFocus={(e) => e.target.select()}
-      className="w-[140px] text-[12px] font-semibold bg-lane border-0 rounded outline-2 outline-solid outline-accent"
+      className="w-[140px] text-[12px] font-medium bg-lane border-0 rounded outline-2 outline-solid outline-accent"
       onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") finish(true); if (e.key === "Escape") finish(false); }}
       onBlur={() => finish(true)} />
   );

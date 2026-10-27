@@ -92,7 +92,7 @@ export function Avatar({ name, color, size = 24, className, title, ring }: { nam
   return (
     <span
       title={title}
-      className={cx("avatar rounded-full inline-grid place-items-center font-semibold text-ink flex-none", className)}
+      className={cx("avatar rounded-full inline-grid place-items-center font-medium text-ink flex-none", className)}
       style={{ width: size, height: size, fontSize: size <= 22 ? 10 : 11, background: color, ...(ring ? { border: `2px solid ${ring}` } : {}) }}
     >{(name[0] ?? "?").toUpperCase()}</span>
   );
@@ -114,8 +114,8 @@ export function Sheet({ isOpen, onOpenChange, children, id, label, className, di
 }
 
 export const sheetBody = "px-5 pt-[18px] pb-4 flex flex-col gap-3.5";
-export const sheetH2 = "m-0 text-[15px] font-semibold";
-export const sheetH3 = "m-0 mb-1.5 text-[11px] font-semibold text-text2";
+export const sheetH2 = "m-0 text-[15px] font-medium";
+export const sheetH3 = "m-0 mb-1.5 text-[11px] font-medium text-text2";
 
 /** Help tag shown on hover or keyboard focus (in place of a title attribute). */
 export function Tip({ text, children }: { text: string; children: ReactElement }) {
@@ -158,7 +158,7 @@ export function Select({ value, options, onChange, label, prefix, small, invalid
         small ? "h-[18px] rounded-[4px] gap-1 pl-1 pr-0.5 bg-ctl text-[10px]" : "h-ctl rounded-md gap-1.5 pl-2 pr-1 bg-ctl-raised",
         invalid ? "text-red shadow-[inset_0_0_0_1px_var(--color-red)]" : "text-text")}>
         {prefix}
-        <SelectValue className={cx("lbl flex-1 whitespace-nowrap", small ? "min-w-0 overflow-hidden" : "font-semibold")} />
+        <SelectValue className={cx("lbl flex-1 whitespace-nowrap", small ? "min-w-0 overflow-hidden" : "font-medium")} />
         <Icon name="updown" className={cx("flex-none text-text2", small && "scale-75")} />
       </Button>
       <Popover offset={4} className={cx(menuPop, "min-w-(--trigger-width)")}>

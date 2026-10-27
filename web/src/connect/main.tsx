@@ -49,7 +49,7 @@ function Connect({ me }: { me: Me }) {
   const row = "flex items-center gap-2.5 rounded-lg bg-side px-3 py-2.5 text-left data-selected:shadow-[inset_0_0_0_2px_var(--color-accent)]";
   return (
     <section id="connect" className="max-w-[420px] mx-auto mt-[6vh] flex flex-col gap-3 text-center">
-      <h1 className="m-0 text-[22px] font-bold">Record {room || "this room"}</h1>
+      <h1 className="m-0 text-[22px] font-medium">Record {room || "this room"}</h1>
       <p className="m-0 text-text2">The jam is recorded into the project you pick. Everyone in the room gets its link to view and export; you can make them editors from Share.</p>
       <RadioGroup aria-label="Project" value={pick} onChange={setPick} className="flex flex-col gap-1.5">
         <Radio value="new" className={row}><span className="flex-1">New project</span></Radio>
@@ -90,7 +90,7 @@ const root = createRoot(document.getElementById("root")!);
 
 if (!valid) {
   root.render(<><Bar me={null} /><main className="max-w-[400px] mx-auto mt-[10vh] px-4 text-center">
-    <h1 className="m-0 mb-2 text-[22px] font-bold">Nothing to connect</h1>
+    <h1 className="m-0 mb-2 text-[22px] font-medium">Nothing to connect</h1>
     <p className="m-0 text-text2">Host a room in Session on your iPhone or iPad, then tap Connect with DAW in the Room screen.</p>
   </main></>);
 } else if (!(await signedIn())) {

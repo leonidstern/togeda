@@ -29,7 +29,7 @@ function Person({ color, initial, name, sub, children }: { color: string; initia
   return (
     <div className="person flex gap-2.5 items-center py-[5px]">
       {initial === "@"
-        ? <span className="avatar size-6 rounded-full inline-grid place-items-center text-[11px] font-semibold flex-none bg-ctl text-text">@</span>
+        ? <span className="avatar size-6 rounded-full inline-grid place-items-center text-[11px] font-medium flex-none bg-ctl text-text">@</span>
         : <Avatar name={initial} color={color} />}
       <span className="flex-1 min-w-0 flex flex-col">
         <span className="overflow-hidden text-ellipsis whitespace-nowrap">{name}</span>

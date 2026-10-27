@@ -9,7 +9,7 @@ import type { Track } from "../model";
 import { useApp } from "./ctx";
 import { RECORDING } from "../features";
 
-const lbl = "text-text3 text-[9px] font-semibold w-[18px] flex-none";
+const lbl = "text-text3 text-[9px] font-medium w-[18px] flex-none";
 
 export function TrackIO({ t }: { t: Track }) {
   const { model, act, canEdit, rec } = useApp();

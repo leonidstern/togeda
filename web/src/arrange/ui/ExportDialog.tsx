@@ -112,7 +112,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
   return (
     <Sheet isOpen onOpenChange={(open) => { if (!open) { abort.current?.abort(); onClose(); } }} id="export-dialog" label="Export" dismissable={false}
       className="w-[520px] px-5 pt-[18px] pb-4">
-      <h2 className="m-0 mb-3 text-[15px] font-semibold text-center">Export</h2>
+      <h2 className="m-0 mb-3 text-[15px] font-medium text-center">Export</h2>
       {seg("kind", [["stems", "Stems for Mixing"], ["mix", "Mix for Mastering"], ["project", "DAW Project"]], opts.kind)}
       <p className={cx(sub, "mt-1.5 mb-2.5")}>{stems
         ? "One ZIP: a WAV per track from bar 1, all the same length, mono tracks as mono files, plus the reference mix and Session info.txt."

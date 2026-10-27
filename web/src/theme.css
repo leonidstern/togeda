@@ -119,6 +119,8 @@
 @layer base {
   html, body { margin: 0; }
   body { background: var(--color-bg); color: var(--color-text); font: 13px/1.35 var(--font-sans); -webkit-font-smoothing: antialiased; }
+  /* Leo: Regular by default, Medium at most, never Semibold or Bold. */
+  b, strong, th { font-weight: 500; }
   button { cursor: default; }
   button:disabled { opacity: 0.4; }
   svg.stroke, .stroke { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }

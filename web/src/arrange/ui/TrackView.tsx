@@ -26,7 +26,7 @@ const STATUS: Record<string, string> = {
   limit: "Too many plug-ins",
 };
 const label = "text-text2 text-right whitespace-nowrap";
-const head = "text-[11px] font-semibold text-text2";
+const head = "text-[11px] font-medium text-text2";
 
 /** The header's right side in Track View: DAW Bridge's state and what to do about it. */
 export function BridgeStatus() {
@@ -226,7 +226,7 @@ function Card({ t, s, i, status }: { t: Track; s: FxSlot; i: number; status: Slo
           {/* Live's device switch: a filled square while on, an outline while off. */}
           <i className={cx("block size-2.5", s.bypass ? "shadow-[inset_0_0_0_1.5px_var(--color-text3)]" : "bg-accent", !ok && !s.bypass && "opacity-50")} />
         </Button>
-        <span className="nm text-[11px] font-semibold truncate flex-1 min-w-0">{s.name}</span>
+        <span className="nm text-[11px] font-medium truncate flex-1 min-w-0">{s.name}</span>
         {s.bypass && <span className="text-[10px] leading-[14px] px-1 border border-sel text-text2 flex-none">Off</span>}
         {pic?.approx && <span className="text-[10px] leading-[14px] px-1 border border-sel text-text2 flex-none" title="The picture is a sketch from the plug-in's settings">approx.</span>}
         <MenuTrigger>

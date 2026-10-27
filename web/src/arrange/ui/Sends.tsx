@@ -37,7 +37,7 @@ export function Sends({ t }: { t: Track }) {
             <SendKnob track={t.id} ret={r.id} db={db} label={`Send ${letter} (${r.name})`} />
             <ToggleButton data-send-pre={`${t.id}|${r.id}`} isSelected={pre} isDisabled={!canEdit()}
               aria-label={`Send ${letter} pre-fader`} onChange={(on) => act.sendPre(t.id, r.id, on)}
-              className="relative before:absolute before:-inset-x-[2px] before:-inset-y-[3px] before:content-[''] w-[18px] h-3 border-0 rounded-[3px] p-0 text-[9px] leading-3 font-semibold bg-transparent text-text3 data-selected:bg-accent data-selected:text-white disabled:opacity-40">
+              className="relative before:absolute before:-inset-x-[2px] before:-inset-y-[3px] before:content-[''] w-[18px] h-3 border-0 rounded-[3px] p-0 text-[9px] leading-3 font-medium bg-transparent text-text3 data-selected:bg-accent data-selected:text-white disabled:opacity-40">
               {letter}
             </ToggleButton>
             <span className="text-[8px] leading-[10px] text-text3 tabular-nums whitespace-nowrap">{db <= -60 ? "off" : Math.round(db)}</span>

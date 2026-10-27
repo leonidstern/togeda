@@ -33,7 +33,7 @@ export function Toolbar() {
         <Icon name="sidebar" size={20} />
       </Tool>
       <div className="title flex flex-col w-40 min-w-12 shrink leading-[1.2]">
-        <span id="project-name" className="font-semibold whitespace-nowrap overflow-hidden text-ellipsis">{app.projectName()}</span>
+        <span id="project-name" className="font-medium whitespace-nowrap overflow-hidden text-ellipsis">{app.projectName()}</span>
         <SyncStatus />
       </div>
       <Seg role="group" aria-label="Transport">
@@ -59,11 +59,11 @@ export function Toolbar() {
       </Seg>
       <div className="lcd flex items-center h-ctl rounded-[7px] bg-lane shadow-[inset_0_0_0_1px_var(--color-seg)] px-1">
         <Tip text="Position: click to switch bars and time"><Button id="position"
-          className="lbl h-seg min-w-[92px] border-0 bg-transparent text-text font-semibold text-[15px] tracking-[0.4px]" onPress={act.toggleClock} /></Tip>
+          className="lbl h-seg min-w-[92px] border-0 bg-transparent text-text font-medium text-[15px] tracking-[0.4px]" onPress={act.toggleClock} /></Tip>
         <span className="w-px h-4 bg-seg" />
         <label className="cap flex items-baseline gap-1 px-2 text-text2"><Tempo /><span className="text-[11px]">BPM</span></label>
         <span className="w-px h-4 bg-seg" />
-        <span id="sig" className="lbl px-2 font-semibold">{model.sig().join("/")}</span>
+        <span id="sig" className="lbl px-2 font-medium">{model.sig().join("/")}</span>
       </div>
       {/* A neutral pop-up button as on the Mac: blue is for what is on or selected. */}
       <Select id="snap" className="flex-none" label="Snap value" value={st.snap} onChange={act.setSnap} options={SNAP}
@@ -73,7 +73,7 @@ export function Toolbar() {
         {people.slice(0, 5).map(([k, p], i) => (
           <Avatar key={k} name={p.user} title={`${p.user}${k === sync.me ? " (you)" : ""}`} color={PEOPLE[p.colorIdx % 12]} ring="var(--color-toolbar)" className={i ? "-ml-1.5" : ""} />
         ))}
-        {people.length > 5 && <span className="avatar -ml-1.5 size-6 rounded-full grid place-items-center text-[11px] font-semibold bg-ctl text-white border-2 border-toolbar">+{people.length - 5}</span>}
+        {people.length > 5 && <span className="avatar -ml-1.5 size-6 rounded-full grid place-items-center text-[11px] font-medium bg-ctl text-white border-2 border-toolbar">+{people.length - 5}</span>}
       </span>
       <AudioMenu />
       <Tip text={`Track View: the selected track and its plug-ins (${keyLabel("Shift+Tab")})`}><ToolToggle id="fx-toggle" isSelected={st.fx && !st.mixer} onChange={act.toggleFx}>Plug-ins</ToolToggle></Tip>
@@ -128,6 +128,6 @@ function Tempo() {
   const { model, act } = useApp();
   return (
     <ScrubField id="bpm" label="Tempo in BPM" value={model.bpm()} digits={2} min={20} max={999} step={1} fine={0.01}
-      className="w-[54px] border-0 bg-transparent text-text font-semibold text-[13px] text-right outline-none" onSet={(v) => void act.setTempo(v)} />
+      className="w-[54px] border-0 bg-transparent text-text font-medium text-[13px] text-right outline-none" onSet={(v) => void act.setTempo(v)} />
   );
 }
