@@ -18,6 +18,12 @@ export const lane = z.object({ name: z.string(), by: z.string(), src: z.string()
 /** A send to a return: [dB, pre-fader]. */
 export const send = z.tuple([finite, z.optional(z.unknown())]);
 export const marker = z.object({ tick: z.number().check(z.gte(0)), name: z.string() });
+/** A Project Audio file everyone in the project sees, and the folders they sit in (Leo 2026-10-27). */
+export const file = z.object({
+  name: z.string(), frames: z.number().check(z.gte(0)), folder: z.nullable(z.string()),
+  by: z.string(), at: z.number(), deleted: z.optional(z.boolean()),
+});
+export const folder = z.object({ name: z.string(), pos: z.number() });
 export const paramInfo = z.array(z.object({ id: z.string(), name: z.string(), unit: z.string(), text: z.string() }));
 export const legacyFx = z.array(z.object({
   key: z.string(), plugin: z.string(), name: z.string(), vendor: z.string(), format: z.string(),
