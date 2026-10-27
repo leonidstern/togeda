@@ -1,6 +1,6 @@
-// The update bar (src/update.ts): a newer build shows "A new version" with
-// Later and Reload; a page the services turn away (version.json protocol,
-// relay close 4426, api 426) shows "Reload to keep working" for good.
+// The update bar (src/update.ts): a newer build shows "New version is ready"
+// with Reload; a page the services turn away (version.json protocol, relay
+// close 4426, api 426) shows "Reload to keep working".
 // No services needed: the relay and api are stood in for.
 // Usage: pnpm build && pnpm preview & node scripts/update-e2e.mjs http://localhost:4173/ [screenshot dir]
 import { randomUUID } from "node:crypto";
@@ -25,7 +25,7 @@ async function open({ version, relayClose, api426 } = {}) {
 const bar = (page) => page.$eval("#update-bar", (el) => ({ state: el.dataset.state, text: el.textContent })).catch(() => null);
 const focus = (page) => page.evaluate(() => dispatchEvent(new Event("focus")));
 
-// A newer build: the bar, Later hides it, a reload loads the new page.
+// A newer build: the bar, and Reload loads the new page.
 {
   const own = await open();
   const build = await own.$eval('meta[name="togeda-build"]', (m) => m.content);
@@ -38,20 +38,13 @@ const focus = (page) => page.evaluate(() => dispatchEvent(new Event("focus")));
   const page = await open({ version: { build: "000000000000", protocol: 1 } });
   await focus(page);
   await page.waitForSelector("#update-bar[data-state=new]", { timeout: 5000 });
-  check(true, "newer build: bar shows");
+  check((await bar(page)).text.startsWith("New version is ready"), "newer build: bar shows");
   if (shots) await page.screenshot({ path: `${shots}/update-new.png`, clip: { x: 0, y: 0, width: 1440, height: 84 } });
-  await page.click("#update-bar [data-later]");
-  check((await bar(page)) === null, "Later hides it");
-  await page.close();
-
-  const again = await open({ version: { build: "000000000000", protocol: 1 } });
-  await focus(again);
-  await again.waitForSelector("#update-bar[data-state=new]");
-  const nav = again.waitForEvent("framenavigated");
-  await again.click("#update-bar [data-reload]");
+  const nav = page.waitForEvent("framenavigated");
+  await page.click("#update-bar [data-reload]");
   await nav;
   check(true, "Reload reloads the page");
-  await again.close();
+  await page.close();
 }
 
 // Pages the services turn away.
@@ -63,8 +56,7 @@ for (const [what, opts] of [
   const page = await open(opts);
   await focus(page);
   const ok = await page.waitForSelector("#update-bar[data-state=reload]", { timeout: 8000 }).then(() => true, () => false);
-  check(ok, `${what}: "Reload to keep working"`);
-  check(!(await page.$("#update-bar [data-later]")), `${what}: no Later`);
+  check(ok && (await bar(page)).text.includes("Reload to keep working"), `${what}: "Reload to keep working"`);
   if (ok && shots && opts.relayClose) await page.screenshot({ path: `${shots}/update-reload.png`, clip: { x: 0, y: 0, width: 1440, height: 84 } });
   await page.close();
 }

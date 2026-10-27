@@ -4,10 +4,10 @@
 //
 // - A newer build: /version.json (vite.config.ts) is checked every 5 minutes,
 //   when the tab comes back and when the network does. Its build id differs
-//   from this page's togeda-build meta: "new", the bar can be put off.
+//   from this page's togeda-build meta: "new".
 // - A page the services no longer work with: version.json's protocol differs,
 //   the relay closes with 4426, the api answers 426, or a lazy file of this
-//   build is gone. "reload", the bar stays.
+//   build is gone. "reload".
 //
 // Reloading first writes every edit to IndexedDB (onBeforeReload), so nothing
 // typed is lost: unsent edits go out after the reload, and the project opens
@@ -22,24 +22,17 @@ const CHECK_MS = 5 * 60_000;
 export type UpdateState = "new" | "reload" | null;
 let state: UpdateState = null;
 let latest = "";
-let putOff = "";
 export const updates = signal();
 
 /** What the bar shows: a newer build, a page that must reload, or nothing. */
 export function updateState(): UpdateState {
-  return state === "new" && putOff === latest ? null : state;
+  return state;
 }
 
 /** The services turned this page away (or its files are gone): only a reload helps. */
 export function needReload(): void {
   if (state === "reload") return;
   state = "reload";
-  updates.bump();
-}
-
-/** Later: hides the bar until a build newer than this one. */
-export function putOffUpdate(): void {
-  putOff = latest;
   updates.bump();
 }
 

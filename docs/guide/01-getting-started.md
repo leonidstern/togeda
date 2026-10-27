@@ -45,16 +45,16 @@ scroll.
 ## When Togeda updates
 
 When a new version of Togeda comes out while a project is open, a bar under
-the toolbar says so. Choose **Reload** when it suits you: the project opens
-again where you were, with all your changes. **Later** hides the bar until the
-next version. Togeda never reloads by itself, so playback and an export are
-never cut off; if one is running, Reload asks first.
+the toolbar says **New version is ready**. Choose **Reload** when it suits
+you: the project opens again where you were, with all your changes. Togeda
+never reloads by itself, so playback and an export are never cut off; if one
+is running, Reload asks first.
 
 ![The update bar](images/update-bar.png)
 
 Now and then an update changes how Togeda talks to its servers. Then the bar
-says **Reload to keep working** and has no Later: the page can't save changes
-until you reload. Nothing is lost, as your changes wait on your computer and
+adds **Reload to keep working**: the page can't save changes until you
+reload. Nothing is lost, as your changes wait on your computer and
 are sent after the reload.
 
 ## Add audio
