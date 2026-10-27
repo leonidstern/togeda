@@ -40,7 +40,7 @@
 
 namespace daw {
 
-constexpr int kBridgeLinks = 16;
+constexpr int kBridgeLinks = 64;          // tracks, returns and the Master with plug-ins (0.8 MB each)
 constexpr int kBridgeBlock = 1024;        // frames per send block
 constexpr int kBridgeSlots = 32;          // send ring blocks (0.68 s at 48 kHz)
 constexpr int kBridgeRet = 1 << 16;       // return ring frames (1.37 s at 48 kHz)

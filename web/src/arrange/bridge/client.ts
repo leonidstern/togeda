@@ -8,15 +8,18 @@
 
 import type { DawArrange } from "../engine";
 import { fxState, loadFxState } from "../fxstates";
-import { fxOff, type FxParamInfo, type FxSlot, type Model } from "../model";
+import { fxOff, type FxParamInfo, type FxSlot, type Model, type Track } from "../model";
 import { catalogSeen } from "./catalog";
 import type { BridgeMessage } from "./messages";
 import type { FromWorker, LinkStats, ToWorker } from "./worker";
 
 const PORT = 47800;
 const URLS = [`wss://127.0.0.1:${PORT}/v1`, `ws://127.0.0.1:${PORT}/v1`];
-const LINKS = 16;              // daw::kBridgeLinks
+export const LINKS = 64;       // daw::kBridgeLinks
 const STORE = "daw.bridge";    // pairing for this origin: { id, token }
+const RENDER = "render:";      // track id prefix of render chains (render())
+const RENDER_BLOCK = 4096;     // frames per block (bridge kMaxFrames)
+const RENDER_AHEAD = 16;       // blocks in flight: the bridge queues whatever it is sent
 
 /** tags: what the plug-in says it is ("Fx|EQ", "audio-effect|delay"), "|" between. */
 export type PluginInfo = { id: string; format: string; name: string; vendor: string; version: string; category: string; tags?: string };
@@ -31,6 +34,19 @@ export type Level = { epoch: number; pos: number; frames: number; in: number; ou
 /** def: the default, 0..1, when the plug-in says. */
 export type Param = { i: number; id: string; name: string; unit: string; v: number; text: string; steps: number; def?: number };
 export type BridgeState = "off" | "connecting" | "unreachable" | "pairing" | "ready";
+/** render(): the track's dry audio comes in through read() and its processed audio goes out through write(). */
+export type RenderOptions = {
+  /** Dry input at stream positions pos .. pos + n (position 0 is the first frame rendered). */
+  read(pos: number, n: number): [Float32Array, Float32Array] | Promise<[Float32Array, Float32Array]>;
+  /** Processed audio at the same positions, the chain's latency already taken out. Called in order. */
+  write(pos: number, left: Float32Array, right: Float32Array): void | Promise<void>;
+  /** Frames of silence fed in after the input, so reverbs and delays ring out (default 2 s). */
+  tail?: number;
+  /** Timeline frame of position 0, and the tempo, for tempo-synced plug-ins. */
+  timeline?: number; bpm?: number; sigNum?: number; sigDen?: number;
+  signal?: AbortSignal;
+  onProgress?(done: number): void;
+};
 export type BridgePlace = { id: string; name: string };
 export type BridgeEntry = { name: string; dir?: boolean; size?: number };
 
@@ -83,6 +99,9 @@ export class BridgeClient {
   private nextReq = 1;
   private waiting = new Map<number, { ok: (m: BridgeMessage) => void; fail: (e: Error) => void }>();
   private adding: ((id: string | null) => void) | null = null;
+  private model: Model | null = null;        // the project as last synced, for render()
+  private nextRender = 1;
+  private renders = new Map<string, { chain(m: Extract<BridgeMessage, { t: "chain" }>): void; block(d: ArrayBuffer): void; fail(e: Error): void }>();
 
   /** Call once the engine has loaded. */
   attach(mod: DawArrange) {
@@ -147,8 +166,13 @@ export class BridgeClient {
       this.waiting.clear();
       this.adding?.(null);
       this.adding = null;
+      for (const r of [...this.renders.values()]) r.fail(new Error("Togeda Bridge closed the connection."));
       this.syncLinks();
       return this.change(undefined, was === "off" ? "" : "Togeda Bridge closed the connection. Tracks play without their plug-ins.");
+    }
+    if (m.type === "rendered") {
+      for (const r of this.renders.values()) r.block(m.data); // each render takes only its own stream
+      return;
     }
     if (m.type === "stats") {
       this.linkStats = m.links;
@@ -156,6 +180,11 @@ export class BridgeClient {
       return this.onChange();
     }
     const msg = m.msg;
+    // Render chains (render()) are the page's own business: only their chain status matters.
+    if ("track" in msg && typeof msg.track === "string" && msg.track.startsWith(RENDER)) {
+      if (msg.t === "chain") this.renders.get(msg.track)?.chain(msg);
+      return;
+    }
     switch (msg.t) {
       case "hello": {
         this.nonce = msg.nonce;
@@ -227,7 +256,7 @@ export class BridgeClient {
       case "stats":
         this.bridgeStats = { cpu: msg.cpu, net: msg.net, tracks: msg.tracks };
         for (const t of msg.tracks) {
-          if (t.load <= 0) continue; // stopped: keep the last playing figure
+          if (t.load <= 0 || t.track.startsWith(RENDER)) continue; // stopped: keep the last playing figure
           for (const s of t.slots ?? []) {
             const k = `${t.track}|${s.key}`, was = this.slotLoad.get(k);
             this.slotLoad.set(k, was === undefined ? s.load : was * 0.6 + s.load * 0.4);
@@ -311,10 +340,32 @@ export class BridgeClient {
   /** Sends changed chains to the bridge. Call after model changes. */
   sync(model: Model, project: string, projectName: string) {
     this.lastSync = [model, project, projectName];
+    this.model = model;
+    this.project = { id: project, name: projectName };
     if (this.state !== "ready") return;
+    // Engine links first: the Master, then returns, then tracks, so with more
+    // plug-in tracks than links the last tracks play dry, never the whole mix.
+    // Only chains with a link run on the bridge; the others show "plays without".
+    const master = model.masterTrack()?.id;
+    const rank = (t: Track) => (t.id === master ? 0 : t.kind === "return" ? 1 : 2);
+    const fx = model.fxTracks().filter((t) => t.fx.length).sort((a, b) => rank(a) - rank(b));
+    const has = new Set(fx.slice(0, LINKS).map((t) => t.id));
+    let changed = false;
+    for (const id of [...this.links.keys()]) if (!has.has(id)) { this.links.delete(id); changed = true; }
+    const used = new Set(this.links.values());
+    const free = [...Array(LINKS).keys()].filter((i) => !used.has(i));
+    for (const t of fx) {
+      if (this.links.has(t.id)) continue;
+      const k = free.shift();
+      if (k === undefined) break;
+      this.links.set(t.id, k);
+      changed = true;
+    }
+    if (changed) this.post({ type: "links", tracks: Object.fromEntries(this.links) });
+    this.unlinked = new Set(fx.filter((t) => !this.links.has(t.id)).map((t) => t.id));
     const want = new Map<string, string>();
-    for (const t of model.fxTracks()) { // returns and the Master run plug-ins too (ENG-24)
-      if (!t.fx.length) continue;
+    for (const t of fx) {
+      if (!this.links.has(t.id)) continue;
       const sig = JSON.stringify(t.fx.map((s) => [s.key, s.plugin, fxOff(t, s)])); // off with its rack too
       want.set(t.id, sig);
       if (this.sent.get(t.id) === sig) continue;
@@ -344,19 +395,115 @@ export class BridgeClient {
       this.chains.delete(id);
     }
     this.sent = want;
-    // Engine links for every track with a chain; free ones are reused.
-    let changed = false;
-    for (const id of [...this.links.keys()]) if (!want.has(id)) { this.links.delete(id); changed = true; }
-    for (const id of want.keys()) {
-      if (this.links.has(id)) continue;
-      const used = new Set(this.links.values());
-      const k = [...Array(LINKS).keys()].find((i) => !used.has(i));
-      if (k === undefined) break; // more plug-in tracks than links: the rest play dry
-      this.links.set(id, k);
-      changed = true;
-    }
-    if (changed) this.post({ type: "links", tracks: Object.fromEntries(this.links) });
     this.syncLinks();
+  }
+
+  /** A track with plug-ins that plays without them: every engine link is taken (LINKS). */
+  noLink(trackId: string): boolean { return this.unlinked.has(trackId); }
+  private unlinked = new Set<string>();
+  private project = { id: "", name: "" };
+
+  /** Renders a track's, return's or Main's plug-in chain offline: Togeda Bridge
+   *  loads its own copy of the chain (the project's plug-ins and settings) and
+   *  runs blocks through it as fast as the plug-ins go. Live playback and open
+   *  plug-in windows carry on. Without plug-ins (or with all of them off) the
+   *  input comes back as it went in, Bridge or not. Rejects with a message that
+   *  names the plug-in when one isn't installed or doesn't load. */
+  async render(trackId: string, frames: number, o: RenderOptions): Promise<{ latency: number }> {
+    const t = this.model?.fxTracks().find((x) => x.id === trackId);
+    const tail = Math.max(0, Math.round(o.tail ?? 2 * 48000)), total = frames + tail;
+    const input = async (pos: number, n: number): Promise<[Float32Array, Float32Array]> => {
+      const l = new Float32Array(n), r = new Float32Array(n);
+      const k = Math.min(n, frames - pos);
+      if (k > 0) {
+        const [a, b] = await o.read(pos, k);
+        l.set(a.subarray(0, k)); r.set(b.subarray(0, k));
+      }
+      return [l, r];
+    };
+    if (!t || !t.fx.some((s) => !fxOff(t, s))) {
+      for (let pos = 0; pos < total; pos += RENDER_BLOCK) {
+        if (o.signal?.aborted) throw new Error("Render cancelled.");
+        const n = Math.min(RENDER_BLOCK, total - pos), [l, r] = await input(pos, n);
+        await o.write(pos, l, r);
+        o.onProgress?.(pos + n);
+      }
+      return { latency: 0 };
+    }
+    if (this.state !== "ready") throw new Error("Togeda Bridge isn't connected, so these plug-ins can't render.");
+
+    const id = `${RENDER}${this.nextRender++}:${trackId}`;
+    const inbox: ArrayBuffer[] = [];
+    let wake: (() => void) | null = null, failed: Error | null = null, stream = -1;
+    let loaded: { ok(m: { stream: number; latency: number }): void; no(e: Error): void } | null = null;
+    const fail = (e: Error) => { failed ??= e; wake?.(); loaded?.no(e); };
+    this.renders.set(id, {
+      chain: (m) => {
+        const bad = m.slots.filter((x) => x.status !== "ok" && x.status !== "loading");
+        if (bad.length) return fail(new Error(bad.map((x) => `${x.name ?? x.plugin}: ${x.status === "failed" ? `didn't load (${x.error ?? ""})` : x.status === "missing" ? "not installed" : x.status === "limit" ? "too many plug-ins open" : x.status}`).join("; ")));
+        if (m.slots.every((x) => x.status === "ok")) loaded?.ok({ stream: m.stream, latency: m.latency });
+      },
+      block: (d) => { if (new DataView(d).getUint16(2, true) === stream) { inbox.push(d); wake?.(); } },
+      fail,
+    });
+    const abort = () => fail(new Error("Render cancelled."));
+    o.signal?.addEventListener("abort", abort);
+    try {
+      // Settings stored by hash come from the bucket first (fxstates.ts).
+      const states = await Promise.all(t.fx.map((s) =>
+        s.stateHash ? loadFxState(this.project.id, s.stateHash).then((b64) => b64 ?? s.state) : Promise.resolve(s.state)));
+      const ready = await new Promise<{ stream: number; latency: number }>((ok, no) => {
+        const timer = setTimeout(() => no(new Error("Togeda Bridge took too long to load the plug-ins.")), 120_000);
+        loaded = { ok: (v) => { clearTimeout(timer); ok(v); }, no: (e) => { clearTimeout(timer); no(e); } };
+        if (failed) return loaded.no(failed);
+        this.send({ t: "chain", track: id, trackName: `${t.name} (render)`, project: this.project.id, projectName: this.project.name, rate: 48000,
+          slots: t.fx.map((s: FxSlot, i) => ({ key: s.key, plugin: s.plugin, bypass: fxOff(t, s), state: states[i], by: s.by, params: s.params })) });
+      });
+      loaded = null;
+      stream = ready.stream;
+      this.post({ type: "render", stream, on: true });
+      const end = total + ready.latency;  // the last `latency` frames come out after that much more input
+      let sent = 0, got = 0;
+      const next = () => new Promise<ArrayBuffer>((ok, no) => {
+        const take = () => {
+          if (failed) return no(failed);
+          const d = inbox.shift();
+          if (d) return ok(d);
+          const timer = setTimeout(() => fail(new Error("Togeda Bridge stopped sending audio back.")), 30_000);
+          wake = () => { clearTimeout(timer); wake = null; take(); };
+        };
+        take();
+      });
+      while (got < total) {
+        while (sent < end && sent - got < RENDER_AHEAD * RENDER_BLOCK) {
+          if (failed) throw failed;
+          const n = Math.min(RENDER_BLOCK, end - sent), [l, r] = await input(sent, n);
+          const data = new ArrayBuffer(64 + n * 8), dv = new DataView(data);
+          dv.setUint8(0, 1); dv.setUint8(1, 2); dv.setUint16(2, stream, true);
+          dv.setInt32(4, 1, true); dv.setInt32(8, sent, true); dv.setInt32(12, n, true);
+          dv.setInt32(16, 1, true); // playing
+          dv.setInt32(20, o.sigNum ?? 4, true); dv.setInt32(24, o.sigDen ?? 4, true);
+          dv.setFloat64(32, (o.timeline ?? 0) + sent, true); dv.setFloat64(40, o.bpm ?? 120, true);
+          const audio = new Float32Array(data, 64, n * 2);
+          audio.set(l); audio.set(r, n);
+          this.worker?.postMessage({ type: "block", data } satisfies ToWorker, [data]);
+          sent += n;
+        }
+        const d = await next(), dv = new DataView(d);
+        const pos = dv.getInt32(8, true), n = dv.getInt32(12, true);
+        if (pos !== got) throw new Error("Togeda Bridge sent audio out of order.");
+        const audio = new Float32Array(d, 64, n * 2), keep = Math.min(n, total - pos);
+        if (keep > 0) await o.write(pos, audio.slice(0, keep), audio.slice(n, n + keep));
+        got = pos + n;
+        o.onProgress?.(Math.min(got, total));
+      }
+      return { latency: ready.latency };
+    } finally {
+      o.signal?.removeEventListener("abort", abort);
+      this.renders.delete(id);
+      if (stream >= 0) this.post({ type: "render", stream, on: false });
+      this.send({ t: "unchain", track: id });
+    }
   }
 
   // Collaborators' parameter changes reach running plug-ins as they happen.

@@ -12,6 +12,12 @@ authenticates with an HMAC of a shared token.
 | Windows app (VST3, CLAP; own updater) | `bridge/src/win` |
 | Headless build for tests and CI | `bridge/src/headless` |
 
+Offline rendering (exports, Commit) goes through `bridge.render()` in
+`web/src/arrange/bridge/client.ts`: Togeda Bridge loads its own copy of the
+track's chain (track id `render:<n>:<track>`) and the page streams blocks
+through it on the live protocol, as fast as the plug-ins go, with the
+chain's latency taken out. Live playback keeps its own chain.
+
 ## Build
 
 ```sh

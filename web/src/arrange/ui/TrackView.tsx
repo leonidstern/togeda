@@ -10,7 +10,7 @@ import { useRef, useState, type ReactNode } from "react";
 import { Button, Dialog, DialogTrigger, Menu, MenuItem, MenuTrigger, Popover } from "react-aria-components";
 import { Checkbox, cx, fieldClass, Push, Select } from "../../ui/kit";
 import { catalogOn, setCatalogOn } from "../bridge/catalog";
-import type { Param, PluginInfo, SlotStatus } from "../bridge/client";
+import { LINKS, type Param, type PluginInfo, type SlotStatus } from "../bridge/client";
 import { macroValue, newId, type FxRack, type FxSlot, type Track } from "../model";
 import { keyLabel } from "../keys";
 import { Knob } from "./Knob";
@@ -414,8 +414,9 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
   const picked = st.fxSel.includes(s.key);
   const ready = bridge.state === "ready";
   const ok = ready && status?.status === "ok";
-  const warn = ready && !!status && status.status !== "ok" && status.status !== "loading";
+  const warn = ready && (bridge.noLink(t.id) || (!!status && status.status !== "ok" && status.status !== "loading"));
   const badge = !ready ? "Plays without it: Togeda Bridge isn't running"
+    : bridge.noLink(t.id) ? `Plays without it: Togeda runs plug-ins on ${LINKS} tracks at most`
     : !status ? "" : status.status === "ok" ? status.warning ?? ""
     : status.status === "failed" ? `Didn't load: ${status.error ?? ""}` : `${STATUS[status.status] ?? status.status}${status.status === "loading" ? "" : " · plays without it"}`;
   const pk = `${t.id}|${s.key}`;
