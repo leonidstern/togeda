@@ -317,6 +317,9 @@ try {
     await b.next((m) => (m.t === "param" && m.key === "b" && m.v === 0.25) || m.t === "error");
     b.send({ t: "meter", track: "t1", key: "a", on: true });
     b.send({ t: "meter", track: "t1", key: "b", on: true });
+    // Audio can overtake text: the pong says the meters are on before the first block.
+    b.send({ t: "ping", at: 2 });
+    await b.next((m) => m.t === "pong" && m.at === 2);
     await stream(b, chain.stream, 6, 0, dc, dc.l.length - 2000);
     const win = { a: [], b: [] };
     while (win.b.filter((w) => w[0] === 6).length < 8) {
@@ -333,7 +336,7 @@ try {
     b.send({ t: "meter", track: "t1", key: "a", on: false });
     b.send({ t: "meter", track: "t1", key: "b", on: false });
     b.send({ t: "ping", at: 1 });
-    await b.msg("pong");
+    await b.next((m) => m.t === "pong" && m.at === 1);
     await stream(b, chain.stream, 7, 0, dc, dc.l.length - 2000);
     const quiet = await b.next((x) => x.t === "levels" && x.slots.some((sl) => sl.w.some((w) => w[0] === 7)), false, 600).catch(() => null);
     ok(!quiet, "no levels once the page turns the meters off");
