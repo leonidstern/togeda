@@ -9,7 +9,7 @@ const src = readFileSync(new URL("../src/arrange/tempo.ts", import.meta.url), "u
 const { code } = await transformWithEsbuild(src, "tempo.ts", { loader: "ts", format: "esm" });
 const tmp = new URL("./.tempo-test.mjs", import.meta.url);
 writeFileSync(tmp, code);
-const { bpmFromName, bpmFromAcid, bpmFromLoop, guessTempo } = await import(tmp.href);
+const { bpmFromName, bpmFromAcid, bpmFromAcidFile, bpmFromLoop, guessTempo } = await import(tmp.href);
 rmSync(tmp);
 
 let failed = 0;
@@ -90,6 +90,7 @@ function wav(acid) {
 const acid = (flags, bpm) => { const b = new Uint8Array(24), v = new DataView(b.buffer); v.setUint32(0, flags, true); v.setFloat32(20, bpm, true); return b; };
 ok("ACID chunk tempo", bpmFromAcid(wav(acid(0, 96))) === 96);
 ok("ACID one-shot has no tempo", bpmFromAcid(wav(acid(1, 96))) === null);
+ok("ACID tempo from a file, reading only its headers", (await bpmFromAcidFile(new Blob([wav(acid(0, 96))]))) === 96 && (await bpmFromAcidFile(new Blob([wav(acid(1, 96))]))) === null);
 ok("no ACID chunk", bpmFromAcid(wav(null)) === null);
 
 const x = loop(92, 4);

@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "react-aria-components";
 import { Checkbox, cx, Push, Seg, Sheet } from "../../ui/kit";
 import { writeDawproject } from "../dawproject/write";
-import { download, exportFileName, fmtDb, missingAudio, pack, releaseExport, render, stemNames, stemSkip, withPlugins, type ExportContext, type ExportOptions } from "../export";
+import { download, exportFileName, fmtDb, missingAudio, pack, rangeLabel, rangeTicks, releaseExport, render, stemNames, stemSkip, withPlugins, type ExportContext, type ExportOptions } from "../export";
 import { RATE } from "../media";
 import { holdReload } from "../../update";
 
@@ -31,7 +31,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     }));
   });
   const [opts, setOpts] = useState<ExportOptions>(() => ({
-    kind: "stems", mode: "mixing", format: "int24",
+    kind: "stems", mode: "mixing", format: "int24", range: "song",
     tracks: tracks.filter((t) => !t.mute).map((t) => t.id), notes: lastNotes, gainDb: new Map(),
   }));
   const [missing, setMissing] = useState(() => missingAudio(model, media));
@@ -45,6 +45,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
   useEffect(() => stage === "running" ? holdReload("An export") : undefined, [stage]);
 
   const stems = opts.kind === "stems";
+  const range = opts.kind === "project" ? null : rangeTicks(ctx, opts.range);
   const project = opts.kind === "project";
   const dry = withPlugins(model); // WAV exports leave their plug-ins out
   const busy = stage !== "setup";
@@ -53,12 +54,12 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
   const finish = (o: ExportOptions, r: Result, miss: typeof missing) => {
     const out = pack(ctx, o, r, miss);
     download(out.name, out.blob);
-    releaseExport();
+    releaseExport(out.blob.size);
     const l = r.loudness;
     const line = `${fmtDb(l.lufs, "LUFS")}, true peak ${fmtDb(l.truePeak, "dBTP")}, LRA ${l.lra.toFixed(1)} LU`;
     setDetail(<>
       <div className={ok}><b>Saved {out.name}</b><br />Mix: {line}</div>
-      {o.kind === "mix" && l.truePeak > -1 && <p className={cx(sub, "mt-1.5 mb-2.5")}>True peak is above -1 dBTP. That is fine if the mastering engineer expects it; peaks around -6 to -3 dBFS leave them room.</p>}
+      {o.kind === "mix" && l.truePeak > -1 && <p className={cx(sub, "mt-1.5 mb-2.5")}>True peak is above −1 dBTP. That is fine if the mastering engineer expects it; peaks around −6 to −3 dBFS leave them room.</p>}
     </>);
     setStage("done");
     (window as unknown as { __lastExport?: unknown }).__lastExport = { name: out.name, size: out.blob.size, loudness: l,
@@ -92,7 +93,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
       r = await render(ctx, o, setProgress, abort.current.signal);
     } catch (e) {
       setStage("setup");
-      setDetail(<div className={warn}>{(e as Error).message === "cancelled" ? "Export cancelled." : (e as Error).message}</div>);
+      setDetail(<div className={warn}>{(e as Error).message === "cancelled" ? "Export canceled." : (e as Error).message}</div>);
       return;
     } finally { abort.current = null; }
     result.current = r;
@@ -100,15 +101,15 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     if (!clipped.length) { finish(o, r, miss); return; }
     setStage("clipped");
     setDetail(<div className={warn}><b>{clipped.length} file{clipped.length > 1 ? "s" : ""} would clip in 24-bit</b>
-      <ul className="my-1 pl-[18px] list-disc">{clipped.map((f) => <li key={f.key}>{f.name} peaks at {fmtDb(f.peakDb, "dBFS")} ({f.overs} samples over)</li>)}</ul>
+      <ul className="my-1 pl-[18px] list-disc">{clipped.map((f) => <li key={f.key}>{f.name} peaks at {fmtDb(f.peakDb, "dBFS")} ({f.overs.toLocaleString()} samples over)</li>)}</ul>
       32-bit float keeps the overs. Turning down lowers only these files and notes it in Session info.txt.</div>);
   };
 
   const close = () => { if (abort.current) abort.current.abort(); else onClose(); };
-  const seg = (group: "kind" | "mode" | "format", items: [string, string][], value: string) => (
+  const seg = (group: "kind" | "mode" | "format" | "range", items: [string, string, boolean?][], value: string) => (
     <Seg role="group" data-group={group} className="wide flex">
-      {items.map(([v, label]) => (
-        <Button key={v} data-v={v} aria-pressed={v === value} isDisabled={busy} onPress={() => set({ [group]: v } as Partial<ExportOptions>)}
+      {items.map(([v, label, off]) => (
+        <Button key={v} data-v={v} aria-pressed={v === value} isDisabled={busy || off} onPress={() => set({ [group]: v } as Partial<ExportOptions>)}
           className={cx("lbl flex-1 h-seg rounded-[5px] px-2.5 text-[12px]", v === value && "bg-sel shadow-[0_1px_1px_rgba(0,0,0,0.3)]")}>{label}</Button>
       ))}
     </Seg>
@@ -118,12 +119,18 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     <Sheet isOpen onOpenChange={(open) => { if (!open) { abort.current?.abort(); onClose(); } }} id="export-dialog" label="Export" dismissable={false}
       className="w-[520px] px-5 pt-[18px] pb-4">
       <h2 className="m-0 mb-3 text-[15px] font-medium text-center">Export</h2>
-      {seg("kind", [["stems", "Stems for Mixing"], ["mix", "Mix for Mastering"], ["project", "DAW Project"]], opts.kind)}
+      {seg("kind", [["stems", "Stems"], ["mix", "Mix"], ["project", "DAWproject"]], opts.kind)}
       <p className={cx(sub, "mt-1.5 mb-2.5")}>{stems
-        ? "One ZIP: a WAV per track from bar 1, all the same length, mono tracks as mono files, plus the reference mix and Session info.txt."
-        : project ? "One .dawproject file for Bitwig Studio, Cubase, Studio One and others: tracks, clips with their audio, sends, plug-ins with their settings, automation and markers."
-        : "One stereo WAV of the whole song from bar 1. No limiter, no normalising, no dither."}</p>
+        ? `One ZIP: a WAV per track ${range ? `of ${rangeLabel(model, range)}` : "from bar 1"}, all the same length, mono tracks as mono files, plus the reference mix and Session info.txt.`
+        : project ? "One .dawproject file for Bitwig Studio, Cubase, Studio One and others: tracks, clips with their audio, sends, plug-ins with their settings, automation and sections (as markers)."
+        : `One stereo WAV of ${range ? rangeLabel(model, range) : "the whole song from bar 1"}. No limiter, no normalizing, no dither.`}</p>
       <div className="grid grid-cols-[64px_1fr] items-center gap-x-2.5 [&>span]:text-text2 [&>span]:text-[12px] [&>span]:text-right">
+        {!project && <>
+          <span>Range</span>{seg("range", [["song", "Whole Song"], ["loop", "Loop", !ctx.loop], ["selection", "Selection", !ctx.selection]], opts.range)}
+          <span /><p className={cx(sub, "mt-1 mb-2.5")}>{range
+            ? `${rangeLabel(model, range)}: ${opts.range === "loop" ? "the loop" : "from the first selected clip to the end of the last"}.`
+            : `From bar 1 to the end of the last clip.${!ctx.loop && !ctx.selection ? " Set a loop or select clips to export just that part." : ""}`}</p>
+        </>}
         {stems && <>
           <span>Stems</span>{seg("mode", [["mixing", "For Mixing"], ["heard", "As Heard"]], opts.mode)}
           <span /><p className={cx(sub, "mt-1 mb-2.5")}>{opts.mode === "mixing" ? "Pre-fader and pre-pan at unity gain: raw tracks for the engineer." : "Post-fader and post-pan, always stereo: the stems add up to the mix."}</p>
@@ -157,7 +164,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
             {dry.slice(0, 6).map((n) => <li key={n}>{n}</li>)}
             {dry.length > 6 && <li>and {dry.length - 6} more</li>}
           </ul>
-          These export without their plug-ins. DAW Project keeps them with their settings.</div>
+          These export without their plug-ins. DAWproject keeps them with their settings.</div>
       )}
       {missing.length > 0 && (
         <div className={warn}><b>Waiting for audio ({missing.length} clip{missing.length > 1 ? "s" : ""})</b>
@@ -165,13 +172,13 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
             {missing.slice(0, 6).map((g, i) => <li key={i}>{g.clip} on {g.track}, bar {g.bar}</li>)}
             {missing.length > 6 && <li>and {missing.length - 6} more</li>}
           </ul>
-          {project ? "They're left out of the project." : "They export as silence and are listed in Session info.txt."}</div>
+          {project ? "They're left out of the .dawproject file." : "They export as silence and are listed in Session info.txt."}</div>
       )}
       {detail}
       <div className="foot flex items-center justify-end gap-2 mt-3.5">
         {stage === "running" ? <progress id="export-progress" max={1} value={progress} className="flex-1 h-1.5 accent-accent" /> : <span className="flex-1" />}
         {stage === "clipped" ? <>
-          <Push data-act="save" onPress={() => finish(opts, result.current!, missing)}>Save Clipped</Push>
+          <Push data-act="save" onPress={() => finish(opts, result.current!, missing)}>Export Clipped</Push>
           <Push data-act="down" onPress={() => {
             const gainDb = new Map(opts.gainDb);
             for (const f of result.current!.files) if (f.overs > 0) gainDb.set(f.key, (f.gainDb - Math.ceil((f.peakDb + 0.1) * 10) / 10));

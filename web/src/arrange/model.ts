@@ -213,8 +213,9 @@ export class Model {
   private memo = new Map<string, unknown[]>();
   private memoAt = "";
   private cached<T>(name: string, make: () => T[]): T[] {
-    if (this.doc.getPendingTxnLength() > 0) return make();
-    const at = JSON.stringify(this.doc.frontiers());
+    // Uncommitted edits (a drag writes as it goes, commits on release) only
+    // add ops, so their count tells one pending state from the next.
+    const at = `${JSON.stringify(this.doc.frontiers())}+${this.doc.getPendingTxnLength()}`;
     if (at !== this.memoAt) { this.memo.clear(); this.memoAt = at; }
     let v = this.memo.get(name) as T[] | undefined;
     if (!v) { v = make(); this.memo.set(name, v); }
@@ -238,7 +239,7 @@ export class Model {
       const id = this.masterId();
       const n = id ? this.node(id) : undefined;
       if (!id || !n) return [];
-      return [{ id, kind: "return" as const, name: "Master", color: 0, volumeDb: this.master().volumeDb, pan: 0, mute: false,
+      return [{ id, kind: "return" as const, name: "Main", color: 0, volumeDb: this.master().volumeDb, pan: 0, mute: false,
         lanes: [], comp: {}, fx: readFx(n.data), racks: readRacks(n.data), sends: {}, out: null, input: null }];
     })[0] ?? null;
   }
@@ -365,7 +366,8 @@ export class Model {
   private readMarkers(): Marker[] {
     return this.markerMap.keys()
       .flatMap((id) => {
-        const m = peer.valid(peer.marker, this.markerMap.get(id), `marker ${id}`);
+        const v = this.markerMap.get(id);
+        const m = peer.valid(peer.marker, v instanceof LoroMap ? v.toJSON() : v, `marker ${id}`);
         return m ? [{ id, ...m }] : [];
       })
       .sort((a, b) => a.tick - b.tick || (a.id < b.id ? -1 : 1));
@@ -1062,7 +1064,16 @@ export class Model {
 
   addMarker(tick: number, name: string): string {
     const id = newId();
-    this.markerMap.set(id, { tick: Math.round(tick), name });
+    tick = Math.round(tick);
+    // The new section keeps the take the section it splits was playing (not the first lane).
+    const split = this.sections().find((x) => tick >= x.start && tick < x.end);
+    const keys = split?.key === "all" ? [id, "start"] : [id];
+    this.putMarker(id, tick, name);
+    if (split)
+      for (const t of this.tracks()) {
+        const lane = t.lanes.length ? t.comp[split.key] : undefined;
+        if (lane) for (const k of keys) this.trackNode(t.id)?.data.set(`comp:${k}`, lane);
+      }
     this.doc.commit();
     return id;
   }
@@ -1070,8 +1081,23 @@ export class Model {
   setMarker(id: string, fields: { tick?: number; name?: string }) {
     const m = this.markers().find((x) => x.id === id);
     if (!m) return;
-    this.markerMap.set(id, { tick: Math.round(fields.tick ?? m.tick), name: fields.name ?? m.name });
+    const v = this.markerMap.get(id);
+    // Only the fields that changed: a rename and a move by two people both stay.
+    if (v instanceof LoroMap) {
+      if (fields.tick !== undefined) v.set("tick", Math.round(fields.tick));
+      if (fields.name !== undefined) v.set("name", fields.name);
+    } else this.putMarker(id, Math.round(fields.tick ?? m.tick), fields.name ?? m.name);
     this.doc.commit();
+  }
+  /**
+   * A marker is a map of its own (stress Y7: as one value, a rename, a move
+   * and a delete at once ended only moved). Projects from before hold plain
+   * values, read the same way and turned into maps on their next edit.
+   */
+  putMarker(id: string, tick: number, name: string) {
+    const m = this.markerMap.setContainer(id, new LoroMap());
+    m.set("tick", tick);
+    m.set("name", name);
   }
   deleteMarker(id: string) {
     this.markerMap.delete(id);
@@ -1149,7 +1175,7 @@ export class Model {
       writeFx(this.fxNode(master.id) ?? master.data, spec.master.fx, Math.max(-1, ...readFx(master.data).map((s) => s.pos)) + 1);
       for (const l of spec.master.auto) lane(master.id, master.data, l);
     }
-    for (const m of spec.markers) { this.markerMap.set(newId(), { tick: Math.max(0, Math.round(m.tick)), name: m.name }); grow(80); }
+    for (const m of spec.markers) { this.putMarker(newId(), Math.max(0, Math.round(m.tick)), m.name); grow(80); }
     this.doc.commit();
     return ids.map((x) => x.id);
   }

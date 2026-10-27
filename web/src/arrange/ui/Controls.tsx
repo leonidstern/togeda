@@ -1,10 +1,11 @@
-// Fader drags as in a DAW. Drags are heard live and written once on release
-// (CD-31, ENG-113): the slider's onChange sets the live value, onChangeEnd
-// commits it.
+// Fader drags and the wheel, as in a DAW, for the Session View's strips
+// (Session.tsx). Drags are heard live and written once on release (CD-31,
+// ENG-113): the slider's onChange sets the live value, onChangeEnd commits it.
 
 import { dbToPos, posToDb } from "../values";
 import { dragEnded, dragStarted } from "../drags";
 import { useApp } from "./ctx";
+import { useWheel } from "./wheel";
 
 /**
  * A fader as in a DAW (F6): pressing anywhere on it doesn't jump, a drag
@@ -45,4 +46,9 @@ export function useFaderDrag(id: string, db: number, axis: "x" | "y") {
   };
 }
 
-/** Meter slider (option B, Leo 2026-10-26 19:23): the meter is the slider track. */
+/** The wheel over a fader: a notch moves 2 % of its travel (Shift: 0.5 %). */
+export function useFaderWheel(id: string, db: number) {
+  const { act, canEdit } = useApp();
+  return useWheel<HTMLDivElement>(dbToPos(db), (p, n, f) => Math.max(0, Math.min(1, p + n * (f ? 0.005 : 0.02))),
+    (p, commit) => act.volume(id, posToDb(p), commit), !canEdit());
+}

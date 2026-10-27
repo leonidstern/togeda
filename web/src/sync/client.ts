@@ -11,7 +11,9 @@ import { PROTOCOL } from "../protocol";
 import { needReload } from "../update";
 
 const JOIN = 1, JOINED = 2, UPDATE = 3, ACK = 4, REJECT = 5, PRESENCE = 6, BLOB = 7;
-const R_MISSING_DEPS = 2, R_UNAUTHORIZED = 5;
+const R_INVALID = 1, R_MISSING_DEPS = 2, R_BAD_PEER = 3, R_FORBIDDEN = 4, R_UNAUTHORIZED = 5;
+/** Under the relay's 256 KiB message cap (CD-50), with room for the frame. */
+const MAX_UPDATE = 192 * 1024;
 const CLOSE_RELOAD = 4426; // the relay is newer than this page (services/relay/src/main.rs)
 
 export type SyncOptions = {
@@ -72,8 +74,25 @@ function req<T>(r: IDBRequest<T>): Promise<T> {
 function done(tx: IDBTransaction): Promise<void> {
   return new Promise((ok, err) => { tx.oncomplete = () => ok(); tx.onerror = () => err(tx.error); tx.onabort = () => err(tx.error); });
 }
-type LogEntry = { u: Uint8Array; own: number | null }; // own: own counter end, for own commits
-type Meta = { peer: string; ackedOwn: number; pendingEnds: number[] };
+// own: the writing tab's counter end for its own commits; p: that tab's peer
+// (older entries have none and belong to the single peer of the old "meta").
+type LogEntry = { u: Uint8Array; own: number | null; p?: string };
+type Meta = { ackedOwn: number };
+
+/**
+ * Holds a Web Lock on a peer for as long as this tab lives; false if another
+ * tab has it. Without Web Locks every tab shares one peer, as before.
+ */
+function lockPeer(name: string): Promise<boolean> {
+  if (!navigator.locks) return Promise.resolve(true);
+  return new Promise((ok) => {
+    navigator.locks.request(name, { ifAvailable: true }, (lock) => {
+      if (!lock) { ok(false); return; }
+      ok(true);
+      return new Promise<void>(() => {}); // until the tab closes
+    }).catch(() => ok(true));
+  });
+}
 
 export async function openProject<P extends { colorIdx: number }>(
   opts: SyncOptions, initial: Omit<P, "colorIdx" | "user">,
@@ -89,52 +108,96 @@ export async function openProject<P extends { colorIdx: number }>(
     r.onerror = () => err(r.error);
   });
 
+  // ---------- Peer (CD-55, stress Y1) ----------
+  // A peer per tab: two tabs of one person sharing one made the same op ids
+  // for different edits, and the relay kept only one. Peers stay in this
+  // browser ("peers") and the next tab that finds one free takes it over,
+  // with its unsaved edits.
+  const lockBase = `daw-peer-${opts.project}${opts.doc === "comments" ? "-comments" : ""}-`;
+  let mine: `${number}` | null = null;
+  let peers: string[] = [];
+  {
+    const tx = idb.transaction("kv", "readwrite");
+    const kv = tx.objectStore("kv");
+    peers = (await req(kv.get("peers"))) ?? [];
+    if (!peers.length) {
+      const legacy: { peer: string; ackedOwn: number } | undefined = await req(kv.get("meta"));
+      if (legacy) { peers = [legacy.peer]; kv.put({ ackedOwn: legacy.ackedOwn }, `meta:${legacy.peer}`); kv.put(peers, "peers"); }
+    }
+    await done(tx);
+  }
+  for (const p of peers) if (await lockPeer(lockBase + p)) { mine = p as `${number}`; break; }
+  if (!mine) {
+    const r = new BigUint64Array(1);
+    crypto.getRandomValues(r);
+    mine = r[0].toString() as `${number}`;
+    await lockPeer(lockBase + mine);
+    const tx = idb.transaction("kv", "readwrite");
+    const kv = tx.objectStore("kv");
+    const now: string[] = (await req(kv.get("peers"))) ?? [];
+    peers = [...now.filter((p) => p !== mine), mine];
+    kv.put(peers, "peers");
+    kv.put({ ackedOwn: 0 }, `meta:${mine}`);
+    await done(tx);
+  }
+  const me = mine;
+  const legacyPeer = peers[0];
+
   // ---------- Doc load ----------
   await init({ module_or_path: wasmUrl });
   const doc = new LoroDoc();
   const t0 = performance.now();
-  let meta: Meta | undefined;
+  let meta: Meta = { ackedOwn: 0 };
   let logCount = 0;
+  // Own commits not yet acked, by counter end (not kept on disk: rebuilt from the log).
+  let pendingEnds: number[] = [];
   {
     const tx = idb.transaction(["kv", "log"]);
-    meta = await req(tx.objectStore("kv").get("meta"));
+    meta = (await req(tx.objectStore("kv").get(`meta:${me}`))) ?? meta;
     const snap: Uint8Array | undefined = await req(tx.objectStore("kv").get("snap"));
     const log: LogEntry[] = await req(tx.objectStore("log").getAll());
     const blobs = [...(snap ? [snap] : []), ...log.map((e) => e.u)];
     if (blobs.length) doc.importBatch(blobs);
     logCount = log.length;
-    if (meta) for (const e of log) if (e.own !== null) meta.pendingEnds.push(e.own);
+    const ends = new Set<number>();
+    for (const e of log) if (e.own !== null && e.own > meta.ackedOwn && (e.p ?? legacyPeer) === me) ends.add(e.own);
+    pendingEnds = [...ends].sort((a, b) => a - b);
   }
-  function putMeta(tx: IDBTransaction): IDBTransaction {
-    meta!.pendingEnds = meta!.pendingEnds.filter((e) => e > meta!.ackedOwn);
-    tx.objectStore("kv").put({ ...meta }, "meta");
-    return tx;
-  }
-  if (!meta) {
-    // CD-55: a fresh peer per (user, project, browser profile), kept with the doc.
-    const r = new BigUint64Array(1);
-    crypto.getRandomValues(r);
-    meta = { peer: r[0].toString(), ackedOwn: 0, pendingEnds: [] };
-    await done(putMeta(idb.transaction("kv", "readwrite")));
-  }
-  doc.setPeerId(BigInt(meta.peer));
-  const me = meta.peer as `${number}`;
+  doc.setPeerId(BigInt(me));
   const loadMs = performance.now() - t0;
+  // Edits a compacted log no longer lists still count as one change.
+  const ownNow = doc.oplogVersion().get(me) ?? 0;
+  if (ownNow > meta.ackedOwn && !pendingEnds.includes(ownNow)) pendingEnds.push(ownNow);
+
+  // The acked counter goes to disk at most a few times a second (stress Y3:
+  // writing the whole pending list on every ack held up the edit queue). An
+  // older value on disk only means a resend, which the relay acks as known.
+  let metaTimer: number | null = null;
+  function saveMeta(now = false) {
+    if (metaTimer !== null) { if (!now) return; clearTimeout(metaTimer); }
+    const write = () => { metaTimer = null; idb.transaction("kv", "readwrite").objectStore("kv").put({ ...meta }, `meta:${me}`); };
+    if (now) write(); else metaTimer = window.setTimeout(write, 300);
+  }
+  addEventListener("pagehide", () => saveMeta(true));
 
   // One write queue keeps IndexedDB order equal to commit order. Commits that
   // arrive while a write runs go into the next transaction together, so a
   // burst of edits is on disk (and sent) within a few writes.
   let writeChain: Promise<void> = Promise.resolve();
   let queued: { e: LogEntry; ok: () => void }[] = [];
+  let durableOwn = ownNow; // own edits up to here are on disk and may go out (CD-1)
   async function flush() {
     const batch = queued;
     queued = [];
     logCount += batch.length;
     if (logCount > 500) {
+      // Other tabs write to the same log: take their entries into this doc
+      // first, so the snapshot that replaces the log keeps them.
       const tx = idb.transaction(["kv", "log"], "readwrite");
+      const log: LogEntry[] = await req(tx.objectStore("log").getAll());
+      if (log.length) doc.importBatch(log.map((e) => e.u));
       tx.objectStore("kv").put(doc.export({ mode: "snapshot" }), "snap");
       tx.objectStore("log").clear();
-      putMeta(tx);
       logCount = 0;
       await done(tx);
     } else {
@@ -142,11 +205,11 @@ export async function openProject<P extends { colorIdx: number }>(
       for (const { e } of batch) tx.objectStore("log").add(e);
       await done(tx);
     }
-    for (const { ok } of batch) ok();
+    for (const { e, ok } of batch) { if (e.own !== null && e.own > durableOwn) durableOwn = e.own; ok(); }
   }
   function persist(u: Uint8Array, own: number | null): Promise<void> {
     return new Promise((ok) => {
-      queued.push({ e: { u, own }, ok });
+      queued.push({ e: own === null ? { u, own } : { u, own, p: me }, ok });
       if (queued.length === 1) writeChain = writeChain.then(flush);
     });
   }
@@ -194,7 +257,8 @@ export async function openProject<P extends { colorIdx: number }>(
   let joined = false;
   let netState: NetState = "connecting";
   let seq = 0;
-  const inflight = new Map<number, number>(); // seq → own counter end
+  const inflight = new Map<number, number>(); // seq → own counter end (-1: another of this browser's peers)
+  const sentTo = new Map<string, number>(); // peer → counter the relay has or was sent
   let attempt = 0;
   let retryTimer: number | null = null;
   let syncProblem = "";
@@ -212,12 +276,40 @@ export async function openProject<P extends { colorIdx: number }>(
   function send(kind: number, s: number, body: Uint8Array) {
     if (ws && joined && ws.readyState === WebSocket.OPEN) ws.send(frame(kind, s, body));
   }
-  /** `end`: the own counter at the end of `bytes`, which the server's ACK makes durable. */
-  function sendOwn(bytes: Uint8Array, end: number) {
-    if (!joined || bytes.length === 0) return;
-    seq++;
-    inflight.set(seq, end);
-    send(UPDATE, seq, bytes);
+  /**
+   * Sends this browser's own edits the relay lacks, and only those: a bundle
+   * with someone else's ops is refused (stress Y5), and one over the relay's
+   * message cap closed the socket and was resent forever (Y2). So each peer's
+   * range goes in pieces under MAX_UPDATE, split inside a commit if need be.
+   */
+  function pushOwn() {
+    if (!joined || !canEdit) return;
+    const vv = doc.oplogVersion();
+    for (const p of peers) {
+      const end = p === me ? Math.min(durableOwn, vv.get(me) ?? 0) : vv.get(p as `${number}`) ?? 0;
+      let c = sentTo.get(p) ?? 0;
+      while (c < end) {
+        let len = end - c;
+        let u = doc.export({ mode: "updates-in-range", spans: [{ id: { peer: p as `${number}`, counter: c }, len }] });
+        while (u.length > MAX_UPDATE && len > 1) {
+          len = Math.ceil(len / 2);
+          u = doc.export({ mode: "updates-in-range", spans: [{ id: { peer: p as `${number}`, counter: c }, len }] });
+        }
+        seq++;
+        inflight.set(seq, p === me ? c + len : -1);
+        send(UPDATE, seq, u);
+        c += len;
+      }
+      sentTo.set(p, Math.max(c, sentTo.get(p) ?? 0));
+    }
+  }
+  function acked(end: number) {
+    if (end <= meta.ackedOwn) return;
+    meta.ackedOwn = end;
+    let i = 0;
+    while (i < pendingEnds.length && pendingEnds[i] <= end) i++;
+    if (i) pendingEnds = pendingEnds.slice(i);
+    saveMeta();
   }
 
   function connect() {
@@ -245,7 +337,7 @@ export async function openProject<P extends { colorIdx: number }>(
     sock.onmessage = (ev) => onFrame(new Uint8Array(ev.data as ArrayBuffer));
     sock.onclose = (ev) => {
       if (ws !== sock) return;
-      ws = null; joined = false; inflight.clear();
+      ws = null; joined = false; inflight.clear(); sentTo.clear();
       if (ev.code === CLOSE_RELOAD) { // retrying can't help; edits wait in IndexedDB for the reload
         stale = true;
         syncProblem = "Reload to keep working";
@@ -280,13 +372,17 @@ export async function openProject<P extends { colorIdx: number }>(
       const missing = body.slice(9 + vvLen);
       if (missing.length) { doc.import(missing); persist(missing, null); }
       // Everything the server has of mine is durable there.
-      meta!.ackedOwn = Math.max(meta!.ackedOwn, serverVV.get(me) ?? 0);
+      acked(serverVV.get(me) ?? 0);
+      for (const p of peers) sentTo.set(p, serverVV.get(p as `${number}`) ?? 0);
       await writeChain; // nothing goes out before it is on disk (CD-1)
       joined = true; attempt = 0; netState = "online"; syncProblem = "";
       local = { ...local, colorIdx };
       if (withPresence) presence.set(me, local);
-      sendOwn(doc.export({ mode: "update", from: serverVV }), ownCounter());
-      putMeta(idb.transaction("kv", "readwrite"));
+      // This browser's other peers too: a tab closed before its edits went out.
+      const now: string[] | undefined = await req(idb.transaction("kv").objectStore("kv").get("peers"));
+      if (now) peers = [...new Set([...now, me])];
+      for (const p of peers) if (!sentTo.has(p)) sentTo.set(p, serverVV.get(p as `${number}`) ?? 0);
+      pushOwn();
       changed();
     } else if (kind === UPDATE) {
       doc.import(body);
@@ -294,14 +390,39 @@ export async function openProject<P extends { colorIdx: number }>(
     } else if (kind === ACK) {
       const end = inflight.get(s);
       inflight.delete(s);
-      if (end !== undefined && end > meta!.ackedOwn) { meta!.ackedOwn = end; putMeta(idb.transaction("kv", "readwrite")); }
+      if (end !== undefined && end > 0) acked(end);
       changed();
     } else if (kind === REJECT) {
       const reason = body[0];
       inflight.delete(s);
-      if (reason === R_UNAUTHORIZED) { syncProblem = "No access to this project"; attempt = 5; changed(); }
-      else if (reason === R_MISSING_DEPS) sendOwn(doc.export({ mode: "update", from: VersionVector.decode(body.slice(1)) }), ownCounter());
-      else { syncProblem = `Sync problem (${reason})`; changed(); }
+      if (reason === R_UNAUTHORIZED) {
+        // Turned away at join (removed, or a sign-in that ran out): no more
+        // editing here (stress Y4). The edits stay in this browser, in case
+        // it's only the sign-in.
+        canEdit = false; role = 3; attempt = 5;
+        syncProblem = "No access to this project";
+        changed();
+      } else if (reason === R_FORBIDDEN) {
+        // Now a viewer or commenter: stop at once, and drop the edits that
+        // can't be saved, so they don't go out after a later promotion (Y4).
+        canEdit = false;
+        pendingEnds = [];
+        const tx = idb.transaction(["kv", "log"], "readwrite");
+        tx.objectStore("log").clear();
+        tx.objectStore("kv").delete("snap");
+        syncProblem = "View only: your last changes weren’t saved. Reload to see the project.";
+        changed();
+      } else if (reason === R_MISSING_DEPS) {
+        const vv = VersionVector.decode(body.slice(1));
+        for (const p of peers) sentTo.set(p, vv.get(p as `${number}`) ?? 0);
+        pushOwn();
+      } else {
+        console.warn("sync rejected", reason);
+        syncProblem = reason === R_BAD_PEER ? "Not saving: this browser’s edits belong to another account. Reload the page."
+          : reason === R_INVALID ? "Not saving: the server couldn’t read a change. Reload the page."
+          : "Not saving: the server refused a change. Reload the page.";
+        changed();
+      }
     } else if (kind === PRESENCE) {
       presence.apply(body);
     } else if (kind === BLOB) {
@@ -312,19 +433,19 @@ export async function openProject<P extends { colorIdx: number }>(
 
   doc.subscribeLocalUpdates((bytes) => {
     const end = ownCounter();
-    meta!.pendingEnds.push(end);
-    const copy = bytes.slice();
-    persist(copy, end).then(() => sendOwn(copy, end));
+    pendingEnds.push(end);
+    persist(bytes.slice(), end).then(pushOwn);
     changed("doc");
   });
   doc.subscribe(() => changed("doc"));
 
-  const unacked = () => meta!.pendingEnds.filter((e) => e > meta!.ackedOwn).length;
+  const unacked = () => pendingEnds.length;
   function statusText(): string {
     const n = unacked();
     if (syncProblem) return syncProblem;
     // Short enough to show in full under the project name.
-    if (n > 0) return netState === "online" ? `Saving ${n} change${n === 1 ? "" : "s"}…` : `${n} unsaved change${n === 1 ? "" : "s"}`;
+    // Offline stays said after an edit (I6): the changes wait in this browser.
+    if (n > 0) return netState === "online" ? `Saving ${n} change${n === 1 ? "" : "s"}…` : `${netState === "offline" ? "Offline · " : ""}${n} unsaved change${n === 1 ? "" : "s"}`;
     if (netState === "online") return canEdit ? "Saved" : "View only";
     return netState === "offline" ? "Offline" : "Connecting…";
   }

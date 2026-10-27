@@ -182,8 +182,19 @@ const persistent = opfs !== null;
 const store: Store = opfs ?? memoryStore();
 
 async function readMeta(hash: string): Promise<Meta | null> {
-  const b = await store.read(`cache/${hash}.json`);
-  return b ? (JSON.parse(new TextDecoder().decode(b)) as Meta) : null;
+  // Another tab's worker may be rewriting it this moment (writeMeta empties
+  // the file first): a cut file is read again once, then counts as not there
+  // (stress Y7: a JSON error on the receiving side).
+  for (let tries = 0; ; tries++) {
+    const b = await store.read(`cache/${hash}.json`);
+    if (!b) return null;
+    try {
+      return JSON.parse(new TextDecoder().decode(b)) as Meta;
+    } catch {
+      if (tries) return null;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+  }
 }
 async function writeMeta(meta: Meta): Promise<void> {
   const w = await store.write(`cache/${meta.hash}.json`);

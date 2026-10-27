@@ -27,7 +27,7 @@ const BENCH = ["AU:aufx:mrev:appl", "AU:aufx:lmtr:appl"];
 const STATUS: Record<string, string> = {
   loading: "Loading…",
   missing: "Not installed on this Mac",
-  limit: "Too many plug-ins",
+  limit: "Too many plug-ins on this track",
 };
 
 export function createPluginPanel(h: PanelHost) {
@@ -83,7 +83,7 @@ export function createPluginPanel(h: PanelHost) {
           <input id="fx-code" inputmode="numeric" maxlength="7" placeholder="123 456" autocomplete="off" aria-label="Pairing code">
           <button class="push small primary" data-fx="pair">Pair</button>${b.message ? `<span class="fx-msg">${esc(b.message)}</span>` : ""}`;
       default:
-        return `<span class="fx-dot"></span><span>${esc(b.message || "Togeda Bridge runs your Audio Units for this project's tracks, on this Mac.")}</span>
+        return `<span class="fx-dot"></span><span>${esc(b.message || "Togeda Bridge runs your Audio Unit plug-ins on this Mac, so they play in Togeda.")}</span>
           <span class="flex"></span><button class="push small primary" data-fx="connect">Connect to Togeda Bridge</button>`;
     }
   }

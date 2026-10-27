@@ -8,7 +8,7 @@ On Windows, read **Ctrl** for **Cmd** and **Alt** for **Option**.
 | Action | Keys |
 |---|---|
 | Play / Stop | Space |
-| Go to Start | Return or Home |
+| Go to Start | Return or Home, or click Stop twice |
 | Back One Bar | , |
 | Forward One Bar | . |
 | Loop Selection / Loop On or Off | L |
@@ -53,7 +53,7 @@ On Windows, read **Ctrl** for **Cmd** and **Alt** for **Option**.
 | Narrow Grid / Widen Grid | Option+1 / Option+2 |
 | Snap On or Off | Option+4 |
 | Export… | Cmd+Shift+E |
-| Comment tool | C |
+| Add Comment | C |
 | Version History | Option+H |
 | Show or Hide Info Bar Help | ? |
 | Keyboard Shortcuts | Cmd+/ |
@@ -72,4 +72,8 @@ On Windows, read **Ctrl** for **Cmd** and **Alt** for **Option**.
 | Set the loop | Drag on the bar numbers |
 | Reorder tracks | Drag a track header |
 | Add or rename a section | Double-click the section strip |
+| Show a clip in Clip View | Double-click the clip |
+| Rename the project | Double-click its name in the toolbar |
+| Change a knob, fader or box | Drag up or down (Shift: fine), or scroll over it |
+| Reset a knob, fader or box | Double-click or Option-click it |
 | More actions | Right-click (or Control-click on a Mac) |

@@ -28,7 +28,7 @@ async function open(me: Me) {
   } catch (e) {
     const problem = e instanceof ApiError && e.status === 401
       ? "The server did not accept your sign-in. Sign out and sign in again."
-      : `Could not reach the server: ${String(e)}`;
+      : "Can't reach Togeda. Check your connection, then reload.";
     root.render(<Opening me={me} problem={problem} onRetry={() => void open(me)} />);
   }
 }
