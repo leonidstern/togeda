@@ -1417,7 +1417,8 @@ canvasEl.addEventListener("wheel", (ev) => {
   if (dx && engine.playing()) followPaused = true;
   scrollYBy(dy);
 }, { passive: false });
-$("#header-viewport").addEventListener("wheel", (ev) => { ev.preventDefault(); scrollYBy(ev.deltaY); }, { passive: false });
+// A control under the pointer that took the wheel (a pan knob, a value box) keeps it: the list doesn't scroll too.
+$("#header-viewport").addEventListener("wheel", (ev) => { if (ev.defaultPrevented) return; ev.preventDefault(); scrollYBy(ev.deltaY); }, { passive: false });
 
 function scrollYBy(dy: number) { scrollYTo(st.scrollY + dy); }
 function scrollYTo(v: number) {
@@ -1506,7 +1507,8 @@ let clipboard: Clip[] = [];
 let zoomBack: { pxPerTick: number; scrollTick: number; scrollY: number } | null = null;
 let lastSnap = "16";
 const SNAPS = ["bar", "2", "4", "8", "16", "32"]; // wide to narrow
-const COLOR_NAMES = ["Orange", "Green", "Pink", "Brown", "Cyan", "Yellow", "Indigo", "Red", "Mint", "Purple", "Blue", "Grey"];
+// Names for palette.ts TRACK, in its order (keep the two together).
+const COLOR_NAMES = ["Orange", "Periwinkle", "Amber", "Indigo", "Vermilion", "Teal", "Pink", "Sky", "Sand", "Purple", "Lilac", "Gray"];
 const SECTION_NAMES = ["Intro", "Verse", "Chorus", "Bridge", "Outro"];
 
 const clipIds = () => st.selection.filter((s) => !s.includes("@"));
@@ -1725,7 +1727,14 @@ commands.push(
  * the shortcuts still work (B7).
  */
 const keysTaken = (t: HTMLElement, ev: KeyboardEvent) => {
+  // The browser list keeps only the keys it moves and adds with: Space plays and Cmd+Z, Delete and the rest still work.
+  if (t.closest("#browser-list") && !t.closest("[role=dialog], [role=menu]")) {
+    return /^(Arrow|Page)|^(Home|End|Enter|ContextMenu)$/.test(ev.key) && !ev.metaKey && !ev.ctrlKey && !ev.altKey
+      || (ev.key === "F10" && ev.shiftKey);
+  }
   if (t.closest("[role=dialog], [role=menu], [role=listbox]")) return true;
+  // A number field (tempo, bars) has no use for Space: it plays, as everywhere else.
+  if (ev.code === "Space" && t.matches("input[inputmode=decimal]")) return false;
   if ((t.tagName === "INPUT" && (t as HTMLInputElement).type === "range") || t.closest("[role=slider], [role=tablist]")) {
     return /^(Arrow|Page)|^(Home|End)$/.test(ev.key) && !ev.metaKey && !ev.ctrlKey && !ev.altKey;
   }
@@ -1998,6 +2007,20 @@ addEventListener("keydown", (ev) => {
 
 // ---------- Audio in: import button, file drop, sidebar drag ----------
 
+/**
+ * A big file takes seconds to read and decode: the toast says how far it is
+ * (P3), every 5%, so nothing looks stuck. Small files come in too fast to need it.
+ */
+function importProgress() {
+  let last = -1;
+  return (f: File, done: number) => {
+    const pct = Math.floor(done * 20) * 5;
+    if (f.size < 8 << 20 || pct === last) return;
+    last = pct;
+    toast(pct >= 100 ? `Adding ${f.name}…` : `Importing ${f.name}… ${pct}%`);
+  };
+}
+
 async function importAt(files: File[], trackId: string | null, tick: number) {
   if (!canEdit() || !files.length) return;
   const before = new Set(model.tracks().map((t) => t.id));
@@ -2008,7 +2031,7 @@ async function importAt(files: File[], trackId: string | null, tick: number) {
   const acid = new Map<string, number | null>();
   if (files.length) {
     for (const f of files) if (/\.wave?$/i.test(f.name) && f.size < 32 << 20) acid.set(f.name.replace(/\.[^.]+$/, ""), bpmFromAcid(await f.arrayBuffer()));
-    const infos = await media.importFiles(files);
+    const infos = await media.importFiles(files, importProgress());
     // One undo step for the new tracks and their clips.
     sync.undo.groupStart();
     try {
@@ -2310,7 +2333,7 @@ async function importOnly(files: File[], folder: string | null = null) {
   const audio = files.filter((f) => !/\.dawproject$/i.test(f.name));
   if (!audio.length) return;
   importFolder = folder;
-  const added = await media.importFiles(audio).finally(() => { importFolder = null; });
+  const added = await media.importFiles(audio, importProgress()).finally(() => { importFolder = null; });
   doc.commit();
   const where = folder ? model.folders().find((f) => f.id === folder)?.name ?? "Project Audio" : "Project Audio";
   toast(added.length === 1 ? `Added ${added[0].name} to ${where}` : `Added ${added.length} files to ${where}`);

@@ -209,8 +209,9 @@ export class Model {
   private memo = new Map<string, unknown[]>();
   private memoAt = "";
   private cached<T>(name: string, make: () => T[]): T[] {
-    if (this.doc.getPendingTxnLength() > 0) return make();
-    const at = JSON.stringify(this.doc.frontiers());
+    // Uncommitted edits (a drag writes as it goes, commits on release) only
+    // add ops, so their count tells one pending state from the next.
+    const at = `${JSON.stringify(this.doc.frontiers())}+${this.doc.getPendingTxnLength()}`;
     if (at !== this.memoAt) { this.memo.clear(); this.memoAt = at; }
     let v = this.memo.get(name) as T[] | undefined;
     if (!v) { v = make(); this.memo.set(name, v); }
@@ -1050,7 +1051,16 @@ export class Model {
 
   addMarker(tick: number, name: string): string {
     const id = newId();
-    this.markerMap.set(id, { tick: Math.round(tick), name });
+    tick = Math.round(tick);
+    // The new section keeps the take the section it splits was playing (not the first lane).
+    const split = this.sections().find((x) => tick >= x.start && tick < x.end);
+    const keys = split?.key === "all" ? [id, "start"] : [id];
+    this.markerMap.set(id, { tick, name });
+    if (split)
+      for (const t of this.tracks()) {
+        const lane = t.lanes.length ? t.comp[split.key] : undefined;
+        if (lane) for (const k of keys) this.trackNode(t.id)?.data.set(`comp:${k}`, lane);
+      }
     this.doc.commit();
     return id;
   }
