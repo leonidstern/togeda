@@ -28,7 +28,7 @@ import { ScratchRecorder } from "../media/recorder";
 import { RECORDING } from "./features";
 import { HIGH_LATENCY_MS } from "./latency";
 import { isWarped, MAX_RETURNS, Model, PPQ, SEND_OFF_DB, bendOf, sendKey, type Clip, type Fades, type Span, type Track, type Warp, type WarpMode } from "./model";
-import { bpmFromAcid, guessTempo, LOOP_SECONDS } from "./tempo";
+import { bpmFromAcidFile, guessTempo, LOOP_SECONDS } from "./tempo";
 import { MAX_MARKERS, WarpMap } from "./warpmap";
 import { fadesOf } from "./ui/ClipEditor";
 import { BridgeClient } from "./bridge/client";
@@ -1611,9 +1611,15 @@ function jumpBars(dir: number) {
   locate((dir < 0 ? Math.ceil(at - 1e-6) - 1 : Math.floor(at + 1e-6) + 1) * bar);
 }
 function copySelection() { const sel = selectedClips(); if (sel.length) clipboard = sel; }
+// Where the last click was: Delete acts on that part of the window only (stress X3).
+let clickedDetail = false;
+addEventListener("pointerdown", (e) => { clickedDetail = !!(e.target as Element | null)?.closest?.("#bottom"); }, { capture: true });
 function deleteSelection() {
   const t = fxTrack();
   if (t && st.fxSel.length) { model.removeUnits(t.id, st.fxSel); st.fxSel = []; ui.bump(); return; } // Track View's devices
+  // A click in Track View (on a knob, between devices) with no device picked:
+  // nothing to delete there, and not the clip that may be off screen (Live).
+  if (t && clickedDetail) return;
   const ids = clipIds();
   if (ids.length) {
     const one = ids.length === 1 ? model.clips().find((c) => c.id === ids[0])?.name : null;
@@ -2093,13 +2099,13 @@ addEventListener("keydown", (ev) => {
  * A big file takes seconds to read and decode: the toast says how far it is
  * (P3), every 5%, so nothing looks stuck. Small files come in too fast to need it.
  */
-function importProgress() {
+function importProgress(of = "") {
   let last = -1;
   return (f: File, done: number) => {
     const pct = Math.floor(done * 20) * 5;
     if (f.size < 8 << 20 || pct === last) return;
     last = pct;
-    toast(pct >= 100 ? `Adding ${f.name}…` : `Importing ${f.name}… ${pct}%`);
+    toast(`${of}${pct >= 100 ? `Adding ${f.name}…` : `Importing ${f.name}… ${pct}%`}`);
   };
 }
 
@@ -2110,21 +2116,28 @@ async function importAt(files: File[], trackId: string | null, tick: number) {
   for (const f of projects) await importProjectFile(f);
   files = files.filter((f) => !projects.includes(f));
   const added: string[] = [];
-  const acid = new Map<string, number | null>();
-  if (files.length) {
-    for (const f of files) if (/\.wave?$/i.test(f.name) && f.size < 32 << 20) acid.set(f.name.replace(/\.[^.]+$/, ""), bpmFromAcid(await f.arrayBuffer()));
-    const infos = await media.importFiles(files, importProgress());
-    // One undo step for the new tracks and their clips.
+  // Each file lands as soon as it is decoded, with "3 of 30" while the rest
+  // come in (stress X4: a batch showed nothing for up to 45 s).
+  for (const [i, f] of files.entries()) {
+    const of = files.length > 1 ? `${i + 1} of ${files.length}: ` : "";
+    if (of && f.size < 8 << 20) toast(`Importing ${of}${f.name}…`);
+    const acid = new Map<string, number | null>();
+    if (/\.wave?$/i.test(f.name)) acid.set(f.name.replace(/\.[^.]+$/, ""), await bpmFromAcidFile(f));
+    const [info] = await media.importFiles([f], importProgress(of));
+    if (!info) continue;
+    if (!canEdit()) break;
+    let id = "";
+    // One undo step per file with its new track.
     sync.undo.groupStart();
     try {
-      infos.forEach((f, i) => {
-        let t = i === 0 ? trackId : null;
-        if (!t) t = model.addTrack(f.name.slice(0, 64));
-        added.push(model.addClip({ track: t, tick, blob: f.hash, frames: f.frames, name: f.name.slice(0, 64) }));
-      });
+      const t = added.length === 0 && trackId ? trackId : model.addTrack(info.name.slice(0, 64));
+      id = model.addClip({ track: t, tick, blob: info.hash, frames: info.frames, name: info.name.slice(0, 64) });
     } finally { sync.undo.groupEnd(); }
-    autoWarp(added, acid);
+    added.push(id);
+    autoWarp([id], acid);
+    if (added.length === 1) { select([id]); reveal(model.clips().find((c) => c.id === id)?.span.t ?? "", tick); }
   }
+  if (files.length > 1 && added.length) toast(`Imported ${added.length} file${added.length === 1 ? "" : "s"}.`);
   // What came in is selected and on screen (C6).
   const fresh = model.tracks().find((t) => !before.has(t.id));
   if (added.length) select(added);

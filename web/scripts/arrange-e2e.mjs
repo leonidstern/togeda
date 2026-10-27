@@ -359,6 +359,24 @@ async function exportOnce(kind) {
   ok("mix for mastering: one stereo WAV, same length as the stems", mix.name.endsWith(" - mix.wav") && mi.channels === 2 && mi.frames === infos[0].frames, `${mix.name} ${JSON.stringify(mi)}`);
 }
 
+// 9. Delete after a click in Track View leaves the selected clip alone (stress X3).
+{
+  await A.page.click("#view-arrange");
+  const drumsT = await A.page.evaluate(() => __arrange.model.tracks().find((t) => t.name === "Drums").id);
+  await A.page.click(`.th[data-track="${drumsT}"] .name`);
+  await A.page.waitForSelector("#bottom");
+  const clip = await A.page.evaluate((t) => {
+    const c = __arrange.model.clips().find((x) => x.span.t === t && !x.lane);
+    __arrange.st.selection = [c.id];
+    return c.id;
+  }, drumsT);
+  const box = await A.page.locator("#bottom").boundingBox();
+  await A.page.mouse.click(box.x + box.width - 20, box.y + box.height - 10);
+  await A.page.keyboard.press("Delete");
+  await sleep(200);
+  ok("Delete after a Track View click keeps the selected clip", await A.page.evaluate((id) => __arrange.model.clips().some((c) => c.id === id), clip));
+}
+
 if (SHOTS) {
   await B.page.mouse.move(canvasBox.x + 700, canvasBox.y + 260);
   await A.page.mouse.move(canvasBox.x + 520, canvasBox.y + 330);
