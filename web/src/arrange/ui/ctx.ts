@@ -119,7 +119,7 @@ export type Ctx = {
     out(hash: string): string | null;
   };
   act: {
-    play(): void; stop(): void; record(): void; toggleLoop(): void; toggleClock(): void;
+    play(): void; stop(): void; record(): void; toggleLoop(): void; setLoop(s: number, e: number): void; toggleClock(): void;
     setSnap(v: string): void; setTempo(bpm: number): void;
     toggleSidebar(): void; toggleMixer(): void; toggleFx(): void; exportDialog(): void;
     /** Detail View: the selected clip or the selected track (Shift+Tab). */

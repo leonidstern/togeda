@@ -8,7 +8,7 @@ import { Button, ToggleButton } from "react-aria-components";
 import { useSignal } from "../../ui/store";
 import { cx, fieldClass, Seg } from "../../ui/kit";
 import { MAX_RETURNS, PPQ, returnLetter, type Clip, type FadeShape, type Track } from "../model";
-import { fmtDb, fmtPan } from "../values";
+import { fmtBars, fmtDb, fmtPan } from "../values";
 import { Fader, Pan, panLabel, Volume } from "./Controls";
 import { ClipEditor, fadesOf } from "./ClipEditor";
 import { useApp } from "./ctx";
@@ -127,13 +127,6 @@ function MasterView() {
   );
 }
 
-/** Bars.beats.sixteenths, as Live shows a length. */
-function fmtLength(ticks: number, tpb: number, beat: number): string {
-  const bars = Math.floor(ticks / tpb), rest = ticks - bars * tpb;
-  const beats = Math.floor(rest / beat), six = Math.floor((rest - beats * beat) / (beat / 4));
-  return `${bars}.${beats}.${six}`;
-}
-
 function ClipProps({ c }: { c: Clip }) {
   const { model, media, canEdit, fmtPos, audioState } = useApp();
   const [name, setName] = useState<string | null>(null);
@@ -159,7 +152,7 @@ function ClipProps({ c }: { c: Clip }) {
             onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") (e.target as HTMLInputElement).blur(); if (e.key === "Escape") setName(null); }} />
           <span className={label}>Start</span><span>{fmtPos(c.span.s)}</span>
           <span className={label}>End</span><span>{fmtPos(c.span.s + len)}</span>
-          <span className={label}>Length</span><span>{fmtLength(len, model.ticksPerBar(), (PPQ * 4) / model.sig()[1])} bars</span>
+          <span className={label}>Length</span><span>{fmtBars(len, model.ticksPerBar(), (PPQ * 4) / model.sig()[1], true)} bars</span>
           {lane && <><span className={label}>Take</span><span>{lane.name}{lane.by ? ` · ${lane.by}` : ""}</span></>}
           <span className={label}>Source</span>
           <span className="text-text2 truncate" title={c.blob ? media.name(c.blob) : undefined}>{c.blob ? `${media.name(c.blob) ?? "Audio"} · ${audioState(c.blob)}` : "No audio"}</span>
