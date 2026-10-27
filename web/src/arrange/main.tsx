@@ -112,6 +112,8 @@ let drag: null | {
   kind: "pan"; x0: number; y0: number; scrollTick: number; scrollY: number; // Space+drag (hand)
 } | {
   kind: "marquee"; tick0: number; y0: number; base: string[]; moved: boolean; x0: number; free: boolean; // rubber band
+} | {
+  kind: "comp"; track: string; lane: string; tick0: number; s: number; e: number; moved: boolean; // swipe over a take
 } = null;
 let collab: Collab | null = null;
 let exporting: ExportContext | null = null;
@@ -642,6 +644,13 @@ canvasEl.addEventListener("pointerdown", (ev) => {
   sync.setPresence({ sel: st.selection });
   invalidate();
   if (!clip.editable || !canEdit()) return;
+  if (row?.kind === "lane" && row.laneId && h.part === "body") {
+    // A take lane comps: dragging across a take uses it in each section it
+    // sweeps, as Logic's swipe comping; moving it would put it out of time (B6).
+    drag = { kind: "comp", track: row.trackId, lane: row.laneId, tick0: h.tick, s: clip.s, e: clip.e, moved: false };
+    canvasEl.setPointerCapture(ev.pointerId);
+    return;
+  }
   const all = model.clips();
   const orig = new Map<string, Span>();
   for (const k of st.selection) { const c = all.find((x) => x.id === k); if (c) orig.set(c.id, c.span); }
@@ -682,6 +691,7 @@ canvasEl.addEventListener("pointermove", (ev) => {
   setCursor();
   if (!drag) return;
   if (drag.kind === "marquee") { marquee(drag, x, y, h.tick); return; }
+  if (drag.kind === "comp") { swipeComp(drag, h.tick); return; }
   if (drag.kind === "loop") {
     const t = snap(h.tick);
     if (Math.abs(t - drag.tick0) > 0) {
@@ -731,6 +741,18 @@ canvasEl.addEventListener("pointermove", (ev) => {
   invalidate(false);
 });
 
+/** Swipe comping: the take plays in every section between the press and the pointer, within the take. */
+function swipeComp(d: Extract<NonNullable<typeof drag>, { kind: "comp" }>, tick: number) {
+  if (!d.moved && Math.abs((tick - d.tick0) * st.pxPerTick) < 4) return;
+  d.moved = true;
+  const t0 = Math.max(d.s, Math.min(d.tick0, tick)), t1 = Math.min(d.e, Math.max(d.tick0, tick));
+  const t = model.track(d.track);
+  for (const sec of model.sections()) {
+    if (sec.start <= t1 && sec.end > t0 && t && model.compLane(t, sec.key) !== d.lane) model.chooseTake(d.track, sec.key, d.lane, false);
+  }
+  invalidate(); // committed on release: one undo step
+}
+
 /** Rubber band: selects every clip the box touches, on top of what Shift kept. */
 function marquee(d: Extract<NonNullable<typeof drag>, { kind: "marquee" }>, x: number, y: number, tick: number) {
   const cy = y - RULER_H + st.scrollY;
@@ -764,6 +786,10 @@ canvasEl.addEventListener("pointerup", () => {
   }
   if (d.kind === "loop") {
     if (!d.moved) locate(d.tick0);
+    return;
+  }
+  if (d.kind === "comp") {
+    if (d.moved) doc.commit();
     return;
   }
   sync.setPresence({ drag: null });
@@ -1316,8 +1342,17 @@ timeline.addEventListener("drop", (ev) => {
 
 // ---------- Demo song: synthesized stems every client can rebuild ----------
 
+/**
+ * One undo step. Not before the server's first state (masterId): the demo's
+ * tracks would sit next to the new project's own Drums, Bass, Keys and
+ * Vocals. Not when the project already has audio (a double click). B9.
+ */
 function loadDemo() {
-  if (!canEdit()) return;
+  if (!canEdit() || !model.masterId() || model.clips().length) return;
+  sync.undo.groupStart();
+  try { writeDemo(); } finally { sync.undo.groupEnd(); }
+}
+function writeDemo() {
   const bpm = model.bpm();
   const bar = model.ticksPerBar();
   const frames = (bars: number) => model.ticksToFrames(bars * bar);

@@ -39,7 +39,7 @@ export function Sidebar() {
           );
         })}
       </div>
-      {canEdit() && model.clips().length === 0 && <Push id="demo" wide onPress={act.loadDemo}>Load Demo Song</Push>}
+      {canEdit() && !!model.masterId() && model.clips().length === 0 && <Push id="demo" wide onPress={act.loadDemo}>Load Demo Song</Push>}
       <span className="flex-1" />
       <p className={hint}>Drag audio files onto a track. Double-click the marker strip to add a section.</p>
     </aside>
