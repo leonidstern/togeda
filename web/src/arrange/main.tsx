@@ -29,6 +29,7 @@ import { RECORDING } from "./features";
 import { HIGH_LATENCY_MS } from "./latency";
 import { isWarped, MAX_RETURNS, Model, PPQ, SEND_OFF_DB, bendOf, sendKey, type Clip, type Fades, type Span, type Track, type Warp, type WarpMode } from "./model";
 import { bpmFromAcid, guessTempo, LOOP_SECONDS } from "./tempo";
+import { MAX_MARKERS, WarpMap } from "./warpmap";
 import { fadesOf } from "./ui/ClipEditor";
 import { BridgeClient } from "./bridge/client";
 import { createPluginPanel } from "./bridge/panel";
@@ -240,6 +241,7 @@ const ctx: Ctx = {
     setSnap(v) { st.snap = v; ui.bump(); },
     setTempo,
     warp: setWarpOn,
+    autoWarp: (id) => void autoWarpSong(id),
     warpMode: setWarpMode,
     segBpm: setSegBpm,
     warpSet: setWarpParts,
@@ -2030,7 +2032,10 @@ function autoWarp(ids: string[], acid = new Map<string, number | null>()) {
     const bpm = clipTempo(c, acid.get(c.name) ?? null);
     if (bpm) found.push({ c, bpm });
   }
-  if (!found.length) return;
+  const songs = model.clips().filter((c) => ids.includes(c.id) && c.blob && !c.warp && (media.get(c.blob)?.frames ?? 0) / RATE > LOOP_SECONDS);
+  // Songs stay as they are until asked (ENG-84): the Clip View offers Warp.
+  const note = !songs.length ? "" : `${songs.length === 1 ? songs[0].name : `${songs.length} songs`} came in at ${songs.length === 1 ? "its" : "their"} own speed. Press Warp in the Clip View to find the beats and follow the tempo.`;
+  if (!found.length) { if (note) toast(note); return; }
   sync.undo.groupStart();
   try {
     for (const { c, bpm } of found) {
@@ -2040,12 +2045,56 @@ function autoWarp(ids: string[], acid = new Map<string, number | null>()) {
     }
   } finally { sync.undo.groupEnd(); }
   const what = found.length === 1 ? `${found[0].c.name} (${found[0].bpm} BPM)` : `${found.length} loops`;
-  toast(`Warped ${what} to the project tempo. ${keyLabel("Mod+Z")} turns Warp off.`);
+  toast(`Warped ${what} to the project tempo. ${keyLabel("Mod+Z")} turns Warp off.${note ? ` ${note}` : ""}`);
 }
 function setWarpOn(id: string, on: boolean) {
   const c = model.clips().find((x) => x.id === id);
   if (!c || !canEdit()) return;
+  // A song warped for the first time: its beats decide (Auto-Warp).
+  const a = c.blob ? media.get(c.blob) : undefined;
+  if (on && !c.wb && !c.wm.length && a && a.frames / RATE > LOOP_SECONDS) { void autoWarpSong(id, true); return; }
   model.setWarp(id, { ...(c.warp ?? WARP_ON), on }, on && !c.wb ? clipTempo(c) ?? model.bpm() : null);
+}
+/** Under this the beats are too unclear to trust (on-beat onsets against the average; drums score 10 and more). */
+const MIN_BEAT_CONFIDENCE = 1.6;
+/**
+ * Auto-Warp (Live's Auto-Warp Long Samples, warping step 4): finds a clip's
+ * tempo and beats in its whole file, turns Warp on at that tempo with a
+ * marker on every bar, so a band that drifts stays on the grid, and moves
+ * the clip to the nearest bar line its first downbeat can sit on. One undo
+ * step. Only on request (the Warp button on a song, the Auto-Warp button or
+ * menu item), never at import (ENG-84). `turningOn`: when the beat is
+ * unclear, Warp still comes on at the file's guessed tempo.
+ */
+async function autoWarpSong(id: string, turningOn = false) {
+  const c0 = model.clips().find((x) => x.id === id);
+  if (!c0?.blob || !canEdit()) return;
+  toast(`Finding the beats of ${c0.name}…`);
+  const grid = await engine.warps.beats(media, c0.blob).catch(() => null);
+  const c = model.clips().find((x) => x.id === id);
+  if (!c || c.blob !== c0.blob || !canEdit()) return;
+  if (!grid || grid.confidence < MIN_BEAT_CONFIDENCE || grid.beats.length < 8) {
+    if (turningOn) model.setWarp(id, { ...(c.warp ?? WARP_ON), on: true }, c.wb ?? clipTempo(c) ?? model.bpm());
+    toast(`Couldn't find a steady beat in ${c.name}. Set its Seg. BPM, or double-click the waveform to add markers.`);
+    return;
+  }
+  const bpm = Math.round(grid.bpm * 100) / 100, fpb = (RATE * 60) / bpm;
+  const bars: number[] = [];
+  for (let i = grid.downbeat; i < grid.beats.length; i += 4) bars.push(grid.beats[i]);
+  const b0 = 4 * Math.ceil(bars[0] / fpb / 4);
+  const markers = bars.slice(0, MAX_MARKERS).map((f, j) => ({ f, b: b0 + 4 * j }));
+  // Where the first downbeat lands now, then the nearest bar line from 0 on.
+  const map = new WarpMap(markers, bpm, RATE), o = c.span.o;
+  const at = c.span.s + (map.beat(bars[0]) - map.beat(o)) * PPQ, bar = model.ticksPerBar();
+  let s = Math.round(c.span.s + Math.round(at / bar) * bar - at);
+  while (s < 0) s += bar;
+  sync.undo.groupStart();
+  try {
+    model.setWarp(id, { ...(c.warp ?? WARP_ON), on: true }, bpm);
+    model.setWarpMarkers(id, markers);
+    model.setSpan(id, { ...c.span, s });
+  } finally { sync.undo.groupEnd(); }
+  toast(`Warped ${c.name} at ${bpm} BPM with a marker on each of its ${markers.length} bars. ${keyLabel("Mod+Z")} undoes it.`);
 }
 function setWarpMode(id: string, mode: WarpMode) {
   const c = model.clips().find((x) => x.id === id);

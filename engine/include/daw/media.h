@@ -258,6 +258,20 @@ std::vector<float> renderSpeed(const float* src, size_t srcFrames, uint32_t chan
 // one every 30 ms; quiet passages (45 dB under the loudest) have none.
 std::vector<uint32_t> findOnsets(const float* src, size_t frames, uint32_t channels, uint32_t rate);
 
+// Beats of a whole song, for Auto-Warp (warping step 4): each beat as a
+// source frame (on its transient where it has one), the tempo from their
+// median spacing, and which of the first `perBar` beats is a downbeat.
+// Follows a drifting tempo beat by beat. Empty when there is no steady beat
+// (confidence: the onset strength on the beats over its average; a clear
+// beat is above 2).
+struct BeatGrid {
+    std::vector<uint32_t> beats;
+    double bpm = 0;
+    uint32_t downbeat = 0;  // index of the first downbeat in `beats`
+    double confidence = 0;
+};
+BeatGrid findBeats(const float* src, size_t frames, uint32_t channels, uint32_t rate, int perBar = 4);
+
 // ---------- Latency calibration (ENG-76, ENG-77) ----------
 
 // Three 2 s logarithmic sweeps, each after 0.5 s of silence, then 1 s of

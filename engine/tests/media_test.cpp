@@ -509,6 +509,76 @@ void testClip() {
     check(renderClip(src.data(), n, 2, rate, flat, {WarpMode::Complex, 60}).empty(), "clip: transpose past 48 is refused");
 }
 
+// A drum loop song (kick and a bass note on 1, kick on 3, snare on 2 and 4,
+// eighth hats) after 1.3 s of room noise; `drift` moves the tempo from bpm
+// to bpm + drift over the song; `pickup` beats come before the first bar.
+// Returns interleaved stereo and the bar starts.
+std::vector<float> song(double bpm, double drift, int pickup, double seconds, uint32_t rate, std::vector<double>& bars) {
+    const size_t n = size_t(seconds * rate);
+    std::vector<float> o(2 * n, 0.0f);
+    std::mt19937 rng(7);
+    std::normal_distribution<float> noise(0, 1);
+    for (size_t i = 0; i < n; ++i) o[2 * i] = o[2 * i + 1] = 0.002f * noise(rng);
+    auto add = [&](double at, auto&& voice, double len) {
+        const size_t a = size_t(at * rate);
+        for (size_t i = 0; i < size_t(len * rate) && a + i < n; ++i) {
+            const float v = voice(double(i) / rate);
+            o[2 * (a + i)] += v;
+            o[2 * (a + i) + 1] += v;
+        }
+    };
+    float hp = 0, last = 0;
+    auto kick = [](double t) { return float(0.8 * std::sin(2 * kPi * (50 * t + 60 * (1 - std::exp(-t * 30)) / 30)) * std::exp(-t * 12)); };
+    auto bass = [](double t) { return float(0.3 * std::sin(2 * kPi * 41.2 * t) * std::exp(-t * 3)); };
+    auto snare = [&](double t) { return float((0.4 * noise(rng) + 0.3 * std::sin(2 * kPi * 190 * t)) * std::exp(-t * 25)); };
+    auto hat = [&](double t) {
+        const float x = noise(rng), h = 0.95f * (hp + x - last);
+        hp = h;
+        last = x;
+        return float(0.15 * h * std::exp(-t * 80));
+    };
+    double t = 1.3, beat = 4 - pickup % 4;
+    const double total = seconds - 1.3;
+    for (; t < seconds - 0.5; ++beat) {
+        const int b = int(beat) % 4;
+        if (b == 0) {
+            bars.push_back(t);
+            add(t, kick, 0.4);
+            add(t, bass, 1.0);
+        }
+        if (b == 2) add(t, kick, 0.4);
+        if (b == 1 || b == 3) add(t, snare, 0.3);
+        const double len = 60 / (bpm + drift * (t - 1.3) / total);
+        add(t, hat, 0.05);
+        add(t + len / 2, hat, 0.05);
+        t += len;
+    }
+    return o;
+}
+
+void testBeats() {
+    const uint32_t rate = 48000;
+    for (const double drift : {0.0, 4.0}) {
+        std::vector<double> bars;
+        const auto s = song(123, drift, drift ? 2 : 0, 60, rate, bars);
+        const BeatGrid g = findBeats(s.data(), s.size() / 2, 2, rate);
+        const double mid = 123 + drift / 2;
+        check(std::abs(g.bpm - mid) < 1.0, drift ? "beats: drifting tempo found" : "beats: tempo found");
+        size_t hit = 0;
+        for (size_t j = g.downbeat; j < g.beats.size(); j += 4) {
+            const double at = double(g.beats[j]) / rate;
+            for (double b : bars)
+                if (std::abs(b - at) < 0.010) ++hit;
+        }
+        check(hit >= bars.size() * 95 / 100, drift ? "beats: drifting bars within 10 ms" : "beats: bars within 10 ms");
+        check(g.confidence > 2, "beats: confident on drums");
+    }
+    std::vector<float> hum(size_t(2 * 48000 * 20));
+    for (size_t i = 0; i < hum.size() / 2; ++i) hum[2 * i] = hum[2 * i + 1] = 0.3f * float(std::sin(2 * kPi * 220 * double(i) / 48000));
+    const BeatGrid h = findBeats(hum.data(), hum.size() / 2, 2, 48000);
+    check(h.beats.empty(), "beats: none in a steady tone");
+}
+
 }  // namespace
 
 int main() {
@@ -524,6 +594,7 @@ int main() {
     testWarp();
     testSpeed();
     testClip();
+    testBeats();
     if (failures) {
         std::printf("%d failure(s)\n", failures);
         return 1;

@@ -10,6 +10,7 @@ import { cx, fieldClass, Seg, Select } from "../../ui/kit";
 import { isWarped, MAX_RETURNS, PPQ, returnLetter, WARP_MODES, type Clip, type FadeShape, type Track, type WarpMode } from "../model";
 import { fmtBars, fmtDb, fmtPan, parseBars } from "../values";
 import { LAUNCH_Q, type SessionClip } from "../session";
+import { LOOP_SECONDS } from "../tempo";
 import { Fader, Pan, panLabel, Volume } from "./Controls";
 import { ClipEditor, fadesOf } from "./ClipEditor";
 import { useApp } from "./ctx";
@@ -234,12 +235,16 @@ function ClipProps({ c }: { c: Clip }) {
             <span className={rowLabel}>Markers</span>
             <span className="flex items-center gap-1.5">
               {c.wm.length || "None"}
-              {c.wm.length > 0 && <button type="button" id="warp-straighten" className={halfDouble} disabled={!edit}
+              {c.wm.length > 0 && <button type="button" id="warp-straighten" className={cx(halfDouble, "whitespace-nowrap")} disabled={!edit}
                 onClick={() => model.setWarpMarkers(c.id, [], audio?.frames)}>Remove all</button>}
             </span>
+            <span className={rowLabel}>Beats</span>
+            <button type="button" id="warp-auto" className={cx(halfDouble, "w-fit whitespace-nowrap")} disabled={!edit} onClick={() => act.autoWarp(c.id)}>Auto-Warp</button>
           </>}
         </div>
         {warped && <span className="text-text2 text-[11px] leading-[1.35]">Double-click the waveform to add a marker, drag to move it, double-click it to delete.</span>}
+        {!c.warp?.on && !c.wb && (audio?.frames ?? 0) / 48000 > LOOP_SECONDS && <span id="warp-offer" className="text-text2 text-[11px] leading-[1.35]">
+          Plays at its own speed. Press Warp to find its beats and follow the project tempo.</span>}
       </div>
     </div>
   );

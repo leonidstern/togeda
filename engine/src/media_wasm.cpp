@@ -233,6 +233,21 @@ EMSCRIPTEN_KEEPALIVE uint32_t* media_onsets(const float* src, int frames, uint32
     return out;
 }
 
+// Beats of a whole song (Auto-Warp): a malloc'ed array of source frames,
+// with info[0] its length, [1] the tempo, [2] the downbeat's index in it
+// and [3] the confidence (on-beat onset strength over the average).
+EMSCRIPTEN_KEEPALIVE uint32_t* media_beats(const float* src, int frames, uint32_t channels, uint32_t rate, int perBar,
+                                           double* info) {
+    auto g = findBeats(src, size_t(frames), channels, rate, perBar);
+    info[0] = double(g.beats.size());
+    info[1] = g.bpm;
+    info[2] = g.downbeat;
+    info[3] = g.confidence;
+    auto* out = static_cast<uint32_t*>(std::malloc(std::max<size_t>(1, g.beats.size()) * sizeof(uint32_t)));
+    if (out && !g.beats.empty()) std::memcpy(out, g.beats.data(), g.beats.size() * sizeof(uint32_t));
+    return out;
+}
+
 // 24-bit FLAC for recorded takes (ENG-80).
 EMSCRIPTEN_KEEPALIVE FlacEncoder* media_flac_new(uint32_t rate, uint32_t channels) {
     return new FlacEncoder(rate, channels);

@@ -433,6 +433,7 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
       "-",
       { id: "warp-straighten", label: "Remove All Warp Markers", disabled: !clip.wm.length,
         run: () => model.setWarpMarkers(clip.id, [], audio?.frames) },
+      { id: "warp-auto", label: "Auto-Warp", run: () => app.act.autoWarp(clip.id) },
     ]);
   }
 

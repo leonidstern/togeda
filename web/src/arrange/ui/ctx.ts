@@ -171,7 +171,10 @@ export type Ctx = {
   act: {
     play(): void; stop(): void; record(): void; toggleLoop(): void; setLoop(s: number, e: number): void; toggleClock(): void;
     setSnap(v: string): void; setTempo(bpm: number): void; setSig(n: number, d: number): void;
-    warp(clip: string, on: boolean): void; warpMode(clip: string, mode: WarpMode): void; segBpm(clip: string, bpm: number): void;
+    warp(clip: string, on: boolean): void;
+    /** Finds the clip's beats in its file and warps it to them, a marker on every bar (Live's Auto-Warp). */
+    autoWarp(clip: string): void;
+    warpMode(clip: string, mode: WarpMode): void; segBpm(clip: string, bpm: number): void;
     warpSet(clip: string, patch: Partial<Pick<Warp, "transpose" | "formants">>): void;
     toggleSidebar(): void; toggleMixer(): void; toggleFx(): void; exportDialog(): void;
     /** Arrangement or Session View (Tab). */
