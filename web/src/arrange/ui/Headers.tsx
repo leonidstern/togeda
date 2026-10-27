@@ -26,7 +26,10 @@ export function Headers() {
   const [drop, setDrop] = useState<{ id: string; y: number } | null>(null);
   const rowsEl = useRef<HTMLDivElement>(null);
   const grab = useTrackDrag(app, rows, tracks, rowsEl, setDrop);
-  return (
+  // Hidden behind the Session View: keep what was drawn, so launches there don't redraw 32 rows (test rerun P1).
+  const shown = useRef<React.ReactElement | null>(null);
+  if (app.st.view === "session" && shown.current) return shown.current;
+  return shown.current = (
     <div id="headers" className="w-[240px] flex-none flex flex-col border-r border-line">
       <div id="headers-top" className="h-ruler flex-none flex items-center gap-2 px-2.5 bg-head border-b border-line">
         <Push small id="add-track" onPress={act.addTrack}>+ Add Track</Push>
