@@ -101,7 +101,7 @@ async fn notify_roles(db: &PgPool, project: &str) -> Result<()> {
     Ok(())
 }
 
-fn link_secret(state: &AppState) -> Result<&str> {
+pub(crate) fn link_secret(state: &AppState) -> Result<&str> {
     state.media_secret.as_deref().ok_or(ApiError(
         StatusCode::SERVICE_UNAVAILABLE,
         "links not configured",
@@ -110,7 +110,7 @@ fn link_secret(state: &AppState) -> Result<&str> {
 
 /// The link token for a generation: 128 bits of HMAC, so it can be shown
 /// again without storing it (CD-89).
-fn link_token(secret: &str, project: &str, generation: i32) -> String {
+pub(crate) fn link_token(secret: &str, project: &str, generation: i32) -> String {
     let mut mac = Hmac::<Sha256>::new_from_slice(secret.as_bytes()).expect("any key length");
     mac.update(format!("link:{project}:{generation}").as_bytes());
     hex::encode(&mac.finalize().into_bytes()[..16])
@@ -548,7 +548,12 @@ pub struct LinkPut {
     mode: String,
 }
 
-async fn set_link(state: &AppState, project: &str, mode: &str, reset: bool) -> Result<Json<Value>> {
+pub(crate) async fn set_link(
+    state: &AppState,
+    project: &str,
+    mode: &str,
+    reset: bool,
+) -> Result<Json<Value>> {
     let secret = link_secret(state)?.to_string();
     let db = state.db()?;
     let mut tx = db.begin().await?;
