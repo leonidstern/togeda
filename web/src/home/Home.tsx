@@ -6,6 +6,7 @@
 import { useEffect, useState } from "react";
 import { Button, Menu, MenuItem, MenuTrigger, Popover, Tab, TabList, Tabs } from "react-aria-components";
 import { ago, api, ApiError, projectUrl, signInWithEmail, signInWithGoogle, signOut, type Me } from "../account";
+import { createdReply, projectsReply } from "../replies";
 import { personColor } from "../palette";
 import { askConfirm, askText } from "../ui/ask";
 import { ShareDialog } from "../ShareDialog";
@@ -102,7 +103,7 @@ export function Projects({ initialMe, initialNote }: { initialMe: Me; initialNot
 
   async function load(f = filter) {
     try {
-      setCards((await api<{ projects: Card[] }>(`/v1/projects?filter=${f}`)).projects);
+      setCards((await api(`/v1/projects?filter=${f}`, { schema: projectsReply })).projects);
     } catch (e) {
       setNote(e instanceof ApiError ? `Could not load projects: ${e.message}` : `Could not reach the server: ${String(e)}`);
       setCards([]);
@@ -133,7 +134,7 @@ export function Projects({ initialMe, initialNote }: { initialMe: Me; initialNot
 
   async function newProject() {
     try {
-      const p = await api<{ id: string }>("/v1/projects", { method: "POST", body: { name: "Untitled project" } });
+      const p = await api("/v1/projects", { method: "POST", body: { name: "Untitled project" }, schema: createdReply });
       location.href = projectUrl(p.id);
     } catch (e) { setNote(`Could not make a project: ${String(e)}`); }
   }

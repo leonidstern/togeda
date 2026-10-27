@@ -13,6 +13,8 @@
 
 import { isContainer, LoroDoc, LoroMap, LoroTree, type Container, type TreeID } from "loro-crdt/web";
 import { api, ApiError, devUser, projectUrl, signedIn, type ProjectInfo } from "../account";
+import { projectInfoReply, versionsReply } from "../replies";
+import * as peer from "./peer";
 import { openProject, type SyncClient } from "../sync/client";
 import { askConfirm, askText } from "../ui/ask";
 import { signal } from "../ui/store";
@@ -97,22 +99,25 @@ export async function mountCollab(h: CollabHooks) {
       for (const id of cmap.keys()) {
         const m = cmap.get(id);
         if (!(m instanceof LoroMap)) continue;
-        const v = m.toJSON() as Omit<Thread, "id" | "replies"> & { replies?: Record<string, Omit<Reply, "id">> };
-        if (!v.anchor || v.deleted) continue;
-        const replies = Object.entries(v.replies ?? {}).map(([rid, r]) => ({ id: rid, ...r })).filter((r) => !r.deleted).sort((a, b) => a.at - b.at);
-        out.push({ ...v, id, replies });
+        const v = peer.valid(peer.thread, m.toJSON(), `comment ${id}`);
+        if (!v || v.deleted) continue;
+        const replies: Reply[] = Object.entries(v.replies ?? {}).flatMap(([rid, raw]) => {
+          const r = peer.valid(peer.reply, raw, `reply ${rid}`);
+          return r && !r.deleted ? [{ ...r, id: rid, deleted: r.deleted }] : [];
+        }).sort((a, b) => a.at - b.at);
+        out.push({ ...v, id, resolved: v.resolved ?? null, editedAt: v.editedAt ?? null, deleted: v.deleted, replies });
       }
       return out.sort((a, b) => c.tickOf(a.anchor) - c.tickOf(b.anchor) || a.at - b.at);
     },
     /** Clip anchors follow the clip; a deleted clip keeps its last span (CD-19). */
     tickOf(a: Anchor): number {
       if (a.k === "time") return a.s;
-      const span = model.clip(a.clip)?.get("span") as { s: number } | undefined;
+      const span = peer.or(peer.span, model.clip(a.clip)?.get("span"), undefined);
       return (span?.s ?? 0) + a.dt;
     },
     trackOf(a: Anchor): string | null {
       if (a.k === "time") return a.track;
-      return (model.clip(a.clip)?.get("span") as { t: string } | undefined)?.t ?? null;
+      return peer.or(peer.span, model.clip(a.clip)?.get("span"), undefined)?.t ?? null;
     },
     trackName(id: string | null): string {
       if (!id) return "";
@@ -228,7 +233,7 @@ export async function mountCollab(h: CollabHooks) {
 
   async function loadInfo() {
     try {
-      c.info = await api<ProjectInfo>(`/v1/projects/${project}`, { project });
+      c.info = await api(`/v1/projects/${project}`, { project, schema: projectInfoReply });
       for (const p of c.info.people) names.set(p.id, p.name);
       document.title = c.info.name;
     } catch (e) {
@@ -243,7 +248,7 @@ export async function mountCollab(h: CollabHooks) {
     await loadInfo();
     let label = "";
     try {
-      const list = (await api<{ versions: Version[] }>(`/v1/projects/${project}/versions`, { project })).versions;
+      const list = (await api(`/v1/projects/${project}/versions`, { project, schema: versionsReply })).versions;
       const v = list.find((x) => x.id === h.version);
       if (v) label = `Viewing ${v.name ? `“${v.name}”, ` : ""}${new Date(v.at).toLocaleString()}.`;
     } catch { /* label stays empty */ }
@@ -272,7 +277,7 @@ export async function mountCollab(h: CollabHooks) {
     const at = h.hit(ev.clientX - r.left, ev.clientY - r.top);
     c.setCommentMode(false);
     if (!at) return;
-    const clipSpan = at.clipId ? (model.clip(at.clipId)?.get("span") as { s: number } | undefined) : undefined;
+    const clipSpan = at.clipId ? peer.or(peer.span, model.clip(at.clipId)?.get("span"), undefined) : undefined;
     c.draft = clipSpan && at.clipId
       ? { k: "clip", clip: at.clipId, dt: Math.max(0, Math.round(at.tick - clipSpan.s)) }
       : { k: "time", s: Math.max(0, Math.round(at.tick)), e: null, track: at.trackId };
@@ -294,7 +299,7 @@ export async function mountCollab(h: CollabHooks) {
 
   async function loadVersions() {
     try {
-      c.versions = (await api<{ versions: Version[] }>(`/v1/projects/${project}/versions`, { project })).versions;
+      c.versions = (await api(`/v1/projects/${project}/versions`, { project, schema: versionsReply })).versions;
     } catch { c.versions = []; }
     h.changed();
   }
@@ -319,7 +324,7 @@ export async function mountCollab(h: CollabHooks) {
   // ---------- Restore (CD-72, PUX-143) ----------
 
   async function restore(id: string) {
-    const v = c.versions.find((x) => x.id === id) ?? (await api<{ versions: Version[] }>(`/v1/projects/${project}/versions`, { project })).versions.find((x) => x.id === id);
+    const v = c.versions.find((x) => x.id === id) ?? (await api(`/v1/projects/${project}/versions`, { project, schema: versionsReply })).versions.find((x) => x.id === id);
     if (!v || !c.canEditProject()) return;
     const when = new Date(v.at).toLocaleString();
     if (!(await askConfirm({ title: `Restore the version from ${when}?`, message: "Everyone sees the project change. You can undo it.", ok: "Restore" }))) return;
@@ -331,7 +336,7 @@ export async function mountCollab(h: CollabHooks) {
       return;
     }
     try {
-      const bytes = new Uint8Array(await api<ArrayBuffer>(`/v1/projects/${project}/versions/${id}/snapshot`, { project, raw: true }));
+      const bytes = new Uint8Array(await api(`/v1/projects/${project}/versions/${id}/snapshot`, { project, raw: true }));
       const target = new LoroDoc();
       target.import(bytes);
       applyState(sync.doc, target, c.nameOf(c.myId()));

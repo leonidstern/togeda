@@ -6,13 +6,21 @@
 import { rmSync, readFileSync, writeFileSync } from "node:fs";
 import { transformWithEsbuild } from "vite";
 
-// model.ts in Node: strip the types and use loro-crdt's Node build.
-const src = readFileSync(new URL("../src/arrange/model.ts", import.meta.url), "utf8");
-const { code } = await transformWithEsbuild(src, "model.ts", { loader: "ts", format: "esm" });
-const tmp = new URL("./.fx-merge-model.mjs", import.meta.url);
-writeFileSync(tmp, code.replace(/"loro-crdt\/web"/g, '"loro-crdt"'));
+// model.ts (and the checks it reads through, peer.ts) in Node: strip the
+// types and use loro-crdt's Node build.
+const strip = async (name, out, edit = (c) => c) => {
+  const src = readFileSync(new URL(`../src/arrange/${name}`, import.meta.url), "utf8");
+  const { code } = await transformWithEsbuild(src, name, { loader: "ts", format: "esm" });
+  const tmp = new URL(out, import.meta.url);
+  writeFileSync(tmp, edit(code));
+  return tmp;
+};
+const peerTmp = await strip("peer.ts", "./.fx-merge-peer.mjs");
+const tmp = await strip("model.ts", "./.fx-merge-model.mjs",
+  (c) => c.replace(/"loro-crdt\/web"/g, '"loro-crdt"').replace(/"\.\/peer"/g, '"./.fx-merge-peer.mjs"'));
 const { Model } = await import(tmp.href);
 rmSync(tmp);
+rmSync(peerTmp);
 const { LoroDoc } = await import("loro-crdt");
 
 let failed = 0;

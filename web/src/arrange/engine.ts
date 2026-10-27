@@ -67,7 +67,7 @@ export class Engine {
     if (!w.createDawArrange) {
       await new Promise<void>((ok, err) => {
         const s = document.createElement("script");
-        s.src = "/engine/daw_arrange.js";
+        s.src = `${__ENGINE__}daw_arrange.js`;
         s.onload = () => ok();
         s.onerror = () => err(new Error("engine files missing"));
         document.head.append(s);

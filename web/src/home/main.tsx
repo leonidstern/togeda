@@ -4,8 +4,11 @@ import "../theme.css";
 import { createRoot } from "react-dom/client";
 import { AskHost } from "../ui/ask";
 import { api, ApiError, displayName, signedIn, type Me } from "../account";
+import { meReply } from "../replies";
 import { Bar, Projects, SignIn } from "./Home";
+import { registerServiceWorker } from "../offline";
 
+registerServiceWorker();
 const root = createRoot(document.getElementById("root")!);
 
 if (!(await signedIn())) {
@@ -14,7 +17,7 @@ if (!(await signedIn())) {
   let me: Me;
   let note = "";
   try {
-    me = await api<Me>("/v1/me");
+    me = await api("/v1/me", { schema: meReply });
   } catch (e) {
     me = { id: "", email: "", name: await displayName() };
     note = e instanceof ApiError && e.status === 401
