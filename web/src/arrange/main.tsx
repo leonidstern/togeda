@@ -35,6 +35,7 @@ import { isMac, keyLabel, matches, type Command } from "./keys";
 import type { Ctx, LocalState, MenuEntry, Presence } from "./ui/ctx";
 import { meterPct } from "./values";
 import { keepStorage, registerServiceWorker } from "../offline";
+import { blockNativeMenu } from "../ui/nativeMenu";
 import { DRAG, Preview, clipWav, decodeFile, loadLibrary, placeFiles, saveBlob, type JamDrag, type LibraryFile } from "./browser";
 
 const params = new URLSearchParams(location.search);
@@ -236,6 +237,7 @@ const ctx: Ctx = {
     trackMenu(id, x, y) { st.selectedTrack = id; openMenu(x, y, trackMenu(id)); invalidate(); },
     moveTrack(id, before) { if (canEdit()) model.moveTrack(id, before); },
     closeMenu() { st.menu = null; ui.bump(); },
+    openMenu: (x, y, items, keyboard) => openMenu(x, y, items, keyboard),
     setShortcuts(open) { st.shortcuts = open; ui.bump(); },
     endEdit(value) {
       const e = st.inlineEdit;
@@ -1419,7 +1421,11 @@ addEventListener("keydown", (ev) => {
 
 // ---------- Right-click menus ----------
 
-function openMenu(x: number, y: number, items: MenuEntry[], keyboard = false) { st.menu = { x, y, items, keyboard }; ui.bump(); }
+let keyMenuAt = -1e9; // a menu opened from the keyboard: the browser's contextmenu event follows it
+function openMenu(x: number, y: number, items: MenuEntry[], keyboard = false) {
+  if (keyboard) keyMenuAt = performance.now();
+  st.menu = { x, y, items, keyboard }; ui.bump();
+}
 function closeMenu() { if (st.menu) { st.menu = null; ui.bump(); } }
 /** A menu entry for a command, with its shortcut. */
 function cmd(id: string, over: { label?: string; run?: () => void; disabled?: boolean } = {}): MenuEntry {
@@ -1575,23 +1581,16 @@ addEventListener("contextmenu", (ev) => {
   if (performance.now() - keyMenuAt < 500) { ev.preventDefault(); return; } // the browser's own event for Shift+F10
   if (st.menu && !(ev.target as HTMLElement).closest("[role=menu]")) { ev.preventDefault(); closeMenu(); }
 }, { capture: true });
-// No browser menu on the app's own surfaces, as in a desktop app (C4); text
-// fields keep theirs for copy and paste.
-addEventListener("contextmenu", (ev) => {
-  const t = ev.target as HTMLElement;
-  if (!t.closest?.("textarea, [contenteditable=true], input:not([type=range]):not([type=checkbox]):not([type=color])")) ev.preventDefault();
-});
+blockNativeMenu();
 
 // Shift+F10 or the Menu key opens the menu of what has the keyboard (C4):
 // a focused track header or strip, else the selected clips, else the
 // selected track, else the timeline at the playhead.
-let keyMenuAt = -1e9;
 addEventListener("keydown", (ev) => {
   if (!(ev.key === "ContextMenu" || (ev.key === "F10" && ev.shiftKey))) return;
   const t = ev.target as HTMLElement;
   if (t.closest("[role=dialog], [role=menu], [role=listbox]") || t.matches("input:not([type=range]), textarea, select")) return;
   ev.preventDefault();
-  keyMenuAt = performance.now();
   const at = (el: Element | null) => { const r = el?.getBoundingClientRect(); return r ? { x: r.left + 16, y: r.top + Math.min(r.height, 24) } : null; };
   const own = t.closest<HTMLElement>("[data-strip], #headers [data-track]");
   const trackId = own?.dataset.strip ?? own?.dataset.track;
