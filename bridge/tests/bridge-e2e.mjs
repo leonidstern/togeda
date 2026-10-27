@@ -282,7 +282,8 @@ try {
 
     // Turning a plug-in off mid-stream crossfades instead of jumping (a click).
     b.send({ t: "set", track: "t1", key: "b", i: 0, v: 0.25 });  // 0.5x
-    await b.msg("param");
+    // Wait for this change (not the latency one's event still queued): audio blocks can overtake text messages.
+    await b.next((m) => (m.t === "param" && m.key === "b" && m.v === 0.25) || m.t === "error");
     const dc = { l: new Float32Array(1024 * 8).fill(0.2), r: new Float32Array(1024 * 8).fill(0.2) };
     const before = await stream(b, chain.stream, 5, 0, dc, dc.l.length - 2000);
     b.send(spec(false, true));
