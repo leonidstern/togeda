@@ -73,6 +73,12 @@ function Detail() {
   const chain = track && bridge.chains.get(track.id);
   const masterFx = st.selectedTrack === "master" ? model.masterTrack() : null;
   const masterChain = masterFx && bridge.chains.get(masterFx.id);
+  // What the track's plug-ins cost while playing (Leo 2026-10-27), the sum of the cards' figures.
+  const cpu = (t: { id: string; fx: { key: string; bypass?: boolean }[] }) => {
+    let sum = 0, any = false;
+    for (const s of t.fx) { const v = bridge.slotLoad.get(`${t.id}|${s.key}`); if (v !== undefined && !s.bypass) { sum += v; any = true; } }
+    return any ? ` · CPU ${(sum * 100).toFixed(sum < 0.1 ? 1 : 0)}%` : "";
+  };
   return (
     <>
       <div className="h-bar flex-none flex items-center gap-3 px-3 border-b border-line bg-head min-w-0">
@@ -102,9 +108,9 @@ function Detail() {
         {view === "track" && (
           <>
             {st.selectedTrack === "master" && <span className="flex items-center gap-[7px] font-medium text-[13px] min-w-0"><span className="size-[9px] rounded-[3px] flex-none bg-[#e5e5e7]" /><span className="truncate">Master</span></span>}
-            {st.selectedTrack === "master" && masterFx && <span className="text-text2 text-[12px] whitespace-nowrap">{masterFx.fx.length} plug-in{masterFx.fx.length === 1 ? "" : "s"}{masterChain ? ` · latency ${((masterChain.latency / 48000) * 1000).toFixed(1)} ms` : ""}</span>}
+            {st.selectedTrack === "master" && masterFx && <span className="text-text2 text-[12px] whitespace-nowrap">{masterFx.fx.length} plug-in{masterFx.fx.length === 1 ? "" : "s"}{masterChain ? ` · latency ${((masterChain.latency / 48000) * 1000).toFixed(1)} ms` : ""}{cpu(masterFx)}</span>}
             {track && <span className="flex items-center gap-[7px] font-medium text-[13px] min-w-0"><span className="size-[9px] rounded-[3px] flex-none" style={{ background: color }} /><span className="truncate">{track.name}</span></span>}
-            {track && <span className="text-text2 text-[12px] whitespace-nowrap">{track.fx.length} plug-in{track.fx.length === 1 ? "" : "s"}{chain ? ` · latency ${((chain.latency / 48000) * 1000).toFixed(1)} ms` : ""}</span>}
+            {track && <span className="text-text2 text-[12px] whitespace-nowrap">{track.fx.length} plug-in{track.fx.length === 1 ? "" : "s"}{chain ? ` · latency ${((chain.latency / 48000) * 1000).toFixed(1)} ms` : ""}{cpu(track)}</span>}
             <span className="flex-1" />
             <BridgeStatus />
           </>

@@ -10,7 +10,7 @@ const src = readFileSync(new URL("../src/arrange/ui/pluginPicture.ts", import.me
 const { code } = await transformWithEsbuild(src, "pluginPicture.ts", { loader: "ts", format: "esm" });
 const tmp = new URL("./.plugin-picture.tmp.mjs", import.meta.url);
 writeFileSync(tmp, code);
-const { kindOf, parse, picture, eqAt, shortName } = await import(tmp.href);
+const { kindOf, parse, picture, eqAt, filterAt, shortName } = await import(tmp.href);
 rmSync(tmp);
 
 let failed = 0;
@@ -53,9 +53,27 @@ const nb = picture(kindOf("Equalizer", "AUNBandEQ"), nband, "AUNBandEQ");
 ok("N-band EQ: bands and shapes", nb?.bands.length === 2 && nb.bands[0].shape === "bell" && nb.bands[1].shape === "hcut",
   JSON.stringify(nb?.bands.map((b) => [b.f, b.shape, b.q.toFixed(2)])));
 ok("N-band EQ: 1 octave is Q 1.41", near(nb?.bands[0].q, 1.41, 0.02));
-// A plain low-pass: one band, the name gives the shape.
+// A plain low-pass: a filter picture, the name gives the type.
 const lp = picture(kindOf("Filter", "AULowpass"), [P("Cutoff Frequency", "6900 Hz"), P("Resonance", "0 dB")], "AULowpass");
-ok("low-pass from its name", lp?.bands[0].shape === "hcut");
+ok("low-pass from its name", lp?.kind === "filter" && lp.type === "lp" && lp.f === 6900 && near(lp.q, 0.71), JSON.stringify(lp));
+ok("low-pass: 3 dB down at the cutoff, 24 dB down two octaves up", near(filterAt(lp, 6900), -3, 0.05) && near(filterAt(lp, 27600), -24, 0.05),
+  `${filterAt(lp, 6900).toFixed(1)} ${filterAt(lp, 27600).toFixed(1)}`);
+const hp = picture(kindOf("Fx|Filter", "Some Filter"), [P("Cutoff", "200 Hz"), P("Resonance", "50 %"), P("Mode", "HP 24")], "Some Filter");
+ok("filter: type and slope from its mode, resonance peak", hp?.type === "hp" && hp.slope === 24 && filterAt(hp, 200) > 0 && filterAt(hp, 50) < -40,
+  JSON.stringify([hp?.type, hp?.slope, hp && filterAt(hp, 200).toFixed(1)]));
+const satp = picture(kindOf("Fx|Distortion", "Decapitator"), [P("Drive", "6.5 dB"), P("Style", "A"), P("Output", "-3 dB"), P("Mix", "100 %")], "Decapitator");
+ok("saturation: drive in dB, soft, its knobs", satp?.kind === "sat" && satp.drive === 6.5 && !satp.hard && satp.knobs.length === 4, JSON.stringify(satp?.knobs.map((p) => p.name)));
+ok("saturation: % drive, hard from the name", picture("sat", [P("Drive", "50 %")], "Hard Clipper")?.drive === 12 && picture("sat", [P("Drive", "50 %")], "Hard Clipper")?.hard);
+const ch = picture(kindOf("", "Chorus"), [P("Rate", "0.50 Hz"), P("Depth", "70 %"), P("Feedback", "35 %"), P("Mix", "50 %")], "Chorus");
+ok("chorus: an LFO at its rate and depth", ch?.kind === "lfo" && ch.what === "mod" && ch.hz === 0.5 && near(ch.depth, 0.7) && !ch.approx);
+const pan = picture(kindOf("", "PanMan Auto-Pan"), [P("Rate", "1/8"), P("Depth", "80 %")], "PanMan Auto-Pan");
+ok("auto-pan: synced rate in beats", pan?.kind === "lfo" && pan.what === "pan" && pan.beats === 0.5 && pan.hz === null, JSON.stringify(pan));
+ok("tremolo is a tremolo", picture(kindOf("", "Tremolo"), [P("Speed", "4.0 Hz"), P("Depth", "50 %")], "Tremolo")?.what === "trem");
+const cr = picture(kindOf("", "Bitcrusher"), [P("Bits", "3"), P("Downsample", "3400 Hz"), P("Mix", "60 %")], "Bitcrusher");
+ok("bitcrusher: bits and rate", cr?.kind === "crush" && cr.bits === 3 && cr.hz === 3400, JSON.stringify(cr));
+const wd = picture(kindOf("", "Stereo Imager"), [P("Width", "140 %"), P("Bass Mono", "120 Hz")], "Stereo Imager");
+ok("width: from %", wd?.kind === "width" && near(wd.width, 1.4) && !wd.approx, JSON.stringify(wd));
+ok("CLAP's stereo feature isn't a width plug-in", kindOf("audio-effect|stereo", "Grit Box") === null);
 
 const comp = picture(kindOf("", "Bus Comp"), [P("Threshold", "-20.0 dB"), P("Ratio", "4.0:1"), P("Attack", "10 ms"), P("Release", "100 ms"), P("Makeup", "3.0 dB")]);
 ok("compressor: threshold and ratio", comp?.kind === "dyn" && comp.th === -20 && comp.ratio === 4 && !comp.approx);

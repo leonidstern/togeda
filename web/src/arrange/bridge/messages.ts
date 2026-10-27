@@ -16,6 +16,7 @@ const slot = z.object({
   latency: z.optional(num), editor: z.optional(z.boolean()),
 });
 const param = z.object({ i: z.int(), id: str, name: str, unit: str, v: num, text: str, steps: z.int(), def: z.optional(num) });
+const bands = z.array(z.int()).check(z.maxLength(64));
 const info = z.object({ id: str, name: str, unit: str, v: num, text: str });
 
 const message = z.discriminatedUnion("t", [
@@ -39,11 +40,15 @@ const message = z.discriminatedUnion("t", [
   }),
   // Levels of devices whose meters are on screen: per block, [epoch, stream
   // position, frames, peak in dB, peak out dB, the plug-in's own gain
-  // reduction in dB or null].
+  // reduction in dB or null], and the spectrum when asked for.
   z.object({
     t: z.literal("levels"), track: id,
     slots: z.array(z.object({
       key: id, w: z.array(z.tuple([z.int(), z.int(), z.int(), num, num, z.nullable(z.number())])).check(z.maxLength(256)),
+      // With the spectrum on: each block's band levels in dB, [in, out], or null.
+      s: z.optional(z.array(z.nullable(z.tuple([bands, bands]))).check(z.maxLength(256))),
+      // With stereo on: each block's output correlation, -1..1, or null when silent.
+      c: z.optional(z.array(z.nullable(num)).check(z.maxLength(256))),
     })).check(z.maxLength(64)),
   }),
   z.object({
