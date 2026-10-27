@@ -40,7 +40,7 @@ fade shape, and the warp settings ([Warping](05-warping.md)).
 ## Tracks
 
 - **Cmd+Option+T** adds an audio track. Drag a header to reorder;
-  right-click a header to rename, colour or delete the track.
+  right-click a header to rename, color or delete the track.
 - On each header: the track number turns the track on and off (mute), **S**
   solos it, and the two boxes set volume and pan (drag them, or double-click
   to type). The thin bar is the level meter.
@@ -50,14 +50,15 @@ fade shape, and the warp settings ([Warping](05-warping.md)).
 
 When a track has several takes, **U** shows them as lanes under the track.
 Drag across a take to use it in each section you sweep over, or double-click a
-take lane to use that take in the section under the pointer.
+take lane to use that take in the section under the pointer. A new section
+keeps the take that was playing where you added it.
 
 ## Moving around
 
 | | |
 |---|---|
 | Play or stop | **Space** |
-| Go to the start | **Return** or **Home** |
+| Go to the start | **Return** or **Home**, or click Stop again (or double-click it) |
 | One bar back or forward | **,** and **.** |
 | Zoom | **Cmd+scroll**, pinch, or **=** and **-** |
 | Zoom to the selection, and back | **Z**, then **X** |

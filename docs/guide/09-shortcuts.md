@@ -8,7 +8,7 @@ On Windows, read **Ctrl** for **Cmd** and **Alt** for **Option**.
 | Action | Keys |
 |---|---|
 | Play / Stop | Space |
-| Go to Start | Return or Home |
+| Go to Start | Return or Home, or click Stop twice |
 | Back One Bar | , |
 | Forward One Bar | . |
 | Loop Selection / Loop On or Off | L |

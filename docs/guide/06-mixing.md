@@ -38,6 +38,10 @@ cards with knobs, left to right.
   it to a macro. One macro can turn several controls at once. **Rand** sets
   the macros at random. **Cmd+Shift+G** ungroups.
 
+Select the **Master** track (the last header) for its Track View: plug-ins
+there, such as a compressor or limiter, work on the whole mix. Exports don't
+include the Master's plug-ins yet.
+
 Plug-ins need Togeda Bridge on each listener's computer; without it, a track
 plays dry.
 

@@ -51,7 +51,8 @@ scroll.
   (folders on your computer).
 - An empty project offers **Load Demo Song** if you want the demo again.
 
-Files play at once, even before they finish uploading. Short loops come in
+Big files show how far they are while they come in. Files play at once, even
+before they finish uploading. Short loops come in
 warped to the project tempo; see [Warping](05-warping.md).
 
 You can also open a song from another DAW: **Import…** takes a `.dawproject`
