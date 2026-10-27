@@ -2446,7 +2446,7 @@ addEventListener("beforeunload", (e) => { if (sync.unacked() > 0) e.preventDefau
 
 // Test and debugging hook.
 (window as unknown as { __arrange: unknown }).__arrange = {
-  model, media, pipe, engine, st, sync, rec, bridge,
+  model, media, pipe, engine, st, sync, rec, bridge, fxPanel,
   scene: () => scene,
   rows: () => rows,
   status: () => ({ text: sync.statusText(), unacked: sync.unacked(), joined: sync.joined(), engine: engine.ready, quanta: engine.quanta() }),

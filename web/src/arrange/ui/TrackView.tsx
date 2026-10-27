@@ -528,8 +528,9 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
         </Button>
         <span className="flex-1" />
         {/* Its CPU while playing (Leo 2026-10-27: which plug-in costs what), as a share of one core. */}
-        {ok && cpu !== undefined && !s.bypass && <span className="text-[11px] text-text3 tabular-nums whitespace-nowrap" data-fx-cpu={s.key}>CPU {(cpu * 100).toFixed(cpu < 0.1 ? 1 : 0)}%</span>}
-        <span className="text-[11px] text-text3 truncate">{params ? (count ? `${count} param${count === 1 ? "" : "s"}` : "") : saved.length ? `Saved by ${s.by}` : s.state ? "Saved settings" : ""}</span>
+        {/* the parameter count gives way to it, so neither is cut off on a narrow card */}
+        {ok && cpu !== undefined && !s.bypass ? <span className="text-[11px] text-text3 tabular-nums whitespace-nowrap" data-fx-cpu={s.key}>CPU {(cpu * 100).toFixed(cpu < 0.1 ? 1 : 0)}%</span>
+        : <span className="text-[11px] text-text3 truncate">{params ? (count ? `${count} param${count === 1 ? "" : "s"}` : "") : saved.length ? `Saved by ${s.by}` : s.state ? "Saved settings" : ""}</span>}
       </div>
       </>}
     </div>
