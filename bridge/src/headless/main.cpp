@@ -13,6 +13,8 @@
 //   DAW_BRIDGE_HIDE     formats left out of the DAW's list ("AU", "VST3",
 //                       "CLAP", "Test"), comma separated; saved like the
 //                       window's checkboxes
+//   DAW_BRIDGE_PICK     the folder a page's "Add Folder…" picks (no dialog
+//                       here); unset: pages can't add places
 #include <condition_variable>
 #include <csignal>
 #include <cstdio>
@@ -93,6 +95,8 @@ int main() {
         post([answer, approve] { answer(approve); });
     };
     p.changed = [] {};
+    if (const std::string pick = env("DAW_BRIDGE_PICK"); !pick.empty())
+        p.pickFolder = [pick](std::function<void(std::string)> done) { post([done, pick] { done(pick); }); };
 
     static std::unique_ptr<Bridge> b;  // lives until exit (dispatch_main never returns)
     b = std::make_unique<Bridge>(o, p);

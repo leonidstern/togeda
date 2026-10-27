@@ -64,6 +64,7 @@ struct Snapshot {
     std::vector<ClipPlay> clips;
     std::vector<Source> sources;
     float master = 1.0f;  // linear master volume, applied to the sum
+    uint64_t seq = 0;     // commit number (arrange_main.cpp frees sources by it)
 
     // Call once after filling, before handing to the audio thread: sorts
     // clips by track then order (top first), and drops the edge fade where

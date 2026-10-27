@@ -18,6 +18,7 @@
 #include "Cert.h"
 #include "Chain.h"
 #include "Host.h"
+#include "Places.h"
 #include "Server.h"
 #include "Util.h"
 
@@ -36,6 +37,9 @@ struct Platform {
     std::function<void(const ApprovalRequest&, std::function<void(bool allow)>)> askApproval;
     // Status changed (main thread), for the window.
     std::function<void()> changed;
+    // Shows the folder dialog for Places; answers with the path, or "" when
+    // cancelled, on the main thread. Unset: pages can't add places.
+    std::function<void(std::function<void(std::string path)>)> pickFolder;
 };
 
 struct BridgeOptions {
@@ -85,6 +89,10 @@ public:
     bool trustForSafari(std::string& error);
     bool safariTrusted() const;
     const fs::path& dataDir() const { return options_.dataDir; }
+    // Places (see Places.h). Main thread.
+    const std::vector<Place>& places() const { return places_; }
+    std::string addPlace(const fs::path& folder);  // its id ("" if not a folder)
+    void removePlace(const std::string& id);
 
 private:
     struct TrackState;
@@ -130,6 +138,10 @@ private:
     std::map<std::string, std::set<std::string>> approvals_;  // origin|project -> plug-in ids
     std::set<std::string> hiddenFormats_;
     void sendPlugins(const Session& s);
+    std::vector<Place> places_;
+    nlohmann::json placesMessage() const;
+    void sendPlaces();  // to every paired page
+    bool handlePlaces(const SessionPtr& s, const std::string& t, const nlohmann::json& msg);
 
     std::map<int, SessionPtr> sessions_;  // main thread
     // I/O threads look streams up here.

@@ -58,6 +58,13 @@ cd web && pnpm install && pnpm dev:staging
 # Whole-stack check in headless Chromium
 cd web && pnpm build && pnpm preview & node scripts/smoke.mjs http://localhost:4173/
 
+# Alignment check, on your own machine (not in CI): with the api and relay
+# above and pnpm preview running, measures every icon and label against its
+# button (fails past 0.5 px) and saves each view to web/ui-shots/. Pass an
+# earlier run's folder as a baseline to see what moved:
+#   node scripts/align-check.mjs http://localhost:4173/ ws://localhost:8080/v1 ui-shots ui-shots-before
+cd web && pnpm ui:check
+
 # Audio pipeline: the media edge with local R2, then media-jobs
 cd edge/media && pnpm install && pnpm exec wrangler dev --local --port 8787 \
   --var APP_ORIGIN:http://localhost:5173 --var MEDIA_TOKEN_SECRET:dev

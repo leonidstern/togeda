@@ -1,0 +1,148 @@
+// Browser panel end to end (ui/Browser.tsx): Project Audio with what uses
+// each file, search, drags onto the timeline and a track header, takes,
+// My Library (a file from another project reused without uploading), Save
+// to Computer on a clip, and the panel's width. Uses the api and relay the
+// app was built for (dev sign-in) and psql for the library's fixture.
+// Usage: DATABASE_URL=... node web/scripts/browser-e2e.mjs http://localhost:4173/ [screenshot dir]
+
+import { execFileSync } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { chromium } from "playwright";
+
+const APP = process.argv[2];
+const SHOTS = process.argv[3];
+const API = process.env.API_URL ?? "http://localhost:8081";
+if (!APP || !process.env.DATABASE_URL) throw new Error("usage: DATABASE_URL=... browser-e2e.mjs <app url> [shots dir]");
+let failed = 0;
+const ok = (name, cond, detail = "") => {
+  if (!cond) failed++;
+  console.log(`${cond ? "PASS" : "FAIL"} ${name}${detail ? `: ${detail}` : ""}`);
+};
+const api = (path, method = "GET", body) => fetch(`${API}${path}`, {
+  method, headers: { "X-Dev-User": "anna", "Content-Type": "application/json" }, body: body && JSON.stringify(body),
+}).then((r) => r.json());
+const sql = (q) => execFileSync("psql", [process.env.DATABASE_URL, "-v", "ON_ERROR_STOP=1", "-qAtc", `set search_path = daw; ${q}`], { encoding: "utf8" });
+
+// Two projects of Anna's: the library file comes in through "Old Song", is
+// verified there (as media-jobs would), then shows up in the new one.
+const { id: project } = await api("/v1/projects", "POST", { name: "Browser e2e" });
+const { id: old } = await api("/v1/projects", "POST", { name: "Old Song" });
+const hash = createHash("sha256").update(randomBytes(16)).digest("hex");
+sql(`insert into blobs (hash, size, state, rate, frames, format, channels) values (decode('${hash}', 'hex'), 4000, 'ready', 48000, 192000, 'wav', 2)`);
+const claim = await api("/v1/blobs/check", "POST", { project: old, files: [{ hash, size: 4000, name: "drum_loop_120.wav" }] });
+ok("a claimed file with a name goes into the library", !!claim.files?.[hash]);
+sql(`update blob_refs set state = 'verified' where project = '${old}'`);
+
+const browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required"] });
+const ctx = await browser.newContext({ viewport: { width: 1440, height: 860 }, deviceScaleFactor: 2, acceptDownloads: true });
+const page = await ctx.newPage();
+page.on("pageerror", (e) => { failed++; console.log("error", e.message); });
+const until = async (fn, arg, ms = 8000) => {
+  try { await page.waitForFunction(fn, arg, { timeout: ms }); return true; } catch { return false; }
+};
+const shot = async (name) => { if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png` }); };
+const clips = () => page.evaluate(() => __arrange.model.clips().map((c) => ({ id: c.id, blob: c.blob, track: c.span.t, s: c.span.s, lane: c.lane })));
+const row = (text) => page.locator("#browser [role=option]").filter({ hasText: text }).first();
+const blobOf = async (text) => (await row(text).getAttribute("data-item")).slice(2); // p:<hash>
+
+await page.goto(`${APP}p/${project}?dev_user=anna`);
+ok("project opens", await until(() => window.__arrange?.status().joined, null, 20000));
+await page.mouse.click(900, 300); // audio unlock
+await page.click("#demo");
+ok("demo song loads", await until(() => __arrange.scene().clips.filter((c) => !c.pending && c.wave).length >= 6, null, 15000));
+
+// 1. Project Audio: each file with its clips; a click selects them.
+await page.click("[data-section=project]");
+const listed = await page.locator("#browser [data-item^='p:']").count();
+const files = await page.evaluate(() => new Set(__arrange.model.clips().map((c) => c.blob)).size);
+ok("Project Audio lists every file in the project", listed === files, `${listed} rows, ${files} files`);
+await row("Drums").click();
+const drumsBlob = await blobOf("Drums");
+const drums = (await clips()).filter((c) => c.blob === drumsBlob).map((c) => c.id).sort();
+const sel = await page.evaluate(() => [...__arrange.st.selection].sort());
+ok("clicking a file selects the clips that use it", sel.length > 0 && JSON.stringify(sel) === JSON.stringify(drums), `${sel.length} selected`);
+ok("clicking a file previews it", await until(() => !!document.querySelector("[aria-label='Stop preview']")));
+ok("the preview bar names what plays", await until(() => /Drums/.test(document.querySelector("[aria-label='Stop preview']")?.parentElement?.textContent ?? "")));
+await shot("browser-project-audio");
+
+// 2. Search across sections.
+await page.fill("#browser-search", "voc");
+const found = await page.locator("#browser [role=option]").allTextContents();
+ok("search finds files and takes", found.length >= 2 && found.every((t) => /voc/i.test(t)), found.join(" | "));
+await shot("browser-search");
+await page.fill("#browser-search", "");
+
+// 3. Drag a file onto empty space below the tracks: a new track with it.
+const before = await clips();
+const tracksBefore = await page.evaluate(() => __arrange.model.tracks().length);
+const tl = await page.locator("#timeline").boundingBox();
+await row("Bass").dragTo(page.locator("#timeline"), { targetPosition: { x: 300, y: tl.height - 20 } });
+const afterDrop = await clips();
+const tracksAfter = await page.evaluate(() => __arrange.model.tracks().length);
+ok("dragging a file onto empty space makes a track with the clip", afterDrop.length === before.length + 1 && tracksAfter === tracksBefore + 1,
+  `${before.length} -> ${afterDrop.length} clips, ${tracksBefore} -> ${tracksAfter} tracks`);
+
+// 4. Drag onto a track header: the clip lands on that track at the playhead.
+const keysTrack = await page.evaluate(() => __arrange.model.tracks().find((t) => t.name === "Keys").id);
+await page.click("[data-section=project]");
+const guitarBlob = await blobOf("Guitar");
+await row("Guitar").dragTo(page.locator(`[data-track="${keysTrack}"]`));
+const onKeys = (await clips()).filter((c) => c.track === keysTrack && c.blob === guitarBlob);
+ok("dragging onto a track header adds the clip to that track", onKeys.length === 1);
+
+// 5. Recordings: the demo's three vocal takes; double-click adds one to the selected track.
+await page.click("[data-section=recordings]");
+const takes = await page.locator("#browser [data-item^='t:']").count();
+ok("Recordings lists the takes", takes === 3, `${takes} takes`);
+await page.evaluate((id) => { __arrange.st.selectedTrack = id; }, keysTrack);
+const n0 = (await clips()).length;
+await page.locator("#browser [data-item^='t:']").first().dblclick();
+ok("double-clicking a take adds it to the selected track", await until((n) => __arrange.model.clips().length === n + 1, n0));
+await shot("browser-recordings");
+
+// 6. My Library: the file from "Old Song" goes in without an upload.
+await page.click("[data-section=library]");
+const libRow = page.locator(`#browser [data-item='l:${hash}']`);
+ok("My Library lists the file from another project", await until((h) => !!document.querySelector(`#browser [data-item='l:${h}']`), hash));
+const sub = await libRow.textContent();
+ok("the library row says where it came from", /From Old Song/.test(sub ?? ""), sub ?? "");
+await shot("browser-library");
+const n1 = (await clips()).length;
+await libRow.dblclick();
+ok("adding a library file puts a clip in", await until((n) => __arrange.model.clips().length === n + 1, n1));
+const ref = sql(`select state from blob_refs where project = '${project}' and hash = decode('${hash}', 'hex')`).trim();
+ok("the project may now read it, and nothing was uploaded", ref === "verified"
+  && sql(`select count(*) from uploads where hash = decode('${hash}', 'hex') and project = '${project}'`).trim() === "0", ref);
+
+// 7. Save to Computer on a clip: a 24-bit WAV of just the clip.
+const bassTrack = await page.evaluate(() => __arrange.model.tracks().find((t) => t.name === "Bass").id);
+const bassClip = (await clips()).find((c) => c.track === bassTrack && !c.lane);
+const box = await page.evaluate((id) => {
+  const c = __arrange.scene().clips.find((x) => x.key === id);
+  const r = __arrange.rows()[c.row];
+  return { x: (c.s - __arrange.st.scrollTick) * __arrange.st.pxPerTick + 30, y: 40 + r.y - __arrange.st.scrollY + r.h / 2 };
+}, bassClip.id);
+const canvasBox = await page.locator("#canvas").boundingBox();
+await page.mouse.click(canvasBox.x + box.x, canvasBox.y + box.y, { button: "right" });
+const [download] = await Promise.all([page.waitForEvent("download", { timeout: 5000 }).catch(() => null), page.click("[role=menuitem]:has-text('Save to Computer')")]);
+const wav = download ? await readFile(await download.path()) : null;
+const frames = await page.evaluate((id) => __arrange.model.clips().find((c) => c.id === id).span.n, bassClip.id);
+ok("Save to Computer saves the clip as a WAV", !!wav && wav.toString("ascii", 8, 12) === "WAVE" && wav.readUInt16LE(34) === 24
+  && wav.readUInt32LE(40) === frames * wav.readUInt16LE(22) * 3, download?.suggestedFilename() ?? "no download");
+
+// 8. Width: drag the right edge; it stays after a reload.
+const edge = await page.locator("#browser [role=separator]").boundingBox();
+await page.mouse.move(edge.x + 3, edge.y + 200);
+await page.mouse.down();
+await page.mouse.move(edge.x + 63, edge.y + 200, { steps: 4 });
+await page.mouse.up();
+const w = await page.evaluate(() => document.querySelector("#browser").getBoundingClientRect().width);
+await page.reload();
+await until(() => window.__arrange?.status().joined, null, 20000);
+const w2 = await page.evaluate(() => document.querySelector("#browser").getBoundingClientRect().width);
+ok("the panel resizes and keeps its width", Math.abs(w - 340) <= 2 && Math.abs(w2 - w) <= 1, `${w} -> ${w2}`);
+
+await browser.close();
+console.log(failed ? `${failed} failed` : "all passed");
+process.exit(failed ? 1 : 0);

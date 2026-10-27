@@ -17,12 +17,13 @@ import { PEOPLE, TRACK } from "../palette";
 import { askConfirm } from "../ui/ask";
 import { signal } from "../ui/store";
 import { mountCollab, type Collab } from "./collab";
+import { SIZE } from "../ui/sizes";
 import { ArrangeCanvas, RULER_H, type DrawClip, type Hit, type Row, type Scene, type View } from "./canvas";
 import { Engine, dbToGain } from "./engine";
 import type { ExportContext } from "./export";
 import { importDawproject, type ImportReport } from "./dawproject/apply";
 import { dragEnded, dragStarted, fileDrag } from "./drags";
-import { Media } from "./media";
+import { Media, RATE } from "./media";
 import { MediaPipeline } from "../media";
 import { ScratchRecorder } from "../media/recorder";
 import { HIGH_LATENCY_MS } from "./latency";
@@ -34,6 +35,7 @@ import { isMac, keyLabel, matches, type Command } from "./keys";
 import type { Ctx, LocalState, MenuEntry, Presence } from "./ui/ctx";
 import { meterPct } from "./values";
 import { keepStorage, registerServiceWorker } from "../offline";
+import { DRAG, Preview, clipWav, decodeFile, loadLibrary, placeFiles, saveBlob, type JamDrag, type LibraryFile } from "./browser";
 
 const params = new URLSearchParams(location.search);
 const devUser = savedDevUser();
@@ -52,7 +54,7 @@ const relayUrl = params.get("relay") ?? (import.meta.env.VITE_RELAY_URL as strin
 const apiUrl = (import.meta.env.VITE_API_URL as string | undefined) ?? "http://localhost:8081";
 const mediaUrl = (import.meta.env.VITE_MEDIA_URL as string | undefined) ?? "http://localhost:8787";
 
-const TRACK_H = 64, LANE_H = 30, MASTER_H = 40;
+const { track: TRACK_H, take: LANE_H, master: MASTER_H } = SIZE; // ../ui/sizes.ts, the same as the headers
 
 const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector(s) as T;
 
@@ -135,6 +137,14 @@ const projectName = () => collab?.info?.name ?? "Project";
 const rec = { on: false, saving: false, track: "" };
 const commands: Command[] = []; // filled under "Commands" below; the panels read it
 
+// Browser panel state (see "Browser panel" below).
+const preview = new Preview(() => ui.bump());
+let previewOn = (() => { try { return localStorage.getItem("daw.previewOn") !== "0"; } catch { return true; } })();
+let library: { files: LibraryFile[] | null; error: string; loading: boolean } = { files: null, error: "", loading: false };
+const previewWanted = new Set<string>();        // library files fetched only to preview them
+let pendingPreview: { key: string; hash: string; title: string } | null = null;
+const outFiles = new Map<string, string | null>(); // drag to the desktop: hash -> DownloadURL value (null while readying)
+
 // ---------- Panels (React, ./ui/) ----------
 
 const fxPanel = createPluginPanel({
@@ -154,6 +164,26 @@ const ctx: Ctx = {
   audio: () => ({ ...engine.audioStatus(), started: engine.started, recording: rec.on }),
   importReport: () => importReport,
   commands,
+  browse: {
+    preview,
+    previewOn: () => previewOn,
+    setPreviewOn(on) {
+      previewOn = on;
+      try { localStorage.setItem("daw.previewOn", on ? "1" : "0"); } catch { /* private window */ }
+      if (!on) preview.stop();
+      ui.bump();
+    },
+    play: (key, type, data, title) => void playItem(key, type, data, title),
+    add: (type, data, track, tick) => void addItem(type, data, track ?? null, tick ?? null),
+    drop: dropItem,
+    selectClips(ids) { select(ids); },
+    importOnly(files) { void importOnly(files); },
+    library: () => library,
+    loadLibrary: () => void refreshLibrary(),
+    save: (hash) => void saveFile(hash),
+    prepareOut,
+    out: (hash) => outFiles.get(hash) ?? null,
+  },
   act: {
     play() { if (!engine.playing()) play(); },
     stop() { if (rec.on) { void stopRecording(); return; } if (engine.playing()) st.stopTick = playheadTick(); stop(); },
@@ -506,6 +536,7 @@ function openMedia() {
     const prev = items.get(c.blob);
     items.set(c.blob, { hash: c.blob, distance: Math.min(distance, prev?.distance ?? Infinity), visible: (prev?.visible ?? false) || (e > v0 && s < v1) });
   }
+  for (const h of previewWanted) if (!items.has(h)) items.set(h, { hash: h, distance: 0, visible: false });
   media.open([...items.values()]);
 }
 
@@ -514,7 +545,14 @@ sync.onChange((w) => {
   else if (w.presence) { dirtyPresence = true; invalidate(false); }
   if (w.status && !w.doc) ui.bump(); // save and connection status in the toolbar
 });
-media.onReady(() => invalidate());
+media.onReady((hash) => {
+  if (pendingPreview?.hash === hash && media.get(hash)) {
+    const p = pendingPreview;
+    pendingPreview = null;
+    startPreview(p.key, hash, p.title);
+  }
+  invalidate();
+});
 
 // ---------- Transport (local, ENG-117) ----------
 
@@ -548,6 +586,8 @@ function applyLoop() {
 let recorder: ScratchRecorder | null = null;
 function toast(text: string) { toastListeners.forEach((f) => f(text)); }
 // A latency change replaces the AudioContext: the microphone opens again on the next take.
+// The engine heap (2 GB, ENG-69) holds every decoded source whole until streaming from disk lands.
+engine.onMemoryFull(() => toast("Out of audio memory, so some clips won't play. The browser engine holds about 2 GB of decoded audio for now."));
 engine.onChange(() => { if (recorder && !rec.on) { recorder.closeInput(); recorder = null; } ui.bump(); });
 setInterval(() => {
   if (engine.checkDropouts(rec.on)) toast("Audio dropped out at low latency, so it switched to Safe. Change it in the Audio menu.");
@@ -1325,6 +1365,8 @@ function canvasMenu(h: Hit): MenuEntry[] {
       { id: "rename-clip", label: "Rename Clip…", disabled: ro || !one, run: () => { if (one) renameClip(one); } },
       { id: "reset-gain", label: "Reset Clip Gain", disabled: ro || !c?.gainDb, run: () => { if (one) model.setClip(one, { gainDb: 0 }); } },
       "-",
+      { id: "save-clip", label: "Save to Computer…", disabled: !c?.blob || !media.get(c.blob), run: () => { if (c) saveClip(c); } },
+      "-",
       cmd("loop", { label: "Loop Selection" }), cmd("zoom-sel"),
     ];
   }
@@ -1531,17 +1573,167 @@ timeline.addEventListener("drop", (ev) => {
   fileGhost = null;
   invalidate();
   const d = dropTarget(ev);
-  const blob = ev.dataTransfer?.getData("application/x-daw-blob");
-  if (blob && canEdit()) {
-    const a = media.get(blob);
-    if (!a) return;
-    const name = media.name(blob) || ev.dataTransfer?.getData("application/x-daw-name") || "Audio";
-    const t = d.trackId ?? model.addTrack(name);
-    model.addClip({ track: t, tick: d.tick, blob, frames: a.frames, name });
+  if (ev.dataTransfer) dropItem(ev.dataTransfer, d.trackId, d.tick);
+});
+
+// ---------- Browser panel (./browser.ts, ui/Browser.tsx) ----------
+
+/** Seconds to the next beat while the song plays, so a preview lands on it (at the file's own speed). */
+function previewDelay(): number {
+  if (!engine.playing()) return 0;
+  const beat = model.ticksToFrames((PPQ * 4) / model.sig()[1]);
+  if (beat <= 0) return 0;
+  return ((beat - (engine.position() % beat)) % beat) / RATE;
+}
+function audioContext(): AudioContext | null {
+  if (!engine.started) engine.start(); // inside the click
+  return engine.context();
+}
+function startPreview(key: string, hash: string, title = media.name(hash) ?? "Audio") {
+  const a = media.get(hash), ctx = audioContext();
+  if (a && ctx) preview.play(key, title, ctx, a.channels, RATE, previewDelay());
+}
+
+async function playItem(key: string, type: string, data: string, name?: string) {
+  if (preview.key === key || pendingPreview?.key === key) { pendingPreview = null; preview.stop(); return; }
+  pendingPreview = null;
+  if (type === DRAG.place) {
+    const ctx = audioContext(), h = placeFiles.get(data);
+    if (!ctx || !h) return;
+    try {
+      const f = await h.getFile(), d = await decodeFile(ctx, f);
+      preview.play(key, f.name, ctx, d.channels, d.rate, previewDelay());
+    } catch { toast("This browser can't play that file"); }
     return;
   }
-  importAt(Array.from(ev.dataTransfer?.files ?? []), d.trackId, d.tick);
-});
+  let hash = data, title = name || media.name(data) || "Audio";
+  if (type === DRAG.library) {
+    const f = JSON.parse(data) as LibraryFile;
+    hash = f.hash;
+    title = f.name;
+    if (!media.get(hash)) {
+      if (!canEdit()) { toast("Only editors can use files from their library here"); return; }
+      if (!(await media.adopt(f.hash, f.size, f.name).catch(() => false))) { toast(`Couldn't load ${f.name}`); return; }
+      previewWanted.add(hash);
+    }
+  } else if (type === DRAG.jam) {
+    const j = (JSON.parse(data) as JamDrag)[0];
+    hash = j?.hash ?? "";
+    title = j?.name ?? "";
+  }
+  if (!hash) return;
+  if (media.get(hash)) { startPreview(key, hash, title); return; }
+  pendingPreview = { key, hash, title }; // plays when the audio arrives (media.onReady)
+  void media.ensure(hash);
+  invalidate();
+}
+
+/** Where a double-click (or Return) puts an item: the selected track at the playhead, else a new track. */
+function defaultTarget(): { track: string | null; tick: number } {
+  const t = model.track(st.selectedTrack);
+  return { track: t?.kind === "audio" ? t.id : null, tick: snap(playheadTick()) };
+}
+
+/** Audio onto `track` (or new tracks) at `tick`, as one undo step. Several files always get a track each. */
+function placeAudio(items: { hash: string; frames: number; name: string; offset?: number }[], track: string | null, tick: number) {
+  if (!canEdit() || !items.length) return;
+  sync.undo.groupStart();
+  try {
+    for (const it of items) {
+      const t = items.length === 1 && track ? track : model.addTrack(it.name.slice(0, 64));
+      model.addClip({ track: t, tick: Math.max(0, tick + (it.offset ?? 0)), blob: it.hash, frames: media.get(it.hash)?.frames ?? it.frames, name: it.name.slice(0, 64) });
+    }
+  } finally { sync.undo.groupEnd(); }
+}
+
+async function addItem(type: string, data: string, track: string | null, tick: number | null, title?: string) {
+  if (!canEdit()) return;
+  if (tick === null) ({ track, tick } = { ...defaultTarget(), ...(track ? { track } : {}) });
+  const at = tick;
+  if (type === DRAG.blob) {
+    const a = media.get(data);
+    if (!a) { toast("That audio is still loading"); return; }
+    // After a reload media has no name for it: the panel's title, else a clip's (C6).
+    const name = media.name(data) || title || model.clips().find((c) => c.blob === data)?.name || "Audio";
+    placeAudio([{ hash: data, frames: a.frames, name }], track, at);
+  } else if (type === DRAG.jam) {
+    placeAudio(JSON.parse(data) as JamDrag, track, at);
+  } else if (type === DRAG.library) {
+    const f = JSON.parse(data) as LibraryFile;
+    const frames = f.seconds ? Math.round(f.seconds * RATE) : 0;
+    if (!frames) { toast(`${f.name} is still being processed`); return; }
+    if (!(await media.adopt(f.hash, f.size, f.name).catch(() => false))) { toast(`Couldn't add ${f.name}`); return; }
+    placeAudio([{ hash: f.hash, frames, name: f.name.replace(/\.[^.]+$/, "") }], track, at);
+  } else if (type === DRAG.place) {
+    const h = placeFiles.get(data);
+    if (h) await importAt([await h.getFile()], track, at);
+  } else if (type === DRAG.plugin) {
+    const p = bridge.plugins.find((x) => x.id === data);
+    if (!p) return;
+    const t = track ?? model.addTrack(p.name.slice(0, 64));
+    fxPanel.insert(p, t);
+    st.selectedTrack = t; st.fx = true; st.mixer = false;
+    invalidate();
+  }
+}
+
+function dropItem(dt: DataTransfer, track: string | null, tick: number | null): boolean {
+  for (const type of [DRAG.blob, DRAG.jam, DRAG.library, DRAG.place, DRAG.plugin]) {
+    const data = dt.getData(type);
+    if (data) { void addItem(type, data, track, tick, dt.getData("text/plain") || undefined); return true; }
+  }
+  const files = Array.from(dt.files ?? []);
+  if (!files.length) return false;
+  if (tick === null) ({ track, tick } = { ...defaultTarget(), ...(track ? { track } : {}) });
+  void importAt(files, track, tick);
+  return true;
+}
+
+async function importOnly(files: File[]) {
+  if (!canEdit()) return;
+  const audio = files.filter((f) => !/\.dawproject$/i.test(f.name));
+  if (!audio.length) return;
+  const added = await media.importFiles(audio);
+  toast(added.length === 1 ? `Added ${added[0].name} to Project Audio` : `Added ${added.length} files to Project Audio`);
+  invalidate();
+}
+
+async function refreshLibrary() {
+  if (library.loading) return;
+  library = { ...library, loading: true, error: "" };
+  ui.bump();
+  try {
+    library = { files: await loadLibrary(), error: "", loading: false };
+  } catch (e) {
+    const signedOut = e instanceof Error && /401|sign in/i.test(e.message);
+    library = { files: library.files, error: signedOut ? "Sign in to see your library." : "Couldn't load your library.", loading: false };
+  }
+  ui.bump();
+}
+
+async function saveFile(hash: string) {
+  const o = await media.original(hash).catch(() => null);
+  if (!o) { toast("That file isn't on this computer or the server yet"); return; }
+  saveBlob(o.blob, o.name);
+}
+function saveClip(c: Clip) {
+  const a = c.blob ? media.get(c.blob) : undefined;
+  if (!a) return;
+  const f = c.fades ?? [0, 0];
+  saveBlob(clipWav(a.channels, c.span.o, c.span.n, c.gainDb, f[0], f[1]), `${(c.name || "Clip").replace(/[\\/:*?"<>|]/g, "_")}.wav`);
+}
+
+const MIME: Record<string, string> = { wav: "audio/wav", wave: "audio/wav", aif: "audio/aiff", aiff: "audio/aiff", mp3: "audio/mpeg", flac: "audio/flac", ogg: "audio/ogg", opus: "audio/ogg", m4a: "audio/mp4" };
+/** Readies a file for dragging to the desktop: Chrome and Edge take a DownloadURL, set synchronously at dragstart. */
+function prepareOut(hash: string) {
+  if (outFiles.has(hash) || hash.startsWith("gen:")) return;
+  outFiles.set(hash, null);
+  void media.original(hash).then((o) => {
+    if (!o) { outFiles.delete(hash); return; }
+    const ext = o.name.split(".").pop()?.toLowerCase() ?? "";
+    outFiles.set(hash, `${MIME[ext] ?? "application/octet-stream"}:${o.name.replace(/:/g, "_")}:${URL.createObjectURL(o.blob)}`);
+  }).catch(() => outFiles.delete(hash));
+}
 
 // ---------- Demo song: synthesized stems every client can rebuild ----------
 

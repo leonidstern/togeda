@@ -104,7 +104,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     <Seg role="group" data-group={group} className="wide flex">
       {items.map(([v, label]) => (
         <Button key={v} data-v={v} aria-pressed={v === value} isDisabled={busy} onPress={() => set({ [group]: v } as Partial<ExportOptions>)}
-          className={cx("flex-1 h-[26px] rounded-[5px] px-2.5 text-[12px] grid place-items-center", v === value && "bg-sel shadow-[0_1px_1px_rgba(0,0,0,0.3)]")}>{label}</Button>
+          className={cx("lbl flex-1 h-seg rounded-[5px] px-2.5 text-[12px]", v === value && "bg-sel shadow-[0_1px_1px_rgba(0,0,0,0.3)]")}>{label}</Button>
       ))}
     </Seg>
   );
@@ -129,7 +129,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
       {stems && <>
         <div className="tracks max-h-[190px] overflow-auto rounded-lg bg-lane py-1 mb-2.5">
           {tracks.map((t) => (
-            <label key={t.id} className="flex items-center gap-2 h-[26px] px-2.5 text-[12px]">
+            <label key={t.id} className="flex items-center gap-2 h-ctl px-2.5 text-[12px]">
               <input type="checkbox" className="m-0 accent-accent" data-track={t.id} checked={opts.tracks.includes(t.id)} disabled={busy}
                 onChange={(e) => set({ tracks: tracks.filter((x) => (x.id === t.id ? e.target.checked : opts.tracks.includes(x.id))).map((x) => x.id) })} />
               <span className="n flex-1 whitespace-nowrap overflow-hidden text-ellipsis">{names.get(t.id)}</span>

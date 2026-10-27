@@ -10,6 +10,12 @@ import {
 
 export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ");
 
+/** Wraps plain text children in a label trimmed to its capital letters
+    (.lbl in theme.css), so they sit in the middle of the control. */
+export function lbl<T>(children: T): T | ReactElement {
+  return typeof children === "string" || typeof children === "number" ? <span className="lbl">{children}</span> : children;
+}
+
 const raised = "shadow-[0_0.5px_1px_rgba(0,0,0,0.4),inset_0_0.5px_0_rgba(255,255,255,0.1)]";
 
 type PushStyle = { primary?: boolean; danger?: boolean; small?: boolean; wide?: boolean };
@@ -17,38 +23,38 @@ type PushStyle = { primary?: boolean; danger?: boolean; small?: boolean; wide?: 
 /** Push button classes, also for links that look like buttons. */
 export function pushClass({ primary, danger, small, wide }: PushStyle = {}): string {
   return cx(
-    "border-0 rounded-md whitespace-nowrap disabled:opacity-40",
+    "border-0 rounded-md whitespace-nowrap inline-flex items-center justify-center gap-2 disabled:opacity-40",
     raised,
-    small ? "h-6 px-[9px] text-[12px]" : "h-7 px-3",
+    small ? "h-ctl-sm px-2 text-[12px]" : "h-ctl px-3",
     primary ? "bg-accent text-white" : cx("bg-ctl-raised", danger ? "text-red" : "text-text"),
     wide && "w-full",
   );
 }
 
-export function Push({ primary, danger, small, wide, className, ...p }: ButtonProps & PushStyle & { className?: string }) {
-  return <Button {...p} className={cx(pushClass({ primary, danger, small, wide }), className)} />;
+export function Push({ primary, danger, small, wide, className, children, ...p }: ButtonProps & PushStyle & { className?: string }) {
+  return <Button {...p} className={cx(pushClass({ primary, danger, small, wide }), className)}>{lbl(children)}</Button>;
 }
 
-const toolClass = "h-7 min-w-8 flex-none border-0 rounded-md bg-transparent text-text px-2 inline-flex items-center justify-center gap-[5px] whitespace-nowrap hover:bg-white/8";
+export const toolClass = "h-ctl min-w-8 flex-none border-0 rounded-md bg-transparent text-text px-2 inline-flex items-center justify-center gap-1 whitespace-nowrap hover:bg-white/8";
 
 /** Borderless toolbar button. */
-export function Tool({ className, ...p }: ButtonProps & { className?: string }) {
-  return <Button {...p} className={cx(toolClass, className)} />;
+export function Tool({ className, children, ...p }: ButtonProps & { className?: string }) {
+  return <Button {...p} className={cx(toolClass, className)}>{lbl(children)}</Button>;
 }
 
 /** Toolbar toggle: grey fill while on (aria-pressed). */
-export function ToolToggle({ className, ...p }: ToggleButtonProps & { className?: string }) {
-  return <ToggleButton {...p} className={cx(toolClass, "data-selected:bg-ctl data-selected:hover:bg-ctl", className)} />;
+export function ToolToggle({ className, children, ...p }: ToggleButtonProps & { className?: string }) {
+  return <ToggleButton {...p} className={cx(toolClass, "data-selected:bg-ctl data-selected:hover:bg-ctl", className)}>{lbl(children)}</ToggleButton>;
 }
 
-/** Segmented control frame. */
+/** Segmented control frame: h-ctl, with h-seg items inside. */
 export function Seg({ className, children, ...p }: { className?: string; children: ReactNode; role?: string; "aria-label"?: string; "data-group"?: string }) {
   return <div {...p} className={cx("flex gap-0.5 p-0.5 rounded-[7px] bg-seg", className)}>{children}</div>;
 }
-export const segItem = "h-[26px] border-0 rounded-[5px] text-text px-3 flex items-center justify-center";
+export const segItem = "h-seg border-0 rounded-[5px] text-text px-3 flex items-center justify-center";
 export const segOn = "bg-sel shadow-[0_1px_1px_rgba(0,0,0,0.3)]";
 
-export const fieldClass = "h-7 border-0 rounded-md bg-lane text-text px-[9px] min-w-0 outline-none shadow-[inset_0_0_0_1px_var(--color-seg)] "
+export const fieldClass = "h-ctl border-0 rounded-md bg-lane text-text px-2 min-w-0 outline-none shadow-[inset_0_0_0_1px_var(--color-seg)] "
   + "focus:shadow-[inset_0_0_0_1px_var(--color-accent),0_0_0_3px_color-mix(in_srgb,var(--color-accent)_40%,transparent)] disabled:opacity-40";
 
 export function Avatar({ name, color, size = 24, className, title, ring }: { name: string; color: string; size?: number; className?: string; title?: string; ring?: string }) {

@@ -70,6 +70,15 @@ export class Media {
     return p;
   }
 
+  /**
+   * The engine copied this audio into its heap (engine.ts source): use its
+   * copy and let the JS one go, so decoded audio is held once.
+   */
+  useEngineCopy(hash: string, version: number, channels: Float32Array[]) {
+    const a = this.audio.get(hash);
+    if (a && a.version === version) a.channels = channels;
+  }
+
   private putPcm(hash: string, channels: Float32Array[], peaks?: Float32Array) {
     const frames = channels[0]?.length ?? 0;
     this.audio.set(hash, { channels, frames, version: (this.audio.get(hash)?.version ?? 0) + 1 });
@@ -148,6 +157,21 @@ export class Media {
   /** A warped clip rendered at its stretched length (MediaPipeline.importWarped). */
   async importWarped(blob: Blob, map: number[], name: string, onProgress?: (done: number) => void): Promise<MediaInfo> {
     return this.added(await this.pipe.importWarped(blob, map, name, onProgress));
+  }
+
+  /** My Library: makes a verified file from another project usable here, without uploading (MediaPipeline.adopt). */
+  async adopt(hash: string, size: number, name: string): Promise<boolean> {
+    if (!this.names.has(hash)) this.names.set(hash, name.replace(/\.[^.]+$/, ""));
+    return this.pipe.adopt(hash, size);
+  }
+
+  /** The file as it came in, with its file name (Save to Computer). */
+  async original(hash: string): Promise<{ blob: Blob; name: string } | null> {
+    const [blob, meta] = await Promise.all([this.pipe.original(hash), this.pipe.meta(hash)]);
+    if (!blob) return null;
+    let name = meta?.name || this.names.get(hash) || "Audio";
+    if (!/\.[a-z0-9]{2,5}$/i.test(name)) name += `.${(meta?.format || "flac").toLowerCase()}`;
+    return { blob, name };
   }
 
   /** A recorded take, already imported by the recorder. */

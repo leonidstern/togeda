@@ -1,55 +1,19 @@
-// Sidebar (project audio) and the track headers left of the timeline
-// (headers left: Leo 2026-10-26 19:04). Rows come from the canvas scene, so
-// headers and lanes line up; the frame loop scrolls #header-rows.
+// The track headers left of the timeline (headers left: Leo 2026-10-26
+// 19:04). Rows come from the canvas scene, so headers and lanes line up; the
+// frame loop scrolls #header-rows. The browser panel is ./Browser.tsx.
 
 import { useRef, useState } from "react";
 import { Button, ToggleButton } from "react-aria-components";
 import { useSignal } from "../../ui/store";
 import { cx, Push } from "../../ui/kit";
+import { Icon } from "../../ui/Icon";
 import type { Row } from "../canvas";
-import { dragEnded, dragStarted, fileDrag } from "../drags";
+import { dragEnded, dragStarted } from "../drags";
 import { isMac } from "../keys";
 import type { Track } from "../model";
 import { fmtDb, fmtPan } from "../values";
 import { dbLabel, Pan, panLabel, Volume } from "./Controls";
 import { useApp } from "./ctx";
-
-const hint = "hint text-text3 text-[11px] m-0 px-1 leading-[1.4]";
-
-export function Sidebar() {
-  const { ui, model, media, st, canEdit, act } = useApp();
-  useSignal(ui);
-  const used = new Map<string, string>();
-  for (const c of model.clips()) if (c.blob && !used.has(c.blob)) used.set(c.blob, c.name);
-  for (const f of media.local()) if (!used.has(f.hash)) used.set(f.hash, f.name);
-  return (
-    <aside id="sidebar" hidden={!st.sidebar} className="w-[200px] flex-none bg-side border-r border-line flex flex-col gap-1 p-2.5">
-      <div className="side-head text-text3 text-[11px] font-semibold px-2 pt-1 pb-0.5">Project Audio</div>
-      <div id="audio-list" className="min-h-0 overflow-y-auto">
-        {used.size === 0 && <p className={hint}>No audio yet.</p>}
-        {[...used.entries()].map(([hash, name]) => {
-          const a = media.get(hash);
-          const secs = a ? a.frames / 48000 : 0;
-          return (
-            <div key={hash} className="file flex items-center gap-[7px] h-[26px] px-2 rounded-md text-[12px] hover:bg-seg" draggable data-blob={hash}
-              title={a ? "Drag onto a track" : "Waiting for audio"} onDragStart={(ev) => {
-                ev.dataTransfer.setData("application/x-daw-blob", hash);
-                ev.dataTransfer.setData("application/x-daw-name", media.name(hash) || name); // after a reload media has no name (C6)
-                fileDrag.blob = hash;
-              }} onDragEnd={() => { fileDrag.blob = null; }}>
-              <svg width="14" height="12" viewBox="0 0 14 12" className="stroke" aria-hidden="true" style={{ stroke: a ? "#64d2ff" : "#636366" }}><path d="M1.5 5v2M4 3v6M6.5 1v10M9 3.5v5M11.5 5v2" /></svg>
-              <span className="flex-1 whitespace-nowrap overflow-hidden text-ellipsis">{media.name(hash) || name}</span>
-              <span className="len text-text3 text-[11px]">{a ? `${Math.floor(secs / 60)}:${String(Math.round(secs % 60)).padStart(2, "0")}` : "…"}</span>
-            </div>
-          );
-        })}
-      </div>
-      {canEdit() && !!model.masterId() && model.clips().length === 0 && <Push id="demo" wide onPress={act.loadDemo}>Load Demo Song</Push>}
-      <span className="flex-1" />
-      <p className={cx(hint, "flex-none")}>Drag audio files onto a track. Double-click the marker strip to add a section.</p>
-    </aside>
-  );
-}
 
 export function Headers() {
   const app = useApp();
@@ -64,7 +28,7 @@ export function Headers() {
   const grab = useTrackDrag(app, rows, tracks, rowsEl, setDrop);
   return (
     <div id="headers" className="w-[240px] flex-none flex flex-col border-r border-line">
-      <div id="headers-top" className="h-10 flex-none flex items-center gap-2 px-2.5 bg-head border-b border-line">
+      <div id="headers-top" className="h-bar flex-none flex items-center gap-2 px-2.5 bg-head border-b border-line">
         <Push small id="add-track" onPress={act.addTrack}>+ Add Track</Push>
         <span id="track-count" className="text-text3 text-[11px]">{tracks.length} track{tracks.length === 1 ? "" : "s"}</span>
       </div>
@@ -97,8 +61,7 @@ function MasterRow({ r }: { r: Row }) {
   );
 }
 
-const playIcon = (w: number, h: number) => <svg width={w} height={h} viewBox="0 0 8 9" aria-hidden="true"><path d="M1.5 0.8l6 3.7-6 3.7z" /></svg>;
-export const auditionBtn = "audition size-[22px] flex-none border-0 rounded-full p-0 bg-ctl text-white grid place-items-center data-selected:bg-accent";
+export const auditionBtn = "audition size-ctl-sm flex-none border-0 rounded-full p-0 bg-ctl text-white grid place-items-center data-selected:bg-accent";
 
 function LaneRow({ r, t }: { r: Row; t: Track }) {
   const { st, act, personColor } = useApp();
@@ -107,7 +70,7 @@ function LaneRow({ r, t }: { r: Row; t: Track }) {
   return (
     <div className={cx(th, "lane bg-th-lane border-th-lane-line items-center gap-[7px] pr-2 pl-5")} style={{ top: r.y, height: r.h }}>
       <ToggleButton className={auditionBtn} data-audition={`${t.id}/${lane.id}`} isSelected={on} aria-label={`Audition ${lane.name}`}
-        onChange={() => act.audition(`${t.id}/${lane.id}`)}>{playIcon(8, 9)}</ToggleButton>
+        onChange={() => act.audition(`${t.id}/${lane.id}`)}><Icon name="playSm" /></ToggleButton>
       <span className="dot size-2 rounded-full flex-none" style={{ background: personColor(lane.by) }} />
       <span className="lane-name text-[11px] font-semibold whitespace-nowrap">{lane.name}{lane.by ? ` · ${lane.by}` : ""}</span>
       <span className="lane-src flex-1 text-right text-text3 text-[10px] whitespace-nowrap overflow-hidden text-ellipsis">{lane.src}</span>
@@ -192,23 +155,28 @@ function TrackRow({ r, t, grab, dragging }: { r: Row; t: Track; grab: Grab; drag
   const app = useApp();
   const { st, act, canEdit } = app;
   const [renamingHere, setRenaming] = useState(false);
+  const [over, setOver] = useState(false); // something from the browser or the desktop is over it
   const renaming = renamingHere || st.renaming === t.id; // also from the header's right-click menu
   const db = st.liveVol.get(t.id) ?? t.volumeDb;
   const pan = st.livePan.get(t.id) ?? t.pan;
   const folded = st.folded.has(t.id);
   return (
-    <div className={cx(th, "border-line select-none", t.mute && "muted", dragging && "opacity-50", st.selectedTrack === t.id ? "selected bg-th-selected" : "bg-head hover:bg-[color-mix(in_srgb,var(--color-head),white_3%)]")}
+    <div className={cx(th, "border-line select-none", t.mute && "muted", dragging && "opacity-50", st.selectedTrack === t.id ? "selected bg-th-selected" : "bg-head hover:bg-[color-mix(in_srgb,var(--color-head),white_3%)]",
+      over && "shadow-[inset_0_0_0_2px_var(--color-accent)]")}
       data-track={t.id} style={{ top: r.y, height: r.h }}
       onClick={(e) => { if (!(e.target as HTMLElement).closest("button, input, [role=slider], [data-height-grip]")) act.selectTrack(t.id); }}
       onPointerDown={(e) => grab.down(e, t)}
-      onContextMenu={(e) => { if ((e.target as HTMLElement).closest("input")) return; e.preventDefault(); act.trackMenu(t.id, e.clientX, e.clientY); }}>
+      onContextMenu={(e) => { if ((e.target as HTMLElement).closest("input")) return; e.preventDefault(); act.trackMenu(t.id, e.clientX, e.clientY); }}
+      onDragOver={(e) => { if (canEdit() && e.dataTransfer.types.some((x) => x === "Files" || x.startsWith("application/x-daw-"))) { e.preventDefault(); setOver(true); } }}
+      onDragLeave={() => setOver(false)}
+      onDrop={(e) => { setOver(false); if (app.browse.drop(e.dataTransfer, t.id, null)) e.preventDefault(); }}>
       <div className={strip} style={{ background: app.trackColor(t) }} />
       <div className="body flex-1 min-w-0 px-2 py-1.5 flex flex-col justify-between">
         <div className="flex items-center gap-1">
           {t.lanes.length > 0 && (
             <Button className="fold size-4 border-0 p-0 bg-transparent text-text2 grid place-items-center" data-fold={t.id}
               aria-expanded={!folded} aria-label="Show takes" onPress={() => act.fold(t.id)}>
-              <svg width="9" height="9" viewBox="0 0 9 9" className={cx("stroke transition-transform duration-150", folded && "-rotate-90")} aria-hidden="true"><path d="M1.5 3l3 3 3-3" /></svg>
+              <Icon name="chevron" className={cx("transition-transform duration-150", folded && "-rotate-90")} />
             </Button>
           )}
           {renaming
@@ -223,12 +191,12 @@ function TrackRow({ r, t, grab, dragging }: { r: Row; t: Track; grab: Grab; drag
           )}
           <span className="flex-1" />
           <ToggleButton className={cx(tb, "mute data-selected:bg-yellow data-selected:text-ink")} data-mute={t.id} isSelected={t.mute}
-            aria-label={`Mute ${t.name}`} onChange={() => act.mute(t.id)}>M</ToggleButton>
+            aria-label={`Mute ${t.name}`} onChange={() => act.mute(t.id)}><span className="lbl">M</span></ToggleButton>
           <ToggleButton className={cx(tb, "solo data-selected:bg-accent data-selected:text-white")} data-solo={t.id} isSelected={st.solo.has(t.id)}
-            aria-label={`Solo ${t.name}`} onChange={() => act.solo(t.id)}>S</ToggleButton>
+            aria-label={`Solo ${t.name}`} onChange={() => act.solo(t.id)}><span className="lbl">S</span></ToggleButton>
           <ToggleButton className={cx(tb, "arm text-red data-selected:bg-red data-selected:text-white")} data-arm={t.id} isSelected={st.armed === t.id}
             aria-label={`Arm ${t.name} for recording`} isDisabled={!canEdit()} onChange={() => act.arm(t.id)}>
-            <svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true"><circle cx="4" cy="4" r="3.5" /></svg>
+            <Icon name="arm" />
           </ToggleButton>
         </div>
         {r.h >= 56 && (
