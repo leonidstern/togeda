@@ -55,6 +55,23 @@ async fn healthz(State(state): State<AppState>) -> Json<common::Health> {
     Json(health)
 }
 
+/// The web page sends its protocol in `X-Daw` (also the CSRF header, CD-103).
+/// A page older than these services gets 426 and shows "Reload to keep
+/// working". Callers without the header (the Session app) are not pages.
+async fn page_version(
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    if let Some(v) = req.headers().get("x-daw") {
+        if common::page_too_old(Some(v.to_str().unwrap_or(""))) {
+            let body = Json(serde_json::json!({ "error": "reload", "protocol": common::PROTOCOL }));
+            return (StatusCode::UPGRADE_REQUIRED, body).into_response();
+        }
+    }
+    next.run(req).await
+}
+
 fn cors(origins: &str) -> CorsLayer {
     let list: Vec<HeaderValue> = origins
         .split(',')
@@ -174,6 +191,7 @@ async fn main() -> std::io::Result<()> {
             post(projects::lock_restore).delete(projects::unlock_restore),
         )
         .with_state(state)
+        .layer(axum::middleware::from_fn(page_version))
         .layer(cors(&std::env::var("ALLOWED_ORIGINS").unwrap_or_default()))
         .layer(tower_http::trace::TraceLayer::new_for_http());
     common::serve(app, 8081).await
