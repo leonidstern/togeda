@@ -14,6 +14,9 @@
 //   GET|DELETE /internal/staging/<id>
 //   POST /internal/promote/<id>/<hex>         copy staging to the content key if empty
 //   PUT  /internal/derived/<hex>/<peaks-v1|opus-v1>
+// and for the relay and api (services/common/src/store.rs):
+//   GET|PUT|DELETE /internal/doc/<project>/<project|comments>/<seq>   packed history (CD-58)
+//   GET|PUT        /internal/fx/<project>/<hex>                       plug-in settings, written once
 // Tokens are made in services/common/src/tokens.rs.
 
 export interface Env {
@@ -27,7 +30,9 @@ const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const DOWNLOAD = new RegExp(`^/(${HASH})(?:/(peaks-v1|opus-v1))?$`);
 const UPLOAD = new RegExp(`^/upload/(${UUID})(?:/mpu(?:/([^/]+)/(\\d+|complete))?)?$`);
 const INTERNAL = new RegExp(`^/internal/(staging|promote|derived)/(${UUID}|${HASH})(?:/(${HASH}|peaks-v1|opus-v1))?$`);
+const PROJECT_FILE = new RegExp(`^/internal/(doc/${UUID}/(?:project|comments)/\\d{1,18}|fx/${UUID}/${HASH})$`);
 const SINGLE_PUT_MAX = 16 << 20;
+const PROJECT_FILE_MAX = 64 << 20;
 const MAX_FILE = 2_000_000_000;
 
 // APP_ORIGIN may list several origins, comma-separated (staging also lets in
@@ -164,6 +169,32 @@ async function upload(request: Request, env: Env, headers: Record<string, string
   return new Response("not found", { status: 404, headers });
 }
 
+// Project files only the services touch: the key is the path itself.
+async function projectFile(request: Request, env: Env, path: string): Promise<Response> {
+  if (!(await signed(env, "internal", request.headers.get("X-Internal-Key") ?? undefined))) {
+    return new Response("forbidden", { status: 403 });
+  }
+  const fx = path.startsWith("fx/");
+  if (request.method === "GET") {
+    const object = await env.AUDIO.get(path);
+    if (!object) return new Response("not found", { status: 404 });
+    return new Response(object.body, { headers: { "Content-Length": String(object.size) } });
+  }
+  if (request.method === "PUT" && request.body) {
+    const length = Number(request.headers.get("Content-Length") ?? "-1");
+    if (length < 0 || length > PROJECT_FILE_MAX) return new Response("too big", { status: 413 });
+    // Settings are named by their hash: the same name always holds the same bytes.
+    if (fx && (await env.AUDIO.head(path))) return new Response(null, { status: 204 });
+    await env.AUDIO.put(path, request.body);
+    return new Response(null, { status: 204 });
+  }
+  if (request.method === "DELETE" && !fx) {
+    await env.AUDIO.delete(path);
+    return new Response(null, { status: 204 });
+  }
+  return new Response("not found", { status: 404 });
+}
+
 async function internal(request: Request, env: Env, m: RegExpExecArray): Promise<Response> {
   if (!(await signed(env, "internal", request.headers.get("X-Internal-Key") ?? undefined))) {
     return new Response("forbidden", { status: 403 });
@@ -211,6 +242,8 @@ export default {
     if (m) return upload(request, env, headers, m);
     m = INTERNAL.exec(url.pathname);
     if (m) return internal(request, env, m);
+    m = PROJECT_FILE.exec(url.pathname);
+    if (m) return projectFile(request, env, m[1]);
     return new Response("not found", { status: 404, headers });
   },
 } satisfies ExportedHandler<Env>;

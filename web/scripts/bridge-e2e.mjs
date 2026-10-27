@@ -134,10 +134,12 @@ if (SHOTS) { // the user guide's picture (docs/guide/images/device-meters.png), 
   await page.evaluate((args) => __arrange.fxPanel.setParam(args.id, args.key, 0, 0), { id: drums, key: gainKey });
 }
 
-// The settings are saved into the project.
-ok("saves the plug-in's settings in the project", await until((args) => {
+// The settings are saved: in the bucket with their hash in the project when
+// the api can store them, else inline as before.
+ok("saves the plug-in's settings in the project", await until(async (args) => {
   const s = __arrange.model.tracks().find((t) => t.id === args.id).fx.find((x) => x.key === args.key);
-  return s?.state && atob(s.state).length === 5;
+  const saved = s?.stateHash ? await __arrange.fxState(s.stateHash) : s?.state;
+  return saved && atob(saved).length === 5;
 }, { id: drums, key: gainKey }, 6000));
 
 // The Master's plug-ins: the whole mix goes through them.

@@ -729,12 +729,25 @@ pub async fn create_version(
         return Err(bad("name required"));
     }
     let db = state.db()?;
+    // The relay's packing takes the same lock (relay room.rs pack_to): a
+    // version is either placed by it or sees the history it packed.
+    let mut tx = db.begin().await?;
+    sqlx::query("select pg_advisory_xact_lock(4243, hashtext($1))")
+        .bind(&project)
+        .execute(&mut *tx)
+        .await?;
     let id: String = sqlx::query_scalar(&format!(
-        "insert into versions (project, seq, kind, label, note, created_by, authors, summary)
-         select $1::uuid,
-                (select coalesce(max(seq), 0) from update_log where project = $1::uuid and doc = 'project'),
+        "with packed as (select seq, vv from snapshots where project = $1::uuid and doc = 'project'
+                         order by seq desc limit 1),
+              last as (select greatest((select max(seq) from update_log where project = $1::uuid and doc = 'project'),
+                                       (select seq from packed)) as seq)
+         insert into versions (project, seq, kind, label, note, created_by, authors, summary, vv)
+         select $1::uuid, coalesce(last.seq, 0),
                 $2, nullif($3, ''), nullif($4, ''), $5::uuid, array[$5::uuid],
-                (select {DISPLAY} from users u where u.id = $5::uuid)
+                (select {DISPLAY} from users u where u.id = $5::uuid),
+                -- Nothing after the packed snapshot: the version is exactly it.
+                case when last.seq = (select seq from packed) then (select vv from packed) end
+         from last
          returning id::text"
     ))
     .bind(&project)
@@ -742,12 +755,16 @@ pub async fn create_version(
     .bind(name)
     .bind(req.note.trim())
     .bind(me.as_deref())
-    .fetch_one(db)
+    .fetch_one(&mut *tx)
     .await?;
+    tx.commit().await?;
     Ok(Json(json!({ "id": id })))
 }
 
-/// State-only snapshot of the project doc as it was at the version (CD-71).
+/// State-only snapshot of the project doc as it was at the version (CD-71):
+/// the packed history (CD-58) plus the update rows after it, checked out at
+/// the version's version vector, or (for a version not yet placed) the rows
+/// up to its own.
 pub async fn version_snapshot(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -758,26 +775,60 @@ pub async fn version_snapshot(
         return Err(bad("bad version"));
     }
     let db = state.db()?;
-    let seq: Option<i64> =
-        sqlx::query_scalar("select seq from versions where id = $1::uuid and project = $2::uuid")
+    let row: Option<(i64, Option<Vec<u8>>)> =
+        sqlx::query_as("select seq, vv from versions where id = $1::uuid and project = $2::uuid")
             .bind(&version)
             .bind(&project)
             .fetch_optional(db)
             .await?;
-    let seq = seq.ok_or(ApiError(StatusCode::NOT_FOUND, "no such version"))?;
-    let rows: Vec<Vec<u8>> = sqlx::query_scalar(
-        "select bytes from update_log where project = $1::uuid and doc = 'project' and seq <= $2 order by seq",
+    let (seq, vv) = row.ok_or(ApiError(StatusCode::NOT_FOUND, "no such version"))?;
+    let snap: Option<(i64, String)> = sqlx::query_as(
+        "select seq, object_key from snapshots where project = $1::uuid and doc = 'project' order by seq desc limit 1",
     )
     .bind(&project)
-    .bind(seq)
+    .fetch_optional(db)
+    .await?;
+    let packed = match &snap {
+        Some((_, key)) => Some(
+            state
+                .store()?
+                .get(key)
+                .await
+                .map_err(|e| {
+                    tracing::error!("snapshot: {e}");
+                    ApiError(StatusCode::BAD_GATEWAY, "storage")
+                })?
+                .ok_or(ApiError(StatusCode::INTERNAL_SERVER_ERROR, "snapshot"))?,
+        ),
+        None => None,
+    };
+    let after = snap.as_ref().map_or(0, |(s, _)| *s);
+    let upto = if vv.is_some() { i64::MAX } else { seq };
+    let rows: Vec<Vec<u8>> = sqlx::query_scalar(
+        "select bytes from update_log where project = $1::uuid and doc = 'project' and seq > $2 and seq <= $3
+         order by seq",
+    )
+    .bind(&project)
+    .bind(after)
+    .bind(upto)
     .fetch_all(db)
     .await?;
     let bytes = tokio::task::spawn_blocking(move || -> std::result::Result<Vec<u8>, String> {
         let doc = loro::LoroDoc::new();
+        if let Some(p) = packed {
+            doc.import(&p).map_err(|e| e.to_string())?;
+        }
         if !rows.is_empty() {
             doc.import_batch(&rows).map_err(|e| e.to_string())?;
         }
-        doc.export(loro::ExportMode::state_only(None))
+        let at = match vv {
+            Some(v) => {
+                let v = loro::VersionVector::decode(&v).map_err(|e| e.to_string())?;
+                Some(doc.vv_to_frontiers(&v))
+            }
+            None => None,
+        };
+        doc.export(loro::ExportMode::state_only(at.as_ref()))
             .map_err(|e| e.to_string())
     })
     .await

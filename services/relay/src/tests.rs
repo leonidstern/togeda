@@ -12,6 +12,10 @@ type Ws =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
 async fn setup() -> Option<(String, PgPool)> {
+    setup_with_store().await.map(|(url, db, _)| (url, db))
+}
+
+async fn setup_with_store() -> Option<(String, PgPool, common::store::Store)> {
     let Ok(url) = std::env::var("DATABASE_URL") else {
         eprintln!("DATABASE_URL not set: skipping relay tests");
         return None;
@@ -34,12 +38,13 @@ async fn setup() -> Option<(String, PgPool)> {
         .unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
-    let state = App::new(db.clone(), Auth::Dev, vec![]);
+    let store = common::store::Store::memory();
+    let state = App::new(db.clone(), Auth::Dev, vec![], Some(store.clone()));
     tokio::spawn(blob_events(state.clone()));
     tokio::spawn(role_events(state.clone()));
     tokio::spawn(jam_events(state.clone()));
     tokio::spawn(async move { axum::serve(listener, app(state)).await.unwrap() });
-    Some((format!("ws://{addr}/v1"), db))
+    Some((format!("ws://{addr}/v1"), db, store))
 }
 
 async fn new_project(db: &PgPool) -> String {
@@ -72,7 +77,8 @@ async fn next(ws: &mut Ws) -> Vec<u8> {
 /// Joins as a dev user and returns the socket, a doc with the server state, and the role byte.
 async fn join(url: &str, project: &str, user: &str, peer: u64) -> (Ws, LoroDoc, u8) {
     let (mut ws, _) = tokio_tungstenite::connect_async(format!(
-        "{url}?project={project}&key={peer}&dev_user={user}"
+        "{url}?project={project}&key={peer}&dev_user={user}&v={}",
+        common::PROTOCOL
     ))
     .await
     .unwrap();
@@ -193,10 +199,12 @@ async fn viewers_cannot_edit_and_strangers_cannot_join() {
     assert_eq!((r[0], r[5]), (5, Reason::Forbidden as u8));
 
     // A bad dev user name is refused at join.
-    let (mut x, _) =
-        tokio_tungstenite::connect_async(format!("{url}?project={project}&key=1&dev_user=Bad!"))
-            .await
-            .unwrap();
+    let (mut x, _) = tokio_tungstenite::connect_async(format!(
+        "{url}?project={project}&key=1&dev_user=Bad!&v={}",
+        common::PROTOCOL
+    ))
+    .await
+    .unwrap();
     x.send(msg(1, 0, &[0, 0])).await.unwrap();
     let r = next(&mut x).await;
     assert_eq!((r[0], r[5]), (5, Reason::Unauthorized as u8));
@@ -264,10 +272,12 @@ async fn blob_state_reaches_rooms_that_reference_the_hash() {
 
 /// Joins with any query (doc, link, dev user or none) and an empty token.
 async fn join_q(url: &str, project: &str, query: &str, peer: u64) -> (Ws, Option<(LoroDoc, u8)>) {
-    let (mut ws, _) =
-        tokio_tungstenite::connect_async(format!("{url}?project={project}&key={peer}{query}"))
-            .await
-            .unwrap();
+    let (mut ws, _) = tokio_tungstenite::connect_async(format!(
+        "{url}?project={project}&key={peer}{query}&v={}",
+        common::PROTOCOL
+    ))
+    .await
+    .unwrap();
     let mut body = vec![0, 0];
     body.extend_from_slice(&VersionVector::default().encode());
     ws.send(msg(1, 0, &body)).await.unwrap();
@@ -580,4 +590,147 @@ async fn an_uploaded_jam_becomes_tracks_in_one_server_commit() {
             .is_err(),
         "no second import"
     );
+}
+
+#[tokio::test]
+async fn history_is_packed_into_the_bucket_and_nothing_is_lost() {
+    let Some((url, db, store)) = setup_with_store().await else {
+        return;
+    };
+    let project = new_project(&db).await;
+    let (mut a, doc_a, _) = join(&url, &project, "anna", 8001).await;
+    let one: i64 =
+        sqlx::query_scalar("select count(*) from users where id = md5('dev:anna')::uuid")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(one, 1);
+    // Auto versions from 40 days ago, two on one day: the later one stays.
+    for (age, note) in [
+        ("40 days", "early"),
+        ("40 days - 1 hour", "late"),
+        ("39 days", "next day"),
+    ] {
+        sqlx::query(&format!(
+            "insert into versions (project, seq, kind, summary, created_at)
+             values ($1::uuid, 1, 'auto', $2, now() - interval '{age}')"
+        ))
+        .bind(&project)
+        .bind(note)
+        .execute(&db)
+        .await
+        .unwrap();
+    }
+    sqlx::query("insert into versions (project, seq, kind, label, created_at) values ($1::uuid, 1, 'named', 'old named', now() - interval '90 days')")
+        .bind(&project)
+        .execute(&db)
+        .await
+        .unwrap();
+    for i in 0..5 {
+        assert_eq!(
+            answer(&mut a, add_clip(&doc_a, &format!("c{i}")), i).await,
+            0
+        );
+    }
+    // A named version from the api knows only its update row (seq 6: genesis + 5 clips).
+    let named: String = sqlx::query_scalar(
+        "insert into versions (project, seq, kind, label) values ($1::uuid, 6, 'named', 'Five clips') returning id::text",
+    )
+    .bind(&project)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    for i in 5..30 {
+        assert_eq!(
+            answer(&mut a, add_clip(&doc_a, &format!("c{i}")), i).await,
+            0
+        );
+    }
+    // 31 rows is past PACK_ROWS: the next tick packs.
+    let mut left = rows(&db, &project).await;
+    for _ in 0..30 {
+        if left == 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        left = rows(&db, &project).await;
+    }
+    assert_eq!(left, 0, "update_log trimmed");
+    let (seq, key): (i64, String) = sqlx::query_as(
+        "select seq, object_key from snapshots where project = $1::uuid and doc = 'project'",
+    )
+    .bind(&project)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(seq, 31);
+    let packed = store
+        .get(&key)
+        .await
+        .unwrap()
+        .expect("snapshot in the bucket");
+
+    // The named version found its place; old auto versions thinned to one a day.
+    let vv: Option<Vec<u8>> = sqlx::query_scalar("select vv from versions where id = $1::uuid")
+        .bind(&named)
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    let full = LoroDoc::new();
+    full.import(&packed).unwrap();
+    let at = full.vv_to_frontiers(&VersionVector::decode(&vv.expect("vv set")).unwrap());
+    let then = LoroDoc::new();
+    then.import(&full.export(ExportMode::state_only(Some(&at))).unwrap())
+        .unwrap();
+    assert_eq!(
+        then.get_map("clips").len(),
+        5,
+        "the version shows its five clips"
+    );
+    assert_eq!(full.get_map("clips").len(), 30);
+    let kept: Vec<String> = sqlx::query_scalar(
+        "select coalesce(label, summary) from versions where project = $1::uuid and created_at < now() - interval '30 days' order by created_at",
+    )
+    .bind(&project)
+    .fetch_all(&db)
+    .await
+    .unwrap();
+    assert_eq!(kept, ["old named", "late", "next day"]);
+
+    // More edits, then a cold join (from packed history plus the rows after it) sees everything.
+    assert_eq!(answer(&mut a, add_clip(&doc_a, "after"), 40).await, 0);
+    assert_eq!(rows(&db, &project).await, 1);
+    let (_b, doc_b, _) = join(&url, &project, "ben", 8002).await;
+    assert_eq!(doc_b.get_map("clips").len(), 31);
+
+    // A fresh load (another node taking the room) rebuilds the same doc,
+    // and the room that lost its lease can no longer trim.
+    let (writes, rx) = mpsc::unbounded_channel();
+    tokio::spawn(room::writer(db.clone(), rx));
+    let other = Room::load(
+        project.clone(),
+        DocKind::Project,
+        "test-node",
+        &db,
+        writes,
+        Some(store.clone()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(other.clip_count(), 31);
+    // Its next write fails the lease check, so it drops the room and closes the socket.
+    a.send(msg(3, 41, &add_clip(&doc_a, "stale")))
+        .await
+        .unwrap();
+    loop {
+        match tokio::time::timeout(Duration::from_secs(5), a.next())
+            .await
+            .expect("closed in time")
+        {
+            Some(Ok(T::Binary(b))) => assert_ne!(b[0], 4, "a stale room must not ack"),
+            Some(Ok(T::Close(_))) | Some(Err(_)) | None => break,
+            _ => {}
+        }
+    }
+    assert_eq!(rows(&db, &project).await, 1);
 }

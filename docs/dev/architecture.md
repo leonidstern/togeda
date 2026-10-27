@@ -9,7 +9,7 @@
 | `services/media-jobs` | Upload verification, peaks, Opus proxies (runs `daw-media`) | Rust |
 | `services/common` | Shared start-up code (logging, `/healthz`, shutdown) | Rust |
 | `web/` | Shell: panels and menus (React with React Aria, styled with Tailwind 4; colours in `src/theme.css`), the CanvasKit timeline, sign-in, networking | TypeScript, Vite |
-| `edge/media/` | The only door to R2: token-checked downloads (CD-83), uploads to staging (CD-78), internal routes for media-jobs | TypeScript, Cloudflare Worker |
+| `edge/media/` | The only door to R2: token-checked downloads (CD-83), uploads to staging (CD-78), internal routes for media-jobs, the relay and the api | TypeScript, Cloudflare Worker |
 | `web/src/arrange/` | The project page: `main.tsx` (commands, drags, sync), `model.ts` (the shared document), `canvas.ts` (timeline), `ui/` (panels), `session.ts` and `launcher.ts` (Session View), `warp.ts` and `warpmap.ts` (warping), `bridge/` (Togeda Bridge client) | TypeScript |
 | `web/src/media/` | Audio pipeline in the browser: import, upload, cold-open loading, scratch recording | TypeScript |
 | `web/src/arrange/dawproject/` | DAWproject (.dawproject) import and export: reader, writer, plug-in presets, import report; stretched clips render with Signalsmith Stretch (MIT, vendored in `engine/third_party/signalsmith`) | TypeScript, C++ |
@@ -30,6 +30,29 @@ in Postgres and passes changes to everyone in the room. Presence (cursors,
 playheads) goes through the same socket. Plug-in slots, racks, Session View
 slots and warp markers are stored as flat keys so that edits by two people at
 once merge instead of overwriting each other.
+
+### Keeping the database small
+
+- **Packed history (CD-58).** Every change is written to `update_log` before
+  anyone else sees it. After 1,000 changes, 10 minutes after the first new
+  one, or when the room closes, the relay writes the whole document with its
+  history to R2 (`doc/<project>/<doc>/<seq>`, through the edge's internal
+  routes), reads it back, and deletes the rows it covers in the same
+  transaction that records it in `snapshots`, under the room's lease. A room
+  loads the newest snapshot plus the rows after it. 1,200 small edits are
+  about 290 KB as rows and 17 KB packed.
+- **Versions** are positions in that history: `versions.vv` is the version
+  vector at the version (CD-69). The relay sets it for auto versions; named
+  versions from the api get it when the history is packed (both take the same
+  advisory lock). A preview loads the snapshot and checks out at `vv`.
+  Packing also thins auto versions older than 30 days to the last one per day
+  (CD-74); named and restore versions stay.
+- **Plug-in settings** are stored in R2 by SHA-256 (`fx/<project>/<hash>`,
+  `PUT|GET /v1/projects/{id}/fx-states/{hash}`), and a slot keeps only the
+  hash (`sh`). Offline, or without the bucket (local dev), the blob goes
+  inline (`state`) as before; older projects keep theirs until the next save.
+- Without `MEDIA_EDGE_URL` (local dev, CI) nothing is packed and settings stay
+  inline.
 
 ## Engine
 

@@ -21,6 +21,10 @@ stop editing; **Save Version…** saves one with a name now. **Preview** opens a
 older version read-only, and **Restore This Version** brings it back for
 everyone.
 
+Versions you name are kept for as long as the project exists. Automatic
+versions from the last 30 days are all kept; before that, the last one of
+each day stays.
+
 ## Project Audio and folders
 
 The **Project Audio** section of the browser lists every file in the project,

@@ -6,6 +6,7 @@
 // The database must already have the api's migrations applied.
 
 import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { chromium } from "playwright";
 import { LoroDoc, LoroMap } from "loro-crdt";
@@ -16,6 +17,8 @@ if (!APP || !process.env.RELAY_BIN || !process.env.DATABASE_URL) {
 }
 const PORT = process.env.RELAY_PORT ?? "8090";
 const RELAY_URL = `ws://localhost:${PORT}/v1`;
+// What a page of this build sends (src/protocol.ts); older ones are turned away.
+const PROTOCOL = readFileSync(new URL("../src/protocol.ts", import.meta.url), "utf8").match(/PROTOCOL = (\d+)/)[1];
 const project = randomUUID();
 const results = [];
 const ok = (name, cond, detail = "") => {
@@ -201,7 +204,7 @@ const lane = (p, i) => p.page.locator(".lane").nth(i).boundingBox();
 {
   const peer = await A.page.evaluate(() => __daw.me);
   const verdict = await new Promise((resolve) => {
-    const ws = new WebSocket(`${RELAY_URL}?project=${project}&dev_user=mallory&key=1`);
+    const ws = new WebSocket(`${RELAY_URL}?project=${project}&dev_user=mallory&key=1&v=${PROTOCOL}`);
     ws.binaryType = "arraybuffer";
     const doc = new LoroDoc();
     ws.onopen = () => ws.send(new Uint8Array([1, 0, 0, 0, 0, 0, 0]));

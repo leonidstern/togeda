@@ -1,10 +1,12 @@
 //! REST API (CD-94). Health with a database check, schema migrations from
 //! db/migrations applied at start-up, the audio blob and library endpoints (blobs.rs),
-//! projects, people, share links and versions (projects.rs), and Session
-//! rooms connected to a project (apps.rs).
+//! projects, people, share links and versions (projects.rs), Session
+//! rooms connected to a project (apps.rs), and plug-in settings in the
+//! bucket (fxstates.rs).
 
 mod apps;
 mod blobs;
+mod fxstates;
 mod projects;
 
 use std::sync::Arc;
@@ -27,6 +29,8 @@ pub struct AppState {
     auth: Arc<common::auth::Auth>,
     /// Shared with the media edge (tokens.rs); None turns the blob routes off.
     media_secret: Option<String>,
+    /// Packed history and plug-in settings (common::store); None in local dev.
+    store: Option<common::store::Store>,
 }
 
 impl AppState {
@@ -34,6 +38,13 @@ impl AppState {
         self.db.as_ref().ok_or(blobs::ApiError(
             StatusCode::SERVICE_UNAVAILABLE,
             "no database",
+        ))
+    }
+
+    fn store(&self) -> Result<&common::store::Store, blobs::ApiError> {
+        self.store.as_ref().ok_or(blobs::ApiError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "storage not configured",
         ))
     }
 }
@@ -142,10 +153,15 @@ async fn main() -> std::io::Result<()> {
     if media_secret.is_none() {
         tracing::warn!("MEDIA_TOKEN_SECRET not set; blob routes answer 503");
     }
+    let store = common::store::Store::from_env();
+    if store.is_none() {
+        tracing::warn!("MEDIA_EDGE_URL not set; plug-in settings stay in the project");
+    }
     let state = AppState {
         db,
         auth: Arc::new(common::auth::Auth::from_env()),
         media_secret,
+        store,
     };
     let app = Router::new()
         .route("/healthz", get(healthz))
@@ -185,6 +201,12 @@ async fn main() -> std::io::Result<()> {
         .route(
             "/v1/projects/{id}/versions/{v}/snapshot",
             get(projects::version_snapshot),
+        )
+        .route(
+            "/v1/projects/{id}/fx-states/{hash}",
+            get(fxstates::get)
+                .put(fxstates::put)
+                .layer(axum::extract::DefaultBodyLimit::max(fxstates::MAX_BYTES)),
         )
         .route(
             "/v1/projects/{id}/restore-lock",
