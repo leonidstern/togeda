@@ -37,6 +37,18 @@ EMSCRIPTEN_AUDIO_WORKLET_NODE_T gNode = 0;
 
 daw::Source gSources[kMaxSources];  // written on the main thread only
 int gSourceCount = 0;
+std::vector<int> gFreeSlots;  // ids whose source was freed, reused first
+
+// A freed source's samples stay allocated until the audio thread plays a
+// snapshot committed after the free (its seq is larger), so a block that is
+// still reading them never touches freed memory.
+struct PendingFree {
+    float* data;
+    uint64_t seq;
+};
+std::vector<PendingFree> gPendingFrees;
+uint64_t gCommitSeq = 0;
+std::atomic<uint64_t> gPlayingSeq{0};  // seq of the audio thread's snapshot
 
 // Snapshot hand-over. Main thread fills gBuilding, then stores it in gPending.
 // The audio thread swaps it in at a block start and parks the old one in the
@@ -75,17 +87,52 @@ std::unique_ptr<daw::LoudnessMeter> gMeter;
 std::vector<float> gExportL, gExportR;
 daw::EncodeStats gExportStats;
 
+bool exportUses(const float* data) {
+    if (!gExportSrc) return false;
+    for (const auto& src : gExportSrc->sources)
+        if (src.data == data) return true;
+    return false;
+}
+
 void freeRetired() {
     const uint32_t w = gRetireW.load(std::memory_order_acquire);
     while (gRetireR != w) {
         delete gRetired[gRetireR % kRetired].exchange(nullptr);
         ++gRetireR;
     }
+    const uint64_t playing = gPlayingSeq.load(std::memory_order_acquire);
+    std::erase_if(gPendingFrees, [&](const PendingFree& f) {
+        if (f.seq >= playing || exportUses(f.data)) return false;
+        std::free(f.data);
+        return true;
+    });
 }
 
+// Latency switches (daw_start with a new context) hand the player from the
+// old worklet to the new one without a gap. Each worklet node carries its
+// generation as userData; only the active one renders. The new node asks
+// (gWanted) and the old one hands over at the start of its next block, before
+// it touches any state, so the two never render the same block. If the old
+// context is no longer running, the shell forces it (daw_force_handoff).
+int gGeneration = 0;              // main thread
+std::atomic<int> gActive{0};      // generation that renders
+std::atomic<int> gWanted{0};      // generation that should render
+
 bool process(int numInputs, const AudioSampleFrame* inputs, int numOutputs,
-             AudioSampleFrame* outputs, int, const AudioParamFrame*, void*) {
+             AudioSampleFrame* outputs, int, const AudioParamFrame*, void* userData) {
     if (numOutputs < 1 || outputs[0].numberOfChannels < 2) return true;
+
+    const int me = int(reinterpret_cast<intptr_t>(userData));
+    const int active = gActive.load(std::memory_order_acquire);
+    if (active == me) {
+        const int wanted = gWanted.load(std::memory_order_acquire);
+        if (wanted != me) gActive.store(wanted, std::memory_order_release);  // hand over
+    }
+    if (gActive.load(std::memory_order_acquire) != me) {
+        for (int i = 0; i < numOutputs; ++i)
+            std::memset(outputs[i].data, 0, sizeof(float) * kQuantum * outputs[i].numberOfChannels);
+        return true;
+    }
 
     if (daw::Snapshot* next = gPending.exchange(nullptr, std::memory_order_acq_rel)) {
         const uint32_t w = gRetireW.load(std::memory_order_relaxed);
@@ -94,6 +141,7 @@ bool process(int numInputs, const AudioSampleFrame* inputs, int numOutputs,
             gRetireW.store(w + 1, std::memory_order_release);
         }
         gCurrent = next;
+        gPlayingSeq.store(next->seq, std::memory_order_release);
     }
     bool restart = false;
     switch (gPlayCmd.exchange(0, std::memory_order_acq_rel)) {
@@ -151,22 +199,26 @@ bool process(int numInputs, const AudioSampleFrame* inputs, int numOutputs,
     return true;
 }
 
-void onProcessorCreated(EMSCRIPTEN_WEBAUDIO_T ctx, bool ok, void*) {
+void onProcessorCreated(EMSCRIPTEN_WEBAUDIO_T ctx, bool ok, void* userData) {
     if (!ok) return;
     int outChannels[1] = {2};
     // One input: web/src/media/recorder.ts connects the microphone to it.
     EmscriptenAudioWorkletNodeCreateOptions opts = {
         .numberOfInputs = 1, .numberOfOutputs = 1, .outputChannelCounts = outChannels};
     if (ctx != gContext) return;  // replaced by a restart meanwhile
-    gNode = emscripten_create_wasm_audio_worklet_node(ctx, "daw-arrange", &opts, &process, nullptr);
+    gNode = emscripten_create_wasm_audio_worklet_node(ctx, "daw-arrange", &opts, &process, userData);
     emscripten_audio_node_connect(gNode, ctx, 0, 0);
+    // The first node renders at once; a later one waits for the hand-over.
+    const int gen = int(reinterpret_cast<intptr_t>(userData));
+    if (gActive.load(std::memory_order_acquire) == 0) gActive.store(gen, std::memory_order_release);
+    gWanted.store(gen, std::memory_order_release);
 }
 
-void onWorkletThreadReady(EMSCRIPTEN_WEBAUDIO_T ctx, bool ok, void*) {
+void onWorkletThreadReady(EMSCRIPTEN_WEBAUDIO_T ctx, bool ok, void* userData) {
     if (!ok || ctx != gContext) return;
     WebAudioWorkletProcessorCreateOptions opts = {.name = "daw-arrange"};
     emscripten_create_wasm_audio_worklet_processor_async(ctx, &opts, &onProcessorCreated,
-                                                         nullptr);
+                                                         userData);
 }
 
 }  // namespace
@@ -177,9 +229,10 @@ extern "C" {
 // ctx: an AudioContext the shell created and registered with
 // emscriptenRegisterAudioObject, so the shell picks the latency hint
 // (web/src/arrange/latency.ts); 0 creates one with the "interactive" hint.
-// A different handle replaces the running context: the shell closes the old
-// one first, so two worklet threads never run the player at once. Player,
-// transport and sources live in the heap and carry over.
+// A different handle replaces the running context: the old worklet keeps
+// playing until the new one is up and takes over (see gActive), then the
+// shell closes the old context. Player, transport and sources live in the
+// heap and carry over.
 EMSCRIPTEN_KEEPALIVE void daw_start(EMSCRIPTEN_WEBAUDIO_T ctx) {
     if (gContext && (!ctx || ctx == gContext)) {
         emscripten_resume_audio_context_sync(gContext);
@@ -193,20 +246,47 @@ EMSCRIPTEN_KEEPALIVE void daw_start(EMSCRIPTEN_WEBAUDIO_T ctx) {
     if (gContext) gStack ^= 1;
     gContext = ctx;
     gNode = 0;
+    void* gen = reinterpret_cast<void*>(intptr_t(++gGeneration));
     emscripten_start_wasm_audio_worklet_thread_async(gContext, gWorkletStacks[gStack],
                                                      sizeof(gWorkletStacks[gStack]),
-                                                     &onWorkletThreadReady, nullptr);
+                                                     &onWorkletThreadReady, gen);
     emscripten_resume_audio_context_sync(gContext);
+}
+// 1 once the newest context's worklet renders (after daw_start with a new context).
+EMSCRIPTEN_KEEPALIVE int daw_switched() {
+    return gActive.load(std::memory_order_acquire) == gGeneration ? 1 : 0;
+}
+// The old context stopped before handing over: its worklet will not run
+// again, so the new one may take over. Call only after closing the old one.
+EMSCRIPTEN_KEEPALIVE void daw_force_handoff() {
+    const int wanted = gWanted.load(std::memory_order_acquire);
+    if (wanted) gActive.store(wanted, std::memory_order_release);
 }
 
 // Sources: the shell allocates one per decoded file and writes planar float
 // samples at daw_source_data(id). Returns -1 when out of slots or memory.
 EMSCRIPTEN_KEEPALIVE int daw_source_new(double frames, int channels) {
-    if (gSourceCount >= kMaxSources || frames <= 0 || channels < 1) return -1;
+    if ((gFreeSlots.empty() && gSourceCount >= kMaxSources) || frames <= 0 || channels < 1) return -1;
+    freeRetired();  // memory of sources freed earlier, if the audio thread is done with it
     auto* data = static_cast<float*>(std::malloc(std::size_t(frames) * std::size_t(channels) * sizeof(float)));
     if (!data) return -1;
-    gSources[gSourceCount] = {data, int64_t(frames), channels};
-    return gSourceCount++;
+    int id;
+    if (!gFreeSlots.empty()) {
+        id = gFreeSlots.back();
+        gFreeSlots.pop_back();
+    } else {
+        id = gSourceCount++;
+    }
+    gSources[id] = {data, int64_t(frames), channels};
+    return id;
+}
+// Drops a source (one replaced by better audio). Snapshots committed from now
+// on leave it out; its memory goes once the audio thread has moved past it.
+EMSCRIPTEN_KEEPALIVE void daw_source_free(int id) {
+    if (id < 0 || id >= gSourceCount || !gSources[id].data) return;
+    gPendingFrees.push_back({const_cast<float*>(gSources[id].data), gCommitSeq});
+    gSources[id] = {};
+    gFreeSlots.push_back(id);
 }
 EMSCRIPTEN_KEEPALIVE float* daw_source_data(int id) {
     return id >= 0 && id < gSourceCount ? const_cast<float*>(gSources[id].data) : nullptr;
@@ -261,6 +341,7 @@ EMSCRIPTEN_KEEPALIVE void daw_project_clip(int track, double start, double lengt
 EMSCRIPTEN_KEEPALIVE void daw_project_commit() {
     if (!gBuilding) return;
     gBuilding->sources.assign(gSources, gSources + gSourceCount);
+    gBuilding->seq = ++gCommitSeq;
     gBuilding->prepare();
     // A snapshot the audio thread never picked up can be freed right away.
     delete gPending.exchange(gBuilding, std::memory_order_acq_rel);

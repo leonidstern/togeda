@@ -98,14 +98,27 @@ const meters = await A.page.evaluate(() => [...document.querySelectorAll(".vol .
 ok("track meters light up", meters > 0, `${meters} meter bars moving`);
 const seen = await until(B, () => __arrange.scene().others.length > 0);
 ok("B sees A's playhead", seen);
-// Latency: Low by default; switching to Safe replaces the AudioContext and playback goes on.
+// Latency: Low by default; switching to Safe replaces the AudioContext and
+// playback goes on without a gap (the old worklet plays until the new one takes over).
 await A.page.click("#audio-toggle");
 const low = await A.page.textContent("#audio-status [data-field=latency]");
+await A.page.evaluate(() => {
+  const w = window, e = w.__arrange.engine;
+  w.__stall = { last: e.position(), at: performance.now(), max: 0 };
+  w.__stallTimer = setInterval(() => {
+    const p = e.position(), now = performance.now(), s = w.__stall;
+    if (p !== s.last) { s.max = Math.max(s.max, now - s.at); s.last = p; s.at = now; }
+  }, 2);
+});
 await A.page.click("#audio-menu [data-mode=safe]");
 await sleep(1500);
-const safe = await A.page.evaluate(() => ({ s: __arrange.engine.audioStatus(), pos: __arrange.engine.position(), playing: __arrange.engine.playing() }));
+const safe = await A.page.evaluate(() => {
+  clearInterval(window.__stallTimer);
+  return { s: __arrange.engine.audioStatus(), pos: __arrange.engine.position(), playing: __arrange.engine.playing(), stallMs: Math.round(window.__stall.max) };
+});
 ok("Audio menu: Safe latency restarts audio and playback goes on",
   safe.s.mode === "safe" && safe.playing && safe.pos > play.pos && safe.s.baseMs !== null, `${low} -> ${JSON.stringify(safe)}`);
+ok("latency switch while playing leaves no gap (playhead never stalls 150 ms)", safe.stallMs < 150, `${safe.stallMs} ms`);
 await A.page.keyboard.press("Escape");
 await A.page.click("#stop");
 

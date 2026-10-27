@@ -155,6 +155,15 @@ export class Media {
     return p;
   }
 
+  /**
+   * The engine copied this audio into its heap (engine.ts source): use its
+   * copy and let the JS one go, so decoded audio is held once.
+   */
+  adopt(hash: string, version: number, channels: Float32Array[]) {
+    const a = this.audio.get(hash);
+    if (a && a.version === version) a.channels = channels;
+  }
+
   private putPcm(hash: string, channels: Float32Array[]) {
     const frames = channels[0]?.length ?? 0;
     this.audio.set(hash, { channels, frames, version: (this.audio.get(hash)?.version ?? 0) + 1 });
