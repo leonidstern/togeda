@@ -33,6 +33,19 @@ struct GainEnv {
     float dbAt(int64_t f) const;
 };
 
+// An automation lane (automation.md AUT-13): straight lines between points
+// at timeline frames, flat before the first and after the last. A volume
+// lane holds fader positions (faderGain), a pan lane -1..1.
+struct AutoLane {
+    std::vector<int64_t> at;  // timeline frames, ascending
+    std::vector<float> v;
+    float valueAt(int64_t f) const;
+};
+
+// The fader law (web/src/arrange/values.ts): 0 dB at 0.8, +6 dB at 1, -60 dB
+// at 0 and silence below 0.001.
+float faderGain(float pos);
+
 struct ClipPlay {
     int track = 0;
     int64_t start = 0;      // timeline frame of the first sample
@@ -92,6 +105,8 @@ struct TrackPlay {
     float send[kMaxReturns] = {};     // linear send level to each return; 0 is off
     bool sendPre[kMaxReturns] = {};   // pre-fader (and pre-pan) send
     int out = -1;       // Audio To: the track index this one plays into, -1 the master
+    int volLane = -1;   // Snapshot::lanes index: volume automation, used instead of gain
+    int panLane = -1;   // pan automation, used instead of pan
 };
 
 using TrackSet = std::array<uint64_t, kMaxTracks / 64>;
@@ -101,7 +116,9 @@ struct Snapshot {
     std::vector<ClipPlay> clips;
     std::vector<Source> sources;
     std::vector<GainEnv> envs;  // clip gain lines (ClipPlay::env)
+    std::vector<AutoLane> lanes;  // volume and pan automation (TrackPlay::volLane, panLane, masterLane)
     float master = 1.0f;  // linear master volume, applied to the sum
+    int masterLane = -1;  // master volume automation, used instead of master
     int masterLink = -1;  // bridge link (daw/bridge.h) when the master runs through plug-ins
     uint64_t seq = 0;     // commit number (arrange_main.cpp frees sources by it)
     const WarpStreams* streams = nullptr;  // live warp streams the clips' `stream` index (playback only)

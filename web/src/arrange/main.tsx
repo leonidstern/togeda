@@ -28,7 +28,9 @@ import { MediaPipeline } from "../media";
 import { ScratchRecorder } from "../media/recorder";
 import { RECORDING } from "./features";
 import { HIGH_LATENCY_MS } from "./latency";
-import { gainLineDb, isWarped, MAX_RETURNS, Model, PPQ, SEND_OFF_DB, bendOf, sendKey, type Clip, type Fades, type Span, type Track, type Warp, type WarpMode } from "./model";
+import { autoValueAt, gainLineDb, isWarped, MAX_RETURNS, Model, PPQ, SEND_OFF_DB, bendOf, sendKey, type AutoTarget, type Clip, type Fades, type Span, type Track, type Warp, type WarpMode } from "./model";
+import { AutoRecorder, targetName } from "./automation";
+import { createAutoEdit } from "./autoEdit";
 import { bpmFromAcidFile, guessTempo, LOOP_SECONDS } from "./tempo";
 import { MAX_MARKERS, WarpMap } from "./warpmap";
 import { fadesOf } from "./ui/ClipEditor";
@@ -131,9 +133,30 @@ const st: LocalState = {
   sessionRename: null,
   mono: false,
   bypass: false,
+  autoShow: false,
+  autoShown: new Map(),
+  autoMode: new Map(),
+  autoSel: null,
 };
 /** The bridge link a track plays through: none while every plug-in is bypassed (only I hear that). */
 const linkFor = (id: string) => (st.bypass ? -1 : bridge.linkOf(id));
+// Automation (./automation.ts, ./autoEdit.ts): Touch and Latch return to the line over 100 ms, values at least 10 ms apart.
+const autoRec = new AutoRecorder(model, () => model.framesToTicks(model.rate() * 0.1), () => model.framesToTicks(model.rate() * 0.01));
+const autoNode = (track: string) => (track === "master" ? model.masterId() : track);
+const staticAuto = (track: string, target: AutoTarget) =>
+  target === "pan" ? model.track(track)?.pan ?? 0 : track === "master" ? model.master().volumeDb : model.track(track)?.volumeDb ?? 0;
+/** What I hear from a control now: held, else its lane in Read, else its static value. */
+function heardAuto(track: string, target: AutoTarget): number {
+  const live = target === "vol" ? st.liveVol.get(track) : st.livePan.get(track);
+  if (live !== undefined) return live;
+  const node = autoNode(track), lane = node ? model.autoPlays(node, target) : undefined;
+  return lane ? autoValueAt(lane.pts, target, playheadTick()) : staticAuto(track, target);
+}
+const autoEdit = createAutoEdit({
+  model, st, rec: autoRec, rows: () => rows, view: () => view(), snap: (t, free) => snap(t, free), canEdit: () => canEdit(),
+  invalidate: (m) => { if (scene) scene.auto = autoEdit.draw(rows); invalidate(m); }, toast: (t) => toast(t), playhead: () => playheadTick(),
+  staticValue: staticAuto, heardValue: heardAuto,
+});
 let size = { w: 800, h: 400 };
 let rows: Row[] = [];
 let scene: Scene;
@@ -207,6 +230,7 @@ const ctx: Ctx = {
   exporting: () => exporting,
   audio: () => ({ ...engine.audioStatus(), started: engine.started, recording: rec.on }),
   loudness: (reset) => engine.loudness(reset),
+  autoNode,
   importReport: () => importReport,
   commands,
   session: sessionActions({
@@ -314,6 +338,11 @@ const ctx: Ctx = {
     useTake(track, sec, lane) { if (canEdit()) model.chooseTake(track, sec, lane); },
     toggleMono() { st.mono = !st.mono; engine.setMono(st.mono); ui.bump(); },
     toggleBypass() { st.bypass = !st.bypass; dirtyEngine = true; invalidate(false); ui.bump(); },
+    toggleAuto() { st.autoShow = !st.autoShow; if (!st.autoShow) st.autoSel = null; invalidate(); },
+    autoTarget: (track, from, to) => autoEdit.setTarget(track, from, to),
+    autoLaneShown: (track, target, on) => autoEdit.setShown(track, target, on),
+    autoMode: (track, mode) => autoEdit.setMode(track, mode),
+    autoMenu(track, target, x, y) { openMenu(x, y, autoEdit.menu(track, target, null)); },
     clipGain(db) { const id = st.selection[0]?.split("@")[0]; if (id && canEdit()) model.setClip(id, { gainDb: db }); },
     closeExport() { exporting = null; ui.bump(); },
     setLatency(mode) { if (!rec.on) void engine.setMode(mode); },
@@ -389,8 +418,10 @@ function buildScene(): Scene {
         y += LANE_H;
       }
     }
+    y = autoEdit.addRows(rows, y, t.id, trackColor(t));
   }
   rows.push({ key: "master", kind: "master", trackId: "master", y, h: MASTER_H, color: "#e5e5e7" });
+  autoEdit.addRows(rows, y + MASTER_H, "master", "#e5e5e7");
 
   const trackById = new Map(tracks.map((t) => [t.id, t]));
   const out: DrawClip[] = [];
@@ -466,6 +497,7 @@ function buildScene(): Scene {
     markers: model.markers(), loop: st.loop, playhead: playheadTick(), others: playheads, cursors, ghosts,
     accent: myColor(), dropRow: st.dropRow, selectedRow: rows.find((r) => r.kind !== "lane" && r.trackId === st.selectedTrack)?.key ?? null, guide: dragGuide(out),
     recording: rec.on && rowOf.has(rec.track) ? { row: rowOf.get(rec.track)!, s: rec.tick0 } : null,
+    auto: autoEdit.draw(rows),
   };
 }
 
@@ -569,6 +601,7 @@ function frame() {
   const playing = engine.playing();
   const ph = playheadTick();
   frameLaunches(playing);
+  if (playing) autoRec.tick(ph);
   scene.playhead = ph;
   scene.loop = st.loop; // a loop drag or the toolbar's loop fields move it without rebuilding the scene
   if (playing) {
@@ -755,6 +788,7 @@ function localPlay(pos = engine.playing() ? engine.position() : model.ticksToFra
   return { solo: st.solo, audition: st.audition, launch: { pieces: launcher.pieces(pos), cuts: launcher.cuts() } };
 }
 function stop() {
+  autoStop();
   launcher.stopped();
   dirtyEngine = true;
   if (engine.playing()) { engine.stop(); }
@@ -762,10 +796,11 @@ function stop() {
   sync.setPresence({ play: null });
   invalidate(false);
 }
-function togglePlay() { if (engine.playing()) { st.stopTick = playheadTick(); launcher.stopped(); dirtyEngine = true; engine.stop(); sync.setPresence({ play: null }); invalidate(false); } else play(); }
+function togglePlay() { if (engine.playing()) { autoStop(); st.stopTick = playheadTick(); launcher.stopped(); dirtyEngine = true; engine.stop(); sync.setPresence({ play: null }); invalidate(false); } else play(); }
 function locate(tick: number) {
   st.stopTick = Math.max(0, tick);
   if (engine.playing()) {
+    autoStop();
     // Launched clips play on through the jump, at the same place in their loops.
     launcher.jump(engine.position(), model.ticksToFrames(st.stopTick));
     engine.sync(model, media, localPlay(model.ticksToFrames(st.stopTick)), st.liveVol, st.livePan, linkFor);
@@ -1072,6 +1107,11 @@ canvasEl.addEventListener("pointerdown", (ev) => {
   }
   if (h.area !== "lane") return;
   const row = h.row !== null ? rows[h.row] : null;
+  if (row?.kind === "auto") {
+    if (autoEdit.down(h.row!, h.tick, x, y, ev)) { canvasEl.setPointerCapture(ev.pointerId); dragStarted(() => autoEdit.cancel()); }
+    return;
+  }
+  if (st.autoSel) autoEdit.clearSel();
   if (row && row.kind !== "master") st.selectedTrack = row.trackId;
   if (!h.clip) {
     // Empty space: a click places the playhead, a drag selects clips (Logic's rubber band).
@@ -1169,6 +1209,11 @@ function setCursor() {
 
 canvasEl.addEventListener("pointermove", (ev) => {
   const { x, y } = local(ev);
+  if (autoEdit.dragging()) {
+    const text = autoEdit.move(canvas.hit(scene, view(), x, y).tick, x, y, ev.shiftKey);
+    if (text) info.drag(text);
+    return;
+  }
   if (drag?.kind === "pan") {
     st.scrollTick = Math.max(0, drag.scrollTick - (x - drag.x0) / st.pxPerTick);
     scrollYTo(drag.scrollY - (y - drag.y0));
@@ -1335,6 +1380,7 @@ function cancelDrag() {
 }
 
 canvasEl.addEventListener("pointerup", () => {
+  if (autoEdit.dragging()) { autoEdit.up(); dragEnded(); info.drag(""); return; }
   const d = drag;
   drag = null;
   dragEnded();
@@ -1425,6 +1471,7 @@ function hoverText(h: Hit, x: number, y: number): string {
   }
   if (h.area !== "lane") return "";
   const row = h.row !== null ? rows[h.row] : null;
+  if (row?.kind === "auto") return autoEdit.hoverText(h.row!, h.tick, x, y);
   const c = h.clip;
   if (!c) return row?.kind === "lane" ? "Take lane: double-click to use this take here" : row && edit ? "Drag to select clips · drop audio files here · right-click for more" : "";
   if (c.dim) return `Take “${c.name}”: double-click to use it here · drag across sections to swipe it in`;
@@ -1440,6 +1487,7 @@ function hoverText(h: Hit, x: number, y: number): string {
   }
 }
 canvasEl.addEventListener("pointermove", (ev) => {
+  if (autoEdit.dragging()) return;
   info.drag(dragText());
   if (drag) return;
   const { x, y } = local(ev);
@@ -1457,6 +1505,7 @@ canvasEl.addEventListener("dblclick", (ev) => {
   if (h.area === "bars") { fitSong(); return; } // the bar numbers: the whole song
   // Double-click the loop brace: loop on or off, as in Live (the loop is this browser's own, so viewers too).
   if (h.area === "play" && st.loop.e > st.loop.s && h.tick >= st.loop.s && h.tick <= st.loop.e) { toggleLoop(); return; }
+  if (h.area === "lane" && h.row !== null && rows[h.row]?.kind === "auto") { autoEdit.dblclick(h.row, x, y); return; }
   // A clip (not a take): its Clip View, even with Track View showing or the Detail View hidden.
   if (h.area === "lane" && h.clip && h.part === "body" && !(h.row !== null && rows[h.row]?.kind === "lane")) {
     st.fx = false; st.detailHidden = false;
@@ -1542,9 +1591,54 @@ function toggleMute(id: string) {
   if (tr && canEdit()) model.setTrack(tr.id, { mute: !tr.mute });
 }
 
+/**
+ * A control moved on a track whose lane is mine to record (Touch or Latch
+ * while playing, AUT-53), or that its lane plays (an override heard only by
+ * me until release, AUT-54). True when the move is automation's, so the
+ * static value stays as it is.
+ */
+let overrideHint = false;
+function autoMove(id: string, target: AutoTarget, v: number, commit: boolean): boolean {
+  const node = autoNode(id);
+  if (!node) return false;
+  const lane = model.autoLane(node, target), mode = st.autoMode.get(id);
+  const live = target === "vol" ? st.liveVol : st.livePan;
+  if (mode && lane?.read !== false && engine.playing()) {
+    if (!commit) autoRec.move(node, target, mode, playheadTick(), v, staticAuto(id, target));
+    else {
+      if (!autoRec.recording(node, target)) autoRec.move(node, target, mode, playheadTick(), v, staticAuto(id, target));
+      autoRec.release(node, target, playheadTick());
+      if (mode === "touch") live.delete(id); // Latch holds the value until Stop
+    }
+    if (!commit) live.set(id, v);
+    dirtyEngine = true;
+    invalidate(false);
+    ui.bump();
+    return true;
+  }
+  if (commit && model.autoPlays(node, target)) {
+    live.delete(id);
+    dirtyEngine = true;
+    invalidate(false);
+    ui.bump();
+    if (!overrideHint) {
+      overrideHint = true;
+      toast(`${targetName(target)} is automated. Set the track to Touch or Latch to record, or to Off.`);
+    }
+    return true;
+  }
+  return false;
+}
+/** Stop or a jump: recording passes end; Latch lets go of the values it held. */
+function autoStop() {
+  autoRec.stop();
+  for (const [id, m] of st.autoMode) if (m === "latch") { st.liveVol.delete(id); st.livePan.delete(id); dirtyEngine = true; }
+}
+
 // Volume and pan drags: heard live, written once on release (CD-31, ENG-113).
 function setVolume(id: string, db: number, commit: boolean) {
   if (!canEdit()) return;
+  if (autoMove(id, "vol", db, commit)) return;
   if (commit) {
     st.liveVol.delete(id);
     if (id === "master") model.setMasterVolume(db);
@@ -1577,6 +1671,7 @@ function addReturn() {
 }
 function setPan(id: string, v: number, commit: boolean) {
   if (!canEdit()) return;
+  if (autoMove(id, "pan", v, commit)) return;
   if (commit) {
     st.livePan.delete(id);
     model.setTrack(id, { pan: v });
@@ -1625,6 +1720,7 @@ function copySelection() { const sel = selectedClips(); if (sel.length) clipboar
 let clickedDetail = false;
 addEventListener("pointerdown", (e) => { clickedDetail = !!(e.target as Element | null)?.closest?.("#bottom"); }, { capture: true });
 function deleteSelection() {
+  if (autoEdit.deleteSelected()) return;
   const t = fxTrack();
   if (t && st.fxSel.length) { model.removeUnits(t.id, st.fxSel); st.fxSel = []; ui.bump(); return; } // Track View's devices
   // A click in Track View (on a knob, between devices) with no device picked:
@@ -1778,6 +1874,9 @@ commands.push(
   // Pro Tools' memory locations: the number keys jump to the sections, numbered on the ruler.
   { id: "go-section", label: "Go to Section 1 to 9", group: "Transport", keys: ["1", "2", "3", "4", "5", "6", "7", "8", "9"], keyText: "1 to 9",
     run: () => { const m = model.markers()[Number(lastKey.slice(-1)) - 1]; if (m) locate(m.tick); }, viewer: true },
+  { id: "automation", label: "Show or Hide Automation", group: "View", keys: ["A"], run: () => ctx.act.toggleAuto(), viewer: true },
+  { id: "write-sel", label: "Write Current Value to Selection", group: "Edit", keys: [], run: () => { autoEdit.writeToSelection(); },
+    enabled: () => !!st.autoSel && st.autoSel.e > st.autoSel.s },
   { id: "mono", label: "Mono (only you hear it)", group: "Transport", keys: [], run: () => ctx.act.toggleMono(), viewer: true },
   { id: "bypass-all", label: "Bypass All Plug-ins (only you hear it)", group: "Transport", keys: [], run: () => ctx.act.toggleBypass(), viewer: true },
 
@@ -1788,9 +1887,9 @@ commands.push(
   { id: "paste", label: "Paste at Playhead", group: "Edit", keys: ["Mod+V"], run: () => paste(), enabled: () => clipboard.length > 0 },
   { id: "duplicate", label: "Duplicate", group: "Edit", keys: ["Mod+D"], run: () => select(model.duplicate(clipIds())), enabled: hasClips },
   { id: "split", label: "Split at Playhead", group: "Edit", keys: ["Mod+E"], run: () => splitKeep(clipIds(), playheadTick()), enabled: hasClips },
-  { id: "delete", label: "Delete", group: "Edit", keys: ["Delete"], run: deleteSelection, enabled: () => hasClips() || (!!fxTrack() && st.fxSel.length > 0) },
+  { id: "delete", label: "Delete", group: "Edit", keys: ["Delete"], run: deleteSelection, enabled: () => autoEdit.hasSelection() || hasClips() || (!!fxTrack() && st.fxSel.length > 0) },
   { id: "select-all", label: "Select All Clips", group: "Edit", keys: ["Mod+A"], run: () => select(scene.clips.filter((c) => c.editable).map((c) => c.key)), viewer: true },
-  { id: "deselect", label: "Deselect", group: "Edit", keys: ["Escape"], run: () => select([]), viewer: true },
+  { id: "deselect", label: "Deselect", group: "Edit", keys: ["Escape"], run: () => { autoEdit.clearSel(); select([]); }, viewer: true },
   { id: "nudge-left", label: "Move Left by Grid", group: "Edit", keys: ["ArrowLeft"], run: () => nudge(-1), viewer: true },
   { id: "nudge-right", label: "Move Right by Grid", group: "Edit", keys: ["ArrowRight"], run: () => nudge(1), viewer: true },
 
@@ -1930,6 +2029,7 @@ function cmd(id: string, over: { label?: string; run?: () => void; disabled?: bo
 function canvasMenu(h: Hit): MenuEntry[] {
   if (h.area !== "lane") return rulerMenu(h.tick);
   const row = h.row !== null ? rows[h.row] : null;
+  if (row?.kind === "auto" && row.laneId) return autoEdit.menu(row.trackId, row.laneId as AutoTarget, h.tick);
   if (row && row.kind !== "master") st.selectedTrack = row.trackId;
   const ro = !canEdit();
   const takeItems: MenuEntry[] = [];
@@ -2600,7 +2700,7 @@ addEventListener("beforeunload", (e) => { if (sync.unacked() > 0) e.preventDefau
 
 // Test and debugging hook.
 (window as unknown as { __arrange: unknown }).__arrange = {
-  model, media, pipe, engine, st, sync, rec, bridge, fxPanel, session: ctx.session, canvas: () => canvas,
+  model, media, pipe, engine, st, sync, rec, bridge, fxPanel, session: ctx.session, canvas: () => canvas, act: ctx.act, autoEdit,
   scene: () => scene,
   rows: () => rows,
   status: () => ({ text: sync.statusText(), unacked: sync.unacked(), joined: sync.joined(), engine: engine.ready, quanta: engine.quanta() }),

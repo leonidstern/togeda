@@ -23,7 +23,7 @@ On Windows, read **Ctrl** for **Cmd** and **Alt** for **Option**.
 | Cut, Copy, Paste at Playhead | Cmd+X, Cmd+C, Cmd+V |
 | Duplicate | Cmd+D |
 | Split at Playhead | Cmd+E |
-| Delete (clips, or selected plug-ins) | Delete |
+| Delete (clips, automation points, or selected plug-ins) | Delete |
 | Select All Clips | Cmd+A |
 | Deselect | Esc |
 | Move Left or Right by Grid | ← → |
@@ -47,6 +47,7 @@ On Windows, read **Ctrl** for **Cmd** and **Alt** for **Option**.
 | Arrangement or Session View | Tab |
 | Clip View or Track View | Shift+Tab |
 | Show or Hide Detail View | Option+D |
+| Show or Hide Automation | A |
 | Zoom In / Out | Cmd+= / Cmd+-, or = / - |
 | Zoom to Selection, Zoom Back | Z, X |
 | Fit Song in Window | W |

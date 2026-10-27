@@ -35,6 +35,41 @@ them, and exports leave them out.
 
 ![Main with Mono, Bypass and loudness](images/main-checks.png)
 
+## Automation
+
+Automation changes a track's volume or pan, or Main's volume, over time.
+Press **A**, or click **Automation** above the track headers, to show a lane
+under each track and under Main. The pop-up on the left of a lane picks
+**Volume** or **Pan**; right-click a lane to show both.
+
+- **Click the line** to add a point there, and drag to move it. Hold
+  **Shift** for fine moves.
+- **Click above or below the line** to add a point at that height.
+- **Double-click** a point, or **Option-click** it, to remove it.
+- **Drag across empty space** to select a time range. **Delete** removes the
+  points in it, and dragging inside the range moves them.
+- **Write Current Volume to Selection** (right-click the lane) puts the value
+  you hear now flat across the range, as in Pro Tools.
+
+The second pop-up is the lane's mode:
+
+- **Read** plays the lane. Moving the volume or pan while it plays is heard
+  only until you let go.
+- **Touch** and **Latch** record what you move while playing. Touch returns to
+  the old line when you let go; Latch keeps your last value until you press
+  Stop.
+- **Off** stops the lane, for everyone, and the track plays at its volume and
+  pan again.
+
+Touch and Latch are yours alone; others see the points you write. While a
+lane plays, the track's volume and pan boxes follow it in blue.
+
+The mix and **As Heard** stems include automation. **For Mixing** stems leave
+it out, so the engineer gets the raw tracks. DAW Project exports and imports
+keep volume, pan and Main lanes.
+
+![Automation lanes](images/automation.png)
+
 ## Sends and returns
 
 **+ Return** after the last column in Session View, or **Cmd+Option+R**, adds a

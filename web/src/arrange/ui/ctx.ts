@@ -9,7 +9,8 @@ import type { BridgeClient } from "../bridge/client";
 import type { createPluginPanel } from "../bridge/panel";
 import type { Row } from "../canvas";
 import type { Media } from "../media";
-import type { Clip, Model, Span, Track, Warp, WarpMode } from "../model";
+import type { AutoTarget, Clip, Model, Span, Track, Warp, WarpMode } from "../model";
+import type { AutoMode } from "../automation";
 import type { Collab } from "../collab";
 import type { ExportContext } from "../export";
 import type { ImportReport } from "../dawproject/apply";
@@ -65,6 +66,10 @@ export type LocalState = {
   sessionRename: string | null;              // "scene:<id>" or "clip:<id>" whose name field is open
   mono: boolean;                             // Main folded to mono, for me only (a mono check)
   bypass: boolean;                           // every plug-in bypassed, for me only (a before/after check)
+  autoShow: boolean;                         // automation lanes shown under the tracks (A, as in Live)
+  autoShown: Map<string, AutoTarget[]>;      // lanes shown per track ("master" for Main); default Volume
+  autoMode: Map<string, AutoMode>;           // my Touch or Latch per track (Pro Tools' modes); Read when unset
+  autoSel: { node: string; target: AutoTarget; s: number; e: number; ids: string[] } | null; // time selection and points in one lane
   inlineEdit: { key: string; x: number; y: number; w: number; h: number; value: string; commit: (v: string) => void } | null; // a name typed on the timeline
 };
 
@@ -111,6 +116,8 @@ export type Ctx = {
   toasts: { listen(f: (text: string) => void): () => void };
   exporting: () => ExportContext | null;
   audio: () => ReturnType<Engine["audioStatus"]> & { started: boolean; recording: boolean };
+  /** A lane's node: the track id, or Main's for "master". */
+  autoNode: (track: string) => string | null;
   /** Main's loudness while playing; reset starts integrated and true peak again. */
   loudness: (reset?: boolean) => ReturnType<Engine["loudness"]>;
   /** The last DAWproject import's report while its sheet is open. */
@@ -207,6 +214,16 @@ export type Ctx = {
     /** Mono check and a before/after with every plug-in bypassed, both heard only by me. */
     toggleMono(): void;
     toggleBypass(): void;
+    /** Automation lanes on or off (A). */
+    toggleAuto(): void;
+    /** A lane row's target: shows `to` in place of `from` on a track ("master" for Main). */
+    autoTarget(track: string, from: AutoTarget, to: AutoTarget): void;
+    /** Shows another lane on a track, or hides one. */
+    autoLaneShown(track: string, target: AutoTarget, on: boolean): void;
+    /** Off (shared), Read, or my Touch or Latch, for a track's lanes. */
+    autoMode(track: string, mode: "off" | AutoMode): void;
+    /** A lane row's right-click menu. */
+    autoMenu(track: string, target: AutoTarget, x: number, y: number): void;
     closeExport(): void;
     setLatency(mode: LatencyMode): void;
     closeImportReport(): void;

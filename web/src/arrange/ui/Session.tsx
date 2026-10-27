@@ -11,7 +11,7 @@ import { cloneElement, memo, useEffect, useRef, useState } from "react";
 import { Button, Slider, SliderThumb, SliderTrack, ToggleButton } from "react-aria-components";
 import { useSignal } from "../../ui/store";
 import { cx, Push, Select, Seg, segItem, segOn } from "../../ui/kit";
-import { MAX_RETURNS, returnLetter, sendKey, SEND_OFF_DB, type Track } from "../model";
+import { autoValueAt, MAX_RETURNS, returnLetter, sendKey, SEND_OFF_DB, type AutoTarget, type Track } from "../model";
 import { LAUNCH_Q, type SessionClip } from "../session";
 import { MIXER_MIN } from "../sessionActions";
 import { dbToPos, fmtPan, posToDb } from "../values";
@@ -515,18 +515,43 @@ export function SoloButton({ c, className }: { c: Col; className?: string }) {
 
 const box = "h-[22px] w-full rounded-[1px] border-0 bg-lane text-text text-[11px] text-center tabular-nums outline-none shadow-[inset_0_0_0_1px_var(--color-seg)] focus:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3)] disabled:opacity-60";
 
+/**
+ * A control whose lane plays follows it (AUT-54): the value at my playhead,
+ * ten times a second, in the accent colour. Held, it shows what I hear.
+ */
+function useAutomated(id: string, target: AutoTarget, value: number): [number, boolean] {
+  const app = useApp();
+  const node = app.autoNode(id);
+  const held = (target === "vol" ? app.st.liveVol : app.st.livePan).has(id);
+  const lane = node && !held ? app.model.autoPlays(node, target) : undefined;
+  const [, tick] = useState(0);
+  useEffect(() => {
+    if (!lane) return;
+    const t = setInterval(() => tick((n) => n + 1), 100);
+    return () => clearInterval(t);
+  }, [!!lane]); // eslint-disable-line react-hooks/exhaustive-deps
+  return lane ? [autoValueAt(lane.pts, target, app.playhead()), true] : [value, false];
+}
+const autoInfo = "Automated: it follows its lane. Holding it overrides the lane for you; set the track to Touch or Latch to record.";
+
 /** `at` keeps the ids apart: "s" in the Session mixer, "h" in the arrangement's headers. */
 export function VolumeBox({ id, db, name, at = "s", className }: { id: string; db: number; name: string; at?: string; className?: string }) {
   const { act, canEdit } = useApp();
-  const v = Math.max(-60, Math.min(6, db));
+  const [v, auto] = useAutomated(id, "vol", db);
+  const c = Math.max(-60, Math.min(6, v));
   // The box shows the number only; the info bar says what it is, with its unit (I4).
-  return <ScrubField id={`${at}vol-${id}`} label={`Volume ${name}`} info={`${name} volume: ${v <= -60 ? "off (-inf dB)" : `${v.toFixed(1)} dB`}. Drag or scroll to change it, click to type, double-click or ${ALT}-click for 0 dB.`} value={Math.max(-60, Math.min(6, db))} reset={0} digits={1} min={-60} max={6} step={1} fine={0.1}
-    format={fmtVol} parse={parseVol} disabled={!canEdit()} className={cx(box, className)} onSet={(v) => act.volume(id, v, true)} />;
+  const info = auto ? autoInfo : `${name} volume: ${c <= -60 ? "off (-inf dB)" : `${c.toFixed(1)} dB`}. Drag or scroll to change it, click to type, double-click or ${ALT}-click for 0 dB.`;
+  return <ScrubField id={`${at}vol-${id}`} label={`Volume ${name}`} info={info} value={c} reset={0} digits={1} min={-60} max={6} step={1} fine={0.1}
+    format={fmtVol} parse={parseVol} disabled={!canEdit()} className={cx(box, auto && "!text-accent", className)}
+    onLive={(x) => act.volume(id, x, false)} onSet={(x) => act.volume(id, x, true)} />;
 }
 export function PanBox({ id, pan, name, at = "s", className }: { id: string; pan: number; name: string; at?: string; className?: string }) {
   const { act, canEdit } = useApp();
-  return <ScrubField id={`${at}pan-${id}`} label={`Pan ${name}`} info={`${name} pan: ${Math.abs(pan) < 0.005 ? "center" : `${Math.round(Math.abs(pan) * 50)} ${pan < 0 ? "left" : "right"}`}. Drag or scroll to change it, click to type, double-click or ${ALT}-click to center.`} value={pan} reset={0} digits={2} min={-1} max={1} step={0.04} fine={0.02} perPx={0.01}
-    format={fmtPan} parse={parsePan} disabled={!canEdit()} className={cx(box, className)} onSet={(v) => act.pan(id, v, true)} />;
+  const [v, auto] = useAutomated(id, "pan", pan);
+  const info = auto ? autoInfo : `${name} pan: ${Math.abs(v) < 0.005 ? "center" : `${Math.round(Math.abs(v) * 50)} ${v < 0 ? "left" : "right"}`}. Drag or scroll to change it, click to type, double-click or ${ALT}-click to center.`;
+  return <ScrubField id={`${at}pan-${id}`} label={`Pan ${name}`} info={info} value={v} reset={0} digits={2} min={-1} max={1} step={0.04} fine={0.02} perPx={0.01}
+    format={fmtPan} parse={parsePan} disabled={!canEdit()} className={cx(box, auto && "!text-accent", className)}
+    onLive={(x) => act.pan(id, x, false)} onSet={(x) => act.pan(id, x, true)} />;
 }
 function SendBox({ t, ret, letter }: { t: Track; ret: Track; letter: string }) {
   const { st, act, canEdit } = useApp();
@@ -630,8 +655,9 @@ function PeakBox({ id }: { id: string }) {
  * the dB marks to the right. Drags move from where it was (Shift for fine),
  * double-click or Alt-click resets to 0 dB; arrows from React Aria.
  */
-function LiveFader({ id, db, name }: { id: string; db: number; name: string }) {
+function LiveFader({ id, db: held, name }: { id: string; db: number; name: string }) {
   const { act, canEdit } = useApp();
+  const [db] = useAutomated(id, "vol", held);
   const drag = useFaderDrag(id, db, "y");
   const wheel = useFaderWheel(id, db);
   return (

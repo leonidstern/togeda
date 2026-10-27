@@ -38,6 +38,22 @@ float GainEnv::dbAt(int64_t f) const {
     return float(db[i - 1] + (db[i] - db[i - 1]) * u);
 }
 
+float AutoLane::valueAt(int64_t f) const {
+    if (at.empty()) return 0.0f;
+    const auto it = std::upper_bound(at.begin(), at.end(), f);
+    if (it == at.begin()) return v.front();
+    if (it == at.end()) return v.back();
+    const std::size_t i = std::size_t(it - at.begin());
+    const double u = double(f - at[i - 1]) / double(at[i] - at[i - 1]);
+    return float(v[i - 1] + (v[i] - v[i - 1]) * u);
+}
+
+float faderGain(float pos) {
+    if (pos <= 0.001f) return 0.0f;
+    const float db = pos >= 0.8f ? (pos - 0.8f) / 0.2f * 6.0f : (pos / 0.8f - 1.0f) * 60.0f;
+    return std::pow(10.0f, db / 20.0f);
+}
+
 void Snapshot::prepare() {
     std::sort(clips.begin(), clips.end(), [](const ClipPlay& a, const ClipPlay& b) {
         if (a.track != b.track) return a.track < b.track;
@@ -153,23 +169,49 @@ bool returnOn(const Snapshot& s, int t) {
 
 bool isReturn(const TrackPlay& t) { return t.ret >= 0; }
 
-// Balance law: unity on both sides at centre.
-void panGains(const TrackPlay& t, float& gl, float& gr) {
-    const float pan = std::clamp(t.pan, -1.0f, 1.0f);
-    gl = t.gain * (pan > 0.0f ? 1.0f - pan : 1.0f);
-    gr = t.gain * (pan < 0.0f ? 1.0f + pan : 1.0f);
+const AutoLane* laneOf(const Snapshot& s, int i) {
+    return i >= 0 && std::size_t(i) < s.lanes.size() && !s.lanes[std::size_t(i)].at.empty() ? &s.lanes[std::size_t(i)] : nullptr;
 }
 
-// Adds track t's send to return r: pre-fader from tl/tr, post-fader with gl/gr.
-void addSend(const TrackPlay& t, int r, const float* tl, const float* tr, float gl, float gr, int frames,
+// Balance law: unity on both sides at centre.
+void balance(float gain, float pan, float& gl, float& gr) {
+    pan = std::clamp(pan, -1.0f, 1.0f);
+    gl = gain * (pan > 0.0f ? 1.0f - pan : 1.0f);
+    gr = gain * (pan < 0.0f ? 1.0f + pan : 1.0f);
+}
+
+// A track's fader and pan for one block: gain at frame i is l + dl * i.
+// Automation is read at the block's ends and ramps between (2.7 ms).
+struct Gains {
+    float l = 1.0f, r = 1.0f, dl = 0.0f, dr = 0.0f;
+    float left(int i) const { return l + dl * float(i); }
+    float right(int i) const { return r + dr * float(i); }
+};
+Gains trackGains(const Snapshot& s, const TrackPlay& t, int64_t pos, int frames) {
+    Gains g;
+    const AutoLane* vol = laneOf(s, t.volLane);
+    const AutoLane* pan = laneOf(s, t.panLane);
+    auto at = [&](int64_t f, float& l, float& r) {
+        balance(vol ? faderGain(vol->valueAt(f)) : t.gain, pan ? pan->valueAt(f) : t.pan, l, r);
+    };
+    at(pos, g.l, g.r);
+    if ((vol || pan) && frames > 0) {
+        float l1, r1;
+        at(pos + frames, l1, r1);
+        g.dl = (l1 - g.l) / float(frames);
+        g.dr = (r1 - g.r) / float(frames);
+    }
+    return g;
+}
+
+// Adds track t's send to return r: pre-fader from tl/tr, post-fader with g.
+void addSend(const TrackPlay& t, int r, const float* tl, const float* tr, const Gains& g, int frames,
              float* busL, float* busR) {
-    const float g = t.send[r];
-    if (!(g > 0.0f)) return;
-    const float sl = t.sendPre[r] ? g : g * gl;
-    const float sr = t.sendPre[r] ? g : g * gr;
+    const float lvl = t.send[r];
+    if (!(lvl > 0.0f)) return;
     for (int i = 0; i < frames; ++i) {
-        busL[i] += tl[i] * sl;
-        busR[i] += tr[i] * sr;
+        busL[i] += tl[i] * (t.sendPre[r] ? lvl : lvl * g.left(i));
+        busR[i] += tr[i] * (t.sendPre[r] ? lvl : lvl * g.right(i));
     }
 }
 
@@ -281,8 +323,7 @@ void Player::route(const Snapshot& s, int64_t pos, int frames, const float* cons
         const TrackPlay& tp = s.tracks[std::size_t(t)];
         const float* e = ext ? ext[t] : nullptr;
         const bool isTap = mix && t == tap && tapL;
-        float gl, gr;
-        panGains(tp, gl, gr);
+        const Gains g = trackGains(s, tp, pos, frames);
 
         if (isReturn(tp)) {  // returns feed only the master
             const bool on = mix && returnOn(s, t);
@@ -291,8 +332,8 @@ void Player::route(const Snapshot& s, int64_t pos, int frames, const float* cons
             const float* inR = e ? e + kMaxBlock + extOffset : s.receives[std::size_t(t)] ? rb.right(t) : kSilence;
             float peak = trackPeaks[t];
             for (int i = 0; i < frames; ++i) {
-                const float l = inL[i] * gl;
-                const float r = inR[i] * gr;
+                const float l = inL[i] * g.left(i);
+                const float r = inR[i] * g.right(i);
                 if (on) {
                     outL[i] += l;
                     outR[i] += r;
@@ -331,14 +372,14 @@ void Player::route(const Snapshot& s, int64_t pos, int frames, const float* cons
             for (int r = 0; r < kMaxReturns; ++r) {
                 const int rt = s.retTrack[r];
                 if (rt >= 0 && rt != tp.out && (mix || rt == target))
-                    addSend(tp, r, tl, tr, gl, gr, frames, rb.left(rt), rb.right(rt));
+                    addSend(tp, r, tl, tr, g, frames, rb.left(rt), rb.right(rt));
             }
         float* dl = tp.out >= 0 ? rb.left(tp.out) : outL;
         float* dr = tp.out >= 0 ? rb.right(tp.out) : outR;
         float peak = mix ? trackPeaks[t] : 0.0f;
         for (int i = 0; i < frames; ++i) {
-            const float l = tl[i] * gl;
-            const float r = tr[i] * gr;
+            const float l = tl[i] * g.left(i);
+            const float r = tr[i] * g.right(i);
             if (direct) {
                 dl[i] += l;
                 dr[i] += r;
@@ -413,11 +454,19 @@ void Player::process(const Snapshot& s, Transport& t, float* outL, float* outR, 
             std::copy(masterExt + done, masterExt + done + n, outL + done);
             std::copy(masterExt + kMaxBlock + done, masterExt + kMaxBlock + done + n, outR + done);
         }
-        if (s.master != 1.0f)
+        if (const AutoLane* m = laneOf(s, s.masterLane)) {
+            const float m0 = faderGain(m->valueAt(t.position));
+            const float dm = (faderGain(m->valueAt(t.position + n)) - m0) / float(n);
+            for (int i = 0; i < n; ++i) {
+                outL[done + i] *= m0 + dm * float(i);
+                outR[done + i] *= m0 + dm * float(i);
+            }
+        } else if (s.master != 1.0f) {
             for (int i = done; i < done + n; ++i) {
                 outL[i] *= s.master;
                 outR[i] *= s.master;
             }
+        }
         t.position += n;
         done += n;
         if (inside && t.position == t.loopEnd) t.position = t.loopStart;

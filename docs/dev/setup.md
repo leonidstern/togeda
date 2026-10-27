@@ -72,6 +72,11 @@ RELAY_BIN=services/target/debug/relay node web/scripts/clip-gain-e2e.mjs http://
 # screenshot folder.
 RELAY_BIN=services/target/debug/relay node web/scripts/main-checks-e2e.mjs http://localhost:4173/
 
+# Automation lanes: volume, pan and Main lanes in exports (not in For Mixing
+# stems), point editing with the pointer, Touch, Latch and Write to Selection
+# (relay on :8099). Optional screenshot folder.
+RELAY_BIN=services/target/debug/relay node web/scripts/automation-e2e.mjs http://localhost:4173/
+
 # Update bar (src/update.ts): a newer build, then pages the relay, the api or
 # version.json turn away; no services needed. Optional screenshot folder.
 cd web && node scripts/update-e2e.mjs http://localhost:4173/

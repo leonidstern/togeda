@@ -27,9 +27,11 @@ Snapshot exportView(const Snapshot& s, int track, StemMode mode, float masterGai
     Snapshot v;
     v.sources = s.sources;
     v.envs = s.envs;
+    v.lanes = s.lanes;
     v.tracks = s.tracks;
     for (TrackPlay& t : v.tracks) t.solo = false;  // solo is local (PUX-152)
     v.master = track < 0 || mode == StemMode::AsHeard ? masterGain : 1.0f;
+    v.masterLane = track < 0 || mode == StemMode::AsHeard ? s.masterLane : -1;
     if (track < 0) {
         v.clips = s.clips;
     } else if (s.tracks[std::size_t(track)].ret >= 0) {
@@ -42,6 +44,7 @@ Snapshot exportView(const Snapshot& s, int track, StemMode mode, float masterGai
         if (mode == StemMode::ForMixing) {
             r.gain = 1.0f;
             r.pan = 0.0f;
+            r.volLane = r.panLane = -1;
         }
     } else {
         // A track's stem: its own output only. Its sends are in the returns'
@@ -65,6 +68,7 @@ Snapshot exportView(const Snapshot& s, int track, StemMode mode, float masterGai
                 if (mode == StemMode::ForMixing) {
                     t.gain = 1.0f;
                     t.pan = 0.0f;  // balance law: unity on both sides at centre
+                    t.volLane = t.panLane = -1;  // pre-fader: no volume or pan automation (AUT-33)
                 }
             } else if (!in[i]) {
                 t.mute = true;

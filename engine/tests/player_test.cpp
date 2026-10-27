@@ -76,6 +76,33 @@ int main() {
         auto out2 = render(s2, 0, 4096);
         check(near(out2[1499], out[1499], 1e-5f) && near(out2[1500], out[1500], 1e-5f), "gain line: seamless pieces");
     }
+    {  // Automation (AUT-13, AUT-30): volume in fader position, pan, and the master's volume.
+        std::vector<float> dc(48000, 1.0f);
+        auto s = oneTrack(dc);
+        s.clips.push_back({.track = 0, .start = 0, .length = 48000, .source = 0});
+        s.lanes.push_back({{12800, 25600}, {0.8f, 0.0f}});  // 0 dB down to silence
+        s.tracks[0].volLane = 0;
+        s.tracks[0].gain = 0.1f;  // ignored while the lane plays
+        auto out = render(s, 0, 32000);
+        check(near(out[6400], 1.0f, 1e-4f), "volume lane: before its first point");
+        check(near(out[19200], std::pow(10.0f, -1.5f), 1e-3f), "volume lane: halfway is -30 dB (fader 0.4)");
+        check(out[30000] == 0.0f, "volume lane: silent after the last point");
+        auto p = oneTrack(dc);
+        p.clips.push_back({.track = 0, .start = 0, .length = 48000, .source = 0});
+        p.lanes.push_back({{0, 12800}, {-1.0f, 1.0f}});  // hard left to hard right
+        p.tracks[0].panLane = 0;
+        std::vector<float> right;
+        auto left = render(p, 0, 12800, {}, &right);
+        check(near(left[128], 1.0f, 1e-4f) && right[0] == 0.0f, "pan lane: starts left");
+        check(near(left[6400], 1.0f, 1e-4f) && near(right[6400], 1.0f, 1e-4f), "pan lane: centre halfway");
+        check(near(left[12799], 0.0f, 2e-4f), "pan lane: ends right");
+        auto m = oneTrack(dc);
+        m.clips.push_back({.track = 0, .start = 0, .length = 48000, .source = 0});
+        m.lanes.push_back({{0}, {0.0f}});
+        m.masterLane = 0;
+        m.master = 1.0f;
+        check(render(m, 0, 1024)[500] == 0.0f, "master lane: silences the mix");
+    }
     {  // PUX-66: a split clip plays sample-identical to the original, even with edge fades.
         auto whole = oneTrack(sine);
         whole.clips.push_back({.track = 0, .start = 0, .length = 20000, .source = 0, .fadeIn = 192, .fadeOut = 192});

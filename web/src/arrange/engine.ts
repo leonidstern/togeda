@@ -3,7 +3,8 @@
 // engine/src/arrange_main.cpp, which plays it on the Audio Worklet thread.
 // Transport and loop are local commands (ENG-117). No audio in JS.
 
-import { DEFAULT_FADE_FRAMES, isWarped, Model, sendKey, shapeCode, type Fades, type Track } from "./model";
+import { DEFAULT_FADE_FRAMES, isWarped, Model, sendKey, shapeCode, type AutoTarget, type Fades, type Track } from "./model";
+import { dbToPos } from "./values";
 import { Media } from "./media";
 import { Warps, type LiveWarp } from "./warp";
 import type { EngineHandle } from "../media/recorder";
@@ -57,6 +58,7 @@ export type DawArrange = {
   _daw_set_tempo(bpm: number, num: number, den: number): void;
   _daw_project_clip_stream(stream: number, streamAt: number): void;
   _daw_project_env(at: number, db: number, n: number): number;
+  _daw_project_auto(track: number, kind: number, at: number, v: number, n: number): void;
   _daw_loudness(out: number, reset: number): void;
   _daw_set_mono(on: number): void;
   _daw_project_clip_env(env: number): void;
@@ -400,6 +402,25 @@ export class Engine {
         if (s) m._daw_project_send(i, ri, dbToGain(liveVol.get(sendKey(t.id, r.id)) ?? s[0]), s[1] ? 1 : 0);
       });
     });
+    // Automation (AUT-30): lanes in Read with points, unless I'm holding that
+    // control (an override or a touch I hear live, AUT-54).
+    const auto = (i: number, kind: number, node: string, target: AutoTarget, held: boolean) => {
+      const l = held ? undefined : model.autoPlays(node, target);
+      if (!l) return;
+      const n = l.pts.length, ptr = m._malloc(12 * n);
+      l.pts.forEach((p, k) => {
+        m.HEAPF64[(ptr >> 3) + k] = model.ticksToFrames(p.tick);
+        m.HEAPF32[((ptr + 8 * n) >> 2) + k] = target === "vol" ? dbToPos(p.v) : p.v;
+      });
+      m._daw_project_auto(i, kind, ptr, ptr + 8 * n, n);
+      m._free(ptr);
+    };
+    [...tracks, ...returns].forEach((t, i) => {
+      auto(i, 0, t.id, "vol", liveVol.has(t.id));
+      auto(i, 1, t.id, "pan", livePan.has(t.id));
+    });
+    const mainId = model.masterId();
+    if (mainId) auto(-1, 0, mainId, "vol", liveVol.has("master"));
     for (const [id, r] of model.routes(tracks, returns)) {
       const i = this.trackIndex.get(id), to = r.to === null ? undefined : this.trackIndex.get(r.to);
       if (i !== undefined && to !== undefined) m._daw_project_out(i, to);
