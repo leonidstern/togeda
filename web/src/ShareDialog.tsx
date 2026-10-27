@@ -13,7 +13,7 @@ const ROLE_NAME: Record<string, string> = { owner: "Owner", editor: "Can edit", 
 const LINK_NAME = { off: "Off: only people added", view: "Anyone with the link can view", comment: "Anyone with the link can comment", edit: "Anyone with the link can edit" };
 
 export function linkUrl(project: string, token: string): string {
-  return `${location.origin}/arrange.html?project=${project}&link=${token}`;
+  return `${location.origin}/p/${project}?link=${token}`;
 }
 
 const muted = "text-text2 text-[11px]";

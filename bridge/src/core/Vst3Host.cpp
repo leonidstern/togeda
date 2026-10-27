@@ -1,0 +1,537 @@
+#include "Vst3Host.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <map>
+#include <mutex>
+#include <set>
+
+#include <nlohmann/json.hpp>
+
+#include "Util.h"
+#include "pluginterfaces/base/funknownimpl.h"
+#include "pluginterfaces/gui/iplugview.h"
+#include "pluginterfaces/vst/ivstaudioprocessor.h"
+#include "pluginterfaces/vst/ivstcomponent.h"
+#include "pluginterfaces/vst/ivsteditcontroller.h"
+#include "pluginterfaces/vst/ivstmessage.h"
+#include "pluginterfaces/vst/ivstprocesscontext.h"
+#include "pluginterfaces/vst/vsttypes.h"
+#include "public.sdk/source/common/memorystream.h"
+#include "public.sdk/source/vst/hosting/hostclasses.h"
+#include "public.sdk/source/vst/hosting/module.h"
+#include "public.sdk/source/vst/hosting/parameterchanges.h"
+#include "public.sdk/source/vst/hosting/processdata.h"
+#include "public.sdk/source/common/commonstringconvert.h"
+
+namespace bridge {
+
+using namespace Steinberg;
+using namespace Steinberg::Vst;
+using json = nlohmann::json;
+
+namespace {
+
+constexpr const char* kPrefix = "VST3:";
+
+// The host object plug-ins see (IHostApplication). One for the process.
+HostApplication& hostApp() {
+    static HostApplication* app = new HostApplication();  // never destroyed: plug-ins may hold it
+    return *app;
+}
+
+std::string utf8(const TChar* s) { return StringConvert::convert(s); }
+
+// Blob layout for the project: "DBV3", u32 size + component state, u32 size +
+// controller state (empty when the plug-in has one object for both).
+std::vector<uint8_t> packState(MemoryStream& comp, MemoryStream& ctrl) {
+    std::vector<uint8_t> out = {'D', 'B', 'V', '3'};
+    for (MemoryStream* m : {&comp, &ctrl}) {
+        const auto n = uint32_t(m->getSize());
+        for (int i = 0; i < 4; ++i) out.push_back(uint8_t(n >> (8 * i)));
+        out.insert(out.end(), m->getData(), m->getData() + n);
+    }
+    return out;
+}
+bool unpackState(const std::vector<uint8_t>& in, std::vector<uint8_t>& comp, std::vector<uint8_t>& ctrl) {
+    if (in.size() < 12 || std::memcmp(in.data(), "DBV3", 4) != 0) return false;
+    size_t at = 4;
+    for (auto* v : {&comp, &ctrl}) {
+        if (at + 4 > in.size()) return false;
+        uint32_t n = 0;
+        for (int i = 0; i < 4; ++i) n |= uint32_t(in[at + size_t(i)]) << (8 * i);
+        at += 4;
+        if (at + n > in.size()) return false;
+        v->assign(in.begin() + long(at), in.begin() + long(at + n));
+        at += n;
+    }
+    return true;
+}
+
+class Vst3Plugin;
+
+// What the plug-in calls back into: edits from its own window, and restarts
+// (latency changes). Owned by the plug-in object, so not reference counted.
+class Handler : public U::ImplementsNonDestroyable<U::Directly<IComponentHandler>> {
+public:
+    explicit Handler(Vst3Plugin* p) : p_(p) {}
+    tresult PLUGIN_API beginEdit(ParamID) override { return kResultOk; }
+    tresult PLUGIN_API performEdit(ParamID id, ParamValue v) override;
+    tresult PLUGIN_API endEdit(ParamID) override { return kResultOk; }
+    tresult PLUGIN_API restartComponent(int32 flags) override;
+
+private:
+    Vst3Plugin* p_;
+};
+
+class Vst3Plugin final : public Plugin {
+public:
+    Vst3Plugin(VST3::Hosting::Module::Ptr module, double rate) : module_(std::move(module)), rate_(rate) {}
+
+    ~Vst3Plugin() override {
+        closeEditor();
+        if (processor_) processor_->setProcessing(false);
+        if (component_) component_->setActive(false);
+        if (controller_) controller_->setComponentHandler(nullptr);
+        if (compPoint_ && ctrlPoint_) {
+            compPoint_->disconnect(ctrlPoint_);
+            ctrlPoint_->disconnect(compPoint_);
+        }
+        data_.unprepare();
+        if (separateController_ && controller_) controller_->terminate();
+        if (component_) component_->terminate();
+    }
+
+    bool setup(const VST3::UID& uid, int maxFrames, std::string& error) {
+        const auto& factory = module_->getFactory();
+        factory.setHostContext(&hostApp());
+        component_ = factory.createInstance<IComponent>(uid);
+        if (!component_ || component_->initialize(&hostApp()) != kResultOk) {
+            error = "could not create the plug-in";
+            return false;
+        }
+        processor_ = U::cast<IAudioProcessor>(component_);
+        if (!processor_) {
+            error = "not an audio effect";
+            return false;
+        }
+        // One object for both halves, or a separate edit controller.
+        controller_ = U::cast<IEditController>(component_);
+        if (!controller_) {
+            TUID cid;
+            if (component_->getControllerClassId(cid) == kResultOk) {
+                controller_ = factory.createInstance<IEditController>(VST3::UID::fromTUID(cid));
+                if (controller_ && controller_->initialize(&hostApp()) == kResultOk) separateController_ = true;
+                else controller_ = nullptr;
+            }
+        }
+        if (!controller_) {
+            error = "the plug-in has no edit controller";
+            return false;
+        }
+        if (separateController_) {
+            compPoint_ = U::cast<IConnectionPoint>(component_);
+            ctrlPoint_ = U::cast<IConnectionPoint>(controller_);
+            if (compPoint_ && ctrlPoint_) {
+                compPoint_->connect(ctrlPoint_);
+                ctrlPoint_->connect(compPoint_);
+            }
+            MemoryStream s;
+            if (component_->getState(&s) == kResultOk) {
+                s.seek(0, IBStream::kIBSeekSet, nullptr);
+                controller_->setComponentState(&s);
+            }
+        }
+        controller_->setComponentHandler(&handler_);
+
+        // Stereo in, stereo out on the main buses; everything else off (no sidechains yet).
+        const int32 ins = component_->getBusCount(kAudio, kInput), outs = component_->getBusCount(kAudio, kOutput);
+        if (ins < 1 || outs < 1) {
+            error = "not an effect with an audio input";
+            return false;
+        }
+        std::vector<SpeakerArrangement> inArr(static_cast<size_t>(ins)), outArr(static_cast<size_t>(outs));
+        for (int32 i = 0; i < ins; ++i) processor_->getBusArrangement(kInput, i, inArr[size_t(i)]);
+        for (int32 i = 0; i < outs; ++i) processor_->getBusArrangement(kOutput, i, outArr[size_t(i)]);
+        inArr[0] = outArr[0] = SpeakerArr::kStereo;
+        processor_->setBusArrangements(inArr.data(), ins, outArr.data(), outs);
+        SpeakerArrangement in0 = 0, out0 = 0;
+        processor_->getBusArrangement(kInput, 0, in0);
+        processor_->getBusArrangement(kOutput, 0, out0);
+        if (in0 != SpeakerArr::kStereo || out0 != SpeakerArr::kStereo) {
+            error = "this plug-in does not take stereo audio";
+            return false;
+        }
+        for (int32 i = 0; i < ins; ++i) component_->activateBus(kAudio, kInput, i, i == 0);
+        for (int32 i = 0; i < outs; ++i) component_->activateBus(kAudio, kOutput, i, i == 0);
+        for (int32 i = 0; i < component_->getBusCount(kEvent, kInput); ++i) component_->activateBus(kEvent, kInput, i, false);
+        for (int32 i = 0; i < component_->getBusCount(kEvent, kOutput); ++i) component_->activateBus(kEvent, kOutput, i, false);
+
+        if (processor_->canProcessSampleSize(kSample32) != kResultTrue) {
+            error = "the plug-in does not process 32-bit audio";
+            return false;
+        }
+        ProcessSetup setup{kRealtime, kSample32, maxFrames, rate_};
+        if (processor_->setupProcessing(setup) != kResultOk) {
+            error = "the plug-in refused " + std::to_string(int(rate_)) + " Hz";
+            return false;
+        }
+        if (component_->setActive(true) != kResultOk) {
+            error = "could not start the plug-in";
+            return false;
+        }
+        data_.prepare(*component_, maxFrames, kSample32);
+        data_.inputParameterChanges = &inChanges_;
+        data_.outputParameterChanges = &outChanges_;
+        data_.processContext = &context_;
+        processor_->setProcessing(true);
+        readParams();
+        return true;
+    }
+
+    int latency() override { return processor_ ? int(processor_->getLatencySamples()) : 0; }
+    double tailSeconds() override {
+        const uint32 t = processor_ ? processor_->getTailSamples() : 0;
+        return t == kInfiniteTail ? 10.0 : double(t) / rate_;
+    }
+
+    // Light reset: VST3 asks plug-ins to clear delay lines and reverbs here.
+    void reset() override {
+        processor_->setProcessing(false);
+        processor_->setProcessing(true);
+        sampleTime_ = 0;
+    }
+
+    void process(float* left, float* right, int frames, const BlockTime& t) override {
+        if (data_.numInputs < 1 || data_.numOutputs < 1 || data_.inputs[0].numChannels < 2 ||
+            data_.outputs[0].numChannels < 2)
+            return;
+        std::memcpy(data_.inputs[0].channelBuffers32[0], left, size_t(frames) * sizeof(float));
+        std::memcpy(data_.inputs[0].channelBuffers32[1], right, size_t(frames) * sizeof(float));
+        data_.inputs[0].silenceFlags = 0;
+
+        inChanges_.clearQueue();
+        outChanges_.clearQueue();
+        {
+            std::unique_lock<std::mutex> lock(pendingMutex_, std::try_to_lock);  // never wait here
+            if (lock.owns_lock()) {
+                for (const auto& [id, v] : pending_) {
+                    int32 index = 0;
+                    if (auto* q = inChanges_.addParameterData(id, index)) q->addPoint(0, v, index);
+                }
+                pending_.clear();
+            }
+        }
+
+        const double quarters = t.sample / t.rate * t.bpm / 60.0;
+        const double barQuarters = t.sigNum * 4.0 / std::max(1, t.sigDen);
+        context_ = {};
+        context_.state = ProcessContext::kTempoValid | ProcessContext::kTimeSigValid |
+                         ProcessContext::kProjectTimeMusicValid | ProcessContext::kBarPositionValid |
+                         ProcessContext::kContTimeValid;
+        if (t.playing) context_.state |= ProcessContext::kPlaying;
+        if (t.looping) context_.state |= ProcessContext::kCycleActive;
+        context_.sampleRate = rate_;
+        context_.projectTimeSamples = TSamples(t.sample);
+        context_.continousTimeSamples = TSamples(sampleTime_);
+        context_.projectTimeMusic = quarters;
+        context_.barPositionMusic = std::floor(quarters / barQuarters) * barQuarters;
+        context_.tempo = t.bpm;
+        context_.timeSigNumerator = t.sigNum;
+        context_.timeSigDenominator = t.sigDen;
+
+        data_.numSamples = frames;
+        const tresult r = processor_->process(data_);
+        sampleTime_ += frames;
+        if (r != kResultOk) return;  // leave the dry audio
+        std::memcpy(left, data_.outputs[0].channelBuffers32[0], size_t(frames) * sizeof(float));
+        std::memcpy(right, data_.outputs[0].channelBuffers32[1], size_t(frames) * sizeof(float));
+    }
+
+    std::vector<ParamInfo> params() override {
+        std::vector<ParamInfo> out;
+        for (size_t i = 0; i < ids_.size(); ++i) {
+            ParameterInfo info{};
+            if (controller_->getParameterInfo(int32(indexIn_[i]), info) != kResultOk) continue;
+            ParamInfo p;
+            p.index = int(i);
+            p.id = std::to_string(info.id);
+            p.name = utf8(info.title);
+            p.unit = utf8(info.units);
+            p.steps = info.stepCount > 0 ? int(info.stepCount) + 1 : 0;
+            paramValue(int(i), p.value, p.text);
+            out.push_back(p);
+        }
+        return out;
+    }
+    void setParam(int index, float v) override {
+        if (index < 0 || size_t(index) >= ids_.size()) return;
+        controller_->setParamNormalized(ids_[size_t(index)], v);
+        queue(ids_[size_t(index)], v);
+        if (onParamChanged) onParamChanged(index);
+    }
+    bool paramValue(int index, float& v, std::string& text) override {
+        if (index < 0 || size_t(index) >= ids_.size()) return false;
+        const ParamID id = ids_[size_t(index)];
+        const ParamValue n = controller_->getParamNormalized(id);
+        v = float(n);
+        String128 s{};
+        text = controller_->getParamStringByValue(id, n, s) == kResultOk ? utf8(s) : std::string();
+        return true;
+    }
+
+    std::vector<uint8_t> state() override {
+        MemoryStream comp, ctrl;
+        component_->getState(&comp);
+        if (separateController_) controller_->getState(&ctrl);
+        return packState(comp, ctrl);
+    }
+    bool setState(const std::vector<uint8_t>& data) override {
+        std::vector<uint8_t> c, k;
+        if (!unpackState(data, c, k)) return false;
+        MemoryStream comp(c.data(), TSize(c.size()));
+        if (component_->setState(&comp) != kResultOk) return false;
+        if (separateController_) {
+            comp.seek(0, IBStream::kIBSeekSet, nullptr);
+            controller_->setComponentState(&comp);
+            if (!k.empty()) {
+                MemoryStream ctrl(k.data(), TSize(k.size()));
+                controller_->setState(&ctrl);
+            }
+        }
+        return true;
+    }
+
+    bool hasEditor() override {
+        if (!vst3WindowsSupported()) return false;
+        if (hasEditor_ < 0) {
+            IPtr<IPlugView> v = owned(controller_->createView(ViewType::kEditor));
+            hasEditor_ = v ? 1 : 0;
+        }
+        return hasEditor_ == 1;
+    }
+    void openEditor(const std::string& title) override {
+        if (window_) return;
+        view_ = owned(controller_->createView(ViewType::kEditor));
+        if (!view_) return;
+        window_ = vst3OpenWindow(view_, title, [this] {
+            window_ = nullptr;
+            view_ = nullptr;
+            if (onEditorClosed) onEditorClosed();
+        });
+        if (!window_) view_ = nullptr;
+    }
+    void closeEditor() override {
+        if (!window_) return;
+        Vst3Window* w = window_;
+        window_ = nullptr;
+        vst3CloseWindow(w);
+        view_ = nullptr;
+    }
+
+    // From the plug-in (its window, or a restart).
+    void edited(ParamID id, ParamValue v) {
+        queue(id, v);
+        auto it = indexOf_.find(id);
+        if (it != indexOf_.end() && onParamChanged) onParamChanged(it->second);
+    }
+    void restarted(int32 flags) {
+        if ((flags & kLatencyChanged) && onLatencyChanged) onLatencyChanged();
+        if (flags & (kParamValuesChanged | kParamTitlesChanged)) {
+            readParams();
+            if (onParamChanged)
+                for (size_t i = 0; i < ids_.size(); ++i) onParamChanged(int(i));
+        }
+    }
+
+private:
+    // Parameters the browser can show: not read-only, hidden, or the plug-in's
+    // own bypass (tracks have their own on/off).
+    void readParams() {
+        ids_.clear();
+        indexIn_.clear();
+        indexOf_.clear();
+        const int32 n = controller_->getParameterCount();
+        for (int32 i = 0; i < n; ++i) {
+            ParameterInfo info{};
+            if (controller_->getParameterInfo(i, info) != kResultOk) continue;
+            if (info.flags & (ParameterInfo::kIsReadOnly | ParameterInfo::kIsHidden | ParameterInfo::kIsBypass)) continue;
+            indexOf_[info.id] = int(ids_.size());
+            ids_.push_back(info.id);
+            indexIn_.push_back(i);
+        }
+    }
+    void queue(ParamID id, ParamValue v) {
+        std::lock_guard<std::mutex> lock(pendingMutex_);
+        pending_.emplace_back(id, v);
+    }
+
+    VST3::Hosting::Module::Ptr module_;  // keeps the library loaded while the plug-in lives
+    double rate_;
+    IPtr<IComponent> component_;
+    IPtr<IAudioProcessor> processor_;
+    IPtr<IEditController> controller_;
+    IPtr<IConnectionPoint> compPoint_, ctrlPoint_;
+    bool separateController_ = false;
+    Handler handler_{this};
+    HostProcessData data_;
+    ParameterChanges inChanges_{64}, outChanges_{64};
+    ProcessContext context_{};
+    double sampleTime_ = 0;
+    std::mutex pendingMutex_;
+    std::vector<std::pair<ParamID, ParamValue>> pending_;
+    std::vector<ParamID> ids_;
+    std::vector<int32> indexIn_;
+    std::map<ParamID, int> indexOf_;
+    int hasEditor_ = -1;
+    IPtr<IPlugView> view_;
+    Vst3Window* window_ = nullptr;
+};
+
+tresult PLUGIN_API Handler::performEdit(ParamID id, ParamValue v) {
+    p_->edited(id, v);
+    return kResultOk;
+}
+tresult PLUGIN_API Handler::restartComponent(int32 flags) {
+    p_->restarted(flags);
+    return kResultOk;
+}
+
+// Scans bundles once and caches what they hold by path and modification time.
+// A plug-in that crashes the bridge while being scanned is skipped from then on:
+// its path is written to a marker file before loading and removed after.
+class Vst3Host final : public Host {
+public:
+    Vst3Host(fs::path dataDir, std::vector<std::string> extraDirs)
+        : dataDir_(std::move(dataDir)), extraDirs_(std::move(extraDirs)) {}
+
+    std::string format() const override { return "VST3"; }
+
+    std::vector<PluginDesc> list() override {
+        json cache;
+        try {
+            cache = json::parse(readFile(dataDir_ / "vst3-cache.json"));
+        } catch (...) {
+            cache = json::object();
+        }
+        std::set<std::string> blocked;
+        if (cache.contains("blocked"))
+            for (const auto& b : cache["blocked"]) blocked.insert(b.get<std::string>());
+        const fs::path marker = dataDir_ / "vst3-scanning";
+        if (fs::exists(marker)) {
+            blocked.insert(readFile(marker));  // the last scan died inside this one
+            fs::remove(marker);
+        }
+
+        json bundles = json::object();
+        std::vector<PluginDesc> out;
+        paths_.clear();
+        for (const auto& path : modulePaths()) {
+            if (blocked.count(path)) continue;
+            std::error_code ec;
+            const auto stamp = fs::last_write_time(path, ec).time_since_epoch().count();
+            json entry;
+            if (cache.contains("bundles") && cache["bundles"].contains(path) &&
+                cache["bundles"][path].value("stamp", int64_t(0)) == int64_t(stamp)) {
+                entry = cache["bundles"][path];
+            } else {
+                writeFile(marker, path);
+                entry = scan(path);
+                fs::remove(marker, ec);
+                entry["stamp"] = int64_t(stamp);
+            }
+            bundles[path] = entry;
+            for (const auto& c : entry.value("classes", json::array())) {
+                PluginDesc d;
+                d.id = kPrefix + c.value("uid", "");
+                d.format = "VST3";
+                d.name = c.value("name", "");
+                d.vendor = c.value("vendor", "");
+                d.version = c.value("version", "");
+                d.category = "Effect";
+                paths_[d.id] = path;
+                out.push_back(d);
+            }
+        }
+        json saved = {{"bundles", bundles}, {"blocked", blocked}};
+        writeFile(dataDir_ / "vst3-cache.json", saved.dump(1));
+        return out;
+    }
+
+    void create(const std::string& id, double rate, int maxFrames,
+                std::function<void(std::unique_ptr<Plugin>, std::string)> done) override {
+        if (paths_.empty()) list();
+        auto p = paths_.find(id);
+        if (p == paths_.end() || id.size() <= std::strlen(kPrefix)) return done(nullptr, "plug-in not found");
+        const auto uid = VST3::UID::fromString(id.substr(std::strlen(kPrefix)), false);
+        if (!uid) return done(nullptr, "not a VST3 id");
+        std::string error;
+        auto module = load(p->second, error);
+        if (!module) return done(nullptr, error.empty() ? "could not load the plug-in" : error);
+        auto plugin = std::make_unique<Vst3Plugin>(module, rate);
+        if (!plugin->setup(*uid, maxFrames, error)) return done(nullptr, error);
+        done(std::move(plugin), {});
+    }
+
+private:
+    std::vector<std::string> modulePaths() {
+        auto paths = VST3::Hosting::Module::getModulePaths();
+        for (const auto& dir : extraDirs_) {
+            std::error_code ec;
+            for (const auto& e : fs::directory_iterator(dir, ec))
+                if (e.path().extension() == ".vst3") paths.push_back(e.path().string());
+        }
+        std::sort(paths.begin(), paths.end());
+        paths.erase(std::unique(paths.begin(), paths.end()), paths.end());
+        return paths;
+    }
+
+    json scan(const std::string& path) {
+        json classes = json::array();
+        std::string error;
+        auto module = VST3::Hosting::Module::create(path, error);
+        if (!module) return {{"classes", classes}, {"error", error}};
+        const auto& factory = module->getFactory();
+        const std::string vendor = factory.info().vendor();
+        for (const auto& c : factory.classInfos()) {
+            if (c.category() != kVstAudioEffectClass) continue;
+            const auto& sub = c.subCategories();
+            const bool fx = std::any_of(sub.begin(), sub.end(), [](const std::string& s) { return s.rfind("Fx", 0) == 0; });
+            const bool instrument = std::find(sub.begin(), sub.end(), "Instrument") != sub.end();
+            if (instrument && !fx) continue;  // synths wait for armed tracks (out of scope)
+            classes.push_back({{"uid", c.ID().toString(false)},  // same id on every platform
+                               {"name", c.name()},
+                               {"vendor", c.vendor().empty() ? vendor : c.vendor()},
+                               {"version", c.version()}});
+        }
+        return {{"classes", classes}};
+    }
+
+    VST3::Hosting::Module::Ptr load(const std::string& path, std::string& error) {
+        auto it = modules_.find(path);
+        if (it != modules_.end()) return it->second;
+        auto m = VST3::Hosting::Module::create(path, error);
+        if (m) modules_[path] = m;
+        return m;
+    }
+
+    fs::path dataDir_;
+    std::vector<std::string> extraDirs_;
+    std::map<std::string, std::string> paths_;              // plug-in id -> bundle
+    std::map<std::string, VST3::Hosting::Module::Ptr> modules_;  // stay loaded once used
+};
+
+}  // namespace
+
+std::unique_ptr<Host> makeVst3Host(fs::path dataDir, std::vector<std::string> extraDirs) {
+    return std::make_unique<Vst3Host>(std::move(dataDir), std::move(extraDirs));
+}
+
+#ifndef __APPLE__
+bool vst3WindowsSupported() { return false; }
+Vst3Window* vst3OpenWindow(IPlugView*, const std::string&, std::function<void()>) { return nullptr; }
+void vst3CloseWindow(Vst3Window*) {}
+#endif
+
+}  // namespace bridge

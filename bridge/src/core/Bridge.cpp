@@ -31,6 +31,13 @@ std::string randomHex(size_t bytes) {
     return hex(b.data(), b.size());
 }
 
+int paramIndex(const Slot& slot, const std::string& id) {
+    if (id.empty()) return -1;
+    for (size_t i = 0; i < slot.paramIds.size(); i++)
+        if (slot.paramIds[i] == id) return int(i);
+    return -1;
+}
+
 std::vector<uint8_t> unhex(const std::string& s) {
     std::vector<uint8_t> out;
     for (size_t i = 0; i + 1 < s.size(); i += 2) out.push_back(uint8_t(std::stoi(s.substr(i, 2), nullptr, 16)));
@@ -195,6 +202,31 @@ void Bridge::rescan() {
     if (platform_.changed) platform_.changed();
 }
 
+std::vector<std::string> Bridge::formats() const {
+    std::vector<std::string> out;
+    for (const auto& h : hosts_) out.push_back(h->format());
+    return out;
+}
+
+void Bridge::setFormatShown(const std::string& format, bool shown) {
+    if (shown == formatShown(format)) return;
+    if (shown) hiddenFormats_.erase(format);
+    else hiddenFormats_.insert(format);
+    saveState();
+    for (auto& [id, s] : sessions_)
+        if (s->authed) sendPlugins(*s);
+    if (platform_.changed) platform_.changed();
+}
+
+void Bridge::sendPlugins(const Session& s) {
+    json list = json::array();
+    for (const auto& d : catalog())
+        if (formatShown(d.format))
+            list.push_back({{"id", d.id}, {"format", d.format}, {"name", d.name}, {"vendor", d.vendor},
+                            {"version", d.version}, {"category", d.category}});
+    send(s, {{"t", "plugins"}, {"list", list}});
+}
+
 bool Bridge::trustForSafari(std::string& error) {
     const bool ok = trustAuthority(options_.dataDir, error);
     if (platform_.changed) platform_.changed();
@@ -231,6 +263,11 @@ void Bridge::loadState() {
             for (const auto& id : it.value()) approvals_[it.key()].insert(id.get<std::string>());
     } catch (...) {
     }
+    try {
+        const auto st = json::parse(readFile(options_.dataDir / "settings.json"));
+        for (const auto& f : st.value("hiddenFormats", json::array())) hiddenFormats_.insert(f.get<std::string>());
+    } catch (...) {
+    }
 }
 
 void Bridge::saveState() const {
@@ -241,6 +278,7 @@ void Bridge::saveState() const {
     json a = json::object();
     for (const auto& [k, v] : approvals_) a[k] = v;
     writeFile(options_.dataDir / "approvals.json", a.dump(2));
+    writeFile(options_.dataDir / "settings.json", json{{"hiddenFormats", hiddenFormats_}}.dump(2));
 }
 
 // ---------- Plug-ins ----------
@@ -362,12 +400,9 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
 
     if (t == "plugins" || t == "scan") {
         if (t == "scan") catalogLoaded_ = false;
-        json list = json::array();
-        for (const auto& d : catalog())
-            list.push_back({{"id", d.id}, {"format", d.format}, {"name", d.name}, {"vendor", d.vendor},
-                            {"version", d.version}, {"category", d.category}});
+        sendPlugins(s);
         if (platform_.changed) platform_.changed();
-        return send(s, {{"t", "plugins"}, {"list", list}});
+        return;
     }
 
     const std::string track = str(msg, "track", 100);
@@ -404,7 +439,13 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
 
     if (t == "params") {
         json list = json::array();
-        for (const auto& pi : p.params()) {
+        const auto all = p.params();
+        slot->paramIds.assign(all.size(), "");
+        for (const auto& pi : all) {
+            if (pi.index >= int(slot->paramIds.size())) slot->paramIds.resize(size_t(pi.index) + 1);
+            slot->paramIds[size_t(pi.index)] = pi.id;
+        }
+        for (const auto& pi : all) {
             if (list.size() >= 2000) break;
             list.push_back({{"i", pi.index}, {"id", pi.id}, {"name", pi.name}, {"unit", pi.unit},
                             {"v", pi.value}, {"text", pi.text}, {"steps", pi.steps}});
@@ -412,15 +453,23 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
         return send(s, {{"t", "params"}, {"track", track}, {"key", key}, {"list", list}});
     }
     if (t == "set") {
-        const int i = msg.value("i", -1);
+        // By index (this page's parameter list) or by id (values from the project).
+        const int i = msg.contains("id") ? paramIndex(*slot, str(msg, "id", 200)) : msg.value("i", -1);
         const float v = std::clamp(msg.value("v", 0.0f), 0.0f, 1.0f);
         if (i >= 0) p.setParam(i, v);
         return;
     }
     if (t == "state") {
         const auto st = p.state();
+        // Names and shown values, so the page can show these settings to
+        // people without the plug-in.
+        json info = json::array();
+        for (const auto& pi : p.params()) {
+            if (info.size() >= kMaxSavedParams) break;
+            info.push_back({{"id", pi.id}, {"name", pi.name}, {"unit", pi.unit}, {"v", pi.value}, {"text", pi.text}});
+        }
         return send(s, {{"t", "state"}, {"track", track}, {"key", key}, {"plugin", slot->pluginId},
-                        {"data", base64Encode(st)}});
+                        {"data", base64Encode(st)}, {"params", info}});
     }
     if (t == "editor") {
         if (!p.hasEditor()) return fail("no-editor", slot->name + " has no editor window.");
@@ -511,13 +560,16 @@ void Bridge::applyChain(const SessionPtr& sp, const std::string& track) {
                 const auto& b64 = sl["state"].get_ref<const std::string&>();
                 if (b64.size() <= kMaxState * 4 / 3 + 4) base64Decode(b64, state);
             }
+            // Parameter values the project keeps per id; they go on top of the
+            // state blob, which can be older (saved after a quiet moment).
+            json values = sl.contains("params") && sl["params"].is_object() ? sl["params"] : json::object();
             const std::string name = desc->name;
             host->create(plugin, rate, kMaxFrames,
-                         [this, weak, alive, track, key, plugin, name, state](std::unique_ptr<Plugin> p,
-                                                                             std::string err) {
+                         [this, weak, alive, track, key, plugin, name, state, values](std::unique_ptr<Plugin> p,
+                                                                                     std::string err) {
                 // Always continue on a fresh main-thread turn: some hosts call back inline.
                 std::shared_ptr<Plugin> holder(std::move(p));
-                platform_.postMain([this, weak, alive, track, key, plugin, name, state, holder, err] {
+                platform_.postMain([this, weak, alive, track, key, plugin, name, state, values, holder, err] {
                     auto a = alive.lock();
                     auto sess = weak.lock();
                     if (!a || !*a || !sess) return;
@@ -535,6 +587,15 @@ void Bridge::applyChain(const SessionPtr& sp, const std::string& track) {
                         slot->pluginId = plugin;
                         slot->name = name;
                         slot->plugin = holder;
+                        for (const auto& pi : holder->params()) {
+                            if (pi.index >= int(slot->paramIds.size())) slot->paramIds.resize(size_t(pi.index) + 1);
+                            slot->paramIds[size_t(pi.index)] = pi.id;
+                        }
+                        for (auto& [id, v] : values.items()) {
+                            if (!v.is_number()) continue;
+                            int i = paramIndex(*slot, id);
+                            if (i >= 0) holder->setParam(i, std::clamp(v.get<float>(), 0.0f, 1.0f));
+                        }
                         Session* raw = sess.get();
                         slot->plugin->onParamChanged = [weak, raw, track, key](int index) {
                             if (weak.expired()) return;
@@ -625,8 +686,9 @@ void Bridge::flushParams() {
                     float v;
                     std::string text;
                     if (++n > 200 || !slot->plugin->paramValue(i, v, text)) continue;
-                    send(*sp, {{"t", "param"}, {"track", tk.first}, {"key", tk.second}, {"i", i}, {"v", v},
-                               {"text", text}});
+                    const std::string pid = i < int(slot->paramIds.size()) ? slot->paramIds[size_t(i)] : "";
+                    send(*sp, {{"t", "param"}, {"track", tk.first}, {"key", tk.second}, {"i", i}, {"id", pid},
+                               {"v", v}, {"text", text}});
                 }
                 send(*sp, {{"t", "dirty"}, {"track", tk.first}, {"key", tk.second}});
             }
@@ -663,7 +725,8 @@ BridgeStatus Bridge::status() const {
     st.error = error_;
     st.code = code_;
     st.tls = identity_ != nullptr;
-    st.plugins = int(catalog_.size());
+    st.plugins = int(std::count_if(catalog_.begin(), catalog_.end(),
+                                   [this](const PluginDesc& d) { return formatShown(d.format); }));
     st.pairings = int(pairings_.size());
     st.cpu = cpu_;
     for (const auto& [id, sp] : sessions_) {

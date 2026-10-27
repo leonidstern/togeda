@@ -1,0 +1,32 @@
+// VST3 plug-ins through the Steinberg VST3 SDK (MIT since 3.8). Plug-ins run in
+// the bridge's process; one process per plug-in is the sandbox step that
+// follows (brief: "note the design, don't build").
+#pragma once
+
+#include <filesystem>
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "Host.h"
+
+namespace Steinberg {
+class IPlugView;
+}
+
+namespace bridge {
+
+// `dataDir` keeps the scan cache and the crash marker; `extraDirs` are
+// searched for .vst3 bundles besides the system folders (tests).
+std::unique_ptr<Host> makeVst3Host(std::filesystem::path dataDir, std::vector<std::string> extraDirs);
+
+// Native editor window (macOS: mac/Vst3Editor.mm; elsewhere none yet).
+// Attaches the view, follows its resize requests; `onClose` runs when the
+// user closes the window. vst3CloseWindow detaches and closes it.
+struct Vst3Window;
+Vst3Window* vst3OpenWindow(Steinberg::IPlugView* view, const std::string& title, std::function<void()> onClose);
+void vst3CloseWindow(Vst3Window* window);
+bool vst3WindowsSupported();
+
+}  // namespace bridge

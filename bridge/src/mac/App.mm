@@ -1,14 +1,19 @@
 // DAW Bridge for macOS: a small window around the bridge core. It shows the
-// pairing code, the Safari certificate step, the plug-ins found and who is
-// connected, and it asks before any plug-in loads (security critique 1).
+// pairing code or who is connected, which plug-in formats the DAW lists, a
+// Safari set-up link when needed, and it asks before any plug-in loads
+// (security critique 1). Everything else (new code, rescan, forget browsers)
+// is in the app menu.
 // A normal Dock app, not a menu-bar agent: plug-in editor windows need a
 // foreground app for focus and keyboard input (host critique 11).
 #import <AppKit/AppKit.h>
 
+#include <cstring>
 #include <deque>
 #include <memory>
 
 #include "Bridge.h"
+#include "ClapHost.h"
+#include "Vst3Host.h"
 
 namespace bridge {
 std::unique_ptr<Host> makeAuHost();
@@ -51,13 +56,13 @@ std::string host(const std::string& origin) {
 @implementation AppDelegate {
     std::unique_ptr<Bridge> _bridge;
     NSWindow* _window;
-    NSTextField* _status;
+    NSView* _dot;
+    NSTextField* _state;
     NSTextField* _code;
-    NSTextField* _safari;
-    NSButton* _trust;
-    NSTextField* _plugins;
-    NSTextField* _clients;
-    NSTextField* _cpu;
+    NSTextField* _detail;
+    NSButton* _safari;
+    NSTextField* _footer;
+    NSStackView* _formats;
     id<NSObject> _activity;
     BOOL _trusted;
     BOOL _asking;
@@ -65,6 +70,9 @@ std::string host(const std::string& origin) {
 }
 
 - (void)applicationDidFinishLaunching:(NSNotification*)n {
+    if (const char* look = getenv("DAW_BRIDGE_APPEARANCE"))
+        NSApp.appearance = [NSAppearance appearanceNamed:strcmp(look, "dark") == 0 ? NSAppearanceNameDarkAqua
+                                                                                   : NSAppearanceNameAqua];
     [self buildMenu];
     [self buildWindow];
 
@@ -88,10 +96,30 @@ std::string host(const std::string& origin) {
     p.changed = [weakSelf] { [weakSelf refresh]; };
     _bridge = std::make_unique<Bridge>(o, p);
     _bridge->addHost(makeAuHost());
+    _bridge->addHost(makeVst3Host(o.dataDir, {}));
+    _bridge->addHost(makeClapHost(o.dataDir, {}, postMain));
+    [self buildFormats];
     _bridge->start();
     [self checkTrust];
     [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES block:^(NSTimer*) { [weakSelf refresh]; }];
     [self refresh];
+
+    // CI: DAW_BRIDGE_SNAPSHOT=<file.png> saves the window and quits
+    // (DAW_BRIDGE_SNAPSHOT_STATE=connected shows a made-up connection).
+    if (const char* shot = getenv("DAW_BRIDGE_SNAPSHOT")) {
+        const std::string path = shot;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+          AppDelegate* s = weakSelf;
+          if (!s) return;
+          [s refresh];
+          NSView* v = s->_window.contentView.superview ?: s->_window.contentView;  // with the window buttons
+          [v layoutSubtreeIfNeeded];
+          NSBitmapImageRep* rep = [v bitmapImageRepForCachingDisplayInRect:v.bounds];
+          [v cacheDisplayInRect:v.bounds toBitmapImageRep:rep];
+          [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:ns(path) atomically:YES];
+          [NSApp terminate:nil];
+        });
+    }
 }
 
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication*)app { return NO; }
@@ -101,12 +129,18 @@ std::string host(const std::string& origin) {
 }
 - (void)applicationWillTerminate:(NSNotification*)n { _bridge.reset(); }
 
+// Everything that isn't the code or the connection lives in the menu.
 - (void)buildMenu {
     NSMenu* bar = [NSMenu new];
     NSMenuItem* appItem = [NSMenuItem new];
     [bar addItem:appItem];
     NSMenu* appMenu = [NSMenu new];
     [appMenu addItemWithTitle:@"Show DAW Bridge" action:@selector(showWindow:) keyEquivalent:@"0"];
+    [appMenu addItem:[NSMenuItem separatorItem]];
+    [appMenu addItemWithTitle:@"New Pairing Code" action:@selector(newCode:) keyEquivalent:@"n"];
+    [appMenu addItemWithTitle:@"Rescan Plug-ins" action:@selector(rescan:) keyEquivalent:@"r"];
+    [appMenu addItemWithTitle:@"Set Up Safari…" action:@selector(trust:) keyEquivalent:@""];
+    [appMenu addItemWithTitle:@"Forget Paired Browsers" action:@selector(forget:) keyEquivalent:@""];
     [appMenu addItem:[NSMenuItem separatorItem]];
     [appMenu addItemWithTitle:@"Hide DAW Bridge" action:@selector(hide:) keyEquivalent:@"h"];
     [appMenu addItemWithTitle:@"Quit DAW Bridge" action:@selector(terminate:) keyEquivalent:@"q"];
@@ -137,63 +171,65 @@ std::string host(const std::string& origin) {
     [_window makeKeyAndOrderFront:nil];
 }
 
+// One small window: a status line, the pairing code (or who is connected),
+// checkboxes for the formats the DAW lists, and a quiet footer. No title
+// text, no buttons unless Safari needs setting up.
 - (void)buildWindow {
-    _window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 420, 400)
+    _window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 280, 200)
                                           styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
-                                                    NSWindowStyleMaskMiniaturizable
+                                                    NSWindowStyleMaskMiniaturizable |
+                                                    NSWindowStyleMaskFullSizeContentView
                                             backing:NSBackingStoreBuffered
                                               defer:NO];
     _window.title = @"DAW Bridge";
+    _window.titleVisibility = NSWindowTitleHidden;
+    _window.titlebarAppearsTransparent = YES;
+    _window.movableByWindowBackground = YES;
     _window.releasedWhenClosed = NO;
 
-    NSTextField* codeTitle = label(@"Pairing code", 12, NSFontWeightSemibold);
-    _code = label(@"", 30, NSFontWeightMedium);
-    _code.font = [NSFont monospacedDigitSystemFontOfSize:30 weight:NSFontWeightMedium];
+    _dot = [NSView new];
+    _dot.wantsLayer = YES;
+    _dot.layer.cornerRadius = 3.5;
+    _dot.translatesAutoresizingMaskIntoConstraints = NO;
+    [_dot.widthAnchor constraintEqualToConstant:7].active = YES;
+    [_dot.heightAnchor constraintEqualToConstant:7].active = YES;
+    _state = label(@"", 12, NSFontWeightMedium);
+    _state.textColor = NSColor.secondaryLabelColor;
+    NSStackView* stateRow = [NSStackView stackViewWithViews:@[ _dot, _state ]];
+    stateRow.spacing = 6;
+    stateRow.alignment = NSLayoutAttributeCenterY;
+
+    _code = label(@"", 34, NSFontWeightLight);
+    _code.font = [NSFont monospacedDigitSystemFontOfSize:34 weight:NSFontWeightLight];
+    _code.alignment = NSTextAlignmentCenter;
     _code.selectable = YES;
-    NSTextField* codeHint = label(@"Type this code in the DAW (Plug-ins → Connect) to pair a browser.", 11,
-                                  NSFontWeightRegular);
-    codeHint.textColor = NSColor.secondaryLabelColor;
-    NSButton* newCode = [NSButton buttonWithTitle:@"New Code" target:self action:@selector(newCode:)];
+    _detail = label(@"", 11, NSFontWeightRegular);
+    _detail.textColor = NSColor.secondaryLabelColor;
+    _detail.alignment = NSTextAlignmentCenter;
 
-    _safari = label(@"", 12, NSFontWeightRegular);
-    _trust = [NSButton buttonWithTitle:@"Trust for Safari…" target:self action:@selector(trust:)];
+    _safari = [NSButton buttonWithTitle:@"Set up Safari" target:self action:@selector(trust:)];
+    _safari.bordered = NO;
+    _safari.contentTintColor = NSColor.linkColor;
+    _safari.font = [NSFont systemFontOfSize:11];
 
-    _plugins = label(@"", 12, NSFontWeightRegular);
-    NSButton* rescan = [NSButton buttonWithTitle:@"Rescan" target:self action:@selector(rescan:)];
+    // Which plug-in formats the DAW lists (filled once the hosts exist).
+    _formats = [NSStackView new];
+    _formats.spacing = 12;
 
-    NSTextField* connTitle = label(@"Connected", 12, NSFontWeightSemibold);
-    _clients = label(@"", 12, NSFontWeightRegular);
-    _cpu = label(@"", 11, NSFontWeightRegular);
-    _cpu.textColor = NSColor.secondaryLabelColor;
-    _status = label(@"", 11, NSFontWeightRegular);
-    _status.textColor = NSColor.secondaryLabelColor;
-    NSButton* forget = [NSButton buttonWithTitle:@"Forget Paired Browsers" target:self action:@selector(forget:)];
+    _footer = label(@"", 10, NSFontWeightRegular);
+    _footer.textColor = NSColor.tertiaryLabelColor;
+    _footer.alignment = NSTextAlignmentCenter;
 
-    auto row = ^NSStackView*(NSArray<NSView*>* views) {
-      NSStackView* s = [NSStackView stackViewWithViews:views];
-      s.orientation = NSUserInterfaceLayoutOrientationHorizontal;
-      s.alignment = NSLayoutAttributeCenterY;
-      s.spacing = 10;
-      return s;
-    };
-    NSStackView* stack = [NSStackView stackViewWithViews:@[
-        codeTitle, row(@[ _code, newCode ]), codeHint, [NSBox new], row(@[ _safari, _trust ]),
-        row(@[ _plugins, rescan ]), [NSBox new], connTitle, _clients, _cpu, [NSBox new], row(@[ _status, forget ])
-    ]];
+    NSStackView* stack = [NSStackView stackViewWithViews:@[ stateRow, _code, _detail, _safari, _formats, _footer ]];
     stack.orientation = NSUserInterfaceLayoutOrientationVertical;
-    stack.alignment = NSLayoutAttributeLeading;
-    stack.spacing = 8;
-    stack.edgeInsets = NSEdgeInsetsMake(18, 20, 18, 20);
+    stack.alignment = NSLayoutAttributeCenterX;
+    stack.spacing = 6;
+    [stack setCustomSpacing:14 afterView:stateRow];
+    [stack setCustomSpacing:14 afterView:_detail];
+    [stack setCustomSpacing:10 afterView:_formats];
+    stack.edgeInsets = NSEdgeInsetsMake(34, 20, 16, 20);  // top clears the window buttons
     stack.translatesAutoresizingMaskIntoConstraints = NO;
-    for (NSView* v in stack.arrangedSubviews)
-        if ([v isKindOfClass:[NSBox class]]) {
-            ((NSBox*)v).boxType = NSBoxSeparator;
-            [v.widthAnchor constraintEqualToConstant:380].active = YES;
-        }
-    [_clients.widthAnchor constraintLessThanOrEqualToConstant:380].active = YES;
-    [codeHint.widthAnchor constraintLessThanOrEqualToConstant:380].active = YES;
-    [_safari.widthAnchor constraintLessThanOrEqualToConstant:250].active = YES;
-    [_status.widthAnchor constraintLessThanOrEqualToConstant:200].active = YES;
+    [_detail.widthAnchor constraintLessThanOrEqualToConstant:240].active = YES;
 
     NSView* content = _window.contentView;
     [content addSubview:stack];
@@ -202,38 +238,81 @@ std::string host(const std::string& origin) {
         [stack.trailingAnchor constraintEqualToAnchor:content.trailingAnchor],
         [stack.topAnchor constraintEqualToAnchor:content.topAnchor],
         [stack.bottomAnchor constraintEqualToAnchor:content.bottomAnchor],
+        [content.widthAnchor constraintEqualToConstant:280],
     ]];
     [_window center];
     [_window makeKeyAndOrderFront:nil];
     [NSApp activateIgnoringOtherApps:YES];
 }
 
+- (void)buildFormats {
+    for (const auto& f : _bridge->formats()) {
+        if (f == "Test") continue;
+        NSButton* b = [NSButton checkboxWithTitle:ns(f) target:self action:@selector(formatToggled:)];
+        b.identifier = ns(f);
+        b.font = [NSFont systemFontOfSize:11];
+        b.controlSize = NSControlSizeSmall;
+        b.toolTip = [NSString stringWithFormat:@"List %@ plug-ins in the DAW", ns(f)];
+        [_formats addArrangedSubview:b];
+    }
+}
+
+- (void)formatToggled:(NSButton*)sender {
+    _bridge->setFormatShown(sender.identifier.UTF8String, sender.state == NSControlStateValueOn);
+}
+
 - (void)refresh {
     if (!_bridge) return;
-    const BridgeStatus st = _bridge->status();
-    NSString* code = st.code.size() == 6 ? [NSString stringWithFormat:@"%s %s", st.code.substr(0, 3).c_str(),
-                                                                      st.code.substr(3).c_str()]
-                                         : ns(st.code);
-    _code.stringValue = code;
-    _status.stringValue = st.listening ? [NSString stringWithFormat:@"Listening on 127.0.0.1:%d", st.port]
-                                       : ns(st.error.empty() ? "Not running" : st.error);
-    if (!st.error.empty() && st.listening) _status.stringValue = ns(st.error);
-    _safari.stringValue = _trusted ? @"Safari: certificate trusted ✓"
-                                   : @"Safari needs this Mac to trust DAW Bridge's own certificate (once).";
-    _trust.hidden = _trusted || !st.tls;
-    _plugins.stringValue = st.plugins ? [NSString stringWithFormat:@"%d Audio Units found", st.plugins]
-                                      : @"No Audio Unit effects found.";
-    NSMutableString* clients = [NSMutableString new];
-    for (const auto& c : st.clients) {
-        [clients appendFormat:@"%@%s · %s", clients.length ? @"\n" : @"",
-                              (c.name.empty() ? (c.authed ? "Browser" : "Not paired yet") : c.name.c_str()),
-                              host(c.origin).c_str()];
-        if (c.tracks) [clients appendFormat:@" · %d track%s, %d plug-in%s", c.tracks, c.tracks == 1 ? "" : "s",
-                                            c.instances, c.instances == 1 ? "" : "s"];
+    BridgeStatus st = _bridge->status();
+    if (const char* fake = getenv("DAW_BRIDGE_SNAPSHOT_STATE"); fake && strcmp(fake, "connected") == 0) {
+        BridgeStatus::Client c;
+        c.origin = "https://browser-daw-staging.pages.dev";
+        c.name = "Chrome";
+        c.authed = true;
+        c.tracks = 3;
+        c.instances = 5;
+        st.clients = {c};
+        _trusted = YES;
     }
-    _clients.stringValue = clients.length ? clients : @"No browser connected.";
-    _cpu.stringValue = [NSString stringWithFormat:@"CPU %.0f%% of one core · %d paired browser%s", st.cpu, st.pairings,
-                                                  st.pairings == 1 ? "" : "s"];
+
+    int instances = 0;
+    const BridgeStatus::Client* paired = nullptr;
+    for (const auto& c : st.clients) {
+        instances += c.instances;
+        if (c.authed && !paired) paired = &c;
+    }
+    NSColor* dot;
+    if (!st.error.empty() || !st.listening) {
+        dot = NSColor.systemRedColor;
+        _state.stringValue = ns(st.error.empty() ? "Not running" : st.error);
+    } else if (paired) {
+        dot = NSColor.systemGreenColor;
+        _state.stringValue = st.clients.size() > 1 ? [NSString stringWithFormat:@"%zu browsers connected", st.clients.size()]
+                                                    : @"Connected";
+    } else {
+        dot = NSColor.tertiaryLabelColor;
+        _state.stringValue = @"Waiting for the DAW";
+    }
+    _dot.layer.backgroundColor = dot.CGColor;
+
+    if (paired) {
+        _code.stringValue = ns(paired->name.empty() ? "Browser" : paired->name);
+        _code.font = [NSFont systemFontOfSize:22 weight:NSFontWeightRegular];
+        _detail.stringValue =
+            instances ? [NSString stringWithFormat:@"%s\n%d plug-in%s running", host(paired->origin).c_str(), instances,
+                                                   instances == 1 ? "" : "s"]
+                      : ns(host(paired->origin));
+    } else {
+        _code.stringValue = st.code.size() == 6 ? [NSString stringWithFormat:@"%s %s", st.code.substr(0, 3).c_str(),
+                                                                             st.code.substr(3).c_str()]
+                                                : ns(st.code);
+        _code.font = [NSFont monospacedDigitSystemFontOfSize:34 weight:NSFontWeightLight];
+        _detail.stringValue = @"Enter this code in the DAW to connect.";
+    }
+    _safari.hidden = _trusted || !st.tls;
+    for (NSButton* b in _formats.arrangedSubviews)
+        b.state = _bridge->formatShown(b.identifier.UTF8String) ? NSControlStateValueOn : NSControlStateValueOff;
+    _footer.stringValue = [NSString stringWithFormat:@"%d plug-ins · CPU %.0f%%", st.plugins, st.cpu];
 }
 
 - (void)checkTrust {
@@ -250,13 +329,18 @@ std::string host(const std::string& origin) {
     });
 }
 
+- (BOOL)validateMenuItem:(NSMenuItem*)item {
+    if (item.action == @selector(trust:)) return !_trusted;
+    return YES;
+}
+
 - (void)newCode:(id)sender { _bridge->newCode(); }
 - (void)rescan:(id)sender { _bridge->rescan(); }
 - (void)forget:(id)sender { _bridge->forgetPairings(); }
 
 - (void)trust:(id)sender {
     NSAlert* a = [NSAlert new];
-    a.messageText = @"Trust DAW Bridge's certificate?";
+    a.messageText = @"Set up Safari?";
     a.informativeText =
         @"Safari only connects to DAW Bridge over an encrypted connection. DAW Bridge made its own certificate for "
         @"127.0.0.1 (this Mac only) when it first started, and threw away the key that signed it, so it can never "
@@ -298,7 +382,7 @@ std::string host(const std::string& origin) {
     NSAlert* a = [NSAlert new];
     a.messageText = [NSString stringWithFormat:@"Load “%@” by %@?", ns(r.pluginName), ns(r.vendor)];
     NSMutableString* info = [NSMutableString
-        stringWithFormat:@"The project “%@” on %@ wants to run this Audio Unit on your Mac.",
+        stringWithFormat:@"The project “%@” on %@ wants to run this plug-in on your Mac.",
                          ns(r.projectName.empty() ? "Untitled" : r.projectName), ns(host(r.origin))];
     if (!r.by.empty()) [info appendFormat:@" Its settings were last saved by %@.", ns(r.by)];
     [info appendString:@"\n\nPlug-ins run with your account's rights. Allow only projects and people you trust. "

@@ -162,6 +162,45 @@ EMSCRIPTEN_KEEPALIVE float* media_proxy_decode(const uint8_t* data, int size, ui
     return out;
 }
 
+// Warped clip (DAWproject import): decodes a whole source at outRate, then
+// renders the warp map, `points` pairs of (output frame, source frame) at
+// outRate. Returns a malloc'ed interleaved float buffer (free with _free), or
+// null after calling onError.
+EMSCRIPTEN_KEEPALIVE float* media_warp(int src, double size, uint32_t outRate, const double* map, int points,
+                                       uint32_t* channels, uint32_t* frames) {
+    JsReader reader(src, size);
+    std::string err;
+    auto dec = Decoder::open(reader, err);
+    if (!dec) {
+        js_error(err.c_str());
+        return nullptr;
+    }
+    const AudioInfo info = dec->info();
+    Resampler rs(info.rate, outRate, info.channels);
+    constexpr size_t kBlock = 16384;
+    std::vector<float> in(kBlock * info.channels), pcm;
+    uint64_t done = 0;
+    for (size_t n; (n = dec->read(in.data(), kBlock)) > 0;) {
+        rs.process(in.data(), n, pcm);
+        done += n;
+        if (info.frames) js_progress(0.5 * double(done) / double(info.frames));
+    }
+    rs.flush(pcm);
+    std::vector<WarpPoint> warp;
+    for (int i = 0; i < points; ++i) warp.push_back({map[2 * i], map[2 * i + 1]});
+    auto out = renderWarp(pcm.data(), pcm.size() / info.channels, info.channels, outRate, warp);
+    if (out.empty()) {
+        js_error("bad warp map");
+        return nullptr;
+    }
+    js_progress(1);
+    *channels = info.channels;
+    *frames = uint32_t(out.size() / info.channels);
+    auto* result = static_cast<float*>(std::malloc(out.size() * sizeof(float)));
+    if (result) std::memcpy(result, out.data(), out.size() * sizeof(float));
+    return result;
+}
+
 // 24-bit FLAC for recorded takes (ENG-80).
 EMSCRIPTEN_KEEPALIVE FlacEncoder* media_flac_new(uint32_t rate, uint32_t channels) {
     return new FlacEncoder(rate, channels);

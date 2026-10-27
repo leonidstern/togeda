@@ -29,7 +29,7 @@ export function Volume({ id, db, label = "Volume" }: { id: string; db: number; l
         onDoubleClick={() => { if (canEdit()) act.volume(id, 0, true); }}>
         <i className="m block h-[3px] rounded-sm w-0 bg-green [&.hot]:bg-[linear-gradient(90deg,var(--color-green)_75%,var(--color-yellow)_90%,var(--color-red))]" />
         <i className="m block h-[3px] rounded-sm w-0 bg-green [&.hot]:bg-[linear-gradient(90deg,var(--color-green)_75%,var(--color-yellow)_90%,var(--color-red))]" />
-        <SliderThumb inputRef={input} className={cx("k top-[-5px]", knobDot)} />
+        <SliderThumb inputRef={input} className={cx("k top-1/2", knobDot)} />
       </SliderTrack>
     </Slider>
   );
@@ -44,7 +44,7 @@ export function Fader({ id, db, name }: { id: string; db: number; name: string }
       onChange={(p) => act.volume(id, posToDb(p), false)} onChangeEnd={(p) => act.volume(id, posToDb(p), true)}>
       <SliderTrack data-vfader={id} className="vfader w-[22px] h-full relative flex justify-center touch-none before:content-[''] before:w-1 before:h-full before:bg-ctl before:rounded-sm"
         onDoubleClick={() => { if (canEdit()) act.volume(id, 0, true); }}>
-        <SliderThumb inputRef={input} className={cx("k left-0", knobDot)} />
+        <SliderThumb inputRef={input} className={cx("k left-1/2", knobDot)} />
       </SliderTrack>
     </Slider>
   );

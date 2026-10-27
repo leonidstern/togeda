@@ -1,0 +1,287 @@
+// Clip View waveform editor (Detail View, Leo 2026-10-27): the selected clip
+// with some of its source on either side, dimmed. Drag the S and E flags to
+// trim, the white squares to set the fades, the dashed line for clip gain;
+// a click elsewhere moves the playhead. Drawn on a 2D canvas, redrawn when
+// the clip, the playhead or someone's cursor moves.
+
+import { useEffect, useRef, useState } from "react";
+import { DEFAULT_FADE_FRAMES, PPQ, type Clip, type Fades, type Span } from "../model";
+import { useApp } from "./ctx";
+
+const RULER = 24;
+const PAD_Y = 10;
+const GAIN_MIN = -36, GAIN_MAX = 12; // the dashed line's range; the field takes -70 to +24
+const font = "10px -apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, sans-serif";
+
+type Draft = { span?: Span; fades?: Fades; gainDb?: number };
+type Grab = "fade-in" | "fade-out" | "start" | "end" | "gain";
+
+const dbToGain = (db: number) => Math.pow(10, db / 20);
+const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
+
+/** The fades the engine plays: saved ones, else a 4 ms declick on edges that cut into the source. */
+export function fadesOf(c: Pick<Clip, "fades" | "span">, frames: number | undefined): Fades {
+  return c.fades ?? [c.span.o > 0 ? DEFAULT_FADE_FRAMES : 0, frames !== undefined && c.span.o + c.span.n < frames ? DEFAULT_FADE_FRAMES : 0, "lin", "lin"];
+}
+
+export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
+  const app = useApp();
+  const { model, media, canEdit } = app;
+  const box = useRef<HTMLDivElement>(null);
+  const cv = useRef<HTMLCanvasElement>(null);
+  const [draft, setDraft] = useState<Draft>({});
+  const grab = useRef<{ kind: Grab; moved: boolean } | null>(null);
+
+  const span = draft.span ?? clip.span;
+  const audio = clip.blob ? media.get(clip.blob) : undefined;
+  const fades = draft.fades ?? fadesOf(clip, audio?.frames);
+  const gainDb = draft.gainDb ?? clip.gainDb;
+  const s = span.s, e = span.s + model.framesToTicks(span.n);
+  // The view: the clip, plus a tenth of it (at least a beat) on either side.
+  const pad = Math.max((clip.span.n ? model.framesToTicks(clip.span.n) : PPQ) * 0.1, PPQ);
+  const v0 = Math.max(0, clip.span.s - pad), v1 = clip.span.s + model.framesToTicks(clip.span.n) + pad;
+
+  const geom = () => {
+    const w = box.current?.clientWidth ?? 1, h = box.current?.clientHeight ?? 1;
+    const x = (t: number) => ((t - v0) / (v1 - v0)) * w;
+    const tick = (px: number) => v0 + (px / w) * (v1 - v0);
+    const top = RULER + PAD_Y, bottom = h - PAD_Y;
+    const gainY = (db: number) => bottom - ((clamp(db, GAIN_MIN, GAIN_MAX) - GAIN_MIN) / (GAIN_MAX - GAIN_MIN)) * (bottom - top);
+    return { w, h, x, tick, top, bottom, gainY };
+  };
+
+  function draw() {
+    const el = cv.current, b = box.current;
+    if (!el || !b) return;
+    const { w, h, x, top, bottom, gainY } = geom();
+    const dpr = devicePixelRatio || 1;
+    if (el.width !== Math.round(w * dpr) || el.height !== Math.round(h * dpr)) {
+      el.width = Math.round(w * dpr); el.height = Math.round(h * dpr);
+      el.style.width = `${w}px`; el.style.height = `${h}px`;
+    }
+    const g = el.getContext("2d")!;
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, w, h);
+    g.fillStyle = "#1c1c1e";
+    g.fillRect(0, RULER, w, h - RULER);
+    g.fillStyle = "#2a2a2c";
+    g.fillRect(0, 0, w, RULER);
+    g.fillStyle = "#000";
+    g.fillRect(0, RULER - 1, w, 1);
+
+    // Bars: every bar, or every 2, 4 … when they get close.
+    const tpb = model.ticksPerBar();
+    let every = 1;
+    while (((tpb * every) / (v1 - v0)) * w < 48) every *= 2;
+    g.font = font;
+    g.textBaseline = "middle";
+    for (let bar = Math.floor(v0 / tpb / every) * every; bar * tpb <= v1; bar += every) {
+      const bx = Math.round(x(bar * tpb)) + 0.5;
+      g.fillStyle = "#2c2c2e";
+      g.fillRect(bx, RULER, 1, h - RULER);
+      g.fillStyle = "#48484a";
+      g.fillRect(bx, 0, 1, RULER);
+      g.fillStyle = "#98989d";
+      g.fillText(String(bar + 1), bx + 4, RULER / 2);
+    }
+
+    // The source: dimmed outside the clip, bright inside.
+    const xs = x(s), xe = x(e);
+    const wave = clip.blob ? media.wave(clip.blob) : undefined;
+    const mid = (top + bottom) / 2, half = (bottom - top) / 2;
+    if (wave && audio) {
+      const gain = dbToGain(gainDb);
+      for (let px = 0; px < w; px++) {
+        const t0 = v0 + (px / w) * (v1 - v0), t1 = v0 + ((px + 1) / w) * (v1 - v0);
+        const f0 = span.o + model.ticksToFrames(t0 - s), f1 = span.o + model.ticksToFrames(t1 - s);
+        if (f1 <= 0 || f0 >= audio.frames) continue;
+        const i0 = Math.max(0, Math.floor(f0 / wave.perPeak)), i1 = Math.min(wave.peaks.length - 1, Math.floor(f1 / wave.perPeak));
+        let p = 0;
+        for (let i = i0; i <= i1; i++) p = Math.max(p, wave.peaks[i]);
+        const inside = px >= xs && px < xe;
+        const a = Math.min(1, p * (inside ? gain : 1)) * half;
+        g.globalAlpha = inside ? 0.9 : 0.3;
+        g.fillStyle = color;
+        g.fillRect(px, mid - a, 1, Math.max(1, a * 2));
+      }
+      g.globalAlpha = 1;
+    } else {
+      g.fillStyle = "#98989d";
+      g.textAlign = "center";
+      g.fillText(clip.blob ? "Loading audio…" : "No audio", (xs + xe) / 2, mid);
+      g.textAlign = "left";
+    }
+
+    // The clip region.
+    g.fillStyle = `${color}22`;
+    g.strokeStyle = color;
+    g.lineWidth = 1;
+    g.beginPath();
+    g.roundRect(xs + 0.5, top + 0.5, Math.max(1, xe - xs - 1), bottom - top - 1, 6);
+    g.fill();
+    g.stroke();
+
+    // Fades: a dark wedge and its curve, a handle on top.
+    const len = e - s;
+    const fin = Math.min(model.framesToTicks(fades[0]), len), fout = Math.min(model.framesToTicks(fades[1]), len);
+    const curve = (x0: number, x1: number, rising: boolean, shape: string) => {
+      g.beginPath();
+      for (let i = 0; i <= 24; i++) {
+        const u = i / 24;
+        const gain = shape === "eqp" ? Math.sin((u * Math.PI) / 2) : u;
+        const v = rising ? gain : 1 - gain;
+        const px = x0 + (x1 - x0) * u, py = bottom - v * (bottom - top);
+        if (i) g.lineTo(px, py); else g.moveTo(px, py);
+      }
+    };
+    for (const [x0, x1, rising, shape] of [[xs, x(s + fin), true, fades[2]], [x(e - fout), xe, false, fades[3]]] as const) {
+      if (x1 - x0 < 1) continue;
+      curve(x0, x1, rising, shape);
+      if (rising) { g.lineTo(x0, top); } else { g.lineTo(x1, top); }
+      g.closePath();
+      g.fillStyle = "rgba(0,0,0,0.55)";
+      g.fill();
+      curve(x0, x1, rising, shape);
+      g.strokeStyle = "#fff";
+      g.lineWidth = 1.5;
+      g.stroke();
+    }
+    g.fillStyle = "#fff";
+    g.fillRect(x(s + fin) - 5, top - 5, 10, 10);
+    g.fillRect(x(e - fout) - 5, top - 5, 10, 10);
+
+    // Clip gain: a dashed line and its value.
+    const gy = Math.round(gainY(gainDb)) + 0.5;
+    g.setLineDash([4, 3]);
+    g.strokeStyle = "rgba(255,255,255,0.7)";
+    g.lineWidth = 1;
+    g.beginPath(); g.moveTo(xs, gy); g.lineTo(xe, gy); g.stroke();
+    g.setLineDash([]);
+    const label = `Gain ${gainDb > 0 ? "+" : gainDb < 0 ? "−" : ""}${Math.abs(gainDb).toFixed(1)} dB`;
+    const lw = g.measureText(label).width + 10;
+    const ly = clamp(gy - 18, top + 2, bottom - 16);
+    g.fillStyle = "rgba(28,28,30,0.85)";
+    g.beginPath(); g.roundRect(xs + 8, ly, lw, 15, 4); g.fill();
+    g.fillStyle = "#e5e5e7";
+    g.fillText(label, xs + 13, ly + 7.5);
+
+    // S and E flags on the ruler.
+    g.font = `700 ${font}`;
+    for (const [fx, text, left] of [[xs, "S", true], [xe, "E", false]] as const) {
+      const fw = 16;
+      g.fillStyle = color;
+      g.beginPath();
+      g.roundRect(left ? fx : fx - fw, 4, fw, 16, left ? [0, 4, 4, 0] : [4, 0, 0, 4]);
+      g.fill();
+      g.fillStyle = "#1c1c1e";
+      g.fillText(text, (left ? fx : fx - fw) + 4.5, 12.5);
+    }
+    g.font = font;
+
+    // My playhead, and collaborators' cursors on this track.
+    const ph = app.playhead();
+    if (ph >= v0 && ph <= v1) { g.fillStyle = "#fff"; g.fillRect(Math.round(x(ph)), RULER, 1, h - RULER); }
+    const rowTrack = new Map(app.rows().map((r) => [r.key, r.trackId]));
+    for (const [, p] of app.others()) {
+      if (!p.cursor || rowTrack.get(p.cursor[1]) !== clip.span.t) continue;
+      const t = p.cursor[0];
+      if (t < v0 || t > v1) continue;
+      const cx = Math.round(x(t)), c = app.personColor(p.user);
+      g.fillStyle = c;
+      g.fillRect(cx, RULER, 1, h - RULER);
+      const name = p.user;
+      const nw = g.measureText(name).width + 12;
+      g.beginPath(); g.roundRect(cx + 4, RULER + 4, nw, 15, 4); g.fill();
+      g.fillStyle = "#fff";
+      g.fillText(name, cx + 10, RULER + 11.5);
+    }
+  }
+
+  // Redraw on every render, and each frame while something it shows moves.
+  useEffect(() => { draw(); });
+  useEffect(() => {
+    let raf = 0, last = "";
+    const loop = () => {
+      const key = `${app.playhead()}|${JSON.stringify(app.others().map(([, p]) => p.cursor))}|${box.current?.clientWidth}x${box.current?.clientHeight}`;
+      if (key !== last) { last = key; draw(); }
+      raf = requestAnimationFrame(loop);
+    };
+    raf = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(raf);
+  });
+
+  const editable = canEdit();
+  const hitTest = (px: number, py: number): Grab | null => {
+    const { x, top, gainY } = geom();
+    const len = e - s;
+    const fin = Math.min(model.framesToTicks(fades[0]), len), fout = Math.min(model.framesToTicks(fades[1]), len);
+    if (Math.abs(py - top) <= 8 && Math.abs(px - x(s + fin)) <= 8) return "fade-in";
+    if (Math.abs(py - top) <= 8 && Math.abs(px - x(e - fout)) <= 8) return "fade-out";
+    if (py < RULER && px >= x(s) - 2 && px <= x(s) + 18) return "start";
+    if (py < RULER && px >= x(e) - 18 && px <= x(e) + 2) return "end";
+    if (Math.abs(py - gainY(gainDb)) <= 5 && px >= x(s) && px <= x(e)) return "gain";
+    return null;
+  };
+  const cursorFor = (k: Grab | null) => (k === "gain" ? "ns-resize" : k ? "ew-resize" : "default");
+
+  function onDown(ev: React.PointerEvent) {
+    if (ev.button !== 0) return;
+    const r = box.current!.getBoundingClientRect();
+    const k = editable ? hitTest(ev.clientX - r.left, ev.clientY - r.top) : null;
+    grab.current = k ? { kind: k, moved: false } : null;
+    (ev.target as HTMLElement).setPointerCapture(ev.pointerId);
+    if (!k) app.act.locate(app.snap(geom().tick(ev.clientX - r.left), ev.shiftKey));
+  }
+
+  function onMove(ev: React.PointerEvent) {
+    const r = box.current!.getBoundingClientRect();
+    const px = ev.clientX - r.left, py = ev.clientY - r.top;
+    const gb = grab.current;
+    if (!gb) { cv.current!.style.cursor = editable ? cursorFor(hitTest(px, py)) : "default"; return; }
+    gb.moved = true;
+    const { tick, top, bottom } = geom();
+    const t = tick(px), o = clip.span, oe = o.s + model.framesToTicks(o.n);
+    const len = model.framesToTicks(o.n);
+    if (gb.kind === "fade-in" || gb.kind === "fade-out") {
+      const other = model.framesToTicks(gb.kind === "fade-in" ? fades[1] : fades[0]);
+      const ticks = clamp(gb.kind === "fade-in" ? t - o.s : oe - t, 0, len - other);
+      const f = model.ticksToFrames(ticks);
+      setDraft({ fades: gb.kind === "fade-in" ? [f, fades[1], fades[2], fades[3]] : [fades[0], f, fades[2], fades[3]] });
+    } else if (gb.kind === "gain") {
+      const db = GAIN_MIN + ((bottom - py) / (bottom - top)) * (GAIN_MAX - GAIN_MIN);
+      setDraft({ gainDb: Math.round(clamp(db, GAIN_MIN, GAIN_MAX) * 10) / 10 });
+    } else if (gb.kind === "start") {
+      // As the timeline's edge trim: not before the source's first sample (PUX-65).
+      const minS = o.s - model.framesToTicks(o.o);
+      const ns = Math.min(oe - PPQ / 8, Math.max(minS, app.snap(t, ev.shiftKey)));
+      const cut = model.ticksToFrames(ns - o.s);
+      setDraft({ span: { ...o, s: ns, o: o.o + cut, n: o.n - cut } });
+    } else {
+      let n = Math.max(model.ticksToFrames(PPQ / 8), model.ticksToFrames(app.snap(t, ev.shiftKey) - o.s));
+      if (audio) n = Math.min(n, audio.frames - o.o); // not past the end of the source
+      setDraft({ span: { ...o, n } });
+    }
+  }
+
+  function onUp() {
+    const gb = grab.current;
+    grab.current = null;
+    if (!gb?.moved || !editable) { setDraft({}); return; }
+    if (draft.span) model.placeClips([{ id: clip.id, span: draft.span }]);
+    if (draft.fades) model.setClip(clip.id, { fades: draft.fades });
+    if (draft.gainDb !== undefined) model.setClip(clip.id, { gainDb: draft.gainDb });
+    setDraft({});
+  }
+
+  function onDouble(ev: React.MouseEvent) {
+    const r = box.current!.getBoundingClientRect();
+    if (editable && hitTest(ev.clientX - r.left, ev.clientY - r.top) === "gain") model.setClip(clip.id, { gainDb: 0 });
+  }
+
+  return (
+    <div ref={box} id="clip-editor" className="flex-1 min-w-0 relative overflow-hidden bg-lane">
+      <canvas ref={cv} className="absolute inset-0 touch-none" aria-label={`Waveform of ${clip.name}`} role="img"
+        onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp} onDoubleClick={onDouble} />
+    </div>
+  );
+}

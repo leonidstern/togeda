@@ -51,7 +51,7 @@ struct BridgeStatus {
     std::string error;
     std::string code;          // pairing code shown in the window
     bool tls = false;          // certificate ready
-    int plugins = 0;
+    int plugins = 0;           // listed in the DAW (shown formats)
     struct Client {
         std::string origin, name;
         bool authed = false;
@@ -77,6 +77,11 @@ public:
     void newCode();
     void forgetPairings();
     void rescan();
+    // Formats ("AU", "VST3", "CLAP", "Test") the DAW's plug-in list leaves
+    // out. Saved; projects that already use such a plug-in still load it.
+    std::vector<std::string> formats() const;
+    bool formatShown(const std::string& format) const { return !hiddenFormats_.count(format); }
+    void setFormatShown(const std::string& format, bool shown);
     bool trustForSafari(std::string& error);
     bool safariTrusted() const;
     const fs::path& dataDir() const { return options_.dataDir; }
@@ -123,6 +128,8 @@ private:
     };
     std::vector<Pairing> pairings_;
     std::map<std::string, std::set<std::string>> approvals_;  // origin|project -> plug-in ids
+    std::set<std::string> hiddenFormats_;
+    void sendPlugins(const Session& s);
 
     std::map<int, SessionPtr> sessions_;  // main thread
     // I/O threads look streams up here.
