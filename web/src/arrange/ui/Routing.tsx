@@ -4,13 +4,12 @@
 // make a loop are greyed out; a route a collaborator's edit turned into a
 // loop shows in red and plays to the master.
 
-import { cx } from "../../ui/kit";
+import { Select } from "../../ui/kit";
 import type { Track } from "../model";
 import { useApp } from "./ctx";
 import { RECORDING } from "../features";
 
-const sel = "w-full min-w-0 h-[18px] border-0 rounded-[4px] px-1 bg-ctl text-text text-[10px] disabled:opacity-40";
-const lbl = "text-text3 text-[9px] font-semibold w-[18px] flex-none";
+const lbl = "text-text3 text-[9px] font-medium w-[18px] flex-none";
 
 export function TrackIO({ t }: { t: Track }) {
   const { model, act, canEdit, rec } = useApp();
@@ -24,23 +23,18 @@ export function TrackIO({ t }: { t: Track }) {
     : route?.problem === "missing" ? "The track it played into was deleted, so it plays to the Master." : "";
   return (
     <div className="io w-full flex flex-col gap-[3px]" role="group" aria-label={`Input and output of ${t.name}`}>
-      {RECORDING && <label className="flex items-center gap-1">
+      {RECORDING && <div className="flex items-center gap-1">
         <span className={lbl}>In</span>
-        <select data-audio-from={t.id} aria-label={`Audio From for ${t.name}`} value={from} disabled={!canEdit() || rec.on}
-          className={sel} onChange={(e) => act.audioFrom(t.id, e.target.value || null)}>
-          <option value="">Mic</option>
-          {others.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
-        </select>
-      </label>}
-      <label className="flex items-center gap-1" data-info={warn || undefined}>
+        <Select small className="flex-1" data-audio-from={t.id} label={`Audio From for ${t.name}`} value={from} isDisabled={!canEdit() || rec.on}
+          onChange={(v) => act.audioFrom(t.id, v || null)}
+          options={[{ id: "", label: "Mic" }, ...others.map((x) => ({ id: x.id, label: x.name }))]} />
+      </div>}
+      <div className="flex items-center gap-1" data-info={warn || undefined}>
         <span className={lbl}>Out</span>
-        <select data-audio-to={t.id} aria-label={`Audio To for ${t.name}`} value={route?.to ?? ""} disabled={!canEdit()}
-          className={cx(sel, warn && "text-red shadow-[inset_0_0_0_1px_var(--color-red)]")}
-          onChange={(e) => act.audioTo(t.id, e.target.value || null)}>
-          <option value="">Master</option>
-          {others.map((x) => <option key={x.id} value={x.id} disabled={!model.canRoute(t.id, x.id, routes)}>{x.name}</option>)}
-        </select>
-      </label>
+        <Select small className="flex-1" data-audio-to={t.id} label={`Audio To for ${t.name}`} value={route?.to ?? ""} isDisabled={!canEdit()}
+          invalid={!!warn} onChange={(v) => act.audioTo(t.id, v || null)}
+          options={[{ id: "", label: "Master" }, ...others.map((x) => ({ id: x.id, label: x.name, disabled: !model.canRoute(t.id, x.id, routes) }))]} />
+      </div>
     </div>
   );
 }

@@ -38,7 +38,7 @@ function AudioBody() {
   return (
     <>
       <div className="flex items-center gap-2">
-        <span className="flex-1 font-semibold">Latency</span>
+        <span className="flex-1 font-medium">Latency</span>
         <Seg role="group" aria-label="Latency">
           {(["low", "safe"] as const).map((m) => (
             <Button key={m} data-mode={m} isDisabled={a.recording} aria-pressed={a.mode === m}

@@ -305,7 +305,7 @@ export function Browser() {
               className={cx("h-ctl flex items-center gap-2 px-2 border-0 rounded-md text-left text-[12px]", on ? "bg-ctl text-white font-medium" : "bg-transparent text-text hover:bg-white/5", none && "text-text2")}>
               {glyph(SECTION_ICONS[s], none ? "var(--color-sel)" : "var(--color-accent)")}
               <span className="lbl flex-1">{SECTION_NAMES[s]}</span>
-              <span className={cx("text-[11px]", results ? (n ? "font-semibold text-text" : "text-text3") : on ? "text-text2" : "text-text3")}>
+              <span className={cx("text-[11px]", results ? (n ? "font-medium text-text" : "text-text3") : on ? "text-text2" : "text-text3")}>
                 {results ? n ?? 0 : sectionCount[s]}
               </span>
             </button>
@@ -315,7 +315,7 @@ export function Browser() {
       <div className="h-px flex-none bg-line" />
 
       <div className="h-9 flex-none flex items-center gap-2 px-3">
-        <span className="flex-1 min-w-0 text-[11px] font-semibold text-text2 whitespace-nowrap overflow-hidden text-ellipsis">{head}</span>
+        <span className="flex-1 min-w-0 text-[11px] font-medium text-text2 whitespace-nowrap overflow-hidden text-ellipsis">{head}</span>
         {!results && section === "project" && (
           <Segs value={unusedOnly ? "unused" : "all"} onChange={(v) => setUnusedOnly(v === "unused")}
             options={[["all", "All"], ["unused", `Unused ${files.filter((f) => !f.clips.length).length}`]]} />
@@ -344,7 +344,7 @@ export function Browser() {
         aria-activedescendant={current ? `b-${current.key}` : undefined}
         className="flex-1 min-h-0 overflow-y-auto outline-none flex flex-col gap-px px-2 pb-1">
         {items.map((i) => i.group
-          ? <div key={i.key} role="presentation" className="flex items-center px-2 pt-2.5 pb-1 text-[11px] font-semibold text-text3"><span className="flex-1">{i.group}</span>{i.count}</div>
+          ? <div key={i.key} role="presentation" className="flex items-center px-2 pt-2.5 pb-1 text-[11px] font-medium text-text3"><span className="flex-1">{i.group}</span>{i.count}</div>
           : <Row key={i.key} item={i} selected={i.key === sel} playing={browse.preview.key === i.key}
               onSelect={() => choose(i)} onAdd={() => add(i)}
               onMenu={(x, y) => { setSel(i.key); if (i.hash) browse.prepareOut(i.hash); rowMenu(i, x, y); }} />)}
@@ -404,17 +404,17 @@ function Row({ item: i, selected, playing, onSelect, onAdd, onMenu }: {
           className={cx("size-4 flex-none border-0 p-0 bg-transparent grid place-items-center", selected ? "text-white" : "text-text2")}>{chevron(!!i.open)}</button>
       )}
       {i.icon === "person"
-        ? <span className="size-[18px] flex-none rounded-full grid place-items-center text-[10px] font-bold text-ink" style={{ background: i.color }}>{(i.initial?.[0] ?? "?").toUpperCase()}</span>
+        ? <span className="size-[18px] flex-none rounded-full grid place-items-center text-[10px] font-medium text-ink" style={{ background: i.color }}>{(i.initial?.[0] ?? "?").toUpperCase()}</span>
         : i.icon ? glyph(i.icon, selected ? "#ffffff" : i.color ?? "var(--color-accent)") : null}
       <span className="flex-1 min-w-0 flex flex-col gap-px">
-        <span className={cx("text-[12px] whitespace-nowrap overflow-hidden text-ellipsis", !selected && i.dim && "text-text2", i.toggle && !i.indent && !i.icon && "font-semibold")}>
+        <span className={cx("text-[12px] whitespace-nowrap overflow-hidden text-ellipsis", !selected && i.dim && "text-text2", i.toggle && !i.indent && !i.icon && "font-medium")}>
           {playing && <span className="sr-only">Playing: </span>}{i.title}
         </span>
         {i.sub && <span className={cx("text-[11px] whitespace-nowrap overflow-hidden text-ellipsis", selected ? "text-white/85" : "text-text3")}>{i.sub}</span>}
       </span>
       {playing && <Icon name="bars" />}
       {i.count && <span className={cx("text-[11px]", selected ? "text-white/85" : "text-text3")}>{i.count}</span>}
-      {i.tag && <span className={cx("text-[10px] font-semibold px-[5px] py-px rounded", selected ? "text-white shadow-[inset_0_0_0_1px_rgba(255,255,255,0.6)]" : "text-text2 shadow-[inset_0_0_0_1px_var(--color-ctl)]")}>{i.tag}</span>}
+      {i.tag && <span className={cx("text-[10px] font-medium px-[5px] py-px rounded", selected ? "text-white shadow-[inset_0_0_0_1px_rgba(255,255,255,0.6)]" : "text-text2 shadow-[inset_0_0_0_1px_var(--color-ctl)]")}>{i.tag}</span>}
       {i.len && <span className={cx("text-[11px] tabular-nums", selected ? "text-white/85" : "text-text3")}>{i.len}</span>}
     </div>
   );

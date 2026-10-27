@@ -69,7 +69,7 @@ function InlineField({ e }: { e: NonNullable<Ctx["st"]["inlineEdit"]> }) {
   const done = useRef(false);
   const finish = (save: boolean) => { if (!done.current) { done.current = true; act.endEdit(save ? v.trim() : null); } };
   // As wide as its text (Leo 2026-10-27): a hidden copy of the text sizes the box the input fills.
-  const text = "text-[11px] font-semibold px-1.5 whitespace-pre";
+  const text = "text-[11px] font-medium px-1.5 whitespace-pre";
   return (
     <div className="absolute z-10 flex min-w-6 max-w-[260px]" style={{ left: e.x, top: e.y, height: e.h }}>
       <span aria-hidden className={cx(text, "invisible overflow-hidden pr-2")}>{v || " "}</span>

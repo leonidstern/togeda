@@ -7,19 +7,22 @@ import { ago, homeUrl, signInWithEmail, signInWithGoogle } from "../../account";
 import { personColor } from "../../palette";
 import { ShareDialog } from "../../ShareDialog";
 import { useSignal } from "../../ui/store";
-import { Avatar, cx, fieldClass, Push, pushClass, Sheet, sheetBody, sheetH2, Tip, Tool } from "../../ui/kit";
+import { Avatar, Checkbox, cx, fieldClass, Push, pushClass, Sheet, sheetBody, sheetH2, Tip, Tool } from "../../ui/kit";
 import { RULER_H } from "../canvas";
 import type { Collab, Thread } from "../collab";
 import { useApp } from "./ctx";
 
 const small = "text-text2 text-[11px]";
 const linkBtn = "border-0 bg-transparent text-accent px-0.5 text-[11px]";
-// Comment boxes grow with their text up to about eight lines (N8).
-const textarea = cx(fieldClass, "w-full h-auto resize-y px-2 py-1.5 leading-[1.35] max-h-[11.5em]");
-/** Grows the box to its text (an inline height, as fieldClass sets one). */
+// Comment boxes grow with their text up to about eight lines (N8), so they
+// need no resize corner, and a scroll bar only past that (Leo 2026-10-27: a
+// one-line Reply box showed both). fieldClass's fixed h-ctl is left out.
+const textarea = cx(fieldClass.replace("h-ctl ", ""), "w-full min-h-ctl resize-none overflow-y-hidden px-2 py-1.5 leading-[1.35] max-h-[11.5em]");
+/** Grows the box to its text (an inline height). */
 const grow = (el: HTMLTextAreaElement) => {
   el.style.height = "auto";
   el.style.height = `${Math.min(el.scrollHeight + 2, 180)}px`;
+  el.style.overflowY = el.scrollHeight + 2 > 180 ? "auto" : "hidden";
 };
 
 export function CollabBanner() {
@@ -99,7 +102,7 @@ export function SidePanel() {
 function PanelHead({ c, title, children }: { c: Collab; title: string; children?: React.ReactNode }) {
   return (
     <div className="ph flex items-center gap-1.5 pt-2.5 pr-2.5 pb-1.5 pl-3">
-      <h2 className="m-0 text-[13px] font-semibold">{title}</h2><span className="flex-1" />
+      <h2 className="m-0 text-[13px] font-medium">{title}</h2><span className="flex-1" />
       {children}
       <Tool data-close aria-label="Close" className="close !text-text2 !min-w-6 !h-6" onPress={() => c.closePanel()}>✕</Tool>
     </div>
@@ -170,7 +173,7 @@ function ThreadCard({ c, t, n }: { c: Collab; t: Thread; n: number }) {
       className={cx(card, "thread gap-1.5", open ? "open shadow-[inset_0_0_0_1px_rgba(255,255,255,0.22)]" : "shadow-[inset_0_0_0_1px_rgba(255,255,255,0.05)]", t.resolved && "resolved opacity-70")}
       onClick={(e) => { if (!(e.target as HTMLElement).closest("button, textarea, a")) c.toggleThread(t.id); }}>
       <div className={cx("where flex items-center gap-1.5", small)}>
-        <span className="num min-w-4 h-4 rounded-lg bg-ctl text-text grid place-items-center text-[10px] font-semibold">{n}</span>
+        <span className="num min-w-4 h-4 rounded-lg bg-ctl text-text grid place-items-center text-[10px] font-medium">{n}</span>
         {c.fmtPos(c.tickOf(t.anchor))}{c.trackName(c.trackOf(t.anchor))}{c.clipGone(t.anchor) && <> · <i>Clip deleted</i></>}
         <span className="flex-1" />
         {canResolve ? <Button className={linkBtn} data-resolve={t.id} onPress={() => c.resolve(t.id)}>{t.resolved ? "Reopen" : "Resolve"}</Button>
@@ -203,7 +206,7 @@ function Message({ c, t, id, author, at, body, edited, kind, open }: {
       <Avatar name={name} color={personColor(name)} size={20} />
       <div className="mb flex-1 min-w-0">
         <div className="mh flex items-baseline gap-1.5">
-          <b className="font-semibold">{name}</b><small className={small}>{ago(at)}{edited ? " · edited" : ""}</small>
+          <b className="font-medium">{name}</b><small className={small}>{ago(at)}{edited ? " · edited" : ""}</small>
           {own && open && !isEditing && <>
             <span className="flex-1" />
             <Button className={linkBtn} data-edit={key} onPress={() => { setText(body); c.setEditing(key); }}>Edit</Button>
@@ -237,13 +240,13 @@ function History({ c }: { c: Collab }) {
       <PanelHead c={c} title="Version History">
         {c.canEditProject() && <Push small data-save-version onPress={() => c.saveVersion()}>Save Version…</Push>}
       </PanelHead>
-      <label className="check flex gap-1.5 items-center px-3 pb-1.5 text-text2 text-[12px]">
-        <input type="checkbox" data-named checked={c.namedOnly} onChange={(e) => c.setNamedOnly(e.target.checked)} /> Named versions only
-      </label>
+      <Checkbox className="check px-3 pb-1.5 text-text2 text-[12px]" data-named="" isSelected={c.namedOnly} onChange={(on) => c.setNamedOnly(on)}>
+        Named versions only
+      </Checkbox>
       <div className={panelBody}>
         {list.map((v) => (
           <div key={v.id} className={cx(card, "version gap-[3px]", v.kind)}>
-            <div className="vt">{v.kind === "named" ? <b className="font-bold">{v.name ?? ""}</b> : v.kind === "restore" ? <b className="font-bold">{v.name ?? "Restored"}</b> : <span>{new Date(v.at).toLocaleString()}</span>}</div>
+            <div className="vt">{v.kind === "named" ? <b className="font-medium">{v.name ?? ""}</b> : v.kind === "restore" ? <b className="font-medium">{v.name ?? "Restored"}</b> : <span>{new Date(v.at).toLocaleString()}</span>}</div>
             <small className={small}>{v.kind === "auto" ? "" : `${new Date(v.at).toLocaleString()} · `}{v.summary}</small>
             {v.note && <p className="my-0.5 text-text2">{v.note}</p>}
             <div className="acts flex gap-1.5 justify-end">
@@ -280,7 +283,7 @@ export function Pins() {
           const color = personColor(c.nameOf(t.author));
           return [
             <Tip key={t.id} text={`${c.nameOf(t.author)}: ${t.body.slice(0, 80)}`}><Button data-thread={t.id} aria-label={`Comment ${i + 1} by ${c.nameOf(t.author)}`} onPress={() => c.showThread(t.id)}
-              className={cx("pin absolute top-5 -translate-x-1/2 pointer-events-auto min-w-[18px] h-[18px] px-1 border-0 rounded-[9px_9px_9px_2px] text-ink text-[10px] font-bold shadow-[0_1px_3px_rgba(0,0,0,0.5)]",
+              className={cx("pin absolute top-5 -translate-x-1/2 pointer-events-auto min-w-[18px] h-[18px] px-1 border-0 rounded-[9px_9px_9px_2px] text-ink text-[10px] font-medium shadow-[0_1px_3px_rgba(0,0,0,0.5)]",
                 c.openThread === t.id && "on outline-2 outline-solid outline-white")}
               style={{ left: x, background: color }}>{i + 1}</Button></Tip>,
             y >= RULER_H && <span key={`${t.id}.dot`} className="pin-dot absolute size-1.5 rounded-[3px] -translate-x-1/2 shadow-[0_0_0_1.5px_rgba(0,0,0,0.6)]" style={{ left: x, top: y, background: color }} />,
@@ -293,7 +296,7 @@ export function Pins() {
           const row = track ? rows.find((r) => r.kind === "track" && r.trackId === track) : undefined;
           const y = row ? RULER_H + row.y - v.scrollY + 4 : -1;
           return <>
-            <span id="draft-pin" className="pin absolute top-5 -translate-x-1/2 min-w-[18px] h-[18px] px-1 rounded-[9px_9px_9px_2px] bg-accent text-white text-[11px] font-bold leading-[18px] text-center outline-2 outline-dashed outline-white/70" style={{ left: x }}>+</span>
+            <span id="draft-pin" className="pin absolute top-5 -translate-x-1/2 min-w-[18px] h-[18px] px-1 rounded-[9px_9px_9px_2px] bg-accent text-white text-[11px] font-medium leading-[18px] text-center outline-2 outline-dashed outline-white/70" style={{ left: x }}>+</span>
             {y >= RULER_H && <span className="pin-dot absolute size-1.5 rounded-[3px] -translate-x-1/2 bg-accent shadow-[0_0_0_1.5px_rgba(0,0,0,0.6)]" style={{ left: x, top: y }} />}
           </>;
         })()}

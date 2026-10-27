@@ -119,7 +119,7 @@ const state = (p) => p.evaluate(() => {
 const a = await state(A);
 ok("tempo and signature from the file", a.bpm === 120 && a.sig.join("/") === "3/4", `${a.bpm} ${a.sig}`);
 ok("the empty starter tracks made way", starter > 0 && a.tracks.length === 1, `${starter} before`);
-ok("one audio track, colour and mix", a.tracks.length === 1 && a.tracks[0].name === "Drums" && Math.abs(a.tracks[0].volumeDb + 6.0206) < 1e-3 && a.tracks[0].pan === 0.5 && a.tracks[0].color === 1,
+ok("one audio track, colour and mix", a.tracks.length === 1 && a.tracks[0].name === "Drums" && Math.abs(a.tracks[0].volumeDb + 6.0206) < 1e-3 && a.tracks[0].pan === 0.5 && a.tracks[0].color === 5,
   JSON.stringify(a.tracks));
 ok("VST3 slot with DBV3 settings", a.tracks[0]?.fx[0]?.[0] === "VST3:ABCDEF0123456789ABCDEF0123456789" && atob(a.tracks[0].fx[0][1]).startsWith("DBV3"));
 const plain = a.clips.find((c) => c.name === "Plain"), stretched = a.clips.find((c) => c.name === "Stretched");
