@@ -36,7 +36,7 @@ export function Toolbar() {
         <Tip text="Stop"><Button id="stop" aria-label="Stop" className={segBtn} onPress={act.stop}>
           <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><rect x="0.5" y="0.5" width="9" height="9" rx="1.5" /></svg>
         </Button></Tip>
-        <Tip text="Record a take on the armed track"><Button id="record" aria-label="Record a take on the armed track" isDisabled={!app.canEdit() || rec.saving}
+        <Tip text="Record a take on the armed track, or on a new track (R)"><Button id="record" aria-label="Record a take on the armed track, or on a new track" isDisabled={!app.canEdit() || rec.saving}
           className={cx(segBtn, rec.on ? "on bg-red [&_svg]:fill-white [&_svg]:animate-[rec-blink_1s_steps(2)_infinite] motion-reduce:[&_svg]:animate-none" : "[&_svg]:fill-red")}
           onPress={act.record}>
           <svg width="11" height="11" viewBox="0 0 11 11" aria-hidden="true"><circle cx="5.5" cy="5.5" r="5" /></svg>

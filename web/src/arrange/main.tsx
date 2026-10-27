@@ -167,7 +167,7 @@ const ctx: Ctx = {
     fold(id) { st.folded.has(id) ? st.folded.delete(id) : st.folded.add(id); invalidate(); },
     mute: toggleMute,
     solo: toggleSolo,
-    arm(id) { if (!rec.on) { st.armed = st.armed === id ? null : id; invalidate(); } },
+    arm(id) { if (!rec.on) { setArmed(st.armed === id ? null : id); invalidate(); } },
     audition: toggleAudition,
     openFx(id) { st.selectedTrack = id; st.fx = true; st.mixer = false; invalidate(); },
     selectTrack(id) { st.selectedTrack = id; st.fx = true; invalidate(); }, // as in Live: a track header shows its devices
@@ -509,10 +509,22 @@ async function warnAboutDevices(r: ScratchRecorder) {
     toast("Your microphone and speakers are different devices, so long takes can drift. An audio interface for both avoids it.");
   }
 }
+// The armed track is this browser's, kept per project across reloads.
+const ARMED_KEY = `daw.armed.${project}`;
+function setArmed(id: string | null) {
+  st.armed = id;
+  try { if (id) localStorage.setItem(ARMED_KEY, id); else localStorage.removeItem(ARMED_KEY); } catch { /* private window */ }
+}
+try { st.armed = localStorage.getItem(ARMED_KEY); } catch { /* private window */ }
 async function startRecording() {
   if (!canEdit() || rec.on || rec.saving || !engine.ready) return;
-  const track = st.armed ?? st.selectedTrack ?? model.tracks()[0]?.id ?? model.addTrack("Audio 1");
-  st.armed = track;
+  // Nothing armed: the selected track if it has no audio yet, else a new
+  // track, so a take never replaces what another track plays (B8).
+  const empty = (id: string | null) => id && model.track(id)?.kind === "audio" && !model.clips().some((c) => c.span.t === id);
+  const track = (st.armed && model.track(st.armed) ? st.armed : null)
+    ?? (empty(st.selectedTrack) ? st.selectedTrack : null)
+    ?? model.addTrack(`Audio ${model.tracks().length + 1}`);
+  setArmed(track);
   if (!engine.started) engine.start(); // inside the click: browsers start audio only on a gesture
   try {
     const h = engine.handle()!;
@@ -1046,17 +1058,25 @@ commands.push(
 
 // ---------- Keyboard ----------
 
-/** Typing in a field, or a control, dialog or menu that has the keyboard. */
-const keysTaken = (t: HTMLElement) =>
-  t.tagName === "INPUT" || t.tagName === "SELECT" || t.tagName === "TEXTAREA"
-  || Boolean(t.closest("[role=dialog], [role=menu], [role=slider], [role=tablist], [role=listbox]"));
+/**
+ * Typing in a field, or a dialog or menu that has the keyboard. A slider or
+ * tab row keeps only the keys it moves with: after a fader drag, Space and
+ * the shortcuts still work (B7).
+ */
+const keysTaken = (t: HTMLElement, ev: KeyboardEvent) => {
+  if (t.closest("[role=dialog], [role=menu], [role=listbox]")) return true;
+  if ((t.tagName === "INPUT" && (t as HTMLInputElement).type === "range") || t.closest("[role=slider], [role=tablist]")) {
+    return /^(Arrow|Page)|^(Home|End)$/.test(ev.key) && !ev.metaKey && !ev.ctrlKey && !ev.altKey;
+  }
+  return t.tagName === "INPUT" || t.tagName === "SELECT" || t.tagName === "TEXTAREA";
+};
 
 // Space: a tap plays or stops; holding it turns the pointer into a hand that
 // drags the timeline (as in Figma). Caught before a focused button can take
 // it as a press, on the way down and up.
 let space: { used: boolean } | null = null;
 addEventListener("keydown", (ev) => {
-  if (ev.code !== "Space" || keysTaken(ev.target as HTMLElement)) return;
+  if (ev.code !== "Space" || keysTaken(ev.target as HTMLElement, ev)) return;
   ev.preventDefault();
   ev.stopPropagation();
   if (ev.repeat || space) return;
@@ -1076,7 +1096,7 @@ addEventListener("blur", () => { space = null; setCursor(); });
 
 addEventListener("keydown", (ev) => {
   const t = ev.target as HTMLElement;
-  if (keysTaken(t) || (ev.key === "Enter" && t.closest("button, a, [role=button]"))) return;
+  if (keysTaken(t, ev) || (ev.key === "Enter" && t.closest("button, a, [role=button]"))) return;
   if ((ev.metaKey || ev.ctrlKey) && ev.code === "KeyS") { ev.preventDefault(); return; } // PUX-2: no save, always saved
   const c = commands.find((x) => x.id !== "play" && x.keys.some((k) => matches(ev, k)));
   if (!c) return;
