@@ -165,7 +165,7 @@ const ctx: Ctx = {
       if (!on) preview.stop();
       ui.bump();
     },
-    play: (key, type, data) => void playItem(key, type, data),
+    play: (key, type, data, title) => void playItem(key, type, data, title),
     add: (type, data, track, tick) => void addItem(type, data, track ?? null, tick ?? null),
     drop: dropItem,
     selectClips(ids) { select(ids); },
@@ -1320,7 +1320,7 @@ function startPreview(key: string, hash: string, title = media.name(hash) ?? "Au
   if (a && ctx) preview.play(key, title, ctx, a.channels, RATE, previewDelay());
 }
 
-async function playItem(key: string, type: string, data: string) {
+async function playItem(key: string, type: string, data: string, name?: string) {
   if (preview.key === key || pendingPreview?.key === key) { pendingPreview = null; preview.stop(); return; }
   pendingPreview = null;
   if (type === DRAG.place) {
@@ -1332,7 +1332,7 @@ async function playItem(key: string, type: string, data: string) {
     } catch { toast("This browser can't play that file"); }
     return;
   }
-  let hash = data, title = media.name(data) ?? "Audio";
+  let hash = data, title = name || media.name(data) || "Audio";
   if (type === DRAG.library) {
     const f = JSON.parse(data) as LibraryFile;
     hash = f.hash;

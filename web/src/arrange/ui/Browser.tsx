@@ -200,7 +200,7 @@ export function Browser() {
   const choose = (i: Item, viaKeys = false) => {
     setSel(i.key);
     i.click?.();
-    if (i.type && i.data && browse.previewOn() && i.type !== DRAG.plugin && (i.type !== DRAG.jam || i.indent || viaKeys)) browse.play(i.key, i.type, i.data);
+    if (i.type && i.data && browse.previewOn() && i.type !== DRAG.plugin && (i.type !== DRAG.jam || i.indent || viaKeys)) browse.play(i.key, i.type, i.data, i.title);
     if (i.hash) browse.prepareOut(i.hash);
   };
   const add = (i: Item) => { if (i.type && i.data && canEdit()) browse.add(i.type, i.data); };
@@ -212,7 +212,7 @@ export function Browser() {
     else if (e.key === "ArrowRight" && current?.toggle && !current.open) { e.preventDefault(); current.toggle(); }
     else if (e.key === "ArrowLeft" && current?.toggle && current.open) { e.preventDefault(); current.toggle(); }
     else if (e.key === "Enter" && current) { e.preventDefault(); add(current); }
-    else if (e.code === "Space" && current?.type && current.data && current.type !== DRAG.plugin) { e.preventDefault(); browse.play(current.key, current.type, current.data); }
+    else if (e.code === "Space" && current?.type && current.data && current.type !== DRAG.plugin) { e.preventDefault(); browse.play(current.key, current.type, current.data, current.title); }
   };
 
   // ----- width (drag the right edge, as Live's browser) -----
@@ -392,7 +392,7 @@ function openRowMenu(app: ReturnType<typeof useApp>, i: Item, x: number, y: numb
   const { browse, canEdit } = app;
   const items: MenuEntry[] = [];
   if (i.type && i.data) {
-    if (i.type !== DRAG.plugin) items.push({ id: "b-preview", label: browse.preview.key === i.key ? "Stop Preview" : "Preview", run: () => browse.play(i.key, i.type!, i.data!) });
+    if (i.type !== DRAG.plugin) items.push({ id: "b-preview", label: browse.preview.key === i.key ? "Stop Preview" : "Preview", run: () => browse.play(i.key, i.type!, i.data!, i.title) });
     items.push({ id: "b-add", label: i.type === DRAG.plugin ? "Add to Selected Track" : "Add to Selected Track at Playhead", disabled: !canEdit(), run: () => add(i) });
   }
   if (i.click && i.type !== DRAG.plugin) items.push({ id: "b-clips", label: "Select Its Clips", run: i.click });
@@ -421,7 +421,7 @@ function PreviewBar({ current }: { current: Item | null }) {
         <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><path d="M2.5 10V8a5.5 5.5 0 0 1 11 0v2" /><rect x="1.75" y="9.5" width="3" height="4.75" rx="1" /><rect x="11.25" y="9.5" width="3" height="4.75" rx="1" /></svg>
       </button>
       <button aria-label={playing ? "Stop preview" : "Play preview"} disabled={!playing && !target}
-        onClick={() => { if (playing) browse.preview.stop(); else if (target) browse.play(target.key, target.type!, target.data!); }}
+        onClick={() => { if (playing) browse.preview.stop(); else if (target) browse.play(target.key, target.type!, target.data!, target.title); }}
         className="w-7 h-[26px] flex-none border-0 rounded-md bg-seg text-text grid place-items-center disabled:opacity-40">
         {playing
           ? <svg width="9" height="9" viewBox="0 0 10 10" fill="currentColor" aria-hidden="true"><rect width="10" height="10" rx="1.5" /></svg>

@@ -63,6 +63,7 @@ const drums = (await clips()).filter((c) => c.blob === drumsBlob).map((c) => c.i
 const sel = await page.evaluate(() => [...__arrange.st.selection].sort());
 ok("clicking a file selects the clips that use it", sel.length > 0 && JSON.stringify(sel) === JSON.stringify(drums), `${sel.length} selected`);
 ok("clicking a file previews it", await until(() => !!document.querySelector("[aria-label='Stop preview']")));
+ok("the preview bar names what plays", await until(() => /Drums/.test(document.querySelector("[aria-label='Stop preview']")?.parentElement?.textContent ?? "")));
 await shot("browser-project-audio");
 
 // 2. Search across sections.

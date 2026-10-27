@@ -98,7 +98,7 @@ export type Ctx = {
     previewOn(): boolean;
     setPreviewOn(on: boolean): void;
     /** Plays an item, or stops it if it is the one playing. */
-    play(key: string, type: string, data: string): void;
+    play(key: string, type: string, data: string, title?: string): void;
     /** Adds an item to the project: on `track` at `tick`, else the selected track (or a new one) at the playhead. */
     add(type: string, data: string, track?: string | null, tick?: number | null): void;
     /** A drop from the panel or the desktop; false if it carried nothing for us. */
