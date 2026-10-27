@@ -24,7 +24,8 @@ const char* kVersion = "0.1.0";
 
 // Pages origins of the DAW. Anything else is refused at the upgrade.
 const std::vector<std::string> kOrigins = {
-    "https://browser-daw-staging.pages.dev",
+    "https://studio.togeda.app",              // since 2026-10-27
+    "https://browser-daw-staging.pages.dev",  // the old address, still served
     "http://localhost:5173",  // vite dev
     "http://localhost:4173",  // vite preview
 };

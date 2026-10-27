@@ -167,6 +167,11 @@ if(APPLE)
   target_compile_options(daw-bridge-headless PRIVATE $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
   target_link_libraries(daw-bridge-headless PRIVATE ${MAC_FRAMEWORKS})
 
+  # The scan helper, copied into the app's Contents/Helpers (src/scan/main.cpp).
+  add_executable(togeda-scan src/scan/main.cpp src/mac/Vst3Editor.mm src/mac/ClapEditor.mm)
+  target_link_libraries(togeda-scan PRIVATE daw_bridge_core ${MAC_FRAMEWORKS})
+  target_compile_options(togeda-scan PRIVATE $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
+
   add_executable(DawBridge MACOSX_BUNDLE src/mac/App.mm src/mac/AuHost.mm src/mac/Vst3Editor.mm src/mac/ClapEditor.mm)
   target_link_libraries(DawBridge PRIVATE daw_bridge_core ${MAC_FRAMEWORKS})
   target_compile_options(DawBridge PRIVATE -fobjc-arc)
@@ -176,6 +181,10 @@ if(APPLE)
     MACOSX_BUNDLE_GUI_IDENTIFIER com.leonidstern.dawbridge
     MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
     MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION})
+  add_dependencies(DawBridge togeda-scan)
+  add_custom_command(TARGET DawBridge POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:DawBridge>/Helpers"
+    COMMAND ${CMAKE_COMMAND} -E copy "$<TARGET_FILE:togeda-scan>" "$<TARGET_BUNDLE_CONTENT_DIR:DawBridge>/Helpers/")
 elseif(WIN32)
   set(WIN_SOURCES src/win/PluginWindow.cpp src/win/Vst3Editor.cpp src/win/ClapEditor.cpp src/win/TogedaBridge.rc)
   set(WIN_LIBS user32 gdi32 ole32 shell32 comctl32)

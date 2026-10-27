@@ -110,7 +110,9 @@ jobs:
       - name: Sign (ad hoc)
         run: |
           APP="build/Togeda Bridge.app"
-          strip -x "$APP/Contents/MacOS/Togeda Bridge"
+          test -x "$APP/Contents/Helpers/togeda-scan"
+          strip -x "$APP/Contents/MacOS/Togeda Bridge" "$APP/Contents/Helpers/togeda-scan"
+          codesign --force --sign - "$APP/Contents/Helpers/togeda-scan"
           codesign --force --deep --sign - "$APP"
           codesign --verify --deep --strict --verbose=2 "$APP"
 
@@ -155,6 +157,9 @@ jobs:
           IDENTITY=$(security find-identity -v -p codesigning "$KEYCHAIN" | grep "Developer ID Application" | head -1 | sed -E 's/.*"(.*)".*/\1/')
           if [ -z "$IDENTITY" ]; then echo "MACOS_CERT_P12 has no Developer ID Application certificate"; exit 1; fi
 
+          # The scan helper loads plug-ins too: same entitlements, signed first.
+          codesign --force --options runtime --timestamp \
+            --entitlements bridge/src/mac/DawBridge.entitlements --sign "$IDENTITY" "$APP/Contents/Helpers/togeda-scan"
           codesign --force --deep --options runtime --timestamp \
             --entitlements bridge/src/mac/DawBridge.entitlements --sign "$IDENTITY" "$APP"
           codesign --verify --deep --strict --verbose=2 "$APP"

@@ -24,6 +24,17 @@ using json = nlohmann::json;
 namespace {
 constexpr int kHelpers = 4;
 constexpr int kTimeoutMs = 60000;
+
+// The app's Contents/Helpers/togeda-scan when there is one (macOS: no Dock
+// icon per helper, scan/main.cpp), otherwise this executable.
+std::string helperPath() {
+    const std::string self = selfPath();
+#ifdef __APPLE__
+    const fs::path tool = fs::path(self).parent_path().parent_path() / "Helpers" / "togeda-scan";
+    if (std::error_code ec; fs::exists(tool, ec)) return tool.string();
+#endif
+    return self;
+}
 }  // namespace
 
 json scanInHelpers(const ScanSpec& spec, const std::vector<std::string>& paths, const std::atomic<bool>& cancel) {
@@ -58,7 +69,7 @@ json scanInHelpers(const ScanSpec& spec, const std::vector<std::string>& paths, 
     save();  // also forgets plug-ins that were removed
     if (todo.empty()) return entries;
 
-    const std::string self = selfPath();
+    const std::string self = helperPath();
     const fs::path outDir = spec.cacheFile.parent_path() / "scan";
     std::error_code ec;
     fs::create_directories(outDir, ec);

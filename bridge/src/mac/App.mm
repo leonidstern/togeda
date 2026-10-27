@@ -264,7 +264,7 @@ std::string host(const std::string& origin) {
     BridgeStatus st = _bridge->status();
     if (const char* fake = getenv("DAW_BRIDGE_SNAPSHOT_STATE"); fake && strcmp(fake, "connected") == 0) {
         BridgeStatus::Client c;
-        c.origin = "https://browser-daw-staging.pages.dev";
+        c.origin = "https://studio.togeda.app";
         c.name = "Chrome";
         c.authed = true;
         c.tracks = 3;
@@ -388,11 +388,9 @@ std::string host(const std::string& origin) {
 int main(int argc, const char* argv[]) {
     @autoreleasepool {
         int rc = 0;
-        if (argc > 1 && strcmp(argv[1], "--scan") == 0) {
-            // A scan helper (Scan.h): no Dock icon or menu bar for plug-ins that touch AppKit.
-            [NSApplication sharedApplication].activationPolicy = NSApplicationActivationPolicyProhibited;
-            if (runScanHelper(argc, argv, rc)) return rc;
-        }
+        // A scan helper (Scan.h), only when Contents/Helpers/togeda-scan is
+        // missing: run from here, each helper shows in the Dock.
+        if (runScanHelper(argc, argv, rc)) return rc;
         NSApplication* app = [NSApplication sharedApplication];
         app.activationPolicy = NSApplicationActivationPolicyRegular;
         AppDelegate* d = [AppDelegate new];

@@ -94,7 +94,7 @@ export class BridgeClient {
     if (!url) {
       if (quiet) return this.change("off", "");
       return this.change("unreachable", isSafari()
-        ? "Safari can't reach Togeda Bridge. Open Togeda Bridge, click “Trust for Safari…” once, then Connect again."
+        ? "Safari can't reach Togeda Bridge. Is it running? If it is and its window shows “Set up Safari”, click that once, then Connect again."
         : "Can't reach Togeda Bridge. Is it running? If your browser asked about apps on this device, allow it.");
     }
     this.url = url;
