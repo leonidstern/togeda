@@ -5,7 +5,7 @@
 
 import { TRACK } from "../../palette";
 import type { Media, MediaInfo } from "../media";
-import { PPQ, type Fades, type FxSlot, type ImportLane, type ImportSpec, type ImportTrack, type Model } from "../model";
+import { PPQ, type Fades, type ImportFx, type ImportLane, type ImportSpec, type ImportTrack, type Model } from "../model";
 import { readDawproject, type PlanAuto } from "./read";
 
 export type ImportReport = { file: string; app: string; imported: string[]; changed: string[]; skipped: string[] };
@@ -109,7 +109,7 @@ export async function importDawproject(file: File, h: {
   let clipCount = 0, fxCount = 0, laneCount = 0;
   const index = new Map(plan.tracks.map((t, i) => [t.key, i]));
   const tracks: ImportTrack[] = plan.tracks.map((t, i) => {
-    const fx: FxSlot[] = t.fx.map((f) => ({ key: f.key, plugin: f.plugin, name: f.name, vendor: f.vendor, format: f.format, bypass: f.bypass, state: f.state, by: h.user }));
+    const fx: ImportFx[] = t.fx.map((f) => ({ key: f.key, plugin: f.plugin, name: f.name, vendor: f.vendor, format: f.format, bypass: f.bypass, state: f.state, by: h.user }));
     fxCount += fx.length;
     const out: ImportTrack["clips"] = [];
     for (const c of t.clips) {

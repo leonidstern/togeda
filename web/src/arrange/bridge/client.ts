@@ -7,7 +7,7 @@
 // https pages), so we try wss first; Chrome can fall back to ws.
 
 import type { DawArrange } from "../engine";
-import type { FxSlot, Model } from "../model";
+import type { FxParamInfo, FxSlot, Model } from "../model";
 import type { FromWorker, LinkStats, ToWorker } from "./worker";
 
 const PORT = 47800;
@@ -43,7 +43,9 @@ export class BridgeClient {
   bridgeStats: { cpu: number; tracks: { track: string; load: number; latency: number; backlog: number }[] } | null = null;
   traffic = { sentKBs: 0, recvKBs: 0 };
   /** Saves a plug-in's settings into the project (main.ts writes the model). */
-  onState: (track: string, key: string, plugin: string, data: string) => void = () => {};
+  onState: (track: string, key: string, plugin: string, data: string, params: (FxParamInfo & { v: number })[]) => void = () => {};
+  /** A parameter the plug-in changed itself (its window): main.ts writes the model. */
+  onParam: (track: string, key: string, id: string, v: number) => void = () => {};
   onChange: () => void = () => {};
 
   private worker: Worker | null = null;
@@ -51,6 +53,7 @@ export class BridgeClient {
   private sent = new Map<string, string>();  // track -> chain signature last sent
   private on = new Set<number>();            // links switched on in the engine
   private stateTimers = new Map<string, number>();
+  private values = new Map<string, Record<string, number>>(); // "track|key" -> parameter values the bridge has
   private mod: DawArrange | null = null;
 
   /** Call once the engine has loaded. */
@@ -161,14 +164,21 @@ export class BridgeClient {
         this.params.set(`${msg.track}|${msg.key}`, msg.list as Param[]);
         return this.onChange();
       case "param": {
-        const p = this.params.get(`${msg.track}|${msg.key}`)?.find((x) => x.i === msg.i);
+        const k = `${msg.track}|${msg.key}`;
+        const p = this.params.get(k)?.find((x) => x.i === msg.i);
         if (p) { p.v = Number(msg.v); p.text = String(msg.text); }
+        const id = String(msg.id ?? "");
+        if (id) {
+          (this.values.get(k) ?? this.values.set(k, {}).get(k)!)[id] = Number(msg.v);
+          this.onParam(String(msg.track), String(msg.key), id, Number(msg.v));
+        }
         return this.onChange();
       }
       case "dirty":
         return this.saveSoon(String(msg.track), String(msg.key));
       case "state":
-        return this.onState(String(msg.track), String(msg.key), String(msg.plugin), String(msg.data));
+        return this.onState(String(msg.track), String(msg.key), String(msg.plugin), String(msg.data),
+          Array.isArray(msg.params) ? (msg.params as (FxParamInfo & { v: number })[]) : []);
       case "editor": {
         const k = `${msg.track}|${msg.key}`;
         msg.open ? this.editors.add(k) : this.editors.delete(k);
@@ -199,8 +209,9 @@ export class BridgeClient {
       want.set(t.id, sig);
       if (this.sent.get(t.id) === sig) continue;
       this.send({ t: "chain", track: t.id, trackName: t.name, project, projectName, rate: 48000,
-        slots: t.fx.map((s: FxSlot) => ({ key: s.key, plugin: s.plugin, bypass: s.bypass, state: s.state, by: s.by })) });
+        slots: t.fx.map((s: FxSlot) => ({ key: s.key, plugin: s.plugin, bypass: s.bypass, state: s.state, by: s.by, params: s.params })) });
     }
+    this.syncValues(model);
     for (const id of this.sent.keys()) {
       if (want.has(id)) continue;
       this.send({ t: "unchain", track: id });
@@ -220,6 +231,28 @@ export class BridgeClient {
     }
     if (changed) this.post({ type: "links", tracks: Object.fromEntries(this.links) });
     this.syncLinks();
+  }
+
+  // Collaborators' parameter changes reach running plug-ins as they happen.
+  // A slot that has just started gets every value again (it may have loaded
+  // with values older than the project's).
+  private syncValues(model: Model) {
+    const running = new Set<string>();
+    for (const t of model.tracks()) {
+      const chain = this.chains.get(t.id);
+      for (const s of t.fx) {
+        const k = `${t.id}|${s.key}`;
+        if (chain?.slots.find((x) => x.key === s.key)?.status !== "ok") continue;
+        running.add(k);
+        const have = this.values.get(k) ?? this.values.set(k, {}).get(k)!;
+        for (const [id, v] of Object.entries(s.params)) {
+          if (have[id] !== undefined && Math.abs(have[id] - v) < 1e-6) continue;
+          have[id] = v;
+          this.send({ t: "set", track: t.id, key: s.key, id, v });
+        }
+      }
+    }
+    for (const k of this.values.keys()) if (!running.has(k)) this.values.delete(k);
   }
 
   /** The engine link a track plays through, or -1 to play its clips dry. */
@@ -246,10 +279,16 @@ export class BridgeClient {
   }
 
   requestParams(track: string, key: string) { this.send({ t: "params", track, key }); }
-  setParam(track: string, key: string, i: number, v: number) {
-    const p = this.params.get(`${track}|${key}`)?.find((x) => x.i === i);
-    if (p) p.v = v;
+  /** Returns the parameter's id, for the project. */
+  setParam(track: string, key: string, i: number, v: number): string | null {
+    const k = `${track}|${key}`;
+    const p = this.params.get(k)?.find((x) => x.i === i);
+    if (p) {
+      p.v = v;
+      (this.values.get(k) ?? this.values.set(k, {}).get(k)!)[p.id] = v;
+    }
     this.send({ t: "set", track, key, i, v });
+    return p?.id ?? null;
   }
   openEditor(track: string, key: string) { this.send({ t: "editor", track, key }); }
   rescan() { this.send({ t: "scan" }); }

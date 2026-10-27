@@ -19,16 +19,31 @@ export type Fades = [number, number, FadeShape, FadeShape];
 
 export type Lane = { id: string; name: string; by: string; src: string; n: number };
 /**
- * One insert on a track, run by DAW Bridge (bridge/). The chain is the track
- * key `fx`, top to bottom, written whole (last writer wins). `state` is the
- * plug-in's own settings blob, base64, capped at MAX_FX_STATE; `by` is who
- * saved it last, which the bridge shows before it loads the plug-in.
+ * One insert on a track, run by DAW Bridge (bridge/). Each slot is its own
+ * map under the track key `fx:<key>`, so two people inserting, bypassing,
+ * moving or tweaking plug-ins on one track never overwrite each other: every
+ * field merges on its own (last writer wins per field). `pos` orders the
+ * chain (a move picks a number between its new neighbours); a removed slot
+ * keeps its map with `deleted` set, so a concurrent edit can't bring it back.
+ * Parameter values are fields `p:<param id>` (normalised 0..1), written as
+ * they change; `state` is the plug-in's own settings blob, base64, capped at
+ * MAX_FX_STATE, saved after a quiet moment. The bridge loads the blob and
+ * then the values on top, so two people tweaking different knobs both win
+ * even though one blob overwrites the other. `info` keeps parameter names
+ * and shown values for people without the plug-in. `by` is who changed it
+ * last, which the bridge shows before it loads the plug-in. Projects saved
+ * before this hold the whole chain under `fx`; the first edit moves it.
  */
 export type FxSlot = {
   key: string; plugin: string; name: string; vendor: string; format: string;
-  bypass: boolean; state: string | null; by: string;
+  bypass: boolean; state: string | null; by: string; pos: number;
+  params: Record<string, number>; info: FxParamInfo[] | null;
 };
-export const MAX_FX_STATE = 1_400_000; // base64 chars, about 1 MB
+export type FxParamInfo = { id: string; name: string; unit: string; text: string };
+// base64 chars, 180 KB of settings: one doc update has to fit the relay's
+// 256 KiB message cap (CD-50), and the DAWproject importer uses the same cap.
+export const MAX_FX_STATE = 240_000;
+export const MAX_FX_INFO = 512;        // parameters kept with names
 export type Track = {
   id: string; name: string; color: number; volumeDb: number; pan: number; mute: boolean;
   lanes: Lane[]; comp: Record<string, string>; fx: FxSlot[];
@@ -46,9 +61,10 @@ export type Marker = { id: string; tick: number; name: string };
  */
 export type ImportLane = { target: string; meta: Record<string, unknown>; points: [number, number, number][] };
 /** What a DAWproject import writes (dawproject/apply.ts). Sends name their return by index into `tracks`. */
+export type ImportFx = Pick<FxSlot, "key" | "plugin" | "name" | "vendor" | "format" | "bypass" | "state" | "by">;
 export type ImportTrack = {
   kind: "audio" | "return"; name: string; color: number; volumeDb: number; pan: number; mute: boolean;
-  fx: FxSlot[];
+  fx: ImportFx[];
   sends: { to: number; db: number; pre: boolean }[];
   clips: { tick: number; blob: string; frames: number; offset: number; name: string; fades: Fades | null }[];
   auto: ImportLane[];
@@ -112,7 +128,7 @@ export class Model {
           id: n.id, name: (d.get("name") as string) ?? "Track", color: (d.get("color") as number) ?? 0,
           volumeDb: (d.get("volumeDb") as number) ?? 0, pan: (d.get("pan") as number) ?? 0,
           mute: !!d.get("mute"), lanes, comp,
-          fx: Array.isArray(d.get("fx")) ? (d.get("fx") as FxSlot[]) : [],
+          fx: readFx(d),
         };
       });
   }
@@ -220,11 +236,87 @@ export class Model {
     node.data.set("volumeDb", db);
     this.doc.commit();
   }
-  setFx(trackId: string, fx: FxSlot[]) {
+  // ---------- Plug-in slots (see FxSlot) ----------
+
+  private fxNode(trackId: string): LoroMap | undefined {
     const node = this.trackNode(trackId);
-    if (!node) return;
-    node.data.set("fx", fx.map((s) => ({ ...s, state: s.state && s.state.length <= MAX_FX_STATE ? s.state : null })));
+    if (!node) return undefined;
+    // Older projects: the whole chain in one value. Move it to slot maps.
+    const legacy = node.data.get("fx");
+    if (Array.isArray(legacy)) {
+      (legacy as Omit<FxSlot, "pos" | "params" | "info">[]).forEach((s, i) => {
+        if (node.data.get(`fx:${s.key}`)) return;
+        const m = node.data.setContainer(`fx:${s.key}`, new LoroMap());
+        for (const [k, v] of Object.entries({ ...s, pos: i })) if (k !== "key") m.set(k, v as never);
+      });
+      node.data.delete("fx");
+    }
+    return node.data;
+  }
+  private fxSlot(trackId: string, key: string): LoroMap | undefined {
+    const m = this.fxNode(trackId)?.get(`fx:${key}`);
+    return m instanceof LoroMap && !m.get("deleted") ? m : undefined;
+  }
+  addFx(trackId: string, slot: Pick<FxSlot, "key" | "plugin" | "name" | "vendor" | "format">, commit = true) {
+    const data = this.fxNode(trackId);
+    if (!data) return;
+    const pos = Math.max(-1, ...readFx(data).map((s) => s.pos)) + 1;
+    const m = data.setContainer(`fx:${slot.key}`, new LoroMap());
+    for (const [k, v] of Object.entries({ plugin: slot.plugin, name: slot.name, vendor: slot.vendor, format: slot.format,
+      bypass: false, pos, by: this.user })) m.set(k, v as never);
+    if (commit) this.doc.commit();
+  }
+  removeFx(trackId: string, key: string) {
+    const m = this.fxSlot(trackId, key);
+    if (!m) return;
+    m.set("deleted", { by: this.user, at: Date.now() });
     this.doc.commit();
+  }
+  setFxBypass(trackId: string, key: string, bypass: boolean) {
+    const m = this.fxSlot(trackId, key);
+    if (!m) return;
+    m.set("bypass", bypass);
+    this.doc.commit();
+  }
+  /** Moves a slot one place up (-1) or down (+1). */
+  moveFx(trackId: string, key: string, dir: -1 | 1) {
+    const data = this.fxNode(trackId);
+    const m = this.fxSlot(trackId, key);
+    if (!data || !m) return;
+    const fx = readFx(data);
+    const i = fx.findIndex((s) => s.key === key), j = i + dir;
+    if (i < 0 || j < 0 || j >= fx.length) return;
+    const far = fx[j + dir]?.pos ?? fx[j].pos + dir;
+    m.set("pos", (fx[j].pos + far) / 2);
+    this.doc.commit();
+  }
+  /** One parameter, as it changes. `commit` false while a drag goes on. */
+  setFxParam(trackId: string, key: string, paramId: string, v: number, commit = true) {
+    const m = this.fxSlot(trackId, key);
+    if (!m || !paramId) return;
+    const k = `p:${paramId}`;
+    if (Math.abs(((m.get(k) as number) ?? -1) - v) < 1e-6) return;
+    m.set(k, v);
+    if (m.get("by") !== this.user) m.set("by", this.user);
+    if (commit) this.doc.commit();
+  }
+  /**
+   * The plug-in's settings blob and its parameters' names and shown values.
+   * A blob over MAX_FX_STATE isn't saved (the last one that fit stays);
+   * parameter values still are. Returns false then, so the page can say so.
+   */
+  setFxState(trackId: string, key: string, plugin: string, state: string, params: (FxParamInfo & { v: number })[]): boolean {
+    const m = this.fxSlot(trackId, key);
+    if (!m || m.get("plugin") !== plugin) return true;
+    const fits = state.length <= MAX_FX_STATE;
+    const blob = fits ? state : ((m.get("state") as string) ?? null);
+    const info = params.slice(0, MAX_FX_INFO).map(({ id, name, unit, text }) => ({ id, name, unit, text }));
+    if (m.get("state") === blob && JSON.stringify(m.get("info") ?? null) === JSON.stringify(info)) return fits;
+    m.set("state", blob);
+    m.set("info", info);
+    m.set("by", this.user);
+    this.doc.commit();
+    return fits;
   }
   /** Moves a track before another one, or after the last one when `before` is null. */
   moveTrack(id: string, before: string | null) {
@@ -433,9 +525,13 @@ export class Model {
       const d = node.data;
       for (const [k, v] of Object.entries({ kind: t.kind, name: t.name.slice(0, 64), color: t.color, volumeDb: t.volumeDb, pan: t.pan, mute: t.mute })) d.set(k, v);
       if (t.fx.length) {
-        const fx = t.fx.map((f) => ({ ...f, state: f.state && f.state.length <= MAX_FX_STATE ? f.state : null }));
-        d.set("fx", fx);
-        grow(fx.reduce((n, f) => n + 200 + (f.state?.length ?? 0), 0));
+        t.fx.forEach((f, pos) => {
+          const state = f.state && f.state.length <= MAX_FX_STATE ? f.state : null;
+          const m = d.setContainer(`fx:${f.key}`, new LoroMap());
+          for (const [k, v] of Object.entries({ plugin: f.plugin, name: f.name, vendor: f.vendor, format: f.format,
+            bypass: f.bypass, pos, by: f.by, state })) m.set(k, v as never);
+          grow(200 + (state?.length ?? 0));
+        });
       }
       grow(200);
       return { id: node.id, d };
@@ -465,4 +561,26 @@ export class Model {
     this.meta.set("bpm", Math.min(999, Math.max(20, bpm)));
     this.doc.commit();
   }
+}
+
+/** A track's slots in chain order (see FxSlot), from slot maps or the older whole-chain value. */
+function readFx(d: LoroMap): FxSlot[] {
+  const out: FxSlot[] = [];
+  for (const k of d.keys()) {
+    if (!k.startsWith("fx:")) continue;
+    const m = d.get(k);
+    if (!(m instanceof LoroMap) || m.get("deleted")) continue;
+    const params: Record<string, number> = {};
+    for (const pk of m.keys()) if (pk.startsWith("p:")) params[pk.slice(2)] = m.get(pk) as number;
+    out.push({
+      key: k.slice(3), plugin: (m.get("plugin") as string) ?? "", name: (m.get("name") as string) ?? "",
+      vendor: (m.get("vendor") as string) ?? "", format: (m.get("format") as string) ?? "",
+      bypass: !!m.get("bypass"), state: (m.get("state") as string) ?? null, by: (m.get("by") as string) ?? "",
+      pos: (m.get("pos") as number) ?? 0, params, info: (m.get("info") as FxParamInfo[]) ?? null,
+    });
+  }
+  const legacy = d.get("fx");
+  if (!out.length && Array.isArray(legacy))
+    return (legacy as Omit<FxSlot, "pos" | "params" | "info">[]).map((s, i) => ({ ...s, pos: i, params: {}, info: null }));
+  return out.sort((a, b) => a.pos - b.pos || (a.key < b.key ? -1 : 1));
 }

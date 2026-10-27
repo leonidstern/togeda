@@ -23,12 +23,17 @@ struct Slot {
     std::string pluginId;
     std::string name;
     std::shared_ptr<Plugin> plugin;
+    std::vector<std::string> paramIds;  // index -> stable id (main thread)
     std::atomic<bool> bypass{false};
     // Chain thread state. A bypassed slot still delays by its latency, so
     // the chain's latency (and the alignment) doesn't change on bypass.
     int latency = 0;
     std::vector<float> delay[2];
     size_t delayPos = 0;
+    // 1 = processing, 0 = bypassed; ramps between them so on/off doesn't click.
+    // Negative until the slot's first block.
+    float mix = -1;
+    std::vector<float> dry[2];
     ~Slot();
 };
 
