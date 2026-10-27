@@ -7,7 +7,7 @@
 // For now CanvasKit is driven from TypeScript; moving the drawing into
 // render.wasm (C++ against Skia) is a later step of ENG-101.
 
-import CanvasKitInit, { type Canvas, type CanvasKit, type Font, type Paint, type Path, type Surface } from "canvaskit-wasm";
+import CanvasKitInit, { type Canvas, type CanvasKit, type Font, type GrDirectContext, type Paint, type Path, type Surface } from "canvaskit-wasm";
 import ckWasm from "canvaskit-wasm/bin/canvaskit.wasm?url";
 import { C } from "../palette";
 
@@ -51,6 +51,9 @@ const hex = (ck: CanvasKit, c: string, a = 1) => {
 
 export class ArrangeCanvas {
   private surface: Surface | null = null;
+  /** One GL context for the canvas's life; each resize makes only a new surface. */
+  private gr: GrDirectContext | null = null;
+  private noGl = false;
   private paint: Paint;
   private font: Font;
   private smallFont: Font;
@@ -79,7 +82,14 @@ export class ArrangeCanvas {
     this.el.style.width = `${width}px`;
     this.el.style.height = `${height}px`;
     this.surface?.delete();
-    this.surface = this.ck.MakeWebGLCanvasSurface(this.el) ?? this.ck.MakeSWCanvasSurface(this.el);
+    this.surface = null;
+    if (!this.gr && !this.noGl) {
+      const gl = this.ck.GetWebGLContext(this.el);
+      this.gr = gl ? this.ck.MakeWebGLContext(gl) : null;
+      this.noGl = !this.gr;
+    }
+    this.surface = (this.gr && this.ck.MakeOnScreenGLSurface(this.gr, this.el.width, this.el.height, this.ck.ColorSpace.SRGB))
+      ?? this.ck.MakeSWCanvasSurface(this.el);
   }
 
   // ---------- Hit testing (ENG-107) ----------
