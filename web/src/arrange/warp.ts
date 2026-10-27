@@ -8,7 +8,8 @@
 // (`live`, engine/include/daw/stream.h) rendered by the engine's workers
 // ahead of the playhead, so the change is heard at once; other modes keep
 // playing the last render they had. The worker also finds each file's
-// transients, which the Clip View draws and snaps markers to.
+// transients, which the Clip View draws and snaps markers to, and a song's
+// beats for Auto-Warp.
 
 import type { Warp, WarpMode } from "./model";
 import type { Media } from "./media";
@@ -43,6 +44,9 @@ function mapPoints(job: Job, frames: number): number[] {
   return fs.flatMap((f) => [at(f), f]);
 }
 
+/** A song's beats (source frames), its tempo, which beat starts a bar, and how sure (over 2 is clear). */
+export type BeatGrid = { beats: Uint32Array; bpm: number; downbeat: number; confidence: number };
+
 /** What a live stream of a clip's wanted render needs (Complex only). */
 export type LiveWarp = { key: string; at: (srcFrame: number) => number; points: (frames: number) => number[];
   transpose: number; formants: boolean; ready: boolean };
@@ -58,6 +62,8 @@ export class Warps {
   private failed = new Set<string>();
   private onsetsOf = new Map<string, Uint32Array>();
   private onsetQueue: string[] = [];
+  private beatsOf = new Map<string, Promise<BeatGrid | null>>();
+  private beatQueue: { blob: string; done: (g: BeatGrid | null) => void }[] = [];
   /** Called when a file's transients arrive (the Clip View redraws). */
   onOnsets: () => void = () => {};
 
@@ -143,6 +149,21 @@ export class Warps {
     return null;
   }
 
+  /** A file's beats in 4/4 (asks the worker the first time); null when it has none. */
+  beats(media: Media, blob: string): Promise<BeatGrid | null> {
+    let got = this.beatsOf.get(blob);
+    if (!got) {
+      got = (async () => {
+        if (!media.get(blob)) await media.ensure(blob);
+        if (!media.get(blob)) return null;
+        return new Promise<BeatGrid | null>((done) => { this.beatQueue.push({ blob, done }); this.next(media); });
+      })();
+      this.beatsOf.set(blob, got);
+      void got.then((g) => { if (!g) this.beatsOf.delete(blob); });
+    }
+    return got;
+  }
+
   private request(media: Media, job: Job) {
     if (this.failed.has(job.key) || this.busy === job.key || this.queue.some((j) => j.key === job.key)) return;
     if (!media.get(job.blob)) { void media.ensure(job.blob); return; } // asked again once the source arrives
@@ -194,6 +215,21 @@ export class Warps {
         this.busy = null;
         this.onsetsOf.set(blob, e.data.onsets ?? new Uint32Array(0));
         this.onOnsets();
+        this.next(media);
+      };
+      return;
+    }
+    const want = this.beatQueue.shift();
+    if (want) {
+      const src = media.get(want.blob);
+      if (!src) { want.done(null); this.next(media); return; }
+      this.busy = `beats:${want.blob}`;
+      const channels = src.channels.map((ch) => ch.slice(0, src.frames));
+      this.post({ kind: "beats", key: want.blob, channels, rate: RATE, perBar: 4 }, channels.map((c) => c.buffer));
+      this.worker!.onmessage = (e: MessageEvent<BeatGrid & { key: string; beats: Uint32Array | null }>) => {
+        this.busy = null;
+        const { beats, bpm, downbeat, confidence } = e.data;
+        want.done(beats?.length ? { beats, bpm, downbeat, confidence } : null);
         this.next(media);
       };
       return;
