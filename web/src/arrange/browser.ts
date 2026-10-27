@@ -19,6 +19,7 @@ export const DRAG = {
   library: "application/x-daw-library", // LibraryFile JSON: from another project
   place: "application/x-daw-place",     // a file in a pinned folder: its key in placeFiles
   plugin: "application/x-daw-plugin",   // a DAW Bridge plug-in id
+  fx: "application/x-daw-fx",           // a plug-in slot dragged within Track View: "track|key"
 };
 
 const time = (frames: number) => {

@@ -147,5 +147,5 @@ export function Pan({ id, pan }: { id: string; pan: number }) {
   );
 }
 
-export const panLabel = "panv w-[26px] text-text2 text-[10px]";
-export const dbLabel = "db w-[46px] text-right text-text2 text-[10px]";
+export const panLabel = "panv w-[26px] flex-none text-text2 text-[10px] tabular-nums whitespace-nowrap";
+export const dbLabel = "db w-[46px] flex-none text-right text-text2 text-[10px] tabular-nums whitespace-nowrap";

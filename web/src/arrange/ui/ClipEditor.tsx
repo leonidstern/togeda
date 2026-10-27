@@ -34,6 +34,9 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
   const grab = useRef<{ kind: Grab; moved: boolean } | null>(null);
   const base = useRef<{ key: string; canvas: HTMLCanvasElement } | null>(null);
 
+  // A committed draft stays drawn until the model hands back the new clip, so
+  // the handle doesn't spring back for a frame on release.
+  useEffect(() => { if (!grab.current) setDraft({}); }, [clip]);
   const span = draft.span ?? clip.span;
   const audio = clip.blob ? media.get(clip.blob) : undefined;
   const fades = draft.fades ?? fadesOf(clip, audio?.frames);
@@ -291,7 +294,6 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
     if (draft.span) model.placeClips([{ id: clip.id, span: draft.span }]);
     if (draft.fades) model.setClip(clip.id, { fades: draft.fades });
     if (draft.gainDb !== undefined) model.setClip(clip.id, { gainDb: draft.gainDb });
-    setDraft({});
   }
 
   function onDouble(ev: React.MouseEvent) {

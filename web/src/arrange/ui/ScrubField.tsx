@@ -83,13 +83,12 @@ export function ScrubField({ id, label, value, digits, min, max, step, fine, dis
         const up = () => {
           end();
           if (moved) commit(clamp(acc));
-          else { el.focus(); el.select(); }
+          else { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } // a caret, no selected text (Leo 2026-10-27)
         };
         el.addEventListener("pointermove", move);
         el.addEventListener("pointerup", up);
         el.addEventListener("pointercancel", end);
       }}
-      onFocus={(e) => e.currentTarget.select() /* the text stays the live value until something is typed (N2) */}
       onChange={(e) => { setText(e.target.value); setLive(null); clearTimeout(timer.current); }}
       onBlur={() => {
         // From the ref: Esc clears it just before it blurs.

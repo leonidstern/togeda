@@ -16,10 +16,12 @@ const URLS = [`wss://127.0.0.1:${PORT}/v1`, `ws://127.0.0.1:${PORT}/v1`];
 const LINKS = 16;              // daw::kBridgeLinks
 const STORE = "daw.bridge";    // pairing for this origin: { id, token }
 
-export type PluginInfo = { id: string; format: string; name: string; vendor: string; version: string; category: string };
+/** tags: what the plug-in says it is ("Fx|EQ", "audio-effect|delay"), "|" between. */
+export type PluginInfo = { id: string; format: string; name: string; vendor: string; version: string; category: string; tags?: string };
 export type SlotStatus = { key: string; plugin: string; name?: string; status: string; error?: string; warning?: string;
   latency?: number; editor?: boolean };
-export type Param = { i: number; id: string; name: string; unit: string; v: number; text: string; steps: number };
+/** def: the default, 0..1, when the plug-in says. */
+export type Param = { i: number; id: string; name: string; unit: string; v: number; text: string; steps: number; def?: number };
 export type BridgeState = "off" | "connecting" | "unreachable" | "pairing" | "ready";
 export type BridgePlace = { id: string; name: string };
 export type BridgeEntry = { name: string; dir?: boolean; size?: number };
@@ -76,8 +78,10 @@ export class BridgeClient {
     this.onChange();
   }
 
-  /** Looks for the bridge; pairs if this browser is already known to it. */
-  async connect() {
+  /** Looks for the bridge; pairs if this browser is already known to it.
+   *  quiet: the page's own reconnect on load, which stays off without a
+   *  message when DAW Bridge isn't running. */
+  async connect(quiet = false) {
     if (!this.mod) return this.change("unreachable", "The audio engine hasn't loaded.");
     this.change("connecting", "");
     // A first socket on the page: Chrome shows its local-network prompt for
@@ -87,6 +91,7 @@ export class BridgeClient {
       if (await probe(u)) { url = u; break; }
     }
     if (!url) {
+      if (quiet) return this.change("off", "");
       return this.change("unreachable", isSafari()
         ? "Safari can't reach DAW Bridge. Open DAW Bridge, click “Trust for Safari…” once, then Connect again."
         : "Can't reach DAW Bridge. Is it running? If your browser asked about apps on this device, allow it.");
@@ -181,7 +186,8 @@ export class BridgeClient {
         const p = this.params.get(k)?.find((x) => x.i === msg.i);
         if (p) { p.v = msg.v; p.text = msg.text; }
         const id = msg.id ?? "";
-        if (id) {
+        // An echo of our own "set": its text only, the value is already ours.
+        if (id && !msg.echo) {
           (this.values.get(k) ?? this.values.set(k, {}).get(k)!)[id] = msg.v;
           this.onParam(msg.track, msg.key, id, msg.v);
         }

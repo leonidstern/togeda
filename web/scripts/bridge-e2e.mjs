@@ -33,7 +33,7 @@ const run = (cmd, env) => {
 };
 process.on("exit", () => procs.forEach((p) => p.kill()));
 run(RELAY_BIN, { PORT, SUPABASE_URL: "" });
-run(BRIDGE_BIN, { DAW_BRIDGE_DATA: mkdtempSync(join(tmpdir(), "bridge-")), DAW_BRIDGE_CODE: CODE, DAW_BRIDGE_APPROVE: "1",
+run(BRIDGE_BIN, { DAW_BRIDGE_DATA: mkdtempSync(join(tmpdir(), "bridge-")), DAW_BRIDGE_CODE: CODE,
   DAW_BRIDGE_FORMATS: "test", DAW_BRIDGE_ORIGINS: new URL(APP).origin });
 await sleep(1000);
 
@@ -98,7 +98,19 @@ await sleep(400);
 const loud = await peak();
 const gainKey = await page.evaluate((id) => __arrange.model.tracks().find((t) => t.id === id).fx[1].key, drums);
 await page.click(`[data-fx-slot="${gainKey}"] .nm`);
-ok("parameters load", await until(() => document.querySelectorAll(".fx-p").length > 0));
+ok("parameters load", await until(() => document.querySelectorAll(".fx-k [role=slider]").length > 0));
+// The wheel over a knob moves it without a click first (as in Live), and the
+// plug-in's own text for the new value comes back.
+const knob = page.locator(`[data-fx-slot="${gainKey}"] .fx-k [role=slider]`).first();
+const before = await knob.getAttribute("aria-valuetext");
+await knob.hover();
+await page.mouse.wheel(0, -120);
+ok("the wheel turns a knob and shows the plug-in's text", await until((args) => {
+  const el = document.querySelector(`[data-fx-slot="${args.key}"] .fx-k [role=slider]`);
+  return el && el.getAttribute("aria-valuetext") !== args.before;
+}, { key: gainKey, before }), `${before} -> ${await knob.getAttribute("aria-valuetext")}`);
+if (SHOTS) await page.screenshot({ path: join(SHOTS, "plugins-knobs.png") });
+await sleep(600); // the wheel move is written to the project 400 ms after the last notch
 await page.evaluate((args) => __arrange.bridge.setParam(args.id, args.key, 0, 0), { id: drums, key: gainKey });
 await sleep(800);
 const quiet = await peak();
@@ -111,6 +123,12 @@ ok("saves the plug-in's settings in the project", await until((args) => {
 }, { id: drums, key: gainKey }, 6000));
 
 await page.click("#stop");
+
+// A reload reconnects to the paired bridge by itself: no Connect click, no code.
+await page.reload();
+await page.waitForFunction(() => window.__arrange?.status().text === "Saved", null, { timeout: 20000 });
+ok("reconnects after a reload without asking", await until(() => __arrange.bridge.state === "ready", null, 10000),
+  await page.evaluate(() => `${__arrange.bridge.state} ${__arrange.bridge.message}`));
 await browser.close();
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);

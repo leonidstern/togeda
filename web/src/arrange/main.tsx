@@ -122,6 +122,8 @@ let drag: null | {
 } | {
   kind: "comp"; track: string; lane: string; tick0: number; s: number; e: number; moved: boolean; // swipe over a take
   prev: Map<string, string | null>; // section → its choice before the swipe, for Esc
+} | {
+  kind: "height"; id: string | null; h0: number; y0: number; last: number; // a track's bottom edge (Alt: every track)
 } = null;
 let collab: Collab | null = null;
 let exporting: ExportContext | null = null;
@@ -315,7 +317,7 @@ function buildScene(): Scene {
     const w = c.blob ? media.wave(c.blob) : undefined;
     if (!w) return null;
     return { peaks: w.peaks, perPeak: w.perPeak, frameAtS: c.span.o + model.ticksToFrames(s - c.span.s),
-      framesPerTick: model.ticksToFrames(PPQ) / PPQ, gain: dbToGain(c.gainDb) };
+      framesPerTick: model.ticksToFrames(PPQ) / PPQ, gain: dbToGain(c.gainDb), pcm: media.get(c.blob!)?.channels };
   };
   const usedBy = new Map<string, { s: number; e: number; label: string }[]>();
   for (const t of tracks) {
@@ -396,7 +398,7 @@ const view = (): View => ({ pxPerTick: st.pxPerTick, scrollTick: st.scrollTick, 
 
 // ---------- Helpers for the panels ----------
 
-// A plug-in on the track isn't running (bridge off, not installed, waiting for approval).
+// A plug-in on the track isn't running (bridge off, not installed, still loading).
 function fxTrouble(t: Track): boolean {
   if (!t.fx.length) return false;
   const c = bridge.chains.get(t.id);
@@ -619,7 +621,8 @@ function recordSource(trackId: string): string | null {
   return from && from !== trackId && model.track(from) ? from : null;
 }
 // Track heights are this browser's view, kept per project (C5): drag a
-// header's bottom edge (Option/Alt for every track), or Taller/Shorter Tracks.
+// header's or the timeline's line under a track (Option/Alt for every track),
+// or Taller/Shorter Tracks. A double-click on the line resets it.
 const TRACK_MIN_H = 36, TRACK_MAX_H = 200;
 const HEIGHTS_KEY = `daw.heights.${project}`;
 function setTrackHeight(id: string | null, h: number, commit: boolean) {
@@ -798,6 +801,14 @@ canvasEl.addEventListener("pointerdown", (ev) => {
     return;
   }
   if (ev.button !== 0 || (isMac && ev.ctrlKey)) return; // right button or Ctrl-click: the context menu
+  const edge = heightEdge(y);
+  if (edge) {
+    ev.preventDefault();
+    drag = { kind: "height", id: ev.altKey ? null : edge.trackId, h0: edge.h, y0: y, last: edge.h };
+    canvasEl.setPointerCapture(ev.pointerId);
+    dragStarted(cancelDrag);
+    return;
+  }
   const h = canvas.hit(scene, view(), x, y);
   if (h.area === "bars") {
     // On a loop edge the other edge stays put; inside the loop the whole loop moves (C6).
@@ -863,7 +874,13 @@ function focusSection(trackId: string, tick: number) {
   if (sec) st.takeFocus = { track: trackId, section: sec.key };
 }
 
-let hoverEdge = false;
+let hoverEdge = false, hoverHeight = false;
+/** The track whose bottom edge is under the pointer, as in Live the line between tracks resizes the one above. */
+function heightEdge(y: number): Row | null {
+  if (y < RULER_H) return null;
+  const cy = y - RULER_H + st.scrollY;
+  return rows.find((r) => r.kind === "track" && Math.abs(cy - (r.y + r.h)) <= 3) ?? null;
+}
 /** Which loop edge is under the pointer in the bar strip, if any. */
 function loopEdge(x: number): "s" | "e" | null {
   const L = st.loop;
@@ -872,7 +889,7 @@ function loopEdge(x: number): "s" | "e" | null {
   return Math.abs(x - px(L.s)) <= 5 ? "s" : Math.abs(x - px(L.e)) <= 5 ? "e" : null;
 }
 function setCursor() {
-  canvasEl.style.cursor = drag?.kind === "pan" ? "grabbing" : space ? "grab" : collab?.commentMode ? "crosshair" : hoverEdge ? "ew-resize" : "default";
+  canvasEl.style.cursor = drag?.kind === "pan" ? "grabbing" : space ? "grab" : collab?.commentMode ? "crosshair" : drag?.kind === "height" || hoverHeight ? "ns-resize" : hoverEdge ? "ew-resize" : "default";
 }
 
 canvasEl.addEventListener("pointermove", (ev) => {
@@ -883,7 +900,9 @@ canvasEl.addEventListener("pointermove", (ev) => {
     if (engine.playing()) followPaused = true;
     return;
   }
+  if (drag?.kind === "height") { drag.last = drag.h0 + y - drag.y0; setTrackHeight(drag.id, drag.last, false); return; }
   const h = canvas.hit(scene, view(), x, y);
+  hoverHeight = !drag && !space && !collab?.commentMode && !!heightEdge(y);
   if (h.area === "lane" && h.row !== null) sync.setPresence({ cursor: [Math.round(h.tick), rows[h.row].key] });
   hoverEdge = (h.area === "lane" && !!h.clip?.editable && (h.part === "left" || h.part === "right")) || (h.area === "bars" && !!loopEdge(x));
   setCursor();
@@ -987,6 +1006,7 @@ function cancelDrag() {
   else if (d.kind === "loop") { st.loop = d.loop0; applyLoop(); }
   else if (d.kind === "marquee") { $("#marquee").hidden = true; select(d.base); }
   else if (d.kind === "comp") { for (const [sec, lane] of d.prev) model.chooseTake(d.track, sec, lane, false); doc.commit(); }
+  else if (d.kind === "height") setTrackHeight(d.id, d.h0, true);
   else { sync.setPresence({ drag: null }); scene = buildScene(); }
   setCursor();
   invalidate();
@@ -998,6 +1018,7 @@ canvasEl.addEventListener("pointerup", () => {
   dragEnded();
   if (!d) return;
   if (d.kind === "pan") { setCursor(); return; }
+  if (d.kind === "height") { setTrackHeight(d.id, d.last, true); setCursor(); return; }
   if (d.kind === "marquee") {
     $("#marquee").hidden = true;
     if (!d.moved) locate(snap(d.tick0, d.free));
@@ -1029,6 +1050,8 @@ canvasEl.addEventListener("pointerleave", () => sync.setPresence({ cursor: null 
 
 canvasEl.addEventListener("dblclick", (ev) => {
   const { x, y } = local(ev);
+  const edge = heightEdge(y);
+  if (edge) { setTrackHeight(ev.altKey ? null : edge.trackId, TRACK_H, true); return; }
   const h = canvas.hit(scene, view(), x, y);
   if (!canEdit()) return;
   // A take lane: use this take in the section under the pointer (the Takes list left the bottom panel, Leo 2026-10-27).
@@ -1051,9 +1074,11 @@ canvasEl.addEventListener("wheel", (ev) => {
   ev.preventDefault();
   if (ev.ctrlKey || ev.metaKey || ev.altKey) { // pinch, Cmd+wheel (PUX-75) or Option+wheel (Logic): zoom at the pointer
     const { x } = local(ev);
-    // A mouse notch (about 100 px) zooms 1.28x; a pinch's small steps stay smooth.
+    // A mouse notch zooms 1.15x; a trackpad's many small steps (pinch or a
+    // modifier with two fingers) at most 1.03x each, as in Live (Leo 2026-10-27: too fast).
     const d = (ev.deltaY || ev.deltaX) * (ev.deltaMode === 1 ? 33 : 1);
-    zoomAt(x, Math.exp(-Math.max(-25, Math.min(25, d)) * 0.01));
+    const notch = ev.deltaMode === 1 || (Math.abs(d) >= 50 && Number.isInteger(d));
+    zoomAt(x, notch ? (d > 0 ? 1 / 1.15 : 1.15) : Math.exp(-Math.max(-10, Math.min(10, d)) * 0.003));
     return;
   }
   const dx = ev.shiftKey ? ev.deltaY : ev.deltaX;
@@ -1310,8 +1335,8 @@ commands.push(
   { id: "mixer", label: "Mixer", group: "Tracks", keys: ["Alt+M"], run: () => ctx.act.toggleMixer(), viewer: true },
   { id: "detail", label: "Clip View or Track View", group: "View", keys: ["Shift+Tab"], run: () => ctx.act.setDetail(st.fx && !st.mixer ? "clip" : "track"), viewer: true },
 
-  { id: "zoom-in", label: "Zoom In", group: "View", keys: ["Mod+=", "="], run: () => zoomAt(size.w / 2, 1.5), viewer: true },
-  { id: "zoom-out", label: "Zoom Out", group: "View", keys: ["Mod+-", "-"], run: () => zoomAt(size.w / 2, 1 / 1.5), viewer: true },
+  { id: "zoom-in", label: "Zoom In", group: "View", keys: ["Mod+=", "="], run: () => zoomAt(size.w / 2, 1.25), viewer: true },
+  { id: "zoom-out", label: "Zoom Out", group: "View", keys: ["Mod+-", "-"], run: () => zoomAt(size.w / 2, 1 / 1.25), viewer: true },
   { id: "zoom-sel", label: "Zoom to Selection", group: "View", keys: ["Z"], run: zoomToSelection, viewer: true },
   { id: "zoom-back", label: "Zoom Back", group: "View", keys: ["X"], run: zoomOut, viewer: true },
   { id: "fit", label: "Fit Song in Window", group: "View", keys: ["W"], run: fitSong, viewer: true },
@@ -1886,8 +1911,6 @@ bridge.onChange = () => {
   ui.bump();
   invalidate(false);
 };
-// A browser paired before reconnects by itself; the first time is the user's click.
-if (localStorage.getItem("daw.bridge") && model.allTracks().some((t) => t.fx.length)) void bridge.connect();
 
 // ---------- Canvas, engine, layout ----------
 
@@ -1896,6 +1919,9 @@ if (localStorage.getItem("daw.bridge") && model.allTracks().some((t) => t.fx.len
   engine.load().catch((e) => console.warn("engine", e)),
 ]);
 if (engine.module()) bridge.attach(engine.module()!);
+// A browser paired before reconnects by itself on every load (it needs the
+// engine, so after attach); the first time is the user's click.
+if (localStorage.getItem("daw.bridge")) void bridge.connect(true);
 canvas.onSettled = () => invalidate(false); // sharp waveforms once a zoom stops
 st.loading = false;
 

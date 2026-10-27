@@ -82,8 +82,9 @@ export function Seg({ className, children, ...p }: { className?: string; childre
 export const segItem = "h-seg border-0 rounded-[5px] text-text px-3 flex items-center justify-center";
 export const segOn = "bg-sel shadow-[0_1px_1px_rgba(0,0,0,0.3)]";
 
+// Focus shows as a lighter edge, not a blue ring (Leo 2026-10-27).
 export const fieldClass = "h-ctl border-0 rounded-md bg-lane text-text px-2 min-w-0 outline-none shadow-[inset_0_0_0_1px_var(--color-seg)] "
-  + "focus:shadow-[inset_0_0_0_1px_var(--color-accent),0_0_0_3px_color-mix(in_srgb,var(--color-accent)_40%,transparent)] disabled:opacity-40";
+  + "focus:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3)] disabled:opacity-40";
 
 export function Avatar({ name, color, size = 24, className, title, ring }: { name: string; color: string; size?: number; className?: string; title?: string; ring?: string }) {
   return (

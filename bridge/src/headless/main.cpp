@@ -1,11 +1,9 @@
 // daw-bridge-headless: the bridge without a window, for tests and CI.
-// Prompts are answered by the environment, so never use it day to day.
 //
 //   DAW_BRIDGE_DATA     data folder (default ./bridge-data)
 //   DAW_BRIDGE_PORT     port (default 47800)
 //   DAW_BRIDGE_ORIGINS  extra allowed origins, comma separated
 //   DAW_BRIDGE_CODE     fixed pairing code
-//   DAW_BRIDGE_APPROVE  1: allow every plug-in load; anything else: refuse
 //   DAW_BRIDGE_FORMATS  any of "au", "vst3", "clap", "test", comma separated
 //                       (default "au,vst3,clap" on macOS, "test" elsewhere)
 //   DAW_BRIDGE_VST3_PATH  extra folders with .vst3 bundles, colon separated
@@ -84,16 +82,9 @@ int main() {
     std::stringstream origins(env("DAW_BRIDGE_ORIGINS"));
     for (std::string item; std::getline(origins, item, ',');)
         if (!item.empty()) o.extraOrigins.push_back(item);
-    const bool approve = env("DAW_BRIDGE_APPROVE") == "1";
 
     Platform p;
     p.postMain = post;
-    p.askApproval = [approve](const ApprovalRequest& r, std::function<void(bool)> answer) {
-        std::printf("approval %s for %s in %s: %s\n", approve ? "granted" : "refused", r.pluginName.c_str(),
-                    r.projectName.c_str(), r.origin.c_str());
-        std::fflush(stdout);
-        post([answer, approve] { answer(approve); });
-    };
     p.changed = [] {};
     if (const std::string pick = env("DAW_BRIDGE_PICK"); !pick.empty())
         p.pickFolder = [pick](std::function<void(std::string)> done) { post([done, pick] { done(pick); }); };

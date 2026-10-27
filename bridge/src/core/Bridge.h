@@ -1,7 +1,7 @@
 // The bridge core: pairing and authentication, the plug-in catalogue, track
-// chains and their audio streams, local approval before any plug-in loads.
-// Platform code (mac/ or headless/) supplies the main thread, the approval
-// prompt and the plug-in hosts; everything here except the I/O callbacks runs
+// chains and their audio streams. Plug-ins load without a local prompt (Leo,
+// 2026-10-27): pairing is the trust step. Platform code (mac/ or headless/)
+// supplies the main thread and the plug-in hosts; everything here except the I/O callbacks runs
 // on that main thread.
 #pragma once
 
@@ -24,17 +24,9 @@
 
 namespace bridge {
 
-struct ApprovalRequest {
-    std::string origin, project, projectName;
-    std::string pluginId, pluginName, vendor;
-    std::string by;  // who last saved this plug-in's settings in the project
-};
-
 struct Platform {
     // Runs fn on the main thread, later.
     std::function<void(std::function<void()>)> postMain;
-    // Shows the local "Load plug-in?" prompt; answer on the main thread.
-    std::function<void(const ApprovalRequest&, std::function<void(bool allow)>)> askApproval;
     // Status changed (main thread), for the window.
     std::function<void()> changed;
     // Shows the folder dialog for Places; answers with the path, or "" when
@@ -106,13 +98,11 @@ private:
     void handle(const SessionPtr& s, const nlohmann::json& msg);
     void send(const Session& s, const nlohmann::json& msg) const;
     void applyChain(const SessionPtr& s, const std::string& track);
-    void askApproval(const SessionPtr& s, const ApprovalRequest& r, const std::string& track);
     void tick();
     void sendStats();
     void flushParams();
 
     bool originAllowed(const std::string& origin) const;
-    bool approved(const std::string& origin, const std::string& project, const std::string& plugin) const;
     void loadState();
     void saveState() const;
     std::vector<PluginDesc> catalog();
@@ -135,7 +125,6 @@ private:
         double created = 0;
     };
     std::vector<Pairing> pairings_;
-    std::map<std::string, std::set<std::string>> approvals_;  // origin|project -> plug-in ids
     std::set<std::string> hiddenFormats_;
     void sendPlugins(const Session& s);
     std::vector<Place> places_;

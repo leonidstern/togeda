@@ -133,9 +133,12 @@
   /* Focus ring only while someone moves through the controls with Tab or
      the arrow keys (html[data-kbd], set in ui/kit.tsx), as on the Mac. The
      browser and React Aria also count Escape or a shortcut as keyboard use,
-     so closing a menu with Escape lit up the button that opened it. */
-  :root[data-kbd] :focus-visible:not([data-rac]), :root[data-kbd] [data-rac][data-focus-visible] { outline: 2px solid color-mix(in srgb, var(--color-accent) 55%, transparent); outline-offset: 1px; }
-  :root:not([data-kbd]) :focus-visible { outline: none; }
+     so closing a menu with Escape lit up the button that opened it. Text
+     fields never get it: they show focus by a lighter edge and the caret
+     (Leo 2026-10-27). Pop-ups such as Snap count as buttons. */
+  :root[data-kbd] :is(:focus-visible:not([data-rac]), [data-rac][data-focus-visible]):not(input:not([type=checkbox], [type=radio], [type=range]), textarea) { outline: 2px solid color-mix(in srgb, var(--color-accent) 55%, transparent); outline-offset: 1px; }
+  :focus-visible { outline: none; }
+  ::selection { background: rgba(255, 255, 255, 0.22); }
 }
 
 @keyframes rec-blink { 50% { opacity: 0.35; } }
