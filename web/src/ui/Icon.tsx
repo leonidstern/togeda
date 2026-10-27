@@ -35,6 +35,7 @@ const GLYPHS = {
   wave: { body: <path d="M2 7v2M5 4.5v7M8 2v12M11 5v6M14 7v2" />, c: [8, 8], line: true },
   jam: { body: <><circle cx="5.5" cy="6" r="2.25" /><circle cx="11" cy="6" r="2.25" /><path d="M1.75 13c.4-2 1.9-3.25 3.75-3.25S8.85 11 9.25 13M8.5 10.3c.7-.4 1.5-.55 2.5-.55 1.85 0 3.35 1.25 3.75 3.25" /></>, c: [8.25, 8.38], line: true },
   plug: { body: <path d="M6 1.5v3.5M10 1.5v3.5M3.5 5h9v3a4.5 4.5 0 0 1-9 0zM8 12.5v2" />, c: [8, 8], line: true },
+  projects: { body: <><rect x="1.75" y="1.75" width="5.25" height="5.25" rx="1" /><rect x="9" y="1.75" width="5.25" height="5.25" rx="1" /><rect x="1.75" y="9" width="5.25" height="5.25" rx="1" /><rect x="9" y="9" width="5.25" height="5.25" rx="1" /></>, c: [8, 8], line: true },
   folder: { body: <path d="M1.75 4.5c0-.7.55-1.25 1.25-1.25h3l1.5 1.5h5.5c.7 0 1.25.55 1.25 1.25v6c0 .7-.55 1.25-1.25 1.25H3c-.7 0-1.25-.55-1.25-1.25z" />, c: [8, 8.25], line: true },
   mic: { body: <><rect x="5.75" y="1.75" width="4.5" height="8" rx="2.25" /><path d="M3.5 8a4.5 4.5 0 0 0 9 0M8 12.5v2" /></>, c: [8, 8.13], line: true },
   library: { body: <path d="M3 2.5v11M6.5 2.5v11M10 3l3 10.5" />, c: [8, 8], line: true },
