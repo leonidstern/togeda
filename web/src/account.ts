@@ -72,13 +72,6 @@ export async function signInWithGoogle(): Promise<string | null> {
   return error?.message ?? null;
 }
 
-export async function signInWithEmail(email: string): Promise<string | null> {
-  const sb = supabase();
-  if (!sb) return "Sign-in is not set up here.";
-  const { error } = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: location.href } });
-  return error?.message ?? null;
-}
-
 export async function signOut(): Promise<void> {
   store("session")?.removeItem("dev_user");
   await supabase()?.auth.signOut();

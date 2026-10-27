@@ -19,7 +19,7 @@ your own machine only, not in CI.
 | https://togeda-bridge.pages.dev | Togeda Bridge downloads and update feeds | Pages project `togeda-bridge` |
 | `*.up.railway.app` | api, relay, media-jobs | Railway project `daw-staging` |
 | `daw-staging-media.stern-54b.workers.dev` | Media edge (the only way to R2) | Cloudflare Worker |
-| | Postgres and sign-in (Google, email link) | Supabase project `daw-staging` (EU) |
+| | Postgres and sign-in (Google) | Supabase project `daw-staging` (EU) |
 
 Use the studio address: sign-in is set up for it, and a sign-in does not carry
 over to the `pages.dev` address.
