@@ -1,4 +1,5 @@
 #include "Server.h"
+#include "Util.h"
 
 #ifdef _WIN32
 #include <winsock2.h>
@@ -336,8 +337,12 @@ private:
         size_t pendingOff = 0;
         uint8_t buf[65536];
         bool sentClose = false;
+        double cpu = threadCpuMs();
 
         while (!dead_) {
+            const double now = threadCpuMs();
+            addNetCpuMs(now - cpu);
+            cpu = now;
             const bool wantWrite = pendingOff < pending.size();
             pollfd_t fds[2] = {{fd_, short(POLLIN | (wantWrite ? POLLOUT : 0)), 0}, {waker_.socket(), POLLIN, 0}};
             pollSockets(fds, waker_.socket() == kNoSocket ? 1 : 2, waker_.socket() == kNoSocket ? 20 : 500);
