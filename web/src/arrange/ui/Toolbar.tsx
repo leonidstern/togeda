@@ -11,6 +11,7 @@ import { Icon } from "../../ui/Icon";
 import { PEOPLE } from "../../palette";
 import { keyLabel } from "../keys";
 import { useApp } from "./ctx";
+import { homeUrl } from "../../account";
 import { ScrubField } from "./ScrubField";
 import { PPQ } from "../model";
 import { fmtBars, parseBars } from "../values";
@@ -28,11 +29,13 @@ export function Toolbar() {
   const file = useRef<HTMLInputElement>(null);
   const people: [string, { user: string; colorIdx: number }][] = [[sync.me, { user: sync.user, colorIdx: sync.colorIdx() }], ...app.others()];
   return (
-    <header id="toolbar" className="h-[52px] flex-none flex items-center gap-2 min-[1360px]:gap-3 px-3 bg-toolbar border-b border-line shadow-[inset_0_-1px_0_rgba(255,255,255,0.04)]">
+    <header id="toolbar" className="h-[52px] flex-none flex items-center gap-1.5 min-[1360px]:gap-3 px-2 min-[1360px]:px-3 bg-toolbar border-b border-line shadow-[inset_0_-1px_0_rgba(255,255,255,0.04)]">
       <Tool id="sidebar-toggle" aria-label="Show or hide the sidebar" className="!text-text2" onPress={act.toggleSidebar}>
         <Icon name="sidebar" size={20} />
       </Tool>
-      <div className="title flex flex-col w-40 min-w-12 shrink leading-[1.2]">
+      <div className="title flex flex-col w-40 min-w-[72px] shrink leading-[1.2]">
+        {/* Back to the projects list, as a breadcrumb over the name (Leo 2026-10-27). */}
+        <a id="all-projects" href={homeUrl()} className="text-[11px] text-text2 no-underline hover:text-text whitespace-nowrap w-fit">‹ Projects</a>
         <span id="project-name" className="font-medium whitespace-nowrap overflow-hidden text-ellipsis">{app.projectName()}</span>
       </div>
       <Seg role="group" aria-label="Transport">
