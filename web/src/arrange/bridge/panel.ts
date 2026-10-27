@@ -151,11 +151,10 @@ export function createPluginPanel(h: PanelHost) {
   let lastParamCommit = 0;
   const warned = new Set<string>(); // slots whose settings were too big to save, told once
 
-  function insert(p: PluginInfo) {
-    const t = h.track();
-    if (!t || !h.canEdit()) return;
+  function insert(p: PluginInfo, trackId = h.track()?.id) {
+    if (!trackId || !h.canEdit()) return;
     const key = newId();
-    h.model.addFx(t.id, { key, plugin: p.id, name: p.name, vendor: p.vendor, format: p.format });
+    h.model.addFx(trackId, { key, plugin: p.id, name: p.name, vendor: p.vendor, format: p.format });
     ui.slot = key;
     ui.adding = false;
     ui.search = "";
