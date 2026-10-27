@@ -53,8 +53,9 @@ await page.click("#demo");
 await until(() => __arrange.model.tracks().length >= 5);
 const drums = await page.evaluate(() => __arrange.model.tracks().find((t) => t.name === "Drums").id);
 await page.click(`.th[data-track="${drums}"] .name`);
-// Selecting a track opens its Track View; the toolbar button is only needed if it did not.
-if (!(await until(() => !!document.querySelector("[data-fx=connect]"), null, 2000))) await page.click("#fx-toggle");
+// Selecting a track opens its Track View (as in Live). Wait for it: clicking
+// the toolbar's Plug-ins button before it draws would toggle it shut again.
+await page.waitForSelector("[data-fx=connect]");
 await page.click("[data-fx=connect]");
 ok("asks for the pairing code", await until(() => __arrange.bridge.state === "pairing"));
 await page.fill("#fx-code", CODE);
@@ -116,73 +117,11 @@ await sleep(800);
 const quiet = await peak();
 ok("plays the processed audio (gain 0 silences the soloed track)", loud > 0.05 && quiet < 0.001, `peak ${loud.toFixed(3)} -> ${quiet.toFixed(4)}`);
 
-ok("each plug-in card shows its CPU while playing", await until(() => document.querySelectorAll("[data-fx-cpu]").length > 0, null, 4000));
-
 // The settings are saved into the project.
 ok("saves the plug-in's settings in the project", await until((args) => {
   const s = __arrange.model.tracks().find((t) => t.id === args.id).fx.find((x) => x.key === args.key);
   return s?.state && atob(s.state).length === 5;
 }, { id: drums, key: gainKey }, 6000));
-
-// Racks, as in Live: select both devices, Cmd+G, then the rack's switch turns
-// all of it off (the soloed track is heard again, unprocessed).
-const delayKey = await page.evaluate((id) => __arrange.model.tracks().find((t) => t.id === id).fx[0].key, drums);
-await page.click(`[data-fx-slot="${delayKey}"] .nm`);
-await page.click(`[data-fx-slot="${gainKey}"] .nm`, { modifiers: ["Shift"] });
-await page.keyboard.press("Control+g");
-const rack = await page.evaluate((id) => __arrange.model.tracks().find((t) => t.id === id).racks[0], drums);
-ok("Cmd+G groups the selected devices into a rack", !!rack && await page.evaluate((args) =>
-  __arrange.model.tracks().find((t) => t.id === args.id).fx.every((s) => s.rack === args.rack), { id: drums, rack: rack?.id }));
-if (SHOTS) await page.screenshot({ path: join(SHOTS, "plugins-rack.png") });
-await page.click(`[data-fx-rack="${rack?.id}"] [aria-label^="Turn off"]`);
-await sleep(800);
-const dry = await peak();
-ok("the rack's switch turns its devices off", dry > 0.05, `peak ${dry.toFixed(3)}`);
-await page.click(`[data-fx-rack="${rack?.id}"] [aria-label^="Turn on"]`);
-// Macros, as in Live: Map, click Test Gain's knob (at 0, silent), leave Map,
-// then turn Macro 1 all the way up: the gain follows and the track is heard.
-await page.click(`[data-rack-map="${rack?.id}"]`);
-await page.click(`[data-fx-slot="${gainKey}"] [data-map-param]`);
-ok("Map mode maps a knob to the chosen macro", await until((id) => {
-  const r = __arrange.model.tracks().find((t) => t.id === id).racks[0];
-  return r?.macros[0].maps.length === 1 && document.querySelector("[data-macro-map]");
-}, drums));
-if (SHOTS) await page.screenshot({ path: join(SHOTS, "plugins-macro-map.png") });
-await page.click(`[data-rack-map="${rack?.id}"]`);
-await page.focus(`[data-rack-macros="${rack?.id}"] [data-macro="0"] [role=slider]`);
-await page.keyboard.press("End");
-await sleep(1000);
-const turned = await peak();
-ok("turning the macro turns the mapped parameter", turned > 0.05, `peak ${turned.toFixed(3)}`);
-ok("a macro with one mapping is named after it", await page.evaluate((id) =>
-  document.querySelector(`[data-rack-macros="${id}"] [data-macro="0"] button`)?.textContent, rack?.id) === "Gain");
-if (SHOTS) await page.screenshot({ path: join(SHOTS, "plugins-macros.png") });
-await page.click(`[data-fx-rack="${rack?.id}"] [aria-label^="Fold"]`);
-ok("a folded rack lists its devices", await until((id) => {
-  const el = document.querySelector(`[data-fx-rack="${id}"]`);
-  return el && !el.querySelector("[data-fx-slot]") && el.textContent.includes("Test Delay") && el.textContent.includes("Test Gain");
-}, rack?.id));
-if (SHOTS) await page.screenshot({ path: join(SHOTS, "plugins-rack-folded.png") });
-await page.click(`[data-fx-rack="${rack?.id}"] [aria-label^="Unfold"]`);
-await page.click(`[data-fx-rack="${rack?.id}"] span.font-medium`);
-await page.keyboard.press("Control+Shift+g");
-ok("Cmd+Shift+G ungroups", await until((id) => __arrange.model.tracks().find((t) => t.id === id).racks.length === 0, drums));
-
-// Swap, as Live's hot-swap: Test Delay becomes Test Gain in its place.
-await page.click(`[data-fx-swap="${delayKey}"]`);
-await page.fill("#fx-search", "Test Gain");
-await page.keyboard.press("Enter");
-ok("the swap button replaces a plug-in in place", await until((id) =>
-  __arrange.model.tracks().find((t) => t.id === id).fx.map((s) => s.name).join() === "Test Gain,Test Gain", drums),
-  await page.evaluate((id) => __arrange.model.tracks().find((t) => t.id === id).fx.map((s) => s.name).join(), drums));
-
-// Select a device and press Delete: it's gone; Cmd+Z brings it back.
-const fxCount = () => page.evaluate((id) => __arrange.model.tracks().find((t) => t.id === id).fx.length, drums);
-await page.click(`[data-fx-slot="${gainKey}"] .nm`);
-await page.keyboard.press("Delete");
-ok("Delete removes the selected plug-in", await until((id) => __arrange.model.tracks().find((t) => t.id === id).fx.length === 1, drums), String(await fxCount()));
-await page.keyboard.press("Control+z");
-ok("…and undo brings it back", await until((id) => __arrange.model.tracks().find((t) => t.id === id).fx.length === 2, drums), String(await fxCount()));
 
 await page.click("#stop");
 

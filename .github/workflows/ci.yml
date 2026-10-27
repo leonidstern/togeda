@@ -112,6 +112,12 @@ jobs:
       - name: Redo keeps a track's id
         run: node scripts/undo-test.mjs
         working-directory: web
+      - name: Session View data (scenes, slots, two people in one slot)
+        run: node scripts/session-test.mjs
+        working-directory: web
+      - name: Launching Session clips (boundaries, loops, stops, arrangement cuts)
+        run: node scripts/launcher-test.mjs
+        working-directory: web
       - run: node scripts/dawproject-test.mjs
         working-directory: web
       - name: Tempo guesses for warping (names, ACID chunks, loop lengths)

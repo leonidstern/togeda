@@ -1,6 +1,7 @@
 // The info bar along the window's bottom edge (Live's Info View, Leo
 // 2026-10-27): on the left what the pointer is over or the drag in progress,
-// in full words; on the right sync, audio and Togeda Bridge state. "?" hides
+// in full words; on the right sync, audio and Togeda Bridge state, then the
+// Arrangement | Session switch (Tab). "?" hides
 // the left side's hover words.
 
 import { useEffect } from "react";
@@ -8,6 +9,7 @@ import { cx } from "../../ui/kit";
 import { useSignal } from "../../ui/store";
 import { domInfo, info } from "../info";
 import { useApp } from "./ctx";
+import { ViewSwitch } from "./Session";
 
 export function InfoBar() {
   const { ui, st } = useApp();
@@ -30,6 +32,8 @@ export function InfoBar() {
       <BridgeState />
       <AudioState />
       <SyncStatus />
+      {/* Arrangement | Session at the bottom right, as Bitwig's view switch: the toolbar has no room left at 1280 px. */}
+      <ViewSwitch />
     </footer>
   );
 }

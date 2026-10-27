@@ -384,23 +384,35 @@ export class BridgeClient {
   }
 
   /** One line per measure, for the panel and for benchmarks. */
-  summary(): string[] {
+  /** The link numbers for the Togeda Bridge menu, or null before any audio went through it. */
+  stats() {
     const ls = this.linkStats.filter((l) => l.blocks > 0 || l.dropouts > 0);
-    if (!ls.length) return [];
+    if (!ls.length) return null;
     const med = (a: number[]) => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)];
     const ahead = ls.map((l) => l.minAheadMs).filter((x) => x >= 0);
+    const b = this.bridgeStats;
+    return {
+      rtt50: med(ls.map((l) => l.rtt50)), rtt95: Math.max(...ls.map((l) => l.rtt95)), rttMax: Math.max(...ls.map((l) => l.rttMax)),
+      dropouts: ls.reduce((a, l) => a + l.dropouts, 0), warmup: ls.reduce((a, l) => a + l.warmup, 0),
+      ahead: ahead.length ? Math.min(...ahead) : null,
+      cpu: b ? b.cpu : null, load: b ? b.tracks.reduce((a, t) => a + t.load, 0) : null, chains: b ? b.tracks.length : 0,
+      resets: b ? b.tracks.reduce((a, t) => a + (t.resets ?? 0), 0) : 0,
+      outMBs: this.traffic.sentKBs / 1024, backMBs: this.traffic.recvKBs / 1024,
+    };
+  }
+
+  /** The same numbers as text lines (panel.ts and scripts/bridge-e2e.mjs). */
+  summary(): string[] {
+    const s = this.stats();
+    if (!s) return [];
     const lines = [
-      `Round trip ${med(ls.map((l) => l.rtt50)).toFixed(1)} ms median, ${Math.max(...ls.map((l) => l.rtt95)).toFixed(1)} ms p95, ${Math.max(...ls.map((l) => l.rttMax)).toFixed(1)} ms max`,
-      `Dropouts ${ls.reduce((a, l) => a + l.dropouts, 0)} (dry blocks while playing), start-up ${ls.reduce((a, l) => a + l.warmup, 0)}`,
+      `Round trip ${s.rtt50.toFixed(1)} ms median, ${s.rtt95.toFixed(1)} ms p95, ${s.rttMax.toFixed(1)} ms max`,
+      `Dropouts ${s.dropouts} (dry blocks while playing), start-up ${s.warmup}`,
     ];
-    if (ahead.length) lines.push(`Headroom: processed audio at least ${Math.min(...ahead).toFixed(0)} ms ahead of playback`);
-    if (this.bridgeStats) {
-      const load = this.bridgeStats.tracks.reduce((a, t) => a + t.load, 0);
-      lines.push(`Togeda Bridge CPU ${this.bridgeStats.cpu.toFixed(0)}% of one core, plug-ins ${(load * 100).toFixed(1)}% of real time (${this.bridgeStats.tracks.length} chains)`);
-      const resets = this.bridgeStats.tracks.reduce((a, t) => a + (t.resets ?? 0), 0);
-      if (resets) lines.push(`Plug-ins reset ${resets} time${resets === 1 ? "" : "s"} in the last second (play, seek or edit)`);
-    }
-    lines.push(`Traffic ${(this.traffic.sentKBs / 1024).toFixed(1)} MB/s out, ${(this.traffic.recvKBs / 1024).toFixed(1)} MB/s back`);
+    if (s.ahead !== null) lines.push(`Headroom: processed audio at least ${s.ahead.toFixed(0)} ms ahead of playback`);
+    if (s.cpu !== null) lines.push(`Togeda Bridge CPU ${s.cpu.toFixed(0)}% of one core, plug-ins ${(s.load! * 100).toFixed(1)}% of real time (${s.chains} chains)`);
+    if (s.resets) lines.push(`Plug-ins reset ${s.resets} time${s.resets === 1 ? "" : "s"} in the last second (play, seek or edit)`);
+    lines.push(`Traffic ${s.outMBs.toFixed(1)} MB/s out, ${s.backMBs.toFixed(1)} MB/s back`);
     return lines;
   }
 }

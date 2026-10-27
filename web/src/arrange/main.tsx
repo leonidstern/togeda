@@ -18,7 +18,7 @@ import { signal } from "../ui/store";
 import { mountCollab, type Collab } from "./collab";
 import { SIZE } from "../ui/sizes";
 import { ArrangeCanvas, RULER_H, type DrawClip, type Hit, type Row, type Scene, type View } from "./canvas";
-import { Engine, dbToGain } from "./engine";
+import { Engine, dbToGain, type LocalPlayState } from "./engine";
 import type { ExportContext } from "./export";
 import { importDawproject, type ImportReport } from "./dawproject/apply";
 import { dragEnded, dragging, dragStarted, fileDrag } from "./drags";
@@ -40,6 +40,9 @@ import { info } from "./info";
 import { keepStorage, registerServiceWorker } from "../offline";
 import { blockNativeMenu } from "../ui/nativeMenu";
 import { DRAG, Preview, clipWav, decodeFile, loadLibrary, placeFiles, saveBlob, type JamDrag, type LibraryFile } from "./browser";
+import { Session } from "./session";
+import { savedMixerHeight, sessionActions, sessionKey, showPeaks, showLaunches } from "./sessionActions";
+import { Launcher } from "./launcher";
 
 const params = new URLSearchParams(location.search);
 const devUser = savedDevUser();
@@ -64,12 +67,18 @@ const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySele
 
 // ---------- Startup ----------
 
-const initial: Omit<Presence, "colorIdx" | "user"> = { area: "arr", cursor: null, sel: [], drag: null, play: null };
+// Where you were, this browser's per project (saveView below); the Session View is read this early for presence.
+const VIEW_KEY = `daw.view.${project}`;
+const savedView = (() => { try { return JSON.parse(localStorage.getItem(VIEW_KEY) ?? "null")?.view === "session" ? "session" as const : "arrange" as const; } catch { return "arrange" as const; } })();
+const initial: Omit<Presence, "colorIdx" | "user"> = { area: savedView === "session" ? "session" : "arr", cursor: null, sel: [], drag: null, play: null, slot: null };
 const sync = version
   ? await openSnapshot<Presence>(project, devUser, new Uint8Array(await api(`/v1/projects/${project}/versions/${version}/snapshot`, { project, raw: true })), initial)
   : await openProject<Presence>({ project, relayUrl, devUser }, initial);
 const { doc, me } = sync;
 const model = new Model(doc, sync.user);
+const sessionData = new Session(model, sync.user);
+// Launched Session clips: this browser's, like the transport (./launcher.ts).
+const launcher = new Launcher();
 // The engine asks for 48 kHz, so that is the device rate (ENG-87 later).
 const pipe = new MediaPipeline({ api: apiUrl, media: mediaUrl, project, rate: 48000, auth: () => sync.auth() });
 sync.onBlob((json) => pipe.onBlobFrame(json));
@@ -110,6 +119,11 @@ const st: LocalState = {
   shortcuts: false,
   renaming: null,
   inlineEdit: null,
+  view: savedView,
+  sessionSel: [],
+  slot: null,
+  sessionMixerH: savedMixerHeight(),
+  sessionRename: null,
 };
 let size = { w: 800, h: 400 };
 let rows: Row[] = [];
@@ -182,6 +196,18 @@ const ctx: Ctx = {
   audio: () => ({ ...engine.audioStatus(), started: engine.started, recording: rec.on }),
   importReport: () => importReport,
   commands,
+  session: sessionActions({
+    model, data: sessionData, sync, media, st, canEdit, toast,
+    invalidate: () => invalidate(),
+    openMenu: (x, y, items, keyboard) => openMenu(x, y, items, keyboard),
+    launcher,
+    transport: {
+      playing: () => engine.playing(),
+      position: () => (engine.playing() ? engine.position() : model.ticksToFrames(st.stopTick)),
+      start: () => play(),
+      publish: () => { dirtyEngine = true; },
+    },
+  }),
   browse: {
     preview,
     previewOn: () => previewOn,
@@ -217,6 +243,7 @@ const ctx: Ctx = {
     setSig(n, d) { if (canEdit() && (n !== model.sig()[0] || d !== model.sig()[1])) model.setSig(n, d); else ui.bump(); },
     toggleSidebar() { st.sidebar = !st.sidebar; ui.bump(); },
     toggleMixer() { st.mixer = !st.mixer; invalidate(); },
+    setView,
     setDetail(view) { st.fx = view === "track"; st.mixer = false; showDetail(true); },
     locate: (tick) => locate(tick),
     toggleFx() { st.fx = !(st.fx && !st.mixer); st.mixer = false; showDetail(true); },
@@ -359,7 +386,7 @@ function buildScene(): Scene {
       out.push({
         key, clipId: p.clip.id, row: rowOf.get(t.id)!, s: p.s, e: p.e,
         name: `${p.section.key === "all" ? "" : `${p.section.name} · `}${lane.name}${lane.by ? ` · ${lane.by}` : ""}`,
-        color: trackColor(t), muted: t.mute, pending: missing(p.clip.blob),
+        color: trackColor(t), muted: t.mute || launcher.overridden(t.id), pending: missing(p.clip.blob),
         wave: wave(p.clip, p.s), ring: ring(key), tag: null, editable: false,
       });
     }
@@ -374,7 +401,7 @@ function buildScene(): Scene {
     const s = span.s, e = span.s + model.lengthTicks(c);
     const fades = fadeDraft?.clip === c.id ? fadeDraft.fades : c.blob ? fadesOf(c, media.get(c.blob)?.frames) : null;
     out.push({
-      key: c.id, clipId: c.id, row, s, e, name: c.name, color: trackColor(trackById.get(span.t) ?? t), muted: t.mute,
+      key: c.id, clipId: c.id, row, s, e, name: c.name, color: trackColor(trackById.get(span.t) ?? t), muted: t.mute || launcher.overridden(t.id),
       pending: missing(c.blob), wave: wave(c, s), ring: ring(c.id), tag: tag(c.id),
       dim: !!c.lane, highlights: c.lane ? usedBy.get(c.id) ?? [] : undefined, editable: true, top: !!preview?.has(c.id),
       fade: fades && !c.lane ? { fin: model.srcToTicks(c, fades[0]), fout: model.srcToTicks(c, fades[1]), inShape: fades[2], outShape: fades[3],
@@ -478,7 +505,7 @@ function invalidate(model = true) {
 }
 document.addEventListener("visibilitychange", () => { if (document.hidden && frameQueued) setTimeout(frame, 100); });
 // What the panels show of collaborators (Toolbar avatars); cursors and playheads only move on the canvases.
-const presenceKey = () => others().map(([k, p]) => `${k}:${p.user}:${p.colorIdx}:${p.sel?.join(",")}`).join("|");
+const presenceKey = () => others().map(([k, p]) => `${k}:${p.user}:${p.colorIdx}:${p.sel?.join(",")}:${p.area}:${p.slot?.join("/")}:${p.launch ? Object.values(p.launch).join(",") : ""}`).join("|");
 let lastPresenceKey = "";
 let lastPresencePlay = 0;
 let followPaused = false; // the user scrolled away while playing (as in Live, scrolling stops Follow)
@@ -488,6 +515,7 @@ function frame() {
   if (dirtyModel) bridge.sync(model, project, projectName());
   if (dirtyModel) {
     dirtyModel = dirtyPresence = false;
+    if (canEdit() && !version && sessionData.settle()) return void invalidate(); // two clips in one slot (CD-35)
     openMedia();
     scene = buildScene();
     lastPresenceKey = presenceKey();
@@ -501,10 +529,11 @@ function frame() {
   }
   if (dirtyEngine && engine.ready) {
     dirtyEngine = false;
-    engine.sync(model, media, { solo: st.solo, audition: st.audition }, st.liveVol, st.livePan, (id) => bridge.linkOf(id));
+    engine.sync(model, media, localPlay(), st.liveVol, st.livePan, (id) => bridge.linkOf(id));
   }
   const playing = engine.playing();
   const ph = playheadTick();
+  frameLaunches(playing);
   scene.playhead = ph;
   scene.loop = st.loop; // a loop drag or the toolbar's loop fields move it without rebuilding the scene
   if (playing) {
@@ -547,8 +576,10 @@ function updateMeters() {
   const fall = (Math.min(100, now - meterAt) / 1000) * 20 * (100 / 66);
   meterAt = now;
   const ids = [...model.allTracks().map((t) => t.id), "master"];
+  const levels = new Map<string, number>();
   for (const id of ids) {
     const peak = engine.peak(id === "master" ? null : id);
+    levels.set(id, peak);
     const pct = Math.max(Math.max(0, (meterHold.get(id) ?? 0) - fall), meterPct(peak));
     meterHold.set(id, pct);
     if (pct > 0) metersActive = true;
@@ -560,6 +591,7 @@ function updateMeters() {
     for (const ms of els.ms) ms.forEach((m, i) => { m.style.width = `${Math.max(0, shown - i * 3)}%`; m.classList.toggle("hot", shown > 90); });
     for (const bars of els.bars) bars.forEach((b, i) => { b.style.height = `${Math.max(0, shown - i * 3)}%`; });
   }
+  if (st.view === "session") showPeaks(levels);
 }
 /** After Stop the meters fall on their own frames, without redrawing the timeline. */
 function meterFrame() {
@@ -581,6 +613,11 @@ function openMedia() {
     const distance = model.ticksToFrames(s <= ph && ph < e ? 0 : Math.min(Math.abs(s - ph), Math.abs(e - ph))) / 48000;
     const prev = items.get(c.blob);
     items.set(c.blob, { hash: c.blob, distance: Math.min(distance, prev?.distance ?? Infinity), visible: (prev?.visible ?? false) || (e > v0 && s < v1) });
+  }
+  for (const c of sessionData.clips()) { // Session clips: shown in the grid, so needed on screen there
+    if (!c.blob || items.has(c.blob)) continue;
+    media.ensure(c.blob);
+    items.set(c.blob, { hash: c.blob, distance: st.view === "session" ? 0 : 3600, visible: st.view === "session" });
   }
   for (const h of previewWanted) if (!items.has(h)) items.set(h, { hash: h, distance: 0, visible: false });
   media.open([...items.values()]);
@@ -605,25 +642,51 @@ media.onReady((hash) => {
 function play() {
   if (!engine.ready) return;
   if (!engine.started) engine.start();
-  engine.sync(model, media, { solo: st.solo, audition: st.audition }, st.liveVol, st.livePan, (id) => bridge.linkOf(id));
+  engine.sync(model, media, localPlay(model.ticksToFrames(st.stopTick)), st.liveVol, st.livePan, (id) => bridge.linkOf(id));
   engine.play(model.ticksToFrames(st.stopTick));
   followPaused = false;
   invalidate(false);
 }
+let launchSeen = 0, launchSent = "";
+/** Launched clips each frame: more loop passes for the engine, the arrangement loop, presence and the grid's play states. */
+function frameLaunches(playing: boolean) {
+  const pos = playing ? engine.position() : model.ticksToFrames(st.stopTick);
+  if (playing) {
+    launcher.prune(pos - 48000);
+    if (launcher.needsMore(pos)) dirtyEngine = true;
+  }
+  // A track the Session took over draws its arrangement clips dimmed, as in Live.
+  if (launcher.version !== launchSeen) { launchSeen = launcher.version; applyLoop(); dirtyPresence = true; ui.bump(); }
+  const sum = JSON.stringify(launcher.summary(pos));
+  if (sum !== launchSent) { launchSent = sum; sync.setPresence({ launch: JSON.parse(sum) }); }
+  if (st.view === "session") showLaunches(launcher, pos);
+}
+/** What this browser alone hears: solo, the auditioned take, launched Session clips from `pos` on. */
+function localPlay(pos = engine.playing() ? engine.position() : model.ticksToFrames(st.stopTick)): LocalPlayState {
+  return { solo: st.solo, audition: st.audition, launch: { pieces: launcher.pieces(pos), cuts: launcher.cuts() } };
+}
 function stop() {
+  launcher.stopped();
+  dirtyEngine = true;
   if (engine.playing()) { engine.stop(); }
   else st.stopTick = 0; // a second Stop returns to the start, as in Live
   sync.setPresence({ play: null });
   invalidate(false);
 }
-function togglePlay() { if (engine.playing()) { st.stopTick = playheadTick(); engine.stop(); sync.setPresence({ play: null }); invalidate(false); } else play(); }
+function togglePlay() { if (engine.playing()) { st.stopTick = playheadTick(); launcher.stopped(); dirtyEngine = true; engine.stop(); sync.setPresence({ play: null }); invalidate(false); } else play(); }
 function locate(tick: number) {
   st.stopTick = Math.max(0, tick);
-  if (engine.playing()) engine.play(model.ticksToFrames(st.stopTick));
+  if (engine.playing()) {
+    // Launched clips play on through the jump, at the same place in their loops.
+    launcher.jump(engine.position(), model.ticksToFrames(st.stopTick));
+    engine.sync(model, media, localPlay(model.ticksToFrames(st.stopTick)), st.liveVol, st.livePan, (id) => bridge.linkOf(id));
+    engine.play(model.ticksToFrames(st.stopTick));
+  }
   invalidate(false);
 }
 function applyLoop() {
-  engine.setLoop(st.loop.on && st.loop.e > st.loop.s, model.ticksToFrames(st.loop.s), model.ticksToFrames(st.loop.e));
+  // Launched clips keep their own loops, so the arrangement loop waits until Back to Arrangement.
+  engine.setLoop(st.loop.on && st.loop.e > st.loop.s && !launcher.active(), model.ticksToFrames(st.loop.s), model.ticksToFrames(st.loop.e));
   invalidate(false);
 }
 
@@ -667,6 +730,17 @@ function setTrackHeight(id: string | null, h: number, commit: boolean) {
   invalidate();
   if (commit) saveHeights();
 }
+/** Arrangement or Session View (Tab, PUX-220): this browser's, kept per project. */
+function setView(v: LocalState["view"]) {
+  if (st.view === v) return;
+  st.view = v;
+  st.sessionRename = null;
+  $("#arrangement").hidden = v === "session";
+  sync.setPresence({ area: v === "session" ? "session" : "arr", slot: null, sel: v === "session" ? st.sessionSel : st.selection });
+  invalidate();
+}
+$("#arrangement").hidden = st.view === "session";
+
 /** Folds the Detail View away for more timeline, or brings it back (N9). */
 function showDetail(on: boolean) {
   st.detailHidden = !on;
@@ -691,10 +765,9 @@ try { st.armed = localStorage.getItem(ARMED_KEY); } catch { /* private window */
 
 // Where you were (Leo 2026-10-27: a reload puts you back): view, playhead, loop,
 // selection and panels, this browser's per project. Saved as the page goes away.
-const VIEW_KEY = `daw.view.${project}`;
 function saveView() {
-  const { scrollTick, pxPerTick, scrollY, stopTick, loop, selection, selectedTrack, fx, mixer, sidebar, snap, clock } = st;
-  try { localStorage.setItem(VIEW_KEY, JSON.stringify({ scrollTick, pxPerTick, scrollY, stopTick, loop, selection, selectedTrack, fx, mixer, sidebar, snap, clock })); } catch { /* private window */ }
+  const { view, scrollTick, pxPerTick, scrollY, stopTick, loop, selection, selectedTrack, fx, mixer, sidebar, snap, clock } = st;
+  try { localStorage.setItem(VIEW_KEY, JSON.stringify({ view, scrollTick, pxPerTick, scrollY, stopTick, loop, selection, selectedTrack, fx, mixer, sidebar, snap, clock })); } catch { /* private window */ }
 }
 addEventListener("pagehide", saveView);
 document.addEventListener("visibilitychange", () => { if (document.hidden) saveView(); });
@@ -1599,6 +1672,7 @@ commands.push(
   { id: "solo", label: "Solo Selected Track", group: "Tracks", keys: ["S"], run: () => { const t = selected(); if (t) toggleSolo(t.id); }, viewer: true },
   { id: "fold", label: "Show or Hide Takes", group: "Tracks", keys: ["U"], run: () => { const t = selected(); if (t) ctx.act.fold(t.id); }, viewer: true },
   { id: "mixer", label: "Mixer", group: "Tracks", keys: ["Alt+M"], run: () => ctx.act.toggleMixer(), viewer: true },
+  { id: "view", label: "Arrangement or Session View", group: "View", keys: ["Tab"], run: () => setView(st.view === "session" ? "arrange" : "session"), viewer: true },
   { id: "detail", label: "Clip View or Track View", group: "View", keys: ["Shift+Tab"], run: () => ctx.act.setDetail(st.fx && !st.mixer ? "clip" : "track"), viewer: true },
 
   { id: "zoom-in", label: "Zoom In", group: "View", keys: ["Mod+=", "="], run: () => zoomAt(size.w / 2, 1.5), viewer: true },
@@ -1670,12 +1744,20 @@ addEventListener("keyup", (ev) => {
 }, { capture: true });
 addEventListener("blur", () => { space = null; setCursor(); });
 
+// What only means something on the timeline; the Session View has its own keys (sessionKey).
+const ARRANGE_ONLY = new Set(["cut", "copy", "paste", "duplicate", "split", "delete", "select-all", "deselect", "nudge-left", "nudge-right",
+  "track-up", "track-down", "taller", "shorter", "fold", "zoom-in", "zoom-out", "zoom-sel", "zoom-back", "fit", "grid-narrow", "grid-wide", "snap"]);
 addEventListener("keydown", (ev) => {
   const t = ev.target as HTMLElement;
   if (keysTaken(t, ev) || (ev.key === "Enter" && t.closest("button, a, [role=button]"))) return;
   if ((ev.metaKey || ev.ctrlKey) && ev.code === "KeyS") { ev.preventDefault(); return; } // PUX-2: no save, always saved
+  if (st.view === "session" && !t.closest("[role=slider], [role=separator]") && !dragging()
+    && sessionKey(ev, ctx.session, st, model.tracks().map((x) => x.id))) { ev.preventDefault(); return; }
   const c = commands.find((x) => x.id !== "play" && x.keys.some((k) => matches(ev, k)));
   if (!c) return;
+  // Tab switches views from anywhere but a control someone tabbed to: there it moves the focus on.
+  if (c.id === "view" && t !== document.body && t.matches("button, a, input, [tabindex], [role=button], [role=slider]")) return;
+  if (st.view === "session" && ARRANGE_ONLY.has(c.id)) return;
   if (dragging()) { ev.preventDefault(); return; } // no undo or edits in the middle of a drag (N4)
   if (c.id === "duplicate" || c.id === "split") ev.preventDefault(); // the browser's bookmark and find keys, even with nothing selected
   if ((!c.viewer && !canEdit()) || (c.enabled && !c.enabled())) return;
@@ -1860,6 +1942,13 @@ addEventListener("keydown", (ev) => {
   const own = t.closest<HTMLElement>("[data-strip], #headers [data-track]");
   const trackId = own?.dataset.strip ?? own?.dataset.track;
   if (trackId) { const p = at(own)!; st.selectedTrack = trackId; openMenu(p.x, p.y, trackMenu(trackId), true); return; }
+  if (st.view === "session") { // the focused slot's or scene's menu
+    const s = st.slot;
+    const el = s && document.querySelector(s.track === "main" ? `[data-scene="${CSS.escape(s.scene)}"]` : `[data-slot="${CSS.escape(`${s.track}/${s.scene}`)}"]`);
+    const p = at(el ?? null);
+    if (s && p) { if (s.track === "main") ctx.session.sceneMenu(s.scene, p.x, p.y); else ctx.session.slotMenu(s.track, s.scene, p.x, p.y); keyMenuAt = performance.now(); }
+    return;
+  }
   const cv = canvasEl.getBoundingClientRect();
   const clip = scene.clips.find((c) => st.selection.includes(c.key));
   if (clip) {

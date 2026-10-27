@@ -36,7 +36,7 @@ export class Warps {
    * render when ready, else the last render of the same source and mode,
    * else the source as it is.
    */
-  play(media: Media, c: Clip, speed: number): WarpPlay | null {
+  play(media: Media, c: Pick<Clip, "blob" | "warp">, speed: number): WarpPlay | null {
     if (!c.blob || !c.warp || Math.abs(speed - 1) < 1e-9) return null;
     const job = { key: renderKey(c.blob, c.warp.mode, speed), blob: c.blob, mode: c.warp.mode, speed };
     this.wanted.set(job.key, job);
