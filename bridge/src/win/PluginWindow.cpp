@@ -86,6 +86,12 @@ double pluginScale() {
     return dpi > 0 ? dpi / 96.0 : 1.0;
 }
 
+void focusPluginWindow(HWND hwnd) {
+    if (!hwnd) return;
+    if (IsIconic(hwnd)) ShowWindow(hwnd, SW_RESTORE);
+    SetForegroundWindow(hwnd);
+}
+
 void closePluginWindow(HWND hwnd) {
     if (!hwnd) return;
     delete reinterpret_cast<State*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));

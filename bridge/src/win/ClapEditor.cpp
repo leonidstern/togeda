@@ -34,6 +34,10 @@ void clapResizeWindow(ClapWindow* w, int width, int height) {
 }
 
 // Closed from the bridge (plug-in removed): no onClose.
+void clapFocusWindow(ClapWindow* w) {
+    if (w) focusPluginWindow(w->hwnd);
+}
+
 void clapCloseWindow(ClapWindow* w) {
     if (!w) return;
     closePluginWindow(w->hwnd);
