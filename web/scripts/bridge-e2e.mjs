@@ -53,8 +53,9 @@ await page.click("#demo");
 await until(() => __arrange.model.tracks().length >= 5);
 const drums = await page.evaluate(() => __arrange.model.tracks().find((t) => t.name === "Drums").id);
 await page.click(`.th[data-track="${drums}"] .name`);
-// Selecting a track opens its Track View; the toolbar button is only needed if it did not.
-if (!(await page.locator("[data-fx=connect]").count())) await page.click("#fx-toggle");
+// Selecting a track opens its Track View (as in Live). Wait for it: clicking
+// the toolbar's Plug-ins button before it draws would toggle it shut again.
+await page.waitForSelector("[data-fx=connect]");
 await page.click("[data-fx=connect]");
 ok("asks for the pairing code", await until(() => __arrange.bridge.state === "pairing"));
 await page.fill("#fx-code", CODE);
