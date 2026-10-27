@@ -73,7 +73,7 @@ RELAY_BIN=services/target/debug/relay node web/scripts/dawproject-e2e.mjs http:/
 
 | Address | What |
 |---|---|
-| `/` | Home: sign-in and the project list |
+| `/` | Sign-in. Signed in, it opens the last project, or the newest; a first sign-in gets a new "Demo Song", opened with `?demo=1` so the arranger loads the demo |
 | `/p/<id>` (or `/arrange?project=<id>`) | A project. `&link=<token>` opens a share link, `&version=<id>` an earlier version read-only |
 | `/connect` | The Session app's "Connect with DAW" sign-in sheet |
 | `/check.html` | Staging check: cross-origin isolation, api and database health, relay, sign-in, a test tone through the Wasm mixer |

@@ -69,7 +69,7 @@ REST API does not expose.
 
 ## Pages
 
-`/` is the home (sign-in and project list), `/p/<id>` a project
+`/` is sign-in (signed in, it opens a project; there is no projects page), `/p/<id>` a project
 (`&link=<token>` for share links, `&version=<id>` for a read-only earlier
 version), `/check.html` the staging check that the deploy smoke test opens.
 The app is also served at https://studio.togeda.app, a custom domain on the

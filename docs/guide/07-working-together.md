@@ -39,8 +39,8 @@ one for everyone (Undo brings it back).
 
 ## Projects
 
-The **Projects** section at the top of the browser lists your projects and the
-ones shared with you, so you can switch songs without going home.
+The **Projects** section at the top of the browser lists your projects, the
+ones shared with you and the Trash; see [Getting started](01-getting-started.md#your-projects).
 
 ## Jams from the Session app
 

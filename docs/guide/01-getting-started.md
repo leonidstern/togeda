@@ -3,19 +3,30 @@
 ## Sign in
 
 Open **https://studio.togeda.app** and choose **Continue with Google**, or type
-your email and choose **Email Me a Sign-in Link**. Your projects and the ones
-shared with you are listed on the home page.
+your email and choose **Email Me a Sign-in Link**.
 
-![Home: your projects](images/home.png)
+The first time, Togeda opens a project of your own called **Demo Song**, with
+a short song already in it, so you can press Space and start playing with it
+straight away. After that, studio.togeda.app opens the project you had open
+last.
 
-Choose **New Project**, give it a name, and it opens. Right-click a project
-card (or use its **•••** button) to open it in a new tab, rename it, move it
-to **Trash** (it stays there for 30 days) or leave a project someone shared
-with you.
+## Your projects
+
+Choose **‹ Projects** above the project name, or the **Projects** section at
+the top of the browser on the left. It lists **My Projects**, **Shared with
+Me** and **Trash**.
+
+![The Projects section](images/projects.png)
+
+- Click a project to open it. **New Project** starts an empty one.
+- Right-click a project to open it in a new tab, rename it, move it to
+  Trash (it stays there for 30 days; right-click it there to **Restore**),
+  or leave a project someone shared with you.
+- **Sign Out** is in the same place.
 
 ## The project window
 
-- **Toolbar** (top): **‹ Projects** goes back home; transport, tempo, time
+- **Toolbar** (top): **‹ Projects** shows your other projects; transport, tempo, time
   signature, loop and Snap; who else is here; **Plug-ins** (Track View),
   **Mixer**, **Comments**, **History**, **Share**, **Export…** and **Import…**.
 - **Browser** (left): Projects, Project Audio, Recordings, My Library,
@@ -38,7 +49,7 @@ scroll.
 - Drag from the browser on the left: files already in the project, **My
   Library** (audio from all your projects, no upload again), or **Places**
   (folders on your computer).
-- An empty project offers **Load Demo Song** if you just want to try things.
+- An empty project offers **Load Demo Song** if you want the demo again.
 
 Files play at once, even before they finish uploading. Short loops come in
 warped to the project tempo; see [Warping](05-warping.md).

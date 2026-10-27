@@ -15,6 +15,8 @@ small app for Mac and Windows.
 
 ## What it does
 
+- **Start playing at once**: the first sign-in opens your own demo song;
+  later visits open the project you had open last.
 - **Projects you share**: a link or invites, each person can view, comment or
   edit; live cursors, comments pinned to the timeline, version history.
 - **Arrangement View**: clips, takes with swipe comping, bendable fades,

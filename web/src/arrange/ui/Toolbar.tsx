@@ -11,7 +11,6 @@ import { Icon } from "../../ui/Icon";
 import { PEOPLE } from "../../palette";
 import { keyLabel } from "../keys";
 import { useApp } from "./ctx";
-import { homeUrl } from "../../account";
 import { ScrubField } from "./ScrubField";
 import { PPQ } from "../model";
 import { fmtBars, parseBars } from "../values";
@@ -35,8 +34,9 @@ export function Toolbar() {
         <Icon name="sidebar" size={20} />
       </Tool>
       <div className="title flex flex-col w-40 min-w-[72px] shrink leading-[1.2]">
-        {/* Back to the projects list, as a breadcrumb over the name (Leo 2026-10-27). */}
-        <a id="all-projects" href={homeUrl()} className="text-[11px] text-text2 no-underline hover:text-text whitespace-nowrap w-fit">‹ Projects</a>
+        {/* Your other projects, as a breadcrumb over the name: the browser panel's Projects section (Leo 2026-10-27). */}
+        <button type="button" id="all-projects" onClick={act.showProjects}
+          className="border-0 bg-transparent p-0 text-left text-[11px] text-text2 hover:text-text whitespace-nowrap w-fit cursor-default">‹ Projects</button>
         <span id="project-name" className="font-medium whitespace-nowrap overflow-hidden text-ellipsis">{app.projectName()}</span>
       </div>
       <Seg role="group" aria-label="Transport">

@@ -138,6 +138,16 @@ export function projectFromUrl(): string | null {
   return /^\/p\/([0-9a-f-]{36})\/?$/.exec(location.pathname)?.[1] ?? new URLSearchParams(location.search).get("project");
 }
 
+const LAST_PROJECT = "togeda.lastProject";
+
+/** The project this browser had open last: studio.togeda.app opens it again. */
+export function rememberProject(id: string) {
+  try { store("local")?.setItem(LAST_PROJECT, id); } catch { /* full or blocked: start from the newest project */ }
+}
+export function lastProject(): string | null {
+  return store("local")?.getItem(LAST_PROJECT) ?? null;
+}
+
 export function homeUrl(): string {
   const dev = devUser();
   return `/${dev ? `?dev_user=${encodeURIComponent(dev)}` : ""}`;

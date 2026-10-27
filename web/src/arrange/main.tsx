@@ -11,7 +11,7 @@
 import "../theme.css";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
-import { api, devUser as savedDevUser, homeUrl, projectFromUrl } from "../account";
+import { api, devUser as savedDevUser, homeUrl, projectFromUrl, rememberProject } from "../account";
 import { openProject, openSnapshot } from "../sync/client";
 import { PEOPLE, TRACK } from "../palette";
 import { signal } from "../ui/store";
@@ -247,6 +247,7 @@ const ctx: Ctx = {
     warpSet: setWarpParts,
     setSig(n, d) { if (canEdit() && (n !== model.sig()[0] || d !== model.sig()[1])) model.setSig(n, d); else ui.bump(); },
     toggleSidebar() { st.sidebar = !st.sidebar; ui.bump(); },
+    showProjects() { st.sidebar = true; ui.bump(); dispatchEvent(new Event("daw:show-projects")); },
     toggleMixer() { st.mixer = !st.mixer; invalidate(); },
     setView,
     setDetail(view) { st.fx = view === "track"; st.mixer = false; showDetail(true); },
@@ -630,6 +631,21 @@ function openMedia() {
   media.open([...items.values()]);
 }
 
+// Once in: remember this project, so studio.togeda.app opens it next time
+// (../home/main.tsx), and fill a first project's demo song (?demo=1, from
+// there). Leo 2026-10-27: no projects page, start in a demo project.
+let arrived = false;
+sync.onChange(() => {
+  if (arrived || version || !sync.joined() || !model.masterId()) return;
+  arrived = true;
+  rememberProject(project);
+  if (params.has("demo")) {
+    if (canEdit() && !model.clips().length) loadDemo();
+    const url = new URL(location.href);
+    url.searchParams.delete("demo");
+    history.replaceState(null, "", url.pathname + url.search);
+  }
+});
 sync.onChange((w) => {
   if (w.doc) invalidate();
   else if (w.presence) { dirtyPresence = true; invalidate(false); }

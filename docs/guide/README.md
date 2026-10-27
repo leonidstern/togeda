@@ -8,7 +8,7 @@ Mac and Windows.
 
 ![A project in Togeda](images/arrangement.png)
 
-1. [Getting started](01-getting-started.md): sign in, projects, sharing, adding audio
+1. [Getting started](01-getting-started.md): sign in, your first demo song, projects, sharing, adding audio
 2. [Togeda Bridge](02-togeda-bridge.md): install it, pair it, use your plug-ins
 3. [Arrangement View](03-arrangement.md): clips, takes, fades, loop, sections
 4. [Session View](04-session-view.md): the clip grid, scenes and launching
