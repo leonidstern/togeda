@@ -2512,7 +2512,7 @@ function writeDemo() {
   const ids: Record<string, string> = {};
   for (const [name, at] of [["Intro", 0], ["Verse", 4], ["Chorus", 12], ["Verse 2", 20], ["Outro", 28]] as const) {
     const id = Math.random().toString(36).slice(2, 10);
-    model.markerMap.set(id, { tick: at * bar, name });
+    model.putMarker(id, at * bar, name);
     ids[name] = id;
   }
   const clip = (track: string, at: number, bars: number, kind: string, seed: number, name: string, lane?: string) =>

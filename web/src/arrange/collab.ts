@@ -59,6 +59,7 @@ export async function mountCollab(h: CollabHooks) {
   const { project, sync, model } = h;
   const signed = await signedIn();
   const names = new Map<string, string>();
+  let infoAt = 0; // when the people list was last asked for
   const seenRestores = new Set<string>();
   /** Pins follow scroll and zoom without re-rendering the panels. */
   const view = signal();
@@ -86,7 +87,14 @@ export async function mountCollab(h: CollabHooks) {
     rows: h.rows,
     fmtPos: h.fmtPos,
 
-    nameOf: (id: string) => names.get(id) ?? (id === c.info?.me ? "You" : "Someone"),
+    nameOf: (id: string) => {
+      const n = names.get(id);
+      if (n) return n;
+      if (id === c.info?.me) return "You";
+      // Someone who joined after the list was loaded (stress Y7): ask again, at most every 10 s.
+      if (c.info && Date.now() - infoAt > 10_000) { infoAt = Date.now(); void loadInfo(); }
+      return "Someone";
+    },
     myId: () => c.info?.me ?? "",
     canComment: () => !!comments && comments.role() >= 0 && comments.role() <= 2,
     canEditProject: () => sync.canEdit(),
@@ -234,6 +242,7 @@ export async function mountCollab(h: CollabHooks) {
   // ---------- Project info, title, sign-in banner ----------
 
   async function loadInfo() {
+    infoAt = Date.now();
     try {
       c.info = await api(`/v1/projects/${project}`, { project, schema: projectInfoReply });
       for (const p of c.info.people) names.set(p.id, p.name);
