@@ -48,6 +48,8 @@ export function Toolbar() {
           <Icon name="record" />
         </Button></Tip>}
       </Seg>
+      {/* Captions under the loop fields: full words, no hover needed (Leo 2026-10-27). */}
+      <div className="flex flex-col gap-px">
       <Seg role="group" aria-label="Loop">
         <LoopField which="start" />
         <Tip text="Loop (L)"><ToggleButton id="loop" aria-label="Loop (L)" isSelected={st.loop.on} onChange={act.toggleLoop}
@@ -56,6 +58,10 @@ export function Toolbar() {
         </ToggleButton></Tip>
         <LoopField which="length" />
       </Seg>
+      <div aria-hidden className="flex gap-0.5 px-0.5 text-[10px] leading-[11px] text-text3 text-center">
+        <span className="w-[50px]">Start</span><span className="w-9">Loop</span><span className="w-[50px]">Length</span>
+      </div>
+      </div>
       <div className="lcd flex items-center h-ctl rounded-[7px] bg-lane shadow-[inset_0_0_0_1px_var(--color-seg)] px-1">
         <Tip text="Position: click to switch bars and time"><Button id="position"
           className="lbl h-seg min-w-[92px] border-0 bg-transparent text-text font-semibold text-[15px] tracking-[0.4px]" onPress={act.toggleClock} /></Tip>
