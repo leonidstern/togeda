@@ -21,7 +21,9 @@ export type ToWorker =
   | { type: "connect"; url: string }
   | { type: "close" }
   | { type: "json"; msg: unknown }
-  | { type: "links"; tracks: Record<string, number> };  // track id -> link index
+  | { type: "links"; tracks: Record<string, number> }   // track id -> link index
+  | { type: "render"; stream: number; on: boolean }     // a render chain's output goes to the page (client.render)
+  | { type: "block"; data: ArrayBuffer };               // a render chain's input block, sent as is
 
 export type LinkStats = { track: string; rtt50: number; rtt95: number; rttMax: number; minAheadMs: number;
   dropouts: number; warmup: number; latency: number; blocks: number };
@@ -29,7 +31,8 @@ export type FromWorker =
   | { type: "open"; url: string }
   | { type: "closed"; code: number }
   | { type: "json"; msg: BridgeMessage }
-  | { type: "stats"; links: LinkStats[]; sentKBs: number; recvKBs: number };
+  | { type: "stats"; links: LinkStats[]; sentKBs: number; recvKBs: number }
+  | { type: "rendered"; data: ArrayBuffer };
 
 let buf: SharedArrayBuffer | null = null;
 let linksPtr = 0, linkSize = 0;
@@ -40,6 +43,7 @@ const linkOfTrack = new Map<string, number>();
 const linkOfStream = new Map<number, number>();
 const streamOfLink = new Map<number, number>();
 const rtts = new Map<number, number[]>();
+const renderStreams = new Set<number>();
 let sentBytes = 0, recvBytes = 0;
 
 const post = (m: FromWorker) => (self as unknown as Worker).postMessage(m);
@@ -94,7 +98,9 @@ function pump() {
 function receive(data: ArrayBuffer) {
   recvBytes += data.byteLength;
   const dv = new DataView(data);
-  if (dv.getUint8(0) !== 2 || !buf) return;
+  if (dv.getUint8(0) !== 2) return;
+  if (renderStreams.has(dv.getUint16(2, true))) return (self as unknown as Worker).postMessage({ type: "rendered", data } satisfies FromWorker, [data]);
+  if (!buf) return;
   const k = linkOfStream.get(dv.getUint16(2, true));
   if (k === undefined) return;
   const epoch = dv.getInt32(4, true), pos = dv.getInt32(8, true), frames = dv.getInt32(12, true);
@@ -164,7 +170,7 @@ self.onmessage = (ev: MessageEvent<ToWorker>) => {
       const s = new WebSocket(m.url);
       s.binaryType = "arraybuffer";
       s.onopen = () => post({ type: "open", url: m.url });
-      s.onclose = (e) => { if (ws === s) { ws = null; streamOfLink.clear(); linkOfStream.clear(); post({ type: "closed", code: e.code }); } };
+      s.onclose = (e) => { if (ws === s) { ws = null; streamOfLink.clear(); linkOfStream.clear(); renderStreams.clear(); post({ type: "closed", code: e.code }); } };
       s.onmessage = (e) => {
         if (typeof e.data !== "string") return receive(e.data);
         const msg = parseBridgeMessage(e.data);
@@ -178,6 +184,12 @@ self.onmessage = (ev: MessageEvent<ToWorker>) => {
       break;
     case "json":
       if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(m.msg));
+      break;
+    case "render":
+      if (m.on) renderStreams.add(m.stream); else renderStreams.delete(m.stream);
+      break;
+    case "block":
+      if (ws?.readyState === WebSocket.OPEN) { ws.send(m.data); sentBytes += m.data.byteLength; }
       break;
     case "links":
       trackOfLink.clear(); linkOfTrack.clear();

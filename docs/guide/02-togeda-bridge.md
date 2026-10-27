@@ -51,5 +51,8 @@ after a reload, and plug-ins load without asking.
   need the same plug-ins installed and their own Bridge to hear them. A card
   says **Not installed on this Mac** when a plug-in is missing; the track then
   plays without it.
+- Togeda runs plug-ins on up to 64 tracks at once, Main and returns first.
+  Past that, a track's plug-in cards say **Plays without it** and the track
+  plays dry.
 
 See [Mixing](06-mixing.md#plug-ins-and-racks) for racks and macros.

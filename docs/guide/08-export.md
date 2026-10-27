@@ -26,6 +26,7 @@ clip in 24-bit, Togeda says which and offers to turn just those down or
 switch to 32-bit float.
 
 Plug-ins are not rendered into WAV exports yet, so stems and the mix are dry.
-Use DAWproject to carry your plug-in settings to another DAW.
+The Export window lists the tracks this affects, and `Session info.txt` names
+them too. Use DAWproject to carry your plug-in settings to another DAW.
 
 Anyone who can view a project can export it.

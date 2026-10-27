@@ -77,6 +77,26 @@ ok("the bridge runs the chain", await until((id) => __arrange.bridge.chains.get(
 ok("latency is reported", await page.evaluate((id) => __arrange.bridge.chains.get(id).latency, drums) === 1000);
 if (SHOTS) await page.screenshot({ path: join(SHOTS, "plugins-panel.png") });
 
+// Offline render (bridge.render, for exports and Commit): Togeda Bridge's own
+// copy of the chain, as fast as it goes, latency taken out. Test Delay and
+// Test Gain at their defaults pass the input through unchanged.
+const rendered = await page.evaluate(async (id) => {
+  const N = 48000, T = 4800, x = new Float32Array(N);
+  for (let i = 0; i < N; i++) x[i] = Math.sin(i * 0.05) * (i < N / 2 ? 0.5 : 0.1);
+  const out = [new Float32Array(N + T), new Float32Array(N + T)];
+  let last = -1, ordered = true;
+  const t0 = performance.now();
+  const { latency } = await __arrange.bridge.render(id, N, { tail: T, read: (p, n) => [x.subarray(p, p + n), x.subarray(p, p + n)],
+    write: (p, l, r) => { if (p <= last) ordered = false; last = p; out[0].set(l, p); out[1].set(r, p); } });
+  let err = 0, tail = 0;
+  for (let i = 0; i < N; i++) err = Math.max(err, Math.abs(out[0][i] - x[i]), Math.abs(out[1][i] - x[i]));
+  for (let i = N; i < N + T; i++) tail = Math.max(tail, Math.abs(out[0][i]), Math.abs(out[1][i]));
+  return { latency, err, tail, ordered, ms: Math.round(performance.now() - t0) };
+}, drums);
+ok("renders the chain offline, latency taken out", rendered.latency === 1000 && rendered.err < 1e-6 && rendered.tail < 1e-6 && rendered.ordered,
+  JSON.stringify(rendered));
+ok("the live chain carries on after a render", await until((id) => __arrange.bridge.chains.get(id)?.slots.every((s) => s.status === "ok"), drums));
+
 // Play: processed audio, no dropouts.
 await page.click("#play");
 await sleep(3500);
