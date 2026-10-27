@@ -7,7 +7,7 @@
 // For now CanvasKit is driven from TypeScript; moving the drawing into
 // render.wasm (C++ against Skia) is a later step of ENG-101.
 
-import CanvasKitInit, { type Canvas, type CanvasKit, type Font, type GrDirectContext, type Paint, type Path, type Surface } from "canvaskit-wasm";
+import CanvasKitInit, { type Canvas, type CanvasKit, type Font, type GrDirectContext, type Paint, type Path, type Surface, type Vertices } from "canvaskit-wasm";
 import ckWasm from "canvaskit-wasm/bin/canvaskit.wasm?url";
 import { C } from "../palette";
 import { SIZE } from "../ui/sizes";
@@ -76,7 +76,10 @@ export type Hit =
   | { area: "markers" | "bars" | "play"; tick: number }
   | { area: "lane"; tick: number; row: number | null; clip: DrawClip | null; part: "body" | "left" | "right" | "fade-in" | "fade-out" | "curve-in" | "curve-out" | null };
 
-type WavePaths = { outer: Path; inner: Path; sx: number; line: boolean };
+// Zoomed out the shapes are meshes of whole-pixel columns: no path to fill on
+// the GPU each frame (stress X5: 30 tracks scrolled at 6–10 fps).
+type Shape = Path | Vertices | null;
+type WavePaths = { outer: Shape; inner: Shape; sx: number; line: boolean };
 
 /** Lanczos taps either side: enough for the curve to read true, cheap per point. */
 const TAPS = 8;
@@ -143,7 +146,7 @@ export class ArrangeCanvas {
   private paint: Paint;
   private font: Font;
   private smallFont: Font;
-  private waves = new Map<string, { sig: string; range: string; px: number; outer: Path; inner: Path; line: boolean }>();
+  private waves = new Map<string, { sig: string; range: string; px: number; outer: Shape; inner: Shape; line: boolean }>();
   // While the zoom changes, waveforms are stretched from their last build and
   // rebuilt once it settles (S5: rebuilding every path each frame of a zoom).
   private zoomPx = 0;
@@ -377,11 +380,12 @@ export class ArrangeCanvas {
         return { ...cached, sx: view.pxPerTick / cached.px };
       }
     }
-    cached?.outer.delete();
+    cached?.outer?.delete();
     cached?.inner?.delete();
     const ck = this.ck;
-    const outer = new ck.PathBuilder(), inner = new ck.PathBuilder();
+    let outerShape: Shape = null, innerShape: Shape = null;
     if (line) {
+      const outer = new ck.PathBuilder(), inner = new ck.PathBuilder();
       const pcm = wv.pcm!, n = pcm.length >= 2 && height >= 40 ? 2 : 1, strip = height / n;
       for (let ch = 0; ch < n; ch++) {
         const data = pcm[ch], mid = strip * ch + strip / 2, amp = (strip / 2) * 0.9;
@@ -426,6 +430,8 @@ export class ArrangeCanvas {
         outer.lineTo(pts[pts.length - 1][0], mid);
         outer.close();
       }
+      outerShape = outer.detachAndDelete();
+      innerShape = inner.detachAndDelete();
     } else {
       // A column per device pixel (two per point on Retina), flat-topped and
       // on whole pixels so the edges stay sharp (Leo's crisper waveforms,
@@ -459,15 +465,22 @@ export class ArrangeCanvas {
         loud.push(snap(Math.min(1, (k ? Math.sqrt(sq / k) * 1.4 : rms ? 0 : m / 3) * wv.gain, m * wv.gain) * amp));
       }
       const x = (i: number) => (d0 + i) / dpr;
-      for (const [b, v] of [[outer, top], [inner, loud]] as const) {
-        if (!v.length) continue;
-        b.moveTo(x(0), mid - v[0]);
-        for (let i = 0; i < v.length; i++) { b.lineTo(x(i), mid - v[i]); b.lineTo(x(i + 1), mid - v[i]); }
-        for (let i = v.length - 1; i >= 0; i--) { b.lineTo(x(i + 1), mid + v[i]); b.lineTo(x(i), mid + v[i]); }
-        b.close();
-      }
+      // Two triangles a run of equal columns; the columns sit on whole device
+      // pixels, so they need no antialiasing and look as the filled path did.
+      const mesh = (v: number[]) => {
+        const pts: number[] = [];
+        for (let i = 0; i < v.length;) {
+          let j = i + 1;
+          while (j < v.length && v[j] === v[i]) j++;
+          if (v[i] > 0) { const xa = x(i), xb = x(j), ya = mid - v[i], yb = mid + v[i]; pts.push(xa, ya, xb, ya, xb, yb, xa, ya, xb, yb, xa, yb); }
+          i = j;
+        }
+        return pts.length ? ck.MakeVertices(ck.VertexMode.Triangles, pts, null, null, null, false) : null;
+      };
+      outerShape = mesh(top);
+      innerShape = mesh(loud);
     }
-    const entry = { sig, range, px: view.pxPerTick, outer: outer.detachAndDelete(), inner: inner.detachAndDelete(), line };
+    const entry = { sig, range, px: view.pxPerTick, outer: outerShape, inner: innerShape, line };
     this.waves.set(clip.key, entry);
     return { ...entry, sx: 1 };
   }
@@ -564,12 +577,13 @@ export class ArrangeCanvas {
       const { outer, inner, sx, line } = wave;
       // Dark on the clip, light on the darkest track colors (indigo velvet).
       const ink = clip.dim ? clip.color : dark(clip.color) ? C.white : C.ink;
+      const fill = (sh: Shape) => { if (!sh) return; if (line) c.drawPath(sh as Path, p); else c.drawVertices(sh as Vertices, ck.BlendMode.Modulate, p); };
       const paint = (light: number, solid: number) => {
         p.setColor(hex(ck, ink, light));
-        c.drawPath(outer, p);
+        fill(outer);
         p.setColor(hex(ck, ink, solid));
         if (line) { p.setStyle(ck.PaintStyle.Stroke); p.setStrokeWidth(1 / sx); }
-        c.drawPath(inner, p);
+        fill(inner);
         p.setStyle(ck.PaintStyle.Fill);
       };
       c.save();
