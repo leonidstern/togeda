@@ -857,7 +857,9 @@ canvasEl.addEventListener("wheel", (ev) => {
   ev.preventDefault();
   if (ev.ctrlKey || ev.metaKey || ev.altKey) { // pinch, Cmd+wheel (PUX-75) or Option+wheel (Logic): zoom at the pointer
     const { x } = local(ev);
-    zoomAt(x, Math.exp(-(ev.deltaY || ev.deltaX) * 0.01));
+    // A mouse notch (about 100 px) zooms 1.28x; a pinch's small steps stay smooth.
+    const d = (ev.deltaY || ev.deltaX) * (ev.deltaMode === 1 ? 33 : 1);
+    zoomAt(x, Math.exp(-Math.max(-25, Math.min(25, d)) * 0.01));
     return;
   }
   const dx = ev.shiftKey ? ev.deltaY : ev.deltaX;
@@ -1428,6 +1430,7 @@ if (localStorage.getItem("daw.bridge") && model.allTracks().some((t) => t.fx.len
   engine.load().catch((e) => console.warn("engine", e)),
 ]);
 if (engine.module()) bridge.attach(engine.module()!);
+canvas.onSettled = () => invalidate(false); // sharp waveforms once a zoom stops
 st.loading = false;
 
 function resize() {

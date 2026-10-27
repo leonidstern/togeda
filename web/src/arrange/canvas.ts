@@ -57,7 +57,14 @@ export class ArrangeCanvas {
   private paint: Paint;
   private font: Font;
   private smallFont: Font;
-  private waves = new Map<string, { sig: string; path: Path }>();
+  private waves = new Map<string, { sig: string; px: number; path: Path }>();
+  // While the zoom changes, waveforms are stretched from their last build and
+  // rebuilt once it settles (S5: rebuilding every path each frame of a zoom).
+  private zoomPx = 0;
+  private zoomAt = 0;
+  private settle: number | null = null;
+  /** Asked for a redraw once a zoom has settled. */
+  onSettled: () => void = () => {};
   private dpr = 1;
   private constructor(private ck: CanvasKit, private el: HTMLCanvasElement, typeface: ArrayBuffer) {
     this.paint = new ck.Paint();
@@ -119,6 +126,7 @@ export class ArrangeCanvas {
   draw(scene: Scene, view: View) {
     const s = this.surface;
     if (!s) return;
+    if (view.pxPerTick !== this.zoomPx) { this.zoomPx = view.pxPerTick; this.zoomAt = performance.now(); }
     const c = s.getCanvas();
     c.save();
     c.scale(this.dpr, this.dpr);
@@ -195,12 +203,18 @@ export class ArrangeCanvas {
     c.restore();
   }
 
-  private wavePath(clip: DrawClip, width: number, height: number, view: View): Path | null {
+  private wavePath(clip: DrawClip, width: number, height: number, view: View): { path: Path; sx: number } | null {
     const wv = clip.wave;
     if (!wv || width < 2 || height < 4) return null;
-    const sig = `${view.pxPerTick}|${clip.s}|${clip.e}|${wv.frameAtS}|${height}|${wv.peaks.length}|${wv.gain}`;
+    const sig = `${clip.s}|${clip.e}|${wv.frameAtS}|${height}|${wv.peaks.length}|${wv.gain}`;
     const cached = this.waves.get(clip.key);
-    if (cached && cached.sig === sig) return cached.path;
+    if (cached && cached.sig === sig) {
+      if (cached.px === view.pxPerTick) return { path: cached.path, sx: 1 };
+      if (performance.now() - this.zoomAt < 200) {
+        this.settle ??= window.setTimeout(() => { this.settle = null; this.onSettled(); }, 220);
+        return { path: cached.path, sx: view.pxPerTick / cached.px };
+      }
+    }
     cached?.path.delete();
     const ck = this.ck;
     const b = new ck.PathBuilder();
@@ -221,8 +235,8 @@ export class ArrangeCanvas {
     for (let x = cols; x >= 0; x--) b.lineTo(x, mid + top[x]);
     b.close();
     const path = b.detachAndDelete();
-    this.waves.set(clip.key, { sig, path });
-    return path;
+    this.waves.set(clip.key, { sig, px: view.pxPerTick, path });
+    return { path, sx: 1 };
   }
 
   private drawClip(c: Canvas, clip: DrawClip, r: Row, x0: number, x1: number, view: View) {
@@ -253,16 +267,18 @@ export class ArrangeCanvas {
       p.setColor(hex(ck, clip.color, 0.3));
       c.drawRect(ck.LTRBRect(this.x(view, h.s), y0, this.x(view, h.e), y1), p);
     }
-    const path = this.wavePath(clip, x1 - x0, y1 - y0 - head, view);
-    if (path) {
+    const wave = this.wavePath(clip, x1 - x0, y1 - y0 - head, view);
+    if (wave) {
+      const { path, sx } = wave;
       c.save();
       c.translate(x0, y0 + head);
+      c.scale(sx, 1);
       p.setColor(hex(ck, clip.color, (clip.dim ? 0.35 : 0.9) * a));
       c.drawPath(path, p);
       if (clip.highlights?.length) {
         for (const h of clip.highlights) {
           c.save();
-          c.clipRect(ck.LTRBRect(this.x(view, h.s) - x0, 0, this.x(view, h.e) - x0, y1 - y0), ck.ClipOp.Intersect, false);
+          c.clipRect(ck.LTRBRect((this.x(view, h.s) - x0) / sx, 0, (this.x(view, h.e) - x0) / sx, y1 - y0), ck.ClipOp.Intersect, false);
           p.setColor(hex(ck, clip.color, 0.95));
           c.drawPath(path, p);
           c.restore();
