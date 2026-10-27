@@ -1,0 +1,361 @@
+// DAWproject reader tests (web/src/arrange/dawproject/). The fixtures follow
+// Bitwig's own sample projects (README example from Bitwig Studio 5.0, and the
+// files its DawProjectTest writes: AudioRAW_SECONDS, AudioRAW_BEATS,
+// AudioWARPED with fades, offsets and clip starts, the complex project with
+// plug-ins, cue markers, alias clips and volume automation), plus cases the
+// samples don't cover: VST3 and AU presets, groups, returns and sends, tempo
+// automation, looped clips, audio outside the file and a deflated project.xml.
+// Usage (from web/): node scripts/dawproject-test.mjs
+import assert from "node:assert/strict";
+import { createServer } from "vite";
+import { aupreset, vstpreset, wav, zip } from "./dawproject-fixtures.mjs";
+
+const vite = await createServer({
+  root: new URL("..", import.meta.url).pathname, configFile: false, appType: "custom", logLevel: "error",
+  server: { middlewareMode: true }, optimizeDeps: { noDiscovery: true, include: [] },
+});
+const { readDawproject, MAX_IMPORT_STATE } = await vite.ssrLoadModule("/src/arrange/dawproject/read.ts");
+
+const near = (a, b, eps, what) => assert.ok(Math.abs(a - b) <= eps, `${what}: ${a} is not within ${eps} of ${b}`);
+const tests = [];
+const test = (name, fn) => tests.push([name, fn]);
+
+// ---------- Bitwig Studio 5.0 example (README) ----------
+
+const bitwigReadme = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Project version="1.0">
+  <Application name="Bitwig Studio" version="5.0"/>
+  <Transport>
+    <Tempo max="666.000000" min="20.000000" unit="bpm" value="149.000000" id="id0" name="Tempo"/>
+    <TimeSignature denominator="4" numerator="4" id="id1"/>
+  </Transport>
+  <Structure>
+    <Track contentType="notes" loaded="true" id="id2" name="Bass" color="#a2eabf">
+      <Channel audioChannels="2" destination="id15" role="regular" solo="false" id="id3">
+        <Devices>
+          <ClapPlugin deviceID="org.surge-synth-team.surge-xt" deviceName="Surge XT" deviceRole="instrument" loaded="true" id="id7" name="Surge XT">
+            <Parameters/>
+            <Enabled value="true" id="id8" name="On/Off"/>
+            <State path="plugins/d19b1f6e-bbb6-42fe-a6c9-54b41d97a05d.clap-preset"/>
+          </ClapPlugin>
+        </Devices>
+        <Mute value="false" id="id6" name="Mute"/>
+        <Pan max="1.000000" min="0.000000" unit="normalized" value="0.500000" id="id5" name="Pan"/>
+        <Volume max="2.000000" min="0.000000" unit="linear" value="0.659140" id="id4" name="Volume"/>
+      </Channel>
+    </Track>
+    <Track contentType="audio" loaded="true" id="id9" name="Drumloop" color="#b53bba">
+      <Channel audioChannels="2" destination="id15" role="regular" solo="false" id="id10">
+        <Mute value="false" id="id13" name="Mute"/>
+        <Pan max="1.000000" min="0.000000" unit="normalized" value="0.500000" id="id12" name="Pan"/>
+        <Volume max="2.000000" min="0.000000" unit="linear" value="0.177125" id="id11" name="Volume"/>
+      </Channel>
+    </Track>
+    <Track contentType="audio notes" loaded="true" id="id14" name="Master">
+      <Channel audioChannels="2" role="master" solo="false" id="id15">
+        <Mute value="false" id="id18" name="Mute"/>
+        <Pan max="1.000000" min="0.000000" unit="normalized" value="0.500000" id="id17" name="Pan"/>
+        <Volume max="2.000000" min="0.000000" unit="linear" value="1.000000" id="id16" name="Volume"/>
+      </Channel>
+    </Track>
+  </Structure>
+  <Arrangement id="id19">
+    <Lanes timeUnit="beats" id="id20">
+      <Lanes track="id2" id="id21">
+        <Clips id="id22">
+          <Clip time="0.0" duration="8.0" playStart="0.0">
+            <Notes id="id23">
+              <Note time="0.000000" duration="0.250000" channel="0" key="65" vel="0.787402" rel="0.787402"/>
+              <Note time="1.000000" duration="0.250000" channel="0" key="65" vel="0.787402" rel="0.787402"/>
+              <Note time="4.000000" duration="0.250000" channel="0" key="65" vel="0.787402" rel="0.787402"/>
+              <Note time="5.000000" duration="0.250000" channel="0" key="65" vel="0.787402" rel="0.787402"/>
+              <Note time="0.500000" duration="0.250000" channel="0" key="64" vel="0.787402" rel="0.787402"/>
+              <Note time="4.500000" duration="0.250000" channel="0" key="64" vel="0.787402" rel="0.787402"/>
+              <Note time="1.500000" duration="2.500000" channel="0" key="53" vel="0.787402" rel="0.787402"/>
+              <Note time="5.500000" duration="0.250000" channel="0" key="53" vel="0.787402" rel="0.787402"/>
+              <Note time="6.000000" duration="2.000000" channel="0" key="53" vel="0.787402" rel="0.787402"/>
+            </Notes>
+          </Clip>
+        </Clips>
+      </Lanes>
+      <Lanes track="id9" id="id24">
+        <Clips id="id25">
+          <Clip time="0.0" duration="8.00003433227539" playStart="0.0" loopStart="0.0" loopEnd="8.00003433227539" fadeTimeUnit="beats" fadeInTime="0.0" fadeOutTime="0.0" name="Drumfunk3 170bpm">
+            <Clips id="id26">
+              <Clip time="0.0" duration="8.00003433227539" contentTimeUnit="beats" playStart="0.0" fadeTimeUnit="beats" fadeInTime="0.0" fadeOutTime="0.0">
+                <Warps contentTimeUnit="seconds" timeUnit="beats" id="id28">
+                  <Audio algorithm="stretch" channels="2" duration="2.823541666666667" sampleRate="48000" id="id27">
+                    <File path="audio/Drumfunk3 170bpm.wav"/>
+                  </Audio>
+                  <Warp time="0.0" contentTime="0.0"/>
+                  <Warp time="8.00003433227539" contentTime="2.823541666666667"/>
+                </Warps>
+              </Clip>
+            </Clips>
+          </Clip>
+        </Clips>
+      </Lanes>
+      <Lanes track="id14" id="id29">
+        <Clips id="id30"/>
+      </Lanes>
+    </Lanes>
+  </Arrangement>
+  <Scenes/>
+</Project>`;
+
+test("Bitwig 5.0 example: MIDI skipped, warped drum loop stretched", async () => {
+  const { plan } = await readDawproject(zip({
+    "project.xml": bitwigReadme, "metadata.xml": "<MetaData/>",
+    "audio/Drumfunk3 170bpm.wav": wav(), "plugins/d19b1f6e-bbb6-42fe-a6c9-54b41d97a05d.clap-preset": new Uint8Array([1, 2, 3]),
+  }));
+  assert.equal(plan.app, "Bitwig Studio 5.0");
+  assert.equal(plan.bpm, 149);
+  assert.deepEqual(plan.sig, [4, 4]);
+  assert.equal(plan.tracks.length, 1, "only the audio track comes in");
+  const t = plan.tracks[0];
+  assert.equal(t.name, "Drumloop");
+  assert.equal(t.color, "#b53bba");
+  near(t.volumeDb, 20 * Math.log10(0.177125), 1e-9, "linear volume to dB");
+  near(t.pan, 0, 1e-9, "normalized pan 0.5 is centre");
+  assert.equal(t.clips.length, 1);
+  const c = t.clips[0];
+  assert.equal(c.name, "Drumfunk3 170bpm");
+  assert.equal(c.file, "audio/Drumfunk3 170bpm.wav");
+  near(c.start, 0, 1e-9, "start");
+  near(c.length, (8.00003433227539 * 60) / 149, 1e-9, "8 beats at 149 BPM");
+  assert.ok(c.warp, "170 BPM loop at 149 BPM is stretched");
+  assert.deepEqual(c.warp.map(([o]) => +o.toFixed(6)), [0, +((8.00003433227539 * 60) / 149).toFixed(6)]);
+  near(c.warp[1][1], 2.823541666666667, 1e-9, "warp ends at the end of the file");
+  assert.equal(plan.master.volumeDb, 0);
+  assert.ok(plan.report.skipped.some((s) => s.includes("Bass (9 notes, Surge XT)")), plan.report.skipped.join("\n"));
+  assert.ok(plan.report.changed.some((s) => s.includes("Drumloop: 1 stretched clip rendered at 88% speed")), plan.report.changed.join("\n"));
+});
+
+// ---------- DawProjectTest.createAudioExample ----------
+
+const audioProject = ({ unit, clip, bpm = 155 }) => `<?xml version="1.0" encoding="UTF-8"?>
+<Project version="1.0">
+  <Application name="Test" version="1.0"/>
+  <Transport><Tempo unit="bpm" value="${bpm}" id="id0"/></Transport>
+  <Structure>
+    <Track contentType="" id="id1" name="Master"><Channel role="master" audioChannels="2" id="id2">
+      <Volume unit="linear" value="1.0" id="id3"/><Pan unit="normalized" value="0.5" id="id4"/></Channel></Track>
+    <Track contentType="audio" id="id5" name="Audio"><Channel role="regular" audioChannels="2" destination="id2" id="id6">
+      <Volume unit="linear" value="1.0" id="id7"/><Pan unit="normalized" value="0.5" id="id8"/></Channel></Track>
+  </Structure>
+  <Arrangement id="id9"><Lanes timeUnit="${unit}" id="id10"><Clips track="id5" id="id11">${clip}</Clips></Lanes></Arrangement>
+  <Scenes/>
+</Project>`;
+const audioEl = `<Audio channels="2" duration="3.097" sampleRate="44100" id="id12"><File path="white-glasses.wav"/></Audio>`;
+const read = (xml, extra = {}, deflate = []) => readDawproject(zip({ "project.xml": xml, "white-glasses.wav": wav(), ...extra }, deflate)).then((r) => r.plan);
+
+test("AudioRAW_SECONDS with fades, offset and clip start", async () => {
+  const plan = await read(audioProject({ unit: "seconds", clip:
+    `<Clip time="1.0" duration="3.097" contentTimeUnit="seconds" playStart="1.0" playStop="3.097" fadeTimeUnit="seconds" fadeInTime="0.1" fadeOutTime="0.1">${audioEl}</Clip>` }));
+  const c = plan.tracks[0].clips[0];
+  near(c.start, 1, 1e-9, "starts at 1 s");
+  near(c.offset, 1, 1e-9, "plays from 1 s into the file");
+  near(c.length, 2.097, 1e-9, "the rest of the file");
+  near(c.fadeIn, 0.1, 1e-9, "fade in");
+  assert.equal(c.fadeOut, 0, "the file ends before the clip's fade-out starts");
+  assert.equal(c.warp, null);
+});
+
+test("AudioRAW_BEATS: 8 beats at 155 BPM", async () => {
+  const plan = await read(audioProject({ unit: "beats", clip:
+    `<Clip time="0.0" duration="8.0" contentTimeUnit="seconds" playStart="0.0" playStop="3.097">${audioEl}</Clip>` }));
+  const c = plan.tracks[0].clips[0];
+  near(c.length, (8 * 60) / 155, 1e-9, "clip length");
+  assert.equal(c.warp, null, "plain audio is never stretched");
+});
+
+test("AudioWARPED with fades: natural speed needs no render, fades in beats", async () => {
+  const warped = (bpm) => audioProject({ bpm, unit: "beats", clip:
+    `<Clip time="0.0" duration="8.0" contentTimeUnit="beats" playStart="0.0" fadeTimeUnit="beats" fadeInTime="0.25" fadeOutTime="0.25">
+      <Warps contentTimeUnit="seconds">${audioEl}<Warp time="0.0" contentTime="0.0"/><Warp time="8.0" contentTime="3.097"/></Warps></Clip>` });
+  const a = (await read(warped(155))).tracks[0].clips[0];
+  assert.equal(a.warp, null, "3.097 s over 8 beats at 155 BPM is natural speed");
+  near(a.fadeIn, (0.25 * 60) / 155, 1e-9, "quarter-beat fade in");
+  near(a.fadeOut, (0.25 * 60) / 155, 1e-6, "quarter-beat fade out");
+  const b = (await read(warped(120))).tracks[0].clips[0];
+  assert.ok(b.warp, "at 120 BPM it is stretched");
+  near(b.length, 4, 1e-9, "8 beats at 120 BPM");
+  near(b.warp.at(-1)[1], 3.097, 1e-9, "the whole file over the clip");
+});
+
+test("AudioWARPEDOffset: playStart in beats inside a warped clip", async () => {
+  const c = (await read(audioProject({ bpm: 120, unit: "beats", clip:
+    `<Clip time="0.0" duration="8.0" contentTimeUnit="beats" playStart="1.0">
+      <Warps contentTimeUnit="seconds">${audioEl}<Warp time="0.0" contentTime="0.0"/><Warp time="8.0" contentTime="3.097"/></Warps></Clip>` }))).tracks[0].clips[0];
+  near(c.length, 3.5, 1e-9, "7 beats of audio left");
+  near(c.warp[0][1], 3.097 / 8, 1e-9, "starts one warped beat into the file");
+});
+
+// ---------- DawProjectTest.createDummyProject (complex) ----------
+
+test("complex project: notes only, cue markers, alias clips, master plug-in, volume automation", async () => {
+  const tracks = [0, 1, 2].map((i) => `
+    <Track contentType="notes" id="t${i}" name="Track ${i + 1}" color="#${String(i).repeat(6)}">
+      <Channel role="regular" audioChannels="2" destination="mc" id="c${i}"><Volume unit="linear" value="1.0" id="v${i}"/><Pan unit="normalized" value="0.5" id="p${i}"/></Channel></Track>`).join("");
+  const lanes = [0, 1, 2].map((i) => `
+    <Lanes track="t${i}" id="l${i}"><Clips id="cl${i}">
+      <Clip time="${8 * i}" duration="4.0" name="Clip ${i}"><Notes id="n${i}">${Array.from({ length: 8 }, (_, j) => `<Note time="${0.5 * j}" duration="0.5" key="${36 + 12 * (j % (1 + i))}" vel="0.8" rel="0.5"/>`).join("")}</Notes></Clip>
+      <Clip time="${32 + 8 * i}" duration="4.0" name="Alias Clip ${i}" reference="n${i}"/>
+    </Clips>${i === 0 ? `<Points id="pts"><Target parameter="v0"/><RealPoint time="0.0" value="0.0" interpolation="linear"/><RealPoint time="8.0" value="1.0" interpolation="linear"/></Points>` : ""}</Lanes>`).join("");
+  const plan = await read(`<Project version="1.0"><Application name="Test" version="1.0"/>
+    <Structure><Track contentType="" id="mt" name="Master"><Channel role="master" id="mc"><Devices>
+      <Vst3Plugin deviceName="Limiter" deviceRole="audioFX" id="lim"><State path="plugin-states/12323545.vstpreset"/></Vst3Plugin>
+    </Devices><Volume unit="linear" value="1.0" id="mv"/></Channel></Track>${tracks}</Structure>
+    <Arrangement id="a"><Lanes timeUnit="beats" id="al">${lanes}</Lanes>
+      <Markers id="m"><Marker time="0" name="Verse"/><Marker time="24" name="Chorus"/></Markers></Arrangement><Scenes/></Project>`);
+  assert.equal(plan.bpm, 120, "no transport: 120 BPM");
+  assert.equal(plan.tracks.length, 0, "notes-only tracks are MIDI");
+  assert.deepEqual(plan.markers, [{ sec: 0, name: "Verse" }, { sec: 12, name: "Chorus" }]);
+  const midi = plan.report.skipped.find((s) => s.startsWith("MIDI tracks"));
+  assert.ok(midi?.includes("Track 1 (16 notes)"), "alias clips count their notes too");
+  assert.ok(plan.report.skipped.some((s) => s.startsWith("Master: Limiter")), plan.report.skipped.join("\n"));
+});
+
+// ---------- Beyond the samples ----------
+
+test("plug-ins: VST3 preset becomes the bridge's DBV3 blob, AU preset gives the AU id, built-ins are listed", async () => {
+  const comp = new Uint8Array([1, 2, 3, 4, 5]), cont = new Uint8Array([9, 8]);
+  const plan = await read(audioProject({ unit: "beats", clip: `<Clip time="0" duration="4" contentTimeUnit="seconds">${audioEl}</Clip>` })
+    .replace(`<Volume unit="linear" value="1.0" id="id7"/>`, `<Devices>
+      <Vst3Plugin deviceID="not-the-preset-id" deviceName="Delay" deviceVendor="Steinberg" deviceRole="audioFX" id="d1">
+        <Parameters><RealParameter parameterID="100" name="Feedback" unit="normalized" value="0.4" id="d1p"/></Parameters>
+        <Enabled value="false" id="d1e"/><State path="plugins/delay.vstpreset"/></Vst3Plugin>
+      <AuPlugin deviceID="x" deviceName="AUDelay" deviceVendor="Apple" deviceRole="audioFX" id="d2"><State path="plugins/delay.aupreset"/></AuPlugin>
+      <Equalizer deviceName="EQ+" deviceRole="audioFX" id="d3"/>
+      <Vst3Plugin deviceName="Huge" deviceRole="audioFX" id="d4"><State path="plugins/huge.vstpreset"/></Vst3Plugin>
+    </Devices><Volume unit="linear" value="1.0" id="id7"/>`)
+    .replace("</Lanes></Arrangement>", `<Points track="id5"><Target parameter="d1p"/><RealPoint time="0" value="0.2" interpolation="linear"/><RealPoint time="4" value="0.8"/></Points></Lanes></Arrangement>`),
+  {
+    "plugins/delay.vstpreset": vstpreset("abcdef0123456789abcdef0123456789", comp, cont),
+    "plugins/delay.aupreset": aupreset,
+    "plugins/huge.vstpreset": vstpreset("A".repeat(32), new Uint8Array(MAX_IMPORT_STATE), new Uint8Array(0)),
+  });
+  const fx = plan.tracks[0].fx;
+  assert.deepEqual(fx.map((f) => [f.plugin, f.format, f.name, f.bypass]), [
+    ["VST3:ABCDEF0123456789ABCDEF0123456789", "VST3", "Delay", true],
+    ["AU:aufx:dely:appl", "AU", "AUDelay", false],
+    [`VST3:${"A".repeat(32)}`, "VST3", "Huge", false],
+  ]);
+  const dbv3 = Uint8Array.from(atob(fx[0].state), (ch) => ch.charCodeAt(0));
+  assert.deepEqual([...dbv3], [0x44, 0x42, 0x56, 0x33, 5, 0, 0, 0, 1, 2, 3, 4, 5, 2, 0, 0, 0, 9, 8], "DBV3: comp then cont");
+  assert.equal(atob(fx[1].state), aupreset, "AU preset passes through");
+  assert.equal(fx[2].state, null, "settings over the sync cap stay behind");
+  assert.ok(plan.report.changed.some((s) => s.includes("Huge are too large")));
+  assert.ok(plan.report.skipped.some((s) => s.startsWith("Audio: EQ+")), plan.report.skipped.join("\n"));
+  const lane = plan.tracks[0].auto.find((a) => a.target.startsWith("fx:"));
+  assert.equal(lane.target, `fx:${fx[0].key}:100`, "plug-in lane keyed by slot and parameter id");
+  assert.equal(lane.name, "Feedback");
+  assert.deepEqual(lane.points.map((p) => [p.sec, p.value, p.hold]), [[0, 0.2, false], [(4 * 60) / 155, 0.8, true]]);
+});
+
+test("groups fold into their tracks; returns and sends; volume, pan and master automation", async () => {
+  const plan = await read(`<Project version="1.0"><Application name="Cubase" version="14"/>
+    <Transport><Tempo unit="bpm" value="100"/></Transport>
+    <Structure>
+      <Track id="g" name="Drums" contentType="audio"><Channel id="gc" role="submix" destination="mc">
+        <Volume unit="decibel" value="-6" id="gv"/><Mute value="false" id="gm"/></Channel>
+        <Track id="k" name="Kick" contentType="audio"><Channel id="kc" destination="gc"><Volume unit="decibel" value="-3" id="kv"/>
+          <Pan unit="normalized" value="0.25" id="kp"/>
+          <Sends><Send destination="rc" type="pre" id="s1"><Volume unit="decibel" value="-12" id="s1v"/></Send>
+                 <Send destination="rc2" type="post" id="s2"><Volume unit="decibel" value="-inf" id="s2v"/></Send></Sends></Channel></Track>
+      </Track>
+      <Track id="r" name="Reverb" contentType="audio"><Channel id="rc" role="effect" destination="mc"><Volume unit="decibel" value="-2" id="rv"/></Channel></Track>
+      <Track id="r2" name="Delay" contentType="audio"><Channel id="rc2" role="effect" destination="mc"/></Track>
+      <Track id="m" name="Master"><Channel id="mc" role="master"><Volume unit="decibel" value="-1" id="mv"/></Channel></Track>
+    </Structure>
+    <Arrangement><Lanes timeUnit="beats">
+      <Lanes track="k"><Clips><Clip time="4" duration="4" contentTimeUnit="seconds"><Audio duration="3" channels="2" sampleRate="48000"><File path="kick.wav"/></Audio></Clip></Clips>
+        <Points unit="decibel"><Target parameter="kv"/><RealPoint time="0" value="0"/><RealPoint time="4" value="-inf" interpolation="linear"/></Points>
+        <Points><Target parameter="kp"/><RealPoint time="0" value="0" interpolation="linear"/><RealPoint time="2" value="1"/></Points>
+        <Points><Target parameter="s1v"/><RealPoint time="0" value="0"/></Points></Lanes>
+      <Points track="m"><Target parameter="mv"/><RealPoint time="8" value="-10"/></Points>
+    </Lanes></Arrangement></Project>`, { "kick.wav": wav() });
+  assert.deepEqual(plan.tracks.map((t) => [t.name, t.kind]), [["Kick", "audio"], ["Reverb", "return"], ["Delay", "return"]]);
+  const kick = plan.tracks[0];
+  assert.equal(kick.volumeDb, -9, "the group's -6 dB folds into the track's -3 dB");
+  assert.equal(kick.pan, -0.5);
+  near(kick.clips[0].start, 2.4, 1e-9, "beat 4 at 100 BPM");
+  near(kick.clips[0].length, 2.4, 1e-9, "clip end before the file end");
+  assert.deepEqual(kick.sends, [{ to: plan.tracks[1].key, db: -12, pre: true }], "the -inf send is dropped");
+  assert.deepEqual(kick.auto.map((a) => a.target), ["vol", "pan"]);
+  assert.deepEqual(kick.auto[0].points.map((p) => [p.sec, p.value, p.hold]), [[0, 0, true], [2.4, -200, false]]);
+  assert.deepEqual(kick.auto[1].points.map((p) => [p.sec, p.value]), [[0, -1], [1.2, 1]]);
+  assert.equal(plan.tracks[1].volumeDb, -2);
+  assert.equal(plan.master.volumeDb, -1);
+  assert.deepEqual(plan.master.auto[0].points.map((p) => [p.sec, p.value]), [[4.8, -10]]);
+  assert.ok(plan.report.changed.some((s) => s.startsWith('Group "Drums" was flattened')));
+  assert.ok(plan.report.skipped.some((s) => s === "Kick: automation of send levels"), plan.report.skipped.join("\n"));
+});
+
+test("tempo automation: clips stay at the time they were heard", async () => {
+  const plan = await read(`<Project version="1.0"><Transport><Tempo unit="bpm" value="120"/></Transport>
+    <Structure><Track id="a" name="A" contentType="audio"><Channel id="ac"/></Track></Structure>
+    <Arrangement>
+      <TempoAutomation unit="bpm"><RealPoint time="0" value="120"/><RealPoint time="8" value="60"/><RealPoint time="16" value="60" interpolation="linear"/><RealPoint time="24" value="120"/></TempoAutomation>
+      <Lanes timeUnit="beats"><Lanes track="a"><Clips>
+        <Clip time="16" duration="4" contentTimeUnit="seconds"><Audio duration="10" channels="2" sampleRate="48000"><File path="a.wav"/></Audio></Clip>
+        <Clip time="24" duration="4" contentTimeUnit="beats"><Warps contentTimeUnit="seconds"><Audio duration="10" channels="2" sampleRate="48000"><File path="a.wav"/></Audio>
+          <Warp time="0" contentTime="0"/><Warp time="4" contentTime="2"/></Warps></Clip>
+      </Clips></Lanes></Lanes></Arrangement></Project>`, { "a.wav": wav() });
+  assert.equal(plan.bpm, 120);
+  const [a, b] = plan.tracks[0].clips;
+  near(a.start, 4 + 8, 1e-9, "8 beats at 120 then 8 at 60");
+  // Beats 16-24 ramp from 60 to 120 BPM (7.5 BPM per beat): beat x takes 60 / (60 + 7.5 x) s.
+  near(a.length, 8 * Math.log(1.5), 1e-9, "4 beats into the ramp");
+  assert.equal(a.warp, null);
+  const ramp = 8 * Math.log(2); // the whole ramp
+  near(b.start, 12 + ramp, 1e-9, "after the ramp");
+  near(b.length, 2, 1e-9, "4 beats at 120");
+  assert.equal(b.warp, null, "2 s of audio over 4 beats at 120 BPM is natural speed");
+  assert.ok(plan.report.changed.some((s) => s.includes("2 tempo changes")), plan.report.changed.join("\n"));
+});
+
+test("looped clip repeats its loop; negative fade-in starts the clip early; external audio is reported", async () => {
+  const plan = await read(audioProject({ bpm: 120, unit: "beats", clip: `
+    <Clip time="0" duration="10" contentTimeUnit="seconds" playStart="0.5" loopStart="0" loopEnd="1" name="Loop">${audioEl}</Clip>
+    <Clip time="8" duration="2" contentTimeUnit="seconds" playStart="1" fadeTimeUnit="seconds" fadeInTime="-0.25" name="XF">${audioEl}</Clip>
+    <Clip time="12" duration="2" contentTimeUnit="seconds"><Audio duration="3" channels="2" sampleRate="48000"><File path="/Users/leo/far.wav" external="true"/></Audio></Clip>` }));
+  const clips = plan.tracks[0].clips;
+  const loop = clips.filter((c) => c.name === "Loop");
+  assert.equal(loop.length, 6, "0.5 s, four whole loops and 0.5 s fill 5 s (10 beats at 120)");
+  near(loop[0].offset, 0.5, 1e-9, "first pass starts at playStart");
+  near(loop[0].length, 0.5, 1e-9, "first pass runs to loopEnd");
+  near(loop[1].start, 0.5, 1e-9, "second pass right after");
+  near(loop[1].offset, 0, 1e-9, "from loopStart");
+  near(loop.at(-1).start + loop.at(-1).length, 5, 1e-9, "the last pass ends with the clip");
+  const xf = clips.find((c) => c.name === "XF");
+  near(xf.start, 3.75, 1e-9, "starts 0.25 s early");
+  near(xf.offset, 0.75, 1e-9, "and plays the audio before playStart");
+  near(xf.fadeIn, 0.25, 1e-9, "fading in over the crossfade");
+  assert.ok(plan.report.skipped.some((s) => s.includes("far.wav")), plan.report.skipped.join("\n"));
+});
+
+test("deflated project.xml and Windows paths", async () => {
+  const xml = audioProject({ unit: "seconds", clip: `<Clip time="0" duration="1" contentTimeUnit="seconds"><Audio duration="3" channels="2" sampleRate="44100"><File path="audio\\take 1.wav"/></Audio></Clip>` });
+  const plan = await read(xml, { "audio/take 1.wav": wav() }, ["project.xml"]);
+  assert.equal(plan.tracks[0].clips[0].file, "audio/take 1.wav");
+});
+
+test("not a DAWproject file", async () => {
+  await assert.rejects(readDawproject(new Blob(["hello"])), /not a ZIP/);
+  await assert.rejects(readDawproject(zip({ "a.txt": "x" })), /no project.xml/);
+});
+
+let failed = 0;
+for (const [name, fn] of tests) {
+  try {
+    await fn();
+    console.log(`ok   ${name}`);
+  } catch (e) {
+    failed++;
+    console.log(`FAIL ${name}\n     ${e.message.split("\n").join("\n     ")}`);
+  }
+}
+await vite.close();
+console.log(failed ? `${failed} failed` : "dawproject tests passed");
+process.exit(failed ? 1 : 0);

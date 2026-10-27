@@ -182,10 +182,24 @@ export class MediaPipeline extends EventTarget {
 
   /** Imports a recorded take (mono or stereo float, interleaved) as 24-bit FLAC (ENG-80). */
   async importTake(pcm: Float32Array, channels: number, name: string): Promise<Meta> {
-    const r = await this.call<{ meta: Meta; persistent: boolean }>(
+    return this.importRendered(await this.call<{ meta: Meta; persistent: boolean }>(
       { op: "take", pcm, rate: this.opts.rate, channels, name },
       [pcm.buffer],
-    );
+    ));
+  }
+
+  /**
+   * A warped clip (DAWproject import): renders `map`, flat pairs of (output
+   * frame, source frame) at the device rate, from the source file with the
+   * pitch kept, then stores and uploads the result like a take.
+   */
+  async importWarped(blob: Blob, map: number[], name: string, onProgress?: (done: number) => void): Promise<Meta> {
+    return this.importRendered(await this.call<{ meta: Meta; persistent: boolean }>(
+      { op: "warp", blob, rate: this.opts.rate, map, name }, [], (p) => onProgress?.(p.done),
+    ));
+  }
+
+  private async importRendered(r: { meta: Meta; persistent: boolean }): Promise<Meta> {
     if (!r.persistent) {
       const flac = await this.call<Blob | null>({ op: "original", hash: r.meta.hash });
       if (flac) this.memory.set(r.meta.hash, flac);

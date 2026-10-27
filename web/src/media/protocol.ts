@@ -30,6 +30,8 @@ export type PcmResult = { channels: Float32Array[]; quality: "original" | "proxy
 export type Request =
   | { id: number; op: "import"; blob: Blob; name: string; rate: number; hash?: string }
   | { id: number; op: "take"; pcm: Float32Array; rate: number; channels: number; name: string }
+  /** A warped clip: `map` is flat (output frame, source frame) pairs at `rate`; stored and imported like a take. */
+  | { id: number; op: "warp"; blob: Blob; rate: number; map: number[]; name: string }
   | { id: number; op: "pcm"; hash: string; rate: number; start: number; frames: number }
   | { id: number; op: "peaks"; hash: string }
   | { id: number; op: "storePeaks"; hash: string; bytes: Uint8Array }

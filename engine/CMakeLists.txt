@@ -16,7 +16,7 @@ endif()
 
 # ---------- Media library (decode, peaks, proxies, takes, calibration) ----------
 # Codecs come as release tarballs pinned by hash. Licences: dr_libs MIT-0
-# (vendored), libopus BSD-3, libFLAC BSD-3.
+# (vendored), Signalsmith Stretch MIT (vendored), libopus BSD-3, libFLAC BSD-3.
 include(FetchContent)
 set(BUILD_SHARED_LIBS OFF)
 set(OPUS_BUILD_PROGRAMS OFF CACHE BOOL "" FORCE)
@@ -52,8 +52,10 @@ FetchContent_MakeAvailable(opus flac)
 
 add_library(daw_media STATIC
   src/media/sha256.cpp src/media/decode.cpp src/media/peaks.cpp src/media/resample.cpp
-  src/media/proxy.cpp src/media/flac.cpp src/media/calibrate.cpp)
-target_include_directories(daw_media PUBLIC include PRIVATE third_party/dr_libs)
+  src/media/proxy.cpp src/media/flac.cpp src/media/calibrate.cpp src/media/stretch.cpp)
+target_include_directories(daw_media PUBLIC include PRIVATE third_party/dr_libs third_party/signalsmith)
+# Stretch is heavy number crunching: optimise it even in Debug builds.
+set_source_files_properties(src/media/stretch.cpp PROPERTIES COMPILE_OPTIONS "$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-O2>")
 target_link_libraries(daw_media PRIVATE opus FLAC)
 
 if(EMSCRIPTEN)
