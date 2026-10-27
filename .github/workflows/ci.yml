@@ -224,6 +224,11 @@ jobs:
           RELAY_BIN=../services/target/debug/relay \
           DATABASE_URL=postgres://postgres:postgres@localhost:5432/postgres \
           node scripts/warp-e2e.mjs http://localhost:4173/
+          # Engine memory: a better copy swaps in while playing with no gap, unused audio is freed;
+          # starts and kills its own relay on :8098.
+          RELAY_BIN=../services/target/debug/relay \
+          DATABASE_URL=postgres://postgres:postgres@localhost:5432/postgres \
+          node scripts/engine-memory-e2e.mjs http://localhost:4173/
           # A jam from the Session app: connect, upload with the app token, import; starts and kills
           # its own media-jobs and edge.
           MEDIA_JOBS_BIN=../services/target/debug/media-jobs DAW_MEDIA=../build/daw-media \
