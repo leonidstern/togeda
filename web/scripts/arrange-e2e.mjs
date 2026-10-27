@@ -100,7 +100,7 @@ await sleep(1500);
 const play = await A.page.evaluate(() => ({ q: __arrange.status().quanta, pos: __arrange.engine.position(), playing: __arrange.engine.playing() }));
 ok("A plays: engine renders and the playhead moves", play.playing && play.q > 100 && play.pos > 0, JSON.stringify(play));
 // The headers' meters: two bars beside each track's controls, filled from the bottom.
-const meters = await A.page.evaluate(() => [...document.querySelectorAll("[data-track] [data-meter] b")].filter((m) => parseFloat(m.style.height) > 0).length);
+const meters = await A.page.evaluate(() => [...document.querySelectorAll("[data-track] [data-meter] b")].filter((m) => parseFloat(m.style.getPropertyValue("--lv")) > 0).length);
 ok("track meters light up", meters > 0, `${meters} meter bars moving`);
 const seen = await until(B, () => __arrange.scene().others.length > 0);
 ok("B sees A's playhead", seen);
@@ -219,7 +219,7 @@ const sendOf = (p) => p.page.evaluate(([t, r]) => JSON.stringify(__arrange.model
 ok("Drums send to A Return at 0 dB pre-fader; B gets the return and the send", sendSynced, `A ${await sendOf(A)}, B ${await sendOf(B)} after ${Date.now() - tSend} ms`);
 await A.page.evaluate(() => __arrange.locate(0));
 await A.page.click("#play");
-const retMeter = await until(A, (r) => [...document.querySelectorAll(`[data-meter="${r}"] b`)].some((b) => parseFloat(b.style.height) > 0), ret, 5000);
+const retMeter = await until(A, (r) => [...document.querySelectorAll(`[data-meter="${r}"] b`)].some((b) => parseFloat(b.style.getPropertyValue("--lv")) > 0), ret, 5000);
 ok("the return's meter moves while A plays", retMeter);
 await A.page.click("#stop");
 if (SHOTS) await A.page.locator("#session").screenshot({ path: `${SHOTS}/mixer-returns.png` });

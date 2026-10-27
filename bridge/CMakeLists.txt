@@ -142,6 +142,7 @@ add_library(daw_bridge_core STATIC
   src/core/Bridge.cpp
   src/core/Places.cpp
   src/core/Chain.cpp
+  src/core/Spectrum.cpp
   src/core/Cert.cpp
   src/core/Server.cpp
   src/core/TestHost.cpp

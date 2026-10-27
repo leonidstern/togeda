@@ -8,6 +8,7 @@
 
 import type { DawArrange } from "../engine";
 import { fxOff, type FxParamInfo, type FxSlot, type Model } from "../model";
+import { catalogSeen } from "./catalog";
 import type { BridgeMessage } from "./messages";
 import type { FromWorker, LinkStats, ToWorker } from "./worker";
 
@@ -21,7 +22,11 @@ export type PluginInfo = { id: string; format: string; name: string; vendor: str
 export type SlotStatus = { key: string; plugin: string; name?: string; status: string; error?: string; warning?: string;
   latency?: number; editor?: boolean };
 /** One block's levels after a device, in dB: what went in, what came out, and the gain reduction the plug-in reports (null when it doesn't). */
-export type Level = { epoch: number; pos: number; frames: number; in: number; out: number; gr: number | null };
+export type Level = { epoch: number; pos: number; frames: number; in: number; out: number; gr: number | null;
+  /** With the spectrum on: band levels in dB, 48 log-spaced bands from 20 Hz to 20 kHz. */
+  bandsIn?: number[]; bandsOut?: number[];
+  /** With stereo on: the output's L/R correlation, -1..1. */
+  corr?: number | null };
 /** def: the default, 0..1, when the plug-in says. */
 export type Param = { i: number; id: string; name: string; unit: string; v: number; text: string; steps: number; def?: number };
 export type BridgeState = "off" | "connecting" | "unreachable" | "pairing" | "ready";
@@ -188,9 +193,13 @@ export class BridgeClient {
         if (c) c.latency = msg.samples;
         return this.onChange();
       }
-      case "params":
+      case "params": {
         this.params.set(`${msg.track}|${msg.key}`, msg.list);
+        const plugin = this.chains.get(msg.track)?.slots.find((x) => x.key === msg.key)?.plugin;
+        const info = this.plugins.find((p) => p.id === plugin);
+        if (info) catalogSeen(info, msg.list);
         return this.onChange();
+      }
       case "param": {
         const k = `${msg.track}|${msg.key}`;
         const p = this.params.get(k)?.find((x) => x.i === msg.i);
@@ -227,7 +236,10 @@ export class BridgeClient {
         for (const sl of msg.slots) {
           const k = `${msg.track}|${sl.key}`, list = this.levels.get(k);
           if (!list) continue;  // turned off since
-          for (const [epoch, pos, frames, i, o, gr] of sl.w) list.push({ epoch, pos, frames, in: i, out: o, gr });
+          sl.w.forEach(([epoch, pos, frames, i, o, gr], n) => {
+            const sp = sl.s?.[n], c = sl.c?.[n];
+            list.push({ epoch, pos, frames, in: i, out: o, gr, ...(sp ? { bandsIn: sp[0], bandsOut: sp[1] } : {}), ...(c !== undefined ? { corr: c } : {}) });
+          });
           if (list.length > 128) list.splice(0, list.length - 128);
         }
         return;
@@ -373,12 +385,12 @@ export class BridgeClient {
   }
 
   requestParams(track: string, key: string) { this.send({ t: "params", track, key }); }
-  /** A device's meters are on screen (or not): the bridge sends its levels while on. */
-  meter(track: string, key: string, on: boolean) {
+  /** A device's meters are on screen (or not): the bridge sends its levels while on, and its spectrum and correlation when asked. */
+  meter(track: string, key: string, on: boolean, spectrum = false, stereo = false) {
     const k = `${track}|${key}`;
     if (on && !this.levels.has(k)) this.levels.set(k, []);
     if (!on) this.levels.delete(k);
-    this.send({ t: "meter", track, key, on });
+    this.send({ t: "meter", track, key, on, spectrum, stereo });
   }
   /** The levels of the block playing now on a device's track, or null when nothing of it is playing. */
   levelNow(track: string, key: string): Level | null {

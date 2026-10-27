@@ -33,6 +33,7 @@ import { MAX_MARKERS, WarpMap } from "./warpmap";
 import { fadesOf } from "./ui/ClipEditor";
 import { BridgeClient } from "./bridge/client";
 import { createPluginPanel } from "./bridge/panel";
+import { catalog } from "./bridge/catalog";
 import { App } from "./ui/App";
 import { ALT, isMac, keyLabel, matches, RIGHT_CLICK, type Command } from "./keys";
 import type { Ctx, LocalState, MenuEntry, Presence } from "./ui/ctx";
@@ -567,7 +568,7 @@ function frame() {
     if (!drag && !followPaused && (x > size.w * 0.92 || x < 0)) st.scrollTick = Math.max(0, ph - (size.w * 0.08) / st.pxPerTick);
     if (performance.now() - lastPresencePlay > 200) { lastPresencePlay = performance.now(); sync.setPresence({ play: Math.round(ph) }); }
   }
-  canvas.draw(scene, view());
+  if (st.view !== "session") canvas.draw(scene, view()); // hidden behind the Session View (test rerun P1)
   collab?.frame(view());
   $("#position").textContent = fmtPos(ph);
   $("#play").classList.toggle("on", playing);
@@ -583,7 +584,9 @@ const meterShown = new Map<string, number>();
 let meterAt = 0;
 // The meter elements by track, found again only after the panels change.
 let meterEls: Map<string, { ms: HTMLElement[][]; bars: HTMLElement[][] }> | null = null;
-new MutationObserver(() => { meterEls = null; }).observe(document.body, { childList: true, subtree: true });
+// Text changes (the peak readouts, every frame) add text nodes only: they keep the cache (test rerun P1).
+const elementsMoved = (rs: MutationRecord[]) => rs.some((r) => [...r.addedNodes, ...r.removedNodes].some((n) => n.nodeType === Node.ELEMENT_NODE));
+new MutationObserver((rs) => { if (elementsMoved(rs)) meterEls = null; }).observe(document.body, { childList: true, subtree: true });
 function meterElements(id: string) {
   if (!meterEls) {
     meterEls = new Map();
@@ -613,7 +616,7 @@ function updateMeters() {
     const els = meterElements(id);
     if (!els) continue;
     for (const ms of els.ms) ms.forEach((m, i) => { m.style.width = `${Math.max(0, shown - i * 3)}%`; m.classList.toggle("hot", shown > 90); });
-    for (const bars of els.bars) bars.forEach((b, i) => { b.style.height = `${Math.max(0, shown - i * 3)}%`; });
+    for (const bars of els.bars) bars.forEach((b, i) => { b.style.setProperty("--lv", `${Math.max(0, shown - i * 3)}%`); });
   }
   if (st.view === "session") showPeaks(levels);
 }
@@ -718,7 +721,7 @@ function pauseFollow() {
   if (!followPaused && !followTold) { followTold = true; toast("Follow is paused while you look around. Scroll back to the playhead and it follows again."); }
   followPaused = true;
 }
-let launchSeen = 0, launchSent = "";
+let launchSeen = 0, launchSent = "", overSeen = false;
 /** Launched clips each frame: more loop passes for the engine, the arrangement loop, presence and the grid's play states. */
 function frameLaunches(playing: boolean) {
   const pos = playing ? engine.position() : model.ticksToFrames(st.stopTick);
@@ -727,7 +730,12 @@ function frameLaunches(playing: boolean) {
     if (launcher.needsMore(pos)) dirtyEngine = true;
   }
   // A track the Session took over draws its arrangement clips dimmed, as in Live.
-  if (launcher.version !== launchSeen) { launchSeen = launcher.version; applyLoop(); dirtyPresence = true; ui.bump(); }
+  // The grid's play states are drawn straight into the DOM (showLaunches), so the panels only
+  // re-render when Back to Arrangement comes or goes (test rerun P1: a launch re-rendered every slot).
+  if (launcher.version !== launchSeen) {
+    launchSeen = launcher.version; applyLoop(); dirtyPresence = true;
+    if (launcher.overriding() !== overSeen) { overSeen = launcher.overriding(); ui.bump(); }
+  }
   const sum = JSON.stringify(launcher.summary(pos));
   if (sum !== launchSent) { launchSent = sum; sync.setPresence({ launch: JSON.parse(sum) }); }
   if (st.view === "session") showLaunches(launcher, pos);
@@ -765,6 +773,7 @@ function applyLoop() {
 
 let recorder: ScratchRecorder | null = null;
 function toast(text: string) { toastListeners.forEach((f) => f(text)); }
+catalog.notify = toast;
 // A latency change replaces the AudioContext: the microphone opens again on the next take.
 // The engine heap (2 GB, ENG-69) holds every decoded source whole until streaming from disk lands.
 engine.onMemoryFull(() => toast("Out of audio memory: some clips won't play. Togeda holds about 2 GB of audio at a time for now; remove long files you don't need."));

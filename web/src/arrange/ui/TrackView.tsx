@@ -8,14 +8,15 @@
 
 import { useRef, useState, type ReactNode } from "react";
 import { Button, Dialog, DialogTrigger, Menu, MenuItem, MenuTrigger, Popover } from "react-aria-components";
-import { cx, fieldClass, Push } from "../../ui/kit";
+import { Checkbox, cx, fieldClass, Push } from "../../ui/kit";
+import { catalogOn, setCatalogOn } from "../bridge/catalog";
 import type { Param, PluginInfo, SlotStatus } from "../bridge/client";
 import { macroValue, newId, type FxRack, type FxSlot, type Track } from "../model";
 import { isMac, keyLabel } from "../keys";
 import { Knob } from "./Knob";
 import { FxPicture } from "./FxPicture";
 import { IoMeter, useMeterOn } from "./meters";
-import { kindOf, picture, shortName } from "./pluginPicture";
+import { kindOf, measuredEq, picture, shortName } from "./pluginPicture";
 import { useApp } from "./ctx";
 import { Icon } from "../../ui/Icon";
 import { DRAG } from "../browser";
@@ -80,6 +81,7 @@ export function BridgeStatus({ quiet = false, stacked = false }: { quiet?: boole
  *  2026-10-27: not in the Track View). Dropouts show on the button itself. */
 function BridgeMenu() {
   const { bridge: b, canEdit, fxPanel } = useApp();
+  const [share, setShare] = useState(catalogOn);
   const s = b.stats();
   const warn = !!s && s.dropouts > 0;
   const ms = (v: number) => `${v.toFixed(1)} ms`;
@@ -111,6 +113,10 @@ function BridgeMenu() {
               </> : row("Performance", "Shown while plug-in tracks play")}
             </dl>
             <p className="m-0 text-text3">Collaborators without Togeda Bridge or these plug-ins hear tracks without them for now.</p>
+            <div className="flex flex-col gap-1">
+              <Checkbox data-fx="catalog" isSelected={share} onChange={(on) => { setCatalogOn(on); setShare(on); }}>Share plug-in control names</Checkbox>
+              <p className="m-0 pl-5 text-text3">Sends each plug-in's name and the names of its controls once, so Togeda can draw better device pictures. Never audio, settings or who you are.</p>
+            </div>
             <div className="flex flex-wrap gap-1.5 border-t border-white/10 pt-2.5">
               <Push small onPress={() => { b.rescan(); close(); }}>Rescan Plug-ins</Push>
               {canEdit() && <Push small onPress={() => { fxPanel.bench(); close(); }}>Run Plug-in Stress Test</Push>}
@@ -435,24 +441,29 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
   const saved: Param[] = (s.info ?? []).map((p, n) => ({ i: n, id: p.id, name: p.name, unit: p.unit, text: p.text, v: s.params[p.id] ?? 0, steps: 0 }));
   const shown = params ?? (!ok ? saved : []);
   const count = params ? params.length : saved.length;
-  // A picture for an EQ, compressor, delay or reverb, with its four main knobs.
-  const pic = shown.length ? picture(kindOf(bridge.plugins.find((x) => x.id === s.plugin)?.tags ?? "", s.name), shown, s.name) : null;
+  // A picture for an EQ, compressor, delay, reverb, filter, saturator, modulation, tremolo, bitcrusher or width, with its four main knobs.
+  const kind = kindOf(bridge.plugins.find((x) => x.id === s.plugin)?.tags ?? "", s.name);
+  // An EQ whose parameters don't say its bands still gets a curve, measured from the sound while it plays here.
+  const found = (shown.length ? picture(kind, shown, s.name) : null) ?? (kind === "eq" && ok ? measuredEq() : null);
+  // a synced LFO's length follows the project's tempo
+  const pic = found?.kind === "lfo" && found.beats !== null ? { ...found, bpm: model.bpm() } : found;
   const [band, setBand] = useState<number | null>(null);
-  const sel = pic?.kind === "eq" ? Math.min(band ?? loudest(pic.bands), pic.bands.length - 1) : -1;
-  const knobs = !pic ? shown.slice(0, KNOBS)
+  const sel = pic?.kind === "eq" && pic.bands.length ? Math.min(band ?? loudest(pic.bands), pic.bands.length - 1) : -1;
+  const knobs = !pic || (pic.kind === "eq" && sel < 0) ? shown.slice(0, pic ? 4 : KNOBS)
     : pic.kind === "eq" ? [...pic.bands[sel].knobs, ...(pic.out ? [pic.out] : [])].slice(0, 4) : pic.knobs.slice(0, 4);
   // As wide as its knobs (up to four across), as Live's devices are.
   const cols = pic ? 4 : Math.min(4, Math.max(3, shown.length));
-  // Levels while the device is on screen and runs here: in/out bars, the dot on a compressor's or gate's curve, a compressor's squash.
+  // Levels while the device is on screen and runs here: in/out bars, the dot on a compressor's or gate's curve,
+  // a compressor's squash, an EQ's or filter's spectrum, a width's correlation.
   const cardRef = useRef<HTMLDivElement>(null);
-  const metered = useMeterOn(bridge, t.id, s.key, ok, cardRef);
+  const metered = useMeterOn(bridge, t.id, s.key, ok, cardRef, pic?.kind === "eq" || pic?.kind === "filter", pic?.kind === "width");
   const dyn = pic?.kind === "dyn" ? pic : null;
-  const live = metered && dyn ? () => {
+  const live = metered && pic && pic.kind !== "delay" && pic.kind !== "reverb" && pic.kind !== "crush" ? () => {
     const l = bridge.levelNow(t.id, s.key);
     if (!l) return null;
     // The plug-in's own figure; else out minus in, less its makeup (an estimate: "GR ≈").
-    const gr = l.gr ?? (l.in < -60 ? 0 : Math.min(0, l.out - l.in - dyn.mk));
-    return { inDb: l.in, gr, reported: l.gr !== null };
+    const gr = !dyn ? null : l.gr ?? (l.in < -60 ? 0 : Math.min(0, l.out - l.in - dyn.mk));
+    return { inDb: l.in, outDb: l.out, gr, reported: l.gr !== null, bandsIn: l.bandsIn, bandsOut: l.bandsOut, corr: l.corr };
   } : undefined;
   return (
     <div ref={cardRef} data-fx-slot={s.key} data-fx-at={i} role="group" aria-label={s.name} style={{ width: cols * 56 + (metered ? 15 : 12) }} onClick={selectOnClick(act, s.key)}
@@ -517,7 +528,7 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
       <div className="flex-1 min-h-0 flex">
       <div className={cx("flex-1 min-w-0 px-1.5 py-1.5 overflow-y-auto", s.bypass && "opacity-55")}>
         {pic && <FxPicture pic={pic} sel={sel} onBand={setBand} live={live} />}
-        {pic?.kind === "eq" && <div className="text-[11px] leading-[13px] text-text3 mt-1 truncate"
+        {pic?.kind === "eq" && sel >= 0 && <div className="text-[11px] leading-[13px] text-text3 mt-1 truncate"
           data-info={pic.bands.length > 1 ? "Click a dot on the curve for another band" : undefined}>{pic.bands[sel].label} · {SHAPES[pic.bands[sel].shape]}</div>}
         {shown.length ? (
           <div className={cx("grid gap-x-1 gap-y-1.5 justify-items-center", pic && "mt-1")} style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
