@@ -111,7 +111,6 @@ Bridge::Bridge(BridgeOptions options, Platform platform)
     : options_(std::move(options)), platform_(std::move(platform)) {
     loadState();
     newCode();
-    if (!options_.fixedCode.empty()) code_ = options_.fixedCode;
 }
 
 Bridge::~Bridge() {
@@ -200,7 +199,7 @@ void Bridge::newCode() {
     random().fill(&r, sizeof r);
     char buf[8];
     std::snprintf(buf, sizeof buf, "%06u", r % 1000000u);
-    code_ = buf;
+    code_ = options_.fixedCode.empty() ? buf : options_.fixedCode;  // tests pair again with the same code
     wrongCodes_ = 0;
     if (platform_.changed) platform_.changed();
 }
@@ -668,7 +667,7 @@ void Bridge::applyChain(const SessionPtr& sp, const std::string& track) {
 
     int instances = 0;
     for (auto& [id, other] : s.tracks)
-        if (id != track && other.chain) instances += int(other.chain->slots().size());
+        if (id != track) instances += int((other.chain ? other.chain->slots().size() : 0) + other.creating.size());
 
     std::map<std::string, std::shared_ptr<Slot>> current;
     for (auto& x : ts.chain->slots()) current[x->key] = x;
@@ -704,7 +703,7 @@ void Bridge::applyChain(const SessionPtr& sp, const std::string& track) {
             st["error"] = e->second;
         } else if (ts.creating.count(key)) {
             st["status"] = "loading";
-        } else if (instances + int(next.size()) >= kMaxInstances) {
+        } else if (instances + int(next.size() + ts.creating.size()) >= kMaxInstances) {
             st["status"] = "limit";
         } else if (Host* host = hostFor(plugin)) {
             st["status"] = "loading";

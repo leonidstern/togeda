@@ -8,7 +8,7 @@
 
 import { dbToGain, type Engine } from "./engine";
 import { RATE, type Media } from "./media";
-import { PPQ, returnLetter, type Model, type Track } from "./model";
+import { fxOff, PPQ, returnLetter, type Model, type Track } from "./model";
 import { crc32, zip } from "./zipwrite";
 
 export { crc32, zip };
@@ -38,6 +38,12 @@ export type Rendered = {
 };
 export type Loudness = { lufs: number; truePeak: number; lra: number; samplePeak: number };
 export type Missing = { track: string; clip: string; bar: number };
+
+/** Tracks, returns and Main with plug-ins on: WAV exports leave those plug-ins out (the export dialog and Session info say so). */
+export function withPlugins(model: Model): string[] {
+  const main = model.masterTrack()?.id;
+  return model.fxTracks().filter((t) => t.fx.some((s) => !fxOff(t, s))).map((t) => (t.id === main ? "Main" : t.name));
+}
 
 const CHUNK = 1 << 16; // frames per render call
 
@@ -297,15 +303,17 @@ export function sessionInfo(ctx: ExportContext, opts: ExportOptions, files: Rend
       : "These tracks play into another track in the mix. Their stems are their own clips only.");
     for (const [id, r] of routes) L.push(`${names.get(id)!} -> ${names.get(r.to!)!}`);
   }
-  if (model.masterTrack()?.fx.length) {
-    h("Master");
-    L.push("The Master's plug-ins are not in exports yet, so the mix exports without them.");
+  const dry = withPlugins(model);
+  if (dry.length) {
+    h("Plug-ins");
+    L.push("Plug-ins are not in WAV exports yet. These play through plug-ins in Togeda but export without them:");
+    for (const n of dry) L.push(n);
   }
   const returns = model.returns();
   if (returns.length) {
     h("Sends and returns");
-    L.push("A track's stem leaves out its sends. A return's stem is everything sent to it, through the return;",
-      "plug-ins are not in exports yet, so returns export dry." + (opts.mode === "mixing" ? " For mixing: return fader and pan at unity." : ""));
+    L.push("A track's stem leaves out its sends. A return's stem is everything sent to it, through the return."
+      + (opts.mode === "mixing" ? " For mixing: return fader and pan at unity." : ""));
     for (const t of model.tracks()) {
       const sends = returns.flatMap((r, i) => {
         const s = t.sends[r.id];
