@@ -34,6 +34,7 @@ export const projectsReply = z.object({
 
 export const createdReply = z.object({ id: z.string() });
 export const inviteReply = z.object({ status: z.string() });
+export const appCodeReply = z.object({ code: z.string() });
 
 export const blobCheckReply = z.object({
   files: z.record(z.string(), z.discriminatedUnion("action", [

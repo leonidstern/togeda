@@ -7,9 +7,13 @@
 // automation, looped clips, audio outside the file and a deflated project.xml.
 // Usage (from web/): node scripts/dawproject-test.mjs
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { createServer } from "vite";
 import { aupreset, vstpreset, wav, zip } from "./dawproject-fixtures.mjs";
 
+// model.ts imports loro-crdt's web build, which Node loads once its Wasm is in.
+const loro = await import("loro-crdt/web");
+loro.initSync({ module: readFileSync(new URL("../node_modules/loro-crdt/web/loro_wasm_bg.wasm", import.meta.url)) });
 const vite = await createServer({
   root: new URL("..", import.meta.url).pathname, configFile: false, appType: "custom", logLevel: "error",
   server: { middlewareMode: true }, optimizeDeps: { noDiscovery: true, include: [] },
@@ -350,6 +354,79 @@ test("values out of range: a clip far past a day is left out; a bad tempo or pan
   const { checkPlan } = await vite.ssrLoadModule("/src/arrange/dawproject/check.ts");
   assert.throws(() => checkPlan({ ...plan, bpm: NaN }), /out of range/);
   assert.throws(() => checkPlan({ ...plan, tracks: [{ ...plan.tracks[0], pan: 7 }] }), /out of range/);
+});
+
+// ---------- Export (write.ts), read back ----------
+
+test("export: tracks, comp-free clips, sends, plug-ins with settings and automation come back on import", async () => {
+  const { Model } = await vite.ssrLoadModule("/src/arrange/model.ts");
+  const { writeDawproject, vstPresetFile, fromBase64 } = await vite.ssrLoadModule("/src/arrange/dawproject/write.ts");
+  const { LoroDoc } = loro;
+  const m = new Model(new LoroDoc(), "anna");
+  const master = m.tree.createNode();
+  master.data.set("kind", "master");
+  m.meta.set("masterId", master.id);
+  const b64 = (a) => Buffer.from(a).toString("base64");
+  const dbv3 = new Uint8Array([0x44, 0x42, 0x56, 0x33, 3, 0, 0, 0, 1, 2, 3, 2, 0, 0, 0, 9, 8]);
+  const rate = m.rate();
+  const pcm = new Map([["h1", { channels: [new Float32Array(rate).fill(0.25), new Float32Array(rate).fill(-0.25)], frames: rate }]]);
+  const fx = [
+    { key: "v", plugin: "VST3:ABCDEF0123456789ABCDEF0123456789", name: "Delay", vendor: "Steinberg", format: "VST3", bypass: true, state: b64(dbv3), by: "anna" },
+    { key: "a", plugin: "AU:aufx:dely:appl", name: "AUDelay", vendor: "Apple", format: "AU", bypass: false, state: b64(new TextEncoder().encode("<plist/>")), by: "anna" },
+    { key: "c", plugin: "CLAP:com.dawbridge.test-delay", name: "Test CLAP Delay", vendor: "DAW Bridge", format: "CLAP", bypass: false, state: b64(new Uint8Array(8)), by: "anna" },
+    { key: "t", plugin: "Test:gain", name: "Test Gain", vendor: "Test", format: "Test", bypass: false, state: null, by: "anna" },
+  ];
+  const [gtr, ret] = m.importProject({
+    bpm: 100, sig: [3, 4], clearEmpty: false, markers: [{ tick: 960 * 3, name: "Verse" }],
+    master: { volumeDb: -3, auto: [{ target: "vol", meta: {}, points: [[0, -3, 0], [960 * 6, -9, 0]] }] },
+    tracks: [
+      { kind: "audio", name: "Gtr", color: 2, volumeDb: -6, pan: -0.5, mute: true, fx, sends: [{ to: 1, db: -12, pre: true }],
+        clips: [{ tick: 960 * 2, blob: "h1", frames: rate / 2, offset: rate / 4, name: "Riff", fades: [480, 960, "lin", "lin"] },
+                { tick: 960 * 8, blob: "gone", frames: 100, offset: 0, name: "Lost", fades: null }],
+        auto: [{ target: "pan", meta: {}, points: [[0, -1, 0], [960 * 4, 1, 0]] },
+               { target: "fx:c:1", meta: { steps: 0 }, points: [[0, 0.2, 0], [960, 0.8, 0]] }] },
+      { kind: "return", name: "Verb", color: 4, volumeDb: 0, pan: 0, mute: false, fx: [], sends: [], clips: [], auto: [] },
+    ],
+  });
+  m.setFxParam(gtr, "c", "1", 0.5, true);
+  m.setFxState(gtr, "c", fx[2].plugin, fx[2].state, [{ id: "1", name: "Delay", unit: "s", text: "0.500 s", v: 0.5 }]);
+  const out = writeDawproject(m, { title: "Song", format: "int24", audio: (h) => pcm.get(h), audioName: () => "riff" });
+  assert.equal(out.plugins, 3, "VST3, AU and CLAP; the test plug-in has no DAWproject form");
+  assert.ok(out.report.some((l) => l.includes("Test Gain (Test)")), out.report.join("\n"));
+  assert.ok(out.report.some((l) => l.includes("Lost on Gtr")), "audio still loading is reported");
+
+  const { plan } = await readDawproject(out.blob);
+  assert.equal(plan.app, "Browser DAW 1.0");
+  assert.equal(plan.bpm, 100);
+  assert.deepEqual(plan.sig, [3, 4]);
+  assert.deepEqual(plan.markers, [{ sec: 1.8, name: "Verse" }]);
+  near(plan.master.volumeDb, -3, 1e-9, "master volume");
+  assert.equal(plan.master.auto[0].points.length, 9, "master ramp with fader-law points");
+  near(plan.master.auto[0].points.at(-1).value, -9, 1e-9, "ramp ends at -9 dB");
+  const [g, r] = plan.tracks;
+  assert.deepEqual([g.name, g.kind, r.name, r.kind], ["Gtr", "audio", "Verb", "return"]);
+  near(g.volumeDb, -6, 1e-9, "volume"); near(g.pan, -0.5, 1e-9, "pan"); assert.equal(g.mute, true);
+  assert.deepEqual(g.sends.map((s) => [s.to, +s.db.toFixed(6), s.pre]), [[r.key, -12, true]]);
+  assert.equal(g.clips.length, 1);
+  const c = g.clips[0];
+  near(c.start, 2 * 0.6, 1e-9, "clip at beat 3"); near(c.offset, 0.25, 1e-9, "offset"); near(c.length, 0.5, 1e-9, "length");
+  near(c.fadeIn, 0.01, 1e-9, "fade in"); near(c.fadeOut, 0.02, 1e-9, "fade out"); assert.equal(c.warp, null);
+  assert.deepEqual(g.fx.map((f) => [f.plugin, f.format, f.name, f.bypass]), [
+    ["VST3:ABCDEF0123456789ABCDEF0123456789", "VST3", "Delay", true],
+    ["AU:aufx:dely:appl", "AU", "AUDelay", false],
+    ["CLAP:com.dawbridge.test-delay", "CLAP", "Test CLAP Delay", false],
+  ]);
+  assert.equal(g.fx[0].state, b64(dbv3), "VST3 settings survive .vstpreset and back");
+  assert.equal(g.fx[1].state, fx[1].state, "AU preset as is");
+  assert.equal(g.fx[2].state, fx[2].state, "CLAP state as is");
+  assert.ok(!plan.report.changed.some((l) => l.includes("CLAP")), "CLAP isn't flagged as inactive any more");
+  const pan = g.auto.find((a) => a.target === "pan");
+  assert.deepEqual(pan.points.map((p) => [+p.sec.toFixed(6), +p.value.toFixed(6)]), [[0, -1], [2.4, 1]]);
+  const knob = g.auto.find((a) => a.target.startsWith("fx:"));
+  assert.equal(knob.target, `fx:${g.fx[2].key}:1`, "plug-in lane follows its slot");
+  assert.deepEqual(knob.points.map((p) => +p.value.toFixed(6)), [0.2, 0.8]);
+  assert.equal(vstPresetFile("ABCDEF0123456789ABCDEF0123456789", new Uint8Array(4)), null, "a broken blob gives no preset");
+  assert.deepEqual([...fromBase64("AQID")], [1, 2, 3]);
 });
 
 test("not a DAWproject file", async () => {
