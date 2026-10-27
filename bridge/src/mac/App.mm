@@ -388,8 +388,8 @@ std::string host(const std::string& origin) {
 int main(int argc, const char* argv[]) {
     @autoreleasepool {
         int rc = 0;
-        // A scan helper (Scan.h), only when Contents/Helpers/togeda-scan is
-        // missing: run from here, each helper shows in the Dock.
+        // A scan helper (Scan.h), only when the app's Togeda Bridge Helper.app
+        // is missing: run from here, each helper shows in the Dock.
         if (runScanHelper(argc, argv, rc)) return rc;
         NSApplication* app = [NSApplication sharedApplication];
         app.activationPolicy = NSApplicationActivationPolicyRegular;
