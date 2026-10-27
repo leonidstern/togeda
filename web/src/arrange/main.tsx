@@ -25,6 +25,7 @@ import { dragEnded, dragging, dragStarted, fileDrag } from "./drags";
 import { Media, RATE } from "./media";
 import { MediaPipeline } from "../media";
 import { ScratchRecorder } from "../media/recorder";
+import { RECORDING } from "./features";
 import { HIGH_LATENCY_MS } from "./latency";
 import { MAX_RETURNS, Model, PPQ, SEND_OFF_DB, sendKey, type Clip, type Span, type Track } from "./model";
 import { BridgeClient } from "./bridge/client";
@@ -1281,7 +1282,7 @@ commands.push(
   { id: "start", label: "Go to Start", group: "Transport", keys: ["Return", "Home"], run: () => locate(0), viewer: true },
   { id: "back", label: "Back One Bar", group: "Transport", keys: [","], run: () => jumpBars(-1), viewer: true },
   { id: "forward", label: "Forward One Bar", group: "Transport", keys: ["."], run: () => jumpBars(1), viewer: true },
-  { id: "record", label: "Record", group: "Transport", keys: ["R", "F9"], run: () => ctx.act.record() },
+  ...(RECORDING ? [{ id: "record", label: "Record", group: "Transport", keys: ["R", "F9"], run: () => ctx.act.record() } as Command] : []),
   { id: "loop", label: "Loop Selection / Loop On or Off", group: "Transport", keys: ["L"], run: loopSelection, viewer: true },
 
   { id: "undo", label: "Undo", group: "Edit", keys: ["Mod+Z"], run: () => undoRedo("Undo") },
@@ -1492,12 +1493,12 @@ function ioMenu(id: string, ro: boolean): MenuEntry[] {
       ...others.map((x) => ({ id: `to-${x.id}`, label: x.name, checked: to === x.id,
         disabled: ro || !model.canRoute(id, x.id, routes), run: () => ctx.act.audioTo(id, x.id) })),
     ] },
-    { id: "audio-from", label: "Audio From", items: [
+    ...(RECORDING ? [{ id: "audio-from", label: "Audio From", items: [
       { id: "from-mic", label: "Microphone", checked: !t.input, disabled: ro || rec.on, run: () => ctx.act.audioFrom(id, null) },
       ...(others.length ? ["-" as const] : []),
       ...others.map((x) => ({ id: `from-${x.id}`, label: x.name, checked: t.input === x.id,
         disabled: ro || rec.on, run: () => ctx.act.audioFrom(id, x.id) })),
-    ] },
+    ] }] : []),
   ];
 }
 function trackMenu(id: string): MenuEntry[] {
@@ -1528,7 +1529,7 @@ function trackMenu(id: string): MenuEntry[] {
     "-",
     { id: "mute", label: "Mute", checked: t.mute, disabled: ro, run: () => toggleMute(id) },
     { id: "solo", label: "Solo", keys: keyLabel("S"), checked: st.solo.has(id), run: () => toggleSolo(id) },
-    { id: "arm", label: "Arm for Recording", checked: st.armed === id, disabled: ro || rec.on, run: () => ctx.act.arm(id) },
+    ...(RECORDING ? [{ id: "arm", label: "Arm for Recording", checked: st.armed === id, disabled: ro || rec.on, run: () => ctx.act.arm(id) }] : []),
     ...ioMenu(id, ro),
     ...(t.lanes.length ? [{ id: "fold", label: st.folded.has(id) ? "Show Takes" : "Hide Takes", keys: keyLabel("U"), run: () => ctx.act.fold(id) }] : []),
     "-",

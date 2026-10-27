@@ -13,6 +13,7 @@ import { keyLabel } from "../keys";
 import { useApp } from "./ctx";
 import { ScrubField } from "./ScrubField";
 import { AudioMenu } from "./Audio";
+import { RECORDING } from "../features";
 
 const segBtn = "w-9 h-seg border-0 rounded-[5px] text-text flex items-center justify-center";
 
@@ -39,11 +40,11 @@ export function Toolbar() {
         <Tip text="Stop"><Button id="stop" aria-label="Stop" className={segBtn} onPress={act.stop}>
           <Icon name="stop" />
         </Button></Tip>
-        <Tip text="Record a take on the armed track, or on a new track (R)"><Button id="record" aria-label="Record a take on the armed track, or on a new track" isDisabled={!app.canEdit() || rec.saving}
+        {RECORDING && <Tip text="Record a take on the armed track, or on a new track (R)"><Button id="record" aria-label="Record a take on the armed track, or on a new track" isDisabled={!app.canEdit() || rec.saving}
           className={cx(segBtn, rec.on ? "on bg-red [&_svg]:fill-white [&_svg]:animate-[rec-blink_1s_steps(2)_infinite] motion-reduce:[&_svg]:animate-none" : "[&_svg]:fill-red")}
           onPress={act.record}>
           <Icon name="record" />
-        </Button></Tip>
+        </Button></Tip>}
       </Seg>
       <Seg role="group" aria-label="Loop">
         <Tip text="Loop (L)"><ToggleButton id="loop" aria-label="Loop (L)" isSelected={st.loop.on} onChange={act.toggleLoop}
