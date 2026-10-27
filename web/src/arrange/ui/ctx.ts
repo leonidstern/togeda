@@ -89,6 +89,7 @@ export type Ctx = {
   audioState: (blob: string | null) => string;
   fxTrouble: (t: Track) => boolean;
   projectName: () => string;
+  projectId: () => string;
   toast: (text: string) => void;
   toasts: { listen(f: (text: string) => void): () => void };
   exporting: () => ExportContext | null;
