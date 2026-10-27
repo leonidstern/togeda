@@ -127,9 +127,17 @@
      the letters, not the font's extra space above them, in the middle
      (Safari 18.2, Chrome 133; elsewhere it sits as before). */
   .lbl { text-box: trim-both cap alphabetic; }
-  :focus-visible { outline: 3px solid color-mix(in srgb, var(--color-accent) 60%, transparent); outline-offset: 1px; }
-  /* Text fields show focus by a lighter edge and the caret, not a blue ring (Leo 2026-10-27). */
-  input:not([type=checkbox], [type=radio], [type=range]):focus-visible, textarea:focus-visible, select:focus-visible { outline: none; }
+  /* The same for 13 px inputs and selects, which can't be trimmed: moves
+     them down by what their text sits high (--cap-shift, ui/kit.tsx). */
+  .cap { position: relative; top: var(--cap-shift, 0); }
+  /* Focus ring only while someone moves through the controls with Tab or
+     the arrow keys (html[data-kbd], set in ui/kit.tsx), as on the Mac. The
+     browser and React Aria also count Escape or a shortcut as keyboard use,
+     so closing a menu with Escape lit up the button that opened it. Text
+     fields never get it: they show focus by a lighter edge and the caret
+     (Leo 2026-10-27). Pop-ups such as Snap count as buttons. */
+  :root[data-kbd] :is(:focus-visible:not([data-rac]), [data-rac][data-focus-visible]):not(input:not([type=checkbox], [type=radio], [type=range]), textarea) { outline: 2px solid color-mix(in srgb, var(--color-accent) 55%, transparent); outline-offset: 1px; }
+  :focus-visible { outline: none; }
   ::selection { background: rgba(255, 255, 255, 0.22); }
 }
 

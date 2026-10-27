@@ -60,17 +60,20 @@ export function Toolbar() {
         <Tip text="Position: click to switch bars and time"><Button id="position"
           className="lbl h-seg min-w-[92px] border-0 bg-transparent text-text font-semibold text-[15px] tracking-[0.4px]" onPress={act.toggleClock} /></Tip>
         <span className="w-px h-4 bg-seg" />
-        <label className="flex items-baseline gap-1 px-2 text-text2 text-[11px]"><Tempo />BPM</label>
+        <label className="cap flex items-baseline gap-1 px-2 text-text2"><Tempo /><span className="text-[11px]">BPM</span></label>
         <span className="w-px h-4 bg-seg" />
-        <span id="sig" className="px-2 font-semibold">{model.sig().join("/")}</span>
+        <span id="sig" className="lbl px-2 font-semibold">{model.sig().join("/")}</span>
       </div>
-      <label className="popup flex items-center gap-1.5 h-ctl rounded-md bg-ctl-raised pl-2 pr-1 shadow-[0_0.5px_1px_rgba(0,0,0,0.4),inset_0_0.5px_0_rgba(255,255,255,0.1)]"><span className="lbl max-[1359px]:hidden">Snap</span>
+      {/* A neutral pop-up button as on the Mac: blue is for what is on or selected. */}
+      <label className="popup relative flex items-center gap-1.5 h-ctl rounded-md bg-ctl-raised pl-2 pr-1 shadow-[0_0.5px_1px_rgba(0,0,0,0.4),inset_0_0.5px_0_rgba(255,255,255,0.1)]">
+        <span className="lbl text-text2 max-[1359px]:hidden">Snap</span>
         <select id="snap" aria-label="Snap value" value={st.snap} onChange={(e) => act.setSnap(e.target.value)}
-          className="border-0 bg-accent text-white rounded h-5 px-1 outline-none">
+          className="cap appearance-none border-0 bg-transparent text-text font-semibold h-5 pl-0.5 pr-5">
           <option value="bar">Bar</option><option value="2">1/2</option><option value="4">1/4</option>
           <option value="8">1/8</option><option value="16">1/16</option><option value="32">1/32</option>
           <option value="off">Off</option>
         </select>
+        <Icon name="updown" className="absolute right-1.5 top-1/2 -translate-y-1/2 pointer-events-none text-text2" />
       </label>
       <span className="flex-1" />
       <span id="people" className="flex items-center">
