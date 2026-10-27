@@ -396,7 +396,7 @@ const view = (): View => ({ pxPerTick: st.pxPerTick, scrollTick: st.scrollTick, 
 
 // ---------- Helpers for the panels ----------
 
-// A plug-in on the track isn't running (bridge off, not installed, waiting for approval).
+// A plug-in on the track isn't running (bridge off, not installed, still loading).
 function fxTrouble(t: Track): boolean {
   if (!t.fx.length) return false;
   const c = bridge.chains.get(t.id);

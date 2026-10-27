@@ -173,7 +173,7 @@ function checkAligned(got, pos, sig, gain, upTo, what) {
 
 const proc = spawn(bin, [], {
   env: { ...process.env, DAW_BRIDGE_DATA: data, DAW_BRIDGE_PORT: String(PORT), DAW_BRIDGE_CODE: CODE,
-    DAW_BRIDGE_APPROVE: "1", DAW_BRIDGE_FORMATS: formats, DAW_BRIDGE_PICK: samples,
+    DAW_BRIDGE_FORMATS: formats, DAW_BRIDGE_PICK: samples,
     // CLAP left out of the DAW's list (the window's checkboxes): a project that uses one still loads it.
     DAW_BRIDGE_HIDE: formats.includes("clap") ? "CLAP" : "" },
   stdio: ["ignore", "pipe", "inherit"],
@@ -228,9 +228,6 @@ try {
     let chain = await b.msg("chain");
     while (chain.slots?.some((s) => s.status !== "ok")) chain = await b.msg("chain");
     ok(chain.latency === 1000 && chain.slots.length === 2, `chain loads, latency ${chain.latency}`);
-    // The bridge's log comes through a pipe and can land after the chain event.
-    for (let i = 0; i < 40 && !out.includes("approval granted for Test Delay in Test"); i++) await new Promise((r) => setTimeout(r, 50));
-    ok(out.includes("approval granted for Test Delay in Test"), "asks locally before loading");
 
     const sig = signal(1, 1024 * 24);
     let got = await stream(b, chain.stream, 1, 0, sig, sig.l.length - 1000);
@@ -316,7 +313,7 @@ try {
       b.send({ t: "chain", track, project: "p1", projectName: "Test", rate: 48000, slots });
       const next = () => b.next((m) => (m.t === "chain" && m.track === track) || m.t === "error", false, 30000);
       let chain = await next();
-      while (chain.slots?.some((s) => s.status === "loading" || s.status === "pending")) chain = await next();
+      while (chain.slots?.some((s) => s.status === "loading")) chain = await next();
       return chain;
     };
     // AUPeakLimiter alone, on quiet noise it leaves alone: checks the latency alignment.
@@ -362,7 +359,7 @@ try {
     b.send({ t: "chain", track: "v3", project: "p1", projectName: "Test", rate: 48000, slots: [{ key: "v", plugin: adelay?.id }] });
     const next = () => b.next((m) => (m.t === "chain" && m.track === "v3") || m.t === "error", false, 30000);
     let chain = await next();
-    while (chain.slots?.some((s) => s.status === "loading" || s.status === "pending")) chain = await next();
+    while (chain.slots?.some((s) => s.status === "loading")) chain = await next();
     ok(chain.slots?.[0]?.status === "ok", `VST3 loads (${chain.slots?.[0]?.status} ${chain.slots?.[0]?.error ?? ""})`);
     const sig = signal(11, 1024 * 72);
     const got = await stream(b, chain.stream, 1, 0, sig, sig.l.length - chain.latency);
@@ -397,7 +394,7 @@ try {
     b.send({ t: "chain", track: "c3", project: "p1", projectName: "Test", rate: 48000, slots: [{ key: "c", plugin: id }] });
     const next = () => b.next((m) => (m.t === "chain" && m.track === "c3") || m.t === "error", false, 30000);
     let chain = await next();
-    while (chain.slots?.some((s) => s.status === "loading" || s.status === "pending")) chain = await next();
+    while (chain.slots?.some((s) => s.status === "loading")) chain = await next();
     ok(chain.slots?.[0]?.status === "ok", `but a project that uses it still loads it: CLAP (${chain.slots?.[0]?.status} ${chain.slots?.[0]?.error ?? ""})`);
     const sig = signal(21, 1024 * 72);
     const got = await stream(b, chain.stream, 1, 0, sig, sig.l.length - chain.latency);
@@ -424,7 +421,7 @@ try {
     // Saved settings load into a new instance.
     b.send({ t: "chain", track: "c4", project: "p1", projectName: "Test", rate: 48000, slots: [{ key: "c", plugin: id, state: st.data }] });
     let c4 = await b.next((m) => (m.t === "chain" && m.track === "c4") || m.t === "error", false, 30000);
-    while (c4.slots?.some((s) => s.status === "loading" || s.status === "pending"))
+    while (c4.slots?.some((s) => s.status === "loading"))
       c4 = await b.next((m) => (m.t === "chain" && m.track === "c4") || m.t === "error", false, 30000);
     b.send({ t: "params", track: "c4", key: "c" });
     const p4 = await b.next((m) => (m.t === "params" && m.track === "c4") || m.t === "error");
