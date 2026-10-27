@@ -39,6 +39,7 @@ import type { Ctx, LocalState, MenuEntry, Presence } from "./ui/ctx";
 import { fmtBars, meterPct } from "./values";
 import { info } from "./info";
 import { keepStorage, registerServiceWorker } from "../offline";
+import { holdReload, onBeforeReload, watchForUpdates } from "../update";
 import { blockNativeMenu } from "../ui/nativeMenu";
 import { DRAG, Preview, clipWav, decodeFile, loadLibrary, placeFiles, saveBlob, type JamDrag, type LibraryFile } from "./browser";
 import { Session } from "./session";
@@ -50,6 +51,7 @@ const devUser = savedDevUser();
 if (!projectFromUrl() && !devUser) location.replace(homeUrl());
 const project = projectFromUrl() ?? "00000000-0000-4000-8000-00000000da00"; // db/seeds/dev.sql
 registerServiceWorker();
+watchForUpdates();
 // Recorded and imported audio stays on this computer: ask the browser to keep it (first click, as Firefox asks the person).
 addEventListener("pointerdown", () => void keepStorage(), { once: true, capture: true });
 if (params.has("project")) { // an older /arrange?project=… link: show the short form
@@ -76,6 +78,7 @@ const sync = version
   ? await openSnapshot<Presence>(project, devUser, new Uint8Array(await api(`/v1/projects/${project}/versions/${version}/snapshot`, { project, raw: true })), initial)
   : await openProject<Presence>({ project, relayUrl, devUser }, initial);
 const { doc, me } = sync;
+onBeforeReload(() => sync.flush());
 const model = new Model(doc, sync.user);
 const sessionData = new Session(model, sync.user);
 // Launched Session clips: this browser's, like the transport (./launcher.ts).
@@ -107,7 +110,6 @@ const st: LocalState = {
   scrollTick: 0,
   scrollY: 0,
   sidebar: true,
-  mixer: false,
   fx: false,
   fxSel: [],
   macroMap: null,
@@ -249,11 +251,10 @@ const ctx: Ctx = {
     setSig(n, d) { if (canEdit() && (n !== model.sig()[0] || d !== model.sig()[1])) model.setSig(n, d); else ui.bump(); },
     toggleSidebar() { st.sidebar = !st.sidebar; ui.bump(); },
     showProjects() { st.sidebar = true; ui.bump(); dispatchEvent(new Event("daw:show-projects")); },
-    toggleMixer() { st.mixer = !st.mixer; invalidate(); },
     setView,
-    setDetail(view) { st.fx = view === "track"; st.mixer = false; showDetail(true); },
+    setDetail(view) { st.fx = view === "track"; showDetail(true); },
     locate: (tick) => locate(tick),
-    toggleFx() { st.fx = !(st.fx && !st.mixer); st.mixer = false; showDetail(true); },
+    toggleFx() { st.fx = !st.fx; showDetail(true); },
     exportDialog,
     importFiles(files) { void importAt(files, null, 0); },
     addTrack() { if (canEdit()) model.addTrack(`Audio ${model.tracks().length + 1}`); },
@@ -264,7 +265,7 @@ const ctx: Ctx = {
     solo: toggleSolo,
     arm(id) { if (!rec.on) { setArmed(st.armed === id ? null : id); invalidate(); } },
     audition: toggleAudition,
-    openFx(id) { st.selectedTrack = id; st.fx = true; st.mixer = false; invalidate(); },
+    openFx(id) { st.selectedTrack = id; st.fx = true; invalidate(); },
     selectTrack(id) { st.selectedTrack = id; st.fx = true; invalidate(); }, // as in Live: a track header shows its devices
     selectFx(unit, add = false) {
       st.fxSel = !unit ? [] : !add ? [unit] : st.fxSel.includes(unit) ? st.fxSel.filter((u) => u !== unit) : [...st.fxSel, unit];
@@ -777,7 +778,6 @@ $("#arrangement").hidden = st.view === "session";
 /** Folds the Detail View away for more timeline, or brings it back (N9). */
 function showDetail(on: boolean) {
   st.detailHidden = !on;
-  if (on) st.mixer = false;
   try { localStorage.setItem("daw.detailHidden", on ? "0" : "1"); } catch { /* private window */ }
   invalidate();
 }
@@ -799,8 +799,8 @@ try { st.armed = localStorage.getItem(ARMED_KEY); } catch { /* private window */
 // Where you were (Leo 2026-10-27: a reload puts you back): view, playhead, loop,
 // selection and panels, this browser's per project. Saved as the page goes away.
 function saveView() {
-  const { view, scrollTick, pxPerTick, scrollY, stopTick, loop, selection, selectedTrack, fx, mixer, sidebar, snap, clock } = st;
-  try { localStorage.setItem(VIEW_KEY, JSON.stringify({ view, scrollTick, pxPerTick, scrollY, stopTick, loop, selection, selectedTrack, fx, mixer, sidebar, snap, clock })); } catch { /* private window */ }
+  const { view, scrollTick, pxPerTick, scrollY, stopTick, loop, selection, selectedTrack, fx, sidebar, snap, clock } = st;
+  try { localStorage.setItem(VIEW_KEY, JSON.stringify({ view, scrollTick, pxPerTick, scrollY, stopTick, loop, selection, selectedTrack, fx, sidebar, snap, clock })); } catch { /* private window */ }
 }
 addEventListener("pagehide", saveView);
 document.addEventListener("visibilitychange", () => { if (document.hidden) saveView(); });
@@ -815,7 +815,7 @@ try {
     if (v.loop && typeof v.loop.on === "boolean") st.loop = { on: v.loop.on, s: num(v.loop.s, 0), e: num(v.loop.e, 0) };
     if (Array.isArray(v.selection)) st.selection = v.selection.filter((x: unknown) => typeof x === "string");
     if (typeof v.selectedTrack === "string") st.selectedTrack = v.selectedTrack;
-    for (const k of ["fx", "mixer", "sidebar"] as const) if (typeof v[k] === "boolean") st[k] = v[k];
+    for (const k of ["fx", "sidebar"] as const) if (typeof v[k] === "boolean") st[k] = v[k];
     if (typeof v.snap === "string") st.snap = v.snap;
     if (v.clock === "bars" || v.clock === "time") st.clock = v.clock;
   }
@@ -1489,7 +1489,6 @@ function addReturn() {
   if (!canEdit()) return;
   const id = model.addReturn();
   if (!id) { toast(`A project has at most ${MAX_RETURNS} return tracks.`); return; }
-  st.mixer = true;
   invalidate();
 }
 function setPan(id: string, v: number, commit: boolean) {
@@ -1651,7 +1650,7 @@ const selected = () => model.tracks().find((t) => t.id === st.selectedTrack);
 // ---------- Racks (Track View's device groups, model.ts FxRack) ----------
 
 /** The track whose devices Track View shows, when it is open. */
-const fxTrack = () => (st.fx && !st.mixer && !st.detailHidden
+const fxTrack = () => (st.fx && !st.detailHidden
   ? (st.selectedTrack === "master" ? model.masterTrack() ?? undefined : model.track(st.selectedTrack)) : undefined);
 /** The slots a selection (or one unit) stands for, in chain order: a rack stands for its slots. */
 function fxUnits(t: Track, units: string[]) {
@@ -1702,14 +1701,13 @@ commands.push(
   { id: "new-return", label: "New Return Track", group: "Tracks", keys: ["Mod+Alt+R"], run: addReturn, enabled: () => model.returns().length < MAX_RETURNS },
   { id: "taller", label: "Taller Tracks", group: "View", keys: ["Alt+="], run: () => zoomTracks(1.25), viewer: true },
   { id: "shorter", label: "Shorter Tracks", group: "View", keys: ["Alt+-"], run: () => zoomTracks(0.8), viewer: true },
-  { id: "detail-view", label: "Show or Hide Detail View", group: "View", keys: ["Alt+D"], run: () => showDetail(st.detailHidden || st.mixer), viewer: true },
+  { id: "detail-view", label: "Show or Hide Detail View", group: "View", keys: ["Alt+D"], run: () => showDetail(st.detailHidden), viewer: true },
   { id: "track-up", label: "Select Track Above", group: "Tracks", keys: ["ArrowUp"], run: () => selectTrackBy(-1), viewer: true },
   { id: "track-down", label: "Select Track Below", group: "Tracks", keys: ["ArrowDown"], run: () => selectTrackBy(1), viewer: true },
   { id: "solo", label: "Solo Selected Track", group: "Tracks", keys: ["S"], run: () => { const t = selected(); if (t) toggleSolo(t.id); }, viewer: true },
   { id: "fold", label: "Show or Hide Takes", group: "Tracks", keys: ["U"], run: () => { const t = selected(); if (t) ctx.act.fold(t.id); }, viewer: true },
-  { id: "mixer", label: "Mixer", group: "Tracks", keys: ["Alt+M"], run: () => ctx.act.toggleMixer(), viewer: true },
   { id: "view", label: "Arrangement or Session View", group: "View", keys: ["Tab"], run: () => setView(st.view === "session" ? "arrange" : "session"), viewer: true },
-  { id: "detail", label: "Clip View or Track View", group: "View", keys: ["Shift+Tab"], run: () => ctx.act.setDetail(st.fx && !st.mixer ? "clip" : "track"), viewer: true },
+  { id: "detail", label: "Clip View or Track View", group: "View", keys: ["Shift+Tab"], run: () => ctx.act.setDetail(st.fx ? "clip" : "track"), viewer: true },
 
   { id: "zoom-in", label: "Zoom In", group: "View", keys: ["Mod+=", "="], run: () => zoomAt(size.w / 2, 1.5), viewer: true },
   { id: "zoom-out", label: "Zoom Out", group: "View", keys: ["Mod+-", "-"], run: () => zoomAt(size.w / 2, 1 / 1.5), viewer: true },
@@ -2140,6 +2138,7 @@ function setWarpParts(id: string, patch: Partial<Pick<Warp, "transpose" | "forma
 async function importProjectFile(file: File) {
   if (importing) { toast("Another import is still running"); return; }
   importing = true;
+  const release = holdReload("An import");
   try {
     importReport = await importDawproject(file, {
       model, media, user: sync.user, progress: toast,
@@ -2153,6 +2152,7 @@ async function importProjectFile(file: File) {
     toast(`Couldn't import ${file.name}: ${e instanceof Error ? e.message : e}`);
   } finally {
     importing = false;
+    release();
     invalidate();
   }
 }
@@ -2290,7 +2290,7 @@ async function addItem(type: string, data: string, track: string | null, tick: n
     if (!p) return;
     const t = track ?? model.addTrack(p.name.slice(0, 64));
     fxPanel.insert(p, t);
-    st.selectedTrack = t; st.fx = true; st.mixer = false;
+    st.selectedTrack = t; st.fx = true;
     invalidate();
   }
 }
@@ -2453,7 +2453,7 @@ addEventListener("beforeunload", (e) => { if (sync.unacked() > 0) e.preventDefau
 
 // Test and debugging hook.
 (window as unknown as { __arrange: unknown }).__arrange = {
-  model, media, pipe, engine, st, sync, rec, bridge, fxPanel,
+  model, media, pipe, engine, st, sync, rec, bridge, fxPanel, session: ctx.session,
   scene: () => scene,
   rows: () => rows,
   status: () => ({ text: sync.statusText(), unacked: sync.unacked(), joined: sync.joined(), engine: engine.ready, quanta: engine.quanta() }),

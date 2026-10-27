@@ -2,8 +2,8 @@
 
 ## Sign in
 
-Open **https://studio.togeda.app** and choose **Continue with Google**, or type
-your email and choose **Email Me a Sign-in Link**.
+Open **https://studio.togeda.app** and choose **Continue with Google**. Google
+is the only way to sign in.
 
 The first time, Togeda opens a project of your own called **Demo Song**, with
 a short song already in it, so you can press Space and start playing with it
@@ -28,7 +28,7 @@ Me** and **Trash**.
 
 - **Toolbar** (top): **‹ Projects** shows your other projects; transport, tempo, time
   signature, loop and Snap; who else is here; **Plug-ins** (Track View),
-  **Mixer**, **Comments**, **History**, **Share**, **Export…** and **Import…**.
+  **Comments**, **History**, **Share**, **Export…** and **Import…**.
 - **Browser** (left): Projects, Project Audio, Recordings, My Library,
   Plug-ins and Places. Drag anything from here onto a track.
 - **Arrangement** (middle): tracks and clips on a timeline. Press **Tab** for
@@ -41,6 +41,21 @@ Me** and **Trash**.
 
 Togeda remembers where you were: a reload brings back the same view, zoom and
 scroll.
+
+## When Togeda updates
+
+When a new version of Togeda comes out while a project is open, a bar under
+the toolbar says **New version is ready**. Choose **Reload** when it suits
+you: the project opens again where you were, with all your changes. Togeda
+never reloads by itself, so playback and an export are never cut off; if one
+is running, Reload asks first.
+
+![The update bar](images/update-bar.png)
+
+Now and then an update changes how Togeda talks to its servers. Then the bar
+adds **Reload to keep working**: the page can't save changes until you
+reload. Nothing is lost, as your changes wait on your computer and
+are sent after the reload.
 
 ## Add audio
 

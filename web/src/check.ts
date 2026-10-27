@@ -34,10 +34,7 @@ app.innerHTML = `
     <li data-check="auth">Signed in</li>
   </ul>
   <p><button id="play" disabled>Play test tone</button></p>
-  <form id="signin" hidden>
-    <input id="email" type="email" placeholder="you@example.com" required />
-    <button>Email me a sign-in link</button>
-  </form>
+  <p><button id="signin" hidden>Continue with Google</button></p>
   <p id="note" class="note"></p>
 `;
 
@@ -119,16 +116,14 @@ async function setupAuth(): Promise<void> {
   mark("auth", Boolean(email), email ?? "not signed in");
   if (email) return;
 
-  const form = app.querySelector<HTMLFormElement>("#signin")!;
-  form.hidden = false;
-  form.onsubmit = async (ev) => {
-    ev.preventDefault();
-    const input = app.querySelector<HTMLInputElement>("#email")!;
-    const { error } = await supabase.auth.signInWithOtp({
-      email: input.value,
-      options: { emailRedirectTo: window.location.origin },
+  const button = app.querySelector<HTMLButtonElement>("#signin")!;
+  button.hidden = false;
+  button.onclick = async () => {
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider: "google",
+      options: { redirectTo: window.location.href },
     });
-    app.querySelector("#note")!.textContent = error ? error.message : "Check your email.";
+    if (error) app.querySelector("#note")!.textContent = error.message;
   };
 }
 

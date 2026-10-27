@@ -94,7 +94,7 @@ if (!valid) {
     <p className="m-0 text-text2">Host a room in Session on your iPhone or iPad, then tap Connect with DAW in the Room screen.</p>
   </main></>);
 } else if (!(await signedIn())) {
-  root.render(<><Bar me={null} /><main className="max-w-[1120px] mx-auto px-4 pt-5 pb-12"><SignIn backTo={`here to record ${room || "the room"}`} /></main></>);
+  root.render(<><Bar me={null} /><main className="max-w-[1120px] mx-auto px-4 pt-5 pb-12"><SignIn /></main></>);
 } else {
   let me: Me;
   try {
