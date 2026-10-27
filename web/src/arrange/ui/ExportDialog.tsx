@@ -5,7 +5,7 @@ import { useRef, useState, type ReactNode } from "react";
 import { Button } from "react-aria-components";
 import { cx, Push, Seg, Sheet } from "../../ui/kit";
 import { writeDawproject } from "../dawproject/write";
-import { download, exportFileName, fmtDb, missingAudio, pack, render, stemNames, type ExportContext, type ExportOptions } from "../export";
+import { download, exportFileName, fmtDb, missingAudio, pack, releaseExport, render, stemNames, type ExportContext, type ExportOptions } from "../export";
 import { RATE } from "../media";
 
 type Result = Awaited<ReturnType<typeof render>>;
@@ -48,6 +48,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
   const finish = (o: ExportOptions, r: Result, miss: typeof missing) => {
     const out = pack(ctx, o, r, miss);
     download(out.name, out.blob);
+    releaseExport();
     const l = r.loudness;
     const line = `${fmtDb(l.lufs, "LUFS")}, true peak ${fmtDb(l.truePeak, "dBTP")}, LRA ${l.lra.toFixed(1)} LU`;
     setDetail(<>

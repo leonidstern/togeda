@@ -41,6 +41,47 @@ export type Missing = { track: string; clip: string; bar: number };
 
 const CHUNK = 1 << 16; // frames per render call
 
+// ---------- Rendered files go to disk (S8, ENG-125) ----------
+
+// Each WAV is written to the origin's private files (OPFS) as it renders,
+// so a stems export doesn't hold its hundreds of MB in memory; the ZIP is a
+// Blob made of those files. Without OPFS writers (older Safari) it stays in
+// memory as before. A finished export's files are removed at the next export
+// or a few minutes after its download started.
+type Sink = { write(b: Uint8Array): Promise<void>; done(): Promise<Blob> };
+const EXPORT_DIR = "export";
+let cleanup: number | null = null;
+async function exportDir(): Promise<FileSystemDirectoryHandle | null> {
+  try {
+    const root = await navigator.storage.getDirectory();
+    if (cleanup !== null) { clearTimeout(cleanup); cleanup = null; }
+    await root.removeEntry(EXPORT_DIR, { recursive: true }).catch(() => {});
+    const dir = await root.getDirectoryHandle(EXPORT_DIR, { create: true });
+    const probe = await dir.getFileHandle(".probe", { create: true });
+    if (!("createWritable" in probe)) return null;
+    return dir;
+  } catch {
+    return null;
+  }
+}
+async function sink(dir: FileSystemDirectoryHandle | null, name: string, type: string): Promise<Sink> {
+  if (dir) {
+    const fh = await dir.getFileHandle(name, { create: true });
+    const w = await fh.createWritable();
+    return { write: (b) => w.write(b), async done() { await w.close(); return fh.getFile(); } };
+  }
+  const parts: BlobPart[] = [];
+  return { write: async (b) => void parts.push(b), done: async () => new Blob(parts, { type }) };
+}
+/** Frees the export's disk files once the browser has had time to save the download. */
+export function releaseExport() {
+  if (cleanup !== null) clearTimeout(cleanup);
+  cleanup = window.setTimeout(() => {
+    cleanup = null;
+    void navigator.storage.getDirectory().then((root) => root.removeEntry(EXPORT_DIR, { recursive: true })).catch(() => {});
+  }, 5 * 60_000);
+}
+
 // ---------- Names (review items 11 and 12) ----------
 
 export function safeName(s: string, fallback = "Track"): string {
@@ -125,6 +166,7 @@ export async function render(ctx: ExportContext, opts: ExportOptions,
   const hdr = m._malloc(64);
   const lou = m._malloc(32);
   const files: Rendered[] = [];
+  const dir = await exportDir();
   let lastYield = performance.now();
   let loudness: Loudness = { lufs: -Infinity, truePeak: -Infinity, lra: 0, samplePeak: -Infinity };
   try {
@@ -132,15 +174,17 @@ export async function render(ctx: ExportContext, opts: ExportOptions,
       const gainDb = opts.gainDb.get(p.key) ?? 0;
       const ch = m._daw_export_begin(p.track, opts.mode === "heard" ? 1 : 0, master, p.channels, p.measure ? 1 : 0, RATE);
       const hlen = m._daw_wav_header(ch, RATE, fmt, frames, hdr);
-      const parts: BlobPart[] = [m.HEAPU8.slice(hdr, hdr + hlen)];
-      let crc = crc32(parts[0] as Uint8Array);
+      const file = await sink(dir, `${n}.wav`, "audio/wav");
+      const head = m.HEAPU8.slice(hdr, hdr + hlen);
+      let crc = crc32(head);
+      await file.write(head);
       let done = 0;
       for (;;) {
         const got = m._daw_export_render(CHUNK, fmt, dbToGain(gainDb), out);
         if (!got) break;
         const chunk = m.HEAPU8.slice(out, out + got * ch * bytes); // read after the call: memory may have grown
         crc = crc32(chunk, crc);
-        parts.push(chunk);
+        await file.write(chunk);
         done += got;
         // Hand the main thread back every ~80 ms so the page stays responsive.
         if (performance.now() - lastYield > 80) {
@@ -150,14 +194,14 @@ export async function render(ctx: ExportContext, opts: ExportOptions,
           if (signal.aborted) throw new Error("cancelled");
         }
       }
-      if ((frames * ch * bytes) % 2) { const pad = new Uint8Array(1); crc = crc32(pad, crc); parts.push(pad); }
+      if ((frames * ch * bytes) % 2) { const pad = new Uint8Array(1); crc = crc32(pad, crc); await file.write(pad); }
       if (p.measure) {
         m._daw_export_loudness(lou);
         const v = m.HEAPF64.subarray(lou >> 3, (lou >> 3) + 4);
         loudness = { lufs: v[0], truePeak: v[1], lra: v[2], samplePeak: v[3] };
       }
       files.push({ key: p.key, name: p.name, channels: ch, frames, peakDb: db(m._daw_export_peak()),
-        overs: m._daw_export_overs(), gainDb, data: new Blob(parts, { type: "audio/wav" }), crc });
+        overs: m._daw_export_overs(), gainDb, data: await file.done(), crc });
     }
   } finally {
     m._daw_export_end();
