@@ -5,18 +5,18 @@
 import { useEffect, useState } from "react";
 import { Button, Dialog, DialogTrigger, Popover } from "react-aria-components";
 import { useSignal } from "../../ui/store";
-import { cx, Seg, segItem, segOn, Tip } from "../../ui/kit";
+import { cx, Seg, segItem, segOn, Tip, toolClass } from "../../ui/kit";
+import { Icon } from "../../ui/Icon";
 import { ENGINE_RATE, HIGH_LATENCY_MS } from "../latency";
 import { useApp } from "./ctx";
 
-const toolClass = "h-7 min-w-8 border-0 rounded-md bg-transparent text-text px-2 whitespace-nowrap inline-flex items-center justify-center gap-[5px] hover:bg-white/8 data-pressed:bg-ctl";
 const khz = (r: number) => `${(r / 1000).toFixed(r % 1000 ? 1 : 0)} kHz`;
 
 export function AudioMenu() {
   return (
     <DialogTrigger>
-      <Tip text="Audio: latency and device"><Button id="audio-toggle" aria-label="Audio" className={cx(toolClass, "!text-text2")}>
-        <svg width="18" height="14" viewBox="0 0 18 14" aria-hidden="true" className="stroke"><path d="M1.5 5h3l4-3.5v11l-4-3.5h-3zM11.5 4.5a3.5 3.5 0 0 1 0 5M13.8 2.2a6.8 6.8 0 0 1 0 9.6" /></svg>
+      <Tip text="Audio: latency and device"><Button id="audio-toggle" aria-label="Audio" className={cx(toolClass, "!text-text2 data-pressed:bg-ctl")}>
+        <Icon name="speaker" size={20} />
       </Button></Tip>
       <Popover placement="bottom end" offset={6} containerPadding={8}
         className="w-[300px] rounded-lg bg-sheet text-text text-[13px] leading-[1.35] outline-none shadow-[0_10px_30px_rgba(0,0,0,0.55),inset_0_0_0_1px_rgba(255,255,255,0.1)]">
@@ -42,7 +42,7 @@ function AudioBody() {
           {(["low", "safe"] as const).map((m) => (
             <Button key={m} data-mode={m} isDisabled={a.recording} aria-pressed={a.mode === m}
               className={cx(segItem, a.mode === m && segOn, "disabled:opacity-40")} onPress={() => app.act.setLatency(m)}>
-              {m === "low" ? "Low" : "Safe"}
+              <span className="lbl">{m === "low" ? "Low" : "Safe"}</span>
             </Button>
           ))}
         </Seg>

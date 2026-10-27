@@ -64,11 +64,11 @@ function Detail() {
   const chain = track && bridge.chains.get(track.id);
   return (
     <>
-      <div className="h-[38px] flex-none flex items-center gap-3 px-3 border-b border-line bg-head min-w-0">
+      <div className="h-bar flex-none flex items-center gap-3 px-3 border-b border-line bg-head min-w-0">
         <Seg role="group" aria-label="Detail view">
           {(["clip", "track"] as const).map((v) => (
             <Button key={v} id={`detail-${v}`} aria-pressed={view === v} onPress={() => act.setDetail(v)}
-              className={cx("h-6 px-3 rounded-[5px] text-[12px] font-medium", view === v && "bg-sel text-white shadow-[0_1px_1px_rgba(0,0,0,0.3)]")}>
+              className={cx("lbl h-seg px-3 rounded-[5px] text-[12px] font-medium", view === v && "bg-sel text-white shadow-[0_1px_1px_rgba(0,0,0,0.3)]")}>
               {v === "clip" ? "Clip" : "Track"}
             </Button>
           ))}
@@ -78,7 +78,7 @@ function Detail() {
             <span className="flex items-center gap-[7px] font-semibold text-[13px] min-w-0"><span className="size-[9px] rounded-[3px] flex-none" style={{ background: color }} /><span className="truncate">{clip.name}</span></span>
             <span className="text-text2 text-[12px] whitespace-nowrap">on {track?.name ?? "?"}, bars {Math.floor(clip.span.s / tpb) + 1}–{Math.ceil((clip.span.s + model.lengthTicks(clip)) / tpb)}</span>
             <span className="flex-1" />
-            <Button className="h-[26px] px-2.5 rounded-md text-text2 text-[12px] hover:bg-ctl" onPress={() => commands.find((c) => c.id === "zoom-sel")?.run()}>Zoom to Clip</Button>
+            <Button className="lbl h-ctl px-2.5 rounded-md text-text2 text-[12px] hover:bg-ctl" onPress={() => commands.find((c) => c.id === "zoom-sel")?.run()}>Zoom to Clip</Button>
           </>
         )}
         {view === "track" && (
@@ -124,7 +124,7 @@ function ClipProps({ c }: { c: Clip }) {
         <span className={head}>Clip</span>
         <div className="grid grid-cols-[62px_minmax(0,1fr)] gap-x-2 gap-y-1.5 items-center text-[12px]">
           <label htmlFor="clip-name" className={label}>Name</label>
-          <input id="clip-name" value={name ?? c.name} disabled={!edit} className={cx(fieldClass, "h-[22px] text-[12px] px-[7px] rounded-[5px]")}
+          <input id="clip-name" value={name ?? c.name} disabled={!edit} className={cx(fieldClass, "h-ctl-sm text-[12px] px-2 rounded-[5px]")}
             onChange={(e) => setName(e.target.value)} onBlur={commitName}
             onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") (e.target as HTMLInputElement).blur(); if (e.key === "Escape") setName(null); }} />
           <span className={label}>Start</span><span>{fmtPos(c.span.s)}</span>
@@ -151,7 +151,7 @@ function ClipProps({ c }: { c: Clip }) {
           </span>
           <label htmlFor="fade-shape" className={label}>Shape</label>
           <select id="fade-shape" value={fades[2]} disabled={!edit} onChange={(e) => { const sh = e.target.value as FadeShape; setFades([fades[0], fades[1], sh, sh]); }}
-            className="h-[22px] w-fit border-0 rounded-[5px] px-1 bg-ctl text-text text-[12px]">
+            className="h-ctl-sm w-fit border-0 rounded-[5px] px-1 bg-ctl text-text text-[12px]">
             <option value="eqp">Equal Power</option>
             <option value="lin">Linear</option>
           </select>
@@ -170,7 +170,7 @@ function NumberField({ id, label, value, digits, min, max, disabled, onSet }: {
   useEffect(() => { if (document.activeElement !== ref.current) setV(null); }, [value]);
   return (
     <input id={id} ref={ref} aria-label={label} disabled={disabled} value={v ?? value.toFixed(digits)} inputMode="decimal"
-      className="w-[52px] h-[22px] bg-lane border-0 rounded-[5px] px-[7px] text-[12px] shadow-[inset_0_0_0_1px_var(--color-seg)] disabled:opacity-40"
+      className="w-[52px] h-ctl-sm bg-lane border-0 rounded-[5px] px-2 text-[12px] shadow-[inset_0_0_0_1px_var(--color-seg)] disabled:opacity-40"
       onChange={(e) => setV(e.target.value)}
       onBlur={() => { const n = Number(v?.replace("−", "-")); if (v !== null && v.trim() !== "" && n >= min && n <= max) onSet(n); setV(null); }}
       onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") (e.target as HTMLInputElement).blur(); if (e.key === "Escape") { setV(null); (e.target as HTMLInputElement).blur(); } }} />
@@ -220,8 +220,8 @@ function Strip({ id, name, color, db, pan, t }: { id: string; name: string; colo
       <span className="db text-center text-text2 text-[10px]">{fmtDb(db)}</span>
       {t && (
         <div className="flex gap-[3px]">
-          <ToggleButton className={cx(tb, "mute data-selected:bg-yellow data-selected:text-ink")} data-mute={id} isSelected={t.mute} onChange={() => act.mute(id)}>M</ToggleButton>
-          <ToggleButton className={cx(tb, "solo data-selected:bg-accent data-selected:text-white")} data-solo={id} isSelected={st.solo.has(id)} onChange={() => act.solo(id)}>S</ToggleButton>
+          <ToggleButton className={cx(tb, "mute data-selected:bg-yellow data-selected:text-ink")} data-mute={id} isSelected={t.mute} onChange={() => act.mute(id)}><span className="lbl">M</span></ToggleButton>
+          <ToggleButton className={cx(tb, "solo data-selected:bg-accent data-selected:text-white")} data-solo={id} isSelected={st.solo.has(id)} onChange={() => act.solo(id)}><span className="lbl">S</span></ToggleButton>
         </div>
       )}
     </div>
