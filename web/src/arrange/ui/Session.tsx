@@ -263,7 +263,7 @@ const SlotCell = memo(function SlotCell(props: SlotProps) {
     <div role="gridcell" data-slot={`${c.id}/${scene ?? "new"}`} aria-selected={selected || focused} data-lclip={clip?.id} data-ltrack={clip ? c.id : undefined}
       aria-label={clip ? `${clip.name}, ${c.name}` : `Empty slot, ${c.name}`}
       className={cx("group/slot relative flex-none rounded-[1px] overflow-hidden select-none", clip ? "lclip hover:brightness-110" : "bg-lane shadow-[inset_0_0_0_1px_var(--color-head)] hover:bg-head/60")}
-      style={{ width: COL, height: SLOT_H, ...(clip ? { background: `color-mix(in srgb, ${c.color} 28%, var(--color-lane))` } : {}),
+      style={{ width: COL, height: SLOT_H, ...(clip ? { background: `color-mix(in srgb, ${c.color} 85%, var(--color-lane))` } : {}),
         ...(selected || focused || over ? { outline: `1.5px solid ${over ? "#fff" : mine}`, outlineOffset: -1.5 } : who ? { outline: `1.5px solid ${who.color}`, outlineOffset: -1.5 } : {}) }}
       onPointerDown={(ev) => {
         if (ev.button !== 0) return;
@@ -345,7 +345,8 @@ function inkOn(hex: string): string {
 /** The clip's audio, drawn from the waveform peaks (Media.wave). */
 type WaveData = { peaks: ArrayLike<number>; perPeak: number };
 function Wave({ clip, color, wave }: { clip: SessionClip; color: string; wave: WaveData | undefined }) {
-  const url = wave ? waveImage(wave, clip, color) : "";
+  // A dark wave on the clip color, light on the darkest colors, as in the arrangement (look D).
+  const url = wave ? waveImage(wave, clip, inkOn(color) === "#fff" ? "#ffffff" : "#1c1c1e") : "";
   return <div className="mx-1 mt-[3px] bg-no-repeat bg-[length:100%_100%]" style={{ width: COL - 8, height: SLOT_H - 22, backgroundImage: url ? `url(${url})` : undefined }} aria-hidden="true" />;
 }
 
@@ -365,6 +366,7 @@ function waveImage(wave: WaveData, clip: SessionClip, color: string): string {
   if (!g) return "";
   g.clearRect(0, 0, w, h);
   g.fillStyle = color;
+  g.globalAlpha = 0.85;
   const per = clip.n / w, gain = Math.pow(10, clip.gainDb / 20);
   for (let x = 0; x < w; x++) {
     const f0 = clip.o + x * per;

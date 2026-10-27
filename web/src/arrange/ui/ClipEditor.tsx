@@ -9,6 +9,7 @@
 // the clip, the playhead or someone's cursor moves.
 
 import { useEffect, useRef, useState } from "react";
+import { dark } from "../canvas";
 import { dragEnded, dragStarted } from "../drags";
 import { DEFAULT_FADE_FRAMES, PPQ, bendOf, fadeGain, isWarped, type Clip, type FadeShape, type Fades, type Span } from "../model";
 import { MIN_MARKER_BEATS, type WarpMarker } from "../warpmap";
@@ -118,9 +119,17 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
         g.fillText(String(bar + 1), bx + 4, RULER / 2);
       }
 
-      // The source: dimmed outside the clip, bright inside.
+      // The source: dimmed outside the clip; inside, a dark wave on the clip
+      // in its track color, as in the arrangement (look D, 2026-10-27).
       const xs = x(s), xe = x(e);
       const mid = (top + bottom) / 2, half = (bottom - top) / 2;
+      const region = () => { g.beginPath(); g.roundRect(xs + 0.5, top + 0.5, Math.max(1, xe - xs - 1), bottom - top - 1, 6); };
+      g.globalAlpha = 0.85;
+      g.fillStyle = color;
+      region();
+      g.fill();
+      g.globalAlpha = 1;
+      const ink = dark(color) ? "#ffffff" : "#1c1c1e";
       if (wave && audio) {
         const gain = dbToGain(gainDb), pcm = audio.channels, cols = Math.round(w * dpr);
         // A column per device pixel, on whole pixels, from only its own
@@ -141,8 +150,8 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
           }
           const inside = px >= xs && px < xe;
           const a = snap(Math.min(1, p * (inside ? gain : 1)) * half);
-          g.globalAlpha = inside ? 1 : 0.35;
-          g.fillStyle = color;
+          g.globalAlpha = inside ? 0.85 : 0.35;
+          g.fillStyle = inside ? ink : color;
           g.fillRect(px, snap(mid) - a, 1 / dpr, Math.max(1 / dpr, a * 2));
         }
         g.globalAlpha = 1;
@@ -153,13 +162,10 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
         g.textAlign = "left";
       }
 
-      // The clip region.
-      g.fillStyle = `${color}22`;
+      // The clip region's edge (its fill is under the waveform).
       g.strokeStyle = color;
       g.lineWidth = 1;
-      g.beginPath();
-      g.roundRect(xs + 0.5, top + 0.5, Math.max(1, xe - xs - 1), bottom - top - 1, 6);
-      g.fill();
+      region();
       g.stroke();
 
       // Fades: a dark wedge and its curve, a handle on top.

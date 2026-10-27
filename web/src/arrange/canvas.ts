@@ -126,7 +126,7 @@ async function makeRms(pcm: Float32Array[], per: number): Promise<Float32Array> 
 }
 
 /** A fill dark enough that its title needs light text (indigo velvet). */
-const dark = (c: string) => {
+export const dark = (c: string) => {
   const n = parseInt(c.slice(1, 7), 16), lin = (v: number) => ((v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
   return 0.2126 * lin(n >> 16) + 0.7152 * lin((n >> 8) & 255) + 0.0722 * lin(n & 255) < 0.18;
 };
@@ -550,7 +550,9 @@ export class ArrangeCanvas {
         path.delete();
       }
     } else {
-      p.setColor(hex(ck, clip.color, (clip.dim ? 0.1 : 0.26) * a));
+      // Leo's pick (look D, 2026-10-27): as Ableton, a light clip in the
+      // track color with a dark waveform. Take lanes stay dim.
+      p.setColor(hex(ck, clip.color, (clip.dim ? 0.1 : 0.85) * a));
       c.drawRect(rect, p);
     }
     for (const h of clip.highlights ?? []) {
@@ -560,10 +562,12 @@ export class ArrangeCanvas {
     const wave = this.wavePath(clip, x0, x1 - x0, y1 - y0 - head, view);
     if (wave) {
       const { outer, inner, sx, line } = wave;
+      // Dark on the clip, light on the darkest track colors (indigo velvet).
+      const ink = clip.dim ? clip.color : dark(clip.color) ? C.white : C.ink;
       const paint = (light: number, solid: number) => {
-        p.setColor(hex(ck, clip.color, light));
+        p.setColor(hex(ck, ink, light));
         c.drawPath(outer, p);
-        p.setColor(hex(ck, clip.color, solid));
+        p.setColor(hex(ck, ink, solid));
         if (line) { p.setStyle(ck.PaintStyle.Stroke); p.setStrokeWidth(1 / sx); }
         c.drawPath(inner, p);
         p.setStyle(ck.PaintStyle.Fill);
@@ -572,7 +576,7 @@ export class ArrangeCanvas {
       // On whole device pixels, so the columns' edges are sharp.
       c.translate(Math.round(x0 * this.dpr) / this.dpr, Math.round((y0 + head) * this.dpr) / this.dpr);
       c.scale(sx, 1);
-      paint((clip.dim ? 0.2 : 0.5) * a, (clip.dim ? 0.4 : 1) * a);
+      paint((clip.dim ? 0.2 : 0.3) * a, (clip.dim ? 0.4 : 0.85) * a);
       for (const h of clip.highlights ?? []) {
         c.save();
         c.clipRect(ck.LTRBRect((this.x(view, h.s) - x0) / sx, 0, (this.x(view, h.e) - x0) / sx, y1 - y0), ck.ClipOp.Intersect, false);
@@ -588,6 +592,8 @@ export class ArrangeCanvas {
     if (head) {
       p.setColor(clip.pending ? hex(ck, C.ctl) : hex(ck, clip.color, clip.muted ? 0.35 : 1));
       c.drawRect(ck.LTRBRect(x0, y0, x1, y0 + head), p);
+      // A hairline under the name: the body is now nearly the name bar's color (look D).
+      if (!clip.pending && !clip.dim) { p.setColor(hex(ck, C.ink, 0.25)); c.drawRect(ck.LTRBRect(x0, y0 + head - 1 / this.dpr, x1, y0 + head), p); }
       p.setColor(hex(ck, clip.pending || clip.muted || dark(clip.color) ? C.text : C.ink));
       this.text(c, clip.pending ? `Waiting for audio · ${clip.name}` : clip.name, nx + 6, y0 + 11, x1 - nx - 12, this.smallFont);
     } else if (!clip.highlights?.length) {
