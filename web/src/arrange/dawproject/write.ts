@@ -13,7 +13,7 @@
 //   - tempo, time signature and markers.
 // Positions are in beats (the project has one tempo), audio offsets in seconds.
 
-import { DEFAULT_FADE_FRAMES, fxOff, isWarped, PPQ, SEND_OFF_DB, type FxSlot, type Model, type Track } from "../model";
+import { DEFAULT_FADE_FRAMES, fxOff, PPQ, SEND_OFF_DB, type FxSlot, type Model, type Track } from "../model";
 import { TRACK } from "../../palette";
 import { dbToPos, posToDb } from "../values";
 import { crc32, zip } from "../zipwrite";
@@ -281,9 +281,10 @@ export function writeDawproject(model: Model, opts: WriteOptions): WriteResult {
 
   // ----- What each track plays (as engine.ts fill does) -----
   const clipXml = new Map<string, string[]>();
-  // Lengths in the clip's source frames; a warped clip's audio runs at its
-  // Seg. BPM, written as a straight Warps map in beats so other DAWs keep it
-  // warped (the importer reads it back).
+  // Lengths in the clip's source frames; a warped clip's audio follows its
+  // warp map (Seg. BPM and warp markers), written as a Warps map in beats,
+  // a point on each marker, so other DAWs keep it warped (the importer reads
+  // it back).
   const play = (t: Track, c: (typeof clips)[number], s: number, e: number) => {
     const skip = model.ticksToSrc(c, s - c.span.s);
     const length = Math.min(c.span.n - skip, model.ticksToSrc(c, e - s));
@@ -293,20 +294,22 @@ export function writeDawproject(model: Model, opts: WriteOptions): WriteResult {
     const offset = c.span.o + skip;
     const frames = Math.round(file.seconds * rate);
     const fades = c.fades ?? [offset > 0 ? DEFAULT_FADE_FRAMES : 0, offset + length < frames ? DEFAULT_FADE_FRAMES : 0, "lin", "lin"];
-    const speed = model.warpSpeed(c);
     const audio = tag("Audio", { channels: file.channels, duration: file.seconds, sampleRate: rate, id: id() }, tag("File", { path: file.path }));
-    const srcBeats = (f: number) => (f / rate) * (model.clipBpm(c) / 60);
-    const warp = isWarped(c);
+    const map = model.warpMap(c);
+    const srcBeats = (f: number) => (map ? map.beat(f) - map.beat(0) : 0);
+    // Fades in timeline seconds (the fade out measured back from the end).
+    const fadeSec = (frames: number, from: number) => (model.srcToTicks(c, Math.min(frames, length), from) / PPQ) * (60 / model.bpm());
+    const points = map ? [0, ...map.markers.map((m) => m.f).filter((f) => f > 0 && f < frames), frames] : [];
     const list = clipXml.get(t.id) ?? [];
     list.push(tag("Clip", {
-      time: beats(s), duration: model.srcToTicks(c, length) / PPQ,
-      ...(warp
+      time: beats(s), duration: model.srcToTicks(c, length, offset) / PPQ,
+      ...(map
         ? { contentTimeUnit: "beats", playStart: srcBeats(offset), playStop: srcBeats(offset + length) }
         : { contentTimeUnit: "seconds", playStart: offset / rate, playStop: (offset + length) / rate }),
-      fadeTimeUnit: "seconds", fadeInTime: Math.min(fades[0], length) / rate / speed, fadeOutTime: Math.min(fades[1], length) / rate / speed, name: c.name || undefined,
-    }, warp
-      ? tag("Warps", { contentTimeUnit: "seconds", timeUnit: "beats" }, audio
-        + tag("Warp", { time: 0, contentTime: 0 }) + tag("Warp", { time: srcBeats(frames), contentTime: file.seconds }))
+      fadeTimeUnit: "seconds", fadeInTime: fadeSec(fades[0], offset), fadeOutTime: fadeSec(fades[1], offset + length - Math.min(fades[1], length)),
+      name: c.name || undefined,
+    }, map
+      ? tag("Warps", { contentTimeUnit: "seconds", timeUnit: "beats" }, audio + points.map((f) => tag("Warp", { time: srcBeats(f), contentTime: f / rate })).join(""))
       : audio));
     clipXml.set(t.id, list);
   };

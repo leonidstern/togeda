@@ -1,13 +1,17 @@
 // Clip View waveform editor (Detail View, Leo 2026-10-27): the selected clip
 // with some of its source on either side, dimmed. Drag the S and E flags to
 // trim, the white squares to set the fades and the diamonds to bend them,
-// the dashed line for clip gain;
-// a click elsewhere moves the playhead. Drawn on a 2D canvas, redrawn when
+// the dashed line for clip gain. On a warped clip, yellow warp markers
+// (Live's): double-click the waveform to add one (it snaps to a nearby
+// transient, drawn as a small grey tick), drag one to move it, double-click
+// it to delete it; you hear the change when you let go (pre-rendered, see
+// ../warp.ts). A click elsewhere moves the playhead. Drawn on a 2D canvas, redrawn when
 // the clip, the playhead or someone's cursor moves.
 
 import { useEffect, useRef, useState } from "react";
 import { dragEnded, dragStarted } from "../drags";
-import { DEFAULT_FADE_FRAMES, PPQ, bendOf, fadeGain, type Clip, type FadeShape, type Fades, type Span } from "../model";
+import { DEFAULT_FADE_FRAMES, PPQ, bendOf, fadeGain, isWarped, type Clip, type FadeShape, type Fades, type Span } from "../model";
+import { MIN_MARKER_BEATS, type WarpMarker } from "../warpmap";
 import { useApp } from "./ctx";
 
 const RULER = 24;
@@ -15,8 +19,9 @@ const PAD_Y = 10;
 const GAIN_MIN = -36, GAIN_MAX = 12; // the dashed line's range; the field takes -70 to +24
 const font = "10px -apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, sans-serif";
 
-type Draft = { span?: Span; fades?: Fades; gainDb?: number };
-type Grab = "fade-in" | "fade-out" | "curve-in" | "curve-out" | "start" | "end" | "gain";
+type Draft = { span?: Span; fades?: Fades; gainDb?: number; wm?: WarpMarker[] };
+type Grab = "fade-in" | "fade-out" | "curve-in" | "curve-out" | "start" | "end" | "gain" | "marker";
+const WARP = "#ffd60a";
 
 /** Where a fade's diamond sits: halfway along it, on its curve (a fade out mirrors its fade in). */
 function diamond(x0: number, x1: number, shape: FadeShape, top: number, bottom: number): [number, number] {
@@ -38,7 +43,7 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
   const box = useRef<HTMLDivElement>(null);
   const cv = useRef<HTMLCanvasElement>(null);
   const [draft, setDraft] = useState<Draft>({});
-  const grab = useRef<{ kind: Grab; moved: boolean; y0: number; b0: number } | null>(null);
+  const grab = useRef<{ kind: Grab; moved: boolean; y0: number; b0: number; marker: number } | null>(null);
   const base = useRef<{ key: string; canvas: HTMLCanvasElement } | null>(null);
 
   // A committed draft stays drawn until the model hands back the new clip, so
@@ -48,7 +53,14 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
   const audio = clip.blob ? media.get(clip.blob) : undefined;
   const fades = draft.fades ?? fadesOf(clip, audio?.frames);
   const gainDb = draft.gainDb ?? clip.gainDb;
-  const s = span.s, e = span.s + model.srcToTicks(clip, span.n);
+  // The clip as drawn: with the draft's span and markers.
+  const dc: Clip = { ...clip, span, wm: draft.wm ?? clip.wm };
+  const warped = isWarped(clip);
+  const map = model.warpMap(dc);
+  const onsets = warped && clip.blob ? app.onsets(clip.blob) : null;
+  /** The tick a source frame plays on (the clip's own map). */
+  const tickOf = (f: number) => span.s + model.srcToTicks(dc, f - span.o, span.o);
+  const s = span.s, e = span.s + model.srcToTicks(dc, span.n);
   // The view: the clip, plus a tenth of it (at least a beat) on either side.
   const pad = Math.max((clip.span.n ? model.srcToTicks(clip, clip.span.n) : PPQ) * 0.1, PPQ);
   const v0 = Math.max(0, clip.span.s - pad), v1 = clip.span.s + model.srcToTicks(clip, clip.span.n) + pad;
@@ -76,7 +88,8 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
     // pixel every frame).
     const wave = clip.blob ? media.wave(clip.blob) : undefined;
     const tpb = model.ticksPerBar();
-    const key = JSON.stringify([el.width, el.height, v0, v1, span, gainDb, fades, color, wave?.peaks.length ?? -1, audio?.frames ?? -1, tpb]);
+    const key = JSON.stringify([el.width, el.height, v0, v1, span, gainDb, fades, color, wave?.peaks.length ?? -1, audio?.frames ?? -1, tpb,
+      warped && map?.sig(), onsets?.length ?? -1, grab.current?.kind === "marker" ? grab.current.marker : -1]);
     if (!base.current || base.current.key !== key) {
       const c = base.current?.canvas ?? document.createElement("canvas");
       c.width = el.width; c.height = el.height;
@@ -112,7 +125,7 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
         const gain = dbToGain(gainDb);
         for (let px = 0; px < w; px++) {
           const t0 = v0 + (px / w) * (v1 - v0), t1 = v0 + ((px + 1) / w) * (v1 - v0);
-          const f0 = span.o + model.ticksToSrc(clip, t0 - s), f1 = span.o + model.ticksToSrc(clip, t1 - s);
+          const f0 = span.o + model.ticksToSrc(dc, t0 - s), f1 = span.o + model.ticksToSrc(dc, t1 - s);
           if (f1 <= 0 || f0 >= audio.frames) continue;
           const i0 = Math.max(0, Math.floor(f0 / wave.perPeak)), i1 = Math.min(wave.peaks.length - 1, Math.floor(f1 / wave.perPeak));
           let p = 0;
@@ -142,7 +155,7 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
 
       // Fades: a dark wedge and its curve, a handle on top.
       const len = e - s;
-      const fin = Math.min(model.srcToTicks(clip, fades[0]), len), fout = Math.min(model.srcToTicks(clip, fades[1]), len);
+      const [fin, fout] = fadeTicks(len);
       const curve = (x0: number, x1: number, rising: boolean, shape: FadeShape) => {
         g.beginPath();
         for (let i = 0; i <= 24; i++) {
@@ -204,6 +217,27 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
       }
       g.font = font;
 
+      // Warp: transients as grey ticks, markers as yellow flags with a line down.
+      if (warped && map) {
+        g.fillStyle = "#636366";
+        if (onsets) for (const f of onsets) {
+          const ox = Math.round(x(tickOf(f)));
+          if (ox >= 0 && ox <= w) g.fillRect(ox, RULER, 1, 6);
+        }
+        const held = grab.current?.kind === "marker" ? grab.current.marker : -1;
+        dc.wm.forEach((m, i) => {
+          const mx = Math.round(x(tickOf(m.f))) + 0.5;
+          if (mx < -10 || mx > w + 10) return;
+          g.globalAlpha = i === held ? 1 : 0.75;
+          g.strokeStyle = WARP; g.lineWidth = 1;
+          g.beginPath(); g.moveTo(mx, RULER + 12); g.lineTo(mx, h); g.stroke();
+          g.globalAlpha = 1;
+          g.fillStyle = WARP;
+          g.beginPath(); g.moveTo(mx - 0.5, RULER); g.lineTo(mx + 8, RULER); g.lineTo(mx + 8, RULER + 8); g.lineTo(mx + 3, RULER + 12); g.lineTo(mx - 0.5, RULER + 12);
+          g.closePath(); g.fill();
+        });
+      }
+
       base.current = { key, canvas: c };
     }
     const g = el.getContext("2d")!;
@@ -247,10 +281,25 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
   });
 
   const editable = canEdit();
+  /** Fade lengths in ticks (the fade out measured back from the clip's end). */
+  function fadeTicks(len: number): [number, number] {
+    return [Math.min(model.srcToTicks(dc, fades[0]), len), Math.min(model.srcToTicks(dc, fades[1], span.o + span.n - fades[1]), len)];
+  }
+  /** The warp marker under the pointer: its flag, or its line (3 px either side). */
+  const markerAt = (px: number, py: number): number => {
+    if (!warped || !map) return -1;
+    const { x } = geom();
+    let best = -1, bestD = Infinity;
+    dc.wm.forEach((m, i) => {
+      const mx = x(tickOf(m.f)), d = py >= RULER && py <= RULER + 12 ? (px >= mx - 2 && px <= mx + 9 ? 0 : Infinity) : Math.abs(px - mx);
+      if (d < bestD && (py <= RULER + 12 ? d === 0 : d <= 3)) { best = i; bestD = d; }
+    });
+    return best;
+  };
   const hitTest = (px: number, py: number): Grab | null => {
     const { x, top, bottom, gainY } = geom();
     const len = e - s;
-    const fin = Math.min(model.srcToTicks(clip, fades[0]), len), fout = Math.min(model.srcToTicks(clip, fades[1]), len);
+    const [fin, fout] = fadeTicks(len);
     if (Math.abs(py - top) <= 8 && Math.abs(px - x(s + fin)) <= 8) return "fade-in";
     if (Math.abs(py - top) <= 8 && Math.abs(px - x(e - fout)) <= 8) return "fade-out";
     for (const [x0, x1, shape, k] of [[x(s), x(s + fin), fades[2], "curve-in"], [x(e - fout), x(e), fades[3], "curve-out"]] as const) {
@@ -260,17 +309,52 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
     }
     if (py < RULER && px >= x(s) - 2 && px <= x(s) + 18) return "start";
     if (py < RULER && px >= x(e) - 18 && px <= x(e) + 2) return "end";
+    if (py >= RULER && py <= RULER + 12 && markerAt(px, py) >= 0) return "marker";
     if (Math.abs(py - gainY(gainDb)) <= 5 && px >= x(s) && px <= x(e)) return "gain";
+    if (markerAt(px, py) >= 0) return "marker";
     return null;
   };
   const cursorFor = (k: Grab | null) => (k === "gain" || k === "curve-in" || k === "curve-out" ? "ns-resize" : k ? "ew-resize" : "default");
+
+  /** A marker's new beat for a pointer at tick `t`: between its neighbours, and no segment slower than 20 BPM or past 8x the tempo. */
+  function markerBeat(i: number, t: number): number {
+    const m0 = model.warpMap(clip)!, wm = clip.wm, m = wm[i], rate = model.rate();
+    let b = m0.beat(clip.span.o) + (t - clip.span.s) / PPQ;
+    const lo = Math.max(20, model.bpm() / 8) / (60 * rate), hi = Math.min(999, model.bpm() * 8) / (60 * rate); // beats per frame
+    const prev = wm[i - 1], next = wm[i + 1];
+    let min = -Infinity, max = Infinity;
+    if (prev) { min = Math.max(prev.b + MIN_MARKER_BEATS, prev.b + (m.f - prev.f) * lo); max = Math.min(max, prev.b + (m.f - prev.f) * hi); }
+    if (next) { max = Math.min(max, next.b - MIN_MARKER_BEATS, next.b - (next.f - m.f) * lo); min = Math.max(min, next.b - (next.f - m.f) * hi); }
+    if (min > max) return m.b;
+    b = clamp(b, min, max);
+    return b;
+  }
+  /** Adds a marker at tick `t` (or on a transient within 8 px), without changing any timing. */
+  function addMarker(t: number) {
+    const m0 = model.warpMap(clip);
+    if (!m0 || !audio) return;
+    let f = Math.round(m0.frame(m0.beat(clip.span.o) + (t - clip.span.s) / PPQ));
+    if (onsets) {
+      const { x } = geom(), px = x(t);
+      let best = Infinity;
+      for (const o of onsets) { const d = Math.abs(x(tickOf(o)) - px); if (d < best && d <= 8) { best = d; f = o; } }
+    }
+    if (f <= 0 || f >= audio.frames || clip.wm.some((w) => w.f === f)) return;
+    // As in Live, the first marker comes with one on the clip's start, so
+    // dragging it stretches the audio between them instead of sliding all of it.
+    const o = clip.span.o, start = !clip.wm.some((w) => w.f <= o) && o < f ? [{ f: o, b: m0.beat(o) }] : [];
+    model.setWarpMarkers(clip.id, [...clip.wm, ...start, { f, b: m0.beat(f) }], audio.frames);
+  }
+  function deleteMarker(i: number) {
+    model.setWarpMarkers(clip.id, clip.wm.filter((_, j) => j !== i), audio?.frames);
+  }
 
   function onDown(ev: React.PointerEvent) {
     if (ev.button !== 0) return;
     const r = box.current!.getBoundingClientRect();
     const k = editable ? hitTest(ev.clientX - r.left, ev.clientY - r.top) : null;
     const b0 = k === "curve-in" ? bendOf(fades[2]) : k === "curve-out" ? bendOf(fades[3]) : 0;
-    grab.current = k ? { kind: k, moved: false, y0: ev.clientY - r.top, b0 } : null;
+    grab.current = k ? { kind: k, moved: false, y0: ev.clientY - r.top, b0, marker: k === "marker" ? markerAt(ev.clientX - r.left, ev.clientY - r.top) : -1 } : null;
     if (k) dragStarted(() => { grab.current = null; setDraft({}); }); // Esc: as before the drag
     (ev.target as HTMLElement).setPointerCapture(ev.pointerId);
     if (!k) app.act.locate(app.snap(geom().tick(ev.clientX - r.left), ev.shiftKey));
@@ -284,11 +368,14 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
     gb.moved = true;
     const { tick, top, bottom } = geom();
     const t = tick(px), o = clip.span, oe = o.s + model.srcToTicks(clip, o.n);
-    const len = model.srcToTicks(clip, o.n);
-    if (gb.kind === "fade-in" || gb.kind === "fade-out") {
-      const other = model.srcToTicks(clip, gb.kind === "fade-in" ? fades[1] : fades[0]);
-      const ticks = clamp(gb.kind === "fade-in" ? t - o.s : oe - t, 0, len - other);
-      const f = model.ticksToSrc(clip, ticks);
+    if (gb.kind === "marker") {
+      const i = gb.marker, b = markerBeat(i, app.snap(t, ev.shiftKey));
+      const edit = model.warpEdit(clip, clip.wm.map((m, j) => (j === i ? { f: m.f, b } : m)), audio?.frames);
+      setDraft({ wm: edit.wm, span: edit.span });
+    } else if (gb.kind === "fade-in" || gb.kind === "fade-out") {
+      // Source frames from the clip's start to the pointer; a fade out is the rest.
+      const at = clamp(model.ticksToSrc(clip, t - o.s), 0, o.n);
+      const f = gb.kind === "fade-in" ? Math.min(at, o.n - fades[1]) : Math.min(o.n - at, o.n - fades[0]);
       setDraft({ fades: gb.kind === "fade-in" ? [f, fades[1], fades[2], fades[3]] : [fades[0], f, fades[2], fades[3]] });
     } else if (gb.kind === "curve-in" || gb.kind === "curve-out") {
       // Up: a fast start, down: a slow one (Shift: finer); near straight is straight.
@@ -301,7 +388,7 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
       setDraft({ gainDb: Math.round(clamp(db, GAIN_MIN, GAIN_MAX) * 10) / 10 });
     } else if (gb.kind === "start") {
       // As the timeline's edge trim: not before the source's first sample (PUX-65).
-      const minS = o.s - model.srcToTicks(clip, o.o);
+      const minS = o.s - model.srcToTicks(clip, o.o, 0);
       const ns = Math.min(oe - PPQ / 8, Math.max(minS, app.snap(t, ev.shiftKey)));
       const cut = model.ticksToSrc(clip, ns - o.s);
       setDraft({ span: { ...o, s: ns, o: o.o + cut, n: o.n - cut } });
@@ -317,6 +404,7 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
     grab.current = null;
     if (gb) dragEnded();
     if (!gb?.moved || !editable) { setDraft({}); return; }
+    if (draft.wm) { model.setWarpMarkers(clip.id, draft.wm, audio?.frames); return; }
     if (draft.span) model.placeClips([{ id: clip.id, span: draft.span }]);
     if (draft.fades) model.setClip(clip.id, { fades: draft.fades });
     if (draft.gainDb !== undefined) model.setClip(clip.id, { gainDb: draft.gainDb });
@@ -328,12 +416,30 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
     if (k === "gain") model.setClip(clip.id, { gainDb: 0 });
     if (k === "curve-in") model.setClip(clip.id, { fades: [fades[0], fades[1], "lin", fades[3]] });
     if (k === "curve-out") model.setClip(clip.id, { fades: [fades[0], fades[1], fades[2], "lin"] });
+    // Live: double-click a warp marker to delete it, the waveform to add one.
+    if (k === "marker") deleteMarker(markerAt(ev.clientX - r.left, ev.clientY - r.top));
+    else if (!k && editable && warped && ev.clientY - r.top > RULER) addMarker(geom().tick(ev.clientX - r.left));
+  }
+
+  function onMenu(ev: React.MouseEvent) {
+    if (!warped || !editable) return;
+    ev.preventDefault();
+    const r = box.current!.getBoundingClientRect();
+    const px = ev.clientX - r.left, py = ev.clientY - r.top, t = geom().tick(px), i = markerAt(px, py);
+    app.act.openMenu(ev.clientX, ev.clientY, [
+      i >= 0
+        ? { id: "warp-delete", label: "Delete Warp Marker", run: () => deleteMarker(i) }
+        : { id: "warp-add", label: "Add Warp Marker", run: () => addMarker(t) },
+      "-",
+      { id: "warp-straighten", label: "Remove All Warp Markers", disabled: !clip.wm.length,
+        run: () => model.setWarpMarkers(clip.id, [], audio?.frames) },
+    ]);
   }
 
   return (
     <div ref={box} id="clip-editor" className="flex-1 min-w-0 relative overflow-hidden bg-lane">
       <canvas ref={cv} className="absolute inset-0 touch-none" aria-label={`Waveform of ${clip.name}`} role="img"
-        onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp} onDoubleClick={onDouble} />
+        onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp} onDoubleClick={onDouble} onContextMenu={onMenu} />
     </div>
   );
 }

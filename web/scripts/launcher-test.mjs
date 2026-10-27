@@ -19,7 +19,9 @@ const ok = (name, cond, detail = "") => {
   if (!cond) failed++;
   console.log(`${cond ? "PASS" : "FAIL"} ${name}${detail ? `: ${detail}` : ""}`);
 };
-const clip = (id, f = {}) => ({ id, blob: id.repeat(64).slice(0, 64), o: 0, n: 400, ch: null, gainDb: 0, len: 400, loop: true, speed: 1, warp: null, wb: null, ...f });
+// out and srcAt: transport frames the audio lasts and the source frame at a point in it (1:1 unwarped).
+const clip = (id, f = {}) => ({ id, blob: id.repeat(64).slice(0, 64), o: 0, n: 400, ch: null, gainDb: 0, len: 400, loop: true, warp: null, wb: null, wm: [],
+  out: f.n ?? 400, srcAt: (into) => (f.o ?? 0) + into, ...f });
 const starts = (ps, track) => ps.filter((p) => !track || p.track === track).map((p) => p.start);
 
 // At 120 BPM, 4/4, 48 kHz: a bar is 96000 frames; PPQ 960 here.
@@ -68,9 +70,9 @@ ok("a clip with Loop off plays once", ps.filter((p) => p.track === "t4").length 
 
 // A warped clip: 800 source frames at twice the speed fill a 400-frame loop.
 const wl = new Launcher();
-wl.launch("t7", clip("w", { n: 800, len: 400, speed: 2, warp: { on: true, mode: "complex", transpose: 0, formants: false }, wb: 60 }), 0);
+wl.launch("t7", clip("w", { n: 800, len: 400, out: 400, srcAt: (into) => into * 2, warp: { on: true, mode: "complex", transpose: 0, formants: false }, wb: 60 }), 0);
 ps = wl.pieces(0);
-ok("a warped loop fills its length in transport frames", ps[0].length === 400 && ps[1].start === 400 && ps[0].speed === 2);
+ok("a warped loop fills its length in transport frames", ps[0].length === 400 && ps[1].start === 400 && ps[0].offset === 0 && ps[0].id === "w");
 wl.jump(100, 1100);
 ok("a jump into a warped loop reads source frames at its speed", wl.pieces(1100)[0].offset === 0 && wl.pieces(1100)[0].start === 1000);
 

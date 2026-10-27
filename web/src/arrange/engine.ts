@@ -303,32 +303,36 @@ export class Engine {
     }
 
     // Spans, fades and offsets are in the clip's source frames. A warped clip
-    // plays its render at the project tempo (./warp.ts): source frame f is
-    // render frame f / speed, where speed is what the render was made at.
+    // plays its render at the project tempo (./warp.ts), which says where in
+    // it each source frame is heard (`at`); anything else plays its source.
     this.warps.begin();
-    // The 4 ms declick (PUX-69) goes only on edges that cut into the source,
+    const bpm = model.bpm();
+    const same = (f: number) => f;
+    // The 4 ms declick (PUX-69) goes only on edges that cut into the audio,
     // so a kick on the file's first sample plays and exports untouched.
-    const declick = (blob: string | null, srcOffset: number, srcLength: number): [number, number] => {
-      const frames = blob ? media.get(blob)?.frames ?? Infinity : Infinity;
-      return [srcOffset > 0 ? DEFAULT_FADE_FRAMES : 0, srcOffset + srcLength < frames ? DEFAULT_FADE_FRAMES : 0];
+    const declick = (key: string | null, offset: number, length: number): [number, number] => {
+      const frames = key ? media.get(key)?.frames ?? Infinity : Infinity;
+      return [offset > 0 ? DEFAULT_FADE_FRAMES : 0, offset + length < frames ? DEFAULT_FADE_FRAMES : 0];
     };
     const cuts = local.launch?.cuts;
     const push = (ti: number, c: (typeof clips)[number], s: number, e: number) => {
       const start = model.ticksToFrames(s);
-      const skip = model.ticksToSrc(c, s - c.span.s);
-      const want = model.warpSpeed(c);
-      const length = Math.min(Math.floor((c.span.n - skip) / want), model.ticksToFrames(e) - start);
+      const w = isWarped(c) ? this.warps.play(media, c, bpm) : null;
+      const key = w?.key ?? c.blob, at = w?.at ?? same;
+      const o = c.span.o, so = o + model.ticksToSrc(c, s - c.span.s);
+      const r0 = Math.round(at(so));
+      const length = Math.min(Math.round(at(o + c.span.n)) - r0, model.ticksToFrames(e) - start);
       if (length <= 0) return;
-      const w = isWarped(c) ? this.warps.play(media, c, want) : null;
-      const key = w?.key ?? c.blob, speed = w?.speed ?? 1;
-      const srcOffset = c.span.o + skip;
+      // Saved fades, measured where they sit in the render.
+      const fin = c.fades ? Math.round(at(o + c.fades[0]) - at(o)) : 0;
+      const fout = c.fades ? Math.round(at(o + c.span.n) - at(o + c.span.n - c.fades[1])) : 0;
       // Frames a launched Session clip takes over are left out, with declicks on the new edges.
       for (const [a, b] of uncut(start, length, cuts?.get(c.span.t))) {
-        const so = srcOffset + Math.round((a - start) * want), d = declick(c.blob, so, Math.round((b - a) * want));
+        const ro = r0 + (a - start), d = declick(key, ro, b - a);
         const head = a === start && c.fades, tail = b === start + length && c.fades;
-        const f: Fades = [head ? c.fades![0] : d[0], tail ? c.fades![1] : d[1], head ? c.fades![2] : "lin", tail ? c.fades![3] : "lin"];
-        m._daw_project_clip(ti, a, b - a, this.source(media, key), Math.round(so / speed), c.ch ?? -1,
-          dbToGain(c.gainDb), Math.round(f[0] / want), Math.round(f[1] / want), shapeCode(f[2]), shapeCode(f[3]), c.ct);
+        const f: Fades = [head ? fin : d[0], tail ? fout : d[1], head ? c.fades![2] : "lin", tail ? c.fades![3] : "lin"];
+        m._daw_project_clip(ti, a, b - a, this.source(media, key), ro, c.ch ?? -1,
+          dbToGain(c.gainDb), f[0], f[1], shapeCode(f[2]), shapeCode(f[3]), c.ct);
       }
     };
     for (const c of clips) {
@@ -343,11 +347,11 @@ export class Engine {
     for (const p of local.launch?.pieces ?? []) {
       const ti = this.trackIndex.get(p.track);
       if (ti === undefined) continue;
-      const w = isWarped(p) ? this.warps.play(media, p, p.speed) : null;
-      const key = w?.key ?? p.blob, speed = w?.speed ?? 1;
-      const d = declick(p.blob, p.offset, Math.round(p.length * p.speed));
-      m._daw_project_clip(ti, p.start, p.length, this.source(media, key), Math.round(p.offset / speed), p.ch ?? -1, dbToGain(p.gainDb),
-        Math.round(d[0] / p.speed), Math.round(d[1] / p.speed), 0, 0, p.order);
+      const w = isWarped(p) ? this.warps.play(media, p, bpm) : null;
+      const key = w?.key ?? p.blob, ro = Math.round((w?.at ?? same)(p.offset));
+      const d = declick(key, ro, p.length);
+      m._daw_project_clip(ti, p.start, p.length, this.source(media, key), ro, p.ch ?? -1, dbToGain(p.gainDb),
+        d[0], d[1], 0, 0, p.order);
     }
     this.warps.end(media, (key) => this.release(key));
   }

@@ -159,6 +159,7 @@ function ClipProps({ c }: { c: Clip }) {
   const warped = isWarped(c);
   const rendering = warpPending(c);
   const segBpm = c.wb ?? model.bpm();
+  const mode = c.warp?.mode ?? "complex";
   const commitName = () => { const v = name?.trim(); if (v && v !== c.name) model.setClip(c.id, { name: v.slice(0, 64) }); setName(null); };
   // The source line only when it says something the name doesn't: another file name, or audio not ready yet.
   const srcName = c.blob ? media.name(c.blob) : undefined;
@@ -214,8 +215,31 @@ function ClipProps({ c }: { c: Clip }) {
             <button type="button" className={halfDouble} disabled={!edit || !c.blob || segBpm / 2 < 20} onClick={() => act.segBpm(c.id, segBpm / 2)}>÷2</button>
             <button type="button" className={halfDouble} disabled={!edit || !c.blob || segBpm * 2 > 999} onClick={() => act.segBpm(c.id, segBpm * 2)}>×2</button>
           </span>
-          {warped && <><span className={rowLabel}>Speed</span><span id="warp-speed">{speed.toFixed(2)}×{rendering ? ", rendering…" : ""}</span></>}
+          {warped && <>
+            <span className={rowLabel}>Speed</span>
+            <span id="warp-speed">{c.wm.length ? "Along its markers" : `${speed.toFixed(2)}×`}{rendering ? ", rendering…" : ""}</span>
+            <label htmlFor="warp-transpose" className={rowLabel}>Transpose</label>
+            {mode === "repitch"
+              ? <span className="text-text2">Follows the speed</span>
+              : <span className="flex items-center gap-1.5"><NumberField id="warp-transpose" label="Transpose in semitones" value={c.warp?.transpose ?? 0} digits={0} step={1} fine={1}
+                  min={-48} max={48} disabled={!edit} onSet={(v) => act.warpSet(c.id, { transpose: Math.round(v) })} /> st</span>}
+            {mode === "complex" && <>
+              <span className={rowLabel}>Formants</span>
+              <ToggleButton id="warp-formants" aria-label="Keep formants when transposed" isSelected={!!c.warp?.formants} isDisabled={!edit}
+                onChange={(on) => act.warpSet(c.id, { formants: on })}
+                className={cx("h-ctl-sm w-fit px-2.5 border-0 rounded-[2px] text-[12px] font-medium disabled:opacity-40", c.warp?.formants ? "bg-yellow text-ink" : "bg-ctl text-text")}>
+                {c.warp?.formants ? "Kept" : "Off"}
+              </ToggleButton>
+            </>}
+            <span className={rowLabel}>Markers</span>
+            <span className="flex items-center gap-1.5">
+              {c.wm.length || "None"}
+              {c.wm.length > 0 && <button type="button" id="warp-straighten" className={halfDouble} disabled={!edit}
+                onClick={() => model.setWarpMarkers(c.id, [], audio?.frames)}>Remove all</button>}
+            </span>
+          </>}
         </div>
+        {warped && <span className="text-text2 text-[11px] leading-[1.35]">Double-click the waveform to add a marker, drag to move it, double-click it to delete.</span>}
       </div>
     </div>
   );

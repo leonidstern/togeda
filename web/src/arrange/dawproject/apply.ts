@@ -1,11 +1,13 @@
 // Imports a .dawproject into the open project: reads the plan (read.ts),
-// brings the audio in through the media pipeline (stretched clips are
-// rendered first), then writes everything with Model.importProject as one
-// undo step. Returns the report the import sheet shows.
+// brings the audio in through the media pipeline (stretched clips come in
+// warped, with warp markers), then writes everything with
+// Model.importProject as one undo step. Returns the report the import sheet
+// shows.
 
 import { TRACK } from "../../palette";
 import type { Media, MediaInfo } from "../media";
 import { PPQ, type Fades, type ImportFx, type ImportLane, type ImportSpec, type ImportTrack, type Model } from "../model";
+import { MAX_MARKERS, WarpMap, type WarpMarker } from "../warpmap";
 import { readDawproject, type PlanAuto } from "./read";
 
 export type ImportReport = { file: string; app: string; imported: string[]; changed: string[]; skipped: string[] };
@@ -53,10 +55,15 @@ export async function importDawproject(file: File, h: {
   const rate = model.rate();
   const ticks = (sec: number) => sec * (bpm / 60) * PPQ;
 
-  // Audio: every file once, then each stretched clip rendered on its own.
+  // Audio: every file once. A warped or stretched clip stays warped here,
+  // its warp map as warp markers (step 2), unless the map is one our warping
+  // can't play (a segment past 8x, or out of order): that one is rendered on
+  // its own, as before.
   const clips = plan.tracks.flatMap((t) => t.clips);
-  const files = [...new Set(clips.filter((c) => !c.warp).map((c) => c.file))];
-  const warped = clips.filter((c) => c.warp);
+  const live = new Map<object, { wb: number; wm: WarpMarker[]; o: number; n: number }>();
+  for (const c of clips) if (c.warp) { const w = liveWarp(c.warp, bpm, rate); if (w) live.set(c, w); }
+  const files = [...new Set(clips.filter((c) => !c.warp || live.has(c)).map((c) => c.file))];
+  const warped = clips.filter((c) => c.warp && !live.has(c));
   const total = files.length + warped.length;
   let done = 0;
   const imported = new Map<string, MediaInfo>();
@@ -76,6 +83,7 @@ export async function importDawproject(file: File, h: {
   }
   const rendered = new Map<object, MediaInfo>();
   for (const c of warped) {
+    report.changed.push(`${c.name}: its warping goes past what Warp can play (8 times faster or slower), so it was rendered once and doesn't re-stretch when the tempo changes.`);
     const label = `Stretching audio ${++done} of ${total}: ${c.name}`;
     h.progress(label);
     try {
@@ -113,8 +121,23 @@ export async function importDawproject(file: File, h: {
     fxCount += fx.length;
     const out: ImportTrack["clips"] = [];
     for (const c of t.clips) {
-      const info = c.warp ? rendered.get(c) : imported.get(c.file);
+      const w = live.get(c);
+      const info = c.warp && !w ? rendered.get(c) : imported.get(c.file);
       if (!info) continue;
+      if (w) {
+        // Warp markers: the clip starts on its first marker's frame; a part
+        // before the song's start is cut off.
+        const map = new WarpMap(w.wm, w.wb, rate);
+        const srcOf = (sec: number) => Math.round(map.frame(map.beat(w.o) + (sec * bpm) / 60) - w.o); // source frames after the start
+        const cut = c.start < 0 ? srcOf(-c.start) : 0, o = w.o + cut;
+        const n = Math.min(w.n - cut, info.frames - o);
+        if (n <= 0) continue;
+        const fi = cut ? 0 : srcOf(c.fadeIn), fo = w.n - srcOf(c.length - c.fadeOut);
+        const fades: Fades | null = fi > 0 || fo > 0 ? [Math.max(0, Math.min(fi, n)), Math.max(0, Math.min(fo, n)), "lin", "lin"] : null;
+        out.push({ tick: ticks(Math.max(0, c.start)), blob: info.hash, frames: n, offset: o, name: c.name, fades, warp: { wb: w.wb, wm: w.wm } });
+        clipCount++;
+        continue;
+      }
       let start = c.start, offset = c.warp ? 0 : c.offset, length = c.length;
       if (start < 0) { offset -= start; length += start; start = 0; } // before the song's start
       if (offset < 0) { start -= offset; length += offset; offset = 0; } // before the file's start
@@ -156,4 +179,26 @@ export async function importDawproject(file: File, h: {
   );
   if (empty) report.imported.push(`Tempo ${+plan.bpm.toFixed(2)} BPM, ${plan.sig[0]}/${plan.sig[1]}`);
   return report;
+}
+
+/**
+ * A clip's warp map ((seconds from its start, source seconds) points) as
+ * our warp markers at `bpm`: each point's source frame on its beat from the
+ * clip's start, and a Seg. BPM from the whole map for outside it. Null when
+ * the map has fewer than two usable points, goes back, has a segment our
+ * warping can't play (past 8x or under 1/8x), or too many points.
+ */
+export function liveWarp(warp: [number, number][], bpm: number, rate: number): { wb: number; wm: WarpMarker[]; o: number; n: number } | null {
+  // Source seconds per timeline second between two markers.
+  const speed = (a: WarpMarker, b: WarpMarker) => (b.f - a.f) / rate / (((b.b - a.b) * 60) / bpm);
+  const wm: WarpMarker[] = [];
+  for (const [t, src] of warp) {
+    const m = { f: Math.round(src * rate), b: (t * bpm) / 60 }, last = wm[wm.length - 1];
+    if (last && (m.f <= last.f || m.b <= last.b)) continue;
+    if (last && !(speed(last, m) >= 1 / 8 && speed(last, m) <= 8)) return null;
+    wm.push(m);
+  }
+  if (wm.length < 2 || wm.length > MAX_MARKERS) return null;
+  const first = wm[0], last = wm[wm.length - 1];
+  return { wb: Math.min(999, Math.max(20, bpm / speed(first, last))), wm, o: first.f, n: last.f - first.f };
 }

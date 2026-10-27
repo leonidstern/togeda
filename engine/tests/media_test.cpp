@@ -6,6 +6,7 @@
 #include <cstring>
 #include <random>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "daw/media.h"
@@ -410,6 +411,104 @@ void testSpeed() {
     check(renderSpeed(src.data(), n, 2, rate, 0, WarpMode::Repitch).empty(), "speed: zero is refused");
 }
 
+// Warp markers, Beats, Transpose and Formants (warping step 2).
+void testClip() {
+    const uint32_t rate = 48000;
+    const size_t n = rate * 2;
+    // A drum-like loop: a click every 0.25 s (alternating loud and soft), on
+    // a quiet 440 Hz tone, stereo.
+    std::vector<float> src(n * 2);
+    std::mt19937 rng(9);
+    std::uniform_real_distribution<float> u(-1, 1);
+    std::vector<size_t> hits;
+    // (The tone fades in over 100 ms, so its own start is no transient.)
+    for (size_t i = 0; i < n; ++i)
+        src[i * 2] = src[i * 2 + 1] = 0.05f * float(std::min(1.0, double(i) / (rate / 10)) * std::sin(2 * kPi * 440 * double(i) / rate));
+    for (size_t k = 0; k < 8; ++k) {
+        const size_t at = k * rate / 4 + 1000;
+        hits.push_back(at);
+        for (size_t i = 0; i < 2400 && at + i < n; ++i) {
+            const float v = (k % 2 ? 0.4f : 0.8f) * u(rng) * float(std::exp(-double(i) / 400));
+            src[(at + i) * 2] += v;
+            src[(at + i) * 2 + 1] += v;
+        }
+    }
+    auto loud = [&](const std::vector<float>& v, size_t from, float over) {
+        for (size_t i = from; i < v.size() / 2; ++i)
+            if (std::abs(v[i * 2]) > over) return i;
+        return size_t(0);
+    };
+
+    // Transients: every click within 1.5 ms before its start, none extra.
+    auto on = findOnsets(src.data(), n, 2, rate);
+    bool near = on.size() == hits.size();
+    for (size_t k = 0; near && k < hits.size(); ++k) near = on[k] <= hits[k] && hits[k] - on[k] < rate * 15 / 10000;
+    check(near, "onsets: each click found just before it starts");
+    // A ringing 55 Hz kick every half second: one transient each, none on its waves.
+    std::vector<float> kicks(n * 2);
+    for (size_t k = 0; k < 4; ++k)
+        for (size_t i = 0; i < 24000; ++i) {
+            const float v = 0.8f * float(std::sin(2 * kPi * 55 * double(i) / rate) * std::exp(-double(i) / 2500));
+            kicks[(k * rate / 2 + i) * 2] = kicks[(k * rate / 2 + i) * 2 + 1] = v;
+        }
+    auto kon = findOnsets(kicks.data(), n, 2, rate);
+    bool one = kon.size() == 4;
+    for (size_t k = 0; one && k < 4; ++k) one = std::llabs(int64_t(kon[k]) - int64_t(k * rate / 2)) < int64_t(rate / 500);
+    check(one, "onsets: a ringing kick is one transient, within 2 ms of its start");
+    std::vector<float> pad(n * 2);
+    for (size_t i = 0; i < n; ++i) pad[i * 2] = pad[i * 2 + 1] = 0.3f * float(std::sin(2 * kPi * 220 * double(i) / rate));
+    check(findOnsets(pad.data(), n, 2, rate).size() <= 1, "onsets: a steady tone has no transients after its start");
+
+    // Markers: the first half second plays as it is, the rest twice as fast.
+    // The click at source 1.0 s (+1000 frames) lands at 0.5 + 0.25 s (+500).
+    const std::vector<WarpPoint> map{{0, 0}, {double(rate / 2), double(rate / 2)}, {double(rate / 2 + (n - rate / 2) / 2), double(n)}};
+    const size_t want = rate / 2 + rate / 4 + 500, len = rate / 2 + (n - rate / 2) / 2;
+    for (auto [mode, name, tol] : {std::tuple{WarpMode::Complex, "complex", 600}, {WarpMode::Repitch, "re-pitch", 60},
+                                   {WarpMode::Beats, "beats", 60}}) {
+        auto out = renderClip(src.data(), n, 2, rate, map, {mode});
+        const size_t got = loud(out, want - 2000, 0.3f);
+        check(out.size() == len * 2, (std::string("markers: ") + name + " length follows the map").c_str());
+        check(std::llabs(int64_t(got) - int64_t(want)) < tol, (std::string("markers: ") + name + " hit lands where the markers put it").c_str());
+        check(std::llabs(int64_t(loud(out, 0, 0.3f)) - 1000) < tol, (std::string("markers: ") + name + " first half untouched in time").c_str());
+    }
+
+    // Beats at the source's own speed is the source, sample for sample.
+    auto same = renderClip(src.data(), n, 2, rate, {{0, 0}, {double(n), double(n)}}, {WarpMode::Beats});
+    check(same == src, "beats: at speed 1 it is the source");
+    // Slower: each click starts on its new place and keeps its sharp attack.
+    auto slow = renderClip(src.data(), n, 2, rate, {{0, 0}, {n * 1.5, double(n)}}, {WarpMode::Beats});
+    bool sharp = true;
+    for (size_t k = 0; k < hits.size(); ++k) {
+        const size_t at = size_t(double(on[k]) * 1.5);
+        float before = 0, after = 0;
+        for (size_t i = at - 200; i < at; ++i) before = std::max(before, std::abs(slow[i * 2]));
+        for (size_t i = at + 48; i < at + 248; ++i) after = std::max(after, std::abs(slow[i * 2]));
+        sharp = sharp && after > 0.25f && before < 0.1f;
+    }
+    check(sharp, "beats: slowed down, each click starts on its warped place");
+    check(slow == renderClip(src.data(), n, 2, rate, {{0, 0}, {n * 1.5, double(n)}}, {WarpMode::Beats}), "beats: renders repeat exactly");
+
+    // Transpose: a 440 Hz tone up an octave at the same speed (Complex, and Beats by resampling slices).
+    auto hz = [&](const std::vector<float>& v, size_t a, size_t b) {
+        int c = 0;
+        for (size_t i = a + 1; i < b; ++i) c += v[(i - 1) * 2] < 0 && v[i * 2] >= 0;
+        return double(c) * rate / double(b - a);
+    };
+    std::vector<float> tone(n * 2);
+    for (size_t i = 0; i < n; ++i) tone[i * 2] = tone[i * 2 + 1] = 0.3f * float(std::sin(2 * kPi * 440 * double(i) / rate));
+    const std::vector<WarpPoint> flat{{0, 0}, {double(n), double(n)}};
+    auto up = renderClip(tone.data(), n, 2, rate, flat, {WarpMode::Complex, 12});
+    check(up.size() == tone.size() && std::abs(hz(up, rate / 4, rate) - 880) < 5, "transpose: complex +12 is an octave up, same length");
+    auto upF = renderClip(tone.data(), n, 2, rate, flat, {WarpMode::Complex, 12, true});
+    check(std::abs(hz(upF, rate / 4, rate) - 880) < 5 && upF != up, "transpose: formants keep the pitch and change the sound");
+    auto down = renderClip(tone.data(), n, 2, rate, flat, {WarpMode::Beats, -12});
+    check(down.size() == tone.size() && std::abs(hz(down, rate / 4, rate) - 220) < 3, "transpose: beats -12 is an octave down");
+
+    check(renderClip(src.data(), n, 2, rate, {{0, 0}, {100, 1000}}, {}).empty(), "clip: a segment over 8x is refused");
+    check(renderClip(src.data(), n, 2, rate, {{0, 0}, {100, 50}, {90, 60}}, {}).empty(), "clip: a map going back is refused");
+    check(renderClip(src.data(), n, 2, rate, flat, {WarpMode::Complex, 60}).empty(), "clip: transpose past 48 is refused");
+}
+
 }  // namespace
 
 int main() {
@@ -424,6 +523,7 @@ int main() {
     testCalibration();
     testWarp();
     testSpeed();
+    testClip();
     if (failures) {
         std::printf("%d failure(s)\n", failures);
         return 1;

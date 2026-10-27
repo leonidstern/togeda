@@ -1,8 +1,10 @@
-// Warping end-to-end (warping step 1): a 92 BPM drum loop imported into a
-// 120 BPM project comes in warped, keeps its 4 bars, plays from a render made
-// at the project tempo, follows a tempo change, and exports with its hits on
-// the beat. One Cmd+Z turns Warp off. Re-Pitch hits land exactly; two exports
-// are identical.
+// Warping end-to-end: a 92 BPM drum loop imported into a 120 BPM project
+// comes in warped, keeps its 4 bars, plays from a render made at the project
+// tempo, follows a tempo change, and exports with its hits on the beat. One
+// Cmd+Z turns Warp off. Re-Pitch hits land exactly; two exports are
+// identical. Step 2: Beats keeps every hit on its beat; in the Clip View a
+// double-click adds a warp marker on a transient, dragging it moves only the
+// audio around it (heard in the export), and a double-click deletes it.
 // Usage: RELAY_BIN=services/target/debug/relay DATABASE_URL=... \
 //        node web/scripts/warp-e2e.mjs http://localhost:4173/
 
@@ -62,18 +64,18 @@ await page.evaluate(() => __arrange.model.setTempo(120));
 await page.setInputFiles("#file", file);
 const clip = () => page.evaluate(() => {
   const m = __arrange.model, c = m.clips().find((x) => x.name === "Groove");
-  return c && { id: c.id, warp: c.warp, wb: c.wb, bars: m.lengthTicks(c) / m.ticksPerBar(), n: c.span.n };
+  return c && { id: c.id, warp: c.warp, wb: c.wb, bars: m.lengthTicks(c) / m.ticksPerBar(), n: c.span.n, span: c.span };
 });
 await page.waitForFunction(() => __arrange.model.clips().find((x) => x.name === "Groove")?.warp, null, { timeout: 30000 }).catch(() => {});
 let c = await clip();
 ok("a 4-bar loop comes in warped with its tempo found from its length", c?.warp?.on && c.warp.mode === "complex" && c.wb === LOOP_BPM, JSON.stringify(c));
 ok("it is 4 bars long at 120 BPM", Math.abs(c.bars - 4) < 1e-4, String(c.bars));
-const rendered = (speed) => page.waitForFunction((s) => {
+const rendered = () => page.waitForFunction(() => {
   const e = __arrange.engine, c = __arrange.model.clips().find((x) => x.name === "Groove");
-  return !e.warps.working() && !e.warps.pending(c, s);
-}, speed, { timeout: 30000 }).then(() => true, () => false);
+  return !e.warps.working() && !e.warps.pending(c, __arrange.model.bpm());
+}, null, { timeout: 30000 }).then(() => true, () => false);
 const t0 = Date.now();
-ok("the render at 120 BPM is made", await rendered(120 / LOOP_BPM), `${Date.now() - t0} ms for ${(loopFrames / RATE).toFixed(1)} s of stereo`);
+ok("the render at 120 BPM is made", await rendered(), `${Date.now() - t0} ms for ${(loopFrames / RATE).toFixed(1)} s of stereo`);
 
 // 2. One Cmd+Z turns Warp off; redo brings it back.
 await page.evaluate(() => __arrange.sync.undo.undo());
@@ -131,7 +133,7 @@ ok("two exports are identical", mix1.equals(mix2));
 
 // 4. Re-Pitch: tape style, hits exact.
 await page.evaluate(() => { const c = __arrange.model.clips().find((x) => x.name === "Groove"); __arrange.model.setWarp(c.id, { ...c.warp, mode: "repitch" }, null); });
-ok("Re-Pitch render is made", await rendered(120 / LOOP_BPM));
+ok("Re-Pitch render is made", await rendered());
 const errR = shift(beatErrors(wavFrames(await exportMix()), 120, 16), 120);
 ok("Re-Pitch: every hit within 1 ms of its beat", errR.every((e) => Math.abs(e) <= 1), `ms: ${fmt(errR)}`);
 
@@ -139,11 +141,78 @@ ok("Re-Pitch: every hit within 1 ms of its beat", errR.every((e) => Math.abs(e) 
 await page.evaluate(() => { const c = __arrange.model.clips().find((x) => x.name === "Groove"); __arrange.model.setWarp(c.id, { ...c.warp, mode: "complex" }, null); __arrange.model.setTempo(100); });
 c = await clip();
 ok("at 100 BPM the clip is still 4 bars", Math.abs(c.bars - 4) < 1e-4, String(c.bars));
-ok("the render at 100 BPM is made", await rendered(100 / LOOP_BPM));
+ok("the render at 100 BPM is made", await rendered());
 const err100 = shift(beatErrors(wavFrames(await exportMix()), 100, 16), 100);
 ok("hits within 5 ms of the 100 BPM beats", err100.every((e) => Math.abs(e) <= 5), `ms: ${fmt(err100)}`);
 const held = await page.evaluate(() => [...__arrange.engine.warps["ready"].keys()]);
 ok("renders for tempos no longer used are freed", held.length === 1, held.join(", "));
+
+// 6. Beats: slices at the transients, each hit on its 100 BPM beat.
+await page.evaluate(() => { const c = __arrange.model.clips().find((x) => x.name === "Groove"); __arrange.model.setWarp(c.id, { ...c.warp, mode: "beats" }, null); });
+ok("Beats render is made", await rendered());
+const errB = shift(beatErrors(wavFrames(await exportMix()), 100, 16), 100);
+ok("Beats: every hit within 1.5 ms of its beat", errB.every((e) => Math.abs(e) <= 1.5), `ms: ${fmt(errB)}`);
+await page.evaluate(() => { const c = __arrange.model.clips().find((x) => x.name === "Groove"); __arrange.model.setWarp(c.id, { ...c.warp, mode: "complex" }, null); });
+
+// 7. Warp markers in the Clip View.
+const clip0 = await clip();
+const at = await page.evaluate((id) => {
+  const c = __arrange.scene().clips.find((x) => x.key === id), r = __arrange.rows()[c.row];
+  return { x: (c.s - __arrange.st.scrollTick) * __arrange.st.pxPerTick + 30, y: 40 + r.y - __arrange.st.scrollY + r.h / 2 };
+}, clip0.id);
+const canvasBox = await page.locator("#canvas").boundingBox();
+await page.mouse.click(canvasBox.x + at.x, canvasBox.y + at.y);
+if (!(await page.$("#clip-editor"))) await page.keyboard.press("Shift+Tab");
+await page.waitForSelector("#clip-editor", { timeout: 5000 });
+// The editor's geometry (ClipEditor.tsx): the clip plus a tenth of it on either side.
+const ed = await page.locator("#clip-editor").boundingBox();
+const geo = await page.evaluate(() => {
+  const m = __arrange.model, c = m.clips().find((x) => x.name === "Groove"), len = m.lengthTicks(c), pad = Math.max(len * 0.1, 960);
+  return { s: c.span.s, v0: Math.max(0, c.span.s - pad), v1: c.span.s + len + pad };
+});
+const xOf = (tick) => ed.x + ((tick - geo.v0) / (geo.v1 - geo.v0)) * ed.width;
+await page.waitForFunction(() => { const c = __arrange.model.clips().find((x) => x.name === "Groove"); return !!__arrange.engine.warps.onsets(__arrange.media, c.blob); }, null, { timeout: 15000 });
+// Double-click a little after beat 5's kick: the marker lands on the transient, with one on the clip's start.
+await page.mouse.dblclick(xOf(geo.s + 4 * 960) + 3, ed.y + ed.height * 0.6);
+let c7 = await page.evaluate(() => __arrange.model.clips().find((x) => x.name === "Groove"));
+const hit4 = Math.round(4 * beat);
+ok("double-click adds a marker on the transient, and one on the clip's start", c7.wm.length === 2 && c7.wm[0].f === 0 && Math.abs(c7.wm[1].f - hit4) < 0.0015 * RATE,
+  JSON.stringify(c7.wm));
+ok("adding markers changes no timing", c7.span.s === clip0.span.s && c7.span.o === clip0.span.o && c7.span.n === clip0.n);
+// Drag it half a beat later.
+const mx = xOf(geo.s + (c7.wm[1].b - 0) * 960) + 3, my = ed.y + 24 + 6;
+await page.mouse.move(mx, my);
+await page.mouse.down();
+await page.mouse.move(mx + 20, my, { steps: 4 });
+await page.mouse.move(xOf(geo.s + 4.5 * 960) + 3, my, { steps: 4 });
+await page.mouse.up();
+c7 = await page.evaluate(() => __arrange.model.clips().find((x) => x.name === "Groove"));
+ok("the dragged marker sits on beat 4.5", c7.wm.length === 2 && Math.abs(c7.wm[1].b - 4.5) < 1e-9, JSON.stringify(c7.wm));
+ok("the clip keeps its place and its 4 bars", c7.span.s === geo.s && c7.span.o === 0 && Math.abs((await clip()).bars - 4) < 1e-4, JSON.stringify(c7.span));
+ok("the render for the new markers is made", await rendered());
+// Beats 0-4 of the loop now fill 4.5 beats; everything after is half a beat later.
+const want = (b) => (b <= 4 ? b * 4.5 / 4 : b + 0.5);
+const xM = wavFrames(await exportMix()), spb = (60 / 100) * RATE;
+const errM = Array.from({ length: 15 }, (_, b) => {
+  const at = Math.round(want(b) * spb), lo = Math.max(0, at - 1200), hi = Math.min(xM.length, at + 2400);
+  let peak = 0;
+  for (let i = lo; i < hi; i++) peak = Math.max(peak, Math.abs(xM[i]));
+  let i = lo;
+  while (i < hi && Math.abs(xM[i]) < peak / 2) i++;
+  return ((i - at) / RATE) * 1000 - own[b] * (LOOP_BPM / 100) * (b < 4 ? 4.5 / 4 : 1);
+});
+ok("export: hits before the marker stretched, hits after it half a beat later (within 5 ms)", errM.every((e) => Math.abs(e) <= 5), `ms: ${fmt(errM)}`);
+if (process.env.SHOTS) await page.locator("#bottom, #clip-editor").first().screenshot({ path: `${process.env.SHOTS}/warp-markers.png` }).catch(() => {});
+// Double-click the marker to delete it: straight again, and the clip whole.
+await page.mouse.dblclick(xOf(geo.s + 4.5 * 960) + 3, my);
+c7 = await page.evaluate(() => __arrange.model.clips().find((x) => x.name === "Groove"));
+ok("double-clicking a marker deletes it; the clip is straight and whole again", c7.wm.length === 1 && c7.span.o === 0 && c7.span.n === clip0.n, JSON.stringify([c7.wm, c7.span.n, clip0.n]));
+
+// 8. Transpose an octave up (Complex): a new render, same length.
+await page.evaluate(() => { const c = __arrange.model.clips().find((x) => x.name === "Groove"); __arrange.model.setWarp(c.id, { ...c.warp, transpose: 12 }, null); });
+ok("Transpose +12 renders", await rendered());
+const xT = wavFrames(await exportMix());
+ok("...and the export keeps its 4 bars", Math.abs(xT.length - xM.length) <= RATE / 10, `${xT.length} vs ${xM.length}`);
 
 await browser.close();
 if (failed) { console.log(`${failed} failed`); process.exit(1); }
