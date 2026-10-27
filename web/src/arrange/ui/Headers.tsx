@@ -10,12 +10,10 @@ import { Icon } from "../../ui/Icon";
 import type { Row } from "../canvas";
 import { dragEnded, dragStarted } from "../drags";
 import { isMac } from "../keys";
-import type { Track } from "../model";
-import { fmtDb, fmtPan } from "../values";
-import { dbLabel, Pan, panLabel, Volume } from "./Controls";
+import { returnLetter, type Track } from "../model";
 import { useApp } from "./ctx";
 import { RECORDING } from "../features";
-import { BackToArrangement } from "./Session";
+import { Activator, BackToArrangement, Meter, PanBox, SoloButton, VolumeBox, type Col } from "./Session";
 
 export function Headers() {
   const app = useApp();
@@ -60,9 +58,10 @@ function MasterRow({ r }: { r: Row }) {
       data-track="master" onClick={(e) => { if (!(e.target as HTMLElement).closest("button, input, [role=slider]")) act.selectTrack("master"); }}>
       <div className={strip} style={{ background: "#e5e5e7" }} />
       <div className="body flex-1 min-w-0 px-2 py-1.5 flex flex-row items-center gap-2">
-        <span className="name text-[12px] font-medium whitespace-nowrap overflow-hidden text-ellipsis">Master</span>
-        <Volume id="master" db={db} /><span className={dbLabel}>{fmtDb(db)}</span>
+        <span className="name text-[12px] font-medium whitespace-nowrap overflow-hidden text-ellipsis flex-1">Master</span>
+        <VolumeBox id="master" db={db} name="Master" at="h" className="!h-[18px] !w-10 flex-none" />
       </div>
+      <Meter id="master" className="w-[5px] my-[5px] mr-1.5 flex-none" />
     </div>
   );
 }
@@ -167,6 +166,9 @@ function TrackRow({ r, t, grab, dragging }: { r: Row; t: Track; grab: Grab; drag
   const db = st.liveVol.get(t.id) ?? t.volumeDb;
   const pan = st.livePan.get(t.id) ?? t.pan;
   const folded = st.folded.has(t.id);
+  // The column shape the compact controls take (Session.tsx): its number, or its letter for a return.
+  const ti = app.model.tracks().findIndex((x) => x.id === t.id), ri = app.model.returns().findIndex((x) => x.id === t.id);
+  const col: Col = { id: t.id, kind: ri >= 0 ? "return" : "audio", name: t.name, color: app.trackColor(t), label: ri >= 0 ? returnLetter(ri) : String(ti + 1), t };
   // Audio To and Audio From, when they aren't the master and the microphone.
   const route = app.model.routes().get(t.id);
   const toName = route?.to ? app.model.allTracks().find((x) => x.id === route.to)?.name : null;
@@ -202,26 +204,28 @@ function TrackRow({ r, t, grab, dragging }: { r: Row; t: Track; grab: Grab; drag
               data-fxopen={t.id} aria-label="Plug-ins" onPress={() => act.openFx(t.id)}>FX {t.fx.length}</Button>
           )}
           <span className="flex-1" />
-          <ToggleButton className={cx(tb, "mute data-selected:bg-yellow data-selected:text-ink")} data-mute={t.id} isSelected={t.mute}
-            aria-label={`Mute ${t.name}`} onChange={() => act.mute(t.id)}><span className="lbl">M</span></ToggleButton>
-          <ToggleButton className={cx(tb, "solo data-selected:bg-accent data-selected:text-white")} data-solo={t.id} isSelected={st.solo.has(t.id)}
-            aria-label={`Solo ${t.name}`} onChange={() => act.solo(t.id)}><span className="lbl">S</span></ToggleButton>
-          {RECORDING && <ToggleButton className={cx(tb, "arm text-red data-selected:bg-red data-selected:text-white")} data-arm={t.id} isSelected={st.armed === t.id}
+          {/* Live's compact controls, as in the Session mixer: the track number turns it on and off (mute), S solos. */}
+          <Activator c={col} className="!h-[18px] w-10 flex-none text-[11px]" />
+          <SoloButton c={col} className="!h-[18px] w-10 flex-none" />
+          {RECORDING && <ToggleButton className={cx(tb, "arm text-red data-selected:bg-red data-selected:text-white !rounded-[1px]")} data-arm={t.id} isSelected={st.armed === t.id}
             aria-label={`Arm ${t.name} for recording`} isDisabled={!canEdit()} onChange={() => act.arm(t.id)}>
             <Icon name="arm" />
           </ToggleButton>}
         </div>
         {r.h >= 48 && (
           <div className="flex items-center gap-1 min-w-0">
-            <Volume id={t.id} db={db} /><span className={dbLabel}>{fmtDb(db)}</span>
-            <Pan id={t.id} pan={pan} /><span className={panLabel}>{fmtPan(pan)}</span>
             {RECORDING && fromName && <span className={cx(chip, "from")} data-from-tag={t.id} data-info={`Records from ${fromName}`}>← {fromName}</span>}
             {toName && <span className={cx(chip, "to")} data-to-tag={t.id} data-info={`Plays into ${toName}`}>→ {toName}</span>}
             {route?.problem === "loop" && <span className={cx(chip, "loop text-red")} data-to-tag={t.id}
               data-info="Its Audio To would make a loop, so it plays to the Master">Loop</span>}
+            <span className="flex-1" />
+            {/* Volume and pan under the track number and S, as in Live. */}
+            <VolumeBox id={t.id} db={db} name={t.name} at="h" className="!h-[18px] !w-10 flex-none" />
+            <PanBox id={t.id} pan={pan} name={t.name} at="h" className="!h-[18px] !w-10 flex-none" />
           </div>
         )}
       </div>
+      <Meter id={t.id} className="w-[5px] my-[5px] mr-1.5 flex-none" />
       <HeightGrip id={t.id} h={r.h} />
     </div>
   );

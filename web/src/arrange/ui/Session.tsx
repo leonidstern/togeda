@@ -30,7 +30,7 @@ const ACTIVE = "#ff9f0a";  // a playing track's number, as in Live
 /** Dragging a Session clip between slots. */
 const CLIP_DRAG = "application/x-togeda-session-clip";
 
-type Col = { id: string; kind: "audio" | "return"; name: string; color: string; label: string; t: Track };
+export type Col = { id: string; kind: "audio" | "return"; name: string; color: string; label: string; t: Track };
 
 // ---------- Toolbar and info bar ----------
 
@@ -414,22 +414,23 @@ const parsePan = (s: string) => {
 };
 
 /** The track number (or letter): lit while the track plays, dark when muted; it switches mute. */
-function Activator({ c }: { c: Col }) {
+// The compact controls below are shared with the arrangement's track headers (Headers.tsx, Leo 2026-10-27: "match").
+export function Activator({ c, className }: { c: Col; className?: string }) {
   const { act, canEdit } = useApp();
   const on = !c.t.mute;
   return (
-    <ToggleButton data-activator={c.id} isSelected={on} isDisabled={!canEdit()} aria-label={`${c.name} on`} onChange={() => act.mute(c.id)}
-      className="h-[22px] rounded-[1px] border-0 text-[12px] font-medium tabular-nums disabled:opacity-60"
+    <ToggleButton data-activator={c.id} data-mute={c.id} isSelected={on} isDisabled={!canEdit()} aria-label={`${c.name} on`} onChange={() => act.mute(c.id)}
+      className={cx("h-[22px] rounded-[1px] border-0 text-[12px] font-medium tabular-nums disabled:opacity-60", className)}
       style={on ? { background: ACTIVE, color: "var(--color-ink)" } : { background: "var(--color-seg)", color: "var(--color-text3)" }}>
       <span className="lbl">{c.label}</span>
     </ToggleButton>
   );
 }
-function SoloButton({ c }: { c: Col }) {
+export function SoloButton({ c, className }: { c: Col; className?: string }) {
   const { st, act } = useApp();
   return (
     <ToggleButton data-solo={c.id} isSelected={st.solo.has(c.id)} aria-label={`Solo ${c.name}`} onChange={() => act.solo(c.id)}
-      className="h-[22px] rounded-[1px] border-0 bg-seg text-text text-[11px] font-medium data-selected:bg-accent data-selected:text-white">
+      className={cx("h-[22px] rounded-[1px] border-0 bg-seg text-text text-[11px] font-medium data-selected:bg-accent data-selected:text-white", className)}>
       <span className="lbl">S</span>
     </ToggleButton>
   );
@@ -437,15 +438,16 @@ function SoloButton({ c }: { c: Col }) {
 
 const box = "h-[22px] w-full rounded-[1px] border-0 bg-lane text-text text-[11px] text-center tabular-nums outline-none shadow-[inset_0_0_0_1px_var(--color-seg)] focus:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3)] disabled:opacity-60";
 
-function VolumeBox({ id, db, name }: { id: string; db: number; name: string }) {
+/** `at` keeps the ids apart: "s" in the Session mixer, "h" in the arrangement's headers. */
+export function VolumeBox({ id, db, name, at = "s", className }: { id: string; db: number; name: string; at?: string; className?: string }) {
   const { act, canEdit } = useApp();
-  return <ScrubField id={`svol-${id}`} label={`Volume ${name}`} value={Math.max(-60, Math.min(6, db))} digits={1} min={-60} max={6} step={1} fine={0.1}
-    format={fmtVol} parse={parseVol} disabled={!canEdit()} className={box} onSet={(v) => act.volume(id, v, true)} />;
+  return <ScrubField id={`${at}vol-${id}`} label={`Volume ${name}`} value={Math.max(-60, Math.min(6, db))} digits={1} min={-60} max={6} step={1} fine={0.1}
+    format={fmtVol} parse={parseVol} disabled={!canEdit()} className={cx(box, className)} onSet={(v) => act.volume(id, v, true)} />;
 }
-function PanBox({ id, pan, name }: { id: string; pan: number; name: string }) {
+export function PanBox({ id, pan, name, at = "s", className }: { id: string; pan: number; name: string; at?: string; className?: string }) {
   const { act, canEdit } = useApp();
-  return <ScrubField id={`span-${id}`} label={`Pan ${name}`} value={pan} digits={2} min={-1} max={1} step={0.04} fine={0.02} perPx={0.01}
-    format={fmtPan} parse={parsePan} disabled={!canEdit()} className={box} onSet={(v) => act.pan(id, v, true)} />;
+  return <ScrubField id={`${at}pan-${id}`} label={`Pan ${name}`} value={pan} digits={2} min={-1} max={1} step={0.04} fine={0.02} perPx={0.01}
+    format={fmtPan} parse={parsePan} disabled={!canEdit()} className={cx(box, className)} onSet={(v) => act.pan(id, v, true)} />;
 }
 function SendBox({ t, ret, letter }: { t: Track; ret: Track; letter: string }) {
   const { st, act, canEdit } = useApp();
@@ -460,7 +462,7 @@ function SendBox({ t, ret, letter }: { t: Track; ret: Track; letter: string }) {
 }
 
 /** The meter's two bars; the frame loop fills `b` ([data-meter], main.tsx). */
-function Meter({ id, className }: { id: string; className?: string }) {
+export function Meter({ id, className }: { id: string; className?: string }) {
   return (
     <div className={cx("flex gap-px", className)} data-meter={id} aria-hidden="true">
       {[0, 1].map((i) => <i key={i} className="flex-1 bg-[#111] relative overflow-hidden"><b className="absolute inset-x-0 bottom-0 bg-green" /></i>)}

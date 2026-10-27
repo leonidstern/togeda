@@ -99,7 +99,8 @@ await A.page.click("#play");
 await sleep(1500);
 const play = await A.page.evaluate(() => ({ q: __arrange.status().quanta, pos: __arrange.engine.position(), playing: __arrange.engine.playing() }));
 ok("A plays: engine renders and the playhead moves", play.playing && play.q > 100 && play.pos > 0, JSON.stringify(play));
-const meters = await A.page.evaluate(() => [...document.querySelectorAll(".vol .m")].filter((m) => parseFloat(m.style.width) > 0).length);
+// The headers' meters: two bars beside each track's controls, filled from the bottom.
+const meters = await A.page.evaluate(() => [...document.querySelectorAll("[data-track] [data-meter] b")].filter((m) => parseFloat(m.style.height) > 0).length);
 ok("track meters light up", meters > 0, `${meters} meter bars moving`);
 const seen = await until(B, () => __arrange.scene().others.length > 0);
 ok("B sees A's playhead", seen);

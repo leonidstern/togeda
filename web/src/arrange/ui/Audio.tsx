@@ -17,7 +17,7 @@ export function AudioMenu() {
   return (
     <DialogTrigger>
       <Tip text="Audio: latency and device"><Button id="audio-toggle" aria-label="Audio" className={cx(toolClass, "!text-text2 data-pressed:bg-ctl")}>
-        <Icon name="speaker" size={20} />
+        <Icon name="gauge" size={20} />
       </Button></Tip>
       <Popover placement="bottom end" offset={6} containerPadding={8}
         className="w-[300px] rounded-lg bg-sheet text-text text-[13px] leading-[1.35] outline-none shadow-[0_10px_30px_rgba(0,0,0,0.55),inset_0_0_0_1px_rgba(255,255,255,0.1)]">
