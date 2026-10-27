@@ -47,6 +47,7 @@ bad([1, 2, 3]);
 bad(null);
 const gc = mallory.clip(good);
 gc.set("gainDb", "loud"); gc.set("fades", [10, "x", "lin", "lin"]); gc.set("name", 42);
+gc.set("warp", [true, "complex", "up", false]); gc.set("wb", -5);
 mallory.markerMap.set("m2", { tick: -1, name: "Before" });
 mallory.markerMap.set("m3", "chorus");
 const node = mallory.tree.roots().find((n) => n.id === t);
@@ -59,6 +60,7 @@ anna.doc.import(mallory.doc.export({ mode: "update", from: anna.doc.oplogVersion
 const clips = anna.clips();
 ok("clips with unusable spans are skipped", clips.length === 1 && clips[0].id === good, `${clips.length} clips`);
 ok("bad clip fields fall back to defaults", clips[0].gainDb === 0 && clips[0].fades === null && clips[0].name === "");
+ok("bad warp settings are ignored: the clip plays unwarped", clips[0].warp === null && clips[0].wb === null && anna.lengthTicks(clips[0]) === anna.framesToTicks(48000));
 ok("bad markers are skipped", anna.markers().map((m) => m.name).join() === "Verse");
 const tr = anna.tracks()[0];
 ok("bad track fields fall back", tr.pan === 0 && tr.volumeDb === 0 && tr.name === "Track" && tr.lanes.length === 0 && !("all" in tr.comp));

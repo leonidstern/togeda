@@ -6,8 +6,8 @@
 import { useEffect, useState } from "react";
 import { Button, ToggleButton } from "react-aria-components";
 import { useSignal } from "../../ui/store";
-import { cx, fieldClass, Seg } from "../../ui/kit";
-import { MAX_RETURNS, PPQ, returnLetter, type Clip, type FadeShape, type Track } from "../model";
+import { cx, fieldClass, Seg, Select } from "../../ui/kit";
+import { isWarped, MAX_RETURNS, PPQ, returnLetter, WARP_MODES, type Clip, type FadeShape, type Track, type WarpMode } from "../model";
 import { fmtBars, fmtDb, fmtPan } from "../values";
 import { Fader, Pan, panLabel, Volume } from "./Controls";
 import { ClipEditor, fadesOf } from "./ClipEditor";
@@ -85,7 +85,7 @@ function Detail() {
         {view === "clip" && clip && (
           <>
             <span className="flex items-center gap-[7px] font-medium text-[13px] min-w-0"><span className="size-[9px] rounded-[3px] flex-none" style={{ background: color }} /><span className="truncate">{clip.name}</span></span>
-            <span className="text-text2 text-[12px] whitespace-nowrap">on {track?.name ?? "?"}, bars {Math.floor(clip.span.s / tpb) + 1}–{Math.ceil((clip.span.s + model.lengthTicks(clip)) / tpb)}</span>
+            <span className="text-text2 text-[12px] whitespace-nowrap">on {track?.name ?? "?"}, bars {Math.floor(clip.span.s / tpb) + 1}–{Math.ceil((clip.span.s + model.lengthTicks(clip)) / tpb - 1e-3)}</span>
             <span className="flex-1" />
             <Button className="lbl h-ctl px-2.5 rounded-md text-text2 text-[12px] hover:bg-ctl" onPress={() => commands.find((c) => c.id === "zoom-sel")?.run()}>Zoom to Clip</Button>
           </>
@@ -128,7 +128,7 @@ function MasterView() {
 }
 
 function ClipProps({ c }: { c: Clip }) {
-  const { model, media, canEdit, fmtPos, audioState } = useApp();
+  const { model, media, canEdit, fmtPos, audioState, act, warpPending } = useApp();
   const [name, setName] = useState<string | null>(null);
   const edit = canEdit();
   const t = model.tracks().find((x) => x.id === c.span.t);
@@ -139,6 +139,13 @@ function ClipProps({ c }: { c: Clip }) {
   const ms = (frames: number) => Math.round((frames / 48000) * 1000);
   const setFades = (f: [number, number, FadeShape, FadeShape]) => { if (edit) model.setClip(c.id, { fades: f }); };
   const maxFrames = c.span.n;
+  // Fades are kept in source frames; a warped clip plays them at its speed.
+  const speed = model.warpSpeed(c);
+  const fadeMs = (frames: number) => ms(frames / speed);
+  const fadeFrames = (v: number) => Math.round((v / 1000) * 48000 * speed);
+  const warped = isWarped(c);
+  const rendering = warpPending(c);
+  const segBpm = c.wb ?? model.bpm();
   const commitName = () => { const v = name?.trim(); if (v && v !== c.name) model.setClip(c.id, { name: v.slice(0, 64) }); setName(null); };
   return (
     // Clip and Audio side by side, as Live's clip boxes, so both fit a short panel without scrolling.
@@ -166,25 +173,49 @@ function ClipProps({ c }: { c: Clip }) {
           <span className="flex items-center gap-1.5"><NumberField id="clip-gain" label="Clip gain in dB" value={c.gainDb} digits={1} step={0.5} fine={0.1} min={-70} max={24} disabled={!edit}
             onSet={(db) => model.setClip(c.id, { gainDb: db })} /> dB</span>
           <label htmlFor="fade-in" className={label}>Fade In</label>
-          <span className="flex items-center gap-1.5"><NumberField id="fade-in" label="Fade in, ms" value={ms(fades[0])} digits={0} step={10} fine={1} min={0} max={ms(maxFrames - fades[1])} disabled={!edit}
-            onSet={(v) => setFades([Math.round((v / 1000) * 48000), fades[1], fades[2], fades[3]])} /> ms</span>
+          <span className="flex items-center gap-1.5"><NumberField id="fade-in" label="Fade in, ms" value={fadeMs(fades[0])} digits={0} step={10} fine={1} min={0} max={fadeMs(maxFrames - fades[1])} disabled={!edit}
+            onSet={(v) => setFades([fadeFrames(v), fades[1], fades[2], fades[3]])} /> ms</span>
           <label htmlFor="fade-out" className={label}>Fade Out</label>
-          <span className="flex items-center gap-1.5"><NumberField id="fade-out" label="Fade out, ms" value={ms(fades[1])} digits={0} step={10} fine={1} min={0} max={ms(maxFrames - fades[0])} disabled={!edit}
-            onSet={(v) => setFades([fades[0], Math.round((v / 1000) * 48000), fades[2], fades[3]])} /> ms</span>
-          <label htmlFor="fade-shape" className={label}>Shape</label>
+          <span className="flex items-center gap-1.5"><NumberField id="fade-out" label="Fade out, ms" value={fadeMs(fades[1])} digits={0} step={10} fine={1} min={0} max={fadeMs(maxFrames - fades[0])} disabled={!edit}
+            onSet={(v) => setFades([fades[0], fadeFrames(v), fades[2], fades[3]])} /> ms</span>
+          <span className={label}>Shape</span>
           {/* A bent fade (its diamond dragged) shows as Curved; picking a shape sets both fades. */}
-          <select id="fade-shape" value={typeof fades[2] === "number" || typeof fades[3] === "number" || fades[2] !== fades[3] ? "curve" : fades[2]} disabled={!edit}
-            onChange={(e) => { const sh = e.target.value as FadeShape; setFades([fades[0], fades[1], sh, sh]); }}
-            className="h-ctl-sm w-fit border-0 rounded-[5px] px-1 bg-ctl text-text text-[12px]">
-            <option value="eqp">Equal Power</option>
-            <option value="lin">Linear</option>
-            <option value="curve" disabled>Curved</option>
-          </select>
+          <Select id="fade-shape" label="Fade shape" isDisabled={!edit} className="w-fit"
+            value={typeof fades[2] === "number" || typeof fades[3] === "number" || fades[2] !== fades[3] ? "curve" : fades[2]}
+            options={[{ id: "eqp", label: "Equal Power" }, { id: "lin", label: "Linear" }, { id: "curve", label: "Curved", disabled: true }]}
+            onChange={(v) => { const sh = v as FadeShape; setFades([fades[0], fades[1], sh, sh]); }} />
+        </div>
+      </div>
+      <div className="w-px my-3 bg-seg flex-none" />
+      {/* Live's Warp controls: the clip's audio follows the project tempo. */}
+      <div className="w-[236px] px-3.5 py-3 flex flex-col gap-1.5 overflow-y-auto">
+        <span className={head}>Warp</span>
+        <div className="grid grid-cols-[62px_minmax(0,1fr)] gap-x-2 gap-y-1.5 items-center text-[12px]">
+          <span className={label}>Warp</span>
+          <ToggleButton id="clip-warp" aria-label="Warp" isSelected={!!c.warp?.on} isDisabled={!edit || !c.blob} onChange={(on) => act.warp(c.id, on)}
+            className={cx("h-ctl-sm w-fit px-2.5 border-0 rounded-[2px] text-[12px] font-medium disabled:opacity-40", c.warp?.on ? "bg-yellow text-ink" : "bg-ctl text-text")}>
+            {c.warp?.on ? "On" : "Off"}
+          </ToggleButton>
+          <span className={label}>Mode</span>
+          <Select id="warp-mode" label="Warp mode" isDisabled={!edit || !c.blob} className="w-fit" value={c.warp?.mode ?? "complex"}
+            options={WARP_MODES} onChange={(v) => act.warpMode(c.id, v as WarpMode)} />
+          <label htmlFor="seg-bpm" className={label}>Seg. BPM</label>
+          <span className="flex items-center gap-1">
+            <NumberField id="seg-bpm" label="Seg. BPM: the tempo of the clip's audio" value={segBpm} digits={2} step={1} fine={0.01} min={20} max={999} disabled={!edit || !c.blob}
+              onSet={(v) => act.segBpm(c.id, v)} />
+            <button type="button" className={halfDouble} disabled={!edit || !c.blob || segBpm / 2 < 20} onClick={() => act.segBpm(c.id, segBpm / 2)}>÷2</button>
+            <button type="button" className={halfDouble} disabled={!edit || !c.blob || segBpm * 2 > 999} onClick={() => act.segBpm(c.id, segBpm * 2)}>×2</button>
+          </span>
+          <span className={label}>Plays</span>
+          <span className={cx(!warped && "text-text2")}>
+            {!c.blob ? "No audio" : !warped ? "At its own speed" : rendering ? `${speed.toFixed(2)}× speed, rendering…` : `${speed.toFixed(2)}× speed`}
+          </span>
         </div>
       </div>
     </div>
   );
 }
+const halfDouble = "h-ctl-sm px-1.5 border-0 rounded-[2px] bg-ctl text-text text-[12px] disabled:opacity-40";
 
 /** A number typed in place: saved on Return or leaving the field, if it is in range (PUX-70). */
 function NumberField({ id, label, value, digits, min, max, step, fine, disabled, onSet }: {
