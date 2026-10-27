@@ -14,6 +14,7 @@ import { ExportDialog } from "./ExportDialog";
 import { ImportReportSheet } from "./ImportReport";
 import { Browser } from "./Browser";
 import { Headers } from "./Headers";
+import { InfoBar } from "./InfoBar";
 import { Shortcuts } from "./Shortcuts";
 import { Toolbar } from "./Toolbar";
 
@@ -37,6 +38,7 @@ export function App({ ctx, project }: { ctx: Ctx; project: string }) {
         <SidePanel />
       </div>
       <Bottom />
+      <InfoBar />
       <Toast />
       <Export />
       <ImportReportSheet />
@@ -66,12 +68,16 @@ function InlineField({ e }: { e: NonNullable<Ctx["st"]["inlineEdit"]> }) {
   const [v, setV] = useState(e.value);
   const done = useRef(false);
   const finish = (save: boolean) => { if (!done.current) { done.current = true; act.endEdit(save ? v.trim() : null); } };
+  // As wide as its text (Leo 2026-10-27): a hidden copy of the text sizes the box the input fills.
+  const text = "text-[11px] font-semibold px-1.5 whitespace-pre";
   return (
-    <input id="inline-edit" aria-label="Name" autoFocus value={v} maxLength={64}
-      className="absolute z-10 rounded-[4px] bg-lane text-text text-[11px] font-semibold px-1.5 outline-none shadow-[0_0_0_1px_rgba(255,255,255,0.3),0_4px_12px_rgba(0,0,0,0.5)]"
-      style={{ left: e.x, top: e.y, width: e.w, height: e.h }}
-      onFocus={(ev) => ev.target.select()} onChange={(ev) => setV(ev.target.value)} onBlur={() => finish(true)}
-      onKeyDown={(ev) => { if (ev.key === "Enter") finish(true); else if (ev.key === "Escape") finish(false); }} />
+    <div className="absolute z-10 flex min-w-6 max-w-[260px]" style={{ left: e.x, top: e.y, height: e.h }}>
+      <span aria-hidden className={cx(text, "invisible overflow-hidden pr-2")}>{v || " "}</span>
+      <input id="inline-edit" aria-label="Name" autoFocus value={v} maxLength={64}
+        className={cx(text, "absolute inset-0 w-full rounded-[4px] bg-lane text-text outline-none shadow-[0_0_0_1px_rgba(255,255,255,0.3),0_4px_12px_rgba(0,0,0,0.5)]")}
+        onFocus={(ev) => ev.target.select()} onChange={(ev) => setV(ev.target.value)} onBlur={() => finish(true)}
+        onKeyDown={(ev) => { if (ev.key === "Enter") finish(true); else if (ev.key === "Escape") finish(false); }} />
+    </div>
   );
 }
 

@@ -70,6 +70,21 @@ int main() {
         check(same, "split plays sample-identical");
         check(a[0] == 0.0f && near(a[19999], 0.0f), "edge fades reach zero");
     }
+    {  // A bent fade (Live's diamond): gain = x^(4^-curve); 0 is straight, equal power ignores it.
+        std::vector<float> ones(1000, 1.0f);
+        daw::Snapshot s;
+        s.tracks.push_back({});
+        s.sources.push_back({ones.data(), 1000, 1});
+        s.clips.push_back({.track = 0, .start = 0, .length = 1000, .source = 0, .fadeIn = 400, .inCurve = 1.0f});
+        auto out = render(s, 0, 1024);
+        check(near(out[100], std::pow(0.25f, 0.25f), 1e-5f), "fast-start fade in");
+        s.clips[0].inCurve = -1.0f;
+        out = render(s, 0, 1024);
+        check(near(out[200], std::pow(0.5f, 4.0f), 1e-5f), "slow-start fade in");
+        s.clips[0].inCurve = 0.0f;
+        out = render(s, 0, 1024);
+        check(near(out[200], 0.5f), "straight fade in");
+    }
     {  // CD-28: where clips overlap, the higher order plays.
         std::vector<float> ones(1000, 1.0f), twos(1000, 2.0f);
         daw::Snapshot s;

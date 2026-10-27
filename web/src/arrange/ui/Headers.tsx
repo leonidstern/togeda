@@ -29,7 +29,7 @@ export function Headers() {
   const grab = useTrackDrag(app, rows, tracks, rowsEl, setDrop);
   return (
     <div id="headers" className="w-[240px] flex-none flex flex-col border-r border-line">
-      <div id="headers-top" className="h-bar flex-none flex items-center gap-2 px-2.5 bg-head border-b border-line">
+      <div id="headers-top" className="h-ruler flex-none flex items-center gap-2 px-2.5 bg-head border-b border-line">
         <Push small id="add-track" onPress={act.addTrack}>+ Add Track</Push>
         <span id="track-count" className="text-text3 text-[11px]">{tracks.length} track{tracks.length === 1 ? "" : "s"}</span>
       </div>
@@ -192,7 +192,7 @@ function TrackRow({ r, t, grab, dragging }: { r: Row; t: Track; grab: Grab; drag
           {renaming
             ? <RenameField name={t.name} onDone={(name) => { setRenaming(false); st.renaming = null; if (name) act.rename(t.id, name); }} />
             : <span className={cx("name text-[12px] font-semibold whitespace-nowrap overflow-hidden text-ellipsis", t.mute && "text-text3")} data-rename={t.id}
-              title="Double-click to rename" onDoubleClick={() => { if (canEdit()) setRenaming(true); }}>{t.name}</span>}
+              data-info="Double-click to rename" onDoubleClick={() => { if (canEdit()) setRenaming(true); }}>{t.name}</span>}
           {t.lanes.length > 0 && <span className="chip text-[10px] bg-ctl rounded-lg px-1.5 py-px whitespace-nowrap">{t.lanes.length} take{t.lanes.length === 1 ? "" : "s"}</span>}
           {t.fx.length > 0 && (
             <Button className={cx("chip fx text-[10px] rounded-lg px-1.5 py-px whitespace-nowrap border-0 text-text",
@@ -213,10 +213,10 @@ function TrackRow({ r, t, grab, dragging }: { r: Row; t: Track; grab: Grab; drag
           <div className="flex items-center gap-1 min-w-0">
             <Volume id={t.id} db={db} /><span className={dbLabel}>{fmtDb(db)}</span>
             <Pan id={t.id} pan={pan} /><span className={panLabel}>{fmtPan(pan)}</span>
-            {RECORDING && fromName && <span className={cx(chip, "from")} data-from-tag={t.id} title={`Records from ${fromName}`}>← {fromName}</span>}
-            {toName && <span className={cx(chip, "to")} data-to-tag={t.id} title={`Plays into ${toName}`}>→ {toName}</span>}
+            {RECORDING && fromName && <span className={cx(chip, "from")} data-from-tag={t.id} data-info={`Records from ${fromName}`}>← {fromName}</span>}
+            {toName && <span className={cx(chip, "to")} data-to-tag={t.id} data-info={`Plays into ${toName}`}>→ {toName}</span>}
             {route?.problem === "loop" && <span className={cx(chip, "loop text-red")} data-to-tag={t.id}
-              title="Its Audio To would make a loop, so it plays to the Master">Loop</span>}
+              data-info="Its Audio To would make a loop, so it plays to the Master">Loop</span>}
           </div>
         )}
       </div>

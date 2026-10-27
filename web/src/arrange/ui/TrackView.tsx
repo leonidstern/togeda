@@ -70,7 +70,7 @@ export function BridgeStatus() {
   }
   return (
     <span className="flex items-center gap-2 text-[12px] text-text2 min-w-0">
-      {dot(false)}<span className="truncate" title={b.message}>{b.message || "Togeda Bridge isn't running"}</span>
+      {dot(false)}<span className="truncate" data-info={b.message}>{b.message || "Togeda Bridge isn't running"}</span>
       <Push small primary data-fx="connect" onPress={() => void b.connect()}>Connect to Togeda Bridge</Push>
     </span>
   );
@@ -215,7 +215,7 @@ function Card({ t, s, i, status }: { t: Track; s: FxSlot; i: number; status: Slo
   return (
     <div data-fx-slot={s.key} role="group" aria-label={s.name} style={{ width: cols * 56 + 12 }}
       className={cx("bg-head flex flex-col overflow-hidden", warn && "shadow-[inset_0_0_0_1px_rgba(255,159,10,0.6)]")}>
-      <div className={cx("h-5 flex-none flex items-center gap-1 pr-0.5 bg-seg", edit && "cursor-grab")} title={`${s.name} · ${s.vendor} · ${s.format}`} draggable={edit}
+      <div className={cx("h-5 flex-none flex items-center gap-1 pr-0.5 bg-seg", edit && "cursor-grab")} data-info={`${s.name} · ${s.vendor} · ${s.format}`} draggable={edit}
         onDragStart={(e) => { // drag the title bar to move the device (Chain takes the drop)
           e.dataTransfer.setData(DRAG.fx, `${t.id}|${s.key}`);
           e.dataTransfer.effectAllowed = "move";
@@ -230,7 +230,7 @@ function Card({ t, s, i, status }: { t: Track; s: FxSlot; i: number; status: Slo
         </Button>
         <span className="nm text-[11px] font-semibold truncate flex-1 min-w-0">{s.name}</span>
         {s.bypass && <span className="text-[10px] leading-[14px] px-1 border border-sel text-text2 flex-none">Off</span>}
-        {pic?.approx && <span className="text-[10px] leading-[14px] px-1 border border-sel text-text2 flex-none" title="The picture is a sketch from the plug-in's settings">approx.</span>}
+        {pic?.approx && <span className="text-[10px] leading-[14px] px-1 border border-sel text-text2 flex-none" data-info="The picture is a sketch from the plug-in's settings">approx.</span>}
         <MenuTrigger>
           <Button aria-label={`More for ${s.name}`} className="h-5 w-5 grid place-items-center text-text2 hover:bg-ctl outline-none data-focus-visible:outline-2 data-focus-visible:outline-accent"><Dots /></Button>
           <Popover className="min-w-[180px] p-[5px] rounded-lg bg-sheet outline-none shadow-[0_10px_30px_rgba(0,0,0,0.55),inset_0_0_0_1px_rgba(255,255,255,0.1)]">
@@ -246,13 +246,13 @@ function Card({ t, s, i, status }: { t: Track; s: FxSlot; i: number; status: Slo
       {badge && (
         <div className={cx("flex-none flex items-center gap-1 px-1.5 py-0.5 text-[11px] leading-[14px]", warn ? "bg-[rgba(255,159,10,0.14)] text-[#ffb340]" : "bg-white/6 text-text2")}>
           <Icon name="info" />
-          <span className="truncate" title={badge}>{badge}</span>
+          <span className="truncate" data-info={badge}>{badge}</span>
         </div>
       )}
       <div className={cx("flex-1 min-h-0 px-1.5 py-1.5 overflow-y-auto", s.bypass && "opacity-55")}>
         {pic && <FxPicture pic={pic} sel={sel} onBand={setBand} />}
         {pic?.kind === "eq" && <div className="text-[11px] leading-[13px] text-text3 mt-1 truncate"
-          title={pic.bands.length > 1 ? "Click a dot on the curve for another band" : undefined}>{pic.bands[sel].label} · {SHAPES[pic.bands[sel].shape]}</div>}
+          data-info={pic.bands.length > 1 ? "Click a dot on the curve for another band" : undefined}>{pic.bands[sel].label} · {SHAPES[pic.bands[sel].shape]}</div>}
         {shown.length ? (
           <div className={cx("grid gap-x-1 gap-y-1.5 justify-items-center", pic && "mt-1")} style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
             {knobs.map((p) => (

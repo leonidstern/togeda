@@ -58,7 +58,7 @@ function SendKnob({ track, ret, db, label }: { track: string; ret: string; db: n
   return (
     <span data-send={`${track}|${ret}`} role="slider" tabIndex={0} aria-label={label} aria-valuemin={0} aria-valuemax={1}
       aria-valuenow={Math.round(v * 100) / 100} aria-valuetext={fmtDb(db)} aria-disabled={!canEdit()}
-      title={`${label}: ${fmtDb(db)}. Drag up or down, double-click to turn off.`} className="touch-none relative before:absolute before:-inset-[3px] before:content-['']"
+      data-info={`${label}: ${fmtDb(db)}. Drag up or down, double-click to turn off.`} className="touch-none relative before:absolute before:-inset-[3px] before:content-['']"
       onPointerDown={(ev) => {
         if (!canEdit() || ev.button !== 0) return;
         ev.preventDefault();

@@ -43,8 +43,13 @@ function Person({ color, initial, name, sub, children }: { color: string; initia
   );
 }
 
-export function ShareDialog({ project, isOpen, onOpenChange, onChange }: {
+/** Last reply per project, so the sheet opens at once and refreshes behind. */
+const seen = new Map<string, ProjectInfo>();
+
+export function ShareDialog({ project, isOpen, onOpenChange, onChange, initial }: {
   project: string; isOpen: boolean; onOpenChange: (open: boolean) => void; onChange?: () => void;
+  /** Info the page already has (the arranger loads it on start). */
+  initial?: ProjectInfo | null;
 }) {
   const [info, setInfo] = useState<ProjectInfo | null>(null);
   const [msg, setMsg] = useState({ text: "", err: false });
@@ -52,10 +57,15 @@ export function ShareDialog({ project, isOpen, onOpenChange, onChange }: {
   const [inviteRole, setInviteRole] = useState("editor");
   const linkRef = useRef<HTMLInputElement>(null);
 
-  const load = async () => setInfo(await api(`/v1/projects/${project}`, { project, schema: projectInfoReply }));
+  const load = async () => {
+    const i = await api(`/v1/projects/${project}`, { project, schema: projectInfoReply });
+    seen.set(project, i);
+    setInfo(i);
+  };
 
   useEffect(() => {
     if (!isOpen) { setInfo(null); setMsg({ text: "", err: false }); setEmail(""); return; }
+    setInfo(seen.get(project) ?? (initial?.id === project ? initial : null));
     load().catch((e) => {
       onOpenChange(false);
       void askConfirm({ title: e instanceof ApiError && e.status === 401 ? "Sign in to share this project." : `Could not open sharing: ${String(e)}`, cancel: null });
@@ -98,7 +108,14 @@ export function ShareDialog({ project, isOpen, onOpenChange, onChange }: {
   const link = info?.link;
 
   return (
-    <Sheet isOpen={isOpen && !!info} onOpenChange={onOpenChange} label="Share" className="w-[min(480px,calc(100vw-32px))]">
+    <Sheet isOpen={isOpen} onOpenChange={onOpenChange} label="Share" className="w-[min(480px,calc(100vw-32px))]">
+      {!info && (
+        <div className={sheetBody}>
+          <h2 className={sheetH2}>Share</h2>
+          <p className={muted}>Loading people and link…</p>
+          <div className="foot flex justify-end"><Push slot="close">Cancel</Push></div>
+        </div>
+      )}
       {info && (
         <div className={cx(sheetBody, "in")}>
           <h2 className={sheetH2}>Share “{info.name}”</h2>

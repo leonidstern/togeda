@@ -22,7 +22,7 @@ const segBtn = "w-9 h-seg border-0 rounded-[5px] text-text flex items-center jus
 export function Toolbar() {
   const app = useApp();
   useSignal(app.ui);
-  const { model, sync, st, rec, act } = app;
+  const { sync, st, rec, act } = app;
   const collab = app.collab();
   const file = useRef<HTMLInputElement>(null);
   const people: [string, { user: string; colorIdx: number }][] = [[sync.me, { user: sync.user, colorIdx: sync.colorIdx() }], ...app.others()];
@@ -33,7 +33,6 @@ export function Toolbar() {
       </Tool>
       <div className="title flex flex-col w-40 min-w-12 shrink leading-[1.2]">
         <span id="project-name" className="font-semibold whitespace-nowrap overflow-hidden text-ellipsis">{app.projectName()}</span>
-        <SyncStatus />
       </div>
       <Seg role="group" aria-label="Transport">
         <Tip text="Play (Space)"><Button id="play" aria-label="Play (Space)" className={cx(segBtn, "[&.on]:bg-sel [&.on]:shadow-[0_1px_1px_rgba(0,0,0,0.3)]")} onPress={act.play}>
@@ -48,6 +47,8 @@ export function Toolbar() {
           <Icon name="record" />
         </Button></Tip>}
       </Seg>
+      {/* Captions under the loop fields: full words, no hover needed (Leo 2026-10-27). */}
+      <div className="flex flex-col gap-px">
       <Seg role="group" aria-label="Loop">
         <LoopField which="start" />
         <Tip text="Loop (L)"><ToggleButton id="loop" aria-label="Loop (L)" isSelected={st.loop.on} onChange={act.toggleLoop}
@@ -56,13 +57,17 @@ export function Toolbar() {
         </ToggleButton></Tip>
         <LoopField which="length" />
       </Seg>
+      <div aria-hidden className="flex gap-0.5 px-0.5 text-[10px] leading-[11px] text-text3 text-center">
+        <span className="w-[50px]">Start</span><span className="w-9">Loop</span><span className="w-[50px]">Length</span>
+      </div>
+      </div>
       <div className="lcd flex items-center h-ctl rounded-[7px] bg-lane shadow-[inset_0_0_0_1px_var(--color-seg)] px-1">
         <Tip text="Position: click to switch bars and time"><Button id="position"
           className="lbl h-seg min-w-[92px] border-0 bg-transparent text-text font-semibold text-[15px] tracking-[0.4px]" onPress={act.toggleClock} /></Tip>
         <span className="w-px h-4 bg-seg" />
         <label className="cap flex items-baseline gap-1 px-2 text-text2"><Tempo /><span className="text-[11px]">BPM</span></label>
         <span className="w-px h-4 bg-seg" />
-        <span id="sig" className="lbl px-2 font-semibold">{model.sig().join("/")}</span>
+        <Sig />
       </div>
       {/* A neutral pop-up button as on the Mac: blue is for what is on or selected. */}
       <label className="popup relative flex items-center gap-1.5 h-ctl rounded-md bg-ctl-raised pl-2 pr-1 shadow-[0_0.5px_1px_rgba(0,0,0,0.4),inset_0_0.5px_0_rgba(255,255,255,0.1)]">
@@ -98,17 +103,6 @@ export function Toolbar() {
   );
 }
 
-function SyncStatus() {
-  const { sync } = useApp();
-  const state = sync.statusState();
-  const dot = state === "saved" ? "bg-green" : state === "offline" || state === "online" ? "bg-yellow" : state === "problem" ? "bg-red" : "bg-text3";
-  return (
-    <span id="sync" data-state={state} className="text-[11px] text-text2 flex items-center gap-[5px] whitespace-nowrap">
-      <i className={cx("size-1.5 rounded-full", dot)} /><span id="sync-text">{sync.statusText()}</span>
-    </span>
-  );
-}
-
 /** Loop start and length in bars.beats.sixteenths, as Live's loop fields:
  * type them, drag them (a bar per 8 px, Shift a sixteenth), wheel or arrow them. */
 function LoopField({ which }: { which: "start" | "length" }) {
@@ -116,15 +110,35 @@ function LoopField({ which }: { which: "start" | "length" }) {
   const tpb = model.ticksPerBar(), beat = (PPQ * 4) / model.sig()[1];
   const L = st.loop, has = L.e > L.s, len = which === "length";
   const value = !has ? (len ? 4 * tpb : 0) : len ? L.e - L.s : L.s;
+  // The loop is this browser's own setting with no undo step, so it follows the field as it moves.
+  const set = (v: number) => { const s = len ? (has ? L.s : 0) : v, n = len ? v : has ? L.e - L.s : 4 * tpb; act.setLoop(s, s + n); };
   return (
     <Tip text={len ? "Loop length" : "Loop start"}>
       <ScrubField id={`loop-${which}`} label={len ? "Loop length, bars.beats.sixteenths" : "Loop start, bars.beats.sixteenths"}
-        value={value} digits={0} min={len ? beat / 4 : 0} max={tpb * 9999} step={tpb} fine={beat / 4} perPx={tpb / 8}
+        value={value} digits={0} min={len ? beat / 4 : 0} max={tpb * 9999} step={tpb} fine={beat / 4} perPx={tpb / 8} dragStep={tpb}
         format={(t) => fmtBars(t, tpb, beat, len)} parse={(s) => parseBars(s, tpb, beat, len)}
         className={cx("w-[50px] h-seg border-0 rounded-[5px] bg-transparent text-text text-[12px] font-medium text-center tabular-nums outline-none",
           !L.on && "text-text2")}
-        onSet={(v) => { const s = len ? (has ? L.s : 0) : v, n = len ? v : has ? L.e - L.s : 4 * tpb; act.setLoop(s, s + n); }} />
+        onSet={set} onLive={set} />
     </Tip>
+  );
+}
+
+/** Time signature, as Live's two fields: drag, wheel, arrows or type; the bars and the grid follow. */
+function Sig() {
+  const { model, act, canEdit } = useApp();
+  const [n, d] = model.sig();
+  const field = "w-[22px] border-0 bg-transparent text-text font-semibold text-[13px] outline-none";
+  return (
+    <span id="sig" className="cap flex items-baseline px-1.5">
+      <ScrubField id="sig-n" label="Beats per bar" value={n} digits={0} min={1} max={32} step={1} fine={1} perPx={0.15} disabled={!canEdit()}
+        className={cx(field, "text-right")} onSet={(v) => act.setSig(v, d)} />
+      <span className="text-text2 px-0.5">/</span>
+      {/* The beat's note value: 1, 2, 4, 8, 16 or 32 (stepped as a power of two). */}
+      <ScrubField id="sig-d" label="Beat note value" value={Math.log2(d)} digits={0} min={0} max={5} step={1} fine={1} perPx={0.05} disabled={!canEdit()}
+        format={(v) => String(2 ** Math.round(v))} parse={(s) => { const x = Math.log2(Number(s)); return Number.isInteger(x) && x >= 0 && x <= 5 ? x : null; }}
+        className={cx(field, "text-left")} onSet={(v) => act.setSig(n, 2 ** Math.round(v))} />
+    </span>
   );
 }
 
