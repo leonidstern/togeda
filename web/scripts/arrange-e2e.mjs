@@ -98,14 +98,20 @@ const meters = await A.page.evaluate(() => [...document.querySelectorAll(".vol .
 ok("track meters light up", meters > 0, `${meters} meter bars moving`);
 const seen = await until(B, () => __arrange.scene().others.length > 0);
 ok("B sees A's playhead", seen);
-// Latency: Low by default; switching to Safe replaces the AudioContext and playback goes on.
+// Latency: Low by default; switching to Safe replaces the AudioContext and
+// playback goes on without a gap (the old worklet plays until the new one
+// takes over). Lost time = wall time minus audio rendered, so main-thread
+// stalls during the switch don't count, only audio that didn't play.
 await A.page.click("#audio-toggle");
 const low = await A.page.textContent("#audio-status [data-field=latency]");
+const before = await A.page.evaluate(() => ({ t: performance.now(), pos: __arrange.engine.position() }));
 await A.page.click("#audio-menu [data-mode=safe]");
 await sleep(1500);
-const safe = await A.page.evaluate(() => ({ s: __arrange.engine.audioStatus(), pos: __arrange.engine.position(), playing: __arrange.engine.playing() }));
+const safe = await A.page.evaluate(() => ({ t: performance.now(), s: __arrange.engine.audioStatus(), pos: __arrange.engine.position(), playing: __arrange.engine.playing() }));
+const lostMs = Math.round((safe.t - before.t) - ((safe.pos - before.pos) / 48000) * 1000);
 ok("Audio menu: Safe latency restarts audio and playback goes on",
-  safe.s.mode === "safe" && safe.playing && safe.pos > play.pos && safe.s.baseMs !== null, `${low} -> ${JSON.stringify(safe)}`);
+  safe.s.mode === "safe" && safe.playing && safe.pos > play.pos && safe.s.baseMs !== null, `${low} -> ${JSON.stringify(safe.s)}`);
+ok("latency switch while playing leaves no gap (under 150 ms of audio lost)", lostMs < 150, `${lostMs} ms lost`);
 await A.page.keyboard.press("Escape");
 await A.page.click("#stop");
 
