@@ -214,6 +214,57 @@ ok("Transpose +12 renders", await rendered());
 const xT = wavFrames(await exportMix());
 ok("...and the export keeps its 4 bars", Math.abs(xT.length - xM.length) <= RATE / 10, `${xT.length} vs ${xM.length}`);
 
+// 9. Live stream (step 3): with new renders held back, a tempo change while
+// playing is heard at once, at the new tempo, from the engine's live stream.
+await page.evaluate(() => { const c = __arrange.model.clips().find((x) => x.name === "Groove"); __arrange.model.setWarp(c.id, { ...c.warp, transpose: 0 }, null); });
+ok("back to 0 st", await rendered());
+const live = await page.evaluate(async () => {
+  const A = __arrange, e = A.engine, sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  A.play();
+  // Safe latency first: a dropout back-off from Low would swap the AudioContext under the tap.
+  for (let i = 0; i < 60 && !e.context(); i++) await sleep(50);
+  await e.setMode("safe");
+  const mod = e.module();
+  for (let i = 0; i < 60 && !(e.context() && mod._daw_node()); i++) await sleep(50);
+  const ctx = e.context();
+  const node = mod.emscriptenGetAudioObject(mod._daw_node());
+  // A worklet tap: every block reaches the page, even while the page is busy.
+  const code = `registerProcessor("tap", class extends AudioWorkletProcessor {
+    process(i) { if (i[0][0]) this.port.postMessage([currentFrame, i[0][0].slice()]); return true; } })`;
+  await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([code], { type: "application/javascript" })));
+  const tap = new AudioWorkletNode(ctx, "tap", { numberOfInputs: 1, numberOfOutputs: 0 }), rec = [];
+  tap.port.onmessage = (ev) => rec.push(ev.data);
+  node.connect(tap);
+  await sleep(2600);
+  e.warps.request = () => {}; // hold new renders back: only the stream can play the new tempo
+  const changedAt = Math.round(ctx.currentTime * ctx.sampleRate);
+  A.model.setTempo(80);
+  await sleep(3400);
+  const c = A.model.clips().find((x) => x.name === "Groove");
+  const pending = e.warps.pending(c, 80);
+  A.stop();
+  node.disconnect(tap);
+  await sleep(100);
+  const f0 = rec[0][0], x = new Float32Array(rec[rec.length - 1][0] + 128 - f0);
+  for (const [f, b] of rec) x.set(b, f - f0);
+  // Hits (a kick or a snare on every beat): above 0.6 with none in the 300 ms before.
+  const hits = [];
+  let last = -1e9;
+  for (let i = 0; i < x.length; i++) if (Math.abs(x[i]) > 0.6) { if (i - last > 14400) hits.push(i + f0); last = i; }
+  return { hits, changedAt, pending };
+});
+{
+  // From 0.3 s after the change: the page publishes it on its next frame, and the stream starts a little ahead.
+  const after = live.hits.filter((h) => h > live.changedAt + 0.3 * RATE);
+  const gaps = after.slice(1).map((h, i) => (h - after[i]) / RATE * 1000);
+  const before = live.hits.filter((h) => h < live.changedAt).slice(1).map((h, i) => (h - live.hits[i]) / RATE * 1000);
+  // The median, so one hit timed late (a snare's noise) doesn't count.
+  const median = (g) => [...g].sort((a, b) => a - b)[g.length >> 1];
+  ok("before the change: a hit every 600 ms (100 BPM)", before.length >= 2 && Math.abs(median(before) - 600) < 3, `ms: ${fmt(before)}`);
+  ok("after it, with its render held back: a hit every 750 ms (80 BPM), from the live stream", gaps.length >= 3 && Math.abs(median(gaps) - 750) < 3 && live.pending,
+    `ms: ${fmt(gaps)}, render pending: ${live.pending}`);
+}
+
 await browser.close();
 if (failed) { console.log(`${failed} failed`); process.exit(1); }
 console.log("warp-e2e passed");
