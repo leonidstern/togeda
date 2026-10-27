@@ -1127,13 +1127,19 @@ const keysTaken = (t: HTMLElement, ev: KeyboardEvent) => {
 // Space: a tap plays or stops; holding it turns the pointer into a hand that
 // drags the timeline (as in Figma). Caught before a focused button can take
 // it as a press, on the way down and up.
+// The hand only works over the timeline: elsewhere Space plays on the way
+// down, without waiting for the key to come up (S7).
 let space: { used: boolean } | null = null;
+let overTimeline = false;
+canvasEl.addEventListener("pointerenter", () => { overTimeline = true; });
+canvasEl.addEventListener("pointerleave", () => { overTimeline = false; });
 addEventListener("keydown", (ev) => {
   if (ev.code !== "Space" || keysTaken(ev.target as HTMLElement, ev)) return;
   ev.preventDefault();
   ev.stopPropagation();
   if (ev.repeat || space) return;
-  space = { used: false };
+  space = { used: !overTimeline };
+  if (!overTimeline) { transport(); return; }
   setCursor();
 }, { capture: true });
 addEventListener("keyup", (ev) => {
