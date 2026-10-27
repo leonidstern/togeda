@@ -1,12 +1,13 @@
 // Export dialog (PUX-150; File > Export, Cmd+Shift+E). Rendering, packing
 // and the file names are in ../export.ts.
 
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "react-aria-components";
 import { Checkbox, cx, Push, Seg, Sheet } from "../../ui/kit";
 import { writeDawproject } from "../dawproject/write";
 import { download, exportFileName, fmtDb, missingAudio, pack, releaseExport, render, stemNames, stemSkip, type ExportContext, type ExportOptions } from "../export";
 import { RATE } from "../media";
+import { holdReload } from "../../update";
 
 type Result = Awaited<ReturnType<typeof render>>;
 type Stage = "setup" | "running" | "clipped" | "done";
@@ -39,6 +40,9 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
   const [progress, setProgress] = useState(0);
   const result = useRef<Result | null>(null);
   const abort = useRef<AbortController | null>(null);
+
+  // Reload (the update bar) asks first while this renders.
+  useEffect(() => stage === "running" ? holdReload("An export") : undefined, [stage]);
 
   const stems = opts.kind === "stems";
   const project = opts.kind === "project";

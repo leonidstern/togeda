@@ -8,7 +8,9 @@
 
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import type * as z from "zod/mini";
+import { PROTOCOL } from "./protocol";
 import { checked } from "./replies";
+import { needReload } from "./update";
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const SUPABASE_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
@@ -99,7 +101,8 @@ export async function api(path: string, init: ApiInit & { raw: true }): Promise<
 /** A call whose reply the page doesn't read. */
 export async function api(path: string, init?: ApiInit): Promise<void>;
 export async function api(path: string, init: ApiInit & { schema?: z.ZodMiniType; raw?: boolean } = {}): Promise<unknown> {
-  const headers: Record<string, string> = { "X-Daw": "1" };
+  // X-Daw is the CSRF header (CD-103) and carries this page's protocol.
+  const headers: Record<string, string> = { "X-Daw": String(PROTOCOL) };
   const token = await accessToken();
   if (token) headers.Authorization = `Bearer ${token}`;
   const dev = devUser();
@@ -111,6 +114,7 @@ export async function api(path: string, init: ApiInit & { schema?: z.ZodMiniType
     method: init.method ?? "GET", headers,
     body: init.body === undefined ? undefined : JSON.stringify(init.body),
   });
+  if (res.status === 426) needReload(); // the api is newer than this page
   if (!res.ok) throw new ApiError(res.status, await res.json().catch(() => ({})));
   if (init.raw) return await res.arrayBuffer();
   if (!init.schema) return;

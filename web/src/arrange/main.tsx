@@ -39,6 +39,7 @@ import type { Ctx, LocalState, MenuEntry, Presence } from "./ui/ctx";
 import { fmtBars, meterPct } from "./values";
 import { info } from "./info";
 import { keepStorage, registerServiceWorker } from "../offline";
+import { holdReload, onBeforeReload, watchForUpdates } from "../update";
 import { blockNativeMenu } from "../ui/nativeMenu";
 import { DRAG, Preview, clipWav, decodeFile, loadLibrary, placeFiles, saveBlob, type JamDrag, type LibraryFile } from "./browser";
 import { Session } from "./session";
@@ -50,6 +51,7 @@ const devUser = savedDevUser();
 if (!projectFromUrl() && !devUser) location.replace(homeUrl());
 const project = projectFromUrl() ?? "00000000-0000-4000-8000-00000000da00"; // db/seeds/dev.sql
 registerServiceWorker();
+watchForUpdates();
 // Recorded and imported audio stays on this computer: ask the browser to keep it (first click, as Firefox asks the person).
 addEventListener("pointerdown", () => void keepStorage(), { once: true, capture: true });
 if (params.has("project")) { // an older /arrange?project=… link: show the short form
@@ -76,6 +78,7 @@ const sync = version
   ? await openSnapshot<Presence>(project, devUser, new Uint8Array(await api(`/v1/projects/${project}/versions/${version}/snapshot`, { project, raw: true })), initial)
   : await openProject<Presence>({ project, relayUrl, devUser }, initial);
 const { doc, me } = sync;
+onBeforeReload(() => sync.flush());
 const model = new Model(doc, sync.user);
 const sessionData = new Session(model, sync.user);
 // Launched Session clips: this browser's, like the transport (./launcher.ts).
@@ -2140,6 +2143,7 @@ function setWarpParts(id: string, patch: Partial<Pick<Warp, "transpose" | "forma
 async function importProjectFile(file: File) {
   if (importing) { toast("Another import is still running"); return; }
   importing = true;
+  const release = holdReload("An import");
   try {
     importReport = await importDawproject(file, {
       model, media, user: sync.user, progress: toast,
@@ -2153,6 +2157,7 @@ async function importProjectFile(file: File) {
     toast(`Couldn't import ${file.name}: ${e instanceof Error ? e.message : e}`);
   } finally {
     importing = false;
+    release();
     invalidate();
   }
 }
