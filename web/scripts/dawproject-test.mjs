@@ -132,7 +132,7 @@ test("Bitwig 5.0 example: MIDI skipped, warped drum loop stretched", async () =>
   near(c.warp[1][1], 2.823541666666667, 1e-9, "warp ends at the end of the file");
   assert.equal(plan.master.volumeDb, 0);
   assert.ok(plan.report.skipped.some((s) => s.includes("Bass (9 notes, Surge XT)")), plan.report.skipped.join("\n"));
-  assert.ok(plan.report.changed.some((s) => s.includes("Drumloop: 1 stretched clip rendered at 88% speed")), plan.report.changed.join("\n"));
+  assert.ok(plan.report.changed.some((s) => s.includes("Drumloop: 1 stretched clip at 88% speed comes in warped")), plan.report.changed.join("\n"));
 });
 
 // ---------- DawProjectTest.createAudioExample ----------

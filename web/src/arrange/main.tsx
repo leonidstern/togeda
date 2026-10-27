@@ -27,7 +27,7 @@ import { MediaPipeline } from "../media";
 import { ScratchRecorder } from "../media/recorder";
 import { RECORDING } from "./features";
 import { HIGH_LATENCY_MS } from "./latency";
-import { isWarped, MAX_RETURNS, Model, PPQ, SEND_OFF_DB, bendOf, sendKey, type Clip, type Fades, type Span, type Track, type WarpMode } from "./model";
+import { isWarped, MAX_RETURNS, Model, PPQ, SEND_OFF_DB, bendOf, sendKey, type Clip, type Fades, type Span, type Track, type Warp, type WarpMode } from "./model";
 import { bpmFromAcid, guessTempo, LOOP_SECONDS } from "./tempo";
 import { fadesOf } from "./ui/ClipEditor";
 import { BridgeClient } from "./bridge/client";
@@ -183,12 +183,14 @@ const fxPanel = createPluginPanel({
   track: () => model.track(st.selectedTrack) ?? null,
   user: () => sync.user,
 });
+engine.warps.onOnsets = () => ui.bump();
 const ctx: Ctx = {
   ui, model, sync, media, bridge, fxPanel, st, rec,
   collab: () => collab,
   rows: () => rows,
   canEdit, myColor, others, trackColor, personColor, fmtPos, audioState, fxTrouble, projectName, projectId: () => project, toast,
-  warpPending: (c) => isWarped(c) && engine.warps.pending(c, model.warpSpeed(c)),
+  warpPending: (c) => isWarped(c) && engine.warps.pending(c, model.bpm()),
+  onsets: (blob) => engine.warps.onsets(media, blob),
   playhead: () => playheadTick(),
   snap: (tick, free) => snap(tick, free),
   toasts: { listen(f) { toastListeners.add(f); return () => toastListeners.delete(f); } },
@@ -240,6 +242,7 @@ const ctx: Ctx = {
     warp: setWarpOn,
     warpMode: setWarpMode,
     segBpm: setSegBpm,
+    warpSet: setWarpParts,
     setSig(n, d) { if (canEdit() && (n !== model.sig()[0] || d !== model.sig()[1])) model.setSig(n, d); else ui.bump(); },
     toggleSidebar() { st.sidebar = !st.sidebar; ui.bump(); },
     toggleMixer() { st.mixer = !st.mixer; invalidate(); },
@@ -372,8 +375,10 @@ function buildScene(): Scene {
   const wave = (c: Clip, s: number) => {
     const w = c.blob ? media.wave(c.blob) : undefined;
     if (!w) return null;
-    return { peaks: w.peaks, perPeak: w.perPeak, frameAtS: c.span.o + model.ticksToSrc(c, s - c.span.s),
-      framesPerTick: model.srcPerTick(c), gain: dbToGain(c.gainDb), pcm: media.get(c.blob!)?.channels };
+    const frameAtS = c.span.o + model.ticksToSrc(c, s - c.span.s), map = c.wm.length ? model.warpMap(c) : null;
+    return { peaks: w.peaks, perPeak: w.perPeak, frameAtS, framesPerTick: model.srcPerTick(c), gain: dbToGain(c.gainDb),
+      pcm: media.get(c.blob!)?.channels,
+      warped: map ? { at: (t: number) => map.frame(map.beat(frameAtS) + t / PPQ), sig: map.sig() } : undefined };
   };
   const usedBy = new Map<string, { s: number; e: number; label: string }[]>();
   for (const t of tracks) {
@@ -404,7 +409,7 @@ function buildScene(): Scene {
       key: c.id, clipId: c.id, row, s, e, name: c.name, color: trackColor(trackById.get(span.t) ?? t), muted: t.mute || launcher.overridden(t.id),
       pending: missing(c.blob), wave: wave(c, s), ring: ring(c.id), tag: tag(c.id),
       dim: !!c.lane, highlights: c.lane ? usedBy.get(c.id) ?? [] : undefined, editable: true, top: !!preview?.has(c.id),
-      fade: fades && !c.lane ? { fin: model.srcToTicks(c, fades[0]), fout: model.srcToTicks(c, fades[1]), inShape: fades[2], outShape: fades[3],
+      fade: fades && !c.lane ? { fin: model.srcToTicks(c, fades[0]), fout: model.srcToTicks(c, fades[1], span.o + span.n - fades[1]), inShape: fades[2], outShape: fades[3],
         handles: canEdit() && (hoverClip === c.id || mine.has(c.id) || fadeDraft?.clip === c.id) } : undefined,
     });
   }
@@ -1125,7 +1130,7 @@ canvasEl.addEventListener("pointermove", (ev) => {
       d.preview.set(id, { ...o, t, s: Math.max(0, o.s + (leadS - lead.s)) });
     } else if (d.mode === "left") {
       const end = o.s + model.srcToTicks(c, o.n);
-      const minS = o.s - model.srcToTicks(c, o.o); // no audio before sample 0 (PUX-65)
+      const minS = o.s - model.srcToTicks(c, o.o, 0); // no audio before sample 0 (PUX-65)
       const s = Math.min(end - PPQ / 8, Math.max(minS, snap(o.s + dt, free)));
       const cut = model.ticksToSrc(c, s - o.s);
       d.preview.set(id, { ...o, s, o: o.o + cut, n: o.n - cut });
@@ -1146,11 +1151,11 @@ canvasEl.addEventListener("pointermove", (ev) => {
 function dragFade(d: Extract<NonNullable<typeof drag>, { kind: "fade" }>, tick: number, free: boolean) {
   const c = model.clips().find((x) => x.id === d.clip);
   if (!c) return;
-  const len = c.span.n, s = c.span.s, e = s + model.srcToTicks(c, len);
+  const len = c.span.n, s = c.span.s;
   const at = snap(tick, free);
   const f: Fades = [...d.fades];
   if (d.which === "in") f[0] = Math.max(0, Math.min(len - f[1], model.ticksToSrc(c, at - s)));
-  else f[1] = Math.max(0, Math.min(len - f[0], model.ticksToSrc(c, e - at)));
+  else f[1] = Math.max(0, Math.min(len - f[0], len - model.ticksToSrc(c, at - s)));
   d.moved = true;
   fadeDraft = { clip: d.clip, fades: f };
   scene = buildScene();
@@ -2044,6 +2049,12 @@ function setWarpMode(id: string, mode: WarpMode) {
 function setSegBpm(id: string, bpm: number) {
   const c = model.clips().find((x) => x.id === id);
   if (c && canEdit() && bpm >= 20 && bpm <= 999) model.setWarp(id, c.warp ?? WARP_ON, bpm);
+}
+function setWarpParts(id: string, patch: Partial<Pick<Warp, "transpose" | "formants">>) {
+  const c = model.clips().find((x) => x.id === id);
+  if (!c || !canEdit()) return;
+  const w = { ...(c.warp ?? WARP_ON), ...patch };
+  model.setWarp(id, { ...w, transpose: Math.max(-48, Math.min(48, Math.round(w.transpose))) }, null);
 }
 
 /** A .dawproject (./dawproject/): its tracks join this project as one undo step; a report sheet follows. */

@@ -1,7 +1,7 @@
 // DAWproject import end to end: Anna picks a .dawproject in arrange.html.
 // Checks the report sheet, the tracks, clips, fades, plug-in, return track,
-// send, automation and markers in the model, that the stretched clip was
-// rendered at its new length with its hits moved to the right places, that
+// send, automation and markers in the model, that the stretched clip comes
+// in warped with warp markers and its render has its hits in the right places, that
 // Ben (second browser) receives the whole import through the relay, and that
 // one Cmd+Z removes it. Then exports the song as a .dawproject and imports
 // that file back.
@@ -97,7 +97,7 @@ console.log(`import took ${Date.now() - t0} ms`);
 const report = await A.$eval("#import-report", (el) => el.innerText);
 ok("report lists what came in", /1 audio track, 1 return track, 2 clips, 1 plug-in, 1 automation lane, 2 markers/.test(report), report);
 ok("report names the skipped MIDI track", /Bass \(1 note\)/.test(report));
-ok("report says the stretched clip was rendered", /Drums: 1 stretched clip rendered at 80% speed/.test(report));
+ok("report says the stretched clip comes in warped", /Drums: 1 stretched clip at 80% speed comes in warped/.test(report), report);
 if (SHOTS) await A.screenshot({ path: `${SHOTS}/dawproject-report.png` });
 
 const state = (p) => p.evaluate(() => {
@@ -108,7 +108,7 @@ const state = (p) => p.evaluate(() => {
   return {
     bpm: m.bpm(), sig: m.sig(),
     tracks: tracks.map((t) => ({ id: t.id, name: t.name, volumeDb: t.volumeDb, pan: t.pan, color: t.color, fx: t.fx.map((f) => [f.plugin, f.state]) })),
-    clips: m.clips().map((c) => ({ track: c.span.t, s: c.span.s, o: c.span.o, n: c.span.n, name: c.name, blob: c.blob, fades: c.fades })),
+    clips: m.clips().map((c) => ({ track: c.span.t, s: c.span.s, o: c.span.o, n: c.span.n, name: c.name, blob: c.blob, fades: c.fades, warp: c.warp, wb: c.wb, wm: c.wm })),
     returns: nodes.filter((n) => n.kind === "return").map((n) => n.name),
     sends: nodes.flatMap((n) => Object.keys(n).filter((k) => k.startsWith("send:")).map((k) => n[k])),
     lanes: nodes.flatMap((n) => Object.keys(n).filter((k) => k.startsWith("auto:"))),
@@ -124,22 +124,31 @@ ok("one audio track, colour and mix", a.tracks.length === 1 && a.tracks[0].name 
 ok("VST3 slot with DBV3 settings", a.tracks[0]?.fx[0]?.[0] === "VST3:ABCDEF0123456789ABCDEF0123456789" && atob(a.tracks[0].fx[0][1]).startsWith("DBV3"));
 const plain = a.clips.find((c) => c.name === "Plain"), stretched = a.clips.find((c) => c.name === "Stretched");
 ok("plain clip: 2 s from the start, half-beat fade-in", plain && plain.s === 0 && plain.o === 0 && plain.n === 96000 && plain.fades?.[0] === 12000, JSON.stringify(plain));
-ok("stretched clip: beat 8, 2 s long, its own audio", stretched && stretched.s === 8 * 960 && stretched.n === 96000 && stretched.blob !== plain?.blob, JSON.stringify(stretched));
+ok("stretched clip: beat 8, warped from 1.6 s of the same file at 150 BPM, two markers", stretched && stretched.s === 8 * 960 && stretched.o === 0 && stretched.n === 76800
+  && stretched.blob === plain?.blob && stretched.warp?.on && stretched.wb === 150 && JSON.stringify(stretched.wm) === JSON.stringify([{ f: 0, b: 0 }, { f: 76800, b: 4 }]), JSON.stringify(stretched));
 ok("return track and send saved", a.returns.join() === "Reverb" && a.sends.length === 1 && Math.abs(a.sends[0][0] + 12.04) < 0.01 && a.sends[0][1] === false, JSON.stringify(a.sends));
 ok("volume lane with a ramp", a.lanes.includes("auto:vol") && a.points.length === 2 && a.points[0][1] === 0 && a.points[0][2] === 0 && a.points[1][1] === 3840 && Math.abs(a.points[1][2] + 6.0206) < 1e-3,
   JSON.stringify(a.points));
 ok("markers", JSON.stringify(a.markers) === JSON.stringify([[0, "Intro"], [7680, "Drop"]]), JSON.stringify(a.markers));
 
-// The stretched audio: the 0.5 s clicks of the source land every 0.625 s.
-const hits = await A.evaluate(async (hash) => {
-  await __arrange.media.ensure(hash);
-  const ch = __arrange.media.get(hash).channels[0];
-  const out = [];
-  for (let i = 1; i < ch.length; i++) if (Math.abs(ch[i]) > 0.5 && (!out.length || i - out[out.length - 1] > 4800)) out.push(i);
-  return { frames: ch.length, hits: out.map((i) => +(i / 48000).toFixed(3)) };
-}, stretched?.blob);
-ok("stretched audio is 2 s", Math.abs(hits.frames - 96000) <= 1, `${hits.frames}`);
-ok("its hits are 25% further apart", hits.hits.length === 4 && hits.hits.every((t, i) => Math.abs(t - i * 0.625) < 0.015), JSON.stringify(hits.hits));
+// The warped clip plays a render at the project tempo: the 0.5 s clicks of the source land every 0.625 s.
+const hits = await A.evaluate(async () => {
+  const m = __arrange.model, e = __arrange.engine, media = __arrange.media, c = m.clips().find((x) => x.name === "Stretched");
+  await media.ensure(c.blob);
+  for (let i = 0; i < 100; i++) {
+    const p = e.warps.play(media, c, m.bpm());
+    const r = p && media.get(p.key);
+    if (r && p.key !== c.blob) {
+      const ch = r.channels[0], out = [];
+      for (let k = 1; k < r.frames; k++) if (Math.abs(ch[k]) > 0.5 && (!out.length || k - out[out.length - 1] > 4800)) out.push(k);
+      return { frames: r.frames, hits: out.map((k) => +(k / 48000).toFixed(3)) };
+    }
+    await new Promise((d) => setTimeout(d, 200));
+  }
+  return null;
+});
+ok("the render is the whole 3 s file at 80% speed", hits && Math.abs(hits.frames - 180000) <= 2, JSON.stringify(hits?.frames));
+ok("its hits are 25% further apart", hits && hits.hits.length === 6 && hits.hits.every((t, i) => Math.abs(t - i * 0.625) < 0.015), JSON.stringify(hits?.hits));
 
 // Export it again as a .dawproject (read back at the end).
 await A.keyboard.press("Escape");
@@ -151,7 +160,7 @@ await A.click('#export-dialog [data-act="go"]');
 await A.waitForSelector("#export-dialog .ok", { timeout: 60000 });
 const exported = await readFile(await (await download).path());
 const summary = await A.evaluate(() => window.__lastExport);
-ok("export: a .dawproject with both clips' audio and the plug-in", (await download).suggestedFilename().endsWith(".dawproject") && summary.files === 2 && summary.plugins === 1 && summary.lanes === 1,
+ok("export: a .dawproject with the clips' audio file and the plug-in", (await download).suggestedFilename().endsWith(".dawproject") && summary.files === 1 && summary.plugins === 1 && summary.lanes === 1,
   JSON.stringify(summary));
 if (SHOTS) await A.locator("#export-dialog").screenshot({ path: `${SHOTS}/dawproject-export.png` });
 await A.click('#export-dialog [data-act="close"]');
@@ -178,7 +187,7 @@ const again = await state(A);
 const same = (x, y) => Math.abs(x - y) < 1e-6;
 ok("round trip: track, mix and plug-in settings", again.tracks.length === 1 && again.tracks[0].name === "Drums" && same(again.tracks[0].volumeDb, a.tracks[0].volumeDb)
   && same(again.tracks[0].pan, a.tracks[0].pan) && again.tracks[0].color === a.tracks[0].color && JSON.stringify(again.tracks[0].fx) === JSON.stringify(a.tracks[0].fx), JSON.stringify(again.tracks));
-ok("round trip: clips in place with their fades", JSON.stringify(again.clips.map((c) => [c.s, c.o, c.n, c.fades?.[0] ?? 0])) === JSON.stringify(a.clips.map((c) => [c.s, c.o, c.n, c.fades?.[0] ?? 0])),
+ok("round trip: clips in place with their fades and warp markers", JSON.stringify(again.clips.map((c) => [c.s, c.o, c.n, c.fades?.[0] ?? 0, c.wb, c.wm])) === JSON.stringify(a.clips.map((c) => [c.s, c.o, c.n, c.fades?.[0] ?? 0, c.wb, c.wm])),
   JSON.stringify(again.clips));
 ok("round trip: return, send, markers, tempo", again.returns.join() === "Reverb" && again.sends.length === 1 && same(again.sends[0][0], a.sends[0][0])
   && JSON.stringify(again.markers) === JSON.stringify(a.markers) && again.bpm === 120 && again.sig.join("/") === "3/4");

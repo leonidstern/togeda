@@ -11,8 +11,7 @@
 // tempo map, so every clip lands where it was heard. Our project then uses one
 // tempo (the source's first), and absolute seconds become ticks at that tempo.
 // A clip whose audio doesn't play at its natural speed (warped, or stretched
-// to the tempo) gets a warp map that the media worker renders with
-// Signalsmith Stretch (media.importWarped).
+// to the tempo) gets a warp map, which ./apply.ts turns into warp markers.
 
 import { checkPlan } from "./check";
 import { BUILTIN_TAGS, PLUGIN_TAGS, auIdFrom, auPresetId, deviceOff, devices, toBase64, vst3Uid, vstPreset } from "./plugins";
@@ -706,7 +705,8 @@ export async function buildPlan(project: El, zip: Zip): Promise<Plan> {
   for (const [n, rs] of warpedBy) {
     const pct = rs.map((r) => Math.round(100 * r));
     const lo = Math.min(...pct), hi = Math.max(...pct);
-    change(`${n}: ${plural(rs.length, "stretched clip")} rendered at ${lo === hi ? `${lo}%` : `${lo}-${hi}%`} speed with the pitch kept; they don't re-stretch if the tempo changes.`);
+    const one = rs.length === 1;
+    change(`${n}: ${plural(rs.length, "stretched clip")} at ${lo === hi ? `${lo}%` : `${lo}-${hi}%`} speed ${one ? "comes" : "come"} in warped (Complex) with ${one ? "its" : "their"} warp markers, so ${one ? "it follows" : "they follow"} tempo changes.`);
   }
 
   return { app: appName, bpm, sig, tracks, master, markers, report };

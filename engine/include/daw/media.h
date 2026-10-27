@@ -224,19 +224,39 @@ struct WarpPoint {
 std::vector<float> renderWarp(const float* src, size_t srcFrames, uint32_t channels, uint32_t rate,
                               const std::vector<WarpPoint>& map);
 
-// ---------- Warped clips at the project tempo (ENG-81, step 1) ----------
+// ---------- Warped clips at the project tempo (ENG-81) ----------
 
 // Complex keeps the pitch (Signalsmith Stretch); Repitch changes pitch with
-// the speed, like tape. Values match the web app's mode codes.
-enum class WarpMode { Complex = 0, Repitch = 1 };
+// the speed, like tape; Beats cuts the audio at its transients and plays each
+// slice unstretched from its warped place. Values match the web app's codes.
+enum class WarpMode { Complex = 0, Repitch = 1, Beats = 2 };
+
+struct WarpSettings {
+    WarpMode mode = WarpMode::Complex;
+    double transpose = 0;   // semitones, -48..48; Complex and Beats (Re-Pitch follows the speed)
+    bool formants = false;  // Complex: keep the formants when transposed (Live's Complex Pro)
+};
+
+// Renders the whole interleaved source along `map` (warp markers): output
+// frame k plays the source frame the map gives at map.front().out + k. The
+// points' `out` and `src` both increase; past either end the nearest
+// segment's slope continues. The length is round(back.out - front.out).
+// Returns interleaved float, or empty for a bad map, a segment faster than 8x
+// or slower than 1/8x, or an output over kMaxSeconds. The same input gives
+// the same output on every build (fixed-seed stretcher).
+std::vector<float> renderClip(const float* src, size_t srcFrames, uint32_t channels, uint32_t rate,
+                              const std::vector<WarpPoint>& map, const WarpSettings& settings);
 
 // Plays the whole interleaved source at `speed` source frames per output
-// frame (a 92 BPM loop in a 120 BPM project: 120 / 92), from source frame 0.
-// Output frame k is source time k * speed; the length is
-// ceil(srcFrames / speed). Returns interleaved float, or empty for a speed
-// outside 1/8..8 or an output over kMaxSeconds.
+// frame (a 92 BPM loop in a 120 BPM project: 120 / 92), from source frame 0:
+// renderClip with a straight map, length ceil(srcFrames / speed).
 std::vector<float> renderSpeed(const float* src, size_t srcFrames, uint32_t channels, uint32_t rate, double speed,
                                WarpMode mode);
+
+// Transients (attack starts) in interleaved audio, as source frames in
+// increasing order: where Beats cuts and where warp markers snap. At most
+// one every 30 ms; quiet passages (45 dB under the loudest) have none.
+std::vector<uint32_t> findOnsets(const float* src, size_t frames, uint32_t channels, uint32_t rate);
 
 // ---------- Latency calibration (ENG-76, ENG-77) ----------
 

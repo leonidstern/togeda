@@ -40,7 +40,9 @@ export type DrawClip = {
   /** Audio overview for the waveform: peaks, frames per peak, and the source frame at `s`. */
   wave: { peaks: Float32Array; perPeak: number; frameAtS: number; framesPerTick: number; gain: number;
     /** The samples, once decoded: zoomed in past the overview, the waveform is drawn from them as a line. */
-    pcm?: Float32Array[] } | null;
+    pcm?: Float32Array[];
+    /** A clip with warp markers: the source frame `ticks` after `s`, and a text that changes with the map. */
+    warped?: { at: (ticks: number) => number; sig: string } } | null;
   ring: string | null; tag: { text: string; color: string } | null;
   dim?: boolean;                                   // take-lane clip
   highlights?: { s: number; e: number; label: string }[]; // used parts of a take lane
@@ -310,12 +312,15 @@ export class ArrangeCanvas {
     const wv = clip.wave;
     if (!wv || width < 2 || height < 4) return null;
     const framesPerPx = wv.framesPerTick / view.pxPerTick;
+    // Source frame at x px from the clip's start (warp markers bend it).
+    const at = wv.warped?.at;
+    const fr = at ? (x: number) => at(x / view.pxPerTick) : (x: number) => wv.frameAtS + x * framesPerPx;
     const line = !!wv.pcm?.length && framesPerPx < wv.perPeak / 2;
     // A clip zoomed this far is far wider than the screen: build only the
     // visible part, in 1024 px steps so scrolling rebuilds it now and then.
     const a0 = line ? Math.floor(Math.max(0, -x0) / 1024) * 1024 : 0;
     const a1 = line ? Math.min(width, Math.ceil(Math.max(0, view.width - x0) / 1024) * 1024 + 1024) : Math.min(Math.ceil(width), 20000);
-    const sig = `${clip.s}|${clip.e}|${wv.frameAtS}|${height}|${wv.peaks.length}|${wv.gain}|${line}|${!!wv.pcm}|${a0}|${a1}`;
+    const sig = `${clip.s}|${clip.e}|${wv.frameAtS}|${height}|${wv.peaks.length}|${wv.gain}|${line}|${!!wv.pcm}|${a0}|${a1}|${wv.warped?.sig ?? ""}`;
     const cached = this.waves.get(clip.key);
     if (cached && cached.sig === sig) {
       if (cached.px === view.pxPerTick) return { ...cached, sx: 1 };
@@ -336,12 +341,17 @@ export class ArrangeCanvas {
         const pts: [number, number][] = [];
         if (framesPerPx < 1) {
           // Fewer samples than pixels: join the samples themselves.
-          const f0 = Math.max(0, Math.floor(wv.frameAtS + a0 * framesPerPx)), f1 = Math.min(data.length - 1, Math.ceil(wv.frameAtS + a1 * framesPerPx));
-          for (let f = f0; f <= f1; f++) pts.push([(f - wv.frameAtS) / framesPerPx, y(data[f])]);
+          const f0 = Math.max(0, Math.floor(fr(a0))), f1 = Math.min(data.length - 1, Math.ceil(fr(a1)));
+          // Warped: each sample at its own place (frame → px by stepping, the map being monotonic).
+          let x = a0;
+          for (let f = f0; f <= f1; f++) {
+            if (wv.warped) { while (x < a1 && fr(x + 1) <= f) x++; const a = fr(x), b = fr(x + 1); pts.push([x + (b > a ? (f - a) / (b - a) : 0), y(data[f])]); }
+            else pts.push([(f - wv.frameAtS) / framesPerPx, y(data[f])]);
+          }
         } else {
           // A few samples per pixel: each column spans its lowest to highest sample.
           for (let x = a0; x <= a1; x++) {
-            const f0 = Math.floor(wv.frameAtS + x * framesPerPx), f1 = Math.floor(wv.frameAtS + (x + 1) * framesPerPx);
+            const f0 = Math.floor(fr(x)), f1 = Math.floor(fr(x + 1));
             if (f1 <= 0 || f0 >= data.length) continue;
             let lo = Infinity, hi = -Infinity;
             for (let f = Math.max(0, f0); f < Math.min(data.length, Math.max(f1, f0 + 1)); f++) { const v = data[f]; if (v < lo) lo = v; if (v > hi) hi = v; }
@@ -361,7 +371,7 @@ export class ArrangeCanvas {
       const rms = wv.pcm?.length ? this.rmsOf(wv.pcm, wv.perPeak) : null;
       const top: number[] = [], loud: number[] = [];
       for (let x = a0; x <= a1; x++) {
-        const f0 = wv.frameAtS + x * framesPerPx, f1 = f0 + Math.max(framesPerPx, wv.perPeak);
+        const f0 = fr(x), f1 = f0 + Math.max(fr(x + 1) - f0, wv.perPeak);
         let m = 0, sq = 0, k = 0;
         for (let i = Math.floor(f0 / wv.perPeak); i < Math.ceil(f1 / wv.perPeak) && i < wv.peaks.length; i++) {
           if (i < 0) continue;
