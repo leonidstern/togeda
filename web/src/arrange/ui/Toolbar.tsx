@@ -103,8 +103,9 @@ function SyncStatus() {
   const state = sync.statusState();
   const dot = state === "saved" ? "bg-green" : state === "offline" || state === "online" ? "bg-yellow" : state === "problem" ? "bg-red" : "bg-text3";
   return (
-    <span id="sync" data-state={state} className="text-[11px] text-text2 flex items-center gap-[5px] whitespace-nowrap">
-      <i className={cx("size-1.5 rounded-full", dot)} /><span id="sync-text">{sync.statusText()}</span>
+    // Cut with "…" when the title column is narrow; the full text is on hover.
+    <span id="sync" data-state={state} title={sync.statusText()} className="text-[11px] text-text2 flex items-center gap-[5px] whitespace-nowrap min-w-0">
+      <i className={cx("flex-none size-1.5 rounded-full", dot)} /><span id="sync-text" className="overflow-hidden text-ellipsis">{sync.statusText()}</span>
     </span>
   );
 }
