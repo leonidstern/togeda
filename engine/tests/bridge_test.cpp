@@ -331,5 +331,83 @@ int main() {
         check(good && links[0].dropouts == 0 && links[1].dropouts == 0 && links[2].dropouts == 0,
               "three levels of plug-ins along a route, aligned, no dropouts");
     }
+    {
+        // The master's plug-ins: a bridged track (x0.5), a dry track and a
+        // bridged return all reach the master, which the bridge scales x0.25;
+        // the master volume comes after.
+        std::vector<float> audio(48000 * 4);
+        for (std::size_t i = 0; i < audio.size(); ++i) audio[i] = std::sin(float(i) * 0.011f) * 0.5f;
+        daw::Snapshot snap;
+        snap.sources.push_back({audio.data(), int64_t(audio.size()), 1});
+        snap.tracks.resize(3);
+        snap.tracks[0].link = 0;
+        snap.tracks[0].send[0] = 1.0f;   // post send at unity
+        snap.tracks[2].ret = 0;          // return A, bridged x0.5
+        snap.tracks[2].link = 2;
+        snap.masterLink = 1;
+        snap.master = 0.5f;
+        for (int t = 0; t < 2; ++t) {
+            daw::ClipPlay c;
+            c.track = t;
+            c.length = int64_t(audio.size());
+            c.source = 0;
+            snap.clips.push_back(c);
+        }
+        snap.prepare();
+        std::unique_ptr<daw::BridgeLink[]> links(new daw::BridgeLink[3]());
+        for (int k = 0; k < 3; ++k) {
+            links[k].on = 1;
+            links[k].horizon = 14400;
+        }
+        auto streams = std::make_unique<daw::BridgeStreams>(links.get());
+        daw::Player player;
+        daw::Transport t;
+        t.playing = true;
+        t.position = 48000;
+        bool masterBridge = true;
+        auto bridge = [&] {
+            fakeBridge(links[0], 0.5f);
+            fakeBridge(links[2], 0.5f);
+            if (masterBridge) fakeBridge(links[1], 0.25f);
+        };
+        std::vector<float> out;
+        int cue = 0;
+        const float* ext[3];
+        float peaks[3], master;
+        bool first = true;
+        auto run = [&](int quanta) {
+            for (int q = 0; q < quanta; ++q) {
+                if (q % 3 == 0) bridge();
+                float l[128], r[128];
+                if (!streams->prepare(snap, t, first && q == 0, 128, {}, ext, 3)) {
+                    ++cue;
+                    bridge();
+                    continue;
+                }
+                player.process(snap, t, l, r, 128, peaks, master, ext, -1, nullptr, streams->master());
+                streams->advance(128);
+                out.insert(out.end(), l, l + 128);
+            }
+        };
+        run(600);
+        first = false;
+        // The mix: track 0 processed (0.5x) and its send through the return
+        // (0.5 * 0.5x), track 1 dry (x).
+        auto mix = [&](float x) { return 0.5f * x + 0.5f * 0.5f * x + x; };
+        bool good = true;
+        for (std::size_t i = 0; i < out.size(); ++i)
+            if (std::fabs(out[i] - 0.5f * 0.25f * mix(audio[48000 + i])) > 1e-5f) good = false;
+        check(cue >= 1 && cue < 20, "master lane: cues, then starts");
+        check(good && links[0].dropouts == 0 && links[1].dropouts == 0 && links[2].dropouts == 0,
+              "master plug-ins get the whole mix with its plug-ins, aligned, no dropouts");
+
+        // The master's chain stalls: the mix plays without it, never silence.
+        masterBridge = false;
+        out.clear();
+        run(400);
+        const float x = audio[std::size_t(t.position - 1)];
+        check(links[1].dropouts > 0 && std::fabs(out.back() - 0.5f * mix(x)) < 1e-5f,
+              "a stalled master chain plays the mix as it is");
+    }
     return failures ? 1 : 0;
 }

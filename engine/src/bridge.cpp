@@ -38,7 +38,8 @@ void BridgeStreams::start(int k, const Transport& t) {
 void BridgeStreams::fill(int k, const Snapshot& s, int track, const BridgeTempo& tempo) {
     Lane& L = lanes_[k];
     BridgeLink& B = links_[k];
-    const bool input = std::size_t(track) < s.receives.size() && s.receives[std::size_t(track)];
+    const bool master = track < 0;
+    const bool input = master || (std::size_t(track) < s.receives.size() && s.receives[std::size_t(track)]);
     const int latency = std::max(0, B.latency.load(std::memory_order_relaxed));
     const int horizon = std::clamp(std::max(B.horizon.load(std::memory_order_relaxed), latency + 2 * kBridgeBlock),
                                    2 * kBridgeBlock, kBridgeRet - 4 * kBridgeBlock);
@@ -80,7 +81,10 @@ void BridgeStreams::fill(int k, const Snapshot& s, int track, const BridgeTempo&
                         tmp_[j][Player::kMaxBlock + i] = links_[j].retRight[at];
                     }
                 }
-                Player::renderInput(s, track, r.position, slot.left + done, slot.right + done, n, rb_, extTmp_);
+                if (master)
+                    Player::renderMix(s, r.position, slot.left + done, slot.right + done, n, rb_, extTmp_);
+                else
+                    Player::renderInput(s, track, r.position, slot.left + done, slot.right + done, n, rb_, extTmp_);
             }
             r.position += n;
             done += n;
@@ -105,7 +109,7 @@ bool BridgeStreams::gather(int k, const Snapshot& s, int target, int32_t sendPos
     for (int ti = 0; ti < n; ++ti) {
         const TrackPlay& tp = s.tracks[std::size_t(ti)];
         const int j = tp.link;
-        if (!s.feeds(ti, target) || j < 0 || j >= kBridgeLinks || j == k || !lanes_[j].active) continue;
+        if ((target >= 0 && !s.feeds(ti, target)) || j < 0 || j >= kBridgeLinks || j == k || !lanes_[j].active) continue;
         if (srcAt_[j] >= 0) {  // two tracks on one link: same audio
             extTmp_[ti] = tmp_[j];
             continue;
@@ -137,6 +141,10 @@ bool BridgeStreams::prepare(const Snapshot& s, const Transport& t, bool restart,
     const int n = std::min(int(s.tracks.size()), extSize);
     std::fill(ext, ext + n, nullptr);
     bool seen[kBridgeLinks] = {};
+    master_ = nullptr;
+    const int mk = s.masterLink;
+    const bool masterOn = mk >= 0 && mk < kBridgeLinks && links_[mk].on.load(std::memory_order_relaxed);
+    bool masterLane = false;
     if (restart) {
         for (auto& L : lanes_) L.active = false;
         cueing_ = false;
@@ -157,6 +165,18 @@ bool BridgeStreams::prepare(const Snapshot& s, const Transport& t, bool restart,
                 if (restart) cueing_ = true;
             }
             fill(k, s, ti, tempo);
+        }
+        // The master last: its input is everything above.
+        if (masterOn && !seen[mk]) {
+            seen[mk] = true;
+            masterLane = true;
+            Lane& L = lanes_[mk];
+            if (!L.active || links_[mk].resetReq.load(std::memory_order_relaxed) || L.loop != t.loop ||
+                L.loopStart != t.loopStart || L.loopEnd != t.loopEnd) {
+                start(mk, t);
+                if (restart) cueing_ = true;
+            }
+            fill(mk, s, -1, tempo);
         }
     }
     for (int k = 0; k < kBridgeLinks; ++k)
@@ -192,6 +212,24 @@ bool BridgeStreams::prepare(const Snapshot& s, const Transport& t, bool restart,
         L.returned = true;
         const int32_t ahead = int32_t(uint32_t(B.ret.load(std::memory_order_relaxed))) - pos - frames;
         if (ahead < B.minAhead.load(std::memory_order_relaxed)) B.minAhead.store(ahead, std::memory_order_relaxed);
+    }
+    if (masterLane) {
+        Lane& L = lanes_[mk];
+        BridgeLink& B = links_[mk];
+        if (!ready(mk, frames)) {
+            (L.returned ? B.dropouts : B.warmup).fetch_add(1, std::memory_order_relaxed);  // the mix as it is
+        } else {
+            const int32_t pos = B.playPos.load(std::memory_order_relaxed);
+            for (int i = 0; i < frames; ++i) {
+                const uint32_t at = uint32_t(pos + i) % kBridgeRet;
+                L.buf[i] = B.retLeft[at];
+                L.buf[Player::kMaxBlock + i] = B.retRight[at];
+            }
+            master_ = L.buf;
+            L.returned = true;
+            const int32_t ahead = int32_t(uint32_t(B.ret.load(std::memory_order_relaxed))) - pos - frames;
+            if (ahead < B.minAhead.load(std::memory_order_relaxed)) B.minAhead.store(ahead, std::memory_order_relaxed);
+        }
     }
     return true;
 }

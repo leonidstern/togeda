@@ -207,7 +207,7 @@ bool process(int numInputs, const AudioSampleFrame* inputs, int numOutputs,
         const int64_t at = gTransport.position;
         float tapped[2 * kQuantum];
         gPlayer.process(s, gTransport, out, out + kQuantum, kQuantum, peaks, master, ext, tap,
-                        tap >= 0 ? tapped : nullptr);
+                        tap >= 0 ? tapped : nullptr, gStreams.master());
         if (tap >= 0 && gTransport.playing) daw::gInput.captureTrack(tapped, tapped + kQuantum, kQuantum, uint64_t(at));
         gStreams.advance(kQuantum);
     } else {
@@ -360,6 +360,10 @@ EMSCRIPTEN_KEEPALIVE void daw_project_out(int i, int to) {
 }
 EMSCRIPTEN_KEEPALIVE void daw_project_master(float gain) {
     if (gBuilding) gBuilding->master = gain;
+}
+// The master's plug-ins: bridge link k (daw/bridge.h), -1 for none.
+EMSCRIPTEN_KEEPALIVE void daw_project_master_link(int k) {
+    if (gBuilding) gBuilding->masterLink = k;
 }
 EMSCRIPTEN_KEEPALIVE void daw_project_clip(int track, double start, double length, int source,
                                            double offset, int channel, float gain, int fadeIn,
