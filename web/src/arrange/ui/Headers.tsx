@@ -7,7 +7,7 @@ import { Button, ToggleButton } from "react-aria-components";
 import { useSignal } from "../../ui/store";
 import { cx, Push } from "../../ui/kit";
 import type { Row } from "../canvas";
-import { dragEnded, dragStarted } from "../drags";
+import { dragEnded, dragStarted, fileDrag } from "../drags";
 import { isMac } from "../keys";
 import type { Track } from "../model";
 import { fmtDb, fmtPan } from "../values";
@@ -32,7 +32,11 @@ export function Sidebar() {
           const secs = a ? a.frames / 48000 : 0;
           return (
             <div key={hash} className="file flex items-center gap-[7px] h-[26px] px-2 rounded-md text-[12px] hover:bg-seg" draggable data-blob={hash}
-              title={a ? "Drag onto a track" : "Waiting for audio"} onDragStart={(ev) => ev.dataTransfer.setData("application/x-daw-blob", hash)}>
+              title={a ? "Drag onto a track" : "Waiting for audio"} onDragStart={(ev) => {
+                ev.dataTransfer.setData("application/x-daw-blob", hash);
+                ev.dataTransfer.setData("application/x-daw-name", media.name(hash) || name); // after a reload media has no name (C6)
+                fileDrag.blob = hash;
+              }} onDragEnd={() => { fileDrag.blob = null; }}>
               <svg width="14" height="12" viewBox="0 0 14 12" className="stroke" aria-hidden="true" style={{ stroke: a ? "#64d2ff" : "#636366" }}><path d="M1.5 5v2M4 3v6M6.5 1v10M9 3.5v5M11.5 5v2" /></svg>
               <span className="flex-1 whitespace-nowrap overflow-hidden text-ellipsis">{media.name(hash) || name}</span>
               <span className="len text-text3 text-[11px]">{a ? `${Math.floor(secs / 60)}:${String(Math.round(secs % 60)).padStart(2, "0")}` : "…"}</span>

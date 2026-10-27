@@ -21,7 +21,7 @@ import { ArrangeCanvas, RULER_H, type DrawClip, type Hit, type Row, type Scene, 
 import { Engine, dbToGain } from "./engine";
 import type { ExportContext } from "./export";
 import { importDawproject, type ImportReport } from "./dawproject/apply";
-import { dragEnded, dragStarted } from "./drags";
+import { dragEnded, dragStarted, fileDrag } from "./drags";
 import { Media } from "./media";
 import { MediaPipeline } from "../media";
 import { ScratchRecorder } from "../media/recorder";
@@ -104,6 +104,7 @@ const st: LocalState = {
 let size = { w: 800, h: 400 };
 let rows: Row[] = [];
 let scene: Scene;
+let fileGhost: { row: number; s: number; e: number } | null = null;
 let drag: null | {
   kind: "clips"; mode: "move" | "left" | "right"; x0: number; y0: number; row0: number; tick0: number; copy: boolean;
   orig: Map<string, Span>; preview: Map<string, Span>; moved: boolean; primary: string;
@@ -321,11 +322,30 @@ function buildScene(): Scene {
     }
     if (typeof p.play === "number") playheads.push({ tick: p.play, color, initial: (p.user[0] ?? "?").toUpperCase() });
   }
+  if (fileGhost) ghosts.push({ ...fileGhost, color: myColor() });
   return {
     rows, clips: out, ticksPerBeat: (PPQ * 4) / model.sig()[1], ticksPerBar: model.ticksPerBar(),
     markers: model.markers(), loop: st.loop, playhead: playheadTick(), others: playheads, cursors, ghosts,
-    accent: myColor(), dropRow: st.dropRow,
+    accent: myColor(), dropRow: st.dropRow, guide: dragGuide(out),
   };
+}
+
+/** Where the dragged edge is, for the line and tag on the timeline (C3). */
+function dragGuide(clips: Scene["clips"]): Scene["guide"] {
+  const d = drag;
+  if (d?.kind !== "clips" || !d.moved) return null;
+  const p = d.preview.get(d.primary), c = clips.find((x) => x.clipId === d.primary && x.editable);
+  if (!p || !c) return null;
+  const s = p.s, e = p.s + model.framesToTicks(p.n);
+  if (d.mode === "move") return { tick: s, row: c.row, text: fmtPos(s) };
+  const tick = d.mode === "left" ? s : e;
+  return { tick, row: c.row, text: `${fmtPos(tick)} · ${fmtLen(e - s)}` };
+}
+/** A length in bars.beats.sixteenths, or in seconds on the time clock. */
+function fmtLen(t: number): string {
+  if (st.clock === "time") return `${((t / PPQ) * (60 / model.bpm())).toFixed(2)} s`;
+  const tpb = model.ticksPerBar(), beatT = (PPQ * 4) / model.sig()[1];
+  return `${Math.floor(t / tpb)}.${Math.floor((t % tpb) / beatT)}.${Math.floor((t % beatT) / (beatT / 4))}`;
 }
 
 const view = (): View => ({ pxPerTick: st.pxPerTick, scrollTick: st.scrollTick, scrollY: st.scrollY, width: size.w, height: size.h });
@@ -1394,20 +1414,25 @@ function dropTarget(ev: DragEvent): { row: number | null; trackId: string | null
 timeline.addEventListener("dragover", (ev) => {
   ev.preventDefault();
   const d = dropTarget(ev);
-  if (st.dropRow !== d.row) { st.dropRow = d.row; invalidate(); }
+  // A Project Audio file shows where its clip will land and how long it is (C3).
+  const a = fileDrag.blob ? media.get(fileDrag.blob) : undefined;
+  const g = a && d.row !== null ? { row: d.row, s: d.tick, e: d.tick + model.framesToTicks(a.frames) } : null;
+  if (st.dropRow !== d.row || g?.s !== fileGhost?.s || g?.row !== fileGhost?.row) { st.dropRow = d.row; fileGhost = g; invalidate(); }
 });
-timeline.addEventListener("dragleave", () => { st.dropRow = null; invalidate(); });
+timeline.addEventListener("dragleave", () => { st.dropRow = null; fileGhost = null; invalidate(); });
 timeline.addEventListener("drop", (ev) => {
   ev.preventDefault();
   st.dropRow = null;
+  fileGhost = null;
   invalidate();
   const d = dropTarget(ev);
   const blob = ev.dataTransfer?.getData("application/x-daw-blob");
   if (blob && canEdit()) {
     const a = media.get(blob);
     if (!a) return;
-    const t = d.trackId ?? model.addTrack(media.name(blob) ?? "Audio");
-    model.addClip({ track: t, tick: d.tick, blob, frames: a.frames, name: media.name(blob) ?? "Audio" });
+    const name = media.name(blob) || ev.dataTransfer?.getData("application/x-daw-name") || "Audio";
+    const t = d.trackId ?? model.addTrack(name);
+    model.addClip({ track: t, tick: d.tick, blob, frames: a.frames, name });
     return;
   }
   importAt(Array.from(ev.dataTransfer?.files ?? []), d.trackId, d.tick);

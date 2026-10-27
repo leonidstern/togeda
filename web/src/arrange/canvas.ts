@@ -38,6 +38,8 @@ export type Scene = {
   ghosts: { row: number; s: number; e: number; color: string }[];
   accent: string;
   dropRow: number | null;
+  /** While moving or trimming (C3): a line at the edge that snaps and a tag with where it is. */
+  guide: { tick: number; row: number; text: string } | null;
 };
 export type View = { pxPerTick: number; scrollTick: number; scrollY: number; width: number; height: number };
 export type Hit =
@@ -189,7 +191,8 @@ export class ArrangeCanvas {
       this.drawClip(c, clip, r, x0, x1, view);
     }
     for (const g of scene.ghosts) {
-      const r = scene.rows[g.row];
+      // Past the last row: a drop that makes a new track.
+      const r = scene.rows[g.row] ?? (g.row === scene.rows.length ? { y: below, h: 64 } : null);
       if (!r) continue;
       p.setStyle(ck.PaintStyle.Stroke);
       p.setStrokeWidth(2);
@@ -199,6 +202,19 @@ export class ArrangeCanvas {
       c.drawRRect(ck.RRectXY(ck.LTRBRect(this.x(view, g.s), r.y + 3, this.x(view, g.e), r.y + r.h - 3), 5, 5), p);
       p.setPathEffect(null);
       dash.delete();
+    }
+    p.setStyle(ck.PaintStyle.Fill);
+    const g = scene.guide, gr = g && scene.rows[g.row];
+    if (g && gr) {
+      const x = Math.round(this.x(view, g.tick)) + 0.5;
+      p.setColor(hex(ck, scene.accent, 0.9));
+      c.drawRect(ck.XYWHRect(x - 0.5, visibleTop, 1, visibleBottom - visibleTop), p);
+      const tw = this.width(g.text, this.smallFont) + 12;
+      const tx = Math.max(2, Math.min(w - tw - 2, x + 4)), ty = Math.max(visibleTop + 2, gr.y - 16);
+      p.setColor(hex(ck, C.ink, 0.92));
+      c.drawRRect(ck.RRectXY(ck.XYWHRect(tx, ty, tw, 15), 4, 4), p);
+      p.setColor(hex(ck, C.text));
+      c.drawText(g.text, tx + 6, ty + 11, p, this.smallFont);
     }
     c.restore();
   }
@@ -286,14 +302,16 @@ export class ArrangeCanvas {
       }
       c.restore();
     }
+    // The name stays at the visible left edge when the clip starts offscreen (C2).
+    const nx = Math.max(x0, 0);
     if (head) {
       p.setColor(clip.pending ? hex(ck, C.ctl) : hex(ck, clip.color, clip.muted ? 0.35 : 1));
       c.drawRect(ck.LTRBRect(x0, y0, x1, y0 + head), p);
       p.setColor(hex(ck, clip.pending || clip.muted ? C.text : C.ink));
-      this.text(c, clip.pending ? `Waiting for audio · ${clip.name}` : clip.name, x0 + 6, y0 + 11, x1 - x0 - 12, this.smallFont);
+      this.text(c, clip.pending ? `Waiting for audio · ${clip.name}` : clip.name, nx + 6, y0 + 11, x1 - nx - 12, this.smallFont);
     } else if (!clip.highlights?.length) {
       p.setColor(hex(ck, C.text, 0.75));
-      this.text(c, clip.name, x0 + 6, y0 + 12, x1 - x0 - 12, this.font);
+      this.text(c, clip.name, nx + 6, y0 + 12, x1 - nx - 12, this.font);
     }
     for (const h of clip.highlights ?? []) {
       const hx = Math.max(x0, this.x(view, h.s)) + 4;
