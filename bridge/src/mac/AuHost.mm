@@ -13,6 +13,7 @@
 #import <AudioUnit/AUCocoaUIView.h>
 #import <CoreAudioKit/CoreAudioKit.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdio>
@@ -73,6 +74,24 @@ std::string idOf(const AudioComponentDescription& d) {
     return "AU:" + fourcc(d.componentType) + ":" + fourcc(d.componentSubType) + ":" + fourcc(d.componentManufacturer);
 }
 std::string utf8(NSString* s) { return s ? std::string(s.UTF8String) : std::string(); }
+
+/** Version 2 units give a unit kind and leave the name to the host. */
+std::string unitName(AudioUnitParameterUnit u) {
+    switch (u) {
+        case kAudioUnitParameterUnit_Hertz: return "Hz";
+        case kAudioUnitParameterUnit_Decibels: return "dB";
+        case kAudioUnitParameterUnit_Seconds: return "s";
+        case kAudioUnitParameterUnit_Milliseconds: return "ms";
+        case kAudioUnitParameterUnit_Percent: return "%";
+        case kAudioUnitParameterUnit_Cents: return "cents";
+        case kAudioUnitParameterUnit_Degrees: return "°";
+        case kAudioUnitParameterUnit_BPM: return "BPM";
+        case kAudioUnitParameterUnit_Beats: return "beats";
+        case kAudioUnitParameterUnit_Octaves: return "oct";
+        case kAudioUnitParameterUnit_Ratio: return ":1";
+        default: return "";
+    }
+}
 
 }  // namespace
 
@@ -234,8 +253,15 @@ public:
             pi.index = int(i);
             pi.id = std::to_string(p.address);
             pi.name = utf8(p.displayName);
-            pi.unit = utf8(p.unitName);
+            pi.unit = p.unitName.length ? utf8(p.unitName) : unitName(p.unit);
             paramValue(int(i), pi.value, pi.text);
+            // Version 3 parameters don't carry a default; version 2 units say it here.
+            AudioUnitParameterInfo info = {};
+            UInt32 size = sizeof info;
+            const double range = p.maxValue - p.minValue;
+            if (range > 0 && AudioUnitGetProperty(unit_.audioUnit, kAudioUnitProperty_ParameterInfo, kAudioUnitScope_Global,
+                                                  AudioUnitElement(p.address), &info, &size) == noErr)
+                pi.def = float(std::clamp((double(info.defaultValue) - p.minValue) / range, 0.0, 1.0));
             if (p.valueStrings.count) pi.steps = int(p.valueStrings.count);
             else if (p.unit == kAudioUnitParameterUnit_Boolean) pi.steps = 2;
             else if (p.unit == kAudioUnitParameterUnit_Indexed) pi.steps = int(p.maxValue - p.minValue) + 1;
@@ -258,7 +284,7 @@ public:
             char buf[64];
             std::snprintf(buf, sizeof buf, "%.3g", double(p.value));
             text = buf;
-            if (p.unitName.length) text += " " + utf8(p.unitName);
+            if (const std::string u = p.unitName.length ? utf8(p.unitName) : unitName(p.unit); !u.empty()) text += " " + u;
         }
         return true;
     }
@@ -398,6 +424,7 @@ public:
                 p.vendor = utf8(c.manufacturerName);
                 p.version = utf8(c.versionString);
                 p.category = type == kAudioUnitType_Effect ? "Effect" : "Music Effect";
+                for (NSString* tag in c.allTagNames) p.tags += (p.tags.empty() ? "" : "|") + utf8(tag);
                 out.push_back(p);
             }
         }

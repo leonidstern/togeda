@@ -98,7 +98,19 @@ await sleep(400);
 const loud = await peak();
 const gainKey = await page.evaluate((id) => __arrange.model.tracks().find((t) => t.id === id).fx[1].key, drums);
 await page.click(`[data-fx-slot="${gainKey}"] .nm`);
-ok("parameters load", await until(() => document.querySelectorAll(".fx-p").length > 0));
+ok("parameters load", await until(() => document.querySelectorAll(".fx-k [role=slider]").length > 0));
+// The wheel over a knob moves it without a click first (as in Live), and the
+// plug-in's own text for the new value comes back.
+const knob = page.locator(`[data-fx-slot="${gainKey}"] .fx-k [role=slider]`).first();
+const before = await knob.getAttribute("aria-valuetext");
+await knob.hover();
+await page.mouse.wheel(0, -120);
+ok("the wheel turns a knob and shows the plug-in's text", await until((args) => {
+  const el = document.querySelector(`[data-fx-slot="${args.key}"] .fx-k [role=slider]`);
+  return el && el.getAttribute("aria-valuetext") !== args.before;
+}, { key: gainKey, before }), `${before} -> ${await knob.getAttribute("aria-valuetext")}`);
+if (SHOTS) await page.screenshot({ path: join(SHOTS, "plugins-knobs.png") });
+await sleep(600); // the wheel move is written to the project 400 ms after the last notch
 await page.evaluate((args) => __arrange.bridge.setParam(args.id, args.key, 0, 0), { id: drums, key: gainKey });
 await sleep(800);
 const quiet = await peak();
