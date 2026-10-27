@@ -11,7 +11,7 @@ import { Button, Dialog, DialogTrigger, Menu, MenuItem, MenuTrigger, Popover } f
 import { cx, fieldClass, Push } from "../../ui/kit";
 import type { Param, PluginInfo, SlotStatus } from "../bridge/client";
 import { macroValue, newId, type FxRack, type FxSlot, type Track } from "../model";
-import { keyLabel } from "../keys";
+import { isMac, keyLabel } from "../keys";
 import { Knob } from "./Knob";
 import { FxPicture } from "./FxPicture";
 import { kindOf, picture, shortName } from "./pluginPicture";
@@ -27,7 +27,20 @@ const STATUS: Record<string, string> = {
 const dot = (on: boolean, warn = false) => <span className={cx("size-[7px] rounded-full flex-none", warn ? "bg-yellow" : on ? "bg-green" : "bg-text3")} />;
 
 /** Togeda Bridge's state and what to do about it: the Track View header and Places. */
-export function BridgeStatus() {
+// Where to get Togeda Bridge (docs/guide/02-togeda-bridge.md): said on the
+// page, not only in the guide (I1).
+const BRIDGE_ZIP = `https://togeda-bridge.pages.dev/Togeda-Bridge-${isMac ? "macos" : "windows"}.zip`;
+const linkCls = "text-accent hover:underline whitespace-nowrap";
+function GetBridge({ short = false }: { short?: boolean }) {
+  return <a href={BRIDGE_ZIP} target="_blank" rel="noopener" className={linkCls}>{short ? "Get Togeda Bridge" : `Download Togeda Bridge for ${isMac ? "Mac" : "Windows"}`}</a>;
+}
+
+/**
+ * Togeda Bridge's state with what to do next. `quiet`: nothing here needs it
+ * yet (no track selected), so Connect isn't the blue button. `stacked`: a
+ * narrow panel, with a line on what Bridge is.
+ */
+export function BridgeStatus({ quiet = false, stacked = false }: { quiet?: boolean; stacked?: boolean }) {
   const { bridge: b } = useApp();
   const [code, setCode] = useState("");
   const pair = () => { if (code.replace(/\D/g, "").length === 6) void b.pair(code); };
@@ -45,10 +58,19 @@ export function BridgeStatus() {
       </span>
     );
   }
+  const status = <span className="flex items-center gap-2 min-w-0">{dot(false)}<span className={stacked ? "" : "truncate"} data-info={b.message}>{b.message || "Togeda Bridge isn't running"}</span></span>;
+  const connect = <Push small primary={!quiet} data-fx="connect" onPress={() => void b.connect()}>Connect to Togeda Bridge</Push>;
+  if (stacked) {
+    return (
+      <span className="flex flex-col items-start gap-2 text-[12px] text-text2">
+        <span className="leading-[1.4]">Togeda Bridge is a small app that runs your Audio Unit, VST3 and CLAP plug-ins next to the browser.</span>
+        {status}{connect}<GetBridge />
+      </span>
+    );
+  }
   return (
     <span className="flex items-center gap-2 text-[12px] text-text2 min-w-0">
-      {dot(false)}<span className="truncate" data-info={b.message}>{b.message || "Togeda Bridge isn't running"}</span>
-      <Push small primary data-fx="connect" onPress={() => void b.connect()}>Connect to Togeda Bridge</Push>
+      {status}{connect}<GetBridge short />
     </span>
   );
 }

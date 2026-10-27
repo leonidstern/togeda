@@ -10,8 +10,10 @@ import { dragEnded, dragStarted } from "../drags";
 
 const PAUSE_MS = 500;
 
-export function ScrubField({ id, label, value, digits, min, max, step, fine, perPx, dragStep, format, parse: read, disabled, className, onSet, onLive }: {
+export function ScrubField({ id, label, info, value, digits, min, max, step, fine, perPx, dragStep, format, parse: read, disabled, className, onSet, onLive }: {
   id: string; label: string; value: number; digits: number; min: number; max: number;
+  /** The info bar's words for it, with the value and its unit (else the label). */
+  info?: string;
   /** Per arrow press or wheel notch; Shift uses `fine`. A drag moves `perPx` (step/2) per pixel. */
   step: number; fine: number; perPx?: number;
   /** A drag lands on multiples of this (Shift: `fine`); by default on `fine`. */
@@ -77,7 +79,7 @@ export function ScrubField({ id, label, value, digits, min, max, step, fine, per
   useEffect(() => () => { clearTimeout(timer.current); flush(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
-    <input id={id} ref={ref} aria-label={label} disabled={disabled} inputMode="decimal" className={className}
+    <input id={id} ref={ref} aria-label={label} data-info={info} disabled={disabled} inputMode="decimal" className={className}
       value={text ?? fmt(live ?? value)}
       style={{ cursor: document.activeElement === ref.current ? "text" : "ns-resize" }}
       onPointerDown={(ev) => {

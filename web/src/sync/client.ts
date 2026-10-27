@@ -309,7 +309,8 @@ export async function openProject<P extends { colorIdx: number }>(
     const n = unacked();
     if (syncProblem) return syncProblem;
     // Short enough to show in full under the project name.
-    if (n > 0) return netState === "online" ? `Saving ${n} change${n === 1 ? "" : "s"}…` : `${n} unsaved change${n === 1 ? "" : "s"}`;
+    // Offline stays said after an edit (I6): the changes wait in this browser.
+    if (n > 0) return netState === "online" ? `Saving ${n} change${n === 1 ? "" : "s"}…` : `${netState === "offline" ? "Offline · " : ""}${n} unsaved change${n === 1 ? "" : "s"}`;
     if (netState === "online") return canEdit ? "Saved" : "View only";
     return netState === "offline" ? "Offline" : "Connecting…";
   }

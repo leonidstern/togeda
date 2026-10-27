@@ -41,6 +41,7 @@ export function ViewSwitch() {
     <Seg role="group" aria-label="View" className="flex-none !h-5 !p-px !rounded-[3px]">
       {(["arrange", "session"] as const).map((v) => (
         <Button key={v} id={`view-${v}`} aria-pressed={st.view === v} className={cx(segItem, "!h-[18px] px-2 text-[11px] rounded-[2px]", st.view === v ? segOn : "text-text2")}
+          data-info={v === "arrange" ? "Arrangement: the song on a timeline (Tab switches)." : "Session: clips to launch in any order (Tab switches)."}
           onPress={() => act.setView(v)}><span className="lbl">{v === "arrange" ? "Arrangement" : "Session"}</span></Button>
       ))}
     </Seg>
@@ -420,6 +421,7 @@ export function Activator({ c, className }: { c: Col; className?: string }) {
   const on = !c.t.mute;
   return (
     <ToggleButton data-activator={c.id} data-mute={c.id} isSelected={on} isDisabled={!canEdit()} aria-label={`${c.name} on`} onChange={() => act.mute(c.id)}
+      data-info={on ? `${c.name} is on (track ${c.label}). Click to turn it off.` : `${c.name} is off (muted). Click to turn it on.`}
       className={cx("h-[22px] rounded-[1px] border-0 text-[12px] font-medium tabular-nums disabled:opacity-60", className)}
       style={on ? { background: ACTIVE, color: "var(--color-ink)" } : { background: "var(--color-seg)", color: "var(--color-text3)" }}>
       <span className="lbl">{c.label}</span>
@@ -441,12 +443,14 @@ const box = "h-[22px] w-full rounded-[1px] border-0 bg-lane text-text text-[11px
 /** `at` keeps the ids apart: "s" in the Session mixer, "h" in the arrangement's headers. */
 export function VolumeBox({ id, db, name, at = "s", className }: { id: string; db: number; name: string; at?: string; className?: string }) {
   const { act, canEdit } = useApp();
-  return <ScrubField id={`${at}vol-${id}`} label={`Volume ${name}`} value={Math.max(-60, Math.min(6, db))} digits={1} min={-60} max={6} step={1} fine={0.1}
+  const v = Math.max(-60, Math.min(6, db));
+  // The box shows the number only; the info bar says what it is, with its unit (I4).
+  return <ScrubField id={`${at}vol-${id}`} label={`Volume ${name}`} info={`${name} volume: ${v <= -60 ? "off (-inf dB)" : `${v.toFixed(1)} dB`}. Drag or scroll to change it, double-click to type.`} value={Math.max(-60, Math.min(6, db))} digits={1} min={-60} max={6} step={1} fine={0.1}
     format={fmtVol} parse={parseVol} disabled={!canEdit()} className={cx(box, className)} onSet={(v) => act.volume(id, v, true)} />;
 }
 export function PanBox({ id, pan, name, at = "s", className }: { id: string; pan: number; name: string; at?: string; className?: string }) {
   const { act, canEdit } = useApp();
-  return <ScrubField id={`${at}pan-${id}`} label={`Pan ${name}`} value={pan} digits={2} min={-1} max={1} step={0.04} fine={0.02} perPx={0.01}
+  return <ScrubField id={`${at}pan-${id}`} label={`Pan ${name}`} info={`${name} pan: ${Math.abs(pan) < 0.005 ? "center" : `${Math.round(Math.abs(pan) * 50)} ${pan < 0 ? "left" : "right"}`}. Drag or scroll to change it, double-click to type.`} value={pan} digits={2} min={-1} max={1} step={0.04} fine={0.02} perPx={0.01}
     format={fmtPan} parse={parsePan} disabled={!canEdit()} className={cx(box, className)} onSet={(v) => act.pan(id, v, true)} />;
 }
 function SendBox({ t, ret, letter }: { t: Track; ret: Track; letter: string }) {
@@ -464,7 +468,7 @@ function SendBox({ t, ret, letter }: { t: Track; ret: Track; letter: string }) {
 /** The meter's two bars; the frame loop fills `b` ([data-meter], main.tsx). */
 export function Meter({ id, className }: { id: string; className?: string }) {
   return (
-    <div className={cx("flex gap-px", className)} data-meter={id} aria-hidden="true">
+    <div className={cx("flex gap-px", className)} data-meter={id} aria-hidden="true" data-info="Level meter: how loud it plays now.">
       {[0, 1].map((i) => <i key={i} className="flex-1 bg-[#111] relative overflow-hidden"><b className="absolute inset-x-0 bottom-0 bg-green" /></i>)}
     </div>
   );

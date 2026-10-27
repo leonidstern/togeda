@@ -117,7 +117,7 @@ function Detail() {
             {track && <span className="flex items-center gap-[7px] font-medium text-[13px] min-w-0"><span className="size-[9px] rounded-[3px] flex-none" style={{ background: color }} /><span className="truncate">{track.name}</span></span>}
             {track && <span className="text-text2 text-[12px] whitespace-nowrap">{track.fx.length} plug-in{track.fx.length === 1 ? "" : "s"}{chain ? ` · latency ${((chain.latency / 48000) * 1000).toFixed(1)} ms` : ""}</span>}
             <span className="flex-1" />
-            <BridgeStatus />
+            <BridgeStatus quiet={!track && st.selectedTrack !== "master"} />
           </>
         )}
         {/* Hiding it gives the timeline the room; the shortcut is on the button, not only in a tip (U4). */}

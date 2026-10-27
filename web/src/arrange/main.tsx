@@ -437,7 +437,7 @@ function buildScene(): Scene {
   return {
     rows, clips: out, ticksPerBeat: (PPQ * 4) / model.sig()[1], ticksPerBar: model.ticksPerBar(),
     markers: model.markers(), loop: st.loop, playhead: playheadTick(), others: playheads, cursors, ghosts,
-    accent: myColor(), dropRow: st.dropRow, guide: dragGuide(out),
+    accent: myColor(), dropRow: st.dropRow, selectedRow: rows.find((r) => r.kind !== "lane" && r.trackId === st.selectedTrack)?.key ?? null, guide: dragGuide(out),
     recording: rec.on && rowOf.has(rec.track) ? { row: rowOf.get(rec.track)!, s: rec.tick0 } : null,
   };
 }
@@ -651,9 +651,16 @@ sync.onChange((w) => {
   else if (w.presence) { dirtyPresence = true; invalidate(false); }
   if (w.status && !w.doc) ui.bump(); // save and connection status in the toolbar
 });
-media.onImportFailed((name, error) => toast(/quota|storage/i.test(error)
-  ? `Couldn't add ${name}: this browser has no more storage space for audio`
-  : `Couldn't add ${name}: ${error}`));
+// The engine's reasons (engine/src/media/decode.cpp) in plain words, with the formats it reads (I3).
+const FORMATS = "WAV, AIFF, FLAC, MP3, OGG or M4A";
+const importReason = (error: string) =>
+  /quota|storage/i.test(error) ? "this browser has no more storage space for audio"
+  : error === "unsupported format" ? `it isn't a ${FORMATS} file, or it's damaged`
+  : /corrupt/.test(error) ? "the file is damaged, or its audio is encoded in a way Togeda can't read"
+  : /rate or channel/.test(error) ? "its sample rate or number of channels isn't supported"
+  : /2 GB/.test(error) ? "it's larger than 2 GB"
+  : error;
+media.onImportFailed((name, error) => toast(`Couldn't add ${name}: ${importReason(error)}`));
 media.onReady((hash) => {
   if (pendingPreview?.hash === hash && media.get(hash)) {
     const p = pendingPreview;
@@ -672,6 +679,14 @@ function play() {
   engine.play(model.ticksToFrames(st.stopTick));
   followPaused = false;
   invalidate(false);
+  // Play in a project with no audio yet says why it's quiet (I6).
+  if (!model.clips().some((c) => c.blob) && !sessionData.clips().length) toast("Nothing to play yet: drag audio files onto a track, use Import…, or Load Demo Song.");
+}
+// Scrolling away while playing stops Follow (as in Live): said once, so it isn't a mystery (I6).
+let followTold = false;
+function pauseFollow() {
+  if (!followPaused && !followTold) { followTold = true; toast("Follow is paused while you look around. Scroll back to the playhead and it follows again."); }
+  followPaused = true;
 }
 let launchSeen = 0, launchSent = "";
 /** Launched clips each frame: more loop passes for the engine, the arrangement loop, presence and the grid's play states. */
@@ -927,13 +942,31 @@ function describeEdit(a: ReturnType<typeof editSnapshot>, b: ReturnType<typeof e
     changed: [...y.keys()].filter((k) => x.has(k) && x.get(k) !== y.get(k)).length,
   });
   const t = diff(a.tracks, b.tracks), c = diff(a.clips, b.clips);
+  // What changed on the clips or tracks, by name when it's one, as Live's
+  // "Undo Move Clip" (I5): "Bass moved", "3 clips: fades".
+  const what = (x: Map<string, string>, y: Map<string, string>, words: Record<string, string>) => {
+    const ids = [...y.keys()].filter((k) => x.has(k) && x.get(k) !== y.get(k));
+    const found = new Set<string>();
+    for (const id of ids) {
+      const p = JSON.parse(x.get(id)!), q = JSON.parse(y.get(id)!);
+      for (const k of Object.keys(q)) if (JSON.stringify(p[k]) !== JSON.stringify(q[k])) found.add(words[k] ?? "changed");
+      if (p.span && q.span && (p.span.s !== q.span.s || p.span.t !== q.span.t)) found.add("moved");
+      if (p.span && q.span && (p.span.n !== q.span.n || p.span.o !== q.span.o)) found.add("trimmed");
+    }
+    found.delete("span");
+    const verbs = [...found].join(" and ") || "changed";
+    return ids.length === 1 ? `${JSON.parse(y.get(ids[0])!).name} ${verbs}` : `${ids.length} ${words.$}: ${verbs}`;
+  };
   const parts: string[] = [];
   if (t.added) parts.push(`${count(t.added, "track")} back`);
   if (t.removed) parts.push(`${count(t.removed, "track")} removed`);
   if (c.added) parts.push(`${count(c.added, "clip")} back`);
   if (c.removed) parts.push(`${count(c.removed, "clip")} removed`);
-  if (c.changed) parts.push(`${count(c.changed, "clip")} changed`);
-  if (t.changed && !t.added && !t.removed) parts.push(`${count(t.changed, "track")} changed`);
+  if (c.changed) parts.push(what(a.clips, b.clips, { $: "clips", span: "span", name: "renamed", gainDb: "gain changed", fades: "fades changed",
+    warp: "warp changed", wb: "warp changed", wm: "warp markers changed", lane: "moved to another take", ch: "channel changed" }));
+  if (t.changed && !t.added && !t.removed) parts.push(what(a.tracks, b.tracks, { $: "tracks", name: "renamed", color: "color changed",
+    volumeDb: "volume changed", pan: "pan changed", mute: "turned on or off", lanes: "takes changed", comp: "take choice changed",
+    fx: "plug-ins changed", racks: "racks changed", sends: "sends changed", out: "output changed", input: "input changed" }));
   if (a.bpm !== b.bpm) parts.push(`tempo ${b.bpm} BPM`);
   if (a.markers !== b.markers) parts.push("sections changed");
   if (a.files !== b.files && !parts.length) parts.push("Project Audio changed");
@@ -1090,7 +1123,7 @@ canvasEl.addEventListener("pointermove", (ev) => {
   if (drag?.kind === "pan") {
     st.scrollTick = Math.max(0, drag.scrollTick - (x - drag.x0) / st.pxPerTick);
     scrollYTo(drag.scrollY - (y - drag.y0));
-    if (engine.playing()) followPaused = true;
+    if (engine.playing()) pauseFollow();
     return;
   }
   if (drag?.kind === "height") { drag.last = drag.h0 + y - drag.y0; setTrackHeight(drag.id, drag.last, false); return; }
@@ -1100,7 +1133,7 @@ canvasEl.addEventListener("pointermove", (ev) => {
     // The tick under the press stays under the pointer.
     st.pxPerTick = clampZoom(drag.px0 * Math.exp((y - drag.y0) * 0.012));
     st.scrollTick = Math.max(0, drag.tick - x / st.pxPerTick);
-    if (engine.playing()) followPaused = true;
+    if (engine.playing()) pauseFollow();
     invalidate(false);
     return;
   }
@@ -1414,7 +1447,7 @@ canvasEl.addEventListener("wheel", (ev) => {
   const dx = ev.shiftKey ? ev.deltaY : ev.deltaX;
   const dy = ev.shiftKey ? 0 : ev.deltaY;
   st.scrollTick = Math.max(0, st.scrollTick + dx / st.pxPerTick);
-  if (dx && engine.playing()) followPaused = true;
+  if (dx && engine.playing()) pauseFollow();
   scrollYBy(dy);
 }, { passive: false });
 // A control under the pointer that took the wheel (a pan knob, a value box) keeps it: the list doesn't scroll too.
@@ -1536,7 +1569,11 @@ function deleteSelection() {
   const t = fxTrack();
   if (t && st.fxSel.length) { model.removeUnits(t.id, st.fxSel); st.fxSel = []; ui.bump(); return; } // Track View's devices
   const ids = clipIds();
-  if (ids.length) { model.softDelete(ids); select([]); }
+  if (ids.length) {
+    const one = ids.length === 1 ? model.clips().find((c) => c.id === ids[0])?.name : null;
+    model.softDelete(ids); select([]);
+    toast(`Deleted ${one ?? `${ids.length} clips`}. ${keyLabel("Mod+Z")} brings ${ids.length === 1 ? "it" : "them"} back.`);
+  }
 }
 /** Pastes at `at` on `track`, keeping the copied clips' track layout below it (Logic, Live). */
 function paste(at = playheadTick(), track = st.selectedTrack) {

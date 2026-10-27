@@ -62,12 +62,13 @@
   --color-th-lane: #252527;
   --color-th-lane-line: #161617;
   --color-th-master: #242426;
-  --color-th-selected: #323236;
+  --color-th-selected: #3c3c41; /* clearly lighter than a header (#2a2a2c), as Live (I2) */
 
   /* Timeline canvas (canvas.ts) */
   --color-cv-track: #1c1c1e;
   --color-cv-lane: #18181a;
   --color-cv-master: #161617;
+  --color-cv-selected: #232326; /* the selected track's lane, as its header */
   --color-cv-drop: #24324a;
   --color-cv-bar: #2c2c2e;
   --color-cv-beat: #222224;

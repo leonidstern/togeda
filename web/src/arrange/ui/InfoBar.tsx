@@ -40,12 +40,18 @@ export function InfoBar() {
 
 const Dot = ({ c }: { c: string }) => <i className={cx("size-1.5 rounded-full flex-none", c)} />;
 
+const SYNC_INFO: Record<string, string> = {
+  saved: "Saved: your changes are on the server, and everyone in the project has them.",
+  offline: "Offline: your changes are kept in this browser and sent when you are back online.",
+  problem: "Your changes can't be saved right now: they are kept in this browser. Reload the page to try again.",
+};
+
 function SyncStatus() {
   const { sync } = useApp();
   const state = sync.statusState();
   const dot = state === "saved" ? "bg-green" : state === "offline" || state === "online" ? "bg-yellow" : state === "problem" ? "bg-red" : "bg-text3";
   return (
-    <span id="sync" data-state={state} className="flex items-center gap-[5px] whitespace-nowrap">
+    <span id="sync" data-state={state} data-info={SYNC_INFO[state] ?? "Sending your changes to the server…"} className="flex items-center gap-[5px] whitespace-nowrap">
       <Dot c={dot} /><span id="sync-text">{sync.statusText()}</span>
     </span>
   );

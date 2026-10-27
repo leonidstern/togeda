@@ -422,7 +422,7 @@ export function Browser() {
         <div className="flex-none px-3 pb-1.5">
           {bridge.state === "ready"
             ? <span className="flex items-center gap-[7px] text-[11px] text-text2"><span className="size-[7px] rounded-full bg-green" />Togeda Bridge connected · {bridge.plugins.length} plug-ins{bridge.scanning ? ", looking for more…" : ""}</span>
-            : <div className="flex flex-col gap-2 text-[12px]"><BridgeStatus /></div>}
+            : <div className="flex flex-col gap-2 text-[12px]"><BridgeStatus stacked /></div>}
         </div>
       )}
 
@@ -527,6 +527,10 @@ function Row({ item: i, selected, playing, onSelect, onAdd, onMenu, onDropFiles 
   return (
     <div id={`b-${i.key}`} role="option" aria-selected={selected} aria-expanded={i.toggle ? !!i.open : undefined}
       data-item={i.key} draggable={!!i.type}
+      // What a click, double-click or drag does with this row, in the info bar (I4).
+      data-info={[i.title, i.sub, i.len].filter(Boolean).join(" · ") + (i.go ? ". Click to open this project."
+        : i.toggle && !i.type ? ". Click the arrow to open or close it."
+        : i.type ? ". Drag it onto a track, or double-click to add it to the selected track." : "")}
       className={cx("flex-none flex items-center gap-2 rounded-md pr-2 cursor-default select-none", tall ? "h-10" : "h-ctl",
         i.indent ? "pl-[30px]" : i.toggle ? "pl-1" : "pl-2", selected ? "bg-accent text-white" : "hover:bg-white/5",
         over && i.dropTo !== null && "shadow-[inset_0_0_0_1px_var(--color-accent)] bg-accent/15")}
@@ -703,8 +707,12 @@ function useProjects(current: string) {
       ...group("Trash", list.trash, trashed),
     ] : []),
     async create() {
-      try { open((await api("/v1/projects", { method: "POST", body: { name: "Untitled project" }, schema: createdReply })).id); }
-      catch { setMessage("Could not make a project."); }
+      // Numbered, so new projects can be told apart in the list (I6).
+      const names = new Set(list ? list.mine.map((p) => p.name) : []);
+      let name = "Untitled project";
+      for (let n = 2; names.has(name); n++) name = `Untitled project ${n}`;
+      try { open((await api("/v1/projects", { method: "POST", body: { name }, schema: createdReply })).id); }
+      catch { setMessage("Couldn't make a project."); }
     },
     async signOut() { await signOut(); location.assign(homeUrl()); },
   };
@@ -718,7 +726,7 @@ function PlacesUnsupported() {
       <p className="m-0 text-[11px] leading-[1.4] text-text3">
         This browser can’t open folders on your computer. Connect Togeda Bridge and add folders there, or use Chrome or Edge. You can still drag files from Finder or Explorer onto a track or this panel.
       </p>
-      <BridgeStatus />
+      <BridgeStatus stacked />
     </div>
   );
 }

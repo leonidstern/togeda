@@ -41,6 +41,10 @@ Me** and **Trash**.
 - **Info bar** (bottom edge): says what the thing under the pointer does, and
   whether your changes are saved. Press **?** to hide or show it.
 
+Messages appear at the bottom of the window. One that says something went
+wrong stays until you choose **OK**. Undo and Redo say what they undid, such
+as "Undo: Bass moved".
+
 Togeda remembers where you were: a reload brings back the same view, zoom and
 scroll.
 

@@ -28,7 +28,9 @@ export function Toolbar() {
   const { sync, st, rec, act } = app;
   const collab = app.collab();
   const file = useRef<HTMLInputElement>(null);
-  const people: [string, { user: string; colorIdx: number }][] = [[sync.me, { user: sync.user, colorIdx: sync.colorIdx() }], ...app.others()];
+  // One avatar per person, however many tabs they have open (I4).
+  const people = ([[sync.me, { user: sync.user, colorIdx: sync.colorIdx() }], ...app.others()] as [string, { user: string; colorIdx: number }][])
+    .filter(([, p], i, all) => all.findIndex(([, q]) => q.user === p.user) === i);
   // A narrow window (half a 14-inch screen) can't fit the whole bar (U1, U2):
   // first the avatars stack to one, then the buttons on the right go, the
   // last first, into a More menu. Rechecked whenever the bar's width or what
@@ -71,7 +73,7 @@ export function Toolbar() {
         {/* Your other projects, as a breadcrumb over the name: the browser panel's Projects section (Leo 2026-10-27). */}
         <button type="button" id="all-projects" onClick={act.showProjects}
           className="border-0 bg-transparent p-0 text-left text-[11px] text-text2 hover:text-text whitespace-nowrap w-fit cursor-default">‹ Projects</button>
-        <span id="project-name" className="font-medium whitespace-nowrap overflow-hidden text-ellipsis">{app.projectName()}</span>
+        <span id="project-name" data-info={`${app.projectName()}: this project. Rename it from ‹ Projects (right-click it there).`} className="font-medium whitespace-nowrap overflow-hidden text-ellipsis">{app.projectName()}</span>
       </div>
       <Seg role="group" aria-label="Transport">
         <Tip text="Play (Space)"><Button id="play" aria-label="Play (Space)" className={cx(segBtn, "[&.on]:bg-sel [&.on]:shadow-[0_1px_1px_rgba(0,0,0,0.3)]")} onPress={act.play}>
