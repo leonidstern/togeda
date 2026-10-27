@@ -418,28 +418,53 @@ function frame() {
   $("#play").classList.toggle("on", playing);
   updateMeters();
   $("#header-rows").style.transform = `translateY(${-st.scrollY}px)`;
-  if (playing || drag || metersActive) invalidate(false);
+  if (playing || drag) invalidate(false);
+  else if (metersActive && !meterLoop) { meterLoop = true; requestAnimationFrame(meterFrame); }
 }
 
-let metersActive = false;
+let metersActive = false, meterLoop = false;
 const meterHold = new Map<string, number>();
+const meterShown = new Map<string, number>();
+let meterAt = 0;
+// The meter elements by track, found again only after the panels change.
+let meterEls: Map<string, { ms: HTMLElement[][]; bars: HTMLElement[][] }> | null = null;
+new MutationObserver(() => { meterEls = null; }).observe(document.body, { childList: true, subtree: true });
+function meterElements(id: string) {
+  if (!meterEls) {
+    meterEls = new Map();
+    const get = (k: string) => meterEls!.get(k) ?? meterEls!.set(k, { ms: [], bars: [] }).get(k)!;
+    for (const vol of document.querySelectorAll<HTMLElement>("[data-vol]")) get(vol.dataset.vol!).ms.push([...vol.querySelectorAll<HTMLElement>(".m")]); // the header and the Track View
+    for (const vm of document.querySelectorAll<HTMLElement>("[data-meter]")) get(vm.dataset.meter!).bars.push([...vm.querySelectorAll<HTMLElement>("b")]);
+  }
+  return meterEls.get(id);
+}
 function updateMeters() {
   metersActive = false;
+  const now = performance.now();
+  // Fall at 20 dB/s (PUX-125); the meter's scale is 66 dB.
+  const fall = (Math.min(100, now - meterAt) / 1000) * 20 * (100 / 66);
+  meterAt = now;
   const ids = [...model.allTracks().map((t) => t.id), "master"];
   for (const id of ids) {
     const peak = engine.peak(id === "master" ? null : id);
-    // Fall at 20 dB/s (PUX-125), roughly per frame.
-    const prev = Math.max(0, (meterHold.get(id) ?? 0) - 20 / 60);
-    const pct = Math.max(prev, meterPct(peak));
+    const pct = Math.max(Math.max(0, (meterHold.get(id) ?? 0) - fall), meterPct(peak));
     meterHold.set(id, pct);
     if (pct > 0) metersActive = true;
-    for (const vol of document.querySelectorAll(`[data-vol="${id}"]`)) { // the header and the Track View
-      const ms = vol.querySelectorAll<HTMLElement>(".m");
-      ms.forEach((m, i) => { m.style.width = `${Math.max(0, pct - i * 3)}%`; m.classList.toggle("hot", pct > 90); });
-    }
-    const vm = document.querySelector(`[data-meter="${id}"]`);
-    if (vm) vm.querySelectorAll<HTMLElement>("b").forEach((b, i) => { b.style.height = `${Math.max(0, pct - i * 3)}%`; });
+    const shown = Math.round(pct * 2) / 2;
+    if (meterShown.get(id) === shown && meterEls) continue;
+    meterShown.set(id, shown);
+    const els = meterElements(id);
+    if (!els) continue;
+    for (const ms of els.ms) ms.forEach((m, i) => { m.style.width = `${Math.max(0, shown - i * 3)}%`; m.classList.toggle("hot", shown > 90); });
+    for (const bars of els.bars) bars.forEach((b, i) => { b.style.height = `${Math.max(0, shown - i * 3)}%`; });
   }
+}
+/** After Stop the meters fall on their own frames, without redrawing the timeline. */
+function meterFrame() {
+  if (engine.playing() || drag) { meterLoop = false; return; }
+  updateMeters();
+  if (metersActive) requestAnimationFrame(meterFrame);
+  else meterLoop = false;
 }
 
 // Cold open (CD-84): every clip's audio, the visible ones and those nearest the playhead first.
