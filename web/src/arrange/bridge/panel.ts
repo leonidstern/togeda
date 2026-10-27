@@ -8,7 +8,7 @@
 // stats tick never replaces a slider mid-drag or a search box mid-word.
 
 import { newId, type FxParamInfo, type Model, type Track } from "../model";
-import type { BridgeClient, PluginInfo, SlotStatus } from "./client";
+import { LINKS, type BridgeClient, type PluginInfo, type SlotStatus } from "./client";
 
 export type PanelHost = {
   bridge: BridgeClient;
@@ -50,6 +50,7 @@ export function createPluginPanel(h: PanelHost) {
       const st = slotStatus(t, s.key);
       let note = "";
       if (b.state !== "ready") note = "Plays without it: Togeda Bridge isn't connected";
+      else if (b.noLink(t.id)) note = `Plays without it: Togeda runs plug-ins on ${LINKS} tracks at most`;
       else if (!st) note = "…";
       else if (st.status === "ok") note = st.warning ?? (st.latency ? `${((st.latency / 48000) * 1000).toFixed(1)} ms latency` : "");
       else note = st.status === "failed" ? `Didn't load: ${st.error ?? ""}` : STATUS[st.status] ?? st.status;
