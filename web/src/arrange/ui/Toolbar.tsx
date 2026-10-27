@@ -22,7 +22,7 @@ const segBtn = "w-9 h-seg border-0 rounded-[5px] text-text flex items-center jus
 export function Toolbar() {
   const app = useApp();
   useSignal(app.ui);
-  const { model, sync, st, rec, act } = app;
+  const { sync, st, rec, act } = app;
   const collab = app.collab();
   const file = useRef<HTMLInputElement>(null);
   const people: [string, { user: string; colorIdx: number }][] = [[sync.me, { user: sync.user, colorIdx: sync.colorIdx() }], ...app.others()];
@@ -68,7 +68,7 @@ export function Toolbar() {
         <span className="w-px h-4 bg-seg" />
         <label className="cap flex items-baseline gap-1 px-2 text-text2"><Tempo /><span className="text-[11px]">BPM</span></label>
         <span className="w-px h-4 bg-seg" />
-        <span id="sig" className="lbl px-2 font-semibold">{model.sig().join("/")}</span>
+        <Sig />
       </div>
       {/* A neutral pop-up button as on the Mac: blue is for what is on or selected. */}
       <label className="popup relative flex items-center gap-1.5 h-ctl rounded-md bg-ctl-raised pl-2 pr-1 shadow-[0_0.5px_1px_rgba(0,0,0,0.4),inset_0_0.5px_0_rgba(255,255,255,0.1)]">
@@ -133,6 +133,24 @@ function LoopField({ which }: { which: "start" | "length" }) {
           !L.on && "text-text2")}
         onSet={set} onLive={set} />
     </Tip>
+  );
+}
+
+/** Time signature, as Live's two fields: drag, wheel, arrows or type; the bars and the grid follow. */
+function Sig() {
+  const { model, act, canEdit } = useApp();
+  const [n, d] = model.sig();
+  const field = "w-[22px] border-0 bg-transparent text-text font-semibold text-[13px] outline-none";
+  return (
+    <span id="sig" className="cap flex items-baseline px-1.5">
+      <ScrubField id="sig-n" label="Beats per bar" value={n} digits={0} min={1} max={32} step={1} fine={1} perPx={0.15} disabled={!canEdit()}
+        className={cx(field, "text-right")} onSet={(v) => act.setSig(v, d)} />
+      <span className="text-text2 px-0.5">/</span>
+      {/* The beat's note value: 1, 2, 4, 8, 16 or 32 (stepped as a power of two). */}
+      <ScrubField id="sig-d" label="Beat note value" value={Math.log2(d)} digits={0} min={0} max={5} step={1} fine={1} perPx={0.05} disabled={!canEdit()}
+        format={(v) => String(2 ** Math.round(v))} parse={(s) => { const x = Math.log2(Number(s)); return Number.isInteger(x) && x >= 0 && x <= 5 ? x : null; }}
+        className={cx(field, "text-left")} onSet={(v) => act.setSig(n, 2 ** Math.round(v))} />
+    </span>
   );
 }
 

@@ -206,6 +206,7 @@ const ctx: Ctx = {
     toggleClock() { st.clock = st.clock === "bars" ? "time" : "bars"; invalidate(false); },
     setSnap(v) { st.snap = v; ui.bump(); },
     setTempo,
+    setSig(n, d) { if (canEdit() && (n !== model.sig()[0] || d !== model.sig()[1])) model.setSig(n, d); else ui.bump(); },
     toggleSidebar() { st.sidebar = !st.sidebar; ui.bump(); },
     toggleMixer() { st.mixer = !st.mixer; invalidate(); },
     setDetail(view) { st.fx = view === "track"; st.mixer = false; showDetail(true); },

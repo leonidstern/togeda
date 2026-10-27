@@ -745,6 +745,11 @@ export class Model {
     return ids.map((x) => x.id);
   }
 
+  /** The time signature (n beats of 1/d). Clips keep their times; bars and the grid follow (as in Live). */
+  setSig(n: number, d: number) {
+    this.meta.set("sig", [Math.min(32, Math.max(1, Math.round(n))), d]);
+    this.doc.commit();
+  }
   setTempo(bpm: number) {
     this.meta.set("bpm", Math.min(999, Math.max(20, bpm)));
     this.doc.commit();
