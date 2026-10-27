@@ -157,7 +157,7 @@ export type Ctx = {
     drop(dt: DataTransfer, track: string | null, tick: number | null): boolean;
     selectClips(ids: string[]): void;
     /** Files dropped on the panel: into Project Audio, not onto the timeline. */
-    importOnly(files: File[]): void;
+    importOnly(files: File[], folder?: string | null): void;
     library(): { files: LibraryFile[] | null; error: string; loading: boolean };
     loadLibrary(): void;
     /** Save to Computer: the file as it came in. */

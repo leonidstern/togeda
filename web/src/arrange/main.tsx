@@ -221,7 +221,7 @@ const ctx: Ctx = {
     add: (type, data, track, tick) => void addItem(type, data, track ?? null, tick ?? null),
     drop: dropItem,
     selectClips(ids) { select(ids); },
-    importOnly(files) { void importOnly(files); },
+    importOnly(files, folder) { void importOnly(files, folder); },
     library: () => library,
     loadLibrary: () => void refreshLibrary(),
     save: (hash) => void saveFile(hash),
@@ -890,6 +890,7 @@ function editSnapshot() {
     tracks: new Map(model.allTracks().map((t) => [t.id, JSON.stringify(t)])),
     clips: new Map(model.clips().map((c) => [c.id, JSON.stringify(c)])),
     markers: JSON.stringify(model.markers()), bpm: model.bpm(),
+    files: JSON.stringify([model.files(), model.folders()]),
   };
 }
 function describeEdit(a: ReturnType<typeof editSnapshot>, b: ReturnType<typeof editSnapshot>): string {
@@ -909,6 +910,7 @@ function describeEdit(a: ReturnType<typeof editSnapshot>, b: ReturnType<typeof e
   if (t.changed && !t.added && !t.removed) parts.push(`${count(t.changed, "track")} changed`);
   if (a.bpm !== b.bpm) parts.push(`tempo ${b.bpm} BPM`);
   if (a.markers !== b.markers) parts.push("sections changed");
+  if (a.files !== b.files && !parts.length) parts.push("Project Audio changed");
   return parts.join(", ");
 }
 
@@ -2217,12 +2219,21 @@ function dropItem(dt: DataTransfer, track: string | null, tick: number | null): 
   return true;
 }
 
-async function importOnly(files: File[]) {
+// Every file this browser imports or records is listed in Project Audio for
+// everyone in the project (Leo 2026-10-27). Not committed here: the clip that
+// uses it, or importOnly, commits it in the same undo step.
+let importFolder: string | null = null;
+media.onAdded((m) => { if (canEdit() && !m.hash.startsWith("gen:")) model.addFile(m.hash, m.name, m.frames, importFolder, false); });
+
+async function importOnly(files: File[], folder: string | null = null) {
   if (!canEdit()) return;
   const audio = files.filter((f) => !/\.dawproject$/i.test(f.name));
   if (!audio.length) return;
-  const added = await media.importFiles(audio);
-  toast(added.length === 1 ? `Added ${added[0].name} to Project Audio` : `Added ${added.length} files to Project Audio`);
+  importFolder = folder;
+  const added = await media.importFiles(audio).finally(() => { importFolder = null; });
+  doc.commit();
+  const where = folder ? model.folders().find((f) => f.id === folder)?.name ?? "Project Audio" : "Project Audio";
+  toast(added.length === 1 ? `Added ${added[0].name} to ${where}` : `Added ${added.length} files to ${where}`);
   invalidate();
 }
 

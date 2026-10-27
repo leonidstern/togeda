@@ -129,6 +129,9 @@ export type Warp = { on: boolean; mode: WarpMode; transpose: number; formants: b
 /** Whether a clip plays warped: Warp on and its tempo known. */
 export const isWarped = (c: Pick<Clip, "warp" | "wb">): boolean => !!c.warp?.on && !!c.wb;
 export type Marker = { id: string; tick: number; name: string };
+/** A file in Project Audio, shared by everyone in the project; `folder` null is the top level. */
+export type ProjectFile = { hash: string; name: string; frames: number; folder: string | null; by: string; at: number; deleted: boolean };
+export type ProjectFolder = { id: string; name: string; pos: number };
 
 /**
  * An automation lane being written whole (automation.md AUT-10, AUT-11): the
@@ -172,12 +175,16 @@ export class Model {
   readonly clipMap: LoroMap;
   readonly markerMap: LoroMap;
   readonly meta: LoroMap;
+  readonly fileMap: LoroMap;
+  readonly folderMap: LoroMap;
 
   constructor(readonly doc: LoroDoc, readonly user: string) {
     this.tree = doc.getTree("structure");
     this.clipMap = doc.getMap("clips");
     this.markerMap = doc.getMap("markers");
     this.meta = doc.getMap("meta");
+    this.fileMap = doc.getMap("files");
+    this.folderMap = doc.getMap("folders");
   }
 
   // ---------- Reading ----------
@@ -315,6 +322,18 @@ export class Model {
     return out.sort((a, b) => a.ct - b.ct || (a.id < b.id ? -1 : 1));
   }
 
+  /** Every file listed in Project Audio, deleted ones too (marked). */
+  files(): ProjectFile[] {
+    return this.cached("files", () => this.fileMap.keys().flatMap((hash) => {
+      const f = peer.valid(peer.file, this.fileMap.get(hash), `file ${hash}`);
+      return f ? [{ hash, ...f, deleted: !!f.deleted }] : [];
+    }));
+  }
+  folders(): ProjectFolder[] {
+    return this.cached("folders", () => this.folderMap.keys()
+      .flatMap((id) => { const f = peer.valid(peer.folder, this.folderMap.get(id), `folder ${id}`); return f ? [{ id, ...f }] : []; })
+      .sort((a, b) => a.pos - b.pos || a.name.localeCompare(b.name)));
+  }
   markers(): Marker[] { return this.cached("markers", () => this.readMarkers()); }
   private readMarkers(): Marker[] {
     return this.markerMap.keys()
@@ -905,6 +924,44 @@ export class Model {
 
   softDelete(ids: string[]) {
     for (const id of ids) this.clip(id)?.set("deleted", { by: this.user, at: Date.now() });
+    this.doc.commit();
+  }
+
+  // ---------- Project Audio files and folders ----------
+
+  /** Lists an imported file for everyone; `commit` false lets the clip that uses it join the same undo step. */
+  addFile(hash: string, name: string, frames: number, folder: string | null = null, commit = true) {
+    const old = this.files().find((f) => f.hash === hash);
+    if (old && !old.deleted && (folder === null || old.folder === folder)) return;
+    this.fileMap.set(hash, { name: old && !old.deleted ? old.name : name, frames: Math.max(0, Math.round(frames)), folder: folder ?? (old && !old.deleted ? old.folder : null), by: this.user, at: Date.now() });
+    if (commit) this.doc.commit();
+  }
+  moveFiles(hashes: string[], folder: string | null) {
+    const all = this.files();
+    for (const h of hashes) { const f = all.find((x) => x.hash === h); if (f && f.folder !== folder) this.fileMap.set(h, { ...this.rawFile(f), folder }); }
+    this.doc.commit();
+  }
+  /** Takes files out of the list for everyone (undo brings them back). */
+  deleteFiles(hashes: string[]) {
+    const all = this.files();
+    for (const h of hashes) { const f = all.find((x) => x.hash === h); if (f) this.fileMap.set(h, { ...this.rawFile(f), deleted: true }); }
+    this.doc.commit();
+  }
+  private rawFile(f: ProjectFile) { return { name: f.name, frames: f.frames, folder: f.folder, by: f.by, at: f.at }; }
+  addFolder(name: string): string {
+    const id = newId();
+    this.folderMap.set(id, { name, pos: Math.max(0, ...this.folders().map((f) => f.pos + 1)) });
+    this.doc.commit();
+    return id;
+  }
+  renameFolder(id: string, name: string) {
+    const f = this.folders().find((x) => x.id === id);
+    if (f) { this.folderMap.set(id, { name, pos: f.pos }); this.doc.commit(); }
+  }
+  /** Removes a folder; its files go back to the top level. */
+  deleteFolder(id: string) {
+    for (const f of this.files()) if (f.folder === id) this.fileMap.set(f.hash, { ...this.rawFile(f), ...(f.deleted ? { deleted: true } : {}), folder: null });
+    this.folderMap.delete(id);
     this.doc.commit();
   }
 
