@@ -192,6 +192,7 @@ const ctx: Ctx = {
     stop() { if (rec.on) { void stopRecording(); return; } if (engine.playing()) st.stopTick = playheadTick(); stop(); },
     record() { void (rec.on ? stopRecording() : startRecording()); },
     toggleLoop,
+    setLoop(s, e) { if (e > s) { st.loop = { on: true, s: Math.max(0, s), e }; applyLoop(); ui.bump(); } },
     toggleClock() { st.clock = st.clock === "bars" ? "time" : "bars"; invalidate(false); },
     setSnap(v) { st.snap = v; ui.bump(); },
     setTempo,

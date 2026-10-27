@@ -5,4 +5,18 @@ export const dbToPos = (db: number) => (db <= -60 ? 0 : db >= 0 ? 0.8 + (Math.mi
 export const posToDb = (p: number) => (p <= 0.001 ? -60 : p >= 0.8 ? ((p - 0.8) / 0.2) * 6 : (p / 0.8 - 1) * 60);
 export const fmtDb = (db: number) => (db <= -60 ? "-inf dB" : `${db > 0 ? "+" : ""}${db.toFixed(1)} dB`);
 export const fmtPan = (p: number) => (Math.abs(p) < 0.005 ? "C" : `${p < 0 ? "L" : "R"}${Math.round(Math.abs(p) * 50)}`);
+/** Bars.beats.sixteenths: a position counts from 1.1.1, a length from 0.0.0 (as Live). */
+export function fmtBars(t: number, tpb: number, beat: number, length = false): string {
+  const o = length ? 0 : 1, bars = Math.floor(t / tpb), rest = t - bars * tpb;
+  const beats = Math.floor(rest / beat), six = Math.floor((rest - beats * beat) / (beat / 4));
+  return `${bars + o}.${beats + o}.${six + o}`;
+}
+/** Reads what fmtBars writes; missing parts count as their first value ("3" is bar 3). */
+export function parseBars(s: string, tpb: number, beat: number, length = false): number | null {
+  const parts = s.trim().split(/[.:\s]+/).map(Number);
+  if (!parts.length || parts.length > 3 || parts.some((n) => !Number.isFinite(n) || n < 0)) return null;
+  const o = length ? 0 : 1, [bar, b = o, six = o] = parts;
+  if (!length && (bar < 1 || b < 1 || six < 1)) return null;
+  return (bar - o) * tpb + (b - o) * beat + (six - o) * (beat / 4);
+}
 export const meterPct = (peak: number) => (peak <= 0.001 ? 0 : Math.max(0, Math.min(100, ((20 * Math.log10(peak) + 60) / 66) * 100)));
