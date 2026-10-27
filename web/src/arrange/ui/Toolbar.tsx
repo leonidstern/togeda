@@ -17,7 +17,7 @@ import { PPQ } from "../model";
 import { fmtBars, parseBars } from "../values";
 import { AudioMenu } from "./Audio";
 import { RECORDING } from "../features";
-import { BackToArrangement, LaunchQuantize, ViewSwitch } from "./Session";
+import { LaunchQuantize } from "./Session";
 
 const SNAP = [["bar", "Bar"], ["2", "1/2"], ["4", "1/4"], ["8", "1/8"], ["16", "1/16"], ["32", "1/32"], ["off", "Off"]].map(([id, label]) => ({ id, label }));
 const segBtn = "w-9 h-seg border-0 rounded-[5px] text-text flex items-center justify-center";
@@ -52,8 +52,8 @@ export function Toolbar() {
           <Icon name="record" />
         </Button></Tip>}
       </Seg>
-      {/* Captions under the loop fields: full words, no hover needed (Leo 2026-10-27). */}
-      <div className="flex flex-col gap-px">
+      {/* Captions under the loop fields: full words, no hover needed (Leo 2026-10-27). The loop is the arrangement's, so the Session View leaves it out. */}
+      <div className={cx("flex flex-col gap-px", st.view === "session" && "hidden")}>
       <Seg role="group" aria-label="Loop">
         <LoopField which="start" />
         <Tip text="Loop (L)"><ToggleButton id="loop" aria-label="Loop (L)" isSelected={st.loop.on} onChange={act.toggleLoop}
@@ -74,9 +74,7 @@ export function Toolbar() {
         <span className="w-px h-4 bg-seg" />
         <Sig />
       </div>
-      <ViewSwitch />
       <LaunchQuantize />
-      <BackToArrangement />
       {/* A neutral pop-up button as on the Mac: blue is for what is on or selected. Snap is the timeline's. */}
       {st.view !== "session" && <Select id="snap" className="flex-none" label="Snap value" value={st.snap} onChange={act.setSnap} options={SNAP}
         prefix={<span className="lbl text-text2 max-[1359px]:hidden">Snap</span>} />}

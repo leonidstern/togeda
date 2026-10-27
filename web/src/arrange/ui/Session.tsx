@@ -32,28 +32,31 @@ const CLIP_DRAG = "application/x-togeda-session-clip";
 
 type Col = { id: string; kind: "audio" | "return"; name: string; color: string; label: string; t: Track };
 
-// ---------- Toolbar ----------
+// ---------- Toolbar and info bar ----------
 
-/** Arrangement | Session, in the toolbar (Tab switches too). */
+/** Arrangement | Session, in the info bar (Tab switches too). */
 export function ViewSwitch() {
   const { st, act } = useApp();
   return (
-    <Seg role="group" aria-label="View" className="flex-none">
+    <Seg role="group" aria-label="View" className="flex-none !h-5 !p-px !rounded-[3px]">
       {(["arrange", "session"] as const).map((v) => (
-        <Button key={v} id={`view-${v}`} aria-pressed={st.view === v} className={cx(segItem, "text-[13px]", st.view === v && segOn)}
+        <Button key={v} id={`view-${v}`} aria-pressed={st.view === v} className={cx(segItem, "!h-[18px] px-2 text-[11px] rounded-[2px]", st.view === v ? segOn : "text-text2")}
           onPress={() => act.setView(v)}><span className="lbl">{v === "arrange" ? "Arrangement" : "Session"}</span></Button>
       ))}
     </Seg>
   );
 }
 
-/** While a launched clip keeps a track off the arrangement (Live's button, with its orange dot), in both views. */
-export function BackToArrangement() {
+/**
+ * While a launched clip keeps a track off the arrangement: Live's button with
+ * its orange dot, over the track headers and in the Main column's head.
+ */
+export function BackToArrangement({ className }: { className?: string }) {
   const { session } = useApp();
   if (!session.overriding()) return null;
   return (
-    <Button id="back-to-arrangement" onPress={session.backToArrangement}
-      className="flex-none h-ctl px-2.5 flex items-center gap-1.5 rounded-[2px] border-0 bg-ctl text-text text-[12px] font-medium hover:bg-sel">
+    <Button onPress={session.backToArrangement} data-back-to-arrangement
+      className={cx("flex-none h-[22px] px-2 flex items-center gap-1.5 rounded-[2px] border-0 bg-ctl text-text text-[12px] font-medium hover:bg-sel", className)}>
       <i className="size-[7px] rounded-full flex-none" style={{ background: ACTIVE }} aria-hidden="true" />
       <span className="lbl whitespace-nowrap">Back to Arrangement</span>
     </Button>
@@ -91,8 +94,10 @@ export function SessionView() {
         <div className="h-full min-w-full flex flex-col" style={{ width }}>
           <Row className="pt-1.5 pb-[3px]">
             {cols.map((c) => <ColumnHead key={c.id} c={c} />)}
-            <MainCell className="h-[26px] bg-head flex items-center px-2.5 text-[12px] font-medium"
-              onContextMenu={(ev) => { ev.preventDefault(); session.sceneMenu(null, ev.clientX, ev.clientY); }}>Main</MainCell>
+            <MainCell className="h-[26px] bg-head flex items-center gap-2 pl-2.5 text-[12px] font-medium"
+              onContextMenu={(ev) => { ev.preventDefault(); session.sceneMenu(null, ev.clientX, ev.clientY); }}>
+              {session.overriding() ? <BackToArrangement className="flex-1 min-w-0" /> : "Main"}
+            </MainCell>
           </Row>
           <div id="session-grid" role="grid" aria-label="Clip slots" className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden flex flex-col gap-[3px] pb-2"
             onPointerLeave={() => session.hover(null)}>
