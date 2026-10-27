@@ -487,7 +487,8 @@ function LiveFader({ id, db, name }: { id: string; db: number; name: string }) {
         onChange={(p) => act.volume(id, posToDb(p), false)} onChangeEnd={(p) => act.volume(id, posToDb(p), true)}>
         <SliderTrack className="relative h-full w-[26px] touch-none" onPointerDownCapture={drag} onDoubleClick={() => { if (canEdit()) act.volume(id, 0, true); }}>
           <Meter id={id} className="absolute right-0 inset-y-0 w-[12px] p-[2px] bg-[#111] shadow-[inset_0_0_0_1px_#000]" />
-          <SliderThumb className="left-0 w-[24px] h-3 outline-none data-focus-visible:outline-2 data-focus-visible:outline-accent/60">
+          {/* React Aria centres the thumb on its left edge, so left-1/2 keeps it inside the track. */}
+          <SliderThumb className="left-1/2 w-[24px] h-3 outline-none data-focus-visible:outline-2 data-focus-visible:outline-accent/60">
             <svg viewBox="0 0 24 12" className="block w-[24px] h-3" aria-hidden="true"><path d="M0 0.5 L9 6 L0 11.5Z" fill="var(--color-text)" /><path d="M9 6H24" stroke="var(--color-text)" strokeWidth="1" /></svg>
           </SliderThumb>
         </SliderTrack>
