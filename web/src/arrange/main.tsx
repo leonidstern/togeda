@@ -132,6 +132,8 @@ const ctx: Ctx = {
   collab: () => collab,
   rows: () => rows,
   canEdit, myColor, others, trackColor, personColor, fmtPos, audioState, fxTrouble, projectName, toast,
+  playhead: () => playheadTick(),
+  snap: (tick, free) => snap(tick, free),
   toasts: { listen(f) { toastListeners.add(f); return () => toastListeners.delete(f); } },
   exporting: () => exporting,
   commands,
@@ -145,6 +147,8 @@ const ctx: Ctx = {
     setTempo,
     toggleSidebar() { st.sidebar = !st.sidebar; ui.bump(); },
     toggleMixer() { st.mixer = !st.mixer; invalidate(); },
+    setDetail(view) { st.fx = view === "track"; st.mixer = false; invalidate(); },
+    locate: (tick) => locate(tick),
     toggleFx() { st.fx = !(st.fx && !st.mixer); st.mixer = false; invalidate(); },
     exportDialog,
     importFiles(files) { void importAt(files, null, 0); },
@@ -156,7 +160,7 @@ const ctx: Ctx = {
     arm(id) { if (!rec.on) { st.armed = st.armed === id ? null : id; invalidate(); } },
     audition: toggleAudition,
     openFx(id) { st.selectedTrack = id; st.fx = true; st.mixer = false; invalidate(); },
-    selectTrack(id) { st.selectedTrack = id; invalidate(); },
+    selectTrack(id) { st.selectedTrack = id; st.fx = true; invalidate(); }, // as in Live: a track header shows its devices
     rename(id, name) { if (canEdit()) model.setTrack(id, { name }); },
     volume: setVolume,
     pan: setPan,
@@ -394,8 +398,7 @@ function updateMeters() {
     const pct = Math.max(prev, meterPct(peak));
     meterHold.set(id, pct);
     if (pct > 0) metersActive = true;
-    const vol = document.querySelector(`[data-vol="${id}"]`);
-    if (vol) {
+    for (const vol of document.querySelectorAll(`[data-vol="${id}"]`)) { // the header and the Track View
       const ms = vol.querySelectorAll<HTMLElement>(".m");
       ms.forEach((m, i) => { m.style.width = `${Math.max(0, pct - i * 3)}%`; m.classList.toggle("hot", pct > 90); });
     }
@@ -570,6 +573,7 @@ canvasEl.addEventListener("pointerdown", (ev) => {
   } else if (!st.selection.includes(clip.key)) {
     st.selection = [clip.key];
   }
+  st.fx = false; // as in Live: a clip shows the Clip View
   sync.setPresence({ sel: st.selection });
   invalidate();
   if (!clip.editable || !canEdit()) return;
@@ -582,6 +586,12 @@ canvasEl.addEventListener("pointerdown", (ev) => {
   canvasEl.setPointerCapture(ev.pointerId);
 });
 canvasEl.addEventListener("mousedown", (ev) => { if (ev.button === 1) ev.preventDefault(); }); // no autoscroll
+
+/** Plays take `lane` in the section at `tick`. */
+function useTakeAt(trackId: string, lane: string, tick: number) {
+  const sec = model.sections().find((s) => tick >= s.start && tick < s.end);
+  if (sec && canEdit()) model.chooseTake(trackId, sec.key, lane);
+}
 
 function focusSection(trackId: string, tick: number) {
   const sec = model.sections().find((s) => tick >= s.start && tick < s.end);
@@ -710,7 +720,11 @@ canvasEl.addEventListener("pointerleave", () => sync.setPresence({ cursor: null 
 canvasEl.addEventListener("dblclick", (ev) => {
   const { x, y } = local(ev);
   const h = canvas.hit(scene, view(), x, y);
-  if (h.area !== "markers" || !canEdit()) return;
+  if (!canEdit()) return;
+  // A take lane: use this take in the section under the pointer (the Takes list left the bottom panel, Leo 2026-10-27).
+  const row = h.area === "lane" && h.row !== null ? rows[h.row] : null;
+  if (row?.kind === "lane" && row.laneId) { useTakeAt(row.trackId, row.laneId, h.tick); return; }
+  if (h.area !== "markers") return;
   const near = model.markers().find((m) => Math.abs((m.tick - h.tick) * st.pxPerTick) < 40 && h.tick >= m.tick);
   if (near) renameSection(near.id);
   else addSection(snap(h.tick));
@@ -942,6 +956,7 @@ commands.push(
   { id: "solo", label: "Solo Selected Track", group: "Tracks", keys: ["S"], run: () => { const t = selected(); if (t) toggleSolo(t.id); }, viewer: true },
   { id: "fold", label: "Show or Hide Takes", group: "Tracks", keys: ["U"], run: () => { const t = selected(); if (t) ctx.act.fold(t.id); }, viewer: true },
   { id: "mixer", label: "Mixer", group: "Tracks", keys: ["Alt+M"], run: () => ctx.act.toggleMixer(), viewer: true },
+  { id: "detail", label: "Clip View or Track View", group: "View", keys: ["Shift+Tab"], run: () => ctx.act.setDetail(st.fx && !st.mixer ? "clip" : "track"), viewer: true },
 
   { id: "zoom-in", label: "Zoom In", group: "View", keys: ["Mod+=", "="], run: () => zoomAt(size.w / 2, 1.5), viewer: true },
   { id: "zoom-out", label: "Zoom Out", group: "View", keys: ["Mod+-", "-"], run: () => zoomAt(size.w / 2, 1 / 1.5), viewer: true },
@@ -1016,12 +1031,25 @@ function canvasMenu(h: Hit): MenuEntry[] {
   const row = h.row !== null ? rows[h.row] : null;
   if (row && row.kind !== "master") st.selectedTrack = row.trackId;
   const ro = !canEdit();
+  const takeItems: MenuEntry[] = [];
+  if (row?.kind === "lane" && row.laneId) {
+    const t = model.tracks().find((x) => x.id === row.trackId);
+    const lane = t?.lanes.find((l) => l.id === row.laneId);
+    const sec = model.sections().find((s) => h.tick >= s.start && h.tick < s.end);
+    if (t && lane && sec) {
+      const where = sec.key === "all" ? "the Whole Song" : `“${sec.name}”`;
+      const inUse = model.compLane(t, sec.key) === lane.id;
+      takeItems.push({ id: "use-take", label: `Use ${lane.name} in ${where}`, checked: inUse, disabled: ro || inUse,
+        run: () => model.chooseTake(t.id, sec.key, lane.id) }, "-");
+    }
+  }
   if (h.clip) {
     if (!st.selection.includes(h.clip.key)) select([h.clip.key]);
     const one = h.clip.editable ? h.clip.clipId : null;
     const c = one ? model.clips().find((x) => x.id === one) : undefined;
     const at = snap(h.tick);
     return [
+      ...takeItems,
       cmd("cut"), cmd("copy"), cmd("paste"), cmd("duplicate"), cmd("delete"),
       "-",
       cmd("split"),
@@ -1036,6 +1064,7 @@ function canvasMenu(h: Hit): MenuEntry[] {
   const tick = snap(h.tick);
   const track = row?.kind === "track" ? row.trackId : null;
   return [
+    ...takeItems,
     cmd("paste", { label: "Paste Here", run: () => paste(tick, track ?? st.selectedTrack) }),
     cmd("select-all"),
     "-",

@@ -39,7 +39,7 @@ export type LocalState = {
   scrollY: number;
   sidebar: boolean;
   mixer: boolean;
-  fx: boolean;                               // bottom panel shows the plug-ins of the selected track
+  fx: boolean;                               // Detail View shows the selected track (Track View), else the clip
   clock: "bars" | "time";
   liveVol: Map<string, number>;              // fader drags: heard live, saved on release (ENG-113)
   livePan: Map<string, number>;
@@ -74,6 +74,10 @@ export type Ctx = {
   trackColor: (t: { color: number }) => string;
   personColor: (name: string) => string;
   fmtPos: (tick: number) => string;
+  /** The playhead, in ticks (moves while playing). */
+  playhead: () => number;
+  /** A tick on the arrangement's snap grid (free: no snapping). */
+  snap: (tick: number, free?: boolean) => number;
   audioState: (blob: string | null) => string;
   fxTrouble: (t: Track) => boolean;
   projectName: () => string;
@@ -85,6 +89,9 @@ export type Ctx = {
     play(): void; stop(): void; record(): void; toggleLoop(): void; toggleClock(): void;
     setSnap(v: string): void; setTempo(bpm: number): void;
     toggleSidebar(): void; toggleMixer(): void; toggleFx(): void; exportDialog(): void;
+    /** Detail View: the selected clip or the selected track (Shift+Tab). */
+    setDetail(view: "clip" | "track"): void;
+    locate(tick: number): void;
     importFiles(files: File[]): void; addTrack(): void; loadDemo(): void;
     fold(track: string): void; mute(track: string): void; solo(track: string): void; arm(track: string): void;
     audition(key: string): void; openFx(track: string): void; selectTrack(track: string): void;
