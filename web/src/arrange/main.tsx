@@ -14,7 +14,6 @@ import { createRoot } from "react-dom/client";
 import { api, devUser as savedDevUser, homeUrl, projectFromUrl } from "../account";
 import { openProject, openSnapshot } from "../sync/client";
 import { PEOPLE, TRACK } from "../palette";
-import { askConfirm } from "../ui/ask";
 import { signal } from "../ui/store";
 import { mountCollab, type Collab } from "./collab";
 import { SIZE } from "../ui/sizes";
@@ -22,6 +21,7 @@ import { ArrangeCanvas, RULER_H, type DrawClip, type Hit, type Row, type Scene, 
 import { Engine, dbToGain } from "./engine";
 import type { ExportContext } from "./export";
 import { importDawproject, type ImportReport } from "./dawproject/apply";
+import { dragEnded, dragging, dragStarted, fileDrag } from "./drags";
 import { Media, RATE } from "./media";
 import { MediaPipeline } from "../media";
 import { ScratchRecorder } from "../media/recorder";
@@ -83,6 +83,8 @@ const st: LocalState = {
   audition: null,
   takeFocus: null,
   folded: new Set<string>(),
+  heights: new Map<string, number>(),
+  detailHidden: (() => { try { return localStorage.getItem("daw.detailHidden") === "1"; } catch { return false; } })(),
   loop: { on: false, s: 0, e: 0 },
   stopTick: 0,
   snap: "16",
@@ -105,15 +107,20 @@ const st: LocalState = {
 let size = { w: 800, h: 400 };
 let rows: Row[] = [];
 let scene: Scene;
+let fileGhost: { row: number; s: number; e: number } | null = null;
 let drag: null | {
-  kind: "clips"; mode: "move" | "left" | "right"; x0: number; row0: number; tick0: number; copy: boolean;
+  kind: "clips"; mode: "move" | "left" | "right"; x0: number; y0: number; row0: number; tick0: number; copy: boolean;
   orig: Map<string, Span>; preview: Map<string, Span>; moved: boolean; primary: string;
 } | {
-  kind: "loop"; tick0: number; moved: boolean;
+  kind: "loop"; tick0: number; moved: boolean; loop0: LocalState["loop"];
+  at: number; move?: number; // where the press was (a click locates there); move: grabbed inside the loop, ticks from its start
 } | {
   kind: "pan"; x0: number; y0: number; scrollTick: number; scrollY: number; // Space+drag (hand)
 } | {
   kind: "marquee"; tick0: number; y0: number; base: string[]; moved: boolean; x0: number; free: boolean; // rubber band
+} | {
+  kind: "comp"; track: string; lane: string; tick0: number; s: number; e: number; moved: boolean; // swipe over a take
+  prev: Map<string, string | null>; // section → its choice before the swipe, for Esc
 } = null;
 let collab: Collab | null = null;
 let exporting: ExportContext | null = null;
@@ -127,7 +134,7 @@ const others = () => Object.entries(sync.presence.getAllStates()).filter(([k, v]
 const trackColor = (t: { color: number }) => TRACK[((t.color % 12) + 12) % 12];
 const canEdit = () => sync.canEdit();
 const projectName = () => collab?.info?.name ?? "Project";
-const rec = { on: false, saving: false, track: "", from: null as string | null };
+const rec = { on: false, saving: false, track: "", from: null as string | null, tick0: 0 };
 const commands: Command[] = []; // filled under "Commands" below; the panels read it
 
 // Browser panel state (see "Browser panel" below).
@@ -187,22 +194,24 @@ const ctx: Ctx = {
     setTempo,
     toggleSidebar() { st.sidebar = !st.sidebar; ui.bump(); },
     toggleMixer() { st.mixer = !st.mixer; invalidate(); },
-    setDetail(view) { st.fx = view === "track"; st.mixer = false; invalidate(); },
+    setDetail(view) { st.fx = view === "track"; st.mixer = false; showDetail(true); },
     locate: (tick) => locate(tick),
-    toggleFx() { st.fx = !(st.fx && !st.mixer); st.mixer = false; invalidate(); },
+    toggleFx() { st.fx = !(st.fx && !st.mixer); st.mixer = false; showDetail(true); },
     exportDialog,
     importFiles(files) { void importAt(files, null, 0); },
     addTrack() { if (canEdit()) model.addTrack(`Audio ${model.tracks().length + 1}`); },
     loadDemo,
+    trackHeight: setTrackHeight,
     fold(id) { st.folded.has(id) ? st.folded.delete(id) : st.folded.add(id); invalidate(); },
     mute: toggleMute,
     solo: toggleSolo,
-    arm(id) { if (!rec.on) { st.armed = st.armed === id ? null : id; invalidate(); } },
+    arm(id) { if (!rec.on) { setArmed(st.armed === id ? null : id); invalidate(); } },
     audition: toggleAudition,
     openFx(id) { st.selectedTrack = id; st.fx = true; st.mixer = false; invalidate(); },
     selectTrack(id) { st.selectedTrack = id; st.fx = true; invalidate(); }, // as in Live: a track header shows its devices
     rename(id, name) { if (canEdit()) model.setTrack(id, { name }); },
     volume: setVolume,
+    dropLive(key) { st.liveVol.delete(key); st.livePan.delete(key); dirtyEngine = true; invalidate(false); ui.bump(); },
     send: setSend,
     sendPre(track, ret, pre) {
       const s = model.tracks().find((t) => t.id === track)?.sends[ret];
@@ -280,8 +289,9 @@ function buildScene(): Scene {
   const rowOf = new Map<string, number>();
   for (const t of tracks) {
     rowOf.set(t.id, rows.length);
-    rows.push({ key: t.id, kind: "track", trackId: t.id, y, h: TRACK_H, color: trackColor(t) });
-    y += TRACK_H;
+    const h = st.heights.get(t.id) ?? TRACK_H;
+    rows.push({ key: t.id, kind: "track", trackId: t.id, y, h, color: trackColor(t) });
+    y += h;
     if (t.lanes.length && !st.folded.has(t.id)) {
       for (const l of t.lanes) {
         rowOf.set(`${t.id}/${l.id}`, rows.length);
@@ -312,7 +322,7 @@ function buildScene(): Scene {
       const lane = t.lanes.find((l) => l.id === p.clip.lane)!;
       const key = `${p.clip.id}@${p.section.key}`;
       const list = usedBy.get(p.clip.id) ?? [];
-      list.push({ s: p.s, e: p.e, label: p.section.name });
+      if (p.e - p.s > model.framesToTicks(model.rate() / 10)) list.push({ s: p.s, e: p.e, label: p.section.name }); // no tag for a sliver (F4)
       usedBy.set(p.clip.id, list);
       out.push({
         key, clipId: p.clip.id, row: rowOf.get(t.id)!, s: p.s, e: p.e,
@@ -333,7 +343,7 @@ function buildScene(): Scene {
     out.push({
       key: c.id, clipId: c.id, row, s, e, name: c.name, color: trackColor(trackById.get(span.t) ?? t), muted: t.mute,
       pending: missing(c.blob), wave: wave(c, s), ring: ring(c.id), tag: tag(c.id),
-      dim: !!c.lane, highlights: c.lane ? usedBy.get(c.id) ?? [] : undefined, editable: true,
+      dim: !!c.lane, highlights: c.lane ? usedBy.get(c.id) ?? [] : undefined, editable: true, top: !!preview?.has(c.id),
     });
   }
 
@@ -353,11 +363,32 @@ function buildScene(): Scene {
     }
     if (typeof p.play === "number") playheads.push({ tick: p.play, color, initial: (p.user[0] ?? "?").toUpperCase() });
   }
+  if (fileGhost) ghosts.push({ ...fileGhost, color: myColor() });
   return {
     rows, clips: out, ticksPerBeat: (PPQ * 4) / model.sig()[1], ticksPerBar: model.ticksPerBar(),
     markers: model.markers(), loop: st.loop, playhead: playheadTick(), others: playheads, cursors, ghosts,
-    accent: myColor(), dropRow: st.dropRow,
+    accent: myColor(), dropRow: st.dropRow, guide: dragGuide(out),
+    recording: rec.on && rowOf.has(rec.track) ? { row: rowOf.get(rec.track)!, s: rec.tick0 } : null,
   };
+}
+
+/** Where the dragged edge is, for the line and tag on the timeline (C3). */
+function dragGuide(clips: Scene["clips"]): Scene["guide"] {
+  const d = drag;
+  if (fileGhost && fileGhost.row < rows.length) return { tick: fileGhost.s, row: fileGhost.row, text: fmtPos(fileGhost.s) }; // a file over a track (N7)
+  if (d?.kind !== "clips" || !d.moved) return null;
+  const p = d.preview.get(d.primary), c = clips.find((x) => x.clipId === d.primary && x.editable);
+  if (!p || !c) return null;
+  const s = p.s, e = p.s + model.framesToTicks(p.n);
+  if (d.mode === "move") return { tick: s, row: c.row, text: fmtPos(s) };
+  const tick = d.mode === "left" ? s : e;
+  return { tick, row: c.row, text: `${fmtPos(tick)} · ${fmtLen(e - s)}` };
+}
+/** A length in bars.beats.sixteenths, or in seconds on the time clock. */
+function fmtLen(t: number): string {
+  if (st.clock === "time") return `${((t / PPQ) * (60 / model.bpm())).toFixed(2)} s`;
+  const tpb = model.ticksPerBar(), beatT = (PPQ * 4) / model.sig()[1];
+  return `${Math.floor(t / tpb)}.${Math.floor((t % tpb) / beatT)}.${Math.floor((t % beatT) / (beatT / 4))}`;
 }
 
 const view = (): View => ({ pxPerTick: st.pxPerTick, scrollTick: st.scrollTick, scrollY: st.scrollY, width: size.w, height: size.h });
@@ -400,11 +431,19 @@ function audioState(blob: string | null): string {
 
 // ---------- Frame loop ----------
 
-let dirtyModel = true, dirtyEngine = true, frameQueued = false;
+let dirtyModel = true, dirtyEngine = true, dirtyPresence = false, frameQueued = false;
 function invalidate(model = true) {
   if (model) { dirtyModel = true; dirtyEngine = true; }
-  if (!frameQueued) { frameQueued = true; requestAnimationFrame(frame); }
+  if (frameQueued) return;
+  frameQueued = true;
+  // A hidden tab gets no animation frames; it still has to hand collaborators' edits to the engine.
+  if (document.hidden) setTimeout(frame, 100);
+  else requestAnimationFrame(frame);
 }
+document.addEventListener("visibilitychange", () => { if (document.hidden && frameQueued) setTimeout(frame, 100); });
+// What the panels show of collaborators (Toolbar avatars); cursors and playheads only move on the canvases.
+const presenceKey = () => others().map(([k, p]) => `${k}:${p.user}:${p.colorIdx}:${p.sel?.join(",")}`).join("|");
+let lastPresenceKey = "";
 let lastPresencePlay = 0;
 let followPaused = false; // the user scrolled away while playing (as in Live, scrolling stops Follow)
 function frame() {
@@ -412,10 +451,17 @@ function frame() {
   if (!canvas) return;
   if (dirtyModel) bridge.sync(model, project, projectName());
   if (dirtyModel) {
-    dirtyModel = false;
+    dirtyModel = dirtyPresence = false;
     openMedia();
     scene = buildScene();
+    lastPresenceKey = presenceKey();
     ui.bump();
+  } else if (dirtyPresence) {
+    // Cursors, playheads, others' selections and drags: the scene only, no media, engine or bridge work.
+    dirtyPresence = false;
+    scene = buildScene();
+    const k = presenceKey();
+    if (k !== lastPresenceKey) { lastPresenceKey = k; ui.bump(); }
   }
   if (dirtyEngine && engine.ready) {
     dirtyEngine = false;
@@ -437,28 +483,53 @@ function frame() {
   $("#play").classList.toggle("on", playing);
   updateMeters();
   $("#header-rows").style.transform = `translateY(${-st.scrollY}px)`;
-  if (playing || drag || metersActive) invalidate(false);
+  if (playing || drag) invalidate(false);
+  else if (metersActive && !meterLoop) { meterLoop = true; requestAnimationFrame(meterFrame); }
 }
 
-let metersActive = false;
+let metersActive = false, meterLoop = false;
 const meterHold = new Map<string, number>();
+const meterShown = new Map<string, number>();
+let meterAt = 0;
+// The meter elements by track, found again only after the panels change.
+let meterEls: Map<string, { ms: HTMLElement[][]; bars: HTMLElement[][] }> | null = null;
+new MutationObserver(() => { meterEls = null; }).observe(document.body, { childList: true, subtree: true });
+function meterElements(id: string) {
+  if (!meterEls) {
+    meterEls = new Map();
+    const get = (k: string) => meterEls!.get(k) ?? meterEls!.set(k, { ms: [], bars: [] }).get(k)!;
+    for (const vol of document.querySelectorAll<HTMLElement>("[data-vol]")) get(vol.dataset.vol!).ms.push([...vol.querySelectorAll<HTMLElement>(".m")]); // the header and the Track View
+    for (const vm of document.querySelectorAll<HTMLElement>("[data-meter]")) get(vm.dataset.meter!).bars.push([...vm.querySelectorAll<HTMLElement>("b")]);
+  }
+  return meterEls.get(id);
+}
 function updateMeters() {
   metersActive = false;
+  const now = performance.now();
+  // Fall at 20 dB/s (PUX-125); the meter's scale is 66 dB.
+  const fall = (Math.min(100, now - meterAt) / 1000) * 20 * (100 / 66);
+  meterAt = now;
   const ids = [...model.allTracks().map((t) => t.id), "master"];
   for (const id of ids) {
     const peak = engine.peak(id === "master" ? null : id);
-    // Fall at 20 dB/s (PUX-125), roughly per frame.
-    const prev = Math.max(0, (meterHold.get(id) ?? 0) - 20 / 60);
-    const pct = Math.max(prev, meterPct(peak));
+    const pct = Math.max(Math.max(0, (meterHold.get(id) ?? 0) - fall), meterPct(peak));
     meterHold.set(id, pct);
     if (pct > 0) metersActive = true;
-    for (const vol of document.querySelectorAll(`[data-vol="${id}"]`)) { // the header and the Track View
-      const ms = vol.querySelectorAll<HTMLElement>(".m");
-      ms.forEach((m, i) => { m.style.width = `${Math.max(0, pct - i * 3)}%`; m.classList.toggle("hot", pct > 90); });
-    }
-    const vm = document.querySelector(`[data-meter="${id}"]`);
-    if (vm) vm.querySelectorAll<HTMLElement>("b").forEach((b, i) => { b.style.height = `${Math.max(0, pct - i * 3)}%`; });
+    const shown = Math.round(pct * 2) / 2;
+    if (meterShown.get(id) === shown && meterEls) continue;
+    meterShown.set(id, shown);
+    const els = meterElements(id);
+    if (!els) continue;
+    for (const ms of els.ms) ms.forEach((m, i) => { m.style.width = `${Math.max(0, shown - i * 3)}%`; m.classList.toggle("hot", shown > 90); });
+    for (const bars of els.bars) bars.forEach((b, i) => { b.style.height = `${Math.max(0, shown - i * 3)}%`; });
   }
+}
+/** After Stop the meters fall on their own frames, without redrawing the timeline. */
+function meterFrame() {
+  if (engine.playing() || drag) { meterLoop = false; return; }
+  updateMeters();
+  if (metersActive) requestAnimationFrame(meterFrame);
+  else meterLoop = false;
 }
 
 // Cold open (CD-84): every clip's audio, the visible ones and those nearest the playhead first.
@@ -478,7 +549,11 @@ function openMedia() {
   media.open([...items.values()]);
 }
 
-sync.onChange(() => invalidate());
+sync.onChange((w) => {
+  if (w.doc) invalidate();
+  else if (w.presence) { dirtyPresence = true; invalidate(false); }
+  if (w.status && !w.doc) ui.bump(); // save and connection status in the toolbar
+});
 media.onReady((hash) => {
   if (pendingPreview?.hash === hash && media.get(hash)) {
     const p = pendingPreview;
@@ -542,10 +617,49 @@ function recordSource(trackId: string): string | null {
   const from = t?.input ?? null;
   return from && from !== trackId && model.track(from) ? from : null;
 }
+// Track heights are this browser's view, kept per project (C5): drag a
+// header's bottom edge (Option/Alt for every track), or Taller/Shorter Tracks.
+const TRACK_MIN_H = 36, TRACK_MAX_H = 200;
+const HEIGHTS_KEY = `daw.heights.${project}`;
+function setTrackHeight(id: string | null, h: number, commit: boolean) {
+  const v = Math.round(Math.max(TRACK_MIN_H, Math.min(TRACK_MAX_H, h)));
+  for (const t of id ? [id] : model.tracks().map((x) => x.id)) {
+    if (v === TRACK_H) st.heights.delete(t); else st.heights.set(t, v);
+  }
+  invalidate();
+  if (commit) saveHeights();
+}
+/** Folds the Detail View away for more timeline, or brings it back (N9). */
+function showDetail(on: boolean) {
+  st.detailHidden = !on;
+  if (on) st.mixer = false;
+  try { localStorage.setItem("daw.detailHidden", on ? "0" : "1"); } catch { /* private window */ }
+  invalidate();
+}
+function saveHeights() { try { localStorage.setItem(HEIGHTS_KEY, JSON.stringify([...st.heights])); } catch { /* private window */ } }
+function zoomTracks(f: number) {
+  for (const t of model.tracks()) setTrackHeight(t.id, (st.heights.get(t.id) ?? TRACK_H) * f, false);
+  saveHeights();
+}
+try { for (const [k, v] of JSON.parse(localStorage.getItem(HEIGHTS_KEY) ?? "[]")) st.heights.set(k, v); } catch { /* private window */ }
+
+// The armed track is this browser's, kept per project across reloads.
+const ARMED_KEY = `daw.armed.${project}`;
+function setArmed(id: string | null) {
+  st.armed = id;
+  try { if (id) localStorage.setItem(ARMED_KEY, id); else localStorage.removeItem(ARMED_KEY); } catch { /* private window */ }
+}
+try { st.armed = localStorage.getItem(ARMED_KEY); } catch { /* private window */ }
 async function startRecording() {
   if (!canEdit() || rec.on || rec.saving || !engine.ready) return;
-  const track = st.armed ?? st.selectedTrack ?? model.tracks()[0]?.id ?? model.addTrack("Audio 1");
-  st.armed = track;
+  // Nothing armed: the selected track if it has no audio yet, else a new
+  // track, so a take never replaces what another track plays (B8).
+  const empty = (id: string | null) => id && model.track(id)?.kind === "audio" && !model.clips().some((c) => c.span.t === id);
+  const track = (st.armed && model.track(st.armed) ? st.armed : null)
+    ?? (empty(st.selectedTrack) ? st.selectedTrack : null)
+    ?? model.addTrack(`Audio ${model.tracks().length + 1}`);
+  setArmed(track);
+  reveal(track, null); // a new take's track may be below the view
   const from = recordSource(track);
   if (!engine.started) engine.start(); // inside the click: browsers start audio only on a gesture
   try {
@@ -566,6 +680,7 @@ async function startRecording() {
   rec.from = from;
   engine.setLoop(false, 0, 0); // a take runs straight through
   play();
+  rec.tick0 = playheadTick();
   // After play: the take's first frame is where playback starts.
   const src = from === null ? undefined : engine.trackIndexOf(from);
   if (src !== undefined) recorder.startTrack(src); else recorder.start();
@@ -594,7 +709,9 @@ async function stopRecording() {
     model.addClip({ track: t.id, tick, blob: take.meta.hash, frames: info.frames - offset, offset, name: info.name, lane }, false);
     // The newest take plays wherever it was recorded.
     const end = tick + model.framesToTicks(info.frames - offset);
-    for (const sec of model.sections()) if (sec.start < end && sec.end > tick) model.chooseTake(t.id, sec.key, lane, false);
+    // Not where it only overlaps by the latency correction: a take punched in at bar 5 isn't "used in" the bar before (F4).
+    const min = model.framesToTicks(model.rate() / 10);
+    for (const sec of model.sections()) if (Math.min(end, sec.end) - Math.max(tick, sec.start) > min) model.chooseTake(t.id, sec.key, lane, false);
     doc.commit();
     toast(`Saved Take ${n} on ${t.name}`);
   } catch (e) {
@@ -611,11 +728,51 @@ function toggleLoop() {
   applyLoop();
   ui.bump();
 }
-async function setTempo(v: number) {
+// PUX-72: audio does not stretch in R1. The tempo changes at once (undo
+// brings it back) and says so once per project, not in a dialog each time
+// (Leo 2026-10-27, N1).
+const TEMPO_NOTE_KEY = `daw.tempoNote.${project}`;
+function setTempo(v: number) {
   if (!canEdit() || !(v >= 20 && v <= 999)) { ui.bump(); return; }
-  // PUX-72: audio does not stretch in R1.
-  if (model.clips().length && !(await askConfirm({ title: `Change the tempo to ${v} BPM?`, message: "Audio clips won't stretch to the new tempo.", ok: "Change Tempo" }))) { ui.bump(); return; }
+  if (v === model.bpm()) return;
   model.setTempo(v);
+  let noted = false;
+  try { noted = !!localStorage.getItem(TEMPO_NOTE_KEY); localStorage.setItem(TEMPO_NOTE_KEY, "1"); } catch { /* private window */ }
+  if (model.clips().length && !noted) toast(`Audio clips keep their speed when the tempo changes. ${keyLabel("Mod+Z")} brings the old tempo back.`);
+}
+
+/** Undo and redo say what they changed (N4): a step can be far from view. */
+function undoRedo(what: "Undo" | "Redo") {
+  const before = editSnapshot();
+  if (what === "Undo") sync.undo.undo(); else sync.undo.redo();
+  const said = describeEdit(before, editSnapshot());
+  if (said) toast(`${what}: ${said}`);
+}
+function editSnapshot() {
+  return {
+    tracks: new Map(model.allTracks().map((t) => [t.id, JSON.stringify(t)])),
+    clips: new Map(model.clips().map((c) => [c.id, JSON.stringify(c)])),
+    markers: JSON.stringify(model.markers()), bpm: model.bpm(),
+  };
+}
+function describeEdit(a: ReturnType<typeof editSnapshot>, b: ReturnType<typeof editSnapshot>): string {
+  const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+  const diff = (x: Map<string, string>, y: Map<string, string>) => ({
+    added: [...y.keys()].filter((k) => !x.has(k)).length,
+    removed: [...x.keys()].filter((k) => !y.has(k)).length,
+    changed: [...y.keys()].filter((k) => x.has(k) && x.get(k) !== y.get(k)).length,
+  });
+  const t = diff(a.tracks, b.tracks), c = diff(a.clips, b.clips);
+  const parts: string[] = [];
+  if (t.added) parts.push(`${count(t.added, "track")} back`);
+  if (t.removed) parts.push(`${count(t.removed, "track")} removed`);
+  if (c.added) parts.push(`${count(c.added, "clip")} back`);
+  if (c.removed) parts.push(`${count(c.removed, "clip")} removed`);
+  if (c.changed) parts.push(`${count(c.changed, "clip")} changed`);
+  if (t.changed && !t.added && !t.removed) parts.push(`${count(t.changed, "track")} changed`);
+  if (a.bpm !== b.bpm) parts.push(`tempo ${b.bpm} BPM`);
+  if (a.markers !== b.markers) parts.push("sections changed");
+  return parts.join(", ");
 }
 
 // ---------- Canvas input ----------
@@ -635,14 +792,20 @@ canvasEl.addEventListener("pointerdown", (ev) => {
     if (space) space.used = true;
     drag = { kind: "pan", x0: x, y0: y, scrollTick: st.scrollTick, scrollY: st.scrollY };
     canvasEl.setPointerCapture(ev.pointerId);
+    dragStarted(cancelDrag);
     setCursor();
     return;
   }
   if (ev.button !== 0 || (isMac && ev.ctrlKey)) return; // right button or Ctrl-click: the context menu
   const h = canvas.hit(scene, view(), x, y);
   if (h.area === "bars") {
-    drag = { kind: "loop", tick0: snap(h.tick), moved: false };
+    // On a loop edge the other edge stays put; inside the loop the whole loop moves (C6).
+    const edge = loopEdge(x), L = st.loop;
+    const inside = L.e > L.s && h.tick > L.s && h.tick < L.e;
+    const tick0 = edge === "s" ? L.e : edge === "e" ? L.s : snap(h.tick);
+    drag = { kind: "loop", tick0, at: snap(h.tick), moved: false, loop0: { ...L }, move: !edge && inside ? h.tick - L.s : undefined };
     canvasEl.setPointerCapture(ev.pointerId);
+    dragStarted(cancelDrag);
     return;
   }
   if (h.area !== "lane") return;
@@ -654,12 +817,13 @@ canvasEl.addEventListener("pointerdown", (ev) => {
     if (row?.kind === "lane") focusSection(row.trackId, h.tick);
     drag = { kind: "marquee", tick0: h.tick, y0: y - RULER_H + st.scrollY, x0: x, base: [...st.selection], moved: false, free: ev.shiftKey };
     canvasEl.setPointerCapture(ev.pointerId);
+    dragStarted(cancelDrag);
     invalidate();
     return;
   }
   const clip = h.clip;
   if (row && (row.kind === "lane" || !clip.editable)) focusSection(row.trackId, h.tick);
-  if (ev.shiftKey || ev.metaKey) {
+  if (ev.shiftKey || ev.metaKey || (!isMac && ev.ctrlKey)) { // Cmd-click on a Mac, Ctrl-click elsewhere (F5)
     st.selection = st.selection.includes(clip.key) ? st.selection.filter((k) => k !== clip.key) : [...st.selection, clip.key];
   } else if (!st.selection.includes(clip.key)) {
     st.selection = [clip.key];
@@ -668,13 +832,22 @@ canvasEl.addEventListener("pointerdown", (ev) => {
   sync.setPresence({ sel: st.selection });
   invalidate();
   if (!clip.editable || !canEdit()) return;
+  if (row?.kind === "lane" && row.laneId && h.part === "body") {
+    // A take lane comps: dragging across a take uses it in each section it
+    // sweeps, as Logic's swipe comping; moving it would put it out of time (B6).
+    drag = { kind: "comp", track: row.trackId, lane: row.laneId, tick0: h.tick, s: clip.s, e: clip.e, moved: false, prev: new Map() };
+    canvasEl.setPointerCapture(ev.pointerId);
+    dragStarted(cancelDrag);
+    return;
+  }
   const all = model.clips();
   const orig = new Map<string, Span>();
   for (const k of st.selection) { const c = all.find((x) => x.id === k); if (c) orig.set(c.id, c.span); }
   if (!orig.size) return;
   const mode = h.part === "left" ? "left" : h.part === "right" ? "right" : "move";
-  drag = { kind: "clips", mode, x0: x, row0: h.row!, tick0: h.tick, copy: ev.altKey, orig, preview: new Map(orig), moved: false, primary: clip.clipId };
+  drag = { kind: "clips", mode, x0: x, y0: y, row0: h.row!, tick0: h.tick, copy: ev.altKey, orig, preview: new Map(orig), moved: false, primary: clip.clipId };
   canvasEl.setPointerCapture(ev.pointerId);
+  dragStarted(cancelDrag);
 });
 canvasEl.addEventListener("mousedown", (ev) => { if (ev.button === 1) ev.preventDefault(); }); // no autoscroll
 
@@ -690,6 +863,13 @@ function focusSection(trackId: string, tick: number) {
 }
 
 let hoverEdge = false;
+/** Which loop edge is under the pointer in the bar strip, if any. */
+function loopEdge(x: number): "s" | "e" | null {
+  const L = st.loop;
+  if (L.e <= L.s) return null;
+  const px = (t: number) => (t - st.scrollTick) * st.pxPerTick;
+  return Math.abs(x - px(L.s)) <= 5 ? "s" : Math.abs(x - px(L.e)) <= 5 ? "e" : null;
+}
 function setCursor() {
   canvasEl.style.cursor = drag?.kind === "pan" ? "grabbing" : space ? "grab" : collab?.commentMode ? "crosshair" : hoverEdge ? "ew-resize" : "default";
 }
@@ -704,13 +884,17 @@ canvasEl.addEventListener("pointermove", (ev) => {
   }
   const h = canvas.hit(scene, view(), x, y);
   if (h.area === "lane" && h.row !== null) sync.setPresence({ cursor: [Math.round(h.tick), rows[h.row].key] });
-  hoverEdge = h.area === "lane" && !!h.clip?.editable && (h.part === "left" || h.part === "right");
+  hoverEdge = (h.area === "lane" && !!h.clip?.editable && (h.part === "left" || h.part === "right")) || (h.area === "bars" && !!loopEdge(x));
   setCursor();
   if (!drag) return;
   if (drag.kind === "marquee") { marquee(drag, x, y, h.tick); return; }
+  if (drag.kind === "comp") { swipeComp(drag, h.tick); return; }
   if (drag.kind === "loop") {
     const t = snap(h.tick);
-    if (Math.abs(t - drag.tick0) > 0) {
+    if (drag.move !== undefined) {
+      const L = drag.loop0, s = Math.max(0, snap(h.tick - drag.move));
+      if (s !== L.s || drag.moved) { drag.moved = true; st.loop = { on: true, s, e: s + (L.e - L.s) }; applyLoop(); }
+    } else if (Math.abs(t - drag.tick0) > 0) {
       drag.moved = true;
       st.loop = { on: true, s: Math.min(t, drag.tick0), e: Math.max(t, drag.tick0) };
       applyLoop();
@@ -720,7 +904,7 @@ canvasEl.addEventListener("pointermove", (ev) => {
   const d = drag;
   const free = ev.shiftKey; // Shift+drag: no snap (PUX-64)
   const dt = h.tick - d.tick0;
-  if (Math.abs(x - d.x0) > 2) d.moved = true;
+  if (Math.abs(x - d.x0) > 2 || Math.abs(y - d.y0) > 2) d.moved = true; // a move to another track can be straight down (F1)
   const tracksRows = trackRows();
   const rowShift = h.area === "lane" && h.row !== null && rows[h.row].kind === "track" && rows[d.row0].kind === "track"
     ? tracksRows.indexOf(h.row) - tracksRows.indexOf(d.row0) : 0;
@@ -757,6 +941,21 @@ canvasEl.addEventListener("pointermove", (ev) => {
   invalidate(false);
 });
 
+/** Swipe comping: the take plays in every section between the press and the pointer, within the take. */
+function swipeComp(d: Extract<NonNullable<typeof drag>, { kind: "comp" }>, tick: number) {
+  if (!d.moved && Math.abs((tick - d.tick0) * st.pxPerTick) < 4) return;
+  d.moved = true;
+  const t0 = Math.max(d.s, Math.min(d.tick0, tick)), t1 = Math.min(d.e, Math.max(d.tick0, tick));
+  const t = model.track(d.track);
+  for (const sec of model.sections()) {
+    if (sec.start <= t1 && sec.end > t0 && t && model.compLane(t, sec.key) !== d.lane) {
+      if (!d.prev.has(sec.key)) d.prev.set(sec.key, t.comp[sec.key] ?? null);
+      model.chooseTake(d.track, sec.key, d.lane, false);
+    }
+  }
+  invalidate(); // committed on release: one undo step
+}
+
 /** Rubber band: selects every clip the box touches, on top of what Shift kept. */
 function marquee(d: Extract<NonNullable<typeof drag>, { kind: "marquee" }>, x: number, y: number, tick: number) {
   const cy = y - RULER_H + st.scrollY;
@@ -778,9 +977,24 @@ function marquee(d: Extract<NonNullable<typeof drag>, { kind: "marquee" }>, x: n
   box.hidden = false;
 }
 
+/** Esc while dragging: everything as it was before the drag (F3). */
+function cancelDrag() {
+  const d = drag;
+  drag = null;
+  if (!d) return;
+  if (d.kind === "pan") { st.scrollTick = d.scrollTick; scrollYTo(d.scrollY); }
+  else if (d.kind === "loop") { st.loop = d.loop0; applyLoop(); }
+  else if (d.kind === "marquee") { $("#marquee").hidden = true; select(d.base); }
+  else if (d.kind === "comp") { for (const [sec, lane] of d.prev) model.chooseTake(d.track, sec, lane, false); doc.commit(); }
+  else { sync.setPresence({ drag: null }); scene = buildScene(); }
+  setCursor();
+  invalidate();
+}
+
 canvasEl.addEventListener("pointerup", () => {
   const d = drag;
   drag = null;
+  dragEnded();
   if (!d) return;
   if (d.kind === "pan") { setCursor(); return; }
   if (d.kind === "marquee") {
@@ -789,7 +1003,11 @@ canvasEl.addEventListener("pointerup", () => {
     return;
   }
   if (d.kind === "loop") {
-    if (!d.moved) locate(d.tick0);
+    if (!d.moved) locate(d.at);
+    return;
+  }
+  if (d.kind === "comp") {
+    if (d.moved) doc.commit();
     return;
   }
   sync.setPresence({ drag: null });
@@ -832,7 +1050,9 @@ canvasEl.addEventListener("wheel", (ev) => {
   ev.preventDefault();
   if (ev.ctrlKey || ev.metaKey || ev.altKey) { // pinch, Cmd+wheel (PUX-75) or Option+wheel (Logic): zoom at the pointer
     const { x } = local(ev);
-    zoomAt(x, Math.exp(-(ev.deltaY || ev.deltaX) * 0.01));
+    // A mouse notch (about 100 px) zooms 1.28x; a pinch's small steps stay smooth.
+    const d = (ev.deltaY || ev.deltaX) * (ev.deltaMode === 1 ? 33 : 1);
+    zoomAt(x, Math.exp(-Math.max(-25, Math.min(25, d)) * 0.01));
     return;
   }
   const dx = ev.shiftKey ? ev.deltaY : ev.deltaX;
@@ -979,6 +1199,22 @@ function selectTrackBy(dir: number) {
   if (!order.length) return;
   const i = st.selectedTrack ? order.indexOf(st.selectedTrack) : -1;
   st.selectedTrack = order[Math.max(0, Math.min(order.length - 1, i < 0 ? 0 : i + dir))];
+  reveal(st.selectedTrack, null);
+}
+/** Splits and keeps both halves selected, as in Live (C6). */
+function splitKeep(ids: string[], tick: number) {
+  const right = model.split(ids, tick);
+  if (right.length) select([...st.selection, ...right]);
+}
+/** Scrolls a track's row, and a tick if given, into view (C6). */
+function reveal(trackId: string, tick: number | null) {
+  scene = buildScene(); // rows for tracks that just came in
+  const r = rows.find((x) => x.key === trackId);
+  const h = size.h - RULER_H;
+  if (r && r.y < st.scrollY) scrollYTo(r.y);
+  else if (r && r.y + r.h > st.scrollY + h) scrollYTo(r.y + r.h - h);
+  const w = size.w / st.pxPerTick;
+  if (tick !== null && (tick < st.scrollTick || tick > st.scrollTick + w * 0.9)) st.scrollTick = Math.max(0, tick - w * 0.1);
   invalidate();
 }
 function zoomTo(t0: number, t1: number) {
@@ -1048,13 +1284,13 @@ commands.push(
   { id: "record", label: "Record", group: "Transport", keys: ["R", "F9"], run: () => ctx.act.record() },
   { id: "loop", label: "Loop Selection / Loop On or Off", group: "Transport", keys: ["L"], run: loopSelection, viewer: true },
 
-  { id: "undo", label: "Undo", group: "Edit", keys: ["Mod+Z"], run: () => sync.undo.undo() },
-  { id: "redo", label: "Redo", group: "Edit", keys: ["Mod+Shift+Z"], run: () => sync.undo.redo() },
+  { id: "undo", label: "Undo", group: "Edit", keys: ["Mod+Z"], run: () => undoRedo("Undo") },
+  { id: "redo", label: "Redo", group: "Edit", keys: ["Mod+Shift+Z"], run: () => undoRedo("Redo") },
   { id: "cut", label: "Cut", group: "Edit", keys: ["Mod+X"], run: () => { copySelection(); deleteSelection(); }, enabled: hasClips },
   { id: "copy", label: "Copy", group: "Edit", keys: ["Mod+C"], run: copySelection, enabled: hasClips, viewer: true },
   { id: "paste", label: "Paste at Playhead", group: "Edit", keys: ["Mod+V"], run: () => paste(), enabled: () => clipboard.length > 0 },
   { id: "duplicate", label: "Duplicate", group: "Edit", keys: ["Mod+D"], run: () => select(model.duplicate(clipIds())), enabled: hasClips },
-  { id: "split", label: "Split at Playhead", group: "Edit", keys: ["Mod+E"], run: () => { model.split(clipIds(), playheadTick()); }, enabled: hasClips },
+  { id: "split", label: "Split at Playhead", group: "Edit", keys: ["Mod+E"], run: () => splitKeep(clipIds(), playheadTick()), enabled: hasClips },
   { id: "delete", label: "Delete", group: "Edit", keys: ["Delete"], run: deleteSelection, enabled: hasClips },
   { id: "select-all", label: "Select All Clips", group: "Edit", keys: ["Mod+A"], run: () => select(scene.clips.filter((c) => c.editable).map((c) => c.key)), viewer: true },
   { id: "deselect", label: "Deselect", group: "Edit", keys: ["Escape"], run: () => select([]), viewer: true },
@@ -1062,7 +1298,10 @@ commands.push(
   { id: "nudge-right", label: "Move Right by Grid", group: "Edit", keys: ["ArrowRight"], run: () => nudge(1), viewer: true },
 
   { id: "new-track", label: "New Audio Track", group: "Tracks", keys: ["Mod+Alt+T"], run: newTrack },
-  { id: "new-return", label: "New Return Track", group: "Tracks", keys: [], run: addReturn, enabled: () => model.returns().length < MAX_RETURNS },
+  { id: "new-return", label: "New Return Track", group: "Tracks", keys: ["Mod+Alt+R"], run: addReturn, enabled: () => model.returns().length < MAX_RETURNS },
+  { id: "taller", label: "Taller Tracks", group: "View", keys: ["Alt+="], run: () => zoomTracks(1.25), viewer: true },
+  { id: "shorter", label: "Shorter Tracks", group: "View", keys: ["Alt+-"], run: () => zoomTracks(0.8), viewer: true },
+  { id: "detail-view", label: "Show or Hide Detail View", group: "View", keys: ["Alt+D"], run: () => showDetail(st.detailHidden || st.mixer), viewer: true },
   { id: "track-up", label: "Select Track Above", group: "Tracks", keys: ["ArrowUp"], run: () => selectTrackBy(-1), viewer: true },
   { id: "track-down", label: "Select Track Below", group: "Tracks", keys: ["ArrowDown"], run: () => selectTrackBy(1), viewer: true },
   { id: "solo", label: "Solo Selected Track", group: "Tracks", keys: ["S"], run: () => { const t = selected(); if (t) toggleSolo(t.id); }, viewer: true },
@@ -1084,21 +1323,47 @@ commands.push(
 
 // ---------- Keyboard ----------
 
-/** Typing in a field, or a control, dialog or menu that has the keyboard. */
-const keysTaken = (t: HTMLElement) =>
-  t.tagName === "INPUT" || t.tagName === "SELECT" || t.tagName === "TEXTAREA"
-  || Boolean(t.closest("[role=dialog], [role=menu], [role=slider], [role=tablist], [role=listbox]"));
+/**
+ * Typing in a field, or a dialog or menu that has the keyboard. A slider or
+ * tab row keeps only the keys it moves with: after a fader drag, Space and
+ * the shortcuts still work (B7).
+ */
+const keysTaken = (t: HTMLElement, ev: KeyboardEvent) => {
+  if (t.closest("[role=dialog], [role=menu], [role=listbox]")) return true;
+  if ((t.tagName === "INPUT" && (t as HTMLInputElement).type === "range") || t.closest("[role=slider], [role=tablist]")) {
+    return /^(Arrow|Page)|^(Home|End)$/.test(ev.key) && !ev.metaKey && !ev.ctrlKey && !ev.altKey;
+  }
+  return t.tagName === "INPUT" || t.tagName === "SELECT" || t.tagName === "TEXTAREA";
+};
 
 // Space: a tap plays or stops; holding it turns the pointer into a hand that
 // drags the timeline (as in Figma). Caught before a focused button can take
 // it as a press, on the way down and up.
+// A mouse click doesn't leave the keyboard on a button or slider (F2): Enter,
+// Space and the arrows stay with the arrangement, as in a desktop DAW. Tab
+// still moves focus for keyboard use; dialogs and menus keep theirs.
+addEventListener("pointerup", (ev) => {
+  if (ev.pointerType !== "mouse") return;
+  setTimeout(() => {
+    const a = document.activeElement as HTMLElement | null;
+    if (!a || a === document.body || a.closest("[role=dialog], [role=menu], [role=listbox]")) return;
+    if (a.matches("button, a, [role=button], [role=slider], [role=tab], [role=switch], input[type=range], input[type=checkbox]")) a.blur();
+  });
+}, { capture: true });
+
+// The hand only works over the timeline: elsewhere Space plays on the way
+// down, without waiting for the key to come up (S7).
 let space: { used: boolean } | null = null;
+let overTimeline = false;
+canvasEl.addEventListener("pointerenter", () => { overTimeline = true; });
+canvasEl.addEventListener("pointerleave", () => { overTimeline = false; });
 addEventListener("keydown", (ev) => {
-  if (ev.code !== "Space" || keysTaken(ev.target as HTMLElement)) return;
+  if (ev.code !== "Space" || keysTaken(ev.target as HTMLElement, ev)) return;
   ev.preventDefault();
   ev.stopPropagation();
   if (ev.repeat || space) return;
-  space = { used: false };
+  space = { used: !overTimeline };
+  if (!overTimeline) { transport(); return; }
   setCursor();
 }, { capture: true });
 addEventListener("keyup", (ev) => {
@@ -1114,10 +1379,11 @@ addEventListener("blur", () => { space = null; setCursor(); });
 
 addEventListener("keydown", (ev) => {
   const t = ev.target as HTMLElement;
-  if (keysTaken(t) || (ev.key === "Enter" && t.closest("button, a, [role=button]"))) return;
+  if (keysTaken(t, ev) || (ev.key === "Enter" && t.closest("button, a, [role=button]"))) return;
   if ((ev.metaKey || ev.ctrlKey) && ev.code === "KeyS") { ev.preventDefault(); return; } // PUX-2: no save, always saved
   const c = commands.find((x) => x.id !== "play" && x.keys.some((k) => matches(ev, k)));
   if (!c) return;
+  if (dragging()) { ev.preventDefault(); return; } // no undo or edits in the middle of a drag (N4)
   if (c.id === "duplicate" || c.id === "split") ev.preventDefault(); // the browser's bookmark and find keys, even with nothing selected
   if ((!c.viewer && !canEdit()) || (c.enabled && !c.enabled())) return;
   if ((c.id === "copy" || c.id === "cut") && getSelection()?.toString()) return; // copying text from a panel
@@ -1127,7 +1393,7 @@ addEventListener("keydown", (ev) => {
 
 // ---------- Right-click menus ----------
 
-function openMenu(x: number, y: number, items: MenuEntry[]) { st.menu = { x, y, items }; ui.bump(); }
+function openMenu(x: number, y: number, items: MenuEntry[], keyboard = false) { st.menu = { x, y, items, keyboard }; ui.bump(); }
 function closeMenu() { if (st.menu) { st.menu = null; ui.bump(); } }
 /** A menu entry for a command, with its shortcut. */
 function cmd(id: string, over: { label?: string; run?: () => void; disabled?: boolean } = {}): MenuEntry {
@@ -1165,7 +1431,7 @@ function canvasMenu(h: Hit): MenuEntry[] {
       cmd("cut"), cmd("copy"), cmd("paste"), cmd("duplicate"), cmd("delete"),
       "-",
       cmd("split"),
-      { id: "split-here", label: "Split Here", disabled: ro || !one, run: () => { if (one) model.split([one], at); } },
+      { id: "split-here", label: "Split Here", disabled: ro || !one, run: () => { if (one) splitKeep([one], at); } },
       "-",
       { id: "rename-clip", label: "Rename Clip…", disabled: ro || !one, run: () => { if (one) renameClip(one); } },
       { id: "reset-gain", label: "Reset Clip Gain", disabled: ro || !c?.gainDb, run: () => { if (one) model.setClip(one, { gainDb: 0 }); } },
@@ -1270,6 +1536,7 @@ function trackMenu(id: string): MenuEntry[] {
     { id: "plugins", label: "Plug-ins…", run: () => ctx.act.openFx(id) },
     "-",
     cmd("new-track"),
+    cmd("new-return"),
     { id: "delete-track", label: "Delete Track", danger: true, disabled: ro, run: () => {
       model.deleteTrack(id);
       if (st.selectedTrack === id) st.selectedTrack = null;
@@ -1278,22 +1545,76 @@ function trackMenu(id: string): MenuEntry[] {
   ];
 }
 // Right-clicking anywhere else while a menu is open just closes it.
-addEventListener("contextmenu", (ev) => { if (st.menu && !(ev.target as HTMLElement).closest("[role=menu]")) { ev.preventDefault(); closeMenu(); } }, { capture: true });
+addEventListener("contextmenu", (ev) => {
+  if (performance.now() - keyMenuAt < 500) { ev.preventDefault(); return; } // the browser's own event for Shift+F10
+  if (st.menu && !(ev.target as HTMLElement).closest("[role=menu]")) { ev.preventDefault(); closeMenu(); }
+}, { capture: true });
+// No browser menu on the app's own surfaces, as in a desktop app (C4); text
+// fields keep theirs for copy and paste.
+addEventListener("contextmenu", (ev) => {
+  const t = ev.target as HTMLElement;
+  if (!t.closest?.("textarea, [contenteditable=true], input:not([type=range]):not([type=checkbox]):not([type=color])")) ev.preventDefault();
+});
+
+// Shift+F10 or the Menu key opens the menu of what has the keyboard (C4):
+// a focused track header or strip, else the selected clips, else the
+// selected track, else the timeline at the playhead.
+let keyMenuAt = -1e9;
+addEventListener("keydown", (ev) => {
+  if (!(ev.key === "ContextMenu" || (ev.key === "F10" && ev.shiftKey))) return;
+  const t = ev.target as HTMLElement;
+  if (t.closest("[role=dialog], [role=menu], [role=listbox]") || t.matches("input:not([type=range]), textarea, select")) return;
+  ev.preventDefault();
+  keyMenuAt = performance.now();
+  const at = (el: Element | null) => { const r = el?.getBoundingClientRect(); return r ? { x: r.left + 16, y: r.top + Math.min(r.height, 24) } : null; };
+  const own = t.closest<HTMLElement>("[data-strip], #headers [data-track]");
+  const trackId = own?.dataset.strip ?? own?.dataset.track;
+  if (trackId) { const p = at(own)!; st.selectedTrack = trackId; openMenu(p.x, p.y, trackMenu(trackId), true); return; }
+  const cv = canvasEl.getBoundingClientRect();
+  const clip = scene.clips.find((c) => st.selection.includes(c.key));
+  if (clip) {
+    const r = rows[clip.row], v = view();
+    const x = Math.max(0, Math.min(cv.width - 40, (clip.s - v.scrollTick) * v.pxPerTick + 12));
+    const y = Math.max(RULER_H, Math.min(cv.height - 20, RULER_H + r.y - v.scrollY + 18));
+    openMenu(cv.left + x, cv.top + y, canvasMenu({ area: "lane", tick: clip.s, row: clip.row, clip, part: "body" }), true);
+    return;
+  }
+  if (st.selectedTrack) {
+    const p = at(document.querySelector(`#headers [data-track="${CSS.escape(st.selectedTrack)}"]`));
+    if (p) { openMenu(p.x, p.y, trackMenu(st.selectedTrack), true); return; }
+  }
+  const v = view(), tick = playheadTick();
+  const x = Math.max(0, Math.min(cv.width - 40, (tick - v.scrollTick) * v.pxPerTick + 8));
+  openMenu(cv.left + x, cv.top + RULER_H + 12, canvasMenu({ area: "lane", tick, row: null, clip: null, part: null }), true);
+});
 
 // ---------- Audio in: import button, file drop, sidebar drag ----------
 
 async function importAt(files: File[], trackId: string | null, tick: number) {
   if (!canEdit() || !files.length) return;
+  const before = new Set(model.tracks().map((t) => t.id));
   const projects = files.filter((f) => /\.dawproject$/i.test(f.name));
   for (const f of projects) await importProjectFile(f);
   files = files.filter((f) => !projects.includes(f));
-  if (!files.length) return;
-  const infos = await media.importFiles(files);
-  infos.forEach((f, i) => {
-    let t = i === 0 ? trackId : null;
-    if (!t) t = model.addTrack(f.name.slice(0, 64));
-    model.addClip({ track: t, tick, blob: f.hash, frames: f.frames, name: f.name.slice(0, 64) });
-  });
+  const added: string[] = [];
+  if (files.length) {
+    const infos = await media.importFiles(files);
+    // One undo step for the new tracks and their clips.
+    sync.undo.groupStart();
+    try {
+      infos.forEach((f, i) => {
+        let t = i === 0 ? trackId : null;
+        if (!t) t = model.addTrack(f.name.slice(0, 64));
+        added.push(model.addClip({ track: t, tick, blob: f.hash, frames: f.frames, name: f.name.slice(0, 64) }));
+      });
+    } finally { sync.undo.groupEnd(); }
+  }
+  // What came in is selected and on screen (C6).
+  const fresh = model.tracks().find((t) => !before.has(t.id));
+  if (added.length) select(added);
+  if (fresh) st.selectedTrack = fresh.id;
+  const first = added.length ? model.clips().find((c) => c.id === added[0])?.span.t : fresh?.id;
+  if (first) reveal(first, added.length ? tick : null);
 }
 /** A .dawproject (./dawproject/): its tracks join this project as one undo step; a report sheet follows. */
 async function importProjectFile(file: File) {
@@ -1335,12 +1656,16 @@ function dropTarget(ev: DragEvent): { row: number | null; trackId: string | null
 timeline.addEventListener("dragover", (ev) => {
   ev.preventDefault();
   const d = dropTarget(ev);
-  if (st.dropRow !== d.row) { st.dropRow = d.row; invalidate(); }
+  // A Project Audio file shows where its clip will land and how long it is (C3).
+  const a = fileDrag.blob ? media.get(fileDrag.blob) : undefined;
+  const g = a && d.row !== null ? { row: d.row, s: d.tick, e: d.tick + model.framesToTicks(a.frames) } : null;
+  if (st.dropRow !== d.row || g?.s !== fileGhost?.s || g?.row !== fileGhost?.row) { st.dropRow = d.row; fileGhost = g; invalidate(); }
 });
-timeline.addEventListener("dragleave", () => { st.dropRow = null; invalidate(); });
+timeline.addEventListener("dragleave", () => { st.dropRow = null; fileGhost = null; invalidate(); });
 timeline.addEventListener("drop", (ev) => {
   ev.preventDefault();
   st.dropRow = null;
+  fileGhost = null;
   invalidate();
   const d = dropTarget(ev);
   if (ev.dataTransfer) dropItem(ev.dataTransfer, d.trackId, d.tick);
@@ -1407,23 +1732,27 @@ function defaultTarget(): { track: string | null; tick: number } {
 /** Audio onto `track` (or new tracks) at `tick`, as one undo step. Several files always get a track each. */
 function placeAudio(items: { hash: string; frames: number; name: string; offset?: number }[], track: string | null, tick: number) {
   if (!canEdit() || !items.length) return;
+  const added: string[] = [];
   sync.undo.groupStart();
   try {
     for (const it of items) {
       const t = items.length === 1 && track ? track : model.addTrack(it.name.slice(0, 64));
-      model.addClip({ track: t, tick: Math.max(0, tick + (it.offset ?? 0)), blob: it.hash, frames: media.get(it.hash)?.frames ?? it.frames, name: it.name.slice(0, 64) });
+      added.push(model.addClip({ track: t, tick: Math.max(0, tick + (it.offset ?? 0)), blob: it.hash, frames: media.get(it.hash)?.frames ?? it.frames, name: it.name.slice(0, 64) }));
     }
   } finally { sync.undo.groupEnd(); }
+  select(added); // dropped clips are selected, ready to nudge or trim (N7)
 }
 
-async function addItem(type: string, data: string, track: string | null, tick: number | null) {
+async function addItem(type: string, data: string, track: string | null, tick: number | null, title?: string) {
   if (!canEdit()) return;
   if (tick === null) ({ track, tick } = { ...defaultTarget(), ...(track ? { track } : {}) });
   const at = tick;
   if (type === DRAG.blob) {
     const a = media.get(data);
     if (!a) { toast("That audio is still loading"); return; }
-    placeAudio([{ hash: data, frames: a.frames, name: media.name(data) ?? "Audio" }], track, at);
+    // After a reload media has no name for it: the panel's title, else a clip's (C6).
+    const name = media.name(data) || title || model.clips().find((c) => c.blob === data)?.name || "Audio";
+    placeAudio([{ hash: data, frames: a.frames, name }], track, at);
   } else if (type === DRAG.jam) {
     placeAudio(JSON.parse(data) as JamDrag, track, at);
   } else if (type === DRAG.library) {
@@ -1448,7 +1777,7 @@ async function addItem(type: string, data: string, track: string | null, tick: n
 function dropItem(dt: DataTransfer, track: string | null, tick: number | null): boolean {
   for (const type of [DRAG.blob, DRAG.jam, DRAG.library, DRAG.place, DRAG.plugin]) {
     const data = dt.getData(type);
-    if (data) { void addItem(type, data, track, tick); return true; }
+    if (data) { void addItem(type, data, track, tick, dt.getData("text/plain") || undefined); return true; }
   }
   const files = Array.from(dt.files ?? []);
   if (!files.length) return false;
@@ -1505,8 +1834,17 @@ function prepareOut(hash: string) {
 
 // ---------- Demo song: synthesized stems every client can rebuild ----------
 
+/**
+ * One undo step. Not before the server's first state (masterId): the demo's
+ * tracks would sit next to the new project's own Drums, Bass, Keys and
+ * Vocals. Not when the project already has audio (a double click). B9.
+ */
 function loadDemo() {
-  if (!canEdit()) return;
+  if (!canEdit() || !model.masterId() || model.clips().length) return;
+  sync.undo.groupStart();
+  try { writeDemo(); } finally { sync.undo.groupEnd(); }
+}
+function writeDemo() {
   const bpm = model.bpm();
   const bar = model.ticksPerBar();
   const frames = (bars: number) => model.ticksToFrames(bars * bar);
@@ -1528,7 +1866,7 @@ function loadDemo() {
   clip(guitar, 12, 16, "gtr", 7, "Guitar");
   const lanes = [1, 2, 3].map((n) => model.addLane(vocals, { name: `Take ${n}`, by: sync.user, src: "Demo take" }, false));
   lanes.forEach((l, i) => clip(vocals, 4, 24, "vox", 10 + i, `Vocals take ${i + 1}`, l));
-  const node = model.tree.getNodeByID(vocals as `${number}@${number}`)!;
+  const node = model.node(vocals)!;
   node.data.set(`comp:${ids["Verse"]}`, lanes[1]);
   node.data.set(`comp:${ids["Chorus"]}`, lanes[0]);
   node.data.set(`comp:${ids["Verse 2"]}`, lanes[2]);
@@ -1557,6 +1895,7 @@ if (localStorage.getItem("daw.bridge") && model.allTracks().some((t) => t.fx.len
   engine.load().catch((e) => console.warn("engine", e)),
 ]);
 if (engine.module()) bridge.attach(engine.module()!);
+canvas.onSettled = () => invalidate(false); // sharp waveforms once a zoom stops
 st.loading = false;
 
 function resize() {

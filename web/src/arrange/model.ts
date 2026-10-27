@@ -8,7 +8,7 @@
 // and the track key `comp:<sectionKey>` names the lane that plays there
 // (default: the first lane). Flat keys keep concurrent choices conflict-free.
 
-import { LoroDoc, LoroMap, LoroTree } from "loro-crdt/web";
+import { LoroDoc, LoroMap, LoroTree, type LoroTreeNode, type TreeID } from "loro-crdt/web";
 import * as peer from "./peer";
 
 export const PPQ = 960;
@@ -112,6 +112,9 @@ export function newId(): string {
   return btoa(String.fromCharCode(...b)).replace(/\+/g, "-").replace(/\//g, "_");
 }
 
+/** A track's id: the one kept in its data, else its tree id (see Model.node). */
+const nodeKey = (n: LoroTreeNode): string => peer.or(peer.str, n.data.get("id"), n.id);
+
 export class Model {
   readonly tree: LoroTree;
   readonly clipMap: LoroMap;
@@ -134,9 +137,22 @@ export class Model {
   framesToTicks(n: number): number { return (n / this.rate()) * (this.bpm() / 60) * PPQ; }
   ticksToFrames(t: number): number { return Math.round((t / PPQ) * (60 / this.bpm()) * this.rate()); }
 
-  tracks(): Track[] { return this.nodes("audio"); }
+  // Reads are kept until the doc changes: a frame asks for clips() several
+  // times (scene, media, engine, bridge), and each read checks every value.
+  private memo = new Map<string, unknown[]>();
+  private memoAt = "";
+  private cached<T>(name: string, make: () => T[]): T[] {
+    if (this.doc.getPendingTxnLength() > 0) return make();
+    const at = JSON.stringify(this.doc.frontiers());
+    if (at !== this.memoAt) { this.memo.clear(); this.memoAt = at; }
+    let v = this.memo.get(name) as T[] | undefined;
+    if (!v) { v = make(); this.memo.set(name, v); }
+    return v.slice();
+  }
+
+  tracks(): Track[] { return this.cached("tracks", () => this.nodes("audio")); }
   /** Return tracks in order, at most MAX_RETURNS (the engine's A to D). */
-  returns(): Track[] { return this.nodes("return").slice(0, MAX_RETURNS); }
+  returns(): Track[] { return this.cached("returns", () => this.nodes("return").slice(0, MAX_RETURNS)); }
   /** Audio tracks, then returns named with their letter ("A Reverb"): for lists such as export. */
   allTracks(): Track[] {
     return [...this.tracks(), ...this.returns().map((r, i) => ({ ...r, name: `${returnLetter(i)} ${r.name}` }))];
@@ -168,7 +184,7 @@ export class Model {
         }
         lanes.sort((a, b) => a.n - b.n || (a.id < b.id ? -1 : 1));
         return {
-          id: n.id, kind, name: peer.or(peer.str, d.get("name"), kind === "return" ? "Return" : "Track"),
+          id: nodeKey(n), kind, name: peer.or(peer.str, d.get("name"), kind === "return" ? "Return" : "Track"),
           color: peer.or(peer.int, d.get("color"), 0),
           volumeDb: peer.or(peer.num, d.get("volumeDb"), 0), pan: peer.or(peer.pan, d.get("pan"), 0),
           mute: !!d.get("mute"), lanes, comp,
@@ -221,12 +237,13 @@ export class Model {
   masterId(): string | null { return peer.or(peer.str, this.meta.get("masterId"), null); }
   master(): { volumeDb: number } {
     const id = this.masterId();
-    const node = id ? this.tree.getNodeByID(id as `${number}@${number}`) : undefined;
+    const node = id ? this.node(id) : undefined;
     return { volumeDb: peer.or(peer.num, node?.data.get("volumeDb"), 0) };
   }
 
   clip(id: string): LoroMap | undefined { const c = this.clipMap.get(id); return c instanceof LoroMap ? c : undefined; }
-  clips(): Clip[] {
+  clips(): Clip[] { return this.cached("clips", () => this.readClips()); }
+  private readClips(): Clip[] {
     const out: Clip[] = [];
     for (const id of this.clipMap.keys()) {
       const c = this.clip(id);
@@ -244,7 +261,8 @@ export class Model {
     return out.sort((a, b) => a.ct - b.ct || (a.id < b.id ? -1 : 1));
   }
 
-  markers(): Marker[] {
+  markers(): Marker[] { return this.cached("markers", () => this.readMarkers()); }
+  private readMarkers(): Marker[] {
     return this.markerMap.keys()
       .flatMap((id) => {
         const m = peer.valid(peer.marker, this.markerMap.get(id), `marker ${id}`);
@@ -293,7 +311,23 @@ export class Model {
 
   // ---------- Editing ----------
 
-  private trackNode(id: string) { return this.tree.getNodeByID(id as `${number}@${number}`); }
+  /**
+   * A track's tree node by its id. Redo re-creates an undone node under a new
+   * tree id (Loro), so tracks keep the id they were made with in their data
+   * ("id"), and clips, sends and automation refer to that one.
+   */
+  node(id: string): LoroTreeNode | undefined {
+    const n = this.tree.has(id as TreeID) ? this.tree.getNodeByID(id as TreeID) : undefined;
+    if (n && !this.tree.isNodeDeleted(n.id)) return n;
+    return this.tree.roots().find((r) => r.data.get("id") === id);
+  }
+  /** A new top-level node that keeps its first id (see node()). */
+  private newNode(): LoroTreeNode {
+    const n = this.tree.createNode();
+    n.data.set("id", n.id);
+    return n;
+  }
+  private trackNode(id: string) { return this.node(id); }
   private maxCt(): number {
     let m = 0;
     for (const id of this.clipMap.keys()) m = Math.max(m, peer.or(peer.num, this.clip(id)?.get("ct"), 0));
@@ -302,7 +336,7 @@ export class Model {
   private nextCt(): number { return Math.max(Date.now(), this.maxCt() + 1); } // CD-28
 
   addTrack(name: string, color?: number): string {
-    const node = this.tree.createNode();
+    const node = this.newNode();
     const d = node.data;
     d.set("kind", "audio");
     d.set("name", name);
@@ -317,7 +351,7 @@ export class Model {
   addReturn(name = "Return"): string | null {
     const rets = this.returns();
     if (rets.length >= MAX_RETURNS) return null;
-    const node = this.tree.createNode();
+    const node = this.newNode();
     if (rets.length) node.moveAfter(this.trackNode(rets[rets.length - 1].id)!);
     const d = node.data;
     d.set("kind", "return");
@@ -469,8 +503,11 @@ export class Model {
     if (commit) this.doc.commit();
     return id;
   }
-  chooseTake(trackId: string, sectionKey: string, laneId: string, commit = true) {
-    this.trackNode(trackId)?.data.set(`comp:${sectionKey}`, laneId);
+  /** `laneId` null: no choice, the first lane plays. */
+  chooseTake(trackId: string, sectionKey: string, laneId: string | null, commit = true) {
+    const d = this.trackNode(trackId)?.data;
+    if (laneId === null) d?.delete(`comp:${sectionKey}`);
+    else d?.set(`comp:${sectionKey}`, laneId);
     if (commit) this.doc.commit();
   }
 
@@ -648,7 +685,7 @@ export class Model {
     if (spec.bpm) this.meta.set("bpm", Math.min(999, Math.max(20, spec.bpm)));
     if (spec.sig) this.meta.set("sig", spec.sig);
     const ids = spec.tracks.map((t) => {
-      const node = this.tree.createNode();
+      const node = this.newNode();
       const d = node.data;
       for (const [k, v] of Object.entries({ kind: t.kind, name: t.name.slice(0, 64), color: t.color, volumeDb: t.volumeDb, pan: t.pan, mute: t.mute })) d.set(k, v);
       if (t.fx.length) {

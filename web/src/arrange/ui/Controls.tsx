@@ -7,6 +7,7 @@ import { useEffect, useRef } from "react";
 import { Slider, SliderThumb, SliderTrack } from "react-aria-components";
 import { cx } from "../../ui/kit";
 import { dbToPos, fmtDb, fmtPan, posToDb } from "../values";
+import { dragEnded, dragStarted } from "../drags";
 import { useApp } from "./ctx";
 
 /** Mixer fader cap: a small horizontal pill with a centre line (Leo 2026-10-27). */
@@ -23,15 +24,55 @@ function useValueText(text: string) {
   return ref;
 }
 
+/**
+ * A fader as in a DAW (F6): pressing anywhere on it doesn't jump, a drag
+ * moves the value from where it was, Shift for fine, Alt/Option-click and
+ * double-click reset to 0 dB. Keyboard stays with React Aria's slider.
+ */
+function useFaderDrag(id: string, db: number, axis: "x" | "y") {
+  const { act, canEdit } = useApp();
+  return (ev: React.PointerEvent<HTMLElement>) => {
+    if (ev.button !== 0) return;
+    ev.stopPropagation(); // React Aria's track would jump to the pointer
+    ev.preventDefault();
+    if (!canEdit()) return;
+    if (ev.altKey) { act.volume(id, 0, true); return; }
+    const el = ev.currentTarget;
+    const r = el.getBoundingClientRect();
+    const len = Math.max(1, axis === "x" ? r.width : r.height);
+    let pos = dbToPos(db), last = axis === "x" ? ev.clientX : ev.clientY, moved = false;
+    el.setPointerCapture(ev.pointerId);
+    dragStarted(() => { end(); act.dropLive(id); }); // Esc: back to where it was (N5)
+    const move = (e: PointerEvent) => {
+      const at = axis === "x" ? e.clientX : e.clientY;
+      pos = Math.max(0, Math.min(1, pos + ((axis === "x" ? at - last : last - at) / len) * (e.shiftKey ? 0.2 : 1)));
+      last = at;
+      moved = true;
+      act.volume(id, posToDb(pos), false);
+    };
+    const end = () => {
+      el.removeEventListener("pointermove", move);
+      el.removeEventListener("pointerup", up);
+      el.removeEventListener("pointercancel", up);
+      dragEnded();
+    };
+    const up = () => { end(); if (moved) act.volume(id, posToDb(pos), true); };
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerup", up);
+    el.addEventListener("pointercancel", up);
+  };
+}
+
 /** Meter slider (option B, Leo 2026-10-26 19:23): the meter is the slider track. */
 export function Volume({ id, db, label = "Volume" }: { id: string; db: number; label?: string }) {
   const { act, canEdit } = useApp();
   const input = useValueText(fmtDb(db));
+  const drag = useFaderDrag(id, db, "x");
   return (
     <Slider aria-label={label} className="flex-1" minValue={0} maxValue={1} step={0.005} value={dbToPos(db)} isDisabled={!canEdit()}
       onChange={(p) => act.volume(id, posToDb(p), false)} onChangeEnd={(p) => act.volume(id, posToDb(p), true)}>
       <SliderTrack data-vol={id} className="vol h-3 relative rounded-md bg-lane flex flex-col justify-center gap-0.5 px-[3px] touch-none"
-        onDoubleClick={() => { if (canEdit()) act.volume(id, 0, true); }}>
+        onPointerDownCapture={drag} onDoubleClick={() => { if (canEdit()) act.volume(id, 0, true); }}>
         <i className="m block h-[3px] rounded-sm w-0 bg-green [&.hot]:bg-[linear-gradient(90deg,var(--color-green)_75%,var(--color-yellow)_90%,var(--color-red))]" />
         <i className="m block h-[3px] rounded-sm w-0 bg-green [&.hot]:bg-[linear-gradient(90deg,var(--color-green)_75%,var(--color-yellow)_90%,var(--color-red))]" />
         <SliderThumb inputRef={input} className={cx("k top-1/2", volumeCap)} />
@@ -44,11 +85,12 @@ export function Volume({ id, db, label = "Volume" }: { id: string; db: number; l
 export function Fader({ id, db, name }: { id: string; db: number; name: string }) {
   const { act, canEdit } = useApp();
   const input = useValueText(fmtDb(db));
+  const drag = useFaderDrag(id, db, "y");
   return (
     <Slider aria-label={`Volume ${name}`} orientation="vertical" className="flex" minValue={0} maxValue={1} step={0.005} value={dbToPos(db)} isDisabled={!canEdit()}
       onChange={(p) => act.volume(id, posToDb(p), false)} onChangeEnd={(p) => act.volume(id, posToDb(p), true)}>
       <SliderTrack data-vfader={id} className="vfader w-[22px] h-full relative flex justify-center touch-none before:content-[''] before:w-1 before:h-full before:bg-ctl before:rounded-sm"
-        onDoubleClick={() => { if (canEdit()) act.volume(id, 0, true); }}>
+        onPointerDownCapture={drag} onDoubleClick={() => { if (canEdit()) act.volume(id, 0, true); }}>
         <SliderThumb inputRef={input} className={cx("k left-1/2", faderCap)} />
       </SliderTrack>
     </Slider>
@@ -62,22 +104,30 @@ export function Pan({ id, pan }: { id: string; pan: number }) {
   const set = (v: number, commit: boolean) => act.pan(id, Math.max(-1, Math.min(1, v)), commit);
   return (
     <span data-pan={id} role="slider" tabIndex={0} aria-label="Pan" aria-valuemin={-1} aria-valuemax={1} aria-valuenow={pan} aria-valuetext={fmtPan(pan)}
-      aria-disabled={!canEdit()} title="Pan: drag up or down, double-click to centre" className="touch-none"
+      aria-disabled={!canEdit()} title="Pan: drag up or down (Shift for fine), double-click or Alt-click to centre" className="touch-none"
       onPointerDown={(ev) => {
         if (!canEdit() || ev.button !== 0) return;
         ev.preventDefault();
+        if (ev.altKey) { set(0, true); return; } // Alt/Option-click centres, as in Logic
         const el = ev.currentTarget;
         const y0 = ev.clientY, start = pan;
         el.setPointerCapture(ev.pointerId);
         const move = (e: PointerEvent) => { live.current = start + (y0 - e.clientY) / (e.shiftKey ? 400 : 100); set(live.current, false); };
-        const up = () => {
+        const end = () => {
           el.removeEventListener("pointermove", move);
           el.removeEventListener("pointerup", up);
-          if (live.current !== null) set(Math.round(Math.max(-1, Math.min(1, live.current)) * 100) / 100, true);
+          el.removeEventListener("pointercancel", end);
           live.current = null;
+          dragEnded();
         };
+        const up = () => {
+          if (live.current !== null) set(Math.round(Math.max(-1, Math.min(1, live.current)) * 100) / 100, true);
+          end();
+        };
+        dragStarted(() => { end(); act.dropLive(id); }); // Esc: back to where it was (N5)
         el.addEventListener("pointermove", move);
         el.addEventListener("pointerup", up);
+        el.addEventListener("pointercancel", end);
       }}
       onDoubleClick={() => { if (canEdit()) set(0, true); }}
       onKeyDown={(e) => {

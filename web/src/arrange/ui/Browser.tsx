@@ -15,6 +15,7 @@ import {
   projectAudio, recordings, removePlace, when, type Entry, type Folder, type Place, type Section,
 } from "../browser";
 import type { BridgeClient } from "../bridge/client";
+import { fileDrag } from "../drags";
 import { useApp, type MenuEntry } from "./ctx";
 import { BridgeStatus } from "./TrackView";
 
@@ -348,7 +349,9 @@ function Row({ item: i, selected, playing, onSelect, onAdd, onMenu }: {
         e.dataTransfer.setData("text/plain", i.title);
         const out = i.hash ? browse.out(i.hash) : null;
         if (out) e.dataTransfer.setData("DownloadURL", out); // Chrome and Edge: drop on the desktop saves the file
-      }}>
+        if (i.type === DRAG.blob) fileDrag.blob = i.data; // the timeline draws its clip-length ghost (C3)
+      }}
+      onDragEnd={() => { fileDrag.blob = null; }}>
       {i.toggle && (
         <button aria-label={`${i.open ? "Collapse" : "Expand"} ${i.title}`} tabIndex={-1}
           onClick={(e) => { e.stopPropagation(); i.toggle!(); }} onDoubleClick={(e) => e.stopPropagation()}

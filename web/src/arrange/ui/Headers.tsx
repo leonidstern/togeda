@@ -8,6 +8,7 @@ import { useSignal } from "../../ui/store";
 import { cx, Push } from "../../ui/kit";
 import { Icon } from "../../ui/Icon";
 import type { Row } from "../canvas";
+import { dragEnded, dragStarted } from "../drags";
 import { isMac } from "../keys";
 import type { Track } from "../model";
 import { fmtDb, fmtPan } from "../values";
@@ -33,7 +34,9 @@ export function Headers() {
       </div>
       <div id="header-viewport" className="flex-1 overflow-hidden relative">
         <div id="header-rows" ref={rowsEl} className="absolute inset-x-0 top-0" style={{ height: last ? last.y + last.h : 0 }}>
+          {/* Rows are rebuilt on the next frame, so a track deleted since then has none to draw. */}
           {rows.map((r) => r.kind === "master" ? <MasterRow key="master" r={r} />
+            : !byId.has(r.trackId) ? null
             : r.kind === "lane" ? <LaneRow key={r.key} r={r} t={byId.get(r.trackId)!} />
             : <TrackRow key={r.key} r={r} t={byId.get(r.trackId)!} grab={grab} dragging={drop?.id === r.trackId} />)}
           {drop && <div id="track-drop" className="absolute inset-x-0 h-0.5 -mt-px bg-accent z-10 pointer-events-none" style={{ top: drop.y }} />}
@@ -43,7 +46,7 @@ export function Headers() {
   );
 }
 
-const th = "th absolute inset-x-0 flex border-b";
+const th = "th absolute inset-x-0 flex border-b overflow-hidden";
 const strip = "strip w-1 my-[5px] ml-1 rounded-sm flex-none";
 
 function MasterRow({ r }: { r: Row }) {
@@ -64,7 +67,8 @@ export const auditionBtn = "audition size-ctl-sm flex-none border-0 rounded-full
 
 function LaneRow({ r, t }: { r: Row; t: Track }) {
   const { st, act, personColor } = useApp();
-  const lane = t.lanes.find((l) => l.id === r.laneId)!;
+  const lane = t.lanes.find((l) => l.id === r.laneId);
+  if (!lane) return null; // deleted since the rows were built
   const on = st.audition?.track === t.id && st.audition.lane === lane.id;
   return (
     <div className={cx(th, "lane bg-th-lane border-th-lane-line items-center gap-[7px] pr-2 pl-5")} style={{ top: r.y, height: r.h }}>
@@ -92,7 +96,7 @@ function useTrackDrag(app: ReturnType<typeof useApp>, rows: Row[], tracks: Track
       if (e.button !== 0 || (isMac && e.ctrlKey)) return; // right button or Ctrl-click: the menu
       if ((e.target as HTMLElement).closest("input, button, [role=slider]")) return;
       const x0 = e.clientX, y0 = e.clientY;
-      let moving = false;
+      let moving = false, cancelled = false;
       const slot = (y: number) => {
         const ly = y - (rowsEl.current?.getBoundingClientRect().top ?? 0);
         const i = blocks.findIndex((b) => ly < (b.top + b.bottom) / 2);
@@ -100,7 +104,11 @@ function useTrackDrag(app: ReturnType<typeof useApp>, rows: Row[], tracks: Track
       };
       const move = (ev: PointerEvent) => {
         if (!moving && (Math.hypot(ev.clientX - x0, ev.clientY - y0) < 4 || !app.canEdit())) return;
-        if (!moving) { moving = true; app.act.selectTrack(t.id); document.body.style.cursor = "grabbing"; }
+        if (cancelled) return;
+        if (!moving) {
+          moving = true; app.act.selectTrack(t.id); document.body.style.cursor = "grabbing";
+          dragStarted(() => { cancelled = true; document.body.style.cursor = ""; setDrop(null); }); // Esc: the track stays
+        }
         const i = slot(ev.clientY);
         setDrop({ id: t.id, y: i < blocks.length ? blocks[i].top : blocks.at(-1)!.bottom });
       };
@@ -110,7 +118,8 @@ function useTrackDrag(app: ReturnType<typeof useApp>, rows: Row[], tracks: Track
         removeEventListener("pointercancel", up);
         document.body.style.cursor = "";
         setDrop(null);
-        if (moving) app.act.moveTrack(t.id, blocks[slot(ev.clientY)]?.id ?? null);
+        if (moving) dragEnded();
+        if (moving && !cancelled) app.act.moveTrack(t.id, blocks[slot(ev.clientY)]?.id ?? null);
       };
       addEventListener("pointermove", move);
       addEventListener("pointerup", up);
@@ -119,7 +128,31 @@ function useTrackDrag(app: ReturnType<typeof useApp>, rows: Row[], tracks: Track
   };
 }
 
-const tb = "tb w-6 h-[18px] border-0 rounded-[5px] p-0 bg-ctl text-[10px] font-semibold grid place-items-center";
+// The before: box gives the small buttons a few more px to hit, without changing their look (C6).
+const tb = "tb relative before:absolute before:-inset-x-[2px] before:-inset-y-[3px] before:content-[''] w-6 flex-none h-[18px] border-0 rounded-[5px] p-0 bg-ctl text-[10px] font-semibold grid place-items-center";
+
+/** The header's bottom edge: drag for this track's height, Option/Alt+drag for every track, double-click to reset (C5). */
+function HeightGrip({ id, h }: { id: string; h: number }) {
+  const { act } = useApp();
+  return (
+    <div aria-hidden="true" data-height-grip={id} className="absolute inset-x-0 bottom-0 h-1.5 cursor-ns-resize z-10"
+      onDoubleClick={(e) => { e.stopPropagation(); act.trackHeight(e.altKey ? null : id, 64, true); }}
+      onPointerDown={(e) => {
+        if (e.button !== 0) return;
+        e.stopPropagation();
+        e.preventDefault();
+        const el = e.currentTarget, y0 = e.clientY, all = e.altKey;
+        el.setPointerCapture(e.pointerId);
+        let last = h;
+        dragStarted(() => { act.trackHeight(all ? null : id, h, true); end(); });
+        const move = (ev: PointerEvent) => { last = h + ev.clientY - y0; act.trackHeight(all ? null : id, last, false); };
+        const end = () => { el.removeEventListener("pointermove", move); el.removeEventListener("pointerup", up); dragEnded(); };
+        const up = () => { end(); act.trackHeight(all ? null : id, last, true); };
+        el.addEventListener("pointermove", move);
+        el.addEventListener("pointerup", up);
+      }} />
+  );
+}
 
 function TrackRow({ r, t, grab, dragging }: { r: Row; t: Track; grab: Grab; dragging: boolean }) {
   const app = useApp();
@@ -136,10 +169,10 @@ function TrackRow({ r, t, grab, dragging }: { r: Row; t: Track; grab: Grab; drag
   const fromName = t.input ? app.model.allTracks().find((x) => x.id === t.input && x.id !== t.id)?.name : null;
   const chip = "chip text-[10px] bg-ctl rounded-lg px-1.5 py-px whitespace-nowrap overflow-hidden text-ellipsis max-w-[90px]";
   return (
-    <div className={cx(th, "border-line select-none", t.mute && "muted", dragging && "opacity-50", st.selectedTrack === t.id ? "selected bg-th-selected" : "bg-head",
+    <div className={cx(th, "border-line select-none", t.mute && "muted", dragging && "opacity-50", st.selectedTrack === t.id ? "selected bg-th-selected" : "bg-head hover:bg-[color-mix(in_srgb,var(--color-head),white_3%)]",
       over && "shadow-[inset_0_0_0_2px_var(--color-accent)]")}
       data-track={t.id} style={{ top: r.y, height: r.h }}
-      onClick={(e) => { if (!(e.target as HTMLElement).closest("button, input, [role=slider]")) act.selectTrack(t.id); }}
+      onClick={(e) => { if (!(e.target as HTMLElement).closest("button, input, [role=slider], [data-height-grip]")) act.selectTrack(t.id); }}
       onPointerDown={(e) => grab.down(e, t)}
       onContextMenu={(e) => { if ((e.target as HTMLElement).closest("input")) return; e.preventDefault(); act.trackMenu(t.id, e.clientX, e.clientY); }}
       onDragOver={(e) => { if (canEdit() && e.dataTransfer.types.some((x) => x === "Files" || x.startsWith("application/x-daw-"))) { e.preventDefault(); setOver(true); } }}
@@ -174,20 +207,23 @@ function TrackRow({ r, t, grab, dragging }: { r: Row; t: Track; grab: Grab; drag
             <Icon name="arm" />
           </ToggleButton>
         </div>
-        <div className="flex items-center gap-1 min-w-0">
-          <Volume id={t.id} db={db} /><span className={dbLabel}>{fmtDb(db)}</span>
-          <Pan id={t.id} pan={pan} /><span className={panLabel}>{fmtPan(pan)}</span>
-          {fromName && <span className={cx(chip, "from")} data-from-tag={t.id} title={`Records from ${fromName}`}>← {fromName}</span>}
-          {toName && <span className={cx(chip, "to")} data-to-tag={t.id} title={`Plays into ${toName}`}>→ {toName}</span>}
-          {route?.problem === "loop" && <span className={cx(chip, "loop text-red")} data-to-tag={t.id}
-            title="Its Audio To would make a loop, so it plays to the Master">Loop</span>}
-        </div>
+        {r.h >= 48 && (
+          <div className="flex items-center gap-1 min-w-0">
+            <Volume id={t.id} db={db} /><span className={dbLabel}>{fmtDb(db)}</span>
+            <Pan id={t.id} pan={pan} /><span className={panLabel}>{fmtPan(pan)}</span>
+            {fromName && <span className={cx(chip, "from")} data-from-tag={t.id} title={`Records from ${fromName}`}>← {fromName}</span>}
+            {toName && <span className={cx(chip, "to")} data-to-tag={t.id} title={`Plays into ${toName}`}>→ {toName}</span>}
+            {route?.problem === "loop" && <span className={cx(chip, "loop text-red")} data-to-tag={t.id}
+              title="Its Audio To would make a loop, so it plays to the Master">Loop</span>}
+          </div>
+        )}
       </div>
+      <HeightGrip id={t.id} h={r.h} />
     </div>
   );
 }
 
-function RenameField({ name, onDone }: { name: string; onDone: (name: string | null) => void }) {
+export function RenameField({ name, onDone }: { name: string; onDone: (name: string | null) => void }) {
   const [v, setV] = useState(name);
   const done = useRef(false);
   const finish = (save: boolean) => { if (done.current) return; done.current = true; onDone(save && v.trim() ? v.trim().slice(0, 64) : null); };

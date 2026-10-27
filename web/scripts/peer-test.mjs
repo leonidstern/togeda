@@ -96,11 +96,23 @@ ok("song end stays finite", Number.isFinite(anna.songEndTick()));
 const big = new Model(new LoroDoc(), "anna");
 const bt = big.addTrack("Drums");
 for (let i = 0; i < 300; i++) big.addClip({ track: bt, tick: i * 960, blob: null, frames: 24000, name: `c${i}` });
-for (let i = 0; i < 20; i++) big.clips();
+for (let i = 0; i < 20; i++) big.readClips(); // uncached (clips() keeps its result until the doc changes)
 const t0 = performance.now();
-for (let i = 0; i < 100; i++) big.clips();
+for (let i = 0; i < 100; i++) big.readClips();
 const ms = (performance.now() - t0) / 100;
 ok("reading 300 clips stays under 10 ms (2.3 ms before the checks, on a dev machine)", ms < 10, `${ms.toFixed(2)} ms`);
+
+// The kept read follows every change: own edits, uncommitted ones and a peer's.
+const first = big.clips()[0];
+big.clip(first.id).set("name", "renamed");
+ok("an uncommitted edit shows at once", big.clips()[0].name === "renamed");
+big.doc.commit();
+ok("a committed edit shows", big.clips()[0].name === "renamed" && big.clips().length === 300);
+const other = new Model(new LoroDoc(), "ben");
+other.doc.import(big.doc.export({ mode: "snapshot" }));
+other.addClip({ track: bt, tick: 0, blob: null, frames: 100, name: "ben's" });
+big.doc.import(other.doc.export({ mode: "update", from: big.doc.oplogVersion() }));
+ok("a collaborator's edit shows", big.clips().length === 301);
 
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);
