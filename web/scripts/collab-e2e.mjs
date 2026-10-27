@@ -24,6 +24,11 @@ async function context(user) {
   page.on("console", (m) => { if (m.type() === "error" && !/Failed to load resource|engine/.test(m.text())) console.log(`[${user}] console`, m.text()); });
   return page;
 }
+// Our pop-up buttons (ui/kit.tsx Select): open the menu, pick by its label.
+const pick = async (page, trigger, label) => {
+  await page.click(trigger);
+  await page.getByRole("option", { name: label, exact: true }).click();
+};
 const until = async (page, fn, arg, ms = 8000) => {
   try { await page.waitForFunction(fn, arg, { timeout: ms }); return true; } catch { return false; }
 };
@@ -45,10 +50,10 @@ ok("title is the project name", await until(A, () => document.querySelector("#pr
 // 2. Share: Ben as commenter, link on for viewers.
 await A.click("#share");
 await A.fill("[role=dialog] [name=email]", "ben@dev.local");
-await A.selectOption("[role=dialog] [name=invite-role]", "commenter");
+await pick(A, "[role=dialog] [data-name=invite-role]", "Can comment");
 await A.click("[role=dialog] [data-invite]");
 ok("invite adds Ben", await until(A, () => /ben@dev\.local/.test(document.querySelector("[role=dialog] .msg")?.textContent ?? "")));
-await A.selectOption("[role=dialog] [name=link]", "view");
+await pick(A, "[role=dialog] [data-name=link]", "Anyone with the link can view");
 ok("link appears", await until(A, () => document.querySelector("[role=dialog] .linkbox input")?.value.includes("link=")));
 const link = await A.inputValue("[role=dialog] .linkbox input");
 await shot(A, "share-dialog");

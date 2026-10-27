@@ -343,7 +343,7 @@ function buildScene(): Scene {
       usedBy.set(p.clip.id, list);
       out.push({
         key, clipId: p.clip.id, row: rowOf.get(t.id)!, s: p.s, e: p.e,
-        name: `${p.section.key === "all" ? "" : `${p.section.name} · `}${lane.name}${lane.by ? ` ${lane.by}` : ""}`,
+        name: `${p.section.key === "all" ? "" : `${p.section.name} · `}${lane.name}${lane.by ? ` · ${lane.by}` : ""}`,
         color: trackColor(t), muted: t.mute, pending: missing(p.clip.blob),
         wave: wave(p.clip, p.s), ring: ring(key), tag: null, editable: false,
       });
@@ -2059,8 +2059,8 @@ function writeDemo() {
   const frames = (bars: number) => model.ticksToFrames(bars * bar);
   const ensureTrack = (name: string, color: number) =>
     model.tracks().find((t) => t.name === name)?.id ?? model.addTrack(name, color);
-  const drums = ensureTrack("Drums", 0), bass = ensureTrack("Bass", 3), keys = ensureTrack("Keys", 6);
-  const vocals = ensureTrack("Vocals", 9), guitar = ensureTrack("Guitar", 4);
+  const drums = ensureTrack("Drums", 0), bass = ensureTrack("Bass", 1), keys = ensureTrack("Keys", 2);
+  const vocals = ensureTrack("Vocals", 3), guitar = ensureTrack("Guitar", 4);
   const ids: Record<string, string> = {};
   for (const [name, at] of [["Intro", 0], ["Verse", 4], ["Chorus", 12], ["Verse 2", 20], ["Outro", 28]] as const) {
     const id = Math.random().toString(36).slice(2, 10);

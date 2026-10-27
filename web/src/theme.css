@@ -92,19 +92,21 @@
   --color-person-10: #66d4cf;
   --color-person-11: #ff6482;
 
-  /* Track colours by the model's colour index (CD-10) */
-  --color-track-0: #ff9f0a;
-  --color-track-1: #30d158;
-  --color-track-2: #ff375f;
-  --color-track-3: #ac8e68;
-  --color-track-4: #64d2ff;
-  --color-track-5: #ffd60a;
-  --color-track-6: #5e5ce6;
-  --color-track-7: #ff453a;
-  --color-track-8: #66d4cf;
-  --color-track-9: #bf5af2;
-  --color-track-10: #0a84ff;
-  --color-track-11: #98989d;
+  /* Track colours by the model's colour index (CD-10). Leo's palette
+     (2026-10-27): the first five are his, the rest are picked to match.
+     New tracks take them in order. */
+  --color-track-0: #f18701; /* tiger orange */
+  --color-track-1: #7678ed; /* medium slate blue */
+  --color-track-2: #f7b801; /* amber flame */
+  --color-track-3: #3d348b; /* indigo velvet */
+  --color-track-4: #f35b04; /* cayenne red */
+  --color-track-5: #2ec4b6; /* jade */
+  --color-track-6: #e05780; /* rose */
+  --color-track-7: #4ea8de; /* sky */
+  --color-track-8: #e9c46a; /* sand */
+  --color-track-9: #9d4edd; /* amethyst */
+  --color-track-10: #b8b8ff; /* lavender */
+  --color-track-11: #8d99ae; /* slate grey */
 }
 
 /* Short names for the plain CSS that stays (the Plug-ins panel). */
@@ -119,6 +121,8 @@
 @layer base {
   html, body { margin: 0; }
   body { background: var(--color-bg); color: var(--color-text); font: 13px/1.35 var(--font-sans); -webkit-font-smoothing: antialiased; }
+  /* Leo: Regular by default, Medium at most, never Semibold or Bold. */
+  b, strong, th { font-weight: 500; }
   button { cursor: default; }
   button:disabled { opacity: 0.4; }
   svg.stroke, .stroke { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }

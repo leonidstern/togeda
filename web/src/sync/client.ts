@@ -308,7 +308,8 @@ export async function openProject<P extends { colorIdx: number }>(
   function statusText(): string {
     const n = unacked();
     if (syncProblem) return syncProblem;
-    if (n > 0) return `${n} change${n === 1 ? "" : "s"} only on this device${netState === "online" ? " · Saving…" : ""}`;
+    // Short enough to show in full under the project name.
+    if (n > 0) return netState === "online" ? `Saving ${n} change${n === 1 ? "" : "s"}…` : `${n} unsaved change${n === 1 ? "" : "s"}`;
     if (netState === "online") return canEdit ? "Saved" : "View only";
     return netState === "offline" ? "Offline" : "Connecting…";
   }

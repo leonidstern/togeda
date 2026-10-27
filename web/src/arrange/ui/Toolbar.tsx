@@ -6,7 +6,7 @@
 import { useRef } from "react";
 import { Button, ToggleButton } from "react-aria-components";
 import { useSignal } from "../../ui/store";
-import { Avatar, cx, Push, Seg, Tip, Tool, ToolToggle } from "../../ui/kit";
+import { Avatar, cx, Push, Seg, Select, Tip, Tool, ToolToggle } from "../../ui/kit";
 import { Icon } from "../../ui/Icon";
 import { PEOPLE } from "../../palette";
 import { keyLabel } from "../keys";
@@ -17,6 +17,7 @@ import { fmtBars, parseBars } from "../values";
 import { AudioMenu } from "./Audio";
 import { RECORDING } from "../features";
 
+const SNAP = [["bar", "Bar"], ["2", "1/2"], ["4", "1/4"], ["8", "1/8"], ["16", "1/16"], ["32", "1/32"], ["off", "Off"]].map(([id, label]) => ({ id, label }));
 const segBtn = "w-9 h-seg border-0 rounded-[5px] text-text flex items-center justify-center";
 
 export function Toolbar() {
@@ -32,7 +33,7 @@ export function Toolbar() {
         <Icon name="sidebar" size={20} />
       </Tool>
       <div className="title flex flex-col w-40 min-w-12 shrink leading-[1.2]">
-        <span id="project-name" className="font-semibold whitespace-nowrap overflow-hidden text-ellipsis">{app.projectName()}</span>
+        <span id="project-name" className="font-medium whitespace-nowrap overflow-hidden text-ellipsis">{app.projectName()}</span>
       </div>
       <Seg role="group" aria-label="Transport">
         <Tip text="Play (Space)"><Button id="play" aria-label="Play (Space)" className={cx(segBtn, "[&.on]:bg-sel [&.on]:shadow-[0_1px_1px_rgba(0,0,0,0.3)]")} onPress={act.play}>
@@ -63,29 +64,21 @@ export function Toolbar() {
       </div>
       <div className="lcd flex items-center h-ctl rounded-[7px] bg-lane shadow-[inset_0_0_0_1px_var(--color-seg)] px-1">
         <Tip text="Position: click to switch bars and time"><Button id="position"
-          className="lbl h-seg min-w-[92px] border-0 bg-transparent text-text font-semibold text-[15px] tracking-[0.4px]" onPress={act.toggleClock} /></Tip>
+          className="lbl h-seg min-w-[92px] border-0 bg-transparent text-text font-medium text-[15px] tracking-[0.4px]" onPress={act.toggleClock} /></Tip>
         <span className="w-px h-4 bg-seg" />
         <label className="cap flex items-baseline gap-1 px-2 text-text2"><Tempo /><span className="text-[11px]">BPM</span></label>
         <span className="w-px h-4 bg-seg" />
         <Sig />
       </div>
       {/* A neutral pop-up button as on the Mac: blue is for what is on or selected. */}
-      <label className="popup relative flex items-center gap-1.5 h-ctl rounded-md bg-ctl-raised pl-2 pr-1 shadow-[0_0.5px_1px_rgba(0,0,0,0.4),inset_0_0.5px_0_rgba(255,255,255,0.1)]">
-        <span className="lbl text-text2 max-[1359px]:hidden">Snap</span>
-        <select id="snap" aria-label="Snap value" value={st.snap} onChange={(e) => act.setSnap(e.target.value)}
-          className="cap appearance-none border-0 bg-transparent text-text font-semibold h-5 pl-0.5 pr-5">
-          <option value="bar">Bar</option><option value="2">1/2</option><option value="4">1/4</option>
-          <option value="8">1/8</option><option value="16">1/16</option><option value="32">1/32</option>
-          <option value="off">Off</option>
-        </select>
-        <Icon name="updown" className="absolute right-1.5 top-1/2 -translate-y-1/2 pointer-events-none text-text2" />
-      </label>
+      <Select id="snap" className="flex-none" label="Snap value" value={st.snap} onChange={act.setSnap} options={SNAP}
+        prefix={<span className="lbl text-text2 max-[1359px]:hidden">Snap</span>} />
       <span className="flex-1" />
       <span id="people" className="flex items-center">
         {people.slice(0, 5).map(([k, p], i) => (
           <Avatar key={k} name={p.user} title={`${p.user}${k === sync.me ? " (you)" : ""}`} color={PEOPLE[p.colorIdx % 12]} ring="var(--color-toolbar)" className={i ? "-ml-1.5" : ""} />
         ))}
-        {people.length > 5 && <span className="avatar -ml-1.5 size-6 rounded-full grid place-items-center text-[11px] font-semibold bg-ctl text-white border-2 border-toolbar">+{people.length - 5}</span>}
+        {people.length > 5 && <span className="avatar -ml-1.5 size-6 rounded-full grid place-items-center text-[11px] font-medium bg-ctl text-white border-2 border-toolbar">+{people.length - 5}</span>}
       </span>
       <AudioMenu />
       <Tip text={`Track View: the selected track and its plug-ins (${keyLabel("Shift+Tab")})`}><ToolToggle id="fx-toggle" isSelected={st.fx && !st.mixer} onChange={act.toggleFx}>Plug-ins</ToolToggle></Tip>
@@ -128,7 +121,7 @@ function LoopField({ which }: { which: "start" | "length" }) {
 function Sig() {
   const { model, act, canEdit } = useApp();
   const [n, d] = model.sig();
-  const field = "w-[22px] border-0 bg-transparent text-text font-semibold text-[13px] outline-none";
+  const field = "w-[22px] border-0 bg-transparent text-text font-medium text-[13px] outline-none";
   return (
     <span id="sig" className="cap flex items-baseline px-1.5">
       <ScrubField id="sig-n" label="Beats per bar" value={n} digits={0} min={1} max={32} step={1} fine={1} perPx={0.15} disabled={!canEdit()}
@@ -147,6 +140,6 @@ function Tempo() {
   const { model, act } = useApp();
   return (
     <ScrubField id="bpm" label="Tempo in BPM" value={model.bpm()} digits={2} min={20} max={999} step={1} fine={0.01}
-      className="w-[54px] border-0 bg-transparent text-text font-semibold text-[13px] text-right outline-none" onSet={(v) => void act.setTempo(v)} />
+      className="w-[54px] border-0 bg-transparent text-text font-medium text-[13px] text-right outline-none" onSet={(v) => void act.setTempo(v)} />
   );
 }

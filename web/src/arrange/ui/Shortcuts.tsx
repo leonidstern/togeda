@@ -36,7 +36,7 @@ export function Shortcuts() {
   );
   return (
     <Sheet isOpen={st.shortcuts} onOpenChange={act.setShortcuts} id="shortcuts" label="Keyboard Shortcuts" className="w-[min(760px,calc(100vw-32px))] px-5 pt-[18px] pb-4">
-      <h2 className="m-0 mb-3 text-[15px] font-semibold text-center">Keyboard Shortcuts</h2>
+      <h2 className="m-0 mb-3 text-[15px] font-medium text-center">Keyboard Shortcuts</h2>
       <div className="grid grid-cols-[repeat(auto-fit,minmax(320px,1fr))] gap-x-8 gap-y-4 text-[12px]">
         {groups.map((g) => (
           <section key={g}>

@@ -5,12 +5,8 @@
 import { useRef } from "react";
 import { Keyboard, Menu, MenuItem, Popover, Separator, SubmenuTrigger } from "react-aria-components";
 import { useSignal } from "../../ui/store";
-import { cx } from "../../ui/kit";
+import { cx, menuItem as item, menuPop as pop } from "../../ui/kit";
 import { useApp, type MenuEntry } from "./ctx";
-
-const pop = "min-w-[220px] p-[5px] rounded-lg bg-sheet outline-none shadow-[0_10px_30px_rgba(0,0,0,0.55),inset_0_0_0_1px_rgba(255,255,255,0.1)]";
-const item = "group flex items-center gap-2 text-text text-[13px] pl-1.5 pr-2.5 py-[3px] rounded outline-none cursor-default "
-  + "data-focused:bg-accent data-focused:text-white data-disabled:text-text3";
 
 /** Runs once the closing menu has handed focus back, so a name field it opens keeps the focus. */
 const afterFocusReturns = (f: () => void) => requestAnimationFrame(() => requestAnimationFrame(f));
