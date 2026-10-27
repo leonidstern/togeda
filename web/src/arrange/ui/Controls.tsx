@@ -9,6 +9,9 @@ import { cx } from "../../ui/kit";
 import { dbToPos, fmtDb, fmtPan, posToDb } from "../values";
 import { useApp } from "./ctx";
 
+/** Mixer fader cap: a small horizontal pill with a centre line (Leo 2026-10-27). */
+const faderCap = "rounded-full bg-white shadow-[0_1px_3px_rgba(0,0,0,0.6)] w-[26px] h-[11px] grid place-items-center outline-none "
+  + "after:content-[''] after:w-3 after:h-px after:bg-black/35 data-focus-visible:outline-3 data-focus-visible:outline-solid data-focus-visible:outline-accent/60";
 const knobDot = "rounded-full bg-white shadow-[0_1px_3px_rgba(0,0,0,0.6)] size-[22px] outline-none data-focus-visible:outline-3 data-focus-visible:outline-solid data-focus-visible:outline-accent/60";
 
 /** Sets the screen reader value text, which React Aria would give as a number. */
@@ -35,7 +38,7 @@ export function Volume({ id, db, label = "Volume" }: { id: string; db: number; l
   );
 }
 
-/** Mixer strip fader: same law and knob, vertical. */
+/** Mixer strip fader: same law, vertical, with a pill cap. */
 export function Fader({ id, db, name }: { id: string; db: number; name: string }) {
   const { act, canEdit } = useApp();
   const input = useValueText(fmtDb(db));
@@ -44,7 +47,7 @@ export function Fader({ id, db, name }: { id: string; db: number; name: string }
       onChange={(p) => act.volume(id, posToDb(p), false)} onChangeEnd={(p) => act.volume(id, posToDb(p), true)}>
       <SliderTrack data-vfader={id} className="vfader w-[22px] h-full relative flex justify-center touch-none before:content-[''] before:w-1 before:h-full before:bg-ctl before:rounded-sm"
         onDoubleClick={() => { if (canEdit()) act.volume(id, 0, true); }}>
-        <SliderThumb inputRef={input} className={cx("k left-0", knobDot)} />
+        <SliderThumb inputRef={input} className={cx("k left-1/2", faderCap)} />
       </SliderTrack>
     </Slider>
   );
