@@ -3,10 +3,15 @@
 # the app, the same test against Apple's own Audio Units too, and a zipped
 # "DAW Bridge.app" to download from the run (Developer ID signed and
 # notarized when the signing secrets are set).
+#
+# To save Actions minutes (macOS counts 10x): a branch runs once, as its pull
+# request, not also as a push; and the macOS job runs on main and manual runs
+# only, so pull requests get the Linux job.
 name: Bridge
 
 on:
   push:
+    branches: [main]
     paths: ["bridge/**", ".github/workflows/bridge.yml"]
   pull_request:
     paths: ["bridge/**", ".github/workflows/bridge.yml"]
@@ -31,6 +36,7 @@ jobs:
           DAW_BRIDGE_CLAP_PATH: ${{ github.workspace }}/build/test-clap
 
   macos:
+    if: github.event_name != 'pull_request'
     runs-on: macos-14
     env:
       MACOSX_DEPLOYMENT_TARGET: '12.0'
@@ -58,7 +64,7 @@ jobs:
         with:
           name: DAW-Bridge-screens
           path: shots
-          retention-days: 30
+          retention-days: 7
 
       - name: Sign (ad hoc)
         run: |
@@ -142,4 +148,4 @@ jobs:
         with:
           name: DAW-Bridge-macos
           path: dist/DAW-Bridge-macos.zip
-          retention-days: 30
+          retention-days: 7

@@ -1,9 +1,12 @@
 name: CI
 
+# Changes only to the bridge (its own workflow) or to Markdown don't run CI.
 on:
   push:
     branches: [main]
+    paths-ignore: ["bridge/**", "**/*.md"]
   pull_request:
+    paths-ignore: ["bridge/**", "**/*.md"]
   workflow_dispatch:
 
 concurrency:
