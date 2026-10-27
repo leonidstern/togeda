@@ -65,7 +65,7 @@ export function Push({ primary, danger, small, wide, className, children, ...p }
   return <Button {...p} className={cx(pushClass({ primary, danger, small, wide }), className)}>{lbl(children)}</Button>;
 }
 
-export const toolClass = "h-ctl min-w-8 flex-none border-0 rounded-md bg-transparent text-text px-2 inline-flex items-center justify-center gap-1 whitespace-nowrap hover:bg-white/8";
+export const toolClass = "h-ctl min-w-8 flex-none border-0 rounded-md bg-transparent text-text px-2 max-[1359px]:px-1.5 inline-flex items-center justify-center gap-1 whitespace-nowrap hover:bg-white/8";
 
 /** Borderless toolbar button. */
 export function Tool({ className, children, ...p }: ButtonProps & { className?: string }) {
