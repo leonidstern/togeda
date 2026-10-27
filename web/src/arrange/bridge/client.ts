@@ -8,6 +8,7 @@
 
 import type { DawArrange } from "../engine";
 import { fxOff, type FxParamInfo, type FxSlot, type Model } from "../model";
+import { catalogSeen } from "./catalog";
 import type { BridgeMessage } from "./messages";
 import type { FromWorker, LinkStats, ToWorker } from "./worker";
 
@@ -192,9 +193,13 @@ export class BridgeClient {
         if (c) c.latency = msg.samples;
         return this.onChange();
       }
-      case "params":
+      case "params": {
         this.params.set(`${msg.track}|${msg.key}`, msg.list);
+        const plugin = this.chains.get(msg.track)?.slots.find((x) => x.key === msg.key)?.plugin;
+        const info = this.plugins.find((p) => p.id === plugin);
+        if (info) catalogSeen(info, msg.list);
         return this.onChange();
+      }
       case "param": {
         const k = `${msg.track}|${msg.key}`;
         const p = this.params.get(k)?.find((x) => x.i === msg.i);
