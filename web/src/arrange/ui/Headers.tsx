@@ -13,6 +13,7 @@ import type { Track } from "../model";
 import { fmtDb, fmtPan } from "../values";
 import { dbLabel, Pan, panLabel, Volume } from "./Controls";
 import { useApp } from "./ctx";
+import { RECORDING } from "../features";
 
 export function Headers() {
   const app = useApp();
@@ -169,15 +170,15 @@ function TrackRow({ r, t, grab, dragging }: { r: Row; t: Track; grab: Grab; drag
             aria-label={`Mute ${t.name}`} onChange={() => act.mute(t.id)}><span className="lbl">M</span></ToggleButton>
           <ToggleButton className={cx(tb, "solo data-selected:bg-accent data-selected:text-white")} data-solo={t.id} isSelected={st.solo.has(t.id)}
             aria-label={`Solo ${t.name}`} onChange={() => act.solo(t.id)}><span className="lbl">S</span></ToggleButton>
-          <ToggleButton className={cx(tb, "arm text-red data-selected:bg-red data-selected:text-white")} data-arm={t.id} isSelected={st.armed === t.id}
+          {RECORDING && <ToggleButton className={cx(tb, "arm text-red data-selected:bg-red data-selected:text-white")} data-arm={t.id} isSelected={st.armed === t.id}
             aria-label={`Arm ${t.name} for recording`} isDisabled={!canEdit()} onChange={() => act.arm(t.id)}>
             <Icon name="arm" />
-          </ToggleButton>
+          </ToggleButton>}
         </div>
         <div className="flex items-center gap-1 min-w-0">
           <Volume id={t.id} db={db} /><span className={dbLabel}>{fmtDb(db)}</span>
           <Pan id={t.id} pan={pan} /><span className={panLabel}>{fmtPan(pan)}</span>
-          {fromName && <span className={cx(chip, "from")} data-from-tag={t.id} title={`Records from ${fromName}`}>← {fromName}</span>}
+          {RECORDING && fromName && <span className={cx(chip, "from")} data-from-tag={t.id} title={`Records from ${fromName}`}>← {fromName}</span>}
           {toName && <span className={cx(chip, "to")} data-to-tag={t.id} title={`Plays into ${toName}`}>→ {toName}</span>}
           {route?.problem === "loop" && <span className={cx(chip, "loop text-red")} data-to-tag={t.id}
             title="Its Audio To would make a loop, so it plays to the Master">Loop</span>}
