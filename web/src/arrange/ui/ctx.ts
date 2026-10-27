@@ -1,0 +1,113 @@
+// What the arrangement panels read and call. main.ts owns the state, the
+// engine and the canvas; it builds one Ctx and bumps `ui` when the panels
+// should re-render.
+
+import { createContext, useContext } from "react";
+import type { SyncClient } from "../../sync/client";
+import type { Signal } from "../../ui/store";
+import type { BridgeClient } from "../bridge/client";
+import type { createPluginPanel } from "../bridge/panel";
+import type { Row } from "../canvas";
+import type { Media } from "../media";
+import type { Model, Span, Track } from "../model";
+import type { Collab } from "../collab";
+import type { ExportContext } from "../export";
+import type { Command } from "../keys";
+
+export type Presence = {
+  user: string; colorIdx: number; area: "arr";
+  cursor: [number, string] | null;          // tick, row key
+  sel: string[];
+  drag: { target: string; value: Span } | null;
+  play: number | null;                       // my playhead tick while playing (PUX-44)
+};
+
+/** Local state (PUX 1.1: never shared). */
+export type LocalState = {
+  selection: string[];                       // clip ids, or comp piece keys
+  selectedTrack: string | null;
+  armed: string | null;                      // track that records (one at a time in the MVP)
+  solo: Set<string>;
+  audition: { track: string; lane: string } | null;
+  takeFocus: { track: string; section: string } | null;
+  folded: Set<string>;
+  loop: { on: boolean; s: number; e: number };
+  stopTick: number;
+  snap: string;
+  pxPerTick: number;
+  scrollTick: number;
+  scrollY: number;
+  sidebar: boolean;
+  mixer: boolean;
+  fx: boolean;                               // bottom panel shows the plug-ins of the selected track
+  clock: "bars" | "time";
+  liveVol: Map<string, number>;              // fader drags: heard live, saved on release (ENG-113)
+  livePan: Map<string, number>;
+  dropRow: number | null;
+  loading: boolean;                          // canvas and engine still starting
+  menu: MenuState | null;                    // right-click menu
+  shortcuts: boolean;                        // shortcut sheet (Cmd+/)
+  renaming: string | null;                   // track whose name field is open
+  inlineEdit: { key: string; x: number; y: number; w: number; h: number; value: string; commit: (v: string) => void } | null; // a name typed on the timeline
+};
+
+/** A right-click menu entry; "-" is a separator. */
+export type MenuEntry = "-"
+  | { id: string; label: string; keys?: string; run: () => void; disabled?: boolean; danger?: boolean; checked?: boolean; swatch?: string }
+  | { id: string; label: string; items: MenuEntry[] };
+export type MenuState = { x: number; y: number; items: MenuEntry[] };
+
+export type Ctx = {
+  ui: Signal;
+  model: Model;
+  sync: SyncClient<Presence>;
+  media: Media;
+  bridge: BridgeClient;
+  fxPanel: ReturnType<typeof createPluginPanel>;
+  st: LocalState;
+  rec: { on: boolean; saving: boolean; track: string };
+  collab: () => Collab | null;
+  rows: () => Row[];
+  canEdit: () => boolean;
+  myColor: () => string;
+  others: () => [string, Presence][];
+  trackColor: (t: { color: number }) => string;
+  personColor: (name: string) => string;
+  fmtPos: (tick: number) => string;
+  audioState: (blob: string | null) => string;
+  fxTrouble: (t: Track) => boolean;
+  projectName: () => string;
+  toast: (text: string) => void;
+  toasts: { listen(f: (text: string) => void): () => void };
+  exporting: () => ExportContext | null;
+  commands: Command[];
+  act: {
+    play(): void; stop(): void; record(): void; toggleLoop(): void; toggleClock(): void;
+    setSnap(v: string): void; setTempo(bpm: number): void;
+    toggleSidebar(): void; toggleMixer(): void; toggleFx(): void; exportDialog(): void;
+    importFiles(files: File[]): void; addTrack(): void; loadDemo(): void;
+    fold(track: string): void; mute(track: string): void; solo(track: string): void; arm(track: string): void;
+    audition(key: string): void; openFx(track: string): void; selectTrack(track: string): void;
+    rename(track: string, name: string): void;
+    volume(id: string, db: number, commit: boolean): void;
+    pan(id: string, v: number, commit: boolean): void;
+    useTake(track: string, section: string, lane: string): void;
+    clipGain(db: number): void;
+    closeExport(): void;
+    trackMenu(track: string, x: number, y: number): void;
+    /** Moves a track before another one, or to the end (null). */
+    moveTrack(track: string, before: string | null): void;
+    closeMenu(): void;
+    setShortcuts(open: boolean): void;
+    endEdit(value: string | null): void;
+    invalidate(): void;
+  };
+};
+
+export const AppContext = createContext<Ctx | null>(null);
+
+export function useApp(): Ctx {
+  const c = useContext(AppContext);
+  if (!c) throw new Error("no app context");
+  return c;
+}

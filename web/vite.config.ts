@@ -1,4 +1,6 @@
 import { defineConfig } from "vite";
+import react from "@vitejs/plugin-react";
+import tailwindcss from "@tailwindcss/vite";
 
 // The engine needs SharedArrayBuffer, so every response must be
 // cross-origin isolated (CD-93). Production gets the same headers
@@ -9,6 +11,7 @@ const isolation = {
 };
 
 export default defineConfig({
+  plugins: [react(), tailwindcss()],
   server: { headers: isolation },
   preview: { headers: isolation },
   build: {

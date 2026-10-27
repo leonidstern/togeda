@@ -4,7 +4,7 @@
 // from bar 1 and the same length, mono kept mono, plus "00 Reference Mix.wav"
 // and "Session info.txt". "Mix for mastering" is one WAV. No limiter, no
 // normalising, no dither. The engine renders and encodes (engine/src/export.cpp);
-// this file names, packs and downloads the files and runs the dialog.
+// this file names, packs and downloads the files; ./ui/ExportDialog.tsx runs the dialog.
 
 import { dbToGain, type Engine } from "./engine";
 import { RATE, type Media } from "./media";
@@ -164,7 +164,7 @@ export async function render(ctx: ExportContext, opts: ExportOptions,
 
 // ---------- Session info.txt (review item 13) ----------
 
-const fmtDb = (v: number, unit: string) => (Number.isFinite(v) ? `${v > 0 ? "+" : ""}${v.toFixed(1)} ${unit}` : `-inf ${unit}`);
+export const fmtDb = (v: number, unit: string) => (Number.isFinite(v) ? `${v > 0 ? "+" : ""}${v.toFixed(1)} ${unit}` : `-inf ${unit}`);
 function clock(seconds: number): string {
   const m = Math.floor(seconds / 60);
   return `${m}:${(seconds - m * 60).toFixed(3).padStart(6, "0")}`;
@@ -317,7 +317,7 @@ export function pack(ctx: ExportContext, opts: ExportOptions, r: { files: Render
   return { name: exportFileName(ctx, "stems", opts.format), blob: zip(entries) };
 }
 
-function download(name: string, blob: Blob) {
+export function download(name: string, blob: Blob) {
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
   a.download = name;
@@ -325,123 +325,4 @@ function download(name: string, blob: Blob) {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
-}
-
-// ---------- Dialog (File > Export, Cmd+Shift+E) ----------
-
-const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
-let dialog: HTMLDialogElement | null = null;
-let lastNotes = "";
-
-export function openExport(ctx: ExportContext) {
-  if (dialog?.open) return;
-  const { model, media } = ctx;
-  const tracks = model.tracks();
-  const names = stemNames(tracks);
-  const opts: ExportOptions = {
-    kind: "stems", mode: "mixing", format: "int24",
-    tracks: tracks.filter((t) => !t.mute).map((t) => t.id), notes: lastNotes, gainDb: new Map(),
-  };
-  const eng = ctx.engine.prepareExport(model, media);
-  const channels = new Map(tracks.map((t) => {
-    const i = ctx.engine.trackIndexOf(t.id);
-    return [t.id, eng && i !== undefined ? eng._daw_export_channels(i) : 2];
-  }));
-  let missing = missingAudio(model, media);
-  let abort: AbortController | null = null;
-
-  dialog?.remove();
-  const d = dialog = document.createElement("dialog");
-  d.id = "export-dialog";
-  d.addEventListener("keydown", (e) => e.stopPropagation()); // keep Space and shortcuts in the dialog
-  d.addEventListener("close", () => { abort?.abort(); d.remove(); });
-  document.body.append(d);
-
-  const draw = (state: "setup" | "running" | "clipped" | "done", detail = "") => {
-    const stems = opts.kind === "stems";
-    const seg = (name: string, items: [string, string][], value: string) =>
-      `<div class="seg wide" role="group" data-group="${name}">${items.map(([v, label]) =>
-        `<button data-v="${v}" aria-pressed="${v === value}" ${state !== "setup" ? "disabled" : ""}>${label}</button>`).join("")}</div>`;
-    d.innerHTML = `<h2>Export</h2>
-      ${seg("kind", [["stems", "Stems for Mixing"], ["mix", "Mix for Mastering"]], opts.kind)}
-      <p class="sub">${stems
-        ? "One ZIP: a WAV per track from bar 1, all the same length, mono tracks as mono files, plus the reference mix and Session info.txt."
-        : "One stereo WAV of the whole song from bar 1. No limiter, no normalising, no dither."}</p>
-      <div class="grid">
-        ${stems ? `<span>Stems</span>${seg("mode", [["mixing", "For Mixing"], ["heard", "As Heard"]], opts.mode)}
-        <span></span><p class="sub">${opts.mode === "mixing" ? "Pre-fader and pre-pan at unity gain: raw tracks for the engineer." : "Post-fader and post-pan, always stereo: the stems add up to the mix."}</p>` : ""}
-        <span>Format</span>${seg("format", [["int24", "24-bit WAV"], ["float32", "32-bit Float WAV"]], opts.format)}
-        <span></span><p class="sub">${RATE / 1000} kHz, the project rate.</p>
-      </div>
-      ${stems ? `<div class="tracks">${tracks.map((t) => `<label><input type="checkbox" data-track="${t.id}" ${opts.tracks.includes(t.id) ? "checked" : ""} ${state !== "setup" ? "disabled" : ""}>
-        <span class="n">${esc(names.get(t.id)!)}</span><span class="ch">${channels.get(t.id) === 1 && opts.mode === "mixing" ? "Mono" : "Stereo"}${t.mute ? " · Muted" : ""}</span></label>`).join("")}</div>
-      <label class="notes">Notes for the engineer<textarea id="export-notes" rows="3" placeholder="Written into Session info.txt" ${state !== "setup" ? "disabled" : ""}>${esc(opts.notes)}</textarea></label>` : ""}
-      ${missing.length ? `<div class="warn"><b>Waiting for audio (${missing.length} clip${missing.length > 1 ? "s" : ""})</b>
-        <ul>${missing.slice(0, 6).map((g) => `<li>${esc(g.clip)} on ${esc(g.track)}, bar ${g.bar}</li>`).join("")}${missing.length > 6 ? `<li>and ${missing.length - 6} more</li>` : ""}</ul>
-        They export as silence and are listed in Session info.txt.</div>` : ""}
-      ${detail}
-      <div class="foot">
-        ${state === "running" ? `<progress id="export-progress" max="1" value="0"></progress>` : `<span class="flex"></span>`}
-        ${state === "clipped" ? `<button class="push" data-act="save">Save Clipped</button><button class="push" data-act="down">Turn Down and Export</button><button class="push primary" data-act="float">Export as 32-bit Float</button>`
-        : state === "done" ? `<button class="push primary" data-act="close">Done</button>`
-        : `<button class="push" data-act="close">Cancel</button><button class="push primary" data-act="go" ${state === "running" || (stems && !opts.tracks.length) ? "disabled" : ""}>${missing.length ? "Export Without Them" : "Export"}</button>`}
-      </div>`;
-  };
-
-  let result: Awaited<ReturnType<typeof render>> | null = null;
-  const finish = () => {
-    const out = pack(ctx, opts, result!, missing);
-    download(out.name, out.blob);
-    const l = result!.loudness;
-    const line = `${fmtDb(l.lufs, "LUFS")}, true peak ${fmtDb(l.truePeak, "dBTP")}, LRA ${l.lra.toFixed(1)} LU`;
-    const hot = opts.kind === "mix" && l.truePeak > -1
-      ? `<p class="sub">True peak is above -1 dBTP. That is fine if the mastering engineer expects it; peaks around -6 to -3 dBFS leave them room.</p>` : "";
-    draw("done", `<div class="ok"><b>Saved ${esc(out.name)}</b><br>Mix: ${line}</div>${hot}`);
-    (window as unknown as { __lastExport?: unknown }).__lastExport = { name: out.name, size: out.blob.size, loudness: l,
-      files: result!.files.map((f) => ({ name: f.name, channels: f.channels, frames: f.frames, peakDb: f.peakDb, overs: f.overs, gainDb: f.gainDb })) };
-  };
-  const go = async () => {
-    lastNotes = opts.notes;
-    missing = missingAudio(model, media);
-    draw("running");
-    abort = new AbortController();
-    try {
-      result = await render(ctx, opts, (p) => { const el = d.querySelector<HTMLProgressElement>("#export-progress"); if (el) el.value = p; }, abort.signal);
-    } catch (e) {
-      if (!d.open) return;
-      draw("setup", `<div class="warn">${esc((e as Error).message === "cancelled" ? "Export cancelled." : (e as Error).message)}</div>`);
-      return;
-    } finally { abort = null; }
-    const clipped = opts.format === "int24" ? result.files.filter((f) => f.overs > 0) : [];
-    if (!clipped.length) { finish(); return; }
-    draw("clipped", `<div class="warn"><b>${clipped.length} file${clipped.length > 1 ? "s" : ""} would clip in 24-bit</b>
-      <ul>${clipped.map((f) => `<li>${esc(f.name)} peaks at ${fmtDb(f.peakDb, "dBFS")} (${f.overs} samples over)</li>`).join("")}</ul>
-      32-bit float keeps the overs. Turning down lowers only these files and notes it in Session info.txt.</div>`);
-  };
-
-  d.addEventListener("click", (ev) => {
-    const b = (ev.target as HTMLElement).closest("button");
-    if (!b || b.disabled) return;
-    const group = b.parentElement?.dataset.group as "kind" | "mode" | "format" | undefined;
-    if (group) { (opts as Record<string, unknown>)[group] = b.dataset.v; opts.gainDb.clear(); draw("setup"); return; }
-    switch (b.dataset.act) {
-      case "close": abort ? abort.abort() : d.close(); break;
-      case "go": go(); break;
-      case "save": finish(); break;
-      case "float": opts.format = "float32"; go(); break;
-      case "down":
-        for (const f of result!.files) if (f.overs > 0) opts.gainDb.set(f.key, (f.gainDb - Math.ceil((f.peakDb + 0.1) * 10) / 10));
-        go();
-        break;
-    }
-  });
-  d.addEventListener("change", (ev) => {
-    const el = ev.target as HTMLInputElement;
-    if (!el.dataset.track) return;
-    opts.tracks = tracks.filter((t) => (t.id === el.dataset.track ? el.checked : opts.tracks.includes(t.id))).map((t) => t.id);
-    draw("setup");
-  });
-  d.addEventListener("input", (ev) => { if ((ev.target as HTMLElement).id === "export-notes") opts.notes = (ev.target as HTMLTextAreaElement).value; });
-  draw("setup");
-  d.showModal();
 }

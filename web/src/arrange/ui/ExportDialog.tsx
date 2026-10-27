@@ -1,0 +1,156 @@
+// Export dialog (PUX-150; File > Export, Cmd+Shift+E). Rendering, packing
+// and the file names are in ../export.ts.
+
+import { useRef, useState, type ReactNode } from "react";
+import { Button } from "react-aria-components";
+import { cx, Push, Seg, Sheet } from "../../ui/kit";
+import { download, fmtDb, missingAudio, pack, render, stemNames, type ExportContext, type ExportOptions } from "../export";
+import { RATE } from "../media";
+
+type Result = Awaited<ReturnType<typeof render>>;
+type Stage = "setup" | "running" | "clipped" | "done";
+
+let lastNotes = "";
+
+const sub = "sub text-text2 text-[11px] leading-[1.4]";
+const box = "px-2.5 py-2 rounded-lg text-[12px] leading-[1.4] mt-2.5";
+const warn = cx("warn", box, "bg-[color-mix(in_srgb,var(--color-yellow)_14%,transparent)]");
+const ok = cx("ok", box, "bg-[color-mix(in_srgb,var(--color-green)_14%,transparent)]");
+
+export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: () => void }) {
+  const { model, media } = ctx;
+  const [tracks] = useState(() => model.tracks());
+  const [names] = useState(() => stemNames(tracks));
+  const [channels] = useState(() => {
+    const eng = ctx.engine.prepareExport(model, media);
+    return new Map(tracks.map((t) => {
+      const i = ctx.engine.trackIndexOf(t.id);
+      return [t.id, eng && i !== undefined ? eng._daw_export_channels(i) : 2];
+    }));
+  });
+  const [opts, setOpts] = useState<ExportOptions>(() => ({
+    kind: "stems", mode: "mixing", format: "int24",
+    tracks: tracks.filter((t) => !t.mute).map((t) => t.id), notes: lastNotes, gainDb: new Map(),
+  }));
+  const [missing, setMissing] = useState(() => missingAudio(model, media));
+  const [stage, setStage] = useState<Stage>("setup");
+  const [detail, setDetail] = useState<ReactNode>(null);
+  const [progress, setProgress] = useState(0);
+  const result = useRef<Result | null>(null);
+  const abort = useRef<AbortController | null>(null);
+
+  const stems = opts.kind === "stems";
+  const busy = stage !== "setup";
+  const set = (patch: Partial<ExportOptions>) => { setOpts((o) => ({ ...o, ...patch, gainDb: new Map() })); setStage("setup"); setDetail(null); };
+
+  const finish = (o: ExportOptions, r: Result, miss: typeof missing) => {
+    const out = pack(ctx, o, r, miss);
+    download(out.name, out.blob);
+    const l = r.loudness;
+    const line = `${fmtDb(l.lufs, "LUFS")}, true peak ${fmtDb(l.truePeak, "dBTP")}, LRA ${l.lra.toFixed(1)} LU`;
+    setDetail(<>
+      <div className={ok}><b>Saved {out.name}</b><br />Mix: {line}</div>
+      {o.kind === "mix" && l.truePeak > -1 && <p className={cx(sub, "mt-1.5 mb-2.5")}>True peak is above -1 dBTP. That is fine if the mastering engineer expects it; peaks around -6 to -3 dBFS leave them room.</p>}
+    </>);
+    setStage("done");
+    (window as unknown as { __lastExport?: unknown }).__lastExport = { name: out.name, size: out.blob.size, loudness: l,
+      files: r.files.map((f) => ({ name: f.name, channels: f.channels, frames: f.frames, peakDb: f.peakDb, overs: f.overs, gainDb: f.gainDb })) };
+  };
+
+  const go = async (o: ExportOptions) => {
+    lastNotes = o.notes;
+    const miss = missingAudio(model, media);
+    setMissing(miss);
+    setOpts(o);
+    setStage("running");
+    setDetail(null);
+    setProgress(0);
+    abort.current = new AbortController();
+    let r: Result;
+    try {
+      r = await render(ctx, o, setProgress, abort.current.signal);
+    } catch (e) {
+      setStage("setup");
+      setDetail(<div className={warn}>{(e as Error).message === "cancelled" ? "Export cancelled." : (e as Error).message}</div>);
+      return;
+    } finally { abort.current = null; }
+    result.current = r;
+    const clipped = o.format === "int24" ? r.files.filter((f) => f.overs > 0) : [];
+    if (!clipped.length) { finish(o, r, miss); return; }
+    setStage("clipped");
+    setDetail(<div className={warn}><b>{clipped.length} file{clipped.length > 1 ? "s" : ""} would clip in 24-bit</b>
+      <ul className="my-1 pl-[18px] list-disc">{clipped.map((f) => <li key={f.key}>{f.name} peaks at {fmtDb(f.peakDb, "dBFS")} ({f.overs} samples over)</li>)}</ul>
+      32-bit float keeps the overs. Turning down lowers only these files and notes it in Session info.txt.</div>);
+  };
+
+  const close = () => { if (abort.current) abort.current.abort(); else onClose(); };
+  const seg = (group: "kind" | "mode" | "format", items: [string, string][], value: string) => (
+    <Seg role="group" data-group={group} className="wide flex">
+      {items.map(([v, label]) => (
+        <Button key={v} data-v={v} aria-pressed={v === value} isDisabled={busy} onPress={() => set({ [group]: v } as Partial<ExportOptions>)}
+          className={cx("flex-1 h-[26px] rounded-[5px] px-2.5 text-[12px] grid place-items-center", v === value && "bg-sel shadow-[0_1px_1px_rgba(0,0,0,0.3)]")}>{label}</Button>
+      ))}
+    </Seg>
+  );
+
+  return (
+    <Sheet isOpen onOpenChange={(open) => { if (!open) { abort.current?.abort(); onClose(); } }} id="export-dialog" label="Export" dismissable={false}
+      className="w-[520px] px-5 pt-[18px] pb-4">
+      <h2 className="m-0 mb-3 text-[15px] font-semibold text-center">Export</h2>
+      {seg("kind", [["stems", "Stems for Mixing"], ["mix", "Mix for Mastering"]], opts.kind)}
+      <p className={cx(sub, "mt-1.5 mb-2.5")}>{stems
+        ? "One ZIP: a WAV per track from bar 1, all the same length, mono tracks as mono files, plus the reference mix and Session info.txt."
+        : "One stereo WAV of the whole song from bar 1. No limiter, no normalising, no dither."}</p>
+      <div className="grid grid-cols-[64px_1fr] items-center gap-x-2.5 [&>span]:text-text2 [&>span]:text-[12px] [&>span]:text-right">
+        {stems && <>
+          <span>Stems</span>{seg("mode", [["mixing", "For Mixing"], ["heard", "As Heard"]], opts.mode)}
+          <span /><p className={cx(sub, "mt-1 mb-2.5")}>{opts.mode === "mixing" ? "Pre-fader and pre-pan at unity gain: raw tracks for the engineer." : "Post-fader and post-pan, always stereo: the stems add up to the mix."}</p>
+        </>}
+        <span>Format</span>{seg("format", [["int24", "24-bit WAV"], ["float32", "32-bit Float WAV"]], opts.format)}
+        <span /><p className={cx(sub, "mt-1 mb-2.5")}>{RATE / 1000} kHz, the project rate.</p>
+      </div>
+      {stems && <>
+        <div className="tracks max-h-[190px] overflow-auto rounded-lg bg-lane py-1 mb-2.5">
+          {tracks.map((t) => (
+            <label key={t.id} className="flex items-center gap-2 h-[26px] px-2.5 text-[12px]">
+              <input type="checkbox" className="m-0 accent-accent" data-track={t.id} checked={opts.tracks.includes(t.id)} disabled={busy}
+                onChange={(e) => set({ tracks: tracks.filter((x) => (x.id === t.id ? e.target.checked : opts.tracks.includes(x.id))).map((x) => x.id) })} />
+              <span className="n flex-1 whitespace-nowrap overflow-hidden text-ellipsis">{names.get(t.id)}</span>
+              <span className="ch text-text3 text-[11px]">{channels.get(t.id) === 1 && opts.mode === "mixing" ? "Mono" : "Stereo"}{t.mute ? " · Muted" : ""}</span>
+            </label>
+          ))}
+        </div>
+        <label className="notes flex flex-col gap-1 text-text2 text-[11px]">Notes for the engineer
+          <textarea id="export-notes" rows={3} placeholder="Written into Session info.txt" disabled={busy} value={opts.notes}
+            onChange={(e) => { const notes = e.target.value; setOpts((o) => ({ ...o, notes })); }}
+            className="resize-y border-0 rounded-md bg-lane text-text px-2 py-1.5 text-[12px] leading-[1.4] shadow-[inset_0_0_0_1px_var(--color-seg)] outline-none" />
+        </label>
+      </>}
+      {missing.length > 0 && (
+        <div className={warn}><b>Waiting for audio ({missing.length} clip{missing.length > 1 ? "s" : ""})</b>
+          <ul className="my-1 pl-[18px] list-disc">
+            {missing.slice(0, 6).map((g, i) => <li key={i}>{g.clip} on {g.track}, bar {g.bar}</li>)}
+            {missing.length > 6 && <li>and {missing.length - 6} more</li>}
+          </ul>
+          They export as silence and are listed in Session info.txt.</div>
+      )}
+      {detail}
+      <div className="foot flex items-center justify-end gap-2 mt-3.5">
+        {stage === "running" ? <progress id="export-progress" max={1} value={progress} className="flex-1 h-1.5 accent-accent" /> : <span className="flex-1" />}
+        {stage === "clipped" ? <>
+          <Push data-act="save" onPress={() => finish(opts, result.current!, missing)}>Save Clipped</Push>
+          <Push data-act="down" onPress={() => {
+            const gainDb = new Map(opts.gainDb);
+            for (const f of result.current!.files) if (f.overs > 0) gainDb.set(f.key, (f.gainDb - Math.ceil((f.peakDb + 0.1) * 10) / 10));
+            void go({ ...opts, gainDb });
+          }}>Turn Down and Export</Push>
+          <Push primary data-act="float" onPress={() => void go({ ...opts, format: "float32" })}>Export as 32-bit Float</Push>
+        </> : stage === "done" ? <Push primary data-act="close" onPress={close}>Done</Push>
+          : <>
+            <Push data-act="close" onPress={close}>Cancel</Push>
+            <Push primary data-act="go" isDisabled={stage === "running" || (stems && !opts.tracks.length)} onPress={() => void go(opts)}>{missing.length ? "Export Without Them" : "Export"}</Push>
+          </>}
+      </div>
+    </Sheet>
+  );
+}

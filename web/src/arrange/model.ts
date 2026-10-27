@@ -201,6 +201,15 @@ export class Model {
     node.data.set("fx", fx.map((s) => ({ ...s, state: s.state && s.state.length <= MAX_FX_STATE ? s.state : null })));
     this.doc.commit();
   }
+  /** Moves a track before another one, or after the last one when `before` is null. */
+  moveTrack(id: string, before: string | null) {
+    const node = this.trackNode(id);
+    const lastId = this.tracks().at(-1)?.id;
+    const target = before ? this.trackNode(before) : lastId && lastId !== id ? this.trackNode(lastId) : undefined;
+    if (!node || !target || before === id) return;
+    if (before) node.moveBefore(target); else node.moveAfter(target);
+    this.doc.commit();
+  }
   deleteTrack(id: string) {
     const node = this.trackNode(id);
     if (!node) return;
@@ -332,6 +341,20 @@ export class Model {
     return this.placeClips(sel.map((c) => ({ id: c.id, span: { ...c.span, s: c.span.s + shift } })), true);
   }
 
+  /** Cmd+V: new clips from copied ones at the given spans; clears what lies under them (PUX-71). */
+  pasteClips(items: { clip: Clip; span: Span; lane: string | null }[]): string[] {
+    const placed = items.map(({ clip: c, span, lane }) => {
+      const id = this.addClip({ track: span.t, tick: span.s, blob: c.blob, frames: span.n, name: c.name, offset: span.o, lane, ch: c.ch }, false);
+      const m = this.clip(id)!;
+      m.set("gainDb", c.gainDb);
+      if (c.fades) m.set("fades", c.fades);
+      return id;
+    });
+    for (const id of placed) this.clearUnder(id, placed);
+    this.doc.commit();
+    return placed;
+  }
+
   softDelete(ids: string[]) {
     for (const id of ids) this.clip(id)?.set("deleted", { by: this.user, at: Date.now() });
     this.doc.commit();
@@ -342,6 +365,17 @@ export class Model {
     this.markerMap.set(id, { tick: Math.round(tick), name });
     this.doc.commit();
     return id;
+  }
+
+  setMarker(id: string, fields: { tick?: number; name?: string }) {
+    const m = this.markers().find((x) => x.id === id);
+    if (!m) return;
+    this.markerMap.set(id, { tick: Math.round(fields.tick ?? m.tick), name: fields.name ?? m.name });
+    this.doc.commit();
+  }
+  deleteMarker(id: string) {
+    this.markerMap.delete(id);
+    this.doc.commit();
   }
 
   setTempo(bpm: number) {

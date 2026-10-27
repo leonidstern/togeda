@@ -1,0 +1,99 @@
+// Arrangement window (product-ux.md 2.2): toolbar, sidebar, track headers,
+// the CanvasKit timeline, the comments/history panel and the bottom panel.
+// The canvas element is React's, but main.ts draws into it.
+
+import { useEffect, useRef, useState } from "react";
+import { AskHost } from "../../ui/ask";
+import { useSignal } from "../../ui/store";
+import { cx } from "../../ui/kit";
+import { Bottom } from "./Bottom";
+import { CollabBanner, CollabSheets, Pins, SidePanel } from "./Collab";
+import { ContextMenu } from "./ContextMenu";
+import { AppContext, useApp, type Ctx } from "./ctx";
+import { ExportDialog } from "./ExportDialog";
+import { Headers, Sidebar } from "./Headers";
+import { Shortcuts } from "./Shortcuts";
+import { Toolbar } from "./Toolbar";
+
+export function App({ ctx, project }: { ctx: Ctx; project: string }) {
+  return (
+    <AppContext.Provider value={ctx}>
+      <Toolbar />
+      <CollabBanner />
+      <div id="middle" className="flex-1 min-h-0 flex">
+        <Sidebar />
+        <main id="arrangement" className="flex-1 min-w-0 flex relative bg-arrange">
+          <Headers />
+          <div id="timeline" className="flex-1 min-w-0 relative overflow-hidden">
+            <canvas id="canvas" className="block absolute left-0 top-0 touch-none" />
+            <div id="marquee" hidden className="absolute pointer-events-none rounded-[2px] border border-accent bg-accent/15" />
+            <InlineEdit />
+            <Pins />
+            <Loading />
+          </div>
+        </main>
+        <SidePanel />
+      </div>
+      <Bottom />
+      <Toast />
+      <Export />
+      <CollabSheets project={project} />
+      <ContextMenu />
+      <Shortcuts />
+      <AskHost />
+    </AppContext.Provider>
+  );
+}
+
+function Loading() {
+  const { ui, st } = useApp();
+  useSignal(ui);
+  return st.loading ? <div id="loading" className="absolute inset-0 grid place-items-center text-text3">Loading…</div> : null;
+}
+
+/** A section or clip name typed in place on the timeline: Enter or clicking away saves, Esc cancels. */
+function InlineEdit() {
+  const { ui, st } = useApp();
+  useSignal(ui);
+  const e = st.inlineEdit;
+  return e ? <InlineField key={e.key} e={e} /> : null;
+}
+function InlineField({ e }: { e: NonNullable<Ctx["st"]["inlineEdit"]> }) {
+  const { act } = useApp();
+  const [v, setV] = useState(e.value);
+  const done = useRef(false);
+  const finish = (save: boolean) => { if (!done.current) { done.current = true; act.endEdit(save ? v.trim() : null); } };
+  return (
+    <input id="inline-edit" aria-label="Name" autoFocus value={v} maxLength={64}
+      className="absolute z-10 rounded-[4px] bg-lane text-text text-[11px] font-semibold px-1.5 outline-none shadow-[0_0_0_2px_var(--color-accent),0_4px_12px_rgba(0,0,0,0.5)]"
+      style={{ left: e.x, top: e.y, width: e.w, height: e.h }}
+      onFocus={(ev) => ev.target.select()} onChange={(ev) => setV(ev.target.value)} onBlur={() => finish(true)}
+      onKeyDown={(ev) => { if (ev.key === "Enter") finish(true); else if (ev.key === "Escape") finish(false); }} />
+  );
+}
+
+function Export() {
+  const { ui, exporting, act } = useApp();
+  useSignal(ui);
+  const ctx = exporting();
+  return ctx ? <ExportDialog ctx={ctx} onClose={act.closeExport} /> : null;
+}
+
+/** Shows the last message for 6 s. */
+function Toast() {
+  const { toasts } = useApp();
+  const [msg, setMsg] = useState<{ text: string; n: number } | null>(null);
+  const [show, setShow] = useState(false);
+  useEffect(() => toasts.listen((text) => setMsg((m) => ({ text, n: (m?.n ?? 0) + 1 }))), [toasts]);
+  useEffect(() => {
+    if (!msg) return;
+    setShow(true);
+    const t = setTimeout(() => setShow(false), 6000);
+    return () => clearTimeout(t);
+  }, [msg]);
+  return (
+    <div id="toast" role="status" className={cx("fixed left-1/2 bottom-6 z-50 -translate-x-1/2 transition-all duration-200 pointer-events-none",
+      "bg-sheet text-text px-3.5 py-[9px] rounded-[9px] text-[12px] shadow-[0_8px_30px_rgba(0,0,0,0.6),inset_0_0_0_1px_rgba(255,255,255,0.1)]",
+      show ? "show opacity-100 translate-y-0" : "opacity-0 translate-y-5")}>{msg?.text}</div>
+  );
+}

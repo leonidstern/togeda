@@ -44,15 +44,15 @@ ok("title is the project name", await until(A, () => document.querySelector("#pr
 
 // 2. Share: Ben as commenter, link on for viewers.
 await A.click("#share");
-await A.fill("dialog [name=email]", "ben@dev.local");
-await A.selectOption("dialog [name=invite-role]", "commenter");
-await A.click("dialog [data-invite]");
-ok("invite adds Ben", await until(A, () => /ben@dev\.local/.test(document.querySelector("dialog .msg")?.textContent ?? "")));
-await A.selectOption("dialog [name=link]", "view");
-ok("link appears", await until(A, () => document.querySelector("dialog .linkbox input")?.value.includes("link=")));
-const link = await A.inputValue("dialog .linkbox input");
+await A.fill("[role=dialog] [name=email]", "ben@dev.local");
+await A.selectOption("[role=dialog] [name=invite-role]", "commenter");
+await A.click("[role=dialog] [data-invite]");
+ok("invite adds Ben", await until(A, () => /ben@dev\.local/.test(document.querySelector("[role=dialog] .msg")?.textContent ?? "")));
+await A.selectOption("[role=dialog] [name=link]", "view");
+ok("link appears", await until(A, () => document.querySelector("[role=dialog] .linkbox input")?.value.includes("link=")));
+const link = await A.inputValue("[role=dialog] .linkbox input");
 await shot(A, "share-dialog");
-await A.click("dialog .foot .push");
+await A.click("[role=dialog] .foot button");
 
 // 3. Ben finds it under Shared with Me and comments on the timeline.
 const B = await context("ben");
@@ -90,15 +90,18 @@ ok("view banner shown", await until(V, () => document.querySelector("#collab-ban
 // 6. Versions: save, change, restore, undo.
 const tracks = () => A.evaluate(() => __arrange.model.tracks().length);
 const t0 = await tracks();
-A.once("dialog", (d) => d.accept("Before changes"));
 await A.click("#history-toggle");
 await A.click("[data-save-version]");
+await A.fill("#ask [name=answer]", "Before changes");
+await A.waitForTimeout(350); // the sheet ignores answers in its first 300 ms (src/ui/ask.tsx)
+await A.click("#ask [data-ok]");
 ok("named version listed", await until(A, () => document.querySelector("#panel .version.named")?.textContent.includes("Before changes")));
 await A.click("#add-track");
 await A.click("#add-track");
 ok("two tracks added", await until(A, (n) => __arrange.model.tracks().length === n + 2, t0));
-A.once("dialog", (d) => d.accept());
 await A.click("#panel .version.named [data-restore]");
+await A.waitForTimeout(350);
+await A.click("#ask [data-ok]");
 ok("restore brings the old track list back", await until(A, (n) => __arrange.model.tracks().length === n, t0));
 ok("Ben gets the restore toast", await until(B, () => /restored the version/.test(document.querySelector("#toast")?.textContent ?? "")));
 ok("restore version listed", await until(A, () => document.querySelector("#panel .version.restore") !== null));
