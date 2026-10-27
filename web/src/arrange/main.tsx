@@ -27,7 +27,8 @@ import { MediaPipeline } from "../media";
 import { ScratchRecorder } from "../media/recorder";
 import { RECORDING } from "./features";
 import { HIGH_LATENCY_MS } from "./latency";
-import { MAX_RETURNS, Model, PPQ, SEND_OFF_DB, sendKey, type Clip, type Span, type Track } from "./model";
+import { MAX_RETURNS, Model, PPQ, SEND_OFF_DB, sendKey, type Clip, type Fades, type Span, type Track } from "./model";
+import { fadesOf } from "./ui/ClipEditor";
 import { BridgeClient } from "./bridge/client";
 import { createPluginPanel } from "./bridge/panel";
 import { App } from "./ui/App";
@@ -35,6 +36,7 @@ import { isMac, keyLabel, matches, type Command } from "./keys";
 import type { Ctx, LocalState, MenuEntry, Presence } from "./ui/ctx";
 import { meterPct } from "./values";
 import { keepStorage, registerServiceWorker } from "../offline";
+import { blockNativeMenu } from "../ui/nativeMenu";
 import { DRAG, Preview, clipWav, decodeFile, loadLibrary, placeFiles, saveBlob, type JamDrag, type LibraryFile } from "./browser";
 
 const params = new URLSearchParams(location.search);
@@ -124,7 +126,12 @@ let drag: null | {
   prev: Map<string, string | null>; // section → its choice before the swipe, for Esc
 } | {
   kind: "height"; id: string | null; h0: number; y0: number; last: number; // a track's bottom edge (Alt: every track)
+} | {
+  kind: "fade"; clip: string; which: "in" | "out"; fades: Fades; moved: boolean; // a fade handle on a clip
 } = null;
+/** The fade being dragged, drawn before it is written. */
+let fadeDraft: { clip: string; fades: Fades } | null = null;
+let hoverClip: string | null = null;
 let collab: Collab | null = null;
 let exporting: ExportContext | null = null;
 let importReport: ImportReport | null = null;
@@ -192,6 +199,7 @@ const ctx: Ctx = {
     stop() { if (rec.on) { void stopRecording(); return; } if (engine.playing()) st.stopTick = playheadTick(); stop(); },
     record() { void (rec.on ? stopRecording() : startRecording()); },
     toggleLoop,
+    setLoop(s, e) { if (e > s) { st.loop = { on: true, s: Math.max(0, s), e }; applyLoop(); ui.bump(); } },
     toggleClock() { st.clock = st.clock === "bars" ? "time" : "bars"; invalidate(false); },
     setSnap(v) { st.snap = v; ui.bump(); },
     setTempo,
@@ -236,6 +244,7 @@ const ctx: Ctx = {
     trackMenu(id, x, y) { st.selectedTrack = id; openMenu(x, y, trackMenu(id)); invalidate(); },
     moveTrack(id, before) { if (canEdit()) model.moveTrack(id, before); },
     closeMenu() { st.menu = null; ui.bump(); },
+    openMenu: (x, y, items, keyboard) => openMenu(x, y, items, keyboard),
     setShortcuts(open) { st.shortcuts = open; ui.bump(); },
     endEdit(value) {
       const e = st.inlineEdit;
@@ -343,10 +352,13 @@ function buildScene(): Scene {
     const row = c.lane ? rowOf.get(`${t.id}/${c.lane}`) : rowOf.get(span.t);
     if (row === undefined) continue; // folded lane
     const s = span.s, e = span.s + model.lengthTicks(c);
+    const fades = fadeDraft?.clip === c.id ? fadeDraft.fades : c.blob ? fadesOf(c, media.get(c.blob)?.frames) : null;
     out.push({
       key: c.id, clipId: c.id, row, s, e, name: c.name, color: trackColor(trackById.get(span.t) ?? t), muted: t.mute,
       pending: missing(c.blob), wave: wave(c, s), ring: ring(c.id), tag: tag(c.id),
       dim: !!c.lane, highlights: c.lane ? usedBy.get(c.id) ?? [] : undefined, editable: true, top: !!preview?.has(c.id),
+      fade: fades && !c.lane ? { fin: model.framesToTicks(fades[0]), fout: model.framesToTicks(fades[1]), inShape: fades[2], outShape: fades[3],
+        handles: canEdit() && (hoverClip === c.id || mine.has(c.id) || fadeDraft?.clip === c.id) } : undefined,
     });
   }
 
@@ -398,7 +410,7 @@ const view = (): View => ({ pxPerTick: st.pxPerTick, scrollTick: st.scrollTick, 
 
 // ---------- Helpers for the panels ----------
 
-// A plug-in on the track isn't running (bridge off, not installed, waiting for approval).
+// A plug-in on the track isn't running (bridge off, not installed, still loading).
 function fxTrouble(t: Track): boolean {
   if (!t.fx.length) return false;
   const c = bridge.chains.get(t.id);
@@ -834,6 +846,26 @@ canvasEl.addEventListener("pointerdown", (ev) => {
     return;
   }
   const clip = h.clip;
+  if ((h.part === "curve-in" || h.part === "curve-out") && canEdit()) {
+    const c = model.clips().find((x) => x.id === clip.clipId);
+    if (c?.blob) {
+      const f: Fades = [...fadesOf(c, media.get(c.blob)?.frames)];
+      const i = h.part === "curve-in" ? 2 : 3;
+      f[i] = f[i] === "eqp" ? "lin" : "eqp";
+      model.setClip(c.id, { fades: f });
+      toast(`Fade ${i === 2 ? "in" : "out"}: ${f[i] === "eqp" ? "Equal Power" : "Linear"}`);
+      return;
+    }
+  }
+  if ((h.part === "fade-in" || h.part === "fade-out") && canEdit()) {
+    const c = model.clips().find((x) => x.id === clip.clipId);
+    if (c?.blob) {
+      drag = { kind: "fade", clip: c.id, which: h.part === "fade-in" ? "in" : "out", fades: fadesOf(c, media.get(c.blob)?.frames), moved: false };
+      canvasEl.setPointerCapture(ev.pointerId);
+      dragStarted(cancelDrag);
+      return;
+    }
+  }
   if (row && (row.kind === "lane" || !clip.editable)) focusSection(row.trackId, h.tick);
   if (ev.shiftKey || ev.metaKey || (!isMac && ev.ctrlKey)) { // Cmd-click on a Mac, Ctrl-click elsewhere (F5)
     st.selection = st.selection.includes(clip.key) ? st.selection.filter((k) => k !== clip.key) : [...st.selection, clip.key];
@@ -874,7 +906,7 @@ function focusSection(trackId: string, tick: number) {
   if (sec) st.takeFocus = { track: trackId, section: sec.key };
 }
 
-let hoverEdge = false, hoverHeight = false;
+let hoverEdge = false, hoverHeight = false, hoverCurve = false;
 /** The track whose bottom edge is under the pointer, as in Live the line between tracks resizes the one above. */
 function heightEdge(y: number): Row | null {
   if (y < RULER_H) return null;
@@ -889,7 +921,7 @@ function loopEdge(x: number): "s" | "e" | null {
   return Math.abs(x - px(L.s)) <= 5 ? "s" : Math.abs(x - px(L.e)) <= 5 ? "e" : null;
 }
 function setCursor() {
-  canvasEl.style.cursor = drag?.kind === "pan" ? "grabbing" : space ? "grab" : collab?.commentMode ? "crosshair" : drag?.kind === "height" || hoverHeight ? "ns-resize" : hoverEdge ? "ew-resize" : "default";
+  canvasEl.style.cursor = drag?.kind === "pan" ? "grabbing" : space ? "grab" : collab?.commentMode ? "crosshair" : drag?.kind === "height" || hoverHeight ? "ns-resize" : hoverEdge ? "ew-resize" : hoverCurve ? "pointer" : "default";
 }
 
 canvasEl.addEventListener("pointermove", (ev) => {
@@ -903,8 +935,12 @@ canvasEl.addEventListener("pointermove", (ev) => {
   if (drag?.kind === "height") { drag.last = drag.h0 + y - drag.y0; setTrackHeight(drag.id, drag.last, false); return; }
   const h = canvas.hit(scene, view(), x, y);
   hoverHeight = !drag && !space && !collab?.commentMode && !!heightEdge(y);
+  const hc = h.area === "lane" && h.clip && !h.clip.dim ? h.clip.clipId : null;
+  if (hc !== hoverClip && !drag) { hoverClip = hc; scene = buildScene(); invalidate(false); }
+  if (drag?.kind === "fade") { dragFade(drag, h.tick, ev.shiftKey); return; }
   if (h.area === "lane" && h.row !== null) sync.setPresence({ cursor: [Math.round(h.tick), rows[h.row].key] });
-  hoverEdge = (h.area === "lane" && !!h.clip?.editable && (h.part === "left" || h.part === "right")) || (h.area === "bars" && !!loopEdge(x));
+  hoverEdge = (h.area === "lane" && !!h.clip?.editable && (h.part === "left" || h.part === "right" || h.part === "fade-in" || h.part === "fade-out")) || (h.area === "bars" && !!loopEdge(x));
+  hoverCurve = h.area === "lane" && (h.part === "curve-in" || h.part === "curve-out");
   setCursor();
   if (!drag) return;
   if (drag.kind === "marquee") { marquee(drag, x, y, h.tick); return; }
@@ -961,6 +997,21 @@ canvasEl.addEventListener("pointermove", (ev) => {
   invalidate(false);
 });
 
+/** A fade handle follows the pointer: the fade ends where it is, snapped unless Shift, never past the other fade. */
+function dragFade(d: Extract<NonNullable<typeof drag>, { kind: "fade" }>, tick: number, free: boolean) {
+  const c = model.clips().find((x) => x.id === d.clip);
+  if (!c) return;
+  const len = c.span.n, s = c.span.s, e = s + model.framesToTicks(len);
+  const at = snap(tick, free);
+  const f: Fades = [...d.fades];
+  if (d.which === "in") f[0] = Math.max(0, Math.min(len - f[1], model.ticksToFrames(at - s)));
+  else f[1] = Math.max(0, Math.min(len - f[0], model.ticksToFrames(e - at)));
+  d.moved = true;
+  fadeDraft = { clip: d.clip, fades: f };
+  scene = buildScene();
+  invalidate(false);
+}
+
 /** Swipe comping: the take plays in every section between the press and the pointer, within the take. */
 function swipeComp(d: Extract<NonNullable<typeof drag>, { kind: "comp" }>, tick: number) {
   if (!d.moved && Math.abs((tick - d.tick0) * st.pxPerTick) < 4) return;
@@ -1007,6 +1058,7 @@ function cancelDrag() {
   else if (d.kind === "marquee") { $("#marquee").hidden = true; select(d.base); }
   else if (d.kind === "comp") { for (const [sec, lane] of d.prev) model.chooseTake(d.track, sec, lane, false); doc.commit(); }
   else if (d.kind === "height") setTrackHeight(d.id, d.h0, true);
+  else if (d.kind === "fade") { fadeDraft = null; scene = buildScene(); }
   else { sync.setPresence({ drag: null }); scene = buildScene(); }
   setCursor();
   invalidate();
@@ -1019,6 +1071,14 @@ canvasEl.addEventListener("pointerup", () => {
   if (!d) return;
   if (d.kind === "pan") { setCursor(); return; }
   if (d.kind === "height") { setTrackHeight(d.id, d.last, true); setCursor(); return; }
+  if (d.kind === "fade") {
+    const f = fadeDraft?.fades;
+    if (d.moved && f) model.setClip(d.clip, { fades: f }); // one undo step
+    fadeDraft = null;
+    scene = buildScene();
+    invalidate();
+    return;
+  }
   if (d.kind === "marquee") {
     $("#marquee").hidden = true;
     if (!d.moved) locate(snap(d.tick0, d.free));
@@ -1074,11 +1134,9 @@ canvasEl.addEventListener("wheel", (ev) => {
   ev.preventDefault();
   if (ev.ctrlKey || ev.metaKey || ev.altKey) { // pinch, Cmd+wheel (PUX-75) or Option+wheel (Logic): zoom at the pointer
     const { x } = local(ev);
-    // A mouse notch zooms 1.15x; a trackpad's many small steps (pinch or a
-    // modifier with two fingers) at most 1.03x each, as in Live (Leo 2026-10-27: too fast).
+    // A mouse notch (about 100 px) zooms 1.28x; a pinch's small steps stay smooth.
     const d = (ev.deltaY || ev.deltaX) * (ev.deltaMode === 1 ? 33 : 1);
-    const notch = ev.deltaMode === 1 || (Math.abs(d) >= 50 && Number.isInteger(d));
-    zoomAt(x, notch ? (d > 0 ? 1 / 1.15 : 1.15) : Math.exp(-Math.max(-10, Math.min(10, d)) * 0.003));
+    zoomAt(x, Math.exp(-Math.max(-25, Math.min(25, d)) * 0.01));
     return;
   }
   const dx = ev.shiftKey ? ev.deltaY : ev.deltaX;
@@ -1335,8 +1393,8 @@ commands.push(
   { id: "mixer", label: "Mixer", group: "Tracks", keys: ["Alt+M"], run: () => ctx.act.toggleMixer(), viewer: true },
   { id: "detail", label: "Clip View or Track View", group: "View", keys: ["Shift+Tab"], run: () => ctx.act.setDetail(st.fx && !st.mixer ? "clip" : "track"), viewer: true },
 
-  { id: "zoom-in", label: "Zoom In", group: "View", keys: ["Mod+=", "="], run: () => zoomAt(size.w / 2, 1.25), viewer: true },
-  { id: "zoom-out", label: "Zoom Out", group: "View", keys: ["Mod+-", "-"], run: () => zoomAt(size.w / 2, 1 / 1.25), viewer: true },
+  { id: "zoom-in", label: "Zoom In", group: "View", keys: ["Mod+=", "="], run: () => zoomAt(size.w / 2, 1.5), viewer: true },
+  { id: "zoom-out", label: "Zoom Out", group: "View", keys: ["Mod+-", "-"], run: () => zoomAt(size.w / 2, 1 / 1.5), viewer: true },
   { id: "zoom-sel", label: "Zoom to Selection", group: "View", keys: ["Z"], run: zoomToSelection, viewer: true },
   { id: "zoom-back", label: "Zoom Back", group: "View", keys: ["X"], run: zoomOut, viewer: true },
   { id: "fit", label: "Fit Song in Window", group: "View", keys: ["W"], run: fitSong, viewer: true },
@@ -1419,7 +1477,11 @@ addEventListener("keydown", (ev) => {
 
 // ---------- Right-click menus ----------
 
-function openMenu(x: number, y: number, items: MenuEntry[], keyboard = false) { st.menu = { x, y, items, keyboard }; ui.bump(); }
+let keyMenuAt = -1e9; // a menu opened from the keyboard: the browser's contextmenu event follows it
+function openMenu(x: number, y: number, items: MenuEntry[], keyboard = false) {
+  if (keyboard) keyMenuAt = performance.now();
+  st.menu = { x, y, items, keyboard }; ui.bump();
+}
 function closeMenu() { if (st.menu) { st.menu = null; ui.bump(); } }
 /** A menu entry for a command, with its shortcut. */
 function cmd(id: string, over: { label?: string; run?: () => void; disabled?: boolean } = {}): MenuEntry {
@@ -1575,23 +1637,16 @@ addEventListener("contextmenu", (ev) => {
   if (performance.now() - keyMenuAt < 500) { ev.preventDefault(); return; } // the browser's own event for Shift+F10
   if (st.menu && !(ev.target as HTMLElement).closest("[role=menu]")) { ev.preventDefault(); closeMenu(); }
 }, { capture: true });
-// No browser menu on the app's own surfaces, as in a desktop app (C4); text
-// fields keep theirs for copy and paste.
-addEventListener("contextmenu", (ev) => {
-  const t = ev.target as HTMLElement;
-  if (!t.closest?.("textarea, [contenteditable=true], input:not([type=range]):not([type=checkbox]):not([type=color])")) ev.preventDefault();
-});
+blockNativeMenu();
 
 // Shift+F10 or the Menu key opens the menu of what has the keyboard (C4):
 // a focused track header or strip, else the selected clips, else the
 // selected track, else the timeline at the playhead.
-let keyMenuAt = -1e9;
 addEventListener("keydown", (ev) => {
   if (!(ev.key === "ContextMenu" || (ev.key === "F10" && ev.shiftKey))) return;
   const t = ev.target as HTMLElement;
   if (t.closest("[role=dialog], [role=menu], [role=listbox]") || t.matches("input:not([type=range]), textarea, select")) return;
   ev.preventDefault();
-  keyMenuAt = performance.now();
   const at = (el: Element | null) => { const r = el?.getBoundingClientRect(); return r ? { x: r.left + 16, y: r.top + Math.min(r.height, 24) } : null; };
   const own = t.closest<HTMLElement>("[data-strip], #headers [data-track]");
   const trackId = own?.dataset.strip ?? own?.dataset.track;
@@ -1911,8 +1966,6 @@ bridge.onChange = () => {
   ui.bump();
   invalidate(false);
 };
-// A browser paired before reconnects by itself; the first time is the user's click.
-if (localStorage.getItem("daw.bridge") && model.allTracks().some((t) => t.fx.length)) void bridge.connect();
 
 // ---------- Canvas, engine, layout ----------
 
@@ -1921,6 +1974,9 @@ if (localStorage.getItem("daw.bridge") && model.allTracks().some((t) => t.fx.len
   engine.load().catch((e) => console.warn("engine", e)),
 ]);
 if (engine.module()) bridge.attach(engine.module()!);
+// A browser paired before reconnects by itself on every load (it needs the
+// engine, so after attach); the first time is the user's click.
+if (localStorage.getItem("daw.bridge")) void bridge.connect(true);
 canvas.onSettled = () => invalidate(false); // sharp waveforms once a zoom stops
 st.loading = false;
 

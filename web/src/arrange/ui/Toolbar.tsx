@@ -12,6 +12,8 @@ import { PEOPLE } from "../../palette";
 import { keyLabel } from "../keys";
 import { useApp } from "./ctx";
 import { ScrubField } from "./ScrubField";
+import { PPQ } from "../model";
+import { fmtBars, parseBars } from "../values";
 import { AudioMenu } from "./Audio";
 import { RECORDING } from "../features";
 
@@ -47,26 +49,31 @@ export function Toolbar() {
         </Button></Tip>}
       </Seg>
       <Seg role="group" aria-label="Loop">
+        <LoopField which="start" />
         <Tip text="Loop (L)"><ToggleButton id="loop" aria-label="Loop (L)" isSelected={st.loop.on} onChange={act.toggleLoop}
           className={cx(segBtn, "data-selected:bg-accent data-selected:text-white")}>
           <Icon name="loop" />
         </ToggleButton></Tip>
+        <LoopField which="length" />
       </Seg>
       <div className="lcd flex items-center h-ctl rounded-[7px] bg-lane shadow-[inset_0_0_0_1px_var(--color-seg)] px-1">
         <Tip text="Position: click to switch bars and time"><Button id="position"
           className="lbl h-seg min-w-[92px] border-0 bg-transparent text-text font-semibold text-[15px] tracking-[0.4px]" onPress={act.toggleClock} /></Tip>
         <span className="w-px h-4 bg-seg" />
-        <label className="flex items-baseline gap-1 px-2 text-text2 text-[11px]"><Tempo />BPM</label>
+        <label className="cap flex items-baseline gap-1 px-2 text-text2"><Tempo /><span className="text-[11px]">BPM</span></label>
         <span className="w-px h-4 bg-seg" />
-        <span id="sig" className="px-2 font-semibold">{model.sig().join("/")}</span>
+        <span id="sig" className="lbl px-2 font-semibold">{model.sig().join("/")}</span>
       </div>
-      <label className="popup flex items-center gap-1.5 h-ctl rounded-md bg-ctl-raised pl-2 pr-1 shadow-[0_0.5px_1px_rgba(0,0,0,0.4),inset_0_0.5px_0_rgba(255,255,255,0.1)]"><span className="lbl">Snap</span>
+      {/* A neutral pop-up button as on the Mac: blue is for what is on or selected. */}
+      <label className="popup relative flex items-center gap-1.5 h-ctl rounded-md bg-ctl-raised pl-2 pr-1 shadow-[0_0.5px_1px_rgba(0,0,0,0.4),inset_0_0.5px_0_rgba(255,255,255,0.1)]">
+        <span className="lbl text-text2 max-[1359px]:hidden">Snap</span>
         <select id="snap" aria-label="Snap value" value={st.snap} onChange={(e) => act.setSnap(e.target.value)}
-          className="border-0 bg-accent text-white rounded h-5 px-1 outline-none">
+          className="cap appearance-none border-0 bg-transparent text-text font-semibold h-5 pl-0.5 pr-5">
           <option value="bar">Bar</option><option value="2">1/2</option><option value="4">1/4</option>
           <option value="8">1/8</option><option value="16">1/16</option><option value="32">1/32</option>
           <option value="off">Off</option>
         </select>
+        <Icon name="updown" className="absolute right-1.5 top-1/2 -translate-y-1/2 pointer-events-none text-text2" />
       </label>
       <span className="flex-1" />
       <span id="people" className="flex items-center">
@@ -99,6 +106,25 @@ function SyncStatus() {
     <span id="sync" data-state={state} className="text-[11px] text-text2 flex items-center gap-[5px] whitespace-nowrap">
       <i className={cx("size-1.5 rounded-full", dot)} /><span id="sync-text">{sync.statusText()}</span>
     </span>
+  );
+}
+
+/** Loop start and length in bars.beats.sixteenths, as Live's loop fields:
+ * type them, drag them (a bar per 8 px, Shift a sixteenth), wheel or arrow them. */
+function LoopField({ which }: { which: "start" | "length" }) {
+  const { model, st, act } = useApp();
+  const tpb = model.ticksPerBar(), beat = (PPQ * 4) / model.sig()[1];
+  const L = st.loop, has = L.e > L.s, len = which === "length";
+  const value = !has ? (len ? 4 * tpb : 0) : len ? L.e - L.s : L.s;
+  return (
+    <Tip text={len ? "Loop length" : "Loop start"}>
+      <ScrubField id={`loop-${which}`} label={len ? "Loop length, bars.beats.sixteenths" : "Loop start, bars.beats.sixteenths"}
+        value={value} digits={0} min={len ? beat / 4 : 0} max={tpb * 9999} step={tpb} fine={beat / 4} perPx={tpb / 8}
+        format={(t) => fmtBars(t, tpb, beat, len)} parse={(s) => parseBars(s, tpb, beat, len)}
+        className={cx("w-[50px] h-seg border-0 rounded-[5px] bg-transparent text-text text-[12px] font-medium text-center tabular-nums outline-none",
+          !L.on && "text-text2")}
+        onSet={(v) => { const s = len ? (has ? L.s : 0) : v, n = len ? v : has ? L.e - L.s : 4 * tpb; act.setLoop(s, s + n); }} />
+    </Tip>
   );
 }
 

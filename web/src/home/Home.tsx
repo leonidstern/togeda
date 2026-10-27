@@ -51,17 +51,23 @@ export function SignIn({ backTo = "here" }: { backTo?: string }) {
 function ProjectCard({ c, filter, onAct }: { c: Card; filter: Filter; onAct: (a: string, c: Card) => void }) {
   const items: [string, string][] = filter === "trash" ? [["restore", "Restore"]] : [
     ["open", "Open"],
+    ["tab", "Open in New Tab"],
     ...(c.role === "owner" || c.role === "editor" ? [["rename", "Rename…"] as [string, string]] : []),
     ["share", "Share…"],
     c.role === "owner" ? ["trash", "Move to Trash"] : ["leave", "Leave Project"],
   ];
   const open = () => { if (filter !== "trash") location.href = projectUrl(c.id); };
+  const [menu, setMenu] = useState(false);
   const shown = c.people.slice(0, 4);
   return (
     <article className="card relative rounded-[10px] bg-side outline-none shadow-[inset_0_0_0_1px_rgba(255,255,255,0.06)] hover:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.14),0_0_0_3px_color-mix(in_srgb,var(--color-accent)_30%,transparent)] focus-visible:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.14),0_0_0_3px_color-mix(in_srgb,var(--color-accent)_30%,transparent)]"
       data-open={c.id} tabIndex={0} aria-label={c.name}
       onClick={(e) => { if (!(e.target as HTMLElement).closest("button")) open(); }}
-      onKeyDown={(e) => { if (e.key === "Enter" && e.target === e.currentTarget) open(); }}>
+      onKeyDown={(e) => {
+        if (e.key === "Enter" && e.target === e.currentTarget) open();
+        if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) { e.preventDefault(); setMenu(true); }
+      }}
+      onContextMenu={(e) => { e.preventDefault(); setMenu(true); }}>
       <div className="art h-[110px] max-[520px]:h-20 rounded-t-[10px] grid place-items-center"
         style={{ background: `linear-gradient(135deg, hsl(${hue(c.id)} 45% 34%), hsl(${hue(c.id) + 40} 45% 22%))` }}>
         <span className="text-[34px] font-bold text-white/85">{(c.name[0] ?? "?").toUpperCase()}</span>
@@ -69,7 +75,7 @@ function ProjectCard({ c, filter, onAct }: { c: Card; filter: Filter; onAct: (a:
       <div className="meta px-3 pt-2.5 pb-3 flex flex-col gap-1.5">
         <div className="flex items-center gap-1.5">
           <h2 className="m-0 text-[13px] font-semibold flex-1 overflow-hidden text-ellipsis whitespace-nowrap">{c.name}</h2>
-          <MenuTrigger>
+          <MenuTrigger isOpen={menu} onOpenChange={setMenu}>
             <Button className="dots border-0 bg-transparent text-text2 rounded-[5px] h-ctl-sm px-1.5 text-[10px] tracking-[1px] hover:bg-white/8 data-pressed:bg-white/8"
               data-menu={c.id} aria-label={`More for ${c.name}`}>•••</Button>
             <Popover placement="bottom end" className="min-w-[170px] p-[5px] rounded-lg bg-sheet outline-none shadow-[0_10px_30px_rgba(0,0,0,0.55),inset_0_0_0_1px_rgba(255,255,255,0.1)]">
@@ -114,6 +120,7 @@ export function Projects({ initialMe, initialNote }: { initialMe: Me; initialNot
   async function act(a: string, c: Card) {
     try {
       if (a === "open") location.href = projectUrl(c.id);
+      else if (a === "tab") { window.open(projectUrl(c.id), "_blank", "noopener"); return; }
       else if (a === "share") { setSharing(c.id); return; }
       else if (a === "rename") {
         const name = await askText({ title: "Rename Project", label: "Project name", value: c.name, ok: "Rename" });

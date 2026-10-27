@@ -17,6 +17,14 @@ export const RULER_H = SIZE.bar;
 const MARKERS_H = 18;
 const CLIP_HEAD = 15;
 const EDGE_PX = 6;
+const FADE_GRAB = 6; // px around a fade handle
+/** A fade's gain at u (0..1 along it): straight, or equal power. */
+const fadeGain = (u: number, shape: string) => (shape === "eqp" ? Math.sin((u * Math.PI) / 2) : u);
+/** Where a fade's curve diamond sits: halfway along it. */
+const curveMid = (a: number, b: number, top: number, bottom: number, rising: boolean, shape: string): [number, number] => {
+  const g = fadeGain(0.5, shape);
+  return [(a + b) / 2, bottom - (rising ? g : 1 - g) * (bottom - top)];
+};
 
 export type Row = { key: string; kind: "track" | "lane" | "master"; trackId: string; laneId?: string; y: number; h: number; color: string };
 export type DrawClip = {
@@ -31,6 +39,8 @@ export type DrawClip = {
   highlights?: { s: number; e: number; label: string }[]; // used parts of a take lane
   editable: boolean;                               // comp pieces are not dragged
   top?: boolean;                                   // being dragged: drawn over the others (N3)
+  /** Fade lengths in ticks and shapes; `handles` when the clip is hovered or selected (as Live). */
+  fade?: { fin: number; fout: number; inShape: string; outShape: string; handles: boolean };
 };
 export type Scene = {
   rows: Row[]; clips: DrawClip[];
@@ -51,7 +61,7 @@ export type Scene = {
 export type View = { pxPerTick: number; scrollTick: number; scrollY: number; width: number; height: number };
 export type Hit =
   | { area: "markers" | "bars"; tick: number }
-  | { area: "lane"; tick: number; row: number | null; clip: DrawClip | null; part: "body" | "left" | "right" | null };
+  | { area: "lane"; tick: number; row: number | null; clip: DrawClip | null; part: "body" | "left" | "right" | "fade-in" | "fade-out" | "curve-in" | "curve-out" | null };
 
 type WavePaths = { outer: Path; inner: Path; sx: number; line: boolean };
 const rmsCache = new WeakMap<Float32Array, Float32Array>();
@@ -126,6 +136,20 @@ export class ArrangeCanvas {
       if (c.row !== row || tick < c.s || tick > c.e) continue;
       const x0 = (c.s - view.scrollTick) * view.pxPerTick, x1 = (c.e - view.scrollTick) * view.pxPerTick;
       const w = x1 - x0;
+      // Fade handles sit on the top corners of the waveform and win over the edges.
+      if (c.fade?.handles) {
+        const top = scene.rows[row].y - view.scrollY + RULER_H + 3 + CLIP_HEAD;
+        const near = (hx: number) => Math.abs(x - hx) <= FADE_GRAB && Math.abs(y - top) <= FADE_GRAB;
+        if (near(x0 + c.fade.fin * view.pxPerTick)) return { area: "lane", tick, row, clip: c, part: "fade-in" };
+        if (near(x1 - c.fade.fout * view.pxPerTick)) return { area: "lane", tick, row, clip: c, part: "fade-out" };
+        // The curve's diamond, in the middle of each fade.
+        const bottom = scene.rows[row].y - view.scrollY + RULER_H + scene.rows[row].h - 3;
+        for (const [a, b, rising, shape, part] of [[x0, x0 + c.fade.fin * view.pxPerTick, true, c.fade.inShape, "curve-in"], [x1 - c.fade.fout * view.pxPerTick, x1, false, c.fade.outShape, "curve-out"]] as const) {
+          if (b - a < 16) continue;
+          const [dx, dy] = curveMid(a, b, top, bottom, rising, shape);
+          if (Math.abs(x - dx) <= FADE_GRAB && Math.abs(y - dy) <= FADE_GRAB) return { area: "lane", tick, row, clip: c, part };
+        }
+      }
       const edge = Math.min(EDGE_PX, w / 4);
       const part = x - x0 < edge ? "left" : x1 - x < edge ? "right" : "body";
       return { area: "lane", tick, row, clip: c, part };
@@ -338,6 +362,55 @@ export class ArrangeCanvas {
     return { ...entry, sx: 1 };
   }
 
+  /** Fades as Live draws them: the part above each curve darkened, the curve, and square handles on hover. */
+  private drawFades(c: Canvas, f: NonNullable<DrawClip["fade"]>, x0: number, x1: number, top: number, bottom: number, px: number) {
+    const ck = this.ck, p = this.paint;
+    const len = x1 - x0;
+    const fin = Math.min(f.fin * px, len), fout = Math.min(f.fout * px, len - fin);
+    const curve = (a: number, b: number, rising: boolean, shape: string) => {
+      const pts: number[] = [];
+      for (let i = 0; i <= 16; i++) {
+        const u = i / 16, g = fadeGain(u, shape);
+        pts.push(a + (b - a) * u, bottom - (rising ? g : 1 - g) * (bottom - top));
+      }
+      return pts;
+    };
+    for (const [a, b, rising, shape] of [[x0, x0 + fin, true, f.inShape], [x1 - fout, x1, false, f.outShape]] as const) {
+      if (b - a < 1) continue;
+      const pts = curve(a, b, rising, shape);
+      const shade = this.poly([...pts, ...(rising ? [a, top] : [b, top])]);
+      p.setColor(ck.Color4f(0, 0, 0, 0.45));
+      c.drawPath(shade, p);
+      shade.delete();
+      const line = new ck.PathBuilder();
+      line.moveTo(pts[0], pts[1]);
+      for (let i = 2; i < pts.length; i += 2) line.lineTo(pts[i], pts[i + 1]);
+      const path = line.detachAndDelete();
+      p.setStyle(ck.PaintStyle.Stroke); p.setStrokeWidth(1.25); p.setColor(ck.Color4f(1, 1, 1, 0.85));
+      c.drawPath(path, p);
+      p.setStyle(ck.PaintStyle.Fill);
+      path.delete();
+    }
+    if (!f.handles) return;
+    for (const hx of [x0 + fin, x1 - fout]) {
+      p.setColor(ck.Color4f(0, 0, 0, 0.6));
+      c.drawRect(ck.LTRBRect(hx - 4, top - 4, hx + 4, top + 4), p);
+      p.setColor(ck.Color4f(1, 1, 1, 1));
+      c.drawRect(ck.LTRBRect(hx - 3, top - 3, hx + 3, top + 3), p);
+    }
+    // Diamonds: a click switches that fade between straight and equal power.
+    for (const [a, b, rising, shape] of [[x0, x0 + fin, true, f.inShape], [x1 - fout, x1, false, f.outShape]] as const) {
+      if (b - a < 16) continue;
+      const [dx, dy] = curveMid(a, b, top, bottom, rising, shape);
+      p.setColor(ck.Color4f(0, 0, 0, 0.6));
+      const back = this.poly([dx, dy - 5, dx + 5, dy, dx, dy + 5, dx - 5, dy]);
+      c.drawPath(back, p); back.delete();
+      p.setColor(ck.Color4f(1, 1, 1, 1));
+      const dia = this.poly([dx, dy - 3.5, dx + 3.5, dy, dx, dy + 3.5, dx - 3.5, dy]);
+      c.drawPath(dia, p); dia.delete();
+    }
+  }
+
   private drawClip(c: Canvas, clip: DrawClip, r: Row, x0: number, x1: number, view: View) {
     const ck = this.ck, p = this.paint;
     const y0 = r.y + 3, y1 = r.y + r.h - 3;
@@ -390,6 +463,7 @@ export class ArrangeCanvas {
       }
       c.restore();
     }
+    if (clip.fade && !lane) this.drawFades(c, clip.fade, x0, x1, y0 + head, y1, view.pxPerTick);
     // The name stays at the visible left edge when the clip starts offscreen (C2).
     const nx = Math.max(x0, 0);
     if (head) {

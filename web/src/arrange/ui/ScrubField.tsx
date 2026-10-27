@@ -10,10 +10,12 @@ import { dragEnded, dragStarted } from "../drags";
 
 const PAUSE_MS = 500;
 
-export function ScrubField({ id, label, value, digits, min, max, step, fine, disabled, className, onSet }: {
+export function ScrubField({ id, label, value, digits, min, max, step, fine, perPx, format, parse: read, disabled, className, onSet }: {
   id: string; label: string; value: number; digits: number; min: number; max: number;
-  /** Per arrow press or wheel notch; Shift uses `fine`. A drag moves step/2 per pixel. */
-  step: number; fine: number;
+  /** Per arrow press or wheel notch; Shift uses `fine`. A drag moves `perPx` (step/2) per pixel. */
+  step: number; fine: number; perPx?: number;
+  /** For values that aren't plain numbers, such as bars.beats.sixteenths. */
+  format?: (n: number) => string; parse?: (s: string) => number | null;
   disabled?: boolean; className: string; onSet: (v: number) => void;
 }) {
   const [text, setText] = useState<string | null>(null);
@@ -25,8 +27,13 @@ export function ScrubField({ id, label, value, digits, min, max, step, fine, dis
   useEffect(() => { if (document.activeElement !== ref.current) setText(null); }, [value]);
 
   const clamp = (n: number) => Math.min(max, Math.max(min, Math.round(n / fine) * fine));
-  const parse = (s: string | null) => { const n = Number(s?.replace("−", "-")); return s !== null && s.trim() !== "" && Number.isFinite(n) ? n : null; };
-  const fmt = (n: number) => n.toFixed(digits);
+  const parse = (s: string | null) => {
+    if (s === null || s.trim() === "") return null;
+    if (read) return read(s);
+    const n = Number(s.replace("−", "-"));
+    return Number.isFinite(n) ? n : null;
+  };
+  const fmt = (n: number) => (format ? format(n) : n.toFixed(digits));
   const commit = (n: number) => { clearTimeout(timer.current); setLive(null); if (n !== cur.current.value) cur.current.onSet(n); };
   const flush = () => { const l = cur.current.live; if (l !== null) commit(clamp(l)); };
 
@@ -69,7 +76,7 @@ export function ScrubField({ id, label, value, digits, min, max, step, fine, dis
         const move = (e: PointerEvent) => {
           if (!moved && Math.abs(e.clientY - ev.clientY) < 3) return;
           if (!moved) { moved = true; dragStarted(() => { setLive(null); end(); }); }
-          acc += (y - e.clientY) * (e.shiftKey ? fine : step / 2);
+          acc += (y - e.clientY) * (e.shiftKey ? fine : perPx ?? step / 2);
           y = e.clientY;
           acc = Math.min(max, Math.max(min, acc));
           setLive(clamp(acc));

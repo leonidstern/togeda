@@ -90,8 +90,6 @@ struct Bridge::Session {
     std::string pairingId, name, nonce;
     std::map<std::string, TrackState> tracks;
     int nextStream = 1;
-    std::set<std::string> denied;  // plug-in ids refused in this session
-    std::set<std::string> asking;  // origin|project|plug-in being asked about
     std::mutex paramMutex;         // parameter changes come from any thread
     std::map<std::pair<std::string, std::string>, std::set<int>> changed;
 };
@@ -177,7 +175,7 @@ void Bridge::stop() {
     sessions_.clear();
 }
 
-// ---------- Pairing, origins, approvals ----------
+// ---------- Pairing, origins ----------
 
 void Bridge::newCode() {
     uint32_t r = 0;
@@ -244,23 +242,12 @@ bool Bridge::originAllowed(const std::string& origin) const {
     return std::regex_match(origin, preview);
 }
 
-bool Bridge::approved(const std::string& origin, const std::string& project, const std::string& plugin) const {
-    auto it = approvals_.find(origin + "|" + project);
-    return it != approvals_.end() && it->second.count(plugin) > 0;
-}
-
 void Bridge::loadState() {
     try {
         const auto p = json::parse(readFile(options_.dataDir / "pairings.json"));
         for (const auto& e : p)
             pairings_.push_back({e.value("id", ""), e.value("token", ""), e.value("origin", ""),
                                  e.value("name", ""), e.value("created", 0.0)});
-    } catch (...) {
-    }
-    try {
-        const auto a = json::parse(readFile(options_.dataDir / "approvals.json"));
-        for (auto it = a.begin(); it != a.end(); ++it)
-            for (const auto& id : it.value()) approvals_[it.key()].insert(id.get<std::string>());
     } catch (...) {
     }
     try {
@@ -277,9 +264,6 @@ void Bridge::saveState() const {
     for (const auto& e : pairings_)
         p.push_back({{"id", e.id}, {"token", e.token}, {"origin", e.origin}, {"name", e.name}, {"created", e.created}});
     writeFile(options_.dataDir / "pairings.json", p.dump(2), true);
-    json a = json::object();
-    for (const auto& [k, v] : approvals_) a[k] = v;
-    writeFile(options_.dataDir / "approvals.json", a.dump(2));
     json places = json::array();
     for (const auto& p : places_) places.push_back({{"id", p.id}, {"name", p.name}, {"path", p.path.string()}});
     writeFile(options_.dataDir / "settings.json",
@@ -607,7 +591,6 @@ void Bridge::applyChain(const SessionPtr& sp, const std::string& track) {
     TrackState& ts = tsIt->second;
     const json& spec = ts.spec;
     const double rate = spec.value("rate", 48000.0);
-    const std::string project = str(spec, "project", 100);
     std::weak_ptr<Session> weak = sp;
     std::weak_ptr<bool> alive = alive_;
 
@@ -657,13 +640,6 @@ void Bridge::applyChain(const SessionPtr& sp, const std::string& track) {
             if (ts.stateFailed.count(key)) st["warning"] = "Saved settings did not load; using defaults.";
         } else if (!desc) {
             st["status"] = "missing";
-        } else if (s.denied.count(plugin)) {
-            st["status"] = "denied";
-        } else if (!approved(s.conn->origin, project, plugin)) {
-            st["status"] = "pending";
-            askApproval(sp, {s.conn->origin, project, str(spec, "projectName", 100), plugin, desc->name,
-                             desc->vendor, str(sl, "by", 60)},
-                        track);
         } else if (auto e = ts.errors.find(key); e != ts.errors.end()) {
             st["status"] = "failed";
             st["error"] = e->second;
@@ -762,28 +738,6 @@ void Bridge::applyChain(const SessionPtr& sp, const std::string& track) {
     send(s, {{"t", "chain"}, {"track", track}, {"stream", ts.chain->stream()}, {"latency", ts.chain->latency()},
              {"slots", statuses}});
     if (platform_.changed) platform_.changed();
-}
-
-void Bridge::askApproval(const SessionPtr& sp, const ApprovalRequest& r, const std::string& track) {
-    const std::string k = r.origin + "|" + r.project + "|" + r.pluginId;
-    if (sp->asking.count(k)) return;
-    sp->asking.insert(k);
-    std::weak_ptr<Session> weak = sp;
-    std::weak_ptr<bool> alive = alive_;
-    platform_.askApproval(r, [this, weak, alive, r, k, track](bool allow) {
-        auto a = alive.lock();
-        if (!a || !*a) return;
-        if (allow) {
-            approvals_[r.origin + "|" + r.project].insert(r.pluginId);
-            saveState();
-        }
-        auto sess = weak.lock();
-        if (!sess) return;
-        sess->asking.erase(k);
-        if (!allow) sess->denied.insert(r.pluginId);
-        // Every track of this session that uses the plug-in can go on now.
-        for (auto& [id, t] : sess->tracks) applyChain(sess, id);
-    });
 }
 
 // ---------- Periodic work ----------

@@ -7,8 +7,10 @@ import { api, ApiError, displayName, signedIn, type Me } from "../account";
 import { meReply } from "../replies";
 import { Bar, Projects, SignIn } from "./Home";
 import { registerServiceWorker } from "../offline";
+import { blockNativeMenu } from "../ui/nativeMenu";
 
 registerServiceWorker();
+blockNativeMenu(); // a project card's right-click opens its ••• menu
 const root = createRoot(document.getElementById("root")!);
 
 if (!(await signedIn())) {

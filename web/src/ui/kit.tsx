@@ -8,6 +8,34 @@ import {
   type ButtonProps, type ToggleButtonProps,
 } from "react-aria-components";
 
+// Focus rings show only after Tab or an arrow key, until the next click or
+// tap (theme.css, html[data-kbd]).
+if (typeof document !== "undefined") {
+  const root = document.documentElement;
+  addEventListener("keydown", (e) => { if (e.key === "Tab" || e.key.startsWith("Arrow")) root.dataset.kbd = ""; }, true);
+  addEventListener("pointerdown", () => { delete root.dataset.kbd; }, true);
+
+  // Text that can't be trimmed to its capitals (an input's, a select's) sits
+  // a little high: its box is centred on the font's ascent and descent, not
+  // on the capitals, and the browser rounds those per size (1.2 px high at
+  // 13 px, 0.2 px at 15 px in Chrome). Measured at the body's 13 px on a
+  // hidden probe once the fonts are in; .cap moves such text down by that
+  // much (theme.css).
+  const capShift = () => {
+    if (!CSS.supports("text-box", "trim-both cap alphabetic")) return;
+    const probe = document.createElement("div");
+    probe.style.cssText = "position:absolute;left:0;top:0;visibility:hidden;display:flex;align-items:center;height:40px";
+    probe.innerHTML = '<span class="lbl">H</span><span>H<i style="display:inline-block;width:0;height:0"></i></span>';
+    document.body.append(probe);
+    const cap = probe.children[0].getBoundingClientRect();
+    const baseline = probe.children[1].children[0].getBoundingClientRect().bottom;
+    root.style.setProperty("--cap-shift", `${(cap.top - (baseline - cap.height)).toFixed(2)}px`);
+    probe.remove();
+  };
+  void document.fonts.ready.then(capShift);
+  document.fonts.addEventListener("loadingdone", capShift);
+}
+
 export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ");
 
 /** Wraps plain text children in a label trimmed to its capital letters
