@@ -1,4 +1,4 @@
-/* Plug-ins panel (DAW Bridge): chain on the left, parameters on the right.
+/* Plug-ins panel (Togeda Bridge): chain on the left, parameters on the right.
    Plain CSS for the HTML that ./panel.ts draws; everything is scoped to the
    panel's element so it can't reach the React panels. */
 #bottom.fx button, #bottom.fx input, #bottom.fx select { font: inherit; color: inherit; }

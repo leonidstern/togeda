@@ -74,7 +74,7 @@ const pipe = new MediaPipeline({ api: apiUrl, media: mediaUrl, project, rate: 48
 sync.onBlob((json) => pipe.onBlobFrame(json));
 const media = new Media(pipe);
 const engine = new Engine();
-// Plug-in tracks through DAW Bridge (bridge/ in the repo).
+// Plug-in tracks through Togeda Bridge (bridge/ in the repo).
 const bridge = new BridgeClient();
 
 // ---------- Local state (PUX 1.1: never shared) ----------
@@ -2082,7 +2082,7 @@ function writeDemo() {
   doc.commit();
 }
 
-// ---------- Plug-ins (DAW Bridge) ----------
+// ---------- Plug-ins (Togeda Bridge) ----------
 
 bridge.onState = (track, key, plugin, data, params) => fxPanel.saveState(track, key, plugin, data, params);
 bridge.onParam = (track, key, id, v) => fxPanel.saveParam(track, key, id, v);

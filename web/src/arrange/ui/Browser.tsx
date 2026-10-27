@@ -1,7 +1,7 @@
 // The browser panel left of the arrangement, as in Live (PUX-21; boards
 // approved by Leo 2026-10-27: https://claude.ai/artifact/YPg9Kr6bBW4WPjgqKbvX6t).
 // Search on top, then the sections: Project Audio, Recordings (jams and
-// takes), My Library, Plug-ins (DAW Bridge) and Places (pinned folders).
+// takes), My Library, Plug-ins (Togeda Bridge) and Places (pinned folders).
 // Click previews, double-click or Return adds, drag onto a track or empty
 // space. Right-click (or Shift+F10) gives our own menus: a row's, a
 // section's, the preview bar's. Data and preview: ../browser.ts; drops: main.tsx.
@@ -167,7 +167,7 @@ export function Browser() {
     empty = lib.error || (lib.loading || !lib.files ? "Loading…" : "Audio you add to any of your projects shows up here.");
   } else if (section === "plugins") {
     items = bridge.state === "ready" ? pluginItems(false) : [];
-    empty = bridge.state === "ready" ? "DAW Bridge lists no plug-ins." : "";
+    empty = bridge.state === "ready" ? "Togeda Bridge lists no plug-ins." : "";
   } else {
     items = places.items(isOpen, toggle);
     empty = places.message;
@@ -210,7 +210,7 @@ export function Browser() {
   };
 
   // ----- right-click menus -----
-  const connectBridge: MenuEntry = { id: "b-bridge", label: "Connect to DAW Bridge", disabled: bridge.state === "connecting" || bridge.state === "pairing", run: () => void bridge.connect() };
+  const connectBridge: MenuEntry = { id: "b-bridge", label: "Connect to Togeda Bridge", disabled: bridge.state === "connecting" || bridge.state === "pairing", run: () => void bridge.connect() };
   const sectionMenu = (s: Section): MenuEntry[] => {
     const own: MenuEntry[] =
       s === "project" ? [
@@ -335,7 +335,7 @@ export function Browser() {
       {!results && section === "plugins" && (
         <div className="flex-none px-3 pb-1.5">
           {bridge.state === "ready"
-            ? <span className="flex items-center gap-[7px] text-[11px] text-text2"><span className="size-[7px] rounded-full bg-green" />DAW Bridge connected · {bridge.plugins.length} plug-ins</span>
+            ? <span className="flex items-center gap-[7px] text-[11px] text-text2"><span className="size-[7px] rounded-full bg-green" />Togeda Bridge connected · {bridge.plugins.length} plug-ins</span>
             : <div className="flex flex-col gap-2 text-[12px]"><BridgeStatus /></div>}
         </div>
       )}
@@ -490,7 +490,7 @@ function PlacesUnsupported() {
   return (
     <div className="flex flex-col gap-2 px-2 py-2 text-[12px]">
       <p className="m-0 text-[11px] leading-[1.4] text-text3">
-        This browser can’t open folders on your computer. Connect DAW Bridge and add folders there, or use Chrome or Edge. You can still drag files from Finder or Explorer onto a track or this panel.
+        This browser can’t open folders on your computer. Connect Togeda Bridge and add folders there, or use Chrome or Edge. You can still drag files from Finder or Explorer onto a track or this panel.
       </p>
       <BridgeStatus />
     </div>
@@ -498,7 +498,7 @@ function PlacesUnsupported() {
 }
 
 /** Pinned folders and what is open in them: this browser's own (File
- *  System Access), or else the ones picked in DAW Bridge. */
+ *  System Access), or else the ones picked in Togeda Bridge. */
 function usePlaces(bridge: BridgeClient) {
   const own = placesSupported();
   const viaBridge = !own && bridge.state === "ready";
@@ -556,7 +556,7 @@ function usePlaces(bridge: BridgeClient) {
   return {
     available: own || viaBridge, list, items,
     canAdd: own || (viaBridge && bridge.canAddPlace),
-    hint: own ? "Folders on this computer, kept in this browser only." : viaBridge ? "Folders you added through DAW Bridge, read by it for this page." : "",
+    hint: own ? "Folders on this computer, kept in this browser only." : viaBridge ? "Folders you added through Togeda Bridge, read by it for this page." : "",
     message: (own || viaBridge) && !list.length ? "Pin a folder of samples or stems to drag from it." : "",
     async add() {
       if (own) {

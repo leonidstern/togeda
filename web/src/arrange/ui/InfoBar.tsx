@@ -1,6 +1,6 @@
 // The info bar along the window's bottom edge (Live's Info View, Leo
 // 2026-10-27): on the left what the pointer is over or the drag in progress,
-// in full words; on the right sync, audio and DAW Bridge state. "?" hides
+// in full words; on the right sync, audio and Togeda Bridge state. "?" hides
 // the left side's hover words.
 
 import { useEffect } from "react";
@@ -56,7 +56,7 @@ function AudioState() {
 
 function BridgeState() {
   const { bridge: b } = useApp();
-  if (b.state === "ready") return <span id="info-bridge" className="flex items-center gap-[5px] whitespace-nowrap"><Dot c="bg-green" />DAW Bridge · {b.plugins.length} plug-ins</span>;
-  if (b.state === "connecting") return <span id="info-bridge" className="flex items-center gap-[5px] whitespace-nowrap"><Dot c="bg-text3" />Looking for DAW Bridge…</span>;
+  if (b.state === "ready") return <span id="info-bridge" className="flex items-center gap-[5px] whitespace-nowrap"><Dot c="bg-green" />Togeda Bridge · {b.plugins.length} plug-ins</span>;
+  if (b.state === "connecting") return <span id="info-bridge" className="flex items-center gap-[5px] whitespace-nowrap"><Dot c="bg-text3" />Looking for Togeda Bridge…</span>;
   return null;
 }

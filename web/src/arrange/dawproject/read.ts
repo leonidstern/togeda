@@ -558,8 +558,8 @@ export async function buildPlan(project: El, zip: Zip): Promise<Plan> {
         format = d.name === "ClapPlugin" ? "CLAP" : "VST2";
         plugin = d.attrs.deviceID ? `${format}:${d.attrs.deviceID}` : null;
         state = bytes;
-        // CLAP state is the plug-in's own stream, which DAW Bridge loads as is.
-        if (plugin && format === "VST2") change(`${info.name}: ${name} is a VST2 plug-in. It's kept with its settings but DAW Bridge doesn't run VST2.`);
+        // CLAP state is the plug-in's own stream, which Togeda Bridge loads as is.
+        if (plugin && format === "VST2") change(`${info.name}: ${name} is a VST2 plug-in. It's kept with its settings but Togeda Bridge doesn't run VST2.`);
       }
       if (!plugin) { left.push(`${name} (no plug-in id)`); continue; }
       let b64 = state ? toBase64(state) : null;
