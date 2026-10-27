@@ -1911,8 +1911,6 @@ bridge.onChange = () => {
   ui.bump();
   invalidate(false);
 };
-// A browser paired before reconnects by itself; the first time is the user's click.
-if (localStorage.getItem("daw.bridge") && model.allTracks().some((t) => t.fx.length)) void bridge.connect();
 
 // ---------- Canvas, engine, layout ----------
 
@@ -1921,6 +1919,9 @@ if (localStorage.getItem("daw.bridge") && model.allTracks().some((t) => t.fx.len
   engine.load().catch((e) => console.warn("engine", e)),
 ]);
 if (engine.module()) bridge.attach(engine.module()!);
+// A browser paired before reconnects by itself on every load (it needs the
+// engine, so after attach); the first time is the user's click.
+if (localStorage.getItem("daw.bridge")) void bridge.connect(true);
 canvas.onSettled = () => invalidate(false); // sharp waveforms once a zoom stops
 st.loading = false;
 

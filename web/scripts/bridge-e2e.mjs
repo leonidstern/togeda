@@ -123,6 +123,12 @@ ok("saves the plug-in's settings in the project", await until((args) => {
 }, { id: drums, key: gainKey }, 6000));
 
 await page.click("#stop");
+
+// A reload reconnects to the paired bridge by itself: no Connect click, no code.
+await page.reload();
+await page.waitForFunction(() => window.__arrange?.status().text === "Saved", null, { timeout: 20000 });
+ok("reconnects after a reload without asking", await until(() => __arrange.bridge.state === "ready", null, 10000),
+  await page.evaluate(() => `${__arrange.bridge.state} ${__arrange.bridge.message}`));
 await browser.close();
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);
