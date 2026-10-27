@@ -14,7 +14,7 @@ export type PParam = { i: number; id: string; name: string; unit: string; text: 
 export type Shape = "bell" | "lshelf" | "hshelf" | "lcut" | "hcut" | "notch";
 export type Band = { f: number; g: number; q: number; shape: Shape; on: boolean; label: string; knobs: PParam[] };
 export type Picture =
-  | { kind: "eq"; bands: Band[]; out: PParam | null; approx: boolean }
+  | { kind: "eq"; bands: Band[]; out: PParam | null; approx: boolean; measured?: boolean }
   | { kind: "dyn"; th: number; ratio: number; approx: boolean; knobs: PParam[]; gate: boolean; mk: number }
   | { kind: "delay"; seconds: number | null; beats: number | null; fb: number; mix: number; approx: boolean; knobs: PParam[] }
   | { kind: "reverb"; decay: number; pre: number; damp: number; mix: number; approx: boolean; knobs: PParam[] };
@@ -200,8 +200,15 @@ export function picture(kind: Kind | null, ps: PParam[], name = ""): Picture | n
 // ---------- drawing ----------
 
 export type Colors = { curve: string; grid: string; text: string; dot: string; disp: string; mark: string; gr?: string; open?: string };
-/** What's playing through the device now (from the bridge's levels): the input in dB, and the squash in dB (0 or below). */
-export type Live = { inDb: number | null; gr: number | null; reported: boolean };
+/** What's playing through the device now (from the bridge's levels): the input in dB, and the squash in dB (0 or below).
+ *  An EQ's spectrum: what comes out, per band (BANDS), and its curve measured from out minus in, null where unknown. */
+export type Live = { inDb: number | null; gr: number | null; reported: boolean;
+  bandsIn?: ArrayLike<number> | null; bandsOut?: ArrayLike<number> | null;
+  spectrum?: ArrayLike<number> | null; curve?: ArrayLike<number | null> | null };
+/** The bridge's spectrum bands (Spectrum::kBands): log-spaced, 20 Hz to 20 kHz. */
+export const BANDS = 48;
+/** An EQ with no picture from its parameters: drawn from what it measurably does. */
+export const measuredEq = (): Picture => ({ kind: "eq", bands: [], out: null, approx: true, measured: true });
 const GR_SPAN = 24; // dB the squash bar shows
 
 /** Seconds between labelled grid lines, so labels sit at least `px` apart (Leo 2026-10-27: a 21 s tail crammed 1…23 s together). */
@@ -216,7 +223,31 @@ export function draw(g: CanvasRenderingContext2D, w: number, h: number, pic: Pic
   if (pic.kind === "eq") {
     const X = (f: number) => (Math.log(f / 20) / Math.log(1000)) * w, Y = (d: number) => h / 2 - (d / 18) * (h / 2 - 4);
     [100, 1000, 10000].forEach((f) => vline(X(f)));
+    const sp = live?.spectrum;
+    if (sp) { // what comes out, faint behind the curve, as in EQ Eight
+      const SY = (d: number) => Math.max(1, h - ((d + 84) / 78) * h), bx = (i: number) => ((i + 0.5) / BANDS) * w;
+      const area = new Path2D(); area.moveTo(0, h);
+      for (let i = 0; i < BANDS; i++) area.lineTo(bx(i), SY(sp[i]));
+      area.lineTo(w, h); area.closePath();
+      g.fillStyle = c.text; g.globalAlpha = 0.2; g.fill(area); g.globalAlpha = 1;
+    }
     g.strokeStyle = c.grid; g.beginPath(); g.moveTo(0, Math.round(h / 2) + 0.5); g.lineTo(w, Math.round(h / 2) + 0.5); g.stroke();
+    if (pic.measured) { // out minus in: what the EQ does, whatever its parameters are called
+      const cv = live?.curve, line = new Path2D();
+      let on = false;
+      for (let i = 0; cv && i < BANDS; i++) {
+        const d = cv[i];
+        if (d === null) { on = false; continue; }
+        const x = ((i + 0.5) / BANDS) * w, y = Y(Math.max(-18, Math.min(18, d)));
+        if (on) line.lineTo(x, y); else line.moveTo(x, y);
+        on = true;
+      }
+      g.strokeStyle = c.curve; g.lineWidth = 1.5; g.stroke(line);
+      g.fillStyle = c.text; g.font = "10px -apple-system, system-ui, sans-serif";
+      g.fillText(on || (cv && Array.from(cv).some((d) => d !== null)) ? "measured" : "play to measure", 4, 11);
+      label("1k", X(1000)); label("10k", X(10000));
+      return;
+    }
     const line = new Path2D();
     for (let x = 0; x <= w; x += 1.5) { const y = Y(eqAt(pic.bands, 20 * Math.pow(1000, x / w))); if (x) line.lineTo(x, y); else line.moveTo(x, y); }
     const fill = new Path2D(line); fill.lineTo(w, h / 2); fill.lineTo(0, h / 2); fill.closePath();
@@ -308,6 +339,7 @@ export function shortName(name: string): string {
 /** A short description for screen readers. */
 export function describe(pic: Picture, sel: number): string {
   if (pic.kind === "eq") {
+    if (pic.measured) return "EQ curve, measured from the sound going in and out";
     const b = pic.bands[sel];
     return `EQ curve, ${pic.bands.length} band${pic.bands.length === 1 ? "" : "s"}${b ? `; ${b.label}: ${b.g.toFixed(1)} dB at ${Math.round(b.f)} Hz` : ""}`;
   }

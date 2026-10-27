@@ -16,6 +16,7 @@
 
 #include "Host.h"
 #include "Protocol.h"
+#include "Spectrum.h"
 
 namespace bridge {
 
@@ -45,8 +46,15 @@ struct Slot {
     struct Level {
         int32_t epoch = 0, pos = 0, frames = 0;
         float in = 0, out = 0, gr = 0;
+        bool spectrum = false;  // with the bands below
+        int8_t bandsIn[Spectrum::kBands], bandsOut[Spectrum::kBands];
     };
     std::atomic<bool> metered{false};
+    // With the spectrum too (EQ pictures). The analyser is made on the main
+    // thread the first time and kept while the slot lives.
+    std::atomic<bool> spectrumOn{false};
+    std::unique_ptr<Spectrum> spectrum;
+    std::atomic<Spectrum*> analyser{nullptr};
     std::array<Level, 64> levels{};
     uint32_t levelsW = 0, levelsR = 0;
     ~Slot();

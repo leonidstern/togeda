@@ -333,6 +333,27 @@ try {
       `levels at the stream position heard (after the 2000-frame delay): ${win.b.filter((w) => w[0] === 6).map((w) => w[1]).slice(0, 3)}`);
     const a6 = win.a.filter((w) => w[0] === 6).at(-1);
     ok(a6 && a6[5] === null && Math.abs(a6[3] - a6[4]) < 0.1, `a plug-in without a meter: in = out, no gain reduction: ${JSON.stringify(a6)}`);
+
+    // The spectrum before and after, for EQ pictures: a 1 kHz sine at half
+    // scale (-6 dB) through Test Gain at 0.5x (-6 dB more).
+    b.send({ t: "meter", track: "t1", key: "b", on: true, spectrum: true });
+    b.send({ t: "ping", at: 3 });
+    await b.next((m) => m.t === "pong" && m.at === 3);
+    const sine = { l: new Float32Array(1024 * 8), r: new Float32Array(1024 * 8) };
+    for (let i = 0; i < sine.l.length; i++) sine.l[i] = sine.r[i] = 0.5 * Math.sin(2 * Math.PI * 1000 * i / 48000);
+    await stream(b, chain.stream, 8, 0, sine, sine.l.length - 2000);
+    let bands = null;
+    while (!bands) {
+      const m = await b.next((x) => (x.t === "levels" && x.track === "t1") || x.t === "error", false, 3000);
+      const sl = m.slots?.find((x) => x.key === "b");
+      const i = sl?.w.findLastIndex((w) => w[0] === 8 && w[1] >= 4096);
+      if (i >= 0 && sl.s?.[i]) bands = sl.s[i];
+    }
+    const at = (f) => Math.round(Math.log(f / 20) / Math.log(1000) * 48);
+    const k = at(1000);
+    ok(bands[0].length === 48 && Math.abs(bands[0][k] + 6) <= 2 && Math.abs(bands[1][k] + 12) <= 2 && bands[0][at(100)] < -50 && bands[0][at(10000)] < -50,
+      `spectrum: 1 kHz in ${bands[0][k]} dB, out ${bands[1][k]} dB; 100 Hz ${bands[0][at(100)]}, 10 kHz ${bands[0][at(10000)]}`);
+
     b.send({ t: "meter", track: "t1", key: "a", on: false });
     b.send({ t: "meter", track: "t1", key: "b", on: false });
     b.send({ t: "ping", at: 1 });

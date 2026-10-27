@@ -467,8 +467,16 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
         auto it = s.tracks.find(track);
         if (it == s.tracks.end() || !it->second.chain) return;
         const std::string key = str(msg, "key", 100);
-        for (auto& x : it->second.chain->slots())
-            if (x->key == key) x->metered = msg.value("on", false);
+        const bool on = msg.value("on", false), spectrum = on && msg.value("spectrum", false);
+        for (auto& x : it->second.chain->slots()) {
+            if (x->key != key) continue;
+            if (spectrum && !x->spectrum) {
+                x->spectrum = std::make_unique<Spectrum>(it->second.chain->rate());
+                x->analyser = x->spectrum.get();
+            }
+            x->spectrumOn = spectrum;
+            x->metered = on;
+        }
         return;
     }
 
@@ -820,7 +828,8 @@ void Bridge::flushParams() {
 }
 
 // Each metered device's levels since the last call, in dB to 0.1:
-// [epoch, stream position, frames, in, out, gain reduction or null].
+// [epoch, stream position, frames, in, out, gain reduction or null]; with
+// the spectrum on, "s" has each block's band levels [in[48], out[48]].
 void Bridge::flushLevels() {
     const auto db = [](float lin) { return std::round(20.0 * std::log10(std::max(lin, 1e-6f)) * 10.0) / 10.0; };
     for (auto& [id, sp] : sessions_) {
@@ -829,13 +838,21 @@ void Bridge::flushLevels() {
             if (!ts.chain) continue;
             json slots = json::array();
             for (auto& [slot, levels] : ts.chain->takeLevels()) {
-                json w = json::array();
+                json w = json::array(), sp = json::array();
                 for (const auto& l : levels) {
                     const float gr = std::isnan(l.gr) ? NAN : slot->plugin->meterDb(l.gr);
                     json g = std::isnan(gr) ? json(nullptr) : json(std::round(-std::fabs(gr) * 10.0) / 10.0);
                     w.push_back({l.epoch, l.pos, l.frames, db(l.in), db(l.out), g});
+                    // Band levels in and out, dB, one pair per block (null without).
+                    if (l.spectrum)
+                        sp.push_back({std::vector<int>(l.bandsIn, l.bandsIn + Spectrum::kBands),
+                                      std::vector<int>(l.bandsOut, l.bandsOut + Spectrum::kBands)});
+                    else
+                        sp.push_back(nullptr);
                 }
-                slots.push_back({{"key", slot->key}, {"w", w}});
+                json item = {{"key", slot->key}, {"w", w}};
+                if (slot->spectrumOn) item["s"] = sp;
+                slots.push_back(item);
             }
             if (!slots.empty()) send(*sp, {{"t", "levels"}, {"track", track}, {"slots", slots}});
         }

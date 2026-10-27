@@ -194,6 +194,7 @@ void Chain::process(std::vector<uint8_t>& block) {
                 for (auto& d : s->delay) std::fill(d.begin(), d.end(), 0.0f);
                 s->delayPos = 0;
                 s->mix = -1;
+                if (Spectrum* an = s->analyser.load(std::memory_order_acquire)) an->reset();
             }
         }
         float* ch[2] = {left, right};
@@ -249,6 +250,11 @@ void Chain::process(std::vector<uint8_t>& block) {
                 l.in = peak(s->dry[0].data(), s->dry[1].data(), h.frames);
                 l.out = peak(left, right, h.frames);
                 l.gr = gr;
+                Spectrum* an = s->spectrumOn.load(std::memory_order_relaxed) ? s->analyser.load(std::memory_order_acquire) : nullptr;
+                if (an) {
+                    an->feed(s->dry[0].data(), s->dry[1].data(), left, right, h.frames, l.bandsIn, l.bandsOut);
+                    l.spectrum = true;
+                }
                 std::lock_guard<std::mutex> lock(levelsMutex_);
                 s->levels[s->levelsW++ % s->levels.size()] = l;
             }

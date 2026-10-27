@@ -15,7 +15,7 @@ import { keyLabel } from "../keys";
 import { Knob } from "./Knob";
 import { FxPicture } from "./FxPicture";
 import { IoMeter, useMeterOn } from "./meters";
-import { kindOf, picture, shortName } from "./pluginPicture";
+import { kindOf, measuredEq, picture, shortName } from "./pluginPicture";
 import { useApp } from "./ctx";
 import { Icon } from "../../ui/Icon";
 import { DRAG } from "../browser";
@@ -414,23 +414,26 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
   const shown = params ?? (!ok ? saved : []);
   const count = params ? params.length : saved.length;
   // A picture for an EQ, compressor, delay or reverb, with its four main knobs.
-  const pic = shown.length ? picture(kindOf(bridge.plugins.find((x) => x.id === s.plugin)?.tags ?? "", s.name), shown, s.name) : null;
+  const kind = kindOf(bridge.plugins.find((x) => x.id === s.plugin)?.tags ?? "", s.name);
+  // An EQ whose parameters don't say its bands still gets a curve, measured from the sound while it plays here.
+  const pic = (shown.length ? picture(kind, shown, s.name) : null) ?? (kind === "eq" && ok ? measuredEq() : null);
   const [band, setBand] = useState<number | null>(null);
-  const sel = pic?.kind === "eq" ? Math.min(band ?? loudest(pic.bands), pic.bands.length - 1) : -1;
-  const knobs = !pic ? shown.slice(0, KNOBS)
+  const sel = pic?.kind === "eq" && pic.bands.length ? Math.min(band ?? loudest(pic.bands), pic.bands.length - 1) : -1;
+  const knobs = !pic || (pic.kind === "eq" && sel < 0) ? shown.slice(0, pic ? 4 : KNOBS)
     : pic.kind === "eq" ? [...pic.bands[sel].knobs, ...(pic.out ? [pic.out] : [])].slice(0, 4) : pic.knobs.slice(0, 4);
   // As wide as its knobs (up to four across), as Live's devices are.
   const cols = pic ? 4 : Math.min(4, Math.max(3, shown.length));
-  // Levels while the device is on screen and runs here: in/out bars, the dot on a compressor's or gate's curve, a compressor's squash.
+  // Levels while the device is on screen and runs here: in/out bars, the dot on a compressor's or gate's curve,
+  // a compressor's squash, an EQ's spectrum.
   const cardRef = useRef<HTMLDivElement>(null);
-  const metered = useMeterOn(bridge, t.id, s.key, ok, cardRef);
+  const metered = useMeterOn(bridge, t.id, s.key, ok, cardRef, pic?.kind === "eq");
   const dyn = pic?.kind === "dyn" ? pic : null;
-  const live = metered && dyn ? () => {
+  const live = metered && (dyn || pic?.kind === "eq") ? () => {
     const l = bridge.levelNow(t.id, s.key);
     if (!l) return null;
     // The plug-in's own figure; else out minus in, less its makeup (an estimate: "GR ≈").
-    const gr = l.gr ?? (l.in < -60 ? 0 : Math.min(0, l.out - l.in - dyn.mk));
-    return { inDb: l.in, gr, reported: l.gr !== null };
+    const gr = !dyn ? null : l.gr ?? (l.in < -60 ? 0 : Math.min(0, l.out - l.in - dyn.mk));
+    return { inDb: l.in, gr, reported: l.gr !== null, bandsIn: l.bandsIn, bandsOut: l.bandsOut };
   } : undefined;
   return (
     <div ref={cardRef} data-fx-slot={s.key} data-fx-at={i} role="group" aria-label={s.name} style={{ width: cols * 56 + (metered ? 15 : 12) }} onClick={selectOnClick(act, s.key)}
@@ -495,7 +498,7 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
       <div className="flex-1 min-h-0 flex">
       <div className={cx("flex-1 min-w-0 px-1.5 py-1.5 overflow-y-auto", s.bypass && "opacity-55")}>
         {pic && <FxPicture pic={pic} sel={sel} onBand={setBand} live={live} />}
-        {pic?.kind === "eq" && <div className="text-[11px] leading-[13px] text-text3 mt-1 truncate"
+        {pic?.kind === "eq" && sel >= 0 && <div className="text-[11px] leading-[13px] text-text3 mt-1 truncate"
           data-info={pic.bands.length > 1 ? "Click a dot on the curve for another band" : undefined}>{pic.bands[sel].label} · {SHAPES[pic.bands[sel].shape]}</div>}
         {shown.length ? (
           <div className={cx("grid gap-x-1 gap-y-1.5 justify-items-center", pic && "mt-1")} style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>

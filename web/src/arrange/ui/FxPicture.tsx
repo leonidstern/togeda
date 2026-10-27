@@ -1,11 +1,11 @@
 // The picture on a plug-in device (pluginPicture.ts draws it). On an EQ a
 // click picks the nearest band, whose knobs the device then shows. With
 // `live` (a compressor or gate running here) it redraws each frame while
-// the signal moves: the dot on the curve (green while a gate is open) and
-// a compressor's squash bar.
+// the signal moves: the dot on the curve (green while a gate is open), a
+// compressor's squash bar, an EQ's spectrum and measured curve.
 
 import { useEffect, useRef } from "react";
-import { describe, draw, type Live, type Picture } from "./pluginPicture";
+import { BANDS, describe, draw, type Live, type Picture } from "./pluginPicture";
 import { onFrame } from "./meters";
 
 const token = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -41,7 +41,12 @@ export function FxPicture({ pic, sel, onBand, live }: { pic: Picture; sel: numbe
     if (!meters) { shown.current = undefined; return; }
     // The squash falls back over 300 ms, as a compressor's meter does; the
     // input dot falls 24 dB a second. A short gap in the levels holds.
+    // An EQ's spectrum jumps up and falls back over 80 ms; its measured
+    // curve (out minus in, where something goes in) averages over a second
+    // and stays when playback stops.
     let gr: number | null = null, inDb: number | null = null, reported = false, gap = 0, drawn = "";
+    let spectrum: Float32Array | null = null;
+    const curve: (number | null)[] = Array(BANDS).fill(null);
     return onFrame((dt) => {
       const now = liveRef.current?.() ?? null;
       if (now) {
@@ -50,10 +55,24 @@ export function FxPicture({ pic, sel, onBand, live }: { pic: Picture; sel: numbe
         gr = now.gr === null ? null : gr === null || now.gr < gr ? now.gr : gr + (now.gr - gr) * (1 - Math.exp(-dt / 0.3));
         inDb = now.inDb === null ? null : inDb === null || now.inDb > inDb ? now.inDb : Math.max(now.inDb, inDb - 24 * dt);
       } else if ((gap += dt) > 0.25) { gr = null; inDb = null; }
-      const key = `${gr?.toFixed(1)}|${inDb?.toFixed(0)}|${reported}`;
+      const bi = now?.bandsIn, bo = now?.bandsOut;
+      if (bo) {
+        spectrum ??= new Float32Array(BANDS).fill(-100);
+        const k = 1 - Math.exp(-dt / 0.08), a = 1 - Math.exp(-dt / 1);
+        for (let i = 0; i < BANDS; i++) {
+          spectrum[i] = bo[i] > spectrum[i] ? bo[i] : spectrum[i] + (bo[i] - spectrum[i]) * k;
+          if (bi && bi[i] > -70) { const d = bo[i] - bi[i], c = curve[i]; curve[i] = c === null ? d : c + (d - c) * a; }
+        }
+      } else if (spectrum) {
+        for (let i = 0; i < BANDS; i++) spectrum[i] -= 40 * dt; // stopped: falls away
+        if (spectrum.every((d) => d < -90)) spectrum = null;
+      }
+      let sum = 0;
+      if (spectrum) for (let i = 0; i < BANDS; i++) sum += Math.round(spectrum[i]) * (i + 1);
+      const key = `${gr?.toFixed(1)}|${inDb?.toFixed(0)}|${reported}|${sum}|${curve.map((c) => c?.toFixed(1)).join()}`;
       if (key === drawn) return;
       drawn = key;
-      shown.current = { gr, inDb, reported };
+      shown.current = { gr, inDb, reported, spectrum, curve };
       paintRef.current(shown.current);
     });
   }, [meters]);
