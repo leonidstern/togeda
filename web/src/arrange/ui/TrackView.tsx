@@ -9,7 +9,7 @@ import { Button, Menu, MenuItem, MenuTrigger, Popover } from "react-aria-compone
 import { cx, fieldClass, Push } from "../../ui/kit";
 import { TRACK } from "../../palette";
 import type { Param, SlotStatus } from "../bridge/client";
-import { newId, type FxSlot, type Track } from "../model";
+import type { FxSlot, Track } from "../model";
 import { fmtPan } from "../values";
 import { Pan, Volume } from "./Controls";
 import { useApp } from "./ctx";
@@ -40,11 +40,7 @@ export function BridgeStatus() {
             <Menu className="outline-none" onAction={(k) => {
               if (k === "rescan") b.rescan();
               if (k === "disconnect") b.disconnect();
-              if (k === "bench") { // the bridge thread's 8 x 2 measurement lives in its panel code
-                const btn = document.createElement("button");
-                btn.dataset.fx = "bench";
-                fxPanel.onClick({ target: btn } as unknown as MouseEvent);
-              }
+              if (k === "bench") fxPanel.bench();
             }}>
               <MenuItem id="rescan" className={menuItem}>Rescan Plug-ins</MenuItem>
               {canEdit() && <MenuItem id="bench" className={menuItem}>Run 8 × 2 Test</MenuItem>}
@@ -149,7 +145,7 @@ function Chain({ t }: { t: Track }) {
 const requested = new Set<string>(); // "track|key": parameter lists asked of the bridge
 
 function Card({ t, s, i, status }: { t: Track; s: FxSlot; i: number; status: SlotStatus | undefined }) {
-  const { bridge, model, canEdit } = useApp();
+  const { bridge, model, canEdit, fxPanel } = useApp();
   const edit = canEdit();
   const ready = bridge.state === "ready";
   const ok = ready && status?.status === "ok";
@@ -160,7 +156,8 @@ function Card({ t, s, i, status }: { t: Track; s: FxSlot; i: number; status: Slo
   const pk = `${t.id}|${s.key}`;
   if (ok && !bridge.params.has(pk) && !requested.has(pk)) { requested.add(pk); bridge.requestParams(t.id, s.key); }
   const params = ok ? bridge.params.get(pk) : undefined;
-  const move = (d: -1 | 1) => model.moveFx(t.id, s.key, d);
+  // Without the plug-in: the names and values saved with the project, read-only.
+  const saved = (s.info ?? []).map((p, n) => ({ i: n, id: p.id, name: p.name, unit: p.unit, text: p.text, v: s.params[p.id] ?? 0, steps: 0 }));
   return (
     <div data-fx-slot={s.key} className={cx("w-[280px] h-full rounded-[10px] bg-head flex flex-col overflow-hidden",
       warn ? "shadow-[inset_0_0_0_1px_rgba(255,159,10,0.6)]" : "shadow-[inset_0_0_0_1px_var(--color-seg)]")}>
@@ -178,7 +175,7 @@ function Card({ t, s, i, status }: { t: Track; s: FxSlot; i: number; status: Slo
           <Button aria-label={`More for ${s.name}`} className="h-[22px] w-6 rounded-[5px] grid place-items-center text-text2 hover:bg-ctl"><Dots /></Button>
           <Popover className="min-w-[180px] p-[5px] rounded-lg bg-sheet outline-none shadow-[0_10px_30px_rgba(0,0,0,0.55),inset_0_0_0_1px_rgba(255,255,255,0.1)]">
             <Menu className="outline-none" disabledKeys={[...(i === 0 || !edit ? ["left"] : []), ...(i === t.fx.length - 1 || !edit ? ["right"] : []), ...(edit ? [] : ["remove"])]}
-              onAction={(k) => { if (k === "left") move(-1); if (k === "right") move(1); if (k === "remove") model.removeFx(t.id, s.key); }}>
+              onAction={(k) => { if (k === "left") model.moveFx(t.id, s.key, -1); if (k === "right") model.moveFx(t.id, s.key, 1); if (k === "remove") model.removeFx(t.id, s.key); }}>
               <MenuItem id="left" className={menuItem}>Move Left</MenuItem>
               <MenuItem id="right" className={menuItem}>Move Right</MenuItem>
               <MenuItem id="remove" className={cx(menuItem, "text-red")}>Remove {s.name}</MenuItem>
@@ -193,33 +190,35 @@ function Card({ t, s, i, status }: { t: Track; s: FxSlot; i: number; status: Slo
         </div>
       )}
       <div className="flex-1 min-h-0 px-3 py-2 flex flex-col gap-2 overflow-y-auto">
-        {params ? params.slice(0, 4).map((p) => <ParamRow key={p.i} p={p} edit={edit} onSet={(v) => bridge.setParam(t.id, s.key, p.i, v)} />)
+        {params ? params.slice(0, 4).map((p) => <ParamRow key={p.i} p={p} edit={edit} onSet={(v) => fxPanel.setParam(t.id, s.key, p.i, v)} onDrag={fxPanel.setDragging} />)
+          : !ok && saved.length ? saved.slice(0, 4).map((p) => <ParamRow key={p.id} p={p} edit={false} />)
           : <p className="m-0 text-[11px] text-text3 leading-[1.4]">{ok ? "Loading parameters…" : s.state ? `Settings saved in the project by ${s.by}.` : "No saved settings yet."}</p>}
       </div>
       <div className="h-9 flex-none flex items-center gap-2 px-2.5 border-t border-line">
         <Push small data-fx-edit={s.key} isDisabled={!ok} onPress={() => bridge.openEditor(t.id, s.key)}>Open Plug-in Window</Push>
         <span className="flex-1" />
-        <span className="text-[10px] text-text3">{params ? `${params.length} parameter${params.length === 1 ? "" : "s"}` : s.state ? "Saved settings" : ""}</span>
+        <span className="text-[10px] text-text3">{params ? `${params.length} parameter${params.length === 1 ? "" : "s"}` : saved.length ? `Saved by ${s.by}` : s.state ? "Saved settings" : ""}</span>
       </div>
     </div>
   );
 }
 
-function ParamRow({ p, edit, onSet }: { p: Param; edit: boolean; onSet: (v: number) => void }) {
+function ParamRow({ p, edit, onSet, onDrag }: { p: Param; edit: boolean; onSet?: (v: number) => void; onDrag?: (on: boolean) => void }) {
   const [v, setV] = useState<number | null>(null);
   const step = p.steps > 1 ? 1 / (p.steps - 1) : 0.001;
   return (
     <label className="fx-p grid grid-cols-[92px_minmax(0,1fr)_64px] gap-2 items-center text-[11px]">
       <span className="text-text2 truncate" title={p.name}>{p.name}</span>
       <input type="range" min={0} max={1} step={step} value={v ?? p.v} aria-label={p.name} disabled={!edit} className="w-full accent-accent"
-        onChange={(e) => { const n = Number(e.target.value); setV(n); onSet(n); }} onPointerUp={() => setV(null)} onBlur={() => setV(null)} />
+        onPointerDown={() => onDrag?.(true)} onChange={(e) => { const n = Number(e.target.value); setV(n); onSet?.(n); }}
+        onPointerUp={() => { setV(null); onDrag?.(false); }} onBlur={() => { setV(null); onDrag?.(false); }} />
       <span className="text-right truncate">{p.text}{p.unit && !p.text.includes(p.unit) ? ` ${p.unit}` : ""}</span>
     </label>
   );
 }
 
 function AddSlot({ t, disabled, ready }: { t: Track; disabled: boolean; ready: boolean }) {
-  const { bridge, model } = useApp();
+  const { bridge, fxPanel } = useApp();
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
   const input = useRef<HTMLInputElement>(null);
@@ -227,7 +226,7 @@ function AddSlot({ t, disabled, ready }: { t: Track; disabled: boolean; ready: b
   const insert = (id: string) => {
     const p = bridge.plugins.find((x) => x.id === id);
     if (!p) return;
-    model.addFx(t.id, { key: newId(), plugin: p.id, name: p.name, vendor: p.vendor, format: p.format });
+    fxPanel.insert(p, t.id);
     setOpen(false);
     setQ("");
   };
