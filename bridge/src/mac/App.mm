@@ -59,6 +59,7 @@ std::string host(const std::string& origin) {
     NSView* _dot;
     NSTextField* _state;
     NSTextField* _code;
+    NSButton* _copy;
     NSTextField* _detail;
     NSButton* _safari;
     NSTextField* _footer;
@@ -205,6 +206,12 @@ std::string host(const std::string& origin) {
     _detail.textColor = NSColor.secondaryLabelColor;
     _detail.alignment = NSTextAlignmentCenter;
 
+    // Leo 2026-10-27: a button to copy the code, to paste it in the DAW.
+    _copy = [NSButton buttonWithTitle:@"Copy Code" target:self action:@selector(copyCode:)];
+    _copy.bezelStyle = NSBezelStyleRounded;
+    _copy.controlSize = NSControlSizeSmall;
+    _copy.font = [NSFont systemFontOfSize:11];
+
     _safari = [NSButton buttonWithTitle:@"Set up Safari" target:self action:@selector(trust:)];
     _safari.bordered = NO;
     _safari.contentTintColor = NSColor.linkColor;
@@ -218,7 +225,7 @@ std::string host(const std::string& origin) {
     _footer.textColor = NSColor.tertiaryLabelColor;
     _footer.alignment = NSTextAlignmentCenter;
 
-    NSStackView* stack = [NSStackView stackViewWithViews:@[ stateRow, _code, _detail, _safari, _formats, _footer ]];
+    NSStackView* stack = [NSStackView stackViewWithViews:@[ stateRow, _code, _copy, _detail, _safari, _formats, _footer ]];
     stack.orientation = NSUserInterfaceLayoutOrientationVertical;
     stack.alignment = NSLayoutAttributeCenterX;
     stack.spacing = 6;
@@ -307,6 +314,7 @@ std::string host(const std::string& origin) {
         _code.font = [NSFont monospacedDigitSystemFontOfSize:34 weight:NSFontWeightLight];
         _detail.stringValue = @"Enter this code in the DAW to connect.";
     }
+    _copy.hidden = paired || st.code.size() != 6;
     _safari.hidden = _trusted || !st.tls;
     for (NSButton* b in _formats.arrangedSubviews)
         b.state = _bridge->formatShown(b.identifier.UTF8String) ? NSControlStateValueOn : NSControlStateValueOff;
@@ -334,6 +342,18 @@ std::string host(const std::string& origin) {
 }
 
 - (void)newCode:(id)sender { _bridge->newCode(); }
+
+- (void)copyCode:(id)sender {
+    const std::string code = _bridge->status().code;
+    if (code.empty()) return;
+    [NSPasteboard.generalPasteboard clearContents];
+    [NSPasteboard.generalPasteboard setString:ns(code) forType:NSPasteboardTypeString];
+    _copy.title = @"Copied";
+    __weak NSButton* button = _copy;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, int64_t(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+      button.title = @"Copy Code";
+    });
+}
 - (void)rescan:(id)sender { _bridge->rescan(); }
 - (void)forget:(id)sender { _bridge->forgetPairings(); }
 
