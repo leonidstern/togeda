@@ -110,11 +110,13 @@ void freeRetired() {
 
 // Latency switches (daw_start with a new context) hand the player from the
 // old worklet to the new one without a gap. Each worklet node carries its
-// generation as userData; only the active one renders. The new node asks
-// (gWanted) and the old one hands over at the start of its next block, before
-// it touches any state, so the two never render the same block. If the old
-// context is no longer running, the shell forces it (daw_force_handoff).
+// generation as userData; only the active one renders. The newest node asks
+// (gWanted) from its first block, so only once its context really runs, and
+// the old one hands over at the start of its next block, before it touches
+// any state, so the two never render the same block. If the old context is
+// no longer running, the shell forces it (daw_force_handoff).
 int gGeneration = 0;              // main thread
+std::atomic<int> gNewest{0};      // generation of the newest node
 std::atomic<int> gActive{0};      // generation that renders
 std::atomic<int> gWanted{0};      // generation that should render
 
@@ -129,6 +131,7 @@ bool process(int numInputs, const AudioSampleFrame* inputs, int numOutputs,
         if (wanted != me) gActive.store(wanted, std::memory_order_release);  // hand over
     }
     if (gActive.load(std::memory_order_acquire) != me) {
+        if (gNewest.load(std::memory_order_acquire) == me) gWanted.store(me, std::memory_order_release);
         for (int i = 0; i < numOutputs; ++i)
             std::memset(outputs[i].data, 0, sizeof(float) * kQuantum * outputs[i].numberOfChannels);
         return true;
@@ -208,10 +211,13 @@ void onProcessorCreated(EMSCRIPTEN_WEBAUDIO_T ctx, bool ok, void* userData) {
     if (ctx != gContext) return;  // replaced by a restart meanwhile
     gNode = emscripten_create_wasm_audio_worklet_node(ctx, "daw-arrange", &opts, &process, userData);
     emscripten_audio_node_connect(gNode, ctx, 0, 0);
-    // The first node renders at once; a later one waits for the hand-over.
+    // The first node renders at once; a later one asks from its first block.
     const int gen = int(reinterpret_cast<intptr_t>(userData));
-    if (gActive.load(std::memory_order_acquire) == 0) gActive.store(gen, std::memory_order_release);
-    gWanted.store(gen, std::memory_order_release);
+    gNewest.store(gen, std::memory_order_release);
+    if (gActive.load(std::memory_order_acquire) == 0) {
+        gWanted.store(gen, std::memory_order_release);
+        gActive.store(gen, std::memory_order_release);
+    }
 }
 
 void onWorkletThreadReady(EMSCRIPTEN_WEBAUDIO_T ctx, bool ok, void* userData) {
@@ -259,8 +265,10 @@ EMSCRIPTEN_KEEPALIVE int daw_switched() {
 // The old context stopped before handing over: its worklet will not run
 // again, so the new one may take over. Call only after closing the old one.
 EMSCRIPTEN_KEEPALIVE void daw_force_handoff() {
-    const int wanted = gWanted.load(std::memory_order_acquire);
-    if (wanted) gActive.store(wanted, std::memory_order_release);
+    const int newest = gNewest.load(std::memory_order_acquire);
+    if (!newest) return;
+    gWanted.store(newest, std::memory_order_release);
+    gActive.store(newest, std::memory_order_release);
 }
 
 // Sources: the shell allocates one per decoded file and writes planar float
