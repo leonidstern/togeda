@@ -160,38 +160,34 @@ function ClipProps({ c }: { c: Clip }) {
   const rendering = warpPending(c);
   const segBpm = c.wb ?? model.bpm();
   const commitName = () => { const v = name?.trim(); if (v && v !== c.name) model.setClip(c.id, { name: v.slice(0, 64) }); setName(null); };
+  // The source line only when it says something the name doesn't: another file name, or audio not ready yet.
+  const srcName = c.blob ? media.name(c.blob) : undefined;
+  const srcState = audioState(c.blob);
+  const showSource = !c.blob || (srcName !== undefined && srcName !== c.name) || (srcState !== "Ready" && srcState !== "Demo audio");
   return (
-    // Clip and Audio side by side, as Live's clip boxes, so both fit a short panel without scrolling.
-    <div className="inspector flex-none flex border-r border-line">
-      <div className="w-[236px] px-3.5 py-3 flex flex-col gap-1.5 overflow-y-auto">
-        <span className={head}>Clip</span>
-        <div className="grid grid-cols-[62px_minmax(0,1fr)] gap-x-2 gap-y-1.5 items-center text-[12px]">
-          <label htmlFor="clip-name" className={label}>Name</label>
-          <input id="clip-name" value={name ?? c.name} disabled={!edit} className={cx(fieldClass, "h-ctl-sm text-[12px] px-2 rounded-[5px]")}
-            onChange={(e) => setName(e.target.value)} onBlur={commitName}
-            onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") (e.target as HTMLInputElement).blur(); if (e.key === "Escape") setName(null); }} />
-          <span className={label}>Start</span><span>{fmtPos(c.span.s)}</span>
-          <span className={label}>End</span><span>{fmtPos(c.span.s + len)}</span>
-          <span className={label}>Length</span><span>{fmtBars(len, model.ticksPerBar(), (PPQ * 4) / model.sig()[1], true)} bars</span>
-          {lane && <><span className={label}>Take</span><span>{lane.name}{lane.by ? ` · ${lane.by}` : ""}</span></>}
-          <span className={label}>Source</span>
-          <span className="text-text2 truncate" data-info={c.blob ? media.name(c.blob) : undefined}>{c.blob ? `${media.name(c.blob) ?? "Audio"} · ${audioState(c.blob)}` : "No audio"}</span>
-        </div>
-      </div>
-      <div className="w-px my-3 bg-seg flex-none" />
-      <div className="w-[236px] px-3.5 py-3 flex flex-col gap-1.5 overflow-y-auto">
-        <span className={head}>Audio</span>
-        <div className="grid grid-cols-[62px_minmax(0,1fr)] gap-x-2 gap-y-1.5 items-center text-[12px]">
-          <label htmlFor="clip-gain" className={label}>Gain</label>
+    // One small panel, as Live's Clip View (Leo 2026-10-27): the clip and its
+    // audio on the left, Warp on the right, no headings, fits the panel's height.
+    <div className="inspector flex-none flex border-r border-line text-[12px]">
+      <div className="w-[200px] px-2.5 py-2.5 flex flex-col gap-1.5 overflow-y-auto">
+        <input id="clip-name" aria-label="Clip name" value={name ?? c.name} disabled={!edit} className={cx(fieldClass, "h-ctl-sm flex-none text-[12px] px-2 rounded-[2px]")}
+          onChange={(e) => setName(e.target.value)} onBlur={commitName}
+          onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") (e.target as HTMLInputElement).blur(); if (e.key === "Escape") setName(null); }} />
+        <span className="text-text2 leading-[1.35]">
+          {fmtPos(c.span.s)} to {fmtPos(c.span.s + len)}<br />{fmtBars(len, model.ticksPerBar(), (PPQ * 4) / model.sig()[1], true)} bars
+          {lane && <><br />{lane.name}{lane.by ? ` · ${lane.by}` : ""}</>}
+          {showSource && <><br />Source: {c.blob ? `${srcName ?? "Audio"} · ${srcState}` : "No audio"}</>}
+        </span>
+        <div className={grid}>
+          <label htmlFor="clip-gain" className={rowLabel}>Gain</label>
           <span className="flex items-center gap-1.5"><NumberField id="clip-gain" label="Clip gain in dB" value={c.gainDb} digits={1} step={0.5} fine={0.1} min={-70} max={24} disabled={!edit}
             onSet={(db) => model.setClip(c.id, { gainDb: db })} /> dB</span>
-          <label htmlFor="fade-in" className={label}>Fade In</label>
+          <label htmlFor="fade-in" className={rowLabel}>Fade In</label>
           <span className="flex items-center gap-1.5"><NumberField id="fade-in" label="Fade in, ms" value={fadeMs(fades[0])} digits={0} step={10} fine={1} min={0} max={fadeMs(maxFrames - fades[1])} disabled={!edit}
             onSet={(v) => setFades([fadeFrames(v), fades[1], fades[2], fades[3]])} /> ms</span>
-          <label htmlFor="fade-out" className={label}>Fade Out</label>
+          <label htmlFor="fade-out" className={rowLabel}>Fade Out</label>
           <span className="flex items-center gap-1.5"><NumberField id="fade-out" label="Fade out, ms" value={fadeMs(fades[1])} digits={0} step={10} fine={1} min={0} max={fadeMs(maxFrames - fades[0])} disabled={!edit}
             onSet={(v) => setFades([fades[0], fadeFrames(v), fades[2], fades[3]])} /> ms</span>
-          <span className={label}>Shape</span>
+          <span className={rowLabel}>Shape</span>
           {/* A bent fade (its diamond dragged) shows as Curved; picking a shape sets both fades. */}
           <Select id="fade-shape" label="Fade shape" small isDisabled={!edit} className="w-fit"
             value={typeof fades[2] === "number" || typeof fades[3] === "number" || fades[2] !== fades[3] ? "curve" : fades[2]}
@@ -199,35 +195,33 @@ function ClipProps({ c }: { c: Clip }) {
             onChange={(v) => { const sh = v as FadeShape; setFades([fades[0], fades[1], sh, sh]); }} />
         </div>
       </div>
-      <div className="w-px my-3 bg-seg flex-none" />
-      {/* Live's Warp controls: the clip's audio follows the project tempo. */}
-      <div className="w-[236px] px-3.5 py-3 flex flex-col gap-1.5 overflow-y-auto">
-        <span className={head}>Warp</span>
-        <div className="grid grid-cols-[62px_minmax(0,1fr)] gap-x-2 gap-y-1.5 items-center text-[12px]">
-          <span className={label}>Warp</span>
-          <ToggleButton id="clip-warp" aria-label="Warp" isSelected={!!c.warp?.on} isDisabled={!edit || !c.blob} onChange={(on) => act.warp(c.id, on)}
-            className={cx("h-ctl-sm w-fit px-2.5 border-0 rounded-[2px] text-[12px] font-medium disabled:opacity-40", c.warp?.on ? "bg-yellow text-ink" : "bg-ctl text-text")}>
-            {c.warp?.on ? "On" : "Off"}
+      <div className="w-px my-2.5 bg-seg flex-none" />
+      {/* Live's Warp controls: the clip's audio follows the project tempo. An unlit Warp button: it plays at its own speed. */}
+      <div className="w-[212px] px-2.5 py-2.5 flex flex-col gap-1.5 overflow-y-auto">
+        <span className="flex items-center gap-1.5">
+          <ToggleButton id="clip-warp" isSelected={!!c.warp?.on} isDisabled={!edit || !c.blob} onChange={(on) => act.warp(c.id, on)}
+            className={cx("h-ctl-sm px-2.5 border-0 rounded-[2px] text-[12px] font-medium disabled:opacity-40", c.warp?.on ? "bg-yellow text-ink" : "bg-ctl text-text")}>
+            Warp
           </ToggleButton>
-          <span className={label}>Mode</span>
           <Select id="warp-mode" label="Warp mode" small isDisabled={!edit || !c.blob} className="w-fit" value={c.warp?.mode ?? "complex"}
             options={WARP_MODES} onChange={(v) => act.warpMode(c.id, v as WarpMode)} />
-          <label htmlFor="seg-bpm" className={label}>Seg. BPM</label>
+        </span>
+        <div className={grid}>
+          <label htmlFor="seg-bpm" className={rowLabel}>Seg. BPM</label>
           <span className="flex items-center gap-1">
-            <NumberField id="seg-bpm" label="Seg. BPM: the tempo of the clip's audio" value={segBpm} digits={2} step={1} fine={0.01} min={20} max={999} disabled={!edit || !c.blob}
+            <NumberField id="seg-bpm" wide label="Seg. BPM: the tempo of the clip's audio" value={segBpm} digits={2} step={1} fine={0.01} min={20} max={999} disabled={!edit || !c.blob}
               onSet={(v) => act.segBpm(c.id, v)} />
             <button type="button" className={halfDouble} disabled={!edit || !c.blob || segBpm / 2 < 20} onClick={() => act.segBpm(c.id, segBpm / 2)}>÷2</button>
             <button type="button" className={halfDouble} disabled={!edit || !c.blob || segBpm * 2 > 999} onClick={() => act.segBpm(c.id, segBpm * 2)}>×2</button>
           </span>
-          <span className={label}>Plays</span>
-          <span className={cx(!warped && "text-text2")}>
-            {!c.blob ? "No audio" : !warped ? "At its own speed" : rendering ? `${speed.toFixed(2)}× speed, rendering…` : `${speed.toFixed(2)}× speed`}
-          </span>
+          {warped && <><span className={rowLabel}>Speed</span><span id="warp-speed">{speed.toFixed(2)}×{rendering ? ", rendering…" : ""}</span></>}
         </div>
       </div>
     </div>
   );
 }
+const grid = "grid grid-cols-[56px_minmax(0,1fr)] gap-x-1.5 gap-y-1.5 items-center";
+const rowLabel = "text-text2 whitespace-nowrap";
 const halfDouble = "h-ctl-sm px-1.5 border-0 rounded-[2px] bg-ctl text-text text-[12px] disabled:opacity-40";
 
 /** A Session clip's Clip View: name, gain, and how it launches (Loop, Length, Launch quantise). */
@@ -285,11 +279,12 @@ function SessionClipProps({ c }: { c: SessionClip }) {
 }
 
 /** A number typed in place: saved on Return or leaving the field, if it is in range (PUX-70). */
-function NumberField({ id, label, value, digits, min, max, step, fine, disabled, onSet }: {
-  id: string; label: string; value: number; digits: number; min: number; max: number; step: number; fine: number; disabled: boolean; onSet: (v: number) => void;
+/** wide: room for a tempo such as 127.00. */
+function NumberField({ id, label, value, digits, min, max, step, fine, disabled, wide, onSet }: {
+  id: string; label: string; value: number; digits: number; min: number; max: number; step: number; fine: number; disabled: boolean; wide?: boolean; onSet: (v: number) => void;
 }) {
   return <ScrubField id={id} label={label} value={value} digits={digits} min={min} max={max} step={step} fine={fine} disabled={disabled} onSet={onSet}
-    className="w-[52px] h-ctl-sm bg-lane border-0 rounded-[5px] px-2 text-[12px] shadow-[inset_0_0_0_1px_var(--color-seg)] focus:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3)] disabled:opacity-40" />;
+    className={cx(wide ? "w-[62px]" : "w-[52px]", "h-ctl-sm bg-lane border-0 rounded-[2px] px-2 text-[12px] shadow-[inset_0_0_0_1px_var(--color-seg)] focus:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3)] disabled:opacity-40")} />;
 }
 
 const tb = "tb relative before:absolute before:-inset-x-[2px] before:-inset-y-[3px] before:content-[''] w-6 h-[18px] border-0 rounded-[5px] p-0 bg-ctl text-[10px] font-medium grid place-items-center";
