@@ -451,6 +451,19 @@ export class Model {
     m.set("pos", (fx[j].pos + far) / 2);
     this.doc.commit();
   }
+  /** Puts a slot at `index` in its chain (0 is first), as a drag drops it. */
+  placeFx(trackId: string, key: string, index: number, commit = true) {
+    const data = this.fxNode(trackId);
+    const m = this.fxSlot(trackId, key);
+    if (!data || !m) return;
+    const rest = readFx(data).filter((s) => s.key !== key);
+    const i = Math.max(0, Math.min(rest.length, index));
+    const before = rest[i - 1]?.pos, after = rest[i]?.pos;
+    const pos = before === undefined ? (after ?? 0) - 1 : after === undefined ? before + 1 : (before + after) / 2;
+    if (m.get("pos") === pos) return;
+    m.set("pos", pos);
+    if (commit) this.doc.commit();
+  }
   /** One parameter, as it changes. `commit` false while a drag goes on. */
   setFxParam(trackId: string, key: string, paramId: string, v: number, commit = true) {
     const m = this.fxSlot(trackId, key);

@@ -23,7 +23,9 @@ export type DrawClip = {
   key: string; clipId: string; row: number; s: number; e: number; name: string; color: string;
   muted: boolean; pending: boolean;
   /** Audio overview for the waveform: peaks, frames per peak, and the source frame at `s`. */
-  wave: { peaks: Float32Array; perPeak: number; frameAtS: number; framesPerTick: number; gain: number } | null;
+  wave: { peaks: Float32Array; perPeak: number; frameAtS: number; framesPerTick: number; gain: number;
+    /** The samples, once decoded: zoomed in past the overview, the waveform is drawn from them as a line. */
+    pcm?: Float32Array[] } | null;
   ring: string | null; tag: { text: string; color: string } | null;
   dim?: boolean;                                   // take-lane clip
   highlights?: { s: number; e: number; label: string }[]; // used parts of a take lane
@@ -51,6 +53,9 @@ export type Hit =
   | { area: "markers" | "bars"; tick: number }
   | { area: "lane"; tick: number; row: number | null; clip: DrawClip | null; part: "body" | "left" | "right" | null };
 
+type WavePaths = { outer: Path; inner: Path; sx: number; line: boolean };
+const rmsCache = new WeakMap<Float32Array, Float32Array>();
+
 const hex = (ck: CanvasKit, c: string, a = 1) => {
   const n = parseInt(c.slice(1), 16);
   return ck.Color((n >> 16) & 255, (n >> 8) & 255, n & 255, a);
@@ -64,7 +69,7 @@ export class ArrangeCanvas {
   private paint: Paint;
   private font: Font;
   private smallFont: Font;
-  private waves = new Map<string, { sig: string; px: number; path: Path }>();
+  private waves = new Map<string, { sig: string; px: number; outer: Path; inner: Path; line: boolean }>();
   // While the zoom changes, waveforms are stretched from their last build and
   // rebuilt once it settles (S5: rebuilding every path each frame of a zoom).
   private zoomPx = 0;
@@ -236,40 +241,101 @@ export class ArrangeCanvas {
     c.restore();
   }
 
-  private wavePath(clip: DrawClip, width: number, height: number, view: View): { path: Path; sx: number } | null {
+  /** Loudness (RMS) per overview bin, both channels, made once per decoded file. */
+  private rmsOf(pcm: Float32Array[], per: number): Float32Array {
+    let r = rmsCache.get(pcm[0]);
+    if (r) return r;
+    const n = pcm[0].length;
+    r = new Float32Array(Math.ceil(n / per));
+    for (let i = 0; i < r.length; i++) {
+      let sq = 0, k = 0;
+      for (const ch of pcm) for (let f = i * per; f < Math.min(n, (i + 1) * per); f++) { sq += ch[f] * ch[f]; k++; }
+      r[i] = k ? Math.sqrt(sq / k) : 0;
+    }
+    rmsCache.set(pcm[0], r);
+    return r;
+  }
+
+  // The waveform as Leo picked (design B, 2026-10-27): zoomed out, a light
+  // peak shape with the loudness (RMS) solid inside it; zoomed in past the
+  // overview, a strip per channel with the samples as a line filled to the
+  // centre. `outer` is filled light, `inner` solid (or stroked for samples).
+  private wavePath(clip: DrawClip, x0: number, width: number, height: number, view: View): WavePaths | null {
     const wv = clip.wave;
     if (!wv || width < 2 || height < 4) return null;
-    const sig = `${clip.s}|${clip.e}|${wv.frameAtS}|${height}|${wv.peaks.length}|${wv.gain}`;
+    const framesPerPx = wv.framesPerTick / view.pxPerTick;
+    const line = !!wv.pcm?.length && framesPerPx < wv.perPeak / 2;
+    // A clip zoomed this far is far wider than the screen: build only the
+    // visible part, in 1024 px steps so scrolling rebuilds it now and then.
+    const a0 = line ? Math.floor(Math.max(0, -x0) / 1024) * 1024 : 0;
+    const a1 = line ? Math.min(width, Math.ceil(Math.max(0, view.width - x0) / 1024) * 1024 + 1024) : Math.min(Math.ceil(width), 20000);
+    const sig = `${clip.s}|${clip.e}|${wv.frameAtS}|${height}|${wv.peaks.length}|${wv.gain}|${line}|${!!wv.pcm}|${a0}|${a1}`;
     const cached = this.waves.get(clip.key);
     if (cached && cached.sig === sig) {
-      if (cached.px === view.pxPerTick) return { path: cached.path, sx: 1 };
+      if (cached.px === view.pxPerTick) return { ...cached, sx: 1 };
       if (performance.now() - this.zoomAt < 200) {
         this.settle ??= window.setTimeout(() => { this.settle = null; this.onSettled(); }, 220);
-        return { path: cached.path, sx: view.pxPerTick / cached.px };
+        return { ...cached, sx: view.pxPerTick / cached.px };
       }
     }
-    cached?.path.delete();
+    cached?.outer.delete();
+    cached?.inner?.delete();
     const ck = this.ck;
-    const b = new ck.PathBuilder();
-    const mid = height / 2;
-    const framesPerPx = wv.framesPerTick / view.pxPerTick;
-    const cols = Math.min(Math.ceil(width), 20000);
-    const top: number[] = [];
-    for (let x = 0; x <= cols; x++) {
-      const f0 = wv.frameAtS + x * framesPerPx, f1 = f0 + Math.max(framesPerPx, wv.perPeak);
-      let m = 0;
-      for (let i = Math.floor(f0 / wv.perPeak); i < Math.ceil(f1 / wv.perPeak) && i < wv.peaks.length; i++) {
-        if (i >= 0 && wv.peaks[i] > m) m = wv.peaks[i];
+    const outer = new ck.PathBuilder(), inner = new ck.PathBuilder();
+    if (line) {
+      const pcm = wv.pcm!, n = pcm.length >= 2 && height >= 40 ? 2 : 1, strip = height / n;
+      for (let ch = 0; ch < n; ch++) {
+        const data = pcm[ch], mid = strip * ch + strip / 2, amp = (strip / 2) * 0.9;
+        const y = (v: number) => mid - Math.max(-1, Math.min(1, v * wv.gain)) * amp;
+        const pts: [number, number][] = [];
+        if (framesPerPx < 1) {
+          // Fewer samples than pixels: join the samples themselves.
+          const f0 = Math.max(0, Math.floor(wv.frameAtS + a0 * framesPerPx)), f1 = Math.min(data.length - 1, Math.ceil(wv.frameAtS + a1 * framesPerPx));
+          for (let f = f0; f <= f1; f++) pts.push([(f - wv.frameAtS) / framesPerPx, y(data[f])]);
+        } else {
+          // A few samples per pixel: each column spans its lowest to highest sample.
+          for (let x = a0; x <= a1; x++) {
+            const f0 = Math.floor(wv.frameAtS + x * framesPerPx), f1 = Math.floor(wv.frameAtS + (x + 1) * framesPerPx);
+            if (f1 <= 0 || f0 >= data.length) continue;
+            let lo = Infinity, hi = -Infinity;
+            for (let f = Math.max(0, f0); f < Math.min(data.length, Math.max(f1, f0 + 1)); f++) { const v = data[f]; if (v < lo) lo = v; if (v > hi) hi = v; }
+            pts.push([x, y(lo)]);
+            if (hi !== lo) pts.push([x, y(hi)]);
+          }
+        }
+        if (!pts.length) continue;
+        pts.forEach(([px, py], i) => { if (i) inner.lineTo(px, py); else inner.moveTo(px, py); });
+        outer.moveTo(pts[0][0], mid);
+        for (const [px, py] of pts) outer.lineTo(px, py);
+        outer.lineTo(pts[pts.length - 1][0], mid);
+        outer.close();
       }
-      top.push(Math.min(1, m * wv.gain) * mid * 0.95);
+    } else {
+      const mid = height / 2, amp = mid * 0.95;
+      const rms = wv.pcm?.length ? this.rmsOf(wv.pcm, wv.perPeak) : null;
+      const top: number[] = [], loud: number[] = [];
+      for (let x = a0; x <= a1; x++) {
+        const f0 = wv.frameAtS + x * framesPerPx, f1 = f0 + Math.max(framesPerPx, wv.perPeak);
+        let m = 0, sq = 0, k = 0;
+        for (let i = Math.floor(f0 / wv.perPeak); i < Math.ceil(f1 / wv.perPeak) && i < wv.peaks.length; i++) {
+          if (i < 0) continue;
+          if (wv.peaks[i] > m) m = wv.peaks[i];
+          if (rms) { sq += rms[i] * rms[i]; k++; }
+        }
+        top.push(Math.min(1, m * wv.gain) * amp);
+        // Without the samples yet, a third of the peak stands in for the loudness.
+        loud.push(Math.min(1, (rms ? (k ? Math.sqrt(sq / k) * 1.4 : 0) : m / 3) * wv.gain, m * wv.gain) * amp);
+      }
+      for (const [b, v] of [[outer, top], [inner, loud]] as const) {
+        b.moveTo(a0, mid - v[0]);
+        for (let i = 1; i < v.length; i++) b.lineTo(a0 + i, mid - v[i]);
+        for (let i = v.length - 1; i >= 0; i--) b.lineTo(a0 + i, mid + v[i]);
+        b.close();
+      }
     }
-    b.moveTo(0, mid - top[0]);
-    for (let x = 1; x <= cols; x++) b.lineTo(x, mid - top[x]);
-    for (let x = cols; x >= 0; x--) b.lineTo(x, mid + top[x]);
-    b.close();
-    const path = b.detachAndDelete();
-    this.waves.set(clip.key, { sig, px: view.pxPerTick, path });
-    return { path, sx: 1 };
+    const entry = { sig, px: view.pxPerTick, outer: outer.detachAndDelete(), inner: inner.detachAndDelete(), line };
+    this.waves.set(clip.key, entry);
+    return { ...entry, sx: 1 };
   }
 
   private drawClip(c: Canvas, clip: DrawClip, r: Row, x0: number, x1: number, view: View) {
@@ -301,22 +367,26 @@ export class ArrangeCanvas {
       p.setColor(hex(ck, clip.color, 0.3));
       c.drawRect(ck.LTRBRect(this.x(view, h.s), y0, this.x(view, h.e), y1), p);
     }
-    const wave = this.wavePath(clip, x1 - x0, y1 - y0 - head, view);
+    const wave = this.wavePath(clip, x0, x1 - x0, y1 - y0 - head, view);
     if (wave) {
-      const { path, sx } = wave;
+      const { outer, inner, sx, line } = wave;
+      const paint = (light: number, solid: number) => {
+        p.setColor(hex(ck, clip.color, light));
+        c.drawPath(outer, p);
+        p.setColor(hex(ck, clip.color, solid));
+        if (line) { p.setStyle(ck.PaintStyle.Stroke); p.setStrokeWidth(1 / sx); }
+        c.drawPath(inner, p);
+        p.setStyle(ck.PaintStyle.Fill);
+      };
       c.save();
       c.translate(x0, y0 + head);
       c.scale(sx, 1);
-      p.setColor(hex(ck, clip.color, (clip.dim ? 0.35 : 0.9) * a));
-      c.drawPath(path, p);
-      if (clip.highlights?.length) {
-        for (const h of clip.highlights) {
-          c.save();
-          c.clipRect(ck.LTRBRect((this.x(view, h.s) - x0) / sx, 0, (this.x(view, h.e) - x0) / sx, y1 - y0), ck.ClipOp.Intersect, false);
-          p.setColor(hex(ck, clip.color, 0.95));
-          c.drawPath(path, p);
-          c.restore();
-        }
+      paint((clip.dim ? 0.15 : 0.42) * a, (clip.dim ? 0.35 : 0.95) * a);
+      for (const h of clip.highlights ?? []) {
+        c.save();
+        c.clipRect(ck.LTRBRect((this.x(view, h.s) - x0) / sx, 0, (this.x(view, h.e) - x0) / sx, y1 - y0), ck.ClipOp.Intersect, false);
+        paint(0.5, 1);
+        c.restore();
       }
       c.restore();
     }

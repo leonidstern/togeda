@@ -406,6 +406,11 @@ try {
     const delay = params.list?.find((x) => x.name === "Delay");
     ok(delay?.text === "1.000 s" && !params.list.some((x) => x.name === "Bypass"),
       `CLAP parameters, without its own bypass: ${params.list?.map((x) => `${x.name} ${x.text}`).join(", ")}`);
+    ok(typeof delay?.def === "number" && delay.def >= 0 && delay.def <= 1, `parameters come with their default (${delay?.def})`);
+    // The plug-in's type (its CLAP features) is kept from the scan for the DAW's list.
+    const scanned = JSON.parse(fs.readFileSync(path.join(data, "clap-cache.json"), "utf8"));
+    const desc = Object.values(scanned.files ?? {}).flatMap((f) => f.plugins ?? []).find((p) => `CLAP:${p.id}` === id);
+    ok(desc?.features?.split("|").includes("delay"), `a plug-in's own type comes from its scan (${desc?.features})`);
     b.send({ t: "set", track: "c3", key: "c", id: delay?.id ?? "", v: 0.25 });
     const p = await b.next((m) => (m.t === "param" && m.track === "c3") || m.t === "error");
     ok(Math.abs(p.v - 0.25) < 1e-6 && p.text === "0.250 s", `CLAP parameter change comes back (${p.text})`);

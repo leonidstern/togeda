@@ -221,7 +221,7 @@ void Bridge::sendPlugins(const Session& s) {
     for (const auto& d : catalog())
         if (formatShown(d.format))
             list.push_back({{"id", d.id}, {"format", d.format}, {"name", d.name}, {"vendor", d.vendor},
-                            {"version", d.version}, {"category", d.category}});
+                            {"version", d.version}, {"category", d.category}, {"tags", d.tags}});
     send(s, {{"t", "plugins"}, {"list", list}});
 }
 
@@ -442,8 +442,10 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
         }
         for (const auto& pi : all) {
             if (list.size() >= 2000) break;
-            list.push_back({{"i", pi.index}, {"id", pi.id}, {"name", pi.name}, {"unit", pi.unit},
-                            {"v", pi.value}, {"text", pi.text}, {"steps", pi.steps}});
+            json item = {{"i", pi.index}, {"id", pi.id}, {"name", pi.name}, {"unit", pi.unit},
+                         {"v", pi.value}, {"text", pi.text}, {"steps", pi.steps}};
+            if (pi.def >= 0) item["def"] = pi.def;
+            list.push_back(item);
         }
         return send(s, {{"t", "params"}, {"track", track}, {"key", key}, {"list", list}});
     }
@@ -451,7 +453,17 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
         // By index (this page's parameter list) or by id (values from the project).
         const int i = msg.contains("id") ? paramIndex(*slot, str(msg, "id", 200)) : msg.value("i", -1);
         const float v = std::clamp(msg.value("v", 0.0f), 0.0f, 1.0f);
-        if (i >= 0) p.setParam(i, v);
+        if (i < 0) return;
+        p.setParam(i, v);
+        // The plug-in's own text for the new value, so a knob reads right while
+        // it moves (VST3 and CLAP don't report changes the host makes).
+        // "echo" keeps the page from writing it into the project a second time.
+        float now;
+        std::string text;
+        if (p.paramValue(i, now, text)) {
+            const std::string pid = i < int(slot->paramIds.size()) ? slot->paramIds[size_t(i)] : "";
+            send(s, {{"t", "param"}, {"track", track}, {"key", key}, {"i", i}, {"id", pid}, {"v", now}, {"text", text}, {"echo", true}});
+        }
         return;
     }
     if (t == "state") {
