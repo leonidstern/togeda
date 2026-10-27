@@ -18,7 +18,7 @@ export const DRAG = {
   jam: "application/x-daw-jam",         // JamDrag JSON: every player, lined up
   library: "application/x-daw-library", // LibraryFile JSON: from another project
   place: "application/x-daw-place",     // a file in a pinned folder: its key in placeFiles
-  plugin: "application/x-daw-plugin",   // a DAW Bridge plug-in id
+  plugin: "application/x-daw-plugin",   // a Togeda Bridge plug-in id
   fx: "application/x-daw-fx",           // a plug-in slot dragged within Track View: "track|key"
 };
 
@@ -158,7 +158,7 @@ export async function loadLibrary(): Promise<LibraryFile[]> {
 // ---------- Places (pinned folders) ----------
 // Chrome and Edge open folders themselves (File System Access); the folders
 // stay in this browser. Safari and Firefox can't, so there Places are the
-// folders picked in DAW Bridge, which lists and reads them for the page.
+// folders picked in Togeda Bridge, which lists and reads them for the page.
 
 export type FileRef = { getFile(): Promise<File> };
 export type Folder = { list(ask: boolean): Promise<Entry[] | "locked"> };
@@ -229,7 +229,7 @@ export function removePlace(id: string): Promise<unknown> {
   return placesStore("readwrite", (s) => s.delete(id));
 }
 
-/** A folder in DAW Bridge's Places, listed and read through the bridge. */
+/** A folder in Togeda Bridge's Places, listed and read through the bridge. */
 type BridgeFiles = Pick<BridgeClient, "listPlace" | "readPlace">;
 export function bridgeFolder(bridge: BridgeFiles, place: string, path = ""): Folder {
   return {

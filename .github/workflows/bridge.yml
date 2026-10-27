@@ -1,7 +1,7 @@
-# DAW Bridge (bridge/): the core's end-to-end test on Linux with the built-in
+# Togeda Bridge (bridge/): the core's end-to-end test on Linux with the built-in
 # test plug-ins, the VST3 SDK's sample delay and our test CLAP, and on macOS
 # the app, the same test against Apple's own Audio Units too, and a zipped
-# "DAW Bridge.app" to download from the run (Developer ID signed and
+# "Togeda Bridge.app" to download from the run (Developer ID signed and
 # notarized when the signing secrets are set).
 #
 # To save Actions minutes (macOS counts 10x): a branch runs once, as its pull
@@ -56,7 +56,7 @@ jobs:
           mkdir -p shots
           for look in light dark; do for state in waiting connected; do
             DAW_BRIDGE_APPEARANCE=$look DAW_BRIDGE_SNAPSHOT_STATE=$state DAW_BRIDGE_SNAPSHOT="$PWD/shots/bridge-$state-$look.png" \
-              perl -e 'alarm 60; exec { $ARGV[0] } @ARGV or die "exec: $!"' "build/DAW Bridge.app/Contents/MacOS/DAW Bridge"
+              perl -e 'alarm 60; exec { $ARGV[0] } @ARGV or die "exec: $!"' "build/Togeda Bridge.app/Contents/MacOS/Togeda Bridge"
           done; done
           ls -l shots
           test "$(ls shots/*.png | wc -l)" -eq 4
@@ -68,8 +68,8 @@ jobs:
 
       - name: Sign (ad hoc)
         run: |
-          APP="build/DAW Bridge.app"
-          strip -x "$APP/Contents/MacOS/DAW Bridge"
+          APP="build/Togeda Bridge.app"
+          strip -x "$APP/Contents/MacOS/Togeda Bridge"
           codesign --force --deep --sign - "$APP"
           codesign --verify --deep --strict --verbose=2 "$APP"
 
@@ -100,7 +100,7 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
         run: |
-          APP="build/DAW Bridge.app"
+          APP="build/Togeda Bridge.app"
           KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
           KEYCHAIN_PASSWORD="$(openssl rand -base64 24)"
           echo "$MACOS_CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
@@ -143,9 +143,9 @@ jobs:
       - name: Zip
         run: |
           mkdir -p dist
-          ditto -c -k --keepParent "build/DAW Bridge.app" "dist/DAW-Bridge-macos.zip"
+          ditto -c -k --keepParent "build/Togeda Bridge.app" "dist/Togeda-Bridge-macos.zip"
       - uses: actions/upload-artifact@v4
         with:
-          name: DAW-Bridge-macos
-          path: dist/DAW-Bridge-macos.zip
+          name: Togeda-Bridge-macos
+          path: dist/Togeda-Bridge-macos.zip
           retention-days: 7

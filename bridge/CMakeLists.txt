@@ -1,4 +1,4 @@
-# DAW Bridge: the desktop app that runs plug-ins for browser DAW tracks
+# Togeda Bridge: the desktop app that runs plug-ins for browser DAW tracks
 # (prototype; brief in the project files, browser-daw/bridge). It only runs
 # plug-ins: search, chains and parameters live in the browser.
 #
@@ -10,7 +10,7 @@
 #   cmake -S bridge -B build-bridge -G Ninja -DCMAKE_BUILD_TYPE=Release
 #   cmake --build build-bridge
 #
-# Targets: "DAW Bridge.app" (macOS), and daw-bridge-headless (any platform:
+# Targets: "Togeda Bridge.app" (macOS), and daw-bridge-headless (any platform:
 # no window, prompts answered by environment variables) for tests.
 # Licences: Mbed TLS Apache-2.0, nlohmann/json MIT, VST3 SDK MIT, CLAP MIT.
 cmake_minimum_required(VERSION 3.24)
@@ -151,7 +151,7 @@ if(APPLE)
   target_link_libraries(DawBridge PRIVATE daw_bridge_core ${MAC_FRAMEWORKS})
   target_compile_options(DawBridge PRIVATE -fobjc-arc)
   set_target_properties(DawBridge PROPERTIES
-    OUTPUT_NAME "DAW Bridge"
+    OUTPUT_NAME "Togeda Bridge"
     MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/src/mac/Info.plist.in
     MACOSX_BUNDLE_GUI_IDENTIFIER com.leonidstern.dawbridge
     MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
