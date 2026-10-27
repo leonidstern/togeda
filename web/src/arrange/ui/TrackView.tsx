@@ -14,6 +14,7 @@ import { macroValue, newId, type FxRack, type FxSlot, type Track } from "../mode
 import { keyLabel } from "../keys";
 import { Knob } from "./Knob";
 import { FxPicture } from "./FxPicture";
+import { GateLed, IoMeter, useMeterOn } from "./meters";
 import { kindOf, picture, shortName } from "./pluginPicture";
 import { useApp } from "./ctx";
 import { Icon } from "../../ui/Icon";
@@ -420,8 +421,19 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
     : pic.kind === "eq" ? [...pic.bands[sel].knobs, ...(pic.out ? [pic.out] : [])].slice(0, 4) : pic.knobs.slice(0, 4);
   // As wide as its knobs (up to four across), as Live's devices are.
   const cols = pic ? 4 : Math.min(4, Math.max(3, shown.length));
+  // Levels while the device is on screen and runs here: in/out bars, and a compressor's squash or a gate's light.
+  const cardRef = useRef<HTMLDivElement>(null);
+  const metered = useMeterOn(bridge, t.id, s.key, ok, cardRef);
+  const dyn = pic?.kind === "dyn" ? pic : null;
+  const live = metered && dyn ? () => {
+    const l = bridge.levelNow(t.id, s.key);
+    if (!l) return null;
+    // The plug-in's own figure; else out minus in, less its makeup (an estimate: "GR ≈").
+    const gr = l.gr ?? (l.in < -60 ? 0 : Math.min(0, l.out - l.in - dyn.mk));
+    return { inDb: l.in, gr, reported: l.gr !== null };
+  } : undefined;
   return (
-    <div data-fx-slot={s.key} data-fx-at={i} role="group" aria-label={s.name} style={{ width: cols * 56 + 12 }} onClick={selectOnClick(act, s.key)}
+    <div ref={cardRef} data-fx-slot={s.key} data-fx-at={i} role="group" aria-label={s.name} style={{ width: cols * 56 + (metered ? 15 : 12) }} onClick={selectOnClick(act, s.key)}
       className={cx("bg-head flex flex-col overflow-hidden", warn && "shadow-[inset_0_0_0_1px_rgba(255,159,10,0.6)]", picked && "shadow-[inset_0_0_0_1px_var(--color-accent)]")}>
       <div className={cx("h-5 flex-none flex items-center gap-1 pr-0.5", picked ? "bg-accent/35" : "bg-seg")} data-info={`${s.name} · ${s.vendor} · ${s.format}`} draggable={edit}
         onDragStart={(e) => { // drag the title bar to move the device (Chain takes the drop)
@@ -437,6 +449,7 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
           <i className={cx("block size-2.5", s.bypass ? "shadow-[inset_0_0_0_1.5px_var(--color-text3)]" : "bg-accent", !ok && !s.bypass && "opacity-50")} />
         </Button>
         <span className="nm text-[11px] font-medium truncate flex-1 min-w-0">{s.name}</span>
+        {metered && dyn?.gate && <GateLed bridge={bridge} track={t.id} slot={s.key} th={dyn.th} />}
         {s.bypass && <span className="text-[10px] leading-[14px] px-1 border border-sel text-text2 flex-none">Off</span>}
         {pic?.approx && <span className="text-[10px] leading-[14px] px-1 border border-sel text-text2 flex-none" data-info="The picture is a sketch from the plug-in's settings">approx.</span>}
         <Button data-fx-swap={s.key} aria-label={`Swap ${s.name} for another plug-in`} aria-pressed={swapping} isDisabled={!edit || !ready} onPress={() => setSwapping(!swapping)}
@@ -480,8 +493,9 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
             }} />
           </div>
         : <>
-      <div className={cx("flex-1 min-h-0 px-1.5 py-1.5 overflow-y-auto", s.bypass && "opacity-55")}>
-        {pic && <FxPicture pic={pic} sel={sel} onBand={setBand} />}
+      <div className="flex-1 min-h-0 flex">
+      <div className={cx("flex-1 min-w-0 px-1.5 py-1.5 overflow-y-auto", s.bypass && "opacity-55")}>
+        {pic && <FxPicture pic={pic} sel={sel} onBand={setBand} live={live} />}
         {pic?.kind === "eq" && <div className="text-[11px] leading-[13px] text-text3 mt-1 truncate"
           data-info={pic.bands.length > 1 ? "Click a dot on the curve for another band" : undefined}>{pic.bands[sel].label} · {SHAPES[pic.bands[sel].shape]}</div>}
         {shown.length ? (
@@ -505,6 +519,8 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
             })}
           </div>
         ) : <p className="m-0 text-[11px] text-text3 leading-[1.4]">{ok ? (params ? "This plug-in shows no parameters. Change its settings in the Plug-in Window." : "Loading parameters…") : s.state ? `Settings saved in the project by ${s.by}.` : "No saved settings yet."}</p>}
+      </div>
+      {metered && <IoMeter bridge={bridge} track={t.id} slot={s.key} />}
       </div>
       <div className="h-[22px] flex-none flex items-center gap-1 px-1.5 border-t border-line">
         <Button data-fx-edit={s.key} isDisabled={!ok} onPress={() => bridge.openEditor(t.id, s.key)}

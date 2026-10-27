@@ -94,7 +94,7 @@ const peak = () => page.evaluate(async () => {
   while (performance.now() < end) { m = Math.max(m, __arrange.engine.peak(null)); await new Promise((r) => setTimeout(r, 5)); }
   return m;
 });
-await page.click(`.th[data-track="${drums}"] .solo`);
+await page.click(`.th[data-track="${drums}"] [data-solo]`);
 await sleep(400);
 const loud = await peak();
 const gainKey = await page.evaluate((id) => __arrange.model.tracks().find((t) => t.id === id).fx[1].key, drums);
@@ -116,6 +116,16 @@ await page.evaluate((args) => __arrange.bridge.setParam(args.id, args.key, 0, 0)
 await sleep(800);
 const quiet = await peak();
 ok("plays the processed audio (gain 0 silences the soloed track)", loud > 0.05 && quiet < 0.001, `peak ${loud.toFixed(3)} -> ${quiet.toFixed(4)}`);
+
+// Meters: in/out bars on the devices on screen, from levels of the block
+// playing now; Test Gain reports its cut as gain reduction.
+ok("devices on screen show in/out meters", await until(() => document.querySelectorAll("[data-fx-io]").length === 2));
+const lv = await until((args) => {
+  const l = __arrange.bridge.levelNow(args.id, args.key);
+  return l && l.in > -60 && l.out < -100 && l.gr !== null && l.gr < -40 ? l : null;
+}, { id: drums, key: gainKey });
+ok("levels follow the playhead: signal in, silence out, the plug-in's own gain reduction", !!lv,
+  JSON.stringify(await page.evaluate((args) => __arrange.bridge.levelNow(args.id, args.key), { id: drums, key: gainKey })));
 
 // The settings are saved into the project.
 ok("saves the plug-in's settings in the project", await until((args) => {

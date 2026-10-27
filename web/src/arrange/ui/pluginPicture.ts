@@ -15,7 +15,7 @@ export type Shape = "bell" | "lshelf" | "hshelf" | "lcut" | "hcut" | "notch";
 export type Band = { f: number; g: number; q: number; shape: Shape; on: boolean; label: string; knobs: PParam[] };
 export type Picture =
   | { kind: "eq"; bands: Band[]; out: PParam | null; approx: boolean }
-  | { kind: "dyn"; th: number; ratio: number; approx: boolean; knobs: PParam[] }
+  | { kind: "dyn"; th: number; ratio: number; approx: boolean; knobs: PParam[]; gate: boolean; mk: number }
   | { kind: "delay"; seconds: number | null; beats: number | null; fb: number; mix: number; approx: boolean; knobs: PParam[] }
   | { kind: "reverb"; decay: number; pre: number; damp: number; mix: number; approx: boolean; knobs: PParam[] };
 
@@ -140,14 +140,20 @@ export function eqAt(bands: Band[], f: number): number {
 
 // ---------- the rest ----------
 
-function dyn(ps: PParam[]): Picture | null {
+function dyn(ps: PParam[], name: string): Picture | null {
   const thp = find(ps, /thresh/);
   const th = db(thp);
   if (thp === null || th === null) return null;
   const rp = find(ps, /ratio/);
   const r = rp && parse(rp.text, rp.unit);
   const at = find(ps, /attack/), re = find(ps, /release|recovery/), mk = find(ps, /makeup|output|out gain|gain/, /thresh/);
-  return { kind: "dyn", th, ratio: r ? Math.max(1, r.x) : 4, approx: !r, knobs: [thp, rp, at, re, mk].filter((x): x is PParam => !!x).slice(0, 4) };
+  // A gate opens above its threshold instead of squashing: no ratio, often a hold.
+  const gate = /gate|expander/.test(name.toLowerCase()) || (!rp && !!find(ps, /\bhold\b|floor|\brange\b/));
+  const hold = gate ? find(ps, /\bhold\b/) : null;
+  return { kind: "dyn", th, ratio: r ? Math.max(1, r.x) : 4, approx: !r && !gate, gate,
+    // what makeup adds after the squash, so out minus in can tell the squash apart
+    mk: db(find(ps, /makeup|output|out gain/, /thresh/)) ?? 0,
+    knobs: [thp, gate ? null : rp, at, hold ?? re, gate ? re : mk].filter((x): x is PParam => !!x).slice(0, 4) };
 }
 
 function delay(ps: PParam[]): Picture | null {
@@ -185,7 +191,7 @@ export function picture(kind: Kind | null, ps: PParam[], name = ""): Picture | n
   const k = kind ?? (named(/thresh/) && named(/ratio|attack/) ? "dyn" : named(/feedback/) && named(/time|delay/) ? "delay"
     : named(/pre.?delay|decay/) ? "reverb" : null);
   if (k === "eq") return eq(ps, name);
-  if (k === "dyn") return dyn(ps);
+  if (k === "dyn") return dyn(ps, name);
   if (k === "delay") return delay(ps);
   if (k === "reverb") return reverb(ps);
   return null;
@@ -193,13 +199,16 @@ export function picture(kind: Kind | null, ps: PParam[], name = ""): Picture | n
 
 // ---------- drawing ----------
 
-export type Colors = { curve: string; grid: string; text: string; dot: string; disp: string; mark: string };
+export type Colors = { curve: string; grid: string; text: string; dot: string; disp: string; mark: string; gr?: string; open?: string };
+/** What's playing through the device now (from the bridge's levels): the input in dB, and the squash in dB (0 or below). */
+export type Live = { inDb: number | null; gr: number | null; reported: boolean };
+const GR_SPAN = 24; // dB the squash bar shows
 
 /** Seconds between labelled grid lines, so labels sit at least `px` apart (Leo 2026-10-27: a 21 s tail crammed 1…23 s together). */
 const secondsStep = (span: number, width: number, px = 34) =>
   [1, 2, 5, 10, 15, 30, 60, 120].find((st) => (st / span) * width >= px) ?? 120;
 
-export function draw(g: CanvasRenderingContext2D, w: number, h: number, pic: Picture, sel: number, c: Colors) {
+export function draw(g: CanvasRenderingContext2D, w: number, h: number, pic: Picture, sel: number, c: Colors, live?: Live) {
   g.clearRect(0, 0, w, h);
   g.lineWidth = 1;
   const vline = (x: number) => { g.strokeStyle = c.grid; g.beginPath(); g.moveTo(Math.round(x) + 0.5, 0); g.lineTo(Math.round(x) + 0.5, h); g.stroke(); };
@@ -223,17 +232,33 @@ export function draw(g: CanvasRenderingContext2D, w: number, h: number, pic: Pic
   } else if (pic.kind === "dyn") {
     const s = h - 6, ox = 3, oy = 3;
     const X = (d: number) => ox + ((d + 60) / 60) * s, Y = (d: number) => oy + s - ((d + 60) / 60) * s;
-    const out = (i: number) => (i < pic.th ? i : pic.th + (i - pic.th) / pic.ratio);
+    const out = (i: number) => pic.gate ? (i < pic.th ? -60 + (i + 60) * 0.15 : i) : i < pic.th ? i : pic.th + (i - pic.th) / pic.ratio;
     g.strokeStyle = c.grid; g.strokeRect(ox + 0.5, oy + 0.5, s, s);
     g.setLineDash([2, 3]); g.beginPath(); g.moveTo(X(-60), Y(-60)); g.lineTo(X(0), Y(0)); g.stroke(); g.setLineDash([]);
     g.strokeStyle = c.curve; g.lineWidth = 1.5; g.beginPath();
     for (let i = -60; i <= 0; i++) { if (i > -60) g.lineTo(X(i), Y(out(i))); else g.moveTo(X(i), Y(out(i))); }
     g.stroke();
     g.fillStyle = c.mark; g.beginPath(); g.arc(X(Math.max(-60, pic.th)), Y(out(Math.max(-60, pic.th))), 3, 0, Math.PI * 2); g.fill();
+    if (live?.inDb != null && live.inDb > -60) { // where the signal sits right now
+      const i = Math.min(0, live.inDb);
+      g.fillStyle = c.dot; g.beginPath(); g.arc(X(i), Y(out(i)), 3.5, 0, Math.PI * 2); g.fill();
+    }
     g.fillStyle = c.text; g.font = "11px -apple-system, system-ui, sans-serif";
     const tx = ox + s + 10;
-    g.fillText(`${pic.ratio >= 20 ? "∞" : pic.ratio.toFixed(1)}:1`, tx, oy + 14);
+    g.fillText(pic.gate ? "Gate" : `${pic.ratio >= 20 ? "∞" : pic.ratio.toFixed(1)}:1`, tx, oy + 14);
     g.fillText(`${pic.th.toFixed(1).replace("-", "−")} dB`, tx, oy + 30);
+    if (live && !pic.gate) { // the squash: a bar hanging from the top, as on Live's Compressor
+      const bx = w - 9, gr = live.gr;
+      g.fillStyle = c.disp; g.fillRect(bx, oy, 6, s);
+      g.strokeStyle = c.grid; g.lineWidth = 1; g.strokeRect(bx + 0.5, oy + 0.5, 5, s - 1);
+      for (const d of [6, 12, 18]) { const y = Math.round(oy + (d / GR_SPAN) * s) + 0.5; g.beginPath(); g.moveTo(bx - 3, y); g.lineTo(bx, y); g.stroke(); }
+      if (gr !== null && gr < -0.05) { g.fillStyle = c.gr ?? c.mark; g.fillRect(bx + 1, oy + 1, 4, Math.min(s - 2, (-gr / GR_SPAN) * s)); }
+      g.textAlign = "right"; g.fillStyle = c.text;
+      g.fillText(live.reported ? "GR" : "GR ≈", bx - 6, oy + 44);
+      g.fillStyle = c.dot;
+      g.fillText(gr === null ? "—" : gr > -0.05 ? "0.0 dB" : `${gr.toFixed(1).replace("-", "−")} dB`, bx - 6, oy + 57);
+      g.textAlign = "left";
+    }
   } else if (pic.kind === "delay") {
     // Taps on a beat grid for a synced time, else on seconds; heights in dB.
     const step = pic.beats ?? pic.seconds ?? 0.5, span = pic.beats !== null ? 4 : Math.max(1, Math.ceil(step * 4));
@@ -281,7 +306,7 @@ export function describe(pic: Picture, sel: number): string {
     const b = pic.bands[sel];
     return `EQ curve, ${pic.bands.length} band${pic.bands.length === 1 ? "" : "s"}${b ? `; ${b.label}: ${b.g.toFixed(1)} dB at ${Math.round(b.f)} Hz` : ""}`;
   }
-  if (pic.kind === "dyn") return `Compressor curve: threshold ${pic.th.toFixed(1)} dB, ratio ${pic.ratio.toFixed(1)} to 1`;
+  if (pic.kind === "dyn") return pic.gate ? `Gate: threshold ${pic.th.toFixed(1)} dB` : `Compressor curve: threshold ${pic.th.toFixed(1)} dB, ratio ${pic.ratio.toFixed(1)} to 1`;
   if (pic.kind === "delay") return `Delay repeats, feedback ${Math.round(pic.fb * 100)} %`;
   return `Reverb tail, about ${pic.decay.toFixed(1)} s`;
 }

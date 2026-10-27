@@ -1,28 +1,62 @@
 // The picture on a plug-in device (pluginPicture.ts draws it). On an EQ a
-// click picks the nearest band, whose knobs the device then shows.
+// click picks the nearest band, whose knobs the device then shows. With
+// `live` (a compressor or gate running here) it redraws each frame while
+// the signal moves: the dot on the curve and the squash bar.
 
 import { useEffect, useRef } from "react";
-import { describe, draw, type Picture } from "./pluginPicture";
+import { describe, draw, type Live, type Picture } from "./pluginPicture";
+import { onFrame } from "./meters";
 
 const token = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 
-export function FxPicture({ pic, sel, onBand }: { pic: Picture; sel: number; onBand: (i: number) => void }) {
+export function FxPicture({ pic, sel, onBand, live }: { pic: Picture; sel: number; onBand: (i: number) => void; live?: () => Live | null }) {
   const ref = useRef<HTMLCanvasElement>(null);
-  useEffect(() => {
+  const paint = (now?: Live) => {
     const cv = ref.current;
     if (!cv) return;
     const r = cv.getBoundingClientRect(), dpr = devicePixelRatio || 1;
     if (!r.width) return;
-    cv.width = Math.round(r.width * dpr);
-    cv.height = Math.round(r.height * dpr);
+    if (cv.width !== Math.round(r.width * dpr) || cv.height !== Math.round(r.height * dpr)) {
+      cv.width = Math.round(r.width * dpr);
+      cv.height = Math.round(r.height * dpr);
+    }
     const g = cv.getContext("2d");
     if (!g) return;
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     draw(g, r.width, r.height, pic, sel, {
       curve: token("--color-accent"), grid: token("--color-seg"), text: token("--color-text3"),
-      dot: token("--color-text"), disp: token("--color-lane"), mark: token("--color-yellow"),
+      dot: token("--color-text"), disp: token("--color-lane"), mark: token("--color-yellow"), gr: token("--color-orange"),
+    }, now);
+  };
+  const paintRef = useRef(paint);
+  paintRef.current = paint;
+  const liveRef = useRef(live);
+  liveRef.current = live;
+  const shown = useRef<Live | undefined>(undefined);
+  useEffect(() => paint(shown.current));
+
+  const meters = !!live;
+  useEffect(() => {
+    if (!meters) { shown.current = undefined; return; }
+    // The squash falls back over 300 ms, as a compressor's meter does; the
+    // input dot falls 24 dB a second. A short gap in the levels holds.
+    let gr: number | null = null, inDb: number | null = null, reported = false, gap = 0, drawn = "";
+    return onFrame((dt) => {
+      const now = liveRef.current?.() ?? null;
+      if (now) {
+        gap = 0;
+        reported = now.reported;
+        gr = now.gr === null ? null : gr === null || now.gr < gr ? now.gr : gr + (now.gr - gr) * (1 - Math.exp(-dt / 0.3));
+        inDb = now.inDb === null ? null : inDb === null || now.inDb > inDb ? now.inDb : Math.max(now.inDb, inDb - 24 * dt);
+      } else if ((gap += dt) > 0.25) { gr = null; inDb = null; }
+      const key = `${gr?.toFixed(1)}|${inDb?.toFixed(0)}|${reported}`;
+      if (key === drawn) return;
+      drawn = key;
+      shown.current = { gr, inDb, reported };
+      paintRef.current(shown.current);
     });
-  });
+  }, [meters]);
+
   const eq = pic.kind === "eq" && pic.bands.length > 1;
   return (
     <canvas ref={ref} role="img" aria-label={describe(pic, sel)} className={eq ? "fx-pic block w-full h-16 bg-lane cursor-pointer" : "fx-pic block w-full h-16 bg-lane"}
