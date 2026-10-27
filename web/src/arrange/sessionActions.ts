@@ -318,15 +318,23 @@ export function sessionKey(ev: KeyboardEvent, s: Ctx["session"], st: LocalState,
 export function showLaunches(l: Launcher, pos: number) {
   const states = new Map<string, ReturnType<Launcher["state"]>>();
   const of = (t: string) => states.get(t) ?? states.set(t, l.state(t, pos)).get(t)!;
-  for (const el of document.querySelectorAll<HTMLElement>("[data-lclip]")) {
-    const s = of(el.dataset.ltrack!), id = el.dataset.lclip!;
+  const live = new Set(Object.keys(l.summary(pos - 48000)));
+  // Only slots on tracks that play or wait, and slots still lit from before, need a look (P1).
+  for (const el of document.getElementsByClassName("lclip") as HTMLCollectionOf<HTMLElement>) {
+    const t = el.dataset.ltrack!;
+    if (!live.has(t) && !el.dataset.state) continue;
+    const s = of(t), id = el.dataset.lclip!;
     const v = s.playing === id ? (s.stopping || (s.pending && s.pending !== id) ? "stopping" : "playing") : s.pending === id ? "pending" : "";
     if ((el.dataset.state ?? "") !== v) el.dataset.state = v;
+    // Set only when it grows by a pixel or so; the bar keeps its size and repaints.
     const bar = el.querySelector<HTMLElement>("[data-progress]");
-    if (bar) bar.style.transform = `scaleX(${v === "playing" || v === "stopping" ? s.phase : 0})`;
+    const x = `${v === "playing" || v === "stopping" ? Math.floor(s.phase * 128) / 1.28 : 0}%`;
+    if (bar && bar.style.getPropertyValue("--p") !== x) bar.style.setProperty("--p", x);
   }
-  for (const el of document.querySelectorAll<HTMLElement>("[data-lstop]")) {
-    const v = of(el.dataset.lstop!).playing ? "on" : "";
+  for (const el of document.getElementsByClassName("lstop") as HTMLCollectionOf<HTMLElement>) {
+    const t = el.dataset.lstop!;
+    if (!live.has(t) && !el.dataset.state) continue;
+    const v = of(t).playing ? "on" : "";
     if ((el.dataset.state ?? "") !== v) el.dataset.state = v;
   }
 }
