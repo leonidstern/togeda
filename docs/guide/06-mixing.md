@@ -39,6 +39,8 @@ cards with knobs, left to right.
   them.
 - The power button turns a plug-in off; the swap button replaces it with
   another plug-in in the same place.
+- While playing, each card shows its CPU, and the line above the cards shows
+  the track's total plug-in CPU and latency.
 - **Cmd+G** groups the selected plug-ins into a **rack**. A rack
   has eight **Macros**: choose **Map**, then move any plug-in control to link
   it to a macro. One macro can turn several controls at once. **Rand** sets
@@ -46,10 +48,24 @@ cards with knobs, left to right.
 
 ### Pictures and meters
 
-An EQ, compressor, gate, delay or reverb gets a picture of what it does above
-its four main knobs: the EQ curve (click a dot to pick a band), the
-compressor's curve, the delay's repeats or the reverb's tail. **approx.** in
-the title bar means the picture is a sketch from the plug-in's settings.
+Many plug-ins get a picture of what they do above their four main knobs:
+
+- **EQ**: its curve; click a dot to pick a band. An EQ whose settings don't
+  say its bands gets a curve **measured** from the sound going in and out
+  while it plays.
+- **Compressor or gate**: its curve.
+- **Delay**: its repeats. **Reverb**: its tail.
+- **Filter**: its curve, with a dot at the cutoff.
+- **Saturation**: how it bends the sound, soft or hard.
+- **Chorus, flanger, phaser, tremolo, auto-pan**: the LFO at its rate and
+  depth.
+- **Bitcrusher**: a wave and the steps it's cut into.
+- **Stereo width**: an arc as wide as the sound.
+
+**approx.** in the title bar means the picture is a sketch from the plug-in's
+settings.
+
+![Device pictures](images/device-pictures.png)
 
 While a plug-in runs in your Bridge and its card is on screen:
 
@@ -58,6 +74,13 @@ While a plug-in runs in your Bridge and its card is on screen:
 - A dot on a compressor's or gate's curve shows where the signal sits now. On
   a gate the dot turns green while the gate is open; the line marks its
   threshold.
+- An EQ or filter shows what comes out, faint behind its curve.
+- A saturator's dot shows where the signal's peaks sit on its curve, and how
+  much louder or quieter it comes out.
+- A chorus's or tremolo's dot runs along its LFO.
+- A stereo width device's needle shows how the output's left and right
+  relate: far left is mono, toward the right is wider. Past the top it turns
+  orange: left and right start to cancel, which sounds thin in mono.
 - A compressor shows how much it squashes in an orange bar hanging from the
   top. **GR** is the plug-in's own figure; **GR ≈** is worked out from the
   levels in and out, for plug-ins that don't report it.

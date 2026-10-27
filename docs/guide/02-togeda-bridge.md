@@ -41,6 +41,10 @@ after a reload, and plug-ins load without asking.
 - The **Togeda Bridge** button at the top right of Track View shows the round
   trip time, dropouts and where the CPU goes. Choose **Rescan Plug-ins** (in
   the Plug-ins section's right-click menu) after installing new ones.
+- Togeda sends each plug-in's name and the names of its controls once, so it
+  can draw better pictures on plug-in cards. It never sends audio, settings or
+  who you are. Turn off **Share plug-in control names** in the Togeda Bridge
+  menu to stop it.
 - Plug-ins run on the computer of the person who is listening. Your bandmates
   need the same plug-ins installed and their own Bridge to hear them. A card
   says **Not installed on this Mac** when a plug-in is missing; the track then

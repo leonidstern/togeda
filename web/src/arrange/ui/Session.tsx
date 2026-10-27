@@ -7,7 +7,7 @@
 // loop marks the play states ([data-lclip], sessionActions.showLaunches).
 // Data: ../session.ts.
 
-import { useEffect, useRef, useState } from "react";
+import { cloneElement, memo, useEffect, useRef, useState } from "react";
 import { Button, Slider, SliderThumb, SliderTrack, ToggleButton } from "react-aria-components";
 import { useSignal } from "../../ui/store";
 import { cx, Push, Select, Seg, segItem, segOn } from "../../ui/kit";
@@ -92,7 +92,10 @@ export function SessionView() {
     ro.observe(el);
     return () => ro.disconnect();
   }, [on]);
-  if (!on) return null;
+  // Once opened it stays in the page, hidden, so Tab doesn't build 500 slots again (test rerun P1);
+  // hidden, it keeps what it drew instead of following every change.
+  const shown = useRef<React.ReactElement<{ hidden?: boolean }> | null>(null);
+  if (!on) return shown.current && cloneElement(shown.current, { hidden: true });
   const returns = model.returns();
   const cols: Col[] = [
     ...model.tracks().map((t, i) => ({ id: t.id, kind: "audio" as const, name: t.name, color: trackColor(t), label: String(i + 1), t })),
@@ -103,14 +106,14 @@ export function SessionView() {
   const width = cols.length * (COL + GAP) + (addReturn ? ADD_RETURN + GAP : 0) + MAIN + 16;
   // On a short window the mixer gives way, so two rows of slots always show (test rerun U4).
   const mixerH = boxH ? Math.max(MIXER_MIN, Math.min(st.sessionMixerH, boxH - HEAD_H - 2 * (SLOT_H + 3) - 5)) : st.sessionMixerH;
-  return (
+  return shown.current = (
     <section id="session" aria-label="Session View" className="flex-1 min-w-0 flex flex-col bg-arrange">
       {/* One scroll box for both directions: the column heads stick to its top, the mixer to its
           bottom and the Main column to its right edge, so they stay in view however wide the set is. */}
       <div ref={scroller} className="flex-1 min-h-0 overflow-auto">
         <div className="min-h-full min-w-full flex flex-col" style={{ width }}>
           <Row className="sticky top-0 z-20 bg-arrange pt-1.5 pb-[3px]">
-            {cols.map((c) => <ColumnHead key={c.id} c={c} />)}
+            {cols.map((c) => <ColumnHead key={c.id} c={c} selected={st.selectedTrack === c.id} />)}
             {addReturn && <Button data-act="add-return" isDisabled={!app.canEdit()} onPress={app.act.addReturn} aria-label="New return track"
               className="h-[26px] flex-none rounded-[1px] border-0 bg-transparent text-text2 text-[12px] px-2 shadow-[inset_0_0_0_1px_var(--color-head)] hover:bg-head disabled:opacity-40"
               style={{ width: ADD_RETURN }}><span className="lbl">+ Return</span></Button>}
@@ -138,7 +141,7 @@ export function SessionView() {
             </Row>
             {scenes.length > 0 && (
               <Row role="row">
-                {cols.map((c) => c.kind === "audio" ? <StopButton key={c.id} c={c} /> : <div key={c.id} className="flex-none" style={{ width: COL }} />)}
+                {cols.map((c) => c.kind === "audio" ? <StopButton key={c.id} id={c.id} name={c.name} /> : <div key={c.id} className="flex-none" style={{ width: COL }} />)}
                 <MainCell className="flex">
                   <Button id="stop-all-clips" onPress={session.stopAll}
                     className="flex-1 h-[26px] rounded-[1px] border-0 bg-head text-text text-[12px] text-left px-2.5 flex items-center gap-2 hover:bg-sel">
@@ -152,8 +155,8 @@ export function SessionView() {
           <div className="sticky bottom-0 z-20 flex-none bg-arrange">
             <MixerGrip />
             <Row className="pb-2 pt-[3px]" style={{ height: mixerH }}>
-              {cols.map((c) => mixerH < COMPACT_BELOW ? <CompactStrip key={c.id} c={c} /> : <LiveStrip key={c.id} c={c} />)}
-              <MainCell className="flex">{mixerH < COMPACT_BELOW ? <CompactStrip c={null} /> : <LiveStrip c={null} />}</MainCell>
+              {cols.map((c) => <Strip key={c.id} c={c} compact={mixerH < COMPACT_BELOW} sig={stripSig(app, c)} />)}
+              <MainCell className="flex"><Strip c={null} compact={mixerH < COMPACT_BELOW} sig={stripSig(app, null)} /></MainCell>
             </Row>
           </div>
         </div>
@@ -182,12 +185,15 @@ function MainCell({ children, className, onContextMenu }: { children: React.Reac
   );
 }
 
-function ColumnHead({ c }: { c: Col }) {
-  const { act, st } = useApp();
+// The heads, stop buttons and strips redraw only when what they show changes, not on every
+// launch or selection (test rerun P1: 33 strips with their Out pop-ups were most of a launch).
+const sameCol = (a: Col | null, b: Col | null) => a === b || (!!a && !!b && a.t === b.t && a.name === b.name && a.color === b.color && a.label === b.label);
+const ColumnHead = memo(function ColumnHead({ c, selected }: { c: Col; selected: boolean }) {
+  const { act } = useApp();
   return (
     <Button data-col={c.id} aria-label={`${c.name}: select track`}
       className={cx("relative h-[26px] flex-none rounded-[1px] border-0 text-left pl-2.5 pr-1.5 text-[12px] font-medium text-text overflow-hidden whitespace-nowrap",
-        st.selectedTrack === c.id ? "bg-th-selected" : "bg-head")}
+        selected ? "bg-th-selected" : "bg-head")}
       style={{ width: COL }}
       onPress={() => act.selectTrack(c.id)}
       onContextMenu={(ev) => { ev.preventDefault(); act.trackMenu(c.id, ev.clientX, ev.clientY); }}>
@@ -195,7 +201,7 @@ function ColumnHead({ c }: { c: Col }) {
       <span className="lbl">{c.name}</span>
     </Button>
   );
-}
+}, (a, b) => a.selected === b.selected && sameCol(a.c, b.c));
 
 function EmptyHint() {
   const { session, canEdit } = useApp();
@@ -219,22 +225,43 @@ function whoIsOn(others: [string, Presence][], track: string, scene: string, cli
   return null;
 }
 
+/**
+ * A slot. What it shows is worked out here and handed to SlotCell as plain
+ * values, so a set of 500 slots only redraws the ones that changed when the
+ * app re-renders (a launch, a pointer moving; test rerun P1).
+ */
 function Slot({ c, scene }: { c: Col; scene: string | null }) {
-  const { st, session, canEdit, others, myColor } = useApp();
-  const [over, setOver] = useState(false);
-  const clip = scene ? session.data.at(c.id, scene) : undefined;
-  const focused = !!scene && st.slot?.track === c.id && st.slot.scene === scene;
-  const selected = !!clip && st.sessionSel.includes(clip.id);
-  const who = scene ? whoIsOn(others(), c.id, scene, clip?.id) : null;
-  const players = clip ? others().filter(([, p]) => p.launch?.[c.id] === clip.id).map(([, p]) => ({ name: p.user, color: PEOPLE[p.colorIdx % 12] })) : [];
+  const { st, session, canEdit, others, myColor, media } = useApp();
   if (c.kind === "return") return <div className="flex-none" style={{ width: COL, height: SLOT_H }} aria-hidden="true" />;
+  const clip = scene ? session.data.at(c.id, scene) : undefined;
+  const who = scene ? whoIsOn(others(), c.id, scene, clip?.id) : null;
+  const players = clip ? others().filter(([, p]) => p.launch?.[c.id] === clip.id).map(([, p]) => `${p.user}\t${PEOPLE[p.colorIdx % 12]}`).join("\n") : "";
+  return <SlotCell track={c.id} name={c.name} color={c.color} scene={scene} clip={clip}
+    focused={!!scene && st.slot?.track === c.id && st.slot.scene === scene} selected={!!clip && st.sessionSel.includes(clip.id)}
+    who={who ? `${who.name}\t${who.color}` : ""} players={players} editable={canEdit()} mine={myColor()}
+    renaming={!!clip && st.sessionRename === `clip:${clip.id}`} wave={clip?.blob ? media.wave(clip.blob) : undefined} />;
+}
+
+type SlotProps = {
+  track: string; name: string; color: string; scene: string | null; clip: SessionClip | undefined;
+  focused: boolean; selected: boolean; who: string; players: string; editable: boolean; mine: string; renaming: boolean; wave: WaveData | undefined;
+};
+const SlotCell = memo(function SlotCell(props: SlotProps) {
+  const { track, name, color, scene, clip, focused, selected, editable, mine, renaming, wave } = props;
+  const { st, session } = useApp();
+  const [over, setOver] = useState(false);
+  const pair = (x: string) => { const [n, col] = x.split("\t"); return { name: n, color: col }; };
+  const who = props.who ? pair(props.who) : null;
+  const players = props.players ? props.players.split("\n").map(pair) : [];
+  const c = { id: track, name, color };
+  const canEdit = () => editable;
   const accepts = (dt: DataTransfer) => canEdit() && (dt.types.includes(CLIP_DRAG) || dt.types.includes("Files") || dt.types.some((t) => t.startsWith("application/x-daw")));
   return (
     <div role="gridcell" data-slot={`${c.id}/${scene ?? "new"}`} aria-selected={selected || focused} data-lclip={clip?.id} data-ltrack={clip ? c.id : undefined}
       aria-label={clip ? `${clip.name}, ${c.name}` : `Empty slot, ${c.name}`}
-      className={cx("group/slot relative flex-none rounded-[1px] overflow-hidden select-none", !clip && "bg-lane shadow-[inset_0_0_0_1px_var(--color-head)]")}
+      className={cx("group/slot relative flex-none rounded-[1px] overflow-hidden select-none", clip ? "lclip" : "bg-lane shadow-[inset_0_0_0_1px_var(--color-head)]")}
       style={{ width: COL, height: SLOT_H, ...(clip ? { background: `color-mix(in srgb, ${c.color} 28%, var(--color-lane))` } : {}),
-        ...(selected || focused || over ? { outline: `1.5px solid ${over ? "#fff" : myColor()}`, outlineOffset: -1.5 } : who ? { outline: `1.5px solid ${who.color}`, outlineOffset: -1.5 } : {}) }}
+        ...(selected || focused || over ? { outline: `1.5px solid ${over ? "#fff" : mine}`, outlineOffset: -1.5 } : who ? { outline: `1.5px solid ${who.color}`, outlineOffset: -1.5 } : {}) }}
       onPointerDown={(ev) => {
         if (ev.button !== 0) return;
         const add = ev.shiftKey || ev.metaKey || ev.ctrlKey;
@@ -256,12 +283,12 @@ function Slot({ c, scene }: { c: Col; scene: string | null }) {
         if (moving) session.place(moving, c.id, scene, ev.altKey);
         else session.drop(ev.dataTransfer, c.id, scene);
       }}>
-      {clip ? <ClipFace clip={clip} color={c.color} track={c.id} scene={scene!} />
+      {clip ? <ClipFace clip={clip} color={c.color} track={c.id} scene={scene!} renaming={renaming} wave={wave} />
         : scene && <Button aria-label={`Stop ${c.name}`} onPress={() => session.stopTrack(c.id)}
           className="absolute inset-0 m-auto size-5 grid place-items-center border-0 rounded-[1px] bg-transparent hover:bg-head">
           <i className="size-[7px] rounded-[1px] bg-seg" aria-hidden="true" />
         </Button>}
-      {clip && <i data-progress className="absolute left-0 right-0 bottom-0 h-[2px] bg-white origin-left pointer-events-none" style={{ transform: "scaleX(0)" }} aria-hidden="true" />}
+      {clip && <i data-progress className="absolute left-0 right-0 bottom-0 h-[2px] bg-[linear-gradient(to_right,#fff_var(--p,0%),transparent_var(--p,0%))] pointer-events-none" aria-hidden="true" />}
       {(who || players.length > 0) && (
         <span className="absolute left-1 right-1 bottom-1 z-[1] flex flex-wrap justify-end gap-0.5 pointer-events-none">
           {players.map((p) => <span key={p.name} className="px-1 rounded-[1px] text-[10px] font-medium leading-[14px] text-ink" style={{ background: p.color }}>▶ {p.name}</span>)}
@@ -270,11 +297,10 @@ function Slot({ c, scene }: { c: Col; scene: string | null }) {
       )}
     </div>
   );
-}
+});
 
-function ClipFace({ clip, color, track, scene }: { clip: SessionClip; color: string; track: string; scene: string }) {
-  const { st, session } = useApp();
-  const renaming = st.sessionRename === `clip:${clip.id}`;
+function ClipFace({ clip, color, track, scene, renaming, wave }: { clip: SessionClip; color: string; track: string; scene: string; renaming: boolean; wave: WaveData | undefined }) {
+  const { session } = useApp();
   return (
     <>
       <div className="h-4 flex items-center gap-1 pr-1.5 text-[11px] font-medium whitespace-nowrap overflow-hidden" style={{ background: color, color: inkOn(color) }}
@@ -289,7 +315,7 @@ function ClipFace({ clip, color, track, scene }: { clip: SessionClip; color: str
         </Button>
         {renaming ? <ClipRename clip={clip} /> : <span>{clip.name}</span>}
       </div>
-      <Wave clip={clip} color={color} />
+      <Wave clip={clip} color={color} wave={wave} />
     </>
   );
 }
@@ -314,9 +340,8 @@ function inkOn(hex: string): string {
 }
 
 /** The clip's audio, drawn from the waveform peaks (Media.wave). */
-function Wave({ clip, color }: { clip: SessionClip; color: string }) {
-  const { media } = useApp();
-  const wave = clip.blob ? media.wave(clip.blob) : undefined;
+type WaveData = { peaks: ArrayLike<number>; perPeak: number };
+function Wave({ clip, color, wave }: { clip: SessionClip; color: string; wave: WaveData | undefined }) {
   const url = wave ? waveImage(wave, clip, color) : "";
   return <div className="mx-1 mt-[3px] bg-no-repeat bg-[length:100%_100%]" style={{ width: COL - 8, height: SLOT_H - 22, backgroundImage: url ? `url(${url})` : undefined }} aria-hidden="true" />;
 }
@@ -326,7 +351,7 @@ function Wave({ clip, color }: { clip: SessionClip; color: string }) {
 // rerun P1). Drawn once per look on one scratch canvas, kept by key.
 const waves = new Map<string, string>();
 let scratch: HTMLCanvasElement | null = null;
-function waveImage(wave: { peaks: ArrayLike<number>; perPeak: number }, clip: SessionClip, color: string): string {
+function waveImage(wave: WaveData, clip: SessionClip, color: string): string {
   const dpr = devicePixelRatio || 1, w = Math.round((COL - 8) * dpr), h = Math.round((SLOT_H - 22) * dpr);
   const key = `${clip.blob}|${clip.o}|${clip.n}|${clip.gainDb}|${color}|${wave.peaks.length}|${dpr}`;
   const got = waves.get(key);
@@ -387,15 +412,15 @@ function SceneRename({ name }: { name: string }) {
 }
 
 /** Under each track's slots: stops what it plays (Live's Clip Stop button), lit while it plays. */
-function StopButton({ c }: { c: Col }) {
+const StopButton = memo(function StopButton({ id, name }: { id: string; name: string }) {
   const { session } = useApp();
   return (
-    <Button data-lstop={c.id} aria-label={`Stop ${c.name}`} onPress={() => session.stopTrack(c.id)} style={{ width: COL }}
-      className="group/stop flex-none h-[26px] rounded-[1px] border-0 bg-head flex items-center justify-center gap-1.5 text-[12px] text-text2 hover:bg-sel data-[state=on]:text-text">
+    <Button data-lstop={id} aria-label={`Stop ${name}`} onPress={() => session.stopTrack(id)} style={{ width: COL }}
+      className="lstop group/stop flex-none h-[26px] rounded-[1px] border-0 bg-head flex items-center justify-center gap-1.5 text-[12px] text-text2 hover:bg-sel data-[state=on]:text-text">
       <i className="size-[7px] rounded-[1px] bg-text2 group-data-[state=on]/stop:bg-green" aria-hidden="true" /><span className="lbl">Stop</span>
     </Button>
   );
-}
+});
 
 // ---------- Mixer ----------
 
@@ -422,6 +447,16 @@ function MixerGrip() {
 }
 
 /** What a column's mixer shows: a track, a return, or Main (c null). */
+/** What a strip shows from the local state (live drags, solo, arm), so it redraws when that changes. */
+function stripSig(app: ReturnType<typeof useApp>, c: Col | null): string {
+  const { st, model, canEdit, rec } = app;
+  const id = c?.id ?? "master";
+  const sends = c ? model.returns().map((r) => st.liveVol.get(sendKey(id, r.id)) ?? "").join(",") : "";
+  return `${st.liveVol.get(id) ?? ""}|${st.livePan.get(id) ?? ""}|${st.solo.has(id)}|${st.armed === id}|${canEdit()}|${rec.on}|${sends}|${c ? "" : model.master().volumeDb}`;
+}
+const Strip = memo(function Strip({ c, compact }: { c: Col | null; compact: boolean; sig: string }) {
+  return compact ? <CompactStrip c={c} /> : <LiveStrip c={c} />;
+}, (a, b) => a.compact === b.compact && a.sig === b.sig && sameCol(a.c, b.c));
 function useStrip(c: Col | null) {
   const { st, model } = useApp();
   const id = c?.id ?? "master";
@@ -494,11 +529,14 @@ function SendBox({ t, ret, letter }: { t: Track; ret: Track; letter: string }) {
   );
 }
 
-/** The meter's two bars; the frame loop fills `b` ([data-meter], main.tsx). */
+/**
+ * The meter's two bars; the frame loop sets `--lv` on `b` ([data-meter], main.tsx). The bars keep
+ * their size and only repaint, which is much cheaper with many strips than resizing (test rerun P1).
+ */
 export function Meter({ id, className }: { id: string; className?: string }) {
   return (
     <div className={cx("flex gap-px", className)} data-meter={id} aria-hidden="true">
-      {[0, 1].map((i) => <i key={i} className="flex-1 bg-[#111] relative overflow-hidden"><b className="absolute inset-x-0 bottom-0 bg-green" /></i>)}
+      {[0, 1].map((i) => <i key={i} className="flex-1 bg-[#111] relative overflow-hidden"><b className="absolute inset-0 bg-[linear-gradient(to_top,var(--color-green)_var(--lv,0%),transparent_var(--lv,0%))]" /></i>)}
     </div>
   );
 }

@@ -7,6 +7,7 @@
 mod apps;
 mod blobs;
 mod fxstates;
+mod plugins;
 mod projects;
 
 use std::sync::Arc;
@@ -170,6 +171,7 @@ async fn main() -> std::io::Result<()> {
         .route("/v1/blobs/tokens", post(blobs::download_tokens))
         .route("/v1/blobs/status", post(blobs::status))
         .route("/v1/library", get(blobs::library))
+        .route("/v1/plugins", post(plugins::add))
         .route("/v1/apps/code", post(apps::code))
         .route("/v1/apps/token", post(apps::token))
         .route("/v1/apps/me", get(apps::me).delete(apps::disconnect_me))

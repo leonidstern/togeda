@@ -2,7 +2,7 @@
 // segmented controls, fields, avatars and sheets. Behaviour (keyboard,
 // focus, press, dismiss) comes from React Aria Components.
 
-import type { ReactElement, ReactNode } from "react";
+import { useState, type ReactElement, type ReactNode } from "react";
 import {
   Button, Checkbox as AriaCheckbox, Dialog, ListBox, ListBoxItem, Modal, ModalOverlay, Popover, Radio as AriaRadio, RadioGroup,
   Select as AriaSelect, SelectValue, ToggleButton,
@@ -137,14 +137,19 @@ const NONE = "\u0000";
 /** A pop-up button with our own menu, as on the Mac: the value with up-down
     arrows, the choices in a menu with a check by the current one. `small` is
     the 18 px mixer size. Extra data-* props go on the button. */
-export function Select({ value, options, onChange, label, prefix, small, invalid, isDisabled, className, ...rest }: {
+export function Select({ value, options, onChange, label, prefix, small, invalid, isDisabled, lazy, className, ...rest }: {
   value: string; options: SelectOption[]; onChange: (v: string) => void; label: string;
   prefix?: ReactNode; small?: boolean; invalid?: boolean; isDisabled?: boolean; className?: string;
+  /** Builds the list only while open (many pop-ups on screen, as in the Session mixer); closed, arrow keys don't step it. */
+  lazy?: boolean;
   id?: string; name?: string; [data: `data-${string}`]: string | undefined;
 }) {
   const key = (v: string) => v || NONE;
+  const [open, setOpen] = useState(false);
+  if (lazy && !open) options = options.filter((o) => o.id === value);
   return (
     <AriaSelect aria-label={label} selectedKey={key(value)} isDisabled={isDisabled} className={cx("min-w-0", className)}
+      onOpenChange={setOpen}
       disabledKeys={options.filter((o) => o.disabled).map((o) => key(o.id))}
       onSelectionChange={(k) => { const v = k === NONE ? "" : String(k); if (v !== value) onChange(v); }}>
       <Button {...rest} className={cx("popup w-full min-w-0 border-0 inline-flex items-center text-left disabled:opacity-40", raised,
