@@ -345,7 +345,7 @@ export class ArrangeCanvas {
     const a0 = line ? Math.floor(Math.max(0, -x0) / 1024) * 1024 : 0;
     const a1 = line ? Math.min(width, Math.ceil(Math.max(0, view.width - x0) / 1024) * 1024 + 1024) : Math.min(Math.ceil(width), 20000);
     const rms = !line && wv.pcm?.length ? this.rmsOf(wv.pcm, wv.perPeak) : null;
-    const sig = `${clip.s}|${clip.e}|${wv.frameAtS}|${height}|${wv.peaks.length}|${wv.gain}|${line}|${!!wv.pcm}|${!!rms}|${wv.warped?.sig ?? ""}`;
+    const sig = `${this.dpr}|${clip.s}|${clip.e}|${wv.frameAtS}|${height}|${wv.peaks.length}|${wv.gain}|${line}|${!!wv.pcm}|${!!rms}|${wv.warped?.sig ?? ""}`;
     const range = `${a0}|${a1}`;
     const cached = this.waves.get(clip.key);
     if (cached && cached.sig === sig) {
@@ -377,9 +377,10 @@ export class ArrangeCanvas {
             else pts.push([(f - wv.frameAtS) / framesPerPx, y(data[f])]);
           }
         } else {
-          // A few samples per pixel: each column spans its lowest to highest sample.
-          for (let x = a0; x <= a1; x++) {
-            const f0 = Math.floor(fr(x)), f1 = Math.floor(fr(x + 1));
+          // A few samples per pixel: each device pixel's column spans its lowest to highest sample.
+          const dpr = this.dpr;
+          for (let d = Math.floor(a0 * dpr); d <= a1 * dpr; d++) {
+            const x = d / dpr, f0 = Math.floor(fr(x)), f1 = Math.floor(fr((d + 1) / dpr));
             if (f1 <= 0 || f0 >= data.length) continue;
             let lo = Infinity, hi = -Infinity;
             for (let f = Math.max(0, f0); f < Math.min(data.length, Math.max(f1, f0 + 1)); f++) { const v = data[f]; if (v < lo) lo = v; if (v > hi) hi = v; }
@@ -395,24 +396,43 @@ export class ArrangeCanvas {
         outer.close();
       }
     } else {
-      const mid = height / 2, amp = mid * 0.95;
+      // A column per device pixel (two per point on Retina), flat-topped and
+      // on whole pixels so the edges stay sharp (Leo's crisper waveforms,
+      // 2026-10-27). Each column reads only its own frames: the overview
+      // bins, or the samples once a column is narrower than a bin, so it
+      // never borrows its neighbour's peak when zoomed in.
+      const dpr = this.dpr, snap = (v: number) => Math.round(v * dpr) / dpr;
+      const mid = snap(height / 2), amp = mid * 0.95;
+      const pcm = wv.pcm?.length ? wv.pcm : null;
+      const d0 = Math.floor(a0 * dpr), d1 = Math.ceil(a1 * dpr);
       const top: number[] = [], loud: number[] = [];
-      for (let x = a0; x <= a1; x++) {
-        const f0 = fr(x), f1 = f0 + Math.max(fr(x + 1) - f0, wv.perPeak);
+      for (let d = d0; d < d1; d++) {
+        const f0 = fr(d / dpr), f1 = fr((d + 1) / dpr);
         let m = 0, sq = 0, k = 0;
-        for (let i = Math.floor(f0 / wv.perPeak); i < Math.ceil(f1 / wv.perPeak) && i < wv.peaks.length; i++) {
-          if (i < 0) continue;
-          if (wv.peaks[i] > m) m = wv.peaks[i];
-          if (rms) { sq += rms[i] * rms[i]; k++; }
+        if (pcm && f1 - f0 < wv.perPeak) {
+          const e = Math.min(pcm[0].length, Math.max(Math.floor(f1), Math.floor(f0) + 1));
+          for (const ch of pcm)
+            for (let f = Math.max(0, Math.floor(f0)); f < e; f++) { const v = Math.abs(ch[f]); if (v > m) m = v; }
+          // The loudness stays the bin's: over a few samples it would be the peak.
+          const i = Math.floor(f0 / wv.perPeak);
+          if (rms && i >= 0 && i < rms.length) { sq = rms[i] * rms[i]; k = 1; }
+        } else {
+          const i0 = Math.floor(f0 / wv.perPeak), i1 = Math.max(i0 + 1, Math.ceil(f1 / wv.perPeak));
+          for (let i = Math.max(0, i0); i < i1 && i < wv.peaks.length; i++) {
+            if (wv.peaks[i] > m) m = wv.peaks[i];
+            if (rms) { sq += rms[i] * rms[i]; k++; }
+          }
         }
-        top.push(Math.min(1, m * wv.gain) * amp);
+        top.push(snap(Math.min(1, m * wv.gain) * amp));
         // Without the samples yet, a third of the peak stands in for the loudness.
-        loud.push(Math.min(1, (rms ? (k ? Math.sqrt(sq / k) * 1.4 : 0) : m / 3) * wv.gain, m * wv.gain) * amp);
+        loud.push(snap(Math.min(1, (k ? Math.sqrt(sq / k) * 1.4 : rms ? 0 : m / 3) * wv.gain, m * wv.gain) * amp));
       }
+      const x = (i: number) => (d0 + i) / dpr;
       for (const [b, v] of [[outer, top], [inner, loud]] as const) {
-        b.moveTo(a0, mid - v[0]);
-        for (let i = 1; i < v.length; i++) b.lineTo(a0 + i, mid - v[i]);
-        for (let i = v.length - 1; i >= 0; i--) b.lineTo(a0 + i, mid + v[i]);
+        if (!v.length) continue;
+        b.moveTo(x(0), mid - v[0]);
+        for (let i = 0; i < v.length; i++) { b.lineTo(x(i), mid - v[i]); b.lineTo(x(i + 1), mid - v[i]); }
+        for (let i = v.length - 1; i >= 0; i--) { b.lineTo(x(i + 1), mid + v[i]); b.lineTo(x(i), mid + v[i]); }
         b.close();
       }
     }
@@ -518,13 +538,14 @@ export class ArrangeCanvas {
         p.setStyle(ck.PaintStyle.Fill);
       };
       c.save();
-      c.translate(x0, y0 + head);
+      // On whole device pixels, so the columns' edges are sharp.
+      c.translate(Math.round(x0 * this.dpr) / this.dpr, Math.round((y0 + head) * this.dpr) / this.dpr);
       c.scale(sx, 1);
-      paint((clip.dim ? 0.15 : 0.42) * a, (clip.dim ? 0.35 : 0.95) * a);
+      paint((clip.dim ? 0.2 : 0.5) * a, (clip.dim ? 0.4 : 1) * a);
       for (const h of clip.highlights ?? []) {
         c.save();
         c.clipRect(ck.LTRBRect((this.x(view, h.s) - x0) / sx, 0, (this.x(view, h.e) - x0) / sx, y1 - y0), ck.ClipOp.Intersect, false);
-        paint(0.5, 1);
+        paint(0.6, 1);
         c.restore();
       }
       c.restore();

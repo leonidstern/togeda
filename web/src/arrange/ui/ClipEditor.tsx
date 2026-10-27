@@ -122,19 +122,28 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
       const xs = x(s), xe = x(e);
       const mid = (top + bottom) / 2, half = (bottom - top) / 2;
       if (wave && audio) {
-        const gain = dbToGain(gainDb);
-        for (let px = 0; px < w; px++) {
-          const t0 = v0 + (px / w) * (v1 - v0), t1 = v0 + ((px + 1) / w) * (v1 - v0);
+        const gain = dbToGain(gainDb), pcm = audio.channels, cols = Math.round(w * dpr);
+        // A column per device pixel, on whole pixels, from only its own
+        // frames: the samples once a column is narrower than a peak bin.
+        const snap = (v: number) => Math.round(v * dpr) / dpr;
+        for (let d = 0; d < cols; d++) {
+          const px = d / dpr;
+          const t0 = v0 + (d / cols) * (v1 - v0), t1 = v0 + ((d + 1) / cols) * (v1 - v0);
           const f0 = span.o + model.ticksToSrc(dc, t0 - s), f1 = span.o + model.ticksToSrc(dc, t1 - s);
           if (f1 <= 0 || f0 >= audio.frames) continue;
-          const i0 = Math.max(0, Math.floor(f0 / wave.perPeak)), i1 = Math.min(wave.peaks.length - 1, Math.floor(f1 / wave.perPeak));
           let p = 0;
-          for (let i = i0; i <= i1; i++) p = Math.max(p, wave.peaks[i]);
+          if (pcm.length && f1 - f0 < wave.perPeak) {
+            const e = Math.min(audio.frames, Math.max(Math.floor(f1), Math.floor(f0) + 1));
+            for (const ch of pcm) for (let f = Math.max(0, Math.floor(f0)); f < e; f++) p = Math.max(p, Math.abs(ch[f]));
+          } else {
+            const i0 = Math.max(0, Math.floor(f0 / wave.perPeak)), i1 = Math.min(wave.peaks.length, Math.max(i0 + 1, Math.ceil(f1 / wave.perPeak)));
+            for (let i = i0; i < i1; i++) p = Math.max(p, wave.peaks[i]);
+          }
           const inside = px >= xs && px < xe;
-          const a = Math.min(1, p * (inside ? gain : 1)) * half;
-          g.globalAlpha = inside ? 0.9 : 0.3;
+          const a = snap(Math.min(1, p * (inside ? gain : 1)) * half);
+          g.globalAlpha = inside ? 1 : 0.35;
           g.fillStyle = color;
-          g.fillRect(px, mid - a, 1, Math.max(1, a * 2));
+          g.fillRect(px, snap(mid) - a, 1 / dpr, Math.max(1 / dpr, a * 2));
         }
         g.globalAlpha = 1;
       } else {
