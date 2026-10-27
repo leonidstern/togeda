@@ -23,7 +23,7 @@ let seed = 1;
 const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) * 2 - 1;
 
 /** A drum loop: kick on 1 and 3, snare on 2 and 4, hats on eighths (or sixteenths). */
-function loop(bpm, bars, { sixteenths = false, extra = 0, swing = 0 } = {}) {
+function loop(bpm, bars, { sixteenths = false, extra = 0, swing = 0, hats = 0.25 } = {}) {
   const beat = (60 / bpm) * RATE, frames = Math.round(bars * 4 * beat) + extra;
   const x = new Float32Array(frames);
   const hit = (at, len, f) => { for (let i = 0; i < len && at + i < frames; i++) x[at + i] += f(i); };
@@ -34,7 +34,7 @@ function loop(bpm, bars, { sixteenths = false, extra = 0, swing = 0 } = {}) {
     const subs = sixteenths ? 4 : 2;
     for (let s = 0; s < subs; s++) {
       const off = Math.round(at + (s * beat) / subs + (s % 2 ? swing * beat / subs : 0));
-      hit(off, 1500, (i) => 0.25 * rnd() * Math.exp(-i / 300));
+      if (hats) hit(off, 1500, (i) => hats * rnd() * Math.exp(-i / 300));
     }
   }
   return x;
@@ -46,6 +46,12 @@ ok("2 bars at 140", guess(loop(140, 2)) === 140, String(guess(loop(140, 2))));
 ok("1 bar at 120", guess(loop(120, 1)) === 120, String(guess(loop(120, 1))));
 ok("8 bars at 87.5 keeps the fraction", guess(loop(87.5, 8)) === 87.5, String(guess(loop(87.5, 8))));
 ok("2 bars at 100 with swing", guess(loop(100, 2, { swing: 0.3 })) === 100, String(guess(loop(100, 2, { swing: 0.3 }))));
+// A drum pattern repeats every two beats, so half the tempo fits too (test rerun 2026-10-27: 120 read as 60).
+ok("4 bars at 120 with sixteenth hats", guess(loop(120, 4, { sixteenths: true })) === 120, String(guess(loop(120, 4, { sixteenths: true }))));
+for (const bpm of [100, 120, 128, 140]) {
+  const x = loop(bpm, 4, { hats: 0 });
+  ok(`4 bars at ${bpm}, kick and snare only`, guess(x) === bpm, String(guess(x)));
+}
 const dnb = guess(loop(174, 8, { sixteenths: true }));
 ok("8 bars at 174 (or its half time)", dnb === 174 || dnb === 87, String(dnb));
 ok("MP3 padding: 4 bars at 92 plus 1105 frames", guess(loop(92, 4, { extra: 1105 })) === 92, String(guess(loop(92, 4, { extra: 1105 }))));

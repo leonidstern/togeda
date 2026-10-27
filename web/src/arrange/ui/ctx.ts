@@ -99,6 +99,8 @@ export type Ctx = {
   audioState: (blob: string | null) => string;
   /** A warped clip whose render at the current tempo is still on the way (./warp.ts). */
   warpPending: (c: Clip) => boolean;
+  /** Its render at the project tempo failed (shown in the Clip View). */
+  warpFailed: (c: Clip) => boolean;
   /** A file's transients (source frames) once found; asks for them the first time (./warp.ts). */
   onsets: (blob: string) => Uint32Array | null;
   fxTrouble: (t: Track) => boolean;
@@ -182,7 +184,7 @@ export type Ctx = {
     /** Detail View: the selected clip or the selected track (Shift+Tab). */
     setDetail(view: "clip" | "track"): void;
     locate(tick: number): void;
-    importFiles(files: File[]): void; addTrack(): void; loadDemo(): void;
+    importFiles(files: File[]): void; addTrack(): void; loadDemo(): void; showProjects(): void;
     fold(track: string): void; mute(track: string): void; solo(track: string): void; arm(track: string): void;
     audition(key: string): void; openFx(track: string): void; selectTrack(track: string): void;
     rename(track: string, name: string): void;

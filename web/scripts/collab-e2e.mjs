@@ -38,11 +38,16 @@ const api = (user, path, method = "GET", body) => fetch(`${API}${path}`, {
   method, headers: { "X-Dev-User": user, "Content-Type": "application/json" }, body: body && JSON.stringify(body),
 });
 
-// 1. Anna signs in (dev), makes a project from the home page.
+// 1. Anna signs in (dev): home opens a project at once (no projects page);
+// she makes a new one from the browser panel's Projects section.
 const A = await context("anna");
 await A.goto(`${APP}?dev_user=anna`);
-await A.click("#new");
 await A.waitForURL(/\/p\/[0-9a-f-]{36}/);
+ok("home opens a project straight away", await joined(A));
+const first = new URL(A.url()).pathname.split("/")[2];
+await A.click("#all-projects");
+await A.locator("#browser").getByRole("button", { name: "New Project", exact: true }).click();
+await A.waitForURL((u) => /\/p\/[0-9a-f-]{36}/.test(u.pathname) && !u.pathname.includes(first));
 const project = new URL(A.url()).pathname.split("/")[2];
 ok("New Project opens the arrangement", await joined(A));
 ok("title is the project name", await until(A, () => document.querySelector("#project-name")?.textContent === "Untitled project"));
@@ -62,9 +67,14 @@ await A.click("[role=dialog] .foot button");
 // 3. Ben finds it under Shared with Me and comments on the timeline.
 const B = await context("ben");
 await B.goto(`${APP}?dev_user=ben`);
-await B.click("[data-filter=shared]");
-ok("shared project listed for Ben", await until(B, (id) => Boolean(document.querySelector(`[data-open="${id}"]`)), project));
-await B.click(`[data-open="${project}"]`);
+await B.waitForURL(/\/p\/[0-9a-f-]{36}/);
+await joined(B);
+await B.click("#all-projects");
+ok("shared project listed for Ben", await until(B, (id) => Boolean(document.querySelector(`[data-item="p:${id}"]`)), project));
+if (!B.url().includes(project)) {
+  await B.click(`[data-item="p:${project}"]`);
+  await B.waitForURL((u) => u.pathname.includes(project));
+}
 await joined(B);
 ok("Ben joins as commenter", (await B.evaluate(() => __arrange.sync.role())) === 2);
 ok("no sync problem for a commenter", await until(B, () => __arrange.status().text === "View only"), await B.evaluate(() => __arrange.status().text));

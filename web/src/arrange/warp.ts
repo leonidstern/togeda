@@ -4,10 +4,11 @@
 // like any other source. Renders are local: never synced or uploaded, and the
 // same on every machine (fixed-seed Signalsmith Stretch), so everyone hears
 // the same and export matches playback. While a new render is made (after a
-// tempo change or a marker drag), a Complex clip plays a live stream of it
+// tempo change or a marker drag), the clip plays a live stream of it
 // (`live`, engine/include/daw/stream.h) rendered by the engine's workers
-// ahead of the playhead, so the change is heard at once; other modes keep
-// playing the last render they had. The worker also finds each file's
+// ahead of the playhead, so the change is heard at once (Re-Pitch and Beats
+// stream with Complex as a stand-in). A new render plays only once the
+// engine holds it; until then the last one plays on. The worker also finds each file's
 // transients, which the Clip View draws and snaps markers to, and a song's
 // beats for Auto-Warp.
 
@@ -59,7 +60,7 @@ export class Warps {
   private wanted = new Map<string, Job>();     // asked for in the current pass
   private worker: Worker | null = null;
   private idleWaiters: (() => void)[] = [];
-  private failed = new Set<string>();
+  private failed = new Map<string, number>(); // render key → the source version it failed on
   private onsetsOf = new Map<string, Uint32Array>();
   private onsetQueue: string[] = [];
   private beatsOf = new Map<string, Promise<BeatGrid | null>>();
@@ -82,15 +83,18 @@ export class Warps {
   }
 
   /**
-   * What clip `c` plays at the project tempo `bpm`: its render when ready,
-   * else the last render it had, else (null) its source as it is.
+   * What clip `c` plays at the project tempo `bpm`: its render when ready
+   * and `has` it (the engine holds a copy; asking starts the copy), else the
+   * last render it had, else (null) its source as it is. So a long render
+   * going into the engine leaves no gap.
    */
-  play(media: Media, c: Warpable, bpm: number): WarpPlay | null {
+  play(media: Media, c: Warpable, bpm: number, has: (key: string) => boolean = () => true): WarpPlay | null {
     const job = this.job(c, bpm);
     if (!job) return null;
     this.wanted.set(job.key, job);
-    if (this.ready.has(job.key) && media.get(job.key)) return { key: job.key, at: placer(job.map, job.bpm) };
-    this.request(media, job);
+    if (this.ready.has(job.key) && media.get(job.key)) {
+      if (has(job.key)) { this.latest.set(job.group, job); return { key: job.key, at: placer(job.map, job.bpm) }; }
+    } else this.request(media, job);
     const last = this.latest.get(job.group);
     return last && media.get(last.key) ? { key: last.key, at: placer(last.map, last.bpm) } : null;
   }
@@ -101,7 +105,7 @@ export class Warps {
    * its new one is on the way.
    */
   end(media: Media, release: (key: string) => void) {
-    const waiting = new Set([...this.wanted.values()].filter((j) => !this.ready.has(j.key)).map((j) => j.group));
+    const waiting = new Set([...this.wanted.values()].filter((j) => this.latest.get(j.group)?.key !== j.key).map((j) => j.group));
     const keep = new Set([...this.wanted.keys()]);
     for (const g of waiting) { const last = this.latest.get(g); if (last) keep.add(last.key); }
     for (const [g, job] of this.latest) if (!keep.has(job.key)) this.latest.delete(g);
@@ -115,17 +119,25 @@ export class Warps {
   }
 
   /**
-   * A Complex clip's wanted render, for a live stream while it is made
-   * (and until the stream hands back to it): key, placer, map, settings,
-   * and whether the render is ready. null for other modes or no warp.
+   * A clip's wanted render, for a live stream while it is made (and until
+   * the stream hands back to it): key, placer, map, settings, and whether
+   * the render is ready and playing (after `play` in the same pass). Re-Pitch
+   * and Beats stream as Complex; Re-Pitch at the pitch its speed gives. null
+   * with no warp.
    */
   live(c: Warpable, bpm: number): LiveWarp | null {
     const job = this.job(c, bpm);
-    if (!job || job.warp.mode !== "complex" || this.failed.has(job.key)) return null;
+    if (!job || this.failed.has(job.key)) return null;
+    const transpose = job.warp.mode === "repitch" ? 12 * Math.log2(bpm / c.wb!) : job.warp.transpose;
     return { key: job.key, at: placer(job.map, job.bpm), points: (frames) => mapPoints(job, frames),
-      transpose: job.warp.transpose, formants: job.warp.formants, ready: this.ready.has(job.key) };
+      transpose, formants: job.warp.mode === "complex" && job.warp.formants, ready: this.latest.get(job.group)?.key === job.key };
   }
 
+  /** Whether a clip's render failed (it plays its source as it is); tried again when better audio arrives. */
+  failedFor(c: Warpable, bpm: number): boolean {
+    const job = this.job(c, bpm);
+    return !!job && this.failed.has(job.key);
+  }
   /** Whether a clip's wanted render is still on the way. */
   pending(c: Warpable, bpm: number): boolean {
     const job = this.job(c, bpm);
@@ -165,7 +177,12 @@ export class Warps {
   }
 
   private request(media: Media, job: Job) {
-    if (this.failed.has(job.key) || this.busy === job.key || this.queue.some((j) => j.key === job.key)) return;
+    const failedOn = this.failed.get(job.key);
+    if (failedOn !== undefined) {
+      if (failedOn === media.get(job.blob)?.version) return;
+      this.failed.delete(job.key); // a proxy replaced by the original, or audio still loading then: try again
+    }
+    if (this.busy === job.key || this.queue.some((j) => j.key === job.key)) return;
     if (!media.get(job.blob)) { void media.ensure(job.blob); return; } // asked again once the source arrives
     this.queue.push(job);
     this.next(media);
@@ -182,8 +199,9 @@ export class Warps {
     const job = this.queue.shift();
     if (job) {
       const src = media.get(job.blob);
-      if (!src) { this.next(media); return; }
+      if (!src?.frames) { this.next(media); return; } // asked again once the audio is in
       this.busy = job.key;
+      const version = src.version;
       const N = src.frames, map = mapPoints(job, N);
       // A copy: the source may live in the engine's shared heap.
       const channels = src.channels.map((ch) => ch.slice(0, N));
@@ -194,11 +212,10 @@ export class Warps {
         this.busy = null;
         if (out) {
           this.ready.set(key, job);
-          this.latest.set(job.group, job);
           media.putRender(key, out);
         } else {
           console.warn("warp render failed", key, error);
-          this.failed.add(key);
+          this.failed.set(key, version);
         }
         this.next(media);
       };

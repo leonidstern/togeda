@@ -297,6 +297,10 @@ export function sessionInfo(ctx: ExportContext, opts: ExportOptions, files: Rend
       : "These tracks play into another track in the mix. Their stems are their own clips only.");
     for (const [id, r] of routes) L.push(`${names.get(id)!} -> ${names.get(r.to!)!}`);
   }
+  if (model.masterTrack()?.fx.length) {
+    h("Master");
+    L.push("The Master's plug-ins are not in exports yet, so the mix exports without them.");
+  }
   const returns = model.returns();
   if (returns.length) {
     h("Sends and returns");
