@@ -11,7 +11,7 @@
 import "../theme.css";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
-import { api, devUser as savedDevUser, homeUrl } from "../account";
+import { api, devUser as savedDevUser, homeUrl, projectFromUrl } from "../account";
 import { openProject, openSnapshot } from "../sync/client";
 import { PEOPLE, TRACK } from "../palette";
 import { askConfirm } from "../ui/ask";
@@ -33,8 +33,13 @@ import { meterPct } from "./values";
 
 const params = new URLSearchParams(location.search);
 const devUser = savedDevUser();
-if (!params.get("project") && !devUser) location.replace(homeUrl());
-const project = params.get("project") ?? "00000000-0000-4000-8000-00000000da00"; // db/seeds/dev.sql
+if (!projectFromUrl() && !devUser) location.replace(homeUrl());
+const project = projectFromUrl() ?? "00000000-0000-4000-8000-00000000da00"; // db/seeds/dev.sql
+if (params.has("project")) { // an older /arrange?project=… link: show the short form
+  const url = new URL(location.href);
+  url.searchParams.delete("project");
+  history.replaceState(null, "", `/p/${project}${url.search}`);
+}
 const version = params.get("version");
 const relayUrl = params.get("relay") ?? (import.meta.env.VITE_RELAY_URL as string | undefined) ?? "ws://localhost:8080/v1";
 const apiUrl = (import.meta.env.VITE_API_URL as string | undefined) ?? "http://localhost:8081";

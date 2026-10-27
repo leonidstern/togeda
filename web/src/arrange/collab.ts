@@ -87,9 +87,9 @@ export async function mountCollab(h: CollabHooks) {
     canComment: () => !!comments && comments.role() >= 0 && comments.role() <= 2,
     canEditProject: () => sync.canEdit(),
     canRestore: () => !!c.info && (c.info.role === "owner" || c.info.role === "editor"),
-    previewUrl: (id: string) => projectUrl(project, `&version=${id}`),
+    previewUrl: (id: string) => projectUrl(project, { version: id }),
     currentUrl: () => projectUrl(project),
-    restorePreviewUrl: () => projectUrl(project, `&restore=${h.version}`),
+    restorePreviewUrl: () => projectUrl(project, { restore: h.version ?? "" }),
 
     threads(): Thread[] {
       const out: Thread[] = [];
@@ -364,7 +364,9 @@ export async function mountCollab(h: CollabHooks) {
 
   const restoreParam = new URLSearchParams(location.search).get("restore");
   if (restoreParam) {
-    history.replaceState(null, "", location.href.replace(/[&?]restore=[^&]*/, ""));
+    const url = new URL(location.href);
+    url.searchParams.delete("restore");
+    history.replaceState(null, "", url);
     const wait = () => sync.joined() && c.info ? restore(restoreParam) : setTimeout(wait, 200);
     wait();
   }
