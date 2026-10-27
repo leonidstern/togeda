@@ -43,6 +43,20 @@ jobs:
         run: node bridge/tests/bridge-e2e.mjs build/daw-bridge-headless au,vst3,test
         env:
           DAW_BRIDGE_VST3_PATH: ${{ runner.temp }}/vst3
+      - name: Window screenshots (light, dark; waiting, connected)
+        run: |
+          mkdir -p shots
+          for look in light dark; do for state in waiting connected; do
+            DAW_BRIDGE_APPEARANCE=$look DAW_BRIDGE_SNAPSHOT_STATE=$state DAW_BRIDGE_SNAPSHOT="$PWD/shots/bridge-$state-$look.png" \
+              timeout 60 "build/DAW Bridge.app/Contents/MacOS/DAW Bridge"
+          done; done
+          ls -l shots
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DAW-Bridge-screens
+          path: shots
+          retention-days: 30
+
       - name: Sign (ad hoc)
         run: |
           APP="build/DAW Bridge.app"
