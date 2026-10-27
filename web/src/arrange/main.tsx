@@ -27,7 +27,7 @@ import { MediaPipeline } from "../media";
 import { ScratchRecorder } from "../media/recorder";
 import { RECORDING } from "./features";
 import { HIGH_LATENCY_MS } from "./latency";
-import { MAX_RETURNS, Model, PPQ, SEND_OFF_DB, sendKey, type Clip, type Fades, type Span, type Track } from "./model";
+import { MAX_RETURNS, Model, PPQ, SEND_OFF_DB, bendOf, sendKey, type Clip, type Fades, type Span, type Track } from "./model";
 import { fadesOf } from "./ui/ClipEditor";
 import { BridgeClient } from "./bridge/client";
 import { createPluginPanel } from "./bridge/panel";
@@ -130,6 +130,7 @@ let drag: null | {
   kind: "height"; id: string | null; h0: number; y0: number; last: number; // a track's bottom edge (Alt: every track)
 } | {
   kind: "fade"; clip: string; which: "in" | "out"; fades: Fades; moved: boolean; // a fade handle on a clip
+  bend?: { y0: number; b0: number }; // its curve's diamond: up or down bends it (Live)
 } = null;
 /** The fade being dragged, drawn before it is written. */
 let fadeDraft: { clip: string; fades: Fades } | null = null;
@@ -859,11 +860,10 @@ canvasEl.addEventListener("pointerdown", (ev) => {
   if ((h.part === "curve-in" || h.part === "curve-out") && canEdit()) {
     const c = model.clips().find((x) => x.id === clip.clipId);
     if (c?.blob) {
-      const f: Fades = [...fadesOf(c, media.get(c.blob)?.frames)];
-      const i = h.part === "curve-in" ? 2 : 3;
-      f[i] = f[i] === "eqp" ? "lin" : "eqp";
-      model.setClip(c.id, { fades: f });
-      toast(`Fade ${i === 2 ? "in" : "out"}: ${f[i] === "eqp" ? "Equal Power" : "Linear"}`);
+      const fades = fadesOf(c, media.get(c.blob)?.frames), which = h.part === "curve-in" ? "in" : "out";
+      drag = { kind: "fade", clip: c.id, which, fades, moved: false, bend: { y0: y, b0: bendOf(fades[which === "in" ? 2 : 3]) } };
+      canvasEl.setPointerCapture(ev.pointerId);
+      dragStarted(cancelDrag);
       return;
     }
   }
@@ -963,7 +963,7 @@ canvasEl.addEventListener("pointermove", (ev) => {
   hoverHeight = !drag && !space && !collab?.commentMode && !!heightEdge(y);
   const hc = h.area === "lane" && h.clip && !h.clip.dim ? h.clip.clipId : null;
   if (hc !== hoverClip && !drag) { hoverClip = hc; scene = buildScene(); invalidate(false); }
-  if (drag?.kind === "fade") { dragFade(drag, h.tick, ev.shiftKey); return; }
+  if (drag?.kind === "fade") { if (drag.bend) dragBend(drag, y, ev.shiftKey); else dragFade(drag, h.tick, ev.shiftKey); return; }
   if (h.area === "lane" && h.row !== null) sync.setPresence({ cursor: [Math.round(h.tick), rows[h.row].key] });
   hoverEdge = (h.area === "lane" && !!h.clip?.editable && (h.part === "left" || h.part === "right" || h.part === "fade-in" || h.part === "fade-out")) || (h.area === "play" && !!loopEdge(x));
   hoverCurve = h.area === "lane" && (h.part === "curve-in" || h.part === "curve-out");
@@ -1034,6 +1034,20 @@ function dragFade(d: Extract<NonNullable<typeof drag>, { kind: "fade" }>, tick: 
   const f: Fades = [...d.fades];
   if (d.which === "in") f[0] = Math.max(0, Math.min(len - f[1], model.ticksToFrames(at - s)));
   else f[1] = Math.max(0, Math.min(len - f[0], model.ticksToFrames(e - at)));
+  d.moved = true;
+  fadeDraft = { clip: d.clip, fades: f };
+  scene = buildScene();
+  invalidate(false);
+}
+
+/** A fade's diamond: up bends the curve towards a fast start, down a slow one (Shift: finer); near straight snaps straight. */
+function dragBend(d: Extract<NonNullable<typeof drag>, { kind: "fade" }>, y: number, fine: boolean) {
+  const b = d.bend!;
+  if (!d.moved && Math.abs(y - b.y0) < 2) return;
+  let v = Math.max(-1, Math.min(1, b.b0 - (y - b.y0) / (fine ? 240 : 60)));
+  if (Math.abs(v) < 0.04) v = 0;
+  const f: Fades = [...d.fades];
+  f[d.which === "in" ? 2 : 3] = v === 0 ? "lin" : Math.round(v * 100) / 100;
   d.moved = true;
   fadeDraft = { clip: d.clip, fades: f };
   scene = buildScene();
@@ -1151,6 +1165,16 @@ canvasEl.addEventListener("dblclick", (ev) => {
   // Double-click the loop brace: loop on or off, as in Live (the loop is this browser's own, so viewers too).
   if (h.area === "play" && st.loop.e > st.loop.s && h.tick >= st.loop.s && h.tick <= st.loop.e) { toggleLoop(); return; }
   if (!canEdit()) return;
+  // A fade's diamond: straight again.
+  if (h.area === "lane" && h.clip && (h.part === "curve-in" || h.part === "curve-out")) {
+    const c = model.clips().find((x) => x.id === h.clip!.clipId);
+    if (c?.blob) {
+      const f: Fades = [...fadesOf(c, media.get(c.blob)?.frames)];
+      f[h.part === "curve-in" ? 2 : 3] = "lin";
+      model.setClip(c.id, { fades: f });
+    }
+    return;
+  }
   // A take lane: use this take in the section under the pointer (the Takes list left the bottom panel, Leo 2026-10-27).
   const row = h.area === "lane" && h.row !== null ? rows[h.row] : null;
   if (row?.kind === "lane" && row.laneId) { useTakeAt(row.trackId, row.laneId, h.tick); return; }
@@ -1935,7 +1959,7 @@ function saveClip(c: Clip) {
   const a = c.blob ? media.get(c.blob) : undefined;
   if (!a) return;
   const f = c.fades ?? [0, 0];
-  saveBlob(clipWav(a.channels, c.span.o, c.span.n, c.gainDb, f[0], f[1]), `${(c.name || "Clip").replace(/[\\/:*?"<>|]/g, "_")}.wav`);
+  saveBlob(clipWav(a.channels, c.span.o, c.span.n, c.gainDb, f[0], f[1], f[2], f[3]), `${(c.name || "Clip").replace(/[\\/:*?"<>|]/g, "_")}.wav`);
 }
 
 const MIME: Record<string, string> = { wav: "audio/wav", wave: "audio/wav", aif: "audio/aiff", aiff: "audio/aiff", mp3: "audio/mpeg", flac: "audio/flac", ogg: "audio/ogg", opus: "audio/ogg", m4a: "audio/mp4" };

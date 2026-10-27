@@ -9,17 +9,18 @@ void prepareRouting(Snapshot& s);
 
 namespace {
 
-float shape(FadeShape s, float x) {
-    return s == FadeShape::EqualPower ? std::sin(x * 1.57079633f) : x;
+float shape(FadeShape s, float curve, float x) {
+    if (s == FadeShape::EqualPower) return std::sin(x * 1.57079633f);
+    return curve == 0.0f ? x : std::pow(x, std::exp2(-2.0f * curve));
 }
 
 // Envelope at clip-relative frame k (0 <= k < length).
 float envelope(const ClipPlay& c, int64_t k) {
     float e = 1.0f;
-    if (c.fadeIn > 0 && k < c.fadeIn) e *= shape(c.inShape, float(k) / float(c.fadeIn));
+    if (c.fadeIn > 0 && k < c.fadeIn) e *= shape(c.inShape, c.inCurve, float(k) / float(c.fadeIn));
     const int64_t rem = c.length - k;  // 1 at the last frame
     if (c.fadeOut > 0 && rem <= c.fadeOut)
-        e *= shape(c.outShape, float(rem - 1) / float(c.fadeOut));
+        e *= shape(c.outShape, c.outCurve, float(rem - 1) / float(c.fadeOut));
     return e;
 }
 

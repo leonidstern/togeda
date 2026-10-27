@@ -11,6 +11,7 @@ import CanvasKitInit, { type Canvas, type CanvasKit, type Font, type GrDirectCon
 import ckWasm from "canvaskit-wasm/bin/canvaskit.wasm?url";
 import { C } from "../palette";
 import { SIZE } from "../ui/sizes";
+import { fadeGain, type FadeShape } from "./model";
 
 /** As tall as the bar above the track headers (the bar size token). */
 // The ruler, as in Live (Leo 2026-10-27): sections, bar numbers (drag to
@@ -22,11 +23,14 @@ const CLIP_HEAD = 15;
 const EDGE_PX = 6;
 const FADE_GRAB = 6; // px around a fade handle
 /** A fade's gain at u (0..1 along it): straight, or equal power. */
-const fadeGain = (u: number, shape: string) => (shape === "eqp" ? Math.sin((u * Math.PI) / 2) : u);
-/** Where a fade's curve diamond sits: halfway along it. */
-const curveMid = (a: number, b: number, top: number, bottom: number, rising: boolean, shape: string): [number, number] => {
-  const g = fadeGain(0.5, shape);
-  return [(a + b) / 2, bottom - (rising ? g : 1 - g) * (bottom - top)];
+/** A fade's height at u (0..1 left to right) as the engine plays it: a fade out mirrors its fade in. */
+const fadeAt = (u: number, rising: boolean, shape: FadeShape) => fadeGain(shape, rising ? u : 1 - u);
+/** Where the fade squares sit: just inside the top of the waveform, clear of the clip's title. */
+export const handleY = (top: number) => top + 4;
+/** Where a fade's curve diamond sits: halfway along it, kept clear of the title and the bottom. */
+const curveMid = (a: number, b: number, top: number, bottom: number, rising: boolean, shape: FadeShape): [number, number] => {
+  const y = bottom - fadeAt(0.5, rising, shape) * (bottom - top);
+  return [(a + b) / 2, Math.max(top + 6, Math.min(bottom - 6, y))];
 };
 
 export type Row = { key: string; kind: "track" | "lane" | "master"; trackId: string; laneId?: string; y: number; h: number; color: string };
@@ -43,7 +47,7 @@ export type DrawClip = {
   editable: boolean;                               // comp pieces are not dragged
   top?: boolean;                                   // being dragged: drawn over the others (N3)
   /** Fade lengths in ticks and shapes; `handles` when the clip is hovered or selected (as Live). */
-  fade?: { fin: number; fout: number; inShape: string; outShape: string; handles: boolean };
+  fade?: { fin: number; fout: number; inShape: FadeShape; outShape: FadeShape; handles: boolean };
 };
 export type Scene = {
   rows: Row[]; clips: DrawClip[];
@@ -143,7 +147,7 @@ export class ArrangeCanvas {
       // Fade handles sit on the top corners of the waveform and win over the edges.
       if (c.fade?.handles) {
         const top = scene.rows[row].y - view.scrollY + RULER_H + 3 + CLIP_HEAD;
-        const near = (hx: number) => Math.abs(x - hx) <= FADE_GRAB && Math.abs(y - top) <= FADE_GRAB;
+        const near = (hx: number) => Math.abs(x - hx) <= FADE_GRAB && Math.abs(y - handleY(top)) <= FADE_GRAB;
         if (near(x0 + c.fade.fin * view.pxPerTick)) return { area: "lane", tick, row, clip: c, part: "fade-in" };
         if (near(x1 - c.fade.fout * view.pxPerTick)) return { area: "lane", tick, row, clip: c, part: "fade-out" };
         // The curve's diamond, in the middle of each fade.
@@ -366,19 +370,20 @@ export class ArrangeCanvas {
     return { ...entry, sx: 1 };
   }
 
-  /** Fades as Live draws them: the part above each curve darkened, the curve, and square handles on hover. */
-  private drawFades(c: Canvas, f: NonNullable<DrawClip["fade"]>, x0: number, x1: number, top: number, bottom: number, px: number) {
+  /** Fades as Live draws them: the part above each curve darkened, the curve, and (handles) the squares and diamonds on hover. */
+  private drawFades(c: Canvas, f: NonNullable<DrawClip["fade"]>, x0: number, x1: number, top: number, bottom: number, px: number, handles = false) {
     const ck = this.ck, p = this.paint;
     const len = x1 - x0;
     const fin = Math.min(f.fin * px, len), fout = Math.min(f.fout * px, len - fin);
-    const curve = (a: number, b: number, rising: boolean, shape: string) => {
+    const curve = (a: number, b: number, rising: boolean, shape: FadeShape) => {
       const pts: number[] = [];
-      for (let i = 0; i <= 16; i++) {
-        const u = i / 16, g = fadeGain(u, shape);
-        pts.push(a + (b - a) * u, bottom - (rising ? g : 1 - g) * (bottom - top));
+      for (let i = 0; i <= 24; i++) {
+        const u = i / 24;
+        pts.push(a + (b - a) * u, bottom - fadeAt(u, rising, shape) * (bottom - top));
       }
       return pts;
     };
+    if (handles) return this.drawFadeHandles(c, f, x0, x1, fin, fout, top, bottom);
     for (const [a, b, rising, shape] of [[x0, x0 + fin, true, f.inShape], [x1 - fout, x1, false, f.outShape]] as const) {
       if (b - a < 1) continue;
       const pts = curve(a, b, rising, shape);
@@ -395,14 +400,20 @@ export class ArrangeCanvas {
       p.setStyle(ck.PaintStyle.Fill);
       path.delete();
     }
+  }
+
+  /** The squares and diamonds, drawn after the clip's title so it never covers them. */
+  private drawFadeHandles(c: Canvas, f: NonNullable<DrawClip["fade"]>, x0: number, x1: number, fin: number, fout: number, top: number, bottom: number) {
+    const ck = this.ck, p = this.paint;
     if (!f.handles) return;
+    const hy = handleY(top);
     for (const hx of [x0 + fin, x1 - fout]) {
       p.setColor(ck.Color4f(0, 0, 0, 0.6));
-      c.drawRect(ck.LTRBRect(hx - 4, top - 4, hx + 4, top + 4), p);
+      c.drawRect(ck.LTRBRect(hx - 4, hy - 4, hx + 4, hy + 4), p);
       p.setColor(ck.Color4f(1, 1, 1, 1));
-      c.drawRect(ck.LTRBRect(hx - 3, top - 3, hx + 3, top + 3), p);
+      c.drawRect(ck.LTRBRect(hx - 3, hy - 3, hx + 3, hy + 3), p);
     }
-    // Diamonds: a click switches that fade between straight and equal power.
+    // Diamonds: drag up or down to bend the curve; a double-click straightens it.
     for (const [a, b, rising, shape] of [[x0, x0 + fin, true, f.inShape], [x1 - fout, x1, false, f.outShape]] as const) {
       if (b - a < 16) continue;
       const [dx, dy] = curveMid(a, b, top, bottom, rising, shape);
@@ -468,6 +479,7 @@ export class ArrangeCanvas {
       c.restore();
     }
     if (clip.fade && !lane) this.drawFades(c, clip.fade, x0, x1, y0 + head, y1, view.pxPerTick);
+    const fadeHandles = () => { if (clip.fade && !lane) this.drawFades(c, clip.fade, x0, x1, y0 + head, y1, view.pxPerTick, true); };
     // The name stays at the visible left edge when the clip starts offscreen (C2).
     const nx = Math.max(x0, 0);
     if (head) {
@@ -490,6 +502,7 @@ export class ArrangeCanvas {
       p.setColor(hex(ck, C.text));
       this.text(c, label, hx + 15, y0 + 14, tw, this.smallFont);
     }
+    fadeHandles();
     c.restore();
     if (clip.ring) {
       p.setStyle(ck.PaintStyle.Stroke);

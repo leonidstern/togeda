@@ -3,7 +3,7 @@
 // engine/src/arrange_main.cpp, which plays it on the Audio Worklet thread.
 // Transport and loop are local commands (ENG-117). No audio in JS.
 
-import { DEFAULT_FADE_FRAMES, Model, sendKey, type Track } from "./model";
+import { DEFAULT_FADE_FRAMES, Model, sendKey, shapeCode, type Track } from "./model";
 import { Media } from "./media";
 import type { EngineHandle } from "../media/recorder";
 import { createContext, deviceRate, dropouts, DropoutWatch, saveMode, savedMode, type LatencyMode } from "./latency";
@@ -38,7 +38,7 @@ export type DawArrange = {
   _daw_project_out(i: number, to: number): void;
   _daw_project_master(gain: number): void;
   _daw_project_clip(track: number, start: number, length: number, source: number, offset: number, channel: number,
-    gain: number, fadeIn: number, fadeOut: number, inShape: number, outShape: number, order: number): void;
+    gain: number, fadeIn: number, fadeOut: number, inShape: number, outShape: number, order: number): void; // shape: 2 equal power, else a bend -1..1
   _daw_project_commit(): void;
   _daw_play(from: number): void;
   _daw_stop(): void;
@@ -271,7 +271,7 @@ export class Engine {
       const frames = c.blob ? media.get(c.blob)?.frames ?? Infinity : Infinity;
       const f = c.fades ?? [offset > 0 ? DEFAULT_FADE_FRAMES : 0, offset + length < frames ? DEFAULT_FADE_FRAMES : 0, "lin", "lin"];
       m._daw_project_clip(ti, start, length, this.source(media, c.blob), offset, c.ch ?? -1,
-        dbToGain(c.gainDb), f[0], f[1], f[2] === "eqp" ? 1 : 0, f[3] === "eqp" ? 1 : 0, c.ct);
+        dbToGain(c.gainDb), f[0], f[1], shapeCode(f[2]), shapeCode(f[3]), c.ct);
     };
     for (const c of clips) {
       const ti = this.trackIndex.get(c.span.t);

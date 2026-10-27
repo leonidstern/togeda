@@ -1,12 +1,13 @@
 // Clip View waveform editor (Detail View, Leo 2026-10-27): the selected clip
 // with some of its source on either side, dimmed. Drag the S and E flags to
-// trim, the white squares to set the fades, the dashed line for clip gain;
+// trim, the white squares to set the fades and the diamonds to bend them,
+// the dashed line for clip gain;
 // a click elsewhere moves the playhead. Drawn on a 2D canvas, redrawn when
 // the clip, the playhead or someone's cursor moves.
 
 import { useEffect, useRef, useState } from "react";
 import { dragEnded, dragStarted } from "../drags";
-import { DEFAULT_FADE_FRAMES, PPQ, type Clip, type Fades, type Span } from "../model";
+import { DEFAULT_FADE_FRAMES, PPQ, bendOf, fadeGain, type Clip, type FadeShape, type Fades, type Span } from "../model";
 import { useApp } from "./ctx";
 
 const RULER = 24;
@@ -15,7 +16,13 @@ const GAIN_MIN = -36, GAIN_MAX = 12; // the dashed line's range; the field takes
 const font = "10px -apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, sans-serif";
 
 type Draft = { span?: Span; fades?: Fades; gainDb?: number };
-type Grab = "fade-in" | "fade-out" | "start" | "end" | "gain";
+type Grab = "fade-in" | "fade-out" | "curve-in" | "curve-out" | "start" | "end" | "gain";
+
+/** Where a fade's diamond sits: halfway along it, on its curve (a fade out mirrors its fade in). */
+function diamond(x0: number, x1: number, shape: FadeShape, top: number, bottom: number): [number, number] {
+  const y = bottom - fadeGain(shape, 0.5) * (bottom - top);
+  return [(x0 + x1) / 2, Math.max(top + 6, Math.min(bottom - 6, y))];
+}
 
 const dbToGain = (db: number) => Math.pow(10, db / 20);
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
@@ -31,7 +38,7 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
   const box = useRef<HTMLDivElement>(null);
   const cv = useRef<HTMLCanvasElement>(null);
   const [draft, setDraft] = useState<Draft>({});
-  const grab = useRef<{ kind: Grab; moved: boolean } | null>(null);
+  const grab = useRef<{ kind: Grab; moved: boolean; y0: number; b0: number } | null>(null);
   const base = useRef<{ key: string; canvas: HTMLCanvasElement } | null>(null);
 
   // A committed draft stays drawn until the model hands back the new clip, so
@@ -136,12 +143,11 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
       // Fades: a dark wedge and its curve, a handle on top.
       const len = e - s;
       const fin = Math.min(model.framesToTicks(fades[0]), len), fout = Math.min(model.framesToTicks(fades[1]), len);
-      const curve = (x0: number, x1: number, rising: boolean, shape: string) => {
+      const curve = (x0: number, x1: number, rising: boolean, shape: FadeShape) => {
         g.beginPath();
         for (let i = 0; i <= 24; i++) {
           const u = i / 24;
-          const gain = shape === "eqp" ? Math.sin((u * Math.PI) / 2) : u;
-          const v = rising ? gain : 1 - gain;
+          const v = fadeGain(shape, rising ? u : 1 - u);
           const px = x0 + (x1 - x0) * u, py = bottom - v * (bottom - top);
           if (i) g.lineTo(px, py); else g.moveTo(px, py);
         }
@@ -161,7 +167,6 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
       g.fillStyle = "#fff";
       g.fillRect(x(s + fin) - 5, top - 5, 10, 10);
       g.fillRect(x(e - fout) - 5, top - 5, 10, 10);
-
       // Clip gain: a dashed line and its value.
       const gy = Math.round(gainY(gainDb)) + 0.5;
       g.setLineDash([4, 3]);
@@ -176,6 +181,15 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
       g.beginPath(); g.roundRect(xs + 8, ly, lw, 15, 4); g.fill();
       g.fillStyle = "#e5e5e7";
       g.fillText(label, xs + 13, ly + 7.5);
+      // Diamonds (over the gain label): drag up or down to bend a fade, double-click to straighten it.
+      for (const [x0, x1, shape] of [[xs, x(s + fin), fades[2]], [x(e - fout), xe, fades[3]]] as const) {
+        if (x1 - x0 < 20) continue;
+        const [dx, dy] = diamond(x0, x1, shape, top, bottom);
+        g.beginPath(); g.moveTo(dx, dy - 6); g.lineTo(dx + 6, dy); g.lineTo(dx, dy + 6); g.lineTo(dx - 6, dy); g.closePath();
+        g.fillStyle = "rgba(0,0,0,0.6)"; g.fill();
+        g.beginPath(); g.moveTo(dx, dy - 4.5); g.lineTo(dx + 4.5, dy); g.lineTo(dx, dy + 4.5); g.lineTo(dx - 4.5, dy); g.closePath();
+        g.fillStyle = "#fff"; g.fill();
+      }
 
       // S and E flags on the ruler.
       g.font = `700 ${font}`;
@@ -234,23 +248,29 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
 
   const editable = canEdit();
   const hitTest = (px: number, py: number): Grab | null => {
-    const { x, top, gainY } = geom();
+    const { x, top, bottom, gainY } = geom();
     const len = e - s;
     const fin = Math.min(model.framesToTicks(fades[0]), len), fout = Math.min(model.framesToTicks(fades[1]), len);
     if (Math.abs(py - top) <= 8 && Math.abs(px - x(s + fin)) <= 8) return "fade-in";
     if (Math.abs(py - top) <= 8 && Math.abs(px - x(e - fout)) <= 8) return "fade-out";
+    for (const [x0, x1, shape, k] of [[x(s), x(s + fin), fades[2], "curve-in"], [x(e - fout), x(e), fades[3], "curve-out"]] as const) {
+      if (x1 - x0 < 20) continue;
+      const [dx, dy] = diamond(x0, x1, shape, top, bottom);
+      if (Math.abs(px - dx) <= 7 && Math.abs(py - dy) <= 7) return k;
+    }
     if (py < RULER && px >= x(s) - 2 && px <= x(s) + 18) return "start";
     if (py < RULER && px >= x(e) - 18 && px <= x(e) + 2) return "end";
     if (Math.abs(py - gainY(gainDb)) <= 5 && px >= x(s) && px <= x(e)) return "gain";
     return null;
   };
-  const cursorFor = (k: Grab | null) => (k === "gain" ? "ns-resize" : k ? "ew-resize" : "default");
+  const cursorFor = (k: Grab | null) => (k === "gain" || k === "curve-in" || k === "curve-out" ? "ns-resize" : k ? "ew-resize" : "default");
 
   function onDown(ev: React.PointerEvent) {
     if (ev.button !== 0) return;
     const r = box.current!.getBoundingClientRect();
     const k = editable ? hitTest(ev.clientX - r.left, ev.clientY - r.top) : null;
-    grab.current = k ? { kind: k, moved: false } : null;
+    const b0 = k === "curve-in" ? bendOf(fades[2]) : k === "curve-out" ? bendOf(fades[3]) : 0;
+    grab.current = k ? { kind: k, moved: false, y0: ev.clientY - r.top, b0 } : null;
     if (k) dragStarted(() => { grab.current = null; setDraft({}); }); // Esc: as before the drag
     (ev.target as HTMLElement).setPointerCapture(ev.pointerId);
     if (!k) app.act.locate(app.snap(geom().tick(ev.clientX - r.left), ev.shiftKey));
@@ -270,6 +290,12 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
       const ticks = clamp(gb.kind === "fade-in" ? t - o.s : oe - t, 0, len - other);
       const f = model.ticksToFrames(ticks);
       setDraft({ fades: gb.kind === "fade-in" ? [f, fades[1], fades[2], fades[3]] : [fades[0], f, fades[2], fades[3]] });
+    } else if (gb.kind === "curve-in" || gb.kind === "curve-out") {
+      // Up: a fast start, down: a slow one (Shift: finer); near straight is straight.
+      let v = clamp(gb.b0 - (py - gb.y0) / (ev.shiftKey ? 240 : 60), -1, 1);
+      if (Math.abs(v) < 0.04) v = 0;
+      const sh: FadeShape = v === 0 ? "lin" : Math.round(v * 100) / 100;
+      setDraft({ fades: gb.kind === "curve-in" ? [fades[0], fades[1], sh, fades[3]] : [fades[0], fades[1], fades[2], sh] });
     } else if (gb.kind === "gain") {
       const db = GAIN_MIN + ((bottom - py) / (bottom - top)) * (GAIN_MAX - GAIN_MIN);
       setDraft({ gainDb: Math.round(clamp(db, GAIN_MIN, GAIN_MAX) * 10) / 10 });
@@ -298,7 +324,10 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
 
   function onDouble(ev: React.MouseEvent) {
     const r = box.current!.getBoundingClientRect();
-    if (editable && hitTest(ev.clientX - r.left, ev.clientY - r.top) === "gain") model.setClip(clip.id, { gainDb: 0 });
+    const k = editable ? hitTest(ev.clientX - r.left, ev.clientY - r.top) : null;
+    if (k === "gain") model.setClip(clip.id, { gainDb: 0 });
+    if (k === "curve-in") model.setClip(clip.id, { fades: [fades[0], fades[1], "lin", fades[3]] });
+    if (k === "curve-out") model.setClip(clip.id, { fades: [fades[0], fades[1], fades[2], "lin"] });
   }
 
   return (

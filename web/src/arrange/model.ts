@@ -15,8 +15,18 @@ export const PPQ = 960;
 export const DEFAULT_FADE_FRAMES = 192; // 4 ms at 48 kHz (PUX-69)
 
 export type Span = { t: string; s: number; o: number; n: number }; // ticks, frames, frames
-export type FadeShape = "lin" | "eqp";
+/** "lin", "eqp", or a bend from -1 (slow start) to 1 (fast start), 0 straight: Live's fade diamond. */
+export type FadeShape = "lin" | "eqp" | number;
 export type Fades = [number, number, FadeShape, FadeShape];
+/** A fade's gain at x (0..1 of the way from silence to full), as the engine plays it. */
+export function fadeGain(shape: FadeShape, x: number): number {
+  if (shape === "eqp") return Math.sin((x * Math.PI) / 2);
+  return typeof shape === "number" && shape !== 0 ? Math.pow(x, Math.pow(2, -2 * shape)) : x;
+}
+/** A shape as a bend: equal power is about 0.37 (x^0.6). */
+export const bendOf = (shape: FadeShape) => (shape === "eqp" ? 0.37 : typeof shape === "number" ? shape : 0);
+/** The engine's code for a shape: 2 for equal power, otherwise the bend. */
+export const shapeCode = (shape: FadeShape) => (shape === "eqp" ? 2 : bendOf(shape));
 
 export type Lane = { id: string; name: string; by: string; src: string; n: number };
 /**
