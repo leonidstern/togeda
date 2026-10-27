@@ -8,7 +8,7 @@
 
 import { useRef, useState, type ReactNode } from "react";
 import { Button, Dialog, DialogTrigger, Menu, MenuItem, MenuTrigger, Popover } from "react-aria-components";
-import { Checkbox, cx, fieldClass, Push } from "../../ui/kit";
+import { Checkbox, cx, fieldClass, Push, Select } from "../../ui/kit";
 import { catalogOn, setCatalogOn } from "../bridge/catalog";
 import type { Param, PluginInfo, SlotStatus } from "../bridge/client";
 import { macroValue, newId, type FxRack, type FxSlot, type Track } from "../model";
@@ -16,7 +16,7 @@ import { keyLabel } from "../keys";
 import { Knob } from "./Knob";
 import { FxPicture } from "./FxPicture";
 import { IoMeter, useMeterOn } from "./meters";
-import { kindOf, measuredEq, picture, shortName } from "./pluginPicture";
+import { kindOf, measuredEq, picture, shortName, type Kind, type Picture } from "./pluginPicture";
 import { useApp } from "./ctx";
 import { Icon } from "../../ui/Icon";
 import { DRAG } from "../browser";
@@ -393,9 +393,16 @@ const SHAPES = { bell: "Bell", lshelf: "Low shelf", hshelf: "High shelf", lcut: 
 /** The band an EQ opens on: the one doing the most. */
 const loudest = (bands: { g: number }[]) => bands.reduce((best, b, i) => (Math.abs(b.g) > Math.abs(bands[best].g) ? i : best), 0);
 
+// Configure (Live's term): the picture each kind gets, in the words the guide uses.
+const KIND_LABEL: Record<Kind, string> = { eq: "EQ", dyn: "Compressor / gate", delay: "Delay", reverb: "Reverb", filter: "Filter", sat: "Saturation",
+  mod: "Chorus / flanger / phaser", trem: "Tremolo / auto-pan", crush: "Bitcrusher", width: "Stereo width" };
+const MAX_KNOBS = 8;
+const picKind = (p: Picture): Kind => (p.kind === "lfo" ? (p.what === "mod" ? "mod" : "trem") : p.kind);
+
 function Card({ t, s }: { t: Track; s: FxSlot }) {
   const { bridge, model, canEdit, fxPanel, act, st } = useApp();
   const [swapping, setSwapping] = useState(false);
+  const [configuring, setConfiguring] = useState(false);
   // In a rack: which macro turns each parameter, and whether the rack is in Map mode.
   const rack = s.rack ? t.racks.find((r) => r.id === s.rack) : undefined;
   const macroOf = new Map<string, number>();
@@ -420,17 +427,21 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
   const shown = params ?? (!ok ? saved : []);
   const count = params ? params.length : saved.length;
   // A picture for an EQ, compressor, delay, reverb, filter, saturator, modulation, tremolo, bitcrusher or width, with its four main knobs.
-  const kind = kindOf(bridge.plugins.find((x) => x.id === s.plugin)?.tags ?? "", s.name);
+  const auto = kindOf(bridge.plugins.find((x) => x.id === s.plugin)?.tags ?? "", s.name);
+  // Configure can pick another kind, or none, for everyone in the project.
+  const kind = s.look.kind && s.look.kind in KIND_LABEL ? s.look.kind as Kind : auto;
   // An EQ whose parameters don't say its bands still gets a curve, measured from the sound while it plays here.
-  const found = (shown.length ? picture(kind, shown, s.name) : null) ?? (kind === "eq" && ok ? measuredEq() : null);
+  const found = s.look.kind === "none" ? null : (shown.length ? picture(kind, shown, s.name) : null) ?? (kind === "eq" && ok ? measuredEq() : null);
   // a synced LFO's length follows the project's tempo
   const pic = found?.kind === "lfo" && found.beats !== null ? { ...found, bpm: model.bpm() } : found;
   const [band, setBand] = useState<number | null>(null);
   const sel = pic?.kind === "eq" && pic.bands.length ? Math.min(band ?? loudest(pic.bands), pic.bands.length - 1) : -1;
-  const knobs = !pic || (pic.kind === "eq" && sel < 0) ? shown.slice(0, pic ? 4 : KNOBS)
+  // Knobs picked in Configure, in their order; else the picture's four, or the first eight.
+  const mine = s.look.knobs?.map((id) => shown.find((p) => p.id === id)).filter((p): p is Param => !!p) ?? [];
+  const knobs = mine.length ? mine : !pic || (pic.kind === "eq" && sel < 0) ? shown.slice(0, pic ? 4 : KNOBS)
     : pic.kind === "eq" ? [...pic.bands[sel].knobs, ...(pic.out ? [pic.out] : [])].slice(0, 4) : pic.knobs.slice(0, 4);
   // As wide as its knobs (up to four across), as Live's devices are.
-  const cols = pic ? 4 : Math.min(4, Math.max(3, shown.length));
+  const cols = pic || configuring ? 4 : Math.min(4, Math.max(3, (mine.length ? mine : shown).length));
   // Levels while the device is on screen and runs here: in/out bars, the dot on a compressor's or gate's curve,
   // a compressor's squash, an EQ's or filter's spectrum, a width's correlation.
   const cardRef = useRef<HTMLDivElement>(null);
@@ -462,14 +473,14 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
         <span className="nm text-[11px] font-medium truncate flex-1 min-w-0">{s.name}</span>
         {s.bypass && <span className="text-[10px] leading-[14px] px-1 border border-sel text-text2 flex-none">Off</span>}
         {pic?.approx && <span className="text-[10px] leading-[14px] px-1 border border-sel text-text2 flex-none" data-info="The picture is a sketch from the plug-in's settings">approx.</span>}
-        <Button data-fx-swap={s.key} aria-label={`Swap ${s.name} for another plug-in`} aria-pressed={swapping} isDisabled={!edit || !ready} onPress={() => setSwapping(!swapping)}
+        <Button data-fx-swap={s.key} aria-label={`Swap ${s.name} for another plug-in`} aria-pressed={swapping} isDisabled={!edit || !ready} onPress={() => { setConfiguring(false); setSwapping(!swapping); }}
           className={cx("h-5 w-5 grid place-items-center flex-none text-text2 hover:bg-ctl outline-none data-disabled:opacity-40 data-focus-visible:outline-2 data-focus-visible:outline-accent", swapping && "bg-accent text-white")}>
           <Icon name="swap" />
         </Button>
         <MenuTrigger>
           <Button aria-label={`More for ${s.name}`} className="h-5 w-5 grid place-items-center text-text2 hover:bg-ctl outline-none data-focus-visible:outline-2 data-focus-visible:outline-accent"><Dots /></Button>
           <Popover className="min-w-[180px] p-[5px] rounded-lg bg-sheet outline-none shadow-[0_10px_30px_rgba(0,0,0,0.55),inset_0_0_0_1px_rgba(255,255,255,0.1)]">
-            <Menu className="outline-none" disabledKeys={[...(i === 0 || !edit ? ["left"] : []), ...(i === t.fx.length - 1 || !edit ? ["right"] : []), ...(edit ? [] : ["remove", "group", "ungroup"])]}
+            <Menu className="outline-none" disabledKeys={[...(i === 0 || !edit ? ["left"] : []), ...(i === t.fx.length - 1 || !edit ? ["right"] : []), ...(edit ? [] : ["remove", "group", "ungroup"]), ...(edit && shown.length ? [] : ["configure"])]}
               onAction={(k) => {
                 // one place left or right; past a rack's edge it leaves the rack or joins the one next to it
                 if (k === "left") model.placeUnit(t.id, s.key, i - 1);
@@ -477,9 +488,11 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
                 if (k === "group") act.groupFx(s.key);
                 if (k === "ungroup") act.ungroupFx(s.key);
                 if (k === "remove") model.removeFx(t.id, s.key);
+                if (k === "configure") { setSwapping(false); setConfiguring(true); }
               }}>
               <MenuItem id="left" className={menuItem}>Move Left</MenuItem>
               <MenuItem id="right" className={menuItem}>Move Right</MenuItem>
+              <MenuItem id="configure" className={menuItem}>Configure…</MenuItem>
               <MenuItem id="group" className={menuItem}><span className="flex-1">{picked && st.fxSel.length > 1 ? "Group Selected" : "Group"}</span><span className="text-text3 ml-4">{keyLabel("Mod+G")}</span></MenuItem>
               {s.rack && <MenuItem id="ungroup" className={menuItem}><span className="flex-1">Ungroup</span><span className="text-text3 ml-4">{keyLabel("Mod+Shift+G")}</span></MenuItem>}
               <MenuItem id="remove" className={cx(menuItem, "text-red")}><span className="flex-1">Remove {s.name}</span><span className="text-text3 ml-4">{keyLabel("Delete")}</span></MenuItem>
@@ -502,6 +515,8 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
               setSwapping(false);
             }} />
           </div>
+        : configuring
+        ? <Configure t={t} s={s} shown={shown} auto={(auto ? null : picture(null, shown, s.name)) ?? null} autoKind={auto} current={knobs} onDone={() => setConfiguring(false)} />
         : <>
       <div className="flex-1 min-h-0 flex">
       <div className={cx("flex-1 min-w-0 px-1.5 py-1.5 overflow-y-auto", s.bypass && "opacity-55")}>
@@ -544,6 +559,42 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
         : <span className="text-[11px] text-text3 truncate">{params ? (count ? `${count} param${count === 1 ? "" : "s"}` : "") : saved.length ? `Saved by ${s.by}` : s.state ? "Saved settings" : ""}</span>}
       </div>
       </>}
+    </div>
+  );
+}
+
+/** Configure, as in Live: which picture a device gets and which of its controls are its knobs. Saved in the project. */
+function Configure({ t, s, shown, auto, autoKind, current, onDone }: {
+  t: Track; s: FxSlot; shown: Param[]; auto: Picture | null; autoKind: Kind | null; current: Param[]; onDone: () => void;
+}) {
+  const { model } = useApp();
+  const detected = autoKind ?? (auto ? picKind(auto) : null);
+  const ids = s.look.knobs ?? current.map((p) => p.id);
+  const chosen = s.look.kind && s.look.kind in KIND_LABEL ? s.look.kind as Kind : null;
+  const fits = !chosen || !!picture(chosen, shown, s.name) || chosen === "eq";
+  const set = (look: { kind?: string | null; knobs?: string[] | null }) => model.setFxLook(t.id, s.key, look);
+  return (
+    <div className="flex-1 min-h-0 p-1.5 flex flex-col gap-1.5 text-[11px]" data-fx-configure={s.key}>
+      <div className="flex-none flex flex-col gap-1">
+        <span className="text-text2">Picture</span>
+        <Select small label={`Picture for ${s.name}`} data-fx-kind={s.key} value={s.look.kind ?? ""} onChange={(v) => set({ kind: v || null })}
+          options={[{ id: "", label: `Automatic (${detected ? KIND_LABEL[detected] : "no picture"})` }, { id: "none", label: "No picture" },
+            ...(Object.keys(KIND_LABEL) as Kind[]).map((k) => ({ id: k, label: KIND_LABEL[k] }))]} />
+        {!fits && <span className="text-[#ffb340] leading-[13px]">Its controls don't fit a {KIND_LABEL[chosen!]} picture, so it shows knobs only.</span>}
+      </div>
+      <span className="flex-none text-text2">Knobs ({ids.length} of {MAX_KNOBS})</span>
+      <div className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-1 pr-0.5">
+        {shown.filter((p) => p.id).map((p) => {
+          const on = ids.includes(p.id);
+          return <Checkbox key={p.id} data-fx-knob={p.id} isSelected={on} isDisabled={!on && ids.length >= MAX_KNOBS}
+            onChange={(v) => { const next = v ? [...ids, p.id] : ids.filter((x) => x !== p.id); set({ knobs: next.length ? next : null }); }}
+            className="items-start [&>span:first-child]:mt-px"><span className="leading-[15px]">{p.name}</span></Checkbox>;
+        })}
+      </div>
+      <div className="flex-none flex gap-1.5 justify-end">
+        <Push small data-fx-look-reset={s.key} isDisabled={s.look.kind === null && s.look.knobs === null} onPress={() => set({ kind: null, knobs: null })}>Automatic</Push>
+        <Push small primary data-fx-look-done={s.key} onPress={onDone}>Done</Push>
+      </div>
     </div>
   );
 }

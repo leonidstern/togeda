@@ -35,6 +35,8 @@ export const legacyFx = z.array(z.object({
 }));
 
 export const str = z.string();
+/** A device's knobs (Configure): parameter ids. */
+export const knobs = z.array(z.string()).check(z.maxLength(16));
 export const num = finite;
 export const bool = z.boolean();
 export const int = z.int();

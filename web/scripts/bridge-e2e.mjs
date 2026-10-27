@@ -150,6 +150,39 @@ ok("saves the plug-in's settings in the project", await until((args) => {
   return s?.state && atob(s.state).length === 5;
 }, { id: drums, key: gainKey }, 6000));
 
+// Configure (as in Live): pick a device's picture and knobs, saved in the project.
+{
+  const dk = await page.evaluate((id) => __arrange.model.tracks().find((t) => t.id === id).fx[0].key, drums);
+  const card = `[data-fx-slot="${dk}"]`;
+  const look = () => page.evaluate((args) => __arrange.model.tracks().find((t) => t.id === args.id).fx.find((x) => x.key === args.key).look, { id: drums, key: dk });
+  await page.click(`${card} [aria-label^="More for"]`);
+  await page.click('[role=menuitem]:has-text("Configure")');
+  ok("Configure opens on the card", await until((k) => !!document.querySelector(`[data-fx-configure="${k}"]`), dk));
+  // Latency alone
+  if (!(await page.locator(`${card} [data-fx-knob="latency"] input`).isChecked())) await page.click(`${card} [data-fx-knob="latency"]`);
+  if (await page.locator(`${card} [data-fx-knob="gain"] input`).isChecked()) await page.click(`${card} [data-fx-knob="gain"]`);
+  if (SHOTS) {
+    const r = await page.locator(card).boundingBox();
+    await page.screenshot({ path: join(SHOTS, "configure.png"), clip: { x: 0, y: r.y - 44, width: Math.min(1440, Math.max(r.x + r.width + 12, 460)), height: r.height + 52 } });
+  }
+  await page.click(`${card} [data-fx-kind="${dk}"]`);
+  await page.click('[role=option]:has-text("No picture")');
+  await page.click(`${card} [data-fx-look-done="${dk}"]`);
+  const l = await look();
+  ok("Configure saves the picture and knobs in the project", l.kind === "none" && l.knobs?.join() === "latency", JSON.stringify(l));
+  ok("the card shows no picture and only the picked knob", await until((k) => {
+    const c = document.querySelector(`[data-fx-slot="${k}"]`);
+    const ks = [...c.querySelectorAll(".fx-k [aria-label]")];
+    return !c.querySelector(".fx-pic") && ks.length === 1 && /latency/i.test(ks[0].getAttribute("aria-label") ?? "");
+  }, dk));
+  await page.click(`${card} [aria-label^="More for"]`);
+  await page.click('[role=menuitem]:has-text("Configure")');
+  await page.click(`${card} [data-fx-look-reset="${dk}"]`);
+  await page.click(`${card} [data-fx-look-done="${dk}"]`);
+  const back = await look();
+  ok("Automatic goes back to the detected picture and knobs", back.kind === null && back.knobs === null, JSON.stringify(back));
+}
+
 // The Master's plug-ins: the whole mix goes through them.
 await page.click(`.th[data-track="${drums}"] [data-solo]`);
 await page.click(`.th[data-track="master"]`);
