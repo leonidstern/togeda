@@ -28,7 +28,7 @@ time in a 120 BPM song, and changes speed when you change the tempo.
 ## Warp markers
 
 Warp markers pin a moment in the audio to a beat. Double-click the waveform in
-Clip View to add one (it snaps to a nearby hit, shown as a grey tick), drag it
+Clip View to add one (it snaps to a nearby hit, shown as a gray tick), drag it
 to move the audio there, and double-click it to delete it. **Remove all**
 clears them.
 

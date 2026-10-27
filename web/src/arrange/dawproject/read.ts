@@ -570,7 +570,7 @@ export async function buildPlan(project: El, zip: Zip): Promise<Plan> {
       slotOf.set(d, key);
       out.push({ key, plugin, name, vendor: (d.attrs.deviceVendor ?? "").slice(0, 64), format, bypass: deviceOff(d), state: b64 });
     }
-    if (left.length) skip(`${info.name}: ${left.join(", ")} (the source DAW's own devices and instruments don't come across)`);
+    if (left.length) skip(`${info.name}: ${left.join(", ")} (built-in devices and instruments from the other DAW can't be imported)`);
     return out;
   }
 
@@ -618,8 +618,8 @@ export async function buildPlan(project: El, zip: Zip): Promise<Plan> {
       master.volumeDb = volOf(info.channel);
       master.auto = lanesFor(info, t?.auto ?? [], true);
       const fx = info.channel ? devices(info.channel) : [];
-      if (fx.length) skip(`Master: ${fx.map((d) => d.attrs.deviceName || d.attrs.name || d.name).join(", ")} (no plug-ins on the master yet)`);
-      if (panOf(info.channel) !== 0) change("Master pan was left out (the master has no pan).");
+      if (fx.length) skip(`Main: ${fx.map((d) => d.attrs.deviceName || d.attrs.name || d.name).join(", ")} (plug-ins on the Main track don't import yet)`);
+      if (panOf(info.channel) !== 0) change("Main pan was left out (the Main track has no pan).");
       continue;
     }
     if (info.role === "vca") { skip(`${info.name}: VCA fader`); continue; }
@@ -627,7 +627,7 @@ export async function buildPlan(project: El, zip: Zip): Promise<Plan> {
       const fx = info.channel ? devices(info.channel) : [];
       const extras = [fx.length ? plural(fx.length, "plug-in") : "", t?.auto.length ? "automation" : "", panOf(info.channel) ? "pan" : ""].filter(Boolean);
       if (t?.audio.length) skip(`${info.name}: ${plural(t.audio.length, "clip")} on a group track`);
-      change(`Group "${info.name}" was flattened: its tracks come in as plain tracks with its volume${muteOf(info.channel) ? " and mute" : ""} folded in${extras.length ? `; its ${extras.join(", ")} didn't come across` : ""}.`);
+      change(`Group “${info.name}” was flattened: its tracks come in as plain tracks with its volume${muteOf(info.channel) ? " and mute" : ""} folded in${extras.length ? `; its ${extras.join(", ")} didn't come across` : ""}.`);
       continue;
     }
     const isReturn = info.role === "effect";
@@ -692,10 +692,10 @@ export async function buildPlan(project: El, zip: Zip): Promise<Plan> {
       dest = d.channel?.attrs.destination;
     }
   }
-  if (tracks.some((p) => p.auto.length) || master.auto.length) change("Automation is saved with the project; it plays once automation lands in the engine.");
+  if (tracks.some((p) => p.auto.length) || master.auto.length) change("Automation is kept with the project but doesn't play back yet.");
 
   if (midi.length) skip(`MIDI tracks: ${midi.join("; ")}. Bounce them to audio in the source DAW and import again.`);
-  if (missing.size) skip(`Audio stored outside the file: ${[...missing].map((m) => m.split(/[\\/]/).pop()).join(", ")}. Export with "include audio" or import those files separately.`);
+  if (missing.size) skip(`Audio stored outside the file: ${[...missing].map((m) => m.split(/[\\/]/).pop()).join(", ")}. Export again with “Include audio”, or import those files separately.`);
   if (launcher) skip(`Clip launcher (${plural(launcher, "slot or scene", "slots and scenes")})`);
   const warpedBy = new Map<string, number[]>();
   for (const w of warpedRatios) {

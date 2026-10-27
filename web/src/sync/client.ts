@@ -286,7 +286,7 @@ export async function openProject<P extends { colorIdx: number }>(
       inflight.delete(s);
       if (reason === R_UNAUTHORIZED) { syncProblem = "No access to this project"; attempt = 5; changed(); }
       else if (reason === R_MISSING_DEPS) sendOwn(doc.export({ mode: "update", from: VersionVector.decode(body.slice(1)) }), ownCounter());
-      else { syncProblem = `Sync problem (${reason})`; changed(); }
+      else { console.warn("sync rejected", reason); syncProblem = "Not saving: the server refused a change. Reload the page."; changed(); }
     } else if (kind === PRESENCE) {
       presence.apply(body);
     } else if (kind === BLOB) {

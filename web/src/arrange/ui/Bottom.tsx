@@ -80,14 +80,13 @@ function Detail() {
     ? model.track(st.selectedTrack)
     : clip && model.tracks().find((t) => t.id === clip.span.t);
   const color = track ? trackColor(track) : "#98989d";
-  const tpb = model.ticksPerBar();
   const chain = track && bridge.chains.get(track.id);
   const masterFx = st.selectedTrack === "master" ? model.masterTrack() : null;
   const masterChain = masterFx && bridge.chains.get(masterFx.id);
   return (
     <>
       <div className="h-bar flex-none flex items-center gap-3 px-3 border-b border-line bg-head min-w-0">
-        <Seg role="group" aria-label="Detail view">
+        <Seg role="group" aria-label="Detail View">
           {(["clip", "track"] as const).map((v) => (
             <Button key={v} id={`detail-${v}`} aria-pressed={view === v} onPress={() => act.setDetail(v)}
               className={cx("lbl h-seg px-3 rounded-[5px] text-[12px] font-medium", view === v && "bg-sel text-white shadow-[0_1px_1px_rgba(0,0,0,0.3)]")}>
@@ -105,14 +104,14 @@ function Detail() {
         {view === "clip" && !sclip && st.view !== "session" && clip && (
           <>
             <span className="flex items-center gap-[7px] font-medium text-[13px] min-w-0"><span className="size-[9px] rounded-[3px] flex-none" style={{ background: color }} /><span className="truncate">{clip.name}</span></span>
-            <span className="text-text2 text-[12px] whitespace-nowrap">on {track?.name ?? "?"}, bars {Math.floor(clip.span.s / tpb) + 1}–{Math.ceil((clip.span.s + model.lengthTicks(clip)) / tpb - 1e-3)}</span>
+            <span className="text-text2 text-[12px] whitespace-nowrap">on {track?.name ?? "?"}</span>
             <span className="flex-1" />
             <Button className="lbl h-ctl px-2.5 rounded-md text-text2 text-[12px] hover:bg-ctl" onPress={() => commands.find((c) => c.id === "zoom-sel")?.run()}>Zoom to Clip</Button>
           </>
         )}
         {view === "track" && (
           <>
-            {st.selectedTrack === "master" && <span className="flex items-center gap-[7px] font-medium text-[13px] min-w-0"><span className="size-[9px] rounded-[3px] flex-none bg-[#e5e5e7]" /><span className="truncate">Master</span></span>}
+            {st.selectedTrack === "master" && <span className="flex items-center gap-[7px] font-medium text-[13px] min-w-0"><span className="size-[9px] rounded-[3px] flex-none bg-[#e5e5e7]" /><span className="truncate">Main</span></span>}
             {st.selectedTrack === "master" && masterFx && <span className="text-text2 text-[12px] whitespace-nowrap">{masterFx.fx.length} plug-in{masterFx.fx.length === 1 ? "" : "s"}{masterChain ? ` · latency ${((masterChain.latency / 48000) * 1000).toFixed(1)} ms` : ""}</span>}
             {track && <span className="flex items-center gap-[7px] font-medium text-[13px] min-w-0"><span className="size-[9px] rounded-[3px] flex-none" style={{ background: color }} /><span className="truncate">{track.name}</span></span>}
             {track && <span className="text-text2 text-[12px] whitespace-nowrap">{track.fx.length} plug-in{track.fx.length === 1 ? "" : "s"}{chain ? ` · latency ${((chain.latency / 48000) * 1000).toFixed(1)} ms` : ""}</span>}
@@ -141,7 +140,7 @@ function MasterView() {
   const master = model.masterTrack();
   return (
     <div className="flex-1 min-h-0 flex">
-      {master ? <Chain t={master} /> : <div className={emptyCls}>Every track and return plays through the Master.</div>}
+      {master ? <Chain t={master} /> : <div className={emptyCls}>Every track and return plays through the Main track.</div>}
     </div>
   );
 }
@@ -301,8 +300,8 @@ function SessionClipProps({ c }: { c: SessionClip }) {
                 className="w-[64px] h-ctl-sm bg-lane border-0 rounded-[2px] px-2 text-[12px] shadow-[inset_0_0_0_1px_var(--color-seg)] disabled:opacity-40"
                 onSet={(v) => session.setClip(c.id, { len: v })} /> bars
             </span>
-            <span className={label}>Quantise</span>
-            <Select id="sclip-lq" label="Launch quantise" small isDisabled={!edit} className="w-fit" value={c.lq}
+            <span className={label}>Quantize</span>
+            <Select id="sclip-lq" label="Launch Quantize" small isDisabled={!edit} className="w-fit" value={c.lq}
               options={[{ id: "global", label: `Global (${LAUNCH_Q.find((q) => q.v === session.data.launchQ())?.label})` }, ...LAUNCH_Q.map((q) => ({ id: q.v, label: q.label }))]}
               onChange={(v) => session.setClip(c.id, { lq: v })} />
           </div>
@@ -332,12 +331,12 @@ function Mixer() {
       {model.tracks().map((t) => <Strip key={t.id} id={t.id} name={t.name} color={trackColor(t)} db={st.liveVol.get(t.id) ?? t.volumeDb} pan={st.livePan.get(t.id) ?? t.pan} t={t} />)}
       {returns.map((r, i) => <Strip key={r.id} id={r.id} name={`${returnLetter(i)} ${r.name}`} color={trackColor(r)} db={st.liveVol.get(r.id) ?? r.volumeDb} pan={st.livePan.get(r.id) ?? r.pan} t={r} />)}
       {returns.length < MAX_RETURNS && (
-        <Button data-act="add-return" isDisabled={!canEdit()} onPress={act.addReturn} aria-label="New return track"
+        <Button data-act="add-return" isDisabled={!canEdit()} onPress={act.addReturn}
           className="add-return w-[34px] flex-none rounded-[10px] border-0 bg-head/50 text-text3 text-[11px] font-medium [writing-mode:vertical-rl] rotate-180 hover:bg-head disabled:opacity-40">
           + Return
         </Button>
       )}
-      <Strip id="master" name="Master" color="#e5e5e7" db={st.liveVol.get("master") ?? model.master().volumeDb} pan={null} />
+      <Strip id="master" name="Main" color="#e5e5e7" db={st.liveVol.get("master") ?? model.master().volumeDb} pan={null} />
     </>
   );
 }
@@ -371,8 +370,8 @@ function Strip({ id, name, color, db, pan, t }: { id: string; name: string; colo
       {!t && <div className="h-[18px] flex-none" aria-hidden="true" />}
       {t && (
         <div className="flex gap-[3px]">
-          <ToggleButton className={cx(tb, "mute data-selected:bg-yellow data-selected:text-ink")} data-mute={id} isSelected={t.mute} onChange={() => act.mute(id)}><span className="lbl">M</span></ToggleButton>
-          <ToggleButton className={cx(tb, "solo data-selected:bg-accent data-selected:text-white")} data-solo={id} isSelected={st.solo.has(id)} onChange={() => act.solo(id)}><span className="lbl">S</span></ToggleButton>
+          <ToggleButton className={cx(tb, "mute data-selected:bg-yellow data-selected:text-ink")} data-mute={id} aria-label={`Mute ${name}`} isSelected={t.mute} onChange={() => act.mute(id)}><span className="lbl">M</span></ToggleButton>
+          <ToggleButton className={cx(tb, "solo data-selected:bg-accent data-selected:text-white")} data-solo={id} aria-label={`Solo ${name}`} isSelected={st.solo.has(id)} onChange={() => act.solo(id)}><span className="lbl">S</span></ToggleButton>
         </div>
       )}
     </div>

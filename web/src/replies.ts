@@ -59,6 +59,6 @@ export const blobFrame = z.object({
 /** Parses a reply, or throws with what didn't match. */
 export function checked<S extends z.ZodMiniType>(schema: S, value: unknown, what: string): z.output<S> {
   const r = schema.safeParse(value);
-  if (!r.success) throw new Error(`${what}: the server's reply didn't have the expected shape (${z.prettifyError(r.error)})`);
+  if (!r.success) { console.warn(what, z.prettifyError(r.error)); throw new Error("Togeda's server sent something unexpected. Reload the page."); }
   return r.data;
 }

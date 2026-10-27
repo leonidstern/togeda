@@ -58,8 +58,8 @@ function MasterRow({ r }: { r: Row }) {
       data-track="master" onClick={(e) => { if (!(e.target as HTMLElement).closest("button, input, [role=slider]")) act.selectTrack("master"); }}>
       <div className={strip} style={{ background: "#e5e5e7" }} />
       <div className="body flex-1 min-w-0 px-2 py-1.5 flex flex-row items-center gap-2">
-        <span className="name text-[12px] font-medium whitespace-nowrap overflow-hidden text-ellipsis flex-1">Master</span>
-        <VolumeBox id="master" db={db} name="Master" at="h" className="!h-[18px] !w-10 flex-none" />
+        <span className="name text-[12px] font-medium whitespace-nowrap overflow-hidden text-ellipsis flex-1">Main</span>
+        <VolumeBox id="master" db={db} name="Main" at="h" className="!h-[18px] !w-10 flex-none" />
       </div>
       <Meter id="master" className="w-[5px] my-[5px] mr-1.5 flex-none" />
     </div>
@@ -189,7 +189,7 @@ function TrackRow({ r, t, grab, dragging }: { r: Row; t: Track; grab: Grab; drag
         <div className="flex items-center gap-1">
           {t.lanes.length > 0 && (
             <Button className="fold size-4 border-0 p-0 bg-transparent text-text2 grid place-items-center" data-fold={t.id}
-              aria-expanded={!folded} aria-label="Show takes" onPress={() => act.fold(t.id)}>
+              aria-expanded={!folded} aria-label={folded ? "Show takes" : "Hide takes"} onPress={() => act.fold(t.id)}>
               <Icon name="chevron" className={cx("transition-transform duration-150", folded && "-rotate-90")} />
             </Button>
           )}
@@ -201,7 +201,7 @@ function TrackRow({ r, t, grab, dragging }: { r: Row; t: Track; grab: Grab; drag
           {t.fx.length > 0 && (
             <Button className={cx("chip fx text-[10px] rounded-lg px-1.5 py-px whitespace-nowrap border-0 text-text",
               app.fxTrouble(t) ? "warn bg-[color-mix(in_srgb,var(--color-yellow)_35%,var(--color-ctl))]" : "bg-ctl")}
-              data-fxopen={t.id} aria-label="Plug-ins" onPress={() => act.openFx(t.id)}>FX {t.fx.length}</Button>
+              data-fxopen={t.id} aria-label={`${t.fx.length} plug-in${t.fx.length === 1 ? "" : "s"} on ${t.name}`} onPress={() => act.openFx(t.id)}>FX {t.fx.length}</Button>
           )}
           <span className="flex-1" />
           {/* Live's compact controls, as in the Session mixer: the track number turns it on and off (mute), S solos. */}
@@ -217,7 +217,7 @@ function TrackRow({ r, t, grab, dragging }: { r: Row; t: Track; grab: Grab; drag
             {RECORDING && fromName && <span className={cx(chip, "from")} data-from-tag={t.id} data-info={`Records from ${fromName}`}>← {fromName}</span>}
             {toName && <span className={cx(chip, "to")} data-to-tag={t.id} data-info={`Plays into ${toName}`}>→ {toName}</span>}
             {route?.problem === "loop" && <span className={cx(chip, "loop text-red")} data-to-tag={t.id}
-              data-info="Its Audio To would make a loop, so it plays to the Master">Loop</span>}
+              data-info="Audio To would make a feedback loop, so this track plays to the Main track.">Loop</span>}
             <span className="flex-1" />
             {/* Volume and pan under the track number and S, as in Live. */}
             <VolumeBox id={t.id} db={db} name={t.name} at="h" className="!h-[18px] !w-10 flex-none" />

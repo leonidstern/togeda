@@ -18,7 +18,7 @@ no returns.
 ## Routing
 
 The **Out** pop-up at the top of a mixer strip sends a track to another track
-or a return instead of the Master, for example to put several tracks through one
+or a return instead of the Main track, for example to put several tracks through one
 plug-in. Solo keeps the path open, as in Ableton Live.
 
 ## Plug-ins and racks
@@ -39,15 +39,15 @@ cards with knobs, left to right.
   it to a macro. One macro can turn several controls at once. **Rand** sets
   the macros at random. **Cmd+Shift+G** ungroups.
 
-Select the **Master** track (the last header) for its Track View: plug-ins
+Select the **Main** track (the last header) for its Track View: plug-ins
 there, such as a compressor or limiter, work on the whole mix. Exports don't
-include the Master's plug-ins yet.
+include the Main track's plug-ins yet.
 
 Plug-ins need Togeda Bridge on each listener's computer; without it, a track
 plays dry.
 
 ## Audio settings
 
-The gauge button in the toolbar opens the **Audio** menu: output latency
+**Audio** in the toolbar opens the Audio menu: output latency
 (**Low** or **Safe**), dropouts and your device's sample rate. Togeda moves to
 Safe by itself if Low keeps dropping out.

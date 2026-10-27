@@ -29,7 +29,7 @@ export function SignIn({ backTo = "here" }: { backTo?: string }) {
       }}>
         <input className={cx(fieldClass, "!h-ctl-lg")} id="email" type="email" placeholder="name@example.com" aria-label="Email" required autoComplete="email"
           value={email} onChange={(e) => setEmail(e.target.value)} />
-        <Push primary type="submit" className="!h-ctl-lg">Email Me a Sign-in Link</Push>
+        <Push primary type="submit" className="!h-ctl-lg">Email Me a Sign-In Link</Push>
       </form>
       <p className={cx("msg m-0", msg.err ? "text-red" : "text-text2")} role="status" id="msg">{msg.text}</p>
     </section>

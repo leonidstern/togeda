@@ -19,8 +19,8 @@ export function TrackIO({ t }: { t: Track }) {
   const others = model.allTracks().filter((x) => x.id !== t.id);
   const from = t.input && others.some((x) => x.id === t.input) ? t.input : "";
   const warn = route?.problem === "loop"
-    ? `${model.track(route.wanted)?.name ?? "That track"} would make a loop, so ${t.name} plays to the Master.`
-    : route?.problem === "missing" ? "The track it played into was deleted, so it plays to the Master." : "";
+    ? `${model.track(route.wanted)?.name ?? "That track"} would make a loop, so ${t.name} plays to the Main track.`
+    : route?.problem === "missing" ? "The track it played into was deleted, so it plays to the Main track." : "";
   return (
     <div className="io w-full flex flex-col gap-[3px]" role="group" aria-label={`Input and output of ${t.name}`}>
       {RECORDING && <div className="flex items-center gap-1">
@@ -33,7 +33,7 @@ export function TrackIO({ t }: { t: Track }) {
         <span className={lbl}>Out</span>
         <Select small className="flex-1" data-audio-to={t.id} label={`Audio To for ${t.name}`} value={route?.to ?? ""} isDisabled={!canEdit()}
           invalid={!!warn} onChange={(v) => act.audioTo(t.id, v || null)}
-          options={[{ id: "", label: "Master" }, ...others.map((x) => ({ id: x.id, label: x.name, disabled: !model.canRoute(t.id, x.id, routes) }))]} />
+          options={[{ id: "", label: "Main" }, ...others.map((x) => ({ id: x.id, label: x.name, disabled: !model.canRoute(t.id, x.id, routes) }))]} />
       </div>
     </div>
   );

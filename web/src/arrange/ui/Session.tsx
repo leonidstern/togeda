@@ -68,7 +68,7 @@ export function BackToArrangement({ className }: { className?: string }) {
 export function LaunchQuantize() {
   const { st, session, canEdit } = useApp();
   if (st.view !== "session") return null;
-  return <Select id="launch-q" className="flex-none" label="Launch quantise" value={session.data.launchQ()} isDisabled={!canEdit()}
+  return <Select id="launch-q" className="flex-none" label="Launch Quantize" value={session.data.launchQ()} isDisabled={!canEdit()}
     onChange={session.setLaunchQ} options={LAUNCH_Q.map((q) => ({ id: q.v, label: q.label }))}
     prefix={<span className="lbl text-text2">Launch</span>} />;
 }
@@ -180,7 +180,7 @@ function EmptyHint() {
   const { session, canEdit } = useApp();
   return (
     <div className="px-2 pt-4 flex flex-col items-start gap-2.5 text-text2 max-w-[560px]">
-      <p className="m-0">No scenes yet. Drop audio from the left panel on a slot, or make a scene for each section of the song.</p>
+      <p className="m-0">No scenes yet. Drop audio from the Browser onto a slot, or make scenes from the song's sections.</p>
       <Push id="scenes-from-sections" isDisabled={!canEdit()} onPress={session.fromSections}>Make Scenes from Sections</Push>
     </div>
   );

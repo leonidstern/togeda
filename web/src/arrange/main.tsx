@@ -34,7 +34,7 @@ import { fadesOf } from "./ui/ClipEditor";
 import { BridgeClient } from "./bridge/client";
 import { createPluginPanel } from "./bridge/panel";
 import { App } from "./ui/App";
-import { isMac, keyLabel, matches, type Command } from "./keys";
+import { ALT, isMac, keyLabel, matches, RIGHT_CLICK, type Command } from "./keys";
 import type { Ctx, LocalState, MenuEntry, Presence } from "./ui/ctx";
 import { fmtBars, meterPct } from "./values";
 import { info } from "./info";
@@ -284,7 +284,7 @@ const ctx: Ctx = {
     addReturn,
     audioTo(track, to) {
       if (!canEdit()) return;
-      if (to !== null && !model.canRoute(track, to)) { toast("That would make a loop, so it isn't allowed."); return; }
+      if (to !== null && !model.canRoute(track, to)) { toast("That would make a feedback loop, so Audio To stays as it was."); return; }
       model.setAudioTo(track, to);
     },
     audioFrom(track, from) { if (canEdit() && from !== track) model.setAudioFrom(track, from); },
@@ -489,12 +489,12 @@ function audioState(blob: string | null): string {
   const s = media.state(blob);
   const here = media.get(blob) ? "on this device" : media.wave(blob) ? "loading" : "";
   switch (s?.state) {
-    case "local": return "Saved on this device, upload waiting";
+    case "local": return "On this device, waiting to upload";
     case "uploading": return `Uploading ${Math.round((s.progress ?? 0) * 100)}%`;
     case "verifying": return "Checking upload";
     case "ready": return here === "on this device" ? "Ready" : "Downloading";
     case "waiting": return s.holderName ? `Waiting for audio from ${s.holderName}` : "Waiting for audio";
-    case "failed": return `Upload failed${s.error ? `: ${s.error}` : ""}. It retries when you are online.`;
+    case "failed": return "Upload failed. Togeda retries when you're online.";
     case "invalid": return "Not a readable audio file";
     default: return here ? `Audio ${here}` : "Waiting for audio";
   }
@@ -654,11 +654,11 @@ sync.onChange((w) => {
 // The engine's reasons (engine/src/media/decode.cpp) in plain words, with the formats it reads (I3).
 const FORMATS = "WAV, AIFF, FLAC, MP3, OGG or M4A";
 const importReason = (error: string) =>
-  /quota|storage/i.test(error) ? "this browser has no more storage space for audio"
-  : error === "unsupported format" ? `it isn't a ${FORMATS} file, or it's damaged`
+  /quota|storage/i.test(error) ? "this browser is out of storage. Delete unused files in Project Audio, or free disk space"
+  : error === "unsupported format" ? `Togeda can't read this file. Use ${FORMATS}`
   : /corrupt/.test(error) ? "the file is damaged, or its audio is encoded in a way Togeda can't read"
   : /rate or channel/.test(error) ? "its sample rate or number of channels isn't supported"
-  : /2 GB/.test(error) ? "it's larger than 2 GB"
+  : /2 GB/.test(error) ? "it's over 2 GB, the largest file Togeda takes. Split it into shorter files"
   : error;
 media.onImportFailed((name, error) => toast(`Couldn't add ${name}: ${importReason(error)}`));
 media.onReady((hash) => {
@@ -737,7 +737,7 @@ let recorder: ScratchRecorder | null = null;
 function toast(text: string) { toastListeners.forEach((f) => f(text)); }
 // A latency change replaces the AudioContext: the microphone opens again on the next take.
 // The engine heap (2 GB, ENG-69) holds every decoded source whole until streaming from disk lands.
-engine.onMemoryFull(() => toast("Out of audio memory, so some clips won't play. The browser engine holds about 2 GB of decoded audio for now."));
+engine.onMemoryFull(() => toast("Out of audio memory: some clips won't play. Togeda holds about 2 GB of audio at a time for now; remove long files you don't need."));
 engine.onChange(() => { if (recorder && !rec.on) { recorder.closeInput(); recorder = null; } ui.bump(); });
 setInterval(() => {
   if (engine.checkDropouts(rec.on)) toast("Audio dropped out at low latency, so it switched to Safe. Change it in the Audio menu.");
@@ -958,9 +958,9 @@ function describeEdit(a: ReturnType<typeof editSnapshot>, b: ReturnType<typeof e
     return ids.length === 1 ? `${JSON.parse(y.get(ids[0])!).name} ${verbs}` : `${ids.length} ${words.$}: ${verbs}`;
   };
   const parts: string[] = [];
-  if (t.added) parts.push(`${count(t.added, "track")} back`);
+  if (t.added) parts.push(`${count(t.added, "track")} restored`);
   if (t.removed) parts.push(`${count(t.removed, "track")} removed`);
-  if (c.added) parts.push(`${count(c.added, "clip")} back`);
+  if (c.added) parts.push(`${count(c.added, "clip")} restored`);
   if (c.removed) parts.push(`${count(c.removed, "clip")} removed`);
   if (c.changed) parts.push(what(a.clips, b.clips, { $: "clips", span: "span", name: "renamed", gainDb: "gain changed", fades: "fades changed",
     warp: "warp changed", wb: "warp changed", wm: "warp markers changed", lane: "moved to another take", ch: "channel changed" }));
@@ -1344,7 +1344,7 @@ function dragText(): string {
     case "clips": {
       const p = d.preview.get(d.primary);
       if (!p || !d.moved) return "";
-      if (d.mode === "move") return `${d.copy ? "Copy" : "Move"} to ${fmtPos(p.s)}${shiftFree}${d.copy ? "" : " · Alt: copy"}`;
+      if (d.mode === "move") return `${d.copy ? "Copy" : "Move"} to ${fmtPos(p.s)}${shiftFree}${d.copy ? "" : ` · ${ALT}: copy`}`;
       const pc = model.clips().find((x) => x.id === d.primary);
       return d.mode === "left" ? `Clip starts at ${fmtPos(p.s)}${shiftFree}` : `Clip ends at ${fmtPos(p.s + (pc ? model.srcToTicks(pc, p.n) : model.framesToTicks(p.n)))}${shiftFree}`;
     }
@@ -1359,14 +1359,14 @@ function dragText(): string {
     }
     case "loop": return st.loop.e > st.loop.s ? `Loop from ${fmtPos(st.loop.s)}, ${fmtBars(st.loop.e - st.loop.s, tpb, beat, true)} long` : "";
     case "zoom": return "Zoom: drag up or down · scroll: drag sideways";
-    case "height": return `Track height: ${Math.round(d.last)} px · Alt: every track`;
+    case "height": return `Track height: ${Math.round(d.last)} px · ${ALT}: every track`;
     case "marquee": return `${st.selection.length} selected · Shift: add to the selection`;
     default: return "";
   }
 }
 function hoverText(h: Hit, x: number, y: number): string {
   const edit = canEdit();
-  if (heightEdge(y)) return "Track edge: drag to resize the track · double-click: standard height (Alt: every track)";
+  if (heightEdge(y)) return `Track edge: drag to resize · double-click: standard height · ${ALT}: every track`;
   if (h.area === "markers") return edit ? "Sections: double-click to add a section · double-click a name to rename it" : "Sections";
   if (h.area === "bars") return "Bar numbers: drag up or down to zoom, sideways to scroll · click: move the playhead · double-click: fit the song";
   if (h.area === "play") {
@@ -1387,7 +1387,7 @@ function hoverText(h: Hit, x: number, y: number): string {
     case "fade-in": return "Fade in: drag to change its length";
     case "fade-out": return "Fade out: drag to change its length";
     case "curve-in": case "curve-out": return "Fade curve: drag up or down to bend it · double-click: straight";
-    default: return `${where} · drag to move · Alt-drag: copy · right-click for more`;
+    default: return `${where} · drag to move · ${ALT}-drag to copy · ${RIGHT_CLICK} for more`;
   }
 }
 canvasEl.addEventListener("pointermove", (ev) => {
@@ -1739,7 +1739,7 @@ commands.push(
   { id: "track-down", label: "Select Track Below", group: "Tracks", keys: ["ArrowDown"], run: () => selectTrackBy(1), viewer: true },
   { id: "solo", label: "Solo Selected Track", group: "Tracks", keys: ["S"], run: () => { const t = selected(); if (t) toggleSolo(t.id); }, viewer: true },
   { id: "fold", label: "Show or Hide Takes", group: "Tracks", keys: ["U"], run: () => { const t = selected(); if (t) ctx.act.fold(t.id); }, viewer: true },
-  { id: "mixer", label: "Mixer", group: "Tracks", keys: ["Alt+M"], run: () => ctx.act.toggleMixer(), viewer: true },
+  { id: "mixer", label: "Show or Hide Mixer", group: "View", keys: ["Alt+M"], run: () => ctx.act.toggleMixer(), viewer: true },
   { id: "view", label: "Arrangement or Session View", group: "View", keys: ["Tab"], run: () => setView(st.view === "session" ? "arrange" : "session"), viewer: true },
   { id: "detail", label: "Clip View or Track View", group: "View", keys: ["Shift+Tab"], run: () => ctx.act.setDetail(st.fx && !st.mixer ? "clip" : "track"), viewer: true },
 
@@ -1941,7 +1941,7 @@ function ioMenu(id: string, ro: boolean): MenuEntry[] {
   const others = model.allTracks().filter((x) => x.id !== id);
   return [
     { id: "audio-to", label: "Audio To", items: [
-      { id: "to-master", label: "Master", checked: to === null, disabled: ro, run: () => ctx.act.audioTo(id, null) },
+      { id: "to-master", label: "Main", checked: to === null, disabled: ro, run: () => ctx.act.audioTo(id, null) },
       ...(others.length ? ["-" as const] : []),
       ...others.map((x) => ({ id: `to-${x.id}`, label: x.name, checked: to === x.id,
         disabled: ro || !model.canRoute(id, x.id, routes), run: () => ctx.act.audioTo(id, x.id) })),
@@ -1959,23 +1959,23 @@ function trackMenu(id: string): MenuEntry[] {
   if (!t) return [];
   const ro = !canEdit();
   if (t.kind === "return") return [
-    { id: "rename-track", label: "Rename Return Track", disabled: ro, run: () => { st.renaming = id; ui.bump(); } },
+    { id: "rename-track", label: "Rename Return Track…", disabled: ro, run: () => { st.renaming = id; ui.bump(); } },
     "-",
     { id: "mute", label: "Mute", checked: t.mute, disabled: ro, run: () => toggleMute(id) },
     { id: "solo", label: "Solo", checked: st.solo.has(id), run: () => toggleSolo(id) },
     "-",
-    { id: "plugins", label: "Plug-ins…", run: () => ctx.act.openFx(id) },
+    { id: "plugins", label: "Show Plug-ins", run: () => ctx.act.openFx(id) },
     "-",
     cmd("new-return"),
     { id: "delete-track", label: "Delete Return Track", danger: true, disabled: ro, run: () => {
       model.deleteTrack(id);
       if (st.selectedTrack === id) st.selectedTrack = null;
-      toast(`Deleted ${t.name}. ${isMac ? "Cmd" : "Ctrl"}+Z brings it back.`);
+      toast(`Deleted ${t.name}. ${keyLabel("Mod+Z")} brings it back.`);
     } },
   ];
   return [
-    { id: "rename-track", label: "Rename Track", disabled: ro, run: () => { st.renaming = id; ui.bump(); } },
-    { id: "color", label: "Colour", items: TRACK.map((c, i) => ({
+    { id: "rename-track", label: "Rename Track…", disabled: ro, run: () => { st.renaming = id; ui.bump(); } },
+    { id: "color", label: "Color", items: TRACK.map((c, i) => ({
       id: `color-${i}`, label: COLOR_NAMES[i], swatch: c, checked: ((t.color % 12) + 12) % 12 === i, disabled: ro,
       run: () => model.setTrack(id, { color: i }),
     })) },
@@ -1987,14 +1987,14 @@ function trackMenu(id: string): MenuEntry[] {
     ...(t.lanes.length ? [{ id: "fold", label: st.folded.has(id) ? "Show Takes" : "Hide Takes", keys: keyLabel("U"), run: () => ctx.act.fold(id) }] : []),
     "-",
     { id: "track-clips", label: "Select All Clips on Track", run: () => select(scene.clips.filter((c) => c.editable && rows[c.row]?.trackId === id).map((c) => c.key)) },
-    { id: "plugins", label: "Plug-ins…", run: () => ctx.act.openFx(id) },
+    { id: "plugins", label: "Show Plug-ins", run: () => ctx.act.openFx(id) },
     "-",
     cmd("new-track"),
     cmd("new-return"),
     { id: "delete-track", label: "Delete Track", danger: true, disabled: ro, run: () => {
       model.deleteTrack(id);
       if (st.selectedTrack === id) st.selectedTrack = null;
-      toast(`Deleted ${t.name}. ${isMac ? "Cmd" : "Ctrl"}+Z brings it back.`);
+      toast(`Deleted ${t.name}. ${keyLabel("Mod+Z")} brings it back.`);
     } },
   ];
 }
@@ -2190,7 +2190,7 @@ function setWarpParts(id: string, patch: Partial<Pick<Warp, "transpose" | "forma
 
 /** A .dawproject (./dawproject/): its tracks join this project as one undo step; a report sheet follows. */
 async function importProjectFile(file: File) {
-  if (importing) { toast("Another import is still running"); return; }
+  if (importing) { toast("Another import is still running. Try again when it finishes."); return; }
   importing = true;
   try {
     importReport = await importDawproject(file, {
@@ -2202,7 +2202,11 @@ async function importProjectFile(file: File) {
     });
     toast(`Imported ${file.name}`);
   } catch (e) {
-    toast(`Couldn't import ${file.name}: ${e instanceof Error ? e.message : e}`);
+    // ZIP and XML details mean nothing to a musician: they go to the console.
+    const why = e instanceof Error ? e.message : String(e);
+    console.warn("dawproject import", why);
+    toast(`Couldn't import ${file.name}: ${/zip|xml|archive|offset|unclosed|</i.test(why)
+      ? "the file is damaged or isn't a DAWproject file. Export it again from your DAW." : why}`);
   } finally {
     importing = false;
     invalidate();
@@ -2322,7 +2326,7 @@ async function addItem(type: string, data: string, track: string | null, tick: n
   const at = tick;
   if (type === DRAG.blob) {
     const a = media.get(data);
-    if (!a) { toast("That audio is still loading"); return; }
+    if (!a) { toast("That audio is still loading. Try again in a moment."); return; }
     // After a reload media has no name for it: the panel's title, else a clip's (C6).
     const name = media.name(data) || title || model.clips().find((c) => c.blob === data)?.name || "Audio";
     placeAudio([{ hash: data, frames: a.frames, name }], track, at);
@@ -2392,7 +2396,7 @@ async function refreshLibrary() {
 
 async function saveFile(hash: string) {
   const o = await media.original(hash).catch(() => null);
-  if (!o) { toast("That file isn't on this computer or the server yet"); return; }
+  if (!o) { toast("That file hasn't finished uploading from its owner's computer yet."); return; }
   saveBlob(o.blob, o.name);
 }
 function saveClip(c: Clip) {

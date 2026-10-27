@@ -20,6 +20,7 @@ import { askConfirm, askText } from "../ui/ask";
 import { signal } from "../ui/store";
 import type { Row, View } from "./canvas";
 import { Model } from "./model";
+import { keyLabel } from "./keys";
 
 export type Anchor = { k: "clip"; clip: string; dt: number } | { k: "time"; s: number; e: number | null; track: string | null };
 export type Reply = { id: string; author: string; at: number; body: string; deleted: unknown };
@@ -311,7 +312,7 @@ export async function mountCollab(h: CollabHooks) {
     try {
       await api(`/v1/projects/${project}/versions`, { method: "POST", body: { name, kind: "named" }, project });
       h.toast(`Saved version “${name}”.`);
-    } catch (e) { h.toast(`Could not save the version: ${String(e)}`); }
+    } catch (e) { console.warn(e); h.toast("Couldn't save the version. Check your connection and try again."); }
     await loadVersions();
   }
 
@@ -332,7 +333,7 @@ export async function mountCollab(h: CollabHooks) {
       await api(`/v1/projects/${project}/restore-lock`, { method: "POST", project });
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) h.toast(`${String(e.body.by ?? "Someone")} is restoring a version. Try again in a moment.`);
-      else h.toast(`Could not restore: ${String(e)}`);
+      else { console.warn(e); h.toast("Couldn't restore the version. Check your connection and try again."); }
       return;
     }
     try {
@@ -345,9 +346,10 @@ export async function mountCollab(h: CollabHooks) {
       await settle();
       await api(`/v1/projects/${project}/versions`, { method: "POST", body: { kind: "restore", name: `Restored ${when}` }, project });
       sync.setPresence({ restored: { id, at: v.at, n: Date.now() } });
-      h.toast(`Restored the version from ${when}. Press ${navigator.platform.startsWith("Mac") ? "Cmd" : "Ctrl"}+Z to undo.`);
+      h.toast(`Restored the version from ${when}. ${keyLabel("Mod+Z")} undoes it.`);
     } catch (e) {
-      h.toast(`Could not restore: ${String(e)}`);
+      console.warn(e);
+      h.toast("Couldn't restore the version. Check your connection and try again.");
     } finally {
       await api(`/v1/projects/${project}/restore-lock`, { method: "DELETE", project }).catch(() => {});
       void loadVersions();

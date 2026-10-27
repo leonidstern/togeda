@@ -235,7 +235,7 @@ export class Model {
       const id = this.masterId();
       const n = id ? this.node(id) : undefined;
       if (!id || !n) return [];
-      return [{ id, kind: "return" as const, name: "Master", color: 0, volumeDb: this.master().volumeDb, pan: 0, mute: false,
+      return [{ id, kind: "return" as const, name: "Main", color: 0, volumeDb: this.master().volumeDb, pan: 0, mute: false,
         lanes: [], comp: {}, fx: readFx(n.data), racks: readRacks(n.data), sends: {}, out: null, input: null }];
     })[0] ?? null;
   }

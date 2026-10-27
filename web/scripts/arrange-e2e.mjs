@@ -286,7 +286,7 @@ if (withMedia) {
     take.channels === 2 && take.loud > 0.01 && take.secs > 2.3, JSON.stringify(take));
   await A.page.evaluate((id) => __arrange.model.deleteTrack(id), resample); // the export checks below expect the demo tracks
 }
-await pick(A.page, `[data-audio-to="${bassT}"]`, "Master");
+await pick(A.page, `[data-audio-to="${bassT}"]`, "Main");
 await until(B, (b) => __arrange.model.routes().get(b)?.to === null, bassT, 15000);
 await A.page.click("#mixer-toggle");
 
@@ -350,7 +350,7 @@ async function exportOnce(kind) {
   ok("24-bit PCM at 48 kHz", infos.every((i) => i.rate === 48000 && ((i.code === 1 && i.bits === 24) || (i.code === 3 && i.bits === 32))));
   const info = files.get("Session info.txt").toString("utf8");
   if (SHOTS) await writeFile(`${SHOTS}/Session info.txt`, info);
-  ok("Session info lists tempo, loudness, tracks and notes", /120 BPM, 4\/4/.test(info) && /Integrated: +-?\d+\.\d LUFS/.test(info) && /Vocals are comped/.test(info) && /Pan law/.test(info) && /Sends and returns/.test(info) && /Drums\.wav: A \+?0\.0 dB pre/.test(info), "");
+  ok("Session info lists tempo, loudness, tracks and notes", /120 BPM, 4\/4/.test(info) && /Integrated: +[-−]?\d+\.\d LUFS/.test(info) && /Vocals are comped/.test(info) && /Pan law/.test(info) && /Sends and returns/.test(info) && /Drums\.wav: A \+?0\.0 dB pre/.test(info), "");
   console.log(`stems export: ${(file.length / 1e6).toFixed(1)} MB in ${Date.now() - t0} ms; mix ${summary.loudness.lufs.toFixed(1)} LUFS, TP ${summary.loudness.truePeak.toFixed(1)} dBTP`);
   const mix = await exportOnce("mix");
   const mi = wavInfo(mix.file);

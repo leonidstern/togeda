@@ -161,10 +161,10 @@ export async function render(ctx: ExportContext, opts: ExportOptions,
     if (signal.aborted) throw new Error("cancelled");
     m = ctx.engine.prepareExport(ctx.model, ctx.media);
   }
-  if (!m) throw new Error("The audio engine has not loaded.");
+  if (!m) throw new Error("Audio isn't ready yet. Try again in a moment.");
   const frames = m._daw_export_length();
   if (frames <= 0) throw new Error("There is no audio to export.");
-  if (frames > 0xffffffff / 8) throw new Error("The song is too long for one WAV file.");
+  if (frames > 0xffffffff / 8) throw new Error("The song is too long for one WAV file (4 GB). Export stems or a shorter loop.");
 
   const tracks = ctx.model.allTracks();
   const names = stemNames(tracks);
@@ -233,7 +233,7 @@ export async function render(ctx: ExportContext, opts: ExportOptions,
 
 // ---------- Session info.txt (review item 13) ----------
 
-export const fmtDb = (v: number, unit: string) => (Number.isFinite(v) ? `${v > 0 ? "+" : ""}${v.toFixed(1)} ${unit}` : `-inf ${unit}`);
+export const fmtDb = (v: number, unit: string) => (Number.isFinite(v) ? `${v > 0 ? "+" : ""}${v.toFixed(1).replace("-", "−")} ${unit}` : `−∞ ${unit}`);
 function clock(seconds: number): string {
   const m = Math.floor(seconds / 60);
   return `${m}:${(seconds - m * 60).toFixed(3).padStart(6, "0")}`;
@@ -267,7 +267,7 @@ export function sessionInfo(ctx: ExportContext, opts: ExportOptions, files: Rend
   row("Bit depth", opts.format === "int24" ? "24-bit integer WAV, no dither" : "32-bit float WAV");
   row("Processing", "none: no limiter, no normalising, no master effects");
   row("Stem mode", opts.mode === "mixing" ? "For mixing (pre-fader, pre-pan, unity gain)" : "As heard (post-fader, post-pan, master fader, stereo)");
-  row("Pan law", "balance: 0 dB at centre, the far side fades out (applies to as-heard stems and the mix)");
+  row("Pan law", "balance (0 dB at center; the far side fades out; applies to as-heard stems and the mix)");
   row("Start", "bar 1 (0:00.000) for every file");
   row("Length", `${clock(frames / RATE)} (${frames} samples) for every file`);
 
@@ -288,18 +288,18 @@ export function sessionInfo(ctx: ExportContext, opts: ExportOptions, files: Rend
     const ch = f ? (f.channels === 1 ? "mono" : "stereo") : "-";
     L.push(`${(f ? f.name : names.get(t.id)!).padEnd(width)}  ${ch.padEnd(6)}  ${fmtDb(t.volumeDb, "dB").padStart(9)}  ${fmtPan(t.pan).padEnd(4)}  ${status.padEnd(9)}  ${f ? fmtDb(f.peakDb, "dBFS") : "-"}`);
   }
-  L.push(`Master fader: ${fmtDb(model.master().volumeDb, "dB")}` + (opts.mode === "mixing" ? " (in the reference mix only)" : ""));
+  L.push(`Main fader: ${fmtDb(model.master().volumeDb, "dB")}` + (opts.mode === "mixing" ? " (in the reference mix only)" : ""));
   const routes = [...model.routes()].filter(([, r]) => r.to);
   if (routes.length) {
-    h("Audio To");
+    h("Routing");
     L.push(opts.mode === "heard"
       ? "These tracks play into another track; that track's stem includes them, so the stems add up to the mix."
       : "These tracks play into another track in the mix. Their stems are their own clips only.");
     for (const [id, r] of routes) L.push(`${names.get(id)!} -> ${names.get(r.to!)!}`);
   }
   if (model.masterTrack()?.fx.length) {
-    h("Master");
-    L.push("The Master's plug-ins are not in exports yet, so the mix exports without them.");
+    h("Main");
+    L.push("The Main track's plug-ins are not in exports yet, so the mix exports without them.");
   }
   const returns = model.returns();
   if (returns.length) {
@@ -315,7 +315,7 @@ export function sessionInfo(ctx: ExportContext, opts: ExportOptions, files: Rend
     }
   }
 
-  h("Markers");
+  h("Sections");
   const ms = model.markers();
   if (!ms.length) L.push("None.");
   for (const mk of ms) L.push(`Bar ${String(Math.floor(mk.tick / model.ticksPerBar()) + 1).padEnd(5)} ${clock(tickTime(mk.tick))}  ${mk.name}`);
@@ -329,10 +329,10 @@ export function sessionInfo(ctx: ExportContext, opts: ExportOptions, files: Rend
   const warn: string[] = [];
   for (const f of files) {
     if (f.gainDb) warn.push(`${f.name}: turned down ${Math.abs(f.gainDb).toFixed(1)} dB at export to avoid clipping.`);
-    if (f.overs && opts.format === "int24") warn.push(`${f.name}: CLIPPED, ${f.overs} samples at full scale (peak ${fmtDb(f.peakDb, "dBFS")} before clipping).`);
-    else if (f.overs) warn.push(`${f.name}: ${f.overs} samples above 0 dBFS, kept in the float file.`);
+    if (f.overs && opts.format === "int24") warn.push(`${f.name}: CLIPPED, ${f.overs.toLocaleString("en-US")} samples at full scale (peak ${fmtDb(f.peakDb, "dBFS")} before clipping).`);
+    else if (f.overs) warn.push(`${f.name}: ${f.overs.toLocaleString("en-US")} samples above 0 dBFS, kept in the float file.`);
   }
-  for (const g of missing) warn.push(`Missing audio, exported as silence: "${g.clip}" on ${g.track} at bar ${g.bar}.`);
+  for (const g of missing) warn.push(`Missing audio, exported as silence: “${g.clip}” on ${g.track} at bar ${g.bar}.`);
   L.push(...(warn.length ? warn : ["None."]));
   return L.join("\r\n") + "\r\n";
 }

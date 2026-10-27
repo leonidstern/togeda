@@ -27,7 +27,7 @@ Me** and **Trash**.
 ## The project window
 
 - **Toolbar** (top): **‹ Projects** shows your other projects; transport, tempo, time
-  signature, loop and Snap; who else is here; **Plug-ins** (Track View),
+  signature, loop and Snap; who else is here; **Audio**; **Track View**,
   **Mixer**, **Comments**, **History**, **Share**, **Export…** and **Import…**.
   In a narrow window the buttons on the right move into a **More** menu.
 - **Browser** (left): Projects, Project Audio, Recordings, My Library,

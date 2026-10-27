@@ -217,7 +217,7 @@ test("complex project: notes only, cue markers, alias clips, master plug-in, vol
   assert.deepEqual(plan.markers, [{ sec: 0, name: "Verse" }, { sec: 12, name: "Chorus" }]);
   const midi = plan.report.skipped.find((s) => s.startsWith("MIDI tracks"));
   assert.ok(midi?.includes("Track 1 (16 notes)"), "alias clips count their notes too");
-  assert.ok(plan.report.skipped.some((s) => s.startsWith("Master: Limiter")), plan.report.skipped.join("\n"));
+  assert.ok(plan.report.skipped.some((s) => s.startsWith("Main: Limiter")), plan.report.skipped.join("\n"));
 });
 
 // ---------- Beyond the samples ----------
@@ -292,7 +292,7 @@ test("groups fold into their tracks; returns and sends; volume, pan and master a
   assert.equal(plan.tracks[1].volumeDb, -2);
   assert.equal(plan.master.volumeDb, -1);
   assert.deepEqual(plan.master.auto[0].points.map((p) => [p.sec, p.value]), [[4.8, -10]]);
-  assert.ok(plan.report.changed.some((s) => s.startsWith('Group "Drums" was flattened')));
+  assert.ok(plan.report.changed.some((s) => s.startsWith('Group “Drums” was flattened')));
   assert.ok(plan.report.skipped.some((s) => s === "Kick: automation of send levels"), plan.report.skipped.join("\n"));
 });
 

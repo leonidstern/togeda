@@ -53,7 +53,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     const line = `${fmtDb(l.lufs, "LUFS")}, true peak ${fmtDb(l.truePeak, "dBTP")}, LRA ${l.lra.toFixed(1)} LU`;
     setDetail(<>
       <div className={ok}><b>Saved {out.name}</b><br />Mix: {line}</div>
-      {o.kind === "mix" && l.truePeak > -1 && <p className={cx(sub, "mt-1.5 mb-2.5")}>True peak is above -1 dBTP. That is fine if the mastering engineer expects it; peaks around -6 to -3 dBFS leave them room.</p>}
+      {o.kind === "mix" && l.truePeak > -1 && <p className={cx(sub, "mt-1.5 mb-2.5")}>True peak is above −1 dBTP. That is fine if the mastering engineer expects it; peaks around −6 to −3 dBFS leave them room.</p>}
     </>);
     setStage("done");
     (window as unknown as { __lastExport?: unknown }).__lastExport = { name: out.name, size: out.blob.size, loudness: l,
@@ -87,7 +87,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
       r = await render(ctx, o, setProgress, abort.current.signal);
     } catch (e) {
       setStage("setup");
-      setDetail(<div className={warn}>{(e as Error).message === "cancelled" ? "Export cancelled." : (e as Error).message}</div>);
+      setDetail(<div className={warn}>{(e as Error).message === "cancelled" ? "Export canceled." : (e as Error).message}</div>);
       return;
     } finally { abort.current = null; }
     result.current = r;
@@ -95,7 +95,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     if (!clipped.length) { finish(o, r, miss); return; }
     setStage("clipped");
     setDetail(<div className={warn}><b>{clipped.length} file{clipped.length > 1 ? "s" : ""} would clip in 24-bit</b>
-      <ul className="my-1 pl-[18px] list-disc">{clipped.map((f) => <li key={f.key}>{f.name} peaks at {fmtDb(f.peakDb, "dBFS")} ({f.overs} samples over)</li>)}</ul>
+      <ul className="my-1 pl-[18px] list-disc">{clipped.map((f) => <li key={f.key}>{f.name} peaks at {fmtDb(f.peakDb, "dBFS")} ({f.overs.toLocaleString()} samples over)</li>)}</ul>
       32-bit float keeps the overs. Turning down lowers only these files and notes it in Session info.txt.</div>);
   };
 
@@ -113,11 +113,11 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     <Sheet isOpen onOpenChange={(open) => { if (!open) { abort.current?.abort(); onClose(); } }} id="export-dialog" label="Export" dismissable={false}
       className="w-[520px] px-5 pt-[18px] pb-4">
       <h2 className="m-0 mb-3 text-[15px] font-medium text-center">Export</h2>
-      {seg("kind", [["stems", "Stems for Mixing"], ["mix", "Mix for Mastering"], ["project", "DAW Project"]], opts.kind)}
+      {seg("kind", [["stems", "Stems"], ["mix", "Mix"], ["project", "DAWproject"]], opts.kind)}
       <p className={cx(sub, "mt-1.5 mb-2.5")}>{stems
         ? "One ZIP: a WAV per track from bar 1, all the same length, mono tracks as mono files, plus the reference mix and Session info.txt."
-        : project ? "One .dawproject file for Bitwig Studio, Cubase, Studio One and others: tracks, clips with their audio, sends, plug-ins with their settings, automation and markers."
-        : "One stereo WAV of the whole song from bar 1. No limiter, no normalising, no dither."}</p>
+        : project ? "One .dawproject file for Bitwig Studio, Cubase, Studio One and others: tracks, clips with their audio, sends, plug-ins with their settings, automation and sections (as markers)."
+        : "One stereo WAV of the whole song from bar 1. No limiter, no normalizing, no dither."}</p>
       <div className="grid grid-cols-[64px_1fr] items-center gap-x-2.5 [&>span]:text-text2 [&>span]:text-[12px] [&>span]:text-right">
         {stems && <>
           <span>Stems</span>{seg("mode", [["mixing", "For Mixing"], ["heard", "As Heard"]], opts.mode)}
@@ -152,13 +152,13 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
             {missing.slice(0, 6).map((g, i) => <li key={i}>{g.clip} on {g.track}, bar {g.bar}</li>)}
             {missing.length > 6 && <li>and {missing.length - 6} more</li>}
           </ul>
-          {project ? "They're left out of the project." : "They export as silence and are listed in Session info.txt."}</div>
+          {project ? "They're left out of the .dawproject file." : "They export as silence and are listed in Session info.txt."}</div>
       )}
       {detail}
       <div className="foot flex items-center justify-end gap-2 mt-3.5">
         {stage === "running" ? <progress id="export-progress" max={1} value={progress} className="flex-1 h-1.5 accent-accent" /> : <span className="flex-1" />}
         {stage === "clipped" ? <>
-          <Push data-act="save" onPress={() => finish(opts, result.current!, missing)}>Save Clipped</Push>
+          <Push data-act="save" onPress={() => finish(opts, result.current!, missing)}>Export Clipped</Push>
           <Push data-act="down" onPress={() => {
             const gainDb = new Map(opts.gainDb);
             for (const f of result.current!.files) if (f.overs > 0) gainDb.set(f.key, (f.gainDb - Math.ceil((f.peakDb + 0.1) * 10) / 10));

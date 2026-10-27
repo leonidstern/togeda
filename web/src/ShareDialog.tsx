@@ -11,7 +11,7 @@ import { askConfirm } from "./ui/ask";
 
 const ROLES = ["editor", "commenter", "viewer"] as const;
 const ROLE_NAME: Record<string, string> = { owner: "Owner", editor: "Can edit", commenter: "Can comment", viewer: "Can view", link: "Via link" };
-const LINK_NAME = { off: "Off: only people added", view: "Anyone with the link can view", comment: "Anyone with the link can comment", edit: "Anyone with the link can edit" };
+const LINK_NAME = { off: "Off: only people you invite", view: "Anyone with the link can view", comment: "Anyone with the link can comment", edit: "Anyone with the link can edit" };
 
 export function linkUrl(project: string, token: string): string {
   return `${location.origin}/p/${project}?link=${token}`;
@@ -65,7 +65,7 @@ export function ShareDialog({ project, isOpen, onOpenChange, onChange, initial }
     setInfo(seen.get(project) ?? (initial?.id === project ? initial : null));
     load().catch((e) => {
       onOpenChange(false);
-      void askConfirm({ title: e instanceof ApiError && e.status === 401 ? "Sign in to share this project." : `Could not open sharing: ${String(e)}`, cancel: null });
+      void askConfirm({ title: e instanceof ApiError && e.status === 401 ? "Sign in to share this project." : (e instanceof TypeError ? "Can't open sharing while offline. Check your connection and try again." : "Couldn't open sharing. Try again in a moment."), cancel: null });
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, project]);
@@ -78,7 +78,7 @@ export function ShareDialog({ project, isOpen, onOpenChange, onChange, initial }
       onChange?.();
       return true;
     } catch (e) {
-      setMsg({ text: e instanceof ApiError ? `Could not save: ${e.message}` : String(e), err: true });
+      setMsg({ text: "Couldn't save the change. Try again.", err: true });
       return false;
     }
   }
@@ -145,7 +145,7 @@ export function ShareDialog({ project, isOpen, onOpenChange, onChange, initial }
               <Person key={i.email} color="" initial="@" name={i.email} sub="Invited · joins when they sign in with this email">
                 <span className={muted}>{ROLE_NAME[i.role]}</span>
                 {canInvite && <Push small data-uninvite={i.email}
-                  onPress={() => void act(() => api(`/v1/projects/${project}/invites/${encodeURIComponent(i.email)}`, { method: "DELETE", project }), "Invite cancelled.")}>Cancel</Push>}
+                  onPress={() => void act(() => api(`/v1/projects/${project}/invites/${encodeURIComponent(i.email)}`, { method: "DELETE", project }), "Invite canceled.")}>Cancel</Push>}
               </Person>
             ))}
           </div>

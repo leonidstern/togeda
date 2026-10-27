@@ -10,7 +10,7 @@ import { useApp } from "./ctx";
 
 const mod = isMac ? "⌘" : "Ctrl+", alt = isMac ? "⌥" : "Alt+", shift = isMac ? "⇧" : "Shift+";
 const GESTURES: [string, string][] = [
-  ["Grab the timeline", `Hold Space and drag, middle-drag or ${alt}${mod}drag`],
+  ["Grab the timeline", `Hold Space and drag, middle-drag or ${isMac ? `${alt}${mod}` : `${mod}${alt}`}drag`],
   ["Select several clips", "Drag on empty space"],
   ["Add or remove a clip", `${shift}click or ${mod}click`],
   ["Copy while dragging", `${alt}drag`],
@@ -22,7 +22,7 @@ const GESTURES: [string, string][] = [
   ["Add or rename a section", "Double-click the section strip"],
   ["More actions", isMac ? "Right-click or Control-click" : "Right-click"],
 ];
-const OTHER: [string, string][] = [["Comment tool", "C"], ["Version History", `${alt}H`]];
+const OTHER: [string, string][] = [["Add Comment", "C"], ["Version History", `${alt}H`]];
 
 export function Shortcuts() {
   const { ui, st, act, commands } = useApp();

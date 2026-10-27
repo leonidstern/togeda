@@ -19,7 +19,10 @@ import { RECORDING } from "../features";
 import { LaunchQuantize } from "./Session";
 
 const SNAP = [["bar", "Bar"], ["2", "1/2"], ["4", "1/4"], ["8", "1/8"], ["16", "1/16"], ["32", "1/32"], ["off", "Off"]].map(([id, label]) => ({ id, label }));
-const FOLDS = 9; // the avatars, each of the six buttons in Toolbar's `tools`, then the loop fields and the Snap caption, then a narrower position and title
+// What goes, in order, while the toolbar doesn't fit: the Snap caption, the
+// Audio caption, all avatars but one, the six buttons in Toolbar's `tools`
+// (into More), the loop fields, then a narrower position and title.
+const SNAP_AT = 1, AUDIO_AT = 2, AVATARS_AT = 3, LOOP_AT = 10, FOLDS = 11;
 const segBtn = "w-9 h-seg border-0 rounded-[5px] text-text flex items-center justify-center";
 
 export function Toolbar() {
@@ -52,21 +55,21 @@ export function Toolbar() {
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  const shown = n ? 1 : 5;
+  const shown = n >= AVATARS_AT ? 1 : 5;
   // What folds, in order (the last on the bar first). Each is also a More menu entry.
   const tools = [
     { id: "import", label: "Import…", run: () => file.current?.click(), gesture: true },
-    { id: "export", label: "Export…", keys: keyLabel("Shift+Mod+E"), run: act.exportDialog },
+    { id: "export", label: "Export…", keys: keyLabel("Mod+Shift+E"), run: act.exportDialog },
     ...(collab ? [{ id: "history", label: "Version History", keys: keyLabel("Alt+H"), checked: collab.panel === "history", run: () => collab.togglePanel("history") }] : []),
     ...(collab && !collab.preview ? [{ id: "comments", label: "Comments", keys: "C", checked: collab.panel === "comments", run: () => collab.togglePanel("comments") }] : []),
     { id: "mixer", label: "Mixer", keys: keyLabel("Alt+M"), checked: st.mixer, run: act.toggleMixer },
     { id: "fx", label: "Track View", keys: keyLabel("Shift+Tab"), checked: st.fx && !st.mixer, run: act.toggleFx },
   ];
-  const folded = new Set(tools.slice(0, Math.max(0, n - 1)).map((t) => t.id));
+  const folded = new Set(tools.slice(0, Math.max(0, n - AVATARS_AT)).map((t) => t.id));
   const more = tools.filter((t) => folded.has(t.id)).reverse();
   return (
-    <header ref={bar} id="toolbar" className="h-[52px] flex-none flex items-center gap-1.5 min-[1360px]:gap-3 px-2 min-[1360px]:px-3 bg-toolbar border-b border-line shadow-[inset_0_-1px_0_rgba(255,255,255,0.04)]">
-      <Tool id="sidebar-toggle" aria-label="Show or hide the sidebar" className="!text-text2" onPress={act.toggleSidebar}>
+    <header ref={bar} id="toolbar" className="h-[52px] flex-none flex items-center gap-1.5 min-[1360px]:gap-2 px-2 min-[1360px]:px-3 bg-toolbar border-b border-line shadow-[inset_0_-1px_0_rgba(255,255,255,0.04)]">
+      <Tool id="sidebar-toggle" aria-label="Show or Hide Browser" className="!text-text2" onPress={act.toggleSidebar}>
         <Icon name="sidebar" size={20} />
       </Tool>
       <div className={cx("title flex flex-col max-w-80 shrink", "leading-[1.2]", n < FOLDS ? "min-w-[72px]" : "min-w-[60px]")}>
@@ -76,7 +79,7 @@ export function Toolbar() {
         <span id="project-name" data-info={`${app.projectName()}: this project. Rename it from ‹ Projects (right-click it there).`} className="font-medium whitespace-nowrap overflow-hidden text-ellipsis">{app.projectName()}</span>
       </div>
       <Seg role="group" aria-label="Transport">
-        <Tip text="Play (Space)"><Button id="play" aria-label="Play (Space)" className={cx(segBtn, "[&.on]:bg-sel [&.on]:shadow-[0_1px_1px_rgba(0,0,0,0.3)]")} onPress={act.play}>
+        <Tip text="Play (Space)"><Button id="play" aria-label="Play" aria-keyshortcuts="Space" className={cx(segBtn, "[&.on]:bg-sel [&.on]:shadow-[0_1px_1px_rgba(0,0,0,0.3)]")} onPress={act.play}>
           <Icon name="play" />
         </Button></Tip>
         <Tip text="Stop. Click again (or double-click) to go back to the start."><Button id="stop" aria-label="Stop" className={segBtn} onPress={act.stop}>
@@ -91,15 +94,15 @@ export function Toolbar() {
       {/* Captions under the loop fields: full words, no hover needed (Leo 2026-10-27). The loop is the arrangement's, so the Session View leaves it out. */}
       <div className={cx("flex flex-col gap-px", st.view === "session" && "hidden")}>
       <Seg role="group" aria-label="Loop">
-        {n < FOLDS && <LoopField which="start" />}
-        <Tip text="Loop (L)"><ToggleButton id="loop" aria-label="Loop (L)" isSelected={st.loop.on} onChange={act.toggleLoop}
+        {n < LOOP_AT && <LoopField which="start" />}
+        <Tip text="Loop On or Off (L)"><ToggleButton id="loop" aria-label="Loop" aria-keyshortcuts="L" isSelected={st.loop.on} onChange={act.toggleLoop}
           className={cx(segBtn, "data-selected:bg-accent data-selected:text-white")}>
           <Icon name="loop" />
         </ToggleButton></Tip>
-        {n < FOLDS && <LoopField which="length" />}
+        {n < LOOP_AT && <LoopField which="length" />}
       </Seg>
       <div aria-hidden className="flex gap-0.5 px-0.5 text-[10px] leading-[11px] text-text3 text-center">
-        {n < FOLDS && <span className="w-[50px]">Start</span>}<span className="w-9">Loop</span>{n < FOLDS && <span className="w-[50px]">Length</span>}
+        {n < LOOP_AT && <span className="w-[50px]">Start</span>}<span className="w-9">Loop</span>{n < LOOP_AT && <span className="w-[50px]">Length</span>}
       </div>
       </div>
       <div className="lcd flex items-center h-ctl rounded-[7px] bg-lane shadow-[inset_0_0_0_1px_var(--color-seg)] px-1">
@@ -113,7 +116,7 @@ export function Toolbar() {
       <LaunchQuantize />
       {/* A neutral pop-up button as on the Mac: blue is for what is on or selected. Snap is the timeline's. */}
       {st.view !== "session" && <Select id="snap" className="flex-none" label="Snap value" value={st.snap} onChange={act.setSnap} options={SNAP}
-        prefix={n < FOLDS - 1 ? <span className="lbl text-text2">Snap</span> : undefined} />}
+        prefix={n < SNAP_AT ? <span className="lbl text-text2">Snap</span> : undefined} />}
       <span className="flex-1" />
       <span id="people" className="flex items-center">
         {people.slice(0, shown).map(([k, p], i) => (
@@ -121,15 +124,15 @@ export function Toolbar() {
         ))}
         {people.length > shown && <span className="avatar -ml-1.5 h-6 min-w-6 px-1 rounded-full grid place-items-center text-[11px] font-medium bg-ctl text-white border-2 border-toolbar">+{people.length - shown}</span>}
       </span>
-      <AudioMenu />
-      {!folded.has("fx") && <Tip text={`Track View: the selected track and its plug-ins (${keyLabel("Shift+Tab")})`}><ToolToggle id="fx-toggle" isSelected={st.fx && !st.mixer} onChange={act.toggleFx}>Plug-ins</ToolToggle></Tip>}
+      <AudioMenu caption={n < AUDIO_AT} />
+      {!folded.has("fx") && <Tip text={`Track View: the selected track and its plug-ins (${keyLabel("Shift+Tab")})`}><ToolToggle id="fx-toggle" isSelected={st.fx && !st.mixer} onChange={act.toggleFx}>Track View</ToolToggle></Tip>}
       {!folded.has("mixer") && <Tip text={`Mixer (${keyLabel("Alt+M")})`}><ToolToggle id="mixer-toggle" isSelected={st.mixer} onChange={act.toggleMixer}>Mixer</ToolToggle></Tip>}
       {collab && <>
         {!collab.preview && !folded.has("comments") && <Tip text="Comments (C to add one)"><ToolToggle id="comments-toggle" isSelected={collab.panel === "comments"} onChange={() => collab.togglePanel("comments")}>Comments</ToolToggle></Tip>}
-        {!folded.has("history") && <Tip text={`Version history (${keyLabel("Alt+H")})`}><ToolToggle id="history-toggle" isSelected={collab.panel === "history"} onChange={() => collab.togglePanel("history")}>History</ToolToggle></Tip>}
+        {!folded.has("history") && <Tip text={`Version History (${keyLabel("Alt+H")})`}><ToolToggle id="history-toggle" isSelected={collab.panel === "history"} onChange={() => collab.togglePanel("history")}>History</ToolToggle></Tip>}
         {!collab.preview && <Push id="share" primary onPress={() => collab.openShare()}>Share</Push>}
       </>}
-      {!folded.has("export") && <Tip text={`Export (${keyLabel("Shift+Mod+E")})`}><Push id="export" onPress={act.exportDialog}>Export…</Push></Tip>}
+      {!folded.has("export") && <Tip text={`Export (${keyLabel("Mod+Shift+E")})`}><Push id="export" onPress={act.exportDialog}>Export…</Push></Tip>}
       {!folded.has("import") && <Tip text="Audio files, or a whole song from another DAW as a .dawproject file"><Push id="import" onPress={() => file.current?.click()}>Import…</Push></Tip>}
       {more.length > 0 && <Tool id="toolbar-more" className="!text-text2" onPress={(e) => {
         const r = (e.target as HTMLElement).getBoundingClientRect();

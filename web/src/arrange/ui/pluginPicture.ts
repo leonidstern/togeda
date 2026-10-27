@@ -282,6 +282,6 @@ export function describe(pic: Picture, sel: number): string {
     return `EQ curve, ${pic.bands.length} band${pic.bands.length === 1 ? "" : "s"}${b ? `; ${b.label}: ${b.g.toFixed(1)} dB at ${Math.round(b.f)} Hz` : ""}`;
   }
   if (pic.kind === "dyn") return `Compressor curve: threshold ${pic.th.toFixed(1)} dB, ratio ${pic.ratio.toFixed(1)} to 1`;
-  if (pic.kind === "delay") return `Delay repeats, feedback ${Math.round(pic.fb * 100)} %`;
+  if (pic.kind === "delay") return `Delay repeats, feedback ${Math.round(pic.fb * 100)}%`;
   return `Reverb tail, about ${pic.decay.toFixed(1)} s`;
 }

@@ -36,7 +36,7 @@ On Windows, read **Ctrl** for **Cmd** and **Alt** for **Option**.
 | Select Track Above or Below | ↑ ↓ |
 | Solo Selected Track | S |
 | Show or Hide Takes | U |
-| Mixer | Option+M |
+| Show or Hide Mixer | Option+M |
 | Group Plug-ins into a rack | Cmd+G |
 | Ungroup Plug-ins | Cmd+Shift+G |
 
@@ -54,7 +54,7 @@ On Windows, read **Ctrl** for **Cmd** and **Alt** for **Option**.
 | Narrow Grid / Widen Grid | Option+1 / Option+2 |
 | Snap On or Off | Option+4 |
 | Export… | Cmd+Shift+E |
-| Comment tool | C |
+| Add Comment | C |
 | Version History | Option+H |
 | Show or Hide Info Bar Help | ? |
 | Keyboard Shortcuts | Cmd+/ |

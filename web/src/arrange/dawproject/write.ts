@@ -256,7 +256,7 @@ export function writeDawproject(model: Model, opts: WriteOptions): WriteResult {
         + (sends.length ? tag("Sends", {}, sends.join("")) : "") + volume(t.volumeDb, t.id))));
   }
   const masterId = model.masterId();
-  structure.push(tag("Track", { contentType: "audio", loaded: true, id: masterTrack, name: "Master" },
+  structure.push(tag("Track", { contentType: "audio", loaded: true, id: masterTrack, name: "Main" },
     tag("Channel", { audioChannels: 2, role: "master", solo: false, id: masterChannel },
       tag("Mute", { value: false, id: id(), name: "Mute" }) + volume(model.master().volumeDb, masterId ?? "master"))));
 

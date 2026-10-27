@@ -213,10 +213,10 @@ export function Browser() {
     empty = projects.message;
   } else if (section === "project") {
     items = projectItems();
-    empty = unusedOnly ? "Every file is used." : "No audio yet. Drop files here or onto a track.";
+    empty = unusedOnly ? "Every file is used." : "No audio yet. Drop audio files or a .dawproject here, or onto a track.";
   } else if (section === "recordings") {
     items = recordingItems();
-    empty = "Jams from Session rooms and takes recorded here show up here.";
+    empty = "Jams recorded in a room on iPhone or iPad, and takes recorded here, show up here.";
   } else if (section === "library") {
     items = libraryItems();
     empty = lib.error || (lib.loading || !lib.files ? "Loading…" : "Audio you add to any of your projects shows up here.");
@@ -233,7 +233,7 @@ export function Browser() {
   const hint = results ? "Up and Down move through results, Return adds to the selected track."
     : section === "recordings" ? "Drag a jam to add every player as a track, lined up. Drag one player for just that track."
     : section === "library" ? "Audio you uploaded to any of your projects. Dragging it into this one reuses the stored file, so nothing uploads again."
-    : section === "plugins" ? "Drag onto a track to add it to that track’s chain. Double-click adds it to the selected track."
+    : section === "plugins" ? (bridge.state === "ready" && bridge.plugins.length ? "Drag a plug-in onto a track, or double-click to add it to the selected track." : "")
     : section === "places" ? places.hint
     : section === "projects" ? "Click a project to open it. This one keeps its place, so you come back to where you were."
     : "Drag onto a track, or onto empty space for a new track.";
@@ -443,7 +443,7 @@ export function Browser() {
         {!results && section === "project" && canEdit() && (
           <Button id="new-folder" onPress={() => void newFolder()}
             className="h-ctl flex-none flex items-center gap-2 pl-2 border-0 rounded-md bg-transparent text-text2 text-[12px] text-left hover:bg-white/5">
-            <Icon name="plus" />New Folder
+            <Icon name="plus" />New Folder…
           </Button>
         )}
         {!results && section === "project" && canEdit() && model.clips().length === 0 && <div className="px-1 py-1"><Push id="demo" wide onPress={app.act.loadDemo}>Load Demo Song</Push></div>}
@@ -657,7 +657,7 @@ function useProjects(current: string) {
       setList({ mine, shared, trash });
       setMessage("No other projects yet.");
     } catch (e) {
-      setMessage(e instanceof ApiError && e.status === 401 ? "Sign in to see your projects." : "Could not load your projects.");
+      setMessage(e instanceof ApiError && e.status === 401 ? "Sign in to see your projects." : "Couldn't load your projects.");
     }
   };
   useEffect(() => { void load(); }, []);
@@ -712,7 +712,7 @@ function useProjects(current: string) {
       let name = "Untitled project";
       for (let n = 2; names.has(name); n++) name = `Untitled project ${n}`;
       try { open((await api("/v1/projects", { method: "POST", body: { name }, schema: createdReply })).id); }
-      catch { setMessage("Couldn't make a project."); }
+      catch { setMessage("Couldn't make a project. Check your connection and try again."); }
     },
     async signOut() { await signOut(); location.assign(homeUrl()); },
   };

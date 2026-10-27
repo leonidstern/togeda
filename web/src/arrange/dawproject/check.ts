@@ -34,7 +34,7 @@ const head = z.object({
 /** Returns the plan with bad pieces left out (and reported); throws if the plan as a whole is unusable. */
 export function checkPlan(plan: Plan): Plan {
   const h = head.safeParse(plan);
-  if (!h.success) throw new Error(`This file has values out of range (${z.prettifyError(h.error)})`);
+  if (!h.success) { console.warn(z.prettifyError(h.error)); throw new Error("Some values in this file are out of range."); }
   const skip = (s: string) => plan.report.skipped.push(s);
   const keep = <T>(list: T[], schema: z.ZodMiniType, what: (n: number) => string): T[] => {
     const ok = list.filter((x) => schema.safeParse(x).success);
@@ -46,11 +46,11 @@ export function checkPlan(plan: Plan): Plan {
   }));
   for (const t of plan.tracks) {
     const r = track.safeParse(t);
-    if (!r.success) throw new Error(`Track "${String(t.name).slice(0, 60)}" has values out of range (${z.prettifyError(r.error)})`);
+    if (!r.success) { console.warn(z.prettifyError(r.error)); throw new Error(`Track “${String(t.name).slice(0, 60)}” has values out of range.`); }
     t.clips = keep(t.clips, clip, (n) => `${t.name}: ${n} clip${n === 1 ? "" : "s"} with times out of range`);
     t.auto = points(t.auto, t.name);
   }
-  plan.master.auto = points(plan.master.auto, "Master");
-  plan.markers = keep(plan.markers, marker, (n) => `${n} marker${n === 1 ? "" : "s"} with times out of range`);
+  plan.master.auto = points(plan.master.auto, "Main");
+  plan.markers = keep(plan.markers, marker, (n) => `${n} section${n === 1 ? "" : "s"} with times out of range`);
   return plan;
 }

@@ -22,7 +22,7 @@ import { DRAG } from "../browser";
 const STATUS: Record<string, string> = {
   loading: "Loading…",
   missing: "Not installed on this Mac",
-  limit: "Too many plug-ins",
+  limit: "Too many plug-ins on this track",
 };
 const dot = (on: boolean, warn = false) => <span className={cx("size-[7px] rounded-full flex-none", warn ? "bg-yellow" : on ? "bg-green" : "bg-text3")} />;
 
@@ -101,18 +101,18 @@ function BridgeMenu() {
                 {row("Round trip", <>{ms(s.rtt50)} <span className="text-text3">(p95 {s.rtt95.toFixed(1)}, max {s.rttMax.toFixed(1)})</span></>)}
                 {row("Dropouts", `${s.dropouts} while playing, ${s.warmup} at start`)}
                 {s.ahead !== null && row("Headroom", `${s.ahead.toFixed(0)} ms ahead of playback`)}
-                {s.cpu !== null && row("Bridge CPU", `${s.cpu.toFixed(0)}% of one core`)}
+                {s.cpu !== null && row("CPU", `${s.cpu.toFixed(0)}% of one core`)}
                 {s.cpu !== null && s.net !== null && s.load !== null && row("Where it goes",
                   `Plug-ins ${(s.load * 100).toFixed(1)}%, streaming ${s.net.toFixed(1)}%, the app and plug-in windows ${Math.max(0, s.cpu - s.load * 100 - s.net).toFixed(1)}%`)}
                 {s.load !== null && row("Plug-in load", `${(s.load * 100).toFixed(1)}% of real time, ${s.chains} track${s.chains === 1 ? "" : "s"}`)}
                 {s.resets > 0 && row("Resets", `Plug-ins reset ${s.resets} time${s.resets === 1 ? "" : "s"} in the last second`)}
                 {row("Traffic", `${s.outMBs.toFixed(1)} MB/s out, ${s.backMBs.toFixed(1)} MB/s back`)}
-              </> : row("Numbers", "Show while tracks with plug-ins play")}
+              </> : row("Performance", "Shown while plug-in tracks play")}
             </dl>
             <p className="m-0 text-text3">Collaborators without Togeda Bridge or these plug-ins hear tracks without them for now.</p>
             <div className="flex flex-wrap gap-1.5 border-t border-white/10 pt-2.5">
               <Push small onPress={() => { b.rescan(); close(); }}>Rescan Plug-ins</Push>
-              {canEdit() && <Push small onPress={() => { fxPanel.bench(); close(); }}>Run 8 × 2 Test</Push>}
+              {canEdit() && <Push small onPress={() => { fxPanel.bench(); close(); }}>Run Plug-in Stress Test</Push>}
               <Push small onPress={() => { b.disconnect(); close(); }}>Disconnect</Push>
             </div>
           </>}
@@ -341,7 +341,7 @@ function Percent({ value, label, onSet }: { value: number; label: string; onSet:
     setV(null);
   };
   return (
-    <input aria-label={label} value={v ?? `${Math.round(value * 100)} %`} className={cx(fieldClass, "h-4 w-[56px] text-[11px] px-1 tabular-nums")}
+    <input aria-label={label} value={v ?? `${Math.round(value * 100)}%`} className={cx(fieldClass, "h-4 w-[56px] text-[11px] px-1 tabular-nums")}
       onFocus={(e) => { setV(String(Math.round(value * 100))); requestAnimationFrame(() => e.target.select()); }} onChange={(e) => setV(e.target.value)} onBlur={done}
       onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") e.currentTarget.blur(); if (e.key === "Escape") { cancel.current = true; e.currentTarget.blur(); } }} />
   );
@@ -404,7 +404,7 @@ export function Chain({ t }: { t: Track }) {
 
 const requested = new Set<string>(); // "track|key": parameter lists asked of the bridge
 const KNOBS = 8; // two rows of four, when there's no picture
-const SHAPES = { bell: "Bell", lshelf: "Low shelf", hshelf: "High shelf", lcut: "Low cut", hcut: "High cut", notch: "Notch" } as const;
+const SHAPES = { bell: "Bell", lshelf: "Low Shelf", hshelf: "High Shelf", lcut: "Low Cut", hcut: "High Cut", notch: "Notch" } as const;
 /** The band an EQ opens on: the one doing the most. */
 const loudest = (bands: { g: number }[]) => bands.reduce((best, b, i) => (Math.abs(b.g) > Math.abs(bands[best].g) ? i : best), 0);
 

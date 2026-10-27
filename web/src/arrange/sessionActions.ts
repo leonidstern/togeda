@@ -51,7 +51,7 @@ export function sessionActions(d: Deps): Ctx["session"] {
     const blob = dt.getData(DRAG.blob);
     if (blob) {
       const a = media.get(blob);
-      if (!a) { toast("That audio is still loading"); return null; }
+      if (!a) { toast("That audio is still loading. Try again in a moment."); return null; }
       const name = media.name(blob) || title || model.clips().find((c) => c.blob === blob)?.name || "Audio";
       return [{ hash: blob, frames: a.frames, name }];
     }
@@ -103,7 +103,7 @@ export function sessionActions(d: Deps): Ctx["session"] {
       { id: "s-add-scene", label: "Insert Scene Here", disabled: ro, run: () => insertSceneAt(scene) },
     ];
     return [
-      { id: "s-rename", label: "Rename", disabled: ro, run: () => rename(`clip:${clip.id}`) },
+      { id: "s-rename", label: "Rename…", disabled: ro, run: () => rename(`clip:${clip.id}`) },
       { id: "s-duplicate", label: "Duplicate to Slot Below", disabled: ro, run: () => duplicateDown(clip.id) },
       "-",
       { id: "s-delete", label: "Delete", danger: true, disabled: ro, run: () => { data.deleteClips([clip.id]); select([], { track, scene }); } },
@@ -201,7 +201,7 @@ export function sessionActions(d: Deps): Ctx["session"] {
       if (scene) select([], { track: "main", scene });
       openMenu(x, y, [
         ...(scene ? [
-          { id: "sc-rename", label: "Rename Scene", disabled: ro, run: () => rename(`scene:${scene}`) },
+          { id: "sc-rename", label: "Rename Scene…", disabled: ro, run: () => rename(`scene:${scene}`) },
           { id: "sc-insert", label: "Insert Scene Above", disabled: ro, run: () => insertSceneAt(scene) },
           { id: "sc-delete", label: "Delete Scene", danger: true, disabled: ro, run: () => { data.deleteScenes([scene]); select([], null); } },
           "-",
