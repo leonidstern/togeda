@@ -6,8 +6,8 @@
 //   DAW_BRIDGE_CODE     fixed pairing code
 //   DAW_BRIDGE_FORMATS  any of "au", "vst3", "clap", "test", comma separated
 //                       (default "au,vst3,clap" on macOS, "test" elsewhere)
-//   DAW_BRIDGE_VST3_PATH  extra folders with .vst3 bundles, colon separated
-//   DAW_BRIDGE_CLAP_PATH  extra folders with .clap plug-ins, colon separated
+//   DAW_BRIDGE_VST3_PATH  extra folders with .vst3 bundles, colon separated (Windows: ;)
+//   DAW_BRIDGE_CLAP_PATH  extra folders with .clap plug-ins, colon separated (Windows: ;)
 //   DAW_BRIDGE_HIDE     formats left out of the DAW's list ("AU", "VST3",
 //                       "CLAP", "Test"), comma separated; saved like the
 //                       window's checkboxes
@@ -28,6 +28,11 @@
 #endif
 #ifdef DAW_BRIDGE_CLAP
 #include "ClapHost.h"
+#endif
+
+#ifdef _WIN32
+#include <windows.h>
+#include <objbase.h>
 #endif
 
 #ifdef DAW_BRIDGE_AU
@@ -77,6 +82,9 @@ void post(std::function<void()> fn) {
 int main(int argc, char** argv) {
     using namespace bridge;
     if (int rc = 0; runScanHelper(argc, argv, rc)) return rc;  // a scan helper (Scan.h)
+#ifdef _WIN32
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);  // plug-ins are made on this thread
+#endif
     BridgeOptions o;
     o.dataDir = env("DAW_BRIDGE_DATA", "bridge-data");
     o.port = std::stoi(env("DAW_BRIDGE_PORT", "47800"));
@@ -105,7 +113,7 @@ int main(int argc, char** argv) {
     if (formats.find("vst3") != std::string::npos) {
         std::vector<std::string> dirs;
         std::stringstream ss(env("DAW_BRIDGE_VST3_PATH"));
-        for (std::string d; std::getline(ss, d, ':');)
+        for (std::string d; std::getline(ss, d, kPathListSeparator);)
             if (!d.empty()) dirs.push_back(d);
         b->addHost(makeVst3Host(o.dataDir, dirs));
     }
@@ -114,7 +122,7 @@ int main(int argc, char** argv) {
     if (formats.find("clap") != std::string::npos) {
         std::vector<std::string> dirs;
         std::stringstream ss(env("DAW_BRIDGE_CLAP_PATH"));
-        for (std::string d; std::getline(ss, d, ':');)
+        for (std::string d; std::getline(ss, d, kPathListSeparator);)
             if (!d.empty()) dirs.push_back(d);
         b->addHost(makeClapHost(o.dataDir, dirs, post));
     }

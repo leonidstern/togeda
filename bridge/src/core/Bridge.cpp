@@ -1,7 +1,11 @@
 #include "Bridge.h"
 
 #include <mbedtls/md.h>
+#ifdef _WIN32
+#include <windows.h>
+#else
 #include <sys/resource.h>
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -60,9 +64,16 @@ bool sameText(const std::string& a, const std::string& b) {
 }
 
 double cpuMs() {
+#ifdef _WIN32
+    FILETIME created, exited, kernel, user;
+    if (!GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user)) return 0;
+    const auto ms = [](const FILETIME& f) { return ((uint64_t(f.dwHighDateTime) << 32) | f.dwLowDateTime) / 10000.0; };
+    return ms(kernel) + ms(user);
+#else
     rusage u{};
     getrusage(RUSAGE_SELF, &u);
     return (u.ru_utime.tv_sec + u.ru_stime.tv_sec) * 1000.0 + (u.ru_utime.tv_usec + u.ru_stime.tv_usec) / 1000.0;
+#endif
 }
 
 std::string str(const json& j, const char* key, size_t max = 200) {

@@ -27,9 +27,10 @@ std::unique_ptr<Host> makeVst3Host(std::filesystem::path dataDir, std::vector<st
 // work (Scan.h), never called in the bridge itself.
 nlohmann::json vst3ScanFile(const std::string& path);
 
-// Native editor window (macOS: mac/Vst3Editor.mm; elsewhere none yet).
-// Attaches the view, follows its resize requests; `onClose` runs when the
-// user closes the window. vst3CloseWindow detaches and closes it.
+// Native editor window (macOS: mac/Vst3Editor.mm, Windows: win/Vst3Editor.cpp;
+// elsewhere none yet). Attaches the view, follows its resize requests;
+// `onClose` runs when the user closes the window. vst3CloseWindow detaches
+// and closes it.
 struct Vst3Window;
 Vst3Window* vst3OpenWindow(Steinberg::IPlugView* view, const std::string& title, std::function<void()> onClose);
 void vst3CloseWindow(Vst3Window* window);

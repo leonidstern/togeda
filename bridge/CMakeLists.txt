@@ -10,8 +10,9 @@
 #   cmake -S bridge -B build-bridge -G Ninja -DCMAKE_BUILD_TYPE=Release
 #   cmake --build build-bridge
 #
-# Targets: "Togeda Bridge.app" (macOS), and daw-bridge-headless (any platform:
-# no window, prompts answered by environment variables) for tests.
+# Targets: "Togeda Bridge.app" (macOS), "Togeda Bridge.exe" (Windows), and
+# daw-bridge-headless (any platform: no window, set up by environment
+# variables) for tests.
 # Licences: Mbed TLS Apache-2.0, nlohmann/json MIT, VST3 SDK MIT, CLAP MIT.
 cmake_minimum_required(VERSION 3.24)
 project(daw_bridge VERSION 0.1.0 LANGUAGES C CXX)
@@ -21,6 +22,16 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 if(APPLE)
   enable_language(OBJCXX)
+endif()
+if(WIN32)
+  enable_language(RC)
+  add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
+  if(MSVC)
+    add_compile_options(/utf-8)
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")  # no VC++ redistributable needed
+  else()
+    add_link_options(-static)  # MinGW: no runtime DLLs next to the .exe
+  endif()
 endif()
 
 include(FetchContent)
@@ -78,13 +89,16 @@ if(DAW_BRIDGE_VST3)
     target_sources(vst3_hosting PRIVATE ${VST3}/public.sdk/source/vst/hosting/module_mac.mm)
     set_source_files_properties(${VST3}/public.sdk/source/vst/hosting/module_mac.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
     target_link_libraries(vst3_hosting PUBLIC "-framework CoreFoundation" "-framework Cocoa")
+  elseif(WIN32)
+    target_sources(vst3_hosting PRIVATE ${VST3}/public.sdk/source/vst/hosting/module_win32.cpp)
+    target_link_libraries(vst3_hosting PUBLIC ole32 shell32)
   elseif(UNIX)
     target_sources(vst3_hosting PRIVATE ${VST3}/public.sdk/source/vst/hosting/module_linux.cpp)
     target_link_libraries(vst3_hosting PUBLIC ${CMAKE_DL_LIBS})
   endif()
   target_include_directories(vst3_hosting PUBLIC ${VST3})
   target_compile_definitions(vst3_hosting PUBLIC RELEASE=1)
-  target_compile_options(vst3_hosting PRIVATE -w)
+  target_compile_options(vst3_hosting PRIVATE $<IF:$<CXX_COMPILER_ID:MSVC>,/w,-w>)
 endif()
 
 # CLAP 1.2.9: headers only. Also builds the bridge's test plug-in,
@@ -120,8 +134,11 @@ add_library(daw_bridge_core STATIC
   src/core/Util.cpp)
 target_include_directories(daw_bridge_core PUBLIC src/core)
 target_link_libraries(daw_bridge_core PUBLIC mbedtls mbedx509 mbedcrypto nlohmann_json::nlohmann_json)
-target_compile_options(daw_bridge_core PRIVATE -Wall -Wextra)
+target_compile_options(daw_bridge_core PRIVATE "$<IF:$<CXX_COMPILER_ID:MSVC>,/W3,-Wall;-Wextra>")
 target_compile_definitions(daw_bridge_core PUBLIC DAW_BRIDGE_VERSION="${PROJECT_VERSION}")
+if(WIN32)
+  target_link_libraries(daw_bridge_core PUBLIC ws2_32 ole32)
+endif()
 if(DAW_BRIDGE_VST3)
   target_sources(daw_bridge_core PRIVATE src/core/Vst3Host.cpp)
   target_link_libraries(daw_bridge_core PUBLIC vst3_hosting)
@@ -157,4 +174,17 @@ if(APPLE)
     MACOSX_BUNDLE_GUI_IDENTIFIER com.leonidstern.dawbridge
     MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
     MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION})
+elseif(WIN32)
+  set(WIN_SOURCES src/win/PluginWindow.cpp src/win/Vst3Editor.cpp src/win/ClapEditor.cpp src/win/TogedaBridge.rc)
+  set(WIN_LIBS user32 gdi32 ole32 shell32 comctl32)
+  target_sources(daw-bridge-headless PRIVATE ${WIN_SOURCES})
+  target_link_libraries(daw-bridge-headless PRIVATE ${WIN_LIBS})
+
+  add_executable(TogedaBridge WIN32 src/win/App.cpp ${WIN_SOURCES})
+  target_link_libraries(TogedaBridge PRIVATE daw_bridge_core ${WIN_LIBS})
+  set_target_properties(TogedaBridge PROPERTIES OUTPUT_NAME "Togeda Bridge")
+  if(MSVC)  # the manifest comes from TogedaBridge.rc
+    target_link_options(daw-bridge-headless PRIVATE /MANIFEST:NO)
+    target_link_options(TogedaBridge PRIVATE /MANIFEST:NO)
+  endif()
 endif()

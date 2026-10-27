@@ -1,12 +1,18 @@
 #include "Server.h"
 
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
 #include <arpa/inet.h>
+#include <cerrno>
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#endif
 
 #include <mbedtls/base64.h>
 #include <mbedtls/net_sockets.h>
@@ -19,12 +25,72 @@
 #include <map>
 
 #ifndef MSG_NOSIGNAL
-#define MSG_NOSIGNAL 0  // macOS: SO_NOSIGPIPE on the socket instead
+#define MSG_NOSIGNAL 0  // macOS: SO_NOSIGPIPE on the socket instead; Windows has no SIGPIPE
 #endif
 
 namespace bridge {
 
 namespace {
+
+// The few socket calls that differ between Winsock and POSIX.
+#ifdef _WIN32
+using pollfd_t = WSAPOLLFD;
+int pollSockets(pollfd_t* fds, unsigned n, int ms) { return WSAPoll(fds, ULONG(n), ms); }
+void closeSocket(Sock s) { ::closesocket(s); }
+bool wouldBlock() {
+    const int e = WSAGetLastError();
+    return e == WSAEWOULDBLOCK || e == WSAEINTR;
+}
+void setNonBlocking(Sock s) {
+    u_long one = 1;
+    ::ioctlsocket(s, FIONBIO, &one);
+}
+constexpr int kShutBoth = SD_BOTH;
+#else
+using pollfd_t = pollfd;
+int pollSockets(pollfd_t* fds, unsigned n, int ms) { return ::poll(fds, nfds_t(n), ms); }
+void closeSocket(Sock s) { ::close(s); }
+bool wouldBlock() { return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR; }
+void setNonBlocking(Sock s) { fcntl(s, F_SETFL, fcntl(s, F_GETFL) | O_NONBLOCK); }
+constexpr int kShutBoth = SHUT_RDWR;
+#endif
+
+// Wakes a connection's poll from other threads: a loopback UDP socket
+// connected to itself (Windows can't poll pipes, so both platforms use it).
+class Waker {
+public:
+    Waker() {
+        s_ = ::socket(AF_INET, SOCK_DGRAM, 0);
+        if (s_ == kNoSocket) return;
+        sockaddr_in a{};
+        a.sin_family = AF_INET;
+        a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        socklen_t len = sizeof a;
+        if (::bind(s_, reinterpret_cast<sockaddr*>(&a), sizeof a) != 0 ||
+            ::getsockname(s_, reinterpret_cast<sockaddr*>(&a), &len) != 0 ||
+            ::connect(s_, reinterpret_cast<sockaddr*>(&a), sizeof a) != 0) {
+            closeSocket(s_);
+            s_ = kNoSocket;
+            return;
+        }
+        setNonBlocking(s_);
+    }
+    ~Waker() {
+        if (s_ != kNoSocket) closeSocket(s_);
+    }
+    Sock socket() const { return s_; }
+    void wake() {
+        const char c = 1;
+        if (s_ != kNoSocket) ::send(s_, &c, 1, 0);
+    }
+    void drain() {
+        char buf[256];
+        while (s_ != kNoSocket && ::recv(s_, buf, sizeof buf, 0) > 0) {}
+    }
+
+private:
+    Sock s_ = kNoSocket;
+};
 
 constexpr size_t kMaxMessage = 32u << 20;
 constexpr size_t kMaxQueued = 64u << 20;  // a tab that stops reading gets dropped
@@ -68,20 +134,23 @@ std::string acceptKey(const std::string& key) {
     return std::string(reinterpret_cast<char*>(out), n);
 }
 
+int sendSome(Sock fd, const void* buf, size_t len) {
+    return int(::send(fd, static_cast<const char*>(buf), int(len), MSG_NOSIGNAL));
+}
+int recvSome(Sock fd, void* buf, size_t len, int flags = 0) {
+    return int(::recv(fd, static_cast<char*>(buf), int(len), flags));
+}
+
 int bioSend(void* ctx, const unsigned char* buf, size_t len) {
-    const int fd = *static_cast<int*>(ctx);
-    const ssize_t n = ::send(fd, buf, len, MSG_NOSIGNAL);
-    if (n >= 0) return int(n);
-    return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR ? MBEDTLS_ERR_SSL_WANT_WRITE
-                                                                     : MBEDTLS_ERR_NET_SEND_FAILED;
+    const int n = sendSome(*static_cast<Sock*>(ctx), buf, len);
+    if (n >= 0) return n;
+    return wouldBlock() ? MBEDTLS_ERR_SSL_WANT_WRITE : MBEDTLS_ERR_NET_SEND_FAILED;
 }
 int bioRecv(void* ctx, unsigned char* buf, size_t len) {
-    const int fd = *static_cast<int*>(ctx);
-    const ssize_t n = ::recv(fd, buf, len, 0);
-    if (n > 0) return int(n);
+    const int n = recvSome(*static_cast<Sock*>(ctx), buf, len);
+    if (n > 0) return n;
     if (n == 0) return MBEDTLS_ERR_NET_CONN_RESET;
-    return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR ? MBEDTLS_ERR_SSL_WANT_READ
-                                                                     : MBEDTLS_ERR_NET_RECV_FAILED;
+    return wouldBlock() ? MBEDTLS_ERR_SSL_WANT_READ : MBEDTLS_ERR_NET_RECV_FAILED;
 }
 int rngCb(void* p, unsigned char* out, size_t n) {
     static_cast<Random*>(p)->fill(out, n);
@@ -90,23 +159,14 @@ int rngCb(void* p, unsigned char* out, size_t n) {
 
 class Conn final : public Connection, public std::enable_shared_from_this<Conn> {
 public:
-    Conn(int fd, int port) : fd_(fd), port_(port) {
-        int p[2];
-        if (::pipe(p) == 0) {
-            wakeR_ = p[0];
-            wakeW_ = p[1];
-            fcntl(wakeR_, F_SETFL, O_NONBLOCK);
-            fcntl(wakeW_, F_SETFL, O_NONBLOCK);
-        }
+    Conn(Sock fd, int port) : fd_(fd), port_(port) {
         mbedtls_ssl_init(&ssl_);
         mbedtls_ssl_config_init(&conf_);
     }
     ~Conn() override {
         mbedtls_ssl_free(&ssl_);
         mbedtls_ssl_config_free(&conf_);
-        if (fd_ >= 0) ::close(fd_);
-        if (wakeR_ >= 0) ::close(wakeR_);
-        if (wakeW_ >= 0) ::close(wakeW_);
+        if (fd_ != kNoSocket) closeSocket(fd_);
     }
 
     void sendText(const std::string& text) override { push(frame(1, text.data(), text.size())); }
@@ -118,7 +178,7 @@ public:
     size_t queued() const override { return queuedBytes_.load(std::memory_order_relaxed); }
 
     void run(const ServerHandlers& h, const TlsIdentity* tlsId) {
-        fcntl(fd_, F_SETFL, O_NONBLOCK);
+        setNonBlocking(fd_);
         if (!handshake(h, tlsId)) return;
         open_ = true;
         auto self = shared_from_this();
@@ -145,12 +205,7 @@ private:
         if (queuedBytes_ > kMaxQueued) dead_ = true;
         wake();
     }
-    void wake() {
-        if (wakeW_ >= 0) {
-            const char c = 1;
-            [[maybe_unused]] auto r = ::write(wakeW_, &c, 1);
-        }
-    }
+    void wake() { waker_.wake(); }
 
     // >0 bytes, 0 would block, <0 closed or error.
     int readSome(uint8_t* buf, size_t n) {
@@ -160,9 +215,9 @@ private:
             if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE) return 0;
             return -1;
         }
-        const ssize_t r = ::recv(fd_, buf, n, 0);
-        if (r > 0) return int(r);
-        if (r < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) return 0;
+        const int r = recvSome(fd_, buf, n);
+        if (r > 0) return r;
+        if (r < 0 && wouldBlock()) return 0;
         return -1;
     }
     int writeSome(const uint8_t* buf, size_t n) {
@@ -172,14 +227,14 @@ private:
             if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE) return 0;
             return -1;
         }
-        const ssize_t r = ::send(fd_, buf, n, MSG_NOSIGNAL);
-        if (r >= 0) return int(r);
-        if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) return 0;
+        const int r = sendSome(fd_, buf, n);
+        if (r >= 0) return r;
+        if (wouldBlock()) return 0;
         return -1;
     }
     bool waitFd(short events, int ms) {
-        pollfd p{fd_, events, 0};
-        return ::poll(&p, 1, ms) > 0;
+        pollfd_t p{fd_, events, 0};
+        return pollSockets(&p, 1, ms) > 0;
     }
     bool writeAll(const std::string& s) {
         size_t off = 0;
@@ -196,7 +251,7 @@ private:
         // TLS or plain: a TLS ClientHello starts with 0x16.
         if (!waitFd(POLLIN, 10000)) return false;
         uint8_t first = 0;
-        if (::recv(fd_, &first, 1, MSG_PEEK) != 1) return false;
+        if (recvSome(fd_, &first, 1, MSG_PEEK) != 1) return false;
         tls = first == 0x16;
         if (tls) {
             if (!tlsId) return false;
@@ -284,12 +339,9 @@ private:
 
         while (!dead_) {
             const bool wantWrite = pendingOff < pending.size();
-            pollfd fds[2] = {{fd_, short(POLLIN | (wantWrite ? POLLOUT : 0)), 0}, {wakeR_, POLLIN, 0}};
-            ::poll(fds, 2, 500);
-            if (fds[1].revents & POLLIN) {
-                char drain[256];
-                while (::read(wakeR_, drain, sizeof drain) > 0) {}
-            }
+            pollfd_t fds[2] = {{fd_, short(POLLIN | (wantWrite ? POLLOUT : 0)), 0}, {waker_.socket(), POLLIN, 0}};
+            pollSockets(fds, waker_.socket() == kNoSocket ? 1 : 2, waker_.socket() == kNoSocket ? 20 : 500);
+            if (fds[1].revents & POLLIN) waker_.drain();
             if (fds[0].revents & (POLLERR | POLLHUP)) break;
 
             // Read everything available (TLS may hold decrypted bytes poll can't see).
@@ -373,12 +425,12 @@ private:
             }
         }
         if (tls) mbedtls_ssl_close_notify(&ssl_);
-        ::shutdown(fd_, SHUT_RDWR);
+        ::shutdown(fd_, kShutBoth);
     }
 
-    int fd_;
+    Sock fd_;
     int port_;
-    int wakeR_ = -1, wakeW_ = -1;
+    Waker waker_;
     mbedtls_ssl_context ssl_;
     mbedtls_ssl_config conf_;
     std::string rest_;
@@ -396,17 +448,29 @@ Server::Server(ServerHandlers handlers, const TlsIdentity* tls)
 Server::~Server() { stop(); }
 
 bool Server::start(int port) {
+#ifdef _WIN32
+    static const bool wsa = [] {
+        WSADATA d;
+        return WSAStartup(MAKEWORD(2, 2), &d) == 0;
+    }();
+    if (!wsa) return false;
+#endif
     listenFd_ = ::socket(AF_INET, SOCK_STREAM, 0);
-    if (listenFd_ < 0) return false;
+    if (listenFd_ == kNoSocket) return false;
     int one = 1;
+#ifdef _WIN32
+    // Windows' SO_REUSEADDR would let a second bridge take the port; this refuses it.
+    ::setsockopt(listenFd_, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char*>(&one), sizeof one);
+#else
     ::setsockopt(listenFd_, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+#endif
     sockaddr_in a{};
     a.sin_family = AF_INET;
     a.sin_port = htons(uint16_t(port));
     a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);  // never 0.0.0.0
     if (::bind(listenFd_, reinterpret_cast<sockaddr*>(&a), sizeof a) != 0 || ::listen(listenFd_, 16) != 0) {
-        ::close(listenFd_);
-        listenFd_ = -1;
+        closeSocket(listenFd_);
+        listenFd_ = kNoSocket;
         return false;
     }
     port_ = port;
@@ -417,12 +481,12 @@ bool Server::start(int port) {
 
 void Server::acceptLoop() {
     while (running_) {
-        pollfd p{listenFd_, POLLIN, 0};
-        if (::poll(&p, 1, 300) <= 0) continue;
-        const int fd = ::accept(listenFd_, nullptr, nullptr);
-        if (fd < 0) continue;
+        pollfd_t p{listenFd_, POLLIN, 0};
+        if (pollSockets(&p, 1, 300) <= 0) continue;
+        const Sock fd = ::accept(listenFd_, nullptr, nullptr);
+        if (fd == kNoSocket) continue;
         int one = 1;
-        ::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
+        ::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&one), sizeof one);
 #ifdef SO_NOSIGPIPE
         ::setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
 #endif
@@ -439,8 +503,8 @@ void Server::acceptLoop() {
 void Server::stop() {
     if (!running_.exchange(false)) return;
     if (acceptThread_.joinable()) acceptThread_.join();
-    ::close(listenFd_);
-    listenFd_ = -1;
+    closeSocket(listenFd_);
+    listenFd_ = kNoSocket;
     std::vector<std::thread> threads;
     {
         std::lock_guard<std::mutex> lock(mutex_);

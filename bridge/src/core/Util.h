@@ -19,8 +19,21 @@ bool writeFile(const fs::path& p, const std::string& data, bool privateFile = fa
 // cancelled (then it is killed); -2 when it died from a signal (a crash).
 int runProcess(const std::vector<std::string>& argv, int timeoutMs, const std::atomic<bool>* cancel = nullptr);
 
+// Between folders in a path list variable ($CLAP_PATH, DAW_BRIDGE_VST3_PATH).
+#ifdef _WIN32
+constexpr char kPathListSeparator = ';';
+#else
+constexpr char kPathListSeparator = ':';
+#endif
+
 // This executable's full path.
 std::string selfPath();
+
+#ifdef _WIN32
+// UTF-8 (all strings in the bridge) to and from Windows' UTF-16.
+std::wstring toWide(const std::string& s);
+std::string toUtf8(const std::wstring& w);
+#endif
 
 std::string base64Encode(const uint8_t* data, size_t n);
 inline std::string base64Encode(const std::vector<uint8_t>& v) { return base64Encode(v.data(), v.size()); }

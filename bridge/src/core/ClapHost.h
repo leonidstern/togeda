@@ -25,14 +25,18 @@ std::unique_ptr<Host> makeClapHost(std::filesystem::path dataDir, std::vector<st
 // helper's work (Scan.h), never called in the bridge itself.
 nlohmann::json clapScanFile(const std::string& path);
 
-// Native editor window (macOS: mac/ClapEditor.mm; elsewhere none yet). The
-// window calls `attach` with its content view (an NSView) and closes again
-// when that fails; `onClose` runs when the user closes it.
+// Native editor window (macOS: mac/ClapEditor.mm, Windows: win/ClapEditor.cpp;
+// elsewhere none yet). The window calls `attach` with its content view (an
+// NSView or an HWND) and closes again when that fails; `onClose` runs when
+// the user closes it.
 struct ClapWindow;
 ClapWindow* clapOpenWindow(const std::string& title, int width, int height, bool resizable,
                            std::function<bool(void* view)> attach, std::function<void()> onClose);
 void clapResizeWindow(ClapWindow* window, int width, int height);
 void clapCloseWindow(ClapWindow* window);
 bool clapWindowsSupported();
+#ifdef _WIN32
+double clapWindowScale();  // the display scale editors draw at
+#endif
 
 }  // namespace bridge

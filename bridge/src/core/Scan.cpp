@@ -1,10 +1,14 @@
 #include "Scan.h"
 
+#include <cstdlib>
 #include <mutex>
 #include <set>
 #include <thread>
 
-#include <unistd.h>
+#ifdef _WIN32
+#include <windows.h>
+#include <objbase.h>
+#endif
 
 #ifdef DAW_BRIDGE_VST3
 #include "Vst3Host.h"
@@ -93,6 +97,11 @@ json scanInHelpers(const ScanSpec& spec, const std::vector<std::string>& paths, 
 
 bool runScanHelper(int argc, const char* const* argv, int& rc) {
     if (argc != 5 || std::string(argv[1]) != "--scan") return false;
+#ifdef _WIN32
+    // A plug-in that crashes ends the helper quietly, without Windows' error dialog.
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);  // as on the bridge's main thread
+#endif
     const std::string format = argv[2], path = argv[3];
     json entry;
 #ifdef DAW_BRIDGE_VST3
@@ -104,7 +113,7 @@ bool runScanHelper(int argc, const char* const* argv, int& rc) {
     rc = entry.is_object() && writeFile(argv[4], entry.dump()) ? 0 : 1;
     // Leave without unloading: some plug-ins crash in their own exit code,
     // which would read as a crash during the scan.
-    _exit(rc);
+    std::_Exit(rc);
 }
 
 }  // namespace bridge

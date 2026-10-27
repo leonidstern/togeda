@@ -30,7 +30,7 @@ fs.writeFileSync(path.join(samples, "Loops", "bass 92.aif"), Buffer.alloc(100));
 fs.writeFileSync(path.join(samples, "notes.txt"), "not audio");
 fs.writeFileSync(path.join(samples, ".hidden.wav"), "hidden");
 fs.writeFileSync(path.join(path.dirname(samples), "secret.wav"), "outside");
-fs.symlinkSync(path.dirname(samples), path.join(samples, "up"));
+fs.symlinkSync(path.dirname(samples), path.join(samples, "up"), "junction");  // "junction": Windows without admin rights
 
 let failures = 0;
 const ok = (cond, what) => {

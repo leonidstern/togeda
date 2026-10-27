@@ -49,7 +49,11 @@ int rng(void* p, unsigned char* out, size_t n) {
 
 std::string stamp(std::time_t t) {
     std::tm tm{};
+#ifdef _WIN32
+    gmtime_s(&tm, &t);
+#else
     gmtime_r(&t, &tm);
+#endif
     char buf[16];
     std::strftime(buf, sizeof buf, "%Y%m%d%H%M%S", &tm);
     return buf;
@@ -165,12 +169,16 @@ bool expiresSoon(const mbedtls_x509_crt& crt) {
     tm.tm_mon = t.mon - 1;
     tm.tm_mday = t.day;
     tm.tm_hour = t.hour;
+#ifdef _WIN32
+    return _mkgmtime(&tm) - std::time(nullptr) < 30 * 86400;
+#else
     return timegm(&tm) - std::time(nullptr) < 30 * 86400;
+#endif
 }
 
 bool load(const fs::path& dir, TlsIdentity& id) {
-    if (mbedtls_x509_crt_parse_file(&id.chain, (dir / "cert.pem").c_str()) != 0) return false;
-    if (mbedtls_pk_parse_keyfile(&id.key, (dir / "key.pem").c_str(), nullptr, rng, &random()) != 0) return false;
+    if (mbedtls_x509_crt_parse_file(&id.chain, (dir / "cert.pem").string().c_str()) != 0) return false;
+    if (mbedtls_pk_parse_keyfile(&id.key, (dir / "key.pem").string().c_str(), nullptr, rng, &random()) != 0) return false;
     return !expiresSoon(id.chain);
 }
 

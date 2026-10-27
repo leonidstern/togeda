@@ -509,7 +509,7 @@ std::unique_ptr<Host> makeVst3Host(fs::path dataDir, std::vector<std::string> ex
     return std::make_unique<Vst3Host>(std::move(dataDir), std::move(extraDirs));
 }
 
-#ifndef __APPLE__
+#if !defined(__APPLE__) && !defined(_WIN32)
 bool vst3WindowsSupported() { return false; }
 Vst3Window* vst3OpenWindow(IPlugView*, const std::string&, std::function<void()>) { return nullptr; }
 void vst3CloseWindow(Vst3Window*) {}

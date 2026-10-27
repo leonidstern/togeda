@@ -1,7 +1,11 @@
 #include "ClapHost.h"
 
 #include <clap/clap.h>
+#ifdef _WIN32
+#include <windows.h>
+#else
 #include <dlfcn.h>
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -27,6 +31,12 @@ namespace bridge {
 
 using json = nlohmann::json;
 using PostMain = std::function<void(std::function<void()>)>;
+
+#ifdef _WIN32
+constexpr const char* kWindowApi = CLAP_WINDOW_API_WIN32;
+#else
+constexpr const char* kWindowApi = CLAP_WINDOW_API_COCOA;
+#endif
 
 namespace {
 
@@ -55,6 +65,13 @@ std::shared_ptr<Module> loadModule(const std::string& path, std::string& error) 
         return nullptr;
     }
     m->entry = static_cast<const clap_plugin_entry_t*>(CFBundleGetDataPointerForName(bundle, CFSTR("clap_entry")));
+#elif defined(_WIN32)
+    HMODULE lib = LoadLibraryW(toWide(path).c_str());
+    if (!lib) {
+        error = "could not load the plug-in (error " + std::to_string(GetLastError()) + ")";
+        return nullptr;
+    }
+    m->entry = reinterpret_cast<const clap_plugin_entry_t*>(GetProcAddress(lib, "clap_entry"));
 #else
     void* lib = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
     if (!lib) {
@@ -323,18 +340,21 @@ public:
     }
 
     bool hasEditor() override {
-        return clapWindowsSupported() && gui_ && gui_->is_api_supported(plugin_, CLAP_WINDOW_API_COCOA, false);
+        return clapWindowsSupported() && gui_ && gui_->is_api_supported(plugin_, kWindowApi, false);
     }
     void openEditor(const std::string& title) override {
-        if (window_ || !hasEditor() || !gui_->create(plugin_, CLAP_WINDOW_API_COCOA, false)) return;
+        if (window_ || !hasEditor() || !gui_->create(plugin_, kWindowApi, false)) return;
+#ifdef _WIN32
+        gui_->set_scale(plugin_, clapWindowScale());  // win32 sizes are pixels; Cocoa's are points
+#endif
         uint32_t w = 0, h = 0;
         if (!gui_->get_size(plugin_, &w, &h) || !w || !h) w = 400, h = 300;
         window_ = clapOpenWindow(
             title, int(w), int(h), gui_->can_resize(plugin_),
             [this](void* view) {
                 clap_window_t win{};
-                win.api = CLAP_WINDOW_API_COCOA;
-                win.cocoa = view;
+                win.api = kWindowApi;
+                win.ptr = view;  // an NSView or an HWND
                 return gui_->set_parent(plugin_, &win) && gui_->show(plugin_);
             },
             [this] {
@@ -537,6 +557,10 @@ private:
 #ifdef __APPLE__
         if (home) dirs.push_back(fs::path(home) / "Library/Audio/Plug-Ins/CLAP");
         dirs.push_back("/Library/Audio/Plug-Ins/CLAP");
+#elif defined(_WIN32)
+        (void)home;
+        if (const char* common = std::getenv("COMMONPROGRAMFILES")) dirs.push_back(fs::path(common) / "CLAP");
+        if (const char* local = std::getenv("LOCALAPPDATA")) dirs.push_back(fs::path(local) / "Programs/Common/CLAP");
 #else
         if (home) dirs.push_back(fs::path(home) / ".clap");
         dirs.push_back("/usr/lib/clap");
@@ -544,7 +568,7 @@ private:
         if (const char* env = std::getenv("CLAP_PATH")) {
             std::string s = env;
             for (size_t at = 0; at <= s.size();) {
-                const size_t end = std::min(s.find(':', at), s.size());
+                const size_t end = std::min(s.find(kPathListSeparator, at), s.size());
                 if (end > at) dirs.push_back(s.substr(at, end - at));
                 at = end + 1;
             }
@@ -607,7 +631,7 @@ std::unique_ptr<Host> makeClapHost(fs::path dataDir, std::vector<std::string> ex
     return std::make_unique<ClapHost>(std::move(dataDir), std::move(extraDirs), std::move(postMain));
 }
 
-#ifndef __APPLE__
+#if !defined(__APPLE__) && !defined(_WIN32)
 bool clapWindowsSupported() { return false; }
 ClapWindow* clapOpenWindow(const std::string&, int, int, bool, std::function<bool(void*)>, std::function<void()>) {
     return nullptr;

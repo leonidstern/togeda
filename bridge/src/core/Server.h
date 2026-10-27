@@ -22,6 +22,15 @@
 
 namespace bridge {
 
+// A socket: Winsock's SOCKET or a POSIX descriptor.
+#ifdef _WIN32
+using Sock = std::uintptr_t;
+constexpr Sock kNoSocket = ~Sock(0);
+#else
+using Sock = int;
+constexpr Sock kNoSocket = -1;
+#endif
+
 class Connection {
 public:
     using Ptr = std::shared_ptr<Connection>;
@@ -57,7 +66,7 @@ private:
     void acceptLoop();
     ServerHandlers handlers_;
     const TlsIdentity* tls_;
-    int listenFd_ = -1;
+    Sock listenFd_ = kNoSocket;
     int port_ = 0;
     std::atomic<bool> running_{false};
     std::thread acceptThread_;
