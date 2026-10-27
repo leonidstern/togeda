@@ -19,6 +19,8 @@ export type SceneRow = { id: string; name: string };
 export type SessionClip = {
   id: string; track: string; scene: string; o: number; n: number; name: string; blob: string | null;
   ch: number | null; gainDb: number; ct: number; by: string; len: number;
+  loop: boolean;  // false: plays once when launched
+  lq: string;     // launch quantise: "global" or a LAUNCH_Q value
 };
 const sspan = z.object({ t: z.string(), sc: z.string(), o: z.number().check(z.gte(0)), n: z.number().check(z.gt(0)) });
 const sceneInfo = z.object({ name: z.string() });
@@ -77,6 +79,8 @@ export class Session {
           ch: peer.or(peer.int, c.get("ch"), null), gainDb: peer.or(peer.num, c.get("gainDb"), 0),
           ct: peer.or(peer.num, c.get("ct"), 0), by: peer.or(peer.str, c.get("by"), ""),
           len: peer.or(z.number().check(z.gt(0)), c.get("len"), 0) || this.loopLength(span.n),
+          loop: peer.or(peer.bool, c.get("loop"), true),
+          lq: ((v) => v === "global" || LAUNCH_Q.some((q) => q.v === v) ? v : "global")(peer.or(peer.str, c.get("lq"), "global")),
         });
       }
       return out.sort((a, b) => a.ct - b.ct || (a.id < b.id ? -1 : 1));
@@ -136,7 +140,7 @@ export class Session {
   }
 
   addClip(c: { track: string; scene: string; blob: string | null; frames: number; name: string; offset?: number;
-    ch?: number | null; gainDb?: number; len?: number }, commit = true): string {
+    ch?: number | null; gainDb?: number; len?: number; loop?: boolean; lq?: string }, commit = true): string {
     const id = newId();
     const m = this.model.clipMap.setContainer(id, new LoroMap());
     m.set("kind", "session");
@@ -144,6 +148,8 @@ export class Session {
     m.set("name", c.name.slice(0, 64));
     m.set("blob", c.blob);
     if (c.ch != null) m.set("ch", c.ch);
+    if (c.loop === false) m.set("loop", false);
+    if (c.lq && c.lq !== "global") m.set("lq", c.lq);
     m.set("gainDb", c.gainDb ?? 0);
     m.set("len", Math.round(c.len ?? this.loopLength(c.frames)));
     m.set("by", this.user);
@@ -160,7 +166,7 @@ export class Session {
     if (there) this.deleteClips([there.id], false);
     let out = id;
     if (copy) {
-      out = this.addClip({ track, scene, blob: c.blob, frames: c.n, name: c.name, offset: c.o, ch: c.ch, gainDb: c.gainDb, len: c.len }, false);
+      out = this.addClip({ track, scene, blob: c.blob, frames: c.n, name: c.name, offset: c.o, ch: c.ch, gainDb: c.gainDb, len: c.len, loop: c.loop, lq: c.lq }, false);
     } else {
       const m = this.model.clip(id)!;
       m.set("span", { t: track, sc: scene, o: c.o, n: c.n });
@@ -172,6 +178,22 @@ export class Session {
   deleteClips(ids: string[], commit = true) {
     for (const id of ids) this.model.clip(id)?.set("deleted", { by: this.user, at: Date.now() }); // soft (CD-24)
     if (commit) this.model.doc.commit();
+  }
+  /** Loop, loop length (ticks) and launch quantise, from the Clip View. */
+  setClip(id: string, f: { loop?: boolean; len?: number; lq?: string }) {
+    const m = this.model.clip(id);
+    if (!m) return;
+    if (f.loop !== undefined) m.set("loop", f.loop);
+    if (f.len !== undefined && f.len > 0) m.set("len", Math.round(f.len));
+    if (f.lq !== undefined) m.set("lq", f.lq);
+    this.model.doc.commit();
+  }
+  /** The quantise a clip launches with, in ticks (0: right away). */
+  quantTicks(lq: string): number {
+    const v = lq === "global" ? this.launchQ() : lq;
+    if (v === "none") return 0;
+    if (v.startsWith("1/")) return (PPQ * 4) / Number(v.slice(2));
+    return Number(v) * this.model.ticksPerBar();
   }
   renameClip(id: string, name: string) {
     this.model.clip(id)?.set("name", name.slice(0, 64));

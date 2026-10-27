@@ -2,8 +2,9 @@
 // Design: https://claude.ai/artifact/XGbvbL9JeMq6gDUoKy3YJA (Leo 2026-10-27:
 // square corners as in Live, Regular to Medium type, scene names in the Main
 // column, a Live-style mixer under each column that folds into compact boxes
-// when the mixer area is short). Tracks are columns, scenes are rows. Step 1
-// is the grid and its edits; launching comes with the engine work (step 2).
+// when the mixer area is short). Tracks are columns, scenes are rows.
+// Launching (step 2) is this browser's: ../launcher.ts plays it, the frame
+// loop marks the play states ([data-lclip], sessionActions.showLaunches).
 // Data: ../session.ts.
 
 import { useEffect, useRef, useState } from "react";
@@ -43,6 +44,19 @@ export function ViewSwitch() {
           onPress={() => act.setView(v)}><span className="lbl">{v === "arrange" ? "Arrangement" : "Session"}</span></Button>
       ))}
     </Seg>
+  );
+}
+
+/** While a launched clip keeps a track off the arrangement (Live's button, with its orange dot), in both views. */
+export function BackToArrangement() {
+  const { session } = useApp();
+  if (!session.overriding()) return null;
+  return (
+    <Button id="back-to-arrangement" onPress={session.backToArrangement}
+      className="flex-none h-ctl px-2.5 flex items-center gap-1.5 rounded-[2px] border-0 bg-ctl text-text text-[12px] font-medium hover:bg-sel">
+      <i className="size-[7px] rounded-full flex-none" style={{ background: ACTIVE }} aria-hidden="true" />
+      <span className="lbl whitespace-nowrap">Back to Arrangement</span>
+    </Button>
   );
 }
 
@@ -97,6 +111,17 @@ export function SessionView() {
                 </Button>
               </MainCell>
             </Row>
+            {scenes.length > 0 && (
+              <Row role="row">
+                {cols.map((c) => c.kind === "audio" ? <StopButton key={c.id} c={c} /> : <div key={c.id} className="flex-none" style={{ width: COL }} />)}
+                <MainCell className="flex">
+                  <Button id="stop-all-clips" onPress={session.stopAll}
+                    className="flex-1 h-[26px] rounded-[1px] border-0 bg-head text-text text-[12px] text-left px-2.5 flex items-center gap-2 hover:bg-sel">
+                    <i className="size-[7px] rounded-[1px] bg-text2 flex-none" aria-hidden="true" /><span className="lbl">Stop All Clips</span>
+                  </Button>
+                </MainCell>
+              </Row>
+            )}
             {!scenes.length && <EmptyHint />}
           </div>
           <MixerGrip />
@@ -174,12 +199,13 @@ function Slot({ c, scene }: { c: Col; scene: string | null }) {
   const focused = !!scene && st.slot?.track === c.id && st.slot.scene === scene;
   const selected = !!clip && st.sessionSel.includes(clip.id);
   const who = scene ? whoIsOn(others(), c.id, scene, clip?.id) : null;
+  const players = clip ? others().filter(([, p]) => p.launch?.[c.id] === clip.id).map(([, p]) => ({ name: p.user, color: PEOPLE[p.colorIdx % 12] })) : [];
   if (c.kind === "return") return <div className="flex-none" style={{ width: COL, height: SLOT_H }} aria-hidden="true" />;
   const accepts = (dt: DataTransfer) => canEdit() && (dt.types.includes(CLIP_DRAG) || dt.types.includes("Files") || dt.types.some((t) => t.startsWith("application/x-daw")));
   return (
-    <div role="gridcell" data-slot={`${c.id}/${scene ?? "new"}`} aria-selected={selected || focused}
+    <div role="gridcell" data-slot={`${c.id}/${scene ?? "new"}`} aria-selected={selected || focused} data-lclip={clip?.id} data-ltrack={clip ? c.id : undefined}
       aria-label={clip ? `${clip.name}, ${c.name}` : `Empty slot, ${c.name}`}
-      className={cx("relative flex-none rounded-[1px] overflow-hidden select-none", !clip && "bg-lane shadow-[inset_0_0_0_1px_var(--color-head)]")}
+      className={cx("group/slot relative flex-none rounded-[1px] overflow-hidden select-none", !clip && "bg-lane shadow-[inset_0_0_0_1px_var(--color-head)]")}
       style={{ width: COL, height: SLOT_H, ...(clip ? { background: `color-mix(in srgb, ${c.color} 28%, var(--color-lane))` } : {}),
         ...(selected || focused || over ? { outline: `1.5px solid ${over ? "#fff" : myColor()}`, outlineOffset: -1.5 } : who ? { outline: `1.5px solid ${who.color}`, outlineOffset: -1.5 } : {}) }}
       onPointerDown={(ev) => {
@@ -203,20 +229,37 @@ function Slot({ c, scene }: { c: Col; scene: string | null }) {
         if (moving) session.place(moving, c.id, scene, ev.altKey);
         else session.drop(ev.dataTransfer, c.id, scene);
       }}>
-      {clip ? <ClipFace clip={clip} color={c.color} /> : scene && <i className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 size-[7px] rounded-[1px] bg-seg" aria-hidden="true" />}
-      {who && <span className="absolute right-1 bottom-1 z-[1] px-1.5 rounded-[1px] text-[10px] font-medium leading-[14px] text-ink" style={{ background: who.color }}>{who.name}</span>}
+      {clip ? <ClipFace clip={clip} color={c.color} track={c.id} scene={scene!} />
+        : scene && <Button aria-label={`Stop ${c.name}`} onPress={() => session.stopTrack(c.id)}
+          className="absolute inset-0 m-auto size-5 grid place-items-center border-0 rounded-[1px] bg-transparent hover:bg-head">
+          <i className="size-[7px] rounded-[1px] bg-seg" aria-hidden="true" />
+        </Button>}
+      {clip && <i data-progress className="absolute left-0 right-0 bottom-0 h-[2px] bg-white origin-left pointer-events-none" style={{ transform: "scaleX(0)" }} aria-hidden="true" />}
+      {(who || players.length > 0) && (
+        <span className="absolute left-1 right-1 bottom-1 z-[1] flex flex-wrap justify-end gap-0.5 pointer-events-none">
+          {players.map((p) => <span key={p.name} className="px-1 rounded-[1px] text-[10px] font-medium leading-[14px] text-ink" style={{ background: p.color }}>▶ {p.name}</span>)}
+          {who && !players.some((p) => p.name === who.name) && <span className="px-1.5 rounded-[1px] text-[10px] font-medium leading-[14px] text-ink" style={{ background: who.color }}>{who.name}</span>}
+        </span>
+      )}
     </div>
   );
 }
 
-function ClipFace({ clip, color }: { clip: SessionClip; color: string }) {
+function ClipFace({ clip, color, track, scene }: { clip: SessionClip; color: string; track: string; scene: string }) {
   const { st, session } = useApp();
   const renaming = st.sessionRename === `clip:${clip.id}`;
   return (
     <>
-      <div className="h-4 flex items-center gap-1.5 px-1.5 text-[11px] font-medium whitespace-nowrap overflow-hidden" style={{ background: color, color: inkOn(color) }}
+      <div className="h-4 flex items-center gap-1 pr-1.5 text-[11px] font-medium whitespace-nowrap overflow-hidden" style={{ background: color, color: inkOn(color) }}
         onDoubleClick={() => session.startRename(`clip:${clip.id}`)}>
-        <svg viewBox="0 0 8 8" className="size-2 flex-none" aria-hidden="true"><path d="M1 0.5v7l6-3.5z" fill="currentColor" opacity="0.8" /></svg>
+        {/* The launch button: green while it plays, blinking until it starts (Live). */}
+        <Button aria-label={`Launch ${clip.name}`} onPress={() => session.launch(track, scene)}
+          className="h-4 w-[18px] flex-none grid place-items-center border-0 bg-transparent p-0 text-current hover:bg-black/20
+            group-data-[state=playing]/slot:text-green group-data-[state=stopping]/slot:text-green group-data-[state=pending]/slot:text-green
+            group-data-[state=pending]/slot:animate-[rec-blink_0.5s_steps(2)_infinite] group-data-[state=stopping]/slot:animate-[rec-blink_0.5s_steps(2)_infinite]
+            motion-reduce:!animate-none">
+          <svg viewBox="0 0 8 8" className="size-2 drop-shadow-[0_0_1px_rgba(0,0,0,0.6)]" aria-hidden="true"><path d="M1 0.5v7l6-3.5z" fill="currentColor" /></svg>
+        </Button>
         {renaming ? <ClipRename clip={clip} /> : <span>{clip.name}</span>}
       </div>
       <Wave clip={clip} color={color} />
@@ -283,7 +326,10 @@ function SceneCell({ id, name, named }: { id: string; name: string; named: boole
         onPointerEnter={() => session.hover(["main", id])}
         onDoubleClick={() => session.startRename(`scene:${id}`)}
         onContextMenu={(ev) => { ev.preventDefault(); session.sceneMenu(id, ev.clientX, ev.clientY); }}>
-        <svg viewBox="0 0 8 8" className="size-2 flex-none text-text3" aria-hidden="true"><path d="M1 0.5v7l6-3.5z" fill="currentColor" /></svg>
+        <Button aria-label={`Launch scene ${name}`} onPress={() => session.launchScene(id)}
+          className="-ml-1.5 size-6 flex-none grid place-items-center border-0 rounded-[1px] bg-transparent p-0 text-text2 hover:bg-sel hover:text-text">
+          <svg viewBox="0 0 8 8" className="size-2" aria-hidden="true"><path d="M1 0.5v7l6-3.5z" fill="currentColor" /></svg>
+        </Button>
         {renaming ? <SceneRename name={named ? name : ""} /> : <span className={cx("text-[12px] whitespace-nowrap overflow-hidden", !named && "text-text2")}>{name}</span>}
       </div>
     </MainCell>
@@ -299,6 +345,17 @@ function SceneRename({ name }: { name: string }) {
       onFocus={(e) => e.target.select()} onChange={(e) => setV(e.target.value)} onBlur={() => finish(true)}
       onPointerDown={(e) => e.stopPropagation()}
       onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") finish(true); else if (e.key === "Escape") finish(false); }} />
+  );
+}
+
+/** Under each track's slots: stops what it plays (Live's Clip Stop button), lit while it plays. */
+function StopButton({ c }: { c: Col }) {
+  const { session } = useApp();
+  return (
+    <Button data-lstop={c.id} aria-label={`Stop ${c.name}`} onPress={() => session.stopTrack(c.id)} style={{ width: COL }}
+      className="group/stop flex-none h-[26px] rounded-[1px] border-0 bg-head flex items-center justify-center gap-1.5 text-[12px] text-text2 hover:bg-sel data-[state=on]:text-text">
+      <i className="size-[7px] rounded-[1px] bg-text2 group-data-[state=on]/stop:bg-green" aria-hidden="true" /><span className="lbl">Stop</span>
+    </Button>
   );
 }
 

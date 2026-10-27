@@ -8,27 +8,34 @@ import { DRAG, placeFiles, type JamDrag, type LibraryFile } from "./browser";
 import type { Media } from "./media";
 import { RATE } from "./media";
 import type { Model } from "./model";
-import type { Session } from "./session";
+import type { Session, SessionClip } from "./session";
+import { boundary, type LaunchClip, type Launcher } from "./launcher";
 import type { Ctx, LocalState, MenuEntry, Presence } from "./ui/ctx";
 
 type Deps = {
   model: Model; data: Session; sync: SyncClient<Presence>; media: Media; st: LocalState;
   canEdit: () => boolean; toast: (t: string) => void; invalidate: () => void;
   openMenu: (x: number, y: number, items: MenuEntry[], keyboard?: boolean) => void;
+  launcher: Launcher;
+  /** The transport: playing, its position in frames (the playhead when stopped), start it, publish to the engine. */
+  transport: { playing(): boolean; position(): number; start(): void; publish(): void };
 };
 type Item = { hash: string; frames: number; name: string };
 
 const MIXER_KEY = "daw.sessionMixer";
 export const MIXER_MIN = 84, MIXER_DEFAULT = 300;
+/** A launch is published this far ahead of the frame it starts on (a frame of the UI and an audio quantum, with room). */
+const LEAD = Math.round(0.05 * 48000);
 
 export function sessionActions(d: Deps): Ctx["session"] {
-  const { model, data, sync, media, st, canEdit, toast, invalidate, openMenu } = d;
+  const { model, data, sync, media, st, canEdit, toast, invalidate, openMenu, launcher, transport } = d;
   let hovered = "";
 
   const select = (ids: string[], slot: LocalState["slot"]) => {
     st.sessionSel = ids;
     st.slot = slot;
-    if (slot && slot.track !== "main") { st.selectedTrack = slot.track; st.fx = true; } // the Detail View shows its track (Track View)
+    // The Detail View follows, as in Live: a clip shows the Clip View, an empty slot its track.
+    if (slot && slot.track !== "main") { st.selectedTrack = slot.track; st.fx = !ids.length; }
     sync.setPresence({ sel: ids });
     invalidate();
   };
@@ -115,6 +122,26 @@ export function sessionActions(d: Deps): Ctx["session"] {
     if (out) select([out], { track: c.track, scene: data.clips().find((x) => x.id === out)!.scene });
   }
 
+  // ---------- Launching ----------
+
+  const launchable = (c: SessionClip): LaunchClip =>
+    ({ id: c.id, blob: c.blob, o: c.o, n: c.n, ch: c.ch, gainDb: c.gainDb, len: model.ticksToFrames(c.len), loop: c.loop });
+  /** The frame a launch with quantise `q` (ticks) lands on: the next boundary, or the playhead when stopped. */
+  function when(q: number): number {
+    if (!transport.playing()) return transport.position();
+    return boundary(transport.position() + LEAD, q, (f) => model.framesToTicks(f), (t) => model.ticksToFrames(t));
+  }
+  /** Launching while stopped starts the transport (Live). */
+  function go(starts: boolean) {
+    if (starts && !transport.playing()) transport.start();
+    else transport.publish();
+    invalidate();
+  }
+  function stopTrack(track: string) {
+    launcher.stopTrack(track, when(data.quantTicks("global")));
+    go(false);
+  }
+
   function fromSections() {
     if (!canEdit()) return;
     const made = group(() => data.fromSections());
@@ -188,6 +215,29 @@ export function sessionActions(d: Deps): Ctx["session"] {
       sync.setPresence({ area: "session", slot });
     },
     resetPeak(id) { peakHold.delete(id); },
+    launch(track, scene) {
+      const clip = data.at(track, scene);
+      if (!clip) { stopTrack(track); return; }
+      launcher.launch(track, launchable(clip), when(data.quantTicks(clip.lq)));
+      go(true);
+    },
+    launchScene(scene) {
+      const at = when(data.quantTicks("global"));
+      let any = false;
+      for (const t of model.tracks()) {
+        const clip = data.at(t.id, scene);
+        if (clip) { launcher.launch(t.id, launchable(clip), at); any = true; }
+        else launcher.stopTrack(t.id, at); // an empty slot in a launched scene stops its track (Live)
+      }
+      select([], { track: "main", scene });
+      go(any);
+    },
+    stopTrack,
+    stopAll() { launcher.stopAll(when(data.quantTicks("global"))); go(false); },
+    backToArrangement() { launcher.backToArrangement(transport.playing() ? transport.position() + LEAD : 0); go(false); },
+    overriding: () => launcher.overriding(),
+    overridden: (track) => launcher.overridden(track),
+    setClip(id, f) { if (canEdit()) data.setClip(id, f); },
     setMixerHeight(h, commit) {
       st.sessionMixerH = Math.round(Math.max(MIXER_MIN, Math.min(innerHeight * 0.6, h)));
       if (commit) try { localStorage.setItem(MIXER_KEY, String(st.sessionMixerH)); } catch { /* private window */ }
@@ -222,8 +272,9 @@ export function showPeaks(levels: Map<string, number>) {
 }
 
 /**
- * Keys in the Session View: arrows move the focused slot, Delete removes
- * the selected clips (or the focused scene), Esc clears the selection.
+ * Keys in the Session View: arrows move the focused slot, Enter launches
+ * it (or its scene), Delete removes the selected clips (or the focused
+ * scene), Esc clears the selection.
  * True when it took the key.
  */
 export function sessionKey(ev: KeyboardEvent, s: Ctx["session"], st: LocalState, tracks: string[]): boolean {
@@ -246,6 +297,34 @@ export function sessionKey(ev: KeyboardEvent, s: Ctx["session"], st: LocalState,
     case "ArrowDown": move(0, 1); return true;
     case "Delete": case "Backspace": s.deleteSelected(); return true;
     case "Escape": s.select([], null); return true;
+    case "Enter": {
+      if (!at) return false;
+      if (at.track === "main") s.launchScene(at.scene); else s.launch(at.track, at.scene);
+      return true;
+    }
     default: return false;
+  }
+}
+
+// ---------- Play states in the grid ----------
+
+/**
+ * Called by the frame loop: marks each Session clip playing, about to start
+ * or about to stop ([data-lclip], data-state), moves its loop position bar
+ * ([data-progress]) and lights each track's stop button while it plays.
+ */
+export function showLaunches(l: Launcher, pos: number) {
+  const states = new Map<string, ReturnType<Launcher["state"]>>();
+  const of = (t: string) => states.get(t) ?? states.set(t, l.state(t, pos)).get(t)!;
+  for (const el of document.querySelectorAll<HTMLElement>("[data-lclip]")) {
+    const s = of(el.dataset.ltrack!), id = el.dataset.lclip!;
+    const v = s.playing === id ? (s.stopping || (s.pending && s.pending !== id) ? "stopping" : "playing") : s.pending === id ? "pending" : "";
+    if ((el.dataset.state ?? "") !== v) el.dataset.state = v;
+    const bar = el.querySelector<HTMLElement>("[data-progress]");
+    if (bar) bar.style.transform = `scaleX(${v === "playing" || v === "stopping" ? s.phase : 0})`;
+  }
+  for (const el of document.querySelectorAll<HTMLElement>("[data-lstop]")) {
+    const v = of(el.dataset.lstop!).playing ? "on" : "";
+    if ((el.dataset.state ?? "") !== v) el.dataset.state = v;
   }
 }

@@ -193,6 +193,7 @@ function TrackRow({ r, t, grab, dragging }: { r: Row; t: Track; grab: Grab; drag
             ? <RenameField name={t.name} onDone={(name) => { setRenaming(false); st.renaming = null; if (name) act.rename(t.id, name); }} />
             : <span className={cx("name text-[12px] font-medium whitespace-nowrap overflow-hidden text-ellipsis", t.mute && "text-text3")} data-rename={t.id}
               data-info="Double-click to rename" onDoubleClick={() => { if (canEdit()) setRenaming(true); }}>{t.name}</span>}
+          {app.session.overridden(t.id) && <span className="chip text-[10px] rounded-[1px] px-1.5 py-px whitespace-nowrap text-ink bg-[#ff9f0a]">Session</span>}
           {t.lanes.length > 0 && <span className="chip text-[10px] bg-ctl rounded-lg px-1.5 py-px whitespace-nowrap">{t.lanes.length} take{t.lanes.length === 1 ? "" : "s"}</span>}
           {t.fx.length > 0 && (
             <Button className={cx("chip fx text-[10px] rounded-lg px-1.5 py-px whitespace-nowrap border-0 text-text",

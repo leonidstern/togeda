@@ -18,7 +18,7 @@ import { signal } from "../ui/store";
 import { mountCollab, type Collab } from "./collab";
 import { SIZE } from "../ui/sizes";
 import { ArrangeCanvas, RULER_H, type DrawClip, type Hit, type Row, type Scene, type View } from "./canvas";
-import { Engine, dbToGain } from "./engine";
+import { Engine, dbToGain, type LocalPlayState } from "./engine";
 import type { ExportContext } from "./export";
 import { importDawproject, type ImportReport } from "./dawproject/apply";
 import { dragEnded, dragging, dragStarted, fileDrag } from "./drags";
@@ -40,7 +40,8 @@ import { keepStorage, registerServiceWorker } from "../offline";
 import { blockNativeMenu } from "../ui/nativeMenu";
 import { DRAG, Preview, clipWav, decodeFile, loadLibrary, placeFiles, saveBlob, type JamDrag, type LibraryFile } from "./browser";
 import { Session } from "./session";
-import { savedMixerHeight, sessionActions, sessionKey, showPeaks } from "./sessionActions";
+import { savedMixerHeight, sessionActions, sessionKey, showPeaks, showLaunches } from "./sessionActions";
+import { Launcher } from "./launcher";
 
 const params = new URLSearchParams(location.search);
 const devUser = savedDevUser();
@@ -75,6 +76,8 @@ const sync = version
 const { doc, me } = sync;
 const model = new Model(doc, sync.user);
 const sessionData = new Session(model, sync.user);
+// Launched Session clips: this browser's, like the transport (./launcher.ts).
+const launcher = new Launcher();
 // The engine asks for 48 kHz, so that is the device rate (ENG-87 later).
 const pipe = new MediaPipeline({ api: apiUrl, media: mediaUrl, project, rate: 48000, auth: () => sync.auth() });
 sync.onBlob((json) => pipe.onBlobFrame(json));
@@ -193,6 +196,13 @@ const ctx: Ctx = {
     model, data: sessionData, sync, media, st, canEdit, toast,
     invalidate: () => invalidate(),
     openMenu: (x, y, items, keyboard) => openMenu(x, y, items, keyboard),
+    launcher,
+    transport: {
+      playing: () => engine.playing(),
+      position: () => (engine.playing() ? engine.position() : model.ticksToFrames(st.stopTick)),
+      start: () => play(),
+      publish: () => { dirtyEngine = true; },
+    },
   }),
   browse: {
     preview,
@@ -479,7 +489,7 @@ function invalidate(model = true) {
 }
 document.addEventListener("visibilitychange", () => { if (document.hidden && frameQueued) setTimeout(frame, 100); });
 // What the panels show of collaborators (Toolbar avatars); cursors and playheads only move on the canvases.
-const presenceKey = () => others().map(([k, p]) => `${k}:${p.user}:${p.colorIdx}:${p.sel?.join(",")}`).join("|");
+const presenceKey = () => others().map(([k, p]) => `${k}:${p.user}:${p.colorIdx}:${p.sel?.join(",")}:${p.area}:${p.slot?.join("/")}:${p.launch ? Object.values(p.launch).join(",") : ""}`).join("|");
 let lastPresenceKey = "";
 let lastPresencePlay = 0;
 let followPaused = false; // the user scrolled away while playing (as in Live, scrolling stops Follow)
@@ -503,10 +513,11 @@ function frame() {
   }
   if (dirtyEngine && engine.ready) {
     dirtyEngine = false;
-    engine.sync(model, media, { solo: st.solo, audition: st.audition }, st.liveVol, st.livePan, (id) => bridge.linkOf(id));
+    engine.sync(model, media, localPlay(), st.liveVol, st.livePan, (id) => bridge.linkOf(id));
   }
   const playing = engine.playing();
   const ph = playheadTick();
+  frameLaunches(playing);
   scene.playhead = ph;
   scene.loop = st.loop; // a loop drag or the toolbar's loop fields move it without rebuilding the scene
   if (playing) {
@@ -615,25 +626,50 @@ media.onReady((hash) => {
 function play() {
   if (!engine.ready) return;
   if (!engine.started) engine.start();
-  engine.sync(model, media, { solo: st.solo, audition: st.audition }, st.liveVol, st.livePan, (id) => bridge.linkOf(id));
+  engine.sync(model, media, localPlay(model.ticksToFrames(st.stopTick)), st.liveVol, st.livePan, (id) => bridge.linkOf(id));
   engine.play(model.ticksToFrames(st.stopTick));
   followPaused = false;
   invalidate(false);
 }
+let launchSeen = 0, launchSent = "";
+/** Launched clips each frame: more loop passes for the engine, the arrangement loop, presence and the grid's play states. */
+function frameLaunches(playing: boolean) {
+  const pos = playing ? engine.position() : model.ticksToFrames(st.stopTick);
+  if (playing) {
+    launcher.prune(pos - 48000);
+    if (launcher.needsMore(pos)) dirtyEngine = true;
+  }
+  if (launcher.version !== launchSeen) { launchSeen = launcher.version; applyLoop(); ui.bump(); }
+  const sum = JSON.stringify(launcher.summary(pos));
+  if (sum !== launchSent) { launchSent = sum; sync.setPresence({ launch: JSON.parse(sum) }); }
+  if (st.view === "session") showLaunches(launcher, pos);
+}
+/** What this browser alone hears: solo, the auditioned take, launched Session clips from `pos` on. */
+function localPlay(pos = engine.playing() ? engine.position() : model.ticksToFrames(st.stopTick)): LocalPlayState {
+  return { solo: st.solo, audition: st.audition, launch: { pieces: launcher.pieces(pos), cuts: launcher.cuts() } };
+}
 function stop() {
+  launcher.stopped();
+  dirtyEngine = true;
   if (engine.playing()) { engine.stop(); }
   else st.stopTick = 0; // a second Stop returns to the start, as in Live
   sync.setPresence({ play: null });
   invalidate(false);
 }
-function togglePlay() { if (engine.playing()) { st.stopTick = playheadTick(); engine.stop(); sync.setPresence({ play: null }); invalidate(false); } else play(); }
+function togglePlay() { if (engine.playing()) { st.stopTick = playheadTick(); launcher.stopped(); dirtyEngine = true; engine.stop(); sync.setPresence({ play: null }); invalidate(false); } else play(); }
 function locate(tick: number) {
   st.stopTick = Math.max(0, tick);
-  if (engine.playing()) engine.play(model.ticksToFrames(st.stopTick));
+  if (engine.playing()) {
+    // Launched clips play on through the jump, at the same place in their loops.
+    launcher.jump(engine.position(), model.ticksToFrames(st.stopTick));
+    engine.sync(model, media, localPlay(model.ticksToFrames(st.stopTick)), st.liveVol, st.livePan, (id) => bridge.linkOf(id));
+    engine.play(model.ticksToFrames(st.stopTick));
+  }
   invalidate(false);
 }
 function applyLoop() {
-  engine.setLoop(st.loop.on && st.loop.e > st.loop.s, model.ticksToFrames(st.loop.s), model.ticksToFrames(st.loop.e));
+  // Launched clips keep their own loops, so the arrangement loop waits until Back to Arrangement.
+  engine.setLoop(st.loop.on && st.loop.e > st.loop.s && !launcher.active(), model.ticksToFrames(st.loop.s), model.ticksToFrames(st.loop.e));
   invalidate(false);
 }
 

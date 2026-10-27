@@ -3,9 +3,10 @@
 // engine/src/arrange_main.cpp, which plays it on the Audio Worklet thread.
 // Transport and loop are local commands (ENG-117). No audio in JS.
 
-import { DEFAULT_FADE_FRAMES, Model, sendKey, shapeCode, type Track } from "./model";
+import { DEFAULT_FADE_FRAMES, Model, sendKey, shapeCode, type Fades, type Track } from "./model";
 import { Media } from "./media";
 import type { EngineHandle } from "../media/recorder";
+import { uncut, type Piece } from "./launcher";
 import { createContext, deviceRate, dropouts, DropoutWatch, saveMode, savedMode, type LatencyMode } from "./latency";
 
 export type DawArrange = {
@@ -58,6 +59,8 @@ export const dbToGain = (db: number) => (db <= -60 ? 0 : Math.pow(10, db / 20));
 export type LocalPlayState = {
   solo: Set<string>;                              // local (PUX-121)
   audition: { track: string; lane: string } | null; // one take heard throughout
+  /** Launched Session clips (./launcher.ts): their pieces, and the arrangement frames they take over per track. */
+  launch?: { pieces: Piece[]; cuts: Map<string, { from: number; to: number }> };
 };
 
 export class Engine {
@@ -260,18 +263,27 @@ export class Engine {
       if (i !== undefined && to !== undefined) m._daw_project_out(i, to);
     }
 
+    // The 4 ms declick (PUX-69) goes only on edges that cut into the source,
+    // so a kick on the file's first sample plays and exports untouched.
+    const declick = (blob: string | null, offset: number, length: number): [number, number] => {
+      const frames = blob ? media.get(blob)?.frames ?? Infinity : Infinity;
+      return [offset > 0 ? DEFAULT_FADE_FRAMES : 0, offset + length < frames ? DEFAULT_FADE_FRAMES : 0];
+    };
+    const cuts = local.launch?.cuts;
     const push = (ti: number, c: (typeof clips)[number], s: number, e: number) => {
       const start = model.ticksToFrames(s);
       const skip = model.ticksToFrames(s - c.span.s);
       const length = Math.min(c.span.n - skip, model.ticksToFrames(e) - start);
       if (length <= 0) return;
       const offset = c.span.o + skip;
-      // The 4 ms declick (PUX-69) goes only on edges that cut into the source,
-      // so a kick on the file's first sample plays and exports untouched.
-      const frames = c.blob ? media.get(c.blob)?.frames ?? Infinity : Infinity;
-      const f = c.fades ?? [offset > 0 ? DEFAULT_FADE_FRAMES : 0, offset + length < frames ? DEFAULT_FADE_FRAMES : 0, "lin", "lin"];
-      m._daw_project_clip(ti, start, length, this.source(media, c.blob), offset, c.ch ?? -1,
-        dbToGain(c.gainDb), f[0], f[1], shapeCode(f[2]), shapeCode(f[3]), c.ct);
+      // Frames a launched Session clip takes over are left out, with declicks on the new edges.
+      for (const [a, b] of uncut(start, length, cuts?.get(c.span.t))) {
+        const o = offset + (a - start), d = declick(c.blob, o, b - a);
+        const head = a === start && c.fades, tail = b === start + length && c.fades;
+        const f: Fades = [head ? c.fades![0] : d[0], tail ? c.fades![1] : d[1], head ? c.fades![2] : "lin", tail ? c.fades![3] : "lin"];
+        m._daw_project_clip(ti, a, b - a, this.source(media, c.blob), o, c.ch ?? -1,
+          dbToGain(c.gainDb), f[0], f[1], shapeCode(f[2]), shapeCode(f[3]), c.ct);
+      }
     };
     for (const c of clips) {
       const ti = this.trackIndex.get(c.span.t);
@@ -281,6 +293,12 @@ export class Engine {
     for (const t of tracks) {
       const audition = local.audition?.track === t.id ? local.audition.lane : null;
       for (const p of model.compPieces(t, clips, audition)) push(this.trackIndex.get(t.id)!, p.clip, p.s, p.e);
+    }
+    for (const p of local.launch?.pieces ?? []) {
+      const ti = this.trackIndex.get(p.track);
+      if (ti === undefined) continue;
+      const d = declick(p.blob, p.offset, p.length);
+      m._daw_project_clip(ti, p.start, p.length, this.source(media, p.blob), p.offset, p.ch ?? -1, dbToGain(p.gainDb), d[0], d[1], 0, 0, p.order);
     }
   }
 

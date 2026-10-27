@@ -26,6 +26,7 @@ export type Presence = {
   drag: { target: string; value: Span } | null;
   play: number | null;                       // my playhead tick while playing (PUX-44)
   slot?: [string, string] | null;            // Session View: track id, scene id under my pointer
+  launch?: Record<string, string>;           // Session clips I play or am about to, by track (launches are mine, PUX-3)
 };
 
 /** Local state (PUX 1.1: never shared). */
@@ -126,6 +127,17 @@ export type Ctx = {
     /** Where my pointer is in the grid, for collaborators' cursors. */
     hover(slot: [string, string] | null): void;
     setMixerHeight(h: number, commit: boolean): void;
+    /** Launching (../launcher.ts): a slot's clip (an empty slot stops its track), a scene's row, stops. */
+    launch(track: string, scene: string): void;
+    launchScene(scene: string): void;
+    stopTrack(track: string): void;
+    stopAll(): void;
+    backToArrangement(): void;
+    /** True while a launched clip keeps a track off the arrangement. */
+    overriding(): boolean;
+    overridden(track: string): boolean;
+    /** Loop, loop length and launch quantise of a Session clip (Clip View). */
+    setClip(id: string, f: { loop?: boolean; len?: number; lq?: string }): void;
   };
   /** The browser panel (ui/Browser.tsx, ../browser.ts). Item types and data are DRAG types and their payloads. */
   browse: {
