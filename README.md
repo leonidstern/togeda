@@ -50,6 +50,11 @@ cargo test                     # relay tests use DATABASE_URL when set
 # Web app (dev server sends COOP/COEP, so SharedArrayBuffer works)
 cd web && cp .env.example .env.local && pnpm install && pnpm dev
 
+# Or only the frontend, against the staging servers (no Postgres, Rust or
+# Emscripten: the engine is copied from staging). Open
+# http://localhost:5173/arrange; staging lets this origin in.
+cd web && pnpm install && pnpm dev:staging
+
 # Whole-stack check in headless Chromium
 cd web && pnpm build && pnpm preview & node scripts/smoke.mjs http://localhost:4173/
 

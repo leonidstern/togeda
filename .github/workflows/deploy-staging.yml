@@ -21,6 +21,8 @@ env:
   WEB_ORIGIN: ${{ vars.STAGING_WEB_ORIGIN || 'https://browser-daw-staging.pages.dev' }}
   # The media edge worker on the account's workers.dev subdomain.
   MEDIA_URL: ${{ vars.STAGING_MEDIA_URL || 'https://daw-staging-media.stern-54b.workers.dev' }}
+  # Staging also serves the local dev server (pnpm dev:staging in web/).
+  ORIGINS: ${{ vars.STAGING_WEB_ORIGIN || 'https://browser-daw-staging.pages.dev' }},http://localhost:5173
 
 jobs:
   check:
@@ -84,7 +86,7 @@ jobs:
             done
             railway variables --service "$svc" --skip-deploys "${args[@]}"
           }
-          common=("GIT_SHA=$sha" "ALLOWED_ORIGINS=$WEB_ORIGIN" "DATABASE_URL=$DATABASE_URL")
+          common=("GIT_SHA=$sha" "ALLOWED_ORIGINS=$ORIGINS" "DATABASE_URL=$DATABASE_URL")
           # RAILWAY_DOCKERFILE_PATH also picks the Dockerfile if railway.json is missed.
           common+=(RAILWAY_DOCKERFILE_PATH=services/Dockerfile)
           set_vars relay "${common[@]}" SERVICE=relay "SUPABASE_URL=$SUPABASE_URL"
@@ -172,7 +174,7 @@ jobs:
         run: |
           key=$(printf 'daw-media-token:%s' "${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}" | sha256sum | cut -c1-64)
           echo "::add-mask::$key"
-          pnpm exec wrangler deploy --var "APP_ORIGIN:$WEB_ORIGIN"
+          pnpm exec wrangler deploy --var "APP_ORIGIN:$ORIGINS"
           printf %s "$key" | pnpm exec wrangler secret put MEDIA_TOKEN_SECRET
 
   smoke:

@@ -37,8 +37,8 @@ const api = (user, path, method = "GET", body) => fetch(`${API}${path}`, {
 const A = await context("anna");
 await A.goto(`${APP}?dev_user=anna`);
 await A.click("#new");
-await A.waitForURL(/arrange\.html\?project=/);
-const project = new URL(A.url()).searchParams.get("project");
+await A.waitForURL(/\/p\/[0-9a-f-]{36}/);
+const project = new URL(A.url()).pathname.split("/")[2];
 ok("New Project opens the arrangement", await joined(A));
 ok("title is the project name", await until(A, () => document.querySelector("#project-name")?.textContent === "Untitled project"));
 

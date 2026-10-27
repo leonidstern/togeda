@@ -30,9 +30,13 @@ const INTERNAL = new RegExp(`^/internal/(staging|promote|derived)/(${UUID}|${HAS
 const SINGLE_PUT_MAX = 16 << 20;
 const MAX_FILE = 2_000_000_000;
 
-function cors(env: Env): Record<string, string> {
+// APP_ORIGIN may list several origins, comma-separated (staging also lets in
+// the local dev server); the one the request came from is echoed back.
+function cors(env: Env, request: Request): Record<string, string> {
+  const allowed = env.APP_ORIGIN.split(",").map((o) => o.trim()).filter(Boolean);
+  const origin = request.headers.get("Origin") ?? "";
   return {
-    "Access-Control-Allow-Origin": env.APP_ORIGIN,
+    "Access-Control-Allow-Origin": allowed.includes(origin) ? origin : allowed[0] ?? "",
     "Access-Control-Allow-Headers": "X-Media-Token, X-Upload-Token, Range, Content-Type",
     "Access-Control-Allow-Methods": "GET, HEAD, PUT, POST, OPTIONS",
     "Access-Control-Expose-Headers": "Content-Length, Content-Range, Accept-Ranges, ETag",
@@ -194,7 +198,7 @@ async function internal(request: Request, env: Env, m: RegExpExecArray): Promise
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
-    const headers = cors(env);
+    const headers = cors(env, request);
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers });
     const url = new URL(request.url);
     if (url.pathname === "/healthz") return json({ service: "media-edge" }, headers);
