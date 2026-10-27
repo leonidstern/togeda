@@ -1,5 +1,5 @@
-// Retakes the user guide's Arrangement, Clip View, Export, Share, Mixer and
-// Session View pictures
+// Retakes the user guide's Arrangement, Clip View, Export, Share, Session View
+// and Mixer pictures
 // (docs/guide/images) on the local stack: Anna's "Night Drive" demo song with
 // Ben in it, at 1440x860, 2x. Run after a change to what they show.
 // Usage: node web/scripts/guide-shots.mjs http://localhost:4173/ [out dir] (API on :8081)
@@ -75,23 +75,17 @@ await A.screenshot({ path: `${OUT}share.png` });
 await A.keyboard.press("Escape");
 await A.waitForTimeout(300);
 
-// The Mixer with one return.
+// Session View (Tab) with one return: its clips and mixer (the top 580 px),
+// then the mixer's strips on their own.
 await A.evaluate(() => __arrange.model.addReturn());
-await A.click("#mixer-toggle");
-await A.waitForTimeout(800);
-// Just the strips: the panel is wider than the mix.
-const box = await A.evaluate(() => {
-  const row = document.querySelector("#bottom.mixer > div:not([aria-hidden])").getBoundingClientRect();
-  const last = document.querySelector("#bottom.mixer > div:not([aria-hidden]) > :last-child").getBoundingClientRect();
-  return { x: row.left, y: row.top, width: last.right - row.left + 8, height: row.height };
-});
-await A.screenshot({ path: `${OUT}mixer.png`, clip: box });
-
-// Session View (Tab), its clips and mixer: the top 580 px.
-await A.click("#mixer-toggle");
 await A.click("#view-session");
 await A.getByRole("button", { name: "Make Scenes from Sections" }).click();
 await A.waitForTimeout(1500);
 await A.screenshot({ path: `${OUT}session-view.png`, clip: { x: 0, y: 0, width: 1440, height: 580 } });
+const box = await A.evaluate(() => {
+  const r = document.querySelector("#session [data-strip]").parentElement.getBoundingClientRect();
+  return { x: r.left, y: r.top, width: Math.min(r.width, innerWidth - r.left), height: r.height };
+});
+await A.screenshot({ path: `${OUT}mixer.png`, clip: box });
 await browser.close();
 console.log("saved to", OUT);
