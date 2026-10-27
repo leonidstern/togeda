@@ -235,16 +235,20 @@ export function createPluginPanel(h: PanelHost) {
     if (i.id === "fx-pfilter") { ui.filter = i.value; return true; }
     if (i.dataset.fxParam) {
       const t = h.track();
-      if (t && ui.slot && h.canEdit()) {
-        const id = h.bridge.setParam(t.id, ui.slot, Number(i.dataset.fxParam), Number(i.value));
-        // Collaborators hear a drag about ten times a second; it ends with a commit on release.
-        const now = performance.now(), live = !ui.dragging || now - lastParamCommit > 100;
-        if (id) h.model.setFxParam(t.id, ui.slot, id, Number(i.value), live);
-        if (live) lastParamCommit = now;
-      }
+      if (t && ui.slot) setParam(t.id, ui.slot, Number(i.dataset.fxParam), Number(i.value));
       return true;
     }
     return false;
+  }
+
+  /** A user's parameter move: to the plug-in now, and into the project (p:<id>). */
+  function setParam(track: string, key: string, index: number, v: number) {
+    if (!h.canEdit()) return;
+    const id = h.bridge.setParam(track, key, index, v);
+    // Collaborators hear a drag about ten times a second; it ends with a commit on release.
+    const now = performance.now(), live = !ui.dragging || now - lastParamCommit > 100;
+    if (id) h.model.setFxParam(track, key, id, v, live);
+    if (live) lastParamCommit = now;
   }
 
   function onKey(ev: KeyboardEvent) {
@@ -263,6 +267,10 @@ export function createPluginPanel(h: PanelHost) {
 
   return {
     render,
+    /** Track View cards use these directly. */
+    insert,
+    bench,
+    setParam,
     onClick,
     onInput,
     onKey,
