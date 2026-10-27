@@ -1,0 +1,113 @@
+/* One palette for the panels (Tailwind utilities such as bg-toolbar or
+   text-text2) and the CanvasKit timeline (../palette.ts reads the same
+   variables). macOS dark look (Apple HIG, Leo 2026-10-26).
+   Design board: https://claude.ai/artifact/Cbx4bVXe1CdE556RwaRtdR */
+@import "tailwindcss";
+
+/* Leave the dev pages (sync, media, check) and the engine spike out. */
+@source not "../public";
+
+/* The Mac's own font (SF Pro) on Apple devices; everywhere else Inter, which
+   ships with the app (SIL OFL, fonts/Inter-LICENSE.txt). Browsers only fetch
+   it when the system font is missing. */
+@font-face {
+  font-family: Inter;
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("./fonts/InterVariable.woff2") format("woff2");
+}
+
+@theme static {
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, sans-serif;
+
+  --color-bg: #1e1e1e;
+  --color-toolbar: #2c2c2e;
+  --color-side: #262628;
+  --color-head: #2a2a2c;
+  --color-lane: #1c1c1e;
+  --color-ctl: #48484a;
+  --color-ctl-raised: #4a4a4c;
+  --color-seg: #3a3a3c;
+  --color-sel: #636366;
+  --color-text: #e5e5e7;
+  --color-text2: #a1a1a6;
+  --color-text3: #98989d;
+  --color-line: #000000;
+  --color-accent: #0a84ff;
+  --color-green: #30d158;
+  --color-yellow: #ffd60a;
+  --color-red: #ff453a;
+  --color-ink: #1c1c1e; /* text on light fills: avatars, pins, mute */
+  --color-sheet: #2c2c2e;
+
+  /* Arrangement surfaces */
+  --color-arrange: #1a1a1b;
+  --color-th-lane: #252527;
+  --color-th-lane-line: #161617;
+  --color-th-master: #242426;
+  --color-th-selected: #323236;
+
+  /* Timeline canvas (canvas.ts) */
+  --color-cv-track: #1c1c1e;
+  --color-cv-lane: #18181a;
+  --color-cv-master: #161617;
+  --color-cv-drop: #24324a;
+  --color-cv-bar: #2c2c2e;
+  --color-cv-beat: #222224;
+  --color-cv-ruler: #242426;
+  --color-cv-markers: #202022;
+  --color-cv-section: #2a2a2c;
+  --color-cv-tick-bar: #636366;
+  --color-cv-tick: #48484a;
+  --color-cv-marker: #3a3a3c;
+
+  /* Presence colours by the relay's colour index (CD-48) */
+  --color-person-0: #0a84ff;
+  --color-person-1: #ff375f;
+  --color-person-2: #30d158;
+  --color-person-3: #ffd60a;
+  --color-person-4: #bf5af2;
+  --color-person-5: #ff9f0a;
+  --color-person-6: #64d2ff;
+  --color-person-7: #5e5ce6;
+  --color-person-8: #ff453a;
+  --color-person-9: #ac8e68;
+  --color-person-10: #66d4cf;
+  --color-person-11: #ff6482;
+
+  /* Track colours by the model's colour index (CD-10) */
+  --color-track-0: #ff9f0a;
+  --color-track-1: #30d158;
+  --color-track-2: #ff375f;
+  --color-track-3: #ac8e68;
+  --color-track-4: #64d2ff;
+  --color-track-5: #ffd60a;
+  --color-track-6: #5e5ce6;
+  --color-track-7: #ff453a;
+  --color-track-8: #66d4cf;
+  --color-track-9: #bf5af2;
+  --color-track-10: #0a84ff;
+  --color-track-11: #98989d;
+}
+
+/* Short names for the plain CSS that stays (the Plug-ins panel). */
+:root {
+  --bg: var(--color-bg); --toolbar: var(--color-toolbar); --side: var(--color-side); --head: var(--color-head);
+  --lane: var(--color-lane); --ctl: var(--color-ctl); --ctl-raised: var(--color-ctl-raised); --seg: var(--color-seg);
+  --sel: var(--color-sel); --text: var(--color-text); --text2: var(--color-text2); --text3: var(--color-text3);
+  --line: var(--color-line); --accent: var(--color-accent); --green: var(--color-green); --yellow: var(--color-yellow);
+  --red: var(--color-red); --font: var(--font-sans);
+}
+
+@layer base {
+  html, body { margin: 0; }
+  body { background: var(--color-bg); color: var(--color-text); font: 13px/1.35 var(--font-sans); -webkit-font-smoothing: antialiased; }
+  button { cursor: default; }
+  button:disabled { opacity: 0.4; }
+  svg.stroke, .stroke { fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+  svg:not(.stroke) { fill: currentColor; }
+  :focus-visible { outline: 3px solid color-mix(in srgb, var(--color-accent) 60%, transparent); outline-offset: 1px; }
+}
+
+@keyframes rec-blink { 50% { opacity: 0.35; } }

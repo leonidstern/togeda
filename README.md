@@ -17,7 +17,7 @@ AGPL code is reading material only.
 | `services/api` | REST API, runs `db/migrations` at start-up | Rust |
 | `services/media-jobs` | Upload verification, peaks, Opus proxies (runs `daw-media`) | Rust |
 | `services/common` | Shared start-up code (logging, `/healthz`, shutdown) | Rust |
-| `web/` | Thin shell: panels, menus, sign-in, networking | TypeScript, Vite |
+| `web/` | Shell: panels and menus (React with React Aria, styled with Tailwind 4; colours in `src/theme.css`), the CanvasKit timeline, sign-in, networking | TypeScript, Vite |
 | `edge/media/` | The only door to R2: token-checked downloads (CD-83), uploads to staging (CD-78), internal routes for media-jobs | TypeScript, Cloudflare Worker |
 | `web/src/media/` | Audio pipeline in the browser: import, upload, cold-open loading, scratch recording | TypeScript |
 | `db/migrations/` | Postgres schema, in schema `daw` | SQL |

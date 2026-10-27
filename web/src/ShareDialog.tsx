@@ -1,0 +1,166 @@
+// Share dialog (product-ux.md section 3.2, PUX-34): invite by email with a
+// role, people and their roles, link sharing with Copy and Reset. Used by
+// the home page card menu and the arrangement toolbar.
+
+import { useEffect, useRef, useState } from "react";
+import { api, ApiError, type ProjectInfo } from "./account";
+import { personColor } from "./palette";
+import { Avatar, cx, fieldClass, Push, Sheet, sheetBody, sheetH2, sheetH3 } from "./ui/kit";
+import { askConfirm } from "./ui/ask";
+
+const ROLES = ["editor", "commenter", "viewer"] as const;
+const ROLE_NAME: Record<string, string> = { owner: "Owner", editor: "Can edit", commenter: "Can comment", viewer: "Can view", link: "Via link" };
+const LINK_NAME = { off: "Off: only people added", view: "Anyone with the link can view", comment: "Anyone with the link can comment", edit: "Anyone with the link can edit" };
+
+export function linkUrl(project: string, token: string): string {
+  return `${location.origin}/arrange.html?project=${project}&link=${token}`;
+}
+
+const muted = "text-text2 text-[11px]";
+const note = "text-[11px] text-text3";
+
+function RoleSelect({ name, value, onChange, disabled }: { name: string; value: string; onChange?: (v: string) => void; disabled?: boolean }) {
+  return (
+    <select className={cx(fieldClass, "pr-1")} name={name} value={value} disabled={disabled} onChange={(e) => onChange?.(e.target.value)}>
+      {ROLES.map((r) => <option key={r} value={r}>{ROLE_NAME[r]}</option>)}
+    </select>
+  );
+}
+
+function Person({ color, initial, name, sub, children }: { color: string; initial: string; name: string; sub: string; children: React.ReactNode }) {
+  return (
+    <div className="person flex gap-2.5 items-center py-[5px]">
+      {initial === "@"
+        ? <span className="avatar size-6 rounded-full inline-grid place-items-center text-[11px] font-semibold flex-none bg-ctl text-text">@</span>
+        : <Avatar name={initial} color={color} />}
+      <span className="flex-1 min-w-0 flex flex-col">
+        <span className="overflow-hidden text-ellipsis whitespace-nowrap">{name}</span>
+        <small className={muted}>{sub}</small>
+      </span>
+      {children}
+    </div>
+  );
+}
+
+export function ShareDialog({ project, isOpen, onOpenChange, onChange }: {
+  project: string; isOpen: boolean; onOpenChange: (open: boolean) => void; onChange?: () => void;
+}) {
+  const [info, setInfo] = useState<ProjectInfo | null>(null);
+  const [msg, setMsg] = useState({ text: "", err: false });
+  const [email, setEmail] = useState("");
+  const [inviteRole, setInviteRole] = useState("editor");
+  const linkRef = useRef<HTMLInputElement>(null);
+
+  const load = async () => setInfo(await api<ProjectInfo>(`/v1/projects/${project}`, { project }));
+
+  useEffect(() => {
+    if (!isOpen) { setInfo(null); setMsg({ text: "", err: false }); setEmail(""); return; }
+    load().catch((e) => {
+      onOpenChange(false);
+      void askConfirm({ title: e instanceof ApiError && e.status === 401 ? "Sign in to share this project." : `Could not open sharing: ${String(e)}`, cancel: null });
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, project]);
+
+  async function act(fn: () => Promise<unknown>, ok = ""): Promise<boolean> {
+    try {
+      await fn();
+      setMsg({ text: ok, err: false });
+      await load();
+      onChange?.();
+      return true;
+    } catch (e) {
+      setMsg({ text: e instanceof ApiError ? `Could not save: ${e.message}` : String(e), err: true });
+      return false;
+    }
+  }
+
+  async function invite() {
+    const to = email.trim();
+    if (!to.includes("@")) { setMsg({ text: "Enter an email address.", err: true }); return; }
+    let status = "";
+    const done = await act(async () => {
+      status = (await api<{ status: string }>(`/v1/projects/${project}/members`, { method: "POST", body: { email: to, role: inviteRole }, project })).status;
+    });
+    if (done) setMsg({ text: status === "added" ? `${to} can open the project now.` : `Invited ${to}. They join when they sign in with that email; send them the project link.`, err: false });
+  }
+
+  function copy() {
+    const input = linkRef.current;
+    if (!input) return;
+    input.select();
+    void navigator.clipboard?.writeText(input.value).then(() => setMsg({ text: "Link copied.", err: false }), () => {});
+  }
+
+  const owner = info?.role === "owner";
+  const canInvite = owner || info?.role === "editor";
+  const link = info?.link;
+
+  return (
+    <Sheet isOpen={isOpen && !!info} onOpenChange={onOpenChange} label="Share" className="w-[min(480px,calc(100vw-32px))]">
+      {info && (
+        <div className={cx(sheetBody, "in")}>
+          <h2 className={sheetH2}>Share “{info.name}”</h2>
+          {canInvite && (
+            <div>
+              <h3 className={sheetH3}>Invite by email</h3>
+              <form className="flex gap-2 items-center" onSubmit={(e) => { e.preventDefault(); void invite(); }}>
+                <input className={cx(fieldClass, "flex-1")} name="email" type="email" placeholder="name@example.com" aria-label="Email" autoComplete="off"
+                  value={email} onChange={(e) => setEmail(e.target.value)} />
+                <RoleSelect name="invite-role" value={inviteRole} onChange={setInviteRole} />
+                <Push primary type="submit" data-invite>Invite</Push>
+              </form>
+            </div>
+          )}
+          <div>
+            <h3 className={sheetH3}>People</h3>
+            {info.people.map((p) => (
+              <Person key={p.id} color={personColor(p.name)} initial={p.name} name={`${p.name}${p.id === info.me ? " (you)" : ""}`} sub={p.email}>
+                {p.role === "owner" || p.role === "link" || !owner
+                  ? <span className={muted}>{ROLE_NAME[p.role] ?? p.role}</span>
+                  : <>
+                    <RoleSelect name={`role:${p.id}`} value={p.role}
+                      onChange={(role) => void act(() => api(`/v1/projects/${project}/members/${p.id}`, { method: "PATCH", body: { role }, project }), "Role changed.")} />
+                    <Push small aria-label={`Remove ${p.name}`} data-remove={p.id}
+                      onPress={() => void act(() => api(`/v1/projects/${project}/members/${p.id}`, { method: "DELETE", project }), "Removed.")}>Remove</Push>
+                  </>}
+              </Person>
+            ))}
+            {(info.invites ?? []).map((i) => (
+              <Person key={i.email} color="" initial="@" name={i.email} sub="Invited · joins when they sign in with this email">
+                <span className={muted}>{ROLE_NAME[i.role]}</span>
+                {canInvite && <Push small data-uninvite={i.email}
+                  onPress={() => void act(() => api(`/v1/projects/${project}/invites/${encodeURIComponent(i.email)}`, { method: "DELETE", project }), "Invite cancelled.")}>Cancel</Push>}
+              </Person>
+            ))}
+          </div>
+          {link && (
+            <div>
+              <h3 className={sheetH3}>Link sharing</h3>
+              <div className="flex gap-2 items-center">
+                <select className={cx(fieldClass, "pr-1 flex-1")} name="link" value={link.mode} disabled={!owner}
+                  onChange={(e) => void act(() => api(`/v1/projects/${project}/link`, { method: "PUT", body: { mode: e.target.value }, project }), "Link sharing updated.")}>
+                  {(Object.keys(LINK_NAME) as (keyof typeof LINK_NAME)[]).map((m) => <option key={m} value={m}>{LINK_NAME[m]}</option>)}
+                </select>
+              </div>
+              {link.token && <>
+                <div className="linkbox flex gap-2 mt-2">
+                  <input ref={linkRef} className={cx(fieldClass, "flex-1 text-[11px] text-text2")} readOnly value={linkUrl(project, link.token)} aria-label="Share link" />
+                  <Push small primary data-copy onPress={copy}>Copy Link</Push>
+                  {owner && <Push small data-reset
+                    onPress={() => void act(() => api(`/v1/projects/${project}/link/reset`, { method: "POST", project }), "New link made. The old link no longer works.")}>Reset Link</Push>}
+                </div>
+                <p className={cx(note, "my-[11px]")}>{link.mode === "view" ? "No account needed to listen." : "People sign in, then land in the project."}</p>
+              </>}
+            </div>
+          )}
+          <p className={cx("msg my-3 text-[12px] min-h-4", msg.err ? "text-red" : "text-text2")} role="status">{msg.text}</p>
+          <div className="foot flex gap-2 justify-end items-center">
+            <span className={cx(note, "flex-1")}>People who had access may keep a copy of what they already opened.</span>
+            <Push slot="close">Done</Push>
+          </div>
+        </div>
+      )}
+    </Sheet>
+  );
+}

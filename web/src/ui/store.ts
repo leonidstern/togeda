@@ -1,0 +1,20 @@
+// A version counter React re-renders on: the shell bumps it when what the
+// panels show has changed (model edits, presence, local state).
+
+import { useSyncExternalStore } from "react";
+
+export type Signal = { bump(): void; subscribe(f: () => void): () => void; get(): number };
+
+export function signal(): Signal {
+  let v = 0;
+  const subs = new Set<() => void>();
+  return {
+    bump() { v++; subs.forEach((f) => f()); },
+    subscribe(f) { subs.add(f); return () => subs.delete(f); },
+    get: () => v,
+  };
+}
+
+export function useSignal(s: Signal): number {
+  return useSyncExternalStore(s.subscribe, s.get);
+}

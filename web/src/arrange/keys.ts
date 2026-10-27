@@ -1,0 +1,52 @@
+// Key combos for the arrangement's commands (PUX section 14): one string per
+// combo, such as "Mod+E", "Alt+1" or "Shift+ArrowLeft". Mod is Cmd on a Mac
+// and Ctrl elsewhere. Letters and digits match by physical key, so Alt+1
+// still matches on a Mac, where it types "¡".
+
+export const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
+
+export type Command = {
+  id: string;
+  label: string;
+  group: "Transport" | "Edit" | "Tracks" | "View";
+  keys: string[];
+  run: () => void;
+  enabled?: () => boolean;
+  /** Also runs while the user can only view (zoom, transport, selection). */
+  viewer?: boolean;
+};
+
+const CODES: Record<string, string[]> = {
+  Delete: ["Delete", "Backspace"], Return: ["Enter", "NumpadEnter"], Space: ["Space"],
+  ",": ["Comma"], ".": ["Period"], "/": ["Slash"], "=": ["Equal", "NumpadAdd"], "-": ["Minus", "NumpadSubtract"],
+};
+
+function code(key: string): string[] {
+  if (CODES[key]) return CODES[key];
+  if (/^[A-Z]$/.test(key)) return [`Key${key}`];
+  if (/^[0-9]$/.test(key)) return [`Digit${key}`];
+  return [key]; // Home, Escape, ArrowLeft, F9 ...
+}
+
+export function matches(ev: KeyboardEvent, combo: string): boolean {
+  const parts = combo.split("+");
+  const key = parts.pop() || "+";
+  const mod = parts.includes("Mod"), alt = parts.includes("Alt"), shift = parts.includes("Shift");
+  if ((ev.metaKey || ev.ctrlKey) !== mod || ev.altKey !== alt) return false;
+  if (ev.shiftKey !== shift && key !== "=") return false; // Cmd+= and Cmd++ are one key
+  return code(key).includes(ev.code);
+}
+
+const NAMES: Record<string, string> = {
+  ArrowLeft: "←", ArrowRight: "→", ArrowUp: "↑", ArrowDown: "↓", Delete: isMac ? "⌫" : "Delete",
+  Return: isMac ? "↩" : "Enter", Escape: "Esc", Space: "Space", "=": "+",
+};
+
+/** How a combo is shown in menus and the shortcut sheet: ⌘⇧E on a Mac, Ctrl+Shift+E elsewhere. */
+export function keyLabel(combo: string): string {
+  const parts = combo.split("+");
+  const key = parts.pop() || "+";
+  const name = NAMES[key] ?? key;
+  if (isMac) return `${parts.includes("Alt") ? "⌥" : ""}${parts.includes("Shift") ? "⇧" : ""}${parts.includes("Mod") ? "⌘" : ""}${name}`;
+  return [...parts.map((p) => (p === "Mod" ? "Ctrl" : p)), name].join("+");
+}

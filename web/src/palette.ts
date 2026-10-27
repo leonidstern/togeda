@@ -1,0 +1,43 @@
+// The palette in TypeScript, read from the theme variables in ./theme.css,
+// so the CanvasKit timeline and the panels share one set of colours.
+
+const css = typeof document === "undefined" ? null : getComputedStyle(document.documentElement);
+const v = (name: string, fallback: string) => css?.getPropertyValue(`--color-${name}`).trim() || fallback;
+
+/** Presence colours by the relay's colour index (CD-48). */
+export const PEOPLE = ["#0a84ff", "#ff375f", "#30d158", "#ffd60a", "#bf5af2", "#ff9f0a", "#64d2ff", "#5e5ce6", "#ff453a", "#ac8e68", "#66d4cf", "#ff6482"]
+  .map((c, i) => v(`person-${i}`, c));
+/** Track colours by the model's colour index (CD-10). */
+export const TRACK = ["#ff9f0a", "#30d158", "#ff375f", "#ac8e68", "#64d2ff", "#ffd60a", "#5e5ce6", "#ff453a", "#66d4cf", "#bf5af2", "#0a84ff", "#98989d"]
+  .map((c, i) => v(`track-${i}`, c));
+
+/** Colours the canvas draws with. */
+export const C = {
+  arrange: v("arrange", "#1a1a1b"),
+  track: v("cv-track", "#1c1c1e"),
+  lane: v("cv-lane", "#18181a"),
+  master: v("cv-master", "#161617"),
+  drop: v("cv-drop", "#24324a"),
+  bar: v("cv-bar", "#2c2c2e"),
+  beat: v("cv-beat", "#222224"),
+  ruler: v("cv-ruler", "#242426"),
+  markers: v("cv-markers", "#202022"),
+  section: v("cv-section", "#2a2a2c"),
+  tickBar: v("cv-tick-bar", "#636366"),
+  tick: v("cv-tick", "#48484a"),
+  marker: v("cv-marker", "#3a3a3c"),
+  line: v("line", "#000000"),
+  ctl: v("ctl", "#48484a"),
+  text: v("text", "#e5e5e7"),
+  text2: v("text2", "#a1a1a6"),
+  ink: v("ink", "#1c1c1e"),
+  green: v("green", "#30d158"),
+  white: "#ffffff",
+};
+
+/** A stable colour for a name (people without a presence colour). */
+export function personColor(name: string): string {
+  let h = 0;
+  for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return PEOPLE[h % PEOPLE.length];
+}
