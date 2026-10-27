@@ -86,8 +86,7 @@ export function Toolbar() {
         {people.length > 5 && <span className="avatar -ml-1.5 size-6 rounded-full grid place-items-center text-[11px] font-medium bg-ctl text-white border-2 border-toolbar">+{people.length - 5}</span>}
       </span>
       <AudioMenu />
-      <Tip text={`Track View: the selected track and its plug-ins (${keyLabel("Shift+Tab")})`}><ToolToggle id="fx-toggle" isSelected={st.fx && !st.mixer} onChange={act.toggleFx}>Plug-ins</ToolToggle></Tip>
-      <Tip text={`Mixer (${keyLabel("Alt+M")})`}><ToolToggle id="mixer-toggle" isSelected={st.mixer} onChange={act.toggleMixer}>Mixer</ToolToggle></Tip>
+      <Tip text={`Track View: the selected track and its plug-ins (${keyLabel("Shift+Tab")})`}><ToolToggle id="fx-toggle" isSelected={st.fx} onChange={act.toggleFx}>Plug-ins</ToolToggle></Tip>
       {collab && <>
         {!collab.preview && <Tip text="Comments (C to add one)"><ToolToggle id="comments-toggle" isSelected={collab.panel === "comments"} onChange={() => collab.togglePanel("comments")}>Comments</ToolToggle></Tip>}
         <Tip text={`Version history (${keyLabel("Alt+H")})`}><ToolToggle id="history-toggle" isSelected={collab.panel === "history"} onChange={() => collab.togglePanel("history")}>History</ToolToggle></Tip>

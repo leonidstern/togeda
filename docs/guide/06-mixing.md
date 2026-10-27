@@ -2,15 +2,21 @@
 
 ## Mixer
 
-**Option+M** opens the mixer: a strip per track with fader, pan, sends, mute,
-solo and meter. Session View shows the same controls under its columns.
+The mixer is in **Session View** (press **Tab**), under the clip columns, as in
+Ableton Live: per track the Out pop-up, a knob for each send, the peak level,
+volume, pan, fader and meter, the track number (turns the track on and off)
+and **S** for solo. Drag the line above it to make it taller or shorter; when
+it is short it folds into compact boxes. In Arrangement View each track header
+has the same number, **S**, volume and pan boxes.
 
 ![Mixer](images/mixer.png)
 
 ## Sends and returns
 
-**Cmd+Option+R** adds a return track (up to four, A to D). Each
-track then has a send knob for each return. Put a reverb or delay on the
+**+ Return** after the last column in Session View, or **Cmd+Option+R**, adds a
+return track (up to four, A to D). Each track then has a send knob for each
+return; the letter under a knob switches that send pre-fader (lit) or
+post-fader. Put a reverb or delay on the
 return through [Togeda Bridge](02-togeda-bridge.md). New projects start with
 no returns.
 

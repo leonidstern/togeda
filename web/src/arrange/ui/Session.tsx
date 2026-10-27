@@ -11,20 +11,24 @@ import { useEffect, useRef, useState } from "react";
 import { Button, Slider, SliderThumb, SliderTrack, ToggleButton } from "react-aria-components";
 import { useSignal } from "../../ui/store";
 import { cx, Push, Select, Seg, segItem, segOn } from "../../ui/kit";
-import { returnLetter, sendKey, SEND_OFF_DB, type Track } from "../model";
+import { MAX_RETURNS, returnLetter, sendKey, SEND_OFF_DB, type Track } from "../model";
 import { LAUNCH_Q, type SessionClip } from "../session";
+import { MIXER_MIN } from "../sessionActions";
 import { dbToPos, fmtPan, posToDb } from "../values";
 import { dragEnded, dragStarted } from "../drags";
 import { RECORDING } from "../features";
 import { PEOPLE } from "../../palette";
 import { useFaderDrag } from "./Controls";
 import { ScrubField } from "./ScrubField";
+import { TrackIO } from "./Routing";
 import { useApp, type Presence } from "./ctx";
 
 const COL = 124;          // a track's column, its slots and its mixer
 const MAIN = 156;         // the Main column: scene names, the Main mixer
 const GAP = 3;
+const ADD_RETURN = 72;     // the + Return button after the last column
 const SLOT_H = 40;
+const HEAD_H = 35;         // the column heads' row
 const COMPACT_BELOW = 214; // mixer heights below this show the compact boxes
 const ACTIVE = "#ff9f0a";  // a playing track's number, as in Live
 /** Dragging a Session clip between slots. */
@@ -79,27 +83,43 @@ export function SessionView() {
   useSignal(app.ui);
   const { st, model, session, trackColor } = app;
   const scroller = useRef<HTMLDivElement>(null);
-  if (st.view !== "session") return null;
+  const [boxH, setBoxH] = useState(0);
+  const on = st.view === "session";
+  useEffect(() => {
+    const el = scroller.current;
+    if (!on || !el) return;
+    const ro = new ResizeObserver(() => setBoxH(el.clientHeight));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [on]);
+  if (!on) return null;
   const returns = model.returns();
   const cols: Col[] = [
     ...model.tracks().map((t, i) => ({ id: t.id, kind: "audio" as const, name: t.name, color: trackColor(t), label: String(i + 1), t })),
     ...returns.map((r, i) => ({ id: r.id, kind: "return" as const, name: `${returnLetter(i)} ${r.name}`, color: trackColor(r), label: returnLetter(i), t: r })),
   ];
   const scenes = session.data.scenes();
-  const width = cols.length * (COL + GAP) + MAIN + 16;
-  const mixerH = st.sessionMixerH;
+  const addReturn = returns.length < MAX_RETURNS;
+  const width = cols.length * (COL + GAP) + (addReturn ? ADD_RETURN + GAP : 0) + MAIN + 16;
+  // On a short window the mixer gives way, so two rows of slots always show (test rerun U4).
+  const mixerH = boxH ? Math.max(MIXER_MIN, Math.min(st.sessionMixerH, boxH - HEAD_H - 2 * (SLOT_H + 3) - 5)) : st.sessionMixerH;
   return (
     <section id="session" aria-label="Session View" className="flex-1 min-w-0 flex flex-col bg-arrange">
-      <div ref={scroller} className="flex-1 min-h-0 overflow-x-auto overflow-y-hidden">
-        <div className="h-full min-w-full flex flex-col" style={{ width }}>
-          <Row className="pt-1.5 pb-[3px]">
+      {/* One scroll box for both directions: the column heads stick to its top, the mixer to its
+          bottom and the Main column to its right edge, so they stay in view however wide the set is. */}
+      <div ref={scroller} className="flex-1 min-h-0 overflow-auto">
+        <div className="min-h-full min-w-full flex flex-col" style={{ width }}>
+          <Row className="sticky top-0 z-20 bg-arrange pt-1.5 pb-[3px]">
             {cols.map((c) => <ColumnHead key={c.id} c={c} />)}
+            {addReturn && <Button data-act="add-return" isDisabled={!app.canEdit()} onPress={app.act.addReturn} aria-label="New return track"
+              className="h-[26px] flex-none rounded-[1px] border-0 bg-transparent text-text2 text-[12px] px-2 shadow-[inset_0_0_0_1px_var(--color-head)] hover:bg-head disabled:opacity-40"
+              style={{ width: ADD_RETURN }}><span className="lbl">+ Return</span></Button>}
             <MainCell className="h-[26px] bg-head flex items-center gap-2 pl-2.5 text-[12px] font-medium"
               onContextMenu={(ev) => { ev.preventDefault(); session.sceneMenu(null, ev.clientX, ev.clientY); }}>
               {session.overriding() ? <BackToArrangement className="flex-1 min-w-0" /> : "Main"}
             </MainCell>
           </Row>
-          <div id="session-grid" role="grid" aria-label="Clip slots" className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden flex flex-col gap-[3px] pb-2"
+          <div id="session-grid" role="grid" aria-label="Clip slots" className="flex-1 flex flex-col gap-[3px] pb-2"
             onPointerLeave={() => session.hover(null)}>
             {scenes.map((sc, i) => (
               <Row key={sc.id} role="row">
@@ -111,7 +131,7 @@ export function SessionView() {
               {cols.map((c) => <Slot key={c.id} c={c} scene={null} />)}
               <MainCell className="flex">
                 <Button id="add-scene" isDisabled={!app.canEdit()} onPress={() => session.addScene()}
-                  className="flex-1 h-[40px] rounded-[1px] border-0 bg-transparent text-text2 text-left px-2.5 shadow-[inset_0_0_0_1px_var(--color-head)] hover:bg-head disabled:opacity-40">
+                  className="flex-1 h-[40px] flex items-center rounded-[1px] border-0 bg-transparent text-text2 text-left px-2.5 shadow-[inset_0_0_0_1px_var(--color-head)] hover:bg-head disabled:opacity-40">
                   <span className="lbl">Add Scene</span>
                 </Button>
               </MainCell>
@@ -129,11 +149,13 @@ export function SessionView() {
             )}
             {!scenes.length && <EmptyHint />}
           </div>
-          <MixerGrip />
-          <Row className="pb-2 pt-[3px] flex-none" style={{ height: mixerH }}>
-            {cols.map((c) => mixerH < COMPACT_BELOW ? <CompactStrip key={c.id} c={c} /> : <LiveStrip key={c.id} c={c} />)}
-            <MainCell className="flex">{mixerH < COMPACT_BELOW ? <CompactStrip c={null} /> : <LiveStrip c={null} />}</MainCell>
-          </Row>
+          <div className="sticky bottom-0 z-20 flex-none bg-arrange">
+            <MixerGrip />
+            <Row className="pb-2 pt-[3px]" style={{ height: mixerH }}>
+              {cols.map((c) => mixerH < COMPACT_BELOW ? <CompactStrip key={c.id} c={c} /> : <LiveStrip key={c.id} c={c} />)}
+              <MainCell className="flex">{mixerH < COMPACT_BELOW ? <CompactStrip c={null} /> : <LiveStrip c={null} />}</MainCell>
+            </Row>
+          </div>
         </div>
       </div>
     </section>
@@ -154,7 +176,7 @@ function Row({ children, className, style, role }: { children: React.ReactNode; 
 }
 function MainCell({ children, className, onContextMenu }: { children: React.ReactNode; className?: string; onContextMenu?: (ev: React.MouseEvent) => void }) {
   return (
-    <div className={cx("sticky right-0 flex-none pr-2 bg-arrange", className)} style={{ width: MAIN + 8 }} onContextMenu={onContextMenu}>
+    <div className={cx("sticky right-0 z-10 flex-none pl-[3px] -ml-[3px] pr-2 bg-arrange", className)} style={{ width: MAIN + 11 }} onContextMenu={onContextMenu}>
       {children}
     </div>
   );
@@ -294,28 +316,39 @@ function inkOn(hex: string): string {
 /** The clip's audio, drawn from the waveform peaks (Media.wave). */
 function Wave({ clip, color }: { clip: SessionClip; color: string }) {
   const { media } = useApp();
-  const ref = useRef<HTMLCanvasElement>(null);
   const wave = clip.blob ? media.wave(clip.blob) : undefined;
-  useEffect(() => {
-    const cv = ref.current;
-    if (!cv) return;
-    const dpr = devicePixelRatio || 1, w = COL - 8, h = SLOT_H - 22;
-    cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
-    const g = cv.getContext("2d");
-    if (!g) return;
-    g.clearRect(0, 0, cv.width, cv.height);
-    if (!wave) return;
-    g.fillStyle = color;
-    const per = clip.n / (w * dpr), gain = Math.pow(10, clip.gainDb / 20);
-    for (let x = 0; x < w * dpr; x++) {
-      const f0 = clip.o + x * per;
-      let m = 0;
-      for (let i = Math.floor(f0 / wave.perPeak); i <= Math.floor((f0 + per) / wave.perPeak) && i < wave.peaks.length; i++) if (wave.peaks[i] > m) m = wave.peaks[i];
-      const a = Math.min(1, m * gain) * (h * dpr) / 2;
-      g.fillRect(x, (h * dpr) / 2 - a, 1, Math.max(1, a * 2));
-    }
-  }, [wave, clip.o, clip.n, clip.gainDb, color]);
-  return <canvas ref={ref} className="block mx-1 mt-[3px]" style={{ width: COL - 8, height: SLOT_H - 22 }} aria-hidden="true" />;
+  const url = wave ? waveImage(wave, clip, color) : "";
+  return <div className="mx-1 mt-[3px] bg-no-repeat bg-[length:100%_100%]" style={{ width: COL - 8, height: SLOT_H - 22, backgroundImage: url ? `url(${url})` : undefined }} aria-hidden="true" />;
+}
+
+// Waveforms are pictures, not a canvas per slot: each canvas is a GPU layer
+// of its own, and with 500 clips every frame went to layering them (test
+// rerun P1). Drawn once per look on one scratch canvas, kept by key.
+const waves = new Map<string, string>();
+let scratch: HTMLCanvasElement | null = null;
+function waveImage(wave: { peaks: ArrayLike<number>; perPeak: number }, clip: SessionClip, color: string): string {
+  const dpr = devicePixelRatio || 1, w = Math.round((COL - 8) * dpr), h = Math.round((SLOT_H - 22) * dpr);
+  const key = `${clip.blob}|${clip.o}|${clip.n}|${clip.gainDb}|${color}|${wave.peaks.length}|${dpr}`;
+  const got = waves.get(key);
+  if (got) return got;
+  scratch ??= document.createElement("canvas");
+  scratch.width = w; scratch.height = h;
+  const g = scratch.getContext("2d");
+  if (!g) return "";
+  g.clearRect(0, 0, w, h);
+  g.fillStyle = color;
+  const per = clip.n / w, gain = Math.pow(10, clip.gainDb / 20);
+  for (let x = 0; x < w; x++) {
+    const f0 = clip.o + x * per;
+    let m = 0;
+    for (let i = Math.floor(f0 / wave.perPeak); i <= Math.floor((f0 + per) / wave.perPeak) && i < wave.peaks.length; i++) if (wave.peaks[i] > m) m = wave.peaks[i];
+    const a = Math.min(1, m * gain) * h / 2;
+    g.fillRect(x, h / 2 - a, 1, Math.max(1, a * 2));
+  }
+  const url = scratch.toDataURL();
+  if (waves.size > 2000) waves.clear();
+  waves.set(key, url);
+  return url;
 }
 
 function SceneCell({ id, name, named }: { id: string; name: string; named: boolean }) {
@@ -480,6 +513,7 @@ function CompactStrip({ c }: { c: Col | null }) {
         {c ? <><Activator c={c} /><SoloButton c={c} /></> : <span className="col-span-2 h-[22px] flex items-center px-1 text-[12px] font-medium">Main</span>}
         <VolumeBox id={id} db={db} name={name} />
         {pan !== null ? <PanBox id={id} pan={pan} name={name} /> : <span />}
+        {c?.kind === "audio" && <div className="col-span-2"><TrackIO t={c.t} /></div>}
         {c?.kind === "audio" && returns.map((r, i) => <SendBox key={r.id} t={c.t} ret={r} letter={returnLetter(i)} />)}
       </div>
       <Meter id={id} className="w-[7px]" />
@@ -489,6 +523,7 @@ function CompactStrip({ c }: { c: Col | null }) {
 
 // dB marks beside the fader, as in Live (no minus signs below 0).
 const MARKS = [6, 0, -6, -12, -18, -24, -36, -48, -60];
+const IO_H = RECORDING ? 47 : 22; // Audio From (with recording) and Audio To
 
 function LiveStrip({ c }: { c: Col | null }) {
   const { model } = useApp();
@@ -498,7 +533,8 @@ function LiveStrip({ c }: { c: Col | null }) {
   return (
     <div data-strip={c ? id : undefined} className="h-full flex-none flex flex-col gap-1.5 px-1.5 pt-1.5 pb-2 bg-head rounded-[1px] overflow-hidden"
       style={{ width: c ? COL : MAIN }}>
-      {/* Every strip keeps the sends' room, so the faders line up. */}
+      {/* Every strip keeps the I/O's and the sends' room, so the faders line up. */}
+      <div className="flex-none" style={{ height: IO_H }}>{c?.kind === "audio" && <TrackIO t={c.t} />}</div>
       <div className="h-[34px] flex-none flex items-start justify-center gap-1" role="group" aria-label={sends.length ? `Sends of ${name}` : undefined}>
         {sends.map((r, i) => <SendKnob key={r.id} t={c!.t} ret={r} letter={returnLetter(i)} />)}
       </div>
@@ -532,7 +568,7 @@ function PeakBox({ id }: { id: string }) {
   const { session } = useApp();
   return (
     <button type="button" data-peak={id} aria-label="Peak level: click to reset" onClick={(e) => { session.resetPeak(id); e.currentTarget.textContent = "−∞"; }}
-      className="h-[18px] rounded-[9px] border-0 bg-lane text-text text-[10px] font-medium tabular-nums p-0">−∞</button>
+      className="lbl h-[18px] rounded-[9px] border-0 bg-lane text-text text-[10px] font-medium tabular-nums p-0">−∞</button>
   );
 }
 
@@ -570,8 +606,8 @@ function LiveFader({ id, db, name }: { id: string; db: number; name: string }) {
 
 const A0 = -135, SWEEP = 270;
 /** An arc knob as in Live: drag up or down (Shift for fine), double-click resets, arrows step. */
-function ArcKnob({ label, value, bipolar, size = 26, disabled, onChange, onReset }: {
-  label: string; value: number; bipolar?: boolean; size?: number; disabled?: boolean;
+function ArcKnob({ label, value, bipolar, size = 26, disabled, attrs, onChange, onReset }: {
+  label: string; value: number; bipolar?: boolean; size?: number; disabled?: boolean; attrs?: Record<string, string>;
   onChange: (v: number, commit: boolean) => void; onReset: () => void;
 }) {
   const r = size / 2 - 2.5, c = size / 2;
@@ -579,7 +615,7 @@ function ArcKnob({ label, value, bipolar, size = 26, disabled, onChange, onReset
   const arc = (from: number, to: number) => `M ${pt(from)} A ${r} ${r} 0 ${Math.abs(to - from) > 180 ? 1 : 0} ${to > from ? 1 : 0} ${pt(to)}`;
   const at = A0 + value * SWEEP, zero = bipolar ? 0 : A0;
   return (
-    <span role="slider" tabIndex={0} aria-label={label} aria-valuemin={0} aria-valuemax={1} aria-valuenow={value} aria-disabled={disabled}
+    <span {...attrs} role="slider" tabIndex={0} aria-label={label} aria-valuemin={0} aria-valuemax={1} aria-valuenow={value} aria-disabled={disabled}
       className="block touch-none outline-none" style={{ width: size, height: size }}
       onPointerDown={(ev) => {
         if (disabled || ev.button !== 0) return;
@@ -623,7 +659,7 @@ function PanKnob({ id, pan, name }: { id: string; pan: number; name: string }) {
   );
 }
 
-// Send knob travel 0..1 is the fader law's -inf..0 dB part (as in Sends.tsx).
+// Send knob travel 0..1 is the fader law's -inf..0 dB part.
 const toKnob = (db: number) => dbToPos(Math.min(0, db)) / 0.8;
 const fromKnob = (v: number) => (v <= 0.001 ? SEND_OFF_DB : posToDb(Math.min(1, v) * 0.8));
 
@@ -632,9 +668,14 @@ function SendKnob({ t, ret, letter }: { t: Track; ret: Track; letter: string }) 
   const db = st.liveVol.get(sendKey(t.id, ret.id)) ?? t.sends[ret.id]?.[0] ?? SEND_OFF_DB;
   return (
     <span className="flex flex-col items-center leading-none">
-      <ArcKnob label={`Send ${letter} (${ret.name}) of ${t.name}`} value={toKnob(db)} size={24} disabled={!canEdit()}
+      <ArcKnob label={`Send ${letter} (${ret.name}) of ${t.name}`} value={toKnob(db)} size={24} disabled={!canEdit()} attrs={{ "data-send": `${t.id}|${ret.id}` }}
         onChange={(v, commit) => act.send(t.id, ret.id, fromKnob(v), commit)} onReset={() => act.send(t.id, ret.id, SEND_OFF_DB, true)} />
-      <span className="text-[10px] text-text2 -mt-0.5">{letter}</span>
+      {/* The letter switches the send pre- or post-fader (lit: pre). */}
+      <ToggleButton data-send-pre={`${t.id}|${ret.id}`} isSelected={t.sends[ret.id]?.[1] ?? false} isDisabled={!canEdit()}
+        aria-label={`Send ${letter} pre-fader`} onChange={(on) => act.sendPre(t.id, ret.id, on)}
+        className="-mt-0.5 w-4 h-3 border-0 rounded-[1px] p-0 bg-transparent text-[10px] leading-3 text-text2 data-selected:bg-accent data-selected:text-white disabled:opacity-60">
+        {letter}
+      </ToggleButton>
     </span>
   );
 }

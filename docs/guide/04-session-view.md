@@ -2,7 +2,9 @@
 
 Press **Tab** (or choose **Session** at the bottom right) for a grid of clips
 you can start and stop while the song plays, as in Ableton Live. Each column
-is a track, each row a **scene**. Under each column is that track's mixer.
+is a track, each row a **scene**. Under each column is that track's mixer;
+this is Togeda's mixer (see [Mixing](06-mixing.md)). With more tracks than fit,
+scroll sideways: the scene names in the **Main** column stay on the right.
 
 ![Session View](images/session-view.png)
 
