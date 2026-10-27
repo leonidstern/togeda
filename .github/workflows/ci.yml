@@ -126,6 +126,9 @@ jobs:
       - name: Tempo guesses for warping (names, ACID chunks, loop lengths)
         run: node scripts/tempo-test.mjs
         working-directory: web
+      - name: Warp markers (map, edits, merges, DAWproject maps)
+        run: node scripts/warp-markers-test.mjs
+        working-directory: web
       - run: pnpm install --frozen-lockfile
         working-directory: edge/media
       - run: pnpm typecheck

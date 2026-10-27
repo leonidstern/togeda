@@ -1,6 +1,8 @@
 #include "daw/player.h"
 
 #include <algorithm>
+
+#include "daw/stream.h"
 #include <cmath>
 
 namespace daw {
@@ -72,24 +74,38 @@ void renderClips(const Snapshot& s, int t, std::size_t ci, int64_t pos, int fram
         const Source* src = c.source >= 0 && c.source < int(s.sources.size())
                                 ? &s.sources[std::size_t(c.source)]
                                 : nullptr;
+        // A live warp stream where it has audio, faded in from the source
+        // over its first frames (daw/stream.h).
+        float sl[Player::kMaxBlock], sr[Player::kMaxBlock];
+        int sFirst = 0, sCount = 0;
+        int64_t fadeFrom = 0;
+        const int64_t r0 = c.streamAt + (lo - c.start);
+        if (c.stream >= 0 && s.streams) sCount = s.streams->fetch(c.stream, r0, int(hi - lo), sl, sr, sFirst, fadeFrom);
         for (int64_t f = lo; f < hi; ++f) {
             const int i = int(f - pos);
             if (covered[i]) continue;
             covered[i] = true;  // a clip without audio still hides what is under it
-            if (!src || !src->data) continue;
             const int64_t k = f - c.start;
             const int64_t sf = c.offset + k;
-            if (sf < 0 || sf >= src->frames) continue;
-            const float g = c.gain * envelope(c, k);
-            float l, r;
-            if (c.channel >= 0 && c.channel < src->channels) {
-                l = r = src->data[c.channel * src->frames + sf];
-            } else if (src->channels == 1) {
-                l = r = src->data[sf];
-            } else {
-                l = src->data[sf];
-                r = src->data[src->frames + sf];
+            float l = 0.0f, r = 0.0f;
+            if (src && src->data && sf >= 0 && sf < src->frames) {
+                if (c.channel >= 0 && c.channel < src->channels) {
+                    l = r = src->data[c.channel * src->frames + sf];
+                } else if (src->channels == 1) {
+                    l = r = src->data[sf];
+                } else {
+                    l = src->data[sf];
+                    r = src->data[src->frames + sf];
+                }
             }
+            const int j = int(f - lo);
+            if (j >= sFirst && j < sFirst + sCount) {
+                const int64_t into = r0 + j - fadeFrom;
+                const float x = into >= WarpStreams::kFade ? 1.0f : float(std::max<int64_t>(into, 0)) / WarpStreams::kFade;
+                l += (sl[j] - l) * x;
+                r += (sr[j] - r) * x;
+            }
+            const float g = c.gain * envelope(c, k);
             tl[i] = l * g;
             tr[i] = r * g;
         }

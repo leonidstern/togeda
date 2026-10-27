@@ -16,11 +16,13 @@ const strip = async (name, out, edit = (c) => c) => {
   return tmp;
 };
 const peerTmp = await strip("peer.ts", "./.fx-merge-peer.mjs");
+const wmTmp = await strip("warpmap.ts", "./.fx-merge-warpmap.mjs");
 const tmp = await strip("model.ts", "./.fx-merge-model.mjs",
-  (c) => c.replace(/"loro-crdt\/web"/g, '"loro-crdt"').replace(/"\.\/peer"/g, '"./.fx-merge-peer.mjs"'));
+  (c) => c.replace(/"loro-crdt\/web"/g, '"loro-crdt"').replace(/"\.\/peer"/g, '"./.fx-merge-peer.mjs"').replace(/"\.\/warpmap"/g, '"./.fx-merge-warpmap.mjs"'));
 const { Model, fxOff, macroValue } = await import(tmp.href);
 rmSync(tmp);
 rmSync(peerTmp);
+rmSync(wmTmp);
 const { LoroDoc } = await import("loro-crdt");
 
 let failed = 0;

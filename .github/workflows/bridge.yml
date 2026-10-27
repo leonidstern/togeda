@@ -5,6 +5,13 @@
 # notarized when the signing secrets are set); on Windows the same test and a
 # zipped "Togeda Bridge.exe" (not code signed yet: SmartScreen asks first).
 #
+# Updates: with the SPARKLE_PRIVATE_KEY secret both apps get the matching
+# public key; the Mac app checks https://togeda-bridge.pages.dev/appcast.xml
+# (Sparkle) and the Windows app windows.json there (src/win/Updater.cpp). On
+# main the publish job signs both builds with the key (Ed25519, as Sparkle's
+# sign_update does) and puts them there with the feeds. The site also keeps
+# the latest builds at /Togeda-Bridge-macos.zip and /Togeda-Bridge-windows.zip.
+#
 # To save Actions minutes (macOS counts 10x, Windows 2x): a branch runs once,
 # as its pull request, not also as a push; and the macOS and Windows jobs run
 # on main and manual runs only, so pull requests get the Linux job.
@@ -30,14 +37,35 @@ jobs:
       - run: sudo apt-get install -y ninja-build
       - run: cmake -S bridge -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build
+      - run: build/update-test
       - run: bridge/tests/build-vst3-sample.sh "$RUNNER_TEMP/vst3"
       - run: node bridge/tests/bridge-e2e.mjs build/daw-bridge-headless vst3,clap,test
         env:
           DAW_BRIDGE_VST3_PATH: ${{ runner.temp }}/vst3
           DAW_BRIDGE_CLAP_PATH: ${{ github.workspace }}/build/test-clap
 
+  # The update key's public half (Sparkle's SUPublicEDKey) from the secret,
+  # which is the base64 32-byte Ed25519 seed `generate_keys -x` exports.
+  key:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    outputs:
+      ed: ${{ steps.key.outputs.ed }}
+    steps:
+      - id: key
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: |
+          if [ -z "$SPARKLE_PRIVATE_KEY" ]; then echo "No SPARKLE_PRIVATE_KEY: these builds don't update themselves."; exit 0; fi
+          printf %s "$SPARKLE_PRIVATE_KEY" | tr -d ' \n\r' | base64 --decode > seed
+          if [ "$(wc -c < seed)" -ne 32 ]; then rm -f seed; echo "SPARKLE_PRIVATE_KEY isn't a 32-byte seed from generate_keys -x"; exit 1; fi
+          (printf '\060\056\002\001\000\060\005\006\003\053\145\160\004\042\004\040'; cat seed) > key.der
+          echo "ed=$(openssl pkey -inform DER -in key.der -pubout -outform DER | tail -c 32 | base64 -w0)" >> "$GITHUB_OUTPUT"
+          rm -f seed key.der
+
   windows:
     if: github.event_name != 'pull_request'
+    needs: key
     runs-on: windows-2022
     defaults:
       run:
@@ -47,7 +75,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build (x64, Windows 10 1903 and later)
-        run: cmake -S bridge -B build -A x64 && cmake --build build --config Release
+        run: >-
+          cmake -S bridge -B build -A x64 -DDAW_BRIDGE_BUILD=${{ github.run_number }} "-DDAW_BRIDGE_ED_KEY=${{ needs.key.outputs.ed }}"
+          && cmake --build build --config Release
       - run: bridge/tests/build-vst3-sample.sh "$RUNNER_TEMP/vst3"
       - name: End-to-end with the VST3 sample delay and our test CLAP
         run: node bridge/tests/bridge-e2e.mjs build/Release/daw-bridge-headless.exe vst3,clap,test
@@ -78,6 +108,7 @@ jobs:
 
   macos:
     if: github.event_name != 'pull_request'
+    needs: key
     runs-on: macos-14
     env:
       MACOSX_DEPLOYMENT_TARGET: '12.0'
@@ -85,7 +116,10 @@ jobs:
       - uses: actions/checkout@v4
       - run: brew list ninja >/dev/null 2>&1 || brew install ninja
       - name: Build (universal, macOS 12 and later)
-        run: cmake -S bridge -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 && cmake --build build
+        run: >-
+          cmake -S bridge -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0
+          -DDAW_BRIDGE_BUILD=${{ github.run_number }} "-DDAW_BRIDGE_ED_KEY=${{ needs.key.outputs.ed }}"
+          && cmake --build build
       - run: bridge/tests/build-vst3-sample.sh "$RUNNER_TEMP/vst3"
       - name: End-to-end with Apple's AUDelay and AUPeakLimiter, the VST3 sample delay and our test CLAP
         run: node bridge/tests/bridge-e2e.mjs build/daw-bridge-headless au,vst3,clap,test
@@ -162,7 +196,13 @@ jobs:
           # The scan helper loads plug-ins too: same entitlements, signed first.
           codesign --force --options runtime --timestamp \
             --entitlements bridge/src/mac/DawBridge.entitlements --sign "$IDENTITY" "$APP/Contents/Helpers/Togeda Bridge Helper.app"
-          codesign --force --deep --options runtime --timestamp \
+          # Sparkle's helpers each signed on their own, then the app without
+          # --deep, so the app's entitlements don't spread to them (Sparkle's docs).
+          SPARKLE="$APP/Contents/Frameworks/Sparkle.framework"
+          codesign --force --options runtime --timestamp --sign "$IDENTITY" "$SPARKLE/Versions/B/Autoupdate"
+          codesign --force --options runtime --timestamp --sign "$IDENTITY" "$SPARKLE/Versions/B/Updater.app"
+          codesign --force --options runtime --timestamp --sign "$IDENTITY" "$SPARKLE"
+          codesign --force --options runtime --timestamp \
             --entitlements bridge/src/mac/DawBridge.entitlements --sign "$IDENTITY" "$APP"
           codesign --verify --deep --strict --verbose=2 "$APP"
 
@@ -197,3 +237,76 @@ jobs:
           name: Togeda-Bridge-macos
           path: dist/Togeda-Bridge-macos.zip
           retention-days: 7
+
+  # main only: sign both builds and publish them with their feeds.
+  publish:
+    if: github.ref == 'refs/heads/main' && needs.key.outputs.ed != ''
+    needs: [key, macos, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Togeda-Bridge-macos
+          path: dl
+      - uses: actions/download-artifact@v4
+        with:
+          name: Togeda-Bridge-windows
+          path: dl
+      - name: Sign, publish and check
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          PUBLIC_KEY: ${{ needs.key.outputs.ed }}
+          BUILD: ${{ github.run_number }}
+        run: |
+          VERSION="0.1.$BUILD"
+          SITE="https://togeda-bridge.pages.dev"
+          KEY="$RUNNER_TEMP/key.der"
+          (printf '\060\056\002\001\000\060\005\006\003\053\145\160\004\042\004\040'; printf %s "$SPARKLE_PRIVATE_KEY" | tr -d ' \n\r' | base64 --decode) > "$KEY"
+          (printf '\060\052\060\005\006\003\053\145\160\003\041\000'; printf %s "$PUBLIC_KEY" | base64 --decode) > pub.der
+          # Sparkle's signature: Ed25519 over the whole file, base64. Each is
+          # checked against the public key the apps were built with.
+          sign() {
+            openssl pkeyutl -sign -inkey "$KEY" -keyform DER -rawin -in "$1" -out sig.bin
+            openssl pkeyutl -verify -pubin -keyform DER -inkey pub.der -rawin -in "$1" -sigfile sig.bin >&2
+            base64 -w0 sig.bin
+          }
+          mkdir -p site
+          cp dl/Togeda-Bridge-macos.zip "site/Togeda-Bridge-$VERSION.zip"
+          cp dl/Togeda-Bridge-macos.zip site/Togeda-Bridge-macos.zip
+          cp dl/Togeda-Bridge-windows.zip site/Togeda-Bridge-windows.zip
+          unzip -j -o dl/Togeda-Bridge-windows.zip "*Togeda Bridge.exe" -d win
+          cp "win/Togeda Bridge.exe" "site/Togeda-Bridge-$VERSION.exe"
+          MAC_SIG="$(sign "site/Togeda-Bridge-$VERSION.zip")"
+          WIN_SIG="$(sign "site/Togeda-Bridge-$VERSION.exe")"
+          rm -f "$KEY" sig.bin
+          cat > site/appcast.xml <<XML
+          <?xml version="1.0" encoding="utf-8"?>
+          <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+            <channel>
+              <title>Togeda Bridge</title>
+              <item>
+                <title>Togeda Bridge $VERSION</title>
+                <pubDate>$(LC_ALL=C date -u "+%a, %d %b %Y %H:%M:%S +0000")</pubDate>
+                <sparkle:version>$BUILD</sparkle:version>
+                <sparkle:shortVersionString>$VERSION</sparkle:shortVersionString>
+                <sparkle:minimumSystemVersion>12.0</sparkle:minimumSystemVersion>
+                <enclosure url="$SITE/Togeda-Bridge-$VERSION.zip" type="application/octet-stream"
+                  sparkle:edSignature="$MAC_SIG" length="$(stat -c %s "site/Togeda-Bridge-$VERSION.zip")" />
+              </item>
+            </channel>
+          </rss>
+          XML
+          printf '{"build":%s,"version":"%s","url":"%s","size":%s,"sig":"%s"}\n' "$BUILD" "$VERSION" \
+            "$SITE/Togeda-Bridge-$VERSION.exe" "$(stat -c %s "site/Togeda-Bridge-$VERSION.exe")" "$WIN_SIG" > site/windows.json
+          printf '/appcast.xml\n  Cache-Control: no-cache\n/windows.json\n  Cache-Control: no-cache\n/Togeda-Bridge-macos.zip\n  Cache-Control: no-cache\n/Togeda-Bridge-windows.zip\n  Cache-Control: no-cache\n' > site/_headers
+          cat site/appcast.xml site/windows.json
+          npx --yes wrangler@4.153.0 pages project create togeda-bridge --production-branch main || true
+          npx --yes wrangler@4.153.0 pages deploy site --project-name togeda-bridge --branch main --commit-dirty=true
+          for i in 1 2 3 4 5 6; do
+            if curl -fsS "$SITE/appcast.xml" | grep -q "<sparkle:version>$BUILD</sparkle:version>" &&
+               curl -fsS "$SITE/windows.json" | grep -q "\"build\":$BUILD,"; then exit 0; fi
+            sleep 10
+          done
+          echo "$SITE doesn't list build $BUILD"; exit 1

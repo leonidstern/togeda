@@ -10,20 +10,22 @@
 // transport runs. All positions are transport frames.
 
 import type { Warp } from "./model";
+import type { WarpMarker } from "./warpmap";
 
 /** What a launch needs from a Session clip. o and n are source frames, len transport frames. */
 export type LaunchClip = {
   id: string; blob: string | null; o: number; n: number; ch: number | null; gainDb: number;
   len: number;   // loop length in frames
   loop: boolean; // false: plays once, then the track is silent
-  speed: number; // source frames per transport frame (warped clips, model.warpSpeed); 1 unwarped
-  warp: Warp | null; wb: number | null;
+  out: number;   // transport frames the clip's audio lasts (warped clips follow the tempo)
+  srcAt: (into: number) => number; // the source frame heard `into` transport frames after the clip's start
+  warp: Warp | null; wb: number | null; wm: readonly WarpMarker[];
 };
 type Seg = { track: string; clip: LaunchClip; anchor: number; start: number; end: number };
-/** A piece of audio for the engine: a clip edge at `start`, `length` transport frames from source frame `offset`, played at `speed`. */
+/** A piece of audio for the engine: a clip edge at `start`, `length` transport frames from source frame `offset`. */
 export type Piece = {
-  track: string; start: number; length: number; blob: string | null; offset: number; ch: number | null; gainDb: number; order: number;
-  speed: number; warp: Warp | null; wb: number | null;
+  id: string; track: string; start: number; length: number; blob: string | null; offset: number; ch: number | null; gainDb: number; order: number;
+  warp: Warp | null; wb: number | null; wm: readonly WarpMarker[];
 };
 export type TrackState = { playing: string | null; pending: string | null; stopping: boolean; phase: number };
 
@@ -41,7 +43,7 @@ export class Launcher {
   /** Starts `clip` on `track` at frame `at`; what the track played stops there. */
   launch(track: string, clip: LaunchClip, at: number) {
     this.cut(track, at);
-    this.segs.push({ track, clip, anchor: at, start: at, end: clip.loop ? Infinity : at + Math.min(Math.floor(clip.n / clip.speed), clip.len) });
+    this.segs.push({ track, clip, anchor: at, start: at, end: clip.loop ? Infinity : at + Math.min(clip.out, clip.len) });
     const o = this.over.get(track);
     if (!o || o.to !== Infinity) this.over.set(track, { from: Math.min(at, o && o.to > at ? o.from : at), to: Infinity });
     this.changed();
@@ -128,9 +130,9 @@ export class Launcher {
       for (let k = Math.max(0, Math.floor((Math.max(s.start, pos) - s.anchor) / L)); s.anchor + k * L < to; k++) {
         const p0 = s.anchor + k * L;
         const ps = Math.max(p0, s.start), pe = Math.min(p0 + L, to);
-        const c = s.clip, into = ps - p0, length = Math.min(pe - ps, Math.floor(c.n / c.speed) - into);
-        if (length > 0) out.push({ track: s.track, start: ps, length, blob: c.blob, offset: c.o + Math.round(into * c.speed), ch: c.ch, gainDb: c.gainDb, order: 0,
-          speed: c.speed, warp: c.warp, wb: c.wb });
+        const c = s.clip, into = ps - p0, length = Math.min(pe - ps, c.out - into);
+        if (length > 0) out.push({ id: c.id, track: s.track, start: ps, length, blob: c.blob, offset: c.srcAt(into), ch: c.ch, gainDb: c.gainDb, order: 0,
+          warp: c.warp, wb: c.wb, wm: c.wm });
         if (!s.clip.loop) break;
       }
     }

@@ -12,6 +12,8 @@
 
 namespace daw {
 
+class WarpStreams;
+
 // Planar float audio: channel c starts at data + c * frames.
 struct Source {
     const float* data = nullptr;
@@ -38,6 +40,10 @@ struct ClipPlay {
     float inCurve = 0.0f;
     float outCurve = 0.0f;
     int64_t order = 0;      // CD-28: higher plays on top where clips overlap
+    // A live warp stream (daw/stream.h) heard instead of `source` where it
+    // has audio: render frame streamAt + k at clip frame k.
+    int stream = -1;
+    int64_t streamAt = 0;
 };
 
 // Return tracks (ENG-24, PUX-228): up to four. A return has no clips; its
@@ -86,6 +92,7 @@ struct Snapshot {
     float master = 1.0f;  // linear master volume, applied to the sum
     int masterLink = -1;  // bridge link (daw/bridge.h) when the master runs through plug-ins
     uint64_t seq = 0;     // commit number (arrange_main.cpp frees sources by it)
+    const WarpStreams* streams = nullptr;  // live warp streams the clips' `stream` index (playback only)
 
     // Call once after filling, before handing to the audio thread: sorts
     // clips by track then order (top first), and drops the edge fade where

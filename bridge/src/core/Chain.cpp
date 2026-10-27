@@ -142,6 +142,7 @@ void Chain::process(std::vector<uint8_t>& block) {
     // The plug-ins' CPU time, not wall time: waiting for the slot lock or
     // being preempted by other apps isn't the plug-ins' load.
     const double t0 = threadCpuMs();
+    lastBlock_.store(nowMs(), std::memory_order_relaxed);
     // Samples are 4-byte aligned in the vector's heap buffer: 64-byte header.
     float* left = reinterpret_cast<float*>(block.data() + sizeof h);
     float* right = left + h.frames;

@@ -20,7 +20,7 @@ namespace bridge {
 
 namespace {
 
-const char* kVersion = "0.1.0";
+const char* kVersion = DAW_BRIDGE_VERSION;
 
 // Pages origins of the DAW. Anything else is refused at the upgrade.
 const std::vector<std::string> kOrigins = {
@@ -805,9 +805,13 @@ void Bridge::flushParams() {
 }
 
 void Bridge::tick() {
-    const double c = cpuMs(), w = nowMs();
-    if (w > lastCpuWall_) cpu_ = 100.0 * (c - lastCpuMs_) / (w - lastCpuWall_);
+    const double c = cpuMs(), n = netCpuMs(), w = nowMs();
+    if (w > lastCpuWall_) {
+        cpu_ = 100.0 * (c - lastCpuMs_) / (w - lastCpuWall_);
+        net_ = 100.0 * (n - lastNetMs_) / (w - lastCpuWall_);
+    }
     lastCpuMs_ = c;
+    lastNetMs_ = n;
     lastCpuWall_ = w;
     sendStats();
     if (platform_.changed) platform_.changed();
@@ -825,7 +829,7 @@ void Bridge::sendStats() {
             tracks.push_back({{"track", track}, {"load", cs.load}, {"latency", ts.chain->latency()},
                               {"backlog", ts.chain->backlog()}, {"resets", cs.resets}, {"slots", slots}});
         }
-        send(*sp, {{"t", "stats"}, {"cpu", cpu_}, {"queued", sp->conn->queued()}, {"tracks", tracks}});
+        send(*sp, {{"t", "stats"}, {"cpu", cpu_}, {"net", net_}, {"queued", sp->conn->queued()}, {"tracks", tracks}});
     }
 }
 
@@ -850,6 +854,7 @@ BridgeStatus Bridge::status() const {
             if (!ts.chain) continue;
             ++c.tracks;
             c.instances += int(ts.chain->slots().size());
+            if (nowMs() - ts.chain->lastBlockMs() < 10000) st.playing = true;
         }
         st.clients.push_back(c);
     }

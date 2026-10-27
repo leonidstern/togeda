@@ -1,74 +1,142 @@
-// Warped clips at the project tempo (warping step 1, ENG-81). A warped clip's
-// audio is rendered whole at the speed the tempo asks for (project BPM / Seg.
-// BPM) in a stretch worker, then the engine plays that render like any other
-// source. Renders are local: never synced or uploaded, and the same on every
-// machine (fixed-seed Signalsmith Stretch), so everyone hears the same and
-// export matches playback. While a new render is made (after a tempo change),
-// the clip keeps playing the last one it had. Real-time stretching in
-// render-ahead workers replaces this later; renders then become "freeze".
+// Warped clips at the project tempo (ENG-81). A warped clip's whole source is
+// rendered along its warp map (Seg. BPM and warp markers, ./warpmap.ts) at
+// the project tempo in a stretch worker, then the engine plays that render
+// like any other source. Renders are local: never synced or uploaded, and the
+// same on every machine (fixed-seed Signalsmith Stretch), so everyone hears
+// the same and export matches playback. While a new render is made (after a
+// tempo change or a marker drag), the clip plays a live stream of it
+// (`live`, engine/include/daw/stream.h) rendered by the engine's workers
+// ahead of the playhead, so the change is heard at once (Re-Pitch and Beats
+// stream with Complex as a stand-in). A new render plays only once the
+// engine holds it; until then the last one plays on. The worker also finds each file's
+// transients, which the Clip View draws and snaps markers to, and a song's
+// beats for Auto-Warp.
 
-import type { Clip, WarpMode } from "./model";
+import type { Warp, WarpMode } from "./model";
 import type { Media } from "./media";
 import { RATE } from "./media";
+import { WarpMap, type WarpMarker } from "./warpmap";
 
-/** What a clip plays: the audio by key, and the speed that audio was rendered at (1: the source itself). */
-export type WarpPlay = { key: string; speed: number };
+/** What a clip plays: the audio by key, and where in it each source frame is heard. */
+export type WarpPlay = { key: string; at: (srcFrame: number) => number };
+/** What a render needs from a clip (arrangement or Session). */
+export type Warpable = { id: string; blob: string | null; warp: Warp | null; wb: number | null; wm?: readonly WarpMarker[] };
 
-const MODE_CODE: Record<WarpMode, number> = { complex: 0, repitch: 1 };
-const renderKey = (blob: string, mode: WarpMode, speed: number) => `warp:${blob}:${mode}:${speed.toFixed(9)}`;
-type Job = { key: string; blob: string; mode: WarpMode; speed: number };
+const MODE_CODE: Record<WarpMode, number> = { complex: 0, repitch: 1, beats: 2 };
+type Job = { key: string; group: string; blob: string; warp: Warp; bpm: number; map: WarpMap };
+
+/** FNV-1a, for short render keys. */
+function hash(s: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193);
+  return (h >>> 0).toString(36);
+}
+
+/** Source frame → render frame for a job: its clip beats at the project tempo, from source frame 0. */
+function placer(map: WarpMap, bpm: number): (f: number) => number {
+  const perBeat = (RATE * 60) / bpm, b0 = map.beat(0);
+  return (f) => (map.beat(f) - b0) * perBeat;
+}
+
+/** A job's map over a file of `frames`: [render frame, source frame] at its ends and every marker inside it. */
+function mapPoints(job: Job, frames: number): number[] {
+  const at = placer(job.map, job.bpm);
+  const fs = [0, ...job.map.markers.map((m) => m.f).filter((f) => f > 0 && f < frames), frames];
+  return fs.flatMap((f) => [at(f), f]);
+}
+
+/** A song's beats (source frames), its tempo, which beat starts a bar, and how sure (over 2 is clear). */
+export type BeatGrid = { beats: Uint32Array; bpm: number; downbeat: number; confidence: number };
+
+/** What a live stream of a clip's wanted render needs (Complex only). */
+export type LiveWarp = { key: string; at: (srcFrame: number) => number; points: (frames: number) => number[];
+  transpose: number; formants: boolean; ready: boolean };
 
 export class Warps {
   private ready = new Map<string, Job>();      // renders the media store holds
-  private latest = new Map<string, Job>();     // per source and mode: the newest render, played until the wanted one is ready
+  private latest = new Map<string, Job>();     // per clip: its newest render, played until the wanted one is ready
   private queue: Job[] = [];
-  private busy: Job | null = null;
+  private busy: string | null = null;
   private wanted = new Map<string, Job>();     // asked for in the current pass
   private worker: Worker | null = null;
   private idleWaiters: (() => void)[] = [];
   private failed = new Set<string>();
+  private onsetsOf = new Map<string, Uint32Array>();
+  private onsetQueue: string[] = [];
+  private beatsOf = new Map<string, Promise<BeatGrid | null>>();
+  private beatQueue: { blob: string; done: (g: BeatGrid | null) => void }[] = [];
+  /** Called when a file's transients arrive (the Clip View redraws). */
+  onOnsets: () => void = () => {};
 
   /** Call before a pass over the clips (Engine.fill). */
   begin() { this.wanted.clear(); }
 
+  /** The render a clip wants at `bpm`, or null when it plays its source as it is. */
+  private job(c: Warpable, bpm: number): Job | null {
+    if (!c.blob || !c.warp?.on || !c.wb) return null;
+    const markers = c.wm ?? [];
+    const warp = c.warp.mode === "repitch" ? { ...c.warp, transpose: 0, formants: false } : c.warp;
+    if (!markers.length && Math.abs(bpm - c.wb) < 1e-9 && !warp.transpose) return null;
+    const map = new WarpMap(markers, c.wb, RATE);
+    const key = `warp:${c.blob}:${hash(JSON.stringify([warp.mode, warp.transpose, warp.formants, bpm, map.sig()]))}`;
+    return { key, group: c.id, blob: c.blob, warp, bpm, map };
+  }
+
   /**
-   * What clip `c` plays at `speed` source frames per project frame: its
-   * render when ready, else the last render of the same source and mode,
-   * else the source as it is.
+   * What clip `c` plays at the project tempo `bpm`: its render when ready
+   * and `has` it (the engine holds a copy; asking starts the copy), else the
+   * last render it had, else (null) its source as it is. So a long render
+   * going into the engine leaves no gap.
    */
-  play(media: Media, c: Pick<Clip, "blob" | "warp">, speed: number): WarpPlay | null {
-    if (!c.blob || !c.warp || Math.abs(speed - 1) < 1e-9) return null;
-    const job = { key: renderKey(c.blob, c.warp.mode, speed), blob: c.blob, mode: c.warp.mode, speed };
+  play(media: Media, c: Warpable, bpm: number, has: (key: string) => boolean = () => true): WarpPlay | null {
+    const job = this.job(c, bpm);
+    if (!job) return null;
     this.wanted.set(job.key, job);
-    if (this.ready.has(job.key) && media.get(job.key)) return { key: job.key, speed };
-    this.request(media, job);
-    const last = this.latest.get(`${job.blob}|${job.mode}`);
-    return last && media.get(last.key) ? { key: last.key, speed: last.speed } : null;
+    if (this.ready.has(job.key) && media.get(job.key)) {
+      if (has(job.key)) { this.latest.set(job.group, job); return { key: job.key, at: placer(job.map, job.bpm) }; }
+    } else this.request(media, job);
+    const last = this.latest.get(job.group);
+    return last && media.get(last.key) ? { key: last.key, at: placer(last.map, last.bpm) } : null;
   }
 
   /**
    * Call after the pass: frees renders nothing plays any more (the engine
-   * frees its copy through `release`), keeping a group's last render while
+   * frees its copy through `release`), keeping a clip's last render while
    * its new one is on the way.
    */
   end(media: Media, release: (key: string) => void) {
-    const waiting = new Set([...this.wanted.values()].filter((j) => !this.ready.has(j.key)).map((j) => `${j.blob}|${j.mode}`));
-    for (const [key, job] of this.ready) {
-      const group = `${job.blob}|${job.mode}`;
-      if (this.wanted.has(key) || (waiting.has(group) && this.latest.get(group)?.key === key)) continue;
+    const waiting = new Set([...this.wanted.values()].filter((j) => this.latest.get(j.group)?.key !== j.key).map((j) => j.group));
+    const keep = new Set([...this.wanted.keys()]);
+    for (const g of waiting) { const last = this.latest.get(g); if (last) keep.add(last.key); }
+    for (const [g, job] of this.latest) if (!keep.has(job.key)) this.latest.delete(g);
+    for (const key of this.ready.keys()) {
+      if (keep.has(key)) continue;
       this.ready.delete(key);
-      if (this.latest.get(group)?.key === key) this.latest.delete(group);
       media.dropRender(key);
       release(key);
     }
     this.queue = this.queue.filter((j) => this.wanted.has(j.key));
   }
 
+  /**
+   * A clip's wanted render, for a live stream while it is made (and until
+   * the stream hands back to it): key, placer, map, settings, and whether
+   * the render is ready and playing (after `play` in the same pass). Re-Pitch
+   * and Beats stream as Complex; Re-Pitch at the pitch its speed gives. null
+   * with no warp.
+   */
+  live(c: Warpable, bpm: number): LiveWarp | null {
+    const job = this.job(c, bpm);
+    if (!job || this.failed.has(job.key)) return null;
+    const transpose = job.warp.mode === "repitch" ? 12 * Math.log2(bpm / c.wb!) : job.warp.transpose;
+    return { key: job.key, at: placer(job.map, job.bpm), points: (frames) => mapPoints(job, frames),
+      transpose, formants: job.warp.mode === "complex" && job.warp.formants, ready: this.latest.get(job.group)?.key === job.key };
+  }
+
   /** Whether a clip's wanted render is still on the way. */
-  pending(c: Clip, speed: number): boolean {
-    if (!c.blob || !c.warp || Math.abs(speed - 1) < 1e-9) return false;
-    const key = renderKey(c.blob, c.warp.mode, speed);
-    return !this.ready.has(key) && !this.failed.has(key);
+  pending(c: Warpable, bpm: number): boolean {
+    const job = this.job(c, bpm);
+    return !!job && !this.ready.has(job.key) && !this.failed.has(job.key);
   }
   /** Renders queued or running. */
   working(): boolean { return !!this.busy || this.queue.length > 0; }
@@ -77,36 +145,103 @@ export class Warps {
     return this.working() ? new Promise((done) => this.idleWaiters.push(done)) : Promise.resolve();
   }
 
+  /** A file's transients in source frames, once found (asks the worker the first time). */
+  onsets(media: Media, blob: string): Uint32Array | null {
+    const got = this.onsetsOf.get(blob);
+    if (got) return got;
+    if (!this.onsetQueue.includes(blob) && this.busy !== `onsets:${blob}` && media.get(blob)) {
+      this.onsetQueue.push(blob);
+      this.next(media);
+    }
+    return null;
+  }
+
+  /** A file's beats in 4/4 (asks the worker the first time); null when it has none. */
+  beats(media: Media, blob: string): Promise<BeatGrid | null> {
+    let got = this.beatsOf.get(blob);
+    if (!got) {
+      got = (async () => {
+        if (!media.get(blob)) await media.ensure(blob);
+        if (!media.get(blob)) return null;
+        return new Promise<BeatGrid | null>((done) => { this.beatQueue.push({ blob, done }); this.next(media); });
+      })();
+      this.beatsOf.set(blob, got);
+      void got.then((g) => { if (!g) this.beatsOf.delete(blob); });
+    }
+    return got;
+  }
+
   private request(media: Media, job: Job) {
-    if (this.failed.has(job.key) || this.busy?.key === job.key || this.queue.some((j) => j.key === job.key)) return;
+    if (this.failed.has(job.key) || this.busy === job.key || this.queue.some((j) => j.key === job.key)) return;
     if (!media.get(job.blob)) { void media.ensure(job.blob); return; } // asked again once the source arrives
     this.queue.push(job);
     this.next(media);
   }
 
+  private post(msg: object, transfer: Transferable[]) {
+    if (!this.worker) this.worker = new Worker(new URL("./stretch-worker.ts", import.meta.url), { type: "module" });
+    this.worker.postMessage(msg, transfer);
+  }
+
   private next(media: Media) {
     if (this.busy) return;
+    // Renders first: they are what plays.
     const job = this.queue.shift();
-    if (!job) { const w = this.idleWaiters; this.idleWaiters = []; w.forEach((f) => f()); return; }
-    const src = media.get(job.blob);
-    if (!src) { this.next(media); return; }
-    this.busy = job;
-    if (!this.worker) this.worker = new Worker(new URL("./stretch-worker.ts", import.meta.url), { type: "module" });
-    // A copy: the source may live in the engine's shared heap.
-    const channels = src.channels.map((ch) => ch.slice(0, src.frames));
-    this.worker.onmessage = (e: MessageEvent<{ key: string; channels: Float32Array[] | null; error?: string }>) => {
-      const { key, channels: out, error } = e.data;
-      this.busy = null;
-      if (out) {
-        this.ready.set(key, job);
-        this.latest.set(`${job.blob}|${job.mode}`, job);
-        media.putRender(key, out);
-      } else {
-        console.warn("warp render failed", key, error);
-        this.failed.add(key);
-      }
-      this.next(media);
-    };
-    this.worker.postMessage({ key: job.key, channels, rate: RATE, speed: job.speed, mode: MODE_CODE[job.mode] }, channels.map((c) => c.buffer));
+    if (job) {
+      const src = media.get(job.blob);
+      if (!src) { this.next(media); return; }
+      this.busy = job.key;
+      const N = src.frames, map = mapPoints(job, N);
+      // A copy: the source may live in the engine's shared heap.
+      const channels = src.channels.map((ch) => ch.slice(0, N));
+      this.post({ kind: "warp", key: job.key, channels, rate: RATE, map, mode: MODE_CODE[job.warp.mode], transpose: job.warp.transpose,
+        formants: job.warp.formants }, channels.map((c) => c.buffer));
+      this.worker!.onmessage = (e: MessageEvent<{ key: string; channels: Float32Array[] | null; error?: string }>) => {
+        const { key, channels: out, error } = e.data;
+        this.busy = null;
+        if (out) {
+          this.ready.set(key, job);
+          media.putRender(key, out);
+        } else {
+          console.warn("warp render failed", key, error);
+          this.failed.add(key);
+        }
+        this.next(media);
+      };
+      return;
+    }
+    const blob = this.onsetQueue.shift();
+    if (blob) {
+      const src = media.get(blob);
+      if (!src) { this.next(media); return; }
+      this.busy = `onsets:${blob}`;
+      const channels = src.channels.map((ch) => ch.slice(0, src.frames));
+      this.post({ kind: "onsets", key: blob, channels, rate: RATE }, channels.map((c) => c.buffer));
+      this.worker!.onmessage = (e: MessageEvent<{ key: string; onsets: Uint32Array | null }>) => {
+        this.busy = null;
+        this.onsetsOf.set(blob, e.data.onsets ?? new Uint32Array(0));
+        this.onOnsets();
+        this.next(media);
+      };
+      return;
+    }
+    const want = this.beatQueue.shift();
+    if (want) {
+      const src = media.get(want.blob);
+      if (!src) { want.done(null); this.next(media); return; }
+      this.busy = `beats:${want.blob}`;
+      const channels = src.channels.map((ch) => ch.slice(0, src.frames));
+      this.post({ kind: "beats", key: want.blob, channels, rate: RATE, perBar: 4 }, channels.map((c) => c.buffer));
+      this.worker!.onmessage = (e: MessageEvent<BeatGrid & { key: string; beats: Uint32Array | null }>) => {
+        this.busy = null;
+        const { beats, bpm, downbeat, confidence } = e.data;
+        want.done(beats?.length ? { beats, bpm, downbeat, confidence } : null);
+        this.next(media);
+      };
+      return;
+    }
+    const w = this.idleWaiters;
+    this.idleWaiters = [];
+    w.forEach((f) => f());
   }
 }

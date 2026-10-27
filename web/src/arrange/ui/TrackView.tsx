@@ -80,6 +80,8 @@ function BridgeMenu() {
                 {row("Dropouts", `${s.dropouts} while playing, ${s.warmup} at start`)}
                 {s.ahead !== null && row("Headroom", `${s.ahead.toFixed(0)} ms ahead of playback`)}
                 {s.cpu !== null && row("Bridge CPU", `${s.cpu.toFixed(0)}% of one core`)}
+                {s.cpu !== null && s.net !== null && s.load !== null && row("Where it goes",
+                  `Plug-ins ${(s.load * 100).toFixed(1)}%, streaming ${s.net.toFixed(1)}%, the app and plug-in windows ${Math.max(0, s.cpu - s.load * 100 - s.net).toFixed(1)}%`)}
                 {s.load !== null && row("Plug-in load", `${(s.load * 100).toFixed(1)}% of real time, ${s.chains} track${s.chains === 1 ? "" : "s"}`)}
                 {s.resets > 0 && row("Resets", `Plug-ins reset ${s.resets} time${s.resets === 1 ? "" : "s"} in the last second`)}
                 {row("Traffic", `${s.outMBs.toFixed(1)} MB/s out, ${s.backMBs.toFixed(1)} MB/s back`)}

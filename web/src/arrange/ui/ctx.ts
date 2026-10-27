@@ -9,7 +9,7 @@ import type { BridgeClient } from "../bridge/client";
 import type { createPluginPanel } from "../bridge/panel";
 import type { Row } from "../canvas";
 import type { Media } from "../media";
-import type { Clip, Model, Span, Track, WarpMode } from "../model";
+import type { Clip, Model, Span, Track, Warp, WarpMode } from "../model";
 import type { Collab } from "../collab";
 import type { ExportContext } from "../export";
 import type { ImportReport } from "../dawproject/apply";
@@ -99,6 +99,8 @@ export type Ctx = {
   audioState: (blob: string | null) => string;
   /** A warped clip whose render at the current tempo is still on the way (./warp.ts). */
   warpPending: (c: Clip) => boolean;
+  /** A file's transients (source frames) once found; asks for them the first time (./warp.ts). */
+  onsets: (blob: string) => Uint32Array | null;
   fxTrouble: (t: Track) => boolean;
   projectName: () => string;
   projectId: () => string;
@@ -169,14 +171,18 @@ export type Ctx = {
   act: {
     play(): void; stop(): void; record(): void; toggleLoop(): void; setLoop(s: number, e: number): void; toggleClock(): void;
     setSnap(v: string): void; setTempo(bpm: number): void; setSig(n: number, d: number): void;
-    warp(clip: string, on: boolean): void; warpMode(clip: string, mode: WarpMode): void; segBpm(clip: string, bpm: number): void;
+    warp(clip: string, on: boolean): void;
+    /** Finds the clip's beats in its file and warps it to them, a marker on every bar (Live's Auto-Warp). */
+    autoWarp(clip: string): void;
+    warpMode(clip: string, mode: WarpMode): void; segBpm(clip: string, bpm: number): void;
+    warpSet(clip: string, patch: Partial<Pick<Warp, "transpose" | "formants">>): void;
     toggleSidebar(): void; toggleMixer(): void; toggleFx(): void; exportDialog(): void;
     /** Arrangement or Session View (Tab). */
     setView(view: "arrange" | "session"): void;
     /** Detail View: the selected clip or the selected track (Shift+Tab). */
     setDetail(view: "clip" | "track"): void;
     locate(tick: number): void;
-    importFiles(files: File[]): void; addTrack(): void; loadDemo(): void;
+    importFiles(files: File[]): void; addTrack(): void; loadDemo(): void; showProjects(): void;
     fold(track: string): void; mute(track: string): void; solo(track: string): void; arm(track: string): void;
     audition(key: string): void; openFx(track: string): void; selectTrack(track: string): void;
     rename(track: string, name: string): void;

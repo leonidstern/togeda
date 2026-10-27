@@ -6,8 +6,11 @@
 //
 // MVP simplifications, to revisit with the render-ahead workers of the spike
 // (ENG-17): clips render on the audio thread itself, and sources live whole
-// in the Wasm heap as planar float at 48 kHz.
+// in the Wasm heap as planar float at 48 kHz. The first render-ahead workers
+// are the live warp streams (daw/stream.h): Complex stretching while a
+// warped clip's new render is made.
 #include <emscripten/em_macros.h>
+#include <emscripten/wasm_worker.h>
 #include <emscripten/webaudio.h>
 
 #include <atomic>
@@ -19,6 +22,7 @@
 #include "daw/bridge.h"
 #include "daw/export.h"
 #include "daw/player.h"
+#include "daw/stream.h"
 #include "input_ring.h"
 
 namespace {
@@ -94,7 +98,25 @@ bool exportUses(const float* data) {
     return false;
 }
 
+// Live warp streams (daw/stream.h): plans set on the main thread, rendered by
+// kStreamWorkers Wasm Workers ahead of the playhead, read by the audio thread.
+daw::WarpStreams gWarp;
+constexpr int kStreamWorkers = 2;
+bool gStreamWorkers = false;
+
+void streamWorker(int index) {
+    for (;;) {
+        const uint32_t wake = gWarp.wake.load(std::memory_order_acquire);
+        const int did = gWarp.work(index, kStreamWorkers);
+        if (did == 2) continue;
+        // Enough audio for now: look again in 2 ms (the playhead moves on).
+        // No streams: sleep until a plan arrives.
+        emscripten_atomic_wait_u32((void*)&gWarp.wake, wake, did == 1 ? 2000000 : -1);
+    }
+}
+
 void freeRetired() {
+    gWarp.collect();
     const uint32_t w = gRetireW.load(std::memory_order_acquire);
     while (gRetireR != w) {
         delete gRetired[gRetireR % kRetired].exchange(nullptr);
@@ -102,7 +124,7 @@ void freeRetired() {
     }
     const uint64_t playing = gPlayingSeq.load(std::memory_order_acquire);
     std::erase_if(gPendingFrees, [&](const PendingFree& f) {
-        if (f.seq >= playing || exportUses(f.data)) return false;
+        if (f.seq >= playing || exportUses(f.data) || gWarp.uses(f.data)) return false;
         std::free(f.data);
         return true;
     });
@@ -162,6 +184,7 @@ bool process(int numInputs, const AudioSampleFrame* inputs, int numOutputs,
     gTransport.loop = gLoopOn.load(std::memory_order_relaxed) != 0;
     gTransport.loopStart = gLoopStart.load(std::memory_order_relaxed);
     gTransport.loopEnd = gLoopEnd.load(std::memory_order_relaxed);
+    gWarp.transport(gTransport.position, gTransport.playing);
 
     float* out = outputs[0].data;  // planar: channel c at out + c * kQuantum
     float peaks[kMaxTracks];
@@ -366,10 +389,52 @@ EMSCRIPTEN_KEEPALIVE void daw_project_clip(int track, double start, double lengt
     c.order = int64_t(order);
     gBuilding->clips.push_back(c);
 }
+// After daw_project_clip: that clip hears live warp stream `stream` where it
+// has audio, render frame streamAt at the clip's start.
+EMSCRIPTEN_KEEPALIVE void daw_project_clip_stream(int stream, double streamAt) {
+    if (!gBuilding || gBuilding->clips.empty()) return;
+    gBuilding->clips.back().stream = stream;
+    gBuilding->clips.back().streamAt = int64_t(streamAt);
+}
+
+// Live warp streams (daw/stream.h). map: `points` [render frame, source
+// frame] pairs from render frame 0; spans: `count` [start, length, renderAt]
+// triples in timeline frames. A plan with the same core continues the audio
+// the stream has; ready: its render is ready, so it hands back at the next jump.
+EMSCRIPTEN_KEEPALIVE void daw_stream_set(int slot, int source, int channel, const double* map, int points,
+                                         float transpose, int formants, double core, const double* spans,
+                                         int count, int ready) {
+    if (source < 0 || source >= gSourceCount || !gSources[source].data || points < 2) {
+        gWarp.set(slot, nullptr);
+        return;
+    }
+    auto plan = std::make_unique<daw::StreamPlan>();
+    plan->src = gSources[source];
+    plan->channel = channel;
+    plan->map.assign(map, map + 2 * points);
+    plan->transpose = transpose;
+    plan->formants = formants != 0;
+    plan->core = uint64_t(core);
+    for (int i = 0; i < count; ++i)
+        plan->spans.push_back({int64_t(spans[3 * i]), int64_t(spans[3 * i + 1]), int64_t(spans[3 * i + 2])});
+    plan->ready = ready != 0;
+    gWarp.set(slot, std::move(plan));
+    if (!gStreamWorkers) {
+        gStreamWorkers = true;
+        for (int i = 0; i < kStreamWorkers; ++i)
+            emscripten_wasm_worker_post_function_vi(emscripten_malloc_wasm_worker(256 * 1024), &streamWorker, i);
+    }
+    emscripten_atomic_notify((void*)&gWarp.wake, EMSCRIPTEN_NOTIFY_ALL_WAITERS);
+}
+EMSCRIPTEN_KEEPALIVE void daw_stream_clear(int slot) { gWarp.set(slot, nullptr); }
+// 1 once a stream has handed back to its render (the shell then clears it).
+EMSCRIPTEN_KEEPALIVE int daw_stream_done(int slot) { return gWarp.done(slot) ? 1 : 0; }
+
 EMSCRIPTEN_KEEPALIVE void daw_project_commit() {
     if (!gBuilding) return;
     gBuilding->sources.assign(gSources, gSources + gSourceCount);
     gBuilding->seq = ++gCommitSeq;
+    gBuilding->streams = &gWarp;
     gBuilding->prepare();
     // A snapshot the audio thread never picked up can be freed right away.
     delete gPending.exchange(gBuilding, std::memory_order_acq_rel);

@@ -6,6 +6,7 @@
 // A normal Dock app, not a menu-bar agent: plug-in editor windows need a
 // foreground app for focus and keyboard input (host critique 11).
 #import <AppKit/AppKit.h>
+#import <Sparkle/Sparkle.h>
 
 #include <cstring>
 #include <memory>
@@ -50,7 +51,7 @@ std::string host(const std::string& origin) {
 
 }  // namespace
 
-@interface AppDelegate : NSObject <NSApplicationDelegate>
+@interface AppDelegate : NSObject <NSApplicationDelegate, SPUUpdaterDelegate>
 @end
 
 @implementation AppDelegate {
@@ -66,12 +67,20 @@ std::string host(const std::string& origin) {
     NSStackView* _formats;
     id<NSObject> _activity;
     BOOL _trusted;
+    SPUStandardUpdaterController* _updater;
+    void (^_installUpdate)(void);
 }
 
 - (void)applicationDidFinishLaunching:(NSNotification*)n {
     if (const char* look = getenv("DAW_BRIDGE_APPEARANCE"))
         NSApp.appearance = [NSAppearance appearanceNamed:strcmp(look, "dark") == 0 ? NSAppearanceNameDarkAqua
                                                                                    : NSAppearanceNameAqua];
+    // Updates (Sparkle): checked hourly, downloaded quietly and installed while
+    // no audio goes through the bridge (installWhenIdle). Builds without the
+    // public key (local ones) don't check.
+    NSString* edKey = NSBundle.mainBundle.infoDictionary[@"SUPublicEDKey"];
+    if ([edKey isKindOfClass:NSString.class] && edKey.length > 0 && !getenv("DAW_BRIDGE_SNAPSHOT"))
+        _updater = [[SPUStandardUpdaterController alloc] initWithStartingUpdater:YES updaterDelegate:self userDriverDelegate:nil];
     [self buildMenu];
     [self buildWindow];
 
@@ -135,6 +144,10 @@ std::string host(const std::string& origin) {
     [bar addItem:appItem];
     NSMenu* appMenu = [NSMenu new];
     [appMenu addItemWithTitle:@"Show Togeda Bridge" action:@selector(showWindow:) keyEquivalent:@"0"];
+    if (_updater) {
+        NSMenuItem* check = [appMenu addItemWithTitle:@"Check for Updates…" action:@selector(checkForUpdates:) keyEquivalent:@""];
+        check.target = _updater;
+    }
     [appMenu addItem:[NSMenuItem separatorItem]];
     [appMenu addItemWithTitle:@"New Pairing Code" action:@selector(newCode:) keyEquivalent:@"n"];
     [appMenu addItemWithTitle:@"Rescan Plug-ins" action:@selector(rescan:) keyEquivalent:@"r"];
@@ -266,8 +279,26 @@ std::string host(const std::string& origin) {
     _bridge->setFormatShown(sender.identifier.UTF8String, sender.state == NSControlStateValueOn);
 }
 
+// Sparkle has downloaded an update: install it now (the app quits, updates and
+// opens again, and the page reconnects) unless audio is going through.
+- (BOOL)updater:(SPUUpdater*)updater
+    willInstallUpdateOnQuit:(SUAppcastItem*)item
+    immediateInstallationBlock:(void (^)(void))install {
+    _installUpdate = install;
+    [self installWhenIdle];
+    return YES;
+}
+
+- (void)installWhenIdle {
+    if (!_installUpdate || !_bridge || _bridge->status().playing) return;
+    void (^install)(void) = _installUpdate;
+    _installUpdate = nil;
+    install();
+}
+
 - (void)refresh {
     if (!_bridge) return;
+    [self installWhenIdle];
     BridgeStatus st = _bridge->status();
     if (const char* fake = getenv("DAW_BRIDGE_SNAPSHOT_STATE"); fake && strcmp(fake, "connected") == 0) {
         BridgeStatus::Client c;

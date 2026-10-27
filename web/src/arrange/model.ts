@@ -10,6 +10,7 @@
 
 import { LoroDoc, LoroMap, LoroTree, type LoroTreeNode, type TreeID } from "loro-crdt/web";
 import * as peer from "./peer";
+import { MAX_MARKERS, readMarkers, WarpMap, type WarpMarker } from "./warpmap";
 
 export const PPQ = 960;
 export const DEFAULT_FADE_FRAMES = 192; // 4 ms at 48 kHz (PUX-69)
@@ -112,22 +113,28 @@ export const sendKey = (track: string, ret: string) => `send:${track}:${ret}`;
 export type Clip = {
   id: string; span: Span; name: string; blob: string | null; ch: number | null;
   gainDb: number; fades: Fades | null; ct: number; lane: string | null;
-  warp: Warp | null; wb: number | null;
+  warp: Warp | null; wb: number | null; wm: WarpMarker[];
 };
-/** Warp modes so far (ENG-81, Live's names): Complex keeps the pitch, Re-Pitch is tape style. */
-export type WarpMode = "complex" | "repitch";
-export const WARP_MODES: { id: WarpMode; label: string }[] = [{ id: "complex", label: "Complex" }, { id: "repitch", label: "Re-Pitch" }];
+/** Warp modes (ENG-81, Live's names): Complex keeps the pitch, Re-Pitch is tape style, Beats slices at transients. */
+export type WarpMode = "complex" | "repitch" | "beats";
+export const WARP_MODES: { id: WarpMode; label: string }[] = [
+  { id: "beats", label: "Beats" }, { id: "repitch", label: "Re-Pitch" }, { id: "complex", label: "Complex" },
+];
 /**
  * A clip's warp settings, one atomic value `warp` = [on, mode, transpose,
- * formants] (CD-13); transpose and formants are kept for step 2. `wb` is
- * the Seg. BPM: the tempo of the clip's audio. A warped clip's span stays in
- * source frames, and its length in ticks comes from `wb`, so it stays the
- * same number of beats at any project tempo and its audio is stretched to
- * fit (./warp.ts). Turning Warp off keeps `wb`, as Live keeps its markers.
+ * formants] (CD-13): transpose in semitones (Complex and Beats), formants
+ * kept when transposing (Complex). `wb` is the Seg. BPM: the tempo of the
+ * clip's audio, and warp markers are flat keys `wm:<source frame>` → clip
+ * beat (./warpmap.ts). A warped clip's span stays in source frames; its
+ * length in ticks comes from its warp map, so it stays the same number of
+ * beats at any project tempo and its audio is stretched to fit (./warp.ts).
+ * Turning Warp off keeps `wb` and the markers, as in Live.
  */
 export type Warp = { on: boolean; mode: WarpMode; transpose: number; formants: boolean };
 /** Whether a clip plays warped: Warp on and its tempo known. */
 export const isWarped = (c: Pick<Clip, "warp" | "wb">): boolean => !!c.warp?.on && !!c.wb;
+/** What the warp helpers read from a clip (arrangement or Session). */
+export type Warpable = Pick<Clip, "warp" | "wb"> & { wm?: readonly WarpMarker[] };
 export type Marker = { id: string; tick: number; name: string };
 /** A file in Project Audio, shared by everyone in the project; `folder` null is the top level. */
 export type ProjectFile = { hash: string; name: string; frames: number; folder: string | null; by: string; at: number; deleted: boolean };
@@ -147,7 +154,8 @@ export type ImportTrack = {
   sends: { to: number; db: number; pre: boolean }[];
   /** Audio To, by index into `tracks`; null for the master. */
   out: number | null;
-  clips: { tick: number; blob: string; frames: number; offset: number; name: string; fades: Fades | null }[];
+  clips: { tick: number; blob: string; frames: number; offset: number; name: string; fades: Fades | null;
+    warp?: { wb: number; wm: WarpMarker[] } }[];
   auto: ImportLane[];
 };
 export type ImportSpec = {
@@ -330,7 +338,7 @@ export class Model {
         blob: peer.or(peer.str, c.get("blob"), null), ch: peer.or(peer.int, c.get("ch"), null),
         gainDb: peer.or(peer.num, c.get("gainDb"), 0), fades: peer.or(peer.fades, c.get("fades"), null),
         ct: peer.or(peer.num, c.get("ct"), 0), lane: peer.or(peer.str, c.get("lane"), null),
-        warp: readWarp(c.get("warp")), wb: peer.or(peer.bpm, c.get("wb"), null),
+        warp: readWarp(c.get("warp")), wb: peer.or(peer.bpm, c.get("wb"), null), wm: markersOf(c),
       });
     }
     // CD-28: creation order, then id.
@@ -391,13 +399,29 @@ export class Model {
     return out;
   }
   /** The tempo a clip's audio runs at on the timeline: its Seg. BPM when warped, else the project's. */
-  clipBpm(c: Pick<Clip, "warp" | "wb">): number { return isWarped(c) ? c.wb! : this.bpm(); }
-  /** Source frames per tick for a clip (its span is in source frames). */
-  srcPerTick(c: Pick<Clip, "warp" | "wb">): number { return (60 / this.clipBpm(c) / PPQ) * this.rate(); }
-  srcToTicks(c: Pick<Clip, "warp" | "wb">, frames: number): number { return frames / this.srcPerTick(c); }
-  ticksToSrc(c: Pick<Clip, "warp" | "wb">, ticks: number): number { return Math.round(ticks * this.srcPerTick(c)); }
-  /** Source frames a warped clip plays per project frame: project tempo / Seg. BPM (1 unwarped). */
-  warpSpeed(c: Pick<Clip, "warp" | "wb">): number { return isWarped(c) ? this.bpm() / c.wb! : 1; }
+  clipBpm(c: Warpable): number { return isWarped(c) ? c.wb! : this.bpm(); }
+  /** Source frames per tick for a clip outside its warp markers (its span is in source frames). */
+  srcPerTick(c: Warpable): number { return (60 / this.clipBpm(c) / PPQ) * this.rate(); }
+  private maps = new WeakMap<object, WarpMap>();
+  /** A warped clip's map from source frames to its beats (./warpmap.ts); null unwarped. */
+  warpMap(c: Warpable): WarpMap | null {
+    if (!isWarped(c)) return null;
+    let m = this.maps.get(c);
+    if (!m || Math.abs(m.fpb - this.srcPerTick(c) * PPQ) > 1e-6) this.maps.set(c, m = new WarpMap(c.wm ?? [], c.wb!, this.rate()));
+    return m;
+  }
+  /** Ticks that `frames` of a clip's source last, from source frame `from` (default the clip's start). */
+  srcToTicks(c: Warpable & { span?: Span }, frames: number, from = c.span?.o ?? 0): number {
+    const w = this.warpMap(c);
+    return w ? (w.beat(from + frames) - w.beat(from)) * PPQ : frames / this.srcPerTick(c);
+  }
+  /** Source frames that `ticks` of a clip cover, from source frame `from` (default the clip's start). */
+  ticksToSrc(c: Warpable & { span?: Span }, ticks: number, from = c.span?.o ?? 0): number {
+    const w = this.warpMap(c);
+    return w ? Math.round(w.frame(w.beat(from) + ticks / PPQ) - from) : Math.round(ticks * this.srcPerTick(c));
+  }
+  /** Source frames a warped clip plays per project frame outside its markers: project tempo / Seg. BPM (1 unwarped). */
+  warpSpeed(c: Warpable): number { return isWarped(c) ? this.bpm() / c.wb! : 1; }
   lengthTicks(c: Clip): number { return this.srcToTicks(c, c.span.n); }
   songEndTick(): number {
     let end = 0;
@@ -814,7 +838,7 @@ export class Model {
     return id;
   }
 
-  /** A copy or a cut piece keeps how the clip sounds: gain, fades, warp. */
+  /** A copy or a cut piece keeps how the clip sounds: gain, fades, warp and its markers. */
   private copySound(id: string, src: Clip) {
     const m = this.clip(id);
     if (!m) return;
@@ -822,14 +846,58 @@ export class Model {
     if (src.fades) m.set("fades", src.fades);
     if (src.warp) m.set("warp", warpValue(src.warp));
     if (src.wb) m.set("wb", src.wb);
+    for (const w of src.wm) m.set(`wm:${w.f}`, w.b);
   }
 
-  /** Warp on or off, its mode and the Seg. BPM, as one undo step. */
+  /**
+   * Warp on or off, its settings and the Seg. BPM, as one undo step. A new
+   * Seg. BPM scales every marker's beat with it, so the whole clip gets
+   * faster or slower (Live's ÷2 and ×2).
+   */
   setWarp(id: string, warp: Warp, wb: number | null) {
     const m = this.clip(id);
     if (!m) return;
     m.set("warp", warpValue(warp));
-    if (wb !== null) m.set("wb", Math.min(999, Math.max(20, wb)));
+    if (wb !== null) {
+      const old = peer.or(peer.bpm, m.get("wb"), null), next = Math.min(999, Math.max(20, wb));
+      if (old) for (const w of markersOf(m)) m.set(`wm:${w.f}`, (w.b * next) / old);
+      m.set("wb", next);
+    }
+    this.doc.commit();
+  }
+
+  /**
+   * A warped clip with new markers (add, move, delete, straighten): the
+   * clip's start and end keep their beats, so the audio slides under them
+   * as in Live; `srcFrames` (the file's length) keeps the end inside the
+   * file. For a drag's preview and for setWarpMarkers.
+   */
+  warpEdit<C extends Warpable & { span: Span }>(c: C, next: readonly WarpMarker[], srcFrames?: number): C {
+    const old = this.warpMap(c);
+    if (!old) return c;
+    const wm = [...next].sort((a, b) => a.f - b.f).slice(0, MAX_MARKERS);
+    const map = new WarpMap(wm, c.wb!, this.rate());
+    const b0 = old.beat(c.span.o), b1 = old.beat(c.span.o + c.span.n);
+    let s = c.span.s, o = Math.round(map.frame(b0));
+    if (o < 0) { s += Math.round((map.beat(0) - b0) * PPQ); o = 0; } // no audio before sample 0 (PUX-65)
+    let end = Math.round(map.frame(b1));
+    if (srcFrames !== undefined) end = Math.min(end, srcFrames);
+    return { ...c, wm, span: { ...c.span, s, o, n: Math.max(1, end - o) } };
+  }
+
+  /**
+   * Replaces a warped clip's markers (see warpEdit), as one undo step. Only
+   * the keys that change are written, so two people editing different
+   * markers both keep theirs.
+   */
+  setWarpMarkers(id: string, next: readonly WarpMarker[], srcFrames?: number) {
+    const c = this.clips().find((x) => x.id === id), m = this.clip(id);
+    if (!c || !m || !isWarped(c)) return;
+    const e = this.warpEdit(c, next, srcFrames);
+    const keep = new Map(e.wm.map((w) => [`wm:${w.f}`, w.b]));
+    for (const k of m.keys()) if (k.startsWith("wm:") && !keep.has(k)) m.delete(k);
+    for (const [k, b] of keep) if (m.get(k) !== b) m.set(k, b);
+    m.set("span", e.span);
     this.doc.commit();
   }
 
@@ -1045,7 +1113,13 @@ export class Model {
       if (t.kind === "audio" && t.out !== null && ids[t.out] && t.out !== i) d.set("out", ids[t.out].id);
       for (const c of t.clips) {
         const cid = this.addClip({ track: id, tick: c.tick, blob: c.blob, frames: c.frames, name: c.name, offset: c.offset }, false);
-        if (c.fades) this.clip(cid)!.set("fades", c.fades);
+        const cm = this.clip(cid)!;
+        if (c.fades) cm.set("fades", c.fades);
+        if (c.warp) {
+          cm.set("warp", warpValue({ on: true, mode: "complex", transpose: 0, formants: false }));
+          cm.set("wb", c.warp.wb);
+          for (const w of c.warp.wm) cm.set(`wm:${w.f}`, w.b);
+        }
         grow(300);
       }
       for (const l of t.auto) lane(id, d, l);
@@ -1076,8 +1150,10 @@ export const warpValue = (w: Warp) => [w.on, w.mode, w.transpose, w.formants];
 export function readWarp(v: unknown): Warp | null {
   const w = peer.or(peer.warp, v, null);
   // A mode from a newer page plays as Complex here.
-  return w ? { on: w[0], mode: w[1] === "repitch" ? "repitch" : "complex", transpose: w[2], formants: w[3] } : null;
+  return w ? { on: w[0], mode: WARP_MODES.some((x) => x.id === w[1]) ? (w[1] as WarpMode) : "complex", transpose: w[2], formants: w[3] } : null;
 }
+/** A clip map's warp markers (`wm:<frame>` keys). */
+export const markersOf = (m: LoroMap): WarpMarker[] => readMarkers(m.keys().map((k) => [k, m.get(k)] as [string, unknown]));
 
 /** A track's slots in chain order (see FxSlot), from slot maps or the older whole-chain value. */
 function readFx(d: LoroMap): FxSlot[] {

@@ -2,6 +2,7 @@
 
 #include <mbedtls/base64.h>
 
+#include <atomic>
 #include <chrono>
 #include <ctime>
 #include <cstring>
@@ -205,5 +206,9 @@ double threadCpuMs() {
     return ts.tv_sec * 1000.0 + ts.tv_nsec / 1e6;
 #endif
 }
+
+static std::atomic<int64_t> gNetCpuUs{0};
+void addNetCpuMs(double ms) { gNetCpuUs.fetch_add(int64_t(ms * 1000.0), std::memory_order_relaxed); }
+double netCpuMs() { return gNetCpuUs.load(std::memory_order_relaxed) / 1000.0; }
 
 }  // namespace bridge

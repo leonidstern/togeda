@@ -5,7 +5,7 @@
 
 import { DEFAULT_FADE_FRAMES, isWarped, Model, sendKey, shapeCode, type Fades, type Track } from "./model";
 import { Media } from "./media";
-import { Warps } from "./warp";
+import { Warps, type LiveWarp } from "./warp";
 import type { EngineHandle } from "../media/recorder";
 import { uncut, type Piece } from "./launcher";
 import { createContext, deviceRate, dropouts, DropoutWatch, saveMode, savedMode, type LatencyMode } from "./latency";
@@ -54,9 +54,26 @@ export type DawArrange = {
   _daw_bridge_link_size(): number;
   _daw_bridge_set(k: number, on: number, horizon: number): void;
   _daw_set_tempo(bpm: number, num: number, den: number): void;
+  _daw_project_clip_stream(stream: number, streamAt: number): void;
+  _daw_stream_set(slot: number, source: number, channel: number, map: number, points: number, transpose: number,
+    formants: number, core: number, spans: number, count: number, ready: number): void;
+  _daw_stream_clear(slot: number): void;
+  _daw_stream_done(slot: number): number;
 };
 
 const COPY_SLICE = 1 << 20; // samples per slice when a long file goes into the engine heap (a few ms)
+const STREAM_SLOTS = 32; // WarpStreams::kSlots
+
+/** A live warp stream (engine/include/daw/stream.h) of one wanted render. */
+type LiveStream = { slot: number; core: number; source: number; ch: number; points: number[]; transpose: number;
+  formants: boolean; ready: boolean; spans: number[]; used: boolean; sent: string };
+
+/** FNV-1a over a string, as a number (a stream's core). */
+function hash32(s: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193);
+  return h >>> 0;
+}
 export const dbToGain = (db: number) => (db <= -60 ? 0 : Math.pow(10, db / 20));
 
 export type LocalPlayState = {
@@ -256,7 +273,7 @@ export class Engine {
     linkOf: (trackId: string) => number = () => -1) {
     const m = this.mod;
     if (!m) return;
-    this.fill(m, model, media, local, (t) => dbToGain(liveVol.get(t.id) ?? t.volumeDb), livePan, linkOf, liveVol);
+    this.fill(m, model, media, local, (t) => dbToGain(liveVol.get(t.id) ?? t.volumeDb), livePan, linkOf, liveVol, true);
     m._daw_project_master(dbToGain(liveVol.get("master") ?? model.master().volumeDb));
     const masterId = model.masterId();
     m._daw_project_master_link?.(masterId ? linkOf(masterId) : -1);
@@ -281,11 +298,60 @@ export class Engine {
   }
   trackIndexOf(trackId: string): number | undefined { return this.trackIndex.get(trackId); }
 
+  // Live warp streams by render key (./warp.ts live), on engine slots.
+  private streams = new Map<string, LiveStream>();
+  private freeSlots = Array.from({ length: STREAM_SLOTS }, (_, i) => STREAM_SLOTS - 1 - i);
+
+  /**
+   * The stream a clip plays while its wanted render is made, or until the
+   * stream hands back to it at a jump. null: play the render or the source.
+   */
+  private streamFor(m: DawArrange, media: Media, blob: string, ch: number, live: LiveWarp): LiveStream | null {
+    let st = this.streams.get(live.key);
+    if (st && live.ready && m._daw_stream_done(st.slot)) { this.dropStream(m, live.key); return null; }
+    if (!st) {
+      const audio = media.get(blob);
+      if (live.ready || !audio || !this.freeSlots.length) return null;
+      const source = this.source(media, blob);
+      if (source < 0) return null;
+      st = { slot: this.freeSlots.pop()!, core: hash32(`${live.key}#${source}#${ch}`), source, ch, points: live.points(audio.frames),
+        transpose: live.transpose, formants: live.formants, ready: false, spans: [], used: false, sent: "" };
+      this.streams.set(live.key, st);
+    }
+    if (!st.used) { st.used = true; st.spans = []; }
+    st.ready = live.ready;
+    return st;
+  }
+  private dropStream(m: DawArrange, key: string) {
+    const st = this.streams.get(key);
+    if (!st) return;
+    m._daw_stream_clear(st.slot);
+    this.freeSlots.push(st.slot);
+    this.streams.delete(key);
+  }
+  /** After a pass: sends changed plans, clears the streams nothing played. */
+  private sendStreams(m: DawArrange) {
+    for (const [key, st] of this.streams) {
+      if (!st.used) { this.dropStream(m, key); continue; }
+      st.used = false;
+      const sig = `${st.core}|${st.ready}|${st.spans.join(",")}`;
+      if (sig === st.sent) continue;
+      st.sent = sig;
+      const n = st.points.length, k = st.spans.length;
+      const ptr = m._malloc(8 * (n + k));
+      m.HEAPF64.set(st.points, ptr >> 3);
+      m.HEAPF64.set(st.spans, (ptr >> 3) + n);
+      m._daw_stream_set(st.slot, st.source, st.ch, ptr, n / 2, st.transpose, st.formants ? 1 : 0, st.core, ptr + 8 * n, k / 3, st.ready ? 1 : 0);
+      m._free(ptr);
+    }
+  }
+
   // Audio tracks, then the return tracks (ENG-24: A to D), each with the
   // tracks' sends to them and Audio To. Gains here leave out the master volume.
+  // live: playback (not export), which may play live warp streams.
   private fill(m: DawArrange, model: Model, media: Media, local: LocalPlayState,
     gain: (t: Track) => number, livePan: Map<string, number>, linkOf: (trackId: string) => number = () => -1,
-    liveVol: Map<string, number> = new Map()) {
+    liveVol: Map<string, number> = new Map(), live = false) {
     const tracks = model.tracks();
     const returns = model.returns();
     const clips = model.clips();
@@ -306,32 +372,45 @@ export class Engine {
     }
 
     // Spans, fades and offsets are in the clip's source frames. A warped clip
-    // plays its render at the project tempo (./warp.ts): source frame f is
-    // render frame f / speed, where speed is what the render was made at.
+    // plays its render at the project tempo (./warp.ts), which says where in
+    // it each source frame is heard (`at`); anything else plays its source.
     this.warps.begin();
-    // The 4 ms declick (PUX-69) goes only on edges that cut into the source,
+    const bpm = model.bpm();
+    const same = (f: number) => f;
+    // The 4 ms declick (PUX-69) goes only on edges that cut into the audio,
     // so a kick on the file's first sample plays and exports untouched.
-    const declick = (blob: string | null, srcOffset: number, srcLength: number): [number, number] => {
-      const frames = blob ? media.get(blob)?.frames ?? Infinity : Infinity;
-      return [srcOffset > 0 ? DEFAULT_FADE_FRAMES : 0, srcOffset + srcLength < frames ? DEFAULT_FADE_FRAMES : 0];
+    const declick = (key: string | null, offset: number, length: number): [number, number] => {
+      const frames = key ? media.get(key)?.frames ?? Infinity : Infinity;
+      return [offset > 0 ? DEFAULT_FADE_FRAMES : 0, offset + length < frames ? DEFAULT_FADE_FRAMES : 0];
     };
     const cuts = local.launch?.cuts;
     const push = (ti: number, c: (typeof clips)[number], s: number, e: number) => {
       const start = model.ticksToFrames(s);
-      const skip = model.ticksToSrc(c, s - c.span.s);
-      const want = model.warpSpeed(c);
-      const length = Math.min(Math.floor((c.span.n - skip) / want), model.ticksToFrames(e) - start);
+      const w = isWarped(c) ? this.warps.play(media, c, bpm, live ? (k) => this.source(media, k) >= 0 : undefined) : null;
+      const key = w?.key ?? c.blob, played = w?.at ?? same;
+      // While a warped clip's new render is made, a live stream of it plays
+      // (falling back to what `w` plays), so the clip sits where the new map puts it.
+      const lw = live && c.blob && isWarped(c) ? this.warps.live(c, bpm) : null;
+      const st = lw ? this.streamFor(m, media, c.blob!, c.ch ?? -1, lw) : null;
+      const at = st ? lw!.at : played;
+      const o = c.span.o, so = o + model.ticksToSrc(c, s - c.span.s);
+      const r0 = Math.round(at(so)), f0 = Math.round(played(so));
+      const length = Math.min(Math.round(at(o + c.span.n)) - r0, model.ticksToFrames(e) - start);
       if (length <= 0) return;
-      const w = isWarped(c) ? this.warps.play(media, c, want) : null;
-      const key = w?.key ?? c.blob, speed = w?.speed ?? 1;
-      const srcOffset = c.span.o + skip;
+      // Saved fades, measured where they sit in the render.
+      const fin = c.fades ? Math.round(at(o + c.fades[0]) - at(o)) : 0;
+      const fout = c.fades ? Math.round(at(o + c.span.n) - at(o + c.span.n - c.fades[1])) : 0;
       // Frames a launched Session clip takes over are left out, with declicks on the new edges.
       for (const [a, b] of uncut(start, length, cuts?.get(c.span.t))) {
-        const so = srcOffset + Math.round((a - start) * want), d = declick(c.blob, so, Math.round((b - a) * want));
+        const ro = r0 + (a - start), fo = f0 + (a - start), d = declick(key, fo, b - a);
         const head = a === start && c.fades, tail = b === start + length && c.fades;
-        const f: Fades = [head ? c.fades![0] : d[0], tail ? c.fades![1] : d[1], head ? c.fades![2] : "lin", tail ? c.fades![3] : "lin"];
-        m._daw_project_clip(ti, a, b - a, this.source(media, key), Math.round(so / speed), c.ch ?? -1,
-          dbToGain(c.gainDb), Math.round(f[0] / want), Math.round(f[1] / want), shapeCode(f[2]), shapeCode(f[3]), c.ct);
+        const f: Fades = [head ? fin : d[0], tail ? fout : d[1], head ? c.fades![2] : "lin", tail ? c.fades![3] : "lin"];
+        m._daw_project_clip(ti, a, b - a, this.source(media, key), fo, c.ch ?? -1,
+          dbToGain(c.gainDb), f[0], f[1], shapeCode(f[2]), shapeCode(f[3]), c.ct);
+        if (st) {
+          m._daw_project_clip_stream(st.slot, ro);
+          st.spans.push(a, b - a, ro);
+        }
       }
     };
     for (const c of clips) {
@@ -346,13 +425,14 @@ export class Engine {
     for (const p of local.launch?.pieces ?? []) {
       const ti = this.trackIndex.get(p.track);
       if (ti === undefined) continue;
-      const w = isWarped(p) ? this.warps.play(media, p, p.speed) : null;
-      const key = w?.key ?? p.blob, speed = w?.speed ?? 1;
-      const d = declick(p.blob, p.offset, Math.round(p.length * p.speed));
-      m._daw_project_clip(ti, p.start, p.length, this.source(media, key), Math.round(p.offset / speed), p.ch ?? -1, dbToGain(p.gainDb),
-        Math.round(d[0] / p.speed), Math.round(d[1] / p.speed), 0, 0, p.order);
+      const w = isWarped(p) ? this.warps.play(media, p, bpm) : null;
+      const key = w?.key ?? p.blob, ro = Math.round((w?.at ?? same)(p.offset));
+      const d = declick(key, ro, p.length);
+      m._daw_project_clip(ti, p.start, p.length, this.source(media, key), ro, p.ch ?? -1, dbToGain(p.gainDb),
+        d[0], d[1], 0, 0, p.order);
     }
     this.warps.end(media, (key) => this.release(key));
+    if (live) this.sendStreams(m);
   }
 
   // Commands take effect on the next audio quantum; until the worklet has

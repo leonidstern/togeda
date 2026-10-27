@@ -121,17 +121,15 @@ await menuItems();
 await page.locator("[role=menu] [data-menu=b-hide]").click();
 ok("Hide Browser hides the panel", await until(() => document.getElementById("browser")?.hidden));
 
-// 9. Home: a card's right-click opens its ••• menu.
-await page.goto(`${APP}?dev_user=anna`);
-await page.waitForSelector(`[data-open="${project}"]`, { timeout: 10000 });
+// 9. Projects section (no projects page any more): a row's menu manages the project.
+await page.click("#all-projects");
+await page.waitForSelector(`[data-item="p:${project}"]`, { timeout: 10000 });
 await watch();
-await rightClick(page.locator(`[data-open="${project}"] .art`));
+await rightClick(page.locator(`[data-item="p:${project}"]`));
 items = await menuItems();
-ok("a project card opens its menu", items.some((t) => /Open in New Tab/.test(t)) && items.some((t) => /Share/.test(t)) && !(await nativeShown()), items.join(" | "));
-await shot("menu-home-card");
+ok("the open project's row offers Rename", items.some((t) => /Rename/.test(t)) && !(await nativeShown()), items.join(" | "));
+await shot("menu-project-row");
 await closeMenu();
-await page.mouse.click(1300, 820, { button: "right" });
-ok("the rest of Home blocks the browser's menu", !(await nativeShown()));
 
 await browser.close();
 console.log(failed ? `${failed} failed` : "all passed");

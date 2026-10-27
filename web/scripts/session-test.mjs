@@ -16,12 +16,13 @@ const strip = async (name, out, edit = (c) => c) => {
 };
 const loro = (c) => c.replace(/"loro-crdt\/web"/g, '"loro-crdt"');
 const peerTmp = await strip("peer.ts", "./.session-test-peer.mjs");
-const modelTmp = await strip("model.ts", "./.session-test-model.mjs", (c) => loro(c).replace(/"\.\/peer"/g, '"./.session-test-peer.mjs"'));
+const wmTmp = await strip("warpmap.ts", "./.session-test-warpmap.mjs");
+const modelTmp = await strip("model.ts", "./.session-test-model.mjs", (c) => loro(c).replace(/"\.\/peer"/g, '"./.session-test-peer.mjs"').replace(/"\.\/warpmap"/g, '"./.session-test-warpmap.mjs"'));
 const sessionTmp = await strip("session.ts", "./.session-test-session.mjs",
   (c) => loro(c).replace(/"\.\/peer"/g, '"./.session-test-peer.mjs"').replace(/"\.\/model"/g, '"./.session-test-model.mjs"'));
 const { Model } = await import(modelTmp.href);
 const { Session } = await import(sessionTmp.href);
-for (const f of [peerTmp, modelTmp, sessionTmp]) rmSync(f);
+for (const f of [peerTmp, wmTmp, modelTmp, sessionTmp]) rmSync(f);
 const { LoroDoc, LoroMap } = await import("loro-crdt");
 
 let failed = 0;

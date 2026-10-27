@@ -201,13 +201,17 @@ EMSCRIPTEN_KEEPALIVE float* media_warp(int src, double size, uint32_t outRate, c
     return result;
 }
 
-// A warped clip at the project tempo (web/src/arrange/warp.ts): plays
-// interleaved `src` at `speed` source frames per output frame, mode 0 Complex
-// or 1 Re-Pitch. Returns a malloc'ed interleaved buffer (free with _free) and
-// its length in *frames, or null after calling onError.
-EMSCRIPTEN_KEEPALIVE float* media_speed(const float* src, int frames, uint32_t channels, uint32_t rate, double speed,
-                                        int mode, uint32_t* outFrames) {
-    auto out = renderSpeed(src, size_t(frames), channels, rate, speed, mode == 1 ? WarpMode::Repitch : WarpMode::Complex);
+// A warped clip at the project tempo (web/src/arrange/warp.ts): renders
+// interleaved `src` along `map` ([out, src] pairs, `points` of them), mode
+// 0 Complex, 1 Re-Pitch, 2 Beats. Returns a malloc'ed interleaved buffer
+// (free with _free) and its length in *outFrames, or null after onError.
+EMSCRIPTEN_KEEPALIVE float* media_warp_clip(const float* src, int frames, uint32_t channels, uint32_t rate, const double* map,
+                                            int points, int mode, double transpose, int formants, uint32_t* outFrames) {
+    std::vector<WarpPoint> warp;
+    for (int i = 0; i < points; ++i) warp.push_back({map[2 * i], map[2 * i + 1]});
+    const WarpSettings settings{mode == 1 ? WarpMode::Repitch : mode == 2 ? WarpMode::Beats : WarpMode::Complex, transpose,
+                                formants != 0};
+    auto out = renderClip(src, size_t(frames), channels, rate, warp, settings);
     if (out.empty()) {
         js_error("could not warp this audio");
         return nullptr;
@@ -216,6 +220,32 @@ EMSCRIPTEN_KEEPALIVE float* media_speed(const float* src, int frames, uint32_t c
     auto* result = static_cast<float*>(std::malloc(out.size() * sizeof(float)));
     if (result) std::memcpy(result, out.data(), out.size() * sizeof(float));
     return result;
+}
+
+// Transients of interleaved `src` (warp markers snap to them, Beats cuts at
+// them): a malloc'ed array of source frames and its length in *count.
+EMSCRIPTEN_KEEPALIVE uint32_t* media_onsets(const float* src, int frames, uint32_t channels, uint32_t rate,
+                                            uint32_t* count) {
+    auto on = findOnsets(src, size_t(frames), channels, rate);
+    *count = uint32_t(on.size());
+    auto* out = static_cast<uint32_t*>(std::malloc(std::max<size_t>(1, on.size()) * sizeof(uint32_t)));
+    if (out && !on.empty()) std::memcpy(out, on.data(), on.size() * sizeof(uint32_t));
+    return out;
+}
+
+// Beats of a whole song (Auto-Warp): a malloc'ed array of source frames,
+// with info[0] its length, [1] the tempo, [2] the downbeat's index in it
+// and [3] the confidence (on-beat onset strength over the average).
+EMSCRIPTEN_KEEPALIVE uint32_t* media_beats(const float* src, int frames, uint32_t channels, uint32_t rate, int perBar,
+                                           double* info) {
+    auto g = findBeats(src, size_t(frames), channels, rate, perBar);
+    info[0] = double(g.beats.size());
+    info[1] = g.bpm;
+    info[2] = g.downbeat;
+    info[3] = g.confidence;
+    auto* out = static_cast<uint32_t*>(std::malloc(std::max<size_t>(1, g.beats.size()) * sizeof(uint32_t)));
+    if (out && !g.beats.empty()) std::memcpy(out, g.beats.data(), g.beats.size() * sizeof(uint32_t));
+    return out;
 }
 
 // 24-bit FLAC for recorded takes (ENG-80).

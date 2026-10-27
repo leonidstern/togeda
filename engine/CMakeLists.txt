@@ -5,8 +5,12 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-add_library(daw_core STATIC src/mixer.cpp src/player.cpp src/export.cpp src/bridge.cpp)
+add_library(daw_core STATIC src/mixer.cpp src/player.cpp src/export.cpp src/bridge.cpp src/stream.cpp)
 target_include_directories(daw_core PUBLIC include)
+# Live warp streams (src/stream.cpp) run Signalsmith Stretch: as in daw_media,
+# optimised even in Debug, and the vendored header's warnings left out.
+target_include_directories(daw_core SYSTEM PRIVATE third_party/signalsmith)
+set_source_files_properties(src/stream.cpp PROPERTIES COMPILE_OPTIONS "$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-O2>")
 if(MSVC)
   target_compile_options(daw_core PRIVATE /W4)
 else()
@@ -52,10 +56,10 @@ FetchContent_MakeAvailable(opus flac)
 
 add_library(daw_media STATIC
   src/media/sha256.cpp src/media/decode.cpp src/media/peaks.cpp src/media/resample.cpp
-  src/media/proxy.cpp src/media/flac.cpp src/media/calibrate.cpp src/media/stretch.cpp)
+  src/media/proxy.cpp src/media/flac.cpp src/media/calibrate.cpp src/media/stretch.cpp src/media/beats.cpp)
 target_include_directories(daw_media PUBLIC include PRIVATE third_party/dr_libs third_party/signalsmith)
 # Stretch is heavy number crunching: optimise it even in Debug builds.
-set_source_files_properties(src/media/stretch.cpp PROPERTIES COMPILE_OPTIONS "$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-O2>")
+set_source_files_properties(src/media/stretch.cpp src/media/beats.cpp PROPERTIES COMPILE_OPTIONS "$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-O2>")
 target_link_libraries(daw_media PRIVATE opus FLAC)
 
 if(EMSCRIPTEN)
@@ -91,7 +95,7 @@ if(EMSCRIPTEN)
     -sALLOW_MEMORY_GROWTH=1
     -sINITIAL_MEMORY=256MB
     -sMAXIMUM_MEMORY=2GB
-    -sEXPORTED_FUNCTIONS=_daw_start,_daw_switched,_daw_force_handoff,_daw_source_new,_daw_source_free,_daw_source_data,_daw_project_begin,_daw_project_track,_daw_project_clip,_daw_project_commit,_daw_play,_daw_stop,_daw_set_loop,_daw_playing,_daw_position,_daw_take_peak,_daw_quanta,_daw_project_commit_export,_daw_export_length,_daw_export_channels,_daw_export_begin,_daw_export_render,_daw_export_peak,_daw_export_overs,_daw_export_loudness,_daw_export_end,_daw_wav_header,_daw_bridge_links,_daw_bridge_link_size,_daw_bridge_set,_daw_set_tempo,_malloc,_free
+    -sEXPORTED_FUNCTIONS=_daw_start,_daw_switched,_daw_force_handoff,_daw_source_new,_daw_source_free,_daw_source_data,_daw_project_begin,_daw_project_track,_daw_project_clip,_daw_project_commit,_daw_play,_daw_stop,_daw_set_loop,_daw_playing,_daw_position,_daw_take_peak,_daw_quanta,_daw_project_commit_export,_daw_export_length,_daw_export_channels,_daw_export_begin,_daw_export_render,_daw_export_peak,_daw_export_overs,_daw_export_loudness,_daw_export_end,_daw_wav_header,_daw_bridge_links,_daw_bridge_link_size,_daw_bridge_set,_daw_set_tempo,_daw_project_clip_stream,_daw_stream_set,_daw_stream_clear,_daw_stream_done,_malloc,_free
     -sEXPORTED_RUNTIME_METHODS=HEAPF32,HEAPU8,HEAPF64,emscriptenGetAudioObject,emscriptenRegisterAudioObject)
 
   # First spike (engine-media.md): 32-track playback benchmark, served at /spike/.
@@ -123,7 +127,7 @@ if(EMSCRIPTEN)
     -sALLOW_MEMORY_GROWTH=1
     -sMAXIMUM_MEMORY=4GB
     -sEXPORTED_FUNCTIONS=_malloc,_free
-    -sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAPF32,HEAPU32)
+    -sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAPF32,HEAPU32,HEAPF64)
 else()
   # Native build: tests now; server renders and the v2 connector later.
   enable_testing()
@@ -133,6 +137,9 @@ else()
   add_executable(player_test tests/player_test.cpp)
   target_link_libraries(player_test PRIVATE daw_core)
   add_test(NAME player_test COMMAND player_test)
+  add_executable(stream_test tests/stream_test.cpp)
+  target_link_libraries(stream_test PRIVATE daw_core)
+  add_test(NAME stream_test COMMAND stream_test)
   add_executable(bridge_test tests/bridge_test.cpp)
   target_link_libraries(bridge_test PRIVATE daw_core)
   add_test(NAME bridge_test COMMAND bridge_test)

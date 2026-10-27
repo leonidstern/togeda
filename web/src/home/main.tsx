@@ -1,30 +1,46 @@
-// Home page entry: signed out shows sign-in, signed in the project list (./Home.tsx).
+// studio.togeda.app: signed out shows sign-in; signed in opens a project at
+// once, as there is no projects page (Leo 2026-10-27). The project this
+// browser had open last, else the most recently edited one; with none at all,
+// a new "Demo Song" that the arranger fills with the demo (?demo=1).
 
 import "../theme.css";
 import { createRoot } from "react-dom/client";
-import { AskHost } from "../ui/ask";
-import { api, ApiError, displayName, signedIn, type Me } from "../account";
-import { meReply } from "../replies";
-import { Bar, Projects, SignIn } from "./Home";
+import { api, ApiError, displayName, lastProject, projectUrl, signedIn, type Me } from "../account";
+import { createdReply, meReply, projectsReply } from "../replies";
+import { Bar, Opening, SignIn } from "./Home";
 import { registerServiceWorker } from "../offline";
 import { blockNativeMenu } from "../ui/nativeMenu";
 
 registerServiceWorker();
-blockNativeMenu(); // a project card's right-click opens its ••• menu
+blockNativeMenu();
 const root = createRoot(document.getElementById("root")!);
+
+async function open(me: Me) {
+  root.render(<Opening me={me} problem="" onRetry={() => void open(me)} />);
+  try {
+    const get = async (f: string) => (await api(`/v1/projects?filter=${f}`, { schema: projectsReply })).projects;
+    const all = [...(await get("mine")), ...(await get("shared"))].filter((p) => !p.trashedAt);
+    const last = lastProject();
+    const pick = all.find((p) => p.id === last) ?? all.sort((a, b) => b.editedAt - a.editedAt)[0];
+    if (pick) { location.replace(projectUrl(pick.id)); return; }
+    const made = await api("/v1/projects", { method: "POST", body: { name: "Demo Song" }, schema: createdReply });
+    location.replace(projectUrl(made.id, { demo: "1" }));
+  } catch (e) {
+    const problem = e instanceof ApiError && e.status === 401
+      ? "The server did not accept your sign-in. Sign out and sign in again."
+      : `Could not reach the server: ${String(e)}`;
+    root.render(<Opening me={me} problem={problem} onRetry={() => void open(me)} />);
+  }
+}
 
 if (!(await signedIn())) {
   root.render(<><Bar me={null} /><main id="app" className="max-w-[1120px] mx-auto px-4 pt-5 pb-12"><SignIn /></main></>);
 } else {
   let me: Me;
-  let note = "";
   try {
     me = await api("/v1/me", { schema: meReply });
-  } catch (e) {
+  } catch {
     me = { id: "", email: "", name: await displayName() };
-    note = e instanceof ApiError && e.status === 401
-      ? "The server did not accept your sign-in. Sign out and sign in again."
-      : `Could not reach the server: ${String(e)}`;
   }
-  root.render(<><Projects initialMe={me} initialNote={note} /><AskHost /></>);
+  await open(me);
 }

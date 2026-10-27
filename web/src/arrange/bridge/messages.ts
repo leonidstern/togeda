@@ -31,7 +31,7 @@ const message = z.discriminatedUnion("t", [
   z.object({ t: z.literal("state"), track: id, key: id, plugin: id, data: z.string(), params: z.optional(z.array(info)) }),
   z.object({ t: z.literal("editor"), track: id, key: id, open: z.boolean() }),
   z.object({
-    t: z.literal("stats"), cpu: num,
+    t: z.literal("stats"), cpu: num, net: z.optional(num),
     tracks: z.array(z.object({
       track: id, load: num, latency: num, backlog: num, resets: z.optional(z.int()),
       slots: z.optional(z.array(z.object({ key: id, load: num })).check(z.maxLength(256))),
