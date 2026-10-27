@@ -276,8 +276,8 @@ function Macros({ t, rack, slots }: { t: Track; rack: FxRack; slots: FxSlot[] })
   const [naming, setNaming] = useState<{ n: number; v: string } | null>(null);
   const commitName = () => { if (naming) model.setMacroName(t.id, rack.id, naming.n, naming.v); setNaming(null); };
   return (
-    <div data-rack-macros={rack.id} className="w-[236px] flex-none bg-head flex flex-col gap-1.5 p-1.5 min-h-0 overflow-y-auto">
-      <div className="grid grid-cols-4 gap-x-1 gap-y-1.5">
+    <div data-rack-macros={rack.id} className="flex-none bg-head flex gap-2 p-1.5 min-h-0">
+      <div className="w-[224px] grid grid-cols-4 gap-x-1 gap-y-1.5 content-start">
         {rack.macros.map((m, n) => {
           const name = macroName(app, t, rack, n);
           const one = m.maps.length === 1 ? paramOf(app, t, m.maps[0].slot, m.maps[0].param) : null;
@@ -310,7 +310,7 @@ function MacroMaps({ t, rack, n, slots }: { t: Track; rack: FxRack; n: number; s
   const maps = rack.macros[n].maps.filter((m) => slots.some((s) => s.key === m.slot));
   const name = macroName(app, t, rack, n);
   return (
-    <div className="flex flex-col gap-1 border-t border-line pt-1.5">
+    <div className="w-[210px] flex flex-col gap-1.5 border-l border-line pl-2 min-h-0 overflow-y-auto">
       <p className="m-0 text-[11px] text-text2 leading-[1.4]">Click a knob in this rack's plug-ins, or move a control in a Plug-in Window, to map it to {name}. Click a mapped knob again to unmap it.</p>
       {maps.map((m) => {
         const p = paramOf(app, t, m.slot, m.param);
@@ -342,7 +342,7 @@ function Percent({ value, label, onSet }: { value: number; label: string; onSet:
     setV(null);
   };
   return (
-    <input aria-label={label} value={v ?? `${Math.round(value * 100)} %`} className={cx(fieldClass, "h-4 w-[46px] text-[11px] px-1 tabular-nums")}
+    <input aria-label={label} value={v ?? `${Math.round(value * 100)} %`} className={cx(fieldClass, "h-4 w-[56px] text-[11px] px-1 tabular-nums")}
       onFocus={(e) => { setV(String(Math.round(value * 100))); requestAnimationFrame(() => e.target.select()); }} onChange={(e) => setV(e.target.value)} onBlur={done}
       onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") e.currentTarget.blur(); if (e.key === "Escape") { cancel.current = true; e.currentTarget.blur(); } }} />
   );
@@ -515,7 +515,7 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
                 disabled={!edit || !params || mapN !== null || macro !== undefined}
                 text={`${p.text}${p.unit && !p.text.includes(p.unit) ? ` ${p.unit}` : ""}`}
                 onStart={() => fxPanel.setDragging(true)} onChange={(v) => fxPanel.setParam(t.id, s.key, p.i, v)} onEnd={() => fxPanel.setDragging(false)} />;
-              const badge = macro !== undefined && <span className={cx("absolute -top-0.5 right-0 text-[10px] leading-[12px] px-0.5",
+              const badge = macro !== undefined && <span className={cx("absolute top-[15px] -right-1 text-[10px] leading-[12px] px-0.5",
                 macro === mapN ? "bg-accent text-white" : "bg-ctl text-text2")}>M{macro + 1}</span>;
               return mapN !== null && rack && edit && p.id
                 ? <button key={p.id || p.i} type="button" data-map-param={p.id} aria-pressed={macro === mapN}

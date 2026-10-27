@@ -201,6 +201,8 @@ export function Browser() {
     if (i.hash) browse.prepareOut(i.hash);
   };
   const add = (i: Item) => { if (i.type && i.data && canEdit()) browse.add(i.type, i.data); };
+  /** Double-click: a folder opens or closes (Leo 2026-10-27), anything else goes into the project. */
+  const open2 = (i: Item) => { if (i.toggle && !(i.type && i.data)) i.toggle(); else add(i); };
   const onKey = (e: React.KeyboardEvent) => {
     const at = current ? selectable.indexOf(current) : -1;
     const go = (n: number) => { const i = selectable[Math.max(0, Math.min(selectable.length - 1, n))]; if (i) { choose(i, true); document.getElementById(`b-${i.key}`)?.scrollIntoView({ block: "nearest" }); } };
@@ -363,7 +365,7 @@ export function Browser() {
         {items.map((i) => i.group
           ? <div key={i.key} role="presentation" className="flex items-center px-2 pt-2.5 pb-1 text-[11px] font-medium text-text3"><span className="flex-1">{i.group}</span>{i.count}</div>
           : <Row key={i.key} item={i} selected={i.key === sel} playing={browse.preview.key === i.key}
-              onSelect={() => choose(i)} onAdd={() => add(i)}
+              onSelect={() => choose(i)} onAdd={() => open2(i)}
               onMenu={(x, y) => { setSel(i.key); if (i.hash) browse.prepareOut(i.hash); rowMenu(i, x, y); }} />)}
         {!items.length && empty && <p className="m-0 px-2 py-2 text-[11px] leading-[1.4] text-text3">{empty}</p>}
         {!results && section === "project" && canEdit() && model.clips().length === 0 && <div className="px-1 py-1"><Push id="demo" wide onPress={app.act.loadDemo}>Load Demo Song</Push></div>}
