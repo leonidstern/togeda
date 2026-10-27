@@ -61,6 +61,8 @@ public:
     // I/O thread.
     void push(std::vector<uint8_t> block);
     size_t backlog() const;
+    // nowMs() of the last audio block, or 0.
+    double lastBlockMs() const { return lastBlock_.load(std::memory_order_relaxed); }
 
     // Since the last call: the share of real time spent processing (0.1 =
     // 10 %), each slot's share, and how many times the plug-ins were reset (a
@@ -99,6 +101,7 @@ private:
     std::atomic<double> busyMs_{0};
     std::atomic<double> audioMs_{0};
     std::atomic<int> resets_{0};
+    std::atomic<double> lastBlock_{0};
 };
 
 }  // namespace bridge

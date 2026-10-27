@@ -15,7 +15,10 @@
 # variables) for tests.
 # Licences: Mbed TLS Apache-2.0, nlohmann/json MIT, VST3 SDK MIT, CLAP MIT.
 cmake_minimum_required(VERSION 3.24)
-project(daw_bridge VERSION 0.1.0 LANGUAGES C CXX)
+# DAW_BRIDGE_BUILD is the CI run number: the version the app shows (0.1.<build>)
+# and the bundle version Sparkle compares when it updates the Mac app.
+set(DAW_BRIDGE_BUILD "0" CACHE STRING "Build number")
+project(daw_bridge VERSION 0.1.${DAW_BRIDGE_BUILD} LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -47,7 +50,17 @@ FetchContent_Declare(json
   URL https://github.com/nlohmann/json/releases/download/v3.11.3/json.tar.xz
   URL_HASH SHA256=d6c65aca6b1ed68e7a182f4757257b107ae403032760ed6ef121c9d55e81757d
   DOWNLOAD_EXTRACT_TIMESTAMP ON)
-FetchContent_MakeAvailable(mbedtls json)
+# Monocypher 4.0.2 (BSD-2 or CC0): Ed25519 checks for the Windows app's updates (core/Update.cpp).
+FetchContent_Declare(monocypher
+  URL https://monocypher.org/download/monocypher-4.0.2.tar.gz
+  URL_HASH SHA256=38d07179738c0c90677dba3ceb7a7b8496bcfea758ba1a53e803fed30ae0879c
+  DOWNLOAD_EXTRACT_TIMESTAMP ON
+  SOURCE_SUBDIR no-cmake)
+FetchContent_MakeAvailable(mbedtls json monocypher)
+add_library(monocypher STATIC ${monocypher_SOURCE_DIR}/src/monocypher.c
+  ${monocypher_SOURCE_DIR}/src/optional/monocypher-ed25519.c)
+target_include_directories(monocypher PUBLIC ${monocypher_SOURCE_DIR}/src ${monocypher_SOURCE_DIR}/src/optional)
+set_target_properties(monocypher PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 # VST3 SDK v3.8.1_build_84: only the hosting sources are compiled (SOURCE_SUBDIR
 # points nowhere, so the SDK's own project, samples and VSTGUI stay out).
@@ -133,11 +146,22 @@ add_library(daw_bridge_core STATIC
   src/core/Server.cpp
   src/core/TestHost.cpp
   src/core/Scan.cpp
+  src/core/Update.cpp
   src/core/Util.cpp)
 target_include_directories(daw_bridge_core PUBLIC src/core)
-target_link_libraries(daw_bridge_core PUBLIC mbedtls mbedx509 mbedcrypto nlohmann_json::nlohmann_json)
+target_link_libraries(daw_bridge_core PUBLIC mbedtls mbedx509 mbedcrypto nlohmann_json::nlohmann_json monocypher)
 target_compile_options(daw_bridge_core PRIVATE "$<IF:$<CXX_COMPILER_ID:MSVC>,/W3,-Wall;-Wextra>")
-target_compile_definitions(daw_bridge_core PUBLIC DAW_BRIDGE_VERSION="${PROJECT_VERSION}")
+# Updates (Sparkle on macOS, win/Updater.cpp on Windows) are checked only by
+# builds with the public key; CI derives it from the SPARKLE_PRIVATE_KEY secret.
+set(DAW_BRIDGE_ED_KEY "" CACHE STRING "Update signing public key, base64 (Sparkle's SUPublicEDKey)")
+set(DAW_BRIDGE_UPDATES "https://togeda-bridge.pages.dev" CACHE STRING "Where updates are published")
+set(DAW_BRIDGE_FEED "${DAW_BRIDGE_UPDATES}/appcast.xml")
+target_compile_definitions(daw_bridge_core PUBLIC DAW_BRIDGE_VERSION="${PROJECT_VERSION}"
+  DAW_BRIDGE_BUILD_NUMBER=${DAW_BRIDGE_BUILD} DAW_BRIDGE_ED_KEY="${DAW_BRIDGE_ED_KEY}"
+  DAW_BRIDGE_WINDOWS_FEED="${DAW_BRIDGE_UPDATES}/windows.json")
+
+add_executable(update-test tests/update-test.cpp)
+target_link_libraries(update-test PRIVATE daw_bridge_core)
 if(WIN32)
   target_link_libraries(daw_bridge_core PUBLIC ws2_32 ole32)
 endif()
@@ -175,7 +199,7 @@ if(APPLE)
     OUTPUT_NAME "Togeda Bridge Helper"
     MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/src/mac/HelperInfo.plist.in
     MACOSX_BUNDLE_GUI_IDENTIFIER com.leonidstern.dawbridge.helper
-    MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
+    MACOSX_BUNDLE_BUNDLE_VERSION ${DAW_BRIDGE_BUILD}
     MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION})
 
   set_source_files_properties(src/mac/AppIcon.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
@@ -187,20 +211,38 @@ if(APPLE)
     OUTPUT_NAME "Togeda Bridge"
     MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/src/mac/Info.plist.in
     MACOSX_BUNDLE_GUI_IDENTIFIER com.leonidstern.dawbridge
-    MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
+    MACOSX_BUNDLE_BUNDLE_VERSION ${DAW_BRIDGE_BUILD}
     MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION})
   add_dependencies(DawBridge DawBridgeHelper)
   add_custom_command(TARGET DawBridge POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory "$<TARGET_BUNDLE_DIR:DawBridgeHelper>"
       "$<TARGET_BUNDLE_CONTENT_DIR:DawBridge>/Helpers/Togeda Bridge Helper.app")
+
+  # Sparkle 2.6.4 (MIT) updates the app from DAW_BRIDGE_FEED (Leo 2026-10-27).
+  # The app isn't sandboxed, so Sparkle's XPC services aren't needed (Sparkle's
+  # docs: they may be removed).
+  FetchContent_Declare(sparkle
+    URL https://github.com/sparkle-project/Sparkle/releases/download/2.6.4/Sparkle-2.6.4.tar.xz
+    URL_HASH SHA256=50612a06038abc931f16011d7903b8326a362c1074dabccb718404ce8e585f0b
+    DOWNLOAD_EXTRACT_TIMESTAMP ON
+    SOURCE_SUBDIR no-cmake)
+  FetchContent_MakeAvailable(sparkle)
+  target_compile_options(DawBridge PRIVATE "-F${sparkle_SOURCE_DIR}")
+  target_link_options(DawBridge PRIVATE "-F${sparkle_SOURCE_DIR}" -framework Sparkle "-Wl,-rpath,@executable_path/../Frameworks")
+  add_custom_command(TARGET DawBridge POST_BUILD
+    COMMAND rm -rf "$<TARGET_BUNDLE_CONTENT_DIR:DawBridge>/Frameworks/Sparkle.framework"
+    COMMAND mkdir -p "$<TARGET_BUNDLE_CONTENT_DIR:DawBridge>/Frameworks"
+    COMMAND ditto "${sparkle_SOURCE_DIR}/Sparkle.framework" "$<TARGET_BUNDLE_CONTENT_DIR:DawBridge>/Frameworks/Sparkle.framework"
+    COMMAND rm -rf "$<TARGET_BUNDLE_CONTENT_DIR:DawBridge>/Frameworks/Sparkle.framework/Versions/B/XPCServices"
+      "$<TARGET_BUNDLE_CONTENT_DIR:DawBridge>/Frameworks/Sparkle.framework/XPCServices")
 elseif(WIN32)
   set(WIN_SOURCES src/win/PluginWindow.cpp src/win/Vst3Editor.cpp src/win/ClapEditor.cpp src/win/TogedaBridge.rc)
   set(WIN_LIBS user32 gdi32 ole32 shell32 comctl32)
   target_sources(daw-bridge-headless PRIVATE ${WIN_SOURCES})
   target_link_libraries(daw-bridge-headless PRIVATE ${WIN_LIBS})
 
-  add_executable(TogedaBridge WIN32 src/win/App.cpp ${WIN_SOURCES})
-  target_link_libraries(TogedaBridge PRIVATE daw_bridge_core ${WIN_LIBS})
+  add_executable(TogedaBridge WIN32 src/win/App.cpp src/win/Updater.cpp ${WIN_SOURCES})
+  target_link_libraries(TogedaBridge PRIVATE daw_bridge_core ${WIN_LIBS} winhttp)
   set_target_properties(TogedaBridge PROPERTIES OUTPUT_NAME "Togeda Bridge")
   if(MSVC)  # the manifest comes from TogedaBridge.rc
     target_link_options(daw-bridge-headless PRIVATE /MANIFEST:NO)

@@ -13,6 +13,7 @@
 #include <shlobj.h>
 #include <shobjidl.h>
 
+#include <algorithm>
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
@@ -23,6 +24,7 @@
 #include "Bridge.h"
 #include "ClapHost.h"
 #include "Scan.h"
+#include "Updater.h"
 #include "Vst3Host.h"
 
 using namespace bridge;
@@ -36,6 +38,7 @@ enum : UINT { kNewCode = 100, kRescan, kForget, kQuit, kCopyCode, kFormatBase = 
 
 HWND gWindow = nullptr;
 std::unique_ptr<Bridge> gBridge;
+std::unique_ptr<Updater> gUpdater;
 std::vector<std::pair<HWND, std::string>> gFormats;  // checkbox, format
 int gDpi = 96;
 HWND gCopy = nullptr;
@@ -76,6 +79,11 @@ std::wstring wformat(const char* fmt, ...) {
 
 void refresh() {
     if (!gBridge || !gWindow) return;
+    // A downloaded update goes in while no audio is going through (Updater.h).
+    if (gUpdater && gUpdater->ready() && !gBridge->status().playing && gUpdater->install()) {
+        DestroyWindow(gWindow);
+        return;
+    }
     BridgeStatus st = gBridge->status();
     if (const char* fake = std::getenv("DAW_BRIDGE_SNAPSHOT_STATE"); fake && std::string(fake) == "connected") {
         BridgeStatus::Client c;
@@ -374,9 +382,15 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show) {
     OleInitialize(nullptr);  // plug-in editors (drag and drop) and the folder dialog
     if (int rc = 0; runScanHelper(argc, argv.data(), rc)) return rc;
 
-    // One bridge per user: a second start shows the first one's window.
-    CreateMutexW(nullptr, TRUE, L"Local\\TogedaBridge");
-    if (GetLastError() == ERROR_ALREADY_EXISTS) {
+    // One bridge per user: a second start shows the first one's window. After an
+    // update (--updated) the new version waits for the old one to quit.
+    const bool updated = std::find(args.begin(), args.end(), "--updated") != args.end();
+    HANDLE single = CreateMutexW(nullptr, TRUE, L"Local\\TogedaBridge");
+    const auto oldQuit = [&] {
+        const DWORD w = WaitForSingleObject(single, 20000);
+        return w == WAIT_OBJECT_0 || w == WAIT_ABANDONED;
+    };
+    if (GetLastError() == ERROR_ALREADY_EXISTS && !(updated && oldQuit())) {
         if (HWND other = FindWindowW(kClass, nullptr)) {
             ShowWindow(other, SW_RESTORE);
             SetForegroundWindow(other);
@@ -423,6 +437,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show) {
     buildCopy();
     buildFormats();
     gBridge->start();
+    if (Updater::enabled() && !std::getenv("DAW_BRIDGE_SNAPSHOT")) gUpdater = std::make_unique<Updater>();
     refresh();
     SetTimer(gWindow, kRefreshTimer, 1000, nullptr);
     if (std::getenv("DAW_BRIDGE_SNAPSHOT")) SetTimer(gWindow, kSnapshotTimer, 2000, nullptr);
@@ -438,6 +453,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show) {
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
+    gUpdater.reset();
     OleUninitialize();
     return 0;
 }

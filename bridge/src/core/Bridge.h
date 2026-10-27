@@ -59,6 +59,7 @@ struct BridgeStatus {
     std::vector<Client> clients;
     int pairings = 0;
     double cpu = 0;            // process CPU, % of one core
+    bool playing = false;      // audio went through a chain in the last 10 s (an update waits)
 };
 
 class Bridge {
@@ -148,6 +149,7 @@ private:
     std::thread ticker_;
     std::atomic<bool> quit_{false};
     double lastCpuMs_ = 0, lastCpuWall_ = 0, cpu_ = 0;
+    double lastNetMs_ = 0, net_ = 0;  // streaming share of cpu_
     std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
 };
 
