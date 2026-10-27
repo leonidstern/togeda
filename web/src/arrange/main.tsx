@@ -336,7 +336,8 @@ function snapTicks(): number {
   return (PPQ * 4) / Number(st.snap);
 }
 function snap(t: number, free = false): number {
-  const g = snapTicks();
+  // Zoomed in past the grid (the super zoom), edits go where you put them.
+  const g = snapTicks() * st.pxPerTick > size.w ? 0 : snapTicks();
   return Math.max(0, free || !g ? Math.round(t) : Math.round(t / g) * g);
 }
 function fmtPos(t: number): string {
@@ -450,7 +451,7 @@ function buildScene(): Scene {
   }
   if (fileGhost) ghosts.push({ ...fileGhost, color: myColor() });
   return {
-    rows, clips: out, ticksPerBeat: (PPQ * 4) / model.sig()[1], ticksPerBar: model.ticksPerBar(),
+    rows, clips: out, ticksPerBeat: (PPQ * 4) / model.sig()[1], ticksPerBar: model.ticksPerBar(), bpm: model.bpm(),
     markers: model.markers(), loop: st.loop, playhead: playheadTick(), others: playheads, cursors, ghosts,
     accent: myColor(), dropRow: st.dropRow, selectedRow: rows.find((r) => r.kind !== "lane" && r.trackId === st.selectedTrack)?.key ?? null, guide: dragGuide(out),
     recording: rec.on && rowOf.has(rec.track) ? { row: rowOf.get(rec.track)!, s: rec.tick0 } : null,
@@ -1503,7 +1504,9 @@ function zoomAt(x: number, factor: number) {
 }
 function clampZoom(pxPerTick: number) {
   const bar = model.ticksPerBar();
-  return Math.min(4000 / bar, Math.max(4 / bar, pxPerTick));
+  // In as far as 16 px a sample, as Ableton (the waveform then draws the samples).
+  const deepest = Math.max(4000 / bar, (16 * model.rate() * 60) / (model.bpm() * PPQ));
+  return Math.min(deepest, Math.max(4 / bar, pxPerTick));
 }
 
 // ---------- Panel actions (headers, bottom panel, mixer) ----------

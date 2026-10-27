@@ -11,7 +11,7 @@ import CanvasKitInit, { type Canvas, type CanvasKit, type Font, type GrDirectCon
 import ckWasm from "canvaskit-wasm/bin/canvaskit.wasm?url";
 import { C } from "../palette";
 import { SIZE } from "../ui/sizes";
-import { fadeGain, type FadeShape } from "./model";
+import { fadeGain, PPQ, type FadeShape } from "./model";
 
 /** As tall as the bar above the track headers (the bar size token). */
 // The ruler, as in Live (Leo 2026-10-27): sections, bar numbers (drag to
@@ -54,6 +54,8 @@ export type DrawClip = {
 export type Scene = {
   rows: Row[]; clips: DrawClip[];
   ticksPerBeat: number; ticksPerBar: number;
+  /** For the song time on the ruler at the deepest zooms. */
+  bpm: number;
   markers: { tick: number; name: string }[];
   loop: { on: boolean; s: number; e: number };
   playhead: number;
@@ -75,6 +77,24 @@ export type Hit =
   | { area: "lane"; tick: number; row: number | null; clip: DrawClip | null; part: "body" | "left" | "right" | "fade-in" | "fade-out" | "curve-in" | "curve-out" | null };
 
 type WavePaths = { outer: Path; inner: Path; sx: number; line: boolean };
+
+/** Lanczos taps either side: enough for the curve to read true, cheap per point. */
+const TAPS = 8;
+const sinc = (x: number) => (x === 0 ? 1 : Math.sin(Math.PI * x) / (Math.PI * x));
+/**
+ * The audio between samples as it plays back (band-limited, Lanczos-windowed
+ * sinc), not straight lines: it shows peaks that fall between two samples.
+ */
+function sampleAt(data: Float32Array, t: number): number {
+  const k0 = Math.floor(t);
+  let v = 0;
+  for (let k = k0 - TAPS + 1; k <= k0 + TAPS; k++) {
+    if (k < 0 || k >= data.length) continue;
+    const d = t - k;
+    v += data[k] * sinc(d) * sinc(d / TAPS);
+  }
+  return v;
+}
 // Loudness per overview bin, by decoded file; null while it is being made.
 const rmsCache = new WeakMap<Float32Array, Float32Array | null>();
 
@@ -376,6 +396,17 @@ export class ArrangeCanvas {
             if (wv.warped) { while (x < a1 && fr(x + 1) <= f) x++; const a = fr(x), b = fr(x + 1); pts.push([x + (b > a ? (f - a) / (b - a) : 0), y(data[f])]); }
             else pts.push([(f - wv.frameAtS) / framesPerPx, y(data[f])]);
           }
+          // Two pixels or more a sample (the super zoom, as Ableton): the
+          // curve the samples make, a point per pixel (Leo picked it without
+          // sample dots, 2026-10-27).
+          if (framesPerPx <= 0.5) {
+            pts.length = 0;
+            for (let x = a0; x <= a1; x++) {
+              const t = fr(x);
+              if (t < -TAPS || t > data.length + TAPS) continue;
+              pts.push([x, y(sampleAt(data, t))]);
+            }
+          }
         } else {
           // A few samples per pixel: each device pixel's column spans its lowest to highest sample.
           const dpr = this.dpr;
@@ -643,6 +674,22 @@ export class ArrangeCanvas {
       if (t < 0) continue;
       p.setColor(hex(ck, C.text2));
       c.drawText(String(Math.round(t / scene.ticksPerBar) + 1), this.x(view, t) + 4, BARS_END - 6, p, this.smallFont);
+    }
+    // Zoomed in past the sixteenths (the super zoom): the song time.
+    if (minor * view.pxPerTick > w / 2 && scene.bpm > 0) {
+      const msPerTick = 60_000 / (scene.bpm * PPQ), pxPerMs = view.pxPerTick / msPerTick;
+      const stepMs = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100].find((s) => s * pxPerMs >= 90) ?? 100;
+      const dec = stepMs < 1 ? 4 : 3;
+      for (let i = Math.floor((view.scrollTick * msPerTick) / stepMs); ; i++) {
+        const ms = i * stepMs, x = this.x(view, ms / msPerTick);
+        if (x > w) break;
+        if (ms < 0) continue;
+        p.setColor(hex(ck, C.tick));
+        c.drawRect(ck.XYWHRect(Math.round(x) + 0.5, BARS_END - 5, 1, 5), p);
+        const min = Math.floor(ms / 60_000), sec = (ms - min * 60_000) / 1000;
+        p.setColor(hex(ck, C.text2));
+        c.drawText(`${min}:${sec.toFixed(dec).padStart(dec + 3, "0")}`, x + 4, BARS_END - 6, p, this.smallFont);
+      }
     }
     // Markers (PUX-77) as pills.
     for (const m of scene.markers) {
