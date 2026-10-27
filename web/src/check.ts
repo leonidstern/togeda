@@ -84,7 +84,7 @@ function checkRelay(): void {
 function loadEngine(): Promise<Engine> {
   return new Promise((resolve, reject) => {
     const script = document.createElement("script");
-    script.src = "/engine/daw_engine.js";
+    script.src = `${__ENGINE__}daw_engine.js`;
     script.onload = () =>
       window.createDawEngine ? window.createDawEngine().then(resolve, reject) : reject("no factory");
     script.onerror = () => reject("engine files missing");

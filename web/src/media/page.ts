@@ -143,7 +143,7 @@ let recorder: ScratchRecorder | null = null;
 
 $("#engine").onclick = async () => {
   const script = document.createElement("script");
-  script.src = "/engine/daw_engine.js";
+  script.src = `${__ENGINE__}daw_engine.js`;
   await new Promise((ok, err) => {
     script.onload = ok;
     script.onerror = err;

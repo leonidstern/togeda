@@ -32,11 +32,15 @@ import { App } from "./ui/App";
 import { isMac, keyLabel, matches, type Command } from "./keys";
 import type { Ctx, LocalState, MenuEntry, Presence } from "./ui/ctx";
 import { meterPct } from "./values";
+import { keepStorage, registerServiceWorker } from "../offline";
 
 const params = new URLSearchParams(location.search);
 const devUser = savedDevUser();
 if (!projectFromUrl() && !devUser) location.replace(homeUrl());
 const project = projectFromUrl() ?? "00000000-0000-4000-8000-00000000da00"; // db/seeds/dev.sql
+registerServiceWorker();
+// Recorded and imported audio stays on this computer: ask the browser to keep it (first click, as Firefox asks the person).
+addEventListener("pointerdown", () => void keepStorage(), { once: true, capture: true });
 if (params.has("project")) { // an older /arrange?project=… link: show the short form
   const url = new URL(location.href);
   url.searchParams.delete("project");

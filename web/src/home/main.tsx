@@ -5,7 +5,9 @@ import { createRoot } from "react-dom/client";
 import { AskHost } from "../ui/ask";
 import { api, ApiError, displayName, signedIn, type Me } from "../account";
 import { Bar, Projects, SignIn } from "./Home";
+import { registerServiceWorker } from "../offline";
 
+registerServiceWorker();
 const root = createRoot(document.getElementById("root")!);
 
 if (!(await signedIn())) {
