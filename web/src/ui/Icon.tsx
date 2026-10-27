@@ -42,6 +42,8 @@ const GLYPHS = {
   search: { body: <><circle cx="6.5" cy="6.5" r="4" /><path d="M9.5 9.5l3 3" /></>, c: [7.5, 7.5], line: true },
   clear: { body: <path d="M0 0l5 5M5 0l-5 5" />, c: [2.5, 2.5], line: true },
   bars: { body: <path d="M0 2h2v4H0zM3 0h2v8H3zM6 1h2v6H6z" />, c: [4, 4] },
+  // Pop-up menu arrows (macOS pop-up button).
+  updown: { body: <path d="M0 3l2.5-2.5L5 3M0 7l2.5 2.5L5 7" />, c: [2.5, 5], line: true },
   // Down; rotate the Icon for right.
   chevron: { body: <path d="M0 0l3 3 3-3" />, c: [3, 1.5], line: true },
   // Plug-in chain
