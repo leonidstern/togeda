@@ -17,6 +17,8 @@ export const fades = z.tuple([z.number().check(z.gte(0)), z.number().check(z.gte
 export const lane = z.object({ name: z.string(), by: z.string(), src: z.string(), n: finite });
 /** A send to a return: [dB, pre-fader]. */
 export const send = z.tuple([finite, z.optional(z.unknown())]);
+/** A clip's warp settings: [on, mode, transpose in semitones, formants] (model.ts Warp). */
+export const warp = z.tuple([z.boolean(), z.string(), z.number().check(z.gte(-48), z.lte(48)), z.boolean()]);
 export const marker = z.object({ tick: z.number().check(z.gte(0)), name: z.string() });
 export const paramInfo = z.array(z.object({ id: z.string(), name: z.string(), unit: z.string(), text: z.string() }));
 export const legacyFx = z.array(z.object({

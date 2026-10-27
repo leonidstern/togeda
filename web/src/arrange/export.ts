@@ -154,7 +154,13 @@ const db = (lin: number) => (lin > 0 ? 20 * Math.log10(lin) : -Infinity);
 /** Renders every file of an export. Throws "cancelled" when the signal aborts. */
 export async function render(ctx: ExportContext, opts: ExportOptions,
   progress: (done: number) => void, signal: AbortSignal): Promise<{ files: Rendered[]; loudness: Loudness; frames: number }> {
-  const m = ctx.engine.prepareExport(ctx.model, ctx.media);
+  let m = ctx.engine.prepareExport(ctx.model, ctx.media);
+  // Warped clips export from the same renders that play (./warp.ts): wait for any still on the way.
+  for (let i = 0; i < 4 && m && ctx.engine.warps.working(); i++) {
+    await ctx.engine.warps.idle();
+    if (signal.aborted) throw new Error("cancelled");
+    m = ctx.engine.prepareExport(ctx.model, ctx.media);
+  }
   if (!m) throw new Error("The audio engine has not loaded.");
   const frames = m._daw_export_length();
   if (frames <= 0) throw new Error("There is no audio to export.");

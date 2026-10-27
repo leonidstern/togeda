@@ -359,6 +359,57 @@ void testWarp() {
     check(renderWarp(src.data(), n, 2, rate, {{10, 0}, {5, 100}}).empty(), "warp: backwards map is refused");
 }
 
+// Straight warp at the project tempo: Complex keeps the pitch, Re-Pitch moves
+// it with the speed, both put a hit where the speed says, and renders repeat
+// exactly (export must match playback).
+void testSpeed() {
+    const uint32_t rate = 48000;
+    const size_t n = rate * 2;  // 2 s: 440 Hz left, 660 Hz right, a burst at 1.0 s
+    std::vector<float> src(n * 2);
+    std::mt19937 rng(5);
+    std::uniform_real_distribution<float> u(-1, 1);
+    for (size_t i = 0; i < n; ++i) {
+        src[i * 2] = 0.3f * float(std::sin(2 * kPi * 440 * double(i) / rate));
+        src[i * 2 + 1] = 0.3f * float(std::sin(2 * kPi * 660 * double(i) / rate));
+    }
+    for (size_t i = 0; i < 480; ++i) src[(rate + i) * 2] += 0.6f * u(rng);
+    auto hz = [&](const std::vector<float>& v, size_t a, size_t b) {
+        int c = 0;
+        for (size_t i = a + 1; i < b; ++i) c += v[(i - 1) * 2] < 0 && v[i * 2] >= 0;
+        return double(c) * rate / double(b - a);
+    };
+    auto onset = [&](const std::vector<float>& v, size_t from) {
+        for (size_t i = from; i < v.size() / 2; ++i)
+            if (std::abs(v[i * 2]) > 0.45f) return i;
+        return size_t(0);
+    };
+
+    // A 96 BPM loop in a 120 BPM project: 1.25 source frames per output frame.
+    auto complex = renderSpeed(src.data(), n, 2, rate, 1.25, WarpMode::Complex);
+    check(complex.size() == size_t(std::ceil(n / 1.25)) * 2, "speed: complex length is source / speed");
+    check(std::abs(hz(complex, rate / 10, rate / 2) - 440) < 3, "speed: complex keeps the pitch");
+    check(std::abs(double(onset(complex, rate / 2)) / rate - 0.8) < 0.012, "speed: complex hit at 1.0 s lands at 0.8 s");
+    check(complex == renderSpeed(src.data(), n, 2, rate, 1.25, WarpMode::Complex), "speed: complex renders repeat exactly");
+
+    auto tape = renderSpeed(src.data(), n, 2, rate, 1.25, WarpMode::Repitch);
+    check(tape.size() == complex.size(), "speed: re-pitch length is source / speed");
+    check(std::abs(hz(tape, rate / 10, rate / 2) - 550) < 3, "speed: re-pitch raises the pitch with the speed");
+    check(std::abs(double(onset(tape, rate / 2)) / rate - 0.8) < 0.002, "speed: re-pitch hit lands at 0.8 s");
+
+    // Slower than the source: no aliasing worries, and the hit moves later.
+    auto slow = renderSpeed(src.data(), n, 2, rate, 0.8, WarpMode::Repitch);
+    check(std::abs(double(onset(slow, rate)) / rate - 1.25) < 0.002, "speed: slow re-pitch hit lands at 1.25 s");
+
+    // At speed 1 re-pitch is the source (the sines; the burst's top octave is filtered).
+    auto same = renderSpeed(src.data(), n, 2, rate, 1.0, WarpMode::Repitch);
+    float worst = 0;
+    for (size_t i = 100 * 2; i < (rate - 100) * 2; ++i) worst = std::max(worst, std::abs(same[i] - src[i]));
+    check(same.size() == src.size() && worst < 1e-3f, "speed: re-pitch at speed 1 is the source");
+
+    check(renderSpeed(src.data(), n, 2, rate, 9, WarpMode::Complex).empty(), "speed: over 8x is refused");
+    check(renderSpeed(src.data(), n, 2, rate, 0, WarpMode::Repitch).empty(), "speed: zero is refused");
+}
+
 }  // namespace
 
 int main() {
@@ -372,6 +423,7 @@ int main() {
     testProxy();
     testCalibration();
     testWarp();
+    testSpeed();
     if (failures) {
         std::printf("%d failure(s)\n", failures);
         return 1;
