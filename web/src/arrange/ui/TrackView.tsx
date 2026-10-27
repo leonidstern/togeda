@@ -18,6 +18,7 @@ import { kindOf, picture, shortName } from "./pluginPicture";
 import { Sends } from "./Sends";
 import { useApp } from "./ctx";
 import { Icon } from "../../ui/Icon";
+import { DRAG } from "../browser";
 
 const STATUS: Record<string, string> = {
   loading: "Loading…",
@@ -26,7 +27,7 @@ const STATUS: Record<string, string> = {
   denied: "Not allowed in DAW Bridge",
   limit: "Too many plug-ins",
 };
-const label = "text-text2 text-right";
+const label = "text-text2 text-right whitespace-nowrap";
 const head = "text-[11px] font-semibold text-text2";
 
 /** The header's right side in Track View: DAW Bridge's state and what to do about it. */
@@ -117,9 +118,9 @@ function TrackProps({ t }: { t: Track }) {
           ))}
         </span>
         <span className={label}>Volume</span>
-        <span className="flex items-center gap-2"><Volume id={t.id} db={db} /><span className="w-[52px] text-right">{db <= -70 ? "−∞ dB" : `${db.toFixed(1).replace("-", "−")} dB`}</span></span>
+        <span className="flex items-center gap-2"><Volume id={t.id} db={db} /><span className="w-[60px] flex-none text-right tabular-nums whitespace-nowrap">{db <= -70 ? "−∞ dB" : `${db.toFixed(1).replace("-", "−")} dB`}</span></span>
         <span className={label}>Pan</span>
-        <span className="flex items-center gap-2"><Pan id={t.id} pan={pan} /><span className="flex-1" /><span className="w-[52px] text-right">{fmtPan(pan)}</span></span>
+        <span className="flex items-center gap-2"><Pan id={t.id} pan={pan} /><span className="flex-1" /><span className="w-[60px] flex-none text-right tabular-nums whitespace-nowrap">{fmtPan(pan)}</span></span>
         {t.kind === "audio" && model.returns().length > 0 && <>
           <span className={label}>Sends</span>
           <span className="flex"><Sends t={t} /></span>
@@ -137,15 +138,47 @@ function TrackProps({ t }: { t: Track }) {
 }
 
 function Chain({ t }: { t: Track }) {
-  const { bridge, canEdit } = useApp();
+  const { bridge, canEdit, model, fxPanel } = useApp();
+  const box = useRef<HTMLDivElement>(null);
+  const [at, setAt] = useState<{ i: number; x: number } | null>(null); // where a dragged plug-in would go
+  // Drop a plug-in from the browser into the chain, or drag a card by its title
+  // bar to another place, as in Live's device view.
+  const accepts = (dt: DataTransfer) => canEdit() && (dt.types.includes(DRAG.plugin) || dt.types.includes(DRAG.fx));
+  /** The slot index under `x`, and where its marker goes in the chain's own coordinates. */
+  const dropAt = (x: number) => {
+    const el = box.current!, b = el.getBoundingClientRect();
+    const slots = [...el.querySelectorAll<HTMLElement>("[data-fx-slot]")].map((s) => s.getBoundingClientRect());
+    const found = slots.findIndex((r) => x < r.left + r.width / 2);
+    const i = found < 0 ? slots.length : found;
+    const edge = slots[i]?.left ?? slots.at(-1)?.right ?? b.left + 8;
+    return { i, x: edge - b.left + el.scrollLeft };
+  };
   return (
-    <div className="fx-chain flex-1 min-w-0 p-2 flex items-stretch gap-2 bg-lane overflow-x-auto">
+    <div ref={box} className="fx-chain flex-1 min-w-0 p-2 flex items-stretch gap-2 bg-lane overflow-x-auto relative"
+      onDragOver={(e) => { if (!accepts(e.dataTransfer)) return; e.preventDefault(); e.dataTransfer.dropEffect = e.dataTransfer.types.includes(DRAG.fx) ? "move" : "copy"; setAt(dropAt(e.clientX)); }}
+      onDragLeave={(e) => { if (!box.current?.contains(e.relatedTarget as Node)) setAt(null); }}
+      onDrop={(e) => {
+        setAt(null);
+        if (!accepts(e.dataTransfer)) return;
+        e.preventDefault();
+        const i = dropAt(e.clientX).i;
+        const id = e.dataTransfer.getData(DRAG.plugin), moved = e.dataTransfer.getData(DRAG.fx);
+        const p = id && bridge.plugins.find((x) => x.id === id);
+        if (p) fxPanel.insert(p, t.id, i);
+        else if (moved) {
+          const [track, key] = moved.split("|");
+          if (track !== t.id) return; // another track's chain: not yet
+          const from = t.fx.findIndex((s) => s.key === key);
+          model.placeFx(t.id, key, from >= 0 && from < i ? i - 1 : i); // the slot itself no longer counts
+        }
+      }}>
       {t.fx.length > 0 && (
         // Devices sit edge to edge with 1 px between them, as in Live.
         <div className="flex items-stretch gap-px bg-line border border-line flex-none">
           {t.fx.map((s, i) => <Card key={s.key} t={t} s={s} i={i} status={bridge.chains.get(t.id)?.slots.find((x) => x.key === s.key)} />)}
         </div>
       )}
+      {at && <div className="absolute top-2 bottom-2 w-0.5 -ml-px rounded bg-accent pointer-events-none z-10" style={{ left: at.x }} />}
       <AddSlot t={t} disabled={!canEdit()} ready={bridge.state === "ready"} />
     </div>
   );
@@ -184,7 +217,13 @@ function Card({ t, s, i, status }: { t: Track; s: FxSlot; i: number; status: Slo
   return (
     <div data-fx-slot={s.key} role="group" aria-label={s.name} style={{ width: cols * 56 + 12 }}
       className={cx("bg-head flex flex-col overflow-hidden", warn && "shadow-[inset_0_0_0_1px_rgba(255,159,10,0.6)]")}>
-      <div className="h-5 flex-none flex items-center gap-1 pr-0.5 bg-seg" title={`${s.name} · ${s.vendor} · ${s.format}`}>
+      <div className={cx("h-5 flex-none flex items-center gap-1 pr-0.5 bg-seg", edit && "cursor-grab")} title={`${s.name} · ${s.vendor} · ${s.format}`} draggable={edit}
+        onDragStart={(e) => { // drag the title bar to move the device (Chain takes the drop)
+          e.dataTransfer.setData(DRAG.fx, `${t.id}|${s.key}`);
+          e.dataTransfer.effectAllowed = "move";
+          const card = e.currentTarget.parentElement;
+          if (card) e.dataTransfer.setDragImage(card, e.nativeEvent.offsetX, e.nativeEvent.offsetY);
+        }}>
         <Button data-fx-bypass={s.key} aria-label={s.bypass ? `Turn on ${s.name}` : `Turn off ${s.name}`} aria-pressed={!s.bypass} isDisabled={!edit}
           onPress={() => model.setFxBypass(t.id, s.key, !s.bypass)}
           className="size-5 grid place-items-center flex-none outline-none data-focus-visible:outline-2 data-focus-visible:outline-accent">

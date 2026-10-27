@@ -233,7 +233,7 @@ export function Browser() {
       onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDropping(false); }}
       onDrop={(e) => { setDropping(false); if (e.dataTransfer.files.length) { e.preventDefault(); browse.importOnly(Array.from(e.dataTransfer.files)); } }}>
       <div className="h-bar flex-none flex items-center px-2.5 bg-head border-b border-line">
-        <label className="flex-1 h-ctl flex items-center gap-1 pl-1.5 pr-1 rounded-md bg-lane text-text3 shadow-[inset_0_0_0_1px_var(--color-seg)] focus-within:shadow-[inset_0_0_0_2px_var(--color-accent)]">
+        <label className="flex-1 h-ctl flex items-center gap-1 pl-1.5 pr-1 rounded-md bg-lane text-text3 shadow-[inset_0_0_0_1px_var(--color-seg)] focus-within:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3)]">
           <Icon name="search" />
           <input id="browser-search" aria-label="Search the browser" placeholder="Search" value={query} spellCheck={false}
             className="flex-1 min-w-0 border-0 outline-none bg-transparent text-text text-[12px] p-0 placeholder:text-text3"
