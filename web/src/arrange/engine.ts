@@ -383,9 +383,9 @@ export class Engine {
     const cuts = local.launch?.cuts;
     const push = (ti: number, c: (typeof clips)[number], s: number, e: number) => {
       const start = model.ticksToFrames(s);
-      const w = isWarped(c) ? this.warps.play(media, c, bpm) : null;
+      const w = isWarped(c) ? this.warps.play(media, c, bpm, live ? (k) => this.source(media, k) >= 0 : undefined) : null;
       const key = w?.key ?? c.blob, played = w?.at ?? same;
-      // While a Complex clip's new render is made, a live stream of it plays
+      // While a warped clip's new render is made, a live stream of it plays
       // (falling back to what `w` plays), so the clip sits where the new map puts it.
       const lw = live && c.blob && isWarped(c) ? this.warps.live(c, bpm) : null;
       const st = lw ? this.streamFor(m, media, c.blob!, c.ch ?? -1, lw) : null;

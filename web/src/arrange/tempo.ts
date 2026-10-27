@@ -56,8 +56,8 @@ function onsetEnvelope(channels: Float32Array[], frames: number): Float32Array {
 
 /**
  * A loop's tempo from its length: every beat count from 2 to 64 gives a
- * tempo, and the onsets' self-similarity at that beat picks the best fit
- * between 80 and 160 BPM when it is close. Null when the audio has no
+ * tempo, and the onsets' self-similarity at that beat, weighted towards
+ * 120 BPM, picks the best fit. Null when the audio has no
  * steady pulse (a one-shot, a pad, speech) or is not a loop's length.
  */
 export function bpmFromLoop(channels: Float32Array[], frames: number, rate: number): number | null {
@@ -86,8 +86,11 @@ export function bpmFromLoop(channels: Float32Array[], frames: number, rate: numb
     if (bpm < MIN_BPM || bpm > MAX_BPM) continue;
     const lag = (60 / bpm) * hopsPerSecond;
     if (lag < 4) continue;
-    // The beat and the half beat both repeat in groove-based loops; the 80-160 range breaks near ties.
-    const score = ac(lag) + 0.5 * ac(lag / 2) + (bpm >= 80 && bpm < 160 ? 0.05 : 0);
+    // The beat and the half beat both repeat in groove-based loops. A drum
+    // pattern also repeats every two beats, so half the tempo scores well too:
+    // a weight an octave wide around 120 BPM picks the usual reading.
+    const o = Math.log2(bpm / 120);
+    const score = (ac(lag) + 0.5 * ac(lag / 2)) * Math.exp(-0.5 * o * o);
     if (!best || score > best.score) best = { bpm, score };
   }
   if (!best) return null;
