@@ -316,7 +316,7 @@ export async function decodeFile(ctx: AudioContext, file: File): Promise<{ chann
 
 /** A clip's own audio as a 24-bit WAV (Save to Computer on a clip): its trimmed part, clip gain and fades. */
 export function clipWav(channels: Float32Array[], offset: number, frames: number, gainDb: number, fadeIn: number, fadeOut: number,
-  inShape: FadeShape = "lin", outShape: FadeShape = "lin"): Blob {
+  inShape: FadeShape = "lin", outShape: FadeShape = "lin", line?: (frame: number) => number): Blob {
   const ch = Math.min(2, channels.length);
   const n = Math.max(0, Math.min(frames, (channels[0]?.length ?? 0) - offset));
   const g = gainDb <= -60 ? 0 : Math.pow(10, gainDb / 20);
@@ -329,7 +329,7 @@ export function clipWav(channels: Float32Array[], offset: number, frames: number
   str(36, "data"); v.setUint32(40, n * ch * 3, true);
   let o = 44;
   for (let i = 0; i < n; i++) {
-    let env = g;
+    let env = line ? g * line(offset + i) : g;
     if (fadeIn > 0 && i < fadeIn) env *= fadeGain(inShape, i / fadeIn);
     if (fadeOut > 0 && i >= n - fadeOut) env *= fadeGain(outShape, (n - i - 1) / fadeOut); // as the engine plays it
     for (let c = 0; c < ch; c++) {

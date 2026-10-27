@@ -397,6 +397,28 @@ EMSCRIPTEN_KEEPALIVE void daw_project_clip_stream(int stream, double streamAt) {
     gBuilding->clips.back().streamAt = int64_t(streamAt);
 }
 
+// A clip gain line (daw/player.h GainEnv): n points, timeline frames and dB.
+// Returns its index for daw_project_clip_env.
+EMSCRIPTEN_KEEPALIVE int daw_project_env(const double* at, const float* db, int n) {
+    if (!gBuilding || n <= 0) return -1;
+    daw::GainEnv e;
+    e.at.reserve(std::size_t(n));
+    e.db.reserve(std::size_t(n));
+    for (int i = 0; i < n; ++i) {
+        const int64_t f = int64_t(at[i]);
+        if (!e.at.empty() && f <= e.at.back()) continue;  // ascending only
+        e.at.push_back(f);
+        e.db.push_back(std::clamp(db[i], -144.0f, 48.0f));
+    }
+    gBuilding->envs.push_back(std::move(e));
+    return int(gBuilding->envs.size()) - 1;
+}
+// After daw_project_clip: that clip follows gain line `env`.
+EMSCRIPTEN_KEEPALIVE void daw_project_clip_env(int env) {
+    if (!gBuilding || gBuilding->clips.empty()) return;
+    gBuilding->clips.back().env = env;
+}
+
 // Live warp streams (daw/stream.h). map: `points` [render frame, source
 // frame] pairs from render frame 0; spans: `count` [start, length, renderAt]
 // triples in timeline frames. A plan with the same core continues the audio

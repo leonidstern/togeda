@@ -19,7 +19,7 @@ small app for Mac and Windows.
   later visits open the project you had open last.
 - **Projects you share**: a link or invites, each person can view, comment or
   edit; live cursors, comments pinned to the timeline, version history.
-- **Arrangement View**: clips, takes with swipe comping, bendable fades,
+- **Arrangement View**: clips, clip gain lines with points, takes with swipe comping, bendable fades,
   sections, a Live-style ruler and loop, an info bar that explains what is
   under the pointer.
 - **Session View** (Tab): a clip grid with scenes, launching on the bar, and

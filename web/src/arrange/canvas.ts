@@ -42,7 +42,9 @@ export type DrawClip = {
     /** The samples, once decoded: zoomed in past the overview, the waveform is drawn from them as a line. */
     pcm?: Float32Array[];
     /** A clip with warp markers: the source frame `ticks` after `s`, and a text that changes with the map. */
-    warped?: { at: (ticks: number) => number; sig: string } } | null;
+    warped?: { at: (ticks: number) => number; sig: string };
+    /** A clip gain line with points: its gain over `gain` at a source frame, a text that changes with it, and its points (tick, dB). */
+    line?: { at: (frame: number) => number; sig: string; pts: [number, number][] } } | null;
   ring: string | null; tag: { text: string; color: string } | null;
   dim?: boolean;                                   // take-lane clip
   highlights?: { s: number; e: number; label: string }[]; // used parts of a take lane
@@ -343,7 +345,10 @@ export class ArrangeCanvas {
     const a0 = line ? Math.floor(Math.max(0, -x0) / 1024) * 1024 : 0;
     const a1 = line ? Math.min(width, Math.ceil(Math.max(0, view.width - x0) / 1024) * 1024 + 1024) : Math.min(Math.ceil(width), 20000);
     const rms = !line && wv.pcm?.length ? this.rmsOf(wv.pcm, wv.perPeak) : null;
-    const sig = `${clip.s}|${clip.e}|${wv.frameAtS}|${height}|${wv.peaks.length}|${wv.gain}|${line}|${!!wv.pcm}|${!!rms}|${a0}|${a1}|${wv.warped?.sig ?? ""}`;
+    const sig = `${clip.s}|${clip.e}|${wv.frameAtS}|${height}|${wv.peaks.length}|${wv.gain}|${line}|${!!wv.pcm}|${!!rms}|${a0}|${a1}|${wv.warped?.sig ?? ""}|${wv.line?.sig ?? ""}`;
+    // The clip's gain at a source frame, with its gain line.
+    const lineAt = wv.line?.at;
+    const gainAt = lineAt ? (f: number) => wv.gain * lineAt(f) : () => wv.gain;
     const cached = this.waves.get(clip.key);
     if (cached && cached.sig === sig) {
       if (cached.px === view.pxPerTick) return { ...cached, sx: 1 };
@@ -360,7 +365,7 @@ export class ArrangeCanvas {
       const pcm = wv.pcm!, n = pcm.length >= 2 && height >= 40 ? 2 : 1, strip = height / n;
       for (let ch = 0; ch < n; ch++) {
         const data = pcm[ch], mid = strip * ch + strip / 2, amp = (strip / 2) * 0.9;
-        const y = (v: number) => mid - Math.max(-1, Math.min(1, v * wv.gain)) * amp;
+        const y = (v: number, f: number) => mid - Math.max(-1, Math.min(1, v * gainAt(f))) * amp;
         const pts: [number, number][] = [];
         if (framesPerPx < 1) {
           // Fewer samples than pixels: join the samples themselves.
@@ -368,8 +373,8 @@ export class ArrangeCanvas {
           // Warped: each sample at its own place (frame → px by stepping, the map being monotonic).
           let x = a0;
           for (let f = f0; f <= f1; f++) {
-            if (wv.warped) { while (x < a1 && fr(x + 1) <= f) x++; const a = fr(x), b = fr(x + 1); pts.push([x + (b > a ? (f - a) / (b - a) : 0), y(data[f])]); }
-            else pts.push([(f - wv.frameAtS) / framesPerPx, y(data[f])]);
+            if (wv.warped) { while (x < a1 && fr(x + 1) <= f) x++; const a = fr(x), b = fr(x + 1); pts.push([x + (b > a ? (f - a) / (b - a) : 0), y(data[f], f)]); }
+            else pts.push([(f - wv.frameAtS) / framesPerPx, y(data[f], f)]);
           }
         } else {
           // A few samples per pixel: each column spans its lowest to highest sample.
@@ -378,8 +383,8 @@ export class ArrangeCanvas {
             if (f1 <= 0 || f0 >= data.length) continue;
             let lo = Infinity, hi = -Infinity;
             for (let f = Math.max(0, f0); f < Math.min(data.length, Math.max(f1, f0 + 1)); f++) { const v = data[f]; if (v < lo) lo = v; if (v > hi) hi = v; }
-            pts.push([x, y(lo)]);
-            if (hi !== lo) pts.push([x, y(hi)]);
+            pts.push([x, y(lo, f0)]);
+            if (hi !== lo) pts.push([x, y(hi, f0)]);
           }
         }
         if (!pts.length) continue;
@@ -400,9 +405,10 @@ export class ArrangeCanvas {
           if (wv.peaks[i] > m) m = wv.peaks[i];
           if (rms) { sq += rms[i] * rms[i]; k++; }
         }
-        top.push(Math.min(1, m * wv.gain) * amp);
+        const g = gainAt(f0);
+        top.push(Math.min(1, m * g) * amp);
         // Without the samples yet, a third of the peak stands in for the loudness.
-        loud.push(Math.min(1, (rms ? (k ? Math.sqrt(sq / k) * 1.4 : 0) : m / 3) * wv.gain, m * wv.gain) * amp);
+        loud.push(Math.min(1, (rms ? (k ? Math.sqrt(sq / k) * 1.4 : 0) : m / 3) * g, m * g) * amp);
       }
       for (const [b, v] of [[outer, top], [inner, loud]] as const) {
         b.moveTo(a0, mid - v[0]);
@@ -472,6 +478,26 @@ export class ArrangeCanvas {
     }
   }
 
+  /** A clip gain line with points (Clip View edits it): a thin line from -36 to +12 dB, as Clip View draws it, with dots on the points. */
+  private drawGainLine(c: Canvas, pts: [number, number][], x0: number, x1: number, top: number, bottom: number, view: View, alpha: number) {
+    if (!pts.length || bottom - top < 12) return;
+    const ck = this.ck, p = this.paint;
+    const y = (db: number) => bottom - ((Math.max(-36, Math.min(12, db)) + 36) / 48) * (bottom - top);
+    const xy = pts.map(([t, db]): [number, number] => [this.x(view, t), y(db)]);
+    const line = new ck.PathBuilder();
+    line.moveTo(x0, xy[0][1]);
+    for (const [px, py] of xy) line.lineTo(px, py);
+    line.lineTo(x1, xy[xy.length - 1][1]);
+    const path = line.detachAndDelete();
+    p.setStyle(ck.PaintStyle.Stroke);
+    p.setStrokeWidth(1);
+    p.setColor(hex(ck, C.white, 0.7 * alpha));
+    c.drawPath(path, p);
+    path.delete();
+    p.setStyle(ck.PaintStyle.Fill);
+    for (const [px, py] of xy) if (px >= x0 && px <= x1) c.drawCircle(px, py, 2.5, p);
+  }
+
   private drawClip(c: Canvas, clip: DrawClip, r: Row, x0: number, x1: number, view: View) {
     const ck = this.ck, p = this.paint;
     const y0 = r.y + 3, y1 = r.y + r.h - 3;
@@ -524,6 +550,7 @@ export class ArrangeCanvas {
       }
       c.restore();
     }
+    if (clip.wave?.line && !lane) this.drawGainLine(c, clip.wave.line.pts, x0, x1, y0 + head, y1, view, a);
     if (clip.fade && !lane) this.drawFades(c, clip.fade, x0, x1, y0 + head, y1, view.pxPerTick);
     const fadeHandles = () => { if (clip.fade && !lane) this.drawFades(c, clip.fade, x0, x1, y0 + head, y1, view.pxPerTick, true); };
     // The name stays at the visible left edge when the clip starts offscreen (C2).

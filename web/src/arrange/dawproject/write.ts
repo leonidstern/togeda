@@ -17,7 +17,7 @@
 //   - tempo, time signature and markers.
 // Positions are in beats (the project has one tempo), audio offsets in seconds.
 
-import { DEFAULT_FADE_FRAMES, fxOff, PPQ, SEND_OFF_DB, type FxSlot, type Model, type Track, type WarpMode } from "../model";
+import { DEFAULT_FADE_FRAMES, fxOff, gainLineDb, PPQ, SEND_OFF_DB, type FxSlot, type GainPt, type Model, type Track, type WarpMode } from "../model";
 import { Session, type SessionClip } from "../session";
 import { TRACK } from "../../palette";
 import { dbToPos, posToDb } from "../values";
@@ -71,7 +71,7 @@ function namer() {
 
 // ---------- Audio files ----------
 
-export function wavFile(channels: Float32Array[], rate: number, format: AudioFormat, scale = 1): Uint8Array {
+export function wavFile(channels: Float32Array[], rate: number, format: AudioFormat, scale: number | ((frame: number) => number) = 1): Uint8Array {
   const ch = channels.length, frames = channels[0]?.length ?? 0, bytes = format === "int24" ? 3 : 4;
   const size = frames * ch * bytes;
   const out = new Uint8Array(44 + size + (size % 2));
@@ -83,8 +83,9 @@ export function wavFile(channels: Float32Array[], rate: number, format: AudioFor
   str(36, "data"); v.setUint32(40, size, true);
   let at = 44;
   for (let i = 0; i < frames; i++) {
+    const k = typeof scale === "number" ? scale : scale(i);
     for (let c = 0; c < ch; c++) {
-      const x = channels[c][i] * scale;
+      const x = channels[c][i] * k;
       if (bytes === 4) { v.setFloat32(at, x, true); at += 4; continue; }
       const s = Math.max(-8388608, Math.min(8388607, Math.round(x * 8388608)));
       out[at] = s & 255; out[at + 1] = (s >> 8) & 255; out[at + 2] = (s >> 16) & 255;
@@ -277,16 +278,18 @@ export function writeDawproject(model: Model, opts: WriteOptions): WriteResult {
   // ----- Audio files: one per source, channel pick and clip gain -----
   const audioFiles = new Map<string, { path: string; channels: number; seconds: number } | null>();
   const missing: string[] = [];
-  const fileFor = (hash: string, ch: number | null, gainDb: number, clipName: string) => {
-    const key = `${hash}|${ch ?? ""}|${gainDb}`;
+  // A clip gain line with points is baked into the clip's file too (DAWproject has no clip gain line).
+  const fileFor = (hash: string, ch: number | null, gainDb: number, clipName: string, gp: GainPt[] = []) => {
+    const key = `${hash}|${ch ?? ""}|${gainDb}|${gp.length ? JSON.stringify(gp) : ""}`;
     if (audioFiles.has(key)) return audioFiles.get(key)!;
     const pcm = opts.audio(hash);
     let out: { path: string; channels: number; seconds: number } | null = null;
     if (pcm && pcm.channels.length) {
       const chans = ch !== null && ch >= 0 ? [pcm.channels[Math.min(ch, pcm.channels.length - 1)]] : pcm.channels.slice(0, 2);
       const base = opts.audioName?.(hash) || clipName || "Audio";
-      const path = name("audio", gainDb ? `${base} ${gainDb > 0 ? "+" : ""}${Number(gainDb.toFixed(1))}dB` : base, ".wav");
-      files.push({ name: path, data: wavFile(chans, rate, opts.format, gainDb ? gain(gainDb) : 1) });
+      const path = name("audio", gp.length ? `${base} gain line` : gainDb ? `${base} ${gainDb > 0 ? "+" : ""}${Number(gainDb.toFixed(1))}dB` : base, ".wav");
+      const line = gp.length ? (f: number) => gain(gainLineDb({ gainDb, gp }, f)) : gainDb ? gain(gainDb) : 1;
+      files.push({ name: path, data: wavFile(chans, rate, opts.format, line) });
       out = { path, channels: chans.length, seconds: pcm.frames / rate };
     }
     audioFiles.set(key, out);
@@ -312,7 +315,7 @@ export function writeDawproject(model: Model, opts: WriteOptions): WriteResult {
     const skip = model.ticksToSrc(c, s - c.span.s);
     const length = Math.min(c.span.n - skip, model.ticksToSrc(c, e - s));
     if (length <= 0 || !c.blob) return;
-    const file = fileFor(c.blob, c.ch, c.gainDb, c.name);
+    const file = fileFor(c.blob, c.ch, c.gainDb, c.name, c.gp);
     if (!file) { missing.push(`${c.name || "Clip"} on ${t.name}`); return; }
     const offset = c.span.o + skip;
     const frames = Math.round(file.seconds * rate);

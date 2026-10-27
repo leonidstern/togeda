@@ -58,6 +58,24 @@ int main() {
         check(out[999] == 0.0f && out[3000] == 0.0f, "silence outside the clip");
         check(near(out[1000], 0.5f * sine[300]) && near(out[2999], 0.5f * sine[2299]), "offset and gain");
     }
+
+    {  // A clip gain line: flat before its first point, straight in dB between points, flat after.
+        std::vector<float> dc(48000, 1.0f);
+        auto s = oneTrack(dc);
+        s.envs.push_back({{1000, 2000}, {0.0f, -20.0f}});
+        s.clips.push_back({.track = 0, .start = 0, .length = 4000, .source = 0, .gain = 0.5f, .env = 0});
+        auto out = render(s, 0, 4096);
+        check(near(out[500], 0.5f, 1e-5f), "gain line: before the first point");
+        check(near(out[1500], 0.5f * std::pow(10.0f, -0.5f), 1e-5f), "gain line: halfway is -10 dB");
+        check(near(out[3000], 0.05f, 1e-5f), "gain line: after the last point");
+        // Two pieces of one clip sharing the line still join without a fade.
+        auto s2 = oneTrack(dc);
+        s2.envs = s.envs;
+        s2.clips.push_back({.track = 0, .start = 0, .length = 1500, .source = 0, .gain = 0.5f, .fadeOut = 64, .env = 0});
+        s2.clips.push_back({.track = 0, .start = 1500, .length = 2500, .source = 0, .offset = 1500, .gain = 0.5f, .fadeIn = 64, .env = 0});
+        auto out2 = render(s2, 0, 4096);
+        check(near(out2[1499], out[1499], 1e-5f) && near(out2[1500], out[1500], 1e-5f), "gain line: seamless pieces");
+    }
     {  // PUX-66: a split clip plays sample-identical to the original, even with edge fades.
         auto whole = oneTrack(sine);
         whole.clips.push_back({.track = 0, .start = 0, .length = 20000, .source = 0, .fadeIn = 192, .fadeOut = 192});

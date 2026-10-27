@@ -55,6 +55,8 @@ export type DawArrange = {
   _daw_bridge_set(k: number, on: number, horizon: number): void;
   _daw_set_tempo(bpm: number, num: number, den: number): void;
   _daw_project_clip_stream(stream: number, streamAt: number): void;
+  _daw_project_env(at: number, db: number, n: number): number;
+  _daw_project_clip_env(env: number): void;
   _daw_stream_set(slot: number, source: number, channel: number, map: number, points: number, transpose: number,
     formants: number, core: number, spans: number, count: number, ready: number): void;
   _daw_stream_clear(slot: number): void;
@@ -413,6 +415,7 @@ export class Engine {
       return [offset > 0 ? DEFAULT_FADE_FRAMES : 0, offset + length < frames ? DEFAULT_FADE_FRAMES : 0];
     };
     const cuts = local.launch?.cuts;
+    const envs = new Map<string, number>();
     const push = (ti: number, c: (typeof clips)[number], s: number, e: number) => {
       const start = model.ticksToFrames(s);
       const w = isWarped(c) ? this.warps.play(media, c, bpm, live ? (k) => this.source(media, k) >= 0 : undefined) : null;
@@ -429,6 +432,19 @@ export class Engine {
       // Saved fades, measured where they sit in the render.
       const fin = c.fades ? Math.round(at(o + c.fades[0]) - at(o)) : 0;
       const fout = c.fades ? Math.round(at(o + c.span.n) - at(o + c.span.n - c.fades[1])) : 0;
+      // The clip's gain line at the timeline frames its points are heard on,
+      // made once and shared by the clip's pieces.
+      const env = () => {
+        let i = envs.get(c.id);
+        if (i === undefined) {
+          const n = c.gp.length, ptr = m._malloc(12 * n);
+          c.gp.forEach(([pf, db], k) => { m.HEAPF64[(ptr >> 3) + k] = start + at(pf) - at(so); m.HEAPF32[((ptr + 8 * n) >> 2) + k] = db; });
+          i = m._daw_project_env(ptr, ptr + 8 * n, n);
+          m._free(ptr);
+          envs.set(c.id, i);
+        }
+        return i;
+      };
       // Frames a launched Session clip takes over are left out, with declicks on the new edges.
       for (const [a, b] of uncut(start, length, cuts?.get(c.span.t))) {
         const ro = r0 + (a - start), fo = f0 + (a - start), d = declick(key, fo, b - a);
@@ -436,6 +452,7 @@ export class Engine {
         const f: Fades = [head ? fin : d[0], tail ? fout : d[1], head ? c.fades![2] : "lin", tail ? c.fades![3] : "lin"];
         m._daw_project_clip(ti, a, b - a, this.source(media, key), fo, c.ch ?? -1,
           dbToGain(c.gainDb), f[0], f[1], shapeCode(f[2]), shapeCode(f[3]), c.ct);
+        if (c.gp.length) m._daw_project_clip_env(env());
         if (st) {
           m._daw_project_clip_stream(st.slot, ro);
           st.spans.push(a, b - a, ro);

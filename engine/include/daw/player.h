@@ -23,6 +23,16 @@ struct Source {
 
 enum class FadeShape : uint8_t { Linear = 0, EqualPower = 1 };
 
+// A clip gain line with points (Pro Tools' clip gain): dB on top of the
+// clip's own gain at timeline frames, straight in dB between points, flat
+// before the first and after the last. Several ClipPlay pieces of one clip
+// share it.
+struct GainEnv {
+    std::vector<int64_t> at;  // timeline frames, ascending
+    std::vector<float> db;
+    float dbAt(int64_t f) const;
+};
+
 struct ClipPlay {
     int track = 0;
     int64_t start = 0;      // timeline frame of the first sample
@@ -44,6 +54,7 @@ struct ClipPlay {
     // has audio: render frame streamAt + k at clip frame k.
     int stream = -1;
     int64_t streamAt = 0;
+    int env = -1;           // index into Snapshot::envs, -1 for a flat gain
 };
 
 // Return tracks (ENG-24, PUX-228): up to four. A return has no clips; its
@@ -89,6 +100,7 @@ struct Snapshot {
     std::vector<TrackPlay> tracks;
     std::vector<ClipPlay> clips;
     std::vector<Source> sources;
+    std::vector<GainEnv> envs;  // clip gain lines (ClipPlay::env)
     float master = 1.0f;  // linear master volume, applied to the sum
     int masterLink = -1;  // bridge link (daw/bridge.h) when the master runs through plug-ins
     uint64_t seq = 0;     // commit number (arrange_main.cpp frees sources by it)

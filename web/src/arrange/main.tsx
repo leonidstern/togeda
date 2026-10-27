@@ -27,7 +27,7 @@ import { MediaPipeline } from "../media";
 import { ScratchRecorder } from "../media/recorder";
 import { RECORDING } from "./features";
 import { HIGH_LATENCY_MS } from "./latency";
-import { isWarped, MAX_RETURNS, Model, PPQ, SEND_OFF_DB, bendOf, sendKey, type Clip, type Fades, type Span, type Track, type Warp, type WarpMode } from "./model";
+import { gainLineDb, isWarped, MAX_RETURNS, Model, PPQ, SEND_OFF_DB, bendOf, sendKey, type Clip, type Fades, type Span, type Track, type Warp, type WarpMode } from "./model";
 import { bpmFromAcid, guessTempo, LOOP_SECONDS } from "./tempo";
 import { MAX_MARKERS, WarpMap } from "./warpmap";
 import { fadesOf } from "./ui/ClipEditor";
@@ -383,6 +383,8 @@ function buildScene(): Scene {
     if (!w) return null;
     const frameAtS = c.span.o + model.ticksToSrc(c, s - c.span.s), map = c.wm.length ? model.warpMap(c) : null;
     return { peaks: w.peaks, perPeak: w.perPeak, frameAtS, framesPerTick: model.srcPerTick(c), gain: dbToGain(c.gainDb),
+      line: c.gp.length ? { at: (f: number) => dbToGain(gainLineDb(c, f) - c.gainDb), sig: JSON.stringify(c.gp),
+        pts: c.gp.map(([f]): [number, number] => [c.span.s + model.srcToTicks(c, f - c.span.o), gainLineDb(c, f)]) } : undefined,
       pcm: media.get(c.blob!)?.channels,
       warped: map ? { at: (t: number) => map.frame(map.beat(frameAtS) + t / PPQ), sig: map.sig() } : undefined };
   };
@@ -2356,7 +2358,8 @@ function saveClip(c: Clip) {
   const a = c.blob ? media.get(c.blob) : undefined;
   if (!a) return;
   const f = c.fades ?? [0, 0];
-  saveBlob(clipWav(a.channels, c.span.o, c.span.n, c.gainDb, f[0], f[1], f[2], f[3]), `${(c.name || "Clip").replace(/[\\/:*?"<>|]/g, "_")}.wav`);
+  const line = c.gp.length ? (fr: number) => dbToGain(gainLineDb(c, fr) - c.gainDb) : undefined;
+  saveBlob(clipWav(a.channels, c.span.o, c.span.n, c.gainDb, f[0], f[1], f[2], f[3], line), `${(c.name || "Clip").replace(/[\\/:*?"<>|]/g, "_")}.wav`);
 }
 
 const MIME: Record<string, string> = { wav: "audio/wav", wave: "audio/wav", aif: "audio/aiff", aiff: "audio/aiff", mp3: "audio/mpeg", flac: "audio/flac", ogg: "audio/ogg", opus: "audio/ogg", m4a: "audio/mp4" };

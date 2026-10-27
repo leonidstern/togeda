@@ -26,6 +26,7 @@ int trackChannels(const Snapshot& s, int track) {
 Snapshot exportView(const Snapshot& s, int track, StemMode mode, float masterGain) {
     Snapshot v;
     v.sources = s.sources;
+    v.envs = s.envs;
     v.tracks = s.tracks;
     for (TrackPlay& t : v.tracks) t.solo = false;  // solo is local (PUX-152)
     v.master = track < 0 || mode == StemMode::AsHeard ? masterGain : 1.0f;
