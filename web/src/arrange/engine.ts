@@ -3,8 +3,9 @@
 // engine/src/arrange_main.cpp, which plays it on the Audio Worklet thread.
 // Transport and loop are local commands (ENG-117). No audio in JS.
 
-import { DEFAULT_FADE_FRAMES, Model, sendKey, shapeCode, type Fades, type Track } from "./model";
+import { DEFAULT_FADE_FRAMES, isWarped, Model, sendKey, shapeCode, type Fades, type Track } from "./model";
 import { Media } from "./media";
+import { Warps } from "./warp";
 import type { EngineHandle } from "../media/recorder";
 import { uncut, type Piece } from "./launcher";
 import { createContext, deviceRate, dropouts, DropoutWatch, saveMode, savedMode, type LatencyMode } from "./latency";
@@ -174,6 +175,17 @@ export class Engine {
   /** Called when the engine runs out of memory for audio (once until memory is freed). */
   onMemoryFull(f: () => void): () => void { this.fullListeners.add(f); return () => this.fullListeners.delete(f); }
 
+  /** Warped clips' renders at the project tempo (./warp.ts). */
+  readonly warps = new Warps();
+  /** Frees the engine's copy of a source nothing plays any more (a stale warp render). */
+  private release(key: string) {
+    const known = this.sources.get(key);
+    if (!known || !this.mod) return;
+    this.mod._daw_source_free(known.id);
+    this.sources.delete(key);
+    this.refused.clear();
+  }
+
   private source(media: Media, hash: string | null): number {
     if (!this.mod || !hash) return -1;
     const a = media.get(hash);
@@ -263,26 +275,33 @@ export class Engine {
       if (i !== undefined && to !== undefined) m._daw_project_out(i, to);
     }
 
+    // Spans, fades and offsets are in the clip's source frames. A warped clip
+    // plays its render at the project tempo (./warp.ts): source frame f is
+    // render frame f / speed, where speed is what the render was made at.
+    this.warps.begin();
     // The 4 ms declick (PUX-69) goes only on edges that cut into the source,
     // so a kick on the file's first sample plays and exports untouched.
-    const declick = (blob: string | null, offset: number, length: number): [number, number] => {
+    const declick = (blob: string | null, srcOffset: number, srcLength: number): [number, number] => {
       const frames = blob ? media.get(blob)?.frames ?? Infinity : Infinity;
-      return [offset > 0 ? DEFAULT_FADE_FRAMES : 0, offset + length < frames ? DEFAULT_FADE_FRAMES : 0];
+      return [srcOffset > 0 ? DEFAULT_FADE_FRAMES : 0, srcOffset + srcLength < frames ? DEFAULT_FADE_FRAMES : 0];
     };
     const cuts = local.launch?.cuts;
     const push = (ti: number, c: (typeof clips)[number], s: number, e: number) => {
       const start = model.ticksToFrames(s);
-      const skip = model.ticksToFrames(s - c.span.s);
-      const length = Math.min(c.span.n - skip, model.ticksToFrames(e) - start);
+      const skip = model.ticksToSrc(c, s - c.span.s);
+      const want = model.warpSpeed(c);
+      const length = Math.min(Math.floor((c.span.n - skip) / want), model.ticksToFrames(e) - start);
       if (length <= 0) return;
-      const offset = c.span.o + skip;
+      const w = isWarped(c) ? this.warps.play(media, c, want) : null;
+      const key = w?.key ?? c.blob, speed = w?.speed ?? 1;
+      const srcOffset = c.span.o + skip;
       // Frames a launched Session clip takes over are left out, with declicks on the new edges.
       for (const [a, b] of uncut(start, length, cuts?.get(c.span.t))) {
-        const o = offset + (a - start), d = declick(c.blob, o, b - a);
+        const so = srcOffset + Math.round((a - start) * want), d = declick(c.blob, so, Math.round((b - a) * want));
         const head = a === start && c.fades, tail = b === start + length && c.fades;
         const f: Fades = [head ? c.fades![0] : d[0], tail ? c.fades![1] : d[1], head ? c.fades![2] : "lin", tail ? c.fades![3] : "lin"];
-        m._daw_project_clip(ti, a, b - a, this.source(media, c.blob), o, c.ch ?? -1,
-          dbToGain(c.gainDb), f[0], f[1], shapeCode(f[2]), shapeCode(f[3]), c.ct);
+        m._daw_project_clip(ti, a, b - a, this.source(media, key), Math.round(so / speed), c.ch ?? -1,
+          dbToGain(c.gainDb), Math.round(f[0] / want), Math.round(f[1] / want), shapeCode(f[2]), shapeCode(f[3]), c.ct);
       }
     };
     for (const c of clips) {
@@ -297,9 +316,13 @@ export class Engine {
     for (const p of local.launch?.pieces ?? []) {
       const ti = this.trackIndex.get(p.track);
       if (ti === undefined) continue;
-      const d = declick(p.blob, p.offset, p.length);
-      m._daw_project_clip(ti, p.start, p.length, this.source(media, p.blob), p.offset, p.ch ?? -1, dbToGain(p.gainDb), d[0], d[1], 0, 0, p.order);
+      const w = isWarped(p) ? this.warps.play(media, p, p.speed) : null;
+      const key = w?.key ?? p.blob, speed = w?.speed ?? 1;
+      const d = declick(p.blob, p.offset, Math.round(p.length * p.speed));
+      m._daw_project_clip(ti, p.start, p.length, this.source(media, key), Math.round(p.offset / speed), p.ch ?? -1, dbToGain(p.gainDb),
+        Math.round(d[0] / p.speed), Math.round(d[1] / p.speed), 0, 0, p.order);
     }
+    this.warps.end(media, (key) => this.release(key));
   }
 
   // Commands take effect on the next audio quantum; until the worklet has

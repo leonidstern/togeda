@@ -125,7 +125,8 @@ export function sessionActions(d: Deps): Ctx["session"] {
   // ---------- Launching ----------
 
   const launchable = (c: SessionClip): LaunchClip =>
-    ({ id: c.id, blob: c.blob, o: c.o, n: c.n, ch: c.ch, gainDb: c.gainDb, len: model.ticksToFrames(c.len), loop: c.loop });
+    ({ id: c.id, blob: c.blob, o: c.o, n: c.n, ch: c.ch, gainDb: c.gainDb, len: model.ticksToFrames(c.len), loop: c.loop,
+      speed: model.warpSpeed(c), warp: c.warp, wb: c.wb });
   /** The frame a launch with quantise `q` (ticks) lands on: the next boundary, or the playhead when stopped. */
   function when(q: number): number {
     if (!transport.playing()) return transport.position();

@@ -27,7 +27,8 @@ import { MediaPipeline } from "../media";
 import { ScratchRecorder } from "../media/recorder";
 import { RECORDING } from "./features";
 import { HIGH_LATENCY_MS } from "./latency";
-import { MAX_RETURNS, Model, PPQ, SEND_OFF_DB, bendOf, sendKey, type Clip, type Fades, type Span, type Track } from "./model";
+import { isWarped, MAX_RETURNS, Model, PPQ, SEND_OFF_DB, bendOf, sendKey, type Clip, type Fades, type Span, type Track, type WarpMode } from "./model";
+import { bpmFromAcid, guessTempo, LOOP_SECONDS } from "./tempo";
 import { fadesOf } from "./ui/ClipEditor";
 import { BridgeClient } from "./bridge/client";
 import { createPluginPanel } from "./bridge/panel";
@@ -185,6 +186,7 @@ const ctx: Ctx = {
   collab: () => collab,
   rows: () => rows,
   canEdit, myColor, others, trackColor, personColor, fmtPos, audioState, fxTrouble, projectName, projectId: () => project, toast,
+  warpPending: (c) => isWarped(c) && engine.warps.pending(c, model.warpSpeed(c)),
   playhead: () => playheadTick(),
   snap: (tick, free) => snap(tick, free),
   toasts: { listen(f) { toastListeners.add(f); return () => toastListeners.delete(f); } },
@@ -233,6 +235,9 @@ const ctx: Ctx = {
     toggleClock() { st.clock = st.clock === "bars" ? "time" : "bars"; invalidate(false); },
     setSnap(v) { st.snap = v; ui.bump(); },
     setTempo,
+    warp: setWarpOn,
+    warpMode: setWarpMode,
+    segBpm: setSegBpm,
     setSig(n, d) { if (canEdit() && (n !== model.sig()[0] || d !== model.sig()[1])) model.setSig(n, d); else ui.bump(); },
     toggleSidebar() { st.sidebar = !st.sidebar; ui.bump(); },
     toggleMixer() { st.mixer = !st.mixer; invalidate(); },
@@ -357,8 +362,8 @@ function buildScene(): Scene {
   const wave = (c: Clip, s: number) => {
     const w = c.blob ? media.wave(c.blob) : undefined;
     if (!w) return null;
-    return { peaks: w.peaks, perPeak: w.perPeak, frameAtS: c.span.o + model.ticksToFrames(s - c.span.s),
-      framesPerTick: model.ticksToFrames(PPQ) / PPQ, gain: dbToGain(c.gainDb), pcm: media.get(c.blob!)?.channels };
+    return { peaks: w.peaks, perPeak: w.perPeak, frameAtS: c.span.o + model.ticksToSrc(c, s - c.span.s),
+      framesPerTick: model.srcPerTick(c), gain: dbToGain(c.gainDb), pcm: media.get(c.blob!)?.channels };
   };
   const usedBy = new Map<string, { s: number; e: number; label: string }[]>();
   for (const t of tracks) {
@@ -389,7 +394,7 @@ function buildScene(): Scene {
       key: c.id, clipId: c.id, row, s, e, name: c.name, color: trackColor(trackById.get(span.t) ?? t), muted: t.mute || launcher.overridden(t.id),
       pending: missing(c.blob), wave: wave(c, s), ring: ring(c.id), tag: tag(c.id),
       dim: !!c.lane, highlights: c.lane ? usedBy.get(c.id) ?? [] : undefined, editable: true, top: !!preview?.has(c.id),
-      fade: fades && !c.lane ? { fin: model.framesToTicks(fades[0]), fout: model.framesToTicks(fades[1]), inShape: fades[2], outShape: fades[3],
+      fade: fades && !c.lane ? { fin: model.srcToTicks(c, fades[0]), fout: model.srcToTicks(c, fades[1]), inShape: fades[2], outShape: fades[3],
         handles: canEdit() && (hoverClip === c.id || mine.has(c.id) || fadeDraft?.clip === c.id) } : undefined,
     });
   }
@@ -402,7 +407,7 @@ function buildScene(): Scene {
     if (p.drag) {
       const c = clips.find((x) => x.id === p.drag!.target);
       const row = c?.lane ? rowOf.get(`${p.drag.value.t}/${c.lane}`) : rowOf.get(p.drag.value.t);
-      if (row !== undefined) ghosts.push({ row, s: p.drag.value.s, e: p.drag.value.s + model.framesToTicks(p.drag.value.n), color });
+      if (row !== undefined) ghosts.push({ row, s: p.drag.value.s, e: p.drag.value.s + (c ? model.srcToTicks(c, p.drag.value.n) : model.framesToTicks(p.drag.value.n)), color });
     }
     if (p.cursor) {
       const row = rowOf.get(p.cursor[1]);
@@ -426,7 +431,8 @@ function dragGuide(clips: Scene["clips"]): Scene["guide"] {
   if (d?.kind !== "clips" || !d.moved) return null;
   const p = d.preview.get(d.primary), c = clips.find((x) => x.clipId === d.primary && x.editable);
   if (!p || !c) return null;
-  const s = p.s, e = p.s + model.framesToTicks(p.n);
+  const pc = model.clips().find((x) => x.id === d.primary);
+  const s = p.s, e = p.s + (pc ? model.srcToTicks(pc, p.n) : model.framesToTicks(p.n));
   if (d.mode === "move") return { tick: s, row: c.row, text: fmtPos(s) };
   const tick = d.mode === "left" ? s : e;
   return { tick, row: c.row, text: `${fmtPos(tick)} · ${fmtLen(e - s)}` };
@@ -859,7 +865,7 @@ function setTempo(v: number) {
   model.setTempo(v);
   let noted = false;
   try { noted = !!localStorage.getItem(TEMPO_NOTE_KEY); localStorage.setItem(TEMPO_NOTE_KEY, "1"); } catch { /* private window */ }
-  if (model.clips().length && !noted) toast(`Audio clips keep their speed when the tempo changes. ${keyLabel("Mod+Z")} brings the old tempo back.`);
+  if (model.clips().some((c) => !isWarped(c)) && !noted) toast(`Clips without Warp keep their speed when the tempo changes. ${keyLabel("Mod+Z")} brings the old tempo back.`);
 }
 
 /** Undo and redo say what they changed (N4): a step can be far from view. */
@@ -1108,15 +1114,15 @@ canvasEl.addEventListener("pointermove", (ev) => {
       }
       d.preview.set(id, { ...o, t, s: Math.max(0, o.s + (leadS - lead.s)) });
     } else if (d.mode === "left") {
-      const end = o.s + model.framesToTicks(o.n);
-      const minS = o.s - model.framesToTicks(o.o); // no audio before sample 0 (PUX-65)
+      const end = o.s + model.srcToTicks(c, o.n);
+      const minS = o.s - model.srcToTicks(c, o.o); // no audio before sample 0 (PUX-65)
       const s = Math.min(end - PPQ / 8, Math.max(minS, snap(o.s + dt, free)));
-      const cut = model.ticksToFrames(s - o.s);
+      const cut = model.ticksToSrc(c, s - o.s);
       d.preview.set(id, { ...o, s, o: o.o + cut, n: o.n - cut });
     } else {
       const a = c.blob ? media.get(c.blob) : undefined;
-      const end = snap(o.s + model.framesToTicks(o.n) + dt, free);
-      let n = Math.max(model.ticksToFrames(PPQ / 8), model.ticksToFrames(end - o.s));
+      const end = snap(o.s + model.srcToTicks(c, o.n) + dt, free);
+      let n = Math.max(model.ticksToSrc(c, PPQ / 8), model.ticksToSrc(c, end - o.s));
       if (a) n = Math.min(n, a.frames - o.o); // not past the end of the source (PUX-65)
       d.preview.set(id, { ...o, n });
     }
@@ -1130,11 +1136,11 @@ canvasEl.addEventListener("pointermove", (ev) => {
 function dragFade(d: Extract<NonNullable<typeof drag>, { kind: "fade" }>, tick: number, free: boolean) {
   const c = model.clips().find((x) => x.id === d.clip);
   if (!c) return;
-  const len = c.span.n, s = c.span.s, e = s + model.framesToTicks(len);
+  const len = c.span.n, s = c.span.s, e = s + model.srcToTicks(c, len);
   const at = snap(tick, free);
   const f: Fades = [...d.fades];
-  if (d.which === "in") f[0] = Math.max(0, Math.min(len - f[1], model.ticksToFrames(at - s)));
-  else f[1] = Math.max(0, Math.min(len - f[0], model.ticksToFrames(e - at)));
+  if (d.which === "in") f[0] = Math.max(0, Math.min(len - f[1], model.ticksToSrc(c, at - s)));
+  else f[1] = Math.max(0, Math.min(len - f[0], model.ticksToSrc(c, e - at)));
   d.moved = true;
   fadeDraft = { clip: d.clip, fades: f };
   scene = buildScene();
@@ -1268,7 +1274,8 @@ function dragText(): string {
       const p = d.preview.get(d.primary);
       if (!p || !d.moved) return "";
       if (d.mode === "move") return `${d.copy ? "Copy" : "Move"} to ${fmtPos(p.s)}${shiftFree}${d.copy ? "" : " · Alt: copy"}`;
-      return d.mode === "left" ? `Clip starts at ${fmtPos(p.s)}${shiftFree}` : `Clip ends at ${fmtPos(p.s + model.framesToTicks(p.n))}${shiftFree}`;
+      const pc = model.clips().find((x) => x.id === d.primary);
+      return d.mode === "left" ? `Clip starts at ${fmtPos(p.s)}${shiftFree}` : `Clip ends at ${fmtPos(p.s + (pc ? model.srcToTicks(pc, p.n) : model.framesToTicks(p.n)))}${shiftFree}`;
     }
     case "fade": {
       const f = fadeDraft?.clip === d.clip ? fadeDraft.fades : d.fades, which = d.which === "in" ? "Fade in" : "Fade out";
@@ -1276,7 +1283,8 @@ function dragText(): string {
         const b = bendOf(f[d.which === "in" ? 2 : 3]);
         return `${which} curve: ${b === 0 ? "straight" : `${b > 0 ? "fast" : "slow"} start (${b > 0 ? "+" : ""}${b.toFixed(2)})`} · Shift: finer · double-click: straight`;
       }
-      return `${which}: ${(f[d.which === "in" ? 0 : 1] / model.rate()).toFixed(2)} s${shiftFree}`;
+      const fc = model.clips().find((x) => x.id === d.clip);
+      return `${which}: ${(f[d.which === "in" ? 0 : 1] / model.rate() / (fc ? model.warpSpeed(fc) : 1)).toFixed(2)} s${shiftFree}`;
     }
     case "loop": return st.loop.e > st.loop.s ? `Loop from ${fmtPos(st.loop.s)}, ${fmtBars(st.loop.e - st.loop.s, tpb, beat, true)} long` : "";
     case "zoom": return "Zoom: drag up or down · scroll: drag sideways";
@@ -1921,7 +1929,9 @@ async function importAt(files: File[], trackId: string | null, tick: number) {
   for (const f of projects) await importProjectFile(f);
   files = files.filter((f) => !projects.includes(f));
   const added: string[] = [];
+  const acid = new Map<string, number | null>();
   if (files.length) {
+    for (const f of files) if (/\.wave?$/i.test(f.name) && f.size < 32 << 20) acid.set(f.name.replace(/\.[^.]+$/, ""), bpmFromAcid(await f.arrayBuffer()));
     const infos = await media.importFiles(files);
     // One undo step for the new tracks and their clips.
     sync.undo.groupStart();
@@ -1932,6 +1942,7 @@ async function importAt(files: File[], trackId: string | null, tick: number) {
         added.push(model.addClip({ track: t, tick, blob: f.hash, frames: f.frames, name: f.name.slice(0, 64) }));
       });
     } finally { sync.undo.groupEnd(); }
+    autoWarp(added, acid);
   }
   // What came in is selected and on screen (C6).
   const fresh = model.tracks().find((t) => !before.has(t.id));
@@ -1940,6 +1951,54 @@ async function importAt(files: File[], trackId: string | null, tick: number) {
   const first = added.length ? model.clips().find((c) => c.id === added[0])?.span.t : fresh?.id;
   if (first) reveal(first, added.length ? tick : null);
 }
+// ---------- Warp (./warp.ts, ./tempo.ts) ----------
+
+/** A clip's audio tempo: its name, the file's ACID chunk, else a loop's length. */
+function clipTempo(c: Clip, acid: number | null = null): number | null {
+  const a = c.blob ? media.get(c.blob) : undefined;
+  return guessTempo(c.name, a && a.frames / RATE <= LOOP_SECONDS ? a.channels : null, a?.frames ?? 0, RATE, acid)?.bpm ?? null;
+}
+const WARP_ON = { on: true, mode: "complex" as WarpMode, transpose: 0, formants: false };
+/**
+ * New loops up to 30 s with a tempo come in warped, as in Live (Leo
+ * 2026-10-27): their own undo step after the import, so one Cmd+Z turns Warp
+ * off. A loop a few ms longer than its beats (MP3 padding) is trimmed to them.
+ */
+function autoWarp(ids: string[], acid = new Map<string, number | null>()) {
+  const found: { c: Clip; bpm: number }[] = [];
+  for (const c of model.clips()) {
+    if (!ids.includes(c.id) || !c.blob || c.warp) continue;
+    const a = media.get(c.blob);
+    if (!a || a.frames / RATE > LOOP_SECONDS) continue;
+    const bpm = clipTempo(c, acid.get(c.name) ?? null);
+    if (bpm) found.push({ c, bpm });
+  }
+  if (!found.length) return;
+  sync.undo.groupStart();
+  try {
+    for (const { c, bpm } of found) {
+      model.setWarp(c.id, WARP_ON, bpm);
+      const beats = (c.span.n / RATE) * (bpm / 60), whole = Math.round(beats);
+      if (whole > 0 && Math.abs(beats - whole) < 0.05) model.setSpan(c.id, { ...c.span, n: Math.min(c.span.n, Math.round((whole * 60 * RATE) / bpm)) });
+    }
+  } finally { sync.undo.groupEnd(); }
+  const what = found.length === 1 ? `${found[0].c.name} (${found[0].bpm} BPM)` : `${found.length} loops`;
+  toast(`Warped ${what} to the project tempo. ${keyLabel("Mod+Z")} turns Warp off.`);
+}
+function setWarpOn(id: string, on: boolean) {
+  const c = model.clips().find((x) => x.id === id);
+  if (!c || !canEdit()) return;
+  model.setWarp(id, { ...(c.warp ?? WARP_ON), on }, on && !c.wb ? clipTempo(c) ?? model.bpm() : null);
+}
+function setWarpMode(id: string, mode: WarpMode) {
+  const c = model.clips().find((x) => x.id === id);
+  if (c && canEdit()) model.setWarp(id, { ...(c.warp ?? WARP_ON), mode }, null);
+}
+function setSegBpm(id: string, bpm: number) {
+  const c = model.clips().find((x) => x.id === id);
+  if (c && canEdit() && bpm >= 20 && bpm <= 999) model.setWarp(id, c.warp ?? WARP_ON, bpm);
+}
+
 /** A .dawproject (./dawproject/): its tracks join this project as one undo step; a report sheet follows. */
 async function importProjectFile(file: File) {
   if (importing) { toast("Another import is still running"); return; }
@@ -2064,6 +2123,7 @@ function placeAudio(items: { hash: string; frames: number; name: string; offset?
       added.push(model.addClip({ track: t, tick: Math.max(0, tick + (it.offset ?? 0)), blob: it.hash, frames: media.get(it.hash)?.frames ?? it.frames, name: it.name.slice(0, 64) }));
     }
   } finally { sync.undo.groupEnd(); }
+  autoWarp(added);
   select(added); // dropped clips are selected, ready to nudge or trim (N7)
 }
 

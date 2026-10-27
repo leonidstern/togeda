@@ -9,7 +9,7 @@ import type { BridgeClient } from "../bridge/client";
 import type { createPluginPanel } from "../bridge/panel";
 import type { Row } from "../canvas";
 import type { Media } from "../media";
-import type { Model, Span, Track } from "../model";
+import type { Clip, Model, Span, Track, WarpMode } from "../model";
 import type { Collab } from "../collab";
 import type { ExportContext } from "../export";
 import type { ImportReport } from "../dawproject/apply";
@@ -95,6 +95,8 @@ export type Ctx = {
   /** A tick on the arrangement's snap grid (free: no snapping). */
   snap: (tick: number, free?: boolean) => number;
   audioState: (blob: string | null) => string;
+  /** A warped clip whose render at the current tempo is still on the way (./warp.ts). */
+  warpPending: (c: Clip) => boolean;
   fxTrouble: (t: Track) => boolean;
   projectName: () => string;
   projectId: () => string;
@@ -165,6 +167,7 @@ export type Ctx = {
   act: {
     play(): void; stop(): void; record(): void; toggleLoop(): void; setLoop(s: number, e: number): void; toggleClock(): void;
     setSnap(v: string): void; setTempo(bpm: number): void; setSig(n: number, d: number): void;
+    warp(clip: string, on: boolean): void; warpMode(clip: string, mode: WarpMode): void; segBpm(clip: string, bpm: number): void;
     toggleSidebar(): void; toggleMixer(): void; toggleFx(): void; exportDialog(): void;
     /** Arrangement or Session View (Tab). */
     setView(view: "arrange" | "session"): void;

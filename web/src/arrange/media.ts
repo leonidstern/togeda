@@ -79,6 +79,13 @@ export class Media {
     if (a && a.version === version) a.channels = channels;
   }
 
+  /** A warped clip's render (./warp.ts): playable by its key like a source, but not a file. */
+  putRender(key: string, channels: Float32Array[]) {
+    this.audio.set(key, { channels, frames: channels[0]?.length ?? 0, version: (this.audio.get(key)?.version ?? 0) + 1 });
+    this.notify(key);
+  }
+  dropRender(key: string) { this.audio.delete(key); }
+
   private putPcm(hash: string, channels: Float32Array[], peaks?: Float32Array) {
     const frames = channels[0]?.length ?? 0;
     this.audio.set(hash, { channels, frames, version: (this.audio.get(hash)?.version ?? 0) + 1 });

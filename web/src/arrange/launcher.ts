@@ -9,15 +9,22 @@
 // the playhead moves (horizon()), so a loop plays on for as long as the
 // transport runs. All positions are transport frames.
 
-/** What a launch needs from a Session clip. */
+import type { Warp } from "./model";
+
+/** What a launch needs from a Session clip. o and n are source frames, len transport frames. */
 export type LaunchClip = {
   id: string; blob: string | null; o: number; n: number; ch: number | null; gainDb: number;
   len: number;   // loop length in frames
   loop: boolean; // false: plays once, then the track is silent
+  speed: number; // source frames per transport frame (warped clips, model.warpSpeed); 1 unwarped
+  warp: Warp | null; wb: number | null;
 };
 type Seg = { track: string; clip: LaunchClip; anchor: number; start: number; end: number };
-/** A piece of audio for the engine: a clip edge at `start`, `length` frames from `offset` of the source. */
-export type Piece = { track: string; start: number; length: number; blob: string | null; offset: number; ch: number | null; gainDb: number; order: number };
+/** A piece of audio for the engine: a clip edge at `start`, `length` transport frames from source frame `offset`, played at `speed`. */
+export type Piece = {
+  track: string; start: number; length: number; blob: string | null; offset: number; ch: number | null; gainDb: number; order: number;
+  speed: number; warp: Warp | null; wb: number | null;
+};
 export type TrackState = { playing: string | null; pending: string | null; stopping: boolean; phase: number };
 
 const AHEAD = 90 * 48000;   // pieces are made this far ahead of the playhead...
@@ -34,7 +41,7 @@ export class Launcher {
   /** Starts `clip` on `track` at frame `at`; what the track played stops there. */
   launch(track: string, clip: LaunchClip, at: number) {
     this.cut(track, at);
-    this.segs.push({ track, clip, anchor: at, start: at, end: clip.loop ? Infinity : at + Math.min(clip.n, clip.len) });
+    this.segs.push({ track, clip, anchor: at, start: at, end: clip.loop ? Infinity : at + Math.min(Math.floor(clip.n / clip.speed), clip.len) });
     const o = this.over.get(track);
     if (!o || o.to !== Infinity) this.over.set(track, { from: Math.min(at, o && o.to > at ? o.from : at), to: Infinity });
     this.changed();
@@ -121,8 +128,9 @@ export class Launcher {
       for (let k = Math.max(0, Math.floor((Math.max(s.start, pos) - s.anchor) / L)); s.anchor + k * L < to; k++) {
         const p0 = s.anchor + k * L;
         const ps = Math.max(p0, s.start), pe = Math.min(p0 + L, to);
-        const into = ps - p0, length = Math.min(pe - ps, s.clip.n - into);
-        if (length > 0) out.push({ track: s.track, start: ps, length, blob: s.clip.blob, offset: s.clip.o + into, ch: s.clip.ch, gainDb: s.clip.gainDb, order: 0 });
+        const c = s.clip, into = ps - p0, length = Math.min(pe - ps, Math.floor(c.n / c.speed) - into);
+        if (length > 0) out.push({ track: s.track, start: ps, length, blob: c.blob, offset: c.o + Math.round(into * c.speed), ch: c.ch, gainDb: c.gainDb, order: 0,
+          speed: c.speed, warp: c.warp, wb: c.wb });
         if (!s.clip.loop) break;
       }
     }

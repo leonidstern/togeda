@@ -13,7 +13,7 @@
 import * as z from "zod/mini";
 import { LoroMap, type LoroMovableList } from "loro-crdt/web";
 import * as peer from "./peer";
-import { newId, PPQ, type Clip, type Model } from "./model";
+import { newId, PPQ, readWarp, warpValue, type Clip, type Model, type Warp } from "./model";
 
 export type SceneRow = { id: string; name: string };
 export type SessionClip = {
@@ -21,6 +21,7 @@ export type SessionClip = {
   ch: number | null; gainDb: number; ct: number; by: string; len: number;
   loop: boolean;  // false: plays once when launched
   lq: string;     // launch quantise: "global" or a LAUNCH_Q value
+  warp: Warp | null; wb: number | null; // warping, as on arrangement clips (o and n are source frames)
 };
 const sspan = z.object({ t: z.string(), sc: z.string(), o: z.number().check(z.gte(0)), n: z.number().check(z.gt(0)) });
 const sceneInfo = z.object({ name: z.string() });
@@ -78,10 +79,13 @@ export class Session {
           name: peer.or(peer.str, c.get("name"), ""), blob: peer.or(peer.str, c.get("blob"), null),
           ch: peer.or(peer.int, c.get("ch"), null), gainDb: peer.or(peer.num, c.get("gainDb"), 0),
           ct: peer.or(peer.num, c.get("ct"), 0), by: peer.or(peer.str, c.get("by"), ""),
-          len: peer.or(z.number().check(z.gt(0)), c.get("len"), 0) || this.loopLength(span.n),
+          len: 0,
           loop: peer.or(peer.bool, c.get("loop"), true),
+          warp: readWarp(c.get("warp")), wb: peer.or(peer.bpm, c.get("wb"), null),
           lq: ((v) => v === "global" || LAUNCH_Q.some((q) => q.v === v) ? v : "global")(peer.or(peer.str, c.get("lq"), "global")),
         });
+        const x = out[out.length - 1];
+        x.len = peer.or(z.number().check(z.gt(0)), c.get("len"), 0) || this.loopLength(x.n, x);
       }
       return out.sort((a, b) => a.ct - b.ct || (a.id < b.id ? -1 : 1));
     });
@@ -106,9 +110,9 @@ export class Session {
     return LAUNCH_Q.some((q) => q.v === v) ? v : "1";
   }
 
-  /** A loop length for audio of `frames`: whole bars, or beats when it is shorter than most of a bar. */
-  loopLength(frames: number): number {
-    const t = this.model.framesToTicks(frames), bar = this.model.ticksPerBar(), beat = (PPQ * 4) / this.model.sig()[1];
+  /** A loop length for `frames` of source audio: whole bars, or beats when it is shorter than most of a bar. */
+  loopLength(frames: number, warp: Pick<Clip, "warp" | "wb"> = { warp: null, wb: null }): number {
+    const t = this.model.srcToTicks(warp, frames), bar = this.model.ticksPerBar(), beat = (PPQ * 4) / this.model.sig()[1];
     return t >= bar * 0.75 ? Math.max(1, Math.round(t / bar)) * bar : Math.max(1, Math.round(t / beat)) * beat;
   }
 
@@ -140,7 +144,7 @@ export class Session {
   }
 
   addClip(c: { track: string; scene: string; blob: string | null; frames: number; name: string; offset?: number;
-    ch?: number | null; gainDb?: number; len?: number; loop?: boolean; lq?: string }, commit = true): string {
+    ch?: number | null; gainDb?: number; len?: number; loop?: boolean; lq?: string; warp?: Warp | null; wb?: number | null }, commit = true): string {
     const id = newId();
     const m = this.model.clipMap.setContainer(id, new LoroMap());
     m.set("kind", "session");
@@ -149,9 +153,11 @@ export class Session {
     m.set("blob", c.blob);
     if (c.ch != null) m.set("ch", c.ch);
     if (c.loop === false) m.set("loop", false);
+    if (c.warp) m.set("warp", warpValue(c.warp));
+    if (c.wb) m.set("wb", c.wb);
     if (c.lq && c.lq !== "global") m.set("lq", c.lq);
     m.set("gainDb", c.gainDb ?? 0);
-    m.set("len", Math.round(c.len ?? this.loopLength(c.frames)));
+    m.set("len", Math.round(c.len ?? this.loopLength(c.frames, { warp: c.warp ?? null, wb: c.wb ?? null })));
     m.set("by", this.user);
     m.set("ct", Math.max(Date.now(), ...this.clips().map((x) => x.ct + 1)));
     m.set("deleted", null);
@@ -166,7 +172,7 @@ export class Session {
     if (there) this.deleteClips([there.id], false);
     let out = id;
     if (copy) {
-      out = this.addClip({ track, scene, blob: c.blob, frames: c.n, name: c.name, offset: c.o, ch: c.ch, gainDb: c.gainDb, len: c.len, loop: c.loop, lq: c.lq }, false);
+      out = this.addClip({ track, scene, blob: c.blob, frames: c.n, name: c.name, offset: c.o, ch: c.ch, gainDb: c.gainDb, len: c.len, loop: c.loop, lq: c.lq, warp: c.warp, wb: c.wb }, false);
     } else {
       const m = this.model.clip(id)!;
       m.set("span", { t: track, sc: scene, o: c.o, n: c.n });
@@ -228,10 +234,12 @@ export class Session {
         const best = parts.filter((p) => p.e > p.s).sort((a, b) => (b.e - b.s) - (a.e - a.s))[0];
         if (!best) continue;
         const c = best.clip;
-        const o = c.span.o + m.ticksToFrames(best.s - c.span.s);
-        const n = Math.min(m.ticksToFrames(best.e - best.s), c.span.o + c.span.n - o);
+        // Spans are source frames: a warped clip's ticks map through its own tempo (wb).
+        const o = c.span.o + m.ticksToSrc(c, best.s - c.span.s);
+        const n = Math.min(m.ticksToSrc(c, best.e - best.s), c.span.o + c.span.n - o);
         if (n <= 0) continue;
-        this.addClip({ track: t.id, scene, blob: c.blob, frames: n, name: c.name || t.name, offset: o, ch: c.ch, gainDb: c.gainDb, len: e0 - s0 }, false);
+        this.addClip({ track: t.id, scene, blob: c.blob, frames: n, name: c.name || t.name, offset: o, ch: c.ch, gainDb: c.gainDb, len: e0 - s0,
+          warp: c.warp, wb: c.wb }, false);
       }
     }
     if (made) m.doc.commit();
