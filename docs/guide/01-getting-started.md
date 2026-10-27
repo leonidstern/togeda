@@ -28,7 +28,7 @@ Me** and **Trash**.
 
 - **Toolbar** (top): **‹ Projects** shows your other projects; transport, tempo, time
   signature, loop and Snap; who else is here; **Plug-ins** (Track View),
-  **Mixer**, **Comments**, **History**, **Share**, **Export…** and **Import…**.
+  **Comments**, **History**, **Share**, **Export…** and **Import…**.
 - **Browser** (left): Projects, Project Audio, Recordings, My Library,
   Plug-ins and Places. Drag anything from here onto a track.
 - **Arrangement** (middle): tracks and clips on a timeline. Press **Tab** for

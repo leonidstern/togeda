@@ -13,6 +13,7 @@ import { useSignal } from "../../ui/store";
 import { cx, Push, Select, Seg, segItem, segOn } from "../../ui/kit";
 import { MAX_RETURNS, returnLetter, sendKey, SEND_OFF_DB, type Track } from "../model";
 import { LAUNCH_Q, type SessionClip } from "../session";
+import { MIXER_MIN } from "../sessionActions";
 import { dbToPos, fmtPan, posToDb } from "../values";
 import { dragEnded, dragStarted } from "../drags";
 import { RECORDING } from "../features";
@@ -27,6 +28,7 @@ const MAIN = 156;         // the Main column: scene names, the Main mixer
 const GAP = 3;
 const ADD_RETURN = 72;     // the + Return button after the last column
 const SLOT_H = 40;
+const HEAD_H = 35;         // the column heads' row
 const COMPACT_BELOW = 214; // mixer heights below this show the compact boxes
 const ACTIVE = "#ff9f0a";  // a playing track's number, as in Live
 /** Dragging a Session clip between slots. */
@@ -81,7 +83,16 @@ export function SessionView() {
   useSignal(app.ui);
   const { st, model, session, trackColor } = app;
   const scroller = useRef<HTMLDivElement>(null);
-  if (st.view !== "session") return null;
+  const [boxH, setBoxH] = useState(0);
+  const on = st.view === "session";
+  useEffect(() => {
+    const el = scroller.current;
+    if (!on || !el) return;
+    const ro = new ResizeObserver(() => setBoxH(el.clientHeight));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [on]);
+  if (!on) return null;
   const returns = model.returns();
   const cols: Col[] = [
     ...model.tracks().map((t, i) => ({ id: t.id, kind: "audio" as const, name: t.name, color: trackColor(t), label: String(i + 1), t })),
@@ -90,7 +101,8 @@ export function SessionView() {
   const scenes = session.data.scenes();
   const addReturn = returns.length < MAX_RETURNS;
   const width = cols.length * (COL + GAP) + (addReturn ? ADD_RETURN + GAP : 0) + MAIN + 16;
-  const mixerH = st.sessionMixerH;
+  // On a short window the mixer gives way, so two rows of slots always show (test rerun U4).
+  const mixerH = boxH ? Math.max(MIXER_MIN, Math.min(st.sessionMixerH, boxH - HEAD_H - 2 * (SLOT_H + 3) - 5)) : st.sessionMixerH;
   return (
     <section id="session" aria-label="Session View" className="flex-1 min-w-0 flex flex-col bg-arrange">
       {/* One scroll box for both directions: the column heads stick to its top, the mixer to its
@@ -304,28 +316,39 @@ function inkOn(hex: string): string {
 /** The clip's audio, drawn from the waveform peaks (Media.wave). */
 function Wave({ clip, color }: { clip: SessionClip; color: string }) {
   const { media } = useApp();
-  const ref = useRef<HTMLCanvasElement>(null);
   const wave = clip.blob ? media.wave(clip.blob) : undefined;
-  useEffect(() => {
-    const cv = ref.current;
-    if (!cv) return;
-    const dpr = devicePixelRatio || 1, w = COL - 8, h = SLOT_H - 22;
-    cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
-    const g = cv.getContext("2d");
-    if (!g) return;
-    g.clearRect(0, 0, cv.width, cv.height);
-    if (!wave) return;
-    g.fillStyle = color;
-    const per = clip.n / (w * dpr), gain = Math.pow(10, clip.gainDb / 20);
-    for (let x = 0; x < w * dpr; x++) {
-      const f0 = clip.o + x * per;
-      let m = 0;
-      for (let i = Math.floor(f0 / wave.perPeak); i <= Math.floor((f0 + per) / wave.perPeak) && i < wave.peaks.length; i++) if (wave.peaks[i] > m) m = wave.peaks[i];
-      const a = Math.min(1, m * gain) * (h * dpr) / 2;
-      g.fillRect(x, (h * dpr) / 2 - a, 1, Math.max(1, a * 2));
-    }
-  }, [wave, clip.o, clip.n, clip.gainDb, color]);
-  return <canvas ref={ref} className="block mx-1 mt-[3px]" style={{ width: COL - 8, height: SLOT_H - 22 }} aria-hidden="true" />;
+  const url = wave ? waveImage(wave, clip, color) : "";
+  return <div className="mx-1 mt-[3px] bg-no-repeat bg-[length:100%_100%]" style={{ width: COL - 8, height: SLOT_H - 22, backgroundImage: url ? `url(${url})` : undefined }} aria-hidden="true" />;
+}
+
+// Waveforms are pictures, not a canvas per slot: each canvas is a GPU layer
+// of its own, and with 500 clips every frame went to layering them (test
+// rerun P1). Drawn once per look on one scratch canvas, kept by key.
+const waves = new Map<string, string>();
+let scratch: HTMLCanvasElement | null = null;
+function waveImage(wave: { peaks: ArrayLike<number>; perPeak: number }, clip: SessionClip, color: string): string {
+  const dpr = devicePixelRatio || 1, w = Math.round((COL - 8) * dpr), h = Math.round((SLOT_H - 22) * dpr);
+  const key = `${clip.blob}|${clip.o}|${clip.n}|${clip.gainDb}|${color}|${wave.peaks.length}|${dpr}`;
+  const got = waves.get(key);
+  if (got) return got;
+  scratch ??= document.createElement("canvas");
+  scratch.width = w; scratch.height = h;
+  const g = scratch.getContext("2d");
+  if (!g) return "";
+  g.clearRect(0, 0, w, h);
+  g.fillStyle = color;
+  const per = clip.n / w, gain = Math.pow(10, clip.gainDb / 20);
+  for (let x = 0; x < w; x++) {
+    const f0 = clip.o + x * per;
+    let m = 0;
+    for (let i = Math.floor(f0 / wave.perPeak); i <= Math.floor((f0 + per) / wave.perPeak) && i < wave.peaks.length; i++) if (wave.peaks[i] > m) m = wave.peaks[i];
+    const a = Math.min(1, m * gain) * h / 2;
+    g.fillRect(x, h / 2 - a, 1, Math.max(1, a * 2));
+  }
+  const url = scratch.toDataURL();
+  if (waves.size > 2000) waves.clear();
+  waves.set(key, url);
+  return url;
 }
 
 function SceneCell({ id, name, named }: { id: string; name: string; named: boolean }) {
