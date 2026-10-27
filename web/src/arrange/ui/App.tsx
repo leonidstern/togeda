@@ -15,6 +15,7 @@ import { ImportReportSheet } from "./ImportReport";
 import { Browser } from "./Browser";
 import { Headers } from "./Headers";
 import { InfoBar } from "./InfoBar";
+import { SessionView } from "./Session";
 import { Shortcuts } from "./Shortcuts";
 import { Toolbar } from "./Toolbar";
 
@@ -35,6 +36,7 @@ export function App({ ctx, project }: { ctx: Ctx; project: string }) {
             <Loading />
           </div>
         </main>
+        <SessionView />
         <SidePanel />
       </div>
       <Bottom />

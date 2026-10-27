@@ -1,0 +1,251 @@
+// What the Session View's grid does (ui/Session.tsx), apart from the shared
+// data (./session.ts): selection and focus, drops, menus, renames, the
+// mixer height and the keys. Selection, focus and the mixer height are this
+// browser's (PUX 1.1); the pointer's slot goes out with presence.
+
+import type { SyncClient } from "../sync/client";
+import { DRAG, placeFiles, type JamDrag, type LibraryFile } from "./browser";
+import type { Media } from "./media";
+import { RATE } from "./media";
+import type { Model } from "./model";
+import type { Session } from "./session";
+import type { Ctx, LocalState, MenuEntry, Presence } from "./ui/ctx";
+
+type Deps = {
+  model: Model; data: Session; sync: SyncClient<Presence>; media: Media; st: LocalState;
+  canEdit: () => boolean; toast: (t: string) => void; invalidate: () => void;
+  openMenu: (x: number, y: number, items: MenuEntry[], keyboard?: boolean) => void;
+};
+type Item = { hash: string; frames: number; name: string };
+
+const MIXER_KEY = "daw.sessionMixer";
+export const MIXER_MIN = 84, MIXER_DEFAULT = 300;
+
+export function sessionActions(d: Deps): Ctx["session"] {
+  const { model, data, sync, media, st, canEdit, toast, invalidate, openMenu } = d;
+  let hovered = "";
+
+  const select = (ids: string[], slot: LocalState["slot"]) => {
+    st.sessionSel = ids;
+    st.slot = slot;
+    if (slot && slot.track !== "main") { st.selectedTrack = slot.track; st.fx = true; } // the Detail View shows its track (Track View)
+    sync.setPresence({ sel: ids });
+    invalidate();
+  };
+  /** Several undoable writes as one step. */
+  const group = <T>(f: () => T): T => {
+    sync.undo.groupStart();
+    try { return f(); } finally { sync.undo.groupEnd(); }
+  };
+
+  /** Audio that a browser-panel item or files stand for, ready to place. */
+  async function itemsOf(dt: DataTransfer): Promise<Item[] | null> {
+    const title = dt.getData("text/plain") || undefined;
+    const blob = dt.getData(DRAG.blob);
+    if (blob) {
+      const a = media.get(blob);
+      if (!a) { toast("That audio is still loading"); return null; }
+      const name = media.name(blob) || title || model.clips().find((c) => c.blob === blob)?.name || "Audio";
+      return [{ hash: blob, frames: a.frames, name }];
+    }
+    const jam = dt.getData(DRAG.jam);
+    if (jam) return (JSON.parse(jam) as JamDrag).map((j) => ({ hash: j.hash, frames: media.get(j.hash)?.frames ?? j.frames, name: j.name }));
+    const lib = dt.getData(DRAG.library);
+    if (lib) {
+      const f = JSON.parse(lib) as LibraryFile;
+      const frames = f.seconds ? Math.round(f.seconds * RATE) : 0;
+      if (!frames) { toast(`${f.name} is still being processed`); return null; }
+      if (!(await media.adopt(f.hash, f.size, f.name).catch(() => false))) { toast(`Couldn't add ${f.name}`); return null; }
+      return [{ hash: f.hash, frames, name: f.name.replace(/\.[^.]+$/, "") }];
+    }
+    if (dt.getData(DRAG.plugin)) { toast("Plug-ins go on a track: drop it in the arrangement or the Track View"); return null; }
+    const place = dt.getData(DRAG.place);
+    const files = place ? [await placeFiles.get(place)!.getFile()] : Array.from(dt.files ?? []).filter((f) => !/\.dawproject$/i.test(f.name));
+    if (!files.length) return null;
+    const infos = await media.importFiles(files);
+    return infos.map((f) => ({ hash: f.hash, frames: f.frames, name: f.name.replace(/\.[^.]+$/, "") }));
+  }
+
+  /** Items go into the slot, then the slots below on the same track (as in Live), adding scenes as needed. */
+  function placeItems(items: Item[], track: string, scene: string | null) {
+    if (!canEdit() || !items.length) return;
+    const added = group(() => {
+      const order = data.scenes().map((s) => s.id);
+      let at = scene ? order.indexOf(scene) : order.length;
+      const out: string[] = [];
+      for (const it of items) {
+        const sc = order[at] ?? data.addScene("", order.length);
+        if (at >= order.length) order.push(sc);
+        const there = data.at(track, sc);
+        if (there) data.deleteClips([there.id], false);
+        out.push(data.addClip({ track, scene: sc, blob: it.hash, frames: media.get(it.hash)?.frames ?? it.frames, name: it.name.slice(0, 64) }));
+        at++;
+      }
+      return out;
+    });
+    const first = data.clips().find((c) => c.id === added[0]);
+    select(added, first ? { track, scene: first.scene } : null);
+  }
+
+  function rename(key: string) { st.sessionRename = key; invalidate(); }
+
+  function clipMenu(track: string, scene: string): MenuEntry[] {
+    const clip = data.at(track, scene);
+    const ro = !canEdit();
+    if (!clip) return [
+      { id: "s-add-scene", label: "Insert Scene Here", disabled: ro, run: () => insertSceneAt(scene) },
+    ];
+    return [
+      { id: "s-rename", label: "Rename", disabled: ro, run: () => rename(`clip:${clip.id}`) },
+      { id: "s-duplicate", label: "Duplicate to Slot Below", disabled: ro, run: () => duplicateDown(clip.id) },
+      "-",
+      { id: "s-delete", label: "Delete", danger: true, disabled: ro, run: () => { data.deleteClips([clip.id]); select([], { track, scene }); } },
+    ];
+  }
+  function insertSceneAt(before: string) {
+    const i = data.scenes().findIndex((s) => s.id === before);
+    data.addScene("", i < 0 ? undefined : i);
+  }
+  function duplicateDown(id: string) {
+    const c = data.clips().find((x) => x.id === id);
+    if (!c) return;
+    const order = data.scenes().map((s) => s.id);
+    const next = order[order.indexOf(c.scene) + 1];
+    const out = group(() => data.place(id, c.track, next ?? data.addScene("", order.length, false), true));
+    if (out) select([out], { track: c.track, scene: data.clips().find((x) => x.id === out)!.scene });
+  }
+
+  function fromSections() {
+    if (!canEdit()) return;
+    const made = group(() => data.fromSections());
+    toast(made ? `Made ${made} scene${made === 1 ? "" : "s"} from the song's sections` : "The arrangement has no audio to make scenes from");
+  }
+
+  return {
+    data,
+    select,
+    drop(dt, track, scene) {
+      if (!canEdit()) return false;
+      void itemsOf(dt).then((items) => { if (items) placeItems(items, track, scene); })
+        .catch((e) => toast(`Couldn't add that: ${e instanceof Error ? e.message : e}`));
+      return true;
+    },
+    place(id, track, scene, copy) {
+      if (!canEdit()) return;
+      const out = group(() => data.place(id, track, scene ?? data.addScene("", undefined, false), copy));
+      if (out) {
+        const c = data.clips().find((x) => x.id === out);
+        select([out], c ? { track, scene: c.scene } : null);
+      }
+    },
+    addScene(at) { if (canEdit()) { const id = data.addScene("", at); select([], { track: "main", scene: id }); } },
+    startRename: rename,
+    endRename(name) {
+      const key = st.sessionRename;
+      st.sessionRename = null;
+      if (key && name !== null && canEdit()) {
+        const [kind, id] = [key.slice(0, key.indexOf(":")), key.slice(key.indexOf(":") + 1)];
+        if (kind === "scene") data.renameScene(id, name);
+        else if (name) data.renameClip(id, name);
+      }
+      invalidate();
+    },
+    deleteSelected() {
+      if (!canEdit()) return;
+      if (st.sessionSel.length) { data.deleteClips(st.sessionSel); select([], st.slot); return; }
+      if (st.slot?.track === "main") {
+        const order = data.scenes().map((s) => s.id), i = order.indexOf(st.slot.scene);
+        data.deleteScenes([st.slot.scene]);
+        const next = order[i + 1] ?? order[i - 1];
+        select([], next ? { track: "main", scene: next } : null);
+      }
+    },
+    fromSections,
+    setLaunchQ(v) { if (canEdit()) data.setLaunchQ(v); },
+    slotMenu(track, scene, x, y) {
+      const clip = data.at(track, scene);
+      if (!clip || !st.sessionSel.includes(clip.id)) select(clip ? [clip.id] : [], { track, scene });
+      openMenu(x, y, clipMenu(track, scene));
+    },
+    sceneMenu(scene, x, y) {
+      const ro = !canEdit();
+      if (scene) select([], { track: "main", scene });
+      openMenu(x, y, [
+        ...(scene ? [
+          { id: "sc-rename", label: "Rename Scene", disabled: ro, run: () => rename(`scene:${scene}`) },
+          { id: "sc-insert", label: "Insert Scene Above", disabled: ro, run: () => insertSceneAt(scene) },
+          { id: "sc-delete", label: "Delete Scene", danger: true, disabled: ro, run: () => { data.deleteScenes([scene]); select([], null); } },
+          "-",
+        ] as MenuEntry[] : []),
+        { id: "sc-add", label: "Add Scene", disabled: ro, run: () => data.addScene() },
+        { id: "sc-sections", label: "Make Scenes from Sections", disabled: ro, run: fromSections },
+      ]);
+    },
+    hover(slot) {
+      const k = slot ? slot.join("/") : "";
+      if (k === hovered) return;
+      hovered = k;
+      sync.setPresence({ area: "session", slot });
+    },
+    resetPeak(id) { peakHold.delete(id); },
+    setMixerHeight(h, commit) {
+      st.sessionMixerH = Math.round(Math.max(MIXER_MIN, Math.min(innerHeight * 0.6, h)));
+      if (commit) try { localStorage.setItem(MIXER_KEY, String(st.sessionMixerH)); } catch { /* private window */ }
+      invalidate();
+    },
+  };
+}
+
+export function savedMixerHeight(): number {
+  try { const v = Number(localStorage.getItem(MIXER_KEY)); return v >= MIXER_MIN ? v : MIXER_DEFAULT; } catch { return MIXER_DEFAULT; }
+}
+
+// ---------- Peak readouts ----------
+
+/** The loudest level per strip since its last reset, in dB. */
+export const peakHold = new Map<string, number>();
+/** Called by the meter loop with each strip's level (0..1 linear); updates the readouts in the Session View. */
+export function showPeaks(levels: Map<string, number>) {
+  const els = document.querySelectorAll<HTMLElement>("[data-peak]");
+  if (!els.length) return;
+  for (const [id, peak] of levels) {
+    if (peak <= 0.00001) continue;
+    const db = 20 * Math.log10(peak);
+    if (db > (peakHold.get(id) ?? -Infinity)) peakHold.set(id, db);
+  }
+  for (const el of els) {
+    const v = peakHold.get(el.dataset.peak!);
+    const text = v === undefined ? "−∞" : `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toFixed(1)}`;
+    if (el.textContent !== text) el.textContent = text;
+    el.classList.toggle("text-red", v !== undefined && v > 0);
+  }
+}
+
+/**
+ * Keys in the Session View: arrows move the focused slot, Delete removes
+ * the selected clips (or the focused scene), Esc clears the selection.
+ * True when it took the key.
+ */
+export function sessionKey(ev: KeyboardEvent, s: Ctx["session"], st: LocalState, tracks: string[]): boolean {
+  if (ev.metaKey || ev.ctrlKey || ev.altKey) return false;
+  const scenes = s.data.scenes().map((x) => x.id);
+  const cols = [...tracks, "main"];
+  const at = st.slot ?? (scenes[0] ? { track: cols[0], scene: scenes[0] } : null);
+  const move = (dc: number, dr: number) => {
+    if (!at || !scenes.length) return;
+    const c = Math.max(0, Math.min(cols.length - 1, cols.indexOf(at.track) + dc));
+    const r = Math.max(0, Math.min(scenes.length - 1, scenes.indexOf(at.scene) + dr));
+    const track = cols[c], scene = scenes[r];
+    const clip = track !== "main" ? s.data.at(track, scene) : undefined;
+    s.select(clip ? [clip.id] : [], { track, scene });
+  };
+  switch (ev.key) {
+    case "ArrowLeft": move(-1, 0); return true;
+    case "ArrowRight": move(1, 0); return true;
+    case "ArrowUp": move(0, -1); return true;
+    case "ArrowDown": move(0, 1); return true;
+    case "Delete": case "Backspace": s.deleteSelected(); return true;
+    case "Escape": s.select([], null); return true;
+    default: return false;
+  }
+}

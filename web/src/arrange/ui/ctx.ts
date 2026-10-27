@@ -17,13 +17,15 @@ import type { Command } from "../keys";
 import type { Engine } from "../engine";
 import type { LatencyMode } from "../latency";
 import type { LibraryFile, Preview } from "../browser";
+import type { Session } from "../session";
 
 export type Presence = {
-  user: string; colorIdx: number; area: "arr";
+  user: string; colorIdx: number; area: "arr" | "session";
   cursor: [number, string] | null;          // tick, row key
   sel: string[];
   drag: { target: string; value: Span } | null;
   play: number | null;                       // my playhead tick while playing (PUX-44)
+  slot?: [string, string] | null;            // Session View: track id, scene id under my pointer
 };
 
 /** Local state (PUX 1.1: never shared). */
@@ -54,6 +56,11 @@ export type LocalState = {
   menu: MenuState | null;                    // right-click menu
   shortcuts: boolean;                        // shortcut sheet (Cmd+/)
   renaming: string | null;                   // track whose name field is open
+  view: "arrange" | "session";              // Tab (Session View, PUX-220)
+  sessionSel: string[];                      // selected Session clips
+  slot: { track: string; scene: string } | null; // the Session View's focused slot; track "main" is the scene's own cell
+  sessionMixerH: number;                     // the Session View's mixer height, this browser's
+  sessionRename: string | null;              // "scene:<id>" or "clip:<id>" whose name field is open
   inlineEdit: { key: string; x: number; y: number; w: number; h: number; value: string; commit: (v: string) => void } | null; // a name typed on the timeline
 };
 
@@ -96,6 +103,30 @@ export type Ctx = {
   /** The last DAWproject import's report while its sheet is open. */
   importReport: () => ImportReport | null;
   commands: Command[];
+  /** Session View (clip launcher): data and what its grid does. */
+  session: {
+    data: Session;
+    /** Selects Session clips and puts the focus on a slot. */
+    select(ids: string[], slot: { track: string; scene: string } | null): void;
+    /** A drop on a slot: browser items or files become Session clips there. */
+    drop(dt: DataTransfer, track: string, scene: string | null): boolean;
+    /** Moves (or with copy, duplicates) a Session clip to a slot; scene null: a new scene at the end. */
+    place(id: string, track: string, scene: string | null, copy: boolean): void;
+    addScene(at?: number): void;
+    /** Opens a name field: "scene:<id>" or "clip:<id>". */
+    startRename(key: string): void;
+    /** Closes it, saving `name` (null: Esc). */
+    endRename(name: string | null): void;
+    resetPeak(id: string): void;
+    deleteSelected(): void;
+    fromSections(): void;
+    setLaunchQ(v: string): void;
+    slotMenu(track: string, scene: string, x: number, y: number): void;
+    sceneMenu(scene: string | null, x: number, y: number): void;
+    /** Where my pointer is in the grid, for collaborators' cursors. */
+    hover(slot: [string, string] | null): void;
+    setMixerHeight(h: number, commit: boolean): void;
+  };
   /** The browser panel (ui/Browser.tsx, ../browser.ts). Item types and data are DRAG types and their payloads. */
   browse: {
     preview: Preview;
@@ -122,6 +153,8 @@ export type Ctx = {
     play(): void; stop(): void; record(): void; toggleLoop(): void; setLoop(s: number, e: number): void; toggleClock(): void;
     setSnap(v: string): void; setTempo(bpm: number): void; setSig(n: number, d: number): void;
     toggleSidebar(): void; toggleMixer(): void; toggleFx(): void; exportDialog(): void;
+    /** Arrangement or Session View (Tab). */
+    setView(view: "arrange" | "session"): void;
     /** Detail View: the selected clip or the selected track (Shift+Tab). */
     setDetail(view: "clip" | "track"): void;
     locate(tick: number): void;

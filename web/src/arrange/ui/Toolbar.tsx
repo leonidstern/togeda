@@ -16,6 +16,7 @@ import { PPQ } from "../model";
 import { fmtBars, parseBars } from "../values";
 import { AudioMenu } from "./Audio";
 import { RECORDING } from "../features";
+import { LaunchQuantize, ViewSwitch } from "./Session";
 
 const SNAP = [["bar", "Bar"], ["2", "1/2"], ["4", "1/4"], ["8", "1/8"], ["16", "1/16"], ["32", "1/32"], ["off", "Off"]].map(([id, label]) => ({ id, label }));
 const segBtn = "w-9 h-seg border-0 rounded-[5px] text-text flex items-center justify-center";
@@ -70,9 +71,11 @@ export function Toolbar() {
         <span className="w-px h-4 bg-seg" />
         <Sig />
       </div>
-      {/* A neutral pop-up button as on the Mac: blue is for what is on or selected. */}
-      <Select id="snap" className="flex-none" label="Snap value" value={st.snap} onChange={act.setSnap} options={SNAP}
-        prefix={<span className="lbl text-text2 max-[1359px]:hidden">Snap</span>} />
+<ViewSwitch />
+      <LaunchQuantize />
+      {/* A neutral pop-up button as on the Mac: blue is for what is on or selected. Snap is the timeline's. */}
+      {st.view !== "session" && <Select id="snap" className="flex-none" label="Snap value" value={st.snap} onChange={act.setSnap} options={SNAP}
+        prefix={<span className="lbl text-text2 max-[1359px]:hidden">Snap</span>} />}
       <span className="flex-1" />
       <span id="people" className="flex items-center">
         {people.slice(0, 5).map(([k, p], i) => (

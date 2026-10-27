@@ -51,11 +51,12 @@ export function Bottom() {
     addEventListener("pointermove", move);
     addEventListener("pointerup", up);
   };
-  if (st.detailHidden && !st.mixer) return null;
+  const mixer = st.mixer && st.view === "arrange"; // the Session View has its mixer under the clips
+  if (st.detailHidden && !mixer) return null;
   return (
-    <section id="bottom" className={cx("flex-none flex flex-col border-t border-line relative", st.mixer ? "mixer bg-bg" : "detail bg-side")} style={{ height }}>
+    <section id="bottom" className={cx("flex-none flex flex-col border-t border-line relative", mixer ? "mixer bg-bg" : "detail bg-side")} style={{ height }}>
       <div aria-hidden="true" className="absolute inset-x-0 -top-1 h-2 cursor-ns-resize z-10" onPointerDown={grip} />
-      {st.mixer ? <div className="flex-1 min-h-0 flex gap-1.5 p-2 overflow-x-auto"><Mixer /></div> : <Detail />}
+      {mixer ? <div className="flex-1 min-h-0 flex gap-1.5 p-2 overflow-x-auto"><Mixer /></div> : <Detail />}
     </section>
   );
 }
