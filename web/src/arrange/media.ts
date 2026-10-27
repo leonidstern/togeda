@@ -159,7 +159,7 @@ export class Media {
    * The engine copied this audio into its heap (engine.ts source): use its
    * copy and let the JS one go, so decoded audio is held once.
    */
-  adopt(hash: string, version: number, channels: Float32Array[]) {
+  useEngineCopy(hash: string, version: number, channels: Float32Array[]) {
     const a = this.audio.get(hash);
     if (a && a.version === version) a.channels = channels;
   }

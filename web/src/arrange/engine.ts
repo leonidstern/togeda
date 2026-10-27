@@ -198,7 +198,7 @@ export class Engine {
     a.channels.forEach((ch, c) => heap.set(ch, base + c * a.frames));
     // One copy of the audio: media reads the engine's from now on. Views on
     // shared memory stay valid when the heap grows.
-    media.adopt(hash, a.version, a.channels.map((_, c) => heap.subarray(base + c * a.frames, base + (c + 1) * a.frames)));
+    media.useEngineCopy(hash, a.version, a.channels.map((_, c) => heap.subarray(base + c * a.frames, base + (c + 1) * a.frames)));
     this.sources.set(hash, { version: a.version, id });
     return id;
   }
