@@ -75,6 +75,8 @@ const names = (m, t) => chain(m, t).map((s) => s.name).join(", ");
   ok("parameter names are kept for people without the plug-in", s.info?.length === 1 && s.info[0].name.length > 0, JSON.stringify(s.info));
   a.setFxState(t, "x", "Test:Other", "Q0NDQw==", []);
   ok("a state for another plug-in is ignored", chain(a, t)[0].state === s.state);
+  const fits = a.setFxState(t, "x", "Test:EQ", "A".repeat(300_000), []);
+  ok("settings too big for one relay message aren't saved, the last ones stay", !fits && chain(a, t)[0].state === s.state);
 }
 {
   const { a, b, t } = pair();

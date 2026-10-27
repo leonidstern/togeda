@@ -40,7 +40,9 @@ export type FxSlot = {
   params: Record<string, number>; info: FxParamInfo[] | null;
 };
 export type FxParamInfo = { id: string; name: string; unit: string; text: string };
-export const MAX_FX_STATE = 1_400_000; // base64 chars, about 1 MB
+// base64 chars, 180 KB of settings: one doc update has to fit the relay's
+// 256 KiB message cap (CD-50), and the DAWproject importer uses the same cap.
+export const MAX_FX_STATE = 240_000;
 export const MAX_FX_INFO = 512;        // parameters kept with names
 export type Track = {
   id: string; name: string; color: number; volumeDb: number; pan: number; mute: boolean;
@@ -272,17 +274,23 @@ export class Model {
     if (m.get("by") !== this.user) m.set("by", this.user);
     if (commit) this.doc.commit();
   }
-  /** The plug-in's settings blob and its parameters' names and shown values. */
-  setFxState(trackId: string, key: string, plugin: string, state: string, params: (FxParamInfo & { v: number })[]) {
+  /**
+   * The plug-in's settings blob and its parameters' names and shown values.
+   * A blob over MAX_FX_STATE isn't saved (the last one that fit stays);
+   * parameter values still are. Returns false then, so the page can say so.
+   */
+  setFxState(trackId: string, key: string, plugin: string, state: string, params: (FxParamInfo & { v: number })[]): boolean {
     const m = this.fxSlot(trackId, key);
-    if (!m || m.get("plugin") !== plugin) return;
-    const blob = state.length <= MAX_FX_STATE ? state : null;
+    if (!m || m.get("plugin") !== plugin) return true;
+    const fits = state.length <= MAX_FX_STATE;
+    const blob = fits ? state : ((m.get("state") as string) ?? null);
     const info = params.slice(0, MAX_FX_INFO).map(({ id, name, unit, text }) => ({ id, name, unit, text }));
-    if (m.get("state") === blob && JSON.stringify(m.get("info") ?? null) === JSON.stringify(info)) return;
+    if (m.get("state") === blob && JSON.stringify(m.get("info") ?? null) === JSON.stringify(info)) return fits;
     m.set("state", blob);
     m.set("info", info);
     m.set("by", this.user);
     this.doc.commit();
+    return fits;
   }
   /** Moves a track before another one, or after the last one when `before` is null. */
   moveTrack(id: string, before: string | null) {

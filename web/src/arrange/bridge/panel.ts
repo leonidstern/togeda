@@ -149,6 +149,7 @@ export function createPluginPanel(h: PanelHost) {
   }
   const requested = new Set<string>();
   let lastParamCommit = 0;
+  const warned = new Set<string>(); // slots whose settings were too big to save, told once
 
   function insert(p: PluginInfo) {
     const t = h.track();
@@ -279,7 +280,10 @@ export function createPluginPanel(h: PanelHost) {
     reset(el: HTMLElement) { delete el.dataset.mode; },
     /** Saved settings for a slot (from the bridge's "state" reply). */
     saveState(track: string, key: string, plugin: string, data: string, params: (FxParamInfo & { v: number })[]) {
-      if (h.canEdit()) h.model.setFxState(track, key, plugin, data, params);
+      if (!h.canEdit() || h.model.setFxState(track, key, plugin, data, params) || warned.has(`${track}|${key}`)) return;
+      warned.add(`${track}|${key}`);
+      const name = h.model.tracks().find((t) => t.id === track)?.fx.find((s) => s.key === key)?.name ?? "This plug-in";
+      h.toast(`${name}'s settings are too big to share (${Math.round((data.length * 3) / 4 / 1024)} KB). Others get its knob values only.`);
     },
     /** A parameter the plug-in changed itself (its own window): into the project. */
     saveParam(track: string, key: string, id: string, v: number) {
