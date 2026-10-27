@@ -133,7 +133,7 @@ export async function importDawproject(file: File, h: {
     });
     laneCount += auto.length;
     return {
-      kind: t.kind, name: t.name, color: nearestTrackColor(t.color, (i * 3) % 12), volumeDb: t.volumeDb, pan: t.pan, mute: t.mute,
+      kind: t.kind, name: t.name, color: nearestTrackColor(t.color, i % 12), volumeDb: t.volumeDb, pan: t.pan, mute: t.mute,
       fx, auto, clips: out,
       sends: t.sends.flatMap((s) => (index.has(s.to) ? [{ to: index.get(s.to)!, db: s.db, pre: s.pre }] : [])),
       out: t.out !== undefined && index.has(t.out) ? index.get(t.out)! : null,
