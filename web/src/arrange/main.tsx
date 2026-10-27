@@ -2111,6 +2111,7 @@ async function autoWarpSong(id: string, turningOn = false) {
   const map = new WarpMap(markers, bpm, RATE), o = c.span.o;
   const at = c.span.s + (map.beat(bars[0]) - map.beat(o)) * PPQ, bar = model.ticksPerBar();
   let s = Math.round(c.span.s + Math.round(at / bar) * bar - at);
+  if (s < 0 && s > -PPQ / 32) s = 0; // a few ms early at the very start: start at 0 instead of a bar later
   while (s < 0) s += bar;
   sync.undo.groupStart();
   try {

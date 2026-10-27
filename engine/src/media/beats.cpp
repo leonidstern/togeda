@@ -51,7 +51,7 @@ BeatGrid findBeats(const float* src, size_t frames, uint32_t channels, uint32_t 
 
     // Onset strength per hop: all bins, and the low end (under 150 Hz).
     const size_t hops = (frames - kN) / kHop + 1;
-    std::vector<float> flux(hops, 0), low(hops, 0), prev(kN / 2, 0), mag(kN / 2), prevLow(kN / 2, 0);
+    std::vector<float> flux(hops, 0), low(hops, 0), prev(kN / 2, 0), mag(kN / 2);
     std::vector<float> window(kN);
     for (size_t i = 0; i < kN; ++i) window[i] = float(0.5 - 0.5 * std::cos(2 * 3.14159265358979323846 * double(i) / kN));
     const size_t lowBins = std::max<size_t>(2, size_t(150.0 * kN / rate));
@@ -69,16 +69,10 @@ BeatGrid findBeats(const float* src, size_t frames, uint32_t channels, uint32_t 
             const float a = std::abs(buf[k]);
             mag[k] = std::log1p(100.0f * a);
             sum += std::max(0.0f, mag[k] - prev[k]);
-            // The low end unsquashed, so a kick with the bass outweighs a kick alone.
-            if (k <= lowBins) {
-                lsum += std::max(0.0f, a - prevLow[k]);
-                prevLow[k] = a;
-            }
+            if (k <= lowBins) lsum += a;  // the low end's level, unsquashed
         }
-        if (h > 0) {
-            flux[h] = sum;
-            low[h] = lsum;
-        }
+        low[h] = lsum;
+        if (h > 0) flux[h] = sum;
         prev.swap(mag);
         mag.resize(kN / 2);
     }
@@ -206,15 +200,27 @@ BeatGrid findBeats(const float* src, size_t frames, uint32_t channels, uint32_t 
     std::nth_element(gaps.begin(), gaps.begin() + ptrdiff_t(gaps.size() / 2), gaps.end());
     grid.bpm = 60.0 * rate / gaps[gaps.size() / 2];
 
-    // Downbeat: the beat of the bar whose beats have the most low-end onset.
+    // Downbeat: the beat of the bar with the most low end over the half beat
+    // after it (a kick with the bass note that starts the bar outweighs a
+    // kick alone). Near ties, within 15% (kick on 1 and 3, no bass): the
+    // one whose bars line up best with where the music starts, as songs and
+    // loops usually start on a downbeat.
     std::vector<double> phase(size_t(perBar), 0);
     for (size_t i = 0; i < grid.beats.size(); ++i) {
         const int64_t h = int64_t(std::llround((double(grid.beats[i]) - (kN / 2 - kHop / 2.0)) / kHop));
-        float m = 0;
-        for (int64_t j = std::max<int64_t>(1, h - 1); j <= std::min<int64_t>(int64_t(hops) - 1, h + 2); ++j) m = std::max(m, low[size_t(j)]);
+        double m = 0;
+        for (int64_t j = std::max<int64_t>(0, h); j < std::min<int64_t>(int64_t(hops), h + int64_t(period / 2) + 1); ++j) m += low[size_t(j)];
         phase[i % size_t(perBar)] += m;
     }
-    grid.downbeat = uint32_t(std::max_element(phase.begin(), phase.end()) - phase.begin());
+    const double top = *std::max_element(phase.begin(), phase.end());
+    const double bar = perBar * 60.0 * rate / grid.bpm, start = double(first) * kHop;
+    double nearest = INFINITY;
+    for (size_t p = 0; p < phase.size() && p < grid.beats.size(); ++p) {
+        if (phase[p] < 0.85 * top) continue;
+        const double d = std::fmod(std::max(0.0, double(grid.beats[p]) - start), bar);
+        const double off = std::min(d, bar - d);
+        if (off < nearest) { nearest = off; grid.downbeat = uint32_t(p); }
+    }
     return grid;
 }
 

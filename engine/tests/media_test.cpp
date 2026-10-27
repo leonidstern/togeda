@@ -513,7 +513,7 @@ void testClip() {
 // eighth hats) after 1.3 s of room noise; `drift` moves the tempo from bpm
 // to bpm + drift over the song; `pickup` beats come before the first bar.
 // Returns interleaved stereo and the bar starts.
-std::vector<float> song(double bpm, double drift, int pickup, double seconds, uint32_t rate, std::vector<double>& bars) {
+std::vector<float> song(double bpm, double drift, int pickup, double seconds, uint32_t rate, std::vector<double>& bars, bool withBass = true, double lead = 1.3) {
     const size_t n = size_t(seconds * rate);
     std::vector<float> o(2 * n, 0.0f);
     std::mt19937 rng(7);
@@ -537,18 +537,18 @@ std::vector<float> song(double bpm, double drift, int pickup, double seconds, ui
         last = x;
         return float(0.15 * h * std::exp(-t * 80));
     };
-    double t = 1.3, beat = 4 - pickup % 4;
-    const double total = seconds - 1.3;
+    double t = lead, beat = 4 - pickup % 4;
+    const double total = seconds - lead;
     for (; t < seconds - 0.5; ++beat) {
         const int b = int(beat) % 4;
         if (b == 0) {
             bars.push_back(t);
             add(t, kick, 0.4);
-            add(t, bass, 1.0);
+            if (withBass) add(t, bass, 1.0);
         }
         if (b == 2) add(t, kick, 0.4);
         if (b == 1 || b == 3) add(t, snare, 0.3);
-        const double len = 60 / (bpm + drift * (t - 1.3) / total);
+        const double len = 60 / (bpm + drift * (t - lead) / total);
         add(t, hat, 0.05);
         add(t + len / 2, hat, 0.05);
         t += len;
@@ -572,6 +572,15 @@ void testBeats() {
         }
         check(hit >= bars.size() * 95 / 100, drift ? "beats: drifting bars within 10 ms" : "beats: bars within 10 ms");
         check(g.confidence > 2, "beats: confident on drums");
+    }
+    for (const double lead : {1.3, 0.0}) {  // Drums alone, kick on 1 and 3 alike: bars count from where they start.
+        std::vector<double> bars;
+        const auto s = song(120, 0, 0, 40, rate, bars, false, lead);
+        const BeatGrid g = findBeats(s.data(), s.size() / 2, 2, rate);
+        bool onBar = false;
+        if (!g.beats.empty())
+            for (size_t j = 0; j < 2; ++j) onBar = onBar || std::abs(double(g.beats[g.downbeat]) / rate - bars[j]) < 0.010;
+        check(onBar, lead ? "beats: drums alone, bars from where they start" : "beats: drums alone from the first sample, bars from there");
     }
     std::vector<float> hum(size_t(2 * 48000 * 20));
     for (size_t i = 0; i < hum.size() / 2; ++i) hum[2 * i] = hum[2 * i + 1] = 0.3f * float(std::sin(2 * kPi * 220 * double(i) / 48000));
