@@ -1132,11 +1132,9 @@ canvasEl.addEventListener("wheel", (ev) => {
   ev.preventDefault();
   if (ev.ctrlKey || ev.metaKey || ev.altKey) { // pinch, Cmd+wheel (PUX-75) or Option+wheel (Logic): zoom at the pointer
     const { x } = local(ev);
-    // A mouse notch zooms 1.15x; a trackpad's many small steps (pinch or a
-    // modifier with two fingers) at most 1.03x each, as in Live (Leo 2026-10-27: too fast).
+    // A mouse notch (about 100 px) zooms 1.28x; a pinch's small steps stay smooth.
     const d = (ev.deltaY || ev.deltaX) * (ev.deltaMode === 1 ? 33 : 1);
-    const notch = ev.deltaMode === 1 || (Math.abs(d) >= 50 && Number.isInteger(d));
-    zoomAt(x, notch ? (d > 0 ? 1 / 1.15 : 1.15) : Math.exp(-Math.max(-10, Math.min(10, d)) * 0.003));
+    zoomAt(x, Math.exp(-Math.max(-25, Math.min(25, d)) * 0.01));
     return;
   }
   const dx = ev.shiftKey ? ev.deltaY : ev.deltaX;
@@ -1393,8 +1391,8 @@ commands.push(
   { id: "mixer", label: "Mixer", group: "Tracks", keys: ["Alt+M"], run: () => ctx.act.toggleMixer(), viewer: true },
   { id: "detail", label: "Clip View or Track View", group: "View", keys: ["Shift+Tab"], run: () => ctx.act.setDetail(st.fx && !st.mixer ? "clip" : "track"), viewer: true },
 
-  { id: "zoom-in", label: "Zoom In", group: "View", keys: ["Mod+=", "="], run: () => zoomAt(size.w / 2, 1.25), viewer: true },
-  { id: "zoom-out", label: "Zoom Out", group: "View", keys: ["Mod+-", "-"], run: () => zoomAt(size.w / 2, 1 / 1.25), viewer: true },
+  { id: "zoom-in", label: "Zoom In", group: "View", keys: ["Mod+=", "="], run: () => zoomAt(size.w / 2, 1.5), viewer: true },
+  { id: "zoom-out", label: "Zoom Out", group: "View", keys: ["Mod+-", "-"], run: () => zoomAt(size.w / 2, 1 / 1.5), viewer: true },
   { id: "zoom-sel", label: "Zoom to Selection", group: "View", keys: ["Z"], run: zoomToSelection, viewer: true },
   { id: "zoom-back", label: "Zoom Back", group: "View", keys: ["X"], run: zoomOut, viewer: true },
   { id: "fit", label: "Fit Song in Window", group: "View", keys: ["W"], run: fitSong, viewer: true },
