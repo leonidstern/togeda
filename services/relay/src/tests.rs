@@ -606,14 +606,15 @@ async fn history_is_packed_into_the_bucket_and_nothing_is_lost() {
             .unwrap();
     assert_eq!(one, 1);
     // Auto versions from 40 days ago, two on one day: the later one stays.
+    // Times are from midnight, so the days don't depend on when the test runs.
     for (age, note) in [
-        ("40 days", "early"),
-        ("40 days - 1 hour", "late"),
-        ("39 days", "next day"),
+        ("40 days - 9 hours", "early"),
+        ("40 days - 15 hours", "late"),
+        ("39 days - 12 hours", "next day"),
     ] {
         sqlx::query(&format!(
             "insert into versions (project, seq, kind, summary, created_at)
-             values ($1::uuid, 1, 'auto', $2, now() - interval '{age}')"
+             values ($1::uuid, 1, 'auto', $2, date_trunc('day', now()) - interval '{age}')"
         ))
         .bind(&project)
         .bind(note)
