@@ -38,6 +38,31 @@ export function bpmFromAcid(bytes: ArrayBuffer): number | null {
   return null;
 }
 
+/**
+ * The same from a WAV file, reading only the chunk headers and the acid
+ * chunk (stress X4: reading whole files held up a big import).
+ */
+export async function bpmFromAcidFile(f: Blob): Promise<number | null> {
+  const read = async (at: number, n: number) => new DataView(await f.slice(at, at + n).arrayBuffer());
+  const tag = (v: DataView, at: number) => String.fromCharCode(v.getUint8(at), v.getUint8(at + 1), v.getUint8(at + 2), v.getUint8(at + 3));
+  try {
+    const head = await read(0, 12);
+    if (head.byteLength < 12 || tag(head, 0) !== "RIFF" || tag(head, 8) !== "WAVE") return null;
+    for (let at = 12, n = 0; at + 8 <= f.size && n < 64; n++) {
+      const h = await read(at, 8);
+      const size = h.getUint32(4, true);
+      if (tag(h, 0) === "acid" && size >= 24) {
+        const c = await read(at + 8, 24);
+        if (c.byteLength < 24 || c.getUint32(0, true) & 1) return null;
+        const bpm = c.getFloat32(20, true);
+        return bpm >= 20 && bpm <= 999 ? Math.round(bpm * 100) / 100 : null;
+      }
+      at += 8 + size + (size & 1);
+    }
+  } catch { /* unreadable: no tempo from it */ }
+  return null;
+}
+
 const HOP = 512;
 
 /** Onset strength per hop: the rise in loudness (dB) of the mono mix, never negative. */

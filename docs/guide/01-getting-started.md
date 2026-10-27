@@ -18,7 +18,9 @@ Me** and **Trash**.
 
 ![The Projects section](images/projects.png)
 
-- Click a project to open it. **New Project** starts an empty one.
+- Click a project to open it. **New Project** starts an empty one, with one
+  track (**Audio 1**) to drop audio on.
+- Double-click the project name in the toolbar to rename it.
 - Right-click a project to open it in a new tab, rename it, move it to
   Trash (it stays there for 30 days; right-click it there to **Restore**),
   or leave a project someone shared with you.
@@ -27,17 +29,24 @@ Me** and **Trash**.
 ## The project window
 
 - **Toolbar** (top): **‹ Projects** shows your other projects; transport, tempo, time
-  signature, loop and Snap; who else is here; **Plug-ins** (Track View),
-  **Comments**, **History**, **Share**, **Export…** and **Import…**.
+  signature, loop and Snap; who else is here; **Audio**; **Track View** (the
+  selected track's plug-ins), **Comments**, **History**, **Share**, **Export…**
+  and **Import…**. In a narrow window the buttons on the right move into a
+  **More** menu.
 - **Browser** (left): Projects, Project Audio, Recordings, My Library,
   Plug-ins and Places. Drag anything from here onto a track.
 - **Arrangement** (middle): tracks and clips on a timeline. Press **Tab** for
   [Session View](04-session-view.md).
 - **Detail View** (bottom): **Clip View** for the selected clip, **Track View**
   for the selected track's plug-ins. **Shift+Tab** switches between them,
-  **Option+D** shows or hides it.
+  **Option+D** or its **Hide** button hides it. Drag the bar on its top edge
+  to make it taller or shorter.
 - **Info bar** (bottom edge): says what the thing under the pointer does, and
   whether your changes are saved. Press **?** to hide or show it.
+
+Messages appear at the bottom of the window. One that says something went
+wrong stays until you choose **OK**. Undo and Redo say what they undid, such
+as "Undo: Bass moved".
 
 Togeda remembers where you were: a reload brings back the same view, zoom and
 scroll.
@@ -66,7 +75,9 @@ are sent after the reload.
   (folders on your computer).
 - An empty project offers **Load Demo Song** if you want the demo again.
 
-Files play at once, even before they finish uploading. Short loops come in
+Big files show how far they are while they come in. Several files come in one
+at a time, each on its own track, and the message at the bottom counts them
+("Importing 2 of 5"). Files play at once, even before they finish uploading. Short loops come in
 warped to the project tempo; see [Warping](05-warping.md).
 
 You can also open a song from another DAW: **Import…** takes a `.dawproject`

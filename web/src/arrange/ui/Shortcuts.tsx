@@ -1,16 +1,16 @@
 // Shortcut sheet (PUX-167, Cmd+/): every command with its keys, and the
 // mouse gestures, from the same list the keyboard and menus use.
 
-import { Fragment } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { Keyboard } from "react-aria-components";
 import { useSignal } from "../../ui/store";
-import { Push, Sheet, sheetH3 } from "../../ui/kit";
+import { cx, Push, Sheet, sheetH3 } from "../../ui/kit";
 import { isMac, keyLabel } from "../keys";
 import { useApp } from "./ctx";
 
 const mod = isMac ? "⌘" : "Ctrl+", alt = isMac ? "⌥" : "Alt+", shift = isMac ? "⇧" : "Shift+";
 const GESTURES: [string, string][] = [
-  ["Grab the timeline", `Hold Space and drag, middle-drag or ${alt}${mod}drag`],
+  ["Grab the timeline", `Hold Space and drag, middle-drag or ${isMac ? `${alt}${mod}` : `${mod}${alt}`}drag`],
   ["Select several clips", "Drag on empty space"],
   ["Add or remove a clip", `${shift}click or ${mod}click`],
   ["Copy while dragging", `${alt}drag`],
@@ -22,7 +22,7 @@ const GESTURES: [string, string][] = [
   ["Add or rename a section", "Double-click the section strip"],
   ["More actions", isMac ? "Right-click or Control-click" : "Right-click"],
 ];
-const OTHER: [string, string][] = [["Comment tool", "C"], ["Version History", `${alt}H`]];
+const OTHER: [string, string][] = [["Add Comment", "C"], ["Version History", `${alt}H`]];
 
 export function Shortcuts() {
   const { ui, st, act, commands } = useApp();
@@ -34,10 +34,16 @@ export function Shortcuts() {
       <Keyboard className={left ? "font-sans text-text" : "font-sans text-text text-right whitespace-nowrap"}>{keys}</Keyboard>
     </Fragment>
   );
+  // Three columns where they fit; on a short window the list scrolls between
+  // the title and Done, and says so (U5).
+  const list = useRef<HTMLDivElement>(null);
+  const [more, setMore] = useState(false);
+  const check = () => { const el = list.current; setMore(!!el && el.scrollTop + el.clientHeight < el.scrollHeight - 2); };
+  useEffect(() => { if (!st.shortcuts) return; const t = setTimeout(check, 0); addEventListener("resize", check); return () => { clearTimeout(t); removeEventListener("resize", check); }; }, [st.shortcuts]);
   return (
-    <Sheet isOpen={st.shortcuts} onOpenChange={act.setShortcuts} id="shortcuts" label="Keyboard Shortcuts" className="w-[min(760px,calc(100vw-32px))] px-5 pt-[18px] pb-4">
-      <h2 className="m-0 mb-3 text-[15px] font-medium text-center">Keyboard Shortcuts</h2>
-      <div className="grid grid-cols-[repeat(auto-fit,minmax(320px,1fr))] gap-x-8 gap-y-4 text-[12px]">
+    <Sheet isOpen={st.shortcuts} onOpenChange={act.setShortcuts} id="shortcuts" label="Keyboard Shortcuts" className="w-[min(1080px,calc(100vw-32px))] !overflow-hidden flex flex-col pt-[18px] pb-4">
+      <h2 className="m-0 mb-3 px-5 text-[15px] font-medium text-center">Keyboard Shortcuts</h2>
+      <div ref={list} onScroll={check} className="min-h-0 overflow-auto px-5 grid grid-cols-[repeat(auto-fit,minmax(320px,1fr))] gap-x-8 gap-y-4 text-[12px]">
         {groups.map((g) => (
           <section key={g}>
             <h3 className={sheetH3}>{g}</h3>
@@ -52,7 +58,10 @@ export function Shortcuts() {
           <div className="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-1">{GESTURES.map(([l, k]) => row(l, k, true))}</div>
         </section>
       </div>
-      <div className="flex justify-end mt-4"><Push primary onPress={() => act.setShortcuts(false)}>Done</Push></div>
+      <div className={cx("flex items-center justify-end gap-3 mt-3 pt-3 px-5", more && "border-t border-line")}>
+        {more && <span className="flex-1 text-[12px] text-text2">Scroll for more shortcuts</span>}
+        <Push primary onPress={() => act.setShortcuts(false)}>Done</Push>
+      </div>
     </Sheet>
   );
 }

@@ -133,15 +133,24 @@ export function jamDrag(j: Jam, only?: string): JamDrag {
     .map((p) => ({ name: p.name, hash: p.hash, frames: p.frames, offset: only ? 0 : p.tick - t0 }));
 }
 
-/** "today 10:14", "yesterday", "26 Oct". */
+/** "Today, 7:29 PM", "Yesterday", "Oct 26" (in the viewer's locale). */
 export function when(ms: number): string {
   if (!ms) return "";
   const d = new Date(ms), now = new Date();
   const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
   const diff = Math.round((day(now) - day(d)) / 86_400_000);
-  if (diff === 0) return `today ${d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
-  if (diff === 1) return "yesterday";
+  if (diff === 0) return `Today, ${d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
+  if (diff === 1) return "Yesterday";
   return d.toLocaleDateString([], { day: "numeric", month: "short" });
+}
+
+/** A version's time: "Today, 7:31 PM", "Yesterday, 6:02 PM", "Oct 27, 7:31 PM" (no seconds). */
+export function whenAt(ms: number): string {
+  const d = new Date(ms), now = new Date();
+  const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((day(now) - day(d)) / 86_400_000);
+  const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  return `${diff === 0 ? "Today" : diff === 1 ? "Yesterday" : d.toLocaleDateString([], { day: "numeric", month: "short" })}, ${time}`;
 }
 
 // ---------- My Library ----------

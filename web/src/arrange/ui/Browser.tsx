@@ -213,10 +213,10 @@ export function Browser() {
     empty = projects.message;
   } else if (section === "project") {
     items = projectItems();
-    empty = unusedOnly ? "Every file is used." : "No audio yet. Drop files here or onto a track.";
+    empty = unusedOnly ? "Every file is used." : "No audio yet. Drop audio files or a .dawproject here, or onto a track.";
   } else if (section === "recordings") {
     items = recordingItems();
-    empty = "Jams from Session rooms and takes recorded here show up here.";
+    empty = "Jams recorded in a room on iPhone or iPad, and takes recorded here, show up here.";
   } else if (section === "library") {
     items = libraryItems();
     empty = lib.error || (lib.loading || !lib.files ? "Loading…" : "Audio you add to any of your projects shows up here.");
@@ -230,10 +230,10 @@ export function Browser() {
 
   const head = results ? `${items.filter((i) => !i.group).length} result${items.filter((i) => !i.group).length === 1 ? "" : "s"} for “${query.trim()}”`
     : SECTION_NAMES[section];
-  const hint = results ? "Up and Down move through results, Space previews, Return adds to the selected track."
+  const hint = results ? "Up and Down move through results, Return adds to the selected track."
     : section === "recordings" ? "Drag a jam to add every player as a track, lined up. Drag one player for just that track."
     : section === "library" ? "Audio you uploaded to any of your projects. Dragging it into this one reuses the stored file, so nothing uploads again."
-    : section === "plugins" ? "Drag onto a track to add it to that track’s chain. Double-click adds it to the selected track."
+    : section === "plugins" ? (bridge.state === "ready" && bridge.plugins.length ? "Drag a plug-in onto a track, or double-click to add it to the selected track." : "")
     : section === "places" ? places.hint
     : section === "projects" ? "Click a project to open it. This one keeps its place, so you come back to where you were."
     : "Drag onto a track, or onto empty space for a new track.";
@@ -261,7 +261,6 @@ export function Browser() {
     else if (e.key === "ArrowRight" && current?.toggle && !current.open) { e.preventDefault(); current.toggle(); }
     else if (e.key === "ArrowLeft" && current?.toggle && current.open) { e.preventDefault(); current.toggle(); }
     else if (e.key === "Enter" && current) { e.preventDefault(); add(current); }
-    else if (e.code === "Space" && current?.type && current.data && current.type !== DRAG.plugin) { e.preventDefault(); browse.play(current.key, current.type, current.data, current.title); }
     else if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
       e.preventDefault();
       const r = (current && document.getElementById(`b-${current.key}`) || e.currentTarget).getBoundingClientRect();
@@ -371,7 +370,8 @@ export function Browser() {
         </label>
       </div>
 
-      <nav aria-label="Browser sections" className="flex-none flex flex-col gap-px px-2 py-1.5">
+      {/* On a short window the sections sit two to a row, so the list below keeps room for more than one row (U5). */}
+      <nav aria-label="Browser sections" className="flex-none flex flex-col gap-px px-2 py-1.5 [@media(max-height:760px)]:grid [@media(max-height:760px)]:grid-cols-2 [@media(max-height:760px)]:gap-x-1 [@media(max-height:760px)]:px-1.5">
         {(["projects", "project", "recordings", "library", "plugins", "places"] as Section[]).map((s) => {
           const on = !results && section === s;
           const n = searchCount[s];
@@ -379,11 +379,14 @@ export function Browser() {
           return (
             <button key={s} data-section={s} aria-current={on || undefined} onClick={() => setSection(s)}
               onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); if (!on) setSection(s); app.act.openMenu(e.clientX, e.clientY, sectionMenu(s)); }}
-              className={cx("h-ctl flex items-center gap-2 px-2 border-0 rounded-md text-left text-[12px]", on ? "bg-ctl text-white font-medium" : "bg-transparent text-text hover:bg-white/5", none && "text-text2")}>
+              className={cx("h-ctl flex items-center gap-2 px-2 [@media(max-height:760px)]:gap-1.5 [@media(max-height:760px)]:px-1.5 border-0 rounded-md text-left text-[12px]", on ? "bg-ctl text-white font-medium" : "bg-transparent text-text hover:bg-white/5", none && "text-text2")}>
               {glyph(SECTION_ICONS[s], none ? "var(--color-sel)" : "var(--color-accent)")}
-              <span className="lbl flex-1">{SECTION_NAMES[s]}</span>
-              <span className={cx("text-[11px]", results ? (n ? "font-medium text-text" : "text-text3") : on ? "text-text2" : "text-text3")}>
-                {results ? n ?? 0 : sectionCount[s]}
+              <span className="lbl flex-1 whitespace-nowrap">{SECTION_NAMES[s]}</span>
+              <span className={cx("text-[11px] whitespace-nowrap", results ? (n ? "font-medium text-text" : "text-text3") : on ? "text-text2" : "text-text3")}>
+                {results ? n ?? 0 : s === "recordings" && sectionCount[s]
+                  // Two to a row there is no room for "2 jams · 3 takes": the total stands in.
+                  ? <><span className="[@media(max-height:760px)]:hidden">{sectionCount[s]}</span><span className="hidden [@media(max-height:760px)]:inline">{rec.jams.length + rec.takes.length}</span></>
+                  : sectionCount[s]}
               </span>
             </button>
           );
@@ -419,7 +422,7 @@ export function Browser() {
         <div className="flex-none px-3 pb-1.5">
           {bridge.state === "ready"
             ? <span className="flex items-center gap-[7px] text-[11px] text-text2"><span className="size-[7px] rounded-full bg-green" />Togeda Bridge connected · {bridge.plugins.length} plug-ins{bridge.scanning ? ", looking for more…" : ""}</span>
-            : <div className="flex flex-col gap-2 text-[12px]"><BridgeStatus /></div>}
+            : <div className="flex flex-col gap-2 text-[12px]"><BridgeStatus stacked /></div>}
         </div>
       )}
 
@@ -440,7 +443,7 @@ export function Browser() {
         {!results && section === "project" && canEdit() && (
           <Button id="new-folder" onPress={() => void newFolder()}
             className="h-ctl flex-none flex items-center gap-2 pl-2 border-0 rounded-md bg-transparent text-text2 text-[12px] text-left hover:bg-white/5">
-            <Icon name="plus" />New Folder
+            <Icon name="plus" />New Folder…
           </Button>
         )}
         {!results && section === "project" && canEdit() && model.clips().length === 0 && <div className="px-1 py-1"><Push id="demo" wide onPress={app.act.loadDemo}>Load Demo Song</Push></div>}
@@ -524,6 +527,10 @@ function Row({ item: i, selected, playing, onSelect, onAdd, onMenu, onDropFiles 
   return (
     <div id={`b-${i.key}`} role="option" aria-selected={selected} aria-expanded={i.toggle ? !!i.open : undefined}
       data-item={i.key} draggable={!!i.type}
+      // What a click, double-click or drag does with this row, in the info bar (I4).
+      data-info={[i.title, i.sub, i.len].filter(Boolean).join(" · ") + (i.go ? ". Click to open this project."
+        : i.toggle && !i.type ? ". Click the arrow to open or close it."
+        : i.type ? ". Drag it onto a track, or double-click to add it to the selected track." : "")}
       className={cx("flex-none flex items-center gap-2 rounded-md pr-2 cursor-default select-none", tall ? "h-10" : "h-ctl",
         i.indent ? "pl-[30px]" : i.toggle ? "pl-1" : "pl-2", selected ? "bg-accent text-white" : "hover:bg-white/5",
         over && i.dropTo !== null && "shadow-[inset_0_0_0_1px_var(--color-accent)] bg-accent/15")}
@@ -650,7 +657,7 @@ function useProjects(current: string) {
       setList({ mine, shared, trash });
       setMessage("No other projects yet.");
     } catch (e) {
-      setMessage(e instanceof ApiError && e.status === 401 ? "Sign in to see your projects." : "Could not load your projects.");
+      setMessage(e instanceof ApiError && e.status === 401 ? "Sign in to see your projects." : "Couldn't load your projects.");
     }
   };
   useEffect(() => { void load(); }, []);
@@ -700,8 +707,12 @@ function useProjects(current: string) {
       ...group("Trash", list.trash, trashed),
     ] : []),
     async create() {
-      try { open((await api("/v1/projects", { method: "POST", body: { name: "Untitled project" }, schema: createdReply })).id); }
-      catch { setMessage("Could not make a project."); }
+      // Numbered, so new projects can be told apart in the list (I6).
+      const names = new Set(list ? list.mine.map((p) => p.name) : []);
+      let name = "Untitled project";
+      for (let n = 2; names.has(name); n++) name = `Untitled project ${n}`;
+      try { open((await api("/v1/projects", { method: "POST", body: { name }, schema: createdReply })).id); }
+      catch { setMessage("Couldn't make a project. Check your connection and try again."); }
     },
     async signOut() { await signOut(); location.assign(homeUrl()); },
   };
@@ -715,7 +726,7 @@ function PlacesUnsupported() {
       <p className="m-0 text-[11px] leading-[1.4] text-text3">
         This browser can’t open folders on your computer. Connect Togeda Bridge and add folders there, or use Chrome or Edge. You can still drag files from Finder or Explorer onto a track or this panel.
       </p>
-      <BridgeStatus />
+      <BridgeStatus stacked />
     </div>
   );
 }

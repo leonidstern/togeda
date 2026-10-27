@@ -332,12 +332,13 @@ impl Room {
         data.insert("kind", "master").map_err(e)?;
         data.insert("name", "Master").map_err(e)?;
         meta.insert("masterId", master.to_string()).map_err(e)?;
-        for (i, name) in ["Drums", "Bass", "Keys", "Vocals"].iter().enumerate() {
+        // One empty track to drop audio on (Leo 2026-10-27: not four named ones).
+        {
             let id = tree.create(None).map_err(e)?;
             let d: LoroMap = tree.get_meta(id).map_err(e)?;
             d.insert("kind", "audio").map_err(e)?;
-            d.insert("name", *name).map_err(e)?;
-            d.insert("color", i as i64).map_err(e)?;
+            d.insert("name", "Audio 1").map_err(e)?;
+            d.insert("color", 0i64).map_err(e)?;
             d.insert("volumeDb", 0.0).map_err(e)?;
             d.insert("pan", 0.0).map_err(e)?;
             d.insert("mute", false).map_err(e)?;

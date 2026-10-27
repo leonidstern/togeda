@@ -74,5 +74,31 @@ old.commit();
 const om = new Model(old, "anna");
 ok("tracks without a kept id use their tree id", om.tracks()[0]?.id === n.id && om.track(n.id)?.name === "Old");
 
+// Section markers edited by three people at once (stress Y7).
+{
+  const docs = [1n, 2n, 3n].map((p) => { const d = new LoroDoc(); d.setPeerId(p); return d; });
+  const sync = () => { for (const a of docs) for (const b of docs) if (a !== b) b.import(a.export({ mode: "update" })); };
+  const [ma, mb, mc] = docs.map((d) => new Model(d, "anna"));
+  const v = ma.addMarker(1920, "Verse"), ch = ma.addMarker(7680, "Chorus");
+  sync();
+  ma.setMarker(v, { name: "Verse 1" });
+  mb.setMarker(v, { tick: 3840 });
+  sync();
+  const got = mc.markers().find((x) => x.id === v);
+  ok("a rename and a move at once both stay", got?.name === "Verse 1" && got?.tick === 3840, JSON.stringify(got));
+  ma.setMarker(ch, { name: "Hook" });
+  mb.setMarker(ch, { tick: 9600 });
+  mc.deleteMarker(ch);
+  sync();
+  ok("a delete at the same time wins", docs.every((d) => !new Model(d, "anna").markers().some((x) => x.id === ch)));
+  // Projects from before: a marker as one plain value still reads, and edits.
+  const old = new LoroDoc();
+  old.getMap("markers").set("m1", { tick: 960, name: "Intro" });
+  old.commit();
+  const om = new Model(old, "anna");
+  om.setMarker("m1", { name: "Start" });
+  ok("an old plain marker reads and renames", JSON.stringify(om.markers()) === JSON.stringify([{ id: "m1", tick: 960, name: "Start" }]), JSON.stringify(om.markers()));
+}
+
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);

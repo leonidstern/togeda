@@ -72,10 +72,11 @@ private:
     static constexpr int kTaps = 12;
 };
 
-// Renders one export pass block by block from frame 0 to `length`.
+// Renders one export pass block by block from `start` (frame 0 for the
+// whole song) to `end`.
 class Exporter {
 public:
-    Exporter(Snapshot view, int channels, int64_t length);
+    Exporter(Snapshot view, int channels, int64_t end, int64_t start = 0);
 
     // Renders up to `frames` into l (and r when stereo). Returns the frames
     // rendered, 0 at the end.

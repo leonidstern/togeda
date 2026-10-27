@@ -24,7 +24,7 @@ export function InfoBar() {
   }, []);
   const n = st.selection.length;
   const text = info.help()
-    ? info.text() || (n > 1 ? `${n} clips selected` : "Point at anything to read what it does here. Press ? to hide these words.")
+    ? info.text() || (n > 1 ? `${n} clips selected` : "Point at anything to see what it does. Press ? to hide this help.")
     : "";
   return (
     <footer id="info-bar" className="h-6 flex-none flex items-center gap-4 px-3 bg-toolbar shadow-[inset_0_1px_0_var(--color-seg)] text-[11px] text-text2 min-w-0">
@@ -40,12 +40,18 @@ export function InfoBar() {
 
 const Dot = ({ c }: { c: string }) => <i className={cx("size-1.5 rounded-full flex-none", c)} />;
 
+const SYNC_INFO: Record<string, string> = {
+  saved: "Saved: your changes are on the server, and everyone in the project has them.",
+  offline: "Offline: your changes are kept in this browser and sent when you are back online.",
+  problem: "Your changes can't be saved right now: they are kept in this browser. Reload the page to try again.",
+};
+
 function SyncStatus() {
   const { sync } = useApp();
   const state = sync.statusState();
   const dot = state === "saved" ? "bg-green" : state === "offline" || state === "online" ? "bg-yellow" : state === "problem" ? "bg-red" : "bg-text3";
   return (
-    <span id="sync" data-state={state} className="flex items-center gap-[5px] whitespace-nowrap">
+    <span id="sync" data-state={state} data-info={SYNC_INFO[state] ?? "Sending your changes to the server…"} className="flex items-center gap-[5px] whitespace-nowrap">
       <Dot c={dot} /><span id="sync-text">{sync.statusText()}</span>
     </span>
   );
@@ -55,7 +61,7 @@ function AudioState() {
   const a = useApp().audio();
   if (!a.started) return null;
   const ms = a.baseMs !== null && a.outputMs !== null ? ` · ${(a.baseMs + a.outputMs).toFixed(1)} ms` : "";
-  return <span id="info-audio" className="whitespace-nowrap">Audio {a.mode === "low" ? "Low" : "Safe"}{ms}</span>;
+  return <span id="info-audio" className="whitespace-nowrap">Latency {a.mode === "low" ? "Low" : "Safe"}{ms}</span>;
 }
 
 function BridgeState() {

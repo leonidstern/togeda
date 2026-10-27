@@ -158,9 +158,11 @@ export class Media {
     if (name) this.names.set(meta.hash, name);
   }
 
-  async importFiles(files: File[]): Promise<MediaInfo[]> {
+  /** `onProgress` hears each file's share done, 0 to 1 (reading, then decoding). */
+  async importFiles(files: File[], onProgress?: (file: File, done: number) => void): Promise<MediaInfo[]> {
     const out: MediaInfo[] = [];
-    for (const r of await this.pipe.importFiles(files)) {
+    const progress = onProgress && ((f: File, phase: string, done: number) => onProgress(f, phase === "hash" ? done / 2 : 0.5 + done / 2));
+    for (const r of await this.pipe.importFiles(files, progress)) {
       if ("error" in r) {
         console.warn("import failed", r.file.name, r.error);
         for (const cb of this.failedListeners) cb(r.file.name, r.error);

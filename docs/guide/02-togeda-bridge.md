@@ -19,7 +19,9 @@ use **Places** (folders on your computer).
   yet, so Windows SmartScreen asks first: choose **More info**, then **Run
   anyway**.
 
-Togeda Bridge updates itself on both systems.
+Togeda Bridge updates itself on both systems. Until it runs, Track View and
+the browser's Plug-ins section show a **Download Togeda Bridge** link for your
+system.
 
 ## Pair it with your browser
 

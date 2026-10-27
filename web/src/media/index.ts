@@ -162,7 +162,7 @@ export class MediaPipeline extends EventTarget {
     const out = [];
     for (const file of files) {
       if (file.size > 2_000_000_000) {
-        out.push({ file, error: "File is larger than 2 GB" });
+        out.push({ file, error: "larger than 2 GB" });
         continue;
       }
       try {

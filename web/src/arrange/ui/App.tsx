@@ -92,12 +92,21 @@ function Export() {
   return ctx ? <ExportDialog ctx={ctx} onClose={act.closeExport} /> : null;
 }
 
-/** Shows the last message for 6 s. */
+// A message that says something went wrong. It stays until closed (I3):
+// a 6 s toast is easy to miss, and the next message used to replace it.
+const isError = (t: string) => /^(Couldn't|Could not|Can't|Cannot|That did not work)/.test(t);
+const toastCls = "bg-sheet text-text px-3.5 py-[9px] rounded-[2px] text-[12px] shadow-[0_8px_30px_rgba(0,0,0,0.6),inset_0_0_0_1px_rgba(255,255,255,0.1)]";
+
+/** Shows the last message for 6 s; errors stay, newest last, until closed. */
 function Toast() {
   const { toasts } = useApp();
   const [msg, setMsg] = useState<{ text: string; n: number } | null>(null);
+  const [errors, setErrors] = useState<{ text: string; n: number }[]>([]);
   const [show, setShow] = useState(false);
-  useEffect(() => toasts.listen((text) => setMsg((m) => ({ text, n: (m?.n ?? 0) + 1 }))), [toasts]);
+  useEffect(() => toasts.listen((text) => {
+    if (isError(text)) setErrors((e) => [...e.filter((x) => x.text !== text), { text, n: Date.now() + Math.random() }].slice(-3));
+    else setMsg((m) => ({ text, n: (m?.n ?? 0) + 1 }));
+  }), [toasts]);
   useEffect(() => {
     if (!msg) return;
     setShow(true);
@@ -105,8 +114,17 @@ function Toast() {
     return () => clearTimeout(t);
   }, [msg]);
   return (
-    <div id="toast" role="status" className={cx("fixed left-1/2 bottom-6 z-50 -translate-x-1/2 transition-all duration-200 pointer-events-none",
-      "bg-sheet text-text px-3.5 py-[9px] rounded-[9px] text-[12px] shadow-[0_8px_30px_rgba(0,0,0,0.6),inset_0_0_0_1px_rgba(255,255,255,0.1)]",
-      show ? "show opacity-100 translate-y-0" : "opacity-0 translate-y-5")}>{msg?.text}</div>
+    <div className="fixed left-1/2 bottom-6 z-50 -translate-x-1/2 flex flex-col items-center gap-2 pointer-events-none">
+      {errors.map((e) => (
+        <div key={e.n} role="alert" className={cx("toast-error pointer-events-auto flex items-center gap-3 max-w-[560px]", toastCls, "shadow-[0_8px_30px_rgba(0,0,0,0.6),inset_0_0_0_1px_var(--color-red)]")}>
+          <span className="size-[7px] rounded-full bg-red flex-none" />
+          <span className="leading-[1.35]">{e.text}</span>
+          <button type="button" className="flex-none h-6 px-2.5 border-0 rounded-[2px] bg-ctl text-text text-[12px] hover:bg-sel"
+            onClick={() => setErrors((all) => all.filter((x) => x !== e))}>OK</button>
+        </div>
+      ))}
+      <div id="toast" role="status" className={cx("transition-all duration-200", toastCls,
+        show ? "show opacity-100 translate-y-0" : "opacity-0 translate-y-5")}>{msg?.text}</div>
+    </div>
   );
 }

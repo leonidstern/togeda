@@ -30,5 +30,5 @@ Shortcuts are written for Mac. On Windows, read **Ctrl** for **Cmd** and
   computer.
 
 Not in Togeda yet: recording (it is built but hidden for now), MIDI, and
-plug-ins in exports (exports are dry; use **DAW Project** export to keep
+plug-ins in exports (exports are dry; use **DAWproject** export to keep
 your plug-in settings).

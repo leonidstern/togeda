@@ -220,11 +220,11 @@ double LoudnessMeter::samplePeakDb() const {
 
 // ---------- Rendering ----------
 
-Exporter::Exporter(Snapshot view, int channels, int64_t length)
-    : view_(std::move(view)), channels_(channels == 1 ? 1 : 2), length_(std::max<int64_t>(0, length)),
+Exporter::Exporter(Snapshot view, int channels, int64_t end, int64_t start)
+    : view_(std::move(view)), channels_(channels == 1 ? 1 : 2), length_(std::max<int64_t>(0, end)),
       peaks_(view_.tracks.size() + 1) {
     transport_.playing = true;
-    transport_.position = 0;
+    transport_.position = std::clamp<int64_t>(start, 0, length_);
 }
 
 int Exporter::render(float* l, float* r, int frames) {

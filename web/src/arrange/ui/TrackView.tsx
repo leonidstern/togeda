@@ -12,7 +12,7 @@ import { Checkbox, cx, fieldClass, Push, Select } from "../../ui/kit";
 import { catalogOn, setCatalogOn } from "../bridge/catalog";
 import { LINKS, type Param, type PluginInfo, type SlotStatus } from "../bridge/client";
 import { macroValue, newId, type FxRack, type FxSlot, type Track } from "../model";
-import { keyLabel } from "../keys";
+import { isMac, keyLabel } from "../keys";
 import { Knob } from "./Knob";
 import { FxPicture } from "./FxPicture";
 import { IoMeter, useMeterOn } from "./meters";
@@ -24,12 +24,25 @@ import { DRAG } from "../browser";
 const STATUS: Record<string, string> = {
   loading: "Loading…",
   missing: "Not installed on this Mac",
-  limit: "Too many plug-ins",
+  limit: "Too many plug-ins on this track",
 };
 const dot = (on: boolean, warn = false) => <span className={cx("size-[7px] rounded-full flex-none", warn ? "bg-yellow" : on ? "bg-green" : "bg-text3")} />;
 
 /** Togeda Bridge's state and what to do about it: the Track View header and Places. */
-export function BridgeStatus() {
+// Where to get Togeda Bridge (docs/guide/02-togeda-bridge.md): said on the
+// page, not only in the guide (I1).
+const BRIDGE_ZIP = `https://togeda-bridge.pages.dev/Togeda-Bridge-${isMac ? "macos" : "windows"}.zip`;
+const linkCls = "text-accent hover:underline whitespace-nowrap";
+function GetBridge({ short = false }: { short?: boolean }) {
+  return <a href={BRIDGE_ZIP} target="_blank" rel="noopener" className={linkCls}>{short ? "Get Togeda Bridge" : `Download Togeda Bridge for ${isMac ? "Mac" : "Windows"}`}</a>;
+}
+
+/**
+ * Togeda Bridge's state with what to do next. `quiet`: nothing here needs it
+ * yet (no track selected), so Connect isn't the blue button. `stacked`: a
+ * narrow panel, with a line on what Bridge is.
+ */
+export function BridgeStatus({ quiet = false, stacked = false }: { quiet?: boolean; stacked?: boolean }) {
   const { bridge: b } = useApp();
   const [code, setCode] = useState("");
   const pair = () => { if (code.replace(/\D/g, "").length === 6) void b.pair(code); };
@@ -47,10 +60,19 @@ export function BridgeStatus() {
       </span>
     );
   }
+  const status = <span className="flex items-center gap-2 min-w-0">{dot(false)}<span className="min-w-0" data-info={b.message}>{b.message || "Togeda Bridge isn't running"}</span></span>;
+  const connect = <Push small primary={!quiet} data-fx="connect" onPress={() => void b.connect()}>Connect to Togeda Bridge</Push>;
+  if (stacked) {
+    return (
+      <span className="flex flex-col items-start gap-2 text-[12px] text-text2">
+        <span className="leading-[1.4]">Togeda Bridge is a small app that runs your Audio Unit, VST3 and CLAP plug-ins next to the browser.</span>
+        {status}{connect}<GetBridge />
+      </span>
+    );
+  }
   return (
     <span className="flex items-center gap-2 text-[12px] text-text2 min-w-0">
-      {dot(false)}<span className="truncate" data-info={b.message}>{b.message || "Togeda Bridge isn't running"}</span>
-      <Push small primary data-fx="connect" onPress={() => void b.connect()}>Connect to Togeda Bridge</Push>
+      {status}{connect}<GetBridge short />
     </span>
   );
 }
@@ -82,13 +104,13 @@ function BridgeMenu() {
                 {row("Round trip", <>{ms(s.rtt50)} <span className="text-text3">(p95 {s.rtt95.toFixed(1)}, max {s.rttMax.toFixed(1)})</span></>)}
                 {row("Dropouts", `${s.dropouts} while playing, ${s.warmup} at start`)}
                 {s.ahead !== null && row("Headroom", `${s.ahead.toFixed(0)} ms ahead of playback`)}
-                {s.cpu !== null && row("Bridge CPU", `${s.cpu.toFixed(0)}% of one core`)}
+                {s.cpu !== null && row("CPU", `${s.cpu.toFixed(0)}% of one core`)}
                 {s.cpu !== null && s.net !== null && s.load !== null && row("Where it goes",
                   `Plug-ins ${(s.load * 100).toFixed(1)}%, streaming ${s.net.toFixed(1)}%, the app and plug-in windows ${Math.max(0, s.cpu - s.load * 100 - s.net).toFixed(1)}%`)}
                 {s.load !== null && row("Plug-in load", `${(s.load * 100).toFixed(1)}% of real time, ${s.chains} track${s.chains === 1 ? "" : "s"}`)}
                 {s.resets > 0 && row("Resets", `Plug-ins reset ${s.resets} time${s.resets === 1 ? "" : "s"} in the last second`)}
                 {row("Traffic", `${s.outMBs.toFixed(1)} MB/s out, ${s.backMBs.toFixed(1)} MB/s back`)}
-              </> : row("Numbers", "Show while tracks with plug-ins play")}
+              </> : row("Performance", "Shown while plug-in tracks play")}
             </dl>
             <p className="m-0 text-text3">Collaborators without Togeda Bridge or these plug-ins hear tracks without them for now.</p>
             <div className="flex flex-col gap-1">
@@ -97,7 +119,7 @@ function BridgeMenu() {
             </div>
             <div className="flex flex-wrap gap-1.5 border-t border-white/10 pt-2.5">
               <Push small onPress={() => { b.rescan(); close(); }}>Rescan Plug-ins</Push>
-              {canEdit() && <Push small onPress={() => { fxPanel.bench(); close(); }}>Run 8 × 2 Test</Push>}
+              {canEdit() && <Push small onPress={() => { fxPanel.bench(); close(); }}>Run Plug-in Stress Test</Push>}
               <Push small onPress={() => { b.disconnect(); close(); }}>Disconnect</Push>
             </div>
           </>}
@@ -172,7 +194,7 @@ function Rack({ t, rack, slots }: { t: Track; rack: FxRack; slots: FxSlot[] }) {
           <Icon name="chevron" className={rack.folded ? "-rotate-90" : ""} />
         </Button>
         {name !== null
-          ? <input autoFocus value={name} aria-label="Rack name" className={cx(fieldClass, "h-4 text-[11px] px-1 flex-1 min-w-0")}
+          ? <input autoFocus value={name} aria-label="Rack name" onFocus={(e) => e.target.select()} className={cx(fieldClass, "h-4 text-[11px] px-1 flex-1 min-w-0")}
               onChange={(e) => setName(e.target.value)} onBlur={commit}
               onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") commit(); if (e.key === "Escape") setName(null); }} />
           : <span className="text-[11px] font-medium flex-1 min-w-0 whitespace-nowrap" onDoubleClick={() => { if (edit) setName(rack.name); }}>{rack.name}</span>}
@@ -268,7 +290,7 @@ function Macros({ t, rack, slots }: { t: Track; rack: FxRack; slots: FxSlot[] })
           return (
             <div key={n} data-macro={n} className="flex flex-col items-center gap-0.5 min-w-0">
               {naming?.n === n
-                ? <input autoFocus value={naming.v} aria-label={`Macro ${n + 1} name`} className={cx(fieldClass, "h-[28px] w-full text-[11px] px-1")}
+                ? <input autoFocus value={naming.v} aria-label={`Macro ${n + 1} name`} onFocus={(e) => e.target.select()} className={cx(fieldClass, "h-[28px] w-full text-[11px] px-1")}
                     onChange={(e) => setNaming({ n, v: e.target.value })} onBlur={commitName}
                     onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") commitName(); if (e.key === "Escape") setNaming(null); }} />
                 : <button type="button" aria-pressed={sel === null ? undefined : sel === n}
@@ -276,7 +298,7 @@ function Macros({ t, rack, slots }: { t: Track; rack: FxRack; slots: FxSlot[] })
                       sel === n ? "bg-accent text-white" : m.maps.length ? "bg-ctl text-text" : "bg-seg text-text3")}
                     onClick={() => { if (sel !== null) act.macroMap({ rack: rack.id, n }); }}
                     onDoubleClick={() => { if (edit) setNaming({ n, v: m.name ?? "" }); }}>{name}</button>}
-              <Knob name={name} noLabel value={m.v} steps={0} disabled={!edit}
+              <Knob name={name} noLabel value={m.v} steps={0} def={0} disabled={!edit}
                 text={one?.text || String(Math.round(m.v * 127))}
                 onStart={() => fxPanel.setDragging(true)} onChange={(v) => turnMacro(app, t, rack, n, v)} onEnd={() => fxPanel.setDragging(false)} />
             </div>
@@ -326,7 +348,7 @@ function Percent({ value, label, onSet }: { value: number; label: string; onSet:
     setV(null);
   };
   return (
-    <input aria-label={label} value={v ?? `${Math.round(value * 100)} %`} className={cx(fieldClass, "h-4 w-[56px] text-[11px] px-1 tabular-nums")}
+    <input aria-label={label} value={v ?? `${Math.round(value * 100)}%`} className={cx(fieldClass, "h-4 w-[56px] text-[11px] px-1 tabular-nums")}
       onFocus={(e) => { setV(String(Math.round(value * 100))); requestAnimationFrame(() => e.target.select()); }} onChange={(e) => setV(e.target.value)} onBlur={done}
       onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") e.currentTarget.blur(); if (e.key === "Escape") { cancel.current = true; e.currentTarget.blur(); } }} />
   );
@@ -389,7 +411,7 @@ export function Chain({ t }: { t: Track }) {
 
 const requested = new Set<string>(); // "track|key": parameter lists asked of the bridge
 const KNOBS = 8; // two rows of four, when there's no picture
-const SHAPES = { bell: "Bell", lshelf: "Low shelf", hshelf: "High shelf", lcut: "Low cut", hcut: "High cut", notch: "Notch" } as const;
+const SHAPES = { bell: "Bell", lshelf: "Low Shelf", hshelf: "High Shelf", lcut: "Low Cut", hcut: "High Cut", notch: "Notch" } as const;
 /** The band an EQ opens on: the one doing the most. */
 const loudest = (bands: { g: number }[]) => bands.reduce((best, b, i) => (Math.abs(b.g) > Math.abs(bands[best].g) ? i : best), 0);
 
@@ -400,7 +422,7 @@ const MAX_KNOBS = 8;
 const picKind = (p: Picture): Kind => (p.kind === "lfo" ? (p.what === "mod" ? "mod" : "trem") : p.kind);
 
 function Card({ t, s }: { t: Track; s: FxSlot }) {
-  const { bridge, model, canEdit, fxPanel, act, st } = useApp();
+  const { bridge, model, canEdit, fxPanel, act, st, toast } = useApp();
   const [swapping, setSwapping] = useState(false);
   const [configuring, setConfiguring] = useState(false);
   // In a rack: which macro turns each parameter, and whether the rack is in Map mode.
@@ -474,7 +496,7 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
         <span className="nm text-[11px] font-medium truncate flex-1 min-w-0">{s.name}</span>
         {s.bypass && <span className="text-[10px] leading-[14px] px-1 border border-sel text-text2 flex-none">Off</span>}
         {pic?.approx && <span className="text-[10px] leading-[14px] px-1 border border-sel text-text2 flex-none" data-info="The picture is a sketch from the plug-in's settings">approx.</span>}
-        <Button data-fx-swap={s.key} aria-label={`Swap ${s.name} for another plug-in`} aria-pressed={swapping} isDisabled={!edit || !ready} onPress={() => { setConfiguring(false); setSwapping(!swapping); }}
+        <Button data-fx-swap={s.key} aria-label={`Swap ${s.name} for another plug-in`} aria-pressed={swapping} isDisabled={!edit} onPress={() => { if (ready) { setConfiguring(false); setSwapping(!swapping); } else toast("Swapping needs Togeda Bridge: it lists your plug-ins. Connect to it at the top of Track View."); }}
           className={cx("h-5 w-5 grid place-items-center flex-none text-text2 hover:bg-ctl outline-none data-disabled:opacity-40 data-focus-visible:outline-2 data-focus-visible:outline-accent", swapping && "bg-accent text-white")}>
           <Icon name="swap" />
         </Button>
@@ -504,7 +526,7 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
       {badge && (
         <div className={cx("flex-none flex items-center gap-1 px-1.5 py-0.5 text-[11px] leading-[14px]", warn ? "bg-[rgba(255,159,10,0.14)] text-[#ffb340]" : "bg-white/6 text-text2")}>
           <Icon name="info" />
-          <span className="truncate" data-info={badge}>{badge}</span>
+          <span className="min-w-0">{badge}</span>
         </div>
       )}
       {swapping

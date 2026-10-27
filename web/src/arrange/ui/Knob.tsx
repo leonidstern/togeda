@@ -102,6 +102,7 @@ export function Knob({ name, label, noLabel, value, text, steps, def, disabled, 
           if (disabled || ev.button !== 0) return;
           ev.preventDefault();
           ev.currentTarget.focus();
+          if (ev.altKey && def !== undefined) { nudge(def); return; } // Alt/Option-click resets, as double-click does
           const el = ev.currentTarget;
           const y0 = ev.clientY, start = cur.current;
           let moved = false;

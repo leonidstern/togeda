@@ -124,7 +124,7 @@ async fn update_is_durable_before_it_is_forwarded_and_acked() {
     let (mut b, doc_b, role_b) = join(&url, &project, "ben", 1002).await;
     assert_eq!((role_a, role_b), (0, 1), "first dev user owns the project");
     assert_eq!(rows(&db, &project).await, 1, "genesis is in the log");
-    assert_eq!(doc_a.get_tree("structure").roots().len(), 5);
+    assert_eq!(doc_a.get_tree("structure").roots().len(), 2); // Master and Audio 1
 
     let u = add_clip(&doc_a, "c1");
     a.send(msg(3, 7, &u)).await.unwrap();
@@ -566,7 +566,7 @@ async fn an_uploaded_jam_becomes_tracks_in_one_server_commit() {
         ["Leo", "Anna"],
         "a track per player; the empty starting tracks hidden"
     );
-    assert_eq!(tracks.len(), 6);
+    assert_eq!(tracks.len(), 3);
     assert_eq!(v["meta"]["bpm"], 100.0);
     let clips = v["clips"].as_object().unwrap();
     assert_eq!(clips.len(), 2);

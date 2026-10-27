@@ -299,7 +299,7 @@ test("groups come in as tracks their tracks play into; returns and sends; volume
   assert.equal(plan.tracks[2].volumeDb, -2);
   assert.equal(plan.master.volumeDb, -1);
   assert.deepEqual(plan.master.auto[0].points.map((p) => [p.sec, p.value]), [[4.8, -10]]);
-  assert.ok(plan.report.changed.some((s) => s.startsWith('Group "Drums" comes in as a track that its 1 track play')), plan.report.changed.join("\n"));
+  assert.ok(plan.report.changed.some((s) => s.startsWith('Group “Drums” comes in as a track that its 1 track play')), plan.report.changed.join("\n"));
   assert.ok(plan.report.skipped.some((s) => s === "Kick: automation of send levels"), plan.report.skipped.join("\n"));
 });
 

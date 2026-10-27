@@ -118,7 +118,7 @@ export class BridgeClient {
    *  quiet: the page's own reconnect on load, which stays off without a
    *  message when Togeda Bridge isn't running. */
   async connect(quiet = false) {
-    if (!this.mod) return this.change("unreachable", "The audio engine hasn't loaded.");
+    if (!this.mod) return this.change("unreachable", "Audio isn't ready yet. Try again in a moment.");
     this.change("connecting", "");
     // A first socket on the page: Chrome shows its local-network prompt for
     // the page, then the worker's socket is allowed too.
@@ -204,7 +204,7 @@ export class BridgeClient {
         // The bridge proves it holds our token: not some other app on the port (security critique 9).
         if (this.pending && msg.mac !== await hmac(this.pending.token, `bridge|${this.pending.nonce}|${this.nonce}`)) {
           this.disconnect();
-          return this.change("unreachable", "Something else is answering on Togeda Bridge's port. Quit it and start Togeda Bridge.");
+          return this.change("unreachable", "Another app is using Togeda Bridge's port. Quit that app, then open Togeda Bridge again.");
         }
         this.pending = null;
         this.change("ready", "");
@@ -287,7 +287,7 @@ export class BridgeClient {
         return;
       case "error":
         if (msg.req !== undefined && this.waiting.has(msg.req)) {
-          this.waiting.get(msg.req)!.fail(new Error(msg.message ?? "Togeda Bridge refused."));
+          this.waiting.get(msg.req)!.fail(new Error(msg.message ?? "Togeda Bridge refused the connection. Pair again."));
           this.waiting.delete(msg.req);
           return;
         }
@@ -296,7 +296,7 @@ export class BridgeClient {
           localStorage.removeItem(STORE);
           return this.change("pairing", "Togeda Bridge doesn't know this browser any more. Pair again.");
         }
-        if (msg.code === "bad-code") return this.change("pairing", msg.message ?? "Wrong code.");
+        if (msg.code === "bad-code") return this.change("pairing", msg.message ?? "That code doesn't match. Check the code in Togeda Bridge and try again.");
         if (msg.message) this.change(undefined, msg.message);
         return;
     }

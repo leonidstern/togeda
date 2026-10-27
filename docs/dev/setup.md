@@ -79,7 +79,7 @@ RELAY_BIN=services/target/debug/relay node web/scripts/dawproject-e2e.mjs http:/
 |---|---|
 | `/` | Sign-in. Signed in, it opens the last project, or the newest; a first sign-in gets a new "Demo Song", opened with `?demo=1` so the arranger loads the demo |
 | `/p/<id>` (or `/arrange?project=<id>`) | A project. `&link=<token>` opens a share link, `&version=<id>` an earlier version read-only |
-| `/connect` | The Session app's "Connect with DAW" sign-in sheet |
+| `/connect` | The Session app's "Connect with Togeda" sign-in sheet |
 | `/check.html` | Staging check: cross-origin isolation, api and database health, relay, sign-in, a test tone through the Wasm mixer |
 | `/media.html` | Audio pipeline check: drop files, watch them upload and verify, record a scratch take, calibrate latency; `?open=<hash>,<hash>` cold-opens blobs as a collaborator would |
 
@@ -100,6 +100,10 @@ cd ../web && cp .env.example .env.local && pnpm install && node scripts/engine-f
 pnpm build && pnpm preview --port 4173
 # open http://localhost:4173/p/00000000-0000-4000-8000-00000000da00?dev_user=anna
 ```
+
+`node scripts/guide-shots.mjs http://localhost:4173/` retakes the guide's
+Arrangement, Clip View and Mixer pictures into docs/guide/images (a user guide
+change ships with its pictures).
 
 For Track View with plug-ins, run the bridge's headless build with its test
 plug-ins (see [bridge.md](bridge.md)):
