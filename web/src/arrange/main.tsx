@@ -191,6 +191,7 @@ const ctx: Ctx = {
   rows: () => rows,
   canEdit, myColor, others, trackColor, personColor, fmtPos, audioState, fxTrouble, projectName, projectId: () => project, toast,
   warpPending: (c) => isWarped(c) && engine.warps.pending(c, model.bpm()),
+  warpFailed: (c) => isWarped(c) && engine.warps.failedFor(c, model.bpm()),
   onsets: (blob) => engine.warps.onsets(media, blob),
   playhead: () => playheadTick(),
   snap: (tick, free) => snap(tick, free),

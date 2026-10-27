@@ -142,7 +142,7 @@ function MasterView() {
 }
 
 function ClipProps({ c }: { c: Clip }) {
-  const { model, media, canEdit, fmtPos, audioState, act, warpPending } = useApp();
+  const { model, media, canEdit, fmtPos, audioState, act, warpPending, warpFailed } = useApp();
   const [name, setName] = useState<string | null>(null);
   const edit = canEdit();
   const t = model.tracks().find((x) => x.id === c.span.t);
@@ -219,6 +219,7 @@ function ClipProps({ c }: { c: Clip }) {
           {warped && <>
             <span className={rowLabel}>Speed</span>
             <span id="warp-speed">{c.wm.length ? "Along its markers" : `${speed.toFixed(2)}×`}{rendering ? ", rendering…" : ""}</span>
+            {warpFailed(c) && <span id="warp-failed" className="col-span-2 text-text2 text-[11px] leading-[1.35]">Couldn't stretch this audio to the project tempo.</span>}
             <label htmlFor="warp-transpose" className={rowLabel}>Transpose</label>
             {mode === "repitch"
               ? <span className="text-text2">Follows the speed</span>
