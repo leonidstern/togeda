@@ -9,6 +9,8 @@ const px = (name: string, fallback: number) => parseFloat(css?.getPropertyValue(
 export const SIZE = {
   /** Bars: the timeline ruler, the panel tops. */
   bar: px("bar", 40),
+  /** The timeline ruler (sections, bar numbers, play strip) and the bars level with it. */
+  ruler: px("ruler", 56),
   /** Timeline rows: a track, one of its takes, the master. */
   track: px("track", 64),
   take: px("take", 32),

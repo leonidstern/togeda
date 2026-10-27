@@ -118,6 +118,8 @@ let drag: null | {
   kind: "loop"; tick0: number; moved: boolean; loop0: LocalState["loop"];
   at: number; move?: number; // where the press was (a click locates there); move: grabbed inside the loop, ticks from its start
 } | {
+  kind: "zoom"; x0: number; y0: number; tick: number; px0: number; scroll0: number; moved: boolean; // the bar numbers (Live)
+} | {
   kind: "pan"; x0: number; y0: number; scrollTick: number; scrollY: number; // Space+drag (hand)
 } | {
   kind: "marquee"; tick0: number; y0: number; base: string[]; moved: boolean; x0: number; free: boolean; // rubber band
@@ -824,7 +826,14 @@ canvasEl.addEventListener("pointerdown", (ev) => {
   }
   const h = canvas.hit(scene, view(), x, y);
   if (h.area === "bars") {
-    // On a loop edge the other edge stays put; inside the loop the whole loop moves (C6).
+    // The bar numbers, as in Live: drag down to zoom in, up to zoom out, sideways to scroll; a click places the playhead.
+    drag = { kind: "zoom", x0: x, y0: y, tick: h.tick, px0: st.pxPerTick, scroll0: st.scrollTick, moved: false };
+    canvasEl.setPointerCapture(ev.pointerId);
+    dragStarted(cancelDrag);
+    return;
+  }
+  if (h.area === "play") {
+    // The play strip: a click plays from there; on a loop edge the other edge stays put; inside the loop the whole loop moves (C6).
     const edge = loopEdge(x), L = st.loop;
     const inside = L.e > L.s && h.tick > L.s && h.tick < L.e;
     const tick0 = edge === "s" ? L.e : edge === "e" ? L.s : snap(h.tick);
@@ -908,6 +917,12 @@ function focusSection(trackId: string, tick: number) {
 }
 
 let hoverEdge = false, hoverHeight = false, hoverCurve = false, hoverLoop = false;
+let hoverRuler: "zoom" | "play" | null = null;
+// Live's ruler cursors: a magnifier over the bar numbers, a speaker over the play strip.
+const svgCursor = (body: string, x: number, y: number, fallback: string) =>
+  `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' width='20' height='20'>${body}</svg>`)}") ${x} ${y}, ${fallback}`;
+const ZOOM_CURSOR = svgCursor("<g fill='none' stroke-linecap='round'><circle cx='8' cy='8' r='5.5' stroke='black' stroke-width='3.5'/><path d='M12 12l5 5' stroke='black' stroke-width='4'/><circle cx='8' cy='8' r='5.5' stroke='white' stroke-width='1.6'/><path d='M12 12l5 5' stroke='white' stroke-width='2'/></g>", 8, 8, "zoom-in");
+const PLAY_CURSOR = svgCursor("<g stroke='black' stroke-width='1.2' stroke-linejoin='round'><path d='M3 8h3l5-4v12l-5-4H3z' fill='white'/><path d='M13.5 6.5a5 5 0 0 1 0 7' fill='none' stroke='white' stroke-width='1.6' stroke-linecap='round'/></g>", 4, 10, "pointer");
 /** The track whose bottom edge is under the pointer, as in Live the line between tracks resizes the one above. */
 function heightEdge(y: number): Row | null {
   if (y < RULER_H) return null;
@@ -922,7 +937,7 @@ function loopEdge(x: number): "s" | "e" | null {
   return Math.abs(x - px(L.s)) <= 7 ? "s" : Math.abs(x - px(L.e)) <= 7 ? "e" : null;
 }
 function setCursor() {
-  canvasEl.style.cursor = drag?.kind === "pan" ? "grabbing" : space ? "grab" : collab?.commentMode ? "crosshair" : drag?.kind === "height" || hoverHeight ? "ns-resize" : hoverEdge ? "ew-resize" : drag?.kind === "loop" && drag.move !== undefined ? "grabbing" : hoverLoop ? "grab" : hoverCurve ? "pointer" : "default";
+  canvasEl.style.cursor = drag?.kind === "pan" ? "grabbing" : space ? "grab" : collab?.commentMode ? "crosshair" : drag?.kind === "height" || hoverHeight ? "ns-resize" : hoverEdge ? "ew-resize" : drag?.kind === "loop" && drag.move !== undefined ? "grabbing" : hoverLoop ? "grab" : drag?.kind === "zoom" || (!drag && hoverRuler === "zoom") ? ZOOM_CURSOR : !drag && hoverRuler === "play" ? PLAY_CURSOR : hoverCurve ? "pointer" : "default";
 }
 
 canvasEl.addEventListener("pointermove", (ev) => {
@@ -934,15 +949,26 @@ canvasEl.addEventListener("pointermove", (ev) => {
     return;
   }
   if (drag?.kind === "height") { drag.last = drag.h0 + y - drag.y0; setTrackHeight(drag.id, drag.last, false); return; }
+  if (drag?.kind === "zoom") {
+    if (!drag.moved && Math.abs(x - drag.x0) < 3 && Math.abs(y - drag.y0) < 3) return;
+    drag.moved = true;
+    // The tick under the press stays under the pointer.
+    st.pxPerTick = clampZoom(drag.px0 * Math.exp((y - drag.y0) * 0.012));
+    st.scrollTick = Math.max(0, drag.tick - x / st.pxPerTick);
+    if (engine.playing()) followPaused = true;
+    invalidate(false);
+    return;
+  }
   const h = canvas.hit(scene, view(), x, y);
   hoverHeight = !drag && !space && !collab?.commentMode && !!heightEdge(y);
   const hc = h.area === "lane" && h.clip && !h.clip.dim ? h.clip.clipId : null;
   if (hc !== hoverClip && !drag) { hoverClip = hc; scene = buildScene(); invalidate(false); }
   if (drag?.kind === "fade") { dragFade(drag, h.tick, ev.shiftKey); return; }
   if (h.area === "lane" && h.row !== null) sync.setPresence({ cursor: [Math.round(h.tick), rows[h.row].key] });
-  hoverEdge = (h.area === "lane" && !!h.clip?.editable && (h.part === "left" || h.part === "right" || h.part === "fade-in" || h.part === "fade-out")) || (h.area === "bars" && !!loopEdge(x));
+  hoverEdge = (h.area === "lane" && !!h.clip?.editable && (h.part === "left" || h.part === "right" || h.part === "fade-in" || h.part === "fade-out")) || (h.area === "play" && !!loopEdge(x));
   hoverCurve = h.area === "lane" && (h.part === "curve-in" || h.part === "curve-out");
-  hoverLoop = h.area === "bars" && st.loop.e > st.loop.s && h.tick > st.loop.s && h.tick < st.loop.e;
+  hoverLoop = h.area === "play" && st.loop.e > st.loop.s && h.tick > st.loop.s && h.tick < st.loop.e;
+  hoverRuler = h.area === "bars" ? "zoom" : h.area === "play" ? "play" : null;
   setCursor();
   if (!drag) return;
   if (drag.kind === "marquee") { marquee(drag, x, y, h.tick); return; }
@@ -1056,6 +1082,7 @@ function cancelDrag() {
   drag = null;
   if (!d) return;
   if (d.kind === "pan") { st.scrollTick = d.scrollTick; scrollYTo(d.scrollY); }
+  else if (d.kind === "zoom") { st.pxPerTick = d.px0; st.scrollTick = d.scroll0; invalidate(false); }
   else if (d.kind === "loop") { st.loop = d.loop0; applyLoop(); }
   else if (d.kind === "marquee") { $("#marquee").hidden = true; select(d.base); }
   else if (d.kind === "comp") { for (const [sec, lane] of d.prev) model.chooseTake(d.track, sec, lane, false); doc.commit(); }
@@ -1086,8 +1113,12 @@ canvasEl.addEventListener("pointerup", () => {
     if (!d.moved) locate(snap(d.tick0, d.free));
     return;
   }
+  if (d.kind === "zoom") {
+    if (!d.moved) locate(snap(d.tick));
+    return;
+  }
   if (d.kind === "loop") {
-    if (!d.moved) locate(d.at);
+    if (!d.moved) { locate(d.at); if (!engine.playing()) play(); } // the play strip plays from there (Live)
     else ui.bump(); // the toolbar's loop fields
     return;
   }
@@ -1116,8 +1147,9 @@ canvasEl.addEventListener("dblclick", (ev) => {
   const edge = heightEdge(y);
   if (edge) { setTrackHeight(ev.altKey ? null : edge.trackId, TRACK_H, true); return; }
   const h = canvas.hit(scene, view(), x, y);
+  if (h.area === "bars") { fitSong(); return; } // the bar numbers: the whole song
   // Double-click the loop brace: loop on or off, as in Live (the loop is this browser's own, so viewers too).
-  if (h.area === "bars" && st.loop.e > st.loop.s && h.tick >= st.loop.s && h.tick <= st.loop.e) { toggleLoop(); return; }
+  if (h.area === "play" && st.loop.e > st.loop.s && h.tick >= st.loop.s && h.tick <= st.loop.e) { toggleLoop(); return; }
   if (!canEdit()) return;
   // A take lane: use this take in the section under the pointer (the Takes list left the bottom panel, Leo 2026-10-27).
   const row = h.area === "lane" && h.row !== null ? rows[h.row] : null;
@@ -2008,6 +2040,7 @@ addEventListener("beforeunload", (e) => { if (sync.unacked() > 0) e.preventDefau
   rows: () => rows,
   status: () => ({ text: sync.statusText(), unacked: sync.unacked(), joined: sync.joined(), engine: engine.ready, quanta: engine.quanta() }),
   play, stop, locate,
+  rulerH: RULER_H,
 };
 
 collab = await mountCollab({

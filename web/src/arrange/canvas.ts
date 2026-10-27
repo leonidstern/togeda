@@ -13,8 +13,11 @@ import { C } from "../palette";
 import { SIZE } from "../ui/sizes";
 
 /** As tall as the bar above the track headers (the bar size token). */
-export const RULER_H = SIZE.bar;
+// The ruler, as in Live (Leo 2026-10-27): sections, bar numbers (drag to
+// zoom), and the play strip with the loop brace (click to play from there).
+export const RULER_H = SIZE.ruler;
 const MARKERS_H = 18;
+export const BARS_END = MARKERS_H + 20;
 const CLIP_HEAD = 15;
 const EDGE_PX = 6;
 const FADE_GRAB = 6; // px around a fade handle
@@ -60,7 +63,7 @@ export type Scene = {
 };
 export type View = { pxPerTick: number; scrollTick: number; scrollY: number; width: number; height: number };
 export type Hit =
-  | { area: "markers" | "bars"; tick: number }
+  | { area: "markers" | "bars" | "play"; tick: number }
   | { area: "lane"; tick: number; row: number | null; clip: DrawClip | null; part: "body" | "left" | "right" | "fade-in" | "fade-out" | "curve-in" | "curve-out" | null };
 
 type WavePaths = { outer: Path; inner: Path; sx: number; line: boolean };
@@ -126,7 +129,8 @@ export class ArrangeCanvas {
   hit(scene: Scene, view: View, x: number, y: number): Hit {
     const tick = view.scrollTick + x / view.pxPerTick;
     if (y < MARKERS_H) return { area: "markers", tick };
-    if (y < RULER_H) return { area: "bars", tick };
+    if (y < BARS_END) return { area: "bars", tick };
+    if (y < RULER_H) return { area: "play", tick };
     const ly = y - RULER_H + view.scrollY;
     const row = scene.rows.findIndex((r) => ly >= r.y && ly < r.y + r.h);
     if (row < 0) return { area: "lane", tick, row: null, clip: null, part: null };
@@ -509,14 +513,35 @@ export class ArrangeCanvas {
     p.setColor(hex(ck, C.ruler));
     c.drawRect(ck.XYWHRect(0, 0, w, MARKERS_H), p);
     p.setColor(hex(ck, C.markers));
-    c.drawRect(ck.XYWHRect(0, MARKERS_H, w, RULER_H - MARKERS_H), p);
+    c.drawRect(ck.XYWHRect(0, MARKERS_H, w, BARS_END - MARKERS_H), p);
+    p.setColor(hex(ck, C.lane));
+    c.drawRect(ck.XYWHRect(0, BARS_END, w, RULER_H - BARS_END), p);
     p.setColor(hex(ck, C.line));
+    c.drawRect(ck.XYWHRect(0, BARS_END, w, 1), p);
     c.drawRect(ck.XYWHRect(0, RULER_H - 1, w, 1), p);
 
-    // Loop brace (local, PUX-76).
+    // Loop brace (local, PUX-76) in the play strip, as Live draws it: a bar
+    // with a triangle at each end and its length inside.
     if (scene.loop.e > scene.loop.s) {
-      p.setColor(scene.loop.on ? hex(ck, scene.accent, 0.85) : hex(ck, C.tickBar));
-      c.drawRRect(ck.RRectXY(ck.LTRBRect(this.x(view, scene.loop.s), MARKERS_H + 1, this.x(view, scene.loop.e), MARKERS_H + 7), 3, 3), p);
+      const a = this.x(view, scene.loop.s), b = this.x(view, scene.loop.e), top = BARS_END + 3, h = RULER_H - BARS_END - 7;
+      p.setColor(scene.loop.on ? hex(ck, scene.accent, 0.9) : hex(ck, C.tickBar));
+      c.drawRRect(ck.RRectXY(ck.LTRBRect(a, top, b, top + h), 2, 2), p);
+      if (b - a >= 2 * h) {
+        p.setColor(hex(ck, C.white, 0.92));
+        const t = h - 4, tl = this.poly([a + 2, top + 2, a + 2 + t * 0.7, top + 2 + t / 2, a + 2, top + 2 + t]);
+        const tr = this.poly([b - 2, top + 2, b - 2 - t * 0.7, top + 2 + t / 2, b - 2, top + 2 + t]);
+        c.drawPath(tl, p); c.drawPath(tr, p);
+        tl.delete(); tr.delete();
+      }
+      // Whole bars in words, otherwise bars.beats.sixteenths as in the toolbar's Length.
+      const len = scene.loop.e - scene.loop.s, tb = scene.ticksPerBar, tq = scene.ticksPerBeat;
+      const bars = Math.floor(len / tb), beats = Math.floor((len % tb) / tq), six = Math.round((len % tq) / (tq / 4));
+      const label = len % tb === 0 ? `${bars} bar${bars === 1 ? "" : "s"}` : `${bars}.${beats}.${six}`;
+      const lw = this.width(label, this.smallFont);
+      if (b - a > lw + 4 * h) {
+        p.setColor(hex(ck, C.white));
+        c.drawText(label, (a + b - lw) / 2, top + h - 2.5, p, this.smallFont);
+      }
     }
     // Bar numbers.
     const { minor } = this.gridStep(scene, view);
@@ -527,12 +552,12 @@ export class ArrangeCanvas {
       const x = Math.round(this.x(view, t)) + 0.5;
       const isBar = Math.abs(t % scene.ticksPerBar) < 1e-6;
       p.setColor(hex(ck, isBar ? C.tickBar : C.tick));
-      c.drawRect(ck.XYWHRect(x, isBar ? MARKERS_H + 8 : RULER_H - 6, 1, isBar ? RULER_H - MARKERS_H - 8 : 5), p);
+      c.drawRect(ck.XYWHRect(x, isBar ? MARKERS_H : BARS_END - 5, 1, isBar ? BARS_END - MARKERS_H : 5), p);
     }
     for (let t = Math.floor(view.scrollTick / step) * step; t <= t1; t += step) {
       if (t < 0) continue;
       p.setColor(hex(ck, C.text2));
-      c.drawText(String(Math.round(t / scene.ticksPerBar) + 1), this.x(view, t) + 4, RULER_H - 9, p, this.smallFont);
+      c.drawText(String(Math.round(t / scene.ticksPerBar) + 1), this.x(view, t) + 4, BARS_END - 6, p, this.smallFont);
     }
     // Markers (PUX-77) as pills.
     for (const m of scene.markers) {
@@ -560,6 +585,17 @@ export class ArrangeCanvas {
   private drawOverlay(c: Canvas, scene: Scene, view: View) {
     const ck = this.ck, p = this.paint;
     p.setStyle(ck.PaintStyle.Fill);
+    // The loop, while on, tints the tracks with a line at each end (as in Live).
+    const lastRow = scene.rows[scene.rows.length - 1];
+    const contentBottom = Math.min(view.height, RULER_H - view.scrollY + (lastRow ? lastRow.y + lastRow.h : 0));
+    if (scene.loop.on && scene.loop.e > scene.loop.s && contentBottom > RULER_H) {
+      const a = this.x(view, scene.loop.s), b = this.x(view, scene.loop.e);
+      p.setColor(hex(ck, scene.accent, 0.1));
+      c.drawRect(ck.LTRBRect(a, RULER_H, b, contentBottom), p);
+      p.setColor(hex(ck, scene.accent, 0.7));
+      c.drawRect(ck.LTRBRect(Math.round(a), RULER_H, Math.round(a) + 1, contentBottom), p);
+      c.drawRect(ck.LTRBRect(Math.round(b) - 1, RULER_H, Math.round(b), contentBottom), p);
+    }
     // My playhead.
     const px = Math.round(this.x(view, scene.playhead)) + 0.5;
     if (px >= 0 && px <= view.width) {

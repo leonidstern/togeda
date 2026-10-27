@@ -277,7 +277,7 @@ export function Browser() {
       }}>
       <input ref={importer} type="file" accept="audio/*,.wav,.aif,.aiff,.flac,.mp3,.ogg,.m4a" multiple hidden
         onChange={(e) => { browse.importOnly(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
-      <div className="h-bar flex-none flex items-center px-2.5 bg-head border-b border-line">
+      <div className="h-ruler flex-none flex items-center px-2.5 bg-head border-b border-line">
         <label className="flex-1 h-ctl flex items-center gap-1 pl-1.5 pr-1 rounded-md bg-lane text-text3 shadow-[inset_0_0_0_1px_var(--color-seg)] focus-within:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3)]">
           <Icon name="search" />
           <input id="browser-search" aria-label="Search the browser" placeholder="Search" value={query} spellCheck={false}

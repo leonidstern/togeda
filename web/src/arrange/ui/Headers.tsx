@@ -29,7 +29,7 @@ export function Headers() {
   const grab = useTrackDrag(app, rows, tracks, rowsEl, setDrop);
   return (
     <div id="headers" className="w-[240px] flex-none flex flex-col border-r border-line">
-      <div id="headers-top" className="h-bar flex-none flex items-center gap-2 px-2.5 bg-head border-b border-line">
+      <div id="headers-top" className="h-ruler flex-none flex items-center gap-2 px-2.5 bg-head border-b border-line">
         <Push small id="add-track" onPress={act.addTrack}>+ Add Track</Push>
         <span id="track-count" className="text-text3 text-[11px]">{tracks.length} track{tracks.length === 1 ? "" : "s"}</span>
       </div>
