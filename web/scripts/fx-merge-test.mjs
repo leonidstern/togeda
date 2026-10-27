@@ -104,6 +104,20 @@ const names = (m, t) => chain(m, t).map((s) => s.name).join(", ");
   const c = chain(a, t);
   ok("the first edit moves it to slot maps and keeps it", names(a, t) === "Delay, Reverb, Limiter" && c[0].bypass && c[0].state === "QUFBQQ==" && node.data.get("fx") === undefined, names(a, t));
 }
+{
+  // A DAWproject import writes slot maps directly.
+  const a = new Model(new LoroDoc(), "anna");
+  const fx = [
+    { key: "x", plugin: "Test:Delay", name: "Delay", vendor: "Test", format: "Test", bypass: true, state: "QUFBQQ==", by: "anna" },
+    { key: "y", plugin: "Test:Reverb", name: "Reverb", vendor: "Test", format: "Test", bypass: false, state: null, by: "anna" },
+  ];
+  a.importProject({ bpm: null, sig: null, clearEmpty: false, master: null, markers: [],
+    tracks: [{ kind: "audio", name: "Gtr", color: 0, volumeDb: 0, pan: 0, mute: false, fx, sends: [], clips: [], auto: [] }] });
+  const t = a.tracks().find((x) => x.name === "Gtr").id;
+  const c = chain(a, t);
+  ok("an imported chain is stored as slot maps", names(a, t) === "Delay, Reverb" && c[0].bypass && c[0].state === "QUFBQQ=="
+    && a.tree.getNodeByID(t).data.get("fx") === undefined, names(a, t));
+}
 
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);

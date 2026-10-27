@@ -308,6 +308,57 @@ void testCalibration() {
           "no cable gives no signal");
 }
 
+
+// Warped clips: the right length, the pitch kept, and a hit lands where the
+// warp map puts it.
+void testWarp() {
+    const uint32_t rate = 48000;
+    const size_t n = rate * 2;  // 2 s stereo: 440 Hz left, 660 Hz right, a burst at 1.0 s
+    std::vector<float> src(n * 2);
+    std::mt19937 rng(3);
+    std::uniform_real_distribution<float> u(-1, 1);
+    for (size_t i = 0; i < n; ++i) {
+        src[i * 2] = 0.3f * float(std::sin(2 * kPi * 440 * double(i) / rate));
+        src[i * 2 + 1] = 0.3f * float(std::sin(2 * kPi * 660 * double(i) / rate));
+    }
+    auto addBurst = [&](std::vector<float>& v, size_t at) {
+        for (size_t i = 0; i < 480; ++i) v[(at + i) * 2] += 0.6f * u(rng);
+    };
+    addBurst(src, rate);
+
+    // Upward zero crossings per second on the left channel over [a, b).
+    auto hz = [&](const std::vector<float>& v, size_t a, size_t b) {
+        int c = 0;
+        for (size_t i = a + 1; i < b; ++i) c += v[(i - 1) * 2] < 0 && v[i * 2] >= 0;
+        return double(c) * rate / double(b - a);
+    };
+    // First frame from `from` louder than the sine alone can be: the burst.
+    auto onset = [&](const std::vector<float>& v, size_t from) {
+        for (size_t i = from; i < v.size() / 2; ++i)
+            if (std::abs(v[i * 2]) > 0.45f) return i;
+        return size_t(0);
+    };
+
+    // 1.25x slower over the whole file.
+    auto slow = renderWarp(src.data(), n, 2, rate, {{0, 0}, {n * 1.25, double(n)}});
+    check(slow.size() == size_t(n * 1.25) * 2, "warp: output length follows the map");
+    check(std::abs(hz(slow, rate / 4, rate) - 440) < 3, "warp: pitch kept when slowed");
+    const double hit = double(onset(slow, rate / 2)) / rate;
+    check(std::abs(hit - 1.25) < 0.012, "warp: hit at 1.0 s lands at 1.25 s");
+
+    // Two segments: the first second plays 2x faster, the next at normal
+    // speed, and the map starts half a second into the file.
+    auto two = renderWarp(src.data(), n, 2, rate,
+                          {{1000, rate * 0.5}, {1000 + rate * 0.25, rate * 1.0}, {1000 + rate * 1.25, rate * 2.0}});
+    check(two.size() == size_t(rate * 1.25) * 2, "warp: two segments, right length");
+    const double hit2 = double(onset(two, rate / 10)) / rate;
+    check(std::abs(hit2 - 0.25) < 0.012, "warp: hit follows the segment boundary");
+    check(std::abs(hz(two, rate / 2, rate) - 440) < 3, "warp: second segment keeps pitch");
+
+    check(renderWarp(src.data(), n, 2, rate, {{0, 0}}).empty(), "warp: one point is refused");
+    check(renderWarp(src.data(), n, 2, rate, {{10, 0}, {5, 100}}).empty(), "warp: backwards map is refused");
+}
+
 }  // namespace
 
 int main() {
@@ -320,6 +371,7 @@ int main() {
     testResampler();
     testProxy();
     testCalibration();
+    testWarp();
     if (failures) {
         std::printf("%d failure(s)\n", failures);
         return 1;

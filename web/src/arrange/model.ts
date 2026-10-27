@@ -53,6 +53,32 @@ export type Clip = {
   gainDb: number; fades: Fades | null; ct: number; lane: string | null;
 };
 export type Marker = { id: string; tick: number; name: string };
+
+/**
+ * An automation lane being written whole (automation.md AUT-10, AUT-11): the
+ * lane key `auto:<target>` on the track gets `meta`, each point goes to the
+ * root `autoPts` as [laneRef, tick, value, sub].
+ */
+export type ImportLane = { target: string; meta: Record<string, unknown>; points: [number, number, number][] };
+/** What a DAWproject import writes (dawproject/apply.ts). Sends name their return by index into `tracks`. */
+export type ImportFx = Pick<FxSlot, "key" | "plugin" | "name" | "vendor" | "format" | "bypass" | "state" | "by">;
+export type ImportTrack = {
+  kind: "audio" | "return"; name: string; color: number; volumeDb: number; pan: number; mute: boolean;
+  fx: ImportFx[];
+  sends: { to: number; db: number; pre: boolean }[];
+  clips: { tick: number; blob: string; frames: number; offset: number; name: string; fades: Fades | null }[];
+  auto: ImportLane[];
+};
+export type ImportSpec = {
+  bpm: number | null; sig: [number, number] | null;
+  /** Soft-deletes the project's tracks that hold no clips (a new project's starter tracks). */
+  clearEmpty: boolean;
+  tracks: ImportTrack[];
+  master: { volumeDb: number; auto: ImportLane[] } | null;
+  markers: { tick: number; name: string }[];
+};
+/** One sync message is at most 256 KiB (CD-50); an import commits in pieces below this. */
+const IMPORT_COMMIT_BYTES = 150_000;
 export type Section = { key: string; start: number; end: number; name: string };
 
 export function newId(): string {
@@ -467,6 +493,68 @@ export class Model {
   deleteMarker(id: string) {
     this.markerMap.delete(id);
     this.doc.commit();
+  }
+
+  /**
+   * Writes an imported project: tracks (return tracks as kind "return",
+   * sends as `send:<returnId>` → [db, pre], CD-9), clips, plug-in chains,
+   * automation lanes, markers, and tempo and signature when given. Commits
+   * in pieces below the relay's message cap; the caller makes them one undo
+   * step. Returns the new track ids in `spec.tracks` order.
+   */
+  importProject(spec: ImportSpec): string[] {
+    let pending = 0;
+    const grow = (n: number) => { pending += n; if (pending > IMPORT_COMMIT_BYTES) { this.doc.commit(); pending = 0; } };
+    const points = this.doc.getMap("autoPts");
+    const lane = (nodeId: string, data: LoroMap, l: ImportLane) => {
+      data.set(`auto:${l.target}`, { read: true, ...l.meta });
+      grow(64);
+      for (const [tick, value, sub] of l.points) {
+        points.set(newId(), [`${nodeId}/${l.target}`, Math.max(0, Math.round(tick)), value, sub]);
+        grow(48 + nodeId.length + l.target.length);
+      }
+    };
+    if (spec.clearEmpty) {
+      const used = new Set(this.clips().map((c) => c.span.t));
+      for (const t of this.tracks()) if (!used.has(t.id)) this.trackNode(t.id)?.data.set("deleted", { by: this.user, at: Date.now() });
+    }
+    if (spec.bpm) this.meta.set("bpm", Math.min(999, Math.max(20, spec.bpm)));
+    if (spec.sig) this.meta.set("sig", spec.sig);
+    const ids = spec.tracks.map((t) => {
+      const node = this.tree.createNode();
+      const d = node.data;
+      for (const [k, v] of Object.entries({ kind: t.kind, name: t.name.slice(0, 64), color: t.color, volumeDb: t.volumeDb, pan: t.pan, mute: t.mute })) d.set(k, v);
+      if (t.fx.length) {
+        t.fx.forEach((f, pos) => {
+          const state = f.state && f.state.length <= MAX_FX_STATE ? f.state : null;
+          const m = d.setContainer(`fx:${f.key}`, new LoroMap());
+          for (const [k, v] of Object.entries({ plugin: f.plugin, name: f.name, vendor: f.vendor, format: f.format,
+            bypass: f.bypass, pos, by: f.by, state })) m.set(k, v as never);
+          grow(200 + (state?.length ?? 0));
+        });
+      }
+      grow(200);
+      return { id: node.id, d };
+    });
+    spec.tracks.forEach((t, i) => {
+      const { id, d } = ids[i];
+      for (const s of t.sends) if (ids[s.to]) d.set(`send:${ids[s.to].id}`, [s.db, s.pre]);
+      for (const c of t.clips) {
+        const cid = this.addClip({ track: id, tick: c.tick, blob: c.blob, frames: c.frames, name: c.name, offset: c.offset }, false);
+        if (c.fades) this.clip(cid)!.set("fades", c.fades);
+        grow(300);
+      }
+      for (const l of t.auto) lane(id, d, l);
+    });
+    const masterId = this.masterId();
+    const master = masterId ? this.trackNode(masterId) : undefined;
+    if (spec.master && master) {
+      master.data.set("volumeDb", spec.master.volumeDb);
+      for (const l of spec.master.auto) lane(master.id, master.data, l);
+    }
+    for (const m of spec.markers) { this.markerMap.set(newId(), { tick: Math.max(0, Math.round(m.tick)), name: m.name }); grow(80); }
+    this.doc.commit();
+    return ids.map((x) => x.id);
   }
 
   setTempo(bpm: number) {

@@ -1,0 +1,695 @@
+// Reads a DAWproject file (https://github.com/bitwig/dawproject, MIT) into an
+// import plan for our project model: audio tracks, return tracks, audio clips
+// with fades, volume, pan, mute, sends, volume and pan automation, plug-ins
+// with their settings, markers, tempo and time signature. Everything the MVP
+// can't play (MIDI, the source DAW's own effects, groups, launcher clips...)
+// is listed in the plan's report instead of being dropped silently.
+//
+// Times: DAWproject nests timelines (arrangement lanes, clips, clips inside
+// clips, warp maps) in beats or seconds. We walk the tree carrying, for each
+// timeline, how its local time maps to absolute seconds through the source's
+// tempo map, so every clip lands where it was heard. Our project then uses one
+// tempo (the source's first), and absolute seconds become ticks at that tempo.
+// A clip whose audio doesn't play at its natural speed (warped, or stretched
+// to the tempo) gets a warp map that the media worker renders with
+// Signalsmith Stretch (media.importWarped).
+
+import { BUILTIN_TAGS, PLUGIN_TAGS, auIdFrom, auPresetId, deviceOff, devices, toBase64, vst3Uid, vstPreset } from "./plugins";
+import { kid, kids, parseXml, type El } from "./xml";
+import { Zip, normPath } from "./zip";
+
+export type Unit = "beats" | "seconds";
+
+export type PlanFx = { key: string; plugin: string; name: string; vendor: string; format: string; bypass: boolean; state: string | null };
+/** One automation lane: `target` is "vol", "pan" or "fx:<slot key>:<param id>" (automation.md AUT-3). */
+export type PlanAuto = { target: string; name: string; points: { sec: number; value: number; hold: boolean }[] };
+export type PlanClip = {
+  file: string;
+  name: string;
+  /** Absolute seconds. */
+  start: number;
+  length: number;
+  /** Source seconds at the clip's start. */
+  offset: number;
+  fadeIn: number;
+  fadeOut: number;
+  /** For audio that doesn't play at its natural speed: (seconds from start, source seconds) points. */
+  warp: [number, number][] | null;
+};
+export type PlanTrack = {
+  key: string;
+  kind: "audio" | "return";
+  name: string;
+  color: string | null;
+  volumeDb: number;
+  pan: number;
+  mute: boolean;
+  fx: PlanFx[];
+  clips: PlanClip[];
+  auto: PlanAuto[];
+  sends: { to: string; db: number; pre: boolean }[];
+};
+export type Report = { changed: string[]; skipped: string[] };
+export type Plan = {
+  app: string;
+  bpm: number;
+  sig: [number, number];
+  tracks: PlanTrack[];
+  master: { volumeDb: number; auto: PlanAuto[] };
+  markers: { sec: number; name: string }[];
+  report: Report;
+};
+
+/** Plug-in settings above this many base64 characters stay behind: one sync message is capped at 256 KiB (CD-50). */
+export const MAX_IMPORT_STATE = 180_000;
+/** Return tracks the engine will have (ENG-24). */
+export const MAX_RETURNS = 4;
+const MIN_DB = -200; // -inf (CD-4)
+
+const num = (s: string | undefined): number | undefined => {
+  if (s === undefined || s === "") return undefined;
+  if (s === "inf") return Infinity;
+  if (s === "-inf") return -Infinity;
+  const v = Number(s);
+  return Number.isFinite(v) ? v : undefined;
+};
+const unitOf = (s: string | undefined): Unit | undefined => (s === "beats" || s === "seconds" ? s : undefined);
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+// ---------- Tempo map ----------
+
+type TempoPoint = { beat: number; bpm: number; linear: boolean; sec: number };
+
+/** Beats and seconds through the source's tempo, constant or with automation (hold or linear ramps). */
+export class Tempo {
+  private p: TempoPoint[];
+  constructor(base: number, auto: { beat: number; bpm: number; linear: boolean }[]) {
+    const pts = auto.filter((a) => a.bpm > 0 && Number.isFinite(a.beat)).sort((a, b) => a.beat - b.beat);
+    if (!pts.length) pts.push({ beat: 0, bpm: base, linear: false });
+    this.p = pts.map((a) => ({ ...a, sec: 0 }));
+    for (let i = 1; i < this.p.length; i++) {
+      const a = this.p[i - 1], b = this.p[i];
+      b.sec = a.sec + this.span(a, b, b.beat);
+    }
+    // Shift so that beat 0 is second 0.
+    const zero = this.sec(0);
+    for (const q of this.p) q.sec -= zero;
+  }
+  get constant(): boolean { return this.p.every((q) => q.bpm === this.p[0].bpm); }
+  get first(): number { return this.p[0].bpm; }
+  get changes(): number { return this.p.filter((q, i) => i > 0 && q.bpm !== this.p[i - 1].bpm).length; }
+
+  // Seconds from point a to beat x inside the segment a..b (b may be absent).
+  private span(a: TempoPoint, b: TempoPoint | undefined, x: number): number {
+    if (b && a.linear && b.bpm !== a.bpm) {
+      const k = (b.bpm - a.bpm) / (b.beat - a.beat);
+      return (60 / k) * Math.log((a.bpm + k * (x - a.beat)) / a.bpm);
+    }
+    return (60 * (x - a.beat)) / a.bpm;
+  }
+  private seg(key: "beat" | "sec", v: number): number {
+    let lo = 0, hi = this.p.length - 1;
+    while (lo < hi) { const m = (lo + hi + 1) >> 1; if (this.p[m][key] <= v) lo = m; else hi = m - 1; }
+    return lo;
+  }
+  sec(beat: number): number {
+    const i = this.seg("beat", beat), a = this.p[i];
+    if (beat < a.beat) return a.sec + (60 * (beat - a.beat)) / a.bpm;
+    return a.sec + this.span(a, this.p[i + 1], beat);
+  }
+  beat(sec: number): number {
+    const i = this.seg("sec", sec), a = this.p[i], b = this.p[i + 1];
+    if (sec < a.sec || !(b && a.linear && b.bpm !== a.bpm)) return a.beat + ((sec - a.sec) * a.bpm) / 60;
+    const k = (b.bpm - a.bpm) / (b.beat - a.beat);
+    return a.beat + (a.bpm * (Math.exp((k * (sec - a.sec)) / 60) - 1)) / k;
+  }
+  /** Absolute seconds where beats-to-seconds bends: tempo points, and every quarter beat on ramps. */
+  breaks(): number[] {
+    if (this.constant) return [];
+    const out: number[] = [];
+    this.p.forEach((a, i) => {
+      out.push(a.sec);
+      const b = this.p[i + 1];
+      if (b && a.linear && b.bpm !== a.bpm) for (let x = a.beat + 0.25; x < b.beat; x += 0.25) out.push(this.sec(x));
+    });
+    return out;
+  }
+}
+
+// ---------- Walking the timelines ----------
+
+type Fade = { at: number; len: number; out: boolean };
+type Ctx = {
+  track: string | null;
+  unit: Unit;
+  /** Local time in unit u to absolute seconds, and back. */
+  abs(t: number, u: Unit): number;
+  inv(a: number, u: Unit): number;
+  /** The audible window, absolute seconds. */
+  from: number;
+  to: number;
+  /** Absolute seconds where abs() bends (warp points, tempo changes). */
+  breaks: number[];
+  fades: Fade[];
+  inClip: boolean;
+  name: string;
+};
+
+type RawAuto = { param: string; unit: string | undefined; points: { sec: number; value: number; hold: boolean }[] };
+type Tally = { notes: number; clipAuto: number; video: number; disabled: number; audio: PlanClip[]; auto: RawAuto[] };
+
+type Param = { el: El; channel: El; kind: "vol" | "pan" | "mute" | "send" | "fx" | "other"; device?: El };
+
+export async function readDawproject(file: Blob): Promise<{ plan: Plan; zip: Zip }> {
+  const zip = await Zip.open(file);
+  const entry = zip.find("project.xml");
+  if (!entry) throw new Error("This file has no project.xml, so it isn't a DAWproject file");
+  const project = parseXml(await zip.text(entry));
+  if (project.name !== "Project") throw new Error("project.xml doesn't hold a DAWproject project");
+  const plan = await buildPlan(project, zip);
+  return { plan, zip };
+}
+
+/** Builds the plan from a parsed project.xml; `zip` supplies plug-in settings and tells which audio is inside. */
+export async function buildPlan(project: El, zip: Zip): Promise<Plan> {
+  const report: Report = { changed: [], skipped: [] };
+  const skip = (s: string) => report.skipped.push(s);
+  const change = (s: string) => report.changed.push(s);
+
+  // Every element with an id, for references (alias clips, parameters, channels).
+  const byId = new Map<string, El>();
+  (function index(el: El) {
+    if (el.attrs.id) byId.set(el.attrs.id, el);
+    el.children.forEach(index);
+  })(project);
+
+  const app = kid(project, "Application");
+  const appName = app ? `${app.attrs.name ?? ""} ${app.attrs.version ?? ""}`.trim() : "";
+
+  // ----- Tempo and time signature -----
+  const transport = kid(project, "Transport");
+  const baseBpm = num(kid(transport ?? project, "Tempo")?.attrs.value) ?? 120;
+  const ts = transport && kid(transport, "TimeSignature");
+  const sig: [number, number] = [Math.round(num(ts?.attrs.numerator) ?? 4), Math.round(num(ts?.attrs.denominator) ?? 4)];
+  if (!(sig[0] >= 1 && sig[0] <= 32) || ![1, 2, 4, 8, 16, 32].includes(sig[1])) { sig[0] = 4; sig[1] = 4; }
+  const arrangement = kid(project, "Arrangement");
+  const lanes = arrangement && kid(arrangement, "Lanes");
+  const arrUnit = unitOf(lanes?.attrs.timeUnit) ?? "beats";
+  const tempoAuto = arrangement && kid(arrangement, "TempoAutomation");
+  const tempoPts: { beat: number; bpm: number; linear: boolean }[] = [];
+  if (tempoAuto) {
+    const u = unitOf(tempoAuto.attrs.timeUnit) ?? arrUnit;
+    let lastSec = 0, lastBeat = 0, lastBpm = baseBpm;
+    const pts = kids(tempoAuto, "RealPoint").map((p) => ({ t: num(p.attrs.time), v: num(p.attrs.value), linear: p.attrs.interpolation === "linear" }))
+      .filter((p): p is { t: number; v: number; linear: boolean } => p.t !== undefined && p.v !== undefined && p.v > 0)
+      .sort((a, b) => a.t - b.t);
+    for (const p of pts) {
+      // Points in seconds: count beats as if each tempo held until the next point.
+      const beat = u === "beats" ? p.t : lastBeat + ((p.t - lastSec) * lastBpm) / 60;
+      tempoPts.push({ beat, bpm: p.v, linear: p.linear });
+      lastSec = p.t; lastBeat = beat; lastBpm = p.v;
+    }
+  }
+  const tempo = new Tempo(baseBpm, tempoPts);
+  const bpm = Math.min(999, Math.max(20, tempo.first));
+  if (!tempo.constant) change(`The song has ${plural(tempo.changes, "tempo change")}. The project uses ${+bpm.toFixed(2)} BPM throughout; clips stay where they were heard.`);
+  const sigAuto = arrangement && kid(arrangement, "TimeSignatureAutomation");
+  if (sigAuto && sigAuto.children.length > 1) change(`Time signature changes were left out; the project is in ${sig[0]}/${sig[1]}.`);
+
+  // ----- Structure: tracks, channels, parameters -----
+  type Info = { el: El; channel: El | null; role: string; name: string; group: boolean; depth: number };
+  const infos: Info[] = [];
+  const byChannel = new Map<string, Info>();
+  const params = new Map<string, Param>();
+  const structure = kid(project, "Structure");
+  (function walkStructure(parent: El | undefined, depth: number) {
+    for (const el of parent?.children ?? []) {
+      if (el.name !== "Track" && el.name !== "Channel") continue;
+      const channel = el.name === "Channel" ? el : kid(el, "Channel") ?? null;
+      const children = el.name === "Track" ? kids(el, "Track") : [];
+      const role = channel?.attrs.role ?? "regular";
+      const info: Info = {
+        el, channel, role, depth,
+        name: (el.attrs.name ?? channel?.attrs.name ?? "Track").slice(0, 64),
+        group: children.length > 0 || role === "submix",
+      };
+      infos.push(info);
+      if (channel) {
+        if (channel.attrs.id) byChannel.set(channel.attrs.id, info);
+        const p = (name: string, kind: Param["kind"]) => {
+          const e = kid(channel, name);
+          if (e?.attrs.id) params.set(e.attrs.id, { el: e, channel, kind });
+        };
+        p("Volume", "vol"); p("Pan", "pan"); p("Mute", "mute");
+        for (const s of kids(kid(channel, "Sends") ?? channel, "Send")) {
+          for (const c of s.children) if (c.attrs.id) params.set(c.attrs.id, { el: c, channel, kind: "send" });
+        }
+        for (const d of devices(channel)) {
+          for (const c of kid(d, "Parameters")?.children ?? []) if (c.attrs.id) params.set(c.attrs.id, { el: c, channel, kind: "fx", device: d });
+          for (const c of kids(d, "Enabled")) if (c.attrs.id) params.set(c.attrs.id, { el: c, channel, kind: "other", device: d });
+        }
+      }
+      if (children.length) walkStructure(el, depth + 1);
+    }
+  })(structure, 0);
+  // Tracks are referenced by the Track's id; map them to their info too.
+  const byTrack = new Map<string, Info>();
+  for (const i of infos) if (i.el.attrs.id) byTrack.set(i.el.attrs.id, i);
+  const infoOf = (id: string | null) => (id ? byTrack.get(id) ?? byChannel.get(id) : undefined);
+
+  // ----- Arrangement: clips, notes, automation per track -----
+  const tallies = new Map<Info, Tally>();
+  const tally = (id: string | null): Tally | null => {
+    const info = infoOf(id);
+    if (!info) return null;
+    let t = tallies.get(info);
+    if (!t) tallies.set(info, (t = { notes: 0, clipAuto: 0, video: 0, disabled: 0, audio: [], auto: [] }));
+    return t;
+  };
+  const missing = new Set<string>();
+  const warpedRatios: { track: string | null; ratio: number }[] = [];
+  let launcher = 0;
+
+  const root: Ctx = {
+    track: null, unit: arrUnit,
+    abs: (t, u) => (u === "beats" ? tempo.sec(t) : t),
+    inv: (a, u) => (u === "beats" ? tempo.beat(a) : a),
+    from: -Infinity, to: Infinity, breaks: tempo.breaks(), fades: [], inClip: false, name: "",
+  };
+
+  const CONTENT = new Set(["Timeline", "Lanes", "Notes", "Clips", "ClipSlot", "Markers", "Warps", "Audio", "Video", "Points"]);
+
+  function walk(el: El, parent: Ctx) {
+    let ctx = parent;
+    if (el.attrs.track) ctx = { ...ctx, track: el.attrs.track };
+    const u = unitOf(el.attrs.timeUnit);
+    if (u) ctx = { ...ctx, unit: u };
+    switch (el.name) {
+      case "Lanes":
+      case "Timeline":
+        for (const c of el.children) if (CONTENT.has(c.name)) walk(c, ctx);
+        break;
+      case "Clips":
+        for (const c of kids(el, "Clip")) clip(c, ctx);
+        break;
+      case "Notes": {
+        const t = tally(ctx.track);
+        if (t) t.notes += kids(el, "Note").length;
+        break;
+      }
+      case "Audio":
+        audio(el, ctx);
+        break;
+      case "Warps":
+        warps(el, ctx);
+        break;
+      case "Points":
+        if (ctx.inClip) { const t = tally(ctx.track); if (t) t.clipAuto++; }
+        else automation(el, ctx);
+        break;
+      case "Video": {
+        const t = tally(ctx.track);
+        if (t) t.video++;
+        break;
+      }
+      case "ClipSlot":
+        launcher++;
+        break;
+    }
+  }
+
+  function clip(c: El, ctx: Ctx) {
+    if (c.attrs.enable === "false") { const t = tally(ctx.track); if (t) t.disabled++; return; }
+    const T = num(c.attrs.time) ?? 0;
+    const P = num(c.attrs.playStart) ?? 0;
+    const playStop = num(c.attrs.playStop);
+    const U = unitOf(c.attrs.contentTimeUnit) ?? ctx.unit;
+    const S = ctx.abs(T, ctx.unit);
+    const Sb = tempo.beat(S);
+    // Offsets from the clip's start, in either unit, to absolute seconds and back.
+    const base = (d: number, u: Unit) => (u === "seconds" ? S + d : tempo.sec(Sb + d));
+    const binv = (a: number, u: Unit) => (u === "seconds" ? a - S : tempo.beat(a) - Sb);
+    const dur = num(c.attrs.duration);
+    const E = dur !== undefined ? ctx.abs(T + dur, ctx.unit) : playStop !== undefined ? base(playStop - P, U) : Infinity;
+
+    const fu = unitOf(c.attrs.fadeTimeUnit) ?? ctx.unit;
+    const fadeLen = (v: number | undefined, at: number) => {
+      const x = Math.abs(v ?? 0);
+      return fu === "seconds" ? x : Math.abs(tempo.sec(tempo.beat(at) + x) - at);
+    };
+    const fi = num(c.attrs.fadeInTime) ?? 0;
+    const fiSec = fadeLen(fi, S);
+    const foSec = fadeLen(num(c.attrs.fadeOutTime), E);
+    // A negative fade-in makes the clip start that much earlier (a crossfade).
+    const startWin = fi < 0 ? S - fiSec : S;
+
+    let content: El | undefined = c.children.find((k) => CONTENT.has(k.name));
+    if (!content && c.attrs.reference) content = byId.get(c.attrs.reference);
+    if (!content) return;
+
+    const Ls = num(c.attrs.loopStart), Le = num(c.attrs.loopEnd);
+    const segs: { cs: number; ce: number; d0: number }[] = [];
+    if (Ls !== undefined && Le !== undefined && Le > Ls) {
+      if (P < Le) segs.push({ cs: P, ce: Le, d0: 0 });
+      let d = Math.max(0, Le - P);
+      for (let k = 0; k < 10000 && base(d, U) < E - 1e-9; k++, d += Le - Ls) segs.push({ cs: Ls, ce: Le, d0: d });
+    } else {
+      segs.push({ cs: P, ce: playStop ?? Infinity, d0: 0 });
+    }
+    segs.forEach((g, k) => {
+      const from = Math.max(ctx.from, k === 0 ? startWin : base(g.d0, U));
+      const to = Math.min(ctx.to, E, Number.isFinite(g.ce) ? base(g.d0 + g.ce - g.cs, U) : Infinity);
+      if (!(to > from + 1e-6)) return;
+      const fades = [...ctx.fades, { at: E, len: foSec, out: true }];
+      if (k === 0) fades.push({ at: startWin, len: fiSec, out: false });
+      walk(content!, {
+        ...ctx, unit: U, from, to, fades, inClip: true,
+        name: c.attrs.name || ctx.name,
+        abs: (t, u) => base(t - g.cs + g.d0, u),
+        inv: (a, u) => binv(a, u) - g.d0 + g.cs,
+      });
+    });
+  }
+
+  function warps(w: El, ctx: Ctx) {
+    const outer = unitOf(w.attrs.timeUnit) ?? ctx.unit;
+    const inner = unitOf(w.attrs.contentTimeUnit) ?? "seconds";
+    const pts = kids(w, "Warp")
+      .map((p) => ({ t: num(p.attrs.time), c: num(p.attrs.contentTime) }))
+      .filter((p): p is { t: number; c: number } => p.t !== undefined && p.c !== undefined)
+      .sort((a, b) => a.t - b.t);
+    const content = w.children.filter((k) => CONTENT.has(k.name));
+    if (pts.length < 2) {
+      // Not a usable map: one point is an offset, none plays the content as is.
+      const off = pts[0] ? pts[0].t - pts[0].c : 0;
+      for (const k of content) walk(k, { ...ctx, unit: inner, abs: (t, u) => ctx.abs(t + off, u), inv: (a, u) => ctx.inv(a, u) - off });
+      return;
+    }
+    // Piecewise linear both ways, extended past the ends by the end segments.
+    const lerp = (x: number, xs: number[], ys: number[]) => {
+      let i = 1;
+      while (i < xs.length - 1 && xs[i] < x) i++;
+      const x0 = xs[i - 1], x1 = xs[i];
+      return x1 === x0 ? ys[i] : ys[i - 1] + ((x - x0) * (ys[i] - ys[i - 1])) / (x1 - x0);
+    };
+    const ts = pts.map((p) => p.t), cs = pts.map((p) => p.c);
+    const toOuter = (c: number) => lerp(c, cs, ts);
+    const toInner = (t: number) => lerp(t, ts, cs);
+    const breaks = [...ctx.breaks, ...ts.map((t) => ctx.abs(t, outer))];
+    for (const k of content) {
+      walk(k, {
+        ...ctx, unit: inner, breaks,
+        abs: (c) => ctx.abs(toOuter(c), outer),
+        inv: (a) => toInner(ctx.inv(a, outer)),
+      });
+    }
+  }
+
+  function audio(a: El, ctx: Ctx) {
+    const t = tally(ctx.track);
+    const f = kid(a, "File");
+    if (!t || !f?.attrs.path) return;
+    const path = normPath(f.attrs.path);
+    const duration = num(a.attrs.duration) ?? Infinity;
+    const from = Math.max(ctx.from, ctx.abs(0, "seconds"));
+    const to = Math.min(ctx.to, ctx.abs(duration, "seconds"));
+    if (!(to - from > 0.001) || !Number.isFinite(from) || !Number.isFinite(to)) return;
+    if (f.attrs.external === "true" || !zip.find(path)) { missing.add(f.attrs.path); return; }
+
+    const src0 = ctx.inv(from, "seconds"), src1 = ctx.inv(to, "seconds");
+    const inside = [...new Set(ctx.breaks.filter((b) => b > from + 1e-6 && b < to - 1e-6))].sort((x, y) => x - y);
+    const ratio = (src1 - src0) / (to - from);
+    const straight = Math.abs(ratio - 1) < 0.001 && [...inside, (from + to) / 2].every((b) => Math.abs(ctx.inv(b, "seconds") - (src0 + b - from)) < 0.0005);
+    let warp: [number, number][] | null = null;
+    if (!straight) {
+      warp = [];
+      for (const b of [from, ...inside, to]) {
+        const p: [number, number] = [b - from, Math.min(duration, Math.max(0, ctx.inv(b, "seconds")))];
+        if (!warp.length || p[0] > warp[warp.length - 1][0] + 1e-6) warp.push(p);
+      }
+      warpedRatios.push({ track: ctx.track, ratio });
+    }
+    const fade = (out: boolean, at: number) => Math.max(0, ...ctx.fades.filter((x) => x.out === out && Math.abs(x.at - at) < 0.002).map((x) => x.len));
+    const base = path.split("/").pop()!.replace(/\.[^.]+$/, "");
+    t.audio.push({
+      file: path, name: (ctx.name || base).slice(0, 64), start: from, length: to - from, offset: src0,
+      fadeIn: Math.min(fade(false, from), to - from), fadeOut: Math.min(fade(true, to), to - from), warp,
+    });
+  }
+
+  function automation(points: El, ctx: Ctx) {
+    const target = kid(points, "Target");
+    const t = tally(ctx.track);
+    if (!target?.attrs.parameter) {
+      if (target?.attrs.expression && t) t.clipAuto++; // MIDI expression lanes go with the MIDI
+      return;
+    }
+    const p = params.get(target.attrs.parameter);
+    const owner = tally(p?.channel.attrs.id ?? null) ?? t;
+    if (!p || !owner) return;
+    const out: RawAuto = { param: target.attrs.parameter, unit: points.attrs.unit, points: [] };
+    for (const e of points.children) {
+      const time = num(e.attrs.time), value = num(e.attrs.value) ?? (e.attrs.value === "true" ? 1 : e.attrs.value === "false" ? 0 : undefined);
+      if (time === undefined || value === undefined) continue;
+      out.points.push({ sec: ctx.abs(time, ctx.unit), value, hold: e.attrs.interpolation !== "linear" });
+    }
+    out.points.sort((x, y) => x.sec - y.sec);
+    if (out.points.length) owner.auto.push(out);
+  }
+
+  if (lanes) walk(lanes, root);
+  for (const c of arrangement?.children ?? []) if (c.name !== "Lanes" && c.name !== "Markers" && CONTENT.has(c.name) && c !== tempoAuto && c !== sigAuto) walk(c, root);
+  const scenes = kid(project, "Scenes");
+  launcher += scenes ? kids(scenes, "Scene").length : 0;
+
+  // ----- Markers -----
+  const markers: Plan["markers"] = [];
+  const mk = arrangement && kid(arrangement, "Markers");
+  if (mk) {
+    const u = unitOf(mk.attrs.timeUnit) ?? arrUnit;
+    for (const m of kids(mk, "Marker")) {
+      const time = num(m.attrs.time);
+      if (time !== undefined) markers.push({ sec: root.abs(time, u), name: (m.attrs.name || "Marker").slice(0, 64) });
+    }
+  }
+
+  // ----- Values -----
+  const toDb = (v: number, unit: string | undefined, el: El): number => {
+    let x = v;
+    let u = unit ?? el.attrs.unit;
+    if (u === "normalized" && el.attrs.unit && el.attrs.unit !== "normalized") {
+      const lo = num(el.attrs.min) ?? 0, hi = num(el.attrs.max) ?? 1;
+      x = lo + v * (hi - lo);
+      u = el.attrs.unit;
+    }
+    const db = u === "decibel" ? x : x <= 0 ? -Infinity : 20 * Math.log10(x); // linear gain otherwise
+    return Math.min(6, Math.max(MIN_DB, db));
+  };
+  const toPan = (v: number, unit: string | undefined, el: El): number => {
+    const u = unit ?? el.attrs.unit;
+    let lo = num(el.attrs.min), hi = num(el.attrs.max);
+    if (u === "normalized") { lo = 0; hi = 1; }
+    else if (u === "percent" && (lo === undefined || hi === undefined)) { lo = -100; hi = 100; }
+    if (lo === undefined || hi === undefined || hi <= lo) { lo = -1; hi = 1; }
+    return Math.min(1, Math.max(-1, ((v - lo) / (hi - lo)) * 2 - 1));
+  };
+  const toNorm = (v: number, unit: string | undefined, el: El): number => {
+    if ((unit ?? el.attrs.unit) === "normalized") return Math.min(1, Math.max(0, v));
+    const lo = num(el.attrs.min) ?? 0, hi = num(el.attrs.max) ?? 1;
+    return hi > lo ? Math.min(1, Math.max(0, (v - lo) / (hi - lo))) : 0;
+  };
+  const value = (ch: El | null, name: string) => (ch ? kid(ch, name) : undefined);
+  const volOf = (ch: El | null) => {
+    const e = value(ch, "Volume");
+    const v = num(e?.attrs.value);
+    return e && v !== undefined ? toDb(v, undefined, e) : 0;
+  };
+  const panOf = (ch: El | null) => {
+    const e = value(ch, "Pan");
+    const v = num(e?.attrs.value);
+    return e && v !== undefined ? toPan(v, undefined, e) : 0;
+  };
+  const muteOf = (ch: El | null) => value(ch, "Mute")?.attrs.value === "true";
+
+  // Groups we fold away: the chain of submix channels between a channel and the master.
+  const groupsAbove = (info: Info): Info[] => {
+    const out: Info[] = [];
+    for (let dest = info.channel?.attrs.destination, k = 0; dest && k < 32; k++) {
+      const g = byChannel.get(dest);
+      if (!g || g.role === "master" || g.role === "effect" || !g.group) break;
+      out.push(g);
+      dest = g.channel?.attrs.destination;
+    }
+    return out;
+  };
+
+  // ----- Plug-ins -----
+  const slotOf = new Map<El, string>();
+  let slotN = 0;
+  const newKey = () => `dp${Date.now().toString(36)}${(slotN++).toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+  async function plugins(info: Info): Promise<PlanFx[]> {
+    const out: PlanFx[] = [];
+    const left: string[] = [];
+    for (const d of info.channel ? devices(info.channel) : []) {
+      const name = (d.attrs.deviceName || d.attrs.name || d.name).slice(0, 64);
+      const role = d.attrs.deviceRole ?? "audioFX";
+      if ((BUILTIN_TAGS as readonly string[]).includes(d.name)) { left.push(name); continue; }
+      if (!(PLUGIN_TAGS as readonly string[]).includes(d.name)) continue;
+      if (role !== "audioFX") { left.push(`${name} (${role === "instrument" ? "instrument" : "MIDI effect"})`); continue; }
+      const statePath = kid(d, "State")?.attrs.path;
+      const stateEntry = statePath ? zip.find(statePath) : undefined;
+      const bytes = stateEntry ? new Uint8Array(await (await zip.read(stateEntry)).arrayBuffer()) : null;
+      let plugin: string | null = null, format = "", state: Uint8Array | null = null;
+      if (d.name === "Vst3Plugin") {
+        format = "VST3";
+        const preset = bytes ? vstPreset(bytes) : null;
+        const uid = preset?.uid ?? vst3Uid(d.attrs.deviceID ?? "");
+        plugin = uid ? `VST3:${uid}` : null;
+        state = preset?.blob ?? null;
+        if (bytes && !preset) change(`${info.name}: the settings of ${name} weren't readable; it loads with its defaults.`);
+      } else if (d.name === "AuPlugin") {
+        format = "AU";
+        plugin = (bytes && auPresetId(bytes)) || auIdFrom(d.attrs.deviceID ?? "");
+        state = bytes;
+      } else {
+        format = d.name === "ClapPlugin" ? "CLAP" : "VST2";
+        plugin = d.attrs.deviceID ? `${format}:${d.attrs.deviceID}` : null;
+        state = bytes;
+        if (plugin) change(`${info.name}: ${name} is a ${format} plug-in. It's kept with its settings but stays off until DAW Bridge hosts ${format}.`);
+      }
+      if (!plugin) { left.push(`${name} (no plug-in id)`); continue; }
+      let b64 = state ? toBase64(state) : null;
+      if (b64 && b64.length > MAX_IMPORT_STATE) {
+        change(`${info.name}: the settings of ${name} are too large to sync (${Math.round(state!.length / 1024)} KB); it loads with its defaults.`);
+        b64 = null;
+      }
+      const key = newKey();
+      slotOf.set(d, key);
+      out.push({ key, plugin, name, vendor: (d.attrs.deviceVendor ?? "").slice(0, 64), format, bypass: deviceOff(d), state: b64 });
+    }
+    if (left.length) skip(`${info.name}: ${left.join(", ")} (the source DAW's own devices and instruments don't come across)`);
+    return out;
+  }
+
+  // ----- Automation lanes for one channel -----
+  const MAX_POINTS = 10_000; // per lane (AUT-14)
+  function lanesFor(info: Info, raw: RawAuto[], master = false): PlanAuto[] {
+    const out: PlanAuto[] = [];
+    const dropped = new Set<string>();
+    for (const r of raw) {
+      const p = params.get(r.param)!;
+      let lane: PlanAuto | null = null;
+      if (p.kind === "vol") lane = { target: "vol", name: "Volume", points: r.points.map((q) => ({ ...q, value: toDb(q.value, r.unit, p.el) })) };
+      else if (p.kind === "pan" && !master) lane = { target: "pan", name: "Pan", points: r.points.map((q) => ({ ...q, value: toPan(q.value, r.unit, p.el) })) };
+      else if (p.kind === "fx" && p.device && slotOf.has(p.device) && p.el.attrs.parameterID !== undefined) {
+        lane = {
+          target: `fx:${slotOf.get(p.device)}:${p.el.attrs.parameterID}`, name: (p.el.attrs.name || `Parameter ${p.el.attrs.parameterID}`).slice(0, 64),
+          points: r.points.map((q) => ({ ...q, value: toNorm(q.value, r.unit, p.el) })),
+        };
+      } else {
+        dropped.add(p.kind === "mute" ? "mute" : p.kind === "send" ? "send levels" : p.kind === "fx" ? "device parameters" : p.kind);
+      }
+      if (!lane) continue;
+      if (lane.points.length > MAX_POINTS) {
+        const step = Math.ceil(lane.points.length / MAX_POINTS);
+        lane.points = lane.points.filter((_, i) => i % step === 0 || i === lane!.points.length - 1);
+        change(`${info.name}: ${lane.name} automation thinned to ${lane.points.length} points (limit ${MAX_POINTS}).`);
+      }
+      out.push(lane);
+    }
+    if (dropped.size) skip(`${info.name}: automation of ${[...dropped].join(", ")}`);
+    return out;
+  }
+
+  // ----- Tracks -----
+  const tracks: PlanTrack[] = [];
+  const master = { volumeDb: 0, auto: [] as PlanAuto[] };
+  const returnKey = new Map<string, string>(); // channel id -> plan key
+  const planOf = new Map<Info, PlanTrack>();
+  const midi: string[] = [];
+  let returns = 0;
+
+  for (const info of infos) {
+    const t = tallies.get(info);
+    if (info.role === "master") {
+      master.volumeDb = volOf(info.channel);
+      master.auto = lanesFor(info, t?.auto ?? [], true);
+      const fx = info.channel ? devices(info.channel) : [];
+      if (fx.length) skip(`Master: ${fx.map((d) => d.attrs.deviceName || d.attrs.name || d.name).join(", ")} (no plug-ins on the master yet)`);
+      if (panOf(info.channel) !== 0) change("Master pan was left out (the master has no pan).");
+      continue;
+    }
+    if (info.role === "vca") { skip(`${info.name}: VCA fader`); continue; }
+    if (info.group) {
+      const fx = info.channel ? devices(info.channel) : [];
+      const extras = [fx.length ? plural(fx.length, "plug-in") : "", t?.auto.length ? "automation" : "", panOf(info.channel) ? "pan" : ""].filter(Boolean);
+      if (t?.audio.length) skip(`${info.name}: ${plural(t.audio.length, "clip")} on a group track`);
+      change(`Group "${info.name}" was flattened: its tracks come in as plain tracks with its volume${muteOf(info.channel) ? " and mute" : ""} folded in${extras.length ? `; its ${extras.join(", ")} didn't come across` : ""}.`);
+      continue;
+    }
+    const isReturn = info.role === "effect";
+    const audioClips = t?.audio ?? [];
+    const content = info.el.attrs.contentType ?? "";
+    if (!isReturn && !audioClips.length && (t?.notes || (content && !content.includes("audio")))) {
+      const inst = info.channel ? devices(info.channel).filter((d) => d.attrs.deviceRole === "instrument").map((d) => d.attrs.deviceName || d.attrs.name).filter(Boolean) : [];
+      midi.push(`${info.name} (${plural(t?.notes ?? 0, "note")}${inst.length ? `, ${inst.join(", ")}` : ""})`);
+      continue;
+    }
+    if (isReturn && returns >= MAX_RETURNS) { skip(`${info.name}: return track (up to ${MAX_RETURNS} returns)`); continue; }
+    const groups = groupsAbove(info);
+    const key = newKey();
+    const plan: PlanTrack = {
+      key, kind: isReturn ? "return" : "audio", name: info.name, color: info.el.attrs.color ?? info.channel?.attrs.color ?? null,
+      volumeDb: Math.min(6, Math.max(MIN_DB, volOf(info.channel) + groups.reduce((s, g) => s + volOf(g.channel), 0))),
+      pan: panOf(info.channel),
+      mute: muteOf(info.channel) || groups.some((g) => muteOf(g.channel)),
+      fx: await plugins(info), clips: isReturn ? [] : audioClips, auto: [], sends: [],
+    };
+    plan.auto = lanesFor(info, t?.auto ?? []);
+    if (isReturn) {
+      returns++;
+      if (info.channel?.attrs.id) returnKey.set(info.channel.attrs.id, key);
+      if (audioClips.length) skip(`${info.name}: ${plural(audioClips.length, "clip")} on a return track`);
+    }
+    if (t?.notes && audioClips.length) skip(`${info.name}: ${plural(t.notes, "MIDI note")}`);
+    if (t?.clipAuto) skip(`${info.name}: ${plural(t.clipAuto, "clip automation lane")}`);
+    if (t?.video) skip(`${info.name}: video`);
+    if (t?.disabled) skip(`${info.name}: ${plural(t.disabled, "disabled clip")}`);
+    tracks.push(plan);
+    planOf.set(info, plan);
+  }
+
+  // Sends, once every return has its key.
+  for (const info of infos) {
+    const plan = planOf.get(info);
+    if (!plan || !info.channel) continue;
+    for (const s of kids(kid(info.channel, "Sends") ?? info.channel, "Send")) {
+      if (kid(s, "Enable")?.attrs.value === "false") continue;
+      const to = s.attrs.destination ? returnKey.get(s.attrs.destination) : undefined;
+      const vol = kid(s, "Volume");
+      const v = num(vol?.attrs.value);
+      if (!to || !vol || v === undefined) continue;
+      const db = toDb(v, undefined, vol);
+      if (db <= MIN_DB) continue;
+      plan.sends.push({ to, db, pre: s.attrs.type === "pre" });
+    }
+  }
+  if (tracks.some((p) => p.sends.length) || returns) change("Sends and return tracks are saved with the project; they play once the mixer has sends.");
+  if (tracks.some((p) => p.auto.length) || master.auto.length) change("Automation is saved with the project; it plays once automation lands in the engine.");
+
+  if (midi.length) skip(`MIDI tracks: ${midi.join("; ")}. Bounce them to audio in the source DAW and import again.`);
+  if (missing.size) skip(`Audio stored outside the file: ${[...missing].map((m) => m.split(/[\\/]/).pop()).join(", ")}. Export with "include audio" or import those files separately.`);
+  if (launcher) skip(`Clip launcher (${plural(launcher, "slot or scene", "slots and scenes")})`);
+  const warpedBy = new Map<string, number[]>();
+  for (const w of warpedRatios) {
+    const n = infoOf(w.track)?.name ?? "Track";
+    warpedBy.set(n, [...(warpedBy.get(n) ?? []), w.ratio]);
+  }
+  for (const [n, rs] of warpedBy) {
+    const pct = rs.map((r) => Math.round(100 * r));
+    const lo = Math.min(...pct), hi = Math.max(...pct);
+    change(`${n}: ${plural(rs.length, "stretched clip")} rendered at ${lo === hi ? `${lo}%` : `${lo}-${hi}%`} speed with the pitch kept; they don't re-stretch if the tempo changes.`);
+  }
+
+  return { app: appName, bpm, sig, tracks, master, markers, report };
+}

@@ -78,8 +78,8 @@ export function Toolbar() {
         {!collab.preview && <Push id="share" primary onPress={() => collab.openShare()}>Share</Push>}
       </>}
       <Tip text="Export (Shift+Cmd+E)"><Push id="export" onPress={act.exportDialog}>Export…</Push></Tip>
-      <Push id="import" onPress={() => file.current?.click()}>Import Audio…</Push>
-      <input ref={file} id="file" type="file" accept="audio/*,.wav,.aif,.aiff,.flac,.mp3,.ogg,.m4a" multiple hidden
+      <Tip text="Audio files, or a whole song from another DAW as a .dawproject file"><Push id="import" onPress={() => file.current?.click()}>Import…</Push></Tip>
+      <input ref={file} id="file" type="file" accept="audio/*,.wav,.aif,.aiff,.flac,.mp3,.ogg,.m4a,.dawproject" multiple hidden
         onChange={(e) => { act.importFiles(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
     </header>
   );

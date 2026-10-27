@@ -12,6 +12,7 @@ import type { Media } from "../media";
 import type { Model, Span, Track } from "../model";
 import type { Collab } from "../collab";
 import type { ExportContext } from "../export";
+import type { ImportReport } from "../dawproject/apply";
 import type { Command } from "../keys";
 
 export type Presence = {
@@ -80,6 +81,8 @@ export type Ctx = {
   toast: (text: string) => void;
   toasts: { listen(f: (text: string) => void): () => void };
   exporting: () => ExportContext | null;
+  /** The last DAWproject import's report while its sheet is open. */
+  importReport: () => ImportReport | null;
   commands: Command[];
   act: {
     play(): void; stop(): void; record(): void; toggleLoop(): void; toggleClock(): void;
@@ -94,6 +97,7 @@ export type Ctx = {
     useTake(track: string, section: string, lane: string): void;
     clipGain(db: number): void;
     closeExport(): void;
+    closeImportReport(): void;
     trackMenu(track: string, x: number, y: number): void;
     /** Moves a track before another one, or to the end (null). */
     moveTrack(track: string, before: string | null): void;
