@@ -1,21 +1,19 @@
-// Track View (Detail View, Leo 2026-10-27): the selected track's settings on
-// the left and its plug-in chain as cards, signal flowing left to right, as
-// Live's device view. Togeda Bridge runs the plug-ins; without it, or without a
-// plug-in on this Mac, a card is read-only and says the track plays without
-// it (rendered copies for collaborators come later: bridge/conflicts.md).
+// Track View (Detail View, Leo 2026-10-27): the selected track's plug-in chain
+// as cards, signal flowing left to right, as Live's device view. Name, colour,
+// volume, pan, sends and mute live in the track header, its right-click menu
+// and the Mixer (Leo 16:41: no settings column here). Togeda Bridge runs the
+// plug-ins; without it, or without a plug-in on this Mac, a card is read-only
+// and says the track plays without it (rendered copies for collaborators come
+// later: bridge/conflicts.md).
 
-import { useRef, useState } from "react";
-import { Button, Menu, MenuItem, MenuTrigger, Popover } from "react-aria-components";
-import { Checkbox, cx, fieldClass, Push } from "../../ui/kit";
-import { TRACK } from "../../palette";
+import { useRef, useState, type ReactNode } from "react";
+import { Button, Dialog, DialogTrigger, Menu, MenuItem, MenuTrigger, Popover } from "react-aria-components";
+import { cx, fieldClass, Push } from "../../ui/kit";
 import type { Param, SlotStatus } from "../bridge/client";
 import type { FxSlot, Track } from "../model";
-import { fmtPan } from "../values";
-import { Pan, Volume } from "./Controls";
 import { Knob } from "./Knob";
 import { FxPicture } from "./FxPicture";
 import { kindOf, picture, shortName } from "./pluginPicture";
-import { Sends } from "./Sends";
 import { useApp } from "./ctx";
 import { Icon } from "../../ui/Icon";
 import { DRAG } from "../browser";
@@ -25,36 +23,14 @@ const STATUS: Record<string, string> = {
   missing: "Not installed on this Mac",
   limit: "Too many plug-ins",
 };
-const label = "text-text2 text-right whitespace-nowrap";
-const head = "text-[11px] font-medium text-text2";
+const dot = (on: boolean, warn = false) => <span className={cx("size-[7px] rounded-full flex-none", warn ? "bg-yellow" : on ? "bg-green" : "bg-text3")} />;
 
-/** The header's right side in Track View: Togeda Bridge's state and what to do about it. */
+/** Togeda Bridge's state and what to do about it: the Track View header and Places. */
 export function BridgeStatus() {
-  const { bridge: b, canEdit, fxPanel } = useApp();
+  const { bridge: b } = useApp();
   const [code, setCode] = useState("");
-  const dot = (on: boolean) => <span className={cx("size-[7px] rounded-full flex-none", on ? "bg-green" : "bg-text3")} />;
   const pair = () => { if (code.replace(/\D/g, "").length === 6) void b.pair(code); };
-  if (b.state === "ready") {
-    return (
-      <span className="flex items-center gap-2 text-[12px] text-text2">
-        {dot(true)}Togeda Bridge {b.version} · {b.plugins.length} plug-ins{b.scanning ? ", looking for more…" : ""}{b.url.startsWith("wss") ? "" : " · unencrypted"}
-        <MenuTrigger>
-          <Button aria-label="Togeda Bridge" className="h-ctl-sm w-6 rounded-[5px] grid place-items-center hover:bg-ctl"><Dots /></Button>
-          <Popover className="min-w-[200px] p-[5px] rounded-lg bg-sheet outline-none shadow-[0_10px_30px_rgba(0,0,0,0.55),inset_0_0_0_1px_rgba(255,255,255,0.1)]">
-            <Menu className="outline-none" onAction={(k) => {
-              if (k === "rescan") b.rescan();
-              if (k === "disconnect") b.disconnect();
-              if (k === "bench") fxPanel.bench();
-            }}>
-              <MenuItem id="rescan" className={menuItem}>Rescan Plug-ins</MenuItem>
-              {canEdit() && <MenuItem id="bench" className={menuItem}>Run 8 × 2 Test</MenuItem>}
-              <MenuItem id="disconnect" className={menuItem}>Disconnect</MenuItem>
-            </Menu>
-          </Popover>
-        </MenuTrigger>
-      </span>
-    );
-  }
+  if (b.state === "ready") return <BridgeMenu />;
   if (b.state === "connecting") return <span className="flex items-center gap-2 text-[12px] text-text2">{dot(false)}Looking for Togeda Bridge…</span>;
   if (b.state === "pairing") {
     return (
@@ -76,59 +52,57 @@ export function BridgeStatus() {
   );
 }
 
+/** A button that opens the bridge's numbers in full, written out (Leo
+ *  2026-10-27: not in the Track View). Dropouts show on the button itself. */
+function BridgeMenu() {
+  const { bridge: b, canEdit, fxPanel } = useApp();
+  const s = b.stats();
+  const warn = !!s && s.dropouts > 0;
+  const ms = (v: number) => `${v.toFixed(1)} ms`;
+  const row = (k: string, v: ReactNode) => <><dt className="text-text2 whitespace-nowrap">{k}</dt><dd className="m-0 tabular-nums">{v}</dd></>;
+  return (
+    <DialogTrigger>
+      <Button data-fx="bridge" className={cx("h-ctl-sm px-2 flex-none flex items-center gap-1.5 text-[12px] whitespace-nowrap rounded-[2px] outline-none bg-ctl data-hovered:bg-sel data-pressed:bg-sel data-focus-visible:outline-2 data-focus-visible:outline-accent",
+        warn ? "text-yellow" : "text-text")}>
+        {dot(true, warn)}Togeda Bridge{warn && ` · ${s.dropouts} dropout${s.dropouts === 1 ? "" : "s"}`}<Icon name="chevron" />
+      </Button>
+      <Popover placement="bottom end" offset={6} containerPadding={8}
+        className="w-[300px] rounded-[2px] bg-sheet text-text text-[12px] leading-[1.35] outline-none shadow-[0_10px_30px_rgba(0,0,0,0.55),inset_0_0_0_1px_rgba(255,255,255,0.1)]">
+        <Dialog id="bridge-menu" aria-label="Togeda Bridge" className="outline-none p-3.5 flex flex-col gap-3">
+          {({ close }) => <>
+            <div className="flex items-center gap-2 text-[13px] font-medium">{dot(true, warn)}Togeda Bridge {b.version} · connected</div>
+            <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+              {row("Plug-ins", <>{b.plugins.length} found{b.scanning && <span className="text-text3"> (looking for more…)</span>}</>)}
+              {!b.url.startsWith("wss") && row("Connection", "Unencrypted, on this computer")}
+              {s ? <>
+                {row("Round trip", <>{ms(s.rtt50)} <span className="text-text3">(p95 {s.rtt95.toFixed(1)}, max {s.rttMax.toFixed(1)})</span></>)}
+                {row("Dropouts", `${s.dropouts} while playing, ${s.warmup} at start`)}
+                {s.ahead !== null && row("Headroom", `${s.ahead.toFixed(0)} ms ahead of playback`)}
+                {s.cpu !== null && row("Bridge CPU", `${s.cpu.toFixed(0)}% of one core`)}
+                {s.load !== null && row("Plug-in load", `${(s.load * 100).toFixed(1)}% of real time, ${s.chains} track${s.chains === 1 ? "" : "s"}`)}
+                {row("Traffic", `${s.outMBs.toFixed(1)} MB/s out, ${s.backMBs.toFixed(1)} MB/s back`)}
+              </> : row("Numbers", "Show while tracks with plug-ins play")}
+            </dl>
+            <p className="m-0 text-text3">Collaborators without Togeda Bridge or these plug-ins hear tracks without them for now.</p>
+            <div className="flex flex-wrap gap-1.5 border-t border-white/10 pt-2.5">
+              <Push small onPress={() => { b.rescan(); close(); }}>Rescan Plug-ins</Push>
+              {canEdit() && <Push small onPress={() => { fxPanel.bench(); close(); }}>Run 8 × 2 Test</Push>}
+              <Push small onPress={() => { b.disconnect(); close(); }}>Disconnect</Push>
+            </div>
+          </>}
+        </Dialog>
+      </Popover>
+    </DialogTrigger>
+  );
+}
+
 const menuItem = "flex items-center text-text text-[13px] px-2.5 py-[3px] rounded outline-none cursor-default data-focused:bg-accent data-focused:text-white data-disabled:text-text3";
 const Dots = () => <Icon name="dots" />;
 
 export function TrackView({ t }: { t: Track }) {
   return (
     <div className="flex-1 min-h-0 flex">
-      <TrackProps t={t} />
       <Chain t={t} />
-    </div>
-  );
-}
-
-function TrackProps({ t }: { t: Track }) {
-  const { st, act, model, canEdit, bridge } = useApp();
-  const [name, setName] = useState<string | null>(null);
-  const db = st.liveVol.get(t.id) ?? t.volumeDb;
-  const pan = st.livePan.get(t.id) ?? t.pan;
-  const edit = canEdit();
-  const commitName = () => { const v = name?.trim(); if (v && v !== t.name) act.rename(t.id, v.slice(0, 64)); setName(null); };
-  const note = !t.fx.length ? "Add a plug-in: Togeda Bridge runs it on this computer."
-    : bridge.state !== "ready" ? "The track plays without its plug-ins here. Volume, pan and mute still work. Connect Togeda Bridge to hear and change them."
-    : "Collaborators without Togeda Bridge or these plug-ins hear the track without them for now.";
-  return (
-    <div className="w-[264px] flex-none px-3.5 py-3 border-r border-line flex flex-col gap-2.5 overflow-y-auto">
-      <span className={head}>Track</span>
-      <div className="grid grid-cols-[62px_minmax(0,1fr)] gap-2 items-center text-[12px]">
-        <label htmlFor="track-name" className={label}>Name</label>
-        <input id="track-name" value={name ?? t.name} disabled={!edit} className={cx(fieldClass, "h-ctl-sm text-[12px] px-2 rounded-[5px]")}
-          onChange={(e) => setName(e.target.value)} onBlur={commitName}
-          onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") (e.target as HTMLInputElement).blur(); if (e.key === "Escape") setName(null); }} />
-        <span className={label}>Colour</span>
-        <span className="flex flex-wrap gap-[5px]" role="group" aria-label="Track colour">
-          {TRACK.map((c, i) => (
-            <Button key={c} aria-label={`Colour ${i + 1}`} aria-pressed={((t.color % 12) + 12) % 12 === i} isDisabled={!edit}
-              className={cx("size-4 rounded-[4px] p-0 outline-none data-focus-visible:outline-2 data-focus-visible:outline-accent",
-                ((t.color % 12) + 12) % 12 === i && "shadow-[0_0_0_2px_var(--color-lane),0_0_0_3px_#fff]")}
-              style={{ background: c }} onPress={() => model.setTrack(t.id, { color: i })} />
-          ))}
-        </span>
-        <span className={label}>Volume</span>
-        <span className="flex items-center gap-2"><Volume id={t.id} db={db} /><span className="w-[60px] flex-none text-right tabular-nums whitespace-nowrap">{db <= -70 ? "−∞ dB" : `${db.toFixed(1).replace("-", "−")} dB`}</span></span>
-        <span className={label}>Pan</span>
-        <span className="flex items-center gap-2"><Pan id={t.id} pan={pan} /><span className="flex-1" /><span className="w-[60px] flex-none text-right tabular-nums whitespace-nowrap">{fmtPan(pan)}</span></span>
-        {t.kind === "audio" && model.returns().length > 0 && <>
-          <span className={label}>Sends</span>
-          <span className="flex"><Sends t={t} /></span>
-        </>}
-        <span className={label}>Mute</span>
-        <Checkbox isSelected={t.mute} isDisabled={!edit} onChange={() => act.mute(t.id)}>Mute for everyone</Checkbox>
-      </div>
-      <span className="flex-1" />
-      <p className="m-0 text-[11px] text-text3 leading-[1.4]">{note}</p>
-      {bridge.summary().map((l) => <p key={l} className="m-0 text-[10px] text-text3 leading-[1.4]">{l}</p>)}
     </div>
   );
 }
