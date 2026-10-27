@@ -34,7 +34,17 @@ const message = z.discriminatedUnion("t", [
     t: z.literal("stats"), cpu: num,
     tracks: z.array(z.object({ track: id, load: num, latency: num, backlog: num })).check(z.maxLength(1000)),
   }),
-  z.object({ t: z.literal("error"), code: z.optional(id), message: z.optional(str), for: z.optional(id) }),
+  z.object({
+    t: z.literal("places"), list: z.array(z.object({ id, name: str })).check(z.maxLength(500)),
+    canAdd: z.optional(z.boolean()), added: z.optional(id),
+  }),
+  z.object({
+    t: z.literal("listing"), req: z.int(), place: id, path: str,
+    entries: z.array(z.object({ name: str, dir: z.optional(z.boolean()), size: z.optional(num) })).check(z.maxLength(5000)),
+  }),
+  // One chunk of a file in Places: base64 of at most 4 MB (kPlaceChunk).
+  z.object({ t: z.literal("file"), req: z.int(), offset: num, size: num, data: z.string().check(z.maxLength(6_000_000)) }),
+  z.object({ t: z.literal("error"), code: z.optional(id), message: z.optional(str), for: z.optional(id), req: z.optional(z.int()) }),
   z.object({ t: z.literal("pong"), at: z.optional(num) }),
 ]);
 export type BridgeMessage = z.infer<typeof message>;

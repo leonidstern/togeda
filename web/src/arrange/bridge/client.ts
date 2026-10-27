@@ -8,6 +8,7 @@
 
 import type { DawArrange } from "../engine";
 import type { FxParamInfo, FxSlot, Model } from "../model";
+import type { BridgeMessage } from "./messages";
 import type { FromWorker, LinkStats, ToWorker } from "./worker";
 
 const PORT = 47800;
@@ -20,6 +21,8 @@ export type SlotStatus = { key: string; plugin: string; name?: string; status: s
   latency?: number; editor?: boolean };
 export type Param = { i: number; id: string; name: string; unit: string; v: number; text: string; steps: number };
 export type BridgeState = "off" | "connecting" | "unreachable" | "pairing" | "ready";
+export type BridgePlace = { id: string; name: string };
+export type BridgeEntry = { name: string; dir?: boolean; size?: number };
 
 const hexBytes = (h: string) => new Uint8Array(h.match(/../g)!.map((x) => parseInt(x, 16)));
 const toHex = (b: ArrayBuffer) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
@@ -42,6 +45,9 @@ export class BridgeClient {
   linkStats: LinkStats[] = [];
   bridgeStats: { cpu: number; tracks: { track: string; load: number; latency: number; backlog: number }[] } | null = null;
   traffic = { sentKBs: 0, recvKBs: 0 };
+  /** Folders picked in DAW Bridge (Places for browsers that can't open folders). */
+  places: BridgePlace[] = [];
+  canAddPlace = false;
   /** Saves a plug-in's settings into the project (main.ts writes the model). */
   onState: (track: string, key: string, plugin: string, data: string, params: (FxParamInfo & { v: number })[]) => void = () => {};
   /** A parameter the plug-in changed itself (its window): main.ts writes the model. */
@@ -55,6 +61,9 @@ export class BridgeClient {
   private stateTimers = new Map<string, number>();
   private values = new Map<string, Record<string, number>>(); // "track|key" -> parameter values the bridge has
   private mod: DawArrange | null = null;
+  private nextReq = 1;
+  private waiting = new Map<number, { ok: (m: BridgeMessage) => void; fail: (e: Error) => void }>();
+  private adding: ((id: string | null) => void) | null = null;
 
   /** Call once the engine has loaded. */
   attach(mod: DawArrange) {
@@ -111,6 +120,11 @@ export class BridgeClient {
       this.state = was === "off" ? "off" : "unreachable";
       this.chains.clear();
       this.sent.clear();
+      this.places = [];
+      for (const w of this.waiting.values()) w.fail(new Error("DAW Bridge closed the connection."));
+      this.waiting.clear();
+      this.adding?.(null);
+      this.adding = null;
       this.syncLinks();
       return this.change(undefined, was === "off" ? "" : "DAW Bridge closed the connection. Tracks play without their plug-ins.");
     }
@@ -185,7 +199,23 @@ export class BridgeClient {
       case "stats":
         this.bridgeStats = { cpu: msg.cpu, tracks: msg.tracks };
         return this.onChange();
+      case "places":
+        this.places = msg.list;
+        this.canAddPlace = !!msg.canAdd;
+        if (this.adding && msg.added !== undefined) { this.adding(msg.added); this.adding = null; }
+        return this.onChange();
+      case "listing":
+      case "file":
+        this.waiting.get(msg.req)?.ok(msg);
+        this.waiting.delete(msg.req);
+        return;
       case "error":
+        if (msg.req !== undefined && this.waiting.has(msg.req)) {
+          this.waiting.get(msg.req)!.fail(new Error(msg.message ?? "DAW Bridge refused."));
+          this.waiting.delete(msg.req);
+          return;
+        }
+        if (msg.for === "addPlace" && this.adding) { this.adding(null); this.adding = null; }
         if (msg.code === "unpaired") {
           localStorage.removeItem(STORE);
           return this.change("pairing", "DAW Bridge doesn't know this browser any more. Pair again.");
@@ -196,6 +226,40 @@ export class BridgeClient {
     }
   }
   private pending: { token: string; nonce: string } | null = null;
+
+  private request(msg: Record<string, unknown>): Promise<BridgeMessage> {
+    const req = this.nextReq++;
+    return new Promise((ok, fail) => {
+      this.waiting.set(req, { ok, fail });
+      this.send({ ...msg, req });
+    });
+  }
+  /** Shows DAW Bridge's folder dialog; the new place's id, or null if cancelled. */
+  addPlace(): Promise<string | null> {
+    this.adding?.(null);
+    return new Promise((ok) => { this.adding = ok; this.send({ t: "addPlace" }); });
+  }
+  removePlace(id: string) { this.send({ t: "removePlace", place: id }); }
+  /** A folder in Places: its subfolders and audio files. */
+  async listPlace(place: string, path: string): Promise<BridgeEntry[]> {
+    const m = await this.request({ t: "list", place, path });
+    return m.t === "listing" ? m.entries : [];
+  }
+  /** A file in Places, read a chunk at a time. */
+  async readPlace(place: string, path: string, name: string): Promise<File> {
+    const parts: Uint8Array[] = [];
+    for (let offset = 0, size = 1; offset < size;) {
+      const m = await this.request({ t: "read", place, path, offset });
+      if (m.t !== "file" || m.offset !== offset) throw new Error("DAW Bridge sent the wrong part of the file.");
+      const bin = atob(m.data), bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      parts.push(bytes);
+      size = m.size;
+      offset += bytes.length;
+      if (!bytes.length && offset < size) throw new Error("DAW Bridge stopped reading the file.");
+    }
+    return new File(parts, name);
+  }
 
   /** Sends changed chains to the bridge. Call after model changes. */
   sync(model: Model, project: string, projectName: string) {

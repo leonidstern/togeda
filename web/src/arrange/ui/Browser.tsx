@@ -10,9 +10,10 @@ import { Button } from "react-aria-components";
 import { useSignal } from "../../ui/store";
 import { cx, Push } from "../../ui/kit";
 import {
-  DRAG, addPlace, canRead, fmtLength, jamDrag, listFolder, loadPlaces, matches, placeFiles, placesSupported,
-  projectAudio, recordings, removePlace, when, type Entry, type Place, type Section,
+  DRAG, addPlace, bridgeFolder, fmtLength, jamDrag, loadPlaces, matches, placeFiles, placesSupported,
+  projectAudio, recordings, removePlace, when, type Entry, type Folder, type Place, type Section,
 } from "../browser";
+import type { BridgeClient } from "../bridge/client";
 import { useApp, type MenuEntry } from "./ctx";
 import { BridgeStatus } from "./TrackView";
 
@@ -77,7 +78,7 @@ export function Browser() {
   const [open, setOpen] = useState<Set<string>>(() => new Set());
   const [width, setWidth] = useState(() => Math.max(220, Math.min(420, Number(stored(WIDTH_KEY)) || 280)));
   const [dropping, setDropping] = useState(false);
-  const places = usePlaces();
+  const places = usePlaces(bridge);
   const setSection = (s: Section) => { setSectionState(s); setQuery(""); setSel(null); store(SECTION_KEY, s); };
   const toggle = (k: string) => setOpen((o) => { const n = new Set(o); n.has(k) ? n.delete(k) : n.add(k); return n; });
   const isOpen = (k: string, byDefault: boolean) => open.has(k) !== byDefault;
@@ -191,7 +192,7 @@ export function Browser() {
     : section === "recordings" ? "Drag a jam to add every player as a track, lined up. Drag one player for just that track."
     : section === "library" ? "Audio you uploaded to any of your projects. Dragging it into this one reuses the stored file, so nothing uploads again."
     : section === "plugins" ? "Drag onto a track to add it to that track’s chain. Double-click adds it to the selected track."
-    : section === "places" ? (places.supported ? "Folders on this computer, kept in this browser only." : "")
+    : section === "places" ? places.hint
     : "Drag onto a track, or onto empty space for a new track.";
 
   // ----- selection and keys -----
@@ -297,7 +298,7 @@ export function Browser() {
           <Button aria-label="Reload library" onPress={browse.loadLibrary} isDisabled={lib.loading}
             className="h-5 px-2 border-0 rounded bg-seg text-text text-[11px] disabled:opacity-40">Reload</Button>
         )}
-        {!results && section === "places" && places.supported && canEdit() && (
+        {!results && section === "places" && places.canAdd && canEdit() && (
           <Button onPress={() => void places.add()} className="h-5 px-2 border-0 rounded bg-seg text-text text-[11px]">Add Folder…</Button>
         )}
       </div>
@@ -320,7 +321,7 @@ export function Browser() {
               onMenu={(x, y) => openRowMenu(app, i, x, y, add)} />)}
         {!items.length && empty && <p className="m-0 px-2 py-2 text-[11px] leading-[1.4] text-text3">{empty}</p>}
         {!results && section === "project" && canEdit() && model.clips().length === 0 && <div className="px-1 py-1"><Push id="demo" wide onPress={app.act.loadDemo}>Load Demo Song</Push></div>}
-        {!results && section === "places" && !places.supported && <PlacesUnsupported />}
+        {!results && section === "places" && !places.available && <PlacesUnsupported />}
         <span className="flex-1" />
         {hint && <p className="m-0 px-1 py-2 text-[11px] leading-[1.4] text-text3">{hint}</p>}
       </div>
@@ -444,28 +445,37 @@ function PreviewBar({ current }: { current: Item | null }) {
 
 function PlacesUnsupported() {
   return (
-    <p className="m-0 px-2 py-2 text-[11px] leading-[1.4] text-text3">
-      This browser can’t open folders on your computer. Places works in Chrome and Edge. You can still drag files from Finder or Explorer onto a track or this panel.
-    </p>
+    <div className="flex flex-col gap-2 px-2 py-2 text-[12px]">
+      <p className="m-0 text-[11px] leading-[1.4] text-text3">
+        This browser can’t open folders on your computer. Connect DAW Bridge and add folders there, or use Chrome or Edge. You can still drag files from Finder or Explorer onto a track or this panel.
+      </p>
+      <BridgeStatus />
+    </div>
   );
 }
 
-/** Pinned folders and what is open in them (File System Access). */
-function usePlaces() {
-  const supported = placesSupported();
-  const [list, setList] = useState<Place[]>([]);
+/** Pinned folders and what is open in them: this browser's own (File
+ *  System Access), or else the ones picked in DAW Bridge. */
+function usePlaces(bridge: BridgeClient) {
+  const own = placesSupported();
+  const viaBridge = !own && bridge.state === "ready";
+  const [mine, setMine] = useState<Place[]>([]);
   const [entries, setEntries] = useState<Map<string, Entry[] | "locked">>(new Map());
   const loaded = useRef(false);
   useEffect(() => {
-    if (!supported || loaded.current) return;
+    if (!own || loaded.current) return;
     loaded.current = true;
-    void loadPlaces().then(setList);
-  }, [supported]);
+    void loadPlaces().then(setMine);
+  }, [own]);
+  const list: Place[] = own ? mine : viaBridge ? bridge.places.map((p) => ({ id: p.id, name: p.name, folder: bridgeFolder(bridge, p.id) })) : [];
 
-  const openDir = async (key: string, dir: FileSystemDirectoryHandle, ask: boolean) => {
-    if (!(await canRead(dir, ask).catch(() => false))) { setEntries((m) => new Map(m).set(key, "locked")); return; }
-    const e = await listFolder(dir).catch(() => [] as Entry[]);
+  const openDir = async (key: string, dir: Folder, ask: boolean) => {
+    const e = await dir.list(ask).catch(() => [] as Entry[]);
     setEntries((m) => new Map(m).set(key, e));
+  };
+  const remove = (id: string) => {
+    if (own) void removePlace(id).then(() => setMine((l) => l.filter((x) => x.id !== id)));
+    else bridge.removePlace(id);
   };
 
   const items = (isOpen: (k: string, d: boolean) => boolean, toggle: (k: string) => void): Item[] => {
@@ -486,26 +496,33 @@ function usePlaces() {
         }
       }
     };
-    const handles = new Map<string, FileSystemDirectoryHandle>();
-    const reopen = (key: string) => { const h = handles.get(key); if (h) return openDir(key, h, true); };
+    const folders = new Map<string, Folder>();
+    const reopen = (key: string) => { const f = folders.get(key); if (f) return openDir(key, f, true); };
     for (const p of list) {
       const k = `pl:${p.id}`;
-      handles.set(k, p.handle);
+      folders.set(k, p.folder);
       const o = isOpen(k, false);
       out.push({ key: k, title: p.name, icon: "folder", color: "var(--color-accent)", open: o,
-        toggle: () => { toggle(k); if (!o) void openDir(k, p.handle, true); },
-        menu: [{ id: "b-unpin", label: "Remove from Places", run: () => void removePlace(p.id).then(() => setList((l) => l.filter((x) => x.id !== p.id))) }] });
+        toggle: () => { toggle(k); if (!o) void openDir(k, p.folder, true); },
+        menu: [{ id: "b-unpin", label: "Remove from Places", run: () => remove(p.id) }] });
       if (o) walk(k, entries.get(k), 1);
     }
     return out;
   };
 
   return {
-    supported, list, items,
-    message: supported && !list.length ? "Pin a folder of samples or stems to drag from it." : "",
+    available: own || viaBridge, list, items,
+    canAdd: own || (viaBridge && bridge.canAddPlace),
+    hint: own ? "Folders on this computer, kept in this browser only." : viaBridge ? "Folders you added through DAW Bridge, read by it for this page." : "",
+    message: (own || viaBridge) && !list.length ? "Pin a folder of samples or stems to drag from it." : "",
     async add() {
-      const p = await addPlace();
-      if (p) { setList((l) => [...l, p].sort((a, b) => a.name.localeCompare(b.name))); void openDir(`pl:${p.id}`, p.handle, true); }
+      if (own) {
+        const p = await addPlace();
+        if (p) { setMine((l) => [...l, p].sort((a, b) => a.name.localeCompare(b.name))); void openDir(`pl:${p.id}`, p.folder, true); }
+        return;
+      }
+      const id = await bridge.addPlace();
+      if (id) void openDir(`pl:${id}`, bridgeFolder(bridge, id), false);
     },
   };
 }

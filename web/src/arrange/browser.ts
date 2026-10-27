@@ -8,6 +8,7 @@ import { api } from "../account";
 import { checked } from "../replies";
 import { RATE, type Media } from "./media";
 import type { Model } from "./model";
+import type { BridgeClient } from "./bridge/client";
 
 export type Section = "project" | "recordings" | "library" | "plugins" | "places";
 
@@ -153,10 +154,15 @@ export async function loadLibrary(): Promise<LibraryFile[]> {
   return checked(libraryReply, await api("/v1/library", { schema: z.unknown() }), "/v1/library").files;
 }
 
-// ---------- Places (pinned folders; File System Access: Chrome and Edge) ----------
+// ---------- Places (pinned folders) ----------
+// Chrome and Edge open folders themselves (File System Access); the folders
+// stay in this browser. Safari and Firefox can't, so there Places are the
+// folders picked in DAW Bridge, which lists and reads them for the page.
 
-export type Place = { id: string; name: string; handle: FileSystemDirectoryHandle };
-export type Entry = { name: string; dir?: FileSystemDirectoryHandle; file?: FileSystemFileHandle };
+export type FileRef = { getFile(): Promise<File> };
+export type Folder = { list(ask: boolean): Promise<Entry[] | "locked"> };
+export type Entry = { name: string; dir?: Folder; file?: FileRef };
+export type Place = { id: string; name: string; folder: Folder };
 
 type Picker = (o?: { id?: string; mode?: "read" }) => Promise<FileSystemDirectoryHandle>;
 type Permissions = { queryPermission(o: { mode: "read" }): Promise<PermissionState>; requestPermission(o: { mode: "read" }): Promise<PermissionState> };
@@ -164,6 +170,7 @@ const picker = () => (globalThis as unknown as { showDirectoryPicker?: Picker })
 export const placesSupported = () => typeof picker() === "function";
 
 export const AUDIO_FILE = /\.(wav|wave|aif|aiff|mp3|flac|ogg|opus|m4a)$/i;
+const byName = (a: Entry, b: Entry) => Number(!!a.file) - Number(!!b.file) || a.name.localeCompare(b.name, undefined, { numeric: true });
 
 let placesDb: Promise<IDBDatabase> | null = null;
 function placesStore<T>(mode: IDBTransactionMode, f: (s: IDBObjectStore) => IDBRequest): Promise<T> {
@@ -180,11 +187,29 @@ function placesStore<T>(mode: IDBTransactionMode, f: (s: IDBObjectStore) => IDBR
   }));
 }
 
+/** A folder opened by this browser; asks for read access again after a restart (needs a click). */
+function handleFolder(dir: FileSystemDirectoryHandle): Folder {
+  return {
+    async list(ask) {
+      const h = dir as unknown as Permissions;
+      if ((await h.queryPermission({ mode: "read" })) !== "granted"
+        && !(ask && (await h.requestPermission({ mode: "read" })) === "granted")) return "locked";
+      const out: Entry[] = [];
+      for await (const x of (dir as unknown as { values(): AsyncIterable<FileSystemHandle> }).values()) {
+        if (x.name.startsWith(".")) continue;
+        if (x.kind === "directory") out.push({ name: x.name, dir: handleFolder(x as FileSystemDirectoryHandle) });
+        else if (AUDIO_FILE.test(x.name)) out.push({ name: x.name, file: x as FileSystemFileHandle });
+      }
+      return out.sort(byName);
+    },
+  };
+}
+
 /** Pinned folders, kept in this browser only. */
 export async function loadPlaces(): Promise<Place[]> {
   if (!placesSupported()) return [];
   const all = await placesStore<{ id: string; name: string; handle: FileSystemDirectoryHandle }[]>("readonly", (s) => s.getAll()).catch(() => []);
-  return all.sort((a, b) => a.name.localeCompare(b.name));
+  return all.map((p) => ({ id: p.id, name: p.name, folder: handleFolder(p.handle) })).sort((a, b) => a.name.localeCompare(b.name));
 }
 /** Asks for a folder and pins it. Call from a click. */
 export async function addPlace(): Promise<Place | null> {
@@ -194,7 +219,7 @@ export async function addPlace(): Promise<Place | null> {
     const handle = await pick({ id: "daw-places", mode: "read" });
     const place = { id: crypto.randomUUID(), name: handle.name, handle };
     await placesStore("readwrite", (s) => s.put(place, place.id));
-    return place;
+    return { id: place.id, name: place.name, folder: handleFolder(handle) };
   } catch {
     return null; // cancelled
   }
@@ -202,24 +227,24 @@ export async function addPlace(): Promise<Place | null> {
 export function removePlace(id: string): Promise<unknown> {
   return placesStore("readwrite", (s) => s.delete(id));
 }
-/** Read access to a pinned folder; asks again after a browser restart (needs a click). */
-export async function canRead(dir: FileSystemDirectoryHandle, ask: boolean): Promise<boolean> {
-  const h = dir as unknown as Permissions;
-  if ((await h.queryPermission({ mode: "read" })) === "granted") return true;
-  return ask && (await h.requestPermission({ mode: "read" })) === "granted";
+
+/** A folder in DAW Bridge's Places, listed and read through the bridge. */
+type BridgeFiles = Pick<BridgeClient, "listPlace" | "readPlace">;
+export function bridgeFolder(bridge: BridgeFiles, place: string, path = ""): Folder {
+  return {
+    async list() {
+      const entries = await bridge.listPlace(place, path);
+      return entries.filter((e) => e.dir || AUDIO_FILE.test(e.name)).map((e): Entry => {
+        const p = path ? `${path}/${e.name}` : e.name;
+        return e.dir ? { name: e.name, dir: bridgeFolder(bridge, place, p) }
+          : { name: e.name, file: { getFile: () => bridge.readPlace(place, p, e.name) } };
+      }).sort(byName);
+    },
+  };
 }
-/** A folder's subfolders and audio files, sorted by name. */
-export async function listFolder(dir: FileSystemDirectoryHandle): Promise<Entry[]> {
-  const out: Entry[] = [];
-  for await (const h of (dir as unknown as { values(): AsyncIterable<FileSystemHandle> }).values()) {
-    if (h.name.startsWith(".")) continue;
-    if (h.kind === "directory") out.push({ name: h.name, dir: h as FileSystemDirectoryHandle });
-    else if (AUDIO_FILE.test(h.name)) out.push({ name: h.name, file: h as FileSystemFileHandle });
-  }
-  return out.sort((a, b) => Number(!!a.file) - Number(!!b.file) || a.name.localeCompare(b.name, undefined, { numeric: true }));
-}
-/** Files being dragged out of Places, by key (a drop reads the file from its handle). */
-export const placeFiles = new Map<string, FileSystemFileHandle>();
+
+/** Files being dragged out of Places, by key (a drop reads the file then). */
+export const placeFiles = new Map<string, FileRef>();
 
 // ---------- Preview ----------
 
