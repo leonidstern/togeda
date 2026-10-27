@@ -7,14 +7,14 @@
 // https pages), so we try wss first; Chrome can fall back to ws.
 
 import type { DawArrange } from "../engine";
-import { fxOff, type FxParamInfo, type FxSlot, type Model } from "../model";
+import { fxOff, type FxParamInfo, type FxSlot, type Model, type Track } from "../model";
 import { catalogSeen } from "./catalog";
 import type { BridgeMessage } from "./messages";
 import type { FromWorker, LinkStats, ToWorker } from "./worker";
 
 const PORT = 47800;
 const URLS = [`wss://127.0.0.1:${PORT}/v1`, `ws://127.0.0.1:${PORT}/v1`];
-const LINKS = 16;              // daw::kBridgeLinks
+export const LINKS = 64;       // daw::kBridgeLinks
 const STORE = "daw.bridge";    // pairing for this origin: { id, token }
 
 /** tags: what the plug-in says it is ("Fx|EQ", "audio-effect|delay"), "|" between. */
@@ -308,9 +308,29 @@ export class BridgeClient {
   /** Sends changed chains to the bridge. Call after model changes. */
   sync(model: Model, project: string, projectName: string) {
     if (this.state !== "ready") return;
+    // Engine links first: the Master, then returns, then tracks, so with more
+    // plug-in tracks than links the last tracks play dry, never the whole mix.
+    // Only chains with a link run on the bridge; the others show "plays without".
+    const master = model.masterTrack()?.id;
+    const rank = (t: Track) => (t.id === master ? 0 : t.kind === "return" ? 1 : 2);
+    const fx = model.fxTracks().filter((t) => t.fx.length).sort((a, b) => rank(a) - rank(b));
+    const has = new Set(fx.slice(0, LINKS).map((t) => t.id));
+    let changed = false;
+    for (const id of [...this.links.keys()]) if (!has.has(id)) { this.links.delete(id); changed = true; }
+    const used = new Set(this.links.values());
+    const free = [...Array(LINKS).keys()].filter((i) => !used.has(i));
+    for (const t of fx) {
+      if (this.links.has(t.id)) continue;
+      const k = free.shift();
+      if (k === undefined) break;
+      this.links.set(t.id, k);
+      changed = true;
+    }
+    if (changed) this.post({ type: "links", tracks: Object.fromEntries(this.links) });
+    this.unlinked = new Set(fx.filter((t) => !this.links.has(t.id)).map((t) => t.id));
     const want = new Map<string, string>();
-    for (const t of model.fxTracks()) { // returns and the Master run plug-ins too (ENG-24)
-      if (!t.fx.length) continue;
+    for (const t of fx) {
+      if (!this.links.has(t.id)) continue;
       const sig = JSON.stringify(t.fx.map((s) => [s.key, s.plugin, fxOff(t, s)])); // off with its rack too
       want.set(t.id, sig);
       if (this.sent.get(t.id) === sig) continue;
@@ -324,20 +344,12 @@ export class BridgeClient {
       this.chains.delete(id);
     }
     this.sent = want;
-    // Engine links for every track with a chain; free ones are reused.
-    let changed = false;
-    for (const id of [...this.links.keys()]) if (!want.has(id)) { this.links.delete(id); changed = true; }
-    for (const id of want.keys()) {
-      if (this.links.has(id)) continue;
-      const used = new Set(this.links.values());
-      const k = [...Array(LINKS).keys()].find((i) => !used.has(i));
-      if (k === undefined) break; // more plug-in tracks than links: the rest play dry
-      this.links.set(id, k);
-      changed = true;
-    }
-    if (changed) this.post({ type: "links", tracks: Object.fromEntries(this.links) });
     this.syncLinks();
   }
+
+  /** A track with plug-ins that plays without them: every engine link is taken (LINKS). */
+  noLink(trackId: string): boolean { return this.unlinked.has(trackId); }
+  private unlinked = new Set<string>();
 
   // Collaborators' parameter changes reach running plug-ins as they happen.
   // A slot that has just started gets every value again (it may have loaded

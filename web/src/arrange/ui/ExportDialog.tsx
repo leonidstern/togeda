@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "react-aria-components";
 import { Checkbox, cx, Push, Seg, Sheet } from "../../ui/kit";
 import { writeDawproject } from "../dawproject/write";
-import { download, exportFileName, fmtDb, missingAudio, pack, releaseExport, render, stemNames, stemSkip, type ExportContext, type ExportOptions } from "../export";
+import { download, exportFileName, fmtDb, missingAudio, pack, releaseExport, render, stemNames, stemSkip, withPlugins, type ExportContext, type ExportOptions } from "../export";
 import { RATE } from "../media";
 import { holdReload } from "../../update";
 
@@ -46,6 +46,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
 
   const stems = opts.kind === "stems";
   const project = opts.kind === "project";
+  const dry = withPlugins(model); // WAV exports leave their plug-ins out
   const busy = stage !== "setup";
   const set = (patch: Partial<ExportOptions>) => { setOpts((o) => ({ ...o, ...patch, gainDb: new Map() })); setStage("setup"); setDetail(null); };
 
@@ -150,6 +151,14 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
             className="resize-y border-0 rounded-md bg-lane text-text px-2 py-1.5 text-[12px] leading-[1.4] shadow-[inset_0_0_0_1px_var(--color-seg)] outline-none" />
         </label>
       </>}
+      {!project && dry.length > 0 && (
+        <div className={warn}><b>Plug-ins aren't in WAV exports yet</b>
+          <ul className="my-1 pl-[18px] list-disc">
+            {dry.slice(0, 6).map((n) => <li key={n}>{n}</li>)}
+            {dry.length > 6 && <li>and {dry.length - 6} more</li>}
+          </ul>
+          These export without their plug-ins. DAW Project keeps them with their settings.</div>
+      )}
       {missing.length > 0 && (
         <div className={warn}><b>Waiting for audio ({missing.length} clip{missing.length > 1 ? "s" : ""})</b>
           <ul className="my-1 pl-[18px] list-disc">
