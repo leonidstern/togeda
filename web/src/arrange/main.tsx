@@ -27,7 +27,8 @@ import { MediaPipeline } from "../media";
 import { ScratchRecorder } from "../media/recorder";
 import { RECORDING } from "./features";
 import { HIGH_LATENCY_MS } from "./latency";
-import { MAX_RETURNS, Model, PPQ, SEND_OFF_DB, sendKey, type Clip, type Span, type Track } from "./model";
+import { MAX_RETURNS, Model, PPQ, SEND_OFF_DB, sendKey, type Clip, type Fades, type Span, type Track } from "./model";
+import { fadesOf } from "./ui/ClipEditor";
 import { BridgeClient } from "./bridge/client";
 import { createPluginPanel } from "./bridge/panel";
 import { App } from "./ui/App";
@@ -124,7 +125,12 @@ let drag: null | {
   prev: Map<string, string | null>; // section → its choice before the swipe, for Esc
 } | {
   kind: "height"; id: string | null; h0: number; y0: number; last: number; // a track's bottom edge (Alt: every track)
+} | {
+  kind: "fade"; clip: string; which: "in" | "out"; fades: Fades; moved: boolean; // a fade handle on a clip
 } = null;
+/** The fade being dragged, drawn before it is written. */
+let fadeDraft: { clip: string; fades: Fades } | null = null;
+let hoverClip: string | null = null;
 let collab: Collab | null = null;
 let exporting: ExportContext | null = null;
 let importReport: ImportReport | null = null;
@@ -344,10 +350,13 @@ function buildScene(): Scene {
     const row = c.lane ? rowOf.get(`${t.id}/${c.lane}`) : rowOf.get(span.t);
     if (row === undefined) continue; // folded lane
     const s = span.s, e = span.s + model.lengthTicks(c);
+    const fades = fadeDraft?.clip === c.id ? fadeDraft.fades : c.blob ? fadesOf(c, media.get(c.blob)?.frames) : null;
     out.push({
       key: c.id, clipId: c.id, row, s, e, name: c.name, color: trackColor(trackById.get(span.t) ?? t), muted: t.mute,
       pending: missing(c.blob), wave: wave(c, s), ring: ring(c.id), tag: tag(c.id),
       dim: !!c.lane, highlights: c.lane ? usedBy.get(c.id) ?? [] : undefined, editable: true, top: !!preview?.has(c.id),
+      fade: fades && !c.lane ? { fin: model.framesToTicks(fades[0]), fout: model.framesToTicks(fades[1]), inShape: fades[2], outShape: fades[3],
+        handles: canEdit() && (hoverClip === c.id || mine.has(c.id) || fadeDraft?.clip === c.id) } : undefined,
     });
   }
 
@@ -835,6 +844,26 @@ canvasEl.addEventListener("pointerdown", (ev) => {
     return;
   }
   const clip = h.clip;
+  if ((h.part === "curve-in" || h.part === "curve-out") && canEdit()) {
+    const c = model.clips().find((x) => x.id === clip.clipId);
+    if (c?.blob) {
+      const f: Fades = [...fadesOf(c, media.get(c.blob)?.frames)];
+      const i = h.part === "curve-in" ? 2 : 3;
+      f[i] = f[i] === "eqp" ? "lin" : "eqp";
+      model.setClip(c.id, { fades: f });
+      toast(`Fade ${i === 2 ? "in" : "out"}: ${f[i] === "eqp" ? "Equal Power" : "Linear"}`);
+      return;
+    }
+  }
+  if ((h.part === "fade-in" || h.part === "fade-out") && canEdit()) {
+    const c = model.clips().find((x) => x.id === clip.clipId);
+    if (c?.blob) {
+      drag = { kind: "fade", clip: c.id, which: h.part === "fade-in" ? "in" : "out", fades: fadesOf(c, media.get(c.blob)?.frames), moved: false };
+      canvasEl.setPointerCapture(ev.pointerId);
+      dragStarted(cancelDrag);
+      return;
+    }
+  }
   if (row && (row.kind === "lane" || !clip.editable)) focusSection(row.trackId, h.tick);
   if (ev.shiftKey || ev.metaKey || (!isMac && ev.ctrlKey)) { // Cmd-click on a Mac, Ctrl-click elsewhere (F5)
     st.selection = st.selection.includes(clip.key) ? st.selection.filter((k) => k !== clip.key) : [...st.selection, clip.key];
@@ -875,7 +904,7 @@ function focusSection(trackId: string, tick: number) {
   if (sec) st.takeFocus = { track: trackId, section: sec.key };
 }
 
-let hoverEdge = false, hoverHeight = false;
+let hoverEdge = false, hoverHeight = false, hoverCurve = false;
 /** The track whose bottom edge is under the pointer, as in Live the line between tracks resizes the one above. */
 function heightEdge(y: number): Row | null {
   if (y < RULER_H) return null;
@@ -890,7 +919,7 @@ function loopEdge(x: number): "s" | "e" | null {
   return Math.abs(x - px(L.s)) <= 5 ? "s" : Math.abs(x - px(L.e)) <= 5 ? "e" : null;
 }
 function setCursor() {
-  canvasEl.style.cursor = drag?.kind === "pan" ? "grabbing" : space ? "grab" : collab?.commentMode ? "crosshair" : drag?.kind === "height" || hoverHeight ? "ns-resize" : hoverEdge ? "ew-resize" : "default";
+  canvasEl.style.cursor = drag?.kind === "pan" ? "grabbing" : space ? "grab" : collab?.commentMode ? "crosshair" : drag?.kind === "height" || hoverHeight ? "ns-resize" : hoverEdge ? "ew-resize" : hoverCurve ? "pointer" : "default";
 }
 
 canvasEl.addEventListener("pointermove", (ev) => {
@@ -904,8 +933,12 @@ canvasEl.addEventListener("pointermove", (ev) => {
   if (drag?.kind === "height") { drag.last = drag.h0 + y - drag.y0; setTrackHeight(drag.id, drag.last, false); return; }
   const h = canvas.hit(scene, view(), x, y);
   hoverHeight = !drag && !space && !collab?.commentMode && !!heightEdge(y);
+  const hc = h.area === "lane" && h.clip && !h.clip.dim ? h.clip.clipId : null;
+  if (hc !== hoverClip && !drag) { hoverClip = hc; scene = buildScene(); invalidate(false); }
+  if (drag?.kind === "fade") { dragFade(drag, h.tick, ev.shiftKey); return; }
   if (h.area === "lane" && h.row !== null) sync.setPresence({ cursor: [Math.round(h.tick), rows[h.row].key] });
-  hoverEdge = (h.area === "lane" && !!h.clip?.editable && (h.part === "left" || h.part === "right")) || (h.area === "bars" && !!loopEdge(x));
+  hoverEdge = (h.area === "lane" && !!h.clip?.editable && (h.part === "left" || h.part === "right" || h.part === "fade-in" || h.part === "fade-out")) || (h.area === "bars" && !!loopEdge(x));
+  hoverCurve = h.area === "lane" && (h.part === "curve-in" || h.part === "curve-out");
   setCursor();
   if (!drag) return;
   if (drag.kind === "marquee") { marquee(drag, x, y, h.tick); return; }
@@ -962,6 +995,21 @@ canvasEl.addEventListener("pointermove", (ev) => {
   invalidate(false);
 });
 
+/** A fade handle follows the pointer: the fade ends where it is, snapped unless Shift, never past the other fade. */
+function dragFade(d: Extract<NonNullable<typeof drag>, { kind: "fade" }>, tick: number, free: boolean) {
+  const c = model.clips().find((x) => x.id === d.clip);
+  if (!c) return;
+  const len = c.span.n, s = c.span.s, e = s + model.framesToTicks(len);
+  const at = snap(tick, free);
+  const f: Fades = [...d.fades];
+  if (d.which === "in") f[0] = Math.max(0, Math.min(len - f[1], model.ticksToFrames(at - s)));
+  else f[1] = Math.max(0, Math.min(len - f[0], model.ticksToFrames(e - at)));
+  d.moved = true;
+  fadeDraft = { clip: d.clip, fades: f };
+  scene = buildScene();
+  invalidate(false);
+}
+
 /** Swipe comping: the take plays in every section between the press and the pointer, within the take. */
 function swipeComp(d: Extract<NonNullable<typeof drag>, { kind: "comp" }>, tick: number) {
   if (!d.moved && Math.abs((tick - d.tick0) * st.pxPerTick) < 4) return;
@@ -1008,6 +1056,7 @@ function cancelDrag() {
   else if (d.kind === "marquee") { $("#marquee").hidden = true; select(d.base); }
   else if (d.kind === "comp") { for (const [sec, lane] of d.prev) model.chooseTake(d.track, sec, lane, false); doc.commit(); }
   else if (d.kind === "height") setTrackHeight(d.id, d.h0, true);
+  else if (d.kind === "fade") { fadeDraft = null; scene = buildScene(); }
   else { sync.setPresence({ drag: null }); scene = buildScene(); }
   setCursor();
   invalidate();
@@ -1020,6 +1069,14 @@ canvasEl.addEventListener("pointerup", () => {
   if (!d) return;
   if (d.kind === "pan") { setCursor(); return; }
   if (d.kind === "height") { setTrackHeight(d.id, d.last, true); setCursor(); return; }
+  if (d.kind === "fade") {
+    const f = fadeDraft?.fades;
+    if (d.moved && f) model.setClip(d.clip, { fades: f }); // one undo step
+    fadeDraft = null;
+    scene = buildScene();
+    invalidate();
+    return;
+  }
   if (d.kind === "marquee") {
     $("#marquee").hidden = true;
     if (!d.moved) locate(snap(d.tick0, d.free));
