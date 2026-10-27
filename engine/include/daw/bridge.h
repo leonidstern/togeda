@@ -10,6 +10,14 @@
 // return ring; when a block isn't back in time it plays the dry clips for
 // that quantum and counts a dropout (host critique 3: never silence).
 //
+// Return tracks with plug-ins (ENG-24) stream the same way. Their input is
+// the sum of the sends into them, which for a bridged track is that track's
+// processed audio: a return's send block waits until those tracks' audio is
+// back from the bridge, so a return is two round trips ahead of playback.
+// Lanes advance together, so the same moment sits at a fixed offset between
+// any two lanes' stream positions. A late return plays silence, not its dry
+// input: a reverb return playing dry would double the tracks.
+//
 // A new epoch restarts the stream: play, locate, loop change, a latency
 // change the worker asks for. Each epoch starts `preroll` before the play
 // position so reverbs and delays already ring at the first sample.
@@ -93,11 +101,21 @@ private:
     void start(int k, const Transport& t);
     void fill(int k, const Snapshot& s, int track, const BridgeTempo& tempo);
     bool ready(int k, int frames) const;
+    int64_t returned(int k) const;  // frames back from the bridge in the lane's epoch, -1 if none
+    // For a return lane: points extTmp_ at each bridged source track's
+    // processed audio for the block at stream position `sendPos`, or leaves
+    // it null to render that track dry. False to wait for audio still out.
+    bool gather(int k, const Snapshot& s, int ret, int32_t sendPos, bool mayWait);
 
     BridgeLink* links_;
     Lane lanes_[kBridgeLinks];
     bool cueing_ = false;
     int cued_ = 0;
+    // Return lanes' scratch: source track audio copied out of the return rings.
+    int32_t srcAt_[kBridgeLinks];   // per source link: its stream position for the block, -1 for dry
+    float tmp_[kBridgeLinks][2 * Player::kMaxBlock];
+    const float* extTmp_[kMaxTracks] = {};
+    float zero_[2 * Player::kMaxBlock] = {};
 };
 
 }  // namespace daw

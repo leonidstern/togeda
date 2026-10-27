@@ -54,7 +54,7 @@ let nextSource = 1;
 let current: { onInfo(j: string): void; onPcm(p: number, n: number): void; onPeaks(p: number, n: number): void; onError(m: string): void; onProgress(d: number): void } | null = null;
 
 const mod: MediaModule = await (async () => {
-  const url = "/engine/daw_media.js";
+  const url = `${__ENGINE__}daw_media.js`;
   const { default: create } = (await import(/* @vite-ignore */ url)) as {
     default: (m: object) => Promise<MediaModule>;
   };

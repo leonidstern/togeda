@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { defineConfig, type Connect, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
@@ -26,8 +28,45 @@ const cleanUrlsPlugin: Plugin = {
   configurePreviewServer: (server) => { server.middlewares.use(cleanUrls); },
 };
 
+// A build serves the engine from /engine/<hash of its files>/, so a cached
+// page never loads another build's engine, and writes the service worker
+// (sw/sw.js) with the list of files to keep for offline use.
+const ENGINE_FILES = ["engine", "media", "arrange"].flatMap((n) => [`daw_${n}.js`, `daw_${n}.wasm`]);
+const engineDir = new URL("public/engine/", import.meta.url);
+function engineHash(): string | null {
+  const files = ENGINE_FILES.map((f) => new URL(f, engineDir)).filter((u) => existsSync(u));
+  if (files.length === 0) return null;
+  const h = createHash("sha256");
+  for (const u of files) h.update(readFileSync(u));
+  return h.digest("hex").slice(0, 12);
+}
+const hash = process.argv.includes("build") ? engineHash() : null;
+const offlinePlugin: Plugin = {
+  name: "offline",
+  apply: "build",
+  writeBundle(opts, bundle) {
+    const out = opts.dir!;
+    const files = ["/", "/arrange.html", ...Object.keys(bundle).filter((f) => f.startsWith("assets/")).map((f) => `/${f}`)];
+    if (hash) {
+      mkdirSync(`${out}/engine/${hash}`, { recursive: true });
+      for (const f of ENGINE_FILES) {
+        if (!existsSync(new URL(f, engineDir))) continue;
+        copyFileSync(new URL(f, engineDir), `${out}/engine/${hash}/${f}`);
+        files.push(`/engine/${hash}/${f}`);
+      }
+    }
+    if (existsSync(`${out}/fonts`)) files.push(...readdirSync(`${out}/fonts`).map((f) => `/fonts/${f}`));
+    const version = createHash("sha256").update(files.join("\n")).digest("hex").slice(0, 12);
+    const sw = readFileSync(new URL("sw/sw.js", import.meta.url), "utf8")
+      .replace("__VERSION__", version)
+      .replace("__FILES__", JSON.stringify(files));
+    writeFileSync(`${out}/sw.js`, sw);
+  },
+};
+
 export default defineConfig({
-  plugins: [react(), tailwindcss(), cleanUrlsPlugin],
+  plugins: [react(), tailwindcss(), cleanUrlsPlugin, offlinePlugin],
+  define: { __ENGINE__: JSON.stringify(hash ? `/engine/${hash}/` : "/engine/") },
   server: { headers: isolation },
   preview: { headers: isolation },
   build: {

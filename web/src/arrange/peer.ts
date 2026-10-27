@@ -1,0 +1,65 @@
+// The project doc holds whatever collaborators' browsers wrote, and a buggy
+// or hostile client can write any value (Leo 2026-10-27: Zod at the trust
+// boundaries). The model reads every field through these checks: a clip or
+// marker with an unusable value is skipped, and a bad setting falls back to
+// its default, so the page and engine never see NaN, strings for numbers or
+// broken tuples. Nothing is rewritten: the doc keeps what the peer wrote,
+// and a later valid edit wins as usual.
+
+import * as z from "zod/mini";
+
+const finite = z.number();
+export const span = z.object({
+  t: z.string(), s: finite, o: z.number().check(z.gte(0)), n: z.number().check(z.gt(0)),
+});
+const shape = z.enum(["lin", "eqp"]);
+export const fades = z.tuple([z.number().check(z.gte(0)), z.number().check(z.gte(0)), shape, shape]);
+export const lane = z.object({ name: z.string(), by: z.string(), src: z.string(), n: finite });
+/** A send to a return: [dB, pre-fader]. */
+export const send = z.tuple([finite, z.optional(z.unknown())]);
+export const marker = z.object({ tick: z.number().check(z.gte(0)), name: z.string() });
+export const paramInfo = z.array(z.object({ id: z.string(), name: z.string(), unit: z.string(), text: z.string() }));
+export const legacyFx = z.array(z.object({
+  key: z.string(), plugin: z.string(), name: z.string(), vendor: z.string(), format: z.string(),
+  bypass: z.boolean(), state: z.nullable(z.string()), by: z.string(),
+}));
+
+export const str = z.string();
+export const num = finite;
+export const bool = z.boolean();
+export const int = z.int();
+export const unit = z.number().check(z.gte(0), z.lte(1));
+export const pan = z.number().check(z.gte(-1), z.lte(1));
+export const bpm = z.number().check(z.gte(20), z.lte(999));
+export const rate = z.number().check(z.gte(8000), z.lte(384_000));
+export const sig = z.tuple([z.int().check(z.gte(1), z.lte(32)), z.literal([1, 2, 4, 8, 16, 32])]);
+
+/** The value if it matches, else the fallback. */
+export function or<S extends z.ZodMiniType, F>(schema: S, value: unknown, fallback: F): z.output<S> | F {
+  if (value === undefined || value === null) return fallback;
+  const r = schema.safeParse(value);
+  return r.success ? r.data : fallback;
+}
+
+/** The value if it matches, else undefined (and one warning per doc key). */
+const warned = new Set<string>();
+export function valid<S extends z.ZodMiniType>(schema: S, value: unknown, where: string): z.output<S> | undefined {
+  const r = schema.safeParse(value);
+  if (r.success) return r.data;
+  if (!warned.has(where)) { warned.add(where); console.warn(`Project: skipped ${where}, a collaborator wrote a value the page can't use`); }
+  return undefined;
+}
+
+// Comments live in their own doc (collab.ts), written by anyone who can comment.
+const anchor = z.discriminatedUnion("k", [
+  z.object({ k: z.literal("clip"), clip: z.string(), dt: finite }),
+  z.object({ k: z.literal("time"), s: z.number().check(z.gte(0)), e: z.nullable(finite), track: z.nullable(z.string()) }),
+]);
+const reply = z.object({ author: z.string(), at: finite, body: z.string(), deleted: z.optional(z.unknown()) });
+export const thread = z.object({
+  author: z.string(), at: finite, body: z.string(), anchor,
+  resolved: z.nullable(z.optional(z.object({ by: z.string(), at: finite }))),
+  editedAt: z.nullable(z.optional(finite)), deleted: z.optional(z.unknown()),
+  replies: z.optional(z.record(z.string(), z.unknown())),
+});
+export { reply };

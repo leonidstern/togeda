@@ -4,6 +4,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError, type ProjectInfo } from "./account";
+import { inviteReply, projectInfoReply } from "./replies";
 import { personColor } from "./palette";
 import { Avatar, cx, fieldClass, Push, Sheet, sheetBody, sheetH2, sheetH3 } from "./ui/kit";
 import { askConfirm } from "./ui/ask";
@@ -51,7 +52,7 @@ export function ShareDialog({ project, isOpen, onOpenChange, onChange }: {
   const [inviteRole, setInviteRole] = useState("editor");
   const linkRef = useRef<HTMLInputElement>(null);
 
-  const load = async () => setInfo(await api<ProjectInfo>(`/v1/projects/${project}`, { project }));
+  const load = async () => setInfo(await api(`/v1/projects/${project}`, { project, schema: projectInfoReply }));
 
   useEffect(() => {
     if (!isOpen) { setInfo(null); setMsg({ text: "", err: false }); setEmail(""); return; }
@@ -80,7 +81,7 @@ export function ShareDialog({ project, isOpen, onOpenChange, onChange }: {
     if (!to.includes("@")) { setMsg({ text: "Enter an email address.", err: true }); return; }
     let status = "";
     const done = await act(async () => {
-      status = (await api<{ status: string }>(`/v1/projects/${project}/members`, { method: "POST", body: { email: to, role: inviteRole }, project })).status;
+      status = (await api(`/v1/projects/${project}/members`, { method: "POST", body: { email: to, role: inviteRole }, project, schema: inviteReply })).status;
     });
     if (done) setMsg({ text: status === "added" ? `${to} can open the project now.` : `Invited ${to}. They join when they sign in with that email; send them the project link.`, err: false });
   }

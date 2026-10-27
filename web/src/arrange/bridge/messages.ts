@@ -1,0 +1,55 @@
+// Messages from DAW Bridge (bridge/src/core/Bridge.cpp), checked before the
+// page acts on them: anything on the bridge's port can talk to us, and a
+// plug-in can hand back odd values. A message that doesn't match is dropped
+// (logged once per kind), so it can't put bad values into the project.
+
+import * as z from "zod/mini";
+
+/** JSON has no NaN: the bridge's JSON library writes a plug-in's NaN as null. */
+const num = z.pipe(z.nullable(z.number()), z.transform((v) => v ?? 0));
+const str = z.string().check(z.maxLength(10_000));
+const id = z.string().check(z.maxLength(200));
+
+const plugin = z.object({ id, format: id, name: str, vendor: str, version: str, category: str });
+const slot = z.object({
+  key: id, plugin: id, name: z.optional(str), status: id, error: z.optional(str), warning: z.optional(str),
+  latency: z.optional(num), editor: z.optional(z.boolean()),
+});
+const param = z.object({ i: z.int(), id: str, name: str, unit: str, v: num, text: str, steps: z.int() });
+const info = z.object({ id: str, name: str, unit: str, v: num, text: str });
+
+const message = z.discriminatedUnion("t", [
+  z.object({ t: z.literal("hello"), nonce: id, version: z.optional(str) }),
+  z.object({ t: z.literal("paired"), id, token: id }),
+  z.object({ t: z.literal("ready"), mac: z.optional(id) }),
+  z.object({ t: z.literal("plugins"), list: z.array(plugin).check(z.maxLength(20_000)) }),
+  z.object({ t: z.literal("chain"), track: id, stream: z.int(), latency: num, slots: z.array(slot).check(z.maxLength(256)) }),
+  z.object({ t: z.literal("latency"), track: id, samples: num }),
+  z.object({ t: z.literal("params"), track: id, key: id, list: z.array(param).check(z.maxLength(4000)) }),
+  z.object({ t: z.literal("param"), track: id, key: id, i: z.int(), id: z.optional(str), v: num, text: str }),
+  z.object({ t: z.literal("dirty"), track: id, key: id }),
+  z.object({ t: z.literal("state"), track: id, key: id, plugin: id, data: z.string(), params: z.optional(z.array(info)) }),
+  z.object({ t: z.literal("editor"), track: id, key: id, open: z.boolean() }),
+  z.object({
+    t: z.literal("stats"), cpu: num,
+    tracks: z.array(z.object({ track: id, load: num, latency: num, backlog: num })).check(z.maxLength(1000)),
+  }),
+  z.object({ t: z.literal("error"), code: z.optional(id), message: z.optional(str), for: z.optional(id) }),
+  z.object({ t: z.literal("pong"), at: z.optional(num) }),
+]);
+export type BridgeMessage = z.infer<typeof message>;
+
+const warned = new Set<string>();
+/** The message, or null when it isn't one the page knows how to handle. */
+export function parseBridgeMessage(text: string): BridgeMessage | null {
+  let raw: unknown;
+  try { raw = JSON.parse(text); } catch { raw = undefined; }
+  const r = message.safeParse(raw);
+  if (r.success) return r.data;
+  const kind = String((raw as { t?: unknown } | null)?.t ?? "not JSON");
+  if (!warned.has(kind)) {
+    warned.add(kind);
+    console.warn(`DAW Bridge: ignored a "${kind}" message that doesn't match:`, z.prettifyError(r.error));
+  }
+  return null;
+}

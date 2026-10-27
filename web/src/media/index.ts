@@ -17,7 +17,9 @@
 // "peaks" {hash}, "pcm" {hash, quality} when better audio becomes available.
 
 import type { Calibration, Meta, PcmResult, Reply, RequestBody } from "./protocol";
-import { idb, uploadBlob, type UploadAnswer } from "./upload";
+import type * as z from "zod/mini";
+import { blobCheckReply, blobFrame, blobStatusReply, blobTokensReply, checked } from "../replies";
+import { idb, uploadBlob } from "./upload";
 
 export type { Calibration, Meta, PcmResult } from "./protocol";
 
@@ -130,14 +132,14 @@ export class MediaPipeline extends EventTarget {
     });
   }
 
-  private async api<T>(path: string, body: unknown): Promise<T> {
+  private async api<S extends z.ZodMiniType>(path: string, body: unknown, schema?: S): Promise<z.output<S>> {
     const res = await fetch(`${this.opts.api}${path}`, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...(await this.opts.auth()) },
       body: JSON.stringify(body),
     });
     if (!res.ok) throw new Error(`${path}: ${res.status}`);
-    return (await res.json()) as T;
+    return schema ? checked(schema, await res.json(), path) : undefined as z.output<S>;
   }
 
   private set(hash: string, s: BlobStatus): void {
@@ -223,10 +225,7 @@ export class MediaPipeline extends EventTarget {
     if (this.uploading.has(hash) || !navigator.onLine) return;
     this.uploading.add(hash);
     try {
-      const check = await this.api<{ files: Record<string, UploadAnswer | { action: "have" } | { action: "refused"; reason: string }> }>(
-        "/v1/blobs/check",
-        { project: this.opts.project, files: [{ hash, size }] },
-      );
+      const check = await this.api("/v1/blobs/check", { project: this.opts.project, files: [{ hash, size }] }, blobCheckReply);
       const a = check.files[hash];
       if (a.action === "refused") {
         this.set(hash, { state: a.reason === "invalid" ? "invalid" : "failed", error: a.reason });
@@ -262,7 +261,11 @@ export class MediaPipeline extends EventTarget {
 
   /** A BLOB frame from the relay: media-jobs finished with a hash. */
   onBlobFrame(json: string): void {
-    const n = JSON.parse(json) as { hash: string; state: "ready" | "invalid" | "failed"; error?: string };
+    let raw: unknown;
+    try { raw = JSON.parse(json); } catch { return; }
+    const r = blobFrame.safeParse(raw);
+    if (!r.success) return;
+    const n = r.data;
     if (n.state === "ready") {
       // Possession is per project (CD-80): ask the api what this project may read.
       void this.refresh([n.hash]);
@@ -274,10 +277,7 @@ export class MediaPipeline extends EventTarget {
   /** Asks the api for the state of hashes (CD-86) and updates them. */
   async refresh(hashes: string[]): Promise<void> {
     if (!hashes.length) return;
-    const r = await this.api<{ blobs: Record<string, { state: string; holderName: string | null; error: string | null }> }>(
-      "/v1/blobs/status",
-      { project: this.opts.project, hashes },
-    );
+    const r = await this.api("/v1/blobs/status", { project: this.opts.project, hashes }, blobStatusReply);
     for (const [hash, b] of Object.entries(r.blobs)) {
       const mine = this.status.get(hash)?.state;
       const state: BlobState =
@@ -320,10 +320,7 @@ export class MediaPipeline extends EventTarget {
     const t = this.tokens.get(hash);
     if (t && t.expires * 1000 > Date.now() + 60_000) return t.token;
     const pending = [hash, ...[...this.queue].map((q) => q.hash)].filter((h, i, a) => a.indexOf(h) === i).slice(0, 200);
-    const r = await this.api<{ expires: number; tokens: Record<string, string> }>("/v1/blobs/tokens", {
-      project: this.opts.project,
-      hashes: pending,
-    });
+    const r = await this.api("/v1/blobs/tokens", { project: this.opts.project, hashes: pending }, blobTokensReply);
     for (const [h, token] of Object.entries(r.tokens)) this.tokens.set(h, { token, expires: r.expires });
     return this.tokens.get(hash)?.token ?? null;
   }

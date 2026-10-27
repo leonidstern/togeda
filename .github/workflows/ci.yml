@@ -1,9 +1,12 @@
 name: CI
 
+# Changes only to the bridge (its own workflow) or to Markdown don't run CI.
 on:
   push:
     branches: [main]
+    paths-ignore: ["bridge/**", "**/*.md"]
   pull_request:
+    paths-ignore: ["bridge/**", "**/*.md"]
   workflow_dispatch:
 
 concurrency:
@@ -99,6 +102,9 @@ jobs:
         working-directory: web
       - name: Plug-in slots merge (two people editing one chain)
         run: node scripts/fx-merge-test.mjs
+        working-directory: web
+      - name: A collaborator's bad values are skipped
+        run: node scripts/peer-test.mjs
         working-directory: web
       - run: node scripts/dawproject-test.mjs
         working-directory: web

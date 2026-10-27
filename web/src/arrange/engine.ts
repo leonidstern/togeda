@@ -3,7 +3,7 @@
 // engine/src/arrange_main.cpp, which plays it on the Audio Worklet thread.
 // Transport and loop are local commands (ENG-117). No audio in JS.
 
-import { DEFAULT_FADE_FRAMES, Model, type Track } from "./model";
+import { DEFAULT_FADE_FRAMES, Model, sendKey, type Track } from "./model";
 import { Media } from "./media";
 import type { EngineHandle } from "../media/recorder";
 import { createContext, deviceRate, dropouts, DropoutWatch, saveMode, savedMode, type LatencyMode } from "./latency";
@@ -30,6 +30,9 @@ export type DawArrange = {
   _daw_source_data(id: number): number;
   _daw_project_begin(tracks: number, clips: number): void;
   _daw_project_track(i: number, gain: number, pan: number, mute: number, solo: number, link: number): void;
+  _daw_project_return(i: number, ret: number): void;
+  _daw_project_send(i: number, ret: number, gain: number, pre: number): void;
+  _daw_project_master(gain: number): void;
   _daw_project_clip(track: number, start: number, length: number, source: number, offset: number, channel: number,
     gain: number, fadeIn: number, fadeOut: number, inShape: number, outShape: number, order: number): void;
   _daw_project_commit(): void;
@@ -64,7 +67,7 @@ export class Engine {
     if (!w.createDawArrange) {
       await new Promise<void>((ok, err) => {
         const s = document.createElement("script");
-        s.src = "/engine/daw_arrange.js";
+        s.src = `${__ENGINE__}daw_arrange.js`;
         s.onload = () => ok();
         s.onerror = () => err(new Error("engine files missing"));
         document.head.append(s);
@@ -176,8 +179,8 @@ export class Engine {
     linkOf: (trackId: string) => number = () => -1) {
     const m = this.mod;
     if (!m) return;
-    const master = dbToGain(liveVol.get("master") ?? model.master().volumeDb);
-    this.fill(m, model, media, local, (t) => dbToGain(liveVol.get(t.id) ?? t.volumeDb) * master, livePan, linkOf);
+    this.fill(m, model, media, local, (t) => dbToGain(liveVol.get(t.id) ?? t.volumeDb), livePan, linkOf, liveVol);
+    m._daw_project_master(dbToGain(liveVol.get("master") ?? model.master().volumeDb));
     const [num, den] = model.sig();
     m._daw_set_tempo(model.bpm(), num, den);
     m._daw_project_commit();
@@ -199,14 +202,25 @@ export class Engine {
   }
   trackIndexOf(trackId: string): number | undefined { return this.trackIndex.get(trackId); }
 
+  // Audio tracks, then the return tracks (ENG-24: A to D), each with the
+  // tracks' sends to them. Gains here leave out the master volume.
   private fill(m: DawArrange, model: Model, media: Media, local: LocalPlayState,
-    gain: (t: Track) => number, livePan: Map<string, number>, linkOf: (trackId: string) => number = () => -1) {
+    gain: (t: Track) => number, livePan: Map<string, number>, linkOf: (trackId: string) => number = () => -1,
+    liveVol: Map<string, number> = new Map()) {
     const tracks = model.tracks();
+    const returns = model.returns();
     const clips = model.clips();
-    this.trackIndex = new Map(tracks.map((t, i) => [t.id, i]));
-    m._daw_project_begin(tracks.length, clips.length);
-    tracks.forEach((t, i) =>
+    this.trackIndex = new Map([...tracks, ...returns].map((t, i) => [t.id, i]));
+    m._daw_project_begin(tracks.length + returns.length, clips.length);
+    [...tracks, ...returns].forEach((t, i) =>
       m._daw_project_track(i, gain(t), livePan.get(t.id) ?? t.pan, t.mute ? 1 : 0, local.solo.has(t.id) ? 1 : 0, linkOf(t.id)));
+    returns.forEach((r, ri) => {
+      m._daw_project_return(tracks.length + ri, ri);
+      tracks.forEach((t, i) => {
+        const s = t.sends[r.id];
+        if (s) m._daw_project_send(i, ri, dbToGain(liveVol.get(sendKey(t.id, r.id)) ?? s[0]), s[1] ? 1 : 0);
+      });
+    });
 
     const push = (ti: number, c: (typeof clips)[number], s: number, e: number) => {
       const start = model.ticksToFrames(s);

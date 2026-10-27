@@ -122,8 +122,8 @@ export class BridgeClient {
     const msg = m.msg;
     switch (msg.t) {
       case "hello": {
-        this.nonce = String(msg.nonce);
-        this.version = String(msg.version ?? "");
+        this.nonce = msg.nonce;
+        this.version = msg.version ?? "";
         const saved = loadPairing();
         if (!saved) return this.change("pairing", "");
         const mine = toHex(crypto.getRandomValues(new Uint8Array(16)).buffer);
@@ -147,53 +147,51 @@ export class BridgeClient {
         return;
       }
       case "plugins":
-        this.plugins = (msg.list as PluginInfo[]) ?? [];
+        this.plugins = msg.list;
         return this.onChange();
       case "chain": {
-        const track = String(msg.track);
-        this.chains.set(track, { stream: Number(msg.stream), latency: Number(msg.latency), slots: msg.slots as SlotStatus[] });
+        this.chains.set(msg.track, { stream: msg.stream, latency: msg.latency, slots: msg.slots });
         this.syncLinks();
         return this.onChange();
       }
       case "latency": {
-        const c = this.chains.get(String(msg.track));
-        if (c) c.latency = Number(msg.samples);
+        const c = this.chains.get(msg.track);
+        if (c) c.latency = msg.samples;
         return this.onChange();
       }
       case "params":
-        this.params.set(`${msg.track}|${msg.key}`, msg.list as Param[]);
+        this.params.set(`${msg.track}|${msg.key}`, msg.list);
         return this.onChange();
       case "param": {
         const k = `${msg.track}|${msg.key}`;
         const p = this.params.get(k)?.find((x) => x.i === msg.i);
-        if (p) { p.v = Number(msg.v); p.text = String(msg.text); }
-        const id = String(msg.id ?? "");
+        if (p) { p.v = msg.v; p.text = msg.text; }
+        const id = msg.id ?? "";
         if (id) {
-          (this.values.get(k) ?? this.values.set(k, {}).get(k)!)[id] = Number(msg.v);
-          this.onParam(String(msg.track), String(msg.key), id, Number(msg.v));
+          (this.values.get(k) ?? this.values.set(k, {}).get(k)!)[id] = msg.v;
+          this.onParam(msg.track, msg.key, id, msg.v);
         }
         return this.onChange();
       }
       case "dirty":
-        return this.saveSoon(String(msg.track), String(msg.key));
+        return this.saveSoon(msg.track, msg.key);
       case "state":
-        return this.onState(String(msg.track), String(msg.key), String(msg.plugin), String(msg.data),
-          Array.isArray(msg.params) ? (msg.params as (FxParamInfo & { v: number })[]) : []);
+        return this.onState(msg.track, msg.key, msg.plugin, msg.data, msg.params ?? []);
       case "editor": {
         const k = `${msg.track}|${msg.key}`;
         msg.open ? this.editors.add(k) : this.editors.delete(k);
         return this.onChange();
       }
       case "stats":
-        this.bridgeStats = msg as unknown as BridgeClient["bridgeStats"];
+        this.bridgeStats = { cpu: msg.cpu, tracks: msg.tracks };
         return this.onChange();
       case "error":
         if (msg.code === "unpaired") {
           localStorage.removeItem(STORE);
           return this.change("pairing", "DAW Bridge doesn't know this browser any more. Pair again.");
         }
-        if (msg.code === "bad-code") return this.change("pairing", String(msg.message ?? "Wrong code."));
-        if (msg.message) this.change(undefined, String(msg.message));
+        if (msg.code === "bad-code") return this.change("pairing", msg.message ?? "Wrong code.");
+        if (msg.message) this.change(undefined, msg.message);
         return;
     }
   }
@@ -203,7 +201,7 @@ export class BridgeClient {
   sync(model: Model, project: string, projectName: string) {
     if (this.state !== "ready") return;
     const want = new Map<string, string>();
-    for (const t of model.tracks()) {
+    for (const t of model.allTracks()) { // returns run plug-ins too (ENG-24)
       if (!t.fx.length) continue;
       const sig = JSON.stringify(t.fx.map((s) => [s.key, s.plugin, s.bypass]));
       want.set(t.id, sig);
@@ -238,7 +236,7 @@ export class BridgeClient {
   // with values older than the project's).
   private syncValues(model: Model) {
     const running = new Set<string>();
-    for (const t of model.tracks()) {
+    for (const t of model.allTracks()) {
       const chain = this.chains.get(t.id);
       for (const s of t.fx) {
         const k = `${t.id}|${s.key}`;

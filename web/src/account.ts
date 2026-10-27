@@ -7,6 +7,8 @@
 // project in localStorage and sent as X-Share-Link and in the relay join.
 
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import type * as z from "zod/mini";
+import { checked } from "./replies";
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const SUPABASE_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
@@ -89,7 +91,14 @@ export class ApiError extends Error {
 }
 
 /** JSON api call as the signed-in user (or a link visitor for `project`). */
-export async function api<T = unknown>(path: string, init: { method?: string; body?: unknown; project?: string; raw?: boolean } = {}): Promise<T> {
+type ApiInit = { method?: string; body?: unknown; project?: string };
+/** A JSON reply, checked against `schema` (./replies.ts). */
+export async function api<S extends z.ZodMiniType>(path: string, init: ApiInit & { schema: S }): Promise<z.output<S>>;
+/** The reply's bytes. */
+export async function api(path: string, init: ApiInit & { raw: true }): Promise<ArrayBuffer>;
+/** A call whose reply the page doesn't read. */
+export async function api(path: string, init?: ApiInit): Promise<void>;
+export async function api(path: string, init: ApiInit & { schema?: z.ZodMiniType; raw?: boolean } = {}): Promise<unknown> {
   const headers: Record<string, string> = { "X-Daw": "1" };
   const token = await accessToken();
   if (token) headers.Authorization = `Bearer ${token}`;
@@ -103,8 +112,9 @@ export async function api<T = unknown>(path: string, init: { method?: string; bo
     body: init.body === undefined ? undefined : JSON.stringify(init.body),
   });
   if (!res.ok) throw new ApiError(res.status, await res.json().catch(() => ({})));
-  if (init.raw) return (await res.arrayBuffer()) as T;
-  return (res.status === 204 ? undefined : await res.json()) as T;
+  if (init.raw) return await res.arrayBuffer();
+  if (!init.schema) return;
+  return checked(init.schema, res.status === 204 ? undefined : await res.json(), path);
 }
 
 export type Me = { id: string; email: string; name: string };
