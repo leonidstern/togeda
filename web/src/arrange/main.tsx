@@ -82,6 +82,7 @@ const st: LocalState = {
   audition: null,
   takeFocus: null,
   folded: new Set<string>(),
+  heights: new Map<string, number>(),
   loop: { on: false, s: 0, e: 0 },
   stopTick: 0,
   snap: "16",
@@ -169,6 +170,7 @@ const ctx: Ctx = {
     importFiles(files) { void importAt(files, null, 0); },
     addTrack() { if (canEdit()) model.addTrack(`Audio ${model.tracks().length + 1}`); },
     loadDemo,
+    trackHeight: setTrackHeight,
     fold(id) { st.folded.has(id) ? st.folded.delete(id) : st.folded.add(id); invalidate(); },
     mute: toggleMute,
     solo: toggleSolo,
@@ -249,8 +251,9 @@ function buildScene(): Scene {
   const rowOf = new Map<string, number>();
   for (const t of tracks) {
     rowOf.set(t.id, rows.length);
-    rows.push({ key: t.id, kind: "track", trackId: t.id, y, h: TRACK_H, color: trackColor(t) });
-    y += TRACK_H;
+    const h = st.heights.get(t.id) ?? TRACK_H;
+    rows.push({ key: t.id, kind: "track", trackId: t.id, y, h, color: trackColor(t) });
+    y += h;
     if (t.lanes.length && !st.folded.has(t.id)) {
       for (const l of t.lanes) {
         rowOf.set(`${t.id}/${l.id}`, rows.length);
@@ -558,6 +561,25 @@ async function warnAboutDevices(r: ScratchRecorder) {
     toast("Your microphone and speakers are different devices, so long takes can drift. An audio interface for both avoids it.");
   }
 }
+// Track heights are this browser's view, kept per project (C5): drag a
+// header's bottom edge (Option/Alt for every track), or Taller/Shorter Tracks.
+const TRACK_MIN_H = 36, TRACK_MAX_H = 200;
+const HEIGHTS_KEY = `daw.heights.${project}`;
+function setTrackHeight(id: string | null, h: number, commit: boolean) {
+  const v = Math.round(Math.max(TRACK_MIN_H, Math.min(TRACK_MAX_H, h)));
+  for (const t of id ? [id] : model.tracks().map((x) => x.id)) {
+    if (v === TRACK_H) st.heights.delete(t); else st.heights.set(t, v);
+  }
+  invalidate();
+  if (commit) saveHeights();
+}
+function saveHeights() { try { localStorage.setItem(HEIGHTS_KEY, JSON.stringify([...st.heights])); } catch { /* private window */ } }
+function zoomTracks(f: number) {
+  for (const t of model.tracks()) setTrackHeight(t.id, (st.heights.get(t.id) ?? TRACK_H) * f, false);
+  saveHeights();
+}
+try { for (const [k, v] of JSON.parse(localStorage.getItem(HEIGHTS_KEY) ?? "[]")) st.heights.set(k, v); } catch { /* private window */ }
+
 // The armed track is this browser's, kept per project across reloads.
 const ARMED_KEY = `daw.armed.${project}`;
 function setArmed(id: string | null) {
@@ -1137,6 +1159,8 @@ commands.push(
 
   { id: "new-track", label: "New Audio Track", group: "Tracks", keys: ["Mod+Alt+T"], run: newTrack },
   { id: "new-return", label: "New Return Track", group: "Tracks", keys: ["Mod+Alt+R"], run: addReturn, enabled: () => model.returns().length < MAX_RETURNS },
+  { id: "taller", label: "Taller Tracks", group: "View", keys: ["Mod+Alt+ArrowDown"], run: () => zoomTracks(1.25), viewer: true },
+  { id: "shorter", label: "Shorter Tracks", group: "View", keys: ["Mod+Alt+ArrowUp"], run: () => zoomTracks(0.8), viewer: true },
   { id: "track-up", label: "Select Track Above", group: "Tracks", keys: ["ArrowUp"], run: () => selectTrackBy(-1), viewer: true },
   { id: "track-down", label: "Select Track Below", group: "Tracks", keys: ["ArrowDown"], run: () => selectTrackBy(1), viewer: true },
   { id: "solo", label: "Solo Selected Track", group: "Tracks", keys: ["S"], run: () => { const t = selected(); if (t) toggleSolo(t.id); }, viewer: true },

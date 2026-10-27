@@ -23,11 +23,11 @@ export function Toolbar() {
   const file = useRef<HTMLInputElement>(null);
   const people: [string, { user: string; colorIdx: number }][] = [[sync.me, { user: sync.user, colorIdx: sync.colorIdx() }], ...app.others()];
   return (
-    <header id="toolbar" className="h-[52px] flex-none flex items-center gap-3 px-3 bg-toolbar border-b border-line shadow-[inset_0_-1px_0_rgba(255,255,255,0.04)]">
+    <header id="toolbar" className="h-[52px] flex-none flex items-center gap-2 min-[1360px]:gap-3 px-3 bg-toolbar border-b border-line shadow-[inset_0_-1px_0_rgba(255,255,255,0.04)]">
       <Tool id="sidebar-toggle" aria-label="Show or hide the sidebar" className="!text-text2" onPress={act.toggleSidebar}>
         <svg width="18" height="14" viewBox="0 0 18 14" aria-hidden="true" className="stroke"><rect x="1" y="1" width="16" height="12" rx="2.5" /><path d="M6.5 1v12M2.8 4h2M2.8 6.5h2" /></svg>
       </Tool>
-      <div className="title flex flex-col w-40 leading-[1.2]">
+      <div className="title flex flex-col w-40 min-w-12 shrink leading-[1.2]">
         <span id="project-name" className="font-semibold whitespace-nowrap overflow-hidden text-ellipsis">{app.projectName()}</span>
         <SyncStatus />
       </div>

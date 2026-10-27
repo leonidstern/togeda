@@ -3,7 +3,7 @@
 // switched with Shift+Tab; or the mixer (Alt+M). Takes are chosen in the
 // arrangement's take lanes, not here.
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button, ToggleButton } from "react-aria-components";
 import { useSignal } from "../../ui/store";
 import { cx, fieldClass, Seg } from "../../ui/kit";
@@ -24,8 +24,10 @@ const head = "text-[11px] font-semibold text-text2";
 // The panel's height: drag its top edge (Live's Detail View resizes too).
 const HEIGHT_KEY = "daw.detailHeight";
 function useHeight(): [number, (h: number) => void] {
+  // On a short screen it starts smaller, so the timeline keeps most of the room (C5).
   const [h, setH] = useState(() => {
-    try { return Number(localStorage.getItem(HEIGHT_KEY)) || 300; } catch { return 300; }
+    const fallback = Math.round(Math.max(160, Math.min(300, innerHeight * 0.3)));
+    try { return Number(localStorage.getItem(HEIGHT_KEY)) || fallback; } catch { return fallback; }
   });
   return [h, (v) => {
     const n = Math.round(Math.max(160, Math.min(560, v)));
@@ -37,7 +39,10 @@ function useHeight(): [number, (h: number) => void] {
 export function Bottom() {
   const { ui, st } = useApp();
   useSignal(ui);
-  const [height, setHeight] = useHeight();
+  const [stored, setHeight] = useHeight();
+  const [, resized] = useState(0);
+  useEffect(() => { const f = () => resized((n) => n + 1); addEventListener("resize", f); return () => removeEventListener("resize", f); }, []);
+  const height = Math.min(stored, Math.max(160, Math.round(innerHeight * 0.45))); // never more than about half the window
   const grip = (ev: React.PointerEvent) => {
     const y0 = ev.clientY, h0 = height;
     const move = (e: PointerEvent) => setHeight(h0 + (y0 - e.clientY));

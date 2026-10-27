@@ -25,7 +25,7 @@ export function Sidebar() {
   return (
     <aside id="sidebar" hidden={!st.sidebar} className="w-[200px] flex-none bg-side border-r border-line flex flex-col gap-1 p-2.5">
       <div className="side-head text-text3 text-[11px] font-semibold px-2 pt-1 pb-0.5">Project Audio</div>
-      <div id="audio-list">
+      <div id="audio-list" className="min-h-0 overflow-y-auto">
         {used.size === 0 && <p className={hint}>No audio yet.</p>}
         {[...used.entries()].map(([hash, name]) => {
           const a = media.get(hash);
@@ -46,7 +46,7 @@ export function Sidebar() {
       </div>
       {canEdit() && !!model.masterId() && model.clips().length === 0 && <Push id="demo" wide onPress={act.loadDemo}>Load Demo Song</Push>}
       <span className="flex-1" />
-      <p className={hint}>Drag audio files onto a track. Double-click the marker strip to add a section.</p>
+      <p className={cx(hint, "flex-none")}>Drag audio files onto a track. Double-click the marker strip to add a section.</p>
     </aside>
   );
 }
@@ -80,7 +80,7 @@ export function Headers() {
   );
 }
 
-const th = "th absolute inset-x-0 flex border-b";
+const th = "th absolute inset-x-0 flex border-b overflow-hidden";
 const strip = "strip w-1 my-[5px] ml-1 rounded-sm flex-none";
 
 function MasterRow({ r }: { r: Row }) {
@@ -162,7 +162,30 @@ function useTrackDrag(app: ReturnType<typeof useApp>, rows: Row[], tracks: Track
   };
 }
 
-const tb = "tb w-6 h-[18px] border-0 rounded-[5px] p-0 bg-ctl text-[10px] font-semibold grid place-items-center";
+const tb = "tb w-6 flex-none h-[18px] border-0 rounded-[5px] p-0 bg-ctl text-[10px] font-semibold grid place-items-center";
+
+/** The header's bottom edge: drag for this track's height, Option/Alt+drag for every track, double-click to reset (C5). */
+function HeightGrip({ id, h }: { id: string; h: number }) {
+  const { act } = useApp();
+  return (
+    <div aria-hidden="true" data-height-grip={id} className="absolute inset-x-0 bottom-0 h-1.5 cursor-ns-resize z-10"
+      onDoubleClick={(e) => { e.stopPropagation(); act.trackHeight(e.altKey ? null : id, 64, true); }}
+      onPointerDown={(e) => {
+        if (e.button !== 0) return;
+        e.stopPropagation();
+        e.preventDefault();
+        const el = e.currentTarget, y0 = e.clientY, all = e.altKey;
+        el.setPointerCapture(e.pointerId);
+        let last = h;
+        dragStarted(() => { act.trackHeight(all ? null : id, h, true); end(); });
+        const move = (ev: PointerEvent) => { last = h + ev.clientY - y0; act.trackHeight(all ? null : id, last, false); };
+        const end = () => { el.removeEventListener("pointermove", move); el.removeEventListener("pointerup", up); dragEnded(); };
+        const up = () => { end(); act.trackHeight(all ? null : id, last, true); };
+        el.addEventListener("pointermove", move);
+        el.addEventListener("pointerup", up);
+      }} />
+  );
+}
 
 function TrackRow({ r, t, grab, dragging }: { r: Row; t: Track; grab: Grab; dragging: boolean }) {
   const app = useApp();
@@ -175,7 +198,7 @@ function TrackRow({ r, t, grab, dragging }: { r: Row; t: Track; grab: Grab; drag
   return (
     <div className={cx(th, "border-line select-none", t.mute && "muted", dragging && "opacity-50", st.selectedTrack === t.id ? "selected bg-th-selected" : "bg-head")}
       data-track={t.id} style={{ top: r.y, height: r.h }}
-      onClick={(e) => { if (!(e.target as HTMLElement).closest("button, input, [role=slider]")) act.selectTrack(t.id); }}
+      onClick={(e) => { if (!(e.target as HTMLElement).closest("button, input, [role=slider], [data-height-grip]")) act.selectTrack(t.id); }}
       onPointerDown={(e) => grab.down(e, t)}
       onContextMenu={(e) => { if ((e.target as HTMLElement).closest("input")) return; e.preventDefault(); act.trackMenu(t.id, e.clientX, e.clientY); }}>
       <div className={strip} style={{ background: app.trackColor(t) }} />
@@ -207,11 +230,14 @@ function TrackRow({ r, t, grab, dragging }: { r: Row; t: Track; grab: Grab; drag
             <svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true"><circle cx="4" cy="4" r="3.5" /></svg>
           </ToggleButton>
         </div>
-        <div className="flex items-center gap-1">
-          <Volume id={t.id} db={db} /><span className={dbLabel}>{fmtDb(db)}</span>
-          <Pan id={t.id} pan={pan} /><span className={panLabel}>{fmtPan(pan)}</span>
-        </div>
+        {r.h >= 56 && (
+          <div className="flex items-center gap-1">
+            <Volume id={t.id} db={db} /><span className={dbLabel}>{fmtDb(db)}</span>
+            <Pan id={t.id} pan={pan} /><span className={panLabel}>{fmtPan(pan)}</span>
+          </div>
+        )}
       </div>
+      <HeightGrip id={t.id} h={r.h} />
     </div>
   );
 }
