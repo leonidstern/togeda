@@ -1206,11 +1206,15 @@ async function importAt(files: File[], trackId: string | null, tick: number) {
   files = files.filter((f) => !projects.includes(f));
   if (!files.length) return;
   const infos = await media.importFiles(files);
-  infos.forEach((f, i) => {
-    let t = i === 0 ? trackId : null;
-    if (!t) t = model.addTrack(f.name.slice(0, 64));
-    model.addClip({ track: t, tick, blob: f.hash, frames: f.frames, name: f.name.slice(0, 64) });
-  });
+  // One undo step for the new tracks and their clips.
+  sync.undo.groupStart();
+  try {
+    infos.forEach((f, i) => {
+      let t = i === 0 ? trackId : null;
+      if (!t) t = model.addTrack(f.name.slice(0, 64));
+      model.addClip({ track: t, tick, blob: f.hash, frames: f.frames, name: f.name.slice(0, 64) });
+    });
+  } finally { sync.undo.groupEnd(); }
 }
 /** A .dawproject (./dawproject/): its tracks join this project as one undo step; a report sheet follows. */
 async function importProjectFile(file: File) {
@@ -1296,7 +1300,7 @@ function loadDemo() {
   clip(guitar, 12, 16, "gtr", 7, "Guitar");
   const lanes = [1, 2, 3].map((n) => model.addLane(vocals, { name: `Take ${n}`, by: sync.user, src: "Demo take" }, false));
   lanes.forEach((l, i) => clip(vocals, 4, 24, "vox", 10 + i, `Vocals take ${i + 1}`, l));
-  const node = model.tree.getNodeByID(vocals as `${number}@${number}`)!;
+  const node = model.node(vocals)!;
   node.data.set(`comp:${ids["Verse"]}`, lanes[1]);
   node.data.set(`comp:${ids["Chorus"]}`, lanes[0]);
   node.data.set(`comp:${ids["Verse 2"]}`, lanes[2]);

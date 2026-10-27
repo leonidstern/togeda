@@ -11,7 +11,7 @@
 // - History lists versions; Preview opens one read-only in place
 //   (?version=); Restore commits the difference as one undoable commit.
 
-import { isContainer, LoroDoc, LoroMap, LoroTree, type Container, type TreeID } from "loro-crdt/web";
+import { isContainer, LoroDoc, LoroMap, LoroTree, type Container } from "loro-crdt/web";
 import { api, ApiError, devUser, projectUrl, signedIn, type ProjectInfo } from "../account";
 import { projectInfoReply, versionsReply } from "../replies";
 import * as peer from "./peer";
@@ -436,10 +436,11 @@ export function applyState(doc: LoroDoc, target: LoroDoc, by: string) {
   }
   const tree: LoroTree = doc.getTree("structure"), ttree: LoroTree = target.getTree("structure");
   const keep = new Set<string>();
+  const live = new Model(doc, by);
   ttree.roots().forEach((tn, i) => {
-    keep.add(tn.id);
-    const id = tn.id as TreeID;
-    const node = tree.has(id) && !tree.isNodeDeleted(id) ? tree.getNodeByID(id)! : tree.createNode(undefined, i);
+    // By the track's kept id: a redone track has a new tree id (Model.node).
+    const node = live.node(peer.or(peer.str, tn.data.get("id"), tn.id)) ?? tree.createNode(undefined, i);
+    keep.add(node.id);
     syncMap(node.data, tn.data);
     if (node.index() !== i) tree.move(node.id, undefined, i);
   });

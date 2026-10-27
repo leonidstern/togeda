@@ -8,7 +8,7 @@
 // and the track key `comp:<sectionKey>` names the lane that plays there
 // (default: the first lane). Flat keys keep concurrent choices conflict-free.
 
-import { LoroDoc, LoroMap, LoroTree } from "loro-crdt/web";
+import { LoroDoc, LoroMap, LoroTree, type LoroTreeNode, type TreeID } from "loro-crdt/web";
 import * as peer from "./peer";
 
 export const PPQ = 960;
@@ -99,6 +99,9 @@ export function newId(): string {
   return btoa(String.fromCharCode(...b)).replace(/\+/g, "-").replace(/\//g, "_");
 }
 
+/** A track's id: the one kept in its data, else its tree id (see Model.node). */
+const nodeKey = (n: LoroTreeNode): string => peer.or(peer.str, n.data.get("id"), n.id);
+
 export class Model {
   readonly tree: LoroTree;
   readonly clipMap: LoroMap;
@@ -155,7 +158,7 @@ export class Model {
         }
         lanes.sort((a, b) => a.n - b.n || (a.id < b.id ? -1 : 1));
         return {
-          id: n.id, kind, name: peer.or(peer.str, d.get("name"), kind === "return" ? "Return" : "Track"),
+          id: nodeKey(n), kind, name: peer.or(peer.str, d.get("name"), kind === "return" ? "Return" : "Track"),
           color: peer.or(peer.int, d.get("color"), 0),
           volumeDb: peer.or(peer.num, d.get("volumeDb"), 0), pan: peer.or(peer.pan, d.get("pan"), 0),
           mute: !!d.get("mute"), lanes, comp,
@@ -167,7 +170,7 @@ export class Model {
   masterId(): string | null { return peer.or(peer.str, this.meta.get("masterId"), null); }
   master(): { volumeDb: number } {
     const id = this.masterId();
-    const node = id ? this.tree.getNodeByID(id as `${number}@${number}`) : undefined;
+    const node = id ? this.node(id) : undefined;
     return { volumeDb: peer.or(peer.num, node?.data.get("volumeDb"), 0) };
   }
 
@@ -239,7 +242,23 @@ export class Model {
 
   // ---------- Editing ----------
 
-  private trackNode(id: string) { return this.tree.getNodeByID(id as `${number}@${number}`); }
+  /**
+   * A track's tree node by its id. Redo re-creates an undone node under a new
+   * tree id (Loro), so tracks keep the id they were made with in their data
+   * ("id"), and clips, sends and automation refer to that one.
+   */
+  node(id: string): LoroTreeNode | undefined {
+    const n = this.tree.has(id as TreeID) ? this.tree.getNodeByID(id as TreeID) : undefined;
+    if (n && !this.tree.isNodeDeleted(n.id)) return n;
+    return this.tree.roots().find((r) => r.data.get("id") === id);
+  }
+  /** A new top-level node that keeps its first id (see node()). */
+  private newNode(): LoroTreeNode {
+    const n = this.tree.createNode();
+    n.data.set("id", n.id);
+    return n;
+  }
+  private trackNode(id: string) { return this.node(id); }
   private maxCt(): number {
     let m = 0;
     for (const id of this.clipMap.keys()) m = Math.max(m, peer.or(peer.num, this.clip(id)?.get("ct"), 0));
@@ -248,7 +267,7 @@ export class Model {
   private nextCt(): number { return Math.max(Date.now(), this.maxCt() + 1); } // CD-28
 
   addTrack(name: string, color?: number): string {
-    const node = this.tree.createNode();
+    const node = this.newNode();
     const d = node.data;
     d.set("kind", "audio");
     d.set("name", name);
@@ -263,7 +282,7 @@ export class Model {
   addReturn(name = "Return"): string | null {
     const rets = this.returns();
     if (rets.length >= MAX_RETURNS) return null;
-    const node = this.tree.createNode();
+    const node = this.newNode();
     if (rets.length) node.moveAfter(this.trackNode(rets[rets.length - 1].id)!);
     const d = node.data;
     d.set("kind", "return");
@@ -580,7 +599,7 @@ export class Model {
     if (spec.bpm) this.meta.set("bpm", Math.min(999, Math.max(20, spec.bpm)));
     if (spec.sig) this.meta.set("sig", spec.sig);
     const ids = spec.tracks.map((t) => {
-      const node = this.tree.createNode();
+      const node = this.newNode();
       const d = node.data;
       for (const [k, v] of Object.entries({ kind: t.kind, name: t.name.slice(0, 64), color: t.color, volumeDb: t.volumeDb, pan: t.pan, mute: t.mute })) d.set(k, v);
       if (t.fx.length) {
