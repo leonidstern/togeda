@@ -20,6 +20,7 @@ export type SyncOptions = {
 };
 
 export type NetState = "connecting" | "online" | "offline";
+export type Changes = { doc: boolean; presence: boolean; status: boolean };
 
 export interface SyncClient<P extends { colorIdx: number }> {
   doc: LoroDoc;
@@ -40,8 +41,12 @@ export interface SyncClient<P extends { colorIdx: number }> {
   statusText(): string;
   /** "saved", "online" (unsaved changes), "connecting", "offline" or "problem". */
   statusState(): string;
-  /** Called (at most once per animation frame) after any doc, presence or status change. */
-  onChange(cb: () => void): void;
+  /**
+   * Called after any doc, presence or status change (batched, right after the
+   * current task); `what` says what changed: the doc, presence, or only the
+   * connection and save status.
+   */
+  onChange(cb: (what: Changes) => void): void;
   /** media-jobs finished with a blob (BLOB frame JSON, for MediaPipeline.onBlobFrame). */
   onBlob(cb: (json: string) => void): void;
   /** Headers for the REST api: X-Dev-User in dev, else a fresh Supabase bearer token. */
@@ -144,13 +149,16 @@ export async function openProject<P extends { colorIdx: number }>(
   const undo = new UndoManager(doc, { maxUndoSteps: 200, mergeInterval: 0 });
 
   // ---------- Change notification ----------
-  const listeners: (() => void)[] = [];
+  const listeners: ((what: Changes) => void)[] = [];
   const blobListeners: ((json: string) => void)[] = [];
-  let rafPending = false;
-  function changed() {
-    if (rafPending) return;
-    rafPending = true;
-    requestAnimationFrame(() => { rafPending = false; for (const cb of listeners) cb(); });
+  // Not tied to animation frames: the page draws on its own frame, and a
+  // hidden tab gets none, but its engine must still hear collaborators' edits.
+  let what: Changes | null = null;
+  function changed(kind: keyof Changes = "status") {
+    const first = !what;
+    what ??= { doc: false, presence: false, status: false };
+    what[kind] = true;
+    if (first) queueMicrotask(() => { const w = what!; what = null; for (const cb of listeners) cb(w); });
   }
 
   // ---------- Presence (CD-44 to CD-48) ----------
@@ -174,7 +182,7 @@ export async function openProject<P extends { colorIdx: number }>(
     setInterval(() => presence.set(me, local), 10_000); // heartbeat
     presence.subscribeLocalUpdates((bytes) => send(PRESENCE, 0, bytes));
   }
-  presence.subscribe(() => changed());
+  presence.subscribe(() => changed("presence"));
 
   // ---------- Network (CD-50 to CD-56, CD-65) ----------
   let ws: WebSocket | null = null;
@@ -292,9 +300,9 @@ export async function openProject<P extends { colorIdx: number }>(
     meta!.pendingEnds.push(end);
     const copy = bytes.slice();
     persist(copy, end).then(() => sendOwn(copy, end));
-    changed();
+    changed("doc");
   });
-  doc.subscribe(() => changed());
+  doc.subscribe(() => changed("doc"));
 
   const unacked = () => meta!.pendingEnds.filter((e) => e > meta!.ackedOwn).length;
   function statusText(): string {

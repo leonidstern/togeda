@@ -364,11 +364,19 @@ function audioState(blob: string | null): string {
 
 // ---------- Frame loop ----------
 
-let dirtyModel = true, dirtyEngine = true, frameQueued = false;
+let dirtyModel = true, dirtyEngine = true, dirtyPresence = false, frameQueued = false;
 function invalidate(model = true) {
   if (model) { dirtyModel = true; dirtyEngine = true; }
-  if (!frameQueued) { frameQueued = true; requestAnimationFrame(frame); }
+  if (frameQueued) return;
+  frameQueued = true;
+  // A hidden tab gets no animation frames; it still has to hand collaborators' edits to the engine.
+  if (document.hidden) setTimeout(frame, 100);
+  else requestAnimationFrame(frame);
 }
+document.addEventListener("visibilitychange", () => { if (document.hidden && frameQueued) setTimeout(frame, 100); });
+// What the panels show of collaborators (Toolbar avatars); cursors and playheads only move on the canvases.
+const presenceKey = () => others().map(([k, p]) => `${k}:${p.user}:${p.colorIdx}:${p.sel?.join(",")}`).join("|");
+let lastPresenceKey = "";
 let lastPresencePlay = 0;
 let followPaused = false; // the user scrolled away while playing (as in Live, scrolling stops Follow)
 function frame() {
@@ -376,10 +384,17 @@ function frame() {
   if (!canvas) return;
   if (dirtyModel) bridge.sync(model, project, projectName());
   if (dirtyModel) {
-    dirtyModel = false;
+    dirtyModel = dirtyPresence = false;
     openMedia();
     scene = buildScene();
+    lastPresenceKey = presenceKey();
     ui.bump();
+  } else if (dirtyPresence) {
+    // Cursors, playheads, others' selections and drags: the scene only, no media, engine or bridge work.
+    dirtyPresence = false;
+    scene = buildScene();
+    const k = presenceKey();
+    if (k !== lastPresenceKey) { lastPresenceKey = k; ui.bump(); }
   }
   if (dirtyEngine && engine.ready) {
     dirtyEngine = false;
@@ -441,7 +456,11 @@ function openMedia() {
   media.open([...items.values()]);
 }
 
-sync.onChange(() => invalidate());
+sync.onChange((w) => {
+  if (w.doc) invalidate();
+  else if (w.presence) { dirtyPresence = true; invalidate(false); }
+  if (w.status && !w.doc) ui.bump(); // save and connection status in the toolbar
+});
 media.onReady(() => invalidate());
 
 // ---------- Transport (local, ENG-117) ----------

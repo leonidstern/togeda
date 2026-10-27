@@ -124,9 +124,22 @@ export class Model {
   framesToTicks(n: number): number { return (n / this.rate()) * (this.bpm() / 60) * PPQ; }
   ticksToFrames(t: number): number { return Math.round((t / PPQ) * (60 / this.bpm()) * this.rate()); }
 
-  tracks(): Track[] { return this.nodes("audio"); }
+  // Reads are kept until the doc changes: a frame asks for clips() several
+  // times (scene, media, engine, bridge), and each read checks every value.
+  private memo = new Map<string, unknown[]>();
+  private memoAt = "";
+  private cached<T>(name: string, make: () => T[]): T[] {
+    if (this.doc.getPendingTxnLength() > 0) return make();
+    const at = JSON.stringify(this.doc.frontiers());
+    if (at !== this.memoAt) { this.memo.clear(); this.memoAt = at; }
+    let v = this.memo.get(name) as T[] | undefined;
+    if (!v) { v = make(); this.memo.set(name, v); }
+    return v.slice();
+  }
+
+  tracks(): Track[] { return this.cached("tracks", () => this.nodes("audio")); }
   /** Return tracks in order, at most MAX_RETURNS (the engine's A to D). */
-  returns(): Track[] { return this.nodes("return").slice(0, MAX_RETURNS); }
+  returns(): Track[] { return this.cached("returns", () => this.nodes("return").slice(0, MAX_RETURNS)); }
   /** Audio tracks, then returns named with their letter ("A Reverb"): for lists such as export. */
   allTracks(): Track[] {
     return [...this.tracks(), ...this.returns().map((r, i) => ({ ...r, name: `${returnLetter(i)} ${r.name}` }))];
@@ -175,7 +188,8 @@ export class Model {
   }
 
   clip(id: string): LoroMap | undefined { const c = this.clipMap.get(id); return c instanceof LoroMap ? c : undefined; }
-  clips(): Clip[] {
+  clips(): Clip[] { return this.cached("clips", () => this.readClips()); }
+  private readClips(): Clip[] {
     const out: Clip[] = [];
     for (const id of this.clipMap.keys()) {
       const c = this.clip(id);
@@ -193,7 +207,8 @@ export class Model {
     return out.sort((a, b) => a.ct - b.ct || (a.id < b.id ? -1 : 1));
   }
 
-  markers(): Marker[] {
+  markers(): Marker[] { return this.cached("markers", () => this.readMarkers()); }
+  private readMarkers(): Marker[] {
     return this.markerMap.keys()
       .flatMap((id) => {
         const m = peer.valid(peer.marker, this.markerMap.get(id), `marker ${id}`);

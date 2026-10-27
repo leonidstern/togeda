@@ -265,7 +265,7 @@ export async function mountCollab(h: CollabHooks) {
   cmap = comments.doc.getMap("comments");
   comments.onChange(() => h.changed());
   comments.connect();
-  sync.onChange(() => watchRestores());
+  sync.onChange((w) => { if (w.presence) watchRestores(); });
 
   // ---------- Placing a comment (PUX-130) ----------
 
