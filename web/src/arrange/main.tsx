@@ -695,7 +695,7 @@ function stop() {
   launcher.stopped();
   dirtyEngine = true;
   if (engine.playing()) { engine.stop(); }
-  else st.stopTick = 0; // a second Stop returns to the start, as in Live
+  else { st.stopTick = 0; st.scrollTick = 0; } // a second Stop (or a double-click) returns to the start, as in Live, and shows it
   sync.setPresence({ play: null });
   invalidate(false);
 }
