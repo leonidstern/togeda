@@ -78,8 +78,10 @@ export class BridgeClient {
     this.onChange();
   }
 
-  /** Looks for the bridge; pairs if this browser is already known to it. */
-  async connect() {
+  /** Looks for the bridge; pairs if this browser is already known to it.
+   *  quiet: the page's own reconnect on load, which stays off without a
+   *  message when DAW Bridge isn't running. */
+  async connect(quiet = false) {
     if (!this.mod) return this.change("unreachable", "The audio engine hasn't loaded.");
     this.change("connecting", "");
     // A first socket on the page: Chrome shows its local-network prompt for
@@ -89,6 +91,7 @@ export class BridgeClient {
       if (await probe(u)) { url = u; break; }
     }
     if (!url) {
+      if (quiet) return this.change("off", "");
       return this.change("unreachable", isSafari()
         ? "Safari can't reach DAW Bridge. Open DAW Bridge, click “Trust for Safari…” once, then Connect again."
         : "Can't reach DAW Bridge. Is it running? If your browser asked about apps on this device, allow it.");

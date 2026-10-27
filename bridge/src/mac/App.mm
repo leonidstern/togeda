@@ -8,7 +8,6 @@
 #import <AppKit/AppKit.h>
 
 #include <cstring>
-#include <deque>
 #include <memory>
 
 #include "Bridge.h"
@@ -65,8 +64,6 @@ std::string host(const std::string& origin) {
     NSStackView* _formats;
     id<NSObject> _activity;
     BOOL _trusted;
-    BOOL _asking;
-    std::deque<std::pair<ApprovalRequest, std::function<void(bool)>>> _approvals;
 }
 
 - (void)applicationDidFinishLaunching:(NSNotification*)n {
@@ -90,9 +87,6 @@ std::string host(const std::string& origin) {
     Platform p;
     p.postMain = postMain;
     __weak AppDelegate* weakSelf = self;
-    p.askApproval = [weakSelf](const ApprovalRequest& r, std::function<void(bool)> answer) {
-        [weakSelf queueApproval:r answer:std::move(answer)];
-    };
     p.changed = [weakSelf] { [weakSelf refresh]; };
     p.pickFolder = [weakSelf](std::function<void(std::string)> done) { [weakSelf pickFolder:std::move(done)]; };
     _bridge = std::make_unique<Bridge>(o, p);
@@ -382,43 +376,6 @@ std::string host(const std::string& origin) {
       [NSApp activateIgnoringOtherApps:YES];
       const bool ok = [panel runModal] == NSModalResponseOK && panel.URL.path;
       (*answer)(ok ? std::string(panel.URL.path.UTF8String) : std::string());
-    });
-}
-
-// One prompt at a time; the bridge waits for each answer.
-- (void)queueApproval:(const ApprovalRequest&)r answer:(std::function<void(bool)>)answer {
-    _approvals.emplace_back(r, std::move(answer));
-    [self nextApproval];
-}
-
-- (void)nextApproval {
-    if (_asking || _approvals.empty()) return;
-    _asking = YES;
-    auto item = std::move(_approvals.front());
-    _approvals.pop_front();
-    const ApprovalRequest& r = item.first;
-    NSAlert* a = [NSAlert new];
-    a.messageText = [NSString stringWithFormat:@"Load “%@” by %@?", ns(r.pluginName), ns(r.vendor)];
-    NSMutableString* info = [NSMutableString
-        stringWithFormat:@"The project “%@” on %@ wants to run this plug-in on your Mac.",
-                         ns(r.projectName.empty() ? "Untitled" : r.projectName), ns(host(r.origin))];
-    if (!r.by.empty()) [info appendFormat:@" Its settings were last saved by %@.", ns(r.by)];
-    [info appendString:@"\n\nPlug-ins run with your account's rights. Allow only projects and people you trust. "
-                       @"DAW Bridge remembers your answer for this project."];
-    a.informativeText = info;
-    [a addButtonWithTitle:@"Allow"];
-    [a addButtonWithTitle:@"Don't Allow"];
-    [NSApp activateIgnoringOtherApps:YES];
-    __weak AppDelegate* weakSelf = self;
-    auto answer = std::make_shared<std::function<void(bool)>>(std::move(item.second));
-    // Run the alert on a fresh turn of the main queue, not inside the caller.
-    dispatch_async(dispatch_get_main_queue(), ^{
-      const bool allow = [a runModal] == NSAlertFirstButtonReturn;
-      (*answer)(allow);
-      AppDelegate* s = weakSelf;
-      if (!s) return;
-      s->_asking = NO;
-      [s nextApproval];
     });
 }
 

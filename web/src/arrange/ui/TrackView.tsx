@@ -22,9 +22,7 @@ import { DRAG } from "../browser";
 
 const STATUS: Record<string, string> = {
   loading: "Loading…",
-  pending: "Allow it in DAW Bridge",
   missing: "Not installed on this Mac",
-  denied: "Not allowed in DAW Bridge",
   limit: "Too many plug-ins",
 };
 const label = "text-text2 text-right whitespace-nowrap";
