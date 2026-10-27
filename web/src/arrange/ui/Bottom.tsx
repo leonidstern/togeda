@@ -6,7 +6,7 @@
 import { useEffect, useState } from "react";
 import { Button, ToggleButton } from "react-aria-components";
 import { useSignal } from "../../ui/store";
-import { cx, fieldClass, Seg } from "../../ui/kit";
+import { cx, fieldClass, Seg, Select } from "../../ui/kit";
 import { MAX_RETURNS, PPQ, returnLetter, type Clip, type FadeShape, type Track } from "../model";
 import { fmtBars, fmtDb, fmtPan } from "../values";
 import { Fader, Pan, panLabel, Volume } from "./Controls";
@@ -171,15 +171,12 @@ function ClipProps({ c }: { c: Clip }) {
           <label htmlFor="fade-out" className={label}>Fade Out</label>
           <span className="flex items-center gap-1.5"><NumberField id="fade-out" label="Fade out, ms" value={ms(fades[1])} digits={0} step={10} fine={1} min={0} max={ms(maxFrames - fades[0])} disabled={!edit}
             onSet={(v) => setFades([fades[0], Math.round((v / 1000) * 48000), fades[2], fades[3]])} /> ms</span>
-          <label htmlFor="fade-shape" className={label}>Shape</label>
+          <span className={label}>Shape</span>
           {/* A bent fade (its diamond dragged) shows as Curved; picking a shape sets both fades. */}
-          <select id="fade-shape" value={typeof fades[2] === "number" || typeof fades[3] === "number" || fades[2] !== fades[3] ? "curve" : fades[2]} disabled={!edit}
-            onChange={(e) => { const sh = e.target.value as FadeShape; setFades([fades[0], fades[1], sh, sh]); }}
-            className="h-ctl-sm w-fit border-0 rounded-[5px] px-1 bg-ctl text-text text-[12px]">
-            <option value="eqp">Equal Power</option>
-            <option value="lin">Linear</option>
-            <option value="curve" disabled>Curved</option>
-          </select>
+          <Select id="fade-shape" label="Fade shape" small isDisabled={!edit} className="w-fit"
+            value={typeof fades[2] === "number" || typeof fades[3] === "number" || fades[2] !== fades[3] ? "curve" : fades[2]}
+            options={[{ id: "eqp", label: "Equal Power" }, { id: "lin", label: "Linear" }, { id: "curve", label: "Curved", disabled: true }]}
+            onChange={(v) => { const sh = v as FadeShape; setFades([fades[0], fades[1], sh, sh]); }} />
         </div>
       </div>
     </div>
