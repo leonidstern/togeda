@@ -3,7 +3,7 @@
 // switched with Shift+Tab; or the mixer (Alt+M). Takes are chosen in the
 // arrangement's take lanes, not here.
 
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { Button, ToggleButton } from "react-aria-components";
 import { useSignal } from "../../ui/store";
 import { cx, fieldClass, Seg } from "../../ui/kit";
@@ -14,6 +14,7 @@ import { ClipEditor, fadesOf } from "./ClipEditor";
 import { useApp } from "./ctx";
 import { BridgeStatus, TrackView } from "./TrackView";
 import { Sends, SendsRoom } from "./Sends";
+import { ScrubField } from "./ScrubField";
 import { RenameField } from "./Headers";
 
 const emptyCls = "empty flex-1 grid place-items-center text-text3";
@@ -141,13 +142,13 @@ function ClipProps({ c }: { c: Clip }) {
         <span className={head}>Audio</span>
         <div className="grid grid-cols-[62px_minmax(0,1fr)] gap-x-2 gap-y-1.5 items-center text-[12px]">
           <label htmlFor="clip-gain" className={label}>Gain</label>
-          <span className="flex items-center gap-1.5"><NumberField id="clip-gain" label="Clip gain in dB" value={c.gainDb} digits={1} min={-70} max={24} disabled={!edit}
+          <span className="flex items-center gap-1.5"><NumberField id="clip-gain" label="Clip gain in dB" value={c.gainDb} digits={1} step={0.5} fine={0.1} min={-70} max={24} disabled={!edit}
             onSet={(db) => model.setClip(c.id, { gainDb: db })} /> dB</span>
           <span className={label}>Fades</span>
           <span className="flex items-center gap-1.5">
-            In <NumberField id="fade-in" label="Fade in, ms" value={ms(fades[0])} digits={0} min={0} max={ms(maxFrames - fades[1])} disabled={!edit}
+            In <NumberField id="fade-in" label="Fade in, ms" value={ms(fades[0])} digits={0} step={10} fine={1} min={0} max={ms(maxFrames - fades[1])} disabled={!edit}
               onSet={(v) => setFades([Math.round((v / 1000) * 48000), fades[1], fades[2], fades[3]])} />
-            Out <NumberField id="fade-out" label="Fade out, ms" value={ms(fades[1])} digits={0} min={0} max={ms(maxFrames - fades[0])} disabled={!edit}
+            Out <NumberField id="fade-out" label="Fade out, ms" value={ms(fades[1])} digits={0} step={10} fine={1} min={0} max={ms(maxFrames - fades[0])} disabled={!edit}
               onSet={(v) => setFades([fades[0], Math.round((v / 1000) * 48000), fades[2], fades[3]])} /> ms
           </span>
           <label htmlFor="fade-shape" className={label}>Shape</label>
@@ -163,19 +164,11 @@ function ClipProps({ c }: { c: Clip }) {
 }
 
 /** A number typed in place: saved on Return or leaving the field, if it is in range (PUX-70). */
-function NumberField({ id, label, value, digits, min, max, disabled, onSet }: {
-  id: string; label: string; value: number; digits: number; min: number; max: number; disabled: boolean; onSet: (v: number) => void;
+function NumberField({ id, label, value, digits, min, max, step, fine, disabled, onSet }: {
+  id: string; label: string; value: number; digits: number; min: number; max: number; step: number; fine: number; disabled: boolean; onSet: (v: number) => void;
 }) {
-  const [v, setV] = useState<string | null>(null);
-  const ref = useRef<HTMLInputElement>(null);
-  useEffect(() => { if (document.activeElement !== ref.current) setV(null); }, [value]);
-  return (
-    <input id={id} ref={ref} aria-label={label} disabled={disabled} value={v ?? value.toFixed(digits)} inputMode="decimal"
-      className="w-[52px] h-[22px] bg-lane border-0 rounded-[5px] px-[7px] text-[12px] shadow-[inset_0_0_0_1px_var(--color-seg)] disabled:opacity-40"
-      onChange={(e) => setV(e.target.value)}
-      onBlur={() => { const n = Number(v?.replace("−", "-")); if (v !== null && v.trim() !== "" && n >= min && n <= max) onSet(n); setV(null); }}
-      onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") (e.target as HTMLInputElement).blur(); if (e.key === "Escape") { setV(null); (e.target as HTMLInputElement).blur(); } }} />
-  );
+  return <ScrubField id={id} label={label} value={value} digits={digits} min={min} max={max} step={step} fine={fine} disabled={disabled} onSet={onSet}
+    className="w-[52px] h-[22px] bg-lane border-0 rounded-[5px] px-[7px] text-[12px] shadow-[inset_0_0_0_1px_var(--color-seg)] disabled:opacity-40" />;
 }
 
 const tb = "tb w-6 h-[18px] border-0 rounded-[5px] p-0 bg-ctl text-[10px] font-semibold grid place-items-center";

@@ -3,13 +3,14 @@
 // Export and Import. The position text and the playing state are written
 // by the frame loop in main.ts (#position, #play.on), not by React.
 
-import { useRef, useState } from "react";
+import { useRef } from "react";
 import { Button, ToggleButton } from "react-aria-components";
 import { useSignal } from "../../ui/store";
 import { Avatar, cx, Push, Seg, Tip, Tool, ToolToggle } from "../../ui/kit";
 import { PEOPLE } from "../../palette";
 import { keyLabel } from "../keys";
 import { useApp } from "./ctx";
+import { ScrubField } from "./ScrubField";
 import { AudioMenu } from "./Audio";
 
 const segBtn = "w-9 h-[26px] border-0 rounded-[5px] text-text flex items-center justify-center";
@@ -99,20 +100,11 @@ function SyncStatus() {
   );
 }
 
-/** Tempo field: shows the project tempo unless it is being typed in. */
+/** Tempo field: type it, drag it, wheel it or arrow it (C1). */
 function Tempo() {
   const { model, act } = useApp();
-  const [typing, setTyping] = useState<string | null>(null);
-  const shown = typing ?? model.bpm().toFixed(2);
   return (
-    <input id="bpm" aria-label="Tempo in BPM" inputMode="decimal" value={shown}
-      className="w-[54px] border-0 bg-transparent text-text font-semibold text-[13px] text-right outline-none"
-      onFocus={() => setTyping(model.bpm().toFixed(2))}
-      onChange={(e) => setTyping(e.target.value)}
-      onBlur={() => { if (typing !== null && typing !== model.bpm().toFixed(2)) act.setTempo(Number(typing)); setTyping(null); }}
-      onKeyDown={(e) => {
-        if (e.key === "Enter") (e.target as HTMLInputElement).blur();
-        if (e.key === "Escape") { setTyping(model.bpm().toFixed(2)); queueMicrotask(() => (e.target as HTMLInputElement).blur()); }
-      }} />
+    <ScrubField id="bpm" label="Tempo in BPM" value={model.bpm()} digits={2} min={20} max={999} step={1} fine={0.01}
+      className="w-[54px] border-0 bg-transparent text-text font-semibold text-[13px] text-right outline-none" onSet={(v) => void act.setTempo(v)} />
   );
 }
