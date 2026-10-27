@@ -51,6 +51,9 @@ after a reload, and plug-ins load without asking.
   need the same plug-ins installed and their own Bridge to hear them. A card
   says **Not installed on this Mac** when a plug-in is missing; the track then
   plays without it.
+- A plug-in's settings are saved with the project a moment after you stop
+  changing them, so they open the same for everyone and in every saved
+  version. Settings up to 4 MB are kept; offline, up to 180 KB.
 - Togeda runs plug-ins on up to 64 tracks at once, Main and returns first.
   Past that, a track's plug-in cards say **Plays without it** and the track
   plays dry.

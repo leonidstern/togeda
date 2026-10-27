@@ -30,6 +30,8 @@ export type ExportOptions = {
 
 export type ExportContext = {
   model: Model; media: Media; engine: Engine; user: string; project: string;
+  /** The project's id, for plug-in settings stored by hash (../fxstates.ts). */
+  projectId?: string;
   version?: { name: string; at: number } | null;
   comments?: { tick: number; author: string; text: string }[];
   /** Ticks [start, end): the loop and the selected clips' span, when there are. */

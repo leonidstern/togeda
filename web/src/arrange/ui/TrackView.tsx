@@ -566,7 +566,7 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
                 : <span key={p.id || p.i} className="relative">{knob}{badge}</span>;
             })}
           </div>
-        ) : <p className="m-0 text-[11px] text-text3 leading-[1.4]">{ok ? (params ? "This plug-in shows no parameters. Change its settings in the Plug-in Window." : "Loading parameters…") : s.state ? `Settings saved in the project by ${s.by}.` : "No saved settings yet."}</p>}
+        ) : <p className="m-0 text-[11px] text-text3 leading-[1.4]">{ok ? (params ? "This plug-in shows no parameters. Change its settings in the Plug-in Window." : "Loading parameters…") : s.state || s.stateHash ? `Settings saved in the project by ${s.by}.` : "No saved settings yet."}</p>}
       </div>
       {metered && <IoMeter bridge={bridge} track={t.id} slot={s.key} />}
       </div>
@@ -579,7 +579,7 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
         {/* Its CPU while playing (Leo 2026-10-27: which plug-in costs what), as a share of one core. */}
         {/* the parameter count gives way to it, so neither is cut off on a narrow card */}
         {ok && cpu !== undefined && !s.bypass ? <span className="text-[11px] text-text3 tabular-nums whitespace-nowrap" data-fx-cpu={s.key}>CPU {(cpu * 100).toFixed(cpu < 0.1 ? 1 : 0)}%</span>
-        : <span className="text-[11px] text-text3 truncate">{params ? (count ? `${count} param${count === 1 ? "" : "s"}` : "") : saved.length ? `Saved by ${s.by}` : s.state ? "Saved settings" : ""}</span>}
+        : <span className="text-[11px] text-text3 truncate">{params ? (count ? `${count} param${count === 1 ? "" : "s"}` : "") : saved.length ? `Saved by ${s.by}` : s.state || s.stateHash ? "Saved settings" : ""}</span>}
       </div>
       </>}
     </div>

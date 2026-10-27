@@ -20,6 +20,7 @@ import { SIZE } from "../ui/sizes";
 import { ArrangeCanvas, RULER_H, type DrawClip, type Hit, type Row, type Scene, type View } from "./canvas";
 import { Engine, dbToGain, type LocalPlayState } from "./engine";
 import { sweepExportFiles, type ExportContext } from "./export";
+import { loadFxState, storeFxState } from "./fxstates";
 import { importDawproject, type ImportReport } from "./dawproject/apply";
 import { dragEnded, dragging, dragStarted, fileDrag } from "./drags";
 import { Media, RATE } from "./media";
@@ -183,11 +184,11 @@ const outFiles = new Map<string, string | null>(); // drag to the desktop: hash 
 // ---------- Panels (React, ./ui/) ----------
 
 const fxPanel = createPluginPanel({
-  bridge, model, canEdit, toast,
+  bridge, model, canEdit, toast, project: () => project,
   track: () => (st.selectedTrack === "master" ? model.masterTrack() : model.track(st.selectedTrack)) ?? null,
   user: () => sync.user,
 });
-engine.warps.onOnsets = () => ui.bump();
+engine.warps.onChange = () => ui.bump();
 const ctx: Ctx = {
   ui, model, sync, media, bridge, fxPanel, st, rec,
   collab: () => collab,
@@ -2255,6 +2256,7 @@ async function importProjectFile(file: File) {
   try {
     importReport = await importDawproject(file, {
       model, media, user: sync.user, progress: toast,
+      storeState: (b64) => storeFxState(project, b64),
       group(write) {
         sync.undo.groupStart();
         try { write(); } finally { sync.undo.groupEnd(); }
@@ -2282,7 +2284,7 @@ function exportDialog() {
   const sel = model.clips().filter((c) => st.selection.includes(c.id));
   const selection: [number, number] | null = sel.length
     ? [Math.min(...sel.map((c) => c.span.s)), Math.max(...sel.map((c) => c.span.s + model.lengthTicks(c)))] : null;
-  exporting = { model, media, engine, user: sync.user, project: (model.meta.get("name") as string) || projectName(),
+  exporting = { model, media, engine, user: sync.user, project: (model.meta.get("name") as string) || projectName(), projectId: project,
     loop: st.loop.e > st.loop.s ? [st.loop.s, st.loop.e] : null, selection };
   ui.bump();
 }
@@ -2586,6 +2588,8 @@ addEventListener("beforeunload", (e) => { if (sync.unacked() > 0) e.preventDefau
   status: () => ({ text: sync.statusText(), unacked: sync.unacked(), joined: sync.joined(), engine: engine.ready, quanta: engine.quanta() }),
   play, stop, locate,
   rulerH: RULER_H,
+  /** Plug-in settings (base64) by hash, as this page has them. */
+  fxState: (hash: string) => loadFxState(project, hash),
 };
 
 collab = await mountCollab({

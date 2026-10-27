@@ -37,6 +37,8 @@ export function nearestTrackColor(hex: string | null, fallback: number): number 
 
 export async function importDawproject(file: File, h: {
   model: Model; media: Media; user: string;
+  /** Stores plug-in settings (base64) in the bucket and gives their hash (../fxstates.ts); without it they go inline. */
+  storeState?(b64: string): Promise<string>;
   /** Wraps the model writes so they are one undo step. */
   group(write: () => void): void;
   progress(text: string): void;
@@ -142,8 +144,18 @@ export async function importDawproject(file: File, h: {
     const fades: Fades | null = fi || fo ? [Math.min(fi, frames), Math.min(fo, frames), "lin", "lin"] : null;
     return { tick: ticks(start), blob: info.hash, frames, offset: off, name: c.name, fades };
   };
+  // Plug-in settings go to the bucket first, so the project keeps only their hashes.
+  const hashes = new Map<string, string>();
+  if (h.storeState) {
+    const states = new Set([plan.master, ...plan.tracks].flatMap((t) => t.fx.map((f) => f.state)).filter((s): s is string => !!s));
+    await Promise.all([...states].map((b64) => h.storeState!(b64).then((hash) => { hashes.set(b64, hash); }, () => {})));
+  }
   const modelFx = (list: typeof plan.master.fx): ImportFx[] =>
-    list.map((f) => ({ key: f.key, plugin: f.plugin, name: f.name, vendor: f.vendor, format: f.format, bypass: f.bypass, state: f.state, by: h.user }));
+    list.map((f) => {
+      const stateHash = f.state ? (hashes.get(f.state) ?? null) : null;
+      return { key: f.key, plugin: f.plugin, name: f.name, vendor: f.vendor, format: f.format, bypass: f.bypass,
+        state: stateHash ? null : f.state, stateHash, by: h.user };
+    });
 
   let clipCount = 0, fxCount = 0, laneCount = 0;
   const index = new Map(plan.tracks.map((t, i) => [t.key, i]));

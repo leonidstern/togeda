@@ -87,6 +87,17 @@ const names = (m, t) => chain(m, t).map((s) => s.name).join(", ");
   ok("a state for another plug-in is ignored", chain(a, t)[0].state === s.state);
   const fits = a.setFxState(t, "x", "Test:EQ", "A".repeat(300_000), []);
   ok("settings too big for one relay message aren't saved, the last ones stay", !fits && chain(a, t)[0].state === s.state);
+  // Settings in the bucket: only the hash goes into the project.
+  const [h1, h2] = ["11".repeat(32), "22".repeat(32)];
+  a.setFxStateHash(t, "x", "Test:EQ", h1, []);
+  b.setFxStateHash(t, "x", "Test:EQ", h2, []);
+  merge(a, b);
+  const [ha, hb] = [chain(a, t)[0], chain(b, t)[0]];
+  ok("settings by hash: one hash wins, the same on both sides, no inline blob", ha.stateHash === hb.stateHash && [h1, h2].includes(ha.stateHash) && ha.state === null);
+  a.setFxStateHash(t, "x", "Test:EQ", "not a hash", []);
+  ok("a slot ignores a hash that isn't one", chain(a, t)[0].stateHash === null);
+  a.setFxState(t, "x", "Test:EQ", "RERERA==", []);
+  ok("an inline save (offline) replaces the hash", chain(a, t)[0].state === "RERERA==" && chain(a, t)[0].stateHash === null);
 }
 {
   const { a, b, t } = pair();

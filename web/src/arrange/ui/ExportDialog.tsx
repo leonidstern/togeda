@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "react-aria-components";
 import { Checkbox, cx, Push, Seg, Sheet } from "../../ui/kit";
 import { writeDawproject } from "../dawproject/write";
+import { fxState, loadFxState } from "../fxstates";
 import { download, exportFileName, fmtDb, missingAudio, pack, rangeLabel, rangeTicks, releaseExport, render, stemNames, stemSkip, withPlugins, type ExportContext, type ExportOptions } from "../export";
 import { RATE } from "../media";
 import { holdReload } from "../../update";
@@ -67,9 +68,13 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
   };
 
   // A .dawproject: the arrangement, audio files and plug-in settings, nothing rendered.
-  const goProject = (o: ExportOptions) => {
+  const goProject = async (o: ExportOptions) => {
     setMissing(missingAudio(model, media));
-    const r = writeDawproject(model, { title: ctx.project, format: o.format, audio: (h) => media.get(h), audioName: (h) => media.name(h) });
+    // Plug-in settings stored by hash come from the bucket first.
+    const hashes = model.fxTracks().flatMap((t) => t.fx).map((s) => s.stateHash).filter((h): h is string => !!h);
+    if (ctx.projectId) await Promise.all(hashes.map((h) => loadFxState(ctx.projectId!, h)));
+    const r = writeDawproject(model, { title: ctx.project, format: o.format, audio: (h) => media.get(h), audioName: (h) => media.name(h),
+      fxState });
     const name = exportFileName(ctx, "project", o.format);
     download(name, r.blob);
     setDetail(<div className={ok}><b>Saved {name}</b><br />{r.files} audio file{r.files === 1 ? "" : "s"}{r.lanes ? `, ${r.lanes} automation lane${r.lanes === 1 ? "" : "s"}` : ""}.
@@ -79,7 +84,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
   };
 
   const go = async (o: ExportOptions) => {
-    if (o.kind === "project") { goProject(o); return; }
+    if (o.kind === "project") { await goProject(o); return; }
     lastNotes = o.notes;
     const miss = missingAudio(model, media);
     setMissing(miss);

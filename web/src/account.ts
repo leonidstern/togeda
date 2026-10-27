@@ -86,7 +86,7 @@ export class ApiError extends Error {
 }
 
 /** JSON api call as the signed-in user (or a link visitor for `project`). */
-type ApiInit = { method?: string; body?: unknown; project?: string };
+type ApiInit = { method?: string; body?: unknown; project?: string; bytes?: Uint8Array };
 /** A JSON reply, checked against `schema` (./replies.ts). */
 export async function api<S extends z.ZodMiniType>(path: string, init: ApiInit & { schema: S }): Promise<z.output<S>>;
 /** The reply's bytes. */
@@ -103,9 +103,10 @@ export async function api(path: string, init: ApiInit & { schema?: z.ZodMiniType
   const link = init.project ? linkToken(init.project) : null;
   if (link) headers["X-Share-Link"] = link;
   if (init.body !== undefined) headers["Content-Type"] = "application/json";
+  if (init.bytes) headers["Content-Type"] = "application/octet-stream";
   const res = await fetch(`${API_URL}${path}`, {
     method: init.method ?? "GET", headers,
-    body: init.body === undefined ? undefined : JSON.stringify(init.body),
+    body: init.bytes ? (init.bytes as BodyInit) : init.body === undefined ? undefined : JSON.stringify(init.body),
   });
   if (res.status === 426) needReload(); // the api is newer than this page
   if (!res.ok) throw new ApiError(res.status, await res.json().catch(() => ({})));

@@ -38,8 +38,12 @@ export type Lane = { id: string; name: string; by: string; src: string; n: numbe
  * chain (a move picks a number between its new neighbours); a removed slot
  * keeps its map with `deleted` set, so a concurrent edit can't bring it back.
  * Parameter values are fields `p:<param id>` (normalised 0..1), written as
- * they change; `state` is the plug-in's own settings blob, base64, capped at
- * MAX_FX_STATE, saved after a quiet moment. The bridge loads the blob and
+ * they change; `sh` is the SHA-256 of the plug-in's own settings, saved
+ * after a quiet moment to the bucket (api fxstates.rs, ./fxstates.ts), so a
+ * tweak adds a hash to the history instead of the whole blob (Leo
+ * 2026-10-27). `state` holds the blob itself (base64, capped at
+ * MAX_FX_STATE) in projects from before, and when the upload can't happen
+ * (offline); a slot uses `sh` when it has one. The bridge loads the blob and
  * then the values on top, so two people tweaking different knobs both win
  * even though one blob overwrites the other. `info` keeps parameter names
  * and shown values for people without the plug-in. `by` is who changed it
@@ -49,7 +53,7 @@ export type Lane = { id: string; name: string; by: string; src: string; n: numbe
  */
 export type FxSlot = {
   key: string; plugin: string; name: string; vendor: string; format: string;
-  bypass: boolean; state: string | null; by: string; pos: number;
+  bypass: boolean; state: string | null; stateHash: string | null; by: string; pos: number;
   params: Record<string, number>; info: FxParamInfo[] | null; rack: string | null;
   /** Configure (Leo 2026-10-27, as Live's): the picture kind ("none" for none) and the knobs shown, by parameter id; null for automatic. */
   look: { kind: string | null; knobs: string[] | null };
@@ -86,6 +90,9 @@ export type FxParamInfo = { id: string; name: string; unit: string; text: string
 // 256 KiB message cap (CD-50), and the DAWproject importer uses the same cap.
 export const MAX_FX_STATE = 240_000;
 export const MAX_FX_INFO = 512;        // parameters kept with names
+/** What `info` keeps of a plug-in's parameters. */
+const fxInfo = (params: (FxParamInfo & { v: number })[]) =>
+  params.slice(0, MAX_FX_INFO).map(({ id, name, unit, text, steps }) => (steps && steps > 1 ? { id, name, unit, text, steps } : { id, name, unit, text }));
 /**
  * An audio track or a return track (ENG-24, CD-9: tree node kind "return").
  * Returns have no clips, lanes or sends. A track's sends are flat keys
@@ -150,7 +157,7 @@ export type ProjectFolder = { id: string; name: string; pos: number };
  */
 export type ImportLane = { target: string; meta: Record<string, unknown>; points: [number, number, number][] };
 /** What a DAWproject import writes (dawproject/apply.ts). Sends name their return by index into `tracks`. */
-export type ImportFx = Pick<FxSlot, "key" | "plugin" | "name" | "vendor" | "format" | "bypass" | "state" | "by">;
+export type ImportFx = Pick<FxSlot, "key" | "plugin" | "name" | "vendor" | "format" | "bypass" | "state" | "by"> & { stateHash?: string | null };
 export type ImportTrack = {
   kind: "audio" | "return"; name: string; color: number; volumeDb: number; pan: number; mute: boolean;
   fx: ImportFx[];
@@ -795,13 +802,29 @@ export class Model {
     if (!m || m.get("plugin") !== plugin) return true;
     const fits = state.length <= MAX_FX_STATE;
     const blob = fits ? state : ((m.get("state") as string) ?? null);
-    const info = params.slice(0, MAX_FX_INFO).map(({ id, name, unit, text, steps }) => (steps && steps > 1 ? { id, name, unit, text, steps } : { id, name, unit, text }));
+    const info = fxInfo(params);
     if (m.get("state") === blob && JSON.stringify(m.get("info") ?? null) === JSON.stringify(info)) return fits;
     m.set("state", blob);
+    if (fits && m.get("sh") != null) m.set("sh", null);
     m.set("info", info);
     m.set("by", this.user);
     this.doc.commit();
     return fits;
+  }
+  /**
+   * The same, for settings already stored in the bucket under `hash`: only
+   * the hash goes into the project, and an older inline blob is dropped.
+   */
+  setFxStateHash(trackId: string, key: string, plugin: string, hash: string, params: (FxParamInfo & { v: number })[]) {
+    const m = this.fxSlot(trackId, key);
+    if (!m || m.get("plugin") !== plugin) return;
+    const info = fxInfo(params);
+    if (m.get("sh") === hash && JSON.stringify(m.get("info") ?? null) === JSON.stringify(info)) return;
+    if (m.get("sh") !== hash) m.set("sh", hash);
+    if (m.get("state") != null) m.set("state", null);
+    m.set("info", info);
+    m.set("by", this.user);
+    this.doc.commit();
   }
   /** Moves a track before another one, or after the last one when `before` is null. */
   moveTrack(id: string, before: string | null) {
@@ -1125,10 +1148,12 @@ export class Model {
     };
     const writeFx = (d: LoroMap, fx: ImportFx[], from: number) => {
       fx.forEach((f, i) => {
-        const state = f.state && f.state.length <= MAX_FX_STATE ? f.state : null;
+        const sh = f.stateHash ?? null;
+        const state = !sh && f.state && f.state.length <= MAX_FX_STATE ? f.state : null;
         const m = d.setContainer(`fx:${f.key}`, new LoroMap());
         for (const [k, v] of Object.entries({ plugin: f.plugin, name: f.name, vendor: f.vendor, format: f.format,
           bypass: f.bypass, pos: from + i, by: f.by, state })) m.set(k, v as never);
+        if (sh) m.set("sh", sh);
         grow(200 + (state?.length ?? 0));
       });
     };
@@ -1216,14 +1241,15 @@ function readFx(d: LoroMap): FxSlot[] {
     out.push({
       key: k.slice(3), plugin: peer.or(peer.str, m.get("plugin"), ""), name: peer.or(peer.str, m.get("name"), ""),
       vendor: peer.or(peer.str, m.get("vendor"), ""), format: peer.or(peer.str, m.get("format"), ""),
-      bypass: !!m.get("bypass"), state: peer.or(peer.str, m.get("state"), null), by: peer.or(peer.str, m.get("by"), ""),
+      bypass: !!m.get("bypass"), state: peer.or(peer.str, m.get("state"), null), stateHash: peer.or(peer.sha256, m.get("sh"), null),
+      by: peer.or(peer.str, m.get("by"), ""),
       pos: peer.or(peer.num, m.get("pos"), 0), params, info: peer.or(peer.paramInfo, m.get("info"), null),
       rack: peer.or(peer.str, m.get("rack"), null),
       look: { kind: peer.or(peer.str, m.get("kind"), null), knobs: peer.or(peer.knobs, m.get("knobs"), null) },
     });
   }
   const legacy = out.length ? null : peer.or(peer.legacyFx, d.get("fx"), null);
-  if (legacy) return legacy.map((s, i) => ({ ...s, pos: i, params: {}, info: null, rack: null, look: { kind: null, knobs: null } }));
+  if (legacy) return legacy.map((s, i) => ({ ...s, stateHash: null, pos: i, params: {}, info: null, rack: null, look: { kind: null, knobs: null } }));
   // A slot naming a rack that is gone plays on its own.
   for (const s of out) {
     const r = s.rack ? d.get(`rack:${s.rack}`) : null;
