@@ -268,7 +268,8 @@ export class Preview {
     this.stop(false);
     if (!channels.length || !channels[0].length) return;
     const buf = ctx.createBuffer(Math.min(2, channels.length), channels[0].length, rate);
-    channels.slice(0, 2).forEach((ch, i) => buf.copyToChannel(ch, i));
+    // set(), not copyToChannel: the channels may be views of the engine's shared heap, which copyToChannel refuses.
+    channels.slice(0, 2).forEach((ch, i) => buf.getChannelData(i).set(ch));
     const src = ctx.createBufferSource();
     const gain = ctx.createGain();
     gain.gain.value = 0.7; // about -3 dB, under the mix it may play over
