@@ -779,7 +779,7 @@ function usePlaces(bridge: BridgeClient) {
   return {
     available: own || viaBridge, list, items,
     canAdd: own || (viaBridge && bridge.canAddPlace),
-    hint: own ? "Folders on this computer, kept in this browser only." : viaBridge ? "Folders you added through Togeda Bridge, read by it for this page." : "",
+    hint: own || viaBridge ? `${own ? "Folders on this computer" : "Folders you added in Togeda Bridge"}. Only you see them. Files you drag into the project are uploaded and shared with everyone in it.` : "",
     message: (own || viaBridge) && !list.length ? "Pin a folder of samples or stems to drag from it." : "",
     /** Asks for a folder, pins it and opens it (`expand` marks its row open). */
     async add(expand: (key: string) => void) {

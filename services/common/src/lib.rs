@@ -16,6 +16,18 @@ pub const VERSION: &str = match option_env!("GIT_SHA") {
     None => "dev",
 };
 
+/// What the web page and these services must agree on. Bump it (and
+/// `PROTOCOL` in web/src/update.ts) when a change means an open page can no
+/// longer work with the new services: the relay and the api then turn older
+/// pages away, and those show "Reload to keep working".
+pub const PROTOCOL: u32 = 1;
+
+/// True when a page sent `v` (missing: a page from before PROTOCOL existed,
+/// which is protocol 1) and it is older than these services.
+pub fn page_too_old(v: Option<&str>) -> bool {
+    v.map_or(1, |v| v.trim().parse().unwrap_or(1)) < PROTOCOL
+}
+
 #[derive(Serialize)]
 pub struct Health {
     pub service: &'static str,
@@ -80,4 +92,18 @@ async fn shutdown() {
     let term = std::future::pending::<()>();
     tokio::select! { _ = ctrl_c => {}, _ = term => {} }
     tracing::info!("shutting down");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pages_older_than_the_protocol_are_turned_away() {
+        assert!(!page_too_old(Some(&PROTOCOL.to_string())));
+        assert!(!page_too_old(Some(&(PROTOCOL + 1).to_string())));
+        // Before PROTOCOL existed, pages sent nothing (relay) or "1" (X-Daw).
+        assert_eq!(page_too_old(None), PROTOCOL > 1);
+        assert!(page_too_old(Some("0")));
+    }
 }

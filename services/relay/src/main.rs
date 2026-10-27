@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -34,6 +34,9 @@ use proto::{frame, Reason, JOIN, PRESENCE, REJECT, UPDATE};
 use room::{DocKind, Room, RoomMsg};
 
 /// A room with no connections unloads after this long (CD-57).
+/// Close code for a page older than this relay (common::PROTOCOL): the page
+/// stops reconnecting and shows "Reload to keep working".
+const CLOSE_RELOAD: u16 = 4426;
 const IDLE: Duration = Duration::from_secs(300);
 
 struct App {
@@ -290,6 +293,8 @@ struct JoinQuery {
     doc: String,
     /// Share link token from the page URL (CD-89).
     link: Option<String>,
+    /// The page's protocol (common::PROTOCOL); missing on pages older than it.
+    v: Option<String>,
 }
 
 fn app(state: Shared) -> Router {
@@ -317,6 +322,16 @@ async fn join(
     }
     if !auth::is_uuid(&q.project) || q.key.len() > 32 || DocKind::parse(&q.doc).is_none() {
         return StatusCode::BAD_REQUEST.into_response();
+    }
+    if common::page_too_old(q.v.as_deref()) {
+        // A browser can't read an upgrade's status, so the socket opens and closes with a code.
+        return ws.on_upgrade(|mut socket| async move {
+            let close = CloseFrame {
+                code: CLOSE_RELOAD,
+                reason: "reload".into(),
+            };
+            let _ = socket.send(Message::Close(Some(close))).await;
+        });
     }
     ws.max_message_size(256 * 1024) // loro-protocol message cap (CD-50)
         .on_upgrade(move |socket| client(socket, q, app))

@@ -34,7 +34,10 @@ one for everyone (Undo brings it back).
   needs no upload.
 - **Places** shows folders on your computer. Choose **Add Folder…**. Chrome
   and Edge open folders themselves; Safari and Firefox need [Togeda
-  Bridge](02-togeda-bridge.md). Places are yours only.
+  Bridge](02-togeda-bridge.md). Only you see your Places: collaborators,
+  viewers and share-link users never see the folders or their files. A file
+  you drag from Places into the project is uploaded, so everyone in the
+  project can hear it; the file in your folder stays as it was.
 - **Save to Computer…** on a file or clip saves it as a WAV.
 
 ## Projects

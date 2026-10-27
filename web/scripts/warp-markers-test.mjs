@@ -24,6 +24,7 @@ const tmps = [
   await strip("dawproject/apply.ts", "./.wm-test-apply.mjs", (c) => local(c)
     .replace(/import \{[^}]*\} from "\.\.\/\.\.\/palette";/, "const TRACK = [];")
     .replace(/import \{[^}]*\} from "\.\.\/model";/, 'import { PPQ } from "./.wm-test-model.mjs";')
+    .replace(/import \{[^}]*\} from "\.\.\/session";/, "const Session = null;")
     .replace(/import \{[^}]*\} from "\.\/read";/, "const readDawproject = null;")),
 ];
 const { WarpMap, readMarkers } = await import(tmps[1].href);

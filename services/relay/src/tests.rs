@@ -203,6 +203,24 @@ async fn viewers_cannot_edit_and_strangers_cannot_join() {
 }
 
 #[tokio::test]
+async fn pages_older_than_the_relay_are_told_to_reload() {
+    let Some((url, db)) = setup().await else {
+        return;
+    };
+    let project = new_project(&db).await;
+    let (mut x, _) = tokio_tungstenite::connect_async(format!(
+        "{url}?project={project}&key=1&dev_user=anna&v=0"
+    ))
+    .await
+    .unwrap();
+    let close = tokio::time::timeout(Duration::from_secs(5), x.next()).await;
+    let Ok(Some(Ok(T::Close(Some(f))))) = close else {
+        panic!("expected a close frame, got {close:?}");
+    };
+    assert_eq!(u16::from(f.code), CLOSE_RELOAD);
+}
+
+#[tokio::test]
 async fn blob_state_reaches_rooms_that_reference_the_hash() {
     let Some((url, db)) = setup().await else {
         return;

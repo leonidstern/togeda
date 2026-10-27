@@ -18,6 +18,7 @@ import * as peer from "./peer";
 import { openProject, type SyncClient } from "../sync/client";
 import { askConfirm, askText } from "../ui/ask";
 import { signal } from "../ui/store";
+import { onBeforeReload } from "../update";
 import type { Row, View } from "./canvas";
 import { Model } from "./model";
 
@@ -264,6 +265,7 @@ export async function mountCollab(h: CollabHooks) {
   comments = await openProject<{ colorIdx: number }>({ project, relayUrl: h.relayUrl, devUser: devUser(), doc: "comments" }, {});
   cmap = comments.doc.getMap("comments");
   comments.onChange(() => h.changed());
+  onBeforeReload(() => comments!.flush());
   comments.connect();
   sync.onChange((w) => { if (w.presence) watchRestores(); });
 

@@ -78,7 +78,8 @@ export const MACROS = 8;
 export const macroValue = (m: MacroMap, v: number) => m.min + (m.max - m.min) * v;
 /** Whether a slot is off: its own switch, or its rack's. */
 export const fxOff = (t: Pick<Track, "racks">, s: FxSlot) => s.bypass || (!!s.rack && !!t.racks.find((r) => r.id === s.rack)?.bypass);
-export type FxParamInfo = { id: string; name: string; unit: string; text: string };
+/** A saved parameter: `steps` is how many values it has when it steps (2: on/off), absent when smooth. */
+export type FxParamInfo = { id: string; name: string; unit: string; text: string; steps?: number };
 // base64 chars, 180 KB of settings: one doc update has to fit the relay's
 // 256 KiB message cap (CD-50), and the DAWproject importer uses the same cap.
 export const MAX_FX_STATE = 240_000;
@@ -155,7 +156,7 @@ export type ImportTrack = {
   /** Audio To, by index into `tracks`; null for the master. */
   out: number | null;
   clips: { tick: number; blob: string; frames: number; offset: number; name: string; fades: Fades | null;
-    warp?: { wb: number; wm: WarpMarker[] } }[];
+    warp?: { wb: number; wm: WarpMarker[]; mode: WarpMode } }[];
   auto: ImportLane[];
 };
 export type ImportSpec = {
@@ -163,7 +164,8 @@ export type ImportSpec = {
   /** Soft-deletes the project's tracks that hold no clips (a new project's starter tracks). */
   clearEmpty: boolean;
   tracks: ImportTrack[];
-  master: { volumeDb: number; auto: ImportLane[] } | null;
+  /** Main: its volume, lanes, and plug-ins added after its own. */
+  master: { volumeDb: number; auto: ImportLane[]; fx: ImportFx[] } | null;
   markers: { tick: number; name: string }[];
 };
 /** One sync message is at most 256 KiB (CD-50); an import commits in pieces below this. */
@@ -781,7 +783,7 @@ export class Model {
     if (!m || m.get("plugin") !== plugin) return true;
     const fits = state.length <= MAX_FX_STATE;
     const blob = fits ? state : ((m.get("state") as string) ?? null);
-    const info = params.slice(0, MAX_FX_INFO).map(({ id, name, unit, text }) => ({ id, name, unit, text }));
+    const info = params.slice(0, MAX_FX_INFO).map(({ id, name, unit, text, steps }) => (steps && steps > 1 ? { id, name, unit, text, steps } : { id, name, unit, text }));
     if (m.get("state") === blob && JSON.stringify(m.get("info") ?? null) === JSON.stringify(info)) return fits;
     m.set("state", blob);
     m.set("info", info);
@@ -1085,8 +1087,22 @@ export class Model {
         grow(48 + nodeId.length + l.target.length);
       }
     };
+    const writeFx = (d: LoroMap, fx: ImportFx[], from: number) => {
+      fx.forEach((f, i) => {
+        const state = f.state && f.state.length <= MAX_FX_STATE ? f.state : null;
+        const m = d.setContainer(`fx:${f.key}`, new LoroMap());
+        for (const [k, v] of Object.entries({ plugin: f.plugin, name: f.name, vendor: f.vendor, format: f.format,
+          bypass: f.bypass, pos: from + i, by: f.by, state })) m.set(k, v as never);
+        grow(200 + (state?.length ?? 0));
+      });
+    };
     if (spec.clearEmpty) {
       const used = new Set(this.clips().map((c) => c.span.t));
+      // Session View clips keep their tracks too.
+      for (const id of this.clipMap.keys()) {
+        const c = this.clip(id), span = c?.get("span") as { t?: unknown } | undefined;
+        if (c && !c.get("deleted") && c.get("kind") === "session" && typeof span?.t === "string") used.add(span.t);
+      }
       for (const t of this.tracks()) if (!used.has(t.id)) this.trackNode(t.id)?.data.set("deleted", { by: this.user, at: Date.now() });
     }
     if (spec.bpm) this.meta.set("bpm", Math.min(999, Math.max(20, spec.bpm)));
@@ -1095,15 +1111,7 @@ export class Model {
       const node = this.newNode();
       const d = node.data;
       for (const [k, v] of Object.entries({ kind: t.kind, name: t.name.slice(0, 64), color: t.color, volumeDb: t.volumeDb, pan: t.pan, mute: t.mute })) d.set(k, v);
-      if (t.fx.length) {
-        t.fx.forEach((f, pos) => {
-          const state = f.state && f.state.length <= MAX_FX_STATE ? f.state : null;
-          const m = d.setContainer(`fx:${f.key}`, new LoroMap());
-          for (const [k, v] of Object.entries({ plugin: f.plugin, name: f.name, vendor: f.vendor, format: f.format,
-            bypass: f.bypass, pos, by: f.by, state })) m.set(k, v as never);
-          grow(200 + (state?.length ?? 0));
-        });
-      }
+      writeFx(d, t.fx, 0);
       grow(200);
       return { id: node.id, d };
     });
@@ -1116,7 +1124,7 @@ export class Model {
         const cm = this.clip(cid)!;
         if (c.fades) cm.set("fades", c.fades);
         if (c.warp) {
-          cm.set("warp", warpValue({ on: true, mode: "complex", transpose: 0, formants: false }));
+          cm.set("warp", warpValue({ on: true, mode: c.warp.mode, transpose: 0, formants: false }));
           cm.set("wb", c.warp.wb);
           for (const w of c.warp.wm) cm.set(`wm:${w.f}`, w.b);
         }
@@ -1128,6 +1136,7 @@ export class Model {
     const master = masterId ? this.trackNode(masterId) : undefined;
     if (spec.master && master) {
       master.data.set("volumeDb", spec.master.volumeDb);
+      writeFx(this.fxNode(master.id) ?? master.data, spec.master.fx, Math.max(-1, ...readFx(master.data).map((s) => s.pos)) + 1);
       for (const l of spec.master.auto) lane(master.id, master.data, l);
     }
     for (const m of spec.markers) { this.markerMap.set(newId(), { tick: Math.max(0, Math.round(m.tick)), name: m.name }); grow(80); }

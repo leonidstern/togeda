@@ -1,14 +1,15 @@
 // Imports a .dawproject into the open project: reads the plan (read.ts),
 // brings the audio in through the media pipeline (stretched clips come in
-// warped, with warp markers), then writes everything with
-// Model.importProject as one undo step. Returns the report the import sheet
-// shows.
+// warped, with warp markers and their warp mode), then writes everything
+// with Model.importProject, and Session View scenes and clips with Session,
+// as one undo step. Returns the report the import sheet shows.
 
 import { TRACK } from "../../palette";
 import type { Media, MediaInfo } from "../media";
 import { PPQ, type Fades, type ImportFx, type ImportLane, type ImportSpec, type ImportTrack, type Model } from "../model";
+import { Session } from "../session";
 import { MAX_MARKERS, WarpMap, type WarpMarker } from "../warpmap";
-import { readDawproject, type PlanAuto } from "./read";
+import { readDawproject, type PlanAuto, type PlanClip } from "./read";
 
 export type ImportReport = { file: string; app: string; imported: string[]; changed: string[]; skipped: string[] };
 
@@ -47,7 +48,7 @@ export async function importDawproject(file: File, h: {
 
   // Tempo: an empty project takes the file's (and its empty starter tracks
   // make way); otherwise ours stays and the audio lands at the same seconds.
-  const empty = model.clips().length === 0;
+  const empty = model.clips().length === 0 && new Session(model, h.user).clips().length === 0;
   const bpm = empty ? plan.bpm : model.bpm();
   if (!empty && Math.abs(plan.bpm - bpm) > 1e-6) {
     report.changed.push(`The project keeps its tempo of ${+bpm.toFixed(2)} BPM (the file is at ${+plan.bpm.toFixed(2)}); the audio still plays at the times it was heard.`);
@@ -59,7 +60,7 @@ export async function importDawproject(file: File, h: {
   // its warp map as warp markers (step 2), unless the map is one our warping
   // can't play (a segment past 8x, or out of order): that one is rendered on
   // its own, as before.
-  const clips = plan.tracks.flatMap((t) => t.clips);
+  const clips = plan.tracks.flatMap((t) => [...t.clips, ...t.slots.map((x) => x.clip)]);
   const live = new Map<object, { wb: number; wm: WarpMarker[]; o: number; n: number }>();
   for (const c of clips) if (c.warp) { const w = liveWarp(c.warp, bpm, rate); if (w) live.set(c, w); }
   const files = [...new Set(clips.filter((c) => !c.warp || live.has(c)).map((c) => c.file))];
@@ -114,40 +115,45 @@ export async function importDawproject(file: File, h: {
     return { target: a.target, meta, points: pts };
   };
 
+  /** A plan clip as the model's: its audio, place and fades; null when its audio didn't come in or nothing of it is left. */
+  const modelClip = (c: PlanClip): ImportTrack["clips"][number] | null => {
+    const w = live.get(c);
+    const info = c.warp && !w ? rendered.get(c) : imported.get(c.file);
+    if (!info) return null;
+    if (w) {
+      // Warp markers: the clip starts on its first marker's frame; a part
+      // before the song's start is cut off.
+      const map = new WarpMap(w.wm, w.wb, rate);
+      const srcOf = (sec: number) => Math.round(map.frame(map.beat(w.o) + (sec * bpm) / 60) - w.o); // source frames after the start
+      const cut = c.start < 0 ? srcOf(-c.start) : 0, o = w.o + cut;
+      const n = Math.min(w.n - cut, info.frames - o);
+      if (n <= 0) return null;
+      const fi = cut ? 0 : srcOf(c.fadeIn), fo = w.n - srcOf(c.length - c.fadeOut);
+      const fades: Fades | null = fi > 0 || fo > 0 ? [Math.max(0, Math.min(fi, n)), Math.max(0, Math.min(fo, n)), "lin", "lin"] : null;
+      return { tick: ticks(Math.max(0, c.start)), blob: info.hash, frames: n, offset: o, name: c.name, fades, warp: { wb: w.wb, wm: w.wm, mode: c.mode } };
+    }
+    let start = c.start, offset = c.warp ? 0 : c.offset, length = c.length;
+    if (start < 0) { offset -= start; length += start; start = 0; } // before the song's start
+    if (offset < 0) { start -= offset; length += offset; offset = 0; } // before the file's start
+    const off = Math.round(offset * rate);
+    const frames = Math.min(Math.round(length * rate), info.frames - off);
+    if (frames <= 0) return null;
+    const fi = Math.round(c.fadeIn * rate), fo = Math.round(c.fadeOut * rate);
+    const fades: Fades | null = fi || fo ? [Math.min(fi, frames), Math.min(fo, frames), "lin", "lin"] : null;
+    return { tick: ticks(start), blob: info.hash, frames, offset: off, name: c.name, fades };
+  };
+  const modelFx = (list: typeof plan.master.fx): ImportFx[] =>
+    list.map((f) => ({ key: f.key, plugin: f.plugin, name: f.name, vendor: f.vendor, format: f.format, bypass: f.bypass, state: f.state, by: h.user }));
+
   let clipCount = 0, fxCount = 0, laneCount = 0;
   const index = new Map(plan.tracks.map((t, i) => [t.key, i]));
   const tracks: ImportTrack[] = plan.tracks.map((t, i) => {
-    const fx: ImportFx[] = t.fx.map((f) => ({ key: f.key, plugin: f.plugin, name: f.name, vendor: f.vendor, format: f.format, bypass: f.bypass, state: f.state, by: h.user }));
+    const fx = modelFx(t.fx);
     fxCount += fx.length;
     const out: ImportTrack["clips"] = [];
     for (const c of t.clips) {
-      const w = live.get(c);
-      const info = c.warp && !w ? rendered.get(c) : imported.get(c.file);
-      if (!info) continue;
-      if (w) {
-        // Warp markers: the clip starts on its first marker's frame; a part
-        // before the song's start is cut off.
-        const map = new WarpMap(w.wm, w.wb, rate);
-        const srcOf = (sec: number) => Math.round(map.frame(map.beat(w.o) + (sec * bpm) / 60) - w.o); // source frames after the start
-        const cut = c.start < 0 ? srcOf(-c.start) : 0, o = w.o + cut;
-        const n = Math.min(w.n - cut, info.frames - o);
-        if (n <= 0) continue;
-        const fi = cut ? 0 : srcOf(c.fadeIn), fo = w.n - srcOf(c.length - c.fadeOut);
-        const fades: Fades | null = fi > 0 || fo > 0 ? [Math.max(0, Math.min(fi, n)), Math.max(0, Math.min(fo, n)), "lin", "lin"] : null;
-        out.push({ tick: ticks(Math.max(0, c.start)), blob: info.hash, frames: n, offset: o, name: c.name, fades, warp: { wb: w.wb, wm: w.wm } });
-        clipCount++;
-        continue;
-      }
-      let start = c.start, offset = c.warp ? 0 : c.offset, length = c.length;
-      if (start < 0) { offset -= start; length += start; start = 0; } // before the song's start
-      if (offset < 0) { start -= offset; length += offset; offset = 0; } // before the file's start
-      const off = Math.round(offset * rate);
-      const frames = Math.min(Math.round(length * rate), info.frames - off);
-      if (frames <= 0) continue;
-      const fi = Math.round(c.fadeIn * rate), fo = Math.round(c.fadeOut * rate);
-      const fades: Fades | null = fi || fo ? [Math.min(fi, frames), Math.min(fo, frames), "lin", "lin"] : null;
-      out.push({ tick: ticks(start), blob: info.hash, frames, offset: off, name: c.name, fades });
-      clipCount++;
+      const m = modelClip(c);
+      if (m) { out.push(m); clipCount++; }
     }
     const auto = t.auto.map((a) => {
       if (!a.target.startsWith("fx:")) return lane(a);
@@ -162,20 +168,52 @@ export async function importDawproject(file: File, h: {
       out: t.out !== undefined && index.has(t.out) ? index.get(t.out)! : null,
     };
   });
-  const master = plan.master.auto.length || plan.master.volumeDb ? { volumeDb: plan.master.volumeDb, auto: plan.master.auto.map((a) => lane(a)) } : null;
+  const mainFx = modelFx(plan.master.fx);
+  fxCount += mainFx.length;
+  const mainLane = (a: PlanAuto) => {
+    if (!a.target.startsWith("fx:")) return lane(a);
+    const slot = plan.master.fx.find((f) => a.target.startsWith(`fx:${f.key}:`));
+    return lane(a, { name: a.name, plugin: slot?.plugin ?? "", unit: "", steps: 0, lo: 0, hi: 1, base: a.points[0]?.value ?? 0 });
+  };
+  const master = plan.master.auto.length || plan.master.volumeDb || mainFx.length
+    ? { volumeDb: plan.master.volumeDb, auto: plan.master.auto.map(mainLane), fx: mainFx } : null;
   laneCount += master?.auto.length ?? 0;
   const spec: ImportSpec = {
     bpm: empty ? plan.bpm : null, sig: empty ? plan.sig : null, clearEmpty: empty, tracks, master,
     markers: plan.markers.map((m) => ({ tick: ticks(m.sec), name: m.name })),
   };
+  // Session View: new scenes after the project's own, each slot's clip in it.
+  let slotCount = 0;
+  const slots = plan.tracks.map((t) => t.slots.flatMap((x) => {
+    const m = modelClip(x.clip);
+    return m ? [{ scene: x.scene, loop: x.loop, len: Math.max(1, Math.round(ticks(x.len))), clip: m }] : [];
+  }));
+  const usedScenes = new Set(slots.flat().map((x) => x.scene));
   h.progress(`Adding ${plural(tracks.length, "track")}…`);
-  h.group(() => model.importProject(spec));
+  h.group(() => {
+    const ids = model.importProject(spec);
+    if (!usedScenes.size) return;
+    const session = new Session(model, h.user);
+    const sceneIds = plan.scenes.map((name, i) => (usedScenes.has(i) ? session.addScene(name, undefined, false) : null));
+    slots.forEach((list, i) => {
+      for (const x of list) {
+        const sc = sceneIds[x.scene];
+        if (!sc) continue;
+        const c = x.clip;
+        session.addClip({ track: ids[i], scene: sc, blob: c.blob, frames: c.frames, offset: c.offset, name: c.name, len: x.len, loop: x.loop,
+          ...(c.warp ? { warp: { on: true, mode: c.warp.mode, transpose: 0, formants: false }, wb: c.warp.wb, wm: c.warp.wm } : {}) }, false);
+        slotCount++;
+      }
+    });
+    model.doc.commit();
+  });
 
   const audio = tracks.filter((t) => t.kind === "audio").length, returns = tracks.length - audio;
   report.imported.push(
     [plural(audio, "audio track"), returns ? plural(returns, "return track") : "", plural(clipCount, "clip"),
       fxCount ? plural(fxCount, "plug-in") : "", laneCount ? plural(laneCount, "automation lane") : "",
-      spec.markers.length ? plural(spec.markers.length, "marker") : ""].filter(Boolean).join(", "),
+      spec.markers.length ? plural(spec.markers.length, "marker") : "",
+      usedScenes.size ? `${plural(usedScenes.size, "scene")} with ${plural(slotCount, "Session View clip")}` : ""].filter(Boolean).join(", "),
   );
   if (empty) report.imported.push(`Tempo ${+plan.bpm.toFixed(2)} BPM, ${plan.sig[0]}/${plan.sig[1]}`);
   return report;
