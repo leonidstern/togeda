@@ -1931,8 +1931,8 @@ function writeDemo() {
   const frames = (bars: number) => model.ticksToFrames(bars * bar);
   const ensureTrack = (name: string, color: number) =>
     model.tracks().find((t) => t.name === name)?.id ?? model.addTrack(name, color);
-  const drums = ensureTrack("Drums", 0), bass = ensureTrack("Bass", 3), keys = ensureTrack("Keys", 6);
-  const vocals = ensureTrack("Vocals", 9), guitar = ensureTrack("Guitar", 4);
+  const drums = ensureTrack("Drums", 0), bass = ensureTrack("Bass", 1), keys = ensureTrack("Keys", 2);
+  const vocals = ensureTrack("Vocals", 3), guitar = ensureTrack("Guitar", 4);
   const ids: Record<string, string> = {};
   for (const [name, at] of [["Intro", 0], ["Verse", 4], ["Chorus", 12], ["Verse 2", 20], ["Outro", 28]] as const) {
     const id = Math.random().toString(36).slice(2, 10);

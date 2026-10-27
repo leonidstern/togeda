@@ -285,7 +285,7 @@ impl Room {
             let d: LoroMap = tree.get_meta(id).map_err(e)?;
             d.insert("kind", "audio").map_err(e)?;
             d.insert("name", *name).map_err(e)?;
-            d.insert("color", i as i64 * 3).map_err(e)?;
+            d.insert("color", i as i64).map_err(e)?;
             d.insert("volumeDb", 0.0).map_err(e)?;
             d.insert("pan", 0.0).map_err(e)?;
             d.insert("mute", false).map_err(e)?;
@@ -652,7 +652,7 @@ impl Room {
             let d: LoroMap = tree.get_meta(node).map_err(e)?;
             d.insert("kind", "audio").map_err(e)?;
             d.insert("name", t.name.as_str()).map_err(e)?;
-            d.insert("color", ((shown + i) * 3 % 12) as i64)
+            d.insert("color", ((shown + i) % 12) as i64)
                 .map_err(e)?;
             d.insert("volumeDb", 0.0).map_err(e)?;
             d.insert("pan", 0.0).map_err(e)?;

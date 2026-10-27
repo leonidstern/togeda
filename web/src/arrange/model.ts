@@ -340,7 +340,7 @@ export class Model {
     const d = node.data;
     d.set("kind", "audio");
     d.set("name", name);
-    d.set("color", color ?? this.tracks().length * 3 % 12);
+    d.set("color", color ?? this.tracks().length % 12);
     d.set("volumeDb", 0);
     d.set("pan", 0);
     d.set("mute", false);

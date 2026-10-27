@@ -14,12 +14,15 @@ import { useApp } from "./ctx";
 
 const small = "text-text2 text-[11px]";
 const linkBtn = "border-0 bg-transparent text-accent px-0.5 text-[11px]";
-// Comment boxes grow with their text up to about eight lines (N8).
-const textarea = cx(fieldClass, "w-full h-auto resize-y px-2 py-1.5 leading-[1.35] max-h-[11.5em]");
-/** Grows the box to its text (an inline height, as fieldClass sets one). */
+// Comment boxes grow with their text up to about eight lines (N8), so they
+// need no resize corner, and a scroll bar only past that (Leo 2026-10-27: a
+// one-line Reply box showed both). fieldClass's fixed h-ctl is left out.
+const textarea = cx(fieldClass.replace("h-ctl ", ""), "w-full min-h-ctl resize-none overflow-y-hidden px-2 py-1.5 leading-[1.35] max-h-[11.5em]");
+/** Grows the box to its text (an inline height). */
 const grow = (el: HTMLTextAreaElement) => {
   el.style.height = "auto";
   el.style.height = `${Math.min(el.scrollHeight + 2, 180)}px`;
+  el.style.overflowY = el.scrollHeight + 2 > 180 ? "auto" : "hidden";
 };
 
 export function CollabBanner() {

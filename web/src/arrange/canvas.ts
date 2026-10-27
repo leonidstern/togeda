@@ -66,6 +66,11 @@ export type Hit =
 type WavePaths = { outer: Path; inner: Path; sx: number; line: boolean };
 const rmsCache = new WeakMap<Float32Array, Float32Array>();
 
+/** A fill dark enough that its title needs light text (indigo velvet). */
+const dark = (c: string) => {
+  const n = parseInt(c.slice(1, 7), 16), lin = (v: number) => ((v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+  return 0.2126 * lin(n >> 16) + 0.7152 * lin((n >> 8) & 255) + 0.0722 * lin(n & 255) < 0.18;
+};
 const hex = (ck: CanvasKit, c: string, a = 1) => {
   const n = parseInt(c.slice(1), 16);
   return ck.Color((n >> 16) & 255, (n >> 8) & 255, n & 255, a);
@@ -478,7 +483,7 @@ export class ArrangeCanvas {
     if (head) {
       p.setColor(clip.pending ? hex(ck, C.ctl) : hex(ck, clip.color, clip.muted ? 0.35 : 1));
       c.drawRect(ck.LTRBRect(x0, y0, x1, y0 + head), p);
-      p.setColor(hex(ck, clip.pending || clip.muted ? C.text : C.ink));
+      p.setColor(hex(ck, clip.pending || clip.muted || dark(clip.color) ? C.text : C.ink));
       this.text(c, clip.pending ? `Waiting for audio · ${clip.name}` : clip.name, nx + 6, y0 + 11, x1 - nx - 12, this.smallFont);
     } else if (!clip.highlights?.length) {
       p.setColor(hex(ck, C.text, 0.75));
