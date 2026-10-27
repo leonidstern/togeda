@@ -110,9 +110,11 @@ jobs:
       - name: Sign (ad hoc)
         run: |
           APP="build/Togeda Bridge.app"
-          test -x "$APP/Contents/Helpers/togeda-scan"
-          strip -x "$APP/Contents/MacOS/Togeda Bridge" "$APP/Contents/Helpers/togeda-scan"
-          codesign --force --sign - "$APP/Contents/Helpers/togeda-scan"
+          HELPER="$APP/Contents/Helpers/Togeda Bridge Helper.app"
+          test -x "$HELPER/Contents/MacOS/Togeda Bridge Helper"
+          test -f "$APP/Contents/Resources/AppIcon.icns"
+          strip -x "$APP/Contents/MacOS/Togeda Bridge" "$HELPER/Contents/MacOS/Togeda Bridge Helper"
+          codesign --force --sign - "$HELPER"
           codesign --force --deep --sign - "$APP"
           codesign --verify --deep --strict --verbose=2 "$APP"
 
@@ -159,7 +161,7 @@ jobs:
 
           # The scan helper loads plug-ins too: same entitlements, signed first.
           codesign --force --options runtime --timestamp \
-            --entitlements bridge/src/mac/DawBridge.entitlements --sign "$IDENTITY" "$APP/Contents/Helpers/togeda-scan"
+            --entitlements bridge/src/mac/DawBridge.entitlements --sign "$IDENTITY" "$APP/Contents/Helpers/Togeda Bridge Helper.app"
           codesign --force --deep --options runtime --timestamp \
             --entitlements bridge/src/mac/DawBridge.entitlements --sign "$IDENTITY" "$APP"
           codesign --verify --deep --strict --verbose=2 "$APP"

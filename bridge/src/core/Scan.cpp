@@ -25,13 +25,14 @@ namespace {
 constexpr int kHelpers = 4;
 constexpr int kTimeoutMs = 60000;
 
-// The app's Contents/Helpers/togeda-scan when there is one (macOS: no Dock
-// icon per helper, scan/main.cpp), otherwise this executable.
+// The app's helper when there is one (macOS: Contents/Helpers/Togeda Bridge
+// Helper.app, never in the Dock; mac/Helper.cpp), otherwise this executable.
 std::string helperPath() {
     const std::string self = selfPath();
 #ifdef __APPLE__
-    const fs::path tool = fs::path(self).parent_path().parent_path() / "Helpers" / "togeda-scan";
-    if (std::error_code ec; fs::exists(tool, ec)) return tool.string();
+    const fs::path helper = fs::path(self).parent_path().parent_path() / "Helpers" / "Togeda Bridge Helper.app" /
+                            "Contents" / "MacOS" / "Togeda Bridge Helper";
+    if (std::error_code ec; fs::exists(helper, ec)) return helper.string();
 #endif
     return self;
 }

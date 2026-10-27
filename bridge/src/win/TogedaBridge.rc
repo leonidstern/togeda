@@ -1,7 +1,9 @@
-// The manifest (TogedaBridge.manifest) and version details, for both executables.
+// The manifest (TogedaBridge.manifest), the icon (tools/make-icon.py) and
+// version details, for both executables.
 #include <winver.h>
 
 1 24 "TogedaBridge.manifest"
+1 ICON "AppIcon.ico"
 
 VS_VERSION_INFO VERSIONINFO
 FILEVERSION 0,1,0,0
