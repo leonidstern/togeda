@@ -271,5 +271,65 @@ int main() {
         }
         check(good && links[0].dropouts == 0 && links[1].dropouts == 0, "return lane follows the loop");
     }
+
+    {
+        // Audio To through three levels of plug-ins: track 0 (x0.5) plays
+        // into bus 1 (x0.5), which plays into bus 2 (x0.5) with a plain
+        // track 3. Each bus gets its sources' processed audio, aligned.
+        std::vector<float> audio(48000 * 4);
+        for (std::size_t i = 0; i < audio.size(); ++i) audio[i] = std::sin(float(i) * 0.01f) * 0.5f;
+        daw::Snapshot snap;
+        snap.sources.push_back({audio.data(), int64_t(audio.size()), 1});
+        snap.tracks.resize(4);
+        for (int k = 0; k < 3; ++k) snap.tracks[std::size_t(k)].link = k;
+        snap.tracks[0].out = 1;
+        snap.tracks[1].out = 2;
+        snap.tracks[3].out = 2;
+        for (int t : {0, 3}) {
+            daw::ClipPlay c;
+            c.track = t;
+            c.length = int64_t(audio.size());
+            c.source = 0;
+            snap.clips.push_back(c);
+        }
+        snap.prepare();
+        std::unique_ptr<daw::BridgeLink[]> links(new daw::BridgeLink[3]());
+        for (int k = 0; k < 3; ++k) {
+            links[k].on = 1;
+            links[k].horizon = 14400;
+        }
+        auto streams = std::make_unique<daw::BridgeStreams>(links.get());
+        daw::Player player;
+        daw::Transport t;
+        t.playing = true;
+        t.position = 48000;
+        auto bridge = [&] {
+            for (int k = 0; k < 3; ++k) fakeBridge(links[k], 0.5f);
+        };
+        std::vector<float> out;
+        int cue = 0;
+        const float* ext[4];
+        float peaks[4], master;
+        for (int q = 0; q < 600; ++q) {
+            if (q % 3 == 0) bridge();
+            float l[128], r[128];
+            if (!streams->prepare(snap, t, q == 0, 128, {}, ext, 4)) {
+                ++cue;
+                bridge();
+                continue;
+            }
+            player.process(snap, t, l, r, 128, peaks, master, ext);
+            streams->advance(128);
+            out.insert(out.end(), l, l + 128);
+        }
+        bool good = true;
+        for (std::size_t i = 0; i < out.size(); ++i) {
+            const float x = audio[48000 + i];
+            if (std::fabs(out[i] - 0.5f * (0.5f * 0.5f * x + x)) > 1e-5f) good = false;
+        }
+        check(cue >= 1 && cue < 20, "bus lanes: cue, then start");
+        check(good && links[0].dropouts == 0 && links[1].dropouts == 0 && links[2].dropouts == 0,
+              "three levels of plug-ins along a route, aligned, no dropouts");
+    }
     return failures ? 1 : 0;
 }

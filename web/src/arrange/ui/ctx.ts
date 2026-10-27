@@ -69,7 +69,7 @@ export type Ctx = {
   bridge: BridgeClient;
   fxPanel: ReturnType<typeof createPluginPanel>;
   st: LocalState;
-  rec: { on: boolean; saving: boolean; track: string };
+  rec: { on: boolean; saving: boolean; track: string; from: string | null };
   collab: () => Collab | null;
   rows: () => Row[];
   canEdit: () => boolean;
@@ -130,6 +130,9 @@ export type Ctx = {
     send(track: string, ret: string, db: number, commit: boolean): void;
     sendPre(track: string, ret: string, pre: boolean): void;
     addReturn(): void;
+    /** Audio To (null: the master) and Audio From (null: the microphone). */
+    audioTo(track: string, to: string | null): void;
+    audioFrom(track: string, from: string | null): void;
     pan(id: string, v: number, commit: boolean): void;
     useTake(track: string, section: string, lane: string): void;
     clipGain(db: number): void;

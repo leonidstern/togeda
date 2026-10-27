@@ -128,7 +128,13 @@ bool process(int numInputs, const AudioSampleFrame* inputs, int numOutputs,
     const daw::BridgeTempo tempo{gBpm.load(std::memory_order_relaxed), gSigNum.load(std::memory_order_relaxed),
                                  gSigDen.load(std::memory_order_relaxed)};
     if (gStreams.prepare(s, gTransport, restart, kQuantum, tempo, ext, kMaxTracks)) {
-        gPlayer.process(s, gTransport, out, out + kQuantum, kQuantum, peaks, master, ext);
+        // Audio From a track: its output after the fader, at this quantum's timeline frame.
+        const int tap = daw::gInput.track();
+        const int64_t at = gTransport.position;
+        float tapped[2 * kQuantum];
+        gPlayer.process(s, gTransport, out, out + kQuantum, kQuantum, peaks, master, ext, tap,
+                        tap >= 0 ? tapped : nullptr);
+        if (tap >= 0 && gTransport.playing) daw::gInput.captureTrack(tapped, tapped + kQuantum, kQuantum, uint64_t(at));
         gStreams.advance(kQuantum);
     } else {
         std::memset(out, 0, sizeof(float) * 2 * kQuantum);
@@ -236,6 +242,11 @@ EMSCRIPTEN_KEEPALIVE void daw_project_send(int i, int ret, float gain, int pre) 
     gBuilding->tracks[std::size_t(i)].sendPre[ret] = pre != 0;
 }
 // Master volume (linear), applied to the sum. Playback only: export passes it to daw_export_begin.
+// Audio To: track i plays into track `to` (an index from this snapshot), -1 the master.
+EMSCRIPTEN_KEEPALIVE void daw_project_out(int i, int to) {
+    if (!gBuilding || i < 0 || i >= int(gBuilding->tracks.size())) return;
+    gBuilding->tracks[std::size_t(i)].out = to;
+}
 EMSCRIPTEN_KEEPALIVE void daw_project_master(float gain) {
     if (gBuilding) gBuilding->master = gain;
 }

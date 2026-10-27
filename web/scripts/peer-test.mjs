@@ -65,6 +65,33 @@ ok("bad track fields fall back", tr.pan === 0 && tr.volumeDb === 0 && tr.name ==
 ok("bad tempo and metre fall back", anna.bpm() === 120 && anna.sig().join("/") === "4/4");
 ok("song end stays finite", Number.isFinite(anna.songEndTick()));
 
+// Audio To from two people at once: Anna routes Kick into Bus while Ben
+// routes Bus into Kick. Both edits merge; the later track in order loses its
+// route on every browser, and a junk route plays to the master.
+{
+  const a = new Model(new LoroDoc(), "anna");
+  const kick = a.addTrack("Kick"), bus = a.addTrack("Bus"), keys = a.addTrack("Keys");
+  const b = new Model(new LoroDoc(), "ben");
+  b.doc.import(a.doc.export({ mode: "snapshot" }));
+  a.setAudioTo(kick, bus);
+  b.setAudioTo(bus, kick);
+  a.doc.import(b.doc.export({ mode: "update" }));
+  b.doc.import(a.doc.export({ mode: "update" }));
+  const ra = a.routes(), rb = b.routes();
+  ok("concurrent loop: same result for both", JSON.stringify([...ra]) === JSON.stringify([...rb]));
+  ok("concurrent loop: the first track keeps its route", ra.get(kick).to === bus && ra.get(bus).to === null && ra.get(bus).problem === "loop");
+  ok("a route that would loop is refused in the menu", !a.canRoute(keys, keys) && a.canRoute(keys, bus) && !a.canRoute(bus, kick));
+  const node = a.tree.getNodeByID(keys);
+  node.data.set("out", 42);
+  a.doc.commit();
+  ok("a junk route plays to the master", a.routes().get(keys).to === null);
+  node.data.set("out", "1@999");
+  a.doc.commit();
+  ok("a route to a missing track plays to the master", a.routes().get(keys).to === null && a.routes().get(keys).problem === "missing");
+  a.deleteTrack(bus);
+  ok("deleting the bus sends its sources to the master", a.routes().get(kick).to === null);
+}
+
 // Reading cost: 300 clips, as the arranger reads them when the scene changes.
 const big = new Model(new LoroDoc(), "anna");
 const bt = big.addTrack("Drums");

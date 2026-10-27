@@ -14,6 +14,7 @@ import { ClipEditor, fadesOf } from "./ClipEditor";
 import { useApp } from "./ctx";
 import { BridgeStatus, TrackView } from "./TrackView";
 import { Sends } from "./Sends";
+import { TrackIO } from "./Routing";
 
 const emptyCls = "empty flex-1 grid place-items-center text-text3";
 const label = "text-text2 text-right";
@@ -208,6 +209,7 @@ function Strip({ id, name, color, db, pan, t }: { id: string; name: string; colo
         ? <Button className="nm border-0 bg-transparent p-0 text-text text-[11px] font-semibold max-w-full whitespace-nowrap overflow-hidden text-ellipsis hover:underline"
             aria-label={`${name}: plug-ins`} onPress={() => act.openFx(id)}>{name}</Button>
         : <span className="nm text-[11px] font-semibold max-w-full whitespace-nowrap overflow-hidden text-ellipsis">{name}</span>}
+      {t && <TrackIO t={t} />}
       {t && <Sends t={t} />}
       <div className="h-5 flex items-center gap-1">{pan !== null && <><Pan id={id} pan={pan} /><span className={panLabel}>{fmtPan(pan)}</span></>}</div>
       <div className="fz flex-1 flex gap-2.5 items-stretch">

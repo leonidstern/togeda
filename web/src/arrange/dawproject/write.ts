@@ -2,7 +2,7 @@
 // MIT) for Bitwig Studio, Cubase, Studio One and the others that read it, and
 // for ./read.ts. What goes in:
 //   - audio tracks, return tracks (role "effect") and the master, with volume,
-//     pan, mute, colour and sends;
+//     pan, mute, colour, sends and Audio To (the channel destination);
 //   - what each track plays: clips, take lanes as their comp, with fades. Clip
 //     gain and a picked channel are baked into the audio file, since
 //     DAWproject clips have neither;
@@ -242,14 +242,16 @@ export function writeDawproject(model: Model, opts: WriteOptions): WriteResult {
   const color = (c: number) => TRACK[((c % 12) + 12) % 12];
 
   const structure: string[] = [];
+  const routes = model.routes();
   for (const t of [...tracks, ...returns]) {
+    const out = routes.get(t.id)?.to;
     const sends = t.kind === "audio" ? returns.filter((r) => t.sends[r.id] && t.sends[r.id][0] > SEND_OFF_DB).map((r) => {
       const [db, pre] = t.sends[r.id];
       return tag("Send", { destination: channelOf.get(r.id), type: pre ? "pre" : "post", id: id() },
         tag("Volume", { max: 2, min: 0, unit: "linear", value: gain(db), id: id(), name: "Send" }) + tag("Enable", { value: true, id: id() }));
     }) : [];
     structure.push(tag("Track", { contentType: "audio", loaded: true, id: trackOf.get(t.id), name: t.name, color: color(t.color) },
-      tag("Channel", { audioChannels: 2, destination: masterChannel, role: t.kind === "return" ? "effect" : "regular", solo: false, id: channelOf.get(t.id) },
+      tag("Channel", { audioChannels: 2, destination: (out && channelOf.get(out)) || masterChannel, role: t.kind === "return" ? "effect" : "regular", solo: false, id: channelOf.get(t.id) },
         devicesXml(t) + tag("Mute", { value: t.mute, id: id(), name: "Mute" }) + pan(t.pan, t.id)
         + (sends.length ? tag("Sends", {}, sends.join("")) : "") + volume(t.volumeDb, t.id))));
   }

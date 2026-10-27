@@ -4,6 +4,10 @@
 // this drains it, applies the latency (ENG-76), and hands the take to the
 // media pipeline, which stores 24-bit FLAC and uploads it (ENG-80, CD-85).
 //
+// Audio From a track (resampling, arrangement engine only): the ring holds
+// that track's output after its fader instead, in stereo. It never leaves
+// the engine, so there is no latency to remove.
+//
 // Latency (ENG-77): one-click calibration plays three sweeps and listens for
 // them (cable from output to input, or speaker to mic). The result is kept
 // in this browser per input, output and rate, never in the project.
@@ -18,6 +22,8 @@ export interface EngineHandle {
   _daw_context(): number;
   _daw_node(): number;
   _daw_rec_arm(channel: number): void;
+  _daw_rec_arm_track?(track: number): void;
+  _daw_rec_channels?(): number;
   _daw_rec_stop(): void;
   _daw_rec_ring(): number;
   _daw_rec_ring_frames(): number;
@@ -61,6 +67,8 @@ export class ScratchRecorder extends EventTarget {
   private timer = 0;
   private lastProgress = 0;
   private overflow = false;
+  private channels = 1;
+  private fromTrack = false;
   channel = 0;
 
   constructor(private engine: EngineHandle, private media: MediaPipeline) {
@@ -91,6 +99,8 @@ export class ScratchRecorder extends EventTarget {
     this.source.connect(node);
     return this.stream.getAudioTracks()[0]?.label ?? "input";
   }
+
+  get hasInput(): boolean { return !!this.stream; }
 
   closeInput(): void {
     this.source?.disconnect();
@@ -151,18 +161,21 @@ export class ScratchRecorder extends EventTarget {
     const ringFrames = e._daw_rec_ring_frames();
     const ring = e._daw_rec_ring() >> 2;
     if (e._daw_rec_overflow()) this.overflow = true;
-    let n = written - this.read;
+    const ch = this.channels;
+    let n = (written - this.read) * ch; // floats; the ring holds ringFrames floats
     if (n <= 0) return;
     const out = new Float32Array(n);
     let at = 0;
+    let pos = this.read * ch;
     while (n > 0) {
-      const from = this.read % ringFrames;
+      const from = pos % ringFrames;
       const take = Math.min(n, ringFrames - from);
       out.set(e.HEAPF32.subarray(ring + from, ring + from + take), at);
       at += take;
       n -= take;
-      this.read += take;
+      pos += take;
     }
+    this.read = written;
     e._daw_rec_read(this.read);
     this.chunks.push(out);
     const now = performance.now();
@@ -172,13 +185,21 @@ export class ScratchRecorder extends EventTarget {
     }
   }
 
-  private begin(): void {
-    if (!this.stream) throw new Error("Open the input first");
+  // track: the engine's index of the track to record, or undefined for the input.
+  private begin(track?: number): void {
+    if (track === undefined && !this.stream) throw new Error("Open the input first");
     if (this.timer) throw new Error("Already recording");
     this.chunks = [];
     this.read = 0;
     this.overflow = false;
-    this.engine._daw_rec_arm(this.channel);
+    this.fromTrack = track !== undefined;
+    if (track !== undefined) {
+      if (!this.engine._daw_rec_arm_track) throw new Error("This engine can't record from a track");
+      this.engine._daw_rec_arm_track(track);
+    } else {
+      this.engine._daw_rec_arm(this.channel);
+    }
+    this.channels = this.engine._daw_rec_channels?.() ?? 1;
     this.timer = window.setInterval(() => this.drain(), DRAIN_MS);
   }
 
@@ -202,14 +223,19 @@ export class ScratchRecorder extends EventTarget {
     this.begin();
   }
 
+  /** Starts a take of a track's output (Audio From); `track` is its engine index. */
+  startTrack(track: number): void {
+    this.begin(track);
+  }
+
   /** Stops, stores and uploads the take. The caller adds it as a new take of its clip. */
   async stop(name = "Take"): Promise<Take> {
     const pcm = await this.end();
     const rate = this.context.sampleRate;
-    const latency = this.latency();
+    const latency: Latency = this.fromTrack ? { frames: 0, source: "calibrated" } : this.latency();
     const startFrame = this.engine._daw_rec_start_frame() - latency.frames;
     if (!pcm.length) throw new Error("No audio was recorded");
-    const meta = await this.media.importTake(pcm, 1, name);
+    const meta = await this.media.importTake(pcm, this.channels, name);
     return { meta, startFrame, frames: meta.frames, rate, latency };
   }
 

@@ -5,6 +5,8 @@
 
 namespace daw {
 
+void prepareRouting(Snapshot& s);
+
 namespace {
 
 float shape(FadeShape s, float x) {
@@ -49,6 +51,7 @@ void Snapshot::prepare() {
         if (a.track != b.track) return a.track < b.track;
         return a.order > b.order;
     });
+    prepareRouting(*this);
 }
 
 namespace {
@@ -103,27 +106,23 @@ void Player::renderDry(const Snapshot& s, int track, int64_t pos, float* outL, f
 
 namespace {
 
-struct Solo {
-    bool tracks = false;   // an audio track is soloed
-    bool returns = false;  // a return is soloed
-};
-
-Solo soloOf(const Snapshot& s) {
-    Solo so;
-    for (const TrackPlay& t : s.tracks)
-        if (t.solo) (t.ret >= 0 ? so.returns : so.tracks) = true;
-    return so;
+// What each track's gates are, given the solo state (see daw/player.h).
+bool anySolo(const Snapshot& s) { return s.soloTracks || s.soloReturns; }
+bool onPath(const Snapshot& s, int t) { return std::size_t(t) < s.soloPath.size() && s.soloPath[std::size_t(t)]; }
+// An audio track's own output reaches the master or the track it plays into.
+bool directOn(const Snapshot& s, int t) {
+    return !s.tracks[std::size_t(t)].mute && (!anySolo(s) || onPath(s, t));
+}
+// An audio track's sends feed the returns.
+bool sendsOn(const Snapshot& s, int t) {
+    return !s.tracks[std::size_t(t)].mute && (!s.soloTracks || onPath(s, t));
+}
+// A return reaches the master.
+bool returnOn(const Snapshot& s, int t) {
+    return !s.tracks[std::size_t(t)].mute && (!s.soloReturns || onPath(s, t));
 }
 
-// An audio track's own output reaches the master.
-bool directOn(const TrackPlay& t, Solo so) { return !t.mute && (!(so.tracks || so.returns) || t.solo); }
-// An audio track's sends feed the returns.
-bool sendsOn(const TrackPlay& t, Solo so) { return !t.mute && (!so.tracks || t.solo); }
-// A return reaches the master.
-bool returnOn(const TrackPlay& t, Solo so) { return !t.mute && (!so.returns || t.solo); }
-
 bool isReturn(const TrackPlay& t) { return t.ret >= 0; }
-bool validReturn(const TrackPlay& t) { return t.ret >= 0 && t.ret < kMaxReturns; }
 
 // Balance law: unity on both sides at centre.
 void panGains(const TrackPlay& t, float& gl, float& gr) {
@@ -145,120 +144,219 @@ void addSend(const TrackPlay& t, int r, const float* tl, const float* tr, float 
     }
 }
 
-// Track t's audio for the span: the bridge's processed audio, or its clips.
-void trackAudio(const Snapshot& s, int t, std::size_t ci, int64_t pos, int frames, const float* const* ext,
-                int extOffset, float* tl, float* tr) {
-    const float* e = ext ? ext[t] : nullptr;
-    if (e) {
-        std::copy(e + extOffset, e + extOffset + frames, tl);
-        std::copy(e + Player::kMaxBlock + extOffset, e + Player::kMaxBlock + extOffset + frames, tr);
-    } else {
-        renderClips(s, t, ci, pos, frames, tl, tr);
-    }
+std::size_t firstClip(const Snapshot& s, int track) {
+    const auto first = std::lower_bound(s.clips.begin(), s.clips.end(), track,
+                                        [](const ClipPlay& c, int t) { return c.track < t; });
+    return std::size_t(first - s.clips.begin());
 }
+
+void set(TrackSet& set, int t) { set[std::size_t(t) / 64] |= uint64_t(1) << (t % 64); }
+
+const float kSilence[Player::kMaxBlock] = {};
 
 }  // namespace
 
-void Player::renderSends(const Snapshot& s, int ret, int64_t pos, float* outL, float* outR, int frames,
-                         const float* const* ext) {
-    frames = std::clamp(frames, 0, kMaxBlock);
-    std::fill(outL, outL + frames, 0.0f);
-    std::fill(outR, outR + frames, 0.0f);
-    if (ret < 0 || ret >= kMaxReturns) return;
-    float tl[kMaxBlock];
-    float tr[kMaxBlock];
-    const Solo so = soloOf(s);
-    std::size_t ci = 0;
-    for (int t = 0; t < int(s.tracks.size()); ++t) {
-        while (ci < s.clips.size() && s.clips[ci].track < t) ++ci;
+// Routing (Audio To, sends): drops routes that are out of range, start at a
+// return, or close a loop with the routes kept so far, in track order; then
+// orders tracks so each renders before every track it feeds.
+void prepareRouting(Snapshot& s) {
+    static_assert(Player::kMaxBlock == 128, "RouteBuffers holds 128-frame blocks");
+    const int n = std::min(int(s.tracks.size()), kMaxTracks);
+    for (int& r : s.retTrack) r = -1;
+    s.soloTracks = s.soloReturns = false;
+    for (int t = 0; t < n; ++t) {
         const TrackPlay& tp = s.tracks[std::size_t(t)];
-        if (isReturn(tp) || !(tp.send[ret] > 0.0f) || !sendsOn(tp, so)) continue;
-        trackAudio(s, t, ci, pos, frames, ext, 0, tl, tr);
-        float gl, gr;
-        panGains(tp, gl, gr);
-        addSend(tp, ret, tl, tr, gl, gr, frames, outL, outR);
+        if (tp.ret >= 0 && tp.ret < kMaxReturns && s.retTrack[tp.ret] < 0) s.retTrack[tp.ret] = t;
+        if (tp.solo) (tp.ret >= 0 ? s.soloReturns : s.soloTracks) = true;
+    }
+    std::vector<int> want(std::size_t(n), -1);
+    for (int t = 0; t < n; ++t) {
+        TrackPlay& tp = s.tracks[std::size_t(t)];
+        if (tp.ret < 0 && tp.out >= 0 && tp.out < n && tp.out != t) want[std::size_t(t)] = tp.out;
+        tp.out = -1;
+    }
+    for (std::size_t t = n; t < s.tracks.size(); ++t) s.tracks[t].out = -1;
+    for (int t = 0; t < n; ++t) {
+        const int o = want[std::size_t(t)];
+        bool loop = false;
+        for (int x = o, k = 0; x >= 0 && k <= n; x = s.tracks[std::size_t(x)].out, ++k)
+            if (x == t) loop = true;
+        if (o >= 0 && !loop) s.tracks[std::size_t(t)].out = o;
+    }
+
+    // Edges: Audio To, and sends into existing returns.
+    std::vector<std::vector<int>> to(static_cast<std::size_t>(n));
+    std::vector<int> indegree(std::size_t(n), 0);
+    s.receives.assign(std::size_t(n), 0);
+    for (int t = 0; t < n; ++t) {
+        const TrackPlay& tp = s.tracks[std::size_t(t)];
+        auto edge = [&](int d) {
+            to[std::size_t(t)].push_back(d);
+            ++indegree[std::size_t(d)];
+            s.receives[std::size_t(d)] = 1;
+        };
+        if (tp.out >= 0) edge(tp.out);
+        if (tp.ret < 0)
+            for (int r = 0; r < kMaxReturns; ++r)
+                if (s.retTrack[r] >= 0 && s.retTrack[r] != tp.out && tp.send[r] > 0.0f) edge(s.retTrack[r]);
+    }
+    // Lowest index first among the tracks that are ready, so plain projects
+    // keep track order.
+    s.order.clear();
+    std::vector<uint8_t> done(std::size_t(n), 0);
+    for (int k = 0; k < n; ++k) {
+        int next = -1;
+        for (int t = 0; t < n && next < 0; ++t)
+            if (!done[std::size_t(t)] && indegree[std::size_t(t)] == 0) next = t;
+        if (next < 0) break;  // cannot happen: routes are loop-free and sends end at returns
+        done[std::size_t(next)] = 1;
+        s.order.push_back(next);
+        for (int d : to[std::size_t(next)]) --indegree[std::size_t(d)];
+    }
+    s.upstream.assign(std::size_t(n), TrackSet{});
+    for (int t : s.order)
+        for (int d : to[std::size_t(t)]) {
+            TrackSet& u = s.upstream[std::size_t(d)];
+            for (std::size_t w = 0; w < u.size(); ++w) u[w] |= s.upstream[std::size_t(t)][w];
+            set(u, t);
+        }
+
+    // Solo paths: a soloed track, the tracks it plays into, and the tracks that play into it.
+    s.soloPath.assign(std::size_t(n), 0);
+    for (int t = 0; t < n; ++t) {
+        if (!s.tracks[std::size_t(t)].solo) continue;
+        s.soloPath[std::size_t(t)] = 1;
+        for (int x = s.tracks[std::size_t(t)].out; x >= 0; x = s.tracks[std::size_t(x)].out) s.soloPath[std::size_t(x)] = 1;
+        for (int u = 0; u < n; ++u)
+            for (int x = s.tracks[std::size_t(u)].out; x >= 0; x = s.tracks[std::size_t(x)].out)
+                if (x == t) s.soloPath[std::size_t(u)] = 1;
     }
 }
 
-void Player::renderSpan(const Snapshot& s, int64_t pos, float* outL, float* outR, int frames,
-                        float* trackPeaks, const float* const* ext, int extOffset) {
+void Player::route(const Snapshot& s, int64_t pos, int frames, const float* const* ext, int extOffset,
+                   int target, RouteBuffers& rb, float* outL, float* outR, float* trackPeaks, int tap,
+                   float* tapL, float* tapR) {
+    const bool mix = target < 0;
+    const int n = std::min(int(s.tracks.size()), int(s.receives.size()));  // 0 before prepare()
+    auto wanted = [&](int t) { return mix || t == target || s.feeds(t, target); };
+    for (int t = 0; t < n; ++t)
+        if (s.receives[std::size_t(t)] && wanted(t)) {
+            std::fill(rb.left(t), rb.left(t) + frames, 0.0f);
+            std::fill(rb.right(t), rb.right(t) + frames, 0.0f);
+        }
     float tl[kMaxBlock];
     float tr[kMaxBlock];
-    float bus[kMaxReturns][2][kMaxBlock];
-    bool hasReturn[kMaxReturns] = {};
-    for (const TrackPlay& tp : s.tracks)
-        if (validReturn(tp) && !hasReturn[tp.ret]) {
-            hasReturn[tp.ret] = true;
-            std::fill(bus[tp.ret][0], bus[tp.ret][0] + frames, 0.0f);
-            std::fill(bus[tp.ret][1], bus[tp.ret][1] + frames, 0.0f);
-        }
-    const Solo so = soloOf(s);
-    std::size_t ci = 0;
-    const int trackCount = int(s.tracks.size());
-
-    // Audio tracks: their own output, and their sends into the return buses.
-    for (int t = 0; t < trackCount; ++t) {
-        while (ci < s.clips.size() && s.clips[ci].track < t) ++ci;
+    for (const int t : s.order) {
+        if (t == target) break;  // everything that feeds it comes first
+        if (t >= n || !wanted(t)) continue;
         const TrackPlay& tp = s.tracks[std::size_t(t)];
-        if (isReturn(tp)) continue;
-        const bool direct = directOn(tp, so);
-        bool sends = false;
-        if (sendsOn(tp, so))
-            for (int r = 0; r < kMaxReturns; ++r) sends = sends || (hasReturn[r] && tp.send[r] > 0.0f);
-        if (!direct && !sends) continue;
-        trackAudio(s, t, ci, pos, frames, ext, extOffset, tl, tr);
-
+        const float* e = ext ? ext[t] : nullptr;
+        const bool isTap = mix && t == tap && tapL;
         float gl, gr;
         panGains(tp, gl, gr);
+
+        if (isReturn(tp)) {  // returns feed only the master
+            const bool on = mix && returnOn(s, t);
+            if (!on && !isTap) continue;
+            const float* inL = e ? e + extOffset : s.receives[std::size_t(t)] ? rb.left(t) : kSilence;
+            const float* inR = e ? e + kMaxBlock + extOffset : s.receives[std::size_t(t)] ? rb.right(t) : kSilence;
+            float peak = trackPeaks[t];
+            for (int i = 0; i < frames; ++i) {
+                const float l = inL[i] * gl;
+                const float r = inR[i] * gr;
+                if (on) {
+                    outL[i] += l;
+                    outR[i] += r;
+                    peak = std::max(peak, std::max(std::fabs(l), std::fabs(r)));
+                }
+                if (isTap) {
+                    tapL[i] = tp.mute ? 0.0f : l;
+                    tapR[i] = tp.mute ? 0.0f : r;
+                }
+            }
+            if (on) trackPeaks[t] = peak;
+            continue;
+        }
+
+        bool sends = false;
+        if (sendsOn(s, t))
+            for (int r = 0; r < kMaxReturns; ++r) {
+                const int rt = s.retTrack[r];
+                sends = sends || (rt >= 0 && tp.send[r] > 0.0f && rt != tp.out && (mix || rt == target));
+            }
+        const bool direct = directOn(s, t) && (tp.out >= 0 ? wanted(tp.out) : mix);
+        if (!direct && !sends && !isTap) continue;
+
+        if (e) {
+            std::copy(e + extOffset, e + extOffset + frames, tl);
+            std::copy(e + kMaxBlock + extOffset, e + kMaxBlock + extOffset + frames, tr);
+        } else {
+            renderClips(s, t, firstClip(s, t), pos, frames, tl, tr);
+            if (s.receives[std::size_t(t)])
+                for (int i = 0; i < frames; ++i) {
+                    tl[i] += rb.left(t)[i];
+                    tr[i] += rb.right(t)[i];
+                }
+        }
         if (sends)
-            for (int r = 0; r < kMaxReturns; ++r)
-                if (hasReturn[r]) addSend(tp, r, tl, tr, gl, gr, frames, bus[r][0], bus[r][1]);
-        if (!direct) continue;
-        float peak = trackPeaks[t];
+            for (int r = 0; r < kMaxReturns; ++r) {
+                const int rt = s.retTrack[r];
+                if (rt >= 0 && rt != tp.out && (mix || rt == target))
+                    addSend(tp, r, tl, tr, gl, gr, frames, rb.left(rt), rb.right(rt));
+            }
+        float* dl = tp.out >= 0 ? rb.left(tp.out) : outL;
+        float* dr = tp.out >= 0 ? rb.right(tp.out) : outR;
+        float peak = mix ? trackPeaks[t] : 0.0f;
         for (int i = 0; i < frames; ++i) {
             const float l = tl[i] * gl;
             const float r = tr[i] * gr;
-            outL[i] += l;
-            outR[i] += r;
-            peak = std::max(peak, std::max(std::fabs(l), std::fabs(r)));
+            if (direct) {
+                dl[i] += l;
+                dr[i] += r;
+                peak = std::max(peak, std::max(std::fabs(l), std::fabs(r)));
+            }
+            if (isTap) {
+                tapL[i] = tp.mute ? 0.0f : l;
+                tapR[i] = tp.mute ? 0.0f : r;
+            }
         }
-        trackPeaks[t] = peak;
+        if (mix && direct) trackPeaks[t] = peak;
     }
 
-    // Returns, after every track is summed (ENG-24): the bridge's processed
-    // return, or the sends straight through.
-    for (int t = 0; t < trackCount; ++t) {
-        const TrackPlay& tp = s.tracks[std::size_t(t)];
-        if (!validReturn(tp) || !returnOn(tp, so)) continue;
-        const float* e = ext ? ext[t] : nullptr;
-        const float* inL = e ? e + extOffset : bus[tp.ret][0];
-        const float* inR = e ? e + kMaxBlock + extOffset : bus[tp.ret][1];
-        float gl, gr;
-        panGains(tp, gl, gr);
-        float peak = trackPeaks[t];
-        for (int i = 0; i < frames; ++i) {
-            const float l = inL[i] * gl;
-            const float r = inR[i] * gr;
-            outL[i] += l;
-            outR[i] += r;
-            peak = std::max(peak, std::max(std::fabs(l), std::fabs(r)));
-        }
-        trackPeaks[t] = peak;
+    if (mix) return;
+    // The target's input: an audio track's clips and what plays into it; a
+    // return's sends and what plays into it.
+    if (target >= n) {
+        std::fill(outL, outL + frames, 0.0f);
+        std::fill(outR, outR + frames, 0.0f);
+        return;
     }
-
-    if (s.master != 1.0f)
+    if (isReturn(s.tracks[std::size_t(target)])) {
+        std::fill(outL, outL + frames, 0.0f);
+        std::fill(outR, outR + frames, 0.0f);
+    } else {
+        renderClips(s, target, firstClip(s, target), pos, frames, outL, outR);
+    }
+    if (s.receives[std::size_t(target)])
         for (int i = 0; i < frames; ++i) {
-            outL[i] *= s.master;
-            outR[i] *= s.master;
+            outL[i] += rb.left(target)[i];
+            outR[i] += rb.right(target)[i];
         }
 }
 
+void Player::renderInput(const Snapshot& s, int track, int64_t pos, float* outL, float* outR, int frames,
+                         RouteBuffers& rb, const float* const* ext) {
+    frames = std::clamp(frames, 0, kMaxBlock);
+    route(s, pos, frames, ext, 0, std::max(0, track), rb, outL, outR, nullptr, -1, nullptr, nullptr);
+}
+
 void Player::process(const Snapshot& s, Transport& t, float* outL, float* outR, int frames,
-                     float* trackPeaks, float& masterPeak, const float* const* ext) {
+                     float* trackPeaks, float& masterPeak, const float* const* ext, int tap, float* tapOut) {
     frames = std::clamp(frames, 0, kMaxBlock);
     std::fill(outL, outL + frames, 0.0f);
     std::fill(outR, outR + frames, 0.0f);
     std::fill(trackPeaks, trackPeaks + s.tracks.size(), 0.0f);
+    if (tapOut) std::fill(tapOut, tapOut + 2 * kMaxBlock, 0.0f);
     masterPeak = 0.0f;
     if (!t.playing) return;
 
@@ -270,7 +368,13 @@ void Player::process(const Snapshot& s, Transport& t, float* outL, float* outR, 
         const bool inside = looping && t.position < t.loopEnd;
         int n = frames - done;
         if (inside) n = int(std::min<int64_t>(n, t.loopEnd - t.position));
-        renderSpan(s, t.position, outL + done, outR + done, n, trackPeaks, ext, done);
+        route(s, t.position, n, ext, done, -1, rb_, outL + done, outR + done, trackPeaks, tap,
+              tapOut ? tapOut + done : nullptr, tapOut ? tapOut + kMaxBlock + done : nullptr);
+        if (s.master != 1.0f)
+            for (int i = done; i < done + n; ++i) {
+                outL[i] *= s.master;
+                outR[i] *= s.master;
+            }
         t.position += n;
         done += n;
         if (inside && t.position == t.loopEnd) t.position = t.loopStart;

@@ -49,6 +49,8 @@ export type PlanTrack = {
   clips: PlanClip[];
   auto: PlanAuto[];
   sends: { to: string; db: number; pre: boolean }[];
+  /** Audio To: the key of the track or return this one plays into; absent for the master. */
+  out?: string;
 };
 export type Report = { changed: string[]; skipped: string[] };
 export type Plan = {
@@ -674,6 +676,21 @@ export async function buildPlan(project: El, zip: Zip): Promise<Plan> {
       const db = toDb(v, undefined, vol);
       if (db <= MIN_DB) continue;
       plan.sends.push({ to, db, pre: s.attrs.type === "pre" });
+    }
+  }
+  // Audio To: a channel whose destination (past any flattened groups) is
+  // another imported track or a return plays into it.
+  for (const info of infos) {
+    const plan = planOf.get(info);
+    if (!plan || plan.kind !== "audio") continue;
+    let dest = info.channel?.attrs.destination;
+    for (let k = 0; dest && k < 32; k++) {
+      const d = byChannel.get(dest);
+      if (!d || d.role === "master") break;
+      const target = planOf.get(d);
+      if (target && target !== plan) { plan.out = target.key; break; }
+      if (!d.group) break;
+      dest = d.channel?.attrs.destination;
     }
   }
   if (tracks.some((p) => p.auto.length) || master.auto.length) change("Automation is saved with the project; it plays once automation lands in the engine.");
