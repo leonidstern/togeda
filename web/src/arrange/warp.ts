@@ -4,10 +4,11 @@
 // like any other source. Renders are local: never synced or uploaded, and the
 // same on every machine (fixed-seed Signalsmith Stretch), so everyone hears
 // the same and export matches playback. While a new render is made (after a
-// tempo change or a marker drag), the clip keeps playing the last one it had.
-// Real-time stretching in render-ahead workers replaces this later; renders
-// then become "freeze". The worker also finds each file's transients, which
-// the Clip View draws and snaps markers to.
+// tempo change or a marker drag), a Complex clip plays a live stream of it
+// (`live`, engine/include/daw/stream.h) rendered by the engine's workers
+// ahead of the playhead, so the change is heard at once; other modes keep
+// playing the last render they had. The worker also finds each file's
+// transients, which the Clip View draws and snaps markers to.
 
 import type { Warp, WarpMode } from "./model";
 import type { Media } from "./media";
@@ -34,6 +35,17 @@ function placer(map: WarpMap, bpm: number): (f: number) => number {
   const perBeat = (RATE * 60) / bpm, b0 = map.beat(0);
   return (f) => (map.beat(f) - b0) * perBeat;
 }
+
+/** A job's map over a file of `frames`: [render frame, source frame] at its ends and every marker inside it. */
+function mapPoints(job: Job, frames: number): number[] {
+  const at = placer(job.map, job.bpm);
+  const fs = [0, ...job.map.markers.map((m) => m.f).filter((f) => f > 0 && f < frames), frames];
+  return fs.flatMap((f) => [at(f), f]);
+}
+
+/** What a live stream of a clip's wanted render needs (Complex only). */
+export type LiveWarp = { key: string; at: (srcFrame: number) => number; points: (frames: number) => number[];
+  transpose: number; formants: boolean; ready: boolean };
 
 export class Warps {
   private ready = new Map<string, Job>();      // renders the media store holds
@@ -96,6 +108,18 @@ export class Warps {
     this.queue = this.queue.filter((j) => this.wanted.has(j.key));
   }
 
+  /**
+   * A Complex clip's wanted render, for a live stream while it is made
+   * (and until the stream hands back to it): key, placer, map, settings,
+   * and whether the render is ready. null for other modes or no warp.
+   */
+  live(c: Warpable, bpm: number): LiveWarp | null {
+    const job = this.job(c, bpm);
+    if (!job || job.warp.mode !== "complex" || this.failed.has(job.key)) return null;
+    return { key: job.key, at: placer(job.map, job.bpm), points: (frames) => mapPoints(job, frames),
+      transpose: job.warp.transpose, formants: job.warp.formants, ready: this.ready.has(job.key) };
+  }
+
   /** Whether a clip's wanted render is still on the way. */
   pending(c: Warpable, bpm: number): boolean {
     const job = this.job(c, bpm);
@@ -139,10 +163,7 @@ export class Warps {
       const src = media.get(job.blob);
       if (!src) { this.next(media); return; }
       this.busy = job.key;
-      // The map over the whole file: its ends and every marker inside it.
-      const at = placer(job.map, job.bpm), N = src.frames;
-      const fs = [0, ...job.map.markers.map((m) => m.f).filter((f) => f > 0 && f < N), N];
-      const map = fs.flatMap((f) => [at(f), f]);
+      const N = src.frames, map = mapPoints(job, N);
       // A copy: the source may live in the engine's shared heap.
       const channels = src.channels.map((ch) => ch.slice(0, N));
       this.post({ kind: "warp", key: job.key, channels, rate: RATE, map, mode: MODE_CODE[job.warp.mode], transpose: job.warp.transpose,
