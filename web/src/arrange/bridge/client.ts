@@ -181,7 +181,8 @@ export class BridgeClient {
         const p = this.params.get(k)?.find((x) => x.i === msg.i);
         if (p) { p.v = msg.v; p.text = msg.text; }
         const id = msg.id ?? "";
-        if (id) {
+        // An echo of our own "set": its text only, the value is already ours.
+        if (id && !msg.echo) {
           (this.values.get(k) ?? this.values.set(k, {}).get(k)!)[id] = msg.v;
           this.onParam(msg.track, msg.key, id, msg.v);
         }

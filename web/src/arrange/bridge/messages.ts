@@ -26,7 +26,7 @@ const message = z.discriminatedUnion("t", [
   z.object({ t: z.literal("chain"), track: id, stream: z.int(), latency: num, slots: z.array(slot).check(z.maxLength(256)) }),
   z.object({ t: z.literal("latency"), track: id, samples: num }),
   z.object({ t: z.literal("params"), track: id, key: id, list: z.array(param).check(z.maxLength(4000)) }),
-  z.object({ t: z.literal("param"), track: id, key: id, i: z.int(), id: z.optional(str), v: num, text: str }),
+  z.object({ t: z.literal("param"), track: id, key: id, i: z.int(), id: z.optional(str), v: num, text: str, echo: z.optional(z.boolean()) }),
   z.object({ t: z.literal("dirty"), track: id, key: id }),
   z.object({ t: z.literal("state"), track: id, key: id, plugin: id, data: z.string(), params: z.optional(z.array(info)) }),
   z.object({ t: z.literal("editor"), track: id, key: id, open: z.boolean() }),

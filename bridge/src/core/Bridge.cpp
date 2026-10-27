@@ -467,7 +467,17 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
         // By index (this page's parameter list) or by id (values from the project).
         const int i = msg.contains("id") ? paramIndex(*slot, str(msg, "id", 200)) : msg.value("i", -1);
         const float v = std::clamp(msg.value("v", 0.0f), 0.0f, 1.0f);
-        if (i >= 0) p.setParam(i, v);
+        if (i < 0) return;
+        p.setParam(i, v);
+        // The plug-in's own text for the new value, so a knob reads right while
+        // it moves (VST3 and CLAP don't report changes the host makes).
+        // "echo" keeps the page from writing it into the project a second time.
+        float now;
+        std::string text;
+        if (p.paramValue(i, now, text)) {
+            const std::string pid = i < int(slot->paramIds.size()) ? slot->paramIds[size_t(i)] : "";
+            send(s, {{"t", "param"}, {"track", track}, {"key", key}, {"i", i}, {"id", pid}, {"v", now}, {"text", text}, {"echo", true}});
+        }
         return;
     }
     if (t == "state") {
