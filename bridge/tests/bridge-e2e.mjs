@@ -307,6 +307,36 @@ try {
     for (let i = 1; i < seq.length; i++) jump = Math.max(jump, Math.abs(seq[i] - seq[i - 1]));
     ok(Math.abs(seq[0] - 0.1) < 1e-6 && Math.abs(seq.at(-1) - 0.2) < 1e-6 && jump < 0.001,
       `bypass crossfades (from ${seq[0].toFixed(3)} to ${seq.at(-1).toFixed(3)}, largest step ${jump.toFixed(4)})`);
+
+    // Meters: levels before and after each device on screen, at the stream
+    // position the page plays them, with the gain reduction a plug-in reports
+    // (Test Gain meters its cut).
+    b.send(spec(false));
+    await b.msg("chain");
+    b.send({ t: "set", track: "t1", key: "b", i: 0, v: 0.25 });  // 0.5x: -6 dB
+    await b.next((m) => (m.t === "param" && m.key === "b" && m.v === 0.25) || m.t === "error");
+    b.send({ t: "meter", track: "t1", key: "a", on: true });
+    b.send({ t: "meter", track: "t1", key: "b", on: true });
+    await stream(b, chain.stream, 6, 0, dc, dc.l.length - 2000);
+    const win = { a: [], b: [] };
+    while (win.b.filter((w) => w[0] === 6).length < 8) {
+      const m = await b.next((x) => (x.t === "levels" && x.track === "t1") || x.t === "error", false, 3000);
+      for (const sl of m.slots ?? []) win[sl.key]?.push(...sl.w);
+    }
+    const last = win.b.filter((w) => w[0] === 6).at(-1);
+    ok(last && Math.abs(last[3] + 14) < 0.2 && Math.abs(last[4] + 20) < 0.2 && Math.abs(last[5] + 6) < 0.2,
+      `levels in -14 dB, out -20 dB, reported gain reduction -6 dB: ${JSON.stringify(last)}`);
+    ok(win.b.filter((w) => w[0] === 6).every((w, i, all) => w[1] === all[0][1] + i * 1024) && win.b.find((w) => w[0] === 6)?.[1] === -2000,
+      `levels at the stream position heard (after the 2000-frame delay): ${win.b.filter((w) => w[0] === 6).map((w) => w[1]).slice(0, 3)}`);
+    const a6 = win.a.filter((w) => w[0] === 6).at(-1);
+    ok(a6 && a6[5] === null && Math.abs(a6[3] - a6[4]) < 0.1, `a plug-in without a meter: in = out, no gain reduction: ${JSON.stringify(a6)}`);
+    b.send({ t: "meter", track: "t1", key: "a", on: false });
+    b.send({ t: "meter", track: "t1", key: "b", on: false });
+    b.send({ t: "ping", at: 1 });
+    await b.msg("pong");
+    await stream(b, chain.stream, 7, 0, dc, dc.l.length - 2000);
+    const quiet = await b.next((x) => x.t === "levels" && x.slots.some((sl) => sl.w.some((w) => w[0] === 7)), false, 600).catch(() => null);
+    ok(!quiet, "no levels once the page turns the meters off");
   }
 
   if (formats.includes("au")) {

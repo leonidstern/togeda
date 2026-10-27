@@ -37,6 +37,15 @@ const message = z.discriminatedUnion("t", [
       slots: z.optional(z.array(z.object({ key: id, load: num })).check(z.maxLength(256))),
     })).check(z.maxLength(1000)),
   }),
+  // Levels of devices whose meters are on screen: per block, [epoch, stream
+  // position, frames, peak in dB, peak out dB, the plug-in's own gain
+  // reduction in dB or null].
+  z.object({
+    t: z.literal("levels"), track: id,
+    slots: z.array(z.object({
+      key: id, w: z.array(z.tuple([z.int(), z.int(), z.int(), num, num, z.nullable(z.number())])).check(z.maxLength(256)),
+    })).check(z.maxLength(64)),
+  }),
   z.object({
     t: z.literal("places"), list: z.array(z.object({ id, name: str })).check(z.maxLength(500)),
     canAdd: z.optional(z.boolean()), added: z.optional(id),

@@ -165,6 +165,16 @@ public:
             if (AudioUnitGetProperty(u, kAudioUnitProperty_ParameterList, kAudioUnitScope_Global, 0, ids.data(), &size) == noErr)
                 for (auto id : ids) global_.insert(AUParameterAddress(id));
         }
+        // A gain-reduction meter (Apple's Dynamics Processor: "Compression
+        // Amount"), read on the unit we render, like every other value.
+        for (AUParameter* p in params_) {
+            const bool readOnly = (p.flags & kAudioUnitParameterFlag_MeterReadOnly) || !(p.flags & kAudioUnitParameterFlag_IsWritable);
+            if (readOnly && global_.count(p.address) && isReductionMeter(utf8(p.displayName))) {
+                meter_ = p;
+                meterId_ = AudioUnitParameterID(p.address);
+                break;
+            }
+        }
         token_ = [au_.parameterTree tokenByAddingParameterObserver:^(AUParameterAddress address, AUValue) {
           auto it = me->index_.find(address);
           if (it != me->index_.end() && me->onParamChanged) me->onParamChanged(it->second);
@@ -296,6 +306,19 @@ public:
             p.value = value;
         }
     }
+    bool meter(float& raw) override {
+        AudioUnitParameterValue v = 0;
+        if (meterId_ == kNoMeter || AudioUnitGetParameter(unit_.audioUnit, meterId_, kAudioUnitScope_Global, 0, &v) != noErr)
+            return false;
+        raw = v;
+        return true;
+    }
+    float meterDb(float raw) override {
+        if (!meter_) return NAN;
+        if (meter_.unit == kAudioUnitParameterUnit_Decibels) return raw;
+        AUValue v = raw;
+        return dbFromText(utf8([meter_ stringFromValue:&v]) + " " + (meter_.unitName.length ? utf8(meter_.unitName) : unitName(meter_.unit)));
+    }
     AUValue current(AUParameter* p) {
         AudioUnitParameterValue v = 0;
         if (global_.count(p.address) &&
@@ -425,6 +448,11 @@ private:
     std::atomic<bool> renderFailed_{false};
     std::map<AUParameterAddress, int> index_;
     std::set<AUParameterAddress> global_;
+    // A gain-reduction meter (Plugin::meter): the parameter for the main
+    // thread, its ID for the chain thread.
+    static constexpr AudioUnitParameterID kNoMeter = 0xFFFFFFFF;
+    AUParameter* meter_ = nil;
+    AudioUnitParameterID meterId_ = kNoMeter;
     AUParameterObserverToken token_ = nullptr;
     DawLatencyObserver* latencyObserver_ = nil;
     NSWindow* window_ = nil;

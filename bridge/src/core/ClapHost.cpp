@@ -294,6 +294,16 @@ public:
         }
         if (onParamChanged) onParamChanged(index);
     }
+    bool meter(float& raw) override {
+        if (!hasMeter_) return false;
+        raw = meterRaw_;
+        return true;
+    }
+    float meterDb(float raw) override {
+        char buf[256] = {};
+        if (!hasMeter_ || !params_->value_to_text(plugin_, meterId_, raw, buf, sizeof buf)) return raw;
+        return dbFromText(buf);
+    }
     bool paramValue(int index, float& n, std::string& text) override {
         if (index < 0 || size_t(index) >= infos_.size()) return false;
         const auto& info = infos_[size_t(index)];
@@ -398,6 +408,13 @@ private:
         for (uint32_t i = 0, n = params_->count(plugin_); i < n; ++i) {
             clap_param_info_t info{};
             if (!params_->get_info(plugin_, i, &info)) continue;
+            if ((info.flags & CLAP_PARAM_IS_READONLY) && !hasMeter_ && isReductionMeter(info.name)) {
+                double v = info.default_value;
+                params_->get_value(plugin_, info.id, &v);
+                meterId_ = info.id;
+                meterRaw_ = float(v);
+                hasMeter_ = true;
+            }
             if (info.flags & (CLAP_PARAM_IS_READONLY | CLAP_PARAM_IS_HIDDEN | CLAP_PARAM_IS_BYPASS)) continue;
             indexOf_[info.id] = int(infos_.size());
             infos_.push_back(info);
@@ -417,6 +434,10 @@ private:
     void fromPlugin(const clap_event_header_t* h) {
         if (h->space_id != CLAP_CORE_EVENT_SPACE_ID || h->type != CLAP_EVENT_PARAM_VALUE) return;
         const auto* e = reinterpret_cast<const clap_event_param_value_t*>(h);
+        if (hasMeter_ && e->param_id == meterId_) {
+            meterRaw_ = float(e->value);
+            return;
+        }
         auto it = indexOf_.find(e->param_id);
         if (it == indexOf_.end()) return;
         values_[size_t(it->second)] = e->value;
@@ -493,6 +514,10 @@ private:
     std::vector<clap_param_info_t> infos_;
     std::vector<std::atomic<double>> values_;  // what the plug-in has, or will have from the next block
     std::map<clap_id, int> indexOf_;
+    // A read-only gain-reduction parameter (see Plugin::meter), from the plug-in's output events.
+    std::atomic<bool> hasMeter_{false};
+    std::atomic<clap_id> meterId_{0};
+    std::atomic<float> meterRaw_{0};
     ClapWindow* window_ = nullptr;
 };
 

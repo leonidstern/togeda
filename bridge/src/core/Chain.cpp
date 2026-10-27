@@ -1,6 +1,7 @@
 #include "Chain.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 
 #include "Util.h"
@@ -18,6 +19,12 @@ namespace bridge {
 
 namespace {
 constexpr double kBypassFadeSeconds = 0.01;  // on/off crossfade, short enough to feel instant
+
+float peak(const float* a, const float* b, int n) {
+    float p = 0;
+    for (int i = 0; i < n; ++i) p = std::max(p, std::max(std::fabs(a[i]), std::fabs(b[i])));
+    return p;
+}
 
 /**
  * What DAWs do for their audio threads, on this chain's thread (Leo
@@ -117,6 +124,21 @@ Chain::Stats Chain::takeStats() {
     return st;
 }
 
+std::vector<std::pair<std::shared_ptr<Slot>, std::vector<Slot::Level>>> Chain::takeLevels() {
+    std::vector<std::pair<std::shared_ptr<Slot>, std::vector<Slot::Level>>> out;
+    const SlotList list = slots();
+    std::lock_guard<std::mutex> lock(levelsMutex_);
+    for (auto& s : list) {
+        if (!s->metered.load(std::memory_order_relaxed) || s->levelsR == s->levelsW) continue;
+        const uint32_t n = s->levels.size();
+        if (s->levelsW - s->levelsR > n) s->levelsR = s->levelsW - n;  // the oldest were overwritten
+        std::vector<Slot::Level> ls;
+        for (; s->levelsR != s->levelsW; ++s->levelsR) ls.push_back(s->levels[s->levelsR % n]);
+        out.emplace_back(s, std::move(ls));
+    }
+    return out;
+}
+
 void Chain::run() {
     audioThread();
     for (;;) {
@@ -176,7 +198,9 @@ void Chain::process(std::vector<uint8_t>& block) {
         }
         float* ch[2] = {left, right};
         const float step = float(1.0 / (rate_ * kBypassFadeSeconds));
+        int upTo = 0;  // latency of the slots so far, this one included
         for (auto& s : slots_) {
+            upTo += s->latency;
             const float target = s->bypass ? 0.0f : 1.0f;
             if (s->mix < 0) s->mix = target;
             // The dry signal, delayed by the slot's latency so it lines up with the
@@ -198,20 +222,36 @@ void Chain::process(std::vector<uint8_t>& block) {
             }
             if (s->latency > 0) s->delayPos = (s->delayPos + size_t(h.frames)) % s->delay[0].size();
 
+            float gr = NAN;
             if (s->mix == 0 && target == 0) {  // off
                 for (int c = 0; c < 2; ++c) std::memcpy(ch[c], s->dry[c].data(), size_t(h.frames) * sizeof(float));
-                continue;
+            } else {
+                const double p0 = threadCpuMs();
+                s->plugin->process(left, right, h.frames, time);
+                s->busyMs = s->busyMs + (threadCpuMs() - p0);
+                if (float raw; s->metered.load(std::memory_order_relaxed) && s->plugin->meter(raw)) gr = raw;
+                if (s->mix != 1 || target != 1) {  // fading on or off
+                    float m = s->mix;
+                    for (int i = 0; i < h.frames; ++i) {
+                        m = target > m ? std::min(target, m + step) : std::max(target, m - step);
+                        for (int c = 0; c < 2; ++c) ch[c][i] = s->dry[c][size_t(i)] + (ch[c][i] - s->dry[c][size_t(i)]) * m;
+                    }
+                    s->mix = m;
+                }
             }
-            const double p0 = threadCpuMs();
-            s->plugin->process(left, right, h.frames, time);
-            s->busyMs = s->busyMs + (threadCpuMs() - p0);
-            if (s->mix == 1 && target == 1) continue;  // on
-            float m = s->mix;
-            for (int i = 0; i < h.frames; ++i) {
-                m = target > m ? std::min(target, m + step) : std::max(target, m - step);
-                for (int c = 0; c < 2; ++c) ch[c][i] = s->dry[c][size_t(i)] + (ch[c][i] - s->dry[c][size_t(i)]) * m;
+            if (s->metered.load(std::memory_order_relaxed)) {
+                // After the fade, so a switched-off device reads in = out. Its
+                // dry copy is already delayed to line up with what comes out.
+                Slot::Level l;
+                l.epoch = h.epoch;
+                l.pos = h.pos - upTo;
+                l.frames = h.frames;
+                l.in = peak(s->dry[0].data(), s->dry[1].data(), h.frames);
+                l.out = peak(left, right, h.frames);
+                l.gr = gr;
+                std::lock_guard<std::mutex> lock(levelsMutex_);
+                s->levels[s->levelsW++ % s->levels.size()] = l;
             }
-            s->mix = m;
         }
         latency = epochLatency_;
     }

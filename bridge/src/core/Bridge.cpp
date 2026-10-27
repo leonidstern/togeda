@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstring>
 #include <regex>
 
@@ -167,7 +168,10 @@ bool Bridge::start() {
         int n = 0;
         while (!quit_) {
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
-            onMain([this] { flushParams(); });
+            onMain([this] {
+                flushParams();
+                flushLevels();
+            });
             if (++n % 20 == 0) onMain([this] { tick(); });
         }
     });
@@ -454,6 +458,17 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
         }
         s.tracks.erase(it);
         if (platform_.changed) platform_.changed();
+        return;
+    }
+
+    if (t == "meter") {
+        // A device's meters on the page are on screen (or not any more): its
+        // levels go out with "levels". Quiet when the slot has gone.
+        auto it = s.tracks.find(track);
+        if (it == s.tracks.end() || !it->second.chain) return;
+        const std::string key = str(msg, "key", 100);
+        for (auto& x : it->second.chain->slots())
+            if (x->key == key) x->metered = msg.value("on", false);
         return;
     }
 
@@ -800,6 +815,29 @@ void Bridge::flushParams() {
                 }
                 send(*sp, {{"t", "dirty"}, {"track", tk.first}, {"key", tk.second}});
             }
+        }
+    }
+}
+
+// Each metered device's levels since the last call, in dB to 0.1:
+// [epoch, stream position, frames, in, out, gain reduction or null].
+void Bridge::flushLevels() {
+    const auto db = [](float lin) { return std::round(20.0 * std::log10(std::max(lin, 1e-6f)) * 10.0) / 10.0; };
+    for (auto& [id, sp] : sessions_) {
+        if (!sp->authed) continue;
+        for (auto& [track, ts] : sp->tracks) {
+            if (!ts.chain) continue;
+            json slots = json::array();
+            for (auto& [slot, levels] : ts.chain->takeLevels()) {
+                json w = json::array();
+                for (const auto& l : levels) {
+                    const float gr = std::isnan(l.gr) ? NAN : slot->plugin->meterDb(l.gr);
+                    json g = std::isnan(gr) ? json(nullptr) : json(std::round(-std::fabs(gr) * 10.0) / 10.0);
+                    w.push_back({l.epoch, l.pos, l.frames, db(l.in), db(l.out), g});
+                }
+                slots.push_back({{"key", slot->key}, {"w", w}});
+            }
+            if (!slots.empty()) send(*sp, {{"t", "levels"}, {"track", track}, {"slots", slots}});
         }
     }
 }
