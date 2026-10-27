@@ -1,4 +1,4 @@
-// Right-click menus for clips, empty lanes, the ruler and track headers.
+// Right-click menus for clips, empty lanes, the ruler, track headers and the browser panel.
 // main.ts builds the entries (they share the commands' shortcuts); this
 // draws them at the pointer as a macOS menu.
 
@@ -51,7 +51,7 @@ function Entries({ items, done, autoFocus }: { items: MenuEntry[]; done: () => v
         }
         return (
           <MenuItem key={e.id} id={e.id} data-menu={e.id} textValue={e.label} isDisabled={e.disabled}
-            onAction={() => { done(); afterFocusReturns(e.run); }} className={cx(item, e.danger && "text-red")}>
+            onAction={() => { done(); if (e.gesture) e.run(); else afterFocusReturns(e.run); }} className={cx(item, e.danger && "text-red")}>
             <span className="w-3.5 text-center text-[11px]" aria-hidden="true">{e.checked ? "✓" : ""}</span>
             {e.swatch && <span className="size-2.5 rounded-full flex-none" style={{ background: e.swatch }} />}
             <span className="flex-1 whitespace-nowrap">{e.label}</span>

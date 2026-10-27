@@ -3,7 +3,8 @@
 // Search on top, then the sections: Project Audio, Recordings (jams and
 // takes), My Library, Plug-ins (DAW Bridge) and Places (pinned folders).
 // Click previews, double-click or Return adds, drag onto a track or empty
-// space. Data and preview: ../browser.ts; drops: main.tsx.
+// space. Right-click (or Shift+F10) gives our own menus: a row's, a
+// section's, the preview bar's. Data and preview: ../browser.ts; drops: main.tsx.
 
 import { useEffect, useRef, useState } from "react";
 import { Button } from "react-aria-components";
@@ -16,6 +17,7 @@ import {
 } from "../browser";
 import type { BridgeClient } from "../bridge/client";
 import { fileDrag } from "../drags";
+import { inTextField } from "../../ui/nativeMenu";
 import { useApp, type MenuEntry } from "./ctx";
 import { BridgeStatus } from "./TrackView";
 
@@ -38,6 +40,7 @@ type Item = {
   tag?: string;                        // plug-in format
 };
 
+const SECTION_NAMES: Record<Section, string> = { project: "Project Audio", recordings: "Recordings", library: "My Library", plugins: "Plug-ins", places: "Places" };
 const SECTION_ICONS: Record<Section, IconName> = { project: "wave", recordings: "mic", library: "library", plugins: "plug", places: "folder" };
 const glyph = (name: IconName, color: string) => <Icon name={name} style={{ color }} />;
 const chevron = (open: boolean) => <Icon name="chevron" className={open ? "" : "-rotate-90"} />;
@@ -62,6 +65,7 @@ export function Browser() {
   const [width, setWidth] = useState(() => Math.max(220, Math.min(420, Number(stored(WIDTH_KEY)) || 280)));
   const [dropping, setDropping] = useState(false);
   const places = usePlaces(bridge);
+  const importer = useRef<HTMLInputElement>(null);
   const setSection = (s: Section) => { setSectionState(s); setQuery(""); setSel(null); store(SECTION_KEY, s); };
   const toggle = (k: string) => setOpen((o) => { const n = new Set(o); n.has(k) ? n.delete(k) : n.add(k); return n; });
   const isOpen = (k: string, byDefault: boolean) => open.has(k) !== byDefault;
@@ -170,7 +174,7 @@ export function Browser() {
   }
 
   const head = results ? `${items.filter((i) => !i.group).length} result${items.filter((i) => !i.group).length === 1 ? "" : "s"} for “${query.trim()}”`
-    : { project: "Project Audio", recordings: "Recordings", library: "My Library", plugins: "Plug-ins", places: "Places" }[section];
+    : SECTION_NAMES[section];
   const hint = results ? "Up and Down move through results, Space previews, Return adds to the selected track."
     : section === "recordings" ? "Drag a jam to add every player as a track, lined up. Drag one player for just that track."
     : section === "library" ? "Audio you uploaded to any of your projects. Dragging it into this one reuses the stored file, so nothing uploads again."
@@ -197,6 +201,39 @@ export function Browser() {
     else if (e.key === "ArrowLeft" && current?.toggle && current.open) { e.preventDefault(); current.toggle(); }
     else if (e.key === "Enter" && current) { e.preventDefault(); add(current); }
     else if (e.code === "Space" && current?.type && current.data && current.type !== DRAG.plugin) { e.preventDefault(); browse.play(current.key, current.type, current.data, current.title); }
+    else if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
+      e.preventDefault();
+      const r = (current && document.getElementById(`b-${current.key}`) || e.currentTarget).getBoundingClientRect();
+      if (current) rowMenu(current, r.left + 16, r.top + Math.min(r.height, 24), true);
+      else app.act.openMenu(r.left + 16, r.top + 8, results ? panelMenu() : sectionMenu(section), true);
+    }
+  };
+
+  // ----- right-click menus -----
+  const connectBridge: MenuEntry = { id: "b-bridge", label: "Connect to DAW Bridge", disabled: bridge.state === "connecting" || bridge.state === "pairing", run: () => void bridge.connect() };
+  const sectionMenu = (s: Section): MenuEntry[] => {
+    const own: MenuEntry[] =
+      s === "project" ? [
+        { id: "b-import", label: "Import Audio…", disabled: !canEdit(), gesture: true, run: () => importer.current?.click() },
+        { id: "b-unused", label: "Show Unused Only", checked: unusedOnly, run: () => setUnusedOnly(!unusedOnly) },
+        ...(canEdit() && model.clips().length === 0 ? [{ id: "b-demo", label: "Load Demo Song", run: app.act.loadDemo }] : []),
+      ]
+      : s === "recordings" ? ([["all", "All Recordings"], ["jams", "Jams Only"], ["takes", "Takes Only"]] as const)
+        .map(([v, label]) => ({ id: `b-rec-${v}`, label, checked: recFilter === v, run: () => setRecFilter(v) }))
+      : s === "library" ? [{ id: "b-reload", label: "Reload Library", disabled: lib.loading, run: browse.loadLibrary }]
+      : s === "plugins" ? (bridge.state === "ready" ? [{ id: "b-rescan", label: "Rescan Plug-ins", run: () => bridge.rescan() }] : [connectBridge])
+      : places.canAdd ? [{ id: "b-add-place", label: "Add Folder…", disabled: !canEdit(), gesture: true, run: () => void places.add() }]
+      : !places.available ? [connectBridge] : [];
+    return [...own, ...(own.length ? ["-" as const] : []), ...panelMenu()];
+  };
+  const panelMenu = (): MenuEntry[] => [
+    query ? { id: "b-clear", label: "Clear Search", run: () => setQuery("") }
+      : { id: "b-search", label: "Search", run: () => document.getElementById("browser-search")?.focus() },
+    { id: "b-hide", label: "Hide Browser", run: app.act.toggleSidebar },
+  ];
+  const rowMenu = (i: Item, x: number, y: number, keyboard = false) => {
+    const items = rowEntries(app, i, add);
+    app.act.openMenu(x, y, items.length ? items : results ? panelMenu() : sectionMenu(section), keyboard);
   };
 
   // ----- width (drag the right edge, as Live's browser) -----
@@ -231,7 +268,15 @@ export function Browser() {
       style={{ width }}
       onDragOver={(e) => { if (e.dataTransfer.types.includes("Files") && canEdit()) { e.preventDefault(); setDropping(true); } }}
       onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDropping(false); }}
-      onDrop={(e) => { setDropping(false); if (e.dataTransfer.files.length) { e.preventDefault(); browse.importOnly(Array.from(e.dataTransfer.files)); } }}>
+      onDrop={(e) => { setDropping(false); if (e.dataTransfer.files.length) { e.preventDefault(); browse.importOnly(Array.from(e.dataTransfer.files)); } }}
+      onContextMenu={(e) => {
+        // Rows, sections and the preview bar open their own; anywhere else is the section on show.
+        if (inTextField(e.target)) return;
+        e.preventDefault();
+        app.act.openMenu(e.clientX, e.clientY, results ? panelMenu() : sectionMenu(section));
+      }}>
+      <input ref={importer} type="file" accept="audio/*,.wav,.aif,.aiff,.flac,.mp3,.ogg,.m4a" multiple hidden
+        onChange={(e) => { browse.importOnly(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
       <div className="h-bar flex-none flex items-center px-2.5 bg-head border-b border-line">
         <label className="flex-1 h-ctl flex items-center gap-1 pl-1.5 pr-1 rounded-md bg-lane text-text3 shadow-[inset_0_0_0_1px_var(--color-seg)] focus-within:shadow-[inset_0_0_0_2px_var(--color-accent)]">
           <Icon name="search" />
@@ -256,9 +301,10 @@ export function Browser() {
           const none = results && !n;
           return (
             <button key={s} data-section={s} aria-current={on || undefined} onClick={() => setSection(s)}
+              onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); if (!on) setSection(s); app.act.openMenu(e.clientX, e.clientY, sectionMenu(s)); }}
               className={cx("h-ctl flex items-center gap-2 px-2 border-0 rounded-md text-left text-[12px]", on ? "bg-ctl text-white font-medium" : "bg-transparent text-text hover:bg-white/5", none && "text-text2")}>
               {glyph(SECTION_ICONS[s], none ? "var(--color-sel)" : "var(--color-accent)")}
-              <span className="lbl flex-1">{{ project: "Project Audio", recordings: "Recordings", library: "My Library", plugins: "Plug-ins", places: "Places" }[s]}</span>
+              <span className="lbl flex-1">{SECTION_NAMES[s]}</span>
               <span className={cx("text-[11px]", results ? (n ? "font-semibold text-text" : "text-text3") : on ? "text-text2" : "text-text3")}>
                 {results ? n ?? 0 : sectionCount[s]}
               </span>
@@ -301,7 +347,7 @@ export function Browser() {
           ? <div key={i.key} role="presentation" className="flex items-center px-2 pt-2.5 pb-1 text-[11px] font-semibold text-text3"><span className="flex-1">{i.group}</span>{i.count}</div>
           : <Row key={i.key} item={i} selected={i.key === sel} playing={browse.preview.key === i.key}
               onSelect={() => choose(i)} onAdd={() => add(i)}
-              onMenu={(x, y) => openRowMenu(app, i, x, y, add)} />)}
+              onMenu={(x, y) => { setSel(i.key); if (i.hash) browse.prepareOut(i.hash); rowMenu(i, x, y); }} />)}
         {!items.length && empty && <p className="m-0 px-2 py-2 text-[11px] leading-[1.4] text-text3">{empty}</p>}
         {!results && section === "project" && canEdit() && model.clips().length === 0 && <div className="px-1 py-1"><Push id="demo" wide onPress={app.act.loadDemo}>Load Demo Song</Push></div>}
         {!results && section === "places" && !places.available && <PlacesUnsupported />}
@@ -341,7 +387,7 @@ function Row({ item: i, selected, playing, onSelect, onAdd, onMenu }: {
         i.indent ? "pl-[30px]" : i.toggle ? "pl-1" : "pl-2", selected ? "bg-accent text-white" : "hover:bg-white/5")}
       onClick={onSelect} onDoubleClick={onAdd}
       onPointerEnter={() => { if (i.hash) browse.prepareOut(i.hash); }}
-      onContextMenu={(e) => { e.preventDefault(); onSelect(); onMenu(e.clientX, e.clientY); }}
+      onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); onMenu(e.clientX, e.clientY); }}
       onDragStart={(e) => {
         if (!i.type || !i.data) return;
         e.dataTransfer.effectAllowed = "copy";
@@ -374,21 +420,24 @@ function Row({ item: i, selected, playing, onSelect, onAdd, onMenu }: {
   );
 }
 
-function openRowMenu(app: ReturnType<typeof useApp>, i: Item, x: number, y: number, add: (i: Item) => void) {
+/** A row's own entries; none means the section's menu stands in. Right-click selects the row without previewing it. */
+function rowEntries(app: ReturnType<typeof useApp>, i: Item, add: (i: Item) => void): MenuEntry[] {
   const { browse, canEdit } = app;
   const items: MenuEntry[] = [];
+  if (i.toggle) items.push({ id: "b-toggle", label: i.open ? "Collapse" : "Expand", run: i.toggle });
   if (i.type && i.data) {
     if (i.type !== DRAG.plugin) items.push({ id: "b-preview", label: browse.preview.key === i.key ? "Stop Preview" : "Preview", run: () => browse.play(i.key, i.type!, i.data!, i.title) });
     items.push({ id: "b-add", label: i.type === DRAG.plugin ? "Add to Selected Track" : "Add to Selected Track at Playhead", disabled: !canEdit(), run: () => add(i) });
   }
-  if (i.click && i.type !== DRAG.plugin) items.push({ id: "b-clips", label: "Select Its Clips", run: i.click });
+  if (i.click && i.type && i.type !== DRAG.plugin) items.push({ id: "b-clips", label: "Select Its Clips", run: i.click });
+  else if (i.click && !i.toggle) items.push({ id: "b-allow", label: "Allow Access", run: i.click }); // a Places folder locked since a restart
   if (i.hash) items.push("-", { id: "b-save", label: "Save to Computer…", run: () => browse.save(i.hash!) });
   if (i.menu) items.push("-", ...i.menu);
-  if (items.length) { app.st.menu = { x, y, items }; app.ui.bump(); }
+  return items[0] === "-" ? items.slice(1) : items;
 }
 
 function PreviewBar({ current }: { current: Item | null }) {
-  const { browse } = useApp();
+  const { browse, act } = useApp();
   const p = browse.preview;
   const [, tick] = useState(0);
   useEffect(() => {
@@ -400,7 +449,16 @@ function PreviewBar({ current }: { current: Item | null }) {
   const target = current?.type && current.type !== DRAG.plugin && current.data ? current : null;
   const playing = !!p.key;
   return (
-    <div className="h-11 flex-none flex items-center gap-2 px-2.5 bg-head border-t border-line">
+    <div className="h-11 flex-none flex items-center gap-2 px-2.5 bg-head border-t border-line"
+      onContextMenu={(e) => {
+        e.preventDefault(); e.stopPropagation();
+        act.openMenu(e.clientX, e.clientY, [
+          playing ? { id: "b-stop", label: "Stop Preview", run: () => browse.preview.stop() }
+            : { id: "b-play", label: "Play Preview", disabled: !target, run: () => { if (target) browse.play(target.key, target.type!, target.data!, target.title); } },
+          "-",
+          { id: "b-preview-on", label: "Preview on Click", checked: on, run: () => browse.setPreviewOn(!on) },
+        ]);
+      }}>
       <button aria-label="Preview on click" aria-pressed={on} onClick={() => browse.setPreviewOn(!on)}
         title={on ? "Preview on click is on" : "Preview on click is off"}
         className={cx("size-ctl flex-none border-0 rounded-md grid place-items-center", on ? "bg-accent/20 text-accent" : "bg-transparent text-text2 hover:bg-white/5")}>

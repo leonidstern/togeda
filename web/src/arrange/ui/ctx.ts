@@ -59,7 +59,9 @@ export type LocalState = {
 
 /** A right-click menu entry; "-" is a separator. */
 export type MenuEntry = "-"
-  | { id: string; label: string; keys?: string; run: () => void; disabled?: boolean; danger?: boolean; checked?: boolean; swatch?: string }
+  | { id: string; label: string; keys?: string; run: () => void; disabled?: boolean; danger?: boolean; checked?: boolean; swatch?: string;
+      /** Runs inside the click, not after focus returns: file and folder pickers need the click (Safari). */
+      gesture?: boolean }
   | { id: string; label: string; items: MenuEntry[] };
 export type MenuState = { x: number; y: number; items: MenuEntry[]; keyboard?: boolean }; // keyboard: opened with Shift+F10 or the Menu key
 
@@ -149,6 +151,8 @@ export type Ctx = {
     /** Moves a track before another one, or to the end (null). */
     moveTrack(track: string, before: string | null): void;
     closeMenu(): void;
+    /** Our right-click menu at x, y; keyboard: opened with Shift+F10 or the Menu key (its first item is lit). */
+    openMenu(x: number, y: number, items: MenuEntry[], keyboard?: boolean): void;
     setShortcuts(open: boolean): void;
     endEdit(value: string | null): void;
     invalidate(): void;
