@@ -513,6 +513,8 @@ function applyLoop() {
 let recorder: ScratchRecorder | null = null;
 function toast(text: string) { toastListeners.forEach((f) => f(text)); }
 // A latency change replaces the AudioContext: the microphone opens again on the next take.
+// The engine heap (2 GB, ENG-69) holds every decoded source whole until streaming from disk lands.
+engine.onMemoryFull(() => toast("Out of audio memory, so some clips won't play. The browser engine holds about 2 GB of decoded audio for now."));
 engine.onChange(() => { if (recorder && !rec.on) { recorder.closeInput(); recorder = null; } ui.bump(); });
 setInterval(() => {
   if (engine.checkDropouts(rec.on)) toast("Audio dropped out at low latency, so it switched to Safe. Change it in the Audio menu.");

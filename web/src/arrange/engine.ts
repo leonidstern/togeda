@@ -25,8 +25,11 @@ export type DawArrange = {
   _daw_export_end(): void;
   _daw_wav_header(channels: number, rate: number, format: number, frames: number, out: number): number;
   _daw_start(ctx: number): void;
+  _daw_switched(): number;
+  _daw_force_handoff(): void;
   emscriptenRegisterAudioObject(o: unknown): number;
   _daw_source_new(frames: number, channels: number): number;
+  _daw_source_free(id: number): void;
   _daw_source_data(id: number): number;
   _daw_project_begin(tracks: number, clips: number): void;
   _daw_project_track(i: number, gain: number, pan: number, mute: number, solo: number, link: number): void;
@@ -58,7 +61,6 @@ export type LocalPlayState = {
 
 export class Engine {
   private mod: DawArrange | null = null;
-  private sourceIds = new Map<string, number>();
   private trackIndex = new Map<string, number>();
   started = false;
 
@@ -119,8 +121,9 @@ export class Engine {
   }
 
   /**
-   * Replaces the AudioContext with one at the new buffer size. Playback goes
-   * on from where it was after a gap of a few blocks. A microphone opened on
+   * Replaces the AudioContext with one at the new buffer size. The old one
+   * keeps playing until the new worklet takes over at a block boundary
+   * (daw_switched), so playback goes on without a gap. A microphone opened on
    * the old context must be opened again (the caller's onChange does that).
    */
   async setMode(mode: LatencyMode): Promise<void> {
@@ -133,9 +136,12 @@ export class Engine {
     try {
       const ctx = createContext(mode);
       void ctx.resume(); // now, while a click may still count as the gesture (Safari)
-      await old.close(); // the old worklet thread stops before the new one starts
-      this.ctx = ctx;
       m._daw_start(m.emscriptenRegisterAudioObject(ctx));
+      this.ctx = ctx;
+      for (let i = 0; i < 100 && !m._daw_switched() && old.state === "running"; i++) await new Promise((r) => setTimeout(r, 20));
+      await old.close();
+      // A suspended old context never hands over: it can't run again now, so take over.
+      if (!m._daw_switched()) m._daw_force_handoff();
       this.watch.reset();
     } finally {
       this.switching = false;
@@ -157,19 +163,43 @@ export class Engine {
     return true;
   }
 
+  // Sources by hash: the engine copy of the newest version media has.
+  private sources = new Map<string, { version: number; id: number }>();
+  private refused = new Set<string>(); // `hash#version` the heap had no room for; retried after a free
+  private fullListeners = new Set<() => void>();
+  /** Called when the engine runs out of memory for audio (once until memory is freed). */
+  onMemoryFull(f: () => void): () => void { this.fullListeners.add(f); return () => this.fullListeners.delete(f); }
+
   private source(media: Media, hash: string | null): number {
     if (!this.mod || !hash) return -1;
     const a = media.get(hash);
-    if (!a) return -1;
-    const key = `${hash}#${a.version}`; // a proxy is replaced by the original when it arrives
-    const known = this.sourceIds.get(key);
-    if (known !== undefined) return known;
+    if (!a || !(a.frames > 0) || !a.channels.length) return -1;
+    const known = this.sources.get(hash);
+    if (known?.version === a.version) return known.id;
+    if (known) { // a proxy replaced by the original: drop the old copy
+      this.mod._daw_source_free(known.id);
+      this.sources.delete(hash);
+      this.refused.clear();
+    }
+    const key = `${hash}#${a.version}`;
+    if (this.refused.has(key)) return -1;
     const id = this.mod._daw_source_new(a.frames, a.channels.length);
-    if (id < 0) return -1;
-    const base = this.mod._daw_source_data(id) >> 2;
+    if (id < 0) {
+      // Near the 2 GB ceiling it is memory (ENG-69); otherwise log it, but don't blame memory.
+      const heap = this.mod.HEAPU8.length;
+      if (heap + a.frames * a.channels.length * 4 > 1.9 * 2 ** 30) {
+        if (!this.refused.size) this.fullListeners.forEach((f) => f());
+      } else console.warn("engine refused a source", hash, a.frames, a.channels.length, heap);
+      this.refused.add(key);
+      return -1;
+    }
+    const base = this.mod._daw_source_data(id) >>> 2;
     const heap = this.mod.HEAPF32; // read after the allocation: memory may have grown
     a.channels.forEach((ch, c) => heap.set(ch, base + c * a.frames));
-    this.sourceIds.set(key, id);
+    // One copy of the audio: media reads the engine's from now on. Views on
+    // shared memory stay valid when the heap grows.
+    media.useEngineCopy(hash, a.version, a.channels.map((_, c) => heap.subarray(base + c * a.frames, base + (c + 1) * a.frames)));
+    this.sources.set(hash, { version: a.version, id });
     return id;
   }
 
