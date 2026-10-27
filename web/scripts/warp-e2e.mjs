@@ -326,6 +326,9 @@ const live = await page.evaluate(async () => {
   await p2.evaluate(() => __arrange.sync.undo.undo());
   b = await band();
   ok("one Cmd+Z undoes it all", !b.warp?.on && !b.wb && !b.wm.length && b.span.s === 0, JSON.stringify({ warp: b.warp, wb: b.wb, wm: b.wm.length, s: b.span.s }));
+  // A render that fails (over 8x: 200 BPM from a Seg. BPM of 20) says so in the Clip View, not only in the console.
+  await p2.evaluate(() => { const m = __arrange.model, c = m.clips().find((x) => x.name === "Band"); m.setTempo(200); m.setWarp(c.id, { on: true, mode: "complex", transpose: 0, formants: false }, 20); });
+  ok("a failed render is shown in the Clip View", await p2.waitForSelector("#warp-failed", { timeout: 30000 }).then(() => true, () => false));
   await p2.close();
 }
 
