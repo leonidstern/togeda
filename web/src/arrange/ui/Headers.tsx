@@ -110,16 +110,11 @@ function LaneRow({ r, t }: { r: Row; t: Track }) {
   );
 }
 
-type Grab = { down(e: React.PointerEvent, t: Track): void; contextMenu(e: React.MouseEvent, t: Track): void };
+type Grab = { down(e: React.PointerEvent, t: Track): void };
 
-/**
- * Dragging a track header with the left or right button moves the track (as
- * in Logic and Live); the line shows where it lands. A right click that does
- * not move still opens the track's menu, on release.
- */
+/** Dragging a track header moves the track (as in Logic and Live); the line shows where it lands. */
 function useTrackDrag(app: ReturnType<typeof useApp>, rows: Row[], tracks: Track[],
   rowsEl: React.RefObject<HTMLDivElement | null>, setDrop: (d: { id: string; y: number } | null) => void): Grab {
-  const press = useRef({ down: false, upAt: 0 });
   // A track's block: its header row and its take rows.
   const blocks = tracks.map((t) => {
     const rs = rows.filter((r) => r.kind !== "master" && r.trackId === t.id);
@@ -127,11 +122,8 @@ function useTrackDrag(app: ReturnType<typeof useApp>, rows: Row[], tracks: Track
   }).filter((b) => b.bottom > b.top);
   return {
     down(e, t) {
-      const menuButton = e.button === 2 || (isMac && e.button === 0 && e.ctrlKey);
-      if (e.button !== 0 && !menuButton) return;
-      const target = e.target as HTMLElement;
-      if (target.closest("input") || (!menuButton && target.closest("button, [role=slider]"))) return;
-      press.current.down = true;
+      if (e.button !== 0 || (isMac && e.ctrlKey)) return; // right button or Ctrl-click: the menu
+      if ((e.target as HTMLElement).closest("input, button, [role=slider]")) return;
       const x0 = e.clientX, y0 = e.clientY;
       let moving = false;
       const slot = (y: number) => {
@@ -149,22 +141,13 @@ function useTrackDrag(app: ReturnType<typeof useApp>, rows: Row[], tracks: Track
         removeEventListener("pointermove", move);
         removeEventListener("pointerup", up);
         removeEventListener("pointercancel", up);
-        press.current = { down: false, upAt: performance.now() };
         document.body.style.cursor = "";
         setDrop(null);
         if (moving) app.act.moveTrack(t.id, blocks[slot(ev.clientY)]?.id ?? null);
-        else if (menuButton && ev.type === "pointerup") app.act.trackMenu(t.id, ev.clientX, ev.clientY);
       };
       addEventListener("pointermove", move);
       addEventListener("pointerup", up);
       addEventListener("pointercancel", up);
-    },
-    contextMenu(e, t) {
-      if ((e.target as HTMLElement).closest("input")) return;
-      e.preventDefault();
-      // The press itself opens the menu on release; this is only for the keyboard's menu key.
-      if (press.current.down || performance.now() - press.current.upAt < 500) return;
-      app.act.trackMenu(t.id, e.clientX, e.clientY);
     },
   };
 }
@@ -183,7 +166,8 @@ function TrackRow({ r, t, grab, dragging }: { r: Row; t: Track; grab: Grab; drag
     <div className={cx(th, "border-line select-none", t.mute && "muted", dragging && "opacity-50", st.selectedTrack === t.id ? "selected bg-th-selected" : "bg-head")}
       data-track={t.id} style={{ top: r.y, height: r.h }}
       onClick={(e) => { if (!(e.target as HTMLElement).closest("button, input, [role=slider]")) act.selectTrack(t.id); }}
-      onPointerDown={(e) => grab.down(e, t)} onContextMenu={(e) => grab.contextMenu(e, t)}>
+      onPointerDown={(e) => grab.down(e, t)}
+      onContextMenu={(e) => { if ((e.target as HTMLElement).closest("input")) return; e.preventDefault(); act.trackMenu(t.id, e.clientX, e.clientY); }}>
       <div className={strip} style={{ background: app.trackColor(t) }} />
       <div className="body flex-1 min-w-0 px-2 py-1.5 flex flex-col justify-between">
         <div className="flex items-center gap-1">
