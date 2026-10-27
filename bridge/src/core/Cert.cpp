@@ -72,7 +72,9 @@ std::string pemOf(mbedtls_x509write_cert& w) {
 void serial(mbedtls_x509write_cert& w) {
     unsigned char s[16];
     random().fill(s, sizeof s);
-    s[0] &= 0x7f;  // positive
+    // Positive, and no leading zero byte: DER integers must be minimal, and
+    // OpenSSL (Node, Chrome on Linux) refuses a certificate whose serial isn't.
+    s[0] = (s[0] & 0x7f) | 0x40;
     mbedtls_x509write_crt_set_serial_raw(&w, s, sizeof s);
 }
 

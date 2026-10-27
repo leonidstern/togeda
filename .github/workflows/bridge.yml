@@ -1,6 +1,6 @@
 # DAW Bridge (bridge/): the core's end-to-end test on Linux with the built-in
-# test plug-ins and the VST3 SDK's sample delay, and on macOS the app, the same
-# test against Apple's own Audio Units and the VST3 sample, and a zipped
+# test plug-ins, the VST3 SDK's sample delay and our test CLAP, and on macOS
+# the app, the same test against Apple's own Audio Units too, and a zipped
 # "DAW Bridge.app" to download from the run (Developer ID signed and
 # notarized when the signing secrets are set).
 name: Bridge
@@ -25,9 +25,10 @@ jobs:
       - run: cmake -S bridge -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build
       - run: bridge/tests/build-vst3-sample.sh "$RUNNER_TEMP/vst3"
-      - run: node bridge/tests/bridge-e2e.mjs build/daw-bridge-headless vst3,test
+      - run: node bridge/tests/bridge-e2e.mjs build/daw-bridge-headless vst3,clap,test
         env:
           DAW_BRIDGE_VST3_PATH: ${{ runner.temp }}/vst3
+          DAW_BRIDGE_CLAP_PATH: ${{ github.workspace }}/build/test-clap
 
   macos:
     runs-on: macos-14
@@ -39,10 +40,11 @@ jobs:
       - name: Build (universal, macOS 12 and later)
         run: cmake -S bridge -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 && cmake --build build
       - run: bridge/tests/build-vst3-sample.sh "$RUNNER_TEMP/vst3"
-      - name: End-to-end with Apple's AUDelay and AUPeakLimiter, and the VST3 sample delay
-        run: node bridge/tests/bridge-e2e.mjs build/daw-bridge-headless au,vst3,test
+      - name: End-to-end with Apple's AUDelay and AUPeakLimiter, the VST3 sample delay and our test CLAP
+        run: node bridge/tests/bridge-e2e.mjs build/daw-bridge-headless au,vst3,clap,test
         env:
           DAW_BRIDGE_VST3_PATH: ${{ runner.temp }}/vst3
+          DAW_BRIDGE_CLAP_PATH: ${{ github.workspace }}/build/test-clap
       - name: Window screenshots (light, dark; waiting, connected)
         run: |
           mkdir -p shots

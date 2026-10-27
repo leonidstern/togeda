@@ -1,7 +1,8 @@
 // DAW Bridge for macOS: a small window around the bridge core. It shows the
-// pairing code or who is connected, a Safari set-up link when needed, and it
-// asks before any plug-in loads (security critique 1). Everything else
-// (new code, rescan, forget browsers) is in the app menu.
+// pairing code or who is connected, which plug-in formats the DAW lists, a
+// Safari set-up link when needed, and it asks before any plug-in loads
+// (security critique 1). Everything else (new code, rescan, forget browsers)
+// is in the app menu.
 // A normal Dock app, not a menu-bar agent: plug-in editor windows need a
 // foreground app for focus and keyboard input (host critique 11).
 #import <AppKit/AppKit.h>
@@ -11,6 +12,7 @@
 #include <memory>
 
 #include "Bridge.h"
+#include "ClapHost.h"
 #include "Vst3Host.h"
 
 namespace bridge {
@@ -60,6 +62,7 @@ std::string host(const std::string& origin) {
     NSTextField* _detail;
     NSButton* _safari;
     NSTextField* _footer;
+    NSStackView* _formats;
     id<NSObject> _activity;
     BOOL _trusted;
     BOOL _asking;
@@ -94,6 +97,8 @@ std::string host(const std::string& origin) {
     _bridge = std::make_unique<Bridge>(o, p);
     _bridge->addHost(makeAuHost());
     _bridge->addHost(makeVst3Host(o.dataDir, {}));
+    _bridge->addHost(makeClapHost(o.dataDir, {}, postMain));
+    [self buildFormats];
     _bridge->start();
     [self checkTrust];
     [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES block:^(NSTimer*) { [weakSelf refresh]; }];
@@ -167,7 +172,8 @@ std::string host(const std::string& origin) {
 }
 
 // One small window: a status line, the pairing code (or who is connected),
-// and a quiet footer. No title text, no buttons unless Safari needs setting up.
+// checkboxes for the formats the DAW lists, and a quiet footer. No title
+// text, no buttons unless Safari needs setting up.
 - (void)buildWindow {
     _window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 280, 200)
                                           styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
@@ -206,16 +212,21 @@ std::string host(const std::string& origin) {
     _safari.contentTintColor = NSColor.linkColor;
     _safari.font = [NSFont systemFontOfSize:11];
 
+    // Which plug-in formats the DAW lists (filled once the hosts exist).
+    _formats = [NSStackView new];
+    _formats.spacing = 12;
+
     _footer = label(@"", 10, NSFontWeightRegular);
     _footer.textColor = NSColor.tertiaryLabelColor;
     _footer.alignment = NSTextAlignmentCenter;
 
-    NSStackView* stack = [NSStackView stackViewWithViews:@[ stateRow, _code, _detail, _safari, _footer ]];
+    NSStackView* stack = [NSStackView stackViewWithViews:@[ stateRow, _code, _detail, _safari, _formats, _footer ]];
     stack.orientation = NSUserInterfaceLayoutOrientationVertical;
     stack.alignment = NSLayoutAttributeCenterX;
     stack.spacing = 6;
     [stack setCustomSpacing:14 afterView:stateRow];
     [stack setCustomSpacing:14 afterView:_detail];
+    [stack setCustomSpacing:10 afterView:_formats];
     stack.edgeInsets = NSEdgeInsetsMake(34, 20, 16, 20);  // top clears the window buttons
     stack.translatesAutoresizingMaskIntoConstraints = NO;
     [_detail.widthAnchor constraintLessThanOrEqualToConstant:240].active = YES;
@@ -232,6 +243,22 @@ std::string host(const std::string& origin) {
     [_window center];
     [_window makeKeyAndOrderFront:nil];
     [NSApp activateIgnoringOtherApps:YES];
+}
+
+- (void)buildFormats {
+    for (const auto& f : _bridge->formats()) {
+        if (f == "Test") continue;
+        NSButton* b = [NSButton checkboxWithTitle:ns(f) target:self action:@selector(formatToggled:)];
+        b.identifier = ns(f);
+        b.font = [NSFont systemFontOfSize:11];
+        b.controlSize = NSControlSizeSmall;
+        b.toolTip = [NSString stringWithFormat:@"List %@ plug-ins in the DAW", ns(f)];
+        [_formats addArrangedSubview:b];
+    }
+}
+
+- (void)formatToggled:(NSButton*)sender {
+    _bridge->setFormatShown(sender.identifier.UTF8String, sender.state == NSControlStateValueOn);
 }
 
 - (void)refresh {
@@ -283,6 +310,8 @@ std::string host(const std::string& origin) {
         _detail.stringValue = @"Enter this code in the DAW to connect.";
     }
     _safari.hidden = _trusted || !st.tls;
+    for (NSButton* b in _formats.arrangedSubviews)
+        b.state = _bridge->formatShown(b.identifier.UTF8String) ? NSControlStateValueOn : NSControlStateValueOff;
     _footer.stringValue = [NSString stringWithFormat:@"%d plug-ins · CPU %.0f%%", st.plugins, st.cpu];
 }
 

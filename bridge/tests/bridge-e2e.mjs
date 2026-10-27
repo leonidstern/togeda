@@ -161,7 +161,9 @@ function checkAligned(got, pos, sig, gain, upTo, what) {
 
 const proc = spawn(bin, [], {
   env: { ...process.env, DAW_BRIDGE_DATA: data, DAW_BRIDGE_PORT: String(PORT), DAW_BRIDGE_CODE: CODE,
-    DAW_BRIDGE_APPROVE: "1", DAW_BRIDGE_FORMATS: formats },
+    DAW_BRIDGE_APPROVE: "1", DAW_BRIDGE_FORMATS: formats,
+    // CLAP left out of the DAW's list (the window's checkboxes): a project that uses one still loads it.
+    DAW_BRIDGE_HIDE: formats.includes("clap") ? "CLAP" : "" },
   stdio: ["ignore", "pipe", "inherit"],
 });
 let out = "";
@@ -373,6 +375,47 @@ try {
     const st = await b.msg("state");
     const blob = Buffer.from(st.data ?? "", "base64");
     ok(blob.subarray(0, 4).toString() === "DBV3" && blob.length > 12, `VST3 state blob (${blob.length} bytes)`);
+  }
+
+  if (formats.includes("clap")) {
+    // The bridge's own "Test CLAP Delay": output = input exactly `Delay` seconds later (default 1 s).
+    const id = "CLAP:com.dawbridge.test-delay";
+    ok(!list.some((p) => p.format === "CLAP"), "a hidden format is left out of the DAW's list");
+    b.send({ t: "chain", track: "c3", project: "p1", projectName: "Test", rate: 48000, slots: [{ key: "c", plugin: id }] });
+    const next = () => b.next((m) => (m.t === "chain" && m.track === "c3") || m.t === "error", false, 30000);
+    let chain = await next();
+    while (chain.slots?.some((s) => s.status === "loading" || s.status === "pending")) chain = await next();
+    ok(chain.slots?.[0]?.status === "ok", `but a project that uses it still loads it: CLAP (${chain.slots?.[0]?.status} ${chain.slots?.[0]?.error ?? ""})`);
+    const sig = signal(21, 1024 * 72);
+    const got = await stream(b, chain.stream, 1, 0, sig, sig.l.length - chain.latency);
+    let bad = 0;
+    for (const [k, v] of got) if (Math.abs(v[0] - (k >= 48000 ? sig.l[k - 48000] : 0)) > 1e-6) bad++;
+    ok(got.size === sig.l.length && bad === 0, `CLAP processes: the output is the input 1 s later (${bad} frames off)`);
+    b.send({ t: "params", track: "c3", key: "c" });
+    const params = await b.next((m) => (m.t === "params" && m.track === "c3") || m.t === "error");
+    const delay = params.list?.find((x) => x.name === "Delay");
+    ok(delay?.text === "1.000 s" && !params.list.some((x) => x.name === "Bypass"),
+      `CLAP parameters, without its own bypass: ${params.list?.map((x) => `${x.name} ${x.text}`).join(", ")}`);
+    b.send({ t: "set", track: "c3", key: "c", id: delay?.id ?? "", v: 0.25 });
+    const p = await b.next((m) => (m.t === "param" && m.track === "c3") || m.t === "error");
+    ok(Math.abs(p.v - 0.25) < 1e-6 && p.text === "0.250 s", `CLAP parameter change comes back (${p.text})`);
+    const sig2 = signal(22, 1024 * 24);
+    const got2 = await stream(b, chain.stream, 2, 0, sig2, sig2.l.length);
+    let bad2 = 0;
+    for (const [k, v] of got2) if (Math.abs(v[0] - (k >= 12000 ? sig2.l[k - 12000] : 0)) > 1e-6) bad2++;
+    ok(bad2 === 0, `and the plug-in processes with it: 0.25 s delay (${bad2} frames off)`);
+    b.send({ t: "state", track: "c3", key: "c" });
+    const st = await b.next((m) => (m.t === "state" && m.track === "c3") || m.t === "error");
+    const blob = Buffer.from(st.data ?? "", "base64");
+    ok(blob.length === 8 && blob.readDoubleLE(0) === 0.25, `CLAP state blob (${blob.length} bytes)`);
+    // Saved settings load into a new instance.
+    b.send({ t: "chain", track: "c4", project: "p1", projectName: "Test", rate: 48000, slots: [{ key: "c", plugin: id, state: st.data }] });
+    let c4 = await b.next((m) => (m.t === "chain" && m.track === "c4") || m.t === "error", false, 30000);
+    while (c4.slots?.some((s) => s.status === "loading" || s.status === "pending"))
+      c4 = await b.next((m) => (m.t === "chain" && m.track === "c4") || m.t === "error", false, 30000);
+    b.send({ t: "params", track: "c4", key: "c" });
+    const p4 = await b.next((m) => (m.t === "params" && m.track === "c4") || m.t === "error");
+    ok(p4.list?.[0]?.text === "0.250 s", `CLAP state loads into a new instance (${p4.list?.[0]?.text})`);
   }
 
   // A stranger with a made-up pairing.

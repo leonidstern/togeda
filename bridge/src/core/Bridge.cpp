@@ -202,6 +202,31 @@ void Bridge::rescan() {
     if (platform_.changed) platform_.changed();
 }
 
+std::vector<std::string> Bridge::formats() const {
+    std::vector<std::string> out;
+    for (const auto& h : hosts_) out.push_back(h->format());
+    return out;
+}
+
+void Bridge::setFormatShown(const std::string& format, bool shown) {
+    if (shown == formatShown(format)) return;
+    if (shown) hiddenFormats_.erase(format);
+    else hiddenFormats_.insert(format);
+    saveState();
+    for (auto& [id, s] : sessions_)
+        if (s->authed) sendPlugins(*s);
+    if (platform_.changed) platform_.changed();
+}
+
+void Bridge::sendPlugins(const Session& s) {
+    json list = json::array();
+    for (const auto& d : catalog())
+        if (formatShown(d.format))
+            list.push_back({{"id", d.id}, {"format", d.format}, {"name", d.name}, {"vendor", d.vendor},
+                            {"version", d.version}, {"category", d.category}});
+    send(s, {{"t", "plugins"}, {"list", list}});
+}
+
 bool Bridge::trustForSafari(std::string& error) {
     const bool ok = trustAuthority(options_.dataDir, error);
     if (platform_.changed) platform_.changed();
@@ -238,6 +263,11 @@ void Bridge::loadState() {
             for (const auto& id : it.value()) approvals_[it.key()].insert(id.get<std::string>());
     } catch (...) {
     }
+    try {
+        const auto st = json::parse(readFile(options_.dataDir / "settings.json"));
+        for (const auto& f : st.value("hiddenFormats", json::array())) hiddenFormats_.insert(f.get<std::string>());
+    } catch (...) {
+    }
 }
 
 void Bridge::saveState() const {
@@ -248,6 +278,7 @@ void Bridge::saveState() const {
     json a = json::object();
     for (const auto& [k, v] : approvals_) a[k] = v;
     writeFile(options_.dataDir / "approvals.json", a.dump(2));
+    writeFile(options_.dataDir / "settings.json", json{{"hiddenFormats", hiddenFormats_}}.dump(2));
 }
 
 // ---------- Plug-ins ----------
@@ -369,12 +400,9 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
 
     if (t == "plugins" || t == "scan") {
         if (t == "scan") catalogLoaded_ = false;
-        json list = json::array();
-        for (const auto& d : catalog())
-            list.push_back({{"id", d.id}, {"format", d.format}, {"name", d.name}, {"vendor", d.vendor},
-                            {"version", d.version}, {"category", d.category}});
+        sendPlugins(s);
         if (platform_.changed) platform_.changed();
-        return send(s, {{"t", "plugins"}, {"list", list}});
+        return;
     }
 
     const std::string track = str(msg, "track", 100);
@@ -697,7 +725,8 @@ BridgeStatus Bridge::status() const {
     st.error = error_;
     st.code = code_;
     st.tls = identity_ != nullptr;
-    st.plugins = int(catalog_.size());
+    st.plugins = int(std::count_if(catalog_.begin(), catalog_.end(),
+                                   [this](const PluginDesc& d) { return formatShown(d.format); }));
     st.pairings = int(pairings_.size());
     st.cpu = cpu_;
     for (const auto& [id, sp] : sessions_) {

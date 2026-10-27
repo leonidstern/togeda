@@ -6,9 +6,13 @@
 //   DAW_BRIDGE_ORIGINS  extra allowed origins, comma separated
 //   DAW_BRIDGE_CODE     fixed pairing code
 //   DAW_BRIDGE_APPROVE  1: allow every plug-in load; anything else: refuse
-//   DAW_BRIDGE_FORMATS  any of "au", "vst3", "test", comma separated
-//                       (default "au,vst3" on macOS, "test" elsewhere)
+//   DAW_BRIDGE_FORMATS  any of "au", "vst3", "clap", "test", comma separated
+//                       (default "au,vst3,clap" on macOS, "test" elsewhere)
 //   DAW_BRIDGE_VST3_PATH  extra folders with .vst3 bundles, colon separated
+//   DAW_BRIDGE_CLAP_PATH  extra folders with .clap plug-ins, colon separated
+//   DAW_BRIDGE_HIDE     formats left out of the DAW's list ("AU", "VST3",
+//                       "CLAP", "Test"), comma separated; saved like the
+//                       window's checkboxes
 #include <condition_variable>
 #include <csignal>
 #include <cstdio>
@@ -20,6 +24,9 @@
 #include "Bridge.h"
 #ifdef DAW_BRIDGE_VST3
 #include "Vst3Host.h"
+#endif
+#ifdef DAW_BRIDGE_CLAP
+#include "ClapHost.h"
 #endif
 
 #ifdef DAW_BRIDGE_AU
@@ -90,7 +97,7 @@ int main() {
     static std::unique_ptr<Bridge> b;  // lives until exit (dispatch_main never returns)
     b = std::make_unique<Bridge>(o, p);
 #ifdef DAW_BRIDGE_AU
-    const std::string formats = env("DAW_BRIDGE_FORMATS", "au,vst3");
+    const std::string formats = env("DAW_BRIDGE_FORMATS", "au,vst3,clap");
 #else
     const std::string formats = env("DAW_BRIDGE_FORMATS", "test");
 #endif
@@ -106,7 +113,19 @@ int main() {
         b->addHost(makeVst3Host(o.dataDir, dirs));
     }
 #endif
+#ifdef DAW_BRIDGE_CLAP
+    if (formats.find("clap") != std::string::npos) {
+        std::vector<std::string> dirs;
+        std::stringstream ss(env("DAW_BRIDGE_CLAP_PATH"));
+        for (std::string d; std::getline(ss, d, ':');)
+            if (!d.empty()) dirs.push_back(d);
+        b->addHost(makeClapHost(o.dataDir, dirs, post));
+    }
+#endif
     if (formats.find("test") != std::string::npos) b->addHost(makeTestHost());
+    std::stringstream hide(env("DAW_BRIDGE_HIDE"));
+    for (std::string f; std::getline(hide, f, ',');)
+        if (!f.empty()) b->setFormatShown(f, false);
     if (!b->start()) {
         std::fprintf(stderr, "%s\n", b->status().error.c_str());
         return 1;
