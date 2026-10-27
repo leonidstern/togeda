@@ -20,6 +20,7 @@ import { mountCollab, type Collab } from "./collab";
 import { ArrangeCanvas, RULER_H, type DrawClip, type Hit, type Row, type Scene, type View } from "./canvas";
 import { Engine, dbToGain } from "./engine";
 import type { ExportContext } from "./export";
+import { importDawproject, type ImportReport } from "./dawproject/apply";
 import { Media } from "./media";
 import { MediaPipeline } from "../media";
 import { ScratchRecorder } from "../media/recorder";
@@ -104,6 +105,8 @@ let drag: null | {
 } = null;
 let collab: Collab | null = null;
 let exporting: ExportContext | null = null;
+let importReport: ImportReport | null = null;
+let importing = false;
 const ui = signal();
 const toastListeners = new Set<(text: string) => void>();
 
@@ -129,6 +132,7 @@ const ctx: Ctx = {
   canEdit, myColor, others, trackColor, personColor, fmtPos, audioState, fxTrouble, projectName, toast,
   toasts: { listen(f) { toastListeners.add(f); return () => toastListeners.delete(f); } },
   exporting: () => exporting,
+  importReport: () => importReport,
   commands,
   act: {
     play() { if (!engine.playing()) play(); },
@@ -158,6 +162,7 @@ const ctx: Ctx = {
     useTake(track, sec, lane) { if (canEdit()) model.chooseTake(track, sec, lane); },
     clipGain(db) { const id = st.selection[0]?.split("@")[0]; if (id && canEdit()) model.setClip(id, { gainDb: db }); },
     closeExport() { exporting = null; ui.bump(); },
+    closeImportReport() { importReport = null; ui.bump(); },
     trackMenu(id, x, y) { st.selectedTrack = id; openMenu(x, y, trackMenu(id)); invalidate(); },
     moveTrack(id, before) { if (canEdit()) model.moveTrack(id, before); },
     closeMenu() { st.menu = null; ui.bump(); },
@@ -1097,6 +1102,10 @@ addEventListener("contextmenu", (ev) => { if (st.menu && !(ev.target as HTMLElem
 
 async function importAt(files: File[], trackId: string | null, tick: number) {
   if (!canEdit() || !files.length) return;
+  const projects = files.filter((f) => /\.dawproject$/i.test(f.name));
+  for (const f of projects) await importProjectFile(f);
+  files = files.filter((f) => !projects.includes(f));
+  if (!files.length) return;
   const infos = await media.importFiles(files);
   infos.forEach((f, i) => {
     let t = i === 0 ? trackId : null;
@@ -1104,6 +1113,27 @@ async function importAt(files: File[], trackId: string | null, tick: number) {
     model.addClip({ track: t, tick, blob: f.hash, frames: f.frames, name: f.name.slice(0, 64) });
   });
 }
+/** A .dawproject (./dawproject/): its tracks join this project as one undo step; a report sheet follows. */
+async function importProjectFile(file: File) {
+  if (importing) { toast("Another import is still running"); return; }
+  importing = true;
+  try {
+    importReport = await importDawproject(file, {
+      model, media, user: sync.user, progress: toast,
+      group(write) {
+        sync.undo.groupStart();
+        try { write(); } finally { sync.undo.groupEnd(); }
+      },
+    });
+    toast(`Imported ${file.name}`);
+  } catch (e) {
+    toast(`Couldn't import ${file.name}: ${e instanceof Error ? e.message : e}`);
+  } finally {
+    importing = false;
+    invalidate();
+  }
+}
+
 // ---------- Export (PUX-150, ./export.ts) ----------
 
 function exportDialog() {

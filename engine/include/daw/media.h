@@ -207,6 +207,23 @@ private:
 // The inverse of the decoders' s24 / 2^23, so 24-bit sources round-trip.
 int32_t toPcm24(float x);
 
+// ---------- Warped clips (DAWproject import) ----------
+
+// One point of a warp map: an output frame and the source frame heard there,
+// both at the same rate. Between neighbouring points the source plays at the
+// speed their spacing gives, pitch kept (Signalsmith Stretch).
+struct WarpPoint {
+    double out;
+    double src;
+};
+
+// Renders `map` (at least 2 points, `out` increasing) from interleaved source
+// audio: output frame 0 is map.front().out, the length is
+// map.back().out - map.front().out frames. Source frames outside the file are
+// silence. Returns interleaved float, or empty on a bad map.
+std::vector<float> renderWarp(const float* src, size_t srcFrames, uint32_t channels, uint32_t rate,
+                              const std::vector<WarpPoint>& map);
+
 // ---------- Latency calibration (ENG-76, ENG-77) ----------
 
 // Three 2 s logarithmic sweeps, each after 0.5 s of silence, then 1 s of

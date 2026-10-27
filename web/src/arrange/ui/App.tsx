@@ -11,6 +11,7 @@ import { CollabBanner, CollabSheets, Pins, SidePanel } from "./Collab";
 import { ContextMenu } from "./ContextMenu";
 import { AppContext, useApp, type Ctx } from "./ctx";
 import { ExportDialog } from "./ExportDialog";
+import { ImportReportSheet } from "./ImportReport";
 import { Headers, Sidebar } from "./Headers";
 import { Shortcuts } from "./Shortcuts";
 import { Toolbar } from "./Toolbar";
@@ -37,6 +38,7 @@ export function App({ ctx, project }: { ctx: Ctx; project: string }) {
       <Bottom />
       <Toast />
       <Export />
+      <ImportReportSheet />
       <CollabSheets project={project} />
       <ContextMenu />
       <Shortcuts />
