@@ -41,6 +41,21 @@ export type Missing = { track: string; clip: string; bar: number };
 
 const CHUNK = 1 << 16; // frames per render call
 
+/**
+ * Why a track gets no stem in this mode, or null. As heard: a track that
+ * plays into another track (Audio To) is inside that track's stem, so the
+ * stems still add up to the mix. For mixing: a track others play into that
+ * has no clips of its own would be silent.
+ */
+export function stemSkip(model: Model, t: Track, mode: StemMode): string | null {
+  if (t.kind !== "audio") return null;
+  const routes = model.routes();
+  const to = routes.get(t.id)?.to;
+  if (mode === "heard" && to) return `in ${model.allTracks().find((x) => x.id === to)?.name ?? "another track"}`;
+  if (mode === "mixing" && model.sourcesOf(t.id, routes).length && !model.clips().some((c) => c.span.t === t.id)) return "no clips";
+  return null;
+}
+
 // ---------- Names (review items 11 and 12) ----------
 
 export function safeName(s: string, fallback = "Track"): string {
@@ -112,7 +127,7 @@ export async function render(ctx: ExportContext, opts: ExportOptions,
   ];
   if (opts.kind === "stems") {
     for (const t of tracks) {
-      if (!opts.tracks.includes(t.id)) continue;
+      if (!opts.tracks.includes(t.id) || stemSkip(ctx.model, t, opts.mode)) continue;
       const i = ctx.engine.trackIndexOf(t.id)!;
       passes.push({ key: t.id, name: names.get(t.id)!, track: i,
         channels: opts.mode === "heard" ? 2 : m._daw_export_channels(i), measure: false });
@@ -218,11 +233,20 @@ export function sessionInfo(ctx: ExportContext, opts: ExportOptions, files: Rend
   L.push(`${"File".padEnd(width)}  ${"Ch".padEnd(6)}  ${"Fader".padStart(9)}  ${"Pan".padEnd(4)}  ${"Status".padEnd(9)}  Peak`);
   for (const t of tracks) {
     const f = byKey.get(t.id);
-    const status = [t.mute ? "muted" : "", f ? "" : "left out"].filter(Boolean).join(", ") || "-";
+    const skip = opts.kind === "stems" ? stemSkip(model, t, opts.mode) : null;
+    const status = [t.mute ? "muted" : "", f ? "" : skip ?? "left out"].filter(Boolean).join(", ") || "-";
     const ch = f ? (f.channels === 1 ? "mono" : "stereo") : "-";
     L.push(`${(f ? f.name : names.get(t.id)!).padEnd(width)}  ${ch.padEnd(6)}  ${fmtDb(t.volumeDb, "dB").padStart(9)}  ${fmtPan(t.pan).padEnd(4)}  ${status.padEnd(9)}  ${f ? fmtDb(f.peakDb, "dBFS") : "-"}`);
   }
   L.push(`Master fader: ${fmtDb(model.master().volumeDb, "dB")}` + (opts.mode === "mixing" ? " (in the reference mix only)" : ""));
+  const routes = [...model.routes()].filter(([, r]) => r.to);
+  if (routes.length) {
+    h("Audio To");
+    L.push(opts.mode === "heard"
+      ? "These tracks play into another track; that track's stem includes them, so the stems add up to the mix."
+      : "These tracks play into another track in the mix. Their stems are their own clips only.");
+    for (const [id, r] of routes) L.push(`${names.get(id)!} -> ${names.get(r.to!)!}`);
+  }
   const returns = model.returns();
   if (returns.length) {
     h("Sends and returns");

@@ -2,6 +2,9 @@
 // input channel into a lock-free ring; the shell drains it through shared
 // memory every few hundred ms. The same thread plays the calibration sweeps,
 // so input and output share one frame clock.
+//
+// Audio From a track (resampling): armTrack records that track's output
+// after its fader, in stereo, interleaved in the same ring.
 #pragma once
 
 #include <atomic>
@@ -15,6 +18,16 @@ public:
 
     // Main thread. Recording starts at the next quantum.
     void arm(int channel) {
+        track_.store(-1, std::memory_order_relaxed);
+        channels_.store(1, std::memory_order_relaxed);
+        start(channel);
+    }
+    void armTrack(int track) {
+        track_.store(track, std::memory_order_relaxed);
+        channels_.store(2, std::memory_order_relaxed);
+        start(0);
+    }
+    void start(int channel) {
         channel_.store(channel, std::memory_order_relaxed);
         written_.store(0, std::memory_order_relaxed);
         read_.store(0, std::memory_order_relaxed);
@@ -24,10 +37,14 @@ public:
     void stop() { state_.store(kIdle, std::memory_order_release); }
 
     // Audio thread: `in` holds `channels` planar channels of `frames` frames,
-    // the first at engine frame `frame`.
+    // the first at engine frame `frame`. Ignored while recording a track.
     void capture(const float* in, int channels, int frames, uint64_t frame);
+    // Audio thread: the armed track's output, when recording a track.
+    void captureTrack(const float* l, const float* r, int frames, uint64_t frame);
+    int track() const { return track_.load(std::memory_order_relaxed); }
+    int channels() const { return channels_.load(std::memory_order_relaxed); }
 
-    // The reader reports how far it has read, so overflow is detected.
+    // The reader reports how far it has read (frames), so overflow is detected.
     void setRead(uint64_t frames) { read_.store(frames, std::memory_order_release); }
 
     float* data() { return data_; }
@@ -38,8 +55,12 @@ public:
 
 private:
     enum : uint32_t { kIdle, kArmed, kRecording };
+    // Starts or skips a quantum; false while idle. w: frames written so far.
+    bool begin(int frames, uint64_t frame, uint64_t& w);
     std::atomic<uint32_t> state_{kIdle};
     std::atomic<int> channel_{0};
+    std::atomic<int> track_{-1};     // recording this track's output, -1 the input
+    std::atomic<int> channels_{1};   // 1 (input) or 2 (a track, interleaved)
     std::atomic<uint64_t> written_{0}, read_{0}, start_{0};
     std::atomic<uint32_t> overflow_{0};
     float data_[kFrames] = {};

@@ -130,6 +130,11 @@ function TrackRow({ r, t, grab, dragging }: { r: Row; t: Track; grab: Grab; drag
   const db = st.liveVol.get(t.id) ?? t.volumeDb;
   const pan = st.livePan.get(t.id) ?? t.pan;
   const folded = st.folded.has(t.id);
+  // Audio To and Audio From, when they aren't the master and the microphone.
+  const route = app.model.routes().get(t.id);
+  const toName = route?.to ? app.model.allTracks().find((x) => x.id === route.to)?.name : null;
+  const fromName = t.input ? app.model.allTracks().find((x) => x.id === t.input && x.id !== t.id)?.name : null;
+  const chip = "chip text-[10px] bg-ctl rounded-lg px-1.5 py-px whitespace-nowrap overflow-hidden text-ellipsis max-w-[90px]";
   return (
     <div className={cx(th, "border-line select-none", t.mute && "muted", dragging && "opacity-50", st.selectedTrack === t.id ? "selected bg-th-selected" : "bg-head",
       over && "shadow-[inset_0_0_0_2px_var(--color-accent)]")}
@@ -169,9 +174,13 @@ function TrackRow({ r, t, grab, dragging }: { r: Row; t: Track; grab: Grab; drag
             <Icon name="arm" />
           </ToggleButton>
         </div>
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1 min-w-0">
           <Volume id={t.id} db={db} /><span className={dbLabel}>{fmtDb(db)}</span>
           <Pan id={t.id} pan={pan} /><span className={panLabel}>{fmtPan(pan)}</span>
+          {fromName && <span className={cx(chip, "from")} data-from-tag={t.id} title={`Records from ${fromName}`}>← {fromName}</span>}
+          {toName && <span className={cx(chip, "to")} data-to-tag={t.id} title={`Plays into ${toName}`}>→ {toName}</span>}
+          {route?.problem === "loop" && <span className={cx(chip, "loop text-red")} data-to-tag={t.id}
+            title="Its Audio To would make a loop, so it plays to the Master">Loop</span>}
         </div>
       </div>
     </div>

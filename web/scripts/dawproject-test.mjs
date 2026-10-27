@@ -296,6 +296,28 @@ test("groups fold into their tracks; returns and sends; volume, pan and master a
   assert.ok(plan.report.skipped.some((s) => s === "Kick: automation of send levels"), plan.report.skipped.join("\n"));
 });
 
+test("Audio To: a channel routed into another track or a return, also through a flattened group", async () => {
+  const clip = (t) => `<Lanes track="${t}"><Clips><Clip time="0" duration="4" contentTimeUnit="seconds"><Audio duration="3" channels="2" sampleRate="48000"><File path="a.wav"/></Audio></Clip></Clips></Lanes>`;
+  const plan = await read(`<Project version="1.0"><Transport><Tempo unit="bpm" value="120"/></Transport>
+    <Structure>
+      <Track id="b" name="Bus" contentType="audio"><Channel id="bc" destination="mc"/></Track>
+      <Track id="s" name="Snare" contentType="audio"><Channel id="sc" destination="bc"/></Track>
+      <Track id="g" name="Group" contentType="audio"><Channel id="gc" role="submix" destination="bc"/>
+        <Track id="h" name="Hat" contentType="audio"><Channel id="hc" destination="gc"/></Track></Track>
+      <Track id="v" name="Vox" contentType="audio"><Channel id="vc" destination="rc"/></Track>
+      <Track id="k" name="Keys" contentType="audio"><Channel id="kc" destination="mc"/></Track>
+      <Track id="r" name="Verb" contentType="audio"><Channel id="rc" role="effect" destination="mc"/></Track>
+      <Track id="m" name="Master"><Channel id="mc" role="master"/></Track>
+    </Structure>
+    <Arrangement><Lanes timeUnit="beats">${["b", "s", "h", "v", "k"].map(clip).join("")}</Lanes></Arrangement></Project>`, { "a.wav": wav() });
+  const by = Object.fromEntries(plan.tracks.map((t) => [t.name, t]));
+  assert.equal(by.Snare.out, by.Bus.key, "into an audio track");
+  assert.equal(by.Hat.out, by.Bus.key, "through a flattened group");
+  assert.equal(by.Vox.out, by.Verb.key, "into a return");
+  assert.equal(by.Keys.out, undefined, "the master");
+  assert.equal(by.Bus.out, undefined);
+});
+
 test("tempo automation: clips stay at the time they were heard", async () => {
   const plan = await read(`<Project version="1.0"><Transport><Tempo unit="bpm" value="120"/></Transport>
     <Structure><Track id="a" name="A" contentType="audio"><Channel id="ac"/></Track></Structure>
@@ -358,7 +380,7 @@ test("values out of range: a clip far past a day is left out; a bad tempo or pan
 
 // ---------- Export (write.ts), read back ----------
 
-test("export: tracks, comp-free clips, sends, plug-ins with settings and automation come back on import", async () => {
+test("export: tracks, comp-free clips, sends, Audio To, plug-ins with settings and automation come back on import", async () => {
   const { Model } = await vite.ssrLoadModule("/src/arrange/model.ts");
   const { writeDawproject, vstPresetFile, fromBase64 } = await vite.ssrLoadModule("/src/arrange/dawproject/write.ts");
   const { LoroDoc } = loro;
@@ -388,6 +410,7 @@ test("export: tracks, comp-free clips, sends, plug-ins with settings and automat
       { kind: "return", name: "Verb", color: 4, volumeDb: 0, pan: 0, mute: false, fx: [], sends: [], clips: [], auto: [] },
     ],
   });
+  m.setAudioTo(gtr, ret);
   m.setFxParam(gtr, "c", "1", 0.5, true);
   m.setFxState(gtr, "c", fx[2].plugin, fx[2].state, [{ id: "1", name: "Delay", unit: "s", text: "0.500 s", v: 0.5 }]);
   const out = writeDawproject(m, { title: "Song", format: "int24", audio: (h) => pcm.get(h), audioName: () => "riff" });
@@ -407,6 +430,7 @@ test("export: tracks, comp-free clips, sends, plug-ins with settings and automat
   assert.deepEqual([g.name, g.kind, r.name, r.kind], ["Gtr", "audio", "Verb", "return"]);
   near(g.volumeDb, -6, 1e-9, "volume"); near(g.pan, -0.5, 1e-9, "pan"); assert.equal(g.mute, true);
   assert.deepEqual(g.sends.map((s) => [s.to, +s.db.toFixed(6), s.pre]), [[r.key, -12, true]]);
+  assert.deepEqual([g.out, r.out], [r.key, undefined], "Audio To is the channel destination; the return plays to the master");
   assert.equal(g.clips.length, 1);
   const c = g.clips[0];
   near(c.start, 2 * 0.6, 1e-9, "clip at beat 3"); near(c.offset, 0.25, 1e-9, "offset"); near(c.length, 0.5, 1e-9, "length");

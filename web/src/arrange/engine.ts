@@ -35,6 +35,7 @@ export type DawArrange = {
   _daw_project_track(i: number, gain: number, pan: number, mute: number, solo: number, link: number): void;
   _daw_project_return(i: number, ret: number): void;
   _daw_project_send(i: number, ret: number, gain: number, pre: number): void;
+  _daw_project_out(i: number, to: number): void;
   _daw_project_master(gain: number): void;
   _daw_project_clip(track: number, start: number, length: number, source: number, offset: number, channel: number,
     gain: number, fadeIn: number, fadeOut: number, inShape: number, outShape: number, order: number): void;
@@ -236,7 +237,7 @@ export class Engine {
   trackIndexOf(trackId: string): number | undefined { return this.trackIndex.get(trackId); }
 
   // Audio tracks, then the return tracks (ENG-24: A to D), each with the
-  // tracks' sends to them. Gains here leave out the master volume.
+  // tracks' sends to them and Audio To. Gains here leave out the master volume.
   private fill(m: DawArrange, model: Model, media: Media, local: LocalPlayState,
     gain: (t: Track) => number, livePan: Map<string, number>, linkOf: (trackId: string) => number = () => -1,
     liveVol: Map<string, number> = new Map()) {
@@ -254,6 +255,10 @@ export class Engine {
         if (s) m._daw_project_send(i, ri, dbToGain(liveVol.get(sendKey(t.id, r.id)) ?? s[0]), s[1] ? 1 : 0);
       });
     });
+    for (const [id, r] of model.routes(tracks, returns)) {
+      const i = this.trackIndex.get(id), to = r.to === null ? undefined : this.trackIndex.get(r.to);
+      if (i !== undefined && to !== undefined) m._daw_project_out(i, to);
+    }
 
     const push = (ti: number, c: (typeof clips)[number], s: number, e: number) => {
       const start = model.ticksToFrames(s);

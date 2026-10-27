@@ -206,12 +206,13 @@ int main() {
         out = render(s, 0, 1024);
         check(near(out[100], 1.25f * sine[100], 1e-5f), "solo return: only the return, fed by every send");
     }
-    {  // Bridged return: ext replaces the sum of the sends; renderSends gives its input.
+    {  // Bridged return: ext replaces the sum of the sends; renderInput gives its input.
         auto s = withReturn(0.5f, true);
         s.prepare();
         float l[128], r[128];
-        daw::Player::renderSends(s, 0, 64, l, r, 128);
-        check(near(l[0], 0.5f * sine[64]) && near(r[127], 0.5f * sine[191]), "renderSends: the return's input");
+        daw::RouteBuffers rb;
+        daw::Player::renderInput(s, 1, 64, l, r, 128, rb);
+        check(near(l[0], 0.5f * sine[64]) && near(r[127], 0.5f * sine[191]), "renderInput: the return's input");
         float wet[256] = {};
         for (int i = 0; i < 128; ++i) wet[i] = wet[128 + i] = 0.125f;
         const float* ext[2] = {nullptr, wet};
@@ -221,6 +222,121 @@ int main() {
         float peaks[2], master;
         p.process(s, t, l, r, 128, peaks, master, ext);
         check(near(l[5], sine[5] + 0.125f) && near(peaks[1], 0.125f), "a bridged return plays its processed audio");
+    }
+
+    // Audio To. Tracks 0 and 1 play the sine at 1.0 and 0.25; track 2 is a
+    // bus with a clip of its own at 0.5.
+    auto routed = [&]() {
+        daw::Snapshot s;
+        s.sources.push_back({sine.data(), int64_t(sine.size()), 1});
+        s.tracks.resize(3);
+        s.clips.push_back({.track = 0, .start = 0, .length = 4096, .source = 0});
+        s.clips.push_back({.track = 1, .start = 0, .length = 4096, .source = 0, .gain = 0.25f});
+        s.clips.push_back({.track = 2, .start = 0, .length = 4096, .source = 0, .gain = 0.5f});
+        s.tracks[0].out = 2;
+        s.tracks[1].out = 2;
+        return s;
+    };
+    {  // Sources play into the bus after their fader and pan; the bus's fader acts on the sum.
+        auto s = routed();
+        s.tracks[0].gain = 0.5f;
+        s.tracks[2].gain = 0.5f;
+        auto out = render(s, 0, 1024);
+        check(near(out[100], 0.5f * (0.5f + 0.25f + 0.5f) * sine[100], 1e-5f), "a bus sums its sources and its own clips");
+        s.tracks[0].pan = -1.0f;  // hard left: right side of the bus loses track 0
+        std::vector<float> right;
+        out = render(s, 0, 1024, {}, &right);
+        check(near(right[100], 0.5f * (0.25f + 0.5f) * sine[100], 1e-5f), "a source's pan comes before the bus");
+    }
+    {  // Mute on the bus silences its sources; a muted source drops out of the bus.
+        auto s = routed();
+        s.tracks[2].mute = true;
+        auto out = render(s, 0, 1024);
+        check(out[100] == 0.0f, "muted bus: all silent");
+        s.tracks[2].mute = false;
+        s.tracks[0].mute = true;
+        out = render(s, 0, 1024);
+        check(near(out[100], 0.75f * sine[100], 1e-5f), "muted source: the rest of the bus plays");
+    }
+    {  // Solo a source: its bus stays on (bus clips too), the other source goes.
+        auto s = routed();
+        s.tracks[0].solo = true;
+        auto out = render(s, 0, 1024);
+        check(near(out[100], 1.5f * sine[100], 1e-5f), "solo source: source and bus");
+        s.tracks[0].solo = false;
+        s.tracks[2].solo = true;  // solo the bus: everything playing into it stays
+        out = render(s, 0, 1024);
+        check(near(out[100], 1.75f * sine[100], 1e-5f), "solo bus: its sources stay");
+        s.tracks.push_back({});  // track 3 to the master: silent while the bus is soloed
+        s.clips.push_back({.track = 3, .start = 0, .length = 4096, .source = 0});
+        out = render(s, 0, 1024);
+        check(near(out[100], 1.75f * sine[100], 1e-5f), "solo bus: an unrelated track goes");
+    }
+    {  // A chain (0 -> 1 -> 2) and a loop (2 -> 0 dropped: track 2 plays to the master).
+        auto s = routed();
+        s.tracks[0].out = 1;
+        s.tracks[1].gain = 0.5f;
+        auto out = render(s, 0, 1024);
+        check(near(out[100], (0.5f * (1.0f + 0.25f) + 0.5f) * sine[100], 1e-5f), "a chain of routes");
+        s.tracks[2].out = 0;
+        s.prepare();
+        check(s.tracks[2].out == -1 && s.tracks[0].out == 1 && s.tracks[1].out == 2, "a loop: the last route in track order goes");
+        out = render(s, 0, 1024);
+        check(near(out[100], (0.5f * (1.0f + 0.25f) + 0.5f) * sine[100], 1e-5f), "the loop plays as the chain");
+        s.tracks[1].out = 1;
+        s.prepare();
+        check(s.tracks[1].out == -1, "a route to itself goes");
+        check(s.order.size() == 3 && s.order[0] == 0, "render order starts with the source");
+    }
+    {  // Into a return: the whole track goes through it, alongside the sends.
+        auto s = withReturn(0.5f, false);
+        s.tracks.push_back({});  // track 2 plays into return A
+        s.clips.push_back({.track = 2, .start = 0, .length = 4096, .source = 0, .gain = 0.25f});
+        s.tracks[2].out = 1;
+        s.tracks[1].gain = 0.5f;
+        auto out = render(s, 0, 1024);
+        check(near(out[100], (1.0f + 0.5f * (0.5f + 0.25f)) * sine[100], 1e-5f), "Audio To a return");
+        s.tracks[1].out = 0;  // returns play only to the master
+        s.prepare();
+        check(s.tracks[1].out == -1, "a return's route is dropped");
+    }
+    {  // renderInput: what a bus's plug-ins get; a bridged bus plays ext instead.
+        auto s = routed();
+        s.tracks[0].gain = 0.5f;
+        s.prepare();
+        float l[128], r[128];
+        daw::RouteBuffers rb;
+        daw::Player::renderInput(s, 2, 64, l, r, 128, rb);
+        check(near(l[0], (0.5f + 0.25f + 0.5f) * sine[64], 1e-5f), "renderInput: bus clips plus its sources");
+        float wet[256] = {};
+        for (int i = 0; i < 256; ++i) wet[i] = 0.125f;
+        const float* ext[3] = {nullptr, nullptr, wet};
+        daw::Player p;
+        daw::Transport t;
+        t.playing = true;
+        float peaks[3], master;
+        p.process(s, t, l, r, 128, peaks, master, ext);
+        check(near(l[5], 0.125f), "a bridged bus plays its processed audio only");
+    }
+    {  // The tap (Audio From): a track's output after its fader, even when soloed out.
+        auto s = routed();
+        s.tracks[1].gain = 2.0f;
+        s.tracks[0].solo = true;
+        s.prepare();
+        daw::Player p;
+        daw::Transport t;
+        t.playing = true;
+        float l[128], r[128], peaks[3], master, tap[256];
+        p.process(s, t, l, r, 128, peaks, master, nullptr, 1, tap);
+        check(near(tap[10], 0.5f * sine[10], 1e-5f) && near(tap[128 + 10], 0.5f * sine[10], 1e-5f), "tap: post fader");
+        s.tracks[1].mute = true;
+        s.prepare();
+        t.position = 0;
+        p.process(s, t, l, r, 128, peaks, master, nullptr, 1, tap);
+        check(tap[10] == 0.0f, "tap: a muted track records silence");
+        t.position = 0;
+        p.process(s, t, l, r, 128, peaks, master, nullptr, 2, tap);
+        check(near(tap[10], (1.0f + 0.5f) * sine[10], 1e-5f), "tap on a bus: what it plays");
     }
 
     if (failures == 0) std::puts("player_test: all passed");

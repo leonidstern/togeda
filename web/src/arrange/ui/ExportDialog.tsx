@@ -5,7 +5,7 @@ import { useRef, useState, type ReactNode } from "react";
 import { Button } from "react-aria-components";
 import { cx, Push, Seg, Sheet } from "../../ui/kit";
 import { writeDawproject } from "../dawproject/write";
-import { download, exportFileName, fmtDb, missingAudio, pack, render, stemNames, type ExportContext, type ExportOptions } from "../export";
+import { download, exportFileName, fmtDb, missingAudio, pack, render, stemNames, stemSkip, type ExportContext, type ExportOptions } from "../export";
 import { RATE } from "../media";
 
 type Result = Awaited<ReturnType<typeof render>>;
@@ -127,14 +127,17 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
       </div>
       {stems && <>
         <div className="tracks max-h-[190px] overflow-auto rounded-lg bg-lane py-1 mb-2.5">
-          {tracks.map((t) => (
-            <label key={t.id} className="flex items-center gap-2 h-ctl px-2.5 text-[12px]">
-              <input type="checkbox" className="m-0 accent-accent" data-track={t.id} checked={opts.tracks.includes(t.id)} disabled={busy}
-                onChange={(e) => set({ tracks: tracks.filter((x) => (x.id === t.id ? e.target.checked : opts.tracks.includes(x.id))).map((x) => x.id) })} />
-              <span className="n flex-1 whitespace-nowrap overflow-hidden text-ellipsis">{names.get(t.id)}</span>
-              <span className="ch text-text3 text-[11px]">{channels.get(t.id) === 1 && opts.mode === "mixing" ? "Mono" : "Stereo"}{t.mute ? " · Muted" : ""}</span>
-            </label>
-          ))}
+          {tracks.map((t) => {
+            const skip = stemSkip(model, t, opts.mode);
+            return (
+              <label key={t.id} className={cx("flex items-center gap-2 h-ctl px-2.5 text-[12px]", skip && "text-text3")}>
+                <input type="checkbox" className="m-0 accent-accent" data-track={t.id} checked={!skip && opts.tracks.includes(t.id)} disabled={busy || !!skip}
+                  onChange={(e) => set({ tracks: tracks.filter((x) => (x.id === t.id ? e.target.checked : opts.tracks.includes(x.id))).map((x) => x.id) })} />
+                <span className="n flex-1 whitespace-nowrap overflow-hidden text-ellipsis">{names.get(t.id)}</span>
+                <span className="ch text-text3 text-[11px]">{skip ? `No stem: ${skip}` : channels.get(t.id) === 1 && opts.mode === "mixing" ? "Mono" : "Stereo"}{t.mute ? " · Muted" : ""}</span>
+              </label>
+            );
+          })}
         </div>
         <label className="notes flex flex-col gap-1 text-text2 text-[11px]">Notes for the engineer
           <textarea id="export-notes" rows={3} placeholder="Written into Session info.txt" disabled={busy} value={opts.notes}
@@ -164,7 +167,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
         </> : stage === "done" ? <Push primary data-act="close" onPress={close}>Done</Push>
           : <>
             <Push data-act="close" onPress={close}>Cancel</Push>
-            <Push primary data-act="go" isDisabled={stage === "running" || (stems && !opts.tracks.length)} onPress={() => void go(opts)}>{missing.length ? "Export Without Them" : "Export"}</Push>
+            <Push primary data-act="go" isDisabled={stage === "running" || (stems && !tracks.some((t) => opts.tracks.includes(t.id) && !stemSkip(model, t, opts.mode)))} onPress={() => void go(opts)}>{missing.length ? "Export Without Them" : "Export"}</Push>
           </>}
       </div>
     </Sheet>

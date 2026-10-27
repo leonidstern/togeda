@@ -127,7 +127,7 @@ const others = () => Object.entries(sync.presence.getAllStates()).filter(([k, v]
 const trackColor = (t: { color: number }) => TRACK[((t.color % 12) + 12) % 12];
 const canEdit = () => sync.canEdit();
 const projectName = () => collab?.info?.name ?? "Project";
-const rec = { on: false, saving: false, track: "" };
+const rec = { on: false, saving: false, track: "", from: null as string | null };
 const commands: Command[] = []; // filled under "Commands" below; the panels read it
 
 // Browser panel state (see "Browser panel" below).
@@ -209,6 +209,12 @@ const ctx: Ctx = {
       if (canEdit()) model.setSend(track, ret, s?.[0] ?? SEND_OFF_DB, pre);
     },
     addReturn,
+    audioTo(track, to) {
+      if (!canEdit()) return;
+      if (to !== null && !model.canRoute(track, to)) { toast("That would make a loop, so it isn't allowed."); return; }
+      model.setAudioTo(track, to);
+    },
+    audioFrom(track, from) { if (canEdit() && from !== track) model.setAudioFrom(track, from); },
     pan: setPan,
     useTake(track, sec, lane) { if (canEdit()) model.chooseTake(track, sec, lane); },
     clipGain(db) { const id = st.selection[0]?.split("@")[0]; if (id && canEdit()) model.setClip(id, { gainDb: db }); },
@@ -530,16 +536,23 @@ async function warnAboutDevices(r: ScratchRecorder) {
     toast("Your microphone and speakers are different devices, so long takes can drift. An audio interface for both avoids it.");
   }
 }
+/** The track a take on `trackId` records from (Audio From), or null for the microphone. */
+function recordSource(trackId: string): string | null {
+  const t = model.tracks().find((x) => x.id === trackId);
+  const from = t?.input ?? null;
+  return from && from !== trackId && model.track(from) ? from : null;
+}
 async function startRecording() {
   if (!canEdit() || rec.on || rec.saving || !engine.ready) return;
   const track = st.armed ?? st.selectedTrack ?? model.tracks()[0]?.id ?? model.addTrack("Audio 1");
   st.armed = track;
+  const from = recordSource(track);
   if (!engine.started) engine.start(); // inside the click: browsers start audio only on a gesture
   try {
     const h = engine.handle()!;
     for (let i = 0; i < 60 && !h._daw_node(); i++) await new Promise((r) => setTimeout(r, 50));
-    if (!recorder) {
-      recorder = new ScratchRecorder(h, pipe);
+    if (!recorder) recorder = new ScratchRecorder(h, pipe);
+    if (!from && !recorder.hasInput) {
       await recorder.openInput();
       void warnAboutDevices(recorder);
     }
@@ -550,9 +563,12 @@ async function startRecording() {
   }
   rec.on = true;
   rec.track = track;
+  rec.from = from;
   engine.setLoop(false, 0, 0); // a take runs straight through
   play();
-  recorder.start(); // after play: the take's first frame is where playback starts
+  // After play: the take's first frame is where playback starts.
+  const src = from === null ? undefined : engine.trackIndexOf(from);
+  if (src !== undefined) recorder.startTrack(src); else recorder.start();
   ui.bump();
   invalidate();
 }
@@ -573,7 +589,8 @@ async function stopRecording() {
     // The latency correction can put the start before the song: trim the head.
     const offset = Math.max(0, -take.startFrame);
     const tick = model.framesToTicks(Math.max(0, take.startFrame));
-    const lane = model.addLane(t.id, { name: `Take ${n}`, by: sync.user, src: "Scratch take" }, false);
+    const src = rec.from ? model.track(rec.from) : undefined;
+    const lane = model.addLane(t.id, { name: `Take ${n}`, by: sync.user, src: src ? `Recorded from ${src.name}` : "Scratch take" }, false);
     model.addClip({ track: t.id, tick, blob: take.meta.hash, frames: info.frames - offset, offset, name: info.name, lane }, false);
     // The newest take plays wherever it was recorded.
     const end = tick + model.framesToTicks(info.frames - offset);
@@ -1194,6 +1211,29 @@ function rulerMenu(tick: number): MenuEntry[] {
   return items;
 }
 
+// Audio To and Audio From (Live's I/O): the master or the mic first, then
+// the other tracks; a route that would make a loop is greyed out.
+function ioMenu(id: string, ro: boolean): MenuEntry[] {
+  const t = model.tracks().find((x) => x.id === id);
+  if (!t) return [];
+  const routes = model.routes();
+  const to = routes.get(id)?.to ?? null;
+  const others = model.allTracks().filter((x) => x.id !== id);
+  return [
+    { id: "audio-to", label: "Audio To", items: [
+      { id: "to-master", label: "Master", checked: to === null, disabled: ro, run: () => ctx.act.audioTo(id, null) },
+      ...(others.length ? ["-" as const] : []),
+      ...others.map((x) => ({ id: `to-${x.id}`, label: x.name, checked: to === x.id,
+        disabled: ro || !model.canRoute(id, x.id, routes), run: () => ctx.act.audioTo(id, x.id) })),
+    ] },
+    { id: "audio-from", label: "Audio From", items: [
+      { id: "from-mic", label: "Microphone", checked: !t.input, disabled: ro || rec.on, run: () => ctx.act.audioFrom(id, null) },
+      ...(others.length ? ["-" as const] : []),
+      ...others.map((x) => ({ id: `from-${x.id}`, label: x.name, checked: t.input === x.id,
+        disabled: ro || rec.on, run: () => ctx.act.audioFrom(id, x.id) })),
+    ] },
+  ];
+}
 function trackMenu(id: string): MenuEntry[] {
   const t = model.track(id);
   if (!t) return [];
@@ -1223,6 +1263,7 @@ function trackMenu(id: string): MenuEntry[] {
     { id: "mute", label: "Mute", checked: t.mute, disabled: ro, run: () => toggleMute(id) },
     { id: "solo", label: "Solo", keys: keyLabel("S"), checked: st.solo.has(id), run: () => toggleSolo(id) },
     { id: "arm", label: "Arm for Recording", checked: st.armed === id, disabled: ro || rec.on, run: () => ctx.act.arm(id) },
+    ...ioMenu(id, ro),
     ...(t.lanes.length ? [{ id: "fold", label: st.folded.has(id) ? "Show Takes" : "Hide Takes", keys: keyLabel("U"), run: () => ctx.act.fold(id) }] : []),
     "-",
     { id: "track-clips", label: "Select All Clips on Track", run: () => select(scene.clips.filter((c) => c.editable && rows[c.row]?.trackId === id).map((c) => c.key)) },

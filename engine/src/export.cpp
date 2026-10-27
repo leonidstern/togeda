@@ -43,15 +43,30 @@ Snapshot exportView(const Snapshot& s, int track, StemMode mode, float masterGai
             r.pan = 0.0f;
         }
     } else {
-        // A track's stem: its own output only. Its sends are in the returns' stems.
+        // A track's stem: its own output only. Its sends are in the returns'
+        // stems. For mixing: its own clips only. As heard: with every track
+        // that plays into it (Audio To), so the stems of the tracks that
+        // reach the master sum to the mix.
+        v.prepare();  // resolves the routes; no clips yet, so cheap
+        std::vector<uint8_t> in(v.tracks.size(), 0);
+        in[std::size_t(track)] = 1;
+        if (mode == StemMode::AsHeard)
+            for (std::size_t u = 0; u < v.tracks.size(); ++u)
+                for (int x = v.tracks[u].out, k = 0; x >= 0 && k <= kMaxTracks; x = v.tracks[std::size_t(x)].out, ++k)
+                    if (x == track) in[u] = 1;
         for (const ClipPlay& c : s.clips)
-            if (c.track == track) v.clips.push_back(c);
+            if (c.track >= 0 && std::size_t(c.track) < in.size() && in[std::size_t(c.track)]) v.clips.push_back(c);
         for (std::size_t i = 0; i < v.tracks.size(); ++i) {
             TrackPlay& t = v.tracks[i];
-            t.mute = int(i) != track;
-            if (int(i) == track && mode == StemMode::ForMixing) {
-                t.gain = 1.0f;
-                t.pan = 0.0f;  // balance law: unity on both sides at centre
+            if (int(i) == track) {
+                t.mute = false;
+                t.out = -1;
+                if (mode == StemMode::ForMixing) {
+                    t.gain = 1.0f;
+                    t.pan = 0.0f;  // balance law: unity on both sides at centre
+                }
+            } else if (!in[i]) {
+                t.mute = true;
             }
         }
     }

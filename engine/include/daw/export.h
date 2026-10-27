@@ -35,8 +35,10 @@ int trackChannels(const Snapshot& s, int track);
 // that track's stem, alone, its own mute and solo ignored: ForMixing at
 // unity and centre, AsHeard with its fader, pan and the master gain. A
 // track's stem is its own output, without its sends; a return's stem is the
-// sends into it (other tracks' shared mutes kept), so the AsHeard stems of
-// all tracks and returns sum to the mix. `s` is an unprepared snapshot whose
+// sends into it (other tracks' shared mutes kept). ForMixing takes only the
+// track's own clips; AsHeard adds the tracks that play into it (Audio To),
+// so the AsHeard stems of the tracks and returns that reach the master sum
+// to the mix (the shell exports no AsHeard stem for a routed track). `s` is an unprepared snapshot whose
 // track gains are the faders without the master.
 Snapshot exportView(const Snapshot& s, int track, StemMode mode, float masterGain);
 

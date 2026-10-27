@@ -214,6 +214,29 @@ int main() {
         check(std::isinf(meter(z, z, 48000)), "silence reads -inf LUFS");
     }
 
+    {  // Audio To: track 0 plays into bus 1 (with a clip of its own), the bus and track 2 reach the master.
+        auto a = sine(440, 0.25, 48000, 0.5);
+        daw::Snapshot s;
+        s.sources.push_back({a.data(), int64_t(a.size()), 1});
+        s.tracks.resize(3);
+        s.tracks[0].out = 1;
+        s.tracks[0].gain = 0.5f;
+        s.tracks[1].gain = 0.5f;
+        for (int t = 0; t < 3; ++t) s.clips.push_back(clip(t, 0, int64_t(a.size()), 0));
+        const Pass mix = run(s, -1, daw::StemMode::AsHeard);
+        const Pass bus = run(s, 1, daw::StemMode::AsHeard);
+        const Pass other = run(s, 2, daw::StemMode::AsHeard);
+        bool sums = true;
+        for (std::size_t i = 0; i < mix.l.size(); ++i)
+            if (!near(mix.l[i], bus.l[i] + other.l[i], 1e-6)) sums = false;
+        check(sums, "as heard: the bus stem holds its source, and the stems sum to the mix");
+        check(near(bus.l[100], 0.5 * (0.5 + 1.0) * a[100], 1e-6), "as heard bus stem: source and bus clips, bus fader");
+        const Pass src = run(s, 0, daw::StemMode::ForMixing);
+        const Pass busRaw = run(s, 1, daw::StemMode::ForMixing);
+        check(near(src.l[100], a[100], 1e-6) && near(busRaw.l[100], a[100], 1e-6),
+              "for mixing: each track's own clips at unity, routes ignored");
+    }
+
     if (failures) return 1;
     std::printf("export_test: all checks passed\n");
     return 0;
