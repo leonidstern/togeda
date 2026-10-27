@@ -96,6 +96,8 @@ if(DAW_BRIDGE_VST3)
     target_sources(vst3_hosting PRIVATE ${VST3}/public.sdk/source/vst/hosting/module_linux.cpp)
     target_link_libraries(vst3_hosting PUBLIC ${CMAKE_DL_LIBS})
   endif()
+  # The SDK is C++17: its Windows module code uses u8string() as std::string.
+  set_target_properties(vst3_hosting PROPERTIES CXX_STANDARD 17)
   target_include_directories(vst3_hosting PUBLIC ${VST3})
   target_compile_definitions(vst3_hosting PUBLIC RELEASE=1)
   target_compile_options(vst3_hosting PRIVATE $<IF:$<CXX_COMPILER_ID:MSVC>,/w,-w>)
