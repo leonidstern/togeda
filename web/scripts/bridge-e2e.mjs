@@ -123,6 +123,27 @@ ok("saves the plug-in's settings in the project", await until((args) => {
   return s?.state && atob(s.state).length === 5;
 }, { id: drums, key: gainKey }, 6000));
 
+// The Master's plug-ins: the whole mix goes through them.
+await page.click(`.th[data-track="${drums}"] .solo`);
+await page.click(`.th[data-track="master"]`);
+await page.click("[data-fx=add]");
+await page.fill("#fx-search", "Test Gain");
+await page.press("#fx-search", "Enter");
+const master = await page.evaluate(() => __arrange.model.masterId());
+ok("inserts a plug-in on the Master", await until(() => __arrange.model.masterTrack()?.fx.map((s) => s.name).join() === "Test Gain"));
+ok("the bridge runs the Master's chain", await until((id) => __arrange.bridge.chains.get(id)?.slots.every((s) => s.status === "ok"), master));
+await sleep(1500);
+const mixLoud = await peak();
+const masterKey = await page.evaluate(() => __arrange.model.masterTrack().fx[0].key);
+await page.evaluate((args) => __arrange.bridge.setParam(args.id, args.key, 0, 0), { id: master, key: masterKey });
+await sleep(1200);
+const mixQuiet = await peak();
+ok("the mix plays through the Master's plug-ins (gain 0 silences everything)", mixLoud > 0.05 && mixQuiet < 0.001,
+  `peak ${mixLoud.toFixed(3)} -> ${mixQuiet.toFixed(4)}`);
+const ms = await page.evaluate((id) => __arrange.bridge.linkStats.find((l) => l.track === id), master);
+ok("the Master's chain plays without dropouts", ms && ms.blocks > 20 && ms.dropouts === 0, JSON.stringify(ms));
+if (SHOTS) await page.screenshot({ path: join(SHOTS, "plugins-master.png") });
+
 await page.click("#stop");
 
 // A reload reconnects to the paired bridge by itself: no Connect click, no code.

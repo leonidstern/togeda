@@ -351,8 +351,18 @@ void Player::renderInput(const Snapshot& s, int track, int64_t pos, float* outL,
     route(s, pos, frames, ext, 0, std::max(0, track), rb, outL, outR, nullptr, -1, nullptr, nullptr);
 }
 
+void Player::renderMix(const Snapshot& s, int64_t pos, float* outL, float* outR, int frames, RouteBuffers& rb,
+                       const float* const* ext) {
+    frames = std::clamp(frames, 0, kMaxBlock);
+    std::fill(outL, outL + frames, 0.0f);
+    std::fill(outR, outR + frames, 0.0f);
+    float peaks[kMaxTracks] = {};
+    route(s, pos, frames, ext, 0, -1, rb, outL, outR, peaks, -1, nullptr, nullptr);
+}
+
 void Player::process(const Snapshot& s, Transport& t, float* outL, float* outR, int frames,
-                     float* trackPeaks, float& masterPeak, const float* const* ext, int tap, float* tapOut) {
+                     float* trackPeaks, float& masterPeak, const float* const* ext, int tap, float* tapOut,
+                     const float* masterExt) {
     frames = std::clamp(frames, 0, kMaxBlock);
     std::fill(outL, outL + frames, 0.0f);
     std::fill(outR, outR + frames, 0.0f);
@@ -371,6 +381,10 @@ void Player::process(const Snapshot& s, Transport& t, float* outL, float* outR, 
         if (inside) n = int(std::min<int64_t>(n, t.loopEnd - t.position));
         route(s, t.position, n, ext, done, -1, rb_, outL + done, outR + done, trackPeaks, tap,
               tapOut ? tapOut + done : nullptr, tapOut ? tapOut + kMaxBlock + done : nullptr);
+        if (masterExt) {
+            std::copy(masterExt + done, masterExt + done + n, outL + done);
+            std::copy(masterExt + kMaxBlock + done, masterExt + kMaxBlock + done + n, outR + done);
+        }
         if (s.master != 1.0f)
             for (int i = done; i < done + n; ++i) {
                 outL[i] *= s.master;

@@ -39,6 +39,7 @@ export type DawArrange = {
   _daw_project_send(i: number, ret: number, gain: number, pre: number): void;
   _daw_project_out(i: number, to: number): void;
   _daw_project_master(gain: number): void;
+  _daw_project_master_link?(link: number): void; // optional: engine builds before master plug-ins
   _daw_project_clip(track: number, start: number, length: number, source: number, offset: number, channel: number,
     gain: number, fadeIn: number, fadeOut: number, inShape: number, outShape: number, order: number): void; // shape: 2 equal power, else a bend -1..1
   _daw_project_commit(): void;
@@ -257,6 +258,8 @@ export class Engine {
     if (!m) return;
     this.fill(m, model, media, local, (t) => dbToGain(liveVol.get(t.id) ?? t.volumeDb), livePan, linkOf, liveVol);
     m._daw_project_master(dbToGain(liveVol.get("master") ?? model.master().volumeDb));
+    const masterId = model.masterId();
+    m._daw_project_master_link?.(masterId ? linkOf(masterId) : -1);
     const [num, den] = model.sig();
     m._daw_set_tempo(model.bpm(), num, den);
     m._daw_project_commit();

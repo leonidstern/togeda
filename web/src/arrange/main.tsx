@@ -180,7 +180,7 @@ const outFiles = new Map<string, string | null>(); // drag to the desktop: hash 
 
 const fxPanel = createPluginPanel({
   bridge, model, canEdit, toast,
-  track: () => model.track(st.selectedTrack) ?? null,
+  track: () => (st.selectedTrack === "master" ? model.masterTrack() : model.track(st.selectedTrack)) ?? null,
   user: () => sync.user,
 });
 const ctx: Ctx = {
@@ -1621,7 +1621,8 @@ const selected = () => model.tracks().find((t) => t.id === st.selectedTrack);
 // ---------- Racks (Track View's device groups, model.ts FxRack) ----------
 
 /** The track whose devices Track View shows, when it is open. */
-const fxTrack = () => (st.fx && !st.mixer && !st.detailHidden ? model.track(st.selectedTrack) : undefined);
+const fxTrack = () => (st.fx && !st.mixer && !st.detailHidden
+  ? (st.selectedTrack === "master" ? model.masterTrack() ?? undefined : model.track(st.selectedTrack)) : undefined);
 /** The slots a selection (or one unit) stands for, in chain order: a rack stands for its slots. */
 function fxUnits(t: Track, units: string[]) {
   return t.fx.filter((s) => units.includes(s.key) || (!!s.rack && units.includes(`rack:${s.rack}`)));
@@ -2324,7 +2325,7 @@ bridge.onState = (track, key, plugin, data, params) => fxPanel.saveState(track, 
 bridge.onParam = (track, key, id, v) => {
   fxPanel.saveParam(track, key, id, v);
   // Map mode (Track View racks): a control moved in a Plug-in Window maps to the chosen macro, as in Live.
-  const rack = model.track(track)?.fx.find((s) => s.key === key)?.rack;
+  const rack = model.fxTracks().find((t) => t.id === track)?.fx.find((s) => s.key === key)?.rack;
   if (st.macroMap && rack === st.macroMap.rack && canEdit()) model.mapMacro(track, rack, st.macroMap.n, key, id, v, false);
 };
 let lastBridge = "";

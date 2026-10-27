@@ -323,7 +323,7 @@ function Percent({ value, label, onSet }: { value: number; label: string; onSet:
   );
 }
 
-function Chain({ t }: { t: Track }) {
+export function Chain({ t }: { t: Track }) {
   const { bridge, canEdit, model, fxPanel, act } = useApp();
   const box = useRef<HTMLDivElement>(null);
   const [at, setAt] = useState<{ i: number; x: number } | null>(null); // where a dragged plug-in would go

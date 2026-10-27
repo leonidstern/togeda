@@ -220,6 +220,21 @@ export class Model {
   track(id: string | null): Track | undefined {
     return id ? this.tracks().find((t) => t.id === id) ?? this.returns().find((t) => t.id === id) : undefined;
   }
+  /** The Master as a track for its plug-in chain (only id, name and fx mean anything). */
+  masterTrack(): Track | null {
+    return this.cached("masterTrack", () => {
+      const id = this.masterId();
+      const n = id ? this.node(id) : undefined;
+      if (!id || !n) return [];
+      return [{ id, kind: "return" as const, name: "Master", color: 0, volumeDb: this.master().volumeDb, pan: 0, mute: false,
+        lanes: [], comp: {}, fx: readFx(n.data), racks: readRacks(n.data), sends: {}, out: null, input: null }];
+    })[0] ?? null;
+  }
+  /** Every chain the bridge runs: tracks, returns and the Master. */
+  fxTracks(): Track[] {
+    const m = this.masterTrack();
+    return m ? [...this.allTracks(), m] : this.allTracks();
+  }
   private nodes(kind: Track["kind"]): Track[] {
     return this.tree.roots()
       .filter((n) => n.data.get("kind") === kind && !n.data.get("deleted"))

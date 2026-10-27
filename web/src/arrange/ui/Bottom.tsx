@@ -13,7 +13,7 @@ import { LAUNCH_Q, type SessionClip } from "../session";
 import { Fader, Pan, panLabel, Volume } from "./Controls";
 import { ClipEditor, fadesOf } from "./ClipEditor";
 import { useApp } from "./ctx";
-import { BridgeStatus, TrackView } from "./TrackView";
+import { BridgeStatus, Chain, TrackView } from "./TrackView";
 import { Sends, SendsRoom } from "./Sends";
 import { ScrubField } from "./ScrubField";
 import { RenameField } from "./Headers";
@@ -75,6 +75,8 @@ function Detail() {
   const color = track ? trackColor(track) : "#98989d";
   const tpb = model.ticksPerBar();
   const chain = track && bridge.chains.get(track.id);
+  const masterFx = st.selectedTrack === "master" ? model.masterTrack() : null;
+  const masterChain = masterFx && bridge.chains.get(masterFx.id);
   return (
     <>
       <div className="h-bar flex-none flex items-center gap-3 px-3 border-b border-line bg-head min-w-0">
@@ -104,6 +106,7 @@ function Detail() {
         {view === "track" && (
           <>
             {st.selectedTrack === "master" && <span className="flex items-center gap-[7px] font-medium text-[13px] min-w-0"><span className="size-[9px] rounded-[3px] flex-none bg-[#e5e5e7]" /><span className="truncate">Master</span></span>}
+            {st.selectedTrack === "master" && masterFx && <span className="text-text2 text-[12px] whitespace-nowrap">{masterFx.fx.length} plug-in{masterFx.fx.length === 1 ? "" : "s"}{masterChain ? ` · latency ${((masterChain.latency / 48000) * 1000).toFixed(1)} ms` : ""}</span>}
             {track && <span className="flex items-center gap-[7px] font-medium text-[13px] min-w-0"><span className="size-[9px] rounded-[3px] flex-none" style={{ background: color }} /><span className="truncate">{track.name}</span></span>}
             {track && <span className="text-text2 text-[12px] whitespace-nowrap">{track.fx.length} plug-in{track.fx.length === 1 ? "" : "s"}{chain ? ` · latency ${((chain.latency / 48000) * 1000).toFixed(1)} ms` : ""}</span>}
             <span className="flex-1" />
@@ -122,10 +125,11 @@ function Detail() {
   );
 }
 
-/** The Master's settings: everything plays through it. No plug-ins and no limiter on it in the MVP (export spec). */
+/** The Master's settings and plug-ins: everything plays through it. No limiter on it by default (export spec). */
 function MasterView() {
   const { st, model } = useApp();
   const db = st.liveVol.get("master") ?? model.master().volumeDb;
+  const master = model.masterTrack();
   return (
     <div className="flex-1 min-h-0 flex">
       <div className="w-[264px] flex-none px-3.5 py-3 border-r border-line flex flex-col gap-2.5 overflow-y-auto">
@@ -134,8 +138,9 @@ function MasterView() {
           <span className={label}>Volume</span>
           <span className="flex items-center gap-2"><Volume id="master" db={db} /><span className="w-[60px] flex-none text-right tabular-nums whitespace-nowrap">{fmtDb(db)}</span></span>
         </div>
+        <p className="m-0 text-text2 text-[11px] leading-[1.4]">Every track and return plays through the Master and its plug-ins. Exports have no limiter on it, and plug-ins are not in exports yet.</p>
       </div>
-      <div className={emptyCls}>Every track and return plays through the Master. Exports have no limiter on it.</div>
+      {master ? <Chain t={master} /> : <div className={emptyCls}>Every track and return plays through the Master.</div>}
     </div>
   );
 }
