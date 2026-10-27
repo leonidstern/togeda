@@ -266,6 +266,8 @@ void Bridge::loadState() {
     try {
         const auto st = json::parse(readFile(options_.dataDir / "settings.json"));
         for (const auto& f : st.value("hiddenFormats", json::array())) hiddenFormats_.insert(f.get<std::string>());
+        for (const auto& p : st.value("places", json::array()))
+            places_.push_back({p.value("id", ""), p.value("name", ""), fs::path(p.value("path", ""))});
     } catch (...) {
     }
 }
@@ -278,7 +280,10 @@ void Bridge::saveState() const {
     json a = json::object();
     for (const auto& [k, v] : approvals_) a[k] = v;
     writeFile(options_.dataDir / "approvals.json", a.dump(2));
-    writeFile(options_.dataDir / "settings.json", json{{"hiddenFormats", hiddenFormats_}}.dump(2));
+    json places = json::array();
+    for (const auto& p : places_) places.push_back({{"id", p.id}, {"name", p.name}, {"path", p.path.string()}});
+    writeFile(options_.dataDir / "settings.json",
+              json{{"hiddenFormats", hiddenFormats_}, {"places", places}}.dump(2, ' ', false, json::error_handler_t::replace));
 }
 
 // ---------- Plug-ins ----------
@@ -315,7 +320,9 @@ Host* Bridge::hostFor(const std::string& id) {
 
 // ---------- Connections ----------
 
-void Bridge::send(const Session& s, const json& msg) const { s.conn->sendText(msg.dump()); }
+void Bridge::send(const Session& s, const json& msg) const {
+    s.conn->sendText(msg.dump(-1, ' ', false, json::error_handler_t::replace));  // file names needn't be UTF-8
+}
 
 void Bridge::onOpen(Connection::Ptr c) {
     auto s = std::make_shared<Session>();
@@ -377,6 +384,7 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
         newCode();  // one code, one pairing
         send(s, {{"t", "paired"}, {"id", p.id}, {"token", p.token}});
         send(s, {{"t", "ready"}});
+        send(s, placesMessage());
         if (platform_.changed) platform_.changed();
         return;
     }
@@ -390,6 +398,7 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
             s.name = p.name;
             // The page checks this to know it reached our bridge, not a squatter (critique 9).
             send(s, {{"t", "ready"}, {"mac", hmacHex(p.token, "bridge|" + nonce + "|" + s.nonce)}});
+            send(s, placesMessage());
             if (platform_.changed) platform_.changed();
             return;
         }
@@ -404,6 +413,8 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
         if (platform_.changed) platform_.changed();
         return;
     }
+
+    if (handlePlaces(sp, t, msg)) return;
 
     const std::string track = str(msg, "track", 100);
     if (track.empty()) return fail("bad-request", "missing track");
@@ -479,6 +490,102 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
         return send(s, {{"t", "editor"}, {"track", track}, {"key", key}, {"open", true}});
     }
     fail("unknown");
+}
+
+// ---------- Places ----------
+
+std::string Bridge::addPlace(const fs::path& folder) {
+    std::error_code ec;
+    const fs::path real = fs::canonical(folder, ec);
+    if (ec || !fs::is_directory(real, ec)) return {};
+    for (const auto& p : places_)
+        if (p.path == real) return p.id;
+    std::string name = real.filename().string();
+    if (name.empty()) name = real.string();
+    const std::string id = randomHex(6);
+    places_.push_back({id, name, real});
+    std::sort(places_.begin(), places_.end(), [](const Place& a, const Place& b) { return a.name < b.name; });
+    saveState();
+    sendPlaces();
+    return id;
+}
+
+void Bridge::removePlace(const std::string& id) {
+    const auto n = places_.size();
+    places_.erase(std::remove_if(places_.begin(), places_.end(), [&](const Place& p) { return p.id == id; }), places_.end());
+    if (places_.size() == n) return;
+    saveState();
+    sendPlaces();
+}
+
+json Bridge::placesMessage() const {
+    json list = json::array();
+    for (const auto& p : places_) list.push_back({{"id", p.id}, {"name", p.name}});
+    return {{"t", "places"}, {"list", list}, {"canAdd", bool(platform_.pickFolder)}};
+}
+
+void Bridge::sendPlaces() {
+    const json m = placesMessage();
+    for (const auto& [id, s] : sessions_)
+        if (s->authed) send(*s, m);
+}
+
+// "places", "addPlace", "removePlace", "list" and "read"; false for anything else.
+bool Bridge::handlePlaces(const SessionPtr& sp, const std::string& t, const json& msg) {
+    Session& s = *sp;
+    const auto fail = [&](const std::string& code, const std::string& text) {
+        json e = {{"t", "error"}, {"code", code}, {"for", t}, {"message", text}};
+        if (msg.contains("req") && msg["req"].is_number_integer()) e["req"] = msg["req"];
+        send(s, e);
+        return true;
+    };
+    if (t == "places") return send(s, placesMessage()), true;
+    if (t == "addPlace") {
+        if (!platform_.pickFolder) return fail("unsupported", "This DAW Bridge can't show a folder dialog.");
+        std::weak_ptr<Session> weak = sp;
+        std::weak_ptr<bool> alive = alive_;
+        platform_.pickFolder([this, weak, alive](std::string path) {
+            if (auto a = alive.lock(); !a || !*a) return;
+            json m = placesMessage();
+            if (!path.empty()) {
+                const std::string id = addPlace(path);
+                m = placesMessage();
+                if (!id.empty()) m["added"] = id;
+            }
+            if (auto s = weak.lock()) send(*s, m);  // also answers a cancel
+        });
+        return true;
+    }
+    if (t == "removePlace") return removePlace(str(msg, "place", 40)), true;
+    if (t != "list" && t != "read") return false;
+
+    const std::string id = str(msg, "place", 40), rel = str(msg, "path", 4096);
+    const auto place = std::find_if(places_.begin(), places_.end(), [&](const Place& p) { return p.id == id; });
+    if (place == places_.end()) return fail("no-place", "That folder isn't in DAW Bridge's Places any more.");
+    const fs::path real = resolveInPlace(place->path, rel);
+    if (real.empty()) return fail("not-found", "DAW Bridge can't find that in " + place->name + ".");
+    const json req = msg.value("req", 0);
+
+    if (t == "list") {
+        std::vector<PlaceEntry> entries;
+        if (!listPlace(place->path, real, entries)) return fail("unreadable", "DAW Bridge can't open that folder.");
+        json list = json::array();
+        for (const auto& e : entries) {
+            json j = {{"name", e.name}};
+            if (e.dir) j["dir"] = true;
+            else j["size"] = e.size;
+            list.push_back(std::move(j));
+        }
+        return send(s, {{"t", "listing"}, {"req", req}, {"place", id}, {"path", rel}, {"entries", list}}), true;
+    }
+    // One chunk per request, so a big file never piles up in the socket.
+    const double offset = msg.value("offset", 0.0);
+    std::vector<uint8_t> data;
+    uint64_t size = 0;
+    if (offset < 0 || !readPlaceChunk(real, uint64_t(offset), kPlaceChunk, data, size))
+        return fail("unreadable", "DAW Bridge can't read that file.");
+    return send(s, {{"t", "file"}, {"req", req}, {"offset", uint64_t(offset)}, {"size", size}, {"data", base64Encode(data)}}),
+           true;
 }
 
 void Bridge::applyChain(const SessionPtr& sp, const std::string& track) {

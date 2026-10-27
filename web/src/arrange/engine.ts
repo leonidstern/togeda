@@ -90,6 +90,9 @@ export class Engine {
     this.started = true;
   }
 
+  /** The audio context, once started: the browser panel's preview plays on it, outside the mix. */
+  context(): AudioContext | null { return this.ctx; }
+
   // ---------- Output latency (./latency.ts) ----------
 
   private ctx: AudioContext | null = null;

@@ -1,5 +1,5 @@
 //! REST API (CD-94). Health with a database check, schema migrations from
-//! db/migrations applied at start-up, the audio blob endpoints (blobs.rs),
+//! db/migrations applied at start-up, the audio blob and library endpoints (blobs.rs),
 //! projects, people, share links and versions (projects.rs), and Session
 //! rooms connected to a project (apps.rs).
 
@@ -136,6 +136,7 @@ async fn main() -> std::io::Result<()> {
         .route("/v1/blobs/{hash}/complete", post(blobs::complete))
         .route("/v1/blobs/tokens", post(blobs::download_tokens))
         .route("/v1/blobs/status", post(blobs::status))
+        .route("/v1/library", get(blobs::library))
         .route("/v1/apps/code", post(apps::code))
         .route("/v1/apps/token", post(apps::token))
         .route("/v1/apps/me", get(apps::me).delete(apps::disconnect_me))

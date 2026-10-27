@@ -20,7 +20,7 @@ AGPL code is reading material only.
 | `web/` | Shell: panels and menus (React with React Aria, styled with Tailwind 4; colours in `src/theme.css`), the CanvasKit timeline, sign-in, networking | TypeScript, Vite |
 | `edge/media/` | The only door to R2: token-checked downloads (CD-83), uploads to staging (CD-78), internal routes for media-jobs | TypeScript, Cloudflare Worker |
 | `web/src/media/` | Audio pipeline in the browser: import, upload, cold-open loading, scratch recording | TypeScript |
-| `web/src/arrange/dawproject/` | DAWproject (.dawproject) import: reader, plug-in presets, import report; stretched clips render with Signalsmith Stretch (MIT, vendored in `engine/third_party/signalsmith`) | TypeScript, C++ |
+| `web/src/arrange/dawproject/` | DAWproject (.dawproject) import and export: reader, writer, plug-in presets, import report; stretched clips render with Signalsmith Stretch (MIT, vendored in `engine/third_party/signalsmith`) | TypeScript, C++ |
 | `db/migrations/` | Postgres schema, in schema `daw` | SQL |
 | `deploy/` | Staging setup and Railway service configs | |
 
@@ -82,7 +82,7 @@ RELAY_BIN=services/target/debug/relay node web/scripts/sync-e2e.mjs http://local
 # with MEDIA_JOBS_BIN, DAW_MEDIA and MEDIA_TOKEN_SECRET also upload and scratch recording
 RELAY_BIN=services/target/debug/relay node web/scripts/arrange-e2e.mjs http://localhost:4173/
 
-# DAWproject import: the reader on its own, then end to end in the app
+# DAWproject import and export: reader and writer on their own, then end to end in the app
 # (a stretched clip rendered by media.wasm, a second browser, one undo)
 cd web && node scripts/dawproject-test.mjs
 RELAY_BIN=services/target/debug/relay node web/scripts/dawproject-e2e.mjs http://localhost:4173/

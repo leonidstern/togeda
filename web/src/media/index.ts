@@ -216,16 +216,17 @@ export class MediaPipeline extends EventTarget {
   private async queueUpload(hash: string, name: string, size: number): Promise<void> {
     await idb("pending", "readwrite", (s) => s.put({ project: this.opts.project, name, size }, hash));
     this.set(hash, { state: "local" });
-    void this.upload(hash, size);
+    void this.upload(hash, size, name);
   }
 
   private uploading = new Set<string>();
 
-  private async upload(hash: string, size: number): Promise<void> {
+  // The name goes into the uploader's library (My Library in the browser panel).
+  private async upload(hash: string, size: number, name?: string): Promise<void> {
     if (this.uploading.has(hash) || !navigator.onLine) return;
     this.uploading.add(hash);
     try {
-      const check = await this.api("/v1/blobs/check", { project: this.opts.project, files: [{ hash, size }] }, blobCheckReply);
+      const check = await this.api("/v1/blobs/check", { project: this.opts.project, files: [{ hash, size, name }] }, blobCheckReply);
       const a = check.files[hash];
       if (a.action === "refused") {
         this.set(hash, { state: a.reason === "invalid" ? "invalid" : "failed", error: a.reason });
@@ -254,9 +255,30 @@ export class MediaPipeline extends EventTarget {
   async resumePending(): Promise<void> {
     const keys = await idb<IDBValidKey[]>("pending", "readonly", (s) => s.getAllKeys());
     for (const k of keys) {
-      const p = await idb<{ project: string; size: number } | undefined>("pending", "readonly", (s) => s.get(k));
-      if (p?.project === this.opts.project) void this.upload(String(k), p.size);
+      const p = await idb<{ project: string; size: number; name?: string } | undefined>("pending", "readonly", (s) => s.get(k));
+      if (p?.project === this.opts.project) void this.upload(String(k), p.size, p.name);
     }
+  }
+
+  /**
+   * Brings a verified file from another of the user's projects into this one
+   * (My Library): the check answers `have`, so nothing uploads, and this
+   * project may then download it (CD-80). False if the server refused.
+   */
+  async adopt(hash: string, size: number): Promise<boolean> {
+    const r = await this.api("/v1/blobs/check", { project: this.opts.project, files: [{ hash, size }] }, blobCheckReply);
+    if (r.files[hash]?.action !== "have") return false;
+    this.tokens.delete(hash);
+    this.set(hash, { state: "ready" });
+    return true;
+  }
+
+  /** The file as it came in (Save to Computer): this browser's copy, else the server's. */
+  async original(hash: string): Promise<Blob | null> {
+    const local = this.memory.get(hash) ?? (await this.call<Blob | null>({ op: "original", hash }).catch(() => null));
+    if (local) return local;
+    const res = await this.download(hash, "").catch(() => null);
+    return res ? res.blob() : null;
   }
 
   /** A BLOB frame from the relay: media-jobs finished with a hash. */

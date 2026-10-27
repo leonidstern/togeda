@@ -19,6 +19,18 @@ const PORT = 47911;
 const ORIGIN = "http://localhost:5173";
 const CODE = "424242";
 const data = fs.mkdtempSync(path.join(os.tmpdir(), "bridge-e2e-"));
+// Places: a folder "Add Folder…" picks, with a sample, a subfolder, things
+// that must not show, and a secret next to it that must stay out of reach.
+const samples = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "bridge-places-")), "Samples");
+fs.mkdirSync(samples);
+const wav = crypto.randomBytes(9 << 20);  // bigger than one chunk
+fs.writeFileSync(path.join(samples, "kick.wav"), wav);
+fs.mkdirSync(path.join(samples, "Loops"));
+fs.writeFileSync(path.join(samples, "Loops", "bass 92.aif"), Buffer.alloc(100));
+fs.writeFileSync(path.join(samples, "notes.txt"), "not audio");
+fs.writeFileSync(path.join(samples, ".hidden.wav"), "hidden");
+fs.writeFileSync(path.join(path.dirname(samples), "secret.wav"), "outside");
+fs.symlinkSync(path.dirname(samples), path.join(samples, "up"));
 
 let failures = 0;
 const ok = (cond, what) => {
@@ -161,7 +173,7 @@ function checkAligned(got, pos, sig, gain, upTo, what) {
 
 const proc = spawn(bin, [], {
   env: { ...process.env, DAW_BRIDGE_DATA: data, DAW_BRIDGE_PORT: String(PORT), DAW_BRIDGE_CODE: CODE,
-    DAW_BRIDGE_APPROVE: "1", DAW_BRIDGE_FORMATS: formats,
+    DAW_BRIDGE_APPROVE: "1", DAW_BRIDGE_FORMATS: formats, DAW_BRIDGE_PICK: samples,
     // CLAP left out of the DAW's list (the window's checkboxes): a project that uses one still loads it.
     DAW_BRIDGE_HIDE: formats.includes("clap") ? "CLAP" : "" },
   stdio: ["ignore", "pipe", "inherit"],
@@ -418,6 +430,39 @@ try {
     const p4 = await b.next((m) => (m.t === "params" && m.track === "c4") || m.t === "error");
     ok(p4.list?.[0]?.text === "0.250 s", `CLAP state loads into a new instance (${p4.list?.[0]?.text})`);
   }
+
+  // Places: a folder picked in the bridge; only its folders and audio files.
+  b.send({ t: "addPlace" });
+  const places = await b.next((m) => (m.t === "places" && m.added) || m.t === "error");
+  const place = places.added;
+  ok(places.list?.length === 1 && places.list[0].id === place && places.canAdd === true && !JSON.stringify(places).includes(samples),
+    "Add Folder adds the picked folder, by name only");
+  b.send({ t: "list", req: 1, place, path: "" });
+  const listing = await b.next((m) => m.req === 1);
+  const names = (listing.entries ?? []).map((e) => e.name).join(",");
+  ok(names === "Loops,kick.wav" && listing.entries[1].size === wav.length, `lists subfolders and audio files only, no links out (${names})`);
+  b.send({ t: "list", req: 2, place, path: "Loops" });
+  ok((await b.next((m) => m.req === 2)).entries?.[0]?.name === "bass 92.aif", "lists a subfolder");
+  const chunks = [];
+  for (let offset = 0; offset < wav.length;) {
+    b.send({ t: "read", req: 3, place, path: "kick.wav", offset });
+    const f = await b.next((m) => m.req === 3 && m.offset === offset);
+    if (f.t !== "file") break;
+    chunks.push(Buffer.from(f.data, "base64"));
+    offset += chunks.at(-1).length;
+  }
+  ok(Buffer.concat(chunks).equals(wav) && chunks.length === 3, `reads a file in chunks (${chunks.length})`);
+  const refused = [];
+  let req = 10;
+  for (const p of ["../secret.wav", "up/secret.wav", "/etc/passwd", ".hidden.wav", "notes.txt", "Loops/../../secret.wav"]) {
+    b.send({ t: "read", req: ++req, place, path: p, offset: 0 });
+    if ((await b.next((m) => m.req === req)).t === "error") refused.push(p);
+  }
+  ok(refused.length === 6, `nothing outside the folder or not audio is read (refused ${refused.length} of 6)`);
+  b.send({ t: "read", req: 20, place: "nope", path: "kick.wav" });
+  ok((await b.next((m) => m.req === 20)).code === "no-place", "an unknown place is refused");
+  b.send({ t: "removePlace", place });
+  ok((await b.next((m) => m.t === "places" && !m.list.length)).list.length === 0, "Remove from Places forgets it");
 
   // A stranger with a made-up pairing.
   const c = await connect();

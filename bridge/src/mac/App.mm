@@ -94,6 +94,7 @@ std::string host(const std::string& origin) {
         [weakSelf queueApproval:r answer:std::move(answer)];
     };
     p.changed = [weakSelf] { [weakSelf refresh]; };
+    p.pickFolder = [weakSelf](std::function<void(std::string)> done) { [weakSelf pickFolder:std::move(done)]; };
     _bridge = std::make_unique<Bridge>(o, p);
     _bridge->addHost(makeAuHost());
     _bridge->addHost(makeVst3Host(o.dataDir, {}));
@@ -364,6 +365,23 @@ std::string host(const std::string& origin) {
         }
         [s checkTrust];
       });
+    });
+}
+
+// "Add Folder…" in a page's Places: the folder is picked here, never by the page.
+- (void)pickFolder:(std::function<void(std::string)>)done {
+    auto answer = std::make_shared<std::function<void(std::string)>>(std::move(done));
+    dispatch_async(dispatch_get_main_queue(), ^{
+      NSOpenPanel* panel = [NSOpenPanel openPanel];
+      panel.canChooseDirectories = YES;
+      panel.canChooseFiles = NO;
+      panel.allowsMultipleSelection = NO;
+      panel.prompt = @"Add to Places";
+      panel.message = @"Choose a folder of samples or stems. Browsers paired with DAW Bridge can list and read "
+                      @"the audio files in it.";
+      [NSApp activateIgnoringOtherApps:YES];
+      const bool ok = [panel runModal] == NSModalResponseOK && panel.URL.path;
+      (*answer)(ok ? std::string(panel.URL.path.UTF8String) : std::string());
     });
 }
 
