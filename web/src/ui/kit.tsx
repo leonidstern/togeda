@@ -35,7 +35,7 @@ export function Push({ primary, danger, small, wide, className, children, ...p }
   return <Button {...p} className={cx(pushClass({ primary, danger, small, wide }), className)}>{lbl(children)}</Button>;
 }
 
-export const toolClass = "h-ctl min-w-8 border-0 rounded-md bg-transparent text-text px-2 inline-flex items-center justify-center gap-1 whitespace-nowrap hover:bg-white/8";
+export const toolClass = "h-ctl min-w-8 flex-none border-0 rounded-md bg-transparent text-text px-2 inline-flex items-center justify-center gap-1 whitespace-nowrap hover:bg-white/8";
 
 /** Borderless toolbar button. */
 export function Tool({ className, children, ...p }: ButtonProps & { className?: string }) {
@@ -89,7 +89,7 @@ export const sheetH3 = "m-0 mb-1.5 text-[11px] font-semibold text-text2";
 /** Help tag shown on hover or keyboard focus (in place of a title attribute). */
 export function Tip({ text, children }: { text: string; children: ReactElement }) {
   return (
-    <TooltipTrigger delay={700} closeDelay={0}>
+    <TooltipTrigger delay={450} closeDelay={0}>
       {children}
       <Tooltip offset={6} className="z-50 max-w-64 rounded-[5px] bg-[#3a3a3c] text-text text-[11px] px-2 py-1 shadow-[0_4px_14px_rgba(0,0,0,0.5),inset_0_0_0_0.5px_rgba(255,255,255,0.12)] pointer-events-none">
         {text}

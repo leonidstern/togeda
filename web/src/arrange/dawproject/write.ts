@@ -157,7 +157,7 @@ function automationPoints(model: Model): Map<string, LanePts> {
 
 /** The lanes of one node that play (Read, with points): target, meta and points. */
 function lanesOf(model: Model, nodeId: string, all: Map<string, LanePts>): { target: string; meta: LaneMeta; pts: LanePts }[] {
-  const node = model.tree.getNodeByID(nodeId as `${number}@${number}`);
+  const node = model.node(nodeId);
   if (!node) return [];
   const out: { target: string; meta: LaneMeta; pts: LanePts }[] = [];
   for (const k of node.data.keys()) {

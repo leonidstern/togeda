@@ -60,7 +60,7 @@ async function open(user) {
   const page = await ctx.newPage();
   page.on("pageerror", (e) => { failed++; console.log(`[${user}] error`, e.message); });
   page.on("console", (m) => { if (m.type() === "error") console.log(`[${user}] console`, m.text()); });
-  await page.goto(`${APP}arrange.html?project=${project}&dev_user=${user}&relay=${RELAY_URL}`);
+  await page.goto(`${APP}arrange.html?project=${project}&dev_user=${user}&relay=${RELAY_URL}&record=1`);
   try {
     await page.waitForFunction(() => window.__arrange?.status().text === "Saved", null, { timeout: 20000 });
   } catch (e) {

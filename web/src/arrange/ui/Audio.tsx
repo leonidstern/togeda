@@ -9,6 +9,7 @@ import { cx, Seg, segItem, segOn, Tip, toolClass } from "../../ui/kit";
 import { Icon } from "../../ui/Icon";
 import { ENGINE_RATE, HIGH_LATENCY_MS } from "../latency";
 import { useApp } from "./ctx";
+import { RECORDING } from "../features";
 
 const khz = (r: number) => `${(r / 1000).toFixed(r % 1000 ? 1 : 0)} kHz`;
 
@@ -72,9 +73,9 @@ function AudioBody() {
           Set the device to 48 kHz (on a Mac: Audio MIDI Setup), then reload.
         </p>
       )}
-      <p className="m-0 text-text2 text-[12px] border-t border-white/10 pt-2.5">
+      {RECORDING && <p className="m-0 text-text2 text-[12px] border-t border-white/10 pt-2.5">
         Recording: to hear yourself without delay, use your audio interface's direct monitoring. Takes are moved back by the latency automatically.
-      </p>
+      </p>}
     </>
   );
 }

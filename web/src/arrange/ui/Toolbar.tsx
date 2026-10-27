@@ -3,14 +3,17 @@
 // Export and Import. The position text and the playing state are written
 // by the frame loop in main.ts (#position, #play.on), not by React.
 
-import { useRef, useState } from "react";
+import { useRef } from "react";
 import { Button, ToggleButton } from "react-aria-components";
 import { useSignal } from "../../ui/store";
 import { Avatar, cx, Push, Seg, Tip, Tool, ToolToggle } from "../../ui/kit";
 import { Icon } from "../../ui/Icon";
 import { PEOPLE } from "../../palette";
+import { keyLabel } from "../keys";
 import { useApp } from "./ctx";
+import { ScrubField } from "./ScrubField";
 import { AudioMenu } from "./Audio";
+import { RECORDING } from "../features";
 
 const segBtn = "w-9 h-seg border-0 rounded-[5px] text-text flex items-center justify-center";
 
@@ -22,11 +25,11 @@ export function Toolbar() {
   const file = useRef<HTMLInputElement>(null);
   const people: [string, { user: string; colorIdx: number }][] = [[sync.me, { user: sync.user, colorIdx: sync.colorIdx() }], ...app.others()];
   return (
-    <header id="toolbar" className="h-[52px] flex-none flex items-center gap-3 px-3 bg-toolbar border-b border-line shadow-[inset_0_-1px_0_rgba(255,255,255,0.04)]">
+    <header id="toolbar" className="h-[52px] flex-none flex items-center gap-2 min-[1360px]:gap-3 px-3 bg-toolbar border-b border-line shadow-[inset_0_-1px_0_rgba(255,255,255,0.04)]">
       <Tool id="sidebar-toggle" aria-label="Show or hide the sidebar" className="!text-text2" onPress={act.toggleSidebar}>
         <Icon name="sidebar" size={20} />
       </Tool>
-      <div className="title flex flex-col w-40 leading-[1.2]">
+      <div className="title flex flex-col w-40 min-w-12 shrink leading-[1.2]">
         <span id="project-name" className="font-semibold whitespace-nowrap overflow-hidden text-ellipsis">{app.projectName()}</span>
         <SyncStatus />
       </div>
@@ -37,11 +40,11 @@ export function Toolbar() {
         <Tip text="Stop"><Button id="stop" aria-label="Stop" className={segBtn} onPress={act.stop}>
           <Icon name="stop" />
         </Button></Tip>
-        <Tip text="Record a take on the armed track"><Button id="record" aria-label="Record a take on the armed track" isDisabled={!app.canEdit() || rec.saving}
+        {RECORDING && <Tip text="Record a take on the armed track, or on a new track (R)"><Button id="record" aria-label="Record a take on the armed track, or on a new track" isDisabled={!app.canEdit() || rec.saving}
           className={cx(segBtn, rec.on ? "on bg-red [&_svg]:fill-white [&_svg]:animate-[rec-blink_1s_steps(2)_infinite] motion-reduce:[&_svg]:animate-none" : "[&_svg]:fill-red")}
           onPress={act.record}>
           <Icon name="record" />
-        </Button></Tip>
+        </Button></Tip>}
       </Seg>
       <Seg role="group" aria-label="Loop">
         <Tip text="Loop (L)"><ToggleButton id="loop" aria-label="Loop (L)" isSelected={st.loop.on} onChange={act.toggleLoop}
@@ -73,14 +76,14 @@ export function Toolbar() {
         {people.length > 5 && <span className="avatar -ml-1.5 size-6 rounded-full grid place-items-center text-[11px] font-semibold bg-ctl text-white border-2 border-toolbar">+{people.length - 5}</span>}
       </span>
       <AudioMenu />
-      <Tip text="Track View: the selected track and its plug-ins (Shift+Tab)"><ToolToggle id="fx-toggle" isSelected={st.fx && !st.mixer} onChange={act.toggleFx}>Plug-ins</ToolToggle></Tip>
-      <Tip text="Mixer (Alt+M)"><ToolToggle id="mixer-toggle" isSelected={st.mixer} onChange={act.toggleMixer}>Mixer</ToolToggle></Tip>
+      <Tip text={`Track View: the selected track and its plug-ins (${keyLabel("Shift+Tab")})`}><ToolToggle id="fx-toggle" isSelected={st.fx && !st.mixer} onChange={act.toggleFx}>Plug-ins</ToolToggle></Tip>
+      <Tip text={`Mixer (${keyLabel("Alt+M")})`}><ToolToggle id="mixer-toggle" isSelected={st.mixer} onChange={act.toggleMixer}>Mixer</ToolToggle></Tip>
       {collab && <>
         {!collab.preview && <Tip text="Comments (C to add one)"><ToolToggle id="comments-toggle" isSelected={collab.panel === "comments"} onChange={() => collab.togglePanel("comments")}>Comments</ToolToggle></Tip>}
-        <Tip text="Version history (Alt+H)"><ToolToggle id="history-toggle" isSelected={collab.panel === "history"} onChange={() => collab.togglePanel("history")}>History</ToolToggle></Tip>
+        <Tip text={`Version history (${keyLabel("Alt+H")})`}><ToolToggle id="history-toggle" isSelected={collab.panel === "history"} onChange={() => collab.togglePanel("history")}>History</ToolToggle></Tip>
         {!collab.preview && <Push id="share" primary onPress={() => collab.openShare()}>Share</Push>}
       </>}
-      <Tip text="Export (Shift+Cmd+E)"><Push id="export" onPress={act.exportDialog}>Export…</Push></Tip>
+      <Tip text={`Export (${keyLabel("Shift+Mod+E")})`}><Push id="export" onPress={act.exportDialog}>Export…</Push></Tip>
       <Tip text="Audio files, or a whole song from another DAW as a .dawproject file"><Push id="import" onPress={() => file.current?.click()}>Import…</Push></Tip>
       <input ref={file} id="file" type="file" accept="audio/*,.wav,.aif,.aiff,.flac,.mp3,.ogg,.m4a,.dawproject" multiple hidden
         onChange={(e) => { act.importFiles(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
@@ -99,20 +102,11 @@ function SyncStatus() {
   );
 }
 
-/** Tempo field: shows the project tempo unless it is being typed in. */
+/** Tempo field: type it, drag it, wheel it or arrow it (C1). */
 function Tempo() {
   const { model, act } = useApp();
-  const [typing, setTyping] = useState<string | null>(null);
-  const shown = typing ?? model.bpm().toFixed(2);
   return (
-    <input id="bpm" aria-label="Tempo in BPM" inputMode="decimal" value={shown}
-      className="w-[54px] border-0 bg-transparent text-text font-semibold text-[13px] text-right outline-none"
-      onFocus={() => setTyping(model.bpm().toFixed(2))}
-      onChange={(e) => setTyping(e.target.value)}
-      onBlur={() => { if (typing !== null && typing !== model.bpm().toFixed(2)) act.setTempo(Number(typing)); setTyping(null); }}
-      onKeyDown={(e) => {
-        if (e.key === "Enter") (e.target as HTMLInputElement).blur();
-        if (e.key === "Escape") { setTyping(model.bpm().toFixed(2)); queueMicrotask(() => (e.target as HTMLInputElement).blur()); }
-      }} />
+    <ScrubField id="bpm" label="Tempo in BPM" value={model.bpm()} digits={2} min={20} max={999} step={1} fine={0.01}
+      className="w-[54px] border-0 bg-transparent text-text font-semibold text-[13px] text-right outline-none" onSet={(v) => void act.setTempo(v)} />
   );
 }

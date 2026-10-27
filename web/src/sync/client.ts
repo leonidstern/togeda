@@ -20,6 +20,7 @@ export type SyncOptions = {
 };
 
 export type NetState = "connecting" | "online" | "offline";
+export type Changes = { doc: boolean; presence: boolean; status: boolean };
 
 export interface SyncClient<P extends { colorIdx: number }> {
   doc: LoroDoc;
@@ -40,8 +41,12 @@ export interface SyncClient<P extends { colorIdx: number }> {
   statusText(): string;
   /** "saved", "online" (unsaved changes), "connecting", "offline" or "problem". */
   statusState(): string;
-  /** Called (at most once per animation frame) after any doc, presence or status change. */
-  onChange(cb: () => void): void;
+  /**
+   * Called after any doc, presence or status change (batched, right after the
+   * current task); `what` says what changed: the doc, presence, or only the
+   * connection and save status.
+   */
+  onChange(cb: (what: Changes) => void): void;
   /** media-jobs finished with a blob (BLOB frame JSON, for MediaPipeline.onBlobFrame). */
   onBlob(cb: (json: string) => void): void;
   /** Headers for the REST api: X-Dev-User in dev, else a fresh Supabase bearer token. */
@@ -111,37 +116,49 @@ export async function openProject<P extends { colorIdx: number }>(
   const me = meta.peer as `${number}`;
   const loadMs = performance.now() - t0;
 
-  // One write queue keeps IndexedDB order equal to commit order.
+  // One write queue keeps IndexedDB order equal to commit order. Commits that
+  // arrive while a write runs go into the next transaction together, so a
+  // burst of edits is on disk (and sent) within a few writes.
   let writeChain: Promise<void> = Promise.resolve();
+  let queued: { e: LogEntry; ok: () => void }[] = [];
+  async function flush() {
+    const batch = queued;
+    queued = [];
+    logCount += batch.length;
+    if (logCount > 500) {
+      const tx = idb.transaction(["kv", "log"], "readwrite");
+      tx.objectStore("kv").put(doc.export({ mode: "snapshot" }), "snap");
+      tx.objectStore("log").clear();
+      putMeta(tx);
+      logCount = 0;
+      await done(tx);
+    } else {
+      const tx = idb.transaction("log", "readwrite");
+      for (const { e } of batch) tx.objectStore("log").add(e);
+      await done(tx);
+    }
+    for (const { ok } of batch) ok();
+  }
   function persist(u: Uint8Array, own: number | null): Promise<void> {
-    writeChain = writeChain.then(async () => {
-      logCount++;
-      if (logCount > 500) {
-        const tx = idb.transaction(["kv", "log"], "readwrite");
-        tx.objectStore("kv").put(doc.export({ mode: "snapshot" }), "snap");
-        tx.objectStore("log").clear();
-        putMeta(tx);
-        logCount = 0;
-        await done(tx);
-      } else {
-        const tx = idb.transaction("log", "readwrite");
-        tx.objectStore("log").add({ u, own } satisfies LogEntry);
-        await done(tx);
-      }
+    return new Promise((ok) => {
+      queued.push({ e: { u, own }, ok });
+      if (queued.length === 1) writeChain = writeChain.then(flush);
     });
-    return writeChain;
   }
   const ownCounter = () => doc.oplogVersion().get(me) ?? 0;
   const undo = new UndoManager(doc, { maxUndoSteps: 200, mergeInterval: 0 });
 
   // ---------- Change notification ----------
-  const listeners: (() => void)[] = [];
+  const listeners: ((what: Changes) => void)[] = [];
   const blobListeners: ((json: string) => void)[] = [];
-  let rafPending = false;
-  function changed() {
-    if (rafPending) return;
-    rafPending = true;
-    requestAnimationFrame(() => { rafPending = false; for (const cb of listeners) cb(); });
+  // Not tied to animation frames: the page draws on its own frame, and a
+  // hidden tab gets none, but its engine must still hear collaborators' edits.
+  let what: Changes | null = null;
+  function changed(kind: keyof Changes = "status") {
+    const first = !what;
+    what ??= { doc: false, presence: false, status: false };
+    what[kind] = true;
+    if (first) queueMicrotask(() => { const w = what!; what = null; for (const cb of listeners) cb(w); });
   }
 
   // ---------- Presence (CD-44 to CD-48) ----------
@@ -165,7 +182,7 @@ export async function openProject<P extends { colorIdx: number }>(
     setInterval(() => presence.set(me, local), 10_000); // heartbeat
     presence.subscribeLocalUpdates((bytes) => send(PRESENCE, 0, bytes));
   }
-  presence.subscribe(() => changed());
+  presence.subscribe(() => changed("presence"));
 
   // ---------- Network (CD-50 to CD-56, CD-65) ----------
   let ws: WebSocket | null = null;
@@ -189,10 +206,11 @@ export async function openProject<P extends { colorIdx: number }>(
   function send(kind: number, s: number, body: Uint8Array) {
     if (ws && joined && ws.readyState === WebSocket.OPEN) ws.send(frame(kind, s, body));
   }
-  function sendOwn(bytes: Uint8Array) {
+  /** `end`: the own counter at the end of `bytes`, which the server's ACK makes durable. */
+  function sendOwn(bytes: Uint8Array, end: number) {
     if (!joined || bytes.length === 0) return;
     seq++;
-    inflight.set(seq, ownCounter());
+    inflight.set(seq, end);
     send(UPDATE, seq, bytes);
   }
 
@@ -252,7 +270,7 @@ export async function openProject<P extends { colorIdx: number }>(
       joined = true; attempt = 0; netState = "online"; syncProblem = "";
       local = { ...local, colorIdx };
       if (withPresence) presence.set(me, local);
-      sendOwn(doc.export({ mode: "update", from: serverVV }));
+      sendOwn(doc.export({ mode: "update", from: serverVV }), ownCounter());
       putMeta(idb.transaction("kv", "readwrite"));
       changed();
     } else if (kind === UPDATE) {
@@ -267,7 +285,7 @@ export async function openProject<P extends { colorIdx: number }>(
       const reason = body[0];
       inflight.delete(s);
       if (reason === R_UNAUTHORIZED) { syncProblem = "No access to this project"; attempt = 5; changed(); }
-      else if (reason === R_MISSING_DEPS) sendOwn(doc.export({ mode: "update", from: VersionVector.decode(body.slice(1)) }));
+      else if (reason === R_MISSING_DEPS) sendOwn(doc.export({ mode: "update", from: VersionVector.decode(body.slice(1)) }), ownCounter());
       else { syncProblem = `Sync problem (${reason})`; changed(); }
     } else if (kind === PRESENCE) {
       presence.apply(body);
@@ -281,10 +299,10 @@ export async function openProject<P extends { colorIdx: number }>(
     const end = ownCounter();
     meta!.pendingEnds.push(end);
     const copy = bytes.slice();
-    persist(copy, end).then(() => sendOwn(copy));
-    changed();
+    persist(copy, end).then(() => sendOwn(copy, end));
+    changed("doc");
   });
-  doc.subscribe(() => changed());
+  doc.subscribe(() => changed("doc"));
 
   const unacked = () => meta!.pendingEnds.filter((e) => e > meta!.ackedOwn).length;
   function statusText(): string {

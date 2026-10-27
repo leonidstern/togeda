@@ -15,6 +15,7 @@ import { Pan, Volume } from "./Controls";
 import { Knob } from "./Knob";
 import { FxPicture } from "./FxPicture";
 import { kindOf, picture, shortName } from "./pluginPicture";
+import { Sends } from "./Sends";
 import { useApp } from "./ctx";
 import { Icon } from "../../ui/Icon";
 
@@ -119,6 +120,10 @@ function TrackProps({ t }: { t: Track }) {
         <span className="flex items-center gap-2"><Volume id={t.id} db={db} /><span className="w-[52px] text-right">{db <= -70 ? "−∞ dB" : `${db.toFixed(1).replace("-", "−")} dB`}</span></span>
         <span className={label}>Pan</span>
         <span className="flex items-center gap-2"><Pan id={t.id} pan={pan} /><span className="flex-1" /><span className="w-[52px] text-right">{fmtPan(pan)}</span></span>
+        {t.kind === "audio" && model.returns().length > 0 && <>
+          <span className={label}>Sends</span>
+          <span className="flex"><Sends t={t} /></span>
+        </>}
         <span className={label}>Mute</span>
         <label className="flex items-center gap-1.5">
           <input type="checkbox" checked={t.mute} disabled={!edit} onChange={() => act.mute(t.id)} className="m-0 accent-accent" />Mute for everyone
