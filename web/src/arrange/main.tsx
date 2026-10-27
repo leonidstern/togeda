@@ -371,7 +371,7 @@ function buildScene(): Scene {
       out.push({
         key, clipId: p.clip.id, row: rowOf.get(t.id)!, s: p.s, e: p.e,
         name: `${p.section.key === "all" ? "" : `${p.section.name} · `}${lane.name}${lane.by ? ` · ${lane.by}` : ""}`,
-        color: trackColor(t), muted: t.mute, pending: missing(p.clip.blob),
+        color: trackColor(t), muted: t.mute || launcher.overridden(t.id), pending: missing(p.clip.blob),
         wave: wave(p.clip, p.s), ring: ring(key), tag: null, editable: false,
       });
     }
@@ -386,7 +386,7 @@ function buildScene(): Scene {
     const s = span.s, e = span.s + model.lengthTicks(c);
     const fades = fadeDraft?.clip === c.id ? fadeDraft.fades : c.blob ? fadesOf(c, media.get(c.blob)?.frames) : null;
     out.push({
-      key: c.id, clipId: c.id, row, s, e, name: c.name, color: trackColor(trackById.get(span.t) ?? t), muted: t.mute,
+      key: c.id, clipId: c.id, row, s, e, name: c.name, color: trackColor(trackById.get(span.t) ?? t), muted: t.mute || launcher.overridden(t.id),
       pending: missing(c.blob), wave: wave(c, s), ring: ring(c.id), tag: tag(c.id),
       dim: !!c.lane, highlights: c.lane ? usedBy.get(c.id) ?? [] : undefined, editable: true, top: !!preview?.has(c.id),
       fade: fades && !c.lane ? { fin: model.framesToTicks(fades[0]), fout: model.framesToTicks(fades[1]), inShape: fades[2], outShape: fades[3],
@@ -639,7 +639,8 @@ function frameLaunches(playing: boolean) {
     launcher.prune(pos - 48000);
     if (launcher.needsMore(pos)) dirtyEngine = true;
   }
-  if (launcher.version !== launchSeen) { launchSeen = launcher.version; applyLoop(); ui.bump(); }
+  // A track the Session took over draws its arrangement clips dimmed, as in Live.
+  if (launcher.version !== launchSeen) { launchSeen = launcher.version; applyLoop(); dirtyPresence = true; ui.bump(); }
   const sum = JSON.stringify(launcher.summary(pos));
   if (sum !== launchSent) { launchSent = sum; sync.setPresence({ launch: JSON.parse(sum) }); }
   if (st.view === "session") showLaunches(launcher, pos);
