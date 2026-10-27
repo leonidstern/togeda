@@ -215,6 +215,21 @@ export class Media {
     return this.added(await this.pipe.importWarped(blob, map, name, onProgress));
   }
 
+  /** My Library: makes a verified file from another project usable here, without uploading (MediaPipeline.adopt). */
+  async adopt(hash: string, size: number, name: string): Promise<boolean> {
+    if (!this.names.has(hash)) this.names.set(hash, name.replace(/\.[^.]+$/, ""));
+    return this.pipe.adopt(hash, size);
+  }
+
+  /** The file as it came in, with its file name (Save to Computer). */
+  async original(hash: string): Promise<{ blob: Blob; name: string } | null> {
+    const [blob, meta] = await Promise.all([this.pipe.original(hash), this.pipe.meta(hash)]);
+    if (!blob) return null;
+    let name = meta?.name || this.names.get(hash) || "Audio";
+    if (!/\.[a-z0-9]{2,5}$/i.test(name)) name += `.${(meta?.format || "flac").toLowerCase()}`;
+    return { blob, name };
+  }
+
   /** A recorded take, already imported by the recorder. */
   added(meta: Meta): Promise<MediaInfo> {
     this.remember(meta);

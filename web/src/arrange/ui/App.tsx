@@ -1,4 +1,4 @@
-// Arrangement window (product-ux.md 2.2): toolbar, sidebar, track headers,
+// Arrangement window (product-ux.md 2.2): toolbar, browser, track headers,
 // the CanvasKit timeline, the comments/history panel and the bottom panel.
 // The canvas element is React's, but main.ts draws into it.
 
@@ -12,7 +12,8 @@ import { ContextMenu } from "./ContextMenu";
 import { AppContext, useApp, type Ctx } from "./ctx";
 import { ExportDialog } from "./ExportDialog";
 import { ImportReportSheet } from "./ImportReport";
-import { Headers, Sidebar } from "./Headers";
+import { Browser } from "./Browser";
+import { Headers } from "./Headers";
 import { Shortcuts } from "./Shortcuts";
 import { Toolbar } from "./Toolbar";
 
@@ -22,7 +23,7 @@ export function App({ ctx, project }: { ctx: Ctx; project: string }) {
       <Toolbar />
       <CollabBanner />
       <div id="middle" className="flex-1 min-h-0 flex">
-        <Sidebar />
+        <Browser />
         <main id="arrangement" className="flex-1 min-w-0 flex relative bg-arrange">
           <Headers />
           <div id="timeline" className="flex-1 min-w-0 relative overflow-hidden">

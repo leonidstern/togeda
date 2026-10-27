@@ -1,6 +1,6 @@
-// Sidebar (project audio) and the track headers left of the timeline
-// (headers left: Leo 2026-10-26 19:04). Rows come from the canvas scene, so
-// headers and lanes line up; the frame loop scrolls #header-rows.
+// The track headers left of the timeline (headers left: Leo 2026-10-26
+// 19:04). Rows come from the canvas scene, so headers and lanes line up; the
+// frame loop scrolls #header-rows. The browser panel is ./Browser.tsx.
 
 import { useRef, useState } from "react";
 import { Button, ToggleButton } from "react-aria-components";
@@ -12,39 +12,6 @@ import type { Track } from "../model";
 import { fmtDb, fmtPan } from "../values";
 import { dbLabel, Pan, panLabel, Volume } from "./Controls";
 import { useApp } from "./ctx";
-
-const hint = "hint text-text3 text-[11px] m-0 px-1 leading-[1.4]";
-
-export function Sidebar() {
-  const { ui, model, media, st, canEdit, act } = useApp();
-  useSignal(ui);
-  const used = new Map<string, string>();
-  for (const c of model.clips()) if (c.blob && !used.has(c.blob)) used.set(c.blob, c.name);
-  for (const f of media.local()) if (!used.has(f.hash)) used.set(f.hash, f.name);
-  return (
-    <aside id="sidebar" hidden={!st.sidebar} className="w-[200px] flex-none bg-side border-r border-line flex flex-col gap-1 p-2.5">
-      <div className="side-head text-text3 text-[11px] font-semibold px-2 pt-1 pb-0.5">Project Audio</div>
-      <div id="audio-list">
-        {used.size === 0 && <p className={hint}>No audio yet.</p>}
-        {[...used.entries()].map(([hash, name]) => {
-          const a = media.get(hash);
-          const secs = a ? a.frames / 48000 : 0;
-          return (
-            <div key={hash} className="file flex items-center gap-[7px] h-[26px] px-2 rounded-md text-[12px] hover:bg-seg" draggable data-blob={hash}
-              title={a ? "Drag onto a track" : "Waiting for audio"} onDragStart={(ev) => ev.dataTransfer.setData("application/x-daw-blob", hash)}>
-              <svg width="14" height="12" viewBox="0 0 14 12" className="stroke" aria-hidden="true" style={{ stroke: a ? "#64d2ff" : "#636366" }}><path d="M1.5 5v2M4 3v6M6.5 1v10M9 3.5v5M11.5 5v2" /></svg>
-              <span className="flex-1 whitespace-nowrap overflow-hidden text-ellipsis">{media.name(hash) || name}</span>
-              <span className="len text-text3 text-[11px]">{a ? `${Math.floor(secs / 60)}:${String(Math.round(secs % 60)).padStart(2, "0")}` : "…"}</span>
-            </div>
-          );
-        })}
-      </div>
-      {canEdit() && model.clips().length === 0 && <Push id="demo" wide onPress={act.loadDemo}>Load Demo Song</Push>}
-      <span className="flex-1" />
-      <p className={hint}>Drag audio files onto a track. Double-click the marker strip to add a section.</p>
-    </aside>
-  );
-}
 
 export function Headers() {
   const app = useApp();
@@ -158,16 +125,21 @@ function TrackRow({ r, t, grab, dragging }: { r: Row; t: Track; grab: Grab; drag
   const app = useApp();
   const { st, act, canEdit } = app;
   const [renamingHere, setRenaming] = useState(false);
+  const [over, setOver] = useState(false); // something from the browser or the desktop is over it
   const renaming = renamingHere || st.renaming === t.id; // also from the header's right-click menu
   const db = st.liveVol.get(t.id) ?? t.volumeDb;
   const pan = st.livePan.get(t.id) ?? t.pan;
   const folded = st.folded.has(t.id);
   return (
-    <div className={cx(th, "border-line select-none", t.mute && "muted", dragging && "opacity-50", st.selectedTrack === t.id ? "selected bg-th-selected" : "bg-head")}
+    <div className={cx(th, "border-line select-none", t.mute && "muted", dragging && "opacity-50", st.selectedTrack === t.id ? "selected bg-th-selected" : "bg-head",
+      over && "shadow-[inset_0_0_0_2px_var(--color-accent)]")}
       data-track={t.id} style={{ top: r.y, height: r.h }}
       onClick={(e) => { if (!(e.target as HTMLElement).closest("button, input, [role=slider]")) act.selectTrack(t.id); }}
       onPointerDown={(e) => grab.down(e, t)}
-      onContextMenu={(e) => { if ((e.target as HTMLElement).closest("input")) return; e.preventDefault(); act.trackMenu(t.id, e.clientX, e.clientY); }}>
+      onContextMenu={(e) => { if ((e.target as HTMLElement).closest("input")) return; e.preventDefault(); act.trackMenu(t.id, e.clientX, e.clientY); }}
+      onDragOver={(e) => { if (canEdit() && e.dataTransfer.types.some((x) => x === "Files" || x.startsWith("application/x-daw-"))) { e.preventDefault(); setOver(true); } }}
+      onDragLeave={() => setOver(false)}
+      onDrop={(e) => { setOver(false); if (app.browse.drop(e.dataTransfer, t.id, null)) e.preventDefault(); }}>
       <div className={strip} style={{ background: app.trackColor(t) }} />
       <div className="body flex-1 min-w-0 px-2 py-1.5 flex flex-col justify-between">
         <div className="flex items-center gap-1">
