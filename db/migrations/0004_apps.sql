@@ -23,3 +23,16 @@ create table app_links (
   used_at     timestamptz not null default now()
 );
 create index app_links_project on app_links (project, created_at desc);
+
+-- A jam the app recorded and uploaded: its tracks go into the project in one
+-- server commit from the relay (NOTIFY jam_import). One import per jam.
+create table jam_imports (
+  id          uuid primary key default gen_random_uuid(),
+  project     uuid not null references projects(id) on delete cascade,
+  "user"      uuid not null references users(id) on delete cascade,
+  started     bigint not null,
+  jam         jsonb not null,
+  state       text not null default 'pending' check (state in ('pending', 'running', 'done', 'failed')),
+  created_at  timestamptz not null default now(),
+  unique (project, started)
+);

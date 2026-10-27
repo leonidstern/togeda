@@ -16,6 +16,13 @@
 //!   and its link token.
 //! - `GET`/`DELETE /v1/apps/me` (`Authorization: App <token>`): the project
 //!   the room is connected to, and its link; disconnect.
+//! - `POST /v1/apps/jam` (App token): the jam the app recorded, after it
+//!   uploaded each track's FLAC with the token (`/v1/blobs/check` and
+//!   `complete` take it as an editor of the project): `{started, rate, bpm,
+//!   bpi, room, tracks: [{name, hash, start, frames}]}`, `start` and `frames`
+//!   at `rate`. The relay puts one audio track per player, with the player's
+//!   clip, into the project in one server commit (NOTIFY jam_import). Sending
+//!   the same jam again (same `started`) changes nothing.
 
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
@@ -35,6 +42,8 @@ type Result<T> = std::result::Result<T, ApiError>;
 /// The apps that can connect. Each has its own address the page returns to.
 const APPS: &[&str] = &["session"];
 const ROOM_MAX: usize = 80;
+const JAM_TRACKS_MAX: usize = 32;
+const TRACK_NAME_MAX: usize = 64;
 
 fn bad(msg: &'static str) -> ApiError {
     ApiError(StatusCode::BAD_REQUEST, msg)
@@ -204,4 +213,98 @@ pub async fn disconnect_me(
         .execute(state.db()?)
         .await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+pub struct JamTrack {
+    name: String,
+    hash: String,
+    start: i64,
+    frames: i64,
+}
+
+#[derive(Deserialize)]
+pub struct JamReq {
+    started: i64,
+    rate: i64,
+    #[serde(default)]
+    bpm: f64,
+    #[serde(default)]
+    bpi: i64,
+    #[serde(default)]
+    room: String,
+    tracks: Vec<JamTrack>,
+}
+
+pub async fn jam(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<JamReq>,
+) -> Result<(StatusCode, Json<Value>)> {
+    let (_, project) = app_project(&state, &headers).await?;
+    let (user, role) = access(&state, &headers, &project).await?;
+    let user = user
+        .filter(|_| role.edits())
+        .ok_or(ApiError(StatusCode::FORBIDDEN, "no access"))?;
+    if req.started <= 0 || !(8000..=192_000).contains(&req.rate) {
+        return Err(bad("bad jam"));
+    }
+    if req.tracks.is_empty() || req.tracks.len() > JAM_TRACKS_MAX {
+        return Err(bad("bad tracks"));
+    }
+    let mut tracks = Vec::with_capacity(req.tracks.len());
+    for t in &req.tracks {
+        if !is_hex(&t.hash, 64) || t.start < 0 || t.frames <= 0 {
+            return Err(bad("bad tracks"));
+        }
+        let name: String = t.name.trim().chars().take(TRACK_NAME_MAX).collect();
+        tracks.push(
+            json!({ "name": if name.is_empty() { "Player".into() } else { name },
+                            "hash": t.hash, "start": t.start, "frames": t.frames }),
+        );
+    }
+    // Every file must be this project's (claimed by /v1/blobs/check).
+    let hashes: Vec<String> = req.tracks.iter().map(|t| t.hash.clone()).collect();
+    let claimed: i64 = sqlx::query_scalar(
+        "select count(distinct hash) from blob_refs
+         where project = $1::uuid and hash in (select decode(h, 'hex') from unnest($2::text[]) h)",
+    )
+    .bind(&project)
+    .bind(&hashes)
+    .fetch_one(state.db()?)
+    .await?;
+    let distinct = hashes
+        .iter()
+        .collect::<std::collections::HashSet<_>>()
+        .len() as i64;
+    if claimed != distinct {
+        return Err(ApiError(StatusCode::CONFLICT, "upload the files first"));
+    }
+    let bpm = if (20.0..=400.0).contains(&req.bpm) {
+        req.bpm
+    } else {
+        0.0
+    };
+    let room: String = req.room.trim().chars().take(ROOM_MAX).collect();
+    let body = json!({ "rate": req.rate, "bpm": bpm, "bpi": req.bpi.clamp(0, 64), "room": room, "tracks": tracks });
+    let db = state.db()?;
+    let fresh = sqlx::query(
+        "insert into jam_imports (project, \"user\", started, jam) values ($1::uuid, $2::uuid, $3, $4::jsonb)
+         on conflict (project, started) do nothing",
+    )
+    .bind(&project)
+    .bind(&user)
+    .bind(req.started)
+    .bind(body.to_string())
+    .execute(db)
+    .await?
+    .rows_affected()
+        == 1;
+    if fresh {
+        sqlx::query("select pg_notify('jam_import', $1)")
+            .bind(&project)
+            .execute(db)
+            .await?;
+    }
+    Ok((StatusCode::ACCEPTED, Json(json!({ "project": project }))))
 }

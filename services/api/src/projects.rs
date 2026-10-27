@@ -79,6 +79,34 @@ pub async fn access(
     if !is_uuid(project) {
         return Err(bad("bad project"));
     }
+    // The Session app's token for a connected room (apps.rs): the user who
+    // connected it, as at most an editor, in that project only.
+    if let Some(token) = headers
+        .get("authorization")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("App "))
+    {
+        let user: Option<String> = sqlx::query_scalar(
+            "update app_links set used_at = now() where hash = $1 and project = $2::uuid
+             returning \"user\"::text",
+        )
+        .bind(link_hash(token))
+        .bind(project)
+        .fetch_optional(db)
+        .await?;
+        let Some(user) = user else {
+            return Err(ApiError(StatusCode::UNAUTHORIZED, "connect the room"));
+        };
+        let role = state
+            .auth
+            .role(db, project, Some(user.as_str()), None)
+            .await
+            .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "database"))?;
+        return match role {
+            Some(r) if r.edits() => Ok((Some(user), Role::Editor)),
+            _ => Err(forbidden("no access")),
+        };
+    }
     let user = user_opt(state, headers).await?;
     let link = headers.get("x-share-link").and_then(|v| v.to_str().ok());
     let role = state

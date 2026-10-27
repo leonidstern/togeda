@@ -139,6 +139,7 @@ async fn main() -> std::io::Result<()> {
         .route("/v1/apps/code", post(apps::code))
         .route("/v1/apps/token", post(apps::token))
         .route("/v1/apps/me", get(apps::me).delete(apps::disconnect_me))
+        .route("/v1/apps/jam", post(apps::jam))
         .route("/v1/me", get(projects::me).patch(projects::patch_me))
         .route("/v1/projects", get(projects::list).post(projects::create))
         .route(

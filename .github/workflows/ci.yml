@@ -192,6 +192,12 @@ jobs:
           RELAY_BIN=../services/target/debug/relay \
           DATABASE_URL=postgres://postgres:postgres@localhost:5432/postgres \
           node scripts/dawproject-e2e.mjs http://localhost:4173/
+          # A jam from the Session app: connect, upload with the app token, import; starts and kills
+          # its own media-jobs and edge.
+          MEDIA_JOBS_BIN=../services/target/debug/media-jobs DAW_MEDIA=../build/daw-media \
+          DATABASE_URL=postgres://postgres:postgres@localhost:5432/postgres \
+          MEDIA_TOKEN_SECRET=ci-media-secret \
+          node scripts/jam-e2e.mjs http://localhost:4173/
           # Sign-in (dev), sharing, comments and versions; uses the api and relay above.
           node scripts/collab-e2e.mjs http://localhost:4173/
       - if: failure()

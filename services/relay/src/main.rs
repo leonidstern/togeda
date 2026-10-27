@@ -171,6 +171,49 @@ async fn blob_events(app: Shared) {
     }
 }
 
+/// The api's `NOTIFY jam_import, '<project id>'`: the Session app uploaded
+/// a jam, and the project's room (loaded for it if need be) imports it. At
+/// start, jams left waiting or half done are imported (one relay node).
+async fn jam_events(app: Shared) {
+    loop {
+        let mut listener = match PgListener::connect_with(&app.db).await {
+            Ok(l) => l,
+            Err(e) => {
+                tracing::error!("jam listener: {e}");
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                continue;
+            }
+        };
+        if let Err(e) = listener.listen("jam_import").await {
+            tracing::error!("listen jam_import: {e}");
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            continue;
+        }
+        let waiting: Vec<String> = sqlx::query_scalar(
+            "update jam_imports set state = 'pending' where state in ('pending', 'running')
+             returning project::text",
+        )
+        .fetch_all(&app.db)
+        .await
+        .unwrap_or_default();
+        for project in waiting {
+            import_jam(&app, &project).await;
+        }
+        while let Ok(n) = listener.recv().await {
+            import_jam(&app, n.payload()).await;
+        }
+    }
+}
+
+async fn import_jam(app: &Shared, project: &str) {
+    match app.room(project, DocKind::Project).await {
+        Ok(room) => {
+            let _ = room.send(RoomMsg::Jam);
+        }
+        Err(e) => tracing::error!(project, "jam room: {e}"),
+    }
+}
+
 async fn run_room(mut room: Room, mut rx: mpsc::UnboundedReceiver<RoomMsg>, app: Shared) {
     let key = room_key(&room.project, room.kind);
     let mut tick = tokio::time::interval(room::TICK);
@@ -367,6 +410,7 @@ async fn main() -> std::io::Result<()> {
     let state = App::new(db, Auth::from_env(), origins);
     tokio::spawn(blob_events(state.clone()));
     tokio::spawn(role_events(state.clone()));
+    tokio::spawn(jam_events(state.clone()));
     let app = app(state).layer(tower_http::trace::TraceLayer::new_for_http());
     common::serve(app, 8080).await
 }
