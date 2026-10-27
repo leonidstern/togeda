@@ -3,7 +3,7 @@
 
 import { useRef, useState, type ReactNode } from "react";
 import { Button } from "react-aria-components";
-import { cx, Push, Seg, Sheet } from "../../ui/kit";
+import { Checkbox, cx, Push, Seg, Sheet } from "../../ui/kit";
 import { writeDawproject } from "../dawproject/write";
 import { download, exportFileName, fmtDb, missingAudio, pack, releaseExport, render, stemNames, stemSkip, type ExportContext, type ExportOptions } from "../export";
 import { RATE } from "../media";
@@ -131,12 +131,12 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
           {tracks.map((t) => {
             const skip = stemSkip(model, t, opts.mode);
             return (
-              <label key={t.id} className={cx("flex items-center gap-2 h-ctl px-2.5 text-[12px]", skip && "text-text3")}>
-                <input type="checkbox" className="m-0 accent-accent" data-track={t.id} checked={!skip && opts.tracks.includes(t.id)} disabled={busy || !!skip}
-                  onChange={(e) => set({ tracks: tracks.filter((x) => (x.id === t.id ? e.target.checked : opts.tracks.includes(x.id))).map((x) => x.id) })} />
+              <Checkbox key={t.id} className={cx("flex gap-2 h-ctl px-2.5 text-[12px]", skip && "text-text3")} data-track={t.id}
+                isSelected={!skip && opts.tracks.includes(t.id)} isDisabled={busy || !!skip}
+                onChange={(on) => set({ tracks: tracks.filter((x) => (x.id === t.id ? on : opts.tracks.includes(x.id))).map((x) => x.id) })}>
                 <span className="n flex-1 whitespace-nowrap overflow-hidden text-ellipsis">{names.get(t.id)}</span>
                 <span className="ch text-text3 text-[11px]">{skip ? `No stem: ${skip}` : channels.get(t.id) === 1 && opts.mode === "mixing" ? "Mono" : "Stereo"}{t.mute ? " · Muted" : ""}</span>
-              </label>
+              </Checkbox>
             );
           })}
         </div>

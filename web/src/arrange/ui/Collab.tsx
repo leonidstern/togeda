@@ -7,7 +7,7 @@ import { ago, homeUrl, signInWithEmail, signInWithGoogle } from "../../account";
 import { personColor } from "../../palette";
 import { ShareDialog } from "../../ShareDialog";
 import { useSignal } from "../../ui/store";
-import { Avatar, cx, fieldClass, Push, pushClass, Sheet, sheetBody, sheetH2, Tip, Tool } from "../../ui/kit";
+import { Avatar, Checkbox, cx, fieldClass, Push, pushClass, Sheet, sheetBody, sheetH2, Tip, Tool } from "../../ui/kit";
 import { RULER_H } from "../canvas";
 import type { Collab, Thread } from "../collab";
 import { useApp } from "./ctx";
@@ -240,9 +240,9 @@ function History({ c }: { c: Collab }) {
       <PanelHead c={c} title="Version History">
         {c.canEditProject() && <Push small data-save-version onPress={() => c.saveVersion()}>Save Version…</Push>}
       </PanelHead>
-      <label className="check flex gap-1.5 items-center px-3 pb-1.5 text-text2 text-[12px]">
-        <input type="checkbox" data-named checked={c.namedOnly} onChange={(e) => c.setNamedOnly(e.target.checked)} /> Named versions only
-      </label>
+      <Checkbox className="check px-3 pb-1.5 text-text2 text-[12px]" data-named="" isSelected={c.namedOnly} onChange={(on) => c.setNamedOnly(on)}>
+        Named versions only
+      </Checkbox>
       <div className={panelBody}>
         {list.map((v) => (
           <div key={v.id} className={cx(card, "version gap-[3px]", v.kind)}>

@@ -6,7 +6,7 @@
 
 import { useRef, useState } from "react";
 import { Button, Menu, MenuItem, MenuTrigger, Popover } from "react-aria-components";
-import { cx, fieldClass, Push } from "../../ui/kit";
+import { Checkbox, cx, fieldClass, Push } from "../../ui/kit";
 import { TRACK } from "../../palette";
 import type { Param, SlotStatus } from "../bridge/client";
 import type { FxSlot, Track } from "../model";
@@ -124,9 +124,7 @@ function TrackProps({ t }: { t: Track }) {
           <span className="flex"><Sends t={t} /></span>
         </>}
         <span className={label}>Mute</span>
-        <label className="flex items-center gap-1.5">
-          <input type="checkbox" checked={t.mute} disabled={!edit} onChange={() => act.mute(t.id)} className="m-0 accent-accent" />Mute for everyone
-        </label>
+        <Checkbox isSelected={t.mute} isDisabled={!edit} onChange={() => act.mute(t.id)}>Mute for everyone</Checkbox>
       </div>
       <span className="flex-1" />
       <p className="m-0 text-[11px] text-text3 leading-[1.4]">{note}</p>

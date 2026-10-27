@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, ApiError, type ProjectInfo } from "./account";
 import { inviteReply, projectInfoReply } from "./replies";
 import { personColor } from "./palette";
-import { Avatar, cx, fieldClass, Push, Sheet, sheetBody, sheetH2, sheetH3 } from "./ui/kit";
+import { Avatar, cx, fieldClass, Push, Select, Sheet, sheetBody, sheetH2, sheetH3 } from "./ui/kit";
 import { askConfirm } from "./ui/ask";
 
 const ROLES = ["editor", "commenter", "viewer"] as const;
@@ -21,11 +21,8 @@ const muted = "text-text2 text-[11px]";
 const note = "text-[11px] text-text3";
 
 function RoleSelect({ name, value, onChange, disabled }: { name: string; value: string; onChange?: (v: string) => void; disabled?: boolean }) {
-  return (
-    <select className={cx(fieldClass, "pr-1")} name={name} value={value} disabled={disabled} onChange={(e) => onChange?.(e.target.value)}>
-      {ROLES.map((r) => <option key={r} value={r}>{ROLE_NAME[r]}</option>)}
-    </select>
-  );
+  return <Select name={name} data-name={name} label="Role" value={value} isDisabled={disabled} onChange={(v) => onChange?.(v)}
+    options={ROLES.map((r) => ({ id: r, label: ROLE_NAME[r] }))} />;
 }
 
 function Person({ color, initial, name, sub, children }: { color: string; initial: string; name: string; sub: string; children: React.ReactNode }) {
@@ -139,10 +136,9 @@ export function ShareDialog({ project, isOpen, onOpenChange, onChange }: {
             <div>
               <h3 className={sheetH3}>Link sharing</h3>
               <div className="flex gap-2 items-center">
-                <select className={cx(fieldClass, "pr-1 flex-1")} name="link" value={link.mode} disabled={!owner}
-                  onChange={(e) => void act(() => api(`/v1/projects/${project}/link`, { method: "PUT", body: { mode: e.target.value }, project }), "Link sharing updated.")}>
-                  {(Object.keys(LINK_NAME) as (keyof typeof LINK_NAME)[]).map((m) => <option key={m} value={m}>{LINK_NAME[m]}</option>)}
-                </select>
+                <Select className="flex-1" name="link" data-name="link" label="Link sharing" value={link.mode} isDisabled={!owner}
+                  onChange={(v) => void act(() => api(`/v1/projects/${project}/link`, { method: "PUT", body: { mode: v }, project }), "Link sharing updated.")}
+                  options={(Object.keys(LINK_NAME) as (keyof typeof LINK_NAME)[]).map((m) => ({ id: m, label: LINK_NAME[m] }))} />
               </div>
               {link.token && <>
                 <div className="linkbox flex gap-2 mt-2">

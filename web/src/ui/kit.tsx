@@ -4,9 +4,11 @@
 
 import type { ReactElement, ReactNode } from "react";
 import {
-  Button, Dialog, Modal, ModalOverlay, ToggleButton, Tooltip, TooltipTrigger,
-  type ButtonProps, type ToggleButtonProps,
+  Button, Checkbox as AriaCheckbox, Dialog, ListBox, ListBoxItem, Modal, ModalOverlay, Popover, Radio as AriaRadio, RadioGroup,
+  Select as AriaSelect, SelectValue, ToggleButton, Tooltip, TooltipTrigger,
+  type ButtonProps, type CheckboxProps, type RadioGroupProps, type RadioProps, type ToggleButtonProps,
 } from "react-aria-components";
+import { Icon } from "./Icon";
 
 // Focus rings show only after Tab or an arrow key, until the next click or
 // tap (theme.css, html[data-kbd]).
@@ -126,3 +128,82 @@ export function Tip({ text, children }: { text: string; children: ReactElement }
     </TooltipTrigger>
   );
 }
+
+// ---------- Menus, pop-up buttons, check boxes (Leo 2026-10-27: our own
+// controls only, never the browser's) ----------
+
+/** A menu's panel and its rows, as in the right-click menus (ContextMenu.tsx). */
+export const menuPop = "min-w-[220px] p-[5px] rounded-lg bg-sheet outline-none shadow-[0_10px_30px_rgba(0,0,0,0.55),inset_0_0_0_1px_rgba(255,255,255,0.1)]";
+export const menuItem = "group flex items-center gap-2 text-text text-[13px] pl-1.5 pr-2.5 py-[3px] rounded outline-none cursor-default "
+  + "data-focused:bg-accent data-focused:text-white data-disabled:text-text3";
+
+export type SelectOption = { id: string; label: string; disabled?: boolean };
+// React Aria keys can't be empty; "" (Master, Mic, no choice) travels as this.
+const NONE = "\u0000";
+
+/** A pop-up button with our own menu, as on the Mac: the value with up-down
+    arrows, the choices in a menu with a check by the current one. `small` is
+    the 18 px mixer size. Extra data-* props go on the button. */
+export function Select({ value, options, onChange, label, prefix, small, invalid, isDisabled, className, ...rest }: {
+  value: string; options: SelectOption[]; onChange: (v: string) => void; label: string;
+  prefix?: ReactNode; small?: boolean; invalid?: boolean; isDisabled?: boolean; className?: string;
+  id?: string; name?: string; [data: `data-${string}`]: string | undefined;
+}) {
+  const key = (v: string) => v || NONE;
+  return (
+    <AriaSelect aria-label={label} selectedKey={key(value)} isDisabled={isDisabled} className={cx("min-w-0", className)}
+      disabledKeys={options.filter((o) => o.disabled).map((o) => key(o.id))}
+      onSelectionChange={(k) => { const v = k === NONE ? "" : String(k); if (v !== value) onChange(v); }}>
+      <Button {...rest} className={cx("popup w-full min-w-0 border-0 inline-flex items-center text-left disabled:opacity-40", raised,
+        small ? "h-[18px] rounded-[4px] gap-1 pl-1 pr-0.5 bg-ctl text-[10px]" : "h-ctl rounded-md gap-1.5 pl-2 pr-1 bg-ctl-raised",
+        invalid ? "text-red shadow-[inset_0_0_0_1px_var(--color-red)]" : "text-text")}>
+        {prefix}
+        <SelectValue className={cx("lbl flex-1 whitespace-nowrap", small ? "min-w-0 overflow-hidden" : "font-semibold")} />
+        <Icon name="updown" className={cx("flex-none text-text2", small && "scale-75")} />
+      </Button>
+      <Popover offset={4} className={cx(menuPop, "min-w-(--trigger-width)")}>
+        <ListBox className="flex flex-col outline-none max-h-[inherit] overflow-auto">
+          {options.map((o) => (
+            <ListBoxItem key={key(o.id)} id={key(o.id)} textValue={o.label} className={menuItem}>
+              {({ isSelected }) => <>
+                <span className="w-3.5 text-center text-[11px]" aria-hidden="true">{isSelected ? "✓" : ""}</span>
+                <span className="flex-1 whitespace-nowrap">{o.label}</span>
+              </>}
+            </ListBoxItem>
+          ))}
+        </ListBox>
+      </Popover>
+    </AriaSelect>
+  );
+}
+
+const box = "size-3.5 flex-none rounded-[4px] grid place-items-center shadow-[inset_0_0_0_1px_rgba(255,255,255,0.18)] bg-ctl "
+  + "group-data-selected:bg-accent group-data-selected:shadow-none group-data-disabled:opacity-40";
+
+/** Check box with its label, as on the Mac. */
+export function Checkbox({ className, children, ...p }: Omit<CheckboxProps, "children" | "className"> & { className?: string; children?: ReactNode;
+  [data: `data-${string}`]: string | undefined }) {
+  return (
+    <AriaCheckbox {...p} className={cx("group inline-flex items-center gap-1.5 cursor-default data-disabled:text-text3", className)}>
+      <span className={box} aria-hidden="true">
+        <svg viewBox="0 0 10 10" className="size-2.5 stroke hidden group-data-selected:block text-white"><path d="M2 5.2 4.2 7.4 8 2.8" /></svg>
+      </span>
+      {children}
+    </AriaCheckbox>
+  );
+}
+
+export { RadioGroup };
+/** Radio button for a RadioGroup; the whole row is the target. */
+export function Radio({ className, children, ...p }: Omit<RadioProps, "children" | "className"> & { className?: string; children?: ReactNode;
+  [data: `data-${string}`]: string | undefined }) {
+  return (
+    <AriaRadio {...p} className={cx("group cursor-default", className)}>
+      <span className="size-3.5 flex-none rounded-full grid place-items-center bg-ctl shadow-[inset_0_0_0_1px_rgba(255,255,255,0.18)] group-data-selected:bg-accent group-data-selected:shadow-none" aria-hidden="true">
+        <span className="size-1.5 rounded-full bg-white hidden group-data-selected:block" />
+      </span>
+      {children}
+    </AriaRadio>
+  );
+}
+export type { RadioGroupProps };

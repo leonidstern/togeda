@@ -12,7 +12,7 @@ import { createRoot } from "react-dom/client";
 import { api, ApiError, displayName, signedIn, signOut, type Me } from "../account";
 import { Bar, SignIn } from "../home/Home";
 import { appCodeReply, createdReply, meReply, projectsReply } from "../replies";
-import { cx, fieldClass, Push } from "../ui/kit";
+import { cx, fieldClass, Push, Radio, RadioGroup } from "../ui/kit";
 
 /** Where each app gets its answer. Only these apps, so no one can borrow the page. */
 const RETURN: Record<string, { name: string; url: string }> = {
@@ -46,27 +46,23 @@ function Connect({ me }: { me: Me }) {
     api("/v1/projects?filter=mine", { schema: projectsReply })
       .then((r) => setProjects(r.projects.filter((p) => p.role === "owner" && !p.trashedAt)), () => {});
   }, []);
-  const row = "flex items-center gap-2.5 rounded-lg bg-side px-3 py-2.5 text-left cursor-pointer has-[:checked]:shadow-[inset_0_0_0_2px_var(--color-accent)]";
+  const row = "flex items-center gap-2.5 rounded-lg bg-side px-3 py-2.5 text-left data-selected:shadow-[inset_0_0_0_2px_var(--color-accent)]";
   return (
     <section id="connect" className="max-w-[420px] mx-auto mt-[6vh] flex flex-col gap-3 text-center">
       <h1 className="m-0 text-[22px] font-bold">Record {room || "this room"}</h1>
       <p className="m-0 text-text2">The jam is recorded into the project you pick. Everyone in the room gets its link to view and export; you can make them editors from Share.</p>
-      <fieldset className="m-0 p-0 border-0 flex flex-col gap-1.5" aria-label="Project">
-        <label className={row}>
-          <input type="radio" name="project" value="new" checked={pick === "new"} onChange={() => setPick("new")} />
-          <span className="flex-1">New project</span>
-        </label>
+      <RadioGroup aria-label="Project" value={pick} onChange={setPick} className="flex flex-col gap-1.5">
+        <Radio value="new" className={row}><span className="flex-1">New project</span></Radio>
         {pick === "new" && (
           <input className={cx(fieldClass, "!h-ctl-lg")} id="new-name" aria-label="New project's name" value={name} maxLength={120}
             onChange={(e) => setName(e.target.value)} />
         )}
         {projects.map((p) => (
-          <label key={p.id} className={row} data-project={p.id}>
-            <input type="radio" name="project" value={p.id} checked={pick === p.id} onChange={() => setPick(p.id)} />
+          <Radio key={p.id} value={p.id} className={row} data-project={p.id}>
             <span className="flex-1 overflow-hidden text-ellipsis whitespace-nowrap">{p.name}</span>
-          </label>
+          </Radio>
         ))}
-      </fieldset>
+      </RadioGroup>
       <Push primary id="connect-go" className="!h-ctl-lg" isDisabled={busy || (pick === "new" && !name.trim())} onPress={async () => {
         setBusy(true);
         try {

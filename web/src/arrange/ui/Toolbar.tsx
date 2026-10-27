@@ -6,7 +6,7 @@
 import { useRef } from "react";
 import { Button, ToggleButton } from "react-aria-components";
 import { useSignal } from "../../ui/store";
-import { Avatar, cx, Push, Seg, Tip, Tool, ToolToggle } from "../../ui/kit";
+import { Avatar, cx, Push, Seg, Select, Tip, Tool, ToolToggle } from "../../ui/kit";
 import { Icon } from "../../ui/Icon";
 import { PEOPLE } from "../../palette";
 import { keyLabel } from "../keys";
@@ -17,6 +17,7 @@ import { fmtBars, parseBars } from "../values";
 import { AudioMenu } from "./Audio";
 import { RECORDING } from "../features";
 
+const SNAP = [["bar", "Bar"], ["2", "1/2"], ["4", "1/4"], ["8", "1/8"], ["16", "1/16"], ["32", "1/32"], ["off", "Off"]].map(([id, label]) => ({ id, label }));
 const segBtn = "w-9 h-seg border-0 rounded-[5px] text-text flex items-center justify-center";
 
 export function Toolbar() {
@@ -65,16 +66,8 @@ export function Toolbar() {
         <span id="sig" className="lbl px-2 font-semibold">{model.sig().join("/")}</span>
       </div>
       {/* A neutral pop-up button as on the Mac: blue is for what is on or selected. */}
-      <label className="popup relative flex items-center gap-1.5 h-ctl rounded-md bg-ctl-raised pl-2 pr-1 shadow-[0_0.5px_1px_rgba(0,0,0,0.4),inset_0_0.5px_0_rgba(255,255,255,0.1)]">
-        <span className="lbl text-text2 max-[1359px]:hidden">Snap</span>
-        <select id="snap" aria-label="Snap value" value={st.snap} onChange={(e) => act.setSnap(e.target.value)}
-          className="cap appearance-none border-0 bg-transparent text-text font-semibold h-5 pl-0.5 pr-5">
-          <option value="bar">Bar</option><option value="2">1/2</option><option value="4">1/4</option>
-          <option value="8">1/8</option><option value="16">1/16</option><option value="32">1/32</option>
-          <option value="off">Off</option>
-        </select>
-        <Icon name="updown" className="absolute right-1.5 top-1/2 -translate-y-1/2 pointer-events-none text-text2" />
-      </label>
+      <Select id="snap" className="flex-none" label="Snap value" value={st.snap} onChange={act.setSnap} options={SNAP}
+        prefix={<span className="lbl text-text2 max-[1359px]:hidden">Snap</span>} />
       <span className="flex-1" />
       <span id="people" className="flex items-center">
         {people.slice(0, 5).map(([k, p], i) => (

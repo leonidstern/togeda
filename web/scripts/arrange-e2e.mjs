@@ -74,6 +74,11 @@ const scene = (p) => p.page.evaluate(() => {
   return { clips: s.clips.map((c) => ({ key: c.key, name: c.name, row: c.row, s: c.s, e: c.e, pending: c.pending, editable: c.editable })),
     rows: s.rows.map((r) => ({ key: r.key, kind: r.kind, y: r.y, h: r.h })), cursors: s.cursors, others: s.others };
 });
+// Our pop-up buttons (ui/kit.tsx Select): open the menu, pick by its label.
+const pick = async (page, trigger, label) => {
+  await page.click(trigger);
+  await page.getByRole("option", { name: label, exact: true }).click();
+};
 const until = async (p, fn, arg, ms = 8000) => {
   try { await p.page.waitForFunction(fn, arg, { timeout: ms }); return true; } catch { return false; }
 };
@@ -225,12 +230,14 @@ await A.page.click("#mixer-toggle");
 // services, a new track records the Drums' output as a stereo take.
 await A.page.click("#mixer-toggle");
 const bassT = await A.page.evaluate(() => __arrange.model.tracks().find((t) => t.name === "Bass").id);
-await A.page.selectOption(`[data-audio-to="${bassT}"]`, drums);
+await pick(A.page, `[data-audio-to="${bassT}"]`, "Drums");
 const routed = await until(B, ([b, d]) => __arrange.model.routes().get(b)?.to === d, [bassT, drums], 15000);
 ok("A routes Bass into Drums; B gets it", routed);
 const tag = await until(B, (b) => document.querySelector(`[data-to-tag="${b}"]`)?.textContent?.includes("Drums"), bassT, 5000);
 ok("B's Bass header shows → Drums", tag);
-const reverseOff = await A.page.evaluate(([b, d]) => document.querySelector(`[data-audio-to="${d}"] option[value="${b}"]`)?.disabled, [bassT, drums]);
+await A.page.click(`[data-audio-to="${drums}"]`);
+const reverseOff = await A.page.getByRole("option", { name: "Bass", exact: true }).getAttribute("aria-disabled") === "true";
+await A.page.keyboard.press("Escape");
 ok("Drums can't route into Bass (a loop)", reverseOff === true);
 // The master's highest peak over `ms`, after `settle` ms: read where the
 // meters read it, since the meters themselves fall slowly.
@@ -259,7 +266,7 @@ if (SHOTS) await A.page.locator("#bottom").screenshot({ path: `${SHOTS}/mixer-ro
 if (withMedia) {
   await A.page.evaluate(() => __arrange.model.addTrack("Resample"));
   const resample = await A.page.evaluate(() => __arrange.model.tracks().find((t) => t.name === "Resample").id);
-  await A.page.selectOption(`[data-audio-from="${resample}"]`, drums);
+  await pick(A.page, `[data-audio-from="${resample}"]`, "Drums");
   await A.page.click(`[data-arm="${resample}"]`);
   await A.page.evaluate(() => __arrange.locate(0));
   await A.page.click("#record");
@@ -278,7 +285,7 @@ if (withMedia) {
     take.channels === 2 && take.loud > 0.01 && take.secs > 2.3, JSON.stringify(take));
   await A.page.evaluate((id) => __arrange.model.deleteTrack(id), resample); // the export checks below expect the demo tracks
 }
-await A.page.selectOption(`[data-audio-to="${bassT}"]`, "");
+await pick(A.page, `[data-audio-to="${bassT}"]`, "Master");
 await until(B, (b) => __arrange.model.routes().get(b)?.to === null, bassT, 15000);
 await A.page.click("#mixer-toggle");
 
