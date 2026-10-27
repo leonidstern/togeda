@@ -162,27 +162,32 @@ export class Engine {
 
   // Sources by hash: the engine copy of the newest version media has.
   private sources = new Map<string, { version: number; id: number }>();
-  private full = false; // the heap refused a source; retried after one is freed
+  private refused = new Set<string>(); // `hash#version` the heap had no room for; retried after a free
   private fullListeners = new Set<() => void>();
-  /** Called once each time the engine runs out of memory for audio. */
+  /** Called when the engine runs out of memory for audio (once until memory is freed). */
   onMemoryFull(f: () => void): () => void { this.fullListeners.add(f); return () => this.fullListeners.delete(f); }
 
   private source(media: Media, hash: string | null): number {
     if (!this.mod || !hash) return -1;
     const a = media.get(hash);
-    if (!a) return -1;
+    if (!a || !(a.frames > 0) || !a.channels.length) return -1;
     const known = this.sources.get(hash);
     if (known?.version === a.version) return known.id;
     if (known) { // a proxy replaced by the original: drop the old copy
       this.mod._daw_source_free(known.id);
       this.sources.delete(hash);
-      this.full = false;
+      this.refused.clear();
     }
-    if (this.full) return -1;
+    const key = `${hash}#${a.version}`;
+    if (this.refused.has(key)) return -1;
     const id = this.mod._daw_source_new(a.frames, a.channels.length);
     if (id < 0) {
-      this.full = true;
-      this.fullListeners.forEach((f) => f());
+      // Near the 2 GB ceiling it is memory (ENG-69); otherwise log it, but don't blame memory.
+      const heap = this.mod.HEAPU8.length;
+      if (heap + a.frames * a.channels.length * 4 > 1.9 * 2 ** 30) {
+        if (!this.refused.size) this.fullListeners.forEach((f) => f());
+      } else console.warn("engine refused a source", hash, a.frames, a.channels.length, heap);
+      this.refused.add(key);
       return -1;
     }
     const base = this.mod._daw_source_data(id) >>> 2;
