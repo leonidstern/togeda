@@ -30,7 +30,8 @@ const GLYPHS = {
   loop: { body: <path d="M3 5V4.5A2.5 2.5 0 0 1 5.5 2H13l-2-1.5M13 7v.5A2.5 2.5 0 0 1 10.5 10H3l2 1.5" />, c: [8, 6], line: true },
   // Toolbar
   sidebar: { body: <><rect x="1" y="1" width="16" height="12" rx="2.5" /><path d="M6.5 1v12M2.8 4h2M2.8 6.5h2" /></>, c: [9, 7], line: true },
-  speaker: { body: <path d="M1.5 5h3l4-3.5v11l-4-3.5h-3zM11.5 4.5a3.5 3.5 0 0 1 0 5M13.8 2.2a6.8 6.8 0 0 1 0 9.6" />, c: [8.64, 7], line: true },
+  // Audio latency (the Audio menu): a gauge, its needle near the fast end.
+  gauge: { body: <path d="M2 12a6 6 0 0 1 12 0M8 12l3.25-3.5M3.75 7.75l1 .75M8 6v1.25M12.25 7.75l-1 .75" />, c: [8, 9], line: true },
   // Browser
   wave: { body: <path d="M2 7v2M5 4.5v7M8 2v12M11 5v6M14 7v2" />, c: [8, 8], line: true },
   jam: { body: <><circle cx="5.5" cy="6" r="2.25" /><circle cx="11" cy="6" r="2.25" /><path d="M1.75 13c.4-2 1.9-3.25 3.75-3.25S8.85 11 9.25 13M8.5 10.3c.7-.4 1.5-.55 2.5-.55 1.85 0 3.35 1.25 3.75 3.25" /></>, c: [8.25, 8.38], line: true },
