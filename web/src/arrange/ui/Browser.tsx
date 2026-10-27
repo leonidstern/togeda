@@ -44,6 +44,7 @@ const SECTION_NAMES: Record<Section, string> = { project: "Project Audio", recor
 const SECTION_ICONS: Record<Section, IconName> = { project: "wave", recordings: "mic", library: "library", plugins: "plug", places: "folder" };
 const glyph = (name: IconName, color: string) => <Icon name={name} style={{ color }} />;
 const chevron = (open: boolean) => <Icon name="chevron" className={open ? "" : "-rotate-90"} />;
+const rowHeight = (i: Item) => (i.sub && !i.group ? 40 : 28); // h-10, h-ctl; rows are 1 px apart (gap-px)
 
 const WIDTH_KEY = "daw.browserWidth";
 const SECTION_KEY = "daw.browserSection";
@@ -65,10 +66,12 @@ export function Browser() {
   const [width, setWidth] = useState(() => Math.max(220, Math.min(420, Number(stored(WIDTH_KEY)) || 280)));
   const [dropping, setDropping] = useState(false);
   const places = usePlaces(bridge);
+  const list = useRef<HTMLDivElement>(null);
   const importer = useRef<HTMLInputElement>(null);
   const setSection = (s: Section) => { setSectionState(s); setQuery(""); setSel(null); store(SECTION_KEY, s); };
   const toggle = (k: string) => setOpen((o) => { const n = new Set(o); n.has(k) ? n.delete(k) : n.add(k); return n; });
   const isOpen = (k: string, byDefault: boolean) => open.has(k) !== byDefault;
+  const expand = (k: string) => setOpen((o) => new Set(o).add(k)); // Places folders are closed by default
 
   useEffect(() => { if (section === "library" || query) { if (!browse.library().files && !browse.library().loading) browse.loadLibrary(); } }, [section, query]);
 
@@ -182,6 +185,8 @@ export function Browser() {
     : section === "places" ? places.hint
     : "Drag onto a track, or onto empty space for a new track.";
 
+  const rows = useRows(list, items);
+
   // ----- selection and keys -----
   const selectable = items.filter((i) => !i.group);
   const current = selectable.find((i) => i.key === sel) ?? null;
@@ -194,7 +199,7 @@ export function Browser() {
   const add = (i: Item) => { if (i.type && i.data && canEdit()) browse.add(i.type, i.data); };
   const onKey = (e: React.KeyboardEvent) => {
     const at = current ? selectable.indexOf(current) : -1;
-    const go = (n: number) => { const i = selectable[Math.max(0, Math.min(selectable.length - 1, n))]; if (i) { choose(i, true); document.getElementById(`b-${i.key}`)?.scrollIntoView({ block: "nearest" }); } };
+    const go = (n: number) => { const i = selectable[Math.max(0, Math.min(selectable.length - 1, n))]; if (i) { choose(i, true); rows.reveal(items.indexOf(i)); } };
     if (e.key === "ArrowDown") { e.preventDefault(); go(at + 1); }
     else if (e.key === "ArrowUp") { e.preventDefault(); go(at < 0 ? 0 : at - 1); }
     else if (e.key === "ArrowRight" && current?.toggle && !current.open) { e.preventDefault(); current.toggle(); }
@@ -222,7 +227,7 @@ export function Browser() {
         .map(([v, label]) => ({ id: `b-rec-${v}`, label, checked: recFilter === v, run: () => setRecFilter(v) }))
       : s === "library" ? [{ id: "b-reload", label: "Reload Library", disabled: lib.loading, run: browse.loadLibrary }]
       : s === "plugins" ? (bridge.state === "ready" ? [{ id: "b-rescan", label: "Rescan Plug-ins", run: () => bridge.rescan() }] : [connectBridge])
-      : places.canAdd ? [{ id: "b-add-place", label: "Add Folder…", disabled: !canEdit(), gesture: true, run: () => void places.add() }]
+      : places.canAdd ? [{ id: "b-add-place", label: "Add Folder…", disabled: !canEdit(), gesture: true, run: () => void places.add(expand) }]
       : !places.available ? [connectBridge] : [];
     return [...own, ...(own.length ? ["-" as const] : []), ...panelMenu()];
   };
@@ -328,7 +333,7 @@ export function Browser() {
             className="lbl h-5 px-2 border-0 rounded bg-seg text-text text-[11px] disabled:opacity-40">Reload</Button>
         )}
         {!results && section === "places" && places.canAdd && canEdit() && (
-          <Button onPress={() => void places.add()} className="lbl h-5 px-2 border-0 rounded bg-seg text-text text-[11px]">Add Folder…</Button>
+          <Button onPress={() => void places.add(expand)} className="lbl h-5 px-2 border-0 rounded bg-seg text-text text-[11px]">Add Folder…</Button>
         )}
       </div>
 
@@ -340,14 +345,18 @@ export function Browser() {
         </div>
       )}
 
-      <div id="browser-list" role="listbox" aria-label={head} tabIndex={0} onKeyDown={onKey}
+      <div ref={list} id="browser-list" role="listbox" aria-label={head} tabIndex={0} onKeyDown={onKey}
         aria-activedescendant={current ? `b-${current.key}` : undefined}
         className="flex-1 min-h-0 overflow-y-auto outline-none flex flex-col gap-px px-2 pb-1">
-        {items.map((i) => i.group
-          ? <div key={i.key} role="presentation" className="flex items-center px-2 pt-2.5 pb-1 text-[11px] font-medium text-text3"><span className="flex-1">{i.group}</span>{i.count}</div>
-          : <Row key={i.key} item={i} selected={i.key === sel} playing={browse.preview.key === i.key}
-              onSelect={() => choose(i)} onAdd={() => add(i)}
-              onMenu={(x, y) => { setSel(i.key); if (i.hash) browse.prepareOut(i.hash); rowMenu(i, x, y); }} />)}
+        {items.length > 0 && (
+          <div role="presentation" className="flex-none flex flex-col gap-px" style={{ paddingTop: rows.before, paddingBottom: rows.after }}>
+            {items.slice(rows.first, rows.last + 1).map((i) => i.group
+              ? <div key={i.key} role="presentation" className="flex-none h-ctl flex items-center px-2 pt-2.5 pb-1 text-[11px] font-medium text-text3"><span className="flex-1">{i.group}</span>{i.count}</div>
+              : <Row key={i.key} item={i} selected={i.key === sel} playing={browse.preview.key === i.key}
+                  onSelect={() => choose(i)} onAdd={() => add(i)}
+                  onMenu={(x, y) => { setSel(i.key); if (i.hash) browse.prepareOut(i.hash); rowMenu(i, x, y); }} />)}
+          </div>
+        )}
         {!items.length && empty && <p className="m-0 px-2 py-2 text-[11px] leading-[1.4] text-text3">{empty}</p>}
         {!results && section === "project" && canEdit() && model.clips().length === 0 && <div className="px-1 py-1"><Push id="demo" wide onPress={app.act.loadDemo}>Load Demo Song</Push></div>}
         {!results && section === "places" && !places.available && <PlacesUnsupported />}
@@ -362,6 +371,49 @@ export function Browser() {
         onDoubleClick={() => { setWidth(280); store(WIDTH_KEY, "280"); }} />
     </aside>
   );
+}
+
+/**
+ * Draws only the rows in view, plus a margin. A pinned folder can hold
+ * thousands of files, and the panel redraws on every change in the app
+ * (playback, edits, others' cursors): drawing them all froze the page.
+ */
+function useRows(list: React.RefObject<HTMLDivElement | null>, items: Item[]) {
+  const [view, setView] = useState({ top: 0, height: 1000 });
+  useEffect(() => {
+    const el = list.current;
+    if (!el) return;
+    const read = () => setView((v) => (v.top === el.scrollTop && v.height === el.clientHeight ? v : { top: el.scrollTop, height: el.clientHeight }));
+    read();
+    el.addEventListener("scroll", read, { passive: true });
+    const ro = new ResizeObserver(read);
+    ro.observe(el);
+    return () => { el.removeEventListener("scroll", read); ro.disconnect(); };
+  }, []);
+  const MARGIN = 600;
+  const tops: number[] = [];
+  let y = 0, first = -1, last = -1;
+  for (const [n, i] of items.entries()) {
+    tops.push(y);
+    const h = rowHeight(i);
+    if (y + h >= view.top - MARGIN && y <= view.top + view.height + MARGIN) { if (first < 0) first = n; last = n; }
+    y += h + 1;
+  }
+  const total = Math.max(0, y - 1);
+  if (first < 0) first = last = Math.max(0, items.length - 1); // scrolled past a list that just got shorter
+  return {
+    first, last,
+    before: tops[first] ?? 0,
+    after: items.length ? total - tops[last] - rowHeight(items[last]) : 0,
+    /** Scrolls row n into view (keyboard moves). */
+    reveal(n: number) {
+      const el = list.current;
+      if (!el || n < 0 || n >= items.length) return;
+      const t = tops[n], b = t + rowHeight(items[n]);
+      if (t < el.scrollTop) el.scrollTop = t;
+      else if (b > el.scrollTop + el.clientHeight) el.scrollTop = b - el.clientHeight;
+    },
+  };
 }
 
 function Segs({ value, onChange, options }: { value: string; onChange: (v: string) => void; options: [string, string][] }) {
@@ -558,14 +610,15 @@ function usePlaces(bridge: BridgeClient) {
     canAdd: own || (viaBridge && bridge.canAddPlace),
     hint: own ? "Folders on this computer, kept in this browser only." : viaBridge ? "Folders you added through Togeda Bridge, read by it for this page." : "",
     message: (own || viaBridge) && !list.length ? "Pin a folder of samples or stems to drag from it." : "",
-    async add() {
+    /** Asks for a folder, pins it and opens it (`expand` marks its row open). */
+    async add(expand: (key: string) => void) {
       if (own) {
         const p = await addPlace();
-        if (p) { setMine((l) => [...l, p].sort((a, b) => a.name.localeCompare(b.name))); void openDir(`pl:${p.id}`, p.folder, true); }
+        if (p) { setMine((l) => [...l, p].sort((a, b) => a.name.localeCompare(b.name))); expand(`pl:${p.id}`); void openDir(`pl:${p.id}`, p.folder, true); }
         return;
       }
       const id = await bridge.addPlace();
-      if (id) void openDir(`pl:${id}`, bridgeFolder(bridge, id), false);
+      if (id) { expand(`pl:${id}`); void openDir(`pl:${id}`, bridgeFolder(bridge, id), false); }
     },
   };
 }
