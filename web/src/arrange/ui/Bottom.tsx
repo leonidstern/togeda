@@ -10,7 +10,7 @@ import { cx, fieldClass, Seg, Select } from "../../ui/kit";
 import { isWarped, MAX_RETURNS, PPQ, returnLetter, WARP_MODES, type Clip, type FadeShape, type Track, type WarpMode } from "../model";
 import { fmtBars, fmtDb, fmtPan, parseBars } from "../values";
 import { LAUNCH_Q, type SessionClip } from "../session";
-import { Fader, Pan, panLabel, Volume } from "./Controls";
+import { Fader, Pan, panLabel } from "./Controls";
 import { ClipEditor, fadesOf } from "./ClipEditor";
 import { useApp } from "./ctx";
 import { BridgeStatus, Chain, TrackView } from "./TrackView";
@@ -125,21 +125,12 @@ function Detail() {
   );
 }
 
-/** The Master's settings and plug-ins: everything plays through it. No limiter on it by default (export spec). */
+/** The Master's plug-ins, as Track View shows a track's (its volume is in the header and the Mixer). */
 function MasterView() {
-  const { st, model } = useApp();
-  const db = st.liveVol.get("master") ?? model.master().volumeDb;
+  const { model } = useApp();
   const master = model.masterTrack();
   return (
     <div className="flex-1 min-h-0 flex">
-      <div className="w-[264px] flex-none px-3.5 py-3 border-r border-line flex flex-col gap-2.5 overflow-y-auto">
-        <span className={head}>Master</span>
-        <div className="grid grid-cols-[62px_minmax(0,1fr)] gap-2 items-center text-[12px]">
-          <span className={label}>Volume</span>
-          <span className="flex items-center gap-2"><Volume id="master" db={db} /><span className="w-[60px] flex-none text-right tabular-nums whitespace-nowrap">{fmtDb(db)}</span></span>
-        </div>
-        <p className="m-0 text-text2 text-[11px] leading-[1.4]">Every track and return plays through the Master and its plug-ins. Exports have no limiter on it, and plug-ins are not in exports yet.</p>
-      </div>
       {master ? <Chain t={master} /> : <div className={emptyCls}>Every track and return plays through the Master.</div>}
     </div>
   );
