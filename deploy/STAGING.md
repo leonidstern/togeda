@@ -69,15 +69,17 @@ REST API does not expose.
 
 ## Pages
 
-`/` is the home (sign-in and project list), `/arrange.html?project=<id>` a
-project (`&link=<token>` for share links, `&version=<id>` for a read-only
-earlier version), `/check.html` the staging check that the deploy smoke
-test opens.
+`/` is sign-in (signed in, it opens a project; there is no projects page), `/p/<id>` a project
+(`&link=<token>` for share links, `&version=<id>` for a read-only earlier
+version), `/check.html` the staging check that the deploy smoke test opens.
+The app is also served at https://studio.togeda.app, a custom domain on the
+same Pages project; see [docs/dev/deploy.md](../docs/dev/deploy.md).
 
 ## Open points
 
 - Sign-in: the spec wants an HttpOnly session cookie (CD-93 auth); Supabase
   keeps its session in browser storage. Decide when real auth lands.
-- Custom domain: needed before beta (CD-83 media URLs, cookies). Pick one.
+- Custom domain: the app has studio.togeda.app; the media edge still runs
+  on workers.dev (CD-83 media URLs).
 - Railway region: set each service to EU West in its settings if Railway
   does not default to it.

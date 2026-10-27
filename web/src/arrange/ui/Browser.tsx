@@ -10,7 +10,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "react-aria-components";
 import { useSignal } from "../../ui/store";
 import { cx, Push } from "../../ui/kit";
-import { askText } from "../../ui/ask";
+import { askConfirm, askText } from "../../ui/ask";
 import { Icon, type IconName } from "../../ui/Icon";
 import {
   DRAG, addPlace, bridgeFolder, fmtLength, jamDrag, loadPlaces, matches, placeFiles, placesSupported,
@@ -20,8 +20,8 @@ import type { BridgeClient } from "../bridge/client";
 import { fileDrag } from "../drags";
 import { inTextField } from "../../ui/nativeMenu";
 import { useApp, type MenuEntry } from "./ctx";
-import { ago, api, ApiError, projectUrl } from "../../account";
-import { createdReply, projectsReply } from "../../replies";
+import { ago, api, ApiError, homeUrl, projectUrl, signOut } from "../../account";
+import { createdReply, meReply, projectsReply } from "../../replies";
 import { BridgeStatus } from "./TrackView";
 
 // ---------- Rows ----------
@@ -75,6 +75,12 @@ export function Browser() {
   const list = useRef<HTMLDivElement>(null);
   const importer = useRef<HTMLInputElement>(null);
   const setSection = (s: Section) => { setSectionState(s); setQuery(""); setSel(null); store(SECTION_KEY, s); };
+  // The toolbar's "‹ Projects" opens this panel on Projects (there is no projects page).
+  useEffect(() => {
+    const show = () => setSection("projects");
+    addEventListener("daw:show-projects", show);
+    return () => removeEventListener("daw:show-projects", show);
+  }, []);
   const toggle = (k: string) => setOpen((o) => { const n = new Set(o); n.has(k) ? n.delete(k) : n.add(k); return n; });
   const isOpen = (k: string, byDefault: boolean) => open.has(k) !== byDefault;
   const expand = (k: string) => setOpen((o) => new Set(o).add(k)); // Places folders are closed by default
@@ -271,6 +277,8 @@ export function Browser() {
       s === "projects" ? [
         { id: "b-new-project", label: "New Project", run: () => void projects.create() },
         { id: "b-reload-projects", label: "Reload Projects", run: () => void projects.load() },
+        "-",
+        { id: "b-sign-out", label: "Sign Out", run: () => void projects.signOut() },
       ]
       : s === "project" ? [
         { id: "b-import", label: "Import Audio…", disabled: !canEdit(), gesture: true, run: () => importer.current?.click() },
@@ -397,7 +405,10 @@ export function Browser() {
             className="lbl h-5 px-2 border-0 rounded bg-seg text-text text-[11px] disabled:opacity-40">Reload</Button>
         )}
         {!results && section === "projects" && (
-          <Button onPress={() => void projects.create()} className="lbl h-5 px-2 border-0 rounded bg-seg text-text text-[11px]">New Project</Button>
+          <span className="flex gap-1">
+            <Button onPress={() => void projects.create()} className="lbl h-5 px-2 border-0 rounded bg-seg text-text text-[11px]">New Project</Button>
+            <Button id="sign-out" onPress={() => void projects.signOut()} className="lbl h-5 px-2 border-0 rounded bg-seg text-text text-[11px]">Sign Out</Button>
+          </span>
         )}
         {!results && section === "places" && places.canAdd && canEdit() && (
           <Button onPress={() => void places.add(expand)} className="lbl h-5 px-2 border-0 rounded bg-seg text-text text-[11px]">Add Folder…</Button>
@@ -623,17 +634,20 @@ function PreviewBar({ current }: { current: Item | null }) {
 }
 
 // ---------- Projects (Leo 2026-10-27: open another project from here) ----------
+// There is no projects page any more (Leo 2026-10-27): this section is where
+// projects are made, renamed, trashed, restored and left.
 
-type ProjectRow = { id: string; name: string; editedAt: number; owner: string };
+type ProjectRow = { id: string; name: string; editedAt: number; trashedAt: number | null; owner: string; role: string };
+type ProjectLists = { mine: ProjectRow[]; shared: ProjectRow[]; trash: ProjectRow[] };
 
 function useProjects(current: string) {
-  const [list, setList] = useState<{ mine: ProjectRow[]; shared: ProjectRow[] } | null>(null);
+  const [list, setList] = useState<ProjectLists | null>(null);
   const [message, setMessage] = useState("Loading…");
   const load = async () => {
     try {
       const get = async (f: string) => (await api(`/v1/projects?filter=${f}`, { schema: projectsReply })).projects;
-      const [mine, shared] = await Promise.all([get("mine"), get("shared")]);
-      setList({ mine, shared });
+      const [mine, shared, trash] = await Promise.all([get("mine"), get("shared"), get("trash")]);
+      setList({ mine, shared, trash });
       setMessage("No other projects yet.");
     } catch (e) {
       setMessage(e instanceof ApiError && e.status === 401 ? "Sign in to see your projects." : "Could not load your projects.");
@@ -641,23 +655,55 @@ function useProjects(current: string) {
   };
   useEffect(() => { void load(); }, []);
   const open = (id: string, tab = false) => { const url = projectUrl(id); if (tab) window.open(url, "_blank"); else location.assign(url); };
+  const run = (what: () => Promise<unknown>) => async () => {
+    try { await what(); } catch (e) { setMessage(`That did not work: ${String(e)}`); }
+    await load();
+  };
+  const patch = (id: string, body: Record<string, unknown>) => api(`/v1/projects/${id}`, { method: "PATCH", body });
+  const rename = (p: ProjectRow) => run(async () => {
+    const name = (await askText({ title: "Rename Project", label: "Project name", value: p.name, ok: "Rename" }))?.trim();
+    if (!name || name === p.name) return;
+    await patch(p.id, { name });
+    if (p.id === current) location.reload(); // the toolbar and Togeda Bridge show the new name
+  });
+  const leave = (p: ProjectRow) => run(async () => {
+    if (!(await askConfirm({ title: `Leave “${p.name}”?`, message: "You lose access until someone shares it again.", ok: "Leave", danger: true }))) return;
+    const me = await api("/v1/me", { schema: meReply });
+    await api(`/v1/projects/${p.id}/members/${me.id}`, { method: "DELETE", project: p.id });
+  });
+  const manage = (p: ProjectRow): MenuEntry[] => [
+    ...(p.role === "owner" || p.role === "editor" ? [{ id: "b-rename-project", label: "Rename…", run: () => void rename(p)() }] : []),
+    ...(p.id === current ? [] : p.role === "owner"
+      ? [{ id: "b-trash-project", label: "Move to Trash", danger: true, run: () => void run(() => patch(p.id, { trashed: true }))() }]
+      : [{ id: "b-leave-project", label: "Leave Project", danger: true, run: () => void leave(p)() }]),
+  ];
   const row = (p: ProjectRow, shared: boolean): Item => p.id === current
-    ? { key: `p:${p.id}`, title: p.name, sub: "Open now", dim: true }
+    ? { key: `p:${p.id}`, title: p.name, sub: "Open now", dim: true, menu: manage(p).length ? manage(p) : undefined }
     : {
       key: `p:${p.id}`, title: p.name, sub: `Edited ${ago(p.editedAt)}${shared ? ` · ${p.owner}` : ""}`, go: () => open(p.id),
-      menu: [{ id: "b-open", label: "Open", run: () => open(p.id) }, { id: "b-open-tab", label: "Open in New Tab", run: () => open(p.id, true) }],
+      menu: [{ id: "b-open", label: "Open", run: () => open(p.id) }, { id: "b-open-tab", label: "Open in New Tab", run: () => open(p.id, true) }, "-", ...manage(p)],
     };
-  const group = (name: string, rows: ProjectRow[], shared: boolean): Item[] =>
-    rows.length ? [{ key: `g:${name}`, group: name, title: "", count: String(rows.length) }, ...[...rows].sort((a, b) => b.editedAt - a.editedAt).map((p) => row(p, shared))] : [];
+  const trashed = (p: ProjectRow): Item => ({
+    key: `t:${p.id}`, title: p.name, sub: `Trashed ${ago(p.trashedAt ?? 0)}, kept for 30 days`, dim: true,
+    menu: [{ id: "b-restore-project", label: "Restore", run: () => void run(() => patch(p.id, { trashed: false }))() }],
+  });
+  const byEdit = (rows: ProjectRow[]) => [...rows].sort((a, b) => b.editedAt - a.editedAt);
+  const group = (name: string, rows: ProjectRow[], make: (p: ProjectRow) => Item): Item[] =>
+    rows.length ? [{ key: `g:${name}`, group: name, title: "", count: String(rows.length) }, ...rows.map(make)] : [];
   return {
     load,
     message,
     count: list ? list.mine.length + list.shared.length : 0,
-    items: (): Item[] => (list ? [...group("My Projects", list.mine, false), ...group("Shared with Me", list.shared, true)] : []),
+    items: (): Item[] => (list ? [
+      ...group("My Projects", byEdit(list.mine), (p) => row(p, false)),
+      ...group("Shared with Me", byEdit(list.shared), (p) => row(p, true)),
+      ...group("Trash", list.trash, trashed),
+    ] : []),
     async create() {
       try { open((await api("/v1/projects", { method: "POST", body: { name: "Untitled project" }, schema: createdReply })).id); }
       catch { setMessage("Could not make a project."); }
     },
+    async signOut() { await signOut(); location.assign(homeUrl()); },
   };
 }
 

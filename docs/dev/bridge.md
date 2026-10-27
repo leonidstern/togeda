@@ -1,0 +1,56 @@
+# Building Togeda Bridge
+
+`bridge/` is the desktop helper that hosts plug-ins for the browser. The
+browser talks to it over a WebSocket on `127.0.0.1:47800` (`wss` and `ws`;
+Safari needs `wss`). A browser pairs once with a six-digit code and then
+authenticates with an HMAC of a shared token.
+
+| Part | Where |
+|---|---|
+| Server, pairing, chains, plug-in scan, Places, updates | `bridge/src/core` (shared by every platform) |
+| Mac app (AU, VST3, CLAP; Sparkle updates; scan helper) | `bridge/src/mac` |
+| Windows app (VST3, CLAP; own updater) | `bridge/src/win` |
+| Headless build for tests and CI | `bridge/src/headless` |
+
+## Build
+
+```sh
+# Headless, any platform (Linux has the built-in test plug-ins only)
+cmake -S bridge -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build --target daw-bridge-headless
+node bridge/tests/bridge-e2e.mjs build/daw-bridge-headless test
+
+# Mac app, universal, macOS 12 and later
+cmake -S bridge -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0
+cmake --build build
+
+# Windows app, x64
+cmake -S bridge -B build -A x64 && cmake --build build --config Release
+```
+
+`-DDAW_BRIDGE_VST3=OFF` and `-DDAW_BRIDGE_CLAP=OFF` skip the VST3 SDK and
+CLAP for a quicker build.
+
+The headless build reads its settings from the environment (see the top of
+`bridge/src/headless/main.cpp`): `DAW_BRIDGE_CODE` fixes the pairing code,
+`DAW_BRIDGE_FORMATS` picks `au`, `vst3`, `clap` or `test`, `DAW_BRIDGE_PORT`,
+`DAW_BRIDGE_DATA`, `DAW_BRIDGE_ORIGINS`, `DAW_BRIDGE_PICK` and the plug-in
+paths.
+
+## CI and releases
+
+The `Bridge` workflow runs only when `bridge/` changes. Pull requests get the
+Linux job (end-to-end test with the VST3 SDK's sample delay and our test
+CLAP). On `main` the macOS and Windows jobs also run, and the publish job:
+
+- **Mac:** signed with Developer ID, notarized and stapled when the secrets
+  `MACOS_CERT_P12`, `MACOS_CERT_PASSWORD`, `APPLE_ID`, `APPLE_TEAM_ID` and
+  `APPLE_APP_PASSWORD` are set; ad hoc signed otherwise.
+- **Windows:** not code signed yet.
+- **Updates:** with `SPARKLE_PRIVATE_KEY`, both builds are signed (Ed25519)
+  and published with the update feeds to the Pages site
+  https://togeda-bridge.pages.dev (`appcast.xml` for Sparkle on the Mac,
+  `windows.json` for the Windows updater). The latest builds are always at
+  `/Togeda-Bridge-macos.zip` and `/Togeda-Bridge-windows.zip`; the version is
+  `0.1.<run number>`.

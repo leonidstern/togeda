@@ -1,0 +1,42 @@
+# The user guide (docs/guide) as a site at https://togeda.app/docs: built by
+# docs/site/build.mjs and put on the Cloudflare Pages project `togeda-site`
+# whenever the guide changes on main. togeda.app is attached to that project
+# once, by hand (Workers & Pages -> togeda-site -> Custom domains).
+name: Docs site
+
+on:
+  push:
+    branches: [main]
+    paths: ["docs/guide/**", "docs/site/**", ".github/workflows/docs-site.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: docs-site
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      PAGES_PROJECT: togeda-site
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: edge/media/pnpm-lock.yaml
+      - name: Build
+        run: node docs/site/build.mjs site
+      - name: Deploy to Cloudflare Pages
+        if: env.CLOUDFLARE_API_TOKEN != ''
+        working-directory: edge/media
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec wrangler pages project create "$PAGES_PROJECT" --production-branch main || true
+          pnpm exec wrangler pages deploy ../../site --project-name "$PAGES_PROJECT" --branch main
