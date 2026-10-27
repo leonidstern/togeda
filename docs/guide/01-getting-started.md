@@ -18,7 +18,9 @@ Me** and **Trash**.
 
 ![The Projects section](images/projects.png)
 
-- Click a project to open it. **New Project** starts an empty one.
+- Click a project to open it. **New Project** starts an empty one, with one
+  track (**Audio 1**) to drop audio on.
+- Double-click the project name in the toolbar to rename it.
 - Right-click a project to open it in a new tab, rename it, move it to
   Trash (it stays there for 30 days; right-click it there to **Restore**),
   or leave a project someone shared with you.

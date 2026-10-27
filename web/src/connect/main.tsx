@@ -91,7 +91,7 @@ const root = createRoot(document.getElementById("root")!);
 if (!valid) {
   root.render(<><Bar me={null} /><main className="max-w-[400px] mx-auto mt-[10vh] px-4 text-center">
     <h1 className="m-0 mb-2 text-[22px] font-medium">Nothing to connect</h1>
-    <p className="m-0 text-text2">Host a room in Session on your iPhone or iPad, then tap Connect with DAW in the Room screen.</p>
+    <p className="m-0 text-text2">Host a room in Session on your iPhone or iPad, then tap Connect with Togeda in the Room screen.</p>
   </main></>);
 } else if (!(await signedIn())) {
   root.render(<><Bar me={null} /><main className="max-w-[1120px] mx-auto px-4 pt-5 pb-12"><SignIn /></main></>);

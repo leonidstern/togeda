@@ -16,12 +16,14 @@ export { crc32, zip };
 export type ExportKind = "stems" | "mix" | "project";
 export type StemMode = "mixing" | "heard";
 export type Format = "int24" | "float32";
+export type ExportRange = "song" | "loop" | "selection";
 
 export type ExportOptions = {
   kind: ExportKind;
   mode: StemMode;
   format: Format;
   tracks: string[];               // stems to include, by track id
+  range: ExportRange;
   notes: string;
   gainDb: Map<string, number>;    // per file key ("mix" or track id): turn-down after a clip warning
 };
@@ -30,7 +32,21 @@ export type ExportContext = {
   model: Model; media: Media; engine: Engine; user: string; project: string;
   version?: { name: string; at: number } | null;
   comments?: { tick: number; author: string; text: string }[];
+  /** Ticks [start, end): the loop and the selected clips' span, when there are. */
+  loop?: [number, number] | null;
+  selection?: [number, number] | null;
 };
+
+/** The ticks an export covers; null: the whole song from bar 1. */
+export function rangeTicks(ctx: ExportContext, range: ExportRange): [number, number] | null {
+  return range === "loop" ? ctx.loop ?? null : range === "selection" ? ctx.selection ?? null : null;
+}
+/** "bars 5–13" (the bar each end is in; an end on a bar line is the bar before). */
+export function rangeLabel(model: Model, [s, e]: [number, number]): string {
+  const bar = model.ticksPerBar();
+  const a = Math.floor(s / bar) + 1, b = Math.max(a, Math.ceil(e / bar));
+  return a === b ? `bar ${a}` : `bars ${a}–${b}`;
+}
 
 export type Rendered = {
   key: string; name: string; channels: number; frames: number;
@@ -64,11 +80,14 @@ async function exportDir(): Promise<FileSystemDirectoryHandle | null> {
     return null;
   }
 }
+/** The disk refused a write: a private window's small quota, or a full disk. */
+class DiskFull extends Error {}
 async function sink(dir: FileSystemDirectoryHandle | null, name: string, type: string): Promise<Sink> {
   if (dir) {
-    const fh = await dir.getFileHandle(name, { create: true });
-    const w = await fh.createWritable();
-    return { write: (b) => w.write(b), async done() { await w.close(); return fh.getFile(); } };
+    const full = (e: unknown) => { throw new DiskFull(String(e)); };
+    const fh = await dir.getFileHandle(name, { create: true }).catch(full);
+    const w = await fh.createWritable().catch(full);
+    return { write: (b) => w.write(b).catch(full), async done() { await w.close().catch(full); return fh.getFile(); } };
   }
   const parts: BlobPart[] = [];
   return { write: async (b) => void parts.push(b), done: async () => new Blob(parts, { type }) };
@@ -123,9 +142,11 @@ export function stemNames(tracks: Track[]): Map<string, string> {
 const bpmTag = (bpm: number) => `${Number(bpm.toFixed(2))}bpm`;
 const formatTag = (f: Format) => `${RATE % 1000 ? (RATE / 1000).toFixed(1) : RATE / 1000}k${f === "int24" ? "24" : "32f"}`;
 
-export function exportFileName(ctx: ExportContext, kind: ExportKind, format: Format): string {
+export function exportFileName(ctx: ExportContext, kind: ExportKind, format: Format, range: ExportRange = "song"): string {
   const parts = [safeName(ctx.project, "Project")];
   if (ctx.version) parts.push(safeName(ctx.version.name, "Version"));
+  const r = kind !== "project" && rangeTicks(ctx, range);
+  if (r) parts.push(rangeLabel(ctx.model, r).replace("–", "-"));
   if (kind === "stems") return [...parts, bpmTag(ctx.model.bpm()), formatTag(format), "stems"].join(" - ") + ".zip";
   if (kind === "project") return parts.join(" - ") + ".dawproject";
   return [...parts, "mix"].join(" - ") + ".wav";
@@ -162,6 +183,8 @@ export async function render(ctx: ExportContext, opts: ExportOptions,
     m = ctx.engine.prepareExport(ctx.model, ctx.media);
   }
   if (!m) throw new Error("Audio isn't ready yet. Try again in a moment.");
+  const range = rangeTicks(ctx, opts.range);
+  if (range) m._daw_export_range(ctx.model.ticksToFrames(range[0]), ctx.model.ticksToFrames(range[1]));
   const frames = m._daw_export_length();
   if (frames <= 0) throw new Error("There is no audio to export.");
   if (frames > 0xffffffff / 8) throw new Error("The song is too long for one WAV file (4 GB). Export stems or a shorter loop.");
@@ -170,7 +193,7 @@ export async function render(ctx: ExportContext, opts: ExportOptions,
   const names = stemNames(tracks);
   const master = dbToGain(ctx.model.master().volumeDb);
   const passes: { key: string; name: string; track: number; channels: number; measure: boolean }[] = [
-    { key: "mix", name: opts.kind === "stems" ? "00 Reference Mix.wav" : exportFileName(ctx, "mix", opts.format), track: -1, channels: 2, measure: true },
+    { key: "mix", name: opts.kind === "stems" ? "00 Reference Mix.wav" : exportFileName(ctx, "mix", opts.format, opts.range), track: -1, channels: 2, measure: true },
   ];
   if (opts.kind === "stems") {
     for (const t of tracks) {
@@ -187,42 +210,52 @@ export async function render(ctx: ExportContext, opts: ExportOptions,
   const hdr = m._malloc(64);
   const lou = m._malloc(32);
   const files: Rendered[] = [];
-  const dir = await exportDir();
+  let dir = await exportDir();
   let lastYield = performance.now();
   let loudness: Loudness = { lufs: -Infinity, truePeak: -Infinity, lra: 0, samplePeak: -Infinity };
   try {
-    for (const [n, p] of passes.entries()) {
-      const gainDb = opts.gainDb.get(p.key) ?? 0;
-      const ch = m._daw_export_begin(p.track, opts.mode === "heard" ? 1 : 0, master, p.channels, p.measure ? 1 : 0, RATE);
-      const hlen = m._daw_wav_header(ch, RATE, fmt, frames, hdr);
-      const file = await sink(dir, `${n}.wav`, "audio/wav");
-      const head = m.HEAPU8.slice(hdr, hdr + hlen);
-      let crc = crc32(head);
-      await file.write(head);
-      let done = 0;
-      for (;;) {
-        const got = m._daw_export_render(CHUNK, fmt, dbToGain(gainDb), out);
-        if (!got) break;
-        const chunk = m.HEAPU8.slice(out, out + got * ch * bytes); // read after the call: memory may have grown
-        crc = crc32(chunk, crc);
-        await file.write(chunk);
-        done += got;
-        // Hand the main thread back every ~80 ms so the page stays responsive.
-        if (performance.now() - lastYield > 80) {
-          progress((n + done / frames) / passes.length);
-          await new Promise((r) => setTimeout(r, 0));
-          lastYield = performance.now();
-          if (signal.aborted) throw new Error("cancelled");
+    // If the disk fills up (Stems As Heard in a private window), start again in memory.
+    for (;;) {
+      try {
+        files.length = 0;
+        for (const [n, p] of passes.entries()) {
+          const gainDb = opts.gainDb.get(p.key) ?? 0;
+          const ch = m._daw_export_begin(p.track, opts.mode === "heard" ? 1 : 0, master, p.channels, p.measure ? 1 : 0, RATE);
+          const hlen = m._daw_wav_header(ch, RATE, fmt, frames, hdr);
+          const file = await sink(dir, `${n}.wav`, "audio/wav");
+          const head = m.HEAPU8.slice(hdr, hdr + hlen);
+          let crc = crc32(head);
+          await file.write(head);
+          let done = 0;
+          for (;;) {
+            const got = m._daw_export_render(CHUNK, fmt, dbToGain(gainDb), out);
+            if (!got) break;
+            const chunk = m.HEAPU8.slice(out, out + got * ch * bytes); // read after the call: memory may have grown
+            crc = crc32(chunk, crc);
+            await file.write(chunk);
+            done += got;
+            // Hand the main thread back every ~80 ms so the page stays responsive.
+            if (performance.now() - lastYield > 80) {
+              progress((n + done / frames) / passes.length);
+              await new Promise((r) => setTimeout(r, 0));
+              lastYield = performance.now();
+              if (signal.aborted) throw new Error("cancelled");
+            }
+          }
+          if ((frames * ch * bytes) % 2) { const pad = new Uint8Array(1); crc = crc32(pad, crc); await file.write(pad); }
+          if (p.measure) {
+            m._daw_export_loudness(lou);
+            const v = m.HEAPF64.subarray(lou >> 3, (lou >> 3) + 4);
+            loudness = { lufs: v[0], truePeak: v[1], lra: v[2], samplePeak: v[3] };
+          }
+          files.push({ key: p.key, name: p.name, channels: ch, frames, peakDb: db(m._daw_export_peak()),
+            overs: m._daw_export_overs(), gainDb, data: await file.done(), crc });
         }
+        break;
+      } catch (e) {
+        if (!(e instanceof DiskFull) || !dir) throw e;
+        dir = null;
       }
-      if ((frames * ch * bytes) % 2) { const pad = new Uint8Array(1); crc = crc32(pad, crc); await file.write(pad); }
-      if (p.measure) {
-        m._daw_export_loudness(lou);
-        const v = m.HEAPF64.subarray(lou >> 3, (lou >> 3) + 4);
-        loudness = { lufs: v[0], truePeak: v[1], lra: v[2], samplePeak: v[3] };
-      }
-      files.push({ key: p.key, name: p.name, channels: ch, frames, peakDb: db(m._daw_export_peak()),
-        overs: m._daw_export_overs(), gainDb, data: await file.done(), crc });
     }
   } finally {
     m._daw_export_end();
@@ -268,7 +301,10 @@ export function sessionInfo(ctx: ExportContext, opts: ExportOptions, files: Rend
   row("Processing", "none: no limiter, no normalising, no master effects");
   row("Stem mode", opts.mode === "mixing" ? "For mixing (pre-fader, pre-pan, unity gain)" : "As heard (post-fader, post-pan, master fader, stereo)");
   row("Pan law", "balance (0 dB at center; the far side fades out; applies to as-heard stems and the mix)");
-  row("Start", "bar 1 (0:00.000) for every file");
+  const range = rangeTicks(ctx, opts.range);
+  row("Start", range
+    ? `${rangeLabel(model, range)} of the song (${opts.range === "loop" ? "the loop" : "the selected clips"}), from ${clock(model.ticksToFrames(range[0]) / RATE)}, for every file`
+    : "bar 1 (0:00.000) for every file");
   row("Length", `${clock(frames / RATE)} (${frames} samples) for every file`);
 
   h("Reference mix (00 Reference Mix.wav)");
@@ -339,11 +375,11 @@ export function sessionInfo(ctx: ExportContext, opts: ExportOptions, files: Rend
 
 export function pack(ctx: ExportContext, opts: ExportOptions, r: { files: Rendered[]; loudness: Loudness; frames: number },
   missing: Missing[]): { name: string; blob: Blob } {
-  if (opts.kind === "mix") return { name: exportFileName(ctx, "mix", opts.format), blob: r.files[0].data };
+  if (opts.kind === "mix") return { name: exportFileName(ctx, "mix", opts.format, opts.range), blob: r.files[0].data };
   const info = new TextEncoder().encode(sessionInfo(ctx, opts, r.files, r.loudness, r.frames, missing));
   const entries = [...r.files.map((f) => ({ name: f.name, data: f.data, crc: f.crc })),
     { name: "Session info.txt", data: new Blob([info]), crc: crc32(info) }];
-  return { name: exportFileName(ctx, "stems", opts.format), blob: zip(entries) };
+  return { name: exportFileName(ctx, "stems", opts.format, opts.range), blob: zip(entries) };
 }
 
 export function download(name: string, blob: Blob) {

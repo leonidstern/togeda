@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "react-aria-components";
 import { Checkbox, cx, Push, Seg, Sheet } from "../../ui/kit";
 import { writeDawproject } from "../dawproject/write";
-import { download, exportFileName, fmtDb, missingAudio, pack, releaseExport, render, stemNames, stemSkip, type ExportContext, type ExportOptions } from "../export";
+import { download, exportFileName, fmtDb, missingAudio, pack, rangeLabel, rangeTicks, releaseExport, render, stemNames, stemSkip, type ExportContext, type ExportOptions } from "../export";
 import { RATE } from "../media";
 import { holdReload } from "../../update";
 
@@ -31,7 +31,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     }));
   });
   const [opts, setOpts] = useState<ExportOptions>(() => ({
-    kind: "stems", mode: "mixing", format: "int24",
+    kind: "stems", mode: "mixing", format: "int24", range: "song",
     tracks: tracks.filter((t) => !t.mute).map((t) => t.id), notes: lastNotes, gainDb: new Map(),
   }));
   const [missing, setMissing] = useState(() => missingAudio(model, media));
@@ -45,6 +45,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
   useEffect(() => stage === "running" ? holdReload("An export") : undefined, [stage]);
 
   const stems = opts.kind === "stems";
+  const range = opts.kind === "project" ? null : rangeTicks(ctx, opts.range);
   const project = opts.kind === "project";
   const busy = stage !== "setup";
   const set = (patch: Partial<ExportOptions>) => { setOpts((o) => ({ ...o, ...patch, gainDb: new Map() })); setStage("setup"); setDetail(null); };
@@ -104,10 +105,10 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
   };
 
   const close = () => { if (abort.current) abort.current.abort(); else onClose(); };
-  const seg = (group: "kind" | "mode" | "format", items: [string, string][], value: string) => (
+  const seg = (group: "kind" | "mode" | "format" | "range", items: [string, string, boolean?][], value: string) => (
     <Seg role="group" data-group={group} className="wide flex">
-      {items.map(([v, label]) => (
-        <Button key={v} data-v={v} aria-pressed={v === value} isDisabled={busy} onPress={() => set({ [group]: v } as Partial<ExportOptions>)}
+      {items.map(([v, label, off]) => (
+        <Button key={v} data-v={v} aria-pressed={v === value} isDisabled={busy || off} onPress={() => set({ [group]: v } as Partial<ExportOptions>)}
           className={cx("lbl flex-1 h-seg rounded-[5px] px-2.5 text-[12px]", v === value && "bg-sel shadow-[0_1px_1px_rgba(0,0,0,0.3)]")}>{label}</Button>
       ))}
     </Seg>
@@ -119,10 +120,16 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
       <h2 className="m-0 mb-3 text-[15px] font-medium text-center">Export</h2>
       {seg("kind", [["stems", "Stems"], ["mix", "Mix"], ["project", "DAWproject"]], opts.kind)}
       <p className={cx(sub, "mt-1.5 mb-2.5")}>{stems
-        ? "One ZIP: a WAV per track from bar 1, all the same length, mono tracks as mono files, plus the reference mix and Session info.txt."
+        ? `One ZIP: a WAV per track ${range ? `of ${rangeLabel(model, range)}` : "from bar 1"}, all the same length, mono tracks as mono files, plus the reference mix and Session info.txt.`
         : project ? "One .dawproject file for Bitwig Studio, Cubase, Studio One and others: tracks, clips with their audio, sends, plug-ins with their settings, automation and sections (as markers)."
-        : "One stereo WAV of the whole song from bar 1. No limiter, no normalizing, no dither."}</p>
+        : `One stereo WAV of ${range ? rangeLabel(model, range) : "the whole song from bar 1"}. No limiter, no normalizing, no dither.`}</p>
       <div className="grid grid-cols-[64px_1fr] items-center gap-x-2.5 [&>span]:text-text2 [&>span]:text-[12px] [&>span]:text-right">
+        {!project && <>
+          <span>Range</span>{seg("range", [["song", "Whole Song"], ["loop", "Loop", !ctx.loop], ["selection", "Selection", !ctx.selection]], opts.range)}
+          <span /><p className={cx(sub, "mt-1 mb-2.5")}>{range
+            ? `${rangeLabel(model, range)}: ${opts.range === "loop" ? "the loop" : "from the first selected clip to the end of the last"}.`
+            : `From bar 1 to the end of the last clip.${!ctx.loop && !ctx.selection ? " Set a loop or select clips to export just that part." : ""}`}</p>
+        </>}
         {stems && <>
           <span>Stems</span>{seg("mode", [["mixing", "For Mixing"], ["heard", "As Heard"]], opts.mode)}
           <span /><p className={cx(sub, "mt-1 mb-2.5")}>{opts.mode === "mixing" ? "Pre-fader and pre-pan at unity gain: raw tracks for the engineer." : "Post-fader and post-pan, always stereo: the stems add up to the mix."}</p>

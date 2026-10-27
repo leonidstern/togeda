@@ -72,4 +72,8 @@ On Windows, read **Ctrl** for **Cmd** and **Alt** for **Option**.
 | Set the loop | Drag on the bar numbers |
 | Reorder tracks | Drag a track header |
 | Add or rename a section | Double-click the section strip |
+| Show a clip in Clip View | Double-click the clip |
+| Rename the project | Double-click its name in the toolbar |
+| Change a knob, fader or box | Drag up or down (Shift: fine), or scroll over it |
+| Reset a knob, fader or box | Double-click or Option-click it |
 | More actions | Right-click (or Control-click on a Mac) |

@@ -127,7 +127,7 @@ function Detail() {
   );
 }
 
-/** The Master's plug-ins, as Track View shows a track's (its volume is in the header and the Mixer). */
+/** Main's plug-ins, as Track View shows a track's (its volume is in the header and the Session View's mixer). */
 function MasterView() {
   const { model } = useApp();
   const master = model.masterTrack();

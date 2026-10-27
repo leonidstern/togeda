@@ -18,6 +18,8 @@ const project = randomUUID();
 const browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required"] });
 const open = async (user) => {
   const page = await (await browser.newContext({ viewport: { width: 1440, height: 860 }, deviceScaleFactor: 2 })).newPage();
+  // The guide is written for the Mac: its key names (⌥D, not Alt+D) in the pictures too.
+  await page.addInitScript(() => Object.defineProperty(Navigator.prototype, "platform", { get: () => "MacIntel" }));
   page.on("pageerror", (e) => console.log(user, "error", e.message));
   await page.goto(`${APP}arrange.html?project=${project}&dev_user=${user}`);
   await page.waitForFunction(() => window.__arrange?.status().text === "Saved", null, { timeout: 20000 });

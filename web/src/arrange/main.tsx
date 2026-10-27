@@ -251,6 +251,19 @@ const ctx: Ctx = {
     setSig(n, d) { if (canEdit() && (n !== model.sig()[0] || d !== model.sig()[1])) model.setSig(n, d); else ui.bump(); },
     toggleSidebar() { st.sidebar = !st.sidebar; ui.bump(); },
     showProjects() { st.sidebar = true; ui.bump(); dispatchEvent(new Event("daw:show-projects")); },
+    async renameProject(name: string) {
+      const n = name.trim(), info = collab?.info;
+      if (!n || !info || n === info.name) return;
+      try {
+        await api(`/v1/projects/${project}`, { method: "PATCH", body: { name: n }, project });
+        info.name = n;
+        document.title = `${n} · Togeda`;
+        bridge.sync(model, project, n);
+        ui.bump();
+      } catch {
+        toast("Couldn't rename the project. Check your connection and try again.");
+      }
+    },
     setView,
     setDetail(view) { st.fx = view === "track"; showDetail(true); },
     locate: (tick) => locate(tick),
@@ -642,10 +655,12 @@ let neededAudio = new Set<string>();
 // (../home/main.tsx), and fill a first project's demo song (?demo=1, from
 // there). Leo 2026-10-27: no projects page, start in a demo project.
 let arrived = false;
+let demoQueued = false;                  // Load Demo Song pressed before the project opened
 sync.onChange(() => {
   if (arrived || version || !sync.joined() || !model.masterId()) return;
   arrived = true;
   rememberProject(project);
+  if (demoQueued) loadDemo();
   if (params.has("demo")) {
     if (canEdit() && !model.clips().length) loadDemo();
     const url = new URL(location.href);
@@ -654,8 +669,15 @@ sync.onChange(() => {
   }
 });
 sync.onChange((w) => {
-  if (w.doc) invalidate();
-  else if (w.presence) { dirtyPresence = true; invalidate(false); }
+  if (w.doc) {
+    // Clips an undo or a collaborator took away leave the selection ("2 clips selected" after undoing a split).
+    if (st.selection.length) {
+      const ids = new Set(model.clips().map((c) => c.id));
+      const kept = st.selection.filter((k) => ids.has(k.split("@")[0]));
+      if (kept.length !== st.selection.length) { st.selection = kept; sync.setPresence({ sel: kept }); }
+    }
+    invalidate();
+  } else if (w.presence) { dirtyPresence = true; invalidate(false); }
   if (w.status && !w.doc) ui.bump(); // save and connection status in the toolbar
 });
 // The engine's reasons (engine/src/media/decode.cpp) in plain words, with the formats it reads (I3).
@@ -1415,6 +1437,12 @@ canvasEl.addEventListener("dblclick", (ev) => {
   if (h.area === "bars") { fitSong(); return; } // the bar numbers: the whole song
   // Double-click the loop brace: loop on or off, as in Live (the loop is this browser's own, so viewers too).
   if (h.area === "play" && st.loop.e > st.loop.s && h.tick >= st.loop.s && h.tick <= st.loop.e) { toggleLoop(); return; }
+  // A clip (not a take): its Clip View, even with Track View showing or the Detail View hidden.
+  if (h.area === "lane" && h.clip && h.part === "body" && !(h.row !== null && rows[h.row]?.kind === "lane")) {
+    st.fx = false; st.detailHidden = false;
+    invalidate();
+    return;
+  }
   if (!canEdit()) return;
   // A fade's diamond: straight again.
   if (h.area === "lane" && h.clip && (h.part === "curve-in" || h.part === "curve-out")) {
@@ -2225,7 +2253,12 @@ async function importProjectFile(file: File) {
 
 function exportDialog() {
   if (exporting) return;
-  exporting = { model, media, engine, user: sync.user, project: (model.meta.get("name") as string) || projectName() };
+  // The loop and the selected clips' span, for a mix or stems of just that part (rough list).
+  const sel = model.clips().filter((c) => st.selection.includes(c.id));
+  const selection: [number, number] | null = sel.length
+    ? [Math.min(...sel.map((c) => c.span.s)), Math.max(...sel.map((c) => c.span.s + model.lengthTicks(c)))] : null;
+  exporting = { model, media, engine, user: sync.user, project: (model.meta.get("name") as string) || projectName(),
+    loop: st.loop.e > st.loop.s ? [st.loop.s, st.loop.e] : null, selection };
   ui.bump();
 }
 
@@ -2430,11 +2463,13 @@ function prepareOut(hash: string) {
 
 /**
  * One undo step. Not before the server's first state (masterId): the demo's
- * tracks would sit next to the new project's own Drums, Bass, Keys and
- * Vocals. Not when the project already has audio (a double click). B9.
+ * tracks would sit next to the new project's own Audio 1. Not when the project already has audio (a double click). B9.
  */
 function loadDemo() {
-  if (!canEdit() || !model.masterId() || model.clips().length) return;
+  // Pressed while the project is still opening: load it once it's in.
+  if (!model.masterId() || !sync.joined()) { demoQueued = true; return; }
+  demoQueued = false;
+  if (!canEdit() || model.clips().length) return;
   sync.undo.groupStart();
   try { writeDemo(); } finally { sync.undo.groupEnd(); }
 }
@@ -2442,6 +2477,9 @@ function writeDemo() {
   const bpm = model.bpm();
   const bar = model.ticksPerBar();
   const frames = (bars: number) => model.ticksToFrames(bars * bar);
+  // A new project's empty "Audio 1" becomes the Drums.
+  const [only] = model.tracks();
+  if (model.tracks().length === 1 && only.name === "Audio 1") model.setTrack(only.id, { name: "Drums", color: 0 });
   const ensureTrack = (name: string, color: number) =>
     model.tracks().find((t) => t.name === name)?.id ?? model.addTrack(name, color);
   const drums = ensureTrack("Drums", 0), bass = ensureTrack("Bass", 1), keys = ensureTrack("Keys", 2);

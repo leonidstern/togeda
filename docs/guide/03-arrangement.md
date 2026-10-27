@@ -17,7 +17,7 @@ The ruler has three rows:
   drag its ends. **L** loops the selected clips, or turns the loop on and off.
 
 Tempo, time signature, loop start and length are fields in the toolbar: drag
-them up or down, or double-click to type.
+them up or down, turn the scroll wheel over them, or click to type.
 
 ## Clips
 
@@ -32,7 +32,8 @@ them up or down, or double-click to type.
 - **Grid**: **Option+1** narrows it, **Option+2** widens it, **Option+4** turns Snap on
   or off. The Snap pop-up in the toolbar does the same.
 
-Select a clip to see it in **Clip View** at the bottom: name, gain, fades and
+Select a clip to see it in **Clip View** at the bottom (double-click it to
+bring Clip View back when Track View is showing): name, gain, fades and
 fade shape, and the warp settings ([Warping](05-warping.md)).
 
 ![Clip View](images/clip-view.png)
@@ -42,8 +43,9 @@ fade shape, and the warp settings ([Warping](05-warping.md)).
 - **Cmd+Option+T** adds an audio track. Drag a header to reorder;
   right-click a header to rename, color or delete the track.
 - On each header: the track number turns the track on and off (mute), **S**
-  solos it, and the two boxes set volume and pan (drag them, or double-click
-  to type). The thin bar is the level meter.
+  solos it, and the two boxes set volume and pan (drag them or scroll over
+  them, click to type, double-click or Option-click to reset). The thin bar is
+  the level meter.
 - **Option+=** and **Option+-** make all tracks taller or shorter.
 
 ## Takes

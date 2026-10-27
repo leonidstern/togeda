@@ -2,6 +2,8 @@
 // on it (Shift for fine), turn the wheel over it, or press Up and Down. A
 // click without a drag edits the text. Enter writes it and keeps the field
 // focused so the arrows go on stepping; Esc or a click elsewhere leaves it.
+// With `reset`, double-click or Alt/Option-click goes back to it, as on the
+// knobs and faders.
 // Drags write once on release and wheel or arrow runs once they pause, so a
 // gesture is one undo step.
 
@@ -10,8 +12,10 @@ import { dragEnded, dragStarted } from "../drags";
 
 const PAUSE_MS = 500;
 
-export function ScrubField({ id, label, info, value, digits, min, max, step, fine, perPx, dragStep, format, parse: read, disabled, className, onSet, onLive }: {
+export function ScrubField({ id, label, info, value, reset, digits, min, max, step, fine, perPx, dragStep, format, parse: read, disabled, className, onSet, onLive }: {
   id: string; label: string; value: number; digits: number; min: number; max: number;
+  /** The default value: 0 dB, center, off. */
+  reset?: number;
   /** The info bar's words for it, with the value and its unit (else the label). */
   info?: string;
   /** Per arrow press or wheel notch; Shift uses `fine`. A drag moves `perPx` (step/2) per pixel. */
@@ -84,7 +88,9 @@ export function ScrubField({ id, label, info, value, digits, min, max, step, fin
       style={{ cursor: document.activeElement === ref.current ? "text" : "ns-resize" }}
       onPointerDown={(ev) => {
         const el = ev.currentTarget;
-        if (disabled || ev.button !== 0 || document.activeElement === el) return;
+        if (disabled || ev.button !== 0) return;
+        if (reset !== undefined && ev.altKey) { ev.preventDefault(); setText(null); commit(reset); el.blur(); return; }
+        if (document.activeElement === el) return;
         ev.preventDefault(); // no focus and no text selection until we know it's a click
         el.setPointerCapture(ev.pointerId);
         let y = ev.clientY, acc = cur.current.value, moved = false, last = acc;
@@ -112,6 +118,7 @@ export function ScrubField({ id, label, info, value, digits, min, max, step, fin
         el.addEventListener("pointerup", up);
         el.addEventListener("pointercancel", end);
       }}
+      onDoubleClick={(e) => { if (reset === undefined || disabled) return; setText(null); cur.current.text = null; commit(reset); e.currentTarget.blur(); }}
       onChange={(e) => { setText(e.target.value); setLive(null); clearTimeout(timer.current); }}
       onBlur={() => {
         // From the ref: Esc clears it just before it blurs.

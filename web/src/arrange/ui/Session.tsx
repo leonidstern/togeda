@@ -17,8 +17,10 @@ import { MIXER_MIN } from "../sessionActions";
 import { dbToPos, fmtPan, posToDb } from "../values";
 import { dragEnded, dragStarted } from "../drags";
 import { RECORDING } from "../features";
+import { ALT } from "../keys";
 import { PEOPLE } from "../../palette";
-import { useFaderDrag } from "./Controls";
+import { useFaderDrag, useFaderWheel } from "./Controls";
+import { useWheel } from "./wheel";
 import { ScrubField } from "./ScrubField";
 import { TrackIO } from "./Routing";
 import { useApp, type Presence } from "./ctx";
@@ -233,7 +235,7 @@ function Slot({ c, scene }: { c: Col; scene: string | null }) {
   return (
     <div role="gridcell" data-slot={`${c.id}/${scene ?? "new"}`} aria-selected={selected || focused} data-lclip={clip?.id} data-ltrack={clip ? c.id : undefined}
       aria-label={clip ? `${clip.name}, ${c.name}` : `Empty slot, ${c.name}`}
-      className={cx("group/slot relative flex-none rounded-[1px] overflow-hidden select-none", !clip && "bg-lane shadow-[inset_0_0_0_1px_var(--color-head)]")}
+      className={cx("group/slot relative flex-none rounded-[1px] overflow-hidden select-none", clip ? "hover:brightness-110" : "bg-lane shadow-[inset_0_0_0_1px_var(--color-head)] hover:bg-head/60")}
       style={{ width: COL, height: SLOT_H, ...(clip ? { background: `color-mix(in srgb, ${c.color} 28%, var(--color-lane))` } : {}),
         ...(selected || focused || over ? { outline: `1.5px solid ${over ? "#fff" : myColor()}`, outlineOffset: -1.5 } : who ? { outline: `1.5px solid ${who.color}`, outlineOffset: -1.5 } : {}) }}
       onPointerDown={(ev) => {
@@ -478,12 +480,12 @@ export function VolumeBox({ id, db, name, at = "s", className }: { id: string; d
   const { act, canEdit } = useApp();
   const v = Math.max(-60, Math.min(6, db));
   // The box shows the number only; the info bar says what it is, with its unit (I4).
-  return <ScrubField id={`${at}vol-${id}`} label={`Volume ${name}`} info={`${name} volume: ${v <= -60 ? "off (-inf dB)" : `${v.toFixed(1)} dB`}. Drag or scroll to change it, double-click to type.`} value={Math.max(-60, Math.min(6, db))} digits={1} min={-60} max={6} step={1} fine={0.1}
+  return <ScrubField id={`${at}vol-${id}`} label={`Volume ${name}`} info={`${name} volume: ${v <= -60 ? "off (-inf dB)" : `${v.toFixed(1)} dB`}. Drag or scroll to change it, click to type, double-click or ${ALT}-click for 0 dB.`} value={Math.max(-60, Math.min(6, db))} reset={0} digits={1} min={-60} max={6} step={1} fine={0.1}
     format={fmtVol} parse={parseVol} disabled={!canEdit()} className={cx(box, className)} onSet={(v) => act.volume(id, v, true)} />;
 }
 export function PanBox({ id, pan, name, at = "s", className }: { id: string; pan: number; name: string; at?: string; className?: string }) {
   const { act, canEdit } = useApp();
-  return <ScrubField id={`${at}pan-${id}`} label={`Pan ${name}`} info={`${name} pan: ${Math.abs(pan) < 0.005 ? "center" : `${Math.round(Math.abs(pan) * 50)} ${pan < 0 ? "left" : "right"}`}. Drag or scroll to change it, double-click to type.`} value={pan} digits={2} min={-1} max={1} step={0.04} fine={0.02} perPx={0.01}
+  return <ScrubField id={`${at}pan-${id}`} label={`Pan ${name}`} info={`${name} pan: ${Math.abs(pan) < 0.005 ? "center" : `${Math.round(Math.abs(pan) * 50)} ${pan < 0 ? "left" : "right"}`}. Drag or scroll to change it, click to type, double-click or ${ALT}-click to center.`} value={pan} reset={0} digits={2} min={-1} max={1} step={0.04} fine={0.02} perPx={0.01}
     format={fmtPan} parse={parsePan} disabled={!canEdit()} className={cx(box, className)} onSet={(v) => act.pan(id, v, true)} />;
 }
 function SendBox({ t, ret, letter }: { t: Track; ret: Track; letter: string }) {
@@ -492,7 +494,7 @@ function SendBox({ t, ret, letter }: { t: Track; ret: Track; letter: string }) {
   return (
     <span className="relative flex">
       <span className="absolute left-1.5 top-1/2 -translate-y-1/2 text-[10px] text-text2 pointer-events-none z-[1]">{letter}</span>
-      <ScrubField id={`ssend-${t.id}-${ret.id}`} label={`Send ${letter} (${ret.name}) of ${t.name}`} value={Math.max(-60, Math.min(0, db))} digits={1} min={-60} max={0} step={1} fine={0.1}
+      <ScrubField id={`ssend-${t.id}-${ret.id}`} label={`Send ${letter} (${ret.name}) of ${t.name}`} info={`Send ${letter} (${ret.name}) of ${t.name}: ${db <= -60 ? "off" : `${db.toFixed(1)} dB`}. Drag or scroll to change it, double-click or ${ALT}-click to turn it off.`} value={Math.max(-60, Math.min(0, db))} reset={SEND_OFF_DB} digits={1} min={-60} max={0} step={1} fine={0.1}
         format={fmtVol} parse={parseVol} disabled={!canEdit()} className={cx(box, "pl-3")} onSet={(v) => act.send(t.id, ret.id, v, true)} />
     </span>
   );
@@ -584,12 +586,13 @@ function PeakBox({ id }: { id: string }) {
 function LiveFader({ id, db, name }: { id: string; db: number; name: string }) {
   const { act, canEdit } = useApp();
   const drag = useFaderDrag(id, db, "y");
+  const wheel = useFaderWheel(id, db);
   return (
     <div className="flex-1 min-w-0 flex gap-1.5 py-1">
       <Slider aria-label={`Volume ${name}`} orientation="vertical" className="flex h-full" minValue={0} maxValue={1} step={0.005}
         value={dbToPos(db)} isDisabled={!canEdit()}
         onChange={(p) => act.volume(id, posToDb(p), false)} onChangeEnd={(p) => act.volume(id, posToDb(p), true)}>
-        <SliderTrack className="relative h-full w-[26px] touch-none" onPointerDownCapture={drag} onDoubleClick={() => { if (canEdit()) act.volume(id, 0, true); }}>
+        <SliderTrack ref={wheel} className="relative h-full w-[26px] touch-none" onPointerDownCapture={drag} onDoubleClick={() => { if (canEdit()) act.volume(id, 0, true); }}>
           <Meter id={id} className="absolute right-0 inset-y-0 w-[12px] p-[2px] bg-[#111] shadow-[inset_0_0_0_1px_#000]" />
           {/* React Aria centres the thumb on its left edge, so left-1/2 keeps it inside the track. */}
           <SliderThumb className="left-1/2 w-[24px] h-3 outline-none data-focus-visible:outline-2 data-focus-visible:outline-accent/60">
@@ -618,8 +621,9 @@ function ArcKnob({ label, value, bipolar, size = 26, disabled, attrs, onChange, 
   const pt = (deg: number) => { const a = (deg - 90) * (Math.PI / 180); return `${(c + r * Math.cos(a)).toFixed(2)} ${(c + r * Math.sin(a)).toFixed(2)}`; };
   const arc = (from: number, to: number) => `M ${pt(from)} A ${r} ${r} 0 ${Math.abs(to - from) > 180 ? 1 : 0} ${to > from ? 1 : 0} ${pt(to)}`;
   const at = A0 + value * SWEEP, zero = bipolar ? 0 : A0;
+  const wheel = useWheel<HTMLSpanElement>(value, (v, n, f) => Math.max(0, Math.min(1, v + n * (f ? 0.005 : 0.02))), onChange, disabled);
   return (
-    <span {...attrs} role="slider" tabIndex={0} aria-label={label} aria-valuemin={0} aria-valuemax={1} aria-valuenow={value} aria-disabled={disabled}
+    <span ref={wheel} {...attrs} role="slider" tabIndex={0} aria-label={label} aria-valuemin={0} aria-valuemax={1} aria-valuenow={value} aria-disabled={disabled}
       className="block touch-none outline-none" style={{ width: size, height: size }}
       onPointerDown={(ev) => {
         if (disabled || ev.button !== 0) return;
@@ -670,14 +674,17 @@ const fromKnob = (v: number) => (v <= 0.001 ? SEND_OFF_DB : posToDb(Math.min(1, 
 function SendKnob({ t, ret, letter }: { t: Track; ret: Track; letter: string }) {
   const { st, act, canEdit } = useApp();
   const db = st.liveVol.get(sendKey(t.id, ret.id)) ?? t.sends[ret.id]?.[0] ?? SEND_OFF_DB;
+  const pre = t.sends[ret.id]?.[1] ?? false, key = `${t.id}|${ret.id}`;
   return (
     <span className="flex flex-col items-center leading-none">
-      <ArcKnob label={`Send ${letter} (${ret.name}) of ${t.name}`} value={toKnob(db)} size={24} disabled={!canEdit()} attrs={{ "data-send": `${t.id}|${ret.id}` }}
+      <ArcKnob label={`Send ${letter} (${ret.name}) of ${t.name}`} value={toKnob(db)} size={24} disabled={!canEdit()}
+        attrs={{ "data-send": key, "data-info": `Send ${letter} (${ret.name}): ${db <= -60 ? "off" : `${db.toFixed(1)} dB`}. Drag or scroll, double-click or ${ALT}-click to turn it off.` }}
         onChange={(v, commit) => act.send(t.id, ret.id, fromKnob(v), commit)} onReset={() => act.send(t.id, ret.id, SEND_OFF_DB, true)} />
-      {/* The letter switches the send pre- or post-fader (lit: pre). */}
-      <ToggleButton data-send-pre={`${t.id}|${ret.id}`} isSelected={t.sends[ret.id]?.[1] ?? false} isDisabled={!canEdit()}
-        aria-label={`Send ${letter} pre-fader`} onChange={(on) => act.sendPre(t.id, ret.id, on)}
-        className="-mt-0.5 w-4 h-3 border-0 rounded-[1px] p-0 bg-transparent text-[10px] leading-3 text-text2 data-selected:bg-accent data-selected:text-white disabled:opacity-60">
+      {/* The letter switches the send to pre-fader (blue), as the old mixer's did. */}
+      <ToggleButton data-send-pre={key} isSelected={pre} isDisabled={!canEdit()} aria-label={`Send ${letter} pre-fader`}
+        data-info={`Send ${letter} is ${pre ? "pre-fader: it doesn't follow the volume" : "post-fader: it follows the volume"}. Click to switch.`}
+        onChange={(on) => act.sendPre(t.id, ret.id, on)}
+        className="h-3 min-w-3 px-0.5 -mt-0.5 rounded-[1px] border-0 p-0 bg-transparent text-[10px] leading-3 text-text2 data-selected:bg-accent data-selected:text-white disabled:opacity-60">
         {letter}
       </ToggleButton>
     </span>

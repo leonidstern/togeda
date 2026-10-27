@@ -31,6 +31,9 @@ export function Toolbar() {
   const { sync, st, rec, act } = app;
   const collab = app.collab();
   const file = useRef<HTMLInputElement>(null);
+  const [naming, setNaming] = useState<string | null>(null);
+  const cancel = useRef(false);
+  const renamable = !!collab?.info && (collab.info.role === "owner" || collab.info.role === "editor") && !collab.preview;
   // One avatar per person, however many tabs they have open (I4).
   const people = ([[sync.me, { user: sync.user, colorIdx: sync.colorIdx() }], ...app.others()] as [string, { user: string; colorIdx: number }][])
     .filter(([, p], i, all) => all.findIndex(([, q]) => q.user === p.user) === i);
@@ -74,8 +77,15 @@ export function Toolbar() {
       <div className={cx("title flex flex-col max-w-80 shrink", "leading-[1.2]", n < FOLDS ? "min-w-[72px]" : "min-w-[60px]")}>
         {/* Your other projects, as a breadcrumb over the name: the browser panel's Projects section (Leo 2026-10-27). */}
         <button type="button" id="all-projects" onClick={act.showProjects}
-          className="border-0 bg-transparent p-0 text-left text-[11px] text-text2 hover:text-text whitespace-nowrap w-fit cursor-default">‹ Projects</button>
-        <span id="project-name" data-info={`${app.projectName()}: this project. Rename it from ‹ Projects (right-click it there).`} className="font-medium whitespace-nowrap overflow-hidden text-ellipsis">{app.projectName()}</span>
+          className="relative before:absolute before:-inset-x-2 before:-top-2 before:-bottom-1 before:content-[''] border-0 bg-transparent p-0 pr-2 text-left text-[11px] text-text2 hover:text-text whitespace-nowrap w-fit cursor-default">‹ Projects</button>
+        {naming !== null
+          ? <input id="project-name-field" autoFocus value={naming} maxLength={120} aria-label="Project name" onFocus={(e) => e.target.select()}
+              onChange={(e) => setNaming(e.target.value)} onBlur={() => { if (!cancel.current) void act.renameProject(naming); cancel.current = false; setNaming(null); }}
+              onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") e.currentTarget.blur(); if (e.key === "Escape") { cancel.current = true; e.currentTarget.blur(); } }}
+              className="h-[18px] -ml-1 px-1 w-56 max-w-full bg-lane text-text text-[13px] font-medium border-0 outline-none rounded-[1px] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3)]" />
+          : <span id="project-name" data-info={`${app.projectName()}: this project.${renamable ? " Double-click to rename it." : ""}`}
+              onDoubleClick={() => { if (renamable) setNaming(app.projectName()); }}
+              className="font-medium whitespace-nowrap overflow-hidden text-ellipsis">{app.projectName()}</span>}
       </div>
       <Seg role="group" aria-label="Transport">
         <Tip text="Play (Space)"><Button id="play" aria-label="Play" aria-keyshortcuts="Space" className={cx(segBtn, "[&.on]:bg-sel [&.on]:shadow-[0_1px_1px_rgba(0,0,0,0.3)]")} onPress={act.play}>
@@ -90,8 +100,8 @@ export function Toolbar() {
           <Icon name="record" />
         </Button></Tip>}
       </Seg>
-      {/* Captions under the loop fields: full words, no hover needed (Leo 2026-10-27). The loop is the arrangement's, so the Session View leaves it out. */}
-      <div className={cx("flex flex-col gap-px", st.view === "session" && "hidden")}>
+      {/* Captions under the loop fields: full words, no hover needed (Leo 2026-10-27). The loop is the arrangement's, so the Session View hides it but keeps its room: the position doesn't jump on Tab. */}
+      <div className={cx("flex flex-col gap-px", st.view === "session" && "invisible")} aria-hidden={st.view === "session" || undefined}>
       <Seg role="group" aria-label="Loop">
         {n < LOOP_AT && <LoopField which="start" />}
         <Tip text="Loop On or Off (L)"><ToggleButton id="loop" aria-label="Loop" aria-keyshortcuts="L" isSelected={st.loop.on} onChange={act.toggleLoop}

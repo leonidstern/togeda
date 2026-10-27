@@ -64,7 +64,17 @@ async function converged(a, b, timeout = 30000) {
 }
 
 const A = await open("anna");
+// A new project has one track (Audio 1); this test moves clips across four.
+await A.page.evaluate(() => {
+  const tree = __daw.doc.getTree("structure");
+  for (let i = __daw.tracks().length; i < 4; i++) {
+    const n = tree.createNode();
+    for (const [k, v] of Object.entries({ kind: "audio", name: `Audio ${i + 1}`, color: i, volumeDb: 0, pan: 0, mute: false })) n.data.set(k, v);
+  }
+  __daw.doc.commit();
+});
 const B = await open("ben");
+await B.page.waitForFunction(() => __daw.tracks().length === 4, null, { timeout: 5000 });
 const lane = (p, i) => p.page.locator(".lane").nth(i).boundingBox();
 
 // 1. Co-editing through the real UI.

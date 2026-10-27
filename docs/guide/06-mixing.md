@@ -9,6 +9,11 @@ and **S** for solo. Drag the line above it to make it taller or shorter; when
 it is short it folds into compact boxes. In Arrangement View each track header
 has the same number, **S**, volume and pan boxes.
 
+Every knob, fader and number box works the same way: drag up or down
+(**Shift** for fine steps), or turn the scroll wheel over it. Double-click it
+or **Option**-click it to reset (0 dB, center, or a send off). Click a number
+box to type a value.
+
 ![Mixer](images/mixer.png)
 
 ## Sends and returns
