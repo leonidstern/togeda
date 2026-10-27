@@ -130,7 +130,7 @@ if (SHOTS) { // the user guide's picture (docs/guide/images/device-meters.png), 
   await page.evaluate((args) => __arrange.fxPanel.setParam(args.id, args.key, 0, 0.4), { id: drums, key: gainKey });
   await sleep(900);
   const r = await page.locator(`[data-fx-slot="${gainKey}"]`).boundingBox();
-  await page.screenshot({ path: join(SHOTS, "device-meters.png"), clip: { x: 0, y: r.y - 44, width: Math.min(1440, r.x + r.width + 12), height: r.height + 52 } });
+  await page.screenshot({ path: join(SHOTS, "device-meters.png"), clip: { x: 0, y: r.y - 44, width: Math.min(1440, Math.max(r.x + r.width + 12, 460)), height: r.height + 52 } });
   await page.evaluate((args) => __arrange.fxPanel.setParam(args.id, args.key, 0, 0), { id: drums, key: gainKey });
 }
 

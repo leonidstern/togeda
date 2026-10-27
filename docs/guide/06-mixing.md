@@ -33,6 +33,8 @@ cards with knobs, left to right.
   them.
 - The power button turns a plug-in off; the swap button replaces it with
   another plug-in in the same place.
+- While playing, each card shows its CPU, and the line above the cards shows
+  the track's total plug-in CPU and latency.
 - **Cmd+G** groups the selected plug-ins into a **rack**. A rack
   has eight **Macros**: choose **Map**, then move any plug-in control to link
   it to a macro. One macro can turn several controls at once. **Rand** sets
