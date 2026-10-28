@@ -76,8 +76,8 @@ await page.fill("#browser-search", "");
 // 3. Drag a file onto empty space below the tracks: a new track with it.
 const before = await clips();
 const tracksBefore = await page.evaluate(() => __arrange.model.tracks().length);
-// Short tracks and takes folded, so there's room under the last row (Main) whatever the window and the overview take.
-await page.evaluate(() => { __arrange.act.trackHeight(null, 36, false); for (const t of __arrange.model.tracks()) if (t.lanes.length && !__arrange.st.folded.has(t.id)) __arrange.act.fold(t.id); });
+// Short tracks (take lanes start hidden), so there's room under the last row (Main) whatever the window and the overview take.
+await page.evaluate(() => __arrange.act.trackHeight(null, 36, false));
 await page.waitForTimeout(200);
 const below = await page.evaluate(() => { const r = __arrange.rows().at(-1); return __arrange.rulerH + r.y + r.h - __arrange.st.scrollY + 12; });
 await row("Bass").dragTo(page.locator("#timeline"), { targetPosition: { x: 300, y: below } });

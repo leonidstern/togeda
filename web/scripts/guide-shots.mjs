@@ -1,4 +1,4 @@
-// Retakes the user guide's Arrangement, Inserts, Clip View, Export, Share,
+// Retakes the user guide's Arrangement, Inserts, Clip View, Takes, Export, Share,
 // Comments, New Comment, Session View and Mixer pictures
 // (docs/guide/images) on the local stack: Anna's "Night Drive" demo song with
 // Ben in it, at 1440x860, 2x. Run after a change to what they show.
@@ -79,6 +79,28 @@ await A.screenshot({ path: `${OUT}arrangement.png` });
 const heads = await A.locator("#headers").boundingBox();
 await A.screenshot({ path: `${OUT}inserts.png`, clip: { x: heads.x, y: heads.y, width: heads.width, height: Math.min(heads.height, 330) } });
 await A.screenshot({ path: `${OUT}clip-view.png`, clip: { x: 0, y: 860 - 272, width: 1440, height: 272 } });
+
+// Takes: the Vocals lanes shown, two bars of one take already copied to the
+// track at the Chorus, and a range selected on another take, ready to copy.
+await A.keyboard.press("Alt+D"); // the Detail View away, so all the lanes show
+const takes = await A.evaluate(() => {
+  const { model: m, act, st } = __arrange, t = m.tracks().find((x) => x.name === "Vocals");
+  act.fold(t.id);
+  const chorus = m.sections().find((s) => s.name === "Chorus") ?? m.sections()[1], bar = m.ticksPerBar();
+  m.copyToMain(t.id, chorus.start, chorus.start + 2 * bar, t.lanes[1].id);
+  st.laneSel = { track: t.id, lane: t.lanes[2 % t.lanes.length].id, s: chorus.start + 2 * bar, e: chorus.start + 3 * bar };
+  return t.id;
+});
+await A.waitForTimeout(600);
+const block = await A.evaluate((id) => {
+  const rs = __arrange.rows().filter((r) => r.trackId === id), cv = document.querySelector("#canvas").getBoundingClientRect();
+  const top = cv.top + __arrange.rulerH + rs[0].y - __arrange.st.scrollY;
+  return { y: top, h: rs.at(-1).y + rs.at(-1).h - rs[0].y };
+}, takes);
+const hx = (await A.locator("#headers").boundingBox()).x;
+await A.screenshot({ path: `${OUT}takes.png`, clip: { x: hx, y: block.y - 1, width: 1440 - hx, height: block.h + 2 } });
+await A.evaluate((id) => { __arrange.st.laneSel = null; __arrange.act.fold(id); }, takes);
+await A.keyboard.press("Alt+D");
 
 // Export and Share over the Drums clip.
 const drums = await at(A, await clip(A, "Drums"), 0.3);

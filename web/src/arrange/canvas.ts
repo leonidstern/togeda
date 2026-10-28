@@ -819,7 +819,7 @@ export class ArrangeCanvas {
     }
     for (const h of clip.highlights ?? []) {
       const hx = Math.max(x0, this.x(view, h.s)) + 4;
-      const label = `Used in ${h.label}`;
+      const label = h.label;
       const tw = this.width(label, this.smallFont) + 20;
       p.setColor(hex(ck, C.ink, 0.85));
       c.drawRRect(ck.RRectXY(ck.XYWHRect(hx, y0 + 3, tw, 15), 2, 2), p);
