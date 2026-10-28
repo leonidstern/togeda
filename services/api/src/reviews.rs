@@ -7,9 +7,12 @@
 //! tokens this module signs, like members do.
 //!
 //! The team (editors; commenters can reply and mark done):
-//! - `POST /v1/projects/{id}/reviews {label, mix, picture?, pictureInfo?,
-//!   start, duration, peaks, times, days, reviewers: [{name, email?,
-//!   approve}]}`: saves the project as a version and makes the links.
+//! - `POST /v1/projects/{id}/reviews {label, mix, picture?, info, start,
+//!   duration, peaks, times, days, reviewers: [{name, email?, approve}]}`:
+//!   saves the project as a version and makes the links. The Share window
+//!   does this when someone is invited with "Can review".
+//! - `POST /v1/projects/{id}/reviews/{rv}/reviewers {reviewers}`: more people
+//!   for a review already sent (the same mix and version).
 //! - `GET /v1/projects/{id}/reviews`: every review with its reviewers (their
 //!   links, opens, decisions) and comments, newest first.
 //! - `PATCH .../reviewers/{rid} {off}`: turns one person's link off or on.
@@ -48,6 +51,8 @@ const EMAIL_MAX: usize = 200;
 const BODY_MAX: usize = 4000;
 const REVIEWERS_MAX: usize = 50;
 const PEAKS_MAX: usize = 2000;
+/// The review's info (tempo, picture, its cut marks) as JSON text.
+const INFO_MAX: usize = 64 * 1024;
 /// Media tokens for a reviewer last this long (or until the link expires).
 const MEDIA_SECONDS: u64 = 6 * 3600;
 
@@ -97,7 +102,7 @@ pub struct NewReview {
     #[serde(default)]
     picture: Option<String>,
     #[serde(default)]
-    picture_info: Option<Value>,
+    info: Option<Value>,
     #[serde(default)]
     start: f64,
     duration: f64,
@@ -139,6 +144,7 @@ pub async fn create(
     }
     let times = match req.times.as_str() {
         "" | "minutes" => "minutes",
+        "bars" => "bars",
         "timecode" => "timecode",
         _ => return Err(bad("bad times")),
     };
@@ -147,25 +153,10 @@ pub async fn create(
         d @ 1..=90 => d,
         _ => return Err(bad("bad days")),
     };
-    if req.reviewers.is_empty() || req.reviewers.len() > REVIEWERS_MAX {
-        return Err(bad("add a reviewer"));
-    }
-    for r in &req.reviewers {
-        let (n, e) = (r.name.trim(), r.email.trim());
-        if n.is_empty()
-            || n.chars().count() > NAME_MAX
-            || e.chars().count() > EMAIL_MAX
-            || (!e.is_empty() && !e.contains('@'))
-        {
-            return Err(bad("bad reviewer"));
-        }
-    }
-    if req
-        .picture_info
-        .as_ref()
-        .is_some_and(|v| !v.is_object() || v.to_string().len() > 2000)
-    {
-        return Err(bad("bad picture info"));
+    check_reviewers(&req.reviewers, 0)?;
+    let info = req.info.clone().unwrap_or_else(|| json!({}));
+    if !info.is_object() || info.to_string().len() > INFO_MAX {
+        return Err(bad("bad info"));
     }
     let db = state.db()?;
     // Both files must be this project's, uploaded and checked.
@@ -201,7 +192,7 @@ pub async fn create(
 
     let mut tx = db.begin().await?;
     let id: String = sqlx::query_scalar(
-        "insert into reviews (project, n, label, version, mix, picture, picture_info, start_sec, duration,
+        "insert into reviews (project, n, label, version, mix, picture, info, start_sec, duration,
                               peaks, times, expires_at, created_by)
          values ($1::uuid, $2, $3, $4::uuid, decode($5, 'hex'), decode($6, 'hex'), $7::jsonb, $8, $9,
                  $10, $11, now() + make_interval(days => $12), $13::uuid)
@@ -213,7 +204,7 @@ pub async fn create(
     .bind(&version)
     .bind(&req.mix)
     .bind(req.picture.as_deref())
-    .bind(req.picture_info.as_ref().map(|v| v.to_string()))
+    .bind(info.to_string())
     .bind(req.start)
     .bind(req.duration)
     .bind(&req.peaks)
@@ -226,32 +217,98 @@ pub async fn create(
         sqlx::Error::Database(d) if d.is_unique_violation() => ApiError(StatusCode::CONFLICT, "try again"),
         _ => e.into(),
     })?;
+    let links = insert_reviewers(&mut tx, &secret, &id, &req.reviewers, 0).await?;
+    tx.commit().await?;
+    Ok(Json(
+        json!({ "id": id, "n": n, "version": version, "reviewers": links }),
+    ))
+}
+
+fn check_reviewers(list: &[NewReviewer], already: usize) -> Result<()> {
+    if list.is_empty() || list.len() + already > REVIEWERS_MAX {
+        return Err(bad("add a reviewer"));
+    }
+    for r in list {
+        let (n, e) = (r.name.trim(), r.email.trim());
+        if n.is_empty()
+            || n.chars().count() > NAME_MAX
+            || e.chars().count() > EMAIL_MAX
+            || (!e.is_empty() && !e.contains('@'))
+        {
+            return Err(bad("bad reviewer"));
+        }
+    }
+    Ok(())
+}
+
+/// Makes each person's link; positions continue from `from`.
+async fn insert_reviewers(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    secret: &str,
+    review: &str,
+    list: &[NewReviewer],
+    from: usize,
+) -> Result<Vec<Value>> {
     let mut links = Vec::new();
-    for (i, r) in req.reviewers.iter().enumerate() {
+    for (i, r) in list.iter().enumerate() {
         let rid: String = sqlx::query_scalar("select gen_random_uuid()::text")
-            .fetch_one(&mut *tx)
+            .fetch_one(&mut **tx)
             .await?;
-        let token = reviewer_token(&secret, &rid);
+        let token = reviewer_token(secret, &rid);
         let email = r.email.trim();
         sqlx::query(
             "insert into reviewers (id, review, name, email, must_approve, token_hash, position)
              values ($1::uuid, $2::uuid, $3, nullif($4, ''), $5, $6, $7)",
         )
         .bind(&rid)
-        .bind(&id)
+        .bind(review)
         .bind(r.name.trim())
         .bind(email)
         .bind(r.approve)
         .bind(link_hash(&token))
-        .bind(i as i32)
-        .execute(&mut *tx)
+        .bind((from + i) as i32)
+        .execute(&mut **tx)
         .await?;
         links.push(json!({ "id": rid, "name": r.name.trim(), "email": email, "approve": r.approve, "token": token }));
     }
+    Ok(links)
+}
+
+#[derive(Deserialize)]
+pub struct MoreReviewers {
+    reviewers: Vec<NewReviewer>,
+}
+
+/// More people for a review already sent: they hear the same mix.
+pub async fn add_reviewers(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((project, review)): Path<(String, String)>,
+    Json(req): Json<MoreReviewers>,
+) -> Result<Json<Value>> {
+    let (_, role) = access(&state, &headers, &project).await?;
+    if !role.edits() {
+        return Err(forbidden("editors only"));
+    }
+    if !is_uuid(&review) {
+        return Err(bad("bad review"));
+    }
+    let secret = link_secret(&state)?.to_string();
+    let db = state.db()?;
+    let mut tx = db.begin().await?;
+    let count: Option<i64> = sqlx::query_scalar(
+        "select (select count(*) from reviewers v where v.review = r.id) from reviews r
+         where r.id = $2::uuid and r.project = $1::uuid and r.expires_at > now() for update",
+    )
+    .bind(&project)
+    .bind(&review)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let count = count.ok_or(ApiError(StatusCode::NOT_FOUND, "no such review"))? as usize;
+    check_reviewers(&req.reviewers, count)?;
+    let links = insert_reviewers(&mut tx, &secret, &review, &req.reviewers, count).await?;
     tx.commit().await?;
-    Ok(Json(
-        json!({ "id": id, "n": n, "version": version, "reviewers": links }),
-    ))
+    Ok(Json(json!({ "reviewers": links })))
 }
 
 pub async fn list(
@@ -267,7 +324,7 @@ pub async fn list(
     let text: String = sqlx::query_scalar(&format!(
         "select coalesce(json_agg(x order by x.n desc), '[]')::text from (
            select r.id, r.n, r.label, r.version, encode(r.mix, 'hex') as mix, encode(r.picture, 'hex') as picture,
-                  r.picture_info as \"pictureInfo\", r.start_sec as start, r.duration, r.times,
+                  r.info, r.start_sec as start, r.duration, r.times,
                   extract(epoch from r.expires_at)::float8 as expires, extract(epoch from r.created_at)::float8 as at,
                   (select {DISPLAY} from users u where u.id = r.created_by) as by,
                   (select coalesce(json_agg(json_build_object(
@@ -479,7 +536,7 @@ pub async fn view(
         "select json_build_object(
            'id', r.id, 'n', r.n, 'label', r.label, 'project', p.name,
            'by', (select {DISPLAY} from users u where u.id = r.created_by),
-           'mix', encode(r.mix, 'hex'), 'picture', encode(r.picture, 'hex'), 'pictureInfo', r.picture_info,
+           'mix', encode(r.mix, 'hex'), 'picture', encode(r.picture, 'hex'), 'info', r.info,
            'start', r.start_sec, 'duration', r.duration, 'times', r.times, 'peaks', encode(r.peaks, 'base64'),
            'expires', extract(epoch from r.expires_at)::float8,
            'me', (select json_build_object('id', v.id, 'name', v.name, 'approve', v.must_approve, 'decision', v.decision,
@@ -493,6 +550,7 @@ pub async fn view(
                           'name', coalesce((select v.name from reviewers v where v.id = c.reviewer),
                                            (select {DISPLAY} from users u where u.id = c.author)),
                           'team', c.author is not null, 'at', c.at, 'until', c.until, 'body', c.body,
+                          'done', c.done_at is not null,
                           'likes', cardinality(c.likes), 'liked', $2::uuid = any(c.likes),
                           'created', extract(epoch from c.created_at)::float8) order by c.created_at), '[]')
                         from review_comments c where c.review = r.id and not c.internal),

@@ -14,7 +14,7 @@ Mac and Windows.
 4. [Session View](04-session-view.md): the clip grid, scenes and launching
 5. [Warping](05-warping.md): fitting audio to the project's tempo
 6. [Mixing](06-mixing.md): mixer, checking the mix on Main, automation, sends and returns, routing, plug-in racks
-7. [Working together](07-working-together.md): comments, versions, project files, Session app jams
+7. [Working together](07-working-together.md): comments, sending for review, versions, project files, Session app jams
 8. [Export](08-export.md): stems, a mix, or a project for another DAW
 9. [MIDI controllers](09-midi-controllers.md): map knobs, faders and buttons on your controller
 10. [Working to picture](10-picture.md): a video on a picture track, timecode, cut marks, Spot
@@ -26,7 +26,7 @@ Shortcuts are written for Mac. On Windows, read **Ctrl** for **Cmd** and
 ## What you need
 
 - A computer with Chrome or Edge (best), Safari or Firefox. Phones and
-  tablets are not supported yet.
+  tablets are not supported yet, except for opening a review link.
 - Set your audio interface to 48 kHz: Togeda plays and exports at 48 kHz.
 - For your own plug-ins and MIDI controllers: [Togeda Bridge](02-togeda-bridge.md) on the same
   computer.

@@ -1,0 +1,284 @@
+// A reviewer's link on a phone (Leo 2026-10-28, "Review mode, with
+// defaults": the lighter phone layout). The same page as on a computer, laid
+// out for a thumb: the picture on top, the mix as the scrub bar with the
+// comment pins, the comments under it and the buttons at the bottom. The
+// mix plays in the browser's own <audio> (not shown: our buttons drive it),
+// so a 20 minute mix needs no decoded copy in memory, and the timeline
+// renderer isn't loaded.
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Button } from "react-aria-components";
+import { ago } from "../account";
+import { personColor } from "../palette";
+import { Icon } from "../ui/Icon";
+import { Avatar, cx, fieldClass, Push } from "../ui/kit";
+import { decide, fmtTime, like, loadReview, mediaSrc, peaksOf, postComment, reviewTitle, type ReviewComment, type ReviewView } from "./data";
+
+const MEDIA = (import.meta.env.VITE_MEDIA_URL as string | undefined) ?? "http://localhost:8787";
+const POLL_MS = 20_000;
+const small = "text-text2 text-[12px]";
+const textarea = cx(fieldClass.replace("h-ctl ", ""), "w-full min-h-[44px] resize-none px-2.5 py-2 leading-[1.35] text-[15px]");
+
+/** A link that ended or can't open. */
+export function Ended({ text }: { text: string }) {
+  return (
+    <div className="h-full grid place-items-center bg-arrange text-text px-6">
+      <div className="max-w-[420px] flex flex-col gap-3 text-center">
+        <b className="font-medium text-[15px]">Togeda</b>
+        <p id="review-ended" className="m-0 text-text2 leading-[1.4]">{text}</p>
+      </div>
+    </div>
+  );
+}
+
+type Thread = ReviewComment & { replies: ReviewComment[]; n: number };
+
+export function Phone({ token, initial }: { token: string; initial: ReviewView }) {
+  const [r, setR] = useState(initial);
+  const audio = useRef<HTMLAudioElement>(null);
+  const video = useRef<HTMLVideoElement>(null);
+  const [playing, setPlaying] = useState(false);
+  const [time, setTime] = useState(0);
+  const [open, setOpen] = useState<string | null>(null);
+  const [draft, setDraft] = useState<{ at: number; body: string } | null>(null);
+  const [problem, setProblem] = useState("");
+  const [busy, setBusy] = useState(false);
+  const peaks = useMemo(() => peaksOf(initial), [initial]);
+  const info = r.info ?? {};
+  const at = Number(info.videoAt ?? 0);
+
+  const threads: Thread[] = useMemo(() => {
+    const top = r.comments.filter((c) => !c.parent).sort((a, b) => (a.at ?? -1) - (b.at ?? -1) || a.created - b.created);
+    return top.map((c, i) => ({ ...c, n: i + 1, replies: r.comments.filter((x) => x.parent === c.id) }));
+  }, [r]);
+  const mine = r.comments.some((c) => c.reviewer === r.me.id);
+
+  const refresh = async () => {
+    try { const x = await loadReview(token, true); if (!("expired" in x)) setR(x); } catch { /* next poll */ }
+  };
+  useEffect(() => { const t = setInterval(() => void refresh(), POLL_MS); return () => clearInterval(t); }, []);
+
+  // The picture follows the mix: the mix is the clock.
+  useEffect(() => {
+    let raf = 0;
+    const tick = () => {
+      const a = audio.current, v = video.current;
+      if (a) {
+        setTime(a.currentTime);
+        if (v) {
+          const want = a.currentTime - at;
+          if (want < 0 || want > (v.duration || Infinity)) { if (!v.paused) v.pause(); }
+          else {
+            if (Math.abs(v.currentTime - want) > (a.paused ? 0.02 : 0.15)) v.currentTime = want;
+            if (!a.paused && v.paused) void v.play().catch(() => {});
+            if (a.paused && !v.paused) v.pause();
+          }
+        }
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [at]);
+
+  const seek = (s: number) => { const a = audio.current; if (a) { a.currentTime = Math.max(0, Math.min(r.duration, s)); setTime(a.currentTime); } };
+  const toggle = () => { const a = audio.current; if (!a) return; if (a.paused) void a.play().catch(() => setProblem("The mix didn't start. Tap Play again.")); else a.pause(); };
+  const pause = () => audio.current?.pause();
+  const go = (t: Thread) => { setOpen(t.id); if (t.at !== null) seek(t.at); };
+  const near = threads.findIndex((t) => (t.at ?? 0) > time + 0.05);
+  const prev = [...threads].reverse().find((t) => (t.at ?? 0) < time - 0.5);
+  const next = near >= 0 ? threads[near] : undefined;
+  const current = threads.find((t) => t.id === open) ?? null;
+
+  const run = async (what: () => Promise<void>, fail: string) => {
+    setBusy(true);
+    setProblem("");
+    try { await what(); await refresh(); } catch { setProblem(fail); } finally { setBusy(false); }
+  };
+  const send = () => {
+    const d = draft;
+    if (!d?.body.trim()) return;
+    void run(async () => { await postComment(token, { at: d.at, body: d.body.trim() }); setDraft(null); }, "Couldn't send the comment. Check your connection and try again.");
+  };
+  const choose = (d: "approved" | "changes") => {
+    if (d === "changes" && !mine) { pause(); setDraft({ at: time, body: "" }); setProblem("Add a comment that says what to change, then tap Request Changes."); return; }
+    void run(() => decide(token, d), "Couldn't send that. Check your connection and try again.");
+  };
+
+  return (
+    <div id="review-phone" className="h-full flex flex-col bg-arrange text-text text-[14px] select-text">
+      <header className="flex-none px-4 pt-[max(10px,env(safe-area-inset-top))] pb-2 bg-toolbar border-b border-line">
+        <div className={small}>{r.project}</div>
+        <div className="flex items-baseline gap-2">
+          <b id="review-title" className="font-medium text-[15px]">{reviewTitle(r)}</b>
+          <span className="flex-1" />
+          <span className={small}>for {r.me.name}</span>
+        </div>
+        {r.newer && <a id="review-newer" className="block mt-1 text-accent text-[13px] no-underline" href={`/r/${r.newer.token}`}>A newer version is here: v{r.newer.n}. Open it</a>}
+      </header>
+      <audio ref={audio} src={mediaSrc(MEDIA, r.mix, r.media.mix)} preload="auto" crossOrigin="anonymous"
+        onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)} />
+      <div className="flex-1 min-h-0 overflow-y-auto">
+        {r.picture && r.media.picture && (
+          <div className="bg-black aspect-video w-full">
+            <video ref={video} id="review-video" className="w-full h-full object-contain" src={mediaSrc(MEDIA, r.picture, r.media.picture)} muted playsInline preload="auto" crossOrigin="anonymous" />
+          </div>
+        )}
+        <Scrub r={r} peaks={peaks} time={time} threads={threads} open={open} onSeek={seek} onPin={go} />
+        <div className="flex items-center justify-between px-4 pt-1 tabular-nums">
+          <span id="review-time" className="font-medium">{fmtTime(r, time)}</span>
+          <span className={small}>{fmtTime(r, r.duration)}</span>
+        </div>
+        {current && !draft && <ThreadCard t={current} r={r} token={token} open onToggle={() => setOpen(null)} onDone={refresh} />}
+        {draft
+          ? <div className="mx-3 mt-2 p-3 rounded-[2px] bg-head flex flex-col gap-2">
+              <div className={small}>At {fmtTime(r, draft.at)}</div>
+              <textarea id="review-draft" className={textarea} rows={3} autoFocus maxLength={4000} placeholder="What should change here?"
+                value={draft.body} onChange={(e) => setDraft({ ...draft, body: e.target.value })} />
+              <div className="flex gap-2 justify-end">
+                <Push onPress={() => { setDraft(null); setProblem(""); }}>Cancel</Push>
+                <Push primary id="review-send" isDisabled={busy || !draft.body.trim()} onPress={send}>Comment</Push>
+              </div>
+            </div>
+          : <div className="flex gap-2 px-3 pt-2">
+              <Push className="flex-1 !h-11" isDisabled={!prev} onPress={() => prev && go(prev)}>‹ Previous</Push>
+              <Push primary id="review-comment" className="flex-1 !h-11" onPress={() => { pause(); setDraft({ at: time, body: "" }); }}>+ Comment</Push>
+              <Push className="flex-1 !h-11" isDisabled={!next} onPress={() => next && go(next)}>Next ›</Push>
+            </div>}
+        {problem && <p role="alert" className="mx-4 my-2 text-[13px] text-red">{problem}</p>}
+        <div className="px-3 pt-3 pb-4 flex flex-col gap-2">
+          <h2 className="m-0 px-1 text-[13px] font-medium text-text2">Comments{threads.length ? ` (${threads.length})` : ""}</h2>
+          {threads.map((t) => <ThreadCard key={t.id} t={t} r={r} token={token} open={open === t.id} onToggle={() => (open === t.id ? setOpen(null) : go(t))} onDone={refresh} />)}
+          {!threads.length && <p className={cx(small, "px-1")}>No comments yet. Play the mix and tap + Comment where something should change.</p>}
+        </div>
+      </div>
+      <footer className="flex-none flex items-center gap-2 px-3 pt-2 pb-[max(10px,env(safe-area-inset-bottom))] bg-toolbar border-t border-line">
+        <Button id="review-play" aria-label={playing ? "Pause" : "Play"} onPress={toggle}
+          className="size-11 flex-none border-0 rounded-[2px] bg-ctl text-text grid place-items-center"><Icon name={playing ? "pause" : "play"} size={20} /></Button>
+        <Decision r={r} busy={busy} onChoose={choose} />
+      </footer>
+    </div>
+  );
+}
+
+/** Approve / Request Changes for people who must approve; what they chose, with Change. */
+function Decision({ r, busy, onChoose }: { r: ReviewView; busy: boolean; onChoose: (d: "approved" | "changes") => void }) {
+  const [changing, setChanging] = useState(false);
+  const d = r.me.decision;
+  const approved = r.people.filter((p) => p.approve && p.decision === "approved").length, need = r.people.filter((p) => p.approve).length;
+  if (!r.me.approve) return <span className={cx(small, "flex-1 text-right")}>{need ? `${approved} of ${need} approved` : "Comments only"}</span>;
+  if (d && !changing) {
+    return <>
+      <span id="review-decision" className={cx("flex-1 text-[13px]", d === "approved" ? "text-green" : "text-yellow")}>
+        {d === "approved" ? `You approved v${r.n}` : `You asked for changes to v${r.n}`}
+      </span>
+      <Push onPress={() => setChanging(true)}>Change</Push>
+    </>;
+  }
+  return <>
+    <span className="flex-1" />
+    <Push id="review-changes" className="!h-11" isDisabled={busy} onPress={() => { setChanging(false); onChoose("changes"); }}>Request Changes</Push>
+    <Push id="review-approve" primary className="!h-11" isDisabled={busy} onPress={() => { setChanging(false); onChoose("approved"); }}>Approve</Push>
+  </>;
+}
+
+function ThreadCard({ t, r, token, open, onToggle, onDone }: { t: Thread; r: ReviewView; token: string; open: boolean; onToggle: () => void; onDone: () => Promise<void> }) {
+  const [reply, setReply] = useState("");
+  const [busy, setBusy] = useState(false);
+  const send = async () => {
+    if (!reply.trim()) return;
+    setBusy(true);
+    try { await postComment(token, { at: null, body: reply.trim(), parent: t.id }); setReply(""); await onDone(); } catch { /* stays typed */ } finally { setBusy(false); }
+  };
+  return (
+    <div data-review-thread={t.id} className={cx("rounded-[2px] bg-head px-3 py-2.5 flex flex-col gap-1.5", open ? "shadow-[inset_0_0_0_1px_rgba(255,255,255,0.22)]" : "shadow-[inset_0_0_0_1px_rgba(255,255,255,0.05)]", t.done && "opacity-70")}
+      onClick={(e) => { if (!(e.target as HTMLElement).closest("button, textarea, a")) onToggle(); }}>
+      <div className={cx("flex items-center gap-1.5", small)}>
+        <span className="min-w-5 h-5 rounded-[2px] grid place-items-center text-[11px] font-medium text-ink" style={{ background: personColor(t.name) }}>{t.n}</span>
+        {t.at !== null ? fmtTime(r, t.at) : "General"}
+        {t.done && <span>· Done</span>}
+        <span className="flex-1" />
+        <Button className="border-0 bg-transparent text-text2 px-1 text-[12px]" aria-label="Thumbs up" onPress={async () => { await like(token, t.id).catch(() => {}); await onDone(); }}>
+          {t.liked ? "👍 You" : "👍"}{t.likes > (t.liked ? 1 : 0) ? ` ${t.likes}` : ""}
+        </Button>
+      </div>
+      <Message name={t.name} at={t.created} body={t.body} />
+      {open ? t.replies.map((x) => <Message key={x.id} name={x.name} at={x.created} body={x.body} team={x.team} />)
+        : t.replies.length > 0 && <div className="text-[12px] text-accent pl-7">{t.replies.length} repl{t.replies.length === 1 ? "y" : "ies"}</div>}
+      {open && (
+        <div className="flex gap-1.5 items-end">
+          <textarea className={textarea} rows={1} placeholder="Reply…" maxLength={4000} value={reply} onChange={(e) => setReply(e.target.value)} />
+          <Push primary isDisabled={busy || !reply.trim()} onPress={() => void send()}>Reply</Push>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Message({ name, at, body, team }: { name: string; at: number; body: string; team?: boolean }) {
+  return (
+    <div className="flex gap-2">
+      <Avatar name={name} color={personColor(name)} size={20} />
+      <div className="flex-1 min-w-0">
+        <div className="flex items-baseline gap-1.5"><b className="font-medium">{name}</b><small className={small}>{team ? "Team · " : ""}{ago(at * 1000)}</small></div>
+        <p className="mt-0.5 mb-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{body}</p>
+      </div>
+    </div>
+  );
+}
+
+/** The mix as a scrub bar: its waveform, the comment pins above it and the playhead. Drag or tap to move. */
+function Scrub({ r, peaks, time, threads, open, onSeek, onPin }: {
+  r: ReviewView; peaks: Float32Array; time: number; threads: Thread[]; open: string | null; onSeek: (s: number) => void; onPin: (t: Thread) => void;
+}) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const [w, setW] = useState(0);
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setW(el.clientWidth));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const H = 56;
+  useEffect(() => {
+    const c = canvas.current;
+    if (!c || !w) return;
+    const dpr = devicePixelRatio || 1;
+    c.width = Math.round(w * dpr); c.height = Math.round(H * dpr);
+    const g = c.getContext("2d")!;
+    g.scale(dpr, dpr);
+    g.clearRect(0, 0, w, H);
+    const css = getComputedStyle(document.documentElement);
+    const played = time / r.duration;
+    for (let x = 0; x < w; x += 2) {
+      const i0 = Math.floor((x / w) * peaks.length), i1 = Math.max(i0 + 1, Math.floor(((x + 2) / w) * peaks.length));
+      let v = 0;
+      for (let i = i0; i < i1 && i < peaks.length; i++) v = Math.max(v, peaks[i]);
+      const h = Math.max(1, v * (H - 6));
+      g.fillStyle = x / w < played ? css.getPropertyValue("--color-track-7") : css.getPropertyValue("--color-sel");
+      g.fillRect(x, (H - h) / 2, 1.5, h);
+    }
+  }, [w, time, peaks, r.duration]);
+  const toTime = (clientX: number) => {
+    const rect = box.current!.getBoundingClientRect();
+    return ((clientX - rect.left) / rect.width) * r.duration;
+  };
+  return (
+    <div className="px-4 pt-6 pb-1">
+      <div ref={box} id="review-scrub" className="relative touch-none" style={{ height: H }}
+        onPointerDown={(e) => { (e.target as HTMLElement).setPointerCapture(e.pointerId); onSeek(toTime(e.clientX)); }}
+        onPointerMove={(e) => { if (e.buttons) onSeek(toTime(e.clientX)); }}>
+        <canvas ref={canvas} className="block w-full" style={{ height: H }} />
+        <span className="absolute top-0 bottom-0 w-[2px] -ml-px bg-white pointer-events-none" style={{ left: `${(time / r.duration) * 100}%` }} />
+        {threads.filter((t) => t.at !== null && !t.done).map((t) => (
+          <Button key={t.id} data-pin={t.id} aria-label={`Comment ${t.n} by ${t.name}`} onPress={() => onPin(t)}
+            className={cx("absolute -top-6 -translate-x-1/2 min-w-[22px] h-[22px] px-1 border-0 rounded-[11px_11px_11px_2px] text-ink text-[11px] font-medium shadow-[0_1px_3px_rgba(0,0,0,0.5)]",
+              open === t.id && "outline-2 outline-solid outline-white")}
+            style={{ left: `${((t.at ?? 0) / r.duration) * 100}%`, background: personColor(t.name) }}>{t.n}</Button>
+        ))}
+      </div>
+    </div>
+  );
+}

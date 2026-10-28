@@ -49,18 +49,24 @@ export function CollabBanner() {
         {!c.signed && signIn}
       </>}
       {b.kind === "signin" && <><span>Sign in to open this project.</span><span className="flex-1" />{signIn}</>}
+      {b.kind === "review" && <>
+        <span id="review-banner">{b.text}</span><span className="flex-1" />
+        {c.reviewer?.newer && <a className={cx(pushClass({ small: true, primary: true }), "no-underline inline-flex items-center")} href={`/r/${c.reviewer.newer.token}`}>Open v{c.reviewer.newer.n}</a>}
+      </>}
     </div>
   );
 }
 
 export function CollabSheets({ project }: { project: string }) {
-  const { ui, collab } = useApp();
+  const { ui, collab, model, act } = useApp();
   useSignal(ui);
   const c = collab();
   if (!c) return null;
   return (
     <>
-      <ShareDialog project={project} isOpen={c.shareOpen} onOpenChange={c.setShareOpen} onChange={c.reloadInfo} initial={c.info} />
+      <ShareDialog project={project} isOpen={c.shareOpen} onOpenChange={c.setShareOpen} onChange={c.reloadInfo} initial={c.info}
+        review={c.canEditProject() ? { reviews: c.reviews, hasPicture: !!model.videoCopy(), pictureUnshared: !!model.video() && !model.videoCopy(),
+          send: act.sendReview, setOff: c.setReviewerOff } : undefined} />
       <SignInSheet c={c} />
     </>
   );
@@ -108,7 +114,11 @@ const card = "rounded-lg bg-head px-[9px] py-2 flex flex-col";
 function Comments({ c }: { c: Collab }) {
   const all = c.threads();
   const me = c.myId();
-  const list = all.filter((t) => c.filter === "resolved" ? t.resolved : c.filter === "mine" ? t.author === me || t.replies.some((r) => r.author === me) : !t.resolved);
+  const list = all.filter((t) => c.filter === "resolved" ? t.resolved : c.filter === "mine" ? t.author === me || t.replies.some((r) => r.author === me)
+    : c.filter === "reviewers" ? t.review && !t.resolved : !t.resolved);
+  // The team's Reviewers tab, once something was sent for review.
+  const filters = ["open", "resolved", "mine", ...(!c.reviewer && c.reviews.length ? ["reviewers" as const] : [])] as const;
+  const label = { open: "Open", resolved: "Resolved", mine: "Mine", reviewers: "Reviewers" };
   return (
     <>
       <PanelHead c={c} title="Comments">
@@ -116,9 +126,9 @@ function Comments({ c }: { c: Collab }) {
       </PanelHead>
       <Tabs selectedKey={c.filter} onSelectionChange={(k) => c.setFilter(k as typeof c.filter)}>
         <TabList aria-label="Show" className="seg-sm flex gap-0.5 p-0.5 mx-2.5 mb-1.5 rounded-[7px] bg-seg">
-          {(["open", "resolved", "mine"] as const).map((f) => (
+          {filters.map((f) => (
             <Tab key={f} id={f} data-cfilter={f} className={({ isSelected }) => cx("flex-1 h-ctl-sm rounded-[5px] text-[12px] grid place-items-center outline-none", isSelected && "bg-sel")}>
-              <span className="lbl">{f === "open" ? "Open" : f === "resolved" ? "Resolved" : "Mine"}</span>
+              <span className="lbl">{label[f]}</span>
             </Tab>
           ))}
         </TabList>
@@ -127,7 +137,8 @@ function Comments({ c }: { c: Collab }) {
         {!c.canComment() && <p className={cx(small, "my-[11px]")}>{c.signed ? "You can read comments. Ask for comment access to add yours." : "Sign in to add comments."}</p>}
         {c.draft && <Draft c={c} />}
         {list.map((t) => <ThreadCard key={t.id} c={c} t={t} n={all.indexOf(t) + 1} />)}
-        {!list.length && !c.draft && <p className={cx(small, "my-[11px]")}>{c.filter === "open" ? "No open comments. Press C, then click the timeline." : "Nothing here."}</p>}
+        {!list.length && !c.draft && <p className={cx(small, "my-[11px]")}>{c.filter !== "open" ? "Nothing here."
+          : c.reviewer ? "No comments yet. Press C, or + Comment, then click the mix where something should change." : "No open comments. Press C, then click the timeline."}</p>}
       </div>
     </>
   );
@@ -157,8 +168,7 @@ function Draft({ c }: { c: Collab }) {
 
 function ThreadCard({ c, t, n }: { c: Collab; t: Thread; n: number }) {
   const open = c.openThread === t.id;
-  const mine = t.author === c.myId();
-  const canResolve = c.canEditProject() || (mine && c.canComment());
+  const canResolve = c.canResolve(t);
   const [reply, setReply] = useState("");
   const send = () => { c.reply(t.id, reply); setReply(""); };
   return (
@@ -167,7 +177,7 @@ function ThreadCard({ c, t, n }: { c: Collab; t: Thread; n: number }) {
       onClick={(e) => { if (!(e.target as HTMLElement).closest("button, textarea, a")) c.toggleThread(t.id); }}>
       <div className={cx("where flex items-center gap-1.5", small)}>
         <span className="num min-w-4 h-4 rounded-lg bg-ctl text-text grid place-items-center text-[10px] font-medium">{n}</span>
-        {c.fmtPos(c.tickOf(t.anchor))}{c.trackName(c.trackOf(t.anchor))}{c.clipGone(t.anchor) && <> · <i>Clip deleted</i></>}
+        {c.fmtPos(c.tickOf(t.anchor))}{t.review && !c.reviewer ? ` · Review v${t.review.n}` : c.trackName(c.trackOf(t.anchor))}{c.clipGone(t.anchor) && <> · <i>Clip deleted</i></>}
         <span className="flex-1" />
         {canResolve ? <Button className={linkBtn} data-resolve={t.id} onPress={() => c.resolve(t.id)}>{t.resolved ? "Reopen" : "Resolve"}</Button>
           : t.resolved && <small>Resolved</small>}
@@ -190,7 +200,7 @@ function Message({ c, t, id, author, at, body, edited, kind, open }: {
   c: Collab; t: Thread; id: string; author: string; at: number; body: string; edited: boolean; kind: "c" | "r"; open: boolean;
 }) {
   const key = `${kind}:${t.id}:${id}`;
-  const own = author === c.myId() && c.canComment();
+  const own = author === c.myId() && c.canComment() && c.canEditOwn(t);
   const isEditing = c.editing === key;
   const [text, setText] = useState(body);
   const name = c.nameOf(author);

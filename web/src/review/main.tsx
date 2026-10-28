@@ -1,0 +1,36 @@
+// A reviewer's link, /r/<token> (video design v9 section G; Leo 2026-10-28:
+// the viewer page in a simpler mode). Reads the review, then opens the
+// project page in review mode on a computer, or the lighter phone layout
+// (./Phone.tsx) below 700 px: the project page holds the whole mix decoded
+// (about 460 MB for 20 minutes), more than a phone lets a page keep.
+
+import "../theme.css";
+import { createRoot } from "react-dom/client";
+import { blockNativeMenu } from "../ui/nativeMenu";
+import { loadReview, reviewTitle, reviewToken, setReview } from "./data";
+import { Ended } from "./Phone";
+
+const token = reviewToken();
+const root = document.getElementById("root")!;
+const say = (text: string) => { root.textContent = ""; createRoot(root).render(<Ended text={text} />); };
+const phone = matchMedia("(max-width: 699px)").matches;
+
+blockNativeMenu();
+if (!token) say("This review link isn't complete. Copy the whole link from the message you got.");
+else {
+  try {
+    const r = await loadReview(token);
+    if ("expired" in r) say(`This review link has ended. Ask ${r.by || "the person who sent it"} for a new one.`);
+    else {
+      document.title = `${reviewTitle(r)} · ${r.project} · Togeda`;
+      setReview({ token, data: r });
+      if (phone) {
+        const { Phone } = await import("./Phone");
+        createRoot(root).render(<Phone token={token} initial={r} />);
+      } else await import("../arrange/main");
+    }
+  } catch (e) {
+    console.warn(e);
+    say("This review link doesn't open. Check that it's the whole link, or ask for a new one.");
+  }
+}

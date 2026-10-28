@@ -132,11 +132,12 @@ ok("preview shows the old state", await until(P, (n) => window.__arrange?.model.
 ok("preview banner", await until(P, () => document.querySelector("#collab-banner")?.textContent.includes("Viewing")));
 await shot(P, "preview");
 
-// 8. Live role change: Ben becomes a viewer and is told at once.
+// 8. Live role change: Ben becomes an editor and is told at once. "Can view" is no longer given (Leo 2026-10-28).
 const people = (await (await api("anna", `/v1/projects/${project}`)).json()).people;
 const ben = people.find((p) => p.name === "ben").id;
-await api("anna", `/v1/projects/${project}/members/${ben}`, "PATCH", { role: "viewer" });
-ok("Ben rejoins as viewer", await until(B, () => __arrange.sync.role() === 3, null, 10000));
+ok("viewer is no longer a role to give", (await api("anna", `/v1/projects/${project}/members/${ben}`, "PATCH", { role: "viewer" })).status === 400);
+await api("anna", `/v1/projects/${project}/members/${ben}`, "PATCH", { role: "editor" });
+ok("Ben rejoins as editor", await until(B, () => __arrange.sync.role() === 1, null, 10000));
 
 // 9. Trash hides it from Ben; restore brings it back.
 await api("anna", `/v1/projects/${project}`, "PATCH", { trashed: true });

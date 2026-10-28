@@ -385,6 +385,11 @@ export class MediaPipeline extends EventTarget {
 
   // ---------- Download and cold open ----------
 
+  /** Download tokens handed over by someone else (a reviewer's link: ../review/data.ts), so no /v1/blobs/tokens call is needed. */
+  useTokens(tokens: Record<string, string>, expires: number) {
+    for (const [h, token] of Object.entries(tokens)) this.tokens.set(h, { token, expires });
+  }
+
   private async token(hash: string): Promise<string | null> {
     const t = this.tokens.get(hash);
     if (t && t.expires * 1000 > Date.now() + 60_000) return t.token;

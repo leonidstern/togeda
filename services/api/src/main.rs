@@ -225,6 +225,10 @@ async fn main() -> std::io::Result<()> {
             post(reviews::reply),
         )
         .route(
+            "/v1/projects/{id}/reviews/{rv}/reviewers",
+            post(reviews::add_reviewers),
+        )
+        .route(
             "/v1/projects/{id}/review-comments/{cid}",
             patch(reviews::patch_comment),
         )

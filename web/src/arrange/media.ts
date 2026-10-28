@@ -29,6 +29,7 @@ export class Media {
   private names = new Map<string, string>();
   private mine = new Set<string>(); // imported or recorded here
   private renders = new Set<string>(); // warp renders (putRender), not files
+  private held = new Set<string>(); // decoded here (hold), not by the pipeline
   private loading = new Map<string, Promise<void>>();
   private listeners: ((hash: string) => void)[] = [];
   private opened = "";
@@ -45,14 +46,14 @@ export class Media {
   get(hash: string): Audio | undefined { return this.audio.get(hash); }
   wave(hash: string): Wave | undefined { return this.waves.get(hash); }
   name(hash: string): string | undefined { return this.names.get(hash); }
-  state(hash: string): BlobStatus | undefined { return hash.startsWith("gen:") ? undefined : this.pipe.state(hash); }
+  state(hash: string): BlobStatus | undefined { return hash.startsWith("gen:") || this.held.has(hash) ? undefined : this.pipe.state(hash); }
   local(): { hash: string; name: string; frames: number }[] {
     return [...this.mine].map((hash) => ({ hash, name: this.names.get(hash) ?? hash.slice(0, 8), frames: this.audio.get(hash)?.frames ?? 0 }));
   }
 
   /** Cold open (CD-84): what the project shows, nearest the playhead first. Cheap to call often. */
   open(items: OpenItem[]) {
-    const real = items.filter((i) => !i.hash.startsWith("gen:"));
+    const real = items.filter((i) => !i.hash.startsWith("gen:") && !this.held.has(i.hash));
     const key = real.map((i) => `${i.hash}${i.visible ? 1 : 0}`).sort().join();
     if (key === this.opened) return;
     this.opened = key;
@@ -61,7 +62,7 @@ export class Media {
 
   /** Makes the audio for `hash` playable if this browser has it: demo stems, local originals or cached proxies. */
   ensure(hash: string): Promise<void> {
-    if (this.audio.has(hash)) return Promise.resolve();
+    if (this.audio.has(hash) || this.held.has(hash)) return Promise.resolve();
     let p = this.loading.get(hash);
     if (p) return p;
     p = hash.startsWith("gen:")
@@ -80,6 +81,23 @@ export class Media {
     if (a && a.version === version) { a.channels = channels; this.notify(hash); }
   }
 
+  /**
+   * Audio this page decodes itself (a review's mix, ../review/mix.ts): never
+   * asked of the pipeline. `peaks` (0..1, `perPeak` frames each) draws it
+   * until the audio is in.
+   */
+  hold(hash: string, peaks: Float32Array, perPeak: number) {
+    this.held.add(hash);
+    this.waves.set(hash, { peaks, perPeak });
+    this.notify(hash);
+  }
+  putHeld(hash: string, channels: Float32Array[]) {
+    const frames = channels[0]?.length ?? 0;
+    this.audio.set(hash, { channels, frames, version: (this.audio.get(hash)?.version ?? 0) + 1 });
+    this.waves.set(hash, { peaks: overview(channels, frames), perPeak: PEAK_FRAMES });
+    this.notify(hash);
+  }
+
   /** A warped clip's render (./warp.ts): playable by its key like a source, but not a file. */
   putRender(key: string, channels: Float32Array[]) {
     this.renders.add(key);
@@ -89,7 +107,7 @@ export class Media {
   dropRender(key: string) { this.audio.delete(key); this.renders.delete(key); }
 
   /** Files whose decoded audio is held (not warp renders). */
-  files(): string[] { return [...this.audio.keys()].filter((k) => !this.renders.has(k)); }
+  files(): string[] { return [...this.audio.keys()].filter((k) => !this.renders.has(k) && !this.held.has(k)); }
   /**
    * Lets a file's decoded audio go (engine.ts prune): nothing uses it. The
    * waveform stays; ensure() loads the audio again, from this browser's cache.

@@ -15,14 +15,15 @@ create table reviews (
   mix         bytea not null references blobs(hash),
   -- The picture's shared copy (blob kind video), or none for a review without picture.
   picture     bytea references blobs(hash),
-  -- {name, w, h, fps, df, tc}: the picture's frame rate and start timecode, for "01:12:41:00".
-  picture_info jsonb,
+  -- What the review page draws besides the mix: {bpm, sig} for bars, and with
+  -- a picture {video, rate, at, cuts, copy} as the project's meta keys hold them.
+  info        jsonb not null default '{}',
   -- Where the mix starts in the song (seconds) and how long it is.
   start_sec   double precision not null default 0,
   duration    double precision not null,
   -- The mix's waveform for the phone's scrub bar: up to 2,000 levels 0..255.
   peaks       bytea not null default '',
-  times       text not null default 'minutes' check (times in ('minutes', 'timecode')),
+  times       text not null default 'minutes' check (times in ('bars', 'minutes', 'timecode')),
   expires_at  timestamptz not null,
   created_by  uuid not null references users(id),
   created_at  timestamptz not null default now(),
@@ -66,3 +67,9 @@ create table review_comments (
   check ((reviewer is null) <> (author is null))
 );
 create index review_comments_review on review_comments (review, created_at);
+
+-- "Can view" is no longer offered when inviting (Leo 2026-10-28): reviewers
+-- get review links, and people in the project can comment. Viewers become
+-- commenters; anyone-with-the-link view stays as it is.
+update members set role = 'commenter' where role = 'viewer';
+update invites set role = 'commenter' where role = 'viewer';

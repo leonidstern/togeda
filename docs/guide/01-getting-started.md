@@ -91,11 +91,16 @@ own devices are left out, and a short report lists what was skipped.
 
 ## Share
 
-Choose **Share** to invite people by email or to turn on a link. Each person,
-and the link, can be **Can view**, **Can comment** or **Can edit**. Changes
-by anyone show up for everyone straight away, with their name on their cursor.
-**Reset Link** makes the old link stop working.
+Choose **Share** to invite people by email or to turn on a link. A person
+you invite **Can edit** or **Can comment**. Changes by anyone show up for
+everyone straight away, with their name on their cursor.
+
+People outside the project, such as a director or a client, get **Can
+review**: their own link to one version of the mix, with the picture, and
+no account needed. See [Sending for review](07-working-together.md#sending-for-review).
+
+The link can be off, or let anyone with it view, comment or edit. People who
+open a view link can still play the song, solo tracks and export. **Reset
+Link** makes the old link stop working.
 
 ![The Share sheet](images/share.png)
-
-People who can view can still play the song, solo tracks and export.

@@ -407,10 +407,13 @@ pub async fn patch(
 
 // ---------- People ----------
 
+/// Roles a person can be given. "Can view" is gone (Leo 2026-10-28): people
+/// you invite can always comment, and people outside the project get a
+/// review link (reviews.rs). Anyone-with-the-link view stays.
 fn grantable(role: &str) -> Result<&str> {
     match role {
-        "editor" | "commenter" | "viewer" => Ok(role),
-        _ => Err(bad("role must be editor, commenter or viewer")),
+        "editor" | "commenter" => Ok(role),
+        _ => Err(bad("role must be editor or commenter")),
     }
 }
 

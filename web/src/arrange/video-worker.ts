@@ -10,6 +10,7 @@
 // printed mix encoded as AAC (Opus where the browser can't make AAC) in an
 // .mp4, with its waveform. Nothing leaves the computer here.
 
+import { SYNC_FRAMES } from "../review/mix";
 import { createFile, DataStream, Endianness, MP4BoxBuffer, type ISOFile, type Movie, type Sample } from "mp4box";
 import { ArrayBufferTarget, Muxer } from "mp4-muxer";
 
@@ -44,8 +45,15 @@ export type Probe = {
 };
 /** The shared copy (section B): at most 720 lines, every frame at its own time. */
 export type Copy = { blob: Blob; hash: string; size: number; w: number; h: number; codec: string };
-/** The mix reviewers play: an .mp4 with one sound track, its hash, and up to 2,000 levels (0..255) for its waveform. */
-export type ReviewMix = { blob: Blob; hash: string; codec: string; dur: number; peaks: number[] };
+/**
+ * The mix reviewers play: an .mp4 with one sound track, its hash, and up to
+ * 2,000 levels (0..255) for its waveform. `sync` is SYNC_FRAMES of the mix
+ * itself (mono, 8-bit, base64) from frame `at`: encoders put a short silence
+ * before the sound, of a length that depends on the browser, so the review
+ * page finds this piece in what it decoded and lines the mix up with the
+ * picture to the sample (../review/mix.ts).
+ */
+export type ReviewMix = { blob: Blob; hash: string; codec: string; dur: number; peaks: number[]; sync: { at: number; data: string } | null };
 export type ToWorker = { kind: "probe"; file: File } | { kind: "cuts"; file: File } | { kind: "copy"; file: File } | { kind: "audio"; file: File }
   | { kind: "mix"; wav: Blob };
 export type FromWorker =
@@ -399,6 +407,9 @@ async function reviewMix(wav: Blob, post: (m: FromWorker) => void) {
   const BUCKETS = Math.min(2000, Math.max(1, Math.ceil(frames / 256)));
   const peaks = new Float32Array(BUCKETS);
   const STEP = rate; // a second at a time
+  // Where the sound starts most sharply in the first two minutes (the loudest jump between 1,024-frame blocks), for `sync`.
+  const BLOCK = 1024, scan = Math.min(frames, 120 * rate);
+  let prev = 0, best = { at: -1, jump: 0 }, acc = 0;
   let lastPost = 0;
   for (let f = 0; f < frames && !failed; f += STEP) {
     const n = Math.min(STEP, frames - f);
@@ -409,6 +420,16 @@ async function reviewMix(wav: Blob, post: (m: FromWorker) => void) {
       for (let c = 0; c < channels; c++) { const v = src[i * ch + c]; data[i * channels + c] = v; peak = Math.max(peak, Math.abs(v)); }
       const b = Math.min(BUCKETS - 1, Math.floor(((f + i) / frames) * BUCKETS));
       if (peak > peaks[b]) peaks[b] = peak;
+      const at = f + i;
+      if (at < scan) {
+        acc += src[i * ch] * src[i * ch];
+        if ((at + 1) % BLOCK === 0) {
+          const rms = Math.sqrt(acc / BLOCK);
+          if (rms - prev > best.jump) best = { at: at + 1 - BLOCK, jump: rms - prev };
+          prev = rms;
+          acc = 0;
+        }
+      }
     }
     while (encoder.encodeQueueSize > 8) await new Promise((ok) => setTimeout(ok, 1));
     encoder.encode(new AudioData({ format: "f32", sampleRate: rate, numberOfFrames: n, numberOfChannels: channels, timestamp: Math.round((f / rate) * 1e6), data }));
@@ -419,11 +440,21 @@ async function reviewMix(wav: Blob, post: (m: FromWorker) => void) {
   if (failed) throw failed instanceof Error ? failed : new Error(String(failed));
   muxer.finalize();
   const buf = muxer.target.buffer;
+  let sync: ReviewMix["sync"] = null;
+  if (best.at >= 0 && frames >= SYNC_FRAMES) {
+    const at = Math.max(0, Math.min(frames - SYNC_FRAMES, best.at - SYNC_FRAMES / 4));
+    const src = new Float32Array(await wav.slice(start + at * 4 * ch, start + (at + SYNC_FRAMES) * 4 * ch).arrayBuffer());
+    let top = 1e-9;
+    for (let i = 0; i < SYNC_FRAMES; i++) top = Math.max(top, Math.abs(src[i * ch]));
+    const bytes = new Uint8Array(SYNC_FRAMES);
+    for (let i = 0; i < SYNC_FRAMES; i++) bytes[i] = Math.round((src[i * ch] / top) * 127) & 0xff;
+    sync = { at, data: btoa(String.fromCharCode(...bytes)) };
+  }
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", buf));
   const hash = Array.from(digest, (b) => b.toString(16).padStart(2, "0")).join("");
   post({ kind: "mix", mix: {
     blob: new Blob([buf], { type: "audio/mp4" }), hash, codec: useAac ? "aac" : "opus", dur: frames / rate,
-    peaks: Array.from(peaks, (p) => Math.round(Math.min(1, p) * 255)),
+    peaks: Array.from(peaks, (p) => Math.round(Math.min(1, p) * 255)), sync,
   } });
 }
 

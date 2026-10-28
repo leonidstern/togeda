@@ -10,10 +10,18 @@
 //   delete own, resolve (commenters only their own; CD-90 on the relay).
 // - History lists versions; Preview opens one read-only in place
 //   (?version=); Restore commits the difference as one undoable commit.
+// - Reviews (people with "Can review", services/api/src/reviews.rs): their
+//   comments live with the review, not in the comments doc. The team sees
+//   them in the same panel (the Reviewers tab), pinned at their time in the
+//   mix that was sent; a reply or Resolve goes back to the reviewer. On a
+//   reviewer's own page (h.review) the panel shows that review's comments
+//   only, and Approve / Request Changes.
 
 import { isContainer, LoroDoc, LoroMap, LoroTree, type Container } from "loro-crdt/web";
 import { api, ApiError, devUser, projectUrl, signedIn, type ProjectInfo } from "../account";
-import { projectInfoReply, versionsReply } from "../replies";
+import { projectInfoReply, reviewsReply, versionsReply } from "../replies";
+import { decide, loadReview, postComment, type ReviewView } from "../review/data";
+import type * as z from "zod/mini";
 import * as peer from "./peer";
 import { openProject, type SyncClient } from "../sync/client";
 import { askConfirm, askText } from "../ui/ask";
@@ -28,10 +36,13 @@ export type Reply = { id: string; author: string; at: number; body: string; dele
 export type Thread = {
   id: string; author: string; at: number; body: string; anchor: Anchor; resolved: { by: string; at: number } | null;
   editedAt: number | null; deleted: unknown; replies: Reply[];
+  /** A reviewer's comment (or one on a reviewer's page): which review, by its number. */
+  review?: { id: string; n: number; comment: string };
 };
+export type TeamReview = z.output<typeof reviewsReply>["reviews"][number];
 export type Version = { id: string; kind: "auto" | "named" | "restore"; name: string | null; note: string | null; summary: string; at: number; authors: string[] };
 type HitInfo = { tick: number; trackId: string | null; clipId: string | null } | null;
-export type Banner = { kind: "signin" | "noaccess" | "viewer" | "preview"; text: string };
+export type Banner = { kind: "signin" | "noaccess" | "viewer" | "preview" | "review"; text: string };
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnySync = SyncClient<any>;
@@ -51,6 +62,8 @@ export type CollabHooks = {
   /** Panels re-render. */
   changed: () => void;
   toast: (text: string) => void;
+  /** A reviewer's link: the review, and the token that is who they are. */
+  review?: { token: string; data: ReviewView } | null;
 };
 
 export type Collab = Awaited<ReturnType<typeof mountCollab>>;
@@ -79,7 +92,11 @@ export async function mountCollab(h: CollabHooks) {
     draft: null as Anchor | null,
     openThread: null as string | null,
     editing: null as string | null,
-    filter: "open" as "open" | "resolved" | "mine",
+    filter: "open" as "open" | "resolved" | "mine" | "reviewers",
+    /** The team's reviews, newest first (Share window, approvals, the Reviewers tab). */
+    reviews: [] as TeamReview[],
+    /** On a reviewer's page: their review. */
+    reviewer: h.review?.data ?? null,
     versions: [] as Version[],
     namedOnly: false,
     view,
@@ -95,8 +112,12 @@ export async function mountCollab(h: CollabHooks) {
       if (c.info && Date.now() - infoAt > 10_000) { infoAt = Date.now(); void loadInfo(); }
       return "Someone";
     },
-    myId: () => c.info?.me ?? "",
-    canComment: () => !!comments && comments.role() >= 0 && comments.role() <= 2,
+    myId: () => (c.reviewer ? `rv:${c.reviewer.me.id}` : c.info?.me ?? ""),
+    canComment: () => !!c.reviewer || (!!comments && comments.role() >= 0 && comments.role() <= 2),
+    /** Resolve or Reopen: editors any comment, commenters their own; a reviewer's comment any commenter (it marks it done for them). */
+    canResolve: (t: Thread) => !c.reviewer && (t.review ? c.canComment() : c.canEditProject() || (t.author === c.myId() && c.canComment())),
+    /** Edit and Delete of one's own words: not on review comments (the review keeps what was said). */
+    canEditOwn: (t: Thread) => !t.review && !c.reviewer,
     canEditProject: () => sync.canEdit(),
     canRestore: () => !!c.info && (c.info.role === "owner" || c.info.role === "editor"),
     previewUrl: (id: string) => projectUrl(project, { version: id }),
@@ -104,8 +125,8 @@ export async function mountCollab(h: CollabHooks) {
     restorePreviewUrl: () => projectUrl(project, { restore: h.version ?? "" }),
 
     threads(): Thread[] {
-      const out: Thread[] = [];
-      if (!cmap) return out;
+      const out: Thread[] = reviewThreads();
+      if (!cmap) return out.sort((a, b) => c.tickOf(a.anchor) - c.tickOf(b.anchor) || a.at - b.at);
       for (const id of cmap.keys()) {
         const m = cmap.get(id);
         if (!(m instanceof LoroMap)) continue;
@@ -139,13 +160,20 @@ export async function mountCollab(h: CollabHooks) {
     togglePanel(p: "comments" | "history") {
       c.panel = c.panel === p ? null : p;
       if (c.panel === "history") void loadVersions();
+      if (c.panel === "comments") void loadReviews();
       h.changed();
     },
     closePanel() { c.panel = null; h.changed(); },
-    openShare() { c.shareOpen = true; h.changed(); },
+    openShare() { c.shareOpen = true; void loadReviews(); h.changed(); },
     setShareOpen(open: boolean) { c.shareOpen = open; h.changed(); },
     setSignInOpen(open: boolean) { c.signInOpen = open; h.changed(); },
-    setFilter(f: "open" | "resolved" | "mine") { c.filter = f; h.changed(); },
+    setFilter(f: "open" | "resolved" | "mine" | "reviewers") { c.filter = f; h.changed(); },
+    reloadReviews: () => void loadReviews(),
+    /** Turns one reviewer's link off or on again. */
+    async setReviewerOff(id: string, off: boolean) {
+      await api(`/v1/projects/${project}/reviewers/${id}`, { method: "PATCH", body: { off }, project });
+      await loadReviews();
+    },
     setNamedOnly(on: boolean) { c.namedOnly = on; h.changed(); },
     setEditing(key: string | null) { c.editing = key; h.changed(); },
     cancelDraft() { c.draft = null; h.changed(); },
@@ -154,6 +182,13 @@ export async function mountCollab(h: CollabHooks) {
     setCommentMode(on: boolean) {
       c.commentMode = on && c.canComment();
       h.canvasEl.style.cursor = c.commentMode ? "crosshair" : "";
+      h.changed();
+    },
+    /** A comment at this tick on the timeline (a reviewer's right-click). */
+    commentAt(tick: number) {
+      if (!c.canComment()) return;
+      c.draft = { k: "time", s: Math.round(tick), e: null, track: mixTrack() };
+      c.openThread = null; c.panel = "comments"; c.filter = "open";
       h.changed();
     },
     /** Opens a pin's thread in the panel (PUX-131). */
@@ -171,6 +206,7 @@ export async function mountCollab(h: CollabHooks) {
       h.changed();
     },
     post(body: string) {
+      if (c.reviewer && c.draft && body.trim()) { void reviewerPost(c.draft, body.trim()); return; }
       if (!c.draft || !body.trim() || !comments || !cmap) return;
       const id = newId();
       const m = cmap.setContainer(id, new LoroMap());
@@ -189,12 +225,14 @@ export async function mountCollab(h: CollabHooks) {
       h.changed();
     },
     resolve(id: string) {
+      if (id.startsWith("rv:")) { void reviewDone(id); return; }
       const m = thread(id);
       if (!m) return;
       m.set("resolved", m.get("resolved") ? null : { by: c.myId(), at: Date.now() });
       comments!.doc.commit();
     },
     reply(id: string, body: string) {
+      if (id.startsWith("rv:") && body.trim()) { void reviewReply(id, body.trim()); return; }
       const m = thread(id);
       if (!body.trim() || !m) return;
       const replies = m.get("replies");
@@ -223,6 +261,16 @@ export async function mountCollab(h: CollabHooks) {
       c.editing = null;
       h.changed();
     },
+    /** A reviewer's Approve or Request Changes (Request Changes needs a comment of theirs first). */
+    async decide(d: "approved" | "changes"): Promise<boolean> {
+      const r = c.reviewer;
+      if (!r || !h.review) return false;
+      if (d === "changes" && !r.comments.some((x) => x.reviewer === r.me.id)) {
+        h.toast("Add a comment that says what to change first: press C, then click the mix where it should change.");
+        return false;
+      }
+      try { await decide(h.review.token, d); await refreshReview(); return true; } catch { h.toast("Couldn't send that. Check your connection and try again."); return false; }
+    },
     saveVersion: () => void saveVersion(),
     restore: (id: string) => void restore(id),
 
@@ -233,6 +281,115 @@ export async function mountCollab(h: CollabHooks) {
       view.bump();
     },
   };
+
+  // ---------- Placing a comment (PUX-130) ----------
+
+  function placeComments() {
+
+    h.canvasEl.addEventListener("pointerdown", (ev) => {
+      if (!c.commentMode) return;
+      ev.stopImmediatePropagation();
+      ev.preventDefault();
+      const r = h.canvasEl.getBoundingClientRect();
+      const at = h.hit(ev.clientX - r.left, ev.clientY - r.top);
+      c.setCommentMode(false);
+      if (!at) return;
+      const clipSpan = at.clipId ? peer.or(peer.span, model.clip(at.clipId)?.get("span"), undefined) : undefined;
+      // A reviewer's comment is at a time in the mix: reviews keep times, not clips.
+      c.draft = clipSpan && at.clipId && !c.reviewer
+        ? { k: "clip", clip: at.clipId, dt: Math.max(0, Math.round(at.tick - clipSpan.s)) }
+        : { k: "time", s: Math.max(0, Math.round(at.tick)), e: null, track: c.reviewer ? mixTrack() : at.trackId };
+      c.openThread = null;
+      c.panel = "comments";
+      c.filter = "open";
+      h.changed();
+    }, { capture: true });
+
+    addEventListener("keydown", (ev) => {
+      const t = ev.target as HTMLElement;
+      if (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.closest("[role=dialog]")) return;
+      if (ev.altKey && ev.code === "KeyH" && !c.reviewer) { ev.preventDefault(); c.togglePanel("history"); return; }
+      if (!ev.metaKey && !ev.ctrlKey && !ev.altKey && ev.key.toLowerCase() === "c" && c.canComment()) { ev.preventDefault(); c.setCommentMode(!c.commentMode); return; }
+      if (ev.key === "Escape" && c.commentMode) c.setCommentMode(false);
+    });
+  }
+
+  // ---------- Reviews ----------
+
+  const secToTick = (sec: number) => model.framesToTicks(sec * model.rate());
+  const tickToSec = (tick: number) => model.ticksToFrames(tick) / model.rate();
+  /** The reviewer page's one track, where its pins' dots go. */
+  const mixTrack = () => (c.reviewer ? model.tracks()[0]?.id ?? null : null);
+
+  function reviewThreads(): Thread[] {
+    type Row = { id: string; parent: string | null; reviewer: string | null; at: number | null; until: number | null; body: string; done: boolean; created: number; who: string };
+    const make = (review: { id: string; n: number }, list: Row[]): Thread[] => list.filter((x) => !x.parent).map((x) => ({
+      id: `rv:${x.id}`, author: x.who, at: x.created * 1000, body: x.body,
+      anchor: { k: "time", s: Math.round(secToTick(x.at ?? 0)), e: x.until !== null ? Math.round(secToTick(x.until)) : null, track: mixTrack() },
+      resolved: x.done ? { by: "", at: 0 } : null, editedAt: null, deleted: null,
+      replies: list.filter((y) => y.parent === x.id).map((y) => ({ id: y.id, author: y.who, at: y.created * 1000, body: y.body, deleted: null })),
+      review: { id: review.id, n: review.n, comment: x.id },
+    }));
+    if (c.reviewer) {
+      const r = c.reviewer;
+      for (const p of r.people) names.set(`rv:${p.id}`, p.id === r.me.id ? "You" : p.name);
+      return make(r, r.comments.map((x) => {
+        const who = x.reviewer ? `rv:${x.reviewer}` : `team:${x.name}`;
+        if (!x.reviewer) names.set(who, x.name);
+        return { ...x, who };
+      }));
+    }
+    return c.reviews.flatMap((rv) => {
+      for (const p of rv.reviewers) names.set(`rv:${p.id}`, p.name);
+      return make(rv, rv.comments.filter((x) => !x.internal).map((x) => {
+        const who = x.reviewer ? `rv:${x.reviewer}` : `team:${x.author ?? ""}`;
+        if (!x.reviewer) names.set(who, x.author ?? "Someone");
+        return { ...x, who };
+      }));
+    });
+  }
+
+  async function loadReviews() {
+    if (c.reviewer || h.version || !c.info || c.info.role === "viewer") return;
+    try { c.reviews = (await api(`/v1/projects/${project}/reviews`, { project, schema: reviewsReply })).reviews; h.changed(); } catch { /* keeps the last list */ }
+  }
+
+  async function refreshReview() {
+    if (!h.review) return;
+    try {
+      const r = await loadReview(h.review.token, true);
+      if ("expired" in r) { c.banner = { kind: "review", text: `This review link has ended. Ask ${r.by || "the person who sent it"} for a new one.` }; }
+      else c.reviewer = r;
+      h.changed();
+    } catch { /* the next poll tries again */ }
+  }
+
+  async function reviewerPost(a: Anchor, body: string) {
+    const s = c.tickOf(a), e = a.k === "time" ? a.e : null;
+    try {
+      await postComment(h.review!.token, { at: Math.max(0, tickToSec(s)), until: e !== null && e > s ? tickToSec(e) : null, body: body.slice(0, 4000) });
+      c.draft = null;
+      await refreshReview();
+    } catch { h.toast("Couldn't send the comment. Check your connection and try again."); }
+  }
+
+  async function reviewReply(id: string, body: string) {
+    const t = c.threads().find((x) => x.id === id);
+    if (!t?.review) return;
+    try {
+      if (h.review) { await postComment(h.review.token, { at: null, body, parent: t.review.comment }); await refreshReview(); }
+      else { await api(`/v1/projects/${project}/reviews/${t.review.id}/comments`, { method: "POST", body: { parent: t.review.comment, body }, project }); await loadReviews(); }
+    } catch { h.toast("Couldn't send the reply. Check your connection and try again."); }
+  }
+
+  async function reviewDone(id: string) {
+    const t = c.threads().find((x) => x.id === id);
+    if (!t?.review || c.reviewer) return;
+    try {
+      await api(`/v1/projects/${project}/review-comments/${t.review.comment}`, { method: "PATCH", body: { done: !t.resolved }, project });
+      await loadReviews();
+    } catch { h.toast("Couldn't change that comment. Check your connection and try again."); }
+  }
 
   function thread(id: string): LoroMap | null {
     const m = cmap?.get(id);
@@ -253,6 +410,18 @@ export async function mountCollab(h: CollabHooks) {
     h.changed();
   }
 
+  // ---------- A reviewer's page ----------
+
+  if (h.review) {
+    const r = h.review.data;
+    if (r.newer) c.banner = { kind: "review", text: `A newer version is here: v${r.newer.n}${r.newer.label ? ` · ${r.newer.label}` : ""}.` };
+    placeComments();
+    setInterval(() => { if (document.visibilityState === "visible") void refreshReview(); }, 20_000);
+    c.panel = "comments";
+    h.changed();
+    return c;
+  }
+
   // ---------- Version preview mode ----------
 
   if (h.version) {
@@ -268,7 +437,7 @@ export async function mountCollab(h: CollabHooks) {
     return c;
   }
 
-  void loadInfo();
+  void loadInfo().then(loadReviews);
 
   // ---------- Comments doc (CD-18) ----------
 
@@ -279,33 +448,8 @@ export async function mountCollab(h: CollabHooks) {
   comments.connect();
   sync.onChange((w) => { if (w.presence) watchRestores(); });
 
-  // ---------- Placing a comment (PUX-130) ----------
-
-  h.canvasEl.addEventListener("pointerdown", (ev) => {
-    if (!c.commentMode) return;
-    ev.stopImmediatePropagation();
-    ev.preventDefault();
-    const r = h.canvasEl.getBoundingClientRect();
-    const at = h.hit(ev.clientX - r.left, ev.clientY - r.top);
-    c.setCommentMode(false);
-    if (!at) return;
-    const clipSpan = at.clipId ? peer.or(peer.span, model.clip(at.clipId)?.get("span"), undefined) : undefined;
-    c.draft = clipSpan && at.clipId
-      ? { k: "clip", clip: at.clipId, dt: Math.max(0, Math.round(at.tick - clipSpan.s)) }
-      : { k: "time", s: Math.max(0, Math.round(at.tick)), e: null, track: at.trackId };
-    c.openThread = null;
-    c.panel = "comments";
-    c.filter = "open";
-    h.changed();
-  }, { capture: true });
-
-  addEventListener("keydown", (ev) => {
-    const t = ev.target as HTMLElement;
-    if (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.closest("[role=dialog]")) return;
-    if (ev.altKey && ev.code === "KeyH") { ev.preventDefault(); c.togglePanel("history"); return; }
-    if (!ev.metaKey && !ev.ctrlKey && !ev.altKey && ev.key.toLowerCase() === "c" && c.canComment()) { ev.preventDefault(); c.setCommentMode(!c.commentMode); return; }
-    if (ev.key === "Escape" && c.commentMode) c.setCommentMode(false);
-  });
+  placeComments();
+  setInterval(() => { if (document.visibilityState === "visible" && (c.panel === "comments" || c.shareOpen)) void loadReviews(); }, 30_000);
 
   // ---------- History (section 11) ----------
 

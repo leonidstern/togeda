@@ -12,7 +12,7 @@ const APP = process.argv[2] ?? "http://localhost:4173/";
 const OUT = process.argv[3] ?? fileURLToPath(new URL("../../docs/guide/images/", import.meta.url));
 const API = process.env.API_URL ?? "http://localhost:8081";
 const api = (user, path, method = "GET", body) => fetch(`${API}${path}`, {
-  method, headers: { "X-Dev-User": user, "X-Daw": "1", "Content-Type": "application/json" }, body: body && JSON.stringify(body),
+  method, headers: { "X-Dev-User": user, "X-Daw": "2", "Content-Type": "application/json" }, body: body && JSON.stringify(body),
 });
 const project = randomUUID();
 const browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required"] });

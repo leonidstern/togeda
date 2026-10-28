@@ -62,3 +62,51 @@ export function checked<S extends z.ZodMiniType>(schema: S, value: unknown, what
   if (!r.success) { console.warn(what, z.prettifyError(r.error)); throw new Error("Togeda's server sent something unexpected. Reload the page."); }
   return r.data;
 }
+
+// ---------- Send for Review (services/api/src/reviews.rs) ----------
+
+const decision = z.nullable(z.enum(["approved", "changes"]));
+const when = z.nullable(z.number());
+/** What the review page draws besides the mix: tempo, and the picture as the project's meta keys hold it. */
+const reviewInfo = z.record(z.string(), z.unknown());
+
+export const reviewCreatedReply = z.object({
+  id: z.string(), n: z.number(), version: z.nullable(z.string()),
+  reviewers: z.array(z.object({ id: z.string(), name: z.string(), token: z.string() })),
+});
+export const reviewersAddedReply = z.object({ reviewers: z.array(z.object({ id: z.string(), name: z.string(), token: z.string() })) });
+
+/** The team's list: every review with its people (and their links) and comments. */
+export const reviewsReply = z.object({
+  reviews: z.array(z.object({
+    id: z.string(), n: z.number(), label: text, version: z.nullable(z.string()), mix: z.string(), picture: z.nullable(z.string()),
+    info: z.nullable(reviewInfo), start: z.number(), duration: z.number(), times: z.string(), expires: z.number(), at: z.number(), by: text,
+    reviewers: z.array(z.object({
+      id: z.string(), name: z.string(), email: text, approve: z.boolean(), off: z.boolean(), opens: z.number(),
+      lastOpen: when, decision, decidedAt: when, token: z.string(),
+    })),
+    comments: z.array(z.object({
+      id: z.string(), parent: z.nullable(z.string()), reviewer: z.nullable(z.string()), author: z.nullable(z.string()),
+      at: z.nullable(z.number()), until: z.nullable(z.number()), body: z.string(), internal: z.boolean(),
+      done: z.boolean(), doneBy: z.nullable(z.string()), likes: z.number(), created: z.number(),
+    })),
+  })),
+});
+
+/** A reviewer's page (GET /v1/review/<token>); an ended link answers only `expired` and who sent it. */
+export const reviewViewReply = z.union([
+  z.object({ expired: z.literal(true), by: z.nullable(z.string()) }),
+  z.object({
+    id: z.string(), n: z.number(), label: text, project: text, by: text, mix: z.string(), picture: z.nullable(z.string()),
+    info: z.nullable(reviewInfo), start: z.number(), duration: z.number(), times: z.string(), peaks: text, expires: z.number(),
+    me: z.object({ id: z.string(), name: z.string(), approve: z.boolean(), decision, decidedAt: when }),
+    people: z.array(z.object({ id: z.string(), name: z.string(), approve: z.boolean(), decision, decidedAt: when })),
+    comments: z.array(z.object({
+      id: z.string(), parent: z.nullable(z.string()), reviewer: z.nullable(z.string()), name: text, team: z.boolean(),
+      at: z.nullable(z.number()), until: z.nullable(z.number()), body: z.string(), done: z.boolean(),
+      likes: z.number(), liked: z.boolean(), created: z.number(),
+    })),
+    newer: z.nullable(z.object({ n: z.number(), label: text, token: z.string() })),
+    media: z.object({ expires: z.number(), mix: z.string(), picture: z.optional(z.string()) }),
+  }),
+]);

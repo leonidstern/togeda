@@ -14,6 +14,68 @@ comment can use it, without being able to edit.
 
 ![Comments](images/comments.png)
 
+## Sending for review
+
+When a director, a client or an artist needs to hear a version and say what
+to change, add them in **Share** with **Can review**. They don't join the
+project and need no account: each reviewer gets their own link to one
+version, with the picture and the mix, and nothing else.
+
+![Inviting a reviewer in the Share window](images/review-invite.png)
+
+1. Choose **Share**, then **Can review** in the role menu.
+2. Type the reviewer's **Name**. The email is optional: Togeda doesn't send
+   mail yet, so you send the link yourself.
+3. **Version**: **A new mix of the project as it is now**, or a version you
+   already sent, so several people hear the same mix.
+4. For a new version: a **Name** for it (such as Final Mix), the **Times**
+   comments show (bars, minutes, or the picture's timecode) and how long the
+   link works.
+5. **Must approve** gives them **Approve** and **Request Changes**. Without
+   it they can only comment.
+6. Choose **Invite**. For a new version, Togeda makes the mix as you hear it
+   (with your plug-ins through Togeda Bridge, so connect it first if tracks
+   use plug-ins), uploads a small AAC copy and saves the project as a named
+   version, "Review v1 · Final Mix", in History.
+
+The **Reviewers** list in the Share window shows each reviewer with
+**Copy Link**, whether they opened it, and what they decided. **Turn Off**
+ends one person's link; they're told to ask you for a new one. The toolbar
+shows the latest version's approvals next to **Share**, such as "v1: 1 of 2
+approved".
+
+### What a reviewer sees
+
+The reviewer's link opens the project page in review mode: the picture
+track, one **Mix v1** track with your mix, the ruler and the comments. The
+tracks, their names, plug-ins, History, Export and every edit stay hidden.
+The mix lines up with the picture to the sample in every browser. A project
+with no video shows only the mix.
+
+![The project page in review mode](images/review-mode.png)
+
+They press **C** (or **+ Comment**, or right-click and **Comment Here**) and
+click the mix to comment at that time. **Request Changes** needs a comment of
+theirs first, so you know what to change. **Change** lets them take back
+what they chose.
+
+On a phone the same link opens a lighter layout: the picture on top, the mix
+as a scrub bar with the comment pins, the comments under it and the buttons
+at the bottom.
+
+![A review on a phone](images/review-phone.png)
+
+### Their comments in your project
+
+Reviewer comments show in your **Comments** panel with the others, marked
+with the version ("Review v1"), and pinned on the ruler at their time in the
+mix. The **Reviewers** tab shows only them. When you reply, the reviewer
+sees your reply; **Resolve** marks it done for them too. Your team's own
+comments never show to reviewers, and reviewers of one version don't see
+comments on another.
+
+![Reviewer comments in the Comments panel](images/review-team.png)
+
 ## Version history
 
 **Option+H** opens Version History. A version is saved two minutes after people
