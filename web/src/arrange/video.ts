@@ -15,7 +15,7 @@
 
 import type { MediaPipeline } from "../media";
 import type { Model, Video, VideoCopy } from "./model";
-import { frameAt, nearestRate, rateLabel, tcAt, videoTime, type Picture, type Rate } from "./timecode";
+import { FRAME_SLACK, frameAt, framesToTc, nearestRate, rateLabel, tcAt, videoTime, type Picture, type Rate } from "./timecode";
 import type { Copy, FromWorker, Probe } from "./video-worker";
 
 export type PictureMode = "float" | "dock" | "popout" | "hidden";
@@ -27,6 +27,9 @@ const ACCEPT = { "video/*": [".mp4", ".mov", ".m4v"] };
 const DB = "togeda-picture";
 const THUMB_W = 128;
 const MAX_THUMBS = 900;
+
+/** Chrome and Edge keep a file's handle across reloads; Safari and Firefox don't. */
+const keepsHandles = () => "showOpenFilePicker" in window;
 
 /** "1.24 GB", "380 MB". */
 export function fmtSize(bytes: number): string {
@@ -53,6 +56,42 @@ async function keepCopy(project: string, c: VideoCopy, blob: Blob, keep: string[
     await w.write(blob);
     await w.close();
   } catch { /* no private storage (Safari before 17, a private window): it downloads again next time */ }
+}
+
+/**
+ * Safari and Firefox can't keep access to a file across a reload (no File
+ * System Access), so there the original is copied into the browser's
+ * private storage once linked (Leo 2026-10-28: "do it"), one folder per
+ * project, a file per cut. It costs as much disk as the video; Unlink on
+ * This Computer removes it.
+ */
+async function originalsDir(project: string): Promise<FileSystemDirectoryHandle> {
+  const root = await (await navigator.storage.getDirectory()).getDirectoryHandle("picture-originals", { create: true });
+  return root.getDirectoryHandle(project, { create: true });
+}
+async function readOriginal(project: string, v: Video): Promise<File | null> {
+  try {
+    const f = await (await (await originalsDir(project)).getFileHandle(v.id)).getFile();
+    // Named as the project's video, so the guide track and messages use its name; a copy cut short is made again.
+    return f.size === v.size ? new File([f], v.name, { type: f.type || "video/mp4" }) : null;
+  } catch { return null; }
+}
+/** Keeps `file` as cut `v`'s original; other cuts' stay while they are in the project. False when there's no room. */
+async function keepOriginal(project: string, v: Video, file: File, keep: string[]): Promise<boolean> {
+  try {
+    const { quota = 0, usage = 0 } = await navigator.storage.estimate();
+    if (quota && quota - usage < file.size * 1.1) return false;
+    void navigator.storage.persist?.().catch(() => false);
+    const dir = await originalsDir(project);
+    for await (const name of (dir as unknown as { keys(): AsyncIterable<string> }).keys()) if (!keep.includes(name)) await dir.removeEntry(name).catch(() => {});
+    const w = await (await dir.getFileHandle(v.id, { create: true })).createWritable();
+    await w.write(file);
+    await w.close();
+    return true;
+  } catch { return false; } // no private storage (Safari before 17, a private window)
+}
+async function dropOriginal(project: string, id: string) {
+  try { await (await originalsDir(project)).removeEntry(id); } catch { /* none kept */ }
 }
 
 type FileHandle = { kind: "file"; name: string; getFile(): Promise<File>; queryPermission?(o: object): Promise<string>; requestPermission?(o: object): Promise<string> };
@@ -141,10 +180,14 @@ export class PictureTrack {
     const v = this.model.video();
     return { rate: this.model.videoRate(), tc: v?.tc ?? 0, at: this.model.videoAt(), offset: this.offset };
   }
-  /** The timecode at song time `t` (seconds). */
-  tc(t: number): string { return tcAt(this.place(), t); }
-  /** The picture's frame at song time `t`. */
-  frame(t: number): number { return frameAt(this.place(), t); }
+  /**
+   * The timecode at song time `t` (seconds), as everyone reads it: this
+   * person's offset only moves the picture they see, so the toolbar, Go to
+   * Timecode and Spot agree with each other and with collaborators.
+   */
+  tc(t: number): string { return tcAt({ ...this.place(), offset: 0 }, t); }
+  /** The picture's frame at song time `t`, without this person's offset. */
+  frame(t: number): number { return frameAt({ ...this.place(), offset: 0 }, t); }
 
   // ---------- Linking the file ----------
 
@@ -162,6 +205,9 @@ export class PictureTrack {
       const p = await saved.handle.queryPermission?.({ mode: "read" }).catch(() => "prompt") ?? "granted";
       if (p === "granted") { try { await this.attach(await saved.handle.getFile(), v); } catch { this.state = "missing"; } }
       else this.state = "permission";
+    } else if (!keepsHandles()) {
+      const kept = await readOriginal(this.project, v);
+      if (kept && this.model.video()?.id === v.id) await this.attach(kept, v, null);
     }
     if ((this.state as LinkState) !== "linked" && copy) void this.useCopy(v, copy);
     this.onChange();
@@ -273,14 +319,24 @@ export class PictureTrack {
       try {
         const [h] = await w.showOpenFilePicker({ id: "togeda-video", types: [{ description: "Video", accept: ACCEPT }], excludeAcceptAllOption: false });
         return { file: await h.getFile(), handle: h };
-      } catch { return null; } // cancelled
+      } catch (e) {
+        if ((e as Error)?.name === "AbortError") return null; // cancelled
+        // Anything else (a blocked picker, a file it can't open) is said, never swallowed.
+        console.warn("video picker", e);
+        this.notify(`Couldn't open the file picker (${(e as Error)?.message ?? e}). Try Add Video… again.`);
+        return null;
+      }
     }
     return new Promise((ok) => {
+      // In the page while it's open: Safari can drop a detached input before it says what was chosen.
       const input = document.createElement("input");
       input.type = "file";
       input.accept = "video/mp4,video/quicktime,.mp4,.mov,.m4v";
-      input.onchange = () => ok(input.files?.[0] ? { file: input.files[0], handle: null } : null);
-      input.oncancel = () => ok(null);
+      input.hidden = true;
+      document.body.append(input);
+      const done = (got: { file: File; handle: null } | null) => { input.remove(); ok(got); };
+      input.onchange = () => done(input.files?.[0] ? { file: input.files[0], handle: null } : null);
+      input.oncancel = () => done(null);
       input.click();
     });
   }
@@ -289,8 +345,14 @@ export class PictureTrack {
   async probe(file: File): Promise<Probe | null> {
     const bad = `Can't read ${file.name}. Use an .mp4 or .mov file, then choose Link Video… again.`;
     if (!/\.(mp4|mov|m4v)$/i.test(file.name)) { this.notify(bad); return null; }
+    // Reading a big file's header and checking it plays can take a few seconds: say so at once.
+    this.notify(`Reading ${file.name}…`);
     const r = await this.ask<{ kind: "probe" }>({ kind: "probe", file });
-    if (!r || r.kind !== "probe" || !r.probe) { this.notify(bad); return null; }
+    if (!r || r.kind !== "probe" || !r.probe) {
+      const why = r?.kind === "probe" && r.error ? ` (${r.error})` : "";
+      this.notify(`Can't read ${file.name}${why}. Use an .mp4 or .mov file, then choose Link Video… again.`);
+      return null;
+    }
     if (!(await this.playable(file))) {
       this.notify(`This browser can't play ${file.name} (${r.probe.codec.split(".")[0]}). Use an H.264 copy, such as the editor's review export.`);
       return null;
@@ -314,8 +376,10 @@ export class PictureTrack {
   private ask<T extends { kind: string }>(msg: { kind: "probe"; file: File }): Promise<Extract<FromWorker, T> | null> {
     return new Promise((ok) => {
       const w = new Worker(new URL("./video-worker.ts", import.meta.url), { type: "module" });
-      w.onmessage = (e: MessageEvent<FromWorker>) => { w.terminate(); ok(e.data as Extract<FromWorker, T>); };
-      w.onerror = () => { w.terminate(); ok(null); };
+      // A header is read in well under a minute, however long the film; past that, the worker is stuck.
+      const t = setTimeout(() => { w.terminate(); ok({ kind: "probe", probe: null, error: "reading it took too long" } as Extract<FromWorker, T>); }, 60_000);
+      w.onmessage = (e: MessageEvent<FromWorker>) => { clearTimeout(t); w.terminate(); ok(e.data as Extract<FromWorker, T>); };
+      w.onerror = (e) => { clearTimeout(t); w.terminate(); console.warn("video worker", e.message); ok({ kind: "probe", probe: null, error: e.message || "the reader didn't start" } as Extract<FromWorker, T>); };
       w.postMessage(msg);
     });
   }
@@ -347,8 +411,17 @@ export class PictureTrack {
       this.handle = handle;
       if (handle) await idb((s) => s.put({ id: v.id, handle }, this.key(v.id)), true);
       else await idb((s) => s.delete(this.key(v.id)), true);
+      if (!handle && !keepsHandles()) void this.keepForReload(file, v);
     }
     this.onChange();
+  }
+  /** Safari, Firefox: the original into the browser's storage, so a reload finds it (see keepOriginal). */
+  private async keepForReload(file: File, v: Video) {
+    if (await readOriginal(this.project, v)) return;
+    const keep = this.model.videoVersions().map((x) => x.v.id);
+    if (!(await keepOriginal(this.project, v, file, keep)) && this.linked === v.id) {
+      this.notify(`There isn't room in this browser to keep ${v.name}, so link it again after a reload.`);
+    }
   }
 
   private detach() {
@@ -374,7 +447,7 @@ export class PictureTrack {
     this.detach();
     this.handle = null;
     const v = this.model.video();
-    if (v) await idb((s) => s.delete(this.key(v.id)), true);
+    if (v) { await idb((s) => s.delete(this.key(v.id)), true); await dropOriginal(this.project, v.id); }
     await idb((s) => s.delete(this.project), true);
     this.state = this.model.video() ? "missing" : "none";
     this.onChange();
@@ -417,12 +490,15 @@ export class PictureTrack {
     const dur = Number.isFinite(this.el.duration) && this.el.duration > 0 ? this.el.duration : v.dur;
     const want = videoTime(p, t);
     this.outside = want < 0 ? "before" : want >= dur ? "after" : null;
+    // Outside the picture every window is black, with a line saying so (./ui/Picture.tsx, the pop-out), not a held frame.
+    const opacity = this.outside ? "0" : "";
+    if (this.el.style.opacity !== opacity) this.el.style.opacity = opacity;
     if (!playing || this.outside) {
       if (!this.el.paused) this.el.pause();
       this.el.playbackRate = 1;
       this.drift = 0;
       // The middle of the frame, so rounding never shows the one before.
-      const target = Math.max(0, Math.min(dur - fd / 2, (Math.floor(want * p.rate.fps + 1e-6) + 0.5) * fd));
+      const target = Math.max(0, Math.min(dur - fd / 2, (Math.floor(want * p.rate.fps + FRAME_SLACK) + 0.5) * fd));
       if (!this.el.seeking && Math.abs(this.el.currentTime - target) > fd / 2) this.el.currentTime = target;
       return;
     }
@@ -507,7 +583,10 @@ export class PictureTrack {
     const tc = d.createElement("div");
     tc.id = "picture-tc";
     tc.style.cssText = "position:fixed;left:50%;bottom:10px;transform:translateX(-50%);background:rgba(0,0,0,.65);color:#fff;font:500 22px/1.4 ui-monospace,Menlo,monospace;padding:0 10px";
-    d.body.append(tc);
+    const outside = d.createElement("div");
+    outside.id = "picture-outside";
+    outside.style.cssText = "position:fixed;left:0;right:0;top:50%;transform:translateY(-50%);text-align:center;color:#fff;font:500 18px/1.4 system-ui,sans-serif";
+    d.body.append(tc, outside);
     this.mode = "popout";
     this.onChange();
     const watch = setInterval(() => {
@@ -519,6 +598,16 @@ export class PictureTrack {
   }
   /** The pop-out window's timecode line, written each frame. */
   popupTc(): HTMLElement | null { return this.popup && !this.popup.closed ? this.popup.document.getElementById("picture-tc") : null; }
+  /** The pop-out window's line before or after the picture. */
+  popupOutside(): HTMLElement | null { return this.popup && !this.popup.closed ? this.popup.document.getElementById("picture-outside") : null; }
+  /** "After the picture · it ends at 01:00:24:12" while the playhead is outside the video, else "". */
+  outsideText(): string {
+    const v = this.model.video();
+    if (!v || this.state !== "linked" || !this.outside) return "";
+    const r = this.model.videoRate();
+    return this.outside === "before" ? `Before the picture · it starts at ${framesToTc(v.tc, r)}`
+      : `After the picture · it ends at ${framesToTc(v.tc + Math.round(v.dur * r.fps), r)}`;
+  }
 
   /** "Ep3_v12.mp4 · 23.976 fps · 1920×1080" */
   summary(v: Video): string {

@@ -21,15 +21,18 @@ timecode (from the file's timecode track; 00:00:00:00 when it has none).
 
 The video file stays on your computer. Only its name, size, frame rate,
 start timecode and cut marks go into the project, so a 4 GB cut costs the
-project nothing. Togeda then asks whether to share a smaller copy with your
-collaborators ([Sharing the picture](#sharing-the-picture)). Nothing uploads
-unless you choose **Share Copy**.
+project nothing. To let your collaborators see it too, share a smaller copy
+from the track's menu ([Sharing the picture](#sharing-the-picture)). Nothing
+uploads unless you choose **Share Copy**.
 
 The picture has to be in a format your browser plays. H.264 plays
 everywhere. ProRes plays only in Safari on a Mac; if your browser can't play
 the file, ask the editor for an H.264 review export.
 
 ## Sharing the picture
+
+Adding a video uploads nothing. To let collaborators see the picture, choose
+**Share Picture Copy…** in the track's menu.
 
 ![Share the Picture with Collaborators?](images/share-picture.png)
 
@@ -39,8 +42,8 @@ then sees the picture without finding the file. The copy keeps every frame,
 the frame rate and the start timecode, so spotting and sync stay
 frame-accurate. Your original stays on your computer.
 
-- **Not Now** uploads nothing. Share later with **Share Picture Copy…** in
-  the track's menu, and stop with **Stop Sharing the Picture…**.
+- **Not Now** uploads nothing. Stop sharing later with **Stop Sharing the
+  Picture…** in the track's menu.
 - A collaborator without the file sees **Ask Ana to Share** on the picture
   track. You then see who asked, with **Share…** and **Not Now**.
 - A collaborator downloads the copy once. The browser keeps it, so the next
@@ -61,10 +64,13 @@ Each person can also link the same file on their own computer:
   before using it, since frames may not line up.
 - In Chrome and Edge, Togeda remembers the file. After a restart it may ask
   you to **Allow** it again with one click.
-- In Safari and Firefox, choose the file again each time you open the
-  project.
+- Safari and Firefox can't keep a link to a file, so Togeda keeps a copy of
+  the video in the browser's own storage, and it is there the next time you
+  open the project. The copy takes as much disk space as the video. If there
+  isn't room, Togeda says so, and you link the file again next time.
 
-**Unlink on This Computer** forgets your copy without changing the project.
+**Unlink on This Computer** forgets your copy (and the copy kept in Safari or
+Firefox) without changing the project.
 **Remove Picture Track** removes the picture for everyone.
 
 ## The picture track
@@ -78,8 +84,9 @@ starts, and the guide audio. On the right, where a track has its number and
 
 - **Show** shows or hides the picture window (**Option+V**).
 - **Lock** holds the picture for everyone: **Spot Video**, the frame rate,
-  new cuts and removing the track wait until someone presses **Lock** again.
-  Lock the picture once it is spotted, so a stray click can't move it.
+  new cuts and removing the track wait until someone presses **Lock** again,
+  and so does an **Undo** that would move the picture. Lock the picture once
+  it is spotted, so a stray click can't move it.
 - **+0 f** is your offset in frames ([Offset for you](#offset-for-you)).
   Drag or scroll it, or click it and type.
 - **Sync** stays gray while the picture plays in time. When your computer
@@ -96,7 +103,9 @@ Under the header:
   pixels of it.
 - **Sync** in the picture window's title bar reads **In Sync**, **Out of
   Sync by N Frames**, or **Before the Picture** / **After the Picture** when
-  the playhead is outside the video.
+  the playhead is outside the video. There the picture window and the
+  pop-out go black, with one line in the middle, such as **After the picture ·
+  it ends at 01:00:24:12**.
 
 ## Cuts of the picture
 
@@ -117,11 +126,12 @@ linking.
 editor's temp mix or production sound) on a new track at the top of the
 song, starting on the picture's first frame. It is an ordinary track: mute
 it, lower it or delete it when you no longer need it. **Spot Video…** moves
-it with the picture.
+it with the picture, and it stays on the picture when the tempo changes.
 
 The sound comes from your linked file, so link your original first if you
 play a shared copy (copies have no sound). AAC, Opus and the uncompressed
-sound in an editor's .mov all work.
+sound in an editor's .mov (16, 24 and 32-bit, and float) all work, however
+long the film.
 
 ## Timecode
 
@@ -149,6 +159,10 @@ Spot puts a clip on an exact frame, as in Pro Tools.
 
 ![Spot](images/spot.png)
 
+A spotted clip stays on its frame when the tempo changes, as the picture
+does, while the rest of the song stays on its bars. So you can try another
+tempo for the score without moving the effects you spotted.
+
 **Spot Video…** in the track's menu moves the picture instead: type where
 its first frame plays, as a bar (**9.1.1**) or a time (**0:16**).
 
@@ -169,8 +183,9 @@ hide the picture. In its title bar:
 Some screens and TVs show the picture slightly late. The **+0 f** box on the
 picture track, **Set Offset…** in the picture window, or **Offset for You…**
 in the track's menu moves the picture by a number of frames on your computer
-only: positive shows it later, negative earlier. Your edits still land on the
-same frames for everyone.
+only: positive shows it later, negative earlier. Only the picture you see
+moves: the filmstrip, cut marks, timecode and your edits stay on the same
+frames as everyone else's.
 
 ## The track's menu
 

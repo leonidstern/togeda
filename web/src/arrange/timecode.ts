@@ -62,6 +62,8 @@ export function tcToFrames(text: string, r: Rate): number | null {
   let f = ((h * 60 + mi) * 60 + s) * n + ff;
   if (r.df && dropable(r.fps)) {
     const drop = (n / 30) * 2, mins = h * 60 + mi;
+    // Labels drop frame skips (00:01:00;00) don't exist: reading one as the frame before would land early.
+    if (s === 0 && ff < drop && mins % 10 !== 0) return null;
     f -= drop * (mins - Math.floor(mins / 10));
   }
   return f;
@@ -70,8 +72,15 @@ export function tcToFrames(text: string, r: Rate): number | null {
 /** Where the picture sits and how it plays: `at` is where its first frame is, in seconds of the song. */
 export type Picture = { rate: Rate; tc: number; at: number; offset: number };
 
+/**
+ * Song positions are whole samples, and a frame at 29.97 or 23.976 starts
+ * between two (1601.6 samples at 48 kHz): a position put on a frame can sit
+ * up to half a sample before it. A thousandth of a frame (two samples at
+ * most) still counts as that frame, so it never reads as the one before.
+ */
+export const FRAME_SLACK = 1e-3;
 /** The picture's frame (from its first) heard at song time `t`; the offset is in frames (positive: the picture shows later). */
-export const frameAt = (p: Picture, t: number) => Math.floor((t - p.at) * p.rate.fps - p.offset + 1e-6);
+export const frameAt = (p: Picture, t: number) => Math.floor((t - p.at) * p.rate.fps - p.offset + FRAME_SLACK);
 /** The song time where frame `f` of the picture starts. */
 export const timeOfFrame = (p: Picture, f: number) => p.at + (f + p.offset) / p.rate.fps;
 /** The timecode at song time `t`. */

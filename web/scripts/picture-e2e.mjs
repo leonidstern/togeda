@@ -3,12 +3,17 @@
 // picture follows the playhead and plays in sync, the ruler and toolbar show
 // timecode, Spot and Go to Timecode land on frames, a collaborator links
 // their own copy (a different file asks first), Lock holds the picture for
-// everyone, a new cut keeps the one before in the header's list, + Guide
-// audio brings the video's sound in on its frames, and the track is removed.
+// everyone (Undo too), a new cut keeps the one before in the header's list,
+// + Guide audio brings the video's sound in on its frames, a tempo change
+// leaves spotted clips and the guide on the picture, frames at 29.97 read
+// back as typed, someone's offset stays out of shared edits, an editor's
+// .mov (B-frames, PCM sound) gets its cut marks and sound right, and the
+// track is removed.
 // The fixture is 7 s of 23.976 fps VP9 starting at 01:00:00:00, cutting at
 // 2 s and 5 s (scripts/fixtures/picture.mp4); picture-v13.mp4 is the same
-// picture with a sound: a 1 kHz tone from 2 s to 2.5 s, AAC (setup.md has
-// the ffmpeg line).
+// picture with a sound: a 1 kHz tone from 2 s to 2.5 s, AAC; and
+// picture-h264-pcm.mov is it as H.264 with B-frames and the tone as 8 kHz
+// 24-bit little-endian PCM, left channel only (setup.md has the ffmpeg lines).
 // PICTURE_VIDEO and PICTURE_VIDEO_2 swap in other clips of the same picture,
 // such as 1080p ones for the guide's screenshots (docs/dev/setup.md).
 // Usage: RELAY_BIN=services/target/debug/relay \
@@ -31,9 +36,10 @@ const VIDEO = process.env.PICTURE_VIDEO ?? fileURLToPath(new URL("./fixtures/pic
 const VIDEO_2 = process.env.PICTURE_VIDEO_2 ?? fileURLToPath(new URL("./fixtures/picture-v13.mp4", import.meta.url));
 // The same file under the project's name, and a different one.
 const dir = mkdtempSync(join(tmpdir(), "picture-"));
-const MINE = join(dir, "Ep3_v12.mp4"), OTHER = join(dir, "Ep3_v13.mp4");
+const MINE = join(dir, "Ep3_v12.mp4"), OTHER = join(dir, "Ep3_v13.mp4"), MOV = join(dir, "Ep3_v14.mov");
 copyFileSync(VIDEO, MINE);
 copyFileSync(VIDEO_2, OTHER);
+copyFileSync(fileURLToPath(new URL("./fixtures/picture-h264-pcm.mov", import.meta.url)), MOV);
 let failed = 0;
 const ok = (name, cond, detail = "") => {
   if (!cond) failed++;
@@ -69,8 +75,9 @@ await anna.waitForFunction(() => __arrange.scene().clips.filter((c) => !c.pendin
 // Add Video: the picture track comes in with the file's rate, size and start timecode.
 await choose(anna, () => anna.click("#add-video"), MINE);
 await anna.waitForFunction(() => !!__arrange.model.video() && __arrange.pic.state === "linked", null, { timeout: 20000 });
-// Sharing a copy has its own test (share-picture-e2e.mjs).
-await anna.click("#share-later", { timeout: 10000 });
+// Sharing a copy has its own test (share-picture-e2e.mjs). Add Video doesn't ask straight away.
+await sleep(500);
+ok("Add Video doesn't open the share sheet", !(await anna.isVisible("#share-picture")));
 const v = await anna.evaluate(() => ({ v: __arrange.model.video(), rate: __arrange.model.videoRate(), row: __arrange.rows()[0]?.kind }));
 ok("Add Video reads the frame rate, size and length", Math.abs(v.rate.fps - FPS) < 1e-6 && !v.rate.df && (process.env.PICTURE_VIDEO ? v.v.w > 0 : v.v.w === 480 && v.v.h === 270) && Math.abs(v.v.dur - 7) < 0.1, JSON.stringify(v));
 ok("start timecode comes from the file's timecode track", v.v.tc === 24 * 3600, String(v.v.tc));
@@ -95,6 +102,14 @@ await anna.waitForFunction(() => { const el = __arrange.pic.el; return !el.seeki
 const shown = await anna.evaluate(() => ({ t: __arrange.pic.el.currentTime, tc: document.querySelector("#timecode").textContent }));
 ok("stopped, the picture shows the frame at the playhead", Math.abs(shown.t - 3) < 0.05, `${shown.t.toFixed(3)} s`);
 ok("timecode at 3 s is frame 71", shown.tc === "01:00:02:23", shown.tc);
+// After the picture: black, with one line saying where it ended (Leo 2026-10-28), then back on it.
+await anna.evaluate(async (t) => { __arrange.locate(t); }, await secTick(9));
+await sleep(300);
+const after = await anna.evaluate(() => ({ line: document.querySelector("#picture-window [data-picture-outside]")?.textContent, hidden: __arrange.pic.el.style.opacity === "0", chip: document.querySelector("#picture-window [data-picture-sync]")?.textContent }));
+ok("after the picture, the window is black and says where it ended", after.hidden && after.line === "After the picture · it ends at 01:00:07:00" && after.chip === "After the Picture", JSON.stringify(after));
+await anna.evaluate(async (t) => { __arrange.locate(t); }, await secTick(3));
+await sleep(300);
+ok("back on the picture, the line goes", await anna.evaluate(() => !document.querySelector("#picture-window [data-picture-outside]")?.textContent && __arrange.pic.el.style.opacity === ""));
 const labels = await anna.evaluate(() => { const s = __arrange.scene(); return s.rulerTc ? s.rulerTc(0, __arrange.model.framesToTicks(48000 * 8), __arrange.model.framesToTicks(48000)) : []; });
 ok("the ruler labels whole timecode seconds", labels.length >= 6 && labels[0].label === "01:00:00:00" && labels[1].label === "01:00:01:00", JSON.stringify(labels.slice(0, 3)));
 
@@ -102,6 +117,18 @@ ok("the ruler labels whole timecode seconds", labels.length >= 6 && labels[0].la
 await anna.evaluate(() => __arrange.act.zoomTo?.(0, __arrange.model.framesToTicks(48000 * 8)));
 await anna.waitForFunction(() => { const p = __arrange.scene().picture; return p && p.thumb(p.s) !== null; }, null, { timeout: 15000 }).catch(() => {});
 ok("the filmstrip has pictures", await anna.evaluate(() => { const p = __arrange.scene().picture; return !!p && p.thumb(p.s) !== null; }));
+
+// This page has no File System Access (as Safari and Firefox): the original is kept in the browser's storage, so a reload finds it.
+await anna.waitForFunction(async () => {
+  try {
+    for await (const dir of (await (await navigator.storage.getDirectory()).getDirectoryHandle("picture-originals")).values()) for await (const _ of dir.keys()) return true;
+  } catch { /* not yet */ }
+  return false;
+}, null, { timeout: 10000, polling: 200 }).catch(() => {});
+await anna.reload();
+await anna.waitForFunction(() => window.__arrange?.status().text === "Saved", null, { timeout: 20000 });
+await anna.waitForFunction(() => __arrange.pic.state === "linked", null, { timeout: 10000 }).catch(() => {});
+ok("without File System Access, the video is still linked after a reload", await anna.evaluate(() => __arrange.pic.state === "linked" && __arrange.pic.source === "original" && __arrange.pic.file?.name === "Ep3_v12.mp4"), await anna.evaluate(() => `${__arrange.pic.state} ${__arrange.pic.source}`));
 
 // Playing: the picture runs with the sound.
 await anna.evaluate(() => __arrange.locate(0));
@@ -133,7 +160,8 @@ if (SHOTS) {
 // Snapping: an edit near a cut lands on it.
 const cutTick = await secTick(cuts[0]);
 const snapped = await anna.evaluate((t) => __arrange.picEdit.nearCut(t + 3 / __arrange.st.pxPerTick), cutTick);
-ok("an edit a few pixels from a cut lands on it", snapped !== null && Math.abs(snapped - cutTick) < 1e-6);
+// On the first whole tick at or after it, so it never reads as the frame before the cut.
+ok("an edit a few pixels from a cut lands on it", snapped !== null && snapped >= cutTick - 1e-6 && snapped - cutTick < 1, `${snapped} vs ${cutTick}`);
 
 // Spot: the first clip's sync point lands on 01:00:05:00.
 const clip = await anna.evaluate(() => __arrange.model.clips()[0].id);
@@ -169,6 +197,23 @@ await anna.keyboard.press("Shift+Period");
 await sleep(100);
 const next = await anna.evaluate(() => __arrange.model.ticksToFrames(__arrange.st.stopTick) / __arrange.model.rate());
 ok("Option+Right moves the playhead one frame", Math.abs(next - 97 / FPS) < 0.002, `${next.toFixed(4)} s`);
+
+// At 29.97 a frame starts between two samples (1601.6 at 48 kHz): Go to Timecode
+// lands on the frame typed, and the toolbar reads it, not the frame before.
+await anna.evaluate(() => __arrange.model.setVideoRate({ fps: 30000 / 1001, df: false }));
+const read = [];
+for (const ff of ["01", "02", "03", "04", "07", "12"]) {
+  await anna.keyboard.press("Alt+g");
+  await anna.waitForSelector("#ask [name=answer]");
+  await anna.fill("#ask [name=answer]", `01:00:01:${ff}`);
+  await sleep(400);
+  await anna.click("#ask [data-ok]");
+  await anna.waitForSelector("#ask", { state: "detached" });
+  await sleep(100);
+  read.push(await anna.textContent("#timecode"));
+}
+ok("at 29.97, Go to Timecode reads back the frame typed", read.join(",") === ["01", "02", "03", "04", "07", "12"].map((f) => `01:00:01:${f}`).join(","), read.join(","));
+await anna.evaluate((fps) => __arrange.model.setVideoRate({ fps, df: false }), FPS);
 
 // A collaborator: not linked on their computer, then a different file asks first, then the right one links.
 const ben = await open("ben");
@@ -246,6 +291,55 @@ const undone = await anna.evaluate(() => {
 });
 ok("one undo puts both back", Math.abs(undone.at - before) < 1e-6 && Math.abs(undone.start - before) < 0.001, JSON.stringify(undone));
 
+// A tempo change: the guide audio and a clip spotted to a timecode keep their time, as the picture does;
+// other clips stay on their bars. One undo puts it all back.
+const spotClip = await anna.evaluate(() => __arrange.model.clips().find((c) => c.span.t !== __arrange.model.videoGuide()).id);
+await anna.evaluate((id) => { __arrange.st.selection = [id]; __arrange.picEdit.openSpot(); }, spotClip);
+await anna.waitForSelector("#spot-start");
+await anna.fill("#spot-start", "01:00:03:05");
+await anna.fill("#spot-sync", "");
+await anna.click("#spot-ok");
+await sleep(300);
+const times = () => anna.evaluate((id) => {
+  const m = __arrange.model, g = m.videoGuide(), sec = (c) => m.ticksToFrames(c.span.s) / m.rate();
+  const spot = m.clips().find((c) => c.id === id), other = m.clips().find((c) => c.id !== id && c.span.t !== g && c.span.s > 0);
+  return { bpm: m.bpm(), spot: sec(spot), marked: !!spot.spot, tc: __arrange.pic.tc(sec(spot)), guide: sec(m.clips().find((c) => c.span.t === g)), other: other.span.s, otherId: other.id, at: m.videoAt() };
+}, spotClip);
+const t0 = await times();
+ok("Spot lands on the timecode typed, and marks the clip spotted", t0.tc === "01:00:03:05" && t0.marked, JSON.stringify(t0));
+await anna.evaluate((b) => __arrange.act.setTempo(b * 0.75), t0.bpm);
+await sleep(300);
+const t1 = await anna.evaluate((was) => {
+  const m = __arrange.model, g = m.videoGuide(), sec = (c) => m.ticksToFrames(c.span.s) / m.rate();
+  const spot = m.clips().find((c) => c.id === was.id);
+  return { bpm: m.bpm(), spot: sec(spot), tc: __arrange.pic.tc(sec(spot)), guide: sec(m.clips().find((c) => c.span.t === g)), other: m.clips().find((c) => c.id === was.otherId).span.s, at: m.videoAt() };
+}, { id: spotClip, otherId: t0.otherId });
+ok("a tempo change keeps spotted clips and the guide audio on the picture", t1.bpm === t0.bpm * 0.75 && Math.abs(t1.spot - t0.spot) < 0.001 && t1.tc === "01:00:03:05" && Math.abs(t1.guide - t0.guide) < 0.001 && t1.at === t0.at, JSON.stringify({ t0, t1 }));
+ok("other clips stay on their bars", t1.other === t0.other, JSON.stringify({ t0, t1 }));
+await anna.keyboard.press(process.platform === "darwin" ? "Meta+z" : "Control+z");
+await sleep(300);
+ok("one undo puts the tempo back", await anna.evaluate((b) => __arrange.model.bpm() === b, t0.bpm));
+
+// Lock holds the picture against Undo too: Anna's Spot Video, then Ben locks; her Undo waits.
+await anna.evaluate(() => void __arrange.picEdit.spotVideo());
+await anna.waitForSelector("#ask [name=answer]");
+await anna.fill("#ask [name=answer]", "0:03");
+await sleep(400);
+await anna.click("#ask [data-ok]");
+await anna.waitForSelector("#ask", { state: "detached" });
+await ben.waitForFunction(() => __arrange.model.videoAt() === 3, null, { timeout: 5000 }).catch(() => {});
+await ben.click("#picture-lock");
+await anna.waitForFunction(() => __arrange.model.videoLocked(), null, { timeout: 5000 }).catch(() => {});
+await anna.mouse.click(700, 300);
+await anna.keyboard.press(process.platform === "darwin" ? "Meta+z" : "Control+z");
+await sleep(300);
+ok("locked, Undo doesn't move the picture", await anna.evaluate(() => __arrange.model.videoAt() === 3 && document.body.textContent.includes("The picture is locked, so Undo waits")));
+await ben.click("#picture-lock");
+await anna.waitForFunction(() => !__arrange.model.videoLocked(), null, { timeout: 5000 }).catch(() => {});
+await anna.keyboard.press(process.platform === "darwin" ? "Meta+z" : "Control+z");
+await sleep(300);
+ok("unlocked, the same Undo works", await anna.evaluate((b) => Math.abs(__arrange.model.videoAt() - b) < 1e-6, before));
+
 // Back to v12: its cut marks come back with it.
 await anna.click("#picture-version");
 await anna.click('[role=menuitem]:has-text("v12 · Ep3_v12.mp4")');
@@ -258,6 +352,35 @@ await anna.evaluate(() => __arrange.model.setVideoRate({ fps: 24, df: false }));
 await ben.waitForFunction(() => __arrange.model.videoRate().fps === 24, null, { timeout: 5000 }).catch(() => {});
 ok("a frame rate change reaches everyone", await ben.evaluate(() => __arrange.model.videoRate().fps === 24));
 ok("an offset stays with that person", (await anna.evaluate(() => __arrange.pic.offset)) === 0);
+// The offset only moves the picture Ben sees: his edits snap to the same cut, and his timecode reads the same.
+const snapAt = await anna.evaluate(() => __arrange.model.framesToTicks((__arrange.model.videoAt() + __arrange.model.videoCuts()[0]) * __arrange.model.rate()));
+const mineSnap = await anna.evaluate((t) => __arrange.picEdit.nearCut(t), snapAt), hisSnap = await ben.evaluate((t) => __arrange.picEdit.nearCut(t), snapAt);
+ok("someone's offset doesn't move where edits snap", mineSnap !== null && mineSnap === hisSnap, `${mineSnap} vs ${hisSnap}`);
+ok("someone's offset doesn't change the timecode they read", await ben.evaluate(() => __arrange.pic.tc(2.5)) === await anna.evaluate(() => __arrange.pic.tc(2.5)));
+
+// An editor's .mov: H.264 with B-frames (its edit list starts the picture two frames into the samples)
+// and 24-bit little-endian PCM sound, as ffmpeg writes it. Cut marks land on the cut's own frame,
+// and the guide audio is the sound, not noise.
+await anna.click("#picture-version");
+await anna.locator("[role=menu]").first().waitFor();
+await choose(anna, () => anna.click('[role=menuitem]:has-text("Add New Cut")'), MOV);
+await anna.waitForFunction(() => __arrange.model.video()?.name === "Ep3_v14.mov" && __arrange.pic.state === "linked", null, { timeout: 20000 });
+await anna.waitForFunction(() => __arrange.model.videoCuts().length > 0, null, { timeout: 30000 }).catch(() => {});
+const movCuts = await anna.evaluate(() => __arrange.model.videoCuts());
+ok("B-frames: cut marks are on the cut's own frame", movCuts.length === 2 && Math.abs(movCuts[0] * FPS - 48) < 0.01 && Math.abs(movCuts[1] * FPS - 120) < 0.01, JSON.stringify(movCuts.map((c) => (c * FPS).toFixed(3))));
+await anna.click("#picture-guide");
+await anna.waitForFunction(() => !!__arrange.model.videoGuide() && __arrange.model.clips().some((c) => c.span.t === __arrange.model.videoGuide() && __arrange.media.get(c.blob)?.channels), null, { timeout: 30000 });
+const pcm = await anna.evaluate(() => {
+  const m = __arrange.model, g = m.videoGuide(), c = m.clips().find((x) => x.span.t === g), a = __arrange.media.get(c.blob);
+  const [l, r] = a.channels;
+  let i = 0, peak = 0, right = 0;
+  while (i < l.length && Math.abs(l[i]) < 0.1) i++;
+  for (const x of l) peak = Math.max(peak, Math.abs(x));
+  for (const x of r ?? []) right = Math.max(right, Math.abs(x));
+  return { onset: i / m.rate(), peak, right, len: l.length / m.rate(), ch: a.channels.length };
+});
+// 8 kHz tone, from the first 1,024-sample block from 2 s: 2.048 s.
+ok("24-bit little-endian PCM sound reads as the sound, on its frames", pcm.ch === 2 && Math.abs(pcm.onset - 2.048) < 0.002 && pcm.peak > 0.4 && pcm.peak < 0.6 && pcm.right < 1e-3 && Math.abs(pcm.len - 7.007) < 0.05, JSON.stringify(pcm));
 
 // Remove: gone for everyone; the file stays on each computer.
 await anna.evaluate(() => void __arrange.picEdit.remove());

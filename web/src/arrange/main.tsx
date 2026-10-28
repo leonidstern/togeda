@@ -206,9 +206,12 @@ const picEdit = createPictureEdit({
   model, pic, user: () => sync.user, nameOf: (u) => (u === sync.user ? "You" : collab?.nameOf(u) ?? u), canEdit: () => canEdit(), invalidate: (m) => invalidate(m), toast: (t) => toast(t),
   playhead: () => playheadTick(), locate: (t) => locate(t), pxPerTick: () => st.pxPerTick,
   selected: () => selectedClips().map((c) => ({ id: c.id, name: c.name, s: c.span.s })),
-  moveClips: (moves) => {
+  moveClips: (moves, spot) => {
     const all = model.clips();
-    select(model.placeClips(moves.flatMap((m) => { const c = all.find((x) => x.id === m.id); return c ? [{ id: c.id, span: { ...c.span, s: Math.max(0, m.s) } }] : []; })));
+    const place = () => model.placeClips(moves.flatMap((m) => { const c = all.find((x) => x.id === m.id); return c ? [{ id: c.id, span: { ...c.span, s: Math.max(0, m.s) } }] : []; }));
+    if (!spot) { select(place()); return; }
+    sync.undo.groupStart();
+    try { const ids = place(); model.setSpotted(ids); select(ids); } finally { sync.undo.groupEnd(); }
   },
   undoGroup: (fn) => { sync.undo.groupStart(); try { fn(); } finally { sync.undo.groupEnd(); } },
   importGuide: (f, tick) => importGuide(f, tick),
@@ -737,10 +740,15 @@ function syncPicture(playing: boolean, ph: number) {
   for (const el of document.querySelectorAll<HTMLElement>("[data-picture-tc]")) el.textContent = tc;
   const pop = pic.popupTc();
   if (pop) pop.textContent = tc;
+  // Before or after the picture: the windows are black (./video.ts), with this line in the middle.
+  const outside = pic.outsideText(), popOut = pic.popupOutside();
+  for (const el of [...document.querySelectorAll<HTMLElement>("[data-picture-outside]"), ...(popOut ? [popOut] : [])]) if (el.textContent !== outside) el.textContent = outside;
   for (const el of document.querySelectorAll<HTMLElement>("[data-picture-sync]")) {
     const state = pic.state !== "linked" ? "none" : off > 1 ? "off" : "in";
-    if (el.dataset.state !== state || (state === "off" && el.dataset.frames !== String(off))) {
+    // Also when the playhead leaves or comes back to the picture, which keeps the state "in".
+    if (el.dataset.state !== state || el.dataset.outside !== String(pic.outside) || (state === "off" && el.dataset.frames !== String(off))) {
       el.dataset.state = state;
+      el.dataset.outside = String(pic.outside);
       el.dataset.frames = String(off);
       el.textContent = state === "off" ? `Out of Sync by ${off} Frames` : state === "in" ? (pic.outside === "before" ? "Before the Picture" : pic.outside === "after" ? "After the Picture" : "In Sync") : "Not Linked";
     }
@@ -1141,10 +1149,19 @@ function setTempo(v: number) {
 /** Undo and redo say what they changed (N4): a step can be far from view. */
 function undoRedo(what: "Undo" | "Redo") {
   const before = editSnapshot();
+  const locked = model.videoLocked(), picture = pictureState();
   if (what === "Undo") sync.undo.undo(); else sync.undo.redo();
+  // Lock holds the picture for everyone: a step that would move or change it is put back.
+  if (locked && model.videoLocked() && pictureState() !== picture) {
+    if (what === "Undo") sync.undo.redo(); else sync.undo.undo();
+    toast(`The picture is locked, so ${what} waits until it's unlocked. Press Lock in the picture track's header to unlock it.`);
+    return;
+  }
   const said = describeEdit(before, editSnapshot());
   if (said) toast(`${what}: ${said}`);
 }
+/** What Lock holds: the picture, where it starts and its frame rate. */
+const pictureState = () => JSON.stringify([model.video()?.id ?? null, model.videoAt(), model.videoRate()]);
 function editSnapshot() {
   return {
     tracks: new Map(model.allTracks().map((t) => [t.id, JSON.stringify(t)])),

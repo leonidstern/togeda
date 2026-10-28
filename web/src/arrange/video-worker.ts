@@ -5,14 +5,16 @@
 // to 32×18, with the one before; and makes the 720p copy collaborators play
 // (section B): every frame re-encoded at its own time, H.264 in an .mp4 with
 // mp4-muxer (MIT), hashed for upload; and reads the video's own sound for a
-// guide track (AAC or Opus through WebCodecs, or the PCM in an editor's .mov)
-// into a 24-bit WAV; and makes the small mix reviewers play (section F): the
-// printed mix encoded as AAC (Opus where the browser can't make AAC) in an
-// .mp4, with its waveform. Nothing leaves the computer here.
+// guide track (AAC or Opus through WebCodecs, or the PCM in an editor's
+// .mov, read by ./mov.ts) into a 24-bit WAV; and makes the small mix
+// reviewers play (section F): the printed mix encoded as AAC (Opus where the
+// browser can't make AAC) in an .mp4, with its waveform. Nothing leaves the
+// computer here.
 
 import { SYNC_FRAMES } from "../review/mix";
 import { createFile, DataStream, Endianness, MP4BoxBuffer, type ISOFile, type Movie, type Sample } from "mp4box";
 import { ArrayBufferTarget, Muxer } from "mp4-muxer";
+import { hiding, readPcm, soundTracks, type SoundTrack } from "./mov";
 
 // TypeScript 5.6's DOM lib has WebCodecs' video half only; the audio half
 // the guide track reads with, as far as it's used here.
@@ -68,11 +70,13 @@ export type FromWorker =
 
 const CHUNK = 4 << 20;
 
+type Read = (pos: number, end: number) => Promise<ArrayBuffer>;
+
 /** Feeds the file to mp4box from `from`, following where it asks to read next, until `stop` says so. */
-async function feed(file: File, mp4: ISOFile, stop: () => boolean, from = 0, wait?: () => Promise<void>, onRead?: (pos: number) => void) {
+async function feed(file: File, read: Read, mp4: ISOFile, stop: () => boolean, from = 0, wait?: () => Promise<void>, onRead?: (pos: number) => void) {
   let pos = from;
   while (pos < file.size && !stop()) {
-    const ab = MP4BoxBuffer.fromArrayBuffer(await file.slice(pos, pos + CHUNK).arrayBuffer(), pos);
+    const ab = MP4BoxBuffer.fromArrayBuffer(await read(pos, pos + CHUNK), pos);
     const next = mp4.appendBuffer(ab, pos + CHUNK >= file.size);
     pos = next > pos ? next : pos + ab.byteLength;
     onRead?.(pos);
@@ -80,15 +84,36 @@ async function feed(file: File, mp4: ISOFile, stop: () => boolean, from = 0, wai
   }
 }
 
-/** The moov box, read without going through the media data. */
-async function open(file: File): Promise<{ mp4: ISOFile; info: Movie }> {
+/**
+ * The moov box, read without going through the media data. Sound tracks are
+ * hidden from mp4box (./mov.ts) except `keep`: the picture's work needs none,
+ * and an editor's PCM sound would take gigabytes as mp4box reads it.
+ */
+async function open(file: File, keep?: SoundTrack): Promise<{ mp4: ISOFile; info: Movie; read: Read }> {
+  const read = hiding(file, (await soundTracks(file)).filter((t) => t !== keep && t.typeAt !== keep?.typeAt));
   const mp4 = createFile();
   let info: Movie | null = null, error = "";
   mp4.onReady = (i) => { info = i; };
   mp4.onError = (_m, e) => { error = String(e); };
-  await feed(file, mp4, () => !!info || !!error);
+  await feed(file, read, mp4, () => !!info || !!error);
   if (!info) { mp4.flush(); if (!info) throw new Error(error || "no movie header"); }
-  return { mp4, info };
+  return { mp4, info, read };
+}
+
+/**
+ * Seconds to add to a video sample's time to get the time the file plays it
+ * at: the edit list's empty lead, less where its first edit starts in the
+ * media. Encoders with B-frames (x264, Apple) start the first frame's time at
+ * two frames and an edit list takes them back to 0, as the video element does.
+ */
+function editShift(mp4: ISOFile, info: Movie, id: number, timescale: number): number {
+  const trak = mp4.getTrackById(id) as unknown as { edts?: { elst?: { entries: { segment_duration: number; media_time: number }[] } } };
+  let empty = 0;
+  for (const e of trak.edts?.elst?.entries ?? []) {
+    if (e.media_time < 0) { empty += e.segment_duration; continue; }
+    return empty / info.timescale - e.media_time / timescale;
+  }
+  return empty / info.timescale;
 }
 
 function description(mp4: ISOFile, id: number): Uint8Array | undefined {
@@ -132,7 +157,7 @@ async function probe(file: File): Promise<Probe> {
  * `onFrame` (which closes it), with backpressure so memory stays flat.
  */
 async function decodeAll(file: File, onFrame: (frame: VideoFrame) => void, post: (m: FromWorker) => void, busy: () => boolean = () => false) {
-  const { mp4, info } = await open(file);
+  const { mp4, info, read } = await open(file);
   const v = info.videoTracks[0];
   if (!v) throw new Error("no picture in the file");
   let decoded = 0, failed: unknown = null;
@@ -164,13 +189,13 @@ async function decodeAll(file: File, onFrame: (frame: VideoFrame) => void, post:
   mp4.setExtractionOptions(v.id, undefined, { nbSamples: 60 });
   mp4.start();
   // From the first frame's data on: after the header in most files, before it in some.
-  await feed(file, mp4, () => !!failed, mp4.seek(0, true).offset, drain);
+  await feed(file, read, mp4, () => !!failed, mp4.seek(0, true).offset, drain);
   mp4.flush();
   await drain();
   if (!failed) await decoder.flush().catch((e) => { failed ??= e; });
   decoder.close();
   if (failed) throw failed instanceof Error ? failed : new Error(String(failed));
-  return { v, decoded };
+  return { v, decoded, shift: editShift(mp4, info, v.id, v.timescale) };
 }
 
 /**
@@ -184,8 +209,8 @@ async function cuts(file: File, post: (m: FromWorker) => void) {
   let prev: Float32Array | null = null;
   const recent: number[] = [];
   const found: number[] = [];
-  let lastCut = -1;
-  await decodeAll(file, (frame) => {
+  let lastCut = -Infinity;
+  const done = await decodeAll(file, (frame) => {
     const t = frame.timestamp / 1e6;
     g.drawImage(frame, 0, 0, W, H);
     frame.close();
@@ -202,7 +227,9 @@ async function cuts(file: File, post: (m: FromWorker) => void) {
     }
     prev = hist;
   }, post);
-  post({ kind: "cuts", at: found });
+  // Frame times are the samples' own; the file plays them at the edit list's times.
+  const { shift } = done;
+  post({ kind: "cuts", at: found.map((t) => t + shift).filter((t) => t > 0) });
 }
 
 /** H.264 where this browser encodes it (every current one does), else VP9. */
@@ -260,11 +287,6 @@ async function copy(file: File, post: (m: FromWorker) => void) {
   post({ kind: "copy", copy: { blob: new Blob([buf], { type: "video/mp4" }), hash, size: buf.byteLength, w, h, codec: pick.codec } });
 }
 
-/** Uncompressed sound in QuickTime files: bytes per sample, big-endian, float. */
-const PCM: Record<string, { bytes: number; be: boolean; float?: boolean }> = {
-  sowt: { bytes: 2, be: false }, twos: { bytes: 2, be: true }, in24: { bytes: 3, be: true }, in32: { bytes: 4, be: true }, fl32: { bytes: 4, be: true, float: true },
-};
-
 /** A 24-bit WAV of `ch` channels. */
 function wav(chans: Float32Array[], rate: number): Blob {
   const n = chans[0]?.length ?? 0, ch = chans.length, data = n * ch * 3;
@@ -284,10 +306,18 @@ function wav(chans: Float32Array[], rate: number): Blob {
 /**
  * The guide track: the file's first sound track, decoded whole, starting
  * where the video's first frame is (the encoder's lead-in that the edit list
- * skips is left out, so the sound stays on the picture's frames).
+ * skips is left out, so the sound stays on the picture's frames). PCM (an
+ * editor's .mov) is read straight from the file (./mov.ts); AAC and Opus go
+ * through WebCodecs.
  */
 async function sound(file: File, post: (m: FromWorker) => void) {
-  const { mp4, info } = await open(file);
+  const first = (await soundTracks(file))[0];
+  if (first?.pcm) {
+    const chans = await readPcm(file, first, (done) => post({ kind: "progress", done: Math.min(0.99, done) }));
+    post({ kind: "audio", wav: chans[0]?.length ? wav(chans, first.rate) : null });
+    return;
+  }
+  const { mp4, info, read } = await open(file, first);
   const a = info.audioTracks[0];
   if (!a?.audio) { post({ kind: "audio", wav: null }); return; }
   const rate = a.audio.sample_rate, ch = Math.max(1, Math.min(8, a.audio.channel_count));
@@ -298,9 +328,8 @@ async function sound(file: File, post: (m: FromWorker) => void) {
   const entry = trak.mdia.minf.stbl.stsd.entries[0] as { type?: string; esds?: { esd?: { descs?: { descs?: { data?: Uint8Array }[] }[] } } };
   const lead = Math.max(0, trak.edts?.elst?.entries.find((e) => e.media_time >= 0)?.media_time ?? 0) * rate / a.timescale;
   const parts: Float32Array[][] = Array.from({ length: ch }, () => []);
-  const pcm = PCM[entry.type ?? ""];
   let failed: unknown = null;
-  const decoder = pcm ? null : new AudioDecoder({
+  const decoder = new AudioDecoder({
     output: (d) => {
       try {
         for (let c = 0; c < ch; c++) {
@@ -313,47 +342,35 @@ async function sound(file: File, post: (m: FromWorker) => void) {
     },
     error: (e) => { failed ??= e; },
   });
-  if (decoder) {
-    const desc = entry.esds?.esd?.descs?.[0]?.descs?.[0]?.data;
-    const config: AudioDecoderConfig = { codec: a.codec.startsWith("mp4a") ? a.codec : a.codec.toLowerCase(), sampleRate: rate, numberOfChannels: ch, ...(desc ? { description: desc } : {}) };
-    if (!(await AudioDecoder.isConfigSupported(config).catch(() => null))?.supported) throw new Error(`this browser can't read its sound (${a.codec})`);
-    decoder.configure(config);
-  }
+  const desc = entry.esds?.esd?.descs?.[0]?.descs?.[0]?.data;
+  const config: AudioDecoderConfig = { codec: a.codec.startsWith("mp4a") ? a.codec : a.codec.toLowerCase(), sampleRate: rate, numberOfChannels: ch, ...(desc ? { description: desc } : {}) };
+  if (!(await AudioDecoder.isConfigSupported(config).catch(() => null))?.supported) throw new Error(`this browser can't read its sound (${a.codec})`);
+  decoder.configure(config);
   const waiting: EncodedAudioChunk[] = [];
-  let read = 0;
+  let got = 0;
   mp4.onSamples = (id, _u, samples) => {
     for (const s of samples) {
       if (!s.data) continue;
-      read++;
-      if (pcm) {
-        const fmt = pcm, n = Math.floor(s.data.length / (fmt.bytes * ch)), dv = new DataView(s.data.buffer, s.data.byteOffset, s.data.byteLength);
-        const out = Array.from({ length: ch }, () => new Float32Array(n));
-        for (let i = 0; i < n; i++) for (let c = 0; c < ch; c++) {
-          const o = (i * ch + c) * fmt.bytes;
-          out[c][i] = fmt.float ? dv.getFloat32(o, !fmt.be)
-            : fmt.bytes === 2 ? dv.getInt16(o, !fmt.be) / 32768
-            : fmt.bytes === 4 ? dv.getInt32(o, !fmt.be) / 2147483648
-            : (((fmt.be ? (s.data[o] << 16) | (s.data[o + 1] << 8) | s.data[o + 2] : (s.data[o + 2] << 16) | (s.data[o + 1] << 8) | s.data[o]) << 8) >> 8) / 8388608;
-        }
-        out.forEach((x, c) => parts[c].push(x));
-      } else waiting.push(new EncodedAudioChunk({ type: "key", timestamp: (s.cts * 1e6) / s.timescale, duration: (s.duration * 1e6) / s.timescale, data: s.data }));
+      got++;
+      waiting.push(new EncodedAudioChunk({ type: "key", timestamp: (s.cts * 1e6) / s.timescale, duration: (s.duration * 1e6) / s.timescale, data: s.data }));
     }
     mp4.releaseUsedSamples(id, samples[samples.length - 1].number + 1);
   };
   let lastPost = 0;
   const drain = async () => {
-    while (decoder && waiting.length && !failed) {
+    while (waiting.length && !failed) {
       while (decoder.decodeQueueSize > 16) await new Promise((ok) => setTimeout(ok, 2));
       decoder.decode(waiting.shift()!);
     }
-    if (performance.now() - lastPost > 500) { lastPost = performance.now(); post({ kind: "progress", done: Math.min(0.99, read / Math.max(1, a.nb_samples)) }); }
+    if (performance.now() - lastPost > 500) { lastPost = performance.now(); post({ kind: "progress", done: Math.min(0.99, got / Math.max(1, a.nb_samples)) }); }
   };
   mp4.setExtractionOptions(a.id, undefined, { nbSamples: 200 });
   mp4.start();
-  await feed(file, mp4, () => !!failed, mp4.seek(0, true).offset, drain);
+  await feed(file, read, mp4, () => !!failed, mp4.seek(0, true).offset, drain);
   mp4.flush();
   await drain();
-  if (decoder) { if (!failed) await decoder.flush().catch((e) => { failed ??= e; }); decoder.close(); }
+  if (!failed) await decoder.flush().catch((e) => { failed ??= e; });
+  decoder.close();
   if (failed) throw failed instanceof Error ? failed : new Error(String(failed));
   const skip = Math.round(lead);
   const chans = parts.map((list) => {
