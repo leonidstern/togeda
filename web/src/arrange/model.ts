@@ -255,6 +255,13 @@ export type Section = { key: string; start: number; end: number; name: string };
  * `videoCuts` (where the picture cuts, found by whoever linked it first).
  */
 export type Video = { id: string; name: string; size: number; dur: number; w: number; h: number; tc: number; by: string };
+/**
+ * The 720p copy of the video that collaborators play (video design, section
+ * B), uploaded only when someone with the file chose Share Copy. `id` is the
+ * video it was made from; `hash` its SHA-256 in the media store. Meta keys:
+ * `videoCopy` (this) and `videoAsk` (who asked for one, cleared by a copy).
+ */
+export type VideoCopy = { id: string; hash: string; size: number; w: number; h: number; by: string };
 export const MAX_CUTS = 5000;
 
 export function newId(): string {
@@ -1556,12 +1563,34 @@ export class Model {
   }
   /** Adds or replaces the project's video (null removes the picture track). One undo step. */
   setVideo(v: Video | null, rate?: Rate) {
-    if (!v) { for (const k of ["video", "videoRate", "videoAt", "videoCuts"]) this.meta.delete(k); }
+    if (!v) { for (const k of ["video", "videoRate", "videoAt", "videoCuts", "videoCopy", "videoAsk"]) this.meta.delete(k); }
     else {
       this.meta.set("video", v);
       if (rate) this.meta.set("videoRate", [rate.fps, rate.df]);
-      this.meta.delete("videoCuts");
+      for (const k of ["videoCuts", "videoCopy", "videoAsk"]) this.meta.delete(k);
     }
+    this.doc.commit();
+  }
+  /** The shared copy of the project's video, if someone shared one. */
+  videoCopy(): VideoCopy | null {
+    const v = this.video(), c = peer.or(peer.videoCopy, this.meta.get("videoCopy"), null);
+    return v && c && c.id === v.id ? c : null;
+  }
+  /** Share Copy (with the copy) or Stop Sharing (null). */
+  setVideoCopy(c: VideoCopy | null) {
+    if (c && this.video()?.id !== c.id) return;
+    if (c) { this.meta.set("videoCopy", c); this.meta.delete("videoAsk"); } else this.meta.delete("videoCopy");
+    this.doc.commit();
+  }
+  /** Who asked for a copy of the project's video. */
+  videoAsks(): string[] {
+    const v = this.video(), a = peer.or(peer.videoAsk, this.meta.get("videoAsk"), null);
+    return v && a && a.id === v.id ? a.by : [];
+  }
+  askForVideoCopy(user: string) {
+    const v = this.video();
+    if (!v || this.videoAsks().includes(user)) return;
+    this.meta.set("videoAsk", { id: v.id, by: [...this.videoAsks(), user].slice(-100) });
     this.doc.commit();
   }
   setVideoRate(r: Rate) { this.meta.set("videoRate", [r.fps, r.df]); this.doc.commit(); }

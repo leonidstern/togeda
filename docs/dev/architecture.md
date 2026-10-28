@@ -82,4 +82,11 @@ sample.
 5. Scratch recording: the engine worklet copies one input channel into a
    ring; the take is shifted by the calibrated (or estimated) latency,
    stored as 24-bit FLAC and uploaded like a dropped file.
+6. Picture copies (video design B): Share Copy makes a copy of the linked
+   video in `web/src/arrange/video-worker.ts` (WebCodecs decode, scaled to at
+   most 720 lines, H.264 with mp4-muxer, every frame at its own time), hashes
+   it and uploads it like audio with `kind: "video"` (blob kind `video`,
+   migration 0008). media-jobs checks the hash and the ftyp box and makes no
+   peaks or proxy. The project names it in `videoCopy`; collaborators
+   download it once and keep it in OPFS (`picture/<project>/<hash>.mp4`).
 

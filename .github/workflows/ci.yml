@@ -256,6 +256,12 @@ jobs:
           RELAY_BIN=../services/target/debug/relay \
           DATABASE_URL=postgres://postgres:postgres@localhost:5432/postgres \
           node scripts/picture-e2e.mjs http://localhost:4173/
+          # Share Copy: made in the browser, uploaded, checked, played by a second person on the
+          # same frames; starts and kills its own relay (:8101), media-jobs (:8102) and edge.
+          RELAY_BIN=../services/target/debug/relay MEDIA_JOBS_BIN=../services/target/debug/media-jobs \
+          DAW_MEDIA=../build/daw-media DATABASE_URL=postgres://postgres:postgres@localhost:5432/postgres \
+          MEDIA_TOKEN_SECRET=ci-media-secret \
+          node scripts/share-picture-e2e.mjs http://localhost:4173/
           # Range selection: Smart Tool halves, Delete, Copy/Paste, Duplicate, Split and Heal on a range,
           # next hit; starts and kills its own relay on :8100.
           RELAY_BIN=../services/target/debug/relay \

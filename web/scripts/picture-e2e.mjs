@@ -62,6 +62,8 @@ await anna.waitForFunction(() => __arrange.scene().clips.filter((c) => !c.pendin
 // Add Video: the picture track comes in with the file's rate, size and start timecode.
 await choose(anna, () => anna.click("#add-video"), MINE);
 await anna.waitForFunction(() => !!__arrange.model.video() && __arrange.pic.state === "linked", null, { timeout: 20000 });
+// Sharing a copy has its own test (share-picture-e2e.mjs).
+await anna.click("#share-later", { timeout: 10000 });
 const v = await anna.evaluate(() => ({ v: __arrange.model.video(), rate: __arrange.model.videoRate(), row: __arrange.rows()[0]?.kind }));
 ok("Add Video reads the frame rate, size and length", Math.abs(v.rate.fps - FPS) < 1e-6 && !v.rate.df && v.v.w === 480 && v.v.h === 270 && Math.abs(v.v.dur - 7) < 0.1, JSON.stringify(v));
 ok("start timecode comes from the file's timecode track", v.v.tc === 24 * 3600, String(v.v.tc));

@@ -2,20 +2,26 @@
 // reads a linked .mp4 or .mov (frame rate, size, length, start timecode from
 // its timecode track) with mp4box.js (BSD-3), and finds where the picture
 // cuts by decoding every frame with WebCodecs and comparing each one, shrunk
-// to 32×18, with the one before. Nothing leaves the computer.
+// to 32×18, with the one before; and makes the 720p copy collaborators play
+// (section B): every frame re-encoded at its own time, H.264 in an .mp4 with
+// mp4-muxer (MIT), hashed for upload. Nothing leaves the computer here.
 
 import { createFile, DataStream, Endianness, MP4BoxBuffer, type ISOFile, type Movie, type Sample } from "mp4box";
+import { ArrayBufferTarget, Muxer } from "mp4-muxer";
 
 export type Probe = {
   dur: number; w: number; h: number; fps: number; df: boolean; tc: number; codec: string;
   /** WebCodecs can decode it here (cut marks need that; playing needs the browser's video element). */
   decodable: boolean;
 };
-export type ToWorker = { kind: "probe"; file: File } | { kind: "cuts"; file: File };
+/** The shared copy (section B): at most 720 lines, every frame at its own time. */
+export type Copy = { blob: Blob; hash: string; size: number; w: number; h: number; codec: string };
+export type ToWorker = { kind: "probe"; file: File } | { kind: "cuts"; file: File } | { kind: "copy"; file: File };
 export type FromWorker =
   | { kind: "probe"; probe: Probe | null; error?: string }
   | { kind: "progress"; done: number }
   | { kind: "cuts"; at: number[] }
+  | { kind: "copy"; copy: Copy }
   | { kind: "error"; error: string };
 
 const CHUNK = 4 << 20;
@@ -80,61 +86,136 @@ async function probe(file: File): Promise<Probe> {
 }
 
 /**
+ * Decodes every frame of the file's picture in order, handing each to
+ * `onFrame` (which closes it), with backpressure so memory stays flat.
+ */
+async function decodeAll(file: File, onFrame: (frame: VideoFrame) => void, post: (m: FromWorker) => void, busy: () => boolean = () => false) {
+  const { mp4, info } = await open(file);
+  const v = info.videoTracks[0];
+  if (!v) throw new Error("no picture in the file");
+  let decoded = 0, failed: unknown = null;
+  const decoder = new VideoDecoder({
+    output: (frame) => {
+      if (failed) { frame.close(); return; }
+      try { onFrame(frame); decoded++; } catch (e) { failed ??= e; }
+    },
+    error: (e) => { failed ??= e; },
+  });
+  decoder.configure({ codec: v.codec, codedWidth: v.video?.width ?? v.track_width, codedHeight: v.video?.height ?? v.track_height, description: description(mp4, v.id) });
+  // Samples wait here (compressed, small) and go to the decoder only as fast as the frames are used.
+  const waiting: EncodedVideoChunk[] = [];
+  mp4.onSamples = (id, _u, samples) => {
+    for (const s of samples) {
+      if (!s.data) continue;
+      waiting.push(new EncodedVideoChunk({ type: s.is_sync ? "key" : "delta", timestamp: (s.cts * 1e6) / s.timescale, duration: (s.duration * 1e6) / s.timescale, data: s.data }));
+    }
+    mp4.releaseUsedSamples(id, samples[samples.length - 1].number + 1);
+  };
+  let lastPost = 0;
+  const drain = async () => {
+    while (waiting.length && !failed) {
+      while (decoder.decodeQueueSize > 4 || busy()) await new Promise((ok) => setTimeout(ok, 2));
+      decoder.decode(waiting.shift()!);
+      if (performance.now() - lastPost > 500) { lastPost = performance.now(); post({ kind: "progress", done: Math.min(0.99, decoded / Math.max(1, v.nb_samples)) }); }
+    }
+  };
+  mp4.setExtractionOptions(v.id, undefined, { nbSamples: 60 });
+  mp4.start();
+  // From the first frame's data on: after the header in most files, before it in some.
+  await feed(file, mp4, () => !!failed, mp4.seek(0, true).offset, drain);
+  mp4.flush();
+  await drain();
+  if (!failed) await decoder.flush().catch((e) => { failed ??= e; });
+  decoder.close();
+  if (failed) throw failed instanceof Error ? failed : new Error(String(failed));
+  return { v, decoded };
+}
+
+/**
  * Cuts: a frame whose brightness spread differs a lot from the one before,
  * and much more than the frames just before differed from each other (so a
  * flash or a fast pan isn't one). At least half a second apart.
  */
 async function cuts(file: File, post: (m: FromWorker) => void) {
-  const { mp4, info } = await open(file);
-  const v = info.videoTracks[0];
-  if (!v) throw new Error("no picture in the file");
   const W = 32, H = 18, BINS = 16;
   const canvas = new OffscreenCanvas(W, H), g = canvas.getContext("2d", { willReadFrequently: true })!;
   let prev: Float32Array | null = null;
   const recent: number[] = [];
   const found: number[] = [];
-  let lastCut = -1, decoded = 0;
-  const decoder = new VideoDecoder({
-    output: (frame) => {
-      const t = frame.timestamp / 1e6;
-      g.drawImage(frame, 0, 0, W, H);
-      frame.close();
-      const px = g.getImageData(0, 0, W, H).data, hist = new Float32Array(BINS * 3);
-      for (let i = 0; i < px.length; i += 4) { hist[px[i] >> 4]++; hist[BINS + (px[i + 1] >> 4)]++; hist[2 * BINS + (px[i + 2] >> 4)]++; }
-      if (prev) {
-        let d = 0;
-        for (let i = 0; i < hist.length; i++) d += Math.abs(hist[i] - prev[i]);
-        d /= 2 * 3 * W * H; // 0: same colours, 1: none in common
-        const usual = recent.length ? recent.reduce((a, b) => a + b, 0) / recent.length : 0;
-        if (d > 0.3 && d > 3 * usual + 0.05 && t - lastCut >= 0.5) { found.push(t); lastCut = t; }
-        recent.push(d);
-        if (recent.length > 8) recent.shift();
-      }
-      prev = hist;
-      decoded++;
-    },
-    error: (e) => post({ kind: "error", error: String(e) }),
-  });
-  decoder.configure({ codec: v.codec, codedWidth: v.video?.width ?? v.track_width, codedHeight: v.video?.height ?? v.track_height, description: description(mp4, v.id) });
-  mp4.onSamples = (id, _u, samples) => {
-    for (const s of samples) {
-      if (!s.data) continue;
-      decoder.decode(new EncodedVideoChunk({ type: s.is_sync ? "key" : "delta", timestamp: (s.cts * 1e6) / s.timescale, duration: (s.duration * 1e6) / s.timescale, data: s.data }));
+  let lastCut = -1;
+  await decodeAll(file, (frame) => {
+    const t = frame.timestamp / 1e6;
+    g.drawImage(frame, 0, 0, W, H);
+    frame.close();
+    const px = g.getImageData(0, 0, W, H).data, hist = new Float32Array(BINS * 3);
+    for (let i = 0; i < px.length; i += 4) { hist[px[i] >> 4]++; hist[BINS + (px[i + 1] >> 4)]++; hist[2 * BINS + (px[i + 2] >> 4)]++; }
+    if (prev) {
+      let d = 0;
+      for (let i = 0; i < hist.length; i++) d += Math.abs(hist[i] - prev[i]);
+      d /= 2 * 3 * W * H; // 0: same colours, 1: none in common
+      const usual = recent.length ? recent.reduce((a, b) => a + b, 0) / recent.length : 0;
+      if (d > 0.3 && d > 3 * usual + 0.05 && t - lastCut >= 0.5) { found.push(t); lastCut = t; }
+      recent.push(d);
+      if (recent.length > 8) recent.shift();
     }
-    mp4.releaseUsedSamples(id, samples[samples.length - 1].number + 1);
-  };
-  mp4.setExtractionOptions(v.id, undefined, { nbSamples: 60 });
-  mp4.start();
-  let lastPost = 0;
-  // From the first frame's data on: after the header in most files, before it in some.
-  await feed(file, mp4, () => false, mp4.seek(0, true).offset, async () => {
-    while (decoder.decodeQueueSize > 30) await new Promise((ok) => setTimeout(ok, 5));
-    if (performance.now() - lastPost > 500) { lastPost = performance.now(); post({ kind: "progress", done: Math.min(0.99, decoded / Math.max(1, v.nb_samples)) }); }
-  });
-  mp4.flush();
-  await decoder.flush();
-  decoder.close();
+    prev = hist;
+  }, post);
   post({ kind: "cuts", at: found });
+}
+
+/** H.264 where this browser encodes it (every current one does), else VP9. */
+const CODECS = [
+  { codec: "avc1.640028", mux: "avc" as const }, // High 4.0
+  { codec: "avc1.4d0028", mux: "avc" as const }, // Main 4.0
+  { codec: "vp09.00.40.08", mux: "vp9" as const },
+];
+const COPY_LINES = 720;
+/** About 180 MB for 20 minutes at 1280×720; less for smaller pictures. */
+const COPY_BITRATE = 1_200_000;
+
+/**
+ * The shared copy: every frame scaled to at most 720 lines and encoded at the
+ * time it had, so the copy's frame N is the original's frame N. A keyframe
+ * each second keeps seeking quick. The picture only; the song is the sound.
+ */
+async function copy(file: File, post: (m: FromWorker) => void) {
+  const p = await probe(file);
+  if (!p.decodable) throw new Error(`this browser can't read its picture (${p.codec.split(".")[0]})`);
+  const h = Math.min(COPY_LINES, p.h) & ~1, w = Math.round((p.w * h) / p.h / 2) * 2;
+  const bitrate = Math.max(300_000, Math.round((COPY_BITRATE * w * h) / (1280 * 720)));
+  const fps = p.fps || 24;
+  let pick: (typeof CODECS)[number] | null = null;
+  for (const c of CODECS) {
+    const sup = await VideoEncoder.isConfigSupported({ codec: c.codec, width: w, height: h, bitrate, framerate: fps, ...(c.mux === "avc" ? { avc: { format: "avc" } } : {}) }).catch(() => null);
+    if (sup?.supported) { pick = c; break; }
+  }
+  if (!pick) throw new Error("this browser can't make video files");
+  const muxer = new Muxer({ target: new ArrayBufferTarget(), video: { codec: pick.mux, width: w, height: h }, fastStart: "in-memory", firstTimestampBehavior: "offset" });
+  let failed: unknown = null;
+  const encoder = new VideoEncoder({
+    output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
+    error: (e) => { failed ??= e; },
+  });
+  encoder.configure({ codec: pick.codec, width: w, height: h, bitrate, framerate: fps, latencyMode: "quality", ...(pick.mux === "avc" ? { avc: { format: "avc" as const } } : {}) });
+  const canvas = new OffscreenCanvas(w, h), g = canvas.getContext("2d")!;
+  const keyEvery = Math.max(1, Math.round(fps));
+  let n = 0;
+  await decodeAll(file, (frame) => {
+    if (failed) { frame.close(); throw failed; }
+    g.drawImage(frame, 0, 0, w, h);
+    const out = new VideoFrame(canvas, { timestamp: frame.timestamp, duration: frame.duration ?? Math.round(1e6 / fps) });
+    frame.close();
+    encoder.encode(out, { keyFrame: n++ % keyEvery === 0 });
+    out.close();
+  }, post, () => encoder.encodeQueueSize > 8);
+  await encoder.flush();
+  encoder.close();
+  if (failed) throw failed;
+  muxer.finalize();
+  const buf = muxer.target.buffer;
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", buf));
+  const hash = Array.from(digest, (b) => b.toString(16).padStart(2, "0")).join("");
+  post({ kind: "copy", copy: { blob: new Blob([buf], { type: "video/mp4" }), hash, size: buf.byteLength, w, h, codec: pick.codec } });
 }
 
 self.onmessage = async (e: MessageEvent<ToWorker>) => {
@@ -142,6 +223,7 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
   const m = e.data;
   try {
     if (m.kind === "probe") post({ kind: "probe", probe: await probe(m.file) });
+    else if (m.kind === "copy") await copy(m.file, post);
     else await cuts(m.file, post);
   } catch (err) {
     if (m.kind === "probe") post({ kind: "probe", probe: null, error: String((err as Error)?.message ?? err) });
