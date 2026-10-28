@@ -1,13 +1,15 @@
 // The picture track on the timeline (video design, sections A to C): its row
 // and filmstrip, timecode on the ruler and in the toolbar, adding, linking and
 // removing the video, sharing a copy with collaborators (section B), Spot,
-// Go to Timecode, nudging by a frame, and snapping to frames and cuts. ./video.ts plays the file; main.tsx passes what this
+// Go to Timecode, nudging by a frame, and snapping to frames and cuts; the
+// header's cuts of the picture (v11, v12), Lock and the guide track made from
+// the video's own sound. ./video.ts plays the file; main.tsx passes what this
 // needs, as for ./autoEdit.ts.
 
 import { askConfirm, askText } from "../ui/ask";
 import { signal } from "../ui/store";
 import type { PictureDraw, Row, RulerTc } from "./canvas";
-import type { Model, Video } from "./model";
+import { versionLabel, type Model, type Video } from "./model";
 import { PPQ } from "./model";
 import { frameAt, framesToTc, nominal, RATES, rateId, rateLabel, tcToFrames, timeOfFrame, type Picture, type Rate } from "./timecode";
 import type { MenuEntry } from "./ui/ctx";
@@ -26,6 +28,10 @@ export type PictureDeps = {
   selected: () => { id: string; name: string; s: number }[];
   /** Moves clips to new starts, one undo step; returns their keys for the selection. */
   moveClips: (moves: { id: string; s: number }[]) => void;
+  /** Runs `fn` as one undo step. */
+  undoGroup: (fn: () => void) => void;
+  /** Imports a guide track's file at `tick` as a new track first in the song; returns the track, or null. */
+  importGuide: (file: File, tick: number) => Promise<string | null>;
 };
 
 /** Pixels within which an edit lands on a picture cut. */
@@ -45,6 +51,13 @@ export function createPictureEdit(d: PictureDeps) {
   const sheet = signal();
   /** The Share the Picture sheet's video, while open. */
   let sharingSheet: string | null = null;
+
+  /** Lock is on: says what waits for Unlock and returns true. */
+  function locked(what: string): boolean {
+    if (!model.videoLocked()) return false;
+    d.toast(`The picture is locked, so ${what} waits until it's unlocked. Press Lock in the picture track's header to unlock it.`);
+    return true;
+  }
 
   /** The picture track's row, first in the arrangement, when the project has a video. */
   function addRow(rows: Row[], y: number, h: number): number {
@@ -179,26 +192,73 @@ export function createPictureEdit(d: PictureDeps) {
       message: `${got.file.name} is ${fmtSize(got.file.size)}, ${rateLabel(mine.rate)}. The project's video is ${v.name}, ${fmtSize(v.size)}, ${theirs}. Replacing it changes the picture for everyone in the project.`,
       ok: "Replace Project's Video", cancel: "Cancel",
     });
-    if (yes) await replaceWith(got.file, got.handle, mine);
+    if (yes && !locked("a new cut")) await replaceWith(got.file, got.handle, mine);
   }
 
   async function replace() {
-    if (!d.canEdit()) return;
+    if (!d.canEdit() || locked("a new cut")) return;
     const got = await pic.choose();
     if (!got) return;
     const probe = await pic.probe(got.file);
     if (probe) await replaceWith(got.file, got.handle, pic.describe(got.file, probe, d.user()));
   }
+  /** A new cut: it plays from now on, and the one before stays in the header's list of cuts. */
   async function replaceWith(file: File, handle: Parameters<PictureTrack["attach"]>[2], next: { video: Video; rate: Rate }) {
-    model.setVideo(next.video, next.rate);
+    const before = model.video();
+    model.addVideoVersion(next.video, next.rate);
     await pic.attach(file, next.video, handle);
-    d.toast(`The picture is now ${next.video.name}. Everyone else links their copy of it.`);
+    const list = model.videoVersions(), was = before ? list.findIndex((x) => x.v.id === before.id) : -1;
+    d.toast(`The picture is now ${versionLabel(next.video, list.length - 1)}, ${next.video.name}.${was >= 0 ? ` ${versionLabel(list[was].v, was)} stays in the list of cuts.` : ""} Everyone else links their copy of it.`);
+    d.invalidate();
+  }
+
+  // ---------- Cuts of the picture, Lock, guide audio ----------
+
+  /** The header's list of cuts, oldest first. */
+  function versions() {
+    const now = model.video()?.id;
+    return model.videoVersions().map((x, i) => ({ id: x.v.id, label: versionLabel(x.v, i), name: x.v.name, playing: x.v.id === now, shared: !!x.copy }));
+  }
+  /** Plays another cut, with its own cut marks and shared copy. */
+  function useVersion(id: string) {
+    if (!d.canEdit() || id === model.video()?.id || locked("switching cuts")) return;
+    model.useVideoVersion(id);
+    void pic.refresh();
+    d.invalidate();
+  }
+  function versionItems(): MenuEntry[] {
+    const ro = !d.canEdit();
+    return [
+      ...versions().map((x) => ({ id: `pic-cut-${x.id}`, label: `${x.label} · ${x.name}`, checked: x.playing, disabled: ro, run: () => useVersion(x.id) })),
+      "-",
+      { id: "pic-cut-new", label: "Add New Cut…", disabled: ro, run: () => void replace(), gesture: true },
+    ];
+  }
+  /** Lock: Spot Video, Frame Rate, new cuts and removing the track wait until it's unlocked, for everyone. */
+  function toggleLock() {
+    if (!d.canEdit() || !model.video()) return;
+    model.setVideoLocked(!model.videoLocked());
+    d.invalidate();
+  }
+  /** + Guide audio: the video's own sound as a new track first in the song, lined up with the picture. */
+  async function addGuide() {
+    const v = model.video();
+    if (!v || !d.canEdit()) return;
+    const g = model.videoGuide();
+    if (g) { d.toast(`${model.track(g)?.name ?? "The guide track"} already has this cut's sound.`); return; }
+    if (pic.source !== "original") { d.toast(`The guide audio comes from the video file: link ${v.name} first${pic.source === "copy" ? " (the shared copy has no sound)" : ""}.`); return; }
+    const file = await pic.readSound();
+    if (!file || model.video()?.id !== v.id) return;
+    const track = await d.importGuide(file, Math.round(tickOf(model.videoAt())));
+    if (!track) return;
+    model.setVideoGuide(track);
+    d.toast(`${file.name.replace(/\.wav$/, "")} is the first track. It moves with Spot Video.`);
     d.invalidate();
   }
 
   async function remove() {
     const v = model.video();
-    if (!v || !d.canEdit()) return;
+    if (!v || !d.canEdit() || locked("removing it")) return;
     const yes = await askConfirm({ title: "Remove the picture track?", message: `${v.name} leaves the project for everyone. Your audio stays as it is, and the file stays on your computer.`, ok: "Remove", danger: true });
     if (!yes) return;
     model.setVideo(null);
@@ -219,7 +279,7 @@ export function createPictureEdit(d: PictureDeps) {
 
   /** Spot Video…: where the picture's first frame plays, as a song position or a time. */
   async function spotVideo() {
-    if (!d.canEdit()) return;
+    if (!d.canEdit() || locked("Spot Video")) return;
     const tpb = model.ticksPerBar(), beat = (PPQ * 4) / model.sig()[1];
     const now = fmtBars(tickOf(model.videoAt()), tpb, beat);
     const v = await askText({ title: "Start the picture at", label: "A song position (bars.beats.sixteenths) or a time (minutes:seconds)", value: now, ok: "Spot" });
@@ -229,7 +289,11 @@ export function createPictureEdit(d: PictureDeps) {
     if (m) sec = Number(m[1]) * 60 + Number(m[2]);
     else { const t = parseBars(v, tpb, beat); if (t !== null) sec = secOf(t); }
     if (sec === null) { d.toast(`Couldn't read “${v}”. Type a position such as 3.1.1, or a time such as 0:04.5.`); return; }
-    model.setVideoAt(sec);
+    // The guide track's clips move with the picture, in the same undo step.
+    const g = model.videoGuide(), shift = Math.round(tickOf(sec) - tickOf(model.videoAt()));
+    const moves = g && shift ? model.clips().filter((c) => c.span.t === g).map((c) => ({ id: c.id, span: { ...c.span, s: Math.max(0, c.span.s + shift) } })) : [];
+    const at = sec;
+    d.undoGroup(() => { model.setVideoAt(at); if (moves.length) model.placeClips(moves); });
     d.invalidate();
   }
 
@@ -306,30 +370,38 @@ export function createPictureEdit(d: PictureDeps) {
 
   function rateItems(): MenuEntry[] {
     const now = rateId(model.videoRate());
-    return RATES.map((r) => ({ id: `rate-${r.id}`, label: r.label, checked: r.id === now, disabled: !d.canEdit(), run: () => { model.setVideoRate(r.rate); d.invalidate(); } }));
+    return RATES.map((r) => ({ id: `rate-${r.id}`, label: r.label, checked: r.id === now, disabled: !d.canEdit() || model.videoLocked(), run: () => setRate(r.rate) }));
+  }
+  function setRate(r: Rate) {
+    if (!d.canEdit() || locked("the frame rate")) return;
+    model.setVideoRate(r);
+    d.invalidate();
   }
   function menu(): MenuEntry[] {
     const v = model.video();
     if (!v) return [];
-    const ro = !d.canEdit(), linked = pic.state === "linked";
+    const ro = !d.canEdit(), linked = pic.state === "linked", lock = model.videoLocked();
     const shown = pic.mode !== "hidden";
     return [
       { id: "pic-window", label: shown ? "Hide Picture Window" : "Show Picture Window", keys: keyLabel("Alt+V"), run: () => toggleWindow() },
       { id: "pic-dock", label: pic.mode === "dock" ? "Float Picture Window" : "Dock in Detail View", run: () => pic.setMode(pic.mode === "dock" ? "float" : "dock") },
       { id: "pic-pop", label: "Pop Out to Its Own Window", disabled: !linked, run: () => { pic.popOut(); }, gesture: true },
       "-",
-      { id: "pic-spot", label: "Spot Video…", disabled: ro, run: () => void spotVideo() },
+      { id: "pic-spot", label: "Spot Video…", disabled: ro || lock, run: () => void spotVideo() },
       { id: "pic-offset", label: `Offset for You… (${pic.offset} frame${Math.abs(pic.offset) === 1 ? "" : "s"})`, run: () => void setOffset() },
       { id: "pic-rate", label: `Frame Rate (${rateLabel(model.videoRate())})`, items: rateItems() },
       { id: "pic-goto", label: "Go to Timecode…", keys: keyLabel("Alt+G"), run: () => void goTo() },
+      { id: "pic-lock", label: lock ? "Unlock Picture" : "Lock Picture", disabled: ro, run: () => toggleLock() },
       "-",
+      { id: "pic-cuts", label: `Cut (${versions().find((x) => x.playing)?.label ?? ""})`, items: versionItems() },
+      { id: "pic-guide", label: "Add Guide Audio from Video", disabled: ro || !!model.videoGuide() || pic.source !== "original" || pic.guiding !== null, run: () => void addGuide() },
       model.videoCopy()
         ? { id: "pic-stop-share", label: "Stop Sharing the Picture…", disabled: ro, run: () => void stopSharing() }
         : { id: "pic-share", label: pic.sharing ? "Sharing the Picture…" : "Share Picture Copy…", disabled: ro || !pic.canShare() || !!pic.sharing, run: () => openShare() },
-      pic.source === "original" ? { id: "pic-replace", label: "Replace with New Cut…", disabled: ro, run: () => void replace(), gesture: true }
+      pic.source === "original" ? { id: "pic-replace", label: "Replace with New Cut…", disabled: ro || lock, run: () => void replace(), gesture: true }
         : { id: "pic-link", label: pic.source === "copy" ? "Link Your Original…" : "Link Video…", run: () => void link(), gesture: true },
       { id: "pic-unlink", label: "Unlink on This Computer", disabled: pic.source !== "original", run: () => void pic.unlink() },
-      { id: "pic-remove", label: "Remove Picture Track", danger: true, disabled: ro, run: () => void remove() },
+      { id: "pic-remove", label: "Remove Picture Track", danger: true, disabled: ro || lock, run: () => void remove() },
     ];
   }
   function toggleWindow() {
@@ -339,7 +411,8 @@ export function createPictureEdit(d: PictureDeps) {
 
   return {
     addRow, draw, rulerTc, add, link, replace, remove, setOffset, spotVideo, goTo, openSpot, closeSpot, spotInfo, spot,
-    nudgeFrame, snapFrame, nearCut, menu, rateItems, toggleWindow, sheet, secOf, tickOf,
+    nudgeFrame, snapFrame, nearCut, menu, rateItems, setRate, toggleWindow, sheet, secOf, tickOf,
+    versions, useVersion, versionItems, toggleLock, addGuide,
     openShare, closeShare, shareInfo, shareCopy, stopSharing, askToShare, asking, notNowToAsks,
     me: () => d.user(), nameOf: d.nameOf,
     spotting: () => spotting,

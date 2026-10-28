@@ -262,6 +262,18 @@ export type Video = { id: string; name: string; size: number; dur: number; w: nu
  * `videoCopy` (this) and `videoAsk` (who asked for one, cleared by a copy).
  */
 export type VideoCopy = { id: string; hash: string; size: number; w: number; h: number; by: string };
+/**
+ * One cut of the picture kept beside the others (v11, v12, v13): its file,
+ * its cut marks and its shared copy. The one playing lives in the `video`,
+ * `videoCuts` and `videoCopy` keys; `videoVersions` keeps them all in the
+ * order they came in, the playing one as it was when it was last left.
+ */
+export type VideoVersion = { v: Video; cuts: number[] | null; copy: VideoCopy | null };
+/** "v12" from "Ep3_v12.mp4" or "Reel 2 V3 final.mov", else "Cut 2" by its place in the list. */
+export function versionLabel(v: Video, i: number): string {
+  const m = /(?:^|[^a-z0-9])v(?:er(?:sion)?)?[ _.-]?(\d{1,4})(?![0-9])/i.exec(v.name.replace(/\.[^.]+$/, ""));
+  return m ? `v${Number(m[1])}` : `Cut ${i + 1}`;
+}
 export const MAX_CUTS = 5000;
 
 export function newId(): string {
@@ -1563,7 +1575,7 @@ export class Model {
   }
   /** Adds or replaces the project's video (null removes the picture track). One undo step. */
   setVideo(v: Video | null, rate?: Rate) {
-    if (!v) { for (const k of ["video", "videoRate", "videoAt", "videoCuts", "videoCopy", "videoAsk"]) this.meta.delete(k); }
+    if (!v) { for (const k of ["video", "videoRate", "videoAt", "videoCuts", "videoCopy", "videoAsk", "videoVersions", "videoLock", "videoGuide"]) this.meta.delete(k); }
     else {
       this.meta.set("video", v);
       if (rate) this.meta.set("videoRate", [rate.fps, rate.df]);
@@ -1592,6 +1604,46 @@ export class Model {
     if (!v || this.videoAsks().includes(user)) return;
     this.meta.set("videoAsk", { id: v.id, by: [...this.videoAsks(), user].slice(-100) });
     this.doc.commit();
+  }
+  /** Every cut of the picture, oldest first, the playing one as it is now. */
+  videoVersions(): VideoVersion[] {
+    const v = this.video();
+    if (!v) return [];
+    const all = peer.or(peer.videoVersions, this.meta.get("videoVersions"), []) as VideoVersion[];
+    const now: VideoVersion = { v, cuts: this.videoCuts().length ? this.videoCuts() : null, copy: this.videoCopy() };
+    return all.some((x) => x.v.id === v.id) ? all.map((x) => (x.v.id === v.id ? now : x)) : [...all, now];
+  }
+  /** Replace with New Cut: `v` plays from now on and the cut before it stays in the list. One undo step. */
+  addVideoVersion(v: Video, rate?: Rate) {
+    const all = this.videoVersions().slice(-49);
+    this.meta.set("videoVersions", [...all, { v, cuts: null, copy: null }]);
+    this.meta.set("video", v);
+    if (rate) this.meta.set("videoRate", [rate.fps, rate.df]);
+    for (const k of ["videoCuts", "videoCopy", "videoAsk"]) this.meta.delete(k);
+    this.doc.commit();
+  }
+  /** Plays another cut from the list, with its own cut marks and shared copy. One undo step. */
+  useVideoVersion(id: string) {
+    const all = this.videoVersions(), to = all.find((x) => x.v.id === id);
+    if (!to || to.v.id === this.video()?.id) return;
+    this.meta.set("videoVersions", all);
+    this.meta.set("video", to.v);
+    if (to.cuts) this.meta.set("videoCuts", { id: to.v.id, at: to.cuts }); else this.meta.delete("videoCuts");
+    if (to.copy) this.meta.set("videoCopy", to.copy); else this.meta.delete("videoCopy");
+    this.meta.delete("videoAsk");
+    this.doc.commit();
+  }
+  /** Lock: the picture can't be moved or re-timed until it is unlocked (Spot Video, frame rate). Shared. */
+  videoLocked(): boolean { return peer.or(peer.bool, this.meta.get("videoLock"), false); }
+  setVideoLocked(on: boolean) { if (on) this.meta.set("videoLock", true); else this.meta.delete("videoLock"); this.doc.commit(); }
+  /** The track with the playing video's own sound, while it is still in the song. */
+  videoGuide(): string | null {
+    const v = this.video(), g = peer.or(peer.videoGuide, this.meta.get("videoGuide"), null);
+    return v && g && g.id === v.id && this.tracks().some((t) => t.id === g.track) ? g.track : null;
+  }
+  setVideoGuide(track: string) {
+    const v = this.video();
+    if (v) { this.meta.set("videoGuide", { id: v.id, track }); this.doc.commit(); }
   }
   setVideoRate(r: Rate) { this.meta.set("videoRate", [r.fps, r.df]); this.doc.commit(); }
   setVideoAt(seconds: number) { this.meta.set("videoAt", Math.max(0, seconds)); this.doc.commit(); }

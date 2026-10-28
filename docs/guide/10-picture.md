@@ -39,7 +39,7 @@ frame-accurate. Your original stays on your computer.
   track. You then see who asked, with **Share…** and **Not Now**.
 - A collaborator downloads the copy once; the browser keeps it, so the next
   time the project opens the picture is there at once. The track says
-  **270p copy** or **720p copy**.
+  who shared it, such as **720p copy from Ana**.
 - **Link Your Original…** swaps the copy for your own file, at full quality.
 - Making the copy needs a browser that can read the file's picture. H.264
   works in every current browser; ProRes can't be shared this way yet.
@@ -63,15 +63,59 @@ Each person can also link the same file on their own computer:
 
 ## The picture track
 
+The picture track's header is laid out like a track's: the name with the
+cut playing, then a line each for the file, its frame rate and size, where it
+starts and the guide audio. On the right, where a track has its number and
+**S** over volume and pan, are four boxes:
+
+![The picture track's header](images/picture-header.png)
+
+- **Show** shows or hides the picture window (**Option+V**).
+- **Lock** holds the picture for everyone: **Spot Video**, the frame rate,
+  new cuts and removing the track wait until someone presses **Lock** again.
+  Use it once the picture is spotted, so a stray click can't move it.
+- **+0 f** is your offset in frames ([Offset for you](#offset-for-you)).
+  Drag or scroll it, or click it and type.
+- **Sync** stays grey while the picture plays in time. When your computer
+  can't keep up it turns red with the frames, such as **−2 f** when the
+  picture is two frames behind the sound (**+** when it runs ahead).
+
+Under the header:
+
 - **Filmstrip**: the row shows pictures from the video along the timeline.
   Click the row to move the playhead there.
 - **Cut marks**: yellow lines where the picture cuts. Togeda finds them once,
   on the computer of the first editor who links the file, and shares them.
   With Snap on, clips you drag snap to a cut when they come within a few
   pixels of it.
-- **Sync**: the dot next to the start timecode says **In Sync**, or **Out of
-  Sync by N Frames** when your computer can't keep up, or **Before the
-  Picture** / **After the Picture** when the playhead is outside the video.
+- **Sync** in the picture window's title bar says **In Sync**, or **Out of
+  Sync by N Frames**, or **Before the Picture** / **After the Picture** when
+  the playhead is outside the video.
+
+## Cuts of the picture
+
+Editors send new cuts: v12, then v13. Click the cut next to **Picture**
+(**v12**) and choose **Add New Cut…** to link the new file. It plays for
+everyone from then on, and the cut before stays in the list with its own
+cut marks and shared copy, so you can go back to it to compare. The list
+names each cut from its file name (**v13** from Ep3_v13.mp4), or **Cut 1**,
+**Cut 2** when the name has no version.
+
+Your audio stays where it is when you switch cuts. Togeda remembers which
+file you linked for each cut, so in Chrome and Edge switching back needs no
+linking.
+
+## Guide audio
+
+**+ Guide audio** under the picture's name puts the video's own sound (the
+editor's temp mix or production sound) on a new track at the top of the
+song, starting on the picture's first frame. It's an ordinary track: mute
+it, lower it or delete it when you no longer need it. **Spot Video…** moves
+it with the picture.
+
+The sound comes from your linked file, so link your original first if you
+play a shared copy (copies have no sound). AAC, Opus and the uncompressed
+sound in an editor's .mov all work.
 
 ## Timecode
 
@@ -88,7 +132,7 @@ Each person can also link the same file on their own computer:
 
 ## The picture window
 
-Click **Window** on the picture track (or press **Option+V**) to show or
+Click **Show** on the picture track (or press **Option+V**) to show or
 hide the picture. In its title bar:
 
 - **Dock** puts the picture in the Detail View at the bottom, next to the
@@ -100,8 +144,9 @@ hide the picture. In its title bar:
 
 ## Offset for you
 
-Some screens and TVs show the picture a little late. **Set Offset…** in the
-picture window (or **Offset for You…** in the track's menu) moves the
+Some screens and TVs show the picture a little late. The **+0 f** box on
+the picture track, **Set Offset…** in the picture window or **Offset for
+You…** in the track's menu moves the
 picture by a number of frames on your computer only: positive shows it
 later, negative earlier. Your edits still land on the same frames for
 everyone.
@@ -123,13 +168,12 @@ its first frame plays, as a bar (**9.1.1**) or a time (**0:16**).
 
 ## The track's menu
 
-Click **Menu** on the picture track, or right-click the row.
+Click the file name on the picture track, or right-click the row.
 
 ![The picture track's menu](images/picture-menu.png)
 
-**Replace with New Cut…** links a new version of the video (for example
-v13 after v12). The project keeps your audio where it is; the cut marks are
-found again.
+**Replace with New Cut…** does the same as **Add New Cut…** in the cut's
+list ([Cuts of the picture](#cuts-of-the-picture)). **Lock Picture** and
+**Add Guide Audio from Video** are here too.
 
-Not yet: importing the video's own sound, review links and video export.
-They come next.
+Not yet: review links and video export. They come next.

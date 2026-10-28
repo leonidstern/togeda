@@ -73,7 +73,7 @@ const relayUrl = params.get("relay") ?? (import.meta.env.VITE_RELAY_URL as strin
 const apiUrl = (import.meta.env.VITE_API_URL as string | undefined) ?? "http://localhost:8081";
 const mediaUrl = (import.meta.env.VITE_MEDIA_URL as string | undefined) ?? "http://localhost:8787";
 
-const { track: TRACK_H, take: LANE_H, master: MASTER_H } = SIZE; // ../ui/sizes.ts, the same as the headers
+const { track: TRACK_H, take: LANE_H, master: MASTER_H, picture: PICTURE_H } = SIZE; // ../ui/sizes.ts, the same as the headers
 
 const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector(s) as T;
 
@@ -177,6 +177,8 @@ const picEdit = createPictureEdit({
     const all = model.clips();
     select(model.placeClips(moves.flatMap((m) => { const c = all.find((x) => x.id === m.id); return c ? [{ id: c.id, span: { ...c.span, s: Math.max(0, m.s) } }] : []; })));
   },
+  undoGroup: (fn) => { sync.undo.groupStart(); try { fn(); } finally { sync.undo.groupEnd(); } },
+  importGuide: (f, tick) => importGuide(f, tick),
 });
 let picSeen: string | null = null;
 let size = { w: 800, h: 400 };
@@ -454,7 +456,7 @@ function buildScene(): Scene {
   const theirs = new Map<string, Presence>();
   for (const [, p] of others()) for (const id of p.sel ?? []) theirs.set(id, p);
   rows = [];
-  let y = picEdit.addRow(rows, 0, st.heights.get("picture") ?? TRACK_H + 8);
+  let y = picEdit.addRow(rows, 0, st.heights.get("picture") ?? PICTURE_H);
   const rowOf = new Map<string, number>();
   for (const t of tracks) {
     rowOf.set(t.id, rows.length);
@@ -700,6 +702,13 @@ function syncPicture(playing: boolean, ph: number) {
       el.textContent = state === "off" ? `Out of Sync by ${off} Frames` : state === "in" ? (pic.outside === "before" ? "Before the Picture" : pic.outside === "after" ? "After the Picture" : "In Sync") : "Not Linked";
     }
   }
+  // The header's Sync box: grey "Sync", red with the frames ("−2 f": the picture is behind) when out of sync.
+  const drift = pic.framesDrift();
+  for (const el of document.querySelectorAll<HTMLElement>("[data-picture-sync-box]")) {
+    const state = pic.state !== "linked" ? "none" : off > 1 ? "off" : "in";
+    const text = state === "off" ? `${drift > 0 ? "+" : "−"}${off} f` : "Sync";
+    if (el.dataset.state !== state || el.textContent !== text) { el.dataset.state = state; el.textContent = text; }
+  }
 }
 
 let metersActive = false, meterLoop = false;
@@ -932,7 +941,7 @@ const HEIGHTS_KEY = `daw.heights.${project}`;
 function setTrackHeight(id: string | null, h: number, commit: boolean) {
   const v = Math.round(Math.max(TRACK_MIN_H, Math.min(TRACK_MAX_H, h)));
   for (const t of id ? [id] : model.tracks().map((x) => x.id)) {
-    if (v === (t === "master" ? MASTER_H : TRACK_H)) st.heights.delete(t); else st.heights.set(t, v);
+    if (v === (t === "master" ? MASTER_H : t === "picture" ? PICTURE_H : TRACK_H)) st.heights.delete(t); else st.heights.set(t, v);
   }
   invalidate();
   if (commit) saveHeights();
@@ -2571,6 +2580,23 @@ async function importAt(files: File[], trackId: string | null, tick: number) {
   if (fresh) st.selectedTrack = fresh.id;
   const first = added.length ? model.clips().find((c) => c.id === added[0])?.span.t : fresh?.id;
   if (first) reveal(first, added.length ? tick : null);
+}
+/** The picture's guide track (pictureEdit addGuide): first in the song, unwarped, its clip on the picture's first frame. */
+async function importGuide(f: File, tick: number): Promise<string | null> {
+  if (!canEdit()) return null;
+  const [info] = await media.importFiles([f], importProgress(""));
+  if (!info || !canEdit()) return null;
+  let t = "", id = "";
+  sync.undo.groupStart();
+  try {
+    t = model.addTrack(info.name.slice(0, 64));
+    model.moveTrack(t, model.tracks().find((x) => x.id !== t)?.id ?? null);
+    id = model.addClip({ track: t, tick, blob: info.hash, frames: info.frames, name: info.name.slice(0, 64) });
+  } finally { sync.undo.groupEnd(); }
+  select([id]);
+  st.selectedTrack = t;
+  reveal(t, tick);
+  return t;
 }
 // ---------- Warp (./warp.ts, ./tempo.ts) ----------
 
