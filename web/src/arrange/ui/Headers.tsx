@@ -14,6 +14,7 @@ import { autoValueAt, returnLetter, type AutoTarget, type Track } from "../model
 import { fmtAuto, targetName } from "../automation";
 import { useApp } from "./ctx";
 import { BypassButton, Loudness, MonoButton } from "./MainChecks";
+import { Inserts, insertLines, TailLine } from "./Inserts";
 import { RECORDING } from "../features";
 import { PictureRow } from "./Picture";
 import { Activator, BackToArrangement, Meter, PanBox, SoloButton, VolumeBox, type Col } from "./Session";
@@ -33,7 +34,7 @@ export function Headers() {
   const shown = useRef<React.ReactElement | null>(null);
   if (app.st.view === "session" && shown.current) return shown.current;
   return shown.current = (
-    <div id="headers" className="w-[240px] flex-none flex flex-col border-r border-line">
+    <div id="headers" className="w-[260px] flex-none flex flex-col border-r border-line">
       <div id="headers-top" className="h-ruler flex-none flex items-center gap-2 px-2.5 bg-head border-b border-line">
         <Push small id="add-track" onPress={act.addTrack}>+ Add Track</Push>
         <ToggleButton id="automation" isSelected={app.st.autoShow} onChange={act.toggleAuto}
@@ -65,20 +66,27 @@ const strip = "strip w-1 my-[5px] ml-1 rounded-sm flex-none";
 function MasterRow({ r }: { r: Row }) {
   const { model, st, act } = useApp();
   const db = st.liveVol.get("master") ?? model.master().volumeDb;
+  const t = model.masterTrack();
+  // Laid out as a track's header (Leo 2026-10-28): Mono and Bypass where a track has its number and S, the volume under
+  // them; on the left the name with the loudness, then Main's inserts one per line.
   return (
     <div className={cx(th, "master border-line select-none", st.selectedTrack === "master" ? "selected bg-th-selected" : "bg-th-master")} style={{ top: r.y, height: r.h }}
-      data-track="master" onClick={(e) => { if (!(e.target as HTMLElement).closest("button, input, [role=slider]")) act.selectTrack("master"); }}>
+      data-track="master" onClick={(e) => { if (!(e.target as HTMLElement).closest("button, input, [role=slider], [data-insert]")) act.selectTrack("master"); }}>
       <div className={strip} style={{ background: "#e5e5e7" }} />
-      <div className="body flex-1 min-w-0 px-2 py-1.5 flex flex-col justify-center gap-1">
-        <div className="flex flex-row items-center gap-1.5">
-          <span className="name text-[12px] font-medium whitespace-nowrap overflow-hidden text-ellipsis flex-1">Main</span>
-          <MonoButton />
-          <BypassButton />
-          <VolumeBox id="master" db={db} name="Main" at="h" className="!h-[18px] !w-10 flex-none" />
+      <div className="body flex-1 min-w-0 pl-2 pr-1 pt-1 pb-0.5 flex flex-col gap-0.5 overflow-hidden">
+        <div className="h-[18px] flex-none flex items-center gap-2 min-w-0">
+          <span className="name text-[12px] font-medium whitespace-nowrap">Main</span>
+          <Loudness short />
         </div>
-        <Loudness />
+        {t && <Inserts t={t} sel="master" lines={insertLines(r.h)} />}
+      </div>
+      <div className="ctl flex-none grid grid-cols-[40px_40px] auto-rows-[18px] gap-x-1 gap-y-0.5 pt-1 pr-1.5 content-start">
+        <MonoButton className="!px-0" />
+        <BypassButton className="!px-0" />
+        <VolumeBox id="master" db={db} name="Main" at="h" className="!h-[18px] !w-10" />
       </div>
       <Meter id="master" className="w-[5px] my-[5px] mr-1.5 flex-none" />
+      <HeightGrip id="master" h={r.h} />
     </div>
   );
 }
@@ -240,20 +248,27 @@ function TrackRow({ r, t, grab, dragging }: { r: Row; t: Track; grab: Grab; drag
   const route = app.model.routes().get(t.id);
   const toName = route?.to ? app.model.allTracks().find((x) => x.id === route.to)?.name : null;
   const fromName = t.input ? app.model.allTracks().find((x) => x.id === t.input && x.id !== t.id)?.name : null;
-  const chip = "chip text-[10px] bg-ctl rounded-lg px-1.5 py-px whitespace-nowrap overflow-hidden text-ellipsis max-w-[90px]";
+  // After the inserts, where the sound goes next: Audio To when it isn't Main, a feedback loop, Audio From.
+  const tail = [
+    ...(toName ? [<TailLine key="to" data-to-tag={t.id} data-info={`Plays into ${toName}`}>→ {toName}</TailLine>] : []),
+    ...(route?.problem === "loop" ? [<TailLine key="loop" data-to-tag={t.id} className="loop !text-red"
+      data-info="Audio To would make a feedback loop, so this track plays to the Main track.">Loop: plays to Main</TailLine>] : []),
+    ...(RECORDING && fromName ? [<TailLine key="from" data-from-tag={t.id} data-info={`Records from ${fromName}`}>← {fromName}</TailLine>] : []),
+  ];
   return (
     <div className={cx(th, "border-line select-none", t.mute && "muted", dragging && "opacity-50", st.selectedTrack === t.id ? "selected bg-th-selected" : "bg-head hover:bg-[color-mix(in_srgb,var(--color-head),white_3%)]",
       over && "shadow-[inset_0_0_0_2px_var(--color-accent)]")}
       data-track={t.id} style={{ top: r.y, height: r.h }}
-      onClick={(e) => { if (!(e.target as HTMLElement).closest("button, input, [role=slider], [data-height-grip]")) act.selectTrack(t.id); }}
-      onPointerDown={(e) => grab.down(e, t)}
+      onClick={(e) => { if (!(e.target as HTMLElement).closest("button, input, [role=slider], [data-height-grip], [data-insert]")) act.selectTrack(t.id); }}
+      onPointerDown={(e) => { if (!(e.target as HTMLElement).closest("[data-insert]")) grab.down(e, t); }}
       onContextMenu={(e) => { if ((e.target as HTMLElement).closest("input")) return; e.preventDefault(); act.trackMenu(t.id, e.clientX, e.clientY); }}
       onDragOver={(e) => { if (canEdit() && e.dataTransfer.types.some((x) => x === "Files" || x.startsWith("application/x-daw-"))) { e.preventDefault(); setOver(true); } }}
       onDragLeave={() => setOver(false)}
       onDrop={(e) => { setOver(false); if (app.browse.drop(e.dataTransfer, t.id, null)) e.preventDefault(); }}>
       <div className={strip} style={{ background: app.trackColor(t) }} />
-      <div className="body flex-1 min-w-0 px-2 py-1.5 flex flex-col justify-between">
-        <div className="flex items-center gap-1">
+      {/* Left: the name line, then the inserts one per line (Leo 2026-10-28, Pro Tools' Edit window inserts). */}
+      <div className="body flex-1 min-w-0 pl-2 pr-1 pt-1 pb-0.5 flex flex-col gap-0.5 overflow-hidden">
+        <div className="h-[18px] flex-none flex items-center gap-1 min-w-0">
           {t.lanes.length > 0 && (
             <Button className="fold size-4 border-0 p-0 bg-transparent text-text2 grid place-items-center" data-fold={t.id}
               aria-expanded={!folded} aria-label={folded ? "Show takes" : "Hide takes"} onPress={() => act.fold(t.id)}>
@@ -264,33 +279,23 @@ function TrackRow({ r, t, grab, dragging }: { r: Row; t: Track; grab: Grab; drag
             ? <RenameField name={t.name} onDone={(name) => { setRenaming(false); st.renaming = null; if (name) act.rename(t.id, name); }} />
             : <span className={cx("name text-[12px] font-medium whitespace-nowrap overflow-hidden text-ellipsis", t.mute && "text-text3")} data-rename={t.id}
               data-info="Double-click to rename" onDoubleClick={() => { if (canEdit()) setRenaming(true); }}>{t.name}</span>}
-          {t.lanes.length > 0 && <span className="chip text-[10px] bg-ctl rounded-lg px-1.5 py-px whitespace-nowrap">{t.lanes.length} take{t.lanes.length === 1 ? "" : "s"}</span>}
-          {t.fx.length > 0 && (
-            <Button className={cx("chip fx text-[10px] rounded-lg px-1.5 py-px whitespace-nowrap border-0 text-text",
-              app.fxTrouble(t) ? "warn bg-[color-mix(in_srgb,var(--color-yellow)_35%,var(--color-ctl))]" : "bg-ctl")}
-              data-fxopen={t.id} aria-label={`${t.fx.length} plug-in${t.fx.length === 1 ? "" : "s"} on ${t.name}`} onPress={() => act.openFx(t.id)}>FX {t.fx.length}</Button>
-          )}
+          {t.lanes.length > 0 && <span className="chip text-[10px] bg-ctl rounded-[1px] px-1.5 py-px whitespace-nowrap">{t.lanes.length} take{t.lanes.length === 1 ? "" : "s"}</span>}
           <span className="flex-1" />
-          {/* Live's compact controls, as in the Session mixer: the track number turns it on and off (mute), S solos. */}
-          <Activator c={col} className="!h-[18px] w-10 flex-none text-[11px]" />
-          <SoloButton c={col} className="!h-[18px] w-10 flex-none" />
           {RECORDING && <ToggleButton className={cx(tb, "arm text-red data-selected:bg-red data-selected:text-white !rounded-[1px]")} data-arm={t.id} isSelected={st.armed === t.id}
             aria-label={`Arm ${t.name} for recording`} isDisabled={!canEdit()} onChange={() => act.arm(t.id)}>
             <Icon name="arm" />
           </ToggleButton>}
         </div>
-        {r.h >= 48 && (
-          <div className="flex items-center gap-1 min-w-0">
-            {RECORDING && fromName && <span className={cx(chip, "from")} data-from-tag={t.id} data-info={`Records from ${fromName}`}>← {fromName}</span>}
-            {toName && <span className={cx(chip, "to")} data-to-tag={t.id} data-info={`Plays into ${toName}`}>→ {toName}</span>}
-            {route?.problem === "loop" && <span className={cx(chip, "loop text-red")} data-to-tag={t.id}
-              data-info="Audio To would make a feedback loop, so this track plays to the Main track.">Loop</span>}
-            <span className="flex-1" />
-            {/* Volume and pan under the track number and S, as in Live. */}
-            <VolumeBox id={t.id} db={db} name={t.name} at="h" className="!h-[18px] !w-10 flex-none" />
-            <PanBox id={t.id} pan={pan} name={t.name} at="h" className="!h-[18px] !w-10 flex-none" />
-          </div>
-        )}
+        <Inserts t={t} sel={t.id} lines={insertLines(r.h)} tail={tail} />
+      </div>
+      {/* Right: Live's compact controls in one block, as in the Session mixer: the number turns the track on and off (mute), S solos; volume and pan under them. */}
+      <div className="ctl flex-none grid grid-cols-[40px_40px] auto-rows-[18px] gap-x-1 gap-y-0.5 pt-1 pr-1.5 content-start">
+        <Activator c={col} className="!h-[18px] text-[11px]" />
+        <SoloButton c={col} className="!h-[18px]" />
+        {r.h >= 48 && <>
+          <VolumeBox id={t.id} db={db} name={t.name} at="h" className="!h-[18px] !w-10" />
+          <PanBox id={t.id} pan={pan} name={t.name} at="h" className="!h-[18px] !w-10" />
+        </>}
       </div>
       <Meter id={t.id} className="w-[5px] my-[5px] mr-1.5 flex-none" />
       <HeightGrip id={t.id} h={r.h} />

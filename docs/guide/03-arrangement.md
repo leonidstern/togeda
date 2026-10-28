@@ -134,11 +134,35 @@ clip. **Save to Computer…** and DAW Project exports include the line.
 
 - **Cmd+Option+T** adds an audio track. Drag a header to reorder;
   right-click a header to rename, color or delete the track.
-- On each header: the track number turns the track on and off (mute), **S**
-  solos it, and the two boxes set volume and pan (drag them or scroll over
-  them, click to type, double-click or Option-click to reset). The thin bar is
-  the level meter.
-- **Option+=** and **Option+-** make all tracks taller or shorter.
+- On the right of each header: the track number turns the track on and off
+  (mute), **S** solos it, and the two boxes under them set volume and pan.
+  Drag them or scroll over them (**Shift** for 0.1 dB steps), click to type an
+  exact value, double-click or **Option**-click to reset. The thin bar is the
+  level meter.
+- **Option+=** and **Option+-** make all tracks taller or shorter. Drag a
+  header's bottom edge for one track.
+
+![Track headers with inserts](images/inserts.png)
+
+### Inserts
+
+Under the track name are the track's plug-ins, one per line, in the order
+they play, as in the Pro Tools Edit window. After them comes where the track
+plays to, such as **→ Keys Bus**, when it isn't Main.
+
+- The square turns a plug-in on and off. **Off** shows next to one that is
+  off; **Missing** or **Failed** in yellow means it isn't running for you.
+- Click a name to see that plug-in in **Track View**; double-click it to open
+  its **Plug-in Window**. Right-click for **Plug-in Window**, **Turn Off**,
+  **Show in Track View** and **Delete**.
+- Drag an insert up or down to reorder it, or onto another track's header to
+  move it there. Hold **Option** to copy it instead, settings and all.
+- **+** (or **+ Add plug-in** on a track with none) lists your plug-ins to add
+  one at the end. You can also drag one in from the browser's **Plug-ins**
+  section.
+- A normal track shows two lines. When there are more, the last line says how
+  many more and opens Track View; make the track taller to see them all.
+- A rack takes one line, with how many plug-ins are in it.
 
 ## Takes
 

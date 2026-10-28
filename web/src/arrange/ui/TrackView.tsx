@@ -141,7 +141,7 @@ export function TrackView({ t }: { t: Track }) {
 }
 
 /** The chain as Track View shows it: single slots, and racks with their slots. */
-function units(t: Track) {
+export function units(t: Track) {
   const out: { rack: FxRack | null; slots: FxSlot[] }[] = [];
   for (const s of t.fx) {
     const rack = s.rack ? t.racks.find((r) => r.id === s.rack) ?? null : null;
@@ -642,7 +642,7 @@ function AddSlot({ t, disabled, ready }: { t: Track; disabled: boolean; ready: b
 }
 
 /** Search the bridge's plug-ins and pick one: Add Plug-in, and a card's swap button. */
-function PluginPicker({ label, onPick, onClose }: { label: string; onPick: (p: PluginInfo) => void; onClose: () => void }) {
+export function PluginPicker({ label, onPick, onClose }: { label: string; onPick: (p: PluginInfo) => void; onClose: () => void }) {
   const { bridge } = useApp();
   const [q, setQ] = useState("");
   const list = bridge.plugins.filter((p) => !q.trim() || `${p.name} ${p.vendor} ${p.category}`.toLowerCase().includes(q.trim().toLowerCase())).slice(0, 60);
