@@ -24,7 +24,12 @@ extern char** environ;
 #endif
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
-#include <pthread/qos.h>  // posix_spawnattr_set_qos_class_np
+#include <sys/qos.h>
+#if __has_include(<pthread/spawn.h>)
+#include <pthread/spawn.h>  // posix_spawnattr_set_qos_class_np
+#else
+extern "C" int posix_spawnattr_set_qos_class_np(posix_spawnattr_t* __restrict, qos_class_t);
+#endif
 #endif
 
 namespace bridge {

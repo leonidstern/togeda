@@ -150,7 +150,7 @@ constexpr int kWidth = 300, kHeight = 224, kSkippedHeight = 76;
 constexpr RECT kStateRow{0, 16, kWidth, 34}, kCode{0, 40, kWidth, 86}, kCopy{kWidth / 2 - 45, 88, kWidth / 2 + 45, 112},
     kDetail{20, 116, kWidth - 20, 152};
 constexpr int kFormatsTop = 160, kFormatsHeight = 20;
-constexpr RECT kSkipped{20, 188, kWidth - 20, 232}, kRetry{kWidth / 2 - 45, 236, kWidth / 2 + 45, 260};
+constexpr RECT kSkipped{20, 188, kWidth - 20, 232}, kRetryRect{kWidth / 2 - 45, 236, kWidth / 2 + 45, 260};
 constexpr RECT kFooter{0, 194, kWidth, 212};
 
 RECT footerRect() {
@@ -216,7 +216,7 @@ void buildCopy() {
 
 // Try Again under the skipped plug-ins: a rescan that tries them again.
 void buildRetry() {
-    const RECT r = scaled(kRetry);
+    const RECT r = scaled(kRetryRect);
     gRetry = CreateWindowExW(0, L"BUTTON", L"Try Again", WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON, r.left, r.top,
                              r.right - r.left, r.bottom - r.top, gWindow, reinterpret_cast<HMENU>(UINT_PTR(kRetry)),
                              GetModuleHandleW(nullptr), nullptr);
