@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Button, ToggleButton } from "react-aria-components";
 import { useSignal } from "../../ui/store";
-import { cx, lbl, nameBreaks, Select } from "../../ui/kit";
+import { cx, lbl, nameBreaks, Select, useTypingFocus } from "../../ui/kit";
 import { Icon } from "../../ui/Icon";
 import type { Row } from "../canvas";
 import { dragEnded, dragStarted } from "../drags";
@@ -302,10 +302,10 @@ function TrackRow({ r, t, grab, dragging }: { r: Row; t: Track; grab: Grab; drag
     ...(RECORDING && fromName ? [<TailLine key="from" data-from-tag={t.id} data-info={`Records from ${fromName}`}>← {fromName}</TailLine>] : []),
   ];
   return (
-    <div className={cx(th, "border-line select-none", t.mute && "muted", dragging && "opacity-50", st.selectedTrack === t.id ? "selected bg-seg" : "bg-panel hover:bg-[color-mix(in_srgb,var(--color-panel),white_3%)]",
+    <div className={cx(th, "border-line select-none", t.mute && "muted", dragging && "opacity-50", app.selectedTracks().includes(t.id) ? "selected bg-seg" : "bg-panel hover:bg-[color-mix(in_srgb,var(--color-panel),white_3%)]",
       over && "shadow-[inset_0_0_0_1px_var(--color-accent)]")}
       data-track={t.id} style={{ top: r.y, height: r.h }}
-      onClick={(e) => { if (!(e.target as HTMLElement).closest("button, input, [role=slider], [data-height-grip], [data-insert]")) act.selectTrack(t.id); }}
+      onClick={(e) => { if (!(e.target as HTMLElement).closest("button, input, [role=slider], [data-height-grip], [data-insert]")) act.selectTrack(t.id, e.metaKey || e.ctrlKey ? "toggle" : e.shiftKey ? "extend" : undefined); }}
       onPointerDown={(e) => { if (!(e.target as HTMLElement).closest("[data-insert]")) grab.down(e, t); }}
       onContextMenu={(e) => { if ((e.target as HTMLElement).closest("input")) return; e.preventDefault(); act.trackMenu(t.id, e.clientX, e.clientY); }}
       onDragOver={(e) => { if (canEdit() && e.dataTransfer.types.some((x) => x === "Files" || x.startsWith("application/x-daw-"))) { e.preventDefault(); setOver(true); } }}
@@ -353,10 +353,11 @@ export function RenameField({ name, onDone }: { name: string; onDone: (name: str
   const [v, setV] = useState(name);
   const done = useRef(false);
   const finish = (save: boolean) => { if (done.current) return; done.current = true; onDone(save && v.trim() ? v.trim().slice(0, 64) : null); };
+  const { ref, early } = useTypingFocus<HTMLInputElement>();
   return (
-    <input autoFocus value={v} aria-label="Track name" onChange={(e) => setV(e.target.value)} onFocus={(e) => e.target.select()}
+    <input ref={ref} value={v} aria-label="Track name" onChange={(e) => setV(e.target.value)} onFocus={(e) => e.target.select()}
       className="w-[140px] text-sm font-medium bg-lane border-0 rounded-1 outline-none shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3)]"
       onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") finish(true); if (e.key === "Escape") finish(false); }}
-      onBlur={() => finish(true)} />
+      onBlur={() => { if (!early()) finish(true); }} />
   );
 }

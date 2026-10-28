@@ -25,6 +25,7 @@ import { framesToTc } from "../timecode";
 import type { Probe } from "../video-worker";
 import { fxOff, type Track } from "../model";
 import { RATE } from "../media";
+import { exportJob } from "../prints";
 import { holdReload } from "../../update";
 
 type Result = Awaited<ReturnType<typeof render>>;
@@ -67,13 +68,14 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
   const [tracks] = useState(() => model.allTracks());
   const [names] = useState(() => stemNames(tracks));
   const [{ channels, songFrames }] = useState(() => {
-    const eng = ctx.engine.prepareExport(model, media);
+    // A Commit Track holds the export snapshot: estimate from the model until it's done.
+    const eng = exportJob() ? null : ctx.engine.prepareExport(model, media);
     return {
       channels: new Map(tracks.map((t) => {
-        const i = ctx.engine.trackIndexOf(t.id);
+        const i = ctx.engine.exportIndexOf(t.id);
         return [t.id, eng && i !== undefined ? eng._daw_export_channels(i) : 2];
       })),
-      songFrames: eng ? eng._daw_export_length() : 0,
+      songFrames: eng ? eng._daw_export_length() : model.ticksToFrames(model.songEndTick()),
     };
   });
   const bridgeOn = ctx.bridge?.state === "ready";
@@ -315,17 +317,22 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     (window as unknown as { __lastExport?: unknown }).__lastExport = { name, size: blob.size, blob, report: notes, tracks: seq.out.tracks.length, clips, missing: seq.missing };
   };
 
-  const go = async (o: ExportOptions) => {
+  // `oneOff` changes this run only, not what the dialog shows or remembers: the clip
+  // warning's 32-bit Float stuck to later exports (scenario run 2026-10-28).
+  const go = async (shown: ExportOptions, oneOff?: Partial<ExportOptions>) => {
+    let o = shown;
     // A video ends with the picture: no tail, 48 kHz, 24 or 16-bit (To Share: float for the AAC), no M4A.
     if (o.kind === "video") o = { ...o, span: span!, tail: "none", m4a: false, rate: RATE,
       format: o.videoFor === "share" ? "float32" : o.format === "int16" ? "int16" : "int24" };
     save(ctx, o, addMix, target);
     if (o.kind === "project") { await goProject(o); return; }
+    const shownOpts = o;
+    if (oneOff) o = { ...o, ...oneOff };
     if (o.kind === "aaf") { await goAaf(o); return; }
     lastNotes = o.notes;
     const miss = missingAudio(model, media);
     setMissing(miss);
-    setOpts(o);
+    setOpts(shownOpts);
     setStage("running");
     setDetail(null);
     setProgress(0);
@@ -581,7 +588,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
             for (const f of result.current!.files) if (f.overs > 0) gainDb.set(f.key, (f.gainDb - Math.ceil((f.peakDb + 0.1) * 10) / 10));
             void go({ ...opts, gainDb });
           }}>Turn Down and Export</Push>
-          {!video && <Push primary className={square} data-act="float" onPress={() => void go({ ...opts, format: "float32" })}>Export as 32-bit Float</Push>}
+          {!video && <Push primary className={square} data-act="float" onPress={() => void go(opts, { format: "float32" })}>Export as 32-bit Float</Push>}
         </> : stage === "done" ? <Push primary className={square} data-act="close" onPress={close}>Done</Push>
           : <>
             <Push className={square} data-act="close" onPress={close}>Cancel</Push>

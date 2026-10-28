@@ -41,7 +41,7 @@ export function replaceRange(model: Model, node: string, target: string, s: numb
   if (keep) add(s, outer(s - 0.001));
   for (const p of pts) add(p.tick, p.v);
   if (keep) add(e, outer(e + 0.001));
-  return model.editAuto(node, target, { remove: old.filter((p) => p.tick >= s && p.tick <= e).map((p) => p.id), put });
+  return model.editAuto(node, target, { remove: old.filter((p) => p.tick >= s && p.tick <= e).map((p) => p.id), put, range: [s, e] });
 }
 
 /** Thins recorded moves (AUT-53): keeps a point when the value moved enough and 10 ms have passed, and always the last. */

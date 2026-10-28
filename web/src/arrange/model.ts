@@ -485,11 +485,13 @@ export class Model {
   clips(): Clip[] { return this.cached("clips", () => this.readClips()); }
   private readClips(): Clip[] {
     const out: Clip[] = [];
+    const shifts = this.shifts();
     for (const id of this.clipMap.keys()) {
       const c = this.clip(id);
       if (!c || c.get("deleted") || c.get("kind") !== "audio") continue;
-      const span = peer.valid(peer.span, c.get("span"), `clip ${id}`);
+      let span = peer.valid(peer.span, c.get("span"), `clip ${id}`);
       if (!span) continue;
+      if (shifts.has(id)) span = { ...span, s: span.s + shifts.get(id)! };
       out.push({
         id, span, name: peer.or(peer.str, c.get("name"), ""),
         blob: peer.or(peer.str, c.get("blob"), null), ch: peer.or(peer.int, c.get("ch"), null),
@@ -508,6 +510,29 @@ export class Model {
     }
     // CD-28: creation order, then id.
     return out.sort((a, b) => a.ct - b.ct || (a.id < b.id ? -1 : 1));
+  }
+
+  // ---------- Time shifts (Delete Time, Insert Silence) ----------
+  // Delete Time and Insert Silence move what comes after by adding to a
+  // counter per clip, marker and automation point (root `dt:<id>`), so two
+  // made at once both apply, and a move made at the same time keeps both
+  // (stress test A1). Where a thing is: what's stored plus its counter; a
+  // write stores the place less the counter.
+  private shifts(): Map<string, number> {
+    return new Map(this.cached("shifts", () => Object.keys(this.doc.getShallowValue())
+      .filter((k) => k.startsWith("dt:")).map((k) => [k.slice(3), this.doc.getCounter(k).value] as [string, number])));
+  }
+  private shiftOf(id: string): number { return this.shifts().get(id) ?? 0; }
+  private shiftBy(id: string, ticks: number) { if (ticks) this.doc.getCounter(`dt:${id}`).increment(ticks); }
+  /** A clip's span as stored. */
+  private stored(id: string, span: Span): Span {
+    const d = this.shiftOf(id);
+    return d ? { ...span, s: span.s - d } : span;
+  }
+  /** A clip's span, deleted or not (comments keep a deleted clip's place). */
+  spanOf(id: string): Span | undefined {
+    const span = peer.or(peer.span, this.clip(id)?.get("span"), undefined);
+    return span && { ...span, s: span.s + this.shiftOf(id) };
   }
 
   /** Every file listed in Project Audio, deleted ones too (marked). */
@@ -555,14 +580,28 @@ export class Model {
         lane(id, k.slice(5)).read = m.read !== false;
       }
     }
-    const pts = this.doc.getMap("autoPts");
+    // Written ranges (peer.autoWr): of two made at once, the higher id wins where they overlap.
+    const wr = this.doc.getMap("autoWr");
+    const ranges = new Map<string, { id: string; s: number; e: number; keep: Set<string> }[]>();
+    for (const id of wr.keys()) {
+      const r = peer.valid(peer.autoWr, wr.get(id), `automation range ${id}`);
+      if (r) ranges.set(r[0], [...ranges.get(r[0]) ?? [], { id, s: r[1], e: r[2], keep: new Set(r[3]) }]);
+    }
+    this.autoStale = new Map([...ranges].map(([ref, rs]) => [ref, { wr: rs.map((r) => r.id), pts: [] }]));
+    const pts = this.doc.getMap("autoPts"), shifts = this.shifts();
     for (const id of pts.keys()) {
       const p = peer.valid(peer.autoPt, pts.get(id), `automation point ${id}`);
       if (!p) continue;
       const cut = p[0].lastIndexOf("/");
       const node = p[0].slice(0, cut), target = p[0].slice(cut + 1);
       if (!live.has(node)) continue; // a deleted track's points stay hidden (AUT-17)
-      lane(node, target).pts.push({ id, tick: p[1], v: autoClamp(target, p[2]), sub: p[3] ?? 0 });
+      const rs = ranges.get(p[0]);
+      const at = p[1] + (shifts.get(id) ?? 0);
+      if (rs?.some((r) => at >= r.s && at <= r.e && !r.keep.has(id) && !rs.some((o) => o.id > r.id && o.keep.has(id)))) {
+        this.autoStale.get(p[0])!.pts.push(id);
+        continue;
+      }
+      lane(node, target).pts.push({ id, tick: Math.max(0, p[1] + (shifts.get(id) ?? 0)), v: autoClamp(target, p[2]), sub: p[3] ?? 0 });
     }
     for (const l of out.values()) l.pts.sort((a, b) => a.tick - b.tick || a.sub - b.sub || (a.id < b.id ? -1 : 1));
     return [...out];
@@ -572,18 +611,46 @@ export class Model {
    * writes points (an id to move one, or none for a new one). The lane gets
    * its key on the first point. False when it would pass AUTO_PTS_MAX.
    */
-  editAuto(node: string, target: string, edit: { remove?: string[]; put?: { id?: string; tick: number; v: number; sub?: number }[] }): boolean {
+  editAuto(node: string, target: string, edit: { remove?: string[]; put?: { id?: string; tick: number; v: number; sub?: number }[]; range?: [number, number] }): boolean {
     const n = this.node(node);
     if (!n) return false;
     const before = this.autoLane(node, target)?.pts.length ?? 0;
     if (before - (edit.remove?.length ?? 0) + (edit.put?.filter((p) => !p.id).length ?? 0) > AUTO_PTS_MAX) return false;
     const pts = this.doc.getMap("autoPts"), ref = autoRef(node, target);
+    this.settleAuto(ref);
     for (const id of edit.remove ?? []) pts.delete(id);
-    for (const p of edit.put ?? [])
-      pts.set(p.id ?? newId(), [ref, Math.max(0, Math.round(p.tick)), autoClamp(target, p.v), Math.max(0, Math.min(3, p.sub ?? 0))]);
+    const ids: string[] = [];
+    for (const p of edit.put ?? []) {
+      const id = p.id ?? newId();
+      ids.push(id);
+      pts.set(id, [ref, Math.max(0, Math.round(p.tick)) - this.shiftOf(id), autoClamp(target, p.v), Math.max(0, Math.min(3, p.sub ?? 0))]);
+    }
+    // A range written whole: what someone else writes in it at the same time doesn't show through.
+    if (edit.range) this.doc.getMap("autoWr").set(newId(), [ref, edit.range[0], edit.range[1], ids]);
     if (n.data.get(`auto:${target}`) === undefined) n.data.set(`auto:${target}`, { read: true });
     this.doc.commit();
     return true;
+  }
+  /** Per laneRef, written ranges and the points they hide (readAuto). */
+  private autoStale = new Map<string, { wr: string[]; pts: string[] }>();
+  /** Points hidden by a written range, by id: left out of exports too. */
+  autoHidden(): Set<string> {
+    this.autoLanes();
+    return new Set([...this.autoStale.values()].flatMap((x) => x.pts));
+  }
+  /**
+   * Deletes written ranges and the points they hide, on one lane or all: the
+   * person editing has seen the lane as it shows, so the ranges have done
+   * their job. Doesn't commit.
+   */
+  private settleAuto(ref?: string) {
+    this.autoLanes();
+    const pts = this.doc.getMap("autoPts"), wr = this.doc.getMap("autoWr");
+    for (const [r, x] of this.autoStale) {
+      if (ref !== undefined && r !== ref) continue;
+      for (const id of x.pts) pts.delete(id);
+      for (const id of x.wr) wr.delete(id);
+    }
   }
   /** Read or Off (AUT-15): shared, as mute is. */
   setAutoRead(node: string, target: string, read: boolean) {
@@ -593,11 +660,12 @@ export class Model {
     this.doc.commit();
   }
   private readMarkers(): Marker[] {
+    const shifts = this.shifts();
     return this.markerMap.keys()
       .flatMap((id) => {
         const v = this.markerMap.get(id);
         const m = peer.valid(peer.marker, v instanceof LoroMap ? v.toJSON() : v, `marker ${id}`);
-        return m ? [{ id, ...m }] : [];
+        return m ? [{ id, ...m, tick: Math.max(0, m.tick + (shifts.get(id) ?? 0)) }] : [];
       })
       .sort((a, b) => a.tick - b.tick || (a.id < b.id ? -1 : 1));
   }
@@ -1113,6 +1181,73 @@ export class Model {
     if (before) node.moveBefore(target); else node.moveAfter(target);
     this.doc.commit();
   }
+  /**
+   * Pro Tools' Duplicate Track: a copy right below, named "<name>.dup1", with
+   * its clips (take lanes and Session clips too), plug-ins with their settings,
+   * racks and macros, sends, Audio From and To, automation, volume, pan, mute
+   * and color. One undo step. Null for a track that isn't an audio track.
+   */
+  duplicateTrack(id: string): string | null {
+    const src = this.trackNode(id), t = this.tracks().find((x) => x.id === id);
+    if (!src || !t) return null;
+    const node = this.newNode();
+    node.moveAfter(src);
+    const nid = nodeKey(node), d = node.data, from = src.data;
+    // Take lanes, plug-in slots and racks get new ids; what points at them follows.
+    const ids = new Map<string, string>();
+    const fresh = (old: string) => ids.get(old) ?? (ids.set(old, newId()), ids.get(old)!);
+    const base = t.name.replace(/\.dup\d+$/, ""), names = new Set(this.tracks().map((x) => x.name));
+    let n = 1;
+    while (names.has(`${base}.dup${n}`)) n++;
+    d.set("name", `${base}.dup${n}`);
+    const copyMap = (to: LoroMap, m: LoroMap, key: (k: string) => string | null, value = (_k: string, v: unknown) => v) => {
+      for (const k of m.keys()) {
+        const v = m.get(k), nk = key(k);
+        if (nk !== null && !(v instanceof LoroMap)) to.set(nk, value(k, v) as never);
+      }
+    };
+    for (const k of from.keys()) {
+      const v = from.get(k);
+      if (k === "id" || k === "name" || k === "deleted") continue;
+      if (k.startsWith("fx:")) {
+        if (!(v instanceof LoroMap) || v.get("deleted")) continue;
+        copyMap(d.setContainer(`fx:${fresh(k.slice(3))}`, new LoroMap()), v, (x) => x,
+          (x, val) => x === "rack" && typeof val === "string" ? fresh(val) : val);
+      } else if (k.startsWith("rack:")) {
+        if (!(v instanceof LoroMap)) continue;
+        // map:<n>:<slot>:<param>
+        copyMap(d.setContainer(`rack:${fresh(k.slice(5))}`, new LoroMap()), v, (x) => {
+          if (!x.startsWith("map:")) return x;
+          const a = x.indexOf(":", 4), b = x.indexOf(":", a + 1);
+          return a > 4 && b > a ? `${x.slice(0, a + 1)}${fresh(x.slice(a + 1, b))}${x.slice(b)}` : null;
+        });
+      } else if (k.startsWith("lane:")) d.set(`lane:${fresh(k.slice(5))}`, v as never);
+      else if (k.startsWith("comp:")) d.set(k, (typeof v === "string" ? fresh(v) : v) as never);
+      else if (k.startsWith("cmp:")) {
+        const c = v as { lane?: unknown } | null;
+        if (c && typeof c.lane === "string") d.set(`cmp:${newId()}`, { ...c, lane: fresh(c.lane) } as never);
+      } else if (!(v instanceof LoroMap)) d.set(k, v as never);
+    }
+    // Clips: arrangement and Session View alike, in their order (a later one plays over an earlier one).
+    let ct = this.nextCt();
+    const ctOf = (cid: string) => peer.or(peer.num, this.clip(cid)?.get("ct"), 0);
+    for (const cid of [...this.clipMap.keys()].sort((a, b) => ctOf(a) - ctOf(b))) {
+      const c = this.clip(cid);
+      const span = c?.get("span") as { t?: unknown } | undefined;
+      if (!c || c.get("deleted") || span?.t !== id) continue;
+      const m = this.clipMap.setContainer(newId(), new LoroMap());
+      copyMap(m, c, (x) => x, (x, val) => x === "span" ? { ...span, t: nid }
+        : x === "lane" && typeof val === "string" ? fresh(val) : x === "ct" ? ct++ : val);
+    }
+    // Automation points.
+    const pts = this.doc.getMap("autoPts");
+    for (const l of this.autoLanes().values()) {
+      if (l.node !== id) continue;
+      for (const p of l.pts) pts.set(newId(), [autoRef(nid, l.target), p.tick, p.v, p.sub]);
+    }
+    this.doc.commit();
+    return nid;
+  }
   deleteTrack(id: string) {
     const node = this.trackNode(id);
     if (!node) return;
@@ -1224,7 +1359,7 @@ export class Model {
     const keep = new Map(e.wm.map((w) => [`wm:${w.f}`, w.b]));
     for (const k of m.keys()) if (k.startsWith("wm:") && !keep.has(k)) m.delete(k);
     for (const [k, b] of keep) if (m.get(k) !== b) m.set(k, b);
-    m.set("span", e.span);
+    m.set("span", this.stored(id, e.span));
     this.doc.commit();
   }
 
@@ -1244,7 +1379,7 @@ export class Model {
         this.copySound(id, src);
       } else {
         const m = this.clip(id)!;
-        m.set("span", mv.span);
+        m.set("span", this.stored(id, mv.span));
         m.set("ct", this.nextCt()); // the dropped clip plays on top
         // A repeat moved on its own leaves its loop; moved with the clip it repeats, it stays in it.
         if (src.lg && !moves.some((x) => x.id === src.lg)) m.delete("lg");
@@ -1274,20 +1409,23 @@ export class Model {
       } else if (c0 < s0 && c1 > s1) { // the new clip lands in the middle: split
         const headFrames = this.ticksToSrc(c, s0 - c0);
         const tailOffset = this.ticksToSrc(c, s1 - c0);
-        m.set("span", { ...c.span, n: headFrames });
+        m.set("span", this.stored(c.id, { ...c.span, n: headFrames }));
         const tail = this.addClip({ track: c.span.t, tick: s1, blob: c.blob, frames: c.span.n - tailOffset,
           name: c.name, offset: c.span.o + tailOffset, lane: c.lane, ch: c.ch }, false);
         this.copySound(tail, { ...c, fades: null });
       } else if (c0 < s0) { // overlaps the start: trim the end
-        m.set("span", { ...c.span, n: this.ticksToSrc(c, s0 - c0) });
+        m.set("span", this.stored(c.id, { ...c.span, n: this.ticksToSrc(c, s0 - c0) }));
       } else { // overlaps the end: trim the start
         const cut = this.ticksToSrc(c, s1 - c0);
-        m.set("span", { ...c.span, s: s1, o: c.span.o + cut, n: c.span.n - cut });
+        m.set("span", this.stored(c.id, { ...c.span, s: s1, o: c.span.o + cut, n: c.span.n - cut }));
       }
     }
   }
 
-  setSpan(id: string, span: Span) { this.clip(id)?.set("span", span); this.doc.commit(); }
+  setSpan(id: string, span: Span, commit = true) {
+    this.clip(id)?.set("span", this.stored(id, span));
+    if (commit) this.doc.commit();
+  }
   setClip(id: string, fields: { gainDb?: number; name?: string; fades?: Fades; gp?: GainPt[] }) {
     const m = this.clip(id);
     if (!m) return;
@@ -1318,7 +1456,7 @@ export class Model {
     m.set("blob", blob);
     m.delete("ch");
     m.delete("pv");
-    m.set("span", { ...c.span, o });
+    m.set("span", this.stored(id, { ...c.span, o }));
     if (c.fades) m.set("fades", [c.fades[1], c.fades[0], c.fades[3], c.fades[2]] satisfies Fades);
     m.delete("xf");
     if (gp.length) m.set("gp", gp); else m.delete("gp");
@@ -1374,7 +1512,7 @@ export class Model {
       // a step is the one channel the clip played; the original needs it picked again
       if (ch === null) m.delete("ch"); else m.set("ch", ch);
       if (shift) {
-        m.set("span", { ...c.span, o: Math.max(0, c.span.o + shift) });
+        m.set("span", this.stored(id, { ...c.span, o: Math.max(0, c.span.o + shift) }));
         if (c.gp.length) m.set("gp", c.gp.map(([f, db]) => [Math.max(0, f + shift), db] as GainPt));
         for (const w of c.wm) m.delete(`wm:${w.f}`);
         for (const w of c.wm) m.set(`wm:${w.f + shift}`, w.b);
@@ -1392,7 +1530,7 @@ export class Model {
       const at = Math.round(tick);
       if (at <= c.span.s || at >= c.span.s + this.lengthTicks(c)) continue;
       const head = this.ticksToSrc(c, at - c.span.s);
-      this.clip(c.id)!.set("span", { ...c.span, n: head });
+      this.clip(c.id)!.set("span", this.stored(c.id, { ...c.span, n: head }));
       const right = this.addClip({ track: c.span.t, tick: at, blob: c.blob, frames: c.span.n - head, name: c.name,
         offset: c.span.o + head, lane: c.lane, ch: c.ch }, false);
       this.copySound(right, { ...c, fades: null });
@@ -1463,18 +1601,20 @@ export class Model {
     const lanes = new Map<string, [string, string | null]>();
     for (const c of this.clips()) lanes.set(`${c.span.t}/${c.lane}`, [c.span.t, c.lane]);
     for (const [t, lane] of lanes.values()) this.clearSpan(t, lane, s, e);
-    for (const c of this.clips()) if (c.span.s >= e) this.clip(c.id)?.set("span", { ...c.span, s: c.span.s - len });
-    const pts = this.doc.getMap("autoPts");
+    for (const c of this.clips()) if (c.span.s >= e) this.shiftBy(c.id, -len);
+    this.settleAuto();
+    const pts = this.doc.getMap("autoPts"), shifts = this.shifts();
     for (const id of pts.keys()) {
       const p = peer.valid(peer.autoPt, pts.get(id), `automation point ${id}`);
-      if (!p || p[1] < s) continue;
-      if (p[1] < e) pts.delete(id);
-      else pts.set(id, [p[0], p[1] - len, p[2], p[3] ?? 0]);
+      const tick = p ? p[1] + (shifts.get(id) ?? 0) : -1;
+      if (tick < s) continue;
+      if (tick < e) pts.delete(id);
+      else this.shiftBy(id, -len);
     }
     // A section that started inside the time now starts where it was cut (one per place).
     let atCut = this.markers().some((m) => m.tick === s);
     for (const m of this.markers()) {
-      if (m.tick >= e) this.moveMarker(m, m.tick - len);
+      if (m.tick >= e) this.shiftBy(m.id, -len);
       else if (m.tick > s) { if (atCut) this.markerMap.delete(m.id); else { this.moveMarker(m, s); atCut = true; } }
     }
     this.doc.commit();
@@ -1490,26 +1630,27 @@ export class Model {
     if (len <= 0) return;
     for (const c of this.clips()) {
       const c0 = c.span.s, c1 = c0 + this.lengthTicks(c);
-      if (c0 >= s) { this.clip(c.id)?.set("span", { ...c.span, s: c0 + len }); continue; }
+      if (c0 >= s) { this.shiftBy(c.id, len); continue; }
       if (c1 <= s) continue;
       const head = this.ticksToSrc(c, s - c0);
-      this.clip(c.id)!.set("span", { ...c.span, n: head });
+      this.clip(c.id)!.set("span", this.stored(c.id, { ...c.span, n: head }));
       const right = this.addClip({ track: c.span.t, tick: s + len, blob: c.blob, frames: c.span.n - head, name: c.name,
         offset: c.span.o + head, lane: c.lane, ch: c.ch }, false);
       this.copySound(right, { ...c, fades: null });
     }
-    const pts = this.doc.getMap("autoPts");
+    this.settleAuto();
+    const pts = this.doc.getMap("autoPts"), shifts = this.shifts();
     for (const id of pts.keys()) {
       const p = peer.valid(peer.autoPt, pts.get(id), `automation point ${id}`);
-      if (p && p[1] >= s) pts.set(id, [p[0], p[1] + len, p[2], p[3] ?? 0]);
+      if (p && p[1] + (shifts.get(id) ?? 0) >= s) this.shiftBy(id, len);
     }
-    for (const m of this.markers()) if (m.tick >= s) this.moveMarker(m, m.tick + len);
+    for (const m of this.markers()) if (m.tick >= s) this.shiftBy(m.id, len);
     this.doc.commit();
   }
 
   private moveMarker(m: Marker, tick: number) {
     const v = this.markerMap.get(m.id);
-    if (v instanceof LoroMap) v.set("tick", Math.round(tick));
+    if (v instanceof LoroMap) v.set("tick", Math.round(tick) - this.shiftOf(m.id));
     else this.putMarker(m.id, Math.round(tick), m.name);
   }
 
@@ -1571,10 +1712,15 @@ export class Model {
           && Math.abs(b.span.s - end) <= 1 && Math.abs(b.span.o - (a.span.o + a.span.n)) <= 1;
         if (!fits) break;
         const m = this.clip(a.id)!;
+        // Each piece carries the whole clip's line (a split copies it): the joined clip takes the
+        // points up to the cut from a and from the cut on from b, so edits on either side hold.
+        const cut = a.span.o + a.span.n;
+        if (a.gp.length || b.gp.length) {
+          a.gp = tidyGainPts([...a.gp.filter(([f]) => f < cut), ...b.gp.filter(([f]) => f >= cut)]);
+          m.set("gp", a.gp);
+        }
         a.span = { ...a.span, n: b.span.o + b.span.n - a.span.o };
-        m.set("span", a.span);
-        const gp = [...a.gp, ...b.gp].sort((x, y) => x[0] - y[0]);
-        if (gp.length) { a.gp = gp; m.set("gp", gp); }
+        m.set("span", this.stored(a.id, a.span));
         if (a.fades || b.fades) {
           a.fades = [a.fades?.[0] ?? 0, b.fades?.[1] ?? 0, a.fades?.[2] ?? "lin", b.fades?.[3] ?? "lin"];
           m.set("fades", a.fades);
@@ -1661,7 +1807,7 @@ export class Model {
     const v = this.markerMap.get(id);
     // Only the fields that changed: a rename and a move by two people both stay.
     if (v instanceof LoroMap) {
-      if (fields.tick !== undefined) v.set("tick", Math.round(fields.tick));
+      if (fields.tick !== undefined) v.set("tick", Math.round(fields.tick) - this.shiftOf(id));
       if (fields.name !== undefined) v.set("name", fields.name);
     } else this.putMarker(id, Math.round(fields.tick ?? m.tick), fields.name ?? m.name);
     this.doc.commit();
@@ -1673,7 +1819,7 @@ export class Model {
    */
   putMarker(id: string, tick: number, name: string) {
     const m = this.markerMap.setContainer(id, new LoroMap());
-    m.set("tick", tick);
+    m.set("tick", tick - this.shiftOf(id));
     m.set("name", name);
   }
   deleteMarker(id: string) {
@@ -1906,7 +2052,7 @@ export class Model {
     if (this.video() && next !== was) {
       const guide = this.pictureGuide(), at = (tick: number) => Math.ceil((tick * next) / was - 1e-6); // never before the frame it was on
       for (const c of this.clips()) {
-        if (c.spot || (guide && c.span.t === guide)) this.clip(c.id)?.set("span", { ...c.span, s: at(c.span.s) });
+        if (c.spot || (guide && c.span.t === guide)) this.clip(c.id)?.set("span", this.stored(c.id, { ...c.span, s: at(c.span.s) }));
       }
       for (const m of this.markers()) this.moveMarker(m, at(m.tick));
     }

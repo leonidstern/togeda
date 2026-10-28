@@ -21,7 +21,7 @@ stays the same (Cubase, Studio One and REAPER are listed after this table):
 | Action | Pro Tools keys | Live keys | Logic keys |
 |---|---|---|---|
 | Arrangement or Session View | Cmd+= | Tab | Option+V or X |
-| Clip View or Track View | Option+Shift+D | Shift+Tab | Option+Shift+D |
+| Clip View or Track View | click **Clip** or **Track** | Shift+Tab | Option+Shift+D |
 | Show or Hide Detail View | Option+D | Option+D | E or Option+D |
 | Play / Stop | Space or Keypad 0 | Space or Keypad 0 | Space, Keypad Enter or Keypad 0 |
 | Back / Forward One Bar | , / . or Keypad 1 / 2 | , / . or Keypad 1 / 2 | , / . |
@@ -45,6 +45,7 @@ stays the same (Cubase, Studio One and REAPER are listed after this table):
 | Solo Selected Track | Shift+S or S | S or Shift+S | S |
 | Mute Selected Track | Shift+M, M or 0 | M or Shift+M | M |
 | New Audio Track | Cmd+Option+T | Cmd+Option+T | Cmd+Option+A |
+| Duplicate Track | Option+Shift+D, or Cmd+D on a selected track | Option+Shift+D, or Cmd+D on a selected track | Cmd+D on a selected track |
 | Taller / Shorter Tracks | Option+= / Option+- | Option+= / Option+- | Cmd+↓ / Cmd+↑, or Option+= / Option+- |
 | Zoom In / Out | Cmd+] / Cmd+[, or = / - | Cmd+= / Cmd+-, or = / - | Cmd+→ / Cmd+←, or = / - |
 | Zoom to Selection | Control+Cmd+] or Z | Z | Z, and Z again zooms back |
@@ -136,6 +137,7 @@ Duplicate in every set where the DAW's own key can't be used.
 | Action | Keys |
 |---|---|
 | New Audio Track | Cmd+Option+T |
+| Duplicate Track | Option+Shift+D, or Cmd+D with only a track selected |
 | New Return Track | Cmd+Option+R |
 | Select Track Above or Below | ↑ ↓ |
 | Solo Selected Track | Shift+S or S |
@@ -149,7 +151,7 @@ Duplicate in every set where the DAW's own key can't be used.
 | Action | Keys |
 |---|---|
 | Arrangement or Session View (the mixer) | Cmd+= (Live keys: Tab) |
-| Clip View or Track View | Option+Shift+D |
+| Clip View or Track View | click **Clip** or **Track** at the Detail View's top left (Live keys: Shift+Tab; Logic, Cubase, Studio One and REAPER keys: Option+Shift+D) |
 | Show or Hide Detail View | Option+D |
 | Show or Hide Overview | Cmd+Option+O |
 | MIDI Map Mode | Option+M |
@@ -189,6 +191,7 @@ deselects.
 | Scroll sideways | Shift+scroll |
 | Set the loop | Drag on the bar numbers |
 | Reorder tracks | Drag a track header |
+| Select several tracks | Cmd+click track headers, or Shift+click for every track in between |
 | Add or rename a section | Double-click the section strip |
 | Show a clip in Clip View | Double-click the clip |
 | Rename the project | Double-click its name in the toolbar |

@@ -1,10 +1,10 @@
 // Bottom panel: the Detail View (Leo 2026-10-27, as Live's): Clip View for
 // the selected clip, Track View for the selected track and its plug-ins,
-// switched with Alt+Shift+D. The Clip View's Process column (Alt+R) renders a
+// switched with its Clip | Track buttons. The Clip View's Process column (Alt+R) renders a
 // plug-in onto the clip (ProcessView.tsx). The mixer is the Session View's (Cmd+=), as in
 // Live. Takes are chosen in the arrangement's take lanes, not here.
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Button, ToggleButton } from "react-aria-components";
 import { useSignal } from "../../ui/store";
 import { C, TRACK } from "../../palette";
@@ -25,42 +25,16 @@ const emptyCls = "empty flex-1 grid place-items-center text-text3";
 const label = "text-text2 text-right whitespace-nowrap";
 const head = "text-xs font-medium text-text2";
 
-// The panel's height: drag its top edge (Live's Detail View resizes too).
-const HEIGHT_KEY = "daw.detailHeight";
-function useHeight(): [number, (h: number) => void] {
-  // On a short screen it starts smaller, so the timeline keeps most of the room (C5).
-  const [h, setH] = useState(() => {
-    const fallback = Math.round(Math.max(216, Math.min(300, innerHeight * 0.3)));
-    try { return Number(localStorage.getItem(HEIGHT_KEY)) || fallback; } catch { return fallback; }
-  });
-  return [h, (v) => {
-    const n = Math.round(Math.max(160, Math.min(560, v)));
-    setH(n);
-    try { localStorage.setItem(HEIGHT_KEY, String(n)); } catch { /* private window */ }
-  }];
-}
+// One height, not resizable (Leo 2026-10-28): room for a plug-in card's
+// picture, an EQ band line and two-line knobs, in a rack too, and for the Clip View.
+const DETAIL_H = 304;
 
 export function Bottom() {
   const { ui, st } = useApp();
   useSignal(ui);
-  const [stored, setHeight] = useHeight();
-  const [, resized] = useState(0);
-  useEffect(() => { const f = () => resized((n) => n + 1); addEventListener("resize", f); return () => removeEventListener("resize", f); }, []);
-  const height = Math.min(stored, Math.max(160, Math.round(innerHeight * 0.45))); // never more than about half the window
-  const grip = (ev: React.PointerEvent) => {
-    const y0 = ev.clientY, h0 = height;
-    const move = (e: PointerEvent) => setHeight(h0 + (y0 - e.clientY));
-    const up = () => { removeEventListener("pointermove", move); removeEventListener("pointerup", up); };
-    addEventListener("pointermove", move);
-    addEventListener("pointerup", up);
-  };
   if (st.detailHidden) return null;
   return (
-    <section id="bottom" className="detail flex-none flex flex-col border-t border-line relative bg-side max-[699px]:hidden" style={{ height }}>
-      {/* The resize grip, always visible (U4): a short bar on the top edge. */}
-      <div aria-hidden="true" className="absolute inset-x-0 -top-1 h-2 cursor-ns-resize z-10 grid place-items-center group" onPointerDown={grip}>
-        <span className="w-8 h-[3px] rounded-1 bg-text3/60 group-hover:bg-text2" />
-      </div>
+    <section id="bottom" className="detail flex-none flex flex-col border-t border-line relative bg-side max-[699px]:hidden" style={{ height: DETAIL_H }}>
       <div className="flex-1 min-h-0 flex">
         <div className="flex-1 min-w-0 flex flex-col"><Detail /></div>
         <PictureDock />
@@ -160,7 +134,7 @@ function MasterView() {
 }
 
 function ClipProps({ c }: { c: Clip }) {
-  const { model, media, canEdit, audioState, act, warpPending, warpFailed, playhead } = useApp();
+  const { model, media, canEdit, audioState, act, warpPending, warpFailed, playhead, toast } = useApp();
   const edit = canEdit();
   const t = model.tracks().find((x) => x.id === c.span.t);
   const lane = c.lane ? t?.lanes.find((l) => l.id === c.lane) : undefined;
@@ -178,12 +152,23 @@ function ClipProps({ c }: { c: Clip }) {
   const rendering = warpPending(c);
   const segBpm = c.wb ?? model.bpm();
   const mode = c.warp?.mode ?? "complex";
-  // Start moves the clip; End and Length trim its end, never past the audio (as dragging its edge).
-  const move = (s: number) => { if (edit) model.placeClips([{ id: c.id, span: { ...c.span, s: Math.max(0, Math.round(s)) } }]); };
+  // Start trims the clip's start and End and Length its end, the audio staying where it is (as dragging an
+  // edge, and Live's Clip View Start; Leo 2026-10-28: Start moved the clip). Never past the audio.
+  const trimStart = (to: number) => {
+    if (!edit) return;
+    const o = c.span, end = o.s + model.srcToTicks(c, o.n);
+    const s = Math.round(Math.min(end - PPQ / 8, Math.max(0, o.s - model.srcToTicks(c, o.o, 0), to)));
+    if (s === o.s) return;
+    const cut = model.ticksToSrc(c, s - o.s);
+    model.placeClips([{ id: c.id, span: { ...o, s, o: o.o + cut, n: o.n - cut } }]);
+  };
   const trimTo = (ticks: number) => {
     if (!edit) return;
     let n = Math.max(model.ticksToSrc(c, PPQ / 8), model.ticksToSrc(c, ticks));
-    if (audio) n = Math.min(n, audio.frames - c.span.o);
+    if (audio && n > audio.frames - c.span.o) {
+      n = audio.frames - c.span.o;
+      toast(`The audio of ${c.name} ends sooner, so End stops where the audio ends.`);
+    }
     if (Math.round(n) !== c.span.n) model.placeClips([{ id: c.id, span: { ...c.span, n: Math.round(n) } }]);
   };
   // The source line only when it says something the name doesn't: another file name, or audio not ready yet.
@@ -201,8 +186,8 @@ function ClipProps({ c }: { c: Clip }) {
       <div className="w-[244px] px-2.5 py-2.5 flex flex-col gap-1.5 overflow-y-auto">
         <div className={grid}>
           <label htmlFor="clip-start" className={rowLabel}>Start</label>
-          <span className="flex items-center gap-1.5"><BarsField id="clip-start" label="Start, bar.beat.sixteenth: moves the clip" value={c.span.s} disabled={!edit} onSet={move} />
-            <Button className={setBtn} isDisabled={!edit} onPress={() => move(playhead())} aria-label="Set Start to the playhead">Set</Button></span>
+          <span className="flex items-center gap-1.5"><BarsField id="clip-start" label="Start, bar.beat.sixteenth: trims the clip's start" value={c.span.s} disabled={!edit} onSet={trimStart} />
+            <Button className={setBtn} isDisabled={!edit} onPress={() => trimStart(playhead())} aria-label="Set Start to the playhead">Set</Button></span>
           <label htmlFor="clip-end" className={rowLabel}>End</label>
           <span className="flex items-center gap-1.5"><BarsField id="clip-end" label="End, bar.beat.sixteenth: trims the clip" value={c.span.s + len} disabled={!edit} onSet={(v) => trimTo(v - c.span.s)} />
             <Button className={setBtn} isDisabled={!edit || playhead() <= c.span.s} onPress={() => trimTo(playhead() - c.span.s)} aria-label="Set End to the playhead">Set</Button></span>

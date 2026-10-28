@@ -18,7 +18,6 @@ export type OverviewData = {
   playhead: number;
   pins: number[];
   view: [number, number];                          // mine, in ticks
-  others: { name: string; color: string; view: [number, number] }[];
 };
 
 export type OverviewHost = {
@@ -33,7 +32,7 @@ export class Overview {
   private c: CanvasRenderingContext2D;
   private d: OverviewData | null = null;
   private sig = "";
-  private drag: { kind: "move" | "l" | "r"; x: number; y: number; view: [number, number] } | null = null;
+  private drag: { kind: "move" | "l" | "r"; x: number; view: [number, number]; total: number } | null = null;
 
   constructor(private el: HTMLCanvasElement, private h: OverviewHost) {
     this.c = el.getContext("2d")!;
@@ -55,7 +54,7 @@ export class Overview {
     const px = (t: number) => Math.round((t / d.total) * w);
     // What can be seen at this size: ticks rounded to pixels, so playing doesn't redraw every frame.
     const sig = [w, dpr, d.total, px(d.playhead), d.view.map(px), d.loop && [px(d.loop.s), px(d.loop.e), d.loop.on],
-      d.others.map((o) => [o.color, o.view.map(px)]), d.pins.map(px), d.sections.map((s) => s.map(px)),
+      d.pins.map(px), d.sections.map((s) => s.map(px)),
       d.tracks.map((t) => [t.color, t.clips.map((c) => c.map(px))])].join("|") + JSON.stringify(d.tracks.length);
     this.d = d;
     if (sig === this.sig) return;
@@ -88,15 +87,6 @@ export class Overview {
     // Comment pins along the bottom.
     c.fillStyle = C.white;
     for (const p of d.pins) c.fillRect(Math.round(this.x(p)) - 1, H - 4, 3, 3);
-    // Collaborators' views: dashed, in their color.
-    c.setLineDash([3, 2]);
-    c.lineWidth = 1;
-    for (const o of d.others) {
-      c.strokeStyle = o.color;
-      const a = this.x(o.view[0]), b = this.x(o.view[1]);
-      c.strokeRect(Math.round(a) + 0.5, 1.5, Math.max(3, Math.round(b - a) - 1), H - 3);
-    }
-    c.setLineDash([]);
     // My view.
     const a = Math.round(this.x(d.view[0])), b = Math.round(this.x(d.view[1]));
     c.fillStyle = "rgba(255,255,255,0.07)";
@@ -122,15 +112,13 @@ export class Overview {
     const x = e.offsetX;
     let kind = this.hit(x);
     if (!kind) {
-      // A collaborator's box: what they see. Elsewhere: my view, centred there.
-      const o = this.d.others.find((o) => x >= this.x(o.view[0]) && x <= this.x(o.view[1]));
-      if (o) { this.h.setView(o.view[0], o.view[1]); return; }
+      // Elsewhere: my view, centred there. (Collaborators' views aren't drawn: Leo 2026-10-28.)
       const span = this.d.view[1] - this.d.view[0], at = this.t(x);
       this.h.setView(at - span / 2, at + span / 2);
       this.d = { ...this.d, view: [at - span / 2, at + span / 2] };
       kind = "move";
     }
-    this.drag = { kind, x, y: e.offsetY, view: [...this.d.view] };
+    this.drag = { kind, x, view: [...this.d.view], total: this.d.total };
     this.el.setPointerCapture(e.pointerId);
   }
 
@@ -142,14 +130,17 @@ export class Overview {
       this.el.style.cursor = k === "l" || k === "r" ? "ew-resize" : k === "move" ? "grab" : "pointer";
       return;
     }
-    const dt = this.t(e.offsetX) - this.t(g.x);
-    const [s0, e0] = g.view, min = this.d.total / 2000;
+    // In the strip's scale as the drag began: the strip grows as the box goes past the song's end,
+    // and reading the new scale made the box change size while it moved (Leo 2026-10-28).
+    const dt = ((e.offsetX - g.x) / this.width()) * g.total;
+    const [s0, e0] = g.view, min = g.total / 2000;
     if (g.kind === "l") this.h.setView(Math.min(s0 + dt, e0 - min), e0);
     else if (g.kind === "r") this.h.setView(s0, Math.max(e0 + dt, s0 + min));
     else {
-      // Sideways scrolls; down zooms in and up zooms out, around the box's middle (Live).
-      const span = (e0 - s0) * Math.exp(-(e.offsetY - g.y) * 0.02), mid = (s0 + e0) / 2 + dt;
-      this.h.setView(mid - span / 2, mid + span / 2);
+      // Moving keeps the box's size (Leo 2026-10-28: up and down zooming as in Live read as a bug); its edges resize it.
+      // ...and stays inside the strip, which would otherwise grow and redraw the box smaller.
+      const d = Math.max(-s0, Math.min(dt, Math.max(0, g.total - e0)));
+      this.h.setView(s0 + d, e0 + d);
       this.el.style.cursor = "grabbing";
     }
   }

@@ -157,6 +157,20 @@ const tails = await page.evaluate(async (tracks) => {
   return { none: none.frames, two: two.frames, silent: silent.frames, tail: silent.tail, off: off.frames, same: two.files.every((f) => f.frames === two.frames) };
 }, [ids.Drums, ids.Bass]);
 ok("Tail 2 s adds two seconds to every file", tails.two - tails.none === 96000 && tails.same, JSON.stringify(tails));
+// A range's tail rings out over silence: the bars after it aren't in the files.
+const rangeTail = await page.evaluate(async (tracks) => {
+  const bar = __arrange.model.ticksPerBar();
+  const { files } = await __arrange.exportRender({ kind: "mix", mode: "heard", format: "float32", range: "bars", bars: [2 * bar, 4 * bar],
+    plugins: "printed", tail: "2s", tracks, notes: "", gainDb: new Map() });
+  const b = await files[0].data.arrayBuffer(), v = new DataView(b);
+  let o = 12;
+  while (String.fromCharCode(v.getUint8(o), v.getUint8(o + 1), v.getUint8(o + 2), v.getUint8(o + 3)) !== "data") o += 8 + v.getUint32(o + 4, true);
+  const x = new Float32Array(b.slice(o + 8, o + 8 + v.getUint32(o + 4, true)));
+  const db = (lo, hi) => { let q = 0; for (let i = lo; i < hi; i++) q += x[i] * x[i]; return 20 * Math.log10(Math.sqrt(q / (hi - lo)) || 1e-9); };
+  const n = x.length, tail = 2 * 96000; // 2 s, stereo
+  return { range: db(0, n - tail), tail: db(n - tail + 4800, n) };
+}, [ids.Drums, ids.Bass]);
+ok("a range's tail has no music from after the range", rangeTail.range > -40 && rangeTail.tail < -90, JSON.stringify(rangeTail));
 ok("Until Silent adds only what rings on (here under 0.1 s)", tails.silent - tails.none === tails.tail && tails.tail < 4800, `${tails.tail} frames`);
 ok("with plug-ins left out there is no tail", tails.off === tails.none);
 

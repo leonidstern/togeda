@@ -135,6 +135,7 @@ await sleep(300);
 const addedBox = await box(`#headers .th[data-track="${added}"]`);
 main = await box('#headers [data-track="master"]');
 ok("a new track shows above Main", addedBox.top >= vp.top && addedBox.bottom <= main.top + 1, `${addedBox.bottom} vs ${main.top}`);
+await page.keyboard.press("Escape"); // its name was open for typing
 await page.click(`.th[data-track="${added}"] .name`); // not covered by Main
 await page.mouse.move(vp.left + 100, vp.top + 50);
 for (let i = 0; i < 20; i++) await page.mouse.wheel(0, 400);

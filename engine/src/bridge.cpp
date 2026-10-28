@@ -27,6 +27,13 @@ void BridgeStreams::start(int k, const Transport& t) {
     L.loopStart = t.loopStart;
     L.loopEnd = t.loopEnd;
     L.returned = false;
+    L.dry = false;
+    // The counts are for this play (Leo 2026-10-28): a long session's old gaps don't stay on.
+    if (L.play != plays_) {
+        L.play = plays_;
+        B.dropouts.store(0, std::memory_order_relaxed);
+        B.warmup.store(0, std::memory_order_relaxed);
+    }
     B.ret.store(int64_t(L.epoch) << 32, std::memory_order_release);
     B.sendPos.store(0, std::memory_order_relaxed);
     B.playPos.store(int32_t(pre), std::memory_order_relaxed);
@@ -145,6 +152,8 @@ bool BridgeStreams::prepare(const Snapshot& s, const Transport& t, bool restart,
     const int mk = s.masterLink;
     const bool masterOn = mk >= 0 && mk < kBridgeLinks && links_[mk].on.load(std::memory_order_relaxed);
     bool masterLane = false;
+    if (t.playing && !playing_) ++plays_;
+    playing_ = t.playing;
     if (restart) {
         for (auto& L : lanes_) L.active = false;
         cueing_ = false;
@@ -198,7 +207,9 @@ bool BridgeStreams::prepare(const Snapshot& s, const Transport& t, bool restart,
         Lane& L = lanes_[k];
         BridgeLink& B = links_[k];
         if (!ready(k, frames)) {
-            (L.returned ? B.dropouts : B.warmup).fetch_add(1, std::memory_order_relaxed);
+            // One gap counts once, however many quanta it lasts.
+            if (!L.dry) (L.returned ? B.dropouts : B.warmup).fetch_add(1, std::memory_order_relaxed);
+            L.dry = true;
             if (s.tracks[std::size_t(ti)].ret >= 0) ext[ti] = zero_;  // a return: silence
             continue;  // a track: play the dry clips this quantum
         }
@@ -210,6 +221,7 @@ bool BridgeStreams::prepare(const Snapshot& s, const Transport& t, bool restart,
         }
         ext[ti] = L.buf;
         L.returned = true;
+        L.dry = false;
         const int32_t ahead = int32_t(uint32_t(B.ret.load(std::memory_order_relaxed))) - pos - frames;
         if (ahead < B.minAhead.load(std::memory_order_relaxed)) B.minAhead.store(ahead, std::memory_order_relaxed);
     }
@@ -217,7 +229,8 @@ bool BridgeStreams::prepare(const Snapshot& s, const Transport& t, bool restart,
         Lane& L = lanes_[mk];
         BridgeLink& B = links_[mk];
         if (!ready(mk, frames)) {
-            (L.returned ? B.dropouts : B.warmup).fetch_add(1, std::memory_order_relaxed);  // the mix as it is
+            if (!L.dry) (L.returned ? B.dropouts : B.warmup).fetch_add(1, std::memory_order_relaxed);  // the mix as it is
+            L.dry = true;
         } else {
             const int32_t pos = B.playPos.load(std::memory_order_relaxed);
             for (int i = 0; i < frames; ++i) {
@@ -227,6 +240,7 @@ bool BridgeStreams::prepare(const Snapshot& s, const Transport& t, bool restart,
             }
             master_ = L.buf;
             L.returned = true;
+            L.dry = false;
             const int32_t ahead = int32_t(uint32_t(B.ret.load(std::memory_order_relaxed))) - pos - frames;
             if (ahead < B.minAhead.load(std::memory_order_relaxed)) B.minAhead.store(ahead, std::memory_order_relaxed);
         }

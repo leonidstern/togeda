@@ -60,8 +60,8 @@ struct BridgeLink {
     std::atomic<int32_t> sendR;           // [12] worker: blocks sent
     std::atomic<int32_t> latency;         // [16] worker: chain latency, frames
     std::atomic<int32_t> horizon;         // [20] main/worker: frames to stay ahead of playback
-    std::atomic<int32_t> dropouts;        // [24] audio: quanta played dry after the epoch got going
-    std::atomic<int32_t> warmup;          // [28] audio: quanta played dry while it was starting
+    std::atomic<int32_t> dropouts;        // [24] audio: gaps (runs of dry quanta) after the epoch got going, since play started
+    std::atomic<int32_t> warmup;          // [28] audio: starts that played dry before the first audio came back, since play started
     std::atomic<int32_t> playPos;         // [32] audio: stream position of the next quantum
     std::atomic<int32_t> sendPos;         // [36] audio: stream position of the next send block
     std::atomic<int32_t> minAhead;        // [40] audio: least returned-but-unplayed frames; worker resets
@@ -106,6 +106,8 @@ private:
         bool loop = false;
         int64_t loopStart = 0, loopEnd = 0;
         bool returned = false;  // this epoch has played returned audio
+        bool dry = false;       // the last quantum played dry: a gap already counted
+        int play = -1;          // the play its link's counts belong to
         float buf[2 * Player::kMaxBlock];
     };
     void start(int k, const Transport& t);
@@ -122,6 +124,8 @@ private:
     Lane lanes_[kBridgeLinks];
     const float* master_ = nullptr;
     bool cueing_ = false;
+    bool playing_ = false;  // the transport played last quantum
+    int plays_ = 0;         // plays so far: a link's counts start again in each
     int cued_ = 0;
     // Return lanes' scratch: source track audio copied out of the return rings.
     int32_t srcAt_[kBridgeLinks];   // per source link: its stream position for the block, -1 for dry

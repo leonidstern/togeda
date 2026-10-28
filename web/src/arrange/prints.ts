@@ -17,6 +17,17 @@ export const PRINT_CHUNK = 1 << 16;
 /** Audio fed in before a range starts, so reverbs, delays and compressors are already going (dropped). */
 const PREROLL = 2 * RATE;
 
+// Commit Track and an export share the engine's one export snapshot
+// (engine.prepareExport), so only one of them runs at a time.
+let engineJob: string | null = null;
+/** What holds the export snapshot now ("An export", "Commit Track"), or null. */
+export const exportJob = () => engineJob;
+export async function withExportEngine<T>(what: string, fn: () => Promise<T>): Promise<T> {
+  if (engineJob) throw new Error(`${engineJob} is still running. Try again when it's done.`);
+  engineJob = what;
+  try { return await fn(); } finally { engineJob = null; }
+}
+
 /** Tracks, returns and Main (by id) whose plug-ins play: what an export prints. */
 export function chains(model: Model): Track[] {
   return model.fxTracks().filter((t) => t.fx.some((s) => !fxOff(t, s)));
@@ -63,7 +74,7 @@ export class PrintFeed {
 }
 
 export type PrintOptions = {
-  model: Model; bridge: BridgeClient; engine: { trackIndexOf(id: string): number | undefined };
+  model: Model; bridge: BridgeClient; engine: { exportIndexOf(id: string): number | undefined };
   /** The export snapshot, already prepared (engine.prepareExport). */
   m: DawArrange;
   /** Timeline frames to print: [start, end). The prints start PREROLL earlier when they can. */
@@ -90,7 +101,7 @@ export async function printChains(o: PrintOptions): Promise<{ set: PrintSet; fee
   const byIndex = new Map<number, Track>();
   for (const t of want) {
     if (t.id === mainId) continue;
-    const i = o.engine.trackIndexOf(t.id);
+    const i = o.engine.exportIndexOf(t.id);
     if (i !== undefined) byIndex.set(i, t);
   }
   const main = o.main && mainId ? want.find((t) => t.id === mainId) : undefined;
