@@ -898,7 +898,7 @@ export class ArrangeCanvas {
       return;
     }
     if (x1 <= x0) return;
-    p.setColor(hex(ck, "#000000"));
+    p.setColor(hex(ck, C.line));
     c.drawRect(ck.LTRBRect(x0, top, x1, bottom), p);
     // Tiles from the first frame, each as wide as the picture is at this height.
     const h = bottom - stripTop, tw = Math.max(16, h * pic.aspect), tt = tw / view.pxPerTick;
@@ -922,13 +922,13 @@ export class ArrangeCanvas {
       if (img) c.drawImageRect(img, ck.XYWHRect(0, 0, img.width(), img.height()), ck.XYWHRect(x, stripTop, tw - 1, h), p);
     }
     // Cut marks.
-    p.setColor(hex(ck, "#ffd60a"));
+    p.setColor(hex(ck, C.yellow));
     for (const t of pic.cuts) {
       const x = this.x(view, t);
       if (x >= x0 - 1 && x <= x1 + 1) c.drawRect(ck.XYWHRect(Math.round(x) - 1, stripTop, 2, h), p);
     }
     c.restore();
-    p.setColor(hex(ck, "#d1d1d6"));
+    p.setColor(hex(ck, C.rulerText));
     c.drawRect(ck.LTRBRect(x0, top, x1, top + CLIP_HEAD), p);
   }
 
@@ -957,9 +957,9 @@ export class ArrangeCanvas {
     if (scene.rulerTc) {
       for (const m of scene.rulerTc(view.scrollTick, t1, 96 / view.pxPerTick)) {
         const x = Math.round(this.x(view, m.tick)) + 0.5;
-        p.setColor(hex(ck, "#6b5f17"));
+        p.setColor(hex(ck, C.yellow, 0.35));
         c.drawRect(ck.XYWHRect(x, BARS_END + 2, 1, RULER_H - BARS_END - 4), p);
-        p.setColor(hex(ck, "#ffd60a", 0.85));
+        p.setColor(hex(ck, C.yellow, 0.85));
         c.drawText(m.label, x + 4, RULER_H - 5, p, this.smallFont);
       }
     }
@@ -973,7 +973,7 @@ export class ArrangeCanvas {
       c.drawRect(ck.LTRBRect(a, top, b, top + h), p);
       p.setStyle(ck.PaintStyle.Stroke);
       p.setStrokeWidth(1);
-      p.setColor(hex(ck, "#0a0a0a"));
+      p.setColor(hex(ck, C.line));
       c.drawRect(ck.LTRBRect(Math.round(a) + 0.5, top + 0.5, Math.round(b) - 0.5, top + h - 0.5), p);
       if (b - a >= 2 * h) {
         const t = h - 4, tl = this.poly([a + 2, top + 2, a + 2 + t * 0.7, top + 2 + t / 2, a + 2, top + 2 + t]);
@@ -1059,7 +1059,7 @@ export class ArrangeCanvas {
     const contentBottom = Math.min(view.height, RULER_H - view.scrollY + (lastRow ? lastRow.y + lastRow.h : 0));
     if (scene.loop.on && scene.loop.e > scene.loop.s && contentBottom > RULER_H) {
       const a = this.x(view, scene.loop.s), b = this.x(view, scene.loop.e);
-      p.setColor(hex(ck, "#0a0a0a", 0.9));
+      p.setColor(hex(ck, C.line, 0.9));
       c.drawRect(ck.LTRBRect(Math.round(a), RULER_H, Math.round(a) + 1, contentBottom), p);
       c.drawRect(ck.LTRBRect(Math.round(b) - 1, RULER_H, Math.round(b), contentBottom), p);
     }

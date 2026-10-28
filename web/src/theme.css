@@ -1,4 +1,4 @@
-/* One palette for the panels (Tailwind utilities such as bg-toolbar or
+/* One palette for the panels (Tailwind utilities such as bg-panel or
    text-text2) and the CanvasKit timeline (../palette.ts reads the same
    variables). macOS dark look (Apple HIG, Leo 2026-10-26).
    Design board: https://claude.ai/artifact/Cbx4bVXe1CdE556RwaRtdR */
@@ -27,11 +27,35 @@
      (the panel tops) are h-bar; the timeline ruler and the bars level with
      it (track headers, browser search) are h-ruler; the timeline rows read track,
      take and Main. The canvas reads these too (../ui/sizes.ts). */
+  /* Type: six sizes (design audit, Leo 2026-10-28). Line heights are left to
+     the text around them, as the typed sizes were. */
+  --text-*: initial;
+  --text-micro: 10px;
+  --text-xs: 11px;
+  --text-sm: 12px;
+  --text-base: 13px;
+  --text-title: 15px;
+  --text-display: 22px;
+
+  /* Corners: 1 px for small parts (20 px tall and under), 2 px for controls,
+     menus, sheets and clips; round only for avatars, dots and radios. */
+  --radius-*: initial;
+  --radius-1: 1px;
+  --radius-2: 2px;
+
+  /* Shadows: a menu or pop-up, a sheet, a chosen segment. */
+  --shadow-*: initial;
+  --shadow-pop: 0 10px 30px rgba(0, 0, 0, 0.55), inset 0 0 0 1px rgba(255, 255, 255, 0.1);
+  --shadow-sheet: 0 20px 60px rgba(0, 0, 0, 0.6), inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+  --shadow-seg: 0 1px 1px rgba(0, 0, 0, 0.3);
+
+  --spacing-ctl-xs: 18px;
   --spacing-ctl-sm: 22px;
   --spacing-ctl: 28px;
   --spacing-ctl-lg: 32px;
   --spacing-seg: 24px;
   --spacing-bar: 40px;
+  --spacing-toolbar: 52px;
   --spacing-ruler: 56px;
   --spacing-track: 64px;
   --spacing-take: 32px;
@@ -39,69 +63,48 @@
   --spacing-picture: 104px;
   --spacing-review-mix: 144px;
 
-  --color-bg: #1e1e1e;
-  --color-toolbar: #2c2c2e;
-  --color-side: #262628;
-  --color-head: #2c2c2e;
-  --color-lane: #1c1c1e;
-  --color-ctl: #48484a;
-  --color-ctl-raised: #4a4a4c;
-  --color-seg: #3a3a3c;
-  --color-sel: #636366;
+  /* Nine greys, darkest first; every surface is one of them (design audit,
+     Leo 2026-10-28). The timeline (../palette.ts) reads the same ones. */
+  --color-line: #000000;
+  --color-well: #161617; /* meters, the Main lane, folder lanes */
+  --color-lane: #1c1c1e; /* lanes, fields, the page */
+  --color-raised: #222224; /* beat lines, the selected lane, the markers strip */
+  --color-side: #262628; /* the browser panel, take lanes, the ruler */
+  --color-panel: #2c2c2e; /* toolbar, track headers, sheets, bar lines */
+  --color-seg: #3a3a3c; /* segmented controls, edges, a selected header */
+  --color-ctl: #48484a; /* buttons, ticks */
+  --color-sel: #636366; /* a chosen segment, bar ticks */
+
   --color-text: #e5e5e7;
   --color-text2: #a1a1a6;
   --color-text3: #6e6e73;
-  --color-line: #000000;
+  --color-ink: var(--color-lane); /* text on light fills: avatars, pins, mute */
+  --color-white: #ffffff;
+
   --color-accent: #0a84ff;
   --color-green: #30d158;
   --color-yellow: #ffd60a;
   --color-red: #ff453a;
   --color-orange: #ff9f0a; /* a compressor's squash meter, as in Live */
-  --color-ink: #1c1c1e; /* text on light fills: avatars, pins, mute */
-  --color-sheet: #2c2c2e;
-  --color-meter: #111111; /* a level meter's ground */
 
-  /* Arrangement surfaces */
-  --color-arrange: #1a1a1b;
-  --color-th-lane: #252527;
-  --color-th-lane-line: #161617;
-  --color-th-main: #242426;
-  --color-th-selected: #3c3c41; /* clearly lighter than a header (#2c2c2e), as Live (I2) */
-
-  /* Timeline canvas (canvas.ts) */
-  --color-cv-track: #1c1c1e;
-  --color-cv-lane: #18181a;
-  --color-cv-main: #161617;
-  --color-cv-selected: #232326; /* the selected track's lane, as its header */
-  --color-cv-bar: #2c2c2e;
-  --color-cv-beat: #222224;
-  --color-cv-ruler: #242426;
-  --color-cv-markers: #202022;
-  --color-cv-section: #2c2c2e;
-  --color-cv-tick-bar: #636366;
-  --color-cv-tick: #48484a;
-  --color-cv-marker: #3a3a3c;
-  /* The bar numbers and the play strip, lighter than the lanes as in Live (Leo 2026-10-28) */
-  --color-cv-ruler-bars: #4a4a4c;
-  --color-cv-ruler-play: #424244;
-  --color-cv-ruler-tick: #8e8e93;
-  --color-cv-ruler-line: #2c2c2e;
-  --color-cv-ruler-beat: #38383a;
-  --color-cv-ruler-text: #d1d1d6;
+  /* The ruler, lighter than the lanes as in Live (Leo 2026-10-28) */
+  --color-ruler-play: #424244;
+  --color-ruler-tick: #8e8e93;
+  --color-ruler-text: #d1d1d6;
   /* Selected time and clips, Live's light blue (Leo 2026-10-28) */
-  --color-cv-sel-time: #a3d2e5;
-  --color-cv-insert: #5cc8ee;
+  --color-sel-time: #a3d2e5;
+  --color-insert: #5cc8ee;
 
   /* Presence colours by the relay's colour index (CD-48) */
-  --color-person-0: #0a84ff;
+  --color-person-0: var(--color-accent);
   --color-person-1: #ff375f;
-  --color-person-2: #30d158;
-  --color-person-3: #ffd60a;
+  --color-person-2: var(--color-green);
+  --color-person-3: var(--color-yellow);
   --color-person-4: #bf5af2;
-  --color-person-5: #ff9f0a;
+  --color-person-5: var(--color-orange);
   --color-person-6: #64d2ff;
   --color-person-7: #5e5ce6;
-  --color-person-8: #ff453a;
+  --color-person-8: var(--color-red);
   --color-person-9: #ac8e68;
   --color-person-10: #66d4cf;
   --color-person-11: #ff6482;
@@ -123,18 +126,9 @@
   --color-track-11: #8d99ae; /* slate grey */
 }
 
-/* Short names for the plain CSS that stays (the Plug-ins panel). */
-:root {
-  --bg: var(--color-bg); --toolbar: var(--color-toolbar); --side: var(--color-side); --head: var(--color-head);
-  --lane: var(--color-lane); --ctl: var(--color-ctl); --ctl-raised: var(--color-ctl-raised); --seg: var(--color-seg);
-  --sel: var(--color-sel); --text: var(--color-text); --text2: var(--color-text2); --text3: var(--color-text3);
-  --line: var(--color-line); --accent: var(--color-accent); --green: var(--color-green); --yellow: var(--color-yellow);
-  --red: var(--color-red); --font: var(--font-sans);
-}
-
 @layer base {
   html, body { margin: 0; }
-  body { background: var(--color-bg); color: var(--color-text); font: 13px/1.35 var(--font-sans); -webkit-font-smoothing: antialiased; }
+  body { background: var(--color-lane); color: var(--color-text); font: 13px/1.35 var(--font-sans); -webkit-font-smoothing: antialiased; }
   /* Leo: Regular by default, Medium at most, never Semibold or Bold. */
   b, strong, th { font-weight: 500; }
   button { cursor: default; }

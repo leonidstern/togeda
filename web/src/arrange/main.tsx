@@ -630,8 +630,8 @@ function buildScene(): Scene {
   }
   if (!REVIEW) { // a review has no Main to show: the mix is the whole song
     const mh = st.heights.get("master") ?? autoHeight("master"); // Main's header can be made taller for its inserts too
-    rows.push({ key: "master", kind: "master", trackId: "master", y, h: mh, color: "#e5e5e7" });
-    autoEdit.addRows(rows, y + mh, "master", "#e5e5e7");
+    rows.push({ key: "master", kind: "master", trackId: "master", y, h: mh, color: C.text });
+    autoEdit.addRows(rows, y + mh, "master", C.text);
   }
 
   const trackById = new Map(tracks.map((t) => [t.id, t]));

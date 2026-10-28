@@ -31,9 +31,9 @@ export function linkUrl(project: string, token: string): string {
 }
 export const reviewUrl = (token: string) => `${location.origin}/r/${token}`;
 
-const muted = "text-text2 text-[11px]";
-const note = "text-[11px] text-text3";
-const label = "w-[96px] flex-none text-text2 text-[12px]";
+const muted = "text-text2 text-xs";
+const note = "text-xs text-text3";
+const label = "w-[96px] flex-none text-text2 text-sm";
 const DAYS = [{ id: "7", label: "7 days" }, { id: "14", label: "14 days" }, { id: "30", label: "30 days" }, { id: "90", label: "90 days" }];
 const dateOf = (s: number) => new Date(s * 1000).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 const title = (r: { n: number; label: string }) => `v${r.n}${r.label ? ` · ${r.label}` : ""}`;
@@ -66,7 +66,7 @@ function Pick({ name, value, options, onChange, disabled }: {
     <Seg role="group" aria-label={name} data-group={name} className="flex-none self-start">
       {options.map((o) => (
         <Button key={o.id} data-pick={o.id} aria-pressed={value === o.id} isDisabled={disabled || o.disabled}
-          className={cx(segItem, "!h-[20px] !px-2.5 text-[12px] whitespace-nowrap disabled:opacity-40", value === o.id ? segOn : "text-text2")}
+          className={cx(segItem, "!h-[20px] !px-2.5 text-sm whitespace-nowrap disabled:opacity-40", value === o.id ? segOn : "text-text2")}
           onPress={() => onChange(o.id)}>{o.label}</Button>
       ))}
     </Seg>
@@ -79,7 +79,7 @@ function Person({ color, initial, name, sub, subClass, children }: {
   return (
     <div className="person flex gap-2.5 items-center py-[5px]">
       {initial === "@"
-        ? <span className="avatar size-6 rounded-full inline-grid place-items-center text-[11px] font-medium flex-none bg-ctl text-text">@</span>
+        ? <span className="avatar size-6 rounded-full inline-grid place-items-center text-xs font-medium flex-none bg-ctl text-text">@</span>
         : <Avatar name={initial} color={color} />}
       <span className="flex-1 min-w-0 flex flex-col">
         <span className="break-words">{name}</span>
@@ -93,9 +93,9 @@ function Person({ color, initial, name, sub, subClass, children }: {
 /** Our own On/Off switch with its state in words: a reviewer's link works or doesn't. */
 function OnOff({ on, label, onChange, ...rest }: { on: boolean; label: string; onChange: (on: boolean) => void; [data: `data-${string}`]: string | undefined }) {
   return (
-    <Switch {...rest} isSelected={on} onChange={onChange} aria-label={label} className="group flex-none inline-flex items-center gap-1.5 text-[11px] text-text2 outline-none">
-      <span className={cx("w-[26px] h-[14px] rounded-[2px] p-[2px] flex transition-colors [:root[data-kbd]_.group[data-focus-visible]_&]:outline-2 [:root[data-kbd]_.group[data-focus-visible]_&]:outline-accent/55", on ? "bg-green justify-end" : "bg-ctl justify-start")}>
-        <span className="w-[10px] h-[10px] rounded-[1px] bg-white" />
+    <Switch {...rest} isSelected={on} onChange={onChange} aria-label={label} className="group flex-none inline-flex items-center gap-1.5 text-xs text-text2 outline-none">
+      <span className={cx("w-[26px] h-[14px] rounded-2 p-[2px] flex transition-colors [:root[data-kbd]_.group[data-focus-visible]_&]:outline-2 [:root[data-kbd]_.group[data-focus-visible]_&]:outline-accent/55", on ? "bg-green justify-end" : "bg-ctl justify-start")}>
+        <span className="w-[10px] h-[10px] rounded-1 bg-white" />
       </span>
       <span className="w-[18px]">{on ? "On" : "Off"}</span>
     </Switch>
@@ -104,7 +104,7 @@ function OnOff({ on, label, onChange, ...rest }: { on: boolean; label: string; o
 
 /** A line under the control it answers. */
 function Msg({ m }: { m: { text: string; err: boolean } | null }) {
-  return m?.text ? <p className={cx("msg m-0 mt-1.5 text-[12px]", m.err ? "text-red" : "text-text2")} role="status">{m.text}</p> : null;
+  return m?.text ? <p className={cx("msg m-0 mt-1.5 text-sm", m.err ? "text-red" : "text-text2")} role="status">{m.text}</p> : null;
 }
 
 /** Last reply per project, so the sheet opens at once and refreshes behind. */
@@ -220,7 +220,7 @@ function PeopleTab({ project, info, reload }: { project: string; info: ProjectIn
         {info.people.map((p) => removing === p.id
           ? (
             <div key={p.id} className="person py-[5px] flex flex-col gap-1.5" data-removing={p.id}>
-              <span className="text-[12px]">Remove {p.name}? They lose access to the project. They may keep a copy of what they already opened.</span>
+              <span className="text-sm">Remove {p.name}? They lose access to the project. They may keep a copy of what they already opened.</span>
               <span className="flex gap-2 justify-end">
                 <Push small onPress={() => setRemoving(null)}>Keep</Push>
                 <Push small danger data-remove-ok={p.id}
@@ -254,9 +254,9 @@ function PeopleTab({ project, info, reload }: { project: string; info: ProjectIn
           <Select className="w-fit max-w-full" name="link" data-name="link" label="Project link" value={link.mode} isDisabled={!owner}
             onChange={(v) => void act("link", () => api(`/v1/projects/${project}/link`, { method: "PUT", body: { mode: v }, project }), "")}
             options={(Object.keys(LINK_NAME) as (keyof typeof LINK_NAME)[]).map((m) => ({ id: m, label: LINK_NAME[m] }))} />
-          {link.mode === "edit" && <p className="m-0 mt-1.5 text-[12px] text-red" data-link-warning>Anyone who gets this link can change the project.</p>}
+          {link.mode === "edit" && <p className="m-0 mt-1.5 text-sm text-red" data-link-warning>Anyone who gets this link can change the project.</p>}
           {link.token && <>
-            <p className="linkbox m-0 mt-2 text-[12px] text-text break-all select-all" data-link-url>{linkUrl(project, link.token)}</p>
+            <p className="linkbox m-0 mt-2 text-sm text-text break-all select-all" data-link-url>{linkUrl(project, link.token)}</p>
             <div className="flex gap-2 mt-1.5 items-center">
               <span className={cx(note, "flex-1")}>{link.mode === "view" ? "No account needed to listen." : "People sign in, then land in the project."}</span>
               <Push small primary data-copy
@@ -323,8 +323,8 @@ function ReviewTab({ review, close }: { review: ReviewSender; close: () => void 
       {review.job ? (
         <div data-review-job>
           <h3 className={sheetH3}>Sending</h3>
-          <p className="m-0 text-[12px]">{review.job.text}</p>
-          <div className="h-1 mt-1.5 rounded-[1px] bg-lane overflow-hidden"><div className="h-full bg-accent" style={{ width: `${Math.round(review.job.done * 100)}%` }} /></div>
+          <p className="m-0 text-sm">{review.job.text}</p>
+          <div className="h-1 mt-1.5 rounded-1 bg-lane overflow-hidden"><div className="h-full bg-accent" style={{ width: `${Math.round(review.job.done * 100)}%` }} /></div>
           <div className="flex gap-2 mt-2 items-center">
             <span className={cx(note, "flex-1")}>Keep Working closes this window. The toolbar shows the progress, and Share has the links when it's done.</span>
             <Push small data-review-cancel onPress={() => review.job?.cancel()}>Cancel</Push>
@@ -334,9 +334,9 @@ function ReviewTab({ review, close }: { review: ReviewSender; close: () => void 
       ) : sent ? (
         // Design A (Leo 2026-10-28, https://claude.ai/artifact/RKf5TyqrgY6A7Jw5Sm87mE): no separate card;
         // the new people are marked in the list below, with Copy Link in blue (no Copy Message: Leo 13:36).
-        <div data-review-sent={sent.n} className="px-2.5 py-2 rounded-[2px] bg-accent/10 shadow-[inset_0_0_0_1px_rgba(10,132,255,0.35)] flex flex-col gap-0.5">
-          <span className="text-[13px] font-medium">{title(sent)} is ready to send.</span>
-          <span className={cx(muted, "text-[12px]")}>Togeda doesn't email reviewers yet. Copy each link and send it yourself.</span>
+        <div data-review-sent={sent.n} className="px-2.5 py-2 rounded-2 bg-accent/15 shadow-[inset_0_0_0_1px_rgba(10,132,255,0.35)] flex flex-col gap-0.5">
+          <span className="text-base font-medium">{title(sent)} is ready to send.</span>
+          <span className={cx(muted, "text-sm")}>Togeda doesn't email reviewers yet. Copy each link and send it yourself.</span>
         </div>
       ) : (
         <form className="flex flex-col gap-2" data-review-form onSubmit={(e) => { e.preventDefault(); if (!pictureBlocks) void send(); }}>
@@ -386,8 +386,8 @@ function ReviewTab({ review, close }: { review: ReviewSender; close: () => void 
             </div>
           </>}
           {pictureBlocks && (
-            <div className="flex gap-2 items-center px-2.5 py-2 rounded-[2px] bg-yellow/10 shadow-[inset_0_0_0_1px_rgba(255,214,10,0.35)]" data-picture-warning>
-              <span className="flex-1 text-[12px]">The picture isn't shared, so reviewers won't see it.</span>
+            <div className="flex gap-2 items-center px-2.5 py-2 rounded-2 bg-yellow/10 shadow-[inset_0_0_0_1px_rgba(255,214,10,0.35)]" data-picture-warning>
+              <span className="flex-1 text-sm">The picture isn't shared, so reviewers won't see it.</span>
               <Push small primary onPress={() => { close(); review.sharePicture(); }}>Share Picture Copy…</Push>
               <Push small data-no-picture onPress={() => setNoPicture(true)}>Send Without Picture</Push>
             </div>
@@ -417,10 +417,10 @@ function ReviewTab({ review, close }: { review: ReviewSender; close: () => void 
                 const seen = p.opens ? `Opened ${p.opens === 1 ? "once" : `${p.opens} times`}${p.lastOpen ? `, last ${whenAt(p.lastOpen * 1000)}` : ""}` : "Not opened yet";
                 const sub = [p.email, p.off ? "Link off" : "", seen, said ? `${said} comment${said === 1 ? "" : "s"}` : ""].filter(Boolean).join(" · ");
                 return (
-                  <div key={p.id} data-reviewer={p.id} className={cx("flex gap-2 items-center py-[5px] -mx-1.5 px-1.5 rounded-[2px]", isNew && "bg-accent/10")}>
+                  <div key={p.id} data-reviewer={p.id} className={cx("flex gap-2 items-center py-[5px] -mx-1.5 px-1.5 rounded-2", isNew && "bg-accent/15")}>
                     <Avatar name={p.name} color={personColor(p.name)} className={p.off ? "opacity-50" : ""} />
                     <span className={cx("flex-1 min-w-0 flex flex-col", p.off && "text-text3")}>
-                      <span className="break-words">{p.name}{isNew && <span data-new className="ml-1.5 px-1 rounded-[2px] bg-accent text-white text-[10px] font-medium align-[1px]">New</span>}</span>
+                      <span className="break-words">{p.name}{isNew && <span data-new className="ml-1.5 px-1 rounded-2 bg-accent text-white text-micro font-medium align-[1px]">New</span>}</span>
                       <small className={cx(muted, "break-words")}>{sub}</small>
                     </span>
                     <Push small primary={isNew} data-copy-review={p.id} isDisabled={p.off} onPress={() => copyText(`l${p.id}`, reviewUrl(p.token ?? ""))}>{copied === `l${p.id}` ? "Copied" : "Copy Link"}</Push>

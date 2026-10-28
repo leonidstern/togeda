@@ -14,7 +14,7 @@ import { cx, fieldClass, Push, Sheet, sheetBody, sheetH2 } from "../../ui/kit";
 import { keyLabel } from "../keys";
 import { useApp } from "./ctx";
 
-const iconButton = "size-[18px] p-0 border-0 rounded-[2px] bg-transparent text-text2 inline-flex items-center justify-center hover:bg-white/8 hover:text-text";
+const iconButton = "size-[18px] p-0 border-0 rounded-2 bg-transparent text-text2 inline-flex items-center justify-center hover:bg-white/6 hover:text-text";
 
 export function ShortcutsButton() {
   const { act } = useApp();

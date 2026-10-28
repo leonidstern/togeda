@@ -30,7 +30,7 @@ export function InfoBar() {
     ? info.text() || (n > 1 ? `${n} clips selected` : "Point at anything to see what it does. Press ? to hide this help.")
     : "";
   return (
-    <footer id="info-bar" className="h-6 flex-none flex items-center gap-4 px-3 bg-toolbar shadow-[inset_0_1px_0_var(--color-seg)] text-[11px] text-text2 min-w-0">
+    <footer id="info-bar" className="h-6 flex-none flex items-center gap-4 px-3 bg-panel shadow-[inset_0_1px_0_var(--color-seg)] text-xs text-text2 min-w-0">
       <span id="info-text" className="flex-1 min-w-0 overflow-hidden whitespace-nowrap">{text}</span>
       <BridgeState />
       <AudioState />

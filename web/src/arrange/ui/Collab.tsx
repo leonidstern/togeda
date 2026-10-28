@@ -18,8 +18,8 @@ import { useApp } from "./ctx";
 import { RecordButton, TakeBar, useRecorder, VoiceNote } from "./VoiceNote";
 import { spoken } from "../voice";
 
-const small = "text-text2 text-[11px]";
-const linkBtn = "border-0 bg-transparent text-accent px-0.5 text-[11px]";
+const small = "text-text2 text-xs";
+const linkBtn = "border-0 bg-transparent text-accent px-0.5 text-xs";
 // Comment boxes grow with their text up to about eight lines (N8), so they
 // need no resize corner, and a scroll bar only past that (Leo 2026-10-27: a
 // one-line Reply box showed both). fieldClass's fixed h-ctl is left out.
@@ -39,7 +39,7 @@ export function CollabBanner() {
   if (!c || !b) return null;
   const signIn = <Push small primary data-signin onPress={() => c.setSignInOpen(true)}>Sign In</Push>;
   return (
-    <div id="collab-banner" className="flex-none flex items-center gap-2.5 px-3 py-1.5 bg-seg border-b border-line text-[12px]">
+    <div id="collab-banner" className="flex-none flex items-center gap-2.5 px-3 py-1.5 bg-seg border-b border-line text-sm">
       {b.kind === "preview" && <>
         <span>{b.text}</span><span className="flex-1" />
         {b.text && c.canRestore() && <Push small primary data-restore-preview onPress={() => { location.href = c.restorePreviewUrl(); }}>Restore This Version</Push>}
@@ -86,7 +86,7 @@ function SignInSheet({ c }: { c: Collab }) {
       <div className={sheetBody}>
         <h2 className={sheetH2}>Sign In</h2>
         <Push data-google onPress={async () => { const e = await signInWithGoogle(); if (e) setMsg(e); }}>Continue with Google</Push>
-        <p className="msg my-3 text-[12px] min-h-4 text-text2" role="status">{msg}</p>
+        <p className="msg my-3 text-sm min-h-4 text-text2" role="status">{msg}</p>
         <div className="foot flex gap-2 justify-end items-center"><Push slot="close">Cancel</Push></div>
       </div>
     </Sheet>
@@ -136,7 +136,7 @@ function PanelHead({ c, title, fill, children }: { c: Collab; title: string; fil
   return (
     <div className={cx("ph flex items-center gap-1.5 pt-2.5 pr-2.5 pb-1.5", fill ? "pl-2.5" : "pl-3")}>
       {/* With a fill, the title takes the Show pop-up's width below, so Find lines up with the person pop-up (Leo 2026-10-28). */}
-      <h2 className={cx("m-0 text-[13px] font-medium", fill ? "w-[86px] flex-none" : null)}>{title}</h2>{fill ?? <span className="flex-1" />}
+      <h2 className={cx("m-0 text-base font-medium", fill ? "w-[86px] flex-none" : null)}>{title}</h2>{fill ?? <span className="flex-1" />}
       {children}
       <Tool data-close aria-label="Close" className="close !text-text2 !min-w-6 !h-6" onPress={() => c.closePanel()}><Icon name="close" /></Tool>
     </div>
@@ -144,7 +144,7 @@ function PanelHead({ c, title, fill, children }: { c: Collab; title: string; fil
 }
 
 const panelBody = "pb flex-1 overflow-auto px-2.5 pt-1.5 pb-4 flex flex-col gap-2";
-const card = "rounded-[2px] bg-head px-[9px] py-2 flex flex-col";
+const card = "rounded-2 bg-panel px-[9px] py-2 flex flex-col";
 
 function Comments({ c }: { c: Collab }) {
   const all = c.threads();
@@ -172,7 +172,7 @@ function Comments({ c }: { c: Collab }) {
               <MenuItem id="read" data-mark-read className={menuItem}>Mark All Read{unread ? ` (${unread} New)` : ""}</MenuItem>
               <Separator className="my-1 border-t border-white/10" />
               <MenuSection>
-                <Header className="px-2 pt-0.5 pb-1 text-[11px] text-text2">Export the {list.length === 1 ? "comment" : `${list.length} comments`} shown</Header>
+                <Header className="px-2 pt-0.5 pb-1 text-xs text-text2">Export the {list.length === 1 ? "comment" : `${list.length} comments`} shown</Header>
                 <MenuItem id="midi" data-export="midi" className={menuItem}>As Markers for Pro Tools, Cubase or Logic (.mid)</MenuItem>
                 <MenuItem id="csv" data-export="csv" className={menuItem}>As a Spreadsheet (.csv)</MenuItem>
               </MenuSection>
@@ -294,7 +294,7 @@ function Draft({ c }: { c: Collab }) {
   );
 }
 
-const tag = "h-4 px-1 rounded-[2px] text-[10px] font-medium leading-4 whitespace-nowrap";
+const tag = "h-4 px-1 rounded-2 text-micro font-medium leading-4 whitespace-nowrap";
 
 function ThreadCard({ c, t, n }: { c: Collab; t: Thread; n: number }) {
   const open = c.openThread === t.id;
@@ -311,7 +311,7 @@ function ThreadCard({ c, t, n }: { c: Collab; t: Thread; n: number }) {
       className={cx(card, "thread gap-1.5", open ? "open shadow-[inset_0_0_0_1px_rgba(255,255,255,0.22)]" : "shadow-[inset_0_0_0_1px_rgba(255,255,255,0.05)]", t.resolved && "resolved opacity-70", fresh.length > 0 && "unread")}
       onClick={(e) => { if (!(e.target as HTMLElement).closest("button, textarea, a, [role=listbox]")) c.toggleThread(t.id); }}>
       <div className={cx("where flex items-center gap-1.5 flex-wrap", small)}>
-        <span className="num min-w-4 h-4 rounded-[2px] bg-ctl text-text grid place-items-center text-[10px] font-medium">{n}</span>
+        <span className="num min-w-4 h-4 rounded-2 bg-ctl text-text grid place-items-center text-micro font-medium">{n}</span>
         <span>{c.whereOf(t.anchor)}{t.review && !c.reviewer ? ` · Review v${t.review.n}` : c.trackName(c.trackOf(t.anchor))}{c.clipGone(t.anchor) && <> · <i>Clip deleted</i></>}</span>
         {fresh.length > 0 && <span className={cx(tag, "new-tag bg-accent text-white")}>New</span>}
         {c.mentionsMe(t) && <span className={cx(tag, "mention-tag bg-ctl text-text")}>Mentions You</span>}
@@ -334,7 +334,7 @@ function ThreadCard({ c, t, n }: { c: Collab; t: Thread; n: number }) {
         </div>
       </> : (t.replies.length > 0 || canResolve) && (
         <div className="foot flex items-center gap-1.5 pl-7">
-          {t.replies.length > 0 && <span className="more text-[11px] text-accent">{t.replies.length} repl{t.replies.length === 1 ? "y" : "ies"}{fresh.some((m) => m !== t) ? ", new" : ""}</span>}
+          {t.replies.length > 0 && <span className="more text-xs text-accent">{t.replies.length} repl{t.replies.length === 1 ? "y" : "ies"}{fresh.some((m) => m !== t) ? ", new" : ""}</span>}
           <span className="flex-1" />
           {canResolve && <Button className={linkBtn} data-resolve={t.id} onPress={() => c.resolve(t.id)}>{t.resolved ? "Reopen" : "Resolve"}</Button>}
         </div>
@@ -378,9 +378,9 @@ function Message({ c, t, m, kind, open }: { c: Collab; t: Thread; m: Thread | Re
             {/* 👍 with who, as their avatar icons (Telegram style, Leo 2026-10-28); names in words when the thread is open. */}
             {c.canComment() && c.inDoc(t)
               ? <Button data-like={key} aria-pressed={liked} aria-label={liked ? "Take back your like" : "Like"} onPress={() => c.like(t.id, m.id)}
-                className={cx("h-5 pl-1.5 pr-1 rounded-[2px] border-0 text-[11px] inline-flex items-center gap-1 ", liked ? "bg-accent/30 text-text" : "bg-ctl text-text2")}>
-                <Icon name="thumb" />{likes.length > 0 && <Faces people={likes.map((id) => ({ name: c.nameOf(id), color: personColor(c.nameOf(id)) }))} size={14} ring={liked ? "#16324d" : "var(--color-ctl)"} />}</Button>
-              : <span data-likes={key} className="h-5 pl-1.5 pr-1 rounded-[2px] bg-ctl inline-flex items-center gap-1 text-text2"><Icon name="thumb" /><Faces people={likes.map((id) => ({ name: c.nameOf(id), color: personColor(c.nameOf(id)) }))} size={14} /></span>}
+                className={cx("h-5 pl-1.5 pr-1 rounded-2 border-0 text-xs inline-flex items-center gap-1 ", liked ? "bg-accent/35 text-text" : "bg-ctl text-text2")}>
+                <Icon name="thumb" />{likes.length > 0 && <Faces people={likes.map((id) => ({ name: c.nameOf(id), color: personColor(c.nameOf(id)) }))} size={14} ring={liked ? "color-mix(in srgb, var(--color-accent) 30%, var(--color-ctl))" : "var(--color-ctl)"} />}</Button>
+              : <span data-likes={key} className="h-5 pl-1.5 pr-1 rounded-2 bg-ctl inline-flex items-center gap-1 text-text2"><Icon name="thumb" /><Faces people={likes.map((id) => ({ name: c.nameOf(id), color: personColor(c.nameOf(id)) }))} size={14} /></span>}
             {open && likes.length > 0 && <span className="who min-w-0">{likes.map((id) => c.nameOf(id)).join(", ")}</span>}
           </div>
         )}
@@ -395,7 +395,7 @@ const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 function withMentions(body: string, names: string[], find = "") {
   const list = [...new Set(names)].filter((n) => n && n !== "Someone").sort((a, b) => b.length - a.length);
   const hits = (text: string, key: number) => !find ? text : text.split(new RegExp(`(${escapeRe(find)})`, "giu")).map((part, i) =>
-    i % 2 ? <mark key={`${key}.${i}`} className="find-hit bg-[#ffd60a]/35 text-text rounded-[1px]">{part}</mark> : part);
+    i % 2 ? <mark key={`${key}.${i}`} className="find-hit bg-yellow/35 text-text rounded-1">{part}</mark> : part);
   if (!list.length) return hits(body, 0);
   const re = new RegExp(`(@(?:${list.map(escapeRe).join("|")}))`, "giu");
   return body.split(re).map((part, i) => i % 2 ? <span key={i} className="mention text-accent">{part}</span> : hits(part, i));
@@ -408,7 +408,7 @@ function History({ c }: { c: Collab }) {
       <PanelHead c={c} title="Version History">
         {c.canEditProject() && <Push small data-save-version onPress={() => c.saveVersion()}>Save Version…</Push>}
       </PanelHead>
-      <Checkbox className="check px-3 pb-1.5 text-text2 text-[12px]" data-named="" isSelected={c.namedOnly} onChange={(on) => c.setNamedOnly(on)}>
+      <Checkbox className="check px-3 pb-1.5 text-text2 text-sm" data-named="" isSelected={c.namedOnly} onChange={(on) => c.setNamedOnly(on)}>
         Named versions only
       </Checkbox>
       <div className={panelBody}>
@@ -457,10 +457,10 @@ export function Pins() {
           const color = personColor(c.nameOf(t.author));
           return [
             // A range: a band on the ruler and a line on the track, from the pin to its end.
-            end !== null && <span key={`${t.id}.span`} className="pin-span absolute top-[23px] h-3 opacity-35 rounded-[1px]" style={{ left: x, width: Math.max(1, x2 - x), background: color }} />,
+            end !== null && <span key={`${t.id}.span`} className="pin-span absolute top-[23px] h-3 opacity-35 rounded-1" style={{ left: x, width: Math.max(1, x2 - x), background: color }} />,
             end !== null && y >= RULER_H && <span key={`${t.id}.line`} className="pin-line absolute h-0.5 -translate-y-1/2 opacity-80" style={{ left: x, top: y, width: Math.max(1, x2 - x), background: color }} />,
             <Tip key={t.id} text={`${c.nameOf(t.author)}: ${spoken(t.body, t.voice).slice(0, 80)}`}><Button data-thread={t.id} aria-label={`Comment ${n} by ${c.nameOf(t.author)}`} onPress={() => c.showThread(t.id)}
-              className={cx("pin absolute top-5 -translate-x-1/2 pointer-events-auto min-w-[18px] h-[18px] px-1 border-0 rounded-[9px_9px_9px_2px] text-ink text-[10px] font-medium shadow-[0_1px_3px_rgba(0,0,0,0.5)]",
+              className={cx("pin absolute top-5 -translate-x-1/2 pointer-events-auto min-w-[18px] h-ctl-xs px-1 border-0 rounded-[9px_9px_9px_2px] text-ink text-micro font-medium shadow-[0_1px_3px_rgba(0,0,0,0.5)]",
                 c.openThread === t.id && "on outline-2 outline-solid outline-white")}
               style={{ left: x, background: color }}>{n}</Button></Tip>,
             y >= RULER_H && <span key={`${t.id}.dot`} className="pin-dot absolute size-1.5 rounded-full -translate-x-1/2 shadow-[0_0_0_1.5px_rgba(0,0,0,0.6)]" style={{ left: x, top: y, background: color }} />,
@@ -476,15 +476,15 @@ export function Pins() {
           const row = track ? rows.find((r) => r.kind === "track" && r.trackId === track) : undefined;
           const y = row ? RULER_H + row.y - v.scrollY + 4 : -1;
           return <>
-            {w > 0 && <span id="draft-span" className="pin-span absolute top-[23px] h-3 bg-accent opacity-40 rounded-[1px]" style={{ left: x, width: w }} />}
+            {w > 0 && <span id="draft-span" className="pin-span absolute top-[23px] h-3 bg-accent opacity-40 rounded-1" style={{ left: x, width: w }} />}
             {w > 0 && y >= RULER_H && <span className="pin-line absolute h-0.5 -translate-y-1/2 bg-accent" style={{ left: x, top: y, width: w }} />}
-            <span id="draft-pin" className="pin absolute top-5 -translate-x-1/2 min-w-[18px] h-[18px] px-1 rounded-[9px_9px_9px_2px] bg-accent text-white text-[11px] font-medium leading-[18px] text-center outline-2 outline-dashed outline-white/70" style={{ left: x }}>+</span>
+            <span id="draft-pin" className="pin absolute top-5 -translate-x-1/2 min-w-[18px] h-ctl-xs px-1 rounded-[9px_9px_9px_2px] bg-accent text-white text-xs font-medium leading-[18px] text-center outline-2 outline-dashed outline-white/70" style={{ left: x }}>+</span>
             {y >= RULER_H && <span className="pin-dot absolute size-1.5 rounded-full -translate-x-1/2 bg-accent shadow-[0_0_0_1.5px_rgba(0,0,0,0.6)]" style={{ left: x, top: y }} />}
           </>;
         })()}
       </div>
       {c.commentMode && (
-        <div id="comment-hint" className="absolute left-1/2 top-12 -translate-x-1/2 flex items-center gap-2.5 bg-[rgba(44,44,46,0.95)] text-text pl-3 pr-1.5 py-1.5 rounded-[2px] text-[12px] shadow-[0_4px_14px_rgba(0,0,0,0.5)] pointer-events-none whitespace-nowrap">
+        <div id="comment-hint" className="absolute left-1/2 top-12 -translate-x-1/2 flex items-center gap-2.5 bg-[rgba(44,44,46,0.95)] text-text pl-3 pr-1.5 py-1.5 rounded-2 text-sm shadow-pop pointer-events-none whitespace-nowrap">
           <span>Click a clip or a spot on the timeline, or drag across a range. Esc cancels.</span>
           <Push small data-song-comment className="pointer-events-auto" onPress={() => c.startSongComment()}>Comment on Whole Song</Push>
         </div>

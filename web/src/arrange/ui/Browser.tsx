@@ -156,7 +156,7 @@ export function Browser() {
     const date = new Date(j.started);
     return [
       { key: k, title: `${date.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })}, ${date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`,
-        sub: `${j.players.length} player${j.players.length === 1 ? "" : "s"} · ${fmtLength(j.frames)}`, icon: "jam" as RowIcon, color: "#0a84ff",
+        sub: `${j.players.length} player${j.players.length === 1 ? "" : "s"} · ${fmtLength(j.frames)}`, icon: "jam" as RowIcon, color: "var(--color-accent)",
         open: o, toggle: () => toggle(k), type: DRAG.jam, data: JSON.stringify(jamDrag(j)) },
       ...(o ? j.players.map((p): Item => ({
         key: `jp:${p.clip}`, title: p.name, len: fmtLength(p.frames), icon: "person", color: personColor(p.name),
@@ -373,18 +373,18 @@ export function Browser() {
       }}>
       <input ref={importer} type="file" accept="audio/*,.wav,.aif,.aiff,.flac,.mp3,.ogg,.m4a" multiple hidden
         onChange={(e) => { browse.importOnly(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
-      <div className="h-ruler flex-none flex items-center px-2.5 bg-head border-b border-line">
-        <label className="flex-1 h-ctl flex items-center gap-1 pl-1.5 pr-1 rounded-[2px] bg-lane text-text3 shadow-[inset_0_0_0_1px_var(--color-seg)] focus-within:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3)]">
+      <div className="h-ruler flex-none flex items-center px-2.5 bg-panel border-b border-line">
+        <label className="flex-1 h-ctl flex items-center gap-1 pl-1.5 pr-1 rounded-2 bg-lane text-text3 shadow-[inset_0_0_0_1px_var(--color-seg)] focus-within:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3)]">
           <Icon name="search" />
           <input id="browser-search" aria-label="Search the browser" placeholder="Search" value={query} spellCheck={false}
-            className="flex-1 min-w-0 border-0 outline-none bg-transparent text-text text-[12px] p-0 placeholder:text-text3"
+            className="flex-1 min-w-0 border-0 outline-none bg-transparent text-text text-sm p-0 placeholder:text-text3"
             onChange={(e) => { setQuery(e.target.value); setSel(null); }}
             onKeyDown={(e) => {
               if (e.key === "Escape") { setQuery(""); (e.target as HTMLInputElement).blur(); }
               if (e.key === "ArrowDown") { e.preventDefault(); document.getElementById("browser-list")?.focus(); if (selectable[0]) choose(selectable[0], true); }
             }} />
           {query && <Button aria-label="Clear search" onPress={() => setQuery("")}
-            className="size-5 flex-none border-0 p-0 rounded-[1px] bg-sel text-ink grid place-items-center">
+            className="size-5 flex-none border-0 p-0 rounded-1 bg-sel text-ink grid place-items-center">
             <Icon name="clear" />
           </Button>}
         </label>
@@ -399,10 +399,10 @@ export function Browser() {
           return (
             <button key={s} data-section={s} aria-current={on || undefined} onClick={() => setSection(s)}
               onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); if (!on) setSection(s); app.act.openMenu(e.clientX, e.clientY, sectionMenu(s)); }}
-              className={cx("h-ctl flex items-center gap-2 px-2 [@media(max-height:760px)]:gap-1.5 [@media(max-height:760px)]:px-1.5 border-0 rounded-[2px] text-left text-[12px]", on ? "bg-ctl text-white font-medium" : "bg-transparent text-text hover:bg-white/5", none && "text-text2")}>
+              className={cx("h-ctl flex items-center gap-2 px-2 [@media(max-height:760px)]:gap-1.5 [@media(max-height:760px)]:px-1.5 border-0 rounded-2 text-left text-sm", on ? "bg-ctl text-white font-medium" : "bg-transparent text-text hover:bg-white/6", none && "text-text2")}>
               {glyph(SECTION_ICONS[s], none ? "var(--color-sel)" : "var(--color-accent)")}
               <span className="lbl flex-1 whitespace-nowrap">{SECTION_NAMES[s]}</span>
-              <span className={cx("text-[11px] whitespace-nowrap", results ? (n ? "font-medium text-text" : "text-text3") : on ? "text-text2" : "text-text3")}>
+              <span className={cx("text-xs whitespace-nowrap", results ? (n ? "font-medium text-text" : "text-text3") : on ? "text-text2" : "text-text3")}>
                 {results ? n ?? 0 : s === "recordings" && sectionCount[s]
                   // Two to a row there is no room for "2 jams · 3 takes": the total stands in.
                   ? <><span className="[@media(max-height:760px)]:hidden">{sectionCount[s]}</span><span className="hidden [@media(max-height:760px)]:inline">{rec.jams.length + rec.takes.length}</span></>
@@ -416,7 +416,7 @@ export function Browser() {
       <nav aria-label="Collections" className="flex-none flex flex-col gap-px px-2 pb-1.5 [@media(max-height:760px)]:grid [@media(max-height:760px)]:grid-cols-2 [@media(max-height:760px)]:gap-x-1 [@media(max-height:760px)]:px-1.5">
         {/* Folds away, so a short window keeps room for the list below. */}
         <button aria-expanded={!collFolded} onClick={() => { const v = collFolded ? "0" : "1"; setCollFold(v); store(COLL_FOLD_KEY, v); }}
-          className="h-6 flex items-center gap-1 px-1 border-0 bg-transparent text-left text-[11px] font-medium text-text3 hover:text-text [@media(max-height:760px)]:col-span-2">
+          className="h-6 flex items-center gap-1 px-1 border-0 bg-transparent text-left text-xs font-medium text-text3 hover:text-text [@media(max-height:760px)]:col-span-2">
           {chevron(!collFolded)}Collections
         </button>
         {!collFolded && COLLECTIONS.map((c, i) => {
@@ -426,10 +426,10 @@ export function Browser() {
             <button key={i} data-collection={i} aria-current={on || undefined} onClick={() => setColl(i)}
               onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); if (!on) setColl(i); app.act.openMenu(e.clientX, e.clientY, collMenu(i)); }}
               onDoubleClick={() => void askRename(i)}
-              className={cx("min-h-ctl py-1 flex items-center gap-2 px-2 [@media(max-height:760px)]:gap-1.5 [@media(max-height:760px)]:px-1.5 border-0 rounded-[2px] text-left text-[12px]", on ? "bg-ctl text-white font-medium" : "bg-transparent text-text hover:bg-white/5")}>
-              <span className="size-4 flex-none grid place-items-center"><span className="size-[9px] rounded-[1px]" style={{ background: c.color }} /></span>
+              className={cx("min-h-ctl py-1 flex items-center gap-2 px-2 [@media(max-height:760px)]:gap-1.5 [@media(max-height:760px)]:px-1.5 border-0 rounded-2 text-left text-sm", on ? "bg-ctl text-white font-medium" : "bg-transparent text-text hover:bg-white/6")}>
+              <span className="size-4 flex-none grid place-items-center"><span className="size-[9px] rounded-1" style={{ background: c.color }} /></span>
               <span className="lbl flex-1 break-words">{collectionName(i)}</span>
-              <span className={cx("text-[11px]", on ? "text-text2" : "text-text3")}>{n || ""}</span>
+              <span className={cx("text-xs", on ? "text-text2" : "text-text3")}>{n || ""}</span>
             </button>
           );
         })}
@@ -437,7 +437,7 @@ export function Browser() {
       <div className="h-px flex-none bg-line" />
 
       <div className="h-9 flex-none flex items-center gap-2 px-3">
-        <span className="flex-1 min-w-0 text-[11px] font-medium text-text2 whitespace-nowrap overflow-hidden text-ellipsis">{head}</span>
+        <span className="flex-1 min-w-0 text-xs font-medium text-text2 whitespace-nowrap overflow-hidden text-ellipsis">{head}</span>
         {!results && here === "project" && (
           <Segs value={unusedOnly ? "unused" : "all"} onChange={(v) => setUnusedOnly(v === "unused")}
             options={[["all", "All"], ["unused", `Unused ${files.filter((f) => !f.clips.length).length}`]]} />
@@ -447,26 +447,26 @@ export function Browser() {
         )}
         {!results && here === "library" && (
           <Button aria-label="Reload library" onPress={browse.loadLibrary} isDisabled={lib.loading}
-            className="lbl h-5 px-2 border-0 rounded-[1px] bg-seg text-text text-[11px] disabled:opacity-40">Reload</Button>
+            className="lbl h-5 px-2 border-0 rounded-1 bg-seg text-text text-xs disabled:opacity-40">Reload</Button>
         )}
         {!results && here === "projects" && (
           <span className="flex gap-1">
             {projects.allowed && (
-              <Button onPress={() => void projects.create()} className="lbl h-5 px-2 border-0 rounded-[1px] bg-seg text-text text-[11px]">New Project</Button>
+              <Button onPress={() => void projects.create()} className="lbl h-5 px-2 border-0 rounded-1 bg-seg text-text text-xs">New Project</Button>
             )}
-            <Button id="sign-out" onPress={() => void projects.signOut()} className="lbl h-5 px-2 border-0 rounded-[1px] bg-seg text-text text-[11px]">Sign Out</Button>
+            <Button id="sign-out" onPress={() => void projects.signOut()} className="lbl h-5 px-2 border-0 rounded-1 bg-seg text-text text-xs">Sign Out</Button>
           </span>
         )}
         {!results && here === "places" && places.canAdd && canEdit() && (
-          <Button onPress={() => void places.add(expand)} className="lbl h-5 px-2 border-0 rounded-[1px] bg-seg text-text text-[11px]">Add Folder…</Button>
+          <Button onPress={() => void places.add(expand)} className="lbl h-5 px-2 border-0 rounded-1 bg-seg text-text text-xs">Add Folder…</Button>
         )}
       </div>
 
       {!results && here === "plugins" && (
         <div className="flex-none px-3 pb-1.5">
           {bridge.state === "ready"
-            ? <span className="flex items-center gap-[7px] text-[11px] text-text2"><span className="size-[7px] rounded-full bg-green" />Togeda Bridge connected · {bridge.plugins.length} plug-ins{bridge.scanning ? ", looking for more…" : ""}</span>
-            : <div className="flex flex-col gap-2 text-[12px]"><BridgeStatus stacked /></div>}
+            ? <span className="flex items-center gap-[7px] text-xs text-text2"><span className="size-[7px] rounded-full bg-green" />Togeda Bridge connected · {bridge.plugins.length} plug-ins{bridge.scanning ? ", looking for more…" : ""}</span>
+            : <div className="flex flex-col gap-2 text-sm"><BridgeStatus stacked /></div>}
         </div>
       )}
 
@@ -476,24 +476,24 @@ export function Browser() {
         {items.length > 0 && (
           <div role="presentation" className="flex-none flex flex-col gap-px" style={{ paddingTop: rows.before, paddingBottom: rows.after }}>
             {items.slice(rows.first, rows.last + 1).map((i) => i.group
-              ? <div key={i.key} role="presentation" className="flex-none h-ctl flex items-center px-2 pt-2.5 pb-1 text-[11px] font-medium text-text3"><span className="flex-1">{i.group}</span>{i.count}</div>
+              ? <div key={i.key} role="presentation" className="flex-none h-ctl flex items-center px-2 pt-2.5 pb-1 text-xs font-medium text-text3"><span className="flex-1">{i.group}</span>{i.count}</div>
               : <Row key={i.key} item={i} selected={i.key === sel} playing={browse.preview.key === i.key}
                   onSelect={() => choose(i)} onAdd={() => open2(i)}
                   onDropFiles={i.dropTo !== undefined && canEdit() ? (fs, hash) => { setDropping(false); if (fs.length) browse.importOnly(fs, i.dropTo); else if (hash) fileTo([hash], i.dropTo!); } : undefined}
                   onMenu={(x, y) => { setSel(i.key); if (i.hash) browse.prepareOut(i.hash); rowMenu(i, x, y); }} />)}
           </div>
         )}
-        {!items.length && empty && <p className="m-0 px-2 py-2 text-[11px] leading-[1.4] text-text3">{empty}</p>}
+        {!items.length && empty && <p className="m-0 px-2 py-2 text-xs leading-[1.4] text-text3">{empty}</p>}
         {!results && here === "project" && canEdit() && (
           <Button id="new-folder" onPress={() => void newFolder()}
-            className="h-ctl flex-none flex items-center gap-2 pl-2 border-0 rounded-[2px] bg-transparent text-text2 text-[12px] text-left hover:bg-white/5">
+            className="h-ctl flex-none flex items-center gap-2 pl-2 border-0 rounded-2 bg-transparent text-text2 text-sm text-left hover:bg-white/6">
             <Icon name="plus" />New Folder…
           </Button>
         )}
         {!results && here === "project" && canEdit() && model.clips().length === 0 && <div className="px-1 py-1"><Push id="demo" wide onPress={app.act.loadDemo}>Load Demo Song</Push></div>}
         {!results && here === "places" && !places.available && <PlacesUnsupported />}
         <span className="flex-1" />
-        {hint && <p className="m-0 px-1 py-2 text-[11px] leading-[1.4] text-text3">{hint}</p>}
+        {hint && <p className="m-0 px-1 py-2 text-xs leading-[1.4] text-text3">{hint}</p>}
       </div>
 
       <PreviewBar current={current} />
@@ -550,10 +550,10 @@ function useRows(list: React.RefObject<HTMLDivElement | null>, items: Item[]) {
 
 function Segs({ value, onChange, options }: { value: string; onChange: (v: string) => void; options: [string, string][] }) {
   return (
-    <div role="group" className="flex gap-0.5 p-0.5 rounded-[2px] bg-seg">
+    <div role="group" className="flex gap-0.5 p-0.5 rounded-2 bg-seg">
       {options.map(([v, label]) => (
         <button key={v} aria-pressed={value === v} onClick={() => onChange(v)}
-          className={cx("lbl h-5 px-2 border-0 rounded-[1px] text-[11px] font-medium whitespace-nowrap", value === v ? "bg-sel text-white shadow-[0_1px_1px_rgba(0,0,0,0.3)]" : "bg-transparent text-text")}>{label}</button>
+          className={cx("lbl h-5 px-2 border-0 rounded-1 text-xs font-medium whitespace-nowrap", value === v ? "bg-sel text-white shadow-seg" : "bg-transparent text-text")}>{label}</button>
       ))}
     </div>
   );
@@ -575,8 +575,8 @@ function Row({ item: i, selected, playing, onSelect, onAdd, onMenu, onDropFiles 
       data-info={[i.title, i.sub, i.len].filter(Boolean).join(" · ") + (i.go ? ". Click to open this project."
         : i.toggle && !i.type ? ". Click the arrow to open or close it."
         : i.type ? ". Drag it onto a track, or double-click to add it to the selected track." : "")}
-      className={cx("flex-none flex items-center gap-2 rounded-[2px] pr-2 cursor-default select-none", tall ? "h-10" : "h-ctl",
-        i.indent ? "pl-[30px]" : i.toggle ? "pl-1" : "pl-2", selected ? "bg-accent text-white" : "hover:bg-white/5",
+      className={cx("flex-none flex items-center gap-2 rounded-2 pr-2 cursor-default select-none", tall ? "h-10" : "h-ctl",
+        i.indent ? "pl-[30px]" : i.toggle ? "pl-1" : "pl-2", selected ? "bg-accent text-white" : "hover:bg-white/6",
         over && i.dropTo !== null && "shadow-[inset_0_0_0_1px_var(--color-accent)]")}
       onClick={onSelect} onDoubleClick={onAdd}
       onDragOver={(e) => { if (!takes(e)) return; e.preventDefault(); e.stopPropagation(); if (i.dropTo !== null) setOver(true); }}
@@ -604,19 +604,19 @@ function Row({ item: i, selected, playing, onSelect, onAdd, onMenu, onDropFiles 
           className={cx("size-4 flex-none border-0 p-0 bg-transparent grid place-items-center", selected ? "text-white" : "text-text2")}>{chevron(!!i.open)}</button>
       )}
       {i.icon === "person"
-        ? <span className="size-[18px] flex-none rounded-full grid place-items-center text-[10px] font-medium text-ink" style={{ background: i.color }}>{(i.initial?.[0] ?? "?").toUpperCase()}</span>
-        : i.icon ? glyph(i.icon, selected ? "#ffffff" : i.color ?? "var(--color-accent)") : null}
+        ? <span className="size-[18px] flex-none rounded-full grid place-items-center text-micro font-medium text-ink" style={{ background: i.color }}>{(i.initial?.[0] ?? "?").toUpperCase()}</span>
+        : i.icon ? glyph(i.icon, selected ? "var(--color-white)" : i.color ?? "var(--color-accent)") : null}
       <span className="flex-1 min-w-0 flex flex-col gap-px">
-        <span className={cx("text-[12px] whitespace-nowrap overflow-hidden text-ellipsis", !selected && i.dim && "text-text2", i.toggle && !i.indent && !i.icon && "font-medium")}>
+        <span className={cx("text-sm whitespace-nowrap overflow-hidden text-ellipsis", !selected && i.dim && "text-text2", i.toggle && !i.indent && !i.icon && "font-medium")}>
           {playing && <span className="sr-only">Playing: </span>}{i.title}
         </span>
-        {i.sub && <span className={cx("text-[11px] whitespace-nowrap overflow-hidden text-ellipsis", selected ? "text-white/85" : "text-text3")}>{i.sub}</span>}
+        {i.sub && <span className={cx("text-xs whitespace-nowrap overflow-hidden text-ellipsis", selected ? "text-white/85" : "text-text3")}>{i.sub}</span>}
       </span>
       {playing && <Icon name="bars" />}
       {i.plugin && <CollectionDots p={i.plugin} />}
-      {i.count && <span className={cx("text-[11px]", selected ? "text-white/85" : "text-text3")}>{i.count}</span>}
-      {i.tag && <span className={cx("text-[10px] font-medium px-[5px] py-px rounded-[1px]", selected ? "text-white shadow-[inset_0_0_0_1px_rgba(255,255,255,0.6)]" : "text-text2 shadow-[inset_0_0_0_1px_var(--color-ctl)]")}>{i.tag}</span>}
-      {i.len && <span className={cx("text-[11px] tabular-nums", selected ? "text-white/85" : "text-text3")}>{i.len}</span>}
+      {i.count && <span className={cx("text-xs", selected ? "text-white/85" : "text-text3")}>{i.count}</span>}
+      {i.tag && <span className={cx("text-micro font-medium px-[5px] py-px rounded-1", selected ? "text-white shadow-[inset_0_0_0_1px_rgba(255,255,255,0.6)]" : "text-text2 shadow-[inset_0_0_0_1px_var(--color-ctl)]")}>{i.tag}</span>}
+      {i.len && <span className={cx("text-xs tabular-nums", selected ? "text-white/85" : "text-text3")}>{i.len}</span>}
     </div>
   );
 }
@@ -651,7 +651,7 @@ function PreviewBar({ current }: { current: Item | null }) {
   const target = current?.type && current.type !== DRAG.plugin && current.data ? current : null;
   const playing = !!p.key;
   return (
-    <div className="h-11 flex-none flex items-center gap-2 px-2.5 bg-head border-t border-line"
+    <div className="h-11 flex-none flex items-center gap-2 px-2.5 bg-panel border-t border-line"
       onContextMenu={(e) => {
         e.preventDefault(); e.stopPropagation();
         act.openMenu(e.clientX, e.clientY, [
@@ -663,22 +663,22 @@ function PreviewBar({ current }: { current: Item | null }) {
       }}>
       <button aria-label="Preview on click" aria-pressed={on} onClick={() => browse.setPreviewOn(!on)}
         data-info={on ? "Preview on click is on" : "Preview on click is off"}
-        className={cx("size-ctl flex-none border-0 rounded-[2px] grid place-items-center", on ? "bg-accent/20 text-accent" : "bg-transparent text-text2 hover:bg-white/5")}>
+        className={cx("size-ctl flex-none border-0 rounded-2 grid place-items-center", on ? "bg-accent/15 text-accent" : "bg-transparent text-text2 hover:bg-white/6")}>
         <Icon name="headphones" />
       </button>
       <button aria-label={playing ? "Stop preview" : "Play preview"} disabled={!playing && !target}
         onClick={() => { if (playing) browse.preview.stop(); else if (target) browse.play(target.key, target.type!, target.data!, target.title); }}
-        className="size-ctl flex-none border-0 rounded-[2px] bg-seg text-text grid place-items-center disabled:opacity-40">
+        className="size-ctl flex-none border-0 rounded-2 bg-seg text-text grid place-items-center disabled:opacity-40">
         {playing
           ? <Icon name="stopSm" />
           : <Icon name="playSm" />}
       </button>
       <div className="flex-1 min-w-0 flex flex-col gap-[3px]">
-        <span className="text-[11px] whitespace-nowrap overflow-hidden text-ellipsis">
+        <span className="text-xs whitespace-nowrap overflow-hidden text-ellipsis">
           {playing ? p.title : target?.title ?? (on ? "Click a file to hear it" : "Preview is off")}
           {playing && p.onBeat && <span className="text-text3"> · on the beat</span>}
         </span>
-        <div className="h-[3px] rounded-[1px] bg-seg overflow-hidden" aria-hidden="true">
+        <div className="h-[3px] rounded-1 bg-seg overflow-hidden" aria-hidden="true">
           <div className="h-full bg-text" style={{ width: `${p.progress() * 100}%` }} />
         </div>
       </div>
@@ -782,8 +782,8 @@ function useProjects(current: string) {
 
 function PlacesUnsupported() {
   return (
-    <div className="flex flex-col gap-2 px-2 py-2 text-[12px]">
-      <p className="m-0 text-[11px] leading-[1.4] text-text3">
+    <div className="flex flex-col gap-2 px-2 py-2 text-sm">
+      <p className="m-0 text-xs leading-[1.4] text-text3">
         This browser can’t open folders on your computer. Connect Togeda Bridge and add folders there, or use Chrome or Edge. You can still drag files from Finder or Explorer onto a track or this panel.
       </p>
       <BridgeStatus stacked />
