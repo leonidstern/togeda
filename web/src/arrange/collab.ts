@@ -26,7 +26,7 @@ import { signal } from "../ui/store";
 import { onBeforeReload } from "../update";
 import type { Row, View } from "./canvas";
 import { Model } from "./model";
-import { keyLabel } from "./keys";
+import { keyLabel, matches } from "./keys";
 import type { MediaPipeline } from "../media";
 import { sha256, spoken, type Take, type Voice } from "./voice";
 
@@ -67,6 +67,8 @@ export type CollabHooks = {
   /** Panels re-render. */
   changed: () => void;
   toast: (text: string) => void;
+  /** Add Comment's key in the key set in use: C, or Shift+C with Logic keys. */
+  commentKey: () => string;
 };
 
 export type Here = {
@@ -610,8 +612,9 @@ export async function mountCollab(h: CollabHooks) {
     const t = ev.target as HTMLElement;
     if (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.closest("[role=dialog]")) return;
     if (ev.altKey && ev.code === "KeyH") { ev.preventDefault(); c.togglePanel("history"); return; }
-    if (!ev.metaKey && !ev.ctrlKey && !ev.altKey && ev.key.toLowerCase() === "c" && c.canComment()) { ev.preventDefault(); c.setCommentMode(!c.commentMode); return; }
-    if (ev.key === "Escape" && c.commentMode) c.setCommentMode(false);
+    // By physical key, as all the shortcuts are: C also works on a Cyrillic or Greek layout.
+    if (matches(ev, h.commentKey()) && c.canComment()) { ev.preventDefault(); c.setCommentMode(!c.commentMode); return; }
+    // Esc leaves comment mode in main.tsx's key handler, so it doesn't drop the clip selection too.
   });
 
   // ---------- History (section 11) ----------

@@ -135,6 +135,9 @@ jobs:
       - name: Export tail ends where the printed plug-ins fall silent
         run: node scripts/ringout-test.mjs
         working-directory: web
+      - name: Keyboard shortcuts (no clashes, Mac Control, keypad, labels)
+        run: node scripts/keys-test.mjs
+        working-directory: web
       - run: pnpm install --frozen-lockfile
         working-directory: edge/media
       - run: pnpm typecheck

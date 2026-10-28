@@ -169,7 +169,7 @@ const at = await page.evaluate((id) => {
 }, clip0.id);
 const canvasBox = await page.locator("#canvas").boundingBox();
 await page.mouse.click(canvasBox.x + at.x, canvasBox.y + at.y);
-if (!(await page.$("#clip-editor"))) await page.keyboard.press("Shift+Tab");
+if (!(await page.$("#clip-editor"))) await page.keyboard.press("Alt+Shift+KeyD");
 await page.waitForSelector("#clip-editor", { timeout: 5000 });
 // The editor's geometry (ClipEditor.tsx): the clip plus a tenth of it on either side.
 const ed = await page.locator("#clip-editor").boundingBox();
@@ -311,7 +311,7 @@ const live = await page.evaluate(async () => {
   });
   let b = await band();
   ok("a 40 s song comes in unwarped, with a note saying how to warp it", !b.warp && /own speed/.test(toastText ?? ""), `${JSON.stringify(b.warp)} · ${toastText}`);
-  if (!(await p2.$("#clip-warp"))) await p2.keyboard.press("Shift+Tab");
+  if (!(await p2.$("#clip-warp"))) await p2.keyboard.press("Alt+Shift+KeyD");
   ok("the Clip View offers Warp in full text", await p2.locator("#warp-offer").isVisible().catch(() => false));
   const t1 = Date.now();
   await p2.click("#clip-warp");

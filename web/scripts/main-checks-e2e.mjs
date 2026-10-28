@@ -74,7 +74,7 @@ const jump = await page.evaluate(() => ({ at: __arrange.st.stopTick, want: __arr
 ok("key 2 jumps to the second section", jump.want !== undefined && jump.at === jump.want, JSON.stringify(jump));
 
 // The Session View's Main strip has the same checks.
-await page.keyboard.press("Tab");
+await page.keyboard.press("Control+Equal"); // Pro Tools' Mix / Edit key
 await page.waitForSelector("[data-mono]:visible", { timeout: 5000 }).catch(() => {});
 const strip = await page.locator("[data-loudness]:visible").count();
 ok("Session View's Main strip shows Mono, Bypass and loudness", strip > 0 && (await page.locator("[data-bypass-all]:visible").count()) > 0);

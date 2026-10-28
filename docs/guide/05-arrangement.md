@@ -94,11 +94,15 @@ with the song. Comments stay where they were.
 
 ### Going to the next hit
 
-**Option+→** moves the playhead to the next hit in the selected track's audio
+**Tab** moves the playhead to the next hit in the selected track's audio
 (a drum hit, the start of a note or word) or the next clip edge, and
-**Option+←** to the one before, like Tab to Transients in Pro Tools. Add
-**Shift** to select from the playhead up to the hit, or to extend a range to
-it. With a range, it looks at the range's tracks. To split right on a hit,
+**Option+Tab** to the one before, as Tab to Transients does in Pro Tools.
+(With [Live keys](11-shortcuts.md#key-sets-pro-tools-live-logic-cubase-studio-one-or-reaper), Tab switches views
+and the Option+arrow keys below go to the hits. With Logic keys,
+**Control+.** and **Control+,** go to the next and previous hit, as in Logic.)
+**Option+→** and **Option+←** do the same (on Windows, **Alt+←** is the one
+before). Add **Shift** to select from the playhead up to the hit, or to
+extend a range to it. With a range, it looks at the range's tracks. To split right on a hit,
 select up to it, then press **Cmd+E**.
 
 ### Crossfades
@@ -111,7 +115,14 @@ doesn't click: the clip before fades out while the next fades in. Use
   ends right at the edit, so a drum hit or word that starts there plays in
   full. This is Batch Fades in Pro Tools. With one clip selected, both of its
   edges get one.
-- **With a range** over an edit, the crossfade covers the range.
+- **With a range** over an edit, the crossfade covers the range. A range
+  with no edit in it fades in the clips that start inside it and fades out
+  the clips that end inside it.
+
+**F** does the same as **Cmd+F**. **D** fades a clip in from its start to the
+playhead, and **G** fades it out from the playhead to its end (with a range,
+up to its end and from its start). These are the Pro Tools keys for Fade
+from Start and Fade to End.
 
 ![A crossfade across an edit on Bass](images/crossfade.png)
 
@@ -121,7 +132,8 @@ only as far as those clips have more audio. Between two different sounds it
 is equal power. At a cut in one recording, where both sides are the same
 sound, it is equal gain, so the level stays even. To extend it past the edit,
 drag the square at the top of the second clip. **Remove Crossfades** in the
-right-click menu takes the crossfades off the selected clips' edits. Every
+right-click menu (**Cmd+Option+Delete**) takes the crossfades off the
+selected clips' edits. Every
 other clip edge already gets a short fade so it doesn't click.
 
 ## Clip gain
@@ -136,6 +148,8 @@ even out a part before any plug-in, for example a loud word in a vocal.
   first and last points' levels before and after them.
 - **Double-click** a point, or **Option**-click it, to remove it. Right-click
   for **Add Gain Point** and **Remove All Gain Points**.
+- **Control+Shift+↑** and **Control+Shift+↓** (Windows: **Ctrl+Shift+↑** and
+  **↓**) raise or lower the selected clips' gain by 1 dB, as in Pro Tools.
 
 A clip with points shows its line on the timeline too, and its waveform
 follows it. The points stay on the same sound when you trim, split or copy the

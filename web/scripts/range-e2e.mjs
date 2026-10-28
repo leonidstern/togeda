@@ -164,11 +164,11 @@ await page.keyboard.press(`${mod}+z`);
 await page.evaluate((t) => { __arrange.st.selectedTrack = t; __arrange.locate(0); }, ids.Drums);
 let hit = 0;
 for (let i = 0; i < 20 && !hit; i++) {
-  await page.keyboard.press("Alt+ArrowRight");
+  await page.keyboard.press("Tab");
   await sleep(150);
   hit = await page.evaluate(() => __arrange.st.stopTick);
 }
-ok("Option+→ moves the playhead to the next hit", hit > 0 && hit < bar, `${hit} (a bar is ${bar})`);
+ok("Tab moves the playhead to the next hit", hit > 0 && hit < bar, `${hit} (a bar is ${bar})`);
 await page.keyboard.press("Shift+Alt+ArrowRight");
 r = await range();
 ok("Shift+Option+→ selects from there to the hit after it", r && r.s === hit && r.e > hit && r.tracks.join() === ids.Drums, JSON.stringify(r));

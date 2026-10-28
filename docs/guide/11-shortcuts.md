@@ -1,20 +1,100 @@
 # Keyboard shortcuts
 
 Every shortcut in Togeda, by area. Press **Cmd+/** in a project to see this
-list in the app. On Windows, read **Ctrl** for **Cmd** and **Alt** for
-**Option**.
+list in the app, written for your computer. On Windows, read **Ctrl** for
+**Cmd** and **Alt** for **Option**. **Control** means the Control key on a Mac,
+which is its own key, as in Pro Tools.
+
+Togeda's keys follow **Pro Tools** first: Tab to the next hit, **Cmd+=**
+between the timeline and the mixer, **Cmd+]** and **Cmd+[** to zoom, and the
+keypad as Pro Tools' Transport keypad. Where Pro Tools has no key, or the
+browser keeps it (Cmd+H, Cmd+T, Cmd+Shift+N), Togeda uses **Live**'s.
+
+## Key sets: Pro Tools, Live, Logic, Cubase, Studio One or REAPER
+
+Coming from another DAW? Open the shortcut list (**Cmd+/**) and pick your DAW
+next to **Keys**. Togeda remembers the choice in your
+account, so it follows you to any browser. The tables further down are the
+Pro Tools keys; with Live or Logic keys these change and everything else
+stays the same (Cubase, Studio One and REAPER are listed after this table):
+
+| Action | Pro Tools keys | Live keys | Logic keys |
+|---|---|---|---|
+| Arrangement or Session View | Cmd+= | Tab | Option+V or X |
+| Clip View or Track View | Option+Shift+D | Shift+Tab | Option+Shift+D |
+| Show or Hide Detail View | Option+D | Option+D | E or Option+D |
+| Play / Stop | Space or Keypad 0 | Space or Keypad 0 | Space, Keypad Enter or Keypad 0 |
+| Back / Forward One Bar | , / . or Keypad 1 / 2 | , / . or Keypad 1 / 2 | , / . |
+| Go to Section 1 to 9 | 1 to 9 | 1 to 9 | 1 to 9 or Keypad 1 to 9 |
+| Add Section at Playhead | Keypad Enter | Keypad Enter | Option+' |
+| Loop Selection / Loop On or Off | Cmd+Shift+L, L or Keypad 4 | Cmd+L, L or Keypad 4 | C, U or Cmd+U |
+| Show or Hide Takes | U | U | Option+F |
+| Add Comment | C | C | Shift+C |
+| Go to Next or Previous Hit | Tab / Option+Tab, or Option+→ / Option+← | Option+→ / Option+← | Control+. / Control+, (Windows: Ctrl+. / Ctrl+,) |
+| Select to Next or Previous Hit | Shift+Tab / Shift+Option+Tab, or Shift+Option+→ / Shift+Option+← | Shift+Option+→ / Shift+Option+← | Shift+Option+→ / Shift+Option+← |
+| Move Left or Right by Grid | ← → or Keypad − + | ← → or Keypad − + | Option+← / Option+→ |
+| Select Previous or Next Clip | none | none | ← / → |
+| Crossfade | Cmd+F, F or Cmd+Option+F | Cmd+Option+F, Cmd+F or F | Control+Option+X or Cmd+Option+F (Windows: Ctrl+Alt+X) |
+| Fade In / Fade Out to the playhead | D / G | D / G | none |
+| Insert Silence | Cmd+Shift+E or Cmd+I | Cmd+I | Control+Cmd+I or Cmd+I |
+| Delete Time | Cmd+Shift+Delete | Cmd+Shift+Delete | Control+Cmd+X or Cmd+Shift+Delete |
+| Delete | Delete or Cmd+B | Delete or Cmd+B | Delete |
+| Solo Selected Track | Shift+S or S | S or Shift+S | S |
+| Mute Selected Track | Shift+M, M or 0 | 0, M or Shift+M | M |
+| New Audio Track | Cmd+Option+T | Cmd+Option+T | Cmd+Option+A |
+| Taller / Shorter Tracks | Option+= / Option+- | Option+= / Option+- | Cmd+↓ / Cmd+↑, or Option+= / Option+- |
+| Zoom In / Out | Cmd+] / Cmd+[, or = / - | Cmd+= / Cmd+-, or = / - | Cmd+→ / Cmd+←, or = / - |
+| Zoom to Selection | Control+Cmd+] or Z | Z | Z, and Z again zooms back |
+| Zoom Back | X | X | Z |
+| Zoom Toggle (Mac) | Control+E | none | Z |
+| Fit Song in Window | Control+Cmd+[ or W | W | W |
+| Show or Hide Picture Window | Cmd+9 or Option+V | Cmd+9 or Option+V | Cmd+9 |
+| Export… | Cmd+Option+B | Cmd+Shift+E | Cmd+B |
+| Keyboard Shortcuts | Cmd+/ | Cmd+/ | Cmd+/ or Option+K |
+
+With **Cubase** keys: Space, Keypad Enter or Keypad 0 plays; Keypad − / +
+go back or forward a bar; P or Keypad / loops the selection; **Insert** (or
+Shift+M) adds a section; 1 to 9 or Shift+1 to 9 go to sections; Option+X
+splits; Cmd+K also duplicates; X crossfades; Shift+Delete deletes time;
+Option+N / Option+B go to the next and previous hit; F3 switches Arrangement
+and Session; Cmd+Option+E shows the Detail View; H / G zoom in and out;
+Option+S zooms to the selection; Shift+F fits the song; J turns Snap on or off;
+S and M solo and mute.
+
+With **Studio One** keys: Keypad − / + go back or forward a bar; P or Keypad /
+loops the selection; Option+X splits; D duplicates; G heals; X crossfades;
+T adds a track; F3 switches Arrangement and Session; F2 shows the Detail View;
+E / W zoom in and out; Shift+S zooms to the selection, Z toggles zoom and
+Option+Z fits the song; N turns Snap on or off; Cmd+E exports; Cmd+Y also
+redoes; S and M solo and mute.
+
+With **REAPER** keys: Space or Return plays; Home or W goes to the start; R
+loops; M or Keypad Enter adds a section; S splits; X crossfades; Tab and
+Shift+Tab go to the next and previous hit; Page Up / Page Down make tracks
+taller or shorter; Cmd+Page Up zooms to the selection and Shift+Page Down fits
+the song; Cmd+Option+R exports; ? shows this list; Shift+S and Shift+M solo and
+mute. On Windows, Ctrl+M switches Arrangement and Session.
+
+Some keys from other DAWs can't work in a browser: Cmd+T (Split in Logic,
+Insert Track in REAPER) opens a new tab, Cmd+R (Repeat in Logic, Record in
+REAPER), Cmd+Shift+R (Export in Live) and F5 (Browser in Studio One) reload the
+page, Cmd+M (Mixer in REAPER on a Mac) minimizes the window, and on Windows
+Ctrl+Page Up / Page Down switch tabs. Togeda keeps Cmd+E for Split and Cmd+D for
+Duplicate in every set where the DAW's own key can't be used.
 
 ## Transport
 
 | Action | Keys |
 |---|---|
-| Play / Stop | Space |
+| Play / Stop | Space or Keypad 0 |
 | Go to Start | Return or Home, or click Stop twice |
-| Back One Bar | , |
-| Forward One Bar | . |
+| Go to End | Option+Return or End (Windows: Ctrl+Enter or End) |
+| Back One Bar | , or Keypad 1 |
+| Forward One Bar | . or Keypad 2 |
 | Go to Section 1 to 9 | 1 to 9 |
-| Loop Selection / Loop On or Off | L |
-| Go to Timecode (with a picture track) | Option+G |
+| Add Section at Playhead | Keypad Enter |
+| Loop Selection / Loop On or Off | Cmd+Shift+L, L or Keypad 4 |
+| Go to Timecode (with a picture track) | Option+G or / |
 | Back or Forward One Frame, or move selected clips one frame (with a picture track) | Shift+, Shift+. |
 
 ## Edit
@@ -22,22 +102,26 @@ list in the app. On Windows, read **Ctrl** for **Cmd** and **Alt** for
 | Action | Keys |
 |---|---|
 | Undo | Cmd+Z |
-| Redo | Cmd+Shift+Z |
+| Redo | Cmd+Shift+Z (Windows: also Ctrl+Y) |
 | Cut, Copy, Paste at Playhead | Cmd+X, Cmd+C, Cmd+V |
 | Duplicate | Cmd+D |
-| Split at Playhead or Selection Edges | Cmd+E |
-| Heal (join split pieces) | Cmd+J |
-| Crossfade the edits in the selection or range | Cmd+F |
+| Split at Playhead or Selection Edges (Separate) | Cmd+E |
+| Heal (join split pieces) | Cmd+J (Windows: also Ctrl+H) |
+| Crossfade the edits in the selection or range | Cmd+F, F or Cmd+Option+F |
+| Fade In from the clip's start to the playhead | D |
+| Fade Out from the playhead to the clip's end | G |
+| Remove Crossfades | Cmd+Option+Delete |
+| Clip Gain Up or Down 1 dB | Control+Shift+↑ / ↓ (Windows: Ctrl+Shift+↑ / ↓) |
 | Delete Time (whole song) | Cmd+Shift+Delete |
-| Insert Silence (whole song) | Cmd+I |
+| Insert Silence (whole song) | Cmd+Shift+E or Cmd+I |
 | Render with Plug-in… | Option+R |
-| Delete (clips, automation points, or selected plug-ins) | Delete |
+| Delete (clips, automation points, or selected plug-ins) | Delete or Cmd+B |
 | Select All Clips | Cmd+A |
 | Deselect | Esc |
-| Move Left or Right by Grid | ← → |
+| Move Left or Right by Grid | ← → or Keypad − + |
 | Spot Clip to Timecode | Option+P |
-| Go to Next or Previous Hit | Option+→ / Option+← |
-| Select to Next or Previous Hit | Shift+Option+→ / Shift+Option+← |
+| Go to Next or Previous Hit | Tab / Option+Tab, or Option+→ / Option+← (Windows: Tab / Alt+←) |
+| Select to Next or Previous Hit | Shift+Tab / Shift+Option+Tab, or Shift+Option+→ / Shift+Option+← |
 
 ## Tracks
 
@@ -46,7 +130,8 @@ list in the app. On Windows, read **Ctrl** for **Cmd** and **Alt** for
 | New Audio Track | Cmd+Option+T |
 | New Return Track | Cmd+Option+R |
 | Select Track Above or Below | ↑ ↓ |
-| Solo Selected Track | S |
+| Solo Selected Track | Shift+S or S |
+| Mute Selected Track | Shift+M, M or 0 |
 | Show or Hide Takes | U |
 | Group Plug-ins into a rack | Cmd+G |
 | Ungroup Plug-ins | Cmd+Shift+G |
@@ -55,23 +140,30 @@ list in the app. On Windows, read **Ctrl** for **Cmd** and **Alt** for
 
 | Action | Keys |
 |---|---|
-| Arrangement or Session View | Tab |
-| Clip View or Track View | Shift+Tab |
+| Arrangement or Session View (the mixer) | Cmd+= (Live keys: Tab) |
+| Clip View or Track View | Option+Shift+D |
 | Show or Hide Detail View | Option+D |
 | MIDI Map Mode | Option+M |
 | Show or Hide Automation | A |
-| Show or Hide Picture Window | Option+V |
-| Zoom In / Out | Cmd+= / Cmd+-, or = / - |
-| Zoom to Selection, Zoom Back | Z, X |
-| Fit Song in Window | W |
+| Show or Hide Picture Window | Cmd+9 or Option+V |
+| Zoom In / Out | Cmd+] / Cmd+[, or = / - |
+| Zoom to Selection | Control+Cmd+] or Z (Windows: Z) |
+| Zoom Back | X |
+| Zoom Toggle (Mac) | Control+E |
+| Fit Song in Window | Control+Cmd+[ or W (Windows: W) |
+| Fit Tracks in Window | H |
 | Taller / Shorter Tracks | Option+= / Option+- |
 | Narrow Grid / Widen Grid | Option+1 / Option+2 |
 | Snap On or Off | Option+4 |
-| Export… | Cmd+Shift+E |
+| Export… | Cmd+Option+B |
 | Add Comment (click a spot, or drag for a range) | C |
 | Version History | Option+H |
 | Show or Hide Info Bar Help | ? |
 | Keyboard Shortcuts | Cmd+/ |
+
+In the Session View, the arrows move between slots, **Return** launches the
+selected slot or scene, **Delete** removes the selected clips and **Esc**
+deselects.
 
 ## Mouse
 
