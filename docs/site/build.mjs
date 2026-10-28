@@ -51,7 +51,7 @@ function inline(s) {
 function render(md) {
   const lines = md.split("\n");
   const html = [];
-  let title = "";
+  let title = "", heading = "";
   for (let i = 0; i < lines.length; ) {
     const line = lines[i];
     if (!line.trim()) { i++; continue; }
@@ -59,6 +59,7 @@ function render(md) {
     if (h) {
       const n = h[1].length, text = inline(h[2]);
       if (n === 1) title = h[2];
+      heading = h[2].toLowerCase();
       html.push(n === 1 ? `<h1>${text}</h1>` : `<h${n} id="${anchor(h[2])}">${text}</h${n}>`);
       i++; continue;
     }
@@ -88,12 +89,16 @@ function render(md) {
     const one = inline(para);
     // A picture opens full size when tapped: on a phone the app's screenshots are too small to read in the page.
     const pic = one.match(/^<img src="([^"]+)" alt="([^"]*)"[^>]*>$/);
-    html.push(pic ? `<figure><a href="${pic[1]}">${one}</a>${pic[2] ? `<figcaption>${pic[2]}</figcaption>` : ""}</figure>` : `<p>${one}</p>`);
+    // The caption is the picture's alt text, left out when it only repeats the heading above it.
+    const caption = pic && pic[2] && pic[2].toLowerCase() !== heading ? `<figcaption>${pic[2]}</figcaption>` : "";
+    html.push(pic ? `<figure><a href="${pic[1]}">${one}</a>${caption}</figure>` : `<p>${one}</p>`);
   }
   return { title, body: html.join("\n") };
 }
 
 const pages = files.map((f) => ({ file: f, slug: slug(f), ...render(readFileSync(join(guide, f), "utf8")) }));
+// The name above already says "Togeda guide", so the Overview page is headed by its name in the page list.
+for (const p of pages) if (p.file === "README.md") p.body = p.body.replace(/^<h1>.*?<\/h1>/, "<h1>Overview</h1>");
 const nav = (cur) => pages.map((p) => `<a href="${p.slug}"${p === cur ? ' aria-current="page"' : ""}>${p.file === "README.md" ? "Overview" : esc(p.title)}</a>`).join("");
 
 rmSync(out, { recursive: true, force: true });

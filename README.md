@@ -8,8 +8,8 @@ small app for Mac and Windows.
 
 - App: https://studio.togeda.app
 - User guide: https://togeda.app/docs (source in [docs/guide](docs/guide/README.md))
-- Togeda Bridge: [Mac](https://togeda-bridge.pages.dev/Togeda-Bridge-macos.zip),
-  [Windows](https://togeda-bridge.pages.dev/Togeda-Bridge-windows.zip)
+- Togeda Bridge: [Mac](https://bridge.togeda.app/Togeda-Bridge-macos.zip),
+  [Windows](https://bridge.togeda.app/Togeda-Bridge-windows.zip)
 
 ![Togeda](docs/guide/images/arrangement.png)
 

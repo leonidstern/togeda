@@ -2,13 +2,15 @@
 // 2026-10-27): on the left what the pointer is over or the drag in progress,
 // in full words; on the right sync, audio and Togeda Bridge state, then the
 // Arrangement | Session switch (Cmd+=). "?" hides
-// the left side's hover words.
+// the left side's hover words. Send Feedback and Keyboard Shortcuts as
+// icons (./Feedback.tsx).
 
 import { useEffect } from "react";
 import { cx } from "../../ui/kit";
 import { useSignal } from "../../ui/store";
 import { domInfo, info } from "../info";
 import { useApp } from "./ctx";
+import { FeedbackButton, ShortcutsButton } from "./Feedback";
 import { ViewSwitch } from "./Session";
 
 export function InfoBar() {
@@ -32,6 +34,10 @@ export function InfoBar() {
       <BridgeState />
       <AudioState />
       <SyncStatus />
+      <span className="flex items-center gap-1">
+        <FeedbackButton />
+        <ShortcutsButton />
+      </span>
       {/* Arrangement | Session at the bottom right, as Bitwig's view switch: the toolbar has no room left at 1280 px. */}
       <ViewSwitch />
     </footer>

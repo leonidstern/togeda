@@ -32,7 +32,7 @@ unsent edits in IndexedDB, so nothing is lost.
 |---|---|---|
 | https://studio.togeda.app | The app (also at https://browser-daw-staging.pages.dev) | Pages project `browser-daw-staging` (custom domain). The repo variable `STAGING_WEB_ORIGIN` tells the services which address to allow |
 | https://togeda.app/docs | The user guide | Pages project `togeda-site` |
-| https://togeda-bridge.pages.dev | Togeda Bridge downloads and update feeds | Pages project `togeda-bridge` |
+| https://bridge.togeda.app | Togeda Bridge downloads and update feeds | Pages project `togeda-bridge` (custom domain; https://togeda-bridge.pages.dev must keep working for older installs) |
 | `*.up.railway.app` | api, relay, media-jobs | Railway project `daw-staging` |
 | `daw-staging-media.stern-54b.workers.dev` | Media edge (the only way to R2) | Cloudflare Worker |
 | | Postgres and sign-in (Google) | Supabase project `daw-staging` (EU) |
