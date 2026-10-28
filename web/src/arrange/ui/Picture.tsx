@@ -160,7 +160,7 @@ export function ToolbarTimecode() {
   if (!model.video()) return null;
   return (
     <>
-      <span id="timecode" data-picture-tc data-info="Timecode of the picture at the playhead. Go to Timecode: ⌘J"
+      <span id="timecode" data-picture-tc data-info={`Timecode of the picture at the playhead. Go to Timecode: ${keyLabel("Alt+G")}`}
         className="lcd h-ctl flex items-center px-2.5 rounded-[7px] bg-lane shadow-[inset_0_0_0_1px_var(--color-seg)] text-yellow text-[15px] font-medium tabular-nums tracking-[0.4px] whitespace-nowrap" />
       <Select id="frame-rate" small label="Frame rate" value={rateId(model.videoRate())} isDisabled={!canEdit()} className="flex-none"
         options={RATES.map((r) => ({ id: r.id, label: r.label }))}
