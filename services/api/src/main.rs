@@ -187,7 +187,7 @@ async fn main() -> std::io::Result<()> {
         .route("/v1/apps/me", get(apps::me).delete(apps::disconnect_me))
         .route("/v1/apps/jam", post(apps::jam))
         .route("/v1/me", get(projects::me).patch(projects::patch_me))
-        .route("/v1/waitlist", get(waitlist::list).post(waitlist::join))
+        .route("/v1/waitlist", get(waitlist::list))
         .route("/v1/waitlist/let-in", post(waitlist::let_in))
         .route("/v1/waitlist/remove", post(waitlist::remove))
         .route("/v1/feedback", get(feedback::list).post(feedback::create))

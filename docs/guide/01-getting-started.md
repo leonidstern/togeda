@@ -7,14 +7,13 @@ project window, updates, adding audio and sharing.
 
 ## Sign in
 
-Togeda is in private beta. Open **https://studio.togeda.app**, enter your
-email and choose **Join the Waitlist**. We write to you when it's your turn.
+Togeda is in private beta. Open **https://studio.togeda.app** and choose
+**Continue with Google**: that puts your Google address on the waitlist, and
+we write to you when it's your turn. If you've been let in already, your
+projects open straight away. Google is the only way to sign in. Someone who
+invites you to a project by email gives you access too.
 
 ![The waitlist on studio.togeda.app](images/waitlist.png)
-
-If you already have access, choose **Sign In with Google** under **Already
-have access?**. Google is the only way to sign in. Someone who invites you to
-a project by email gives you access too.
 
 Signed in but not let in yet? You can still work in any project someone
 shares with you; you just can't make projects of your own until it's your

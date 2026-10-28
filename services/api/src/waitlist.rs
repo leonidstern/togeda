@@ -5,8 +5,10 @@
 //! `waitlist` (db/migrations/0010_waitlist.sql). `WAITLIST=off` lets everyone
 //! in; local dev (no `SUPABASE_URL`) is off unless `WAITLIST=on`.
 //!
-//! - `POST /v1/waitlist {email, website}`: join, no sign-in. `website` is a
-//!   field people never see: bots that fill it are dropped quietly.
+//! People join by signing in with Google (Leo 2026-10-28, "google only
+//! pls"): `/v1/me` puts anyone not let in on the list, so every address on
+//! it is a real, checked one. Rows with source 'form' are from the email
+//! form the home page had at first.
 //! - `GET /v1/waitlist`: everyone on it, newest first (admins).
 //! - `POST /v1/waitlist/let-in {email}`, `POST /v1/waitlist/remove {email}`
 //!   (admins). Removing takes back new projects only: their own projects
@@ -24,11 +26,6 @@ use crate::projects::user;
 use crate::AppState;
 
 type Result<T> = std::result::Result<T, ApiError>;
-
-/// Joins from the form in any minute, and in all: past these the form
-/// answers "try again later" rather than filling the database.
-const JOINS_PER_MINUTE: i64 = 30;
-const WAITLIST_MAX: i64 = 50_000;
 
 /// Who may make projects (the gate is in `AppState`).
 pub struct Gate {
@@ -127,35 +124,6 @@ pub(crate) async fn let_in_invited(state: &AppState, inviter: &str, email: &str)
     .execute(state.db()?)
     .await?;
     Ok(())
-}
-
-#[derive(Deserialize)]
-pub struct Join {
-    email: String,
-    #[serde(default)]
-    website: String,
-}
-
-pub async fn join(State(state): State<AppState>, Json(req): Json<Join>) -> Result<StatusCode> {
-    let email = clean_email(&req.email).ok_or(ApiError(StatusCode::BAD_REQUEST, "bad email"))?;
-    if !req.website.is_empty() {
-        return Ok(StatusCode::NO_CONTENT);
-    }
-    let db = state.db()?;
-    let (recent, all): (i64, i64) = sqlx::query_as(
-        "select count(*) filter (where joined_at > now() - interval '1 minute'), count(*) from waitlist",
-    )
-    .fetch_one(db)
-    .await?;
-    if recent >= JOINS_PER_MINUTE || all >= WAITLIST_MAX {
-        return Err(ApiError(StatusCode::TOO_MANY_REQUESTS, "busy"));
-    }
-    // The same answer whether or not the email was there already.
-    sqlx::query("insert into waitlist (email, source) values ($1, 'form') on conflict do nothing")
-        .bind(&email)
-        .execute(db)
-        .await?;
-    Ok(StatusCode::NO_CONTENT)
 }
 
 pub(crate) async fn admin(state: &AppState, headers: &HeaderMap) -> Result<String> {

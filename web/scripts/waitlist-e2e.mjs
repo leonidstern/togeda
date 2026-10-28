@@ -1,7 +1,7 @@
 // The waitlist end to end (services/api/src/waitlist.rs): the signed-out home
-// form, the gate on new projects, "You're on the waitlist", invites letting
-// people in, the admins' Waitlist page, and Send Feedback in the info bar
-// (needs the relay on :8080 for the arranger). Starts and kills its own api on
+// page (Continue with Google only), the gate on new projects, "You're on the
+// waitlist", invites letting people in, the admins' Waitlist page, and Send
+// Feedback in the info bar (needs the relay on :8080 for the arranger). Starts and kills its own api on
 // :8091 with the waitlist on and anna as admin; the page's own api (the CI
 // one, waitlist off) is swapped for it where a test needs the gate.
 // Usage: API_BIN=../services/target/debug/api DATABASE_URL=... \
@@ -49,11 +49,7 @@ try {
   ok("not let in: can't make a project", (await call(dora, "/v1/projects", "POST", { name: "x" })).body?.error === "waitlist");
   ok("not an admin: can't see the list", (await call(dora, "/v1/waitlist")).status === 403);
   ok("admin: always allowed", (await call("anna", "/v1/me")).body?.admin === true);
-  ok("form: joins without signing in", (await call(null, "/v1/waitlist", "POST", { email: `Form-${run}@Example.com` })).status === 204);
-  ok("form: email kept in lower case", (await listed(`form-${run}@example.com`))?.source === "form");
-  ok("form: not an email is refused", (await call(null, "/v1/waitlist", "POST", { email: "nope" })).status === 400);
-  await call(null, "/v1/waitlist", "POST", { email: `bot-${run}@example.com`, website: "spam" });
-  ok("form: bots that fill the hidden field are dropped", !(await listed(`bot-${run}@example.com`)));
+  ok("no joining without Google: the email form is gone", (await call(null, "/v1/waitlist", "POST", { email: `form-${run}@example.com` })).status === 405);
 
   // 2. An admin's project invite lets that email in; a guest's doesn't.
   const made = await call("anna", "/v1/projects", "POST", { name: "Waitlist test" });
@@ -80,21 +76,14 @@ try {
 
   const V = await page(null, true);
   await V.goto(APP);
-  await V.waitForSelector("#waitlist-email");
-  ok("signed out: the waitlist form, no big Google button", await V.locator("#join").isVisible() && /Sign In with Google/.test(await V.locator("#google").textContent()));
+  await V.waitForSelector("#google");
+  ok("signed out: Continue with Google, no email field", /Continue with Google/.test(await V.locator("#google").textContent()) && !(await V.locator("input").count()));
   if (SHOTS) {
-    await V.fill("#waitlist-email", "sam@example.com");
     const b = await V.locator(".signin").boundingBox();
     await V.screenshot({ path: `${SHOTS}/waitlist.png`, clip: { x: b.x - 120, y: b.y - 48, width: b.width + 240, height: b.height + 96 } });
   }
-  await V.fill("#waitlist-email", "not an email");
-  await V.click("#join");
-  ok("form: asks for a real email", /name@example\.com/.test(await V.locator("#msg").textContent()));
-  await V.fill("#waitlist-email", `page-${run}@example.com`);
-  await V.click("#join");
-  await V.waitForSelector("#joined");
-  ok("form: You're on the list", /You're on the list/.test(await V.locator("#joined").textContent()));
-  ok("form: listed for the admin", (await listed(`page-${run}@example.com`))?.source === "form");
+  const gus = `wl-gus-${run}`;
+  await call(gus, "/v1/me");
 
   const D = await page(`wl-fay-${run}`, true);
   await D.goto(`${APP}?dev_user=wl-fay-${run}`);
@@ -104,12 +93,12 @@ try {
   const W = await page("anna", true);
   await W.goto(`${APP}waitlist?dev_user=anna`);
   await W.waitForSelector("#waiting");
-  const row = W.locator(`[data-email="page-${run}@example.com"]`);
-  ok("Waitlist page lists who asked, with where from", /joined with the form/.test(await row.textContent()));
+  const row = W.locator(`[data-email="${gus}@dev.local"]`);
+  ok("Waitlist page lists who asked, with where from", /signed in with Google/.test(await row.textContent()));
   ok("Waitlist page names the admins", /anna@dev\.local/.test(await W.locator("#admins").textContent()));
   if (SHOTS) await W.screenshot({ path: `${SHOTS}/waitlist-admin.png` });
   await row.locator("[data-let-in]").click();
-  await W.waitForSelector(`#let-in-list [data-email="page-${run}@example.com"]`);
+  await W.waitForSelector(`#let-in-list [data-email="${gus}@dev.local"]`);
   ok("Let In moves them to Let In", /can sign in and make projects now/.test(await W.locator("#msg").textContent()));
   await W.fill("#let-in-email", `typed-${run}@example.com`);
   await W.click("#let-in");

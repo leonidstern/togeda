@@ -24,9 +24,8 @@ your Google password.
 
 ### The waitlist
 
-When you join the waitlist we keep your email address and when you joined,
-only to let you in later. Signing in before you are let in puts your Google
-email address on the waitlist too.
+You join the waitlist by signing in with Google. We keep your Google email
+address and when you joined, only to let you in later.
 
 ### Feedback
 
