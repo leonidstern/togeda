@@ -6,7 +6,7 @@
 import { useEffect, useState } from "react";
 import { Button, Dialog, DialogTrigger, Popover } from "react-aria-components";
 import { useSignal } from "../../ui/store";
-import { Checkbox, cx, Seg, segItem, segOn, Tip, toolClass } from "../../ui/kit";
+import { Checkbox, cx, popPanel, Seg, segItem, segOn, Tip, toolClass } from "../../ui/kit";
 import { Icon } from "../../ui/Icon";
 import { BACKOFF_EVENTS, BACKOFF_WINDOW_MS, ENGINE_RATE, HIGH_LATENCY_MS } from "../latency";
 import { useApp } from "./ctx";
@@ -19,10 +19,10 @@ export function AudioMenu({ caption = true }: { caption?: boolean }) {
   return (
     <DialogTrigger>
       <Tip text="Audio: latency and device"><Button id="audio-toggle" aria-label="Audio" className={cx(toolClass, "!text-text2 data-pressed:bg-ctl")}>
-        <Icon name="gauge" size={20} />{caption && <span className="lbl text-[12px]">Audio</span>}
+        <Icon name="gauge" size={20} />{caption && <span className="lbl text-sm">Audio</span>}
       </Button></Tip>
       <Popover placement="bottom end" offset={6} containerPadding={8}
-        className="w-[300px] rounded-[2px] bg-sheet text-text text-[13px] leading-[1.35] outline-none shadow-[0_10px_30px_rgba(0,0,0,0.55),inset_0_0_0_1px_rgba(255,255,255,0.1)]">
+        className={cx("w-[300px] text-base leading-[1.35]", popPanel)}>
         <Dialog id="audio-menu" aria-label="Audio" className="outline-none p-3.5 flex flex-col gap-3"><AudioBody /></Dialog>
       </Popover>
     </DialogTrigger>
@@ -50,17 +50,17 @@ function AudioBody() {
           ))}
         </Seg>
       </div>
-      <p className="m-0 text-text2 text-[12px]">
+      <p className="m-0 text-text2 text-sm">
         Low uses the smallest buffer your browser allows. Safe uses a larger one: pick it if you hear clicks.
         {a.dropouts !== null && " Togeda switches to Safe by itself after repeated dropouts while playing."}
       </p>
       {a.backedOff !== null && a.mode === "safe" && (
-        <p id="audio-backed-off" className="m-0 text-[12px] text-yellow">
+        <p id="audio-backed-off" className="m-0 text-sm text-yellow">
           Switched to Safe at {new Date(a.backedOff).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })} after
           {BACKOFF_EVENTS} dropouts in {BACKOFF_WINDOW_MS / 1000} seconds at Low. Pick Low to try it again.
         </p>
       )}
-      <dl id="audio-status" className="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[12px]">
+      <dl id="audio-status" className="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
         <dt className="text-text2">Output latency</dt>
         <dd className="m-0" data-field="latency">
           {total === null ? "Shown once audio plays" : `${total.toFixed(1)} ms`}
@@ -71,17 +71,17 @@ function AudioBody() {
         {a.deviceRate !== null && <><dt className="text-text2">Output device</dt><dd className="m-0" data-field="rate">{khz(a.deviceRate)}</dd></>}
       </dl>
       {total !== null && total > HIGH_LATENCY_MS && (
-        <p id="audio-slow-warning" className="m-0 text-[12px] text-yellow">
+        <p id="audio-slow-warning" className="m-0 text-sm text-yellow">
           This output is slow, likely Bluetooth. Use wired headphones or your audio interface to record and play in time.
         </p>
       )}
       {a.deviceRate !== null && a.deviceRate !== ENGINE_RATE && (
-        <p id="audio-rate-warning" className="m-0 text-[12px] text-yellow">
+        <p id="audio-rate-warning" className="m-0 text-sm text-yellow">
           Your output device runs at {khz(a.deviceRate)}, so the browser converts Session's 48 kHz audio, which adds latency.
           Set the device to 48 kHz (on a Mac: Audio MIDI Setup), then reload.
         </p>
       )}
-      {RECORDING && <p className="m-0 text-text2 text-[12px] border-t border-white/10 pt-2.5">
+      {RECORDING && <p className="m-0 text-text2 text-sm border-t border-white/10 pt-2.5">
         Recording: to hear yourself without delay, use your audio interface's direct monitoring. Takes are moved back by the latency automatically.
       </p>}
       <MidiPorts />
@@ -94,8 +94,8 @@ function MidiPorts() {
   const { bridge, act } = useApp();
   const names = [...new Set([...bridge.midiIns, ...bridge.midiOuts].map((p) => p.name))];
   return (
-    <section id="midi-ports" className="flex flex-col gap-1.5 border-t border-white/10 pt-2.5 text-[12px]">
-      <span className="font-medium text-[13px]">MIDI Controllers</span>
+    <section id="midi-ports" className="flex flex-col gap-1.5 border-t border-white/10 pt-2.5 text-sm">
+      <span className="font-medium text-base">MIDI Controllers</span>
       {bridge.state !== "ready" ? <p className="m-0 text-text2">MIDI controllers come in through Togeda Bridge. Open it to use yours.</p>
         : !names.length ? <p className="m-0 text-text2">None found. Plug one in and it shows up here by itself.</p>
         : <div className="grid grid-cols-[1fr_auto_auto] gap-x-3 gap-y-1 items-center">
@@ -112,7 +112,7 @@ function MidiPorts() {
               );
             })}
           </div>}
-      <p className="m-0 text-text2">Map knobs, faders and buttons in <Button id="audio-midi-map" className="inline p-0 border-0 bg-transparent text-accent text-[12px] cursor-default outline-none" onPress={() => act.midiMap(true)}>MIDI Map mode</Button> ({keyLabel("Alt+M")}).</p>
+      <p className="m-0 text-text2">Map knobs, faders and buttons in <Button id="audio-midi-map" className="inline p-0 border-0 bg-transparent text-accent text-sm cursor-default outline-none" onPress={() => act.midiMap(true)}>MIDI Map mode</Button> ({keyLabel("Alt+M")}).</p>
     </section>
   );
 }

@@ -6,6 +6,8 @@
 // go there, on a collaborator's box to see what they see; double-click to
 // fit the song. Drawn with a 2D canvas, and only when something in it moved.
 
+import { C } from "../palette";
+
 export const OVERVIEW_H = 38;
 
 export type OverviewData = {
@@ -25,7 +27,7 @@ export type OverviewHost = {
 };
 
 const EDGE = 5; // px each side of my box's ends that resize it
-const BOX = "#0a84ff";
+const BOX = C.accent;
 
 export class Overview {
   private c: CanvasRenderingContext2D;
@@ -61,7 +63,7 @@ export class Overview {
     if (this.el.width !== Math.round(w * dpr)) { this.el.width = Math.round(w * dpr); this.el.height = Math.round(OVERVIEW_H * dpr); }
     const c = this.c, H = OVERVIEW_H;
     c.setTransform(dpr, 0, 0, dpr, 0, 0);
-    c.fillStyle = "#2a2a2c";
+    c.fillStyle = C.panel;
     c.fillRect(0, 0, w, H);
     // Sections, every other one a little lighter.
     d.sections.forEach(([s, e], i) => {
@@ -80,11 +82,11 @@ export class Overview {
     });
     // The loop along the top, light blue while on.
     if (d.loop && d.loop.e > d.loop.s) {
-      c.fillStyle = d.loop.on ? "#a3d2e5" : "#636366";
+      c.fillStyle = d.loop.on ? C.selTime : C.sel;
       c.fillRect(this.x(d.loop.s), 2, this.x(d.loop.e) - this.x(d.loop.s), 2); // under my box's edge, not behind it
     }
     // Comment pins along the bottom.
-    c.fillStyle = "#ffffff";
+    c.fillStyle = C.white;
     for (const p of d.pins) c.fillRect(Math.round(this.x(p)) - 1, H - 4, 3, 3);
     // Collaborators' views: dashed, in their color.
     c.setLineDash([3, 2]);
@@ -103,7 +105,7 @@ export class Overview {
     c.lineWidth = 2;
     c.strokeRect(a + 1, 1, Math.max(2, b - a - 2), H - 2);
     // The playhead.
-    c.fillStyle = "#ffffff";
+    c.fillStyle = C.white;
     c.fillRect(Math.round(this.x(d.playhead)), 0, 1, H);
   }
 

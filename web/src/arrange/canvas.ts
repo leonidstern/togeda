@@ -26,8 +26,6 @@ const CLIP_HEAD = 15;
 const LOOP_GRAB = 17, LOOP_MIN = 48;
 const EDGE_PX = 6;
 const FADE_GRAB = 7; // px around a fade handle
-/** The fade handles' color, Live's bright green. */
-const HANDLE_LIME = "#8cff5a";
 /** A fade's gain at u (0..1 along it): straight, or equal power. */
 /** A fade's height at u (0..1 left to right) as the engine plays it: a fade out mirrors its fade in. */
 const fadeAt = (u: number, rising: boolean, shape: FadeShape) => fadeGain(shape, rising ? u : 1 - u);
@@ -92,6 +90,8 @@ export type Scene = {
   ghosts: { row: number; s: number; e: number; color: string }[];
   accent: string;
   dropRow: number | null;
+  /** Moving a track: the y of the 1 px line where it will go, across the lanes as in the headers. */
+  trackDrop?: number | null;
   /** The selected track's row key: its lane is lit too, so S, M, U and Alt+Shift+D's target shows (I2). */
   selectedRow?: string | null;
   /** While moving or trimming (C3): a line at the edge that snaps and a tag with where it is. */
@@ -328,7 +328,7 @@ export class ArrangeCanvas {
     for (const [i, r] of scene.rows.entries()) {
       if (r.y + r.h < visibleTop || r.y > visibleBottom) continue;
       p.setStyle(ck.PaintStyle.Fill);
-      p.setColor(hex(ck, scene.dropRow === i ? C.drop : r.kind === "lane" || r.kind === "auto" ? C.lane : scene.selectedRow === r.key ? C.selected : r.kind === "master" ? C.main : C.track));
+      p.setColor(hex(ck, r.kind === "lane" || r.kind === "auto" ? C.lane : scene.selectedRow === r.key ? C.selected : r.kind === "master" ? C.main : C.track));
       c.drawRect(ck.XYWHRect(0, r.y, w, r.h), p);
       for (let t = t0; t <= t1; t += minor) {
         const x = Math.round(this.x(view, t)) + 0.5;
@@ -343,9 +343,11 @@ export class ArrangeCanvas {
     // Space under the last row.
     const last = scene.rows[scene.rows.length - 1];
     const below = last ? last.y + last.h : 0;
+    // A drop below the tracks (a new track) shows as every drop mark does: 1 px of the app's blue; on a
+    // track the ghost clip says where it lands, so the row isn't filled (Leo 2026-10-28, "unify them").
     if (scene.dropRow === scene.rows.length) {
-      p.setColor(hex(ck, C.drop));
-      c.drawRect(ck.XYWHRect(0, below, w, 64), p);
+      p.setColor(hex(ck, C.accent));
+      c.drawRect(ck.XYWHRect(0, below, w, 1), p);
     }
 
     if (scene.picture) this.drawPicture(c, scene.picture, scene.rows[scene.picture.row], view);
@@ -366,11 +368,11 @@ export class ArrangeCanvas {
       const r = scene.rows[g.row] ?? (g.row === scene.rows.length ? { y: below, h: 64 } : null);
       if (!r) continue;
       p.setStyle(ck.PaintStyle.Stroke);
-      p.setStrokeWidth(2);
+      p.setStrokeWidth(1);
       p.setColor(hex(ck, g.color));
       const dash = ck.PathEffect.MakeDash([6, 4]);
       p.setPathEffect(dash);
-      c.drawRRect(ck.RRectXY(ck.LTRBRect(this.x(view, g.s), r.y + 3, this.x(view, g.e), r.y + r.h - 3), 2, 2), p);
+      c.drawRRect(ck.RRectXY(ck.LTRBRect(this.x(view, g.s) + 0.5, r.y + 3.5, this.x(view, g.e) - 0.5, r.y + r.h - 3.5), 2, 2), p);
       p.setPathEffect(null);
       dash.delete();
     }
@@ -390,10 +392,16 @@ export class ArrangeCanvas {
       p.setColor(hex(ck, C.text));
       this.text(c, "Recording", Math.max(x0, 0) + 6, rcr.y + 14, x1 - Math.max(x0, 0) - 12, this.smallFont);
     }
+    // Drop marks are the app's blue, 1 px, as in the panels (Leo 2026-10-28).
+    if (scene.trackDrop != null) {
+      p.setStyle(ck.PaintStyle.Fill);
+      p.setColor(hex(ck, C.accent));
+      c.drawRect(ck.XYWHRect(0, scene.trackDrop - 1, w, 1), p);
+    }
     const g = scene.guide, gr = g && scene.rows[g.row];
     if (g && gr) {
       const x = Math.round(this.x(view, g.tick)) + 0.5;
-      p.setColor(hex(ck, scene.accent, 0.9));
+      p.setColor(hex(ck, C.accent));
       c.drawRect(ck.XYWHRect(x - 0.5, visibleTop, 1, visibleBottom - visibleTop), p);
       const tw = this.width(g.text, this.smallFont) + 12;
       const tx = Math.max(2, Math.min(w - tw - 2, x + 4)), ty = Math.max(visibleTop + 2, gr.y - 16);
@@ -564,7 +572,7 @@ export class ArrangeCanvas {
   }
 
   /** Fades as Live draws them: the part above each curve darkened, the curve, and (handles) the squares and diamonds on hover. */
-  private drawFades(c: Canvas, f: NonNullable<DrawClip["fade"]>, x0: number, x1: number, top: number, bottom: number, px: number, handles = false) {
+  private drawFades(c: Canvas, f: NonNullable<DrawClip["fade"]>, x0: number, x1: number, top: number, bottom: number, px: number, handles = false, color = C.white) {
     const ck = this.ck, p = this.paint;
     const len = x1 - x0;
     const fin = Math.min(f.fin * px, len), fout = Math.min(f.fout * px, len - fin);
@@ -576,7 +584,7 @@ export class ArrangeCanvas {
       }
       return pts;
     };
-    if (handles) return this.drawFadeHandles(c, f, x0, x1, fin, fout, top, bottom);
+    if (handles) return this.drawFadeHandles(c, f, x0, x1, fin, fout, top, bottom, color);
     for (const [a, b, rising, shape] of [[x0, x0 + fin, true, f.inShape], [x1 - fout, x1, false, f.outShape]] as const) {
       if (b - a < 1 || (rising ? f.xin : f.xout)) continue;
       const pts = curve(a, b, rising, shape);
@@ -596,28 +604,27 @@ export class ArrangeCanvas {
   }
 
   /** The squares and diamonds, drawn after the clip's title so it never covers them. */
-  private drawFadeHandles(c: Canvas, f: NonNullable<DrawClip["fade"]>, x0: number, x1: number, fin: number, fout: number, top: number, bottom: number) {
+  private drawFadeHandles(c: Canvas, f: NonNullable<DrawClip["fade"]>, x0: number, x1: number, fin: number, fout: number, top: number, bottom: number, color: string) {
     const ck = this.ck, p = this.paint;
     if (!f.handles) return;
     const hy = handleY(top);
-    // As Live's (Leo 2026-10-28, "more visible on hover"): bright green with a dark edge, on any clip color.
-    const lime = hex(ck, HANDLE_LIME), edge = ck.Color4f(0.08, 0.08, 0.09, 0.9);
+    // As Live's (Leo 2026-10-28, "similar to live, also colored in track color", then "smaller, without
+    // white borders"): small, solid in the track's color inside a 1 px dark edge.
+    const fill = hex(ck, color), edge = hex(ck, C.ink);
+    const square = (hx: number, r: number, col: Float32Array) => { p.setColor(col); c.drawRect(ck.LTRBRect(hx - r, hy - r, hx + r, hy + r), p); };
     for (const hx of f.xout ? [x0 + fin] : [x0 + fin, x1 - fout]) {
-      p.setColor(edge);
-      c.drawRect(ck.LTRBRect(hx - 5, hy - 5, hx + 5, hy + 5), p);
-      p.setColor(lime);
-      c.drawRect(ck.LTRBRect(hx - 4, hy - 4, hx + 4, hy + 4), p);
+      square(hx, 3, edge);
+      square(hx, 2, fill);
     }
     // Diamonds: drag up or down to bend the curve; a double-click straightens it.
     for (const [a, b, rising, shape] of [[x0, x0 + fin, true, f.inShape], [x1 - fout, x1, false, f.outShape]] as const) {
       if (b - a < 16 || (rising ? f.xin : f.xout)) continue;
       const [dx, dy] = curveMid(a, b, top, bottom, rising, shape);
-      p.setColor(edge);
-      const back = this.poly([dx, dy - 6, dx + 6, dy, dx, dy + 6, dx - 6, dy]);
-      c.drawPath(back, p); back.delete();
-      p.setColor(lime);
-      const dia = this.poly([dx, dy - 4.5, dx + 4.5, dy, dx, dy + 4.5, dx - 4.5, dy]);
-      c.drawPath(dia, p); dia.delete();
+      for (const [r, col] of [[4, edge], [3, fill]] as const) {
+        p.setColor(col);
+        const dia = this.poly([dx, dy - r, dx + r, dy, dx, dy + r, dx - r, dy]);
+        c.drawPath(dia, p); dia.delete();
+      }
     }
   }
 
@@ -793,7 +800,7 @@ export class ArrangeCanvas {
     }
     if (clip.wave?.line && !lane) this.drawGainLine(c, clip.wave.line.pts, x0, x1, y0 + head, y1, view, a);
     if (clip.fade && !lane) this.drawFades(c, clip.fade, x0, x1, y0 + head, y1, view.pxPerTick);
-    const fadeHandles = () => { if (clip.fade && !lane) this.drawFades(c, clip.fade, x0, x1, y0 + head, y1, view.pxPerTick, true); };
+    const fadeHandles = () => { if (clip.fade && !lane) this.drawFades(c, clip.fade, x0, x1, y0 + head, y1, view.pxPerTick, true, clip.color); };
     // The name stays at the visible left edge when the clip starts offscreen (C2).
     const nx = Math.max(x0, 0);
     if (head) {
@@ -891,7 +898,7 @@ export class ArrangeCanvas {
       return;
     }
     if (x1 <= x0) return;
-    p.setColor(hex(ck, "#000000"));
+    p.setColor(hex(ck, C.line));
     c.drawRect(ck.LTRBRect(x0, top, x1, bottom), p);
     // Tiles from the first frame, each as wide as the picture is at this height.
     const h = bottom - stripTop, tw = Math.max(16, h * pic.aspect), tt = tw / view.pxPerTick;
@@ -915,13 +922,13 @@ export class ArrangeCanvas {
       if (img) c.drawImageRect(img, ck.XYWHRect(0, 0, img.width(), img.height()), ck.XYWHRect(x, stripTop, tw - 1, h), p);
     }
     // Cut marks.
-    p.setColor(hex(ck, "#ffd60a"));
+    p.setColor(hex(ck, C.yellow));
     for (const t of pic.cuts) {
       const x = this.x(view, t);
       if (x >= x0 - 1 && x <= x1 + 1) c.drawRect(ck.XYWHRect(Math.round(x) - 1, stripTop, 2, h), p);
     }
     c.restore();
-    p.setColor(hex(ck, "#d1d1d6"));
+    p.setColor(hex(ck, C.rulerText));
     c.drawRect(ck.LTRBRect(x0, top, x1, top + CLIP_HEAD), p);
   }
 
@@ -950,9 +957,9 @@ export class ArrangeCanvas {
     if (scene.rulerTc) {
       for (const m of scene.rulerTc(view.scrollTick, t1, 96 / view.pxPerTick)) {
         const x = Math.round(this.x(view, m.tick)) + 0.5;
-        p.setColor(hex(ck, "#6b5f17"));
+        p.setColor(hex(ck, C.yellow, 0.35));
         c.drawRect(ck.XYWHRect(x, BARS_END + 2, 1, RULER_H - BARS_END - 4), p);
-        p.setColor(hex(ck, "#ffd60a", 0.85));
+        p.setColor(hex(ck, C.yellow, 0.85));
         c.drawText(m.label, x + 4, RULER_H - 5, p, this.smallFont);
       }
     }
@@ -966,7 +973,7 @@ export class ArrangeCanvas {
       c.drawRect(ck.LTRBRect(a, top, b, top + h), p);
       p.setStyle(ck.PaintStyle.Stroke);
       p.setStrokeWidth(1);
-      p.setColor(hex(ck, "#0a0a0a"));
+      p.setColor(hex(ck, C.line));
       c.drawRect(ck.LTRBRect(Math.round(a) + 0.5, top + 0.5, Math.round(b) - 0.5, top + h - 0.5), p);
       if (b - a >= 2 * h) {
         const t = h - 4, tl = this.poly([a + 2, top + 2, a + 2 + t * 0.7, top + 2 + t / 2, a + 2, top + 2 + t]);
@@ -1038,7 +1045,7 @@ export class ArrangeCanvas {
       if (x < 0 || x > w) continue;
       p.setColor(hex(ck, o.color));
       c.drawRect(ck.XYWHRect(x, MARKERS_H, 2, RULER_H - MARKERS_H), p);
-      c.drawRRect(ck.RRectXY(ck.XYWHRect(x + 3, MARKERS_H, 11, 11), 1, 1), p);
+      c.drawRRect(ck.RRectXY(ck.XYWHRect(x + 3, MARKERS_H, 11, 11), 5.5, 5.5), p);
       p.setColor(hex(ck, C.ink));
       c.drawText(o.initial, x + 5, MARKERS_H + 9, p, this.smallFont);
     }
@@ -1052,7 +1059,7 @@ export class ArrangeCanvas {
     const contentBottom = Math.min(view.height, RULER_H - view.scrollY + (lastRow ? lastRow.y + lastRow.h : 0));
     if (scene.loop.on && scene.loop.e > scene.loop.s && contentBottom > RULER_H) {
       const a = this.x(view, scene.loop.s), b = this.x(view, scene.loop.e);
-      p.setColor(hex(ck, "#0a0a0a", 0.9));
+      p.setColor(hex(ck, C.line, 0.9));
       c.drawRect(ck.LTRBRect(Math.round(a), RULER_H, Math.round(a) + 1, contentBottom), p);
       c.drawRect(ck.LTRBRect(Math.round(b) - 1, RULER_H, Math.round(b), contentBottom), p);
     }
