@@ -21,6 +21,14 @@
   <key>SUEnableAutomaticChecks</key><true/>
   <key>SUAutomaticallyUpdate</key><true/>
   <key>SUScheduledCheckInterval</key><integer>3600</integer>
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <!-- The page's "Open Togeda Bridge" button (web/src/arrange/bridge/client.ts) -->
+      <key>CFBundleURLName</key><string>Togeda Bridge</string>
+      <key>CFBundleURLSchemes</key><array><string>togeda-bridge</string></array>
+    </dict>
+  </array>
   <key>NSHumanReadableCopyright</key><string>Prototype. Hosts your Audio Units for the browser DAW.</string>
 </dict>
 </plist>

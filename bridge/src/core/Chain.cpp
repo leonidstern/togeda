@@ -2,18 +2,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstring>
 
+#include "Realtime.h"
 #include "Util.h"
-
-#if defined(__APPLE__)
-#include <pthread/qos.h>
-#elif defined(_WIN32)
-#include <windows.h>
-#endif
-#if defined(__x86_64__) || defined(_M_X64)
-#include <xmmintrin.h>
-#endif
 
 namespace bridge {
 
@@ -26,27 +19,6 @@ float peak(const float* a, const float* b, int n) {
     return p;
 }
 
-/**
- * What DAWs do for their audio threads, on this chain's thread (Leo
- * 2026-10-27: one plug-in showed 44 % of real time). Top priority, so macOS
- * keeps it on a performance core at full clock instead of an efficiency
- * core; and denormals flushed to zero, which many plug-ins count on (their
- * reverb tails and filters slow down many times over without it).
- */
-void audioThread() {
-#if defined(__APPLE__)
-    pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
-#elif defined(_WIN32)
-    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
-#endif
-#if defined(__x86_64__) || defined(_M_X64)
-    _mm_setcsr(_mm_getcsr() | 0x8040);  // FTZ and DAZ
-#elif defined(__aarch64__)
-    uint64_t fpcr;
-    __asm__ __volatile__("mrs %0, fpcr" : "=r"(fpcr));
-    __asm__ __volatile__("msr fpcr, %0" : : "r"(fpcr | (uint64_t(1) << 24)));  // FZ
-#endif
-}
 }  // namespace
 
 Slot::~Slot() {
@@ -140,7 +112,7 @@ std::vector<std::pair<std::shared_ptr<Slot>, std::vector<Slot::Level>>> Chain::t
 }
 
 void Chain::run() {
-    audioThread();
+    RealtimeThread rt(rate_);
     for (;;) {
         std::vector<uint8_t> block;
         {
@@ -150,7 +122,11 @@ void Chain::run() {
             block = std::move(queue_.front());
             queue_.pop_front();
         }
+        int32_t frames = 1024;
+        if (block.size() >= sizeof(BlockHeader)) std::memcpy(&frames, block.data() + offsetof(BlockHeader, frames), sizeof frames);
+        rt.begin(frames > 0 && frames <= kMaxFrames ? frames : 1024);
         process(block);
+        rt.end();
     }
 }
 
