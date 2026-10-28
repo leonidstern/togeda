@@ -78,7 +78,7 @@ await A.waitForTimeout(1500);
 await A.screenshot({ path: `${OUT}arrangement.png` });
 const heads = await A.locator("#headers").boundingBox();
 await A.screenshot({ path: `${OUT}inserts.png`, clip: { x: heads.x, y: heads.y, width: heads.width, height: Math.min(heads.height, 330) } });
-await A.screenshot({ path: `${OUT}clip-view.png`, clip: { x: 0, y: 860 - 272, width: 1440, height: 272 } });
+await A.screenshot({ path: `${OUT}clip-view.png`, clip: await A.locator("#bottom").boundingBox() });
 
 // Takes: the Vocals lanes shown, two bars of one take already copied to the
 // track at the Chorus, and a range selected on another take, ready to copy.

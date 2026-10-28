@@ -63,8 +63,8 @@ Projects**, **Shared with Me** and **Trash**.
 - **Detail View** (bottom): **Clip View** for the selected clip (with
   **Clip FX** to render a plug-in onto it, **Option+R**), **Track View**
   for the selected track's plug-ins. **Option+Shift+D** (Live keys: **Shift+Tab**) switches between Clip and Track View,
-  **Option+D** or its **Hide** button hides it. Drag the bar on its top edge
-  to resize it.
+  **Option+D** or its **Hide** button hides it. It always keeps the same
+  height, with room for a plug-in's picture and two rows of knobs.
 - **Info bar** (bottom edge): what the thing under the pointer does, and
   whether your changes are saved. Press **?** to hide or show it.
   On its right: **Audio** (the gauge) opens the Audio menu,
