@@ -5,6 +5,7 @@
 // and "Session info.txt". "Mix for mastering" is one WAV. No limiter, no
 // normalising, no dither. The engine renders and encodes (engine/src/export.cpp);
 // this file names, packs and downloads the files; ./ui/ExportDialog.tsx runs the dialog.
+// "Video" is the picture with the mix, for the editor (./movwrite.ts).
 
 import { dbToGain, type Engine } from "./engine";
 import { RATE, type Media } from "./media";
@@ -13,10 +14,11 @@ import { crc32, zip } from "./zipwrite";
 import { M4A_KBPS, wavToM4a } from "./m4a";
 import { chains, PRINT_CHUNK, printChains, ringOut, type PrintFeed } from "./prints";
 import type { BridgeClient } from "./bridge/client";
+import { writeMov, type MovSource } from "./movwrite";
 
 export { crc32, zip };
 
-export type ExportKind = "stems" | "mix" | "project";
+export type ExportKind = "stems" | "mix" | "video" | "project";
 export type StemMode = "mixing" | "heard";
 export type Format = "int24" | "int16" | "float32";
 /** The files' sample rate: the engine's 48 kHz, or 44.1 kHz resampled (engine Resampler). */
@@ -45,6 +47,8 @@ export type ExportOptions = {
   tail?: TailMode;
   /** Range "bars": ticks [start, end). */
   bars?: [number, number];
+  /** Video: engine frames [start, end) of the picture, from its first frame to its last. */
+  span?: [number, number];
   /** The file name typed in the dialog (the extension is added); empty: the automatic one. */
   name?: string;
   notes: string;
@@ -66,7 +70,26 @@ export type ExportContext = {
   selectedTracks?: string[];
   /** Adds a rendered mix to Project Audio for everyone; missing for viewers. */
   addToProject?: (file: File) => Promise<void>;
+  /** The picture, when the project has one: for Export Video. */
+  picture?: ExportPicture;
 };
+
+export type ExportPicture = {
+  /** The cut's file name, where it plays (song seconds) and how long it is, as the project has them. */
+  name: string; at: number; dur: number;
+  /** "01:00:00:00" and "23.976 fps", "1920×1080". */
+  tc: string; endTc: string; rate: string; size: string;
+  /** The linked original on this computer; null with only the shared copy, or nothing linked. */
+  file: File | null;
+  /** "the shared 720p copy", "nothing": what plays here when there's no original. */
+  instead: string;
+};
+
+/** Video: the picture's first to last frame, in engine frames. `dur` is the picture track's own length when read. */
+export function pictureSpan(p: ExportPicture, dur = p.dur): [number, number] {
+  const s = Math.round(p.at * RATE);
+  return [s, s + Math.round(dur * RATE)];
+}
 
 /** The ticks an export covers; null: the whole song from bar 1. */
 export function rangeTicks(ctx: ExportContext, o: { range: ExportRange; bars?: [number, number] }): [number, number] | null {
@@ -219,10 +242,11 @@ export function exportFileName(ctx: ExportContext, o: NameOpts): string {
   const { kind, format } = o;
   const parts = [safeName(ctx.project, "Project")];
   if (ctx.version) parts.push(safeName(ctx.version.name, "Version"));
-  const r = kind !== "project" && rangeTicks(ctx, o);
+  const r = kind !== "project" && kind !== "video" && rangeTicks(ctx, o);
   if (r) parts.push(rangeLabel(ctx.model, r).replace("–", "-"));
   if (kind === "stems") return [...parts, bpmTag(ctx.model.bpm()), formatTag(format, o.rate ?? RATE), "stems"].join(" - ") + ".zip";
   if (kind === "project") return parts.join(" - ") + ".dawproject";
+  if (kind === "video") return [...parts, safeName((ctx.picture?.name ?? "Picture").replace(/\.[^.]+$/, ""), "Picture")].join(" - ") + ".mov";
   return [...parts, "mix"].join(" - ") + ".wav";
 }
 /** The M4A copy's name: the mix's, with .m4a. */
@@ -230,7 +254,7 @@ export const m4aName = (ctx: ExportContext, o: NameOpts) =>
   (o.kind === "stems" ? "00 Reference Mix.wav" : outName(ctx, { ...o, kind: "mix" })).replace(/\.wav$/i, ".m4a");
 /** The name the download gets: the typed one with its extension, or the automatic one. */
 export function outName(ctx: ExportContext, o: NameOpts): string {
-  const ext = o.kind === "stems" ? ".zip" : o.kind === "project" ? ".dawproject" : ".wav";
+  const ext = o.kind === "stems" ? ".zip" : o.kind === "project" ? ".dawproject" : o.kind === "video" ? ".mov" : ".wav";
   const typed = safeName((o.name ?? "").replace(new RegExp(`\\${ext}$`, "i"), ""), "");
   return typed ? typed + ext : exportFileName(ctx, o);
 }
@@ -266,9 +290,11 @@ export async function render(ctx: ExportContext, opts: ExportOptions,
     m = ctx.engine.prepareExport(ctx.model, ctx.media);
   }
   if (!m) throw new Error("Audio isn't ready yet. Try again in a moment.");
-  const range = rangeTicks(ctx, opts);
-  const start = range ? ctx.model.ticksToFrames(range[0]) : 0;
-  const end = range ? ctx.model.ticksToFrames(range[1]) : m._daw_export_length();
+  const video = opts.kind === "video";
+  if (video && !opts.span) throw new Error("The picture's length isn't known yet. Try again in a moment.");
+  const range = video ? null : rangeTicks(ctx, opts);
+  const start = video ? opts.span![0] : range ? ctx.model.ticksToFrames(range[0]) : 0;
+  const end = video ? opts.span![1] : range ? ctx.model.ticksToFrames(range[1]) : m._daw_export_length();
   if (end <= start) throw new Error("There is no audio to export.");
 
   // Plug-ins first: every chain through Togeda Bridge, then the passes play the prints.
@@ -278,12 +304,13 @@ export async function render(ctx: ExportContext, opts: ExportOptions,
   const printing = opts.plugins === "printed" && chains(ctx.model).length > 0;
   if (printing) {
     if (!ctx.bridge || ctx.bridge.state !== "ready") throw new Error("Connect Togeda Bridge to print the plug-ins, or choose Plug-ins: Left Out.");
-    const most = opts.tail === "silent" ? TAIL_MAX : opts.tail === "2s" ? 2 * RATE : 0;
+    // A video ends with the picture.
+    const most = video ? 0 : opts.tail === "silent" ? TAIL_MAX : opts.tail === "2s" ? 2 * RATE : 0;
     try {
       const p = await printChains({ model: ctx.model, bridge: ctx.bridge, engine: ctx.engine, m, start, end, tail: most, main: true,
         signal, progress: (d) => progress(d / 2) });
       feed = p.feed;
-      tail = opts.tail === "silent" ? ringOut(p.set, end) : most;
+      tail = !video && opts.tail === "silent" ? ringOut(p.set, end) : most;
     } catch (e) {
       m._daw_export_end();
       if (signal.aborted) throw new Error("cancelled");
@@ -373,7 +400,7 @@ export async function render(ctx: ExportContext, opts: ExportOptions,
   }
   const mix = files.find((f) => f.key === "mix");
   let m4a: RenderResult["m4a"];
-  if (opts.m4a && mix) {
+  if (opts.m4a && mix && !video) {
     const data = await wavToM4a(mix.data, signal);
     m4a = { data, crc: crc32(new Uint8Array(await data.arrayBuffer())) };
   }
@@ -501,6 +528,12 @@ export function sessionInfo(ctx: ExportContext, opts: ExportOptions, files: Rend
   for (const g of missing) warn.push(`Missing audio, exported as silence: “${g.clip}” on ${g.track} at bar ${g.bar}.`);
   L.push(...(warn.length ? warn : ["None."]));
   return L.join("\r\n") + "\r\n";
+}
+
+/** Video: the picture copied from the linked file, with the rendered mix as its sound. */
+export async function packVideo(ctx: ExportContext, opts: ExportOptions, r: RenderResult, src: MovSource): Promise<{ name: string; blob: Blob }> {
+  const mix = r.files[0];
+  return { name: outName(ctx, opts), blob: await writeMov(src, mix.data, { rate: r.rate, ch: mix.channels, bits: opts.format === "int16" ? 16 : 24 }) };
 }
 
 /** The download: the mix WAV, or the stems ZIP. A mix's M4A copy is a second download (m4aName). */

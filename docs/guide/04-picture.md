@@ -198,4 +198,6 @@ Click the file name on the picture track, or right-click the row.
 Guide Audio from Video** are here too.
 
 To send the picture and the mix to a director or client, see [Sending for
-review](02-working-together.md#sending-for-review). Video export comes next.
+review](02-working-together.md#sending-for-review). To give the editor the
+picture with your mix in it, choose **Export… › Video** ([Export
+Video](09-export.md#video)).
