@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -14,10 +15,24 @@ namespace fs = std::filesystem;
 std::string readFile(const fs::path& p);
 bool writeFile(const fs::path& p, const std::string& data, bool privateFile = false);
 
+// How runProcess runs a program besides its arguments.
+struct ProcessOptions {
+    const std::atomic<bool>* cancel = nullptr;
+    // Below normal priority (Mac utility QoS, Windows below normal, nice 10),
+    // so plug-in scans can't take time from the audio threads.
+    bool background = false;
+    // Called while waiting; true means the program made progress, and the
+    // timeout starts again from then.
+    std::function<bool()> progressed;
+};
+
+constexpr int kProcessTimedOut = -3;
+
 // Runs a program (argv[0] is its full path) and waits up to timeoutMs.
-// Returns its exit code, or -1 when it could not start, timed out or was
-// cancelled (then it is killed); -2 when it died from a signal (a crash).
-int runProcess(const std::vector<std::string>& argv, int timeoutMs, const std::atomic<bool>* cancel = nullptr);
+// Returns its exit code; -1 when it could not start or was cancelled, and
+// kProcessTimedOut when it timed out (both killed); -2 when it died from a
+// signal (a crash).
+int runProcess(const std::vector<std::string>& argv, int timeoutMs, const ProcessOptions& options = {});
 
 // Between folders in a path list variable ($CLAP_PATH, DAW_BRIDGE_VST3_PATH).
 #ifdef _WIN32

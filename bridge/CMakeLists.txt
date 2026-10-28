@@ -96,6 +96,7 @@ if(DAW_BRIDGE_VST3)
     ${VST3}/public.sdk/source/vst/hosting/parameterchanges.cpp
     ${VST3}/public.sdk/source/vst/hosting/pluginterfacesupport.cpp
     ${VST3}/public.sdk/source/vst/hosting/processdata.cpp
+    ${VST3}/public.sdk/source/vst/moduleinfo/moduleinfoparser.cpp
     ${VST3}/public.sdk/source/vst/utility/stringconvert.cpp
     ${VST3}/public.sdk/source/vst/vstinitiids.cpp)
   if(APPLE)

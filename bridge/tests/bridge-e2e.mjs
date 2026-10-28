@@ -77,12 +77,31 @@ function checkAligned(got, pos, sig, gain, upTo, what) {
 
 // ---------- Run ----------
 
+// Scan checks: a copy of ADelay without moduleinfo.json, in another folder, (so a helper loads it)
+// must list the same as the original, which is read without loading; copies
+// of the test CLAP named "Hangs" and "Crashes" are skipped (Scan.h).
+const scanDir = fs.mkdtempSync(path.join(os.tmpdir(), "bridge-scan-"));
+const scanEnv = { DAW_BRIDGE_SCAN_TIMEOUT_MS: "3000" };
+if (formats.includes("vst3") && process.env.DAW_BRIDGE_VST3_PATH) {
+  const old = path.join(scanDir, "vst3", "adelay.vst3");  // the binary inside must keep its name
+  fs.cpSync(path.join(process.env.DAW_BRIDGE_VST3_PATH, "adelay.vst3"), old, { recursive: true });
+  fs.rmSync(path.join(old, "Contents", "Resources", "moduleinfo.json"), { force: true });
+  scanEnv.DAW_BRIDGE_VST3_PATH = [process.env.DAW_BRIDGE_VST3_PATH, path.join(scanDir, "vst3")].join(path.delimiter);
+}
+if (formats.includes("clap") && process.env.DAW_BRIDGE_CLAP_PATH) {
+  const dir = process.env.DAW_BRIDGE_CLAP_PATH;
+  const name = fs.readdirSync(dir).find((f) => f.startsWith("Test CLAP Delay"));
+  for (const what of ["Hangs", "Crashes"])
+    fs.cpSync(path.join(dir, name), path.join(scanDir, "clap", name.replace("Delay", what)), { recursive: true });
+  scanEnv.DAW_BRIDGE_CLAP_PATH = [dir, path.join(scanDir, "clap")].join(path.delimiter);
+}
+
 const proc = spawn(bin, [], {
   // ORIGIN is a dev address, which builds with a CI run number (macOS, Windows) don't let in by themselves.
   env: { ...process.env, DAW_BRIDGE_DATA: data, DAW_BRIDGE_PORT: String(PORT), DAW_BRIDGE_CODE: CODE, DAW_BRIDGE_ORIGINS: ORIGIN,
     DAW_BRIDGE_FORMATS: formats, DAW_BRIDGE_PICK: samples,
     // CLAP left out of the DAW's list (the window's checkboxes): a project that uses one still loads it.
-    DAW_BRIDGE_HIDE: formats.includes("clap") ? "CLAP" : "" },
+    DAW_BRIDGE_HIDE: formats.includes("clap") ? "CLAP" : "", ...scanEnv },
   stdio: ["ignore", "pipe", "inherit"],
 });
 let out = "";
@@ -340,6 +359,14 @@ try {
     // The VST3 SDK's sample "ADelay": output = input exactly `Delay` seconds later (default 1 s).
     const adelay = list.find((p) => p.format === "VST3" && p.name === "ADelay");
     ok(adelay && /^VST3:[0-9A-F]{32}$/.test(adelay.id), `lists the VST3 ADelay by class id (${adelay?.id})`);
+    const bundles = Object.entries(JSON.parse(fs.readFileSync(path.join(data, "vst3-cache.json"), "utf8")).bundles ?? {});
+    const quick = bundles.find(([p]) => path.basename(p) === "adelay.vst3" && !p.includes(path.basename(scanDir)))?.[1];
+    const loaded = bundles.find(([p]) => p.includes(path.basename(scanDir)))?.[1];
+    ok(quick?.from === "moduleinfo" && loaded && !loaded.from,
+      `a bundle with moduleinfo.json is read without loading it, one without in a helper (${quick?.from}, ${loaded?.from ?? "helper"})`);
+    const strip = (c) => JSON.stringify({ ...c, version: undefined });
+    ok(quick && loaded && JSON.stringify(quick.classes.map(strip)) === JSON.stringify(loaded.classes.map(strip)),
+      `both list the same id and details (${quick?.classes?.[0]?.uid} / ${loaded?.classes?.[0]?.uid})`);
     b.send({ t: "chain", track: "v3", project: "p1", projectName: "Test", rate: 48000, slots: [{ key: "v", plugin: adelay?.id }] });
     const next = () => b.next((m) => (m.t === "chain" && m.track === "v3") || m.t === "error", false, 30000);
     let chain = await next();
@@ -395,6 +422,9 @@ try {
     const scanned = JSON.parse(fs.readFileSync(path.join(data, "clap-cache.json"), "utf8"));
     const desc = Object.values(scanned.files ?? {}).flatMap((f) => f.plugins ?? []).find((p) => `CLAP:${p.id}` === id);
     ok(desc?.features?.split("|").includes("delay"), `a plug-in's own type comes from its scan (${desc?.features})`);
+    ok(scanned.hung?.some((f) => f.includes("CLAP Hangs")) && !scanned.files?.[scanned.hung?.[0]],
+      `a plug-in that doesn't finish loading is skipped (${JSON.stringify(scanned.hung)})`);
+    ok(scanned.blocked?.some((f) => f.includes("CLAP Crashes")), `a plug-in that crashes its scan is skipped (${JSON.stringify(scanned.blocked)})`);
     b.send({ t: "set", track: "c3", key: "c", id: delay?.id ?? "", v: 0.25 });
     const p = await b.next((m) => (m.t === "param" && m.track === "c3") || m.t === "error");
     ok(Math.abs(p.v - 0.25) < 1e-6 && p.text === "0.250 s", `CLAP parameter change comes back (${p.text})`);

@@ -49,6 +49,10 @@ other programs or pages from guessing the code.
 - The **Togeda Bridge** button at the top right of Track View shows the round
   trip time, dropouts and where the CPU goes. Choose **Rescan Plug-ins** (in
   the Plug-ins section's right-click menu) after installing new ones.
+- Bridge reads your plug-ins in small background helpers, so a plug-in that
+  crashes or never finishes loading can't take Bridge down. Such plug-ins are
+  skipped, and the Bridge window lists them by name. Press **Try Again** there,
+  or Rescan, once you've fixed them (an update or a licence, say).
 - Togeda sends each plug-in's name and the names of its controls once, so it
   can draw better pictures on plug-in cards. It never sends audio, settings or
   who you are. Turn off **Share plug-in control names** in the Togeda Bridge
