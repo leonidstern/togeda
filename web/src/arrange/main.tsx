@@ -35,7 +35,7 @@ import { HIGH_LATENCY_MS } from "./latency";
 import { autoValueAt, DEFAULT_FADE_FRAMES, gainLineDb, isWarped, tidyGainPts, MAX_RETURNS, Model, PPQ, SEND_OFF_DB, bendOf, sendKey, type AutoTarget, type Clip, type Fades, type Span, type Track, type Warp, type WarpMode } from "./model";
 import { AutoRecorder, targetName } from "./automation";
 import { createAutoEdit } from "./autoEdit";
-import { bpmFromAcidFile, guessTempo, LOOP_SECONDS } from "./tempo";
+import { bpmFromAcidFile, fmtBpm, guessTempo, LOOP_SECONDS, settleBeats, type TempoGuess } from "./tempo";
 import { MAX_MARKERS, WarpMap } from "./warpmap";
 import { fadesOf } from "./ui/ClipEditor";
 import { INSERT_LINE } from "./ui/Inserts";
@@ -3837,9 +3837,30 @@ async function importGuide(f: File, tick: number): Promise<string | null> {
 // ---------- Warp (./warp.ts, ./tempo.ts) ----------
 
 /** A clip's audio tempo: its name, the file's ACID chunk, else a loop's length. */
-function clipTempo(c: Clip, acid: number | null = null): number | null {
+function clipGuess(c: Clip, acid: number | null = null): TempoGuess | null {
   const a = c.blob ? media.get(c.blob) : undefined;
-  return guessTempo(c.name, a && a.frames / RATE <= LOOP_SECONDS ? a.channels : null, a?.frames ?? 0, RATE, acid)?.bpm ?? null;
+  return guessTempo(c.name, a && a.frames / RATE <= LOOP_SECONDS ? a.channels : null, a?.frames ?? 0, RATE, acid);
+}
+/** The Seg. BPM a clip warps at with no beats found: a stated tempo as stated, a found one whole, else the song's. */
+function clipTempo(c: Clip): number {
+  const g = clipGuess(c);
+  return g ? (g.from === "length" ? Math.round(g.bpm) : g.bpm) : Math.round(model.bpmAt(c.span.s));
+}
+/**
+ * Warp on for a loop at its guessed tempo. A tempo found from the loop's
+ * length is whole, as found tempos are (Leo 2026-10-28, "bpm rounded number
+ * unless typed different"); when the loop is made at another one (8 bars at
+ * 87.5), a marker at each end keeps it exactly its beats long. A loop a few
+ * ms longer than its beats (MP3 padding) is trimmed to them.
+ */
+function warpLoop(c: Clip, g: TempoGuess, warp: Warp) {
+  const exact = g.bpm, bpm = g.from === "length" ? Math.round(exact) : exact;
+  model.setWarp(c.id, warp, bpm);
+  const beats = (c.span.n / RATE) * (exact / 60), whole = Math.round(beats);
+  if (whole <= 0 || Math.abs(beats - whole) >= 0.05) return;
+  const n = Math.min(c.span.n, Math.round((whole * 60 * RATE) / exact));
+  if (n !== c.span.n) model.setSpan(c.id, { ...c.span, n });
+  if (bpm !== exact) model.setWarpMarkers(c.id, [{ f: c.span.o, b: 0 }, { f: c.span.o + n, b: whole }], c.span.o + n);
 }
 const WARP_ON = { on: true, mode: "complex" as WarpMode, transpose: 0, formants: false };
 /**
@@ -3848,13 +3869,13 @@ const WARP_ON = { on: true, mode: "complex" as WarpMode, transpose: 0, formants:
  * off. A loop a few ms longer than its beats (MP3 padding) is trimmed to them.
  */
 function autoWarp(ids: string[], acid = new Map<string, number | null>()) {
-  const found: { c: Clip; bpm: number }[] = [];
+  const found: { c: Clip; g: TempoGuess }[] = [];
   for (const c of model.clips()) {
     if (!ids.includes(c.id) || !c.blob || c.warp) continue;
     const a = media.get(c.blob);
     if (!a || a.frames / RATE > LOOP_SECONDS) continue;
-    const bpm = clipTempo(c, acid.get(c.name) ?? null);
-    if (bpm) found.push({ c, bpm });
+    const g = clipGuess(c, acid.get(c.name) ?? null);
+    if (g) found.push({ c, g });
   }
   const songs = model.clips().filter((c) => ids.includes(c.id) && c.blob && !c.warp && (media.get(c.blob)?.frames ?? 0) / RATE > LOOP_SECONDS);
   // Songs stay as they are until asked (ENG-84): the Clip View offers Warp.
@@ -3862,13 +3883,9 @@ function autoWarp(ids: string[], acid = new Map<string, number | null>()) {
   if (!found.length) { if (note) toast(note); return; }
   sync.undo.groupStart();
   try {
-    for (const { c, bpm } of found) {
-      model.setWarp(c.id, WARP_ON, bpm);
-      const beats = (c.span.n / RATE) * (bpm / 60), whole = Math.round(beats);
-      if (whole > 0 && Math.abs(beats - whole) < 0.05) model.setSpan(c.id, { ...c.span, n: Math.min(c.span.n, Math.round((whole * 60 * RATE) / bpm)) });
-    }
+    for (const { c, g } of found) warpLoop(c, g, WARP_ON);
   } finally { sync.undo.groupEnd(); }
-  const what = found.length === 1 ? `${found[0].c.name} (${found[0].bpm} BPM)` : `${found.length} loops`;
+  const what = found.length === 1 ? `${found[0].c.name} (${fmtBpm(found[0].g.from === "length" ? Math.round(found[0].g.bpm) : found[0].g.bpm)} BPM)` : `${found.length} loops`;
   toast(`Warped ${what} to the project tempo. ${keyLabel("Mod+Z")} turns Warp off.${note ? ` ${note}` : ""}`);
 }
 function setWarpOn(id: string, on: boolean) {
@@ -3877,16 +3894,26 @@ function setWarpOn(id: string, on: boolean) {
   // A song warped for the first time: its beats decide (Auto-Warp).
   const a = c.blob ? media.get(c.blob) : undefined;
   if (on && !c.wb && !c.wm.length && a && a.frames / RATE > LOOP_SECONDS) { void autoWarpSong(id, true); return; }
-  model.setWarp(id, { ...(c.warp ?? WARP_ON), on }, on && !c.wb ? clipTempo(c) ?? model.bpmAt(c.span.s) : null);
+  const g = on && !c.wb ? clipGuess(c) : null;
+  if (g) {
+    sync.undo.groupStart();
+    try { warpLoop(c, g, { ...(c.warp ?? WARP_ON), on }); } finally { sync.undo.groupEnd(); }
+    return;
+  }
+  // No tempo of its own: the song's where it sits, whole.
+  model.setWarp(id, { ...(c.warp ?? WARP_ON), on }, on && !c.wb ? clipTempo(c) : null);
 }
 /** Under this the beats are too unclear to trust (on-beat onsets against the average; drums score 10 and more). */
 const MIN_BEAT_CONFIDENCE = 1.6;
 /**
  * Auto-Warp (Live's Auto-Warp Long Samples, warping step 4): finds a clip's
  * tempo and beats in its whole file, turns Warp on at that tempo with a
- * marker on every bar, so a band that drifts stays on the grid, and moves
- * the clip to the nearest bar line its first downbeat can sit on. One undo
- * step. Only on request (the Warp button on a song, the Auto-Warp button or
+ * marker on every bar, so a band that drifts stays on the grid. The tempo
+ * moves by octaves toward the song's when the tracker found double or half
+ * time, and a near-whole tempo is whole (tempo.ts settleBeats). Audio
+ * already in time (its first downbeat within a 32nd of a beat line) stays
+ * where it is heard, nudged onto that beat; otherwise the clip moves so its
+ * first downbeat sits on the nearest bar line. One undo step. Only on request (the Warp button on a song, the Auto-Warp button or
  * menu item), never at import (ENG-84). `turningOn`: when the beat is
  * unclear, Warp still comes on at the file's guessed tempo.
  */
@@ -3898,35 +3925,31 @@ async function autoWarpSong(id: string, turningOn = false) {
   const c = model.clips().find((x) => x.id === id);
   if (!c || c.blob !== c0.blob || !canEdit()) return;
   if (!grid || grid.confidence < MIN_BEAT_CONFIDENCE || grid.beats.length < 8) {
-    if (turningOn) model.setWarp(id, { ...(c.warp ?? WARP_ON), on: true }, c.wb ?? clipTempo(c) ?? model.bpm());
+    if (turningOn) model.setWarp(id, { ...(c.warp ?? WARP_ON), on: true }, c.wb ?? clipTempo(c));
     toast(`Couldn't find a steady beat in ${c.name}. Set its Seg. BPM, or double-click the waveform to add markers.`);
     return;
   }
-  let beats = Array.from(grid.beats), down = grid.downbeat, found = grid.bpm;
-  // A double-time read (a 100 BPM kick heard at 199, scenario run 2026-10-28):
-  // every other beat, when it's 180 or more and half is nearer the song's tempo.
-  const proj = model.bpm();
-  if (found >= 180 && Math.abs(Math.log2(found / 2 / proj)) < Math.abs(Math.log2(found / proj))) {
-    beats = beats.filter((_, i) => (((i - down) % 2) + 2) % 2 === 0);
-    down = Math.floor(down / 2);
-    found /= 2;
-  }
-  // Within 0.2 % of the song's tempo is the song's tempo (an in-time 120 BPM loop read as 119.84).
-  const bpm = Math.abs(found / proj - 1) < 0.002 ? proj : Math.round(found * 100) / 100, fpb = (RATE * 60) / bpm;
+  const g = settleBeats(grid, model.bpmAt(c.span.s));
+  const bpm = g.bpm, fpb = (RATE * 60) / bpm;
   // A clip that starts on a bar with a beat at its first sample: that beat is the
   // downbeat, so warping doesn't move Start (it moved an in-time loop to 1.4.3).
-  const near = beats.findIndex((f) => Math.abs(f - c.span.o) < RATE * 0.03);
-  if (near >= 0 && c.span.s % model.ticksPerBar() === 0) down = near % 4;
+  let down = g.downbeat;
+  const near = Array.from(g.beats).findIndex((f) => Math.abs(f - c.span.o) < RATE * 0.03);
+  if (near >= 0 && Math.abs(model.tempoMap().barStart(c.span.s) - c.span.s) < 1e-6) down = near % 4;
   const bars: number[] = [];
-  for (let i = down; i < beats.length; i += 4) bars.push(beats[i]);
+  for (let i = down; i < g.beats.length; i += 4) bars.push(g.beats[i]);
   const b0 = 4 * Math.ceil(bars[0] / fpb / 4);
   const markers = bars.slice(0, MAX_MARKERS).map((f, j) => ({ f, b: b0 + 4 * j }));
-  // Where the first downbeat lands now, then the nearest bar line from 0 on.
-  const map = new WarpMap(markers, bpm, RATE), o = c.span.o;
-  const at = c.span.s + (map.beat(bars[0]) - map.beat(o)) * PPQ, bar = model.ticksPerBar();
-  let s = Math.round(c.span.s + Math.round(at / bar) * bar - at);
-  if (s < 0 && s > -PPQ / 32) s = 0; // a few ms early at the very start: start at 0 instead of a bar later
-  while (s < 0) s += bar;
+  // Where the first downbeat lands once warped. In time already: onto that beat line, so a
+  // downbeat read a beat off doesn't move an in-time loop (it went from 1.1.1 to 1.4.3);
+  // else onto the nearest bar line.
+  const map = new WarpMap(markers, bpm, RATE), o = c.span.o, tm = model.tempoMap();
+  const at = c.span.s + (map.beat(bars[0]) - map.beat(o)) * PPQ, beat = model.beatTicksAt(at), bs = tm.barStart(at);
+  const beats = (at - bs) / beat, inTime = Math.abs(beats - Math.round(beats)) < 1 / 8;
+  const to = inTime ? bs + Math.round(beats) * beat : tm.tickOfBar(Math.max(0, Math.round(tm.barAt(at))));
+  let s = Math.round(c.span.s + to - at);
+  if (s < 0 && s > -PPQ / 32) s = 0; // a few ms early at the very start: start at 0 instead of a beat later
+  while (s < 0) s += inTime ? beat : tm.ticksPerBarAt(0);
   sync.undo.groupStart();
   try {
     model.setWarp(id, { ...(c.warp ?? WARP_ON), on: true }, bpm);

@@ -6,6 +6,7 @@
 // anything folds. The position text and the playing state are written
 // by the frame loop in main.ts (#position, #play.on), not by React.
 
+import { fmtBpm } from "../tempo";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button, ToggleButton } from "react-aria-components";
 import { useSignal } from "../../ui/store";
@@ -233,7 +234,7 @@ function Tempo() {
   useSignal(here);
   // The tempo where the playhead is: typing sets the tempo point in force there (or the song's first tempo).
   return (
-    <ScrubField id="bpm" label="Tempo in BPM" value={model.bpmAt(playhead())} digits={2} min={20} max={999} step={1} fine={0.01}
+    <ScrubField id="bpm" label="Tempo in BPM" value={model.bpmAt(playhead())} digits={2} format={fmtBpm} min={20} max={999} step={1} fine={0.01}
       className="w-[54px] border-0 bg-transparent text-text font-medium text-base text-right outline-none" onSet={(v) => void act.setTempo(v)} />
   );
 }
