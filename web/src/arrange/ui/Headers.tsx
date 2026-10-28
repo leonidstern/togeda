@@ -74,11 +74,12 @@ function MasterRow({ r }: { r: Row }) {
       data-track="master" onClick={(e) => { if (!(e.target as HTMLElement).closest("button, input, [role=slider], [data-insert]")) act.selectTrack("master"); }}>
       <div className={strip} style={{ background: "#e5e5e7" }} />
       <div className="body flex-1 min-w-0 pl-2 pr-1 pt-1 pb-0.5 flex flex-col gap-0.5 overflow-hidden">
-        <div className="h-[18px] flex-none flex items-center gap-2 min-w-0">
+        <div className="h-[18px] flex-none flex items-center min-w-0">
           <span className="name text-[12px] font-medium whitespace-nowrap">Main</span>
-          <Loudness short />
         </div>
-        {t && <Inserts t={t} sel="master" lines={insertLines(r.h)} />}
+        {/* Its own line, so the numbers show in full next to Mono and Bypass (Leo 2026-10-28). */}
+        <Loudness short className="-mt-0.5 self-start whitespace-nowrap" />
+        {t && <Inserts t={t} sel="master" lines={insertLines(r.h - 13)} />}
       </div>
       <div className="ctl flex-none grid grid-cols-[40px_40px] auto-rows-[18px] gap-x-1 gap-y-0.5 pt-1 pr-1.5 content-start">
         <MonoButton className="!px-0" />
