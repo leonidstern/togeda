@@ -19,6 +19,7 @@ import { SessionView } from "./Session";
 import { Shortcuts } from "./Shortcuts";
 import { Toolbar } from "./Toolbar";
 import { UpdateBar } from "./UpdateBar";
+import { PictureWindow, SpotSheet } from "./Picture";
 
 export function App({ ctx, project }: { ctx: Ctx; project: string }) {
   return (
@@ -48,6 +49,8 @@ export function App({ ctx, project }: { ctx: Ctx; project: string }) {
       <CollabSheets project={project} />
       <ContextMenu />
       <Shortcuts />
+      <PictureWindow />
+      <SpotSheet />
       <AskHost />
     </AppContext.Provider>
   );

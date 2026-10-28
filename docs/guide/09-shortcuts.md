@@ -13,6 +13,8 @@ On Windows, read **Ctrl** for **Cmd** and **Alt** for **Option**.
 | Forward One Bar | . |
 | Go to Section 1 to 9 | 1 to 9 |
 | Loop Selection / Loop On or Off | L |
+| Go to Timecode (with a picture track) | Option+G |
+| Back or Forward One Frame, or move selected clips one frame (with a picture track) | Shift+, Shift+. |
 
 ## Edit
 
@@ -31,6 +33,7 @@ On Windows, read **Ctrl** for **Cmd** and **Alt** for **Option**.
 | Select All Clips | Cmd+A |
 | Deselect | Esc |
 | Move Left or Right by Grid | ← → |
+| Spot Clip to Timecode | Option+P |
 | Go to Next or Previous Hit | Option+→ / Option+← |
 | Select to Next or Previous Hit | Shift+Option+→ / Shift+Option+← |
 
@@ -54,6 +57,7 @@ On Windows, read **Ctrl** for **Cmd** and **Alt** for **Option**.
 | Clip View or Track View | Shift+Tab |
 | Show or Hide Detail View | Option+D |
 | Show or Hide Automation | A |
+| Show or Hide Picture Window | Option+V |
 | Zoom In / Out | Cmd+= / Cmd+-, or = / - |
 | Zoom to Selection, Zoom Back | Z, X |
 | Fit Song in Window | W |

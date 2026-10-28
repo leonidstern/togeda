@@ -16,6 +16,7 @@ import { useApp } from "./ctx";
 import { keyLabel } from "../keys";
 import { BridgeStatus, Chain, TrackView } from "./TrackView";
 import { ScrubField } from "./ScrubField";
+import { PictureDock } from "./Picture";
 
 const emptyCls = "empty flex-1 grid place-items-center text-text3";
 const label = "text-text2 text-right whitespace-nowrap";
@@ -57,7 +58,10 @@ export function Bottom() {
       <div aria-hidden="true" className="absolute inset-x-0 -top-1 h-2 cursor-ns-resize z-10 grid place-items-center group" onPointerDown={grip}>
         <span className="w-8 h-[3px] rounded-[1px] bg-text3/60 group-hover:bg-text2" />
       </div>
-      <Detail />
+      <div className="flex-1 min-h-0 flex">
+        <div className="flex-1 min-w-0 flex flex-col"><Detail /></div>
+        <PictureDock />
+      </div>
     </section>
   );
 }

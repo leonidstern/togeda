@@ -15,6 +15,7 @@ import { fmtAuto, targetName } from "../automation";
 import { useApp } from "./ctx";
 import { BypassButton, Loudness, MonoButton } from "./MainChecks";
 import { RECORDING } from "../features";
+import { PictureRow } from "./Picture";
 import { Activator, BackToArrangement, Meter, PanBox, SoloButton, VolumeBox, type Col } from "./Session";
 
 export function Headers() {
@@ -39,12 +40,14 @@ export function Headers() {
           data-info={app.st.autoShow ? "Automation lanes are shown under the tracks (A hides them)" : "Show automation lanes under the tracks (A)"}
           className="h-[22px] px-2 rounded-[1px] border-0 bg-seg text-text text-[11px] font-medium data-selected:bg-accent data-selected:text-white">Automation</ToggleButton>
         {app.session.overriding() ? <BackToArrangement className="ml-auto !px-1.5 !text-[11px]" />
+          : !model.video() && app.canEdit() ? <Push small id="add-video" onPress={() => void app.picture.edit.add()}>Add Video…</Push>
           : <span id="track-count" className="text-text3 text-[11px]">{tracks.length} track{tracks.length === 1 ? "" : "s"}</span>}
       </div>
       <div id="header-viewport" className="flex-1 overflow-hidden relative">
         <div id="header-rows" ref={rowsEl} className="absolute inset-x-0 top-0" style={{ height: last ? last.y + last.h : 0 }}>
           {/* Rows are rebuilt on the next frame, so a track deleted since then has none to draw. */}
           {rows.map((r) => r.kind === "master" ? <MasterRow key="master" r={r} />
+            : r.kind === "picture" ? <PictureRow key="picture" r={r} />
             : r.kind === "auto" ? <AutoRow key={r.key} r={r} />
             : !byId.has(r.trackId) ? null
             : r.kind === "lane" ? <LaneRow key={r.key} r={r} t={byId.get(r.trackId)!} />

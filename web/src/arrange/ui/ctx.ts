@@ -19,6 +19,8 @@ import type { Engine } from "../engine";
 import type { LatencyMode } from "../latency";
 import type { LibraryFile, Preview } from "../browser";
 import type { Session } from "../session";
+import type { PictureTrack } from "../video";
+import type { PictureEdit } from "../pictureEdit";
 
 export type Presence = {
   user: string; colorIdx: number; area: "arr" | "session";
@@ -125,6 +127,8 @@ export type Ctx = {
   /** The last DAWproject import's report while its sheet is open. */
   importReport: () => ImportReport | null;
   commands: Command[];
+  /** The picture track: this browser's file and window (../video.ts) and the timeline side (../pictureEdit.ts). */
+  picture: { track: PictureTrack; edit: PictureEdit };
   /** Session View (clip launcher): data and what its grid does. */
   session: {
     data: Session;

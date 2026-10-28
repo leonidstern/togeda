@@ -51,6 +51,8 @@ import { DRAG, Preview, clipWav, decodeFile, loadLibrary, placeFiles, saveBlob, 
 import { Session } from "./session";
 import { savedMixerHeight, sessionActions, sessionKey, showPeaks, showLaunches } from "./sessionActions";
 import { Launcher } from "./launcher";
+import { PictureTrack } from "./video";
+import { createPictureEdit } from "./pictureEdit";
 
 const params = new URLSearchParams(location.search);
 const devUser = savedDevUser();
@@ -160,6 +162,21 @@ const autoEdit = createAutoEdit({
   invalidate: (m) => { if (scene) scene.auto = autoEdit.draw(rows); invalidate(m); }, toast: (t) => toast(t), playhead: () => playheadTick(),
   staticValue: staticAuto, heardValue: heardAuto,
 });
+// The picture track (./video.ts plays the file, ./pictureEdit.ts the timeline side).
+const pic = new PictureTrack(project, model);
+pic.notify = (t) => toast(t);
+pic.onChange = () => invalidate();
+pic.onThumb = () => invalidate(false);
+const picEdit = createPictureEdit({
+  model, pic, user: () => sync.user, canEdit: () => canEdit(), invalidate: (m) => invalidate(m), toast: (t) => toast(t),
+  playhead: () => playheadTick(), locate: (t) => locate(t), pxPerTick: () => st.pxPerTick,
+  selected: () => selectedClips().map((c) => ({ id: c.id, name: c.name, s: c.span.s })),
+  moveClips: (moves) => {
+    const all = model.clips();
+    select(model.placeClips(moves.flatMap((m) => { const c = all.find((x) => x.id === m.id); return c ? [{ id: c.id, span: { ...c.span, s: Math.max(0, m.s) } }] : []; })));
+  },
+});
+let picSeen: string | null = null;
 let size = { w: 800, h: 400 };
 let rows: Row[] = [];
 let scene: Scene;
@@ -237,6 +254,7 @@ const ctx: Ctx = {
   autoNode,
   importReport: () => importReport,
   commands,
+  picture: { track: pic, edit: picEdit },
   session: sessionActions({
     model, data: sessionData, sync, media, st, canEdit, toast,
     invalidate: () => invalidate(),
@@ -374,10 +392,17 @@ let canvas!: ArrangeCanvas; // set once CanvasKit has loaded (end of this file)
 
 function snapTicks(): number {
   if (st.snap === "off") return 0;
+  if (st.snap === "frame") return model.video() ? model.framesToTicks(model.rate() / model.videoRate().fps) : PPQ / 4;
   if (st.snap === "bar") return model.ticksPerBar();
   return (PPQ * 4) / Number(st.snap);
 }
 function snap(t: number, free = false): number {
+  // Picture cuts pull edits to them, and the Frame grid snaps to the picture's frames (video design A).
+  if (!free && st.snap !== "off" && model.video()) {
+    const cut = picEdit.nearCut(t);
+    if (cut !== null) return Math.max(0, cut);
+    if (st.snap === "frame") return picEdit.snapFrame(t);
+  }
   // Zoomed in past the grid (the super zoom), edits go where you put them.
   const g = snapTicks() * st.pxPerTick > size.w ? 0 : snapTicks();
   return Math.max(0, free || !g ? Math.round(t) : Math.round(t / g) * g);
@@ -410,7 +435,7 @@ function buildScene(): Scene {
   const theirs = new Map<string, Presence>();
   for (const [, p] of others()) for (const id of p.sel ?? []) theirs.set(id, p);
   rows = [];
-  let y = 0;
+  let y = picEdit.addRow(rows, 0, st.heights.get("picture") ?? TRACK_H + 8);
   const rowOf = new Map<string, number>();
   for (const t of tracks) {
     rowOf.set(t.id, rows.length);
@@ -507,6 +532,7 @@ function buildScene(): Scene {
     accent: myColor(), dropRow: st.dropRow, selectedRow: rows.find((r) => r.kind !== "lane" && r.trackId === st.selectedTrack)?.key ?? null, guide: dragGuide(out),
     recording: rec.on && rowOf.has(rec.track) ? { row: rowOf.get(rec.track)!, s: rec.tick0 } : null,
     auto: autoEdit.draw(rows),
+    picture: picEdit.draw(rows), rulerTc: picEdit.rulerTc(),
     xfades: xfades.flatMap((x) => { const row = rowOf.get(x.b.span.t); return row === undefined ? [] : [{ row, s: x.s, e: x.e, lin: x.lin }]; }),
     range: st.range ? { s: st.range.s, e: st.range.e, rows: rows.flatMap((r, i) => (r.kind === "track" && st.range!.tracks.includes(r.trackId) ? [i] : [])) } : null,
   };
@@ -595,6 +621,8 @@ function frame() {
     dirtyModel = dirtyPresence = false;
     if (canEdit() && !version && sessionData.settle()) return void invalidate(); // two clips in one slot (CD-35)
     openMedia();
+    if ((model.video()?.id ?? null) !== picSeen) { picSeen = model.video()?.id ?? null; void pic.refresh(); }
+    pic.findCuts(canEdit() && !version);
     scene = buildScene();
     lastPresenceKey = presenceKey();
     ui.bump();
@@ -625,11 +653,32 @@ function frame() {
   if (st.view !== "session") canvas.draw(scene, view()); // hidden behind the Session View (test rerun P1)
   collab?.frame(view());
   $("#position").textContent = fmtPos(ph);
+  syncPicture(playing, ph);
   $("#play").classList.toggle("on", playing);
   updateMeters();
   $("#header-rows").style.transform = `translateY(${-st.scrollY}px)`;
   if (playing || drag) invalidate(false);
   else if (metersActive && !meterLoop) { meterLoop = true; requestAnimationFrame(meterFrame); }
+}
+
+/** The picture follows what is heard: the engine's position less the output latency. */
+function syncPicture(playing: boolean, ph: number) {
+  if (!model.video()) return;
+  const a = playing ? engine.audioStatus() : null;
+  const t = playing ? engine.position() / model.rate() - ((a?.baseMs ?? 0) + (a?.outputMs ?? 0)) / 1000 : model.ticksToFrames(ph) / model.rate();
+  pic.sync(playing, t);
+  const tc = pic.tc(Math.max(0, t)), off = pic.framesOff();
+  for (const el of document.querySelectorAll<HTMLElement>("[data-picture-tc]")) el.textContent = tc;
+  const pop = pic.popupTc();
+  if (pop) pop.textContent = tc;
+  for (const el of document.querySelectorAll<HTMLElement>("[data-picture-sync]")) {
+    const state = pic.state !== "linked" ? "none" : off > 1 ? "off" : "in";
+    if (el.dataset.state !== state || (state === "off" && el.dataset.frames !== String(off))) {
+      el.dataset.state = state;
+      el.dataset.frames = String(off);
+      el.textContent = state === "off" ? `Out of Sync by ${off} Frames` : state === "in" ? (pic.outside === "before" ? "Before the Picture" : pic.outside === "after" ? "After the Picture" : "In Sync") : "Not Linked";
+    }
+  }
 }
 
 let metersActive = false, meterLoop = false;
@@ -1123,6 +1172,7 @@ canvasEl.addEventListener("pointerdown", (ev) => {
     return;
   }
   if (st.autoSel) autoEdit.clearSel();
+  if (row?.kind === "picture") { locate(snap(h.tick)); return; } // a click on the filmstrip shows that frame
   if (row && row.kind !== "master") st.selectedTrack = row.trackId;
   if (!h.clip) {
     // Empty space: a click places the playhead, a drag selects a range of time on the tracks it covers (Pro Tools).
@@ -1499,6 +1549,7 @@ function hoverText(h: Hit, x: number, y: number): string {
   if (h.area !== "lane") return "";
   const row = h.row !== null ? rows[h.row] : null;
   if (row?.kind === "auto") return autoEdit.hoverText(h.row!, h.tick, x, y);
+  if (row?.kind === "picture") return model.video() ? `Picture ${pic.tc(picEdit.secOf(h.tick))}: click to see this frame · right-click for the picture track's menu` : "";
   const c = h.clip;
   if (!c) return row?.kind === "lane" ? "Take lane: double-click to use this take here" : row && edit ? "Drag to select time on these tracks · drop audio files here · right-click for more" : "";
   if (c.dim) return `Take “${c.name}”: double-click to use it here · drag across sections to swipe it in`;
@@ -2074,6 +2125,9 @@ commands.push(
   { id: "hit-extend-back", label: "Select to Previous Hit", group: "Edit", keys: ["Shift+Alt+ArrowLeft"], run: () => toTransient(-1, true), viewer: true },
   { id: "nudge-left", label: "Move Left by Grid", group: "Edit", keys: ["ArrowLeft"], run: () => nudge(-1), viewer: true },
   { id: "nudge-right", label: "Move Right by Grid", group: "Edit", keys: ["ArrowRight"], run: () => nudge(1), viewer: true },
+  { id: "nudge-frame-left", label: "Move Left One Frame", group: "Edit", keys: ["Shift+,"], run: () => picEdit.nudgeFrame(-1), enabled: () => !!model.video(), viewer: true },
+  { id: "nudge-frame-right", label: "Move Right One Frame", group: "Edit", keys: ["Shift+."], run: () => picEdit.nudgeFrame(1), enabled: () => !!model.video(), viewer: true },
+  { id: "spot", label: "Spot Clip to Timecode…", group: "Edit", keys: ["Alt+P"], run: () => picEdit.openSpot(), enabled: () => !!model.video() },
 
   { id: "group-fx", label: "Group Plug-ins", group: "Tracks", keys: ["Mod+G"], run: () => groupFx(), enabled: () => !!fxTrack() && st.fxSel.length > 0 },
   { id: "ungroup-fx", label: "Ungroup Plug-ins", group: "Tracks", keys: ["Mod+Shift+G"], run: () => ungroupFx(),
@@ -2095,6 +2149,8 @@ commands.push(
   { id: "zoom-sel", label: "Zoom to Selection", group: "View", keys: ["Z"], run: zoomToSelection, viewer: true },
   { id: "zoom-back", label: "Zoom Back", group: "View", keys: ["X"], run: zoomOut, viewer: true },
   { id: "fit", label: "Fit Song in Window", group: "View", keys: ["W"], run: fitSong, viewer: true },
+  { id: "picture-window", label: "Show or Hide Picture Window", group: "View", keys: ["Alt+V"], run: () => picEdit.toggleWindow(), enabled: () => !!model.video(), viewer: true },
+  { id: "go-tc", label: "Go to Timecode…", group: "Transport", keys: ["Alt+G"], run: () => void picEdit.goTo(), enabled: () => !!model.video(), viewer: true },
   { id: "grid-narrow", label: "Narrow Grid", group: "View", keys: ["Alt+1"], run: () => stepSnap(1), viewer: true },
   { id: "grid-wide", label: "Widen Grid", group: "View", keys: ["Alt+2"], run: () => stepSnap(-1), viewer: true },
   { id: "snap", label: "Snap On or Off", group: "View", keys: ["Alt+4"], run: toggleSnap, viewer: true },
@@ -2169,7 +2225,7 @@ addEventListener("keyup", (ev) => {
 addEventListener("blur", () => { space = null; setCursor(); });
 
 // What only means something on the timeline; the Session View has its own keys (sessionKey).
-const ARRANGE_ONLY = new Set(["cut", "copy", "paste", "duplicate", "split", "heal", "crossfade", "delete-time", "insert-time", "delete", "select-all", "deselect", "nudge-left", "nudge-right", "hit-next", "hit-prev", "hit-extend", "hit-extend-back",
+const ARRANGE_ONLY = new Set(["cut", "copy", "paste", "duplicate", "split", "heal", "crossfade", "delete-time", "insert-time", "delete", "select-all", "deselect", "nudge-left", "nudge-right", "nudge-frame-left", "nudge-frame-right", "spot", "hit-next", "hit-prev", "hit-extend", "hit-extend-back",
   "track-up", "track-down", "taller", "shorter", "fold", "zoom-in", "zoom-out", "zoom-sel", "zoom-back", "fit", "grid-narrow", "grid-wide", "snap"]);
 addEventListener("keydown", (ev) => {
   const t = ev.target as HTMLElement;
@@ -2212,6 +2268,7 @@ function canvasMenu(h: Hit): MenuEntry[] {
   if (h.area !== "lane") return rulerMenu(h.tick);
   const row = h.row !== null ? rows[h.row] : null;
   if (row?.kind === "auto" && row.laneId) return autoEdit.menu(row.trackId, row.laneId as AutoTarget, h.tick);
+  if (row?.kind === "picture") return picEdit.menu();
   if (row && row.kind !== "master") st.selectedTrack = row.trackId;
   const ro = !canEdit();
   const takeItems: MenuEntry[] = [];
@@ -2621,7 +2678,7 @@ function dropTarget(ev: DragEvent): { row: number | null; trackId: string | null
   const h = canvas.hit(scene, view(), x, Math.max(RULER_H, y));
   const row = h.area === "lane" ? h.row : null;
   const r = row !== null ? rows[row] : null;
-  const trackId = r && r.kind !== "master" ? r.trackId : null;
+  const trackId = r && r.kind !== "master" && r.kind !== "picture" ? r.trackId : null;
   return { row: trackId ? row : rows.length, trackId, tick: snap(h.tick) };
 }
 timeline.addEventListener("dragover", (ev) => {
@@ -2911,6 +2968,7 @@ addEventListener("beforeunload", (e) => { if (sync.unacked() > 0) e.preventDefau
 // Test and debugging hook.
 (window as unknown as { __arrange: unknown }).__arrange = {
   model, media, pipe, engine, st, sync, rec, bridge, fxPanel, session: ctx.session, canvas: () => canvas, act: ctx.act, autoEdit, commit,
+  pic, picEdit,
   // Tests: one export's files, as the dialog would make them (./export.ts).
   exportRender: (o: ExportOptions) => renderExport({ model, media, engine, bridge, user: sync.user, project: "Test", projectId: project },
     o, () => {}, new AbortController().signal),
@@ -2933,7 +2991,7 @@ collab = await mountCollab({
     const hh = canvas.hit(scene, view(), x, y);
     if (hh.area !== "lane") return { tick: hh.tick, trackId: null, clipId: null };
     const row = hh.row !== null ? rows[hh.row] : null;
-    return { tick: hh.tick, trackId: row && row.kind !== "master" ? row.trackId : null, clipId: hh.clip?.editable ? hh.clip.clipId : null };
+    return { tick: hh.tick, trackId: row && row.kind !== "master" && row.kind !== "picture" ? row.trackId : null, clipId: hh.clip?.editable ? hh.clip.clipId : null };
   },
   reveal: (tick) => { st.scrollTick = Math.max(0, tick - (size.w * 0.25) / st.pxPerTick); locate(tick); },
 });

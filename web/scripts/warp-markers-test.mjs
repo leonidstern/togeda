@@ -16,7 +16,7 @@ const strip = async (name, out, edit = (c) => c) => {
 };
 const local = (c) => c.replace(/"loro-crdt\/web"/g, '"loro-crdt"').replace(/"\.\/peer"/g, '"./.wm-test-peer.mjs"')
   .replace(/"\.\/warpmap"/g, '"./.wm-test-warpmap.mjs"').replace(/"\.\.\/warpmap"/g, '"./.wm-test-warpmap.mjs"')
-  .replace(/"\.\/values"/g, '"./.wm-test-values.mjs"');
+  .replace(/"\.\/values"/g, '"./.wm-test-values.mjs"').replace(/"\.\/timecode"/g, '"./.wm-test-timecode.mjs"');
 const tmps = [
   await strip("peer.ts", "./.wm-test-peer.mjs"),
   await strip("warpmap.ts", "./.wm-test-warpmap.mjs"),
@@ -28,6 +28,7 @@ const tmps = [
     .replace(/import \{[^}]*\} from "\.\.\/model";/, 'import { PPQ } from "./.wm-test-model.mjs";')
     .replace(/import \{[^}]*\} from "\.\.\/session";/, "const Session = null;")
     .replace(/import \{[^}]*\} from "\.\/read";/, "const readDawproject = null;")),
+  await strip("timecode.ts", "./.wm-test-timecode.mjs"),
 ];
 const { WarpMap, readMarkers } = await import(tmps[1].href);
 const { Model, PPQ } = await import(tmps[2].href);

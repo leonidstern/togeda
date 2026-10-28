@@ -31,6 +31,10 @@ small app for Mac and Windows.
   a live loudness meter (LUFS, true peak), Mono and Bypass all plug-ins;
   volume, pan and Main automation lanes with Touch, Latch and Write to
   Selection.
+- **Working to picture**: a video on a picture track (the file stays on each
+  person's computer), timecode on the ruler and toolbar, cut marks found
+  automatically, a floating, docked or popped-out picture window, Spot and
+  frame nudges.
 - **Audio in and out**: drag in files, My Library, Places (folders on your
   computer), shared project folders; `.dawproject` import and export; stems
   and mix export as 24-bit or 32-bit float WAV.

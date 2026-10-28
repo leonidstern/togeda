@@ -17,6 +17,7 @@ import { fmtBars, parseBars } from "../values";
 import { AudioMenu } from "./Audio";
 import { RECORDING } from "../features";
 import { LaunchQuantize } from "./Session";
+import { ToolbarTimecode } from "./Picture";
 
 const SNAP = [["bar", "Bar"], ["2", "1/2"], ["4", "1/4"], ["8", "1/8"], ["16", "1/16"], ["32", "1/32"], ["off", "Off"]].map(([id, label]) => ({ id, label }));
 // What goes, in order, while the toolbar doesn't fit: the Snap caption, the
@@ -122,9 +123,11 @@ export function Toolbar() {
         <span className="w-px h-4 bg-seg" />
         <Sig />
       </div>
+      <ToolbarTimecode />
       <LaunchQuantize />
       {/* A neutral pop-up button as on the Mac: blue is for what is on or selected. Snap is the timeline's. */}
-      {st.view !== "session" && <Select id="snap" className="flex-none" label="Snap value" value={st.snap} onChange={act.setSnap} options={SNAP}
+      {st.view !== "session" && <Select id="snap" className="flex-none" label="Snap value" value={st.snap} onChange={act.setSnap}
+        options={app.model.video() ? [...SNAP.slice(0, -1), { id: "frame", label: "Frame" }, SNAP[SNAP.length - 1]] : SNAP}
         prefix={n < SNAP_AT ? <span className="lbl text-text2">Snap</span> : undefined} />}
       <span className="flex-1" />
       <span id="people" className="flex items-center">
