@@ -316,6 +316,7 @@ export function createAutoEdit(d: AutoDeps) {
     clearSel, menu, setMode, setShown, setTarget, shown, nodeOf, rowLane };
 
   function fmtTicks(t: number, pos = false): string {
+    if (pos) return model.barsText(t);
     const tpb = model.ticksPerBar(), beat = tpb / model.sig()[0];
     const bars = Math.floor(t / tpb), beats = Math.floor((t - bars * tpb) / beat), six = Math.floor((t - bars * tpb - beats * beat) / (beat / 4));
     return pos ? `${bars + 1}.${beats + 1}.${six + 1}` : `${bars}.${beats}.${six}`;

@@ -59,6 +59,43 @@ line is dark. Selecting time, picking a clip or pressing **Esc** clears it.
 
 Tempo, time signature, loop start and loop length are fields in the toolbar:
 drag them up or down, turn the scroll wheel over them, or click to type.
+Tempo and time signature show the values where the playhead is; a change
+there edits the tempo or signature in force at that point.
+
+## The tempo track
+
+A song can change tempo and time signature as it goes, as with Pro Tools'
+Tempo and Meter rulers or Logic's global tracks. The tempo track sits under
+the ruler. It shows by itself once the song has a change; to add the first
+one, right-click the ruler and choose **Show Tempo Track** (the same item
+hides it again, as does **Hide Tempo Track** in the track's own menu).
+
+![The tempo track with a ramp, a step and a 7/8 bar](images/tempo-track.png)
+
+- **Add a tempo change**: double-click the line where it should change, at
+  the height of the new tempo. It lands on the grid. Or right-click and
+  choose **Add Tempo Change at…** to type the BPM.
+- **Change one**: drag its square up or down for the tempo (hold **Shift**
+  for fine steps) or sideways to move it. To type a tempo, right-click it
+  and choose **Edit Tempo…**.
+- **Step or Ramp**: right-click a change. A step jumps to the new tempo; a
+  **Ramp from the Change Before** glides there in a straight line, as an
+  accelerando or ritardando.
+- **Remove one**: double-click or **Option**-click its square, select it and
+  press **Delete**, or right-click and choose **Delete Tempo Change**.
+- **Time signatures** sit in the strip along the top of the track.
+  Double-click the strip at a bar and type the signature, such as `7/8`, or
+  right-click and choose **Add Time Signature Change at Bar…**. Double-click
+  a signature to change it; right-click it to delete it. Bars after a change
+  count in the new signature, and the grid and bar numbers follow.
+
+Every change is shared with everyone in the project and undoes in one step.
+Tracks set to **Bars** (below) follow the tempo: their clips stay on their
+bars, and warped clips speed up and slow down with it. Tracks set to **Time**,
+spotted clips and locked sections stay where they are heard. Exports,
+DAWproject files and the comment markers' MIDI file carry the whole tempo
+map. A DAWproject file opened into an empty project brings its tempo and
+signature changes along.
 
 ## Clips
 

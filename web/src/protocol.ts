@@ -4,4 +4,4 @@
  * new services; older pages are then turned away and show "Reload to keep
  * working" (./update.ts). Also written into /version.json (vite.config.ts).
  */
-export const PROTOCOL = 2;
+export const PROTOCOL = 3;

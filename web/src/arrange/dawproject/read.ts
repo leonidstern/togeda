@@ -64,6 +64,9 @@ export type Plan = {
   app: string;
   bpm: number;
   sig: [number, number];
+  /** The source's tempo map (./apply.ts keeps it in an empty project): points in beats, and signature changes. */
+  tempo: { beat: number; bpm: number; linear: boolean }[];
+  sigs: { beat: number; n: number; d: number }[];
   tracks: PlanTrack[];
   master: { volumeDb: number; auto: PlanAuto[]; fx: PlanFx[] };
   markers: { sec: number; name: string }[];
@@ -118,6 +121,8 @@ export class Tempo {
   get constant(): boolean { return this.p.every((q) => q.bpm === this.p[0].bpm); }
   get first(): number { return this.p[0].bpm; }
   get changes(): number { return this.p.filter((q, i) => i > 0 && q.bpm !== this.p[i - 1].bpm).length; }
+  /** The points, in order: from `beat` the tempo is `bpm`, gliding to the next point's when `linear`. */
+  get points(): { beat: number; bpm: number; linear: boolean }[] { return this.p.map(({ beat, bpm, linear }) => ({ beat, bpm, linear })); }
 
   // Seconds from point a to beat x inside the segment a..b (b may be absent).
   private span(a: TempoPoint, b: TempoPoint | undefined, x: number): number {
@@ -235,9 +240,17 @@ export async function buildPlan(project: El, zip: Zip): Promise<Plan> {
   }
   const tempo = new Tempo(baseBpm, tempoPts);
   const bpm = Math.min(999, Math.max(20, tempo.first));
-  if (!tempo.constant) change(`The song has ${plural(tempo.changes, "tempo change")}. The project uses ${+bpm.toFixed(2)} BPM throughout; clips stay where they were heard.`);
   const sigAuto = arrangement && kid(arrangement, "TimeSignatureAutomation");
-  if (sigAuto && sigAuto.children.length > 1) change(`Time signature changes were left out; the project is in ${sig[0]}/${sig[1]}.`);
+  const sigs: Plan["sigs"] = [];
+  if (sigAuto) {
+    const u = unitOf(sigAuto.attrs.timeUnit) ?? arrUnit;
+    for (const p of kids(sigAuto, "TimeSignaturePoint")) {
+      const t = num(p.attrs.time), n = Math.round(num(p.attrs.numerator) ?? 0), d = Math.round(num(p.attrs.denominator) ?? 0);
+      if (t === undefined || !(n >= 1 && n <= 32) || ![1, 2, 4, 8, 16, 32].includes(d)) continue;
+      sigs.push({ beat: u === "beats" ? t : tempo.beat(t), n, d });
+    }
+    sigs.sort((a, b) => a.beat - b.beat);
+  }
 
   // ----- Structure: tracks, channels, parameters -----
   type Info = { el: El; channel: El | null; role: string; name: string; group: boolean; depth: number; parent: Info | null };
@@ -769,5 +782,5 @@ export async function buildPlan(project: El, zip: Zip): Promise<Plan> {
     change(`${n}: ${plural(rs.length, "stretched clip")} at ${lo === hi ? `${lo}%` : `${lo}-${hi}%`} speed ${one ? "comes" : "come"} in warped with ${one ? "its" : "their"} warp markers, so ${one ? "it follows" : "they follow"} tempo changes.`);
   }
 
-  return { app: appName, bpm, sig, tracks, master, markers, scenes: sceneNames, report };
+  return { app: appName, bpm, sig, tempo: tempo.constant ? [] : tempo.points, sigs, tracks, master, markers, scenes: sceneNames, report };
 }

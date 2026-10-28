@@ -16,7 +16,9 @@ const strip = async (name, out, edit = (c) => c) => {
 };
 const local = (c) => c.replace(/"loro-crdt\/web"/g, '"loro-crdt"').replace(/"\.\/peer"/g, '"./.wm-test-peer.mjs"')
   .replace(/"\.\/warpmap"/g, '"./.wm-test-warpmap.mjs"').replace(/"\.\.\/warpmap"/g, '"./.wm-test-warpmap.mjs"')
-  .replace(/"\.\/values"/g, '"./.wm-test-values.mjs"').replace(/"\.\/timecode"/g, '"./.wm-test-timecode.mjs"');
+  .replace(/"\.\/values"/g, '"./.wm-test-values.mjs"').replace(/"\.\/timecode"/g, '"./.wm-test-timecode.mjs"').replace(/"\.\/tempomap"/g, '"./.wm-test-tempomap.mjs"').replace(/"\.\.\/tempomap"/g, '"./.wm-test-tempomap.mjs"');
+const tempoMapTmp = await strip("tempomap.ts", "./.wm-test-tempomap.mjs");
+process.on("exit", () => rmSync(tempoMapTmp, { force: true }));
 const tmps = [
   await strip("peer.ts", "./.wm-test-peer.mjs"),
   await strip("warpmap.ts", "./.wm-test-warpmap.mjs"),

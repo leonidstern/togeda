@@ -112,6 +112,10 @@ follow, add one line here in the same PR.
 - Tempo (Leo 2026-10-28): each track is Bars or Time (Pro Tools' tick/sample
   timebase, `tb` on the track); sections can be locked to time (`lock`).
   With a picture, audio tracks default to Time and sections to locked.
+  Tempo map (gap plan 4b): steps and linear ramps (root map `tempo`) and
+  signature changes on whole bars (`sigs`), drawn on a tempo track under the
+  ruler (shown once the song has a change). Session View clips and Togeda
+  Bridge plug-ins still see the song's first tempo.
 - Takes: comping like Pro Tools playlists (copy any range to Main, Shift+
   Option+Up); take lanes hidden by default.
 - Clip mouse zones like Live: the clip's name bar moves it, the rest selects

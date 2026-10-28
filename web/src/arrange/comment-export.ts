@@ -15,13 +15,10 @@ type Where = {
 };
 
 /** 9.1.1 in bars, beats and sixteenths, whatever the panel's clock shows. */
-function bars(model: Model, t: number): string {
-  const tpb = model.ticksPerBar(), beat = (PPQ * 4) / model.sig()[1];
-  return `${Math.floor(t / tpb) + 1}.${Math.floor((t % tpb) / beat) + 1}.${Math.floor((t % beat) / (beat / 4)) + 1}`;
-}
+function bars(model: Model, t: number): string { return model.barsText(t); }
 /** 1:04.250 */
 function clock(model: Model, t: number): string {
-  const s = (t / PPQ) * (60 / model.bpm());
+  const s = model.tempoMap().frameAt(t) / model.rate();
   return `${Math.floor(s / 60)}:${(s % 60).toFixed(3).padStart(6, "0")}`;
 }
 /** 2026-10-28 09:14, in local time. */
@@ -43,13 +40,17 @@ const meta = (type: number, data: number[]) => [0xff, type, ...vlq(data.length),
 /** Format 0, 960 ticks a quarter like the project, so ticks carry over as they are. */
 export function commentsMidi(model: Model, list: Thread[], w: Where): Blob {
   const utf8 = (s: string) => [...new TextEncoder().encode(s)];
-  const [n, d] = model.sig();
-  const usPerQuarter = Math.round(60_000_000 / model.bpm());
-  const events: [number, number[]][] = [
-    [0, meta(0x03, utf8("Comments"))],
-    [0, meta(0x51, [(usPerQuarter >> 16) & 0xff, (usPerQuarter >> 8) & 0xff, usPerQuarter & 0xff])],
-    [0, meta(0x58, [n, Math.round(Math.log2(d)), 24, 8])],
-  ];
+  const map = model.tempoMap();
+  const tempo = (bpm: number) => { const us = Math.round(60_000_000 / bpm); return meta(0x51, [(us >> 16) & 0xff, (us >> 8) & 0xff, us & 0xff]); };
+  const events: [number, number[]][] = [[0, meta(0x03, utf8("Comments"))], [0, tempo(map.bpm0)]];
+  // The tempo map: a step at each point; MIDI has no ramps, so a ramp steps every sixteenth.
+  let from = 0;
+  for (const p of map.points) {
+    if (p.ramp) for (let t = from + PPQ / 4; t < p.tick; t += PPQ / 4) events.push([Math.round(t), tempo(map.bpmAt(t))]);
+    events.push([p.tick, tempo(p.bpm)]);
+    from = p.tick;
+  }
+  for (const x of map.sigStarts()) events.push([Math.round(x.tick), meta(0x58, [x.n, Math.round(Math.log2(x.d)), 24, 8])]);
   list.forEach((t, i) => {
     const end = w.endOf(t.anchor);
     const range = end !== null ? ` (to ${bars(model, end)})` : t.anchor.k === "song" ? " (whole song)" : "";
@@ -57,7 +58,7 @@ export function commentsMidi(model: Model, list: Thread[], w: Where): Blob {
     const text = `${i + 1} ${w.nameOf(t.author)}: ${oneLine(spoken(t.body, t.voice))}`.slice(0, 120) + range;
     events.push([Math.round(w.tickOf(t.anchor)), meta(0x06, utf8(text))]);
   });
-  events.sort((a, b) => a[0] - b[0]);
+  events.sort((a, b) => a[0] - b[0]); // stable: tempo and signature before a marker on the same tick
   const track: number[] = [];
   let last = 0;
   for (const [at, ev] of events) { track.push(...vlq(at - last), ...ev); last = at; }

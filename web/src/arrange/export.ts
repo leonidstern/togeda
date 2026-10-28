@@ -9,7 +9,7 @@
 
 import { dbToGain, type Engine } from "./engine";
 import { RATE, type Media } from "./media";
-import { PPQ, returnLetter, type Model, type Track } from "./model";
+import { returnLetter, type Model, type Track } from "./model";
 import { crc32, zip } from "./zipwrite";
 import { M4A_KBPS, wavToM4a } from "./m4a";
 import { chains, PRINT_CHUNK, printChains, ringOut, type PrintFeed } from "./prints";
@@ -129,8 +129,8 @@ export function rangeTicks(ctx: ExportContext, o: { range: ExportRange; bars?: [
 }
 /** "bars 5–13" (the bar each end is in; an end on a bar line is the bar before). */
 export function rangeLabel(model: Model, [s, e]: [number, number]): string {
-  const bar = model.ticksPerBar();
-  const a = Math.floor(s / bar) + 1, b = Math.max(a, Math.ceil(e / bar));
+  const map = model.tempoMap();
+  const a = Math.floor(map.barAt(s) + 1e-9) + 1, b = Math.max(a, Math.ceil(map.barAt(e) - 1e-9));
   return a === b ? `bar ${a}` : `bars ${a}–${b}`;
 }
 
@@ -307,7 +307,7 @@ export function missingAudio(model: Model, media: Media): Missing[] {
   const out: Missing[] = [];
   const add = (c: (typeof clips)[number], tick: number) => {
     if (c.blob && !media.get(c.blob) && names.has(c.span.t))
-      out.push({ track: names.get(c.span.t)!, clip: c.name || "Clip", bar: Math.floor(tick / model.ticksPerBar()) + 1 });
+      out.push({ track: names.get(c.span.t)!, clip: c.name || "Clip", bar: Math.floor(model.tempoMap().barAt(tick) + 1e-9) + 1 });
   };
   for (const c of clips) if (!c.lane) add(c, c.span.s);
   for (const t of tracks) for (const p of model.compPieces(t, clips)) add(p.clip, p.s);
@@ -462,7 +462,7 @@ export function sessionInfo(ctx: ExportContext, opts: ExportOptions, files: Rend
   const tracks = model.allTracks();
   const names = stemNames(tracks);
   const byKey = new Map(files.map((f) => [f.key, f]));
-  const tickTime = (t: number) => (t / PPQ) * (60 / model.bpm());
+  const map = model.tempoMap(), tickTime = (t: number) => map.frameAt(t) / model.rate();
   const [num, den] = model.sig();
   const key = (model.meta.get("key") as string | undefined) || "not set";
   const L: string[] = [];
@@ -476,7 +476,7 @@ export function sessionInfo(ctx: ExportContext, opts: ExportOptions, files: Rend
   if (opts.notes.trim()) { h("Notes for the engineer"); L.push(...opts.notes.trim().split(/\r?\n/)); }
 
   h("Format");
-  row("Tempo", `${Number(model.bpm().toFixed(2))} BPM, ${num}/${den}`);
+  row("Tempo", `${Number(model.bpm().toFixed(2))} BPM, ${num}/${den}` + (map.steady && map.oneSig ? "" : " at the start; changes below"));
   row("Key", key);
   row("Sample rate", rate !== RATE
     ? `${kHz(rate)} kHz, resampled from Togeda's ${kHz(RATE)} kHz (linear-phase low-pass, flat to 20 kHz, no delay)`
@@ -550,12 +550,22 @@ export function sessionInfo(ctx: ExportContext, opts: ExportOptions, files: Rend
   h("Sections");
   const ms = model.markers();
   if (!ms.length) L.push("None.");
-  for (const mk of ms) L.push(`Bar ${String(Math.floor(mk.tick / model.ticksPerBar()) + 1).padEnd(5)} ${clock(tickTime(mk.tick))}  ${mk.name}`);
+  for (const mk of ms) L.push(`Bar ${String(Math.floor(map.barAt(mk.tick) + 1e-9) + 1).padEnd(5)} ${clock(tickTime(mk.tick))}  ${mk.name}`);
+  // The tempo map, for whoever rebuilds the session elsewhere (Pro Tools' tempo ruler, Logic's tempo track).
+  if (!map.steady || !map.oneSig) {
+    h("Tempo and signature changes");
+    const at = (t: number) => `Bar ${model.barsText(t).padEnd(9)} ${clock(tickTime(t))}  `;
+    const rows: [number, string][] = [
+      ...map.points.map((p): [number, string] => [p.tick, `${at(p.tick)}${Number(p.bpm.toFixed(2))} BPM${p.ramp ? " (ramp from the point before)" : ""}`]),
+      ...map.sigStarts().slice(1).map((x): [number, string] => [x.tick, `${at(x.tick)}${x.n}/${x.d}`]),
+    ];
+    for (const [, line] of rows.sort((a, b) => a[0] - b[0])) L.push(line);
+  }
 
   h("Open comments");
   const cs = ctx.comments ?? [];
   if (!cs.length) L.push("None.");
-  for (const c of cs) L.push(`Bar ${String(Math.floor(c.tick / model.ticksPerBar()) + 1).padEnd(5)} ${clock(tickTime(c.tick))}  ${c.author}: ${c.text.replace(/\s+/g, " ")}`);
+  for (const c of cs) L.push(`Bar ${String(Math.floor(map.barAt(c.tick) + 1e-9) + 1).padEnd(5)} ${clock(tickTime(c.tick))}  ${c.author}: ${c.text.replace(/\s+/g, " ")}`);
 
   h("Warnings");
   const warn: string[] = [];

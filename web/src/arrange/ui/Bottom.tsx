@@ -176,7 +176,7 @@ function ClipProps({ c }: { c: Clip }) {
   const fadeFrames = (v: number) => Math.round((v / 1000) * 48000 * speed);
   const warped = isWarped(c);
   const rendering = warpPending(c);
-  const segBpm = c.wb ?? model.bpm();
+  const segBpm = c.wb ?? model.bpmAt(c.span.s);
   const mode = c.warp?.mode ?? "complex";
   // Start moves the clip; End and Length trim its end, never past the audio (as dragging its edge).
   const move = (s: number) => { if (edit) model.placeClips([{ id: c.id, span: { ...c.span, s: Math.max(0, Math.round(s)) } }]); };
@@ -294,8 +294,9 @@ const setBtn = pushClass({ small: true });
 function BarsField({ id, label, value, length, disabled, onSet }: { id: string; label: string; value: number; length?: boolean; disabled: boolean; onSet: (v: number) => void }) {
   const { model } = useApp();
   const tpb = model.ticksPerBar(), beat = (PPQ * 4) / model.sig()[1];
+  // Places read through the signature changes; lengths in the first bar's signature.
   return <ScrubField id={id} label={label} value={value} digits={0} min={length ? beat / 4 : 0} max={tpb * 9999} step={tpb} fine={beat / 4} perPx={tpb / 8} dragStep={beat}
-    format={(t) => fmtBars(t, tpb, beat, length)} parse={(v) => parseBars(v, tpb, beat, length)} disabled={disabled} onSet={onSet}
+    format={(t) => (length ? fmtBars(t, tpb, beat, true) : model.barsText(t))} parse={(v) => (length ? parseBars(v, tpb, beat, true) : model.parseBarsText(v))} disabled={disabled} onSet={onSet}
     className="w-[72px] h-ctl-sm bg-lane border-0 rounded-2 px-2 text-sm shadow-[inset_0_0_0_1px_var(--color-seg)] focus:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3)] disabled:opacity-40" />;
 }
 

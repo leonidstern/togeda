@@ -12,6 +12,7 @@ import ckWasm from "canvaskit-wasm/bin/canvaskit.wasm?url";
 import { C } from "../palette";
 import { SIZE } from "../ui/sizes";
 import { fadeGain, PPQ, type FadeShape } from "./model";
+import { ticksPerBar as barTicks, type TempoMap } from "./tempomap";
 
 /** As tall as the bar above the track headers (the bar size token). */
 // The ruler, as in Live (Leo 2026-10-27): sections, bar numbers (drag to
@@ -37,7 +38,7 @@ const curveMid = (a: number, b: number, top: number, bottom: number, rising: boo
   return [(a + b) / 2, Math.max(top + 6, Math.min(bottom - 6, y))];
 };
 
-export type Row = { key: string; kind: "track" | "lane" | "master" | "auto" | "picture"; trackId: string; laneId?: string; y: number; h: number; color: string };
+export type Row = { key: string; kind: "track" | "lane" | "master" | "auto" | "picture" | "tempo"; trackId: string; laneId?: string; y: number; h: number; color: string };
 /**
  * An automation lane row (./automation.ts): points at a tick and a height
  * (0 bottom, 1 top), the selected ones, a time selection, and Off lanes
@@ -47,6 +48,17 @@ export type AutoDraw = { row: number; read: boolean; color: string; pts: { id: s
   sel: Set<string>; range: { s: number; e: number } | null; rec: boolean; hover: string | null };
 /** The drawing area inside an automation row: points sit between these. */
 export const autoBox = (r: { y: number; h: number }) => ({ top: r.y + 6, bottom: r.y + r.h - 6 });
+/**
+ * The tempo track (./tempoEdit.ts): tempo changes (a step jumps, a ramp
+ * glides from the change before), drawn between `lo` and `hi` BPM, and the
+ * time signatures in a strip above them.
+ */
+export type TempoDraw = { row: number; lo: number; hi: number; bpm0: number;
+  pts: { id: string; tick: number; bpm: number; ramp: boolean }[];
+  sigs: { id: string; tick: number; label: string }[];
+  sel: string | null; hover: string | null; label: (bpm: number) => string };
+/** The tempo track's line area, under its signature strip. */
+export const tempoBox = (r: { y: number; h: number }) => ({ top: r.y + 20, bottom: r.y + r.h - 6 });
 export type DrawClip = {
   key: string; clipId: string; row: number; s: number; e: number; name: string; color: string;
   muted: boolean; pending: boolean;
@@ -82,6 +94,8 @@ export type Scene = {
   ticksPerBeat: number; ticksPerBar: number;
   /** For the song time on the ruler at the deepest zooms. */
   bpm: number;
+  /** The tempo map: the grid and bar numbers follow its signatures, the song time its tempo. */
+  map?: TempoMap;
   markers: { tick: number; name: string; time?: boolean }[];
   loop: { on: boolean; s: number; e: number };
   playhead: number;
@@ -99,6 +113,7 @@ export type Scene = {
   /** A take being recorded: drawn from where it started to the playhead (F4). */
   recording: { row: number; s: number } | null;
   auto: AutoDraw[];
+  tempo?: TempoDraw | null;
   picture: PictureDraw | null;
   rulerTc: RulerTc | null;
   /** My range selection: ticks and the rows it covers. */
@@ -135,6 +150,17 @@ const sinc = (x: number) => (x === 0 ? 1 : Math.sin(Math.PI * x) / (Math.PI * x)
  * The audio between samples as it plays back (band-limited, Lanczos-windowed
  * sinc), not straight lines: it shows peaks that fall between two samples.
  */
+// The loop's length on its brace: whole bars in words, otherwise bars.beats.sixteenths as in the toolbar's Length.
+function loopLabel(scene: Scene): string {
+  const { s, e } = scene.loop, m = scene.map;
+  const tb = m ? m.ticksPerBarAt(s) : scene.ticksPerBar, tq = m ? m.beatTicksAt(s) : scene.ticksPerBeat;
+  const b0 = m ? m.barAt(s) : s / tb, b1 = m ? m.barAt(e) : e / tb;
+  const whole = (b: number) => Math.abs(b - Math.round(b)) < 1e-6;
+  if (whole(b0) && whole(b1)) { const n = Math.round(b1 - b0); return `${n} bar${n === 1 ? "" : "s"}`; }
+  const len = e - s, bars = Math.floor(len / tb), beats = Math.floor((len % tb) / tq), six = Math.round((len % tq) / (tq / 4));
+  return `${bars}.${beats}.${six}`;
+}
+
 function sampleAt(data: Float32Array, t: number): number {
   const k0 = Math.floor(t);
   let v = 0;
@@ -295,6 +321,7 @@ export class ArrangeCanvas {
     c.save();
     c.scale(this.dpr, this.dpr);
     c.clear(hex(this.ck, C.arrange));
+    this.makeGrid(scene, view);
     this.drawLanes(c, scene, view);
     this.drawRuler(c, scene, view);
     this.drawOverlay(c, scene, view);
@@ -304,13 +331,36 @@ export class ArrangeCanvas {
 
   private x(view: View, tick: number) { return (tick - view.scrollTick) * view.pxPerTick; }
 
-  private gridStep(scene: Scene, view: View): { minor: number; major: number } {
-    const barPx = scene.ticksPerBar * view.pxPerTick;
-    if (barPx < 24) return { minor: scene.ticksPerBar * 4, major: scene.ticksPerBar * 16 };
-    if (barPx < 60) return { minor: scene.ticksPerBar, major: scene.ticksPerBar * 4 };
-    const beatPx = scene.ticksPerBeat * view.pxPerTick;
-    if (beatPx < 40) return { minor: scene.ticksPerBeat, major: scene.ticksPerBar };
-    return { minor: scene.ticksPerBeat / 4, major: scene.ticksPerBar };
+  // The grid step for one signature: minor in ticks, major in bars.
+  private gridStep(tpb: number, beat: number, view: View): { minor: number; majorBars: number } {
+    const barPx = tpb * view.pxPerTick;
+    if (barPx < 24) return { minor: tpb * 4, majorBars: 16 };
+    if (barPx < 60) return { minor: tpb, majorBars: 4 };
+    if (beat * view.pxPerTick < 40) return { minor: beat, majorBars: 1 };
+    return { minor: beat / 4, majorBars: 1 };
+  }
+  /** The grid's lines in view, each signature counted in its own bars (a 7/8 bar after 4/4 ones starts a new grid). */
+  private grid: { t: number; major: boolean; bar: boolean }[] = [];
+  private finest = PPQ;
+  private makeGrid(scene: Scene, view: View) {
+    const t0 = view.scrollTick, t1 = view.scrollTick + view.width / view.pxPerTick;
+    const segs = scene.map?.sigStarts() ?? [{ bar: 0, tick: 0, n: 0, d: 0 }];
+    const out: { t: number; major: boolean; bar: boolean }[] = [];
+    let finest = Infinity;
+    segs.forEach((sg, i) => {
+      const end = i + 1 < segs.length ? segs[i + 1].tick : Infinity;
+      if (end <= t0 || (i > 0 && sg.tick > t1)) return;
+      const tpb = scene.map ? barTicks(sg.n, sg.d) : scene.ticksPerBar, beat = scene.map ? (PPQ * 4) / sg.d : scene.ticksPerBeat;
+      const { minor, majorBars } = this.gridStep(tpb, beat, view);
+      finest = Math.min(finest, minor);
+      const from = i === 0 ? t0 : Math.max(t0, sg.tick);
+      for (let t = sg.tick + Math.floor((from - sg.tick) / minor) * minor; t < end && t <= t1; t += minor) {
+        const into = (t - sg.tick) / tpb, bar = Math.abs(into - Math.round(into)) < 1e-6;
+        out.push({ t, bar, major: bar && (sg.bar + Math.round(into)) % majorBars === 0 });
+      }
+    });
+    this.grid = out;
+    this.finest = Number.isFinite(finest) ? finest : PPQ;
   }
 
   private drawLanes(c: Canvas, scene: Scene, view: View) {
@@ -320,24 +370,21 @@ export class ArrangeCanvas {
     c.clipRect(ck.LTRBRect(0, top, w, view.height), ck.ClipOp.Intersect, false);
     c.translate(0, top - view.scrollY);
     const visibleTop = view.scrollY, visibleBottom = view.scrollY + view.height - top;
-    const { minor, major } = this.gridStep(scene, view);
-    const t0 = Math.floor(view.scrollTick / minor) * minor;
-    const t1 = view.scrollTick + w / view.pxPerTick;
     const range = scene.range && scene.range.e > scene.range.s ? scene.range : null;
 
     for (const [i, r] of scene.rows.entries()) {
       if (r.y + r.h < visibleTop || r.y > visibleBottom) continue;
       p.setStyle(ck.PaintStyle.Fill);
-      p.setColor(hex(ck, r.kind === "lane" || r.kind === "auto" ? C.lane : scene.selectedRow === r.key ? C.selected : r.kind === "master" ? C.main : C.track));
+      p.setColor(hex(ck, r.kind === "lane" || r.kind === "auto" || r.kind === "tempo" ? C.lane : scene.selectedRow === r.key ? C.selected : r.kind === "master" ? C.main : C.track));
       c.drawRect(ck.XYWHRect(0, r.y, w, r.h), p);
-      for (let t = t0; t <= t1; t += minor) {
-        const x = Math.round(this.x(view, t)) + 0.5;
-        p.setColor(hex(ck, Math.abs(t % major) < 1e-6 ? C.bar : C.beat));
+      for (const g of this.grid) {
+        const x = Math.round(this.x(view, g.t)) + 0.5;
+        p.setColor(hex(ck, g.major ? C.bar : C.beat));
         c.drawRect(ck.XYWHRect(x, r.y, 1, r.h), p);
       }
       // My range: Live's light blue with the grid showing through, under the clips.
-      if (range && range.rows.includes(i)) this.drawSelTime(c, range.s, range.e, r.y, r.y + r.h - 1, view, minor, major);
-      p.setColor(hex(ck, r.kind === "lane" || r.kind === "auto" ? C.main : C.line));
+      if (range && range.rows.includes(i)) this.drawSelTime(c, range.s, range.e, r.y, r.y + r.h - 1, view);
+      p.setColor(hex(ck, r.kind === "lane" || r.kind === "auto" || r.kind === "tempo" ? C.main : C.line));
       c.drawRect(ck.XYWHRect(0, r.y + r.h - 1, w, 1), p);
     }
     // Space under the last row.
@@ -361,7 +408,7 @@ export class ArrangeCanvas {
       // With a range, only the part of a clip inside it is lit (Live); otherwise a selected clip is, whole.
       const sel = range ? (range.rows.includes(clip.row) && range.s < clip.e && range.e > clip.s ? { s: Math.max(range.s, clip.s), e: Math.min(range.e, clip.e) } : null)
         : clip.sel ? { s: clip.s, e: clip.e } : null;
-      this.drawClip(c, clip, r, x0, x1, view, minor, major, sel);
+      this.drawClip(c, clip, r, x0, x1, view, sel);
     }
     for (const g of scene.ghosts) {
       // Past the last row: a drop that makes a new track.
@@ -380,6 +427,8 @@ export class ArrangeCanvas {
       const r = scene.rows[a.row];
       if (r && r.y + r.h >= visibleTop && r.y <= visibleBottom) this.drawAuto(c, a, r, scene, view);
     }
+    const tr = scene.tempo && scene.rows[scene.tempo.row];
+    if (scene.tempo && tr && tr.y + tr.h >= visibleTop && tr.y <= visibleBottom) this.drawTempo(c, scene.tempo, tr, scene, view);
     p.setStyle(ck.PaintStyle.Fill);
     const rc = scene.recording, rcr = rc && scene.rows[rc.row];
     if (rc && rcr && scene.playhead > rc.s) {
@@ -628,6 +677,76 @@ export class ArrangeCanvas {
     }
   }
 
+  /**
+   * The tempo track: the signatures as small tags along the top, then the
+   * tempo as a line (flat, a jump at a step, straight along a ramp) with
+   * its points as squares and their BPM beside them, as Pro Tools draws it.
+   */
+  private drawTempo(c: Canvas, t: TempoDraw, r: Row, scene: Scene, view: View) {
+    const ck = this.ck, p = this.paint, w = view.width;
+    const { top, bottom } = tempoBox(r);
+    const y = (b: number) => bottom - ((b - t.lo) / Math.max(1e-9, t.hi - t.lo)) * (bottom - top);
+    p.setStyle(ck.PaintStyle.Fill);
+    // Signatures: a tag at each start, a 1 px line down to the tempo area.
+    t.sigs.forEach((s, i) => {
+      const x = this.x(view, s.tick), next = t.sigs[i + 1] ? this.x(view, t.sigs[i + 1].tick) : Infinity;
+      if (next < 0 || x > w) return;
+      const lw = this.width(s.label, this.smallFont) + 8, at = Math.max(x, Math.min(0, next - lw - 2));
+      p.setColor(hex(ck, C.marker));
+      c.drawRRect(ck.RRectXY(ck.XYWHRect(at + 1, r.y + 3, lw, 13), 1, 1), p);
+      p.setColor(hex(ck, C.text));
+      c.drawText(s.label, at + 5, r.y + 13, p, this.smallFont);
+      if (i) { p.setColor(hex(ck, C.text2, 0.5)); c.drawRect(ck.XYWHRect(Math.round(x), r.y + 3, 1, r.h - 6), p); }
+    });
+    // The line: from the song's tempo, through each change.
+    const color = scene.accent;
+    const line = new ck.PathBuilder(), fill = new ck.PathBuilder();
+    let prev = t.bpm0;
+    line.moveTo(Math.min(0, this.x(view, 0)), y(prev));
+    fill.moveTo(Math.min(0, this.x(view, 0)), bottom);
+    fill.lineTo(Math.min(0, this.x(view, 0)), y(prev));
+    for (const q of t.pts) {
+      const x = this.x(view, q.tick);
+      if (!q.ramp) { line.lineTo(x, y(prev)); fill.lineTo(x, y(prev)); }
+      line.lineTo(x, y(q.bpm)); fill.lineTo(x, y(q.bpm));
+      prev = q.bpm;
+    }
+    line.lineTo(Math.max(w, this.x(view, t.pts.at(-1)?.tick ?? 0)), y(prev));
+    fill.lineTo(Math.max(w, this.x(view, t.pts.at(-1)?.tick ?? 0)), y(prev));
+    fill.lineTo(Math.max(w, this.x(view, t.pts.at(-1)?.tick ?? 0)), bottom);
+    fill.close();
+    const fp = fill.detachAndDelete(), lp = line.detachAndDelete();
+    p.setColor(hex(ck, color, 0.12));
+    c.drawPath(fp, p);
+    p.setStyle(ck.PaintStyle.Stroke);
+    p.setStrokeWidth(1.5);
+    p.setColor(hex(ck, color));
+    c.drawPath(lp, p);
+    fp.delete(); lp.delete();
+    p.setStyle(ck.PaintStyle.Fill);
+    // The song's tempo at the left edge, then each change's: a square and its BPM, unless they would crowd.
+    const label = (text: string, x: number, yy: number) => {
+      p.setColor(hex(ck, C.text));
+      c.drawText(text, x, Math.max(top + 9, Math.min(bottom - 2, yy - 4)), p, this.smallFont);
+    };
+    const first = t.pts.find((q) => this.x(view, q.tick) > 0);
+    if (!first || this.x(view, first.tick) > 40) label(t.label(t.pts.filter((q) => this.x(view, q.tick) <= 0).at(-1)?.bpm ?? t.bpm0), 4, y(t.pts.filter((q) => this.x(view, q.tick) <= 0).at(-1)?.bpm ?? t.bpm0));
+    let lastX = -Infinity;
+    for (const q of t.pts) {
+      const x = this.x(view, q.tick);
+      if (x < -40 || x > w + 4) continue;
+      const sel = t.sel === q.id, hov = t.hover === q.id, s = sel || hov ? 7 : 5;
+      p.setColor(hex(ck, sel ? C.text : color));
+      c.drawRect(ck.XYWHRect(Math.round(x - s / 2), Math.round(y(q.bpm) - s / 2), s, s), p);
+      if (sel) {
+        p.setStyle(ck.PaintStyle.Stroke); p.setStrokeWidth(1); p.setColor(hex(ck, color));
+        c.drawRect(ck.XYWHRect(Math.round(x - s / 2) - 0.5, Math.round(y(q.bpm) - s / 2) - 0.5, s + 1, s + 1), p);
+        p.setStyle(ck.PaintStyle.Fill);
+      }
+      if (x - lastX > 36) { label(t.label(q.bpm), x + 5, y(q.bpm)); lastX = x; }
+    }
+  }
+
   /** An automation lane (AUT-52): the line in the track colour over a 12 % fill, points as dots, Off lanes grey. */
   private drawAuto(c: Canvas, a: AutoDraw, r: Row, scene: Scene, view: View) {
     const ck = this.ck, p = this.paint, w = view.width;
@@ -710,20 +829,21 @@ export class ArrangeCanvas {
   }
 
   /** Selected time, as Live draws it: light blue, the grid's lines darker on it. */
-  private drawSelTime(c: Canvas, s: number, e: number, y0: number, y1: number, view: View, minor: number, major: number) {
+  private drawSelTime(c: Canvas, s: number, e: number, y0: number, y1: number, view: View) {
     const ck = this.ck, p = this.paint;
     const a = this.x(view, s), b = this.x(view, e);
     p.setColor(hex(ck, C.selTime));
     c.drawRect(ck.LTRBRect(a, y0, b, y1), p);
-    for (let t = Math.ceil(s / minor) * minor; t < e; t += minor) {
-      const x = Math.round(this.x(view, t)) + 0.5;
+    for (const g of this.grid) {
+      if (g.t < s || g.t >= e) continue;
+      const x = Math.round(this.x(view, g.t)) + 0.5;
       if (x <= a + 1) continue;
-      p.setColor(hex(ck, C.ink, Math.abs(t % major) < 1e-6 ? 0.3 : 0.14));
+      p.setColor(hex(ck, C.ink, g.major ? 0.3 : 0.14));
       c.drawRect(ck.XYWHRect(x, y0, 1, y1 - y0), p);
     }
   }
 
-  private drawClip(c: Canvas, clip: DrawClip, r: Row, x0: number, x1: number, view: View, minor: number, major: number, sel: { s: number; e: number } | null = null) {
+  private drawClip(c: Canvas, clip: DrawClip, r: Row, x0: number, x1: number, view: View, sel: { s: number; e: number } | null = null) {
     const ck = this.ck, p = this.paint;
     const y0 = r.y + 3, y1 = r.y + r.h - 3;
     const lane = r.kind === "lane";
@@ -756,16 +876,16 @@ export class ArrangeCanvas {
       p.setColor(hex(ck, clip.color, (clip.dim ? 0.1 : 1) * a));
       c.drawRect(rect, p);
       if (!clip.dim) {
-        const lo = Math.max(clip.s, view.scrollTick), hi = Math.min(clip.e, view.scrollTick + view.width / view.pxPerTick);
-        for (let t = Math.ceil(lo / minor) * minor; t < hi; t += minor) {
-          const x = Math.round(this.x(view, t)) + 0.5;
+        for (const g of this.grid) {
+          if (g.t < clip.s || g.t >= clip.e) continue;
+          const x = Math.round(this.x(view, g.t)) + 0.5;
           if (x <= x0 + 1) continue;
-          p.setColor(hex(ck, C.ink, (Math.abs(t % major) < 1e-6 ? 0.22 : 0.1) * a));
+          p.setColor(hex(ck, C.ink, (g.major ? 0.22 : 0.1) * a));
           c.drawRect(ck.XYWHRect(x, y0 + head, 1, y1 - y0 - head), p);
         }
       }
       // Selected (the clip, or the part of it in my range): the body turns Live's light blue; the name bar keeps its color.
-      if (sel && !clip.dim) this.drawSelTime(c, sel.s, sel.e, y0 + head, y1, view, minor, major);
+      if (sel && !clip.dim) this.drawSelTime(c, sel.s, sel.e, y0 + head, y1, view);
     }
     for (const h of clip.highlights ?? []) {
       p.setColor(hex(ck, clip.color, 0.3));
@@ -954,13 +1074,10 @@ export class ArrangeCanvas {
     c.drawRect(ck.XYWHRect(0, MARKERS_H, w, BARS_END - MARKERS_H), p);
     p.setColor(hex(ck, C.rulerPlay));
     c.drawRect(ck.XYWHRect(0, BARS_END, w, RULER_H - BARS_END), p);
-    const { minor } = this.gridStep(scene, view);
-    const t0 = Math.floor(view.scrollTick / minor) * minor;
     const t1 = view.scrollTick + w / view.pxPerTick;
-    for (let t = t0; t <= t1; t += minor) {
-      const isBar = Math.abs(t % scene.ticksPerBar) < 1e-6;
-      p.setColor(hex(ck, isBar ? C.rulerLine : C.rulerBeat));
-      c.drawRect(ck.XYWHRect(Math.round(this.x(view, t)), BARS_END, 1, RULER_H - BARS_END), p);
+    for (const g of this.grid) {
+      p.setColor(hex(ck, g.bar ? C.rulerLine : C.rulerBeat));
+      c.drawRect(ck.XYWHRect(Math.round(this.x(view, g.t)), BARS_END, 1, RULER_H - BARS_END), p);
     }
     p.setColor(hex(ck, C.line));
     c.drawRect(ck.XYWHRect(0, RULER_H - 1, w, 1), p);
@@ -995,9 +1112,7 @@ export class ArrangeCanvas {
       }
       p.setStyle(ck.PaintStyle.Fill);
       // Whole bars in words, otherwise bars.beats.sixteenths as in the toolbar's Length.
-      const len = scene.loop.e - scene.loop.s, tb = scene.ticksPerBar, tq = scene.ticksPerBeat;
-      const bars = Math.floor(len / tb), beats = Math.floor((len % tb) / tq), six = Math.round((len % tq) / (tq / 4));
-      const label = len % tb === 0 ? `${bars} bar${bars === 1 ? "" : "s"}` : `${bars}.${beats}.${six}`;
+      const label = loopLabel(scene);
       const lw = this.width(label, this.smallFont);
       if (b - a > lw + 4 * h) {
         p.setColor(hex(ck, scene.loop.on ? C.ink : C.rulerText));
@@ -1005,27 +1120,34 @@ export class ArrangeCanvas {
       }
     }
     // Bar numbers, as Live draws them: a numbered bar gets a short hooked tick, the others a notch at the bottom.
-    const tb = scene.ticksPerBar;
-    const step = tb * Math.max(1, Math.ceil(36 / (tb * view.pxPerTick)));
-    p.setColor(hex(ck, C.rulerTick));
-    for (let t = Math.floor(view.scrollTick / tb) * tb; t <= t1; t += tb) {
-      if (t < 0) continue;
-      const x = Math.round(this.x(view, t)), numbered = Math.abs(t % step) < 1e-6;
-      c.drawRect(ck.XYWHRect(x, numbered ? BARS_END - 8 : BARS_END - 2, 1, numbered ? 8 : 2), p);
-      if (numbered) c.drawRect(ck.XYWHRect(x, BARS_END - 8, 3, 1), p);
-    }
-    p.setColor(hex(ck, C.rulerText));
-    for (let t = Math.floor(view.scrollTick / step) * step; t <= t1; t += step) {
-      if (t < 0) continue;
-      c.drawText(String(Math.round(t / tb) + 1), this.x(view, t) + 5, BARS_END - 3, p, this.smallFont);
+    // Each signature numbers its own bars, every bar or every few as the zoom allows.
+    for (const sg of scene.map?.sigStarts() ?? [{ bar: 0, tick: 0, n: 0, d: 0 }]) {
+      if (sg.tick > t1) break;
+      const tb = scene.map ? barTicks(sg.n, sg.d) : scene.ticksPerBar, end = scene.map?.sigStarts().find((x) => x.bar > sg.bar)?.tick ?? Infinity;
+      if (end <= view.scrollTick) continue;
+      const every = Math.max(1, Math.ceil(36 / (tb * view.pxPerTick)));
+      for (let b = Math.max(0, Math.floor((view.scrollTick - sg.tick) / tb)); ; b++) {
+        const t = sg.tick + b * tb;
+        if (t >= end || t > t1) break;
+        const x = Math.round(this.x(view, t)), bar = sg.bar + b, numbered = bar % every === 0 && (end - t) * view.pxPerTick >= 14;
+        p.setColor(hex(ck, C.rulerTick));
+        c.drawRect(ck.XYWHRect(x, numbered ? BARS_END - 8 : BARS_END - 2, 1, numbered ? 8 : 2), p);
+        if (!numbered) continue;
+        c.drawRect(ck.XYWHRect(x, BARS_END - 8, 3, 1), p);
+        p.setColor(hex(ck, C.rulerText));
+        c.drawText(String(bar + 1), x + 5, BARS_END - 3, p, this.smallFont);
+      }
     }
     // Zoomed in past the sixteenths (the super zoom): the song time.
-    if (minor * view.pxPerTick > w / 2 && scene.bpm > 0) {
-      const msPerTick = 60_000 / (scene.bpm * PPQ), pxPerMs = view.pxPerTick / msPerTick;
+    if (this.finest * view.pxPerTick > w / 2 && scene.bpm > 0) {
+      const rate = scene.map?.rate ?? 48_000;
+      const msAt = (t: number) => scene.map ? (scene.map.frameAt(t) / rate) * 1000 : (t * 60_000) / (scene.bpm * PPQ);
+      const tickOf = (ms: number) => scene.map ? scene.map.tickAt((ms / 1000) * rate) : (ms * scene.bpm * PPQ) / 60_000;
+      const pxPerMs = view.width / Math.max(1e-9, msAt(t1) - msAt(view.scrollTick));
       const stepMs = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100].find((s) => s * pxPerMs >= 90) ?? 100;
       const dec = stepMs < 1 ? 4 : 3;
-      for (let i = Math.floor((view.scrollTick * msPerTick) / stepMs); ; i++) {
-        const ms = i * stepMs, x = this.x(view, ms / msPerTick);
+      for (let i = Math.floor(msAt(view.scrollTick) / stepMs); ; i++) {
+        const ms = i * stepMs, x = this.x(view, tickOf(ms));
         if (x > w) break;
         if (ms < 0) continue;
         p.setColor(hex(ck, C.rulerTick));

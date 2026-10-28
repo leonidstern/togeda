@@ -59,6 +59,7 @@ export function Headers() {
           {/* Rows are rebuilt on the next frame, so a track deleted since then has none to draw. */}
           {rows.map((r) => r.kind === "master" ? <MasterRow key="master" r={r} />
             : r.kind === "picture" ? <PictureRow key="picture" r={r} />
+            : r.kind === "tempo" ? <TempoRow key="tempo" r={r} />
             : r.kind === "auto" ? <AutoRow key={r.key} r={r} />
             : !byId.has(r.trackId) ? null
             : REVIEW ? <ReviewMixRow key={r.key} r={r} t={byId.get(r.trackId)!} />
@@ -103,6 +104,31 @@ function MasterRow({ r }: { r: Row }) {
       </div>
       <Meter id="master" className="w-[5px] my-1.5 mr-1.5 flex-none" />
       <HeightGrip id="master" h={r.h} />
+    </div>
+  );
+}
+
+/**
+ * The tempo track's header: its name with the tempo and signature at my
+ * playhead, and how to add changes, as Logic's global tracks show them.
+ */
+function TempoRow({ r }: { r: Row }) {
+  const app = useApp();
+  const { model, act, here, playhead, canEdit } = app;
+  useSignal(here);
+  const t = playhead(), [n, d] = model.sigAt(t), bpm = model.bpmAt(t);
+  const menu = (e: { clientX: number; clientY: number }) => act.openMenu(e.clientX, e.clientY, app.tempo.menu(t, -1, -1));
+  return (
+    <div className={cx(th, "tempo border-main bg-side select-none")} style={{ top: r.y, height: r.h }} data-track="tempo"
+      onContextMenu={(e) => { e.preventDefault(); menu(e); }}>
+      <div className={strip} style={{ background: "var(--color-accent)" }} />
+      <div className="body flex-1 min-w-0 pl-2 pr-2 pt-1 pb-1 flex flex-col gap-0.5">
+        <div className="h-ctl-xs flex-none flex items-center gap-2 min-w-0">
+          <span className="name text-sm font-medium whitespace-nowrap">Tempo</span>
+          <span className="text-xs text-text2 whitespace-nowrap tabular-nums" data-tempo-here>{Number(bpm.toFixed(2))} BPM · {n}/{d}</span>
+        </div>
+        <span className="text-xs text-text3 leading-[1.3]">{canEdit() ? "Double-click the line to add a tempo change, the top strip a time signature" : "Tempo and time signature changes"}</span>
+      </div>
     </div>
   );
 }

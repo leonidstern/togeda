@@ -78,13 +78,13 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
   const [opts, setOpts] = useState<ExportOptions>(() => {
     const s = loadSaved(ctx);
     const range = s.range === "loop" && ctx.loop ? "loop" : s.range === "selection" && ctx.selection ? "selection" : "song";
-    const bar = model.ticksPerBar();
-    const songBars = Math.max(1, Math.ceil(model.songEndTick() / bar));
+    const map = model.tempoMap();
+    const songBars = Math.max(1, Math.ceil(map.barAt(model.songEndTick()) - 1e-9));
     return {
       kind: s.kind === "video" && !ctx.picture ? "mix" : s.kind ?? "stems", mode: s.mode ?? "mixing", format: s.format ?? "int24", range,
       rate: s.rate === 44100 ? 44100 : 48000, m4a: !!s.m4a,
       plugins: bridgeOn && s.plugins !== "off" ? "printed" : "off", tail: s.tail ?? "silent",
-      bars: ctx.loop ?? [0, songBars * bar], name: "",
+      bars: ctx.loop ?? [0, map.tickOfBar(songBars)], name: "",
       tracks: tracks.filter((t) => !t.mute).map((t) => t.id), notes: lastNotes, gainDb: new Map(),
       videoFor: s.videoFor === "share" ? "share" : "editor", lines: s.lines === 720 ? 720 : 1080, burnIn: s.burnIn !== false,
     };
@@ -326,10 +326,10 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
       ))}
     </div>
   );
-  const bar = model.ticksPerBar();
+  const map = model.tempoMap();
   const barField = (which: 0 | 1) => {
-    const b = opts.bars ?? [0, bar];
-    const shown = which === 0 ? Math.round(b[0] / bar) + 1 : Math.round(b[1] / bar);
+    const b = opts.bars ?? [0, map.tickOfBar(1)];
+    const shown = which === 0 ? Math.round(map.barAt(b[0])) + 1 : Math.round(map.barAt(b[1]));
     return (
       <input key={`${which}-${shown}`} data-bar={which ? "end" : "start"} aria-label={which ? "Last bar" : "First bar"} inputMode="numeric" disabled={busy}
         defaultValue={shown} className={cx(field, "w-14 tabular-nums")}
@@ -337,8 +337,8 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
         onBlur={(e) => {
           const n = Math.round(Number(e.target.value));
           if (!Number.isFinite(n) || n < 1) { e.target.value = String(shown); return; }
-          const s = which === 0 ? (n - 1) * bar : b[0], end = which === 1 ? n * bar : b[1];
-          set({ range: "bars", bars: [Math.min(s, end - bar), Math.max(end, s + bar)] });
+          const s = which === 0 ? map.tickOfBar(n - 1) : b[0], end = which === 1 ? map.tickOfBar(n) : b[1];
+          set({ range: "bars", bars: [Math.min(s, map.tickOfBar(Math.round(map.barAt(end)) - 1)), Math.max(end, map.tickOfBar(Math.round(map.barAt(s)) + 1))] });
         }} />
     );
   };
@@ -346,7 +346,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     if (opts.range === "bars") return `${clock(seconds)}`;
     const why = opts.range === "loop" ? "the loop" : opts.range === "selection" ? "the selection" : "from bar 1 to the end of the last clip";
     const off = [!ctx.loop && "Loop is off: set a loop to use it.", !ctx.selection && "Selection needs selected clips or a range."].filter(Boolean).join(" ");
-    return `${range ? rangeLabel(model, range) : `Bars 1–${Math.max(1, Math.ceil(songFrames ? model.framesToTicks(songFrames) / bar : 1))}`}, ${clock(seconds)}: ${why}.${off ? ` ${off}` : ""}`;
+    return `${range ? rangeLabel(model, range) : `Bars 1–${Math.max(1, Math.ceil(songFrames ? map.barAt(model.framesToTicks(songFrames)) - 1e-9 : 1))}`}, ${clock(seconds)}: ${why}.${off ? ` ${off}` : ""}`;
   };
 
   const label = "text-text2 text-sm text-right";
