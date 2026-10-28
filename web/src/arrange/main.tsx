@@ -143,6 +143,7 @@ const st: LocalState = {
   range: null,
   laneSel: null,
   selectedTrack: null,
+  trackSel: [],
   armed: null,
   solo: new Set<string>(),
   audition: null,
@@ -364,6 +365,7 @@ const ctx: Ctx = {
   ui, model, sync, media, bridge, fxPanel, st, rec, midi,
   collab: () => collab,
   rows: () => rows,
+  selectedTracks: () => selectedTracks(),
   canEdit, myColor, others, trackColor, personColor, fmtPos, audioState, fxTrouble, projectName, projectId: () => project, toast,
   warpPending: (c) => isWarped(c) && engine.warps.pending(c, model.bpm()),
   warpFailed: (c) => isWarped(c) && engine.warps.failedFor(c, model.bpm()),
@@ -456,12 +458,12 @@ const ctx: Ctx = {
     loadDemo,
     trackHeight: setTrackHeight,
     fold(id) { st.takesShown.has(id) ? st.takesShown.delete(id) : st.takesShown.add(id); invalidate(); },
-    mute: toggleMute,
-    solo: toggleSolo,
+    mute: (id) => { const on = !model.track(id)?.mute; forTracks(id, (x) => { if (!!model.track(x)?.mute !== on) toggleMute(x); }); },
+    solo: (id) => { const on = !st.solo.has(id); forTracks(id, (x) => { if (st.solo.has(x) !== on) toggleSolo(x); }); },
     arm(id) { if (!rec.on) { setArmed(st.armed === id ? null : id); invalidate(); } },
     audition: toggleAudition,
     openFx(id) { st.selectedTrack = id; st.fx = true; invalidate(); },
-    selectTrack(id) { st.selectedTrack = id; st.fx = true; invalidate(); }, // as in Live: a track header shows its devices
+    selectTrack, // as in Live: a track header shows its devices
     selectFx(unit, add = false) {
       st.fxSel = !unit ? [] : !add ? [unit] : st.fxSel.includes(unit) ? st.fxSel.filter((u) => u !== unit) : [...st.fxSel, unit];
       if (unit && st.selection.length) select([]);
@@ -472,7 +474,7 @@ const ctx: Ctx = {
     macroMap(v) { st.macroMap = v; ui.bump(); },
     midiMap(on) { midi.setMapping(on ?? !midi.mapping); },
     rename(id, name) { if (canEdit()) model.setTrack(id, { name }); },
-    volume: setVolume,
+    volume: (id, db, commit) => relative(id, db, commit, (x) => x === "master" ? model.master().volumeDb : model.track(x)?.volumeDb ?? 0, -60, 6, setVolume),
     dropLive(key) { st.liveVol.delete(key); st.livePan.delete(key); dirtyEngine = true; invalidate(false); ui.bump(); },
     send: setSend,
     sendPre(track, ret, pre) {
@@ -482,11 +484,16 @@ const ctx: Ctx = {
     addReturn,
     audioTo(track, to) {
       if (!canEdit()) return;
-      if (to !== null && !model.canRoute(track, to)) { toast("That would make a feedback loop, so Audio To stays as it was."); return; }
-      model.setAudioTo(track, to);
+      // With several tracks selected, every one of them goes to the same place (Logic), except the place itself.
+      const ids = editTargets(track).filter((x) => x !== to && model.track(x)?.kind === "audio");
+      const bad = ids.filter((x) => to !== null && !model.canRoute(x, to));
+      if (bad.includes(track) || (ids.length === 1 && bad.length)) { toast("That would make a feedback loop, so Audio To stays as it was."); return; }
+      sync.undo.groupStart();
+      try { for (const x of ids) if (!bad.includes(x)) model.setAudioTo(x, to); } finally { sync.undo.groupEnd(); }
+      if (bad.length) toast(`${bad.length === 1 ? "One selected track" : `${bad.length} selected tracks`} would make a feedback loop, so ${bad.length === 1 ? "its" : "their"} Audio To stays as it was.`);
     },
     audioFrom(track, from) { if (canEdit() && from !== track) model.setAudioFrom(track, from); },
-    pan: setPan,
+    pan: (id, v, commit) => relative(id, v, commit, (x) => model.track(x)?.pan ?? 0, -1, 1, setPan),
     copyToMain(track, lane) { copyToMain(track, lane); },
     toggleMono() { st.mono = !st.mono; engine.setMono(st.mono); ui.bump(); },
     toggleBypass() { st.bypass = !st.bypass; dirtyEngine = true; invalidate(false); ui.bump(); },
@@ -741,7 +748,7 @@ function buildScene(): Scene {
   return {
     rows, clips: out, ticksPerBeat: (PPQ * 4) / model.sig()[1], ticksPerBar: model.ticksPerBar(), bpm: model.bpm(),
     markers: model.markers(), loop: st.loop, playhead: playheadTick(), others: playheads, cursors, ghosts,
-    accent: C.accent, dropRow: st.dropRow, trackDrop: st.trackDrop, selectedRow: rows.find((r) => r.kind !== "lane" && r.trackId === st.selectedTrack)?.key ?? null, guide: dragGuide(out),
+    accent: C.accent, dropRow: st.dropRow, trackDrop: st.trackDrop, selectedRows: (() => { const sel = selectedTracks(); return rows.filter((r) => r.kind !== "lane" && r.kind !== "auto" && sel.includes(r.trackId)).map((r) => r.key); })(), guide: dragGuide(out),
     recording: rec.on && rowOf.has(rec.track) ? { row: rowOf.get(rec.track)!, s: rec.tick0 } : null,
     auto: autoEdit.draw(rows),
     picture: picEdit.draw(rows), rulerTc: picEdit.rulerTc(),
@@ -2010,6 +2017,61 @@ function clampZoom(pxPerTick: number) {
 }
 
 // ---------- Panel actions (headers, bottom panel, mixer) ----------
+
+// Several tracks selected (Cmd- or Shift-click on headers, Logic): Track View
+// shows st.selectedTrack, and a change on any selected track's Audio To,
+// mute, solo, volume or pan applies to all of them, as one undo step.
+let trackAnchor: string | null = null; // where Shift-click selects from
+const trackOrder = () => [...model.tracks(), ...model.returns()].map((t) => t.id);
+/** The selected tracks in track order: the one Track View shows, and the others with it. */
+function selectedTracks(): string[] {
+  const id = st.selectedTrack;
+  if (!id) return [];
+  return id !== "master" && st.trackSel.length > 1 && st.trackSel.includes(id) ? st.trackSel : [id];
+}
+/** The tracks a change on `id` goes to: every selected track when `id` is one of them. */
+function editTargets(id: string): string[] {
+  const sel = selectedTracks();
+  return sel.length > 1 && sel.includes(id) ? sel : [id];
+}
+/** A click on a track header: alone, Cmd to add or take out one, Shift for every track from the last click. */
+function selectTrack(id: string, how?: "toggle" | "extend") {
+  const order = trackOrder();
+  if (id === "master" || !how || !order.includes(id)) { st.trackSel = []; trackAnchor = id; }
+  else if (how === "toggle") {
+    const cur = selectedTracks().filter((x) => x !== "master");
+    const next = cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id];
+    st.trackSel = order.filter((x) => next.includes(x));
+    if (!next.includes(id)) id = next.at(-1) ?? id; // Track View shows another selected one
+    trackAnchor = id;
+  } else {
+    const a = order.indexOf(trackAnchor ?? st.selectedTrack ?? id), b = order.indexOf(id);
+    st.trackSel = a < 0 ? [id] : order.slice(Math.min(a, b), Math.max(a, b) + 1);
+  }
+  st.selectedTrack = id;
+  st.fx = true;
+  invalidate();
+}
+function forTracks(id: string, fn: (x: string) => void) {
+  const ids = editTargets(id);
+  if (ids.length < 2) { fn(id); return; }
+  sync.undo.groupStart();
+  try { ids.forEach(fn); } finally { sync.undo.groupEnd(); }
+}
+/**
+ * Volume or pan moved on a selected track: the others move by as much
+ * (relative, as Logic and Pro Tools groups), held inside [lo, hi]; a fader
+ * at -inf stays there.
+ */
+function relative(id: string, v: number, commit: boolean, value: (x: string) => number, lo: number, hi: number,
+  set: (x: string, v: number, commit: boolean) => void) {
+  const ids = editTargets(id);
+  if (ids.length < 2) { set(id, v, commit); return; }
+  const d = v - value(id); // the stored values: they change only when the move commits
+  const to = new Map(ids.map((x) => [x, x === id ? v : lo === -60 && value(x) <= -60 ? value(x) : Math.min(hi, Math.max(lo, value(x) + d))]));
+  if (commit) sync.undo.groupStart();
+  try { for (const x of ids) set(x, to.get(x)!, commit); } finally { if (commit) sync.undo.groupEnd(); }
+}
 
 function toggleSolo(id: string) { st.solo.has(id) ? st.solo.delete(id) : st.solo.add(id); invalidate(); }
 function toggleAudition(key: string) {
