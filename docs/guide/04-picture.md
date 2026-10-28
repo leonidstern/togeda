@@ -160,8 +160,14 @@ Spot puts a clip on an exact frame, as in Pro Tools.
 ![Spot](images/spot.png)
 
 A spotted clip stays on its frame when the tempo changes, as the picture
-does, while the rest of the song stays on its bars. So you can try another
-tempo for the score without moving the effects you spotted.
+does, even on a track that follows the bars. So you can try another tempo
+for the score without moving the effects you spotted.
+
+In a project with a picture, audio tracks are **Time** tracks and sections
+are locked to their time unless you choose otherwise, so a tempo change
+moves nothing off the picture. Set a music track to **Bars** (right-click
+its header, **Timebase**) to keep it on the grid; see
+[Timebase](05-arrangement.md#timebase-bars-or-time).
 
 **Spot Video…** in the track's menu moves the picture instead: type where
 its first frame plays, as a bar (**9.1.1**) or a time (**0:16**).

@@ -1866,7 +1866,11 @@ function dragText(): string {
 function hoverText(h: Hit, x: number, y: number): string {
   const edit = canEdit();
   if (heightEdge(y)) return `Track edge: drag to resize · double-click: standard height · ${ALT}: every track`;
-  if (h.area === "markers") return edit ? "Sections: double-click to add a section · double-click a name to rename it" : "Sections";
+  if (h.area === "markers") {
+    const m = model.markers().filter((x) => x.tick <= h.tick && (h.tick - x.tick) * st.pxPerTick < 160).at(-1);
+    const lock = m ? (m.time ? ` · ${m.name || "This section"} is locked to its time: a tempo change doesn't move it` : "") : "";
+    return (edit ? "Sections: double-click to add a section · double-click a name to rename it · right-click: Lock to Time" : "Sections") + lock;
+  }
   if (h.area === "bars") return "Bar numbers: drag up or down to zoom, sideways to scroll · click: move the playhead · double-click: fit the song";
   if (h.area === "play") {
     if (loopEdge(x)) return "Loop edge: drag to change the loop";
@@ -3139,6 +3143,9 @@ function rulerMenu(tick: number): MenuEntry[] {
       { id: "play-section", label: `Play from “${sec.name}”`, run: () => { locate(sec.start); if (!engine.playing()) play(); } },
       { id: "loop-section", label: `Loop “${sec.name}”`, run: () => { st.loop = { on: true, s: sec.start, e: end }; applyLoop(); ui.bump(); } },
       { id: "rename-section", label: "Rename Section…", disabled: ro, run: () => renameSection(sec.key) },
+      // Logic's Lock SMPTE Position: the section keeps its time when the tempo changes.
+      { id: "lock-section", label: "Lock to Time", checked: !!model.markers().find((m) => m.id === sec.key)?.time, disabled: ro,
+        run: () => model.setMarkerLock([sec.key], !model.markers().find((m) => m.id === sec.key)?.time) },
       { id: "delete-section", label: "Delete Section", danger: true, disabled: ro, run: () => model.deleteMarker(sec.key) });
   }
   items.push("-", { id: "loop-toggle", label: st.loop.on ? "Turn Loop Off" : "Turn Loop On", keys: keyLabel("L"), run: toggleLoop });
@@ -3218,6 +3225,14 @@ function trackMenu(id: string): MenuEntry[] {
     { id: "solo", label: "Solo", keys: keyLabel("S"), checked: st.solo.has(id), run: () => toggleSolo(id) },
     ...(RECORDING ? [{ id: "arm", label: "Arm for Recording", checked: st.armed === id, disabled: ro || rec.on, run: () => ctx.act.arm(id) }] : []),
     ...ioMenu(id, ro),
+    // Pro Tools' timebase: Bars (ticks) or Time (samples), Leo 2026-10-28.
+    { id: "timebase", label: "Timebase", items: [
+      { id: "tb-bars", label: "Bars: Follows the Tempo", checked: t.timebase === "bars", disabled: ro, run: () => model.setTimebase([id], "bars") },
+      { id: "tb-time", label: "Time: Stays at Its Time", checked: t.timebase === "time", disabled: ro, run: () => model.setTimebase([id], "time") },
+      "-",
+      { id: "tb-all-bars", label: "Set All Tracks to Bars", disabled: ro, run: () => model.setTimebase(model.tracks().map((x) => x.id), "bars") },
+      { id: "tb-all-time", label: "Set All Tracks to Time", disabled: ro, run: () => model.setTimebase(model.tracks().map((x) => x.id), "time") },
+    ] },
     ...(t.lanes.length ? [{ id: "fold", label: st.takesShown.has(id) ? "Hide Takes" : "Show Takes", keys: keyLabel("U"), run: () => ctx.act.fold(id) }] : []),
     "-",
     { id: "track-clips", label: "Select All Clips on Track", run: () => select(scene.clips.filter((c) => c.editable && rows[c.row]?.trackId === id).map((c) => c.key)) },

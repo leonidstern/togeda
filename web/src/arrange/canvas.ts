@@ -82,7 +82,7 @@ export type Scene = {
   ticksPerBeat: number; ticksPerBar: number;
   /** For the song time on the ruler at the deepest zooms. */
   bpm: number;
-  markers: { tick: number; name: string }[];
+  markers: { tick: number; name: string; time?: boolean }[];
   loop: { on: boolean; s: number; e: number };
   playhead: number;
   others: { tick: number; color: string; initial: string }[];
@@ -932,6 +932,18 @@ export class ArrangeCanvas {
     c.drawRect(ck.LTRBRect(x0, top, x1, top + CLIP_HEAD), p);
   }
 
+  /** A 6 x 9 px padlock in 1 px lines, its top left at x, y. */
+  private drawLock(c: Canvas, x: number, y: number, color: string) {
+    const ck = this.ck, p = this.paint;
+    p.setColor(hex(ck, color));
+    p.setStyle(ck.PaintStyle.Stroke);
+    p.setStrokeWidth(1);
+    c.drawRect(ck.LTRBRect(x + 0.5, y + 4.5, x + 6.5, y + 9.5), p);
+    const shackle = this.poly([x + 1.5, y + 4.5, x + 1.5, y + 1.5, x + 2.5, y + 0.5, x + 4.5, y + 0.5, x + 5.5, y + 1.5, x + 5.5, y + 4.5], false);
+    c.drawPath(shackle, p);
+    shackle.delete();
+    p.setStyle(ck.PaintStyle.Fill);
+  }
   private drawRuler(c: Canvas, scene: Scene, view: View) {
     const ck = this.ck, p = this.paint, w = view.width;
     p.setStyle(ck.PaintStyle.Fill);
@@ -1032,12 +1044,15 @@ export class ArrangeCanvas {
       if (x > w) return;
       const name = madeUpName(m.name) ? "" : m.name;
       const num = i < 9 || !name ? String(i + 1) : "", nw = num ? this.width(num, this.smallFont) + (name ? 5 : 0) : 0;
-      const tw = nw + this.width(name, this.smallFont) + 12;
+      // Locked to its time (Logic's Lock SMPTE Position): a padlock before the number.
+      const lw = m.time ? 9 : 0;
+      const tw = lw + nw + this.width(name, this.smallFont) + 12;
       if (x + tw < 0) return;
       p.setColor(hex(ck, C.marker));
       c.drawRRect(ck.RRectXY(ck.XYWHRect(x + 1, 2, tw, 14), 2, 2), p);
-      if (num) { p.setColor(hex(ck, C.text2)); c.drawText(num, x + 7, 13, p, this.smallFont); }
-      if (name) { p.setColor(hex(ck, C.text)); c.drawText(name, x + 7 + nw, 13, p, this.smallFont); }
+      if (m.time) this.drawLock(c, x + 7, 4, C.text2);
+      if (num) { p.setColor(hex(ck, C.text2)); c.drawText(num, x + 7 + lw, 13, p, this.smallFont); }
+      if (name) { p.setColor(hex(ck, C.text)); c.drawText(name, x + 7 + lw + nw, 13, p, this.smallFont); }
     });
     // Others' playheads on the ruler only (PUX-44).
     for (const o of scene.others) {
@@ -1122,11 +1137,11 @@ export class ArrangeCanvas {
   }
 
   /** Closed polygon from flat x,y pairs; caller deletes it. */
-  private poly(xy: number[]): Path {
+  private poly(xy: number[], closed = true): Path {
     const b = new this.ck.PathBuilder();
     b.moveTo(xy[0], xy[1]);
     for (let i = 2; i < xy.length; i += 2) b.lineTo(xy[i], xy[i + 1]);
-    b.close();
+    if (closed) b.close();
     return b.detachAndDelete();
   }
 

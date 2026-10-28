@@ -101,7 +101,7 @@ ok("tracks without a kept id use their tree id", om.tracks()[0]?.id === n.id && 
   old.commit();
   const om = new Model(old, "anna");
   om.setMarker("m1", { name: "Start" });
-  ok("an old plain marker reads and renames", JSON.stringify(om.markers()) === JSON.stringify([{ id: "m1", tick: 960, name: "Start" }]), JSON.stringify(om.markers()));
+  ok("an old plain marker reads and renames", JSON.stringify(om.markers()) === JSON.stringify([{ id: "m1", tick: 960, name: "Start", time: false }]), JSON.stringify(om.markers()));
 }
 
 console.log(failed ? `${failed} failed` : "all passed");

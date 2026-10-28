@@ -296,7 +296,7 @@ const undone = await anna.evaluate(() => {
 ok("one undo puts both back", Math.abs(undone.at - before) < 1e-6 && Math.abs(undone.start - before) < 0.001, JSON.stringify(undone));
 
 // A tempo change: the guide audio and a clip spotted to a timecode keep their time, as the picture does;
-// other clips stay on their bars. One undo puts it all back.
+// clips on a Bars track stay on their bars. One undo puts it all back.
 const spotClip = await anna.evaluate(() => __arrange.model.clips().find((c) => c.span.t !== __arrange.model.videoGuide()).id);
 await anna.evaluate((id) => { __arrange.st.selection = [id]; __arrange.picEdit.openSpot(); }, spotClip);
 await anna.waitForSelector("#spot-start");
@@ -311,6 +311,13 @@ const times = () => anna.evaluate((id) => {
 }, spotClip);
 const t0 = await times();
 ok("Spot lands on the timecode typed, and marks the clip spotted", t0.tc === "01:00:03:05" && t0.marked, JSON.stringify(t0));
+// With a picture, audio tracks are Time until someone chooses: the other clip's track goes to Bars here.
+ok("with a picture, audio tracks are Time", await anna.evaluate((id) => {
+  const m = __arrange.model, t = m.clips().find((c) => c.id === id).span.t;
+  const was = m.track(t).timebase;
+  m.setTimebase([t], "bars");
+  return was === "time";
+}, t0.otherId));
 await anna.evaluate((b) => __arrange.act.setTempo(b * 0.75), t0.bpm);
 await sleep(300);
 const t1 = await anna.evaluate((was) => {
@@ -319,7 +326,7 @@ const t1 = await anna.evaluate((was) => {
   return { bpm: m.bpm(), spot: sec(spot), tc: __arrange.pic.tc(sec(spot)), guide: sec(m.clips().find((c) => c.span.t === g)), other: m.clips().find((c) => c.id === was.otherId).span.s, at: m.videoAt() };
 }, { id: spotClip, otherId: t0.otherId });
 ok("a tempo change keeps spotted clips and the guide audio on the picture", t1.bpm === t0.bpm * 0.75 && Math.abs(t1.spot - t0.spot) < 0.001 && t1.tc === "01:00:03:05" && Math.abs(t1.guide - t0.guide) < 0.001 && t1.at === t0.at, JSON.stringify({ t0, t1 }));
-ok("other clips stay on their bars", t1.other === t0.other, JSON.stringify({ t0, t1 }));
+ok("clips on a Bars track stay on their bars", t1.other === t0.other, JSON.stringify({ t0, t1 }));
 await anna.keyboard.press(process.platform === "darwin" ? "Meta+z" : "Control+z");
 await sleep(300);
 ok("one undo puts the tempo back", await anna.evaluate((b) => __arrange.model.bpm() === b, t0.bpm));

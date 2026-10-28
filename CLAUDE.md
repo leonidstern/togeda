@@ -109,6 +109,9 @@ follow, add one line here in the same PR.
   Exports: 24-bit/16-bit dithered/32-bit float WAV, 48 or 44.1 kHz, M4A AAC
   256k of the mix, Tail Until Silent by default, DAWproject, plug-ins printed
   via Bridge. No MP3 (LGPL encoders).
+- Tempo (Leo 2026-10-28): each track is Bars or Time (Pro Tools' tick/sample
+  timebase, `tb` on the track); sections can be locked to time (`lock`).
+  With a picture, audio tracks default to Time and sections to locked.
 - Takes: comping like Pro Tools playlists (copy any range to Main, Shift+
   Option+Up); take lanes hidden by default.
 - Clip mouse zones like Live: the clip's name bar moves it, the rest selects

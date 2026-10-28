@@ -118,7 +118,15 @@ export type Track = {
   id: string; kind: "audio" | "return"; name: string; color: number; volumeDb: number; pan: number; mute: boolean;
   lanes: Lane[]; comp: Record<string, string>; comps: Comp[]; fx: FxSlot[]; racks: FxRack[]; sends: Record<string, Send>;
   out: string | null; input: string | null;
+  /**
+   * Pro Tools' track timebase (Leo 2026-10-28): "bars" clips and automation
+   * keep their bar when the tempo changes; "time" ones keep their time, as
+   * the picture does. The `tb` key when someone chose; otherwise audio tracks
+   * are Time in a project with a picture, Bars without. The guide track is Time.
+   */
+  timebase: Timebase;
 };
+export type Timebase = "bars" | "time";
 /** Where a track plays, after loop checks. `wanted` is what its Audio To says. */
 export type Route = { to: string | null; wanted: string | null; problem: "loop" | "missing" | null };
 export type Send = [db: number, pre: boolean];
@@ -245,7 +253,12 @@ export type Warp = { on: boolean; mode: WarpMode; transpose: number; formants: b
 export const isWarped = (c: Pick<Clip, "warp" | "wb">): boolean => !!c.warp?.on && !!c.wb;
 /** What the warp helpers read from a clip (arrangement or Session). */
 export type Warpable = Pick<Clip, "warp" | "wb"> & { wm?: readonly WarpMarker[] };
-export type Marker = { id: string; tick: number; name: string };
+/**
+ * A section marker. `time`: it keeps its time when the tempo changes (Logic's
+ * Lock SMPTE Position): the `lock` key when someone chose, else locked in a
+ * project with a picture.
+ */
+export type Marker = { id: string; tick: number; name: string; time: boolean };
 /** A file in Project Audio, shared by everyone in the project; `folder` null is the top level. */
 export type ProjectFile = { hash: string; name: string; frames: number; folder: string | null; by: string; at: number; deleted: boolean };
 export type ProjectFolder = { id: string; name: string; pos: number };
@@ -384,13 +397,18 @@ export class Model {
       const n = id ? this.node(id) : undefined;
       if (!id || !n) return [];
       return [{ id, kind: "return" as const, name: "Main", color: 0, volumeDb: this.master().volumeDb, pan: 0, mute: false,
-        lanes: [], comp: {}, comps: [], fx: readFx(n.data), racks: readRacks(n.data), sends: {}, out: null, input: null }];
+        lanes: [], comp: {}, comps: [], fx: readFx(n.data), racks: readRacks(n.data), sends: {}, out: null, input: null, timebase: "bars" as const }];
     })[0] ?? null;
   }
   /** Every chain the bridge runs: tracks, returns and the Master. */
   fxTracks(): Track[] {
     const m = this.masterTrack();
     return m ? [...this.allTracks(), m] : this.allTracks();
+  }
+  private timebaseOf(id: string, tb: unknown): Timebase {
+    const v = this.video(), g = peer.or(peer.videoGuide, this.meta.get("videoGuide"), null);
+    if (v && g?.id === v.id && g.track === id) return "time";
+    return tb === "bars" || tb === "time" ? tb : v ? "time" : "bars";
   }
   private nodes(kind: Track["kind"]): Track[] {
     return this.tree.roots()
@@ -430,6 +448,7 @@ export class Model {
           sends,
           out: kind === "audio" ? peer.or(peer.str, d.get("out"), null) : null,
           input: kind === "audio" ? peer.or(peer.str, d.get("in"), null) : null,
+          timebase: kind === "audio" ? this.timebaseOf(nodeKey(n), d.get("tb")) : "bars",
         };
       });
   }
@@ -595,7 +614,7 @@ export class Model {
       .flatMap((id) => {
         const v = this.markerMap.get(id);
         const m = peer.valid(peer.marker, v instanceof LoroMap ? v.toJSON() : v, `marker ${id}`);
-        return m ? [{ id, ...m }] : [];
+        return m ? [{ id, tick: m.tick, name: m.name, time: m.lock ?? !!this.video() }] : [];
       })
       .sort((a, b) => a.tick - b.tick || (a.id < b.id ? -1 : 1));
   }
@@ -1646,6 +1665,15 @@ export class Model {
     return id;
   }
 
+  /** Locks sections to their time, or back to their bars (Marker.time). */
+  setMarkerLock(ids: string[], lock: boolean) {
+    for (const id of ids) {
+      const v = this.markerMap.get(id);
+      if (v instanceof LoroMap) v.set("lock", lock);
+      else { const m = this.markers().find((x) => x.id === id); if (m) this.putMarker(id, m.tick, m.name).set("lock", lock); }
+    }
+    this.doc.commit();
+  }
   setMarker(id: string, fields: { tick?: number; name?: string }) {
     const m = this.markers().find((x) => x.id === id);
     if (!m) return;
@@ -1662,10 +1690,11 @@ export class Model {
    * and a delete at once ended only moved). Projects from before hold plain
    * values, read the same way and turned into maps on their next edit.
    */
-  putMarker(id: string, tick: number, name: string) {
+  putMarker(id: string, tick: number, name: string): LoroMap {
     const m = this.markerMap.setContainer(id, new LoroMap());
     m.set("tick", tick);
     m.set("name", name);
+    return m;
   }
   deleteMarker(id: string) {
     this.markerMap.delete(id);
@@ -1850,22 +1879,47 @@ export class Model {
     this.meta.set("sig", [Math.min(32, Math.max(1, Math.round(n))), d]);
     this.doc.commit();
   }
+  /** Sets tracks to Bars or Time (Track.timebase). */
+  setTimebase(ids: string[], tb: Timebase) {
+    for (const id of ids) { const n = this.trackNode(id); if (n && n.data.get("kind") === "audio") n.data.set("tb", tb); }
+    this.doc.commit();
+  }
   /**
-   * The tempo. Clips stay on their bars, except, with a picture, the guide
-   * track's and the ones spotted to it: those keep their time, as the picture
-   * does (it is placed in seconds), so a tempo change can't slide the sound
-   * off the picture. One commit, so one undo puts both back.
+   * The tempo. Clips, take copies and automation on Bars tracks and sections
+   * stay on their bars; on Time tracks (Track.timebase), clips spotted to the
+   * picture and locked sections keep their time, as the picture does (it is
+   * placed in seconds), so a tempo change can't slide the sound off the
+   * picture. One commit, so one undo puts them all back.
    */
   setTempo(bpm: number) {
     const was = this.bpm(), next = Math.min(999, Math.max(20, bpm));
-    if (this.video() && next !== was) {
-      const guide = this.videoGuide();
-      for (const c of this.clips()) {
-        if (c.spot || (guide && c.span.t === guide)) this.clip(c.id)?.set("span", { ...c.span, s: Math.ceil((c.span.s * next) / was - 1e-6) }); // never before the frame it was on
-      }
-    }
+    if (next !== was) this.keepTimes((t) => (t * next) / was);
     this.meta.set("bpm", next);
     this.doc.commit();
+  }
+  /**
+   * Before a tempo change: moves what keeps its time to the tick `to` gives
+   * for its old tick (the same time under the new tempo), never before the
+   * frame it was on. Doesn't commit.
+   */
+  keepTimes(to: (tick: number) => number) {
+    const at = (t: number) => Math.max(0, Math.ceil(to(t) - 1e-6));
+    const guide = this.video() ? this.videoGuide() : null;
+    const timed = new Set(this.tracks().filter((t) => t.timebase === "time" || t.id === guide).map((t) => t.id));
+    for (const c of this.clips()) {
+      if (c.spot || timed.has(c.span.t)) this.clip(c.id)?.set("span", { ...c.span, s: at(c.span.s) });
+    }
+    for (const t of this.tracks()) {
+      if (!timed.has(t.id)) continue;
+      const d = this.trackNode(t.id)!.data;
+      for (const c of t.comps) d.set(`cmp:${c.id}`, { s: at(c.s), e: at(c.e), lane: c.lane, at: c.at });
+    }
+    const pts = this.doc.getMap("autoPts");
+    for (const id of pts.keys()) {
+      const p = peer.valid(peer.autoPt, pts.get(id), `automation point ${id}`);
+      if (p && timed.has(p[0].slice(0, p[0].lastIndexOf("/")))) pts.set(id, [p[0], at(p[1]), p[2], p[3] ?? 0]);
+    }
+    for (const m of this.markers()) if (m.time) this.moveMarker(m, at(m.tick));
   }
   /** Marks clips spotted to the picture (see Clip.spot). */
   setSpotted(ids: string[]) {

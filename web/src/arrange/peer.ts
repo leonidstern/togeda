@@ -28,7 +28,7 @@ export const gainPts = z.array(z.tuple([z.number().check(z.gte(0)), z.number().c
 /** An automation point in the root `autoPts` (automation.md AUT-11): [laneRef, tick, value, sub]. */
 export const autoPt = z.tuple([z.string(), z.int().check(z.gte(0)), finite, z.optional(z.int().check(z.gte(0), z.lte(3)))]);
 export const autoMeta = z.object({ read: z.optional(z.boolean()) });
-export const marker = z.object({ tick: z.number().check(z.gte(0)), name: z.string() });
+export const marker = z.object({ tick: z.number().check(z.gte(0)), name: z.string(), lock: z.optional(z.boolean()) });
 /** A Project Audio file everyone in the project sees, and the folders they sit in (Leo 2026-10-27). */
 export const file = z.object({
   name: z.string(), frames: z.number().check(z.gte(0)), folder: z.nullable(z.string()),

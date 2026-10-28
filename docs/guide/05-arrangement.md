@@ -30,7 +30,9 @@ The ruler has three rows:
 - **Sections** (top): named parts of the song such as Intro or Chorus.
   Double-click the strip to add or rename one; right-click a section to play
   or loop from it. The first nine are numbered: press **1** to **9** to jump
-  to one.
+  to one. **Lock to Time** in a section's right-click menu keeps it at its
+  time when the tempo changes (Logic's Lock SMPTE Position); a locked
+  section shows a padlock.
 - **Bar numbers**: drag up or down to zoom, sideways to scroll; double-click
   to fit the whole song. A click moves the playhead there.
 - **Play strip** (bottom): click to play from there. To draw a new loop,
@@ -254,6 +256,27 @@ clip. **Save to Computer…** and DAWproject exports include the line.
   header's bottom edge for one track.
 
 ![Track headers with inserts](images/inserts.png)
+
+### Timebase: Bars or Time
+
+Each track follows the bars or stays at its time, as Pro Tools' tick-based
+and sample-based tracks do. Right-click a header and pick **Timebase**:
+
+- **Bars: Follows the Tempo**: when the tempo changes, the track's clips,
+  take copies and automation stay on their bars, so a part played at 120 BPM
+  still starts on bar 9 at 100 BPM.
+- **Time: Stays at Its Time**: they stay where they are heard instead, at
+  the same second, and the bars move under them. The header shows **Time**.
+  Use it for dialog, effects, a recorded band without a click, or anything
+  cut to picture.
+
+**Set All Tracks to Bars** and **Set All Tracks to Time** change every
+track at once. Tracks are Bars until you choose, except in a project with a
+picture: there audio tracks are Time and sections are locked to their time
+until you choose otherwise. The timebase is shared with everyone in the
+project.
+
+![Timebase menu, a Time track and a locked section](images/timebase.png)
 
 ### Inserts
 
