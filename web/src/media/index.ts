@@ -273,6 +273,53 @@ export class MediaPipeline extends EventTarget {
     return true;
   }
 
+  /**
+   * A picture copy (video design B): claims the bytes as video, uploads them
+   * and waits until media-jobs has checked them, so collaborators can fetch
+   * the copy as soon as the project names it. Throws with the reason.
+   */
+  async uploadVideo(blob: Blob, hash: string, onProgress: (done: number) => void): Promise<void> {
+    const check = await this.api("/v1/blobs/check", { project: this.opts.project, files: [{ hash, size: blob.size, kind: "video" }] }, blobCheckReply);
+    const a = check.files[hash];
+    if (!a || a.action === "refused") throw new Error(a?.reason ?? "refused");
+    if (a.action === "upload") {
+      this.set(hash, { state: "uploading", progress: 0 });
+      await uploadBlob(this.opts.media, blob, a, (p) => { onProgress(p); this.set(hash, { state: "uploading", progress: p }); });
+      await this.api(`/v1/blobs/${hash}/complete`, { upload: a.upload });
+      this.set(hash, { state: "verifying" });
+      const t0 = Date.now();
+      for (;;) {
+        const st = this.status.get(hash)?.state;
+        if (st === "ready") break;
+        if (st === "failed" || st === "invalid") throw new Error(this.status.get(hash)?.error ?? st);
+        if (Date.now() - t0 > 15 * 60e3) throw new Error("the server took too long to check it");
+        await new Promise((ok) => setTimeout(ok, POLL_MS));
+        await this.refresh([hash]).catch(() => {});
+      }
+    } else {
+      this.set(hash, { state: "ready" });
+    }
+    onProgress(1);
+  }
+
+  /** A verified file from the media store, with progress (0..1). Null if it can't be had (yet). */
+  async fetchBlob(hash: string, onProgress: (done: number) => void, type = ""): Promise<Blob | null> {
+    const res = await this.download(hash, "").catch(() => null);
+    if (!res?.body) return null;
+    const total = Number(res.headers.get("Content-Length") ?? 0);
+    const parts: Uint8Array[] = [];
+    let got = 0;
+    const reader = res.body.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      parts.push(value);
+      got += value.byteLength;
+      if (total) onProgress(Math.min(1, got / total));
+    }
+    return new Blob(parts as BlobPart[], { type });
+  }
+
   /** The file as it came in (Save to Computer): this browser's copy, else the server's. */
   async original(hash: string): Promise<Blob | null> {
     const local = this.memory.get(hash) ?? (await this.call<Blob | null>({ op: "original", hash }).catch(() => null));

@@ -15,15 +15,40 @@ timecode (from the file's timecode track; 00:00:00:00 when it has none).
 
 The video file stays on your computer. Only its name, size, frame rate,
 start timecode and cut marks go into the project, so a 4 GB cut costs the
-project nothing.
+project nothing. Togeda then asks whether to share a smaller copy with your
+collaborators ([Sharing the picture](#sharing-the-picture)); nothing uploads
+unless you choose **Share Copy**.
 
 The picture has to be a kind your browser plays. H.264 plays everywhere;
 ask the editor for an H.264 review export if your browser can't play the
 file (ProRes plays only in Safari on a Mac).
 
-## Everyone links their own copy
+## Sharing the picture
 
-Each person links the same file on their own computer:
+![Share the Picture with Collaborators?](images/share-picture.png)
+
+**Share Copy** makes a copy of the picture at up to 720 lines (about 180 MB
+for 20 minutes) on your computer and uploads it. Everyone in the project
+then sees the picture without finding the file: the copy keeps every frame,
+the frame rate and the start timecode, so spotting and sync stay
+frame-accurate. Your original stays on your computer.
+
+- **Not Now** uploads nothing. You can share later with **Share Picture
+  Copy…** in the track's menu, and stop with **Stop Sharing the Picture…**.
+- A collaborator without the file sees **Ask Ana to Share** on the picture
+  track. You then see who asked, with **Share…** and **Not Now**.
+- A collaborator downloads the copy once; the browser keeps it, so the next
+  time the project opens the picture is there at once. The track says
+  **270p copy** or **720p copy**.
+- **Link Your Original…** swaps the copy for your own file, at full quality.
+- Making the copy needs a browser that can read the file's picture. H.264
+  works in every current browser; ProRes can't be shared this way yet.
+
+![A collaborator playing the shared copy](images/picture-copy.png)
+
+## Linking your own file
+
+Each person can also link the same file on their own computer:
 
 - The picture track says **Link Video…** until you do. Choose your copy of
   the file. If its name or size differ from the project's video, Togeda asks
@@ -106,5 +131,5 @@ Click **Menu** on the picture track, or right-click the row.
 v13 after v12). The project keeps your audio where it is; the cut marks are
 found again.
 
-Not yet: importing the video's own sound, a lighter copy for collaborators,
-review links and video export. They come next.
+Not yet: importing the video's own sound, review links and video export.
+They come next.

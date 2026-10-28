@@ -19,7 +19,7 @@ import { SessionView } from "./Session";
 import { Shortcuts } from "./Shortcuts";
 import { Toolbar } from "./Toolbar";
 import { UpdateBar } from "./UpdateBar";
-import { PictureWindow, SpotSheet } from "./Picture";
+import { PictureWindow, ShareSheet, SpotSheet } from "./Picture";
 
 export function App({ ctx, project }: { ctx: Ctx; project: string }) {
   return (
@@ -51,6 +51,7 @@ export function App({ ctx, project }: { ctx: Ctx; project: string }) {
       <Shortcuts />
       <PictureWindow />
       <SpotSheet />
+      <ShareSheet />
       <AskHost />
     </AppContext.Provider>
   );

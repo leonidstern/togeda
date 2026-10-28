@@ -95,6 +95,12 @@ RELAY_BIN=services/target/debug/relay BRIDGE_BIN=build-bridge/daw-bridge-headles
 cd web && node scripts/timecode-test.mjs
 RELAY_BIN=services/target/debug/relay node web/scripts/picture-e2e.mjs http://localhost:4173/
 
+# Share Copy: the copy made in the browser, uploaded, checked by media-jobs,
+# and played by a second person on the same frames (its own relay :8101,
+# media-jobs :8102 and the media edge on :8787). Optional screenshot folder.
+RELAY_BIN=services/target/debug/relay MEDIA_JOBS_BIN=services/target/debug/media-jobs \
+  DATABASE_URL=... MEDIA_TOKEN_SECRET=dev node web/scripts/share-picture-e2e.mjs http://localhost:4173/
+
 # Update bar (src/update.ts): a newer build, then pages the relay, the api or
 # version.json turn away; no services needed. Optional screenshot folder.
 cd web && node scripts/update-e2e.mjs http://localhost:4173/

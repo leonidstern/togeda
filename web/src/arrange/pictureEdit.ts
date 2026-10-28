@@ -1,7 +1,7 @@
 // The picture track on the timeline (video design, sections A to C): its row
 // and filmstrip, timecode on the ruler and in the toolbar, adding, linking and
-// removing the video, Spot, Go to Timecode, nudging by a frame, and snapping
-// to frames and cuts. ./video.ts plays the file; main.tsx passes what this
+// removing the video, sharing a copy with collaborators (section B), Spot,
+// Go to Timecode, nudging by a frame, and snapping to frames and cuts. ./video.ts plays the file; main.tsx passes what this
 // needs, as for ./autoEdit.ts.
 
 import { askConfirm, askText } from "../ui/ask";
@@ -17,6 +17,8 @@ import { keyLabel } from "./keys";
 
 export type PictureDeps = {
   model: Model; pic: PictureTrack; user: () => string;
+  /** A person's name, for "Ask Ana to Share". */
+  nameOf: (user: string) => string;
   canEdit: () => boolean; invalidate: (model?: boolean) => void; toast: (text: string) => void;
   playhead: () => number; locate: (tick: number) => void;
   pxPerTick: () => number;
@@ -41,6 +43,8 @@ export function createPictureEdit(d: PictureDeps) {
   /** The Spot sheet's clip, while open. */
   let spotting: string | null = null;
   const sheet = signal();
+  /** The Share the Picture sheet's video, while open. */
+  let sharingSheet: string | null = null;
 
   /** The picture track's row, first in the arrangement, when the project has a video. */
   function addRow(rows: Row[], y: number, h: number): number {
@@ -51,9 +55,11 @@ export function createPictureEdit(d: PictureDeps) {
 
   function linkText(v: Video): string | null {
     if (pic.state === "linked") return null;
+    if (pic.fetching !== null) return `Downloading the shared picture, ${Math.round(pic.fetching * 100)}%. The audio plays as normal.`;
     if (pic.state === "permission") return `${v.name} was linked on this computer before: choose Allow Access in the track's header to see the picture.`;
-    const who = v.by === d.user() ? "You added this video on another computer" : `${v.by} has this video`;
-    return `${v.name} · ${who}. Link your copy to see the picture. The audio plays as normal.`;
+    if (model.videoCopy()) return "The shared picture didn't download. Open the project again to try again. The audio plays as normal.";
+    if (v.by === d.user()) return `${v.name} · You added this video on another computer. Link it here to see the picture. The audio plays as normal.`;
+    return `${d.nameOf(v.by)} hasn't shared the picture yet. The audio plays as normal.`;
   }
 
   function draw(rows: Row[]): PictureDraw | null {
@@ -101,6 +107,56 @@ export function createPictureEdit(d: PictureDeps) {
     model.setVideo(video, r);
     await pic.attach(got.file, video, got.handle);
     d.toast(`${video.name} is on the picture track, ${rateLabel(r)}, starting ${framesToTc(video.tc, r)}. Your original stays on this computer.`);
+    d.invalidate();
+    // Asked once per video: nothing uploads unless they choose Share Copy.
+    if (pic.canShare()) openShare();
+  }
+
+  // ---------- Sharing a copy (section B) ----------
+
+  /** The Share the Picture sheet: what Share Copy uploads and why. */
+  function openShare() {
+    const v = model.video();
+    if (!v || !d.canEdit() || !pic.canShare() || model.videoCopy()) return;
+    sharingSheet = v.id;
+    sheet.bump();
+  }
+  function closeShare() { sharingSheet = null; sheet.bump(); }
+  /** What the sheet shows: the file, and about how big the copy is (1.2 Mbps at 720p). */
+  function shareInfo() {
+    const v = model.video();
+    if (!v || sharingSheet !== v.id) return null;
+    const lines = Math.min(720, v.h), mb = (v.dur * 1.2e6 * Math.max(0.25, (lines * lines * 16) / 9 / (1280 * 720))) / 8 / 1e6;
+    return { name: v.name, size: fmtSize(v.size), rate: rateLabel(model.videoRate()), lines, copy: fmtSize(Math.max(1e6, mb * 1e6)), length: v.dur < 90 ? `${Math.max(1, Math.round(v.dur))}-second` : `${Math.round(v.dur / 60)}-minute` };
+  }
+  function shareCopy() {
+    closeShare();
+    void pic.shareCopy(d.user());
+  }
+  /** Stop Sharing: collaborators without the file see the picture track empty again. */
+  async function stopSharing() {
+    if (!model.videoCopy() || !d.canEdit()) return;
+    const yes = await askConfirm({ title: "Stop sharing the picture?", message: "Collaborators who don't have the video file stop seeing the picture. Their audio plays as normal. You can share it again later.", ok: "Stop Sharing", danger: true });
+    if (yes) { model.setVideoCopy(null); d.invalidate(); }
+  }
+  /** Ask Ana to Share: puts this person on the video's list of askers. */
+  function askToShare() {
+    if (!d.canEdit()) return;
+    model.askForVideoCopy(d.user());
+    d.invalidate();
+  }
+  /** People who asked for the picture, for someone who can share it and hasn't said Not Now to them. */
+  function asking(): string[] {
+    const v = model.video(), asks = model.videoAsks();
+    if (!v || !asks.length || !d.canEdit() || !pic.canShare() || model.videoCopy() || pic.sharing) return [];
+    let seen = 0;
+    try { seen = Number(localStorage.getItem(`daw.pictureAsks.${v.id}`) ?? 0); } catch { /* private window */ }
+    return asks.length > seen ? asks.filter((u) => u !== d.user()) : [];
+  }
+  function notNowToAsks() {
+    const v = model.video();
+    if (!v) return;
+    try { localStorage.setItem(`daw.pictureAsks.${v.id}`, String(model.videoAsks().length)); } catch { /* private window */ }
     d.invalidate();
   }
 
@@ -267,9 +323,12 @@ export function createPictureEdit(d: PictureDeps) {
       { id: "pic-rate", label: `Frame Rate (${rateLabel(model.videoRate())})`, items: rateItems() },
       { id: "pic-goto", label: "Go to Timecode…", keys: keyLabel("Alt+G"), run: () => void goTo() },
       "-",
-      linked ? { id: "pic-replace", label: "Replace with New Cut…", disabled: ro, run: () => void replace(), gesture: true }
-        : { id: "pic-link", label: "Link Video…", run: () => void link(), gesture: true },
-      { id: "pic-unlink", label: "Unlink on This Computer", disabled: !linked, run: () => void pic.unlink() },
+      model.videoCopy()
+        ? { id: "pic-stop-share", label: "Stop Sharing the Picture…", disabled: ro, run: () => void stopSharing() }
+        : { id: "pic-share", label: pic.sharing ? "Sharing the Picture…" : "Share Picture Copy…", disabled: ro || !pic.canShare() || !!pic.sharing, run: () => openShare() },
+      pic.source === "original" ? { id: "pic-replace", label: "Replace with New Cut…", disabled: ro, run: () => void replace(), gesture: true }
+        : { id: "pic-link", label: pic.source === "copy" ? "Link Your Original…" : "Link Video…", run: () => void link(), gesture: true },
+      { id: "pic-unlink", label: "Unlink on This Computer", disabled: pic.source !== "original", run: () => void pic.unlink() },
       { id: "pic-remove", label: "Remove Picture Track", danger: true, disabled: ro, run: () => void remove() },
     ];
   }
@@ -281,6 +340,8 @@ export function createPictureEdit(d: PictureDeps) {
   return {
     addRow, draw, rulerTc, add, link, replace, remove, setOffset, spotVideo, goTo, openSpot, closeSpot, spotInfo, spot,
     nudgeFrame, snapFrame, nearCut, menu, rateItems, toggleWindow, sheet, secOf, tickOf,
+    openShare, closeShare, shareInfo, shareCopy, stopSharing, askToShare, asking, notNowToAsks,
+    me: () => d.user(), nameOf: d.nameOf,
     spotting: () => spotting,
   };
 }

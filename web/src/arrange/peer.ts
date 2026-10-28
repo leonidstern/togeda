@@ -43,6 +43,13 @@ export const video = z.object({
 export const videoRate = z.tuple([z.number().check(z.gte(10), z.lte(120)), z.boolean()]);
 /** Where cuts in the picture are, in seconds of the video, at most 5,000. */
 export const videoCuts = z.object({ id: z.string(), at: z.array(z.number().check(z.gte(0))).check(z.maxLength(5000)) });
+/** The shared 720p copy of a video (model.ts VideoCopy): stored by its SHA-256 like audio. */
+export const videoCopy = z.object({
+  id: z.string(), hash: z.string().check(z.regex(/^[0-9a-f]{64}$/)), size: z.number().check(z.gt(0), z.lte(2e9)),
+  w: z.int().check(z.gt(0), z.lte(4096)), h: z.int().check(z.gt(0), z.lte(4096)), by: z.string(),
+});
+/** Who asked for the copy of a video (model.ts videoAsks), at most 100 people. */
+export const videoAsk = z.object({ id: z.string(), by: z.array(z.string()).check(z.maxLength(100)) });
 export const paramInfo = z.array(z.object({ id: z.string(), name: z.string(), unit: z.string(), text: z.string(), steps: z.optional(z.int().check(z.gte(2), z.lte(1 << 20))) }));
 /** A macro mapping's range: [min, max], 0..1 each (model.ts MacroMap). */
 export const range = z.tuple([z.number().check(z.gte(0), z.lte(1)), z.number().check(z.gte(0), z.lte(1))]);

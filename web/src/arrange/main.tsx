@@ -167,8 +167,9 @@ const pic = new PictureTrack(project, model);
 pic.notify = (t) => toast(t);
 pic.onChange = () => invalidate();
 pic.onThumb = () => invalidate(false);
+pic.media = pipe;
 const picEdit = createPictureEdit({
-  model, pic, user: () => sync.user, canEdit: () => canEdit(), invalidate: (m) => invalidate(m), toast: (t) => toast(t),
+  model, pic, user: () => sync.user, nameOf: (u) => (u === sync.user ? "You" : collab?.nameOf(u) ?? u), canEdit: () => canEdit(), invalidate: (m) => invalidate(m), toast: (t) => toast(t),
   playhead: () => playheadTick(), locate: (t) => locate(t), pxPerTick: () => st.pxPerTick,
   selected: () => selectedClips().map((c) => ({ id: c.id, name: c.name, s: c.span.s })),
   moveClips: (moves) => {
@@ -621,7 +622,8 @@ function frame() {
     dirtyModel = dirtyPresence = false;
     if (canEdit() && !version && sessionData.settle()) return void invalidate(); // two clips in one slot (CD-35)
     openMedia();
-    if ((model.video()?.id ?? null) !== picSeen) { picSeen = model.video()?.id ?? null; void pic.refresh(); }
+    const picKey = `${model.video()?.id ?? ""}:${model.videoCopy()?.hash ?? ""}`;
+    if (picKey !== picSeen) { picSeen = picKey; void pic.refresh(); }
     pic.findCuts(canEdit() && !version);
     scene = buildScene();
     lastPresenceKey = presenceKey();

@@ -1,6 +1,7 @@
 // The picture track's panels (video design, sections A to C): its header
 // row, the picture window (floating, docked in the Detail View, or in its own
-// browser window), the toolbar's timecode and frame rate, and the Spot sheet.
+// browser window), the toolbar's timecode and frame rate, the Spot sheet, and
+// the Share the Picture sheet (section B).
 // The frame loop in main.tsx writes the timecode ([data-picture-tc]) and the
 // sync chip ([data-picture-sync]) each frame, so React doesn't re-render them.
 
@@ -35,6 +36,8 @@ export function PictureRow({ r }: { r: Row }) {
   if (!v) return null;
   const menu = (x: number, y: number, keyboard = false) => act.openMenu(x, y, edit.menu(), keyboard);
   const windowOn = pic.mode !== "hidden";
+  const asks = edit.asking(), me = edit.me(), copy = model.videoCopy();
+  const status = "text-text2 text-[10px] whitespace-nowrap";
   return (
     <div className={cx(th, "picture bg-th-master border-line select-none")} style={{ top: r.y, height: r.h }} data-picture-row
       onContextMenu={(e) => { e.preventDefault(); menu(e.clientX, e.clientY); }}>
@@ -51,13 +54,34 @@ export function PictureRow({ r }: { r: Row }) {
             onPress={(e) => { const b = (e.target as HTMLElement).getBoundingClientRect(); menu(b.left, b.bottom + 4, e.pointerType === "keyboard"); }}>Menu</Button>
         </div>
         <span className="text-text2 text-[10px] whitespace-nowrap overflow-hidden text-ellipsis" data-picture-name>{pic.summary(v)}</span>
-        {pic.state === "linked" ? (
-          <span className="flex items-center gap-1.5 text-text2 text-[10px] whitespace-nowrap">
-            <span>Starts {framesToTc(v.tc, model.videoRate())}</span>
-            {pic.cutsDone !== null ? <span data-picture-cuts>Finding cuts {Math.round(pic.cutsDone * 100)}%</span> : <SyncChip />}
+        {pic.sharing ? (
+          <span className={status} data-picture-sharing={pic.sharing.step}>
+            {pic.sharing.step === "making" ? `Making the shared copy ${Math.round(pic.sharing.done * 100)}%`
+              : pic.sharing.step === "uploading" ? `Uploading the shared copy ${Math.round(pic.sharing.done * 100)}%` : "Checking the shared copy…"}
           </span>
+        ) : asks.length ? (
+          <span className="flex items-center gap-1.5" data-picture-asks>
+            <span className="text-text text-[10px] whitespace-nowrap">{asks.map((u) => edit.nameOf(u)).join(", ")} asked for it</span>
+            <Push small primary id="picture-share-asked" onPress={() => edit.openShare()}>Share…</Push>
+            <Push small id="picture-asks-later" onPress={() => edit.notNowToAsks()}>Not Now</Push>
+          </span>
+        ) : pic.state === "linked" ? (
+          <span className="flex items-center gap-1.5 text-text2 text-[10px] whitespace-nowrap">
+            {pic.source !== "copy" && <span>Starts {framesToTc(v.tc, model.videoRate())}</span>}
+            {pic.cutsDone !== null ? <span data-picture-cuts>Finding cuts {Math.round(pic.cutsDone * 100)}%</span> : <SyncChip />}
+            {pic.source === "copy" && <Push small id="picture-link-original" onPress={() => void edit.link()}>Link Your Original…</Push>}
+          </span>
+        ) : pic.fetching !== null ? (
+          <span className={status} data-picture-fetching>Downloading the picture {Math.round(pic.fetching * 100)}%</span>
         ) : pic.state === "permission" ? (
           <Push small primary id="picture-allow" onPress={() => void pic.allow()} className="self-start">Allow Access to {v.name.length > 18 ? "the Video" : v.name}</Push>
+        ) : !copy && v.by !== me && canEdit() ? (
+          <span className="flex items-center gap-1.5">
+            {model.videoAsks().includes(me)
+              ? <span className={status} data-picture-asked>Asked {edit.nameOf(v.by)}</span>
+              : <Push small primary id="picture-ask" onPress={() => edit.askToShare()}>Ask {edit.nameOf(v.by)} to Share</Push>}
+            <Push small id="picture-link" onPress={() => void edit.link()}>Link Video…</Push>
+          </span>
         ) : (
           <span className="flex items-center gap-1.5">
             <Push small primary id="picture-link" onPress={() => void edit.link()}>Link Video…</Push>
@@ -166,6 +190,33 @@ export function ToolbarTimecode() {
         options={RATES.map((r) => ({ id: r.id, label: r.label }))}
         onChange={(id) => { const r = RATES.find((x) => x.id === id); if (r) model.setVideoRate(r.rate); }} />
     </>
+  );
+}
+
+/** Share the Picture with Collaborators? Asked once after Add Video, and from the track's menu. Nothing uploads before Share Copy. */
+export function ShareSheet() {
+  const app = useApp();
+  const edit = app.picture.edit;
+  useSignal(edit.sheet);
+  const info = edit.shareInfo();
+  return (
+    <Sheet isOpen={!!info} onOpenChange={(o) => { if (!o) edit.closeShare(); }} id="share-picture" label="Share the picture with collaborators?" className="w-[min(470px,calc(100vw-32px))] px-5 pt-[18px] pb-4">
+      {info && (
+        <div className="flex flex-col gap-3">
+          <h2 className="m-0 text-[13px] font-medium">Share the Picture with Collaborators?</h2>
+          <div className="flex flex-col gap-0.5 bg-lane rounded-[2px] px-2.5 py-2 shadow-[inset_0_0_0_1px_var(--color-seg)]">
+            <span className="text-[12px]">{info.name} · {info.size} · {info.rate}</span>
+            <span className="text-text2 text-[11px]">Linked on this computer</span>
+          </div>
+          <p className="m-0 text-text2 text-[12px] leading-[1.45]">Togeda makes a {info.lines}p copy, about {info.copy} for this {info.length} video, and uploads it. Everyone in this project then sees the picture without finding the file. Your original stays on this computer.</p>
+          <p className="m-0 text-text3 text-[11px] leading-[1.45]">You can change this later in the picture track's menu: Share Picture Copy, or Stop Sharing.</p>
+          <div className="flex justify-end gap-2 mt-1">
+            <Push id="share-later" onPress={() => edit.closeShare()}>Not Now</Push>
+            <Push primary id="share-copy" onPress={() => edit.shareCopy()}>Share Copy</Push>
+          </div>
+        </div>
+      )}
+    </Sheet>
   );
 }
 
