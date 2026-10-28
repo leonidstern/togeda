@@ -248,7 +248,7 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
       }
 
       // S and E flags on the ruler.
-      g.font = `700 ${font}`;
+      g.font = `500 ${font}`;
       for (const [fx, text, left] of [[xs, "S", true], [xe, "E", false]] as const) {
         const fw = 16;
         g.fillStyle = color;

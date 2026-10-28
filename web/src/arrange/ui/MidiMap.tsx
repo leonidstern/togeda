@@ -9,6 +9,7 @@
 import { useEffect, useState } from "react";
 import { useSignal } from "../../ui/store";
 import { cx, Push, Select, Tool } from "../../ui/kit";
+import { Icon } from "../../ui/Icon";
 import { KNOB_MODES } from "../midi/decode";
 import { TAKEOVERS, type Mapping } from "../midi/control";
 import { useApp } from "./ctx";
@@ -97,7 +98,7 @@ export function MidiPanel() {
     <aside id="midi-panel" className="w-[360px] flex-none flex flex-col bg-side border-l border-line min-h-0">
       <div className="flex items-center gap-1.5 pt-2.5 pr-2.5 pb-1.5 pl-3">
         <h2 className="m-0 text-[13px] font-medium">MIDI Map</h2><span className="flex-1" />
-        <Tool data-close aria-label="Close MIDI Map mode" className="!text-text2 !min-w-6 !h-6" onPress={() => midi.setMapping(false)}>✕</Tool>
+        <Tool data-close aria-label="Close MIDI Map mode" className="!text-text2 !min-w-6 !h-6" onPress={() => midi.setMapping(false)}><Icon name="close" /></Tool>
       </div>
       <div className="flex-1 overflow-auto px-3 pt-1 pb-4 flex flex-col gap-3 text-[12px] leading-[1.35] [&>*]:flex-none">
         <p id="midi-status" className={cx("m-0", learning ? "text-text" : "text-text2")}>

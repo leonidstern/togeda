@@ -90,7 +90,7 @@ function BridgeMenu() {
   const row = (k: string, v: ReactNode) => <><dt className="text-text2 whitespace-nowrap">{k}</dt><dd className="m-0 tabular-nums">{v}</dd></>;
   return (
     <DialogTrigger>
-      <Button data-fx="bridge" className={cx("h-ctl-sm px-2 flex-none flex items-center gap-1.5 text-[12px] whitespace-nowrap rounded-[2px] outline-none bg-ctl data-hovered:bg-sel data-pressed:bg-sel data-focus-visible:outline-2 data-focus-visible:outline-accent/55",
+      <Button data-fx="bridge" className={cx("h-ctl-sm px-2 flex-none flex items-center gap-1.5 text-[12px] whitespace-nowrap rounded-[2px] bg-ctl data-hovered:bg-sel data-pressed:bg-sel",
         warn ? "text-yellow" : "text-text")}>
         {dot(true, warn)}Togeda Bridge{warn && ` · ${s.dropouts} dropout${s.dropouts === 1 ? "" : "s"}`}<Icon name="chevron" />
       </Button>
@@ -187,12 +187,12 @@ function Rack({ t, rack, slots }: { t: Track; rack: FxRack; slots: FxSlot[] }) {
         }}>
         <Button aria-label={rack.bypass ? `Turn on ${rack.name}` : `Turn off ${rack.name}`} aria-pressed={!rack.bypass} isDisabled={!edit}
           onPress={() => model.setRack(t.id, rack.id, { bypass: !rack.bypass })}
-          className="size-5 grid place-items-center flex-none outline-none data-focus-visible:outline-2 data-focus-visible:outline-accent/55">
+          className="size-5 grid place-items-center flex-none ">
           <i className={cx("block size-2.5", rack.bypass ? "shadow-[inset_0_0_0_1.5px_var(--color-text3)]" : "bg-accent")} />
         </Button>
         <Button aria-label={rack.folded ? `Unfold ${rack.name}` : `Fold ${rack.name}`} aria-expanded={!rack.folded}
           onPress={() => model.setRack(t.id, rack.id, { folded: !rack.folded })}
-          className="h-5 w-4 grid place-items-center flex-none text-text2 outline-none data-focus-visible:outline-2 data-focus-visible:outline-accent/55">
+          className="h-5 w-4 grid place-items-center flex-none text-text2 ">
           <Icon name="chevron" className={rack.folded ? "-rotate-90" : ""} />
         </Button>
         {name !== null
@@ -211,7 +211,7 @@ function Rack({ t, rack, slots }: { t: Track; rack: FxRack; slots: FxSlot[] }) {
           </>}
         </>}
         <MenuTrigger>
-          <Button aria-label={`More for ${rack.name}`} className="h-5 w-5 grid place-items-center text-text2 hover:bg-sel outline-none data-focus-visible:outline-2 data-focus-visible:outline-accent/55"><Dots /></Button>
+          <Button aria-label={`More for ${rack.name}`} className="h-5 w-5 grid place-items-center text-text2 hover:bg-sel "><Dots /></Button>
           <Popover className="min-w-[180px] p-[5px] rounded-[2px] bg-sheet outline-none shadow-[0_10px_30px_rgba(0,0,0,0.55),inset_0_0_0_1px_rgba(255,255,255,0.1)]">
             <Menu className="outline-none" disabledKeys={edit ? [...(i === 0 ? ["left"] : []), ...(i === count - 1 ? ["right"] : [])] : ["left", "right", "rename", "ungroup", "remove"]}
               onAction={(k) => {
@@ -241,7 +241,7 @@ function Rack({ t, rack, slots }: { t: Track; rack: FxRack; slots: FxSlot[] }) {
   );
 }
 
-const tiny = "h-4 px-1.5 text-[11px] leading-none whitespace-nowrap flex-none bg-ctl text-text outline-none data-hovered:bg-sel data-disabled:opacity-40 data-focus-visible:outline-2 data-focus-visible:outline-accent/55";
+const tiny = "h-4 px-1.5 text-[11px] leading-none whitespace-nowrap flex-none bg-ctl text-text data-hovered:bg-sel data-disabled:opacity-40";
 type App = ReturnType<typeof useApp>;
 
 /** A parameter's name and shown value: the bridge's when the plug-in runs here, else the ones saved with the project. */
@@ -495,7 +495,7 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
         }}>
         <Button data-fx-bypass={s.key} aria-label={s.bypass ? `Turn on ${s.name}` : `Turn off ${s.name}`} aria-pressed={!s.bypass} isDisabled={!edit}
           onPress={() => model.setFxBypass(t.id, s.key, !s.bypass)}
-          className="size-5 grid place-items-center flex-none outline-none data-focus-visible:outline-2 data-focus-visible:outline-accent/55">
+          className="size-5 grid place-items-center flex-none ">
           {/* Live's device switch: a filled square while on, an outline while off. */}
           <i className={cx("block size-2.5", s.bypass ? "shadow-[inset_0_0_0_1.5px_var(--color-text3)]" : "bg-accent", !ok && !s.bypass && "opacity-50")} />
         </Button>
@@ -503,11 +503,11 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
         {s.bypass && <span className="text-[10px] leading-[14px] px-1 border border-sel text-text2 flex-none">Off</span>}
         {pic?.approx && <span className="text-[10px] leading-[14px] px-1 border border-sel text-text2 flex-none" data-info="The picture is a sketch from the plug-in's settings">approx.</span>}
         <Button data-fx-swap={s.key} aria-label={`Swap ${s.name} for another plug-in`} aria-pressed={swapping} isDisabled={!edit} onPress={() => { if (ready) { setConfiguring(false); setSwapping(!swapping); } else toast("Swapping needs Togeda Bridge: it lists your plug-ins. Connect to it at the top of Track View."); }}
-          className={cx("h-5 w-5 grid place-items-center flex-none text-text2 hover:bg-ctl outline-none data-disabled:opacity-40 data-focus-visible:outline-2 data-focus-visible:outline-accent/55", swapping && "bg-accent text-white")}>
+          className={cx("h-5 w-5 grid place-items-center flex-none text-text2 hover:bg-ctl data-disabled:opacity-40", swapping && "bg-accent text-white")}>
           <Icon name="swap" />
         </Button>
         <MenuTrigger>
-          <Button aria-label={`More for ${s.name}`} className="h-5 w-5 grid place-items-center text-text2 hover:bg-ctl outline-none data-focus-visible:outline-2 data-focus-visible:outline-accent/55"><Dots /></Button>
+          <Button aria-label={`More for ${s.name}`} className="h-5 w-5 grid place-items-center text-text2 hover:bg-ctl "><Dots /></Button>
           <Popover className="min-w-[180px] p-[5px] rounded-[2px] bg-sheet outline-none shadow-[0_10px_30px_rgba(0,0,0,0.55),inset_0_0_0_1px_rgba(255,255,255,0.1)]">
             <Menu className="outline-none" disabledKeys={[...(i === 0 || !edit ? ["left"] : []), ...(i === t.fx.length - 1 || !edit ? ["right"] : []), ...(edit ? [] : ["remove", "group", "ungroup"]), ...(edit && shown.length ? [] : ["configure"])]}
               onAction={(k) => {
@@ -550,7 +550,7 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
       <div className="flex-1 min-h-0 flex">
       <div className={cx("flex-1 min-w-0 px-1.5 py-1.5 overflow-y-auto", s.bypass && "opacity-55")}>
         {pic && <FxPicture pic={pic} sel={sel} onBand={setBand} live={live} />}
-        {pic?.kind === "eq" && sel >= 0 && <div className="text-[11px] leading-[13px] text-text3 mt-1 truncate"
+        {pic?.kind === "eq" && sel >= 0 && <div className="text-[11px] leading-[13px] text-text3 mt-1 [overflow-wrap:anywhere]"
           data-info={pic.bands.length > 1 ? "Click a dot on the curve for another band" : undefined}>{pic.bands[sel].label} · {SHAPES[pic.bands[sel].shape]}</div>}
         {shown.length ? (
           <div className={cx("grid gap-x-1 gap-y-1.5 justify-items-center", pic && "mt-1")} style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
@@ -579,14 +579,14 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
       </div>
       <div className="h-[22px] flex-none flex items-center gap-1 px-1.5 border-t border-line">
         <Button data-fx-edit={s.key} isDisabled={!ok} onPress={() => bridge.openEditor(t.id, s.key)}
-          className="h-4 px-1.5 text-[11px] leading-none whitespace-nowrap flex-none bg-ctl text-text rounded-[2px] outline-none data-hovered:bg-sel data-disabled:opacity-40 data-focus-visible:outline-2 data-focus-visible:outline-accent/55">
+          className="h-4 px-1.5 text-[11px] leading-none whitespace-nowrap flex-none bg-ctl text-text rounded-[2px] data-hovered:bg-sel data-disabled:opacity-40">
           Plug-in Window
         </Button>
         <span className="flex-1" />
         {/* Its CPU while playing (Leo 2026-10-27: which plug-in costs what), as a share of one core. */}
         {/* the parameter count gives way to it, so neither is cut off on a narrow card */}
         {ok && cpu !== undefined && !s.bypass ? <span className="text-[11px] text-text3 tabular-nums whitespace-nowrap" data-fx-cpu={s.key}>CPU {(cpu * 100).toFixed(cpu < 0.1 ? 1 : 0)}%</span>
-        : <span className="text-[11px] text-text3 truncate">{params ? (count ? `${count} param${count === 1 ? "" : "s"}` : "") : saved.length ? `Saved by ${s.by}` : s.state || s.stateHash ? "Saved settings" : ""}</span>}
+        : <span className="text-[11px] text-text3 min-w-0 [overflow-wrap:anywhere]">{params ? (count ? `${count} param${count === 1 ? "" : "s"}` : "") : saved.length ? `Saved by ${s.by}` : s.state || s.stateHash ? "Saved settings" : ""}</span>}
       </div>
       </>}
     </div>

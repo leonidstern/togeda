@@ -384,7 +384,7 @@ export function Browser() {
               if (e.key === "ArrowDown") { e.preventDefault(); document.getElementById("browser-list")?.focus(); if (selectable[0]) choose(selectable[0], true); }
             }} />
           {query && <Button aria-label="Clear search" onPress={() => setQuery("")}
-            className="size-5 flex-none border-0 p-0 rounded-full bg-sel text-ink grid place-items-center">
+            className="size-5 flex-none border-0 p-0 rounded-[1px] bg-sel text-ink grid place-items-center">
             <Icon name="clear" />
           </Button>}
         </label>
@@ -577,7 +577,7 @@ function Row({ item: i, selected, playing, onSelect, onAdd, onMenu, onDropFiles 
         : i.type ? ". Drag it onto a track, or double-click to add it to the selected track." : "")}
       className={cx("flex-none flex items-center gap-2 rounded-[2px] pr-2 cursor-default select-none", tall ? "h-10" : "h-ctl",
         i.indent ? "pl-[30px]" : i.toggle ? "pl-1" : "pl-2", selected ? "bg-accent text-white" : "hover:bg-white/5",
-        over && i.dropTo !== null && "shadow-[inset_0_0_0_1px_var(--color-accent)] bg-accent/15")}
+        over && i.dropTo !== null && "shadow-[inset_0_0_0_1px_var(--color-accent)]")}
       onClick={onSelect} onDoubleClick={onAdd}
       onDragOver={(e) => { if (!takes(e)) return; e.preventDefault(); e.stopPropagation(); if (i.dropTo !== null) setOver(true); }}
       onDragLeave={() => setOver(false)}
@@ -678,7 +678,7 @@ function PreviewBar({ current }: { current: Item | null }) {
           {playing ? p.title : target?.title ?? (on ? "Click a file to hear it" : "Preview is off")}
           {playing && p.onBeat && <span className="text-text3"> · on the beat</span>}
         </span>
-        <div className="h-[3px] rounded-full bg-seg overflow-hidden" aria-hidden="true">
+        <div className="h-[3px] rounded-[1px] bg-seg overflow-hidden" aria-hidden="true">
           <div className="h-full bg-text" style={{ width: `${p.progress() * 100}%` }} />
         </div>
       </div>

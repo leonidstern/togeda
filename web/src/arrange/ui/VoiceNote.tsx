@@ -32,7 +32,7 @@ function Wave({ bars, played = 0, color }: { bars: number[]; played?: number; co
 }
 const digits = (w: string) => [...w].map((d) => Number(d) / 9);
 const bar = "voice flex items-center gap-2 h-8 px-1.5 rounded-[2px] bg-ctl/60 text-[11px] tabular-nums";
-const roundBtn = "size-6 flex-none grid place-items-center rounded-[2px] border-0 outline-none data-focus-visible:outline-2 data-focus-visible:outline-accent/55";
+const roundBtn = "size-6 flex-none grid place-items-center rounded-[2px] border-0 ";
 
 /** Record, Stop, Record Again, by where the take is. */
 export function RecordButton({ rec, disabled, big }: { rec: VoiceRecorder; disabled?: boolean; big?: boolean }) {
@@ -52,7 +52,7 @@ export function TakeBar({ rec }: { rec: VoiceRecorder }) {
     const live = rec.levels.slice(-BARS);
     return (
       <div data-voice-recording className={cx(bar, "bg-red/15 shadow-[inset_0_0_0_1px_var(--color-red)]")}>
-        <span className="size-2 flex-none ml-1 rounded-full bg-red animate-pulse" />
+        <span className="size-2 flex-none ml-1 rounded-full bg-red animate-[rec-blink_1s_steps(2)_infinite] motion-reduce:animate-none" />
         <Wave bars={[...Array(BARS - live.length).fill(0), ...live]} color="var(--color-red)" />
         <span className="flex-none text-text">{clock(rec.secs)} / {clock(VOICE_MAX_S)}</span>
       </div>

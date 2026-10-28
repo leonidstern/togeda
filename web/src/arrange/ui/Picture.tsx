@@ -116,7 +116,7 @@ export function PictureRow({ r }: { r: Row }) {
         {!ro && (pic.state === "linked" || guide) && (guide
           ? <span className={dim} data-picture-guide>Guide: {model.track(guide)?.name}</span>
           : <Button id="picture-guide" className={addLine} isDisabled={pic.guiding !== null}
-            data-info="The video's own sound as a track, lined up with the picture" onPress={() => void edit.addGuide()}>+ Guide audio</Button>)}
+            data-info="The video's own sound as a track, lined up with the picture" onPress={() => void edit.addGuide()}>+ Guide Audio</Button>)}
       </div>
       <div className="ctl flex-none grid grid-cols-[40px_40px] auto-rows-[18px] gap-x-1 gap-y-0.5 pt-1 pr-1.5 content-start">
         <ToggleButton id="picture-window-toggle" className={toggle} isSelected={pic.state === "linked" && pic.mode !== "hidden"} isDisabled={pic.state !== "linked"}
@@ -251,7 +251,7 @@ export function ShareSheet() {
     <Sheet isOpen={!!info} onOpenChange={(o) => { if (!o) edit.closeShare(); }} id="share-picture" label="Share the picture with collaborators?" className="w-[min(470px,calc(100vw-32px))] px-5 pt-[18px] pb-4">
       {info && (
         <div className="flex flex-col gap-3">
-          <h2 className="m-0 text-[13px] font-medium">Share the Picture with Collaborators?</h2>
+          <h2 className="m-0 text-[15px] font-medium">Share the Picture with Collaborators?</h2>
           <div className="flex flex-col gap-0.5 bg-lane rounded-[2px] px-2.5 py-2 shadow-[inset_0_0_0_1px_var(--color-seg)]">
             <span className="text-[12px]">{info.name} · {info.size} · {info.rate}</span>
             <span className="text-text2 text-[11px]">Linked on this computer</span>
@@ -288,7 +288,7 @@ function SpotBody({ info }: { info: NonNullable<ReturnType<ReturnType<typeof use
   const row = "grid grid-cols-[96px_1fr] items-center gap-2";
   return (
     <Form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); setError(edit.spot(info.id, start, sync) ?? ""); }}>
-      <h2 className="m-0 text-[13px] font-medium">Spot “{info.name}”</h2>
+      <h2 className="m-0 text-[15px] font-medium">Spot “{info.name}”</h2>
       <label className={row}><span className="text-text2 text-[12px]">Start</span>
         <input id="spot-start" autoFocus value={start} onChange={(e) => setStart(e.target.value)} onFocus={(e) => e.target.select()} className={cx(fieldClass, "tabular-nums")} /></label>
       <label className={row}><span className="text-text2 text-[12px]">Sync point</span>

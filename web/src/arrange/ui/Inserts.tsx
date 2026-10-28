@@ -110,7 +110,7 @@ export function Inserts({ t, sel, lines, tail = [] }: { t: Track; sel: string; l
               n === shown.length - 1 && at === shown.length && "relative after:absolute after:inset-x-0 after:-bottom-[1.5px] after:h-px after:bg-accent after:pointer-events-none")}>
             <Button data-insert-bypass={unit} aria-label={off ? `Turn on ${name}` : `Turn off ${name}`} aria-pressed={!off} isDisabled={!edit}
               onPress={() => rack ? model.setRack(t.id, rack.id, { bypass: !off }) : model.setFxBypass(t.id, s.key, !off)}
-              className="size-3.5 grid place-items-center flex-none border-0 p-0 bg-transparent outline-none data-focus-visible:outline-2 data-focus-visible:outline-accent/55">
+              className="size-3.5 grid place-items-center flex-none border-0 p-0 bg-transparent ">
               {/* Live's device switch, as in Track View: filled while on, an outline while off. */}
               <i className={cx("block size-[9px] rounded-[1px]", word ? "bg-yellow" : off ? "shadow-[inset_0_0_0_1px_var(--color-text3)]" : "bg-accent")} />
             </Button>
@@ -127,7 +127,7 @@ export function Inserts({ t, sel, lines, tail = [] }: { t: Track; sel: string; l
           {more} more in Track View
         </Button>
       )}
-      {plus && <AddInsert t={t} label={all.length ? "+" : "+ Add plug-in"} />}
+      {plus && <AddInsert t={t} label={all.length ? "+" : "+ Add Plug-in"} />}
       {tail.slice(0, keep)}
     </div>
   );
@@ -144,7 +144,7 @@ function AddInsert({ t, label }: { t: Track; label: string }) {
       setOpen(o);
     }}>
       <Button data-insert-add={t.id} aria-label={`Add a plug-in to ${t.name}`}
-        className={cx(line, "justify-start px-1.5 border-0 bg-transparent text-text3 shadow-[inset_0_0_0_1px_var(--color-lane)] outline-none data-hovered:text-text data-focus-visible:outline-2 data-focus-visible:outline-accent/55")}>
+        className={cx(line, "justify-start px-1.5 border-0 bg-transparent text-text3 shadow-[inset_0_0_0_1px_var(--color-lane)] data-hovered:text-text")}>
         {label}
       </Button>
       <Popover placement="bottom start" offset={4} containerPadding={8}

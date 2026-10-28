@@ -185,9 +185,9 @@ export function Phone({ token, initial }: { token: string; initial: ReviewView }
               </div>
             </div>
           : <div className="flex gap-2 px-3 pt-2">
-              <Push className="flex-1 !h-11" isDisabled={!prev} onPress={() => prev && go(prev)}>‹ Previous</Push>
+              <Push className="flex-1 !h-11" isDisabled={!prev} onPress={() => prev && go(prev)}>Previous</Push>
               <Push primary id="review-comment" className="flex-1 !h-11" onPress={() => { pause(); setDraft({ at: time, body: "" }); }}>+ Comment</Push>
-              <Push className="flex-1 !h-11" isDisabled={!next} onPress={() => next && go(next)}>Next ›</Push>
+              <Push className="flex-1 !h-11" isDisabled={!next} onPress={() => next && go(next)}>Next</Push>
             </div>}
         {problem && <p role="alert" className="mx-4 my-2 text-[13px] text-red">{problem}</p>}
         <div className="px-3 pt-3 pb-4 flex flex-col gap-2">
@@ -252,7 +252,7 @@ function ThreadCard({ t, r, token, voices, open, onToggle, onDone }: {
               onPressStart={() => { clearTimeout(hold.current); hold.current = window.setTimeout(() => { held.current = true; setWho((w) => !w); }, 500); }}
               onPressEnd={() => clearTimeout(hold.current)}
               className={cx("h-6 pl-1.5 pr-1 border-0 rounded-[2px] text-[12px] inline-flex items-center gap-1.5 [-webkit-touch-callout:none]", t.liked ? "bg-accent/30 text-text shadow-[inset_0_0_0_1px_var(--color-accent)]" : "bg-ctl text-text2")}>
-              👍{likers.length > 0 && <Faces people={likers.map((p) => ({ name: p.name, color: personColor(p.name) }))} ring={t.liked ? "#16324d" : "var(--color-ctl)"} />}
+              <Icon name="thumb" />{likers.length > 0 && <Faces people={likers.map((p) => ({ name: p.name, color: personColor(p.name) }))} ring={t.liked ? "#16324d" : "var(--color-ctl)"} />}
             </Button>
             {(open || who) && likers.length > 0 && <span data-review-likers className={small}>{likers.map((p) => (p.id === r.me.id ? "You" : p.name)).join(", ")}</span>}
           </div>

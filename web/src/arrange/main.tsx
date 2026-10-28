@@ -724,7 +724,7 @@ function buildScene(): Scene {
   return {
     rows, clips: out, ticksPerBeat: (PPQ * 4) / model.sig()[1], ticksPerBar: model.ticksPerBar(), bpm: model.bpm(),
     markers: model.markers(), loop: st.loop, playhead: playheadTick(), others: playheads, cursors, ghosts,
-    accent: myColor(), dropRow: st.dropRow, trackDrop: st.trackDrop, selectedRow: rows.find((r) => r.kind !== "lane" && r.trackId === st.selectedTrack)?.key ?? null, guide: dragGuide(out),
+    accent: C.accent, dropRow: st.dropRow, trackDrop: st.trackDrop, selectedRow: rows.find((r) => r.kind !== "lane" && r.trackId === st.selectedTrack)?.key ?? null, guide: dragGuide(out),
     recording: rec.on && rowOf.has(rec.track) ? { row: rowOf.get(rec.track)!, s: rec.tick0 } : null,
     auto: autoEdit.draw(rows),
     picture: picEdit.draw(rows), rulerTc: picEdit.rulerTc(),

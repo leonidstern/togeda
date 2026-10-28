@@ -328,7 +328,7 @@ export class ArrangeCanvas {
     for (const [i, r] of scene.rows.entries()) {
       if (r.y + r.h < visibleTop || r.y > visibleBottom) continue;
       p.setStyle(ck.PaintStyle.Fill);
-      p.setColor(hex(ck, scene.dropRow === i ? C.drop : r.kind === "lane" || r.kind === "auto" ? C.lane : scene.selectedRow === r.key ? C.selected : r.kind === "master" ? C.main : C.track));
+      p.setColor(hex(ck, r.kind === "lane" || r.kind === "auto" ? C.lane : scene.selectedRow === r.key ? C.selected : r.kind === "master" ? C.main : C.track));
       c.drawRect(ck.XYWHRect(0, r.y, w, r.h), p);
       for (let t = t0; t <= t1; t += minor) {
         const x = Math.round(this.x(view, t)) + 0.5;
@@ -343,9 +343,11 @@ export class ArrangeCanvas {
     // Space under the last row.
     const last = scene.rows[scene.rows.length - 1];
     const below = last ? last.y + last.h : 0;
+    // A drop below the tracks (a new track) shows as every drop mark does: 1 px of the app's blue; on a
+    // track the ghost clip says where it lands, so the row isn't filled (Leo 2026-10-28, "unify them").
     if (scene.dropRow === scene.rows.length) {
-      p.setColor(hex(ck, C.drop));
-      c.drawRect(ck.XYWHRect(0, below, w, 64), p);
+      p.setColor(hex(ck, C.accent));
+      c.drawRect(ck.XYWHRect(0, below, w, 1), p);
     }
 
     if (scene.picture) this.drawPicture(c, scene.picture, scene.rows[scene.picture.row], view);
@@ -1043,7 +1045,7 @@ export class ArrangeCanvas {
       if (x < 0 || x > w) continue;
       p.setColor(hex(ck, o.color));
       c.drawRect(ck.XYWHRect(x, MARKERS_H, 2, RULER_H - MARKERS_H), p);
-      c.drawRRect(ck.RRectXY(ck.XYWHRect(x + 3, MARKERS_H, 11, 11), 1, 1), p);
+      c.drawRRect(ck.RRectXY(ck.XYWHRect(x + 3, MARKERS_H, 11, 11), 5.5, 5.5), p);
       p.setColor(hex(ck, C.ink));
       c.drawText(o.initial, x + 5, MARKERS_H + 9, p, this.smallFont);
     }

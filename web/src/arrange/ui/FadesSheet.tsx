@@ -50,7 +50,7 @@ function FadesBody({ info }: { info: NonNullable<ReturnType<ReturnType<typeof us
   const pick = (name: string) => { const p = presets.find((x) => x.name === name); if (p) setV(structuredClone(p.v)); };
   return (
     <Form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); const r = fades.apply(v); if (!r.ok) setError(r.text); }}>
-      <h2 className="m-0 text-[13px] font-medium">Fades</h2>
+      <h2 className="m-0 text-[15px] font-medium">Fades</h2>
       <p className="m-0 -mt-1.5 text-text2 text-[12px]">{info.range ? `The selection: ${what}.` : `${what}.`}</p>
       <div className={row}>
         <Checkbox id="fades-in" isSelected={v.fin.on} onChange={(on) => setV({ ...v, fin: { ...v.fin, on } })}>Fade In</Checkbox>

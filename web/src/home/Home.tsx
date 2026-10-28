@@ -86,7 +86,7 @@ export function Bar({ me }: { me: Me | null }) {
       {me && (
         <span id="who" className="flex items-center gap-2">
           <Avatar name={me.name} color={personColor(me.name)} />
-          <span className="name text-text2 max-w-[30vw] overflow-hidden text-ellipsis whitespace-nowrap">{me.name}</span>
+          <span className="name text-text2 max-w-[30vw] [overflow-wrap:anywhere]">{me.name}</span>
           <Push small id="signout" onPress={async () => { await signOut(); location.href = "/"; }}>Sign Out</Push>
         </span>
       )}

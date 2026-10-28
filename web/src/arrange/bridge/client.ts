@@ -535,7 +535,7 @@ export class BridgeClient {
     };
     if (!o.chain && (!t || !t.fx.some((s) => !fxOff(t, s)))) {
       for (let pos = 0; pos < total; pos += RENDER_BLOCK) {
-        if (o.signal?.aborted) throw new Error("Render cancelled.");
+        if (o.signal?.aborted) throw new Error("Render canceled.");
         const n = Math.min(RENDER_BLOCK, total - pos), [l, r] = await input(pos, n);
         await o.write(pos, l, r);
         o.onProgress?.(pos + n);
@@ -558,7 +558,7 @@ export class BridgeClient {
       block: (d) => { if (new DataView(d).getUint16(2, true) === stream) { inbox.push(d); wake?.(); } },
       fail,
     });
-    const abort = () => fail(new Error("Render cancelled."));
+    const abort = () => fail(new Error("Render canceled."));
     o.signal?.addEventListener("abort", abort);
     try {
       // Settings stored by hash come from the bucket first (fxstates.ts).

@@ -10,7 +10,7 @@ import { useSignal } from "../../ui/store";
 import { Icon } from "../../ui/Icon";
 import { Avatar, Checkbox, cx, Faces, fieldClass, menuItem, menuPop, Push, pushClass, Select, Sheet, sheetBody, sheetH2, Tip, Tool } from "../../ui/kit";
 import { RULER_H } from "../canvas";
-import { LIKE, type Collab, type Reply, type Spot, type Thread } from "../collab";
+import { type Collab, type Reply, type Spot, type Thread } from "../collab";
 import { whenAt } from "../browser";
 import { keyLabel } from "../keys";
 import { commentKey } from "../keySet";
@@ -138,7 +138,7 @@ function PanelHead({ c, title, fill, children }: { c: Collab; title: string; fil
       {/* With a fill, the title takes the Show pop-up's width below, so Find lines up with the person pop-up (Leo 2026-10-28). */}
       <h2 className={cx("m-0 text-[13px] font-medium", fill ? "w-[86px] flex-none" : null)}>{title}</h2>{fill ?? <span className="flex-1" />}
       {children}
-      <Tool data-close aria-label="Close" className="close !text-text2 !min-w-6 !h-6" onPress={() => c.closePanel()}>✕</Tool>
+      <Tool data-close aria-label="Close" className="close !text-text2 !min-w-6 !h-6" onPress={() => c.closePanel()}><Icon name="close" /></Tool>
     </div>
   );
 }
@@ -378,9 +378,9 @@ function Message({ c, t, m, kind, open }: { c: Collab; t: Thread; m: Thread | Re
             {/* 👍 with who, as their avatar icons (Telegram style, Leo 2026-10-28); names in words when the thread is open. */}
             {c.canComment() && c.inDoc(t)
               ? <Button data-like={key} aria-pressed={liked} aria-label={liked ? "Take back your like" : "Like"} onPress={() => c.like(t.id, m.id)}
-                className={cx("h-5 pl-1.5 pr-1 rounded-[2px] border-0 text-[11px] inline-flex items-center gap-1 outline-none data-focus-visible:outline-2 data-focus-visible:outline-accent/55", liked ? "bg-accent/30 text-text" : "bg-ctl text-text2")}>
-                {LIKE}{likes.length > 0 && <Faces people={likes.map((id) => ({ name: c.nameOf(id), color: personColor(c.nameOf(id)) }))} size={14} ring={liked ? "#16324d" : "var(--color-ctl)"} />}</Button>
-              : <span data-likes={key} className="h-5 pl-1.5 pr-1 rounded-[2px] bg-ctl inline-flex items-center gap-1">{LIKE}<Faces people={likes.map((id) => ({ name: c.nameOf(id), color: personColor(c.nameOf(id)) }))} size={14} /></span>}
+                className={cx("h-5 pl-1.5 pr-1 rounded-[2px] border-0 text-[11px] inline-flex items-center gap-1 ", liked ? "bg-accent/30 text-text" : "bg-ctl text-text2")}>
+                <Icon name="thumb" />{likes.length > 0 && <Faces people={likes.map((id) => ({ name: c.nameOf(id), color: personColor(c.nameOf(id)) }))} size={14} ring={liked ? "#16324d" : "var(--color-ctl)"} />}</Button>
+              : <span data-likes={key} className="h-5 pl-1.5 pr-1 rounded-[2px] bg-ctl inline-flex items-center gap-1 text-text2"><Icon name="thumb" /><Faces people={likes.map((id) => ({ name: c.nameOf(id), color: personColor(c.nameOf(id)) }))} size={14} /></span>}
             {open && likes.length > 0 && <span className="who min-w-0">{likes.map((id) => c.nameOf(id)).join(", ")}</span>}
           </div>
         )}

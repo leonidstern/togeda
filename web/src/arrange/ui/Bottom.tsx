@@ -269,7 +269,7 @@ function ClipProps({ c }: { c: Clip }) {
             <span className="flex items-center gap-1.5">
               {c.wm.length || "None"}
               {c.wm.length > 0 && <button type="button" id="warp-straighten" className={cx(halfDouble, "whitespace-nowrap")} disabled={!edit}
-                onClick={() => model.setWarpMarkers(c.id, [], audio?.frames)}>Remove all</button>}
+                onClick={() => model.setWarpMarkers(c.id, [], audio?.frames)}>Remove All</button>}
             </span>
             <span className={rowLabel}>Beats</span>
             <button type="button" id="warp-auto" className={cx(halfDouble, "w-fit whitespace-nowrap")} disabled={!edit} onClick={() => act.autoWarp(c.id)}>Auto-Warp</button>
@@ -287,7 +287,7 @@ function ClipProps({ c }: { c: Clip }) {
 const grid = "grid grid-cols-[56px_minmax(0,1fr)] gap-x-1.5 gap-y-1.5 items-center";
 const rowLabel = "text-text2 whitespace-nowrap";
 const halfDouble = "h-ctl-sm px-1.5 border-0 rounded-[2px] bg-ctl text-text text-[12px] disabled:opacity-40";
-const setBtn = "h-ctl-sm px-2 border-0 rounded-[2px] bg-ctl text-text text-[12px] outline-none data-hovered:bg-sel data-disabled:opacity-40 data-focus-visible:outline-2 data-focus-visible:outline-accent/55";
+const setBtn = "h-ctl-sm px-2 border-0 rounded-[2px] bg-ctl text-text text-[12px] data-hovered:bg-sel data-disabled:opacity-40";
 
 /** A place or length in bars.beats.sixteenths, typed or dragged (Start, End, Length). */
 function BarsField({ id, label, value, length, disabled, onSet }: { id: string; label: string; value: number; length?: boolean; disabled: boolean; onSet: (v: number) => void }) {
@@ -332,8 +332,8 @@ function SessionClipProps({ c }: { c: SessionClip }) {
             <span className={label}>Audio</span>
             <span>{fmtBars(model.srcToTicks(c, c.n), tpb, beat, true)} bars{isWarped(c) ? `, warped from ${c.wb} BPM` : ""}</span>
             <span className={label}>Source</span>
-            <span className="text-text2 truncate">{c.blob ? `${media.name(c.blob) ?? "Audio"} · ${audioState(c.blob)}` : "No audio"}</span>
-            <span className={label}>By</span><span className="text-text2 truncate">{c.by || "?"}</span>
+            <span className="text-text2 min-w-0 [overflow-wrap:anywhere]">{c.blob ? `${media.name(c.blob) ?? "Audio"} · ${audioState(c.blob)}` : "No audio"}</span>
+            <span className={label}>By</span><span className="text-text2 min-w-0 [overflow-wrap:anywhere]">{c.by || "?"}</span>
           </div>
         </div>
         <div className="w-px my-3 bg-seg flex-none" />

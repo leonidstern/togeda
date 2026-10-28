@@ -98,7 +98,7 @@ export function Knob({ name, label, noLabel, value, text, steps, def, disabled, 
       {!noLabel && <span className="text-[11px] leading-[13px] text-text3 max-w-full text-center line-clamp-2 [overflow-wrap:anywhere]" data-info={name} aria-hidden="true">{label ?? name}</span>}
       <span ref={ref} data-midi={midi} role="slider" tabIndex={0} aria-label={name} aria-valuemin={0} aria-valuemax={1} aria-valuenow={Math.round(v * 1000) / 1000}
         aria-valuetext={text} aria-orientation="vertical" aria-readonly={disabled || undefined}
-        className={cx("size-7 grid place-items-center rounded-[2px] outline-none focus-visible:outline-2 focus-visible:outline-accent/55",
+        className={cx("size-7 grid place-items-center rounded-[2px]",
           disabled ? "cursor-default" : "cursor-ns-resize", "touch-pan-x")}
         onPointerDown={(ev) => {
           if (disabled || ev.button !== 0) return;

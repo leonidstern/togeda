@@ -49,7 +49,7 @@ const order = (id) => page.evaluate((id) => (__arrange.model.track(id) ?? __arra
 ok("names one per line, without maker or format", JSON.stringify(await names(ids.drums)) === '["Pro-Q 4","Decapitator"]', JSON.stringify(await names(ids.drums)));
 ok("a 64 px track shows one insert and how many more", (await names(ids.bass)).length === 1
   && /^2 more/.test(await page.textContent(`.th[data-track="${ids.bass}"] [data-insert-more]`) ?? ""));
-ok("a track with none offers + Add plug-in", (await page.textContent(`.th[data-track="${ids.keys}"] [data-insert-add]`))?.includes("Add plug-in"));
+ok("a track with none offers + Add plug-in", (await page.textContent(`.th[data-track="${ids.keys}"] [data-insert-add]`))?.includes("Add Plug-in"));
 ok("Main shows its inserts and integrated loudness", JSON.stringify(await names("master")) === '["Limiter"]'
   && /LUFS/.test(await page.textContent("#headers [data-loudness]") ?? "") && !/short/.test(await page.textContent("#headers [data-loudness]") ?? ""));
 

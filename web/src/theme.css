@@ -42,7 +42,7 @@
   --color-bg: #1e1e1e;
   --color-toolbar: #2c2c2e;
   --color-side: #262628;
-  --color-head: #2a2a2c;
+  --color-head: #2c2c2e;
   --color-lane: #1c1c1e;
   --color-ctl: #48484a;
   --color-ctl-raised: #4a4a4c;
@@ -50,7 +50,7 @@
   --color-sel: #636366;
   --color-text: #e5e5e7;
   --color-text2: #a1a1a6;
-  --color-text3: #98989d;
+  --color-text3: #6e6e73;
   --color-line: #000000;
   --color-accent: #0a84ff;
   --color-green: #30d158;
@@ -66,19 +66,18 @@
   --color-th-lane: #252527;
   --color-th-lane-line: #161617;
   --color-th-main: #242426;
-  --color-th-selected: #3c3c41; /* clearly lighter than a header (#2a2a2c), as Live (I2) */
+  --color-th-selected: #3c3c41; /* clearly lighter than a header (#2c2c2e), as Live (I2) */
 
   /* Timeline canvas (canvas.ts) */
   --color-cv-track: #1c1c1e;
   --color-cv-lane: #18181a;
   --color-cv-main: #161617;
   --color-cv-selected: #232326; /* the selected track's lane, as its header */
-  --color-cv-drop: #24324a;
   --color-cv-bar: #2c2c2e;
   --color-cv-beat: #222224;
   --color-cv-ruler: #242426;
   --color-cv-markers: #202022;
-  --color-cv-section: #2a2a2c;
+  --color-cv-section: #2c2c2e;
   --color-cv-tick-bar: #636366;
   --color-cv-tick: #48484a;
   --color-cv-marker: #3a3a3c;

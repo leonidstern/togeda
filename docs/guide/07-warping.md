@@ -40,7 +40,7 @@ marker on every bar so a live performance stays on the grid.
 
 Warp markers pin a moment in the audio to a beat. Double-click the waveform in
 Clip View to add one (it snaps to a nearby hit, shown as a gray tick), drag it
-to move the audio there, and double-click it to delete it. **Remove all**
+to move the audio there, and double-click it to delete it. **Remove All**
 clears them.
 
 Changes are heard at once. While Togeda renders a cleaner version in the

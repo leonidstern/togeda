@@ -11,6 +11,7 @@ import { cloneElement, memo, useEffect, useRef, useState } from "react";
 import { Button, Slider, SliderThumb, SliderTrack, ToggleButton } from "react-aria-components";
 import { useSignal } from "../../ui/store";
 import { cx, Push, Select, Seg, segItem, segOn } from "../../ui/kit";
+import { Icon } from "../../ui/Icon";
 import { autoValueAt, MAX_RETURNS, returnLetter, sendKey, SEND_OFF_DB, type AutoTarget, type Track } from "../model";
 import { LAUNCH_Q, type SessionClip } from "../session";
 import { MIXER_MIN } from "../sessionActions";
@@ -244,23 +245,23 @@ function whoIsOn(others: [string, Presence][], track: string, scene: string, cli
  * app re-renders (a launch, a pointer moving; test rerun P1).
  */
 function Slot({ c, scene }: { c: Col; scene: string | null }) {
-  const { st, session, canEdit, others, myColor, media } = useApp();
+  const { st, session, canEdit, others, media } = useApp();
   if (c.kind === "return") return <div className="flex-none bg-lane" style={{ width: COL, height: SLOT_H }} aria-hidden="true" />;
   const clip = scene ? session.data.at(c.id, scene) : undefined;
   const who = scene ? whoIsOn(others(), c.id, scene, clip?.id) : null;
   const players = clip ? others().filter(([, p]) => p.launch?.[c.id] === clip.id).map(([, p]) => `${p.user}\t${PEOPLE[p.colorIdx % 12]}`).join("\n") : "";
   return <SlotCell track={c.id} name={c.name} color={c.color} scene={scene} clip={clip}
     focused={!!scene && st.slot?.track === c.id && st.slot.scene === scene} selected={!!clip && st.sessionSel.includes(clip.id)}
-    who={who ? `${who.name}\t${who.color}` : ""} players={players} editable={canEdit()} mine={myColor()}
+    who={who ? `${who.name}\t${who.color}` : ""} players={players} editable={canEdit()}
     renaming={!!clip && st.sessionRename === `clip:${clip.id}`} wave={clip?.blob ? media.wave(clip.blob) : undefined} />;
 }
 
 type SlotProps = {
   track: string; name: string; color: string; scene: string | null; clip: SessionClip | undefined;
-  focused: boolean; selected: boolean; who: string; players: string; editable: boolean; mine: string; renaming: boolean; wave: WaveData | undefined;
+  focused: boolean; selected: boolean; who: string; players: string; editable: boolean; renaming: boolean; wave: WaveData | undefined;
 };
 const SlotCell = memo(function SlotCell(props: SlotProps) {
-  const { track, name, color, scene, clip, focused, selected, editable, mine, renaming, wave } = props;
+  const { track, name, color, scene, clip, focused, selected, editable, renaming, wave } = props;
   const { st, session, act } = useApp();
   const [over, setOver] = useState(false);
   const pair = (x: string) => { const [n, col] = x.split("\t"); return { name: n, color: col }; };
@@ -272,10 +273,10 @@ const SlotCell = memo(function SlotCell(props: SlotProps) {
   return (
     <div role="gridcell" data-slot={`${c.id}/${scene ?? "new"}`} data-midi={scene ? `clip:${c.id}:${scene}` : undefined} aria-selected={selected || focused} data-lclip={clip?.id} data-ltrack={clip ? c.id : undefined}
       aria-label={clip ? `${clip.name}, ${c.name}` : `Empty slot, ${c.name}`}
-      className={cx("group/slot relative flex-none rounded-[1px] overflow-hidden select-none", clip ? "lclip hover:brightness-110" : "bg-lane shadow-[inset_0_0_0_1px_var(--color-head)] hover:bg-head/60")}
+      className={cx("group/slot relative flex-none rounded-[2px] overflow-hidden select-none", clip ? "lclip hover:brightness-110" : "bg-lane shadow-[inset_0_0_0_1px_var(--color-head)] hover:bg-head/60")}
       style={{ width: COL, height: SLOT_H, ...(clip ? { background: `color-mix(in srgb, ${c.color} 85%, var(--color-lane))` } : {}),
         // A drop shows as every drop mark does: 1 px of the app's blue (Leo 2026-10-28).
-        ...(over ? { outline: "1px solid var(--color-accent)", outlineOffset: -1 } : selected || focused ? { outline: `1.5px solid ${mine}`, outlineOffset: -1.5 } : who ? { outline: `1.5px solid ${who.color}`, outlineOffset: -1.5 } : {}) }}
+        ...(over ? { outline: "1px solid var(--color-accent)", outlineOffset: -1 } : selected || focused ? { outline: "1.5px solid var(--color-accent)", outlineOffset: -1.5 } : who ? { outline: `1.5px solid ${who.color}`, outlineOffset: -1.5 } : {}) }}
       onPointerDown={(ev) => {
         if (ev.button !== 0) return;
         const add = ev.shiftKey || ev.metaKey || ev.ctrlKey;
@@ -308,7 +309,7 @@ const SlotCell = memo(function SlotCell(props: SlotProps) {
       {clip && <i data-progress className="absolute left-0 right-0 bottom-0 h-[2px] bg-[linear-gradient(to_right,#fff_var(--p,0%),transparent_var(--p,0%))] pointer-events-none" aria-hidden="true" />}
       {(who || players.length > 0) && (
         <span className="absolute left-1 right-1 bottom-1 z-[1] flex flex-wrap justify-end gap-0.5 pointer-events-none">
-          {players.map((p) => <span key={p.name} className="px-1 rounded-[1px] text-[10px] font-medium leading-[14px] text-ink" style={{ background: p.color }}>▶ {p.name}</span>)}
+          {players.map((p) => <span key={p.name} className="pl-0.5 pr-1 rounded-[1px] text-[10px] font-medium leading-[14px] text-ink inline-flex items-center" style={{ background: p.color }}><Icon name="playSm" style={{ width: 12, height: 14 }} />{p.name}</span>)}
           {who && !players.some((p) => p.name === who.name) && <span className="px-1.5 rounded-[1px] text-[10px] font-medium leading-[14px] text-ink" style={{ background: who.color }}>{who.name}</span>}
         </span>
       )}
@@ -713,7 +714,7 @@ function LiveFader({ id, db: held, name }: { id: string; db: number; name: strin
         <SliderTrack ref={wheel} data-midi={`vol:${id}`} className="relative h-full w-[26px] touch-none" onPointerDownCapture={drag} onDoubleClick={() => { if (canEdit()) act.volume(id, 0, true); }}>
           <Meter id={id} className="absolute right-0 inset-y-0 w-[12px] p-[2px] bg-meter shadow-[inset_0_0_0_1px_var(--color-line)]" />
           {/* React Aria centres the thumb on its left edge, so left-1/2 keeps it inside the track. */}
-          <SliderThumb className="left-1/2 w-[24px] h-3 outline-none data-focus-visible:outline-2 data-focus-visible:outline-accent/55">
+          <SliderThumb className="left-1/2 w-[24px] h-3 ">
             <svg viewBox="0 0 24 12" className="block w-[24px] h-3" aria-hidden="true"><path d="M0 0.5 L9 6 L0 11.5Z" fill="var(--color-text)" /><path d="M9 6H24" stroke="var(--color-text)" strokeWidth="1" /></svg>
           </SliderThumb>
         </SliderTrack>

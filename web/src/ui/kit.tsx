@@ -205,7 +205,7 @@ export function Checkbox({ className, children, ...p }: Omit<CheckboxProps, "chi
   return (
     <AriaCheckbox {...p} className={cx("group inline-flex items-center gap-1.5 cursor-default data-disabled:text-text3", className)}>
       <span className={box} aria-hidden="true">
-        <svg viewBox="0 0 10 10" className="size-2.5 stroke hidden group-data-selected:block text-white"><path d="M2 5.2 4.2 7.4 8 2.8" /></svg>
+        <svg viewBox="0 0 10 10" className="icon size-2.5 stroke hidden group-data-selected:block text-white"><path d="M2 5.2 4.2 7.4 8 2.8" /></svg>
       </span>
       {children}
     </AriaCheckbox>

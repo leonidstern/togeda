@@ -94,7 +94,7 @@ function Person({ color, initial, name, sub, subClass, children }: {
 function OnOff({ on, label, onChange, ...rest }: { on: boolean; label: string; onChange: (on: boolean) => void; [data: `data-${string}`]: string | undefined }) {
   return (
     <Switch {...rest} isSelected={on} onChange={onChange} aria-label={label} className="group flex-none inline-flex items-center gap-1.5 text-[11px] text-text2 outline-none">
-      <span className={cx("w-[26px] h-[14px] rounded-[2px] p-[2px] flex transition-colors group-data-[focus-visible]:outline-2 group-data-[focus-visible]:outline-accent", on ? "bg-green justify-end" : "bg-ctl justify-start")}>
+      <span className={cx("w-[26px] h-[14px] rounded-[2px] p-[2px] flex transition-colors [:root[data-kbd]_.group[data-focus-visible]_&]:outline-2 [:root[data-kbd]_.group[data-focus-visible]_&]:outline-accent/55", on ? "bg-green justify-end" : "bg-ctl justify-start")}>
         <span className="w-[10px] h-[10px] rounded-[1px] bg-white" />
       </span>
       <span className="w-[18px]">{on ? "On" : "Off"}</span>

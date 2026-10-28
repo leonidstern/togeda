@@ -157,7 +157,7 @@ function AutoValue({ track, target }: { track: string; target: AutoTarget }) {
     data-info={`${targetName(target)} at the playhead`} />;
 }
 
-export const auditionBtn = "audition size-ctl-sm flex-none border-0 rounded-full p-0 bg-ctl text-white grid place-items-center data-selected:bg-accent";
+export const auditionBtn = "audition size-ctl-sm flex-none border-0 rounded-[2px] p-0 bg-ctl text-white grid place-items-center data-selected:bg-accent";
 
 function LaneRow({ r, t }: { r: Row; t: Track }) {
   const { st, act, personColor } = useApp();
@@ -170,7 +170,7 @@ function LaneRow({ r, t }: { r: Row; t: Track }) {
         onChange={() => act.audition(`${t.id}/${lane.id}`)}><Icon name="playSm" /></ToggleButton>
       <span className="dot size-2 rounded-full flex-none" style={{ background: personColor(lane.by) }} />
       <span className="lane-name text-[11px] font-medium whitespace-nowrap">{lane.name}{lane.by ? ` · ${lane.by}` : ""}</span>
-      <span className="lane-src flex-1 text-right text-text3 text-[10px] whitespace-nowrap overflow-hidden text-ellipsis">{lane.src}</span>
+      <span className="lane-src flex-1 text-right text-text3 text-[10px] leading-[12px] min-w-0 [overflow-wrap:anywhere]">{lane.src}</span>
     </div>
   );
 }
@@ -351,7 +351,7 @@ export function RenameField({ name, onDone }: { name: string; onDone: (name: str
   const finish = (save: boolean) => { if (done.current) return; done.current = true; onDone(save && v.trim() ? v.trim().slice(0, 64) : null); };
   return (
     <input autoFocus value={v} aria-label="Track name" onChange={(e) => setV(e.target.value)} onFocus={(e) => e.target.select()}
-      className="w-[140px] text-[12px] font-medium bg-lane border-0 rounded-[1px] outline-2 outline-solid outline-accent"
+      className="w-[140px] text-[12px] font-medium bg-lane border-0 rounded-[1px] outline-none shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3)]"
       onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") finish(true); if (e.key === "Escape") finish(false); }}
       onBlur={() => finish(true)} />
   );

@@ -40,7 +40,7 @@ async function run(app: Ctx, clips: Clip[], label: string, f: (d: ProcDeps) => P
     }));
     return true;
   } catch (e) {
-    app.toast(abort.signal.aborted ? `${label} cancelled. Nothing changed.` : `${label} didn't finish: ${(e as Error).message}`);
+    app.toast(abort.signal.aborted ? `${label} canceled. Nothing changed.` : `${label} didn't finish: ${(e as Error).message}`);
     return false;
   } finally {
     job = null;
@@ -84,9 +84,9 @@ const when = (t: number) => {
   const d = new Date(t), today = new Date().toDateString() === d.toDateString();
   return today ? d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }) : d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
 };
-const small = "h-ctl-sm px-2 text-[12px] leading-none whitespace-nowrap flex-none border-0 bg-ctl text-text rounded-[2px] outline-none data-hovered:bg-sel data-disabled:opacity-40 data-focus-visible:outline-2 data-focus-visible:outline-accent/55";
+const small = "h-ctl-sm px-2 text-[12px] leading-none whitespace-nowrap flex-none border-0 bg-ctl text-text rounded-[2px] data-hovered:bg-sel data-disabled:opacity-40";
 const popup = cx(small.replace("flex-none", "flex-1"), "min-w-0 inline-flex items-center gap-1.5 text-left");
-const segBtn = "h-[18px] px-2 rounded-[2px] text-[12px] border-0 outline-none disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-accent/55";
+const segBtn = "h-[18px] px-2 rounded-[2px] text-[12px] border-0 disabled:opacity-40";
 
 /** The Clip View's Clip FX column for one clip in the arrangement. */
 export function ProcessColumn({ c }: { c: Clip }) {
