@@ -55,7 +55,14 @@ export function ScrubField({ id, midi, label, info, value, reset, digits, min, m
     return Number.isFinite(n) ? n : null;
   };
   const fmt = (n: number) => (format ? format(n) : n.toFixed(digits));
-  const commit = (n: number) => { clearTimeout(timer.current); setLive(null); orig.current = null; if (n !== cur.current.value) cur.current.onSet(n); };
+  // Compared with the value from before the gesture: with onLive, `value` already follows the drag (Headers, Session).
+  const commit = (n: number) => {
+    clearTimeout(timer.current);
+    const before = orig.current ?? cur.current.value;
+    setLive(null);
+    orig.current = null;
+    if (n !== before) cur.current.onSet(n);
+  };
   const flush = () => { const l = cur.current.live; if (l !== null) commit(clamp(l)); };
 
   /** One wheel notch or arrow press: shown now, written once the run pauses. */

@@ -134,7 +134,7 @@ function MasterView() {
 }
 
 function ClipProps({ c }: { c: Clip }) {
-  const { model, media, canEdit, audioState, act, warpPending, warpFailed, playhead } = useApp();
+  const { model, media, canEdit, audioState, act, warpPending, warpFailed, playhead, toast } = useApp();
   const edit = canEdit();
   const t = model.tracks().find((x) => x.id === c.span.t);
   const lane = c.lane ? t?.lanes.find((l) => l.id === c.lane) : undefined;
@@ -157,7 +157,10 @@ function ClipProps({ c }: { c: Clip }) {
   const trimTo = (ticks: number) => {
     if (!edit) return;
     let n = Math.max(model.ticksToSrc(c, PPQ / 8), model.ticksToSrc(c, ticks));
-    if (audio) n = Math.min(n, audio.frames - c.span.o);
+    if (audio && n > audio.frames - c.span.o) {
+      n = audio.frames - c.span.o;
+      toast(`The audio of ${c.name} ends sooner, so End stops where the audio ends.`);
+    }
     if (Math.round(n) !== c.span.n) model.placeClips([{ id: c.id, span: { ...c.span, n: Math.round(n) } }]);
   };
   // The source line only when it says something the name doesn't: another file name, or audio not ready yet.

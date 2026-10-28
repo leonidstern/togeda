@@ -296,6 +296,89 @@ ok("Option+← goes back", (await page.evaluate(() => __arrange.st.stopTick)) < 
   const mixed = await rms(T - ms10, T);
   ok("between different audio the crossfade is equal power, the clip after it heard before the edit",
     eqp && Math.abs(mixed - plain) > 0.1 && mixed > plain - 3, `${plain.toFixed(2)} dB without, ${mixed.toFixed(2)} dB with`);
+
+  // 9. Fixes from the 2026-10-28 tests.
+  // Separate on a clip with a gain line keeps it playing as one (E1), and Heal gives back the same line (R5).
+  await page.evaluate(() => { __arrange.st.selection = []; __arrange.st.range = null; });
+  const g = await page.evaluate(({ t, bar }) => {
+    const { model: m, media, engine } = __arrange;
+    const c = m.clips().filter((x) => x.span.t === t && !x.lane).sort((a, b) => b.span.n - a.span.n)[0];
+    m.setClip(c.id, { gp: [[c.span.o + 1000, -3], [c.span.o + c.span.n - 1000, -3]] });
+    const on = engine.warps.onsets(media, c.blob) ?? [];
+    const f = [...on].find((x) => x > c.span.o + m.ticksToSrc(c, bar) && x < c.span.o + c.span.n - m.ticksToSrc(c, bar));
+    return { id: c.id, at: Math.round(c.span.s + m.srcToTicks(c, (f ?? c.span.o + c.span.n / 2) - c.span.o + m.rate() / 50)) };
+  }, { t: ids.Bass, bar });
+  const w = bar / 128;
+  const oneClip = await rms(g.at - w, g.at + w);
+  const right = await page.evaluate(({ id, at }) => __arrange.model.split([id], at)[0], g);
+  const cut = await rms(g.at - w, g.at + w);
+  ok("Separate on a clip with a gain line leaves no level hole", right && Math.abs(cut - oneClip) < 0.3, `${oneClip.toFixed(2)} dB whole, ${cut.toFixed(2)} dB cut`);
+  const healed = await page.evaluate(({ id, right }) => { const m = __arrange.model; m.heal([id, right]); return m.clips().find((c) => c.id === id)?.gp.length; }, { id: g.id, right });
+  ok("Heal gives back the clip's own gain line, not both pieces' lines", healed === 2, `${healed} points`);
+
+  // A right-click on a clip inside a range keeps the range and offers Delete Time (A4).
+  const rs = g.at - bar, re = g.at + bar;
+  await page.evaluate(({ s, e, t }) => { __arrange.st.range = { s, e, tracks: [t] }; __arrange.st.selection = []; __arrange.invalidate?.(); }, { s: rs, e: re, t: ids.Bass });
+  const inside = await at(ids.Bass, g.at, 0.5);
+  await page.mouse.click(inside.x, inside.y, { button: "right" });
+  await page.waitForSelector("[role=menu]", { timeout: 3000 }).catch(() => null);
+  const items = await page.locator("[role=menu] [role=menuitem]").allTextContents();
+  ok("a right-click inside a range keeps it and offers Delete Time", !!(await range()) && items.some((x) => x.includes("Delete Time")), items.join(", "));
+  await page.keyboard.press("Escape");
+  // Undo after Delete Time keeps the range.
+  await page.evaluate(({ s, e, t }) => { __arrange.st.range = { s, e, tracks: [t] }; }, { s: rs, e: re, t: ids.Bass });
+  await page.keyboard.press(`${mod}+Shift+Backspace`);
+  await sleep(200);
+  await page.keyboard.press(`${mod}+z`);
+  await sleep(200);
+  const back = await range();
+  ok("undo after Delete Time keeps the range", back && back.s === rs && back.e === re, JSON.stringify(back));
+  await page.keyboard.press("Escape");
+
+  // Header volume: a wheel run is saved (A3).
+  const vol = page.locator('input[aria-label="Volume Bass"]').first();
+  const v0 = await page.evaluate((t) => __arrange.model.track(t).volumeDb, ids.Bass);
+  await vol.hover();
+  await page.mouse.wheel(0, -100);
+  await page.mouse.wheel(0, -100);
+  await sleep(1500);
+  const v1 = await page.evaluate((t) => __arrange.model.track(t).volumeDb, ids.Bass);
+  ok("the header's volume box saves a wheel run", v1 > v0, `${v0} dB to ${v1} dB`);
+
+  // Two people at once (A1, A2), merged the way the relay does.
+  const merged = await page.evaluate(({ bar }) => {
+    const m = __arrange.model, Doc = m.doc.constructor, Model = m.constructor;
+    const docs = [new Doc(), new Doc()];
+    for (const d of docs) d.import(m.doc.export({ mode: "snapshot" }));
+    const [a, b] = docs.map((d, i) => new Model(d, i ? "b" : "a"));
+    const lastOf = (x) => x.clips().filter((c) => !c.lane).sort((p, q) => q.span.s - p.span.s)[0];
+    const last = lastOf(a), mk = a.markers().at(-1);
+    const track = a.tracks()[0].id;
+    a.editAuto(track, "vol", { put: [{ tick: 20 * bar, v: -6 }] });
+    for (const d of docs) d.import(docs[0].export({ mode: "update" }));
+    // a takes out bar 2 and b bar 4; b also moves the last clip a bar later.
+    a.deleteTime(bar, 2 * bar);
+    b.deleteTime(3 * bar, 4 * bar);
+    const lb = b.clips().find((c) => c.id === last.id);
+    b.setSpan(last.id, { ...lb.span, s: lb.span.s + bar });
+    // a records a Touch pass over bars 30 to 32 while b draws a point in it.
+    a.editAuto(track, "vol", { put: [{ tick: 30 * bar, v: 0 }, { tick: 32 * bar, v: 0 }], range: [30 * bar, 32 * bar] });
+    b.editAuto(track, "vol", { put: [{ tick: 31 * bar, v: 6 }] });
+    const ua = docs[0].export({ mode: "update" }), ub = docs[1].export({ mode: "update" });
+    docs[0].import(ub); docs[1].import(ua);
+    const pts = (x) => x.autoLane(track, "vol").pts.map((p) => [p.tick, p.v]);
+    return {
+      clip: [last.span.s, a.clips().find((c) => c.id === last.id).span.s, b.clips().find((c) => c.id === last.id).span.s],
+      marker: mk && [mk.tick, a.markers().find((x) => x.id === mk.id)?.tick, b.markers().find((x) => x.id === mk.id)?.tick],
+      pts: [pts(a), pts(b)],
+    };
+  }, { bar });
+  const [c0, ca, cb] = merged.clip;
+  ok("two Delete Times at once both apply, and a move made meanwhile is kept", ca === cb && ca === c0 - bar, JSON.stringify(merged.clip));
+  ok("sections after both move by both", !merged.marker || (merged.marker[1] === merged.marker[2] && merged.marker[1] === merged.marker[0] - 2 * bar), JSON.stringify(merged.marker));
+  const [pa, pb] = merged.pts;
+  ok("a Touch pass hides a point drawn in it at the same time, the same for both", JSON.stringify(pa) === JSON.stringify(pb) && !pa.some(([, v]) => v === 6)
+    && pa.some(([t]) => t === 18 * bar), JSON.stringify(pa));
 }
 
 await browser.close();

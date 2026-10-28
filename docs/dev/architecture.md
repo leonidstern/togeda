@@ -32,6 +32,14 @@ playheads) goes through the same socket. Plug-in slots, racks, Session View
 slots and warp markers are stored as flat keys so that edits by two people at
 once merge instead of overwriting each other.
 
+Delete Time and Insert Silence don't rewrite positions: they add to a root
+counter `dt:<id>` per clip, section and automation point, and a position is
+the stored value plus that counter (`model.ts` shifts). Two at once both apply,
+and a move made meanwhile stores its place less the counter, so it keeps both.
+A Touch or Latch pass and Write to Selection also write their range to
+`autoWr`; points someone else wrote in it at the same time stay hidden until
+the next edit of that lane deletes them.
+
 ### Keeping the database small
 
 - **Packed history (CD-58).** Every change is written to `update_log` before

@@ -159,6 +159,14 @@ int main() {
         check(near(out[500], 2.0f * std::sin(x * 1.5707963f) + std::sin((1.0f - x) * 1.5707963f), 1e-2f) &&
                   out[500] > 1.9f,
               "inside it both play");
+        {  // A take under both (CD-28: lower order) stays hidden through the crossfade.
+            std::vector<float> quarter(2000, 0.25f);
+            daw::Snapshot u = s;
+            u.sources = {{ones.data(), 2000, 1}, {twos.data(), 2000, 1}, {quarter.data(), 2000, 1}};
+            u.clips.push_back({.track = 0, .start = 0, .length = 1000, .source = 2, .order = 0});
+            auto under = render(u, 0, 1024);
+            check(near(under[500], out[500], 1e-6f) && under[300] == 1.0f, "a clip under a crossfade is not heard through it");
+        }
         s.clips[0].order = 3;  // whichever is on top
         auto again = render(s, 0, 1024);
         check(near(again[500], out[500], 1e-6f), "the order does not matter");
