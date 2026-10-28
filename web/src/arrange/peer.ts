@@ -103,9 +103,13 @@ const anchor = z.discriminatedUnion("k", [
 ]);
 /** User ids named with @ (CD-90: only the author changes them). */
 const mentions = z.pipe(z.optional(z.array(z.string())), z.transform((v) => v ?? []));
-const reply = z.object({ author: z.string(), at: finite, body: z.string(), mentions, deleted: z.optional(z.unknown()) });
+/** A voice note (voice.ts): the blob, seconds, media type and wave digits; a bad one is dropped, not the comment. */
+const voice = z.catch(z.nullable(z.optional(z.object({
+  h: sha256, s: z.number().check(z.gt(0), z.lte(61)), t: z.string().check(z.regex(/^audio\/(webm|ogg|mp4)$/)), w: z.string().check(z.regex(/^[0-9]{1,64}$/)),
+}))), null);
+const reply = z.object({ author: z.string(), at: finite, body: z.string(), mentions, voice, deleted: z.optional(z.unknown()) });
 export const thread = z.object({
-  author: z.string(), at: finite, body: z.string(), anchor, mentions,
+  author: z.string(), at: finite, body: z.string(), anchor, mentions, voice,
   /** "<comment or reply id>|<user>": an emoji, or null once taken back. */
   reactions: z.optional(z.record(z.string(), z.nullable(z.string()))),
   resolved: z.nullable(z.optional(z.object({ by: z.string(), at: finite }))),

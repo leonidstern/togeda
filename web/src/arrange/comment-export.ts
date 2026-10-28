@@ -5,6 +5,7 @@
 
 import type { Anchor, Thread } from "./collab";
 import { PPQ, type Model } from "./model";
+import { clock as voiceClock, spoken } from "./voice";
 
 type Where = {
   nameOf: (id: string) => string;
@@ -53,7 +54,7 @@ export function commentsMidi(model: Model, list: Thread[], w: Where): Blob {
     const end = w.endOf(t.anchor);
     const range = end !== null ? ` (to ${bars(model, end)})` : t.anchor.k === "song" ? " (whole song)" : "";
     // Long markers are cut: DAWs show a line, and the CSV has the full text.
-    const text = `${i + 1} ${w.nameOf(t.author)}: ${oneLine(t.body)}`.slice(0, 120) + range;
+    const text = `${i + 1} ${w.nameOf(t.author)}: ${oneLine(spoken(t.body, t.voice))}`.slice(0, 120) + range;
     events.push([Math.round(w.tickOf(t.anchor)), meta(0x06, utf8(text))]);
   });
   events.sort((a, b) => a[0] - b[0]);
@@ -81,17 +82,17 @@ export function commentsCsv(model: Model, list: Thread[], w: Where): Blob {
   const likes = (t: Thread, id: string) => (t.likes[id] ?? []).length;
   const rows: (string | number)[][] = [[
     "Number", "Status", "Start (Bars)", "Start (Time)", "End (Bars)", "End (Time)", "Track",
-    "From", "Comment", "Likes", "Replies", "Posted",
+    "From", "Comment", "Voice Note", "Likes", "Replies", "Posted",
   ]];
   list.forEach((t, i) => {
     const song = t.anchor.k === "song";
     const s = w.tickOf(t.anchor), e = w.endOf(t.anchor);
-    const replies = t.replies.map((r) => `${w.nameOf(r.author)}: ${oneLine(r.body)}`).join("\n");
+    const replies = t.replies.map((r) => `${w.nameOf(r.author)}: ${oneLine(spoken(r.body, r.voice))}`).join("\n");
     rows.push([
       i + 1, t.resolved ? "Resolved" : "Open",
       song ? "Whole song" : bars(model, s), song ? "" : clock(model, s),
       e === null ? "" : bars(model, e), e === null ? "" : clock(model, e),
-      trackName(w.trackOf(t.anchor)), w.nameOf(t.author), t.body, likes(t, t.id), replies,
+      trackName(w.trackOf(t.anchor)), w.nameOf(t.author), t.body, t.voice ? voiceClock(t.voice.s) : "", likes(t, t.id), replies,
       posted(t.at),
     ]);
   });

@@ -27,13 +27,15 @@ import { onBeforeReload } from "../update";
 import type { Row, View } from "./canvas";
 import { Model } from "./model";
 import { keyLabel } from "./keys";
+import type { MediaPipeline } from "../media";
+import { sha256, spoken, type Take, type Voice } from "./voice";
 
 /** dl and e make a range; "song" is a comment on the whole song. */
 export type Anchor = { k: "clip"; clip: string; dt: number; dl?: number | null } | { k: "time"; s: number; e: number | null; track: string | null } | { k: "song" };
-export type Reply = { id: string; author: string; at: number; body: string; mentions: string[]; deleted: unknown };
+export type Reply = { id: string; author: string; at: number; body: string; mentions: string[]; voice: Voice | null; deleted: unknown };
 export type Thread = {
   id: string; author: string; at: number; body: string; anchor: Anchor; resolved: { by: string; at: number } | null;
-  editedAt: number | null; deleted: unknown; replies: Reply[]; mentions: string[];
+  editedAt: number | null; deleted: unknown; replies: Reply[]; mentions: string[]; voice: Voice | null;
   /** Comment or reply id to the people who liked it. */
   likes: Record<string, string[]>;
 };
@@ -59,6 +61,9 @@ export type CollabHooks = {
   /** Where a new comment from + Comment can go: the selection, the playhead. */
   here: () => Here;
   fmtPos: (tick: number) => string;
+  /** Uploads voice notes and fetches them. */
+  media: MediaPipeline;
+  pauseSong: () => void;
   /** Panels re-render. */
   changed: () => void;
   toast: (text: string) => void;
@@ -103,6 +108,12 @@ export async function mountCollab(h: CollabHooks) {
     /** The New Comment box at the panel's foot, with the spots it offers; `draft` is the one picked. */
     newComment: null as Spot[] | null,
     newSpot: "playhead" as Spot["id"],
+    /** A comment or reply with a voice note is uploading ("new" or the thread id). */
+    sending: null as string | null,
+    /** The voice note playing: "kind:thread:message", its position and length. */
+    playing: null as { key: string; t: number; s: number } | null,
+    /** Bumps while a voice note plays, so only its bar redraws. */
+    voiceSig: signal(),
     openThread: null as string | null,
     editing: null as string | null,
     filter: "open" as "open" | "resolved" | "mine" | "new",
@@ -145,14 +156,14 @@ export async function mountCollab(h: CollabHooks) {
         if (!v || v.deleted) continue;
         const replies: Reply[] = Object.entries(v.replies ?? {}).flatMap(([rid, raw]) => {
           const r = peer.valid(peer.reply, raw, `reply ${rid}`);
-          return r && !r.deleted ? [{ ...r, id: rid, deleted: r.deleted }] : [];
+          return r && !r.deleted ? [{ ...r, id: rid, voice: r.voice ?? null, deleted: r.deleted }] : [];
         }).sort((a, b) => a.at - b.at);
         const likes: Record<string, string[]> = {};
         for (const [k, e] of Object.entries(v.reactions ?? {})) {
           const at = k.lastIndexOf("|");
           if (e && at > 0) (likes[k.slice(0, at)] ??= []).push(k.slice(at + 1));
         }
-        out.push({ ...v, id, resolved: v.resolved ?? null, editedAt: v.editedAt ?? null, deleted: v.deleted, replies, likes });
+        out.push({ ...v, id, voice: v.voice ?? null, resolved: v.resolved ?? null, editedAt: v.editedAt ?? null, deleted: v.deleted, replies, likes });
       }
       // Whole-song comments first, then in timeline order.
       return out.sort((a, b) => (a.anchor.k === "song" ? -1 : c.tickOf(a.anchor)) - (b.anchor.k === "song" ? -1 : c.tickOf(b.anchor)) || a.at - b.at);
@@ -203,7 +214,7 @@ export async function mountCollab(h: CollabHooks) {
           : c.filter === "new" ? c.newIn(t).length > 0 : !t.resolved;
         if (!show) return false;
         if (c.person && !msgs.some((m) => m.author === c.person)) return false;
-        return !words || msgs.some((m) => m.body.toLowerCase().includes(words) || c.nameOf(m.author).toLowerCase().includes(words));
+        return !words || msgs.some((m) => spoken(m.body, m.voice).toLowerCase().includes(words) || c.nameOf(m.author).toLowerCase().includes(words));
       });
     },
 
@@ -329,8 +340,12 @@ export async function mountCollab(h: CollabHooks) {
       else download(`${name} comments.csv`, commentsCsv(model, list, c));
       h.toast(`Exported ${list.length === 1 ? "1 comment" : `${list.length} comments`}.`);
     },
-    post(body: string) {
-      if (!c.draft || !body.trim() || !comments || !cmap) return;
+    /** Posts at the draft's spot; a voice note uploads first. True once posted. */
+    async post(body: string, take: Take | null = null): Promise<boolean> {
+      if (!c.draft || (!body.trim() && !take) || !comments || !cmap || c.sending) return false;
+      const voice = take ? await sendVoice(take, "new") : null;
+      if (take && !voice) return false;
+      if (!c.draft || !cmap) return false;
       const id = newId();
       const text = body.trim().slice(0, 4000);
       const m = cmap.setContainer(id, new LoroMap());
@@ -339,6 +354,7 @@ export async function mountCollab(h: CollabHooks) {
       m.set("body", text);
       m.set("mentions", mentionsIn(text));
       m.set("anchor", c.draft);
+      if (voice) m.set("voice", voice);
       m.set("resolved", null);
       m.set("editedAt", null);
       m.set("deleted", null);
@@ -349,6 +365,7 @@ export async function mountCollab(h: CollabHooks) {
       c.draft = null;
       c.newComment = null;
       h.changed();
+      return true;
     },
     resolve(id: string) {
       const m = thread(id);
@@ -356,14 +373,31 @@ export async function mountCollab(h: CollabHooks) {
       m.set("resolved", m.get("resolved") ? null : { by: c.myId(), at: Date.now() });
       comments!.doc.commit();
     },
-    reply(id: string, body: string) {
-      const m = thread(id);
-      if (!body.trim() || !m) return;
-      const replies = m.get("replies");
-      if (!(replies instanceof LoroMap)) return;
+    /** True once the reply is in; a voice note uploads first. */
+    async reply(id: string, body: string, take: Take | null = null): Promise<boolean> {
+      if ((!body.trim() && !take) || !thread(id) || c.sending) return false;
+      const voice = take ? await sendVoice(take, id) : null;
+      if (take && !voice) return false;
+      const replies = thread(id)?.get("replies");
+      if (!(replies instanceof LoroMap)) return false;
       const text = body.trim().slice(0, 4000);
-      replies.set(newId(), { author: c.myId(), at: Date.now(), body: text, mentions: mentionsIn(text), deleted: null });
+      replies.set(newId(), { author: c.myId(), at: Date.now(), body: text, mentions: mentionsIn(text), ...(voice ? { voice } : {}), deleted: null });
       comments!.doc.commit();
+      return true;
+    },
+    voiceOn: () => !player.paused,
+    /** Plays a voice note, or pauses it; the song stops first. */
+    async playVoice(key: string, v: Voice) {
+      if (c.playing?.key === key && !player.paused) { player.pause(); return; }
+      h.pauseSong();
+      const url = await voiceUrl(v);
+      if (!url) { h.toast("Couldn't load the voice note. Try again in a moment."); return; }
+      player.pause();
+      if (player.src !== url) player.src = url;
+      c.playing = { key, t: c.playing?.key === key ? player.currentTime : 0, s: v.s };
+      if (player.currentTime >= v.s - 0.05) player.currentTime = 0;
+      try { await player.play(); } catch { c.playing = null; }
+      h.changed();
     },
     /** key is kind:thread:message, kind c (the comment) or r (a reply). body null deletes. */
     async edit(key: string, body: string | null) {
@@ -396,6 +430,49 @@ export async function mountCollab(h: CollabHooks) {
       view.bump();
     },
   };
+
+  // ---------- Voice notes (voice.ts) ----------
+
+  const player = new Audio();
+  const voiceUrls = new Map<string, Promise<string | null>>();
+  let tickTimer = 0;
+  player.onplay = () => {
+    clearInterval(tickTimer);
+    tickTimer = window.setInterval(() => { if (c.playing) { c.playing.t = player.currentTime; c.voiceSig.bump(); } }, 50);
+  };
+  player.onpause = player.onended = () => {
+    clearInterval(tickTimer);
+    if (c.playing) c.playing = player.ended ? null : { ...c.playing, t: player.currentTime };
+    c.voiceSig.bump();
+    h.changed();
+  };
+  /** The note's bytes as a local URL, fetched once. */
+  function voiceUrl(v: Voice): Promise<string | null> {
+    let p = voiceUrls.get(v.h);
+    if (!p) {
+      p = h.media.fetchBlob(v.h, () => {}, v.t).then((b) => (b ? URL.createObjectURL(b) : null)).catch(() => null);
+      voiceUrls.set(v.h, p);
+      void p.then((u) => { if (!u) voiceUrls.delete(v.h); });
+    }
+    return p;
+  }
+  /** Uploads a take; its comment is written only after the server has the file. */
+  async function sendVoice(take: Take, where: string): Promise<Voice | null> {
+    c.sending = where;
+    h.changed();
+    try {
+      const hash = await sha256(take.blob);
+      await h.media.uploadFile(take.blob, hash, "voice", () => {});
+      voiceUrls.set(hash, Promise.resolve(URL.createObjectURL(take.blob)));
+      return { h: hash, s: take.secs, t: take.type, w: take.wave };
+    } catch (e) {
+      h.toast(`Couldn't send the voice note: ${e instanceof Error ? e.message : String(e)}.`);
+      return null;
+    } finally {
+      c.sending = null;
+      h.changed();
+    }
+  }
 
   function thread(id: string): LoroMap | null {
     const m = cmap?.get(id);

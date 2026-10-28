@@ -965,7 +965,9 @@ impl Room {
                 return false;
             }
             let mine = owner.as_deref() == Some(user);
-            for key in ["body", "anchor", "mentions", "editedAt", "deleted", "at"] {
+            for key in [
+                "body", "anchor", "mentions", "voice", "editedAt", "deleted", "at",
+            ] {
                 if c.get(key) != old.get(key) && !mine {
                     return false;
                 }

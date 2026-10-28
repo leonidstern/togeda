@@ -52,6 +52,7 @@ import { Session } from "./session";
 import { savedMixerHeight, sessionActions, sessionKey, showPeaks, showLaunches } from "./sessionActions";
 import { Launcher } from "./launcher";
 import { PictureTrack } from "./video";
+import { spoken } from "./voice";
 import { createPictureEdit } from "./pictureEdit";
 import { MidiControl } from "./midi/control";
 
@@ -2743,7 +2744,7 @@ function exportDialog() {
     // Open comments go into Session info.txt.
     comments: (collab?.threads() ?? []).filter((t) => !t.resolved).map((t) => ({
       tick: collab!.tickOf(t.anchor), author: collab!.nameOf(t.author),
-      text: `${t.anchor.k === "song" ? "(whole song) " : collab!.endOf(t.anchor) !== null ? `(to ${fmtPos(collab!.endOf(t.anchor)!)}) ` : ""}${t.body}`,
+      text: `${t.anchor.k === "song" ? "(whole song) " : collab!.endOf(t.anchor) !== null ? `(to ${fmtPos(collab!.endOf(t.anchor)!)}) ` : ""}${spoken(t.body, t.voice)}`,
     })) };
   ui.bump();
 }
@@ -3061,6 +3062,9 @@ addEventListener("beforeunload", (e) => { if (sync.unacked() > 0) e.preventDefau
 
 collab = await mountCollab({
   project, relayUrl, sync, model, version, canvasEl, fmtPos, toast,
+  media: pipe,
+  // A voice note plays on its own; the song stops where it is.
+  pauseSong: () => { if (engine.playing()) togglePlay(); },
   changed: () => ui.bump(),
   rows: () => rows,
   hit: (x, y) => {

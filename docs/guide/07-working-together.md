@@ -32,6 +32,27 @@ without being able to edit.
 
 ![Comments](images/comments.png)
 
+### Voice notes
+
+Sometimes it's quicker to hum the line or say "more like this". **Record**
+in the New Comment box (and next to **Reply**) records a voice note of up to
+a minute. The song keeps playing, so you can talk or hum along; the
+browser's echo cancellation keeps the speakers out of the note as well as it
+can, and headphones keep it out entirely. The first time, the browser asks
+to use the microphone.
+
+**Stop** ends the note (a minute ends it on its own). Play it back, choose
+**Record Again**, or remove it with **✕**. A line of text is optional.
+
+![A voice note before it's sent](images/voice-take.png)
+
+In the comment, the note shows under the text with its length. Playing it
+stops the song, and the line fills in blue as it plays. Find, the exports
+and **Session info.txt** read a note as "(voice note 0:12)", or "Voice note,
+0:12" when it has no text, and the spreadsheet has a **Voice Note** column.
+
+![A voice note in a comment and a reply](images/voice-notes.png)
+
 Comments you haven't read show **New**, and the Comments button shows how
 many threads have something new. Opening a thread reads it; **Mark All
 Read** in the panel's **⋯** menu clears them all. Togeda remembers this for your account, on any
@@ -53,7 +74,7 @@ The panel's **⋯** menu exports the comments the panel shows:
   your DAW at the start of the song, and the markers land on its marker
   track (in Pro Tools, as memory locations).
 - **Spreadsheet (.csv)**: every comment with its bars, time, track, author,
-  replies and likes.
+  voice note length, replies and likes.
 
 Open comments are also listed in **Session info.txt** in every stems export.
 

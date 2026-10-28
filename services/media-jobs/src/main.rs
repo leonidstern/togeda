@@ -9,7 +9,8 @@
 //! the staged copy; mark the blob ready and the project's ref verified; and
 //! `NOTIFY blob_state`, which the relay turns into `blob` frames (CD-79).
 //! A picture copy (blob kind `video`, video design B) gets the same hash
-//! check and an MP4 check, and no peaks or proxy.
+//! check and an MP4 check, and no peaks or proxy; a comment's voice note
+//! (kind `voice`) a WebM, Ogg or MP4 check, and none either.
 //! Storage is reached only through the media edge's internal routes.
 
 use std::path::{Path, PathBuf};
@@ -45,7 +46,8 @@ struct Job {
     size: i64,
     attempts: i32,
     ready: bool,
-    video: bool,
+    /// The blob's kind: `audio`, `video` or `voice`.
+    kind: String,
 }
 
 #[derive(Deserialize)]
@@ -67,7 +69,7 @@ enum Outcome {
 
 impl Jobs {
     async fn claim(&self) -> Result<Option<Job>, sqlx::Error> {
-        let row: Option<(String, String, String, i64, i32, bool, bool)> = sqlx::query_as(
+        let row: Option<(String, String, String, i64, i32, bool, String)> = sqlx::query_as(
             "with next as (
                select upload from media_jobs
                where locked_until is null or locked_until < now()
@@ -77,21 +79,21 @@ impl Jobs {
              from next, uploads u, blobs b
              where j.upload = next.upload and u.id = j.upload and b.hash = u.hash
              returning u.id::text, encode(u.hash, 'hex'), u.project::text, u.size,
-                       j.attempts, b.state = 'ready', b.kind = 'video'",
+                       j.attempts, b.state = 'ready', b.kind",
         )
         .fetch_optional(&self.db)
         .await?;
-        Ok(row.map(
-            |(upload, hash, project, size, attempts, ready, video)| Job {
+        Ok(
+            row.map(|(upload, hash, project, size, attempts, ready, kind)| Job {
                 upload,
                 hash,
                 project,
                 size,
                 attempts,
                 ready,
-                video,
-            },
-        ))
+                kind,
+            }),
+        )
     }
 
     fn url(&self, path: &str) -> String {
@@ -181,15 +183,23 @@ impl Jobs {
         // peaks and proxy exist.
         let probe = if job.ready {
             None
-        } else if job.video {
-            // A picture copy: an ISO media file starts with its ftyp box.
+        } else if job.kind != "audio" {
+            // A picture copy is an MP4 (ISO media starts with its ftyp box);
+            // a voice note is WebM (EBML), Ogg or MP4, as browsers record.
             let mut head = [0u8; 8];
             let read = match tokio::fs::File::open(&original).await {
                 Ok(mut f) => f.read_exact(&mut head).await.is_ok(),
                 Err(e) => return Outcome::Retry(e.to_string()),
             };
-            let head = read && &head[4..8] == b"ftyp";
-            if !head {
+            let mp4 = read && &head[4..8] == b"ftyp";
+            let (fits, what) = if job.kind == "voice" {
+                let other =
+                    read && (head[..4] == [0x1a, 0x45, 0xdf, 0xa3] || &head[..4] == b"OggS");
+                (mp4 || other, "not a voice recording")
+            } else {
+                (mp4, "not an MP4 video")
+            };
+            if !fits {
                 let _ = self
                     .edge(
                         reqwest::Method::DELETE,
@@ -197,7 +207,7 @@ impl Jobs {
                         None,
                     )
                     .await;
-                return Outcome::Invalid("not an MP4 video".into());
+                return Outcome::Invalid(what.into());
             }
             None
         } else {

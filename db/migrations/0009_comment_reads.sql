@@ -9,3 +9,10 @@ create table comment_reads (
   at       bigint not null,
   primary key ("user", project, thread)
 );
+
+-- Voice notes on comments and replies (Leo 2026-10-28): short recordings
+-- (WebM/Ogg Opus or MP4 AAC, at most a minute), stored like audio by their
+-- SHA-256. Commenters may upload them; media-jobs checks the container and
+-- makes no peaks or proxy.
+alter table blobs drop constraint blobs_kind_check,
+  add constraint blobs_kind_check check (kind in ('audio', 'video', 'voice'));
