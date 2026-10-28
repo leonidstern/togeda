@@ -13,7 +13,7 @@ Mac and Windows.
 3. [Arrangement View](03-arrangement.md): clips, clip gain, takes, fades, loop, sections
 4. [Session View](04-session-view.md): the clip grid, scenes and launching
 5. [Warping](05-warping.md): fitting audio to the project's tempo
-6. [Mixing](06-mixing.md): mixer, checking the mix on Main, sends and returns, routing, plug-in racks
+6. [Mixing](06-mixing.md): mixer, checking the mix on Main, automation, sends and returns, routing, plug-in racks
 7. [Working together](07-working-together.md): comments, versions, project files, Session app jams
 8. [Export](08-export.md): stems, a mix, or a project for another DAW
 9. [Keyboard shortcuts](09-shortcuts.md)

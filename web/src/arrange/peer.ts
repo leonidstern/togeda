@@ -21,6 +21,9 @@ export const send = z.tuple([finite, z.optional(z.unknown())]);
 export const warp = z.tuple([z.boolean(), z.string(), z.number().check(z.gte(-48), z.lte(48)), z.boolean()]);
 /** A clip's gain line points (Pro Tools' clip gain): [source frame, dB on top of the clip's gain], at most 1,000. */
 export const gainPts = z.array(z.tuple([z.number().check(z.gte(0)), z.number().check(z.gte(-96), z.lte(48))])).check(z.maxLength(1000));
+/** An automation point in the root `autoPts` (automation.md AUT-11): [laneRef, tick, value, sub]. */
+export const autoPt = z.tuple([z.string(), z.int().check(z.gte(0)), finite, z.optional(z.int().check(z.gte(0), z.lte(3)))]);
+export const autoMeta = z.object({ read: z.optional(z.boolean()) });
 export const marker = z.object({ tick: z.number().check(z.gte(0)), name: z.string() });
 /** A Project Audio file everyone in the project sees, and the folders they sit in (Leo 2026-10-27). */
 export const file = z.object({

@@ -10,6 +10,7 @@
 
 import { LoroDoc, LoroMap, LoroTree, type LoroTreeNode, type TreeID } from "loro-crdt/web";
 import * as peer from "./peer";
+import { dbToPos, posToDb } from "./values";
 import { MAX_MARKERS, readMarkers, WarpMap, type WarpMarker } from "./warpmap";
 
 export const PPQ = 960;
@@ -136,6 +137,30 @@ export type Clip = {
  */
 export type GainPt = [f: number, db: number];
 export const GAIN_PTS_MAX = 1000;
+
+/** Automation (automation.md AUT-10 to AUT-14): volume in dB (-60 and below is off), pan -1..1. */
+export type AutoTarget = "vol" | "pan";
+export type AutoPt = { id: string; tick: number; v: number; sub: number };
+/** One lane: `node` is the track id, or Main's id (model.masterId()). Points sort by tick, then sub. */
+export type AutoLane = { node: string; target: string; read: boolean; pts: AutoPt[] };
+export const AUTO_PTS_MAX = 10_000; // per lane (AUT-14)
+export const autoRef = (node: string, target: string) => `${node}/${target}`;
+/** A value inside the target's range. */
+export function autoClamp(target: string, v: number): number {
+  return target === "pan" ? Math.max(-1, Math.min(1, v)) : target === "vol" ? Math.max(-60, Math.min(6, v)) : Math.max(0, Math.min(1, v));
+}
+/** A lane's value at `tick` (AUT-13): flat outside its points, straight between; volume runs in fader position. */
+export function autoValueAt(pts: readonly AutoPt[], target: string, tick: number): number {
+  if (!pts.length) return 0;
+  let lo = 0, hi = pts.length; // first point after tick
+  while (lo < hi) { const m = (lo + hi) >> 1; if (pts[m].tick <= tick) lo = m + 1; else hi = m; }
+  if (lo === 0) return pts[0].v;
+  if (lo === pts.length) return pts[lo - 1].v;
+  const a = pts[lo - 1], b = pts[lo], u = (tick - a.tick) / (b.tick - a.tick);
+  if (target !== "vol") return a.v + (b.v - a.v) * u;
+  const pa = dbToPos(a.v), pb = dbToPos(b.v);
+  return posToDb(pa + (pb - pa) * u);
+}
 /** A clip's gain line in dB at source frame f: its gain plus the line. */
 export function gainLineDb(c: Pick<Clip, "gainDb" | "gp">, f: number): number {
   const p = c.gp;
@@ -401,6 +426,75 @@ export class Model {
       .sort((a, b) => a.pos - b.pos || a.name.localeCompare(b.name)));
   }
   markers(): Marker[] { return this.cached("markers", () => this.readMarkers()); }
+
+  // ---------- Automation (automation.md AUT-10, AUT-11) ----------
+
+  /** Every lane with a key or points, by laneRef ("<node>/<target>"). */
+  autoLanes(): Map<string, AutoLane> { return new Map(this.cached("autoLanes", () => [...this.readAuto()])); }
+  autoLane(node: string, target: string): AutoLane | undefined { return this.autoLanes().get(autoRef(node, target)); }
+  /** The lane plays: Read, with points. */
+  autoPlays(node: string, target: string): AutoLane | undefined {
+    const l = this.autoLane(node, target);
+    return l?.read && l.pts.length ? l : undefined;
+  }
+  private readAuto(): [string, AutoLane][] {
+    const out = new Map<string, AutoLane>();
+    const lane = (node: string, target: string) => {
+      const ref = autoRef(node, target);
+      let l = out.get(ref);
+      if (!l) out.set(ref, (l = { node, target, read: true, pts: [] }));
+      return l;
+    };
+    const nodes = [...this.tracks(), ...this.returns()].map((t) => t.id);
+    const main = this.masterId();
+    if (main) nodes.push(main);
+    const live = new Set(nodes);
+    for (const id of nodes) {
+      const n = this.node(id);
+      if (!n) continue;
+      for (const k of n.data.keys()) {
+        if (!k.startsWith("auto:")) continue;
+        const m: { read?: boolean } = peer.or(peer.autoMeta, n.data.get(k), {});
+        lane(id, k.slice(5)).read = m.read !== false;
+      }
+    }
+    const pts = this.doc.getMap("autoPts");
+    for (const id of pts.keys()) {
+      const p = peer.valid(peer.autoPt, pts.get(id), `automation point ${id}`);
+      if (!p) continue;
+      const cut = p[0].lastIndexOf("/");
+      const node = p[0].slice(0, cut), target = p[0].slice(cut + 1);
+      if (!live.has(node)) continue; // a deleted track's points stay hidden (AUT-17)
+      lane(node, target).pts.push({ id, tick: p[1], v: autoClamp(target, p[2]), sub: p[3] ?? 0 });
+    }
+    for (const l of out.values()) l.pts.sort((a, b) => a.tick - b.tick || a.sub - b.sub || (a.id < b.id ? -1 : 1));
+    return [...out];
+  }
+  /**
+   * One automation edit, one commit (AUT-20): removes points by id, then
+   * writes points (an id to move one, or none for a new one). The lane gets
+   * its key on the first point. False when it would pass AUTO_PTS_MAX.
+   */
+  editAuto(node: string, target: string, edit: { remove?: string[]; put?: { id?: string; tick: number; v: number; sub?: number }[] }): boolean {
+    const n = this.node(node);
+    if (!n) return false;
+    const before = this.autoLane(node, target)?.pts.length ?? 0;
+    if (before - (edit.remove?.length ?? 0) + (edit.put?.filter((p) => !p.id).length ?? 0) > AUTO_PTS_MAX) return false;
+    const pts = this.doc.getMap("autoPts"), ref = autoRef(node, target);
+    for (const id of edit.remove ?? []) pts.delete(id);
+    for (const p of edit.put ?? [])
+      pts.set(p.id ?? newId(), [ref, Math.max(0, Math.round(p.tick)), autoClamp(target, p.v), Math.max(0, Math.min(3, p.sub ?? 0))]);
+    if (n.data.get(`auto:${target}`) === undefined) n.data.set(`auto:${target}`, { read: true });
+    this.doc.commit();
+    return true;
+  }
+  /** Read or Off (AUT-15): shared, as mute is. */
+  setAutoRead(node: string, target: string, read: boolean) {
+    const n = this.node(node);
+    if (!n) return;
+    n.data.set(`auto:${target}`, { ...peer.or(peer.autoMeta, n.data.get(`auto:${target}`), {}), read });
+    this.doc.commit();
+  }
   private readMarkers(): Marker[] {
     return this.markerMap.keys()
       .flatMap((id) => {

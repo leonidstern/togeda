@@ -2,15 +2,16 @@
 // 19:04). Rows come from the canvas scene, so headers and lanes line up; the
 // frame loop scrolls #header-rows. The browser panel is ./Browser.tsx.
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button, ToggleButton } from "react-aria-components";
 import { useSignal } from "../../ui/store";
-import { cx, Push } from "../../ui/kit";
+import { cx, Push, Select } from "../../ui/kit";
 import { Icon } from "../../ui/Icon";
 import type { Row } from "../canvas";
 import { dragEnded, dragStarted } from "../drags";
 import { isMac } from "../keys";
-import { returnLetter, type Track } from "../model";
+import { autoValueAt, returnLetter, type AutoTarget, type Track } from "../model";
+import { fmtAuto, targetName } from "../automation";
 import { useApp } from "./ctx";
 import { BypassButton, Loudness, MonoButton } from "./MainChecks";
 import { RECORDING } from "../features";
@@ -34,6 +35,9 @@ export function Headers() {
     <div id="headers" className="w-[240px] flex-none flex flex-col border-r border-line">
       <div id="headers-top" className="h-ruler flex-none flex items-center gap-2 px-2.5 bg-head border-b border-line">
         <Push small id="add-track" onPress={act.addTrack}>+ Add Track</Push>
+        <ToggleButton id="automation" isSelected={app.st.autoShow} onChange={act.toggleAuto}
+          data-info={app.st.autoShow ? "Automation lanes are shown under the tracks (A hides them)" : "Show automation lanes under the tracks (A)"}
+          className="h-[22px] px-2 rounded-[1px] border-0 bg-seg text-text text-[11px] font-medium data-selected:bg-accent data-selected:text-white">Automation</ToggleButton>
         {app.session.overriding() ? <BackToArrangement className="ml-auto !px-1.5 !text-[11px]" />
           : <span id="track-count" className="text-text3 text-[11px]">{tracks.length} track{tracks.length === 1 ? "" : "s"}</span>}
       </div>
@@ -41,6 +45,7 @@ export function Headers() {
         <div id="header-rows" ref={rowsEl} className="absolute inset-x-0 top-0" style={{ height: last ? last.y + last.h : 0 }}>
           {/* Rows are rebuilt on the next frame, so a track deleted since then has none to draw. */}
           {rows.map((r) => r.kind === "master" ? <MasterRow key="master" r={r} />
+            : r.kind === "auto" ? <AutoRow key={r.key} r={r} />
             : !byId.has(r.trackId) ? null
             : r.kind === "lane" ? <LaneRow key={r.key} r={r} t={byId.get(r.trackId)!} />
             : <TrackRow key={r.key} r={r} t={byId.get(r.trackId)!} grab={grab} dragging={drop?.id === r.trackId} />)}
@@ -73,6 +78,56 @@ function MasterRow({ r }: { r: Row }) {
       <Meter id="master" className="w-[5px] my-[5px] mr-1.5 flex-none" />
     </div>
   );
+}
+
+const MODES = [
+  { id: "off", label: "Off" }, { id: "read", label: "Read" }, { id: "touch", label: "Touch" }, { id: "latch", label: "Latch" },
+];
+
+/**
+ * An automation lane's header (AUT-51): what it automates, the track's mode
+ * (Off and Read for everyone; Touch and Latch record my moves while playing,
+ * as in Pro Tools) and the value at my playhead.
+ */
+function AutoRow({ r }: { r: Row }) {
+  const app = useApp();
+  const { model, st, act, canEdit } = app;
+  const target = r.laneId as AutoTarget, track = r.trackId, node = app.autoNode(track);
+  const lane = node ? model.autoLane(node, target) : undefined;
+  if (track !== "master" && !model.track(track)) return null; // deleted since the rows were built
+  const mode = lane?.read === false ? "off" : st.autoMode.get(track) ?? "read";
+  const targets = track === "master" ? [{ id: "vol", label: "Main Volume" }] : [{ id: "vol", label: "Volume" }, { id: "pan", label: "Pan" }];
+  return (
+    <div className={cx(th, "auto bg-th-lane border-th-lane-line items-center gap-1.5 pr-2 pl-5")} style={{ top: r.y, height: r.h }}
+      data-auto={`${track}/${target}`}
+      onContextMenu={(e) => { e.preventDefault(); act.autoMenu(track, target, e.clientX, e.clientY); }}>
+      <div className={strip} style={{ background: r.color, opacity: 0.5 }} />
+      <Select small label={`Automation lane of ${track === "master" ? "Main" : model.track(track)?.name ?? ""}`} value={target}
+        className="w-[78px] flex-none" data-auto-target={`${track}/${target}`} options={targets}
+        onChange={(v) => act.autoTarget(track, target, v as AutoTarget)} />
+      <Select small label="Automation mode" value={mode} className={cx("w-[62px] flex-none", (mode === "touch" || mode === "latch") && "[&_.lbl]:text-red")}
+        data-auto-mode={track} isDisabled={!canEdit()} options={MODES} onChange={(v) => act.autoMode(track, v as never)}
+        data-info="Off: the lanes don't play, for everyone · Read: they play · Touch and Latch: your moves while playing are recorded (only you are in Touch or Latch)" />
+      <AutoValue track={track} target={target} />
+    </div>
+  );
+}
+
+/** The lane's value at my playhead, five times a second while it plays. */
+function AutoValue({ track, target }: { track: string; target: AutoTarget }) {
+  const app = useApp();
+  const el = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    const show = () => {
+      const node = app.autoNode(track), lane = node ? app.model.autoPlays(node, target) : undefined;
+      if (el.current) el.current.textContent = lane ? fmtAuto(target, autoValueAt(lane.pts, target, app.playhead())) : "";
+    };
+    show();
+    const id = setInterval(show, 200);
+    return () => clearInterval(id);
+  }, [app, track, target]);
+  return <span ref={el} data-auto-value={`${track}/${target}`} className="flex-1 text-right text-[10px] text-text2 tabular-nums whitespace-nowrap"
+    data-info={`${targetName(target)} at the playhead`} />;
 }
 
 export const auditionBtn = "audition size-ctl-sm flex-none border-0 rounded-full p-0 bg-ctl text-white grid place-items-center data-selected:bg-accent";

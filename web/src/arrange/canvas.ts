@@ -33,7 +33,16 @@ const curveMid = (a: number, b: number, top: number, bottom: number, rising: boo
   return [(a + b) / 2, Math.max(top + 6, Math.min(bottom - 6, y))];
 };
 
-export type Row = { key: string; kind: "track" | "lane" | "master"; trackId: string; laneId?: string; y: number; h: number; color: string };
+export type Row = { key: string; kind: "track" | "lane" | "master" | "auto"; trackId: string; laneId?: string; y: number; h: number; color: string };
+/**
+ * An automation lane row (./automation.ts): points at a tick and a height
+ * (0 bottom, 1 top), the selected ones, a time selection, and Off lanes
+ * dimmed. `rec`: a pass is being recorded on it (drawn red).
+ */
+export type AutoDraw = { row: number; read: boolean; color: string; pts: { id: string; tick: number; f: number }[]; base: number;
+  sel: Set<string>; range: { s: number; e: number } | null; rec: boolean; hover: string | null };
+/** The drawing area inside an automation row: points sit between these. */
+export const autoBox = (r: { y: number; h: number }) => ({ top: r.y + 6, bottom: r.y + r.h - 6 });
 export type DrawClip = {
   key: string; clipId: string; row: number; s: number; e: number; name: string; color: string;
   muted: boolean; pending: boolean;
@@ -72,6 +81,7 @@ export type Scene = {
   guide: { tick: number; row: number; text: string } | null;
   /** A take being recorded: drawn from where it started to the playhead (F4). */
   recording: { row: number; s: number } | null;
+  auto: AutoDraw[];
 };
 export type View = { pxPerTick: number; scrollTick: number; scrollY: number; width: number; height: number };
 export type Hit =
@@ -278,14 +288,14 @@ export class ArrangeCanvas {
     for (const [i, r] of scene.rows.entries()) {
       if (r.y + r.h < visibleTop || r.y > visibleBottom) continue;
       p.setStyle(ck.PaintStyle.Fill);
-      p.setColor(hex(ck, scene.dropRow === i ? C.drop : r.kind === "lane" ? C.lane : scene.selectedRow === r.key ? C.selected : r.kind === "master" ? C.master : C.track));
+      p.setColor(hex(ck, scene.dropRow === i ? C.drop : r.kind === "lane" || r.kind === "auto" ? C.lane : scene.selectedRow === r.key ? C.selected : r.kind === "master" ? C.master : C.track));
       c.drawRect(ck.XYWHRect(0, r.y, w, r.h), p);
       for (let t = t0; t <= t1; t += minor) {
         const x = Math.round(this.x(view, t)) + 0.5;
         p.setColor(hex(ck, Math.abs(t % major) < 1e-6 ? C.bar : C.beat));
         c.drawRect(ck.XYWHRect(x, r.y, 1, r.h), p);
       }
-      p.setColor(hex(ck, r.kind === "lane" ? C.master : C.line));
+      p.setColor(hex(ck, r.kind === "lane" || r.kind === "auto" ? C.master : C.line));
       c.drawRect(ck.XYWHRect(0, r.y + r.h - 1, w, 1), p);
     }
     // Space under the last row.
@@ -316,6 +326,10 @@ export class ArrangeCanvas {
       c.drawRRect(ck.RRectXY(ck.LTRBRect(this.x(view, g.s), r.y + 3, this.x(view, g.e), r.y + r.h - 3), 5, 5), p);
       p.setPathEffect(null);
       dash.delete();
+    }
+    for (const a of scene.auto) {
+      const r = scene.rows[a.row];
+      if (r && r.y + r.h >= visibleTop && r.y <= visibleBottom) this.drawAuto(c, a, r, scene, view);
     }
     p.setStyle(ck.PaintStyle.Fill);
     const rc = scene.recording, rcr = rc && scene.rows[rc.row];
@@ -545,6 +559,67 @@ export class ArrangeCanvas {
       const dia = this.poly([dx, dy - 3.5, dx + 3.5, dy, dx, dy + 3.5, dx - 3.5, dy]);
       c.drawPath(dia, p); dia.delete();
     }
+  }
+
+  /** An automation lane (AUT-52): the line in the track colour over a 12 % fill, points as dots, Off lanes grey. */
+  private drawAuto(c: Canvas, a: AutoDraw, r: Row, scene: Scene, view: View) {
+    const ck = this.ck, p = this.paint, w = view.width;
+    const { top, bottom } = autoBox(r);
+    p.setStyle(ck.PaintStyle.Fill);
+    if (a.range) {
+      p.setColor(hex(ck, scene.accent, 0.22));
+      c.drawRect(ck.LTRBRect(this.x(view, a.range.s), r.y, this.x(view, a.range.e), r.y + r.h - 1), p);
+    }
+    // A lane with no points draws the control's own value, flat.
+    const pts = a.pts.length ? a.pts : [{ id: "", tick: 0, f: a.base }];
+    const color = a.rec ? C.red : a.read ? a.color : C.tickBar;
+    const alpha = (a.read ? 1 : 0.6) * (a.pts.length ? 1 : 0.5);
+    const y = (f: number) => bottom - f * (bottom - top);
+    // Only the points in view, and one either side so the line reaches the edges.
+    const t0 = view.scrollTick, t1 = view.scrollTick + w / view.pxPerTick;
+    let i0 = pts.findIndex((q) => q.tick >= t0);
+    if (i0 < 0) i0 = pts.length - 1; else i0 = Math.max(0, i0 - 1);
+    let i1 = pts.findIndex((q) => q.tick > t1);
+    i1 = i1 < 0 ? pts.length - 1 : i1;
+    const xy = pts.slice(i0, i1 + 1).map((q) => ({ id: q.id, x: this.x(view, q.tick), y: y(q.f) }));
+    const line = new ck.PathBuilder();
+    line.moveTo(Math.min(0, xy[0].x), xy[0].y);
+    for (const q of xy) line.lineTo(q.x, q.y);
+    line.lineTo(Math.max(w, xy[xy.length - 1].x), xy[xy.length - 1].y);
+    const stroke = line.detachAndDelete();
+    const fillB = new ck.PathBuilder();
+    fillB.moveTo(Math.min(0, xy[0].x), bottom);
+    fillB.lineTo(Math.min(0, xy[0].x), xy[0].y);
+    for (const q of xy) fillB.lineTo(q.x, q.y);
+    fillB.lineTo(Math.max(w, xy[xy.length - 1].x), xy[xy.length - 1].y);
+    fillB.lineTo(Math.max(w, xy[xy.length - 1].x), bottom);
+    fillB.close();
+    const fill = fillB.detachAndDelete();
+    p.setColor(hex(ck, color, 0.12 * alpha));
+    c.drawPath(fill, p);
+    p.setStyle(ck.PaintStyle.Stroke);
+    p.setStrokeWidth(1.5);
+    p.setColor(hex(ck, color, alpha));
+    c.drawPath(stroke, p);
+    stroke.delete();
+    fill.delete();
+    // Points: dots, selected ones white with an accent ring; hidden when they would crowd each other.
+    if (xy.length < w / 4) {
+      for (const q of xy) {
+        if (!q.id || q.x < -4 || q.x > w + 4) continue;
+        const sel = a.sel.has(q.id), hov = a.hover === q.id;
+        p.setStyle(ck.PaintStyle.Fill);
+        p.setColor(hex(ck, sel ? C.white : color, alpha));
+        c.drawCircle(q.x, q.y, hov ? 4.5 : 3.5, p);
+        if (sel) {
+          p.setStyle(ck.PaintStyle.Stroke);
+          p.setStrokeWidth(1.5);
+          p.setColor(hex(ck, scene.accent));
+          c.drawCircle(q.x, q.y, 4.5, p);
+        }
+      }
+    }
+    p.setStyle(ck.PaintStyle.Fill);
   }
 
   /** A clip gain line with points (Clip View edits it): a thin line from -36 to +12 dB, as Clip View draws it, with dots on the points. */

@@ -380,6 +380,24 @@ EMSCRIPTEN_KEEPALIVE void daw_project_out(int i, int to) {
 EMSCRIPTEN_KEEPALIVE void daw_project_master(float gain) {
     if (gBuilding) gBuilding->master = gain;
 }
+// Automation (automation.md AUT-30): a lane of n points at timeline frames
+// `at`; a volume lane's values are fader positions, a pan lane's -1..1.
+// kind 0 is track i's volume, 1 its pan; track -1 is the master's volume.
+EMSCRIPTEN_KEEPALIVE void daw_project_auto(int i, int kind, const double* at, const float* v, int n) {
+    if (!gBuilding || n <= 0 || i >= int(gBuilding->tracks.size())) return;
+    daw::AutoLane lane;
+    lane.at.reserve(std::size_t(n));
+    lane.v.reserve(std::size_t(n));
+    for (int k = 0; k < n; ++k) {
+        lane.at.push_back(int64_t(at[k]));
+        lane.v.push_back(v[k]);
+    }
+    const int idx = int(gBuilding->lanes.size());
+    gBuilding->lanes.push_back(std::move(lane));
+    if (i < 0) gBuilding->masterLane = idx;
+    else if (kind == 0) gBuilding->tracks[std::size_t(i)].volLane = idx;
+    else gBuilding->tracks[std::size_t(i)].panLane = idx;
+}
 // The master's plug-ins: bridge link k (daw/bridge.h), -1 for none.
 EMSCRIPTEN_KEEPALIVE void daw_project_master_link(int k) {
     if (gBuilding) gBuilding->masterLink = k;

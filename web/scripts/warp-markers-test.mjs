@@ -15,11 +15,13 @@ const strip = async (name, out, edit = (c) => c) => {
   return tmp;
 };
 const local = (c) => c.replace(/"loro-crdt\/web"/g, '"loro-crdt"').replace(/"\.\/peer"/g, '"./.wm-test-peer.mjs"')
-  .replace(/"\.\/warpmap"/g, '"./.wm-test-warpmap.mjs"').replace(/"\.\.\/warpmap"/g, '"./.wm-test-warpmap.mjs"');
+  .replace(/"\.\/warpmap"/g, '"./.wm-test-warpmap.mjs"').replace(/"\.\.\/warpmap"/g, '"./.wm-test-warpmap.mjs"')
+  .replace(/"\.\/values"/g, '"./.wm-test-values.mjs"');
 const tmps = [
   await strip("peer.ts", "./.wm-test-peer.mjs"),
   await strip("warpmap.ts", "./.wm-test-warpmap.mjs"),
   await strip("model.ts", "./.wm-test-model.mjs", local),
+  await strip("values.ts", "./.wm-test-values.mjs"),
   // apply.ts: only liveWarp is used; its other imports are stubbed.
   await strip("dawproject/apply.ts", "./.wm-test-apply.mjs", (c) => local(c)
     .replace(/import \{[^}]*\} from "\.\.\/\.\.\/palette";/, "const TRACK = [];")
@@ -29,7 +31,7 @@ const tmps = [
 ];
 const { WarpMap, readMarkers } = await import(tmps[1].href);
 const { Model, PPQ } = await import(tmps[2].href);
-const { liveWarp } = await import(tmps[3].href);
+const { liveWarp } = await import(tmps[4].href);
 for (const t of tmps) rmSync(t);
 const { LoroDoc } = await import("loro-crdt");
 
