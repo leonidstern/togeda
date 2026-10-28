@@ -76,7 +76,7 @@ export type Scene = {
   ghosts: { row: number; s: number; e: number; color: string }[];
   accent: string;
   dropRow: number | null;
-  /** The selected track's row key: its lane is lit too, so S, U and Shift+Tab's target shows (I2). */
+  /** The selected track's row key: its lane is lit too, so S, M, U and Alt+Shift+D's target shows (I2). */
   selectedRow?: string | null;
   /** While moving or trimming (C3): a line at the edge that snaps and a tag with where it is. */
   guide: { tick: number; row: number; text: string } | null;

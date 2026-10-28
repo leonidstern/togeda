@@ -1,7 +1,7 @@
 // The info bar along the window's bottom edge (Live's Info View, Leo
 // 2026-10-27): on the left what the pointer is over or the drag in progress,
 // in full words; on the right sync, audio and Togeda Bridge state, then the
-// Arrangement | Session switch (Tab). "?" hides
+// Arrangement | Session switch (Cmd+=). "?" hides
 // the left side's hover words.
 
 import { useEffect } from "react";

@@ -1,20 +1,28 @@
 # Keyboard shortcuts
 
 Every shortcut in Togeda, by area. Press **Cmd+/** in a project to see this
-list in the app. On Windows, read **Ctrl** for **Cmd** and **Alt** for
-**Option**.
+list in the app, written for your computer. On Windows, read **Ctrl** for
+**Cmd** and **Alt** for **Option**. **Control** means the Control key on a Mac,
+which is its own key, as in Pro Tools.
+
+Togeda's keys follow **Pro Tools** first: Tab to the next hit, **Cmd+=**
+between the timeline and the mixer, **Cmd+]** and **Cmd+[** to zoom, and the
+keypad as Pro Tools' Transport keypad. Where Pro Tools has no key, or the
+browser keeps it (Cmd+H, Cmd+T, Cmd+Shift+N), Togeda uses **Live**'s.
 
 ## Transport
 
 | Action | Keys |
 |---|---|
-| Play / Stop | Space |
+| Play / Stop | Space or Keypad 0 |
 | Go to Start | Return or Home, or click Stop twice |
-| Back One Bar | , |
-| Forward One Bar | . |
+| Go to End | Option+Return or End (Windows: Ctrl+Enter or End) |
+| Back One Bar | , or Keypad 1 |
+| Forward One Bar | . or Keypad 2 |
 | Go to Section 1 to 9 | 1 to 9 |
-| Loop Selection / Loop On or Off | L |
-| Go to Timecode (with a picture track) | Option+G |
+| Add Section at Playhead | Keypad Enter |
+| Loop Selection / Loop On or Off | Cmd+Shift+L, L or Keypad 4 |
+| Go to Timecode (with a picture track) | Option+G or / |
 | Back or Forward One Frame, or move selected clips one frame (with a picture track) | Shift+, Shift+. |
 
 ## Edit
@@ -22,22 +30,26 @@ list in the app. On Windows, read **Ctrl** for **Cmd** and **Alt** for
 | Action | Keys |
 |---|---|
 | Undo | Cmd+Z |
-| Redo | Cmd+Shift+Z |
+| Redo | Cmd+Shift+Z (Windows: also Ctrl+Y) |
 | Cut, Copy, Paste at Playhead | Cmd+X, Cmd+C, Cmd+V |
 | Duplicate | Cmd+D |
-| Split at Playhead or Selection Edges | Cmd+E |
-| Heal (join split pieces) | Cmd+J |
-| Crossfade the edits in the selection or range | Cmd+F |
+| Split at Playhead or Selection Edges (Separate) | Cmd+E |
+| Heal (join split pieces) | Cmd+J (Windows: also Ctrl+H) |
+| Crossfade the edits in the selection or range | Cmd+F, F or Cmd+Option+F |
+| Fade In from the clip's start to the playhead | D |
+| Fade Out from the playhead to the clip's end | G |
+| Remove Crossfades | Cmd+Option+Delete |
+| Clip Gain Up or Down 1 dB | Control+Shift+↑ / ↓ (Windows: Ctrl+Shift+↑ / ↓) |
 | Delete Time (whole song) | Cmd+Shift+Delete |
-| Insert Silence (whole song) | Cmd+I |
+| Insert Silence (whole song) | Cmd+Shift+E or Cmd+I |
 | Render with Plug-in… | Option+R |
-| Delete (clips, automation points, or selected plug-ins) | Delete |
+| Delete (clips, automation points, or selected plug-ins) | Delete or Cmd+B |
 | Select All Clips | Cmd+A |
 | Deselect | Esc |
-| Move Left or Right by Grid | ← → |
+| Move Left or Right by Grid | ← → or Keypad − + |
 | Spot Clip to Timecode | Option+P |
-| Go to Next or Previous Hit | Option+→ / Option+← |
-| Select to Next or Previous Hit | Shift+Option+→ / Shift+Option+← |
+| Go to Next or Previous Hit | Tab / Option+Tab, or Option+→ / Option+← (Windows: Tab / Alt+←) |
+| Select to Next or Previous Hit | Shift+Tab / Shift+Option+Tab, or Shift+Option+→ / Shift+Option+← |
 
 ## Tracks
 
@@ -46,7 +58,8 @@ list in the app. On Windows, read **Ctrl** for **Cmd** and **Alt** for
 | New Audio Track | Cmd+Option+T |
 | New Return Track | Cmd+Option+R |
 | Select Track Above or Below | ↑ ↓ |
-| Solo Selected Track | S |
+| Solo Selected Track | Shift+S or S |
+| Mute Selected Track | Shift+M, M or 0 |
 | Show or Hide Takes | U |
 | Group Plug-ins into a rack | Cmd+G |
 | Ungroup Plug-ins | Cmd+Shift+G |
@@ -55,23 +68,30 @@ list in the app. On Windows, read **Ctrl** for **Cmd** and **Alt** for
 
 | Action | Keys |
 |---|---|
-| Arrangement or Session View | Tab |
-| Clip View or Track View | Shift+Tab |
+| Arrangement or Session View (the mixer) | Cmd+= |
+| Clip View or Track View | Option+Shift+D |
 | Show or Hide Detail View | Option+D |
 | MIDI Map Mode | Option+M |
 | Show or Hide Automation | A |
-| Show or Hide Picture Window | Option+V |
-| Zoom In / Out | Cmd+= / Cmd+-, or = / - |
-| Zoom to Selection, Zoom Back | Z, X |
-| Fit Song in Window | W |
+| Show or Hide Picture Window | Cmd+9 or Option+V |
+| Zoom In / Out | Cmd+] / Cmd+[, or = / - |
+| Zoom to Selection | Control+Cmd+] or Z (Windows: Z) |
+| Zoom Back | X |
+| Zoom Toggle (Mac) | Control+E |
+| Fit Song in Window | Control+Cmd+[ or W (Windows: W) |
+| Fit Tracks in Window | H |
 | Taller / Shorter Tracks | Option+= / Option+- |
 | Narrow Grid / Widen Grid | Option+1 / Option+2 |
 | Snap On or Off | Option+4 |
-| Export… | Cmd+Shift+E |
+| Export… | Cmd+Option+B |
 | Add Comment | C |
 | Version History | Option+H |
 | Show or Hide Info Bar Help | ? |
 | Keyboard Shortcuts | Cmd+/ |
+
+In the Session View, the arrows move between slots, **Return** launches the
+selected slot or scene, **Delete** removes the selected clips and **Esc**
+deselects.
 
 ## Mouse
 

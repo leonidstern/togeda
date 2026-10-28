@@ -1,7 +1,9 @@
 // Key combos for the arrangement's commands (PUX section 14): one string per
 // combo, such as "Mod+E", "Alt+1" or "Shift+ArrowLeft". Mod is Cmd on a Mac
-// and Ctrl elsewhere. Letters and digits match by physical key, so Alt+1
-// still matches on a Mac, where it types "¡".
+// and Ctrl elsewhere; Ctl is the Mac's Control key, its own key as in Pro
+// Tools (Ctl+E zooms, it doesn't split). Letters and digits match by physical
+// key, so Alt+1 still matches on a Mac, where it types "¡". The keypad has
+// its own names (Num0, NumEnter, NumAdd), as in Pro Tools' Transport mode.
 
 export const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
 
@@ -19,22 +21,25 @@ export type Command = {
 };
 
 const CODES: Record<string, string[]> = {
-  Delete: ["Delete", "Backspace"], Return: ["Enter", "NumpadEnter"], Space: ["Space"],
-  ",": ["Comma"], ".": ["Period"], "/": ["Slash"], "=": ["Equal", "NumpadAdd"], "-": ["Minus", "NumpadSubtract"],
+  Delete: ["Delete", "Backspace"], Return: ["Enter"], Space: ["Space"],
+  ",": ["Comma"], ".": ["Period"], "/": ["Slash"], "=": ["Equal"], "-": ["Minus"], "[": ["BracketLeft"], "]": ["BracketRight"],
+  NumEnter: ["NumpadEnter"], NumAdd: ["NumpadAdd"], NumSub: ["NumpadSubtract"],
 };
 
 function code(key: string): string[] {
   if (CODES[key]) return CODES[key];
   if (/^[A-Z]$/.test(key)) return [`Key${key}`];
   if (/^[0-9]$/.test(key)) return [`Digit${key}`];
+  if (/^Num[0-9]$/.test(key)) return [`Numpad${key[3]}`];
   return [key]; // Home, Escape, ArrowLeft, F9 ...
 }
 
 export function matches(ev: KeyboardEvent, combo: string): boolean {
   const parts = combo.split("+");
   const key = parts.pop() || "+";
-  const mod = parts.includes("Mod"), alt = parts.includes("Alt"), shift = parts.includes("Shift");
-  if ((ev.metaKey || ev.ctrlKey) !== mod || ev.altKey !== alt) return false;
+  const mod = parts.includes("Mod"), ctl = parts.includes("Ctl"), alt = parts.includes("Alt"), shift = parts.includes("Shift");
+  if (isMac ? ev.metaKey !== mod || ev.ctrlKey !== ctl : ev.ctrlKey !== mod || ev.metaKey || ctl) return false;
+  if (ev.altKey !== alt) return false;
   if (key === "?") return ev.key === "?"; // wherever the layout puts it
   if (ev.shiftKey !== shift && key !== "=") return false; // Cmd+= and Cmd++ are one key
   return code(key).includes(ev.code);
@@ -42,7 +47,7 @@ export function matches(ev: KeyboardEvent, combo: string): boolean {
 
 const NAMES: Record<string, string> = {
   ArrowLeft: "←", ArrowRight: "→", ArrowUp: "↑", ArrowDown: "↓", Delete: isMac ? "⌫" : "Delete",
-  Return: isMac ? "↩" : "Enter", Escape: "Esc", Space: "Space", "=": isMac ? "+" : "Plus",
+  Return: isMac ? "↩" : "Enter", Escape: "Esc", Space: "Space", NumEnter: "Keypad Enter", NumAdd: "Keypad +", NumSub: "Keypad −",
 };
 
 /** The modifier's name in prose: "Option-drag" on a Mac, "Alt-drag" elsewhere. */
@@ -54,8 +59,8 @@ export const RIGHT_CLICK = isMac ? "Control-click" : "right-click";
 export function keyLabel(combo: string): string {
   const parts = combo.split("+");
   const key = parts.pop() || "+";
-  const name = NAMES[key] ?? key;
-  if (isMac) return `${parts.includes("Alt") ? "⌥" : ""}${parts.includes("Shift") ? "⇧" : ""}${parts.includes("Mod") ? "⌘" : ""}${name}`;
+  const name = NAMES[key] ?? (/^Num[0-9]$/.test(key) ? `Keypad ${key[3]}` : key);
+  if (isMac) return `${parts.includes("Ctl") ? "⌃" : ""}${parts.includes("Alt") ? "⌥" : ""}${parts.includes("Shift") ? "⇧" : ""}${parts.includes("Mod") ? "⌘" : ""}${name}`;
   // Windows order: Ctrl, Alt, Shift, then the key.
   return [parts.includes("Mod") && "Ctrl", parts.includes("Alt") && "Alt", parts.includes("Shift") && "Shift", name].filter(Boolean).join("+");
 }

@@ -949,7 +949,7 @@ function setTrackHeight(id: string | null, h: number, commit: boolean) {
   invalidate();
   if (commit) saveHeights();
 }
-/** Arrangement or Session View (Tab, PUX-220): this browser's, kept per project. */
+/** Arrangement or Session View (Cmd+=, PUX-220): this browser's, kept per project. */
 function setView(v: LocalState["view"]) {
   if (st.view === v) return;
   st.view = v;
@@ -1862,8 +1862,8 @@ function split() {
   select(rangeClips(r).filter((c) => c.span.s >= r.s).map((c) => c.id), r);
 }
 /**
- * Option+→ and Option+←: the playhead to the next or previous hit in the
- * audio, or clip edge (Pro Tools' Tab to Transients), on the range's tracks
+ * Tab and Option+Tab (also Option+→ and Option+←): the playhead to the next
+ * or previous hit in the audio, or clip edge (Pro Tools' Tab to Transients), on the range's tracks
  * or the selected track. With Shift the range grows or shrinks to it.
  */
 function toTransient(dir: 1 | -1, extend: boolean) {
@@ -1947,6 +1947,7 @@ function crossfade() {
     const f = fadesOf(b, media.get(b.blob!)?.frames);
     out.push({ id: b.id, fades: [Math.max(0, model.ticksToSrc(b, post)), f[1], "eqp", f[3]], xf: -model.ticksToSrc(b, -pre) });
   }
+  if (!out.length && r && fadeRange(r)) return;
   if (!out.length) {
     toast(r ? "No clips meet in the selection: a crossfade goes where one clip ends and the next starts." : "Select clips that sit end to end, or a range across the edit, to crossfade them.");
     return;
@@ -1963,6 +1964,60 @@ function removeCrossfades() {
   if (!out.length) { toast("No crossfades here."); return; }
   model.setFades(out);
   toast(`Removed ${out.length === 1 ? "1 crossfade" : `${out.length} crossfades`}.`);
+}
+/** F on a range with no edit in it (Pro Tools' Crossfade With No Dialog): clips that start in it fade in to its end, clips that end in it fade out from its start. */
+function fadeRange(r: NonNullable<LocalState["range"]>): boolean {
+  const out: Parameters<Model["setFades"]>[0] = [];
+  for (const c of model.clips()) {
+    if (c.lane || !c.blob || !r.tracks.includes(c.span.t)) continue;
+    const s = c.span.s, e = s + model.lengthTicks(c), f = fadesOf(c, media.get(c.blob)?.frames);
+    let fin = f[0], fout = f[1];
+    if (s >= r.s && s < r.e) fin = model.ticksToSrc(c, Math.min(r.e, e) - s);
+    if (e > r.s && e <= r.e) fout = c.span.n - model.ticksToSrc(c, Math.max(r.s, s) - s);
+    if (fin === f[0] && fout === f[1]) continue;
+    if (fin + fout > c.span.n) { if (fin !== f[0]) fin = c.span.n - fout; else fout = c.span.n - fin; }
+    out.push({ id: c.id, fades: [Math.max(0, fin), Math.max(0, fout), f[2], f[3]], xf: c.xf });
+  }
+  if (!out.length) return false;
+  model.setFades(out);
+  toast(`Faded ${out.length === 1 ? "1 clip" : `${out.length} clips`} in the range. ${keyLabel("Mod+Z")} takes ${out.length === 1 ? "it" : "them"} off.`);
+  return true;
+}
+/**
+ * D and G (Pro Tools' Fade from Start and Fade to End): a fade in from each
+ * clip's start up to the playhead (with a range, its end), or a fade out from
+ * the playhead (the range's start) to the clip's end. On the selected clips,
+ * else the clips there on the range's or the selected track.
+ */
+function fadeTo(dir: "in" | "out") {
+  if (!canEdit()) return;
+  const r = st.range, at = r ? (dir === "in" ? r.e : r.s) : playheadTick();
+  const sel = new Set(clipIds()), tracks = r ? r.tracks : st.selectedTrack ? [st.selectedTrack] : [];
+  const out: Parameters<Model["setFades"]>[0] = [];
+  for (const c of model.clips()) {
+    if (c.lane || !c.blob || !(sel.size && !r ? sel.has(c.id) : tracks.includes(c.span.t))) continue;
+    if (at <= c.span.s || at >= c.span.s + model.lengthTicks(c)) continue;
+    const f = fadesOf(c, media.get(c.blob)?.frames), into = model.ticksToSrc(c, at - c.span.s);
+    const fades: Fades = dir === "in" ? [Math.min(into, c.span.n - f[1]), f[1], f[2], f[3]] : [f[0], Math.min(c.span.n - into, c.span.n - f[0]), f[2], f[3]];
+    out.push({ id: c.id, fades, xf: c.xf });
+  }
+  if (!out.length) {
+    toast(`Put the playhead inside a clip on the selected track first: ${dir === "in" ? "D fades in from the clip's start to there" : "G fades out from there to the clip's end"}.`);
+    return;
+  }
+  model.setFades(out);
+  toast(`Faded ${out.length === 1 ? "1 clip" : `${out.length} clips`} ${dir}. ${keyLabel("Mod+Z")} takes ${out.length === 1 ? "it" : "them"} off.`);
+}
+/** Pro Tools' clip gain nudge (Control+Shift+↑ and ↓): the selected clips 1 dB up or down. */
+function clipGainStep(db: number) {
+  const ids = new Set(st.range ? rangeClips(st.range).map((c) => c.id) : clipIds());
+  if (!ids.size) { toast("Select clips first: the clip gain of each goes up or down 1 dB."); return; }
+  if (!canEdit()) return;
+  const cs = model.clips().filter((c) => ids.has(c.id));
+  sync.undo.groupStart();
+  try { for (const c of cs) model.setClip(c.id, { gainDb: Math.round(Math.max(-70, Math.min(24, c.gainDb + db)) * 10) / 10 }); } finally { sync.undo.groupEnd(); }
+  const g = Math.max(-70, Math.min(24, cs[0].gainDb + db));
+  toast(`Clip gain ${g > 0 ? "+" : g < 0 ? "−" : ""}${Math.abs(g).toFixed(1)} dB${cs.length > 1 ? ` on the first of ${cs.length} clips` : ""}.`);
 }
 /** Cmd+J: Heal, joins pieces of one clip that sit end to end again (Pro Tools' Heal Separation). */
 function heal() {
@@ -2048,6 +2103,16 @@ function zoomToSelection() {
 }
 function zoomOut() { if (zoomBack) { Object.assign(st, zoomBack); zoomBack = null; invalidate(false); } }
 function fitSong() { zoomTo(0, Math.max(model.songEndTick(), 4 * model.ticksPerBar())); }
+/** Pro Tools' Zoom Toggle (Control+E on a Mac): to the selection, and back. */
+function zoomToggle() { if (zoomBack) zoomOut(); else zoomToSelection(); }
+/** H (Live's Optimize Arrangement Height): the tracks share the window's height. */
+function fitTracks() {
+  scene = buildScene();
+  const tracks = rows.filter((r) => r.kind === "track"), used = tracks.reduce((a, r) => a + r.h, 0);
+  const other = (rows.length ? rows[rows.length - 1].y + rows[rows.length - 1].h : 0) - used;
+  if (used > 0) zoomTracks((size.h - RULER_H - other) / used);
+  scrollYTo(0);
+}
 function stepSnap(dir: number) {
   const i = SNAPS.indexOf(st.snap === "off" ? lastSnap : st.snap);
   st.snap = SNAPS[Math.max(0, Math.min(SNAPS.length - 1, (i < 0 ? 4 : i) + dir))];
@@ -2122,12 +2187,16 @@ const hasClips = () => clipIds().length > 0;
 const hasSel = () => hasClips() || !!st.range;
 
 commands.push(
-  { id: "play", label: "Play / Stop", group: "Transport", keys: ["Space"], run: transport, viewer: true },
+  // Pro Tools first (Leo 2026-10-28), Live where Pro Tools has no key or the
+  // browser keeps it. The keypad is Pro Tools' Transport mode.
+  { id: "play", label: "Play / Stop", group: "Transport", keys: ["Space", "Num0"], run: transport, viewer: true },
   { id: "start", label: "Go to Start", group: "Transport", keys: ["Return", "Home"], run: () => locate(0), viewer: true },
-  { id: "back", label: "Back One Bar", group: "Transport", keys: [","], run: () => jumpBars(-1), viewer: true },
-  { id: "forward", label: "Forward One Bar", group: "Transport", keys: ["."], run: () => jumpBars(1), viewer: true },
+  { id: "end", label: "Go to End", group: "Transport", keys: [isMac ? "Alt+Return" : "Mod+Return", "End"], run: () => locate(model.songEndTick()), viewer: true },
+  { id: "back", label: "Back One Bar", group: "Transport", keys: [",", "Num1"], run: () => jumpBars(-1), viewer: true },
+  { id: "forward", label: "Forward One Bar", group: "Transport", keys: [".", "Num2"], run: () => jumpBars(1), viewer: true },
   ...(RECORDING ? [{ id: "record", label: "Record", group: "Transport", keys: ["R", "F9"], run: () => ctx.act.record() } as Command] : []),
-  { id: "loop", label: "Loop Selection / Loop On or Off", group: "Transport", keys: ["L"], run: loopSelection, viewer: true },
+  { id: "loop", label: "Loop Selection / Loop On or Off", group: "Transport", keys: ["Mod+Shift+L", "L", "Num4"], run: loopSelection, viewer: true },
+  { id: "add-section", label: "Add Section at Playhead", group: "Transport", keys: ["NumEnter"], run: () => addSection(playheadTick()) },
   // Pro Tools' memory locations: the number keys jump to the sections, numbered on the ruler.
   { id: "go-section", label: "Go to Section 1 to 9", group: "Transport", keys: ["1", "2", "3", "4", "5", "6", "7", "8", "9"], keyText: "1 to 9",
     run: () => { const m = model.markers()[Number(lastKey.slice(-1)) - 1]; if (m) locate(m.tick); }, viewer: true },
@@ -2138,26 +2207,32 @@ commands.push(
   { id: "bypass-all", label: "Bypass All Plug-ins (only you hear it)", group: "Transport", keys: [], run: () => ctx.act.toggleBypass(), viewer: true },
 
   { id: "undo", label: "Undo", group: "Edit", keys: ["Mod+Z"], run: () => undoRedo("Undo") },
-  { id: "redo", label: "Redo", group: "Edit", keys: ["Mod+Shift+Z"], run: () => undoRedo("Redo") },
+  { id: "redo", label: "Redo", group: "Edit", keys: isMac ? ["Mod+Shift+Z"] : ["Mod+Shift+Z", "Mod+Y"], run: () => undoRedo("Redo") },
   { id: "cut", label: "Cut", group: "Edit", keys: ["Mod+X"], run: () => { copySelection(); deleteSelection(); }, enabled: hasSel },
   { id: "copy", label: "Copy", group: "Edit", keys: ["Mod+C"], run: copySelection, enabled: hasSel, viewer: true },
   { id: "paste", label: "Paste at Playhead", group: "Edit", keys: ["Mod+V"], run: () => paste(), enabled: () => clipboard.length > 0 },
   { id: "duplicate", label: "Duplicate", group: "Edit", keys: ["Mod+D"], run: () => (st.range ? duplicateRange() : select(model.duplicate(clipIds()))), enabled: hasSel },
   { id: "split", label: "Split at Playhead or Selection Edges", group: "Edit", keys: ["Mod+E"], run: split, enabled: hasSel },
-  { id: "heal", label: "Heal", group: "Edit", keys: ["Mod+J"], run: heal, enabled: hasSel },
-  { id: "crossfade", label: "Crossfade", group: "Edit", keys: ["Mod+F"], run: crossfade, enabled: hasSel },
-  { id: "remove-crossfade", label: "Remove Crossfades", group: "Edit", keys: [], run: removeCrossfades, enabled: hasSel },
+  // Pro Tools' Cmd+H hides the browser on a Mac.
+  { id: "heal", label: "Heal", group: "Edit", keys: isMac ? ["Mod+J"] : ["Mod+H", "Mod+J"], run: heal, enabled: hasSel },
+  { id: "crossfade", label: "Crossfade", group: "Edit", keys: ["Mod+F", "F", "Mod+Alt+F"], run: crossfade, enabled: hasSel },
+  { id: "fade-in", label: "Fade In to Playhead", group: "Edit", keys: ["D"], run: () => fadeTo("in") },
+  { id: "fade-out", label: "Fade Out from Playhead", group: "Edit", keys: ["G"], run: () => fadeTo("out") },
+  { id: "remove-crossfade", label: "Remove Crossfades", group: "Edit", keys: ["Mod+Alt+Delete"], run: removeCrossfades, enabled: hasSel },
+  { id: "gain-up", label: "Clip Gain Up 1 dB", group: "Edit", keys: [isMac ? "Ctl+Shift+ArrowUp" : "Mod+Shift+ArrowUp"], run: () => clipGainStep(1) },
+  { id: "gain-down", label: "Clip Gain Down 1 dB", group: "Edit", keys: [isMac ? "Ctl+Shift+ArrowDown" : "Mod+Shift+ArrowDown"], run: () => clipGainStep(-1) },
   { id: "delete-time", label: "Delete Time", group: "Edit", keys: ["Mod+Shift+Delete"], run: () => shiftTime(true), enabled: () => !!st.range },
-  { id: "insert-time", label: "Insert Silence", group: "Edit", keys: ["Mod+I"], run: () => shiftTime(false), enabled: () => !!st.range },
-  { id: "delete", label: "Delete", group: "Edit", keys: ["Delete"], run: deleteSelection, enabled: () => autoEdit.hasSelection() || hasSel() || (!!fxTrack() && st.fxSel.length > 0) },
+  { id: "insert-time", label: "Insert Silence", group: "Edit", keys: ["Mod+Shift+E", "Mod+I"], run: () => shiftTime(false), enabled: () => !!st.range },
+  { id: "delete", label: "Delete", group: "Edit", keys: ["Delete", "Mod+B"], run: deleteSelection, enabled: () => autoEdit.hasSelection() || hasSel() || (!!fxTrack() && st.fxSel.length > 0) },
   { id: "select-all", label: "Select All Clips", group: "Edit", keys: ["Mod+A"], run: () => { scene = buildScene(); select(scene.clips.filter((c) => c.editable).map((c) => c.key)); }, viewer: true }, // fresh: a split just before has new clips
   { id: "deselect", label: "Deselect", group: "Edit", keys: ["Escape"], run: () => { autoEdit.clearSel(); select([]); }, viewer: true },
-  { id: "hit-next", label: "Go to Next Hit", group: "Edit", keys: ["Alt+ArrowRight"], run: () => toTransient(1, false), viewer: true },
-  { id: "hit-prev", label: "Go to Previous Hit", group: "Edit", keys: ["Alt+ArrowLeft"], run: () => toTransient(-1, false), viewer: true },
-  { id: "hit-extend", label: "Select to Next Hit", group: "Edit", keys: ["Shift+Alt+ArrowRight"], run: () => toTransient(1, true), viewer: true },
-  { id: "hit-extend-back", label: "Select to Previous Hit", group: "Edit", keys: ["Shift+Alt+ArrowLeft"], run: () => toTransient(-1, true), viewer: true },
-  { id: "nudge-left", label: "Move Left by Grid", group: "Edit", keys: ["ArrowLeft"], run: () => nudge(-1), viewer: true },
-  { id: "nudge-right", label: "Move Right by Grid", group: "Edit", keys: ["ArrowRight"], run: () => nudge(1), viewer: true },
+  // Pro Tools' Tab to Transient. Its previous-hit key on Windows (Ctrl+Tab) is the browser's.
+  { id: "hit-next", label: "Go to Next Hit", group: "Edit", keys: ["Tab", "Alt+ArrowRight"], run: () => toTransient(1, false), viewer: true },
+  { id: "hit-prev", label: "Go to Previous Hit", group: "Edit", keys: isMac ? ["Alt+Tab", "Alt+ArrowLeft"] : ["Alt+ArrowLeft"], run: () => toTransient(-1, false), viewer: true },
+  { id: "hit-extend", label: "Select to Next Hit", group: "Edit", keys: ["Shift+Tab", "Shift+Alt+ArrowRight"], run: () => toTransient(1, true), viewer: true },
+  { id: "hit-extend-back", label: "Select to Previous Hit", group: "Edit", keys: isMac ? ["Shift+Alt+Tab", "Shift+Alt+ArrowLeft"] : ["Shift+Alt+ArrowLeft"], run: () => toTransient(-1, true), viewer: true },
+  { id: "nudge-left", label: "Move Left by Grid", group: "Edit", keys: ["ArrowLeft", "NumSub"], run: () => nudge(-1), viewer: true },
+  { id: "nudge-right", label: "Move Right by Grid", group: "Edit", keys: ["ArrowRight", "NumAdd"], run: () => nudge(1), viewer: true },
   { id: "nudge-frame-left", label: "Move Left One Frame", group: "Edit", keys: ["Shift+,"], run: () => picEdit.nudgeFrame(-1), enabled: () => !!model.video(), viewer: true },
   { id: "nudge-frame-right", label: "Move Right One Frame", group: "Edit", keys: ["Shift+."], run: () => picEdit.nudgeFrame(1), enabled: () => !!model.video(), viewer: true },
   { id: "spot", label: "Spot Clip to Timecode…", group: "Edit", keys: ["Alt+P"], run: () => picEdit.openSpot(), enabled: () => !!model.video() },
@@ -2173,24 +2248,28 @@ commands.push(
   { id: "midi-map", label: "MIDI Map Mode", group: "View", keys: ["Alt+M"], run: () => midi.setMapping(!midi.mapping), viewer: true },
   { id: "track-up", label: "Select Track Above", group: "Tracks", keys: ["ArrowUp"], run: () => selectTrackBy(-1), viewer: true },
   { id: "track-down", label: "Select Track Below", group: "Tracks", keys: ["ArrowDown"], run: () => selectTrackBy(1), viewer: true },
-  { id: "solo", label: "Solo Selected Track", group: "Tracks", keys: ["S"], run: () => { const t = selected(); if (t) toggleSolo(t.id); }, viewer: true },
+  { id: "solo", label: "Solo Selected Track", group: "Tracks", keys: ["Shift+S", "S"], run: () => { const t = selected(); if (t) toggleSolo(t.id); }, viewer: true },
+  { id: "mute", label: "Mute Selected Track", group: "Tracks", keys: ["Shift+M", "M", "0"], run: () => { const t = selected(); if (t) toggleMute(t.id); } },
   { id: "fold", label: "Show or Hide Takes", group: "Tracks", keys: ["U"], run: () => { const t = selected(); if (t) ctx.act.fold(t.id); }, viewer: true },
-  { id: "view", label: "Arrangement or Session View", group: "View", keys: ["Tab"], run: () => setView(st.view === "session" ? "arrange" : "session"), viewer: true },
-  { id: "detail", label: "Clip View or Track View", group: "View", keys: ["Shift+Tab"], run: () => ctx.act.setDetail(st.fx ? "clip" : "track"), viewer: true },
+  // Pro Tools' Mix / Edit window key: the Session View is Togeda's mixer.
+  { id: "view", label: "Arrangement or Session View", group: "View", keys: ["Mod+="], run: () => setView(st.view === "session" ? "arrange" : "session"), viewer: true },
+  { id: "detail", label: "Clip View or Track View", group: "View", keys: ["Alt+Shift+D"], run: () => ctx.act.setDetail(st.fx ? "clip" : "track"), viewer: true },
   // Pro Tools' AudioSuite: a plug-in rendered onto the clip (ui/ProcessView.tsx).
   { id: "process", label: "Render with Plug-in…", group: "Edit", keys: ["Alt+R"], run: () => ctx.act.setDetail("process"), enabled: hasClips },
 
-  { id: "zoom-in", label: "Zoom In", group: "View", keys: ["Mod+=", "="], run: () => zoomAt(size.w / 2, 1.5), viewer: true },
-  { id: "zoom-out", label: "Zoom Out", group: "View", keys: ["Mod+-", "-"], run: () => zoomAt(size.w / 2, 1 / 1.5), viewer: true },
-  { id: "zoom-sel", label: "Zoom to Selection", group: "View", keys: ["Z"], run: zoomToSelection, viewer: true },
+  { id: "zoom-in", label: "Zoom In", group: "View", keys: ["Mod+]", "="], run: () => zoomAt(size.w / 2, 1.5), viewer: true },
+  { id: "zoom-out", label: "Zoom Out", group: "View", keys: ["Mod+[", "-", "Mod+-"], run: () => zoomAt(size.w / 2, 1 / 1.5), viewer: true },
+  { id: "zoom-sel", label: "Zoom to Selection", group: "View", keys: isMac ? ["Ctl+Mod+]", "Z"] : ["Z"], run: zoomToSelection, viewer: true },
   { id: "zoom-back", label: "Zoom Back", group: "View", keys: ["X"], run: zoomOut, viewer: true },
-  { id: "fit", label: "Fit Song in Window", group: "View", keys: ["W"], run: fitSong, viewer: true },
-  { id: "picture-window", label: "Show or Hide Picture Window", group: "View", keys: ["Alt+V"], run: () => picEdit.toggleWindow(), enabled: () => !!model.video(), viewer: true },
-  { id: "go-tc", label: "Go to Timecode…", group: "Transport", keys: ["Alt+G"], run: () => void picEdit.goTo(), enabled: () => !!model.video(), viewer: true },
+  ...(isMac ? [{ id: "zoom-toggle", label: "Zoom Toggle", group: "View", keys: ["Ctl+E"], run: zoomToggle, viewer: true } as Command] : []),
+  { id: "fit", label: "Fit Song in Window", group: "View", keys: isMac ? ["Ctl+Mod+[", "W"] : ["W"], run: fitSong, viewer: true },
+  { id: "fit-tracks", label: "Fit Tracks in Window", group: "View", keys: ["H"], run: fitTracks, viewer: true },
+  { id: "picture-window", label: "Show or Hide Picture Window", group: "View", keys: ["Mod+9", "Alt+V"], run: () => picEdit.toggleWindow(), enabled: () => !!model.video(), viewer: true },
+  { id: "go-tc", label: "Go to Timecode…", group: "Transport", keys: ["Alt+G", "/"], run: () => void picEdit.goTo(), enabled: () => !!model.video(), viewer: true },
   { id: "grid-narrow", label: "Narrow Grid", group: "View", keys: ["Alt+1"], run: () => stepSnap(1), viewer: true },
   { id: "grid-wide", label: "Widen Grid", group: "View", keys: ["Alt+2"], run: () => stepSnap(-1), viewer: true },
   { id: "snap", label: "Snap On or Off", group: "View", keys: ["Alt+4"], run: toggleSnap, viewer: true },
-  { id: "export", label: "Export…", group: "View", keys: ["Mod+Shift+E"], run: exportDialog, viewer: true },
+  { id: "export", label: "Export…", group: "View", keys: ["Mod+Alt+B"], run: exportDialog, viewer: true },
   { id: "info-help", label: "Show or Hide Info Bar Help", group: "View", keys: ["?"], run: info.toggleHelp, viewer: true },
   { id: "shortcuts", label: "Keyboard Shortcuts", group: "View", keys: ["Mod+/"], run: () => ctx.act.setShortcuts(!st.shortcuts), viewer: true },
 );
@@ -2261,25 +2340,33 @@ addEventListener("keyup", (ev) => {
 addEventListener("blur", () => { space = null; setCursor(); });
 
 // What only means something on the timeline; the Session View has its own keys (sessionKey).
-const ARRANGE_ONLY = new Set(["cut", "copy", "paste", "duplicate", "split", "heal", "crossfade", "delete-time", "insert-time", "delete", "select-all", "deselect", "nudge-left", "nudge-right", "nudge-frame-left", "nudge-frame-right", "spot", "hit-next", "hit-prev", "hit-extend", "hit-extend-back",
-  "track-up", "track-down", "taller", "shorter", "fold", "zoom-in", "zoom-out", "zoom-sel", "zoom-back", "fit", "grid-narrow", "grid-wide", "snap"]);
+const ARRANGE_ONLY = new Set(["cut", "copy", "paste", "duplicate", "split", "heal", "crossfade", "fade-in", "fade-out", "remove-crossfade", "gain-up", "gain-down", "delete-time", "insert-time", "delete", "select-all", "deselect",
+  "nudge-left", "nudge-right", "nudge-frame-left", "nudge-frame-right", "spot", "hit-next", "hit-prev", "hit-extend", "hit-extend-back", "track-up", "track-down", "taller", "shorter", "fold",
+  "zoom-in", "zoom-out", "zoom-sel", "zoom-back", "zoom-toggle", "fit", "fit-tracks", "grid-narrow", "grid-wide", "snap"]);
+const FOCUSABLE = "button, a, input, [tabindex], [role=button], [role=slider]";
 addEventListener("keydown", (ev) => {
   const t = ev.target as HTMLElement;
   if (keysTaken(t, ev) || (ev.key === "Enter" && t.closest("button, a, [role=button]"))) return;
   if ((ev.metaKey || ev.ctrlKey) && ev.code === "KeyS") { ev.preventDefault(); return; } // PUX-2: no save, always saved
+  // Esc leaves comment mode, and only that: the selection stays.
+  if (ev.code === "Escape" && collab?.commentMode) { ev.preventDefault(); collab.setCommentMode(false); return; }
   if (st.view === "session" && !t.closest("[role=slider], [role=separator]") && !dragging()
     && sessionKey(ev, ctx.session, st, model.tracks().map((x) => x.id))) { ev.preventDefault(); return; }
-  const c = commands.find((x) => x.id !== "play" && x.keys.some((k) => matches(ev, k)));
-  if (!c) return;
+  const c = commands.find((x) => (x.id !== "play" || ev.code !== "Space") && x.keys.some((k) => matches(ev, k)));
+  const plain = !ev.metaKey && !ev.ctrlKey && !ev.altKey;
+  if (!c) { if (plain && (ev.code === "Quote" || ev.code === "Slash")) ev.preventDefault(); return; } // Firefox's Quick Find
   lastKey = ev.code;
-  // Tab switches views from anywhere but a control someone tabbed to: there it moves the focus on.
-  if (c.id === "view" && t !== document.body && t.matches("button, a, input, [tabindex], [role=button], [role=slider]")) return;
-  if (st.view === "session" && ARRANGE_ONLY.has(c.id)) return;
-  if (dragging()) { ev.preventDefault(); return; } // no undo or edits in the middle of a drag (N4)
-  if (["duplicate", "split", "heal", "crossfade", "delete-time", "insert-time"].includes(c.id)) ev.preventDefault(); // the browser's bookmark and find keys, even with nothing selected
-  if ((!c.viewer && !canEdit()) || (c.enabled && !c.enabled())) return;
+  // Tab goes to the next hit from anywhere but a control someone tabbed to: there it moves the focus on.
+  const tab = ev.code === "Tab";
+  if (tab && t !== document.body && t.matches(FOCUSABLE)) return;
   if ((c.id === "copy" || c.id === "cut") && getSelection()?.toString()) return; // copying text from a panel
+  // Every key that is Togeda's stays Togeda's, even where it does nothing right
+  // now: otherwise the browser bookmarks (Cmd+D), opens Downloads (Cmd+J) or, on
+  // Windows, goes Back and leaves the project (Alt+←). Tab is left to move focus.
+  if (st.view === "session" && ARRANGE_ONLY.has(c.id)) { if (!tab) ev.preventDefault(); return; }
   ev.preventDefault();
+  if (dragging()) return; // no undo or edits in the middle of a drag (N4)
+  if ((!c.viewer && !canEdit()) || (c.enabled && !c.enabled())) return;
   c.run();
 });
 

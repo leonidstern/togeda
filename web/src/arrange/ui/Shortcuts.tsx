@@ -9,9 +9,11 @@ import { isMac, keyLabel } from "../keys";
 import { useApp } from "./ctx";
 
 const mod = isMac ? "⌘" : "Ctrl+", alt = isMac ? "⌥" : "Alt+", shift = isMac ? "⇧" : "Shift+";
+// The same list as the guide's Mouse table (docs/guide/11-shortcuts.md).
 const GESTURES: [string, string][] = [
   ["Grab the timeline", `Hold Space and drag, middle-drag or ${isMac ? `${alt}${mod}` : `${mod}${alt}`}drag`],
-  ["Select several clips", "Drag on empty space"],
+  ["Select time (a range)", "Drag in a clip's top half, or on empty space"],
+  ["Move a clip", "Drag its bottom half"],
   ["Add or remove a clip", `${shift}click or ${mod}click`],
   ["Copy while dragging", `${alt}drag`],
   ["Drag without snapping", `${shift}drag`],
@@ -20,6 +22,10 @@ const GESTURES: [string, string][] = [
   ["Set the loop", "Drag on the bar numbers"],
   ["Reorder tracks", "Drag a track header"],
   ["Add or rename a section", "Double-click the section strip"],
+  ["Show a clip in Clip View", "Double-click the clip"],
+  ["Rename the project", "Double-click its name in the toolbar"],
+  ["Change a knob, fader or box", `Drag up or down (${shift}fine), or scroll over it`],
+  ["Reset a knob, fader or box", `Double-click or ${alt}click it`],
   ["More actions", isMac ? "Right-click or Control-click" : "Right-click"],
 ];
 const OTHER: [string, string][] = [["Add Comment", "C"], ["Version History", `${alt}H`]];
@@ -28,10 +34,13 @@ export function Shortcuts() {
   const { ui, st, act, commands } = useApp();
   useSignal(ui);
   const groups = ["Transport", "Edit", "Tracks", "View"] as const;
-  const row = (label: string, keys: string, left = false) => (
+  // Several keys wrap between combos ("⌘F or F or ⌥⌘F"), never inside one.
+  const row = (label: string, keys: string | string[], left = false) => (
     <Fragment key={label}>
       <span className="text-text2 whitespace-nowrap">{label}</span>
-      <Keyboard className={left ? "font-sans text-text" : "font-sans text-text text-right whitespace-nowrap"}>{keys}</Keyboard>
+      <Keyboard className={left ? "font-sans text-text" : "font-sans text-text text-right"}>
+        {typeof keys === "string" ? keys : keys.map((k, i) => <Fragment key={k}>{i > 0 && <span className="text-text3"> or </span>}<span className="whitespace-nowrap">{k}</span></Fragment>)}
+      </Keyboard>
     </Fragment>
   );
   // Three columns where they fit; on a short window the list scrolls between
@@ -48,7 +57,7 @@ export function Shortcuts() {
           <section key={g}>
             <h3 className={sheetH3}>{g}</h3>
             <div className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-1">
-              {commands.filter((c) => c.group === g && c.keys.length).map((c) => row(c.label, c.keyText ?? c.keys.map(keyLabel).join("  or  ")))}
+              {commands.filter((c) => c.group === g && c.keys.length).map((c) => row(c.label, c.keyText ?? c.keys.map(keyLabel)))}
               {g === "View" && OTHER.map(([l, k]) => row(l, k))}
             </div>
           </section>

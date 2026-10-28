@@ -65,7 +65,7 @@ export type LocalState = {
   menu: MenuState | null;                    // right-click menu
   shortcuts: boolean;                        // shortcut sheet (Cmd+/)
   renaming: string | null;                   // track whose name field is open
-  view: "arrange" | "session";              // Tab (Session View, PUX-220)
+  view: "arrange" | "session";              // Cmd+= (Session View, PUX-220)
   sessionSel: string[];                      // selected Session clips
   slot: { track: string; scene: string } | null; // the Session View's focused slot; track "main" is the scene's own cell
   sessionMixerH: number;                     // the Session View's mixer height, this browser's
@@ -199,9 +199,9 @@ export type Ctx = {
     warpMode(clip: string, mode: WarpMode): void; segBpm(clip: string, bpm: number): void;
     warpSet(clip: string, patch: Partial<Pick<Warp, "transpose" | "formants">>): void;
     toggleSidebar(): void; toggleFx(): void; exportDialog(): void;
-    /** Arrangement or Session View (Tab). */
+    /** Arrangement or Session View (Cmd+=). */
     setView(view: "arrange" | "session"): void;
-    /** Detail View: the selected clip, the selected track (Shift+Tab), or Process for the clip (Alt+R). */
+    /** Detail View: the selected clip, the selected track (Alt+Shift+D), or Process for the clip (Alt+R). */
     setDetail(view: "clip" | "track" | "process"): void;
     locate(tick: number): void;
     importFiles(files: File[]): void; addTrack(): void; loadDemo(): void; showProjects(): void;

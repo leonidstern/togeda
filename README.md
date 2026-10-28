@@ -22,7 +22,7 @@ small app for Mac and Windows.
 - **Arrangement View**: clips, clip gain lines with points, takes with swipe comping, bendable fades,
   sections, a Live-style ruler and loop, an info bar that explains what is
   under the pointer.
-- **Session View** (Tab): a clip grid with scenes, launching on the bar, and
+- **Session View** (Cmd+=): a clip grid with scenes, launching on the bar, and
   scenes made from the song's sections.
 - **Warping**: loops follow the project tempo; Complex, Re-Pitch and Beats
   modes, warp markers, Transpose and Formants, Auto-Warp for whole songs.

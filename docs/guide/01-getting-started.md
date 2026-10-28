@@ -39,11 +39,11 @@ Me** and **Trash**.
   the right move into a **More** menu.
 - **Browser** (left): Projects, Project Audio, Recordings, My Library,
   Plug-ins and Places. Drag anything from here onto a track.
-- **Arrangement** (middle): tracks and clips on a timeline. Press **Tab** for
-  [Session View](06-session-view.md).
+- **Arrangement** (middle): tracks and clips on a timeline. Press **Cmd+=** for
+  [Session View](06-session-view.md) and the mixer.
 - **Detail View** (bottom): **Clip View** for the selected clip (with
   **Clip FX** to render a plug-in onto it, **Option+R**), **Track View**
-  for the selected track's plug-ins. **Shift+Tab** switches between Clip and Track View,
+  for the selected track's plug-ins. **Option+Shift+D** switches between Clip and Track View,
   **Option+D** or its **Hide** button hides it. Drag the bar on its top edge
   to resize it.
 - **Info bar** (bottom edge): what the thing under the pointer does, and
