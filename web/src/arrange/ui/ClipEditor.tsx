@@ -204,14 +204,14 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
         g.lineWidth = 1.5;
         g.stroke();
       }
-      // The fade squares and diamonds as on the timeline: the track's color in a dark edge and a light rim (Leo 2026-10-28).
+      // The fade squares and diamonds as on the timeline: small, the track's color in a 1 px dark edge (Leo 2026-10-28).
       const handle = (pts: (r: number) => [number, number][]) => {
-        for (const [r, fill] of [[1, "rgba(255,255,255,0.85)"], [0.8, "#1c1c1e"], [0.55, color]] as const) {
+        for (const [r, fill] of [[1, "#1c1c1e"], [0.72, color]] as const) {
           g.beginPath(); pts(r).forEach(([px, py], i) => (i ? g.lineTo(px, py) : g.moveTo(px, py))); g.closePath();
           g.fillStyle = fill; g.fill();
         }
       };
-      for (const hx of [x(s + fin), x(e - fout)]) handle((r) => [[hx - 6 * r, top - 6 * r], [hx + 6 * r, top - 6 * r], [hx + 6 * r, top + 6 * r], [hx - 6 * r, top + 6 * r]]);
+      for (const hx of [x(s + fin), x(e - fout)]) handle((r) => [[hx - 3.5 * r, top - 3.5 * r], [hx + 3.5 * r, top - 3.5 * r], [hx + 3.5 * r, top + 3.5 * r], [hx - 3.5 * r, top + 3.5 * r]]);
       // Clip gain: a dashed line through its points, and its value.
       const gy = Math.round(gainY(gainDb)) + 0.5;
       g.setLineDash([4, 3]);
@@ -244,7 +244,7 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
       for (const [x0, x1, shape] of [[xs, x(s + fin), fades[2]], [x(e - fout), xe, fades[3]]] as const) {
         if (x1 - x0 < 20) continue;
         const [dx, dy] = diamond(x0, x1, shape, top, bottom);
-        handle((r) => [[dx, dy - 8 * r], [dx + 8 * r, dy], [dx, dy + 8 * r], [dx - 8 * r, dy]]);
+        handle((r) => [[dx, dy - 5 * r], [dx + 5 * r, dy], [dx, dy + 5 * r], [dx - 5 * r, dy]]);
       }
 
       // S and E flags on the ruler.

@@ -598,20 +598,19 @@ export class ArrangeCanvas {
     const ck = this.ck, p = this.paint;
     if (!f.handles) return;
     const hy = handleY(top);
-    // As Live's (Leo 2026-10-28, "similar to live, also colored in track color"): solid in the track's
-    // color inside a dark edge and a light rim, so they read on the clip, its fade shade and the lanes.
-    const fill = hex(ck, color), edge = hex(ck, C.ink), rim = hex(ck, C.white, 0.85);
+    // As Live's (Leo 2026-10-28, "similar to live, also colored in track color", then "smaller, without
+    // white borders"): small, solid in the track's color inside a 1 px dark edge.
+    const fill = hex(ck, color), edge = hex(ck, C.ink);
     const square = (hx: number, r: number, col: Float32Array) => { p.setColor(col); c.drawRect(ck.LTRBRect(hx - r, hy - r, hx + r, hy + r), p); };
     for (const hx of f.xout ? [x0 + fin] : [x0 + fin, x1 - fout]) {
-      square(hx, 6, rim);
-      square(hx, 5, edge);
-      square(hx, 3.5, fill);
+      square(hx, 3.5, edge);
+      square(hx, 2.5, fill);
     }
     // Diamonds: drag up or down to bend the curve; a double-click straightens it.
     for (const [a, b, rising, shape] of [[x0, x0 + fin, true, f.inShape], [x1 - fout, x1, false, f.outShape]] as const) {
       if (b - a < 16 || (rising ? f.xin : f.xout)) continue;
       const [dx, dy] = curveMid(a, b, top, bottom, rising, shape);
-      for (const [r, col] of [[8, rim], [6.5, edge], [4.5, fill]] as const) {
+      for (const [r, col] of [[5, edge], [3.6, fill]] as const) {
         p.setColor(col);
         const dia = this.poly([dx, dy - r, dx + r, dy, dx, dy + r, dx - r, dy]);
         c.drawPath(dia, p); dia.delete();
