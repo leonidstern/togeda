@@ -98,6 +98,17 @@ export function Avatar({ name, color, size = 24, className, title, ring }: { nam
   );
 }
 
+/** Who reacted, as their avatar icons overlapping (Telegram-style); past `max`, "+N". */
+export function Faces({ people, max = 3, size = 16, ring = "var(--color-ctl)" }: { people: { name: string; color: string }[]; max?: number; size?: number; ring?: string }) {
+  const shown = people.slice(0, max);
+  return (
+    <span className="faces inline-flex items-center">
+      {shown.map((p, i) => <Avatar key={i} name={p.name} color={p.color} size={size} ring={ring} className={i ? "-ml-1.5" : ""} />)}
+      {people.length > max && <span className="ml-1 text-[11px] tabular-nums">+{people.length - max}</span>}
+    </span>
+  );
+}
+
 /** Centred sheet over a dimmed window (share, sign in, export). */
 export function Sheet({ isOpen, onOpenChange, children, id, label, className, dismissable = true }: {
   isOpen: boolean; onOpenChange: (open: boolean) => void; children: ReactNode; id?: string; label: string; className?: string; dismissable?: boolean;

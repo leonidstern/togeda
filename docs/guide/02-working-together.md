@@ -62,7 +62,8 @@ Spot on the Timeline…** in the pop-up), then **click** a moment, or **drag**
 across a range such as "bars 12 to 15". A range shows as a band on the
 ruler. While placing, **Comment on Whole Song** is there too.
 
-People can reply, give a comment a 👍, and **Resolve** it. Type **@** to
+People can reply, give a comment a 👍, and **Resolve** it. The 👍 shows
+who gave it as their avatars; open the thread to see their names. Type **@** to
 name someone in the project: pick them from the list, and the comment shows
 **Mentions You** for them. Anyone who can comment can do all of this,
 without being able to edit.
@@ -176,7 +177,8 @@ Approve button, so a reviewer who's happy says so in a comment.
 On a phone the same link opens a lighter layout: the picture on top, the mix
 as a scrub bar with the comment pins, the comments under it and the play
 button at the bottom. Double-tap a comment (or tap its 👍) to give it a
-thumbs up, shown on the message as in a chat app.
+thumbs up, shown on the message with the avatars of who gave it, as in a
+chat app. Open the thread, or press and hold the 👍, to see their names.
 
 ![A review on a phone](images/review-phone.png)
 

@@ -8,7 +8,7 @@ import { personColor } from "../../palette";
 import { ShareDialog } from "../../ShareDialog";
 import { useSignal } from "../../ui/store";
 import { Icon } from "../../ui/Icon";
-import { Avatar, Checkbox, cx, fieldClass, menuItem, menuPop, Push, pushClass, Select, Sheet, sheetBody, sheetH2, Tip, Tool } from "../../ui/kit";
+import { Avatar, Checkbox, cx, Faces, fieldClass, menuItem, menuPop, Push, pushClass, Select, Sheet, sheetBody, sheetH2, Tip, Tool } from "../../ui/kit";
 import { RULER_H } from "../canvas";
 import { LIKE, type Collab, type Reply, type Spot, type Thread } from "../collab";
 import { whenAt } from "../browser";
@@ -369,13 +369,14 @@ function Message({ c, t, m, kind, open }: { c: Collab; t: Thread; m: Thread | Re
           </div>
         </> : m.body && <p className="mt-0.5 mb-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{withMentions(m.body, m.mentions.map((id) => c.nameOf(id)), c.search.trim())}</p>}
         {m.voice && !isEditing && <VoiceNote c={c} v={m.voice} k={key} />}
-        {c.inDoc(t) && (likes.length > 0 || (open && c.canComment())) && (
+        {(likes.length > 0 || (open && c.canComment() && c.inDoc(t))) && (
           <div className={cx("likes flex items-center gap-1.5 mt-1", small)}>
-            {c.canComment()
+            {/* 👍 with who, as their avatar icons (Telegram style, Leo 2026-10-28); names in words when the thread is open. */}
+            {c.canComment() && c.inDoc(t)
               ? <Button data-like={key} aria-pressed={liked} aria-label={liked ? "Take back your like" : "Like"} onPress={() => c.like(t.id, m.id)}
-                className={cx("h-[18px] px-1.5 rounded-[2px] border-0 text-[11px] tabular-nums outline-none data-focus-visible:outline-2 data-focus-visible:outline-accent", liked ? "bg-accent/30 text-text" : "bg-ctl text-text2")}>
-                {LIKE}{likes.length ? ` ${likes.length}` : ""}</Button>
-              : <span>{LIKE} {likes.length}</span>}
+                className={cx("h-5 pl-1.5 pr-1 rounded-[2px] border-0 text-[11px] inline-flex items-center gap-1 outline-none data-focus-visible:outline-2 data-focus-visible:outline-accent", liked ? "bg-accent/30 text-text" : "bg-ctl text-text2")}>
+                {LIKE}{likes.length > 0 && <Faces people={likes.map((id) => ({ name: c.nameOf(id), color: personColor(c.nameOf(id)) }))} size={14} ring={liked ? "#16324d" : "var(--color-ctl)"} />}</Button>
+              : <span data-likes={key} className="h-5 pl-1.5 pr-1 rounded-[2px] bg-ctl inline-flex items-center gap-1">{LIKE}<Faces people={likes.map((id) => ({ name: c.nameOf(id), color: personColor(c.nameOf(id)) }))} size={14} /></span>}
             {open && likes.length > 0 && <span className="who min-w-0">{likes.map((id) => c.nameOf(id)).join(", ")}</span>}
           </div>
         )}

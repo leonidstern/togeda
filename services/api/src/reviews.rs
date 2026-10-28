@@ -333,7 +333,8 @@ pub async fn list(
                       'at', c.at, 'until', c.until, 'body', c.body, 'internal', c.internal,
                       'done', c.done_at is not null,
                       'doneBy', (select {DISPLAY} from users u where u.id = c.done_by),
-                      'likes', cardinality(c.likes), 'created', extract(epoch from c.created_at)::float8)
+                      'likes', cardinality(c.likes), 'likedBy', to_jsonb(c.likes),
+                      'created', extract(epoch from c.created_at)::float8)
                     order by c.created_at), '[]') from review_comments c where c.review = r.id) as comments
            from reviews r where r.project = $1::uuid order by r.n desc limit 50) x"
     ))
@@ -543,7 +544,7 @@ pub async fn view(
                                            (select {DISPLAY} from users u where u.id = c.author)),
                           'team', c.author is not null, 'at', c.at, 'until', c.until, 'body', c.body,
                           'done', c.done_at is not null,
-                          'likes', cardinality(c.likes), 'liked', $2::uuid = any(c.likes),
+                          'likes', cardinality(c.likes), 'liked', $2::uuid = any(c.likes), 'likedBy', to_jsonb(c.likes),
                           'created', extract(epoch from c.created_at)::float8) order by c.created_at), '[]')
                         from review_comments c where c.review = r.id and not c.internal),
            -- A newer review sent to the same person (same name, or same email).

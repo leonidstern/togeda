@@ -90,7 +90,7 @@ export const reviewsReply = z.object({
     comments: z.array(z.object({
       id: z.string(), parent: z.nullable(z.string()), reviewer: z.nullable(z.string()), author: z.nullable(z.string()),
       at: z.nullable(z.number()), until: z.nullable(z.number()), body: z.string(), internal: z.boolean(),
-      done: z.boolean(), doneBy: z.nullable(z.string()), likes: z.number(), created: z.number(),
+      done: z.boolean(), doneBy: z.nullable(z.string()), likes: z.number(), likedBy: z.array(z.string()), created: z.number(),
     })),
   })),
 });
@@ -106,7 +106,7 @@ export const reviewViewReply = z.union([
     comments: z.array(z.object({
       id: z.string(), parent: z.nullable(z.string()), reviewer: z.nullable(z.string()), name: text, team: z.boolean(),
       at: z.nullable(z.number()), until: z.nullable(z.number()), body: z.string(), done: z.boolean(),
-      likes: z.number(), liked: z.boolean(), created: z.number(),
+      likes: z.number(), liked: z.boolean(), likedBy: z.array(z.string()), created: z.number(),
     })),
     newer: z.nullable(z.object({ n: z.number(), label: text, token: z.string() })),
     media: z.object({ expires: z.number(), mix: z.string(), picture: z.optional(z.string()) }),

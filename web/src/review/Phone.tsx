@@ -11,7 +11,7 @@ import { Button } from "react-aria-components";
 import { ago } from "../account";
 import { personColor } from "../palette";
 import { Icon } from "../ui/Icon";
-import { Avatar, cx, fieldClass, Push } from "../ui/kit";
+import { Avatar, cx, Faces, fieldClass, Push } from "../ui/kit";
 import { fmtTime, like, loadReview, mediaSrc, peaksOf, postComment, reviewTitle, type ReviewComment, type ReviewView } from "./data";
 
 const MEDIA = (import.meta.env.VITE_MEDIA_URL as string | undefined) ?? "http://localhost:8787";
@@ -162,6 +162,9 @@ function ThreadCard({ t, r, token, open, onToggle, onDone }: { t: Thread; r: Rev
   // One tap opens or closes the thread; a double-tap gives a 👍 instead, so a
   // tap waits a moment to see whether a second one follows.
   const pending = useRef(0);
+  const hold = useRef(0), held = useRef(false);
+  const [who, setWho] = useState(false);
+  const likers = t.likedBy.flatMap((id) => r.people.filter((p) => p.id === id));
   const tap = () => {
     if (pending.current) { clearTimeout(pending.current); pending.current = 0; void thumb(); return; }
     pending.current = window.setTimeout(() => { pending.current = 0; onToggle(); }, 300);
@@ -181,11 +184,18 @@ function ThreadCard({ t, r, token, open, onToggle, onDone }: { t: Thread; r: Rev
       </div>
       <Message name={t.name} at={t.created} body={t.body}>
         {/* On the message, as Telegram's reactions (Leo 2026-10-28): double-tap the comment, or tap the 👍. */}
+        {/* With who: their avatar icons on the chip; their names in words when the thread is open, or on a long press. */}
         {(t.likes > 0 || open) && (
-          <Button data-review-like={t.id} aria-pressed={t.liked} aria-label={t.liked ? "Take back your thumbs up" : "Thumbs up"} onPress={() => void thumb()}
-            className={cx("mt-1 h-6 px-2 border-0 rounded-[2px] text-[12px] tabular-nums inline-flex items-center gap-1", t.liked ? "bg-accent/30 text-text shadow-[inset_0_0_0_1px_var(--color-accent)]" : "bg-ctl text-text2")}>
-            👍{t.likes ? <span>{t.likes}</span> : null}
-          </Button>
+          <div className="mt-1 flex items-center gap-2 flex-wrap">
+            <Button data-review-like={t.id} aria-pressed={t.liked} aria-label={t.liked ? "Take back your thumbs up" : "Thumbs up"}
+              onPress={() => { if (held.current) { held.current = false; return; } void thumb(); }}
+              onPressStart={() => { clearTimeout(hold.current); hold.current = window.setTimeout(() => { held.current = true; setWho((w) => !w); }, 500); }}
+              onPressEnd={() => clearTimeout(hold.current)}
+              className={cx("h-6 pl-1.5 pr-1 border-0 rounded-[2px] text-[12px] inline-flex items-center gap-1.5 [-webkit-touch-callout:none]", t.liked ? "bg-accent/30 text-text shadow-[inset_0_0_0_1px_var(--color-accent)]" : "bg-ctl text-text2")}>
+              👍{likers.length > 0 && <Faces people={likers.map((p) => ({ name: p.name, color: personColor(p.name) }))} ring={t.liked ? "#16324d" : "var(--color-ctl)"} />}
+            </Button>
+            {(open || who) && likers.length > 0 && <span data-review-likers className={small}>{likers.map((p) => (p.id === r.me.id ? "You" : p.name)).join(", ")}</span>}
+          </div>
         )}
       </Message>
       {open ? t.replies.map((x) => <Message key={x.id} name={x.name} at={x.created} body={x.body} team={x.team} />)

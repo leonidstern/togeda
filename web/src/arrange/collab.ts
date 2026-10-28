@@ -530,11 +530,13 @@ export async function mountCollab(h: CollabHooks) {
   const mixTrack = () => (c.reviewer ? model.tracks()[0]?.id ?? null : null);
 
   function reviewThreads(): Thread[] {
-    type Row = { id: string; parent: string | null; reviewer: string | null; at: number | null; until: number | null; body: string; done: boolean; created: number; who: string };
+    type Row = { id: string; parent: string | null; reviewer: string | null; at: number | null; until: number | null; body: string; done: boolean; created: number; likedBy: string[]; who: string };
     const make = (review: { id: string; n: number }, list: Row[]): Thread[] => list.filter((x) => !x.parent).map((x) => ({
       id: `rv:${x.id}`, author: x.who, at: x.created * 1000, body: x.body,
       anchor: { k: "time", s: Math.round(secToTick(x.at ?? 0)), e: x.until !== null ? Math.round(secToTick(x.until)) : null, track: mixTrack() },
-      resolved: x.done ? { by: "", at: 0 } : null, editedAt: null, deleted: null, mentions: [], voice: null, likes: {},
+      resolved: x.done ? { by: "", at: 0 } : null, editedAt: null, deleted: null, mentions: [], voice: null,
+      // Reviewers' 👍, shown (not given) in the panel.
+      likes: x.likedBy.length ? { [`rv:${x.id}`]: x.likedBy.map((id) => `rv:${id}`) } : {},
       replies: list.filter((y) => y.parent === x.id).map((y) => ({ id: y.id, author: y.who, at: y.created * 1000, body: y.body, mentions: [], voice: null, deleted: null })),
       review: { id: review.id, n: review.n, comment: x.id },
     }));
