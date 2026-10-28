@@ -132,10 +132,12 @@ ok("the menu lists collected plug-ins first", JSON.stringify(order.slice(0, 5)) 
 ok("under In Collections, then All Plug-ins", /In Collections[\s\S]*All Plug-ins/.test(await page.textContent('[role="dialog"] [role="listbox"]')));
 await page.keyboard.press("ArrowDown");
 await page.keyboard.press("ArrowDown");
-ok("Down moves from the search into the list", await page.evaluate(() => document.activeElement?.getAttribute("data-fx-insert")) === "fab.q4.au");
+const focused = await page.evaluate(() => document.activeElement?.getAttribute("data-fx-insert") ?? document.activeElement?.id ?? document.activeElement?.tagName);
+ok("Down moves from the search into the list", focused === "fab.q4.au", focused);
 await page.keyboard.press("2");
 await sleep(100);
-ok("2 on a row puts it in the second collection", await page.getAttribute('[data-fx-insert="fab.q4.au"] [data-collections]', "data-collections") === "0,1");
+const second = await page.getAttribute('[data-fx-insert="fab.q4.au"] [data-collections]', "data-collections");
+ok("2 on a row puts it in the second collection", second === "0,1", `${second}, search "${await page.inputValue("#fx-search")}"`);
 if (SHOTS) await page.screenshot({ path: `${SHOTS}/collections-add.png`, clip: await page.locator('[role="dialog"]').boundingBox().then((b) => ({ x: b.x - 140, y: b.y - 60, width: b.width + 160, height: b.height + 80 })) });
 await page.keyboard.press("Enter");
 await sleep(200);
@@ -146,7 +148,8 @@ await open();
 await page.click('[data-section="plugins"]');
 await openMaker("Soundtoys");
 await page.waitForSelector('[data-item="x:st.deca"]');
-ok("collections and names stay after a reload", (await dots("st.deca")) === "1" && /Color/.test(await count(1)));
+const kept = [await dots("st.deca"), await count(1)];
+ok("collections and names stay after a reload", kept[0] === "1" && /Color/.test(kept[1]), JSON.stringify(kept));
 
 await browser.close();
 console.log(failed ? `${failed} failed` : "all passed");
