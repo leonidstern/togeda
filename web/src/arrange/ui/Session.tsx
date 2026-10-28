@@ -10,7 +10,7 @@
 import { cloneElement, memo, useEffect, useRef, useState } from "react";
 import { Button, Slider, SliderThumb, SliderTrack, ToggleButton } from "react-aria-components";
 import { useSignal } from "../../ui/store";
-import { cx, Push, Select, Seg, segItemSm, segOn } from "../../ui/kit";
+import { cx, Push, Select } from "../../ui/kit";
 import { Icon } from "../../ui/Icon";
 import { autoValueAt, MAX_RETURNS, returnLetter, sendKey, SEND_OFF_DB, type AutoTarget, type Track } from "../model";
 import { LAUNCH_Q, type SessionClip } from "../session";
@@ -43,18 +43,18 @@ export type Col = { id: string; kind: "audio" | "return"; name: string; color: s
 
 // ---------- Toolbar and info bar ----------
 
-/** Arrangement | Session, in the info bar (Cmd+= or, in the Live key set, Tab switches too). */
+/** Arrangement or Session, one icon in the info bar (Leo 2026-10-28: "one click toggle icon"): horizontal
+    lines for the arrangement, vertical for Session, showing the view you are in. Its id names the view a click
+    goes to (#view-session in the arrangement). Cmd+= or, in the Live key set, Tab switches too. */
 export function ViewSwitch() {
   const { st, act, commands } = useApp();
   const key = keyOf(commands, "view");
+  const to = st.view === "session" ? "arrange" : "session";
   return (
-    <Seg role="group" aria-label="View" className="flex-none !h-5 !p-px !rounded-2">
-      {(["arrange", "session"] as const).map((v) => (
-        <Button key={v} id={`view-${v}`} aria-pressed={st.view === v} className={cx(segItemSm, "text-xs", st.view === v && segOn)}
-          data-info={v === "arrange" ? `Arrangement: the song on a timeline (${key} switches).` : `Session: clips to launch in any order and the mixer (${key} switches).`}
-          onPress={() => act.setView(v)}><span className="lbl">{v === "arrange" ? "Arrangement" : "Session"}</span></Button>
-      ))}
-    </Seg>
+    <Button id={`view-${to}`} data-view={st.view} aria-label={to === "session" ? "Show Session View" : "Show Arrangement View"}
+      data-info={st.view === "session" ? `Session View: clips to launch and the mixer. Click (or ${key}) for the Arrangement.` : `Arrangement View: the song on a timeline. Click (or ${key}) for Session View.`}
+      className="size-ctl-xs p-0 border-0 rounded-2 bg-transparent text-text2 inline-flex items-center justify-center hover:bg-white/6 hover:text-text"
+      onPress={() => act.setView(to)}><Icon name={st.view === "session" ? "viewSession" : "viewArrange"} /></Button>
   );
 }
 

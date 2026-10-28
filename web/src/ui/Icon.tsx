@@ -71,6 +71,9 @@ const GLYPHS = {
   plus: { body: <path d="M8 2v12M2 8h12" />, c: [8, 8], line: true },
   // MIDI Map Mode in the info bar: a 5-pin DIN socket.
   midi: { body: <><circle cx="8" cy="8" r="6" /><circle cx="4.75" cy="8.5" r="0.5" /><circle cx="11.25" cy="8.5" r="0.5" /><circle cx="5.6" cy="5.6" r="0.5" /><circle cx="10.4" cy="5.6" r="0.5" /><circle cx="8" cy="4.6" r="0.5" /><path d="M7 11.75h2" /></>, c: [8, 8], line: true },
+  // Info bar: the view you are in, Arrangement (tracks across) or Session (columns).
+  viewArrange: { body: <path d="M2 4h12M2 8h12M2 12h12" />, c: [8, 8], line: true },
+  viewSession: { body: <path d="M4 2v12M8 2v12M12 2v12" />, c: [8, 8], line: true },
   // Toolbar: Comments, Version History, Share, Export and Import.
   comment: { body: <path d="M2.5 2.75h11c.4 0 .75.35.75.75v7c0 .4-.35.75-.75.75H7.5l-3 2.5v-2.5h-2c-.4 0-.75-.35-.75-.75v-7c0-.4.35-.75.75-.75z" />, c: [8, 8.13], line: true },
   history: { body: <><path d="M2.5 8a5.5 5.5 0 1 0 1.6-3.9M2.4 2.3v2.4h2.4" /><path d="M8 5v3.25l2.25 1.5" /></>, c: [8, 8], line: true },

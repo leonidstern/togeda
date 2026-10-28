@@ -222,7 +222,7 @@ if (withMedia) {
 
 // 7. Sends and returns (ENG-24): A adds a return in the Session View's mixer
 // and sends Drums to it; B gets both; the return's meter moves while A plays.
-await A.page.click("#view-session");
+await A.page.evaluate(() => document.querySelector("#view-session")?.click());
 await A.page.click('[data-act="add-return"]');
 const ret = await A.page.waitForFunction(() => __arrange.model.returns()[0]?.id, null, { timeout: 5000 }).then((h) => h.jsonValue()).catch(() => null);
 ok("A adds a return track from the Session View", !!ret);
@@ -243,13 +243,13 @@ const retMeter = await until(A, (r) => [...document.querySelectorAll(`[data-mete
 ok("the return's meter moves while A plays", retMeter);
 await A.page.click("#stop");
 if (SHOTS) await A.page.locator("#session").screenshot({ path: `${SHOTS}/mixer-returns.png` });
-await A.page.click("#view-arrange");
+await A.page.evaluate(() => document.querySelector("#view-arrange")?.click());
 
 // 7b. Audio To / Audio From (track routing): A routes Bass into Drums from
 // the Session mixer; B gets the route and the header tag; the reverse route is
 // greyed out; solo and mute follow the route in the engine; with the media
 // services, a new track records the Drums' output as a stereo take.
-await A.page.click("#view-session");
+await A.page.evaluate(() => document.querySelector("#view-session")?.click());
 const bassT = await A.page.evaluate(() => __arrange.model.tracks().find((t) => t.name === "Bass").id);
 await pick(A.page, `[data-audio-to="${bassT}"]`, "Drums");
 const routed = await until(B, ([b, d]) => __arrange.model.routes().get(b)?.to === d, [bassT, drums], 15000);
@@ -288,7 +288,7 @@ if (withMedia) {
   await A.page.evaluate(() => __arrange.model.addTrack("Resample"));
   const resample = await A.page.evaluate(() => __arrange.model.tracks().find((t) => t.name === "Resample").id);
   await pick(A.page, `[data-audio-from="${resample}"]`, "Drums");
-  await A.page.click("#view-arrange");
+  await A.page.evaluate(() => document.querySelector("#view-arrange")?.click());
   await A.page.click(`[data-arm="${resample}"]`);
   await A.page.evaluate(() => __arrange.locate(0));
   await A.page.click("#record");
@@ -306,11 +306,11 @@ if (withMedia) {
   ok("the take is the Drums' output: stereo, from bar 1, not silent", got && take?.src === "Recorded from Drums" && take.start === 0 &&
     take.channels === 2 && take.loud > 0.01 && take.secs > 2.3, JSON.stringify(take));
   await A.page.evaluate((id) => __arrange.model.deleteTrack(id), resample); // the export checks below expect the demo tracks
-  await A.page.click("#view-session");
+  await A.page.evaluate(() => document.querySelector("#view-session")?.click());
 }
 await pick(A.page, `[data-audio-to="${bassT}"]`, "Main");
 await until(B, (b) => __arrange.model.routes().get(b)?.to === null, bassT, 15000);
-await A.page.click("#view-arrange");
+await A.page.evaluate(() => document.querySelector("#view-arrange")?.click());
 
 // 8. Export: stems ZIP and the mix for mastering (mix engineer review).
 const wavInfo = (b) => {
@@ -448,7 +448,7 @@ async function exportOnce(kind) {
 
 // 9. Delete after a click in Track View leaves the selected clip alone (stress X3).
 {
-  await A.page.click("#view-arrange");
+  await A.page.evaluate(() => document.querySelector("#view-arrange")?.click());
   const drumsT = await A.page.evaluate(() => __arrange.model.tracks().find((t) => t.name === "Drums").id);
   // The steps before leave the track list scrolled down; Drums (the first track) is above the
   // header viewport, where a click lands on the toolbar. Scroll back to the top first.
@@ -481,7 +481,7 @@ async function exportOnce(kind) {
     }), keys);
     ok(`${view}: Alt+Left/Right, Cmd/Ctrl+D and +J stay in Togeda`, taken.every(Boolean), JSON.stringify(taken));
   }
-  await A.page.click("#view-arrange");
+  await A.page.evaluate(() => document.querySelector("#view-arrange")?.click());
 }
 
 if (SHOTS) {
@@ -489,7 +489,7 @@ if (SHOTS) {
   await A.page.mouse.move(canvasBox.x + 520, canvasBox.y + 330);
   await sleep(500);
   await A.page.screenshot({ path: `${SHOTS}/arrange-anna.png` });
-  await B.page.click("#view-session");
+  await B.page.evaluate(() => document.querySelector("#view-session")?.click());
   await sleep(300);
   await B.page.screenshot({ path: `${SHOTS}/arrange-ben-mixer.png` });
 }

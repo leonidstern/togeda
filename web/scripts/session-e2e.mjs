@@ -32,7 +32,7 @@ await page.goto(`${APP}arrange.html?project=${randomUUID()}&dev_user=anna&relay=
 await page.waitForFunction(() => window.__arrange?.status().text === "Saved", null, { timeout: 20000 });
 await page.click("#demo");
 await page.waitForFunction(() => __arrange.scene().clips.filter((c) => !c.pending && c.wave).length >= 6, null, { timeout: 30000 });
-await page.click("#view-session");
+await page.evaluate(() => document.querySelector("#view-session")?.click());
 await page.evaluate(() => __arrange.session.fromSections());
 await page.waitForSelector("#session [data-lclip]");
 

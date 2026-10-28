@@ -61,8 +61,9 @@ Projects**, **Shared with Me** and **Trash**.
   whether your changes are saved. Press **?** to hide or show it.
   On its right: **Audio** (the gauge and your latency) opens the Audio menu,
   the socket icon turns **MIDI Map Mode** on and off (**Option+M**), the bug
-  button sends us feedback (see below) and the keyboard button opens
-  **Keyboard Shortcuts** (**⌘/**).
+  button sends us feedback (see below), the keyboard button opens
+  **Keyboard Shortcuts** (**⌘/**), and the last icon switches between the
+  arrangement (horizontal lines) and Session View (vertical lines).
 
 Messages appear at the bottom of the window. An error message stays until
 you choose **OK**. Undo and Redo name what they changed, such as "Undo: Bass
