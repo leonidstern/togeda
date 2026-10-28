@@ -8,7 +8,7 @@ import { Button, Dialog, DialogTrigger, Popover } from "react-aria-components";
 import { useSignal } from "../../ui/store";
 import { Checkbox, cx, Seg, segItem, segOn, Tip, toolClass } from "../../ui/kit";
 import { Icon } from "../../ui/Icon";
-import { ENGINE_RATE, HIGH_LATENCY_MS } from "../latency";
+import { BACKOFF_EVENTS, BACKOFF_WINDOW_MS, ENGINE_RATE, HIGH_LATENCY_MS } from "../latency";
 import { useApp } from "./ctx";
 import { RECORDING } from "../features";
 import { keyLabel } from "../keys";
@@ -52,8 +52,14 @@ function AudioBody() {
       </div>
       <p className="m-0 text-text2 text-[12px]">
         Low uses the smallest buffer your browser allows. Safe uses a larger one: pick it if you hear clicks.
-        {a.dropouts !== null && " Togeda switches to Safe by itself after repeated dropouts."}
+        {a.dropouts !== null && " Togeda switches to Safe by itself after repeated dropouts while playing."}
       </p>
+      {a.backedOff !== null && a.mode === "safe" && (
+        <p id="audio-backed-off" className="m-0 text-[12px] text-yellow">
+          Switched to Safe at {new Date(a.backedOff).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })} after
+          {BACKOFF_EVENTS} dropouts in {BACKOFF_WINDOW_MS / 1000} seconds at Low. Pick Low to try it again.
+        </p>
+      )}
       <dl id="audio-status" className="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[12px]">
         <dt className="text-text2">Output latency</dt>
         <dd className="m-0" data-field="latency">
