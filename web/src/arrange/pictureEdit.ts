@@ -82,6 +82,8 @@ export function createPictureEdit(d: PictureDeps) {
     if (pic.fetching !== null) return `Downloading the shared picture, ${Math.round(pic.fetching * 100)}%. The audio plays as normal.`;
     if (pic.state === "permission") return `${v.name} was linked on this computer before: choose Allow Access in the track's header to see the picture.`;
     if (model.videoCopy()) return "The shared picture didn't download. Open the project again to try again. The audio plays as normal.";
+    // Safari and Firefox can't keep access to a file across a reload (no File System Access), so "another computer" would be wrong there.
+    if (!("showOpenFilePicker" in window)) return `${v.name} · This browser doesn't keep access to video files after a reload: link it again to see the picture (Chrome and Edge remember it). The audio plays as normal.`;
     if (v.by === d.user()) return `${v.name} · You added this video on another computer. Link it here to see the picture. The audio plays as normal.`;
     return `${d.nameOf(v.by)} hasn't shared the picture yet. The audio plays as normal.`;
   }
