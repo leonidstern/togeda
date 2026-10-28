@@ -180,8 +180,8 @@ bool Bridge::start() {
     };
     server_ = std::make_unique<Server>(std::move(h), identity_.get());
     if (!server_->start(options_.port)) {
-        error_ = "Another app is using port " + std::to_string(options_.port) +
-                 ", which Togeda Bridge needs. It may be a second copy of Togeda Bridge: quit it, then choose Try Again.";
+        error_ = "Port " + std::to_string(options_.port) +
+                 " is in use, maybe by a second copy of Togeda Bridge. Quit it, then choose Try Again.";
         server_.reset();
         if (platform_.changed) platform_.changed();
         return false;

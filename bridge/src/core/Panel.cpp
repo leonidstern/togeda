@@ -233,8 +233,7 @@ bool fakePanelState(const std::string& state, PanelInput& in) {
     } else if (state == "error") {
         st.listening = false;
         st.code.clear();
-        st.error = "Another app is using port 47800, which Togeda Bridge needs. It may be a second copy of Togeda "
-                   "Bridge: quit it, then choose Try Again.";
+        st.error = "Port 47800 is in use, maybe by a second copy of Togeda Bridge. Quit it, then choose Try Again.";
     } else if (state == "update") {
         st.clients = {chrome};
         st.running = 5;

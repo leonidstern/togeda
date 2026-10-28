@@ -290,7 +290,10 @@ static CGFloat panelHeight(CGFloat top) {
     const bool code = v.hero == PanelHero::Code, browsers = v.hero == PanelHero::Browsers,
                message = v.hero == PanelHero::Message;
     _code.hidden = _bar.hidden = _codeNote.hidden = !code;
-    _b1.hidden = _b1d.hidden = _b2.hidden = _b2d.hidden = _more.hidden = !browsers;
+    const bool two = browsers && v.browsers.size() > 1;
+    _b1.hidden = _b1d.hidden = !browsers;
+    _b2.hidden = _b2d.hidden = !two;
+    _more.hidden = !two || v.moreBrowsers.empty();
     _message.hidden = !message;
     if (code) {
         _code.stringValue = ns(v.code);
@@ -313,7 +316,6 @@ static CGFloat panelHeight(CGFloat top) {
             fields[i * 2].stringValue = has ? ns(v.browsers[i].title) : @"";
             fields[i * 2 + 1].stringValue = has ? ns(v.browsers[i].detail) : @"";
         }
-        const bool two = v.browsers.size() > 1;
         _b1.frame = NSMakeRect(kM, y + (two ? 0 : 10), w, 17);
         _b1d.frame = NSMakeRect(kM, y + (two ? 16 : 27), w, 14);
         _b2.frame = NSMakeRect(kM, y + 30, w * 0.7, 17);
@@ -989,7 +991,7 @@ static CGFloat panelHeight(CGFloat top) {
     [s addArrangedSubview:[self heading:@"MIDI"]];
     std::string ports;
     for (const auto& m : st.midiOpen) ports += (ports.empty() ? "" : ", ") + m;
-    [s addArrangedSubview:[self text:ns(ports.empty() ? "No controllers open." : "Open: " + ports) secondary:NO]];
+    [s addArrangedSubview:[self text:ns(ports.empty() ? "No controllers open." : "Open: " + ports) secondary:ports.empty()]];
     [s addArrangedSubview:[self text:@"Turn controllers on or off in Togeda's Audio menu." secondary:YES]];
     gap(18);
 

@@ -50,7 +50,7 @@ constexpr const wchar_t* kGuide = L"https://togeda.app/docs/togeda-bridge";
 constexpr UINT kRun = WM_APP + 1;   // lParam: a std::function<void()>* from postMain
 constexpr UINT kTray = WM_APP + 2;  // the notification-area icon
 constexpr UINT kShow = WM_APP + 3;  // a second start asks this one to show its window
-constexpr UINT_PTR kRefreshTimer = 1, kSnapshotTimer = 2;
+constexpr UINT_PTR kRefreshTimer = 1, kSnapshotTimer = 2, kCaptureTimer = 3;
 enum : UINT { kNewCode = 100, kRescan, kSettings, kExit, kShowWindow, kGuideItem };
 enum : UINT { kSysSettings = 0x1010, kSysExit = 0x1020 };  // system-menu items: below 0xF000, multiples of 16
 constexpr UINT kButtonBase = 300;  // panel buttons; settings controls from 600
@@ -298,7 +298,10 @@ void showPanel(Panel& p, const PanelView& v) {
 
     const bool code = v.hero == PanelHero::Code, browsers = v.hero == PanelHero::Browsers, message = v.hero == PanelHero::Message;
     for (HWND h : {p.code, p.codeNote}) ShowWindow(h, code ? SW_SHOWNA : SW_HIDE);
-    for (HWND h : {p.b1, p.b1d, p.b2, p.b2d, p.more}) ShowWindow(h, browsers ? SW_SHOWNA : SW_HIDE);
+    const bool two = browsers && v.browsers.size() > 1;
+    for (HWND h : {p.b1, p.b1d}) ShowWindow(h, browsers ? SW_SHOWNA : SW_HIDE);
+    for (HWND h : {p.b2, p.b2d}) ShowWindow(h, two ? SW_SHOWNA : SW_HIDE);
+    ShowWindow(p.more, two && !v.moreBrowsers.empty() ? SW_SHOWNA : SW_HIDE);
     ShowWindow(p.message, message ? SW_SHOWNA : SW_HIDE);
     p.bar = -1;
     if (code) {
@@ -319,7 +322,6 @@ void showPanel(Panel& p, const PanelView& v) {
             setText(fields[i * 2], has ? w(v.browsers[i].title) : L"");
             setText(fields[i * 2 + 1], has ? w(v.browsers[i].detail) : L"");
         }
-        const bool two = v.browsers.size() > 1;
         place(p.b1, kM, y + (two ? 0 : 10), width, 17);
         place(p.b1d, kM, y + (two ? 16 : 27), width, 14);
         place(p.b2, kM, y + 30, width * 7 / 10, 17);
@@ -749,7 +751,7 @@ void fillSettings(bool force) {
     y += 6;
     check(L"Keep plug-in windows in front", gBridge->pluginWindowsInFront(), kInFront, M, inner);
     y += 24;
-    note(L"Plug-in windows stay above the browser, and open where you left them.");
+    note(L"Plug-in windows stay above the browser, and open where you left them.", 2);
     y += 4;
     button(L"Rescan Plug-ins", kRescanButton, M);
     y += 22 + 18;
@@ -784,8 +786,12 @@ void fillSettings(bool force) {
     heading(L"MIDI");
     std::string ports;
     for (const auto& m : st.midiOpen) ports += (ports.empty() ? "" : ", ") + m;
-    text(w(ports.empty() ? "No controllers open." : "Open: " + ports), gSmallFont, cText, M, inner, 2);
-    y += 34;
+    if (ports.empty()) {
+        note(L"No controllers open.");
+    } else {
+        text(w("Open: " + ports), gSmallFont, cText, M, inner, 2);
+        y += 36;
+    }
     note(L"Turn controllers on or off in Togeda's Audio menu.");
     y += 14;
 
@@ -955,6 +961,8 @@ void saveSnapshot(HWND hwnd, const std::string& path) {
     ReleaseDC(nullptr, screen);
 }
 
+HWND gSnapshotTarget = nullptr;
+
 void snapshot() {
     const std::string state = gSnapshot;
     HWND target = gWindow;
@@ -969,9 +977,14 @@ void snapshot() {
     } else {
         refresh();
     }
-    UpdateWindow(target);
-    RedrawWindow(target, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW | RDW_ALLCHILDREN);
-    if (const char* shot = std::getenv("DAW_BRIDGE_SNAPSHOT")) saveSnapshot(target, shot);
+    gSnapshotTarget = target;
+    // A window just shown has nothing on screen yet for PrintWindow: wait a moment.
+    SetTimer(gWindow, kCaptureTimer, 700, nullptr);
+}
+
+void capture() {
+    RedrawWindow(gSnapshotTarget, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW | RDW_ALLCHILDREN);
+    if (const char* shot = std::getenv("DAW_BRIDGE_SNAPSHOT")) saveSnapshot(gSnapshotTarget, shot);
     DestroyWindow(gWindow);
 }
 
@@ -1052,6 +1065,10 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (wp == kSnapshotTimer) {
             KillTimer(hwnd, kSnapshotTimer);
             snapshot();
+        }
+        if (wp == kCaptureTimer) {
+            KillTimer(hwnd, kCaptureTimer);
+            capture();
         }
         return 0;
     case WM_COMMAND:
