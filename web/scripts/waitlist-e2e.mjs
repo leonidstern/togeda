@@ -135,7 +135,20 @@ try {
   await W.waitForSelector("#feedback li");
   const note = W.locator("#feedback li", { hasText: run });
   ok("Waitlist page shows the feedback, who and where", /anna.*Waitlist test[\s\S]*MIDI tracks/.test(await note.textContent()));
-  if (SHOTS) { await note.scrollIntoViewIfNeeded(); await W.screenshot({ path: `${SHOTS}/feedback-admin.png` }); }
+  // Feedback as tasks: Done moves an item to Done, and unticking brings it back.
+  const id = await note.getAttribute("data-feedback");
+  ok("feedback: only admins mark it done", (await call(dora, "/v1/feedback/done", "POST", { id: Number(id), done: true })).status === 403);
+  await note.locator("[data-done-box]").click();
+  await W.waitForSelector(`#feedback-done [data-feedback="${id}"]`);
+  await W.reload();
+  await W.waitForSelector(`#feedback-done [data-feedback="${id}"]`);
+  ok("Done moves feedback to Done, and it stays there", /Done .*ago|Done just now/.test(await W.locator(`#feedback-done [data-feedback="${id}"]`).textContent()));
+  if (SHOTS) { await W.locator("#feedback-done").scrollIntoViewIfNeeded(); await W.screenshot({ path: `${SHOTS}/feedback-admin.png` }); }
+  await W.locator(`#feedback-done [data-feedback="${id}"] [data-done-box]`).click();
+  await W.waitForSelector(`#feedback [data-feedback="${id}"]`);
+  await W.reload();
+  await W.waitForSelector("#feedback li");
+  ok("unticking Done brings it back", await W.locator(`#feedback [data-feedback="${id}"]`).count() === 1);
 
   const N = await page(dora, true);
   await N.goto(`${APP}waitlist?dev_user=${dora}`);

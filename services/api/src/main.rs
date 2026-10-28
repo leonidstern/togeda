@@ -191,6 +191,7 @@ async fn main() -> std::io::Result<()> {
         .route("/v1/waitlist/let-in", post(waitlist::let_in))
         .route("/v1/waitlist/remove", post(waitlist::remove))
         .route("/v1/feedback", get(feedback::list).post(feedback::create))
+        .route("/v1/feedback/done", post(feedback::done))
         .route("/v1/projects", get(projects::list).post(projects::create))
         .route(
             "/v1/projects/{id}",
