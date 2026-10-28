@@ -16,6 +16,7 @@
 #else
 #include <csignal>
 #include <spawn.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -220,6 +221,18 @@ double threadCpuMs() {
     timespec ts{};
     clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
     return ts.tv_sec * 1000.0 + ts.tv_nsec / 1e6;
+#endif
+}
+
+double processCpuMs() {
+#ifdef _WIN32
+    ULONG64 cycles = 0;
+    if (!QueryProcessCycleTime(GetCurrentProcess(), &cycles)) return 0;
+    return double(cycles) / kCyclesPerMs;
+#else
+    rusage u{};
+    getrusage(RUSAGE_SELF, &u);
+    return (u.ru_utime.tv_sec + u.ru_stime.tv_sec) * 1000.0 + (u.ru_utime.tv_usec + u.ru_stime.tv_usec) / 1000.0;
 #endif
 }
 
