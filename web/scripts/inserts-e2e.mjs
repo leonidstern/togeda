@@ -68,7 +68,8 @@ ok("a click shows the plug-in in Track View", picked.track === ids.drums && pick
 await page.click(`[data-insert-bypass="d1"]`);
 await sleep(100);
 const off = await page.evaluate((id) => __arrange.model.track(id).fx.find((s) => s.key === "d1").bypass, ids.drums);
-ok("the square turns it off", off && /Off/.test(await page.textContent(`[data-insert="d1"]`) ?? ""));
+ok("the square turns it off, greying the name with no Off word", off && !/Off/.test(await page.textContent(`[data-insert="d1"]`) ?? "")
+  && await page.$eval(`[data-insert="d1"] .nm`, (e) => e.classList.contains("text-text3")));
 await page.click(`[data-insert-bypass="d1"]`);
 
 // Right-click: the menu, and Delete from it.
