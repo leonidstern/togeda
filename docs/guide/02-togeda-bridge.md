@@ -33,6 +33,11 @@ system.
 You pair once per browser. After that Togeda finds Bridge by itself, also
 after a reload, and plug-ins load without asking.
 
+A code lasts 5 minutes; Bridge then shows a new one. If a wrong code is
+typed three times, Bridge shows **Pairing paused** and accepts no code until
+you choose **New Pairing Code** (⌘N on a Mac, Ctrl+N on Windows). This stops
+other programs or pages from guessing the code.
+
 ![Track View with Togeda Bridge connected](images/track-view.png)
 
 ## Use plug-ins

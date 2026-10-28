@@ -297,6 +297,8 @@ export class BridgeClient {
           return this.change("pairing", "Togeda Bridge doesn't know this browser any more. Pair again.");
         }
         if (msg.code === "bad-code") return this.change("pairing", msg.message ?? "That code doesn't match. Check the code in Togeda Bridge and try again.");
+        // After 3 wrong codes Bridge stops pairing until a new code is made in its window.
+        if (msg.code === "pairing-paused") return this.change("pairing", msg.message ?? "Togeda Bridge stopped pairing after wrong codes. Choose New Pairing Code in Togeda Bridge, then type the new code.");
         if (msg.message) this.change(undefined, msg.message);
         return;
     }

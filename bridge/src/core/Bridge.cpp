@@ -11,7 +11,6 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
-#include <regex>
 
 #include "Protocol.h"
 
@@ -23,13 +22,25 @@ namespace {
 
 const char* kVersion = DAW_BRIDGE_VERSION;
 
-// Pages origins of the DAW. Anything else is refused at the upgrade.
+// Pages origins of the DAW. Anything else is refused at the upgrade. Not
+// Pages preview addresses: every old deployment stays online at its own one.
 const std::vector<std::string> kOrigins = {
     "https://studio.togeda.app",              // since 2026-10-27
     "https://browser-daw-staging.pages.dev",  // the old address, still served
+};
+// Local builds (no CI run number) also let the vite dev server and preview
+// in. Released builds don't: any Vite project runs on these ports.
+// DAW_BRIDGE_ORIGINS adds others in any build.
+const std::vector<std::string> kDevOrigins = {
     "http://localhost:5173",  // vite dev
     "http://localhost:4173",  // vite preview
 };
+
+// Wrong codes before pairing pauses until someone chooses New Code in the
+// window, and how long a code lasts: a page or program that guesses gets 3
+// tries per code the person makes (a 6-digit code fell to guessing in 9 s).
+constexpr int kMaxWrongCodes = 3;
+constexpr double kCodeLifetimeMs = 5 * 60 * 1000;
 
 std::string randomHex(size_t bytes) {
     std::vector<uint8_t> b(bytes);
@@ -78,12 +89,30 @@ double cpuMs() {
 #endif
 }
 
+// Fields from pages: a missing field or one of the wrong type reads as the
+// default (nlohmann's value() throws on a wrong type, which ended the process).
 std::string str(const json& j, const char* key, size_t max = 200) {
     auto it = j.find(key);
     if (it == j.end() || !it->is_string()) return {};
     std::string s = it->get<std::string>();
     if (s.size() > max) s.resize(max);
     return s;
+}
+
+double num(const json& j, const char* key, double def) {
+    auto it = j.find(key);
+    return it != j.end() && it->is_number() ? it->get<double>() : def;
+}
+
+bool flag(const json& j, const char* key) {
+    auto it = j.find(key);
+    return it != j.end() && it->is_boolean() && it->get<bool>();
+}
+
+// A parameter index, -1 when missing or out of range.
+int indexField(const json& j, const char* key) {
+    const double d = num(j, key, -1);
+    return d >= 0 && d < 1e6 ? int(d) : -1;
 }
 
 }  // namespace
@@ -201,6 +230,8 @@ void Bridge::newCode() {
     std::snprintf(buf, sizeof buf, "%06u", r % 1000000u);
     code_ = options_.fixedCode.empty() ? buf : options_.fixedCode;  // tests pair again with the same code
     wrongCodes_ = 0;
+    pairingPaused_ = false;
+    codeMadeMs_ = nowMs();
     if (platform_.changed) platform_.changed();
 }
 
@@ -250,12 +281,10 @@ bool Bridge::trustForSafari(std::string& error) {
 bool Bridge::safariTrusted() const { return identityTrusted(options_.dataDir); }
 
 bool Bridge::originAllowed(const std::string& origin) const {
-    if (std::find(kOrigins.begin(), kOrigins.end(), origin) != kOrigins.end()) return true;
-    if (std::find(options_.extraOrigins.begin(), options_.extraOrigins.end(), origin) != options_.extraOrigins.end())
-        return true;
-    // Pages preview deployments.
-    static const std::regex preview(R"(^https://[a-z0-9-]{1,63}\.browser-daw-staging\.pages\.dev$)");
-    return std::regex_match(origin, preview);
+    const auto in = [&](const std::vector<std::string>& list) {
+        return std::find(list.begin(), list.end(), origin) != list.end();
+    };
+    return in(kOrigins) || in(options_.extraOrigins) || (DAW_BRIDGE_BUILD_NUMBER == 0 && in(kDevOrigins));
 }
 
 void Bridge::loadState() {
@@ -378,7 +407,11 @@ void Bridge::onText(Connection::Ptr c, const std::string& text) {
         return;
     }
     if (!msg.is_object()) return;
-    handle(it->second, msg);
+    try {
+        handle(it->second, msg);
+    } catch (const std::exception&) {  // a message no field check foresaw: refused, never fatal
+        send(*it->second, {{"t", "error"}, {"code", "bad-request"}, {"for", str(msg, "t")}});
+    }
 }
 
 void Bridge::handle(const SessionPtr& sp, const json& msg) {
@@ -391,8 +424,18 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
     };
 
     if (t == "pair") {
-        if (str(msg, "code", 12) != code_ || code_.empty()) {
-            if (++wrongCodes_ >= 5) newCode();  // no guessing a 6-digit code
+        if (pairingPaused_)
+            return fail("pairing-paused", "Togeda Bridge stopped pairing after wrong codes. Choose New Pairing Code "
+                                          "in Togeda Bridge, then type the new code.");
+        if (code_.empty() || !sameText(str(msg, "code", 12), code_)) {
+            if (++wrongCodes_ >= kMaxWrongCodes) {
+                pairingPaused_ = true;
+                code_.clear();
+                if (platform_.changed) platform_.changed();
+                return fail("pairing-paused", "That code doesn't match, and Togeda Bridge stopped pairing after "
+                                              "wrong codes. Choose New Pairing Code in Togeda Bridge, then type "
+                                              "the new code.");
+            }
             return fail("bad-code", "That code doesn't match the one in Togeda Bridge.");
         }
         Pairing p{randomHex(8), randomHex(32), s.conn->origin, str(msg, "name", 60),
@@ -426,7 +469,7 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
         }
         return fail("unpaired", "Pair this browser again: Togeda Bridge does not know it.");
     }
-    if (t == "ping") return send(s, {{"t", "pong"}, {"at", msg.value("at", 0.0)}});
+    if (t == "ping") return send(s, {{"t", "pong"}, {"at", num(msg, "at", 0)}});
     if (!s.authed) return fail("unauthenticated");
 
     if (t == "plugins" || t == "scan") {
@@ -442,7 +485,7 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
     if (track.empty()) return fail("bad-request", "missing track");
 
     if (t == "chain") {
-        const double rate = msg.value("rate", 48000.0);
+        const double rate = num(msg, "rate", 48000);
         if (!msg.contains("slots") || !msg["slots"].is_array() || rate < 8000 || rate > 384000)
             return fail("bad-request");
         s.tracks[track].spec = msg;
@@ -466,7 +509,7 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
         auto it = s.tracks.find(track);
         if (it == s.tracks.end() || !it->second.chain) return;
         const std::string key = str(msg, "key", 100);
-        const bool on = msg.value("on", false), spectrum = on && msg.value("spectrum", false);
+        const bool on = flag(msg, "on"), spectrum = on && flag(msg, "spectrum");
         for (auto& x : it->second.chain->slots()) {
             if (x->key != key) continue;
             if (spectrum && !x->spectrum) {
@@ -474,7 +517,7 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
                 x->analyser = x->spectrum.get();
             }
             x->spectrumOn = spectrum;
-            x->stereoOn = on && msg.value("stereo", false);
+            x->stereoOn = on && flag(msg, "stereo");
             x->metered = on;
         }
         return;
@@ -509,9 +552,9 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
     }
     if (t == "set") {
         // By index (this page's parameter list) or by id (values from the project).
-        const int i = msg.contains("id") ? paramIndex(*slot, str(msg, "id", 200)) : msg.value("i", -1);
-        const float v = std::clamp(msg.value("v", 0.0f), 0.0f, 1.0f);
-        if (i < 0) return;
+        const int i = msg.contains("id") ? paramIndex(*slot, str(msg, "id", 200)) : indexField(msg, "i");
+        const float v = float(std::clamp(num(msg, "v", 0), 0.0, 1.0));
+        if (i < 0 || i >= int(slot->paramIds.size())) return;
         p.setParam(i, v);
         // The plug-in's own text for the new value, so a knob reads right while
         // it moves (VST3 and CLAP don't report changes the host makes).
@@ -618,7 +661,7 @@ bool Bridge::handlePlaces(const SessionPtr& sp, const std::string& t, const json
     if (place == places_.end()) return fail("no-place", "That folder isn't in Togeda Bridge's Places any more.");
     const fs::path real = resolveInPlace(place->path, rel);
     if (real.empty()) return fail("not-found", "Togeda Bridge can't find that in " + place->name + ".");
-    const json req = msg.value("req", 0);
+    const json req = msg.contains("req") && msg["req"].is_number_integer() ? msg["req"] : json(0);
 
     if (t == "list") {
         std::vector<PlaceEntry> entries;
@@ -633,10 +676,10 @@ bool Bridge::handlePlaces(const SessionPtr& sp, const std::string& t, const json
         return send(s, {{"t", "listing"}, {"req", req}, {"place", id}, {"path", rel}, {"entries", list}}), true;
     }
     // One chunk per request, so a big file never piles up in the socket.
-    const double offset = msg.value("offset", 0.0);
+    const double offset = num(msg, "offset", 0);
     std::vector<uint8_t> data;
     uint64_t size = 0;
-    if (offset < 0 || !readPlaceChunk(real, uint64_t(offset), kPlaceChunk, data, size))
+    if (offset < 0 || offset > double(kMaxPlaceFile) || !readPlaceChunk(real, uint64_t(offset), kPlaceChunk, data, size))
         return fail("unreadable", "Togeda Bridge can't read that file.");
     return send(s, {{"t", "file"}, {"req", req}, {"offset", uint64_t(offset)}, {"size", size}, {"data", base64Encode(data)}}),
            true;
@@ -648,7 +691,7 @@ void Bridge::applyChain(const SessionPtr& sp, const std::string& track) {
     if (tsIt == s.tracks.end()) return;
     TrackState& ts = tsIt->second;
     const json& spec = ts.spec;
-    const double rate = spec.value("rate", 48000.0);
+    const double rate = num(spec, "rate", 48000);
     std::weak_ptr<Session> weak = sp;
     std::weak_ptr<bool> alive = alive_;
 
@@ -679,7 +722,7 @@ void Bridge::applyChain(const SessionPtr& sp, const std::string& track) {
         const json& sl = slots[i];
         if (!sl.is_object()) continue;
         const std::string key = str(sl, "key", 100), plugin = str(sl, "plugin", 300);
-        const bool bypass = sl.value("bypass", false);
+        const bool bypass = flag(sl, "bypass");
         json st = {{"key", key}, {"plugin", plugin}};
         std::shared_ptr<Slot> slot;
         if (auto c = current.find(key); c != current.end() && c->second->pluginId == plugin) slot = c->second;
@@ -863,6 +906,8 @@ void Bridge::flushLevels() {
 }
 
 void Bridge::tick() {
+    // Codes don't last: the window shows the next one.
+    if (!pairingPaused_ && options_.fixedCode.empty() && nowMs() - codeMadeMs_ > kCodeLifetimeMs) newCode();
     const double c = cpuMs(), n = netCpuMs(), w = nowMs();
     if (w > lastCpuWall_) {
         cpu_ = 100.0 * (c - lastCpuMs_) / (w - lastCpuWall_);
@@ -897,6 +942,7 @@ BridgeStatus Bridge::status() const {
     st.port = options_.port;
     st.error = error_;
     st.code = code_;
+    st.pairingPaused = pairingPaused_;
     st.tls = identity_ != nullptr;
     st.scanning = scanning_;
     st.plugins = int(std::count_if(catalog_.begin(), catalog_.end(),
