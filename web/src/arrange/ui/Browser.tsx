@@ -427,7 +427,7 @@ export function Browser() {
               onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); if (!on) setColl(i); app.act.openMenu(e.clientX, e.clientY, collMenu(i)); }}
               onDoubleClick={() => void askRename(i)}
               className={cx("min-h-ctl py-1 flex items-center gap-2 px-2 [@media(max-height:760px)]:gap-1.5 [@media(max-height:760px)]:px-1.5 border-0 rounded-2 text-left text-sm", on ? "bg-ctl text-white font-medium" : "bg-transparent text-text hover:bg-white/6")}>
-              <span className="size-4 flex-none grid place-items-center"><span className="size-[9px] rounded-1" style={{ background: c.color }} /></span>
+              <span className="size-4 flex-none grid place-items-center"><span className="size-2 rounded-1" style={{ background: c.color }} /></span>
               <span className="lbl flex-1 break-words">{collectionName(i)}</span>
               <span className={cx("text-xs", on ? "text-text2" : "text-text3")}>{n || ""}</span>
             </button>
@@ -465,7 +465,7 @@ export function Browser() {
       {!results && here === "plugins" && (
         <div className="flex-none px-3 pb-1.5">
           {bridge.state === "ready"
-            ? <span className="flex items-center gap-[7px] text-xs text-text2"><span className="size-[7px] rounded-full bg-green" />Togeda Bridge connected · {bridge.plugins.length} plug-ins{bridge.scanning ? ", looking for more…" : ""}</span>
+            ? <span className="flex items-center gap-2 text-xs text-text2"><span className="size-2 rounded-full bg-green" />Togeda Bridge connected · {bridge.plugins.length} plug-ins{bridge.scanning ? ", looking for more…" : ""}</span>
             : <div className="flex flex-col gap-2 text-sm"><BridgeStatus stacked /></div>}
         </div>
       )}
@@ -604,7 +604,7 @@ function Row({ item: i, selected, playing, onSelect, onAdd, onMenu, onDropFiles 
           className={cx("size-4 flex-none border-0 p-0 bg-transparent grid place-items-center", selected ? "text-white" : "text-text2")}>{chevron(!!i.open)}</button>
       )}
       {i.icon === "person"
-        ? <span className="size-[18px] flex-none rounded-full grid place-items-center text-micro font-medium text-ink" style={{ background: i.color }}>{(i.initial?.[0] ?? "?").toUpperCase()}</span>
+        ? <span className="size-ctl-xs flex-none rounded-full grid place-items-center text-micro font-medium text-ink" style={{ background: i.color }}>{(i.initial?.[0] ?? "?").toUpperCase()}</span>
         : i.icon ? glyph(i.icon, selected ? "var(--color-white)" : i.color ?? "var(--color-accent)") : null}
       <span className="flex-1 min-w-0 flex flex-col gap-px">
         <span className={cx("text-sm whitespace-nowrap overflow-hidden text-ellipsis", !selected && i.dim && "text-text2", i.toggle && !i.indent && !i.icon && "font-medium")}>
@@ -673,7 +673,7 @@ function PreviewBar({ current }: { current: Item | null }) {
           ? <Icon name="stopSm" />
           : <Icon name="playSm" />}
       </button>
-      <div className="flex-1 min-w-0 flex flex-col gap-[3px]">
+      <div className="flex-1 min-w-0 flex flex-col gap-1">
         <span className="text-xs whitespace-nowrap overflow-hidden text-ellipsis">
           {playing ? p.title : target?.title ?? (on ? "Click a file to hear it" : "Preview is off")}
           {playing && p.onBeat && <span className="text-text3"> · on the beat</span>}

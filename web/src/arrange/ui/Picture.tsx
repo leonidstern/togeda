@@ -21,14 +21,14 @@ import { HeightGrip } from "./Headers";
 import { ScrubField } from "./ScrubField";
 
 const th = "th absolute inset-x-0 flex border-b overflow-hidden";
-const strip = "strip w-1 my-[5px] ml-1 rounded-1 flex-none";
+const strip = "strip w-1 my-1.5 ml-1 rounded-1 flex-none";
 const small = "h-ctl-xs px-1.5 rounded-1 border-0 text-xs font-medium whitespace-nowrap flex-none";
 
 /** "In Sync", "Out of Sync by 2 Frames": written by the frame loop; the dot follows data-state. */
 function SyncChip({ className }: { className?: string }) {
   return (
-    <span className={cx("chip inline-flex items-center gap-[5px] h-ctl-xs px-[7px] rounded-1 bg-lane text-micro whitespace-nowrap",
-      "before:content-[''] before:size-[7px] before:rounded-full before:bg-green data-[state=off]:before:bg-orange data-[state=off]:shadow-[0_0_0_1px_var(--color-orange)] data-[state=none]:before:bg-text3",
+    <span className={cx("chip inline-flex items-center gap-1 h-ctl-xs px-[7px] rounded-1 bg-lane text-micro whitespace-nowrap",
+      "before:content-[''] before:size-2 before:rounded-full before:bg-green data-[state=off]:before:bg-orange data-[state=off]:shadow-[0_0_0_1px_var(--color-orange)] data-[state=none]:before:bg-text3",
       className)} data-picture-sync data-state="in">In Sync</span>
   );
 }

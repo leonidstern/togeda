@@ -28,7 +28,7 @@ const STATUS: Record<string, string> = {
   missing: `Not installed on this ${isMac ? "Mac" : "PC"}`,
   limit: "Too many plug-ins on this track",
 };
-const dot = (on: boolean, warn = false) => <span className={cx("size-[7px] rounded-full flex-none", warn ? "bg-yellow" : on ? "bg-green" : "bg-text3")} />;
+const dot = (on: boolean, warn = false) => <span className={cx("size-2 rounded-full flex-none", warn ? "bg-yellow" : on ? "bg-green" : "bg-text3")} />;
 
 /** Togeda Bridge's state and what to do about it: the Track View header and Places. */
 // Where to get Togeda Bridge (docs/guide/03-togeda-bridge.md): said on the

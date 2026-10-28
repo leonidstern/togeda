@@ -68,7 +68,7 @@ export function BackToArrangement({ className }: { className?: string }) {
   return (
     <Button onPress={session.backToArrangement} data-back-to-arrangement
       className={cx("flex-none h-ctl-sm px-2 flex items-center gap-1.5 rounded-2 border-0 bg-ctl text-text text-sm font-medium hover:bg-sel", className)}>
-      <i className="size-[7px] rounded-full flex-none" style={{ background: ACTIVE }} aria-hidden="true" />
+      <i className="size-2 rounded-full flex-none" style={{ background: ACTIVE }} aria-hidden="true" />
       <span className="lbl whitespace-nowrap">Back to Arrangement</span>
     </Button>
   );
@@ -129,7 +129,7 @@ export function SessionView() {
               {session.overriding() ? <BackToArrangement className="flex-1 min-w-0" /> : "Main"}
             </MainCell>
           </Row>
-          <div id="session-grid" role="grid" aria-label="Clip slots" className="flex-1 flex flex-col gap-[3px]"
+          <div id="session-grid" role="grid" aria-label="Clip slots" className="flex-1 flex flex-col gap-1"
             onPointerLeave={() => session.hover(null)}>
             {scenes.map((sc, i) => (
               <Row key={sc.id} role="row">
@@ -163,7 +163,7 @@ export function SessionView() {
                 <MainCell className="flex">
                   <Button id="stop-all-clips" data-midi="stopall" onPress={session.stopAll}
                     className="flex-1 h-[26px] rounded-1 border-0 bg-panel text-text text-sm text-left px-2.5 flex items-center gap-2 hover:bg-sel">
-                    <i className="size-[7px] rounded-1 bg-text2 flex-none" aria-hidden="true" /><span className="lbl">Stop All Clips</span>
+                    <i className="size-2 rounded-1 bg-text2 flex-none" aria-hidden="true" /><span className="lbl">Stop All Clips</span>
                   </Button>
                 </MainCell>
               </Row>
@@ -185,7 +185,7 @@ function Row({ children, className, style, role }: { children: React.ReactNode; 
   const kids = Array.isArray(children) ? children : [children];
   const main = kids[kids.length - 1];
   return (
-    <div role={role} className={cx("flex gap-[3px] pl-2", className)} style={style}>
+    <div role={role} className={cx("flex gap-1 pl-2", className)} style={style}>
       {kids.slice(0, -1)}
       <span className="flex-1" />
       {main}
@@ -305,7 +305,7 @@ const SlotCell = memo(function SlotCell(props: SlotProps) {
       {clip ? <ClipFace clip={clip} color={c.color} track={c.id} scene={scene!} renaming={renaming} wave={wave} />
         : scene && <Button aria-label={`Stop ${c.name}`} onPress={() => session.stopTrack(c.id)}
           className="absolute inset-0 m-auto size-5 grid place-items-center border-0 rounded-1 bg-transparent hover:bg-white/6">
-          <i className="size-[7px] rounded-1 bg-seg" aria-hidden="true" />
+          <i className="size-2 rounded-1 bg-seg" aria-hidden="true" />
         </Button>}
       {clip && <i data-progress className="absolute left-0 right-0 bottom-0 h-[2px] bg-[linear-gradient(to_right,#fff_var(--p,0%),transparent_var(--p,0%))] pointer-events-none" aria-hidden="true" />}
       {(who || players.length > 0) && (
@@ -440,7 +440,7 @@ const StopButton = memo(function StopButton({ id, name }: { id: string; name: st
   return (
     <Button data-lstop={id} aria-label={`Stop ${name}`} onPress={() => session.stopTrack(id)} style={{ width: COL }}
       className="lstop group/stop flex-none h-[26px] rounded-1 border-0 bg-panel flex items-center justify-center gap-1.5 text-sm text-text2 hover:bg-sel data-[state=on]:text-text">
-      <i className="size-[7px] rounded-1 bg-text2 group-data-[state=on]/stop:bg-green" aria-hidden="true" /><span className="lbl">Stop</span>
+      <i className="size-2 rounded-1 bg-text2 group-data-[state=on]/stop:bg-green" aria-hidden="true" /><span className="lbl">Stop</span>
     </Button>
   );
 });

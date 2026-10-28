@@ -242,7 +242,7 @@ export function ProcessColumn({ c }: { c: Clip }) {
                 </MenuItem>
               ))}
               {pv && pv.on > 0 && <>
-                <Separator className="h-px bg-white/10 my-[5px] mx-2" />
+                <Separator className="h-px bg-white/10 my-1.5 mx-2" />
                 <MenuItem id="change" data-proc-change={String(pv.on)} className={menuItem}><MenuCheck />Edit Settings…</MenuItem>
                 <MenuItem id="remove" data-proc-remove={String(pv.on)} className={menuItem}><MenuCheck />Delete</MenuItem>
               </>}

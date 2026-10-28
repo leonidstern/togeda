@@ -76,7 +76,7 @@ const topButton = "h-ctl-sm flex-none px-1.5 inline-flex items-center rounded-2 
   + "hover:bg-sel data-selected:bg-accent data-selected:text-white";
 
 const th = "th absolute inset-x-0 flex border-b overflow-hidden";
-const strip = "strip w-1 my-[5px] ml-1 rounded-1 flex-none";
+const strip = "strip w-1 my-1.5 ml-1 rounded-1 flex-none";
 
 function MasterRow({ r }: { r: Row }) {
   const { model, st, act } = useApp();
@@ -101,7 +101,7 @@ function MasterRow({ r }: { r: Row }) {
         <BypassButton className="!px-0" />
         <VolumeBox id="master" db={db} name="Main" at="h" className="!h-ctl-xs !w-10" />
       </div>
-      <Meter id="master" className="w-[5px] my-[5px] mr-1.5 flex-none" />
+      <Meter id="master" className="w-[5px] my-1.5 mr-1.5 flex-none" />
       <HeightGrip id="master" h={r.h} />
     </div>
   );
@@ -165,7 +165,7 @@ function LaneRow({ r, t }: { r: Row; t: Track }) {
   if (!lane) return null; // deleted since the rows were built
   const on = st.audition?.track === t.id && st.audition.lane === lane.id;
   return (
-    <div className={cx(th, "lane bg-side border-well items-center gap-[7px] pr-2 pl-5")} style={{ top: r.y, height: r.h }}>
+    <div className={cx(th, "lane bg-side border-well items-center gap-2 pr-2 pl-5")} style={{ top: r.y, height: r.h }}>
       <ToggleButton className={auditionBtn} data-audition={`${t.id}/${lane.id}`} isSelected={on} aria-label={`Audition ${lane.name}`}
         onChange={() => act.audition(`${t.id}/${lane.id}`)}><Icon name="playSm" /></ToggleButton>
       <span className="dot size-2 rounded-full flex-none" style={{ background: personColor(lane.by) }} />
@@ -339,7 +339,7 @@ function TrackRow({ r, t, grab, dragging }: { r: Row; t: Track; grab: Grab; drag
           <PanBox id={t.id} pan={pan} name={t.name} at="h" className="!h-ctl-xs !w-10" />
         </>}
       </div>
-      <Meter id={t.id} className="w-[5px] my-[5px] mr-1.5 flex-none" />
+      <Meter id={t.id} className="w-[5px] my-1.5 mr-1.5 flex-none" />
       <HeightGrip id={t.id} h={r.h} />
     </div>
   );

@@ -13,9 +13,9 @@ export function CollectionDots({ p, className }: { p: Named; className?: string 
   const on = collectionsOf(p);
   if (!on.length) return null;
   return (
-    <span data-collections={on.join(",")} className={`flex-none flex items-center gap-[3px] ${className ?? ""}`}>
+    <span data-collections={on.join(",")} className={`flex-none flex items-center gap-1 ${className ?? ""}`}>
       <span className="sr-only">In {on.map(collectionName).join(", ")}</span>
-      {on.map((i) => <span key={i} aria-hidden className="size-[7px] rounded-1" style={{ background: COLLECTIONS[i].color }} />)}
+      {on.map((i) => <span key={i} aria-hidden className="size-2 rounded-1" style={{ background: COLLECTIONS[i].color }} />)}
     </span>
   );
 }

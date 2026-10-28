@@ -190,10 +190,10 @@ function Comments({ c }: { c: Collab }) {
           options={[{ id: "", label: "Everyone" }, ...people.map((p) => ({ id: p.id, label: p.id === c.myId() ? `${p.name} (You)` : p.name }))]} />
       </div>
       <div className={panelBody}>
-        {!c.canComment() && <p className={cx(small, "my-[11px]")}>{c.signed ? "You can read comments. Ask for comment access to add yours." : "Sign in to add comments."}</p>}
+        {!c.canComment() && <p className={cx(small, "my-3")}>{c.signed ? "You can read comments. Ask for comment access to add yours." : "Sign in to add comments."}</p>}
         {c.draft && !c.newComment && <Draft c={c} />}
         {list.map((t) => <ThreadCard key={t.id} c={c} t={t} n={all.findIndex((x) => x.id === t.id) + 1} />)}
-        {!list.length && (!c.draft || c.newComment) && <p className={cx(small, "my-[11px]")}>{c.person || c.search.trim() ? "No comments match. Choose Everyone, or clear Find." : c.filter === "new" ? "Nothing new. You've read every comment." : c.filter === "open" ? (c.reviewer ? "No comments yet. Press C, or + Comment, then click the mix where something should change." : "No open comments yet.") : "Nothing here."}</p>}
+        {!list.length && (!c.draft || c.newComment) && <p className={cx(small, "my-3")}>{c.person || c.search.trim() ? "No comments match. Choose Everyone, or clear Find." : c.filter === "new" ? "Nothing new. You've read every comment." : c.filter === "open" ? (c.reviewer ? "No comments yet. Press C, or + Comment, then click the mix where something should change." : "No open comments yet.") : "Nothing here."}</p>}
       </div>
       {/* At the foot, as Frame.io's comment box. */}
       {c.canComment() && (c.newComment ? <NewComment key={c.newComment.map((s) => s.label).join()} c={c} spots={c.newComment} /> : (
@@ -413,7 +413,7 @@ function History({ c }: { c: Collab }) {
       </Checkbox>
       <div className={panelBody}>
         {list.map((v) => (
-          <div key={v.id} className={cx(card, "version gap-[3px]", v.kind)}>
+          <div key={v.id} className={cx(card, "version gap-1", v.kind)}>
             <div className="vt">{v.kind === "named" ? <b className="font-medium">{v.name ?? ""}</b> : v.kind === "restore" ? <b className="font-medium">{v.name ?? "Restored"}</b> : <span>{whenAt(v.at)}</span>}</div>
             {/* Who and when only (Leo 2026-10-27): an edit count says little. */}
             <small className={small}>{v.kind === "auto" ? "" : `${whenAt(v.at)} · `}{v.authors.length ? v.authors.join(", ") : v.summary.split(":")[0]}</small>
@@ -424,7 +424,7 @@ function History({ c }: { c: Collab }) {
             </div>
           </div>
         ))}
-        {!list.length && <p className={cx(small, "my-[11px]")}>No versions yet. One is saved 2 minutes after people stop editing.</p>}
+        {!list.length && <p className={cx(small, "my-3")}>No versions yet. One is saved 2 minutes after people stop editing.</p>}
       </div>
     </>
   );

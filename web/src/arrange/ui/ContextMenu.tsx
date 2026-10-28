@@ -35,7 +35,7 @@ function Entries({ items, done, autoFocus }: { items: MenuEntry[]; done: () => v
   return (
     <Menu aria-label="Actions" autoFocus={autoFocus} className="flex flex-col outline-none max-h-[inherit] overflow-auto">
       {items.map((e, i) => {
-        if (e === "-") return <Separator key={`sep-${i}`} className="h-px bg-white/10 my-[5px] mx-2" />;
+        if (e === "-") return <Separator key={`sep-${i}`} className="h-px bg-white/10 my-1.5 mx-2" />;
         if ("items" in e) {
           return (
             <SubmenuTrigger key={e.id}>

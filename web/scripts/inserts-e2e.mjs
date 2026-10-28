@@ -42,12 +42,15 @@ const ids = await page.evaluate(() => {
   m.addFx(main.id, { key: "m1", plugin: "test.m1", name: "Limiter", vendor: "Test", format: "VST3" });
   return { drums: drums.id, bass: bass.id, keys: keys.id, main: main.id };
 });
+// A track grows to show all its inserts (#131), and 64 px is the default, which means "fit them";
+// made a little shorter, the bass shows one and "2 more".
+await page.evaluate((id) => __arrange.act.trackHeight(id, 62, true), ids.bass);
 await sleep(300);
 const names = (id) => page.$$eval(`.th[data-track="${id}"] [data-insert] .nm`, (els) => els.map((e) => e.textContent));
 const order = (id) => page.evaluate((id) => (__arrange.model.track(id) ?? __arrange.model.masterTrack()).fx.map((s) => s.key), id);
 
 ok("names one per line, without maker or format", JSON.stringify(await names(ids.drums)) === '["Pro-Q 4","Decapitator"]', JSON.stringify(await names(ids.drums)));
-ok("a 64 px track shows one insert and how many more", (await names(ids.bass)).length === 1
+ok("a short track shows one insert and how many more", (await names(ids.bass)).length === 1
   && /^2 more/.test(await page.textContent(`.th[data-track="${ids.bass}"] [data-insert-more]`) ?? ""));
 ok("a track with none offers + Add plug-in", (await page.textContent(`.th[data-track="${ids.keys}"] [data-insert-add]`))?.includes("Add Plug-in"));
 ok("Main shows its inserts and integrated loudness", JSON.stringify(await names("master")) === '["Limiter"]'

@@ -112,7 +112,7 @@ export function Inserts({ t, sel, lines, tail = [] }: { t: Track; sel: string; l
               onPress={() => rack ? model.setRack(t.id, rack.id, { bypass: !off }) : model.setFxBypass(t.id, s.key, !off)}
               className="size-3.5 grid place-items-center flex-none border-0 p-0 bg-transparent ">
               {/* Live's device switch, as in Track View: filled while on, an outline while off. */}
-              <i className={cx("block size-[9px] rounded-1", word ? "bg-yellow" : off ? "shadow-[inset_0_0_0_1px_var(--color-text3)]" : "bg-accent")} />
+              <i className={cx("block size-2 rounded-1", word ? "bg-yellow" : off ? "shadow-[inset_0_0_0_1px_var(--color-text3)]" : "bg-accent")} />
             </Button>
             <span className={cx("nm", off && "text-text3")}>{name}</span>
             {/* Off is the outlined square and the grey name (Leo 2026-10-28: no "Off" word). */}

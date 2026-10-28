@@ -292,7 +292,7 @@ ok("with its voice note", fromPhone?.voice?.s > 0.8, JSON.stringify(fromPhone));
 await phone.locator("[data-review-thread] p", { hasText: "The score swells too early here." }).dblclick();
 ok("a double-tap gives a comment a thumbs up, on the message with who as an avatar icon", await until(phone, () => {
   const chip = document.querySelector("[data-review-like][aria-pressed=true]");
-  return chip?.querySelectorAll(".faces .avatar").length === 1 && chip.textContent === "👍T";
+  return chip?.querySelectorAll(".faces .avatar").length === 1 && chip.textContent === "T" && !!chip.querySelector("[data-icon=thumb]");
 }));
 // A long press on the 👍 shows who, in words.
 const chip = await phone.locator("[data-review-like][aria-pressed=true]").boundingBox();

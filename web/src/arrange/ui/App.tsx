@@ -135,7 +135,7 @@ function Toast() {
     <div className="fixed left-1/2 bottom-6 z-50 -translate-x-1/2 flex flex-col items-center gap-2 pointer-events-none">
       {errors.map((e) => (
         <div key={e.n} role="alert" className={cx("toast-error pointer-events-auto flex items-center gap-3 max-w-[560px]", toastCls, "shadow-[0_8px_30px_rgba(0,0,0,0.6),inset_0_0_0_1px_var(--color-red)]")}>
-          <span className="size-[7px] rounded-full bg-red flex-none" />
+          <span className="size-2 rounded-full bg-red flex-none" />
           <span className="leading-[1.35]">{e.text}</span>
           <button type="button" className="flex-none h-6 px-2.5 border-0 rounded-2 bg-ctl text-text text-sm hover:bg-sel"
             onClick={() => setErrors((all) => all.filter((x) => x !== e))}>OK</button>
