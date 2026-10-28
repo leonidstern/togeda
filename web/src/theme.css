@@ -26,7 +26,7 @@
      control is h-ctl outside, with h-seg items inside its 2 px padding. Bars
      (the panel tops) are h-bar; the timeline ruler and the bars level with
      it (track headers, browser search) are h-ruler; the timeline rows read track,
-     take and master. The canvas reads these too (../ui/sizes.ts). */
+     take and Main. The canvas reads these too (../ui/sizes.ts). */
   --spacing-ctl-sm: 22px;
   --spacing-ctl: 28px;
   --spacing-ctl-lg: 32px;
@@ -35,7 +35,7 @@
   --spacing-ruler: 56px;
   --spacing-track: 64px;
   --spacing-take: 32px;
-  --spacing-master: 64px;
+  --spacing-main: 64px;
   --spacing-picture: 104px;
   --spacing-review-mix: 144px;
 
@@ -65,13 +65,13 @@
   --color-arrange: #1a1a1b;
   --color-th-lane: #252527;
   --color-th-lane-line: #161617;
-  --color-th-master: #242426;
+  --color-th-main: #242426;
   --color-th-selected: #3c3c41; /* clearly lighter than a header (#2a2a2c), as Live (I2) */
 
   /* Timeline canvas (canvas.ts) */
   --color-cv-track: #1c1c1e;
   --color-cv-lane: #18181a;
-  --color-cv-master: #161617;
+  --color-cv-main: #161617;
   --color-cv-selected: #232326; /* the selected track's lane, as its header */
   --color-cv-drop: #24324a;
   --color-cv-bar: #2c2c2e;

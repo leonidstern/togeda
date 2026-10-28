@@ -60,7 +60,7 @@ function Connect({ me }: { me: Me }) {
         )}
         {projects.map((p) => (
           <Radio key={p.id} value={p.id} className={row} data-project={p.id}>
-            <span className="flex-1 overflow-hidden text-ellipsis whitespace-nowrap">{p.name}</span>
+            <span className="flex-1 min-w-0 line-clamp-2 [overflow-wrap:anywhere]">{p.name}</span>
           </Radio>
         ))}
       </RadioGroup>
