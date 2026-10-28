@@ -65,7 +65,6 @@ export function checked<S extends z.ZodMiniType>(schema: S, value: unknown, what
 
 // ---------- Send for Review (services/api/src/reviews.rs) ----------
 
-const decision = z.nullable(z.enum(["approved", "changes"]));
 const when = z.nullable(z.number());
 /** What the review page draws besides the mix: tempo, and the picture as the project's meta keys hold it. */
 const reviewInfo = z.record(z.string(), z.unknown());
@@ -82,8 +81,8 @@ export const reviewsReply = z.object({
     id: z.string(), n: z.number(), label: text, version: z.nullable(z.string()), mix: z.string(), picture: z.nullable(z.string()),
     info: z.nullable(reviewInfo), start: z.number(), duration: z.number(), times: z.string(), expires: z.number(), at: z.number(), by: text,
     reviewers: z.array(z.object({
-      id: z.string(), name: z.string(), email: text, approve: z.boolean(), off: z.boolean(), opens: z.number(),
-      lastOpen: when, decision, decidedAt: when, token: z.string(),
+      id: z.string(), name: z.string(), email: text, off: z.boolean(), opens: z.number(),
+      lastOpen: when, token: z.string(),
     })),
     comments: z.array(z.object({
       id: z.string(), parent: z.nullable(z.string()), reviewer: z.nullable(z.string()), author: z.nullable(z.string()),
@@ -99,8 +98,8 @@ export const reviewViewReply = z.union([
   z.object({
     id: z.string(), n: z.number(), label: text, project: text, by: text, mix: z.string(), picture: z.nullable(z.string()),
     info: z.nullable(reviewInfo), start: z.number(), duration: z.number(), times: z.string(), peaks: text, expires: z.number(),
-    me: z.object({ id: z.string(), name: z.string(), approve: z.boolean(), decision, decidedAt: when }),
-    people: z.array(z.object({ id: z.string(), name: z.string(), approve: z.boolean(), decision, decidedAt: when })),
+    me: z.object({ id: z.string(), name: z.string() }),
+    people: z.array(z.object({ id: z.string(), name: z.string() })),
     comments: z.array(z.object({
       id: z.string(), parent: z.nullable(z.string()), reviewer: z.nullable(z.string()), name: text, team: z.boolean(),
       at: z.nullable(z.number()), until: z.nullable(z.number()), body: z.string(), done: z.boolean(),

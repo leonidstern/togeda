@@ -22,9 +22,8 @@ track.
 - **Roles and links**: invite people as **Can comment** or **Can edit**, or
   turn on a project link that lets anyone with it listen, comment or edit.
 - **Send for review**: a director or client gets their own link to one
-  version, with the picture and the mix, comments pinned to a time, and
-  **Approve** or **Request Changes**. No account needed, and it works on a
-  phone.
+  version, with the picture and the mix, and comments pinned to a time. No
+  account needed, and it works on a phone.
 
 See [Working together](02-working-together.md).
 

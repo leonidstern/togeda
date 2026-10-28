@@ -66,9 +66,8 @@ version, with the picture and the mix, and nothing else.
    mix.
 3. For a new mix, a **Version name** such as Final Mix.
 4. **Reviewers**: a name for each, and an email if you like (Togeda doesn't
-   send mail yet, so you send the link yourself). Each reviewer can comment,
-   then **Approve** or **Request Changes**. **+ Add Reviewer** adds another
-   person to the same send.
+   send mail yet, so you send the link yourself). **+ Add Reviewer** adds
+   another person to the same send.
 5. For a new mix, the **Comment times** (bars, minutes, or the picture's
    timecode) and how long the link works.
 6. Choose **Make Mix and Send** (or **Add to v1**). Togeda makes the mix
@@ -78,7 +77,8 @@ version, with the picture and the mix, and nothing else.
 
 While the mix is made, **Cancel** stops it and nothing is sent. **Keep
 Working** closes the window: the toolbar shows the progress next to
-**Share**, and Share has the links when it's done.
+**Share** (click it to open the Review tab), and Share has the links when
+it's done.
 
 If the project has a picture that isn't shared, the Review tab says so:
 **Share Picture Copy…** shares it first, or **Send Without Picture** sends
@@ -89,11 +89,9 @@ the mix alone.
 When it's sent, each reviewer has **Copy Link** and **Copy Message** (a
 short note with the link, what to do and until when it works). **Sent for
 review** lists every version with its reviewers: whether they opened it,
-how many comments they left, and what they decided. **Add Reviewer** adds
-someone to that version, and **Turn Off** ends one person's link; they're
-told to ask you for a new one. The toolbar shows the latest version's
-approvals next to **Share**, such as "v1: 1 of 2 approved"; click it to
-open the Review tab.
+and how many comments they left. **Add Reviewer** adds someone to that
+version, and **Turn Off** ends one person's link; they're told to ask you
+for a new one.
 
 ### What a reviewer sees
 
@@ -106,13 +104,12 @@ with no video shows only the mix.
 ![The project page in review mode](images/review-mode.png)
 
 They press **C** (or **+ Comment**, or right-click and **Comment Here**) and
-click the mix to comment at that time. **Request Changes** needs a comment of
-theirs first, so you know what to change. **Change** lets them take back
-what they chose.
+click the mix to comment at that time. Reviewers only comment: there's no
+Approve button, so a reviewer who's happy says so in a comment.
 
 On a phone the same link opens a lighter layout: the picture on top, the mix
-as a scrub bar with the comment pins, the comments under it and the buttons
-at the bottom.
+as a scrub bar with the comment pins, the comments under it and the play
+button at the bottom.
 
 ![A review on a phone](images/review-phone.png)
 

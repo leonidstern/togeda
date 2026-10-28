@@ -1,7 +1,8 @@
 -- Send for Review (video design v9, sections F to H): a version of the mix
 -- (and the picture's shared copy) sent to people outside the project. Each
 -- reviewer has their own link, no account; the link is how Togeda knows who
--- commented and who approved. Reviewers are never members of the project.
+-- commented. Reviewers only comment (no approvals, Leo 2026-10-28), and are
+-- never members of the project.
 
 create table reviews (
   id          uuid primary key default gen_random_uuid(),
@@ -35,14 +36,11 @@ create table reviewers (
   review      uuid not null references reviews(id) on delete cascade,
   name        text not null,
   email       text,
-  must_approve boolean not null default true,
   -- SHA-256 of the link token; the token is HMAC(secret, review:<id>) so it can be copied again.
   token_hash  bytea not null unique,
   off         boolean not null default false,
   opens       integer not null default 0,
   last_open   timestamptz,
-  decision    text check (decision in ('approved', 'changes')),
-  decided_at  timestamptz,
   position    integer not null default 0
 );
 create index reviewers_review on reviewers (review);

@@ -24,7 +24,7 @@ import type { Collab } from "../collab";
 const SNAP = [["bar", "Bar"], ["2", "1/2"], ["4", "1/4"], ["8", "1/8"], ["16", "1/16"], ["32", "1/32"], ["off", "Off"]].map(([id, label]) => ({ id, label }));
 // What goes, in order, while the toolbar doesn't fit: the Snap caption, the
 // Audio caption, all avatars but one, Import and Export (into More), the
-// review approvals (the Share window has them too), the other buttons in
+// review's sending progress (the Share window has it too), the other buttons in
 // Toolbar's `tools`, the loop fields, then a narrower position and title.
 const SNAP_AT = 1, AUDIO_AT = 2, AVATARS_AT = 3, CHIP_AT = 6, LOOP_AT = 11, FOLDS = 12;
 const segBtn = "w-9 h-seg border-0 rounded-[5px] text-text flex items-center justify-center";
@@ -212,16 +212,12 @@ function Tempo() {
 
 /**
  * A reviewer's toolbar (Leo 2026-10-28, review mode): what was sent, play and
- * stop, the position, Comments, and Approve / Request Changes for people who
- * must approve. Nothing that opens the project's tools.
+ * stop, the position and Comments. Reviewers only comment: no approvals (Leo
+ * 2026-10-28). Nothing that opens the project's tools.
  */
 function ReviewBar({ collab }: { collab: Collab | null }) {
   const { act } = useApp();
   const r = collab?.reviewer ?? REVIEW!.data;
-  const [changing, setChanging] = useState(false);
-  const d = r.me.decision;
-  const need = r.people.filter((p) => p.approve), ok = need.filter((p) => p.decision === "approved").length;
-  const choose = async (x: "approved" | "changes") => { if (await collab?.decide(x)) setChanging(false); };
   return (
     <header id="toolbar" className="review h-[52px] flex-none flex items-center gap-2 px-3 bg-toolbar border-b border-line shadow-[inset_0_-1px_0_rgba(255,255,255,0.04)]">
       <div className="title flex flex-col min-w-0 shrink leading-[1.2]">
@@ -237,44 +233,18 @@ function ReviewBar({ collab }: { collab: Collab | null }) {
       </div>
       <ToolbarTimecode />
       <span className="flex-1" />
-      <span className="text-[12px] text-text2 whitespace-nowrap">For {r.me.name}{need.length ? ` · ${ok} of ${need.length} approved` : ""}</span>
+      <span className="text-[12px] text-text2 whitespace-nowrap">For {r.me.name}</span>
       <AudioMenu caption={false} />
       {collab && <ToolToggle id="comments-toggle" isSelected={collab.panel === "comments"} onChange={() => collab.togglePanel("comments")}>Comments</ToolToggle>}
       {collab && <Push id="review-comment" onPress={() => collab.setCommentMode(true)}>+ Comment</Push>}
-      {r.me.approve && (d && !changing
-        ? <>
-            <span id="review-decision" className={cx("text-[12px] whitespace-nowrap", d === "approved" ? "text-green" : "text-yellow")}>{d === "approved" ? `You approved v${r.n}` : `You asked for changes to v${r.n}`}</span>
-            <Push key="change" onPress={() => setChanging(true)}>Change</Push>
-          </>
-        : <>
-            <Push key="changes" id="review-changes" onPress={() => void choose("changes")}>Request Changes</Push>
-            <Push key="approve" id="review-approve" primary onPress={() => void choose("approved")}>Approve</Push>
-          </>)}
     </header>
   );
 }
 
-/** The latest review's approvals, in words, next to Share (which lists the reviewers). */
-function chipState(collab: Collab) {
-  const r = collab.reviews.find((x) => x.expires * 1000 > Date.now());
-  if (!r) return null;
-  const need = r.reviewers.filter((p) => p.approve && !p.off);
-  const ok = need.filter((p) => p.decision === "approved").length, changes = need.filter((p) => p.decision === "changes").length;
-  const text = changes ? `v${r.n}: ${changes} want${changes === 1 ? "s" : ""} changes` : need.length ? `v${r.n}: ${ok} of ${need.length} approved` : `v${r.n} sent`;
-  return { text, changes, ok, need: need.length };
-}
-// While a mix is being made the chip says so; the fold only needs to know that it's there.
-const chipText = (collab: Collab) => (collab.reviewJob ? "sending" : chipState(collab)?.text ?? "");
+// While a mix is being made for review the chip says so; the fold only needs to know that it's there.
+const chipText = (collab: Collab) => (collab.reviewJob ? "sending" : "");
 
 function ReviewChip({ collab }: { collab: Collab }) {
-  if (collab.reviewJob) {
-    return <Tool id="review-chip" className="!text-[12px] !text-text2 tabular-nums" onPress={() => collab.openShare("review")}>Sending: {Math.round(collab.reviewJob.done * 100)}%</Tool>;
-  }
-  const c = chipState(collab);
-  if (!c) return null;
-  const { text, changes, ok, need } = c;
-  return (
-    <Tool id="review-chip" className={cx("!text-[12px]", changes ? "!text-yellow" : need && ok === need ? "!text-green" : "!text-text2")}
-      onPress={() => collab.openShare("review")}>{text}</Tool>
-  );
+  if (!collab.reviewJob) return null;
+  return <Tool id="review-chip" className="!text-[12px] !text-text2 tabular-nums" onPress={() => collab.openShare("review")}>Sending: {Math.round(collab.reviewJob.done * 100)}%</Tool>;
 }

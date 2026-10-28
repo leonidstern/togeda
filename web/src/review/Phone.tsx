@@ -12,7 +12,7 @@ import { ago } from "../account";
 import { personColor } from "../palette";
 import { Icon } from "../ui/Icon";
 import { Avatar, cx, fieldClass, Push } from "../ui/kit";
-import { decide, fmtTime, like, loadReview, mediaSrc, peaksOf, postComment, reviewTitle, type ReviewComment, type ReviewView } from "./data";
+import { fmtTime, like, loadReview, mediaSrc, peaksOf, postComment, reviewTitle, type ReviewComment, type ReviewView } from "./data";
 
 const MEDIA = (import.meta.env.VITE_MEDIA_URL as string | undefined) ?? "http://localhost:8787";
 const POLL_MS = 20_000;
@@ -51,7 +51,6 @@ export function Phone({ token, initial }: { token: string; initial: ReviewView }
     const top = r.comments.filter((c) => !c.parent).sort((a, b) => (a.at ?? -1) - (b.at ?? -1) || a.created - b.created);
     return top.map((c, i) => ({ ...c, n: i + 1, replies: r.comments.filter((x) => x.parent === c.id) }));
   }, [r]);
-  const mine = r.comments.some((c) => c.reviewer === r.me.id);
 
   const refresh = async () => {
     try { const x = await loadReview(token, true); if (!("expired" in x)) setR(x); } catch { /* next poll */ }
@@ -100,11 +99,6 @@ export function Phone({ token, initial }: { token: string; initial: ReviewView }
     if (!d?.body.trim()) return;
     void run(async () => { await postComment(token, { at: d.at, body: d.body.trim() }); setDraft(null); }, "Couldn't send the comment. Check your connection and try again.");
   };
-  const choose = (d: "approved" | "changes") => {
-    if (d === "changes" && !mine) { pause(); setDraft({ at: time, body: "" }); setProblem("Add a comment that says what to change, then tap Request Changes."); return; }
-    void run(() => decide(token, d), "Couldn't send that. Check your connection and try again.");
-  };
-
   return (
     <div id="review-phone" className="h-full flex flex-col bg-arrange text-text text-[14px] select-text">
       <header className="flex-none px-4 pt-[max(10px,env(safe-area-inset-top))] pb-2 bg-toolbar border-b border-line">
@@ -155,31 +149,10 @@ export function Phone({ token, initial }: { token: string; initial: ReviewView }
       <footer className="flex-none flex items-center gap-2 px-3 pt-2 pb-[max(10px,env(safe-area-inset-bottom))] bg-toolbar border-t border-line">
         <Button id="review-play" aria-label={playing ? "Pause" : "Play"} onPress={toggle}
           className="size-11 flex-none border-0 rounded-[2px] bg-ctl text-text grid place-items-center"><Icon name={playing ? "pause" : "play"} size={20} /></Button>
-        <Decision r={r} busy={busy} onChoose={choose} />
+        <span className={cx(small, "flex-1 text-right")}>Your comments go to {r.by || "the team"}</span>
       </footer>
     </div>
   );
-}
-
-/** Approve / Request Changes for people who must approve; what they chose, with Change. */
-function Decision({ r, busy, onChoose }: { r: ReviewView; busy: boolean; onChoose: (d: "approved" | "changes") => void }) {
-  const [changing, setChanging] = useState(false);
-  const d = r.me.decision;
-  const approved = r.people.filter((p) => p.approve && p.decision === "approved").length, need = r.people.filter((p) => p.approve).length;
-  if (!r.me.approve) return <span className={cx(small, "flex-1 text-right")}>{need ? `${approved} of ${need} approved` : "Comments only"}</span>;
-  if (d && !changing) {
-    return <>
-      <span id="review-decision" className={cx("flex-1 text-[13px]", d === "approved" ? "text-green" : "text-yellow")}>
-        {d === "approved" ? `You approved v${r.n}` : `You asked for changes to v${r.n}`}
-      </span>
-      <Push onPress={() => setChanging(true)}>Change</Push>
-    </>;
-  }
-  return <>
-    <span className="flex-1" />
-    <Push id="review-changes" className="!h-11" isDisabled={busy} onPress={() => { setChanging(false); onChoose("changes"); }}>Request Changes</Push>
-    <Push id="review-approve" primary className="!h-11" isDisabled={busy} onPress={() => { setChanging(false); onChoose("approved"); }}>Approve</Push>
-  </>;
 }
 
 function ThreadCard({ t, r, token, open, onToggle, onDone }: { t: Thread; r: ReviewView; token: string; open: boolean; onToggle: () => void; onDone: () => Promise<void> }) {

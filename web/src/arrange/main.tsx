@@ -8,7 +8,7 @@
 // Sharing, comments and versions: ./collab.ts. ?version=<id> opens an
 // earlier version read-only. A reviewer's link (/r/<token>) opens this page
 // in review mode (REVIEW, ../review/): only the picture and the printed mix,
-// comments with pins, Approve and Request Changes.
+// comments with pins (reviewers only comment, no approvals).
 
 import "../theme.css";
 import { flushSync } from "react-dom";

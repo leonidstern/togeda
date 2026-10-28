@@ -15,12 +15,12 @@
 //   them in the same panel (the Reviewers tab), pinned at their time in the
 //   mix that was sent; a reply or Resolve goes back to the reviewer. On a
 //   reviewer's own page (h.review) the panel shows that review's comments
-//   only, and Approve / Request Changes.
+//   only. Reviewers only comment (no approvals, Leo 2026-10-28).
 
 import { isContainer, LoroDoc, LoroMap, LoroTree, type Container } from "loro-crdt/web";
 import { api, ApiError, devUser, projectUrl, signedIn, type ProjectInfo } from "../account";
 import { projectInfoReply, reviewsReply, versionsReply } from "../replies";
-import { decide, loadReview, postComment, type ReviewView } from "../review/data";
+import { loadReview, postComment, type ReviewView } from "../review/data";
 import type * as z from "zod/mini";
 import * as peer from "./peer";
 import { openProject, type SyncClient } from "../sync/client";
@@ -98,7 +98,7 @@ export async function mountCollab(h: CollabHooks) {
     openThread: null as string | null,
     editing: null as string | null,
     filter: "open" as "open" | "resolved" | "mine" | "reviewers",
-    /** The team's reviews, newest first (Share window, approvals, the Reviewers tab). */
+    /** The team's reviews, newest first (Share window, the Reviewers tab). */
     reviews: [] as TeamReview[],
     /** On a reviewer's page: their review. */
     reviewer: h.review?.data ?? null,
@@ -268,16 +268,6 @@ export async function mountCollab(h: CollabHooks) {
       comments!.doc.commit();
       c.editing = null;
       h.changed();
-    },
-    /** A reviewer's Approve or Request Changes (Request Changes needs a comment of theirs first). */
-    async decide(d: "approved" | "changes"): Promise<boolean> {
-      const r = c.reviewer;
-      if (!r || !h.review) return false;
-      if (d === "changes" && !r.comments.some((x) => x.reviewer === r.me.id)) {
-        h.toast("Add a comment that says what to change first: press C, then click the mix where it should change.");
-        return false;
-      }
-      try { await decide(h.review.token, d); await refreshReview(); return true; } catch { h.toast("Couldn't send that. Check your connection and try again."); return false; }
     },
     saveVersion: () => void saveVersion(),
     restore: (id: string) => void restore(id),

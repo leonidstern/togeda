@@ -3,10 +3,10 @@
 // mode). Anna invites Priya with "Can review": the mix is made, encoded and
 // uploaded with the picture's shared copy, and Priya's link opens the page
 // with only the picture and the mix, lined up with the picture to the
-// sample. Priya comments at a time and asks for changes; Anna sees it in the
-// Comments panel's Reviewers tab, replies and resolves it; Priya sees both
-// and approves. A second reviewer joins the same version; a phone gets the
-// lighter layout; a link turned off ends.
+// sample. Priya comments at a time (reviewers only comment: no approvals,
+// Leo 2026-10-28); Anna sees it in the Comments panel's Reviewers tab,
+// replies and resolves it; Priya sees both. A second reviewer joins the same
+// version; a phone gets the lighter layout; a link turned off ends.
 // Starts and kills its own relay (:8104), media-jobs (:8105) and the media
 // edge (wrangler dev, local R2, :8787); expects the api with
 // MEDIA_TOKEN_SECRET and the web app built with VITE_MEDIA_URL=http://localhost:8787.
@@ -104,6 +104,7 @@ ok("a new version shows timecode for a project with a picture",
 if (SHOTS) await anna.locator("[role=dialog]").screenshot({ path: `${SHOTS}/review-invite.png` });
 await anna.click("[role=dialog] [data-send]");
 await anna.waitForSelector("[role=dialog] [data-review-cancel]");
+ok("the toolbar shows the sending progress", await until(anna, () => /^Sending: \d+%$/.test(document.querySelector("#review-chip")?.textContent ?? "")));
 if (SHOTS) await anna.locator("[role=dialog]").screenshot({ path: `${SHOTS}/review-sending.png` });
 await anna.click("[role=dialog] [data-review-cancel]");
 ok("Cancel stops the send", await until(anna, () => /Canceled\. Nothing was sent\./.test(document.querySelector("[role=dialog] .msg")?.textContent ?? ""), null, 60000), await msgText(anna));
@@ -130,11 +131,11 @@ await priya.waitForFunction(() => window.__arrange?.media.get(window.__arrange.m
 const shape = await priya.evaluate(() => ({
   tracks: __arrange.model.tracks().map((t) => t.name), clips: __arrange.model.clips().length, picture: !!__arrange.model.videoCopy(),
   rows: __arrange.rows().map((r) => r.kind), share: !!document.querySelector("#share"), browser: !!document.querySelector("#browser"),
-  approve: !!document.querySelector("#review-approve"), title: document.querySelector("#project-name")?.textContent,
+  comment: !!document.querySelector("#review-comment"), approve: !!document.querySelector("#review-approve, #review-changes"), title: document.querySelector("#project-name")?.textContent,
 }));
 ok("the reviewer sees only the picture and the mix", shape.tracks.join() === "Mix v1" && shape.clips === 1 && shape.picture && shape.rows.join() === "picture,track", JSON.stringify(shape));
 ok("the reviewer can't change the picture", await priya.evaluate(() => !document.querySelector("#picture-lock, #picture-version, #picture-link-original, #view-session")));
-ok("no Share, no browser panel; Approve is there", !shape.share && !shape.browser && shape.approve);
+ok("no Share, no browser panel, no Approve; + Comment is there", !shape.share && !shape.browser && !shape.approve && shape.comment);
 ok("the toolbar names the version", shape.title === "Review v1 · Final Mix", shape.title);
 // The decoded mix lines up with Anna's own render, to the sample.
 const at = 96000, n = 4096;
@@ -158,9 +159,7 @@ ok("the reviewer's mix lines up with the song to the sample", Math.abs(best) <= 
 const opens = (await api("anna", `/v1/projects/${project}/reviews`)).reviews[0].reviewers[0].opens;
 ok("opening the link counts", opens === 1, String(opens));
 
-// Request Changes needs a comment first; then a comment at a time, and Request Changes.
-await priya.click("#review-changes");
-ok("Request Changes asks for a comment first", await until(priya, () => /Add a comment that says what to change/.test(document.body.textContent)));
+// A comment at a time on the mix.
 await priya.click("#review-comment");
 const box = await priya.locator("#canvas").boundingBox();
 await priya.mouse.click(box.x + 120, box.y + 56 + 104 + 60); // left of the picture window, on the mix
@@ -170,15 +169,11 @@ await priya.click("[data-post]");
 ok("the comment is pinned on the mix", await until(priya, () => document.querySelectorAll("#pins [data-thread]").length === 1));
 const sent = (await api("anna", `/v1/projects/${project}/reviews`)).reviews[0].comments;
 ok("the comment is kept with its time in the mix", sent.length === 1 && sent[0].at > 0 && sent[0].reviewer === rv.reviewers[0].id, JSON.stringify(sent[0]));
-await priya.click("#review-changes");
-ok("Request Changes is saved", await until(priya, () => document.querySelector("#review-decision")?.textContent === "You asked for changes to v1"));
 if (SHOTS) { await priya.waitForFunction(() => [...document.querySelectorAll("#toast")].every((t) => getComputedStyle(t).opacity === "0"), null, { timeout: 15000 }); await priya.screenshot({ path: `${SHOTS}/review-mode.png` }); }
 
-// Anna: the chip, the Reviewers tab, a reply and Resolve.
+// Anna: the Reviewers tab, a reply and Resolve.
 await anna.reload();
 await anna.waitForFunction(() => window.__arrange?.status().text === "Saved", null, { timeout: 20000 });
-ok("the toolbar says a reviewer wants changes", await until(anna, () => document.querySelector("#review-chip")?.textContent === "v1: 1 wants changes", null, 15000),
-  await anna.evaluate(() => { const b = document.querySelector("#toolbar"); return `${document.querySelector("#review-chip")?.textContent} bar ${b?.scrollWidth}/${b?.clientWidth} ${[...b.children].map((c) => `${c.id || c.tagName}:${Math.round(c.getBoundingClientRect().width)}`).join(" ")}`; }));
 await anna.click("#comments-toggle");
 await anna.waitForSelector("[data-cfilter=reviewers]", { timeout: 10000 });
 await anna.click("[data-cfilter=reviewers]");
@@ -194,18 +189,15 @@ await sleep(800);
 const after = (await api("anna", `/v1/projects/${project}/reviews`)).reviews[0].comments;
 ok("the reply and Resolve are saved with the review", after.length === 2 && after.find((c) => !c.parent).done);
 
-// Priya sees the reply, and approves.
+// Priya sees the reply.
 await priya.reload();
 await priya.waitForFunction(() => window.__arrange?.collab()?.reviewer, null, { timeout: 20000 });
 await priya.click("[data-cfilter=resolved]");
 ok("the reviewer sees the team's reply and that it's done", await until(priya, () => document.querySelector("[data-open-thread]")?.textContent.includes("1 reply")));
-await priya.click("#review-decision + button");
-await priya.click("#review-approve");
-ok("Approve is saved", await until(priya, () => document.querySelector("#review-decision")?.textContent === "You approved v1"));
 
 // A second reviewer on the same version: no new mix.
-await anna.click("#review-chip");
-ok("the approvals chip opens Share on the Review tab", await until(anna, () => document.querySelector("[role=dialog] [data-group=share-tab] [data-pick=review]")?.getAttribute("aria-pressed") === "true"));
+await anna.click("#share");
+await anna.click("[role=dialog] [data-group=share-tab] [data-pick=review]");
 await anna.waitForSelector("[role=dialog] [data-add-to='1']");
 await anna.click("[role=dialog] [data-add-to='1']");
 const versionLabel = await anna.textContent("[role=dialog] [data-name=review-to]");

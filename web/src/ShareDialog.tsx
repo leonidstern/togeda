@@ -54,7 +54,7 @@ export type ReviewSender = {
   sent: { id: string; ids: string[] } | null;
   clearSent(): void;
   /** Bounces the mix and makes the review for these people, or adds them to the review `to`. */
-  send(o: { to: string | null; label: string; days: number; times: string; reviewers: { name: string; email: string; approve: boolean }[] }): Promise<void>;
+  send(o: { to: string | null; label: string; days: number; times: string; reviewers: { name: string; email: string }[] }): Promise<void>;
   setOff(reviewer: string, off: boolean): Promise<void>;
 };
 
@@ -262,8 +262,8 @@ function PeopleTab({ project, info, reload }: { project: string; info: ProjectIn
 
 // ---------- Review ----------
 
-type Row = { name: string; email: string; approve: boolean };
-const blank = (): Row => ({ name: "", email: "", approve: true });
+type Row = { name: string; email: string };
+const blank = (): Row => ({ name: "", email: "" });
 
 function ReviewTab({ project, review, close }: { project: string; review: ReviewSender; close: () => void }) {
   const open = review.reviews.filter((r) => r.expires * 1000 > Date.now());
@@ -285,7 +285,7 @@ function ReviewTab({ project, review, close }: { project: string; review: Review
   const copyText = (key: string, text: string) => void navigator.clipboard?.writeText(text).then(() => { setCopied(key); setTimeout(() => setCopied((k) => (k === key ? "" : k)), 1500); }, () => {});
   const message = (r: TeamReview, p: TeamReview["reviewers"][number]) =>
     `Hi ${p.name}, here's ${title(r)} of ${project}: ${reviewUrl(p.token)}\n`
-    + `Comment anywhere on the mix${p.approve ? ", then press Approve or Request Changes" : ""}. The link works until ${dateOf(r.expires)}.`;
+    + `Comment anywhere on the mix. The link works until ${dateOf(r.expires)}.`;
 
   async function send() {
     const people = rows.map((r) => ({ ...r, name: r.name.trim(), email: r.email.trim() })).filter((r) => r.name || r.email);
@@ -370,7 +370,7 @@ function ReviewTab({ project, review, close }: { project: string; review: Review
           <div className="flex gap-2 items-center">
             <span className={label} />
             <Push small data-add-row onPress={() => setRows([...rows, blank()])}>+ Add Reviewer</Push>
-            <span className={note}>Each reviewer can comment, then Approve or Request Changes.</span>
+            <span className={note}>Each reviewer gets their own link to comment on the mix.</span>
           </div>
           {isNew && <>
             <div className="flex gap-2 items-center">
@@ -404,18 +404,15 @@ function ReviewTab({ project, review, close }: { project: string; review: Review
         <div id="share-reviewers">
           <h3 className={sheetH3}>Sent for review</h3>
           {open.map((r) => {
-            const need = r.reviewers.filter((p) => p.approve), ok = need.filter((p) => p.decision === "approved").length;
             return (
               <div key={r.id} data-review={r.n} className="mb-3">
                 <div className="flex gap-2 items-baseline">
                   <span className="font-medium">{title(r)}</span>
-                  <span className={cx(muted, "flex-1")}>Sent {whenAt(r.at * 1000)}{r.by ? ` by ${r.by}` : ""} · works until {dateOf(r.expires)}{need.length ? ` · ${ok} of ${need.length} approved` : ""}</span>
+                  <span className={cx(muted, "flex-1")}>Sent {whenAt(r.at * 1000)}{r.by ? ` by ${r.by}` : ""} · works until {dateOf(r.expires)}</span>
                 </div>
                 {r.reviewers.map((p) => {
                   const said = r.comments.filter((c) => c.reviewer === p.id).length;
                   const state = p.off ? { text: "Link off", cls: "text-text3" }
-                    : p.decision === "approved" ? { text: `Approved ${whenAt((p.decidedAt ?? 0) * 1000)}`, cls: "!text-green" }
-                    : p.decision === "changes" ? { text: `Asked for changes ${whenAt((p.decidedAt ?? 0) * 1000)}`, cls: "!text-yellow" }
                     : p.opens ? { text: `Opened ${p.opens === 1 ? "once" : `${p.opens} times`}`, cls: "" } : { text: "Not opened yet", cls: "" };
                   const sub = [state.text, said ? `${said} comment${said === 1 ? "" : "s"}` : ""].filter(Boolean).join(" · ");
                   return (

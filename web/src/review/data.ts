@@ -32,10 +32,6 @@ export async function postComment(token: string, c: { at: number | null; until?:
 export async function like(token: string, comment: string) {
   await api(`/v1/review/${token}/likes/${comment}`, { method: "POST" });
 }
-export async function decide(token: string, decision: "approved" | "changes") {
-  await api(`/v1/review/${token}/decision`, { method: "POST", body: { decision } });
-}
-
 /** "Review v6 · Final Mix" */
 export const reviewTitle = (r: { n: number; label: string }) => `Review v${r.n}${r.label ? ` · ${r.label}` : ""}`;
 

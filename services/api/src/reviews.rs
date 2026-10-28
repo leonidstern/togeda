@@ -1,32 +1,31 @@
 //! Send for Review (video design v9, sections F to H). An editor sends a
 //! version of the mix, with the picture's shared copy when the project has
 //! one, to reviewers outside the project. Each reviewer gets their own link
-//! and needs no account: the link's token says who comments and who
-//! approves. The mix and the picture are blobs of the project the editor
+//! and needs no account: the link's token says who is commenting. Reviewers
+//! only comment (Leo 2026-10-28: no approvals). The mix and the picture are blobs of the project the editor
 //! uploaded first (kind `video`: an MP4), so reviewers download them with
 //! tokens this module signs, like members do.
 //!
 //! The team (editors; commenters can reply and mark done):
 //! - `POST /v1/projects/{id}/reviews {label, mix, picture?, info, start,
-//!   duration, peaks, times, days, reviewers: [{name, email?, approve}]}`:
+//!   duration, peaks, times, days, reviewers: [{name, email?}]}`:
 //!   saves the project as a version and makes the links. The Share window
 //!   does this when someone is invited with "Can review".
 //! - `POST /v1/projects/{id}/reviews/{rv}/reviewers {reviewers}`: more people
 //!   for a review already sent (the same mix and version).
 //! - `GET /v1/projects/{id}/reviews`: every review with its reviewers (their
-//!   links, opens, decisions) and comments, newest first.
+//!   links and opens) and comments, newest first.
 //! - `PATCH .../reviewers/{rid} {off}`: turns one person's link off or on.
 //! - `POST .../reviews/{rv}/comments {parent, body, internal}`: a reply.
 //! - `PATCH .../review-comments/{cid} {done}`: Mark Done.
 //!
 //! A reviewer, with the token from their link (`/r/<token>`):
 //! - `GET /v1/review/{token}[?poll=1]`: the review, their media tokens, the
-//!   comments they may see and everyone's approvals. Without `poll` it
+//!   comments they may see and who else reviews it. Without `poll` it
 //!   counts as an open. A link that is off or expired answers 410 with the
 //!   name of who sent it.
 //! - `POST /v1/review/{token}/comments {at?, until?, body, parent?}`.
 //! - `POST /v1/review/{token}/likes/{cid}`: thumbs up, again to take it back.
-//! - `POST /v1/review/{token}/decision {decision: approved|changes}`.
 
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -89,8 +88,6 @@ pub struct NewReviewer {
     name: String,
     #[serde(default)]
     email: String,
-    #[serde(default)]
-    approve: bool,
 }
 
 #[derive(Deserialize)]
@@ -257,19 +254,18 @@ async fn insert_reviewers(
         let token = reviewer_token(secret, &rid);
         let email = r.email.trim();
         sqlx::query(
-            "insert into reviewers (id, review, name, email, must_approve, token_hash, position)
-             values ($1::uuid, $2::uuid, $3, nullif($4, ''), $5, $6, $7)",
+            "insert into reviewers (id, review, name, email, token_hash, position)
+             values ($1::uuid, $2::uuid, $3, nullif($4, ''), $5, $6)",
         )
         .bind(&rid)
         .bind(review)
         .bind(r.name.trim())
         .bind(email)
-        .bind(r.approve)
         .bind(link_hash(&token))
         .bind((from + i) as i32)
         .execute(&mut **tx)
         .await?;
-        links.push(json!({ "id": rid, "name": r.name.trim(), "email": email, "approve": r.approve, "token": token }));
+        links.push(json!({ "id": rid, "name": r.name.trim(), "email": email, "token": token }));
     }
     Ok(links)
 }
@@ -328,9 +324,8 @@ pub async fn list(
                   extract(epoch from r.expires_at)::float8 as expires, extract(epoch from r.created_at)::float8 as at,
                   (select {DISPLAY} from users u where u.id = r.created_by) as by,
                   (select coalesce(json_agg(json_build_object(
-                      'id', v.id, 'name', v.name, 'email', v.email, 'approve', v.must_approve, 'off', v.off,
-                      'opens', v.opens, 'lastOpen', extract(epoch from v.last_open)::float8,
-                      'decision', v.decision, 'decidedAt', extract(epoch from v.decided_at)::float8)
+                      'id', v.id, 'name', v.name, 'email', v.email, 'off', v.off,
+                      'opens', v.opens, 'lastOpen', extract(epoch from v.last_open)::float8)
                     order by v.position), '[]') from reviewers v where v.review = r.id) as reviewers,
                   (select coalesce(json_agg(json_build_object(
                       'id', c.id, 'parent', c.parent, 'reviewer', c.reviewer,
@@ -539,11 +534,8 @@ pub async fn view(
            'mix', encode(r.mix, 'hex'), 'picture', encode(r.picture, 'hex'), 'info', r.info,
            'start', r.start_sec, 'duration', r.duration, 'times', r.times, 'peaks', encode(r.peaks, 'base64'),
            'expires', extract(epoch from r.expires_at)::float8,
-           'me', (select json_build_object('id', v.id, 'name', v.name, 'approve', v.must_approve, 'decision', v.decision,
-                                           'decidedAt', extract(epoch from v.decided_at)::float8)
-                  from reviewers v where v.id = $2::uuid),
-           'people', (select coalesce(json_agg(json_build_object('id', v.id, 'name', v.name, 'approve', v.must_approve,
-                        'decision', v.decision, 'decidedAt', extract(epoch from v.decided_at)::float8) order by v.position), '[]')
+           'me', (select json_build_object('id', v.id, 'name', v.name) from reviewers v where v.id = $2::uuid),
+           'people', (select coalesce(json_agg(json_build_object('id', v.id, 'name', v.name) order by v.position), '[]')
                       from reviewers v where v.review = r.id),
            'comments', (select coalesce(json_agg(json_build_object(
                           'id', c.id, 'parent', c.parent, 'reviewer', c.reviewer,
@@ -662,48 +654,4 @@ pub async fn like(
     .await?;
     let liked = liked.ok_or(ApiError(StatusCode::NOT_FOUND, "no such comment"))?;
     Ok(Json(json!({ "liked": liked })))
-}
-
-#[derive(Deserialize)]
-pub struct Decision {
-    decision: String,
-}
-
-pub async fn decide(
-    State(state): State<AppState>,
-    Path(token): Path<String>,
-    Json(req): Json<Decision>,
-) -> Result<StatusCode> {
-    let (me, review) = reviewer(&state, &token).await?;
-    let db = state.db()?;
-    let decision = match req.decision.as_str() {
-        "approved" => "approved",
-        "changes" => "changes",
-        _ => return Err(bad("bad decision")),
-    };
-    let must: bool = sqlx::query_scalar("select must_approve from reviewers where id = $1::uuid")
-        .bind(&me)
-        .fetch_one(db)
-        .await?;
-    if !must {
-        return Err(forbidden("comments only"));
-    }
-    if decision == "changes" {
-        let mine: i64 = sqlx::query_scalar(
-            "select count(*) from review_comments where review = $1::uuid and reviewer = $2::uuid",
-        )
-        .bind(&review)
-        .bind(&me)
-        .fetch_one(db)
-        .await?;
-        if mine == 0 {
-            return Err(ApiError(StatusCode::CONFLICT, "comment first"));
-        }
-    }
-    sqlx::query("update reviewers set decision = $2, decided_at = now() where id = $1::uuid")
-        .bind(&me)
-        .bind(decision)
-        .execute(db)
-        .await?;
-    Ok(StatusCode::NO_CONTENT)
 }

@@ -235,7 +235,6 @@ async fn main() -> std::io::Result<()> {
         .route("/v1/review/{token}", get(reviews::view))
         .route("/v1/review/{token}/comments", post(reviews::comment))
         .route("/v1/review/{token}/likes/{cid}", post(reviews::like))
-        .route("/v1/review/{token}/decision", post(reviews::decide))
         .route(
             "/v1/projects/{id}/restore-lock",
             post(projects::lock_restore).delete(projects::unlock_restore),
