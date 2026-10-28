@@ -87,7 +87,7 @@ const relayUrl = params.get("relay") ?? (import.meta.env.VITE_RELAY_URL as strin
 const apiUrl = (import.meta.env.VITE_API_URL as string | undefined) ?? "http://localhost:8081";
 const mediaUrl = (import.meta.env.VITE_MEDIA_URL as string | undefined) ?? "http://localhost:8787";
 
-const { track: TRACK_H, take: LANE_H, master: MASTER_H, picture: PICTURE_H } = SIZE; // ../ui/sizes.ts, the same as the headers
+const { track: TRACK_H, take: LANE_H, main: MASTER_H, picture: PICTURE_H } = SIZE; // ../ui/sizes.ts, the same as the headers
 /** The mix lane on a reviewer's page: the main thing on it, so a tall waveform. */
 const REVIEW_TRACK_H = SIZE.reviewMix;
 

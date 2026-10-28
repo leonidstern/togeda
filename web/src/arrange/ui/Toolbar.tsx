@@ -94,7 +94,7 @@ export function Toolbar() {
               className="h-[18px] -ml-1 px-1 w-56 max-w-full bg-lane text-text text-[13px] font-medium border-0 outline-none rounded-[1px] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3)]" />
           : <span id="project-name" data-info={`${app.projectName()}: this project.${renamable ? " Double-click to rename it." : ""}`}
               onDoubleClick={() => { if (renamable) setNaming(app.projectName()); }}
-              className="font-medium whitespace-nowrap overflow-hidden text-ellipsis">{app.projectName()}</span>}
+              className="font-medium line-clamp-2 [overflow-wrap:anywhere]">{app.projectName()}</span>}
       </div>
       <Seg role="group" aria-label="Transport">
         <Tip text="Play (Space)"><Button id="play" data-midi="play" aria-label="Play" aria-keyshortcuts="Space" className={cx(segBtn, "[&.on]:bg-sel [&.on]:shadow-[0_1px_1px_rgba(0,0,0,0.3)]")} onPress={act.play}>
@@ -231,7 +231,7 @@ function ReviewBar({ collab }: { collab: Collab | null }) {
     <header id="toolbar" className="review h-[52px] flex-none flex items-center gap-2 px-3 bg-toolbar border-b border-line shadow-[inset_0_-1px_0_rgba(255,255,255,0.04)]">
       <div className="title flex flex-col min-w-0 shrink leading-[1.2]">
         <span className="text-[11px] text-text2 whitespace-nowrap">{r.project}</span>
-        <span id="project-name" className="font-medium whitespace-nowrap overflow-hidden text-ellipsis">{reviewTitle(r)}</span>
+        <span id="project-name" className="font-medium line-clamp-2 [overflow-wrap:anywhere]">{reviewTitle(r)}</span>
       </div>
       <Seg role="group" aria-label="Transport">
         <Button id="play" aria-label="Play" aria-keyshortcuts="Space" className={cx(segBtn, "[&.on]:bg-sel [&.on]:shadow-[0_1px_1px_rgba(0,0,0,0.3)]")} onPress={act.play}><Icon name="play" /></Button>

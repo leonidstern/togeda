@@ -95,7 +95,7 @@ export function PictureRow({ r }: { r: Row }) {
     </>;
   })();
   return (
-    <div className={cx(th, "picture bg-th-master border-line select-none")} style={{ top: r.y, height: r.h }} data-picture-row
+    <div className={cx(th, "picture bg-th-main border-line select-none")} style={{ top: r.y, height: r.h }} data-picture-row
       onContextMenu={(e) => { e.preventDefault(); if (!REVIEW) menu(e.clientX, e.clientY); }}>
       <div className={strip} style={{ background: "var(--color-text)" }} />
       <div className="body flex-1 min-w-0 pl-2 pr-1 pt-1 pb-0.5 flex flex-col gap-0.5 overflow-hidden">
