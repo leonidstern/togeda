@@ -7,6 +7,12 @@
 
 import { chromium } from "playwright";
 
+// Other projects are in the browser's Projects section (no "‹ Projects" link since 2026-10-28).
+async function openProjects(p) {
+  if (await p.evaluate(() => document.getElementById("browser")?.hidden ?? true)) await p.click("#sidebar-toggle");
+  await p.click('#browser [data-section="projects"]');
+}
+
 const APP = process.argv[2];
 const SHOTS = process.argv[3];
 const API = process.env.API_URL ?? "http://localhost:8081";
@@ -122,7 +128,7 @@ await page.locator("[role=menu] [data-menu=b-hide]").click();
 ok("Hide Browser hides the panel", await until(() => document.getElementById("browser")?.hidden));
 
 // 9. Projects section (no projects page any more): a row's menu manages the project.
-await page.click("#all-projects");
+await openProjects(page);
 await page.waitForSelector(`[data-item="p:${project}"]`, { timeout: 10000 });
 await watch();
 await rightClick(page.locator(`[data-item="p:${project}"]`));

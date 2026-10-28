@@ -83,9 +83,7 @@ export function Toolbar() {
         <Icon name="sidebar" size={20} />
       </Tool>
       <div className={cx("title flex flex-col max-w-80 shrink", "leading-[1.2]", n < FOLDS ? "min-w-[72px]" : "min-w-[60px]")}>
-        {/* Your other projects, as a breadcrumb over the name: the browser panel's Projects section (Leo 2026-10-27). */}
-        <button type="button" id="all-projects" onClick={act.showProjects}
-          className="relative before:absolute before:-inset-x-2 before:-top-2 before:-bottom-1 before:content-[''] border-0 bg-transparent p-0 pr-2 text-left text-[11px] text-text2 hover:text-text whitespace-nowrap w-fit cursor-default">‹ Projects</button>
+        {/* Just the name: other projects are in the browser's Projects section (Leo dropped the "‹ Projects" link, 2026-10-28). */}
         {naming !== null
           ? <input id="project-name-field" autoFocus value={naming} maxLength={120} aria-label="Project name" onFocus={(e) => e.target.select()}
               onChange={(e) => setNaming(e.target.value)} onBlur={() => { if (!cancel.current) void act.renameProject(naming); cancel.current = false; setNaming(null); }}

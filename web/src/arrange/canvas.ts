@@ -259,10 +259,10 @@ export class ArrangeCanvas {
         }
       }
       const edge = Math.min(EDGE_PX, w / 4);
-      // Pro Tools' Smart Tool (Leo 2026-10-28): the top half selects time, the bottom half moves the clip;
-      // the clip's title bar moves it too, as in Live (Leo, same day: "cant grab a clip for its header").
-      const r = scene.rows[row], top = r.y - view.scrollY + RULER_H + 3, mid = top + (r.h - 6) / 2;
-      const part = x - x0 < edge ? "left" : x1 - x < edge ? "right" : r.kind === "track" && y >= top + CLIP_HEAD && y < mid - 2 ? "select" : "body";
+      // As in Live (Leo 2026-10-28, "make dragging clip on header and selecting on other zone"):
+      // the clip's title bar moves it, the rest of it selects time. Take lanes comp instead.
+      const r = scene.rows[row], top = r.y - view.scrollY + RULER_H + 3;
+      const part = x - x0 < edge ? "left" : x1 - x < edge ? "right" : r.kind === "track" && y >= top + CLIP_HEAD ? "select" : "body";
       return { area: "lane", tick, row, clip: c, part };
     }
     return { area: "lane", tick, row, clip: null, part: null };

@@ -75,12 +75,6 @@ export function Browser() {
   const list = useRef<HTMLDivElement>(null);
   const importer = useRef<HTMLInputElement>(null);
   const setSection = (s: Section) => { setSectionState(s); setQuery(""); setSel(null); store(SECTION_KEY, s); };
-  // The toolbar's "‹ Projects" opens this panel on Projects (there is no projects page).
-  useEffect(() => {
-    const show = () => setSection("projects");
-    addEventListener("daw:show-projects", show);
-    return () => removeEventListener("daw:show-projects", show);
-  }, []);
   const toggle = (k: string) => setOpen((o) => { const n = new Set(o); n.has(k) ? n.delete(k) : n.add(k); return n; });
   const isOpen = (k: string, byDefault: boolean) => open.has(k) !== byDefault;
   const expand = (k: string) => setOpen((o) => new Set(o).add(k)); // Places folders are closed by default

@@ -6,6 +6,12 @@
 
 import { chromium } from "playwright";
 
+// Other projects are in the browser's Projects section (no "‹ Projects" link since 2026-10-28).
+async function openProjects(p) {
+  if (await p.evaluate(() => document.getElementById("browser")?.hidden ?? true)) await p.click("#sidebar-toggle");
+  await p.click('#browser [data-section="projects"]');
+}
+
 const APP = process.argv[2];
 const SHOTS = process.argv[3];
 const API = process.env.API_URL ?? "http://localhost:8081";
@@ -45,7 +51,7 @@ await A.goto(`${APP}?dev_user=anna`);
 await A.waitForURL(/\/p\/[0-9a-f-]{36}/);
 ok("home opens a project straight away", await joined(A));
 const first = new URL(A.url()).pathname.split("/")[2];
-await A.click("#all-projects");
+await openProjects(A);
 await A.locator("#browser").getByRole("button", { name: "New Project", exact: true }).click();
 await A.waitForURL((u) => /\/p\/[0-9a-f-]{36}/.test(u.pathname) && !u.pathname.includes(first));
 const project = new URL(A.url()).pathname.split("/")[2];
@@ -69,7 +75,7 @@ const B = await context("ben");
 await B.goto(`${APP}?dev_user=ben`);
 await B.waitForURL(/\/p\/[0-9a-f-]{36}/);
 await joined(B);
-await B.click("#all-projects");
+await openProjects(B);
 ok("shared project listed for Ben", await until(B, (id) => Boolean(document.querySelector(`[data-item="p:${id}"]`)), project));
 if (!B.url().includes(project)) {
   await B.click(`[data-item="p:${project}"]`);

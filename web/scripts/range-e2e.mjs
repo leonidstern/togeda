@@ -1,7 +1,7 @@
-// Range selection end to end (Pro Tools' Selector, Smart Tool halves): the
-// top half of a clip or empty space selects time on the tracks it covers;
+// Range selection end to end (Pro Tools' Selector): a clip below its name bar,
+// or empty space, selects time on the tracks it covers (as in Live);
 // Delete, Cut/Copy/Paste, Duplicate, Split (Separate) and Heal work on it;
-// the bottom half still moves clips; Option+arrows go to the next hit;
+// the name bar moves clips; Option+arrows go to the next hit;
 // Cmd+F crossfades where clips meet.
 // Usage: RELAY_BIN=services/target/debug/relay \
 //        node web/scripts/range-e2e.mjs http://localhost:4173/ [screenshot dir]
@@ -64,10 +64,10 @@ const bass0 = await spans(ids.Bass), keys0 = await spans(ids.Keys);
 const S = 6 * bar, E = 7 * bar; // bar 7 to bar 8
 ok("Bass and Keys have audio in bar 7", covered(bass0, S, E) && covered(keys0, S, E), JSON.stringify({ bass0, keys0 }));
 
-// 1. The top half of a clip selects time across the tracks the drag covers.
+// 1. A clip below its name bar selects time across the tracks the drag covers.
 await drag(await at(ids.Bass, S + bar / 64, 0.35), await at(ids.Keys, E - bar / 64, 0.35));
 let r = await range();
-ok("dragging a clip's top half selects time, snapped, on the tracks covered", r && r.s === S && r.e === E && r.tracks.join() === [ids.Bass, ids.Keys].join(), JSON.stringify(r));
+ok("dragging a clip below its name bar selects time, snapped, on the tracks covered", r && r.s === S && r.e === E && r.tracks.join() === [ids.Bass, ids.Keys].join(), JSON.stringify(r));
 ok("the clips stay where they were", JSON.stringify(await spans(ids.Bass)) === JSON.stringify(bass0));
 if (SHOTS) { // the user guide's picture (docs/guide/images/range.png), zoomed in on it
   await page.evaluate(({ S, bar }) => { const { st } = __arrange; st.pxPerTick = 1000 / (8 * bar); st.scrollTick = S - 3 * bar; __arrange.act.invalidate(); }, { S, bar });
@@ -116,19 +116,20 @@ const dup = await spans(ids.Bass);
 ok("Duplicate copies the range right after it and the range follows", r && r.s === E && r.e === E + (E - S) && dup.some(([a, b]) => a === E && b === 2 * E - S), JSON.stringify({ r, dup }));
 await page.keyboard.press(`${mod}+z`);
 
-// 5. A click on the tracks leaves the playhead alone (Leo 2026-10-28); the bottom half and the name bar drag the clip.
+// 5. A click on the tracks leaves the playhead alone (Leo 2026-10-28); only the name bar drags the clip.
 await page.keyboard.press("Escape");
 ok("Esc clears the range", !(await range()));
 const head0 = await page.evaluate(() => __arrange.st.stopTick);
 const p = await at(ids.Bass, S + bar / 2, 0.35);
 await page.mouse.click(p.x, p.y);
 const head = await page.evaluate(() => __arrange.st.stopTick);
-ok("a click in a clip's top half leaves the playhead where it was", head === head0, `${head0} → ${head}`);
+ok("a click in a clip leaves the playhead where it was", head === head0, `${head0} → ${head}`);
 const first = bass0.find(([a, b]) => a <= S && b >= E);
+const before = await spans(ids.Bass);
 await drag(await at(ids.Bass, first[0] + bar / 4, 0.75), await at(ids.Bass, first[0] + bar / 4 + bar, 0.75));
-const moved = await spans(ids.Bass);
-ok("dragging a clip's bottom half moves it", moved.some(([a]) => a === first[0] + bar), JSON.stringify(moved));
-await page.keyboard.press(`${mod}+z`);
+const kept = await spans(ids.Bass);
+ok("dragging a clip's bottom half selects time and leaves the clip", JSON.stringify(kept) === JSON.stringify(before) && !!(await range()), JSON.stringify(kept));
+await page.keyboard.press("Escape");
 {
   const title = async (tick) => { const q = await at(ids.Bass, tick, 0); return { x: q.x, y: q.y + 7 }; }; // in the 15 px name bar
   await drag(await title(first[0] + bar / 4), await title(first[0] + bar / 4 + bar));
@@ -153,6 +154,23 @@ await page.keyboard.press(`${mod}+z`);
   const L = await page.evaluate(() => __arrange.st.loop);
   ok("press, hold, then drag draws the loop", L.on && L.s === S + 2 * bar && L.e === S + 3 * bar, JSON.stringify(L));
   await page.evaluate((l) => { const o = JSON.parse(l); __arrange.act.setLoop(o.s, o.e); if (__arrange.st.loop.on !== o.on) __arrange.act.toggleLoop(); }, loop0);
+}
+
+// 5a. Clip View, as Live's: dragging across the waveform selects time on the clip; only its bar numbers move the playhead.
+{
+  const p0 = await at(ids.Bass, first[0] + bar / 4, 0.6);
+  await page.mouse.click(p0.x, p0.y);
+  await page.waitForSelector("#clip-editor", { timeout: 5000 });
+  const ed = await page.locator("#clip-editor").boundingBox();
+  const head1 = await page.evaluate(() => __arrange.st.stopTick);
+  await drag({ x: ed.x + ed.width * 0.3, y: ed.y + ed.height * 0.6 }, { x: ed.x + ed.width * 0.6, y: ed.y + ed.height * 0.6 });
+  const r = await range();
+  ok("dragging in the Clip View selects time on the clip, not the playhead", r && r.tracks.join() === ids.Bass && r.s >= first[0] && r.e <= first[1] && r.e > r.s
+    && (await page.evaluate(() => __arrange.st.stopTick)) === head1 && !!(await page.$("#clip-editor")), JSON.stringify(r));
+  await page.mouse.click(ed.x + ed.width * 0.5, ed.y + 10);
+  ok("a click on the Clip View's bar numbers moves the playhead", (await page.evaluate(() => __arrange.st.stopTick)) !== head1);
+  await page.mouse.click(ed.x + ed.width * 0.5, ed.y + ed.height * 0.6);
+  ok("a click on the waveform clears the range", !(await range()));
 }
 
 // 6. Delete Time and Insert Silence work on the whole song: every track, automation and sections after the range move.
