@@ -50,13 +50,21 @@ menu.
 1. In a Togeda project, choose **Open Togeda Bridge** (in Track View, or in
    the Plug-ins section of the browser). The first time, open the app yourself
    once; after that this button starts it. Your browser asks once whether it
-   may open Togeda Bridge: choose **Always allow**.
+   may open Togeda Bridge: choose **Always allow**. Chrome and Edge also ask
+   whether Togeda may find apps on this device: choose **Allow**. That's how
+   the page reaches Togeda Bridge, and Togeda waits while the question is
+   open.
 2. The Togeda Bridge window shows a six-digit code. When a Togeda page is
    waiting for it, the window says **Togeda is waiting for this code** and
    names the site, so you only type it where it belongs. Type it in Togeda and
    choose **Pair**. **Copy Code** puts it on the clipboard.
 
 ![The Togeda Bridge window with a pairing code](images/bridge-window.png)
+
+If you chose **Block** by mistake, Togeda says so instead of looking for
+Bridge. Click the icon left of the address bar, choose **Site settings** and
+set **Apps on device** (in older versions **Local network access**) to
+**Allow**; Togeda then connects by itself.
 
 You pair once per browser. After that Togeda finds Bridge by itself, also
 after a reload, and plug-ins load without asking. To pair a second browser,

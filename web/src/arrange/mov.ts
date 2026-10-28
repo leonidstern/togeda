@@ -7,9 +7,9 @@
 // they are), and reads PCM sound itself, chunk by chunk, from the sample table.
 
 /** One box: where it starts in the buffer, its whole size, and where its contents start. */
-type Box = { type: string; at: number; size: number; body: number };
+export type Box = { type: string; at: number; size: number; body: number };
 
-function* boxes(b: Uint8Array, from: number, to: number): Generator<Box> {
+export function* boxes(b: Uint8Array, from: number, to: number): Generator<Box> {
   const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
   let at = from;
   while (at + 8 <= to) {
@@ -22,17 +22,17 @@ function* boxes(b: Uint8Array, from: number, to: number): Generator<Box> {
     at += size;
   }
 }
-const child = (b: Uint8Array, box: Box, type: string) => {
+export const child = (b: Uint8Array, box: Box, type: string) => {
   for (const c of boxes(b, box.body, box.at + box.size)) if (c.type === type) return c;
   return null;
 };
-const path = (b: Uint8Array, box: Box | null, ...types: string[]) => {
+export const path = (b: Uint8Array, box: Box | null, ...types: string[]) => {
   for (const t of types) box = box && child(b, box, t);
   return box;
 };
 
 /** The file's moov box, found by reading only the top-level box headers. */
-async function moov(file: File): Promise<{ at: number; b: Uint8Array } | null> {
+export async function moov(file: File): Promise<{ at: number; b: Uint8Array } | null> {
   let at = 0;
   while (at + 8 <= file.size) {
     const h = new DataView(await file.slice(at, at + 16).arrayBuffer());

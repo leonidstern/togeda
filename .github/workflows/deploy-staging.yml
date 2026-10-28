@@ -107,7 +107,11 @@ jobs:
           # railway.json must not be git-ignored: `railway up` skips ignored files.
           for s in api relay media-jobs; do
             cp "deploy/railway/$s.json" railway.json
-            if ! railway up --service "$s" --ci; then
+            # Railway sometimes fails a deploy before it builds or starts
+            # anything ("Deploy failed", no logs of its own; 2026-10-28 it hit
+            # api, media-jobs and api again), and a later try usually got through.
+            if ! railway up --service "$s" --ci && \
+               ! { echo "::warning::$s deploy failed, trying once more"; sleep 20; railway up --service "$s" --ci; }; then
               echo "::group::$s build logs"
               railway logs --service "$s" --build 2>&1 | tail -150 || true
               echo "::endgroup::"
