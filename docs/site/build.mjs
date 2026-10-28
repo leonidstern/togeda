@@ -81,7 +81,9 @@ function render(md) {
     i++;
     while (i < lines.length && lines[i].trim() && !/^(#{1,3} |\||(\d+\.|-) )/.test(lines[i])) para += " " + lines[i++].trim();
     const one = inline(para);
-    html.push(/^<img [^>]+>$/.test(one) ? `<figure>${one}</figure>` : `<p>${one}</p>`);
+    // A picture opens full size when tapped: on a phone the app's screenshots are too small to read in the page.
+    const pic = one.match(/^<img src="([^"]+)"[^>]*>$/);
+    html.push(pic ? `<figure><a href="${pic[1]}">${one}</a></figure>` : `<p>${one}</p>`);
   }
   return { title, body: html.join("\n") };
 }
@@ -106,9 +108,9 @@ pages.forEach((p, n) => {
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header><a class="brand" href="./">Togeda <span>guide</span></a><a class="open" href="https://studio.togeda.app">Open Togeda</a></header>
+<header><a class="brand" href="./">Togeda <span>guide</span></a><a class="contents" href="${p.slug}#contents">Contents</a><a class="open" href="https://studio.togeda.app">Open Togeda</a></header>
 <div class="wrap">
-<nav class="toc" aria-label="Guide">${nav(p)}</nav>
+<nav class="toc" id="contents" aria-label="Guide"><h2>Contents</h2>${nav(p)}</nav>
 <main>
 ${p.body}
 ${pager}
