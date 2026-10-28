@@ -334,11 +334,13 @@ export class ArrangeCanvas {
     for (const [i, r] of scene.rows.entries()) {
       if (r.y + r.h < visibleTop || r.y > visibleBottom) continue;
       p.setStyle(ck.PaintStyle.Fill);
-      p.setColor(hex(ck, r.kind === "lane" || r.kind === "auto" ? C.lane : scene.selectedRow === r.key ? C.selected : r.kind === "master" ? C.main : C.track));
+      const sel = r.kind !== "lane" && r.kind !== "auto" && scene.selectedRow === r.key;
+      p.setColor(hex(ck, r.kind === "lane" || r.kind === "auto" ? C.lane : sel ? C.selected : r.kind === "master" ? C.main : C.track));
       c.drawRect(ck.XYWHRect(0, r.y, w, r.h), p);
       for (let t = t0; t <= t1; t += minor) {
         const x = Math.round(this.x(view, t)) + 0.5;
-        p.setColor(hex(ck, Math.abs(t % major) < 1e-6 ? C.bar : C.beat));
+        const bar = Math.abs(t % major) < 1e-6;
+        p.setColor(hex(ck, sel ? (bar ? C.selBar : C.selBeat) : bar ? C.bar : C.beat));
         c.drawRect(ck.XYWHRect(x, r.y, 1, r.h), p);
       }
       // My range: Live's light blue with the grid showing through, under the clips.
