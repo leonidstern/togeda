@@ -105,6 +105,7 @@ rmSync(out, { recursive: true, force: true });
 mkdirSync(docs, { recursive: true });
 cpSync(join(guide, "images"), join(docs, "images"), { recursive: true });
 cpSync(join(here, "style.css"), join(docs, "style.css"));
+for (const f of ["favicon.svg", "apple-touch-icon.png"]) cpSync(join(here, f), join(out, f));
 // "Updated" under the name: the day the guide last changed, else today.
 const updated = (() => {
   let day = "";
@@ -119,6 +120,8 @@ const cssVersion = createHash("sha1").update(readFileSync(join(here, "style.css"
 // One page of the site, laid out like daryl.cv (Leo 2026-10-28): the name and date, a plain page
 // list on the left, one column of text. On phones the list moves under the page and Contents jumps
 // to it. Every page sits under <base href="/docs/">, so the stylesheet and pictures resolve from /docs/.
+// The Togeda mark (bridge/tools/make-icon.py draws the same shape).
+const LOGO = '<svg class="logo" viewBox="0 4 20 12" aria-hidden="true"><path d="M0 4.4H20V16H15.23A5.6 5.6 0 1 0 4.77 16H0Z"/></svg>';
 const shell = (title, cur, body) => `<!doctype html>
 <html lang="en">
 <head>
@@ -126,6 +129,8 @@ const shell = (title, cur, body) => `<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(title)}</title>
 <base href="/docs/">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500&display=swap">
 <link rel="stylesheet" href="style.css?v=${cssVersion}">
@@ -133,7 +138,7 @@ const shell = (title, cur, body) => `<!doctype html>
 <body>
 <div class="wrap">
 <aside>
-<header><div class="names"><a class="brand" href="./">Togeda guide</a><span>Updated ${updated}</span></div><a class="jump" href="${cur ? cur.slug : "/privacy"}#contents">Contents</a></header>
+<header><div class="names"><a class="brand" href="./">${LOGO}Togeda guide</a><span>Updated ${updated}</span></div><a class="jump" href="${cur ? cur.slug : "/privacy"}#contents">Contents</a></header>
 <nav id="contents" aria-label="Guide"><span class="title">Contents</span>${nav(cur)}<a class="open" href="https://studio.togeda.app">Open Togeda</a></nav>
 </aside>
 <main>
