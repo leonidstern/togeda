@@ -2,8 +2,9 @@
 // and the file names are in ../export.ts. Design B of the Export review
 // (Leo 2026-10-28): settings on the left, the files you'll get on the right,
 // square corners, our own controls only. Video (step 4 of the video design):
-// the picture copied from the linked original with the mix in it, checked
-// against a loudness target (../movwrite.ts).
+// For the Editor, the picture copied from the linked original with the mix
+// in it (../movwrite.ts); To Share, a smaller .mp4 made here (../mp4share.ts);
+// both checked against a loudness target.
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "react-aria-components";
@@ -11,11 +12,15 @@ import { Checkbox, cx, fieldClass, Push, Sheet } from "../../ui/kit";
 import { writeDawproject } from "../dawproject/write";
 import { fxState, loadFxState } from "../fxstates";
 import {
-  download, exportFileName, fmtDb, formatBytes, m4aName, missingAudio, outName, pack, packVideo, pictureSpan, rangeLabel, rangeTicks, releaseExport, render,
+  download, exportFileName, fmtDb, formatBytes, frameSpan, m4aName, missingAudio, outName, pack, packVideo, pictureSpan, rangeLabel, rangeTicks, releaseExport, render,
+  shareFrames,
   stemNames, stemSkip, withPlugins, type ExportContext, type ExportOptions,
 } from "../export";
 import { readSource, type MovSource } from "../movwrite";
 import { M4A_KBPS, m4aSupported } from "../m4a";
+import { packShare, probeShare, SHARE_AUDIO, shareAac, shareBitrate, shareSize } from "../mp4share";
+import { framesToTc } from "../timecode";
+import type { Probe } from "../video-worker";
 import { fxOff, type Track } from "../model";
 import { RATE } from "../media";
 import { holdReload } from "../../update";
@@ -34,13 +39,14 @@ const field = cx(fieldClass, "h-[22px]! text-[12px]");
 const textBtn = "text-text text-[11px] px-1 rounded-[2px] hover:bg-white/8 disabled:text-text3";
 
 // Settings remembered per project in this browser (not the range's bars, the name or the tracks).
-type Saved = Pick<ExportOptions, "kind" | "mode" | "format" | "rate" | "m4a" | "plugins" | "tail" | "range"> & { addMix: boolean; target?: number | null };
+type Saved = Pick<ExportOptions, "kind" | "mode" | "format" | "rate" | "m4a" | "plugins" | "tail" | "range" | "videoFor" | "lines" | "burnIn"> & { addMix: boolean; target?: number | null };
 const savedKey = (ctx: ExportContext) => `togeda.export.${ctx.projectId ?? "local"}`;
 function loadSaved(ctx: ExportContext): Partial<Saved> {
   try { return JSON.parse(localStorage.getItem(savedKey(ctx)) ?? "{}") as Partial<Saved>; } catch { return {}; }
 }
 function save(ctx: ExportContext, o: ExportOptions, addMix: boolean, target: number | null) {
-  const s: Saved = { kind: o.kind, mode: o.mode, format: o.format, rate: o.rate, m4a: o.m4a, plugins: o.plugins, tail: o.tail, range: o.range === "bars" ? "song" : o.range, addMix, target };
+  const s: Saved = { kind: o.kind, mode: o.mode, format: o.kind === "video" && o.videoFor === "share" ? (loadSaved(ctx).format ?? "int24") : o.format, rate: o.rate, m4a: o.m4a, plugins: o.plugins, tail: o.tail,
+    range: o.range === "bars" ? "song" : o.range, videoFor: o.videoFor, lines: o.lines, burnIn: o.burnIn, addMix, target };
   try { localStorage.setItem(savedKey(ctx), JSON.stringify(s)); } catch { /* private window: not remembered */ }
 }
 
@@ -80,6 +86,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
       plugins: bridgeOn && s.plugins !== "off" ? "printed" : "off", tail: s.tail ?? "silent",
       bars: ctx.loop ?? [0, songBars * bar], name: "",
       tracks: tracks.filter((t) => !t.mute).map((t) => t.id), notes: lastNotes, gainDb: new Map(),
+      videoFor: s.videoFor === "share" ? "share" : "editor", lines: s.lines === 720 ? 720 : 1080, burnIn: s.burnIn !== false,
     };
   });
   const [addMix, setAddMix] = useState(() => !!loadSaved(ctx).addMix);
@@ -93,6 +100,17 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     void readSource(f).then((r) => { if (live) setSrc(r); });
     return () => { live = false; };
   }, [ctx.picture?.file]);
+  // To Share: the file it reads (original or shared copy), probed once; and whether this browser makes AAC.
+  const [shareSrc, setShareSrc] = useState<Probe | null | undefined>(undefined); // undefined: still reading
+  useEffect(() => {
+    const f = ctx.picture?.shareFile;
+    if (!f) return;
+    let live = true;
+    void probeShare(f).then((r) => { if (live) setShareSrc(r); });
+    return () => { live = false; };
+  }, [ctx.picture?.shareFile]);
+  const [aacOk, setAacOk] = useState<boolean | null>(null);
+  useEffect(() => { let live = true; void shareAac().then((v) => { if (live) setAacOk(v || !!(window as unknown as { __shareOpus?: boolean }).__shareOpus); }); return () => { live = false; }; }, []);
   const [added, setAdded] = useState<"no" | "adding" | "yes">("no");
   const [missing, setMissing] = useState(() => missingAudio(model, media));
   const [m4aOk, setM4aOk] = useState<boolean | null>(null); // null: still asking the browser
@@ -116,6 +134,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
   const stems = opts.kind === "stems";
   const project = opts.kind === "project";
   const video = opts.kind === "video";
+  const toShare = video && opts.videoFor === "share";
   const picture = ctx.picture;
   const range = project || video ? null : rangeTicks(ctx, opts);
   const fx = withPlugins(model); // printed through Togeda Bridge, or left out
@@ -124,7 +143,12 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
   const set = (patch: Partial<ExportOptions>) => { setOpts((o) => ({ ...o, ...patch, gainDb: new Map() })); setStage("setup"); setDetail(null); };
 
   // ---------- What you get ----------
-  const span = video && picture ? pictureSpan(picture, src?.dur || picture.dur) : null;
+  const picDur = (picture?.shareFrom === "original" ? src?.dur : null) || picture?.dur || 0;
+  const shareRange = toShare ? shareFrames(ctx, { range: opts.range, bars: opts.bars }, picDur) : null;
+  const span = !video || !picture ? null : toShare ? (shareRange ? frameSpan(picture, shareRange.first, shareRange.count) : [0, 0] as [number, number])
+    : pictureSpan(picture, src?.dur || picture.dur);
+  const shareDims = shareSrc ? shareSize(shareSrc, opts.lines ?? 1080) : null;
+  const shareRate = shareDims ? shareBitrate(shareDims.w, shareDims.h) : 0;
   const frames = span ? span[1] - span[0] : range ? model.ticksToFrames(range[1]) - model.ticksToFrames(range[0]) : songFrames;
   const seconds = frames / RATE;
   const bytes = formatBytes(opts.format) * (rate / RATE); // per engine frame
@@ -132,9 +156,18 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
   const stemCh = (t: Track) => opts.mode === "heard" || (printing && t.fx.some((s) => !fxOff(t, s))) ? 2 : channels.get(t.id) ?? 2;
   const picked = stems ? tracks.filter(on) : [];
   const fileCount = stems ? picked.length + 1 : 1;
-  const totalBytes = project ? 0 : frames * bytes * (2 + picked.reduce((n, t) => n + stemCh(t), 0)) + (video ? picture?.file?.size ?? 0 : 0);
-  // Video needs the original: it copies the picture as it is.
-  const noVideo = !video ? null : !picture?.file
+  const totalBytes = project ? 0 : toShare ? ((shareRate + SHARE_AUDIO) / 8) * seconds
+    : frames * bytes * (2 + picked.reduce((n, t) => n + stemCh(t), 0)) + (video ? picture?.file?.size ?? 0 : 0);
+  // For the Editor needs the original: it copies the picture as it is. To Share decodes the original or the shared copy.
+  const shareTc = (f: number) => picture ? framesToTc(picture.tcFrames + f, picture.r) : "";
+  const noVideo = !video ? null : toShare
+    ? !picture?.shareFile ? `Link your video first. To Share is made from ${picture?.name ?? "the picture"} or its shared copy, on this computer.`
+      : aacOk === false ? "This browser can't make AAC, so To Share isn't here. Chrome, Edge and Safari can; For the Editor works in every browser."
+      : shareSrc === null ? `Can't read ${picture.shareFrom === "copy" ? "the shared copy" : picture.name}.`
+      : shareSrc && !shareSrc.decodable ? `This browser can't decode ${picture.name}'s picture (${src?.codec ?? shareSrc.codec.split(".")[0]}), so it can't make To Share from it. For the Editor copies it as it is.`
+      : !shareRange ? `The ${opts.range === "loop" ? "loop" : "selection"} is outside the picture, which runs ${picture.tc} to ${picture.endTc}.`
+      : null
+    : !picture?.file
     ? `Link your original video first. For the Editor copies the picture as it is, so it needs ${picture?.name ?? "the file"}${picture?.instead === "nothing" ? "" : `; ${picture!.instead} isn't enough`}.`
     : src?.problem ?? null;
   const plugLine = (t: Track | undefined): string => {
@@ -176,6 +209,24 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
   };
 
   const finish = (o: ExportOptions, r: Result, miss: typeof missing) => {
+    if (o.kind === "video" && o.videoFor === "share") {
+      const ctl = abort.current = new AbortController();
+      void packShare(ctx, o, r, shareSrc!, shareRange!, (d) => setProgress(0.15 + d * 0.85), ctl.signal).then((out) => {
+        abort.current = null;
+        download(out.name, out.blob);
+        held.current = out.blob.size;
+        saved.current = null;
+        videoDone(o, r, out.name, out.blob.size);
+        (window as unknown as { __lastExport?: unknown }).__lastExport = { name: out.name, size: out.blob.size, loudness: r.loudness, rate: r.rate, blob: out.blob,
+          files: r.files.map((f) => ({ name: f.name, channels: f.channels, frames: f.frames, peakDb: f.peakDb, overs: f.overs, gainDb: f.gainDb })) };
+      }, (e: unknown) => {
+        abort.current = null;
+        setStage("setup");
+        const why = e instanceof Error ? e.message : String(e);
+        setDetail(<div className={warn}>{why === "cancelled" ? "Export canceled." : `Couldn't make the video: ${why}.`}</div>);
+      });
+      return;
+    }
     if (o.kind === "video") {
       void packVideo(ctx, o, r, src!).then((out) => {
         download(out.name, out.blob);
@@ -231,8 +282,9 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
   };
 
   const go = async (o: ExportOptions) => {
-    // A video ends with the picture: no tail, 48 kHz, 24 or 16-bit, no M4A.
-    if (o.kind === "video") o = { ...o, span: span!, tail: "none", m4a: false, rate: RATE, format: o.format === "int16" ? "int16" : "int24" };
+    // A video ends with the picture: no tail, 48 kHz, 24 or 16-bit (To Share: float for the AAC), no M4A.
+    if (o.kind === "video") o = { ...o, span: span!, tail: "none", m4a: false, rate: RATE,
+      format: o.videoFor === "share" ? "float32" : o.format === "int16" ? "int16" : "int24" };
     save(ctx, o, addMix, target);
     if (o.kind === "project") { await goProject(o); return; }
     lastNotes = o.notes;
@@ -245,7 +297,8 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     abort.current = new AbortController();
     let r: Result;
     try {
-      r = await render(ctx, o, setProgress, abort.current.signal);
+      const part = o.kind === "video" && o.videoFor === "share" ? 0.15 : 1; // To Share: the picture is most of the work
+      r = await render(ctx, o, (d) => setProgress(d * part), abort.current.signal);
     } catch (e) {
       setStage("setup");
       setDetail(<div className={warn}>{(e as Error).message === "cancelled" ? "Export canceled." : (e as Error).message}</div>);
@@ -310,12 +363,27 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     <div className="grid grid-cols-[58px_minmax(0,1fr)] items-center gap-x-2.5 gap-y-1.5 content-start">
       <span className={label}>Export</span>{seg("kind", [["stems", "Stems"], ["mix", "Mix"], ...(picture ? [["video", "Video"] as [string, string]] : []), ["project", "DAWproject"]], opts.kind)}
       <span className={subRow}>{stems ? "One ZIP: a WAV per track, all the same length, plus the reference mix and Session info.txt."
-        : video ? "A .mov for the editor: your picture copied frame for frame, not re-encoded, with the Main mix as PCM. The video's own sound is left out."
+        : video ? "The picture with the Main mix as its sound. The video's own sound is left out."
         : project ? "One .dawproject file for Bitwig Studio, Cubase, Studio One and others: tracks, clips with their audio, sends, plug-ins with their settings, automation and sections."
         : `One stereo WAV. No limiter, no normalizing${opts.format === "int16" ? "; 16-bit is dithered" : ", no dither"}.`}</span>
       {video && picture && <>
-        <span className={label}>Range</span>{segOf("range", [["picture", "Whole Picture"]], "picture", () => {})}
-        <span className={subRow}>{picture.tc} to {picture.endTc} ({clock(seconds)}), from the picture's first frame, where it starts in the song. A copied picture can only be cut on a keyframe, so the editor's file is always the whole picture.</span>
+        <span className={label}>For</span>{segOf("for", [["editor", "For the Editor"], ["share", "To Share", aacOk === false]], opts.videoFor ?? "editor",
+          (v) => set({ videoFor: v as "editor" | "share" }))}
+        <span className={subRow}>{toShare ? "A smaller .mp4 that plays anywhere, for a director or client. Made on this computer."
+          : "A .mov the editor drops into the timeline: your picture copied frame for frame, not re-encoded, with the mix as PCM."}
+          {aacOk === false ? " This browser can't make AAC, so it offers For the Editor only." : ""}</span>
+        {toShare && <>
+          <span className={label}>Picture</span>{segOf("lines", [["1080", "1080p", !!shareSrc && shareSrc.h <= 720], ["720", "720p"]],
+            shareSrc && shareSrc.h <= 720 ? "720" : String(opts.lines ?? 1080), (v) => set({ lines: Number(v) as 1080 | 720 }))}
+          <span className={subRow}>{shareDims ? `H.264 at ${shareDims.w}×${shareDims.h}${shareDims.h < (opts.lines ?? 1080) ? ", the picture's own size" : ""}, ${Math.round(shareRate / 1e5) / 10} Mbps.` : "H.264."}
+            {picture.shareFrom === "copy" ? " Made from the shared 720p copy, the picture linked here." : " Made from your original."}</span>
+        </>}
+        <span className={label}>Range</span>{toShare
+          ? seg("range", [["song", "Whole Picture"], ["loop", "Loop", !ctx.loop], ["selection", "Selection", !ctx.selection]], opts.range === "loop" || opts.range === "selection" ? opts.range : "song")
+          : segOf("range", [["picture", "Whole Picture"]], "picture", () => {})}
+        <span className={subRow}>{toShare
+          ? shareRange ? `${shareTc(shareRange.first)} to ${shareTc(shareRange.first + shareRange.count)} (${clock(seconds)})${opts.range === "loop" ? ": the loop" : opts.range === "selection" ? ": the selection" : ""}, whole frames of the picture.` : "Nothing of the picture is in it."
+          : `${picture.tc} to ${picture.endTc} (${clock(seconds)}), from the picture's first frame, where it starts in the song. A copied picture can only be cut on a keyframe, so the editor's file is always the whole picture.`}</span>
       </>}
       {!project && !video && <>
         <span className={label}>Range</span>{seg("range", [["song", "Whole Song"], ["loop", "Loop", !ctx.loop], ["selection", "Selection", !ctx.selection], ["bars", "Bars"]], opts.range)}
@@ -339,11 +407,13 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
           ? `Through Togeda Bridge first, as fast as the plug-ins go.${stems ? ` Each stem has its own track's plug-ins${fx.includes("Main") ? "; only the reference mix has Main's" : ""}.` : ""}`
           : `Every file is dry, as if the plug-ins were off.${bridgeOn ? "" : " Connect Togeda Bridge to print them."}`}</span>
       </>}
-      <span className={label}>Format</span>{project
+      <span className={label}>{toShare ? "Sound" : "Format"}</span>{project
         ? seg("format", [["int24", "24-bit WAV"], ["float32", "32-bit Float WAV"]], opts.format === "float32" ? "float32" : "int24")
+        : toShare ? segOf("sound", [["aac", `AAC ${SHARE_AUDIO / 1000} kbps`]], "aac", () => {})
         : video ? seg("format", [["int24", "24-bit"], ["int16", "16-bit"]], opts.format === "int16" ? "int16" : "int24")
         : seg("format", [["int24", "24-bit"], ["int16", "16-bit"], ["float32", "32-bit Float"]], opts.format)}
       <span className={subRow}>{project ? `${RATE / 1000} kHz, the project rate. For the audio files in the project.`
+        : toShare ? `The Main mix, stereo, ${RATE / 1000} kHz.`
         : video ? `Stereo PCM at ${RATE / 1000} kHz, the rate for video${opts.format === "int16" ? ", with triangular dither" : ", no dither"}.`
         : opts.format === "int16" ? "WAV files with triangular dither, for CD and players that need 16-bit."
         : opts.format === "int24" ? "WAV files, no dither: for mixing and mastering." : "WAV files that keep anything above 0 dB."}</span>
@@ -352,6 +422,11 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
           target === null ? "off" : String(target), (v) => { setTarget(v === "off" ? null : Number(v)); setStage("setup"); setDetail(null); })}
         <span className={subRow}>{target === null ? "No target; the loudness is shown after the export. Targets in LUFS: −24 ATSC A/85 (US broadcast), −23 EBU R128 (European broadcast), −16 Apple, −14 YouTube and streaming."
           : `Measured on the export and compared with the ${goal(TARGETS.find(([v]) => v === target)!)}. Togeda never pushes it up or limits it; if it's louder, you can turn it down and export again.`}</span>
+      </>}
+      {toShare && <>
+        <span className={label}>Timecode</span>
+        <Checkbox className="text-[12px] min-w-0" data-act="burn-in" isSelected={opts.burnIn !== false} isDisabled={busy} onChange={(burnIn) => set({ burnIn })}>Burn in timecode</Checkbox>
+        <span className={subRow}>{opts.burnIn !== false ? "White on a dark box at the bottom of every frame, so reviewers can name the exact frame." : "A clean picture, nothing drawn on it."}</span>
       </>}
       {!project && !video && <>
         <span className={label}>Rate</span>{seg("rate", [["48000", "48 kHz"], ["44100", "44.1 kHz"]], String(rate))}
@@ -384,7 +459,17 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
           </span>
         </div>}
         <div className="tracks max-h-[268px] overflow-auto">
-          {video && picture ? <div data-video-file className="grid grid-cols-[64px_minmax(0,1fr)] gap-x-2 gap-y-1 px-2 py-1.5 text-[12px]">
+          {toShare && picture ? <div data-video-file className="grid grid-cols-[64px_minmax(0,1fr)] gap-x-2 gap-y-1 px-2 py-1.5 text-[12px]">
+            <span className="text-text2">Picture</span>
+            <span>H.264 · {shareDims ? `${shareDims.w}×${shareDims.h}` : "reading…"} · {picture.rate}{shareRate ? ` · ${Math.round(shareRate / 1e5) / 10} Mbps` : ""}</span>
+            <span className="text-text2">Sound</span><span>Main · stereo · AAC {SHARE_AUDIO / 1000} kbps</span>
+            <span className="text-text2">Timecode</span>
+            <span>{opts.burnIn !== false && shareRange
+              ? <span data-burn-in className="inline-block bg-black/80 text-white px-1.5 font-mono tabular-nums">{shareTc(shareRange.first)}</span>
+              : <span className="tabular-nums">{shareRange ? `${shareTc(shareRange.first)}, not drawn on the picture` : "–"}</span>}</span>
+            <span className="text-text2">Length</span><span className="tabular-nums">{clock(seconds)}{shareRate ? ` · about ${mb(totalBytes)}` : ""}</span>
+          </div>
+          : video && picture ? <div data-video-file className="grid grid-cols-[64px_minmax(0,1fr)] gap-x-2 gap-y-1 px-2 py-1.5 text-[12px]">
             <span className="text-text2">Picture</span>
             <span>{picture.name} · {src && !src.problem ? `${src.codec} · ` : ""}{picture.size} · {picture.rate}, copied as is</span>
             <span className="text-text2">Sound</span><span>Main · stereo · {RATE / 1000} kHz {opts.format === "int16" ? 16 : 24}-bit PCM</span>
@@ -415,7 +500,8 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
   );
 
   const canAdd = !!ctx.addToProject;
-  const summary = project ? "" : video ? (picture?.file ? `1 file, ${clock(seconds)}, about ${mb(totalBytes)}` : "")
+  const summary = project ? "" : toShare ? (shareRate && shareRange ? `1 file, ${clock(seconds)}, about ${mb(totalBytes)}` : "")
+    : video ? (picture?.file ? `1 file, ${clock(seconds)}, about ${mb(totalBytes)}` : "")
     : `${fileCount} file${fileCount === 1 ? "" : "s"}, ${clock(seconds)} each${printing && opts.tail !== "none" ? " plus the tail" : ""}, about ${mb(totalBytes)}`;
 
   return (
@@ -459,7 +545,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
         </> : stage === "done" ? <Push primary className={square} data-act="close" onPress={close}>Done</Push>
           : <>
             <Push className={square} data-act="close" onPress={close}>Cancel</Push>
-            <Push primary className={square} data-act="go" isDisabled={stage === "running" || (stems && !picked.length) || (video && (!!noVideo || !src))} onPress={() => void go(opts)}>
+            <Push primary className={square} data-act="go" isDisabled={stage === "running" || (stems && !picked.length) || (video && (!!noVideo || (toShare ? !shareSrc || aacOk === null : !src)))} onPress={() => void go(opts)}>
               {missing.length ? "Export Without Them" : project ? "Export" : video ? "Export Video" : `Export ${fileCount} File${fileCount === 1 ? "" : "s"}`}</Push>
           </>}
       </div>

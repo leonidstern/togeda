@@ -9,7 +9,9 @@
 // back as typed, someone's offset stays out of shared edits, an editor's
 // .mov (B-frames, PCM sound) gets its cut marks and sound right, Export ›
 // Video copies that picture byte for byte with the mix from its first frame
-// and turns it down to a loudness target, and the track is removed.
+// and turns it down to a loudness target, To Share makes an .mp4 of the
+// whole picture or the loop with the timecode burnt in, and the track is
+// removed.
 // The fixture is 7 s of 23.976 fps VP9 starting at 01:00:00:00, cutting at
 // 2 s and 5 s (scripts/fixtures/picture.mp4); picture-v13.mp4 is the same
 // picture with a sound: a 1 kHz tone from 2 s to 2.5 s, AAC; and
@@ -387,6 +389,8 @@ ok("24-bit little-endian PCM sound reads as the sound, on its frames", pcm.ch ==
 // Export › Video, For the Editor: the picture copied byte for byte (with its timecode track) and the mix
 // as 24-bit PCM from the picture's first frame. With only the guide playing, its tone starts at 2.048 s.
 await anna.evaluate(() => { const m = __arrange.model, g = m.videoGuide(); for (const t of m.tracks()) if (t.id !== g) m.setTrack(t.id, { mute: true }); });
+// As in Chrome, Edge and Safari, which make AAC (the guide's picture shows To Share on offer).
+await anna.evaluate(() => { window.__shareOpus = true; });
 await anna.evaluate(() => __arrange.command("export"));
 await anna.click('#export-dialog [data-group="kind"] [data-v="video"]');
 await anna.waitForFunction(() => /H\.264/.test(document.querySelector("#export-dialog [data-video-file]")?.textContent ?? "") && !document.querySelector('#export-dialog [data-act="go"]').disabled, null, { timeout: 10000 });
@@ -410,6 +414,52 @@ ok("a mix louder than the target says so and offers Turn Down", /louder than the
 if (SHOTS) await anna.locator("#export-dialog").screenshot({ path: `${SHOTS}/export-video-done.png` });
 const down = await exportVideo("target");
 ok("Turn Down exports again on the target", Math.abs(down.summary.loudness.lufs + 24) < 0.2 && !/louder/.test(down.line) && down.check.same, `${down.summary.loudness.lufs.toFixed(2)} LUFS: ${down.line}`);
+await anna.click('#export-dialog [data-act="close"]');
+
+// Export › Video, To Share: an .mp4 made here, H.264 with the mix. Headless Chromium can't make AAC,
+// so To Share is greyed out and says why; the rest runs with Opus in its place (a test-only switch).
+await anna.evaluate(() => { window.__shareOpus = false; });
+await anna.evaluate(() => __arrange.command("export"));
+await anna.waitForFunction(() => document.querySelector('#export-dialog [data-group="for"] [data-v="share"]')?.disabled, null, { timeout: 10000 }).catch(() => {});
+const noAac = await anna.evaluate(() => ({ off: document.querySelector('#export-dialog [data-group="for"] [data-v="share"]')?.disabled, text: document.querySelector("#export-dialog").textContent }));
+ok("without an AAC encoder To Share is greyed out and says why", noAac.off === true && /can't make AAC, so it offers For the Editor only/.test(noAac.text));
+await anna.click('#export-dialog [data-act="close"]');
+await anna.evaluate(() => { window.__shareOpus = true; });
+// The loop from 1 s to 3 s into the picture: whole frames 24 to 70 (47 frames, from 01:00:01:00).
+await anna.evaluate(() => {
+  const m = __arrange.model, at = m.videoAt(), t = (s) => m.framesToTicks(Math.round((at + s) * m.rate()));
+  __arrange.act.setLoop(t(1), t(3));
+});
+await anna.evaluate(() => __arrange.command("export"));
+await anna.click('#export-dialog [data-group="for"] [data-v="share"]');
+await anna.waitForFunction(() => /AAC 256 kbps/.test(document.querySelector("#export-dialog [data-video-file]")?.textContent ?? "") && !document.querySelector('#export-dialog [data-act="go"]').disabled, null, { timeout: 15000 });
+const shareCard = await anna.textContent("#export-dialog [data-video-file]");
+ok("To Share shows H.264 at the picture's size, AAC and the burn-in", /H\.264 · 480×270/.test(shareCard) && /01:00:00:00/.test(shareCard), shareCard);
+if (SHOTS) await anna.locator("#export-dialog").screenshot({ path: `${SHOTS}/export-video-share.png` });
+const shareVideo = async () => {
+  const dl = anna.waitForEvent("download", { timeout: 120000 });
+  await anna.click('#export-dialog [data-act="go"]');
+  const d = await dl;
+  await anna.waitForFunction(() => !!document.querySelector("#export-dialog [data-act='close']") && /Saved/.test(document.querySelector("#export-dialog").textContent), null, { timeout: 30000 });
+  return { name: d.suggestedFilename(), size: (await readFile(await d.path())).length, check: await anna.evaluate(() => __arrange.shareCheck(window.__lastExport.blob)) };
+};
+const whole = await shareVideo();
+ok("To Share saves an .mp4 named after the cut", /Ep3_v14\.mp4$/.test(whole.name) && whole.size > 10000, `${whole.name} ${whole.size}`);
+ok("it's H.264 at 480×270, 23.976 fps, the whole picture, with the timecode burnt in",
+  /^avc1/.test(whole.check.codec) && whole.check.w === 480 && whole.check.h === 270 && Math.abs(whole.check.fps - FPS) < 0.01 && Math.abs(whole.check.dur - 7.007) < 0.05
+  && whole.check.white > 10 && whole.check.dark > 100, JSON.stringify(whole.check));
+// Opus starts with a short pre-roll the decoder trims; a frame's slack covers what's left.
+ok("its sound is the mix from the picture's first frame", Math.abs(whole.check.sound - 7.007) < 0.05 && Math.abs(whole.check.onset - 2.048) < 0.03, JSON.stringify(whole.check));
+await anna.click('#export-dialog [data-act="close"]');
+await anna.evaluate(() => __arrange.command("export"));
+await anna.waitForFunction(() => !document.querySelector('#export-dialog [data-act="go"]')?.disabled, null, { timeout: 15000 });
+await anna.click('#export-dialog [data-group="range"] [data-v="loop"]');
+await anna.click('#export-dialog [data-act="burn-in"]');
+const loopRow = await anna.evaluate(() => document.querySelector("#export-dialog").textContent);
+ok("Loop is whole frames of the picture, with their timecode", /01:00:01:00 to 01:00:02:23 \(0:02\.0\): the loop/.test(loopRow), loopRow.match(/01:00:0[^)]*\)[^.]*/)?.[0]);
+const part = await shareVideo();
+ok("a Loop export is just those frames, without the burn-in", Math.abs(part.check.dur - 47 / FPS) < 0.05 && part.check.white < 5, JSON.stringify(part.check));
+ok("its sound lines up: the tone 1.047 s in", Math.abs(part.check.sound - 47 / FPS) < 0.05 && Math.abs(part.check.onset - 1.047) < 0.03, JSON.stringify(part.check));
 await anna.click('#export-dialog [data-act="close"]');
 
 // Remove: gone for everyone; the file stays on each computer.
