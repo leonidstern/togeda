@@ -146,6 +146,37 @@ await until(() => window.__arrange?.status().joined, null, 20000);
 const w2 = await page.evaluate(() => document.querySelector("#browser").getBoundingClientRect().width);
 ok("the panel resizes and keeps its width", Math.abs(w - 340) <= 2 && Math.abs(w2 - w) <= 1, `${w} -> ${w2}`);
 
+// 9. Projects: long names wrap; opening another project brings the panel
+// back as it was (section, scroll, list) before the list is fetched again.
+const LONG = "A really long project name that cannot fit on one line of the panel";
+const fillers = [];
+for (let n = 1; n <= 24; n++) fillers.push((await api("/v1/projects", "POST", { name: `Filler ${String(n).padStart(2, "0")}` })).id);
+await api("/v1/projects", "POST", { name: LONG }); // newest, so on top
+await page.reload();
+await until(() => window.__arrange?.status().joined, null, 20000);
+await page.click("[data-section=projects]");
+await until((t) => [...document.querySelectorAll("#browser [role=option]")].some((e) => e.textContent.includes(t)), LONG);
+const long = await row(LONG).evaluate((e) => { const t = e.querySelector("span span"); return { h: e.offsetHeight, cut: t.scrollWidth > t.clientWidth + 1 }; });
+ok("a long project name wraps instead of being cut off", long.h > 40 && !long.cut, JSON.stringify(long));
+await page.evaluate(() => { document.querySelector("#browser-list").scrollTop = 180; });
+const scrolled = await page.evaluate(() => document.querySelector("#browser-list").scrollTop);
+let slow = true;
+await page.route("**/v1/projects?filter=*", async (r) => { if (slow) await new Promise((f) => setTimeout(f, 3000)); await r.continue(); });
+// A row in the middle of the list, so the click doesn't scroll it.
+const mid = await page.evaluate(() => { const r = document.querySelector("#browser-list").getBoundingClientRect(); return document.elementFromPoint(r.x + 60, r.y + r.height / 2).closest("[role=option]").textContent.match(/Filler \d+/)[0]; });
+await row(mid).click();
+await page.waitForURL(`**/p/${fillers[Number(mid.slice(7)) - 1]}**`, { timeout: 15000 });
+await until(() => window.__arrange?.status().joined, null, 20000);
+const back = await page.evaluate((mid) => ({
+  section: document.querySelector("[data-section][aria-current]")?.dataset.section,
+  scroll: document.querySelector("#browser-list").scrollTop,
+  rows: document.querySelectorAll("#browser [role=option]").length,
+  now: [...document.querySelectorAll("#browser [role=option]")].find((e) => e.textContent.includes(mid))?.textContent,
+}), mid);
+ok("opening another project keeps the panel: section, scroll and list", back.section === "projects" && Math.abs(back.scroll - scrolled) <= 2 && back.rows >= 15 && /Open now/.test(back.now ?? ""), JSON.stringify({ scrolled, ...back }));
+slow = false;
+await page.unroute("**/v1/projects?filter=*");
+
 await browser.close();
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);

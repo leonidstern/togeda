@@ -32,6 +32,9 @@ Projects**, **Shared with Me** and **Trash**.
 
 - Click a project to open it. **New Project** starts an empty one, with one
   track (**Audio 1**) to drop audio on.
+- When you open another project, the browser comes back as you left it: the
+  same section, search, open folders and scroll, with the list already there.
+  Long project names wrap onto a second line, so you always see all of them.
 - Double-click the project name in the toolbar to rename it.
 - Right-click a project to open it in a new tab, rename it, move it to
   Trash, or leave a project someone shared with you. A project stays in
