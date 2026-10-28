@@ -20,7 +20,7 @@
 //   reviewer's own page (h.review) the panel shows that review's comments
 //   only. Reviewers only comment (no approvals, Leo 2026-10-28).
 
-import { isContainer, LoroDoc, LoroMap, LoroTree, type Container } from "loro-crdt/web";
+import { isContainer, LoroDoc, LoroMap, LoroTree, type LoroTreeNode, type Container } from "loro-crdt/web";
 import { api, ApiError, devUser, linkToken, projectUrl, signedIn, type ProjectInfo } from "../account";
 import { commentReadsReply, projectInfoReply, reviewsReply, versionsReply } from "../replies";
 import { loadReview, postComment, sendVoice as uploadReviewVoice, type ReviewView } from "../review/data";
@@ -956,14 +956,20 @@ export function applyState(doc: LoroDoc, target: LoroDoc, by: string) {
   const tree: LoroTree = doc.getTree("structure"), ttree: LoroTree = target.getTree("structure");
   const keep = new Set<string>();
   const live = new Model(doc, by);
-  ttree.roots().forEach((tn, i) => {
+  // In order, groups with their tracks inside.
+  const place = (list: LoroTreeNode[], parent: LoroTreeNode | undefined) => list.forEach((tn, i) => {
     // By the track's kept id: a redone track has a new tree id (Model.node).
-    const node = live.node(peer.or(peer.str, tn.data.get("id"), tn.id)) ?? tree.createNode(undefined, i);
+    const node = live.node(peer.or(peer.str, tn.data.get("id"), tn.id)) ?? (parent ? parent.createNode(i) : tree.createNode(undefined, i));
     keep.add(node.id);
     syncMap(node.data, tn.data);
-    if (node.index() !== i) tree.move(node.id, undefined, i);
+    if (node.parent()?.id !== parent?.id || node.index() !== i) {
+      if (parent) node.move(parent, i);
+      else tree.move(node.id, undefined, i);
+    }
+    place(tn.children() ?? [], node);
   });
-  for (const n of tree.roots()) {
-    if (!keep.has(n.id) && n.data.get("kind") !== "master" && !n.data.get("deleted")) n.data.set("deleted", deleted);
+  place(ttree.roots(), undefined);
+  for (const n of tree.nodes()) {
+    if (!tree.isNodeDeleted(n.id) && !keep.has(n.id) && n.data.get("kind") !== "master" && !n.data.get("deleted")) n.data.set("deleted", deleted);
   }
 }

@@ -148,8 +148,8 @@ Studio One and others.
 
 - Audio, fades, warping (with its mode), sends, volume and pan come across.
 - Clip launcher scenes land in [Session View](06-session-view.md).
-- A group track comes in as a track that its tracks play into with **Audio
-  To**, keeping its own volume, pan and plug-ins.
+- A group track comes in as a [group](08-mixing.md#group-tracks) with its
+  tracks inside, keeping its own volume, pan and plug-ins.
 - VST3, AU and CLAP plug-ins come across with their settings, Main's
   included, and play through Togeda Bridge.
 - MIDI and the other DAW's own devices are left out. A short report lists

@@ -105,7 +105,8 @@ export function SessionView() {
   if (!on) return shown.current && cloneElement(shown.current, { hidden: true });
   const returns = model.returns();
   const cols: Col[] = [
-    ...model.tracks().map((t, i) => ({ id: t.id, kind: "audio" as const, name: t.name, color: trackColor(t), label: String(i + 1), t })),
+    ...model.tracks().map((t, i) => ({ id: t.id, kind: "audio" as const, name: t.name, color: trackColor(t), label: String(i + 1), t }))
+      .filter((c) => !app.inClosedGroup(c.t)),
     ...returns.map((r, i) => ({ id: r.id, kind: "return" as const, name: `${returnLetter(i)} ${r.name}`, color: trackColor(r), label: returnLetter(i), t: r })),
   ];
   const scenes = session.data.scenes();
@@ -247,7 +248,8 @@ function whoIsOn(others: [string, Presence][], track: string, scene: string, cli
  */
 function Slot({ c, scene }: { c: Col; scene: string | null }) {
   const { st, session, canEdit, others, media } = useApp();
-  if (c.kind === "return") return <div className="flex-none bg-lane" style={{ width: COL, height: SLOT_H }} aria-hidden="true" />;
+  // A group sums its tracks and holds no clips of its own, like a return.
+  if (c.kind === "return" || c.t.group) return <div className="flex-none bg-lane" style={{ width: COL, height: SLOT_H }} aria-hidden="true" />;
   const clip = scene ? session.data.at(c.id, scene) : undefined;
   const who = scene ? whoIsOn(others(), c.id, scene, clip?.id) : null;
   const players = clip ? others().filter(([, p]) => p.launch?.[c.id] === clip.id).map(([, p]) => `${p.user}\t${PEOPLE[p.colorIdx % 12]}`).join("\n") : "";
@@ -450,7 +452,7 @@ const FILL_SLOTS = [ // an empty slot (lane fill, head-colored edge) every SLOT_
 function FillCell({ c }: { c: Col }) {
   const { session, canEdit } = useApp();
   const [over, setOver] = useState(false);
-  if (c.kind === "return") return <div className="flex-none bg-lane" style={{ width: COL }} aria-hidden="true" />;
+  if (c.kind === "return" || c.t.group) return <div className="flex-none bg-lane" style={{ width: COL }} aria-hidden="true" />;
   const accepts = (dt: DataTransfer) => canEdit() && (dt.types.includes(CLIP_DRAG) || dt.types.includes("Files") || dt.types.some((t) => t.startsWith("application/x-daw")));
   return (
     <div data-fill={c.id} aria-hidden="true" className="flex-none"

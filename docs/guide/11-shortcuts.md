@@ -141,8 +141,8 @@ Duplicate in every set where the DAW's own key can't be used.
 | Solo Selected Track | Shift+S or S |
 | Mute Selected Track | Shift+M, M or 0 |
 | Show or Hide Takes | U |
-| Group Plug-ins into a rack | Cmd+G |
-| Ungroup Plug-ins | Cmd+Shift+G |
+| Group Tracks (in Track View: group plug-ins into a rack) | Cmd+G |
+| Ungroup Tracks (in Track View: ungroup plug-ins) | Cmd+Shift+G |
 
 ## View
 

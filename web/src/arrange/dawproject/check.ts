@@ -25,6 +25,8 @@ const track = z.object({
   kind: z.enum(["audio", "return"]), name, volumeDb: finite, pan: z.number().check(z.gte(-1), z.lte(1)), mute: z.boolean(),
   sends: z.array(z.object({ to: z.string(), db: finite, pre: z.boolean() })).check(z.maxLength(64)),
   out: z.optional(z.string()),
+  group: z.optional(z.boolean()),
+  parent: z.optional(z.string()),
 });
 const head = z.object({
   bpm: z.number().check(z.gte(10), z.lte(1000)),
