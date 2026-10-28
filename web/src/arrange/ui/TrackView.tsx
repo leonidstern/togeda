@@ -20,6 +20,8 @@ import { bandGr, kindOf, measuredEq, picture, shortName, type Kind, type Picture
 import { useApp } from "./ctx";
 import { Icon } from "../../ui/Icon";
 import { DRAG } from "../browser";
+import { collectionsOf, useCollections } from "../collections";
+import { collectionEntries, collectionKey, CollectionDots } from "./Collections";
 
 const STATUS: Record<string, string> = {
   loading: "Loading…",
@@ -645,28 +647,64 @@ function AddSlot({ t, disabled, ready }: { t: Track; disabled: boolean; ready: b
   );
 }
 
-/** Search the bridge's plug-ins and pick one: Add Plug-in, and a card's swap button. */
+/**
+ * Search the bridge's plug-ins and pick one: Add Plug-in, and a card's swap
+ * button. With the search empty, plug-ins in a collection come first. Down
+ * moves from the search into the list; there 1-5 put the plug-in in a
+ * collection and 0 takes it out (as Live), and right-click lists them.
+ */
 export function PluginPicker({ label, onPick, onClose }: { label: string; onPick: (p: PluginInfo) => void; onClose: () => void }) {
-  const { bridge } = useApp();
+  const { bridge, toast, act } = useApp();
+  useCollections();
   const [q, setQ] = useState("");
-  const list = bridge.plugins.filter((p) => !q.trim() || `${p.name} ${p.vendor} ${p.category}`.toLowerCase().includes(q.trim().toLowerCase())).slice(0, 60);
+  const box = useRef<HTMLDivElement>(null);
+  const query = q.trim().toLowerCase();
+  const byName = (a: PluginInfo, b: PluginInfo) => a.name.localeCompare(b.name) || a.format.localeCompare(b.format);
+  const kept = query ? [] : bridge.plugins.filter((p) => collectionsOf(p).length).sort(byName);
+  const rest = bridge.plugins.filter((p) => (query ? `${p.name} ${p.vendor} ${p.category}`.toLowerCase().includes(query) : !collectionsOf(p).length)).slice(0, 60);
+  const list = [...kept, ...rest];
+  const options = () => [...(box.current?.querySelectorAll<HTMLElement>("[data-fx-insert]") ?? [])];
+  const move = (from: HTMLElement, by: number) => {
+    const all = options(), n = all.indexOf(from) + by;
+    if (n < 0) document.getElementById("fx-search")?.focus();
+    else all[Math.min(n, all.length - 1)]?.focus();
+  };
+  const leaving = (e: React.FocusEvent) => { if (!box.current?.contains(e.relatedTarget as Node)) onClose(); };
+  const option = (p: PluginInfo) => (
+    <button key={p.id} role="option" aria-selected={false} data-fx-insert={p.id} onMouseDown={(e) => e.preventDefault()} onClick={() => onPick(p)}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); move(e.currentTarget, e.key === "ArrowDown" ? 1 : -1); }
+        else if (e.key === "Escape") onClose();
+        else if (collectionKey(e, p, toast)) e.preventDefault();
+      }}
+      onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); act.openMenu(e.clientX, e.clientY, collectionEntries(p, toast)); }}
+      onBlur={leaving}
+      className="text-left border-0 bg-transparent px-1.5 py-[3px] rounded-[1px] flex items-center gap-2 hover:bg-accent hover:text-white focus:bg-accent focus:text-white outline-none text-[12px]">
+      <span className="flex-1 min-w-0 flex flex-col">{p.name}<small className="text-[10px] opacity-70">{p.vendor} · {p.category} · {p.format}</small></span>
+      <CollectionDots p={p} />
+    </button>
+  );
+  const head = (text: string) => <span role="presentation" className="px-1.5 pt-1 pb-0.5 text-[10px] font-medium text-text3">{text}</span>;
   return (
-    <div className="flex-1 min-h-0 flex flex-col gap-1.5">
+    <div ref={box} className="flex-1 min-h-0 flex flex-col gap-1.5">
       <input id="fx-search" autoFocus placeholder={label} aria-label={label} value={q} className={cx(fieldClass, "h-6 text-[12px]")}
         onChange={(e) => setQ(e.target.value)}
         onKeyDown={(e) => {
           e.stopPropagation();
           if (e.key === "Enter" && list[0]) onPick(list[0]);
+          if (e.key === "ArrowDown") { e.preventDefault(); options()[0]?.focus(); }
           if (e.key === "Escape") onClose();
-        }} onBlur={(e) => { if (!e.currentTarget.parentElement?.contains(e.relatedTarget as Node)) onClose(); }} />
+        }} onBlur={leaving} />
       <div className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-px" role="listbox" aria-label="Plug-ins">
-        {list.length ? list.map((p) => (
-          <button key={p.id} role="option" aria-selected={false} data-fx-insert={p.id} onMouseDown={(e) => e.preventDefault()} onClick={() => onPick(p)}
-            className="text-left border-0 bg-transparent px-1.5 py-[3px] rounded-[1px] flex flex-col hover:bg-accent hover:text-white text-[12px]">
-            {p.name}<small className="text-[10px] opacity-70">{p.vendor} · {p.category} · {p.format}</small>
-          </button>
-        )) : <p className="m-0 text-[11px] text-text3 px-1.5">{bridge.plugins.length ? "Nothing matches." : "No plug-ins listed."}</p>}
+        {list.length ? <>
+          {kept.length > 0 && head("In Collections")}
+          {kept.map(option)}
+          {kept.length > 0 && rest.length > 0 && head("All Plug-ins")}
+          {rest.map(option)}
+        </> : <p className="m-0 text-[11px] text-text3 px-1.5">{bridge.plugins.length ? "Nothing matches." : "No plug-ins listed."}</p>}
       </div>
+      {list.length > 0 && <p className="m-0 px-1.5 text-[10px] leading-[1.35] text-text3">Down to pick from the list. 1-5 put a plug-in in a collection, 0 takes it out.</p>}
     </div>
   );
 }

@@ -23,6 +23,9 @@ import { useApp, type MenuEntry } from "./ctx";
 import { ago, api, ApiError, homeUrl, projectUrl, signOut } from "../../account";
 import { createdReply, meReply, projectsReply } from "../../replies";
 import { BridgeStatus } from "./TrackView";
+import { COLLECTIONS, collectionName, inCollection, memberCount, useCollections } from "../collections";
+import { askRename, collectionEntries, collectionKey, CollectionDots } from "./Collections";
+import type { PluginInfo } from "../bridge/client";
 
 // ---------- Rows ----------
 
@@ -41,6 +44,7 @@ type Item = {
   click?: () => void;                  // besides selecting (e.g. select its clips)
   menu?: MenuEntry[];
   tag?: string;                        // plug-in format
+  plugin?: PluginInfo;                 // a plug-in: its collection dots, menu entries and keys 1-5
   go?: () => void;                     // a click goes there (another project)
   dropTo?: string | null;              // a Project Audio folder (null: the top level) that takes dropped files
 };
@@ -53,6 +57,8 @@ const rowHeight = (i: Item) => (i.sub && !i.group ? 40 : 28); // h-10, h-ctl; ro
 
 const WIDTH_KEY = "daw.browserWidth";
 const SECTION_KEY = "daw.browserSection";
+const COLL_KEY = "daw.browserCollection";
+const COLL_FOLD_KEY = "daw.browserCollectionsFolded";
 const stored = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
 const store = (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* private window */ } };
 
@@ -62,7 +68,10 @@ export function Browser() {
   const app = useApp();
   const { ui, st, model, media, bridge, browse, canEdit, trackColor, personColor } = app;
   useSignal(ui);
+  useCollections();
   const [section, setSectionState] = useState<Section>(() => (stored(SECTION_KEY) as Section | null) ?? "project");
+  /** A collection on show instead of the section (as Live's Collections, under the sections). */
+  const [coll, setCollState] = useState<number | null>(() => { const v = stored(COLL_KEY); return v !== null && /^[0-4]$/.test(v) ? Number(v) : null; });
   const [query, setQuery] = useState("");
   const [sel, setSel] = useState<string | null>(null);
   const [unusedOnly, setUnusedOnly] = useState(false);
@@ -74,7 +83,13 @@ export function Browser() {
   const projects = useProjects(app.projectId());
   const list = useRef<HTMLDivElement>(null);
   const importer = useRef<HTMLInputElement>(null);
-  const setSection = (s: Section) => { setSectionState(s); setQuery(""); setSel(null); store(SECTION_KEY, s); };
+  const setSection = (s: Section) => { setSectionState(s); setCollState(null); setQuery(""); setSel(null); store(SECTION_KEY, s); store(COLL_KEY, ""); };
+  // Folded until a plug-in is in one, unless the user opened or folded it.
+  const [collFold, setCollFold] = useState(() => stored(COLL_FOLD_KEY));
+  const collFolded = collFold === "1" || (collFold !== "0" && COLLECTIONS.every((_, i) => !memberCount(i)));
+  /** The section on show, or null for a collection. */
+  const here: Section | null = coll === null ? section : null;
+  const setColl = (i: number) => { setCollState(i); setQuery(""); setSel(null); store(COLL_KEY, String(i)); };
   const toggle = (k: string) => setOpen((o) => { const n = new Set(o); n.has(k) ? n.delete(k) : n.add(k); return n; });
   const isOpen = (k: string, byDefault: boolean) => open.has(k) !== byDefault;
   const expand = (k: string) => setOpen((o) => new Set(o).add(k)); // Places folders are closed by default
@@ -179,7 +194,7 @@ export function Browser() {
       return [
         { key: k, title: maker, count: String(list.length), open: o, toggle: () => toggle(k) },
         ...(o ? list.sort((a, b) => a.name.localeCompare(b.name)).map((p): Item => ({
-          key: `x:${p.id}`, title: p.name, tag: p.format, indent: true, type: DRAG.plugin, data: p.id,
+          key: `x:${p.id}`, title: p.name, tag: p.format, indent: true, type: DRAG.plugin, data: p.id, plugin: p,
         })) : []),
       ];
     });
@@ -192,7 +207,7 @@ export function Browser() {
         .filter((i) => matches(query, i.title, i.sub ?? ""))],
       ["My Library", libraryItems().filter((i) => matches(query, i.title, i.sub ?? ""))],
       ["Plug-ins", bridge.plugins.filter((p) => matches(query, p.name, p.vendor, p.category))
-        .map((p): Item => ({ key: `x:${p.id}`, title: p.name, sub: p.vendor, tag: p.format, type: DRAG.plugin, data: p.id }))],
+        .map((p): Item => ({ key: `x:${p.id}`, title: p.name, sub: p.vendor, tag: p.format, type: DRAG.plugin, data: p.id, plugin: p }))],
   ];
   const counts = results ? Object.fromEntries(results.map(([g, l]) => [g, l.length])) : null;
 
@@ -202,6 +217,12 @@ export function Browser() {
   if (results) {
     items = results.flatMap(([g, l]) => (l.length ? [{ key: `g:${g}`, group: g, title: "", count: String(l.length) } as Item, ...l] : []));
     empty = `Nothing matches “${query.trim()}”.`;
+  } else if (coll !== null) {
+    items = bridge.state === "ready" ? bridge.plugins.filter((p) => inCollection(p, coll)).sort((a, b) => a.name.localeCompare(b.name) || a.format.localeCompare(b.format))
+      .map((p): Item => ({ key: `x:${p.id}`, title: p.name, sub: p.vendor, tag: p.format, type: DRAG.plugin, data: p.id, plugin: p })) : [];
+    empty = bridge.state !== "ready" ? "Connect to Togeda Bridge to see the plug-ins in this collection."
+      : memberCount(coll) ? "None of these plug-ins are on this computer."
+      : `Nothing in ${collectionName(coll)} yet. Right-click a plug-in, or select it and press ${coll + 1}, to add it here.`;
   } else if (section === "projects") {
     items = projects.items();
     empty = projects.message;
@@ -223,13 +244,13 @@ export function Browser() {
   }
 
   const head = results ? `${items.filter((i) => !i.group).length} result${items.filter((i) => !i.group).length === 1 ? "" : "s"} for “${query.trim()}”`
-    : SECTION_NAMES[section];
+    : coll !== null ? collectionName(coll) : SECTION_NAMES[section];
   const hint = results ? "Up and Down move through results, Return adds to the selected track."
-    : section === "recordings" ? "Drag a jam to add every player as a track, lined up. Drag one player for just that track."
-    : section === "library" ? "Audio you uploaded to any of your projects. Dragging it into this one reuses the stored file, so nothing uploads again."
-    : section === "plugins" ? (bridge.state === "ready" && bridge.plugins.length ? "Drag a plug-in onto a track, or double-click to add it to the selected track." : "")
-    : section === "places" ? places.hint
-    : section === "projects" ? "Click a project to open it. This one keeps its place, so you come back to where you were."
+    : here === "recordings" ? "Drag a jam to add every player as a track, lined up. Drag one player for just that track."
+    : here === "library" ? "Audio you uploaded to any of your projects. Dragging it into this one reuses the stored file, so nothing uploads again."
+    : coll !== null || here === "plugins" ? (bridge.state === "ready" && bridge.plugins.length ? "Drag a plug-in onto a track, or double-click to add it to the selected track. Keys 1-5 put the selected plug-in in a collection, 0 takes it out." : "")
+    : here === "places" ? places.hint
+    : here === "projects" ? "Click a project to open it. This one keeps its place, so you come back to where you were."
     : "Drag onto a track, or onto empty space for a new track.";
 
   const rows = useRows(list, items);
@@ -255,11 +276,12 @@ export function Browser() {
     else if (e.key === "ArrowRight" && current?.toggle && !current.open) { e.preventDefault(); current.toggle(); }
     else if (e.key === "ArrowLeft" && current?.toggle && current.open) { e.preventDefault(); current.toggle(); }
     else if (e.key === "Enter" && current) { e.preventDefault(); add(current); }
+    else if (collectionKey(e, current?.plugin ?? null, app.toast)) e.preventDefault();
     else if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
       e.preventDefault();
       const r = (current && document.getElementById(`b-${current.key}`) || e.currentTarget).getBoundingClientRect();
       if (current) rowMenu(current, r.left + 16, r.top + Math.min(r.height, 24), true);
-      else app.act.openMenu(r.left + 16, r.top + 8, results ? panelMenu() : sectionMenu(section), true);
+      else app.act.openMenu(r.left + 16, r.top + 8, results ? panelMenu() : hereMenu(), true);
     }
   };
 
@@ -287,6 +309,8 @@ export function Browser() {
       : !places.available ? [connectBridge] : [];
     return [...own, ...(own.length ? ["-" as const] : []), ...panelMenu()];
   };
+  const collMenu = (i: number): MenuEntry[] => [{ id: "b-rename-coll", label: "Rename Collection…", run: () => void askRename(i) }, "-", ...panelMenu()];
+  const hereMenu = () => (coll !== null ? collMenu(coll) : sectionMenu(section));
   const panelMenu = (): MenuEntry[] => [
     query ? { id: "b-clear", label: "Clear Search", run: () => setQuery("") }
       : { id: "b-search", label: "Search", run: () => document.getElementById("browser-search")?.focus() },
@@ -294,7 +318,7 @@ export function Browser() {
   ];
   const rowMenu = (i: Item, x: number, y: number, keyboard = false) => {
     const items = rowEntries(app, i, add);
-    app.act.openMenu(x, y, items.length ? items : results ? panelMenu() : sectionMenu(section), keyboard);
+    app.act.openMenu(x, y, items.length ? items : results ? panelMenu() : hereMenu(), keyboard);
   };
 
   // ----- width (drag the right edge, as Live's browser) -----
@@ -330,20 +354,20 @@ export function Browser() {
       style={{ width }}
       onDragOver={(e) => {
         if (e.dataTransfer.types.includes("Files") && canEdit()) { e.preventDefault(); setDropping(true); }
-        else if (e.dataTransfer.types.includes(DRAG.blob) && section === "project" && !results && canEdit()) e.preventDefault();
+        else if (e.dataTransfer.types.includes(DRAG.blob) && here === "project" && !results && canEdit()) e.preventDefault();
       }}
       onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDropping(false); }}
       onDrop={(e) => {
         setDropping(false);
         if (e.dataTransfer.files.length) { e.preventDefault(); browse.importOnly(Array.from(e.dataTransfer.files)); return; }
         const h = e.dataTransfer.getData(DRAG.blob);
-        if (h && section === "project" && !results) { e.preventDefault(); fileTo([h], null); }
+        if (h && here === "project" && !results) { e.preventDefault(); fileTo([h], null); }
       }}
       onContextMenu={(e) => {
         // Rows, sections and the preview bar open their own; anywhere else is the section on show.
         if (inTextField(e.target)) return;
         e.preventDefault();
-        app.act.openMenu(e.clientX, e.clientY, results ? panelMenu() : sectionMenu(section));
+        app.act.openMenu(e.clientX, e.clientY, results ? panelMenu() : hereMenu());
       }}>
       <input ref={importer} type="file" accept="audio/*,.wav,.aif,.aiff,.flac,.mp3,.ogg,.m4a" multiple hidden
         onChange={(e) => { browse.importOnly(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
@@ -367,7 +391,7 @@ export function Browser() {
       {/* On a short window the sections sit two to a row, so the list below keeps room for more than one row (U5). */}
       <nav aria-label="Browser sections" className="flex-none flex flex-col gap-px px-2 py-1.5 [@media(max-height:760px)]:grid [@media(max-height:760px)]:grid-cols-2 [@media(max-height:760px)]:gap-x-1 [@media(max-height:760px)]:px-1.5">
         {(["projects", "project", "recordings", "library", "plugins", "places"] as Section[]).map((s) => {
-          const on = !results && section === s;
+          const on = !results && here === s;
           const n = searchCount[s];
           const none = results && !n;
           return (
@@ -386,22 +410,44 @@ export function Browser() {
           );
         })}
       </nav>
+      {/* Collections, as Live's: five colors, renamable, plug-ins for now (../collections.ts). */}
+      <nav aria-label="Collections" className="flex-none flex flex-col gap-px px-2 pb-1.5 [@media(max-height:760px)]:grid [@media(max-height:760px)]:grid-cols-2 [@media(max-height:760px)]:gap-x-1 [@media(max-height:760px)]:px-1.5">
+        {/* Folds away, so a short window keeps room for the list below. */}
+        <button aria-expanded={!collFolded} onClick={() => { const v = collFolded ? "0" : "1"; setCollFold(v); store(COLL_FOLD_KEY, v); }}
+          className="h-6 flex items-center gap-1 px-1 border-0 bg-transparent text-left text-[11px] font-medium text-text3 hover:text-text [@media(max-height:760px)]:col-span-2">
+          {chevron(!collFolded)}Collections
+        </button>
+        {!collFolded && COLLECTIONS.map((c, i) => {
+          const on = !results && coll === i;
+          const n = memberCount(i);
+          return (
+            <button key={i} data-collection={i} aria-current={on || undefined} onClick={() => setColl(i)}
+              onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); if (!on) setColl(i); app.act.openMenu(e.clientX, e.clientY, collMenu(i)); }}
+              onDoubleClick={() => void askRename(i)}
+              className={cx("min-h-ctl py-1 flex items-center gap-2 px-2 [@media(max-height:760px)]:gap-1.5 [@media(max-height:760px)]:px-1.5 border-0 rounded-[2px] text-left text-[12px]", on ? "bg-ctl text-white font-medium" : "bg-transparent text-text hover:bg-white/5")}>
+              <span className="size-4 flex-none grid place-items-center"><span className="size-[9px] rounded-full" style={{ background: c.color }} /></span>
+              <span className="lbl flex-1 break-words">{collectionName(i)}</span>
+              <span className={cx("text-[11px]", on ? "text-text2" : "text-text3")}>{n || ""}</span>
+            </button>
+          );
+        })}
+      </nav>
       <div className="h-px flex-none bg-line" />
 
       <div className="h-9 flex-none flex items-center gap-2 px-3">
         <span className="flex-1 min-w-0 text-[11px] font-medium text-text2 whitespace-nowrap overflow-hidden text-ellipsis">{head}</span>
-        {!results && section === "project" && (
+        {!results && here === "project" && (
           <Segs value={unusedOnly ? "unused" : "all"} onChange={(v) => setUnusedOnly(v === "unused")}
             options={[["all", "All"], ["unused", `Unused ${files.filter((f) => !f.clips.length).length}`]]} />
         )}
-        {!results && section === "recordings" && (
+        {!results && here === "recordings" && (
           <Segs value={recFilter} onChange={(v) => setRecFilter(v as typeof recFilter)} options={[["all", "All"], ["jams", "Jams"], ["takes", "Takes"]]} />
         )}
-        {!results && section === "library" && (
+        {!results && here === "library" && (
           <Button aria-label="Reload library" onPress={browse.loadLibrary} isDisabled={lib.loading}
             className="lbl h-5 px-2 border-0 rounded-[1px] bg-seg text-text text-[11px] disabled:opacity-40">Reload</Button>
         )}
-        {!results && section === "projects" && (
+        {!results && here === "projects" && (
           <span className="flex gap-1">
             {projects.allowed && (
               <Button onPress={() => void projects.create()} className="lbl h-5 px-2 border-0 rounded-[1px] bg-seg text-text text-[11px]">New Project</Button>
@@ -409,12 +455,12 @@ export function Browser() {
             <Button id="sign-out" onPress={() => void projects.signOut()} className="lbl h-5 px-2 border-0 rounded-[1px] bg-seg text-text text-[11px]">Sign Out</Button>
           </span>
         )}
-        {!results && section === "places" && places.canAdd && canEdit() && (
+        {!results && here === "places" && places.canAdd && canEdit() && (
           <Button onPress={() => void places.add(expand)} className="lbl h-5 px-2 border-0 rounded-[1px] bg-seg text-text text-[11px]">Add Folder…</Button>
         )}
       </div>
 
-      {!results && section === "plugins" && (
+      {!results && here === "plugins" && (
         <div className="flex-none px-3 pb-1.5">
           {bridge.state === "ready"
             ? <span className="flex items-center gap-[7px] text-[11px] text-text2"><span className="size-[7px] rounded-full bg-green" />Togeda Bridge connected · {bridge.plugins.length} plug-ins{bridge.scanning ? ", looking for more…" : ""}</span>
@@ -422,7 +468,7 @@ export function Browser() {
         </div>
       )}
 
-      <div ref={list} id="browser-list" role="listbox" aria-label={head} tabIndex={0} onKeyDown={onKey}
+      <div ref={list} id="browser-list" role="listbox" aria-label={head} tabIndex={0} onKeyDown={onKey} data-plugin-row={current?.plugin ? "" : undefined}
         aria-activedescendant={current ? `b-${current.key}` : undefined}
         className="flex-1 min-h-0 overflow-y-auto outline-none flex flex-col gap-px px-2 pb-1">
         {items.length > 0 && (
@@ -436,14 +482,14 @@ export function Browser() {
           </div>
         )}
         {!items.length && empty && <p className="m-0 px-2 py-2 text-[11px] leading-[1.4] text-text3">{empty}</p>}
-        {!results && section === "project" && canEdit() && (
+        {!results && here === "project" && canEdit() && (
           <Button id="new-folder" onPress={() => void newFolder()}
             className="h-ctl flex-none flex items-center gap-2 pl-2 border-0 rounded-[2px] bg-transparent text-text2 text-[12px] text-left hover:bg-white/5">
             <Icon name="plus" />New Folder…
           </Button>
         )}
-        {!results && section === "project" && canEdit() && model.clips().length === 0 && <div className="px-1 py-1"><Push id="demo" wide onPress={app.act.loadDemo}>Load Demo Song</Push></div>}
-        {!results && section === "places" && !places.available && <PlacesUnsupported />}
+        {!results && here === "project" && canEdit() && model.clips().length === 0 && <div className="px-1 py-1"><Push id="demo" wide onPress={app.act.loadDemo}>Load Demo Song</Push></div>}
+        {!results && here === "places" && !places.available && <PlacesUnsupported />}
         <span className="flex-1" />
         {hint && <p className="m-0 px-1 py-2 text-[11px] leading-[1.4] text-text3">{hint}</p>}
       </div>
@@ -565,6 +611,7 @@ function Row({ item: i, selected, playing, onSelect, onAdd, onMenu, onDropFiles 
         {i.sub && <span className={cx("text-[11px] whitespace-nowrap overflow-hidden text-ellipsis", selected ? "text-white/85" : "text-text3")}>{i.sub}</span>}
       </span>
       {playing && <Icon name="bars" />}
+      {i.plugin && <CollectionDots p={i.plugin} />}
       {i.count && <span className={cx("text-[11px]", selected ? "text-white/85" : "text-text3")}>{i.count}</span>}
       {i.tag && <span className={cx("text-[10px] font-medium px-[5px] py-px rounded-[1px]", selected ? "text-white shadow-[inset_0_0_0_1px_rgba(255,255,255,0.6)]" : "text-text2 shadow-[inset_0_0_0_1px_var(--color-ctl)]")}>{i.tag}</span>}
       {i.len && <span className={cx("text-[11px] tabular-nums", selected ? "text-white/85" : "text-text3")}>{i.len}</span>}
@@ -584,6 +631,7 @@ function rowEntries(app: ReturnType<typeof useApp>, i: Item, add: (i: Item) => v
   if (i.click && i.type && i.type !== DRAG.plugin) items.push({ id: "b-clips", label: "Select Its Clips", run: i.click });
   else if (i.click && !i.toggle) items.push({ id: "b-allow", label: "Allow Access", run: i.click }); // a Places folder locked since a restart
   if (i.hash) items.push("-", { id: "b-save", label: "Save to Computer…", run: () => browse.save(i.hash!) });
+  if (i.plugin) items.push("-", ...collectionEntries(i.plugin, app.toast));
   if (i.menu) items.push("-", ...i.menu);
   return items[0] === "-" ? items.slice(1) : items;
 }
