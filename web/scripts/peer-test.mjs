@@ -59,6 +59,7 @@ mallory.markerMap.set("m3", "chorus");
 const node = mallory.tree.roots().find((n) => n.id === t);
 node.data.set("pan", 9); node.data.set("volumeDb", "max"); node.data.set("name", { x: 1 });
 node.data.set("lane:x", { name: 1 }); node.data.set("comp:all", 7);
+node.data.set("cmp:a", { s: 10, e: 5, lane: "x", at: 1 }); node.data.set("cmp:b", { s: 0, e: "end", lane: "x", at: 1 }); node.data.set("cmp:c", 3);
 mallory.meta.set("bpm", 0); mallory.meta.set("sig", [4, 3]);
 mallory.doc.commit();
 anna.doc.import(mallory.doc.export({ mode: "update", from: anna.doc.oplogVersion() }));
@@ -69,7 +70,7 @@ ok("bad clip fields fall back to defaults", clips[0].gainDb === 0 && clips[0].fa
 ok("bad warp settings are ignored: the clip plays unwarped", clips[0].warp === null && clips[0].wb === null && anna.lengthTicks(clips[0]) === anna.framesToTicks(48000));
 ok("bad markers are skipped", anna.markers().map((m) => m.name).join() === "Verse");
 const tr = anna.tracks()[0];
-ok("bad track fields fall back", tr.pan === 0 && tr.volumeDb === 0 && tr.name === "Track" && tr.lanes.length === 0 && !("all" in tr.comp));
+ok("bad track fields fall back", tr.pan === 0 && tr.volumeDb === 0 && tr.name === "Track" && tr.lanes.length === 0 && !("all" in tr.comp) && tr.comps.length === 0);
 ok("bad tempo and metre fall back", anna.bpm() === 120 && anna.sig().join("/") === "4/4");
 ok("song end stays finite", Number.isFinite(anna.songEndTick()));
 

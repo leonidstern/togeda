@@ -143,8 +143,11 @@ export const MenuCheck = ({ on, small }: { on?: boolean; small?: boolean }) =>
 /** A menu's panel and its rows, as in the right-click menus (ContextMenu.tsx). */
 export const menuPop = "min-w-[220px] p-[5px] rounded-[2px] bg-sheet outline-none shadow-[0_10px_30px_rgba(0,0,0,0.55),inset_0_0_0_1px_rgba(255,255,255,0.1)]";
 const selectPop = "min-w-(--trigger-width) rounded-[2px] bg-sheet outline-none shadow-[0_10px_30px_rgba(0,0,0,0.55),inset_0_0_0_1px_rgba(255,255,255,0.1)]";
+// Lit under the pointer or by the arrow keys, never just because the menu put focus on a row: a click outside
+// (on the ••• that opened it, say) moves focus into the menu as it closes (Leo 2026-10-28).
+export const menuItemLit = "data-hovered:bg-accent data-hovered:text-white data-focus-visible:bg-accent data-focus-visible:text-white data-open:bg-accent data-open:text-white";
 export const menuItem = "group flex items-center gap-2 text-text text-[13px] pl-1.5 pr-2.5 py-[3px] rounded-[1px] outline-none cursor-default "
-  + "data-focused:bg-accent data-focused:text-white data-disabled:text-text3";
+  + menuItemLit + " data-disabled:text-text3";
 /** A small pop-up's choices, in its 10 px type. */
 const smallItem = "group flex items-center gap-1 text-text text-[10px] leading-[14px] pl-0.5 pr-1.5 rounded-[1px] outline-none cursor-default "
   + "data-focused:bg-accent data-focused:text-white data-disabled:text-text3";

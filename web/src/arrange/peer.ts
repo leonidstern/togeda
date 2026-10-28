@@ -17,6 +17,8 @@ export const fades = z.tuple([z.number().check(z.gte(0)), z.number().check(z.gte
 /** A count of frames, as a clip's crossfade `xf`. */
 export const frames = z.number().check(z.gte(0));
 export const lane = z.object({ name: z.string(), by: z.string(), src: z.string(), n: finite });
+/** A range copied from a take to the main track (model.ts Comp): ticks, the lane, when (later wins). */
+export const comp = z.object({ s: finite, e: finite, lane: z.string(), at: finite });
 /** A send to a return: [dB, pre-fader]. */
 export const send = z.tuple([finite, z.optional(z.unknown())]);
 /** A clip's warp settings: [on, mode, transpose in semitones, formants] (model.ts Warp). */

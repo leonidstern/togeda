@@ -42,12 +42,15 @@ export type LocalState = {
   selection: string[];                       // clip ids, or comp piece keys
   /** A range of time on some tracks (Pro Tools' Selector): ticks [s, e), track ids top to bottom. */
   range: { s: number; e: number; tracks: string[] } | null;
+  /** A range selected on one take lane, for Copy Selection to Main (Pro Tools' playlists). */
+  laneSel: { track: string; lane: string; s: number; e: number } | null;
   selectedTrack: string | null;
   armed: string | null;                      // track that records (one at a time in the MVP)
   solo: Set<string>;
   audition: { track: string; lane: string } | null;
   takeFocus: { track: string; section: string } | null;
-  folded: Set<string>;
+  /** Tracks whose take lanes are open (they start hidden). */
+  takesShown: Set<string>;
   heights: Map<string, number>;
   detailHidden: boolean;                     // Detail View folded away (Alt+D, N9)              // this browser's track heights (C5)
   loop: { on: boolean; s: number; e: number };
@@ -233,7 +236,8 @@ export type Ctx = {
     audioTo(track: string, to: string | null): void;
     audioFrom(track: string, from: string | null): void;
     pan(id: string, v: number, commit: boolean): void;
-    useTake(track: string, section: string, lane: string): void;
+    /** Copies the selection on take `lane` (or all of it) to the main track. */
+    copyToMain(track: string, lane: string): void;
     clipGain(db: number): void;
     /** Mono check and a before/after with every plug-in bypassed, both heard only by me. */
     toggleMono(): void;
