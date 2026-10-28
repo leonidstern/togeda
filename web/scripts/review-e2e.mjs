@@ -113,9 +113,10 @@ const t0 = Date.now();
 await anna.click("[role=dialog] [data-send]");
 ok("sending makes and uploads the mix", await until(anna, () => !!document.querySelector("[role=dialog] [data-review-sent]"), null, 180000), await msgText(anna));
 console.log(`  (${Date.now() - t0} ms)`);
-ok("it says the version is ready to send; Priya is marked New with Copy Message first", (await anna.textContent("[role=dialog] [data-review-sent]")).includes("v1 · Final Mix is ready to send")
+ok("it says the version is ready to send; Priya is marked New with Copy Link", (await anna.textContent("[role=dialog] [data-review-sent]")).includes("v1 · Final Mix is ready to send")
   && await anna.locator("[role=dialog] #share-reviewers [data-reviewer] [data-new]").count() === 1
-  && await anna.locator("[role=dialog] #share-reviewers [data-reviewer] [data-copy-message]").count() === 1);
+  && await anna.locator("[role=dialog] #share-reviewers [data-reviewer] [data-copy-review]").count() === 1
+  && await anna.locator("[role=dialog] [data-copy-message]").count() === 0);
 const reviews = (await api("anna", `/v1/projects/${project}/reviews`)).reviews;
 const rv = reviews[0];
 ok("the review has the mix, the picture and Priya", reviews.length === 1 && rv.n === 1 && rv.label === "Final Mix" && !!rv.picture && rv.reviewers[0]?.name === "Priya" && rv.times === "timecode");

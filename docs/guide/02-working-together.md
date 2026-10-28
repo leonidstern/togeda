@@ -152,8 +152,7 @@ the mix alone.
 
 When it's done, the Review tab says the version is ready to send: Togeda
 doesn't email reviewers yet, so you send each link yourself. The people you
-just added are marked **New**, with **Copy Message** (a short note with the
-link, what to do and until when it works) and **Copy Link**. Every version
+just added are marked **New**, with **Copy Link**. Every version
 sent is listed with its reviewers: whether and when they opened it, and how
 many comments they left. **Add Reviewer to v1** adds someone to that
 version, and the **On/Off** switch ends one person's link (they're told to
