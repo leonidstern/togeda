@@ -5,6 +5,12 @@
 //
 // Safari only reaches the bridge over wss (it blocks ws:// to 127.0.0.1 from
 // https pages), so we try wss first; Chrome can fall back to ws.
+//
+// Chrome (147 and later) asks before a site may reach apps on this device
+// (Local Network Access, the "loopback-network" permission). The prompt comes
+// with the first socket to a running Togeda Bridge, and that socket waits
+// until it's answered, so a probe waits too while the answer is pending.
+// Blocked, the page says where to allow it, and connects once it's allowed.
 
 import type { DawArrange } from "../engine";
 import { fxState, loadFxState } from "../fxstates";
@@ -64,9 +70,27 @@ async function hmac(tokenHex: string, text: string): Promise<string> {
 }
 const isSafari = () => /^((?!chrome|android|crios|fxios).)*safari/i.test(navigator.userAgent);
 
+/** Chrome's "Apps on device" permission (Local Network Access); null where the browser has none. */
+export type LocalAccess = PermissionState | null;
+let accessStatus: Promise<PermissionStatus | null> | null = null;
+function localAccess(): Promise<PermissionStatus | null> {
+  // "loopback-network" since Chrome 145, "local-network-access" before.
+  accessStatus ??= (async () => {
+    for (const name of ["loopback-network", "local-network-access"]) {
+      try { return await navigator.permissions.query({ name: name as PermissionName }); } catch { /* not this browser */ }
+    }
+    return null;
+  })();
+  return accessStatus;
+}
+const PROBE_MS = 4000;
+const ASKING_MS = 120_000; // the prompt is open: the socket waits for the answer
+
 export class BridgeClient {
   state: BridgeState = "off";
   message = "";
+  /** Chrome's answer to "may this site reach apps on this device": "prompt" while it may still ask. */
+  access: LocalAccess = null;
   url = "";
   version = "";
   plugins: PluginInfo[] = [];
@@ -76,7 +100,7 @@ export class BridgeClient {
   editors = new Set<string>();             // "track|key" with an open native window
   links = new Map<string, number>();       // track id -> engine link
   linkStats: LinkStats[] = [];
-  bridgeStats: { cpu: number; net?: number; tracks: { track: string; load: number; latency: number; backlog: number; resets?: number;
+  bridgeStats: { cpu: number; net?: number; tracks: { track: string; load: number; latency: number; backlog: number; resets?: number; late?: number;
     slots?: { key: string; load: number }[] }[] } | null = null;
   /** A plug-in's share of one core while playing, smoothed over the last few seconds; undefined before it has played. */
   slotLoad = new Map<string, number>(); // "track|key"
@@ -135,18 +159,21 @@ export class BridgeClient {
    *  message when Togeda Bridge isn't running. */
   async connect(quiet = false) {
     if (!this.mod) return this.change("unreachable", "Audio isn't ready yet. Try again in a moment.");
-    this.change("connecting", "");
+    const access = await this.watchAccess();
+    if (access?.state === "denied") return this.change(quiet ? "off" : "unreachable", blockedText());
+    this.change("connecting", access?.state === "prompt" ? askingText() : "");
     // A first socket on the page: Chrome shows its local-network prompt for
     // the page, then the worker's socket is allowed too.
     let url = "";
     for (const u of URLS) {
-      if (await probe(u)) { url = u; break; }
+      if (await probe(u, access)) { url = u; break; }
     }
     if (!url) {
+      if (this.access === "denied") return this.change(quiet ? "off" : "unreachable", blockedText());
       if (quiet) return this.change("off", "");
       return this.change("unreachable", isSafari()
         ? "Safari can't reach Togeda Bridge. Is it running? If it is and its window shows “Set up Safari”, click that once, then Connect again."
-        : "Can't reach Togeda Bridge. Is it running? If your browser asked about apps on this device, allow it.");
+        : "Can't reach Togeda Bridge. Is it running?");
     }
     this.url = url;
     if (!this.worker) {
@@ -162,8 +189,9 @@ export class BridgeClient {
    *  when it isn't running (the browser asks once). A page can't tell whether
    *  the link worked, so it looks for Bridge for 20 s, then says what to do. */
   async open() {
+    if ((await this.watchAccess())?.state === "denied") return this.change("unreachable", blockedText());
     if (!(await reachable())) {
-      this.change("connecting", "Opening Togeda Bridge…");
+      this.change("connecting", this.access === "prompt" ? `Opening Togeda Bridge… ${askingText()}` : "Opening Togeda Bridge…");
       const a = document.createElement("a");
       a.href = "togeda-bridge://open";
       a.click();
@@ -175,6 +203,27 @@ export class BridgeClient {
     await this.connect();
     if (this.state === "unreachable" && !isSafari())
       this.change(undefined, "Togeda Bridge didn't open. If it isn't on this computer yet, download it, open it once, then try again.");
+  }
+
+  private watching = false;
+  /** Reads Chrome's answer, and follows it: the page says what's going on while
+   *  the prompt is open, and connects by itself once the site is allowed. */
+  private async watchAccess(): Promise<PermissionStatus | null> {
+    const status = await localAccess();
+    if (!status) return null;
+    this.access = status.state;
+    if (!this.watching) {
+      this.watching = true;
+      status.addEventListener("change", () => {
+        const was = this.access;
+        this.access = status.state;
+        const waiting = this.state === "unreachable" || (this.state === "off" && this.message === blockedText());
+        if (status.state === "granted" && was !== "granted" && waiting) void this.connect();
+        else if (status.state === "denied" && this.state !== "ready") this.change("unreachable", blockedText());
+        else this.onChange();
+      });
+    }
+    return status;
   }
 
   disconnect() {
@@ -357,9 +406,9 @@ export class BridgeClient {
           localStorage.removeItem(STORE);
           return this.change("pairing", "Togeda Bridge doesn't know this browser any more. Pair again.");
         }
-        if (msg.code === "bad-code") return this.change("pairing", msg.message ?? "That code doesn't match. Check the code in Togeda Bridge and try again.");
+        if (msg.code === "bad-code" || msg.code === "code-changed") return this.change("pairing", msg.message ?? "That code doesn't match. Check the code in Togeda Bridge and try again.");
         // After 3 wrong codes Bridge stops pairing until a new code is made in its window.
-        if (msg.code === "pairing-paused") return this.change("pairing", msg.message ?? "Togeda Bridge stopped pairing after wrong codes. Choose New Pairing Code in Togeda Bridge, then type the new code.");
+        if (msg.code === "pairing-paused") return this.change("pairing", msg.message ?? "Togeda Bridge stopped pairing after 3 wrong codes. Choose New Code in Togeda Bridge, then type the new code.");
         if (msg.message) this.change(undefined, msg.message);
         return;
     }
@@ -486,7 +535,7 @@ export class BridgeClient {
     };
     if (!o.chain && (!t || !t.fx.some((s) => !fxOff(t, s)))) {
       for (let pos = 0; pos < total; pos += RENDER_BLOCK) {
-        if (o.signal?.aborted) throw new Error("Render cancelled.");
+        if (o.signal?.aborted) throw new Error("Render canceled.");
         const n = Math.min(RENDER_BLOCK, total - pos), [l, r] = await input(pos, n);
         await o.write(pos, l, r);
         o.onProgress?.(pos + n);
@@ -509,7 +558,7 @@ export class BridgeClient {
       block: (d) => { if (new DataView(d).getUint16(2, true) === stream) { inbox.push(d); wake?.(); } },
       fail,
     });
-    const abort = () => fail(new Error("Render cancelled."));
+    const abort = () => fail(new Error("Render canceled."));
     o.signal?.addEventListener("abort", abort);
     try {
       // Settings stored by hash come from the bucket first (fxstates.ts).
@@ -716,6 +765,7 @@ export class BridgeClient {
       ahead: ahead.length ? Math.min(...ahead) : null,
       cpu: b ? b.cpu : null, load: b ? b.tracks.reduce((a, t) => a + t.load, 0) : null, chains: b ? b.tracks.length : 0,
       resets: b ? b.tracks.reduce((a, t) => a + (t.resets ?? 0), 0) : 0, net: b?.net ?? null,
+      late: b ? b.tracks.reduce((a, t) => a + (t.late ?? 0), 0) : 0,
       outMBs: this.traffic.sentKBs / 1024, backMBs: this.traffic.recvKBs / 1024,
     };
   }
@@ -731,24 +781,51 @@ export class BridgeClient {
     if (s.ahead !== null) lines.push(`Headroom: processed audio at least ${s.ahead.toFixed(0)} ms ahead of playback`);
     if (s.cpu !== null) lines.push(`Togeda Bridge CPU ${s.cpu.toFixed(0)}% of one core, plug-ins ${(s.load! * 100).toFixed(1)}% of real time (${s.chains} chains)`);
     if (s.cpu !== null && s.net !== null) lines.push(`Of that: streaming ${s.net.toFixed(1)}%, the app and plug-in windows ${Math.max(0, s.cpu - s.load! * 100 - s.net).toFixed(1)}%`);
+    if (s.late) lines.push(`Togeda Bridge fell behind: skipped ${s.late} late block${s.late === 1 ? "" : "s"} in the last second to catch up`);
     if (s.resets) lines.push(`Plug-ins reset ${s.resets} time${s.resets === 1 ? "" : "s"} in the last second (play, seek or edit)`);
     lines.push(`Traffic ${s.outMBs.toFixed(1)} MB/s out, ${s.backMBs.toFixed(1)} MB/s back`);
     return lines;
   }
 }
 
-const reachable = async () => (await Promise.all(URLS.map(probe))).some(Boolean);
+const reachable = async () => {
+  const access = await localAccess();
+  return (await Promise.all(URLS.map((u) => probe(u, access)))).some(Boolean);
+};
 
-function probe(url: string): Promise<boolean> {
+/** Whether Togeda Bridge answers at url. While Chrome's prompt may be open the
+ *  socket waits for the answer, so the probe does too, and gives up when the
+ *  site is blocked. */
+function probe(url: string, access: PermissionStatus | null): Promise<boolean> {
   return new Promise((resolve) => {
     let ws: WebSocket;
     try { ws = new WebSocket(url); } catch { resolve(false); return; } // Safari: ws:// from https throws
-    const done = (ok: boolean) => { clearTimeout(timer); ws.onmessage = ws.onerror = ws.onclose = null; ws.close(); resolve(ok); };
-    const timer = setTimeout(() => done(false), 4000);
+    const blocked = () => { if (access?.state === "denied") done(false); };
+    const done = (ok: boolean) => {
+      clearTimeout(timer);
+      access?.removeEventListener("change", blocked);
+      ws.onmessage = ws.onerror = ws.onclose = null;
+      ws.close();
+      resolve(ok);
+    };
+    const timer = setTimeout(() => done(false), access?.state === "prompt" ? ASKING_MS : PROBE_MS);
+    access?.addEventListener("change", blocked);
     ws.onmessage = (e) => done(typeof e.data === "string" && e.data.includes('"hello"'));
     ws.onerror = () => done(false);
     ws.onclose = () => done(false);
   });
+}
+
+/** While Chrome may still ask: what the prompt is and what to choose. */
+export function askingText(): string {
+  const b = /Edg\//.test(navigator.userAgent) ? "Edge" : "Chrome";
+  return `If ${b} asks whether Togeda may find apps on this device, choose Allow: that's how it reaches Togeda Bridge.`;
+}
+
+/** What to do when Chrome blocks the site from reaching apps on this device. */
+export function blockedText(): string {
+  const b = /Edg\//.test(navigator.userAgent) ? "Edge" : "Chrome";
+  return `${b} blocks Togeda from finding apps on this device, so it can't reach Togeda Bridge. To allow it, click the icon left of the address bar, choose Site settings, and set “Apps on device” (in older versions “Local network access”) to Allow.`;
 }
 
 function loadPairing(): { id: string; token: string } | null {

@@ -11,11 +11,12 @@ import { signal } from "../ui/store";
 import type { PictureDraw, Row, RulerTc } from "./canvas";
 import { versionLabel, type Model, type Video } from "./model";
 import { PPQ } from "./model";
-import { frameAt, framesToTc, nominal, RATES, rateId, rateLabel, tcToFrames, timeOfFrame, type Picture, type Rate } from "./timecode";
+import { FRAME_SLACK, frameAt, framesToTc, nominal, RATES, rateId, rateLabel, tcToFrames, timeOfFrame, type Picture, type Rate } from "./timecode";
 import type { MenuEntry } from "./ui/ctx";
 import { fmtSize, type PictureTrack } from "./video";
 import { fmtBars, parseBars } from "./values";
 import { keyLabel } from "./keys";
+import { C } from "../palette";
 
 export type PictureDeps = {
   model: Model; pic: PictureTrack; user: () => string;
@@ -26,8 +27,8 @@ export type PictureDeps = {
   pxPerTick: () => number;
   /** The selected clips (not take-lane pieces). */
   selected: () => { id: string; name: string; s: number }[];
-  /** Moves clips to new starts, one undo step; returns their keys for the selection. */
-  moveClips: (moves: { id: string; s: number }[]) => void;
+  /** Moves clips to new starts, one undo step; `spot` marks them spotted to the picture (they keep their time when the tempo changes). */
+  moveClips: (moves: { id: string; s: number }[], spot?: boolean) => void;
   /** Runs `fn` as one undo step. */
   undoGroup: (fn: () => void) => void;
   /** Imports a guide track's file at `tick` as a new track first in the song; returns the track, or null. */
@@ -44,7 +45,18 @@ export function createPictureEdit(d: PictureDeps) {
   const rate = () => model.rate();
   const secOf = (tick: number) => model.ticksToFrames(tick) / rate();
   const tickOf = (sec: number) => model.framesToTicks(sec * rate());
-  /** Where the project's picture is, without this person's offset: edits use this, so everyone's land on the same frames. */
+  /**
+   * The first whole tick at or after `sec`: where an edit put on a frame
+   * lands. Rounding to the nearest tick could land just before the frame
+   * (half a tick is 0.3 ms at 120 bpm) and read as the frame before it.
+   */
+  const tickAt = (sec: number) => Math.ceil(tickOf(sec) - 1e-6);
+  /**
+   * Where the project's picture is, without this person's offset: the
+   * timeline (filmstrip, cut marks, ruler), edits and readouts use this, so
+   * everyone's land on the same frames. The offset only moves the picture
+   * this person sees (./video.ts).
+   */
   const shared = (): Picture => ({ ...pic.place(), offset: 0 });
   /** The Spot sheet's clip, while open. */
   let spotting: string | null = null;
@@ -62,7 +74,7 @@ export function createPictureEdit(d: PictureDeps) {
   /** The picture track's row, first in the arrangement, when the project has a video. */
   function addRow(rows: Row[], y: number, h: number): number {
     if (!model.video()) return y;
-    rows.push({ key: "picture", kind: "picture", trackId: "picture", y, h, color: "#e5e5e7" });
+    rows.push({ key: "picture", kind: "picture", trackId: "picture", y, h, color: C.text });
     return y + h;
   }
 
@@ -71,6 +83,8 @@ export function createPictureEdit(d: PictureDeps) {
     if (pic.fetching !== null) return `Downloading the shared picture, ${Math.round(pic.fetching * 100)}%. The audio plays as normal.`;
     if (pic.state === "permission") return `${v.name} was linked on this computer before: choose Allow Access in the track's header to see the picture.`;
     if (model.videoCopy()) return "The shared picture didn't download. Open the project again to try again. The audio plays as normal.";
+    // Safari and Firefox keep a copy of the original in the browser (./video.ts); without one, "another computer" would be wrong there.
+    if (!("showOpenFilePicker" in window) && v.by === d.user()) return `${v.name} · This browser doesn't have its copy of the video any more. Link it again to see the picture. The audio plays as normal.`;
     if (v.by === d.user()) return `${v.name} · You added this video on another computer. Link it here to see the picture. The audio plays as normal.`;
     return `${d.nameOf(v.by)} hasn't shared the picture yet. The audio plays as normal.`;
   }
@@ -78,15 +92,15 @@ export function createPictureEdit(d: PictureDeps) {
   function draw(rows: Row[]): PictureDraw | null {
     const v = model.video(), row = rows.findIndex((r) => r.kind === "picture");
     if (!v || row < 0) return null;
-    const p = pic.place(), lead = p.offset / p.rate.fps;
-    const s = tickOf(p.at + lead), e = tickOf(p.at + lead + v.dur);
+    const p = shared();
+    const s = tickOf(p.at), e = tickOf(p.at + v.dur);
     const framesPerTick = p.rate.fps * secOf(1);
     return {
       row, s, e, aspect: v.w && v.h ? v.w / v.h : 16 / 9, text: linkText(v),
-      cuts: model.videoCuts().map((c) => tickOf(p.at + lead + c)),
+      cuts: model.videoCuts().map((c) => tickOf(p.at + c)),
       thumb: (tick) => {
         // One picture per tile: the tile's first frame, rounded to a whole number of frames so scrolling reuses them.
-        const f = Math.max(0, Math.floor((tick - s) * framesPerTick + 1e-6));
+        const f = Math.max(0, Math.floor((tick - s) * framesPerTick + FRAME_SLACK));
         return pic.thumb(f);
       },
     };
@@ -96,7 +110,7 @@ export function createPictureEdit(d: PictureDeps) {
   const rulerTc = (): RulerTc | null => {
     if (!model.video()) return null;
     return (t0, t1, minTicks) => {
-      const p = pic.place(), n = nominal(p.rate.fps), minFrames = secOf(minTicks) * p.rate.fps;
+      const p = shared(), n = nominal(p.rate.fps), minFrames = secOf(minTicks) * p.rate.fps;
       const step = FRAME_STEPS.find((f) => f >= minFrames) ?? (SECOND_STEPS.find((sec) => sec * n >= minFrames) ?? 3600) * n;
       const f0 = Math.floor((secOf(t0) - p.at) * p.rate.fps - p.offset) + p.tc, f1 = Math.ceil((secOf(t1) - p.at) * p.rate.fps - p.offset) + p.tc;
       const out: { tick: number; label: string }[] = [];
@@ -111,18 +125,21 @@ export function createPictureEdit(d: PictureDeps) {
 
   /** Add Video…: a file from this computer becomes the project's picture. */
   async function add() {
-    if (!d.canEdit()) return;
+    if (!d.canEdit()) { d.toast("Only people who can edit the project can add its video."); return; }
     const got = await pic.choose();
     if (!got) return;
     const probe = await pic.probe(got.file);
     if (!probe) return;
     const { video, rate: r } = pic.describe(got.file, probe, d.user());
     model.setVideo(video, r);
-    await pic.attach(got.file, video, got.handle);
-    d.toast(`${video.name} is on the picture track, ${rateLabel(r)}, starting ${framesToTc(video.tc, r)}. Your original stays on this computer.`);
+    try { await pic.attach(got.file, video, got.handle); } catch (e) {
+      // Remembering the file for next time failed (private window, full storage): it still plays now.
+      console.warn("attach video", e);
+      await pic.attach(got.file, video, null).catch(() => {});
+    }
+    // No sheet now (Leo 2026-10-28: "dont bring share window right away"): sharing is in the track's menu, and nothing uploads before Share Copy.
+    d.toast(`${video.name} is on the picture track, ${rateLabel(r)}, starting ${framesToTc(video.tc, r)}. Your original stays on this computer${pic.canShare() ? "; to show it to collaborators, choose Share Picture Copy… in the track's menu" : ""}.`);
     d.invalidate();
-    // Asked once per video: nothing uploads unless they choose Share Copy.
-    if (pic.canShare()) openShare();
   }
 
   // ---------- Sharing a copy (section B) ----------
@@ -305,7 +322,7 @@ export function createPictureEdit(d: PictureDeps) {
     const f = tcToFrames(v, r);
     const t = f === null ? null : timeOfFrame(shared(), f - (model.video()?.tc ?? 0));
     if (t === null || t < 0) { d.toast(`Couldn't go to “${v}”: ${f === null ? `type a timecode such as ${framesToTc(model.video()!.tc, r)}` : "that's before the start of the song"}.`); return; }
-    d.locate(tickOf(t));
+    d.locate(tickAt(t));
   }
 
   function openSpot() {
@@ -331,7 +348,7 @@ export function createPictureEdit(d: PictureDeps) {
     if (sp === null) return "Type the sync point as a timecode into the clip, such as 00:00:00:03.";
     const t = timeOfFrame(shared(), f - v.tc) - sp / r.fps;
     if (t < 0) return "That would put the clip before the start of the song.";
-    d.moveClips([{ id, s: Math.round(tickOf(t)) }]);
+    d.moveClips([{ id, s: tickAt(t) }], true);
     closeSpot();
     return null;
   }
@@ -339,11 +356,22 @@ export function createPictureEdit(d: PictureDeps) {
   /** Option+arrows: the selected clips (or the playhead) by one frame. */
   function nudgeFrame(dir: number) {
     if (!model.video()) return;
-    const tpf = tickOf(1 / model.videoRate().fps), sel = d.selected();
-    if (!sel.length) { d.locate(Math.max(0, snapFrame(d.playhead()) + dir * tpf)); return; }
+    const sel = d.selected();
+    if (!sel.length) { d.locate(byFrame(d.playhead(), dir)); return; }
     if (!d.canEdit()) return;
-    const shift = Math.max(-Math.min(...sel.map((c) => c.s)), dir * tpf);
-    d.moveClips(sel.map((c) => ({ id: c.id, s: Math.round(c.s + shift) })));
+    if (sel.some((c) => byFrame(c.s, dir) === c.s)) return; // the first clip is at the start of the song
+    d.moveClips(sel.map((c) => ({ id: c.id, s: byFrame(c.s, dir) })));
+  }
+  /**
+   * `dir` frames on from `tick`: from a frame's start to the next frame's
+   * start, so repeated nudges stay on frames; from between frames, by a
+   * frame's length. Never before the start of the song.
+   */
+  function byFrame(tick: number, dir: number): number {
+    const p = shared(), x = (secOf(tick) - p.at) * p.rate.fps, f = Math.round(x);
+    const onFrame = Math.abs(tickOf(timeOfFrame(p, f)) - tick) < 1;
+    const to = onFrame ? tickAt(timeOfFrame(p, f + dir)) : Math.round(tick + dir * tickOf(1 / p.rate.fps));
+    return Math.max(0, to);
   }
 
   // ---------- Snapping ----------
@@ -351,16 +379,17 @@ export function createPictureEdit(d: PictureDeps) {
   /** The start of the frame nearest `tick`. */
   function snapFrame(tick: number): number {
     const p = shared(), f = Math.round((secOf(tick) - p.at) * p.rate.fps);
-    return Math.max(0, tickOf(timeOfFrame(p, f)));
+    return Math.max(0, tickAt(timeOfFrame(p, f)));
   }
   /** A cut mark within a few pixels of `tick`, or null. */
   function nearCut(tick: number): number | null {
     const v = model.video();
     if (!v) return null;
-    const lead = pic.offset / model.videoRate().fps, at = model.videoAt() + lead, range = CUT_SNAP_PX / d.pxPerTick();
+    // Without this person's offset: an edit snapped to a cut lands on the same frame for everyone.
+    const at = model.videoAt(), range = CUT_SNAP_PX / d.pxPerTick();
     let best: number | null = null;
     for (const c of model.videoCuts()) {
-      const t = tickOf(at + c);
+      const t = tickAt(at + c);
       if (Math.abs(t - tick) <= range && (best === null || Math.abs(t - tick) < Math.abs(best - tick))) best = t;
     }
     return best;

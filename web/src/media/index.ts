@@ -386,6 +386,11 @@ export class MediaPipeline extends EventTarget {
 
   // ---------- Download and cold open ----------
 
+  /** Download tokens handed over by someone else (a reviewer's link: ../review/data.ts), so no /v1/blobs/tokens call is needed. */
+  useTokens(tokens: Record<string, string>, expires: number) {
+    for (const [h, token] of Object.entries(tokens)) this.tokens.set(h, { token, expires });
+  }
+
   private async token(hash: string): Promise<string | null> {
     const t = this.tokens.get(hash);
     if (t && t.expires * 1000 > Date.now() + 60_000) return t.token;
@@ -420,6 +425,29 @@ export class MediaPipeline extends EventTarget {
 
   pcm(hash: string, start: number, frames: number): Promise<PcmResult | null> {
     return this.call<PcmResult | null>({ op: "pcm", hash, rate: this.opts.rate, start, frames });
+  }
+
+  /** How much of a source's first playable audio has downloaded (0..1), while it downloads. */
+  downloading(hash: string): number | undefined { return this.got.get(hash); }
+  private got = new Map<string, number>();
+  /** Reads a download through, telling "progress" listeners every 2%: the timeline fills each clip as its audio comes in. */
+  private async readAll(hash: string, res: Response): Promise<Uint8Array> {
+    const total = Number(res.headers.get("Content-Length") ?? 0);
+    if (!res.body || !total) return new Uint8Array(await res.arrayBuffer());
+    const out = new Uint8Array(total), reader = res.body.getReader();
+    let at = 0, told = -1;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (at + value.byteLength > total) throw new Error("longer than its Content-Length");
+        out.set(value, at);
+        at += value.byteLength;
+        const p = Math.floor((at / total) * 50) / 50;
+        if (p !== told) { told = p; this.got.set(hash, p); this.dispatchEvent(new CustomEvent("progress", { detail: { hash } })); }
+      }
+    } finally { this.got.delete(hash); }
+    return at === total ? out : out.slice(0, at);
   }
 
   /** Cold open (CD-84): set what the project shows; loading starts at once. */
@@ -473,7 +501,7 @@ export class MediaPipeline extends EventTarget {
       if (meta?.proxies.includes(rate)) return;
       const res = await this.download(t.hash, "/opus-v1");
       if (!res) throw new Error("no proxy yet");
-      const bytes = new Uint8Array(await res.arrayBuffer());
+      const bytes = await this.readAll(t.hash, res);
       if (await this.call<boolean>({ op: "storeProxy", hash: t.hash, bytes, rate, meta: {} }, [bytes.buffer])) {
         this.dispatchEvent(new CustomEvent("pcm", { detail: { hash: t.hash, quality: "proxy" } }));
       }

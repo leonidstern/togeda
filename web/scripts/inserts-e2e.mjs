@@ -47,9 +47,14 @@ const names = (id) => page.$$eval(`.th[data-track="${id}"] [data-insert] .nm`, (
 const order = (id) => page.evaluate((id) => (__arrange.model.track(id) ?? __arrange.model.masterTrack()).fx.map((s) => s.key), id);
 
 ok("names one per line, without maker or format", JSON.stringify(await names(ids.drums)) === '["Pro-Q 4","Decapitator"]', JSON.stringify(await names(ids.drums)));
-ok("a 64 px track shows one insert and how many more", (await names(ids.bass)).length === 1
+ok("a track grows to show all its inserts and the +", (await names(ids.bass)).length === 3
+  && !!(await page.$(`.th[data-track="${ids.bass}"] [data-insert-add]`)), JSON.stringify(await names(ids.bass)));
+// Sized by hand, it keeps that height: one insert and how many more.
+await page.evaluate((id) => __arrange.act.trackHeight(id, 70, true), ids.bass);
+await sleep(200);
+ok("a track sized by hand shows one insert and how many more", (await names(ids.bass)).length === 1
   && /^2 more/.test(await page.textContent(`.th[data-track="${ids.bass}"] [data-insert-more]`) ?? ""));
-ok("a track with none offers + Add plug-in", (await page.textContent(`.th[data-track="${ids.keys}"] [data-insert-add]`))?.includes("Add plug-in"));
+ok("a track with none offers + Add plug-in", (await page.textContent(`.th[data-track="${ids.keys}"] [data-insert-add]`))?.includes("Add Plug-in"));
 ok("Main shows its inserts and integrated loudness", JSON.stringify(await names("master")) === '["Limiter"]'
   && /LUFS/.test(await page.textContent("#headers [data-loudness]") ?? "") && !/short/.test(await page.textContent("#headers [data-loudness]") ?? ""));
 
@@ -68,7 +73,8 @@ ok("a click shows the plug-in in Track View", picked.track === ids.drums && pick
 await page.click(`[data-insert-bypass="d1"]`);
 await sleep(100);
 const off = await page.evaluate((id) => __arrange.model.track(id).fx.find((s) => s.key === "d1").bypass, ids.drums);
-ok("the square turns it off", off && /Off/.test(await page.textContent(`[data-insert="d1"]`) ?? ""));
+ok("the square turns it off, greying the name with no Off word", off && !/Off/.test(await page.textContent(`[data-insert="d1"]`) ?? "")
+  && await page.$eval(`[data-insert="d1"] .nm`, (e) => e.classList.contains("text-text3")));
 await page.click(`[data-insert-bypass="d1"]`);
 
 // Right-click: the menu, and Delete from it.

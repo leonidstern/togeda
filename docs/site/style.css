@@ -5,11 +5,11 @@
    (build.mjs links it; browsers only fetch it when nothing before it in the list is there). */
 :root {
   color-scheme: dark;
-  --bg: #1e1e1e;
-  --text: #e8e8e8;
-  --text2: #8e8e8e;
-  --line: #333;
-  --code: #2a2a2a;
+  --bg: #1c1c1e;
+  --text: #e5e5e7;
+  --text2: #a1a1a6;
+  --line: #3a3a3c;
+  --code: #2c2c2e;
   --text-w: 560px;  /* running text */
   --wide-w: 880px;  /* pictures and tables */
 }
@@ -28,7 +28,8 @@ aside { display: flex; flex-direction: column; gap: 32px; }
 header { display: flex; flex-direction: column; gap: 2px; }
 .names { display: flex; flex-direction: column; gap: 2px; }
 .names span { color: var(--text2); }
-.brand { text-decoration: none; }
+.brand { text-decoration: none; display: inline-flex; align-items: center; gap: 8px; }
+.logo { width: 20px; height: 12px; fill: currentColor; flex: none; }
 .jump { display: none; }
 nav#contents { display: flex; flex-direction: column; gap: 4px; position: sticky; top: 32px; }
 nav#contents .title { color: var(--text2); margin-bottom: 4px; }
@@ -55,9 +56,9 @@ ol { margin: 0 0 14px; padding-left: 22px; display: flex; flex-direction: column
 ol > li::marker { color: var(--text2); }
 strong { font-weight: 500; }
 code { font: 13px ui-monospace, "SF Mono", Menlo, Consolas, monospace; background: var(--code); padding: 1px 5px; }
-figure { margin: 20px 0 26px; display: flex; flex-direction: column; gap: 6px; }
-figure a { display: block; cursor: zoom-in; }
-figure img { display: block; width: 100%; height: auto; border: 1px solid var(--line); }
+figure { margin: 20px 0 26px; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+figure a { display: block; max-width: 100%; cursor: zoom-in; }
+figure img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); }
 figcaption { color: var(--text2); font-size: 13px; }
 .table { overflow-x: auto; margin: 0 0 18px; }
 table { border-collapse: collapse; width: 100%; font-size: 14px; }

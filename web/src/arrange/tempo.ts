@@ -64,6 +64,8 @@ export async function bpmFromAcidFile(f: Blob): Promise<number | null> {
 }
 
 const HOP = 512;
+/** The rise from one hop to the next that counts as a hit. */
+const ONSET_DB = 3;
 
 /** Onset strength per hop: the rise in loudness (dB) of the mono mix, never negative. */
 function onsetEnvelope(channels: Float32Array[], frames: number): Float32Array {
@@ -90,6 +92,13 @@ export function bpmFromLoop(channels: Float32Array[], frames: number, rate: numb
   if (seconds < 1 || seconds > LOOP_SECONDS || !channels.length) return null;
   const env = onsetEnvelope(channels, frames);
   const n = env.length;
+  // Hits, not wobble: a steady tone or noise varies by a fraction of a dB from
+  // hop to hop, a pattern that repeats as evenly as any beat does (test
+  // 2026-10-28 E4: a 1 kHz sine came in warped at 72 BPM). A loop has real
+  // onsets, a few dB each, at least one every two seconds.
+  let hits = 0;
+  for (let h = 0; h < n; h++) if (env[h] >= ONSET_DB && !(env[h - 1] >= ONSET_DB)) hits++;
+  if (hits < Math.max(2, seconds / 2)) return null;
   let mean = 0;
   for (const x of env) mean += x;
   mean /= n || 1;

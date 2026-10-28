@@ -38,10 +38,9 @@ app**: close that app, or turn the controller off there.
 Mapping a control again replaces its old mapping. Each knob, fader or button
 on the controller moves one thing.
 
-The panel's **In every project** list has Play, Stop, Loop, Main Volume and
-the selected track's volume, pan, mute, solo and sends, plus Previous and Next
-Track. These follow you into every project, so a controller can drive
-whichever track you select. Everything else you map is saved in that project.
+Play, Stop, Loop and Main's volume follow you into every project (their
+mappings say **all projects**). Everything else you map is saved in that
+project.
 
 ![MIDI Map mode](images/midi-map.png)
 
@@ -54,15 +53,17 @@ controller is the same as moving it with the mouse: everyone in the project
 sees it, and in **Touch** or **Latch** it writes automation. Undo takes back
 the moves, not the mappings.
 
-People with view access can map the **In every project** list only.
+People with view access can map Play, Stop, Loop and Main's volume only.
 
 With Togeda open in two tabs, your controller follows the tab you last
 clicked in.
 
 ## Mapping settings
 
-Each mapping in the panel shows what it moves and which control moves it, with
-**Delete** to remove it. For knobs and faders:
+The panel lists every mapping, like Live's mapping browser: **Control** (what
+it moves, with the controller's name under it), **MIDI** (the CC or note and
+its channel), **Min** and **Max**, and **Delete** to remove it. For knobs and
+faders:
 
 - **Min** and **Max**: the part of the travel the control covers, in %.
   Put Min above Max to turn it backwards.

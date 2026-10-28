@@ -7,7 +7,8 @@
 import { useEffect, useState } from "react";
 import { Button, ToggleButton } from "react-aria-components";
 import { useSignal } from "../../ui/store";
-import { cx, fieldClass, Seg, Select } from "../../ui/kit";
+import { C, TRACK } from "../../palette";
+import { cx, fieldClass, nameBreaks, pushClass, Seg, segItem, segItemSm, segOn, Select } from "../../ui/kit";
 import { isWarped, PPQ, WARP_MODES, type Clip, type FadeShape, type WarpMode } from "../model";
 import { fmtBars, parseBars } from "../values";
 import { LAUNCH_Q, type SessionClip } from "../session";
@@ -22,7 +23,7 @@ import { ProcessColumn } from "./ProcessView";
 
 const emptyCls = "empty flex-1 grid place-items-center text-text3";
 const label = "text-text2 text-right whitespace-nowrap";
-const head = "text-[11px] font-medium text-text2";
+const head = "text-xs font-medium text-text2";
 
 // The panel's height: drag its top edge (Live's Detail View resizes too).
 const HEIGHT_KEY = "daw.detailHeight";
@@ -58,7 +59,7 @@ export function Bottom() {
     <section id="bottom" className="detail flex-none flex flex-col border-t border-line relative bg-side" style={{ height }}>
       {/* The resize grip, always visible (U4): a short bar on the top edge. */}
       <div aria-hidden="true" className="absolute inset-x-0 -top-1 h-2 cursor-ns-resize z-10 grid place-items-center group" onPointerDown={grip}>
-        <span className="w-8 h-[3px] rounded-[1px] bg-text3/60 group-hover:bg-text2" />
+        <span className="w-8 h-[3px] rounded-1 bg-text3/60 group-hover:bg-text2" />
       </div>
       <div className="flex-1 min-h-0 flex">
         <div className="flex-1 min-w-0 flex flex-col"><Detail /></div>
@@ -69,7 +70,7 @@ export function Bottom() {
 }
 
 function Detail() {
-  const { st, act, model, trackColor, commands, bridge, session } = useApp();
+  const { st, act, model, trackColor, commands, bridge, session, canEdit } = useApp();
   const view = st.fx ? "track" : "clip";
   // In the Session View the Clip View shows the selected Session clip.
   const sclip = st.view === "session" && st.sessionSel.length === 1 ? session.data.clips().find((x) => x.id === st.sessionSel[0]) : undefined;
@@ -78,7 +79,8 @@ function Detail() {
   const track = view === "track"
     ? model.track(st.selectedTrack)
     : clip && model.tracks().find((t) => t.id === clip.span.t);
-  const color = track ? trackColor(track) : "#98989d";
+  const color = view === "clip" && clip?.color !== undefined ? TRACK[clip.color] : track ? trackColor(track) : C.text2;
+  const run = (id: string) => commands.find((c) => c.id === id)?.run();
   const chain = track && bridge.chains.get(track.id);
   const masterFx = st.selectedTrack === "master" ? model.masterTrack() : null;
   const masterChain = masterFx && bridge.chains.get(masterFx.id);
@@ -90,42 +92,49 @@ function Detail() {
   };
   return (
     <>
-      <div className="h-bar flex-none flex items-center gap-3 px-3 border-b border-line bg-head min-w-0">
+      <div className="h-bar flex-none flex items-center gap-3 px-3 border-b border-line bg-panel min-w-0">
         <Seg role="group" aria-label="Detail View">
           {(["clip", "track"] as const).map((v) => (
             <Button key={v} id={`detail-${v}`} aria-pressed={view === v} onPress={() => act.setDetail(v)}
-              className={cx("lbl h-seg px-3 rounded-[5px] text-[12px] font-medium", view === v && "bg-sel text-white shadow-[0_1px_1px_rgba(0,0,0,0.3)]")}>
+              className={cx("lbl", segItem, view === v && segOn)}>
               {v === "clip" ? "Clip" : "Track"}
             </Button>
           ))}
         </Seg>
         {view === "clip" && sclip && (
-          <span className="flex items-center gap-[7px] font-medium text-[13px] min-w-0">
-            <span className="size-[9px] rounded-[1px] flex-none" style={{ background: (() => { const t = model.track(sclip.track); return t ? trackColor(t) : color; })() }} />
-            <span className="truncate">{sclip.name}</span>
-            <span className="text-text2 text-[12px] font-normal whitespace-nowrap">Session clip on {model.track(sclip.track)?.name ?? "?"}, scene {(() => { const i = session.data.scenes().findIndex((x) => x.id === sclip.scene); const n = session.data.scenes()[i]?.name; return n || String(i + 1); })()}</span>
+          <span className="flex items-center gap-2 font-medium text-base min-w-0">
+            <span className="size-2 rounded-1 flex-none" style={{ background: (() => { const t = model.track(sclip.track); return t ? trackColor(t) : color; })() }} />
+            <span className="line-clamp-2 [overflow-wrap:anywhere] leading-[15px]">{nameBreaks(sclip.name)}</span>
+            <span className="text-text2 text-sm font-normal whitespace-nowrap">Session clip on {model.track(sclip.track)?.name ?? "?"}, scene {(() => { const i = session.data.scenes().findIndex((x) => x.id === sclip.scene); const n = session.data.scenes()[i]?.name; return n || String(i + 1); })()}</span>
           </span>
         )}
         {view === "clip" && !sclip && st.view !== "session" && clip && (
           <>
-            <span className="flex items-center gap-[7px] min-w-0"><span className="size-[9px] rounded-[3px] flex-none" style={{ background: color }} /><ClipName key={clip.id} c={clip} /></span>
-            <span className="text-text2 text-[12px] whitespace-nowrap">on {track?.name ?? "?"}</span>
+            <span className="flex items-center gap-2 min-w-0"><span className="size-2 rounded-2 flex-none" style={{ background: color }} /><ClipName key={clip.id} c={clip} /></span>
+            <span className="text-text2 text-sm whitespace-nowrap">on {track?.name ?? "?"}</span>
             <span className="flex-1" />
-            <Button className="lbl h-ctl px-2.5 rounded-md text-text2 text-[12px] hover:bg-ctl" onPress={() => commands.find((c) => c.id === "zoom-sel")?.run()}>Zoom to Clip</Button>
+            {/* Pro Tools' Clip Mute and Logic's Reverse, on the clip as in Live's title bar. */}
+            <ToggleButton id="clip-mute" isSelected={!!clip.mute} isDisabled={!canEdit() || !!clip.lane} onChange={() => run("clip-mute")}
+              className={cx("lbl h-ctl-sm px-2.5 border-0 rounded-2 text-sm font-medium disabled:opacity-40", clip.mute ? "bg-yellow text-ink" : "bg-ctl text-text")}>
+              {clip.mute ? "Muted" : "Mute"}
+            </ToggleButton>
+            <Button id="clip-reverse" isDisabled={!canEdit() || !clip.blob || !!clip.lane} onPress={() => run("reverse")}
+              className="lbl h-ctl-sm px-2.5 border-0 rounded-2 bg-ctl text-text text-sm data-hovered:bg-sel data-disabled:opacity-40">Reverse</Button>
+            <Button className="lbl h-ctl px-2.5 rounded-2 text-text2 text-sm hover:bg-ctl" onPress={() => run("zoom-sel")}>Zoom to Clip</Button>
           </>
         )}
         {view === "track" && (
           <>
-            {st.selectedTrack === "master" && <span className="flex items-center gap-[7px] font-medium text-[13px] min-w-0"><span className="size-[9px] rounded-[3px] flex-none bg-[#e5e5e7]" /><span className="truncate">Main</span></span>}
-            {st.selectedTrack === "master" && masterFx && <span className="text-text2 text-[12px] whitespace-nowrap">{masterFx.fx.length} plug-in{masterFx.fx.length === 1 ? "" : "s"}{masterChain ? ` · latency ${((masterChain.latency / 48000) * 1000).toFixed(1)} ms` : ""}{cpu(masterFx)}</span>}
-            {track && <span className="flex items-center gap-[7px] font-medium text-[13px] min-w-0"><span className="size-[9px] rounded-[3px] flex-none" style={{ background: color }} /><span className="truncate">{track.name}</span></span>}
-            {track && <span className="text-text2 text-[12px] whitespace-nowrap">{track.fx.length} plug-in{track.fx.length === 1 ? "" : "s"}{chain ? ` · latency ${((chain.latency / 48000) * 1000).toFixed(1)} ms` : ""}{cpu(track)}</span>}
+            {st.selectedTrack === "master" && <span className="flex items-center gap-2 font-medium text-base min-w-0"><span className="size-2 rounded-2 flex-none bg-text" /><span>Main</span></span>}
+            {st.selectedTrack === "master" && masterFx && <span className="text-text2 text-sm whitespace-nowrap">{masterFx.fx.length} plug-in{masterFx.fx.length === 1 ? "" : "s"}{masterChain ? ` · latency ${((masterChain.latency / 48000) * 1000).toFixed(1)} ms` : ""}{cpu(masterFx)}</span>}
+            {track && <span className="flex items-center gap-2 font-medium text-base min-w-0"><span className="size-2 rounded-2 flex-none" style={{ background: color }} /><span className="line-clamp-2 [overflow-wrap:anywhere] leading-[15px]">{nameBreaks(track.name)}</span></span>}
+            {track && <span className="text-text2 text-sm whitespace-nowrap">{track.fx.length} plug-in{track.fx.length === 1 ? "" : "s"}{chain ? ` · latency ${((chain.latency / 48000) * 1000).toFixed(1)} ms` : ""}{cpu(track)}</span>}
             <span className="flex-1" />
             <BridgeStatus quiet={!track && st.selectedTrack !== "master"} />
           </>
         )}
         {/* Hiding it gives the timeline the room; the shortcut is on the button, not only in a tip (U4). */}
-        <Button id="detail-hide" className="lbl h-ctl px-2.5 rounded-md text-text2 text-[12px] whitespace-nowrap hover:bg-ctl flex-none ml-auto"
+        <Button id="detail-hide" className="lbl h-ctl px-2.5 rounded-2 text-text2 text-sm whitespace-nowrap hover:bg-white/6 flex-none ml-auto"
           onPress={() => commands.find((c) => c.id === "detail-view")?.run()}>Hide {keyLabel("Alt+D")}</Button>
       </div>
       {view === "track"
@@ -188,7 +197,7 @@ function ClipProps({ c }: { c: Clip }) {
     // left (its name is in the header, as Live's title bar; option A of
     // https://claude.ai/artifact/7PoJ81dUfTNBS9GGt3Fm8k, Leo 2026-10-28), Warp,
     // then Clip FX. No headings; fits the panel's height.
-    <div className="inspector flex-none flex border-r border-line text-[12px]">
+    <div className="inspector flex-none flex border-r border-line text-sm">
       <div className="w-[244px] px-2.5 py-2.5 flex flex-col gap-1.5 overflow-y-auto">
         <div className={grid}>
           <label htmlFor="clip-start" className={rowLabel}>Start</label>
@@ -214,7 +223,7 @@ function ClipProps({ c }: { c: Clip }) {
               options={[{ id: "eqp", label: "Equal Power" }, { id: "lin", label: "Linear" }, { id: "curve", label: "Curved", disabled: true }]}
               onChange={(v) => { const sh = v as FadeShape; setFades([fades[0], fades[1], sh, sh]); }} /></span>
         </div>
-        {(lane || showSource) && <span className="text-text2 text-[11px] leading-[1.35]">
+        {(lane || showSource) && <span className="text-text2 text-xs leading-[1.35]">
           {lane && <>{lane.name}{lane.by ? ` · ${lane.by}` : ""}</>}
           {lane && showSource && <br />}
           {showSource && <>Source: {src ? `${srcName ?? "Audio"} · ${srcState}` : "No audio"}</>}
@@ -225,7 +234,7 @@ function ClipProps({ c }: { c: Clip }) {
       <div className="w-[212px] px-2.5 py-2.5 flex flex-col gap-1.5 overflow-y-auto">
         <span className="flex items-center gap-1.5">
           <ToggleButton id="clip-warp" isSelected={!!c.warp?.on} isDisabled={!edit || !c.blob} onChange={(on) => act.warp(c.id, on)}
-            className={cx("h-ctl-sm px-2.5 border-0 rounded-[2px] text-[12px] font-medium disabled:opacity-40", c.warp?.on ? "bg-yellow text-ink" : "bg-ctl text-text")}>
+            className={cx("h-ctl-sm px-2.5 border-0 rounded-2 text-sm font-medium disabled:opacity-40", c.warp?.on ? "bg-yellow text-ink" : "bg-ctl text-text")}>
             Warp
           </ToggleButton>
           <Select id="warp-mode" label="Warp mode" small isDisabled={!edit || !c.blob} className="w-fit" value={c.warp?.mode ?? "complex"}
@@ -242,7 +251,7 @@ function ClipProps({ c }: { c: Clip }) {
           {warped && <>
             <span className={rowLabel}>Speed</span>
             <span id="warp-speed">{c.wm.length ? "Along its markers" : `${speed.toFixed(2)}×`}{rendering ? ", rendering…" : ""}</span>
-            {warpFailed(c) && <span id="warp-failed" className="col-span-2 text-text2 text-[11px] leading-[1.35]">Couldn't stretch this audio to the project tempo.</span>}
+            {warpFailed(c) && <span id="warp-failed" className="col-span-2 text-text2 text-xs leading-[1.35]">Couldn't stretch this audio to the project tempo.</span>}
             <label htmlFor="warp-transpose" className={rowLabel}>Transpose</label>
             {mode === "repitch"
               ? <span className="text-text2">Follows the speed</span>
@@ -252,7 +261,7 @@ function ClipProps({ c }: { c: Clip }) {
               <span className={rowLabel}>Formants</span>
               <ToggleButton id="warp-formants" aria-label="Keep formants when transposed" isSelected={!!c.warp?.formants} isDisabled={!edit}
                 onChange={(on) => act.warpSet(c.id, { formants: on })}
-                className={cx("h-ctl-sm w-fit px-2.5 border-0 rounded-[2px] text-[12px] font-medium disabled:opacity-40", c.warp?.formants ? "bg-yellow text-ink" : "bg-ctl text-text")}>
+                className={cx("h-ctl-sm w-fit px-2.5 border-0 rounded-2 text-sm font-medium disabled:opacity-40", c.warp?.formants ? "bg-yellow text-ink" : "bg-ctl text-text")}>
                 {c.warp?.formants ? "Kept" : "Off"}
               </ToggleButton>
             </>}
@@ -260,14 +269,14 @@ function ClipProps({ c }: { c: Clip }) {
             <span className="flex items-center gap-1.5">
               {c.wm.length || "None"}
               {c.wm.length > 0 && <button type="button" id="warp-straighten" className={cx(halfDouble, "whitespace-nowrap")} disabled={!edit}
-                onClick={() => model.setWarpMarkers(c.id, [], audio?.frames)}>Remove all</button>}
+                onClick={() => model.setWarpMarkers(c.id, [], audio?.frames)}>Remove All</button>}
             </span>
             <span className={rowLabel}>Beats</span>
             <button type="button" id="warp-auto" className={cx(halfDouble, "w-fit whitespace-nowrap")} disabled={!edit} onClick={() => act.autoWarp(c.id)}>Auto-Warp</button>
           </>}
         </div>
-        {warped && <span className="text-text2 text-[11px] leading-[1.35]">Double-click the waveform to add a marker, drag to move it, double-click it to delete.</span>}
-        {!c.warp?.on && !c.wb && (audio?.frames ?? 0) / 48000 > LOOP_SECONDS && <span id="warp-offer" className="text-text2 text-[11px] leading-[1.35]">
+        {warped && <span className="text-text2 text-xs leading-[1.35]">Double-click the waveform to add a marker, drag to move it, double-click it to delete.</span>}
+        {!c.warp?.on && !c.wb && (audio?.frames ?? 0) / 48000 > LOOP_SECONDS && <span id="warp-offer" className="text-text2 text-xs leading-[1.35]">
           Plays at its own speed. Press Warp to find its beats and follow the project tempo.</span>}
       </div>
       <div className="w-px my-2.5 bg-seg flex-none" />
@@ -277,8 +286,9 @@ function ClipProps({ c }: { c: Clip }) {
 }
 const grid = "grid grid-cols-[56px_minmax(0,1fr)] gap-x-1.5 gap-y-1.5 items-center";
 const rowLabel = "text-text2 whitespace-nowrap";
-const halfDouble = "h-ctl-sm px-1.5 border-0 rounded-[2px] bg-ctl text-text text-[12px] disabled:opacity-40";
-const setBtn = "h-ctl-sm px-2 border-0 rounded-[2px] bg-ctl text-text text-[12px] outline-none data-hovered:bg-sel data-disabled:opacity-40 data-focus-visible:outline-2 data-focus-visible:outline-accent";
+// The kit's small push button (one small-button look across the app).
+const halfDouble = pushClass({ small: true });
+const setBtn = pushClass({ small: true });
 
 /** A place or length in bars.beats.sixteenths, typed or dragged (Start, End, Length). */
 function BarsField({ id, label, value, length, disabled, onSet }: { id: string; label: string; value: number; length?: boolean; disabled: boolean; onSet: (v: number) => void }) {
@@ -286,7 +296,7 @@ function BarsField({ id, label, value, length, disabled, onSet }: { id: string; 
   const tpb = model.ticksPerBar(), beat = (PPQ * 4) / model.sig()[1];
   return <ScrubField id={id} label={label} value={value} digits={0} min={length ? beat / 4 : 0} max={tpb * 9999} step={tpb} fine={beat / 4} perPx={tpb / 8} dragStep={beat}
     format={(t) => fmtBars(t, tpb, beat, length)} parse={(v) => parseBars(v, tpb, beat, length)} disabled={disabled} onSet={onSet}
-    className="w-[72px] h-ctl-sm bg-lane border-0 rounded-[2px] px-2 text-[12px] shadow-[inset_0_0_0_1px_var(--color-seg)] focus:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3)] disabled:opacity-40" />;
+    className="w-[72px] h-ctl-sm bg-lane border-0 rounded-2 px-2 text-sm shadow-[inset_0_0_0_1px_var(--color-seg)] focus:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3)] disabled:opacity-40" />;
 }
 
 /** The clip's name in the Detail View's header, typed in place (Live's title bar). */
@@ -297,7 +307,7 @@ function ClipName({ c }: { c: Clip }) {
   const commit = () => { const n = name?.trim(); if (n && n !== c.name) model.setClip(c.id, { name: n.slice(0, 64) }); setName(null); };
   return (
     <input id="clip-name" aria-label="Clip name" value={v} disabled={!canEdit()} size={Math.max(4, Math.min(40, v.length))}
-      className={cx(fieldClass, "h-ctl-sm min-w-0 text-[13px] font-medium px-1.5 rounded-[2px]")}
+      className={cx(fieldClass, "h-ctl-sm min-w-0 text-base font-medium px-1.5 rounded-2")}
       onChange={(e) => setName(e.target.value)} onBlur={commit}
       onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") (e.target as HTMLInputElement).blur(); if (e.key === "Escape") setName(null); }} />
   );
@@ -315,34 +325,34 @@ function SessionClipProps({ c }: { c: SessionClip }) {
       <div className="inspector flex-none flex border-r border-line">
         <div className="w-[236px] px-3.5 py-3 flex flex-col gap-1.5 overflow-y-auto">
           <span className={head}>Clip</span>
-          <div className="grid grid-cols-[62px_minmax(0,1fr)] gap-x-2 gap-y-1.5 items-center text-[12px]">
+          <div className="grid grid-cols-[62px_minmax(0,1fr)] gap-x-2 gap-y-1.5 items-center text-sm">
             <label htmlFor="sclip-name" className={label}>Name</label>
-            <input id="sclip-name" value={name ?? c.name} disabled={!edit} className={cx(fieldClass, "h-ctl-sm text-[12px] px-2 rounded-[2px]")}
+            <input id="sclip-name" value={name ?? c.name} disabled={!edit} className={cx(fieldClass, "h-ctl-sm text-sm px-2 rounded-2")}
               onChange={(e) => setName(e.target.value)} onBlur={commitName}
               onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") (e.target as HTMLInputElement).blur(); if (e.key === "Escape") setName(null); }} />
             <span className={label}>Audio</span>
             <span>{fmtBars(model.srcToTicks(c, c.n), tpb, beat, true)} bars{isWarped(c) ? `, warped from ${c.wb} BPM` : ""}</span>
             <span className={label}>Source</span>
-            <span className="text-text2 truncate">{c.blob ? `${media.name(c.blob) ?? "Audio"} · ${audioState(c.blob)}` : "No audio"}</span>
-            <span className={label}>By</span><span className="text-text2 truncate">{c.by || "?"}</span>
+            <span className="text-text2 min-w-0 [overflow-wrap:anywhere]">{c.blob ? `${media.name(c.blob) ?? "Audio"} · ${audioState(c.blob)}` : "No audio"}</span>
+            <span className={label}>By</span><span className="text-text2 min-w-0 [overflow-wrap:anywhere]">{c.by || "?"}</span>
           </div>
         </div>
         <div className="w-px my-3 bg-seg flex-none" />
         <div className="w-[236px] px-3.5 py-3 flex flex-col gap-1.5 overflow-y-auto">
           <span className={head}>Launch</span>
-          <div className="grid grid-cols-[62px_minmax(0,1fr)] gap-x-2 gap-y-1.5 items-center text-[12px]">
+          <div className="grid grid-cols-[62px_minmax(0,1fr)] gap-x-2 gap-y-1.5 items-center text-sm">
             <span className={label}>Loop</span>
             <Seg role="group" aria-label="Loop" className="w-fit">
               {([true, false] as const).map((v) => (
                 <Button key={String(v)} id={`sclip-loop-${v ? "on" : "off"}`} aria-pressed={c.loop === v} isDisabled={!edit} onPress={() => session.setClip(c.id, { loop: v })}
-                  className={cx("lbl h-seg px-3 rounded-[2px] text-[12px] font-medium", c.loop === v && "bg-sel text-white")}>{v ? "On" : "Off"}</Button>
+                  className={cx("lbl", segItemSm, c.loop === v && segOn)}>{v ? "On" : "Off"}</Button>
               ))}
             </Seg>
             <label htmlFor="sclip-len" className={label}>Length</label>
             <span className="flex items-center gap-1.5">
               <ScrubField id="sclip-len" label="Loop length, bars.beats.sixteenths" value={c.len} digits={0} min={beat / 4} max={tpb * 999} step={tpb} fine={beat / 4} perPx={tpb / 8} dragStep={tpb}
                 format={(t) => fmtBars(t, tpb, beat, true)} parse={(v) => parseBars(v, tpb, beat, true)} disabled={!edit || !c.loop}
-                className="w-[64px] h-ctl-sm bg-lane border-0 rounded-[2px] px-2 text-[12px] shadow-[inset_0_0_0_1px_var(--color-seg)] disabled:opacity-40"
+                className="w-[64px] h-ctl-sm bg-lane border-0 rounded-2 px-2 text-sm shadow-[inset_0_0_0_1px_var(--color-seg)] disabled:opacity-40"
                 onSet={(v) => session.setClip(c.id, { len: v })} /> bars
             </span>
             <span className={label}>Quantize</span>
@@ -363,6 +373,6 @@ function NumberField({ id, label, value, digits, min, max, step, fine, disabled,
   id: string; label: string; value: number; digits: number; min: number; max: number; step: number; fine: number; disabled: boolean; wide?: boolean; onSet: (v: number) => void;
 }) {
   return <ScrubField id={id} label={label} value={value} digits={digits} min={min} max={max} step={step} fine={fine} disabled={disabled} onSet={onSet}
-    className={cx(wide ? "w-[62px]" : "w-[52px]", "h-ctl-sm bg-lane border-0 rounded-[2px] px-2 text-[12px] shadow-[inset_0_0_0_1px_var(--color-seg)] focus:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3)] disabled:opacity-40")} />;
+    className={cx(wide ? "w-[62px]" : "w-[52px]", "h-ctl-sm bg-lane border-0 rounded-2 px-2 text-sm shadow-[inset_0_0_0_1px_var(--color-seg)] focus:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3)] disabled:opacity-40")} />;
 }
 

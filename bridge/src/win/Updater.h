@@ -10,6 +10,7 @@
 // SmartScreen doesn't ask again.
 #include <atomic>
 #include <filesystem>
+#include <string>
 #include <thread>
 
 namespace bridge {
@@ -20,6 +21,8 @@ public:
     ~Updater();
     // A verified update is waiting next to the .exe.
     bool ready() const { return ready_.load(); }
+    // Its version ("0.1.131"), once ready().
+    const std::string& version() const { return version_; }
     // Swaps the files and starts the new version. The caller quits on true.
     bool install();
     // Builds without the update key don't check.
@@ -30,6 +33,7 @@ private:
     bool check();
 
     std::filesystem::path exe_, next_, old_;
+    std::string version_;
     std::atomic<bool> ready_{false}, quit_{false};
     void* wake_ = nullptr;  // event that ends the hourly wait
     std::thread thread_;

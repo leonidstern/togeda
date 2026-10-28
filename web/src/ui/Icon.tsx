@@ -1,5 +1,5 @@
 // Every icon in the app: a fixed square box (16 or 20 px) with the drawing
-// centred in it by its own bounds, a 1.5 px line at any size, and a small
+// centred in it by its own bounds, a 1 px line at any size (Leo 2026-10-28),, and a small
 // optical nudge for shapes whose middle is not where the eye puts it (a play
 // triangle looks centred a little right of its box). scripts/align-check.mjs
 // measures the drawings against their buttons and reads the nudge from
@@ -24,6 +24,7 @@ const GLYPHS = {
   play: { body: <path d="M1.5 1.2c0-.6.6-.9 1.1-.6l7.6 4.8c.5.3.5.9 0 1.2L2.6 11.4c-.5.3-1.1 0-1.1-.6z" />, c: [6.04, 6], nudge: [0.75, 0] },
   playSm: { body: <path d="M1.5 0.8l6 3.7-6 3.7z" />, c: [4.5, 4.5], nudge: [0.5, 0] },
   stop: { body: <rect width="10" height="10" rx="1.5" />, c: [5, 5] },
+  pause: { body: <><rect width="3.5" height="11" rx="1" /><rect x="6.5" width="3.5" height="11" rx="1" /></>, c: [5, 5.5] },
   stopSm: { body: <rect width="8" height="8" rx="1.5" />, c: [4, 4] },
   pauseSm: { body: <><rect width="2.5" height="8" rx="0.5" /><rect x="5" width="2.5" height="8" rx="0.5" /></>, c: [3.75, 4] },
   record: { body: <circle cx="5" cy="5" r="5" />, c: [5, 5] },
@@ -46,11 +47,17 @@ const GLYPHS = {
   person: { body: <><circle cx="8" cy="5.5" r="2.75" /><path d="M2.75 14c.45-2.6 2.6-4.25 5.25-4.25s4.8 1.65 5.25 4.25" /></>, c: [8, 8.13], line: true },
   search: { body: <><circle cx="6.5" cy="6.5" r="4" /><path d="M9.5 9.5l3 3" /></>, c: [7.5, 7.5], line: true },
   clear: { body: <path d="M0 0l5 5M5 0l-5 5" />, c: [2.5, 2.5], line: true },
+  // Close a panel or a mode (was a ✕ character).
+  close: { body: <path d="M0 0l8 8M8 0l-8 8" />, c: [4, 4], line: true },
+  // Like on a comment (was the 👍 emoji, which draws in color and its own font).
+  thumb: { body: <path d="M1.5 6.5h3v7h-3zM4.5 7l2.75-5.25c.95 0 1.6.8 1.4 1.7L8.25 6h4.1c.8 0 1.4.75 1.2 1.55l-1.25 5c-.15.55-.65.95-1.2.95H4.5" />, c: [7.6, 7.6], line: true },
   bars: { body: <path d="M0 2h2v4H0zM3 0h2v8H3zM6 1h2v6H6z" />, c: [4, 4] },
   // Pop-up menu arrows (macOS pop-up button).
   updown: { body: <path d="M0 3l2.5-2.5L5 3M0 7l2.5 2.5L5 7" />, c: [2.5, 5], line: true },
   // Down; rotate the Icon for right.
   chevron: { body: <path d="M0 0l3 3 3-3" />, c: [3, 1.5], line: true },
+  // The current choice in a menu.
+  check: { body: <path d="M0 3.25l2.5 2.5L7.5 0.75" />, c: [3.75, 3.25], line: true },
   // Plug-in chain
   dots: { body: <><circle cx="2" cy="2" r="1.5" /><circle cx="7" cy="2" r="1.5" /><circle cx="12" cy="2" r="1.5" /></>, c: [7, 2] },
   arrow: { body: <path d="M1 6h11M8 2l4 4-4 4" />, c: [6.5, 6], line: true },

@@ -13,10 +13,18 @@
 //   opens one thread. Filters by person and words; export as markers or CSV.
 // - History lists versions; Preview opens one read-only in place
 //   (?version=); Restore commits the difference as one undoable commit.
+// - Reviews (people with "Can review", services/api/src/reviews.rs): their
+//   comments live with the review, not in the comments doc. The team sees
+//   them in the same panel (the Reviewers tab), pinned at their time in the
+//   mix that was sent; a reply or Resolve goes back to the reviewer. On a
+//   reviewer's own page (h.review) the panel shows that review's comments
+//   only. Reviewers only comment (no approvals, Leo 2026-10-28).
 
 import { isContainer, LoroDoc, LoroMap, LoroTree, type Container } from "loro-crdt/web";
 import { api, ApiError, devUser, linkToken, projectUrl, signedIn, type ProjectInfo } from "../account";
-import { commentReadsReply, projectInfoReply, versionsReply } from "../replies";
+import { commentReadsReply, projectInfoReply, reviewsReply, versionsReply } from "../replies";
+import { loadReview, postComment, sendVoice as uploadReviewVoice, type ReviewView } from "../review/data";
+import type * as z from "zod/mini";
 import { commentsCsv, commentsMidi } from "./comment-export";
 import { download } from "./export";
 import * as peer from "./peer";
@@ -38,11 +46,14 @@ export type Thread = {
   editedAt: number | null; deleted: unknown; replies: Reply[]; mentions: string[]; voice: Voice | null;
   /** Comment or reply id to the people who liked it. */
   likes: Record<string, string[]>;
+  /** A reviewer's comment (or one on a reviewer's page): which review, by its number. */
+  review?: { id: string; n: number; comment: string };
 };
+export type TeamReview = z.output<typeof reviewsReply>["reviews"][number];
 export const LIKE = "👍";
 export type Version = { id: string; kind: "auto" | "named" | "restore"; name: string | null; note: string | null; summary: string; at: number; authors: string[] };
 type HitInfo = { tick: number; trackId: string | null; clipId: string | null } | null;
-export type Banner = { kind: "signin" | "noaccess" | "viewer" | "preview"; text: string };
+export type Banner = { kind: "signin" | "noaccess" | "viewer" | "preview" | "review" | "retry"; text: string };
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnySync = SyncClient<any>;
@@ -67,6 +78,8 @@ export type CollabHooks = {
   /** Panels re-render. */
   changed: () => void;
   toast: (text: string) => void;
+  /** A reviewer's link: the review, and the token that is who they are. */
+  review?: { token: string; data: ReviewView } | null;
   /** Add Comment's key in the key set in use: C, or Shift+C with Logic keys. */
   commentKey: () => string;
 };
@@ -104,6 +117,11 @@ export async function mountCollab(h: CollabHooks) {
     banner: null as Banner | null,
     panel: null as "comments" | "history" | null,
     shareOpen: false,
+    shareTab: "people" as "people" | "review",
+    /** A new review version being made: the step in words, 0-1, and how to stop it. */
+    reviewJob: null as { text: string; done: number; cancel: () => void } | null,
+    /** The send that just finished, shown in Share until Send Another: the review and the people added. */
+    reviewSent: null as { id: string; ids: string[] } | null,
     signInOpen: false,
     commentMode: false,
     draft: null as Anchor | null,
@@ -118,13 +136,17 @@ export async function mountCollab(h: CollabHooks) {
     voiceSig: signal(),
     openThread: null as string | null,
     editing: null as string | null,
-    filter: "open" as "open" | "resolved" | "mine" | "new",
+    filter: "open" as "open" | "resolved" | "mine" | "new" | "reviewers",
     /** Only this person's threads ("" everyone), and only threads with these words. */
     person: "",
     search: "",
     /** What I've read (comment-reads); nothing counts as new until it's loaded. */
     reads: {} as Record<string, number>,
     readsLoaded: false,
+    /** The team's reviews, newest first (Share window, the Reviewers filter). */
+    reviews: [] as TeamReview[],
+    /** On a reviewer's page: their review. */
+    reviewer: h.review?.data ?? null,
     versions: [] as Version[],
     namedOnly: false,
     view,
@@ -140,8 +162,16 @@ export async function mountCollab(h: CollabHooks) {
       if (c.info && Date.now() - infoAt > 10_000) { infoAt = Date.now(); void loadInfo(); }
       return "Someone";
     },
-    myId: () => c.info?.me ?? "",
-    canComment: () => !!comments && comments.role() >= 0 && comments.role() <= 2,
+    myId: () => (c.reviewer ? `rv:${c.reviewer.me.id}` : c.info?.me ?? ""),
+    canComment: () => !!c.reviewer || (!!comments && comments.role() >= 0 && comments.role() <= 2),
+    /** Resolve or Reopen: editors any comment, commenters their own; a reviewer's comment any commenter (it marks it done for them). */
+    canResolve: (t: Thread) => !c.reviewer && (t.review ? c.canComment() : c.canEditProject() || (t.author === c.myId() && c.canComment())),
+    /** Edit and Delete of one's own words: not on review comments (the review keeps what was said). */
+    canEditOwn: (t: Thread) => !t.review && !c.reviewer,
+    /** Voice notes, 👍 and Copy Link: the project's own comments only (a review keeps plain words). */
+    inDoc: (t?: Thread) => !c.reviewer && !t?.review,
+    /** Voice notes: on the project's comments, and on reviews' too (a reviewer's page, the team's replies to reviewers). */
+    canVoice: (t?: Thread) => c.canComment() && (c.inDoc(t) || !!c.reviewer || !!t?.review),
     canEditProject: () => sync.canEdit(),
     canRestore: () => !!c.info && (c.info.role === "owner" || c.info.role === "editor"),
     previewUrl: (id: string) => projectUrl(project, { version: id }),
@@ -149,8 +179,8 @@ export async function mountCollab(h: CollabHooks) {
     restorePreviewUrl: () => projectUrl(project, { restore: h.version ?? "" }),
 
     threads(): Thread[] {
-      const out: Thread[] = [];
-      if (!cmap) return out;
+      const out: Thread[] = reviewThreads();
+      if (!cmap) return out.sort((a, b) => c.tickOf(a.anchor) - c.tickOf(b.anchor) || a.at - b.at);
       for (const id of cmap.keys()) {
         const m = cmap.get(id);
         if (!(m instanceof LoroMap)) continue;
@@ -213,7 +243,7 @@ export async function mountCollab(h: CollabHooks) {
       return c.threads().filter((t) => {
         const msgs = [t, ...t.replies];
         const show = c.filter === "resolved" ? Boolean(t.resolved) : c.filter === "mine" ? msgs.some((m) => m.author === me || m.mentions.includes(me))
-          : c.filter === "new" ? c.newIn(t).length > 0 : !t.resolved;
+          : c.filter === "new" ? c.newIn(t).length > 0 : c.filter === "reviewers" ? !!t.review && !t.resolved : !t.resolved;
         if (!show) return false;
         if (c.person && !msgs.some((m) => m.author === c.person)) return false;
         return !words || msgs.some((m) => spoken(m.body, m.voice).toLowerCase().includes(words) || c.nameOf(m.author).toLowerCase().includes(words));
@@ -234,15 +264,25 @@ export async function mountCollab(h: CollabHooks) {
     togglePanel(p: "comments" | "history") {
       c.panel = c.panel === p ? null : p;
       if (c.panel === "history") void loadVersions();
+      if (c.panel === "comments") void loadReviews();
       h.changed();
     },
     closePanel() { c.panel = null; h.changed(); },
-    openShare() { c.shareOpen = true; h.changed(); },
+    openShare(tab?: "people" | "review") { c.shareOpen = true; if (tab) c.shareTab = tab; void loadReviews(); h.changed(); },
+    setShareTab(t: "people" | "review") { c.shareTab = t; h.changed(); },
+    setReviewJob(j: { text: string; done: number; cancel: () => void } | null) { c.reviewJob = j; h.changed(); },
+    setReviewSent(s: { id: string; ids: string[] } | null) { c.reviewSent = s; h.changed(); },
     setShareOpen(open: boolean) { c.shareOpen = open; h.changed(); },
     setSignInOpen(open: boolean) { c.signInOpen = open; h.changed(); },
-    setFilter(f: "open" | "resolved" | "mine" | "new") { c.filter = f; h.changed(); },
+    setFilter(f: "open" | "resolved" | "mine" | "new" | "reviewers") { c.filter = f; h.changed(); },
     setPerson(id: string) { c.person = id; h.changed(); },
     setSearch(text: string) { c.search = text; h.changed(); },
+    reloadReviews: () => loadReviews(),
+    /** Turns one reviewer's link off or on again. */
+    async setReviewerOff(id: string, off: boolean) {
+      await api(`/v1/projects/${project}/reviewers/${id}`, { method: "PATCH", body: { off }, project });
+      await loadReviews();
+    },
     setNamedOnly(on: boolean) { c.namedOnly = on; h.changed(); },
     setEditing(key: string | null) { c.editing = key; h.changed(); },
     cancelDraft() { c.draft = null; h.changed(); },
@@ -286,6 +326,13 @@ export async function mountCollab(h: CollabHooks) {
     setCommentMode(on: boolean) {
       c.commentMode = on && c.canComment();
       h.canvasEl.style.cursor = c.commentMode ? "crosshair" : "";
+      h.changed();
+    },
+    /** A comment at this tick on the timeline (a reviewer's right-click). */
+    commentAt(tick: number) {
+      if (!c.canComment()) return;
+      c.draft = { k: "time", s: Math.round(tick), e: null, track: mixTrack() };
+      c.openThread = null; c.panel = "comments"; c.filter = "open";
       h.changed();
     },
     /** Opens a pin's thread in the panel (PUX-131). Filters that would hide it are cleared. */
@@ -344,6 +391,7 @@ export async function mountCollab(h: CollabHooks) {
     },
     /** Posts at the draft's spot; a voice note uploads first. True once posted. */
     async post(body: string, take: Take | null = null): Promise<boolean> {
+      if (c.reviewer) return !!c.draft && (!!body.trim() || !!take) && !c.sending && reviewerPost(c.draft, body.trim(), take);
       if (!c.draft || (!body.trim() && !take) || !comments || !cmap || c.sending) return false;
       const voice = take ? await sendVoice(take, "new") : null;
       if (take && !voice) return false;
@@ -370,6 +418,7 @@ export async function mountCollab(h: CollabHooks) {
       return true;
     },
     resolve(id: string) {
+      if (id.startsWith("rv:")) { void reviewDone(id); return; }
       const m = thread(id);
       if (!m) return;
       m.set("resolved", m.get("resolved") ? null : { by: c.myId(), at: Date.now() });
@@ -377,6 +426,7 @@ export async function mountCollab(h: CollabHooks) {
     },
     /** True once the reply is in; a voice note uploads first. */
     async reply(id: string, body: string, take: Take | null = null): Promise<boolean> {
+      if (id.startsWith("rv:")) return (!!body.trim() || !!take) && !c.sending && reviewReply(id, body.trim(), take);
       if ((!body.trim() && !take) || !thread(id) || c.sending) return false;
       const voice = take ? await sendVoice(take, id) : null;
       if (take && !voice) return false;
@@ -476,6 +526,115 @@ export async function mountCollab(h: CollabHooks) {
     }
   }
 
+  // ---------- Reviews ----------
+
+  const secToTick = (sec: number) => model.framesToTicks(sec * model.rate());
+  const tickToSec = (tick: number) => model.ticksToFrames(tick) / model.rate();
+  /** The reviewer page's one track, where its pins' dots go. */
+  const mixTrack = () => (c.reviewer ? model.tracks()[0]?.id ?? null : null);
+
+  function reviewThreads(): Thread[] {
+    type Row = { id: string; parent: string | null; reviewer: string | null; at: number | null; until: number | null; body: string; done: boolean; created: number; likedBy: string[]; who: string;
+      voice?: Voice | null };
+    const make = (review: { id: string; n: number }, list: Row[]): Thread[] => list.filter((x) => !x.parent).map((x) => ({
+      id: `rv:${x.id}`, author: x.who, at: x.created * 1000, body: x.body,
+      anchor: { k: "time", s: Math.round(secToTick(x.at ?? 0)), e: x.until !== null ? Math.round(secToTick(x.until)) : null, track: mixTrack() },
+      resolved: x.done ? { by: "", at: 0 } : null, editedAt: null, deleted: null, mentions: [], voice: x.voice ?? null,
+      // Reviewers' 👍, shown (not given) in the panel.
+      likes: x.likedBy.length ? { [`rv:${x.id}`]: x.likedBy.map((id) => `rv:${id}`) } : {},
+      replies: list.filter((y) => y.parent === x.id).map((y) => ({ id: y.id, author: y.who, at: y.created * 1000, body: y.body, mentions: [], voice: y.voice ?? null, deleted: null })),
+      review: { id: review.id, n: review.n, comment: x.id },
+    }));
+    if (c.reviewer) {
+      const r = c.reviewer;
+      for (const p of r.people) names.set(`rv:${p.id}`, p.id === r.me.id ? "You" : p.name);
+      return make(r, r.comments.map((x) => {
+        const who = x.reviewer ? `rv:${x.reviewer}` : `team:${x.name}`;
+        if (!x.reviewer) names.set(who, x.name);
+        return { ...x, who };
+      }));
+    }
+    return c.reviews.flatMap((rv) => {
+      for (const p of rv.reviewers) names.set(`rv:${p.id}`, p.name);
+      return make(rv, rv.comments.filter((x) => !x.internal).map((x) => {
+        const who = x.reviewer ? `rv:${x.reviewer}` : `team:${x.author ?? ""}`;
+        if (!x.reviewer) names.set(who, x.author ?? "Someone");
+        return { ...x, who };
+      }));
+    });
+  }
+
+  async function loadReviews() {
+    if (c.reviewer || h.version || !c.info || c.info.role === "viewer") return;
+    try { c.reviews = (await api(`/v1/projects/${project}/reviews`, { project, schema: reviewsReply })).reviews; h.changed(); } catch { /* keeps the last list */ }
+  }
+
+  async function refreshReview() {
+    if (!h.review) return;
+    try {
+      const r = await loadReview(h.review.token, true);
+      if ("expired" in r) { c.banner = { kind: "review", text: `This review link has ended. Ask ${r.by || "the person who sent it"} for a new one.` }; }
+      else { c.reviewer = r; h.media.useTokens(r.media.voices ?? {}, r.media.expires); }
+      h.changed();
+    } catch { /* the next poll tries again */ }
+  }
+
+  /** A reviewer's voice note, uploaded through their link (../review/data.ts); null after saying why not. */
+  async function reviewerVoice(take: Take, where: string): Promise<Voice | null> {
+    c.sending = where;
+    h.changed();
+    try {
+      const v = await uploadReviewVoice(h.review!.token, take);
+      voiceUrls.set(v.h, Promise.resolve(URL.createObjectURL(take.blob)));
+      return v;
+    } catch (e) {
+      h.toast(`Couldn't send the voice note: ${e instanceof Error ? e.message : String(e)}.`);
+      return null;
+    } finally {
+      c.sending = null;
+      h.changed();
+    }
+  }
+
+  async function reviewerPost(a: Anchor, body: string, take: Take | null): Promise<boolean> {
+    const s = c.tickOf(a), e = c.endOf(a);
+    const voice = take ? await reviewerVoice(take, "new") : null;
+    if (take && !voice) return false;
+    try {
+      // Whole song: a comment with no time.
+      await postComment(h.review!.token, { at: a.k === "song" ? null : Math.max(0, tickToSec(s)), until: e !== null && e > s ? tickToSec(e) : null, body: body.slice(0, 4000), voice });
+      c.draft = null;
+      c.newComment = null;
+      await refreshReview();
+      return true;
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 410) await refreshReview(); // the link was turned off: the banner says so
+      else h.toast(e instanceof ApiError && e.status === 429 ? "That's a lot of comments at once. Wait a minute, then send it again." : "Couldn't send the comment. Check your connection and try again.");
+      return false;
+    }
+  }
+
+  async function reviewReply(id: string, body: string, take: Take | null): Promise<boolean> {
+    const t = c.threads().find((x) => x.id === id);
+    if (!t?.review) return false;
+    const voice = !take ? null : h.review ? await reviewerVoice(take, id) : await sendVoice(take, id);
+    if (take && !voice) return false;
+    try {
+      if (h.review) { await postComment(h.review.token, { at: null, body, parent: t.review.comment, voice }); await refreshReview(); }
+      else { await api(`/v1/projects/${project}/reviews/${t.review.id}/comments`, { method: "POST", body: { parent: t.review.comment, body, voice }, project }); await loadReviews(); }
+      return true;
+    } catch { h.toast("Couldn't send the reply. Check your connection and try again."); return false; }
+  }
+
+  async function reviewDone(id: string) {
+    const t = c.threads().find((x) => x.id === id);
+    if (!t?.review || c.reviewer) return;
+    try {
+      await api(`/v1/projects/${project}/review-comments/${t.review.comment}`, { method: "PATCH", body: { done: !t.resolved }, project });
+      await loadReviews();
+    } catch { h.toast("Couldn't change that comment. Check your connection and try again."); }
+  }
+
   function thread(id: string): LoroMap | null {
     const m = cmap?.get(id);
     return m instanceof LoroMap ? m : null;
@@ -504,16 +663,40 @@ export async function mountCollab(h: CollabHooks) {
 
   // ---------- Project info, title, sign-in banner ----------
 
+  // Can't reach the api (5xx, no reply, or a 401 while still signed in, as
+  // in a database blip): say so and keep trying, never "Sign in" (2026-10-28).
+  let infoRetry = 0, infoTimer = 0;
   async function loadInfo() {
     infoAt = Date.now();
+    clearTimeout(infoTimer);
     try {
       c.info = await api(`/v1/projects/${project}`, { project, schema: projectInfoReply });
       for (const p of c.info.people) names.set(p.id, p.name);
       document.title = `${c.info.name} · Togeda`;
+      infoRetry = 0;
+      if (c.banner?.kind === "retry" || c.banner?.kind === "signin") c.banner = null;
     } catch (e) {
-      if (e instanceof ApiError && (e.status === 401 || e.status === 403)) c.banner = { kind: e.status === 401 ? "signin" : "noaccess", text: "" };
+      const status = e instanceof ApiError ? e.status : 0;
+      if (status === 403) c.banner = { kind: "noaccess", text: "" };
+      else if (status === 401 && !(await signedIn())) c.banner = { kind: "signin", text: "" };
+      else if (status === 401 || status === 0 || status >= 500) {
+        c.banner = { kind: "retry", text: "" };
+        infoTimer = window.setTimeout(() => void loadInfo(), Math.min(30_000, 2000 * 2 ** infoRetry++));
+      }
     }
     h.changed();
+  }
+
+  // ---------- A reviewer's page ----------
+
+  if (h.review) {
+    const r = h.review.data;
+    if (r.newer) c.banner = { kind: "review", text: `A newer version is here: v${r.newer.n}${r.newer.label ? ` · ${r.newer.label}` : ""}.` };
+    placeComments();
+    setInterval(() => { if (document.visibilityState === "visible") void refreshReview(); }, 20_000);
+    c.panel = "comments";
+    h.changed();
+    return c;
   }
 
   // ---------- Version preview mode ----------
@@ -531,7 +714,7 @@ export async function mountCollab(h: CollabHooks) {
     return c;
   }
 
-  void loadInfo();
+  void loadInfo().then(loadReviews);
 
   // ---------- Comments doc (CD-18) ----------
 
@@ -570,52 +753,60 @@ export async function mountCollab(h: CollabHooks) {
 
   // ---------- Placing a comment (PUX-130) ----------
 
-  // A click comments on a moment; a drag across the timeline on a range.
-  h.canvasEl.addEventListener("pointerdown", (ev) => {
-    if (!c.commentMode) return;
-    ev.stopImmediatePropagation();
-    ev.preventDefault();
-    const r = h.canvasEl.getBoundingClientRect();
-    const x0 = ev.clientX - r.left, y0 = ev.clientY - r.top;
-    const at = h.hit(x0, y0);
-    c.setCommentMode(false);
-    if (!at) return;
-    c.newComment = null;
-    const clipSpan = at.clipId ? peer.or(peer.span, model.clip(at.clipId)?.get("span"), undefined) : undefined;
-    const place = (to: number | null) => {
-      let s = Math.max(0, Math.round(to === null ? at.tick : Math.min(at.tick, to)));
-      const e = to === null ? null : Math.round(Math.max(at.tick, to));
-      if (clipSpan && at.clipId) {
-        s = Math.max(s, clipSpan.s);
-        c.draft = { k: "clip", clip: at.clipId, dt: s - clipSpan.s, dl: e !== null && e > s ? e - s : null };
-      } else c.draft = { k: "time", s, e: e !== null && e > s ? e : null, track: at.trackId };
-    };
-    place(null);
-    c.openThread = null;
-    c.panel = "comments";
-    c.filter = "open";
-    h.changed();
-    let ranging = false;
-    const move = (e: PointerEvent) => {
-      const x = e.clientX - r.left;
-      if (!ranging && Math.abs(x - x0) < 4) return; // still a click
-      ranging = true;
-      const to = h.hit(x, y0);
-      if (to) { place(to.tick); h.changed(); }
-    };
-    const up = () => { removeEventListener("pointermove", move, true); removeEventListener("pointerup", up, true); };
-    addEventListener("pointermove", move, true);
-    addEventListener("pointerup", up, true);
-  }, { capture: true });
+  placeComments();
 
-  addEventListener("keydown", (ev) => {
-    const t = ev.target as HTMLElement;
-    if (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.closest("[role=dialog]")) return;
-    if (ev.altKey && ev.code === "KeyH") { ev.preventDefault(); c.togglePanel("history"); return; }
-    // By physical key, as all the shortcuts are: C also works on a Cyrillic or Greek layout.
-    if (matches(ev, h.commentKey()) && c.canComment()) { ev.preventDefault(); c.setCommentMode(!c.commentMode); return; }
-    // Esc leaves comment mode in main.tsx's key handler, so it doesn't drop the clip selection too.
-  });
+  // A reviewer's page places comments too (it returns before the comments doc).
+  function placeComments() {
+    // A click comments on a moment; a drag across the timeline on a range.
+    h.canvasEl.addEventListener("pointerdown", (ev) => {
+      if (!c.commentMode) return;
+      ev.stopImmediatePropagation();
+      ev.preventDefault();
+      const r = h.canvasEl.getBoundingClientRect();
+      const x0 = ev.clientX - r.left, y0 = ev.clientY - r.top;
+      const at = h.hit(x0, y0);
+      c.setCommentMode(false);
+      if (!at) return;
+      c.newComment = null;
+      const clipSpan = at.clipId ? peer.or(peer.span, model.clip(at.clipId)?.get("span"), undefined) : undefined;
+      const place = (to: number | null) => {
+        let s = Math.max(0, Math.round(to === null ? at.tick : Math.min(at.tick, to)));
+        const e = to === null ? null : Math.round(Math.max(at.tick, to));
+        // A reviewer's comment is at a time in the mix: reviews keep times, not clips.
+        if (clipSpan && at.clipId && !c.reviewer) {
+          s = Math.max(s, clipSpan.s);
+          c.draft = { k: "clip", clip: at.clipId, dt: s - clipSpan.s, dl: e !== null && e > s ? e - s : null };
+        } else c.draft = { k: "time", s, e: e !== null && e > s ? e : null, track: c.reviewer ? mixTrack() : at.trackId };
+      };
+      place(null);
+      c.openThread = null;
+      c.panel = "comments";
+      c.filter = "open";
+      h.changed();
+      let ranging = false;
+      const move = (e: PointerEvent) => {
+        const x = e.clientX - r.left;
+        if (!ranging && Math.abs(x - x0) < 4) return; // still a click
+        ranging = true;
+        const to = h.hit(x, y0);
+        if (to) { place(to.tick); h.changed(); }
+      };
+      const up = () => { removeEventListener("pointermove", move, true); removeEventListener("pointerup", up, true); };
+      addEventListener("pointermove", move, true);
+      addEventListener("pointerup", up, true);
+    }, { capture: true });
+
+    addEventListener("keydown", (ev) => {
+      const t = ev.target as HTMLElement;
+      if (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.closest("[role=dialog]")) return;
+      if (ev.altKey && ev.code === "KeyH" && !c.reviewer) { ev.preventDefault(); c.togglePanel("history"); return; }
+      // By physical key, as all the shortcuts are: C also works on a Cyrillic or Greek layout.
+      if (matches(ev, h.commentKey()) && c.canComment()) { ev.preventDefault(); c.setCommentMode(!c.commentMode); return; }
+      // Esc leaves comment mode in main.tsx's key handler, so it doesn't drop the clip selection too.
+    });
+  }
+
+  setInterval(() => { if (document.visibilityState === "visible" && (c.panel === "comments" || c.shareOpen)) void loadReviews(); }, 30_000);
 
   // ---------- History (section 11) ----------
 

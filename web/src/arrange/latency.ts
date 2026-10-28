@@ -68,6 +68,11 @@ export class DropoutWatch {
     this.last = null;
     this.events = [];
   }
+  /** Takes the running total without counting what's new: dropouts while
+   *  nothing plays are silent, so they don't move the engine to Safe. */
+  skip(total: number) {
+    this.last = total;
+  }
   /** True when the window holds BACKOFF_EVENTS or more. */
   update(total: number, now: number): boolean {
     if (this.last !== null && total > this.last) {

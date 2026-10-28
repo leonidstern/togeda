@@ -10,7 +10,7 @@ import { ToggleButton } from "react-aria-components";
 import { cx } from "../../ui/kit";
 import { useApp } from "./ctx";
 
-const btn = "h-[18px] px-1.5 rounded-[1px] border-0 bg-seg text-text text-[11px] font-medium data-selected:bg-accent data-selected:text-white";
+const btn = "h-ctl-xs px-1.5 rounded-1 border-0 bg-seg text-text text-xs font-medium data-selected:bg-accent data-selected:text-white";
 
 export function MonoButton({ className }: { className?: string }) {
   const { st, act } = useApp();
@@ -60,7 +60,7 @@ export function Loudness({ className, stacked = false, short = false }: { classN
       data-info={short ? "Main's loudness while playing: integrated (since play or a click) in LUFS, true peak in dBTP (red above −1). Click to start them again. Session View's Main strip also shows short-term."
         : "Main's loudness while playing: short-term (last 3 s) and integrated (since play or a click) in LUFS, true peak in dBTP (red above −1). Click to start integrated and true peak again."}
       onClick={() => loudness(true)}
-      className={cx("border-0 bg-transparent p-0 text-left text-[10px] leading-[13px] text-text2 tabular-nums whitespace-pre [&_.over]:text-red", className)}>
+      className={cx("border-0 bg-transparent p-0 text-left text-micro leading-[13px] text-text2 tabular-nums whitespace-pre [&_.over]:text-red", className)}>
       <span ref={lufs} />{stacked ? "\n" : " · "}<span ref={tp} />
     </button>
   );

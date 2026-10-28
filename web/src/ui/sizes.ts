@@ -11,10 +11,12 @@ export const SIZE = {
   bar: px("bar", 40),
   /** The timeline ruler (sections, bar numbers, play strip) and the bars level with it. */
   ruler: px("ruler", 56),
-  /** Timeline rows: a track, one of its takes, the master. */
+  /** Timeline rows: a track, one of its takes, Main. */
   track: px("track", 64),
   take: px("take", 32),
-  master: px("master", 64),
+  main: px("main", 64),
   /** The picture track: its name, file, rate and size, start and guide audio lines. */
   picture: px("picture", 104),
+  /** The mix lane on a reviewer's page (../review/), the one track there. */
+  reviewMix: px("review-mix", 144),
 };

@@ -89,13 +89,17 @@ const colourAt = (page, f) => page.evaluate(async ([f, fps]) => {
 }, [f, FPS]);
 const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 
-// Anna adds the video: Togeda asks before uploading; Not Now uploads nothing.
+// Anna adds the video: nothing uploads, and the share sheet waits for the track's menu; Not Now uploads nothing.
 const anna = await open("anna");
 await anna.click("#demo");
 await anna.waitForFunction(() => __arrange.scene().clips.filter((c) => !c.pending).length >= 6, null, { timeout: 30000 });
 await choose(anna, () => anna.click("#add-video"), MINE);
-await anna.waitForSelector("#share-picture", { timeout: 20000 });
-ok("Add Video asks whether to share the picture", (await anna.textContent("#share-picture")).includes("Share the Picture with Collaborators?"));
+await anna.waitForFunction(() => __arrange.pic.state === "linked", null, { timeout: 20000 });
+await sleep(500);
+ok("Add Video doesn't open the share sheet", !(await anna.isVisible("#share-picture")) && !(await anna.evaluate(() => !!__arrange.model.videoCopy())));
+await anna.evaluate(() => __arrange.picEdit.openShare());
+await anna.waitForSelector("#share-picture", { timeout: 5000 });
+ok("Share Picture Copy… asks first", (await anna.textContent("#share-picture")).includes("Share the Picture with Collaborators?"));
 if (SHOTS) await anna.locator("#share-picture").screenshot({ path: `${SHOTS}/share-picture.png` });
 await anna.click("#share-later");
 await sleep(500);

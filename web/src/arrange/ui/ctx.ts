@@ -2,6 +2,7 @@
 // engine and the canvas; it builds one Ctx and bumps `ui` when the panels
 // should re-render.
 
+import type { FadesApi } from "../fadePresets";
 import { createContext, useContext } from "react";
 import type { SyncClient } from "../../sync/client";
 import type { Signal } from "../../ui/store";
@@ -23,6 +24,7 @@ import type { Session } from "../session";
 import type { PictureTrack } from "../video";
 import type { PictureEdit } from "../pictureEdit";
 import type { MidiControl } from "../midi/control";
+import type { ReviewSender } from "../../ShareDialog";
 
 export type Presence = {
   user: string; colorIdx: number; area: "arr" | "session";
@@ -32,6 +34,7 @@ export type Presence = {
   play: number | null;                       // my playhead tick while playing (PUX-44)
   slot?: [string, string] | null;            // Session View: track id, scene id under my pointer
   launch?: Record<string, string>;           // Session clips I play or am about to, by track (launches are mine, PUX-3)
+  view?: [number, number] | null;            // the ticks I see in the arrangement, for others' overviews (overview.ts)
 };
 
 /** Local state (PUX 1.1: never shared). */
@@ -39,17 +42,22 @@ export type LocalState = {
   selection: string[];                       // clip ids, or comp piece keys
   /** A range of time on some tracks (Pro Tools' Selector): ticks [s, e), track ids top to bottom. */
   range: { s: number; e: number; tracks: string[] } | null;
+  /** A range selected on one take lane, for Copy Selection to Main (Pro Tools' playlists). */
+  laneSel: { track: string; lane: string; s: number; e: number } | null;
   selectedTrack: string | null;
   armed: string | null;                      // track that records (one at a time in the MVP)
   solo: Set<string>;
   audition: { track: string; lane: string } | null;
   takeFocus: { track: string; section: string } | null;
-  folded: Set<string>;
+  /** Tracks whose take lanes are open (they start hidden). */
+  takesShown: Set<string>;
   heights: Map<string, number>;
   detailHidden: boolean;                     // Detail View folded away (Alt+D, N9)              // this browser's track heights (C5)
   loop: { on: boolean; s: number; e: number };
   stopTick: number;
   snap: string;
+  /** What the arrows move by (Pro Tools' Nudge): "grid", a note ("16"), milliseconds ("10ms") or "frame". */
+  nudge: string;
   pxPerTick: number;
   scrollTick: number;
   scrollY: number;
@@ -62,6 +70,7 @@ export type LocalState = {
   liveVol: Map<string, number>;              // fader drags: heard live, saved on release (ENG-113)
   livePan: Map<string, number>;
   dropRow: number | null;
+  trackDrop: number | null;                  // moving a track: the y of the line where it will go (headers and lanes)
   loading: boolean;                          // canvas and engine still starting
   menu: MenuState | null;                    // right-click menu
   shortcuts: boolean;                        // shortcut sheet (Cmd+/)
@@ -136,6 +145,8 @@ export type Ctx = {
   keySet: () => KeySet;
   /** The picture track: this browser's file and window (../video.ts) and the timeline side (../pictureEdit.ts). */
   picture: { track: PictureTrack; edit: PictureEdit };
+  /** The Fades dialog (Cmd+F): ../fadePresets.ts. Changes bump `ui`. */
+  fades: FadesApi;
   /** Session View (clip launcher): data and what its grid does. */
   session: {
     data: Session;
@@ -195,19 +206,23 @@ export type Ctx = {
   };
   act: {
     play(): void; stop(): void; record(): void; toggleLoop(): void; setLoop(s: number, e: number): void; toggleClock(): void;
-    setSnap(v: string): void; setTempo(bpm: number): void; setSig(n: number, d: number): void;
+    setSnap(v: string): void; setNudge(v: string): void; setTempo(bpm: number): void; setSig(n: number, d: number): void;
     warp(clip: string, on: boolean): void;
     /** Finds the clip's beats in its file and warps it to them, a marker on every bar (Live's Auto-Warp). */
     autoWarp(clip: string): void;
     warpMode(clip: string, mode: WarpMode): void; segBpm(clip: string, bpm: number): void;
     warpSet(clip: string, patch: Partial<Pick<Warp, "transpose" | "formants">>): void;
     toggleSidebar(): void; toggleFx(): void; exportDialog(): void;
-    /** Arrangement or Session View (Cmd+=). */
+    /** Can review in the Share window: a new version for these people, or more people on one sent (../../ShareDialog.tsx). */
+    sendReview: ReviewSender["send"];
+        /** Arrangement or Session View (Cmd+=). */
     setView(view: "arrange" | "session"): void;
     /** Detail View: the selected clip, the selected track (Alt+Shift+D), or Process for the clip (Alt+R). */
     setDetail(view: "clip" | "track" | "process"): void;
     locate(tick: number): void;
-    importFiles(files: File[]): void; addTrack(): void; loadDemo(): void; showProjects(): void;
+    /** A range of time (Pro Tools' Selector), with the clips it touches selected; null clears it. */
+    selectRange(range: { s: number; e: number; tracks: string[] } | null): void;
+    importFiles(files: File[]): void; addTrack(): void; loadDemo(): void;
     /** The project's name, for everyone (owners and editors). */
     renameProject(name: string): Promise<void>;
     fold(track: string): void; mute(track: string): void; solo(track: string): void; arm(track: string): void;
@@ -222,7 +237,8 @@ export type Ctx = {
     audioTo(track: string, to: string | null): void;
     audioFrom(track: string, from: string | null): void;
     pan(id: string, v: number, commit: boolean): void;
-    useTake(track: string, section: string, lane: string): void;
+    /** Copies the selection on take `lane` (or all of it) to the main track. */
+    copyToMain(track: string, lane: string): void;
     clipGain(db: number): void;
     /** Mono check and a before/after with every plug-in bypassed, both heard only by me. */
     toggleMono(): void;

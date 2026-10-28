@@ -128,7 +128,7 @@ const sa = await scene(A);
 const bass = sa.clips.find((c) => c.name === "Bass" && c.editable);
 const row = sa.rows[bass.row];
 const x = canvasBox.x + (bass.s - view.scroll) * view.ppt + 40;
-const y = canvasBox.y + view.ruler + row.y - view.scrollY + row.h / 2;
+const y = canvasBox.y + view.ruler + row.y - view.scrollY + 3 + 7; // the clip's name bar moves it (Live)
 await A.page.mouse.move(x, y);
 await A.page.mouse.down();
 await A.page.mouse.move(x + view.bar * view.ppt * 0.5, y, { steps: 6 });
@@ -142,21 +142,41 @@ await A.page.mouse.move(x + 200, y + 10);
 const cursor = await until(B, () => __arrange.scene().cursors.some((c) => c.name.toLowerCase().includes("anna")));
 ok("B sees A's live cursor", cursor);
 
-// 5. Takes: B picks a different take for the chorus, A hears it.
+// 5. Takes, as Pro Tools' playlists: B copies two bars of another take to the main track, A hears it.
 const take = await B.page.evaluate(() => {
   const m = __arrange.model;
   const t = m.tracks().find((x) => x.name === "Vocals");
   const chorus = m.sections().find((s) => s.name === "Chorus");
-  const before = m.compLane(t, chorus.key);
+  const at = chorus.start + m.ticksPerBar() / 2;
+  const before = m.compPlan(t).find((p) => at >= p.s && at < p.e).lane;
   const other = t.lanes.find((l) => l.id !== before);
-  m.chooseTake(t.id, chorus.key, other.id);
-  return { track: t.id, key: chorus.key, lane: other.id };
+  m.copyToMain(t.id, chorus.start, chorus.start + 2 * m.ticksPerBar(), other.id);
+  return { track: t.id, at, lane: other.id };
 });
-const chosen = await until(A, (t) => {
-  const m = __arrange.model;
-  return m.compLane(m.tracks().find((x) => x.id === t.track), t.key) === t.lane;
-}, take);
-ok("B chooses another chorus take, A gets it", chosen);
+const playsAt = (t) => __arrange.model.compPlan(__arrange.model.track(t.track)).find((p) => t.at >= p.s && t.at < p.e)?.lane === t.lane;
+ok("B copies two bars of another take to the main track, A gets it", await until(A, playsAt, take));
+
+// A does it by hand: Show Takes, drag a range on a take lane, Option+Shift+Up.
+const lanePick = await A.page.evaluate(() => {
+  const m = __arrange.model, t = m.tracks().find((x) => x.name === "Vocals");
+  __arrange.act.fold(t.id);
+  const verse = m.sections().find((s) => s.name === "Verse");
+  const at = verse.start + m.ticksPerBar();
+  const before = m.compPlan(t).find((p) => at >= p.s && at < p.e).lane;
+  return { track: t.id, at, lane: t.lanes.find((l) => l.id !== before).id, bar: m.ticksPerBar() };
+});
+await sleep(300);
+const laneRow = await A.page.evaluate((k) => { const r = __arrange.rows().find((x) => x.key === k); const st = __arrange.st; return { y: __arrange.rulerH + r.y - st.scrollY + r.h / 2, ppt: st.pxPerTick, scroll: st.scrollTick }; }, `${lanePick.track}/${lanePick.lane}`);
+const lx = (tick) => canvasBox.x + (tick - laneRow.scroll) * laneRow.ppt;
+await A.page.mouse.move(lx(lanePick.at - lanePick.bar / 2), canvasBox.y + laneRow.y);
+await A.page.mouse.down();
+await A.page.mouse.move(lx(lanePick.at + lanePick.bar / 2), canvasBox.y + laneRow.y, { steps: 6 });
+await A.page.mouse.up();
+const laneSel = await A.page.evaluate(() => __arrange.st.laneSel);
+ok("a drag on a take lane selects a range on that take", laneSel?.lane === lanePick.lane && laneSel.e > laneSel.s, JSON.stringify(laneSel));
+await A.page.keyboard.press("Alt+Shift+ArrowUp");
+ok("Option+Shift+Up copies it to the main track", await until(A, playsAt, lanePick));
+await A.page.evaluate((id) => __arrange.act.fold(id), lanePick.track);
 
 // 6. Audio pipeline: an imported file and a scratch take reach the other user.
 if (withMedia) {
@@ -358,6 +378,14 @@ async function exportOnce(kind) {
   const mix = await exportOnce("mix");
   const mi = wavInfo(mix.file);
   ok("mix for mastering: one stereo WAV, same length as the stems", mix.name.endsWith(" - mix.wav") && mi.channels === 2 && mi.frames === infos[0].frames, `${mix.name} ${JSON.stringify(mi)}`);
+  // A folder per export, so two tabs exporting at once keep their own files (test 2026-10-28).
+  const folders = await A.page.evaluate(async () => {
+    const d = await (await navigator.storage.getDirectory()).getDirectoryHandle("export").catch(() => null);
+    const out = [];
+    if (d) for await (const [n, h] of d.entries()) if (h.kind === "directory") out.push(n);
+    return out;
+  });
+  ok("each export has its own folder; this tab's next export replaces it", folders.length === 1, JSON.stringify(folders));
 
   // Export review design B: remembered settings, All / None, typed bars and file name.
   await A.page.click("#export");
@@ -440,6 +468,20 @@ async function exportOnce(kind) {
   await A.page.keyboard.press("Delete");
   await sleep(200);
   ok("Delete after a Track View click keeps the selected clip", await A.page.evaluate((id) => __arrange.model.clips().some((c) => c.id === id), clip));
+  // Browser keys that would leave the project (Back) or cover it, in both views (test 2026-10-28 A5).
+  const isMac = await A.page.evaluate(() => /Mac/.test(navigator.platform));
+  const keys = [["ArrowLeft", { altKey: true }], ["ArrowRight", { altKey: true }], ["KeyD", { [isMac ? "metaKey" : "ctrlKey"]: true }], ["KeyJ", { [isMac ? "metaKey" : "ctrlKey"]: true }]];
+  for (const view of ["arrange", "session"]) {
+    await A.page.click(`#view-${view}`);
+    await A.page.click("#canvas, body", { position: { x: 5, y: 5 } }).catch(() => {});
+    const taken = await A.page.evaluate((keys) => keys.map(([code, mods]) => {
+      const e = new KeyboardEvent("keydown", { code, key: code.replace("Key", "").toLowerCase(), ...mods, bubbles: true, cancelable: true });
+      document.body.dispatchEvent(e);
+      return e.defaultPrevented;
+    }), keys);
+    ok(`${view}: Alt+Left/Right, Cmd/Ctrl+D and +J stay in Togeda`, taken.every(Boolean), JSON.stringify(taken));
+  }
+  await A.page.click("#view-arrange");
 }
 
 if (SHOTS) {

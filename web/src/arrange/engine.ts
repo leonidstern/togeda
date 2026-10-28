@@ -140,6 +140,10 @@ export class Engine {
   mode: LatencyMode = savedMode();
   deviceRate: number | null = null;
   private watch = new DropoutWatch();
+  /** Dropouts of the contexts a mode change replaced: the Audio menu counts the whole session. */
+  private pastDropouts = 0;
+  /** When Togeda last moved to Safe by itself (ms since the epoch), for the Audio menu. */
+  backedOff: number | null = null;
   private switching = false;
   private listeners = new Set<() => void>();
   /** Called after a mode change and when the device rate is known. */
@@ -155,7 +159,8 @@ export class Engine {
       deviceRate: this.deviceRate,
       baseMs: c ? (c.baseLatency ?? 0) * 1000 : null,
       outputMs: c ? (c.outputLatency ?? 0) * 1000 : null,
-      dropouts: c ? dropouts(c) : null,
+      dropouts: c && dropouts(c) !== null ? this.pastDropouts + dropouts(c)! : null,
+      backedOff: this.backedOff,
     };
   }
 
@@ -172,6 +177,7 @@ export class Engine {
     const m = this.mod, old = this.ctx;
     if (!m || !old) { this.changed(); return; }
     this.switching = true;
+    this.pastDropouts += dropouts(old) ?? 0;
     try {
       const ctx = createContext(mode);
       void ctx.resume(); // now, while a click may still count as the gesture (Safari)
@@ -190,14 +196,18 @@ export class Engine {
 
   /**
    * Call about once a second. At Low, BACKOFF_EVENTS dropouts within
-   * BACKOFF_WINDOW_MS move to Safe; returns true when it did. hold: true
-   * while a take is recording, so the switch waits for the take to end.
+   * BACKOFF_WINDOW_MS while playing move to Safe; returns true when it did.
+   * hold: true while a take is recording, so the switch waits for the take to
+   * end. Dropouts while stopped are silent (a page or Togeda Bridge starting
+   * up, a busy tab) and don't count.
    */
   checkDropouts(hold: boolean): boolean {
     const c = this.ctx;
     const n = c && c.state === "running" ? dropouts(c) : null;
     if (n === null || this.mode !== "low" || this.switching) return false;
+    if (!this.playing()) { this.watch.skip(n); return false; }
     if (!this.watch.update(n, performance.now()) || hold) return false;
+    this.backedOff = Date.now();
     void this.setMode("safe");
     return true;
   }
@@ -453,6 +463,7 @@ export class Engine {
       head: boolean; tail: boolean; pre: number; after: number };
     const pieces: Part[] = [];
     const push = (ti: number, c: (typeof clips)[number], s: number, e: number) => {
+      if (c.mute) return; // Clip Mute: on the timeline, not heard or exported
       const start = model.ticksToFrames(s);
       const w = isWarped(c) ? this.warps.play(media, c, bpm, live ? (k) => this.source(media, k) >= 0 : undefined) : null;
       const key = w?.key ?? c.blob, played = w?.at ?? same;
@@ -521,7 +532,8 @@ export class Engine {
         continue;
       }
       // Equal power, but equal gain across a cut in one recording, where both sides are the same sound and would add up louder.
-      const shape = a.c.blob === b.c.blob && a.c.ch === b.c.ch && Math.abs(a.fo + a.len - b.fo) <= 2 ? "lin" : "eqp";
+      // The Fades dialog can set the link (Clip.xs).
+      const shape = b.c.xs ?? (a.c.blob === b.c.blob && a.c.ch === b.c.ch && Math.abs(a.fo + a.len - b.fo) <= 2 ? "lin" : "eqp");
       b.a -= pre; b.len += pre; b.fo -= pre;
       b.f[0] = pre + post; b.f[2] = shape; b.x |= 1;
       a.len += post; a.f[1] = pre + post; a.f[3] = shape; a.x |= 2;

@@ -150,6 +150,7 @@ add_library(daw_bridge_core STATIC
   src/core/Server.cpp
   src/core/TestHost.cpp
   src/core/Scan.cpp
+  src/core/Panel.cpp
   src/core/Update.cpp
   src/core/Util.cpp)
 target_include_directories(daw_bridge_core PUBLIC src/core)
@@ -166,6 +167,8 @@ target_compile_definitions(daw_bridge_core PUBLIC DAW_BRIDGE_VERSION="${PROJECT_
 
 add_executable(update-test tests/update-test.cpp)
 target_link_libraries(update-test PRIVATE daw_bridge_core)
+add_executable(panel-test tests/panel-test.cpp)
+target_link_libraries(panel-test PRIVATE daw_bridge_core)
 if(WIN32)
   target_link_libraries(daw_bridge_core PUBLIC ws2_32 ole32 avrt)  # avrt: MMCSS for chain threads (core/Realtime.cpp)
 elseif(APPLE)
@@ -211,7 +214,7 @@ if(APPLE)
   set_source_files_properties(src/mac/AppIcon.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
   add_executable(DawBridge MACOSX_BUNDLE src/mac/App.mm src/mac/AuHost.mm src/mac/Vst3Editor.mm src/mac/ClapEditor.mm
     src/mac/MidiMac.mm src/mac/AppIcon.icns)
-  target_link_libraries(DawBridge PRIVATE daw_bridge_core ${MAC_FRAMEWORKS} "-framework CoreMIDI")
+  target_link_libraries(DawBridge PRIVATE daw_bridge_core ${MAC_FRAMEWORKS} "-framework CoreMIDI" "-framework ServiceManagement")
   target_compile_options(DawBridge PRIVATE -fobjc-arc)
   set_target_properties(DawBridge PROPERTIES
     OUTPUT_NAME "Togeda Bridge"
@@ -248,7 +251,7 @@ elseif(WIN32)
   target_link_libraries(daw-bridge-headless PRIVATE ${WIN_LIBS})
 
   add_executable(TogedaBridge WIN32 src/win/App.cpp src/win/Updater.cpp src/win/MidiWin.cpp ${WIN_SOURCES})
-  target_link_libraries(TogedaBridge PRIVATE daw_bridge_core ${WIN_LIBS} winhttp winmm)
+  target_link_libraries(TogedaBridge PRIVATE daw_bridge_core ${WIN_LIBS} winhttp winmm dwmapi)
   set_target_properties(TogedaBridge PROPERTIES OUTPUT_NAME "Togeda Bridge")
   if(MSVC)  # the manifest comes from TogedaBridge.rc
     target_link_options(daw-bridge-headless PRIVATE /MANIFEST:NO)

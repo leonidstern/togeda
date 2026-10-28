@@ -3,7 +3,10 @@
 //! people only; admins read it (waitlist.rs).
 //!
 //! - `POST /v1/feedback {body, project}`: at most 20 a day per person.
-//! - `GET /v1/feedback`: the newest 500, with who sent them (admins).
+//! - `GET /v1/feedback`: the newest 500, with who sent them and when an
+//!   admin marked them done (admins).
+//! - `POST /v1/feedback/done {id, done}`: mark an item done, or not done
+//!   again (admins; Leo 2026-10-28, "complete feedback as tasks").
 
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
@@ -67,10 +70,19 @@ pub async fn create(
 
 pub async fn list(State(state): State<AppState>, headers: HeaderMap) -> Result<Json<Value>> {
     admin(&state, &headers).await?;
-    type Row = (i64, i64, String, String, String, Option<String>);
+    type Row = (
+        i64,
+        i64,
+        String,
+        String,
+        String,
+        Option<String>,
+        Option<i64>,
+    );
     let rows: Vec<Row> = sqlx::query_as(
         "select f.id, (extract(epoch from f.created_at) * 1000)::bigint, f.body,
-                coalesce(nullif(u.name, ''), split_part(u.email, '@', 1), ''), coalesce(u.email, ''), p.name
+                coalesce(nullif(u.name, ''), split_part(u.email, '@', 1), ''), coalesce(u.email, ''), p.name,
+                (extract(epoch from f.done_at) * 1000)::bigint
          from feedback f left join users u on u.id = f.\"user\" left join projects p on p.id = f.project
          order by f.created_at desc limit 500",
     )
@@ -78,9 +90,38 @@ pub async fn list(State(state): State<AppState>, headers: HeaderMap) -> Result<J
     .await?;
     let feedback: Vec<Value> = rows
         .into_iter()
-        .map(|(id, at, body, name, email, project)| {
-            json!({ "id": id, "at": at, "body": body, "name": name, "email": email, "project": project })
+        .map(|(id, at, body, name, email, project, done_at)| {
+            json!({ "id": id, "at": at, "body": body, "name": name, "email": email, "project": project, "doneAt": done_at })
         })
         .collect();
     Ok(Json(json!({ "feedback": feedback })))
+}
+
+#[derive(Deserialize)]
+pub struct Done {
+    id: i64,
+    done: bool,
+}
+
+pub async fn done(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<Done>,
+) -> Result<StatusCode> {
+    let me = admin(&state, &headers).await?;
+    let changed = sqlx::query(
+        "update feedback set done_at = case when $2 then coalesce(done_at, now()) end,
+                done_by = case when $2 then coalesce(done_by, $3::uuid) end
+         where id = $1",
+    )
+    .bind(req.id)
+    .bind(req.done)
+    .bind(&me)
+    .execute(state.db()?)
+    .await?
+    .rows_affected();
+    if changed == 0 {
+        return Err(ApiError(StatusCode::NOT_FOUND, "no such feedback"));
+    }
+    Ok(StatusCode::NO_CONTENT)
 }

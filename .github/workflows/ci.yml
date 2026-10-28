@@ -118,6 +118,9 @@ jobs:
       - name: Session View data (scenes, slots, two people in one slot)
         run: node scripts/session-test.mjs
         working-directory: web
+      - name: Chrome's "Apps on device" permission and finding Togeda Bridge
+        run: node scripts/local-access-test.mjs
+        working-directory: web
       - name: Launching Session clips (boundaries, loops, stops, arrangement cuts)
         run: node scripts/launcher-test.mjs
         working-directory: web
@@ -252,12 +255,17 @@ jobs:
           RELAY_BIN=../services/target/debug/relay \
           DATABASE_URL=postgres://postgres:postgres@localhost:5432/postgres \
           node scripts/inserts-e2e.mjs http://localhost:4173/
+          # Plug-in collections: keys 1-5 and 0, right-click, every format, the list, rename, Add plug-in order;
+          # starts and kills its own relay on :8086.
+          RELAY_BIN=../services/target/debug/relay \
+          DATABASE_URL=postgres://postgres:postgres@localhost:5432/postgres \
+          node scripts/collections-e2e.mjs http://localhost:4173/
           # Automation lanes: play and export, pointer edits, Touch, Latch, Write to Selection;
           # starts and kills its own relay on :8099.
           RELAY_BIN=../services/target/debug/relay \
           DATABASE_URL=postgres://postgres:postgres@localhost:5432/postgres \
           node scripts/automation-e2e.mjs http://localhost:4173/
-          # Waitlist and feedback: the form, the gate on new projects, the admins' page and
+          # Waitlist and feedback: Google-only home, the gate on new projects, the admins' page and
           # Send Feedback; starts and kills its own api on :8091 (waitlist on).
           API_BIN=../services/target/debug/api \
           DATABASE_URL=postgres://postgres:postgres@localhost:5432/postgres \

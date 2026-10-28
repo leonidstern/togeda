@@ -6,20 +6,23 @@
 // Design: https://claude.ai/artifact/Cbx4bVXe1CdE556RwaRtdR
 // Dev: arrange.html?dev_user=anna (relay without SUPABASE_URL).
 // Sharing, comments and versions: ./collab.ts. ?version=<id> opens an
-// earlier version read-only.
+// earlier version read-only. A reviewer's link (/r/<token>) opens this page
+// in review mode (REVIEW, ../review/): only the picture and the printed mix,
+// comments with pins (reviewers only comment, no approvals).
 
 import "../theme.css";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { api, devUser as savedDevUser, homeUrl, projectFromUrl, rememberProject } from "../account";
 import { openProject, openSnapshot } from "../sync/client";
-import { PEOPLE, TRACK } from "../palette";
+import { C, PEOPLE, TRACK } from "../palette";
 import { signal } from "../ui/store";
 import { mountCollab, type Collab } from "./collab";
 import { SIZE } from "../ui/sizes";
 import { ArrangeCanvas, RULER_H, type DrawClip, type Hit, type Row, type Scene, type View } from "./canvas";
+import { Overview, type OverviewData } from "./overview";
 import { Engine, dbToGain, type LocalPlayState } from "./engine";
-import { render as renderExport, sweepExportFiles, type ExportContext, type ExportOptions } from "./export";
+import { render as renderExport, sweepExportFiles, type ExportContext, type ExportOptions, type ExportPicture } from "./export";
 import { loadFxState, storeFxState } from "./fxstates";
 import { importDawproject, type ImportReport } from "./dawproject/apply";
 import { dragEnded, dragging, dragStarted, fileDrag } from "./drags";
@@ -28,14 +31,18 @@ import { MediaPipeline } from "../media";
 import { ScratchRecorder } from "../media/recorder";
 import { RECORDING } from "./features";
 import { HIGH_LATENCY_MS } from "./latency";
-import { autoValueAt, gainLineDb, isWarped, MAX_RETURNS, Model, PPQ, SEND_OFF_DB, bendOf, sendKey, type AutoTarget, type Clip, type Fades, type Span, type Track, type Warp, type WarpMode } from "./model";
+import { autoValueAt, DEFAULT_FADE_FRAMES, gainLineDb, isWarped, MAX_RETURNS, Model, PPQ, SEND_OFF_DB, bendOf, sendKey, type AutoTarget, type Clip, type Fades, type Span, type Track, type Warp, type WarpMode } from "./model";
 import { AutoRecorder, targetName } from "./automation";
 import { createAutoEdit } from "./autoEdit";
 import { bpmFromAcidFile, guessTempo, LOOP_SECONDS } from "./tempo";
 import { MAX_MARKERS, WarpMap } from "./warpmap";
 import { fadesOf } from "./ui/ClipEditor";
+import { INSERT_LINE } from "./ui/Inserts";
+import { units } from "./ui/TrackView";
 import { BridgeClient } from "./bridge/client";
 import { commitProblem, commitTrack } from "./commit";
+import { consolidate, reverseClips } from "./clipTools";
+import { accountPresets, localPresets, savePresets, type FadesApi, type FadeSettings } from "./fadePresets";
 import { versionLabel } from "./process";
 import { chains } from "./prints";
 import { createPluginPanel } from "./bridge/panel";
@@ -43,6 +50,7 @@ import { catalog } from "./bridge/catalog";
 import { App } from "./ui/App";
 import { ALT, isMac, keyLabel, matches, RIGHT_CLICK, type Command } from "./keys";
 import { accountKeySet, commentKey, type KeySet, localKeySet, saveKeySet } from "./keySet";
+import { loadAccountCollections } from "./collections";
 import type { Ctx, LocalState, MenuEntry, Presence } from "./ui/ctx";
 import { fmtBars, meterPct } from "./values";
 import { info } from "./info";
@@ -54,14 +62,25 @@ import { Session } from "./session";
 import { savedMixerHeight, sessionActions, sessionKey, showPeaks, showLaunches } from "./sessionActions";
 import { Launcher } from "./launcher";
 import { PictureTrack } from "./video";
+import { framesToTc, rateLabel } from "./timecode";
+import { readSource, type MovSource } from "./movwrite";
+import { probeShare } from "./mp4share";
+import { readPcm, soundTracks } from "./mov";
 import { spoken } from "./voice";
 import { createPictureEdit } from "./pictureEdit";
 import { MidiControl } from "./midi/control";
+import { fmtTime, REVIEW, reviewTitle } from "../review/data";
+import { buildReviewDoc, reviewInfo } from "../review/doc";
+import { reviewCreatedReply, reviewersAddedReply } from "../replies";
+import type { FromWorker, ReviewMix } from "./video-worker";
+import type { ReviewSender } from "../ShareDialog";
+import { decodeMix } from "../review/mix";
 
 const params = new URLSearchParams(location.search);
 const devUser = savedDevUser();
-if (!projectFromUrl() && !devUser) location.replace(homeUrl());
-const project = projectFromUrl() ?? "00000000-0000-4000-8000-00000000da00"; // db/seeds/dev.sql
+if (!REVIEW && !projectFromUrl() && !devUser) location.replace(homeUrl());
+// A review has no project here: its own id names this page's storage (the picture's copy).
+const project = REVIEW?.data.id ?? projectFromUrl() ?? "00000000-0000-4000-8000-00000000da00"; // db/seeds/dev.sql
 registerServiceWorker();
 watchForUpdates();
 // Recorded and imported audio stays on this computer: ask the browser to keep it (first click, as Firefox asks the person).
@@ -76,7 +95,9 @@ const relayUrl = params.get("relay") ?? (import.meta.env.VITE_RELAY_URL as strin
 const apiUrl = (import.meta.env.VITE_API_URL as string | undefined) ?? "http://localhost:8081";
 const mediaUrl = (import.meta.env.VITE_MEDIA_URL as string | undefined) ?? "http://localhost:8787";
 
-const { track: TRACK_H, take: LANE_H, master: MASTER_H, picture: PICTURE_H } = SIZE; // ../ui/sizes.ts, the same as the headers
+const { track: TRACK_H, take: LANE_H, main: MASTER_H, picture: PICTURE_H } = SIZE; // ../ui/sizes.ts, the same as the headers
+/** The mix lane on a reviewer's page: the main thing on it, so a tall waveform. */
+const REVIEW_TRACK_H = SIZE.reviewMix;
 
 const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector(s) as T;
 
@@ -86,7 +107,11 @@ const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySele
 const VIEW_KEY = `daw.view.${project}`;
 const savedView = (() => { try { return JSON.parse(localStorage.getItem(VIEW_KEY) ?? "null")?.view === "session" ? "session" as const : "arrange" as const; } catch { return "arrange" as const; } })();
 const initial: Omit<Presence, "colorIdx" | "user"> = { area: savedView === "session" ? "session" : "arr", cursor: null, sel: [], drag: null, play: null, slot: null };
-const sync = version
+// The review's mix, at 48 kHz: the clip is this long and the decoded mix is cut to it.
+const reviewFrames = REVIEW ? Math.round(REVIEW.data.duration * 48000) : 0;
+const sync = REVIEW
+  ? await openSnapshot<Presence>(project, null, (d) => buildReviewDoc(d, REVIEW!.data, reviewFrames), initial, reviewTitle(REVIEW.data))
+  : version
   ? await openSnapshot<Presence>(project, devUser, new Uint8Array(await api(`/v1/projects/${project}/versions/${version}/snapshot`, { project, raw: true })), initial)
   : await openProject<Presence>({ project, relayUrl, devUser }, initial);
 const { doc, me } = sync;
@@ -99,6 +124,12 @@ const launcher = new Launcher();
 const pipe = new MediaPipeline({ api: apiUrl, media: mediaUrl, project, rate: 48000, auth: () => sync.auth() });
 sync.onBlob((json) => pipe.onBlobFrame(json));
 const media = new Media(pipe);
+if (REVIEW) {
+  const r = REVIEW.data;
+  pipe.useTokens({ ...r.media.voices, [r.mix]: r.media.mix, ...(r.picture && r.media.picture ? { [r.picture]: r.media.picture } : {}) }, r.media.expires);
+  const b = atob(r.peaks), peaks = Float32Array.from(b, (c) => c.charCodeAt(0) / 255);
+  media.hold(r.mix, peaks, reviewFrames / Math.max(1, peaks.length));
+}
 const engine = new Engine();
 // Plug-in tracks through Togeda Bridge (bridge/ in the repo).
 const bridge = new BridgeClient();
@@ -108,17 +139,19 @@ const bridge = new BridgeClient();
 const st: LocalState = {
   selection: [],
   range: null,
+  laneSel: null,
   selectedTrack: null,
   armed: null,
   solo: new Set<string>(),
   audition: null,
   takeFocus: null,
-  folded: new Set<string>(),
+  takesShown: new Set<string>(), // take lanes start hidden, as Pro Tools' Playlists view and Live's take lanes
   heights: new Map<string, number>(),
   detailHidden: (() => { try { return localStorage.getItem("daw.detailHidden") === "1"; } catch { return false; } })(),
   loop: { on: false, s: 0, e: 0 },
   stopTick: 0,
   snap: "16",
+  nudge: "grid",
   pxPerTick: 48 / (PPQ * 4),           // 48 px per 4/4 bar
   scrollTick: 0,
   scrollY: 0,
@@ -131,6 +164,7 @@ const st: LocalState = {
   liveVol: new Map<string, number>(),
   livePan: new Map<string, number>(),
   dropRow: null,
+  trackDrop: null,
   loading: true,
   menu: null,
   shortcuts: false,
@@ -148,6 +182,13 @@ const st: LocalState = {
   autoMode: new Map(),
   autoSel: null,
 };
+if (REVIEW) {
+  // Review mode: the timeline alone, its clock as the sender chose (Leo 2026-10-28).
+  st.sidebar = false;
+  st.detailHidden = true;
+  st.clock = REVIEW.data.times === "bars" ? "bars" : "time";
+  st.view = "arrange";
+}
 /** The bridge link a track plays through: none while every plug-in is bypassed (only I hear that). */
 const linkFor = (id: string) => (st.bypass ? -1 : bridge.linkOf(id));
 // Automation (./automation.ts, ./autoEdit.ts): Touch and Latch return to the line over 100 ms, values at least 10 ms apart.
@@ -173,13 +214,17 @@ pic.notify = (t) => toast(t);
 pic.onChange = () => invalidate();
 pic.onThumb = () => invalidate(false);
 pic.media = pipe;
+if (REVIEW && pic.mode === "dock") pic.setMode("float"); // a reviewer's page has no Detail View to dock in
 const picEdit = createPictureEdit({
   model, pic, user: () => sync.user, nameOf: (u) => (u === sync.user ? "You" : collab?.nameOf(u) ?? u), canEdit: () => canEdit(), invalidate: (m) => invalidate(m), toast: (t) => toast(t),
   playhead: () => playheadTick(), locate: (t) => locate(t), pxPerTick: () => st.pxPerTick,
   selected: () => selectedClips().map((c) => ({ id: c.id, name: c.name, s: c.span.s })),
-  moveClips: (moves) => {
+  moveClips: (moves, spot) => {
     const all = model.clips();
-    select(model.placeClips(moves.flatMap((m) => { const c = all.find((x) => x.id === m.id); return c ? [{ id: c.id, span: { ...c.span, s: Math.max(0, m.s) } }] : []; })));
+    const place = () => model.placeClips(moves.flatMap((m) => { const c = all.find((x) => x.id === m.id); return c ? [{ id: c.id, span: { ...c.span, s: Math.max(0, m.s) } }] : []; }));
+    if (!spot) { select(place()); return; }
+    sync.undo.groupStart();
+    try { const ids = place(); model.setSpotted(ids); select(ids); } finally { sync.undo.groupEnd(); }
   },
   undoGroup: (fn) => { sync.undo.groupStart(); try { fn(); } finally { sync.undo.groupEnd(); } },
   importGuide: (f, tick) => importGuide(f, tick),
@@ -189,12 +234,15 @@ let size = { w: 800, h: 400 };
 let rows: Row[] = [];
 let scene: Scene;
 let fileGhost: { row: number; s: number; e: number } | null = null;
+/** Live's insert marker: where a click on the tracks landed, as a thin line on that row (Leo 2026-10-28). */
+let mark: { tick: number; row: string } | null = null;
 let drag: null | {
   kind: "clips"; mode: "move" | "left" | "right"; x0: number; y0: number; row0: number; tick0: number; copy: boolean;
   orig: Map<string, Span>; preview: Map<string, Span>; moved: boolean; primary: string;
 } | {
   kind: "loop"; tick0: number; moved: boolean; loop0: LocalState["loop"];
   at: number; move?: number; // where the press was (a click locates there); move: grabbed inside the loop, ticks from its start
+  held?: number; // a new loop: when the press began, as it only draws after loopHold (a slip while clicking isn't a loop)
 } | {
   kind: "zoom"; x0: number; y0: number; tick: number; px0: number; scroll0: number; moved: boolean; // the bar numbers (Live)
 } | {
@@ -203,13 +251,14 @@ let drag: null | {
   kind: "range"; tick0: number; row0: number; x0: number; y0: number; moved: boolean; free: boolean; // Pro Tools' Selector
   onClip: boolean; // pressed in a clip's top half
 } | {
-  kind: "comp"; track: string; lane: string; tick0: number; s: number; e: number; moved: boolean; // swipe over a take
-  prev: Map<string, string | null>; // section → its choice before the swipe, for Esc
+  kind: "comp"; track: string; lane: string; tick0: number; free: boolean; moved: boolean; // a range on a take (Pro Tools' playlists)
 } | {
   kind: "height"; id: string | null; h0: number; y0: number; last: number; // a track's bottom edge (Alt: every track)
 } | {
   kind: "fade"; clip: string; which: "in" | "out"; fades: Fades; moved: boolean; // a fade handle on a clip
   bend?: { y0: number; b0: number }; // its curve's diamond: up or down bends it (Live)
+} | {
+  kind: "repeat"; root: string; min: number; end: number; moved: boolean; // a clip's loop corner (Logic's loop pointer)
 } = null;
 /** The fade being dragged, drawn before it is written. */
 let fadeDraft: { clip: string; fades: Fades } | null = null;
@@ -224,8 +273,11 @@ const toastListeners = new Set<(text: string) => void>();
 const myColor = () => PEOPLE[sync.colorIdx() % PEOPLE.length];
 const others = () => Object.entries(sync.presence.getAllStates()).filter(([k, v]) => k !== me && v) as [string, Presence][];
 const trackColor = (t: { color: number }) => TRACK[((t.color % 12) + 12) % 12];
+/** A clip's color on the timeline: grey when muted (Pro Tools), its own color, else its track's. */
+const clipLook = (c: Clip, t: { color: number }) => (c.mute ? MUTED_CLIP : c.color !== undefined ? TRACK[c.color] : trackColor(t));
+const MUTED_CLIP = "#7a7a80";
 const canEdit = () => sync.canEdit();
-const projectName = () => collab?.info?.name ?? "Project";
+const projectName = () => REVIEW?.data.project ?? collab?.info?.name ?? "Project";
 const rec = { on: false, saving: false, track: "", from: null as string | null, tick0: 0 };
 const commands: Command[] = []; // filled under "Commands" below; the panels read it
 let keySet: KeySet = localKeySet(); // Pro Tools or Live keys (LIVE_KEYS below); the panels read it from the first paint
@@ -261,6 +313,50 @@ const midi = new MidiControl({
   playingClip: (track) => launcher.state(track, engine.position()).playing,
 });
 midi.onChange = () => ui.bump();
+// The Fades dialog's state, here as the page's first render asks for it (applyFades and the rest are with the commands).
+let fadesOpen = false;
+let lastFades: FadeSettings | null = null;
+let fadePresets = localPresets();
+void accountPresets().then((p) => { if (p) { fadePresets = p; ui.bump(); } }).catch(() => {});
+/** The clips and edits the dialog works on: the range's, else the selected clips. */
+function fadeTargets() {
+  const r = st.range;
+  return { r, clips: (r ? rangeClips(r) : selectedClips()).filter((c) => !c.lane && !!c.blob), edits: editsHere() };
+}
+function openFades() {
+  if (!canEdit()) return;
+  const { clips } = fadeTargets();
+  if (!clips.length) { toast("Select clips, or a range of time, to fade."); return; }
+  fadesOpen = true;
+  ui.bump();
+}
+const fadesApi: FadesApi = {
+  info() {
+    if (!fadesOpen) return null;
+    const { r, clips, edits: ed } = fadeTargets();
+    if (!clips.length) return null;
+    const c = clips[0], f = fadesOf(c, media.get(c.blob!)?.frames), ms = (fr: number) => Math.round((fr / model.rate() / model.warpSpeed(c)) * 1000);
+    const start: FadeSettings = lastFades ?? {
+      fin: { on: !ed.length, ms: c.fades && f[0] > DEFAULT_FADE_FRAMES ? ms(f[0]) : XFADE_MS, shape: c.fades ? f[2] : "lin" },
+      fout: { on: !ed.length, ms: c.fades && f[1] > DEFAULT_FADE_FRAMES ? ms(f[1]) : XFADE_MS, shape: c.fades ? f[3] : "lin" },
+      xf: { on: ed.length > 0, ms: XFADE_MS, place: "before", link: "auto" },
+    };
+    return { clips: clips.length, edits: ed.length, range: !!r, start };
+  },
+  close() { fadesOpen = false; ui.bump(); },
+  apply(v) {
+    const text = applyFades(v);
+    if (text.ok) { lastFades = v; fadesOpen = false; toast(text.text); ui.bump(); }
+    return text;
+  },
+  presets: () => fadePresets,
+  savePreset(name, v) {
+    fadePresets = [...fadePresets.filter((p) => p.name !== name), { name: name.trim().slice(0, 40), v }];
+    savePresets(fadePresets);
+    ui.bump();
+  },
+  deletePreset(name) { fadePresets = fadePresets.filter((p) => p.name !== name); savePresets(fadePresets); ui.bump(); },
+};
 const ctx: Ctx = {
   ui, model, sync, media, bridge, fxPanel, st, rec, midi,
   collab: () => collab,
@@ -280,6 +376,7 @@ const ctx: Ctx = {
   commands,
   keySet: () => keySet,
   picture: { track: pic, edit: picEdit },
+  fades: fadesApi,
   session: sessionActions({
     model, data: sessionData, sync, media, st, canEdit, toast,
     invalidate: () => invalidate(),
@@ -320,6 +417,7 @@ const ctx: Ctx = {
     setLoop(s, e) { if (e > s) { st.loop = { on: true, s: Math.max(0, s), e }; applyLoop(); ui.bump(); } },
     toggleClock() { st.clock = st.clock === "bars" ? "time" : "bars"; invalidate(false); },
     setSnap(v) { st.snap = v; ui.bump(); },
+    setNudge(v) { st.nudge = v; ui.bump(); },
     setTempo,
     warp: setWarpOn,
     autoWarp: (id) => void autoWarpSong(id),
@@ -328,7 +426,6 @@ const ctx: Ctx = {
     warpSet: setWarpParts,
     setSig(n, d) { if (canEdit() && (n !== model.sig()[0] || d !== model.sig()[1])) model.setSig(n, d); else ui.bump(); },
     toggleSidebar() { st.sidebar = !st.sidebar; ui.bump(); },
-    showProjects() { st.sidebar = true; ui.bump(); dispatchEvent(new Event("daw:show-projects")); },
     async renameProject(name: string) {
       const n = name.trim(), info = collab?.info;
       if (!n || !info || n === info.name) return;
@@ -337,6 +434,7 @@ const ctx: Ctx = {
         info.name = n;
         document.title = `${n} · Togeda`;
         bridge.sync(model, project, n);
+        window.dispatchEvent(new Event("togeda:projects")); // the Projects list in the browser shows the new name
         ui.bump();
       } catch {
         toast("Couldn't rename the project. Check your connection and try again.");
@@ -345,13 +443,15 @@ const ctx: Ctx = {
     setView,
     setDetail(view) { st.fx = view === "track"; st.process = view === "process"; showDetail(true); }, // "process": Clip View, picker open
     locate: (tick) => locate(tick),
+    selectRange(r) { st.range = r && r.e > r.s ? r : null; if (st.range) { st.selection = rangeClips(st.range).map((c) => c.id); st.fxSel = []; } sync.setPresence({ sel: st.selection }); invalidate(); },
     toggleFx() { st.fx = !st.fx; st.process = false; showDetail(true); },
     exportDialog,
+    sendReview: (o) => sendReview(o),
     importFiles(files) { void importAt(files, null, 0); },
     addTrack() { if (canEdit()) model.addTrack(`Audio ${model.tracks().length + 1}`); },
     loadDemo,
     trackHeight: setTrackHeight,
-    fold(id) { st.folded.has(id) ? st.folded.delete(id) : st.folded.add(id); invalidate(); },
+    fold(id) { st.takesShown.has(id) ? st.takesShown.delete(id) : st.takesShown.add(id); invalidate(); },
     mute: toggleMute,
     solo: toggleSolo,
     arm(id) { if (!rec.on) { setArmed(st.armed === id ? null : id); invalidate(); } },
@@ -383,7 +483,7 @@ const ctx: Ctx = {
     },
     audioFrom(track, from) { if (canEdit() && from !== track) model.setAudioFrom(track, from); },
     pan: setPan,
-    useTake(track, sec, lane) { if (canEdit()) model.chooseTake(track, sec, lane); },
+    copyToMain(track, lane) { copyToMain(track, lane); },
     toggleMono() { st.mono = !st.mono; engine.setMono(st.mono); ui.bump(); },
     toggleBypass() { st.bypass = !st.bypass; dirtyEngine = true; invalidate(false); ui.bump(); },
     toggleAuto() { st.autoShow = !st.autoShow; if (!st.autoShow) st.autoSel = null; invalidate(); },
@@ -416,12 +516,59 @@ const canvasEl = $<HTMLCanvasElement>("#canvas");
 const timeline = $("#timeline");
 let canvas!: ArrangeCanvas; // set once CanvasKit has loaded (end of this file)
 
+// ---------- Song overview (./overview.ts) ----------
+
+const OVERVIEW_KEY = "daw.overview";
+let overviewOn = (() => { try { return localStorage.getItem(OVERVIEW_KEY) !== "0"; } catch { return true; } })();
+const overview = new Overview($<HTMLCanvasElement>("#overview"), { setView: setViewRange, fit: fitSong });
+$("#overview-row").hidden = !overviewOn || !!REVIEW;
+function toggleOverview() {
+  overviewOn = !overviewOn;
+  try { localStorage.setItem(OVERVIEW_KEY, overviewOn ? "1" : "0"); } catch { /* private window */ }
+  $("#overview-row").hidden = !overviewOn || !!REVIEW;
+  invalidate(false);
+}
+/** Shows ticks s to e across the timeline (the overview's box). */
+function setViewRange(s: number, e: number) {
+  st.pxPerTick = clampZoom(size.w / Math.max(PPQ / 4, e - s));
+  st.scrollTick = Math.max(0, s);
+  if (engine.playing()) followPaused = true; // as a scroll: Follow waits until the playhead is back in view
+  invalidate(false);
+}
+function overviewData(ph: number): OverviewData {
+  const bar = model.ticksPerBar();
+  const view: [number, number] = [st.scrollTick, st.scrollTick + size.w / st.pxPerTick];
+  const songEnd = Math.max(model.songEndTick(), 16 * bar);
+  const others_ = others().flatMap(([, p]) => p.view && p.area === "arr" ? [{ name: p.user, color: PEOPLE[p.colorIdx % PEOPLE.length], view: p.view }] : []);
+  // The song and a little after it, and whatever anyone is looking at past it.
+  const total = Math.max(songEnd + 4 * bar, view[1], ...others_.map((o) => o.view[1]));
+  const byRow = new Map<number, [number, number][]>();
+  for (const c of scene.clips) if (!c.dim) (byRow.get(c.row) ?? byRow.set(c.row, []).get(c.row)!).push([c.s, c.e]);
+  const tracks = scene.rows.flatMap((r, i) => r.kind === "track" ? [{ color: r.color, clips: byRow.get(i) ?? [] }] : []);
+  return {
+    total, tracks, view, playhead: ph, others: others_,
+    sections: model.sections().map((x) => [x.start, Number.isFinite(x.end) ? x.end : songEnd] as [number, number]),
+    loop: st.loop.e > st.loop.s ? st.loop : null,
+    pins: (collab?.threads() ?? []).filter((t) => !t.resolved && t.anchor.k !== "song").map((t) => collab!.tickOf(t.anchor)),
+  };
+}
+// What I'm looking at, for collaborators' overviews: sent when it settles.
+let viewSent = "", viewTimer = 0;
+function sendView() {
+  const v: [number, number] = [Math.round(st.scrollTick), Math.round(st.scrollTick + size.w / st.pxPerTick)];
+  const k = v.join(",");
+  if (k === viewSent || viewTimer) return;
+  viewTimer = window.setTimeout(() => { viewTimer = 0; viewSent = k; sync.setPresence({ view: [Math.round(st.scrollTick), Math.round(st.scrollTick + size.w / st.pxPerTick)] }); }, 200);
+}
+
 // ---------- Time and values ----------
 
 function snapTicks(): number {
   if (st.snap === "off") return 0;
   if (st.snap === "frame") return model.video() ? model.framesToTicks(model.rate() / model.videoRate().fps) : PPQ / 4;
   if (st.snap === "bar") return model.ticksPerBar();
+  // Triplets ("8t"): three in the time of two (Leo's pick 6, 2026-10-28).
+  if (st.snap.endsWith("t")) return ((PPQ * 4) / Number(st.snap.slice(0, -1))) * (2 / 3);
   return (PPQ * 4) / Number(st.snap);
 }
 function snap(t: number, free = false): number {
@@ -436,6 +583,8 @@ function snap(t: number, free = false): number {
   return Math.max(0, free || !g ? Math.round(t) : Math.round(t / g) * g);
 }
 function fmtPos(t: number): string {
+  // A review sent with the picture's timecode reads in timecode (the sender's choice).
+  if (REVIEW?.data.times === "timecode" && st.clock === "time") return fmtTime(REVIEW.data, model.ticksToFrames(t) / model.rate());
   if (st.clock === "time") {
     const s = (t / PPQ) * (60 / model.bpm());
     return `${Math.floor(s / 60)}:${(s % 60).toFixed(2).padStart(5, "0")}`;
@@ -467,10 +616,10 @@ function buildScene(): Scene {
   const rowOf = new Map<string, number>();
   for (const t of tracks) {
     rowOf.set(t.id, rows.length);
-    const h = st.heights.get(t.id) ?? TRACK_H;
+    const h = st.heights.get(t.id) ?? autoHeight(t.id);
     rows.push({ key: t.id, kind: "track", trackId: t.id, y, h, color: trackColor(t) });
     y += h;
-    if (t.lanes.length && !st.folded.has(t.id)) {
+    if (t.lanes.length && st.takesShown.has(t.id)) {
       for (const l of t.lanes) {
         rowOf.set(`${t.id}/${l.id}`, rows.length);
         rows.push({ key: `${t.id}/${l.id}`, kind: "lane", trackId: t.id, laneId: l.id, y, h: LANE_H, color: trackColor(t) });
@@ -479,14 +628,17 @@ function buildScene(): Scene {
     }
     y = autoEdit.addRows(rows, y, t.id, trackColor(t));
   }
-  const mh = st.heights.get("master") ?? MASTER_H; // Main's header can be made taller for its inserts too
-  rows.push({ key: "master", kind: "master", trackId: "master", y, h: mh, color: "#e5e5e7" });
-  autoEdit.addRows(rows, y + mh, "master", "#e5e5e7");
+  if (!REVIEW) { // a review has no Main to show: the mix is the whole song
+    const mh = st.heights.get("master") ?? autoHeight("master"); // Main's header can be made taller for its inserts too
+    rows.push({ key: "master", kind: "master", trackId: "master", y, h: mh, color: C.text });
+    autoEdit.addRows(rows, y + mh, "master", C.text);
+  }
 
   const trackById = new Map(tracks.map((t) => [t.id, t]));
   const out: DrawClip[] = [];
   const preview = drag?.kind === "clips" ? drag.preview : null;
-  const ring = (key: string) => (mine.has(key) ? myColor() : theirs.has(key) ? PEOPLE[theirs.get(key)!.colorIdx % 12] : null);
+  // Mine show as Live's light blue (DrawClip.sel), not a border; others' selections keep a ring in their color.
+  const ring = (key: string) => (mine.has(key) ? null : theirs.has(key) ? PEOPLE[theirs.get(key)!.colorIdx % 12] : null);
   const tag = (key: string) => {
     const p = theirs.get(key);
     return p && !mine.has(key) ? { text: p.user, color: PEOPLE[p.colorIdx % 12] } : null;
@@ -502,27 +654,33 @@ function buildScene(): Scene {
       warped: map ? { at: (t: number) => map.frame(map.beat(frameAtS) + t / PPQ), sig: map.sig() } : undefined };
   };
   const usedBy = new Map<string, { s: number; e: number; label: string }[]>();
+  const sliver = model.framesToTicks(model.rate() / 10); // no tag for a sliver (F4)
   for (const t of tracks) {
     for (const p of model.compPieces(t, clips)) {
       const lane = t.lanes.find((l) => l.id === p.clip.lane)!;
       const key = `${p.clip.id}@${p.section.key}`;
+      // One "Used" tag per stretch of the take that plays, however many copies or sections it spans.
       const list = usedBy.get(p.clip.id) ?? [];
-      if (p.e - p.s > model.framesToTicks(model.rate() / 10)) list.push({ s: p.s, e: p.e, label: p.section.name }); // no tag for a sliver (F4)
+      const last = list.at(-1);
+      if (last && p.s <= last.e) last.e = Math.max(last.e, p.e);
+      else list.push({ s: p.s, e: p.e, label: "Used" });
       usedBy.set(p.clip.id, list);
       out.push({
         key, clipId: p.clip.id, row: rowOf.get(t.id)!, s: p.s, e: p.e,
-        name: `${p.section.key === "all" ? "" : `${p.section.name} · `}${lane.name}${lane.by ? ` · ${lane.by}` : ""}`,
-        color: trackColor(t), muted: t.mute || launcher.overridden(t.id), pending: missing(p.clip.blob),
-        wave: wave(p.clip, p.s), ring: ring(key), tag: null, editable: false,
+        name: `${lane.name}${lane.by ? ` · ${lane.by}` : ""}`,
+        color: clipLook(p.clip, t), muted: t.mute || launcher.overridden(t.id) || !!p.clip.mute, pending: missing(p.clip.blob),
+        wave: wave(p.clip, p.s), ring: ring(key), sel: mine.has(key), tag: null, editable: false,
       });
     }
   }
   // Crossfades as they play: the clip after the edit draws none of its own fade-in there, the one before none of its fade-out.
   const xfades = model.crossfades(clips, audioAfter);
   const xin = new Set(xfades.map((x) => x.b.id)), xout = new Set(xfades.map((x) => x.a.id));
+  const looping = drag?.kind === "repeat" ? drag : null;
   for (const c0 of clips) {
     const t = trackById.get(c0.span.t);
     if (!t) continue; // CD-37: unknown or deleted track
+    if (looping && c0.lg === looping.root) continue; // drawn below as they'll be
     const span = preview?.get(c0.id) ?? c0.span;
     const c = { ...c0, span };
     const row = c.lane ? rowOf.get(`${t.id}/${c.lane}`) : rowOf.get(span.t);
@@ -531,11 +689,22 @@ function buildScene(): Scene {
     const fades = fadeDraft?.clip === c.id ? fadeDraft.fades : c.blob ? fadesOf(c, media.get(c.blob)?.frames) : null;
     out.push({
       // A processed clip says which version plays, in full (ui/ProcessView.tsx).
-      key: c.id, clipId: c.id, row, s, e, name: c.pv?.on ? `${c.name} (${versionLabel(c.pv)})` : c.name, color: trackColor(trackById.get(span.t) ?? t), muted: t.mute || launcher.overridden(t.id),
-      pending: missing(c.blob), wave: wave(c, s), ring: ring(c.id), tag: tag(c.id),
-      dim: !!c.lane, highlights: c.lane ? usedBy.get(c.id) ?? [] : undefined, editable: true, top: !!preview?.has(c.id),
+      key: c.id, clipId: c.id, row, s, e, name: `${c.mute ? "Muted · " : ""}${c.pv?.on ? `${c.name} (${versionLabel(c.pv)})` : c.name}`,
+      color: clipLook(c, trackById.get(span.t) ?? t), muted: t.mute || launcher.overridden(t.id) || !!c.mute,
+      pending: missing(c.blob), loading: loadingOf(c.blob), wave: wave(c, s), ring: ring(c.id), sel: mine.has(c.id), tag: tag(c.id),
+      dim: !!c.lane, highlights: c.lane ? (usedBy.get(c.id) ?? []).filter((h) => h.e - h.s > sliver) : undefined, editable: true, top: !!preview?.has(c.id), loop: !c.lane && canEdit() && !!c.blob,
       fade: fades && !c.lane ? { fin: model.srcToTicks(c, fades[0]), fout: model.srcToTicks(c, fades[1], span.o + span.n - fades[1]), inShape: fades[2], outShape: fades[3],
         handles: canEdit() && (hoverClip === c.id || mine.has(c.id) || fadeDraft?.clip === c.id), xin: xin.has(c.id), xout: xout.has(c.id) } : undefined,
+    });
+  }
+
+  const root = looping && clips.find((c) => c.id === looping.root);
+  if (looping && root) {
+    const t = trackById.get(root.span.t), row = rowOf.get(root.span.t);
+    if (t && row !== undefined) model.repeatSpans(root, looping.end).forEach(({ s, n }, i) => {
+      const c = { ...root, span: { ...root.span, s, n } };
+      out.push({ key: `${root.id}~${i}`, clipId: root.id, row, s, e: s + model.lengthTicks(c), name: root.name, color: clipLook(root, t),
+        muted: t.mute || !!root.mute, pending: missing(root.blob), wave: wave(c, s), ring: null, tag: null, editable: false, top: true });
     });
   }
 
@@ -555,16 +724,17 @@ function buildScene(): Scene {
     }
     if (typeof p.play === "number") playheads.push({ tick: p.play, color, initial: (p.user[0] ?? "?").toUpperCase() });
   }
-  if (fileGhost) ghosts.push({ ...fileGhost, color: myColor() });
+  if (fileGhost) ghosts.push({ ...fileGhost, color: C.accent }); // drop marks are the app's blue (Leo 2026-10-28)
   return {
     rows, clips: out, ticksPerBeat: (PPQ * 4) / model.sig()[1], ticksPerBar: model.ticksPerBar(), bpm: model.bpm(),
     markers: model.markers(), loop: st.loop, playhead: playheadTick(), others: playheads, cursors, ghosts,
-    accent: myColor(), dropRow: st.dropRow, selectedRow: rows.find((r) => r.kind !== "lane" && r.trackId === st.selectedTrack)?.key ?? null, guide: dragGuide(out),
+    accent: C.accent, dropRow: st.dropRow, trackDrop: st.trackDrop, selectedRow: rows.find((r) => r.kind !== "lane" && r.trackId === st.selectedTrack)?.key ?? null, guide: dragGuide(out),
     recording: rec.on && rowOf.has(rec.track) ? { row: rowOf.get(rec.track)!, s: rec.tick0 } : null,
     auto: autoEdit.draw(rows),
     picture: picEdit.draw(rows), rulerTc: picEdit.rulerTc(),
     xfades: xfades.flatMap((x) => { const row = rowOf.get(x.b.span.t); return row === undefined ? [] : [{ row, s: x.s, e: x.e, lin: x.lin }]; }),
-    range: st.range ? { s: st.range.s, e: st.range.e, rows: rows.flatMap((r, i) => (r.kind === "track" && st.range!.tracks.includes(r.trackId) ? [i] : [])) } : null,
+    range: st.range ? { s: st.range.s, e: st.range.e, rows: rows.flatMap((r, i) => (r.kind === "track" && st.range!.tracks.includes(r.trackId) ? [i] : [])) }
+      : st.laneSel ? { s: st.laneSel.s, e: st.laneSel.e, rows: rows.flatMap((r, i) => (r.key === `${st.laneSel!.track}/${st.laneSel!.lane}` ? [i] : [])) } : null,
   };
 }
 
@@ -608,6 +778,13 @@ function personColor(name: string): string {
 }
 
 const missing = (blob: string | null) => !!blob && !media.get(blob) && !media.wave(blob);
+/** A clip whose audio isn't in this browser yet: how far its download is, for the timeline (Leo's pick A, 2026-10-28). */
+function loadingOf(blob: string | null): DrawClip["loading"] {
+  if (!blob || media.get(blob)) return undefined;
+  const s = media.state(blob), done = media.downloading(blob) ?? null;
+  if (s?.state === "waiting") return { done: null, text: s.holderName ? `Waiting for audio from ${s.holderName}` : "Waiting for audio" };
+  return { done, text: done === null ? "Loading" : `Loading ${Math.round(done * 100)}%` };
+}
 /** The clip badge text (CD-86, PUX-52). */
 function audioState(blob: string | null): string {
   if (!blob) return "None";
@@ -682,6 +859,9 @@ function frame() {
     if (performance.now() - lastPresencePlay > 200) { lastPresencePlay = performance.now(); sync.setPresence({ play: Math.round(ph) }); }
   }
   if (st.view !== "session") canvas.draw(scene, view()); // hidden behind the Session View (test rerun P1)
+  placeMark();
+  if (st.view !== "session" && overviewOn && !REVIEW) overview.draw(overviewData(ph));
+  if (!REVIEW) sendView();
   collab?.frame(view());
   $("#position").textContent = fmtPos(ph);
   syncPicture(playing, ph);
@@ -690,6 +870,20 @@ function frame() {
   $("#header-rows").style.transform = `translateY(${-st.scrollY}px)`;
   if (playing || drag) invalidate(false);
   else if (metersActive && !meterLoop) { meterLoop = true; requestAnimationFrame(meterFrame); }
+}
+
+/** The insert line is a DOM line over the canvas, so its soft pulse costs no canvas redraws. */
+function placeMark() {
+  const el = $("#insert-mark");
+  const r = mark && st.view !== "session" ? rows.find((x) => x.key === mark!.row) : null;
+  const x = r ? Math.round((mark!.tick - st.scrollTick) * st.pxPerTick) : -1;
+  const top = r ? Math.max(RULER_H, RULER_H + r.y - st.scrollY) : 0, bottom = r ? Math.min(size.h, RULER_H + r.y + r.h - 1 - st.scrollY) : 0;
+  const show = !!r && x >= 0 && x < size.w && bottom > top;
+  el.hidden = !show;
+  // On a lit clip (light blue) the line is dark, as the grid lines there are.
+  const ri = r ? rows.indexOf(r) : -1;
+  el.classList.toggle("lit", show && scene.clips.some((c) => c.row === ri && c.sel && mark!.tick >= c.s && mark!.tick < c.e));
+  if (show) { el.style.transform = `translate(${x}px, ${top}px)`; el.style.height = `${bottom - top}px`; }
 }
 
 /** The picture follows what is heard: the engine's position less the output latency. */
@@ -702,10 +896,15 @@ function syncPicture(playing: boolean, ph: number) {
   for (const el of document.querySelectorAll<HTMLElement>("[data-picture-tc]")) el.textContent = tc;
   const pop = pic.popupTc();
   if (pop) pop.textContent = tc;
+  // Before or after the picture: the windows are black (./video.ts), with this line in the middle.
+  const outside = pic.outsideText(), popOut = pic.popupOutside();
+  for (const el of [...document.querySelectorAll<HTMLElement>("[data-picture-outside]"), ...(popOut ? [popOut] : [])]) if (el.textContent !== outside) el.textContent = outside;
   for (const el of document.querySelectorAll<HTMLElement>("[data-picture-sync]")) {
     const state = pic.state !== "linked" ? "none" : off > 1 ? "off" : "in";
-    if (el.dataset.state !== state || (state === "off" && el.dataset.frames !== String(off))) {
+    // Also when the playhead leaves or comes back to the picture, which keeps the state "in".
+    if (el.dataset.state !== state || el.dataset.outside !== String(pic.outside) || (state === "off" && el.dataset.frames !== String(off))) {
       el.dataset.state = state;
+      el.dataset.outside = String(pic.outside);
       el.dataset.frames = String(off);
       el.textContent = state === "off" ? `Out of Sync by ${off} Frames` : state === "in" ? (pic.outside === "before" ? "Before the Picture" : pic.outside === "after" ? "After the Picture" : "In Sync") : "Not Linked";
     }
@@ -802,7 +1001,7 @@ let neededAudio = new Set<string>();
 let arrived = false;
 let demoQueued = false;                  // Load Demo Song pressed before the project opened
 sync.onChange(() => {
-  if (arrived || version || !sync.joined() || !model.masterId()) return;
+  if (arrived || version || REVIEW || !sync.joined() || !model.masterId()) return;
   arrived = true;
   rememberProject(project);
   if (demoQueued) loadDemo();
@@ -835,6 +1034,8 @@ const importReason = (error: string) =>
   : /2 GB/.test(error) ? "it's over 2 GB, the largest file Togeda takes. Split it into shorter files"
   : error;
 media.onImportFailed((name, error) => toast(`Couldn't add ${name}: ${importReason(error)}`));
+// A download moved on: the clips on that file fill a little more.
+media.onProgress(() => { scene = buildScene(); invalidate(false); });
 media.onReady((hash) => {
   if (pendingPreview?.hash === hash && media.get(hash)) {
     const p = pendingPreview;
@@ -945,11 +1146,28 @@ function recordSource(trackId: string): string | null {
 // header's or the timeline's line under a track (Option/Alt for every track),
 // or Taller/Shorter Tracks. A double-click on the line resets it.
 const TRACK_MIN_H = 36, TRACK_MAX_H = 200;
+/** How long a press on the play strip is held before dragging draws a new loop (Leo 2026-10-28: no loops from misclicks). */
+let loopHold = 300;
 const HEIGHTS_KEY = `daw.heights.${project}`;
+/**
+ * A track's height until someone sets one: tall enough for all its inserts and the + under them
+ * (Leo 2026-10-28, instead of "N more in Track View"), never below the default. Main's too.
+ */
+function autoHeight(id: string): number {
+  const base = id === "master" ? MASTER_H : id === "picture" ? PICTURE_H : REVIEW ? REVIEW_TRACK_H : TRACK_H;
+  const t = id === "picture" || REVIEW ? null : id === "master" ? model.masterTrack() : model.track(id);
+  if (!t) return base;
+  const route = id === "master" ? undefined : model.routes().get(id);
+  const tail = (route?.to ? 1 : 0) + (route?.problem === "loop" ? 1 : 0) + (RECORDING && t.input && t.input !== t.id ? 1 : 0);
+  const lines = units(t).length + (canEdit() ? 1 : 0) + tail;
+  // insertLines (ui/Inserts.tsx) backwards: the name line, then a line each; Main has its loudness line too.
+  return Math.max(base, (id === "master" ? 35 : 22) + INSERT_LINE * lines);
+}
 function setTrackHeight(id: string | null, h: number, commit: boolean) {
   const v = Math.round(Math.max(TRACK_MIN_H, Math.min(TRACK_MAX_H, h)));
   for (const t of id ? [id] : model.tracks().map((x) => x.id)) {
-    if (v === (t === "master" ? MASTER_H : t === "picture" ? PICTURE_H : TRACK_H)) st.heights.delete(t); else st.heights.set(t, v);
+    // Back at the default (a double-click on the edge) or the inserts' own height: sized by its inserts again.
+    if (v === (t === "master" ? MASTER_H : t === "picture" ? PICTURE_H : TRACK_H) || v === autoHeight(t)) st.heights.delete(t); else st.heights.set(t, v);
   }
   invalidate();
   if (commit) saveHeights();
@@ -973,7 +1191,7 @@ function showDetail(on: boolean) {
 }
 function saveHeights() { try { localStorage.setItem(HEIGHTS_KEY, JSON.stringify([...st.heights])); } catch { /* private window */ } }
 function zoomTracks(f: number) {
-  for (const t of model.tracks()) setTrackHeight(t.id, (st.heights.get(t.id) ?? TRACK_H) * f, false);
+  for (const t of model.tracks()) setTrackHeight(t.id, (st.heights.get(t.id) ?? autoHeight(t.id)) * f, false);
   saveHeights();
 }
 try { for (const [k, v] of JSON.parse(localStorage.getItem(HEIGHTS_KEY) ?? "[]")) st.heights.set(k, v); } catch { /* private window */ }
@@ -989,8 +1207,8 @@ try { st.armed = localStorage.getItem(ARMED_KEY); } catch { /* private window */
 // Where you were (Leo 2026-10-27: a reload puts you back): view, playhead, loop,
 // selection and panels, this browser's per project. Saved as the page goes away.
 function saveView() {
-  const { view, scrollTick, pxPerTick, scrollY, stopTick, loop, selection, selectedTrack, fx, sidebar, snap, clock } = st;
-  try { localStorage.setItem(VIEW_KEY, JSON.stringify({ view, scrollTick, pxPerTick, scrollY, stopTick, loop, selection, selectedTrack, fx, sidebar, snap, clock })); } catch { /* private window */ }
+  const { view, scrollTick, pxPerTick, scrollY, stopTick, loop, selection, selectedTrack, fx, sidebar, snap, nudge, clock } = st;
+  try { localStorage.setItem(VIEW_KEY, JSON.stringify({ view, scrollTick, pxPerTick, scrollY, stopTick, loop, selection, selectedTrack, fx, sidebar, snap, nudge, clock })); } catch { /* private window */ }
 }
 addEventListener("pagehide", saveView);
 document.addEventListener("visibilitychange", () => { if (document.hidden) saveView(); });
@@ -1007,6 +1225,7 @@ try {
     if (typeof v.selectedTrack === "string") st.selectedTrack = v.selectedTrack;
     for (const k of ["fx", "sidebar"] as const) if (typeof v[k] === "boolean") st[k] = v[k];
     if (typeof v.snap === "string") st.snap = v.snap;
+    if (typeof v.nudge === "string") st.nudge = v.nudge;
     if (v.clock === "bars" || v.clock === "time") st.clock = v.clock;
   }
 } catch { /* private window or an old value */ }
@@ -1069,9 +1288,7 @@ async function stopRecording() {
     model.addClip({ track: t.id, tick, blob: take.meta.hash, frames: info.frames - offset, offset, name: info.name, lane }, false);
     // The newest take plays wherever it was recorded.
     const end = tick + model.framesToTicks(info.frames - offset);
-    // Not where it only overlaps by the latency correction: a take punched in at bar 5 isn't "used in" the bar before (F4).
-    const min = model.framesToTicks(model.rate() / 10);
-    for (const sec of model.sections()) if (Math.min(end, sec.end) - Math.max(tick, sec.start) > min) model.chooseTake(t.id, sec.key, lane, false);
+    model.copyToMain(t.id, tick, end, lane, false);
     doc.commit();
     toast(`Saved Take ${n} on ${t.name}`);
   } catch (e) {
@@ -1104,10 +1321,21 @@ function setTempo(v: number) {
 /** Undo and redo say what they changed (N4): a step can be far from view. */
 function undoRedo(what: "Undo" | "Redo") {
   const before = editSnapshot();
+  const locked = model.videoLocked(), picture = pictureState();
+  // With nothing left, say so: the last step's message must not stay up as if it ran again (Mac test 2026-10-28).
+  if (!(what === "Undo" ? sync.undo.canUndo() : sync.undo.canRedo())) { toast(`Nothing to ${what.toLowerCase()}`); return; }
   if (what === "Undo") sync.undo.undo(); else sync.undo.redo();
+  // Lock holds the picture for everyone: a step that would move or change it is put back.
+  if (locked && model.videoLocked() && pictureState() !== picture) {
+    if (what === "Undo") sync.undo.redo(); else sync.undo.undo();
+    toast(`The picture is locked, so ${what} waits until it's unlocked. Press Lock in the picture track's header to unlock it.`);
+    return;
+  }
   const said = describeEdit(before, editSnapshot());
   if (said) toast(`${what}: ${said}`);
 }
+/** What Lock holds: the picture, where it starts and its frame rate. */
+const pictureState = () => JSON.stringify([model.video()?.id ?? null, model.videoAt(), model.videoRate()]);
 function editSnapshot() {
   return {
     tracks: new Map(model.allTracks().map((t) => [t.id, JSON.stringify(t)])),
@@ -1198,7 +1426,8 @@ canvasEl.addEventListener("pointerdown", (ev) => {
     const edge = loopEdge(x), L = st.loop;
     const inside = L.e > L.s && h.tick > L.s && h.tick < L.e;
     const tick0 = edge === "s" ? L.e : edge === "e" ? L.s : snap(h.tick);
-    drag = { kind: "loop", tick0, at: snap(h.tick), moved: false, loop0: { ...L }, move: !edge && inside ? h.tick - L.s : undefined };
+    drag = { kind: "loop", tick0, at: snap(h.tick), moved: false, loop0: { ...L }, move: !edge && inside ? h.tick - L.s : undefined,
+      held: !edge && !inside ? performance.now() : undefined };
     canvasEl.setPointerCapture(ev.pointerId);
     dragStarted(cancelDrag);
     return;
@@ -1212,6 +1441,16 @@ canvasEl.addEventListener("pointerdown", (ev) => {
   if (st.autoSel) autoEdit.clearSel();
   if (row?.kind === "picture") { locate(snap(h.tick)); return; } // a click on the filmstrip shows that frame
   if (row && row.kind !== "master") st.selectedTrack = row.trackId;
+  if (row?.kind === "lane" && row.laneId) {
+    // A take lane selects a range on that take, anywhere, for Copy Selection to Main (Pro Tools' playlists, Leo 2026-10-28).
+    select([]);
+    focusSection(row.trackId, h.tick);
+    drag = { kind: "comp", track: row.trackId, lane: row.laneId, tick0: h.tick, free: ev.shiftKey, moved: false };
+    canvasEl.setPointerCapture(ev.pointerId);
+    dragStarted(cancelDrag);
+    invalidate();
+    return;
+  }
   if (!h.clip) {
     // Empty space: a click places the playhead, a drag selects a range of time on the tracks it covers (Pro Tools).
     select([]);
@@ -1250,23 +1489,29 @@ canvasEl.addEventListener("pointerdown", (ev) => {
   }
   st.fx = false; // as in Live: a clip shows the Clip View
   st.range = null;
+  mark = null;
   sync.setPresence({ sel: st.selection });
   invalidate();
   if (h.part === "select") {
-    // The top half of a clip selects time, as Pro Tools' Smart Tool; the bottom half moves the clip.
+    // Below the title bar a clip selects time, as in Live; the title bar moves it.
     drag = { kind: "range", tick0: h.tick, row0: h.row!, x0: x, y0: y, moved: false, free: ev.shiftKey, onClip: true };
     canvasEl.setPointerCapture(ev.pointerId);
     dragStarted(cancelDrag);
     return;
   }
   if (!clip.editable || !canEdit()) return;
-  if (row?.kind === "lane" && row.laneId && h.part === "body") {
-    // A take lane comps: dragging across a take uses it in each section it
-    // sweeps, as Logic's swipe comping; moving it would put it out of time (B6).
-    drag = { kind: "comp", track: row.trackId, lane: row.laneId, tick0: h.tick, s: clip.s, e: clip.e, moved: false, prev: new Map() };
-    canvasEl.setPointerCapture(ev.pointerId);
-    dragStarted(cancelDrag);
-    return;
+  if (h.part === "loop") {
+    // The loop corner repeats the clip end to end, as Logic's loop pointer. On a repeat it carries on the clip it repeats.
+    const all = model.clips(), c = all.find((x) => x.id === clip.clipId);
+    const root = c?.lg ? all.find((x) => x.id === c.lg) ?? c : c;
+    if (root?.blob) {
+      const group = all.filter((x) => x.lg === root.id);
+      const min = root.span.s + model.lengthTicks(root);
+      drag = { kind: "repeat", root: root.id, min, end: Math.max(min, ...group.map((x) => x.span.s + model.lengthTicks(x))), moved: false };
+      canvasEl.setPointerCapture(ev.pointerId);
+      dragStarted(cancelDrag);
+      return;
+    }
   }
   const all = model.clips();
   const orig = new Map<string, Span>();
@@ -1279,10 +1524,35 @@ canvasEl.addEventListener("pointerdown", (ev) => {
 });
 canvasEl.addEventListener("mousedown", (ev) => { if (ev.button === 1) ev.preventDefault(); }); // no autoscroll
 
-/** Plays take `lane` in the section at `tick`. */
-function useTakeAt(trackId: string, lane: string, tick: number) {
-  const sec = model.sections().find((s) => tick >= s.start && tick < s.end);
-  if (sec && canEdit()) model.chooseTake(trackId, sec.key, lane);
+/** Selects the take under `tick` on a lane, whole (Pro Tools: a double-click selects the clip). */
+function selectTakeAt(trackId: string, lane: string, tick: number) {
+  const c = model.clips().find((x) => x.span.t === trackId && x.lane === lane && tick >= x.span.s && tick < x.span.s + model.lengthTicks(x));
+  if (!c) return;
+  select([]);
+  st.laneSel = { track: trackId, lane, s: c.span.s, e: c.span.s + model.lengthTicks(c) };
+  invalidate();
+}
+/**
+ * Pro Tools' Copy Selection to Target Playlist (Option+Shift+Up): the
+ * selection on a take lane plays on the main track from now on. With no
+ * selection on that lane, the whole take is copied.
+ */
+function copyToMain(trackId?: string, lane?: string) {
+  if (!canEdit()) return;
+  const sel = st.laneSel && (!lane || (st.laneSel.track === trackId && st.laneSel.lane === lane)) ? st.laneSel : null;
+  const tr = sel?.track ?? trackId, ln = sel?.lane ?? lane;
+  const t = tr ? model.track(tr) : undefined, l = t?.lanes.find((x) => x.id === ln);
+  if (!t || !l) { toast("Select a range on a take first"); return; }
+  let s = sel?.s, e = sel?.e;
+  if (s === undefined || e === undefined) {
+    const mine = model.clips().filter((c) => c.span.t === t.id && c.lane === l.id);
+    if (!mine.length) return;
+    s = Math.min(...mine.map((c) => c.span.s));
+    e = Math.max(...mine.map((c) => c.span.s + model.lengthTicks(c)));
+  }
+  model.copyToMain(t.id, s, e, l.id);
+  toast(`${l.name} copied to ${t.name}`);
+  invalidate();
 }
 
 function focusSection(trackId: string, tick: number) {
@@ -1290,6 +1560,7 @@ function focusSection(trackId: string, tick: number) {
   if (sec) st.takeFocus = { track: trackId, section: sec.key };
 }
 
+let hoverRepeat = false;
 let hoverEdge = false, hoverHeight = false, hoverCurve = false, hoverLoop = false, hoverSelect = false;
 let hoverRuler: "zoom" | "play" | null = null;
 // Live's ruler cursors: a magnifier over the bar numbers, a speaker over the play strip.
@@ -1297,6 +1568,8 @@ const svgCursor = (body: string, x: number, y: number, fallback: string) =>
   `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' width='20' height='20'>${body}</svg>`)}") ${x} ${y}, ${fallback}`;
 const ZOOM_CURSOR = svgCursor("<g fill='none' stroke-linecap='round'><circle cx='8' cy='8' r='5.5' stroke='black' stroke-width='3.5'/><path d='M12 12l5 5' stroke='black' stroke-width='4'/><circle cx='8' cy='8' r='5.5' stroke='white' stroke-width='1.6'/><path d='M12 12l5 5' stroke='white' stroke-width='2'/></g>", 8, 8, "zoom-in");
 const PLAY_CURSOR = svgCursor("<g stroke='black' stroke-width='1.2' stroke-linejoin='round'><path d='M3 8h3l5-4v12l-5-4H3z' fill='white'/><path d='M13.5 6.5a5 5 0 0 1 0 7' fill='none' stroke='white' stroke-width='1.6' stroke-linecap='round'/></g>", 4, 10, "pointer");
+// Logic's loop pointer cursor: a circular arrow.
+const LOOP_CURSOR = svgCursor("<g fill='none' stroke-linecap='round'><path d='M14.5 6.5A6 6 0 1 0 15 12' stroke='black' stroke-width='3.5'/><path d='M14.5 6.5A6 6 0 1 0 15 12' stroke='white' stroke-width='1.6'/><path d='M15 2.5v4.5h-4.5' stroke='black' stroke-width='3.5'/><path d='M15 2.5v4.5h-4.5' stroke='white' stroke-width='1.6'/></g>", 10, 10, "e-resize");
 /** The track whose bottom edge is under the pointer, as in Live the line between tracks resizes the one above. */
 function heightEdge(y: number): Row | null {
   if (y < RULER_H) return null;
@@ -1311,7 +1584,7 @@ function loopEdge(x: number): "s" | "e" | null {
   return Math.abs(x - px(L.s)) <= 7 ? "s" : Math.abs(x - px(L.e)) <= 7 ? "e" : null;
 }
 function setCursor() {
-  canvasEl.style.cursor = drag?.kind === "pan" ? "grabbing" : space ? "grab" : collab?.commentMode ? "crosshair" : drag?.kind === "height" || hoverHeight ? "ns-resize" : hoverEdge ? "ew-resize" : drag?.kind === "loop" && drag.move !== undefined ? "grabbing" : hoverLoop ? "grab" : drag?.kind === "zoom" || (!drag && hoverRuler === "zoom") ? ZOOM_CURSOR : !drag && hoverRuler === "play" ? PLAY_CURSOR : hoverCurve ? "pointer" : drag?.kind === "range" || (!drag && hoverSelect) ? "text" : "default";
+  canvasEl.style.cursor = drag?.kind === "pan" ? "grabbing" : space ? "grab" : collab?.commentMode ? "crosshair" : drag?.kind === "height" || hoverHeight ? "ns-resize" : hoverEdge ? "ew-resize" : drag?.kind === "repeat" || (!drag && hoverRepeat) ? LOOP_CURSOR : drag?.kind === "loop" && drag.move !== undefined ? "grabbing" : hoverLoop ? "grab" : drag?.kind === "zoom" || (!drag && hoverRuler === "zoom") ? ZOOM_CURSOR : !drag && hoverRuler === "play" ? PLAY_CURSOR : hoverCurve ? "pointer" : drag?.kind === "range" || (!drag && hoverSelect) ? "text" : "default";
 }
 
 canvasEl.addEventListener("pointermove", (ev) => {
@@ -1346,19 +1619,25 @@ canvasEl.addEventListener("pointermove", (ev) => {
   if (h.area === "lane" && h.row !== null) sync.setPresence({ cursor: [Math.round(h.tick), rows[h.row].key] });
   hoverEdge = (h.area === "lane" && !!h.clip?.editable && (h.part === "left" || h.part === "right" || h.part === "fade-in" || h.part === "fade-out")) || (h.area === "play" && !!loopEdge(x));
   hoverCurve = h.area === "lane" && (h.part === "curve-in" || h.part === "curve-out");
+  hoverRepeat = h.area === "lane" && h.part === "loop";
   hoverSelect = h.area === "lane" && (h.part === "select" || (!h.clip && h.row !== null && rows[h.row]?.kind === "track"));
   hoverLoop = h.area === "play" && st.loop.e > st.loop.s && h.tick > st.loop.s && h.tick < st.loop.e;
   hoverRuler = h.area === "bars" ? "zoom" : h.area === "play" ? "play" : null;
   setCursor();
   if (!drag) return;
   if (drag.kind === "range") { rangeDrag(drag, x, y, h.tick); return; }
-  if (drag.kind === "comp") { swipeComp(drag, h.tick); return; }
+  if (drag.kind === "comp") { laneDrag(drag, h.tick); return; }
+  if (drag.kind === "repeat") {
+    const end = Math.max(drag.min, snap(h.tick, ev.shiftKey));
+    if (end !== drag.end || !drag.moved) { drag.end = end; drag.moved = true; scene = buildScene(); invalidate(false); }
+    return;
+  }
   if (drag.kind === "loop") {
     const t = snap(h.tick);
     if (drag.move !== undefined) {
       const L = drag.loop0, s = Math.max(0, snap(h.tick - drag.move));
       if (s !== L.s || drag.moved) { drag.moved = true; st.loop = { on: true, s, e: s + (L.e - L.s) }; applyLoop(); }
-    } else if (Math.abs(t - drag.tick0) > 0) {
+    } else if (Math.abs(t - drag.tick0) > 0 && (drag.moved || drag.held === undefined || performance.now() - drag.held >= loopHold)) {
       drag.moved = true;
       st.loop = { on: true, s: Math.min(t, drag.tick0), e: Math.max(t, drag.tick0) };
       applyLoop();
@@ -1434,19 +1713,13 @@ function dragBend(d: Extract<NonNullable<typeof drag>, { kind: "fade" }>, y: num
   invalidate(false);
 }
 
-/** Swipe comping: the take plays in every section between the press and the pointer, within the take. */
-function swipeComp(d: Extract<NonNullable<typeof drag>, { kind: "comp" }>, tick: number) {
+/** A range on one take lane, between the press and the pointer (Pro Tools' Selector in Playlists view). */
+function laneDrag(d: Extract<NonNullable<typeof drag>, { kind: "comp" }>, tick: number) {
   if (!d.moved && Math.abs((tick - d.tick0) * st.pxPerTick) < 4) return;
   d.moved = true;
-  const t0 = Math.max(d.s, Math.min(d.tick0, tick)), t1 = Math.min(d.e, Math.max(d.tick0, tick));
-  const t = model.track(d.track);
-  for (const sec of model.sections()) {
-    if (sec.start <= t1 && sec.end > t0 && t && model.compLane(t, sec.key) !== d.lane) {
-      if (!d.prev.has(sec.key)) d.prev.set(sec.key, t.comp[sec.key] ?? null);
-      model.chooseTake(d.track, sec.key, d.lane, false);
-    }
-  }
-  invalidate(); // committed on release: one undo step
+  const s = Math.max(0, snap(Math.min(d.tick0, tick), d.free)), e = snap(Math.max(d.tick0, tick), d.free);
+  st.laneSel = e > s ? { track: d.track, lane: d.lane, s, e } : null;
+  invalidate(false);
 }
 
 /** The tracks from one row to another, top to bottom; a take lane counts as its track. */
@@ -1472,6 +1745,8 @@ function rangeDrag(d: Extract<NonNullable<typeof drag>, { kind: "range" }>, x: n
   const tracks = tracksBetween(d.row0 < 0 ? ri : d.row0, ri);
   const s = Math.max(0, snap(Math.min(d.tick0, tick), d.free)), e = snap(Math.max(d.tick0, tick), d.free);
   st.range = e > s && tracks.length ? { s, e, tracks } : null;
+  mark = null;
+  st.laneSel = null;
   st.selection = st.range ? rangeClips(st.range).map((c) => c.id) : [];
   if (st.selection.length) st.fxSel = [];
   sync.setPresence({ sel: st.selection });
@@ -1487,9 +1762,10 @@ function cancelDrag() {
   else if (d.kind === "zoom") { st.pxPerTick = d.px0; st.scrollTick = d.scroll0; invalidate(false); }
   else if (d.kind === "loop") { st.loop = d.loop0; applyLoop(); }
   else if (d.kind === "range") select([]);
-  else if (d.kind === "comp") { for (const [sec, lane] of d.prev) model.chooseTake(d.track, sec, lane, false); doc.commit(); }
+  else if (d.kind === "comp") { st.laneSel = null; invalidate(false); }
   else if (d.kind === "height") setTrackHeight(d.id, d.h0, true);
   else if (d.kind === "fade") { fadeDraft = null; scene = buildScene(); }
+  else if (d.kind === "repeat") scene = buildScene();
   else { sync.setPresence({ drag: null }); scene = buildScene(); }
   setCursor();
   invalidate();
@@ -1512,7 +1788,10 @@ canvasEl.addEventListener("pointerup", () => {
     return;
   }
   if (d.kind === "range") {
-    if (!d.moved) locate(snap(d.tick0, d.free)); // a click places the playhead (Pro Tools' edit cursor)
+    // A click on the tracks leaves the playhead where it is (Leo 2026-10-28): only the bar numbers, the
+    // play strip and the picture's filmstrip move it. It leaves Live's insert line there instead.
+    const r = rows[d.row0];
+    if (!d.moved && r && (r.kind === "track" || r.kind === "lane")) { mark = { tick: Math.max(0, snap(d.tick0, d.free)), row: r.key }; invalidate(false); }
     return;
   }
   if (d.kind === "zoom") {
@@ -1525,7 +1804,13 @@ canvasEl.addEventListener("pointerup", () => {
     return;
   }
   if (d.kind === "comp") {
-    if (d.moved) doc.commit();
+    if (!d.moved) { st.laneSel = null; invalidate(false); } // a click on a take clears its selection
+    return;
+  }
+  if (d.kind === "repeat") {
+    if (d.moved) select([d.root, ...model.loopClip(d.root, d.end)]); // one undo step
+    scene = buildScene();
+    invalidate();
     return;
   }
   sync.setPresence({ drag: null });
@@ -1568,6 +1853,10 @@ function dragText(): string {
       return `${which}: ${(f[d.which === "in" ? 0 : 1] / model.rate() / (fc ? model.warpSpeed(fc) : 1)).toFixed(2)} s${shiftFree}`;
     }
     case "loop": return st.loop.e > st.loop.s ? `Loop from ${fmtPos(st.loop.s)}, ${fmtBars(st.loop.e - st.loop.s, tpb, beat, true)} long` : "";
+    case "repeat": {
+      const c = model.clips().find((x) => x.id === d.root), n = c ? model.repeatSpans(c, d.end).length : 0;
+      return `Loop “${c?.name ?? "clip"}” to ${fmtPos(d.end)}: ${n === 0 ? "no repeats" : n === 1 ? "1 repeat" : `${n} repeats`}${shiftFree}`;
+    }
     case "zoom": return "Zoom: drag up or down · scroll: drag sideways";
     case "height": return `Track height: ${Math.round(d.last)} px · ${ALT}: every track`;
     case "range": return st.range ? `${fmtPos(st.range.s)} to ${fmtPos(st.range.e)} on ${st.range.tracks.length === 1 ? "1 track" : `${st.range.tracks.length} tracks`}${shiftFree}` : "";
@@ -1599,8 +1888,9 @@ function hoverText(h: Hit, x: number, y: number): string {
     case "fade-in": return "Fade in: drag to change its length";
     case "fade-out": return "Fade out: drag to change its length";
     case "curve-in": case "curve-out": return "Fade curve: drag up or down to bend it · double-click: straight";
-    case "select": return `${where} · top half: drag to select time, click to move the playhead · bottom half: drag to move`;
-    default: return `${where} · bottom half: drag to move · ${ALT}-drag to copy · top half: select time · ${RIGHT_CLICK} for more`;
+    case "loop": return `${where} · loop corner: drag right to repeat the clip, back to remove repeats`;
+    case "select": return `${where} · drag to select time · the name bar moves the clip`;
+    default: return `${where} · name bar: drag to move · ${ALT}-drag to copy · below it: select time · ${RIGHT_CLICK} for more`;
   }
 }
 canvasEl.addEventListener("pointermove", (ev) => {
@@ -1624,7 +1914,7 @@ canvasEl.addEventListener("dblclick", (ev) => {
   if (h.area === "play" && st.loop.e > st.loop.s && h.tick >= st.loop.s && h.tick <= st.loop.e) { toggleLoop(); return; }
   if (h.area === "lane" && h.row !== null && rows[h.row]?.kind === "auto") { autoEdit.dblclick(h.row, x, y); return; }
   // A clip (not a take): its Clip View, even with Track View showing or the Detail View hidden.
-  if (h.area === "lane" && h.clip && h.part === "body" && !(h.row !== null && rows[h.row]?.kind === "lane")) {
+  if (h.area === "lane" && h.clip && (h.part === "body" || h.part === "select") && !(h.row !== null && rows[h.row]?.kind === "lane")) {
     st.fx = false; st.process = false; st.detailHidden = false;
     invalidate();
     return;
@@ -1640,9 +1930,9 @@ canvasEl.addEventListener("dblclick", (ev) => {
     }
     return;
   }
-  // A take lane: use this take in the section under the pointer (the Takes list left the bottom panel, Leo 2026-10-27).
+  // A take lane: select the take under the pointer, whole, ready for Copy Selection to Main.
   const row = h.area === "lane" && h.row !== null ? rows[h.row] : null;
-  if (row?.kind === "lane" && row.laneId) { useTakeAt(row.trackId, row.laneId, h.tick); return; }
+  if (row?.kind === "lane" && row.laneId) { selectTakeAt(row.trackId, row.laneId, h.tick); return; }
   if (h.area !== "markers") return;
   const near = model.markers().find((m) => Math.abs((m.tick - h.tick) * st.pxPerTick) < 40 && h.tick >= m.tick);
   if (near) renameSection(near.id);
@@ -1653,7 +1943,15 @@ canvasEl.addEventListener("contextmenu", (ev) => {
   ev.preventDefault();
   if (drag) return;
   const { x, y } = local(ev);
-  openMenu(ev.clientX, ev.clientY, canvasMenu(canvas.hit(scene, view(), x, y)));
+  const h = canvas.hit(scene, view(), x, y);
+  if (REVIEW) { // a reviewer's page: comment or play here, nothing of the project's
+    openMenu(ev.clientX, ev.clientY, [
+      { id: "review-comment-here", label: "Comment Here", keys: "C", run: () => collab?.commentAt(Math.max(0, h.tick)) },
+      { id: "review-play-here", label: "Play from Here", run: () => { locate(Math.max(0, h.tick)); if (!engine.playing()) play(); } },
+    ]);
+    return;
+  }
+  openMenu(ev.clientX, ev.clientY, canvasMenu(h));
 });
 
 canvasEl.addEventListener("wheel", (ev) => {
@@ -1808,6 +2106,7 @@ let clipboard: Clip[] = [];
 let zoomBack: { pxPerTick: number; scrollTick: number; scrollY: number } | null = null;
 let lastSnap = "16";
 const SNAPS = ["bar", "2", "4", "8", "16", "32"]; // wide to narrow
+const SNAPS_T = ["2t", "4t", "8t", "16t", "32t"];
 // Names for palette.ts TRACK, in its order (keep the two together).
 const COLOR_NAMES = ["Orange", "Periwinkle", "Amber", "Indigo", "Vermilion", "Teal", "Pink", "Sky", "Sand", "Purple", "Lilac", "Gray"];
 const SECTION_NAMES = ["Intro", "Verse", "Chorus", "Bridge", "Outro"];
@@ -1815,6 +2114,8 @@ const SECTION_NAMES = ["Intro", "Verse", "Chorus", "Bridge", "Outro"];
 const clipIds = () => st.selection.filter((s) => !s.includes("@"));
 const selectedClips = () => { const ids = new Set(clipIds()); return model.clips().filter((c) => ids.has(c.id)); };
 function select(keys: string[], range: LocalState["range"] = null) {
+  mark = null;
+  st.laneSel = null;
   st.selection = keys;
   st.range = range;
   if (keys.length) st.fxSel = []; // one selection at a time: Delete acts on what was picked last
@@ -1960,6 +2261,68 @@ function crossfade() {
   model.setFades(out);
   toast(`Crossfaded ${out.length === 1 ? "1 edit" : `${out.length} edits`}${r ? "" : `, ${XFADE_MS} ms up to each`}. ${keyLabel("Mod+Z")} takes ${out.length === 1 ? "it" : "them"} off.`);
 }
+// ---------- The Fades dialog (Cmd+F, Pro Tools' Fades; ./fadePresets.ts, ui/FadesSheet.tsx; its state is above ctx) ----------
+
+/**
+ * The Fades dialog's settings on the selection, one undo step: crossfades
+ * where selected clips meet (with a range, across it), then fades in and out
+ * on the clips' other ends. An end that is a crossfade keeps it. Each part
+ * reaches only as far as there is audio.
+ */
+function applyFades(v: FadeSettings): { ok: boolean; text: string } {
+  if (!canEdit()) return { ok: false, text: "You can only view this project." };
+  const { r, clips, edits: ed } = fadeTargets();
+  type Edit = { fades: Fades; xf: number | null; xs?: "eqp" | "lin" | null };
+  const next = new Map<string, Edit>();
+  const all = model.clips();
+  const get = (c: Clip): Edit => next.get(c.id) ?? { fades: [...fadesOf(c, media.get(c.blob!)?.frames)] as Fades, xf: c.xf };
+  const before = new Set<string>(), after = new Set<string>(); // clips whose end, or start, is a crossfade
+  for (const x of model.crossfades(all, audioAfter)) { before.add(x.a.id); after.add(x.b.id); }
+  let crossed = 0;
+  if (v.xf.on) {
+    const len = model.framesToTicks((model.rate() * v.xf.ms) / 1000);
+    for (const { a, b, t } of ed) {
+      const back = model.srcToTicks(b, b.span.o, 0), af = audioAfter(a);
+      const fwd = Number.isFinite(af) ? model.srcToTicks(a, Math.max(0, af), a.span.o + a.span.n) : Infinity;
+      let pre = r ? t - r.s : v.xf.place === "before" ? len : v.xf.place === "center" ? len / 2 : 0;
+      let post = r ? r.e - t : len - pre;
+      pre = Math.min(pre, back, model.lengthTicks(a));
+      post = Math.min(post, fwd, model.lengthTicks(b));
+      if (pre + post < 1) continue;
+      const e = get(b);
+      e.fades = [Math.max(0, model.ticksToSrc(b, post)), e.fades[1], "eqp", e.fades[3]];
+      e.xf = -model.ticksToSrc(b, -pre);
+      e.xs = v.xf.link === "auto" ? null : v.xf.link;
+      next.set(b.id, e);
+      before.add(a.id); after.add(b.id);
+      crossed++;
+    }
+  }
+  let faded = 0;
+  for (const c of clips) {
+    const setIn = v.fin.on && !after.has(c.id), setOut = v.fout.on && !before.has(c.id);
+    if (!setIn && !setOut) continue;
+    const e = get(c), n = c.span.n, fr = (ms: number) => Math.round((ms / 1000) * model.rate() * model.warpSpeed(c));
+    let fin = setIn ? fr(v.fin.ms) : e.fades[0], fout = setOut ? fr(v.fout.ms) : e.fades[1];
+    // Too long for the clip: the fades being set share what's left.
+    if (fin + fout > n) {
+      const fixed = (setIn ? 0 : fin) + (setOut ? 0 : fout), room = Math.max(0, n - fixed), want = (setIn ? fin : 0) + (setOut ? fout : 0);
+      if (setIn) fin = Math.floor((fin / want) * room);
+      if (setOut) fout = Math.floor((fout / want) * room);
+    }
+    e.fades = [fin, fout, setIn ? v.fin.shape : e.fades[2], setOut ? v.fout.shape : e.fades[3]];
+    next.set(c.id, e);
+    faded++;
+  }
+  if (!next.size) {
+    return { ok: false, text: v.xf.on && !v.fin.on && !v.fout.on
+      ? "No clips meet here: a crossfade goes where one clip ends and the next starts."
+      : "Nothing to change: turn on Fade In, Fade Out or Crossfades." };
+  }
+  model.setFades([...next].map(([id, e]) => ({ id, ...e })));
+  const parts = [crossed ? `crossfaded ${plural(crossed, "edit")}` : "", faded ? `faded ${plural(faded, "clip")}` : ""].filter(Boolean).join(" and ");
+  return { ok: true, text: `${parts[0].toUpperCase()}${parts.slice(1)}. ${keyLabel("Mod+Z")} takes it back.` };
+}
 function removeCrossfades() {
   if (!canEdit()) return;
   const out = editsHere().filter(({ b }) => b.xf !== null).map(({ b }) => {
@@ -2064,11 +2427,21 @@ function paste(at = playheadTick(), track = st.selectedTrack) {
   });
   if (items.length) select(model.pasteClips(items));
 }
-/** Arrows: move the selected clips by the grid (Live), or the playhead when nothing is selected. */
+/**
+ * Arrows: move the selected clips by the nudge amount (Pro Tools' Nudge; by
+ * the grid, as Live, unless it's set), or the playhead when nothing is selected.
+ */
+function nudgeTicks(): { step: number; onGrid: boolean } {
+  const n = st.nudge;
+  if (n === "frame" && model.video()) return { step: model.framesToTicks(model.rate() / model.videoRate().fps), onGrid: false };
+  if (n.endsWith("ms")) return { step: model.framesToTicks((model.rate() * Number(n.slice(0, -2))) / 1000), onGrid: false };
+  if (/^\d+$/.test(n)) return { step: (PPQ * 4) / Number(n), onGrid: false };
+  return { step: snapTicks() || PPQ / 4, onGrid: true };
+}
 function nudge(dir: number) {
-  const step = snapTicks() || PPQ / 4;
+  const { step, onGrid } = nudgeTicks();
   const sel = selectedClips();
-  if (!sel.length) { locate(Math.round(playheadTick() / step + dir) * step); return; }
+  if (!sel.length) { const t = playheadTick(); locate(Math.max(0, onGrid ? Math.round(t / step + dir) * step : t + dir * step)); return; }
   if (!canEdit()) return;
   const d = Math.max(-Math.min(...sel.map((c) => c.span.s)), dir * step);
   if (d) select(model.placeClips(sel.map((c) => ({ id: c.id, span: { ...c.span, s: c.span.s + d } }))));
@@ -2138,8 +2511,15 @@ function fitTracks() {
   scrollYTo(0);
 }
 function stepSnap(dir: number) {
-  const i = SNAPS.indexOf(st.snap === "off" ? lastSnap : st.snap);
-  st.snap = SNAPS[Math.max(0, Math.min(SNAPS.length - 1, (i < 0 ? 4 : i) + dir))];
+  const cur = st.snap === "off" ? lastSnap : st.snap, t = cur.endsWith("t");
+  const list = t ? SNAPS_T : SNAPS, i = list.indexOf(cur);
+  st.snap = list[Math.max(0, Math.min(list.length - 1, (i < 0 ? (t ? 3 : 4) : i) + dir))];
+  ui.bump();
+}
+/** Alt+3: the grid in triplets, or straight again (Live's Cmd+3, which the browser takes for tabs). */
+function toggleTriplet() {
+  const cur = st.snap === "off" || st.snap === "frame" ? lastSnap : st.snap;
+  st.snap = cur.endsWith("t") ? cur.slice(0, -1) : cur === "bar" ? "2t" : `${cur}t`;
   ui.bump();
 }
 function toggleSnap() {
@@ -2210,6 +2590,57 @@ function ungroupFx(only?: string) {
 const hasClips = () => clipIds().length > 0;
 const hasSel = () => hasClips() || !!st.range;
 
+// ---------- Clip Mute, color, Reverse, Consolidate (./clipTools.ts) ----------
+
+const toolDeps = { model, media, engine, undo: sync.undo };
+/** The clips Reverse and Mute act on: the selected ones, or with a range, the pieces in it (split off first). */
+function clipsHere(splitRange: boolean): Clip[] {
+  const r = st.range;
+  if (!r) return selectedClips().filter((c) => !c.lane);
+  if (splitRange && canEdit()) split();
+  return rangeClips(r).filter((c) => c.span.s >= r.s && c.span.s + model.lengthTicks(c) <= r.e + 1);
+}
+/** Pro Tools' Clip Mute (Live's 0): the selected clips go quiet and grey; with none selected, the selected track. */
+function muteClips() {
+  const sel = clipsHere(false);
+  if (!sel.length) { const t = selected(); if (t) toggleMute(t.id); return; }
+  if (!canEdit()) return;
+  model.setClipLook(sel.map((c) => c.id), { mute: !sel.every((c) => c.mute) });
+}
+function colorClips(color: number | null) {
+  const sel = clipsHere(false);
+  if (sel.length && canEdit()) model.setClipLook(sel.map((c) => c.id), { color });
+}
+const plural = (n: number, one: string) => (n === 1 ? `1 ${one}` : `${n} ${one}s`);
+async function reverse() {
+  if (!canEdit()) return;
+  const sel = clipsHere(true);
+  if (!sel.length) { toast("Select a clip, or a range of time, to reverse."); return; }
+  try {
+    const n = await reverseClips(toolDeps, sel);
+    toast(`Reversed ${plural(n, "clip")}. ${keyLabel("Mod+Z")} plays ${n === 1 ? "it" : "them"} forwards again.`);
+  } catch (e) { toast((e as Error).message); }
+}
+/** Live's Consolidate: the selection on each track becomes one new clip. */
+async function consolidateSel() {
+  if (!canEdit()) return;
+  const r = st.range ?? (() => {
+    const sel = selectedClips().filter((c) => !c.lane);
+    return sel.length ? { s: Math.min(...sel.map((c) => c.span.s)), e: Math.max(...sel.map((c) => c.span.s + model.lengthTicks(c))),
+      tracks: [...new Set(sel.map((c) => c.span.t))] } : null;
+  })();
+  if (!r) { toast("Select clips, or a range of time, to consolidate."); return; }
+  const takes = r.tracks.filter((t) => model.track(t)?.lanes.length);
+  const tracks = r.tracks.filter((t) => !takes.includes(t));
+  if (!tracks.length) { toast("Consolidate works on tracks without takes: use the takes you want, then Commit the track."); return; }
+  toast("Consolidating…");
+  try {
+    const ids = await consolidate(toolDeps, tracks, r.s, r.e);
+    select(ids);
+    toast(`Consolidated into ${plural(ids.length, "clip")}${takes.length ? ` (left out ${tracksText(takes.length)} with takes)` : ""}. ${keyLabel("Mod+Z")} brings the clips back.`);
+  } catch (e) { toast((e as Error).message); }
+}
+
 commands.push(
   // Pro Tools first (Leo 2026-10-28), Live where Pro Tools has no key or the
   // browser keeps it. The keypad is Pro Tools' Transport mode.
@@ -2239,10 +2670,17 @@ commands.push(
   { id: "split", label: "Split at Playhead or Selection Edges", group: "Edit", keys: ["Mod+E"], run: split, enabled: hasSel },
   // Pro Tools' Cmd+H hides the browser on a Mac.
   { id: "heal", label: "Heal", group: "Edit", keys: isMac ? ["Mod+J"] : ["Mod+H", "Mod+J"], run: heal, enabled: hasSel },
-  { id: "crossfade", label: "Crossfade", group: "Edit", keys: ["Mod+F", "F", "Mod+Alt+F"], run: crossfade, enabled: hasSel },
+  { id: "crossfade", label: "Crossfade", group: "Edit", keys: ["F", "Mod+Alt+F"], run: crossfade, enabled: hasSel },
+  // Pro Tools' Fades dialog (Leo's pick 5, 2026-10-28): length, shape and link for the selection's fades and crossfades.
+  { id: "fades", label: "Fades…", group: "Edit", keys: ["Mod+F"], run: () => openFades(), enabled: hasSel },
   { id: "fade-in", label: "Fade In to Playhead", group: "Edit", keys: ["D"], run: () => fadeTo("in") },
   { id: "fade-out", label: "Fade Out from Playhead", group: "Edit", keys: ["G"], run: () => fadeTo("out") },
   { id: "remove-crossfade", label: "Remove Crossfades", group: "Edit", keys: ["Mod+Alt+Delete"], run: removeCrossfades, enabled: hasSel },
+  // Pro Tools' Clip Mute is Cmd+M, which the Mac's browsers keep for minimizing.
+  { id: "clip-mute", label: "Mute or Unmute Clips", group: "Edit", keys: [isMac ? "Ctl+M" : "Mod+M"], run: muteClips },
+  { id: "copy-to-main", label: "Copy Selection to Main", group: "Edit", keys: ["Shift+Alt+ArrowUp"], run: () => copyToMain(), enabled: () => !!st.laneSel },
+  { id: "reverse", label: "Reverse Clips", group: "Edit", keys: ["Alt+Shift+R"], run: () => void reverse(), enabled: hasSel },
+  { id: "consolidate", label: "Consolidate", group: "Edit", keys: ["Alt+Shift+3"], run: () => void consolidateSel(), enabled: hasSel },
   { id: "gain-up", label: "Clip Gain Up 1 dB", group: "Edit", keys: [isMac ? "Ctl+Shift+ArrowUp" : "Mod+Shift+ArrowUp"], run: () => clipGainStep(1) },
   { id: "gain-down", label: "Clip Gain Down 1 dB", group: "Edit", keys: [isMac ? "Ctl+Shift+ArrowDown" : "Mod+Shift+ArrowDown"], run: () => clipGainStep(-1) },
   { id: "delete-time", label: "Delete Time", group: "Edit", keys: ["Mod+Shift+Delete"], run: () => shiftTime(true), enabled: () => !!st.range },
@@ -2255,8 +2693,8 @@ commands.push(
   { id: "hit-prev", label: "Go to Previous Hit", group: "Edit", keys: isMac ? ["Alt+Tab", "Alt+ArrowLeft"] : ["Alt+ArrowLeft"], run: () => toTransient(-1, false), viewer: true },
   { id: "hit-extend", label: "Select to Next Hit", group: "Edit", keys: ["Shift+Tab", "Shift+Alt+ArrowRight"], run: () => toTransient(1, true), viewer: true },
   { id: "hit-extend-back", label: "Select to Previous Hit", group: "Edit", keys: isMac ? ["Shift+Alt+Tab", "Shift+Alt+ArrowLeft"] : ["Shift+Alt+ArrowLeft"], run: () => toTransient(-1, true), viewer: true },
-  { id: "nudge-left", label: "Move Left by Grid", group: "Edit", keys: ["ArrowLeft", "NumSub"], run: () => nudge(-1), viewer: true },
-  { id: "nudge-right", label: "Move Right by Grid", group: "Edit", keys: ["ArrowRight", "NumAdd"], run: () => nudge(1), viewer: true },
+  { id: "nudge-left", label: "Nudge Left", group: "Edit", keys: ["ArrowLeft", "NumSub"], run: () => nudge(-1), viewer: true },
+  { id: "nudge-right", label: "Nudge Right", group: "Edit", keys: ["ArrowRight", "NumAdd"], run: () => nudge(1), viewer: true },
   // Logic's ← / → (Leo 2026-10-28): keys only in the Logic set.
   { id: "clip-prev", label: "Select Previous Clip", group: "Edit", keys: [], run: () => selectClipBy(-1), viewer: true },
   { id: "clip-next", label: "Select Next Clip", group: "Edit", keys: [], run: () => selectClipBy(1), viewer: true },
@@ -2272,6 +2710,7 @@ commands.push(
   { id: "taller", label: "Taller Tracks", group: "View", keys: ["Alt+="], run: () => zoomTracks(1.25), viewer: true },
   { id: "shorter", label: "Shorter Tracks", group: "View", keys: ["Alt+-"], run: () => zoomTracks(0.8), viewer: true },
   { id: "detail-view", label: "Show or Hide Detail View", group: "View", keys: ["Alt+D"], run: () => showDetail(st.detailHidden), viewer: true },
+  { id: "overview", label: "Show or Hide Overview", group: "View", keys: ["Mod+Alt+O"], run: toggleOverview, viewer: true },
   { id: "midi-map", label: "MIDI Map Mode", group: "View", keys: ["Alt+M"], run: () => midi.setMapping(!midi.mapping), viewer: true },
   { id: "track-up", label: "Select Track Above", group: "Tracks", keys: ["ArrowUp"], run: () => selectTrackBy(-1), viewer: true },
   { id: "track-down", label: "Select Track Below", group: "Tracks", keys: ["ArrowDown"], run: () => selectTrackBy(1), viewer: true },
@@ -2295,6 +2734,7 @@ commands.push(
   { id: "go-tc", label: "Go to Timecode…", group: "Transport", keys: ["Alt+G", "/"], run: () => void picEdit.goTo(), enabled: () => !!model.video(), viewer: true },
   { id: "grid-narrow", label: "Narrow Grid", group: "View", keys: ["Alt+1"], run: () => stepSnap(1), viewer: true },
   { id: "grid-wide", label: "Widen Grid", group: "View", keys: ["Alt+2"], run: () => stepSnap(-1), viewer: true },
+  { id: "grid-triplet", label: "Triplet Grid On or Off", group: "View", keys: ["Alt+3"], run: toggleTriplet, viewer: true },
   { id: "snap", label: "Snap On or Off", group: "View", keys: ["Alt+4"], run: toggleSnap, viewer: true },
   { id: "export", label: "Export…", group: "View", keys: ["Mod+Alt+B"], run: exportDialog, viewer: true },
   { id: "info-help", label: "Show or Hide Info Bar Help", group: "View", keys: ["?"], run: info.toggleHelp, viewer: true },
@@ -2313,10 +2753,14 @@ const LIVE_KEYS: Record<string, string[]> = {
   "hit-extend": ["Shift+Alt+ArrowRight"],
   "hit-extend-back": ["Shift+Alt+ArrowLeft"],
   "loop": ["Mod+L", "L", "Num4"],
-  "crossfade": ["Mod+Alt+F", "Mod+F", "F"],
+  "crossfade": ["Mod+Alt+F", "F"],
   "insert-time": ["Mod+I"],
   "solo": ["S", "Shift+S"],
-  "mute": ["0", "M", "Shift+M"],
+  // Live's 0 mutes the selected clips (the track with none selected); its Cmd+J consolidates.
+  "mute": ["M", "Shift+M"],
+  "clip-mute": ["0"],
+  "consolidate": ["Mod+J"],
+  "heal": isMac ? [] : ["Mod+H"],
   "zoom-in": ["Mod+=", "="],
   "zoom-out": ["Mod+-", "-"],
   "zoom-sel": ["Z"],
@@ -2380,6 +2824,7 @@ const CUBASE_KEYS: Record<string, string[]> = {
   "duplicate": ["Mod+D", "Mod+K"],
   "deselect": ["Escape", "Mod+Shift+A"],
   "crossfade": ["X", "Mod+F"],
+  "fades": [],
   "fade-in": [],
   "fade-out": [],
   "insert-time": ["Mod+Shift+E"],
@@ -2413,6 +2858,7 @@ const S1_KEYS: Record<string, string[]> = {
   "duplicate": ["D", "Mod+D"],
   "heal": ["G", "Mod+J"],
   "crossfade": ["X", "Mod+F"],
+  "fades": [],
   "fade-in": [],
   "fade-out": [],
   "delete": ["Delete"],
@@ -2443,6 +2889,8 @@ const REAPER_KEYS: Record<string, string[]> = {
   "add-section": ["M", "NumEnter"],
   "split": ["S", "Mod+E"],
   "crossfade": ["X", "Mod+F"],
+  "fades": [],
+  "clip-mute": isMac ? ["Ctl+M"] : [], // Ctrl+M is REAPER's Mixer here
   "zoom-back": [],
   "solo": ["Shift+S"],
   "mute": ["Shift+M", "0"],
@@ -2476,6 +2924,7 @@ function setKeySet(set: KeySet, bump = true) {
 }
 setKeySet(keySet, false); // before the first paint, which ui.bump() can't start yet
 void accountKeySet().then((set) => { if (set && set !== keySet) { setKeySet(set); saveKeySet(set); } }).catch(() => {});
+void loadAccountCollections().catch(() => {});
 
 // ---------- Keyboard ----------
 
@@ -2490,7 +2939,9 @@ const keysTaken = (t: HTMLElement, ev: KeyboardEvent) => {
   // The browser list keeps only the keys it moves and adds with: Space plays and Cmd+Z, Delete and the rest still work.
   if (t.closest("#browser-list") && !t.closest("[role=dialog], [role=menu]")) {
     return /^(Arrow|Page)|^(Home|End|Enter|ContextMenu)$/.test(ev.key) && !ev.metaKey && !ev.ctrlKey && !ev.altKey
-      || (ev.key === "F10" && ev.shiftKey);
+      || (ev.key === "F10" && ev.shiftKey)
+      // On a plug-in, 1-5 and 0 put it in a collection (ui/Collections.tsx)
+      || (/^[0-5]$/.test(ev.key) && !ev.metaKey && !ev.ctrlKey && !ev.altKey && !!t.closest("#browser-list[data-plugin-row]"));
   }
   if (t.closest("[role=dialog], [role=menu], [role=listbox]")) return true;
   // A number field (tempo, bars) has no use for Space: it plays, as everywhere else.
@@ -2542,11 +2993,18 @@ addEventListener("keyup", (ev) => {
 }, { capture: true });
 addEventListener("blur", () => { space = null; setCursor(); });
 
+// A reviewer's keys: play, move, zoom and the picture; nothing that opens the project's tools.
+const REVIEW_KEYS = new Set(["start", "back", "forward", "loop", "select-all", "deselect", "nudge-frame-left", "nudge-frame-right", "taller", "shorter",
+  "zoom-in", "zoom-out", "zoom-sel", "zoom-back", "fit", "picture-window", "go-tc", "info-help", "shortcuts"]);
 // What only means something on the timeline; the Session View has its own keys (sessionKey).
 const ARRANGE_ONLY = new Set(["cut", "copy", "paste", "duplicate", "split", "heal", "crossfade", "fade-in", "fade-out", "remove-crossfade", "gain-up", "gain-down", "delete-time", "insert-time", "delete", "select-all", "deselect",
   "nudge-left", "nudge-right", "clip-prev", "clip-next", "nudge-frame-left", "nudge-frame-right", "spot", "hit-next", "hit-prev", "hit-extend", "hit-extend-back", "track-up", "track-down", "taller", "shorter", "fold",
   "zoom-in", "zoom-out", "zoom-sel", "zoom-back", "zoom-toggle", "fit", "fit-tracks", "grid-narrow", "grid-wide", "snap"]);
 const FOCUSABLE = "button, a, input, [tabindex], [role=button], [role=slider]";
+// Browser keys that leave the project or cover it (Back and Forward, bookmark,
+// Downloads, Find, History, Clear Data): taken in both views whatever the key
+// set binds, so a key set without them can't send you out (test 2026-10-28 A5).
+const BROWSER_KEYS = ["Alt+ArrowLeft", "Alt+ArrowRight", "Mod+[", "Mod+]", "Mod+D", "Mod+J", "Mod+F", "Mod+I", "Mod+Y", "Mod+H", "Mod+Shift+Backspace", "Mod+Shift+Delete"];
 addEventListener("keydown", (ev) => {
   const t = ev.target as HTMLElement;
   if (keysTaken(t, ev) || (ev.key === "Enter" && t.closest("button, a, [role=button]"))) return;
@@ -2557,7 +3015,10 @@ addEventListener("keydown", (ev) => {
     && sessionKey(ev, ctx.session, st, model.tracks().map((x) => x.id))) { ev.preventDefault(); return; }
   const c = commands.find((x) => (x.id !== "play" || ev.code !== "Space") && x.keys.some((k) => matches(ev, k)));
   const plain = !ev.metaKey && !ev.ctrlKey && !ev.altKey;
-  if (!c) { if (plain && (ev.code === "Quote" || ev.code === "Slash")) ev.preventDefault(); return; } // Firefox's Quick Find
+  if (!c) {
+    if ((plain && (ev.code === "Quote" || ev.code === "Slash")) || BROWSER_KEYS.some((k) => matches(ev, k))) ev.preventDefault(); // Firefox's Quick Find
+    return;
+  }
   lastKey = ev.code;
   // Tab goes to the next hit from anywhere but a control someone tabbed to: there it moves the focus on.
   const tab = ev.code === "Tab";
@@ -2570,6 +3031,7 @@ addEventListener("keydown", (ev) => {
   ev.preventDefault();
   if (dragging()) return; // no undo or edits in the middle of a drag (N4)
   if ((!c.viewer && !canEdit()) || (c.enabled && !c.enabled())) return;
+  if (REVIEW && !REVIEW_KEYS.has(c.id)) return;
   c.run();
 });
 
@@ -2601,12 +3063,10 @@ function canvasMenu(h: Hit): MenuEntry[] {
   if (row?.kind === "lane" && row.laneId) {
     const t = model.tracks().find((x) => x.id === row.trackId);
     const lane = t?.lanes.find((l) => l.id === row.laneId);
-    const sec = model.sections().find((s) => h.tick >= s.start && h.tick < s.end);
-    if (t && lane && sec) {
-      const where = sec.key === "all" ? "the Whole Song" : `“${sec.name}”`;
-      const inUse = model.compLane(t, sec.key) === lane.id;
-      takeItems.push({ id: "use-take", label: `Use ${lane.name} in ${where}`, checked: inUse, disabled: ro || inUse,
-        run: () => model.chooseTake(t.id, sec.key, lane.id) }, "-");
+    if (t && lane) {
+      const sel = st.laneSel?.track === t.id && st.laneSel.lane === lane.id;
+      takeItems.push(
+        cmd("copy-to-main", { label: sel ? "Copy Selection to Main" : `Copy ${lane.name} to Main`, disabled: ro, run: () => copyToMain(t.id, lane.id) }), "-");
     }
   }
   if (h.clip) {
@@ -2618,12 +3078,16 @@ function canvasMenu(h: Hit): MenuEntry[] {
       ...takeItems,
       cmd("cut"), cmd("copy"), cmd("paste"), cmd("duplicate"), cmd("delete"),
       "-",
-      cmd("split"), cmd("heal"), cmd("crossfade"), cmd("remove-crossfade"),
+      cmd("split"), cmd("heal"), cmd("crossfade"), cmd("fades"), cmd("remove-crossfade"),
       ...(st.range ? [cmd("delete-time"), cmd("insert-time")] : []),
       { id: "split-here", label: "Split Here", disabled: ro || !one, run: () => { if (one) splitKeep([one], at); } },
       "-",
       { id: "rename-clip", label: "Rename Clip…", disabled: ro || !one, run: () => { if (one) renameClip(one); } },
       { id: "reset-gain", label: "Reset Clip Gain", disabled: ro || !c?.gainDb, run: () => { if (one) model.setClip(one, { gainDb: 0 }); } },
+      cmd("clip-mute", { label: selectedClips().length && selectedClips().every((x) => x.mute) ? "Unmute Clip" : "Mute Clip", disabled: ro }),
+      clipColorMenu(c, ro),
+      cmd("reverse", { disabled: ro || !c?.blob }),
+      cmd("consolidate", { disabled: ro }),
       cmd("process", { disabled: ro || !c?.blob }),
       "-",
       { id: "save-clip", label: "Save to Computer…", disabled: !c?.blob || !media.get(c.blob), run: () => { if (c) saveClip(c); } },
@@ -2636,7 +3100,8 @@ function canvasMenu(h: Hit): MenuEntry[] {
   const inRange = st.range && h.tick >= st.range.s && h.tick < st.range.e && !!track && st.range.tracks.includes(track);
   return [
     ...takeItems,
-    ...(inRange ? [cmd("cut"), cmd("copy"), cmd("duplicate"), cmd("delete"), "-", cmd("split"), cmd("heal"), cmd("crossfade"), "-",
+    ...(inRange ? [cmd("cut"), cmd("copy"), cmd("duplicate"), cmd("delete"), "-", cmd("split"), cmd("heal"), cmd("crossfade"), cmd("fades"), "-",
+      cmd("reverse"), cmd("consolidate"), "-",
       cmd("delete-time"), cmd("insert-time"), "-",
       cmd("loop", { label: "Loop Selection" }), cmd("zoom-sel"), "-"] as MenuEntry[] : []),
     cmd("paste", { label: "Paste Here", run: () => paste(tick, track ?? st.selectedTrack) }),
@@ -2649,6 +3114,15 @@ function canvasMenu(h: Hit): MenuEntry[] {
     "-",
     cmd("shortcuts"),
   ];
+}
+
+/** Color for the selected clips: a track color, or back to the track's. */
+function clipColorMenu(c: Clip | undefined, ro: boolean): MenuEntry {
+  return { id: "clip-color", label: "Clip Color", items: [
+    { id: "clip-color-track", label: "Track Color", checked: c?.color === undefined, disabled: ro, run: () => colorClips(null) },
+    "-",
+    ...TRACK.map((hex, i) => ({ id: `clip-color-${i}`, label: COLOR_NAMES[i], swatch: hex, checked: c?.color === i, disabled: ro, run: () => colorClips(i) })),
+  ] };
 }
 
 function rulerMenu(tick: number): MenuEntry[] {
@@ -2744,7 +3218,7 @@ function trackMenu(id: string): MenuEntry[] {
     { id: "solo", label: "Solo", keys: keyLabel("S"), checked: st.solo.has(id), run: () => toggleSolo(id) },
     ...(RECORDING ? [{ id: "arm", label: "Arm for Recording", checked: st.armed === id, disabled: ro || rec.on, run: () => ctx.act.arm(id) }] : []),
     ...ioMenu(id, ro),
-    ...(t.lanes.length ? [{ id: "fold", label: st.folded.has(id) ? "Show Takes" : "Hide Takes", keys: keyLabel("U"), run: () => ctx.act.fold(id) }] : []),
+    ...(t.lanes.length ? [{ id: "fold", label: st.takesShown.has(id) ? "Hide Takes" : "Show Takes", keys: keyLabel("U"), run: () => ctx.act.fold(id) }] : []),
     "-",
     { id: "track-clips", label: "Select All Clips on Track", run: () => select(scene.clips.filter((c) => c.editable && rows[c.row]?.trackId === id).map((c) => c.key)) },
     { id: "plugins", label: "Show Plug-ins", run: () => ctx.act.openFx(id) },
@@ -3026,6 +3500,86 @@ async function importProjectFile(file: File) {
 
 // ---------- Export (PUX-150, ./export.ts) ----------
 
+// ---------- Send for Review (Share window, Can review; ../review/) ----------
+
+/**
+ * People with "Can review": a new version (the mix as it plays now, encoded
+ * small and uploaded, with the picture's shared copy) or more people on a
+ * version already sent. The api saves the project as a named version too.
+ */
+async function sendReview(o: Parameters<ReviewSender["send"]>[0]) {
+  if (!collab) throw new Error("sharing isn't ready yet");
+  const c = collab;
+  if (o.to) {
+    const added = await api(`/v1/projects/${project}/reviews/${o.to}/reviewers`, { method: "POST", body: { reviewers: o.reviewers }, project, schema: reviewersAddedReply });
+    await c.reloadReviews();
+    c.setReviewSent({ id: o.to, ids: added.reviewers.map((p) => p.id) });
+    return;
+  }
+  if (!canEdit()) throw new Error("only people who can edit can send a new version");
+  if (!model.clips().length) throw new Error("there's nothing to play yet. Add audio first");
+  const printing = chains(model).length > 0;
+  if (printing && bridge.state !== "ready") throw new Error("tracks use plug-ins, and the mix is made with them. Connect Togeda Bridge first");
+  // Cancel stops at the next step; Keep Working closes Share and the toolbar shows the step (ReviewChip).
+  const ctl = new AbortController();
+  const step = (text: string, done: number) => c.setReviewJob({ text, done, cancel: () => ctl.abort() });
+  const stop = () => { if (ctl.signal.aborted) throw new Error("canceled"); };
+  const name = `v${(c.reviews[0]?.n ?? 0) + 1}${o.label ? ` · ${o.label}` : ""}`;
+  try {
+    step("Making the mix… 0%", 0);
+    const r = await renderExport({ model, media, engine, bridge, user: sync.user, project: projectName(), projectId: project },
+      { kind: "mix", mode: "mixing", format: "float32", tracks: [], range: "song", plugins: printing ? "printed" : "off", tail: "silent", notes: "", gainDb: new Map() },
+      (d) => step(`Making the mix… ${Math.round(d * 50)}%`, d * 0.5), ctl.signal);
+    stop();
+    const mix = await new Promise<ReviewMix>((ok, err) => {
+      const w = new Worker(new URL("./video-worker.ts", import.meta.url), { type: "module" });
+      const cancel = () => { w.terminate(); err(new Error("canceled")); };
+      ctl.signal.addEventListener("abort", cancel, { once: true });
+      const end = () => { w.terminate(); ctl.signal.removeEventListener("abort", cancel); };
+      w.onmessage = (e: MessageEvent<FromWorker>) => {
+        const m = e.data;
+        if (m.kind === "progress") { step(`Making the mix… ${Math.round(50 + m.done * 40)}%`, 0.5 + m.done * 0.4); return; }
+        end();
+        if (m.kind === "mix") ok(m.mix); else err(new Error(m.kind === "error" ? m.error : "unexpected answer"));
+      };
+      w.onerror = (e) => { end(); err(new Error(e.message || "the mix stopped")); };
+      w.postMessage({ kind: "mix", wav: r.files[0].data });
+    });
+    const mb = (n: number) => (n / 1e6).toFixed(n < 1e7 ? 1 : 0);
+    await pipe.uploadFile(mix.blob, mix.hash, "video", (p) => { stop(); step(p >= 1 ? "Checking the upload…" : `Uploading the mix… ${mb(mix.blob.size * p)} of ${mb(mix.blob.size)} MB`, 0.9 + p * 0.08); });
+    stop();
+    step("Making the links…", 0.98);
+    const copy = model.videoCopy();
+    const made = await api(`/v1/projects/${project}/reviews`, { method: "POST", project, schema: reviewCreatedReply, body: {
+      label: o.label, mix: mix.hash, picture: copy?.hash ?? null, info: { ...reviewInfo(model), sync: mix.sync }, start: 0, duration: mix.dur,
+      peaks: mix.peaks, times: o.times, days: o.days, reviewers: o.reviewers,
+    } });
+    await c.reloadReviews();
+    c.setReviewSent({ id: made.id, ids: made.reviewers.map((p) => p.id) });
+    if (!c.shareOpen) toast(`${name} is ready for review. Open Share to copy the links.`);
+  } catch (e) {
+    const why = ctl.signal.aborted ? "canceled" : e instanceof Error ? e.message : String(e);
+    if (!c.shareOpen && why !== "canceled") toast(`Couldn't send ${name}: ${why}`);
+    throw new Error(why);
+  } finally {
+    c.setReviewJob(null);
+  }
+}
+
+/** The picture for Export Video: what the project has, and the original if it's linked here. */
+function exportPicture(): ExportPicture | undefined {
+  const v = model.video();
+  if (!v) return undefined;
+  const r = model.videoRate(), copy = model.videoCopy();
+  const original = pic.state === "linked" && pic.source === "original" ? pic.file : null;
+  return {
+    name: v.name, at: model.videoAt(), dur: v.dur, tc: framesToTc(v.tc, r), endTc: framesToTc(v.tc + Math.round(v.dur * r.fps), r),
+    rate: rateLabel(r), size: `${v.w}×${v.h}`, file: original, r, tcFrames: v.tc,
+    shareFile: pic.state === "linked" ? pic.file : null, shareFrom: pic.state === "linked" ? pic.source : null,
+    instead: pic.state === "linked" && pic.source === "copy" && copy ? `the shared ${copy.h}p copy` : "nothing",
+  };
+}
+
 function exportDialog() {
   if (exporting) return;
   // The loop and the selected clips' span, for a mix or stems of just that part (rough list).
@@ -3036,6 +3590,7 @@ function exportDialog() {
   exporting = { model, media, engine, bridge, user: sync.user, project: (model.meta.get("name") as string) || projectName(), projectId: project,
     loop: st.loop.e > st.loop.s ? [st.loop.s, st.loop.e] : null, selection, selectedTracks,
     addToProject: canEdit() ? (file) => importOnly([file]) : undefined,
+    picture: exportPicture(),
     // Open comments go into Session info.txt.
     comments: (collab?.threads() ?? []).filter((t) => !t.resolved).map((t) => ({
       tick: collab!.tickOf(t.anchor), author: collab!.nameOf(t.author),
@@ -3315,7 +3870,7 @@ bridge.onChange = () => {
 if (engine.module()) bridge.attach(engine.module()!);
 // A browser paired before reconnects by itself on every load (it needs the
 // engine, so after attach); the first time is the user's click.
-if (localStorage.getItem("daw.bridge")) void bridge.connect(true);
+if (!REVIEW && localStorage.getItem("daw.bridge")) void bridge.connect(true);
 canvas.onSettled = () => invalidate(false); // sharp waveforms once a zoom stops
 st.loading = false;
 if (st.loop.e > st.loop.s) applyLoop(); // a loop kept from before the reload
@@ -3340,6 +3895,7 @@ addEventListener("beforeunload", (e) => { if (sync.unacked() > 0) e.preventDefau
 (window as unknown as { __arrange: unknown }).__arrange = {
   model, media, pipe, engine, st, sync, rec, bridge, midi, fxPanel, session: ctx.session, canvas: () => canvas, act: ctx.act, autoEdit, commit,
   pic, picEdit,
+  reviewLag: () => reviewLag,
   // Tests: one export's files, as the dialog would make them (./export.ts).
   exportRender: (o: ExportOptions) => renderExport({ model, media, engine, bridge, user: sync.user, project: "Test", projectId: project },
     o, () => {}, new AbortController().signal),
@@ -3351,12 +3907,63 @@ addEventListener("beforeunload", (e) => { if (sync.unacked() > 0) e.preventDefau
   /** Tests: runs a command by id, as its menu item would (a command without a key). */
   command: (id: string) => commands.find((c) => c.id === id)?.run(),
   rulerH: RULER_H,
+  /** Tests: the play strip's hold before a new loop draws (ms), so a slow runner's quick drag stays quick. */
+  loopHold: (ms: number) => { loopHold = ms; },
   /** Plug-in settings (base64) by hash, as this page has them. */
   fxState: (hash: string) => loadFxState(project, hash),
+  /** Tests: an exported movie against the linked original: tracks copied byte for byte, and its sound. */
+  movCheck: async (out: Blob) => {
+    const f = new File([out], "out.mov"), o = await readSource(f), s = await readSource(pic.file!);
+    const bytesOf = async (m: MovSource, i: number) => new Uint8Array(await new Blob(m.tracks[i].chunks.map((c) => m.file.slice(c.at, c.at + c.size))).arrayBuffer());
+    let same = o.tracks.length === s.tracks.length;
+    for (let i = 0; same && i < s.tracks.length; i++) {
+      const [x, y] = await Promise.all([bytesOf(s, i), bytesOf(o, i)]);
+      same = x.length === y.length && x.every((v, k) => v === y[k]);
+    }
+    const snd = await soundTracks(f), t = snd[0];
+    const pcm = t?.pcm ? await readPcm(f, t, () => {}) : [];
+    const [l = new Float32Array(0), r = new Float32Array(0)] = pcm;
+    let onset = 0, peak = 0, right = 0;
+    while (onset < l.length && Math.abs(l[onset]) < 0.1) onset++;
+    for (const x of l) peak = Math.max(peak, Math.abs(x));
+    for (const x of r) right = Math.max(right, Math.abs(x));
+    return { problem: o.problem, codec: o.codec, dur: o.dur, tracks: o.tracks.length, same, sounds: snd.length, format: t?.format, rate: t?.rate, ch: t?.ch,
+      frames: l.length, onset: onset / (t?.rate || 1), peak, right };
+  },
+  // To Share's .mp4: its picture as the worker reads it, its sound decoded, and the burn-in box in its first frame.
+  shareCheck: async (out: Blob) => {
+    const p = await probeShare(new File([out], "out.mp4"));
+    const ac = new OfflineAudioContext(2, 48000, 48000);
+    const buf = await ac.decodeAudioData(await out.arrayBuffer());
+    const l = buf.getChannelData(0);
+    let onset = 0;
+    while (onset < l.length && Math.abs(l[onset]) < 0.1) onset++;
+    const v = document.createElement("video"), url = URL.createObjectURL(out);
+    v.muted = true;
+    v.src = url;
+    await new Promise((ok) => { v.onloadeddata = ok; v.onerror = ok; });
+    v.currentTime = 0.5;
+    await new Promise((ok) => { v.onseeked = ok; setTimeout(ok, 3000); });
+    const c = document.createElement("canvas");
+    c.width = v.videoWidth; c.height = v.videoHeight;
+    const g = c.getContext("2d")!;
+    g.drawImage(v, 0, 0);
+    // The burn-in box as the worker draws it (centered, near the bottom): its right half, where the frame digits are.
+    const size = Math.max(12, Math.round(c.height * 0.026)), boxH = Math.round(size * 1.5), top = c.height - boxH - Math.round(size * 0.8);
+    const px = g.getImageData(Math.round(c.width / 2) + Math.round(size / 2), top, size * 2, boxH).data;
+    let white = 0, dark = 0;
+    for (let i = 0; i < px.length; i += 4) {
+      const y = (px[i] + px[i + 1] + px[i + 2]) / 3;
+      if (y > 230) white++; else if (y < 30) dark++;
+    }
+    URL.revokeObjectURL(url);
+    return { w: p?.w, h: p?.h, fps: p?.fps, dur: p?.dur, codec: p?.codec, sound: buf.duration, onset: onset / buf.sampleRate, white, dark, area: px.length / 4 };
+  },
 };
 
+if (REVIEW) void loadReviewMix();
 collab = await mountCollab({
-  project, relayUrl, sync, model, version, canvasEl, fmtPos, toast,
+  project, relayUrl, sync, model, version, canvasEl, fmtPos, toast, review: REVIEW,
   commentKey: () => commentKey(keySet),
   media: pipe,
   // A voice note plays on its own; the song stops where it is.
@@ -3383,3 +3990,22 @@ collab = await mountCollab({
 invalidate();
 sync.connect();
 sweepExportFiles();
+
+let reviewLag: number | null = null; // tests: how late the decoder had the mix, in frames
+/** A reviewer's page plays the mix through the engine: download it once, decode it and line it up (../review/mix.ts). */
+async function loadReviewMix() {
+  const r = REVIEW!.data;
+  try {
+    const blob = await pipe.fetchBlob(r.mix, () => {}, "audio/mp4");
+    if (!blob) throw new Error("no mix");
+    const info = r.info ?? {};
+    const sync = info.sync as { at: number; data: string } | undefined;
+    const d = await decodeMix(blob, reviewFrames, sync && typeof sync.at === "number" && typeof sync.data === "string" ? sync : null);
+    media.putHeld(r.mix, d.channels);
+    reviewLag = d.lag;
+    invalidate();
+  } catch (e) {
+    console.warn("review mix", e);
+    toast("Couldn't load the mix. Check your connection and reload the page.");
+  }
+}

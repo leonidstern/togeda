@@ -53,8 +53,8 @@ function Body({ q, close }: { q: Question; close: (a: string | boolean | null) =
   const [v, setV] = useState(q.kind === "text" ? q.value : "");
   return (
     <Form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); close(q.kind === "text" ? v : true); }}>
-      <h2 className="m-0 text-[13px] font-medium">{q.title}</h2>
-      {q.kind === "confirm" && q.message && <p className="m-0 text-text2 text-[12px] leading-[1.45]">{q.message}</p>}
+      <h2 className="m-0 text-title font-medium">{q.title}</h2>
+      {q.kind === "confirm" && q.message && <p className="m-0 text-text2 text-sm leading-[1.45]">{q.message}</p>}
       {q.kind === "text" && (
         <input name="answer" aria-label={q.label ?? q.title} autoFocus value={v} maxLength={120} className={cx(fieldClass, "w-full")}
           onChange={(e) => setV(e.target.value)} onFocus={(e) => e.target.select()} />

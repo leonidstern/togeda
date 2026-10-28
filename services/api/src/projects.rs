@@ -33,7 +33,7 @@ use serde_json::{json, Value};
 use sha2::Sha256;
 use sqlx::PgPool;
 
-use common::auth::{is_uuid, link_hash, Role};
+use common::auth::{is_uuid, link_hash, AuthError, Role};
 
 use crate::blobs::ApiError;
 use crate::{waitlist, AppState};
@@ -42,7 +42,7 @@ type Result<T> = std::result::Result<T, ApiError>;
 
 const NAME_MAX: usize = 120;
 /// How a user is shown: their name, else the part of the email before @.
-const DISPLAY: &str = "coalesce(nullif(u.name, ''), split_part(u.email, '@', 1))";
+pub(crate) const DISPLAY: &str = "coalesce(nullif(u.name, ''), split_part(u.email, '@', 1))";
 
 fn bad(msg: &'static str) -> ApiError {
     ApiError(StatusCode::BAD_REQUEST, msg)
@@ -64,7 +64,14 @@ async fn user_opt(state: &AppState, headers: &HeaderMap) -> Result<Option<String
         .auth
         .identify_opt(db, dev_user, token)
         .await
-        .map_err(|_| ApiError(StatusCode::UNAUTHORIZED, "sign in"))
+        .map_err(|e| match e {
+            AuthError::Token(_) => ApiError(StatusCode::UNAUTHORIZED, "sign in"),
+            // Our side (database, JWKS): the page retries rather than asking to sign in.
+            AuthError::Internal(e) => {
+                tracing::warn!("sign-in check failed: {e}");
+                ApiError(StatusCode::SERVICE_UNAVAILABLE, "try again")
+            }
+        })
 }
 
 pub(crate) async fn user(state: &AppState, headers: &HeaderMap) -> Result<String> {
@@ -421,10 +428,13 @@ pub async fn patch(
 
 // ---------- People ----------
 
+/// Roles a person can be given. "Can view" is gone (Leo 2026-10-28): people
+/// you invite can always comment, and people outside the project get a
+/// review link (reviews.rs). Anyone-with-the-link view stays.
 fn grantable(role: &str) -> Result<&str> {
     match role {
-        "editor" | "commenter" | "viewer" => Ok(role),
-        _ => Err(bad("role must be editor, commenter or viewer")),
+        "editor" | "commenter" => Ok(role),
+        _ => Err(bad("role must be editor or commenter")),
     }
 }
 
@@ -713,7 +723,8 @@ pub async fn put_comment_reads(
             || (!t.is_empty()
                 && t.len() <= 64
                 && t.bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'))
+                    // ':' for a reviewer's comment in the panel ("rv:<id>", reviews.rs).
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b':'))
     };
     if body.threads.len() > READ_THREADS_MAX || !body.threads.iter().all(ok) || body.at < 0 {
         return Err(bad("bad threads"));
@@ -810,12 +821,32 @@ pub async fn create_version(
     if kind == "named" && name.is_empty() {
         return Err(bad("name required"));
     }
-    let db = state.db()?;
+    let id = new_version(
+        state.db()?,
+        &project,
+        kind,
+        name,
+        req.note.trim(),
+        me.as_deref(),
+    )
+    .await?;
+    Ok(Json(json!({ "id": id })))
+}
+
+/// Saves the project as it is now as a version (also Send for Review, reviews.rs).
+pub(crate) async fn new_version(
+    db: &PgPool,
+    project: &str,
+    kind: &str,
+    name: &str,
+    note: &str,
+    me: Option<&str>,
+) -> Result<String> {
     // The relay's packing takes the same lock (relay room.rs pack_to): a
     // version is either placed by it or sees the history it packed.
     let mut tx = db.begin().await?;
     sqlx::query("select pg_advisory_xact_lock(4243, hashtext($1))")
-        .bind(&project)
+        .bind(project)
         .execute(&mut *tx)
         .await?;
     let id: String = sqlx::query_scalar(&format!(
@@ -832,15 +863,15 @@ pub async fn create_version(
          from last
          returning id::text"
     ))
-    .bind(&project)
+    .bind(project)
     .bind(kind)
     .bind(name)
-    .bind(req.note.trim())
-    .bind(me.as_deref())
+    .bind(note)
+    .bind(me)
     .fetch_one(&mut *tx)
     .await?;
     tx.commit().await?;
-    Ok(Json(json!({ "id": id })))
+    Ok(id)
 }
 
 /// State-only snapshot of the project doc as it was at the version (CD-71):

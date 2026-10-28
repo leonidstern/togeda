@@ -46,21 +46,29 @@ struct BridgeOptions {
 struct BridgeStatus {
     bool listening = false;
     int port = 0;
-    std::string error;
+    std::string error;         // why the bridge can't take connections (listening is false)
+    std::string certError;     // the certificate failed: Safari can't connect, other browsers can
     std::string code;          // pairing code shown in the window ("" while pairing is paused)
+    double codeLeftMs = -1;    // until the code changes (-1: it doesn't, a test's fixed code)
     bool pairingPaused = false; // wrong codes were entered: no pairing until New Code
     bool tls = false;          // certificate ready
     int plugins = 0;           // listed in the DAW (shown formats)
     bool scanning = false;     // reading installed plug-ins (Scan.h); the list grows as each format is done
-    std::vector<std::string> skipped;  // "Name (VST3)": crashed or didn't finish loading; Rescan tries again
+    struct Skipped {
+        std::string name, format;  // "Overstayer Saturator", "VST3"
+        bool hung = false;         // didn't finish loading in time; otherwise it crashed
+    };
+    std::vector<Skipped> skipped;  // until Rescan tries them again
     struct Client {
         std::string origin, name;
         bool authed = false;
+        double ageMs = 0;      // since the page connected
         int tracks = 0, instances = 0;
         double load = 0;       // summed chain load, share of real time
     };
     std::vector<Client> clients;
     int pairings = 0;
+    int running = 0;           // plug-ins loaded for all pages
     std::vector<std::string> midiOpen;  // MIDI inputs open for the page
     double cpu = 0;            // process CPU, % of one core
     bool playing = false;      // audio went through a chain in the last 10 s (an update waits)
@@ -79,8 +87,18 @@ public:
 
     // Main thread, for the window.
     BridgeStatus status() const;
+    // A new pairing code; the old one stops working at once.
     void newCode();
     void forgetPairings();
+    struct PairingInfo {
+        std::string id, name, origin;
+        double created = 0;  // seconds since 1970
+    };
+    std::vector<PairingInfo> pairings() const;
+    void forgetPairing(const std::string& id);  // its open pages disconnect
+    // Plug-in windows float above other apps' windows (the browser's); saved, on by default.
+    bool pluginWindowsInFront() const { return pluginWindowsInFront_; }
+    void setPluginWindowsInFront(bool on);
     void rescan();
     // Formats ("AU", "VST3", "CLAP", "Test") the DAW's plug-in list leaves
     // out. Saved; projects that already use such a plug-in still load it.
@@ -127,14 +145,20 @@ private:
     Platform platform_;
     std::vector<std::unique_ptr<Host>> hosts_;
     std::vector<PluginDesc> catalog_;
-    std::map<std::string, std::vector<std::string>> skipped_;  // format -> file names (Host::skipped)
+    std::map<std::string, std::vector<std::string>> skipped_, hung_;  // format -> file names (Host::skipped, hung)
     bool scanning_ = false;
     std::thread scanner_;
     std::atomic<bool> scanCancel_{false};
     std::unique_ptr<TlsIdentity> identity_;
     std::unique_ptr<Server> server_;
-    std::string error_;
+    std::string error_, certError_;
     std::string code_;
+    // The code before the current one when it ran out: still accepted for a
+    // moment, so someone typing as it changes isn't turned away, and never
+    // counted as a wrong code (only a guess is).
+    std::string lastCode_;
+    double lastCodeEndMs_ = 0;
+    void makeCode();
     int wrongCodes_ = 0;
     bool pairingPaused_ = false;
     double codeMadeMs_ = 0;
@@ -145,6 +169,7 @@ private:
     };
     std::vector<Pairing> pairings_;
     std::set<std::string> hiddenFormats_;
+    bool pluginWindowsInFront_ = true;
     void sendPlugins(const Session& s);
     std::vector<Place> places_;
     nlohmann::json placesMessage() const;
