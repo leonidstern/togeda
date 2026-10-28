@@ -105,6 +105,10 @@ RELAY_BIN=services/target/debug/relay node web/scripts/picture-e2e.mjs http://lo
 # media-jobs :8102 and the media edge on :8787). Optional screenshot folder.
 RELAY_BIN=services/target/debug/relay MEDIA_JOBS_BIN=services/target/debug/media-jobs \
   DATABASE_URL=... MEDIA_TOKEN_SECRET=dev node web/scripts/share-picture-e2e.mjs http://localhost:4173/
+# The guide's share pictures use a 1080p clip, so they show a 720p copy:
+#   ffmpeg -i web/scripts/fixtures/picture.mp4 -vf scale=1920:1080:flags=neighbor \
+#     -c:v libvpx-vp9 -b:v 2M -timecode 01:00:00:00 /tmp/picture-1080.mp4
+#   PICTURE_VIDEO=/tmp/picture-1080.mp4 ... share-picture-e2e.mjs http://localhost:4173/ docs/guide/images
 
 # Update bar (src/update.ts): a newer build, then pages the relay, the api or
 # version.json turn away; no services needed. Optional screenshot folder.
