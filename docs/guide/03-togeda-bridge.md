@@ -118,6 +118,32 @@ installs; choose **Install Now** to install it at once.
 - After installing new plug-ins, choose **Rescan Plug-ins** in the Plug-ins
   section's right-click menu.
 
+### Collections
+
+Keep the plug-ins you reach for in **Collections**, as in Live. There are five,
+each with a color: **Favorites**, **Orange**, **Yellow**, **Green** and
+**Blue**. A plug-in can be in more than one.
+
+- **Add a plug-in:** right-click it in the browser or in the **Add plug-in**
+  list and choose a collection, or select it and press **1** to **5**. Press
+  the same number again to take it out, or **0** to take it out of all of
+  them. In the Add plug-in list, press **Down** to move from the search into
+  the list first.
+- **See a collection:** choose it under **Collections**, below the browser's
+  sections. Click **Collections** to open or fold the list; it starts folded
+  until a plug-in is in one, to leave room for the list below.
+- **Rename a collection:** right-click it and choose **Rename Collection…**,
+  or double-click it.
+- A plug-in's colored dots show which collections it's in. With the search
+  empty, the **Add plug-in** list shows these plug-ins first, under **In
+  Collections**.
+- A plug-in stays in its collections in every format (AU, VST3 and CLAP) and
+  after a rescan or an update. Collections are saved to your account, so they
+  follow you to any computer. They hold up to 100 plug-ins in all.
+
+![The Favorites collection in the browser](images/collections-browser.png)
+![The Add plug-in list with collected plug-ins first](images/collections-add.png)
+
 ### Shared projects
 
 - Plug-ins run on the computer of the person who is listening. Collaborators

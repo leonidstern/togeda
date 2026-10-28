@@ -15,6 +15,7 @@ import { M4A_KBPS, wavToM4a } from "./m4a";
 import { chains, PRINT_CHUNK, printChains, ringOut, type PrintFeed } from "./prints";
 import type { BridgeClient } from "./bridge/client";
 import { writeMov, type MovSource } from "./movwrite";
+import type { Rate } from "./timecode";
 
 export { crc32, zip };
 
@@ -47,8 +48,13 @@ export type ExportOptions = {
   tail?: TailMode;
   /** Range "bars": ticks [start, end). */
   bars?: [number, number];
-  /** Video: engine frames [start, end) of the picture, from its first frame to its last. */
+  /** Video: engine frames [start, end) of the picture, from its first frame to its last (or of the stretch To Share makes). */
   span?: [number, number];
+  /** Video: the picture copied for the editor (.mov), or made smaller to share (.mp4, ./mp4share.ts). Left out: for the editor. */
+  videoFor?: "editor" | "share";
+  /** To Share: at most this many lines (never more than the picture has), and the timecode drawn on it. */
+  lines?: 1080 | 720;
+  burnIn?: boolean;
   /** The file name typed in the dialog (the extension is added); empty: the automatic one. */
   name?: string;
   notes: string;
@@ -81,6 +87,10 @@ export type ExportPicture = {
   tc: string; endTc: string; rate: string; size: string;
   /** The linked original on this computer; null with only the shared copy, or nothing linked. */
   file: File | null;
+  /** What To Share reads: the original, or the shared copy when that's what's linked here; and which it is. */
+  shareFile: File | null; shareFrom: "original" | "copy" | null;
+  /** The frame rate and the first frame's timecode (a frame count at that rate), for the burn-in and frame snapping. */
+  r: Rate; tcFrames: number;
   /** "the shared 720p copy", "nothing": what plays here when there's no original. */
   instead: string;
 };
@@ -89,6 +99,27 @@ export type ExportPicture = {
 export function pictureSpan(p: ExportPicture, dur = p.dur): [number, number] {
   const s = Math.round(p.at * RATE);
   return [s, s + Math.round(dur * RATE)];
+}
+
+/**
+ * To Share: the picture's frames [first, first + count) the export covers,
+ * counted from its first frame: all of them, or the loop or selection where
+ * it overlaps the picture, inside whole frames. Null: no overlap.
+ */
+export function shareFrames(ctx: ExportContext, o: { range: ExportRange; bars?: [number, number] }, dur: number): { first: number; count: number } | null {
+  const p = ctx.picture;
+  if (!p) return null;
+  const all = Math.max(0, Math.round(dur * p.r.fps));
+  const r = o.range === "loop" || o.range === "selection" ? rangeTicks(ctx, o) : null;
+  if (!r) return all ? { first: 0, count: all } : null;
+  // A frame counts when the range covers all of it (a thousandth of a frame of slack for sample rounding).
+  const at = (tick: number) => (ctx.model.ticksToFrames(tick) / RATE - p.at) * p.r.fps;
+  const first = Math.max(0, Math.ceil(at(r[0]) - 1e-3)), end = Math.min(all, Math.floor(at(r[1]) + 1e-3));
+  return end > first ? { first, count: end - first } : null;
+}
+/** The engine frames of picture frames [first, first + count). */
+export function frameSpan(p: ExportPicture, first: number, count: number): [number, number] {
+  return [Math.round((p.at + first / p.r.fps) * RATE), Math.round((p.at + (first + count) / p.r.fps) * RATE)];
 }
 
 /** The ticks an export covers; null: the whole song from bar 1. */
@@ -137,6 +168,7 @@ const EXPORT_DIR = "export", EXPORT_LOCK = "togeda-export-files";
 let cleanup: number | null = null;
 let unlock: (() => void) | null = null;
 let current: string | null = null; // this tab's export folder
+let currentDir: FileSystemDirectoryHandle | null = null;
 const holdFiles = () => {
   if (unlock || !navigator.locks) return;
   void navigator.locks.request(EXPORT_LOCK, { mode: "shared" }, () => new Promise<void>((done) => { unlock = done; })).catch(() => {});
@@ -155,6 +187,7 @@ export function sweepExportFiles() {
 async function exportDir(): Promise<FileSystemDirectoryHandle | null> {
   try {
     holdFiles();
+    currentDir = null;
     const root = await navigator.storage.getDirectory();
     if (cleanup !== null) { clearTimeout(cleanup); cleanup = null; }
     if (current) await removeFolder(current); // this tab's last export
@@ -163,10 +196,15 @@ async function exportDir(): Promise<FileSystemDirectoryHandle | null> {
     const dir = await all.getDirectoryHandle(current, { create: true });
     const probe = await dir.getFileHandle(".probe", { create: true });
     if (!("createWritable" in probe)) return null;
-    return dir;
+    return currentDir = dir;
   } catch {
     return null;
   }
+}
+/** A new file in the folder of the export just rendered, or null to keep it in memory. */
+export async function exportFile(name: string): Promise<FileSystemFileHandle | null> {
+  if (!current || !currentDir) return null;
+  try { return await currentDir.getFileHandle(name, { create: true }); } catch { return null; }
 }
 /** The disk refused a write: a private window's small quota, or a full disk. */
 class DiskFull extends Error {}
@@ -237,16 +275,17 @@ const bpmTag = (bpm: number) => `${Number(bpm.toFixed(2))}bpm`;
 const kHz = (rate: number) => (rate % 1000 ? (rate / 1000).toFixed(1) : String(rate / 1000));
 const formatTag = (f: Format, rate: number) => `${kHz(rate)}k${f === "int24" ? "24" : f === "int16" ? "16" : "32f"}`;
 
-type NameOpts = Pick<ExportOptions, "kind" | "format" | "range" | "bars" | "rate"> & { name?: string };
+type NameOpts = Pick<ExportOptions, "kind" | "format" | "range" | "bars" | "rate" | "videoFor"> & { name?: string };
+const videoExt = (o: NameOpts) => (o.videoFor === "share" ? ".mp4" : ".mov");
 export function exportFileName(ctx: ExportContext, o: NameOpts): string {
   const { kind, format } = o;
   const parts = [safeName(ctx.project, "Project")];
   if (ctx.version) parts.push(safeName(ctx.version.name, "Version"));
-  const r = kind !== "project" && kind !== "video" && rangeTicks(ctx, o);
+  const r = kind !== "project" && (kind !== "video" || o.videoFor === "share") && rangeTicks(ctx, o);
   if (r) parts.push(rangeLabel(ctx.model, r).replace("–", "-"));
   if (kind === "stems") return [...parts, bpmTag(ctx.model.bpm()), formatTag(format, o.rate ?? RATE), "stems"].join(" - ") + ".zip";
   if (kind === "project") return parts.join(" - ") + ".dawproject";
-  if (kind === "video") return [...parts, safeName((ctx.picture?.name ?? "Picture").replace(/\.[^.]+$/, ""), "Picture")].join(" - ") + ".mov";
+  if (kind === "video") return [...parts, safeName((ctx.picture?.name ?? "Picture").replace(/\.[^.]+$/, ""), "Picture")].join(" - ") + videoExt(o);
   return [...parts, "mix"].join(" - ") + ".wav";
 }
 /** The M4A copy's name: the mix's, with .m4a. */
@@ -254,7 +293,7 @@ export const m4aName = (ctx: ExportContext, o: NameOpts) =>
   (o.kind === "stems" ? "00 Reference Mix.wav" : outName(ctx, { ...o, kind: "mix" })).replace(/\.wav$/i, ".m4a");
 /** The name the download gets: the typed one with its extension, or the automatic one. */
 export function outName(ctx: ExportContext, o: NameOpts): string {
-  const ext = o.kind === "stems" ? ".zip" : o.kind === "project" ? ".dawproject" : o.kind === "video" ? ".mov" : ".wav";
+  const ext = o.kind === "stems" ? ".zip" : o.kind === "project" ? ".dawproject" : o.kind === "video" ? videoExt(o) : ".wav";
   const typed = safeName((o.name ?? "").replace(new RegExp(`\\${ext}$`, "i"), ""), "");
   return typed ? typed + ext : exportFileName(ctx, o);
 }

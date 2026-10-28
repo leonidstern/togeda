@@ -23,7 +23,7 @@
 import { isContainer, LoroDoc, LoroMap, LoroTree, type Container } from "loro-crdt/web";
 import { api, ApiError, devUser, linkToken, projectUrl, signedIn, type ProjectInfo } from "../account";
 import { commentReadsReply, projectInfoReply, reviewsReply, versionsReply } from "../replies";
-import { loadReview, postComment, type ReviewView } from "../review/data";
+import { loadReview, postComment, sendVoice as uploadReviewVoice, type ReviewView } from "../review/data";
 import type * as z from "zod/mini";
 import { commentsCsv, commentsMidi } from "./comment-export";
 import { download } from "./export";
@@ -170,6 +170,8 @@ export async function mountCollab(h: CollabHooks) {
     canEditOwn: (t: Thread) => !t.review && !c.reviewer,
     /** Voice notes, 👍 and Copy Link: the project's own comments only (a review keeps plain words). */
     inDoc: (t?: Thread) => !c.reviewer && !t?.review,
+    /** Voice notes: on the project's comments, and on reviews' too (a reviewer's page, the team's replies to reviewers). */
+    canVoice: (t?: Thread) => c.canComment() && (c.inDoc(t) || !!c.reviewer || !!t?.review),
     canEditProject: () => sync.canEdit(),
     canRestore: () => !!c.info && (c.info.role === "owner" || c.info.role === "editor"),
     previewUrl: (id: string) => projectUrl(project, { version: id }),
@@ -389,7 +391,7 @@ export async function mountCollab(h: CollabHooks) {
     },
     /** Posts at the draft's spot; a voice note uploads first. True once posted. */
     async post(body: string, take: Take | null = null): Promise<boolean> {
-      if (c.reviewer) return !!c.draft && !!body.trim() && reviewerPost(c.draft, body.trim());
+      if (c.reviewer) return !!c.draft && (!!body.trim() || !!take) && !c.sending && reviewerPost(c.draft, body.trim(), take);
       if (!c.draft || (!body.trim() && !take) || !comments || !cmap || c.sending) return false;
       const voice = take ? await sendVoice(take, "new") : null;
       if (take && !voice) return false;
@@ -424,7 +426,7 @@ export async function mountCollab(h: CollabHooks) {
     },
     /** True once the reply is in; a voice note uploads first. */
     async reply(id: string, body: string, take: Take | null = null): Promise<boolean> {
-      if (id.startsWith("rv:")) return !!body.trim() && reviewReply(id, body.trim());
+      if (id.startsWith("rv:")) return (!!body.trim() || !!take) && !c.sending && reviewReply(id, body.trim(), take);
       if ((!body.trim() && !take) || !thread(id) || c.sending) return false;
       const voice = take ? await sendVoice(take, id) : null;
       if (take && !voice) return false;
@@ -532,14 +534,15 @@ export async function mountCollab(h: CollabHooks) {
   const mixTrack = () => (c.reviewer ? model.tracks()[0]?.id ?? null : null);
 
   function reviewThreads(): Thread[] {
-    type Row = { id: string; parent: string | null; reviewer: string | null; at: number | null; until: number | null; body: string; done: boolean; created: number; likedBy: string[]; who: string };
+    type Row = { id: string; parent: string | null; reviewer: string | null; at: number | null; until: number | null; body: string; done: boolean; created: number; likedBy: string[]; who: string;
+      voice?: Voice | null };
     const make = (review: { id: string; n: number }, list: Row[]): Thread[] => list.filter((x) => !x.parent).map((x) => ({
       id: `rv:${x.id}`, author: x.who, at: x.created * 1000, body: x.body,
       anchor: { k: "time", s: Math.round(secToTick(x.at ?? 0)), e: x.until !== null ? Math.round(secToTick(x.until)) : null, track: mixTrack() },
-      resolved: x.done ? { by: "", at: 0 } : null, editedAt: null, deleted: null, mentions: [], voice: null,
+      resolved: x.done ? { by: "", at: 0 } : null, editedAt: null, deleted: null, mentions: [], voice: x.voice ?? null,
       // Reviewers' 👍, shown (not given) in the panel.
       likes: x.likedBy.length ? { [`rv:${x.id}`]: x.likedBy.map((id) => `rv:${id}`) } : {},
-      replies: list.filter((y) => y.parent === x.id).map((y) => ({ id: y.id, author: y.who, at: y.created * 1000, body: y.body, mentions: [], voice: null, deleted: null })),
+      replies: list.filter((y) => y.parent === x.id).map((y) => ({ id: y.id, author: y.who, at: y.created * 1000, body: y.body, mentions: [], voice: y.voice ?? null, deleted: null })),
       review: { id: review.id, n: review.n, comment: x.id },
     }));
     if (c.reviewer) {
@@ -571,16 +574,35 @@ export async function mountCollab(h: CollabHooks) {
     try {
       const r = await loadReview(h.review.token, true);
       if ("expired" in r) { c.banner = { kind: "review", text: `This review link has ended. Ask ${r.by || "the person who sent it"} for a new one.` }; }
-      else c.reviewer = r;
+      else { c.reviewer = r; h.media.useTokens(r.media.voices ?? {}, r.media.expires); }
       h.changed();
     } catch { /* the next poll tries again */ }
   }
 
-  async function reviewerPost(a: Anchor, body: string): Promise<boolean> {
+  /** A reviewer's voice note, uploaded through their link (../review/data.ts); null after saying why not. */
+  async function reviewerVoice(take: Take, where: string): Promise<Voice | null> {
+    c.sending = where;
+    h.changed();
+    try {
+      const v = await uploadReviewVoice(h.review!.token, take);
+      voiceUrls.set(v.h, Promise.resolve(URL.createObjectURL(take.blob)));
+      return v;
+    } catch (e) {
+      h.toast(`Couldn't send the voice note: ${e instanceof Error ? e.message : String(e)}.`);
+      return null;
+    } finally {
+      c.sending = null;
+      h.changed();
+    }
+  }
+
+  async function reviewerPost(a: Anchor, body: string, take: Take | null): Promise<boolean> {
     const s = c.tickOf(a), e = c.endOf(a);
+    const voice = take ? await reviewerVoice(take, "new") : null;
+    if (take && !voice) return false;
     try {
       // Whole song: a comment with no time.
-      await postComment(h.review!.token, { at: a.k === "song" ? null : Math.max(0, tickToSec(s)), until: e !== null && e > s ? tickToSec(e) : null, body: body.slice(0, 4000) });
+      await postComment(h.review!.token, { at: a.k === "song" ? null : Math.max(0, tickToSec(s)), until: e !== null && e > s ? tickToSec(e) : null, body: body.slice(0, 4000), voice });
       c.draft = null;
       c.newComment = null;
       await refreshReview();
@@ -592,12 +614,14 @@ export async function mountCollab(h: CollabHooks) {
     }
   }
 
-  async function reviewReply(id: string, body: string): Promise<boolean> {
+  async function reviewReply(id: string, body: string, take: Take | null): Promise<boolean> {
     const t = c.threads().find((x) => x.id === id);
     if (!t?.review) return false;
+    const voice = !take ? null : h.review ? await reviewerVoice(take, id) : await sendVoice(take, id);
+    if (take && !voice) return false;
     try {
-      if (h.review) { await postComment(h.review.token, { at: null, body, parent: t.review.comment }); await refreshReview(); }
-      else { await api(`/v1/projects/${project}/reviews/${t.review.id}/comments`, { method: "POST", body: { parent: t.review.comment, body }, project }); await loadReviews(); }
+      if (h.review) { await postComment(h.review.token, { at: null, body, parent: t.review.comment, voice }); await refreshReview(); }
+      else { await api(`/v1/projects/${project}/reviews/${t.review.id}/comments`, { method: "POST", body: { parent: t.review.comment, body, voice }, project }); await loadReviews(); }
       return true;
     } catch { h.toast("Couldn't send the reply. Check your connection and try again."); return false; }
   }

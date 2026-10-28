@@ -13,8 +13,9 @@
 
 import { SYNC_FRAMES } from "../review/mix";
 import { createFile, DataStream, Endianness, MP4BoxBuffer, type ISOFile, type Movie, type Sample } from "mp4box";
-import { ArrayBufferTarget, Muxer } from "mp4-muxer";
+import { ArrayBufferTarget, FileSystemWritableFileStreamTarget, Muxer, StreamTarget } from "mp4-muxer";
 import { hiding, readPcm, soundTracks, type SoundTrack } from "./mov";
+import { framesToTc, type Rate } from "./timecode";
 
 // TypeScript 5.6's DOM lib has WebCodecs' video half only; the audio half
 // the guide track reads with, as far as it's used here.
@@ -56,8 +57,22 @@ export type Copy = { blob: Blob; hash: string; size: number; w: number; h: numbe
  * picture to the sample (../review/mix.ts).
  */
 export type ReviewMix = { blob: Blob; hash: string; codec: string; dur: number; peaks: number[]; sync: { at: number; data: string } | null };
+/**
+ * Export Video, To Share: frames [first, first + count) of the picture
+ * (counted from its first frame at `fps`) at w×h, H.264 at `bitrate`, with the
+ * mix (a 32-bit float WAV of exactly that stretch) as AAC at 256 kbps.
+ */
+export type ShareJob = {
+  file: File; wav: Blob; first: number; count: number; fps: number; w: number; h: number; bitrate: number;
+  /** Burn-in: the first frame's timecode (a frame count) and its rate; null: none. */
+  tc: { start: number; rate: Rate } | null;
+  /** The file in the export folder to write; null: in memory (a private window). */
+  out: FileSystemFileHandle | null;
+  /** Opus instead of AAC: only for tests in browsers that can't make AAC (headless Chromium). */
+  opus?: boolean;
+};
 export type ToWorker = { kind: "probe"; file: File } | { kind: "cuts"; file: File } | { kind: "copy"; file: File } | { kind: "audio"; file: File }
-  | { kind: "mix"; wav: Blob };
+  | { kind: "mix"; wav: Blob } | { kind: "share"; job: ShareJob };
 export type FromWorker =
   | { kind: "probe"; probe: Probe | null; error?: string }
   | { kind: "progress"; done: number }
@@ -66,6 +81,7 @@ export type FromWorker =
   /** The video's own sound as a WAV, or null when it has none. */
   | { kind: "audio"; wav: Blob | null }
   | { kind: "mix"; mix: ReviewMix }
+  | { kind: "share"; blob: Blob | null; codec: string }
   | { kind: "error"; error: string };
 
 const CHUNK = 4 << 20;
@@ -154,17 +170,21 @@ async function probe(file: File): Promise<Probe> {
 
 /**
  * Decodes every frame of the file's picture in order, handing each to
- * `onFrame` (which closes it), with backpressure so memory stays flat.
+ * `onFrame` (which closes it) with the seconds to add to its time (editShift),
+ * with backpressure so memory stays flat. With `from` (seconds, as the file
+ * plays) it starts at the keyframe before; `done` stops it early.
  */
-async function decodeAll(file: File, onFrame: (frame: VideoFrame) => void, post: (m: FromWorker) => void, busy: () => boolean = () => false) {
+async function decodeAll(file: File, onFrame: (frame: VideoFrame, shift: number) => void, post: (m: FromWorker) => void, busy: () => boolean = () => false,
+  from = 0, done: () => boolean = () => false) {
   const { mp4, info, read } = await open(file);
   const v = info.videoTracks[0];
   if (!v) throw new Error("no picture in the file");
+  const shift = editShift(mp4, info, v.id, v.timescale);
   let decoded = 0, failed: unknown = null;
   const decoder = new VideoDecoder({
     output: (frame) => {
-      if (failed) { frame.close(); return; }
-      try { onFrame(frame); decoded++; } catch (e) { failed ??= e; }
+      if (failed || done()) { frame.close(); return; }
+      try { onFrame(frame, shift); decoded++; } catch (e) { failed ??= e; }
     },
     error: (e) => { failed ??= e; },
   });
@@ -180,7 +200,7 @@ async function decodeAll(file: File, onFrame: (frame: VideoFrame) => void, post:
   };
   let lastPost = 0;
   const drain = async () => {
-    while (waiting.length && !failed) {
+    while (waiting.length && !failed && !done()) {
       while (decoder.decodeQueueSize > 4 || busy()) await new Promise((ok) => setTimeout(ok, 2));
       decoder.decode(waiting.shift()!);
       if (performance.now() - lastPost > 500) { lastPost = performance.now(); post({ kind: "progress", done: Math.min(0.99, decoded / Math.max(1, v.nb_samples)) }); }
@@ -188,14 +208,13 @@ async function decodeAll(file: File, onFrame: (frame: VideoFrame) => void, post:
   };
   mp4.setExtractionOptions(v.id, undefined, { nbSamples: 60 });
   mp4.start();
-  // From the first frame's data on: after the header in most files, before it in some.
-  await feed(file, read, mp4, () => !!failed, mp4.seek(0, true).offset, drain);
-  mp4.flush();
-  await drain();
+  // From the first frame's data on (after the header in most files, before it in some), or the keyframe before `from`.
+  await feed(file, read, mp4, () => !!failed || done(), mp4.seek(Math.max(0, from - shift), true).offset, drain);
+  if (!done()) { mp4.flush(); await drain(); }
   if (!failed) await decoder.flush().catch((e) => { failed ??= e; });
   decoder.close();
   if (failed) throw failed instanceof Error ? failed : new Error(String(failed));
-  return { v, decoded, shift: editShift(mp4, info, v.id, v.timescale) };
+  return { v, decoded, shift };
 }
 
 /**
@@ -475,6 +494,113 @@ async function reviewMix(wav: Blob, post: (m: FromWorker) => void) {
   } });
 }
 
+/** Where muxed bytes go without the disk: in order, with the few later writes (box sizes) patched into what's there. */
+function memoryTarget() {
+  const parts: Uint8Array[] = [];
+  let size = 0;
+  const target = new StreamTarget({ chunked: true, onData: (data, pos) => {
+    let at = 0;
+    for (const p of parts) {
+      const s = Math.max(pos, at), e = Math.min(pos + data.length, at + p.length);
+      if (s < e) p.set(data.subarray(s - pos, e - pos), s - at);
+      at += p.length;
+    }
+    if (pos + data.length > size) { parts.push(data.slice(Math.max(0, size - pos))); size = pos + data.length; }
+  } });
+  return { target, blob: () => new Blob(parts as BlobPart[], { type: "video/mp4" }) };
+}
+
+/**
+ * To Share: each frame of the stretch decoded, scaled, with its timecode
+ * drawn on it if asked, and encoded at its place (frame N of the file is
+ * frame first + N of the picture, at exact frame times); the mix encoded
+ * alongside, a second ahead of the picture, so the two interleave in the
+ * file. Keyframes every two seconds.
+ */
+async function share(j: ShareJob, post: (m: FromWorker) => void) {
+  const { w, h, fps } = j;
+  let pick = "";
+  const levels = fps > 30.5 ? ["avc1.64002a", "avc1.640033", "avc1.4d002a"] : ["avc1.640028", "avc1.64002a", "avc1.4d0028"];
+  for (const codec of levels) {
+    const sup = await VideoEncoder.isConfigSupported({ codec, width: w, height: h, bitrate: j.bitrate, framerate: fps, avc: { format: "avc" } }).catch(() => null);
+    if (sup?.supported) { pick = codec; break; }
+  }
+  if (!pick) throw new Error(`this browser can't make H.264 at ${w}×${h}`);
+  const { ch, rate, start, frames } = await wavInfo(j.wav);
+  const channels = Math.min(2, ch);
+  const audio: AudioEncoderConfig = j.opus ? { codec: "opus", sampleRate: rate, numberOfChannels: channels, bitrate: 192_000 }
+    : { codec: "mp4a.40.2", sampleRate: rate, numberOfChannels: channels, bitrate: 256_000 };
+  if (!(await AudioEncoder.isConfigSupported(audio).catch(() => null))?.supported) throw new Error("this browser can't make AAC");
+
+  const stream = j.out ? await j.out.createWritable() : null;
+  const mem = stream ? null : memoryTarget();
+  const muxer = new Muxer({ target: stream ? new FileSystemWritableFileStreamTarget(stream) : mem!.target, fastStart: false,
+    video: { codec: "avc", width: w, height: h }, audio: { codec: j.opus ? "opus" : "aac", sampleRate: rate, numberOfChannels: channels } });
+  let failed: unknown = null;
+  const fail = (e: unknown) => { failed ??= e; };
+  const venc = new VideoEncoder({ output: (c, meta) => { try { muxer.addVideoChunk(c, meta); } catch (e) { fail(e); } }, error: fail });
+  venc.configure({ codec: pick, width: w, height: h, bitrate: j.bitrate, framerate: fps, latencyMode: "quality", avc: { format: "avc" } });
+  const aenc = new AudioEncoder({ output: (c, meta) => { try { muxer.addAudioChunk(c as never, meta as never); } catch (e) { fail(e); } }, error: fail });
+  aenc.configure(audio);
+
+  // The mix, a second at a time, never more than a second ahead of the picture.
+  let made = 0, videoDone = false, af = 0;
+  const pump = (async () => {
+    while (af < frames && !failed) {
+      if (!videoDone && af > ((made + 1) / fps) * rate + rate) { await new Promise((ok) => setTimeout(ok, 4)); continue; }
+      while (aenc.encodeQueueSize > 8) await new Promise((ok) => setTimeout(ok, 1));
+      const n = Math.min(rate, frames - af);
+      const src = new Float32Array(await j.wav.slice(start + af * 4 * ch, start + (af + n) * 4 * ch).arrayBuffer());
+      let data = src;
+      if (channels !== ch) { data = new Float32Array(n * channels); for (let i = 0; i < n; i++) for (let c = 0; c < channels; c++) data[i * channels + c] = src[i * ch + c]; }
+      aenc.encode(new AudioData({ format: "f32", sampleRate: rate, numberOfFrames: n, numberOfChannels: channels, timestamp: Math.round((af / rate) * 1e6), data }));
+      af += n;
+    }
+  })();
+
+  const canvas = new OffscreenCanvas(w, h), g = canvas.getContext("2d")!;
+  // Burn-in: white on a dark box at the bottom, sized to the picture (about 28 px of type at 1080 lines).
+  const px = Math.max(12, Math.round(h * 0.026));
+  g.font = `500 ${px}px ui-monospace, "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace`;
+  const boxW = Math.ceil(g.measureText("00:00:00:00").width + px), boxH = Math.round(px * 1.5);
+  const keyEvery = Math.max(1, Math.round(fps * 2));
+  let lastPost = 0;
+  await decodeAll(j.file, (frame, shift) => {
+    const n = Math.round((frame.timestamp / 1e6 + shift) * fps) - j.first; // this frame's place in the stretch
+    if (failed) { frame.close(); throw failed; }
+    if (n < made) { frame.close(); return; } // before the stretch (from the keyframe before it), or a repeat
+    g.drawImage(frame, 0, 0, w, h);
+    frame.close();
+    if (j.tc) {
+      const x = Math.round((w - boxW) / 2), y = h - boxH - Math.round(px * 0.8);
+      g.fillStyle = "rgba(0,0,0,0.75)";
+      g.fillRect(x, y, boxW, boxH);
+      g.fillStyle = "#fff";
+      g.textAlign = "center";
+      g.textBaseline = "middle";
+      g.fillText(framesToTc(j.tc.start + made, j.tc.rate), w / 2, y + boxH / 2 + 1);
+    }
+    // A frame the file skips (a gap) repeats the one before, so frame N stays frame first + N.
+    for (; made <= n && made < j.count; made++) {
+      const out = new VideoFrame(canvas, { timestamp: Math.round((made * 1e6) / fps), duration: Math.round(1e6 / fps) });
+      venc.encode(out, { keyFrame: made % keyEvery === 0 });
+      out.close();
+    }
+    if (performance.now() - lastPost > 300) { lastPost = performance.now(); post({ kind: "progress", done: Math.min(0.99, made / j.count) }); }
+  }, () => {}, () => venc.encodeQueueSize > 8, j.first / fps, () => made >= j.count || !!failed);
+  if (!failed && made < j.count) failed = new Error(`the picture ended after ${made} of ${j.count} frames`);
+  videoDone = true;
+  await pump;
+  if (!failed) await venc.flush().catch(fail);
+  if (!failed) await aenc.flush().catch(fail);
+  venc.close();
+  aenc.close();
+  if (failed) { await stream?.abort().catch(() => {}); throw failed instanceof Error ? failed : new Error(String(failed)); }
+  muxer.finalize();
+  await stream?.close();
+  post({ kind: "share", blob: mem ? mem.blob() : null, codec: pick });
+}
+
 self.onmessage = async (e: MessageEvent<ToWorker>) => {
   const post = (m: FromWorker) => (self as unknown as Worker).postMessage(m);
   const m = e.data;
@@ -483,6 +609,7 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
     else if (m.kind === "copy") await copy(m.file, post);
     else if (m.kind === "audio") await sound(m.file, post);
     else if (m.kind === "mix") await reviewMix(m.wav, post);
+    else if (m.kind === "share") await share(m.job, post);
     else await cuts(m.file, post);
   } catch (err) {
     if (m.kind === "probe") post({ kind: "probe", probe: null, error: String((err as Error)?.message ?? err) });

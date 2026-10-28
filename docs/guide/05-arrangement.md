@@ -270,7 +270,8 @@ plays to, such as **→ Keys Bus**, when it isn't Main.
 - Drag an insert up or down to reorder it, or onto another track's header to
   move it there. Hold **Option** to copy it instead, settings and all.
 - **+** (or **+ Add plug-in** on a track with none) lists your plug-ins to add
-  one at the end. You can also drag one in from the browser's **Plug-ins**
+  one at the end. Plug-ins in your [collections](03-togeda-bridge.md#collections)
+  come first. You can also drag one in from the browser's **Plug-ins**
   section.
 - A track grows to show all its inserts and the **+** under them. Once you
   drag its height yourself it keeps your size, and if the inserts no longer

@@ -105,12 +105,12 @@ function NewComment({ c, spots }: { c: Collab; spots: Spot[] }) {
     <div id="new-comment" className="flex-none border-t border-line px-2.5 py-2 flex flex-col gap-1.5">
       <Select label="Where" data-where="" value={c.newSpot} onChange={(v) => { if (v === "timeline") c.pickOnTimeline(); else c.pickSpot(v as Spot["id"]); }}
         options={[...spots.map((s) => ({ id: s.id, label: s.label })), { id: "timeline", label: `Pick a Spot on the Timeline… (${keyLabel(commentKey(keySet()))})` }]} />
-      {c.inDoc() && <TakeBar rec={rec} />}
+      {c.canVoice() && <TakeBar rec={rec} />}
       <MentionBox c={c} above className={cx(textarea, voice ? "min-h-ctl" : "min-h-[4.5em]")} id="new-comment-body" rows={voice ? 1 : 3}
         placeholder={voice ? "Add a line (optional)…" : c.reviewer ? "Your comment…" : "Your comment… Type @ to name someone."} autoFocus
         value={body} onChange={setBody} onSend={post} onCancel={() => c.closeNewComment()} />
       <div className="flex gap-1.5">
-        {c.inDoc() && <RecordButton rec={rec} disabled={!!c.sending} />}
+        {c.canVoice() && <RecordButton rec={rec} disabled={!!c.sending} />}
         <span className="flex-1" />
         <Push small data-cancel-new onPress={() => c.closeNewComment()}>Cancel</Push>
         <Push small primary data-post-new isDisabled={!ready} onPress={post}>{c.sending === "new" ? "Sending…" : "Comment"}</Push>
@@ -281,11 +281,11 @@ function Draft({ c }: { c: Collab }) {
   return (
     <div className={cx(card, "thread new gap-1.5 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.05)]")}>
       <div className={cx("where flex items-center gap-1.5", small)}>{c.whereOf(c.draft!)}{c.trackName(c.trackOf(c.draft!))}</div>
-      {c.inDoc() && <TakeBar rec={rec} />}
+      {c.canVoice() && <TakeBar rec={rec} />}
       <MentionBox c={c} className={cx(textarea, "min-h-[4.5em]")} id="draft-body" rows={3} placeholder={c.reviewer ? "Add a comment…" : "Add a comment… Type @ to name someone."} autoFocus
         value={body} onChange={setBody} onSend={post} onCancel={() => c.cancelDraft()} />
       <div className="acts flex gap-1.5">
-        {c.inDoc() && <RecordButton rec={rec} disabled={!!c.sending} />}
+        {c.canVoice() && <RecordButton rec={rec} disabled={!!c.sending} />}
         <span className="flex-1" />
         <Push small data-cancel-draft onPress={() => c.cancelDraft()}>Cancel</Push>
         <Push small primary data-post isDisabled={!ready} onPress={post}>{c.sending === "new" ? "Sending…" : "Comment"}</Push>
@@ -323,13 +323,13 @@ function ThreadCard({ c, t, n }: { c: Collab; t: Thread; n: number }) {
       {open && t.replies.map((r) => <Message key={r.id} c={c} t={t} m={r} kind="r" open />)}
       {/* Resolve sits at the foot of the card (Leo 2026-10-28); open, beside Reply under the reply field. */}
       {open ? (c.canComment() || canResolve) && <>
-        {c.canComment() && c.inDoc(t) && <TakeBar rec={rec} />}
+        {c.canVoice(t) && <TakeBar rec={rec} />}
         {c.canComment() && <MentionBox c={c} className={textarea} id="reply-body" rows={1} placeholder={rec.state === "idle" ? "Reply…" : "Add a line (optional)…"} value={reply} onChange={setReply}
           onSend={() => void send()} onCancel={() => { setReply(""); rec.discard(); (document.activeElement as HTMLElement | null)?.blur(); }} />}
         <div className="acts flex items-center gap-1.5">
           {canResolve && <Push small data-resolve={t.id} onPress={() => c.resolve(t.id)}>{t.resolved ? "Reopen" : "Resolve"}</Push>}
           <span className="flex-1" />
-          {c.canComment() && c.inDoc(t) && <RecordButton rec={rec} disabled={!!c.sending} />}
+          {c.canVoice(t) && <RecordButton rec={rec} disabled={!!c.sending} />}
           {c.canComment() && <Push small primary data-reply={t.id} isDisabled={!ready} onPress={() => void send()}>{c.sending === t.id ? "Sending…" : "Reply"}</Push>}
         </div>
       </> : (t.replies.length > 0 || canResolve) && (

@@ -2,7 +2,7 @@
 
 Export delivers what the next person in the chain needs: stems that line up
 from the same start, a mix for mastering, the picture with your mix for the
-editor, or a DAWproject file that opens in another DAW. Choose 48 or 44.1 kHz, 24-bit, 16-bit with dither or 32-bit
+editor or to share, or a DAWproject file that opens in another DAW. Choose 48 or 44.1 kHz, 24-bit, 16-bit with dither or 32-bit
 float, and print plug-ins through Togeda Bridge or leave them out.
 
 **Export…** in the toolbar (**Cmd+Option+B**, Bounce Mix in Pro Tools; **Cmd+Shift+E** with Live keys, **Cmd+B** with Logic keys) opens the Export window. The
@@ -97,9 +97,14 @@ Anyone who can view a project can export it.
 
 ## Video
 
-For music to picture and post: the picture with your mix in it, for the
-editor to drop into their timeline, as Pro Tools' Bounce with **Same as
-Source** video.
+For music to picture and post: the picture with your mix in it. **For**
+picks who it's for:
+
+- **For the Editor**: a .mov they drop into their timeline, as Pro Tools'
+  Bounce with **Same as Source** video.
+- **To Share**: a smaller .mp4 that plays anywhere, for a director or client.
+
+### For the Editor
 
 ![Export Video](images/export-video.png)
 
@@ -124,5 +129,23 @@ Source** video.
 
 ![After Export Video](images/export-video-done.png)
 
-A smaller H.264 file to send to a director or client, with timecode burned
-in, comes next.
+### To Share
+
+![Export Video To Share](images/export-video-share.png)
+
+- **The picture is made on your computer**: H.264 at **1080p** or **720p**
+  (never bigger than the picture you have), about 8 Mbps at 1080p and 4 Mbps
+  at 720p. It works from your linked original or from the shared 720p copy,
+  so collaborators without the original can make it too. A 20-minute cut
+  takes several minutes; the bar shows how far along it is, and **Cancel**
+  stops it.
+- **The sound is the Main mix** as AAC at 256 kbps. The video's own sound is
+  left out.
+- **Range**: the **Whole Picture**, the **Loop** or the **Selection**, in
+  whole frames of the picture. The window shows the first and last timecode.
+- **Burn in timecode** (on unless you turn it off) draws each frame's
+  timecode in white on a dark box at the bottom, so reviewers can name the
+  exact frame.
+- **Loudness** works as for the editor.
+- Firefox can't make AAC, so it offers **For the Editor** only. Chrome, Edge
+  and Safari make both.
