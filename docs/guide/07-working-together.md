@@ -7,8 +7,9 @@ sent when you are back; the info bar says how many are still unsaved.
 
 ## Comments
 
-**New Comment…** at the foot of the Comments panel opens a window that
-says where the comment will go. Pick one:
+**New Comment…** at the foot of the Comments panel opens a small box there.
+Its pop-up says where the comment will go, and the spot shows on the
+timeline while you type:
 
 - **Selection** or **Clip**: the range or the clip you have selected. A
   comment on a clip moves with the clip.
@@ -17,10 +18,10 @@ says where the comment will go. Pick one:
 
 Type the comment and choose **Comment**.
 
-![New Comment window](images/new-comment.png)
+![New Comment box](images/new-comment.png)
 
-To put a comment straight on the timeline, press **C** (or choose **pick a
-spot on the timeline** in the window), then **click** a moment, or **drag**
+To put a comment straight on the timeline, press **C** (or choose **Pick a
+Spot on the Timeline…** in the pop-up), then **click** a moment, or **drag**
 across a range such as "bars 12 to 15". A range shows as a band on the
 ruler. While placing, **Comment on Whole Song** is there too.
 

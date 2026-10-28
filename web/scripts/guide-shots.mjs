@@ -119,14 +119,14 @@ await A.click("#panel .thread.open [data-like]");
 await A.mouse.move(700, 820);
 await A.waitForTimeout(800);
 await A.screenshot({ path: `${OUT}comments.png` });
-// New Comment… with the Bass clip selected: Clip, Playhead or Whole Song.
+// New Comment… with the Bass clip selected: the box at the panel's foot, its pin on the clip.
 await A.mouse.click(bass.x, bass.y);
 await A.click("[data-new-comment]");
 await A.waitForSelector("#new-comment");
 await A.keyboard.type("Could we double this bass line an octave up?");
 await A.waitForTimeout(400);
-const nc = await A.locator("#new-comment").boundingBox();
-await A.screenshot({ path: `${OUT}new-comment.png`, clip: { x: nc.x - 24, y: nc.y - 24, width: nc.width + 48, height: nc.height + 48 } });
+const nc = await A.locator("#panel").boundingBox();
+await A.screenshot({ path: `${OUT}new-comment.png`, clip: { x: nc.x - 260, y: nc.y, width: nc.width + 260, height: nc.height } });
 await A.keyboard.press("Escape");
 await A.click("#comments-toggle");
 

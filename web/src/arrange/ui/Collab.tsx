@@ -8,7 +8,7 @@ import { personColor } from "../../palette";
 import { ShareDialog } from "../../ShareDialog";
 import { useSignal } from "../../ui/store";
 import { Icon } from "../../ui/Icon";
-import { Avatar, Checkbox, cx, fieldClass, menuItem, menuPop, Push, pushClass, Radio, RadioGroup, Select, Sheet, sheetBody, sheetH2, sheetH3, Tip, Tool } from "../../ui/kit";
+import { Avatar, Checkbox, cx, fieldClass, menuItem, menuPop, Push, pushClass, Select, Sheet, sheetBody, sheetH2, Tip, Tool } from "../../ui/kit";
 import { RULER_H } from "../canvas";
 import { LIKE, type Collab, type Reply, type Spot, type Thread } from "../collab";
 import { whenAt } from "../browser";
@@ -63,7 +63,6 @@ export function CollabSheets({ project }: { project: string }) {
     <>
       <ShareDialog project={project} isOpen={c.shareOpen} onOpenChange={c.setShareOpen} onChange={c.reloadInfo} initial={c.info} />
       <SignInSheet c={c} />
-      {c.newComment && <NewCommentSheet c={c} spots={c.newComment} />}
     </>
   );
 }
@@ -82,31 +81,21 @@ function SignInSheet({ c }: { c: Collab }) {
   );
 }
 
-/** + Comment: says where the comment goes before you write it (Leo 2026-10-28). */
-function NewCommentSheet({ c, spots }: { c: Collab; spots: Spot[] }) {
-  const [pick, setPick] = useState<Spot["id"]>(spots[0].id);
+/** New Comment…: a box at the panel's foot that says where the comment goes (Leo 2026-10-28). */
+function NewComment({ c, spots }: { c: Collab; spots: Spot[] }) {
   const [body, setBody] = useState("");
-  const post = () => c.postAt(spots.find((s) => s.id === pick)!.anchor, body);
-  const row = "flex items-center gap-2.5 rounded-[2px] bg-side px-2.5 py-2 text-left data-selected:shadow-[inset_0_0_0_1px_var(--color-accent)]";
+  const post = () => c.post(body);
   return (
-    <Sheet isOpen onOpenChange={(open) => { if (!open) c.closeNewComment(); }} id="new-comment" label="New Comment" className="w-[min(440px,calc(100vw-32px))]">
-      <div className={sheetBody}>
-        <h2 className={sheetH2}>New Comment</h2>
-        <div>
-          <h3 className={sheetH3}>Where</h3>
-          <RadioGroup aria-label="Where" value={pick} onChange={(v) => setPick(v as Spot["id"])} className="flex flex-col gap-1">
-            {spots.map((s) => <Radio key={s.id} value={s.id} data-spot={s.id} className={row}><span className="flex-1">{s.label}</span></Radio>)}
-          </RadioGroup>
-          <p className={cx(small, "mt-1.5 mb-0")}>Or <Button data-pick-timeline className="text-accent underline underline-offset-2 outline-none" onPress={() => c.pickOnTimeline()}>pick a spot on the timeline</Button>: click it, or drag across a range. C does this too.</p>
-        </div>
-        <MentionBox c={c} className={cx(textarea, "min-h-[5.5em]")} id="new-comment-body" rows={4} placeholder="Your comment… Type @ to name someone." autoFocus
-          value={body} onChange={setBody} onSend={post} onCancel={() => c.closeNewComment()} />
-        <div className="foot flex gap-2 justify-end items-center">
-          <Push slot="close">Cancel</Push>
-          <Push primary data-post-new isDisabled={!body.trim()} onPress={post}>Comment</Push>
-        </div>
+    <div id="new-comment" className="flex-none border-t border-line px-2.5 py-2 flex flex-col gap-1.5">
+      <Select label="Where" data-where="" value={c.newSpot} onChange={(v) => { if (v === "timeline") c.pickOnTimeline(); else c.pickSpot(v as Spot["id"]); }}
+        options={[...spots.map((s) => ({ id: s.id, label: s.label })), { id: "timeline", label: "Pick a Spot on the Timeline… (C)" }]} />
+      <MentionBox c={c} className={cx(textarea, "min-h-[4.5em]")} id="new-comment-body" rows={3} placeholder="Your comment… Type @ to name someone." autoFocus
+        value={body} onChange={setBody} onSend={post} onCancel={() => c.closeNewComment()} />
+      <div className="flex gap-1.5 justify-end">
+        <Push small data-cancel-new onPress={() => c.closeNewComment()}>Cancel</Push>
+        <Push small primary data-post-new isDisabled={!body.trim()} onPress={post}>Comment</Push>
       </div>
-    </Sheet>
+    </div>
   );
 }
 
@@ -176,16 +165,16 @@ function Comments({ c }: { c: Collab }) {
       </div>
       <div className={panelBody}>
         {!c.canComment() && <p className={cx(small, "my-[11px]")}>{c.signed ? "You can read comments. Ask for comment access to add yours." : "Sign in to add comments."}</p>}
-        {c.draft && <Draft c={c} />}
+        {c.draft && !c.newComment && <Draft c={c} />}
         {list.map((t) => <ThreadCard key={t.id} c={c} t={t} n={all.findIndex((x) => x.id === t.id) + 1} />)}
-        {!list.length && !c.draft && <p className={cx(small, "my-[11px]")}>{c.person || c.search.trim() ? "No comments match. Choose Everyone, or clear Find." : c.filter === "new" ? "Nothing new. You've read every comment." : c.filter === "open" ? "No open comments yet." : "Nothing here."}</p>}
+        {!list.length && (!c.draft || c.newComment) && <p className={cx(small, "my-[11px]")}>{c.person || c.search.trim() ? "No comments match. Choose Everyone, or clear Find." : c.filter === "new" ? "Nothing new. You've read every comment." : c.filter === "open" ? "No open comments yet." : "Nothing here."}</p>}
       </div>
-      {/* At the foot, as Frame.io's comment box: opens the New Comment window. */}
-      {c.canComment() && (
+      {/* At the foot, as Frame.io's comment box. */}
+      {c.canComment() && (c.newComment ? <NewComment key={c.newComment.map((s) => s.label).join()} c={c} spots={c.newComment} /> : (
         <div className="flex-none border-t border-line px-2.5 py-2">
           <Push data-new-comment className="w-full" onPress={() => c.openNewComment()}>New Comment…</Push>
         </div>
-      )}
+      ))}
     </>
   );
 }

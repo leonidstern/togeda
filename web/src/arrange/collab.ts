@@ -73,7 +73,7 @@ export type Here = {
   track: string | null;
 };
 
-/** A spot the New Comment window offers. */
+/** A spot the New Comment box offers. */
 export type Spot = { id: "selection" | "playhead" | "song"; anchor: Anchor; label: string };
 
 export type Collab = Awaited<ReturnType<typeof mountCollab>>;
@@ -100,8 +100,9 @@ export async function mountCollab(h: CollabHooks) {
     signInOpen: false,
     commentMode: false,
     draft: null as Anchor | null,
-    /** The New Comment window (+ Comment), with the spots it offers. */
+    /** The New Comment box at the panel's foot, with the spots it offers; `draft` is the one picked. */
     newComment: null as Spot[] | null,
+    newSpot: "playhead" as Spot["id"],
     openThread: null as string | null,
     editing: null as string | null,
     filter: "open" as "open" | "resolved" | "mine" | "new",
@@ -232,7 +233,7 @@ export async function mountCollab(h: CollabHooks) {
     setNamedOnly(on: boolean) { c.namedOnly = on; h.changed(); },
     setEditing(key: string | null) { c.editing = key; h.changed(); },
     cancelDraft() { c.draft = null; h.changed(); },
-    /** + Comment: a window that says where the comment goes (Leo 2026-10-28). */
+    /** New Comment…: a box at the panel's foot that says where the comment goes (Leo 2026-10-28). */
     openNewComment() {
       if (!c.canComment()) return;
       const here = h.here();
@@ -243,27 +244,30 @@ export async function mountCollab(h: CollabHooks) {
         spots.push({ id: "selection", anchor: a, label: `Selection: ${c.whereOf(a)}${on(here.range.track)}` });
       } else if (here.clip) {
         const a: Anchor = { k: "clip", clip: here.clip.id, dt: 0, dl: here.clip.len };
-        spots.push({ id: "selection", anchor: a, label: `Clip “${here.clip.name}”: ${c.whereOf(a)}${on(c.trackOf(a))}` });
+        spots.push({ id: "selection", anchor: a, label: `Clip: ${c.whereOf(a)}${on(c.trackOf(a))}` });
       }
       const p: Anchor = { k: "time", s: Math.max(0, Math.round(here.playhead)), e: null, track: here.track };
       spots.push({ id: "playhead", anchor: p, label: `Playhead: ${c.whereOf(p)}${on(here.track)}` });
       spots.push({ id: "song", anchor: { k: "song" }, label: "Whole Song" });
       c.setCommentMode(false);
       c.newComment = spots;
+      c.newSpot = spots[0].id;
+      // The pin shows on the timeline while you write.
+      c.draft = spots[0].anchor;
+      c.openThread = null;
+      c.filter = "open";
       h.changed();
     },
-    closeNewComment() { c.newComment = null; h.changed(); },
-    /** Posts from the New Comment window, at the spot picked there. */
-    postAt(anchor: Anchor, body: string) {
-      if (!body.trim()) return;
-      c.draft = anchor;
-      c.newComment = null;
-      c.panel = "comments";
-      c.filter = "open";
-      c.post(body);
+    pickSpot(id: Spot["id"]) {
+      const s = c.newComment?.find((x) => x.id === id);
+      if (!s) return;
+      c.newSpot = id;
+      c.draft = s.anchor;
+      h.changed();
     },
-    /** From the window: place the comment on the timeline instead (C). */
-    pickOnTimeline() { c.newComment = null; c.setCommentMode(true); },
+    closeNewComment() { c.newComment = null; c.draft = null; h.changed(); },
+    /** From the box: place the comment on the timeline instead (C). */
+    pickOnTimeline() { c.newComment = null; c.draft = null; c.setCommentMode(true); },
     reloadInfo: () => void loadInfo(),
 
     setCommentMode(on: boolean) {
@@ -343,6 +347,7 @@ export async function mountCollab(h: CollabHooks) {
       comments.doc.commit();
       c.openThread = id;
       c.draft = null;
+      c.newComment = null;
       h.changed();
     },
     resolve(id: string) {
@@ -496,6 +501,7 @@ export async function mountCollab(h: CollabHooks) {
     const at = h.hit(x0, y0);
     c.setCommentMode(false);
     if (!at) return;
+    c.newComment = null;
     const clipSpan = at.clipId ? peer.or(peer.span, model.clip(at.clipId)?.get("span"), undefined) : undefined;
     const place = (to: number | null) => {
       let s = Math.max(0, Math.round(to === null ? at.tick : Math.min(at.tick, to)));
