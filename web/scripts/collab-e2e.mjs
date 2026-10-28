@@ -161,9 +161,9 @@ await L.goto(`${APP}p/${project}?dev_user=anna&comment=${rangeId}`);
 await joined(L);
 ok("a comment link opens that thread", await until(L, (id) => document.querySelector("#panel .thread.open")?.getAttribute("data-open-thread") === id, rangeId, 15000));
 await L.close();
-// New Comment… opens a box at the panel's foot that says where it goes.
+// New Comment… opens a box at the panel's foot that says where it goes. Ben only comments, so he sees times, not bars (#139).
 await B2.click("[data-new-comment]");
-ok("New Comment offers the playhead first", await until(B2, () => /^Playhead: \d+\.\d+\.\d+/.test(document.querySelector("#new-comment [data-where]")?.textContent ?? "")),
+ok("New Comment offers the playhead first", await until(B2, () => /^Playhead: (\d+\.\d+\.\d+|\d+:\d\d\.\d\d)/.test(document.querySelector("#new-comment [data-where]")?.textContent ?? "")),
   await B2.evaluate(() => document.querySelector("#new-comment [data-where]")?.textContent));
 await pick(B2, "#new-comment [data-where]", "Whole Song");
 await B2.fill("#new-comment-body", "Vocals sit well");
