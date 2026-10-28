@@ -160,12 +160,12 @@ export function Toolbar() {
         {!collab.preview && <Push id="share" primary onPress={() => collab.openShare()}>Share</Push>}
       </>}
       {!folded.has("export") && <Tip text={`Export (${keyOf(app.commands, "export")})`}><Push id="export" onPress={act.exportDialog}>Export…</Push></Tip>}
-      {!folded.has("import") && <Tip text="Audio files, or a whole song from another DAW as a .dawproject file"><Push id="import" onPress={() => file.current?.click()}>Import…</Push></Tip>}
+      {!folded.has("import") && <Tip text="Audio files, a whole song from another DAW as a .dawproject file, or a video editor's sequence as an .aaf file"><Push id="import" onPress={() => file.current?.click()}>Import…</Push></Tip>}
       {more.length > 0 && <Tool id="toolbar-more" className="!text-text2" onPress={(e) => {
         const r = (e.target as HTMLElement).getBoundingClientRect();
         act.openMenu(r.right - 220, r.bottom + 6, more.map(({ id, ...t }) => ({ id: `more-${id}`, ...t })), e.pointerType === "keyboard");
       }}>More</Tool>}
-      <input ref={file} id="file" type="file" accept="audio/*,.wav,.aif,.aiff,.flac,.mp3,.ogg,.m4a,.dawproject" multiple hidden
+      <input ref={file} id="file" type="file" accept="audio/*,.wav,.aif,.aiff,.flac,.mp3,.ogg,.m4a,.dawproject,.aaf" multiple hidden
         onChange={(e) => { act.importFiles(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
     </header>
   );

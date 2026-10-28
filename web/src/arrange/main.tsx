@@ -24,6 +24,7 @@ import { Overview, type OverviewData } from "./overview";
 import { Engine, dbToGain, type LocalPlayState } from "./engine";
 import { render as renderExport, sweepExportFiles, type ExportContext, type ExportOptions, type ExportPicture } from "./export";
 import { loadFxState, storeFxState } from "./fxstates";
+import { importAaf } from "./aaf/apply";
 import { importDawproject, type ImportReport } from "./dawproject/apply";
 import { dragEnded, dragging, dragStarted, fileDrag } from "./drags";
 import { Media, RATE } from "./media";
@@ -3317,7 +3318,7 @@ function importProgress(of = "") {
 async function importAt(files: File[], trackId: string | null, tick: number) {
   if (!canEdit() || !files.length) return;
   const before = new Set(model.tracks().map((t) => t.id));
-  const projects = files.filter((f) => /\.dawproject$/i.test(f.name));
+  const projects = files.filter((f) => PROJECT_FILE.test(f.name));
   for (const f of projects) await importProjectFile(f);
   files = files.filter((f) => !projects.includes(f));
   const added: string[] = [];
@@ -3469,27 +3470,34 @@ function setWarpParts(id: string, patch: Partial<Pick<Warp, "transpose" | "forma
   model.setWarp(id, { ...w, transpose: Math.max(-48, Math.min(48, Math.round(w.transpose))) }, null);
 }
 
-/** A .dawproject (./dawproject/): its tracks join this project as one undo step; a report sheet follows. */
+/** Whole projects that come in as tracks: a .dawproject from a DAW, an .aaf from a video editor. */
+const PROJECT_FILE = /\.(dawproject|aaf)$/i;
+
+/**
+ * A .dawproject (./dawproject/) or an editor's .aaf (./aaf/): its tracks join
+ * this project as one undo step; a report sheet follows.
+ */
 async function importProjectFile(file: File) {
   if (importing) { toast("Another import is still running. Try again when it finishes."); return; }
   importing = true;
   const release = holdReload("An import");
+  const aaf = /\.aaf$/i.test(file.name);
+  const group = (write: () => void) => {
+    sync.undo.groupStart();
+    try { write(); } finally { sync.undo.groupEnd(); }
+  };
   try {
-    importReport = await importDawproject(file, {
-      model, media, user: sync.user, progress: toast,
-      storeState: (b64) => storeFxState(project, b64),
-      group(write) {
-        sync.undo.groupStart();
-        try { write(); } finally { sync.undo.groupEnd(); }
-      },
-    });
+    importReport = aaf
+      ? await importAaf(file, { model, media, user: sync.user, progress: toast, group, picture: model.video() ? { ...pic.place(), offset: 0 } : null })
+      : await importDawproject(file, { model, media, user: sync.user, progress: toast, storeState: (b64) => storeFxState(project, b64), group });
     toast(`Imported ${file.name}`);
   } catch (e) {
-    // ZIP and XML details mean nothing to a musician: they go to the console.
+    // ZIP, XML and compound file details mean nothing to a musician: they go to the console.
     const why = e instanceof Error ? e.message : String(e);
-    console.warn("dawproject import", why);
-    toast(`Couldn't import ${file.name}: ${/zip|xml|archive|offset|unclosed|</i.test(why)
-      ? "the file is damaged or isn't a DAWproject file. Export it again from your DAW." : why}`);
+    console.warn(aaf ? "aaf import" : "dawproject import", why);
+    toast(`Couldn't import ${file.name}: ${aaf
+      ? /compound|sector|stream|cut short|root|not an AAF/i.test(why) ? "the file is damaged or isn't an AAF file. Export it again from your editor." : why
+      : /zip|xml|archive|offset|unclosed|</i.test(why) ? "the file is damaged or isn't a DAWproject file. Export it again from your DAW." : why}`);
   } finally {
     importing = false;
     release();
@@ -3748,7 +3756,7 @@ media.onAdded((m) => { if (canEdit() && !m.hash.startsWith("gen:")) model.addFil
 
 async function importOnly(files: File[], folder: string | null = null) {
   if (!canEdit()) return;
-  const audio = files.filter((f) => !/\.dawproject$/i.test(f.name));
+  const audio = files.filter((f) => !PROJECT_FILE.test(f.name));
   if (!audio.length) return;
   importFolder = folder;
   const added = await media.importFiles(audio, importProgress()).finally(() => { importFolder = null; });

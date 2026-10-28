@@ -265,7 +265,9 @@ export type ImportTrack = {
   /** Audio To, by index into `tracks`; null for the master. */
   out: number | null;
   clips: { tick: number; blob: string; frames: number; offset: number; name: string; fades: Fades | null;
-    warp?: { wb: number; wm: WarpMarker[]; mode: WarpMode } }[];
+    warp?: { wb: number; wm: WarpMarker[]; mode: WarpMode };
+    /** From an AAF (aaf/apply.ts): clip gain and its line, a crossfade with the clip before, clip mute, the file's channel, spotted to the picture. */
+    gainDb?: number; gp?: GainPt[]; xf?: number | null; mute?: boolean; ch?: number | null; spot?: boolean }[];
   auto: ImportLane[];
 };
 export type ImportSpec = {
@@ -1726,9 +1728,14 @@ export class Model {
       for (const s of t.sends) if (ids[s.to]) d.set(`send:${ids[s.to].id}`, [s.db, s.pre]);
       if (t.kind === "audio" && t.out !== null && ids[t.out] && t.out !== i) d.set("out", ids[t.out].id);
       for (const c of t.clips) {
-        const cid = this.addClip({ track: id, tick: c.tick, blob: c.blob, frames: c.frames, name: c.name, offset: c.offset }, false);
+        const cid = this.addClip({ track: id, tick: c.tick, blob: c.blob, frames: c.frames, name: c.name, offset: c.offset, ch: c.ch }, false);
         const cm = this.clip(cid)!;
         if (c.fades) cm.set("fades", c.fades);
+        if (c.fades && c.xf != null) cm.set("xf", Math.max(0, Math.round(c.xf)));
+        if (c.gainDb) cm.set("gainDb", c.gainDb);
+        if (c.gp?.length) cm.set("gp", c.gp.slice(0, GAIN_PTS_MAX));
+        if (c.mute) cm.set("mute", true);
+        if (c.spot) cm.set("spot", true);
         if (c.warp) {
           cm.set("warp", warpValue({ on: true, mode: c.warp.mode, transpose: 0, formants: false }));
           cm.set("wb", c.warp.wb);
@@ -1842,7 +1849,8 @@ export class Model {
     if (this.video()?.id !== id) return;
     // To the microsecond: a frame's start, not 0.1 ms either side of it, which could read as the frame before.
     this.meta.set("videoCuts", { id, at: at.slice(0, MAX_CUTS).map((x) => Math.round(x * 1e6) / 1e6) });
-    this.doc.commit();
+    // Found by the app, not an edit: Undo would otherwise take the cut marks away instead of the step before (sync/client.ts).
+    this.doc.commit({ origin: "found" });
   }
 
   /** The time signature (n beats of 1/d). Clips keep their times; bars and the grid follow (as in Live). */

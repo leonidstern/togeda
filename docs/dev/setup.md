@@ -135,6 +135,13 @@ cd web && node scripts/update-e2e.mjs http://localhost:4173/
 # (a stretched clip rendered by media.wasm, a second browser, one undo)
 cd web && node scripts/dawproject-test.mjs
 RELAY_BIN=services/target/debug/relay node web/scripts/dawproject-e2e.mjs http://localhost:4173/
+
+# AAF import: the reader and the import on built files (aaf-fixtures.mjs), then
+# end to end under a picture (timecode, crossfade, stereo join, a second
+# browser, one undo; relay on :8105). Optional screenshot folder (aaf-import.png).
+# aaf-dump.mjs prints a real file's objects when one doesn't come in right.
+cd web && node scripts/aaf-test.mjs
+RELAY_BIN=services/target/debug/relay node web/scripts/aaf-e2e.mjs http://localhost:4173/
 ```
 
 ## Pages

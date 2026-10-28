@@ -228,7 +228,7 @@ export function Browser() {
     empty = projects.message;
   } else if (section === "project") {
     items = projectItems();
-    empty = unusedOnly ? "Every file is used." : "No audio yet. Drop audio files or a .dawproject here, or onto a track.";
+    empty = unusedOnly ? "Every file is used." : "No audio yet. Drop audio files, a .dawproject or an .aaf here, or onto a track.";
   } else if (section === "recordings") {
     items = recordingItems();
     empty = "Jams recorded in a room on iPhone or iPad, and takes recorded here, show up here.";

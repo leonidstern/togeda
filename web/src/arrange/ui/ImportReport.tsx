@@ -1,4 +1,4 @@
-// The report after a DAWproject import (dawproject/apply.ts): what came in,
+// The report after a DAWproject or AAF import (dawproject/apply.ts, aaf/apply.ts): what came in,
 // what changed on the way, and what was left out, so nothing goes missing
 // silently.
 

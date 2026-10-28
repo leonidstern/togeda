@@ -133,6 +133,35 @@ play a shared copy (copies have no sound). AAC, Opus and the uncompressed
 sound in an editor's .mov (16, 24 and 32-bit, and float) all work, however
 long the film.
 
+## The editor's tracks (AAF)
+
+Ask the editor for an AAF of the sequence with the audio embedded, and drop
+the `.aaf` onto the timeline or choose it with **Import…**. Premiere Pro
+(**Embed Audio**), Media Composer (**Embed Media**), DaVinci Resolve and Pro
+Tools all write one. Each of the editor's audio tracks comes in as a track
+of its own, with its clips where the editor cut them.
+
+![An editor's AAF under the picture](images/aaf-import.png)
+
+- **Lined up by timecode.** With a picture track, the sequence lands on the
+  picture's frames: a sequence starting at 01:00:01:00 starts on the picture's
+  01:00:01:00, wherever the picture starts in the song. Without one, it plays
+  from the song's start; add the video afterwards with its first frame at the
+  sequence's start timecode.
+- **Spotted.** The clips keep their time when the tempo changes, as the
+  picture does (see [Spot](#spot)).
+- **What comes across:** clip gain and gain keyframes, fades, crossfades
+  (with the audio under them), muted clips, track levels and markers. A
+  stereo clip the editor keeps as two mono files comes in as one stereo clip.
+- **What doesn't:** clip and track pan, track volume automation and the
+  editor's audio effects. The report after the import lists what was left
+  out.
+- **Linked audio.** An AAF that only points to its audio files brings in no
+  clips yet; the report says which. Ask for it again with the audio
+  embedded.
+
+One **Cmd+Z** removes the whole import.
+
 ## Timecode
 
 - The toolbar shows the playhead's timecode in yellow, next to the frame

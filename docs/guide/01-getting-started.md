@@ -128,6 +128,10 @@ Studio One and others.
 - MIDI and the other DAW's own devices are left out. A short report lists
   what was skipped.
 
+An editor's `.aaf` (Premiere Pro, Media Composer, Resolve, Pro Tools) opens
+the same way, with its tracks lined up with the picture by timecode; see
+[The editor's tracks](04-picture.md#the-editors-tracks-aaf).
+
 ## Share
 
 Choose **Share**. The **People** tab is for the project itself: **Invite to

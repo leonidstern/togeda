@@ -126,6 +126,9 @@ jobs:
         working-directory: web
       - run: node scripts/dawproject-test.mjs
         working-directory: web
+      - name: AAF import (editor sequences with embedded audio)
+        run: node scripts/aaf-test.mjs
+        working-directory: web
       - name: Tempo guesses for warping (names, ACID chunks, loop lengths)
         run: node scripts/tempo-test.mjs
         working-directory: web
