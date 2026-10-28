@@ -180,6 +180,123 @@ test("without a picture the sequence plays from the song's start", async () => {
   assert.ok(report.changed.some((l) => l.includes("Add Video")), report.changed.join("\n"));
 });
 
+// ---------- Writing (./write.ts, ./sequence.ts) ----------
+
+/** A mono 24-bit WAV of `frames` samples, as the export embeds them. */
+const mono24 = (frames, hz) => wav({ frames, bits: 24, hz: [hz] });
+const R = 48000;
+const written = () => {
+  const { writeAaf } = written.mod;
+  const part = (source, ch, offset) => ({ source, ch, offset });
+  const clip = (c) => ({ gainDb: 0, gain: [], fadeIn: 0, fadeOut: 0, fadeInLin: true, fadeOutLin: true, xf: null, mute: false, ...c });
+  return writeAaf({
+    name: "Song for Pro Tools", rate: R, tc: { start: 90000, fps: 25, df: false },
+    sources: [
+      { key: "vox", name: "Vox", frames: R * 10, channels: [mono24(R * 10, 220)] },
+      { key: "gtr", name: "Guitar", frames: R * 6, channels: [mono24(R * 6, 330), mono24(R * 6, 440)] },
+    ],
+    tracks: [
+      { name: "Vox", volumeDb: -4, pan: 0, clips: [
+        clip({ name: "Verse", start: R, length: 2 * R, parts: [part("vox", 0, R / 2)], gainDb: -6, fadeIn: 4800, fadeOut: 9600, fadeOutLin: false }),
+        clip({ name: "Chorus", start: 3 * R, length: 2 * R, parts: [part("vox", 0, 4 * R)], xf: 2400, fadeIn: 2400, xfLin: false,
+          gain: [[0, 0], [R, -12], [2 * R, -12]] }),
+        clip({ name: "Ad lib", start: 6 * R, length: R, parts: [part("vox", 0, 8 * R)], mute: true }),
+      ] },
+      { name: "Guitar", volumeDb: 0, pan: -0.5, clips: [clip({ name: "Riff", start: 0, length: 4 * R, parts: [part("gtr", 0, 0), part("gtr", 1, 0)] })],
+        volume: [[0, 0], [2 * R, -6]] },
+    ],
+    markers: [{ at: R, name: "Verse" }, { at: 3 * R, name: "Chorus" }],
+    random: (() => { let x = 1; return () => ((x = (x * 16807) % 2147483647) / 2147483647); })(), now: new Date(Date.UTC(2026, 9, 28)),
+  });
+};
+
+test("an exported sequence reads back: tracks, clips, stereo, gain, fades, crossfade, mute, timecode, markers", async () => {
+  written.mod = await vite.ssrLoadModule("/src/arrange/aaf/write.ts");
+  const blob = written();
+  if (process.env.AAF_OUT) (await import("node:fs")).writeFileSync(process.env.AAF_OUT, new Uint8Array(await blob.arrayBuffer()));
+  const plan = await readAaf(blob);
+  assert.equal(plan.app, "Togeda");
+  assert.equal(plan.name, "Song for Pro Tools");
+  assert.deepEqual([plan.tc, plan.fps, plan.df], [90000, 25, false]);
+  assert.deepEqual(plan.markers, [{ sec: 1, name: "Verse" }, { sec: 3, name: "Chorus" }]);
+  assert.deepEqual(plan.tracks.map((t) => [t.name, t.clips.length]), [["Vox", 3], ["Guitar", 1]]);
+  near(plan.tracks[0].volumeDb, -4, 1e-6, "track volume");
+  const [verse, chorus, adlib] = plan.tracks[0].clips;
+  near(verse.start, 1, 1e-9, "verse start"); near(verse.length, 2, 1e-9, "verse length, to the crossfade's cut");
+  near(verse.parts[0].offset, 0.5, 1e-9, "verse offset");
+  near(verse.gainDb, -6, 1e-6, "clip gain");
+  near(verse.fadeIn, 0.1, 1e-9, "fade-in"); assert.equal(verse.fadeInLin, true);
+  near(chorus.start, 3, 1e-9, "chorus at the edit"); near(chorus.length, 2, 1e-9, "chorus length");
+  near(chorus.parts[0].offset, 4, 1e-9, "chorus offset");
+  near(chorus.xf, 0.05, 1e-9, "crossfade before the edit"); near(chorus.fadeIn, 0.05, 1e-9, "and after");
+  assert.equal(chorus.fadeInLin, false, "an equal-power crossfade");
+  near(chorus.gain[0][1], 0, 1e-6, "gain line start"); near(chorus.gain.at(-1)[1], -12, 1e-6, "gain line end");
+  assert.ok(chorus.gain.length > 3, "the line in dB has points between, so it stays straight in dB");
+  assert.equal(adlib.mute, true); near(adlib.start, 6, 1e-9, "muted clip in place");
+  const riff = plan.tracks[1].clips[0];
+  assert.deepEqual(riff.parts.map((p) => plan.sources.get(p.source).name), ["Guitar.L", "Guitar.R"], "stereo as two mono files");
+  for (const s of plan.sources.values()) assert.deepEqual([s.channels, s.rate, s.bits], [1, R, 24], s.name);
+  const vox = plan.sources.get(verse.parts[0].source);
+  assert.equal(vox.blob.size, 44 + R * 10 * 3, "the WAV is in the file");
+  assert.ok(plan.changed.some((l) => l.includes("automation")), "volume automation is noted on import");
+});
+
+test("the file's definitions are the ones Pro Tools and Premiere write", async () => {
+  const { AafFile, P } = await vite.ssrLoadModule("/src/arrange/aaf/objects.ts");
+  const f = await AafFile.open(written());
+  assert.equal(f.header.u16(0x3b01), 0x4949, "little-endian");
+  const content = await f.header.ref(P.HeaderContent);
+  const mobs = await content.list(P.Mobs);
+  assert.deepEqual(["CompositionMob", "MasterMob", "SourceMob"].map((c) => mobs.filter((m) => m.is(c)).length), [1, 2, 3]);
+  assert.equal((await content.list(P.EssenceData)).length, 3, "one embedded file per channel");
+});
+
+test("a project goes out as AAF and comes back the same: clips, takes' sound, gain lines, fades, crossfade, stereo, mute", async () => {
+  const { Model, PPQ } = await vite.ssrLoadModule("/src/arrange/model.ts");
+  const { aafSequence } = await vite.ssrLoadModule("/src/arrange/aaf/sequence.ts");
+  const { writeAaf } = await vite.ssrLoadModule("/src/arrange/aaf/write.ts");
+  const { importAaf } = await vite.ssrLoadModule("/src/arrange/aaf/apply.ts");
+  const m = new Model(new loro.LoroDoc(), "anna");
+  const rate = m.rate(), bar = m.ticksPerBar(), tick = (sec) => sec * (m.bpm() / 60) * PPQ;
+  const tone = (frames, hz) => Float32Array.from({ length: frames }, (_, i) => Math.sin((2 * Math.PI * hz * i) / rate) * 0.5);
+  const pcm = { vox: { channels: [tone(rate * 20, 220)], frames: rate * 20 }, gtr: { channels: [tone(rate * 8, 330), tone(rate * 8, 440)], frames: rate * 8 } };
+  const track = (name, clips, more = {}) => ({ kind: "audio", name, color: 0, volumeDb: 0, pan: 0, mute: false, fx: [], sends: [], out: null, auto: [], clips, ...more });
+  m.importProject({ bpm: null, sig: null, clearEmpty: true, master: null, markers: [{ tick: bar, name: "Verse" }], tracks: [
+    track("Vox", [
+      { tick: bar, blob: "vox", frames: rate * 2, offset: rate, name: "Verse", fades: [4800, 0, "lin", "lin"], gainDb: -3 },
+      { tick: bar + tick(2), blob: "vox", frames: rate * 2, offset: rate * 6, name: "Chorus", fades: [2400, 9600, "eqp", "eqp"], xf: 2400,
+        gp: [[rate * 6, 0], [rate * 8, -6]] },
+    ], { volumeDb: -2, pan: 0.25 }),
+    track("Gtr", [{ tick: 0, blob: "gtr", frames: rate * 4, offset: 0, name: "Riff", fades: null, mute: true }]),
+  ] });
+  const media = { get: (h) => pcm[h], name: (h) => ({ vox: "Vox take.wav", gtr: "Guitar.wav" })[h] };
+  const seq = aafSequence(m, media, { warps: { live: () => null }, picture: null, title: "Out and back" });
+  assert.deepEqual(seq.missing, []);
+  const blob = writeAaf(seq.out);
+
+  const back = new Model(new loro.LoroDoc(), "ben");
+  const files = [];
+  const report = await importAaf(new File([blob], "out.aaf"), { model: back, user: "ben", picture: null, group: (w) => w(), progress: () => {},
+    media: { importFile: async (f) => { files.push(f.name); const h = new DataView(await f.slice(0, 44).arrayBuffer());
+      return { hash: f.name, name: f.name, rate, channels: h.getUint16(22, true), frames: (f.size - 44) / (3 * h.getUint16(22, true)) }; } } });
+  assert.deepEqual(files.sort(), ["Guitar.wav", "Vox take.wav"], "the guitar's two files join again");
+  const tracks = back.tracks();
+  assert.deepEqual(tracks.map((t) => [t.name, +t.volumeDb.toFixed(6)]), [["Vox", -2], ["Gtr", 0]]);
+  const clipsOf = (t) => back.clips().filter((c) => c.span.t === t.id).sort((a, b) => a.span.s - b.span.s);
+  const [verse, chorus] = clipsOf(tracks[0]);
+  near(verse.span.s, bar, 0.5, "verse on its bar"); assert.equal(verse.span.o, rate); assert.equal(verse.span.n, rate * 2);
+  near(verse.gainDb, -3, 1e-6, "clip gain"); assert.deepEqual(verse.fades.slice(0, 1), [4800]);
+  near(chorus.span.s, bar + tick(2), 0.5, "chorus at the edit"); assert.equal(chorus.span.o, rate * 6); assert.equal(chorus.span.n, rate * 2);
+  assert.equal(chorus.xf, 2400, "the crossfade starts as long before the edit");
+  assert.deepEqual(chorus.fades, [2400, 9600, "eqp", "eqp"], "fades and shapes");
+  near(chorus.gp[0][1], 0, 1e-3, "gain line start"); near(chorus.gp.at(-1)[1], -6, 1e-3, "gain line end");
+  assert.equal(back.crossfades(back.clips(), () => Infinity).length, 1);
+  const [riff] = clipsOf(tracks[1]);
+  assert.deepEqual([riff.blob, riff.ch, riff.mute], ["Guitar.wav", null, true]);
+  near(back.markers()[0].tick, bar, 0.5, "marker");
+  assert.equal(report.skipped.length, 0, report.skipped.join("\n"));
+});
+
 test("not an AAF file", async () => {
   await assert.rejects(readAaf(new Blob(["hello, this is not a compound file at all".repeat(20)])), /not a compound file/);
 });
