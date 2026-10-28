@@ -7,7 +7,7 @@
 // sends them; a stepped parameter snaps to its steps.
 
 import { useEffect, useRef, useState } from "react";
-import { cx } from "../../ui/kit";
+import { cx, nameBreaks } from "../../ui/kit";
 
 type Props = {
   name: string;
@@ -96,7 +96,7 @@ export function Knob({ name, label, noLabel, value, text, steps, def, disabled, 
     const on = v >= 0.5;
     return (
       <span className="fx-k flex flex-col items-center gap-0.5 w-[52px] min-w-0">
-        <span className="text-xs leading-[13px] text-text3 max-w-full text-center line-clamp-2 [overflow-wrap:anywhere]" data-info={name} aria-hidden="true">{label ?? name}</span>
+        <span className="text-xs leading-[13px] text-text3 max-w-full text-center line-clamp-2 [overflow-wrap:anywhere]" data-info={name} aria-hidden="true">{nameBreaks(label ?? name)}</span>
         <button type="button" aria-pressed={on} aria-label={name} disabled={disabled}
           className={cx("min-h-4 max-w-full px-1.5 py-[2px] text-micro leading-[11px] text-center line-clamp-2 [overflow-wrap:anywhere] border", on ? "bg-accent border-accent text-white" : "bg-lane border-seg text-text2",
             disabled && "opacity-60")}
@@ -107,7 +107,7 @@ export function Knob({ name, label, noLabel, value, text, steps, def, disabled, 
 
   return (
     <span className="fx-k flex flex-col items-center gap-0.5 w-[52px] min-w-0">
-      {!noLabel && <span className="text-xs leading-[13px] text-text3 max-w-full text-center line-clamp-2 [overflow-wrap:anywhere]" data-info={name} aria-hidden="true">{label ?? name}</span>}
+      {!noLabel && <span className="text-xs leading-[13px] text-text3 max-w-full text-center line-clamp-2 [overflow-wrap:anywhere]" data-info={name} aria-hidden="true">{nameBreaks(label ?? name)}</span>}
       <span ref={ref} data-midi={midi} role="slider" tabIndex={0} aria-label={name} aria-valuemin={0} aria-valuemax={1} aria-valuenow={Math.round(v * 1000) / 1000}
         aria-valuetext={text} aria-orientation="vertical" aria-readonly={disabled || undefined}
         className={cx("size-7 grid place-items-center rounded-2",

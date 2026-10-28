@@ -8,7 +8,7 @@ import { useEffect, useState } from "react";
 import { Button, ToggleButton } from "react-aria-components";
 import { useSignal } from "../../ui/store";
 import { C, TRACK } from "../../palette";
-import { cx, fieldClass, pushClass, Seg, segItem, segItemSm, segOn, Select } from "../../ui/kit";
+import { cx, fieldClass, nameBreaks, pushClass, Seg, segItem, segItemSm, segOn, Select } from "../../ui/kit";
 import { isWarped, PPQ, WARP_MODES, type Clip, type FadeShape, type WarpMode } from "../model";
 import { fmtBars, parseBars } from "../values";
 import { LAUNCH_Q, type SessionClip } from "../session";
@@ -104,7 +104,7 @@ function Detail() {
         {view === "clip" && sclip && (
           <span className="flex items-center gap-2 font-medium text-base min-w-0">
             <span className="size-2 rounded-1 flex-none" style={{ background: (() => { const t = model.track(sclip.track); return t ? trackColor(t) : color; })() }} />
-            <span className="line-clamp-2 [overflow-wrap:anywhere] leading-[15px]">{sclip.name}</span>
+            <span className="line-clamp-2 [overflow-wrap:anywhere] leading-[15px]">{nameBreaks(sclip.name)}</span>
             <span className="text-text2 text-sm font-normal whitespace-nowrap">Session clip on {model.track(sclip.track)?.name ?? "?"}, scene {(() => { const i = session.data.scenes().findIndex((x) => x.id === sclip.scene); const n = session.data.scenes()[i]?.name; return n || String(i + 1); })()}</span>
           </span>
         )}
@@ -127,7 +127,7 @@ function Detail() {
           <>
             {st.selectedTrack === "master" && <span className="flex items-center gap-2 font-medium text-base min-w-0"><span className="size-2 rounded-2 flex-none bg-text" /><span>Main</span></span>}
             {st.selectedTrack === "master" && masterFx && <span className="text-text2 text-sm whitespace-nowrap">{masterFx.fx.length} plug-in{masterFx.fx.length === 1 ? "" : "s"}{masterChain ? ` · latency ${((masterChain.latency / 48000) * 1000).toFixed(1)} ms` : ""}{cpu(masterFx)}</span>}
-            {track && <span className="flex items-center gap-2 font-medium text-base min-w-0"><span className="size-2 rounded-2 flex-none" style={{ background: color }} /><span className="line-clamp-2 [overflow-wrap:anywhere] leading-[15px]">{track.name}</span></span>}
+            {track && <span className="flex items-center gap-2 font-medium text-base min-w-0"><span className="size-2 rounded-2 flex-none" style={{ background: color }} /><span className="line-clamp-2 [overflow-wrap:anywhere] leading-[15px]">{nameBreaks(track.name)}</span></span>}
             {track && <span className="text-text2 text-sm whitespace-nowrap">{track.fx.length} plug-in{track.fx.length === 1 ? "" : "s"}{chain ? ` · latency ${((chain.latency / 48000) * 1000).toFixed(1)} ms` : ""}{cpu(track)}</span>}
             <span className="flex-1" />
             <BridgeStatus quiet={!track && st.selectedTrack !== "master"} />
