@@ -277,14 +277,24 @@ export class PictureTrack {
       try {
         const [h] = await w.showOpenFilePicker({ id: "togeda-video", types: [{ description: "Video", accept: ACCEPT }], excludeAcceptAllOption: false });
         return { file: await h.getFile(), handle: h };
-      } catch { return null; } // cancelled
+      } catch (e) {
+        if ((e as Error)?.name === "AbortError") return null; // cancelled
+        // Anything else (a blocked picker, a file it can't open) is said, never swallowed.
+        console.warn("video picker", e);
+        this.notify(`Couldn't open the file picker (${(e as Error)?.message ?? e}). Try Add Video… again.`);
+        return null;
+      }
     }
     return new Promise((ok) => {
+      // In the page while it's open: Safari can drop a detached input before it says what was chosen.
       const input = document.createElement("input");
       input.type = "file";
       input.accept = "video/mp4,video/quicktime,.mp4,.mov,.m4v";
-      input.onchange = () => ok(input.files?.[0] ? { file: input.files[0], handle: null } : null);
-      input.oncancel = () => ok(null);
+      input.hidden = true;
+      document.body.append(input);
+      const done = (got: { file: File; handle: null } | null) => { input.remove(); ok(got); };
+      input.onchange = () => done(input.files?.[0] ? { file: input.files[0], handle: null } : null);
+      input.oncancel = () => done(null);
       input.click();
     });
   }
@@ -293,8 +303,14 @@ export class PictureTrack {
   async probe(file: File): Promise<Probe | null> {
     const bad = `Can't read ${file.name}. Use an .mp4 or .mov file, then choose Link Video… again.`;
     if (!/\.(mp4|mov|m4v)$/i.test(file.name)) { this.notify(bad); return null; }
+    // Reading a big file's header and checking it plays can take a few seconds: say so at once.
+    this.notify(`Reading ${file.name}…`);
     const r = await this.ask<{ kind: "probe" }>({ kind: "probe", file });
-    if (!r || r.kind !== "probe" || !r.probe) { this.notify(bad); return null; }
+    if (!r || r.kind !== "probe" || !r.probe) {
+      const why = r?.kind === "probe" && r.error ? ` (${r.error})` : "";
+      this.notify(`Can't read ${file.name}${why}. Use an .mp4 or .mov file, then choose Link Video… again.`);
+      return null;
+    }
     if (!(await this.playable(file))) {
       this.notify(`This browser can't play ${file.name} (${r.probe.codec.split(".")[0]}). Use an H.264 copy, such as the editor's review export.`);
       return null;
@@ -318,8 +334,10 @@ export class PictureTrack {
   private ask<T extends { kind: string }>(msg: { kind: "probe"; file: File }): Promise<Extract<FromWorker, T> | null> {
     return new Promise((ok) => {
       const w = new Worker(new URL("./video-worker.ts", import.meta.url), { type: "module" });
-      w.onmessage = (e: MessageEvent<FromWorker>) => { w.terminate(); ok(e.data as Extract<FromWorker, T>); };
-      w.onerror = () => { w.terminate(); ok(null); };
+      // A header is read in well under a minute, however long the film; past that, the worker is stuck.
+      const t = setTimeout(() => { w.terminate(); ok({ kind: "probe", probe: null, error: "reading it took too long" } as Extract<FromWorker, T>); }, 60_000);
+      w.onmessage = (e: MessageEvent<FromWorker>) => { clearTimeout(t); w.terminate(); ok(e.data as Extract<FromWorker, T>); };
+      w.onerror = (e) => { clearTimeout(t); w.terminate(); console.warn("video worker", e.message); ok({ kind: "probe", probe: null, error: e.message || "the reader didn't start" } as Extract<FromWorker, T>); };
       w.postMessage(msg);
     });
   }

@@ -122,14 +122,18 @@ export function createPictureEdit(d: PictureDeps) {
 
   /** Add Video…: a file from this computer becomes the project's picture. */
   async function add() {
-    if (!d.canEdit()) return;
+    if (!d.canEdit()) { d.toast("Only people who can edit the project can add its video."); return; }
     const got = await pic.choose();
     if (!got) return;
     const probe = await pic.probe(got.file);
     if (!probe) return;
     const { video, rate: r } = pic.describe(got.file, probe, d.user());
     model.setVideo(video, r);
-    await pic.attach(got.file, video, got.handle);
+    try { await pic.attach(got.file, video, got.handle); } catch (e) {
+      // Remembering the file for next time failed (private window, full storage): it still plays now.
+      console.warn("attach video", e);
+      await pic.attach(got.file, video, null).catch(() => {});
+    }
     d.toast(`${video.name} is on the picture track, ${rateLabel(r)}, starting ${framesToTc(video.tc, r)}. Your original stays on this computer.`);
     d.invalidate();
     // Asked once per video: nothing uploads unless they choose Share Copy.
