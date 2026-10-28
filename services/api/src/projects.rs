@@ -701,7 +701,8 @@ pub async fn put_comment_reads(
             || (!t.is_empty()
                 && t.len() <= 64
                 && t.bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'))
+                    // ':' for a reviewer's comment in the panel ("rv:<id>", reviews.rs).
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b':'))
     };
     if body.threads.len() > READ_THREADS_MAX || !body.threads.iter().all(ok) || body.at < 0 {
         return Err(bad("bad threads"));

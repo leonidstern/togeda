@@ -132,7 +132,8 @@ version, with the picture and the mix, and nothing else.
 3. For a new mix, a **Version name** such as Final Mix.
 4. **Reviewers**: a name for each, and an email if you like (Togeda doesn't
    send mail yet, so you send the link yourself). **+ Add Reviewer** adds
-   another person to the same send.
+   another person to the same send. Reviewers of the same version see each
+   other's names and comments, and can reply to them.
 5. For a new mix, the **Comment times** (bars, minutes, or the picture's
    timecode) and how long the link works.
 6. Choose **Make Mix and Send** (or **Add to v1**). Togeda makes the mix
@@ -156,8 +157,9 @@ doesn't email reviewers yet, so you send each link yourself. The people you
 just added are marked **New**, with **Copy Link**. Every version
 sent is listed with its reviewers: whether and when they opened it, and how
 many comments they left. **Add Reviewer to v1** adds someone to that
-version, and the **On/Off** switch ends one person's link (they're told to
-ask you for a new one) or brings it back. **Send New Version…** opens the
+version, and the **On/Off** switch ends one person's link or brings it
+back. A page they have open stops within a minute and tells them to ask you
+for a new link; the sound they already loaded can play for up to an hour. **Send New Version…** opens the
 form again.
 
 ### What a reviewer sees
@@ -165,8 +167,8 @@ form again.
 The reviewer's link opens the project page in review mode: the picture
 track, one **Mix v1** track with your mix, the ruler and the comments. The
 tracks, their names, plug-ins, History, Export and every edit stay hidden.
-The mix lines up with the picture to the sample in every browser. A project
-with no video shows only the mix.
+On a computer the mix lines up with the picture to the sample in every
+browser. A project with no video shows only the mix.
 
 ![The project page in review mode](images/review-mode.png)
 
@@ -174,7 +176,7 @@ They press **C** (or **+ Comment**, or right-click and **Comment Here**) and
 click the mix to comment at that time. Reviewers only comment: there's no
 Approve button, so a reviewer who's happy says so in a comment.
 
-On a phone the same link opens a lighter layout: the picture on top, the mix
+On a phone or tablet the same link opens a lighter layout: the picture on top, the mix
 as a scrub bar with the comment pins, the comments under it and the play
 button at the bottom. Double-tap a comment (or tap its 👍) to give it a
 thumbs up, shown on the message with the avatars of who gave it, as in a
@@ -186,10 +188,10 @@ chat app. Open the thread, or press and hold the 👍, to see their names.
 
 Reviewer comments show in your **Comments** panel with the others, marked
 with the version ("Review v1"), and pinned on the ruler at their time in the
-mix. Choose **Reviewers** in the panel's Show menu to see only them. When you reply, the reviewer
-sees your reply; **Resolve** marks it done for them too. Your team's own
-comments never show to reviewers, and reviewers of one version don't see
-comments on another.
+mix. Choose **Reviewers** in the panel's Show menu to see only them. When you
+reply, the reviewer sees your reply; **Resolve** marks it done for them too. Your team's own
+comments never show to reviewers. Reviewers of the same version see each
+other's comments; reviewers of one version don't see comments on another.
 
 ![Reviewer comments in the Comments panel](images/review-team.png)
 

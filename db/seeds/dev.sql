@@ -20,5 +20,5 @@ insert into members (project, "user", role)
 values
   ('00000000-0000-4000-8000-00000000da00', md5('dev:anna')::uuid, 'owner'),
   ('00000000-0000-4000-8000-00000000da00', md5('dev:ben')::uuid, 'editor'),
-  ('00000000-0000-4000-8000-00000000da00', md5('dev:carl')::uuid, 'viewer')
+  ('00000000-0000-4000-8000-00000000da00', md5('dev:carl')::uuid, 'commenter')
 on conflict do nothing;

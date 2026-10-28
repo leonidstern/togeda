@@ -8,7 +8,7 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button } from "react-aria-components";
-import { ago } from "../account";
+import { ago, ApiError } from "../account";
 import { personColor } from "../palette";
 import { Icon } from "../ui/Icon";
 import { Avatar, cx, Faces, fieldClass, Push } from "../ui/kit";
@@ -17,7 +17,8 @@ import { fmtTime, like, loadReview, mediaSrc, peaksOf, postComment, reviewTitle,
 const MEDIA = (import.meta.env.VITE_MEDIA_URL as string | undefined) ?? "http://localhost:8787";
 const POLL_MS = 20_000;
 const small = "text-text2 text-[12px]";
-const textarea = cx(fieldClass.replace("h-ctl ", ""), "w-full min-h-[44px] resize-none px-2.5 py-2 leading-[1.35] text-[15px]");
+// 16 px: smaller text makes iOS zoom in on focus.
+const textarea = cx(fieldClass.replace("h-ctl ", ""), "w-full min-h-[44px] resize-none px-2.5 py-2 leading-[1.35] text-[16px]");
 
 /** A link that ended or can't open. */
 export function Ended({ text }: { text: string }) {
@@ -52,10 +53,27 @@ export function Phone({ token, initial }: { token: string; initial: ReviewView }
     return top.map((c, i) => ({ ...c, n: i + 1, replies: r.comments.filter((x) => x.parent === c.id) }));
   }, [r]);
 
+  const [ended, setEnded] = useState("");
+  // The media tokens stay until they're near their end: a new src would reload the mix and lose the place.
+  const [media, setMedia] = useState(initial.media);
+  const resume = useRef<{ t: number; play: boolean } | null>(null);
   const refresh = async () => {
-    try { const x = await loadReview(token, true); if (!("expired" in x)) setR(x); } catch { /* next poll */ }
+    try {
+      const x = await loadReview(token, true);
+      if ("expired" in x) { audio.current?.pause(); setEnded(`This review link has ended. Ask ${x.by || "the person who sent it"} for a new one.`); return; }
+      setR(x);
+      setMedia((m) => {
+        if (m.expires * 1000 - Date.now() > 10 * 60_000 || x.media.expires <= m.expires) return m;
+        const a = audio.current;
+        if (a) resume.current = { t: a.currentTime, play: !a.paused };
+        return x.media;
+      });
+    } catch { /* next poll */ }
   };
-  useEffect(() => { const t = setInterval(() => void refresh(), POLL_MS); return () => clearInterval(t); }, []);
+  useEffect(() => {
+    const t = setInterval(() => { if (document.visibilityState === "visible") void refresh(); }, POLL_MS);
+    return () => clearInterval(t);
+  }, []);
 
   // The picture follows the mix: the mix is the clock.
   useEffect(() => {
@@ -92,13 +110,17 @@ export function Phone({ token, initial }: { token: string; initial: ReviewView }
   const run = async (what: () => Promise<void>, fail: string) => {
     setBusy(true);
     setProblem("");
-    try { await what(); await refresh(); } catch { setProblem(fail); } finally { setBusy(false); }
+    try { await what(); await refresh(); } catch (e) {
+      if (e instanceof ApiError && e.status === 410) await refresh(); // the link was turned off: say so
+      else setProblem(e instanceof ApiError && e.status === 429 ? "That's a lot of comments at once. Wait a minute, then send it again." : fail);
+    } finally { setBusy(false); }
   };
   const send = () => {
     const d = draft;
     if (!d?.body.trim()) return;
     void run(async () => { await postComment(token, { at: d.at, body: d.body.trim() }); setDraft(null); }, "Couldn't send the comment. Check your connection and try again.");
   };
+  if (ended) return <Ended text={ended} />;
   return (
     <div id="review-phone" className="h-full flex flex-col bg-arrange text-text text-[14px] select-text">
       <header className="flex-none px-4 pt-[max(10px,env(safe-area-inset-top))] pb-2 bg-toolbar border-b border-line">
@@ -110,12 +132,13 @@ export function Phone({ token, initial }: { token: string; initial: ReviewView }
         </div>
         {r.newer && <a id="review-newer" className="block mt-1 text-accent text-[13px] no-underline" href={`/r/${r.newer.token}`}>A newer version is here: v{r.newer.n}. Open it</a>}
       </header>
-      <audio ref={audio} src={mediaSrc(MEDIA, r.mix, r.media.mix)} preload="auto" crossOrigin="anonymous"
+      <audio ref={audio} src={mediaSrc(MEDIA, r.mix, media.mix)} preload="auto" crossOrigin="anonymous"
+        onLoadedMetadata={(e) => { const x = resume.current; resume.current = null; if (x) { e.currentTarget.currentTime = x.t; if (x.play) void e.currentTarget.play().catch(() => {}); } }}
         onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)} />
       <div className="flex-1 min-h-0 overflow-y-auto">
-        {r.picture && r.media.picture && (
+        {r.picture && media.picture && (
           <div className="bg-black aspect-video w-full">
-            <video ref={video} id="review-video" className="w-full h-full object-contain" src={mediaSrc(MEDIA, r.picture, r.media.picture)} muted playsInline preload="auto" crossOrigin="anonymous" />
+            <video ref={video} id="review-video" className="w-full h-full object-contain" src={mediaSrc(MEDIA, r.picture, media.picture)} muted playsInline preload="auto" crossOrigin="anonymous" />
           </div>
         )}
         <Scrub r={r} peaks={peaks} time={time} threads={threads} open={open} onSeek={seek} onPin={go} />

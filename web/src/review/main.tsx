@@ -1,7 +1,7 @@
 // A reviewer's link, /r/<token> (video design v9 section G; Leo 2026-10-28:
 // the viewer page in a simpler mode). Reads the review, then opens the
 // project page in review mode on a computer, or the lighter phone layout
-// (./Phone.tsx) below 700 px: the project page holds the whole mix decoded
+// (./Phone.tsx) below 700 px or on a touch screen: the project page holds the whole mix decoded
 // (about 460 MB for 20 minutes), more than a phone lets a page keep.
 
 import "../theme.css";
@@ -13,7 +13,8 @@ import { Ended } from "./Phone";
 const token = reviewToken();
 const root = document.getElementById("root")!;
 const say = (text: string) => { root.textContent = ""; createRoot(root).render(<Ended text={text} />); };
-const phone = matchMedia("(max-width: 699px)").matches;
+// Touch screens get it too (a phone on its side, an iPad): the project page is made for a mouse.
+const phone = matchMedia("(max-width: 699px), (pointer: coarse)").matches;
 
 blockNativeMenu();
 if (!token) say("This review link isn't complete. Copy the whole link from the message you got.");

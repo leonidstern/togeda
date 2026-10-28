@@ -583,7 +583,11 @@ export async function mountCollab(h: CollabHooks) {
       c.newComment = null;
       await refreshReview();
       return true;
-    } catch { h.toast("Couldn't send the comment. Check your connection and try again."); return false; }
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 410) await refreshReview(); // the link was turned off: the banner says so
+      else h.toast(e instanceof ApiError && e.status === 429 ? "That's a lot of comments at once. Wait a minute, then send it again." : "Couldn't send the comment. Check your connection and try again.");
+      return false;
+    }
   }
 
   async function reviewReply(id: string, body: string): Promise<boolean> {

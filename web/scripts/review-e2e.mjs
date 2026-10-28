@@ -161,6 +161,21 @@ ok("the reviewer's mix lines up with the song to the sample", Math.abs(best) <= 
 const opens = (await api("anna", `/v1/projects/${project}/reviews`)).reviews[0].reviewers[0].opens;
 ok("opening the link counts", opens === 1, String(opens));
 
+// The reviewer test's findings (2026-10-28): links stay with editors, times stay in the mix,
+// polls keep the same media token, and the team can mark reviewer comments read.
+const raw = (user, path, method = "GET", body) => fetch(`${API}${path}`, {
+  method, headers: { "Content-Type": "application/json", "X-Daw": "2", ...(user ? { "X-Dev-User": user } : {}) }, body: body ? JSON.stringify(body) : undefined,
+});
+await api("carl", "/v1/me");
+await api("anna", `/v1/projects/${project}/members`, "POST", { email: "carl@dev.local", role: "commenter" });
+const carlSees = (await api("carl", `/v1/projects/${project}/reviews`)).reviews?.[0]?.reviewers?.[0];
+ok("someone who only comments doesn't get reviewers' links or emails", !!carlSees && carlSees.token === undefined && carlSees.email === undefined, JSON.stringify(carlSees));
+const tok = rv.reviewers[0].token;
+ok("a comment past the end of the mix is refused", (await raw(null, `/v1/review/${tok}/comments`, "POST", { at: 1e9, body: "far" })).status === 400);
+const poll1 = await (await raw(null, `/v1/review/${tok}?poll=1`)).json(), poll2 = await (await raw(null, `/v1/review/${tok}?poll=1`)).json();
+ok("polls keep the same media token", poll1.media.mix === poll2.media.mix && poll1.media.expires * 1000 - Date.now() <= 61 * 60_000);
+ok("the team can mark a reviewer comment read", (await raw("anna", `/v1/projects/${project}/comment-reads`, "PUT", { threads: ["rv:00000000-0000-4000-8000-000000000001"], at: Date.now() })).status === 204);
+
 // A comment at a time on the mix.
 await priya.click("#review-comment");
 const box = await priya.locator("#canvas").boundingBox();

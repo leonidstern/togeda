@@ -52,8 +52,10 @@ const REVIEWERS_MAX: usize = 50;
 const PEAKS_MAX: usize = 2000;
 /// The review's info (tempo, picture, its cut marks) as JSON text.
 const INFO_MAX: usize = 64 * 1024;
-/// Media tokens for a reviewer last this long (or until the link expires).
-const MEDIA_SECONDS: u64 = 6 * 3600;
+/// Media tokens for a reviewer are made per half hour and last up to two of them (or until the link expires).
+const MEDIA_SECONDS: u64 = 30 * 60;
+/// A reviewer's comments and replies in one minute, at most.
+const COMMENTS_PER_MINUTE: i64 = 20;
 
 fn bad(msg: &'static str) -> ApiError {
     ApiError(StatusCode::BAD_REQUEST, msg)
@@ -316,6 +318,9 @@ pub async fn list(
     if !role.comments() {
         return Err(forbidden("no access"));
     }
+    // People who comment see reviewers' comments in the panel; only editors
+    // (who send reviews) get each reviewer's link and email.
+    let team = role.edits();
     let secret = link_secret(&state)?.to_string();
     let text: String = sqlx::query_scalar(&format!(
         "select coalesce(json_agg(x order by x.n desc), '[]')::text from (
@@ -342,13 +347,17 @@ pub async fn list(
     .fetch_one(state.db()?)
     .await?;
     let mut reviews = parse(text);
-    // Copy Link again: each reviewer's token, made from their id (team only).
+    // Copy Link again: each reviewer's token, made from their id (editors only).
     if let Some(list) = reviews.as_array_mut() {
         for r in list {
             if let Some(people) = r.get_mut("reviewers").and_then(Value::as_array_mut) {
                 for p in people {
-                    let id = p["id"].as_str().unwrap_or("").to_string();
-                    p["token"] = json!(reviewer_token(&secret, &id));
+                    if team {
+                        let id = p["id"].as_str().unwrap_or("").to_string();
+                        p["token"] = json!(reviewer_token(&secret, &id));
+                    } else if let Some(o) = p.as_object_mut() {
+                        o.remove("email");
+                    }
                 }
             }
         }
@@ -547,12 +556,12 @@ pub async fn view(
                           'likes', cardinality(c.likes), 'liked', $2::uuid = any(c.likes), 'likedBy', to_jsonb(c.likes),
                           'created', extract(epoch from c.created_at)::float8) order by c.created_at), '[]')
                         from review_comments c where c.review = r.id and not c.internal),
-           -- A newer review sent to the same person (same name, or same email).
+           -- A newer review sent to the same person: the same email (a name alone could be someone else).
            'newer', (select json_build_object('n', r2.n, 'label', r2.label, 'token', v2.id)
                      from reviews r2 join reviewers v2 on v2.review = r2.id, reviewers me
                      where me.id = $2::uuid and r2.project = r.project and r2.n > r.n and not v2.off
                        and r2.expires_at > now()
-                       and (lower(v2.name) = lower(me.name) or (me.email is not null and lower(v2.email) = lower(me.email)))
+                       and me.email is not null and lower(v2.email) = lower(me.email)
                      order by r2.n desc limit 1))::text
          from reviews r join projects p on p.id = r.project where r.id = $1::uuid"
     ))
@@ -566,9 +575,12 @@ pub async fn view(
     if let Some(id) = out["newer"]["token"].as_str().map(str::to_string) {
         out["newer"]["token"] = json!(reviewer_token(&secret, &id));
     }
-    // Media tokens until the link expires, 6 hours at most: the page asks again after that.
+    // Media tokens for the next half hour or so, the same for everyone polling
+    // in that half hour (a new token would reload the phone's <audio>): a
+    // link turned off stops downloads within the hour. Never past the link.
     let expires = out["expires"].as_f64().unwrap_or(0.0) as u64;
-    let until = (tokens::now() + MEDIA_SECONDS).min(expires.max(tokens::now() + 60));
+    let bucket = (tokens::now() / MEDIA_SECONDS + 2) * MEDIA_SECONDS;
+    let until = bucket.min(expires.max(tokens::now() + 60));
     let media_secret = state.media_secret.as_deref().ok_or(ApiError(
         StatusCode::SERVICE_UNAVAILABLE,
         "media not configured",
@@ -604,7 +616,21 @@ pub async fn comment(
     if body.is_empty() || body.chars().count() > BODY_MAX {
         return Err(bad("bad comment"));
     }
-    let time_ok = |t: Option<f64>| t.is_none_or(|t| t.is_finite() && t >= 0.0);
+    let (duration, recent): (f64, i64) = sqlx::query_as(
+        "select r.duration, (select count(*) from review_comments c where c.reviewer = $2::uuid
+                             and c.created_at > now() - interval '1 minute')
+         from reviews r where r.id = $1::uuid",
+    )
+    .bind(&review)
+    .bind(&me)
+    .fetch_one(state.db()?)
+    .await?;
+    if recent >= COMMENTS_PER_MINUTE {
+        return Err(ApiError(StatusCode::TOO_MANY_REQUESTS, "slow down"));
+    }
+    // Within the mix (a second of slack for the last frame).
+    let time_ok =
+        |t: Option<f64>| t.is_none_or(|t| t.is_finite() && t >= 0.0 && t <= duration + 1.0);
     if !time_ok(req.at)
         || !time_ok(req.until)
         || (req.at.is_none() && req.until.is_some())

@@ -58,7 +58,7 @@ import { PictureTrack } from "./video";
 import { spoken } from "./voice";
 import { createPictureEdit } from "./pictureEdit";
 import { MidiControl } from "./midi/control";
-import { REVIEW, reviewTitle } from "../review/data";
+import { fmtTime, REVIEW, reviewTitle } from "../review/data";
 import { buildReviewDoc, reviewInfo } from "../review/doc";
 import { reviewCreatedReply, reviewersAddedReply } from "../replies";
 import type { FromWorker, ReviewMix } from "./video-worker";
@@ -462,6 +462,8 @@ function snap(t: number, free = false): number {
   return Math.max(0, free || !g ? Math.round(t) : Math.round(t / g) * g);
 }
 function fmtPos(t: number): string {
+  // A review sent with the picture's timecode reads in timecode (the sender's choice).
+  if (REVIEW?.data.times === "timecode" && st.clock === "time") return fmtTime(REVIEW.data, model.ticksToFrames(t) / model.rate());
   if (st.clock === "time") {
     const s = (t / PPQ) * (60 / model.bpm());
     return `${Math.floor(s / 60)}:${(s % 60).toFixed(2).padStart(5, "0")}`;

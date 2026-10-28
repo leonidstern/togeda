@@ -23,10 +23,10 @@ import type { Collab } from "../collab";
 
 const SNAP = [["bar", "Bar"], ["2", "1/2"], ["4", "1/4"], ["8", "1/8"], ["16", "1/16"], ["32", "1/32"], ["off", "Off"]].map(([id, label]) => ({ id, label }));
 // What goes, in order, while the toolbar doesn't fit: the Snap caption, the
-// Audio caption, all avatars but one, Import and Export (into More), the
-// review's sending progress (the Share window has it too), the other buttons in
-// Toolbar's `tools`, the loop fields, then a narrower position and title.
-const SNAP_AT = 1, AUDIO_AT = 2, AVATARS_AT = 3, CHIP_AT = 6, LOOP_AT = 11, FOLDS = 12;
+// Audio caption, all avatars but one, Toolbar's `tools` (Import and Export
+// first, into More), the review's sending progress (the Share window has it
+// too), the loop fields, then a narrower position and title.
+const SNAP_AT = 1, AUDIO_AT = 2, AVATARS_AT = 3, CHIP_AT = 10, LOOP_AT = 11, FOLDS = 12;
 const segBtn = "w-9 h-seg border-0 rounded-[5px] text-text flex items-center justify-center";
 
 export function Toolbar() {

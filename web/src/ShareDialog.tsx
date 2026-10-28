@@ -371,7 +371,7 @@ function ReviewTab({ review, close }: { review: ReviewSender; close: () => void 
           <div className="flex gap-2 items-center">
             <span className={label} />
             <Push small data-add-row onPress={() => setRows([...rows, blank()])}>+ Add Reviewer</Push>
-            <span className={note}>Each reviewer gets their own link to comment on the mix.</span>
+            <span className={note}>Each reviewer gets their own link. Reviewers of the same version see each other's comments.</span>
           </div>
           {isNew && <>
             <div className="flex gap-2 items-center">
@@ -423,7 +423,7 @@ function ReviewTab({ review, close }: { review: ReviewSender; close: () => void 
                       <span className="break-words">{p.name}{isNew && <span data-new className="ml-1.5 px-1 rounded-[2px] bg-accent text-white text-[10px] font-medium align-[1px]">New</span>}</span>
                       <small className={cx(muted, "break-words")}>{sub}</small>
                     </span>
-                    <Push small primary={isNew} data-copy-review={p.id} isDisabled={p.off} onPress={() => copyText(`l${p.id}`, reviewUrl(p.token))}>{copied === `l${p.id}` ? "Copied" : "Copy Link"}</Push>
+                    <Push small primary={isNew} data-copy-review={p.id} isDisabled={p.off} onPress={() => copyText(`l${p.id}`, reviewUrl(p.token ?? ""))}>{copied === `l${p.id}` ? "Copied" : "Copy Link"}</Push>
                     <OnOff on={!p.off} label={`${p.name}'s link`} data-review-off={p.id}
                       onChange={(on) => void review.setOff(p.id, !on).catch(() => setMsg({ text: "Couldn't save the change. Try again.", err: true }))} />
                   </div>

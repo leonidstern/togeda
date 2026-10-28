@@ -84,8 +84,9 @@ export const reviewsReply = z.object({
     id: z.string(), n: z.number(), label: text, version: z.nullable(z.string()), mix: z.string(), picture: z.nullable(z.string()),
     info: z.nullable(reviewInfo), start: z.number(), duration: z.number(), times: z.string(), expires: z.number(), at: z.number(), by: text,
     reviewers: z.array(z.object({
-      id: z.string(), name: z.string(), email: text, off: z.boolean(), opens: z.number(),
-      lastOpen: when, token: z.string(),
+      // Link and email: for editors only (they send reviews).
+      id: z.string(), name: z.string(), email: z.optional(text), off: z.boolean(), opens: z.number(),
+      lastOpen: when, token: z.optional(z.string()),
     })),
     comments: z.array(z.object({
       id: z.string(), parent: z.nullable(z.string()), reviewer: z.nullable(z.string()), author: z.nullable(z.string()),
