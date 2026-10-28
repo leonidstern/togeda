@@ -54,9 +54,10 @@ Each person links the same file on their own computer:
   rate. Pick another rate there if the file's rate is wrong; it changes for
   everyone. Drop-frame rates (29.97 DF, 59.94 DF) count with semicolons.
 - The bottom row of the ruler shows timecode under the bar numbers.
-- **Go to Timecode…** (**Cmd+J**) moves the playhead to the timecode you
+- **Go to Timecode…** (**Option+G**) moves the playhead to the timecode you
   type.
-- **Option+←** and **Option+→** move the playhead one frame. With clips
+- **Shift+,** and **Shift+.** (the **<** and **>** keys, next to the
+  **,** and **.** that step by a bar) move the playhead one frame. With clips
   selected they move the clips one frame instead.
 - The **Frame** grid in the Snap pop-up snaps to frames.
 

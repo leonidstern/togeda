@@ -138,8 +138,8 @@ const spotted = await anna.evaluate((id) => {
 }, clip);
 ok("Spot puts the sync point on the timecode", Math.abs(spotted - (120 - 12) / FPS) < 0.002, `${spotted.toFixed(4)} s`);
 
-// Go to Timecode (Cmd+J).
-await anna.keyboard.press("Control+j");
+// Go to Timecode (Option+G).
+await anna.keyboard.press("Alt+g");
 await anna.waitForSelector("#ask [name=answer]");
 await anna.fill("#ask [name=answer]", "01:00:04:00");
 await sleep(400); // the sheet ignores an answer in its first 300 ms
@@ -148,10 +148,10 @@ await anna.waitForSelector("#ask", { state: "detached" });
 const at = await anna.evaluate(() => __arrange.model.ticksToFrames(__arrange.st.stopTick) / __arrange.model.rate());
 ok("Go to Timecode moves the playhead to that frame", Math.abs(at - 96 / FPS) < 0.002, `${at.toFixed(4)} s`);
 
-// Option+arrow: one frame.
+// Shift+. (>): one frame.
 await anna.evaluate(() => { __arrange.st.selection = []; });
 await anna.mouse.move(700, 20);
-await anna.keyboard.press("Alt+ArrowRight");
+await anna.keyboard.press("Shift+Period");
 await sleep(100);
 const next = await anna.evaluate(() => __arrange.model.ticksToFrames(__arrange.st.stopTick) / __arrange.model.rate());
 ok("Option+Right moves the playhead one frame", Math.abs(next - 97 / FPS) < 0.002, `${next.toFixed(4)} s`);

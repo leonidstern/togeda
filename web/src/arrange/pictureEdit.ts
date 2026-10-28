@@ -265,7 +265,7 @@ export function createPictureEdit(d: PictureDeps) {
       { id: "pic-spot", label: "Spot Video…", disabled: ro, run: () => void spotVideo() },
       { id: "pic-offset", label: `Offset for You… (${pic.offset} frame${Math.abs(pic.offset) === 1 ? "" : "s"})`, run: () => void setOffset() },
       { id: "pic-rate", label: `Frame Rate (${rateLabel(model.videoRate())})`, items: rateItems() },
-      { id: "pic-goto", label: "Go to Timecode…", keys: keyLabel("Mod+J"), run: () => void goTo() },
+      { id: "pic-goto", label: "Go to Timecode…", keys: keyLabel("Alt+G"), run: () => void goTo() },
       "-",
       linked ? { id: "pic-replace", label: "Replace with New Cut…", disabled: ro, run: () => void replace(), gesture: true }
         : { id: "pic-link", label: "Link Video…", run: () => void link(), gesture: true },
