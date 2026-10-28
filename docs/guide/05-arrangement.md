@@ -154,8 +154,10 @@ that length (on any track) and use:
   the range on every track. Clips across it are split, and everything from
   there moves later.
 
-Both are in a range's right-click menu and undo in one step. The loop moves
-with the song. Comments stay where they were.
+Both are in a range's right-click menu and undo in one step; the range stays
+selected after the undo. The loop moves with the song. Comments stay where
+they were. When two people use them at the same moment, both apply, and a clip
+someone moves meanwhile keeps its move.
 
 ### Going to the next hit
 

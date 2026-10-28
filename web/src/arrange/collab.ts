@@ -206,8 +206,7 @@ export async function mountCollab(h: CollabHooks) {
     tickOf(a: Anchor): number {
       if (a.k === "song") return 0;
       if (a.k === "time") return a.s;
-      const span = peer.or(peer.span, model.clip(a.clip)?.get("span"), undefined);
-      return (span?.s ?? 0) + a.dt;
+      return (model.spanOf(a.clip)?.s ?? 0) + a.dt;
     },
     /** A range's end, or null for a moment. */
     endOf(a: Anchor): number | null {
@@ -224,7 +223,7 @@ export async function mountCollab(h: CollabHooks) {
     trackOf(a: Anchor): string | null {
       if (a.k === "song") return null;
       if (a.k === "time") return a.track;
-      return peer.or(peer.span, model.clip(a.clip)?.get("span"), undefined)?.t ?? null;
+      return model.spanOf(a.clip)?.t ?? null;
     },
     trackName(id: string | null): string {
       if (!id) return "";
@@ -772,7 +771,7 @@ export async function mountCollab(h: CollabHooks) {
       c.setCommentMode(false);
       if (!at) return;
       c.newComment = null;
-      const clipSpan = at.clipId ? peer.or(peer.span, model.clip(at.clipId)?.get("span"), undefined) : undefined;
+      const clipSpan = at.clipId ? model.spanOf(at.clipId) : undefined;
       const place = (to: number | null) => {
         let s = Math.max(0, Math.round(to === null ? at.tick : Math.min(at.tick, to)));
         const e = to === null ? null : Math.round(Math.max(at.tick, to));

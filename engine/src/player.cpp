@@ -88,9 +88,11 @@ namespace {
 // Clips of track t from clip index ci (the track's first) into tl/tr.
 void renderClips(const Snapshot& s, int t, std::size_t ci, int64_t pos, int frames, float* tl, float* tr) {
     bool covered[Player::kMaxBlock];
+    uint8_t crossed[Player::kMaxBlock];  // crossfade edges heard at this frame so far
     std::fill(tl, tl + frames, 0.0f);
     std::fill(tr, tr + frames, 0.0f);
     std::fill(covered, covered + frames, false);
+    std::fill(crossed, crossed + frames, uint8_t(0));
     const int64_t blockEnd = pos + frames;
     for (; ci < s.clips.size() && s.clips[ci].track == t; ++ci) {
         const ClipPlay& c = s.clips[ci];
@@ -112,9 +114,10 @@ void renderClips(const Snapshot& s, int t, std::size_t ci, int64_t pos, int fram
             const int i = int(f - pos);
             if (covered[i]) continue;
             const int64_t k = f - c.start;
-            // A clip without audio still hides what is under it; a crossfade
-            // edge lets it through.
-            if (!((c.xfadeIn && k < c.fadeIn) || (c.xfadeOut && c.length - k <= c.fadeOut))) covered[i] = true;
+            // A clip without audio still hides what is under it. A crossfade
+            // edge lets its partner through, the other side of the same
+            // crossfade, and nothing below the two of them.
+            if (!((c.xfadeIn && k < c.fadeIn) || (c.xfadeOut && c.length - k <= c.fadeOut)) || ++crossed[i] == 2) covered[i] = true;
             const int64_t sf = c.offset + k;
             float l = 0.0f, r = 0.0f;
             if (src && src->data && sf >= 0 && sf < src->frames) {

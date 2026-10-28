@@ -10,11 +10,16 @@
 import type { BridgeClient, RenderSlot } from "./bridge/client";
 import { wav } from "./commit";
 import { loadFxState, storeFxState } from "./fxstates";
+import { SILENT } from "./ringout";
 import { RATE, type Media } from "./media";
 import { procAt, type Clip, type ClipProc, type Model, type ProcStep } from "./model";
 
 /** Audio around the clip processed too, so it can still be trimmed and faded (Pro Tools' handles). */
 export const HANDLE = 2 * RATE;
+/** At the file's end the plug-in rings out over silence (at most this), cut where it falls silent. */
+const TAIL = 10 * RATE;
+/** Frames faded off the end of a tail, so its last sample doesn't click (2 ms). */
+const END_FADE = 96;
 /** Settings this small stay in the project when the bucket can't take them. */
 const INLINE_STATE = 64 << 10;
 
@@ -56,20 +61,43 @@ async function channels(d: ProcDeps, hash: string, ch: number | null | undefined
   return ch != null ? [a.channels[ch] ?? a.channels[0]] : a.channels.slice(0, 2);
 }
 
-/** The audio through one plug-in, the same length, in as many channels as went in. */
-async function run(d: ProcDeps, input: Float32Array[], s: ProcSettings, share: [number, number]): Promise<Float32Array[]> {
-  const frames = input[0].length, l = new Float32Array(frames), r = new Float32Array(frames);
+/**
+ * The audio through one plug-in, in as many channels as went in: the same
+ * length, or with `tail` (the audio ends where the file does) longer by
+ * where the plug-in's reverb or delay falls silent, faded off at the end.
+ */
+async function run(d: ProcDeps, input: Float32Array[], s: ProcSettings, share: [number, number], tail = false): Promise<Float32Array[]> {
+  const len = input[0].length, frames = len + (tail ? TAIL : 0);
+  const l = new Float32Array(frames), r = new Float32Array(frames);
   const slot: RenderSlot = { key: "p", plugin: s.plugin.id, state: s.state, params: s.params, by: "" };
+  const take = (x: Float32Array, pos: number, n: number) => {
+    if (pos + n <= len) return x.subarray(pos, pos + n);
+    const o = new Float32Array(n); // past the file: silence
+    if (pos < len) o.set(x.subarray(pos, len));
+    return o;
+  };
   await d.bridge.render("process", frames, {
     tail: 0, bpm: d.model.bpm(), sigNum: d.model.sig()[0], sigDen: d.model.sig()[1], signal: d.signal,
     chain: { name: s.plugin.name, slots: [slot] },
-    read: (pos, n) => [input[0].subarray(pos, pos + n), (input[1] ?? input[0]).subarray(pos, pos + n)],
+    read: (pos, n) => [take(input[0], pos, n), take(input[1] ?? input[0], pos, n)],
     write: (pos, a, b) => { l.set(a, pos); r.set(b, pos); },
     onProgress: (done) => d.progress?.(share[0] + (done / frames) * (share[1] - share[0])),
   });
-  if (input.length === 2) return [l, r];
-  for (let i = 0; i < frames; i++) l[i] = (l[i] + r[i]) / 2;
-  return [l];
+  let n = frames;
+  if (tail) {
+    while (n > len && Math.abs(l[n - 1]) < SILENT && Math.abs(r[n - 1]) < SILENT) n--;
+    const f = Math.min(END_FADE, n);
+    for (let i = 0; i < f; i++) { const g = i / f; l[n - 1 - i] *= g; r[n - 1 - i] *= g; }
+  }
+  if (input.length === 2) return [l.slice(0, n), r.slice(0, n)];
+  for (let i = 0; i < n; i++) l[i] = (l[i] + r[i]) / 2;
+  return [l.slice(0, n)];
+}
+
+/** The original's length in frames. */
+async function fileFrames(d: ProcDeps, hash: string): Promise<number> {
+  await d.media.ensure(hash);
+  return d.media.get(hash)?.frames ?? Infinity;
 }
 
 /**
@@ -127,20 +155,21 @@ export async function processClips(d: ProcDeps, clips: Clip[], s: ProcSettings, 
   if (problem) throw new Error(problem);
   const c = clips[0], pv = c.pv;
   const ob = pv?.ob ?? c.blob!, ch = pv ? pv.ch ?? null : c.ch;
-  let input: Float32Array[], at: number, n: number;
+  let input: Float32Array[], at: number;
   if (!pv || pv.on === 0) {
     const orig = await channels(d, ob, ch);
-    [at, n] = (([lo, hi]) => [lo, hi - lo])(region(clips, orig[0].length, 0));
-    input = orig.map((x) => x.subarray(at, at + n));
+    const [lo, hi] = region(clips, orig[0].length, 0);
+    at = lo;
+    input = orig.map((x) => x.subarray(lo, hi));
   } else {
     const top = pv.steps[pv.on - 1];
     input = await channels(d, top.b, null);
-    at = top.at; n = input[0].length;
+    at = top.at;
   }
-  const out = await run(d, input, s, [0, 0.9]);
+  const out = await run(d, input, s, [0, 0.9], at + input[0].length >= await fileFrames(d, ob));
   const b = await save(d, out, `${c.name} ${s.plugin.name}`, c, pv ?? null, at);
   d.progress?.(1);
-  const step: ProcStep = { b, at, n, p: s.plugin, ...(await keep(d, s.state)), v: s.params, by, t: Date.now() };
+  const step: ProcStep = { b, at, n: out[0].length, p: s.plugin, ...(await keep(d, s.state)), v: s.params, by, t: Date.now() };
   const steps = [...(pv ? pv.steps.slice(0, pv.on) : []), step];
   apply(d, clips, pv, { ob, ch, on: steps.length, steps });
 }
@@ -192,21 +221,23 @@ async function rerender(d: ProcDeps, clips: Clip[], from: number, first: ProcSet
   if (first && !drop) jobs.push({ s: first, by, t: Date.now() });
   for (const s of todo) jobs.push({ s: await stepSettings(d.project, s), by: s.by, t: s.t });
   const steps = [...kept];
-  let input: Float32Array[] = [], at = 0, n = 0;
+  let input: Float32Array[] = [], at = 0;
   if (!jobs.length) { /* the last step removed: nothing to render */ }
   else if (from === 1) {
     const orig = await channels(d, pv.ob, pv.ch);
-    [at, n] = (([lo, hi]) => [lo, hi - lo])(region(clips, orig[0].length, procAt(pv)));
-    input = orig.map((x) => x.subarray(at, at + n));
+    const [lo, hi] = region(clips, orig[0].length, procAt(pv));
+    at = lo;
+    input = orig.map((x) => x.subarray(lo, hi));
   } else {
     const prev = kept[kept.length - 1];
     input = await channels(d, prev.b, null);
-    at = prev.at; n = prev.n;
+    at = prev.at;
   }
+  const end = jobs.length ? await fileFrames(d, pv.ob) : Infinity;
   for (const [i, j] of jobs.entries()) {
-    input = await run(d, input, j.s, [i / jobs.length, ((i + 0.9) / jobs.length)]);
+    input = await run(d, input, j.s, [i / jobs.length, ((i + 0.9) / jobs.length)], at + input[0].length >= end);
     const b = await save(d, input, `${clips[0].name} ${j.s.plugin.name}`, clips[0], pv, at);
-    steps.push({ b, at, n, p: j.s.plugin, ...(await keep(d, j.s.state)), v: j.s.params, by: j.by, t: j.t });
+    steps.push({ b, at, n: input[0].length, p: j.s.plugin, ...(await keep(d, j.s.state)), v: j.s.params, by: j.by, t: j.t });
   }
   d.progress?.(1);
   // The same version keeps playing: one step fewer above a removed one.
