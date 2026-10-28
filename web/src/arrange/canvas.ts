@@ -64,6 +64,12 @@ export type DrawClip = {
   dim?: boolean;                                   // take-lane clip
   highlights?: { s: number; e: number; label: string }[]; // used parts of a take lane
   editable: boolean;                               // comp pieces are not dragged
+  /**
+   * The clip's audio isn't in this browser yet (Leo's pick A, 2026-10-28): the
+   * clip is drawn faint and fills with its color as the audio downloads
+   * (`done` 0..1, null while it hasn't started); `text` says so in the name bar.
+   */
+  loading?: { done: number | null; text: string };
   /** Logic's loop pointer: the name bar's right corner drags out repeats (main.tsx loopClip). */
   loop?: boolean;
   top?: boolean;                                   // being dragged: drawn over the others (N3)
@@ -700,7 +706,12 @@ export class ArrangeCanvas {
     c.save();
     c.clipRRect(rr, ck.ClipOp.Intersect, true);
     if (clip.top) { p.setColor(hex(ck, C.track)); c.drawRect(rect, p); } // hides what it covers
-    if (clip.pending) {
+    if (clip.loading && !clip.dim) {
+      p.setColor(hex(ck, clip.color, 0.3 * a));
+      c.drawRect(rect, p);
+      const done = clip.loading.done ?? 0;
+      if (done > 0) { p.setColor(hex(ck, clip.color, a)); c.drawRect(ck.LTRBRect(x0, y0, x0 + (x1 - x0) * done, y1), p); }
+    } else if (clip.pending) {
       p.setColor(hex(ck, C.section));
       c.drawRect(rect, p);
       p.setColor(hex(ck, C.marker));
@@ -762,14 +773,21 @@ export class ArrangeCanvas {
     // The name stays at the visible left edge when the clip starts offscreen (C2).
     const nx = Math.max(x0, 0);
     if (head) {
-      p.setColor(clip.pending ? hex(ck, C.ctl) : hex(ck, clip.color, clip.muted ? 0.35 : 1));
+      const grey = clip.pending && !clip.loading; // no word on the audio at all
+      p.setColor(grey ? hex(ck, C.ctl) : hex(ck, clip.color, clip.muted ? 0.35 : 1));
       c.drawRect(ck.LTRBRect(x0, y0, x1, y0 + head), p);
       // A hairline under the name: the body is now nearly the name bar's color (look D).
-      if (!clip.pending && !clip.dim) { p.setColor(hex(ck, C.ink, 0.25)); c.drawRect(ck.LTRBRect(x0, y0 + head - 1 / this.dpr, x1, y0 + head), p); }
-      const ink = clip.pending || clip.muted || dark(clip.color) ? C.text : C.ink;
+      if (!grey && !clip.dim) { p.setColor(hex(ck, C.ink, 0.25)); c.drawRect(ck.LTRBRect(x0, y0 + head - 1 / this.dpr, x1, y0 + head), p); }
+      const ink = grey || clip.muted || dark(clip.color) ? C.text : C.ink;
       const corner = !!clip.loop && x1 - x0 >= LOOP_MIN;
+      // How far the audio is, at the name bar's right end (before the loop corner).
+      const note = clip.loading?.text ?? "", noteW = note ? this.width(note, this.smallFont) + 12 : 0;
+      // The note sits at the visible right end, so a clip running off the screen still says it.
+      const xr = Math.min(x1, view.width) - (corner && x1 <= view.width ? LOOP_GRAB : 0);
+      const room = xr - nx - 12;
       p.setColor(hex(ck, ink));
-      this.text(c, clip.pending ? `Waiting for audio · ${clip.name}` : clip.name, nx + 6, y0 + 11, x1 - nx - 12 - (corner ? LOOP_GRAB : 0), this.smallFont);
+      this.text(c, grey ? `Waiting for audio · ${clip.name}` : clip.name, nx + 6, y0 + 11, note && room - noteW > 40 ? room - noteW : room, this.smallFont);
+      if (note && room - noteW > 40) this.text(c, note, xr - 6 - noteW + 12, y0 + 11, noteW, this.smallFont);
       if (corner) this.drawLoopCorner(c, x1, y0, ink);
     } else if (!clip.highlights?.length) {
       p.setColor(hex(ck, C.text, 0.75));
@@ -786,8 +804,8 @@ export class ArrangeCanvas {
       p.setColor(hex(ck, C.text));
       this.text(c, label, hx + 15, y0 + 14, tw, this.smallFont);
     }
-    fadeHandles();
     c.restore();
+    fadeHandles(); // outside the clip's bounds, so a handle at its very edge isn't cut in half
     if (clip.ring) {
       p.setStyle(ck.PaintStyle.Stroke);
       p.setStrokeWidth(2);

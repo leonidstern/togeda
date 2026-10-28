@@ -682,10 +682,17 @@ static CGFloat panelHeight(CGFloat top) {
                                   flipped:NO
                            drawingHandler:^BOOL(NSRect r) {
                              [[NSColor.blackColor colorWithAlphaComponent:(level & 1) ? 1.0 : 0.45] setFill];
-                             // The mark (Leo picks the final one): a deck with a round arch cut out.
-                             NSBezierPath* p = [NSBezierPath bezierPathWithRect:NSMakeRect(1, 4, 18, 10)];
-                             [p appendBezierPathWithOvalInRect:NSMakeRect(6, -1, 8, 10)];
-                             p.windingRule = NSWindingRuleEvenOdd;
+                             // The Slab mark (web/public/favicon.svg) at 0.9 scale: a deck with a
+                             // round arch cut up from its bottom edge. The arch is drawn as part of the
+                             // outline, so nothing hangs below the deck or past the image's edge.
+                             NSBezierPath* p = [NSBezierPath bezierPath];
+                             [p moveToPoint:NSMakePoint(1, 3.8)];
+                             [p lineToPoint:NSMakePoint(1, 14.2)];
+                             [p lineToPoint:NSMakePoint(19, 14.2)];
+                             [p lineToPoint:NSMakePoint(19, 3.8)];
+                             [p lineToPoint:NSMakePoint(14.71, 3.8)];
+                             [p appendBezierPathWithArcWithCenter:NSMakePoint(10, 5.6) radius:5.04 startAngle:-20.9 endAngle:200.9 clockwise:NO];
+                             [p closePath];
                              [p fill];
                              if (level & 2) {
                                  [NSColor.blackColor setFill];

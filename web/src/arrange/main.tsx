@@ -629,7 +629,7 @@ function buildScene(): Scene {
       // A processed clip says which version plays, in full (ui/ProcessView.tsx).
       key: c.id, clipId: c.id, row, s, e, name: `${c.mute ? "Muted · " : ""}${c.pv?.on ? `${c.name} (${versionLabel(c.pv)})` : c.name}`,
       color: clipLook(c, trackById.get(span.t) ?? t), muted: t.mute || launcher.overridden(t.id) || !!c.mute,
-      pending: missing(c.blob), wave: wave(c, s), ring: ring(c.id), tag: tag(c.id),
+      pending: missing(c.blob), loading: loadingOf(c.blob), wave: wave(c, s), ring: ring(c.id), tag: tag(c.id),
       dim: !!c.lane, highlights: c.lane ? usedBy.get(c.id) ?? [] : undefined, editable: true, top: !!preview?.has(c.id), loop: !c.lane && canEdit() && !!c.blob,
       fade: fades && !c.lane ? { fin: model.srcToTicks(c, fades[0]), fout: model.srcToTicks(c, fades[1], span.o + span.n - fades[1]), inShape: fades[2], outShape: fades[3],
         handles: canEdit() && (hoverClip === c.id || mine.has(c.id) || fadeDraft?.clip === c.id), xin: xin.has(c.id), xout: xout.has(c.id) } : undefined,
@@ -715,6 +715,13 @@ function personColor(name: string): string {
 }
 
 const missing = (blob: string | null) => !!blob && !media.get(blob) && !media.wave(blob);
+/** A clip whose audio isn't in this browser yet: how far its download is, for the timeline (Leo's pick A, 2026-10-28). */
+function loadingOf(blob: string | null): DrawClip["loading"] {
+  if (!blob || media.get(blob)) return undefined;
+  const s = media.state(blob), done = media.downloading(blob) ?? null;
+  if (s?.state === "waiting") return { done: null, text: s.holderName ? `Waiting for audio from ${s.holderName}` : "Waiting for audio" };
+  return { done, text: done === null ? "Loading" : `Loading ${Math.round(done * 100)}%` };
+}
 /** The clip badge text (CD-86, PUX-52). */
 function audioState(blob: string | null): string {
   if (!blob) return "None";
@@ -947,6 +954,8 @@ const importReason = (error: string) =>
   : /2 GB/.test(error) ? "it's over 2 GB, the largest file Togeda takes. Split it into shorter files"
   : error;
 media.onImportFailed((name, error) => toast(`Couldn't add ${name}: ${importReason(error)}`));
+// A download moved on: the clips on that file fill a little more.
+media.onProgress(() => { scene = buildScene(); invalidate(false); });
 media.onReady((hash) => {
   if (pendingPreview?.hash === hash && media.get(hash)) {
     const p = pendingPreview;

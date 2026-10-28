@@ -38,7 +38,13 @@ export class Media {
     pipe.addEventListener("peaks", (e) => void this.loadPeaks((e as CustomEvent<{ hash: string }>).detail.hash));
     pipe.addEventListener("pcm", (e) => void this.loadPcm((e as CustomEvent<{ hash: string }>).detail.hash));
     pipe.addEventListener("state", (e) => this.notify((e as CustomEvent<{ hash: string }>).detail.hash));
+    pipe.addEventListener("progress", (e) => { for (const cb of this.progressListeners) cb((e as CustomEvent<{ hash: string }>).detail.hash); });
   }
+  private progressListeners: ((hash: string) => void)[] = [];
+  /** A download moved on (downloading()). */
+  onProgress(cb: (hash: string) => void) { this.progressListeners.push(cb); }
+  /** How much of `hash`'s audio has come in (0..1) while it downloads, else undefined. */
+  downloading(hash: string): number | undefined { return this.pipe.downloading(hash); }
 
   onReady(cb: (hash: string) => void) { this.listeners.push(cb); }
   private notify(hash: string) { for (const cb of this.listeners) cb(hash); }
