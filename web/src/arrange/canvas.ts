@@ -403,10 +403,15 @@ export class ArrangeCanvas {
     const at = wv.warped?.at;
     const fr = at ? (x: number) => at(x / view.pxPerTick) : (x: number) => wv.frameAtS + x * framesPerPx;
     const line = !!wv.pcm?.length && framesPerPx < wv.perPeak / 2;
-    // A clip zoomed this far is far wider than the screen: build only the
-    // visible part, in 1024 px steps so scrolling rebuilds it now and then.
-    const a0 = line ? Math.floor(Math.max(0, -x0) / 1024) * 1024 : 0;
-    const a1 = line ? Math.min(width, Math.ceil(Math.max(0, view.width - x0) / 1024) * 1024 + 1024) : Math.min(Math.ceil(width), 20000);
+    // A clip much wider than the screen: build only the visible part and a
+    // screen either side (room for the stretched shape while zooming out), in
+    // 1024 px steps so scrolling rebuilds it now and then. Building all of a
+    // long clip zoomed in read every sample under it and sent a mesh of tens
+    // of thousands of columns to the GPU on each zoom step (Leo's zoom lag,
+    // 2026-10-28); it also stopped drawing past 20000 px.
+    const windowed = line || width > 3 * view.width;
+    const a0 = windowed ? Math.max(0, Math.floor((-x0 - view.width) / 1024) * 1024) : 0;
+    const a1 = windowed ? Math.min(Math.ceil(width), Math.ceil((2 * view.width - x0) / 1024) * 1024) : Math.ceil(width);
     const rms = !line && wv.pcm?.length ? this.rmsOf(wv.pcm, wv.perPeak) : null;
     const sig = `${this.dpr}|${clip.s}|${clip.e}|${wv.frameAtS}|${height}|${wv.peaks.length}|${wv.gain}|${line}|${!!wv.pcm}|${!!rms}|${wv.warped?.sig ?? ""}|${wv.line?.sig ?? ""}`;
     const range = `${a0}|${a1}`;
