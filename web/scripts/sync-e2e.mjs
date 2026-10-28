@@ -297,6 +297,31 @@ const lane = (p, i) => p.page.locator(".lane").nth(i).boundingBox();
   ok("and reach the other user once the relay is back", t >= 0, `${t} ms`);
 }
 
+// 10. A browser still holding the one peer of the old build (test 2026-10-28): a new tab
+// never takes it over, since a tab still on the old build may be using it without a lock.
+{
+  const ctx = await browser.newContext();
+  const p1 = await ctx.newPage();
+  await p1.goto(`${APP}sync.html?project=${project}&dev_user=anna&relay=${RELAY_URL}`);
+  await p1.waitForFunction(() => window.__daw?.status().text === "Saved", null, { timeout: 15000 });
+  await p1.evaluate((project) => new Promise((ok, err) => {
+    const r = indexedDB.open(`daw-${project}`, 1);
+    r.onsuccess = () => {
+      const tx = r.result.transaction("kv", "readwrite"), kv = tx.objectStore("kv");
+      kv.delete("peers"); kv.delete("retired"); kv.put({ peer: "123456789", ackedOwn: 0 }, "meta");
+      tx.oncomplete = () => { r.result.close(); ok(); };
+      tx.onerror = () => err(tx.error);
+    };
+  }), project);
+  await p1.close();
+  const p2 = await ctx.newPage();
+  await p2.goto(`${APP}sync.html?project=${project}&dev_user=anna&relay=${RELAY_URL}`);
+  await p2.waitForFunction(() => window.__daw?.status().text === "Saved", null, { timeout: 15000 });
+  const me = await p2.evaluate(() => __daw.me);
+  ok("a new tab doesn't take over the old build's peer", me !== "123456789", me);
+  await ctx.close();
+}
+
 await browser.close();
 relay.kill("SIGKILL");
 const failed = results.filter((r) => !r.pass).length;
