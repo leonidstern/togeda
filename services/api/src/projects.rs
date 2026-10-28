@@ -37,7 +37,7 @@ type Result<T> = std::result::Result<T, ApiError>;
 
 const NAME_MAX: usize = 120;
 /// How a user is shown: their name, else the part of the email before @.
-const DISPLAY: &str = "coalesce(nullif(u.name, ''), split_part(u.email, '@', 1))";
+pub(crate) const DISPLAY: &str = "coalesce(nullif(u.name, ''), split_part(u.email, '@', 1))";
 
 fn bad(msg: &'static str) -> ApiError {
     ApiError(StatusCode::BAD_REQUEST, msg)
@@ -728,12 +728,32 @@ pub async fn create_version(
     if kind == "named" && name.is_empty() {
         return Err(bad("name required"));
     }
-    let db = state.db()?;
+    let id = new_version(
+        state.db()?,
+        &project,
+        kind,
+        name,
+        req.note.trim(),
+        me.as_deref(),
+    )
+    .await?;
+    Ok(Json(json!({ "id": id })))
+}
+
+/// Saves the project as it is now as a version (also Send for Review, reviews.rs).
+pub(crate) async fn new_version(
+    db: &PgPool,
+    project: &str,
+    kind: &str,
+    name: &str,
+    note: &str,
+    me: Option<&str>,
+) -> Result<String> {
     // The relay's packing takes the same lock (relay room.rs pack_to): a
     // version is either placed by it or sees the history it packed.
     let mut tx = db.begin().await?;
     sqlx::query("select pg_advisory_xact_lock(4243, hashtext($1))")
-        .bind(&project)
+        .bind(project)
         .execute(&mut *tx)
         .await?;
     let id: String = sqlx::query_scalar(&format!(
@@ -750,15 +770,15 @@ pub async fn create_version(
          from last
          returning id::text"
     ))
-    .bind(&project)
+    .bind(project)
     .bind(kind)
     .bind(name)
-    .bind(req.note.trim())
-    .bind(me.as_deref())
+    .bind(note)
+    .bind(me)
     .fetch_one(&mut *tx)
     .await?;
     tx.commit().await?;
-    Ok(Json(json!({ "id": id })))
+    Ok(id)
 }
 
 /// State-only snapshot of the project doc as it was at the version (CD-71):

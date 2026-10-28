@@ -3,7 +3,9 @@
 // Downloads: GET /<hex>, /<hex>/peaks-v1, /<hex>/opus-v1 with
 //   X-Media-Token: "<expiry>.<hex HMAC of '<hash>.<expiry>'>", issued by the
 //   api per CD-80. Checked before anything is read; never in the URL, so the
-//   browser cache key stays stable.
+//   browser cache key stays stable. The review page (api reviews.rs) plays
+//   its mix and picture in <audio> and <video>, which can't send headers, so
+//   a download also takes the token as ?t=<token>.
 // Uploads (always to staging/<uploadId>, never a content key) with
 //   X-Upload-Token: "<expiry>.<size>.<hex HMAC of 'up:<uploadId>.<size>.<expiry>'>":
 //   PUT  /upload/<id>                         whole file, up to 16 MiB
@@ -100,7 +102,8 @@ function json(body: unknown, headers: Record<string, string>, status = 200): Res
 }
 
 async function download(request: Request, env: Env, headers: Record<string, string>, hash: string, derived?: string): Promise<Response> {
-  if (!(await downloadAllowed(env, hash, request.headers.get("X-Media-Token")))) {
+  const token = request.headers.get("X-Media-Token") ?? new URL(request.url).searchParams.get("t");
+  if (!(await downloadAllowed(env, hash, token))) {
     return new Response("forbidden", { status: 403, headers });
   }
   const key = derived ? `derived/${hash}/${derived}` : contentKey(hash);
