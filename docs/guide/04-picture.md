@@ -64,10 +64,13 @@ Each person can also link the same file on their own computer:
   before using it, since frames may not line up.
 - In Chrome and Edge, Togeda remembers the file. After a restart it may ask
   you to **Allow** it again with one click.
-- In Safari and Firefox, choose the file again each time you open the
-  project.
+- Safari and Firefox can't keep a link to a file, so Togeda keeps a copy of
+  the video in the browser's own storage, and it is there the next time you
+  open the project. The copy takes as much disk space as the video. If there
+  isn't room, Togeda says so, and you link the file again next time.
 
-**Unlink on This Computer** forgets your copy without changing the project.
+**Unlink on This Computer** forgets your copy (and the copy kept in Safari or
+Firefox) without changing the project.
 **Remove Picture Track** removes the picture for everyone.
 
 ## The picture track

@@ -28,6 +28,9 @@ const DB = "togeda-picture";
 const THUMB_W = 128;
 const MAX_THUMBS = 900;
 
+/** Chrome and Edge keep a file's handle across reloads; Safari and Firefox don't. */
+const keepsHandles = () => "showOpenFilePicker" in window;
+
 /** "1.24 GB", "380 MB". */
 export function fmtSize(bytes: number): string {
   return bytes >= 1e9 ? `${(bytes / 1e9).toFixed(2)} GB` : `${Math.max(1, Math.round(bytes / 1e6))} MB`;
@@ -53,6 +56,42 @@ async function keepCopy(project: string, c: VideoCopy, blob: Blob, keep: string[
     await w.write(blob);
     await w.close();
   } catch { /* no private storage (Safari before 17, a private window): it downloads again next time */ }
+}
+
+/**
+ * Safari and Firefox can't keep access to a file across a reload (no File
+ * System Access), so there the original is copied into the browser's
+ * private storage once linked (Leo 2026-10-28: "do it"), one folder per
+ * project, a file per cut. It costs as much disk as the video; Unlink on
+ * This Computer removes it.
+ */
+async function originalsDir(project: string): Promise<FileSystemDirectoryHandle> {
+  const root = await (await navigator.storage.getDirectory()).getDirectoryHandle("picture-originals", { create: true });
+  return root.getDirectoryHandle(project, { create: true });
+}
+async function readOriginal(project: string, v: Video): Promise<File | null> {
+  try {
+    const f = await (await (await originalsDir(project)).getFileHandle(v.id)).getFile();
+    // Named as the project's video, so the guide track and messages use its name; a copy cut short is made again.
+    return f.size === v.size ? new File([f], v.name, { type: f.type || "video/mp4" }) : null;
+  } catch { return null; }
+}
+/** Keeps `file` as cut `v`'s original; other cuts' stay while they are in the project. False when there's no room. */
+async function keepOriginal(project: string, v: Video, file: File, keep: string[]): Promise<boolean> {
+  try {
+    const { quota = 0, usage = 0 } = await navigator.storage.estimate();
+    if (quota && quota - usage < file.size * 1.1) return false;
+    void navigator.storage.persist?.().catch(() => false);
+    const dir = await originalsDir(project);
+    for await (const name of (dir as unknown as { keys(): AsyncIterable<string> }).keys()) if (!keep.includes(name)) await dir.removeEntry(name).catch(() => {});
+    const w = await (await dir.getFileHandle(v.id, { create: true })).createWritable();
+    await w.write(file);
+    await w.close();
+    return true;
+  } catch { return false; } // no private storage (Safari before 17, a private window)
+}
+async function dropOriginal(project: string, id: string) {
+  try { await (await originalsDir(project)).removeEntry(id); } catch { /* none kept */ }
 }
 
 type FileHandle = { kind: "file"; name: string; getFile(): Promise<File>; queryPermission?(o: object): Promise<string>; requestPermission?(o: object): Promise<string> };
@@ -166,6 +205,9 @@ export class PictureTrack {
       const p = await saved.handle.queryPermission?.({ mode: "read" }).catch(() => "prompt") ?? "granted";
       if (p === "granted") { try { await this.attach(await saved.handle.getFile(), v); } catch { this.state = "missing"; } }
       else this.state = "permission";
+    } else if (!keepsHandles()) {
+      const kept = await readOriginal(this.project, v);
+      if (kept && this.model.video()?.id === v.id) await this.attach(kept, v, null);
     }
     if ((this.state as LinkState) !== "linked" && copy) void this.useCopy(v, copy);
     this.onChange();
@@ -369,8 +411,17 @@ export class PictureTrack {
       this.handle = handle;
       if (handle) await idb((s) => s.put({ id: v.id, handle }, this.key(v.id)), true);
       else await idb((s) => s.delete(this.key(v.id)), true);
+      if (!handle && !keepsHandles()) void this.keepForReload(file, v);
     }
     this.onChange();
+  }
+  /** Safari, Firefox: the original into the browser's storage, so a reload finds it (see keepOriginal). */
+  private async keepForReload(file: File, v: Video) {
+    if (await readOriginal(this.project, v)) return;
+    const keep = this.model.videoVersions().map((x) => x.v.id);
+    if (!(await keepOriginal(this.project, v, file, keep)) && this.linked === v.id) {
+      this.notify(`There isn't room in this browser to keep ${v.name}, so link it again after a reload.`);
+    }
   }
 
   private detach() {
@@ -396,7 +447,7 @@ export class PictureTrack {
     this.detach();
     this.handle = null;
     const v = this.model.video();
-    if (v) await idb((s) => s.delete(this.key(v.id)), true);
+    if (v) { await idb((s) => s.delete(this.key(v.id)), true); await dropOriginal(this.project, v.id); }
     await idb((s) => s.delete(this.project), true);
     this.state = this.model.video() ? "missing" : "none";
     this.onChange();

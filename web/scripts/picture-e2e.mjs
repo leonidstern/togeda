@@ -118,6 +118,18 @@ await anna.evaluate(() => __arrange.act.zoomTo?.(0, __arrange.model.framesToTick
 await anna.waitForFunction(() => { const p = __arrange.scene().picture; return p && p.thumb(p.s) !== null; }, null, { timeout: 15000 }).catch(() => {});
 ok("the filmstrip has pictures", await anna.evaluate(() => { const p = __arrange.scene().picture; return !!p && p.thumb(p.s) !== null; }));
 
+// This page has no File System Access (as Safari and Firefox): the original is kept in the browser's storage, so a reload finds it.
+await anna.waitForFunction(async () => {
+  try {
+    for await (const dir of (await (await navigator.storage.getDirectory()).getDirectoryHandle("picture-originals")).values()) for await (const _ of dir.keys()) return true;
+  } catch { /* not yet */ }
+  return false;
+}, null, { timeout: 10000, polling: 200 }).catch(() => {});
+await anna.reload();
+await anna.waitForFunction(() => window.__arrange?.status().text === "Saved", null, { timeout: 20000 });
+await anna.waitForFunction(() => __arrange.pic.state === "linked", null, { timeout: 10000 }).catch(() => {});
+ok("without File System Access, the video is still linked after a reload", await anna.evaluate(() => __arrange.pic.state === "linked" && __arrange.pic.source === "original" && __arrange.pic.file?.name === "Ep3_v12.mp4"), await anna.evaluate(() => `${__arrange.pic.state} ${__arrange.pic.source}`));
+
 // Playing: the picture runs with the sound.
 await anna.evaluate(() => __arrange.locate(0));
 await anna.click("#play");
