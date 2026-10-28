@@ -51,7 +51,7 @@ is no tail.
 **16-bit** WAV (with triangular dither, for CD and players that need it) or
 **32-bit Float** WAV (keeps anything above 0 dB). If a file would clip in 24-
 or 16-bit, Togeda says which and offers to turn just those down or switch to
-32-bit float.
+32-bit float for that export only.
 
 **Rate**: **48 kHz**, the project rate, or **44.1 kHz** for CD and music
 services that ask for it. 44.1 kHz is resampled from 48 kHz with a

@@ -59,6 +59,12 @@ export interface SyncClient<P extends { colorIdx: number }> {
   /** Headers for the REST api: X-Dev-User in dev, else a fresh Supabase bearer token. */
   auth(): Promise<Record<string, string>>;
   connect(): void;
+  /**
+   * Another project opens in this page (no reload): edits to disk, the
+   * socket, timers and listeners closed, the peer's lock let go. Edits not
+   * yet acked stay in IndexedDB and go out when the project opens again.
+   */
+  close(): Promise<void>;
 }
 
 async function signIn(opts: SyncOptions): Promise<{ token: string; user: string }> {
@@ -83,17 +89,18 @@ const entries = (recs: LogRecord[]): LogEntry[] => recs.flatMap((r) => ("b" in r
 type Meta = { ackedOwn: number };
 
 /**
- * Holds a Web Lock on a peer for as long as this tab lives; false if another
- * tab has it. Without Web Locks every tab shares one peer, as before.
+ * Holds a Web Lock on a peer for as long as this tab has the project open:
+ * a function that lets it go, or null if another tab has it. Without Web
+ * Locks every tab shares one peer, as before.
  */
-function lockPeer(name: string): Promise<boolean> {
-  if (!navigator.locks) return Promise.resolve(true);
+function lockPeer(name: string): Promise<(() => void) | null> {
+  const none = () => {};
+  if (!navigator.locks) return Promise.resolve(none);
   return new Promise((ok) => {
     navigator.locks.request(name, { ifAvailable: true }, (lock) => {
-      if (!lock) { ok(false); return; }
-      ok(true);
-      return new Promise<void>(() => {}); // until the tab closes
-    }).catch(() => ok(true));
+      if (!lock) { ok(null); return; }
+      return new Promise<void>((release) => ok(release)); // until the tab closes or the project does
+    }).catch(() => ok(none));
   });
 }
 
@@ -118,6 +125,7 @@ export async function openProject<P extends { colorIdx: number }>(
   // with its unsaved edits.
   const lockBase = `daw-peer-${opts.project}${opts.doc === "comments" ? "-comments" : ""}-`;
   let mine: `${number}` | null = null;
+  let unlock: () => void = () => {};
   let peers: string[] = [];
   // The one peer a browser had before tabs got their own: never taken over,
   // only its unsaved edits sent. A tab still on the old build uses it without
@@ -137,12 +145,15 @@ export async function openProject<P extends { colorIdx: number }>(
     }
     await done(tx);
   }
-  for (const p of peers) if (!retired.includes(p) && await lockPeer(lockBase + p)) { mine = p as `${number}`; break; }
+  for (const p of peers) {
+    const got = retired.includes(p) ? null : await lockPeer(lockBase + p);
+    if (got) { mine = p as `${number}`; unlock = got; break; }
+  }
   if (!mine) {
     const r = new BigUint64Array(1);
     crypto.getRandomValues(r);
     mine = r[0].toString() as `${number}`;
-    await lockPeer(lockBase + mine);
+    unlock = (await lockPeer(lockBase + mine)) ?? unlock;
     const tx = idb.transaction("kv", "readwrite");
     const kv = tx.objectStore("kv");
     const now: string[] = (await req(kv.get("peers"))) ?? [];
@@ -189,7 +200,10 @@ export async function openProject<P extends { colorIdx: number }>(
     const write = () => { metaTimer = null; idb.transaction("kv", "readwrite").objectStore("kv").put({ ...meta }, `meta:${me}`); };
     if (now) write(); else metaTimer = window.setTimeout(write, 300);
   }
-  addEventListener("pagehide", () => saveMeta(true));
+  // Listeners for as long as the project is open here (close()).
+  const life = new AbortController();
+  const on = { signal: life.signal };
+  addEventListener("pagehide", () => saveMeta(true), on);
 
   // One write queue keeps IndexedDB order equal to commit order. Commits that
   // arrive while a write runs go into the next transaction together, so a
@@ -231,6 +245,12 @@ export async function openProject<P extends { colorIdx: number }>(
   // MIDI mappings (arrange/midi/control.ts) aren't edits to the song, and nor
   // is what the app finds on its own (the picture's cuts): Undo skips them.
   const undo = new UndoManager(doc, { maxUndoSteps: 200, mergeInterval: 0, excludeOriginPrefixes: ["midi-map", "found"] });
+  // Groups nest: Loro refuses a groupStart inside a group, and a step made of
+  // smaller grouped steps (a file drop that auto-warps each file) is one undo.
+  const groupStart = undo.groupStart.bind(undo), groupEnd = undo.groupEnd.bind(undo);
+  let depth = 0;
+  undo.groupStart = () => { if (depth++ === 0) groupStart(); };
+  undo.groupEnd = () => { if (depth > 0 && --depth === 0) groupEnd(); };
 
   // ---------- Change notification ----------
   const listeners: ((what: Changes) => void)[] = [];
@@ -262,8 +282,9 @@ export async function openProject<P extends { colorIdx: number }>(
     }, wait);
   }
   const withPresence = opts.doc !== "comments";
+  let heartbeat = 0;
   if (withPresence) {
-    setInterval(() => presence.set(me, local), 10_000); // heartbeat
+    heartbeat = window.setInterval(() => presence.set(me, local), 10_000);
     presence.subscribeLocalUpdates((bytes) => send(PRESENCE, 0, bytes));
   }
   presence.subscribe(() => changed("presence"));
@@ -370,9 +391,9 @@ export async function openProject<P extends { colorIdx: number }>(
       }
     };
   }
-  addEventListener("online", connect);
-  addEventListener("offline", () => { netState = "offline"; ws?.close(); changed(); });
-  addEventListener("focus", () => { if (!ws) connect(); });
+  addEventListener("online", connect, on);
+  addEventListener("offline", () => { netState = "offline"; ws?.close(); changed(); }, on);
+  addEventListener("focus", () => { if (!ws) connect(); }, on);
 
   async function onFrame(f: Uint8Array) {
     const kind = f[0];
@@ -505,6 +526,26 @@ export async function openProject<P extends { colorIdx: number }>(
       return t ? { ...h, Authorization: `Bearer ${t}` } : h;
     },
     connect,
+    async close() {
+      stale = true; // no reconnect
+      life.abort();
+      clearInterval(heartbeat);
+      if (retryTimer !== null) clearTimeout(retryTimer);
+      if (presenceTimer !== null) clearTimeout(presenceTimer);
+      listeners.length = 0;
+      blobListeners.length = 0;
+      doc.commit();
+      await new Promise((ok) => setTimeout(ok, 0));
+      let w: Promise<void>;
+      do { w = writeChain; await w; } while (w !== writeChain || queued.length > 0);
+      saveMeta(true);
+      const sock = ws;
+      ws = null; joined = false;
+      sock?.close();
+      unlock();
+      // The last writes finish before IndexedDB closes.
+      setTimeout(() => idb.close(), 1000);
+    },
   };
 }
 
@@ -541,5 +582,6 @@ export async function openSnapshot<P extends { colorIdx: number }>(
       return t ? { ...h, Authorization: `Bearer ${t}` } : h;
     },
     connect: () => {},
+    close: async () => {},
   };
 }

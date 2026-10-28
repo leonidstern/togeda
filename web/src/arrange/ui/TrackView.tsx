@@ -8,7 +8,7 @@
 
 import { useRef, useState, type ReactNode } from "react";
 import { Button, Dialog, DialogTrigger, Menu, MenuItem, MenuTrigger, Popover } from "react-aria-components";
-import { Checkbox, cx, fieldClass, menuItemLit, menuPop, nameBreaks, popPanel, Push, Select } from "../../ui/kit";
+import { Checkbox, cx, fieldClass, menuItemLit, menuPop, nameBreaks, popPanel, Push, Select, useTypingFocus } from "../../ui/kit";
 import { catalogOn, setCatalogOn } from "../bridge/catalog";
 import { LINKS, type Param, type PluginInfo, type SlotStatus } from "../bridge/client";
 import { macroValue, newId, type FxRack, type FxSlot, type Track } from "../model";
@@ -659,6 +659,7 @@ export function PluginPicker({ label, onPick, onClose }: { label: string; onPick
   useCollections();
   const [q, setQ] = useState("");
   const box = useRef<HTMLDivElement>(null);
+  const search = useTypingFocus<HTMLInputElement>().ref;
   const query = q.trim().toLowerCase();
   const byName = (a: PluginInfo, b: PluginInfo) => a.name.localeCompare(b.name) || a.format.localeCompare(b.format);
   const kept = query ? [] : bridge.plugins.filter((p) => collectionsOf(p).length).sort(byName);
@@ -689,7 +690,7 @@ export function PluginPicker({ label, onPick, onClose }: { label: string; onPick
   const head = (text: string) => <span role="presentation" className="px-1.5 pt-1 pb-0.5 text-micro font-medium text-text3">{text}</span>;
   return (
     <div ref={box} className="flex-1 min-h-0 flex flex-col gap-1.5">
-      <input id="fx-search" autoFocus placeholder={label} aria-label={label} value={q} className={cx(fieldClass, "h-6 text-sm")}
+      <input ref={search} id="fx-search" placeholder={label} aria-label={label} value={q} className={cx(fieldClass, "h-6 text-sm")}
         onChange={(e) => setQ(e.target.value)}
         onKeyDown={(e) => {
           e.stopPropagation();

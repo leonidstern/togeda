@@ -442,6 +442,13 @@ export class PictureTrack {
     this.cutsDone = null;
   }
 
+  /** Another project opens in this page: the video and its window let go. */
+  close() {
+    this.detach();
+    this.popup?.close();
+    this.popup = null;
+  }
+
   /** Unlink on This Computer: the project keeps its video, this computer forgets the file. */
   async unlink() {
     this.detach();

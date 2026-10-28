@@ -102,6 +102,8 @@ export class MediaPipeline extends EventTarget {
   private loaded = new Set<string>(); // `${phase}:${hash}` started or done
   private deferred: Task[] = []; // failed because the blob was not ready yet
   private poller = 0;
+  private closed = false;
+  private life = new AbortController();
 
   constructor(private opts: MediaOptions) {
     super();
@@ -119,7 +121,7 @@ export class MediaPipeline extends EventTarget {
       if ("error" in r) c.err(new Error(r.error));
       else c.ok(r.result);
     };
-    addEventListener("online", () => void this.resumePending());
+    addEventListener("online", () => void this.resumePending(), { signal: this.life.signal });
     void this.ready.then(() => this.resumePending());
   }
 
@@ -369,6 +371,23 @@ export class MediaPipeline extends EventTarget {
     }
   }
 
+  /**
+   * Another project opens in this page: no more downloads, polls or events.
+   * The worker stops once the calls it has (an import being written, an
+   * upload) are done; an unfinished upload goes on when the project opens again.
+   */
+  close(): void {
+    this.closed = true;
+    this.life.abort();
+    clearInterval(this.poller);
+    this.poller = 0;
+    this.queue = [];
+    this.deferred = [];
+    const t0 = Date.now();
+    const end = () => { if (!this.calls.size || Date.now() - t0 > 120_000) this.worker.terminate(); else setTimeout(end, 500); };
+    end();
+  }
+
   // Polls while something is verifying or waiting, in case a BLOB frame
   // was missed (no relay connection, reconnect gap).
   private poll(): void {
@@ -469,7 +488,7 @@ export class MediaPipeline extends EventTarget {
   }
 
   private kick(): void {
-    while (this.running < PARALLEL && this.queue.length) {
+    while (!this.closed && this.running < PARALLEL && this.queue.length) {
       const t = this.queue.shift()!;
       const key = `${t.phase}:${t.hash}`;
       if (this.loaded.has(key)) continue;

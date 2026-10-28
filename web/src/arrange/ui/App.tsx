@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState } from "react";
 import { AskHost } from "../../ui/ask";
 import { useSignal } from "../../ui/store";
-import { cx, popPanel } from "../../ui/kit";
+import { cx, popPanel, useTypingFocus } from "../../ui/kit";
 import { Bottom } from "./Bottom";
 import { CollabBanner, CollabSheets, Pins, SidePanel } from "./Collab";
 import { ContextMenu } from "./ContextMenu";
@@ -26,11 +26,15 @@ import { ProjectSettingsSheet } from "./ProjectSettings";
 import { REVIEW } from "../../review/data";
 
 export function App({ ctx, project }: { ctx: Ctx; project: string }) {
+  // Another project can open in this page (main.tsx switchProject): everything
+  // but the browser panel and the canvases starts again, keyed by the project.
+  // Siblings need keys of their own: two with one key are kept, not replaced.
+  const k = (part: string) => `${part}:${project}`;
   return (
     <AppContext.Provider value={ctx}>
-      <Toolbar />
-      <UpdateBar />
-      <CollabBanner />
+      <Toolbar key={k("Toolbar")} />
+      <UpdateBar key={k("UpdateBar")} />
+      <CollabBanner key={k("CollabBanner")} />
       <div id="middle" className="flex-1 min-h-0 flex relative">
         {!REVIEW && <Browser />}
         <main id="arrangement" className="flex-1 min-w-0 flex flex-col relative bg-lane">
@@ -40,35 +44,35 @@ export function App({ ctx, project }: { ctx: Ctx; project: string }) {
             <canvas id="overview" aria-label="Song overview" className="flex-1 min-w-0 block h-[38px] touch-none" />
           </div>
           <div className="flex-1 min-h-0 flex relative">
-            <Headers />
+            <Headers key={k("Headers")} />
             <div id="timeline" className="flex-1 min-w-0 relative overflow-hidden">
               <canvas id="canvas" className="block absolute left-0 top-0 touch-none" />
               <div id="insert-mark" hidden className="absolute left-0 top-0 w-px bg-insert [&.lit]:bg-ink pointer-events-none animate-[micro-pulse_1.2s_ease-in-out_infinite] motion-reduce:animate-none" />
               <InlineEdit />
-              <Pins />
+              <Pins key={k("Pins")} />
               <Loading />
             </div>
           </div>
         </main>
-        {!REVIEW && <SessionView />}
-        <SidePanel />
-        {!REVIEW && <MidiPanel />}
+        {!REVIEW && <SessionView key={k("SessionView")} />}
+        <SidePanel key={k("SidePanel")} />
+        {!REVIEW && <MidiPanel key={k("MidiPanel")} />}
       </div>
       {/* A reviewer's page is the timeline and the comments (Leo 2026-10-28). */}
-      {!REVIEW && <Bottom />}
-      <InfoBar />
+      {!REVIEW && <Bottom key={k("Bottom")} />}
+      <InfoBar key={k("InfoBar")} />
       <Toast />
-      <Export />
-      <ImportReportSheet />
-      <CollabSheets project={project} />
-      <MidiOverlay />
-      <ContextMenu />
-      <Shortcuts />
-      <PictureWindow />
-      <SpotSheet />
-      <FadesSheet />
-      <ProjectSettingsSheet />
-      <ShareSheet />
+      <Export key={k("Export")} />
+      <ImportReportSheet key={k("ImportReportSheet")} />
+      <CollabSheets key={k("CollabSheets")} project={project} />
+      <MidiOverlay key={k("MidiOverlay")} />
+      <ContextMenu key={k("ContextMenu")} />
+      <Shortcuts key={k("Shortcuts")} />
+      <PictureWindow key={k("PictureWindow")} />
+      <SpotSheet key={k("SpotSheet")} />
+      <FadesSheet key={k("FadesSheet")} />
+      <ProjectSettingsSheet key={k("ProjectSettingsSheet")} />
+      <ShareSheet key={k("ShareSheet")} />
       <AskHost />
     </AppContext.Provider>
   );
@@ -92,14 +96,15 @@ function InlineField({ e }: { e: NonNullable<Ctx["st"]["inlineEdit"]> }) {
   const [v, setV] = useState(e.value);
   const done = useRef(false);
   const finish = (save: boolean) => { if (!done.current) { done.current = true; act.endEdit(save ? v.trim() : null); } };
+  const { ref, early } = useTypingFocus<HTMLInputElement>();
   // As wide as its text (Leo 2026-10-27): a hidden copy of the text sizes the box the input fills.
   const text = "text-xs font-medium px-1.5 whitespace-pre";
   return (
     <div className="absolute z-10 flex min-w-6 max-w-[260px]" style={{ left: e.x, top: e.y, height: e.h }}>
       <span aria-hidden className={cx(text, "invisible overflow-hidden pr-2")}>{v || " "}</span>
-      <input id="inline-edit" aria-label="Name" autoFocus value={v} maxLength={64}
+      <input ref={ref} id="inline-edit" aria-label="Name" value={v} maxLength={64}
         className={cx(text, "absolute inset-0 w-full rounded-2 bg-lane text-text outline-none shadow-[0_0_0_1px_rgba(255,255,255,0.3),0_4px_12px_rgba(0,0,0,0.5)]")}
-        onFocus={(ev) => ev.target.select()} onChange={(ev) => setV(ev.target.value)} onBlur={() => finish(true)}
+        onFocus={(ev) => ev.target.select()} onChange={(ev) => setV(ev.target.value)} onBlur={() => { if (!early()) finish(true); }}
         onKeyDown={(ev) => { if (ev.key === "Enter") finish(true); else if (ev.key === "Escape") finish(false); }} />
     </div>
   );

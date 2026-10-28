@@ -32,12 +32,18 @@ Projects**, **Shared with Me** and **Trash**.
 
 - Click a project to open it. **New Project** starts an empty one, with one
   track (**Audio 1**) to drop audio on.
+- Another project opens in the same window without loading the page again:
+  the browser stays as it is, with the same section, search, open folders and
+  scroll. The browser's Back and Forward buttons step between the projects
+  you opened. Long project names wrap onto a second line, so you always see
+  all of them.
 - Double-click the project name in the toolbar to rename it.
 - Right-click a project to open it in a new tab, rename it, move it to
   Trash, or leave a project someone shared with you. A project stays in
-  Trash for 30 days; right-click it there to **Restore** it. After 30 days
-  it is deleted for good, with its history and versions. Audio it shares
-  with your other projects stays in those.
+  Trash for 30 days. **Trash** is a folder at the bottom of the list, closed
+  until you click its arrow; right-click a project in it to **Restore** it.
+  After 30 days it is deleted for good, with its history and versions. Audio
+  it shares with your other projects stays in those.
 - Right-click the open project and choose **Project Settings…** for the
   song's Start Timecode (see [Start timecode and time
   stamps](04-picture.md#start-timecode-and-time-stamps)).
@@ -62,11 +68,15 @@ Projects**, **Shared with Me** and **Trash**.
   [Live keys](11-shortcuts.md#key-sets-pro-tools-live-logic-cubase-studio-one-or-reaper), **Option+V** or **X** with Logic keys).
 - **Detail View** (bottom): **Clip View** for the selected clip (with
   **Clip FX** to render a plug-in onto it, **Option+R**), **Track View**
-  for the selected track's plug-ins. **Option+Shift+D** (Live keys: **Shift+Tab**) switches between Clip and Track View,
+  for the selected track's plug-ins. Click **Clip** or **Track** at its top left to switch (Live keys: **Shift+Tab**; Logic, Cubase, Studio One and REAPER keys: **Option+Shift+D**),
   **Option+D** or its **Hide** button hides it. It always keeps the same
   height, with room for a plug-in's picture and two rows of knobs.
 - **Info bar** (bottom edge): what the thing under the pointer does, and
   whether your changes are saved. Press **?** to hide or show it.
+  With a time selection or selected clips it also shows, as Live does, where
+  they start and end, their length in bars and their duration, such as
+  "Time Selection Start: 18.4.1 End: 19.3.2 Length: 0.3.1 (Duration:
+  0:01:413)", plus the timecode with a picture track.
   On its right: **Audio** (the gauge) opens the Audio menu,
   the socket icon turns **MIDI Map Mode** on and off (**Option+M**), the bug
   button sends us feedback (see below), the keyboard button opens
