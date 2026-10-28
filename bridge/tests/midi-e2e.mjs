@@ -86,9 +86,11 @@ const b = await page("Tab B");
 b.send({ t: "midiOn" });
 await ports(b);
 ok((await owner(b)).mine === false, "a second page doesn't take the controllers by opening");
-a.texts.length = 0;
+// Wait for the change itself: a midiOwner from b's midiOn can still be on its way to a.
 b.send({ t: "midiFocus" });
-ok((await owner(b)).mine === true && (await owner(a)).mine === false, "a click in the second page moves them there");
+const moved = await Promise.all([b.next((m) => m.t === "midiOwner" && m.mine, false, 3000), a.next((m) => m.t === "midiOwner" && !m.mine, false, 3000)])
+  .then(() => true, () => false);
+ok(moved, "a click in the second page moves them there");
 a.texts.length = 0;
 a.send({ t: "midiTest", port: NAME, d: [0xb0, 1, 1] });
 ok((await b.next((m) => m.t === "midi")).ev[0][1][2] === 1, "input goes to that page");
