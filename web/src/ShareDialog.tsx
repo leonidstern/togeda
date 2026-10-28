@@ -12,7 +12,7 @@
 // Only people who can edit get the Review tab.
 
 import { useEffect, useRef, useState } from "react";
-import { Button } from "react-aria-components";
+import { Button, Switch } from "react-aria-components";
 import { whenAt } from "./arrange/browser";
 import type { TeamReview } from "./arrange/collab";
 import { api, ApiError, type ProjectInfo } from "./account";
@@ -90,6 +90,18 @@ function Person({ color, initial, name, sub, subClass, children }: {
   );
 }
 
+/** Our own On/Off switch with its state in words: a reviewer's link works or doesn't. */
+function OnOff({ on, label, onChange, ...rest }: { on: boolean; label: string; onChange: (on: boolean) => void; [data: `data-${string}`]: string | undefined }) {
+  return (
+    <Switch {...rest} isSelected={on} onChange={onChange} aria-label={label} className="group flex-none inline-flex items-center gap-1.5 text-[11px] text-text2 outline-none">
+      <span className={cx("w-[26px] h-[14px] rounded-[2px] p-[2px] flex transition-colors group-data-[focus-visible]:outline-2 group-data-[focus-visible]:outline-accent", on ? "bg-green justify-end" : "bg-ctl justify-start")}>
+        <span className="w-[10px] h-[10px] rounded-[1px] bg-white" />
+      </span>
+      <span className="w-[18px]">{on ? "On" : "Off"}</span>
+    </Switch>
+  );
+}
+
 /** A line under the control it answers. */
 function Msg({ m }: { m: { text: string; err: boolean } | null }) {
   return m?.text ? <p className={cx("msg m-0 mt-1.5 text-[12px]", m.err ? "text-red" : "text-text2")} role="status">{m.text}</p> : null;
@@ -141,6 +153,7 @@ export function ShareDialog({ project, isOpen, onOpenChange, onChange, initial, 
             ? <ReviewTab project={info.name} review={review} close={() => onOpenChange(false)} />
             : <PeopleTab project={project} info={info} reload={async () => { await load(); onChange?.(); }} />}
           <div className="foot flex gap-2 justify-end items-center">
+            {tab === "review" && review?.sent && <><Push data-sent-done onPress={() => review.clearSent()}>Send New Version…</Push><span className="flex-1" /></>}
             <Push slot="close">Done</Push>
           </div>
         </div>
@@ -322,20 +335,11 @@ function ReviewTab({ project, review, close }: { project: string; review: Review
           </div>
         </div>
       ) : sent ? (
-        <div data-review-sent={sent.n}>
-          <h3 className={sheetH3}>Sent</h3>
-          <p className="m-0 mb-1 text-[13px] font-medium">{title(sent)} is ready. Copy each link and send it.</p>
-          {sent.reviewers.filter((p) => review.sent!.ids.includes(p.id)).map((p) => (
-            <div key={p.id} className="py-[5px] flex flex-col gap-1" data-sent-reviewer={p.id}>
-              <span className="flex gap-2 items-center">
-                <span className="flex-1">{p.name}</span>
-                <Push small data-copy-review={p.id} onPress={() => copyText(`l${p.id}`, reviewUrl(p.token))}>{copied === `l${p.id}` ? "Copied" : "Copy Link"}</Push>
-                <Push small data-copy-message={p.id} onPress={() => copyText(`m${p.id}`, message(sent, p))}>{copied === `m${p.id}` ? "Copied" : "Copy Message"}</Push>
-              </span>
-              <span className={cx(muted, "break-all select-all")}>{reviewUrl(p.token)}</span>
-            </div>
-          ))}
-          <div className="flex justify-end mt-1"><Push small data-sent-done onPress={() => review.clearSent()}>Send Another</Push></div>
+        // Design A (Leo 2026-10-28, https://claude.ai/artifact/RKf5TyqrgY6A7Jw5Sm87mE): no separate card;
+        // the new people are marked in the list below, with Copy Message first.
+        <div data-review-sent={sent.n} className="px-2.5 py-2 rounded-[2px] bg-accent/10 shadow-[inset_0_0_0_1px_rgba(10,132,255,0.35)] flex flex-col gap-0.5">
+          <span className="text-[13px] font-medium">{title(sent)} is ready to send.</span>
+          <span className={cx(muted, "text-[12px]")}>Togeda doesn't email reviewers yet. Copy each message and send it yourself.</span>
         </div>
       ) : (
         <form className="flex flex-col gap-2" data-review-form onSubmit={(e) => { e.preventDefault(); if (!pictureBlocks) void send(); }}>
@@ -401,33 +405,36 @@ function ReviewTab({ project, review, close }: { project: string; review: Review
         </form>
       )}
       {open.length > 0 && (
-        <div id="share-reviewers">
-          <h3 className={sheetH3}>Sent for review</h3>
-          {open.map((r) => {
-            return (
-              <div key={r.id} data-review={r.n} className="mb-3">
-                <div className="flex gap-2 items-baseline">
-                  <span className="font-medium">{title(r)}</span>
-                  <span className={cx(muted, "flex-1")}>Sent {whenAt(r.at * 1000)}{r.by ? ` by ${r.by}` : ""} · works until {dateOf(r.expires)}</span>
-                </div>
-                {r.reviewers.map((p) => {
-                  const said = r.comments.filter((c) => c.reviewer === p.id).length;
-                  const state = p.off ? { text: "Link off", cls: "text-text3" }
-                    : p.opens ? { text: `Opened ${p.opens === 1 ? "once" : `${p.opens} times`}`, cls: "" } : { text: "Not opened yet", cls: "" };
-                  const sub = [state.text, said ? `${said} comment${said === 1 ? "" : "s"}` : ""].filter(Boolean).join(" · ");
-                  return (
-                    <Person key={p.id} color={personColor(p.name)} initial={p.name} name={p.name} sub={sub} subClass={state.cls}>
-                      <Push small data-copy-review={p.id} isDisabled={p.off} onPress={() => copyText(`l${p.id}`, reviewUrl(p.token))}>{copied === `l${p.id}` ? "Copied" : "Copy Link"}</Push>
-                      <Push small data-review-off={p.id}
-                        onPress={() => void review.setOff(p.id, !p.off).catch(() => setMsg({ text: "Couldn't save the change. Try again.", err: true }))}>
-                        {p.off ? "Turn On" : "Turn Off"}</Push>
-                    </Person>
-                  );
-                })}
-                <div className="flex justify-end"><Push small data-add-to={r.n} isDisabled={busy} onPress={() => addTo(r.id)}>Add Reviewer</Push></div>
+        <div id="share-reviewers" className="flex flex-col gap-3">
+          {!sent && <h3 className={cx(sheetH3, "!mb-0")}>Sent for review</h3>}
+          {open.map((r) => (
+            <div key={r.id} data-review={r.n}>
+              <div className="flex gap-2 items-center">
+                <span className="flex-1 font-medium">{title(r)}</span>
+                <Push small data-add-to={r.n} isDisabled={busy} onPress={() => addTo(r.id)}>Add Reviewer to v{r.n}</Push>
               </div>
-            );
-          })}
+              <div className={muted}>Sent {whenAt(r.at * 1000)}{r.by ? ` by ${r.by}` : ""} · Links work until {dateOf(r.expires)}</div>
+              {r.reviewers.map((p) => {
+                const said = r.comments.filter((c) => c.reviewer === p.id).length;
+                const isNew = !!review.sent?.ids.includes(p.id);
+                const seen = p.opens ? `Opened ${p.opens === 1 ? "once" : `${p.opens} times`}${p.lastOpen ? `, last ${whenAt(p.lastOpen * 1000)}` : ""}` : "Not opened yet";
+                const sub = [p.email, p.off ? "Link off" : "", seen, said ? `${said} comment${said === 1 ? "" : "s"}` : ""].filter(Boolean).join(" · ");
+                return (
+                  <div key={p.id} data-reviewer={p.id} className={cx("flex gap-2 items-center py-[5px] -mx-1.5 px-1.5 rounded-[2px]", isNew && "bg-accent/10")}>
+                    <Avatar name={p.name} color={personColor(p.name)} className={p.off ? "opacity-50" : ""} />
+                    <span className={cx("flex-1 min-w-0 flex flex-col", p.off && "text-text3")}>
+                      <span className="break-words">{p.name}{isNew && <span data-new className="ml-1.5 px-1 rounded-[2px] bg-accent text-white text-[10px] font-medium align-[1px]">New</span>}</span>
+                      <small className={cx(muted, "break-words")}>{sub}</small>
+                    </span>
+                    <Push small primary={isNew} data-copy-message={p.id} isDisabled={p.off} onPress={() => copyText(`m${p.id}`, message(r, p))}>{copied === `m${p.id}` ? "Copied" : "Copy Message"}</Push>
+                    <Push small data-copy-review={p.id} isDisabled={p.off} onPress={() => copyText(`l${p.id}`, reviewUrl(p.token))}>{copied === `l${p.id}` ? "Copied" : "Copy Link"}</Push>
+                    <OnOff on={!p.off} label={`${p.name}'s link`} data-review-off={p.id}
+                      onChange={(on) => void review.setOff(p.id, !on).catch(() => setMsg({ text: "Couldn't save the change. Try again.", err: true }))} />
+                  </div>
+                );
+              })}
+            </div>
+          ))}
         </div>
       )}
     </>

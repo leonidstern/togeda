@@ -150,12 +150,15 @@ the mix alone.
 
 ![A version sent, with each reviewer's link](images/review-sent.png)
 
-When it's sent, each reviewer has **Copy Link** and **Copy Message** (a
-short note with the link, what to do and until when it works). **Sent for
-review** lists every version with its reviewers: whether they opened it,
-and how many comments they left. **Add Reviewer** adds someone to that
-version, and **Turn Off** ends one person's link; they're told to ask you
-for a new one.
+When it's done, the Review tab says the version is ready to send: Togeda
+doesn't email reviewers yet, so you send each link yourself. The people you
+just added are marked **New**, with **Copy Message** (a short note with the
+link, what to do and until when it works) and **Copy Link**. Every version
+sent is listed with its reviewers: whether and when they opened it, and how
+many comments they left. **Add Reviewer to v1** adds someone to that
+version, and the **On/Off** switch ends one person's link (they're told to
+ask you for a new one) or brings it back. **Send New Version…** opens the
+form again.
 
 ### What a reviewer sees
 

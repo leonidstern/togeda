@@ -113,8 +113,9 @@ const t0 = Date.now();
 await anna.click("[role=dialog] [data-send]");
 ok("sending makes and uploads the mix", await until(anna, () => !!document.querySelector("[role=dialog] [data-review-sent]"), null, 180000), await msgText(anna));
 console.log(`  (${Date.now() - t0} ms)`);
-ok("the sent card has Priya's link and a message to copy", (await anna.textContent("[role=dialog] [data-review-sent]")).includes("v1 · Final Mix is ready")
-  && await anna.locator("[role=dialog] [data-review-sent] [data-copy-message]").count() === 1);
+ok("it says the version is ready to send; Priya is marked New with Copy Message first", (await anna.textContent("[role=dialog] [data-review-sent]")).includes("v1 · Final Mix is ready to send")
+  && await anna.locator("[role=dialog] #share-reviewers [data-reviewer] [data-new]").count() === 1
+  && await anna.locator("[role=dialog] #share-reviewers [data-reviewer] [data-copy-message]").count() === 1);
 const reviews = (await api("anna", `/v1/projects/${project}/reviews`)).reviews;
 const rv = reviews[0];
 ok("the review has the mix, the picture and Priya", reviews.length === 1 && rv.n === 1 && rv.label === "Final Mix" && !!rv.picture && rv.reviewers[0]?.name === "Priya" && rv.times === "timecode");
@@ -207,7 +208,11 @@ const versionLabel = await anna.textContent("[role=dialog] [data-name=review-to]
 ok("Add Reviewer picks the version sent", versionLabel.startsWith("v1 · Final Mix, sent") && (await anna.textContent("[role=dialog] [data-send]")) === "Add to v1", versionLabel);
 await anna.fill("[role=dialog] [name=reviewer-name-0]", "Tom");
 await anna.click("[role=dialog] [data-send]");
-ok("a second reviewer joins at once", await until(anna, () => /Tom/.test(document.querySelector("[role=dialog] [data-review-sent]")?.textContent ?? ""), null, 15000), await msgText(anna));
+ok("a second reviewer joins at once, marked New (Priya isn't)", await until(anna, () => {
+  const rows = [...document.querySelectorAll("[role=dialog] [data-reviewer]")];
+  return !!document.querySelector("[role=dialog] [data-review-sent]") && rows.some((r) => /Tom/.test(r.textContent) && r.querySelector("[data-new]"))
+    && rows.some((r) => /Priya/.test(r.textContent) && !r.querySelector("[data-new]"));
+}, null, 15000), await msgText(anna));
 const both = (await api("anna", `/v1/projects/${project}/reviews`)).reviews;
 ok("same review, two people", both.length === 1 && both[0].reviewers.length === 2);
 const tom = both[0].reviewers[1];
@@ -231,7 +236,7 @@ if (SHOTS) await phone.screenshot({ path: `${SHOTS}/review-phone.png` });
 
 // Turn Off ends Tom's link.
 await anna.click(`[role=dialog] [data-review-off='${tom.id}']`);
-ok("Turn Off is saved", await until(anna, (id) => document.querySelector(`[data-review-off='${id}']`)?.textContent === "Turn On", tom.id));
+ok("the link switch turns Tom's link off", await until(anna, (id) => document.querySelector(`[data-review-off='${id}']`)?.textContent === "Off", tom.id));
 const ended = await page(`${APP}r/${tom.token}`, undefined, "tom-ended");
 ok("a link that's off says who to ask", await until(ended, () => /This review link has ended\. Ask anna/.test(document.body.textContent), null, 10000), await ended.textContent("body"));
 
