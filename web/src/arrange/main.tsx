@@ -21,7 +21,7 @@ import { mountCollab, type Collab } from "./collab";
 import { SIZE } from "../ui/sizes";
 import { ArrangeCanvas, RULER_H, type DrawClip, type Hit, type Row, type Scene, type View } from "./canvas";
 import { Engine, dbToGain, type LocalPlayState } from "./engine";
-import { render as renderExport, sweepExportFiles, type ExportContext, type ExportOptions } from "./export";
+import { render as renderExport, sweepExportFiles, type ExportContext, type ExportOptions, type ExportPicture } from "./export";
 import { loadFxState, storeFxState } from "./fxstates";
 import { importDawproject, type ImportReport } from "./dawproject/apply";
 import { dragEnded, dragging, dragStarted, fileDrag } from "./drags";
@@ -56,6 +56,9 @@ import { Session } from "./session";
 import { savedMixerHeight, sessionActions, sessionKey, showPeaks, showLaunches } from "./sessionActions";
 import { Launcher } from "./launcher";
 import { PictureTrack } from "./video";
+import { framesToTc, rateLabel } from "./timecode";
+import { readSource, type MovSource } from "./movwrite";
+import { readPcm, soundTracks } from "./mov";
 import { spoken } from "./voice";
 import { createPictureEdit } from "./pictureEdit";
 import { MidiControl } from "./midi/control";
@@ -3167,6 +3170,19 @@ async function sendReview(o: Parameters<ReviewSender["send"]>[0]) {
   }
 }
 
+/** The picture for Export Video: what the project has, and the original if it's linked here. */
+function exportPicture(): ExportPicture | undefined {
+  const v = model.video();
+  if (!v) return undefined;
+  const r = model.videoRate(), copy = model.videoCopy();
+  const original = pic.state === "linked" && pic.source === "original" ? pic.file : null;
+  return {
+    name: v.name, at: model.videoAt(), dur: v.dur, tc: framesToTc(v.tc, r), endTc: framesToTc(v.tc + Math.round(v.dur * r.fps), r),
+    rate: rateLabel(r), size: `${v.w}×${v.h}`, file: original,
+    instead: pic.state === "linked" && pic.source === "copy" && copy ? `the shared ${copy.h}p copy` : "nothing",
+  };
+}
+
 function exportDialog() {
   if (exporting) return;
   // The loop and the selected clips' span, for a mix or stems of just that part (rough list).
@@ -3177,6 +3193,7 @@ function exportDialog() {
   exporting = { model, media, engine, bridge, user: sync.user, project: (model.meta.get("name") as string) || projectName(), projectId: project,
     loop: st.loop.e > st.loop.s ? [st.loop.s, st.loop.e] : null, selection, selectedTracks,
     addToProject: canEdit() ? (file) => importOnly([file]) : undefined,
+    picture: exportPicture(),
     // Open comments go into Session info.txt.
     comments: (collab?.threads() ?? []).filter((t) => !t.resolved).map((t) => ({
       tick: collab!.tickOf(t.anchor), author: collab!.nameOf(t.author),
@@ -3497,6 +3514,25 @@ addEventListener("beforeunload", (e) => { if (sync.unacked() > 0) e.preventDefau
   loopHold: (ms: number) => { loopHold = ms; },
   /** Plug-in settings (base64) by hash, as this page has them. */
   fxState: (hash: string) => loadFxState(project, hash),
+  /** Tests: an exported movie against the linked original: tracks copied byte for byte, and its sound. */
+  movCheck: async (out: Blob) => {
+    const f = new File([out], "out.mov"), o = await readSource(f), s = await readSource(pic.file!);
+    const bytesOf = async (m: MovSource, i: number) => new Uint8Array(await new Blob(m.tracks[i].chunks.map((c) => m.file.slice(c.at, c.at + c.size))).arrayBuffer());
+    let same = o.tracks.length === s.tracks.length;
+    for (let i = 0; same && i < s.tracks.length; i++) {
+      const [x, y] = await Promise.all([bytesOf(s, i), bytesOf(o, i)]);
+      same = x.length === y.length && x.every((v, k) => v === y[k]);
+    }
+    const snd = await soundTracks(f), t = snd[0];
+    const pcm = t?.pcm ? await readPcm(f, t, () => {}) : [];
+    const [l = new Float32Array(0), r = new Float32Array(0)] = pcm;
+    let onset = 0, peak = 0, right = 0;
+    while (onset < l.length && Math.abs(l[onset]) < 0.1) onset++;
+    for (const x of l) peak = Math.max(peak, Math.abs(x));
+    for (const x of r) right = Math.max(right, Math.abs(x));
+    return { problem: o.problem, codec: o.codec, dur: o.dur, tracks: o.tracks.length, same, sounds: snd.length, format: t?.format, rate: t?.rate, ch: t?.ch,
+      frames: l.length, onset: onset / (t?.rate || 1), peak, right };
+  },
 };
 
 if (REVIEW) void loadReviewMix();

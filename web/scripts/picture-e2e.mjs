@@ -7,8 +7,9 @@
 // + Guide audio brings the video's sound in on its frames, a tempo change
 // leaves spotted clips and the guide on the picture, frames at 29.97 read
 // back as typed, someone's offset stays out of shared edits, an editor's
-// .mov (B-frames, PCM sound) gets its cut marks and sound right, and the
-// track is removed.
+// .mov (B-frames, PCM sound) gets its cut marks and sound right, Export ›
+// Video copies that picture byte for byte with the mix from its first frame
+// and turns it down to a loudness target, and the track is removed.
 // The fixture is 7 s of 23.976 fps VP9 starting at 01:00:00:00, cutting at
 // 2 s and 5 s (scripts/fixtures/picture.mp4); picture-v13.mp4 is the same
 // picture with a sound: a 1 kHz tone from 2 s to 2.5 s, AAC; and
@@ -22,6 +23,7 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { copyFileSync, mkdtempSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -381,6 +383,34 @@ const pcm = await anna.evaluate(() => {
 });
 // 8 kHz tone, from the first 1,024-sample block from 2 s: 2.048 s.
 ok("24-bit little-endian PCM sound reads as the sound, on its frames", pcm.ch === 2 && Math.abs(pcm.onset - 2.048) < 0.002 && pcm.peak > 0.4 && pcm.peak < 0.6 && pcm.right < 1e-3 && Math.abs(pcm.len - 7.007) < 0.05, JSON.stringify(pcm));
+
+// Export › Video, For the Editor: the picture copied byte for byte (with its timecode track) and the mix
+// as 24-bit PCM from the picture's first frame. With only the guide playing, its tone starts at 2.048 s.
+await anna.evaluate(() => { const m = __arrange.model, g = m.videoGuide(); for (const t of m.tracks()) if (t.id !== g) m.setTrack(t.id, { mute: true }); });
+await anna.evaluate(() => __arrange.command("export"));
+await anna.click('#export-dialog [data-group="kind"] [data-v="video"]');
+await anna.waitForFunction(() => /H\.264/.test(document.querySelector("#export-dialog [data-video-file]")?.textContent ?? "") && !document.querySelector('#export-dialog [data-act="go"]').disabled, null, { timeout: 10000 });
+await anna.click('#export-dialog [data-group="target"] [data-v="-24"]');
+if (SHOTS) await anna.locator("#export-dialog").screenshot({ path: `${SHOTS}/export-video.png` });
+const exportVideo = async (button) => {
+  const dl = anna.waitForEvent("download", { timeout: 60000 });
+  await anna.click(`#export-dialog [data-act="${button}"]`);
+  const d = await dl;
+  await anna.waitForFunction(() => !!document.querySelector("#export-dialog [data-loudness]"), null, { timeout: 30000 });
+  return { name: d.suggestedFilename(), size: (await readFile(await d.path())).length, summary: await anna.evaluate(() => ({ ...window.__lastExport, blob: undefined })),
+    check: await anna.evaluate(() => __arrange.movCheck(window.__lastExport.blob)), line: await anna.textContent("#export-dialog [data-loudness]") };
+};
+const ev = await exportVideo("go");
+ok("Export Video saves a .mov named after the cut", /Ep3_v14\.mov$/.test(ev.name) && ev.size === ev.summary.size, `${ev.name} ${ev.size}`);
+ok("it copies the picture and its timecode track byte for byte", ev.check.same && ev.check.codec === "H.264" && ev.check.tracks === 2 && !ev.check.problem, JSON.stringify(ev.check));
+ok("its sound is the mix, 48 kHz 24-bit PCM, as long as the picture, from its first frame",
+  ev.check.sounds === 1 && ev.check.format === "lpcm" && ev.check.rate === 48000 && ev.check.ch === 2 && Math.abs(ev.check.frames / 48000 - 7.007) < 0.002
+  && Math.abs(ev.check.onset - 2.048) < 0.002 && ev.check.peak > 0.4 && ev.check.peak < 0.6 && ev.check.right < 1e-3, JSON.stringify(ev.check));
+ok("a mix louder than the target says so and offers Turn Down", /louder than the −24 LUFS target for ATSC/.test(ev.line) && await anna.locator('#export-dialog [data-act="target"]').count() === 1, ev.line);
+if (SHOTS) await anna.locator("#export-dialog").screenshot({ path: `${SHOTS}/export-video-done.png` });
+const down = await exportVideo("target");
+ok("Turn Down exports again on the target", Math.abs(down.summary.loudness.lufs + 24) < 0.2 && !/louder/.test(down.line) && down.check.same, `${down.summary.loudness.lufs.toFixed(2)} LUFS: ${down.line}`);
+await anna.click('#export-dialog [data-act="close"]');
 
 // Remove: gone for everyone; the file stays on each computer.
 await anna.evaluate(() => void __arrange.picEdit.remove());
