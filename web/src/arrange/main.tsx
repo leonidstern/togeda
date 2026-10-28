@@ -60,6 +60,7 @@ import { Launcher } from "./launcher";
 import { PictureTrack } from "./video";
 import { framesToTc, rateLabel } from "./timecode";
 import { readSource, type MovSource } from "./movwrite";
+import { probeShare } from "./mp4share";
 import { readPcm, soundTracks } from "./mov";
 import { spoken } from "./voice";
 import { createPictureEdit } from "./pictureEdit";
@@ -3451,7 +3452,8 @@ function exportPicture(): ExportPicture | undefined {
   const original = pic.state === "linked" && pic.source === "original" ? pic.file : null;
   return {
     name: v.name, at: model.videoAt(), dur: v.dur, tc: framesToTc(v.tc, r), endTc: framesToTc(v.tc + Math.round(v.dur * r.fps), r),
-    rate: rateLabel(r), size: `${v.w}×${v.h}`, file: original,
+    rate: rateLabel(r), size: `${v.w}×${v.h}`, file: original, r, tcFrames: v.tc,
+    shareFile: pic.state === "linked" ? pic.file : null, shareFrom: pic.state === "linked" ? pic.source : null,
     instead: pic.state === "linked" && pic.source === "copy" && copy ? `the shared ${copy.h}p copy` : "nothing",
   };
 }
@@ -3805,6 +3807,35 @@ addEventListener("beforeunload", (e) => { if (sync.unacked() > 0) e.preventDefau
     for (const x of r) right = Math.max(right, Math.abs(x));
     return { problem: o.problem, codec: o.codec, dur: o.dur, tracks: o.tracks.length, same, sounds: snd.length, format: t?.format, rate: t?.rate, ch: t?.ch,
       frames: l.length, onset: onset / (t?.rate || 1), peak, right };
+  },
+  // To Share's .mp4: its picture as the worker reads it, its sound decoded, and the burn-in box in its first frame.
+  shareCheck: async (out: Blob) => {
+    const p = await probeShare(new File([out], "out.mp4"));
+    const ac = new OfflineAudioContext(2, 48000, 48000);
+    const buf = await ac.decodeAudioData(await out.arrayBuffer());
+    const l = buf.getChannelData(0);
+    let onset = 0;
+    while (onset < l.length && Math.abs(l[onset]) < 0.1) onset++;
+    const v = document.createElement("video"), url = URL.createObjectURL(out);
+    v.muted = true;
+    v.src = url;
+    await new Promise((ok) => { v.onloadeddata = ok; v.onerror = ok; });
+    v.currentTime = 0.5;
+    await new Promise((ok) => { v.onseeked = ok; setTimeout(ok, 3000); });
+    const c = document.createElement("canvas");
+    c.width = v.videoWidth; c.height = v.videoHeight;
+    const g = c.getContext("2d")!;
+    g.drawImage(v, 0, 0);
+    // The burn-in box as the worker draws it (centered, near the bottom): its right half, where the frame digits are.
+    const size = Math.max(12, Math.round(c.height * 0.026)), boxH = Math.round(size * 1.5), top = c.height - boxH - Math.round(size * 0.8);
+    const px = g.getImageData(Math.round(c.width / 2) + Math.round(size / 2), top, size * 2, boxH).data;
+    let white = 0, dark = 0;
+    for (let i = 0; i < px.length; i += 4) {
+      const y = (px[i] + px[i + 1] + px[i + 2]) / 3;
+      if (y > 230) white++; else if (y < 30) dark++;
+    }
+    URL.revokeObjectURL(url);
+    return { w: p?.w, h: p?.h, fps: p?.fps, dur: p?.dur, codec: p?.codec, sound: buf.duration, onset: onset / buf.sampleRate, white, dark, area: px.length / 4 };
   },
 };
 
