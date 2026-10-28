@@ -123,7 +123,8 @@ function AutoRow({ r }: { r: Row }) {
   const lane = node ? model.autoLane(node, target) : undefined;
   if (track !== "master" && !model.track(track)) return null; // deleted since the rows were built
   const mode = lane?.read === false ? "off" : st.autoMode.get(track) ?? "read";
-  const targets = track === "master" ? [{ id: "vol", label: "Main Volume" }] : [{ id: "vol", label: "Volume" }, { id: "pan", label: "Pan" }];
+  const targets = track === "master" ? [{ id: "vol", label: "Main Volume" }] : model.track(track)?.vca ? [{ id: "vol", label: "Volume" }]
+    : [{ id: "vol", label: "Volume" }, { id: "pan", label: "Pan" }];
   return (
     <div className={cx(th, "auto bg-side border-well items-center gap-1.5 pr-2 pl-5")} style={{ top: r.y, height: r.h }}
       data-auto={`${track}/${target}`}
@@ -293,7 +294,9 @@ function TrackRow({ r, t, grab, dragging }: { r: Row; t: Track; grab: Grab; drag
   // A member playing into its own group needs no line: the indent shows it.
   const toName = route?.to && route.to !== t.parent ? app.model.allTracks().find((x) => x.id === route.to)?.name : null;
   const groupOpen = !!t.group && !st.closedGroups.has(t.id);
-  const memberCount = t.group ? app.model.members(t.id).length : 0;
+  const memberCount = t.group ? app.model.members(t.id).length : t.vca ? app.model.vcaMembers(t.id).length : 0;
+  const mix = app.model.mixGroup(t.mix);
+  const vca = t.vcaOf ? app.model.track(t.vcaOf) : undefined;
   const ancestors: Track[] = [];
   for (let p = t.parent, k = 0; p && k < 16; p = ancestors[0]?.parent, k++) { const g = app.model.track(p); if (!g) break; ancestors.unshift(g); }
   const fromName = t.input ? app.model.allTracks().find((x) => x.id === t.input && x.id !== t.id)?.name : null;
@@ -302,6 +305,10 @@ function TrackRow({ r, t, grab, dragging }: { r: Row; t: Track; grab: Grab; drag
     ...(toName ? [<TailLine key="to" data-to-tag={t.id} data-info={`Plays into ${toName}`}>→ {toName}</TailLine>] : []),
     ...(route?.problem === "loop" ? [<TailLine key="loop" data-to-tag={t.id} className="loop !text-red"
       data-info="Audio To would make a feedback loop, so this track plays to the Main track.">Loop: plays to Main</TailLine>] : []),
+    ...(mix ? [<TailLine key="mix" data-mix-tag={t.id} className={cx(!mix.on && "!text-text3")}
+      data-info={mix.on ? `In mix group ${mix.name}: its volume, mute, solo and selection move with the group's other tracks.` : `In mix group ${mix.name}, which is off: the track moves on its own.`}>
+      Mix group: {mix.name}{mix.on ? "" : " (off)"}</TailLine>] : []),
+    ...(vca?.vca ? [<TailLine key="vca" data-vca-tag={t.id} data-info={`Follows ${vca.name}: its fader, mute and solo move this track too.`}>VCA: {vca.name}</TailLine>] : []),
     ...(RECORDING && fromName ? [<TailLine key="from" data-from-tag={t.id} data-info={`Records from ${fromName}`}>← {fromName}</TailLine>] : []),
   ];
   return (
@@ -338,7 +345,7 @@ function TrackRow({ r, t, grab, dragging }: { r: Row; t: Track; grab: Grab; drag
             : <span className={cx("name text-sm leading-[14px] font-medium min-w-0 line-clamp-2 [overflow-wrap:anywhere]", t.mute && "text-text3")} data-rename={t.id}
               data-info="Double-click to rename" onDoubleClick={() => { if (canEdit()) setRenaming(true); }}>{nameBreaks(t.name)}</span>}
           {t.lanes.length > 0 && <span className="chip text-micro bg-ctl rounded-1 px-1.5 py-px whitespace-nowrap">{t.lanes.length} take{t.lanes.length === 1 ? "" : "s"}</span>}
-          {t.group && <span className="chip text-micro bg-ctl rounded-1 px-1.5 py-px whitespace-nowrap" data-group-count={t.id}>{memberCount} track{memberCount === 1 ? "" : "s"}</span>}
+          {(t.group || t.vca) && <span className="chip text-micro bg-ctl rounded-1 px-1.5 py-px whitespace-nowrap" data-group-count={t.id}>{t.vca ? "VCA · " : ""}{memberCount} track{memberCount === 1 ? "" : "s"}</span>}
           <span className="flex-1" />
           {RECORDING && <ToggleButton className={cx(tb, "arm text-red data-selected:bg-red data-selected:text-white !rounded-1")} data-arm={t.id} isSelected={st.armed === t.id}
             aria-label={`Arm ${t.name} for recording`} isDisabled={!canEdit()} onChange={() => act.arm(t.id)}>
@@ -353,7 +360,7 @@ function TrackRow({ r, t, grab, dragging }: { r: Row; t: Track; grab: Grab; drag
         <SoloButton c={col} className="!h-ctl-xs" />
         {r.h >= 48 && <>
           <VolumeBox id={t.id} db={db} name={t.name} at="h" className="!h-ctl-xs !w-10" />
-          <PanBox id={t.id} pan={pan} name={t.name} at="h" className="!h-ctl-xs !w-10" />
+          {t.vca ? <span /> : <PanBox id={t.id} pan={pan} name={t.name} at="h" className="!h-ctl-xs !w-10" />}
         </>}
       </div>
       <Meter id={t.id} className="w-[5px] my-1.5 mr-1.5 flex-none" />

@@ -147,6 +147,40 @@ One comes in as a group with its tracks inside.
 
 ![The same group, closed](images/group-closed.png)
 
+## Mix groups and VCAs
+
+A **mix group** links tracks without summing them, like a mix group in Pro
+Tools: while it's on, moving the volume of one moves the others by as much,
+mute and solo go to all of them, and clicking one selects them all. Pan and
+Out stay each track's own.
+
+- Select the tracks, right-click one and pick **Mix Group > New Mix Group from
+  3 Tracks**. A line under each track's plug-ins says **Mix group: Mix 1**.
+- The same menu adds a track to a group or takes it out (with several tracks
+  selected, all of them), turns the group off and on (the line then says
+  **(off)**), or deletes the group. Deleting it keeps the tracks.
+
+A **VCA** is a fader with no audio, like a VCA Master in Pro Tools or a VCA in
+Logic. It turns the tracks that follow it up or down by as much as it moves,
+on top of their own faders, so you can ride a whole section and keep its
+balance.
+
+- Select the tracks, right-click one and pick **VCA > New VCA for 3 Tracks**.
+  The VCA comes after the last of them, and their line says **VCA: VCA 1**.
+  The same menu makes another track follow a VCA, or stop following it.
+- A VCA has volume, mute and solo, and a volume automation lane; muting or
+  soloing it mutes or solos its tracks. It has no clips, Out, sends, pan or
+  plug-ins, and it can't be inside a group track.
+- **As Heard** stems and the mix include it; **For Mixing** stems leave it
+  out, as they leave out faders.
+
+Mix groups and VCAs are saved in the project, so everyone works with the same
+ones.
+
+![Two tracks in a mix group, two following a VCA](images/mix-groups.png)
+
+![A VCA's strip in Session View: a fader, mute and solo](images/vca-strip.png)
+
 ## Plug-ins and racks
 
 Select a track and choose **Track** at the top left of the Detail View for

@@ -102,7 +102,8 @@ function Detail() {
             {st.selectedTrack === "master" && <span className="flex items-center gap-2 font-medium text-base min-w-0"><span className="size-2 rounded-2 flex-none bg-text" /><span>Main</span></span>}
             {st.selectedTrack === "master" && masterFx && <span className="text-text2 text-sm whitespace-nowrap">{masterFx.fx.length} plug-in{masterFx.fx.length === 1 ? "" : "s"}{masterChain ? ` · latency ${((masterChain.latency / 48000) * 1000).toFixed(1)} ms` : ""}{cpu(masterFx)}</span>}
             {track && <span className="flex items-center gap-2 font-medium text-base min-w-0"><span className="size-2 rounded-2 flex-none" style={{ background: color }} /><span className="line-clamp-2 [overflow-wrap:anywhere] leading-[15px]">{nameBreaks(track.name)}</span></span>}
-            {track && <span className="text-text2 text-sm whitespace-nowrap">{track.fx.length} plug-in{track.fx.length === 1 ? "" : "s"}{chain ? ` · latency ${((chain.latency / 48000) * 1000).toFixed(1)} ms` : ""}{cpu(track)}</span>}
+            {track?.vca && <span className="text-text2 text-sm whitespace-nowrap">VCA</span>}
+            {track && !track.vca && <span className="text-text2 text-sm whitespace-nowrap">{track.fx.length} plug-in{track.fx.length === 1 ? "" : "s"}{chain ? ` · latency ${((chain.latency / 48000) * 1000).toFixed(1)} ms` : ""}{cpu(track)}</span>}
             <span className="flex-1" />
             <BridgeStatus quiet={!track && st.selectedTrack !== "master"} />
           </>

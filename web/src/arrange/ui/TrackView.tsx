@@ -135,6 +135,16 @@ const menuItem = `flex items-center text-text text-base px-2.5 py-[3px] rounded-
 const Dots = () => <Icon name="dots" />;
 
 export function TrackView({ t }: { t: Track }) {
+  const { model } = useApp();
+  // A VCA has no plug-ins (Pro Tools' VCA Master): it lists the tracks it moves.
+  if (t.vca) {
+    const names = model.vcaMembers(t.id).map((x) => model.track(x)?.name ?? "");
+    return (
+      <div className="flex-1 min-h-0 p-3 text-sm text-text2" data-vca-view={t.id}>
+        {names.length ? `${t.name} moves the volume, mute and solo of ${names.join(", ")}.` : `${t.name} moves no tracks yet: right-click a track and pick it under VCA.`}
+      </div>
+    );
+  }
   return (
     <div className="flex-1 min-h-0 flex">
       <Chain t={t} />

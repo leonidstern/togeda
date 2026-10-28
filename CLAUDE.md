@@ -118,6 +118,10 @@ follow, add one line here in the same PR.
   tracks as children, nestable, always summing). Cmd+G groups selected
   tracks; in Track View it still groups plug-ins into a rack. .dawproject
   groups import and export as real groups.
+- Mix groups (Pro Tools wording) link volume (relative), mute, solo and
+  selection, not pan or Out; VCAs are fader-only tracks (`vca: true`,
+  members' `vcaOf`) applied in the engine. Both are made from the track menu,
+  no keys (Cmd+G stays group tracks).
 - Takes: comping like Pro Tools playlists (copy any range to Main, Shift+
   Option+Up); take lanes hidden by default.
 - Clip mouse zones like Live: the clip's name bar moves it, the rest selects

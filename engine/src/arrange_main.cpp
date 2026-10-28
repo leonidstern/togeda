@@ -401,7 +401,14 @@ EMSCRIPTEN_KEEPALIVE void daw_project_auto(int i, int kind, const double* at, co
     gBuilding->lanes.push_back(std::move(lane));
     if (i < 0) gBuilding->masterLane = idx;
     else if (kind == 0) gBuilding->tracks[std::size_t(i)].volLane = idx;
+    else if (kind == 2) gBuilding->tracks[std::size_t(i)].vcaLane = idx;
     else gBuilding->tracks[std::size_t(i)].panLane = idx;
+}
+// VCA: track i follows a VCA whose fader is `gain` (linear), on top of its own.
+// Its automation comes as daw_project_auto kind 2.
+EMSCRIPTEN_KEEPALIVE void daw_project_vca(int i, float gain) {
+    if (!gBuilding || i < 0 || i >= int(gBuilding->tracks.size())) return;
+    gBuilding->tracks[std::size_t(i)].vca = gain;
 }
 // The master's plug-ins: bridge link k (daw/bridge.h), -1 for none.
 EMSCRIPTEN_KEEPALIVE void daw_project_master_link(int k) {

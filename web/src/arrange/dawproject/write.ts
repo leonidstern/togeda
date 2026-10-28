@@ -262,7 +262,7 @@ export function writeDawproject(model: Model, opts: WriteOptions): WriteResult {
     }) : [];
     const members = t.group ? tracks.filter((k) => k.parent === t.id).map(trackXml).join("") : "";
     return tag("Track", { contentType: "audio", loaded: true, id: trackOf.get(t.id), name: t.name, color: color(t.color) },
-      tag("Channel", { audioChannels: 2, destination: (out && channelOf.get(out)) || masterChannel, role: t.kind === "return" ? "effect" : t.group ? "submix" : "regular", solo: false, id: channelOf.get(t.id) },
+      tag("Channel", { audioChannels: 2, destination: (out && channelOf.get(out)) || masterChannel, role: t.kind === "return" ? "effect" : t.group ? "submix" : t.vca ? "vca" : "regular", solo: false, id: channelOf.get(t.id) },
         devicesXml(t) + tag("Mute", { value: t.mute, id: id(), name: "Mute" }) + pan(t.pan, t.id)
         + (sends.length ? tag("Sends", {}, sends.join("")) : "") + volume(t.volumeDb, t.id)) + members);
   };

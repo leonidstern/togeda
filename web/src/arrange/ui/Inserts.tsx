@@ -50,9 +50,9 @@ export function Inserts({ t, sel, lines, tail = [] }: { t: Track; sel: string; l
   const fits = all.length <= room;
   const shown = fits ? all : all.slice(0, Math.max(0, room - 1));
   const more = all.length - shown.length;
-  const plus = edit && fits && all.length < room;
+  const plus = edit && fits && all.length < room && !t.vca; // a VCA has no plug-ins
   const keep = Math.max(0, lines - shown.length - (more ? 1 : 0) - (plus ? 1 : 0));
-  const accepts = (dt: DataTransfer) => edit && (dt.types.includes(DRAG.plugin) || dt.types.includes(DRAG.fx));
+  const accepts = (dt: DataTransfer) => edit && !t.vca && (dt.types.includes(DRAG.plugin) || dt.types.includes(DRAG.fx));
   /** The place under the pointer: before the insert whose middle is below it. */
   const placeAt = (e: React.DragEvent<HTMLElement>) => {
     const rows = [...e.currentTarget.querySelectorAll<HTMLElement>("[data-insert]")];

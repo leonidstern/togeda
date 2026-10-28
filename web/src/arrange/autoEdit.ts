@@ -36,6 +36,8 @@ export function createAutoEdit(d: AutoDeps) {
   let hover: string | null = null;
 
   const nodeOf = (track: string) => (track === "master" ? model.masterId() : track);
+  /** Main and a VCA have a volume lane only. */
+  const volOnly = (track: string) => track === "master" || !!model.track(track)?.vca;
   const rowLane = (r: Row | undefined) => {
     if (!r || r.kind !== "auto" || !r.laneId) return null;
     const node = nodeOf(r.trackId);
@@ -45,9 +47,9 @@ export function createAutoEdit(d: AutoDeps) {
   function shown(track: string): AutoTarget[] {
     const node = nodeOf(track);
     const out = [...(st.autoShown.get(track) ?? ["vol"])];
-    for (const t of track === "master" ? (["vol"] as AutoTarget[]) : TARGETS)
+    for (const t of volOnly(track) ? (["vol"] as AutoTarget[]) : TARGETS)
       if (!out.includes(t) && node && model.autoLane(node, t)?.pts.length) out.push(t);
-    return track === "master" ? out.filter((t) => t === "vol") : out;
+    return volOnly(track) ? out.filter((t) => t === "vol") : out;
   }
   /** Adds a track's lane rows after its own; returns the y below them. */
   function addRows(rows: Row[], y: number, track: string, color: string): number {
@@ -278,7 +280,7 @@ export function createAutoEdit(d: AutoDeps) {
         disabled: !edit, run: () => setMode(track, m) })) },
       "-",
     );
-    if (track !== "master")
+    if (!volOnly(track))
       for (const t of TARGETS) if (t !== target) {
         const on = shown(track).includes(t);
         items.push({ id: `auto-show-${t}`, label: on ? `Hide ${targetName(t)} Lane` : `Show ${targetName(t)} Lane`, run: () => setShown(track, t, !on) });
@@ -293,7 +295,7 @@ export function createAutoEdit(d: AutoDeps) {
     if (!node || !d.canEdit()) return;
     const lane = model.autoLane(node, "vol"), pan = model.autoLane(node, "pan");
     const read = m !== "off";
-    for (const t of track === "master" ? (["vol"] as AutoTarget[]) : TARGETS) {
+    for (const t of volOnly(track) ? (["vol"] as AutoTarget[]) : TARGETS) {
       const l = t === "vol" ? lane : pan;
       if ((l?.read !== false) !== read && (l || !read)) model.setAutoRead(node, t, read);
     }
