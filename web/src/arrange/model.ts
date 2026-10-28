@@ -127,6 +127,14 @@ export type Clip = {
   warp: Warp | null; wb: number | null; wm: WarpMarker[];
   /** Clip gain line points, by source frame (GainPt). Empty: a flat line at gainDb. */
   gp: GainPt[];
+  /**
+   * A crossfade with the clip that ends where this one starts (Pro Tools'
+   * crossfades, Leo 2026-10-28): it starts `xf` source frames before the edit,
+   * which this clip plays from its earlier audio, and runs to the end of its
+   * fade-in; that clip plays on under it to there. Both fades are equal power.
+   * Null: an ordinary fade-in.
+   */
+  xf: number | null;
 };
 /**
  * A point on a clip's gain line, one atomic value `gp` per clip: the source
@@ -407,6 +415,7 @@ export class Model {
         ct: peer.or(peer.num, c.get("ct"), 0), lane: peer.or(peer.str, c.get("lane"), null),
         warp: readWarp(c.get("warp")), wb: peer.or(peer.bpm, c.get("wb"), null), wm: markersOf(c),
         gp: [...peer.or(peer.gainPts, c.get("gp"), [])].sort((a, b) => a[0] - b[0]),
+        xf: peer.or(peer.frames, c.get("xf"), null),
       });
     }
     // CD-28: creation order, then id.
@@ -1007,6 +1016,7 @@ export class Model {
     m.set("gainDb", src.gainDb);
     if (src.gp.length) m.set("gp", src.gp);
     if (src.fades) m.set("fades", src.fades);
+    if (src.fades && src.xf !== null) m.set("xf", src.xf);
     if (src.warp) m.set("warp", warpValue(src.warp));
     if (src.wb) m.set("wb", src.wb);
     for (const w of src.wm) m.set(`wm:${w.f}`, w.b);
@@ -1186,7 +1196,7 @@ export class Model {
       if (n <= 0) continue;
       const fades: Fades | null = c.fades && (a === c0 || b === c1)
         ? [a === c0 ? Math.min(c.fades[0], n) : 0, b === c1 ? Math.min(c.fades[1], n) : 0, c.fades[2], c.fades[3]] : null;
-      out.push({ ...c, span: { ...c.span, s: a, o: c.span.o + off, n }, fades });
+      out.push({ ...c, span: { ...c.span, s: a, o: c.span.o + off, n }, fades, xf: a === c0 ? c.xf : null });
     }
     return out;
   }
@@ -1256,6 +1266,43 @@ export class Model {
     const v = this.markerMap.get(m.id);
     if (v instanceof LoroMap) v.set("tick", Math.round(tick));
     else this.putMarker(m.id, Math.round(tick), m.name);
+  }
+
+  /**
+   * Where clips meet with a crossfade (Clip.xf), in ticks from its start to
+   * its end, as the engine plays it (engine.ts): each part reaches only as
+   * far as the audio does. `after(c)`: source frames of audio after c's end.
+   * `lin`: a cut in one recording, crossfaded with equal gain (the same sound
+   * on both sides would add up louder with equal power).
+   */
+  crossfades(clips: Clip[], after: (c: Clip) => number): { a: Clip; b: Clip; s: number; e: number; lin: boolean }[] {
+    const ends = new Map<string, Clip>();
+    for (const c of clips) if (!c.lane) ends.set(`${c.span.t}:${Math.round(c.span.s + this.lengthTicks(c))}`, c);
+    const out: { a: Clip; b: Clip; s: number; e: number; lin: boolean }[] = [];
+    for (const b of clips) {
+      if (b.lane || b.xf === null || !b.fades) continue;
+      const at = Math.round(b.span.s), key = (d: number) => ends.get(`${b.span.t}:${at + d}`);
+      const a = key(0) ?? key(-1) ?? key(1);
+      if (!a || a === b) continue;
+      const xf = Math.min(b.xf, b.span.o), af = after(a);
+      const pre = Math.min(this.srcToTicks(b, xf, b.span.o - xf), this.lengthTicks(a));
+      const post = Math.min(this.srcToTicks(b, b.fades[0]), this.lengthTicks(b),
+        Number.isFinite(af) ? this.srcToTicks(a, Math.max(0, af), a.span.o + a.span.n) : Infinity);
+      const lin = a.blob === b.blob && a.ch === b.ch && Math.abs(a.span.o + a.span.n - b.span.o) <= 2 && !isWarped(a) && !isWarped(b);
+      if (pre + post > 0) out.push({ a, b, s: b.span.s - pre, e: b.span.s + post, lin });
+    }
+    return out;
+  }
+
+  /** Fades and crossfades (Clip.xf) on several clips, one undo step. */
+  setFades(edits: { id: string; fades: Fades; xf: number | null }[]) {
+    for (const e of edits) {
+      const m = this.clip(e.id);
+      if (!m) continue;
+      m.set("fades", e.fades);
+      if (e.xf === null) m.delete("xf"); else m.set("xf", Math.max(0, Math.round(e.xf)));
+    }
+    if (edits.length) this.doc.commit();
   }
 
   /**

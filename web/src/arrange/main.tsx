@@ -401,6 +401,8 @@ function playheadTick(): number {
 
 // ---------- Scene ----------
 
+/** Source frames of a clip's audio after its end (Infinity until the file is in). */
+const audioAfter = (c: Clip) => { const f = c.blob ? media.get(c.blob)?.frames : undefined; return f === undefined ? Infinity : f - (c.span.o + c.span.n); };
 function buildScene(): Scene {
   const tracks = model.tracks();
   const clips = model.clips();
@@ -461,6 +463,9 @@ function buildScene(): Scene {
       });
     }
   }
+  // Crossfades as they play: the clip after the edit draws none of its own fade-in there, the one before none of its fade-out.
+  const xfades = model.crossfades(clips, audioAfter);
+  const xin = new Set(xfades.map((x) => x.b.id)), xout = new Set(xfades.map((x) => x.a.id));
   for (const c0 of clips) {
     const t = trackById.get(c0.span.t);
     if (!t) continue; // CD-37: unknown or deleted track
@@ -475,7 +480,7 @@ function buildScene(): Scene {
       pending: missing(c.blob), wave: wave(c, s), ring: ring(c.id), tag: tag(c.id),
       dim: !!c.lane, highlights: c.lane ? usedBy.get(c.id) ?? [] : undefined, editable: true, top: !!preview?.has(c.id),
       fade: fades && !c.lane ? { fin: model.srcToTicks(c, fades[0]), fout: model.srcToTicks(c, fades[1], span.o + span.n - fades[1]), inShape: fades[2], outShape: fades[3],
-        handles: canEdit() && (hoverClip === c.id || mine.has(c.id) || fadeDraft?.clip === c.id) } : undefined,
+        handles: canEdit() && (hoverClip === c.id || mine.has(c.id) || fadeDraft?.clip === c.id), xin: xin.has(c.id), xout: xout.has(c.id) } : undefined,
     });
   }
 
@@ -502,6 +507,7 @@ function buildScene(): Scene {
     accent: myColor(), dropRow: st.dropRow, selectedRow: rows.find((r) => r.kind !== "lane" && r.trackId === st.selectedTrack)?.key ?? null, guide: dragGuide(out),
     recording: rec.on && rowOf.has(rec.track) ? { row: rowOf.get(rec.track)!, s: rec.tick0 } : null,
     auto: autoEdit.draw(rows),
+    xfades: xfades.flatMap((x) => { const row = rowOf.get(x.b.span.t); return row === undefined ? [] : [{ row, s: x.s, e: x.e, lin: x.lin }]; }),
     range: st.range ? { s: st.range.s, e: st.range.e, rows: rows.flatMap((r, i) => (r.kind === "track" && st.range!.tracks.includes(r.trackId) ? [i] : [])) } : null,
   };
 }
@@ -1819,6 +1825,61 @@ function shiftTime(del: boolean) {
   select([], del ? null : r);
   toast(`${del ? `Deleted ${how} of time` : `Inserted ${how} of silence`} at ${fmtPos(r.s)} on every track. ${keyLabel("Mod+Z")} undoes it.`);
 }
+/** Clips that sit end to end on the main lane of `tracks`: a before the edit, b after it. */
+function edits(tracks: string[]): { a: Clip; b: Clip; t: number }[] {
+  const cs = model.clips().filter((c) => !c.lane && c.blob && tracks.includes(c.span.t));
+  const ends = new Map<string, Clip>();
+  for (const c of cs) ends.set(`${c.span.t}:${Math.round(c.span.s + model.lengthTicks(c))}`, c);
+  const out: { a: Clip; b: Clip; t: number }[] = [];
+  for (const b of cs) {
+    const at = Math.round(b.span.s), a = [0, -1, 1].map((d) => ends.get(`${b.span.t}:${at + d}`)).find((x) => x && x !== b);
+    if (a) out.push({ a, b, t: b.span.s });
+  }
+  return out;
+}
+/** The edits a crossfade command works on: inside the range, or next to the selected clips (between them when there are several). */
+function editsHere() {
+  const r = st.range, sel = new Set(clipIds());
+  const tracks = r ? r.tracks : [...new Set(model.clips().filter((c) => sel.has(c.id)).map((c) => c.span.t))];
+  return edits(tracks).filter(({ a, b, t }) => (r ? t >= r.s && t <= r.e : sel.size > 1 ? sel.has(a.id) && sel.has(b.id) : sel.has(a.id) || sel.has(b.id)));
+}
+const XFADE_MS = 10;
+/**
+ * Cmd+F: crossfades where clips meet (Pro Tools' Fades, and batch fades on
+ * a selection). A range sets where it starts and ends; on selected clips it
+ * lasts 10 ms and ends at the edit, so the hit right after plays in full.
+ * Each part reaches only as far as there is audio.
+ */
+function crossfade() {
+  if (!canEdit()) return;
+  const r = st.range, def = model.framesToTicks((model.rate() * XFADE_MS) / 1000), out: Parameters<Model["setFades"]>[0] = [];
+  for (const { a, b, t } of editsHere()) {
+    const back = model.srcToTicks(b, b.span.o, 0), af = audioAfter(a);
+    const fwd = Number.isFinite(af) ? model.srcToTicks(a, Math.max(0, af), a.span.o + a.span.n) : Infinity;
+    let pre = r ? t - r.s : Math.min(def, back), post = r ? r.e - t : def - pre;
+    pre = Math.min(pre, back, model.lengthTicks(a));
+    post = Math.min(post, fwd, model.lengthTicks(b));
+    if (pre + post < 1) continue;
+    const f = fadesOf(b, media.get(b.blob!)?.frames);
+    out.push({ id: b.id, fades: [Math.max(0, model.ticksToSrc(b, post)), f[1], "eqp", f[3]], xf: -model.ticksToSrc(b, -pre) });
+  }
+  if (!out.length) {
+    toast(r ? "No clips meet in the selection: a crossfade goes where one clip ends and the next starts." : "Select clips that sit end to end, or a range across the edit, to crossfade them.");
+    return;
+  }
+  model.setFades(out);
+  toast(`Crossfaded ${out.length === 1 ? "1 edit" : `${out.length} edits`}${r ? "" : `, ${XFADE_MS} ms up to each`}. ${keyLabel("Mod+Z")} takes ${out.length === 1 ? "it" : "them"} off.`);
+}
+function removeCrossfades() {
+  if (!canEdit()) return;
+  const out = editsHere().filter(({ b }) => b.xf !== null).map(({ b }) => {
+    const f = fadesOf(b, media.get(b.blob!)?.frames), d = fadesOf({ ...b, fades: null }, undefined);
+    return { id: b.id, fades: [d[0], f[1], "lin", f[3]] as Fades, xf: null };
+  });
+  if (!out.length) { toast("No crossfades here."); return; }
+  model.setFades(out);
+  toast(`Removed ${out.length === 1 ? "1 crossfade" : `${out.length} crossfades`}.`);
+}
 /** Cmd+J: Heal, joins pieces of one clip that sit end to end again (Pro Tools' Heal Separation). */
 function heal() {
   const ids = st.range ? rangeClips(st.range).map((c) => c.id) : clipIds();
@@ -2000,6 +2061,8 @@ commands.push(
   { id: "duplicate", label: "Duplicate", group: "Edit", keys: ["Mod+D"], run: () => (st.range ? duplicateRange() : select(model.duplicate(clipIds()))), enabled: hasSel },
   { id: "split", label: "Split at Playhead or Selection Edges", group: "Edit", keys: ["Mod+E"], run: split, enabled: hasSel },
   { id: "heal", label: "Heal", group: "Edit", keys: ["Mod+J"], run: heal, enabled: hasSel },
+  { id: "crossfade", label: "Crossfade", group: "Edit", keys: ["Mod+F"], run: crossfade, enabled: hasSel },
+  { id: "remove-crossfade", label: "Remove Crossfades", group: "Edit", keys: [], run: removeCrossfades, enabled: hasSel },
   { id: "delete-time", label: "Delete Time", group: "Edit", keys: ["Mod+Shift+Delete"], run: () => shiftTime(true), enabled: () => !!st.range },
   { id: "insert-time", label: "Insert Silence", group: "Edit", keys: ["Mod+I"], run: () => shiftTime(false), enabled: () => !!st.range },
   { id: "delete", label: "Delete", group: "Edit", keys: ["Delete"], run: deleteSelection, enabled: () => autoEdit.hasSelection() || hasSel() || (!!fxTrack() && st.fxSel.length > 0) },
@@ -2106,7 +2169,7 @@ addEventListener("keyup", (ev) => {
 addEventListener("blur", () => { space = null; setCursor(); });
 
 // What only means something on the timeline; the Session View has its own keys (sessionKey).
-const ARRANGE_ONLY = new Set(["cut", "copy", "paste", "duplicate", "split", "heal", "delete-time", "insert-time", "delete", "select-all", "deselect", "nudge-left", "nudge-right", "hit-next", "hit-prev", "hit-extend", "hit-extend-back",
+const ARRANGE_ONLY = new Set(["cut", "copy", "paste", "duplicate", "split", "heal", "crossfade", "delete-time", "insert-time", "delete", "select-all", "deselect", "nudge-left", "nudge-right", "hit-next", "hit-prev", "hit-extend", "hit-extend-back",
   "track-up", "track-down", "taller", "shorter", "fold", "zoom-in", "zoom-out", "zoom-sel", "zoom-back", "fit", "grid-narrow", "grid-wide", "snap"]);
 addEventListener("keydown", (ev) => {
   const t = ev.target as HTMLElement;
@@ -2121,7 +2184,7 @@ addEventListener("keydown", (ev) => {
   if (c.id === "view" && t !== document.body && t.matches("button, a, input, [tabindex], [role=button], [role=slider]")) return;
   if (st.view === "session" && ARRANGE_ONLY.has(c.id)) return;
   if (dragging()) { ev.preventDefault(); return; } // no undo or edits in the middle of a drag (N4)
-  if (["duplicate", "split", "heal", "delete-time", "insert-time"].includes(c.id)) ev.preventDefault(); // the browser's bookmark and find keys, even with nothing selected
+  if (["duplicate", "split", "heal", "crossfade", "delete-time", "insert-time"].includes(c.id)) ev.preventDefault(); // the browser's bookmark and find keys, even with nothing selected
   if ((!c.viewer && !canEdit()) || (c.enabled && !c.enabled())) return;
   if ((c.id === "copy" || c.id === "cut") && getSelection()?.toString()) return; // copying text from a panel
   ev.preventDefault();
@@ -2172,7 +2235,7 @@ function canvasMenu(h: Hit): MenuEntry[] {
       ...takeItems,
       cmd("cut"), cmd("copy"), cmd("paste"), cmd("duplicate"), cmd("delete"),
       "-",
-      cmd("split"), cmd("heal"),
+      cmd("split"), cmd("heal"), cmd("crossfade"), cmd("remove-crossfade"),
       ...(st.range ? [cmd("delete-time"), cmd("insert-time")] : []),
       { id: "split-here", label: "Split Here", disabled: ro || !one, run: () => { if (one) splitKeep([one], at); } },
       "-",
@@ -2189,7 +2252,7 @@ function canvasMenu(h: Hit): MenuEntry[] {
   const inRange = st.range && h.tick >= st.range.s && h.tick < st.range.e && !!track && st.range.tracks.includes(track);
   return [
     ...takeItems,
-    ...(inRange ? [cmd("cut"), cmd("copy"), cmd("duplicate"), cmd("delete"), "-", cmd("split"), cmd("heal"), "-",
+    ...(inRange ? [cmd("cut"), cmd("copy"), cmd("duplicate"), cmd("delete"), "-", cmd("split"), cmd("heal"), cmd("crossfade"), "-",
       cmd("delete-time"), cmd("insert-time"), "-",
       cmd("loop", { label: "Loop Selection" }), cmd("zoom-sel"), "-"] as MenuEntry[] : []),
     cmd("paste", { label: "Paste Here", run: () => paste(tick, track ?? st.selectedTrack) }),
@@ -2855,6 +2918,8 @@ addEventListener("beforeunload", (e) => { if (sync.unacked() > 0) e.preventDefau
   rows: () => rows,
   status: () => ({ text: sync.statusText(), unacked: sync.unacked(), joined: sync.joined(), engine: engine.ready, quanta: engine.quanta() }),
   play, stop, locate,
+  /** Tests: runs a command by id, as its menu item would (a command without a key). */
+  command: (id: string) => commands.find((c) => c.id === id)?.run(),
   rulerH: RULER_H,
   /** Plug-in settings (base64) by hash, as this page has them. */
   fxState: (hash: string) => loadFxState(project, hash),

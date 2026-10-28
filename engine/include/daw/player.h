@@ -63,6 +63,11 @@ struct ClipPlay {
     float inCurve = 0.0f;
     float outCurve = 0.0f;
     int64_t order = 0;      // CD-28: higher plays on top where clips overlap
+    // A crossfade edge: over its fade-in (or fade-out) the clip adds to the
+    // clip it overlaps instead of hiding it, so the two blend (Pro Tools'
+    // crossfades, Leo 2026-10-28).
+    bool xfadeIn = false;
+    bool xfadeOut = false;
     // A live warp stream (daw/stream.h) heard instead of `source` where it
     // has audio: render frame streamAt + k at clip frame k.
     int stream = -1;

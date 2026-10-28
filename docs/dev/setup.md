@@ -79,7 +79,8 @@ RELAY_BIN=services/target/debug/relay node web/scripts/automation-e2e.mjs http:/
 
 # Range selection: the top half of a clip selects time, the bottom half moves
 # it; Delete, Copy/Paste, Duplicate, Split and Heal on a range; Option+arrows
-# to the next hit (relay on :8100). Optional screenshot folder.
+# to the next hit; Delete Time and Insert Silence; crossfades, heard in an
+# export (relay on :8100). Optional screenshot folder.
 RELAY_BIN=services/target/debug/relay node web/scripts/range-e2e.mjs http://localhost:4173/
 
 # Printed plug-ins: exports with Plug-ins Printed or Left Out, latency taken

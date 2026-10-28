@@ -24,6 +24,7 @@ On Windows, read **Ctrl** for **Cmd** and **Alt** for **Option**.
 | Duplicate | Cmd+D |
 | Split at Playhead or Selection Edges | Cmd+E |
 | Heal (join split pieces) | Cmd+J |
+| Crossfade the edits in the selection or range | Cmd+F |
 | Delete Time (whole song) | Cmd+Shift+Delete |
 | Insert Silence (whole song) | Cmd+I |
 | Delete (clips, automation points, or selected plug-ins) | Delete |

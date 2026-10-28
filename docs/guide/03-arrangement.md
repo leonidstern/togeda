@@ -90,6 +90,29 @@ moves with the song. Comments stay where they were.
 it. With a range, it looks at the range's tracks. Use it to split right on a
 hit: select up to it, then **Cmd+E**.
 
+### Crossfades
+
+Where one clip ends and the next starts, a crossfade blends them so the edit
+doesn't click: the clip before fades out while the next fades in. Use
+**Crossfade** (**Cmd+F**, or right-click):
+
+- **On selected clips**, every edit between them gets a 10 ms crossfade that
+  ends right at the edit, so a drum hit or word that starts there plays in
+  full. This is Pro Tools' Batch Fades. With one clip selected, both of its
+  edges get one.
+- **With a range** over an edit, the crossfade covers the range.
+
+![A crossfade across an edit on Bass](images/crossfade.png)
+
+A crossfade is drawn as an X across the edit. It uses audio from just before
+the second clip's start and just after the first clip's end, so it reaches
+only as far as those clips have more audio. Between two different sounds it's
+equal power. At a cut in one recording, where both sides are the same sound,
+it's equal gain so the level stays even. To make it longer after the edit,
+drag the square at the top of the second clip. **Remove Crossfades** in the
+right-click menu takes the crossfades off the selected clips' edits. Every
+other clip edge already gets a short fade so it doesn't click.
+
 ## Clip gain
 
 The dashed line in Clip View is the clip's gain, as in Pro Tools. Use it to

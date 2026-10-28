@@ -1,7 +1,8 @@
 // Range selection end to end (Pro Tools' Selector, Smart Tool halves): the
 // top half of a clip or empty space selects time on the tracks it covers;
 // Delete, Cut/Copy/Paste, Duplicate, Split (Separate) and Heal work on it;
-// the bottom half still moves clips; Option+arrows go to the next hit.
+// the bottom half still moves clips; Option+arrows go to the next hit;
+// Cmd+F crossfades where clips meet.
 // Usage: RELAY_BIN=services/target/debug/relay \
 //        node web/scripts/range-e2e.mjs http://localhost:4173/ [screenshot dir]
 
@@ -173,6 +174,79 @@ r = await range();
 ok("Shift+Option+→ selects from there to the hit after it", r && r.s === hit && r.e > hit && r.tracks.join() === ids.Drums, JSON.stringify(r));
 await page.keyboard.press("Alt+ArrowLeft");
 ok("Option+← goes back", (await page.evaluate(() => __arrange.st.stopTick)) < hit + 1);
+
+// 8. Cmd+F crossfades where selected clips meet: 10 ms up to the edit, both clips heard across it.
+{
+  await page.keyboard.press("Escape");
+  // The edit goes 20 ms after a note starts, so there is sound on both sides of it.
+  const T = await (await page.waitForFunction(({ t, from }) => {
+    const { model, media, engine } = __arrange, c = model.clips().find((x) => x.span.t === t && !x.lane);
+    const on = engine.warps.onsets(media, c.blob), f = on && [...on].find((x) => c.span.s + model.srcToTicks(c, x - c.span.o) > from);
+    return f ? Math.round(c.span.s + model.srcToTicks(c, f - c.span.o + model.rate() / 50)) : null;
+  }, { t: ids.Bass, from: S + bar / 4 }, { timeout: 20000 })).jsonValue();
+  const xfades = (pred) => page.waitForFunction((p) => __arrange.scene().xfades.find(new Function("x", `return ${p}`)) ?? null, pred, { timeout: 3000 })
+    .then((h) => h.jsonValue()).catch(() => null);
+  const rms = (lo, hi) => page.evaluate(async ({ lo, hi }) => {
+    const { model, media, engine } = __arrange;
+    await engine.warps.idle();
+    const m = engine.prepareExport(model, media);
+    const i = engine.trackIndexOf(model.tracks().find((x) => x.name === "Bass").id);
+    const a0 = model.ticksToFrames(lo), a1 = model.ticksToFrames(hi);
+    const ch = m._daw_export_begin(i, 1, 1, 2, 0, 48000), out = m._malloc(4096 * 2 * 4);
+    let pos = 0, sum = 0, n = 0;
+    for (;;) {
+      const got = m._daw_export_render(4096, 1, 1, out);
+      if (!got) break;
+      for (let k = 0; k < got; k++, pos++) if (pos >= a0 && pos < a1) { const v = m.HEAPF32[(out >> 2) + k * ch]; sum += v * v; n++; }
+      if (pos >= a1) break;
+    }
+    m._daw_export_end();
+    m._free(out);
+    return 10 * Math.log10(sum / Math.max(1, n) || 1e-12);
+  }, { lo, hi });
+  const ms10 = await page.evaluate(() => __arrange.model.framesToTicks(__arrange.model.rate() / 100));
+  const whole = await rms(T - ms10, T);
+  await page.evaluate(({ T, t }) => { __arrange.st.range = null; __arrange.st.selection = []; __arrange.st.selectedTrack = t; __arrange.locate(T); }, { T, t: ids.Bass });
+  const one = bass0.find(([a, b]) => a < T && b > T);
+  await page.evaluate(({ one, t }) => { const c = __arrange.model.clips().find((x) => x.span.t === t && x.span.s === one && !x.lane); __arrange.st.selection = [c.id]; }, { one: one[0], t: ids.Bass });
+  await page.keyboard.press(`${mod}+e`);
+  await sleep(300); // Select All takes what the timeline shows
+  await page.keyboard.press(`${mod}+a`);
+  await page.keyboard.press(`${mod}+f`);
+  const mine = await xfades(`Math.abs(x.e - ${T}) <= 1`);
+  ok("Cmd+F crossfades the edit: 10 ms, ending at it", mine && Math.abs(T - mine.s - ms10) <= 1, JSON.stringify({ T, ms10, mine }));
+  const crossed = await rms(T - ms10, T);
+  ok("across it both clips play at the same level (a cut in one recording: equal gain)", Math.abs(crossed - whole) < 1, `${whole.toFixed(1)} dB before, ${crossed.toFixed(1)} dB crossfaded`);
+  if (SHOTS) {
+    await page.evaluate(({ T, ms10 }) => { const { st } = __arrange; st.pxPerTick = 600 / (8 * ms10); st.scrollTick = T - 4 * ms10; st.selection = []; __arrange.act.invalidate(); }, { T, ms10 });
+    await sleep(500);
+    const a = await at(ids.Drums, T, 0), b = await at(ids.Keys, T, 1);
+    await page.screenshot({ path: join(SHOTS, "crossfade.png"), clip: { x: 0, y: a.y - 66, width: 1000, height: b.y - a.y + 76 } });
+    await page.keyboard.press("w");
+    await sleep(300);
+  }
+  // With a range across the edit, the crossfade spans the range.
+  await page.evaluate(({ T, d, t }) => { __arrange.st.range = { s: T - d, e: T + d, tracks: t }; __arrange.st.selection = []; }, { T, d: bar / 32, t: [ids.Bass] });
+  await page.keyboard.press(`${mod}+f`);
+  const wide = await xfades(`Math.abs(x.s - ${T - bar / 32}) <= 1`);
+  ok("with a range, the crossfade covers it", wide && Math.abs(wide.e - (T + bar / 32)) <= 1, JSON.stringify(wide));
+  await page.evaluate(() => __arrange.command("remove-crossfade"));
+  await sleep(500);
+  ok("Remove Crossfades takes it off", !(await page.evaluate((T) => __arrange.scene().xfades.some((x) => Math.abs(x.e - T) <= 200), T)));
+  // Slip the audio after the edit, so the two sides differ: the crossfade is equal power, and both are heard in it.
+  await page.evaluate(({ T, t }) => {
+    const m = __arrange.model, c = m.clips().find((x) => x.span.t === t && !x.lane && Math.abs(x.span.s - T) <= 1);
+    m.setSpan(c.id, { ...c.span, o: c.span.o + 6000, n: c.span.n - 6000 });
+    __arrange.st.range = null; __arrange.st.selection = [c.id];
+  }, { T, t: ids.Bass });
+  await sleep(300);
+  const plain = await rms(T - ms10, T);
+  await page.keyboard.press(`${mod}+f`);
+  const eqp = await xfades(`Math.abs(x.e - ${T}) <= 1 && !x.lin`);
+  const mixed = await rms(T - ms10, T);
+  ok("between different audio the crossfade is equal power, the clip after it heard before the edit",
+    eqp && Math.abs(mixed - plain) > 0.1 && mixed > plain - 3, `${plain.toFixed(2)} dB without, ${mixed.toFixed(2)} dB with`);
+}
 
 await browser.close();
 console.log(failed ? `${failed} failed` : "all passed");
