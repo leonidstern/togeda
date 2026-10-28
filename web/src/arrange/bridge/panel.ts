@@ -87,7 +87,7 @@ export function createPluginPanel(h: PanelHost) {
         return `<span class="fx-dot on"></span>Togeda Bridge ${esc(b.version)} · ${b.plugins.length} plug-ins${b.url.startsWith("wss") ? "" : " · unencrypted"}
           <span class="flex"></span><button class="push small" data-fx="rescan">Rescan</button><button class="push small" data-fx="disconnect">Disconnect</button>`;
       case "connecting":
-        return `<span class="fx-dot"></span>Looking for Togeda Bridge…`;
+        return `<span class="fx-dot"></span><span>${esc(b.message || "Looking for Togeda Bridge…")}</span>`;
       case "pairing":
         return `<span class="fx-dot"></span><span>Enter the code shown in Togeda Bridge:</span>
           <input id="fx-code" inputmode="numeric" maxlength="7" placeholder="123 456" autocomplete="off" aria-label="Pairing code">

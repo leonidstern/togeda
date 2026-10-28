@@ -74,6 +74,6 @@ function AudioState() {
 function BridgeState() {
   const { bridge: b } = useApp();
   if (b.state === "ready") return <span id="info-bridge" className="flex items-center gap-[5px] whitespace-nowrap"><Dot c="bg-green" />Togeda Bridge · {b.plugins.length} plug-ins</span>;
-  if (b.state === "connecting") return <span id="info-bridge" className="flex items-center gap-[5px] whitespace-nowrap"><Dot c="bg-text3" />Looking for Togeda Bridge…</span>;
+  if (b.state === "connecting") return <span id="info-bridge" className="flex items-center gap-[5px] whitespace-nowrap"><Dot c="bg-text3" />Looking for Togeda Bridge…{b.access === "prompt" && " If the browser asks about apps on this device, choose Allow."}</span>;
   return null;
 }

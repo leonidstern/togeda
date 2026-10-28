@@ -118,6 +118,9 @@ jobs:
       - name: Session View data (scenes, slots, two people in one slot)
         run: node scripts/session-test.mjs
         working-directory: web
+      - name: Chrome's "Apps on device" permission and finding Togeda Bridge
+        run: node scripts/local-access-test.mjs
+        working-directory: web
       - name: Launching Session clips (boundaries, loops, stops, arrangement cuts)
         run: node scripts/launcher-test.mjs
         working-directory: web
