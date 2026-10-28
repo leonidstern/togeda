@@ -12,6 +12,7 @@ import { LoroDoc, LoroMap, LoroTree, type LoroTreeNode, type TreeID } from "loro
 import * as peer from "./peer";
 import { dbToPos, posToDb } from "./values";
 import { MAX_MARKERS, readMarkers, WarpMap, type WarpMarker } from "./warpmap";
+import { nearestRate, RATES, type Rate } from "./timecode";
 
 export const PPQ = 960;
 export const DEFAULT_FADE_FRAMES = 192; // 4 ms at 48 kHz (PUX-69)
@@ -235,6 +236,18 @@ export type ImportSpec = {
 /** One sync message is at most 256 KiB (CD-50); an import commits in pieces below this. */
 const IMPORT_COMMIT_BYTES = 150_000;
 export type Section = { key: string; start: number; end: number; name: string };
+/**
+ * The picture track (video design, section A). Only what describes the file
+ * is shared: everyone links their own copy on their computer, and the video
+ * itself never goes into the project. `id` changes when the video is
+ * replaced, so cut marks found for the old one are dropped. `tc` is the
+ * timecode of its first frame, as a frame count. Meta keys: `video` (this),
+ * `videoRate` ([fps, drop frame]), `videoAt` (where its first frame plays,
+ * in seconds of the song, so a tempo change doesn't move the picture), and
+ * `videoCuts` (where the picture cuts, found by whoever linked it first).
+ */
+export type Video = { id: string; name: string; size: number; dur: number; w: number; h: number; tc: number; by: string };
+export const MAX_CUTS = 5000;
 
 export function newId(): string {
   const b = crypto.getRandomValues(new Uint8Array(12));
@@ -1329,6 +1342,38 @@ export class Model {
     for (const m of spec.markers) { this.putMarker(newId(), Math.max(0, Math.round(m.tick)), m.name); grow(80); }
     this.doc.commit();
     return ids.map((x) => x.id);
+  }
+
+  // ---------- Picture track ----------
+
+  video(): Video | null { return peer.or(peer.video, this.meta.get("video"), null); }
+  videoRate(): Rate {
+    const r = peer.or(peer.videoRate, this.meta.get("videoRate"), null);
+    return r ? nearestRate(r[0], r[1]) : RATES[0].rate;
+  }
+  /** Where the picture's first frame plays, in seconds of the song. */
+  videoAt(): number { return Math.max(0, peer.or(peer.num, this.meta.get("videoAt"), 0)); }
+  /** Cuts in the picture, in seconds of the video, once found for this video. */
+  videoCuts(): number[] {
+    const v = this.video(), c = peer.or(peer.videoCuts, this.meta.get("videoCuts"), null);
+    return v && c && c.id === v.id ? c.at : [];
+  }
+  /** Adds or replaces the project's video (null removes the picture track). One undo step. */
+  setVideo(v: Video | null, rate?: Rate) {
+    if (!v) { for (const k of ["video", "videoRate", "videoAt", "videoCuts"]) this.meta.delete(k); }
+    else {
+      this.meta.set("video", v);
+      if (rate) this.meta.set("videoRate", [rate.fps, rate.df]);
+      this.meta.delete("videoCuts");
+    }
+    this.doc.commit();
+  }
+  setVideoRate(r: Rate) { this.meta.set("videoRate", [r.fps, r.df]); this.doc.commit(); }
+  setVideoAt(seconds: number) { this.meta.set("videoAt", Math.max(0, seconds)); this.doc.commit(); }
+  setVideoCuts(id: string, at: number[]) {
+    if (this.video()?.id !== id) return;
+    this.meta.set("videoCuts", { id, at: at.slice(0, MAX_CUTS).map((x) => Math.round(x * 1e4) / 1e4) });
+    this.doc.commit();
   }
 
   /** The time signature (n beats of 1/d). Clips keep their times; bars and the grid follow (as in Live). */

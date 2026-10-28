@@ -31,6 +31,16 @@ export const file = z.object({
   by: z.string(), at: z.number(), deleted: z.optional(z.boolean()),
 });
 export const folder = z.object({ name: z.string(), pos: z.number() });
+/** The picture track's video (model.ts Video): the file each person links on their own computer. */
+export const video = z.object({
+  id: z.string(), name: z.string().check(z.maxLength(255)), size: z.number().check(z.gte(0)),
+  dur: z.number().check(z.gte(0), z.lte(86400)), w: z.int().check(z.gte(0)), h: z.int().check(z.gte(0)),
+  tc: z.int().check(z.gte(0), z.lt(86400 * 60)), by: z.string(),
+});
+/** Its frame rate: [frames per second, drop frame]. */
+export const videoRate = z.tuple([z.number().check(z.gte(10), z.lte(120)), z.boolean()]);
+/** Where cuts in the picture are, in seconds of the video, at most 5,000. */
+export const videoCuts = z.object({ id: z.string(), at: z.array(z.number().check(z.gte(0))).check(z.maxLength(5000)) });
 export const paramInfo = z.array(z.object({ id: z.string(), name: z.string(), unit: z.string(), text: z.string(), steps: z.optional(z.int().check(z.gte(2), z.lte(1 << 20))) }));
 /** A macro mapping's range: [min, max], 0..1 each (model.ts MacroMap). */
 export const range = z.tuple([z.number().check(z.gte(0), z.lte(1)), z.number().check(z.gte(0), z.lte(1))]);

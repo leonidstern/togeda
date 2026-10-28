@@ -33,7 +33,7 @@ const curveMid = (a: number, b: number, top: number, bottom: number, rising: boo
   return [(a + b) / 2, Math.max(top + 6, Math.min(bottom - 6, y))];
 };
 
-export type Row = { key: string; kind: "track" | "lane" | "master" | "auto"; trackId: string; laneId?: string; y: number; h: number; color: string };
+export type Row = { key: string; kind: "track" | "lane" | "master" | "auto" | "picture"; trackId: string; laneId?: string; y: number; h: number; color: string };
 /**
  * An automation lane row (./automation.ts): points at a tick and a height
  * (0 bottom, 1 top), the selected ones, a time selection, and Off lanes
@@ -82,7 +82,21 @@ export type Scene = {
   /** A take being recorded: drawn from where it started to the playhead (F4). */
   recording: { row: number; s: number } | null;
   auto: AutoDraw[];
+  picture: PictureDraw | null;
+  rulerTc: RulerTc | null;
 };
+/**
+ * The picture track's lane (video design A): the filmstrip from the first
+ * frame (`s`) to the last (`e`), cut marks, and a line of text when the
+ * video isn't linked here. `thumb` gives the picture at a tick, or null
+ * while it is being made.
+ */
+export type PictureDraw = {
+  row: number; s: number; e: number; cuts: number[]; aspect: number; text: string | null;
+  thumb: (tick: number) => ImageBitmap | null;
+};
+/** Timecode labels for the ruler's play strip, between t0 and t1, at least `minTicks` apart. */
+export type RulerTc = (t0: number, t1: number, minTicks: number) => { tick: number; label: string }[];
 export type View = { pxPerTick: number; scrollTick: number; scrollY: number; width: number; height: number };
 export type Hit =
   | { area: "markers" | "bars" | "play"; tick: number }
@@ -305,6 +319,8 @@ export class ArrangeCanvas {
       p.setColor(hex(ck, C.drop));
       c.drawRect(ck.XYWHRect(0, below, w, 64), p);
     }
+
+    if (scene.picture) this.drawPicture(c, scene.picture, scene.rows[scene.picture.row], view);
 
     // Dragged clips last, so they show over what they would cover (N3).
     for (const clip of scene.clips.some((c) => c.top) ? [...scene.clips.filter((c) => !c.top), ...scene.clips.filter((c) => c.top)] : scene.clips) {
@@ -745,6 +761,59 @@ export class ArrangeCanvas {
     }
   }
 
+  // SkImages of the filmstrip's pictures, by bitmap; the oldest go first.
+  private thumbImages = new Map<ImageBitmap, import("canvaskit-wasm").Image | null>();
+  private drawPicture(c: Canvas, pic: PictureDraw, r: Row | undefined, view: View) {
+    if (!r) return;
+    const ck = this.ck, p = this.paint, w = view.width;
+    const x0 = Math.max(0, this.x(view, pic.s)), x1 = Math.min(w, this.x(view, pic.e));
+    const top = r.y + 3, bottom = r.y + r.h - 3, stripTop = top + CLIP_HEAD;
+    p.setStyle(ck.PaintStyle.Fill);
+    if (pic.text) {
+      // Not linked here: hatching, and what to do in words (the header has the buttons).
+      p.setColor(hex(ck, C.section));
+      c.drawRect(ck.LTRBRect(0, top, w, bottom), p);
+      p.setColor(hex(ck, C.ctl));
+      c.drawRect(ck.LTRBRect(0, top, w, top + CLIP_HEAD), p);
+      p.setColor(hex(ck, C.text));
+      this.text(c, pic.text, 6, top + 11, w - 12, this.smallFont);
+      return;
+    }
+    if (x1 <= x0) return;
+    p.setColor(hex(ck, "#000000"));
+    c.drawRect(ck.LTRBRect(x0, top, x1, bottom), p);
+    // Tiles from the first frame, each as wide as the picture is at this height.
+    const h = bottom - stripTop, tw = Math.max(16, h * pic.aspect), tt = tw / view.pxPerTick;
+    const first = Math.max(0, Math.floor((view.scrollTick - pic.s) / tt));
+    c.save();
+    c.clipRect(ck.LTRBRect(x0, top, x1, bottom), ck.ClipOp.Intersect, false);
+    for (let k = first; ; k++) {
+      const tick = pic.s + k * tt, x = this.x(view, tick);
+      if (x > x1 || tick > pic.e) break;
+      const b = pic.thumb(tick);
+      if (!b) continue;
+      let img = this.thumbImages.get(b);
+      if (img === undefined) {
+        try { img = ck.MakeImageFromCanvasImageSource(b); } catch { img = null; }
+        this.thumbImages.set(b, img);
+        if (this.thumbImages.size > 1000) {
+          const [k0, old] = this.thumbImages.entries().next().value!;
+          old?.delete(); this.thumbImages.delete(k0);
+        }
+      }
+      if (img) c.drawImageRect(img, ck.XYWHRect(0, 0, img.width(), img.height()), ck.XYWHRect(x, stripTop, tw - 1, h), p);
+    }
+    // Cut marks.
+    p.setColor(hex(ck, "#ffd60a"));
+    for (const t of pic.cuts) {
+      const x = this.x(view, t);
+      if (x >= x0 - 1 && x <= x1 + 1) c.drawRect(ck.XYWHRect(Math.round(x) - 1, stripTop, 2, h), p);
+    }
+    c.restore();
+    p.setColor(hex(ck, "#d1d1d6"));
+    c.drawRect(ck.LTRBRect(x0, top, x1, top + CLIP_HEAD), p);
+  }
+
   private drawRuler(c: Canvas, scene: Scene, view: View) {
     const ck = this.ck, p = this.paint, w = view.width;
     p.setStyle(ck.PaintStyle.Fill);
@@ -758,6 +827,17 @@ export class ArrangeCanvas {
     c.drawRect(ck.XYWHRect(0, BARS_END, w, 1), p);
     c.drawRect(ck.XYWHRect(0, RULER_H - 1, w, 1), p);
 
+    // Timecode along the play strip when the project has a picture (video design A), under the loop brace.
+    if (scene.rulerTc) {
+      const t1 = view.scrollTick + w / view.pxPerTick;
+      for (const m of scene.rulerTc(view.scrollTick, t1, 96 / view.pxPerTick)) {
+        const x = Math.round(this.x(view, m.tick)) + 0.5;
+        p.setColor(hex(ck, "#6b5f17"));
+        c.drawRect(ck.XYWHRect(x, BARS_END + 2, 1, RULER_H - BARS_END - 4), p);
+        p.setColor(hex(ck, "#ffd60a", 0.85));
+        c.drawText(m.label, x + 4, RULER_H - 5, p, this.smallFont);
+      }
+    }
     // Loop brace (local, PUX-76) in the play strip, as Live draws it: a bar
     // with a triangle at each end and its length inside.
     if (scene.loop.e > scene.loop.s) {

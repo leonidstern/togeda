@@ -1,0 +1,381 @@
+// The picture track, this browser's side (video design, sections A to C):
+// the video file linked on this computer, the <video> element that plays it
+// in time with the song, the filmstrip's pictures, finding cuts, and where
+// the picture window is. What describes the video is in the project
+// (model.ts Video); the file, its offset and the window are this person's.
+//
+// The file stays on the computer. In Chrome and Edge Togeda keeps a handle
+// to it (File System Access), so a reload asks only for permission again; in
+// Safari and Firefox the file has to be chosen again after a reload.
+
+import type { Model, Video } from "./model";
+import { frameAt, nearestRate, rateLabel, tcAt, videoTime, type Picture, type Rate } from "./timecode";
+import type { FromWorker, Probe } from "./video-worker";
+
+export type PictureMode = "float" | "dock" | "popout" | "hidden";
+/** none: no video in the project; missing: not linked on this computer; permission: linked before, the browser asks again. */
+export type LinkState = "none" | "missing" | "permission" | "linked";
+export type WindowBox = { x: number; y: number; w: number };
+
+const ACCEPT = { "video/*": [".mp4", ".mov", ".m4v"] };
+const DB = "togeda-picture";
+const THUMB_W = 128;
+const MAX_THUMBS = 900;
+
+/** "1.24 GB", "380 MB". */
+export function fmtSize(bytes: number): string {
+  return bytes >= 1e9 ? `${(bytes / 1e9).toFixed(2)} GB` : `${Math.max(1, Math.round(bytes / 1e6))} MB`;
+}
+
+type FileHandle = { kind: "file"; name: string; getFile(): Promise<File>; queryPermission?(o: object): Promise<string>; requestPermission?(o: object): Promise<string> };
+
+function idb<T>(run: (s: IDBObjectStore) => IDBRequest<T>, write = false): Promise<T | undefined> {
+  return new Promise((ok) => {
+    try {
+      const open = indexedDB.open(DB, 1);
+      open.onupgradeneeded = () => open.result.createObjectStore("links");
+      open.onerror = () => ok(undefined);
+      open.onsuccess = () => {
+        const tx = open.result.transaction("links", write ? "readwrite" : "readonly");
+        const r = run(tx.objectStore("links"));
+        r.onsuccess = () => ok(r.result);
+        r.onerror = () => ok(undefined);
+        tx.oncomplete = () => open.result.close();
+      };
+    } catch { ok(undefined); }
+  });
+}
+
+export class PictureTrack {
+  /** Plays the picture: the window, the dock or the pop-out window holds it. */
+  readonly el: HTMLVideoElement;
+  private thumbEl: HTMLVideoElement;
+  private url: string | null = null;
+  private handle: FileHandle | null = null;
+  private worker: Worker | null = null;
+  file: File | null = null;
+  /** The video id the linked file is for. */
+  private linked: string | null = null;
+  state: LinkState = "none";
+  mode: PictureMode;
+  box: WindowBox;
+  /** Frames: positive shows the picture later (a screen that runs early). This person's. */
+  offset: number;
+  /** How far the picture is from the sound while playing, in frames (smoothed). */
+  drift = 0;
+  /** The playhead is before the picture's first frame or after its last. */
+  outside: "before" | "after" | null = null;
+  /** Cut marks being found: 0..1, null when not running. */
+  cutsDone: number | null = null;
+  private cutsFor = new Set<string>();
+  private popup: Window | null = null;
+  onChange: () => void = () => {};
+  /** Says something went wrong or is needed (the page's toast). */
+  notify: (text: string) => void = () => {};
+
+  constructor(private project: string, private model: Model) {
+    this.el = document.createElement("video");
+    this.thumbEl = document.createElement("video");
+    for (const v of [this.el, this.thumbEl]) { v.muted = true; v.playsInline = true; v.preload = "auto"; v.disablePictureInPicture = true; }
+    this.el.className = "block w-full h-full object-contain bg-black";
+    const saved = this.load<{ mode?: PictureMode; box?: WindowBox; offset?: number }>("daw.picture", {});
+    this.mode = saved.mode && saved.mode !== "popout" ? saved.mode : "float";
+    this.box = saved.box ?? { x: -1, y: -1, w: 400 };
+    this.offset = this.load<number>(`daw.pictureOffset.${project}`, 0);
+  }
+
+  private load<T>(key: string, fallback: T): T {
+    try { return (JSON.parse(localStorage.getItem(key) ?? "null") as T) ?? fallback; } catch { return fallback; }
+  }
+  private save() {
+    try {
+      localStorage.setItem("daw.picture", JSON.stringify({ mode: this.mode === "popout" ? "float" : this.mode, box: this.box }));
+      localStorage.setItem(`daw.pictureOffset.${this.project}`, JSON.stringify(this.offset));
+    } catch { /* private window */ }
+  }
+
+  /** Where the picture sits, with this person's offset. */
+  place(): Picture {
+    const v = this.model.video();
+    return { rate: this.model.videoRate(), tc: v?.tc ?? 0, at: this.model.videoAt(), offset: this.offset };
+  }
+  /** The timecode at song time `t` (seconds). */
+  tc(t: number): string { return tcAt(this.place(), t); }
+  /** The picture's frame at song time `t`. */
+  frame(t: number): number { return frameAt(this.place(), t); }
+
+  // ---------- Linking the file ----------
+
+  /** After the project loads or the video changes: links the file this computer had, or says what's needed. */
+  async refresh() {
+    const v = this.model.video();
+    if (!v) { if (this.state !== "none") { this.detach(); this.state = "none"; this.onChange(); } return; }
+    if (this.linked === v.id) return;
+    if (this.linked) this.detach();
+    this.state = "missing";
+    const saved = await idb<{ id: string; handle: FileHandle }>((s) => s.get(this.project));
+    if (saved?.id === v.id && saved.handle) {
+      this.handle = saved.handle;
+      const p = await saved.handle.queryPermission?.({ mode: "read" }).catch(() => "prompt") ?? "granted";
+      if (p === "granted") { try { await this.attach(await saved.handle.getFile(), v); } catch { this.state = "missing"; } }
+      else this.state = "permission";
+    }
+    this.onChange();
+  }
+
+  /** The browser asked again for a file linked before: ask inside the click. */
+  async allow() {
+    const v = this.model.video();
+    if (!this.handle || !v) return;
+    try {
+      if (await this.handle.requestPermission?.({ mode: "read" }) === "denied") return;
+      await this.attach(await this.handle.getFile(), v);
+    } catch { this.notify(`Couldn't open ${this.handle.name}. Choose Link Video… to find it again.`); this.state = "missing"; }
+    this.onChange();
+  }
+
+  /** A file from the system's file picker (call it inside a click: Safari needs that). */
+  async choose(): Promise<{ file: File; handle: FileHandle | null } | null> {
+    const w = window as unknown as { showOpenFilePicker?: (o: object) => Promise<FileHandle[]> };
+    if (w.showOpenFilePicker) {
+      try {
+        const [h] = await w.showOpenFilePicker({ id: "togeda-video", types: [{ description: "Video", accept: ACCEPT }], excludeAcceptAllOption: false });
+        return { file: await h.getFile(), handle: h };
+      } catch { return null; } // cancelled
+    }
+    return new Promise((ok) => {
+      const input = document.createElement("input");
+      input.type = "file";
+      input.accept = "video/mp4,video/quicktime,.mp4,.mov,.m4v";
+      input.onchange = () => ok(input.files?.[0] ? { file: input.files[0], handle: null } : null);
+      input.oncancel = () => ok(null);
+      input.click();
+    });
+  }
+
+  /** Reads the file's frame rate, size, length and start timecode; null with a message when it can't be used. */
+  async probe(file: File): Promise<Probe | null> {
+    const bad = `Can't read ${file.name}. Use an .mp4 or .mov file, then choose Link Video… again.`;
+    if (!/\.(mp4|mov|m4v)$/i.test(file.name)) { this.notify(bad); return null; }
+    const r = await this.ask<{ kind: "probe" }>({ kind: "probe", file });
+    if (!r || r.kind !== "probe" || !r.probe) { this.notify(bad); return null; }
+    if (!(await this.playable(file))) {
+      this.notify(`This browser can't play ${file.name} (${r.probe.codec.split(".")[0]}). Use an H.264 copy, such as the editor's review export.`);
+      return null;
+    }
+    return r.probe;
+  }
+
+  private playable(file: File): Promise<boolean> {
+    return new Promise((ok) => {
+      const v = document.createElement("video"), url = URL.createObjectURL(file);
+      const done = (yes: boolean) => { clearTimeout(t); v.removeAttribute("src"); v.load(); URL.revokeObjectURL(url); ok(yes); };
+      const t = setTimeout(() => done(false), 15000);
+      v.muted = true;
+      v.onloadeddata = () => done(v.videoWidth > 0);
+      v.onerror = () => done(false);
+      v.preload = "auto";
+      v.src = url;
+    });
+  }
+
+  private ask<T extends { kind: string }>(msg: { kind: "probe"; file: File }): Promise<Extract<FromWorker, T> | null> {
+    return new Promise((ok) => {
+      const w = new Worker(new URL("./video-worker.ts", import.meta.url), { type: "module" });
+      w.onmessage = (e: MessageEvent<FromWorker>) => { w.terminate(); ok(e.data as Extract<FromWorker, T>); };
+      w.onerror = () => { w.terminate(); ok(null); };
+      w.postMessage(msg);
+    });
+  }
+
+  /** What a linked file says about itself, for the project. */
+  describe(file: File, p: Probe, by: string): { video: Video; rate: Rate } {
+    const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+    return {
+      video: { id, name: file.name.slice(0, 255), size: file.size, dur: p.dur, w: p.w, h: p.h, tc: p.tc, by },
+      rate: nearestRate(p.fps, p.df),
+    };
+  }
+
+  /** Whether a chosen file is the project's video: same name and size (frame rate too when known). */
+  matches(file: File, v: Video): boolean { return file.size === v.size && file.name === v.name; }
+
+  async attach(file: File, v: Video, handle: FileHandle | null = this.handle) {
+    this.detach();
+    this.file = file;
+    this.handle = handle;
+    this.url = URL.createObjectURL(file);
+    this.el.src = this.url;
+    this.thumbEl.src = this.url;
+    this.linked = v.id;
+    this.state = "linked";
+    if (handle) await idb((s) => s.put({ id: v.id, handle }, this.project), true);
+    else await idb((s) => s.delete(this.project), true);
+    this.onChange();
+  }
+
+  private detach() {
+    this.el.pause();
+    this.el.removeAttribute("src");
+    this.thumbEl.removeAttribute("src");
+    this.el.load();
+    if (this.url) URL.revokeObjectURL(this.url);
+    this.url = null;
+    this.file = null;
+    this.linked = null;
+    for (const b of this.thumbs.values()) b.close();
+    this.thumbs.clear();
+    this.worker?.terminate();
+    this.worker = null;
+    this.cutsDone = null;
+  }
+
+  /** Unlink on This Computer: the project keeps its video, this computer forgets the file. */
+  async unlink() {
+    this.detach();
+    this.handle = null;
+    await idb((s) => s.delete(this.project), true);
+    this.state = this.model.video() ? "missing" : "none";
+    this.onChange();
+  }
+
+  // ---------- Cut marks ----------
+
+  /** Finds the cuts once per video, if nobody has yet and this browser can decode it. */
+  findCuts(canEdit: boolean) {
+    const v = this.model.video();
+    if (!v || !canEdit || !this.file || this.linked !== v.id || this.cutsFor.has(v.id) || this.model.videoCuts().length) return;
+    if (typeof VideoDecoder === "undefined") return;
+    this.cutsFor.add(v.id);
+    const w = this.worker = new Worker(new URL("./video-worker.ts", import.meta.url), { type: "module" });
+    this.cutsDone = 0;
+    w.onmessage = (e: MessageEvent<FromWorker>) => {
+      const m = e.data;
+      if (m.kind === "progress") this.cutsDone = m.done;
+      else {
+        w.terminate();
+        if (this.worker === w) this.worker = null;
+        this.cutsDone = null;
+        if (m.kind === "cuts" && this.model.video()?.id === v.id) this.model.setVideoCuts(v.id, m.at);
+      }
+      this.onChange();
+    };
+    w.onerror = () => { w.terminate(); this.cutsDone = null; this.onChange(); };
+    w.postMessage({ kind: "cuts", file: this.file });
+    this.onChange();
+  }
+
+  // ---------- Playing in time with the song ----------
+
+  /** Each frame: `t` is the song time being heard, in seconds. */
+  sync(playing: boolean, t: number) {
+    const v = this.model.video();
+    if (!v || this.state !== "linked" || !this.url) return;
+    const p = this.place(), fd = 1 / p.rate.fps;
+    const dur = Number.isFinite(this.el.duration) && this.el.duration > 0 ? this.el.duration : v.dur;
+    const want = videoTime(p, t);
+    this.outside = want < 0 ? "before" : want >= dur ? "after" : null;
+    if (!playing || this.outside) {
+      if (!this.el.paused) this.el.pause();
+      this.el.playbackRate = 1;
+      this.drift = 0;
+      // The middle of the frame, so rounding never shows the one before.
+      const target = Math.max(0, Math.min(dur - fd / 2, (Math.floor(want * p.rate.fps + 1e-6) + 0.5) * fd));
+      if (!this.el.seeking && Math.abs(this.el.currentTime - target) > fd / 2) this.el.currentTime = target;
+      return;
+    }
+    if (this.el.paused) {
+      this.el.currentTime = want;
+      void this.el.play().catch(() => {});
+      return;
+    }
+    if (this.el.seeking) return;
+    const d = (this.el.currentTime - want) * p.rate.fps; // frames ahead
+    this.drift = this.drift * 0.85 + d * 0.15;
+    // A jump (a loop, a click on the ruler) seeks; small drift is pulled in by the speed, so the picture never stutters.
+    if (Math.abs(d) > 6) { this.el.currentTime = want; this.drift = 0; }
+    else this.el.playbackRate = Math.max(0.94, Math.min(1.06, 1 - d * 0.03));
+  }
+
+  /** Whole frames out of sync while playing (0 when stopped). */
+  framesOff(): number { return this.el.paused ? 0 : Math.round(Math.abs(this.drift)); }
+  setOffset(frames: number) { this.offset = Math.round(frames); this.save(); this.onChange(); }
+
+  // ---------- The filmstrip ----------
+
+  private thumbs = new Map<number, ImageBitmap>();
+  private wanted: number[] = [];
+  private making = false;
+  /** A picture of frame `f` for the filmstrip, if made; asks for it otherwise. */
+  thumb(f: number): ImageBitmap | null {
+    const b = this.thumbs.get(f);
+    if (b) return b;
+    if (this.state === "linked" && !this.wanted.includes(f)) { this.wanted.push(f); void this.makeThumbs(); }
+    return null;
+  }
+  /** What the timeline drew last asks first: older asks are dropped when it moves on. */
+  thumbsDrawn() { if (this.wanted.length > 60) this.wanted.splice(0, this.wanted.length - 60); }
+  onThumb: () => void = () => {};
+  private async makeThumbs() {
+    if (this.making) return;
+    this.making = true;
+    const v = this.thumbEl, rate = this.model.videoRate().fps;
+    try {
+      while (this.wanted.length && this.url) {
+        const f = this.wanted.pop()!;
+        if (this.thumbs.has(f)) continue;
+        await new Promise<void>((ok) => {
+          const t = setTimeout(ok, 3000);
+          v.onseeked = () => { clearTimeout(t); ok(); };
+          v.currentTime = Math.max(0, (f + 0.5) / rate);
+        });
+        if (!v.videoWidth || !this.url) continue;
+        const b = await createImageBitmap(v, { resizeWidth: THUMB_W, resizeHeight: Math.max(1, Math.round((THUMB_W * v.videoHeight) / v.videoWidth)), resizeQuality: "medium" }).catch(() => null);
+        if (!b) continue;
+        this.thumbs.set(f, b);
+        if (this.thumbs.size > MAX_THUMBS) { const [k, old] = this.thumbs.entries().next().value!; this.thumbs.delete(k); old.close(); }
+        this.onThumb();
+      }
+    } finally { this.making = false; }
+  }
+
+  // ---------- The window ----------
+
+  setMode(m: PictureMode) {
+    if (m === this.mode) return;
+    if (this.mode === "popout" && this.popup && !this.popup.closed) { const w = this.popup; this.popup = null; w.close(); }
+    this.mode = m;
+    this.save();
+    this.onChange();
+  }
+  setBox(b: WindowBox) { this.box = b; this.save(); }
+
+  /** The picture in its own browser window, to drag to a second screen or a TV. The same element moves there and back. */
+  popOut(): boolean {
+    const w = window.open("", "togeda-picture", "popup,width=960,height=560");
+    if (!w) { this.notify("Couldn't open the picture window. Allow pop-ups for Togeda, then choose Pop Out again."); return false; }
+    this.popup = w;
+    const d = w.document;
+    d.title = `Picture · ${this.model.video()?.name ?? ""}`;
+    d.body.style.cssText = "margin:0;background:#000;height:100vh;overflow:hidden";
+    d.body.replaceChildren(this.el);
+    this.el.style.cssText = "width:100%;height:100%;object-fit:contain;display:block";
+    const tc = d.createElement("div");
+    tc.id = "picture-tc";
+    tc.style.cssText = "position:fixed;left:50%;bottom:10px;transform:translateX(-50%);background:rgba(0,0,0,.65);color:#fff;font:500 22px/1.4 ui-monospace,Menlo,monospace;padding:0 10px";
+    d.body.append(tc);
+    this.mode = "popout";
+    this.onChange();
+    const watch = setInterval(() => {
+      if (!w.closed && this.popup === w) return;
+      clearInterval(watch);
+      if (this.popup === w) { this.popup = null; this.el.style.cssText = ""; this.mode = "float"; this.onChange(); }
+    }, 500);
+    return true;
+  }
+  /** The pop-out window's timecode line, written each frame. */
+  popupTc(): HTMLElement | null { return this.popup && !this.popup.closed ? this.popup.document.getElementById("picture-tc") : null; }
+
+  /** "Ep3_v12.mp4 · 23.976 fps · 1920×1080" */
+  summary(v: Video): string { return `${v.name} · ${rateLabel(this.model.videoRate())} · ${v.w}×${v.h}`; }
+}
