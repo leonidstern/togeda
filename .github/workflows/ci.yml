@@ -132,6 +132,9 @@ jobs:
       - name: Timecode (rates, drop frame, the picture's frames)
         run: node scripts/timecode-test.mjs
         working-directory: web
+      - name: Export tail ends where the printed plug-ins fall silent
+        run: node scripts/ringout-test.mjs
+        working-directory: web
       - run: pnpm install --frozen-lockfile
         working-directory: edge/media
       - run: pnpm typecheck

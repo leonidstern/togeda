@@ -1,12 +1,18 @@
 // Export dialog (PUX-150; File > Export, Cmd+Shift+E). Rendering, packing
-// and the file names are in ../export.ts.
+// and the file names are in ../export.ts. Design B of the Export review
+// (Leo 2026-10-28): settings on the left, the files you'll get on the right,
+// square corners, our own controls only.
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "react-aria-components";
-import { Checkbox, cx, Push, Seg, Sheet } from "../../ui/kit";
+import { Checkbox, cx, fieldClass, Push, Sheet } from "../../ui/kit";
 import { writeDawproject } from "../dawproject/write";
 import { fxState, loadFxState } from "../fxstates";
-import { download, exportFileName, fmtDb, missingAudio, pack, rangeLabel, rangeTicks, releaseExport, render, stemNames, stemSkip, withPlugins, type ExportContext, type ExportOptions } from "../export";
+import {
+  download, exportFileName, fmtDb, missingAudio, outName, pack, rangeLabel, rangeTicks, releaseExport, render, stemNames, stemSkip, withPlugins,
+  type ExportContext, type ExportOptions,
+} from "../export";
+import { fxOff, type Track } from "../model";
 import { RATE } from "../media";
 import { holdReload } from "../../update";
 
@@ -16,55 +22,124 @@ type Stage = "setup" | "running" | "clipped" | "done";
 let lastNotes = "";
 
 const sub = "sub text-text2 text-[11px] leading-[1.4]";
-const box = "px-2.5 py-2 rounded-lg text-[12px] leading-[1.4] mt-2.5";
+const box = "px-2.5 py-2 rounded-[2px] text-[12px] leading-[1.4] mt-2.5";
 const warn = cx("warn", box, "bg-[color-mix(in_srgb,var(--color-yellow)_14%,transparent)]");
 const ok = cx("ok", box, "bg-[color-mix(in_srgb,var(--color-green)_14%,transparent)]");
+const square = "rounded-[2px]!";
+const field = cx(fieldClass, "rounded-[2px]! h-[22px]! text-[12px]");
+const textBtn = "text-text text-[11px] px-1 rounded-[2px] hover:bg-white/8 disabled:text-text3";
+
+// Settings remembered per project in this browser (not the range's bars, the name or the tracks).
+type Saved = Pick<ExportOptions, "kind" | "mode" | "format" | "plugins" | "tail" | "range"> & { addMix: boolean };
+const savedKey = (ctx: ExportContext) => `togeda.export.${ctx.projectId ?? "local"}`;
+function loadSaved(ctx: ExportContext): Partial<Saved> {
+  try { return JSON.parse(localStorage.getItem(savedKey(ctx)) ?? "{}") as Partial<Saved>; } catch { return {}; }
+}
+function save(ctx: ExportContext, o: ExportOptions, addMix: boolean) {
+  const s: Saved = { kind: o.kind, mode: o.mode, format: o.format, plugins: o.plugins, tail: o.tail, range: o.range === "bars" ? "song" : o.range, addMix };
+  try { localStorage.setItem(savedKey(ctx), JSON.stringify(s)); } catch { /* private window: not remembered */ }
+}
+
+const clock = (sec: number) => `${Math.floor(sec / 60)}:${(sec % 60).toFixed(1).padStart(4, "0")}`;
+const mb = (bytes: number) => bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(bytes / 1e6))} MB`;
+const list = (names: string[]) => names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 
 export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: () => void }) {
   const { model, media } = ctx;
   const [tracks] = useState(() => model.allTracks());
   const [names] = useState(() => stemNames(tracks));
-  const [channels] = useState(() => {
+  const [{ channels, songFrames }] = useState(() => {
     const eng = ctx.engine.prepareExport(model, media);
-    return new Map(tracks.map((t) => {
-      const i = ctx.engine.trackIndexOf(t.id);
-      return [t.id, eng && i !== undefined ? eng._daw_export_channels(i) : 2];
-    }));
+    return {
+      channels: new Map(tracks.map((t) => {
+        const i = ctx.engine.trackIndexOf(t.id);
+        return [t.id, eng && i !== undefined ? eng._daw_export_channels(i) : 2];
+      })),
+      songFrames: eng ? eng._daw_export_length() : 0,
+    };
   });
-  const [opts, setOpts] = useState<ExportOptions>(() => ({
-    kind: "stems", mode: "mixing", format: "int24", range: "song", plugins: ctx.bridge?.state === "ready" ? "printed" : "off",
-    tracks: tracks.filter((t) => !t.mute).map((t) => t.id), notes: lastNotes, gainDb: new Map(),
-  }));
+  const bridgeOn = ctx.bridge?.state === "ready";
+  const [opts, setOpts] = useState<ExportOptions>(() => {
+    const s = loadSaved(ctx);
+    const range = s.range === "loop" && ctx.loop ? "loop" : s.range === "selection" && ctx.selection ? "selection" : "song";
+    const bar = model.ticksPerBar();
+    const songBars = Math.max(1, Math.ceil(model.songEndTick() / bar));
+    return {
+      kind: s.kind ?? "stems", mode: s.mode ?? "mixing", format: s.format ?? "int24", range,
+      plugins: bridgeOn && s.plugins !== "off" ? "printed" : "off", tail: s.tail ?? "silent",
+      bars: ctx.loop ?? [0, songBars * bar], name: "",
+      tracks: tracks.filter((t) => !t.mute).map((t) => t.id), notes: lastNotes, gainDb: new Map(),
+    };
+  });
+  const [addMix, setAddMix] = useState(() => !!loadSaved(ctx).addMix);
+  const [added, setAdded] = useState<"no" | "adding" | "yes">("no");
   const [missing, setMissing] = useState(() => missingAudio(model, media));
   const [stage, setStage] = useState<Stage>("setup");
   const [detail, setDetail] = useState<ReactNode>(null);
   const [progress, setProgress] = useState(0);
   const result = useRef<Result | null>(null);
+  const saved = useRef<{ name: string; mix: Blob | null } | null>(null);
   const abort = useRef<AbortController | null>(null);
 
   // Reload (the update bar) asks first while this renders.
   useEffect(() => stage === "running" ? holdReload("An export") : undefined, [stage]);
 
   const stems = opts.kind === "stems";
-  const range = opts.kind === "project" ? null : rangeTicks(ctx, opts.range);
   const project = opts.kind === "project";
+  const range = project ? null : rangeTicks(ctx, opts);
   const fx = withPlugins(model); // printed through Togeda Bridge, or left out
-  const bridgeOn = ctx.bridge?.state === "ready";
+  const printing = opts.plugins === "printed" && fx.length > 0;
   const busy = stage !== "setup";
   const set = (patch: Partial<ExportOptions>) => { setOpts((o) => ({ ...o, ...patch, gainDb: new Map() })); setStage("setup"); setDetail(null); };
+
+  // ---------- What you get ----------
+  const frames = range ? model.ticksToFrames(range[1]) - model.ticksToFrames(range[0]) : songFrames;
+  const seconds = frames / RATE;
+  const bytes = opts.format === "int24" ? 3 : 4;
+  const on = (t: Track) => opts.tracks.includes(t.id) && !stemSkip(model, t, opts.mode);
+  const stemCh = (t: Track) => opts.mode === "heard" || (printing && t.fx.some((s) => !fxOff(t, s))) ? 2 : channels.get(t.id) ?? 2;
+  const picked = stems ? tracks.filter(on) : [];
+  const fileCount = stems ? picked.length + 1 : 1;
+  const totalBytes = project ? 0 : frames * bytes * (2 + picked.reduce((n, t) => n + stemCh(t), 0));
+  const plugLine = (t: Track | undefined): string => {
+    if (!t) return "";
+    const live = t.fx.filter((s) => !fxOff(t, s)).map((s) => s.name), off = t.fx.filter((s) => fxOff(t, s)).map((s) => s.name);
+    if (!live.length) return off.length ? `${list(off)} ${off.length > 1 ? "are" : "is"} off` : "No plug-ins";
+    return (printing ? list(live) : `Left out: ${list(live)}`) + (off.length ? ` (${list(off)} off)` : "");
+  };
+  const main = model.masterTrack() ?? undefined;
+  const mainLine = main && main.fx.some((s) => !fxOff(main, s)) ? `Main: ${plugLine(main)}` : "Main: no plug-ins";
+  const autoName = exportFileName(ctx, opts);
+
+  // ---------- Export ----------
+  const addToProject = async (name: string, blob: Blob) => {
+    if (!ctx.addToProject) return;
+    setAdded("adding");
+    try { await ctx.addToProject(new File([blob], name, { type: "audio/wav" })); setAdded("yes"); } catch { setAdded("no"); }
+  };
 
   const finish = (o: ExportOptions, r: Result, miss: typeof missing) => {
     const out = pack(ctx, o, r, miss);
     download(out.name, out.blob);
     releaseExport(out.blob.size);
     const l = r.loudness;
-    const line = `${fmtDb(l.lufs, "LUFS")}, true peak ${fmtDb(l.truePeak, "dBTP")}, LRA ${l.lra.toFixed(1)} LU`;
-    setDetail(<>
-      <div className={ok}><b>Saved {out.name}</b><br />Mix: {line}</div>
-      {o.kind === "mix" && l.truePeak > -1 && <p className={cx(sub, "mt-1.5 mb-2.5")}>True peak is above −1 dBTP. That is fine if the mastering engineer expects it; peaks around −6 to −3 dBFS leave them room.</p>}
-    </>);
+    const mix = r.files.find((f) => f.key === "mix")?.data ?? null;
+    const mixName = exportFileName(ctx, { ...o, kind: "mix" });
+    saved.current = { name: mixName, mix };
+    setAdded("no");
+    if (addMix && mix) void addToProject(mixName, mix);
+    setDetail(<div className={ok}>
+      <b>Saved {out.name}</b>
+      <div className="grid grid-cols-[auto_1fr] gap-x-3 mt-1 tabular-nums">
+        <span className="text-text2">Integrated</span><span>{fmtDb(l.lufs, "LUFS")}</span>
+        <span className="text-text2">True peak</span><span>{fmtDb(l.truePeak, "dBTP")}</span>
+        <span className="text-text2">Loudness range</span><span>{l.lra.toFixed(1)} LU</span>
+        <span className="text-text2">Length</span><span>{clock(r.frames / RATE)}{r.tail ? `, with a ${(r.tail / RATE).toFixed(1)} s tail` : ""}</span>
+      </div>
+      {o.kind === "mix" && l.truePeak > -1 && <p className="m-0 mt-1.5 text-text2 text-[11px]">True peak is above −1 dBTP. That is fine if the mastering engineer expects it; peaks around −6 to −3 dBFS leave them room.</p>}
+    </div>);
     setStage("done");
-    (window as unknown as { __lastExport?: unknown }).__lastExport = { name: out.name, size: out.blob.size, loudness: l,
+    (window as unknown as { __lastExport?: unknown }).__lastExport = { name: out.name, size: out.blob.size, loudness: l, tail: r.tail,
       files: r.files.map((f) => ({ name: f.name, channels: f.channels, frames: f.frames, peakDb: f.peakDb, overs: f.overs, gainDb: f.gainDb })) };
   };
 
@@ -76,8 +151,9 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     if (ctx.projectId) await Promise.all(hashes.map((h) => loadFxState(ctx.projectId!, h)));
     const r = writeDawproject(model, { title: ctx.project, format: o.format, audio: (h) => media.get(h), audioName: (h) => media.name(h),
       fxState });
-    const name = exportFileName(ctx, "project", o.format);
+    const name = outName(ctx, o);
     download(name, r.blob);
+    saved.current = null;
     setDetail(<div className={ok}><b>Saved {name}</b><br />{r.files} audio file{r.files === 1 ? "" : "s"}{r.lanes ? `, ${r.lanes} automation lane${r.lanes === 1 ? "" : "s"}` : ""}.
       {r.report.length > 0 && <ul className="mt-1 mb-0 pl-[18px] list-disc">{r.report.map((l) => <li key={l}>{l}</li>)}</ul>}</div>);
     setStage("done");
@@ -85,6 +161,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
   };
 
   const go = async (o: ExportOptions) => {
+    save(ctx, o, addMix);
     if (o.kind === "project") { await goProject(o); return; }
     lastNotes = o.notes;
     const miss = missingAudio(model, media);
@@ -108,68 +185,136 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     setStage("clipped");
     setDetail(<div className={warn}><b>{clipped.length} file{clipped.length > 1 ? "s" : ""} would clip in 24-bit</b>
       <ul className="my-1 pl-[18px] list-disc">{clipped.map((f) => <li key={f.key}>{f.name} peaks at {fmtDb(f.peakDb, "dBFS")} ({f.overs.toLocaleString()} samples over)</li>)}</ul>
-      32-bit float keeps the overs. Turning down lowers only these files and notes it in Session info.txt.</div>);
+      32-bit Float keeps the overs. Turn Down lowers only these files and says so in Session info.txt.</div>);
   };
 
   const close = () => { if (abort.current) abort.current.abort(); else onClose(); };
-  const seg = (group: "kind" | "mode" | "format" | "range" | "plugins", items: [string, string, boolean?][], value: string) => (
-    <Seg role="group" data-group={group} className="wide flex">
-      {items.map(([v, label, off]) => (
-        <Button key={v} data-v={v} aria-pressed={v === value} isDisabled={busy || off} onPress={() => set({ [group]: v } as Partial<ExportOptions>)}
-          className={cx("lbl flex-1 h-seg rounded-[5px] px-2.5 text-[12px]", v === value && "bg-sel shadow-[0_1px_1px_rgba(0,0,0,0.3)]")}>{label}</Button>
+
+  // Our own segmented control, square (Leo 2026-10-27: Live-like corners).
+  const seg = (group: "kind" | "mode" | "format" | "range" | "plugins" | "tail", items: [string, string, boolean?][], value: string | undefined, off = false) => (
+    <div role="group" data-group={group} className="flex gap-0.5 p-0.5 rounded-[2px] bg-seg min-w-0">
+      {items.map(([v, label, dis]) => (
+        <Button key={v} data-v={v} aria-pressed={v === value} isDisabled={busy || off || dis} onPress={() => set({ [group]: v } as Partial<ExportOptions>)}
+          className={cx("lbl flex-1 h-[22px] rounded-[1px] px-2 text-[12px] whitespace-nowrap disabled:text-text3", v === value && "bg-sel shadow-[0_1px_1px_rgba(0,0,0,0.3)]")}>{label}</Button>
       ))}
-    </Seg>
+    </div>
   );
+  const bar = model.ticksPerBar();
+  const barField = (which: 0 | 1) => {
+    const b = opts.bars ?? [0, bar];
+    const shown = which === 0 ? Math.round(b[0] / bar) + 1 : Math.round(b[1] / bar);
+    return (
+      <input key={`${which}-${shown}`} data-bar={which ? "end" : "start"} aria-label={which ? "Last bar" : "First bar"} inputMode="numeric" disabled={busy}
+        defaultValue={shown} className={cx(field, "w-14 tabular-nums")}
+        onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
+        onBlur={(e) => {
+          const n = Math.round(Number(e.target.value));
+          if (!Number.isFinite(n) || n < 1) { e.target.value = String(shown); return; }
+          const s = which === 0 ? (n - 1) * bar : b[0], end = which === 1 ? n * bar : b[1];
+          set({ range: "bars", bars: [Math.min(s, end - bar), Math.max(end, s + bar)] });
+        }} />
+    );
+  };
+  const rangeText = (): string => {
+    if (opts.range === "bars") return `${clock(seconds)}`;
+    const why = opts.range === "loop" ? "the loop" : opts.range === "selection" ? "the selection" : "from bar 1 to the end of the last clip";
+    const off = [!ctx.loop && "Loop is off: set a loop to use it.", !ctx.selection && "Selection needs selected clips or a range."].filter(Boolean).join(" ");
+    return `${range ? rangeLabel(model, range) : `Bars 1–${Math.max(1, Math.ceil(songFrames ? model.framesToTicks(songFrames) / bar : 1))}`}, ${clock(seconds)}: ${why}.${off ? ` ${off}` : ""}`;
+  };
+
+  const label = "text-text2 text-[12px] text-right";
+  const subRow = cx(sub, "col-start-2 -mt-0.5 mb-1");
+  const fileRow = (key: string, name: string, meta: string, line?: string, check?: ReactNode) => (
+    <div key={key} className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-2 px-2 py-1 border-t border-[#242426] first:border-t-0">
+      {check ?? <span className="text-[12px] whitespace-nowrap overflow-hidden">{name}</span>}
+      <span className="text-text3 text-[11px] whitespace-nowrap text-right">{meta}</span>
+      {line && <span className="col-span-2 text-text3 text-[11px] pl-[22px]">{line}</span>}
+    </div>
+  );
+
+  const left = (
+    <div className="grid grid-cols-[58px_minmax(0,1fr)] items-center gap-x-2.5 gap-y-1.5 content-start">
+      <span className={label}>Export</span>{seg("kind", [["stems", "Stems"], ["mix", "Mix"], ["project", "DAWproject"]], opts.kind)}
+      <span className={subRow}>{stems ? "One ZIP: a WAV per track, all the same length, plus the reference mix and Session info.txt."
+        : project ? "One .dawproject file for Bitwig Studio, Cubase, Studio One and others: tracks, clips with their audio, sends, plug-ins with their settings, automation and sections."
+        : "One stereo WAV. No limiter, no normalizing, no dither."}</span>
+      {!project && <>
+        <span className={label}>Range</span>{seg("range", [["song", "Whole Song"], ["loop", "Loop", !ctx.loop], ["selection", "Selection", !ctx.selection], ["bars", "Bars"]], opts.range)}
+        {opts.range === "bars"
+          ? <div className="col-start-2 flex items-center gap-1.5 text-[12px] text-text2 mb-1">Bars {barField(0)} to {barField(1)} <span className="tabular-nums">{rangeText()}</span></div>
+          : <span className={subRow}>{rangeText()}</span>}
+      </>}
+      {!project && fx.length > 0 && <>
+        <span className={label}>Tail</span>{seg("tail", [["none", "None"], ["2s", "2 s"], ["silent", "Until Silent"]], opts.tail, !printing)}
+        <span className={subRow}>{!printing ? "Only printed plug-ins ring on, so with Left Out every file stops at the end."
+          : opts.tail === "silent" ? "Reverb and delay ring out after the end until they fall silent, up to 10 s. Every file gets the same tail."
+          : opts.tail === "2s" ? "Two seconds after the end in every file." : "Every file stops at the end; reverb and delay are cut off."}</span>
+      </>}
+      {stems && <>
+        <span className={label}>Stems</span>{seg("mode", [["mixing", "For Mixing"], ["heard", "As Heard"]], opts.mode)}
+        <span className={subRow}>{opts.mode === "mixing" ? "Pre-fader and pre-pan at unity gain, for the engineer. Mono tracks stay mono." : "Post-fader and post-pan, always stereo: the stems add up to the mix."}</span>
+      </>}
+      {!project && fx.length > 0 && <>
+        <span className={label}>Plug-ins</span>{seg("plugins", [["printed", "Printed", !bridgeOn], ["off", "Left Out"]], opts.plugins)}
+        <span className={subRow}>{opts.plugins === "printed"
+          ? `Through Togeda Bridge first, as fast as the plug-ins go.${stems ? ` Each stem has its own track's plug-ins${fx.includes("Main") ? "; only the reference mix has Main's" : ""}.` : ""}`
+          : `Every file is dry, as if the plug-ins were off.${bridgeOn ? "" : " Connect Togeda Bridge to print them."}`}</span>
+      </>}
+      <span className={label}>Format</span>{seg("format", [["int24", "24-bit WAV"], ["float32", "32-bit Float WAV"]], opts.format)}
+      <span className={subRow}>{RATE / 1000} kHz, the project rate.{project ? " For the audio files in the project." : ""}</span>
+    </div>
+  );
+
+  const selectable = tracks.filter((t) => !stemSkip(model, t, opts.mode));
+  const right = (
+    <div className="flex flex-col gap-1.5 min-w-0">
+      <label className="flex flex-col gap-1 text-text2 text-[11px]">File name
+        <input id="export-name" disabled={busy} value={opts.name ?? ""} placeholder={autoName} spellCheck={false}
+          onChange={(e) => { const name = e.target.value; setOpts((o) => ({ ...o, name })); }}
+          className={cx(field, "w-full placeholder:text-text3")} />
+      </label>
+      <div className="files rounded-[2px] bg-lane flex flex-col min-h-0">
+        {stems && <div className="flex justify-between items-center gap-2 px-2 h-6 text-[11px] text-text2 border-b border-black">
+          <span>{picked.length} of {selectable.length} tracks</span>
+          <span className="flex gap-1">
+            <Button data-act="all" className={textBtn} isDisabled={busy} onPress={() => set({ tracks: selectable.map((t) => t.id) })}>All</Button>
+            <Button data-act="none" className={textBtn} isDisabled={busy} onPress={() => set({ tracks: [] })}>None</Button>
+            <Button data-act="selected" className={textBtn} isDisabled={busy || !ctx.selectedTracks?.length}
+              onPress={() => set({ tracks: selectable.filter((t) => ctx.selectedTracks!.includes(t.id)).map((t) => t.id) })}>Selected Tracks</Button>
+          </span>
+        </div>}
+        <div className="tracks max-h-[268px] overflow-auto">
+          {project ? fileRow("project", outName(ctx, opts), "DAWproject", "Every track, clip, send, plug-in setting and automation lane")
+            : !stems ? fileRow("mix", outName(ctx, opts), "Stereo", printing ? `Every track's plug-ins; ${mainLine}` : "Plug-ins left out")
+            : <>
+              {fileRow("mix", "00 Reference Mix.wav", "Stereo", printing ? mainLine : undefined)}
+              {tracks.map((t) => {
+                const skip = stemSkip(model, t, opts.mode);
+                const sel = !skip && opts.tracks.includes(t.id);
+                const meta = skip ? `No stem: ${skip}` : [t.kind === "return" && "Return", t.mute && "Muted", sel || !t.mute ? (stemCh(t) === 1 ? "Mono" : "Stereo") : ""].filter(Boolean).join(" · ");
+                return fileRow(t.id, names.get(t.id)!, meta, !skip && fx.length ? plugLine(t) : undefined,
+                  <Checkbox className={cx("text-[12px] min-w-0", !sel && "text-text3")} data-track={t.id} isSelected={sel} isDisabled={busy || !!skip}
+                    onChange={(v) => set({ tracks: tracks.filter((x) => (x.id === t.id ? v : opts.tracks.includes(x.id))).map((x) => x.id) })}>
+                    <span className="n whitespace-nowrap overflow-hidden">{names.get(t.id)}</span>
+                  </Checkbox>);
+              })}
+            </>}
+        </div>
+      </div>
+      {stems && <textarea id="export-notes" rows={3} placeholder="Notes for the engineer, written into Session info.txt" disabled={busy} value={opts.notes}
+        onChange={(e) => { const notes = e.target.value; setOpts((o) => ({ ...o, notes })); }}
+        className={cx(fieldClass, "rounded-[2px]! h-auto! resize-none py-1.5 text-[12px] leading-[1.4] placeholder:text-text3")} />}
+    </div>
+  );
+
+  const canAdd = !!ctx.addToProject;
+  const summary = project ? "" : `${fileCount} file${fileCount === 1 ? "" : "s"}, ${clock(seconds)} each${printing && opts.tail !== "none" ? " plus the tail" : ""}, about ${mb(totalBytes)}`;
 
   return (
     <Sheet isOpen onOpenChange={(open) => { if (!open) { abort.current?.abort(); onClose(); } }} id="export-dialog" label="Export" dismissable={false}
-      className="w-[520px] px-5 pt-[18px] pb-4">
-      <h2 className="m-0 mb-3 text-[15px] font-medium text-center">Export</h2>
-      {seg("kind", [["stems", "Stems"], ["mix", "Mix"], ["project", "DAWproject"]], opts.kind)}
-      <p className={cx(sub, "mt-1.5 mb-2.5")}>{stems
-        ? `One ZIP: a WAV per track ${range ? `of ${rangeLabel(model, range)}` : "from bar 1"}, all the same length, mono tracks as mono files, plus the reference mix and Session info.txt.`
-        : project ? "One .dawproject file for Bitwig Studio, Cubase, Studio One and others: tracks, clips with their audio, sends, plug-ins with their settings, automation and sections (as markers)."
-        : `One stereo WAV of ${range ? rangeLabel(model, range) : "the whole song from bar 1"}. No limiter, no normalizing, no dither.`}</p>
-      <div className="grid grid-cols-[64px_1fr] items-center gap-x-2.5 [&>span]:text-text2 [&>span]:text-[12px] [&>span]:text-right">
-        {!project && <>
-          <span>Range</span>{seg("range", [["song", "Whole Song"], ["loop", "Loop", !ctx.loop], ["selection", "Selection", !ctx.selection]], opts.range)}
-          <span /><p className={cx(sub, "mt-1 mb-2.5")}>{range
-            ? `${rangeLabel(model, range)}: ${opts.range === "loop" ? "the loop" : "from the first selected clip to the end of the last"}.`
-            : `From bar 1 to the end of the last clip.${!ctx.loop && !ctx.selection ? " Set a loop or select clips to export just that part." : ""}`}</p>
-        </>}
-        {stems && <>
-          <span>Stems</span>{seg("mode", [["mixing", "For Mixing"], ["heard", "As Heard"]], opts.mode)}
-          <span /><p className={cx(sub, "mt-1 mb-2.5")}>{opts.mode === "mixing" ? "Pre-fader and pre-pan at unity gain, for the engineer." : "Post-fader and post-pan, always stereo: the stems add up to the mix."}</p>
-        </>}
-        {!project && fx.length > 0 && <>
-          <span>Plug-ins</span>{seg("plugins", [["printed", "Printed", !bridgeOn], ["off", "Left Out"]], opts.plugins)}
-          <span /><p className={cx(sub, "mt-1 mb-2.5")}>{opts.plugins === "printed"
-            ? `${fx.slice(0, 4).join(", ")}${fx.length > 4 ? ` and ${fx.length - 4} more` : ""} run through Togeda Bridge first, as fast as the plug-ins go.${stems ? ` Each stem has its own track's plug-ins${fx.includes("Main") ? "; only the reference mix has Main's" : ""}.` : ""}`
-            : `${fx.slice(0, 4).join(", ")}${fx.length > 4 ? ` and ${fx.length - 4} more` : ""} export without their plug-ins.${bridgeOn ? "" : " Connect Togeda Bridge to print them."}`}</p>
-        </>}
-        <span>Format</span>{seg("format", [["int24", "24-bit WAV"], ["float32", "32-bit Float WAV"]], opts.format)}
-        <span /><p className={cx(sub, "mt-1 mb-2.5")}>{RATE / 1000} kHz, the project rate.{project ? " For the audio files in the project." : ""}</p>
-      </div>
-      {stems && <>
-        <div className="tracks max-h-[190px] overflow-auto rounded-lg bg-lane py-1 mb-2.5">
-          {tracks.map((t) => {
-            const skip = stemSkip(model, t, opts.mode);
-            return (
-              <Checkbox key={t.id} className={cx("flex gap-2 h-ctl px-2.5 text-[12px]", skip && "text-text3")} data-track={t.id}
-                isSelected={!skip && opts.tracks.includes(t.id)} isDisabled={busy || !!skip}
-                onChange={(on) => set({ tracks: tracks.filter((x) => (x.id === t.id ? on : opts.tracks.includes(x.id))).map((x) => x.id) })}>
-                <span className="n flex-1 whitespace-nowrap overflow-hidden text-ellipsis">{names.get(t.id)}</span>
-                <span className="ch text-text3 text-[11px]">{skip ? `No stem: ${skip}` : channels.get(t.id) === 1 && opts.mode === "mixing" ? "Mono" : "Stereo"}{t.mute ? " · Muted" : ""}</span>
-              </Checkbox>
-            );
-          })}
-        </div>
-        <label className="notes flex flex-col gap-1 text-text2 text-[11px]">Notes for the engineer
-          <textarea id="export-notes" rows={3} placeholder="Written into Session info.txt" disabled={busy} value={opts.notes}
-            onChange={(e) => { const notes = e.target.value; setOpts((o) => ({ ...o, notes })); }}
-            className="resize-y border-0 rounded-md bg-lane text-text px-2 py-1.5 text-[12px] leading-[1.4] shadow-[inset_0_0_0_1px_var(--color-seg)] outline-none" />
-        </label>
-      </>}
+      className={cx("w-[780px] max-w-[calc(100vw-32px)] px-4 pt-3.5 pb-3.5", square)}>
+      <h2 className="m-0 mb-2.5 text-[14px] font-medium">Export</h2>
+      <div className="grid grid-cols-1 min-[820px]:grid-cols-2 gap-3.5">{left}{right}</div>
       {missing.length > 0 && (
         <div className={warn}><b>Waiting for audio ({missing.length} clip{missing.length > 1 ? "s" : ""})</b>
           <ul className="my-1 pl-[18px] list-disc">
@@ -179,20 +324,34 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
           {project ? "They're left out of the .dawproject file." : "They export as silence and are listed in Session info.txt."}</div>
       )}
       {detail}
-      <div className="foot flex items-center justify-end gap-2 mt-3.5">
-        {stage === "running" ? <progress id="export-progress" max={1} value={progress} className="flex-1 h-1.5 accent-accent" /> : <span className="flex-1" />}
+      <div className="foot flex flex-wrap items-center justify-end gap-2 mt-3">
+        {stage === "running" ? <>
+          <div id="export-progress" role="progressbar" aria-label="Export progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(progress * 100)}
+            className="flex-1 h-1 rounded-[1px] bg-seg overflow-hidden"><div className="h-full bg-accent" style={{ width: `${progress * 100}%` }} /></div>
+          <span className="text-text2 text-[11px] tabular-nums w-9 text-right">{Math.round(progress * 100)}%</span>
+        </> : stage === "done" ? <span className="flex-1 text-[12px] text-text2">
+            {saved.current?.mix && canAdd && (added === "yes" ? "Added the mix to Project Audio."
+              : added === "adding" ? "Adding the mix to Project Audio…"
+              : <Push small className={square} data-act="add-mix" onPress={() => void addToProject(saved.current!.name, saved.current!.mix!)}>Add Mix to Project Audio</Push>)}
+          </span>
+          : <>
+            {!project && <Checkbox className="text-[12px] mr-auto" data-act="add-mix-check" isSelected={addMix && canAdd} isDisabled={busy || !canAdd} onChange={setAddMix}>
+              {canAdd ? "Add the mix to Project Audio" : "Only editors can add the mix to Project Audio"}</Checkbox>}
+            <span className="text-text2 text-[11px] tabular-nums">{summary}</span>
+          </>}
         {stage === "clipped" ? <>
-          <Push data-act="save" onPress={() => finish(opts, result.current!, missing)}>Export Clipped</Push>
-          <Push data-act="down" onPress={() => {
+          <Push className={square} data-act="save" onPress={() => finish(opts, result.current!, missing)}>Export Clipped</Push>
+          <Push className={square} data-act="down" onPress={() => {
             const gainDb = new Map(opts.gainDb);
             for (const f of result.current!.files) if (f.overs > 0) gainDb.set(f.key, (f.gainDb - Math.ceil((f.peakDb + 0.1) * 10) / 10));
             void go({ ...opts, gainDb });
           }}>Turn Down and Export</Push>
-          <Push primary data-act="float" onPress={() => void go({ ...opts, format: "float32" })}>Export as 32-bit Float</Push>
-        </> : stage === "done" ? <Push primary data-act="close" onPress={close}>Done</Push>
+          <Push primary className={square} data-act="float" onPress={() => void go({ ...opts, format: "float32" })}>Export as 32-bit Float</Push>
+        </> : stage === "done" ? <Push primary className={square} data-act="close" onPress={close}>Done</Push>
           : <>
-            <Push data-act="close" onPress={close}>Cancel</Push>
-            <Push primary data-act="go" isDisabled={stage === "running" || (stems && !tracks.some((t) => opts.tracks.includes(t.id) && !stemSkip(model, t, opts.mode)))} onPress={() => void go(opts)}>{missing.length ? "Export Without Them" : "Export"}</Push>
+            <Push className={square} data-act="close" onPress={close}>Cancel</Push>
+            <Push primary className={square} data-act="go" isDisabled={stage === "running" || (stems && !picked.length)} onPress={() => void go(opts)}>
+              {missing.length ? "Export Without Them" : project ? "Export" : `Export ${fileCount} File${fileCount === 1 ? "" : "s"}`}</Push>
           </>}
       </div>
     </Sheet>

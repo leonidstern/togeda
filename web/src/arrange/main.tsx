@@ -2708,8 +2708,10 @@ function exportDialog() {
   const sel = model.clips().filter((c) => st.selection.includes(c.id));
   const selection: [number, number] | null = st.range ? [st.range.s, st.range.e] : sel.length
     ? [Math.min(...sel.map((c) => c.span.s)), Math.max(...sel.map((c) => c.span.s + model.lengthTicks(c)))] : null;
+  const selectedTracks = [...new Set([...(st.selectedTrack ? [st.selectedTrack] : []), ...sel.map((c) => c.span.t)])];
   exporting = { model, media, engine, bridge, user: sync.user, project: (model.meta.get("name") as string) || projectName(), projectId: project,
-    loop: st.loop.e > st.loop.s ? [st.loop.s, st.loop.e] : null, selection };
+    loop: st.loop.e > st.loop.s ? [st.loop.s, st.loop.e] : null, selection, selectedTracks,
+    addToProject: canEdit() ? (file) => importOnly([file]) : undefined };
   ui.bump();
 }
 

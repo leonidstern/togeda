@@ -316,8 +316,9 @@ async function exportOnce(kind) {
   // A narrow toolbar folds Export into its More menu.
   if (await A.page.locator("#export").count()) await A.page.click("#export");
   else { await A.page.click("#toolbar-more"); await A.page.click('[data-menu="more-export"]'); }
-  if (kind === "mix") await A.page.click('#export-dialog [data-group="kind"] [data-v="mix"]');
-  else await A.page.fill("#export-notes", "Vocals are comped from two takes.");
+  // The dialog opens on the last export's settings: pick the kind every time.
+  await A.page.click(`#export-dialog [data-group="kind"] [data-v="${kind}"]`);
+  if (kind === "stems") await A.page.fill("#export-notes", "Vocals are comped from two takes.");
   if (SHOTS && kind === "stems") await A.page.locator("#export-dialog").screenshot({ path: `${SHOTS}/export-dialog.png` });
   const dl = A.page.waitForEvent("download", { timeout: 60000 });
   await A.page.click('#export-dialog [data-act="go"]');
@@ -357,6 +358,32 @@ async function exportOnce(kind) {
   const mix = await exportOnce("mix");
   const mi = wavInfo(mix.file);
   ok("mix for mastering: one stereo WAV, same length as the stems", mix.name.endsWith(" - mix.wav") && mi.channels === 2 && mi.frames === infos[0].frames, `${mix.name} ${JSON.stringify(mi)}`);
+
+  // Export review design B: remembered settings, All / None, typed bars and file name.
+  await A.page.click("#export");
+  ok("the Export window opens on the last export's kind (Mix)",
+    await A.page.getAttribute('#export-dialog [data-group="kind"] [data-v="mix"]', "aria-pressed") === "true");
+  await A.page.click('#export-dialog [data-group="kind"] [data-v="stems"]');
+  await A.page.click('#export-dialog [data-act="none"]');
+  const noneOff = await A.page.isDisabled('#export-dialog [data-act="go"]');
+  await A.page.click('#export-dialog [data-act="all"]');
+  ok("None leaves nothing to export, All brings every track back", noneOff && !(await A.page.isDisabled('#export-dialog [data-act="go"]')));
+  await A.page.click('#export-dialog [data-group="kind"] [data-v="mix"]');
+  await A.page.click('#export-dialog [data-group="range"] [data-v="bars"]');
+  await A.page.fill('#export-dialog [data-bar="start"]', "2");
+  await A.page.press('#export-dialog [data-bar="start"]', "Enter");
+  await A.page.fill('#export-dialog [data-bar="end"]', "3");
+  await A.page.press('#export-dialog [data-bar="end"]', "Enter");
+  await A.page.fill("#export-name", "My Bounce");
+  const dl = A.page.waitForEvent("download", { timeout: 60000 });
+  await A.page.click('#export-dialog [data-act="go"]');
+  const done = await A.page.waitForSelector('#export-dialog [data-act="float"], #export-dialog .ok', { timeout: 60000 });
+  if (await done.getAttribute("data-act")) await done.click();
+  const bars = await dl;
+  const bi = wavInfo(await readFile(await bars.path()));
+  ok("typed bars 2 to 3 export two bars (4 s at 120 BPM) under the typed name", bars.suggestedFilename() === "My Bounce.wav" && bi.frames === 4 * 48000,
+    `${bars.suggestedFilename()} ${bi.frames} frames`);
+  await A.page.click('#export-dialog [data-act="close"]');
 }
 
 // 9. Delete after a click in Track View leaves the selected clip alone (stress X3).
