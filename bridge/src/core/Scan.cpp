@@ -128,7 +128,7 @@ ScanResult scanInHelpers(const ScanSpec& spec, const std::vector<std::string>& p
             // next one starts after the file that caused it.
             for (size_t done = 0; done < batch.size() && !cancel;) {
                 std::string names;
-                for (size_t k = done; k < batch.size(); ++k) names += todo[batch[k]].first + "\n";
+                for (size_t k = done; k < batch.size(); ++k) names += todo[batch[k]].first + '\0';
                 writeFile(list, names);
                 std::error_code e;
                 fs::remove(out, e);
@@ -206,7 +206,7 @@ bool runScanHelper(int argc, const char* const* argv, int& rc) {
     std::istringstream list(readFile(argv[3]));
     std::ofstream out(fs::path(argv[4]), std::ios::app);
     int i = 0;
-    for (std::string path; std::getline(list, path); ++i) {
+    for (std::string path; std::getline(list, path, '\0'); ++i) {
         if (path.empty()) continue;
         json entry;
 #ifdef DAW_BRIDGE_VST3

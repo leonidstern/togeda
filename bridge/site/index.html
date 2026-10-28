@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Togeda Bridge</title>
+<meta name="description" content="Togeda Bridge hosts your VST3, CLAP and Audio Units plug-ins for Togeda. Free for Mac and Windows.">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500&display=swap">
+<!-- The download page at bridge.togeda.app, in the style of togeda.app/docs (docs/site/style.css).
+     The publish job in .github/workflows/bridge.yml copies it next to the zips and fills in the version. -->
+<style>
+:root { color-scheme: dark; --bg: #1e1e1e; --text: #e8e8e8; --text2: #8e8e8e; --line: #333; }
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font: 400 15px/1.6 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter Variable", Inter, sans-serif;
+}
+a { color: inherit; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; }
+a:hover { text-decoration: none; }
+:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+main { max-width: 560px; padding: 32px; }
+h1 { font-size: inherit; line-height: inherit; font-weight: 500; margin: 0 0 2px; }
+p { margin: 0 0 14px; }
+.sub { color: var(--text2); }
+.downloads { display: flex; flex-wrap: wrap; gap: 12px 16px; margin: 28px 0 8px; }
+.downloads div { display: flex; flex-direction: column; gap: 6px; }
+.button {
+  display: inline-flex; align-items: center; gap: 8px; padding: 5px 12px; border-radius: 2px;
+  background: var(--text); color: var(--bg); font-weight: 500; text-decoration: none;
+}
+.button:hover { background: #fff; }
+.button svg { width: 14px; height: 14px; fill: currentColor; flex: none; }
+.needs { color: var(--text2); font-size: 13px; }
+.notes { margin-top: 28px; color: var(--text2); }
+.notes a { color: var(--text); }
+@media (max-width: 760px) { body { font-size: 16px; } main { padding: 24px 20px 32px; } }
+</style>
+</head>
+<body>
+<main>
+<h1>Togeda Bridge</h1>
+<p class="sub">Your VST3, CLAP and Audio Units plug-ins in Togeda. Free for Mac and Windows.</p>
+<div class="downloads">
+  <div><a class="button" href="Togeda-Bridge-macos.zip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701"/></svg>Download for Mac</a><span class="needs">macOS 12 or later</span></div>
+  <div><a class="button" href="Togeda-Bridge-windows.zip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M1 1h10.5v10.5H1zM12.5 1H23v10.5H12.5zM1 12.5h10.5V23H1zM12.5 12.5H23V23H12.5z"/></svg>Download for Windows</a><span class="needs">Windows 10 or later, 64-bit</span></div>
+</div>
+<p class="notes">Version __VERSION__. Updates itself. <a href="https://togeda.app/docs/togeda-bridge">Install and pair</a> · <a href="https://studio.togeda.app">Open Togeda</a></p>
+</main>
+</body>
+</html>

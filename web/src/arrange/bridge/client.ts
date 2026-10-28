@@ -76,7 +76,7 @@ export class BridgeClient {
   editors = new Set<string>();             // "track|key" with an open native window
   links = new Map<string, number>();       // track id -> engine link
   linkStats: LinkStats[] = [];
-  bridgeStats: { cpu: number; net?: number; tracks: { track: string; load: number; latency: number; backlog: number; resets?: number;
+  bridgeStats: { cpu: number; net?: number; tracks: { track: string; load: number; latency: number; backlog: number; resets?: number; late?: number;
     slots?: { key: string; load: number }[] }[] } | null = null;
   /** A plug-in's share of one core while playing, smoothed over the last few seconds; undefined before it has played. */
   slotLoad = new Map<string, number>(); // "track|key"
@@ -716,6 +716,7 @@ export class BridgeClient {
       ahead: ahead.length ? Math.min(...ahead) : null,
       cpu: b ? b.cpu : null, load: b ? b.tracks.reduce((a, t) => a + t.load, 0) : null, chains: b ? b.tracks.length : 0,
       resets: b ? b.tracks.reduce((a, t) => a + (t.resets ?? 0), 0) : 0, net: b?.net ?? null,
+      late: b ? b.tracks.reduce((a, t) => a + (t.late ?? 0), 0) : 0,
       outMBs: this.traffic.sentKBs / 1024, backMBs: this.traffic.recvKBs / 1024,
     };
   }
@@ -731,6 +732,7 @@ export class BridgeClient {
     if (s.ahead !== null) lines.push(`Headroom: processed audio at least ${s.ahead.toFixed(0)} ms ahead of playback`);
     if (s.cpu !== null) lines.push(`Togeda Bridge CPU ${s.cpu.toFixed(0)}% of one core, plug-ins ${(s.load! * 100).toFixed(1)}% of real time (${s.chains} chains)`);
     if (s.cpu !== null && s.net !== null) lines.push(`Of that: streaming ${s.net.toFixed(1)}%, the app and plug-in windows ${Math.max(0, s.cpu - s.load! * 100 - s.net).toFixed(1)}%`);
+    if (s.late) lines.push(`Togeda Bridge fell behind: skipped ${s.late} late block${s.late === 1 ? "" : "s"} in the last second to catch up`);
     if (s.resets) lines.push(`Plug-ins reset ${s.resets} time${s.resets === 1 ? "" : "s"} in the last second (play, seek or edit)`);
     lines.push(`Traffic ${s.outMBs.toFixed(1)} MB/s out, ${s.backMBs.toFixed(1)} MB/s back`);
     return lines;

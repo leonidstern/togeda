@@ -11,7 +11,8 @@
 # (Sparkle) and the Windows app windows.json there (src/win/Updater.cpp). On
 # main the publish job signs both builds with the key (Ed25519, as Sparkle's
 # sign_update does) and puts them there with the feeds. The site also keeps
-# the latest builds at /Togeda-Bridge-macos.zip and /Togeda-Bridge-windows.zip.
+# the latest builds at /Togeda-Bridge-macos.zip and /Togeda-Bridge-windows.zip,
+# with a download page (bridge/site/index.html) at its root.
 #
 # To save Actions minutes (macOS counts 10x, Windows 2x): a branch runs once,
 # as its pull request, not also as a push; and the macOS and Windows jobs run
@@ -251,6 +252,9 @@ jobs:
     needs: [key, macos, windows]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: bridge/site
       - uses: actions/download-artifact@v4
         with:
           name: Togeda-Bridge-macos
@@ -285,6 +289,7 @@ jobs:
           cp dl/Togeda-Bridge-windows.zip site/Togeda-Bridge-windows.zip
           unzip -j -o dl/Togeda-Bridge-windows.zip "*Togeda Bridge.exe" -d win
           cp "win/Togeda Bridge.exe" "site/Togeda-Bridge-$VERSION.exe"
+          sed "s/__VERSION__/$VERSION/" bridge/site/index.html > site/index.html
           MAC_SIG="$(sign "site/Togeda-Bridge-$VERSION.zip")"
           WIN_SIG="$(sign "site/Togeda-Bridge-$VERSION.exe")"
           rm -f "$KEY" sig.bin

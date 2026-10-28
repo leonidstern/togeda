@@ -903,9 +903,10 @@ void Bridge::applyChain(const SessionPtr& sp, const std::string& track) {
             streams_[s.conn->id].erase(ts.chain->stream());
         }
         std::weak_ptr<Connection> wc = s.conn;
+        const bool live = track.rfind("render:", 0) != 0;
         ts.chain = std::make_shared<Chain>(s.nextStream++, rate, [wc](std::vector<uint8_t> b) {
             if (auto c = wc.lock()) c->sendBinary(std::move(b));
-        });
+        }, live);
         std::lock_guard<std::mutex> lock(ioMutex_);
         streams_[s.conn->id][ts.chain->stream()] = ts.chain;
     }
@@ -1138,7 +1139,8 @@ void Bridge::sendStats() {
             json slots = json::array();
             for (const auto& [key, load] : cs.slots) slots.push_back({{"key", key}, {"load", load}});
             tracks.push_back({{"track", track}, {"load", cs.load}, {"latency", ts.chain->latency()},
-                              {"backlog", ts.chain->backlog()}, {"resets", cs.resets}, {"slots", slots}});
+                              {"backlog", ts.chain->backlog()}, {"resets", cs.resets}, {"late", cs.late},
+                              {"slots", slots}});
         }
         send(*sp, {{"t", "stats"}, {"cpu", cpu_}, {"net", net_}, {"queued", sp->conn->queued()}, {"tracks", tracks}});
     }
