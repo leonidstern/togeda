@@ -105,6 +105,15 @@ a time, each on its own track, and the message at the bottom counts them
 ("Importing 2 of 5"). Files play at once, before they finish uploading. Short
 loops come in warped to the project tempo; see [Warping](07-warping.md).
 
+When you open a project in a new browser, or someone shares one with you, its
+audio still has to download. Each clip waits in its track color, faded, and
+fills up from left to right as its audio comes in. The name bar says
+**Loading** with how far along it is ("Loading 42%"). When the audio is still
+on a collaborator's computer, it says **Waiting for audio from** and their
+name.
+
+![A clip filling up as its audio loads](images/loading-clip.png)
+
 ### Songs from another DAW
 
 **Import…** also opens a `.dawproject` file from Bitwig Studio, Cubase,

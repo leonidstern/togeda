@@ -453,6 +453,7 @@ export class Engine {
       head: boolean; tail: boolean; pre: number; after: number };
     const pieces: Part[] = [];
     const push = (ti: number, c: (typeof clips)[number], s: number, e: number) => {
+      if (c.mute) return; // Clip Mute: on the timeline, not heard or exported
       const start = model.ticksToFrames(s);
       const w = isWarped(c) ? this.warps.play(media, c, bpm, live ? (k) => this.source(media, k) >= 0 : undefined) : null;
       const key = w?.key ?? c.blob, played = w?.at ?? same;
@@ -521,7 +522,8 @@ export class Engine {
         continue;
       }
       // Equal power, but equal gain across a cut in one recording, where both sides are the same sound and would add up louder.
-      const shape = a.c.blob === b.c.blob && a.c.ch === b.c.ch && Math.abs(a.fo + a.len - b.fo) <= 2 ? "lin" : "eqp";
+      // The Fades dialog can set the link (Clip.xs).
+      const shape = b.c.xs ?? (a.c.blob === b.c.blob && a.c.ch === b.c.ch && Math.abs(a.fo + a.len - b.fo) <= 2 ? "lin" : "eqp");
       b.a -= pre; b.len += pre; b.fo -= pre;
       b.f[0] = pre + post; b.f[2] = shape; b.x |= 1;
       a.len += post; a.f[1] = pre + post; a.f[3] = shape; a.x |= 2;

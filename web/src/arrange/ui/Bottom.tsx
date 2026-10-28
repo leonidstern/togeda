@@ -7,6 +7,7 @@
 import { useEffect, useState } from "react";
 import { Button, ToggleButton } from "react-aria-components";
 import { useSignal } from "../../ui/store";
+import { TRACK } from "../../palette";
 import { cx, fieldClass, Seg, Select } from "../../ui/kit";
 import { isWarped, PPQ, WARP_MODES, type Clip, type FadeShape, type WarpMode } from "../model";
 import { fmtBars, parseBars } from "../values";
@@ -69,7 +70,7 @@ export function Bottom() {
 }
 
 function Detail() {
-  const { st, act, model, trackColor, commands, bridge, session } = useApp();
+  const { st, act, model, trackColor, commands, bridge, session, canEdit } = useApp();
   const view = st.fx ? "track" : "clip";
   // In the Session View the Clip View shows the selected Session clip.
   const sclip = st.view === "session" && st.sessionSel.length === 1 ? session.data.clips().find((x) => x.id === st.sessionSel[0]) : undefined;
@@ -78,7 +79,8 @@ function Detail() {
   const track = view === "track"
     ? model.track(st.selectedTrack)
     : clip && model.tracks().find((t) => t.id === clip.span.t);
-  const color = track ? trackColor(track) : "#98989d";
+  const color = view === "clip" && clip?.color !== undefined ? TRACK[clip.color] : track ? trackColor(track) : "#98989d";
+  const run = (id: string) => commands.find((c) => c.id === id)?.run();
   const chain = track && bridge.chains.get(track.id);
   const masterFx = st.selectedTrack === "master" ? model.masterTrack() : null;
   const masterChain = masterFx && bridge.chains.get(masterFx.id);
@@ -111,7 +113,14 @@ function Detail() {
             <span className="flex items-center gap-[7px] min-w-0"><span className="size-[9px] rounded-[2px] flex-none" style={{ background: color }} /><ClipName key={clip.id} c={clip} /></span>
             <span className="text-text2 text-[12px] whitespace-nowrap">on {track?.name ?? "?"}</span>
             <span className="flex-1" />
-            <Button className="lbl h-ctl px-2.5 rounded-[2px] text-text2 text-[12px] hover:bg-ctl" onPress={() => commands.find((c) => c.id === "zoom-sel")?.run()}>Zoom to Clip</Button>
+            {/* Pro Tools' Clip Mute and Logic's Reverse, on the clip as in Live's title bar. */}
+            <ToggleButton id="clip-mute" isSelected={!!clip.mute} isDisabled={!canEdit() || !!clip.lane} onChange={() => run("clip-mute")}
+              className={cx("lbl h-ctl-sm px-2.5 border-0 rounded-[2px] text-[12px] font-medium disabled:opacity-40", clip.mute ? "bg-yellow text-ink" : "bg-ctl text-text")}>
+              {clip.mute ? "Muted" : "Mute"}
+            </ToggleButton>
+            <Button id="clip-reverse" isDisabled={!canEdit() || !clip.blob || !!clip.lane} onPress={() => run("reverse")}
+              className="lbl h-ctl-sm px-2.5 border-0 rounded-[2px] bg-ctl text-text text-[12px] data-hovered:bg-sel data-disabled:opacity-40">Reverse</Button>
+            <Button className="lbl h-ctl px-2.5 rounded-[2px] text-text2 text-[12px] hover:bg-ctl" onPress={() => run("zoom-sel")}>Zoom to Clip</Button>
           </>
         )}
         {view === "track" && (

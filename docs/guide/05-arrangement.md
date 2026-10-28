@@ -34,17 +34,44 @@ A clip has two zones, as in Live:
 
 - **Move**: drag a clip by its **name bar** at the top.
   Hold **Option** to copy it, **Shift** to drag without snapping. The arrow keys move the selected clips
-  by one grid step.
+  by the **Nudge** amount (see below).
 - **Select time**: drag anywhere in a clip below its name bar, or on empty
   space. See [Selecting a range](#selecting-a-range) below.
 - **Trim**: drag a clip's left or right edge.
 - **Select several clips**: **Shift**-click or **Cmd**-click them.
 - **Split**: **Cmd+E** at the playhead, or right-click and choose **Split
   Here**. **Cmd+D** duplicates, **Delete** removes.
+- **Loop**: drag the **loop corner** (the circular arrow at the right end of
+  the name bar) to the right. The clip repeats end to end up to where you let
+  go, and the last repeat is cut short there, as with Logic's loop pointer.
+  Drag the corner back to remove repeats. The repeats are ordinary clips, so
+  you can move, trim or delete any one of them; one moved on its own leaves
+  the loop.
 - **Fades**: drag the small squares at a clip's top corners. Drag the diamond
   up or down to bend the curve; double-click it to make it straight again.
-- **Grid**: **Option+1** narrows it, **Option+2** widens it, **Option+4**
-  turns Snap on or off. The Snap pop-up in the toolbar does the same.
+  For exact lengths and shapes, use the [Fades dialog](#the-fades-dialog).
+- **Mute**: **Control+M** (Windows: **Ctrl+M**) mutes the selected clips, or
+  use **Mute** in Clip View or the right-click menu. A muted clip is grey,
+  says **Muted** before its name, and is silent; the track stays on.
+- **Color**: right-click a clip and choose a color under **Clip Color**.
+  **Track Color** goes back to the track's.
+- **Reverse**: **Option+Shift+R** (or **Reverse** in Clip View) plays the
+  selected clips backwards. The clip stays where it was, just as long. Togeda
+  writes the reversed audio as a new file in Project Audio, with two seconds
+  extra on each side so you can still trim it. **Cmd+Z** goes back.
+- **Consolidate**: **Option+Shift+3** turns the clips in a range (or the
+  selected clips) into one new clip per track, as they sound there, with clip
+  gain, fades, crossfades and warping. Gaps become silence. The track's fader
+  and plug-ins aren't printed.
+- **Grid**: **Option+1** narrows it, **Option+2** widens it, **Option+3**
+  switches it to triplets and back (1/8 to 1/8T), **Option+4** turns Snap on
+  or off. The **Snap** pop-up in the toolbar has every grid, triplets too.
+- **Nudge**: the **Nudge** pop-up next to Snap sets how far the arrow keys
+  move clips: the grid, a note (1/16, 1/32, 1/64) or a time (1, 10 or 100
+  ms; one frame with a picture track). With nothing selected, the arrows move
+  the playhead by the same amount.
+
+![A clip looped by its corner on Keys](images/loop-clip.png)
 
 Select a clip to see it in **Clip View** at the bottom (double-click it to
 bring Clip View back when Track View is showing). Its name is in the header:
@@ -117,7 +144,7 @@ select up to it, then press **Cmd+E**.
 
 Where one clip ends and the next starts, a crossfade blends them so the edit
 doesn't click: the clip before fades out while the next fades in. Use
-**Crossfade** (**Cmd+F**, or right-click):
+**Crossfade** (**F**, or right-click):
 
 - **On selected clips**, every edit between them gets a 10 ms crossfade that
   ends right at the edit, so a drum hit or word that starts there plays in
@@ -127,7 +154,7 @@ doesn't click: the clip before fades out while the next fades in. Use
   with no edit in it fades in the clips that start inside it and fades out
   the clips that end inside it.
 
-**F** does the same as **Cmd+F**. **D** fades a clip in from its start to the
+**Cmd+Option+F** does the same as **F**. **D** fades a clip in from its start to the
 playhead, and **G** fades it out from the playhead to its end (with a range,
 up to its end and from its start). These are the Pro Tools keys for Fade
 from Start and Fade to End.
@@ -143,6 +170,27 @@ drag the square at the top of the second clip. **Remove Crossfades** in the
 right-click menu (**Cmd+Option+Delete**) takes the crossfades off the
 selected clips' edits. Every
 other clip edge already gets a short fade so it doesn't click.
+
+### The Fades dialog
+
+**Cmd+F** (or **Fades…** in the right-click menu) opens the Fades dialog for
+the selected clips or the range, as in Pro Tools:
+
+- **Fade In** and **Fade Out**: on or off, the length in milliseconds and the
+  shape (Linear, Equal Power, Fast Start or Slow Start), with a picture of
+  the curve.
+- **Crossfades**, where selected clips meet: the length, the link (**Equal
+  Power**, **Equal Gain**, or **Automatic**: equal gain across a cut in one
+  recording and equal power between different audio) and where it sits:
+  ending at the edit, centered on it, or starting at it. With a range, the
+  crossfade covers the range.
+
+An end that is a crossfade keeps it, and each fade reaches only as far as the
+clip has audio. **Apply** makes all of it one undo step. **Save as Preset…**
+keeps the settings under a name in your account, so they are there in any
+browser; click a preset to load it.
+
+![The Fades dialog](images/fades-dialog.png)
 
 ## Clip gain
 

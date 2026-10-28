@@ -21,6 +21,7 @@ import { Shortcuts } from "./Shortcuts";
 import { Toolbar } from "./Toolbar";
 import { UpdateBar } from "./UpdateBar";
 import { PictureWindow, ShareSheet, SpotSheet } from "./Picture";
+import { FadesSheet } from "./FadesSheet";
 import { REVIEW } from "../../review/data";
 
 export function App({ ctx, project }: { ctx: Ctx; project: string }) {
@@ -56,6 +57,7 @@ export function App({ ctx, project }: { ctx: Ctx; project: string }) {
       <Shortcuts />
       <PictureWindow />
       <SpotSheet />
+      <FadesSheet />
       <ShareSheet />
       <AskHost />
     </AppContext.Provider>

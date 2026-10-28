@@ -335,7 +335,7 @@ export function writeDawproject(model: Model, opts: WriteOptions): WriteResult {
         ? { contentTimeUnit: "beats", playStart: srcBeats(offset), playStop: srcBeats(offset + length) }
         : { contentTimeUnit: "seconds", playStart: offset / rate, playStop: (offset + length) / rate }),
       fadeTimeUnit: "seconds", fadeInTime: fadeSec(fades[0], offset), fadeOutTime: fadeSec(fades[1], offset + length - Math.min(fades[1], length)),
-      name: c.name || undefined,
+      name: c.name || undefined, ...(c.color !== undefined ? { color: color(c.color) } : {}), ...(c.mute ? { enable: false } : {}),
     }, map ? warpsXml(map, frames, audio) : audio));
     clipXml.set(t.id, list);
   };

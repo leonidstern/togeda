@@ -2,7 +2,7 @@
 // or empty space, selects time on the tracks it covers (as in Live);
 // Delete, Cut/Copy/Paste, Duplicate, Split (Separate) and Heal work on it;
 // the name bar moves clips; Option+arrows go to the next hit;
-// Cmd+F crossfades where clips meet.
+// F crossfades where clips meet.
 // Usage: RELAY_BIN=services/target/debug/relay \
 //        node web/scripts/range-e2e.mjs http://localhost:4173/ [screenshot dir]
 
@@ -226,7 +226,7 @@ ok("Shift+Option+→ selects from there to the hit after it", r && r.s === hit &
 await page.keyboard.press("Alt+ArrowLeft");
 ok("Option+← goes back", (await page.evaluate(() => __arrange.st.stopTick)) < hit + 1);
 
-// 8. Cmd+F crossfades where selected clips meet: 10 ms up to the edit, both clips heard across it.
+// 8. F crossfades where selected clips meet: 10 ms up to the edit, both clips heard across it.
 {
   await page.keyboard.press("Escape");
   // The edit goes 20 ms after a note starts, so there is sound on both sides of it.
@@ -262,9 +262,9 @@ ok("Option+← goes back", (await page.evaluate(() => __arrange.st.stopTick)) < 
   await page.evaluate(({ one, t }) => { const c = __arrange.model.clips().find((x) => x.span.t === t && x.span.s === one && !x.lane); __arrange.st.selection = [c.id]; }, { one: one[0], t: ids.Bass });
   await page.keyboard.press(`${mod}+e`);
   await page.keyboard.press(`${mod}+a`);
-  await page.keyboard.press(`${mod}+f`);
+  await page.keyboard.press("f");
   const mine = await xfades(`Math.abs(x.e - ${T}) <= 1`);
-  ok("Cmd+F crossfades the edit: 10 ms, ending at it", mine && Math.abs(T - mine.s - ms10) <= 1, JSON.stringify({ T, ms10, mine }));
+  ok("F crossfades the edit: 10 ms, ending at it", mine && Math.abs(T - mine.s - ms10) <= 1, JSON.stringify({ T, ms10, mine }));
   const crossed = await rms(T - ms10, T);
   ok("across it both clips play at the same level (a cut in one recording: equal gain)", Math.abs(crossed - whole) < 1, `${whole.toFixed(1)} dB before, ${crossed.toFixed(1)} dB crossfaded`);
   if (SHOTS) {
@@ -277,7 +277,7 @@ ok("Option+← goes back", (await page.evaluate(() => __arrange.st.stopTick)) < 
   }
   // With a range across the edit, the crossfade spans the range.
   await page.evaluate(({ T, d, t }) => { __arrange.st.range = { s: T - d, e: T + d, tracks: t }; __arrange.st.selection = []; }, { T, d: bar / 32, t: [ids.Bass] });
-  await page.keyboard.press(`${mod}+f`);
+  await page.keyboard.press("f");
   const wide = await xfades(`Math.abs(x.s - ${T - bar / 32}) <= 1`);
   ok("with a range, the crossfade covers it", wide && Math.abs(wide.e - (T + bar / 32)) <= 1, JSON.stringify(wide));
   await page.evaluate(() => __arrange.command("remove-crossfade"));
@@ -291,7 +291,7 @@ ok("Option+← goes back", (await page.evaluate(() => __arrange.st.stopTick)) < 
   }, { T, t: ids.Bass });
   await sleep(300);
   const plain = await rms(T - ms10, T);
-  await page.keyboard.press(`${mod}+f`);
+  await page.keyboard.press("f");
   const eqp = await xfades(`Math.abs(x.e - ${T}) <= 1 && !x.lin`);
   const mixed = await rms(T - ms10, T);
   ok("between different audio the crossfade is equal power, the clip after it heard before the edit",

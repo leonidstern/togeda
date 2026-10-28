@@ -22,7 +22,10 @@ import { ToolbarTimecode } from "./Picture";
 import { REVIEW, reviewTitle } from "../../review/data";
 import type { Collab } from "../collab";
 
-const SNAP = [["bar", "Bar"], ["2", "1/2"], ["4", "1/4"], ["8", "1/8"], ["16", "1/16"], ["32", "1/32"], ["off", "Off"]].map(([id, label]) => ({ id, label }));
+const SNAP = [["bar", "Bar"], ["2", "1/2"], ["2t", "1/2T"], ["4", "1/4"], ["4t", "1/4T"], ["8", "1/8"], ["8t", "1/8T"], ["16", "1/16"], ["16t", "1/16T"],
+  ["32", "1/32"], ["32t", "1/32T"], ["off", "Off"]].map(([id, label]) => ({ id, label }));
+// What the arrows move clips by (Pro Tools' Nudge): the grid, a note, or a time.
+const NUDGE = [["grid", "Grid"], ["16", "1/16"], ["32", "1/32"], ["64", "1/64"], ["1ms", "1 ms"], ["10ms", "10 ms"], ["100ms", "100 ms"]].map(([id, label]) => ({ id, label }));
 // What goes, in order, while the toolbar doesn't fit: the Snap caption, the
 // Audio caption, all avatars but one, Toolbar's `tools` (Import and Export
 // first, into More), the review's sending progress (the Share window has it
@@ -132,9 +135,12 @@ export function Toolbar() {
       <ToolbarTimecode />
       <LaunchQuantize />
       {/* A neutral pop-up button as on the Mac: blue is for what is on or selected. Snap is the timeline's. */}
-      {st.view !== "session" && <Select id="snap" className="flex-none" label="Snap value" value={st.snap} onChange={act.setSnap}
+      {st.view !== "session" && <Select id="snap" small className="flex-none" label="Snap value" value={st.snap} onChange={act.setSnap}
         options={app.model.video() ? [...SNAP.slice(0, -1), { id: "frame", label: "Frame" }, SNAP[SNAP.length - 1]] : SNAP}
         prefix={n < SNAP_AT ? <span className="lbl text-text2">Snap</span> : undefined} />}
+      {st.view !== "session" && n < AVATARS_AT && <Select id="nudge" small className="flex-none" label="Nudge amount: what the arrow keys move clips by" value={st.nudge} onChange={act.setNudge}
+        options={app.model.video() ? [...NUDGE, { id: "frame", label: "1 Frame" }] : NUDGE}
+        prefix={n < SNAP_AT ? <span className="lbl text-text2">Nudge</span> : undefined} />}
       <span className="flex-1" />
       <span id="people" className="flex items-center">
         {people.slice(0, shown).map(([k, p], i) => (
