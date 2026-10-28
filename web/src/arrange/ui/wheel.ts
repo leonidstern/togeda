@@ -7,6 +7,24 @@ import { useEffect, useRef } from "react";
 
 const PAUSE_MS = 400;
 
+// One wheel gesture (events less than GAP_MS apart) belongs to where it began.
+// A side-scroll that starts on the panel keeps scrolling when a strip's fader
+// slides under the pointer, instead of moving it (scenario run 2026-10-28: a
+// Session View side-scroll left a -34 dB point on a track).
+const GAP_MS = 250;
+const gesture = { last: 0, start: null as EventTarget | null, sideways: false };
+if (typeof window !== "undefined") {
+  window.addEventListener("wheel", (e) => {
+    const now = performance.now();
+    if (now - gesture.last > GAP_MS) { gesture.start = e.target; gesture.sideways = Math.abs(e.deltaX) > Math.abs(e.deltaY); }
+    gesture.last = now;
+  }, { capture: true, passive: true });
+}
+/** True when this wheel event may turn the control `el`: its gesture began on it and isn't a side-scroll. */
+export function wheelTurns(el: Element, e: WheelEvent): boolean {
+  return !gesture.sideways && gesture.start instanceof Node && el.contains(gesture.start) && Math.abs(e.deltaY) >= Math.abs(e.deltaX);
+}
+
 /**
  * `next(v, notches, fine)` gives the value after a turn of `notches` (a
  * mouse notch is 1, a trackpad moves in fractions; Shift for fine), and
@@ -25,7 +43,7 @@ export function useWheel<T extends HTMLElement>(value: number, next: (v: number,
       const c = cb.current;
       // Shift turns a mouse wheel sideways on most systems.
       const d = e.deltaY || (e.shiftKey ? e.deltaX : 0);
-      if (c.off || !d || (!e.shiftKey && Math.abs(e.deltaX) > Math.abs(e.deltaY))) return;
+      if (c.off || !d || (!e.shiftKey && !wheelTurns(el, e))) return;
       e.preventDefault();
       const notches = e.deltaMode === 0 ? -d / 100 : -Math.sign(d);
       live = c.next(live ?? c.value, notches, e.shiftKey);

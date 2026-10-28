@@ -381,6 +381,90 @@ ok("Option+← goes back", (await page.evaluate(() => __arrange.st.stopTick)) < 
     && pa.some(([t]) => t === 18 * bar), JSON.stringify(pa));
 }
 
+// Names take the keyboard (scenario run 2026-10-28: typed names ran as shortcuts).
+await page.evaluate(() => { __arrange.st.range = null; document.activeElement?.blur(); });
+await page.keyboard.press(`${mod}+Alt+KeyT`);
+await page.keyboard.type("Lead Vox");
+await page.keyboard.press("Enter");
+await sleep(300);
+ok("New Audio Track opens its name for typing", await page.evaluate(() => __arrange.model.tracks().at(-1)?.name === "Lead Vox"),
+  await page.evaluate(() => __arrange.model.tracks().map((t) => t.name).join(", ")));
+const marks0 = await page.evaluate(() => __arrange.model.markers().length);
+await page.keyboard.press("Space");
+await sleep(500);
+await page.keyboard.press("NumpadEnter");
+await sleep(100);
+await page.keyboard.press("Space");
+await sleep(300);
+ok("Keypad Enter while playing adds a section without a name field, and Space still stops",
+  await page.evaluate((n) => __arrange.model.markers().length === n + 1 && !__arrange.engine.playing() && !document.getElementById("inline-edit"), marks0));
+
+// Clip gain on a range inside a clip: points at the range's edges, the clip's own gain unchanged (Pro Tools).
+const gainClip = await page.evaluate(({ t, bar }) => {
+  const m = __arrange.model, c = m.clips().find((x) => x.span.t === t && !x.lane);
+  m.setClip(c.id, { gp: [], gainDb: 0 });
+  __arrange.st.selection = [];
+  __arrange.st.range = { s: c.span.s + bar, e: c.span.s + 2 * bar, tracks: [t] };
+  return c.id;
+}, { t: ids.Keys, bar });
+await page.keyboard.press("Control+Shift+ArrowUp"); // Control on a Mac too (Pro Tools)
+await sleep(300);
+const g = await page.evaluate((id) => { const c = __arrange.model.clips().find((x) => x.id === id); return { gainDb: c.gainDb, gp: c.gp }; }, gainClip);
+ok("clip gain on part of a clip steps the range up 1 dB with points at its edges", g.gainDb === 0 && g.gp.length === 4
+  && g.gp[0][1] === 0 && g.gp[1][1] === 1 && g.gp[2][1] === 1 && g.gp[3][1] === 0, JSON.stringify(g));
+await page.evaluate(() => { __arrange.st.range = null; });
+
+// Clip View Start trims the clip's start, the audio staying put (Leo 2026-10-28: it moved the clip).
+const was0 = await page.evaluate((id) => ({ ...__arrange.model.clips().find((x) => x.id === id).span }), gainClip);
+const spot = await page.evaluate((id) => {
+  const c = __arrange.scene().clips.find((x) => x.clipId === id || x.key === id), r = __arrange.rows()[c.row];
+  return { x: (Math.max(c.s, __arrange.st.scrollTick) - __arrange.st.scrollTick) * __arrange.st.pxPerTick + 40, y: __arrange.rulerH + r.y - __arrange.st.scrollY + r.h / 2 };
+}, gainClip);
+const cv = await page.locator("#canvas").boundingBox();
+await page.mouse.click(cv.x + spot.x, cv.y + spot.y);
+await page.waitForSelector("#clip-start", { timeout: 2000 }).catch(() => {});
+if (!(await page.$("#clip-start"))) { await page.evaluate(() => __arrange.command("detail-view")); await page.waitForSelector("#clip-start", { timeout: 4000 }).catch(() => {}); }
+const startField = await page.$("#clip-start");
+if (startField) {
+  await startField.focus();
+  await startField.fill(String(Math.floor(was0.s / bar) + 2)); // a bar later
+  await startField.press("Enter");
+  await sleep(300);
+}
+const now0 = await page.evaluate((id) => ({ ...__arrange.model.clips().find((x) => x.id === id).span }), gainClip);
+const cut0 = now0.o - was0.o;
+ok("Clip View Start trims the start: the clip starts a bar later and its audio stays where it was",
+  !!startField && now0.s === was0.s + bar && cut0 > 0 && now0.n === was0.n - cut0, JSON.stringify({ was0, now0 }));
+
+// The overview's box keeps its size while it's dragged, wobbling up and down and past the song's end (Leo 2026-10-28).
+const ov = await page.locator("#overview").boundingBox();
+if (ov) {
+  await page.evaluate(() => { __arrange.st.scrollTick = 0; __arrange.st.pxPerTick = 0.05; __arrange.act.invalidate(); });
+  await sleep(300);
+  const span = () => page.evaluate(() => { const c = document.querySelector("#canvas"); return c.clientWidth / __arrange.st.pxPerTick; });
+  const w0 = await span(), x0 = await page.evaluate(() => __arrange.st.scrollTick);
+  const total = await page.evaluate(() => Math.max(__arrange.model.songEndTick() + 4 * __arrange.model.ticksPerBar(), 1));
+  const boxX = ov.x + Math.max(4, (x0 + w0 / 2) / total * ov.width);
+  await page.mouse.move(boxX, ov.y + ov.height / 2);
+  await page.mouse.down();
+  for (let i = 1; i <= 12; i++) await page.mouse.move(boxX + i * 60, ov.y + ov.height / 2 + (i % 2 ? 9 : -9));
+  await page.mouse.up();
+  await sleep(200);
+  const w1 = await span();
+  ok("dragging the overview's box moves it and keeps its size", Math.abs(w1 - w0) / w0 < 0.01, `${Math.round(w0)} -> ${Math.round(w1)} ticks`);
+}
+
+// The info bar shows a time selection as Live's status bar does (Leo 2026-10-28).
+{
+  const t = await page.evaluate(() => __arrange.model.tracks()[0].id);
+  // 18.4.1 to 19.3.2 in 4/4 at 120 BPM: 0.3.1 long, 1.625 s.
+  await page.evaluate((t) => { const b = __arrange.model.ticksPerBar(), q = b / 4; __arrange.st.range = { s: 17 * b + 3 * q, e: 18 * b + 2 * q + q / 4, tracks: [t] }; __arrange.st.selection = []; __arrange.act.invalidate(); }, t);
+  await sleep(300);
+  const text = (await page.textContent("#info-sel").catch(() => "")) ?? "";
+  ok("the info bar shows the time selection's start, end, length and duration", /Time Selection\s*Start: 18\.4\.1\s*End: 19\.3\.2\s*Length: 0\.3\.1\s*\(Duration: 0:01:625\)/.test(text), text);
+  await page.evaluate(() => { __arrange.st.range = null; __arrange.act.invalidate(); });
+}
+
 await browser.close();
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);

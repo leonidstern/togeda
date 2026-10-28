@@ -16,7 +16,10 @@ marker on every bar so a live performance stays on the grid.
   View says so. Press **Warp** on one, or choose **Auto-Warp** in Clip View
   (or right-click its waveform). Togeda finds the tempo and the bars, puts a
   warp marker on every bar, so a band that speeds up or slows down stays on
-  the grid, and moves the clip so its first downbeat sits on a bar line. One
+  the grid, and moves the clip so its first downbeat sits on a bar line. A
+  clip that already starts on a bar with a beat stays where it is, a tempo
+  within 0.2% of the song's is taken as the song's, and a double-time read
+  (180 BPM or more, when half is nearer the song) is halved. One
   **Cmd+Z** undoes it. If the song has no steady beat, Togeda says so and
   Warp comes on at a guessed tempo; set **Seg. BPM** or add markers by hand.
 

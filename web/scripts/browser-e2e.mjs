@@ -131,8 +131,11 @@ await page.mouse.click(canvasBox.x + box.x, canvasBox.y + box.y, { button: "righ
 const [download] = await Promise.all([page.waitForEvent("download", { timeout: 5000 }).catch(() => null), page.click("[role=menuitem]:has-text('Save to Computer')")]);
 const wav = download ? await readFile(await download.path()) : null;
 const frames = await page.evaluate((id) => __arrange.model.clips().find((c) => c.id === id).span.n, bassClip.id);
-ok("Save to Computer saves the clip as a WAV", !!wav && wav.toString("ascii", 8, 12) === "WAVE" && wav.readUInt16LE(34) === 24
-  && wav.readUInt32LE(40) === frames * wav.readUInt16LE(22) * 3, download?.suggestedFilename() ?? "no download");
+// The chunks by name: a BWF time stamp (bext) can come before fmt.
+const chunk = (b, id) => { for (let o = 12; o + 8 <= b.length; o += 8 + b.readUInt32LE(o + 4) + (b.readUInt32LE(o + 4) & 1)) if (b.toString("ascii", o, o + 4) === id) return { at: o + 8, size: b.readUInt32LE(o + 4) }; return null; };
+const fmt = wav && chunk(wav, "fmt "), data = wav && chunk(wav, "data");
+ok("Save to Computer saves the clip as a WAV", !!wav && wav.toString("ascii", 8, 12) === "WAVE" && !!fmt && !!data && wav.readUInt16LE(fmt.at + 14) === 24
+  && data.size === frames * wav.readUInt16LE(fmt.at + 2) * 3, download?.suggestedFilename() ?? "no download");
 
 // 8. Width: drag the right edge; it stays after a reload.
 const edge = await page.locator("#browser [role=separator]").boundingBox();
@@ -145,6 +148,52 @@ await page.reload();
 await until(() => window.__arrange?.status().joined, null, 20000);
 const w2 = await page.evaluate(() => document.querySelector("#browser").getBoundingClientRect().width);
 ok("the panel resizes and keeps its width", Math.abs(w - 340) <= 2 && Math.abs(w2 - w) <= 1, `${w} -> ${w2}`);
+
+// 9. Projects: long names wrap; opening another project brings the panel
+// back as it was (section, scroll, list) before the list is fetched again.
+const LONG = "A really long project name that cannot fit on one line of the panel";
+const fillers = [];
+for (let n = 1; n <= 24; n++) fillers.push((await api("/v1/projects", "POST", { name: `Filler ${String(n).padStart(2, "0")}` })).id);
+await api("/v1/projects", "POST", { name: LONG }); // newest, so on top
+await fetch(`${API}/v1/projects/${fillers[0]}`, { method: "PATCH", headers: { "X-Dev-User": "anna", "Content-Type": "application/json" }, body: JSON.stringify({ trashed: true }) });
+await page.reload();
+await until(() => window.__arrange?.status().joined, null, 20000);
+await page.click("[data-section=projects]");
+await until((t) => [...document.querySelectorAll("#browser [role=option]")].some((e) => e.textContent.includes(t)), LONG);
+const long = await row(LONG).evaluate((e) => { const t = e.querySelector("span span"); return { h: e.offsetHeight, cut: t.scrollWidth > t.clientWidth + 1 }; });
+ok("a long project name wraps instead of being cut off", long.h > 40 && !long.cut, JSON.stringify(long));
+await page.evaluate(() => { const l = document.querySelector("#browser-list"); l.scrollTop = l.scrollHeight; });
+await page.waitForTimeout(300);
+const trash = await page.evaluate(() => ({ row: document.querySelector("[data-item='pt:trash']")?.getAttribute("aria-expanded"), shown: !!document.querySelector("[data-item^='t:']"), hint: document.querySelector("#browser-list").textContent.includes("keeps its place") }));
+await page.click("[data-item='pt:trash'] button");
+const opened = await page.evaluate(() => !!document.querySelector("[data-item^='t:']"));
+await page.click("[data-item='pt:trash'] button");
+ok("Trash is a folder, closed to start, and opens; no hint text under the list", trash.row === "false" && !trash.shown && !trash.hint && opened, JSON.stringify({ ...trash, opened }));
+await page.evaluate(() => { document.querySelector("#browser-list").scrollTop = 180; });
+await page.waitForTimeout(300); // the rows in view draw
+const scrolled = await page.evaluate(() => document.querySelector("#browser-list").scrollTop);
+let slow = true;
+await page.route("**/v1/projects?filter=*", async (r) => { if (slow) await new Promise((f) => setTimeout(f, 3000)); await r.continue(); });
+// A row in the middle of the list, so the click doesn't scroll it.
+const mid = await page.evaluate(() => {
+  const r = document.querySelector("#browser-list").getBoundingClientRect(), c = r.y + r.height / 2;
+  const rows = [...document.querySelectorAll("#browser [role=option]")].filter((e) => /Filler \d+/.test(e.textContent) && !/Open now|Trashed/.test(e.textContent))
+    .map((e) => ({ e, b: e.getBoundingClientRect() })).filter(({ b }) => b.top >= r.top && b.bottom <= r.bottom);
+  rows.sort((a, b) => Math.abs(a.b.top - c) - Math.abs(b.b.top - c));
+  return rows[0].e.textContent.match(/Filler \d+/)[0];
+});
+await row(mid).click();
+await page.waitForURL(`**/p/${fillers[Number(mid.slice(7)) - 1]}**`, { timeout: 15000 });
+await until(() => window.__arrange?.status().joined, null, 20000);
+const back = await page.evaluate((mid) => ({
+  section: document.querySelector("[data-section][aria-current]")?.dataset.section,
+  scroll: document.querySelector("#browser-list").scrollTop,
+  rows: document.querySelectorAll("#browser [role=option]").length,
+  now: [...document.querySelectorAll("#browser [role=option]")].find((e) => e.textContent.includes(mid))?.textContent,
+}), mid);
+ok("opening another project keeps the panel: section, scroll and list", back.section === "projects" && Math.abs(back.scroll - scrolled) <= 2 && back.rows >= 15 && /Open now/.test(back.now ?? ""), JSON.stringify({ scrolled, ...back }));
+slow = false;
+await page.unroute("**/v1/projects?filter=*");
 
 await browser.close();
 console.log(failed ? `${failed} failed` : "all passed");

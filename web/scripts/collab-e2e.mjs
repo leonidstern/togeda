@@ -56,7 +56,7 @@ await A.locator("#browser").getByRole("button", { name: "New Project", exact: tr
 await A.waitForURL((u) => /\/p\/[0-9a-f-]{36}/.test(u.pathname) && !u.pathname.includes(first));
 const project = new URL(A.url()).pathname.split("/")[2];
 ok("New Project opens the arrangement", await joined(A));
-ok("title is the project name", await until(A, () => /^Untitled project( \d+)?$/.test(document.querySelector("#project-name")?.textContent ?? "")));
+ok("title is the project name", await until(A, () => /^Untitled project( \d+)?$/.test(document.querySelector("#project-name")?.textContent ?? "")), await A.evaluate(() => document.querySelector("#project-name")?.textContent + " / " + document.title));
 
 // 2. Share: Ben as commenter, link on for viewers.
 await A.click("#share");

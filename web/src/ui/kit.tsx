@@ -2,7 +2,7 @@
 // segmented controls, fields, avatars and sheets. Behaviour (keyboard,
 // focus, press, dismiss) comes from React Aria Components.
 
-import { useState, type ReactElement, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
 import {
   Button, Checkbox as AriaCheckbox, Dialog, ListBox, ListBoxItem, Modal, ModalOverlay, Popover, Radio as AriaRadio, RadioGroup,
   Select as AriaSelect, SelectValue, ToggleButton,
@@ -140,6 +140,31 @@ export function Tip({ text, children }: { text: string; children: ReactElement }
 /** A menu row's check column: the check by the current choice, else the same room. */
 export const MenuCheck = ({ on, small }: { on?: boolean; small?: boolean }) =>
   <span className={cx(small ? "w-2.5 [&_svg]:size-2.5" : "w-4", "flex-none inline-flex")} aria-hidden="true">{on && <Icon name="check" />}</span>;
+
+/**
+ * A text field that opens for typing keeps the keyboard: it takes focus on
+ * mount and again over the next frames, because a menu or dialog closing
+ * around it puts focus back where it was, and the typed name then ran as
+ * shortcuts (scenario run, 2026-10-28). `early()` is true while that can
+ * happen, so a blur then isn't the user leaving the field.
+ */
+export function useTypingFocus<T extends HTMLElement>() {
+  const ref = useRef<T>(null);
+  const born = useRef(0);
+  useEffect(() => {
+    born.current = performance.now();
+    let n = 0, raf = 0;
+    const hold = () => {
+      const el = ref.current;
+      if (el && document.activeElement !== el) el.focus();
+      if (++n < 4) raf = requestAnimationFrame(hold);
+    };
+    hold();
+    return () => cancelAnimationFrame(raf);
+  }, []);
+  const early = () => performance.now() - born.current < 300;
+  return { ref, early };
+}
 
 /**
  * A name that may wrap onto a second line breaks where a word would: between

@@ -21,6 +21,9 @@ export const C = {
   selected: v("raised", "#222224"),
   bar: v("panel", "#2c2c2e"),
   beat: v("raised", "#222224"),
+  /** The grid on the selected lane, one grey up, so it still shows through the lane's tint (Leo 2026-10-28). */
+  selBar: v("seg", "#3a3a3c"),
+  selBeat: v("side", "#262628"),
   ruler: v("side", "#262628"),
   markers: v("raised", "#222224"),
   section: v("panel", "#2c2c2e"),
