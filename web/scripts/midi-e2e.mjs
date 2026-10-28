@@ -83,11 +83,14 @@ ok("mapping doesn't move the volume", await page.evaluate(([id, v]) => __arrange
 ok("the mapping is listed in full text", (await page.textContent("#midi-mappings")).includes("Drums · Volume"),
   await page.textContent("#midi-mappings"));
 
-// Play, from the panel's "In every project" list, on a button (note C3).
-await page.click("#midi-panel [data-midi=play]");
+// Play, picked on the toolbar like any other control, on a button (note C3).
+await page.click("#play");
+ok("a click on Play picks it, without playing", await page.evaluate(() => __arrange.midi.learning === "play" && !__arrange.engine.playing()));
 await midi([0x90, 60, 127, 0x80, 60, 0]);
 ok("a button maps to Play", await until(() => __arrange.midi.forTarget("play")?.src.kind === "note"));
 ok("the CC 7 row shows its source", (await page.textContent("#midi-mappings")).includes("CC 7 · Ch 1"));
+ok("Play's row says it's in all projects", (await page.textContent("#midi-mappings")).includes("Play · all projects"),
+  await page.textContent("#midi-mappings"));
 if (SHOTS) await page.screenshot({ path: join(SHOTS, "midi-map.png") });
 await page.keyboard.press("Escape");
 ok("Esc leaves MIDI Map mode", await until(() => !document.querySelector("#midi-panel") && !__arrange.midi.mapping));
