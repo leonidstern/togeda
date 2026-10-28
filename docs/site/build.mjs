@@ -105,6 +105,8 @@ pages.forEach((p, n) => {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(p.file === "README.md" ? "Togeda guide" : `${p.title} · Togeda guide`)}</title>
 <base href="/docs/">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500&display=swap">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>

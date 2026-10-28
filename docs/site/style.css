@@ -1,4 +1,6 @@
-/* The Togeda guide at togeda.app/docs. Colours follow the app (web/src/theme.css): dark first, square corners. */
+/* The Togeda guide at togeda.app/docs. Colours follow the app (web/src/theme.css): dark first, square corners.
+   Font: SF Pro on Apple devices, an installed Inter elsewhere, else Inter from Google Fonts
+   (build.mjs links it; browsers only fetch it when nothing before it in the list is there). */
 :root {
   color-scheme: dark;
   --bg: #1e1e1e;
@@ -16,7 +18,7 @@
 html { -webkit-text-size-adjust: 100%; }
 body {
   margin: 0; background: var(--bg); color: var(--text);
-  font: 400 16px/1.6 -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, "Segoe UI", Roboto, sans-serif;
+  font: 400 16px/1.6 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter Variable", Inter, sans-serif;
 }
 a { color: var(--accent); text-decoration: none; }
 a:hover { text-decoration: underline; }
