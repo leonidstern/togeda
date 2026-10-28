@@ -84,7 +84,7 @@ function MasterRow({ r }: { r: Row }) {
   // Laid out as a track's header (Leo 2026-10-28): Mono and Bypass where a track has its number and S, the volume under
   // them; on the left the name with the loudness, then Main's inserts one per line.
   return (
-    <div className={cx(th, "master border-line select-none", st.selectedTrack === "master" ? "selected bg-th-selected" : "bg-th-master")} style={{ top: r.y, height: r.h }}
+    <div className={cx(th, "master border-line select-none", st.selectedTrack === "master" ? "selected bg-th-selected" : "bg-th-main")} style={{ top: r.y, height: r.h }}
       data-track="master" onClick={(e) => { if (!(e.target as HTMLElement).closest("button, input, [role=slider], [data-insert]")) act.selectTrack("master"); }}>
       <div className={strip} style={{ background: "var(--color-text)" }} />
       <div className="body flex-1 min-w-0 pl-2 pr-1 pt-1 pb-0.5 flex flex-col gap-0.5 overflow-hidden">
@@ -272,6 +272,16 @@ function TrackRow({ r, t, grab, dragging }: { r: Row; t: Track; grab: Grab; drag
   const db = st.liveVol.get(t.id) ?? t.volumeDb;
   const pan = st.livePan.get(t.id) ?? t.pan;
   const folded = st.folded.has(t.id);
+  // A long name wraps to two lines (Leo 2026-10-28) and takes room from the inserts under it.
+  const nameRef = useRef<HTMLDivElement>(null);
+  const [nameH, setNameH] = useState(18);
+  useEffect(() => {
+    const el = nameRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setNameH(Math.max(18, Math.round(el.offsetHeight))));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   // The column shape the compact controls take (Session.tsx): its number, or its letter for a return.
   const ti = app.model.tracks().findIndex((x) => x.id === t.id), ri = app.model.returns().findIndex((x) => x.id === t.id);
   const col: Col = { id: t.id, kind: ri >= 0 ? "return" : "audio", name: t.name, color: app.trackColor(t), label: ri >= 0 ? returnLetter(ri) : String(ti + 1), t };
@@ -299,7 +309,7 @@ function TrackRow({ r, t, grab, dragging }: { r: Row; t: Track; grab: Grab; drag
       <div className={strip} style={{ background: app.trackColor(t) }} />
       {/* Left: the name line, then the inserts one per line (Leo 2026-10-28, Pro Tools' Edit window inserts). */}
       <div className="body flex-1 min-w-0 pl-2 pr-1 pt-1 pb-0.5 flex flex-col gap-0.5 overflow-hidden">
-        <div className="h-[18px] flex-none flex items-center gap-1 min-w-0">
+        <div ref={nameRef} className="min-h-[18px] flex-none flex items-center gap-1 min-w-0">
           {t.lanes.length > 0 && (
             <Button className="fold size-4 border-0 p-0 bg-transparent text-text2 grid place-items-center" data-fold={t.id}
               aria-expanded={!folded} aria-label={folded ? "Show takes" : "Hide takes"} onPress={() => act.fold(t.id)}>
@@ -308,7 +318,7 @@ function TrackRow({ r, t, grab, dragging }: { r: Row; t: Track; grab: Grab; drag
           )}
           {renaming
             ? <RenameField name={t.name} onDone={(name) => { setRenaming(false); st.renaming = null; if (name) act.rename(t.id, name); }} />
-            : <span className={cx("name text-[12px] font-medium whitespace-nowrap overflow-hidden text-ellipsis", t.mute && "text-text3")} data-rename={t.id}
+            : <span className={cx("name text-[12px] leading-[14px] font-medium min-w-0 line-clamp-2 [overflow-wrap:anywhere]", t.mute && "text-text3")} data-rename={t.id}
               data-info="Double-click to rename" onDoubleClick={() => { if (canEdit()) setRenaming(true); }}>{t.name}</span>}
           {t.lanes.length > 0 && <span className="chip text-[10px] bg-ctl rounded-[1px] px-1.5 py-px whitespace-nowrap">{t.lanes.length} take{t.lanes.length === 1 ? "" : "s"}</span>}
           <span className="flex-1" />
@@ -317,7 +327,7 @@ function TrackRow({ r, t, grab, dragging }: { r: Row; t: Track; grab: Grab; drag
             <Icon name="arm" />
           </ToggleButton>}
         </div>
-        <Inserts t={t} sel={t.id} lines={insertLines(r.h)} tail={tail} />
+        <Inserts t={t} sel={t.id} lines={insertLines(r.h - (nameH - 18))} tail={tail} />
       </div>
       {/* Right: Live's compact controls in one block, as in the Session mixer: the number turns the track on and off (mute), S solos; volume and pan under them. */}
       <div className="ctl flex-none grid grid-cols-[40px_40px] auto-rows-[18px] gap-x-1 gap-y-0.5 pt-1 pr-1.5 content-start">

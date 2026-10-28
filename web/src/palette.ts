@@ -16,7 +16,7 @@ export const C = {
   arrange: v("arrange", "#1a1a1b"),
   track: v("cv-track", "#1c1c1e"),
   lane: v("cv-lane", "#18181a"),
-  master: v("cv-master", "#161617"),
+  main: v("cv-main", "#161617"),
   drop: v("cv-drop", "#24324a"),
   selected: v("cv-selected", "#232326"),
   bar: v("cv-bar", "#2c2c2e"),
