@@ -19,12 +19,8 @@ track.
 - **Comments**: pinned to a moment and a track, with replies and **Resolve**.
 - **Version History**: versions saved automatically as you work, named
   versions on demand, and **Restore This Version** for everyone.
-- **Roles and links**: invite people as **Can comment** or **Can edit**, or
-  turn on a share link that lets anyone with it view, comment or edit.
-- **Send for review**: a director or client gets their own link to one
-  version, with the picture and the mix, comments pinned to a time, and
-  **Approve** or **Request Changes**. No account needed, and it works on a
-  phone.
+- **Roles and links**: invite people, or turn on a share link, as **Can
+  view**, **Can comment** or **Can edit**.
 
 See [Working together](02-working-together.md).
 
@@ -65,7 +61,7 @@ See [Working to picture](04-picture.md).
 ## In this guide
 
 1. [Getting started](01-getting-started.md): sign in, the demo song, projects, the project window, updates, adding audio, sharing
-2. [Working together](02-working-together.md): live editing, roles, comments, sending for review, versions, Project Audio, Session app jams
+2. [Working together](02-working-together.md): live editing, roles, comments, versions, Project Audio, Session app jams
 3. [Togeda Bridge](03-togeda-bridge.md): install it, pair it, use your plug-ins
 4. [Working to picture](04-picture.md): a video on a picture track, timecode, cut marks, cuts, guide audio, Spot
 5. [Arrangement View](05-arrangement.md): clips, ranges, crossfades, clip gain, tracks, inserts, takes
@@ -78,14 +74,3 @@ See [Working to picture](04-picture.md).
 
 Shortcuts are written for Mac. On Windows, read **Ctrl** for **Cmd** and
 **Alt** for **Option**.
-
-## What you need
-
-- A computer with Chrome or Edge (best), Safari or Firefox. Phones and
-  tablets are not supported yet, except for opening a review link.
-- An audio interface set to 48 kHz: Togeda plays and exports at 48 kHz.
-- For your own plug-ins and MIDI controllers: [Togeda
-  Bridge](03-togeda-bridge.md) on the same computer.
-
-Not in Togeda yet: recording (it is built but hidden for now), MIDI tracks
-and instruments, and video export.
