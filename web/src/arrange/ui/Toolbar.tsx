@@ -1,6 +1,9 @@
-// Top bar (PUX-20): sidebar, title and sync status, transport, loop, the
-// position/tempo/signature display, snap, people, panel toggles, Share,
-// Export and Import. The position text and the playing state are written
+// Top bar (PUX-20) in three parts (Leo 2026-10-28, "playhead controls in
+// center"): the title and Snap/Nudge on the left; the transport, loop and the
+// position/tempo/signature and timecode displays in the exact middle; the
+// frame rate, people and the Comments/History/Share/Export/Import strip on the
+// right. When one side outgrows its half the middle gives way before
+// anything folds. The position text and the playing state are written
 // by the frame loop in main.ts (#position, #play.on), not by React.
 
 import { useLayoutEffect, useRef, useState } from "react";
@@ -17,7 +20,7 @@ import { PPQ } from "../model";
 import { fmtBars, parseBars } from "../values";
 import { RECORDING } from "../features";
 import { LaunchQuantize } from "./Session";
-import { ToolbarTimecode } from "./Picture";
+import { ToolbarFrameRate, ToolbarTimecode } from "./Picture";
 import { REVIEW, reviewTitle } from "../../review/data";
 import type { Collab } from "../collab";
 
@@ -31,6 +34,7 @@ const NUDGE = [["grid", "Grid"], ["16", "1/16"], ["32", "1/32"], ["64", "1/64"],
 // then a narrower position and title. Audio and MIDI Map Mode are in the info
 // bar (Leo 2026-10-28).
 const SNAP_AT = 1, AVATARS_AT = 2, CHIP_AT = 8, LOOP_AT = 9, FOLDS = 10;
+const side = "flex items-center gap-1.5 min-[1360px]:gap-2";
 const segBtn = "w-9 h-seg border-0 rounded-1 text-text flex items-center justify-center";
 
 export function Toolbar() {
@@ -79,7 +83,8 @@ export function Toolbar() {
   const more = tools.filter((t) => folded.has(t.id)).reverse();
   if (REVIEW) return <ReviewBar collab={collab} />;
   return (
-    <header ref={bar} id="toolbar" className="h-toolbar flex-none flex items-center gap-1.5 min-[1360px]:gap-2 px-2 min-[1360px]:px-3 bg-panel border-b border-line shadow-[inset_0_-1px_0_rgba(255,255,255,0.04)]">
+    <header ref={bar} id="toolbar" className="h-toolbar flex-none grid grid-cols-[1fr_auto_1fr] items-center gap-1.5 min-[1360px]:gap-2 px-2 min-[1360px]:px-3 bg-panel border-b border-line shadow-[inset_0_-1px_0_rgba(255,255,255,0.04)]">
+      <div className={side}>
       <Tool dim id="sidebar-toggle" aria-label="Show or Hide Browser" onPress={act.toggleSidebar}>
         <Icon name="sidebar" size={20} />
       </Tool>
@@ -94,6 +99,17 @@ export function Toolbar() {
               onDoubleClick={() => { if (renamable) setNaming(app.projectName()); }}
               className="font-medium line-clamp-2 [overflow-wrap:anywhere]">{app.projectName()}</span>}
       </div>
+      <span className="flex-1" />
+      <LaunchQuantize />
+      {/* A neutral pop-up button as on the Mac: blue is for what is on or selected. Snap is the timeline's. */}
+      {st.view !== "session" && <Select id="snap" small className="flex-none" label="Snap value" value={st.snap} onChange={act.setSnap}
+        options={app.model.video() ? [...SNAP.slice(0, -1), { id: "frame", label: "Frame" }, SNAP[SNAP.length - 1]] : SNAP}
+        prefix={n < SNAP_AT ? <span className="lbl text-text2">Snap</span> : undefined} />}
+      {st.view !== "session" && n < AVATARS_AT && <Select id="nudge" small className="flex-none" label="Nudge amount: what the arrow keys move clips by" value={st.nudge} onChange={act.setNudge}
+        options={app.model.video() ? [...NUDGE, { id: "frame", label: "1 Frame" }] : NUDGE}
+        prefix={n < SNAP_AT ? <span className="lbl text-text2">Nudge</span> : undefined} />}
+      </div>
+      <div className="flex items-center gap-1.5 min-[1360px]:gap-2">
       <Seg role="group" aria-label="Transport">
         <Tip text="Play (Space)"><Button id="play" data-midi="play" aria-label="Play" aria-keyshortcuts="Space" className={cx(segBtn, "[&.on]:bg-sel [&.on]:shadow-seg")} onPress={act.play}>
           <Icon name="play" />
@@ -127,15 +143,9 @@ export function Toolbar() {
         <Sig />
       </div>
       <ToolbarTimecode />
-      <LaunchQuantize />
-      {/* A neutral pop-up button as on the Mac: blue is for what is on or selected. Snap is the timeline's. */}
-      {st.view !== "session" && <Select id="snap" small className="flex-none" label="Snap value" value={st.snap} onChange={act.setSnap}
-        options={app.model.video() ? [...SNAP.slice(0, -1), { id: "frame", label: "Frame" }, SNAP[SNAP.length - 1]] : SNAP}
-        prefix={n < SNAP_AT ? <span className="lbl text-text2">Snap</span> : undefined} />}
-      {st.view !== "session" && n < AVATARS_AT && <Select id="nudge" small className="flex-none" label="Nudge amount: what the arrow keys move clips by" value={st.nudge} onChange={act.setNudge}
-        options={app.model.video() ? [...NUDGE, { id: "frame", label: "1 Frame" }] : NUDGE}
-        prefix={n < SNAP_AT ? <span className="lbl text-text2">Nudge</span> : undefined} />}
-      <span className="flex-1" />
+      </div>
+      <div className={cx(side, "justify-end")}>
+      <ToolbarFrameRate />
       <span id="people" className="flex items-center">
         {people.slice(0, shown).map(([k, p], i) => (
           <Avatar key={k} name={p.user} title={`${p.user}${k === sync.me ? " (you)" : ""}`} color={PEOPLE[p.colorIdx % 12]} ring="var(--color-panel)" className={i ? "-ml-1.5" : ""} />
@@ -167,6 +177,7 @@ export function Toolbar() {
       }}>More</Tool>}
       <input ref={file} id="file" type="file" accept="audio/*,.wav,.aif,.aiff,.flac,.mp3,.ogg,.m4a,.dawproject" multiple hidden
         onChange={(e) => { act.importFiles(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
+      </div>
     </header>
   );
 }

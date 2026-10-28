@@ -40,8 +40,11 @@ Projects**, **Shared with Me** and **Trash**.
 
 ## The project window
 
-- **Toolbar** (top): the project name; transport, tempo, time signature,
-  loop and Snap; who else is here; then one strip of icons: **Comments**
+- **Toolbar** (top), in three parts. On the left, the project name, **Snap**
+  and **Nudge**. In the middle, always in the same place: Play, Stop, the loop
+  fields, the position, tempo and time signature (and the timecode in a film
+  project). On the right, the frame rate (film projects), who else is here,
+  then one strip of icons: **Comments**
   (a speech bubble, with a blue count when there are new ones), **Version
   History** (a clock), **Share** (a person with a plus), **Export** (an arrow
   out of a tray) and **Import** (an arrow into a tray). Point at any of them
