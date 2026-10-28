@@ -12,8 +12,8 @@ browser keeps it (Cmd+H, Cmd+T, Cmd+Shift+N), Togeda uses **Live**'s.
 
 ## Key sets: Pro Tools, Live, Logic, Cubase, Studio One or REAPER
 
-Coming from another DAW? Open the shortcut list (**Cmd+/**, or the keyboard
-button in the toolbar) and pick your DAW next to **Keys**. Togeda remembers the choice in your
+Coming from another DAW? Open the shortcut list (**Cmd+/**) and pick your DAW
+next to **Keys**. Togeda remembers the choice in your
 account, so it follows you to any browser. The tables further down are the
 Pro Tools keys; with Live or Logic keys these change and everything else
 stays the same (Cubase, Studio One and REAPER are listed after this table):
