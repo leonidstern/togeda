@@ -1,6 +1,6 @@
 // The waitlist end to end (services/api/src/waitlist.rs): the signed-out home
 // form, the gate on new projects, "You're on the waitlist", invites letting
-// people in, the admins' Waitlist page, and Leave a Review in the info bar
+// people in, the admins' Waitlist page, and Send Feedback in the info bar
 // (needs the relay on :8080 for the arranger). Starts and kills its own api on
 // :8091 with the waitlist on and anna as admin; the page's own api (the CI
 // one, waitlist off) is swapped for it where a test needs the gate.
@@ -121,29 +121,35 @@ try {
   await W.waitForSelector(`[data-email="typed-${run}@example.com"]`, { state: "detached" });
   ok("Remove after confirming", !(await listed(`typed-${run}@example.com`)));
 
-  // 4. Leave a Review, from the arranger's info bar, read on the Waitlist page.
+  // 4. Send Feedback (the bug in the info bar), read on the Waitlist page; the keyboard opens Keyboard Shortcuts.
   const R = await page("anna", true);
   await R.goto(`${APP}p/${made.body.id}?dev_user=anna`);
   await R.waitForFunction(() => window.__arrange?.status().joined, null, { timeout: 30000 });
   await R.click("#all-projects");
   ok("admins get Waitlist in the Projects section", await R.locator("#open-waitlist").isVisible());
   await R.locator("#browser").getByText("Project Audio", { exact: true }).click();
-  await R.click("#leave-review");
-  await R.click('[data-star="4"]');
-  ok("stars say what they mean", (await R.locator("#review-stars").textContent()) === "4 of 5, Very good");
-  await R.fill("#review-body", "Love how fast the warping is. Export could show how long it has left.");
-  if (SHOTS) await R.locator("#review").screenshot({ path: `${SHOTS}/review.png` });
-  await R.fill("#review-body", `Love how fast the warping is. ${run}`);
-  await R.click("#review [data-send]");
-  await R.waitForSelector("#review [data-done]");
-  ok("review sent", /Thank you/.test(await R.locator("#review-msg").textContent()));
-  ok("empty reviews are refused", (await call("anna", "/v1/reviews", "POST", { body: " " })).status === 400);
-  ok("reviews: admins only", (await call(dora, "/v1/reviews")).status === 403);
+  await R.hover("#send-feedback");
+  ok("the bug names itself in the info bar", /^Send Feedback/.test(await R.locator("#info-text").textContent()));
+  await R.click("#open-shortcuts");
+  ok("the keyboard opens Keyboard Shortcuts", await R.locator("#shortcuts").isVisible());
+  await R.keyboard.press("Escape");
+  await R.locator("#shortcuts").waitFor({ state: "detached" });
+  if (SHOTS) await R.screenshot({ path: `${SHOTS}/infobar.png`, clip: { x: 760, y: 820, width: 680, height: 40 } });
+  await R.click("#send-feedback");
+  ok("Send stays off until there are words", await R.locator("#feedback [data-send]").isDisabled());
+  await R.fill("#feedback-body", "I'd like MIDI tracks, and a way to export only the selected section.");
+  if (SHOTS) await R.locator("#feedback").screenshot({ path: `${SHOTS}/feedback.png` });
+  await R.fill("#feedback-body", `I'd like MIDI tracks. ${run}`);
+  await R.click("#feedback [data-send]");
+  await R.waitForSelector("#feedback [data-done]");
+  ok("feedback sent", /Thank you/.test(await R.locator("#feedback-msg").textContent()));
+  ok("empty feedback is refused", (await call("anna", "/v1/feedback", "POST", { body: " " })).status === 400);
+  ok("feedback: admins only", (await call(dora, "/v1/feedback")).status === 403);
   await W.reload();
-  await W.waitForSelector("#reviews li");
-  const review = W.locator("#reviews li", { hasText: run });
-  ok("Waitlist page shows the review, stars, who and where", /anna.*Waitlist test[\s\S]*4 of 5/.test(await review.textContent()));
-  if (SHOTS) { await review.scrollIntoViewIfNeeded(); await W.screenshot({ path: `${SHOTS}/reviews-admin.png` }); }
+  await W.waitForSelector("#feedback li");
+  const note = W.locator("#feedback li", { hasText: run });
+  ok("Waitlist page shows the feedback, who and where", /anna.*Waitlist test[\s\S]*MIDI tracks/.test(await note.textContent()));
+  if (SHOTS) { await note.scrollIntoViewIfNeeded(); await W.screenshot({ path: `${SHOTS}/feedback-admin.png` }); }
 
   const N = await page(dora, true);
   await N.goto(`${APP}waitlist?dev_user=${dora}`);

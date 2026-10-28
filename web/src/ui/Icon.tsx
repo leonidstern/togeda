@@ -58,6 +58,9 @@ const GLYPHS = {
   info: { body: <><circle cx="6" cy="6" r="5" /><path d="M6 3.5v3M6 8.5v0.2" /></>, c: [6, 6], line: true },
   // Live's hot-swap arrows: swap a plug-in for another
   swap: { body: <path d="M10.5 5A4.6 4.6 0 0 0 2.3 3.6M1.5 7a4.6 4.6 0 0 0 8.2 1.4M2.3 1v2.6h2.6M9.7 11V8.4H7.1" />, c: [6, 6], line: true },
+  // Info bar: Send Feedback and Keyboard Shortcuts (Leo 2026-10-28: icons, no text).
+  bug: { body: <><rect x="5" y="5" width="6" height="9" rx="3" /><path d="M6 5a2 2 0 0 1 4 0M8 8v6M5 8.5H2.5M11 8.5h2.5M5 11.5L3 13M11 11.5l2 1.5M5.5 6.5l-2-1.5M10.5 6.5l2-1.5" /></>, c: [8, 8.5], line: true },
+  keyboard: { body: <><rect x="1.5" y="4" width="13" height="8" rx="1.5" /><path d="M4 6.75h1M7.5 6.75h1M11 6.75h1M4.5 9.5h7" /></>, c: [8, 8], line: true },
   plus: { body: <path d="M8 2v12M2 8h12" />, c: [8, 8], line: true },
 } satisfies Record<string, Glyph>;
 

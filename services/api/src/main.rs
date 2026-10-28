@@ -2,15 +2,15 @@
 //! db/migrations applied at start-up, the audio blob and library endpoints (blobs.rs),
 //! projects, people, share links and versions (projects.rs), Session
 //! rooms connected to a project (apps.rs), plug-in settings in the
-//! bucket (fxstates.rs), the waitlist (waitlist.rs) and beta reviews
-//! (reviews.rs).
+//! bucket (fxstates.rs), the waitlist (waitlist.rs) and beta feedback
+//! (feedback.rs).
 
 mod apps;
 mod blobs;
+mod feedback;
 mod fxstates;
 mod plugins;
 mod projects;
-mod reviews;
 mod waitlist;
 
 use std::sync::Arc;
@@ -188,7 +188,7 @@ async fn main() -> std::io::Result<()> {
         .route("/v1/waitlist", get(waitlist::list).post(waitlist::join))
         .route("/v1/waitlist/let-in", post(waitlist::let_in))
         .route("/v1/waitlist/remove", post(waitlist::remove))
-        .route("/v1/reviews", get(reviews::list).post(reviews::create))
+        .route("/v1/feedback", get(feedback::list).post(feedback::create))
         .route("/v1/projects", get(projects::list).post(projects::create))
         .route(
             "/v1/projects/{id}",

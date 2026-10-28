@@ -1,7 +1,7 @@
 // The waitlist, for admins (Leo 2026-10-28; services/api/src/waitlist.rs):
 // everyone who asked to join, newest first, with Let In and Remove, and a
-// field to let in any email by hand; below, the reviews people sent from the
-// arranger's info bar (services/api/src/reviews.rs). Togeda sends no emails yet, so the page
+// field to let in any email by hand; below, the feedback people sent from
+// the arranger's info bar (services/api/src/feedback.rs). Togeda sends no emails yet, so the page
 // says to write to people yourself. Opened from the Projects section of the
 // arranger's browser panel (Waitlist), or /waitlist.
 
@@ -10,35 +10,32 @@ import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { ago, api, ApiError, signedIn, type Me } from "../account";
 import { Bar, SignIn } from "../home/Home";
-import { meReply, reviewsReply, waitlistReply } from "../replies";
+import { feedbackReply, meReply, waitlistReply } from "../replies";
 import { AskHost, askConfirm } from "../ui/ask";
 import { cx, fieldClass, Push } from "../ui/kit";
 
-type Review = { id: number; at: number; stars: number | null; body: string; name: string; email: string; project: string | null };
+type Note = { id: number; at: number; body: string; name: string; email: string; project: string | null };
 
-function Reviews() {
-  const [reviews, setReviews] = useState<Review[] | null>(null);
+function Feedback() {
+  const [notes, setNotes] = useState<Note[] | null>(null);
   const [problem, setProblem] = useState("");
   useEffect(() => {
-    api("/v1/reviews", { schema: reviewsReply }).then((r) => setReviews(r.reviews), () => setProblem("Can't load the reviews. Check your connection, then reload."));
+    api("/v1/feedback", { schema: feedbackReply }).then((r) => setNotes(r.feedback), () => setProblem("Can't load the feedback. Check your connection, then reload."));
   }, []);
-  const rated = (reviews ?? []).filter((r) => r.stars);
-  const average = rated.length ? (rated.reduce((a, r) => a + (r.stars ?? 0), 0) / rated.length).toFixed(1) : null;
   return (
     <section className="max-w-[640px] mx-auto mt-10 flex flex-col gap-3">
-      <h1 className="m-0 text-[22px] font-medium">Reviews</h1>
-      <p className="m-0 text-text2" id="reviews-summary">
-        {problem || (reviews === null ? "Loading…" : reviews.length === 0 ? "No reviews yet. People send them with Leave a Review at the bottom of a project."
-          : `${reviews.length} ${reviews.length === 1 ? "review" : "reviews"}${average ? `, ${average} of 5 stars on average` : ""}`)}
+      <h1 className="m-0 text-[22px] font-medium">Feedback</h1>
+      <p className="m-0 text-text2" id="feedback-summary">
+        {problem || (notes === null ? "Loading…" : notes.length === 0 ? "No feedback yet. People send it with the bug button at the bottom right of a project."
+          : `${notes.length} from people using Togeda, newest first`)}
       </p>
-      <ul id="reviews" className="m-0 p-0 list-none">
-        {(reviews ?? []).map((r) => (
-          <li key={r.id} className="py-2.5 border-b border-line flex flex-col gap-1" data-review={r.id}>
+      <ul id="feedback" className="m-0 p-0 list-none">
+        {(notes ?? []).map((n) => (
+          <li key={n.id} className="py-2.5 border-b border-line flex flex-col gap-1" data-feedback={n.id}>
             <span className="text-[12px] text-text2 break-all">
-              {r.name || "Someone"}{r.email ? ` (${r.email})` : ""}, {ago(r.at)}{r.project ? `, in “${r.project}”` : ""}
+              {n.name || "Someone"}{n.email ? ` (${n.email})` : ""}, {ago(n.at)}{n.project ? `, in “${n.project}”` : ""}
             </span>
-            {r.stars && <span className="text-yellow" aria-label={`${r.stars} of 5 stars`}>{"★".repeat(r.stars)}<span className="text-text3">{"★".repeat(5 - r.stars)}</span><span className="ml-2 text-text2">{r.stars} of 5</span></span>}
-            {r.body && <p className="m-0 whitespace-pre-wrap break-words">{r.body}</p>}
+            <p className="m-0 whitespace-pre-wrap break-words">{n.body}</p>
           </li>
         ))}
       </ul>
@@ -158,7 +155,7 @@ if (!(await signedIn())) {
     <>
       <Bar me={me} />
       <main className="px-4 pb-12">
-        {me?.admin ? <><Waitlist /><Reviews /></> : (
+        {me?.admin ? <><Waitlist /><Feedback /></> : (
           <p id="not-admin" className="max-w-[420px] mx-auto mt-[10vh] text-center text-text2">
             {me ? "Only Togeda admins can see the waitlist." : "Can't reach Togeda. Check your connection, then reload."}
           </p>

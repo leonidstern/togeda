@@ -2,14 +2,15 @@
 // 2026-10-27): on the left what the pointer is over or the drag in progress,
 // in full words; on the right sync, audio and Togeda Bridge state, then the
 // Arrangement | Session switch (Tab). "?" hides
-// the left side's hover words. Leave a Review (./Review.tsx) during the beta.
+// the left side's hover words. Send Feedback and Keyboard Shortcuts as
+// icons (./Feedback.tsx).
 
 import { useEffect } from "react";
 import { cx } from "../../ui/kit";
 import { useSignal } from "../../ui/store";
 import { domInfo, info } from "../info";
 import { useApp } from "./ctx";
-import { ReviewButton } from "./Review";
+import { FeedbackButton, ShortcutsButton } from "./Feedback";
 import { ViewSwitch } from "./Session";
 
 export function InfoBar() {
@@ -30,10 +31,13 @@ export function InfoBar() {
   return (
     <footer id="info-bar" className="h-6 flex-none flex items-center gap-4 px-3 bg-toolbar shadow-[inset_0_1px_0_var(--color-seg)] text-[11px] text-text2 min-w-0">
       <span id="info-text" className="flex-1 min-w-0 overflow-hidden whitespace-nowrap">{text}</span>
-      <ReviewButton />
       <BridgeState />
       <AudioState />
       <SyncStatus />
+      <span className="flex items-center gap-1">
+        <FeedbackButton />
+        <ShortcutsButton />
+      </span>
       {/* Arrangement | Session at the bottom right, as Bitwig's view switch: the toolbar has no room left at 1280 px. */}
       <ViewSwitch />
     </footer>

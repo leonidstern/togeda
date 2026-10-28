@@ -58,7 +58,8 @@ Me** and **Trash**.
   to resize it.
 - **Info bar** (bottom edge): what the thing under the pointer does, and
   whether your changes are saved. Press **?** to hide or show it.
-  **Leave a Review** is there too: see below.
+  At its right end, the bug button sends us feedback (see below) and the
+  keyboard button opens **Keyboard Shortcuts** (**⌘/**).
 
 Messages appear at the bottom of the window. An error message stays until
 you choose **OK**. Undo and Redo name what they changed, such as "Undo: Bass
@@ -67,14 +68,14 @@ moved".
 Togeda remembers where you were: a reload brings back the same view, zoom and
 scroll.
 
-### Leave a review
+### Send feedback
 
-While Togeda is in beta, **Leave a Review** at the right of the info bar
-tells us what works and what doesn't. Pick 1 to 5 stars, write a few words
-(either one is enough) and choose **Send**. Your name and email go with it,
-so we can write back.
+While Togeda is in beta, the bug button at the right of the info bar opens
+**Send Feedback**. Tell us which features you'd like and what should work
+better, then choose **Send**. Your name and email go with it, so we can
+write back.
 
-![Leave a Review](images/review.png)
+![Send Feedback](images/feedback.png)
 
 ## When Togeda updates
 

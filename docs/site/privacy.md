@@ -28,9 +28,9 @@ When you join the waitlist we keep your email address and when you joined,
 only to let you in later. Signing in before you are let in puts your Google
 email address on the waitlist too.
 
-### Reviews
+### Feedback
 
-When you choose **Leave a Review** we keep your stars and words with your
+When you send feedback from a project we keep what you wrote with your
 account and the project you were in, to improve Togeda.
 
 ### Your projects
@@ -117,7 +117,7 @@ device's IP address.
 - **Invites**: expire after 14 days.
 - **Waitlist**: until you are let in and for as long as you have access, or
   until you ask us to remove you.
-- **Reviews**: until you ask us to delete them, or with your account.
+- **Feedback**: until you ask us to delete it, or with your account.
 - **Server logs**: only as long as needed for security and troubleshooting.
 
 ## Your rights

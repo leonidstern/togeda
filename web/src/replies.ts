@@ -23,9 +23,9 @@ export const waitlistReply = z.object({
   admins: z.array(z.string()),
 });
 
-export const reviewsReply = z.object({
-  reviews: z.array(z.object({
-    id: z.number(), at: z.number(), stars: z.nullable(z.number()), body: z.string(), name: z.string(), email: z.string(), project: z.nullable(z.string()),
+export const feedbackReply = z.object({
+  feedback: z.array(z.object({
+    id: z.number(), at: z.number(), body: z.string(), name: z.string(), email: z.string(), project: z.nullable(z.string()),
   })),
 });
 
