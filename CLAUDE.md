@@ -91,6 +91,9 @@ follow, add one line here in the same PR.
   Share, Export, Import) right. Audio, MIDI Map and the view switch are info
   bar icons. Track headers are tinted with the track color.
 - Zoom speed 1.28x per wheel notch, 1.5x for keys: don't slow it.
+- Main's row (and its automation lanes) stays at the bottom of Arrangement
+  View when the tracks don't all fit; with few tracks it sits under the last
+  one (Leo 2026-10-28).
 
 ## Product decisions already made
 

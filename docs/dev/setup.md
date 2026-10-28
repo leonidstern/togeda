@@ -74,7 +74,8 @@ RELAY_BIN=services/target/debug/relay node web/scripts/main-checks-e2e.mjs http:
 
 # Inserts in the track headers: names one per line, "N more", on/off, the
 # right-click menu, reordering, moving and Option-copying between tracks,
-# Main's inserts (relay on :8089). Optional screenshot folder.
+# Main's inserts, Main staying in view with many tracks (relay on :8089).
+# Optional screenshot folder.
 RELAY_BIN=services/target/debug/relay node web/scripts/inserts-e2e.mjs http://localhost:4173/
 
 # Automation lanes: volume, pan and Main lanes in exports (not in For Mixing

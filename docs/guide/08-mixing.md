@@ -24,7 +24,8 @@ box to type a value.
 
 ## Checking the mix on Main
 
-**Main** is where every track ends up: the last row in Arrangement View and
+**Main** is where every track ends up: the last row in Arrangement View
+(it stays at the bottom of the view when there are more tracks than fit) and
 the last strip in Session View. Its header is laid out like a track's: Mono
 and Bypass on the right with the volume under them, and Main's plug-ins under
 its name. Next to its volume:

@@ -19,7 +19,7 @@ import { C, PEOPLE, TRACK } from "../palette";
 import { signal } from "../ui/store";
 import { mountCollab, type Collab } from "./collab";
 import { SIZE } from "../ui/sizes";
-import { ArrangeCanvas, RULER_H, type DrawClip, type Hit, type Row, type Scene, type View } from "./canvas";
+import { ArrangeCanvas, contentY, RULER_H, rowTop, type DrawClip, type Hit, type Pin, type Row, type Scene, type View } from "./canvas";
 import { Overview, type OverviewData } from "./overview";
 import { Engine, dbToGain, type LocalPlayState } from "./engine";
 import { render as renderExport, sweepExportFiles, type ExportContext, type ExportOptions, type ExportPicture } from "./export";
@@ -758,7 +758,18 @@ function fmtLen(t: number): string {
   return `${Math.floor(t / tpb)}.${Math.floor((t % tpb) / beatT)}.${Math.floor((t % beatT) / (beatT / 4))}`;
 }
 
-const view = (): View => ({ pxPerTick: st.pxPerTick, scrollTick: st.scrollTick, scrollY: st.scrollY, width: size.w, height: size.h });
+const view = (): View => ({ pxPerTick: st.pxPerTick, scrollTick: st.scrollTick, scrollY: st.scrollY, width: size.w, height: size.h, pin: pinOf() });
+/** Main and its lanes: where they start and how tall they are together. */
+function mainBlock(): { y: number; h: number } | null {
+  const i = rows.findIndex((r) => r.kind === "master"), last = rows.at(-1);
+  return i < 0 || !last ? null : { y: rows[i].y, h: last.y + last.h - rows[i].y };
+}
+/** With more tracks than fit, Main stays at the bottom of the view and the tracks scroll behind it (Leo 2026-10-28). */
+function pinOf(): Pin | undefined {
+  const b = mainBlock();
+  const shift = b ? Math.min(0, st.scrollY + size.h - RULER_H - b.h - b.y) : 0;
+  return b && shift < 0 ? { y: b.y, shift } : undefined;
+}
 
 // ---------- Helpers for the panels ----------
 
@@ -868,6 +879,9 @@ function frame() {
   $("#play").classList.toggle("on", playing);
   updateMeters();
   $("#header-rows").style.transform = `translateY(${-st.scrollY}px)`;
+  const pin = pinOf(), hr = $("#header-rows"); // Main's headers follow its rows (Headers.tsx)
+  hr.style.setProperty("--pin", `${pin?.shift ?? 0}px`);
+  hr.style.setProperty("--pin-line", pin ? "var(--color-ink)" : "transparent");
   if (playing || drag) invalidate(false);
   else if (metersActive && !meterLoop) { meterLoop = true; requestAnimationFrame(meterFrame); }
 }
@@ -877,7 +891,7 @@ function placeMark() {
   const el = $("#insert-mark");
   const r = mark && st.view !== "session" ? rows.find((x) => x.key === mark!.row) : null;
   const x = r ? Math.round((mark!.tick - st.scrollTick) * st.pxPerTick) : -1;
-  const top = r ? Math.max(RULER_H, RULER_H + r.y - st.scrollY) : 0, bottom = r ? Math.min(size.h, RULER_H + r.y + r.h - 1 - st.scrollY) : 0;
+  const t = r ? rowTop(view(), r) : 0, top = r ? Math.max(RULER_H, t) : 0, bottom = r ? Math.min(size.h, t + r.h - 1) : 0;
   const show = !!r && x >= 0 && x < size.w && bottom > top;
   el.hidden = !show;
   // On a lit clip (light blue) the line is dark, as the grid lines there are.
@@ -1573,7 +1587,7 @@ const LOOP_CURSOR = svgCursor("<g fill='none' stroke-linecap='round'><path d='M1
 /** The track whose bottom edge is under the pointer, as in Live the line between tracks resizes the one above. */
 function heightEdge(y: number): Row | null {
   if (y < RULER_H) return null;
-  const cy = y - RULER_H + st.scrollY;
+  const cy = contentY(view(), y);
   return rows.find((r) => r.kind === "track" && Math.abs(cy - (r.y + r.h)) <= 3) ?? null;
 }
 /** Which loop edge is under the pointer in the bar strip, if any. */
@@ -1739,7 +1753,7 @@ const rangeClips = (r: NonNullable<LocalState["range"]>) =>
 function rangeDrag(d: Extract<NonNullable<typeof drag>, { kind: "range" }>, x: number, y: number, tick: number) {
   if (!d.moved && Math.abs(x - d.x0) < 4 && Math.abs(y - d.y0) < 4) return;
   d.moved = true;
-  const cy = y - RULER_H + st.scrollY;
+  const cy = contentY(view(), y);
   let ri = rows.findIndex((r) => cy >= r.y && cy < r.y + r.h);
   if (ri < 0) ri = cy < 0 ? 0 : rows.length - 1;
   const tracks = tracksBetween(d.row0 < 0 ? ri : d.row0, ri);
@@ -2481,7 +2495,8 @@ function splitKeep(ids: string[], tick: number) {
 function reveal(trackId: string, tick: number | null) {
   scene = buildScene(); // rows for tracks that just came in
   const r = rows.find((x) => x.key === trackId);
-  const h = size.h - RULER_H;
+  const b = mainBlock(), over = b && b.y + b.h > size.h - RULER_H;
+  const h = size.h - RULER_H - (over && r?.kind !== "master" ? b.h : 0); // not behind Main
   if (r && r.y < st.scrollY) scrollYTo(r.y);
   else if (r && r.y + r.h > st.scrollY + h) scrollYTo(r.y + r.h - h);
   const w = size.w / st.pxPerTick;
@@ -2557,7 +2572,7 @@ function renameClip(id: string) {
   const r = c && rows[c.row];
   if (!c || !r || !canEdit()) return;
   const x0 = Math.max(0, (c.s - st.scrollTick) * st.pxPerTick), x1 = Math.min(size.w, (c.e - st.scrollTick) * st.pxPerTick);
-  editInPlace({ key: `clip:${id}`, x: x0, y: RULER_H + r.y - st.scrollY, w: Math.max(140, Math.min(260, x1 - x0)), h: 16, value: c.name,
+  editInPlace({ key: `clip:${id}`, x: x0, y: rowTop(view(), r), w: Math.max(140, Math.min(260, x1 - x0)), h: 16, value: c.name,
     commit: (name) => model.setClip(id, { name }) });
 }
 function editInPlace(e: NonNullable<LocalState["inlineEdit"]>) { closeMenu(); st.inlineEdit = e; ui.bump(); }
@@ -3286,7 +3301,7 @@ addEventListener("keydown", (ev) => {
   if (clip) {
     const r = rows[clip.row], v = view();
     const x = Math.max(0, Math.min(cv.width - 40, (clip.s - v.scrollTick) * v.pxPerTick + 12));
-    const y = Math.max(RULER_H, Math.min(cv.height - 20, RULER_H + r.y - v.scrollY + 18));
+    const y = Math.max(RULER_H, Math.min(cv.height - 20, rowTop(v, r) + 18));
     openMenu(cv.left + x, cv.top + y, canvasMenu({ area: "lane", tick: clip.s, row: clip.row, clip, part: "body" }), true);
     return;
   }
