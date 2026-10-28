@@ -128,6 +128,14 @@ export type Clip = {
   warp: Warp | null; wb: number | null; wm: WarpMarker[];
   /** Clip gain line points, by source frame (GainPt). Empty: a flat line at gainDb. */
   gp: GainPt[];
+  /**
+   * A crossfade with the clip that ends where this one starts (Pro Tools'
+   * crossfades, Leo 2026-10-28): it starts `xf` source frames before the edit,
+   * which this clip plays from its earlier audio, and runs to the end of its
+   * fade-in; that clip plays on under it to there. Both fades are equal power.
+   * Null: an ordinary fade-in.
+   */
+  xf: number | null;
 };
 /**
  * A point on a clip's gain line, one atomic value `gp` per clip: the source
@@ -420,6 +428,7 @@ export class Model {
         ct: peer.or(peer.num, c.get("ct"), 0), lane: peer.or(peer.str, c.get("lane"), null),
         warp: readWarp(c.get("warp")), wb: peer.or(peer.bpm, c.get("wb"), null), wm: markersOf(c),
         gp: [...peer.or(peer.gainPts, c.get("gp"), [])].sort((a, b) => a[0] - b[0]),
+        xf: peer.or(peer.frames, c.get("xf"), null),
       });
     }
     // CD-28: creation order, then id.
@@ -1020,6 +1029,7 @@ export class Model {
     m.set("gainDb", src.gainDb);
     if (src.gp.length) m.set("gp", src.gp);
     if (src.fades) m.set("fades", src.fades);
+    if (src.fades && src.xf !== null) m.set("xf", src.xf);
     if (src.warp) m.set("warp", warpValue(src.warp));
     if (src.wb) m.set("wb", src.wb);
     for (const w of src.wm) m.set(`wm:${w.f}`, w.b);
@@ -1105,12 +1115,14 @@ export class Model {
 
   /** Trims, splits or removes clips in the same lane under clip `id`. */
   private clearUnder(id: string, keep: string[]) {
-    const all = this.clips();
-    const top = all.find((c) => c.id === id);
-    if (!top) return;
-    const s0 = top.span.s, s1 = top.span.s + this.lengthTicks(top);
-    for (const c of all) {
-      if (keep.includes(c.id) || c.span.t !== top.span.t || c.lane !== top.lane) continue;
+    const top = this.clips().find((c) => c.id === id);
+    if (top) this.clearSpan(top.span.t, top.lane, top.span.s, top.span.s + this.lengthTicks(top), keep);
+  }
+
+  /** Trims, splits or removes the clips in one lane of a track between ticks s0 and s1. */
+  private clearSpan(track: string, lane: string | null, s0: number, s1: number, keep: string[] = []) {
+    for (const c of this.clips()) {
+      if (keep.includes(c.id) || c.span.t !== track || c.lane !== lane) continue;
       const c0 = c.span.s, c1 = c.span.s + this.lengthTicks(c);
       if (c1 <= s0 || c0 >= s1) continue;
       const m = this.clip(c.id)!;
@@ -1179,6 +1191,169 @@ export class Model {
     for (const id of placed) this.clearUnder(id, placed);
     this.doc.commit();
     return placed;
+  }
+
+  /**
+   * The audio of my clips (not take lanes) on `tracks` between ticks s and e,
+   * as clips cut to fit (Pro Tools' range selection): for Copy and Duplicate.
+   * A cut side has no fade; gain line, warp and gain stay.
+   */
+  rangePieces(tracks: string[], s: number, e: number): Clip[] {
+    const out: Clip[] = [];
+    for (const c of this.clips()) {
+      if (c.lane || !tracks.includes(c.span.t)) continue;
+      const c0 = c.span.s, c1 = c0 + this.lengthTicks(c), a = Math.max(s, c0), b = Math.min(e, c1);
+      if (b <= a) continue;
+      const off = a > c0 ? this.ticksToSrc(c, a - c0) : 0, end = b < c1 ? this.ticksToSrc(c, b - c0) : c.span.n;
+      const n = end - off;
+      if (n <= 0) continue;
+      const fades: Fades | null = c.fades && (a === c0 || b === c1)
+        ? [a === c0 ? Math.min(c.fades[0], n) : 0, b === c1 ? Math.min(c.fades[1], n) : 0, c.fades[2], c.fades[3]] : null;
+      out.push({ ...c, span: { ...c.span, s: a, o: c.span.o + off, n }, fades, xf: a === c0 ? c.xf : null });
+    }
+    return out;
+  }
+
+  /** Removes the audio on `tracks` between ticks s and e, splitting clips at the edges (Delete on a range). */
+  clearRange(tracks: string[], s: number, e: number, commit = true) {
+    for (const t of tracks) this.clearSpan(t, null, s, e);
+    if (commit) this.doc.commit();
+  }
+
+  /**
+   * Live's Delete Time: takes ticks [s, e) out of the whole song. Audio in it
+   * goes from every track and take lane, and clips, automation points and
+   * sections after it move up. One undo step.
+   */
+  deleteTime(s: number, e: number) {
+    const len = Math.round(e - s);
+    if (len <= 0) return;
+    const lanes = new Map<string, [string, string | null]>();
+    for (const c of this.clips()) lanes.set(`${c.span.t}/${c.lane}`, [c.span.t, c.lane]);
+    for (const [t, lane] of lanes.values()) this.clearSpan(t, lane, s, e);
+    for (const c of this.clips()) if (c.span.s >= e) this.clip(c.id)?.set("span", { ...c.span, s: c.span.s - len });
+    const pts = this.doc.getMap("autoPts");
+    for (const id of pts.keys()) {
+      const p = peer.valid(peer.autoPt, pts.get(id), `automation point ${id}`);
+      if (!p || p[1] < s) continue;
+      if (p[1] < e) pts.delete(id);
+      else pts.set(id, [p[0], p[1] - len, p[2], p[3] ?? 0]);
+    }
+    // A section that started inside the time now starts where it was cut (one per place).
+    let atCut = this.markers().some((m) => m.tick === s);
+    for (const m of this.markers()) {
+      if (m.tick >= e) this.moveMarker(m, m.tick - len);
+      else if (m.tick > s) { if (atCut) this.markerMap.delete(m.id); else { this.moveMarker(m, s); atCut = true; } }
+    }
+    this.doc.commit();
+  }
+
+  /**
+   * Live's Insert Silence: `len` ticks of nothing at tick s in the whole
+   * song. Clips across s are split; clips, automation points and sections
+   * from s on move later. One undo step.
+   */
+  insertTime(s: number, len: number) {
+    len = Math.round(len);
+    if (len <= 0) return;
+    for (const c of this.clips()) {
+      const c0 = c.span.s, c1 = c0 + this.lengthTicks(c);
+      if (c0 >= s) { this.clip(c.id)?.set("span", { ...c.span, s: c0 + len }); continue; }
+      if (c1 <= s) continue;
+      const head = this.ticksToSrc(c, s - c0);
+      this.clip(c.id)!.set("span", { ...c.span, n: head });
+      const right = this.addClip({ track: c.span.t, tick: s + len, blob: c.blob, frames: c.span.n - head, name: c.name,
+        offset: c.span.o + head, lane: c.lane, ch: c.ch }, false);
+      this.copySound(right, { ...c, fades: null });
+    }
+    const pts = this.doc.getMap("autoPts");
+    for (const id of pts.keys()) {
+      const p = peer.valid(peer.autoPt, pts.get(id), `automation point ${id}`);
+      if (p && p[1] >= s) pts.set(id, [p[0], p[1] + len, p[2], p[3] ?? 0]);
+    }
+    for (const m of this.markers()) if (m.tick >= s) this.moveMarker(m, m.tick + len);
+    this.doc.commit();
+  }
+
+  private moveMarker(m: Marker, tick: number) {
+    const v = this.markerMap.get(m.id);
+    if (v instanceof LoroMap) v.set("tick", Math.round(tick));
+    else this.putMarker(m.id, Math.round(tick), m.name);
+  }
+
+  /**
+   * Where clips meet with a crossfade (Clip.xf), in ticks from its start to
+   * its end, as the engine plays it (engine.ts): each part reaches only as
+   * far as the audio does. `after(c)`: source frames of audio after c's end.
+   * `lin`: a cut in one recording, crossfaded with equal gain (the same sound
+   * on both sides would add up louder with equal power).
+   */
+  crossfades(clips: Clip[], after: (c: Clip) => number): { a: Clip; b: Clip; s: number; e: number; lin: boolean }[] {
+    const ends = new Map<string, Clip>();
+    for (const c of clips) if (!c.lane) ends.set(`${c.span.t}:${Math.round(c.span.s + this.lengthTicks(c))}`, c);
+    const out: { a: Clip; b: Clip; s: number; e: number; lin: boolean }[] = [];
+    for (const b of clips) {
+      if (b.lane || b.xf === null || !b.fades) continue;
+      const at = Math.round(b.span.s), key = (d: number) => ends.get(`${b.span.t}:${at + d}`);
+      const a = key(0) ?? key(-1) ?? key(1);
+      if (!a || a === b) continue;
+      const xf = Math.min(b.xf, b.span.o), af = after(a);
+      const pre = Math.min(this.srcToTicks(b, xf, b.span.o - xf), this.lengthTicks(a));
+      const post = Math.min(this.srcToTicks(b, b.fades[0]), this.lengthTicks(b),
+        Number.isFinite(af) ? this.srcToTicks(a, Math.max(0, af), a.span.o + a.span.n) : Infinity);
+      const lin = a.blob === b.blob && a.ch === b.ch && Math.abs(a.span.o + a.span.n - b.span.o) <= 2 && !isWarped(a) && !isWarped(b);
+      if (pre + post > 0) out.push({ a, b, s: b.span.s - pre, e: b.span.s + post, lin });
+    }
+    return out;
+  }
+
+  /** Fades and crossfades (Clip.xf) on several clips, one undo step. */
+  setFades(edits: { id: string; fades: Fades; xf: number | null }[]) {
+    for (const e of edits) {
+      const m = this.clip(e.id);
+      if (!m) continue;
+      m.set("fades", e.fades);
+      if (e.xf === null) m.delete("xf"); else m.set("xf", Math.max(0, Math.round(e.xf)));
+    }
+    if (edits.length) this.doc.commit();
+  }
+
+  /**
+   * Pro Tools' Heal Separation: joins clips that are pieces of the same
+   * recording lying end to end (same file, the second starting where the
+   * first stops, same gain and warp). Returns the clips left.
+   */
+  heal(ids: string[]): string[] {
+    const sel = this.clips().filter((c) => ids.includes(c.id)).sort((a, b) => (a.span.t + (a.lane ?? "")).localeCompare(b.span.t + (b.lane ?? "")) || a.span.s - b.span.s);
+    const out: string[] = [];
+    let joined = 0;
+    for (let i = 0; i < sel.length; i++) {
+      const a = sel[i];
+      out.push(a.id);
+      while (i + 1 < sel.length) {
+        const b = sel[i + 1];
+        const end = a.span.s + this.lengthTicks(a);
+        const fits = b.span.t === a.span.t && b.lane === a.lane && b.blob === a.blob && b.ch === a.ch && b.gainDb === a.gainDb
+          && JSON.stringify(b.warp) === JSON.stringify(a.warp) && b.wb === a.wb
+          && Math.abs(b.span.s - end) <= 1 && Math.abs(b.span.o - (a.span.o + a.span.n)) <= 1;
+        if (!fits) break;
+        const m = this.clip(a.id)!;
+        a.span = { ...a.span, n: b.span.o + b.span.n - a.span.o };
+        m.set("span", a.span);
+        const gp = [...a.gp, ...b.gp].sort((x, y) => x[0] - y[0]);
+        if (gp.length) { a.gp = gp; m.set("gp", gp); }
+        if (a.fades || b.fades) {
+          a.fades = [a.fades?.[0] ?? 0, b.fades?.[1] ?? 0, a.fades?.[2] ?? "lin", b.fades?.[3] ?? "lin"];
+          m.set("fades", a.fades);
+        }
+        for (const w of b.wm) m.set(`wm:${w.f}`, w.b);
+        this.clip(b.id)?.set("deleted", { by: this.user, at: Date.now() });
+        joined++;
+        i++;
+      }
+    }
+    if (joined) this.doc.commit();
+    return joined ? out : [];
   }
 
   softDelete(ids: string[]) {

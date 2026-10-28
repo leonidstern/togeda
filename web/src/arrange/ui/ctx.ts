@@ -35,6 +35,8 @@ export type Presence = {
 /** Local state (PUX 1.1: never shared). */
 export type LocalState = {
   selection: string[];                       // clip ids, or comp piece keys
+  /** A range of time on some tracks (Pro Tools' Selector): ticks [s, e), track ids top to bottom. */
+  range: { s: number; e: number; tracks: string[] } | null;
   selectedTrack: string | null;
   armed: string | null;                      // track that records (one at a time in the MVP)
   solo: Set<string>;

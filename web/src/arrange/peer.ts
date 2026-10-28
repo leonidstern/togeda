@@ -14,6 +14,8 @@ export const span = z.object({
 });
 const shape = z.union([z.enum(["lin", "eqp"]), z.number().check(z.gte(-1), z.lte(1))]);
 export const fades = z.tuple([z.number().check(z.gte(0)), z.number().check(z.gte(0)), shape, shape]);
+/** A count of frames, as a clip's crossfade `xf`. */
+export const frames = z.number().check(z.gte(0));
 export const lane = z.object({ name: z.string(), by: z.string(), src: z.string(), n: finite });
 /** A send to a return: [dB, pre-fader]. */
 export const send = z.tuple([finite, z.optional(z.unknown())]);

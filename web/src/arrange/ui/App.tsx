@@ -33,7 +33,6 @@ export function App({ ctx, project }: { ctx: Ctx; project: string }) {
           <Headers />
           <div id="timeline" className="flex-1 min-w-0 relative overflow-hidden">
             <canvas id="canvas" className="block absolute left-0 top-0 touch-none" />
-            <div id="marquee" hidden className="absolute pointer-events-none rounded-[2px] border border-accent bg-accent/15" />
             <InlineEdit />
             <Pins />
             <Loading />

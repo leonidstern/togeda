@@ -247,10 +247,15 @@ jobs:
           DATABASE_URL=postgres://postgres:postgres@localhost:5432/postgres \
           node scripts/automation-e2e.mjs http://localhost:4173/
           # Picture track: Add Video, cut marks, picture in sync, Spot, a second person links
-          # their copy; starts and kills its own relay on :8100.
+          # their copy; starts and kills its own relay on :8103.
           RELAY_BIN=../services/target/debug/relay \
           DATABASE_URL=postgres://postgres:postgres@localhost:5432/postgres \
           node scripts/picture-e2e.mjs http://localhost:4173/
+          # Range selection: Smart Tool halves, Delete, Copy/Paste, Duplicate, Split and Heal on a range,
+          # next hit; starts and kills its own relay on :8100.
+          RELAY_BIN=../services/target/debug/relay \
+          DATABASE_URL=postgres://postgres:postgres@localhost:5432/postgres \
+          node scripts/range-e2e.mjs http://localhost:4173/
           # A jam from the Session app: connect, upload with the app token, import; starts and kills
           # its own media-jobs and edge.
           MEDIA_JOBS_BIN=../services/target/debug/media-jobs DAW_MEDIA=../build/daw-media \

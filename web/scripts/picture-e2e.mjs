@@ -19,7 +19,7 @@ import { chromium } from "playwright";
 const APP = process.argv[2];
 const SHOTS = process.argv[3];
 if (!APP || !process.env.RELAY_BIN) throw new Error("usage: RELAY_BIN=... picture-e2e.mjs <app url> [shots dir]");
-const PORT = process.env.RELAY_PORT ?? "8100";
+const PORT = process.env.RELAY_PORT ?? "8103";
 const RELAY_URL = `ws://localhost:${PORT}/v1`;
 const VIDEO = fileURLToPath(new URL("./fixtures/picture.mp4", import.meta.url));
 // The same file under the project's name, and a different one.

@@ -3,7 +3,7 @@
 // engine/src/arrange_main.cpp, which plays it on the Audio Worklet thread.
 // Transport and loop are local commands (ENG-117). No audio in JS.
 
-import { DEFAULT_FADE_FRAMES, isWarped, Model, sendKey, shapeCode, type AutoTarget, type Fades, type Track } from "./model";
+import { DEFAULT_FADE_FRAMES, isWarped, Model, sendKey, shapeCode, type AutoTarget, type Clip, type Fades, type Track } from "./model";
 import { dbToPos } from "./values";
 import { Media } from "./media";
 import { Warps, type LiveWarp } from "./warp";
@@ -66,6 +66,7 @@ export type DawArrange = {
   _daw_loudness(out: number, reset: number): void;
   _daw_set_mono(on: number): void;
   _daw_project_clip_env(env: number): void;
+  _daw_project_clip_xfade(edges: number): void;
   _daw_stream_set(slot: number, source: number, channel: number, map: number, points: number, transpose: number,
     formants: number, core: number, spans: number, count: number, ready: number): void;
   _daw_stream_clear(slot: number): void;
@@ -444,6 +445,11 @@ export class Engine {
     };
     const cuts = local.launch?.cuts;
     const envs = new Map<string, number>();
+    // Clips are gathered first, so a crossfade can reach into both of its clips.
+    type Part = { ti: number; a: number; len: number; src: number; fo: number; c: Clip; f: Fades; d: [number, number];
+      x: number; env: (() => number) | null; st: LiveStream | null; ro: number;
+      head: boolean; tail: boolean; pre: number; after: number };
+    const pieces: Part[] = [];
     const push = (ti: number, c: (typeof clips)[number], s: number, e: number) => {
       const start = model.ticksToFrames(s);
       const w = isWarped(c) ? this.warps.play(media, c, bpm, live ? (k) => this.source(media, k) >= 0 : undefined) : null;
@@ -474,17 +480,16 @@ export class Engine {
         return i;
       };
       // Frames a launched Session clip takes over are left out, with declicks on the new edges.
+      const keyFrames = (key && media.get(key)?.frames) || Infinity;
       for (const [a, b] of uncut(start, length, cuts?.get(c.span.t))) {
         const ro = r0 + (a - start), fo = f0 + (a - start), d = declick(key, fo, b - a);
         const head = a === start && c.fades, tail = b === start + length && c.fades;
         const f: Fades = [head ? fin : d[0], tail ? fout : d[1], head ? c.fades![2] : "lin", tail ? c.fades![3] : "lin"];
-        m._daw_project_clip(ti, a, b - a, this.source(media, key), fo, c.ch ?? -1,
-          dbToGain(c.gainDb), f[0], f[1], shapeCode(f[2]), shapeCode(f[3]), c.ct);
-        if (c.gp.length) m._daw_project_clip_env(env());
-        if (st) {
-          m._daw_project_clip_stream(st.slot, ro);
-          st.spans.push(a, b - a, ro);
-        }
+        // A crossfade's part before the edit, as far as the audio reaches back.
+        const whole = a === start && s === c.span.s;
+        const pre = whole && c.xf !== null && !st ? Math.min(fo, Math.round(at(o) - at(Math.max(0, o - c.xf)))) : 0;
+        pieces.push({ ti, a, len: b - a, src: this.source(media, key), fo, c, f, d, x: 0, env: c.gp.length ? env : null, st, ro,
+          head: whole, tail: b === start + length && e === c.span.s + model.lengthTicks(c) && !st, pre, after: keyFrames - (fo + b - a) });
       }
     };
     for (const c of clips) {
@@ -495,6 +500,39 @@ export class Engine {
     for (const t of tracks) {
       const audition = local.audition?.track === t.id ? local.audition.lane : null;
       for (const p of model.compPieces(t, clips, audition)) push(this.trackIndex.get(t.id)!, p.clip, p.s, p.e);
+    }
+    // Crossfades (model.ts Clip.xf): the clip after the edit starts early by
+    // the part before it and fades in over the whole crossfade; the clip
+    // before plays on to the end of it, fading out. Each reaches only as far
+    // as its audio does.
+    const ends = new Map<string, Part>();
+    for (const p of pieces) if (p.tail) ends.set(`${p.ti}:${p.a + p.len}`, p);
+    for (const b of pieces) {
+      if (!b.head || b.c.xf === null) continue;
+      // Split pieces can be a frame apart once ticks are rounded to frames.
+      const near = (d: number) => ends.get(`${b.ti}:${b.a + d}`);
+      const a = near(0) ?? near(-1) ?? near(1) ?? near(-2) ?? near(2);
+      const pre = a && a !== b ? Math.min(b.pre, a.len) : 0;
+      const post = a && a !== b ? Math.min(b.c.fades ? b.f[0] : 0, a.after, b.len) : 0;
+      if (!a || pre + post <= 0) {
+        b.f[0] = Math.max(b.f[0], b.d[0]); // no clip to cross into: declick as any edit
+        continue;
+      }
+      // Equal power, but equal gain across a cut in one recording, where both sides are the same sound and would add up louder.
+      const shape = a.c.blob === b.c.blob && a.c.ch === b.c.ch && Math.abs(a.fo + a.len - b.fo) <= 2 ? "lin" : "eqp";
+      b.a -= pre; b.len += pre; b.fo -= pre;
+      b.f[0] = pre + post; b.f[2] = shape; b.x |= 1;
+      a.len += post; a.f[1] = pre + post; a.f[3] = shape; a.x |= 2;
+    }
+    for (const p of pieces) {
+      m._daw_project_clip(p.ti, p.a, p.len, p.src, p.fo, p.c.ch ?? -1,
+        dbToGain(p.c.gainDb), p.f[0], p.f[1], shapeCode(p.f[2]), shapeCode(p.f[3]), p.c.ct);
+      if (p.env) m._daw_project_clip_env(p.env());
+      if (p.x) m._daw_project_clip_xfade(p.x);
+      if (p.st) {
+        m._daw_project_clip_stream(p.st.slot, p.ro);
+        p.st.spans.push(p.a, p.len, p.ro);
+      }
     }
     for (const p of local.launch?.pieces ?? []) {
       const ti = this.trackIndex.get(p.track);

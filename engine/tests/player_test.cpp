@@ -143,6 +143,31 @@ int main() {
         out = render(s, 0, 1024);
         check(out[100] == 2.0f && out[300] == 1.0f && out[700] == 2.0f, "re-ordered overlap");
     }
+    {  // Crossfades: over the crossfade edges both clips play, equal power.
+        std::vector<float> ones(2000, 1.0f), twos(2000, 2.0f);
+        daw::Snapshot s;
+        s.tracks.push_back({});
+        s.sources = {{ones.data(), 2000, 1}, {twos.data(), 2000, 1}};
+        // A to 600 under B from 400: the crossfade is 400..600.
+        s.clips.push_back({.track = 0, .start = 0, .length = 600, .source = 0, .fadeOut = 200,
+                           .outShape = daw::FadeShape::EqualPower, .order = 1, .xfadeOut = true});
+        s.clips.push_back({.track = 0, .start = 400, .length = 600, .source = 1, .offset = 400, .fadeIn = 200,
+                           .inShape = daw::FadeShape::EqualPower, .order = 2, .xfadeIn = true});
+        auto out = render(s, 0, 1024);
+        const float x = 100.0f / 200.0f;
+        check(out[300] == 1.0f && out[700] == 2.0f, "outside the crossfade one clip plays");
+        check(near(out[500], 2.0f * std::sin(x * 1.5707963f) + std::sin((1.0f - x) * 1.5707963f), 1e-2f) &&
+                  out[500] > 1.9f,
+              "inside it both play");
+        s.clips[0].order = 3;  // whichever is on top
+        auto again = render(s, 0, 1024);
+        check(near(again[500], out[500], 1e-6f), "the order does not matter");
+        s.clips[1].xfadeIn = false;
+        s.clips[0].xfadeOut = false;
+        s.clips[0].order = 1;
+        out = render(s, 0, 1024);
+        check(near(out[500], 2.0f * std::sin(x * 1.5707963f), 1e-3f), "without it the top clip hides the other");
+    }
     {  // Mute, solo, pan (balance: unity in the centre).
         std::vector<float> ones(1000, 1.0f);
         daw::Snapshot s;
