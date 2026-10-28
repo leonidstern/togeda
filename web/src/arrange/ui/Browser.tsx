@@ -233,7 +233,7 @@ export function Browser() {
       : memberCount(coll) ? "None of these plug-ins are on this computer."
       : `Nothing in ${collectionName(coll)} yet. Right-click a plug-in, or select it and press ${coll + 1}, to add it here.`;
   } else if (section === "projects") {
-    items = projects.items();
+    items = projects.items(isOpen("pt:trash", false), () => toggle("pt:trash"));
     empty = projects.message;
   } else if (section === "project") {
     items = projectItems();
@@ -259,7 +259,7 @@ export function Browser() {
     : here === "library" ? "Audio you uploaded to any of your projects. Dragging it into this one reuses the stored file, so nothing uploads again."
     : coll !== null || here === "plugins" ? (bridge.state === "ready" && bridge.plugins.length ? "Drag a plug-in onto a track, or double-click to add it to the selected track. Keys 1-5 put the selected plug-in in a collection, 0 takes it out." : "")
     : here === "places" ? places.hint
-    : here === "projects" ? "Click a project to open it. This one keeps its place, so you come back to where you were."
+    : here === "projects" ? ""
     : "Drag onto a track, or onto empty space for a new track.";
 
   const rows = useRows(list, items);
@@ -802,10 +802,14 @@ function useProjects(current: string) {
     message,
     count: list ? list.mine.length + list.shared.length : 0,
     allowed,
-    items: (): Item[] => (list ? [
+    /** Trash opens and closes like a folder, closed to start (Leo 2026-10-28). */
+    items: (trashOpen: boolean, toggleTrash: () => void): Item[] => (list ? [
       ...group("My Projects", byEdit(list.mine), (p) => row(p, false)),
       ...group("Shared with Me", byEdit(list.shared), (p) => row(p, true)),
-      ...group("Trash", list.trash, trashed),
+      ...(list.trash.length ? [
+        { key: "pt:trash", title: "Trash", icon: "folder" as const, color: "var(--color-text3)", count: String(list.trash.length), open: trashOpen, toggle: toggleTrash },
+        ...(trashOpen ? list.trash.map((p) => ({ ...trashed(p), indent: true })) : []),
+      ] : []),
     ] : []),
     async create() {
       // Numbered, so new projects can be told apart in the list (I6).

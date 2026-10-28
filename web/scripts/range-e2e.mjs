@@ -331,6 +331,28 @@ ok("clip gain on part of a clip steps the range up 1 dB with points at its edges
   && g.gp[0][1] === 0 && g.gp[1][1] === 1 && g.gp[2][1] === 1 && g.gp[3][1] === 0, JSON.stringify(g));
 await page.evaluate(() => { __arrange.st.range = null; });
 
+// Clip View Start trims the clip's start, the audio staying put (Leo 2026-10-28: it moved the clip).
+const was0 = await page.evaluate((id) => ({ ...__arrange.model.clips().find((x) => x.id === id).span }), gainClip);
+const spot = await page.evaluate((id) => {
+  const c = __arrange.scene().clips.find((x) => x.clipId === id || x.key === id), r = __arrange.rows()[c.row];
+  return { x: (Math.max(c.s, __arrange.st.scrollTick) - __arrange.st.scrollTick) * __arrange.st.pxPerTick + 40, y: __arrange.rulerH + r.y - __arrange.st.scrollY + r.h / 2 };
+}, gainClip);
+const cv = await page.locator("#canvas").boundingBox();
+await page.mouse.click(cv.x + spot.x, cv.y + spot.y);
+await page.waitForSelector("#clip-start", { timeout: 2000 }).catch(() => {});
+if (!(await page.$("#clip-start"))) { await page.evaluate(() => __arrange.command("detail-view")); await page.waitForSelector("#clip-start", { timeout: 4000 }).catch(() => {}); }
+const startField = await page.$("#clip-start");
+if (startField) {
+  await startField.focus();
+  await startField.fill(String(Math.floor(was0.s / bar) + 2)); // a bar later
+  await startField.press("Enter");
+  await sleep(300);
+}
+const now0 = await page.evaluate((id) => ({ ...__arrange.model.clips().find((x) => x.id === id).span }), gainClip);
+const cut0 = now0.o - was0.o;
+ok("Clip View Start trims the start: the clip starts a bar later and its audio stays where it was",
+  !!startField && now0.s === was0.s + bar && cut0 > 0 && now0.n === was0.n - cut0, JSON.stringify({ was0, now0 }));
+
 await browser.close();
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);

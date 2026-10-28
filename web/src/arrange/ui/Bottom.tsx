@@ -178,8 +178,16 @@ function ClipProps({ c }: { c: Clip }) {
   const rendering = warpPending(c);
   const segBpm = c.wb ?? model.bpm();
   const mode = c.warp?.mode ?? "complex";
-  // Start moves the clip; End and Length trim its end, never past the audio (as dragging its edge).
-  const move = (s: number) => { if (edit) model.placeClips([{ id: c.id, span: { ...c.span, s: Math.max(0, Math.round(s)) } }]); };
+  // Start trims the clip's start and End and Length its end, the audio staying where it is (as dragging an
+  // edge, and Live's Clip View Start; Leo 2026-10-28: Start moved the clip). Never past the audio.
+  const trimStart = (to: number) => {
+    if (!edit) return;
+    const o = c.span, end = o.s + model.srcToTicks(c, o.n);
+    const s = Math.round(Math.min(end - PPQ / 8, Math.max(0, o.s - model.srcToTicks(c, o.o, 0), to)));
+    if (s === o.s) return;
+    const cut = model.ticksToSrc(c, s - o.s);
+    model.placeClips([{ id: c.id, span: { ...o, s, o: o.o + cut, n: o.n - cut } }]);
+  };
   const trimTo = (ticks: number) => {
     if (!edit) return;
     let n = Math.max(model.ticksToSrc(c, PPQ / 8), model.ticksToSrc(c, ticks));
@@ -201,8 +209,8 @@ function ClipProps({ c }: { c: Clip }) {
       <div className="w-[244px] px-2.5 py-2.5 flex flex-col gap-1.5 overflow-y-auto">
         <div className={grid}>
           <label htmlFor="clip-start" className={rowLabel}>Start</label>
-          <span className="flex items-center gap-1.5"><BarsField id="clip-start" label="Start, bar.beat.sixteenth: moves the clip" value={c.span.s} disabled={!edit} onSet={move} />
-            <Button className={setBtn} isDisabled={!edit} onPress={() => move(playhead())} aria-label="Set Start to the playhead">Set</Button></span>
+          <span className="flex items-center gap-1.5"><BarsField id="clip-start" label="Start, bar.beat.sixteenth: trims the clip's start" value={c.span.s} disabled={!edit} onSet={trimStart} />
+            <Button className={setBtn} isDisabled={!edit} onPress={() => trimStart(playhead())} aria-label="Set Start to the playhead">Set</Button></span>
           <label htmlFor="clip-end" className={rowLabel}>End</label>
           <span className="flex items-center gap-1.5"><BarsField id="clip-end" label="End, bar.beat.sixteenth: trims the clip" value={c.span.s + len} disabled={!edit} onSet={(v) => trimTo(v - c.span.s)} />
             <Button className={setBtn} isDisabled={!edit || playhead() <= c.span.s} onPress={() => trimTo(playhead() - c.span.s)} aria-label="Set End to the playhead">Set</Button></span>

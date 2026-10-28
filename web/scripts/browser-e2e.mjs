@@ -152,18 +152,33 @@ const LONG = "A really long project name that cannot fit on one line of the pane
 const fillers = [];
 for (let n = 1; n <= 24; n++) fillers.push((await api("/v1/projects", "POST", { name: `Filler ${String(n).padStart(2, "0")}` })).id);
 await api("/v1/projects", "POST", { name: LONG }); // newest, so on top
+await fetch(`${API}/v1/projects/${fillers[0]}`, { method: "PATCH", headers: { "X-Dev-User": "anna", "Content-Type": "application/json" }, body: JSON.stringify({ trashed: true }) });
 await page.reload();
 await until(() => window.__arrange?.status().joined, null, 20000);
 await page.click("[data-section=projects]");
 await until((t) => [...document.querySelectorAll("#browser [role=option]")].some((e) => e.textContent.includes(t)), LONG);
 const long = await row(LONG).evaluate((e) => { const t = e.querySelector("span span"); return { h: e.offsetHeight, cut: t.scrollWidth > t.clientWidth + 1 }; });
 ok("a long project name wraps instead of being cut off", long.h > 40 && !long.cut, JSON.stringify(long));
+await page.evaluate(() => { const l = document.querySelector("#browser-list"); l.scrollTop = l.scrollHeight; });
+await page.waitForTimeout(300);
+const trash = await page.evaluate(() => ({ row: document.querySelector("[data-item='pt:trash']")?.getAttribute("aria-expanded"), shown: !!document.querySelector("[data-item^='t:']"), hint: document.querySelector("#browser-list").textContent.includes("keeps its place") }));
+await page.click("[data-item='pt:trash'] button");
+const opened = await page.evaluate(() => !!document.querySelector("[data-item^='t:']"));
+await page.click("[data-item='pt:trash'] button");
+ok("Trash is a folder, closed to start, and opens; no hint text under the list", trash.row === "false" && !trash.shown && !trash.hint && opened, JSON.stringify({ ...trash, opened }));
 await page.evaluate(() => { document.querySelector("#browser-list").scrollTop = 180; });
+await page.waitForTimeout(300); // the rows in view draw
 const scrolled = await page.evaluate(() => document.querySelector("#browser-list").scrollTop);
 let slow = true;
 await page.route("**/v1/projects?filter=*", async (r) => { if (slow) await new Promise((f) => setTimeout(f, 3000)); await r.continue(); });
 // A row in the middle of the list, so the click doesn't scroll it.
-const mid = await page.evaluate(() => { const r = document.querySelector("#browser-list").getBoundingClientRect(); return document.elementFromPoint(r.x + 60, r.y + r.height / 2).closest("[role=option]").textContent.match(/Filler \d+/)[0]; });
+const mid = await page.evaluate(() => {
+  const r = document.querySelector("#browser-list").getBoundingClientRect(), c = r.y + r.height / 2;
+  const rows = [...document.querySelectorAll("#browser [role=option]")].filter((e) => /Filler \d+/.test(e.textContent) && !/Open now|Trashed/.test(e.textContent))
+    .map((e) => ({ e, b: e.getBoundingClientRect() })).filter(({ b }) => b.top >= r.top && b.bottom <= r.bottom);
+  rows.sort((a, b) => Math.abs(a.b.top - c) - Math.abs(b.b.top - c));
+  return rows[0].e.textContent.match(/Filler \d+/)[0];
+});
 await row(mid).click();
 await page.waitForURL(`**/p/${fillers[Number(mid.slice(7)) - 1]}**`, { timeout: 15000 });
 await until(() => window.__arrange?.status().joined, null, 20000);

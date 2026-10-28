@@ -126,7 +126,13 @@ export type Hit =
 // Zoomed out the shapes are meshes of whole-pixel columns: no path to fill on
 // the GPU each frame (stress X5: 30 tracks scrolled at 6–10 fps).
 type Shape = Path | Vertices | null;
-type WavePaths = { outer: Shape; inner: Shape; sx: number; line: boolean };
+/**
+ * `o`: the x (px from the clip's start) the shapes are built from. Zoomed in
+ * on a long clip, x reaches hundreds of millions of px, past what the GPU's
+ * 32-bit floats hold: the waveform fell apart or vanished (Leo 2026-10-28,
+ * "zoomed too far and all waves gone"). Shapes are built near 0 and drawn at o.
+ */
+type WavePaths = { outer: Shape; inner: Shape; sx: number; line: boolean; o: number };
 
 /** Lanczos taps either side: enough for the curve to read true, cheap per point. */
 const TAPS = 8;
@@ -193,7 +199,7 @@ export class ArrangeCanvas {
   private paint: Paint;
   private font: Font;
   private smallFont: Font;
-  private waves = new Map<string, { sig: string; range: string; a0: number; a1: number; px: number; outer: Shape; inner: Shape; line: boolean }>();
+  private waves = new Map<string, { sig: string; range: string; a0: number; a1: number; px: number; outer: Shape; inner: Shape; line: boolean; o: number }>();
   // While the zoom changes, waveforms are stretched from their last build and
   // rebuilt once it settles (S5: rebuilding every path each frame of a zoom).
   private zoomPx = 0;
@@ -509,6 +515,7 @@ export class ArrangeCanvas {
           }
         }
         if (!pts.length) continue;
+        for (const pt of pts) pt[0] -= a0;
         pts.forEach(([px, py], i) => { if (i) inner.lineTo(px, py); else inner.moveTo(px, py); });
         outer.moveTo(pts[0][0], mid);
         for (const [px, py] of pts) outer.lineTo(px, py);
@@ -550,7 +557,7 @@ export class ArrangeCanvas {
         // Without the samples yet, a third of the peak stands in for the loudness.
         loud.push(snap(Math.min(1, (k ? Math.sqrt(sq / k) * 1.4 : rms ? 0 : m / 3) * g, m * g) * amp));
       }
-      const x = (i: number) => (d0 + i) / dpr;
+      const x = (i: number) => (d0 + i) / dpr - a0;
       // Two triangles a run of equal columns; the columns sit on whole device
       // pixels, so they need no antialiasing and look as the filled path did.
       const mesh = (v: number[]) => {
@@ -566,7 +573,7 @@ export class ArrangeCanvas {
       outerShape = mesh(top);
       innerShape = mesh(loud);
     }
-    const entry = { sig, range, a0, a1, px: view.pxPerTick, outer: outerShape, inner: innerShape, line };
+    const entry = { sig, range, a0, a1, px: view.pxPerTick, outer: outerShape, inner: innerShape, line, o: a0 };
     this.waves.set(clip.key, entry);
     return { ...entry, sx: 1 };
   }
@@ -773,7 +780,7 @@ export class ArrangeCanvas {
     }
     const wave = this.wavePath(clip, x0, x1 - x0, y1 - y0 - head, view);
     if (wave) {
-      const { outer, inner, sx, line } = wave;
+      const { outer, inner, sx, line, o } = wave;
       // Dark on the clip, light on the darkest track colors (indigo velvet).
       const ink = clip.dim ? clip.color : dark(clip.color) && !(sel && sel.s <= clip.s && sel.e >= clip.e) ? C.white : C.ink;
       const fill = (sh: Shape) => { if (!sh) return; if (line) c.drawPath(sh as Path, p); else c.drawVertices(sh as Vertices, ck.BlendMode.Modulate, p); };
@@ -787,12 +794,12 @@ export class ArrangeCanvas {
       };
       c.save();
       // On whole device pixels, so the columns' edges are sharp.
-      c.translate(Math.round(x0 * this.dpr) / this.dpr, Math.round((y0 + head) * this.dpr) / this.dpr);
+      c.translate(Math.round((x0 + o * sx) * this.dpr) / this.dpr, Math.round((y0 + head) * this.dpr) / this.dpr);
       c.scale(sx, 1);
       paint((clip.dim ? 0.2 : 0.45) * a, (clip.dim ? 0.4 : 1) * a);
       for (const h of clip.highlights ?? []) {
         c.save();
-        c.clipRect(ck.LTRBRect((this.x(view, h.s) - x0) / sx, 0, (this.x(view, h.e) - x0) / sx, y1 - y0), ck.ClipOp.Intersect, false);
+        c.clipRect(ck.LTRBRect((this.x(view, h.s) - x0) / sx - o, 0, (this.x(view, h.e) - x0) / sx - o, y1 - y0), ck.ClipOp.Intersect, false);
         paint(0.6, 1);
         c.restore();
       }

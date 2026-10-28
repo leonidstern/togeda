@@ -108,9 +108,10 @@ Select a clip to see it in **Clip View** at the bottom (double-click it to
 bring Clip View back when Track View is showing). Its name is in the header:
 click it to rename the clip. Below it:
 
-- **Start** moves the clip, **End** and **Length** trim its end (in
+- **Start** trims the clip's start and **End** and **Length** its end, while
+  the audio stays where it is, as dragging an edge does (in
   bar.beat.sixteenth; type a value or drag up and down). **Set** puts Start
-  or End at the playhead.
+  or End at the playhead. To move the clip, drag it.
 - **Gain**, **Fade In** and **Fade Out**, and the fade shape.
 - The warp settings ([Warping](07-warping.md)) and **Clip FX**
   ([Render a plug-in onto a clip](08-mixing.md#render-a-plug-in-onto-a-clip)).
