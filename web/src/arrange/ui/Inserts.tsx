@@ -12,12 +12,16 @@ import { newId, type Track } from "../model";
 import { useApp } from "./ctx";
 import { PluginPicker, units } from "./TrackView";
 
-/** One line: an insert, the + under them, "N more", or Audio To. 16 px tall with 2 px between, so a 64 px track has two. */
-export const INSERT_LINE = 18;
-/** How many lines fit under the name line in a header `h` px tall (6 px above the name, 3 below the last line). */
-export const insertLines = (h: number) => Math.max(0, Math.floor((h - 6 - 18 - 3 - 3 + 2) / INSERT_LINE));
+/**
+ * One line: an insert, the + under them, "N more", or Audio To. 18 px tall
+ * with 2 px between, the size of the 0.0 and S boxes and level with their
+ * rows (Leo 2026-10-28), so a 64 px track has two.
+ */
+export const INSERT_LINE = 20;
+/** How many lines fit under the name line in a header `h` px tall (4 px above the name, 2 below the last line). */
+export const insertLines = (h: number) => Math.max(0, Math.floor((h - 4 - 18 - 2 + 2) / INSERT_LINE));
 
-const line = "h-4 flex-none flex items-center gap-1 pl-[3px] pr-1.5 rounded-[1px] text-[11px] whitespace-nowrap min-w-0";
+const line = "h-[18px] flex-none flex items-center gap-1 pl-[3px] pr-1.5 rounded-[1px] text-[11px] whitespace-nowrap min-w-0";
 const STATUS: Record<string, string> = { missing: "Missing", failed: "Failed", limit: "Too many", crashed: "Crashed" };
 
 /** The plug-in's name without its maker in front or a format at the end ("FabFilter Pro-Q 4 (Mono)" is Pro-Q 4). */
@@ -103,7 +107,7 @@ export function Inserts({ t, sel, lines, tail = [] }: { t: Track; sel: string; l
               picked && "picked shadow-[inset_0_0_0_1px_var(--color-text)]", n === at && "shadow-[inset_0_2px_0_var(--color-accent)]")}>
             <Button data-insert-bypass={unit} aria-label={off ? `Turn on ${name}` : `Turn off ${name}`} aria-pressed={!off} isDisabled={!edit}
               onPress={() => rack ? model.setRack(t.id, rack.id, { bypass: !off }) : model.setFxBypass(t.id, s.key, !off)}
-              className="size-3 grid place-items-center flex-none border-0 p-0 bg-transparent outline-none data-focus-visible:outline-2 data-focus-visible:outline-accent">
+              className="size-3.5 grid place-items-center flex-none border-0 p-0 bg-transparent outline-none data-focus-visible:outline-2 data-focus-visible:outline-accent">
               {/* Live's device switch, as in Track View: filled while on, an outline while off. */}
               <i className={cx("block size-[9px] rounded-[1px]", word ? "bg-yellow" : off ? "shadow-[inset_0_0_0_1px_var(--color-text3)]" : "bg-accent")} />
             </Button>

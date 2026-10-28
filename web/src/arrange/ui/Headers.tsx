@@ -70,14 +70,14 @@ function MasterRow({ r }: { r: Row }) {
     <div className={cx(th, "master border-line select-none", st.selectedTrack === "master" ? "selected bg-th-selected" : "bg-th-master")} style={{ top: r.y, height: r.h }}
       data-track="master" onClick={(e) => { if (!(e.target as HTMLElement).closest("button, input, [role=slider], [data-insert]")) act.selectTrack("master"); }}>
       <div className={strip} style={{ background: "#e5e5e7" }} />
-      <div className="body flex-1 min-w-0 pl-2 pr-1 pt-1.5 pb-[3px] flex flex-col gap-[3px] overflow-hidden">
+      <div className="body flex-1 min-w-0 pl-2 pr-1 pt-1 pb-0.5 flex flex-col gap-0.5 overflow-hidden">
         <div className="h-[18px] flex-none flex items-center gap-2 min-w-0">
           <span className="name text-[12px] font-medium whitespace-nowrap">Main</span>
           <Loudness short />
         </div>
         {t && <Inserts t={t} sel="master" lines={insertLines(r.h)} />}
       </div>
-      <div className="ctl flex-none grid grid-cols-[40px_40px] auto-rows-[18px] gap-1 pt-1.5 pr-1.5 content-start">
+      <div className="ctl flex-none grid grid-cols-[40px_40px] auto-rows-[18px] gap-x-1 gap-y-0.5 pt-1 pr-1.5 content-start">
         <MonoButton className="!px-0" />
         <BypassButton className="!px-0" />
         <VolumeBox id="master" db={db} name="Main" at="h" className="!h-[18px] !w-10" />
@@ -264,7 +264,7 @@ function TrackRow({ r, t, grab, dragging }: { r: Row; t: Track; grab: Grab; drag
       onDrop={(e) => { setOver(false); if (app.browse.drop(e.dataTransfer, t.id, null)) e.preventDefault(); }}>
       <div className={strip} style={{ background: app.trackColor(t) }} />
       {/* Left: the name line, then the inserts one per line (Leo 2026-10-28, Pro Tools' Edit window inserts). */}
-      <div className="body flex-1 min-w-0 pl-2 pr-1 pt-1.5 pb-[3px] flex flex-col gap-[3px] overflow-hidden">
+      <div className="body flex-1 min-w-0 pl-2 pr-1 pt-1 pb-0.5 flex flex-col gap-0.5 overflow-hidden">
         <div className="h-[18px] flex-none flex items-center gap-1 min-w-0">
           {t.lanes.length > 0 && (
             <Button className="fold size-4 border-0 p-0 bg-transparent text-text2 grid place-items-center" data-fold={t.id}
@@ -286,7 +286,7 @@ function TrackRow({ r, t, grab, dragging }: { r: Row; t: Track; grab: Grab; drag
         <Inserts t={t} sel={t.id} lines={insertLines(r.h)} tail={tail} />
       </div>
       {/* Right: Live's compact controls in one block, as in the Session mixer: the number turns the track on and off (mute), S solos; volume and pan under them. */}
-      <div className="ctl flex-none grid grid-cols-[40px_40px] auto-rows-[18px] gap-1 pt-1.5 pr-1.5 content-start">
+      <div className="ctl flex-none grid grid-cols-[40px_40px] auto-rows-[18px] gap-x-1 gap-y-0.5 pt-1 pr-1.5 content-start">
         <Activator c={col} className="!h-[18px] text-[11px]" />
         <SoloButton c={col} className="!h-[18px]" />
         {r.h >= 48 && <>
