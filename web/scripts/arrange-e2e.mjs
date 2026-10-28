@@ -384,6 +384,38 @@ async function exportOnce(kind) {
   ok("typed bars 2 to 3 export two bars (4 s at 120 BPM) under the typed name", bars.suggestedFilename() === "My Bounce.wav" && bi.frames === 4 * 48000,
     `${bars.suggestedFilename()} ${bi.frames} frames`);
   await A.page.click('#export-dialog [data-act="close"]');
+
+  // Export step 2: 16-bit with dither at 44.1 kHz, and the M4A copy where the browser makes AAC.
+  await A.page.click("#export");
+  await A.page.click('#export-dialog [data-group="kind"] [data-v="mix"]');
+  await A.page.click('#export-dialog [data-group="format"] [data-v="int16"]');
+  await A.page.click('#export-dialog [data-group="rate"] [data-v="44100"]');
+  const aac = await A.page.evaluate(() => typeof AudioEncoder !== "undefined" && AudioEncoder.isConfigSupported(
+    { codec: "mp4a.40.2", sampleRate: 44100, numberOfChannels: 2, bitrate: 256000 }).then((r) => !!r.supported, () => false));
+  const m4aBox = '#export-dialog [data-act="m4a"]';
+  if (aac) await A.page.click(m4aBox);
+  else ok("without an AAC encoder the M4A box is greyed out and says why",
+    (await A.page.getAttribute(m4aBox, "data-disabled")) !== null && /can't make AAC files/.test(await A.page.textContent("#export-dialog")));
+  const got = [];
+  const onDl = (d) => got.push(d);
+  A.page.on("download", onDl);
+  await A.page.click('#export-dialog [data-act="go"]');
+  const end16 = await A.page.waitForSelector('#export-dialog [data-act="save"], #export-dialog .ok', { timeout: 60000 });
+  if (await end16.getAttribute("data-act")) await end16.click(); // would clip: keep the 16-bit file
+  await A.page.waitForSelector("#export-dialog .ok", { timeout: 60000 });
+  for (let i = 0; i < 50 && got.length < (aac ? 2 : 1); i++) await A.page.waitForTimeout(100);
+  A.page.off("download", onDl);
+  const wav16 = got.find((d) => d.suggestedFilename().endsWith(".wav"));
+  const w16 = wavInfo(await readFile(await wav16.path()));
+  ok("16-bit at 44.1 kHz: a 16-bit PCM header and the length resampled from 48 kHz",
+    w16.code === 1 && w16.bits === 16 && w16.rate === 44100 && w16.frames === Math.ceil(mi.frames * 44100 / 48000), JSON.stringify(w16));
+  if (aac) {
+    const m4a = got.find((d) => d.suggestedFilename().endsWith(".m4a"));
+    const mb = m4a ? await readFile(await m4a.path()) : Buffer.alloc(0);
+    ok("the M4A copy downloads next to the WAV, an MP4 file much smaller than it", !!m4a && mb.subarray(4, 8).toString() === "ftyp" && mb.length < w16.frames,
+      `${m4a?.suggestedFilename()} ${mb.length} bytes`);
+  } else console.log("no AAC encoder in this browser: M4A copy not tried");
+  await A.page.click('#export-dialog [data-act="close"]');
 }
 
 // 9. Delete after a click in Track View leaves the selected clip alone (stress X3).

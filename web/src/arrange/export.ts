@@ -10,6 +10,7 @@ import { dbToGain, type Engine } from "./engine";
 import { RATE, type Media } from "./media";
 import { PPQ, returnLetter, type Model, type Track } from "./model";
 import { crc32, zip } from "./zipwrite";
+import { M4A_KBPS, wavToM4a } from "./m4a";
 import { chains, PRINT_CHUNK, printChains, ringOut, type PrintFeed } from "./prints";
 import type { BridgeClient } from "./bridge/client";
 
@@ -17,7 +18,11 @@ export { crc32, zip };
 
 export type ExportKind = "stems" | "mix" | "project";
 export type StemMode = "mixing" | "heard";
-export type Format = "int24" | "float32";
+export type Format = "int24" | "int16" | "float32";
+/** The files' sample rate: the engine's 48 kHz, or 44.1 kHz resampled (engine Resampler). */
+export type ExportRate = 48000 | 44100;
+const FORMAT_CODE: Record<Format, number> = { int24: 0, float32: 1, int16: 2 }; // daw_export_render, daw_wav_header
+export const formatBytes = (f: Format) => (f === "int16" ? 2 : f === "int24" ? 3 : 4);
 export type ExportRange = "song" | "loop" | "selection" | "bars";
 /** After the end: nothing, two seconds, or until the printed plug-ins fall silent (at most TAIL_MAX). */
 export type TailMode = "none" | "2s" | "silent";
@@ -29,6 +34,10 @@ export type ExportOptions = {
   kind: ExportKind;
   mode: StemMode;
   format: Format;
+  /** Left out: 48 kHz. */
+  rate?: ExportRate;
+  /** Also an M4A (AAC) copy of the mix, for listening (./m4a.ts). */
+  m4a?: boolean;
   tracks: string[];               // stems to include, by track id
   range: ExportRange;
   plugins: PluginMode;
@@ -75,6 +84,8 @@ export type Rendered = {
   key: string; name: string; channels: number; frames: number;
   peakDb: number; overs: number; gainDb: number; data: Blob; crc: number;
 };
+/** What render() makes: the files, the mix's loudness, their length in file frames at `rate`, the tail in engine frames. */
+export type RenderResult = { files: Rendered[]; loudness: Loudness; frames: number; rate: number; tail: number; m4a?: { data: Blob; crc: number } };
 export type Loudness = { lufs: number; truePeak: number; lra: number; samplePeak: number };
 export type Missing = { track: string; clip: string; bar: number };
 
@@ -187,19 +198,23 @@ export function stemNames(tracks: Track[]): Map<string, string> {
 }
 
 const bpmTag = (bpm: number) => `${Number(bpm.toFixed(2))}bpm`;
-const formatTag = (f: Format) => `${RATE % 1000 ? (RATE / 1000).toFixed(1) : RATE / 1000}k${f === "int24" ? "24" : "32f"}`;
+const kHz = (rate: number) => (rate % 1000 ? (rate / 1000).toFixed(1) : String(rate / 1000));
+const formatTag = (f: Format, rate: number) => `${kHz(rate)}k${f === "int24" ? "24" : f === "int16" ? "16" : "32f"}`;
 
-type NameOpts = Pick<ExportOptions, "kind" | "format" | "range" | "bars"> & { name?: string };
+type NameOpts = Pick<ExportOptions, "kind" | "format" | "range" | "bars" | "rate"> & { name?: string };
 export function exportFileName(ctx: ExportContext, o: NameOpts): string {
   const { kind, format } = o;
   const parts = [safeName(ctx.project, "Project")];
   if (ctx.version) parts.push(safeName(ctx.version.name, "Version"));
   const r = kind !== "project" && rangeTicks(ctx, o);
   if (r) parts.push(rangeLabel(ctx.model, r).replace("–", "-"));
-  if (kind === "stems") return [...parts, bpmTag(ctx.model.bpm()), formatTag(format), "stems"].join(" - ") + ".zip";
+  if (kind === "stems") return [...parts, bpmTag(ctx.model.bpm()), formatTag(format, o.rate ?? RATE), "stems"].join(" - ") + ".zip";
   if (kind === "project") return parts.join(" - ") + ".dawproject";
   return [...parts, "mix"].join(" - ") + ".wav";
 }
+/** The M4A copy's name: the mix's, with .m4a. */
+export const m4aName = (ctx: ExportContext, o: NameOpts) =>
+  (o.kind === "stems" ? "00 Reference Mix.wav" : outName(ctx, { ...o, kind: "mix" })).replace(/\.wav$/i, ".m4a");
 /** The name the download gets: the typed one with its extension, or the automatic one. */
 export function outName(ctx: ExportContext, o: NameOpts): string {
   const ext = o.kind === "stems" ? ".zip" : o.kind === "project" ? ".dawproject" : ".wav";
@@ -229,7 +244,7 @@ const db = (lin: number) => (lin > 0 ? 20 * Math.log10(lin) : -Infinity);
 
 /** Renders every file of an export. Throws "cancelled" when the signal aborts. */
 export async function render(ctx: ExportContext, opts: ExportOptions,
-  progress: (done: number) => void, signal: AbortSignal): Promise<{ files: Rendered[]; loudness: Loudness; frames: number; tail: number }> {
+  progress: (done: number) => void, signal: AbortSignal): Promise<RenderResult> {
   let m = ctx.engine.prepareExport(ctx.model, ctx.media);
   // Warped clips export from the same renders that play (./warp.ts): wait for any still on the way.
   for (let i = 0; i < 4 && m && ctx.engine.warps.working(); i++) {
@@ -263,7 +278,9 @@ export async function render(ctx: ExportContext, opts: ExportOptions,
     }
   }
   m._daw_export_range(start, end + tail);
-  const frames = m._daw_export_length();
+  const length = m._daw_export_length(); // engine frames
+  const rate = opts.rate ?? RATE;
+  const frames = m._daw_export_out_frames(length, RATE, rate); // file frames
   if (frames > 0xffffffff / 8) { m._daw_export_end(); feed?.free(); throw new Error("The song is too long for one WAV file (4 GB). Export stems or a shorter loop."); }
   const share = printing ? 0.5 : 0; // of the progress bar, for the prints
   const printed = new Set<number>(feed ? feed.indices() : []);
@@ -283,9 +300,9 @@ export async function render(ctx: ExportContext, opts: ExportOptions,
     }
   }
 
-  const fmt = opts.format === "float32" ? 1 : 0;
-  const bytes = fmt ? 4 : 3;
-  const out = m._malloc(CHUNK * 2 * 4);
+  const fmt = FORMAT_CODE[opts.format];
+  const bytes = formatBytes(opts.format);
+  const out = m._malloc((CHUNK + 1024) * 2 * 4); // resampled, the last call also brings out the rest
   const hdr = m._malloc(64);
   const lou = m._malloc(32);
   const files: Rendered[] = [];
@@ -299,24 +316,23 @@ export async function render(ctx: ExportContext, opts: ExportOptions,
         files.length = 0;
         for (const [n, p] of passes.entries()) {
           const gainDb = opts.gainDb.get(p.key) ?? 0;
-          const ch = m._daw_export_begin(p.track, opts.mode === "heard" ? 1 : 0, master, p.channels, p.measure ? 1 : 0, RATE);
-          const hlen = m._daw_wav_header(ch, RATE, fmt, frames, hdr);
+          const ch = m._daw_export_begin(p.track, opts.mode === "heard" ? 1 : 0, master, p.channels, p.measure ? 1 : 0, RATE, rate);
+          const hlen = m._daw_wav_header(ch, rate, fmt, frames, hdr);
           const file = await sink(dir, `${n}.wav`, "audio/wav");
           const head = m.HEAPU8.slice(hdr, hdr + hlen);
           let crc = crc32(head);
           await file.write(head);
-          let done = 0;
           for (;;) {
-            feed?.window(start + done, Math.min(CHUNK, frames - done));
+            const done = m._daw_export_position() - start; // engine frames rendered
+            feed?.window(start + done, Math.max(0, Math.min(CHUNK, length - done)));
             const got = m._daw_export_render(CHUNK, fmt, dbToGain(gainDb), out);
             if (!got) break;
             const chunk = m.HEAPU8.slice(out, out + got * ch * bytes); // read after the call: memory may have grown
             crc = crc32(chunk, crc);
             await file.write(chunk);
-            done += got;
             // Hand the main thread back every ~80 ms so the page stays responsive.
             if (performance.now() - lastYield > 80) {
-              progress(share + (1 - share) * (n + done / frames) / passes.length);
+              progress(share + (1 - share) * (n + done / length) / passes.length);
               await new Promise((r) => setTimeout(r, 0));
               lastYield = performance.now();
               if (signal.aborted) throw new Error("cancelled");
@@ -342,7 +358,13 @@ export async function render(ctx: ExportContext, opts: ExportOptions,
     feed?.free();
     m._free(out); m._free(hdr); m._free(lou);
   }
-  return { files, loudness, frames, tail };
+  const mix = files.find((f) => f.key === "mix");
+  let m4a: RenderResult["m4a"];
+  if (opts.m4a && mix) {
+    const data = await wavToM4a(mix.data, signal);
+    m4a = { data, crc: crc32(new Uint8Array(await data.arrayBuffer())) };
+  }
+  return { files, loudness, frames, rate, tail, m4a };
 }
 
 // ---------- Session info.txt (review item 13) ----------
@@ -356,7 +378,7 @@ const fmtPan = (p: number) => (Math.abs(p) < 0.005 ? "C" : `${p < 0 ? "L" : "R"}
 const stamp = (ms: number) => new Date(ms).toISOString().replace("T", " ").slice(0, 16) + " UTC";
 
 export function sessionInfo(ctx: ExportContext, opts: ExportOptions, files: Rendered[], loudness: Loudness,
-  frames: number, missing: Missing[], tail = 0): string {
+  frames: number, missing: Missing[], tail = 0, rate: number = RATE): string {
   const { model } = ctx;
   const tracks = model.allTracks();
   const names = stemNames(tracks);
@@ -377,9 +399,12 @@ export function sessionInfo(ctx: ExportContext, opts: ExportOptions, files: Rend
   h("Format");
   row("Tempo", `${Number(model.bpm().toFixed(2))} BPM, ${num}/${den}`);
   row("Key", key);
-  row("Sample rate", `${RATE / 1000} kHz` + (model.rate() !== RATE ? ` (project rate ${model.rate() / 1000} kHz; sources were played at ${RATE / 1000} kHz)` : ", project rate, no resampling"));
-  row("Bit depth", opts.format === "int24" ? "24-bit integer WAV, no dither" : "32-bit float WAV");
-  row("Processing", "Togeda adds none: no limiter, no normalizing, no dither");
+  row("Sample rate", rate !== RATE
+    ? `${kHz(rate)} kHz, resampled from Togeda's ${kHz(RATE)} kHz (linear-phase low-pass, flat to 20 kHz, no delay)`
+    : `${kHz(RATE)} kHz` + (model.rate() !== RATE ? ` (project rate ${kHz(model.rate())} kHz; sources were played at ${kHz(RATE)} kHz)` : ", project rate, no resampling"));
+  row("Bit depth", opts.format === "int24" ? "24-bit integer WAV, no dither"
+    : opts.format === "int16" ? "16-bit integer WAV, triangular (TPDF) dither, no noise shaping" : "32-bit float WAV");
+  row("Processing", `Togeda adds none: no limiter, no normalizing${opts.format === "int16" ? "; dither only for 16-bit" : ", no dither"}`);
   row("Stem mode", opts.mode === "mixing" ? "For mixing (pre-fader, pre-pan, unity gain)" : "As heard (post-fader, post-pan, master fader, stereo)");
   row("Pan law", "balance (0 dB at center; the far side fades out; applies to as-heard stems and the mix)");
   const range = rangeTicks(ctx, opts);
@@ -387,7 +412,7 @@ export function sessionInfo(ctx: ExportContext, opts: ExportOptions, files: Rend
   row("Start", range
     ? `${rangeLabel(model, range)} of the song (${what}), from ${clock(model.ticksToFrames(range[0]) / RATE)}, for every file`
     : "bar 1 (0:00.000) for every file");
-  row("Length", `${clock(frames / RATE)} (${frames} samples) for every file`);
+  row("Length", `${clock(frames / rate)} (${frames} samples) for every file`);
   row("Tail", tail ? `${(tail / RATE).toFixed(1)} s after the end, where the printed plug-ins ring out, in every file` : "none: every file stops at the end");
 
   h("Reference mix (00 Reference Mix.wav)");
@@ -396,6 +421,7 @@ export function sessionInfo(ctx: ExportContext, opts: ExportOptions, files: Rend
   row("True peak", fmtDb(loudness.truePeak, "dBTP"));
   row("Range (LRA)", `${loudness.lra.toFixed(1)} LU`);
   row("Sample peak", fmtDb(loudness.samplePeak, "dBFS"));
+  if (opts.m4a) L.push(`00 Reference Mix.m4a is the same mix as AAC at ${M4A_KBPS} kbps, for listening only.`);
 
   h("Tracks");
   const width = Math.max(4, ...tracks.map((t) => names.get(t.id)!.length));
@@ -456,7 +482,7 @@ export function sessionInfo(ctx: ExportContext, opts: ExportOptions, files: Rend
   const warn: string[] = [];
   for (const f of files) {
     if (f.gainDb) warn.push(`${f.name}: turned down ${Math.abs(f.gainDb).toFixed(1)} dB at export to avoid clipping.`);
-    if (f.overs && opts.format === "int24") warn.push(`${f.name}: CLIPPED, ${f.overs.toLocaleString("en-US")} samples at full scale (peak ${fmtDb(f.peakDb, "dBFS")} before clipping).`);
+    if (f.overs && opts.format !== "float32") warn.push(`${f.name}: CLIPPED, ${f.overs.toLocaleString("en-US")} samples at full scale (peak ${fmtDb(f.peakDb, "dBFS")} before clipping).`);
     else if (f.overs) warn.push(`${f.name}: ${f.overs.toLocaleString("en-US")} samples above 0 dBFS, kept in the float file.`);
   }
   for (const g of missing) warn.push(`Missing audio, exported as silence: “${g.clip}” on ${g.track} at bar ${g.bar}.`);
@@ -464,12 +490,14 @@ export function sessionInfo(ctx: ExportContext, opts: ExportOptions, files: Rend
   return L.join("\r\n") + "\r\n";
 }
 
-export function pack(ctx: ExportContext, opts: ExportOptions, r: { files: Rendered[]; loudness: Loudness; frames: number; tail?: number },
+/** The download: the mix WAV, or the stems ZIP. A mix's M4A copy is a second download (m4aName). */
+export function pack(ctx: ExportContext, opts: ExportOptions, r: Omit<RenderResult, "rate"> & { rate?: number },
   missing: Missing[]): { name: string; blob: Blob } {
   if (opts.kind === "mix") return { name: outName(ctx, opts), blob: r.files[0].data };
-  const info = new TextEncoder().encode(sessionInfo(ctx, opts, r.files, r.loudness, r.frames, missing, r.tail));
-  const entries = [...r.files.map((f) => ({ name: f.name, data: f.data, crc: f.crc })),
-    { name: "Session info.txt", data: new Blob([info]), crc: crc32(info) }];
+  const info = new TextEncoder().encode(sessionInfo(ctx, opts, r.files, r.loudness, r.frames, missing, r.tail, r.rate));
+  const entries = [...r.files.map((f) => ({ name: f.name, data: f.data, crc: f.crc }))];
+  if (r.m4a) entries.splice(1, 0, { name: m4aName(ctx, opts), data: r.m4a.data, crc: r.m4a.crc });
+  entries.push({ name: "Session info.txt", data: new Blob([info]), crc: crc32(info) });
   return { name: outName(ctx, opts), blob: zip(entries) };
 }
 

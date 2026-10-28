@@ -3,8 +3,9 @@
 // ENG-86 to ENG-92; mix engineer review, specs/review-mix-engineer-export.md).
 //
 // MVP rules: every file starts at bar 1 (frame 0) and has the same length;
-// no processing (no limiter, no normalising, no dither at 24/32-bit); a
-// track whose clips all read one channel exports as a mono file.
+// no processing (no limiter, no normalising, no dither at 24/32-bit; 16-bit
+// gets triangular dither); a track whose clips all read one channel exports
+// as a mono file. Files at another rate (44.1 kHz) go through Resampler.
 #pragma once
 
 #include <cstddef>
@@ -20,7 +21,7 @@ enum class StemMode : uint8_t {
     AsHeard = 1,    // post-fader, post-pan, master gain, always stereo
 };
 
-enum class SampleFormat : uint8_t { Int24 = 0, Float32 = 1 };
+enum class SampleFormat : uint8_t { Int24 = 0, Float32 = 1, Int16 = 2 };
 
 // Frames from bar 1 to the last clip end: the length of every exported file.
 int64_t exportLength(const Snapshot& s);
@@ -159,18 +160,47 @@ private:
 void printInput(const Snapshot& view, int track, int64_t pos, float* l, float* r, int frames, const Prints* prints,
                 RouteBuffers& rb);
 
-// Canonical WAV header: PCM 24-bit (44 bytes) or IEEE float with a fact
-// chunk (58 bytes). Returns the bytes written into out (>= kWavHeaderMax).
+// Offline sample-rate conversion for exports at a lower rate (48 to 44.1
+// kHz): a rational polyphase low-pass (Kaiser-windowed sinc, 128 taps per
+// phase, about 85 dB of stop band, flat to 20 kHz at 44.1 kHz). Output frame
+// n is the input at n * in / out exactly: no delay, so files still line up.
+class Resampler {
+public:
+    Resampler(int inRate, int outRate, int channels);
+    // Output frames for `inFrames` input frames: ceil(inFrames * out / in).
+    static int64_t outFrames(int64_t inFrames, int inRate, int outRate);
+    // Takes `frames` more input (r ignored for mono) and writes the output
+    // frames now complete into ol (and or_), at most `room`. Returns them.
+    int process(const float* l, const float* r, int frames, float* ol, float* or_, int room);
+    // After the last input: the rest of the outputs (the input ends in
+    // silence), up to outFrames(all input). Returns them.
+    int flush(float* ol, float* or_, int room);
+    // The most outputs one process() or flush() can give for `frames` input.
+    int maxOut(int frames) const;
+
+private:
+    int produce(float* ol, float* or_, int room, bool end);
+    int up_, down_, channels_;
+    static constexpr int kTaps = 128;   // per phase
+    std::vector<float> taps_;           // up_ phases x kTaps, reversed for the dot product
+    std::vector<float> buf_[2];         // input from frame base_
+    int64_t base_ = 0, inCount_ = 0, n_ = 0;
+};
+
+// Canonical WAV header: PCM 16 or 24-bit (44 bytes) or IEEE float with a
+// fact chunk (58 bytes). Returns the bytes written into out (>= kWavHeaderMax).
 constexpr int kWavHeaderMax = 58;
 int wavHeader(uint8_t* out, int channels, int rate, SampleFormat fmt, int64_t frames);
 
 struct EncodeStats {
     float peak = 0;       // absolute peak after gain
-    int64_t overs = 0;    // samples past full scale: clipped in Int24, kept in Float32
+    int64_t overs = 0;    // samples past full scale: clipped in Int16/Int24, kept in Float32
+    uint32_t noise = 0x9e3779b9u;  // Int16's dither generator (xorshift32), the same for every export
 };
 
 // Interleaves planar l/r (r ignored for mono) times `gain` into out. Int24
-// clamps at full scale with no dither; Float32 keeps overs. Returns bytes.
+// clamps at full scale with no dither; Int16 adds triangular (TPDF) dither
+// of +-1 LSB first, then clamps; Float32 keeps overs. Returns bytes.
 std::size_t encode(const float* l, const float* r, int channels, int frames, SampleFormat fmt,
                    float gain, uint8_t* out, EncodeStats& stats);
 

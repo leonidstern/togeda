@@ -15,8 +15,9 @@ names, mono or stereo, and the plug-ins in each.
   mix. Untick tracks you don't want, or use **All**, **None** or
   **Selected Tracks** (the selected track and the tracks of the selected
   clips).
-- **Mix**: one stereo WAV, for mastering. Togeda adds no limiter, no
-  normalizing and no dither (a limiter on Main is printed like any plug-in).
+- **Mix**: one stereo WAV, for mastering. Togeda adds no limiter and no
+  normalizing (a limiter on Main is printed like any plug-in), and dither
+  only for 16-bit.
 - **DAWproject**: one `.dawproject` file for Bitwig Studio, Cubase, Studio
   One and others: tracks, clips with their audio and warp mode, Session View
   scenes and clips, sends, plug-ins with their settings (Main's too), volume,
@@ -33,9 +34,25 @@ has fallen silent, up to 10 seconds; **2 s** adds two seconds; **None** stops
 at the end. Every file gets the same tail, so they still line up. With
 plug-ins left out nothing rings on, so there is no tail.
 
-Formats: **24-bit WAV** or **32-bit Float WAV**, at 48 kHz. If a file would
-clip in 24-bit, Togeda says which and offers to turn just those down or
-switch to 32-bit float.
+**Format**: **24-bit** WAV (no dither, for mixing and mastering),
+**16-bit** WAV (with triangular dither, for CD and players that need it) or
+**32-bit Float** WAV (keeps anything above 0 dB). If a file would clip in 24-
+or 16-bit, Togeda says which and offers to turn just those down or switch to
+32-bit float.
+
+**Rate**: **48 kHz**, the project rate, or **44.1 kHz** for CD and music
+services that ask for it. 44.1 kHz is resampled from 48 kHz with a
+linear-phase filter, flat to 20 kHz and with no delay, so the files still line
+up. Loudness and peaks are measured on the files as saved, and
+`Session info.txt` says the rate, the bit depth and whether there is dither.
+
+**Copy**: tick **M4A of the mix** for a small AAC file (256 kbps) to listen to
+on a phone. A Mix export saves it next to the WAV (your browser may ask to
+allow two downloads); stems put it in the ZIP as `00 Reference Mix.m4a`. The
+M4A needs a browser that makes AAC files: Chrome and Edge on Mac and Windows
+can, and where the browser can't, the box is greyed out and says so.
+
+DAWproject keeps its audio at 48 kHz, in 24-bit or 32-bit float.
 
 **File name**: Togeda names the file from the project, the bars, the tempo
 and the format. Type your own name to use that instead.
