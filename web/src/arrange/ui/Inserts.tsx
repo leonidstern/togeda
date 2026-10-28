@@ -107,7 +107,7 @@ export function Inserts({ t, sel, lines, tail = [] }: { t: Track; sel: string; l
               picked && "picked shadow-[inset_0_0_0_1px_var(--color-text)]", n === at && "shadow-[inset_0_2px_0_var(--color-accent)]")}>
             <Button data-insert-bypass={unit} aria-label={off ? `Turn on ${name}` : `Turn off ${name}`} aria-pressed={!off} isDisabled={!edit}
               onPress={() => rack ? model.setRack(t.id, rack.id, { bypass: !off }) : model.setFxBypass(t.id, s.key, !off)}
-              className="size-3.5 grid place-items-center flex-none border-0 p-0 bg-transparent outline-none data-focus-visible:outline-2 data-focus-visible:outline-accent">
+              className="size-3.5 grid place-items-center flex-none border-0 p-0 bg-transparent outline-none data-focus-visible:outline-2 data-focus-visible:outline-accent/55">
               {/* Live's device switch, as in Track View: filled while on, an outline while off. */}
               <i className={cx("block size-[9px] rounded-[1px]", word ? "bg-yellow" : off ? "shadow-[inset_0_0_0_1px_var(--color-text3)]" : "bg-accent")} />
             </Button>
@@ -142,7 +142,7 @@ function AddInsert({ t, label }: { t: Track; label: string }) {
       setOpen(o);
     }}>
       <Button data-insert-add={t.id} aria-label={`Add a plug-in to ${t.name}`}
-        className={cx(line, "justify-start px-1.5 border-0 bg-transparent text-text3 shadow-[inset_0_0_0_1px_var(--color-lane)] outline-none data-hovered:text-text data-focus-visible:outline-2 data-focus-visible:outline-accent")}>
+        className={cx(line, "justify-start px-1.5 border-0 bg-transparent text-text3 shadow-[inset_0_0_0_1px_var(--color-lane)] outline-none data-hovered:text-text data-focus-visible:outline-2 data-focus-visible:outline-accent/55")}>
         {label}
       </Button>
       <Popover placement="bottom start" offset={4} containerPadding={8}

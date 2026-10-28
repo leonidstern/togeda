@@ -1,5 +1,5 @@
 // Every icon in the app: a fixed square box (16 or 20 px) with the drawing
-// centred in it by its own bounds, a 1.5 px line at any size, and a small
+// centred in it by its own bounds, a 1 px line at any size (Leo 2026-10-28),, and a small
 // optical nudge for shapes whose middle is not where the eye puts it (a play
 // triangle looks centred a little right of its box). scripts/align-check.mjs
 // measures the drawings against their buttons and reads the nudge from
@@ -52,6 +52,8 @@ const GLYPHS = {
   updown: { body: <path d="M0 3l2.5-2.5L5 3M0 7l2.5 2.5L5 7" />, c: [2.5, 5], line: true },
   // Down; rotate the Icon for right.
   chevron: { body: <path d="M0 0l3 3 3-3" />, c: [3, 1.5], line: true },
+  // The current choice in a menu.
+  check: { body: <path d="M0 3.25l2.5 2.5L7.5 0.75" />, c: [3.75, 3.25], line: true },
   // Plug-in chain
   dots: { body: <><circle cx="2" cy="2" r="1.5" /><circle cx="7" cy="2" r="1.5" /><circle cx="12" cy="2" r="1.5" /></>, c: [7, 2] },
   arrow: { body: <path d="M1 6h11M8 2l4 4-4 4" />, c: [6.5, 6], line: true },

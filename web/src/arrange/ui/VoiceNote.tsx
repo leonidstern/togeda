@@ -31,7 +31,7 @@ function Wave({ bars, played = 0, color }: { bars: number[]; played?: number; co
 }
 const digits = (w: string) => [...w].map((d) => Number(d) / 9);
 const bar = "voice flex items-center gap-2 h-8 px-1.5 rounded-[2px] bg-ctl/60 text-[11px] tabular-nums";
-const roundBtn = "size-6 flex-none grid place-items-center rounded-[2px] border-0 outline-none data-focus-visible:outline-2 data-focus-visible:outline-accent";
+const roundBtn = "size-6 flex-none grid place-items-center rounded-[2px] border-0 outline-none data-focus-visible:outline-2 data-focus-visible:outline-accent/55";
 
 /** Record, Stop, Record Again, by where the take is. */
 export function RecordButton({ rec, disabled }: { rec: VoiceRecorder; disabled?: boolean }) {

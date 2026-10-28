@@ -27,7 +27,7 @@ const box = "px-2.5 py-2 rounded-[2px] text-[12px] leading-[1.4] mt-2.5";
 const warn = cx("warn", box, "bg-[color-mix(in_srgb,var(--color-yellow)_14%,transparent)]");
 const ok = cx("ok", box, "bg-[color-mix(in_srgb,var(--color-green)_14%,transparent)]");
 const square = "rounded-[2px]!";
-const field = cx(fieldClass, "rounded-[2px]! h-[22px]! text-[12px]");
+const field = cx(fieldClass, "h-[22px]! text-[12px]");
 const textBtn = "text-text text-[11px] px-1 rounded-[2px] hover:bg-white/8 disabled:text-text3";
 
 // Settings remembered per project in this browser (not the range's bars, the name or the tracks).
@@ -328,7 +328,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
       </div>
       {stems && <textarea id="export-notes" rows={3} placeholder="Notes for the engineer, written into Session info.txt" disabled={busy} value={opts.notes}
         onChange={(e) => { const notes = e.target.value; setOpts((o) => ({ ...o, notes })); }}
-        className={cx(fieldClass, "rounded-[2px]! h-auto! resize-none py-1.5 text-[12px] leading-[1.4] placeholder:text-text3")} />}
+        className={cx(fieldClass, "h-auto! resize-none py-1.5 text-[12px] leading-[1.4] placeholder:text-text3")} />}
     </div>
   );
 
@@ -338,7 +338,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
   return (
     <Sheet isOpen onOpenChange={(open) => { if (!open) { abort.current?.abort(); onClose(); } }} id="export-dialog" label="Export" dismissable={false}
       className={cx("w-[780px] max-w-[calc(100vw-32px)] px-4 pt-3.5 pb-3.5", square)}>
-      <h2 className="m-0 mb-2.5 text-[14px] font-medium">Export</h2>
+      <h2 className="m-0 mb-2.5 text-[15px] font-medium">Export</h2>
       <div className="grid grid-cols-1 min-[820px]:grid-cols-2 gap-3.5">{left}{right}</div>
       {missing.length > 0 && (
         <div className={warn}><b>Waiting for audio ({missing.length} clip{missing.length > 1 ? "s" : ""})</b>

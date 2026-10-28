@@ -75,7 +75,7 @@ const topButton = "h-ctl-sm flex-none px-1.5 inline-flex items-center rounded-[2
   + "hover:bg-sel data-selected:bg-accent data-selected:text-white";
 
 const th = "th absolute inset-x-0 flex border-b overflow-hidden";
-const strip = "strip w-1 my-[5px] ml-1 rounded-sm flex-none";
+const strip = "strip w-1 my-[5px] ml-1 rounded-[1px] flex-none";
 
 function MasterRow({ r }: { r: Row }) {
   const { model, st, act } = useApp();
@@ -86,7 +86,7 @@ function MasterRow({ r }: { r: Row }) {
   return (
     <div className={cx(th, "master border-line select-none", st.selectedTrack === "master" ? "selected bg-th-selected" : "bg-th-master")} style={{ top: r.y, height: r.h }}
       data-track="master" onClick={(e) => { if (!(e.target as HTMLElement).closest("button, input, [role=slider], [data-insert]")) act.selectTrack("master"); }}>
-      <div className={strip} style={{ background: "#e5e5e7" }} />
+      <div className={strip} style={{ background: "var(--color-text)" }} />
       <div className="body flex-1 min-w-0 pl-2 pr-1 pt-1 pb-0.5 flex flex-col gap-0.5 overflow-hidden">
         <div className="h-[18px] flex-none flex items-center min-w-0">
           <span className="name text-[12px] font-medium whitespace-nowrap">Main</span>
@@ -222,7 +222,7 @@ function useTrackDrag(app: ReturnType<typeof useApp>, rows: Row[], tracks: Track
 }
 
 // The before: box gives the small buttons a few more px to hit, without changing their look (C6).
-const tb = "tb relative before:absolute before:-inset-x-[2px] before:-inset-y-[3px] before:content-[''] w-6 flex-none h-[18px] border-0 rounded-[5px] p-0 bg-ctl text-[10px] font-medium grid place-items-center";
+const tb = "tb relative before:absolute before:-inset-x-[2px] before:-inset-y-[3px] before:content-[''] w-6 flex-none h-[18px] border-0 rounded-[1px] p-0 bg-ctl text-[10px] font-medium grid place-items-center";
 
 /** The header's bottom edge: drag for this track's height, Option/Alt+drag for every track, double-click to reset (C5). */
 export function HeightGrip({ id, h, reset = 64 }: { id: string; h: number; reset?: number }) {
@@ -340,7 +340,7 @@ export function RenameField({ name, onDone }: { name: string; onDone: (name: str
   const finish = (save: boolean) => { if (done.current) return; done.current = true; onDone(save && v.trim() ? v.trim().slice(0, 64) : null); };
   return (
     <input autoFocus value={v} aria-label="Track name" onChange={(e) => setV(e.target.value)} onFocus={(e) => e.target.select()}
-      className="w-[140px] text-[12px] font-medium bg-lane border-0 rounded outline-2 outline-solid outline-accent"
+      className="w-[140px] text-[12px] font-medium bg-lane border-0 rounded-[1px] outline-2 outline-solid outline-accent"
       onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") finish(true); if (e.key === "Escape") finish(false); }}
       onBlur={() => finish(true)} />
   );

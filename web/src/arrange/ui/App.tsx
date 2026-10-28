@@ -86,7 +86,7 @@ function InlineField({ e }: { e: NonNullable<Ctx["st"]["inlineEdit"]> }) {
     <div className="absolute z-10 flex min-w-6 max-w-[260px]" style={{ left: e.x, top: e.y, height: e.h }}>
       <span aria-hidden className={cx(text, "invisible overflow-hidden pr-2")}>{v || " "}</span>
       <input id="inline-edit" aria-label="Name" autoFocus value={v} maxLength={64}
-        className={cx(text, "absolute inset-0 w-full rounded-[4px] bg-lane text-text outline-none shadow-[0_0_0_1px_rgba(255,255,255,0.3),0_4px_12px_rgba(0,0,0,0.5)]")}
+        className={cx(text, "absolute inset-0 w-full rounded-[2px] bg-lane text-text outline-none shadow-[0_0_0_1px_rgba(255,255,255,0.3),0_4px_12px_rgba(0,0,0,0.5)]")}
         onFocus={(ev) => ev.target.select()} onChange={(ev) => setV(ev.target.value)} onBlur={() => finish(true)}
         onKeyDown={(ev) => { if (ev.key === "Enter") finish(true); else if (ev.key === "Escape") finish(false); }} />
     </div>

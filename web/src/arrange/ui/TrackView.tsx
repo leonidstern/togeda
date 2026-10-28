@@ -88,7 +88,7 @@ function BridgeMenu() {
   const row = (k: string, v: ReactNode) => <><dt className="text-text2 whitespace-nowrap">{k}</dt><dd className="m-0 tabular-nums">{v}</dd></>;
   return (
     <DialogTrigger>
-      <Button data-fx="bridge" className={cx("h-ctl-sm px-2 flex-none flex items-center gap-1.5 text-[12px] whitespace-nowrap rounded-[2px] outline-none bg-ctl data-hovered:bg-sel data-pressed:bg-sel data-focus-visible:outline-2 data-focus-visible:outline-accent",
+      <Button data-fx="bridge" className={cx("h-ctl-sm px-2 flex-none flex items-center gap-1.5 text-[12px] whitespace-nowrap rounded-[2px] outline-none bg-ctl data-hovered:bg-sel data-pressed:bg-sel data-focus-visible:outline-2 data-focus-visible:outline-accent/55",
         warn ? "text-yellow" : "text-text")}>
         {dot(true, warn)}Togeda Bridge{warn && ` · ${s.dropouts} dropout${s.dropouts === 1 ? "" : "s"}`}<Icon name="chevron" />
       </Button>
@@ -129,7 +129,7 @@ function BridgeMenu() {
   );
 }
 
-const menuItem = "flex items-center text-text text-[13px] px-2.5 py-[3px] rounded outline-none cursor-default data-focused:bg-accent data-focused:text-white data-disabled:text-text3";
+const menuItem = "flex items-center text-text text-[13px] px-2.5 py-[3px] rounded-[1px] outline-none cursor-default data-focused:bg-accent data-focused:text-white data-disabled:text-text3";
 const Dots = () => <Icon name="dots" />;
 
 export function TrackView({ t }: { t: Track }) {
@@ -185,12 +185,12 @@ function Rack({ t, rack, slots }: { t: Track; rack: FxRack; slots: FxSlot[] }) {
         }}>
         <Button aria-label={rack.bypass ? `Turn on ${rack.name}` : `Turn off ${rack.name}`} aria-pressed={!rack.bypass} isDisabled={!edit}
           onPress={() => model.setRack(t.id, rack.id, { bypass: !rack.bypass })}
-          className="size-5 grid place-items-center flex-none outline-none data-focus-visible:outline-2 data-focus-visible:outline-accent">
+          className="size-5 grid place-items-center flex-none outline-none data-focus-visible:outline-2 data-focus-visible:outline-accent/55">
           <i className={cx("block size-2.5", rack.bypass ? "shadow-[inset_0_0_0_1.5px_var(--color-text3)]" : "bg-accent")} />
         </Button>
         <Button aria-label={rack.folded ? `Unfold ${rack.name}` : `Fold ${rack.name}`} aria-expanded={!rack.folded}
           onPress={() => model.setRack(t.id, rack.id, { folded: !rack.folded })}
-          className="h-5 w-4 grid place-items-center flex-none text-text2 outline-none data-focus-visible:outline-2 data-focus-visible:outline-accent">
+          className="h-5 w-4 grid place-items-center flex-none text-text2 outline-none data-focus-visible:outline-2 data-focus-visible:outline-accent/55">
           <Icon name="chevron" className={rack.folded ? "-rotate-90" : ""} />
         </Button>
         {name !== null
@@ -209,8 +209,8 @@ function Rack({ t, rack, slots }: { t: Track; rack: FxRack; slots: FxSlot[] }) {
           </>}
         </>}
         <MenuTrigger>
-          <Button aria-label={`More for ${rack.name}`} className="h-5 w-5 grid place-items-center text-text2 hover:bg-sel outline-none data-focus-visible:outline-2 data-focus-visible:outline-accent"><Dots /></Button>
-          <Popover className="min-w-[180px] p-[5px] rounded-lg bg-sheet outline-none shadow-[0_10px_30px_rgba(0,0,0,0.55),inset_0_0_0_1px_rgba(255,255,255,0.1)]">
+          <Button aria-label={`More for ${rack.name}`} className="h-5 w-5 grid place-items-center text-text2 hover:bg-sel outline-none data-focus-visible:outline-2 data-focus-visible:outline-accent/55"><Dots /></Button>
+          <Popover className="min-w-[180px] p-[5px] rounded-[2px] bg-sheet outline-none shadow-[0_10px_30px_rgba(0,0,0,0.55),inset_0_0_0_1px_rgba(255,255,255,0.1)]">
             <Menu className="outline-none" disabledKeys={edit ? [...(i === 0 ? ["left"] : []), ...(i === count - 1 ? ["right"] : [])] : ["left", "right", "rename", "ungroup", "remove"]}
               onAction={(k) => {
                 if (k === "left" || k === "right") model.moveRack(t.id, rack.id, k === "left" ? -1 : 1);
@@ -239,7 +239,7 @@ function Rack({ t, rack, slots }: { t: Track; rack: FxRack; slots: FxSlot[] }) {
   );
 }
 
-const tiny = "h-4 px-1.5 text-[11px] leading-none whitespace-nowrap flex-none bg-ctl text-text outline-none data-hovered:bg-sel data-disabled:opacity-40 data-focus-visible:outline-2 data-focus-visible:outline-accent";
+const tiny = "h-4 px-1.5 text-[11px] leading-none whitespace-nowrap flex-none bg-ctl text-text outline-none data-hovered:bg-sel data-disabled:opacity-40 data-focus-visible:outline-2 data-focus-visible:outline-accent/55";
 type App = ReturnType<typeof useApp>;
 
 /** A parameter's name and shown value: the bridge's when the plug-in runs here, else the ones saved with the project. */
@@ -403,7 +403,7 @@ export function Chain({ t }: { t: Track }) {
             : <Card key={u.slots[0].key} t={t} s={u.slots[0]} />)}
         </div>
       )}
-      {at && <div className="absolute top-2 bottom-2 w-0.5 -ml-px rounded bg-accent pointer-events-none z-10" style={{ left: at.x }} />}
+      {at && <div className="absolute top-2 bottom-2 w-0.5 -ml-px rounded-[1px] bg-accent pointer-events-none z-10" style={{ left: at.x }} />}
       <AddSlot t={t} disabled={!canEdit()} ready={bridge.state === "ready"} />
     </div>
   );
@@ -492,7 +492,7 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
         }}>
         <Button data-fx-bypass={s.key} aria-label={s.bypass ? `Turn on ${s.name}` : `Turn off ${s.name}`} aria-pressed={!s.bypass} isDisabled={!edit}
           onPress={() => model.setFxBypass(t.id, s.key, !s.bypass)}
-          className="size-5 grid place-items-center flex-none outline-none data-focus-visible:outline-2 data-focus-visible:outline-accent">
+          className="size-5 grid place-items-center flex-none outline-none data-focus-visible:outline-2 data-focus-visible:outline-accent/55">
           {/* Live's device switch: a filled square while on, an outline while off. */}
           <i className={cx("block size-2.5", s.bypass ? "shadow-[inset_0_0_0_1.5px_var(--color-text3)]" : "bg-accent", !ok && !s.bypass && "opacity-50")} />
         </Button>
@@ -500,12 +500,12 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
         {s.bypass && <span className="text-[10px] leading-[14px] px-1 border border-sel text-text2 flex-none">Off</span>}
         {pic?.approx && <span className="text-[10px] leading-[14px] px-1 border border-sel text-text2 flex-none" data-info="The picture is a sketch from the plug-in's settings">approx.</span>}
         <Button data-fx-swap={s.key} aria-label={`Swap ${s.name} for another plug-in`} aria-pressed={swapping} isDisabled={!edit} onPress={() => { if (ready) { setConfiguring(false); setSwapping(!swapping); } else toast("Swapping needs Togeda Bridge: it lists your plug-ins. Connect to it at the top of Track View."); }}
-          className={cx("h-5 w-5 grid place-items-center flex-none text-text2 hover:bg-ctl outline-none data-disabled:opacity-40 data-focus-visible:outline-2 data-focus-visible:outline-accent", swapping && "bg-accent text-white")}>
+          className={cx("h-5 w-5 grid place-items-center flex-none text-text2 hover:bg-ctl outline-none data-disabled:opacity-40 data-focus-visible:outline-2 data-focus-visible:outline-accent/55", swapping && "bg-accent text-white")}>
           <Icon name="swap" />
         </Button>
         <MenuTrigger>
-          <Button aria-label={`More for ${s.name}`} className="h-5 w-5 grid place-items-center text-text2 hover:bg-ctl outline-none data-focus-visible:outline-2 data-focus-visible:outline-accent"><Dots /></Button>
-          <Popover className="min-w-[180px] p-[5px] rounded-lg bg-sheet outline-none shadow-[0_10px_30px_rgba(0,0,0,0.55),inset_0_0_0_1px_rgba(255,255,255,0.1)]">
+          <Button aria-label={`More for ${s.name}`} className="h-5 w-5 grid place-items-center text-text2 hover:bg-ctl outline-none data-focus-visible:outline-2 data-focus-visible:outline-accent/55"><Dots /></Button>
+          <Popover className="min-w-[180px] p-[5px] rounded-[2px] bg-sheet outline-none shadow-[0_10px_30px_rgba(0,0,0,0.55),inset_0_0_0_1px_rgba(255,255,255,0.1)]">
             <Menu className="outline-none" disabledKeys={[...(i === 0 || !edit ? ["left"] : []), ...(i === t.fx.length - 1 || !edit ? ["right"] : []), ...(edit ? [] : ["remove", "group", "ungroup"]), ...(edit && shown.length ? [] : ["configure"])]}
               onAction={(k) => {
                 // one place left or right; past a rack's edge it leaves the rack or joins the one next to it
@@ -527,7 +527,7 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
         </MenuTrigger>
       </div>
       {badge && (
-        <div className={cx("flex-none flex items-center gap-1 px-1.5 py-0.5 text-[11px] leading-[14px]", warn ? "bg-[rgba(255,159,10,0.14)] text-[#ffb340]" : "bg-white/6 text-text2")}>
+        <div className={cx("flex-none flex items-center gap-1 px-1.5 py-0.5 text-[11px] leading-[14px]", warn ? "bg-orange/14 text-orange" : "bg-white/6 text-text2")}>
           <Icon name="info" />
           <span className="min-w-0">{badge}</span>
         </div>
@@ -576,7 +576,7 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
       </div>
       <div className="h-[22px] flex-none flex items-center gap-1 px-1.5 border-t border-line">
         <Button data-fx-edit={s.key} isDisabled={!ok} onPress={() => bridge.openEditor(t.id, s.key)}
-          className="h-4 px-1.5 text-[11px] leading-none whitespace-nowrap flex-none bg-ctl text-text rounded-[3px] outline-none data-hovered:bg-sel data-disabled:opacity-40 data-focus-visible:outline-2 data-focus-visible:outline-accent">
+          className="h-4 px-1.5 text-[11px] leading-none whitespace-nowrap flex-none bg-ctl text-text rounded-[2px] outline-none data-hovered:bg-sel data-disabled:opacity-40 data-focus-visible:outline-2 data-focus-visible:outline-accent/55">
           Plug-in Window
         </Button>
         <span className="flex-1" />
@@ -607,7 +607,7 @@ function Configure({ t, s, shown, auto, autoKind, current, onDone }: {
         <Select small label={`Picture for ${s.name}`} data-fx-kind={s.key} value={s.look.kind ?? ""} onChange={(v) => set({ kind: v || null })}
           options={[{ id: "", label: `Automatic (${detected ? KIND_LABEL[detected] : "no picture"})` }, { id: "none", label: "No picture" },
             ...(Object.keys(KIND_LABEL) as Kind[]).map((k) => ({ id: k, label: KIND_LABEL[k] }))]} />
-        {!fits && <span className="text-[#ffb340] leading-[13px]">Its controls don't fit a {KIND_LABEL[chosen!]} picture, so it shows knobs only.</span>}
+        {!fits && <span className="text-orange leading-[13px]">Its controls don't fit a {KIND_LABEL[chosen!]} picture, so it shows knobs only.</span>}
       </div>
       <span className="flex-none text-text2">Knobs ({ids.length} of {MAX_KNOBS})</span>
       <div className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-1 pr-0.5">
@@ -632,14 +632,14 @@ function AddSlot({ t, disabled, ready }: { t: Track; disabled: boolean; ready: b
   if (!open) {
     return (
       <Button data-fx="add" isDisabled={disabled || !ready} onPress={() => setOpen(true)}
-        className="w-[180px] flex-none rounded-[10px] border border-dashed border-ctl text-text2 flex flex-col items-center justify-center gap-1.5 text-[12px] data-disabled:opacity-40 data-hovered:bg-white/4">
+        className="w-[180px] flex-none rounded-[2px] border border-dashed border-ctl text-text2 flex flex-col items-center justify-center gap-1.5 text-[12px] data-disabled:opacity-40 data-hovered:bg-white/4">
         <Icon name="plus" />
         Add Plug-in{!ready && <span className="text-[10px] text-text3">Needs Togeda Bridge</span>}
       </Button>
     );
   }
   return (
-    <div className="w-[240px] flex-none rounded-[10px] bg-head shadow-[inset_0_0_0_1px_var(--color-seg)] flex flex-col p-2 min-h-0">
+    <div className="w-[240px] flex-none rounded-[2px] bg-head shadow-[inset_0_0_0_1px_var(--color-seg)] flex flex-col p-2 min-h-0">
       <PluginPicker label="Search plug-ins" onClose={() => setOpen(false)} onPick={(p) => { fxPanel.insert(p, t.id); setOpen(false); }} />
     </div>
   );
@@ -662,7 +662,7 @@ export function PluginPicker({ label, onPick, onClose }: { label: string; onPick
       <div className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-px" role="listbox" aria-label="Plug-ins">
         {list.length ? list.map((p) => (
           <button key={p.id} role="option" aria-selected={false} data-fx-insert={p.id} onMouseDown={(e) => e.preventDefault()} onClick={() => onPick(p)}
-            className="text-left border-0 bg-transparent px-1.5 py-[3px] rounded-[5px] flex flex-col hover:bg-accent hover:text-white text-[12px]">
+            className="text-left border-0 bg-transparent px-1.5 py-[3px] rounded-[1px] flex flex-col hover:bg-accent hover:text-white text-[12px]">
             {p.name}<small className="text-[10px] opacity-70">{p.vendor} · {p.category} · {p.format}</small>
           </button>
         )) : <p className="m-0 text-[11px] text-text3 px-1.5">{bridge.plugins.length ? "Nothing matches." : "No plug-ins listed."}</p>}

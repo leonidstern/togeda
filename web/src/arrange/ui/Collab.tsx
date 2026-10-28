@@ -143,7 +143,7 @@ function PanelHead({ c, title, fill, children }: { c: Collab; title: string; fil
 }
 
 const panelBody = "pb flex-1 overflow-auto px-2.5 pt-1.5 pb-4 flex flex-col gap-2";
-const card = "rounded-lg bg-head px-[9px] py-2 flex flex-col";
+const card = "rounded-[2px] bg-head px-[9px] py-2 flex flex-col";
 
 function Comments({ c }: { c: Collab }) {
   const all = c.threads();
@@ -310,7 +310,7 @@ function ThreadCard({ c, t, n }: { c: Collab; t: Thread; n: number }) {
       className={cx(card, "thread gap-1.5", open ? "open shadow-[inset_0_0_0_1px_rgba(255,255,255,0.22)]" : "shadow-[inset_0_0_0_1px_rgba(255,255,255,0.05)]", t.resolved && "resolved opacity-70", fresh.length > 0 && "unread")}
       onClick={(e) => { if (!(e.target as HTMLElement).closest("button, textarea, a, [role=listbox]")) c.toggleThread(t.id); }}>
       <div className={cx("where flex items-center gap-1.5 flex-wrap", small)}>
-        <span className="num min-w-4 h-4 rounded-lg bg-ctl text-text grid place-items-center text-[10px] font-medium">{n}</span>
+        <span className="num min-w-4 h-4 rounded-[2px] bg-ctl text-text grid place-items-center text-[10px] font-medium">{n}</span>
         <span>{c.whereOf(t.anchor)}{t.review && !c.reviewer ? ` · Review v${t.review.n}` : c.trackName(c.trackOf(t.anchor))}{c.clipGone(t.anchor) && <> · <i>Clip deleted</i></>}</span>
         {fresh.length > 0 && <span className={cx(tag, "new-tag bg-accent text-white")}>New</span>}
         {c.mentionsMe(t) && <span className={cx(tag, "mention-tag bg-ctl text-text")}>Mentions You</span>}
@@ -377,7 +377,7 @@ function Message({ c, t, m, kind, open }: { c: Collab; t: Thread; m: Thread | Re
             {/* 👍 with who, as their avatar icons (Telegram style, Leo 2026-10-28); names in words when the thread is open. */}
             {c.canComment() && c.inDoc(t)
               ? <Button data-like={key} aria-pressed={liked} aria-label={liked ? "Take back your like" : "Like"} onPress={() => c.like(t.id, m.id)}
-                className={cx("h-5 pl-1.5 pr-1 rounded-[2px] border-0 text-[11px] inline-flex items-center gap-1 outline-none data-focus-visible:outline-2 data-focus-visible:outline-accent", liked ? "bg-accent/30 text-text" : "bg-ctl text-text2")}>
+                className={cx("h-5 pl-1.5 pr-1 rounded-[2px] border-0 text-[11px] inline-flex items-center gap-1 outline-none data-focus-visible:outline-2 data-focus-visible:outline-accent/55", liked ? "bg-accent/30 text-text" : "bg-ctl text-text2")}>
                 {LIKE}{likes.length > 0 && <Faces people={likes.map((id) => ({ name: c.nameOf(id), color: personColor(c.nameOf(id)) }))} size={14} ring={liked ? "#16324d" : "var(--color-ctl)"} />}</Button>
               : <span data-likes={key} className="h-5 pl-1.5 pr-1 rounded-[2px] bg-ctl inline-flex items-center gap-1">{LIKE}<Faces people={likes.map((id) => ({ name: c.nameOf(id), color: personColor(c.nameOf(id)) }))} size={14} /></span>}
             {open && likes.length > 0 && <span className="who min-w-0">{likes.map((id) => c.nameOf(id)).join(", ")}</span>}
@@ -462,7 +462,7 @@ export function Pins() {
               className={cx("pin absolute top-5 -translate-x-1/2 pointer-events-auto min-w-[18px] h-[18px] px-1 border-0 rounded-[9px_9px_9px_2px] text-ink text-[10px] font-medium shadow-[0_1px_3px_rgba(0,0,0,0.5)]",
                 c.openThread === t.id && "on outline-2 outline-solid outline-white")}
               style={{ left: x, background: color }}>{n}</Button></Tip>,
-            y >= RULER_H && <span key={`${t.id}.dot`} className="pin-dot absolute size-1.5 rounded-[3px] -translate-x-1/2 shadow-[0_0_0_1.5px_rgba(0,0,0,0.6)]" style={{ left: x, top: y, background: color }} />,
+            y >= RULER_H && <span key={`${t.id}.dot`} className="pin-dot absolute size-1.5 rounded-full -translate-x-1/2 shadow-[0_0_0_1.5px_rgba(0,0,0,0.6)]" style={{ left: x, top: y, background: color }} />,
           ];
         })}
         {v && c.draft && (() => {
@@ -478,12 +478,12 @@ export function Pins() {
             {w > 0 && <span id="draft-span" className="pin-span absolute top-[23px] h-3 bg-accent opacity-40 rounded-[1px]" style={{ left: x, width: w }} />}
             {w > 0 && y >= RULER_H && <span className="pin-line absolute h-0.5 -translate-y-1/2 bg-accent" style={{ left: x, top: y, width: w }} />}
             <span id="draft-pin" className="pin absolute top-5 -translate-x-1/2 min-w-[18px] h-[18px] px-1 rounded-[9px_9px_9px_2px] bg-accent text-white text-[11px] font-medium leading-[18px] text-center outline-2 outline-dashed outline-white/70" style={{ left: x }}>+</span>
-            {y >= RULER_H && <span className="pin-dot absolute size-1.5 rounded-[3px] -translate-x-1/2 bg-accent shadow-[0_0_0_1.5px_rgba(0,0,0,0.6)]" style={{ left: x, top: y }} />}
+            {y >= RULER_H && <span className="pin-dot absolute size-1.5 rounded-full -translate-x-1/2 bg-accent shadow-[0_0_0_1.5px_rgba(0,0,0,0.6)]" style={{ left: x, top: y }} />}
           </>;
         })()}
       </div>
       {c.commentMode && (
-        <div id="comment-hint" className="absolute left-1/2 top-12 -translate-x-1/2 flex items-center gap-2.5 bg-[rgba(44,44,46,0.95)] text-text pl-3 pr-1.5 py-1.5 rounded-lg text-[12px] shadow-[0_4px_14px_rgba(0,0,0,0.5)] pointer-events-none whitespace-nowrap">
+        <div id="comment-hint" className="absolute left-1/2 top-12 -translate-x-1/2 flex items-center gap-2.5 bg-[rgba(44,44,46,0.95)] text-text pl-3 pr-1.5 py-1.5 rounded-[2px] text-[12px] shadow-[0_4px_14px_rgba(0,0,0,0.5)] pointer-events-none whitespace-nowrap">
           <span>Click a clip or a spot on the timeline, or drag across a range. Esc cancels.</span>
           <Push small data-song-comment className="pointer-events-auto" onPress={() => c.startSongComment()}>Comment on Whole Song</Push>
         </div>
