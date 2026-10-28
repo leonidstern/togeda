@@ -107,11 +107,11 @@ export const VIEWS = [
   { name: "session", open: async (page) => { await page.click("#view-session"); } },
   { name: "track", open: async (page) => {
     await page.click("#view-arrange");
-    await page.click("#fx-toggle");
+    await page.evaluate(() => { if (!__arrange.st.fx) __arrange.act.toggleFx(); }); // Track View (no toolbar button since 2026-10-28)
     await page.evaluate(() => document.querySelector("[data-track]").click()); // selects the first track
     await page.click("#detail-track");
   } },
-  { name: "export", open: async (page) => { await page.click("#fx-toggle"); await page.click("#export"); }, close: true },
+  { name: "export", open: async (page) => { await page.evaluate(() => { if (__arrange.st.fx) __arrange.act.toggleFx(); }); await page.click("#export"); }, close: true },
   { name: "audio", open: async (page) => { await page.click("#audio-toggle"); }, close: true },
 ];
 

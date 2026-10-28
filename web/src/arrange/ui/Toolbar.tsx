@@ -15,7 +15,6 @@ import { useApp } from "./ctx";
 import { ScrubField } from "./ScrubField";
 import { PPQ } from "../model";
 import { fmtBars, parseBars } from "../values";
-import { AudioMenu } from "./Audio";
 import { RECORDING } from "../features";
 import { LaunchQuantize } from "./Session";
 import { ToolbarTimecode } from "./Picture";
@@ -26,11 +25,12 @@ const SNAP = [["bar", "Bar"], ["2", "1/2"], ["2t", "1/2T"], ["4", "1/4"], ["4t",
   ["32", "1/32"], ["32t", "1/32T"], ["off", "Off"]].map(([id, label]) => ({ id, label }));
 // What the arrows move clips by (Pro Tools' Nudge): the grid, a note, or a time.
 const NUDGE = [["grid", "Grid"], ["16", "1/16"], ["32", "1/32"], ["64", "1/64"], ["1ms", "1 ms"], ["10ms", "10 ms"], ["100ms", "100 ms"]].map(([id, label]) => ({ id, label }));
-// What goes, in order, while the toolbar doesn't fit: the Snap caption, the
-// Audio caption, all avatars but one, Toolbar's `tools` (Import and Export
-// first, into More), the review's sending progress (the Share window has it
-// too), the loop fields, then a narrower position and title.
-const SNAP_AT = 1, AUDIO_AT = 2, AVATARS_AT = 3, CHIP_AT = 10, LOOP_AT = 11, FOLDS = 12;
+// What goes, in order, while the toolbar doesn't fit: the Snap caption, all
+// avatars but one, Toolbar's `tools` (Import and Export first, into More), the
+// review's sending progress (the Share window has it too), the loop fields,
+// then a narrower position and title. Audio and MIDI Map Mode are in the info
+// bar (Leo 2026-10-28).
+const SNAP_AT = 1, AVATARS_AT = 2, CHIP_AT = 8, LOOP_AT = 9, FOLDS = 10;
 const segBtn = "w-9 h-seg border-0 rounded-1 text-text flex items-center justify-center";
 
 export function Toolbar() {
@@ -74,8 +74,6 @@ export function Toolbar() {
     { id: "export", label: "Export…", keys: keyOf(app.commands, "export"), run: act.exportDialog },
     ...(collab ? [{ id: "history", label: "Version History", keys: keyLabel("Alt+H"), checked: collab.panel === "history", run: () => collab.togglePanel("history") }] : []),
     ...(collab && !collab.preview ? [{ id: "comments", label: unread ? `Comments (${unread} New)` : "Comments", keys: keyLabel(commentKey(app.keySet())), checked: collab.panel === "comments", run: () => collab.togglePanel("comments") }] : []),
-    { id: "midi", label: "MIDI Map Mode", keys: keyLabel("Alt+M"), checked: app.midi.mapping, run: () => act.midiMap() },
-    { id: "fx", label: "Track View", keys: keyOf(app.commands, "detail"), checked: st.fx, run: act.toggleFx },
   ];
   const folded = new Set(tools.slice(0, Math.max(0, n - AVATARS_AT - (n >= CHIP_AT ? 1 : 0))).map((t) => t.id));
   const more = tools.filter((t) => folded.has(t.id)).reverse();
@@ -109,8 +107,7 @@ export function Toolbar() {
           <Icon name="record" />
         </Button></Tip>}
       </Seg>
-      {/* Captions under the loop fields: full words, no hover needed (Leo 2026-10-27). The loop is the arrangement's, so the Session View hides it but keeps its room: the position doesn't jump on Tab. */}
-      {/* The captions hang under the fields, so the fields line up with the other boxes (Leo 2026-10-28). */}
+      {/* The loop is the arrangement's, so the Session View hides it but keeps its room: the position doesn't jump on Tab. No captions under the fields: the info bar names them (Leo 2026-10-28). */}
       <div className={cx("relative", st.view === "session" && "invisible")} aria-hidden={st.view === "session" || undefined}>
       <Seg role="group" aria-label="Loop">
         {n < LOOP_AT && <LoopField which="start" />}
@@ -120,9 +117,6 @@ export function Toolbar() {
         </ToggleButton></Tip>
         {n < LOOP_AT && <LoopField which="length" />}
       </Seg>
-      <div aria-hidden className="absolute left-0 top-full flex gap-0.5 px-0.5 text-micro leading-[10px] text-text3 text-center pointer-events-none">
-        {n < LOOP_AT && <span className="w-[50px]">Start</span>}<span className="w-9">Loop</span>{n < LOOP_AT && <span className="w-[50px]">Length</span>}
-      </div>
       </div>
       <div className="lcd flex items-center h-ctl rounded-2 bg-lane shadow-[inset_0_0_0_1px_var(--color-seg)] px-1">
         <Tip text="Position: click to switch bars and time"><Button id="position"
@@ -148,19 +142,25 @@ export function Toolbar() {
         ))}
         {people.length > shown && <span className="avatar -ml-1.5 h-6 min-w-6 px-1 rounded-full grid place-items-center text-xs font-medium bg-ctl text-white border-2 border-panel">+{people.length - shown}</span>}
       </span>
-      <AudioMenu caption={n < AUDIO_AT} />
-      {!folded.has("midi") && <Tip text={`MIDI Map Mode: map your controller's knobs, faders and buttons (${keyLabel("Alt+M")})`}><ToolToggle id="midi-toggle" isSelected={app.midi.mapping} onChange={() => act.midiMap()}>MIDI</ToolToggle></Tip>}
-      {!folded.has("fx") && <Tip text={`Track View: the selected track and its plug-ins (${keyOf(app.commands, "detail")})`}><ToolToggle id="fx-toggle" isSelected={st.fx} onChange={act.toggleFx}>Track View</ToolToggle></Tip>}
-      {collab && <>
-        {!collab.preview && !folded.has("comments") && <Tip text={`Comments (${keyLabel(commentKey(app.keySet()))} to add one)`}><ToolToggle id="comments-toggle" isSelected={collab.panel === "comments"} onChange={() => collab.togglePanel("comments")}>
-          Comments{unread > 0 && <span id="comments-new" aria-label={`${unread} new`} className="ml-1 min-w-4 h-4 px-1 rounded-2 bg-accent text-white text-micro font-medium leading-4 tabular-nums">{unread}</span>}
-        </ToolToggle></Tip>}
-        {!folded.has("history") && <Tip text={`Version History (${keyLabel("Alt+H")})`}><ToolToggle id="history-toggle" isSelected={collab.panel === "history"} onChange={() => collab.togglePanel("history")}>History</ToolToggle></Tip>}
-        {!collab.preview && n < CHIP_AT && <ReviewChip collab={collab} />}
-        {!collab.preview && <Push id="share" primary onPress={() => collab.openShare()}>Share</Push>}
-      </>}
-      {!folded.has("export") && <Tip text={`Export (${keyOf(app.commands, "export")})`}><Push id="export" onPress={act.exportDialog}>Export…</Push></Tip>}
-      {!folded.has("import") && <Tip text="Audio files, or a whole song from another DAW as a .dawproject file"><Push id="import" onPress={() => file.current?.click()}>Import…</Push></Tip>}
+      {collab && !collab.preview && n < CHIP_AT && <ReviewChip collab={collab} />}
+      {/* Comments, History, Share, Export and Import: one strip of icons, as the transport; the info bar names them.
+          Track View is the Detail View's Track tab (Leo 2026-10-28). */}
+      <Seg role="group" aria-label="Project">
+        {collab && !collab.preview && !folded.has("comments") && <Tip text={`Comments${unread ? `: ${unread} new` : ""} (${keyLabel(commentKey(app.keySet()))} to add one)`}>
+          <ToggleButton id="comments-toggle" aria-label={unread ? `Comments, ${unread} new` : "Comments"} isSelected={collab.panel === "comments"} onChange={() => collab.togglePanel("comments")}
+            className={cx(segBtn, "relative hover:bg-white/6 data-selected:bg-sel data-selected:shadow-seg")}><Icon name="comment" />
+            {unread > 0 && <span id="comments-new" className="absolute top-0 right-0.5 min-w-3.5 h-3.5 px-[3px] rounded-full bg-accent text-white text-micro font-medium leading-[14px] text-center tabular-nums">{unread}</span>}
+          </ToggleButton></Tip>}
+        {collab && !folded.has("history") && <Tip text={`Version History (${keyLabel("Alt+H")}): every saved change, and going back to one.`}>
+          <ToggleButton id="history-toggle" aria-label="Version History" isSelected={collab.panel === "history"} onChange={() => collab.togglePanel("history")}
+            className={cx(segBtn, "hover:bg-white/6 data-selected:bg-sel data-selected:shadow-seg")}><Icon name="history" /></ToggleButton></Tip>}
+        {collab && !collab.preview && <Tip text="Share: invite people, set who can edit, or send the mix for review.">
+          <Button id="share" aria-label="Share" className={cx(segBtn, "hover:bg-white/6")} onPress={() => collab.openShare()}><Icon name="share" /></Button></Tip>}
+        {!folded.has("export") && <Tip text={`Export (${keyOf(app.commands, "export")}): the mix, stems or a DAWproject.`}>
+          <Button id="export" aria-label="Export" className={cx(segBtn, "hover:bg-white/6")} onPress={act.exportDialog}><Icon name="export" /></Button></Tip>}
+        {!folded.has("import") && <Tip text="Import: audio files, or a whole song from another DAW as a .dawproject file.">
+          <Button id="import" aria-label="Import" className={cx(segBtn, "hover:bg-white/6")} onPress={() => file.current?.click()}><Icon name="import" /></Button></Tip>}
+      </Seg>
       {more.length > 0 && <Tool dim id="toolbar-more" onPress={(e) => {
         const r = (e.target as HTMLElement).getBoundingClientRect();
         act.openMenu(r.right - 220, r.bottom + 6, more.map(({ id, ...t }) => ({ id: `more-${id}`, ...t })), e.pointerType === "keyboard");
@@ -181,7 +181,7 @@ function LoopField({ which }: { which: "start" | "length" }) {
   // The loop is this browser's own setting with no undo step, so it follows the field as it moves.
   const set = (v: number) => { const s = len ? (has ? L.s : 0) : v, n = len ? v : has ? L.e - L.s : 4 * tpb; act.setLoop(s, s + n); };
   return (
-    <Tip text={len ? "Loop length" : "Loop start"}>
+    <Tip text={len ? "Loop Length: how long the loop is, in bars.beats.sixteenths. Drag up or down, scroll or type." : "Loop Start: where the loop begins, in bars.beats.sixteenths. Drag up or down, scroll or type."}>
       <ScrubField id={`loop-${which}`} label={len ? "Loop length, bars.beats.sixteenths" : "Loop start, bars.beats.sixteenths"}
         value={value} digits={0} min={len ? beat / 4 : 0} max={tpb * 9999} step={tpb} fine={beat / 4} perPx={tpb / 8} dragStep={tpb}
         format={(t) => fmtBars(t, tpb, beat, len)} parse={(s) => parseBars(s, tpb, beat, len)}
@@ -243,7 +243,6 @@ function ReviewBar({ collab }: { collab: Collab | null }) {
       <ToolbarTimecode />
       <span className="flex-1" />
       <span className="text-sm text-text2 whitespace-nowrap">For {r.me.name}</span>
-      <AudioMenu caption={false} />
       {collab && <ToolToggle id="comments-toggle" isSelected={collab.panel === "comments"} onChange={() => collab.togglePanel("comments")}>Comments</ToolToggle>}
       {collab && <Push id="review-comment" onPress={() => collab.setCommentMode(true)}>+ Comment</Push>}
     </header>

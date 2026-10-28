@@ -19,7 +19,7 @@ import { dbToPos, fmtPan, posToDb } from "../values";
 import { dragEnded, dragStarted } from "../drags";
 import { RECORDING } from "../features";
 import { ALT, keyOf } from "../keys";
-import { C, PEOPLE } from "../../palette";
+import { C, inkOn, PEOPLE } from "../../palette";
 import { useFaderDrag, useFaderWheel } from "./Controls";
 import { useWheel } from "./wheel";
 import { KnobFace } from "./Knob";
@@ -349,13 +349,6 @@ function ClipRename({ clip }: { clip: SessionClip }) {
       onPointerDown={(e) => e.stopPropagation()}
       onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") finish(true); else if (e.key === "Escape") finish(false); }} />
   );
-}
-
-/** Text on a track colour: dark on light colours, white on dark ones. */
-function inkOn(hex: string): string {
-  const n = parseInt(hex.slice(1, 7), 16);
-  const l = ((n >> 16) & 255) * 0.299 + ((n >> 8) & 255) * 0.587 + (n & 255) * 0.114;
-  return l < 120 ? C.white : "var(--color-ink)";
 }
 
 /** The clip's audio, drawn from the waveform peaks (Media.wave). */
