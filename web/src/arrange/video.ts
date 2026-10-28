@@ -15,7 +15,7 @@
 
 import type { MediaPipeline } from "../media";
 import type { Model, Video, VideoCopy } from "./model";
-import { frameAt, nearestRate, rateLabel, tcAt, videoTime, type Picture, type Rate } from "./timecode";
+import { FRAME_SLACK, frameAt, nearestRate, rateLabel, tcAt, videoTime, type Picture, type Rate } from "./timecode";
 import type { Copy, FromWorker, Probe } from "./video-worker";
 
 export type PictureMode = "float" | "dock" | "popout" | "hidden";
@@ -141,10 +141,14 @@ export class PictureTrack {
     const v = this.model.video();
     return { rate: this.model.videoRate(), tc: v?.tc ?? 0, at: this.model.videoAt(), offset: this.offset };
   }
-  /** The timecode at song time `t` (seconds). */
-  tc(t: number): string { return tcAt(this.place(), t); }
-  /** The picture's frame at song time `t`. */
-  frame(t: number): number { return frameAt(this.place(), t); }
+  /**
+   * The timecode at song time `t` (seconds), as everyone reads it: this
+   * person's offset only moves the picture they see, so the toolbar, Go to
+   * Timecode and Spot agree with each other and with collaborators.
+   */
+  tc(t: number): string { return tcAt({ ...this.place(), offset: 0 }, t); }
+  /** The picture's frame at song time `t`, without this person's offset. */
+  frame(t: number): number { return frameAt({ ...this.place(), offset: 0 }, t); }
 
   // ---------- Linking the file ----------
 
@@ -422,7 +426,7 @@ export class PictureTrack {
       this.el.playbackRate = 1;
       this.drift = 0;
       // The middle of the frame, so rounding never shows the one before.
-      const target = Math.max(0, Math.min(dur - fd / 2, (Math.floor(want * p.rate.fps + 1e-6) + 0.5) * fd));
+      const target = Math.max(0, Math.min(dur - fd / 2, (Math.floor(want * p.rate.fps + FRAME_SLACK) + 0.5) * fd));
       if (!this.el.seeking && Math.abs(this.el.currentTime - target) > fd / 2) this.el.currentTime = target;
       return;
     }

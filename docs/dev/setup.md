@@ -103,6 +103,10 @@ RELAY_BIN=services/target/debug/relay node web/scripts/picture-e2e.mjs http://lo
 # fixtures/picture-v13.mp4 is the same picture with a tone from 2 s to 2.5 s (AAC):
 #   ffmpeg -i web/scripts/fixtures/picture.mp4 -f lavfi -i "sine=frequency=1000:sample_rate=48000:duration=7.007,volume='if(between(t,2,2.5),4,0)':eval=frame" \
 #     -map 0:v -map 1:a -c:v copy -c:a aac -b:a 64k -ac 2 -timecode 01:00:00:00 web/scripts/fixtures/picture-v13.mp4
+# fixtures/picture-h264-pcm.mov is an editor's .mov: H.264 with B-frames, the tone as 24-bit little-endian PCM (left only):
+#   ffmpeg -i web/scripts/fixtures/picture.mp4 -f lavfi -i "sine=frequency=1000:sample_rate=8000:duration=7.007,volume='if(between(t,2,2.5),4,0)':eval=frame" \
+#     -filter_complex "[1:a]pan=stereo|c0=c0|c1=0*c0[a]" -map 0:v -map "[a]" -c:v libx264 -preset slow -crf 34 -bf 2 -pix_fmt yuv420p \
+#     -c:a pcm_s24le -timecode 01:00:00:00 web/scripts/fixtures/picture-h264-pcm.mov
 # The guide's picture pictures use 1080p clips (the 1080p clip below, and it with that sound):
 #   ffmpeg -i /tmp/picture-1080.mp4 -i web/scripts/fixtures/picture-v13.mp4 -map 0:v -map 1:a -c copy -timecode 01:00:00:00 /tmp/picture-1080-v13.mp4
 #   PICTURE_VIDEO=/tmp/picture-1080.mp4 PICTURE_VIDEO_2=/tmp/picture-1080-v13.mp4 ... picture-e2e.mjs http://localhost:4173/ docs/guide/images

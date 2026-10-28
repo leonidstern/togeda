@@ -138,6 +138,12 @@ export type Clip = {
   xf: number | null;
   /** Process Clip: the steps rendered onto this clip's audio, or null. `blob` is the one playing. */
   pv: ClipProc | null;
+  /**
+   * Spotted to the picture (Spot to a timecode): the clip keeps its time, not
+   * its bar, when the tempo changes, as the picture does. The guide track's
+   * clips do too, without the mark.
+   */
+  spot?: boolean;
 };
 /**
  * Process Clip (Pro Tools' AudioSuite, Leo 2026-10-28): plug-ins rendered
@@ -466,6 +472,7 @@ export class Model {
         gp: [...peer.or(peer.gainPts, c.get("gp"), [])].sort((a, b) => a[0] - b[0]),
         xf: peer.or(peer.frames, c.get("xf"), null),
         pv: readProc(c.get("pv")),
+        ...(c.get("spot") === true ? { spot: true } : {}),
       });
     }
     // CD-28: creation order, then id.
@@ -1092,6 +1099,7 @@ export class Model {
     if (src.warp) m.set("warp", warpValue(src.warp));
     if (src.wb) m.set("wb", src.wb);
     for (const w of src.wm) m.set(`wm:${w.f}`, w.b);
+    if (src.spot) m.set("spot", true);
   }
 
   /**
@@ -1692,7 +1700,8 @@ export class Model {
   setVideoAt(seconds: number) { this.meta.set("videoAt", Math.max(0, seconds)); this.doc.commit(); }
   setVideoCuts(id: string, at: number[]) {
     if (this.video()?.id !== id) return;
-    this.meta.set("videoCuts", { id, at: at.slice(0, MAX_CUTS).map((x) => Math.round(x * 1e4) / 1e4) });
+    // To the microsecond: a frame's start, not 0.1 ms either side of it, which could read as the frame before.
+    this.meta.set("videoCuts", { id, at: at.slice(0, MAX_CUTS).map((x) => Math.round(x * 1e6) / 1e6) });
     this.doc.commit();
   }
 
@@ -1701,8 +1710,26 @@ export class Model {
     this.meta.set("sig", [Math.min(32, Math.max(1, Math.round(n))), d]);
     this.doc.commit();
   }
+  /**
+   * The tempo. Clips stay on their bars, except, with a picture, the guide
+   * track's and the ones spotted to it: those keep their time, as the picture
+   * does (it is placed in seconds), so a tempo change can't slide the sound
+   * off the picture. One commit, so one undo puts both back.
+   */
   setTempo(bpm: number) {
-    this.meta.set("bpm", Math.min(999, Math.max(20, bpm)));
+    const was = this.bpm(), next = Math.min(999, Math.max(20, bpm));
+    if (this.video() && next !== was) {
+      const guide = this.videoGuide();
+      for (const c of this.clips()) {
+        if (c.spot || (guide && c.span.t === guide)) this.clip(c.id)?.set("span", { ...c.span, s: Math.ceil((c.span.s * next) / was - 1e-6) }); // never before the frame it was on
+      }
+    }
+    this.meta.set("bpm", next);
+    this.doc.commit();
+  }
+  /** Marks clips spotted to the picture (see Clip.spot). */
+  setSpotted(ids: string[]) {
+    for (const id of ids) this.clip(id)?.set("spot", true);
     this.doc.commit();
   }
 }

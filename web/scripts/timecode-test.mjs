@@ -60,5 +60,20 @@ ok("a timecode finds its time", Math.abs(timeOfTc(p, 24 * 3600 + 24) - (2 + 24 *
 const late = { ...p, offset: 2 };
 eq("offset shows the picture later", frameAt(late, 2 + 2 * 1001 / 24000), 0);
 
+// Song positions are whole samples: a frame start at 29.97 (1601.6 samples at
+// 48 kHz) or 23.976 at 44.1 kHz lands up to half a sample early, and must
+// still read as that frame, not the one before.
+for (const [id, sr] of [["29.97", 48000], ["59.94", 48000], ["23.976", 44100], ["25", 48000]]) {
+  const q = { rate: rate(id), tc: 0, at: 0, offset: 0 };
+  let early = 0;
+  for (let f = 0; f < 2000; f++) if (frameAt(q, Math.round(timeOfFrame(q, f) * sr) / sr) !== f) early++;
+  eq(`${id} at ${sr} Hz: a frame at a whole sample reads as that frame`, early, 0);
+}
+// Labels drop frame skips don't exist: refused, not read as the frame before.
+ok("a dropped label is refused", tcToFrames("00:01:00;00", df) === null && tcToFrames("00:01:00;01", df) === null);
+eq("the label after it is fine", tcToFrames("00:01:00;02", df), 1800);
+eq("minute 10 keeps its 00", tcToFrames("00:10:00;00", df), 17982);
+ok("59.94 drop refuses 00 to 03", tcToFrames("00:01:00;03", rate("59.94df")) === null && tcToFrames("00:01:00;04", rate("59.94df")) === 3600);
+
 if (failed) { console.log(`${failed} failed`); process.exit(1); }
 console.log("all passed");
