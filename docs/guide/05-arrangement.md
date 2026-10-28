@@ -19,8 +19,13 @@ The ruler has three rows:
   to fit the whole song. A click moves the playhead there.
 - **Play strip** (bottom): click to play from there. To draw a new loop,
   press and hold for a moment, then drag, so a slip while clicking doesn't
-  make one. The loop brace sits here; drag its ends or its middle. **L**
+  make one. The loop brace sits here; drag its ends or its middle. It's
+  filled in your color when the loop is on and an outline when it's off. **L**
   loops the selected clips, or turns the loop on and off.
+
+The bar numbers and the play strip are lighter than the tracks, as in Live.
+When zoomed out, every other bar is numbered; the play strip carries the
+grid's lines, darker at each bar.
 
 Only these rows (and a picture track's filmstrip) move the playhead: a click
 on the tracks selects, it doesn't move the playhead.

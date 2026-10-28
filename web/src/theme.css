@@ -82,6 +82,13 @@
   --color-cv-tick-bar: #636366;
   --color-cv-tick: #48484a;
   --color-cv-marker: #3a3a3c;
+  /* The bar numbers and the play strip, lighter than the lanes as in Live (Leo 2026-10-28) */
+  --color-cv-ruler-bars: #4a4a4c;
+  --color-cv-ruler-play: #424244;
+  --color-cv-ruler-tick: #8e8e93;
+  --color-cv-ruler-line: #2c2c2e;
+  --color-cv-ruler-beat: #38383a;
+  --color-cv-ruler-text: #d1d1d6;
 
   /* Presence colours by the relay's colour index (CD-48) */
   --color-person-0: #0a84ff;

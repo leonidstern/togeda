@@ -25,6 +25,14 @@ const anchor = (text) => text.toLowerCase().replace(/<[^>]+>/g, "").replace(/[^a
 const version = (src) => {
   try { return `${src}?v=${createHash("sha1").update(readFileSync(join(guide, src))).digest("hex").slice(0, 8)}`; } catch { return src; }
 };
+// The pictures are taken at 2x, so a menu or dialog shows at the size it has in the app and only wide shots fill the column.
+const size = (src) => {
+  try {
+    const png = readFileSync(join(guide, src));
+    if (png.toString("ascii", 12, 16) !== "IHDR") return "";
+    return ` width="${Math.round(png.readUInt32BE(16) / 2)}" height="${Math.round(png.readUInt32BE(20) / 2)}"`;
+  } catch { return ""; }
+};
 const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 /** Bold, code, images and links inside one line. Links to other guide files become page links. */
@@ -32,7 +40,7 @@ function inline(s) {
   const code = [];
   s = s.replace(/`([^`]+)`/g, (_, c) => `\u0000${code.push(c) - 1}\u0000`);
   s = esc(s);
-  s = s.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, (_, alt, src) => `<img src="${version(src)}" alt="${alt}" loading="lazy">`);
+  s = s.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, (_, alt, src) => `<img src="${version(src)}" alt="${alt}"${size(src)} loading="lazy">`);
   s = s.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_, text, href) => {
     const m = href.match(/^([\w-]+\.md)(#.*)?$/);
     if (m) href = slug(m[1]) + (m[2] ?? "");

@@ -906,17 +906,24 @@ export class ArrangeCanvas {
     p.setStyle(ck.PaintStyle.Fill);
     p.setColor(hex(ck, C.ruler));
     c.drawRect(ck.XYWHRect(0, 0, w, MARKERS_H), p);
-    p.setColor(hex(ck, C.markers));
+    // The bar numbers and the play strip are lighter than the lanes, with the grid's lines through the play strip, as in Live (Leo 2026-10-28).
+    p.setColor(hex(ck, C.rulerBars));
     c.drawRect(ck.XYWHRect(0, MARKERS_H, w, BARS_END - MARKERS_H), p);
-    p.setColor(hex(ck, C.lane));
+    p.setColor(hex(ck, C.rulerPlay));
     c.drawRect(ck.XYWHRect(0, BARS_END, w, RULER_H - BARS_END), p);
+    const { minor } = this.gridStep(scene, view);
+    const t0 = Math.floor(view.scrollTick / minor) * minor;
+    const t1 = view.scrollTick + w / view.pxPerTick;
+    for (let t = t0; t <= t1; t += minor) {
+      const isBar = Math.abs(t % scene.ticksPerBar) < 1e-6;
+      p.setColor(hex(ck, isBar ? C.rulerLine : C.rulerBeat));
+      c.drawRect(ck.XYWHRect(Math.round(this.x(view, t)), BARS_END, 1, RULER_H - BARS_END), p);
+    }
     p.setColor(hex(ck, C.line));
-    c.drawRect(ck.XYWHRect(0, BARS_END, w, 1), p);
     c.drawRect(ck.XYWHRect(0, RULER_H - 1, w, 1), p);
 
     // Timecode along the play strip when the project has a picture (video design A), under the loop brace.
     if (scene.rulerTc) {
-      const t1 = view.scrollTick + w / view.pxPerTick;
       for (const m of scene.rulerTc(view.scrollTick, t1, 96 / view.pxPerTick)) {
         const x = Math.round(this.x(view, m.tick)) + 0.5;
         p.setColor(hex(ck, "#6b5f17"));
@@ -929,40 +936,48 @@ export class ArrangeCanvas {
     // with a triangle at each end and its length inside.
     if (scene.loop.e > scene.loop.s) {
       const a = this.x(view, scene.loop.s), b = this.x(view, scene.loop.e), top = BARS_END + 3, h = RULER_H - BARS_END - 7;
-      p.setColor(scene.loop.on ? hex(ck, scene.accent, 0.9) : hex(ck, C.tickBar));
-      c.drawRRect(ck.RRectXY(ck.LTRBRect(a, top, b, top + h), 2, 2), p);
+      // On, it fills with the accent; off, it's Live's dark outline with hollow triangles.
+      const on = scene.loop.on;
+      p.setColor(on ? hex(ck, scene.accent, 0.9) : hex(ck, C.rulerBars));
+      c.drawRect(ck.LTRBRect(a, top, b, top + h), p);
+      if (!on) {
+        p.setStyle(ck.PaintStyle.Stroke);
+        p.setStrokeWidth(1);
+        p.setColor(hex(ck, "#0a0a0a"));
+        c.drawRect(ck.LTRBRect(Math.round(a) + 0.5, top + 0.5, Math.round(b) - 0.5, top + h - 0.5), p);
+      }
       if (b - a >= 2 * h) {
-        p.setColor(hex(ck, C.white, 0.92));
+        if (on) p.setColor(hex(ck, C.white, 0.92));
         const t = h - 4, tl = this.poly([a + 2, top + 2, a + 2 + t * 0.7, top + 2 + t / 2, a + 2, top + 2 + t]);
         const tr = this.poly([b - 2, top + 2, b - 2 - t * 0.7, top + 2 + t / 2, b - 2, top + 2 + t]);
         c.drawPath(tl, p); c.drawPath(tr, p);
         tl.delete(); tr.delete();
       }
+      p.setStyle(ck.PaintStyle.Fill);
       // Whole bars in words, otherwise bars.beats.sixteenths as in the toolbar's Length.
       const len = scene.loop.e - scene.loop.s, tb = scene.ticksPerBar, tq = scene.ticksPerBeat;
       const bars = Math.floor(len / tb), beats = Math.floor((len % tb) / tq), six = Math.round((len % tq) / (tq / 4));
       const label = len % tb === 0 ? `${bars} bar${bars === 1 ? "" : "s"}` : `${bars}.${beats}.${six}`;
       const lw = this.width(label, this.smallFont);
       if (b - a > lw + 4 * h) {
-        p.setColor(hex(ck, C.white));
+        p.setColor(hex(ck, scene.loop.on ? C.white : C.rulerText));
         c.drawText(label, (a + b - lw) / 2, top + h - 2.5, p, this.smallFont);
       }
     }
-    // Bar numbers.
-    const { minor } = this.gridStep(scene, view);
-    const step = scene.ticksPerBar * Math.max(1, Math.ceil(36 / (scene.ticksPerBar * view.pxPerTick)));
-    const t0 = Math.floor(view.scrollTick / minor) * minor;
-    const t1 = view.scrollTick + w / view.pxPerTick;
-    for (let t = t0; t <= t1; t += minor) {
-      const x = Math.round(this.x(view, t)) + 0.5;
-      const isBar = Math.abs(t % scene.ticksPerBar) < 1e-6;
-      p.setColor(hex(ck, isBar ? C.tickBar : C.tick));
-      c.drawRect(ck.XYWHRect(x, isBar ? MARKERS_H : BARS_END - 5, 1, isBar ? BARS_END - MARKERS_H : 5), p);
+    // Bar numbers, as Live draws them: a numbered bar gets a short hooked tick, the others a notch at the bottom.
+    const tb = scene.ticksPerBar;
+    const step = tb * Math.max(1, Math.ceil(36 / (tb * view.pxPerTick)));
+    p.setColor(hex(ck, C.rulerTick));
+    for (let t = Math.floor(view.scrollTick / tb) * tb; t <= t1; t += tb) {
+      if (t < 0) continue;
+      const x = Math.round(this.x(view, t)), numbered = Math.abs(t % step) < 1e-6;
+      c.drawRect(ck.XYWHRect(x, numbered ? BARS_END - 8 : BARS_END - 2, 1, numbered ? 8 : 2), p);
+      if (numbered) c.drawRect(ck.XYWHRect(x, BARS_END - 8, 3, 1), p);
     }
+    p.setColor(hex(ck, C.rulerText));
     for (let t = Math.floor(view.scrollTick / step) * step; t <= t1; t += step) {
       if (t < 0) continue;
-      p.setColor(hex(ck, C.text2));
-      c.drawText(String(Math.round(t / scene.ticksPerBar) + 1), this.x(view, t) + 4, BARS_END - 6, p, this.smallFont);
+      c.drawText(String(Math.round(t / tb) + 1), this.x(view, t) + 5, BARS_END - 3, p, this.smallFont);
     }
     // Zoomed in past the sixteenths (the super zoom): the song time.
     if (minor * view.pxPerTick > w / 2 && scene.bpm > 0) {
@@ -973,11 +988,12 @@ export class ArrangeCanvas {
         const ms = i * stepMs, x = this.x(view, ms / msPerTick);
         if (x > w) break;
         if (ms < 0) continue;
-        p.setColor(hex(ck, C.tick));
-        c.drawRect(ck.XYWHRect(Math.round(x) + 0.5, BARS_END - 5, 1, 5), p);
+        p.setColor(hex(ck, C.rulerTick));
+        c.drawRect(ck.XYWHRect(Math.round(x), BARS_END - 8, 1, 8), p);
+        c.drawRect(ck.XYWHRect(Math.round(x), BARS_END - 8, 3, 1), p);
         const min = Math.floor(ms / 60_000), sec = (ms - min * 60_000) / 1000;
-        p.setColor(hex(ck, C.text2));
-        c.drawText(`${min}:${sec.toFixed(dec).padStart(dec + 3, "0")}`, x + 4, BARS_END - 6, p, this.smallFont);
+        p.setColor(hex(ck, C.rulerText));
+        c.drawText(`${min}:${sec.toFixed(dec).padStart(dec + 3, "0")}`, x + 5, BARS_END - 3, p, this.smallFont);
       }
     }
     // Markers (PUX-77) as pills.
