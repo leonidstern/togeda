@@ -15,6 +15,7 @@ import {
 import { M4A_KBPS, m4aSupported } from "../m4a";
 import { fxOff, type Track } from "../model";
 import { RATE } from "../media";
+import { exportJob } from "../prints";
 import { holdReload } from "../../update";
 
 type Result = Awaited<ReturnType<typeof render>>;
@@ -50,13 +51,14 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
   const [tracks] = useState(() => model.allTracks());
   const [names] = useState(() => stemNames(tracks));
   const [{ channels, songFrames }] = useState(() => {
-    const eng = ctx.engine.prepareExport(model, media);
+    // A Commit Track holds the export snapshot: estimate from the model until it's done.
+    const eng = exportJob() ? null : ctx.engine.prepareExport(model, media);
     return {
       channels: new Map(tracks.map((t) => {
-        const i = ctx.engine.trackIndexOf(t.id);
+        const i = ctx.engine.exportIndexOf(t.id);
         return [t.id, eng && i !== undefined ? eng._daw_export_channels(i) : 2];
       })),
-      songFrames: eng ? eng._daw_export_length() : 0,
+      songFrames: eng ? eng._daw_export_length() : model.ticksToFrames(model.songEndTick()),
     };
   });
   const bridgeOn = ctx.bridge?.state === "ready";

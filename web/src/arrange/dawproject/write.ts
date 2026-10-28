@@ -153,15 +153,7 @@ type LaneMeta = { read?: boolean; steps?: number };
 
 function automationPoints(model: Model): Map<string, LanePts> {
   const out = new Map<string, LanePts>();
-  const pts = model.doc.getMap("autoPts");
-  for (const id of pts.keys()) {
-    const p = pts.get(id);
-    if (!Array.isArray(p) || typeof p[0] !== "string" || typeof p[1] !== "number" || typeof p[2] !== "number" || !Number.isFinite(p[2])) continue;
-    const lane = out.get(p[0]) ?? [];
-    lane.push([p[1], p[2], typeof p[3] === "number" ? p[3] : 0]);
-    out.set(p[0], lane);
-  }
-  for (const l of out.values()) l.sort((a, b) => a[0] - b[0] || a[2] - b[2]);
+  for (const [ref, l] of model.autoLanes()) out.set(ref, l.pts.map((p) => [p.tick, p.v, p.sub]));
   return out;
 }
 

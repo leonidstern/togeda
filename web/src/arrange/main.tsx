@@ -451,6 +451,15 @@ function fmtPos(t: number): string {
 function playheadTick(): number {
   return engine.playing() ? model.framesToTicks(engine.position()) : st.stopTick;
 }
+/** Where the playhead is heard: the engine's position less the output latency (Touch and Latch write here). */
+function heardTick(): number {
+  if (!engine.playing()) return st.stopTick;
+  const a = engine.audioStatus();
+  let t = model.framesToTicks(engine.position() - ((a.baseMs ?? 0) + (a.outputMs ?? 0)) / 1000 * model.rate());
+  const L = st.loop;
+  if (L.on && L.e > L.s && !launcher.active() && t < L.s && model.framesToTicks(engine.position()) >= L.s) t = L.e - (L.s - t); // just after a wrap: still the loop's end
+  return Math.max(0, t);
+}
 
 // ---------- Scene ----------
 
@@ -671,7 +680,7 @@ function frame() {
   const playing = engine.playing();
   const ph = playheadTick();
   frameLaunches(playing);
-  if (playing) autoRec.tick(ph);
+  if (playing) autoRec.tick(heardTick());
   scene.playhead = ph;
   scene.loop = st.loop; // a loop drag or the toolbar's loop fields move it without rebuilding the scene
   if (playing) {
@@ -1536,7 +1545,7 @@ canvasEl.addEventListener("pointerup", () => {
       st.selection = placed;
       sync.setPresence({ sel: placed });
     } else {
-      for (const m of moves) model.clip(m.id)?.set("span", m.span);
+      for (const m of moves) model.setSpan(m.id, m.span, false);
       doc.commit();
     }
   }
@@ -1721,10 +1730,10 @@ function autoMove(id: string, target: AutoTarget, v: number, commit: boolean): b
   const lane = model.autoLane(node, target), mode = st.autoMode.get(id);
   const live = target === "vol" ? st.liveVol : st.livePan;
   if (mode && lane?.read !== false && engine.playing()) {
-    if (!commit) autoRec.move(node, target, mode, playheadTick(), v, staticAuto(id, target));
+    if (!commit) autoRec.move(node, target, mode, heardTick(), v, staticAuto(id, target));
     else {
-      if (!autoRec.recording(node, target)) autoRec.move(node, target, mode, playheadTick(), v, staticAuto(id, target));
-      autoRec.release(node, target, playheadTick());
+      if (!autoRec.recording(node, target)) autoRec.move(node, target, mode, heardTick(), v, staticAuto(id, target));
+      autoRec.release(node, target, heardTick());
       if (mode === "touch") live.delete(id); // Latch holds the value until Stop
     }
     if (!commit) live.set(id, v);
@@ -1911,7 +1920,7 @@ function shiftTime(del: boolean) {
   // The loop follows the song (Live).
   const L = st.loop, moveT = (t: number) => (del ? (t >= r.e ? t - len : t > r.s ? r.s : t) : t >= r.s ? t + len : t);
   if (L.e > L.s) { st.loop = { ...L, s: moveT(L.s), e: moveT(L.e) }; if (st.loop.e <= st.loop.s) st.loop = { on: false, s: 0, e: 0 }; applyLoop(); }
-  select([], del ? null : r);
+  select([], r); // the range stays, as in Pro Tools: undo finds it where it was
   toast(`${del ? `Deleted ${how} of time` : `Inserted ${how} of silence`} at ${fmtPos(r.s)} on every track. ${keyLabel("Mod+Z")} undoes it.`);
 }
 /** Clips that sit end to end on the main lane of `tracks`: a before the edit, b after it. */
@@ -2609,7 +2618,10 @@ function canvasMenu(h: Hit): MenuEntry[] {
         run: () => model.chooseTake(t.id, sec.key, lane.id) }, "-");
     }
   }
-  if (h.clip) {
+  const tick = snap(h.tick);
+  const track = row?.kind === "track" ? row.trackId : null;
+  const inRange = st.range && h.tick >= st.range.s && h.tick < st.range.e && !!track && st.range.tracks.includes(track);
+  if (h.clip && !inRange) { // inside a range the range's menu, and the range stays
     if (!st.selection.includes(h.clip.key)) select([h.clip.key]);
     const one = h.clip.editable ? h.clip.clipId : null;
     const c = one ? model.clips().find((x) => x.id === one) : undefined;
@@ -2631,9 +2643,6 @@ function canvasMenu(h: Hit): MenuEntry[] {
       cmd("loop", { label: "Loop Selection" }), cmd("zoom-sel"),
     ];
   }
-  const tick = snap(h.tick);
-  const track = row?.kind === "track" ? row.trackId : null;
-  const inRange = st.range && h.tick >= st.range.s && h.tick < st.range.e && !!track && st.range.tracks.includes(track);
   return [
     ...takeItems,
     ...(inRange ? [cmd("cut"), cmd("copy"), cmd("duplicate"), cmd("delete"), "-", cmd("split"), cmd("heal"), cmd("crossfade"), "-",
@@ -2767,6 +2776,7 @@ async function commit(id: string) {
   const problem = commitProblem(model, t, bridge);
   if (problem) { toast(problem); return; }
   committing.add(id);
+  const release = holdReload("Commit Track"); // Reload (the update bar) asks first
   let shown = -1;
   toast(`Committing ${t.name}…`);
   try {
@@ -2779,7 +2789,7 @@ async function commit(id: string) {
     toast(`Committed ${t.name} to a new track. The original is muted with its plug-ins off; ${keyLabel("Mod+Z")} undoes it.`);
   } catch (e) {
     toast(`Couldn't commit ${t.name}: ${(e as Error).message}`);
-  } finally { committing.delete(id); }
+  } finally { committing.delete(id); release(); }
 }
 // Right-clicking anywhere else while a menu is open just closes it.
 addEventListener("contextmenu", (ev) => {

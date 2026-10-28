@@ -8,7 +8,7 @@ import type { BridgeClient } from "./bridge/client";
 import type { Engine } from "./engine";
 import { RATE, type Media } from "./media";
 import { fxOff, type Model, type Track } from "./model";
-import { chains, printChains, SILENT } from "./prints";
+import { chains, printChains, SILENT, withExportEngine } from "./prints";
 
 /** Frames after the last clip so reverbs and delays ring out; trailing silence is trimmed. */
 const TAIL = 6 * RATE;
@@ -55,14 +55,25 @@ export type CommitDeps = {
   signal?: AbortSignal;
 };
 
+/** The track's clips, plug-ins and routing, to notice edits made while it prints. */
+function signature(model: Model, trackId: string): string {
+  const t = model.track(trackId);
+  return JSON.stringify([t?.fx, t?.comp, t?.lanes, model.clips().filter((c) => c.span.t === trackId)]);
+}
+
 /** Commits a track; returns the new track's id. Throws with a message for the person. */
-export async function commitTrack(d: CommitDeps, trackId: string): Promise<string> {
+export function commitTrack(d: CommitDeps, trackId: string): Promise<string> {
+  return withExportEngine("Commit Track", () => commit(d, trackId));
+}
+
+async function commit(d: CommitDeps, trackId: string): Promise<string> {
   const { model, engine } = d;
   const t = model.track(trackId);
   if (!t) throw new Error("That track is gone.");
   const problem = commitProblem(model, t, d.bridge);
   if (problem) throw new Error(problem);
   await engine.warps.idle();
+  const before = signature(model, trackId);
   const m = engine.prepareExport(model, d.media);
   if (!m) throw new Error("Audio isn't ready yet. Try again in a moment.");
   const [s, e] = extent(model, t);
@@ -72,7 +83,7 @@ export async function commitTrack(d: CommitDeps, trackId: string): Promise<strin
     const { set, feed } = await printChains({ model, bridge: d.bridge, engine, m, start, end, tail: TAIL, only: [t.id], main: false,
       signal: d.signal, progress: d.progress });
     feed.free();
-    const p = set.prints.get(engine.trackIndexOf(t.id)!)!, k = start - set.at;
+    const p = set.prints.get(engine.exportIndexOf(t.id)!)!, k = start - set.at;
     // From the first clip to where the tail falls silent.
     let last = set.frames - 1;
     while (last > end - set.at && Math.abs(p[last]) < SILENT && Math.abs(p[set.frames + last]) < SILENT) last--;
@@ -85,6 +96,7 @@ export async function commitTrack(d: CommitDeps, trackId: string): Promise<strin
   const info = await d.media.importFile(wav([audio.l, audio.r], `${name}.wav`));
   const now = model.track(trackId);
   if (!now) throw new Error("That track was deleted while it committed.");
+  if (signature(model, trackId) !== before) throw new Error(`${now.name} changed while it committed. Commit it again.`);
 
   d.undo.groupStart();
   try {

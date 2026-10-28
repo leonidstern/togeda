@@ -11,7 +11,7 @@ import { RATE, type Media } from "./media";
 import { PPQ, returnLetter, type Model, type Track } from "./model";
 import { crc32, zip } from "./zipwrite";
 import { M4A_KBPS, wavToM4a } from "./m4a";
-import { chains, PRINT_CHUNK, printChains, ringOut, type PrintFeed } from "./prints";
+import { chains, PRINT_CHUNK, printChains, ringOut, withExportEngine, type PrintFeed } from "./prints";
 import type { BridgeClient } from "./bridge/client";
 
 export { crc32, zip };
@@ -243,17 +243,25 @@ export function missingAudio(model: Model, media: Media): Missing[] {
 const db = (lin: number) => (lin > 0 ? 20 * Math.log10(lin) : -Infinity);
 
 /** Renders every file of an export. Throws "cancelled" when the signal aborts. */
-export async function render(ctx: ExportContext, opts: ExportOptions,
+export function render(ctx: ExportContext, opts: ExportOptions,
   progress: (done: number) => void, signal: AbortSignal): Promise<RenderResult> {
-  let m = ctx.engine.prepareExport(ctx.model, ctx.media);
+  return withExportEngine("An export", () => renderFiles(ctx, opts, progress, signal));
+}
+
+async function renderFiles(ctx: ExportContext, opts: ExportOptions,
+  progress: (done: number) => void, signal: AbortSignal): Promise<RenderResult> {
+  const range = rangeTicks(ctx, opts);
+  const printing = opts.plugins === "printed" && chains(ctx.model).length > 0;
+  // A range's tail rings out the printed plug-ins over silence, not over the bars after it.
+  const until = range && printing && opts.tail !== "none" ? ctx.model.ticksToFrames(range[1]) : undefined;
+  let m = ctx.engine.prepareExport(ctx.model, ctx.media, until);
   // Warped clips export from the same renders that play (./warp.ts): wait for any still on the way.
   for (let i = 0; i < 4 && m && ctx.engine.warps.working(); i++) {
     await ctx.engine.warps.idle();
     if (signal.aborted) throw new Error("cancelled");
-    m = ctx.engine.prepareExport(ctx.model, ctx.media);
+    m = ctx.engine.prepareExport(ctx.model, ctx.media, until);
   }
   if (!m) throw new Error("Audio isn't ready yet. Try again in a moment.");
-  const range = rangeTicks(ctx, opts);
   const start = range ? ctx.model.ticksToFrames(range[0]) : 0;
   const end = range ? ctx.model.ticksToFrames(range[1]) : m._daw_export_length();
   if (end <= start) throw new Error("There is no audio to export.");
@@ -262,7 +270,6 @@ export async function render(ctx: ExportContext, opts: ExportOptions,
   // Only printed plug-ins ring on past the end, so only they get a tail.
   let feed: PrintFeed | null = null;
   let tail = 0;
-  const printing = opts.plugins === "printed" && chains(ctx.model).length > 0;
   if (printing) {
     if (!ctx.bridge || ctx.bridge.state !== "ready") throw new Error("Connect Togeda Bridge to print the plug-ins, or choose Plug-ins: Left Out.");
     const most = opts.tail === "silent" ? TAIL_MAX : opts.tail === "2s" ? 2 * RATE : 0;
@@ -294,7 +301,7 @@ export async function render(ctx: ExportContext, opts: ExportOptions,
   if (opts.kind === "stems") {
     for (const t of tracks) {
       if (!opts.tracks.includes(t.id) || stemSkip(ctx.model, t, opts.mode)) continue;
-      const i = ctx.engine.trackIndexOf(t.id)!;
+      const i = ctx.engine.exportIndexOf(t.id)!;
       passes.push({ key: t.id, name: names.get(t.id)!, track: i,
         channels: opts.mode === "heard" || printed.has(i) ? 2 : m._daw_export_channels(i), measure: false });
     }

@@ -96,6 +96,8 @@ export type LocalPlayState = {
   audition: { track: string; lane: string } | null; // one take heard throughout
   /** Launched Session clips (./launcher.ts): their pieces, and the arrangement frames they take over per track. */
   launch?: { pieces: Piece[]; cuts: Map<string, { from: number; to: number }> };
+  /** Exports with a tail (./export.ts): clips stop at this timeline frame, so only plug-ins ring on past it. */
+  until?: number;
 };
 
 export class Engine {
@@ -332,14 +334,18 @@ export class Engine {
    * master, shared mute, no local solo or audition, PUX-152) and returns the
    * engine for the export passes (./export.ts).
    */
-  prepareExport(model: Model, media: Media): DawArrange | null {
+  prepareExport(model: Model, media: Media, until?: number): DawArrange | null {
     const m = this.mod;
     if (!m) return null;
-    this.fill(m, model, media, { solo: new Set(), audition: null }, (t) => dbToGain(t.volumeDb), new Map());
+    this.fill(m, model, media, { solo: new Set(), audition: null, until }, (t) => dbToGain(t.volumeDb), new Map());
     m._daw_project_commit_export();
+    this.exportIndex = new Map(this.trackIndex);
     return m;
   }
   trackIndexOf(trackId: string): number | undefined { return this.trackIndex.get(trackId); }
+  /** Where a track is in the export snapshot: playback rebuilds trackIndex while a long export or commit runs. */
+  private exportIndex = new Map<string, number>();
+  exportIndexOf(trackId: string): number | undefined { return this.exportIndex.get(trackId); }
 
   // Live warp streams by render key (./warp.ts live), on engine slots.
   private streams = new Map<string, LiveStream>();
@@ -470,14 +476,17 @@ export class Engine {
       const fout = c.fades ? Math.round(at(o + c.span.n) - at(o + c.span.n - c.fades[1])) : 0;
       // The clip's gain line at the timeline frames its points are heard on,
       // made once and shared by the clip's pieces.
+      // Pieces of one clip split apart share it (same points, same sound at the same
+      // place), so the player sees them as seamless and puts no declick at the cut.
+      const envKey = `${key}|${Math.round(start - at(so))}|${JSON.stringify(c.gp)}`;
       const env = () => {
-        let i = envs.get(c.id);
+        let i = envs.get(envKey);
         if (i === undefined) {
           const n = c.gp.length, ptr = m._malloc(12 * n);
           c.gp.forEach(([pf, db], k) => { m.HEAPF64[(ptr >> 3) + k] = start + at(pf) - at(so); m.HEAPF32[((ptr + 8 * n) >> 2) + k] = db; });
           i = m._daw_project_env(ptr, ptr + 8 * n, n);
           m._free(ptr);
-          envs.set(c.id, i);
+          envs.set(envKey, i);
         }
         return i;
       };
@@ -521,12 +530,20 @@ export class Engine {
         continue;
       }
       // Equal power, but equal gain across a cut in one recording, where both sides are the same sound and would add up louder.
-      const shape = a.c.blob === b.c.blob && a.c.ch === b.c.ch && Math.abs(a.fo + a.len - b.fo) <= 2 ? "lin" : "eqp";
+      // A cut in one recording: equal gain, and the two sides lined up to the frame so
+      // the blend isn't a copy one or two samples late (as model.crossfades draws it).
+      const same = a.c.blob === b.c.blob && a.c.ch === b.c.ch && !isWarped(a.c) && !isWarped(b.c) && Math.abs(a.fo + a.len - b.fo) <= 2;
+      if (same) b.fo = a.fo + a.len;
+      const shape = same ? "lin" : "eqp";
       b.a -= pre; b.len += pre; b.fo -= pre;
       b.f[0] = pre + post; b.f[2] = shape; b.x |= 1;
       a.len += post; a.f[1] = pre + post; a.f[3] = shape; a.x |= 2;
     }
     for (const p of pieces) {
+      if (local.until !== undefined) { // a tail: the clip stops at the end, with the declick of any cut
+        if (p.a >= local.until) continue;
+        if (p.a + p.len > local.until) { p.len = local.until - p.a; p.f[1] = Math.min(p.len, DEFAULT_FADE_FRAMES); p.f[3] = "lin"; p.x &= ~2; }
+      }
       m._daw_project_clip(p.ti, p.a, p.len, p.src, p.fo, p.c.ch ?? -1,
         dbToGain(p.c.gainDb), p.f[0], p.f[1], shapeCode(p.f[2]), shapeCode(p.f[3]), p.c.ct);
       if (p.env) m._daw_project_clip_env(p.env());

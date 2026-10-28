@@ -36,8 +36,10 @@ which bars and how long. The file names and `Session info.txt` say which bars.
 **Tail** (when plug-ins are printed): reverbs and delays ring out past the
 end. **Until Silent** (the default) keeps going until every printed plug-in
 has fallen silent, up to 10 seconds; **2 s** adds two seconds; **None** stops
-at the end. Every file gets the same tail, so they still line up. With
-plug-ins left out nothing rings on, so there is no tail.
+at the end. Every file gets the same tail, so they still line up. On a Loop,
+Selection or Bars export the tail rings out over silence: the bars after the
+range aren't in the files. With plug-ins left out nothing rings on, so there
+is no tail.
 
 **Format**: **24-bit** WAV (no dither, for mixing and mastering),
 **16-bit** WAV (with triangular dither, for CD and players that need it) or
