@@ -26,8 +26,8 @@ const label = "text-text2 text-right whitespace-nowrap";
 const head = "text-xs font-medium text-text2";
 
 // One height, not resizable (Leo 2026-10-28): room for a plug-in card's
-// picture and two rows of knobs with their values, and for the Clip View.
-const DETAIL_H = 280;
+// picture, an EQ band line and two-line knobs, in a rack too, and for the Clip View.
+const DETAIL_H = 304;
 
 export function Bottom() {
   const { ui, st } = useApp();
