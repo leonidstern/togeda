@@ -49,6 +49,10 @@ Clip View to add one (it snaps to a nearby hit, shown as a gray tick), drag it
 to move the audio there, and double-click it to delete it. **Remove All**
 clears them.
 
+To put a marker on every hit and move each onto the grid at once, on one
+track or several in phase, use [Quantize Audio](05-arrangement.md#quantize-audio)
+with **Warp Markers**.
+
 Changes are heard at once. While Togeda renders a cleaner version in the
 background, it plays a live stretch (in Re-Pitch and Beats this sounds like
 Complex for a moment), then switches to the clean version when you stop or

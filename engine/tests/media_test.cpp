@@ -455,6 +455,19 @@ void testClip() {
     bool one = kon.size() == 4;
     for (size_t k = 0; one && k < 4; ++k) one = std::llabs(int64_t(kon[k]) - int64_t(k * rate / 2)) < int64_t(rate / 500);
     check(one, "onsets: a ringing kick is one transient, within 2 ms of its start");
+    // The same kicks, each starting 3 frames before a hop ends (quantize test 2026-10-28: missed).
+    std::vector<float> late(n * 2);
+    std::vector<size_t> lateAt;
+    for (size_t k = 0; k < 4; ++k) {
+        const size_t at = (190 * k + 1) * 128 - 3;
+        lateAt.push_back(at);
+        for (size_t i = 0; i < 24000 && at + i < n; ++i)
+            late[(at + i) * 2] = late[(at + i) * 2 + 1] = 0.8f * float(std::sin(2 * kPi * 55 * double(i) / rate) * std::exp(-double(i) / 2500));
+    }
+    auto lon = findOnsets(late.data(), n, 2, rate);
+    bool all = lon.size() == 4;
+    for (size_t k = 0; all && k < 4; ++k) all = std::llabs(int64_t(lon[k]) - int64_t(lateAt[k])) < int64_t(rate / 500);
+    check(all, "onsets: a kick starting at the end of a hop after silence is found");
     std::vector<float> pad(n * 2);
     for (size_t i = 0; i < n; ++i) pad[i * 2] = pad[i * 2 + 1] = 0.3f * float(std::sin(2 * kPi * 220 * double(i) / rate));
     check(findOnsets(pad.data(), n, 2, rate).size() <= 1, "onsets: a steady tone has no transients after its start");

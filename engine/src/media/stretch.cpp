@@ -304,7 +304,11 @@ std::vector<uint32_t> findOnsets(const float* src, size_t frames, uint32_t chann
     const int64_t gap = int64_t(0.03 * rate);
     const size_t blk = std::max<size_t>(4, hop / 8);
     for (size_t h = 0; h < hops; ++h) {
-        if (rise[h] < 6 || level[h] < loudest - 45 || level[h] < -60) continue;
+        // How loud the hit is: this hop or the next, for a hit that starts at
+        // the very end of a hop after silence (quantize test 2026-10-28: such a
+        // kick's rise peaked in a hop too quiet to count, and was missed).
+        const double loud = std::max(level[h], h + 1 < hops ? level[h + 1] : -120.0);
+        if (rise[h] < 6 || loud < loudest - 45 || loud < -60) continue;
         bool peak = true;
         for (size_t j = h > 3 ? h - 3 : 0; j <= std::min(hops - 1, h + 3) && peak; ++j)
             if (j != h && (rise[j] > rise[h] || (rise[j] == rise[h] && j < h))) peak = false;

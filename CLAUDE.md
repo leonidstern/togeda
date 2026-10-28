@@ -128,6 +128,13 @@ follow, add one line here in the same PR.
   tracks as children, nestable, always summing). Cmd+G groups selected
   tracks; in Track View it still groups plug-ins into a rack. .dawproject
   groups import and export as real groups.
+- Tempos are whole numbers unless typed (Leo 2026-10-28, "bpm rounded number
+  unless typed different"): found and default tempos round, fields show
+  "120" not "120.00"; a loop whose length needs 87.5 gets Seg. BPM 88 and two
+  warp markers that keep its length.
+- Quantize Audio (gap plan 5, Beat Detective): Slices (same cuts on every
+  selected track, Fill Gaps with crossfades) or Warp Markers; lead track or
+  all, strength, swing, sensitivity; timeline preview; one undo. No key.
 - Takes: comping like Pro Tools playlists (copy any range to Main, Shift+
   Option+Up); take lanes hidden by default.
 - Clip mouse zones like Live: the clip's name bar moves it, the rest selects

@@ -24,6 +24,7 @@ import { PictureWindow, ShareSheet, SpotSheet } from "./Picture";
 import { FadesSheet } from "./FadesSheet";
 import { StripPanel } from "./StripPanel";
 import { ProjectSettingsSheet } from "./ProjectSettings";
+import { QuantizeSheet } from "./QuantizeSheet";
 import { REVIEW } from "../../review/data";
 
 export function App({ ctx, project }: { ctx: Ctx; project: string }) {
@@ -73,6 +74,7 @@ export function App({ ctx, project }: { ctx: Ctx; project: string }) {
       <SpotSheet key={k("SpotSheet")} />
       <FadesSheet key={k("FadesSheet")} />
       <StripPanel key={k("StripPanel")} />
+      <QuantizeSheet key={k("QuantizeSheet")} />
       <ProjectSettingsSheet key={k("ProjectSettingsSheet")} />
       <ShareSheet key={k("ShareSheet")} />
       <AskHost />

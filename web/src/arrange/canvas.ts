@@ -122,6 +122,8 @@ export type Scene = {
   xfades?: { row: number; s: number; e: number; lin: boolean }[];
   /** Strip Silence's preview, in ticks: what goes (dark) and what stays (outlined). */
   strip?: { row: number; s: number; e: number; keep: boolean }[];
+  /** Quantize Audio's preview: the cuts on these rows and where each goes (quantize.ts). */
+  quant?: { rows: number[]; moves: { from: number; to: number }[] } | null;
 };
 /**
  * The picture track's lane (video design A): the filmstrip from the first
@@ -463,6 +465,21 @@ export class ArrangeCanvas {
     const tr = scene.tempo && scene.rows[scene.tempo.row];
     if (scene.tempo && tr && tr.y + tr.h >= visibleTop && tr.y <= visibleBottom) this.drawTempo(c, scene.tempo, tr, scene, view);
     p.setStyle(ck.PaintStyle.Fill);
+    // Quantize Audio's preview, over the lit selection: a yellow line at each hit, and a dark line from it to where it goes.
+    if (scene.quant) for (const i of scene.quant.rows) {
+      const r = scene.rows[i];
+      if (!r || r.y + r.h < visibleTop || r.y > visibleBottom) continue;
+      for (const m of scene.quant.moves) {
+        const xf = Math.round(this.x(view, m.from)), xt = Math.round(this.x(view, m.to));
+        if (Math.max(xf, xt) < 0 || Math.min(xf, xt) > w) continue;
+        p.setColor(hex(ck, C.yellow));
+        c.drawRect(ck.XYWHRect(xf, r.y + 2, 1, r.h - 4), p);
+        if (xt === xf) continue;
+        p.setColor(hex(ck, C.ink));
+        c.drawRect(ck.XYWHRect(xt, r.y + 2, 1, r.h - 4), p);
+        c.drawRect(ck.LTRBRect(Math.min(xf, xt), r.y + r.h / 2, Math.max(xf, xt) + 1, r.y + r.h / 2 + 1), p);
+      }
+    }
     const rc = scene.recording, rcr = rc && scene.rows[rc.row];
     if (rc && rcr && scene.playhead > rc.s) {
       const x0 = this.x(view, rc.s), x1 = this.x(view, scene.playhead);

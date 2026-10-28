@@ -111,12 +111,14 @@ export function Faces({ people, max = 3, size = 16, ring = "var(--color-ctl)" }:
 }
 
 /** Centred sheet over a dimmed window (share, sign in, export). */
-export function Sheet({ isOpen, onOpenChange, children, id, label, className, dismissable = true }: {
+export function Sheet({ isOpen, onOpenChange, children, id, label, className, dismissable = true, side }: {
   isOpen: boolean; onOpenChange: (open: boolean) => void; children: ReactNode; id?: string; label: string; className?: string; dismissable?: boolean;
+  /** At the bottom right with the page undimmed, for a sheet whose result shows on the timeline (Quantize Audio's preview). */
+  side?: boolean;
 }) {
   return (
     <ModalOverlay isOpen={isOpen} onOpenChange={onOpenChange} isDismissable={dismissable}
-      className="fixed inset-0 z-40 grid place-items-center bg-black/45">
+      className={cx("fixed inset-0 z-40 grid", side ? "place-items-end p-3 pb-12" : "place-items-center bg-black/45")}>
       <Modal className="outline-none">
         <Dialog id={id} aria-label={label} className={cx("max-h-[86vh] overflow-auto rounded-2 bg-panel text-text text-base leading-[1.35] outline-none select-text",
           "shadow-sheet", className)}>{children}</Dialog>
