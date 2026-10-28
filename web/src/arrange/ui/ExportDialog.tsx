@@ -9,9 +9,10 @@ import { Checkbox, cx, fieldClass, Push, Sheet } from "../../ui/kit";
 import { writeDawproject } from "../dawproject/write";
 import { fxState, loadFxState } from "../fxstates";
 import {
-  download, exportFileName, fmtDb, missingAudio, outName, pack, rangeLabel, rangeTicks, releaseExport, render, stemNames, stemSkip, withPlugins,
-  type ExportContext, type ExportOptions,
+  download, exportFileName, fmtDb, formatBytes, m4aName, missingAudio, outName, pack, rangeLabel, rangeTicks, releaseExport, render, stemNames, stemSkip,
+  withPlugins, type ExportContext, type ExportOptions,
 } from "../export";
+import { M4A_KBPS, m4aSupported } from "../m4a";
 import { fxOff, type Track } from "../model";
 import { RATE } from "../media";
 import { holdReload } from "../../update";
@@ -30,13 +31,13 @@ const field = cx(fieldClass, "rounded-[2px]! h-[22px]! text-[12px]");
 const textBtn = "text-text text-[11px] px-1 rounded-[2px] hover:bg-white/8 disabled:text-text3";
 
 // Settings remembered per project in this browser (not the range's bars, the name or the tracks).
-type Saved = Pick<ExportOptions, "kind" | "mode" | "format" | "plugins" | "tail" | "range"> & { addMix: boolean };
+type Saved = Pick<ExportOptions, "kind" | "mode" | "format" | "rate" | "m4a" | "plugins" | "tail" | "range"> & { addMix: boolean };
 const savedKey = (ctx: ExportContext) => `togeda.export.${ctx.projectId ?? "local"}`;
 function loadSaved(ctx: ExportContext): Partial<Saved> {
   try { return JSON.parse(localStorage.getItem(savedKey(ctx)) ?? "{}") as Partial<Saved>; } catch { return {}; }
 }
 function save(ctx: ExportContext, o: ExportOptions, addMix: boolean) {
-  const s: Saved = { kind: o.kind, mode: o.mode, format: o.format, plugins: o.plugins, tail: o.tail, range: o.range === "bars" ? "song" : o.range, addMix };
+  const s: Saved = { kind: o.kind, mode: o.mode, format: o.format, rate: o.rate, m4a: o.m4a, plugins: o.plugins, tail: o.tail, range: o.range === "bars" ? "song" : o.range, addMix };
   try { localStorage.setItem(savedKey(ctx), JSON.stringify(s)); } catch { /* private window: not remembered */ }
 }
 
@@ -66,6 +67,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     const songBars = Math.max(1, Math.ceil(model.songEndTick() / bar));
     return {
       kind: s.kind ?? "stems", mode: s.mode ?? "mixing", format: s.format ?? "int24", range,
+      rate: s.rate === 44100 ? 44100 : 48000, m4a: !!s.m4a,
       plugins: bridgeOn && s.plugins !== "off" ? "printed" : "off", tail: s.tail ?? "silent",
       bars: ctx.loop ?? [0, songBars * bar], name: "",
       tracks: tracks.filter((t) => !t.mute).map((t) => t.id), notes: lastNotes, gainDb: new Map(),
@@ -74,6 +76,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
   const [addMix, setAddMix] = useState(() => !!loadSaved(ctx).addMix);
   const [added, setAdded] = useState<"no" | "adding" | "yes">("no");
   const [missing, setMissing] = useState(() => missingAudio(model, media));
+  const [m4aOk, setM4aOk] = useState<boolean | null>(null); // null: still asking the browser
   const [stage, setStage] = useState<Stage>("setup");
   const [detail, setDetail] = useState<ReactNode>(null);
   const [progress, setProgress] = useState(0);
@@ -83,6 +86,8 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
 
   // Reload (the update bar) asks first while this renders.
   useEffect(() => stage === "running" ? holdReload("An export") : undefined, [stage]);
+  const rate = opts.rate ?? RATE;
+  useEffect(() => { let live = true; void m4aSupported(rate).then((v) => { if (live) setM4aOk(v); }); return () => { live = false; }; }, [rate]);
 
   const stems = opts.kind === "stems";
   const project = opts.kind === "project";
@@ -95,7 +100,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
   // ---------- What you get ----------
   const frames = range ? model.ticksToFrames(range[1]) - model.ticksToFrames(range[0]) : songFrames;
   const seconds = frames / RATE;
-  const bytes = opts.format === "int24" ? 3 : 4;
+  const bytes = formatBytes(opts.format) * (rate / RATE); // per engine frame
   const on = (t: Track) => opts.tracks.includes(t.id) && !stemSkip(model, t, opts.mode);
   const stemCh = (t: Track) => opts.mode === "heard" || (printing && t.fx.some((s) => !fxOff(t, s))) ? 2 : channels.get(t.id) ?? 2;
   const picked = stems ? tracks.filter(on) : [];
@@ -121,6 +126,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
   const finish = (o: ExportOptions, r: Result, miss: typeof missing) => {
     const out = pack(ctx, o, r, miss);
     download(out.name, out.blob);
+    if (o.kind === "mix" && r.m4a) download(m4aName(ctx, o), r.m4a.data);
     releaseExport(out.blob.size);
     const l = r.loudness;
     const mix = r.files.find((f) => f.key === "mix")?.data ?? null;
@@ -134,12 +140,13 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
         <span className="text-text2">Integrated</span><span>{fmtDb(l.lufs, "LUFS")}</span>
         <span className="text-text2">True peak</span><span>{fmtDb(l.truePeak, "dBTP")}</span>
         <span className="text-text2">Loudness range</span><span>{l.lra.toFixed(1)} LU</span>
-        <span className="text-text2">Length</span><span>{clock(r.frames / RATE)}{r.tail ? `, with a ${(r.tail / RATE).toFixed(1)} s tail` : ""}</span>
+        <span className="text-text2">Length</span><span>{clock(r.frames / r.rate)}{r.tail ? `, with a ${(r.tail / RATE).toFixed(1)} s tail` : ""}</span>
       </div>
       {o.kind === "mix" && l.truePeak > -1 && <p className="m-0 mt-1.5 text-text2 text-[11px]">True peak is above −1 dBTP. That is fine if the mastering engineer expects it; peaks around −6 to −3 dBFS leave them room.</p>}
     </div>);
     setStage("done");
-    (window as unknown as { __lastExport?: unknown }).__lastExport = { name: out.name, size: out.blob.size, loudness: l, tail: r.tail,
+    (window as unknown as { __lastExport?: unknown }).__lastExport = { name: out.name, size: out.blob.size, loudness: l, tail: r.tail, rate: r.rate,
+      m4a: r.m4a ? { name: m4aName(ctx, o), size: r.m4a.data.size, type: r.m4a.data.type } : null,
       files: r.files.map((f) => ({ name: f.name, channels: f.channels, frames: f.frames, peakDb: f.peakDb, overs: f.overs, gainDb: f.gainDb })) };
   };
 
@@ -149,7 +156,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     // Plug-in settings stored by hash come from the bucket first.
     const hashes = model.fxTracks().flatMap((t) => t.fx).map((s) => s.stateHash).filter((h): h is string => !!h);
     if (ctx.projectId) await Promise.all(hashes.map((h) => loadFxState(ctx.projectId!, h)));
-    const r = writeDawproject(model, { title: ctx.project, format: o.format, audio: (h) => media.get(h), audioName: (h) => media.name(h),
+    const r = writeDawproject(model, { title: ctx.project, format: o.format === "float32" ? "float32" : "int24", audio: (h) => media.get(h), audioName: (h) => media.name(h),
       fxState });
     const name = outName(ctx, o);
     download(name, r.blob);
@@ -180,10 +187,10 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
       return;
     } finally { abort.current = null; }
     result.current = r;
-    const clipped = o.format === "int24" ? r.files.filter((f) => f.overs > 0) : [];
+    const clipped = o.format !== "float32" ? r.files.filter((f) => f.overs > 0) : [];
     if (!clipped.length) { finish(o, r, miss); return; }
     setStage("clipped");
-    setDetail(<div className={warn}><b>{clipped.length} file{clipped.length > 1 ? "s" : ""} would clip in 24-bit</b>
+    setDetail(<div className={warn}><b>{clipped.length} file{clipped.length > 1 ? "s" : ""} would clip in {o.format === "int16" ? 16 : 24}-bit</b>
       <ul className="my-1 pl-[18px] list-disc">{clipped.map((f) => <li key={f.key}>{f.name} peaks at {fmtDb(f.peakDb, "dBFS")} ({f.overs.toLocaleString()} samples over)</li>)}</ul>
       32-bit Float keeps the overs. Turn Down lowers only these files and says so in Session info.txt.</div>);
   };
@@ -191,10 +198,10 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
   const close = () => { if (abort.current) abort.current.abort(); else onClose(); };
 
   // Our own segmented control, square (Leo 2026-10-27: Live-like corners).
-  const seg = (group: "kind" | "mode" | "format" | "range" | "plugins" | "tail", items: [string, string, boolean?][], value: string | undefined, off = false) => (
+  const seg = (group: "kind" | "mode" | "format" | "rate" | "range" | "plugins" | "tail", items: [string, string, boolean?][], value: string | undefined, off = false) => (
     <div role="group" data-group={group} className="flex gap-0.5 p-0.5 rounded-[2px] bg-seg min-w-0">
       {items.map(([v, label, dis]) => (
-        <Button key={v} data-v={v} aria-pressed={v === value} isDisabled={busy || off || dis} onPress={() => set({ [group]: v } as Partial<ExportOptions>)}
+        <Button key={v} data-v={v} aria-pressed={v === value} isDisabled={busy || off || dis} onPress={() => set({ [group]: group === "rate" ? Number(v) : v } as Partial<ExportOptions>)}
           className={cx("lbl flex-1 h-[22px] rounded-[1px] px-2 text-[12px] whitespace-nowrap disabled:text-text3", v === value && "bg-sel shadow-[0_1px_1px_rgba(0,0,0,0.3)]")}>{label}</Button>
       ))}
     </div>
@@ -237,7 +244,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
       <span className={label}>Export</span>{seg("kind", [["stems", "Stems"], ["mix", "Mix"], ["project", "DAWproject"]], opts.kind)}
       <span className={subRow}>{stems ? "One ZIP: a WAV per track, all the same length, plus the reference mix and Session info.txt."
         : project ? "One .dawproject file for Bitwig Studio, Cubase, Studio One and others: tracks, clips with their audio, sends, plug-ins with their settings, automation and sections."
-        : "One stereo WAV. No limiter, no normalizing, no dither."}</span>
+        : `One stereo WAV. No limiter, no normalizing${opts.format === "int16" ? "; 16-bit is dithered" : ", no dither"}.`}</span>
       {!project && <>
         <span className={label}>Range</span>{seg("range", [["song", "Whole Song"], ["loop", "Loop", !ctx.loop], ["selection", "Selection", !ctx.selection], ["bars", "Bars"]], opts.range)}
         {opts.range === "bars"
@@ -260,8 +267,21 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
           ? `Through Togeda Bridge first, as fast as the plug-ins go.${stems ? ` Each stem has its own track's plug-ins${fx.includes("Main") ? "; only the reference mix has Main's" : ""}.` : ""}`
           : `Every file is dry, as if the plug-ins were off.${bridgeOn ? "" : " Connect Togeda Bridge to print them."}`}</span>
       </>}
-      <span className={label}>Format</span>{seg("format", [["int24", "24-bit WAV"], ["float32", "32-bit Float WAV"]], opts.format)}
-      <span className={subRow}>{RATE / 1000} kHz, the project rate.{project ? " For the audio files in the project." : ""}</span>
+      <span className={label}>Format</span>{project
+        ? seg("format", [["int24", "24-bit WAV"], ["float32", "32-bit Float WAV"]], opts.format === "float32" ? "float32" : "int24")
+        : seg("format", [["int24", "24-bit"], ["int16", "16-bit"], ["float32", "32-bit Float"]], opts.format)}
+      <span className={subRow}>{project ? `${RATE / 1000} kHz, the project rate. For the audio files in the project.`
+        : opts.format === "int16" ? "WAV files with triangular dither, for CD and players that need 16-bit."
+        : opts.format === "int24" ? "WAV files, no dither: for mixing and mastering." : "WAV files that keep anything above 0 dB."}</span>
+      {!project && <>
+        <span className={label}>Rate</span>{seg("rate", [["48000", "48 kHz"], ["44100", "44.1 kHz"]], String(rate))}
+        <span className={subRow}>{rate === RATE ? "The project rate, no resampling." : "Resampled from 48 kHz, flat to 20 kHz. For CD and music services that ask for 44.1 kHz."}</span>
+        <span className={label}>Copy</span>
+        <Checkbox className="text-[12px] min-w-0" data-act="m4a" isSelected={!!opts.m4a && !!m4aOk} isDisabled={busy || !m4aOk}
+          onChange={(m4a) => set({ m4a })}>M4A of the mix (AAC {M4A_KBPS} kbps)</Checkbox>
+        <span className={subRow}>{m4aOk === false ? "This browser can't make AAC files, so there's no M4A copy here. Safari 26 or later, and Chrome and Edge on Mac and Windows, can."
+          : stems ? "A small file for listening on a phone, in the ZIP as 00 Reference Mix.m4a." : "A small file for listening on a phone, saved next to the WAV."}</span>
+      </>}
     </div>
   );
 

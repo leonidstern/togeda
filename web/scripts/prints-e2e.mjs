@@ -160,6 +160,28 @@ ok("Tail 2 s adds two seconds to every file", tails.two - tails.none === 96000 &
 ok("Until Silent adds only what rings on (here under 0.1 s)", tails.silent - tails.none === tails.tail && tails.tail < 4800, `${tails.tail} frames`);
 ok("with plug-ins left out there is no tail", tails.off === tails.none);
 
+// 44.1 kHz with printed plug-ins and a tail: the prints play through the resampler in step.
+const r44 = await page.evaluate(async (tracks) => {
+  const run = (rate) => __arrange.exportRender({ kind: "stems", mode: "heard", format: "float32", rate, range: "song", plugins: "printed", tail: "2s",
+    tracks, notes: "", gainDb: new Map() });
+  const rms = async (f) => {
+    const b = await f.data.arrayBuffer(), v = new DataView(b);
+    let o = 12;
+    while (String.fromCharCode(v.getUint8(o), v.getUint8(o + 1), v.getUint8(o + 2), v.getUint8(o + 3)) !== "data") o += 8 + v.getUint32(o + 4, true);
+    const x = new Float32Array(b.slice(o + 8, o + 8 + v.getUint32(o + 4, true)));
+    let e = 0;
+    for (let i = 0; i < x.length; i++) e += x[i] * x[i];
+    return 20 * Math.log10(Math.sqrt(e / x.length) || 1e-9);
+  };
+  // Each export's files are removed at the next one: measure before running the next.
+  const a = await run(48000), la = await Promise.all(a.files.map(rms));
+  const b = await run(44100), lb = await Promise.all(b.files.map(rms));
+  const drift = la.map((l, i) => Math.abs(l - lb[i]));
+  return { a: a.frames, b: b.frames, rate: b.rate, drift: Math.max(...drift), same: b.files.every((f) => f.frames === b.frames) };
+}, [ids.Drums, ids.Bass]);
+ok("44.1 kHz printed: every file resampled to the same length and level as at 48 kHz",
+  r44.rate === 44100 && r44.b === Math.ceil(r44.a * 147 / 160) && r44.same && r44.drift < 0.2, JSON.stringify(r44));
+
 // The Export window offers Printed with Togeda Bridge connected.
 await page.click("#export");
 ok("the Export window offers Printed and Left Out", await until(() =>
