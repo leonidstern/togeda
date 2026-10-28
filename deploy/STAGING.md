@@ -48,6 +48,12 @@ Supabase Realtime is not used: sync goes through our relay.
 | `CLOUDFLARE_API_TOKEN` | the account API token above |
 | `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | the R2 API token above (not used now: every service reaches R2 through the media edge) |
 
+Variables (same page, Variables tab): `ADMIN_EMAILS`, the waitlist admins
+(comma-separated; services/api/src/waitlist.rs). Admins can always make
+projects and open https://studio.togeda.app/waitlist to let people in and read
+feedback. Without the variable the deploy uses `stern@hey.com`. Set it here,
+not in Railway: each deploy writes it again.
+
 Until `RAILWAY_TOKEN`, `CLOUDFLARE_API_TOKEN` and `DATABASE_URL` exist, the
 deploy workflow skips with a notice instead of failing.
 

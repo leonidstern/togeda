@@ -12,6 +12,8 @@ import { Avatar, Checkbox, cx, Faces, fieldClass, menuItem, menuPop, Push, pushC
 import { RULER_H } from "../canvas";
 import { LIKE, type Collab, type Reply, type Spot, type Thread } from "../collab";
 import { whenAt } from "../browser";
+import { keyLabel } from "../keys";
+import { commentKey } from "../keySet";
 import { useApp } from "./ctx";
 import { RecordButton, TakeBar, useRecorder, VoiceNote } from "./VoiceNote";
 import { spoken } from "../voice";
@@ -92,6 +94,7 @@ function SignInSheet({ c }: { c: Collab }) {
 
 /** New Comment…: a box at the panel's foot that says where the comment goes (Leo 2026-10-28). */
 function NewComment({ c, spots }: { c: Collab; spots: Spot[] }) {
+  const { keySet } = useApp();
   const [body, setBody] = useState("");
   const rec = useRecorder();
   const ready = (!!body.trim() || rec.state === "done") && rec.state !== "recording" && !c.sending;
@@ -100,7 +103,7 @@ function NewComment({ c, spots }: { c: Collab; spots: Spot[] }) {
   return (
     <div id="new-comment" className="flex-none border-t border-line px-2.5 py-2 flex flex-col gap-1.5">
       <Select label="Where" data-where="" value={c.newSpot} onChange={(v) => { if (v === "timeline") c.pickOnTimeline(); else c.pickSpot(v as Spot["id"]); }}
-        options={[...spots.map((s) => ({ id: s.id, label: s.label })), { id: "timeline", label: "Pick a Spot on the Timeline… (C)" }]} />
+        options={[...spots.map((s) => ({ id: s.id, label: s.label })), { id: "timeline", label: `Pick a Spot on the Timeline… (${keyLabel(commentKey(keySet()))})` }]} />
       {c.inDoc() && <TakeBar rec={rec} />}
       <MentionBox c={c} above className={cx(textarea, voice ? "min-h-ctl" : "min-h-[4.5em]")} id="new-comment-body" rows={voice ? 1 : 3}
         placeholder={voice ? "Add a line (optional)…" : c.reviewer ? "Your comment…" : "Your comment… Type @ to name someone."} autoFocus

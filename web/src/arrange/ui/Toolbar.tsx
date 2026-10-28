@@ -9,7 +9,8 @@ import { useSignal } from "../../ui/store";
 import { Avatar, cx, Push, Seg, Select, Tip, Tool, ToolToggle } from "../../ui/kit";
 import { Icon } from "../../ui/Icon";
 import { PEOPLE } from "../../palette";
-import { keyLabel } from "../keys";
+import { keyLabel, keyOf } from "../keys";
+import { commentKey } from "../keySet";
 import { useApp } from "./ctx";
 import { ScrubField } from "./ScrubField";
 import { PPQ } from "../model";
@@ -67,11 +68,11 @@ export function Toolbar() {
   // What folds, in order (the last on the bar first). Each is also a More menu entry.
   const tools = [
     { id: "import", label: "Import…", run: () => file.current?.click(), gesture: true },
-    { id: "export", label: "Export…", keys: keyLabel("Mod+Shift+E"), run: act.exportDialog },
+    { id: "export", label: "Export…", keys: keyOf(app.commands, "export"), run: act.exportDialog },
     ...(collab ? [{ id: "history", label: "Version History", keys: keyLabel("Alt+H"), checked: collab.panel === "history", run: () => collab.togglePanel("history") }] : []),
-    ...(collab && !collab.preview ? [{ id: "comments", label: unread ? `Comments (${unread} New)` : "Comments", keys: "C", checked: collab.panel === "comments", run: () => collab.togglePanel("comments") }] : []),
+    ...(collab && !collab.preview ? [{ id: "comments", label: unread ? `Comments (${unread} New)` : "Comments", keys: keyLabel(commentKey(app.keySet())), checked: collab.panel === "comments", run: () => collab.togglePanel("comments") }] : []),
     { id: "midi", label: "MIDI Map Mode", keys: keyLabel("Alt+M"), checked: app.midi.mapping, run: () => act.midiMap() },
-    { id: "fx", label: "Track View", keys: keyLabel("Shift+Tab"), checked: st.fx, run: act.toggleFx },
+    { id: "fx", label: "Track View", keys: keyOf(app.commands, "detail"), checked: st.fx, run: act.toggleFx },
   ];
   const folded = new Set(tools.slice(0, Math.max(0, n - AVATARS_AT - (n >= CHIP_AT ? 1 : 0))).map((t) => t.id));
   const more = tools.filter((t) => folded.has(t.id)).reverse();
@@ -144,16 +145,16 @@ export function Toolbar() {
       </span>
       <AudioMenu caption={n < AUDIO_AT} />
       {!folded.has("midi") && <Tip text={`MIDI Map Mode: map your controller's knobs, faders and buttons (${keyLabel("Alt+M")})`}><ToolToggle id="midi-toggle" isSelected={app.midi.mapping} onChange={() => act.midiMap()}>MIDI</ToolToggle></Tip>}
-      {!folded.has("fx") && <Tip text={`Track View: the selected track and its plug-ins (${keyLabel("Shift+Tab")})`}><ToolToggle id="fx-toggle" isSelected={st.fx} onChange={act.toggleFx}>Track View</ToolToggle></Tip>}
+      {!folded.has("fx") && <Tip text={`Track View: the selected track and its plug-ins (${keyOf(app.commands, "detail")})`}><ToolToggle id="fx-toggle" isSelected={st.fx} onChange={act.toggleFx}>Track View</ToolToggle></Tip>}
       {collab && <>
-        {!collab.preview && !folded.has("comments") && <Tip text="Comments (C to add one)"><ToolToggle id="comments-toggle" isSelected={collab.panel === "comments"} onChange={() => collab.togglePanel("comments")}>
+        {!collab.preview && !folded.has("comments") && <Tip text={`Comments (${keyLabel(commentKey(app.keySet()))} to add one)`}><ToolToggle id="comments-toggle" isSelected={collab.panel === "comments"} onChange={() => collab.togglePanel("comments")}>
           Comments{unread > 0 && <span id="comments-new" aria-label={`${unread} new`} className="ml-1 min-w-4 h-4 px-1 rounded-[2px] bg-accent text-white text-[10px] font-medium leading-4 tabular-nums">{unread}</span>}
         </ToolToggle></Tip>}
         {!folded.has("history") && <Tip text={`Version History (${keyLabel("Alt+H")})`}><ToolToggle id="history-toggle" isSelected={collab.panel === "history"} onChange={() => collab.togglePanel("history")}>History</ToolToggle></Tip>}
         {!collab.preview && n < CHIP_AT && <ReviewChip collab={collab} />}
         {!collab.preview && <Push id="share" primary onPress={() => collab.openShare()}>Share</Push>}
       </>}
-      {!folded.has("export") && <Tip text={`Export (${keyLabel("Mod+Shift+E")})`}><Push id="export" onPress={act.exportDialog}>Export…</Push></Tip>}
+      {!folded.has("export") && <Tip text={`Export (${keyOf(app.commands, "export")})`}><Push id="export" onPress={act.exportDialog}>Export…</Push></Tip>}
       {!folded.has("import") && <Tip text="Audio files, or a whole song from another DAW as a .dawproject file"><Push id="import" onPress={() => file.current?.click()}>Import…</Push></Tip>}
       {more.length > 0 && <Tool id="toolbar-more" className="!text-text2" onPress={(e) => {
         const r = (e.target as HTMLElement).getBoundingClientRect();

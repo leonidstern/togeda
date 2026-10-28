@@ -2,15 +2,18 @@
 //! db/migrations applied at start-up, the audio blob and library endpoints (blobs.rs),
 //! projects, people, share links and versions (projects.rs), Session
 //! rooms connected to a project (apps.rs), plug-in settings in the
-//! bucket (fxstates.rs), and review links for people outside the project
-//! (reviews.rs).
+//! bucket (fxstates.rs), review links for people outside the project
+//! (reviews.rs), the waitlist (waitlist.rs) and beta feedback
+//! (feedback.rs).
 
 mod apps;
 mod blobs;
+mod feedback;
 mod fxstates;
 mod plugins;
 mod projects;
 mod reviews;
+mod waitlist;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -34,6 +37,8 @@ pub struct AppState {
     media_secret: Option<String>,
     /// Packed history and plug-in settings (common::store); None in local dev.
     store: Option<common::store::Store>,
+    /// Who may make projects of their own (waitlist.rs).
+    gate: Arc<waitlist::Gate>,
 }
 
 impl AppState {
@@ -160,11 +165,14 @@ async fn main() -> std::io::Result<()> {
     if store.is_none() {
         tracing::warn!("MEDIA_EDGE_URL not set; plug-in settings stay in the project");
     }
+    let auth = common::auth::Auth::from_env();
+    let gate = waitlist::Gate::from_env(auth.is_dev());
     let state = AppState {
         db,
-        auth: Arc::new(common::auth::Auth::from_env()),
+        auth: Arc::new(auth),
         media_secret,
         store,
+        gate: Arc::new(gate),
     };
     let app = Router::new()
         .route("/healthz", get(healthz))
@@ -179,6 +187,10 @@ async fn main() -> std::io::Result<()> {
         .route("/v1/apps/me", get(apps::me).delete(apps::disconnect_me))
         .route("/v1/apps/jam", post(apps::jam))
         .route("/v1/me", get(projects::me).patch(projects::patch_me))
+        .route("/v1/waitlist", get(waitlist::list).post(waitlist::join))
+        .route("/v1/waitlist/let-in", post(waitlist::let_in))
+        .route("/v1/waitlist/remove", post(waitlist::remove))
+        .route("/v1/feedback", get(feedback::list).post(feedback::create))
         .route("/v1/projects", get(projects::list).post(projects::create))
         .route(
             "/v1/projects/{id}",

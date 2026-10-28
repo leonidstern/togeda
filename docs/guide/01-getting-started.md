@@ -7,8 +7,18 @@ project window, updates, adding audio and sharing.
 
 ## Sign in
 
-Open **https://studio.togeda.app** and choose **Continue with Google**. Google
-is the only way to sign in.
+Togeda is in private beta. Open **https://studio.togeda.app**, enter your
+email and choose **Join the Waitlist**. We write to you when it's your turn.
+
+![The waitlist on studio.togeda.app](images/waitlist.png)
+
+If you already have access, choose **Sign In with Google** under **Already
+have access?**. Google is the only way to sign in. Someone who invites you to
+a project by email gives you access too.
+
+Signed in but not let in yet? You can still work in any project someone
+shares with you; you just can't make projects of your own until it's your
+turn.
 
 The first time, Togeda opens a project of your own called **Demo Song**, with
 a short song already in it. Press Space to play it. After that,
@@ -39,15 +49,18 @@ Me** and **Trash**.
   the right move into a **More** menu.
 - **Browser** (left): Projects, Project Audio, Recordings, My Library,
   Plug-ins and Places. Drag anything from here onto a track.
-- **Arrangement** (middle): tracks and clips on a timeline. Press **Tab** for
-  [Session View](06-session-view.md).
+- **Arrangement** (middle): tracks and clips on a timeline. Press **Cmd+=** for
+  [Session View](06-session-view.md) and the mixer (**Tab** with
+  [Live keys](11-shortcuts.md#key-sets-pro-tools-live-logic-cubase-studio-one-or-reaper), **Option+V** or **X** with Logic keys).
 - **Detail View** (bottom): **Clip View** for the selected clip (with
   **Clip FX** to render a plug-in onto it, **Option+R**), **Track View**
-  for the selected track's plug-ins. **Shift+Tab** switches between Clip and Track View,
+  for the selected track's plug-ins. **Option+Shift+D** (Live keys: **Shift+Tab**) switches between Clip and Track View,
   **Option+D** or its **Hide** button hides it. Drag the bar on its top edge
   to resize it.
 - **Info bar** (bottom edge): what the thing under the pointer does, and
   whether your changes are saved. Press **?** to hide or show it.
+  At its right end, the bug button sends us feedback (see below) and the
+  keyboard button opens **Keyboard Shortcuts** (**⌘/**).
 
 Messages appear at the bottom of the window. An error message stays until
 you choose **OK**. Undo and Redo name what they changed, such as "Undo: Bass
@@ -55,6 +68,15 @@ moved".
 
 Togeda remembers where you were: a reload brings back the same view, zoom and
 scroll.
+
+### Send feedback
+
+While Togeda is in beta, the bug button at the right of the info bar opens
+**Send Feedback**. Tell us which features you'd like and what should work
+better, then choose **Send**. Your name and email go with it, so we can
+write back.
+
+![Send Feedback](images/feedback.png)
 
 ## When Togeda updates
 
@@ -110,6 +132,7 @@ name on their cursor.
 
 - Owners and editors can invite. Togeda sends no email: an invited person
   joins when they sign in with that address, so send them the project link.
+  Your invite also lets them past the waitlist.
 - **Project link** can be off, or let anyone with it listen, comment or
   edit. A listen link needs no account. With a comment or edit link, people
   sign in, then land in the project.

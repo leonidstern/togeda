@@ -16,7 +16,7 @@ mkdir -p web/public/engine && cp build-wasm/daw_{engine,media}.{js,wasm} web/pub
 # start-up; then load the dev users and project (never on staging).
 cd services
 export DATABASE_URL=postgres://postgres@localhost/postgres
-PORT=8081 cargo run -p api
+PORT=8081 cargo run -p api      # waitlist off in dev: WAITLIST=on ADMIN_EMAILS=anna@dev.local to try it
 psql "$DATABASE_URL" -f ../db/seeds/dev.sql
 PORT=8080 cargo run -p relay   # dev sign-in while SUPABASE_URL is unset
 cargo test                     # relay tests use DATABASE_URL when set

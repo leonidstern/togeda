@@ -8,8 +8,8 @@ small app for Mac and Windows.
 
 - App: https://studio.togeda.app
 - User guide: https://togeda.app/docs (source in [docs/guide](docs/guide/README.md))
-- Togeda Bridge: [Mac](https://togeda-bridge.pages.dev/Togeda-Bridge-macos.zip),
-  [Windows](https://togeda-bridge.pages.dev/Togeda-Bridge-windows.zip)
+- Togeda Bridge: [Mac](https://bridge.togeda.app/Togeda-Bridge-macos.zip),
+  [Windows](https://bridge.togeda.app/Togeda-Bridge-windows.zip)
 
 ![Togeda](docs/guide/images/arrangement.png)
 
@@ -22,7 +22,7 @@ small app for Mac and Windows.
 - **Arrangement View**: clips, clip gain lines with points, takes with swipe comping, bendable fades,
   sections, a Live-style ruler and loop, an info bar that explains what is
   under the pointer.
-- **Session View** (Tab): a clip grid with scenes, launching on the bar, and
+- **Session View** (Cmd+=): a clip grid with scenes, launching on the bar, and
   scenes made from the song's sections.
 - **Warping**: loops follow the project tempo; Complex, Re-Pitch and Beats
   modes, warp markers, Transpose and Formants, Auto-Warp for whole songs.

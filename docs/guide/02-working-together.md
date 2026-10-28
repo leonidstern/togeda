@@ -58,7 +58,9 @@ Type the comment and choose **Comment**.
 ![New Comment box](images/new-comment.png)
 
 To put a comment straight on the timeline, press **C** (or choose **Pick a
-Spot on the Timeline…** in the pop-up), then **click** a moment, or **drag**
+Spot on the Timeline…** in the pop-up). With
+[Logic keys](11-shortcuts.md#key-sets-pro-tools-live-logic-cubase-studio-one-or-reaper) it's **Shift+C**,
+because C is Cycle there. Then **click** a moment, or **drag**
 across a range such as "bars 12 to 15". A range shows as a band on the
 ruler. While placing, **Comment on Whole Song** is there too.
 

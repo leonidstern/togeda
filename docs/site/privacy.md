@@ -22,6 +22,17 @@ You sign in with Google. We receive your email address, your name and an
 account ID from Google, through our sign-in provider Supabase. We never see
 your Google password.
 
+### The waitlist
+
+When you join the waitlist we keep your email address and when you joined,
+only to let you in later. Signing in before you are let in puts your Google
+email address on the waitlist too.
+
+### Feedback
+
+When you send feedback from a project we keep what you wrote with your
+account and the project you were in, to improve Togeda.
+
 ### Your projects
 
 Everything you make in a project is stored so that it can be shared and
@@ -64,7 +75,7 @@ offline. These are not tracking cookies. Clearing your browser's site data
 for studio.togeda.app removes them.
 
 Togeda Bridge keeps its settings and plug-in scan results on your computer,
-and checks for updates at https://togeda-bridge.pages.dev.
+and checks for updates at https://bridge.togeda.app.
 
 ## Why we use it
 
@@ -104,6 +115,9 @@ device's IP address.
 - **Version history**: automatic versions older than 30 days are thinned to
   one per day; named versions stay with the project.
 - **Invites**: expire after 14 days.
+- **Waitlist**: until you are let in and for as long as you have access, or
+  until you ask us to remove you.
+- **Feedback**: until you ask us to delete it, or with your account.
 - **Server logs**: only as long as needed for security and troubleshooting.
 
 ## Your rights

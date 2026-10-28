@@ -1,7 +1,8 @@
 # Togeda user guide
 
 Togeda is a music studio in the browser, built for several people to work in
-one project at the same time. Open **https://studio.togeda.app** and sign in.
+one project at the same time. Open **https://studio.togeda.app** and join the
+waitlist, or sign in if you have access ([Sign in](01-getting-started.md#sign-in)).
 Arrange, warp, mix and export with your collaborators, each on their own
 computer. Your own plug-ins and MIDI controllers run through **Togeda
 Bridge**, a small free app for Mac and Windows.
@@ -63,7 +64,7 @@ See [Working to picture](04-picture.md).
 
 ## In this guide
 
-1. [Getting started](01-getting-started.md): sign in, the demo song, projects, the project window, updates, adding audio, sharing
+1. [Getting started](01-getting-started.md): the waitlist and signing in, the demo song, projects, the project window, updates, adding audio, sharing
 2. [Working together](02-working-together.md): live editing, roles, comments, sending for review, versions, Project Audio, Session app jams
 3. [Togeda Bridge](03-togeda-bridge.md): install it, pair it, use your plug-ins
 4. [Working to picture](04-picture.md): a video on a picture track, timecode, cut marks, cuts, guide audio, Spot

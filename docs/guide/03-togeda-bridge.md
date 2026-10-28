@@ -14,8 +14,8 @@ Track](08-mixing.md#commit-track), and lets Safari and Firefox use **Places**
 
 | | Download | Needs |
 |---|---|---|
-| Mac | [Togeda-Bridge-macos.zip](https://togeda-bridge.pages.dev/Togeda-Bridge-macos.zip) | macOS 12 or later, Apple silicon or Intel |
-| Windows | [Togeda-Bridge-windows.zip](https://togeda-bridge.pages.dev/Togeda-Bridge-windows.zip) | Windows 10 (1903) or later, 64-bit |
+| Mac | [Togeda-Bridge-macos.zip](https://bridge.togeda.app/Togeda-Bridge-macos.zip) | macOS 12 or later, Apple silicon or Intel |
+| Windows | [Togeda-Bridge-windows.zip](https://bridge.togeda.app/Togeda-Bridge-windows.zip) | Windows 10 (1903) or later, 64-bit |
 
 - **Mac:** unzip, move **Togeda Bridge** to Applications and open it. The app
   is signed and notarized by Apple.
