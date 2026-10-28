@@ -1,6 +1,7 @@
 // Bottom panel: the Detail View (Leo 2026-10-27, as Live's): Clip View for
 // the selected clip, Track View for the selected track and its plug-ins,
-// switched with Shift+Tab. The mixer is the Session View's (Tab), as in
+// switched with Shift+Tab. The Clip View's Process column (Alt+R) renders a
+// plug-in onto the clip (ProcessView.tsx). The mixer is the Session View's (Tab), as in
 // Live. Takes are chosen in the arrangement's take lanes, not here.
 
 import { useEffect, useState } from "react";
@@ -17,6 +18,7 @@ import { keyLabel } from "../keys";
 import { BridgeStatus, Chain, TrackView } from "./TrackView";
 import { ScrubField } from "./ScrubField";
 import { PictureDock } from "./Picture";
+import { ProcessColumn } from "./ProcessView";
 
 const emptyCls = "empty flex-1 grid place-items-center text-text3";
 const label = "text-text2 text-right whitespace-nowrap";
@@ -106,7 +108,7 @@ function Detail() {
         )}
         {view === "clip" && !sclip && st.view !== "session" && clip && (
           <>
-            <span className="flex items-center gap-[7px] font-medium text-[13px] min-w-0"><span className="size-[9px] rounded-[3px] flex-none" style={{ background: color }} /><span className="truncate">{clip.name}</span></span>
+            <span className="flex items-center gap-[7px] min-w-0"><span className="size-[9px] rounded-[3px] flex-none" style={{ background: color }} /><ClipName key={clip.id} c={clip} /></span>
             <span className="text-text2 text-[12px] whitespace-nowrap">on {track?.name ?? "?"}</span>
             <span className="flex-1" />
             <Button className="lbl h-ctl px-2.5 rounded-md text-text2 text-[12px] hover:bg-ctl" onPress={() => commands.find((c) => c.id === "zoom-sel")?.run()}>Zoom to Clip</Button>
@@ -149,8 +151,7 @@ function MasterView() {
 }
 
 function ClipProps({ c }: { c: Clip }) {
-  const { model, media, canEdit, fmtPos, audioState, act, warpPending, warpFailed } = useApp();
-  const [name, setName] = useState<string | null>(null);
+  const { model, media, canEdit, audioState, act, warpPending, warpFailed, playhead } = useApp();
   const edit = canEdit();
   const t = model.tracks().find((x) => x.id === c.span.t);
   const lane = c.lane ? t?.lanes.find((l) => l.id === c.lane) : undefined;
@@ -168,26 +169,36 @@ function ClipProps({ c }: { c: Clip }) {
   const rendering = warpPending(c);
   const segBpm = c.wb ?? model.bpm();
   const mode = c.warp?.mode ?? "complex";
-  const commitName = () => { const v = name?.trim(); if (v && v !== c.name) model.setClip(c.id, { name: v.slice(0, 64) }); setName(null); };
+  // Start moves the clip; End and Length trim its end, never past the audio (as dragging its edge).
+  const move = (s: number) => { if (edit) model.placeClips([{ id: c.id, span: { ...c.span, s: Math.max(0, Math.round(s)) } }]); };
+  const trimTo = (ticks: number) => {
+    if (!edit) return;
+    let n = Math.max(model.ticksToSrc(c, PPQ / 8), model.ticksToSrc(c, ticks));
+    if (audio) n = Math.min(n, audio.frames - c.span.o);
+    if (Math.round(n) !== c.span.n) model.placeClips([{ id: c.id, span: { ...c.span, n: Math.round(n) } }]);
+  };
   // The source line only when it says something the name doesn't: another file name, or audio not ready yet.
-  const srcName = c.blob ? media.name(c.blob) : undefined;
-  const srcState = audioState(c.blob);
-  const showSource = !c.blob || (srcName !== undefined && srcName !== c.name) || (srcState !== "Ready" && srcState !== "Demo audio");
+  // A rendered clip's source is its original recording (the versions are in Clip FX).
+  const src = c.pv ? c.pv.ob : c.blob;
+  const srcName = src ? media.name(src) : undefined;
+  const srcState = audioState(src);
+  const showSource = !src || (srcName !== undefined && srcName !== c.name) || (srcState !== "Ready" && srcState !== "Demo audio");
   return (
-    // One small panel, as Live's Clip View (Leo 2026-10-27): the clip and its
-    // audio on the left, Warp on the right, no headings, fits the panel's height.
+    // One small panel, as Live's Clip View (Leo 2026-10-27): the clip on the
+    // left (its name is in the header, as Live's title bar; option A of
+    // https://claude.ai/artifact/7PoJ81dUfTNBS9GGt3Fm8k, Leo 2026-10-28), Warp,
+    // then Clip FX. No headings; fits the panel's height.
     <div className="inspector flex-none flex border-r border-line text-[12px]">
-      <div className="w-[200px] px-2.5 py-2 flex flex-col gap-1 overflow-y-auto">
-        <input id="clip-name" aria-label="Clip name" value={name ?? c.name} disabled={!edit} className={cx(fieldClass, "h-ctl-sm flex-none text-[12px] px-2 rounded-[2px]")}
-          onChange={(e) => setName(e.target.value)} onBlur={commitName}
-          onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") (e.target as HTMLInputElement).blur(); if (e.key === "Escape") setName(null); }} />
-        <span className="text-text2 leading-[1.35]">
-          {/* Place and length on one line, so the Shape row fits a short panel (U6). */}
-          {fmtPos(c.span.s)} to {fmtPos(c.span.s + len)} · {fmtBars(len, model.ticksPerBar(), (PPQ * 4) / model.sig()[1], true)} bars
-          {lane && <><br />{lane.name}{lane.by ? ` · ${lane.by}` : ""}</>}
-          {showSource && <><br />Source: {c.blob ? `${srcName ?? "Audio"} · ${srcState}` : "No audio"}</>}
-        </span>
+      <div className="w-[244px] px-2.5 py-2.5 flex flex-col gap-1.5 overflow-y-auto">
         <div className={grid}>
+          <label htmlFor="clip-start" className={rowLabel}>Start</label>
+          <span className="flex items-center gap-1.5"><BarsField id="clip-start" label="Start, bar.beat.sixteenth: moves the clip" value={c.span.s} disabled={!edit} onSet={move} />
+            <Button className={setBtn} isDisabled={!edit} onPress={() => move(playhead())} aria-label="Set Start to the playhead">Set</Button></span>
+          <label htmlFor="clip-end" className={rowLabel}>End</label>
+          <span className="flex items-center gap-1.5"><BarsField id="clip-end" label="End, bar.beat.sixteenth: trims the clip" value={c.span.s + len} disabled={!edit} onSet={(v) => trimTo(v - c.span.s)} />
+            <Button className={setBtn} isDisabled={!edit || playhead() <= c.span.s} onPress={() => trimTo(playhead() - c.span.s)} aria-label="Set End to the playhead">Set</Button></span>
+          <label htmlFor="clip-length" className={rowLabel}>Length</label>
+          <span className="flex items-center gap-1.5"><BarsField id="clip-length" length label="Length, bars.beats.sixteenths: trims the clip" value={len} disabled={!edit} onSet={trimTo} /> bars</span>
           <label htmlFor="clip-gain" className={rowLabel}>Gain</label>
           <span className="flex items-center gap-1.5"><NumberField id="clip-gain" label="Clip gain in dB" value={c.gainDb} digits={1} step={0.5} fine={0.1} min={-70} max={24} disabled={!edit}
             onSet={(db) => model.setClip(c.id, { gainDb: db })} /> dB</span>
@@ -196,14 +207,18 @@ function ClipProps({ c }: { c: Clip }) {
             onSet={(v) => setFades([fadeFrames(v), fades[1], fades[2], fades[3]])} /> ms</span>
           <label htmlFor="fade-out" className={rowLabel}>Fade Out</label>
           <span className="flex items-center gap-1.5"><NumberField id="fade-out" label="Fade out, ms" value={fadeMs(fades[1])} digits={0} step={10} fine={1} min={0} max={fadeMs(maxFrames - fades[0])} disabled={!edit}
-            onSet={(v) => setFades([fades[0], fadeFrames(v), fades[2], fades[3]])} /> ms</span>
-          <span className={rowLabel}>Shape</span>
-          {/* A bent fade (its diamond dragged) shows as Curved; picking a shape sets both fades. */}
-          <Select id="fade-shape" label="Fade shape" small isDisabled={!edit} className="w-fit"
-            value={typeof fades[2] === "number" || typeof fades[3] === "number" || fades[2] !== fades[3] ? "curve" : fades[2]}
-            options={[{ id: "eqp", label: "Equal Power" }, { id: "lin", label: "Linear" }, { id: "curve", label: "Curved", disabled: true }]}
-            onChange={(v) => { const sh = v as FadeShape; setFades([fades[0], fades[1], sh, sh]); }} />
+            onSet={(v) => setFades([fades[0], fadeFrames(v), fades[2], fades[3]])} /> ms
+            {/* A bent fade (its diamond dragged) shows as Curved; picking a shape sets both fades. */}
+            <Select id="fade-shape" label="Fade shape" small isDisabled={!edit} className="w-fit ml-auto"
+              value={typeof fades[2] === "number" || typeof fades[3] === "number" || fades[2] !== fades[3] ? "curve" : fades[2]}
+              options={[{ id: "eqp", label: "Equal Power" }, { id: "lin", label: "Linear" }, { id: "curve", label: "Curved", disabled: true }]}
+              onChange={(v) => { const sh = v as FadeShape; setFades([fades[0], fades[1], sh, sh]); }} /></span>
         </div>
+        {(lane || showSource) && <span className="text-text2 text-[11px] leading-[1.35]">
+          {lane && <>{lane.name}{lane.by ? ` · ${lane.by}` : ""}</>}
+          {lane && showSource && <br />}
+          {showSource && <>Source: {src ? `${srcName ?? "Audio"} · ${srcState}` : "No audio"}</>}
+        </span>}
       </div>
       <div className="w-px my-2.5 bg-seg flex-none" />
       {/* Live's Warp controls: the clip's audio follows the project tempo. An unlit Warp button: it plays at its own speed. */}
@@ -255,12 +270,38 @@ function ClipProps({ c }: { c: Clip }) {
         {!c.warp?.on && !c.wb && (audio?.frames ?? 0) / 48000 > LOOP_SECONDS && <span id="warp-offer" className="text-text2 text-[11px] leading-[1.35]">
           Plays at its own speed. Press Warp to find its beats and follow the project tempo.</span>}
       </div>
+      <div className="w-px my-2.5 bg-seg flex-none" />
+      <ProcessColumn c={c} />
     </div>
   );
 }
 const grid = "grid grid-cols-[56px_minmax(0,1fr)] gap-x-1.5 gap-y-1.5 items-center";
 const rowLabel = "text-text2 whitespace-nowrap";
 const halfDouble = "h-ctl-sm px-1.5 border-0 rounded-[2px] bg-ctl text-text text-[12px] disabled:opacity-40";
+const setBtn = "h-ctl-sm px-2 border-0 rounded-[2px] bg-ctl text-text text-[12px] outline-none data-hovered:bg-sel data-disabled:opacity-40 data-focus-visible:outline-2 data-focus-visible:outline-accent";
+
+/** A place or length in bars.beats.sixteenths, typed or dragged (Start, End, Length). */
+function BarsField({ id, label, value, length, disabled, onSet }: { id: string; label: string; value: number; length?: boolean; disabled: boolean; onSet: (v: number) => void }) {
+  const { model } = useApp();
+  const tpb = model.ticksPerBar(), beat = (PPQ * 4) / model.sig()[1];
+  return <ScrubField id={id} label={label} value={value} digits={0} min={length ? beat / 4 : 0} max={tpb * 9999} step={tpb} fine={beat / 4} perPx={tpb / 8} dragStep={beat}
+    format={(t) => fmtBars(t, tpb, beat, length)} parse={(v) => parseBars(v, tpb, beat, length)} disabled={disabled} onSet={onSet}
+    className="w-[72px] h-ctl-sm bg-lane border-0 rounded-[2px] px-2 text-[12px] shadow-[inset_0_0_0_1px_var(--color-seg)] focus:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3)] disabled:opacity-40" />;
+}
+
+/** The clip's name in the Detail View's header, typed in place (Live's title bar). */
+function ClipName({ c }: { c: Clip }) {
+  const { model, canEdit } = useApp();
+  const [name, setName] = useState<string | null>(null);
+  const v = name ?? c.name;
+  const commit = () => { const n = name?.trim(); if (n && n !== c.name) model.setClip(c.id, { name: n.slice(0, 64) }); setName(null); };
+  return (
+    <input id="clip-name" aria-label="Clip name" value={v} disabled={!canEdit()} size={Math.max(4, Math.min(40, v.length))}
+      className={cx(fieldClass, "h-ctl-sm min-w-0 text-[13px] font-medium px-1.5 rounded-[2px]")}
+      onChange={(e) => setName(e.target.value)} onBlur={commit}
+      onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") (e.target as HTMLInputElement).blur(); if (e.key === "Escape") setName(null); }} />
+  );
+}
 
 /** A Session clip's Clip View: name, gain, and how it launches (Loop, Length, Launch quantise). */
 function SessionClipProps({ c }: { c: SessionClip }) {

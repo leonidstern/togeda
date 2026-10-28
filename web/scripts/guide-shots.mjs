@@ -79,7 +79,7 @@ await A.waitForTimeout(1500);
 await A.screenshot({ path: `${OUT}arrangement.png` });
 const heads = await A.locator("#headers").boundingBox();
 await A.screenshot({ path: `${OUT}inserts.png`, clip: { x: heads.x, y: heads.y, width: heads.width, height: Math.min(heads.height, 330) } });
-await A.screenshot({ path: `${OUT}clip-view.png`, clip: { x: 0, y: 860 - 265, width: 1440, height: 265 } });
+await A.screenshot({ path: `${OUT}clip-view.png`, clip: { x: 0, y: 860 - 272, width: 1440, height: 272 } });
 
 // Export and Share over the Drums clip.
 const drums = await at(A, await clip(A, "Drums"), 0.3);

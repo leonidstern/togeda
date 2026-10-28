@@ -99,6 +99,9 @@ daw::Prints gPrints;                         // daw_export_print
 std::unique_ptr<daw::Snapshot> gPrintView;   // the mix's view, for daw_export_input
 std::unique_ptr<daw::LoudnessMeter> gMeter;
 std::vector<float> gExportL, gExportR;
+std::unique_ptr<daw::Resampler> gResampler;  // a pass at another rate (44.1 kHz)
+std::vector<float> gResL, gResR;
+bool gFlushed = false;
 daw::EncodeStats gExportStats;
 
 bool exportUses(const float* data) {
@@ -536,31 +539,55 @@ EMSCRIPTEN_KEEPALIVE int daw_export_channels(int track) {
     return gExportSrc ? daw::trackChannels(*gExportSrc, track) : 1;
 }
 // One pass: track -1 is the mix. channels 1 or 2. measure adds loudness and
-// true peak (stereo only). Returns the channel count, 0 without a snapshot.
+// true peak (stereo only). rate is the engine's; outRate below it resamples
+// the files (daw::Resampler). Returns the channel count, 0 without a snapshot.
 EMSCRIPTEN_KEEPALIVE int daw_export_begin(int track, int mode, float masterGain, int channels,
-                                          int measure, int rate) {
+                                          int measure, int rate, int outRate) {
     if (!gExportSrc) return 0;
     const auto m = mode ? daw::StemMode::AsHeard : daw::StemMode::ForMixing;
     gExporter = exportRanged()
         ? std::make_unique<daw::Exporter>(daw::exportView(*gExportSrc, track, m, masterGain), channels, gExportEnd, gExportStart, track < 0)
         : std::make_unique<daw::Exporter>(daw::exportView(*gExportSrc, track, m, masterGain), channels, daw::exportLength(*gExportSrc), 0, track < 0);
-    gMeter = measure && gExporter->channels() == 2 ? std::make_unique<daw::LoudnessMeter>(rate) : nullptr;
+    gResampler = outRate > 0 && outRate < rate ? std::make_unique<daw::Resampler>(rate, outRate, gExporter->channels()) : nullptr;
+    gFlushed = false;
+    gMeter = measure && gExporter->channels() == 2 ? std::make_unique<daw::LoudnessMeter>(gResampler ? outRate : rate) : nullptr;
     gExportStats = {};
     return gExporter->channels();
 }
-// Renders up to `frames` and writes them as WAV sample data at `out`
-// (frames x channels x 3 or 4 bytes). Returns the frames written, 0 at the end.
+// Frames in a file of `frames` engine frames at outRate.
+EMSCRIPTEN_KEEPALIVE double daw_export_out_frames(double frames, int rate, int outRate) {
+    return outRate > 0 && outRate < rate ? double(daw::Resampler::outFrames(int64_t(frames), rate, outRate)) : frames;
+}
+// The pass's position in engine frames: how far the timeline has rendered.
+EMSCRIPTEN_KEEPALIVE double daw_export_position() { return gExporter ? double(gExporter->position()) : 0.0; }
+// Renders up to `frames` engine frames and writes the file's frames they
+// complete as WAV sample data at `out` (frames x channels x 2, 3 or 4 bytes;
+// format 0 Int24, 1 Float32, 2 Int16). Returns the file frames written, 0 at
+// the end. Resampled, a call's last input brings out the rest of the file.
 EMSCRIPTEN_KEEPALIVE int daw_export_render(int frames, int format, float gain, uint8_t* out) {
     if (!gExporter || frames <= 0) return 0;
     gExportL.resize(std::size_t(frames));
     gExportR.resize(std::size_t(frames));
-    const int n = gExporter->render(gExportL.data(), gExportR.data(), frames, gPrints.frames ? &gPrints : nullptr);
+    int n = gExporter->render(gExportL.data(), gExportR.data(), frames, gPrints.frames ? &gPrints : nullptr);
     const int ch = gExporter->channels();
+    float* l = gExportL.data();
+    float* r = gExportR.data();
+    if (gResampler) {
+        const int room = gResampler->maxOut(frames) * 2;
+        gResL.resize(std::size_t(room));
+        gResR.resize(std::size_t(room));
+        int got = n ? gResampler->process(l, r, n, gResL.data(), gResR.data(), room) : 0;
+        if (!gFlushed && gExporter->position() >= gExporter->length()) {
+            got += gResampler->flush(gResL.data() + got, gResR.data() + got, room - got);
+            gFlushed = true;
+        }
+        n = got, l = gResL.data(), r = gResR.data();
+    }
     if (gain != 1.0f)
-        for (int i = 0; i < n; ++i) gExportL[std::size_t(i)] *= gain, gExportR[std::size_t(i)] *= gain;
-    if (gMeter) gMeter->add(gExportL.data(), gExportR.data(), n);
-    daw::encode(gExportL.data(), gExportR.data(), ch, n,
-                format ? daw::SampleFormat::Float32 : daw::SampleFormat::Int24, 1.0f, out, gExportStats);
+        for (int i = 0; i < n; ++i) l[i] *= gain, r[i] *= gain;
+    if (gMeter) gMeter->add(l, r, n);
+    const auto fmt = format == 1 ? daw::SampleFormat::Float32 : format == 2 ? daw::SampleFormat::Int16 : daw::SampleFormat::Int24;
+    daw::encode(l, r, ch, n, fmt, 1.0f, out, gExportStats);
     return n;
 }
 EMSCRIPTEN_KEEPALIVE float daw_export_peak() { return gExportStats.peak; }
@@ -607,12 +634,16 @@ EMSCRIPTEN_KEEPALIVE void daw_export_end() {
     gPrintView.reset();
     gExportStart = gExportEnd = 0;
     gExporter.reset();
+    gResampler.reset();
+    gResL = {};
+    gResR = {};
     gMeter.reset();
     gExportL = {};
     gExportR = {};
 }
 EMSCRIPTEN_KEEPALIVE int daw_wav_header(int channels, int rate, int format, double frames, uint8_t* out) {
-    return daw::wavHeader(out, channels, rate, format ? daw::SampleFormat::Float32 : daw::SampleFormat::Int24,
+    return daw::wavHeader(out, channels, rate,
+                          format == 1 ? daw::SampleFormat::Float32 : format == 2 ? daw::SampleFormat::Int16 : daw::SampleFormat::Int24,
                           int64_t(frames));
 }
 

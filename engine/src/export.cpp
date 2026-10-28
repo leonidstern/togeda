@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <numeric>
 
 namespace daw {
 
@@ -398,6 +399,17 @@ uint8_t* put32(uint8_t* p, uint32_t v) {
     p = put16(p, v & 0xffff);
     return put16(p, v >> 16);
 }
+// Zeroth-order modified Bessel function of the first kind (Kaiser window).
+double besselI0(double x) {
+    double sum = 1, term = 1;
+    for (int k = 1; k < 50; ++k) {
+        term *= (x / (2 * k)) * (x / (2 * k));
+        sum += term;
+        if (term < sum * 1e-12) break;
+    }
+    return sum;
+}
+
 uint8_t* tag(uint8_t* p, const char* t) {
     std::memcpy(p, t, 4);
     return p + 4;
@@ -407,7 +419,7 @@ uint8_t* tag(uint8_t* p, const char* t) {
 
 int wavHeader(uint8_t* out, int channels, int rate, SampleFormat fmt, int64_t frames) {
     const bool flt = fmt == SampleFormat::Float32;
-    const uint32_t bytes = flt ? 4 : 3;
+    const uint32_t bytes = flt ? 4 : fmt == SampleFormat::Int16 ? 2 : 3;
     const uint32_t data = uint32_t(frames) * uint32_t(channels) * bytes;
     const uint32_t pad = data & 1;  // the caller appends one zero byte
     uint8_t* p = out;
@@ -447,6 +459,22 @@ std::size_t encode(const float* l, const float* r, int channels, int frames, Sam
                 p += 4;
                 continue;
             }
+            if (fmt == SampleFormat::Int16) {
+                // TPDF: the sum of two uniform values in [-0.5, 0.5) LSB.
+                auto uni = [&] {
+                    uint32_t& x = stats.noise;
+                    x ^= x << 13, x ^= x >> 17, x ^= x << 5;
+                    return double(x) / 4294967296.0 - 0.5;
+                };
+                double s = std::nearbyint(double(v) * 32768.0 + uni() + uni());
+                if (s > 32767.0) s = 32767.0, ++stats.overs;
+                if (s < -32768.0) s = -32768.0, ++stats.overs;
+                const int32_t q = int32_t(s);
+                p[0] = uint8_t(q);
+                p[1] = uint8_t(q >> 8);
+                p += 2;
+                continue;
+            }
             double s = std::nearbyint(double(v) * 8388608.0);
             if (s > 8388607.0) s = 8388607.0, ++stats.overs;
             if (s < -8388608.0) s = -8388608.0, ++stats.overs;
@@ -458,6 +486,96 @@ std::size_t encode(const float* l, const float* r, int channels, int frames, Sam
         }
     }
     return std::size_t(p - out);
+}
+
+// ---------- Sample-rate conversion ----------
+
+constexpr double kPi = 3.14159265358979323846;
+
+Resampler::Resampler(int inRate, int outRate, int channels) : channels_(channels == 1 ? 1 : 2) {
+    const int g = std::gcd(inRate, outRate);
+    up_ = outRate / g, down_ = inRate / g;
+    // The prototype runs at inRate * up_: cut at 47.6% of the lower rate
+    // (21 kHz at 44.1 kHz), Kaiser beta 8.6 (about 85 dB down at Nyquist).
+    const double fc = 0.476 * std::min(inRate, outRate) / (double(inRate) * up_);
+    const int n = kTaps * up_, c = n / 2;
+    const double beta = 8.6, i0b = besselI0(beta);
+    taps_.assign(std::size_t(n), 0.0f);
+    for (int p = 0; p < up_; ++p)
+        for (int k = 0; k < kTaps; ++k) {
+            const int j = p + k * up_;
+            const double t = j - c, x = 2 * fc * t;
+            const double sinc = t == 0 ? 1.0 : std::sin(kPi * x) / (kPi * x);
+            const double r = t / c;
+            const double w = std::fabs(r) <= 1 ? besselI0(beta * std::sqrt(1 - r * r)) / i0b : 0.0;
+            // Gain up_ makes up for the zeros between inputs; reversed so the
+            // dot product runs forward through the input.
+            taps_[std::size_t(p * kTaps + (kTaps - 1 - k))] = float(2 * fc * up_ * sinc * w);
+        }
+}
+
+int64_t Resampler::outFrames(int64_t inFrames, int inRate, int outRate) {
+    const int64_t g = std::gcd(inRate, outRate), up = outRate / g, down = inRate / g;
+    return (inFrames * up + down - 1) / down;
+}
+
+int Resampler::maxOut(int frames) const {
+    return int((int64_t(frames) * up_ + down_ - 1) / down_) + kTaps + 2;
+}
+
+int Resampler::process(const float* l, const float* r, int frames, float* ol, float* or_, int room) {
+    for (int ch = 0; ch < channels_; ++ch) {
+        const float* src = ch == 0 ? l : r;
+        buf_[ch].insert(buf_[ch].end(), src, src + frames);
+    }
+    inCount_ += frames;
+    return produce(ol, or_, room, false);
+}
+
+int Resampler::flush(float* ol, float* or_, int room) { return produce(ol, or_, room, true); }
+
+int Resampler::produce(float* ol, float* or_, int room, bool end) {
+    // y[n] = sum_k taps[p][k] x[b - K/2 + 1 + k], b = floor(n * down / up),
+    // p = n * down mod up; inputs past the end are silence.
+    const int64_t total = end ? (inCount_ * up_ + down_ - 1) / down_ : std::numeric_limits<int64_t>::max();
+    int out = 0;
+    while (out < room && n_ < total) {
+        const int64_t b = n_ * down_ / up_, first = b - kTaps / 2 + 1, last = b + kTaps / 2;
+        if (!end && last >= inCount_) break;
+        const float* h = taps_.data() + std::size_t((n_ * down_) % up_) * kTaps;
+        for (int ch = 0; ch < channels_; ++ch) {
+            const std::vector<float>& x = buf_[ch];
+            float acc;
+            if (first >= base_ && last < inCount_) {
+                // Four running sums, so the compiler can overlap (and vectorize) them.
+                const float* v = x.data() + (first - base_);
+                float a0 = 0, a1 = 0, a2 = 0, a3 = 0;
+                for (int k = 0; k < kTaps; k += 4) {
+                    a0 += h[k] * v[k];
+                    a1 += h[k + 1] * v[k + 1];
+                    a2 += h[k + 2] * v[k + 2];
+                    a3 += h[k + 3] * v[k + 3];
+                }
+                acc = (a0 + a1) + (a2 + a3);
+            } else {
+                acc = 0;
+                for (int k = 0; k < kTaps; ++k) {
+                    const int64_t i = first + k;
+                    if (i < base_ || i >= inCount_) continue;  // before the start or after the end: silence
+                    acc += h[k] * x[std::size_t(i - base_)];
+                }
+            }
+            (ch == 0 ? ol : or_)[out] = acc;
+        }
+        ++out, ++n_;
+    }
+    // Drop input no later output reads.
+    const int64_t keep = n_ * down_ / up_ - kTaps / 2 + 1;
+    if (const int64_t drop = keep - base_; drop > 65536) {
+        for (int ch = 0; ch < channels_; ++ch) buf_[ch].erase(buf_[ch].begin(), buf_[ch].begin() + drop);
+        base_ = keep;
+    }
+    return out;
 }
 
 }  // namespace daw

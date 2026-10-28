@@ -1,6 +1,9 @@
 # Arrangement View
 
-The timeline of your song: tracks top to bottom, time left to right.
+Arrangement View is the timeline of the song: tracks top to bottom, time left
+to right. Editing follows the conventions engineers already know from Pro
+Tools: Smart Tool clip halves, Separate, Heal, Batch Fades, Tab to Transients
+and clip gain. Zoom goes down to single samples.
 
 ![Arrangement View](images/arrangement.png)
 
@@ -14,61 +17,69 @@ The ruler has three rows:
   to one.
 - **Bar numbers**: drag up or down to zoom, sideways to scroll; double-click
   to fit the whole song. Drag on the bar numbers to set the loop.
-- **Play strip** (bottom): click to play from there. The loop brace sits here;
-  drag its ends. **L** loops the selected clips, or turns the loop on and off.
+- **Play strip** (bottom): click to play from there. The loop brace sits
+  here; drag its ends. **L** loops the selected clips, or turns the loop on
+  and off.
 
-Tempo, time signature, loop start and length are fields in the toolbar: drag
-them up or down, turn the scroll wheel over them, or click to type.
+Tempo, time signature, loop start and loop length are fields in the toolbar:
+drag them up or down, turn the scroll wheel over them, or click to type.
 
 ## Clips
 
-A clip has two halves, as with Pro Tools' Smart Tool:
+A clip has two halves, as with the Pro Tools Smart Tool:
 
 - **Move**: drag the **bottom half** of a clip. Hold **Option** to copy it,
-  **Shift** to drag without snapping. Arrow keys move the selected clips by
-  one grid step.
+  **Shift** to drag without snapping. The arrow keys move the selected clips
+  by one grid step.
 - **Select time**: drag in the **top half** of a clip, or on empty space. See
   [Selecting a range](#selecting-a-range) below. A click there moves the
   playhead.
 - **Trim**: drag a clip's left or right edge.
 - **Select several clips**: **Shift**-click or **Cmd**-click them.
-- **Split**: **Cmd+E** at the playhead, or right-click **Split
+- **Split**: **Cmd+E** at the playhead, or right-click and choose **Split
   Here**. **Cmd+D** duplicates, **Delete** removes.
 - **Fades**: drag the small squares at a clip's top corners. Drag the diamond
   up or down to bend the curve; double-click it to make it straight again.
-- **Grid**: **Option+1** narrows it, **Option+2** widens it, **Option+4** turns Snap on
-  or off. The Snap pop-up in the toolbar does the same.
+- **Grid**: **Option+1** narrows it, **Option+2** widens it, **Option+4**
+  turns Snap on or off. The Snap pop-up in the toolbar does the same.
 
 Select a clip to see it in **Clip View** at the bottom (double-click it to
-bring Clip View back when Track View is showing): name, gain, fades and
-fade shape, and the warp settings ([Warping](05-warping.md)).
+bring Clip View back when Track View is showing). Its name is in the header:
+click it to rename the clip. Below it:
+
+- **Start** moves the clip, **End** and **Length** trim its end (in
+  bar.beat.sixteenth; type a value or drag up and down). **Set** puts Start
+  or End at the playhead.
+- **Gain**, **Fade In** and **Fade Out**, and the fade shape.
+- The warp settings ([Warping](07-warping.md)) and **Clip FX**
+  ([Render a plug-in onto a clip](08-mixing.md#render-a-plug-in-onto-a-clip)).
 
 ![Clip View](images/clip-view.png)
 
 ## Selecting a range
 
 Drag across time in the top half of a clip, or on empty space, and up or down
-over the tracks you want. The time is lit on each of those tracks. **Shift**
-while dragging turns off snapping, and **Esc** clears the range.
+over the tracks you want. The time is lit on each of those tracks. Hold
+**Shift** while dragging to turn off snapping. **Esc** clears the range.
 
 ![A range over Bass and Keys](images/range.png)
 
-What the edit keys do with a range:
+The edit keys on a range:
 
 - **Delete** removes the audio in it and cuts the clips at its edges.
 - **Cmd+C** and **Cmd+X** copy or cut just that audio; **Cmd+V** pastes it at
   the playhead on the selected track.
 - **Cmd+D** puts a copy right after it, and the range moves onto the copy.
-- **Cmd+E** splits the clips at both edges (Pro Tools' Separate).
-- **Cmd+J** (**Heal**) joins pieces of one clip that still sit end to end, for
-  example after a split you didn't want. It works on the selected clips or
-  the clips in the range.
+- **Cmd+E** splits the clips at both edges (Separate in Pro Tools).
+- **Cmd+J** (**Heal**) joins pieces of one clip that still sit end to end,
+  for example after an unwanted split. It works on the selected clips or the
+  clips in the range.
 - **L** loops it, **Z** zooms to it, and **Export** can export just it
   (**Range: Selection**).
 
 ### Deleting or adding time in the whole song
 
-To cut a bar out of the song or add room for a new intro, select a range of
+To cut a bar out of the song or make room for a new intro, select a range of
 that length (on any track) and use:
 
 - **Delete Time** (**Cmd+Shift+Delete**): takes that time out of every track.
@@ -78,17 +89,17 @@ that length (on any track) and use:
   the range on every track. Clips across it are split, and everything from
   there moves later.
 
-Both are in the right-click menu of a range and undo in one step. The loop
-moves with the song. Comments stay where they were.
+Both are in a range's right-click menu and undo in one step. The loop moves
+with the song. Comments stay where they were.
 
 ### Going to the next hit
 
 **Option+→** moves the playhead to the next hit in the selected track's audio
 (a drum hit, the start of a note or word) or the next clip edge, and
-**Option+←** to the one before, like Pro Tools' Tab to Transients. Add
-**Shift** to select from the playhead up to the hit, or to stretch a range to
-it. With a range, it looks at the range's tracks. Use it to split right on a
-hit: select up to it, then **Cmd+E**.
+**Option+←** to the one before, like Tab to Transients in Pro Tools. Add
+**Shift** to select from the playhead up to the hit, or to extend a range to
+it. With a range, it looks at the range's tracks. To split right on a hit,
+select up to it, then press **Cmd+E**.
 
 ### Crossfades
 
@@ -98,7 +109,7 @@ doesn't click: the clip before fades out while the next fades in. Use
 
 - **On selected clips**, every edit between them gets a 10 ms crossfade that
   ends right at the edit, so a drum hit or word that starts there plays in
-  full. This is Pro Tools' Batch Fades. With one clip selected, both of its
+  full. This is Batch Fades in Pro Tools. With one clip selected, both of its
   edges get one.
 - **With a range** over an edit, the crossfade covers the range.
 
@@ -106,9 +117,9 @@ doesn't click: the clip before fades out while the next fades in. Use
 
 A crossfade is drawn as an X across the edit. It uses audio from just before
 the second clip's start and just after the first clip's end, so it reaches
-only as far as those clips have more audio. Between two different sounds it's
-equal power. At a cut in one recording, where both sides are the same sound,
-it's equal gain so the level stays even. To make it longer after the edit,
+only as far as those clips have more audio. Between two different sounds it
+is equal power. At a cut in one recording, where both sides are the same
+sound, it is equal gain, so the level stays even. To extend it past the edit,
 drag the square at the top of the second clip. **Remove Crossfades** in the
 right-click menu takes the crossfades off the selected clips' edits. Every
 other clip edge already gets a short fade so it doesn't click.
@@ -121,14 +132,14 @@ even out a part before any plug-in, for example a loud word in a vocal.
 - **Drag the line** up or down to change the whole clip. The **Gain** field
   does the same.
 - **Click the line** to put a point on it, then **drag the point** to shape
-  the line. The level goes straight from one point to the next, and stays
-  where the first and last points are before and after them.
+  the line. The level goes straight from one point to the next, and holds the
+  first and last points' levels before and after them.
 - **Double-click** a point, or **Option**-click it, to remove it. Right-click
   for **Add Gain Point** and **Remove All Gain Points**.
 
 A clip with points shows its line on the timeline too, and its waveform
 follows it. The points stay on the same sound when you trim, split or copy the
-clip. **Save to Computer…** and DAW Project exports include the line.
+clip. **Save to Computer…** and DAWproject exports include the line.
 
 ## Tracks
 
@@ -160,9 +171,10 @@ plays to, such as **→ Keys Bus**, when it isn't Main.
 - **+** (or **+ Add plug-in** on a track with none) lists your plug-ins to add
   one at the end. You can also drag one in from the browser's **Plug-ins**
   section.
-- A normal track shows two lines. When there are more, the last line says how
-  many more and opens Track View; make the track taller to see them all.
-- A rack takes one line, with how many plug-ins are in it.
+- A normal-height track shows two lines. When there are more, the last line
+  says how many more and opens Track View; make the track taller to see them
+  all.
+- A rack takes one line, with the number of plug-ins in it.
 
 ## Takes
 
@@ -186,7 +198,7 @@ keeps the take that was playing where you added it.
 
 All of them are in [Keyboard shortcuts](11-shortcuts.md).
 
-You can zoom in all the way to single samples. Past the sixteenths the
-waveform becomes the curve the samples play, the ruler shows the song time
+You can zoom in all the way to single samples. Past sixteenth notes the
+waveform becomes the curve the samples play, the ruler shows song time
 (minutes, seconds and milliseconds), and edits no longer snap to the grid.
-That's handy for checking a click at a clip edge or the start of a fade.
+Use it to check a click at a clip edge or the start of a fade.

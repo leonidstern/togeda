@@ -1,14 +1,19 @@
 # Mixing
 
+Togeda's mixer provides volume and pan, up to four returns with pre- or
+post-fader sends, routing, volume and pan automation with Touch and Latch,
+plug-in racks with macros, Commit Track, and checks on Main for mono,
+plug-in bypass, LUFS and true peak.
+
 ## Mixer
 
 The mixer is in **Session View** (press **Tab**), under the clip columns, as in
-Ableton Live: per track the Out pop-up, a knob for each send, the peak level,
-volume, pan, fader and meter, the track number (turns the track on and off)
-and **S** for solo. Drag the line above it to make it taller or shorter; when
-it is short it folds into compact boxes. In Arrangement View each track header
+Ableton Live. Each strip has the Out pop-up, a knob for each send, the peak
+level, volume, pan, fader and meter, the track number (turns the track on and
+off) and **S** for solo. Drag the line above the mixer to resize it; when it
+is short it folds into compact boxes. In Arrangement View each track header
 has the same number, **S**, volume and pan boxes, and lists the track's
-plug-ins under its name ([Inserts](03-arrangement.md#inserts)).
+plug-ins under its name ([Inserts](05-arrangement.md#inserts)).
 
 Every knob, fader and number box works the same way: drag up or down
 (**Shift** for fine steps), or turn the scroll wheel over it. Double-click it
@@ -24,18 +29,18 @@ the last strip in Session View. Its header is laid out like a track's: Mono
 and Bypass on the right with the volume under them, and Main's plug-ins under
 its name. Next to its volume:
 
-- **Mono** folds the mix to mono, to hear what cancels or gets lost on a phone
-  or a club speaker.
+- **Mono** folds the mix to mono, to hear what cancels or gets lost on a
+  phone or a club system.
 - **Bypass** turns off every plug-in in the project, so you can hear the mix
   before and after them.
-- The **loudness** readout shows, while playing, everything since you
-  pressed Play (integrated) in LUFS and the highest true peak (**TP**) in dB,
-  next to the name in Arrangement View. Session View's Main strip also shows
-  the last 3 seconds (**short**). TP turns red above −1 dB. Click it to start
-  integrated and TP again.
+- The **loudness** readout, next to the name in Arrangement View, shows
+  while playing the integrated loudness since you pressed Play in LUFS and
+  the highest true peak (**TP**) in dB. Session View's Main strip also shows
+  the last 3 seconds (**short**). TP turns red above −1 dB. Click the readout
+  to reset integrated and TP.
 
-Mono and Bypass change only what you hear; nobody else in the project hears
-them, and exports leave them out.
+Mono and Bypass change only what you hear. Nobody else in the project hears
+them, and exports ignore them.
 
 ![Main with Mono, Bypass and loudness](images/main-checks.png)
 
@@ -69,8 +74,8 @@ Touch and Latch are yours alone; others see the points you write. While a
 lane plays, the track's volume and pan boxes follow it in blue.
 
 The mix and **As Heard** stems include automation. **For Mixing** stems leave
-it out, so the engineer gets the raw tracks. DAW Project exports and imports
-keep volume, pan and Main lanes.
+it out, so the engineer gets the raw tracks. DAWproject export and import
+keep volume, pan, Main and plug-in parameter lanes.
 
 ![Automation lanes](images/automation.png)
 
@@ -79,21 +84,20 @@ keep volume, pan and Main lanes.
 **+ Return** after the last column in Session View, or **Cmd+Option+R**, adds a
 return track (up to four, A to D). Each track then has a send knob for each
 return; the letter under a knob switches that send pre-fader (lit) or
-post-fader. Put a reverb or delay on the
-return through [Togeda Bridge](02-togeda-bridge.md). New projects start with
-no returns.
+post-fader. Put a reverb or delay on the return through [Togeda
+Bridge](03-togeda-bridge.md). New projects start with no returns.
 
 ## Routing
 
 The **Out** pop-up at the top of a mixer strip sends a track to another track
-or a return instead of the Main track, for example to put several tracks through one
+or a return instead of Main, for example to put several tracks through one
 plug-in. Solo keeps the path open, as in Ableton Live.
 
 ## Plug-ins and racks
 
 Select a track and press **Shift+Tab** for **Track View**: its plug-ins as
 cards with knobs, left to right. The track's header lists the same plug-ins
-by name ([Inserts](03-arrangement.md#inserts)).
+by name ([Inserts](05-arrangement.md#inserts)).
 
 ![Track View with a rack](images/rack.png)
 
@@ -112,14 +116,14 @@ by name ([Inserts](03-arrangement.md#inserts)).
 
 Select the **Main** track (the last header) for its Track View: plug-ins
 there, such as a compressor or limiter, work on the whole mix. Exports print
-them into the mix (see [Export](08-export.md)).
+them into the mix (see [Export](09-export.md)).
 
 ### Commit Track
 
 **Commit Track** in a track's right-click menu prints the track through its
 plug-ins to a new audio track right under it, called "*name* Committed", as
-in Pro Tools. Use it to share a sound with bandmates who don't have the same
-plug-ins, or to save CPU.
+in Pro Tools. Use it to share a sound with collaborators who don't have the
+same plug-ins, or to save CPU.
 
 ![Commit Track in the track menu](images/commit-track.png)
 
@@ -129,6 +133,51 @@ plug-ins, or to save CPU.
 - **Cmd+Z** undoes the whole Commit in one step.
 - It needs Togeda Bridge connected. A track that other tracks play into
   (through Audio To) can't be committed; commit those tracks first.
+
+### Render a plug-in onto a clip
+
+**Render with Plug-in…** in a clip's right-click menu (or **Option+R**)
+opens the plug-in list in the **Clip FX** column of the Clip View, as
+AudioSuite in Pro Tools: a plug-in is rendered onto the clip's audio, so
+everyone hears it, with or without the plug-in or Togeda Bridge. Use it for
+dialogue cleanup (a de-noiser or de-esser) or any plug-in you want printed
+onto one clip and not the whole track.
+
+![The Clip FX column in the Clip View](images/process-clip.png)
+
+At the top, **Version** shows what the clip plays now; Preview and Render
+start from it. Below the line:
+
+1. Pick a plug-in. **Plug-in Window** opens it to set it up.
+2. **Preview** (lit yellow while on) loops the clip through it while you
+   change its settings; only you hear it. It plays again a moment after each
+   change.
+3. **Render** prints it as a new version. The clip's name now says which
+   plug-ins play, such as "Bass (Test Gain)".
+
+The line at the bottom says what's going on: loading, previewing, or that a
+render will drop later versions.
+
+- Rendering includes **Handles 2 s** before and after the clip, so you can
+  still trim and fade it. To make a clip longer than that, pick **Original**
+  in the **Version** menu, trim it, then pick version 1 and **Edit
+  Settings…**: the versions render again for its new length.
+- Clips split or copied from one recording share their versions. Render
+  works on **All Copies** or **This Clip** (which then gets its own versions).
+- The **Version** menu lists the Original and each render with who made it
+  and when. Picking one plays it at once, for everyone. **Edit Settings…**
+  opens the version's plug-in with its saved settings; **Render** renders it
+  and the versions after it again. **Delete** takes the version out and
+  renders the ones after it again. Editing a version needs its plug-in in
+  your Togeda Bridge.
+- Rendering on an earlier version deletes the versions after it; **Delete
+  Unused** does that on purpose. **Cmd+Z** undoes each Render, version
+  switch, Edit Settings or Delete in one step, and the original is always
+  kept.
+- Exports, stems and Commit Track use the version playing.
+- Tools that only work in a DAW's offline or ARA mode (VocALign, Revoice Pro,
+  CEDAR Retouch) and plug-ins that only come as AAX can't be used: a clip
+  plug-in runs the way it plays live.
 
 ### Pictures and meters
 
