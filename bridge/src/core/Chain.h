@@ -42,8 +42,9 @@ struct Slot {
     // Levels for the page's meters, while its device is on screen (the
     // "meter" command): per block, the peak going in and coming out (linear)
     // and the gain reduction the plug-in reports (NaN when it doesn't), at
-    // the stream position the page plays them. A fixed ring under the
-    // chain's levelsMutex_, so the chain thread never allocates.
+    // the stream position the page plays them. A fixed single-producer,
+    // single-consumer ring without a lock: the chain thread writes (and drops
+    // a level when the ring is full), the main thread reads.
     struct Level {
         int32_t epoch = 0, pos = 0, frames = 0;
         float in = 0, out = 0, gr = 0;
@@ -60,7 +61,7 @@ struct Slot {
     // With the output's correlation too (stereo width pictures).
     std::atomic<bool> stereoOn{false};
     std::array<Level, 64> levels{};
-    uint32_t levelsW = 0, levelsR = 0;
+    std::atomic<uint32_t> levelsW{0}, levelsR{0};
     ~Slot();
 };
 
@@ -69,7 +70,9 @@ public:
     using Sender = std::function<void(std::vector<uint8_t>)>;
     using SlotList = std::vector<std::shared_ptr<Slot>>;
 
-    Chain(int stream, double rate, Sender send);
+    // A live chain drops blocks that waited too long to be of use (see
+    // kStaleMs); a render chain (bridge.render) processes every block.
+    Chain(int stream, double rate, Sender send, bool live = true);
     ~Chain();
 
     int stream() const { return stream_; }
@@ -91,11 +94,13 @@ public:
 
     // Since the last call: the share of real time spent processing (0.1 =
     // 10 %), each slot's share, and how many times the plug-ins were reset (a
-    // new epoch: play, seek, edit), which is costly for big reverbs.
+    // new epoch: play, seek, edit), which is costly for big reverbs; and how
+    // many blocks were dropped as too late.
     struct Stats {
         double load = 0;
         std::vector<std::pair<std::string, double>> slots;
         int resets = 0;
+        int late = 0;
     };
     Stats takeStats();
     // Main thread: each metered slot's levels since the last call, oldest first.
@@ -108,16 +113,20 @@ private:
     const int stream_;
     const double rate_;
     Sender send_;
+    const bool live_;
 
     mutable std::mutex slotsMutex_;
     SlotList slots_;
     std::atomic<int> latency_{0};
 
-    std::mutex levelsMutex_;
 
     mutable std::mutex queueMutex_;
     std::condition_variable cv_;
-    std::deque<std::vector<uint8_t>> queue_;
+    struct Queued {
+        double at;  // nowMs() on arrival
+        std::vector<uint8_t> block;
+    };
+    std::deque<Queued> queue_;
     bool quit_ = false;
     std::thread thread_;
 
@@ -130,6 +139,7 @@ private:
     std::atomic<double> busyMs_{0};
     std::atomic<double> audioMs_{0};
     std::atomic<int> resets_{0};
+    std::atomic<int> late_{0};
     std::atomic<double> lastBlock_{0};
 };
 

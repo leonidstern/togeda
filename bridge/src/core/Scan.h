@@ -52,9 +52,10 @@ ScanResult scanInHelpers(const ScanSpec& spec, const std::vector<std::string>& p
 std::vector<std::string> fileNames(const std::vector<std::string>& paths);
 
 // For main(): runs `--scan <format> <list> <out>` here, before anything else
-// starts: each path in the list file (one per line) is described as a line
-// of JSON in out, {"i": n, "entry": {...}}, as soon as it's read. Returns
-// false when the arguments aren't a scan; then rc is unset.
+// starts: each path in the list file (NUL-separated: a path may hold a
+// newline) is described as a line of JSON in out, {"i": n, "entry": {...}},
+// as soon as it's read. Returns false when the arguments aren't a scan; then
+// rc is unset.
 bool runScanHelper(int argc, const char* const* argv, int& rc);
 
 }  // namespace bridge

@@ -5,6 +5,7 @@
 #include <CoreMIDI/CoreMIDI.h>
 
 #include <map>
+#include <memory>
 #include <mutex>
 
 #include "Midi.h"
@@ -28,17 +29,24 @@ class CoreMidi final : public MidiPorts {
 public:
     ~CoreMidi() override {
         std::lock_guard<std::mutex> lock(mutex_);
-        for (auto& [name, src] : ins_) MIDIPortDisconnectSource(inPort_, src->endpoint);
+        for (auto& [name, src] : ins_) {
+            MIDIPortDisconnectSource(inPort_, src->endpoint);
+            closed_.push_back(std::move(src));
+        }
         ins_.clear();
+        // A read block may still be running: the sources and callbacks go
+        // with the blocks, which CoreMIDI lets go of when the port is disposed.
+        shared_->sources = std::move(closed_);
         if (inPort_) MIDIPortDispose(inPort_);
         if (outPort_) MIDIPortDispose(outPort_);
         if (client_) MIDIClientDispose(client_);
     }
 
     void start(Callbacks cb) override {
-        cb_ = std::move(cb);
+        shared_->cb = std::move(cb);
+        auto shared = shared_;
         MIDIClientCreateWithBlock(CFSTR("Togeda Bridge"), &client_, ^(const MIDINotification* n) {
-          if (n->messageID == kMIDIMsgSetupChanged && cb_.changed) cb_.changed();
+          if (n->messageID == kMIDIMsgSetupChanged && shared->cb.changed) shared->cb.changed();
         });
         if (!client_) return;
         MIDIInputPortCreateWithBlock(client_, CFSTR("Togeda Bridge In"), &inPort_, ^(const MIDIPacketList* list, void* ref) {
@@ -46,7 +54,7 @@ public:
           const MIDIPacket* p = &list->packet[0];
           for (UInt32 i = 0; i < list->numPackets; ++i) {
               src->parser.feed(p->data, p->length, [&](const uint8_t* d, size_t n) {
-                  if (cb_.message) cb_.message(src->name, d, n);
+                  if (shared->cb.message) shared->cb.message(src->name, d, n);
               });
               p = MIDIPacketNext(p);
           }
@@ -134,7 +142,12 @@ private:
         return {uniqueNames(raw), eps};
     }
 
-    Callbacks cb_;
+    // What CoreMIDI's blocks use, kept alive by them (see ~CoreMidi).
+    struct Shared {
+        Callbacks cb;
+        std::vector<std::unique_ptr<Source>> sources;
+    };
+    std::shared_ptr<Shared> shared_ = std::make_shared<Shared>();
     MIDIClientRef client_ = 0;
     MIDIPortRef inPort_ = 0, outPort_ = 0;
     std::mutex mutex_;
