@@ -83,6 +83,12 @@ RELAY_BIN=services/target/debug/relay node web/scripts/automation-e2e.mjs http:/
 RELAY_BIN=services/target/debug/relay BRIDGE_BIN=build-bridge/daw-bridge-headless \
   node web/scripts/prints-e2e.mjs http://localhost:4173/
 
+# Picture track: timecode math on its own, then Add Video, cut marks, the
+# picture in sync while playing, Spot, Go to Timecode, a second person linking
+# their copy (relay on :8100). Optional screenshot folder (the guide's images).
+cd web && node scripts/timecode-test.mjs
+RELAY_BIN=services/target/debug/relay node web/scripts/picture-e2e.mjs http://localhost:4173/
+
 # Update bar (src/update.ts): a newer build, then pages the relay, the api or
 # version.json turn away; no services needed. Optional screenshot folder.
 cd web && node scripts/update-e2e.mjs http://localhost:4173/

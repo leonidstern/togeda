@@ -17,6 +17,7 @@ Mac and Windows.
 7. [Working together](07-working-together.md): comments, versions, project files, Session app jams
 8. [Export](08-export.md): stems, a mix, or a project for another DAW
 9. [Keyboard shortcuts](09-shortcuts.md)
+10. [Working to picture](10-picture.md): a video on a picture track, timecode, cut marks, Spot
 
 Shortcuts are written for Mac. On Windows, read **Ctrl** for **Cmd** and
 **Alt** for **Option**.

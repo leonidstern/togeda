@@ -80,7 +80,7 @@ export class PictureTrack {
     this.el.className = "block w-full h-full object-contain bg-black";
     const saved = this.load<{ mode?: PictureMode; box?: WindowBox; offset?: number }>("daw.picture", {});
     this.mode = saved.mode && saved.mode !== "popout" ? saved.mode : "float";
-    this.box = saved.box ?? { x: -1, y: -1, w: 400 };
+    this.box = saved.box ?? { x: -1, y: -1, w: 560 };
     this.offset = this.load<number>(`daw.pictureOffset.${project}`, 0);
   }
 

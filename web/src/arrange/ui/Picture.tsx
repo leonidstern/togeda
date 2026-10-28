@@ -92,7 +92,7 @@ export function PictureWindow() {
   useEffect(() => { if (!shown) return; const f = () => setBox((b) => ({ ...b })); addEventListener("resize", f); return () => removeEventListener("resize", f); }, [shown]);
   if (!shown || !v) return null;
   const aspect = v.w && v.h ? v.w / v.h : 16 / 9;
-  const w = Math.max(200, Math.min(box.w, innerWidth - 32)), h = w / aspect + 26;
+  const w = Math.max(200, Math.min(box.w, innerWidth - 32)), h = w / aspect + (w < 560 ? 52 : 26); // the title bar wraps to two lines when narrow
   const x = box.x < 0 ? innerWidth - w - 24 : Math.max(0, Math.min(box.x, innerWidth - w));
   const y = box.y < 0 ? 140 : Math.max(0, Math.min(box.y, innerHeight - h));
   const drag = (e: React.PointerEvent, resize: boolean) => {
@@ -111,7 +111,7 @@ export function PictureWindow() {
   return (
     <div id="picture-window" className="fixed z-30 bg-sheet rounded-[2px] shadow-[0_10px_30px_rgba(0,0,0,0.6),inset_0_0_0_1px_rgba(0,0,0,1)] flex flex-col"
       style={{ left: x, top: y, width: w }}>
-      <div className="h-[26px] flex-none flex items-center gap-2 px-2 text-[11px] cursor-grab active:cursor-grabbing" onPointerDown={(e) => drag(e, false)}>
+      <div className="min-h-[26px] flex-none flex flex-wrap items-center gap-x-2 gap-y-1 px-2 py-[3px] text-[11px] cursor-grab active:cursor-grabbing" onPointerDown={(e) => drag(e, false)}>
         <span className="font-medium">Picture</span>
         <SyncChip />
         <span className="flex-1" />
@@ -139,7 +139,7 @@ export function PictureDock() {
   const aspect = v.w && v.h ? v.w / v.h : 16 / 9;
   return (
     <div id="picture-dock" className="flex-none flex flex-col border-l border-line bg-black min-h-0" style={{ aspectRatio: `${aspect} / 1`, maxWidth: "45%" }}>
-      <div className="h-bar flex-none flex items-center gap-2 px-2 bg-head border-b border-line text-[11px]">
+      <div className="min-h-bar flex-none flex flex-wrap items-center gap-x-2 gap-y-1 px-2 py-[3px] bg-head border-b border-line text-[11px]">
         <span className="font-medium">Picture</span>
         <SyncChip />
         <span className="flex-1" />

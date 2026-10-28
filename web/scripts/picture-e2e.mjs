@@ -19,7 +19,7 @@ import { chromium } from "playwright";
 const APP = process.argv[2];
 const SHOTS = process.argv[3];
 if (!APP || !process.env.RELAY_BIN) throw new Error("usage: RELAY_BIN=... picture-e2e.mjs <app url> [shots dir]");
-const PORT = process.env.RELAY_PORT ?? "8093";
+const PORT = process.env.RELAY_PORT ?? "8100";
 const RELAY_URL = `ws://localhost:${PORT}/v1`;
 const VIDEO = fileURLToPath(new URL("./fixtures/picture.mp4", import.meta.url));
 // The same file under the project's name, and a different one.
@@ -106,6 +106,15 @@ if (SHOTS) {
   await anna.screenshot({ path: `${SHOTS}/picture-track.png` });
 }
 await anna.click("#stop");
+if (SHOTS) {
+  await anna.click("#picture-menu");
+  const menu = anna.locator("[role=menu]").first();
+  await menu.waitFor();
+  const r = await menu.boundingBox(), h = await anna.locator("[data-picture-row]").boundingBox();
+  const x = Math.max(0, h.x - 8), y = Math.max(0, h.y - 8);
+  await anna.screenshot({ path: `${SHOTS}/picture-menu.png`, clip: { x, y, width: Math.max(r.x + r.width, h.x + h.width) - x + 8, height: r.y + r.height - y + 8 } });
+  await anna.keyboard.press("Escape");
+}
 
 // Snapping: an edit near a cut lands on it.
 const cutTick = await secTick(cuts[0]);
@@ -120,6 +129,7 @@ await anna.evaluate((id) => { __arrange.st.selection = [id]; __arrange.picEdit.o
 await anna.waitForSelector("#spot-start");
 await anna.fill("#spot-start", "01:00:05:00");
 await anna.fill("#spot-sync", "00:00:00:12");
+if (SHOTS) await anna.locator("#spot").screenshot({ path: `${SHOTS}/spot.png` });
 await anna.click("#spot-ok");
 await sleep(300);
 const spotted = await anna.evaluate((id) => {
@@ -130,15 +140,17 @@ ok("Spot puts the sync point on the timecode", Math.abs(spotted - (120 - 12) / F
 
 // Go to Timecode (Cmd+J).
 await anna.keyboard.press("Control+j");
-await anna.waitForSelector("#ask input");
-await anna.fill("#ask input", "01:00:04:00");
-await anna.keyboard.press("Enter");
-await sleep(300);
+await anna.waitForSelector("#ask [name=answer]");
+await anna.fill("#ask [name=answer]", "01:00:04:00");
+await sleep(400); // the sheet ignores an answer in its first 300 ms
+await anna.click("#ask [data-ok]");
+await anna.waitForSelector("#ask", { state: "detached" });
 const at = await anna.evaluate(() => __arrange.model.ticksToFrames(__arrange.st.stopTick) / __arrange.model.rate());
 ok("Go to Timecode moves the playhead to that frame", Math.abs(at - 96 / FPS) < 0.002, `${at.toFixed(4)} s`);
 
 // Option+arrow: one frame.
 await anna.evaluate(() => { __arrange.st.selection = []; });
+await anna.mouse.move(700, 20);
 await anna.keyboard.press("Alt+ArrowRight");
 await sleep(100);
 const next = await anna.evaluate(() => __arrange.model.ticksToFrames(__arrange.st.stopTick) / __arrange.model.rate());
@@ -167,6 +179,7 @@ ok("an offset stays with that person", (await anna.evaluate(() => __arrange.pic.
 // Remove: gone for everyone; the file stays on each computer.
 await anna.evaluate(() => void __arrange.picEdit.remove());
 await anna.waitForSelector("#ask");
+await sleep(400);
 await anna.click("#ask [data-ok]");
 await ben.waitForFunction(() => !__arrange.model.video(), null, { timeout: 5000 }).catch(() => {});
 ok("Remove Picture Track removes it for everyone", await ben.evaluate(() => !__arrange.model.video() && __arrange.rows()[0]?.kind !== "picture"));
