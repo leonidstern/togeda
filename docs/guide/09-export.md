@@ -1,7 +1,12 @@
 # Export
 
+Export delivers what the next person in the chain needs: stems that line up
+from the same start, a mix for mastering, or a DAWproject file that opens in
+another DAW. Choose 48 or 44.1 kHz, 24-bit, 16-bit with dither or 32-bit
+float, and print plug-ins through Togeda Bridge or leave them out.
+
 **Export…** in the toolbar (**Cmd+Shift+E**) opens the Export window. The
-settings are on the left; on the right are the files you'll get, with their
+settings are on the left. On the right are the files you'll get, with their
 names, mono or stereo, and the plug-ins in each.
 
 ![Export](images/export.png)
@@ -10,11 +15,11 @@ names, mono or stereo, and the plug-ins in each.
 
 - **Stems**: one ZIP with a WAV per track, all from the same start and the
   same length, mono tracks as mono files, plus the reference mix and
-  `Session info.txt` (with your **Notes for the engineer**). **For Mixing** stems are pre-fader and pre-pan at unity
-  gain, for an engineer. **As Heard** stems are post-fader and add up to the
-  mix. Untick tracks you don't want, or use **All**, **None** or
-  **Selected Tracks** (the selected track and the tracks of the selected
-  clips).
+  `Session info.txt` (with your **Notes for the engineer**). **For Mixing**
+  stems are pre-fader and pre-pan at unity gain, for an engineer. **As
+  Heard** stems are post-fader and add up to the mix. Untick tracks you don't
+  want, or use **All**, **None** or **Selected Tracks** (the selected track
+  and the tracks of the selected clips).
 - **Mix**: one stereo WAV, for mastering. Togeda adds no limiter and no
   normalizing (a limiter on Main is printed like any plug-in), and dither
   only for 16-bit.
@@ -28,7 +33,7 @@ clip, the **Loop**, the **Selection** (a range, or from the first selected
 clip to the end of the last), or **Bars** you type in. The line under it says
 which bars and how long. The file names and `Session info.txt` say which bars.
 
-**Tail** (when plug-ins are printed): reverbs and delays ring on after the
+**Tail** (when plug-ins are printed): reverbs and delays ring out past the
 end. **Until Silent** (the default) keeps going until every printed plug-in
 has fallen silent, up to 10 seconds; **2 s** adds two seconds; **None** stops
 at the end. Every file gets the same tail, so they still line up. With
@@ -46,12 +51,12 @@ linear-phase filter, flat to 20 kHz and with no delay, so the files still line
 up. Loudness and peaks are measured on the files as saved, and
 `Session info.txt` says the rate, the bit depth and whether there is dither.
 
-**Copy**: tick **M4A of the mix** for a small AAC file (256 kbps) to listen to
-on a phone. A Mix export saves it next to the WAV (your browser may ask to
+**Copy**: tick **M4A of the mix** for a small AAC file (256 kbps) for
+listening on a phone. A Mix export saves it next to the WAV (your browser may ask to
 allow two downloads); stems put it in the ZIP as `00 Reference Mix.m4a`. The
 M4A needs a browser that makes AAC files: Safari 26 or later, and Chrome and
 Edge on Mac and Windows, can; Firefox can't. Where the browser can't, the box
-is greyed out and says so.
+is grayed out and says so.
 
 DAWproject keeps its audio at 48 kHz, in 24-bit or 32-bit float.
 
@@ -63,11 +68,11 @@ and the format. Type your own name to use that instead.
 ![Plug-ins: Printed or Left Out](images/export-plugins.png)
 
 - **Printed**: Togeda Bridge runs every plug-in offline, faster than real
-  time, and the files have them in. Each stem has its own track's plug-ins,
-  and a return's stem has the return's; only the reference mix and a Mix
-  export have Main's. Plug-in latency is taken out, so every file
+  time, and prints them into the files. Each stem has its own track's
+  plug-ins, and a return's stem has the return's; only the reference mix and
+  a Mix export have Main's. Plug-in latency is compensated, so every file
   still lines up from the same start. Printed needs Togeda Bridge connected
-  with the same plug-ins installed; without it the choice is greyed out and
+  with the same plug-ins installed; without it the choice is grayed out and
   the window says so.
 - **Left Out**: the files are dry, as if every plug-in were off.
 
