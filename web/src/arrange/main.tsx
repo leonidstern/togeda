@@ -227,7 +227,7 @@ let drag: null | {
 } | {
   kind: "loop"; tick0: number; moved: boolean; loop0: LocalState["loop"];
   at: number; move?: number; // where the press was (a click locates there); move: grabbed inside the loop, ticks from its start
-  held?: number; // a new loop: when the press began, as it only draws after LOOP_HOLD (a slip while clicking isn't a loop)
+  held?: number; // a new loop: when the press began, as it only draws after loopHold (a slip while clicking isn't a loop)
 } | {
   kind: "zoom"; x0: number; y0: number; tick: number; px0: number; scroll0: number; moved: boolean; // the bar numbers (Live)
 } | {
@@ -989,7 +989,7 @@ function recordSource(trackId: string): string | null {
 // or Taller/Shorter Tracks. A double-click on the line resets it.
 const TRACK_MIN_H = 36, TRACK_MAX_H = 200;
 /** How long a press on the play strip is held before dragging draws a new loop (Leo 2026-10-28: no loops from misclicks). */
-const LOOP_HOLD = 300;
+let loopHold = 300;
 const HEIGHTS_KEY = `daw.heights.${project}`;
 function setTrackHeight(id: string | null, h: number, commit: boolean) {
   const v = Math.round(Math.max(TRACK_MIN_H, Math.min(TRACK_MAX_H, h)));
@@ -1413,7 +1413,7 @@ canvasEl.addEventListener("pointermove", (ev) => {
     if (drag.move !== undefined) {
       const L = drag.loop0, s = Math.max(0, snap(h.tick - drag.move));
       if (s !== L.s || drag.moved) { drag.moved = true; st.loop = { on: true, s, e: s + (L.e - L.s) }; applyLoop(); }
-    } else if (Math.abs(t - drag.tick0) > 0 && (drag.moved || drag.held === undefined || performance.now() - drag.held >= LOOP_HOLD)) {
+    } else if (Math.abs(t - drag.tick0) > 0 && (drag.moved || drag.held === undefined || performance.now() - drag.held >= loopHold)) {
       drag.moved = true;
       st.loop = { on: true, s: Math.min(t, drag.tick0), e: Math.max(t, drag.tick0) };
       applyLoop();
@@ -3493,6 +3493,8 @@ addEventListener("beforeunload", (e) => { if (sync.unacked() > 0) e.preventDefau
   /** Tests: runs a command by id, as its menu item would (a command without a key). */
   command: (id: string) => commands.find((c) => c.id === id)?.run(),
   rulerH: RULER_H,
+  /** Tests: the play strip's hold before a new loop draws (ms), so a slow runner's quick drag stays quick. */
+  loopHold: (ms: number) => { loopHold = ms; },
   /** Plug-in settings (base64) by hash, as this page has them. */
   fxState: (hash: string) => loadFxState(project, hash),
 };

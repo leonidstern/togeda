@@ -143,8 +143,15 @@ await page.keyboard.press("Escape");
   const strip = async (tick) => { const q = await at(ids.Bass, tick, 0); return { x: q.x, y: (await page.evaluate(() => document.querySelector("#canvas").getBoundingClientRect().top + __arrange.rulerH)) - 4 }; };
   const loop0 = await page.evaluate(() => JSON.stringify(__arrange.st.loop));
   const a = await strip(S + 2 * bar), b = await strip(S + 3 * bar);
+  const putBack = () => page.evaluate((l) => { const o = JSON.parse(l); __arrange.act.setLoop(o.s, o.e); if (__arrange.st.loop.on !== o.on) __arrange.act.toggleLoop(); }, loop0);
+  // A drag takes over the 0.3 s hold on a slow CI runner, so the hold is made long for this one.
+  await page.evaluate(() => __arrange.loopHold(5000));
+  const t0 = Date.now();
   await drag(a, b);
-  ok("a quick drag in the play strip doesn't draw a loop", (await page.evaluate(() => JSON.stringify(__arrange.st.loop))) === loop0);
+  const quick = Date.now() - t0, loop1 = await page.evaluate(() => JSON.stringify(__arrange.st.loop));
+  await page.evaluate(() => __arrange.loopHold(300));
+  ok("a quick drag in the play strip doesn't draw a loop", loop1 === loop0 && quick < 5000, `${quick} ms, ${loop1}`);
+  await putBack();
   await page.click("#stop");
   await page.mouse.move(a.x, a.y);
   await page.mouse.down();
@@ -153,7 +160,7 @@ await page.keyboard.press("Escape");
   await page.mouse.up();
   const L = await page.evaluate(() => __arrange.st.loop);
   ok("press, hold, then drag draws the loop", L.on && L.s === S + 2 * bar && L.e === S + 3 * bar, JSON.stringify(L));
-  await page.evaluate((l) => { const o = JSON.parse(l); __arrange.act.setLoop(o.s, o.e); if (__arrange.st.loop.on !== o.on) __arrange.act.toggleLoop(); }, loop0);
+  await putBack();
 }
 
 // 5a. Clip View, as Live's: dragging across the waveform selects time on the clip; only its bar numbers move the playhead.
