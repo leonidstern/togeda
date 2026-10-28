@@ -7,8 +7,18 @@ project window, updates, adding audio and sharing.
 
 ## Sign in
 
-Open **https://studio.togeda.app** and choose **Continue with Google**. Google
-is the only way to sign in.
+Togeda is in private beta. Open **https://studio.togeda.app**, enter your
+email and choose **Join the Waitlist**. We write to you when it's your turn.
+
+![The waitlist on studio.togeda.app](images/waitlist.png)
+
+If you already have access, choose **Sign In with Google** under **Already
+have access?**. Google is the only way to sign in. Someone who invites you to
+a project by email gives you access too.
+
+Signed in but not let in yet? You can still work in any project someone
+shares with you; you just can't make projects of your own until it's your
+turn.
 
 The first time, Togeda opens a project of your own called **Demo Song**, with
 a short song already in it. Press Space to play it. After that,
@@ -48,6 +58,7 @@ Me** and **Trash**.
   to resize it.
 - **Info bar** (bottom edge): what the thing under the pointer does, and
   whether your changes are saved. Press **?** to hide or show it.
+  **Leave a Review** is there too: see below.
 
 Messages appear at the bottom of the window. An error message stays until
 you choose **OK**. Undo and Redo name what they changed, such as "Undo: Bass
@@ -55,6 +66,15 @@ moved".
 
 Togeda remembers where you were: a reload brings back the same view, zoom and
 scroll.
+
+### Leave a review
+
+While Togeda is in beta, **Leave a Review** at the right of the info bar
+tells us what works and what doesn't. Pick 1 to 5 stars, write a few words
+(either one is enough) and choose **Send**. Your name and email go with it,
+so we can write back.
+
+![Leave a Review](images/review.png)
 
 ## When Togeda updates
 
@@ -110,6 +130,7 @@ their cursor.
 
 - Owners and editors can invite. Togeda sends no email: an invited person
   joins when they sign in with that address, so send them the project link.
+  Your invite also lets them past the waitlist.
 - A view link needs no account to listen. With a comment or edit link,
   people sign in, then land in the project.
 - The owner changes roles, removes people and sets the link. **Reset Link**

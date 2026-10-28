@@ -75,6 +75,9 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          # Waitlist admins (services/api/src/waitlist.rs): comma-separated
+          # emails; change them with the repository variable ADMIN_EMAILS.
+          ADMIN_EMAILS: ${{ vars.ADMIN_EMAILS || 'stern@hey.com' }}
         run: |
           sha=${{ github.event.workflow_run.head_sha || github.sha }}
           # Railway rejects empty values, so a missing secret is skipped with a warning.
@@ -94,7 +97,8 @@ jobs:
           set_vars relay "${common[@]}" SERVICE=relay "SUPABASE_URL=$SUPABASE_URL" \
             "MEDIA_EDGE_URL=$MEDIA_URL" "MEDIA_TOKEN_SECRET=$MEDIA_TOKEN_SECRET"
           set_vars api "${common[@]}" SERVICE=api \
-            "SUPABASE_URL=$SUPABASE_URL" "MEDIA_EDGE_URL=$MEDIA_URL" "MEDIA_TOKEN_SECRET=$MEDIA_TOKEN_SECRET"
+            "SUPABASE_URL=$SUPABASE_URL" "MEDIA_EDGE_URL=$MEDIA_URL" "MEDIA_TOKEN_SECRET=$MEDIA_TOKEN_SECRET" \
+            "ADMIN_EMAILS=$ADMIN_EMAILS"
           # media-jobs reaches the bucket only through the edge's internal routes.
           set_vars media-jobs "${common[@]}" SERVICE=media-jobs \
             "MEDIA_EDGE_URL=$MEDIA_URL" "MEDIA_TOKEN_SECRET=$MEDIA_TOKEN_SECRET"

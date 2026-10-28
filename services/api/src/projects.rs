@@ -1,9 +1,12 @@
 //! Projects, people, share links and versions (collab-data.md sections 8
 //! and 10, CD-94; product-ux.md sections 2.1, 3 and 11).
 //!
-//! - `GET /v1/me`, `PATCH /v1/me {name}`: the signed-in user.
+//! - `GET /v1/me`, `PATCH /v1/me {name}`: the signed-in user, with
+//!   `allowed` (may make projects) and `admin` (waitlist.rs). Someone not
+//!   allowed yet joins the waitlist here.
 //! - `GET /v1/projects?filter=mine|shared|trash`: the home grid (PUX-10).
-//! - `POST /v1/projects {name}`: new project, caller is owner. The relay
+//! - `POST /v1/projects {name}`: new project, caller is owner, allowed
+//!   people only (403 `waitlist`). The relay
 //!   writes the genesis when the project first opens (CD-15).
 //! - `GET /v1/projects/{id}`: name, my role, people, invites and the link.
 //! - `PATCH /v1/projects/{id} {name?, trashed?}`: rename (editors), trash
@@ -33,7 +36,7 @@ use sqlx::PgPool;
 use common::auth::{is_uuid, link_hash, Role};
 
 use crate::blobs::ApiError;
-use crate::AppState;
+use crate::{waitlist, AppState};
 
 type Result<T> = std::result::Result<T, ApiError>;
 
@@ -156,7 +159,13 @@ pub async fn me(State(state): State<AppState>, headers: HeaderMap) -> Result<Jso
     .bind(&id)
     .fetch_one(state.db()?)
     .await?;
-    Ok(Json(json!({ "id": id, "email": email, "name": name })))
+    let (allowed, admin) = waitlist::standing(&state, &id).await?;
+    if !allowed {
+        waitlist::join_on_sign_in(&state, &id).await?;
+    }
+    Ok(Json(
+        json!({ "id": id, "email": email, "name": name, "allowed": allowed, "admin": admin }),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -259,6 +268,9 @@ pub async fn create(
     Json(req): Json<NewProject>,
 ) -> Result<Json<Value>> {
     let id = user(&state, &headers).await?;
+    if !waitlist::standing(&state, &id).await?.0 {
+        return Err(forbidden("waitlist"));
+    }
     let name = match req.name.trim() {
         "" => "Untitled project",
         n => n,
@@ -437,6 +449,9 @@ pub async fn add_member(
     let email = req.email.trim().to_lowercase();
     if email.len() > 254 || !email.contains('@') || email.contains(char::is_whitespace) {
         return Err(bad("bad email"));
+    }
+    if let Some(me) = &me {
+        waitlist::let_in_invited(&state, me, &email).await?;
     }
     let db = state.db()?;
     let known: Option<String> = sqlx::query_scalar(

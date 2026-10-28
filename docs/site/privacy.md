@@ -22,6 +22,17 @@ You sign in with Google. We receive your email address, your name and an
 account ID from Google, through our sign-in provider Supabase. We never see
 your Google password.
 
+### The waitlist
+
+When you join the waitlist we keep your email address and when you joined,
+only to let you in later. Signing in before you are let in puts your Google
+email address on the waitlist too.
+
+### Reviews
+
+When you choose **Leave a Review** we keep your stars and words with your
+account and the project you were in, to improve Togeda.
+
 ### Your projects
 
 Everything you make in a project is stored so that it can be shared and
@@ -104,6 +115,9 @@ device's IP address.
 - **Version history**: automatic versions older than 30 days are thinned to
   one per day; named versions stay with the project.
 - **Invites**: expire after 14 days.
+- **Waitlist**: until you are let in and for as long as you have access, or
+  until you ask us to remove you.
+- **Reviews**: until you ask us to delete them, or with your account.
 - **Server logs**: only as long as needed for security and troubleshooting.
 
 ## Your rights
