@@ -230,6 +230,8 @@ let size = { w: 800, h: 400 };
 let rows: Row[] = [];
 let scene: Scene;
 let fileGhost: { row: number; s: number; e: number } | null = null;
+/** Live's insert marker: where a click on the tracks landed, as a thin line on that row (Leo 2026-10-28). */
+let mark: { tick: number; row: string } | null = null;
 let drag: null | {
   kind: "clips"; mode: "move" | "left" | "right"; x0: number; y0: number; row0: number; tick0: number; copy: boolean;
   orig: Map<string, Span>; preview: Map<string, Span>; moved: boolean; primary: string;
@@ -849,6 +851,7 @@ function frame() {
     if (performance.now() - lastPresencePlay > 200) { lastPresencePlay = performance.now(); sync.setPresence({ play: Math.round(ph) }); }
   }
   if (st.view !== "session") canvas.draw(scene, view()); // hidden behind the Session View (test rerun P1)
+  placeMark();
   if (st.view !== "session" && overviewOn && !REVIEW) overview.draw(overviewData(ph));
   if (!REVIEW) sendView();
   collab?.frame(view());
@@ -859,6 +862,20 @@ function frame() {
   $("#header-rows").style.transform = `translateY(${-st.scrollY}px)`;
   if (playing || drag) invalidate(false);
   else if (metersActive && !meterLoop) { meterLoop = true; requestAnimationFrame(meterFrame); }
+}
+
+/** The insert line is a DOM line over the canvas, so its soft pulse costs no canvas redraws. */
+function placeMark() {
+  const el = $("#insert-mark");
+  const r = mark && st.view !== "session" ? rows.find((x) => x.key === mark!.row) : null;
+  const x = r ? Math.round((mark!.tick - st.scrollTick) * st.pxPerTick) : -1;
+  const top = r ? Math.max(RULER_H, RULER_H + r.y - st.scrollY) : 0, bottom = r ? Math.min(size.h, RULER_H + r.y + r.h - 1 - st.scrollY) : 0;
+  const show = !!r && x >= 0 && x < size.w && bottom > top;
+  el.hidden = !show;
+  // On a lit clip (light blue) the line is dark, as the grid lines there are.
+  const ri = r ? rows.indexOf(r) : -1;
+  el.classList.toggle("lit", show && scene.clips.some((c) => c.row === ri && c.sel && mark!.tick >= c.s && mark!.tick < c.e));
+  if (show) { el.style.transform = `translate(${x}px, ${top}px)`; el.style.height = `${bottom - top}px`; }
 }
 
 /** The picture follows what is heard: the engine's position less the output latency. */
@@ -1456,6 +1473,7 @@ canvasEl.addEventListener("pointerdown", (ev) => {
   }
   st.fx = false; // as in Live: a clip shows the Clip View
   st.range = null;
+  mark = null;
   sync.setPresence({ sel: st.selection });
   invalidate();
   if (h.part === "select") {
@@ -1700,6 +1718,7 @@ function rangeDrag(d: Extract<NonNullable<typeof drag>, { kind: "range" }>, x: n
   const tracks = tracksBetween(d.row0 < 0 ? ri : d.row0, ri);
   const s = Math.max(0, snap(Math.min(d.tick0, tick), d.free)), e = snap(Math.max(d.tick0, tick), d.free);
   st.range = e > s && tracks.length ? { s, e, tracks } : null;
+  mark = null;
   st.selection = st.range ? rangeClips(st.range).map((c) => c.id) : [];
   if (st.selection.length) st.fxSel = [];
   sync.setPresence({ sel: st.selection });
@@ -1742,7 +1761,9 @@ canvasEl.addEventListener("pointerup", () => {
   }
   if (d.kind === "range") {
     // A click on the tracks leaves the playhead where it is (Leo 2026-10-28): only the bar numbers, the
-    // play strip and the picture's filmstrip move it.
+    // play strip and the picture's filmstrip move it. It leaves Live's insert line there instead.
+    const r = rows[d.row0];
+    if (!d.moved && r && (r.kind === "track" || r.kind === "lane")) { mark = { tick: Math.max(0, snap(d.tick0, d.free)), row: r.key }; invalidate(false); }
     return;
   }
   if (d.kind === "zoom") {
@@ -2065,6 +2086,7 @@ const SECTION_NAMES = ["Intro", "Verse", "Chorus", "Bridge", "Outro"];
 const clipIds = () => st.selection.filter((s) => !s.includes("@"));
 const selectedClips = () => { const ids = new Set(clipIds()); return model.clips().filter((c) => ids.has(c.id)); };
 function select(keys: string[], range: LocalState["range"] = null) {
+  mark = null;
   st.selection = keys;
   st.range = range;
   if (keys.length) st.fxSel = []; // one selection at a time: Delete acts on what was picked last

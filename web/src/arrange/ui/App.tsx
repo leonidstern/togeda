@@ -42,6 +42,7 @@ export function App({ ctx, project }: { ctx: Ctx; project: string }) {
             <Headers />
             <div id="timeline" className="flex-1 min-w-0 relative overflow-hidden">
               <canvas id="canvas" className="block absolute left-0 top-0 touch-none" />
+              <div id="insert-mark" hidden className="absolute left-0 top-0 w-px bg-cv-insert [&.lit]:bg-ink pointer-events-none animate-[micro-pulse_1.2s_ease-in-out_infinite] motion-reduce:animate-none" />
               <InlineEdit />
               <Pins />
               <Loading />

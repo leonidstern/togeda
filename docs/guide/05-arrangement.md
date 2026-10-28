@@ -50,7 +50,10 @@ it covers on each track, clips and empty space alike, with the grid showing
 through.
 
 Only these rows (and a picture track's filmstrip) move the playhead: a click
-on the tracks selects, it doesn't move the playhead.
+on the tracks selects, it doesn't move the playhead. Instead it leaves a thin
+cyan line on that track, on the grid (hold **Shift** to place it freely),
+that slowly fades in and out so you can find it. Over a selected clip the
+line is dark. Selecting time, picking a clip or pressing **Esc** clears it.
 
 Tempo, time signature, loop start and loop length are fields in the toolbar:
 drag them up or down, turn the scroll wheel over them, or click to type.

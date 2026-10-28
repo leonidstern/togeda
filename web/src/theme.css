@@ -91,6 +91,7 @@
   --color-cv-ruler-text: #d1d1d6;
   /* Selected time and clips, Live's light blue (Leo 2026-10-28) */
   --color-cv-sel-time: #a3d2e5;
+  --color-cv-insert: #5cc8ee;
 
   /* Presence colours by the relay's colour index (CD-48) */
   --color-person-0: #0a84ff;
@@ -177,3 +178,5 @@
 }
 
 @keyframes rec-blink { 50% { opacity: 0.35; } }
+/* The insert line in the grid (Live's insert marker), breathing softly instead of blinking. */
+@keyframes micro-pulse { 50% { opacity: 0.55; } }
