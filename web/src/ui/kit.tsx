@@ -141,6 +141,16 @@ export function Tip({ text, children }: { text: string; children: ReactElement }
 export const MenuCheck = ({ on, small }: { on?: boolean; small?: boolean }) =>
   <span className={cx(small ? "w-2.5 [&_svg]:size-2.5" : "w-4", "flex-none inline-flex")} aria-hidden="true">{on && <Icon name="check" />}</span>;
 
+/**
+ * A name that may wrap onto a second line breaks where a word would: between
+ * camel-case parts and after - _ . / (AUMatrix|Reverb, Pro-|Q 4), and only
+ * mid-word when one part alone is wider than the line (Leo 2026-10-28).
+ */
+export function nameBreaks(name: string): ReactNode {
+  const parts = name.split(/(?<=[a-z\d])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z]{2})|(?<=[-_./])(?=\S)/);
+  return parts.length < 2 ? name : parts.flatMap((p, i) => (i ? [<wbr key={i} />, p] : [p]));
+}
+
 /** A menu's panel and its rows, as in the right-click menus (ContextMenu.tsx). */
 /** Anything that pops up over the page: menus, pop-overs, the Picture window, toasts. */
 export const popPanel = "rounded-2 bg-panel text-text outline-none shadow-pop";

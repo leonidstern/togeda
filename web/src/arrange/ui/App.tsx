@@ -30,12 +30,12 @@ export function App({ ctx, project }: { ctx: Ctx; project: string }) {
       <Toolbar />
       <UpdateBar />
       <CollabBanner />
-      <div id="middle" className="flex-1 min-h-0 flex">
+      <div id="middle" className="flex-1 min-h-0 flex relative">
         {!REVIEW && <Browser />}
         <main id="arrangement" className="flex-1 min-w-0 flex flex-col relative bg-lane">
           {/* The song overview (arrange/overview.ts), over the timeline only; View > Overview hides it. */}
           <div id="overview-row" className="h-[38px] flex-none flex border-b border-line">
-            <div className="w-[260px] flex-none bg-panel border-r border-line" />
+            <div className="w-[260px] max-[699px]:w-[132px] flex-none bg-panel border-r border-line" />
             <canvas id="overview" aria-label="Song overview" className="flex-1 min-w-0 block h-[38px] touch-none" />
           </div>
           <div className="flex-1 min-h-0 flex relative">

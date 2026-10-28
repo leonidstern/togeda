@@ -1841,7 +1841,17 @@ export class Model {
   }
   setVideoGuide(track: string) {
     const v = this.video();
-    if (v) { this.meta.set("videoGuide", { id: v.id, track }); this.doc.commit(); }
+    if (!v) return;
+    // An earlier cut's guide audio stays on that picture: its clips count as spotted from now on (setTempo).
+    const was = this.pictureGuide();
+    if (was && was !== track) for (const c of this.clips()) if (c.span.t === was) this.clip(c.id)?.set("spot", true);
+    this.meta.set("videoGuide", { id: v.id, track });
+    this.doc.commit();
+  }
+  /** The track with a video's own sound, of this cut or an earlier one, while it is still in the song. */
+  private pictureGuide(): string | null {
+    const g = peer.or(peer.videoGuide, this.meta.get("videoGuide"), null);
+    return this.video() && g && this.tracks().some((t) => t.id === g.track) ? g.track : null;
   }
   setVideoRate(r: Rate) { this.meta.set("videoRate", [r.fps, r.df]); this.doc.commit(); }
   setVideoAt(seconds: number) { this.meta.set("videoAt", Math.max(0, seconds)); this.doc.commit(); }
@@ -1860,17 +1870,19 @@ export class Model {
   }
   /**
    * The tempo. Clips stay on their bars, except, with a picture, the guide
-   * track's and the ones spotted to it: those keep their time, as the picture
-   * does (it is placed in seconds), so a tempo change can't slide the sound
-   * off the picture. One commit, so one undo puts both back.
+   * track's (of any cut) and the ones spotted to it, and the markers: those
+   * keep their time, as the picture does (it is placed in seconds), so a
+   * tempo change can't slide the sound or the cue points off the picture.
+   * One commit, so one undo puts it all back.
    */
   setTempo(bpm: number) {
     const was = this.bpm(), next = Math.min(999, Math.max(20, bpm));
     if (this.video() && next !== was) {
-      const guide = this.videoGuide();
+      const guide = this.pictureGuide(), at = (tick: number) => Math.ceil((tick * next) / was - 1e-6); // never before the frame it was on
       for (const c of this.clips()) {
-        if (c.spot || (guide && c.span.t === guide)) this.clip(c.id)?.set("span", { ...c.span, s: Math.ceil((c.span.s * next) / was - 1e-6) }); // never before the frame it was on
+        if (c.spot || (guide && c.span.t === guide)) this.clip(c.id)?.set("span", { ...c.span, s: at(c.span.s) });
       }
+      for (const m of this.markers()) this.moveMarker(m, at(m.tick));
     }
     this.meta.set("bpm", next);
     this.doc.commit();

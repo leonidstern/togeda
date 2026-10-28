@@ -1,0 +1,188 @@
+# Togeda: notes for Claude
+
+Togeda is a collaborative DAW in the browser (studio.togeda.app). Owner and
+only decision maker: Leo (GitHub `LeonidStern`). This file holds the context
+that is not obvious from the code: product names, Leo's rules, and the
+decisions already made, so nobody asks him again. Read it before any work.
+README.md and docs/dev/ explain the code; this file explains the choices.
+
+Keep this file current: when Leo makes a decision that later work must
+follow, add one line here in the same PR.
+
+## Names and wording
+
+- **Togeda** = this browser DAW, plus **Togeda Bridge** (the plug-in host app)
+  and the domain togeda.app. Not "Togeda Studio", not "the DAW" in UI text.
+- **Session** = the separate jam app (VST3 plug-in, iPhone/iPad AUv3, repo
+  LeonidStern/o11-session). Never rename Session to Togeda. App Store name
+  "Session: Jam Online".
+- The main output is **Main** in all UI text (as in Live 12), never "Master".
+  Code identifiers (`master`, `masterTrack`, track id "master", DAWproject
+  role) stay as they are.
+- **US spelling** everywhere: Color, Quantize, center, canceled.
+- Mac notation in docs and UI: Cmd, Option (not Alt), Shift, Control.
+- Pro Tools wording first when naming editing features (Render with
+  Plug-in…, Clip FX, Delete Time, Commit Track), Live wording for Session
+  View and racks.
+- The repo is GitHub `LeonidStern/togeda` (renamed from `browser-daw`; the
+  old name redirects).
+
+## How Leo works (workflow rules)
+
+- **Merge only on Leo's word.** Open the PR, show the result, and wait for him
+  to say "merge". Never auto-merge. When he says merge, don't hold it for CI;
+  watch main afterwards and fix any red fast.
+- **Research first for terse or new asks.** For a new feature, integration or
+  a short/ambiguous request, write up options with a recommendation (and
+  mockups for UI), then wait for his go before writing code.
+- **Docs move with the UI.** Every PR that adds, removes or changes something
+  a user sees also updates `docs/guide/*.md` and re-shoots the affected
+  `docs/guide/images/*.png` in the same PR (`web/scripts/guide-shots.mjs` on
+  the local stack, see docs/dev/setup.md). Removed features come out of the
+  guide. The guide is public at togeda.app/docs and deploys from main.
+- **UI and screenshot tests are local only** (align-check, menus-e2e and
+  similar). Don't add GitHub Actions jobs for them. Actions minutes are
+  limited: avoid pushes that start CI nobody needs.
+- **Show, don't describe.** Leo often reads on his phone: give results as
+  screenshots or a short page, not long text. Lead with the result.
+- He picks among options quickly ("1-3", "b", "all recs"). Read his short
+  answers literally and say how you read them.
+- **Don't re-raise parked or dropped ideas** (list below) unless he does.
+- Shortcuts: Pro Tools first, Live where Pro Tools has none or the browser
+  keeps the key. Every new key goes through `web/scripts/keys-test.mjs`
+  (checks all key sets) and is added to `web/src/arrange/ui/Shortcuts.tsx` and
+  `docs/guide/11-shortcuts.md` together.
+- Test personas are long-time Pro Tools and Logic users: critique a feature
+  against what they expect there.
+- Permissive licences only (MIT, BSD, zlib, Apache, MIT-0). GPL/AGPL/LGPL code
+  (openDAW, LibAAF, LAME, Rubber Band, SonoBus) is reading material only,
+  never copied or linked. Never copy vendor plug-in GUIs or logos.
+
+## UI rules (Leo's taste)
+
+- **No hover-only information.** Visible full-text labels; no truncation with
+  "…" plus a tooltip where space allows (wrap to two lines instead, breaking
+  between words). Tooltips may exist as extras, nothing may depend on them.
+  The info bar at the bottom explains what is under the pointer.
+- **No native browser controls**: no `<select>`, visible checkbox/radio
+  inputs, `<progress>`, resizable `<textarea>` or browser right-click menu.
+  Use the kit in `web/src/ui/kit.tsx` (Select, Checkbox, Radio, Push, Tool,
+  Seg, menus) built on React Aria. Text fields keep the browser's own
+  copy/paste menu. Hidden file inputs behind our buttons are fine.
+- **Square and compact, like Ableton Live**: corner radius 1 px (dense small
+  parts) or 2 px (controls, menus, sheets, cards, clips); round only avatars,
+  dots and radios. Tight gaps, compact controls, control heights from the
+  tokens in `web/src/theme.css`.
+- **Font weights Regular (400) to Medium (500) only.** Never semibold/bold
+  or CSS weight 600+.
+- Icons are 1 px line drawings (`svg.icon.stroke`).
+- **Colors**: dark theme, Apple-style greys and accent (#0a84ff = selected/on;
+  blue means on or selected, nothing else). Track colors are Leo's palette
+  (#f18701 #7678ed #f7b801 #3d348b #f35b04 + 7 matching, in theme.css).
+  Leo rejected Apple system colors for tracks: don't propose them again.
+  All colors are tokens in theme.css (palette.ts reads the same CSS vars).
+- Drop marks are 1 px of the accent color. Fade handles are Live-size, lime
+  #8cff5a. Selected time is light blue with the grid through it. Hover is a
+  very subtle brightness change. Scrollbars 4 px, square.
+- Pop-ups are at least as wide as their button, same font size.
+- The Slab mark (the Bridge icon) is also the Togeda favicon and logo.
+- Zoom speed 1.28x per wheel notch, 1.5x for keys: don't slow it.
+
+## Product decisions already made
+
+- Sign-in is **Google only**. New sign-ups land on a **waitlist**; only
+  admins (repo variable `ADMIN_EMAILS`) and let-in people may create
+  projects; others are guests in projects shared with them. Admin page:
+  `/waitlist` (no link in the app). No email is sent anywhere yet (no mail
+  service chosen; Leo said "not now").
+- No projects page: `/` opens the last project, a first sign-in gets its own
+  "Demo Song". Projects are managed in the left browser panel.
+- New projects start with one empty "Audio 1" track and **no default
+  returns** (up to 4 returns, added by users).
+- **Session View (Tab) is the mixer.** There is no separate Mixer panel and
+  no Alt+M. Clip launches are personal (each person hears their own).
+- **Recording is hidden** behind `?record=1` (`web/src/arrange/features.ts`
+  RECORDING); the code stays. Don't re-add recording UI unless Leo asks.
+- **No MIDI tracks/instruments** (parked). MIDI *controllers* work through
+  Togeda Bridge (not Web MIDI); mappings are private per user.
+- **No master limiter** and nothing applied to stems or mix by default.
+  Exports: 24-bit/16-bit dithered/32-bit float WAV, 48 or 44.1 kHz, M4A AAC
+  256k of the mix, Tail Until Silent by default, DAWproject, plug-ins printed
+  via Bridge. No MP3 (LGPL encoders).
+- Takes: comping like Pro Tools playlists (copy any range to Main, Shift+
+  Option+Up); take lanes hidden by default.
+- Clip mouse zones like Live: the clip's name bar moves it, the rest selects
+  time. Clicking a track never moves the playhead (only bar numbers, the play
+  strip and the filmstrip do).
+- Version History shows name and time only, no per-edit summaries.
+- Update bar: "New version is ready" + Reload, never auto-reload. Bump
+  PROTOCOL in both `services/common/src/lib.rs` and `web/src/protocol.ts`
+  when old open pages can't work with new services.
+- Picture/video: the video file stays on each person's computer; a 720p Share
+  Copy is uploaded only when the owner chooses it from the track menu (never
+  prompted right after Add Video). Review links: reviewers only comment, no
+  approvals.
+- AAF: import first (own reader, pyaaf2 as reference), then export for Pro
+  Tools, then linked media. No OMF.
+- Plug-ins: Togeda Bridge only *runs* plug-ins (AU via Apple APIs, VST3 on
+  Steinberg's MIT SDK, CLAP; no JUCE). Search, chains, racks, params and UI
+  live in the browser. **Pairing is the only trust step: no per-plug-in load
+  prompt.** Plug-in favorites are five Live-style colored collections.
+- Waveforms like Logic (outer peak + inner RMS); clips solid in track color
+  with a darker waveform.
+
+### Parked or dropped (don't raise again)
+
+Capture/BPM-detect-when-stopped (dropped), the Bridge playing the whole mix
+natively (parked), MIDI tracks and instruments (parked), the timeline
+playhead layer, meters on the Clip FX card, Apple track colors, the Mixer
+panel, edit summaries in History, FLAC for Clip FX renders.
+
+## Hosting and deploy
+
+- Web: Cloudflare Pages project `browser-daw-staging`, served at
+  studio.togeda.app. Docs site: Pages project `togeda-site` at
+  togeda.app (togeda.app/docs, togeda.app/privacy). Bridge downloads and
+  update feeds: Pages project `togeda-bridge` at bridge.togeda.app
+  (togeda-bridge.pages.dev must keep serving for old installs).
+- Services (relay, api, media-jobs): Railway project `daw-staging`.
+  Database and auth: Supabase (EU). Audio: Cloudflare R2, reached only through
+  the media edge Worker (`edge/media`); media-jobs has no R2 keys.
+- **main deploys automatically** (deploy-staging.yml after CI). There is one
+  environment; Leo tests on studio.togeda.app.
+- Dashboard steps (Cloudflare, Railway, Supabase, GitHub settings and
+  secrets) are Leo's: the repo has no credentials for them. Ask him and say
+  exactly where to click.
+- "Deploys have been paused temporarily" in Railway logs is a Railway-wide
+  pause: wait, don't change code.
+- Togeda Bridge: Mac build signed and notarized in CI, Sparkle auto-update;
+  Windows unsigned for now (SmartScreen "Run anyway"), own updater. A new DAW
+  domain must also be added to `kOrigins` in `bridge/src/core/Bridge.cpp`.
+- Chrome needs Local Network Access ("Apps on device") granted for the page
+  to reach Bridge on 127.0.0.1.
+
+## Engineering notes
+
+- Stack: C++20 engine to Wasm (Emscripten 4.0.10, AudioWorklet + Wasm
+  Workers), CanvasKit timeline drawn from TS, React + React Aria + Tailwind 4
+  for panels (timeline and engine stay outside React), Loro CRDT docs synced
+  through the Rust relay, Postgres schema `daw`, Zod 4 Mini only at trust
+  boundaries (DAWproject/AAF import, Bridge messages, API replies, peer
+  edits). Effect-TS is not used.
+- Every Bridge-to-page message needs a Zod schema in
+  `web/src/arrange/bridge/messages.ts` or the page drops it.
+- Never stretch or scan plug-ins on a real-time or main thread.
+- Never write a clip's `span` raw: use `model.setSpan` / `stored()` (Delete
+  Time counters).
+- Local stack: docs/dev/setup.md. Rebuild the engine Wasm after engine
+  changes on main (stale Wasm gives "_daw_* is not a function").
+- Force pushes are often blocked: after a squash merge, restart the branch
+  from origin/main and `git merge -s ours` the old branch tip before pushing.
+- Kill local services by PID; `pkill -f relay` can kill your own shell.
+
+## Specs
+
+`docs/specs/` holds the brief and original specs (2026-10-26): product-ux (`PUX-n`),
+engine-media (`ENG-n`), collab-data (`CD-n`), automation (`AUT-n`), jams
+(`JAM-n`). Requirement IDs in code comments point there. They predate many
+decisions above: where they disagree, this file and the code win.

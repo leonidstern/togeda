@@ -126,7 +126,8 @@ linking.
 editor's temp mix or production sound) on a new track at the top of the
 song, starting on the picture's first frame. It is an ordinary track: mute
 it, lower it or delete it when you no longer need it. **Spot Video…** moves
-it with the picture, and it stays on the picture when the tempo changes.
+it with the picture, and it stays on the picture when the tempo changes,
+also after you switch to a new cut.
 
 The sound comes from your linked file, so link your original first if you
 play a shared copy (copies have no sound). AAC, Opus and the uncompressed
@@ -185,15 +186,19 @@ Spot puts a clip on an exact frame, as in Pro Tools.
 
 1. Select a clip and press **Option+P** (or **Spot Clip to Timecode…**).
 2. Type the **Start** timecode, or press **Use Playhead**.
-3. Optionally type a **Sync point**: how far into the clip the moment is that
+3. Optionally set a **Sync point**: how far into the clip the moment is that
    should land on the start, such as a door's impact rather than the clip's
-   first sample.
+   first sample. Put the playhead on that moment in the clip and press the
+   sync point's **Use Playhead** to set it to the sample, or type frames with
+   hundredths (**00:00:00:12.40**) or milliseconds (**520 ms**).
 
 ![Spot](images/spot.png)
 
 A spotted clip stays on its frame when the tempo changes, as the picture
 does, while the rest of the song stays on its bars. So you can try another
-tempo for the score without moving the effects you spotted.
+tempo for the score without moving the effects you spotted. In a project
+with a picture, markers keep their time too, so cue points you put on hits
+stay on them.
 
 **Spot Video…** in the track's menu moves the picture instead: type where
 its first frame plays, as a bar (**9.1.1**) or a time (**0:16**).

@@ -350,7 +350,7 @@ export function Browser() {
 
   return (
     <aside id="browser" aria-label="Browser" hidden={!st.sidebar}
-      className={cx("relative flex-none bg-side border-r border-line flex flex-col min-h-0",
+      className={cx("relative flex-none bg-side border-r border-line flex flex-col min-h-0 max-[699px]:hidden",
         // Files from the desktop: a 1 px frame drawn over the search bar and rows, which would hide an inset shadow.
         dropping && "after:absolute after:inset-0 after:z-20 after:pointer-events-none after:shadow-[inset_0_0_0_1px_var(--color-accent)]")}
       style={{ width }}
