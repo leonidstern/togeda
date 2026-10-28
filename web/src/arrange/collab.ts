@@ -5,15 +5,20 @@
 //
 // - Toolbar: Share, Comments and History; a banner for signed-out visitors.
 // - Comments live in the separate comments doc on its own socket (CD-7).
-//   Press C (or the + in the panel), then click a clip or a spot. Pins sit
-//   on the ruler, with a dot on the track. Threads: replies, edit and
-//   delete own, resolve (commenters only their own; CD-90 on the relay).
+//   Press C (or the + in the panel), then click a clip or a spot, drag
+//   across a range, or choose Whole Song. Pins sit on the ruler, with a dot
+//   on the track. Threads: replies, 👍, @names, edit and delete own,
+//   resolve (commenters only their own; CD-90 on the relay). What I've read
+//   is kept by the api (comment-reads), for the unread dots; ?comment=<id>
+//   opens one thread. Filters by person and words; export as markers or CSV.
 // - History lists versions; Preview opens one read-only in place
 //   (?version=); Restore commits the difference as one undoable commit.
 
 import { isContainer, LoroDoc, LoroMap, LoroTree, type Container } from "loro-crdt/web";
-import { api, ApiError, devUser, projectUrl, signedIn, type ProjectInfo } from "../account";
-import { projectInfoReply, versionsReply } from "../replies";
+import { api, ApiError, devUser, linkToken, projectUrl, signedIn, type ProjectInfo } from "../account";
+import { commentReadsReply, projectInfoReply, versionsReply } from "../replies";
+import { commentsCsv, commentsMidi } from "./comment-export";
+import { download } from "./export";
 import * as peer from "./peer";
 import { openProject, type SyncClient } from "../sync/client";
 import { askConfirm, askText } from "../ui/ask";
@@ -22,13 +27,19 @@ import { onBeforeReload } from "../update";
 import type { Row, View } from "./canvas";
 import { Model } from "./model";
 import { keyLabel } from "./keys";
+import type { MediaPipeline } from "../media";
+import { sha256, spoken, type Take, type Voice } from "./voice";
 
-export type Anchor = { k: "clip"; clip: string; dt: number } | { k: "time"; s: number; e: number | null; track: string | null };
-export type Reply = { id: string; author: string; at: number; body: string; deleted: unknown };
+/** dl and e make a range; "song" is a comment on the whole song. */
+export type Anchor = { k: "clip"; clip: string; dt: number; dl?: number | null } | { k: "time"; s: number; e: number | null; track: string | null } | { k: "song" };
+export type Reply = { id: string; author: string; at: number; body: string; mentions: string[]; voice: Voice | null; deleted: unknown };
 export type Thread = {
   id: string; author: string; at: number; body: string; anchor: Anchor; resolved: { by: string; at: number } | null;
-  editedAt: number | null; deleted: unknown; replies: Reply[];
+  editedAt: number | null; deleted: unknown; replies: Reply[]; mentions: string[]; voice: Voice | null;
+  /** Comment or reply id to the people who liked it. */
+  likes: Record<string, string[]>;
 };
+export const LIKE = "👍";
 export type Version = { id: string; kind: "auto" | "named" | "restore"; name: string | null; note: string | null; summary: string; at: number; authors: string[] };
 type HitInfo = { tick: number; trackId: string | null; clipId: string | null } | null;
 export type Banner = { kind: "signin" | "noaccess" | "viewer" | "preview"; text: string };
@@ -47,11 +58,28 @@ export type CollabHooks = {
   rows: () => Row[];
   hit: (x: number, y: number) => HitInfo;
   reveal: (tick: number) => void;
+  /** Where a new comment from + Comment can go: the selection, the playhead. */
+  here: () => Here;
   fmtPos: (tick: number) => string;
+  /** Uploads voice notes and fetches them. */
+  media: MediaPipeline;
+  pauseSong: () => void;
   /** Panels re-render. */
   changed: () => void;
   toast: (text: string) => void;
 };
+
+export type Here = {
+  playhead: number;
+  /** A time range; its track when it covers one. */
+  range: { s: number; e: number; track: string | null } | null;
+  /** The one selected clip (no range). */
+  clip: { id: string; name: string; len: number } | null;
+  track: string | null;
+};
+
+/** A spot the New Comment box offers. */
+export type Spot = { id: "selection" | "playhead" | "song"; anchor: Anchor; label: string };
 
 export type Collab = Awaited<ReturnType<typeof mountCollab>>;
 
@@ -77,9 +105,24 @@ export async function mountCollab(h: CollabHooks) {
     signInOpen: false,
     commentMode: false,
     draft: null as Anchor | null,
+    /** The New Comment box at the panel's foot, with the spots it offers; `draft` is the one picked. */
+    newComment: null as Spot[] | null,
+    newSpot: "playhead" as Spot["id"],
+    /** A comment or reply with a voice note is uploading ("new" or the thread id). */
+    sending: null as string | null,
+    /** The voice note playing: "kind:thread:message", its position and length. */
+    playing: null as { key: string; t: number; s: number } | null,
+    /** Bumps while a voice note plays, so only its bar redraws. */
+    voiceSig: signal(),
     openThread: null as string | null,
     editing: null as string | null,
-    filter: "open" as "open" | "resolved" | "mine",
+    filter: "open" as "open" | "resolved" | "mine" | "new",
+    /** Only this person's threads ("" everyone), and only threads with these words. */
+    person: "",
+    search: "",
+    /** What I've read (comment-reads); nothing counts as new until it's loaded. */
+    reads: {} as Record<string, number>,
+    readsLoaded: false,
     versions: [] as Version[],
     namedOnly: false,
     view,
@@ -113,19 +156,39 @@ export async function mountCollab(h: CollabHooks) {
         if (!v || v.deleted) continue;
         const replies: Reply[] = Object.entries(v.replies ?? {}).flatMap(([rid, raw]) => {
           const r = peer.valid(peer.reply, raw, `reply ${rid}`);
-          return r && !r.deleted ? [{ ...r, id: rid, deleted: r.deleted }] : [];
+          return r && !r.deleted ? [{ ...r, id: rid, voice: r.voice ?? null, deleted: r.deleted }] : [];
         }).sort((a, b) => a.at - b.at);
-        out.push({ ...v, id, resolved: v.resolved ?? null, editedAt: v.editedAt ?? null, deleted: v.deleted, replies });
+        const likes: Record<string, string[]> = {};
+        for (const [k, e] of Object.entries(v.reactions ?? {})) {
+          const at = k.lastIndexOf("|");
+          if (e && at > 0) (likes[k.slice(0, at)] ??= []).push(k.slice(at + 1));
+        }
+        out.push({ ...v, id, voice: v.voice ?? null, resolved: v.resolved ?? null, editedAt: v.editedAt ?? null, deleted: v.deleted, replies, likes });
       }
-      return out.sort((a, b) => c.tickOf(a.anchor) - c.tickOf(b.anchor) || a.at - b.at);
+      // Whole-song comments first, then in timeline order.
+      return out.sort((a, b) => (a.anchor.k === "song" ? -1 : c.tickOf(a.anchor)) - (b.anchor.k === "song" ? -1 : c.tickOf(b.anchor)) || a.at - b.at);
     },
-    /** Clip anchors follow the clip; a deleted clip keeps its last span (CD-19). */
+    /** Clip anchors follow the clip; a deleted clip keeps its last span (CD-19). Whole song: bar 1. */
     tickOf(a: Anchor): number {
+      if (a.k === "song") return 0;
       if (a.k === "time") return a.s;
       const span = peer.or(peer.span, model.clip(a.clip)?.get("span"), undefined);
       return (span?.s ?? 0) + a.dt;
     },
+    /** A range's end, or null for a moment. */
+    endOf(a: Anchor): number | null {
+      if (a.k === "time") return a.e;
+      if (a.k === "clip") return a.dl ? c.tickOf(a) + a.dl : null;
+      return null;
+    },
+    /** "9.1.1", "9.1.1 to 11.1.1" or "Whole song". */
+    whereOf(a: Anchor): string {
+      if (a.k === "song") return "Whole song";
+      const e = c.endOf(a);
+      return e === null ? h.fmtPos(c.tickOf(a)) : `${h.fmtPos(c.tickOf(a))} to ${h.fmtPos(e)}`;
+    },
     trackOf(a: Anchor): string | null {
+      if (a.k === "song") return null;
       if (a.k === "time") return a.track;
       return peer.or(peer.span, model.clip(a.clip)?.get("span"), undefined)?.t ?? null;
     },
@@ -136,6 +199,36 @@ export async function mountCollab(h: CollabHooks) {
     },
     clipGone: (a: Anchor) => a.k === "clip" && (!model.clip(a.clip) || Boolean(model.clip(a.clip)!.get("deleted"))),
 
+    /** People in the project, for @names and the person filter. */
+    people(): { id: string; name: string }[] {
+      const seen = new Set<string>();
+      return (c.info?.people ?? []).filter((p) => p.name && !seen.has(p.id) && seen.add(p.id)).map((p) => ({ id: p.id, name: p.name }));
+    },
+    /** The threads the panel shows: its tab, person and words. Export uses the same list. */
+    visible(): Thread[] {
+      const me = c.myId();
+      const words = c.search.trim().toLowerCase();
+      return c.threads().filter((t) => {
+        const msgs = [t, ...t.replies];
+        const show = c.filter === "resolved" ? Boolean(t.resolved) : c.filter === "mine" ? msgs.some((m) => m.author === me || m.mentions.includes(me))
+          : c.filter === "new" ? c.newIn(t).length > 0 : !t.resolved;
+        if (!show) return false;
+        if (c.person && !msgs.some((m) => m.author === c.person)) return false;
+        return !words || msgs.some((m) => spoken(m.body, m.voice).toLowerCase().includes(words) || c.nameOf(m.author).toLowerCase().includes(words));
+      });
+    },
+
+    // ---------- Unread ----------
+    readAt: (id: string) => Math.max(c.reads[id] ?? 0, c.reads["*"] ?? 0),
+    /** Others' messages in a thread since I last opened it. */
+    newIn(t: Thread): (Thread | Reply)[] {
+      if (!c.readsLoaded) return [];
+      const seen = c.readAt(t.id), me = c.myId();
+      return [t, ...t.replies].filter((m) => m.author !== me && m.at > seen);
+    },
+    mentionsMe: (t: Thread) => c.newIn(t).some((m) => m.mentions.includes(c.myId())),
+    unreadCount: () => c.threads().filter((t) => c.newIn(t).length > 0).length,
+    markAllRead: () => markRead(["*"], c.threads()),
     togglePanel(p: "comments" | "history") {
       c.panel = c.panel === p ? null : p;
       if (c.panel === "history") void loadVersions();
@@ -145,10 +238,47 @@ export async function mountCollab(h: CollabHooks) {
     openShare() { c.shareOpen = true; h.changed(); },
     setShareOpen(open: boolean) { c.shareOpen = open; h.changed(); },
     setSignInOpen(open: boolean) { c.signInOpen = open; h.changed(); },
-    setFilter(f: "open" | "resolved" | "mine") { c.filter = f; h.changed(); },
+    setFilter(f: "open" | "resolved" | "mine" | "new") { c.filter = f; h.changed(); },
+    setPerson(id: string) { c.person = id; h.changed(); },
+    setSearch(text: string) { c.search = text; h.changed(); },
     setNamedOnly(on: boolean) { c.namedOnly = on; h.changed(); },
     setEditing(key: string | null) { c.editing = key; h.changed(); },
     cancelDraft() { c.draft = null; h.changed(); },
+    /** New Comment…: a box at the panel's foot that says where the comment goes (Leo 2026-10-28). */
+    openNewComment() {
+      if (!c.canComment()) return;
+      const here = h.here();
+      const on = (track: string | null) => c.trackName(track);
+      const spots: Spot[] = [];
+      if (here.range) {
+        const a: Anchor = { k: "time", s: here.range.s, e: here.range.e, track: here.range.track };
+        spots.push({ id: "selection", anchor: a, label: `Selection: ${c.whereOf(a)}${on(here.range.track)}` });
+      } else if (here.clip) {
+        const a: Anchor = { k: "clip", clip: here.clip.id, dt: 0, dl: here.clip.len };
+        spots.push({ id: "selection", anchor: a, label: `Clip: ${c.whereOf(a)}${on(c.trackOf(a))}` });
+      }
+      const p: Anchor = { k: "time", s: Math.max(0, Math.round(here.playhead)), e: null, track: here.track };
+      spots.push({ id: "playhead", anchor: p, label: `Playhead: ${c.whereOf(p)}${on(here.track)}` });
+      spots.push({ id: "song", anchor: { k: "song" }, label: "Whole Song" });
+      c.setCommentMode(false);
+      c.newComment = spots;
+      c.newSpot = spots[0].id;
+      // The pin shows on the timeline while you write.
+      c.draft = spots[0].anchor;
+      c.openThread = null;
+      c.filter = "open";
+      h.changed();
+    },
+    pickSpot(id: Spot["id"]) {
+      const s = c.newComment?.find((x) => x.id === id);
+      if (!s) return;
+      c.newSpot = id;
+      c.draft = s.anchor;
+      h.changed();
+    },
+    closeNewComment() { c.newComment = null; c.draft = null; h.changed(); },
+    /** From the box: place the comment on the timeline instead (C). */
+    pickOnTimeline() { c.newComment = null; c.draft = null; c.setCommentMode(true); },
     reloadInfo: () => void loadInfo(),
 
     setCommentMode(on: boolean) {
@@ -156,37 +286,86 @@ export async function mountCollab(h: CollabHooks) {
       h.canvasEl.style.cursor = c.commentMode ? "crosshair" : "";
       h.changed();
     },
-    /** Opens a pin's thread in the panel (PUX-131). */
+    /** Opens a pin's thread in the panel (PUX-131). Filters that would hide it are cleared. */
     showThread(id: string) {
       c.openThread = id;
-      c.filter = c.threads().find((t) => t.id === id)?.resolved ? "resolved" : "open";
+      const t = c.threads().find((x) => x.id === id);
+      c.filter = t?.resolved ? "resolved" : "open";
+      c.person = "";
+      c.search = "";
       c.panel = "comments";
+      if (t) markRead([id], [t]);
       h.changed();
     },
     /** Click on a thread card: open or close it; view and playhead go to the comment (PUX-133). */
     toggleThread(id: string) {
       c.openThread = c.openThread === id ? null : id;
       const t = c.threads().find((x) => x.id === c.openThread);
-      if (t) h.reveal(c.tickOf(t.anchor));
+      if (t && t.anchor.k !== "song") h.reveal(c.tickOf(t.anchor));
+      if (t) markRead([t.id], [t]);
       h.changed();
     },
-    post(body: string) {
-      if (!c.draft || !body.trim() || !comments || !cmap) return;
+    /** A comment on the whole song, with no time (from the hint while placing one). */
+    startSongComment() {
+      c.setCommentMode(false);
+      c.draft = { k: "song" };
+      c.openThread = null;
+      c.panel = "comments";
+      c.filter = "open";
+      h.changed();
+    },
+    /** Copies a link that opens the project at this comment. */
+    async copyLink(id: string) {
+      const link = linkToken(project);
+      const url = location.origin + projectUrl(project, { comment: id, ...(link ? { link } : {}) });
+      try {
+        await navigator.clipboard.writeText(url);
+        h.toast("Copied a link to this comment.");
+      } catch { h.toast("Couldn't copy the link. Your browser blocked the clipboard."); }
+    },
+    /** 👍 on a comment (mid = the thread id) or a reply, or takes it back. */
+    like(tid: string, mid: string) {
+      const m = thread(tid);
+      if (!m || !c.canComment()) return;
+      // A mergeable map: two people's first likes on an older thread land in the same one.
+      const map = m.ensureMergeableMap("reactions");
+      const key = `${mid}|${c.myId()}`;
+      map.set(key, map.get(key) ? null : LIKE);
+      comments!.doc.commit();
+    },
+    exportComments(kind: "midi" | "csv") {
+      const list = c.visible();
+      const name = (c.info?.name || "Project").replace(/[\\/:*?"<>|]+/g, " ").trim() || "Project";
+      if (kind === "midi") download(`${name} comments.mid`, commentsMidi(model, list, c));
+      else download(`${name} comments.csv`, commentsCsv(model, list, c));
+      h.toast(`Exported ${list.length === 1 ? "1 comment" : `${list.length} comments`}.`);
+    },
+    /** Posts at the draft's spot; a voice note uploads first. True once posted. */
+    async post(body: string, take: Take | null = null): Promise<boolean> {
+      if (!c.draft || (!body.trim() && !take) || !comments || !cmap || c.sending) return false;
+      const voice = take ? await sendVoice(take, "new") : null;
+      if (take && !voice) return false;
+      if (!c.draft || !cmap) return false;
       const id = newId();
+      const text = body.trim().slice(0, 4000);
       const m = cmap.setContainer(id, new LoroMap());
       m.set("author", c.myId());
       m.set("at", Date.now());
-      m.set("body", body.trim().slice(0, 4000));
-      m.set("mentions", []);
+      m.set("body", text);
+      m.set("mentions", mentionsIn(text));
       m.set("anchor", c.draft);
+      if (voice) m.set("voice", voice);
       m.set("resolved", null);
       m.set("editedAt", null);
       m.set("deleted", null);
       m.setContainer("replies", new LoroMap());
+      m.ensureMergeableMap("reactions");
       comments.doc.commit();
       c.openThread = id;
       c.draft = null;
+      c.newComment = null;
       h.changed();
+      return true;
     },
     resolve(id: string) {
       const m = thread(id);
@@ -194,13 +373,31 @@ export async function mountCollab(h: CollabHooks) {
       m.set("resolved", m.get("resolved") ? null : { by: c.myId(), at: Date.now() });
       comments!.doc.commit();
     },
-    reply(id: string, body: string) {
-      const m = thread(id);
-      if (!body.trim() || !m) return;
-      const replies = m.get("replies");
-      if (!(replies instanceof LoroMap)) return;
-      replies.set(newId(), { author: c.myId(), at: Date.now(), body: body.trim().slice(0, 4000), mentions: [], deleted: null });
+    /** True once the reply is in; a voice note uploads first. */
+    async reply(id: string, body: string, take: Take | null = null): Promise<boolean> {
+      if ((!body.trim() && !take) || !thread(id) || c.sending) return false;
+      const voice = take ? await sendVoice(take, id) : null;
+      if (take && !voice) return false;
+      const replies = thread(id)?.get("replies");
+      if (!(replies instanceof LoroMap)) return false;
+      const text = body.trim().slice(0, 4000);
+      replies.set(newId(), { author: c.myId(), at: Date.now(), body: text, mentions: mentionsIn(text), ...(voice ? { voice } : {}), deleted: null });
       comments!.doc.commit();
+      return true;
+    },
+    voiceOn: () => !player.paused,
+    /** Plays a voice note, or pauses it; the song stops first. */
+    async playVoice(key: string, v: Voice) {
+      if (c.playing?.key === key && !player.paused) { player.pause(); return; }
+      h.pauseSong();
+      const url = await voiceUrl(v);
+      if (!url) { h.toast("Couldn't load the voice note. Try again in a moment."); return; }
+      player.pause();
+      if (player.src !== url) player.src = url;
+      c.playing = { key, t: c.playing?.key === key ? player.currentTime : 0, s: v.s };
+      if (player.currentTime >= v.s - 0.05) player.currentTime = 0;
+      try { await player.play(); } catch { c.playing = null; }
+      h.changed();
     },
     /** key is kind:thread:message, kind c (the comment) or r (a reply). body null deletes. */
     async edit(key: string, body: string | null) {
@@ -211,12 +408,12 @@ export async function mountCollab(h: CollabHooks) {
       const text = (body ?? "").trim().slice(0, 4000);
       if (kind === "c") {
         if (body === null) m.set("deleted", { by: c.myId(), at: Date.now() });
-        else { m.set("body", text); m.set("editedAt", Date.now()); }
+        else { m.set("body", text); m.set("mentions", mentionsIn(text)); m.set("editedAt", Date.now()); }
       } else {
         const replies = m.get("replies");
         if (replies instanceof LoroMap) {
           const r = replies.get(id) as Record<string, unknown> | undefined;
-          if (r) replies.set(id, body === null ? { ...r, deleted: { by: c.myId(), at: Date.now() } } : { ...r, body: text });
+          if (r) replies.set(id, body === null ? { ...r, deleted: { by: c.myId(), at: Date.now() } } : { ...r, body: text, mentions: mentionsIn(text) });
         }
       }
       comments!.doc.commit();
@@ -234,9 +431,73 @@ export async function mountCollab(h: CollabHooks) {
     },
   };
 
+  // ---------- Voice notes (voice.ts) ----------
+
+  const player = new Audio();
+  const voiceUrls = new Map<string, Promise<string | null>>();
+  let tickTimer = 0;
+  player.onplay = () => {
+    clearInterval(tickTimer);
+    tickTimer = window.setInterval(() => { if (c.playing) { c.playing.t = player.currentTime; c.voiceSig.bump(); } }, 50);
+  };
+  player.onpause = player.onended = () => {
+    clearInterval(tickTimer);
+    if (c.playing) c.playing = player.ended ? null : { ...c.playing, t: player.currentTime };
+    c.voiceSig.bump();
+    h.changed();
+  };
+  /** The note's bytes as a local URL, fetched once. */
+  function voiceUrl(v: Voice): Promise<string | null> {
+    let p = voiceUrls.get(v.h);
+    if (!p) {
+      p = h.media.fetchBlob(v.h, () => {}, v.t).then((b) => (b ? URL.createObjectURL(b) : null)).catch(() => null);
+      voiceUrls.set(v.h, p);
+      void p.then((u) => { if (!u) voiceUrls.delete(v.h); });
+    }
+    return p;
+  }
+  /** Uploads a take; its comment is written only after the server has the file. */
+  async function sendVoice(take: Take, where: string): Promise<Voice | null> {
+    c.sending = where;
+    h.changed();
+    try {
+      const hash = await sha256(take.blob);
+      await h.media.uploadFile(take.blob, hash, "voice", () => {});
+      voiceUrls.set(hash, Promise.resolve(URL.createObjectURL(take.blob)));
+      return { h: hash, s: take.secs, t: take.type, w: take.wave };
+    } catch (e) {
+      h.toast(`Couldn't send the voice note: ${e instanceof Error ? e.message : String(e)}.`);
+      return null;
+    } finally {
+      c.sending = null;
+      h.changed();
+    }
+  }
+
   function thread(id: string): LoroMap | null {
     const m = cmap?.get(id);
     return m instanceof LoroMap ? m : null;
+  }
+
+  /** The people named as @Name in a text, by id (longest names first, so @Ana Silva isn't also @Ana). */
+  function mentionsIn(text: string): string[] {
+    const out: string[] = [];
+    let rest = text;
+    for (const p of [...c.people()].sort((a, b) => b.name.length - a.name.length)) {
+      const re = new RegExp(`(^|\\s)@${escapeRe(p.name)}(?![\\p{L}\\p{N}_])`, "iu");
+      if (re.test(rest)) { out.push(p.id); rest = rest.replace(new RegExp(re.source, "giu"), " "); }
+    }
+    return out;
+  }
+
+  /** Marks threads read up to their newest message (or now), here and on the api. */
+  function markRead(ids: string[], ts: Thread[]) {
+    if (!signed || !c.myId() || !c.readsLoaded) return;
+    if (ids[0] !== "*" && !ts.some((t) => c.newIn(t).length)) return;
+    const at = Math.max(Date.now(), ...ts.flatMap((t) => [t.at, ...t.replies.map((r) => r.at)]));
+    for (const id of ids) c.reads[id] = Math.max(c.reads[id] ?? 0, at);
+    h.changed();
+    api(`/v1/projects/${project}/comment-reads`, { method: "PUT", body: { threads: ids, at }, project }).catch((e) => console.warn(e));
   }
 
   // ---------- Project info, title, sign-in banner ----------
@@ -274,29 +535,75 @@ export async function mountCollab(h: CollabHooks) {
 
   comments = await openProject<{ colorIdx: number }>({ project, relayUrl: h.relayUrl, devUser: devUser(), doc: "comments" }, {});
   cmap = comments.doc.getMap("comments");
-  comments.onChange(() => h.changed());
+  comments.onChange(() => {
+    // A reply arriving in the thread I have open is read already.
+    const t = c.panel === "comments" && c.openThread && document.visibilityState === "visible" ? c.threads().find((x) => x.id === c.openThread) : undefined;
+    if (t) markRead([t.id], [t]);
+    h.changed();
+  });
   onBeforeReload(() => comments!.flush());
   comments.connect();
+  if (signed) {
+    api(`/v1/projects/${project}/comment-reads`, { project, schema: commentReadsReply })
+      .then((r) => { c.reads = r.reads; c.readsLoaded = true; h.changed(); })
+      .catch((e) => console.warn(e));
+  }
+
+  // ?comment=<id> (Copy Link): open that thread once the comments have arrived.
+  const linked = new URLSearchParams(location.search).get("comment");
+  if (linked) {
+    const url = new URL(location.href);
+    url.searchParams.delete("comment");
+    history.replaceState(null, "", url);
+    const end = Date.now() + 15_000;
+    const find = () => {
+      const t = c.threads().find((x) => x.id === linked);
+      if (t) { c.showThread(t.id); if (t.anchor.k !== "song") h.reveal(c.tickOf(t.anchor)); }
+      else if (Date.now() < end) setTimeout(find, 300);
+      else h.toast("That comment was deleted, or isn't in this project.");
+    };
+    find();
+  }
   sync.onChange((w) => { if (w.presence) watchRestores(); });
 
   // ---------- Placing a comment (PUX-130) ----------
 
+  // A click comments on a moment; a drag across the timeline on a range.
   h.canvasEl.addEventListener("pointerdown", (ev) => {
     if (!c.commentMode) return;
     ev.stopImmediatePropagation();
     ev.preventDefault();
     const r = h.canvasEl.getBoundingClientRect();
-    const at = h.hit(ev.clientX - r.left, ev.clientY - r.top);
+    const x0 = ev.clientX - r.left, y0 = ev.clientY - r.top;
+    const at = h.hit(x0, y0);
     c.setCommentMode(false);
     if (!at) return;
+    c.newComment = null;
     const clipSpan = at.clipId ? peer.or(peer.span, model.clip(at.clipId)?.get("span"), undefined) : undefined;
-    c.draft = clipSpan && at.clipId
-      ? { k: "clip", clip: at.clipId, dt: Math.max(0, Math.round(at.tick - clipSpan.s)) }
-      : { k: "time", s: Math.max(0, Math.round(at.tick)), e: null, track: at.trackId };
+    const place = (to: number | null) => {
+      let s = Math.max(0, Math.round(to === null ? at.tick : Math.min(at.tick, to)));
+      const e = to === null ? null : Math.round(Math.max(at.tick, to));
+      if (clipSpan && at.clipId) {
+        s = Math.max(s, clipSpan.s);
+        c.draft = { k: "clip", clip: at.clipId, dt: s - clipSpan.s, dl: e !== null && e > s ? e - s : null };
+      } else c.draft = { k: "time", s, e: e !== null && e > s ? e : null, track: at.trackId };
+    };
+    place(null);
     c.openThread = null;
     c.panel = "comments";
     c.filter = "open";
     h.changed();
+    let ranging = false;
+    const move = (e: PointerEvent) => {
+      const x = e.clientX - r.left;
+      if (!ranging && Math.abs(x - x0) < 4) return; // still a click
+      ranging = true;
+      const to = h.hit(x, y0);
+      if (to) { place(to.tick); h.changed(); }
+    };
+    const up = () => { removeEventListener("pointermove", move, true); removeEventListener("pointerup", up, true); };
+    addEventListener("pointermove", move, true);
+    addEventListener("pointerup", up, true);
   }, { capture: true });
 
   addEventListener("keydown", (ev) => {
@@ -402,6 +709,8 @@ export async function mountCollab(h: CollabHooks) {
 
   return c;
 }
+
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 function newId(): string {
   const b = crypto.getRandomValues(new Uint8Array(12));

@@ -25,6 +25,7 @@ const GLYPHS = {
   playSm: { body: <path d="M1.5 0.8l6 3.7-6 3.7z" />, c: [4.5, 4.5], nudge: [0.5, 0] },
   stop: { body: <rect width="10" height="10" rx="1.5" />, c: [5, 5] },
   stopSm: { body: <rect width="8" height="8" rx="1.5" />, c: [4, 4] },
+  pauseSm: { body: <><rect width="2.5" height="8" rx="0.5" /><rect x="5" width="2.5" height="8" rx="0.5" /></>, c: [3.75, 4] },
   record: { body: <circle cx="5" cy="5" r="5" />, c: [5, 5] },
   arm: { body: <circle cx="4" cy="4" r="4" />, c: [4, 4] },
   loop: { body: <path d="M3 5V4.5A2.5 2.5 0 0 1 5.5 2H13l-2-1.5M13 7v.5A2.5 2.5 0 0 1 10.5 10H3l2 1.5" />, c: [8, 6], line: true },
@@ -41,6 +42,8 @@ const GLYPHS = {
   mic: { body: <><rect x="5.75" y="1.75" width="4.5" height="8" rx="2.25" /><path d="M3.5 8a4.5 4.5 0 0 0 9 0M8 12.5v2" /></>, c: [8, 8.13], line: true },
   library: { body: <path d="M3 2.5v11M6.5 2.5v11M10 3l3 10.5" />, c: [8, 8], line: true },
   headphones: { body: <><path d="M2.5 10V8a5.5 5.5 0 0 1 11 0v2" /><rect x="1.75" y="9.5" width="3" height="4.75" rx="1" /><rect x="11.25" y="9.5" width="3" height="4.75" rx="1" /></>, c: [8, 8.38], line: true },
+  // One person (the comments panel's From pop-up).
+  person: { body: <><circle cx="8" cy="5.5" r="2.75" /><path d="M2.75 14c.45-2.6 2.6-4.25 5.25-4.25s4.8 1.65 5.25 4.25" /></>, c: [8, 8.13], line: true },
   search: { body: <><circle cx="6.5" cy="6.5" r="4" /><path d="M9.5 9.5l3 3" /></>, c: [7.5, 7.5], line: true },
   clear: { body: <path d="M0 0l5 5M5 0l-5 5" />, c: [2.5, 2.5], line: true },
   bars: { body: <path d="M0 2h2v4H0zM3 0h2v8H3zM6 1h2v6H6z" />, c: [4, 4] },

@@ -265,6 +265,12 @@ jobs:
           DAW_MEDIA=../build/daw-media DATABASE_URL=postgres://postgres:postgres@localhost:5432/postgres \
           MEDIA_TOKEN_SECRET=ci-media-secret \
           node scripts/share-picture-e2e.mjs http://localhost:4173/
+          # Voice notes on comments: fake microphone, upload as a commenter, media-jobs checks it,
+          # play back, a reply with a note, Find and CSV; its own relay (:8104), media-jobs (:8105), edge.
+          RELAY_BIN=../services/target/debug/relay MEDIA_JOBS_BIN=../services/target/debug/media-jobs \
+          DATABASE_URL=postgres://postgres:postgres@localhost:5432/postgres \
+          MEDIA_TOKEN_SECRET=ci-media-secret \
+          node scripts/voice-e2e.mjs http://localhost:4173/
           # Range selection: Smart Tool halves, Delete, Copy/Paste, Duplicate, Split and Heal on a range,
           # next hit; starts and kills its own relay on :8100.
           RELAY_BIN=../services/target/debug/relay \

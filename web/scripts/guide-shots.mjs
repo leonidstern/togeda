@@ -1,18 +1,21 @@
 // Retakes the user guide's Arrangement, Inserts, Clip View, Export, Share,
-// Session View and Mixer pictures
+// Comments, New Comment, Session View and Mixer pictures
 // (docs/guide/images) on the local stack: Anna's "Night Drive" demo song with
 // Ben in it, at 1440x860, 2x. Run after a change to what they show.
 // Usage: node web/scripts/guide-shots.mjs http://localhost:4173/ [out dir] (API on :8081)
 
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 
 const APP = process.argv[2] ?? "http://localhost:4173/";
 const OUT = process.argv[3] ?? fileURLToPath(new URL("../../docs/guide/images/", import.meta.url));
 const API = process.env.API_URL ?? "http://localhost:8081";
+// The page's protocol (src/protocol.ts): an older X-Daw gets 426 from the api.
+const PROTOCOL = (await readFile(new URL("../src/protocol.ts", import.meta.url), "utf8")).match(/PROTOCOL = (\d+)/)[1];
 const api = (user, path, method = "GET", body) => fetch(`${API}${path}`, {
-  method, headers: { "X-Dev-User": user, "X-Daw": "1", "Content-Type": "application/json" }, body: body && JSON.stringify(body),
+  method, headers: { "X-Dev-User": user, "X-Daw": PROTOCOL, "Content-Type": "application/json" }, body: body && JSON.stringify(body),
 });
 const project = randomUUID();
 const browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required"] });
@@ -92,6 +95,43 @@ await A.waitForTimeout(300);
 await A.screenshot({ path: `${OUT}share.png` });
 await A.keyboard.press("Escape");
 await A.waitForTimeout(300);
+
+// Comments: Ben drags across the Bass for a range and names Anna, adds a
+// whole-song comment; Anna sees both as new, and likes one.
+const bs = await at(B, await clip(B, "Bass"), 0.3), be = await at(B, await clip(B, "Bass"), 0.42);
+await B.keyboard.press("c");
+await B.mouse.move(bs.x, bs.y);
+await B.mouse.down();
+await B.mouse.move(be.x, bs.y, { steps: 8 });
+await B.mouse.up();
+await B.click("#draft-body");
+await B.keyboard.type("The bass gets muddy under the vocal here. @an");
+await B.keyboard.press("Enter");
+await B.keyboard.type("can you try a cut around 250 Hz?");
+await B.click("[data-post]");
+await B.keyboard.press("c");
+await B.click("[data-song-comment]");
+await B.fill("#draft-body", "Great mix overall. The chorus finally lifts.");
+await B.click("[data-post]");
+await A.click("#comments-toggle");
+await A.waitForFunction(() => document.querySelector("#comments-new")?.textContent === "2", null, { timeout: 10000 });
+// People who joined a dev project after the page loaded need the people list again.
+await A.evaluate(() => __arrange.collab().reloadInfo());
+await A.click("#panel .thread .msg p");
+await A.click("#panel .thread.open [data-like]");
+await A.mouse.move(700, 820);
+await A.waitForTimeout(800);
+await A.screenshot({ path: `${OUT}comments.png` });
+// New Comment… with the Bass clip selected: the box at the panel's foot, its pin on the clip.
+await A.mouse.click(bass.x, bass.y);
+await A.click("[data-new-comment]");
+await A.waitForSelector("#new-comment");
+await A.keyboard.type("Could we double this bass line an octave up?");
+await A.waitForTimeout(400);
+const nc = await A.locator("#panel").boundingBox();
+await A.screenshot({ path: `${OUT}new-comment.png`, clip: { x: nc.x - 260, y: nc.y, width: nc.width + 260, height: nc.height } });
+await A.keyboard.press("Escape");
+await A.click("#comments-toggle");
 
 // Session View (Tab) with one return: its clips and mixer (the top 580 px),
 // then the mixer's strips on their own.

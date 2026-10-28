@@ -53,6 +53,7 @@ import { Session } from "./session";
 import { savedMixerHeight, sessionActions, sessionKey, showPeaks, showLaunches } from "./sessionActions";
 import { Launcher } from "./launcher";
 import { PictureTrack } from "./video";
+import { spoken } from "./voice";
 import { createPictureEdit } from "./pictureEdit";
 import { MidiControl } from "./midi/control";
 
@@ -2745,7 +2746,12 @@ function exportDialog() {
   const selectedTracks = [...new Set([...(st.selectedTrack ? [st.selectedTrack] : []), ...sel.map((c) => c.span.t)])];
   exporting = { model, media, engine, bridge, user: sync.user, project: (model.meta.get("name") as string) || projectName(), projectId: project,
     loop: st.loop.e > st.loop.s ? [st.loop.s, st.loop.e] : null, selection, selectedTracks,
-    addToProject: canEdit() ? (file) => importOnly([file]) : undefined };
+    addToProject: canEdit() ? (file) => importOnly([file]) : undefined,
+    // Open comments go into Session info.txt.
+    comments: (collab?.threads() ?? []).filter((t) => !t.resolved).map((t) => ({
+      tick: collab!.tickOf(t.anchor), author: collab!.nameOf(t.author),
+      text: `${t.anchor.k === "song" ? "(whole song) " : collab!.endOf(t.anchor) !== null ? `(to ${fmtPos(collab!.endOf(t.anchor)!)}) ` : ""}${spoken(t.body, t.voice)}`,
+    })) };
   ui.bump();
 }
 
@@ -3050,6 +3056,7 @@ addEventListener("beforeunload", (e) => { if (sync.unacked() > 0) e.preventDefau
     o, () => {}, new AbortController().signal),
   scene: () => scene,
   rows: () => rows,
+  collab: () => collab,
   status: () => ({ text: sync.statusText(), unacked: sync.unacked(), joined: sync.joined(), engine: engine.ready, quanta: engine.quanta() }),
   play, stop, locate,
   /** Tests: runs a command by id, as its menu item would (a command without a key). */
@@ -3061,6 +3068,9 @@ addEventListener("beforeunload", (e) => { if (sync.unacked() > 0) e.preventDefau
 
 collab = await mountCollab({
   project, relayUrl, sync, model, version, canvasEl, fmtPos, toast,
+  media: pipe,
+  // A voice note plays on its own; the song stops where it is.
+  pauseSong: () => { if (engine.playing()) togglePlay(); },
   changed: () => ui.bump(),
   rows: () => rows,
   hit: (x, y) => {
@@ -3070,6 +3080,15 @@ collab = await mountCollab({
     return { tick: hh.tick, trackId: row && row.kind !== "master" && row.kind !== "picture" ? row.trackId : null, clipId: hh.clip?.editable ? hh.clip.clipId : null };
   },
   reveal: (tick) => { st.scrollTick = Math.max(0, tick - (size.w * 0.25) / st.pxPerTick); locate(tick); },
+  here: () => {
+    const sel = st.range ? [] : model.clips().filter((c) => st.selection.includes(c.id));
+    return {
+      playhead: playheadTick(),
+      range: st.range ? { s: st.range.s, e: st.range.e, track: st.range.tracks.length === 1 ? st.range.tracks[0] : null } : null,
+      clip: sel.length === 1 ? { id: sel[0].id, name: sel[0].name, len: Math.round(model.lengthTicks(sel[0])) } : null,
+      track: st.selectedTrack,
+    };
+  },
 });
 invalidate();
 sync.connect();

@@ -104,13 +104,23 @@ export function valid<S extends z.ZodMiniType>(schema: S, value: unknown, where:
 }
 
 // Comments live in their own doc (collab.ts), written by anyone who can comment.
+// A range is e (time) or dl, its length in ticks (clip); "song" has no time.
 const anchor = z.discriminatedUnion("k", [
-  z.object({ k: z.literal("clip"), clip: z.string(), dt: finite }),
+  z.object({ k: z.literal("clip"), clip: z.string(), dt: finite, dl: z.optional(z.nullable(finite)) }),
   z.object({ k: z.literal("time"), s: z.number().check(z.gte(0)), e: z.nullable(finite), track: z.nullable(z.string()) }),
+  z.object({ k: z.literal("song") }),
 ]);
-const reply = z.object({ author: z.string(), at: finite, body: z.string(), deleted: z.optional(z.unknown()) });
+/** User ids named with @ (CD-90: only the author changes them). */
+const mentions = z.pipe(z.optional(z.array(z.string())), z.transform((v) => v ?? []));
+/** A voice note (voice.ts): the blob, seconds, media type and wave digits; a bad one is dropped, not the comment. */
+const voice = z.catch(z.nullable(z.optional(z.object({
+  h: sha256, s: z.number().check(z.gt(0), z.lte(61)), t: z.string().check(z.regex(/^audio\/(webm|ogg|mp4)$/)), w: z.string().check(z.regex(/^[0-9]{1,64}$/)),
+}))), null);
+const reply = z.object({ author: z.string(), at: finite, body: z.string(), mentions, voice, deleted: z.optional(z.unknown()) });
 export const thread = z.object({
-  author: z.string(), at: finite, body: z.string(), anchor,
+  author: z.string(), at: finite, body: z.string(), anchor, mentions, voice,
+  /** "<comment or reply id>|<user>": an emoji, or null once taken back. */
+  reactions: z.optional(z.record(z.string(), z.nullable(z.string()))),
   resolved: z.nullable(z.optional(z.object({ by: z.string(), at: finite }))),
   editedAt: z.nullable(z.optional(finite)), deleted: z.optional(z.unknown()),
   replies: z.optional(z.record(z.string(), z.unknown())),

@@ -5,7 +5,9 @@
 //!   per hash `have` (a verified copy the caller may use, CD-80) or `upload`
 //!   with an upload session for the media edge (CD-78). An open session for
 //!   the same user, project and hash is reused, so uploads resume. `kind` is
-//!   `audio` (the default) or `video`, a picture copy (video design B).
+//!   `audio` (the default), `video`, a picture copy (video design B), or
+//!   `voice`, a voice note on a comment, which commenters may upload too (at
+//!   most VOICE_MAX_BYTES each).
 //! - `POST /v1/blobs/{hash}/complete {upload}`: the bytes are staged; queue
 //!   verification (CD-79).
 //! - `POST /v1/blobs/tokens {project, hashes}` (any role): 1-hour download
@@ -36,6 +38,8 @@ const UPLOAD_TOKEN_SECONDS: u64 = 24 * 3600;
 const MAX_HASHES: usize = 1000;
 const LIBRARY_NAME_MAX: usize = 200;
 const LIBRARY_MAX: i64 = 2000;
+/// A minute of voice: about 250 KB as Opus, more as Safari's AAC.
+const VOICE_MAX_BYTES: i64 = 2_000_000;
 
 pub struct ApiError(pub StatusCode, pub &'static str);
 
@@ -81,17 +85,18 @@ pub struct FileClaim {
     /// The file's name, for the caller's library.
     #[serde(default)]
     name: Option<String>,
-    /// `video` for a picture copy; anything else is audio.
+    /// `video` for a picture copy, `voice` for a comment's voice note;
+    /// anything else is audio.
     #[serde(default)]
     kind: Option<String>,
 }
 
 impl FileClaim {
     fn kind(&self) -> &'static str {
-        if self.kind.as_deref() == Some("video") {
-            "video"
-        } else {
-            "audio"
+        match self.kind.as_deref() {
+            Some("video") => "video",
+            Some("voice") => "voice",
+            _ => "audio",
         }
     }
 }
@@ -126,7 +131,9 @@ pub async fn check(
     Json(req): Json<CheckReq>,
 ) -> Result<Json<Value>> {
     let (user, role) = caller(&state, &headers, &req.project).await?;
-    if !role.edits() {
+    // Commenters record voice notes; everything else is for editors.
+    let voice_only = req.files.iter().all(|f| f.kind() == "voice");
+    if !(role.edits() || (voice_only && role.comments() && !user.is_empty())) {
         return Err(ApiError(StatusCode::FORBIDDEN, "editors only"));
     }
     if req.files.len() > MAX_HASHES {
@@ -138,7 +145,10 @@ pub async fn check(
     for f in req.files {
         let answer = if !is_hash(&f.hash) {
             Answer::Refused { reason: "bad_hash" }
-        } else if f.size <= 0 || f.size > MAX_FILE_BYTES {
+        } else if f.size <= 0
+            || f.size > MAX_FILE_BYTES
+            || (f.kind() == "voice" && f.size > VOICE_MAX_BYTES)
+        {
             Answer::Refused {
                 reason: "too_large",
             }

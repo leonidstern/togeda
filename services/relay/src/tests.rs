@@ -427,6 +427,34 @@ async fn comments_doc_follows_the_comment_rules() {
         reply.insert("body", "Fixed").unwrap();
     });
     assert_eq!(answer(&mut a2, resolve, 1).await, 0);
+
+    // Ben likes Anna's reply, but can't add a like in her name.
+    let (mut b2, Some((doc_b2, _))) =
+        join_q(&url, &project, "&doc=comments&dev_user=ben", 5007).await
+    else {
+        panic!("ben joins comments");
+    };
+    let thread = |c: &LoroMap| {
+        c.get("c1")
+            .unwrap()
+            .into_container()
+            .unwrap()
+            .into_map()
+            .unwrap()
+    };
+    let like = comment_edit(&doc_b2, |c| {
+        let r = thread(c).ensure_mergeable_map("reactions").unwrap();
+        r.insert(&format!("r1|{ben}"), "👍").unwrap();
+    });
+    assert_eq!(answer(&mut b2, like, 1).await, 0);
+    let forged_like = comment_edit(&doc_b2, |c| {
+        let r = thread(c).ensure_mergeable_map("reactions").unwrap();
+        r.insert(&format!("r1|{anna}"), "👍").unwrap();
+    });
+    assert_eq!(
+        answer(&mut b2, forged_like, 2).await,
+        Reason::Forbidden as u8
+    );
 }
 
 #[tokio::test]
