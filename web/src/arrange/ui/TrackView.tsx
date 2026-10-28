@@ -16,7 +16,7 @@ import { isMac, keyLabel } from "../keys";
 import { Knob } from "./Knob";
 import { FxPicture } from "./FxPicture";
 import { IoMeter, useMeterOn } from "./meters";
-import { kindOf, measuredEq, picture, shortName, type Kind, type Picture } from "./pluginPicture";
+import { bandGr, kindOf, measuredEq, picture, shortName, type Kind, type Picture } from "./pluginPicture";
 import { useApp } from "./ctx";
 import { Icon } from "../../ui/Icon";
 import { DRAG } from "../browser";
@@ -417,7 +417,8 @@ const loudest = (bands: { g: number }[]) => bands.reduce((best, b, i) => (Math.a
 
 // Configure (Live's term): the picture each kind gets, in the words the guide uses.
 const KIND_LABEL: Record<Kind, string> = { eq: "EQ", dyn: "Compressor / gate", delay: "Delay", reverb: "Reverb", filter: "Filter", sat: "Saturation",
-  mod: "Chorus / flanger / phaser", trem: "Tremolo / auto-pan", crush: "Bitcrusher", width: "Stereo width" };
+  mod: "Chorus / flanger / phaser", trem: "Tremolo / auto-pan", crush: "Bitcrusher", width: "Stereo width",
+  denoise: "De-noise", deess: "De-esser / de-plosive" };
 const MAX_KNOBS = 8;
 const picKind = (p: Picture): Kind => (p.kind === "lfo" ? (p.what === "mod" ? "mod" : "trem") : p.kind);
 
@@ -468,13 +469,15 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
   // Levels while the device is on screen and runs here: in/out bars, the dot on a compressor's or gate's curve,
   // a compressor's squash, an EQ's or filter's spectrum, a width's correlation.
   const cardRef = useRef<HTMLDivElement>(null);
-  const metered = useMeterOn(bridge, t.id, s.key, ok, cardRef, pic?.kind === "eq" || pic?.kind === "filter", pic?.kind === "width");
+  const metered = useMeterOn(bridge, t.id, s.key, ok, cardRef, pic?.kind === "eq" || pic?.kind === "filter" || pic?.kind === "denoise" || pic?.kind === "deess", pic?.kind === "width");
   const dyn = pic?.kind === "dyn" ? pic : null;
   const live = metered && pic && pic.kind !== "delay" && pic.kind !== "reverb" && pic.kind !== "crush" ? () => {
     const l = bridge.levelNow(t.id, s.key);
     if (!l) return null;
     // The plug-in's own figure; else out minus in, less its makeup (an estimate: "GR ≈").
-    const gr = !dyn ? null : l.gr ?? (l.in < -60 ? 0 : Math.min(0, l.out - l.in - dyn.mk));
+    // A de-esser's: its own, else how far its band comes out below what went in.
+    const gr = pic.kind === "deess" ? l.gr ?? bandGr(pic, l.bandsIn, l.bandsOut)
+      : !dyn ? null : l.gr ?? (l.in < -60 ? 0 : Math.min(0, l.out - l.in - dyn.mk));
     return { inDb: l.in, outDb: l.out, gr, reported: l.gr !== null, bandsIn: l.bandsIn, bandsOut: l.bandsOut, corr: l.corr };
   } : undefined;
   return (

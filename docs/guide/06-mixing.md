@@ -140,6 +140,9 @@ Many plug-ins get a picture of what they do above their four main knobs:
   depth.
 - **Bitcrusher**: a wave and the steps it's cut into.
 - **Stereo width**: an arc as wide as the sound.
+- **De-noiser** (RX, dxRevive, CEDAR DNS and others): what it takes out of
+  the sound, measured while it plays.
+- **De-esser or de-plosive**: the band it works on.
 
 **approx.** in the title bar means the picture is a sketch from the plug-in's
 settings.
@@ -172,6 +175,10 @@ While a plug-in runs in your Bridge and its card is on screen:
 - A stereo width device's needle shows how the output's left and right
   relate: far left is mono, toward the right is wider. Past the top it turns
   orange: left and right start to cancel, which sounds thin in mono.
+- A de-noiser shows what comes out, with what it took out shaded in orange
+  above it, and how many dB it removes at most.
+- A de-esser shows how much it squashes its band now (**GR ≈** when worked
+  out from the sound going in and out).
 - A compressor shows how much it squashes in an orange bar hanging from the
   top. **GR** is the plug-in's own figure; **GR ≈** is worked out from the
   levels in and out, for plug-ins that don't report it.
