@@ -1,6 +1,8 @@
 #include "daw/export.h"
 
+#include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstdio>
 #include <cstring>
 #include <vector>
@@ -310,6 +312,83 @@ int main() {
         const Pass busRaw = run(s, 1, daw::StemMode::ForMixing);
         check(near(src.l[100], a[100], 1e-6) && near(busRaw.l[100], a[100], 1e-6),
               "for mixing: each track's own clips at unity, routes ignored");
+    }
+
+    // 48 to 44.1 kHz: length, no delay, flat in the pass band, quiet above 22.05 kHz.
+    {
+        check(daw::Resampler::outFrames(48000, 48000, 44100) == 44100 && daw::Resampler::outFrames(1, 48000, 44100) == 1 &&
+                  daw::Resampler::outFrames(161, 48000, 44100) == 148,
+              "resampler: out frames are ceil(in * 147 / 160)");
+        auto resample = [](const std::vector<float>& in, int chunk) {
+            daw::Resampler rs(48000, 44100, 1);
+            std::vector<float> out, tmp(std::size_t(rs.maxOut(chunk)) + 200), dummy(tmp.size());
+            for (std::size_t at = 0; at < in.size(); at += std::size_t(chunk)) {
+                const int n = int(std::min<std::size_t>(std::size_t(chunk), in.size() - at));
+                const int got = rs.process(in.data() + at, nullptr, n, tmp.data(), dummy.data(), int(tmp.size()));
+                out.insert(out.end(), tmp.begin(), tmp.begin() + got);
+            }
+            const int got = rs.flush(tmp.data(), dummy.data(), int(tmp.size()));
+            out.insert(out.end(), tmp.begin(), tmp.begin() + got);
+            return out;
+        };
+        const double pi = 3.14159265358979323846;
+        auto sine = [&](double hz, int frames) {
+            std::vector<float> v(static_cast<std::size_t>(frames));
+            for (int i = 0; i < frames; ++i) v[std::size_t(i)] = float(0.5 * std::sin(2 * pi * hz * i / 48000.0));
+            return v;
+        };
+        for (double hz : {1000.0, 15000.0, 19500.0}) {
+            const std::vector<float> out = resample(sine(hz, 48000), 4096);
+            double err = 0;
+            for (int n = 200; n < 44100 - 200; ++n)
+                err = std::max(err, std::fabs(out[std::size_t(n)] - 0.5 * std::sin(2 * pi * hz * n / 44100.0)));
+            char what[96];
+            std::snprintf(what, sizeof what, "resampler: %.0f Hz comes out in time and level (error %.1e)", hz, err);
+            check(out.size() == 44100 && err < 2e-3, what);
+        }
+        {
+            const std::vector<float> out = resample(sine(23000.0, 48000), 4096);
+            double sum = 0;
+            for (int n = 200; n < 44100 - 200; ++n) sum += double(out[std::size_t(n)]) * out[std::size_t(n)];
+            const double db = 10 * std::log10(sum / (44100 - 400) / 0.125);  // vs the input's power
+            char what[96];
+            std::snprintf(what, sizeof what, "resampler: 23 kHz (above 22.05) is filtered out (%.0f dB)", db);
+            check(db < -70, what);
+        }
+        {
+            const std::vector<float> in = sine(440.0, 20000);
+            const std::vector<float> a = resample(in, 20000), b = resample(in, 333);
+            bool same = a.size() == b.size();
+            for (std::size_t i = 0; same && i < a.size(); ++i) same = a[i] == b[i];
+            check(same, "resampler: the same output in one chunk or many");
+        }
+    }
+
+    // 16-bit: triangular dither of +-1 LSB, no offset, clamped at full scale.
+    {
+        std::vector<float> zero(10000, 0.0f), quarter(10000, 0.25f), loud(4, 1.5f);
+        std::vector<uint8_t> out(20000);
+        daw::EncodeStats st;
+        daw::encode(zero.data(), nullptr, 1, 10000, daw::SampleFormat::Int16, 1.0f, out.data(), st);
+        auto at = [&](int i) { return int16_t(uint16_t(out[std::size_t(2 * i)]) | uint16_t(out[std::size_t(2 * i + 1)]) << 8); };
+        bool small = true, varies = false;
+        double sum = 0;
+        for (int i = 0; i < 10000; ++i) {
+            small = small && std::abs(at(i)) <= 1;
+            varies = varies || at(i) != 0;
+            sum += at(i);
+        }
+        check(small && varies && std::fabs(sum / 10000) < 0.05, "16-bit: silence dithers within +-1 LSB around 0");
+        daw::encode(quarter.data(), nullptr, 1, 10000, daw::SampleFormat::Int16, 1.0f, out.data(), st);
+        sum = 0;
+        for (int i = 0; i < 10000; ++i) sum += at(i);
+        check(std::fabs(sum / 10000 - 8192) < 0.05, "16-bit: a level keeps its value on average");
+        daw::EncodeStats loudSt;
+        daw::encode(loud.data(), nullptr, 1, 4, daw::SampleFormat::Int16, 1.0f, out.data(), loudSt);
+        check(at(0) == 32767 && loudSt.overs == 4, "16-bit: overs clamp at full scale and are counted");
+        uint8_t hdr[daw::kWavHeaderMax];
+        const int len = daw::wavHeader(hdr, 2, 44100, daw::SampleFormat::Int16, 100);
+        check(len == 44 && hdr[34] == 16 && hdr[32] == 4 && hdr[24] == 0x44 && hdr[25] == 0xAC, "16-bit WAV header: 44.1 kHz, 16 bits, 4-byte frames");
     }
 
     if (failures) return 1;

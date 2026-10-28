@@ -21,7 +21,9 @@ export type DawArrange = {
   _daw_export_length(): number;
   _daw_export_range(start: number, end: number): void;
   _daw_export_channels(track: number): number;
-  _daw_export_begin(track: number, mode: number, masterGain: number, channels: number, measure: number, rate: number): number;
+  _daw_export_begin(track: number, mode: number, masterGain: number, channels: number, measure: number, rate: number, outRate: number): number;
+  _daw_export_out_frames(frames: number, rate: number, outRate: number): number;
+  _daw_export_position(): number;
   _daw_export_render(frames: number, format: number, gain: number, out: number): number;
   _daw_export_peak(): number;
   _daw_export_overs(): number;
