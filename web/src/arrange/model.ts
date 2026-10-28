@@ -15,7 +15,7 @@ import { LoroDoc, LoroMap, LoroTree, type LoroTreeNode, type TreeID } from "loro
 import * as peer from "./peer";
 import { dbToPos, posToDb } from "./values";
 import { MAX_MARKERS, readMarkers, WarpMap, type WarpMarker } from "./warpmap";
-import { nearestRate, RATES, type Rate } from "./timecode";
+import { nearestRate, nominal, RATES, type Rate } from "./timecode";
 
 export const PPQ = 960;
 export const DEFAULT_FADE_FRAMES = 192; // 4 ms at 48 kHz (PUX-69)
@@ -247,7 +247,7 @@ export const isWarped = (c: Pick<Clip, "warp" | "wb">): boolean => !!c.warp?.on 
 export type Warpable = Pick<Clip, "warp" | "wb"> & { wm?: readonly WarpMarker[] };
 export type Marker = { id: string; tick: number; name: string };
 /** A file in Project Audio, shared by everyone in the project; `folder` null is the top level. */
-export type ProjectFile = { hash: string; name: string; frames: number; folder: string | null; by: string; at: number; deleted: boolean };
+export type ProjectFile = { hash: string; name: string; frames: number; folder: string | null; by: string; at: number; deleted: boolean; stamp?: number };
 export type ProjectFolder = { id: string; name: string; pos: number };
 
 /**
@@ -1614,7 +1614,14 @@ export class Model {
     for (const h of hashes) { const f = all.find((x) => x.hash === h); if (f) this.fileMap.set(h, { ...this.rawFile(f), deleted: true }); }
     this.doc.commit();
   }
-  private rawFile(f: ProjectFile) { return { name: f.name, frames: f.frames, folder: f.folder, by: f.by, at: f.at }; }
+  private rawFile(f: ProjectFile) { return { name: f.name, frames: f.frames, folder: f.folder, by: f.by, at: f.at, ...(f.stamp !== undefined ? { stamp: f.stamp } : {}) }; }
+  /** A file's BWF time stamp (seconds since midnight at its first sample), for Spot to Original Time Stamp. */
+  setFileStamp(hash: string, stamp: number, commit = true) {
+    const f = this.files().find((x) => x.hash === hash);
+    if (!f || f.stamp === stamp) return;
+    this.fileMap.set(hash, { ...this.rawFile(f), ...(f.deleted ? { deleted: true } : {}), stamp: Math.max(0, stamp) });
+    if (commit) this.doc.commit();
+  }
   addFolder(name: string): string {
     const id = newId();
     this.folderMap.set(id, { name, pos: Math.max(0, ...this.folders().map((f) => f.pos + 1)) });
@@ -1760,6 +1767,25 @@ export class Model {
   // ---------- Picture track ----------
 
   video(): Video | null { return peer.or(peer.video, this.meta.get("video"), null); }
+  /**
+   * The timecode at the song's start (Project Settings), for time stamps
+   * (bwf.ts) and Spot to Original Time Stamp: with a picture, the picture's
+   * (Spot Video moves it), else the one set here, 00:00:00:00 by default.
+   * `frames` count at the rate's nominal frames per second and can have a
+   * fraction (a picture placed between frames).
+   */
+  startTc(): { frames: number; rate: Rate; fromPicture: boolean } {
+    const v = this.video();
+    if (v) { const rate = this.videoRate(); return { frames: v.tc - this.videoAt() * rate.fps, rate, fromPicture: true }; }
+    const s = peer.or(peer.startTc, this.meta.get("startTc"), null);
+    return s ? { frames: s[0], rate: nearestRate(s[1], s[2]), fromPicture: false } : { frames: 0, rate: nearestRate(25), fromPicture: false };
+  }
+  /** Seconds since midnight at the song's start (a BWF time stamp's clock). Timecode at 29.97 and 23.976 runs slow, as Pro Tools counts it. */
+  startSeconds(): number {
+    const s = this.startTc(), day = nominal(s.rate.fps) * 86400;
+    return (((s.frames % day) + day) % day) / s.rate.fps;
+  }
+  setStartTc(frames: number, rate: Rate) { this.meta.set("startTc", [Math.max(0, Math.round(frames)), rate.fps, rate.df]); this.doc.commit(); }
   videoRate(): Rate {
     const r = peer.or(peer.videoRate, this.meta.get("videoRate"), null);
     return r ? nearestRate(r[0], r[1]) : RATES[0].rate;

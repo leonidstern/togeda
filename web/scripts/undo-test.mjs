@@ -165,5 +165,30 @@ ok("tracks without a kept id use their tree id", om.tracks()[0]?.id === n.id && 
   ok("without a picture: no timecode columns, no SMPTE offset", !pcsv.includes("Timecode") && !pmid.some((b, i) => b === 0xff && pmid[i + 1] === 0x54));
 }
 
+// The song's start timecode (Project Settings) and file time stamps (bwf.ts).
+{
+  const near = (a, b) => Math.abs(a - b) < 0.001;
+  const d = new LoroDoc();
+  const sm = new Model(d, "anna");
+  ok("a new song starts at 00:00:00:00", sm.startTc().frames === 0 && sm.startSeconds() === 0 && !sm.startTc().fromPicture);
+  sm.setStartTc(108000, { fps: 29.97, df: false }); // 01:00:00:00 at 29.97: Pro Tools counts it 3603.6 s from midnight
+  ok("01:00:00:00 at 29.97 is 3603.6 s from midnight", near(sm.startSeconds(), 3603.6) && Math.abs(sm.startTc().rate.fps - 30000 / 1001) < 1e-9, String(sm.startSeconds()));
+  const ben = new Model(new LoroDoc(), "ben");
+  ben.doc.import(d.export({ mode: "snapshot" }));
+  ok("the start timecode is shared", ben.startTc().frames === 108000);
+  const u = new UndoManager(d, {});
+  sm.addFile("h1", "Boom.wav", 48000);
+  sm.setFileStamp("h1", 3700.5);
+  ok("a file keeps its time stamp", sm.files().find((f) => f.hash === "h1")?.stamp === 3700.5);
+  sm.moveFiles(["h1"], null);
+  ok("moving a file keeps its time stamp", sm.files().find((f) => f.hash === "h1")?.stamp === 3700.5);
+  u.undo(); u.undo();
+  ok("undo takes the time stamp off again", sm.files().find((f) => f.hash === "h1")?.stamp === undefined);
+  // With a picture, the picture sets it: its first frame (01:00:01:00 at 24) 3 s into the song.
+  sm.addVideoVersion({ id: "v1", name: "film.mp4", size: 1, dur: 120, w: 1920, h: 1080, tc: 86424, by: "anna" }, { fps: 24, df: false });
+  sm.setVideoAt(3);
+  ok("the picture sets the start: 00:59:58:00", sm.startTc().fromPicture && sm.startTc().frames === 86352 && near(sm.startSeconds(), 3598), String(sm.startSeconds()));
+}
+
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);

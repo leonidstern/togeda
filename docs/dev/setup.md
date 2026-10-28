@@ -144,6 +144,12 @@ RELAY_BIN=services/target/debug/relay node web/scripts/dawproject-e2e.mjs http:/
 # aaf-dump.mjs prints a real file's objects when one doesn't come in right.
 cd web && node scripts/aaf-test.mjs
 RELAY_BIN=services/target/debug/relay node web/scripts/aaf-e2e.mjs http://localhost:4173/
+# BWF time stamps (bwf.ts): the bext chunk read and written, then end to end
+# (Start Timecode, stamped drops, Spot to Original Time Stamp, the 1-hour rule,
+# a stamped mix export; relay on :8106). Optional screenshot folder
+# (project-settings.png).
+cd web && node scripts/bwf-test.mjs
+RELAY_BIN=services/target/debug/relay node web/scripts/bwf-e2e.mjs http://localhost:4173/
 ```
 
 ## Pages

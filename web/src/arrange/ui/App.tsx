@@ -22,6 +22,7 @@ import { Toolbar } from "./Toolbar";
 import { UpdateBar } from "./UpdateBar";
 import { PictureWindow, ShareSheet, SpotSheet } from "./Picture";
 import { FadesSheet } from "./FadesSheet";
+import { ProjectSettingsSheet } from "./ProjectSettings";
 import { REVIEW } from "../../review/data";
 
 export function App({ ctx, project }: { ctx: Ctx; project: string }) {
@@ -66,6 +67,7 @@ export function App({ ctx, project }: { ctx: Ctx; project: string }) {
       <PictureWindow />
       <SpotSheet />
       <FadesSheet />
+      <ProjectSettingsSheet />
       <ShareSheet />
       <AskHost />
     </AppContext.Provider>

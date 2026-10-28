@@ -694,6 +694,7 @@ type ProjectRow = { id: string; name: string; editedAt: number; trashedAt: numbe
 type ProjectLists = { mine: ProjectRow[]; shared: ProjectRow[]; trash: ProjectRow[] };
 
 function useProjects(current: string) {
+  const { act } = useApp();
   const [list, setList] = useState<ProjectLists | null>(null);
   const [message, setMessage] = useState("Loading…");
   // Waitlist (services/api/src/waitlist.rs): who may make projects.
@@ -734,6 +735,7 @@ function useProjects(current: string) {
     await api(`/v1/projects/${p.id}/members/${me.id}`, { method: "DELETE", project: p.id });
   });
   const manage = (p: ProjectRow): MenuEntry[] => [
+    ...(p.id === current ? [{ id: "b-project-settings", label: "Project Settings…", run: () => act.projectSettings(true) }] : []),
     ...(p.role === "owner" || p.role === "editor" ? [{ id: "b-rename-project", label: "Rename…", run: () => void rename(p)() }] : []),
     ...(p.id === current ? [] : p.role === "owner"
       ? [{ id: "b-trash-project", label: "Move to Trash", danger: true, run: () => void run(() => patch(p.id, { trashed: true }))() }]

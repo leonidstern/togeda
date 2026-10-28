@@ -66,6 +66,12 @@ is grayed out and says so.
 
 DAWproject keeps its audio at 48 kHz, in 24-bit or 32-bit float.
 
+**Time stamp**: every WAV carries a BWF time stamp at its first sample,
+counted from the song's Start Timecode (see [Start timecode and time
+stamps](04-picture.md#start-timecode-and-time-stamps)). In Pro Tools,
+**Spot to Original Time Stamp** puts the files where they were in the song,
+also when you export from bar 9 rather than bar 1.
+
 **File name**: Togeda names the file from the project, the bars, the tempo
 and the format. Type your own name to use that instead.
 

@@ -15,6 +15,7 @@ import { M4A_KBPS, wavToM4a } from "./m4a";
 import { chains, PRINT_CHUNK, printChains, ringOut, type PrintFeed } from "./prints";
 import type { BridgeClient } from "./bridge/client";
 import { writeMov, type MovSource } from "./movwrite";
+import { bextChunk, withChunk } from "./bwf";
 import type { Rate } from "./timecode";
 
 export { crc32, zip };
@@ -382,6 +383,7 @@ export async function render(ctx: ExportContext, opts: ExportOptions,
 
   const fmt = FORMAT_CODE[opts.format];
   const bytes = formatBytes(opts.format);
+  const stampAt = ctx.model.startSeconds() + start / RATE; // seconds since midnight at the first sample
   const out = m._malloc((CHUNK + 1024) * 2 * 4); // resampled, the last call also brings out the rest
   const hdr = m._malloc(64);
   const lou = m._malloc(32);
@@ -399,7 +401,9 @@ export async function render(ctx: ExportContext, opts: ExportOptions,
           const ch = m._daw_export_begin(p.track, opts.mode === "heard" ? 1 : 0, master, p.channels, p.measure ? 1 : 0, RATE, rate);
           const hlen = m._daw_wav_header(ch, rate, fmt, frames, hdr);
           const file = await sink(dir, `${n}.wav`, "audio/wav");
-          const head = m.HEAPU8.slice(hdr, hdr + hlen);
+          // A BWF time stamp at the file's first sample (bwf.ts), for Pro Tools' Spot to Original Time Stamp. Not in a video's sound.
+          const raw = m.HEAPU8.slice(hdr, hdr + hlen);
+          const head = video ? raw : withChunk(raw, bextChunk({ at: stampAt, rate, description: p.name.replace(/\.wav$/i, ""), channels: ch, bits: bytes * 8, float: opts.format === "float32" }));
           let crc = crc32(head);
           await file.write(head);
           for (;;) {

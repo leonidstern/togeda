@@ -36,6 +36,9 @@ Projects**, **Shared with Me** and **Trash**.
 - Right-click a project to open it in a new tab, rename it, move it to
   Trash, or leave a project someone shared with you. A project stays in
   Trash for 30 days; right-click it there to **Restore** it.
+- Right-click the open project and choose **Project Settings…** for the
+  song's Start Timecode (see [Start timecode and time
+  stamps](04-picture.md#start-timecode-and-time-stamps)).
 - **Sign Out** is in the same place.
 
 ## The project window
@@ -104,6 +107,20 @@ Large files show their progress as they come in. Several files come in one at
 a time, each on its own track, and the message at the bottom counts them
 ("Importing 2 of 5"). Files play at once, before they finish uploading. Short
 loops come in warped to the project tempo; see [Warping](07-warping.md).
+
+### Files with a time stamp
+
+WAVs from Pro Tools, field recorders and most DAWs carry a time stamp (BWF):
+the time of day they were recorded, or where they sat in the session. Such
+files land at that time, counted from the song's **Start Timecode**
+([Start timecode and time stamps](04-picture.md#start-timecode-and-time-stamps)),
+so stems from another session line up on their own. Files without one land
+where you drop them.
+
+If the time stamps are before the song's start, or an hour or more after it
+(a Pro Tools session at 01:00:00:00 dropped on a song that starts at
+00:00:00:00), the files keep their spacing from where you dropped them, and
+the message at the bottom says which Start Timecode would place them.
 
 When you open a project in a new browser, or someone shares one with you, its
 audio still has to download. Each clip waits in its track color, faded, and

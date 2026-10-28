@@ -203,6 +203,28 @@ stay on them.
 **Spot Video…** in the track's menu moves the picture instead: type where
 its first frame plays, as a bar (**9.1.1**) or a time (**0:16**).
 
+## Start timecode and time stamps
+
+The song's **Start Timecode** is the timecode at bar 1, as Pro Tools'
+Session Start. With a picture, the picture sets it (Spot Video moves it).
+Without one, set it in **Project Settings…** (right-click the open project
+in **Projects** on the left), with its frame rate; it is 00:00:00:00 until
+you do. It is the same for everyone in the project.
+
+![Project Settings](images/project-settings.png)
+
+Time stamps count from it:
+
+- WAVs with a time stamp land at their time when you add them
+  ([Files with a time stamp](01-getting-started.md#files-with-a-time-stamp)).
+- **Spot to Original Time Stamp** in a clip's right-click menu puts the
+  selected clips back at the time their files were stamped with, as in Pro
+  Tools. Clips whose files have no time stamp stay where they are.
+- Every WAV Togeda makes carries a time stamp at its first sample: exports
+  ([Export](09-export.md)), Commit Track, Render with Plug-in, Consolidate
+  and **Save to Computer…**. In Pro Tools, **Spot to Original Time Stamp**
+  (or dragging them in with **Spot** mode) puts them in the same place.
+
 ## The picture window
 
 Click **Show** on the picture track (or press **Option+V**) to show or
