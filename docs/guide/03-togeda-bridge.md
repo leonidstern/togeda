@@ -51,7 +51,9 @@ programs or pages from guessing the code.
   Drag one onto a track, or into Track View.
 - **Plug-in Window** on a plug-in card opens its own window on your desktop.
 - The **Togeda Bridge** button at the top right of Track View shows the
-  round-trip time, dropouts and where the CPU goes.
+  round-trip time, dropouts and where the CPU goes. If your computer falls
+  behind, Bridge skips audio that would arrive too late, so it catches up as
+  soon as the load drops. The menu says how much it skipped.
 - After installing new plug-ins, choose **Rescan Plug-ins** in the Plug-ins
   section's right-click menu.
 

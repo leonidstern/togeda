@@ -25,7 +25,17 @@ Slot::~Slot() {
     if (plugin) plugin->closeEditor();
 }
 
-Chain::Chain(int stream, double rate, Sender send) : stream_(stream), rate_(rate), send_(std::move(send)) {
+namespace {
+// The page sends at most 300 ms ahead of what it plays (plus the chain's
+// latency), so a block that waited longer than this in the queue comes back
+// too late to be heard. When the plug-ins fall behind real time (the computer
+// is overloaded), such blocks are dropped instead of processed, so the chain
+// catches up once the load eases rather than staying seconds behind.
+constexpr double kStaleMs = 1000;
+}  // namespace
+
+Chain::Chain(int stream, double rate, Sender send, bool live)
+    : stream_(stream), rate_(rate), send_(std::move(send)), live_(live) {
     thread_ = std::thread([this] { run(); });
 }
 
@@ -74,7 +84,7 @@ int Chain::refreshLatency() {
 void Chain::push(std::vector<uint8_t> block) {
     {
         std::lock_guard<std::mutex> lock(queueMutex_);
-        queue_.push_back(std::move(block));
+        queue_.push_back({nowMs(), std::move(block)});
     }
     cv_.notify_one();
 }
@@ -89,6 +99,7 @@ Chain::Stats Chain::takeStats() {
     const double busy = busyMs_.exchange(0), audio = audioMs_.exchange(0);
     st.load = audio > 0 ? busy / audio : 0;
     st.resets = resets_.exchange(0);
+    st.late = late_.exchange(0);
     for (auto& s : slots()) {
         const double b = s->busyMs.exchange(0);
         st.slots.emplace_back(s->key, audio > 0 ? b / audio : 0);
@@ -98,15 +109,17 @@ Chain::Stats Chain::takeStats() {
 
 std::vector<std::pair<std::shared_ptr<Slot>, std::vector<Slot::Level>>> Chain::takeLevels() {
     std::vector<std::pair<std::shared_ptr<Slot>, std::vector<Slot::Level>>> out;
-    const SlotList list = slots();
-    std::lock_guard<std::mutex> lock(levelsMutex_);
-    for (auto& s : list) {
-        if (!s->metered.load(std::memory_order_relaxed) || s->levelsR == s->levelsW) continue;
-        const uint32_t n = s->levels.size();
-        if (s->levelsW - s->levelsR > n) s->levelsR = s->levelsW - n;  // the oldest were overwritten
-        std::vector<Slot::Level> ls;
-        for (; s->levelsR != s->levelsW; ++s->levelsR) ls.push_back(s->levels[s->levelsR % n]);
-        out.emplace_back(s, std::move(ls));
+    for (auto& s : slots()) {
+        const uint32_t w = s->levelsW.load(std::memory_order_acquire);
+        uint32_t r = s->levelsR.load(std::memory_order_relaxed);
+        if (r == w) continue;
+        if (s->metered.load(std::memory_order_relaxed)) {
+            std::vector<Slot::Level> ls;
+            ls.reserve(w - r);
+            for (; r != w; ++r) ls.push_back(s->levels[r % s->levels.size()]);
+            out.emplace_back(s, std::move(ls));
+        }
+        s->levelsR.store(w, std::memory_order_release);  // levels from before a meter was turned off are dropped
     }
     return out;
 }
@@ -119,7 +132,12 @@ void Chain::run() {
             std::unique_lock<std::mutex> lock(queueMutex_);
             cv_.wait(lock, [this] { return quit_ || !queue_.empty(); });
             if (quit_) return;
-            block = std::move(queue_.front());
+            const double stale = kStaleMs + epochLatency_ * 1000.0 / rate_;
+            int late = 0;
+            if (live_)
+                for (const double now = nowMs(); queue_.size() > 1 && now - queue_.front().at > stale; ++late) queue_.pop_front();
+            if (late) late_ += late;  // the next block starts a new epoch: its position doesn't follow on
+            block = std::move(queue_.front().block);
             queue_.pop_front();
         }
         int32_t frames = 1024;
@@ -237,8 +255,11 @@ void Chain::process(std::vector<uint8_t>& block) {
                     an->feed(s->dry[0].data(), s->dry[1].data(), left, right, h.frames, l.bandsIn, l.bandsOut);
                     l.spectrum = true;
                 }
-                std::lock_guard<std::mutex> lock(levelsMutex_);
-                s->levels[s->levelsW++ % s->levels.size()] = l;
+                const uint32_t w = s->levelsW.load(std::memory_order_relaxed);
+                if (w - s->levelsR.load(std::memory_order_acquire) < s->levels.size()) {
+                    s->levels[w % s->levels.size()] = l;
+                    s->levelsW.store(w + 1, std::memory_order_release);
+                }
             }
         }
         latency = epochLatency_;
