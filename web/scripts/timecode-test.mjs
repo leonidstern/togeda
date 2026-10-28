@@ -9,7 +9,7 @@ const src = readFileSync(new URL("../src/arrange/timecode.ts", import.meta.url),
 const { code } = await transformWithEsbuild(src, "timecode.ts", { loader: "ts", format: "esm" });
 const tmp = new URL("./.timecode-test.mjs", import.meta.url);
 writeFileSync(tmp, code);
-const { RATES, framesToTc, tcToFrames, nearestRate, rateId, frameAt, timeOfFrame, tcAt, timeOfTc } = await import(tmp.href);
+const { RATES, framesToTc, tcToFrames, nearestRate, rateId, frameAt, timeOfFrame, tcAt, timeOfTc, lengthToFrames, framesToLength } = await import(tmp.href);
 rmSync(tmp);
 
 let failed = 0;
@@ -74,6 +74,16 @@ ok("a dropped label is refused", tcToFrames("00:01:00;00", df) === null && tcToF
 eq("the label after it is fine", tcToFrames("00:01:00;02", df), 1800);
 eq("minute 10 keeps its 00", tcToFrames("00:10:00;00", df), 17982);
 ok("59.94 drop refuses 00 to 03", tcToFrames("00:01:00;03", rate("59.94df")) === null && tcToFrames("00:01:00;04", rate("59.94df")) === 3600);
+
+// The Spot sync point: frames with hundredths, or milliseconds.
+const r24 = rate("23.976");
+eq("a sync point with subframes", lengthToFrames("00:00:00:12.40", r24), 12.4);
+eq("a sync point in milliseconds", Math.round(lengthToFrames("500 ms", r24) * 1000) / 1000, Math.round(0.5 * r24.fps * 1000) / 1000);
+eq("a sync point in whole frames", lengthToFrames("00:00:00:12", r24), 12);
+ok("a bad sync point", lengthToFrames("12 frames", r24) === null);
+eq("a length with subframes", framesToLength(12.4, r24), "00:00:00:12.40");
+eq("a length on a frame", framesToLength(36, r24), "00:00:01:12");
+eq("subframes that round up to a frame", framesToLength(11.999, r24), "00:00:00:12");
 
 if (failed) { console.log(`${failed} failed`); process.exit(1); }
 console.log("all passed");

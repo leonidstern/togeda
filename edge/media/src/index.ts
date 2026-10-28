@@ -19,6 +19,9 @@
 // and for the relay and api (services/common/src/store.rs):
 //   GET|PUT|DELETE /internal/doc/<project>/<project|comments>/<seq>   packed history (CD-58)
 //   GET|PUT        /internal/fx/<project>/<hex>                       plug-in settings, written once
+// and for media-jobs' storage cleanup (services/media-jobs/src/cleanup.rs):
+//   DELETE /internal/project/<project>   a purged project's doc/ and fx/ files -> {more}
+//   DELETE /internal/blob/<hex>          an unused blob's original and derived files
 // Tokens are made in services/common/src/tokens.rs.
 
 export interface Env {
@@ -32,9 +35,10 @@ const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const DOWNLOAD = new RegExp(`^/(${HASH})(?:/(peaks-v1|opus-v1))?$`);
 const UPLOAD = new RegExp(`^/upload/(${UUID})(?:/mpu(?:/([^/]+)/(\\d+|complete))?)?$`);
 const INTERNAL = new RegExp(`^/internal/(staging|promote|derived)/(${UUID}|${HASH})(?:/(${HASH}|peaks-v1|opus-v1))?$`);
+const CLEANUP = new RegExp(`^/internal/(?:project/(${UUID})|blob/(${HASH}))$`);
 const PROJECT_FILE = new RegExp(`^/internal/(doc/${UUID}/(?:project|comments)/\\d{1,18}|fx/${UUID}/${HASH})$`);
 const SINGLE_PUT_MAX = 16 << 20;
-const PROJECT_FILE_MAX = 64 << 20;
+const PROJECT_FILE_MAX = 95 << 20; // relay room.rs PACK_MAX_BYTES; Workers take request bodies up to 100 MB
 const MAX_FILE = 2_000_000_000;
 
 // APP_ORIGIN may list several origins, comma-separated (staging also lets in
@@ -198,6 +202,34 @@ async function projectFile(request: Request, env: Env, path: string): Promise<Re
   return new Response("not found", { status: 404 });
 }
 
+// R2 lists and deletes at most 1,000 keys per call; a project with more
+// answers {more: true} and the caller asks again.
+const CLEANUP_PAGES = 10;
+
+async function cleanup(request: Request, env: Env, project?: string, hash?: string): Promise<Response> {
+  if (!(await signed(env, "internal", request.headers.get("X-Internal-Key") ?? undefined))) {
+    return new Response("forbidden", { status: 403 });
+  }
+  if (request.method !== "DELETE") return new Response("not found", { status: 404 });
+  if (hash) {
+    await env.AUDIO.delete([contentKey(hash), `derived/${hash}/peaks-v1`, `derived/${hash}/opus-v1`]);
+    return new Response(null, { status: 204 });
+  }
+  let more = false;
+  for (const prefix of [`doc/${project}/`, `fx/${project}/`]) {
+    for (let page = 0; ; page++) {
+      if (page === CLEANUP_PAGES) {
+        more = true;
+        break;
+      }
+      const list = await env.AUDIO.list({ prefix, limit: 1000 });
+      if (list.objects.length) await env.AUDIO.delete(list.objects.map((o) => o.key));
+      if (!list.truncated) break;
+    }
+  }
+  return Response.json({ more });
+}
+
 async function internal(request: Request, env: Env, m: RegExpExecArray): Promise<Response> {
   if (!(await signed(env, "internal", request.headers.get("X-Internal-Key") ?? undefined))) {
     return new Response("forbidden", { status: 403 });
@@ -245,6 +277,8 @@ export default {
     if (m) return upload(request, env, headers, m);
     m = INTERNAL.exec(url.pathname);
     if (m) return internal(request, env, m);
+    m = CLEANUP.exec(url.pathname);
+    if (m) return cleanup(request, env, m[1], m[2]);
     m = PROJECT_FILE.exec(url.pathname);
     if (m) return projectFile(request, env, m[1]);
     return new Response("not found", { status: 404, headers });

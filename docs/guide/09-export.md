@@ -2,10 +2,11 @@
 
 Export delivers what the next person in the chain needs: stems that line up
 from the same start, a mix for mastering, the picture with your mix for the
-editor or to share, or a DAWproject file that opens in another DAW. Choose 48 or 44.1 kHz, 24-bit, 16-bit with dither or 32-bit
+editor or to share, a DAWproject file that opens in another DAW, or an AAF
+for Pro Tools and the video editor. Choose 48 or 44.1 kHz, 24-bit, 16-bit with dither or 32-bit
 float, and print plug-ins through Togeda Bridge or leave them out.
 
-**Export…** in the toolbar (**Cmd+Option+B**, Bounce Mix in Pro Tools; **Cmd+Shift+E** with Live keys, **Cmd+B** with Logic keys) opens the Export window. The
+**Export** in the toolbar (the arrow out of a page) (**Cmd+Option+B**, Bounce Mix in Pro Tools; **Cmd+Shift+E** with Live keys, **Cmd+B** with Logic keys) opens the Export window. The
 settings are on the left. On the right are the files you'll get, with their
 names, mono or stereo, and the plug-ins in each.
 
@@ -30,6 +31,8 @@ has a picture):
   One and others: tracks, clips with their audio and warp mode, Session View
   scenes and clips, sends, plug-ins with their settings (Main's too), volume,
   pan and plug-in automation, and sections (as markers).
+- **AAF**: one `.aaf` file for Pro Tools, Media Composer, Premiere Pro and
+  DaVinci Resolve, with the audio inside it ([AAF](#aaf)).
 
 **Range** (stems and mix): **Whole Song** from bar 1 to the end of the last
 clip, the **Loop**, the **Selection** (a range, or from the first selected
@@ -65,6 +68,12 @@ is grayed out and says so.
 
 DAWproject keeps its audio at 48 kHz, in 24-bit or 32-bit float.
 
+**Time stamp**: every WAV carries a BWF time stamp at its first sample,
+counted from the song's Start Timecode (see [Start timecode and time
+stamps](04-picture.md#start-timecode-and-time-stamps)). In Pro Tools,
+**Spot to Original Time Stamp** puts the files where they were in the song,
+also when you export from bar 9 rather than bar 1.
+
 **File name**: Togeda names the file from the project, the bars, the tempo
 and the format. Type your own name to use that instead.
 
@@ -96,6 +105,30 @@ The window remembers your choices for each project in this browser, except
 the bars, the name and the tracks.
 
 Anyone who can view a project can export it.
+
+## AAF
+
+Send your tracks to a post house's Pro Tools, or back to the editor, as an
+AAF. Choose **AAF** under **Export** and press **Export**.
+
+![Export as AAF](images/aaf-export.png)
+
+- **What goes in:** every audio track with its clips where they sit (takes as
+  their comp), clip gain and gain lines, fades and crossfades, muted clips,
+  each track's volume and pan with their automation, and the markers. A
+  warped clip goes as it plays here, rendered at the project's tempo.
+- **The audio is inside** the `.aaf`, at 48 kHz 24-bit, one mono file per
+  channel, as Pro Tools keeps it. A stereo clip comes in as a stereo clip.
+  Pro Tools copies the audio into the session's Audio Files when you import
+  it (**File > Import > Session Data**).
+- **Timecode:** with a picture track, the sequence starts at the picture's
+  timecode at the song's start, so it lands on the editor's frames. Without
+  one it starts at 00:00:00:00.
+- **What stays here:** plug-ins, sends and returns, Audio To routing and
+  Main. Each track goes dry, at its volume and pan. AAF has no track mute,
+  so a muted track's clips go muted.
+- Some apps can't open AAF files over 2 GB. Togeda says so when a file is
+  bigger.
 
 ## Video
 

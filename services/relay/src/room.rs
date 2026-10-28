@@ -46,11 +46,16 @@ const PACK_ROWS: i64 = 20;
 const PACK_AFTER: Duration = Duration::from_secs(10 * 60);
 #[cfg(test)]
 const PACK_AFTER: Duration = Duration::from_millis(500);
-/// A pack that failed is tried again after this long.
+/// A pack that failed is tried again after this long, doubling with each
+/// failure in a row up to PACK_RETRY_MAX.
 #[cfg(not(test))]
 const PACK_RETRY: Duration = Duration::from_secs(60);
 #[cfg(test)]
 const PACK_RETRY: Duration = Duration::from_millis(200);
+const PACK_RETRY_MAX: Duration = Duration::from_secs(60 * 60);
+/// The largest snapshot the media edge takes in one upload (edge index.ts
+/// PROJECT_FILE_MAX). A bigger history stays in update_log.
+const PACK_MAX_BYTES: usize = 95 << 20;
 /// CD-74: auto versions older than this thin to the last one per day.
 const THIN_AFTER_DAYS: i32 = 30;
 
@@ -223,6 +228,8 @@ pub struct Room {
     /// them (or the last failed pack) was.
     unpacked: i64,
     pack_due: Option<tokio::time::Instant>,
+    /// Packs failed in a row: retries back off (PACK_RETRY).
+    pack_fails: u32,
 }
 
 impl Room {
@@ -307,6 +314,7 @@ impl Room {
             store,
             unpacked: rows.len() as i64,
             pack_due: (!rows.is_empty()).then(|| tokio::time::Instant::now() + PACK_AFTER),
+            pack_fails: 0,
         };
         if snap.is_none() && rows.is_empty() && kind == DocKind::Project {
             room.genesis().await?;
@@ -760,7 +768,8 @@ impl Room {
         let due = self
             .pack_due
             .is_some_and(|t| tokio::time::Instant::now() >= t);
-        if self.unpacked >= PACK_ROWS || due {
+        // After a failure only the backed-off retry time counts, not the row count.
+        if (self.unpacked >= PACK_ROWS && self.pack_fails == 0) || due {
             self.pack().await;
         }
     }
@@ -819,6 +828,7 @@ impl Room {
             Ok(old) => {
                 self.unpacked = 0;
                 self.pack_due = None;
+                self.pack_fails = 0;
                 // The newest snapshot holds all history: older ones are spare.
                 for k in old.iter().filter(|k| **k != key) {
                     if let Err(e) = store.delete(k).await {
@@ -831,16 +841,29 @@ impl Room {
                 // An uploaded snapshot that wasn't recorded is only a spare
                 // file; it's never deleted here in case the commit went through.
                 tracing::error!(project = %self.project, doc = self.kind.as_str(), "pack: {e}");
-                self.pack_due = Some(tokio::time::Instant::now() + PACK_RETRY);
+                let wait = PACK_RETRY
+                    .saturating_mul(1 << self.pack_fails.min(16))
+                    .min(PACK_RETRY_MAX);
+                self.pack_fails += 1;
+                self.pack_due = Some(tokio::time::Instant::now() + wait);
             }
         }
     }
 
     async fn pack_to(&self, store: &Store, seq: i64, key: &str) -> Result<Vec<String>, String> {
-        let bytes = self
-            .doc
-            .export(ExportMode::Snapshot)
+        // A full-history export of a big project takes a while: off the
+        // async workers, so other rooms keep running.
+        let doc = self.doc.clone();
+        let bytes = tokio::task::spawn_blocking(move || doc.export(ExportMode::Snapshot))
+            .await
+            .map_err(|e| e.to_string())?
             .map_err(|e| e.to_string())?;
+        if bytes.len() > PACK_MAX_BYTES {
+            return Err(format!(
+                "history is {} MB, over the upload limit",
+                bytes.len() >> 20
+            ));
+        }
         store.put(key, bytes.clone()).await?;
         if store.get(key).await?.as_deref() != Some(&bytes[..]) {
             return Err("the stored snapshot reads back different".into());

@@ -24,6 +24,7 @@ import { Overview, type OverviewData } from "./overview";
 import { Engine, dbToGain, type LocalPlayState } from "./engine";
 import { render as renderExport, sweepExportFiles, type ExportContext, type ExportOptions, type ExportPicture } from "./export";
 import { loadFxState, storeFxState } from "./fxstates";
+import { importAaf } from "./aaf/apply";
 import { importDawproject, type ImportReport } from "./dawproject/apply";
 import { dragEnded, dragging, dragStarted, fileDrag } from "./drags";
 import { Media, RATE } from "./media";
@@ -63,6 +64,7 @@ import { savedMixerHeight, sessionActions, sessionKey, showPeaks, showLaunches }
 import { Launcher } from "./launcher";
 import { PictureTrack } from "./video";
 import { framesToTc, rateLabel } from "./timecode";
+import { stampFromFile } from "./bwf";
 import { readSource, type MovSource } from "./movwrite";
 import { probeShare } from "./mp4share";
 import { readPcm, soundTracks } from "./mov";
@@ -169,6 +171,7 @@ const st: LocalState = {
   menu: null,
   shortcuts: false,
   renaming: null,
+  settings: false,
   inlineEdit: null,
   view: savedView,
   sessionSel: [],
@@ -415,7 +418,7 @@ const ctx: Ctx = {
     record() { void (rec.on ? stopRecording() : startRecording()); },
     toggleLoop,
     setLoop(s, e) { if (e > s) { st.loop = { on: true, s: Math.max(0, s), e }; applyLoop(); ui.bump(); } },
-    toggleClock() { st.clock = st.clock === "bars" ? "time" : "bars"; invalidate(false); },
+    toggleClock() { st.clock = st.clock === "bars" ? "time" : "bars"; clockChosen = true; invalidate(false); },
     setSnap(v) { st.snap = v; ui.bump(); },
     setNudge(v) { st.nudge = v; ui.bump(); },
     setTempo,
@@ -446,6 +449,7 @@ const ctx: Ctx = {
     selectRange(r) { st.range = r && r.e > r.s ? r : null; if (st.range) { st.selection = rangeClips(st.range).map((c) => c.id); st.fxSel = []; } sync.setPresence({ sel: st.selection }); invalidate(); },
     toggleFx() { st.fx = !st.fx; st.process = false; showDetail(true); },
     exportDialog,
+    projectSettings(open) { st.settings = open; ui.bump(); },
     sendReview: (o) => sendReview(o),
     importFiles(files) { void importAt(files, null, 0); },
     addTrack() { if (canEdit()) model.addTrack(`Audio ${model.tracks().length + 1}`); },
@@ -1213,10 +1217,14 @@ function setArmed(id: string | null) {
 }
 try { st.armed = localStorage.getItem(ARMED_KEY); } catch { /* private window */ }
 
+// Bars or time: chosen here before, or (for people who only view or comment) time on their first visit.
+let clockChosen = false;
 // Where you were (Leo 2026-10-27: a reload puts you back): view, playhead, loop,
 // selection and panels, this browser's per project. Saved as the page goes away.
 function saveView() {
-  const { view, scrollTick, pxPerTick, scrollY, stopTick, loop, selection, selectedTrack, fx, sidebar, snap, nudge, clock } = st;
+  const { view, scrollTick, pxPerTick, scrollY, loop, selection, selectedTrack, fx, sidebar, snap, nudge, clock } = st;
+  // While playing, where it plays now: Preview of a version (a reload) then opens at the same spot, for an A/B.
+  const stopTick = engine.playing() ? playheadTick() : st.stopTick;
   try { localStorage.setItem(VIEW_KEY, JSON.stringify({ view, scrollTick, pxPerTick, scrollY, stopTick, loop, selection, selectedTrack, fx, sidebar, snap, nudge, clock })); } catch { /* private window */ }
 }
 addEventListener("pagehide", saveView);
@@ -1235,7 +1243,7 @@ try {
     for (const k of ["fx", "sidebar"] as const) if (typeof v[k] === "boolean") st[k] = v[k];
     if (typeof v.snap === "string") st.snap = v.snap;
     if (typeof v.nudge === "string") st.nudge = v.nudge;
-    if (v.clock === "bars" || v.clock === "time") st.clock = v.clock;
+    if (v.clock === "bars" || v.clock === "time") { st.clock = v.clock; clockChosen = true; }
   }
 } catch { /* private window or an old value */ }
 async function startRecording() {
@@ -2710,6 +2718,7 @@ commands.push(
   { id: "nudge-frame-left", label: "Move Left One Frame", group: "Edit", keys: ["Shift+,"], run: () => picEdit.nudgeFrame(-1), enabled: () => !!model.video(), viewer: true },
   { id: "nudge-frame-right", label: "Move Right One Frame", group: "Edit", keys: ["Shift+."], run: () => picEdit.nudgeFrame(1), enabled: () => !!model.video(), viewer: true },
   { id: "spot", label: "Spot Clip to Timecode…", group: "Edit", keys: ["Alt+P"], run: () => picEdit.openSpot(), enabled: () => !!model.video() },
+  { id: "spot-stamp", label: "Spot to Original Time Stamp", group: "Edit", keys: [], run: () => spotToStamp(), enabled: () => selectedClips().some((c) => stampOf(c) !== null) },
 
   { id: "group-fx", label: "Group Plug-ins", group: "Tracks", keys: ["Mod+G"], run: () => groupFx(), enabled: () => !!fxTrack() && st.fxSel.length > 0 },
   { id: "ungroup-fx", label: "Ungroup Plug-ins", group: "Tracks", keys: ["Mod+Shift+G"], run: () => ungroupFx(),
@@ -2746,6 +2755,7 @@ commands.push(
   { id: "grid-triplet", label: "Triplet Grid On or Off", group: "View", keys: ["Alt+3"], run: toggleTriplet, viewer: true },
   { id: "snap", label: "Snap On or Off", group: "View", keys: ["Alt+4"], run: toggleSnap, viewer: true },
   { id: "export", label: "Export…", group: "View", keys: ["Mod+Alt+B"], run: exportDialog, viewer: true },
+  { id: "project-settings", label: "Project Settings…", group: "View", keys: [], run: () => ctx.act.projectSettings(true), viewer: true },
   { id: "info-help", label: "Show or Hide Info Bar Help", group: "View", keys: ["?"], run: info.toggleHelp, viewer: true },
   { id: "shortcuts", label: "Keyboard Shortcuts", group: "View", keys: ["Mod+/"], run: () => ctx.act.setShortcuts(!st.shortcuts), viewer: true },
 );
@@ -3094,6 +3104,8 @@ function canvasMenu(h: Hit): MenuEntry[] {
       ...(st.range ? [cmd("delete-time"), cmd("insert-time")] : []),
       { id: "split-here", label: "Split Here", disabled: ro || !one, run: () => { if (one) splitKeep([one], at); } },
       "-",
+      ...(model.video() ? [cmd("spot")] : []),
+      cmd("spot-stamp", { disabled: ro || !selectedClips().some((x) => stampOf(x) !== null) }),
       { id: "rename-clip", label: "Rename Clip…", disabled: ro || !one, run: () => { if (one) renameClip(one); } },
       { id: "reset-gain", label: "Reset Clip Gain", disabled: ro || !c?.gainDb, run: () => { if (one) model.setClip(one, { gainDb: 0 }); } },
       cmd("clip-mute", { label: selectedClips().length && selectedClips().every((x) => x.mute) ? "Unmute Clip" : "Mute Clip", disabled: ro }),
@@ -3328,10 +3340,11 @@ function importProgress(of = "") {
 async function importAt(files: File[], trackId: string | null, tick: number) {
   if (!canEdit() || !files.length) return;
   const before = new Set(model.tracks().map((t) => t.id));
-  const projects = files.filter((f) => /\.dawproject$/i.test(f.name));
+  const projects = files.filter((f) => PROJECT_FILE.test(f.name));
   for (const f of projects) await importProjectFile(f);
   files = files.filter((f) => !projects.includes(f));
   const added: string[] = [];
+  const place = await stampedPlaces(files, tick);
   // Each file lands as soon as it is decoded, with "3 of 30" while the rest
   // come in (stress X4: a batch showed nothing for up to 45 s).
   for (const [i, f] of files.entries()) {
@@ -3347,19 +3360,46 @@ async function importAt(files: File[], trackId: string | null, tick: number) {
     sync.undo.groupStart();
     try {
       const t = added.length === 0 && trackId ? trackId : model.addTrack(info.name.slice(0, 64));
-      id = model.addClip({ track: t, tick, blob: info.hash, frames: info.frames, name: info.name.slice(0, 64) });
+      id = model.addClip({ track: t, tick: place.at[i], blob: info.hash, frames: info.frames, name: info.name.slice(0, 64) });
+      const stamp = place.stamps[i];
+      if (stamp !== null) model.setFileStamp(info.hash, stamp, false);
     } finally { sync.undo.groupEnd(); }
     added.push(id);
     autoWarp([id], acid);
-    if (added.length === 1) { select([id]); reveal(model.clips().find((c) => c.id === id)?.span.t ?? "", tick); }
+    if (added.length === 1) { select([id]); reveal(model.clips().find((c) => c.id === id)?.span.t ?? "", place.at[i]); }
   }
-  if (files.length > 1 && added.length) toast(`Imported ${added.length} file${added.length === 1 ? "" : "s"}.`);
+  if (place.note && added.length) toast(place.note);
+  else if (files.length > 1 && added.length) toast(`Imported ${added.length} file${added.length === 1 ? "" : "s"}.`);
   // What came in is selected and on screen (C6).
   const fresh = model.tracks().find((t) => !before.has(t.id));
   if (added.length) select(added);
   if (fresh) st.selectedTrack = fresh.id;
   const first = added.length ? model.clips().find((c) => c.id === added[0])?.span.t : fresh?.id;
   if (first) reveal(first, added.length ? tick : null);
+}
+/**
+ * Where each dropped file lands (ENG-55, PUX-80): a WAV with a BWF time stamp
+ * at its recorded time, counted from the song's start timecode (Project
+ * Settings, or the picture's). Stamps before the song's start, or an hour or
+ * more after it (a Pro Tools session at 01:00:00:00 dropped on a song at
+ * 00:00:00:00), keep their spacing from the drop position instead, and the
+ * note says how to place them at their time. Files without a stamp land at
+ * the drop position.
+ */
+async function stampedPlaces(files: File[], tick: number): Promise<{ at: number[]; stamps: (number | null)[]; note: string }> {
+  const stamps = await Promise.all(files.map((f) => (/\.(wav|wave|bwf)$/i.test(f.name) ? stampFromFile(f) : Promise.resolve(null))));
+  const known = stamps.filter((x): x is number => x !== null);
+  if (!known.length) return { at: files.map(() => tick), stamps, note: "" };
+  const start = model.startSeconds(), first = Math.min(...known), r = model.startTc().rate;
+  const tickOf = (sec: number) => Math.max(0, Math.round(model.framesToTicks(sec * model.rate())));
+  const tc = (sec: number) => framesToTc(Math.round(sec * r.fps), r);
+  const inSong = first >= start - 1e-6 && first - start < 3600;
+  const at = stamps.map((x) => (x === null ? tick : inSong ? tickOf(x - start) : tick + tickOf(x - first)));
+  const n = known.length, them = n === 1 ? "It" : "They", files_ = n === 1 ? "The file is" : `${n} files are`;
+  const note = inSong
+    ? `${n === 1 ? "Placed the file" : `Placed ${n} files`} at ${n === 1 ? "its time stamp" : "their time stamps"}, from ${tc(first)}.`
+    : `${files_} stamped from ${tc(first)}, ${first < start ? "before" : "an hour or more after"} the song's start (${tc(start)}). ${them} keep${n === 1 ? "s its" : " their"} spacing from where you dropped ${n === 1 ? "it" : "them"}. To place ${n === 1 ? "it" : "them"} at ${n === 1 ? "its" : "their"} time, set Start Timecode in Project Settings to ${tc(Math.floor(first / 3600) * 3600)}, then choose Spot to Original Time Stamp.`;
+  return { at, stamps, note };
 }
 /** The picture's guide track (pictureEdit addGuide): first in the song, unwarped, its clip on the picture's first frame. */
 async function importGuide(f: File, tick: number): Promise<string | null> {
@@ -3480,27 +3520,34 @@ function setWarpParts(id: string, patch: Partial<Pick<Warp, "transpose" | "forma
   model.setWarp(id, { ...w, transpose: Math.max(-48, Math.min(48, Math.round(w.transpose))) }, null);
 }
 
-/** A .dawproject (./dawproject/): its tracks join this project as one undo step; a report sheet follows. */
+/** Whole projects that come in as tracks: a .dawproject from a DAW, an .aaf from a video editor. */
+const PROJECT_FILE = /\.(dawproject|aaf)$/i;
+
+/**
+ * A .dawproject (./dawproject/) or an editor's .aaf (./aaf/): its tracks join
+ * this project as one undo step; a report sheet follows.
+ */
 async function importProjectFile(file: File) {
   if (importing) { toast("Another import is still running. Try again when it finishes."); return; }
   importing = true;
   const release = holdReload("An import");
+  const aaf = /\.aaf$/i.test(file.name);
+  const group = (write: () => void) => {
+    sync.undo.groupStart();
+    try { write(); } finally { sync.undo.groupEnd(); }
+  };
   try {
-    importReport = await importDawproject(file, {
-      model, media, user: sync.user, progress: toast,
-      storeState: (b64) => storeFxState(project, b64),
-      group(write) {
-        sync.undo.groupStart();
-        try { write(); } finally { sync.undo.groupEnd(); }
-      },
-    });
+    importReport = aaf
+      ? await importAaf(file, { model, media, user: sync.user, progress: toast, group, picture: model.video() ? { ...pic.place(), offset: 0 } : null })
+      : await importDawproject(file, { model, media, user: sync.user, progress: toast, storeState: (b64) => storeFxState(project, b64), group });
     toast(`Imported ${file.name}`);
   } catch (e) {
-    // ZIP and XML details mean nothing to a musician: they go to the console.
+    // ZIP, XML and compound file details mean nothing to a musician: they go to the console.
     const why = e instanceof Error ? e.message : String(e);
-    console.warn("dawproject import", why);
-    toast(`Couldn't import ${file.name}: ${/zip|xml|archive|offset|unclosed|</i.test(why)
-      ? "the file is damaged or isn't a DAWproject file. Export it again from your DAW." : why}`);
+    console.warn(aaf ? "aaf import" : "dawproject import", why);
+    toast(`Couldn't import ${file.name}: ${aaf
+      ? /compound|sector|stream|cut short|root|not an AAF/i.test(why) ? "the file is damaged or isn't an AAF file. Export it again from your editor." : why
+      : /zip|xml|archive|offset|unclosed|</i.test(why) ? "the file is damaged or isn't a DAWproject file. Export it again from your DAW." : why}`);
   } finally {
     importing = false;
     release();
@@ -3759,7 +3806,7 @@ media.onAdded((m) => { if (canEdit() && !m.hash.startsWith("gen:")) model.addFil
 
 async function importOnly(files: File[], folder: string | null = null) {
   if (!canEdit()) return;
-  const audio = files.filter((f) => !/\.dawproject$/i.test(f.name));
+  const audio = files.filter((f) => !PROJECT_FILE.test(f.name));
   if (!audio.length) return;
   importFolder = folder;
   const added = await media.importFiles(audio, importProgress()).finally(() => { importFolder = null; });
@@ -3787,12 +3834,37 @@ async function saveFile(hash: string) {
   if (!o) { toast("That file hasn't finished uploading from its owner's computer yet."); return; }
   saveBlob(o.blob, o.name);
 }
+/** Where a clip's first sample was recorded, seconds since midnight: its file's BWF time stamp plus where in the file it starts. */
+function stampOf(c: Clip): number | null {
+  const f = c.blob ? model.files().find((x) => x.hash === c.blob) : undefined;
+  return f?.stamp === undefined ? null : f.stamp + c.span.o / RATE;
+}
+/** Pro Tools' Spot to Original Time Stamp: the selected clips back at their recorded time, from the song's start timecode. One undo step. */
+function spotToStamp() {
+  if (!canEdit()) return;
+  const start = model.startSeconds(), r = model.startTc().rate;
+  const moves: { id: string; span: Span }[] = [];
+  let before = 0, none = 0;
+  for (const c of selectedClips()) {
+    const at = stampOf(c);
+    if (at === null) { none++; continue; }
+    if (at < start - 1e-6) { before++; continue; }
+    moves.push({ id: c.id, span: { ...c.span, s: Math.round(model.framesToTicks((at - start) * model.rate())) } });
+  }
+  if (moves.length) select(model.placeClips(moves));
+  const tc = framesToTc(Math.round(start * r.fps), r);
+  const why = [before && `${before === 1 ? "1 clip was" : `${before} clips were`} recorded before the song's start (${tc}): set an earlier Start Timecode in Project Settings`,
+    none && `${none === 1 ? "1 clip has" : `${none} clips have`} no time stamp`].filter(Boolean).join("; ");
+  const done = moves.length ? `Spotted ${moves.length === 1 ? "1 clip" : `${moves.length} clips`} to the time ${moves.length === 1 ? "it was" : "they were"} recorded.` : "";
+  toast([done, why && `${why[0].toUpperCase()}${why.slice(1)}.`].filter(Boolean).join(" "));
+}
 function saveClip(c: Clip) {
   const a = c.blob ? media.get(c.blob) : undefined;
   if (!a) return;
   const f = c.fades ?? [0, 0];
   const line = c.gp.length ? (fr: number) => dbToGain(gainLineDb(c, fr) - c.gainDb) : undefined;
-  saveBlob(clipWav(a.channels, c.span.o, c.span.n, c.gainDb, f[0], f[1], f[2], f[3], line), `${(c.name || "Clip").replace(/[\\/:*?"<>|]/g, "_")}.wav`);
+  const at = model.startSeconds() + model.ticksToFrames(c.span.s) / RATE;
+  saveBlob(clipWav(a.channels, c.span.o, c.span.n, c.gainDb, f[0], f[1], f[2], f[3], line, { at, name: c.name || "Clip" }), `${(c.name || "Clip").replace(/[\\/:*?"<>|]/g, "_")}.wav`);
 }
 
 const MIME: Record<string, string> = { wav: "audio/wav", wave: "audio/wav", aif: "audio/aiff", aiff: "audio/aiff", mp3: "audio/mpeg", flac: "audio/flac", ogg: "audio/ogg", opus: "audio/ogg", m4a: "audio/mp4" };
@@ -3979,6 +4051,8 @@ collab = await mountCollab({
   // A voice note plays on its own; the song stops where it is.
   pauseSong: () => { if (engine.playing()) togglePlay(); },
   changed: () => ui.bump(),
+  // A client listening in reads minutes and seconds, not bars (the scenario run, 2026-10-28).
+  roleKnown: (edits) => { if (!edits && !clockChosen && !REVIEW) { st.clock = "time"; clockChosen = true; invalidate(false); } },
   rows: () => rows,
   hit: (x, y) => {
     const hh = canvas.hit(scene, view(), x, y);

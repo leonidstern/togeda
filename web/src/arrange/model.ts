@@ -15,7 +15,7 @@ import { LoroDoc, LoroMap, LoroTree, type LoroTreeNode, type TreeID } from "loro
 import * as peer from "./peer";
 import { dbToPos, posToDb } from "./values";
 import { MAX_MARKERS, readMarkers, WarpMap, type WarpMarker } from "./warpmap";
-import { nearestRate, RATES, type Rate } from "./timecode";
+import { nearestRate, nominal, RATES, type Rate } from "./timecode";
 
 export const PPQ = 960;
 export const DEFAULT_FADE_FRAMES = 192; // 4 ms at 48 kHz (PUX-69)
@@ -247,7 +247,7 @@ export const isWarped = (c: Pick<Clip, "warp" | "wb">): boolean => !!c.warp?.on 
 export type Warpable = Pick<Clip, "warp" | "wb"> & { wm?: readonly WarpMarker[] };
 export type Marker = { id: string; tick: number; name: string };
 /** A file in Project Audio, shared by everyone in the project; `folder` null is the top level. */
-export type ProjectFile = { hash: string; name: string; frames: number; folder: string | null; by: string; at: number; deleted: boolean };
+export type ProjectFile = { hash: string; name: string; frames: number; folder: string | null; by: string; at: number; deleted: boolean; stamp?: number };
 export type ProjectFolder = { id: string; name: string; pos: number };
 
 /**
@@ -265,7 +265,9 @@ export type ImportTrack = {
   /** Audio To, by index into `tracks`; null for the master. */
   out: number | null;
   clips: { tick: number; blob: string; frames: number; offset: number; name: string; fades: Fades | null;
-    warp?: { wb: number; wm: WarpMarker[]; mode: WarpMode } }[];
+    warp?: { wb: number; wm: WarpMarker[]; mode: WarpMode };
+    /** From an AAF (aaf/apply.ts): clip gain and its line, a crossfade with the clip before, clip mute, the file's channel, spotted to the picture. */
+    gainDb?: number; gp?: GainPt[]; xf?: number | null; mute?: boolean; ch?: number | null; spot?: boolean }[];
   auto: ImportLane[];
 };
 export type ImportSpec = {
@@ -1691,7 +1693,14 @@ export class Model {
     for (const h of hashes) { const f = all.find((x) => x.hash === h); if (f) this.fileMap.set(h, { ...this.rawFile(f), deleted: true }); }
     this.doc.commit();
   }
-  private rawFile(f: ProjectFile) { return { name: f.name, frames: f.frames, folder: f.folder, by: f.by, at: f.at }; }
+  private rawFile(f: ProjectFile) { return { name: f.name, frames: f.frames, folder: f.folder, by: f.by, at: f.at, ...(f.stamp !== undefined ? { stamp: f.stamp } : {}) }; }
+  /** A file's BWF time stamp (seconds since midnight at its first sample), for Spot to Original Time Stamp. */
+  setFileStamp(hash: string, stamp: number, commit = true) {
+    const f = this.files().find((x) => x.hash === hash);
+    if (!f || f.stamp === stamp) return;
+    this.fileMap.set(hash, { ...this.rawFile(f), ...(f.deleted ? { deleted: true } : {}), stamp: Math.max(0, stamp) });
+    if (commit) this.doc.commit();
+  }
   addFolder(name: string): string {
     const id = newId();
     this.folderMap.set(id, { name, pos: Math.max(0, ...this.folders().map((f) => f.pos + 1)) });
@@ -1805,9 +1814,14 @@ export class Model {
       for (const s of t.sends) if (ids[s.to]) d.set(`send:${ids[s.to].id}`, [s.db, s.pre]);
       if (t.kind === "audio" && t.out !== null && ids[t.out] && t.out !== i) d.set("out", ids[t.out].id);
       for (const c of t.clips) {
-        const cid = this.addClip({ track: id, tick: c.tick, blob: c.blob, frames: c.frames, name: c.name, offset: c.offset }, false);
+        const cid = this.addClip({ track: id, tick: c.tick, blob: c.blob, frames: c.frames, name: c.name, offset: c.offset, ch: c.ch }, false);
         const cm = this.clip(cid)!;
         if (c.fades) cm.set("fades", c.fades);
+        if (c.fades && c.xf != null) cm.set("xf", Math.max(0, Math.round(c.xf)));
+        if (c.gainDb) cm.set("gainDb", c.gainDb);
+        if (c.gp?.length) cm.set("gp", c.gp.slice(0, GAIN_PTS_MAX));
+        if (c.mute) cm.set("mute", true);
+        if (c.spot) cm.set("spot", true);
         if (c.warp) {
           cm.set("warp", warpValue({ on: true, mode: c.warp.mode, transpose: 0, formants: false }));
           cm.set("wb", c.warp.wb);
@@ -1832,6 +1846,25 @@ export class Model {
   // ---------- Picture track ----------
 
   video(): Video | null { return peer.or(peer.video, this.meta.get("video"), null); }
+  /**
+   * The timecode at the song's start (Project Settings), for time stamps
+   * (bwf.ts) and Spot to Original Time Stamp: with a picture, the picture's
+   * (Spot Video moves it), else the one set here, 00:00:00:00 by default.
+   * `frames` count at the rate's nominal frames per second and can have a
+   * fraction (a picture placed between frames).
+   */
+  startTc(): { frames: number; rate: Rate; fromPicture: boolean } {
+    const v = this.video();
+    if (v) { const rate = this.videoRate(); return { frames: v.tc - this.videoAt() * rate.fps, rate, fromPicture: true }; }
+    const s = peer.or(peer.startTc, this.meta.get("startTc"), null);
+    return s ? { frames: s[0], rate: nearestRate(s[1], s[2]), fromPicture: false } : { frames: 0, rate: nearestRate(25), fromPicture: false };
+  }
+  /** Seconds since midnight at the song's start (a BWF time stamp's clock). Timecode at 29.97 and 23.976 runs slow, as Pro Tools counts it. */
+  startSeconds(): number {
+    const s = this.startTc(), day = nominal(s.rate.fps) * 86400;
+    return (((s.frames % day) + day) % day) / s.rate.fps;
+  }
+  setStartTc(frames: number, rate: Rate) { this.meta.set("startTc", [Math.max(0, Math.round(frames)), rate.fps, rate.df]); this.doc.commit(); }
   videoRate(): Rate {
     const r = peer.or(peer.videoRate, this.meta.get("videoRate"), null);
     return r ? nearestRate(r[0], r[1]) : RATES[0].rate;
@@ -1913,7 +1946,17 @@ export class Model {
   }
   setVideoGuide(track: string) {
     const v = this.video();
-    if (v) { this.meta.set("videoGuide", { id: v.id, track }); this.doc.commit(); }
+    if (!v) return;
+    // An earlier cut's guide audio stays on that picture: its clips count as spotted from now on (setTempo).
+    const was = this.pictureGuide();
+    if (was && was !== track) for (const c of this.clips()) if (c.span.t === was) this.clip(c.id)?.set("spot", true);
+    this.meta.set("videoGuide", { id: v.id, track });
+    this.doc.commit();
+  }
+  /** The track with a video's own sound, of this cut or an earlier one, while it is still in the song. */
+  private pictureGuide(): string | null {
+    const g = peer.or(peer.videoGuide, this.meta.get("videoGuide"), null);
+    return this.video() && g && this.tracks().some((t) => t.id === g.track) ? g.track : null;
   }
   setVideoRate(r: Rate) { this.meta.set("videoRate", [r.fps, r.df]); this.doc.commit(); }
   setVideoAt(seconds: number) { this.meta.set("videoAt", Math.max(0, seconds)); this.doc.commit(); }
@@ -1921,7 +1964,8 @@ export class Model {
     if (this.video()?.id !== id) return;
     // To the microsecond: a frame's start, not 0.1 ms either side of it, which could read as the frame before.
     this.meta.set("videoCuts", { id, at: at.slice(0, MAX_CUTS).map((x) => Math.round(x * 1e6) / 1e6) });
-    this.doc.commit();
+    // Found by the app, not an edit: Undo would otherwise take the cut marks away instead of the step before (sync/client.ts).
+    this.doc.commit({ origin: "found" });
   }
 
   /** The time signature (n beats of 1/d). Clips keep their times; bars and the grid follow (as in Live). */
@@ -1931,17 +1975,19 @@ export class Model {
   }
   /**
    * The tempo. Clips stay on their bars, except, with a picture, the guide
-   * track's and the ones spotted to it: those keep their time, as the picture
-   * does (it is placed in seconds), so a tempo change can't slide the sound
-   * off the picture. One commit, so one undo puts both back.
+   * track's (of any cut) and the ones spotted to it, and the markers: those
+   * keep their time, as the picture does (it is placed in seconds), so a
+   * tempo change can't slide the sound or the cue points off the picture.
+   * One commit, so one undo puts it all back.
    */
   setTempo(bpm: number) {
     const was = this.bpm(), next = Math.min(999, Math.max(20, bpm));
     if (this.video() && next !== was) {
-      const guide = this.videoGuide();
+      const guide = this.pictureGuide(), at = (tick: number) => Math.ceil((tick * next) / was - 1e-6); // never before the frame it was on
       for (const c of this.clips()) {
-        if (c.spot || (guide && c.span.t === guide)) this.clip(c.id)?.set("span", this.stored(c.id, { ...c.span, s: Math.ceil((c.span.s * next) / was - 1e-6) })); // never before the frame it was on
+        if (c.spot || (guide && c.span.t === guide)) this.clip(c.id)?.set("span", this.stored(c.id, { ...c.span, s: at(c.span.s) }));
       }
+      for (const m of this.markers()) this.moveMarker(m, at(m.tick));
     }
     this.meta.set("bpm", next);
     this.doc.commit();

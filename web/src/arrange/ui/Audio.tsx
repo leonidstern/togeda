@@ -1,4 +1,4 @@
-// Audio menu in the top bar: latency mode (Low or Safe, ../latency.ts), the
+// Audio menu in the info bar (Leo 2026-10-28: Audio as an icon there): latency mode (Low or Safe, ../latency.ts), the
 // output latency the browser reports, Chrome's dropout count, a warning when
 // the output device is not at 48 kHz, the direct monitoring tip, and the
 // MIDI controllers Togeda Bridge sees (../midi, MIDI Map mode).
@@ -6,7 +6,7 @@
 import { useEffect, useState } from "react";
 import { Button, Dialog, DialogTrigger, Popover } from "react-aria-components";
 import { useSignal } from "../../ui/store";
-import { Checkbox, cx, popPanel, Seg, segItem, segOn, Tip, toolClass } from "../../ui/kit";
+import { Checkbox, cx, popPanel, Seg, segItem, segOn, Tip } from "../../ui/kit";
 import { Icon } from "../../ui/Icon";
 import { BACKOFF_EVENTS, BACKOFF_WINDOW_MS, ENGINE_RATE, HIGH_LATENCY_MS } from "../latency";
 import { useApp } from "./ctx";
@@ -15,13 +15,18 @@ import { keyLabel } from "../keys";
 
 const khz = (r: number) => `${(r / 1000).toFixed(r % 1000 ? 1 : 0)} kHz`;
 
-export function AudioMenu({ caption = true }: { caption?: boolean }) {
+/** The info bar's Audio button: the gauge and the latency it reads, opening the menu upward. */
+export function AudioMenu() {
+  const a = useApp().audio();
+  const ms = a.baseMs !== null && a.outputMs !== null ? ` · ${(a.baseMs + a.outputMs).toFixed(1)} ms` : "";
   return (
     <DialogTrigger>
-      <Tip text="Audio: latency and device"><Button id="audio-toggle" aria-label="Audio" className={cx(toolClass, "!text-text2 data-pressed:bg-ctl")}>
-        <Icon name="gauge" size={20} />{caption && <span className="lbl text-sm">Audio</span>}
+      {/* Just the icon, as its neighbours in the info bar (Leo 2026-10-28); pointing at it names it with the latency. */}
+      <Tip text={`Audio: latency${a.started ? ` (${a.mode === "low" ? "Low" : "Safe"}${ms})` : ""}, output device and MIDI controllers`}><Button id="audio-toggle" aria-label="Audio"
+        className="size-ctl-xs p-0 border-0 rounded-2 bg-transparent text-text2 inline-flex items-center justify-center hover:bg-white/6 hover:text-text data-pressed:bg-ctl">
+        <Icon name="gauge" />
       </Button></Tip>
-      <Popover placement="bottom end" offset={6} containerPadding={8}
+      <Popover placement="top end" offset={6} containerPadding={8}
         className={cx("w-[300px] text-base leading-[1.35]", popPanel)}>
         <Dialog id="audio-menu" aria-label="Audio" className="outline-none p-3.5 flex flex-col gap-3"><AudioBody /></Dialog>
       </Popover>

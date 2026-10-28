@@ -100,9 +100,14 @@ async function fileFrames(d: ProcDeps, hash: string): Promise<number> {
   return d.media.get(hash)?.frames ?? Infinity;
 }
 
-/** Uploads a step's audio; resolves to its file's hash. */
-async function save(d: ProcDeps, audio: Float32Array[], name: string): Promise<string> {
-  const info = await d.media.importFile(wav(audio, `${name.slice(0, 60)}.wav`));
+/**
+ * Uploads a step's audio, time stamped where its first frame (`at` in the
+ * original file) plays in the song (bwf.ts); resolves to its file's hash.
+ */
+async function save(d: ProcDeps, audio: Float32Array[], name: string, c: Clip, pv: ClipProc | null, at: number): Promise<string> {
+  const stamp = d.model.startSeconds() + (d.model.ticksToFrames(c.span.s) - (c.span.o + procAt(pv) - at)) / RATE;
+  const info = await d.media.importFile(wav(audio, `${name.slice(0, 60)}.wav`, Math.max(0, stamp)));
+  d.model.setFileStamp(info.hash, Math.max(0, stamp), false); // joins the step's undo
   return info.hash;
 }
 
@@ -162,7 +167,7 @@ export async function processClips(d: ProcDeps, clips: Clip[], s: ProcSettings, 
     at = top.at;
   }
   const out = await run(d, input, s, [0, 0.9], at + input[0].length >= await fileFrames(d, ob));
-  const b = await save(d, out, `${c.name} ${s.plugin.name}`);
+  const b = await save(d, out, `${c.name} ${s.plugin.name}`, c, pv ?? null, at);
   d.progress?.(1);
   const step: ProcStep = { b, at, n: out[0].length, p: s.plugin, ...(await keep(d, s.state)), v: s.params, by, t: Date.now() };
   const steps = [...(pv ? pv.steps.slice(0, pv.on) : []), step];
@@ -231,7 +236,7 @@ async function rerender(d: ProcDeps, clips: Clip[], from: number, first: ProcSet
   const end = jobs.length ? await fileFrames(d, pv.ob) : Infinity;
   for (const [i, j] of jobs.entries()) {
     input = await run(d, input, j.s, [i / jobs.length, ((i + 0.9) / jobs.length)], at + input[0].length >= end);
-    const b = await save(d, input, `${clips[0].name} ${j.s.plugin.name}`);
+    const b = await save(d, input, `${clips[0].name} ${j.s.plugin.name}`, clips[0], pv, at);
     steps.push({ b, at, n: input[0].length, p: j.s.plugin, ...(await keep(d, j.s.state)), v: j.s.params, by: j.by, t: j.t });
   }
   d.progress?.(1);

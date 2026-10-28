@@ -4,7 +4,7 @@
 // plug-in onto the clip (ProcessView.tsx). The mixer is the Session View's (Cmd+=), as in
 // Live. Takes are chosen in the arrangement's take lanes, not here.
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Button, ToggleButton } from "react-aria-components";
 import { useSignal } from "../../ui/store";
 import { C, TRACK } from "../../palette";
@@ -25,42 +25,16 @@ const emptyCls = "empty flex-1 grid place-items-center text-text3";
 const label = "text-text2 text-right whitespace-nowrap";
 const head = "text-xs font-medium text-text2";
 
-// The panel's height: drag its top edge (Live's Detail View resizes too).
-const HEIGHT_KEY = "daw.detailHeight";
-function useHeight(): [number, (h: number) => void] {
-  // On a short screen it starts smaller, so the timeline keeps most of the room (C5).
-  const [h, setH] = useState(() => {
-    const fallback = Math.round(Math.max(216, Math.min(300, innerHeight * 0.3)));
-    try { return Number(localStorage.getItem(HEIGHT_KEY)) || fallback; } catch { return fallback; }
-  });
-  return [h, (v) => {
-    const n = Math.round(Math.max(160, Math.min(560, v)));
-    setH(n);
-    try { localStorage.setItem(HEIGHT_KEY, String(n)); } catch { /* private window */ }
-  }];
-}
+// One height, not resizable (Leo 2026-10-28): room for a plug-in card's
+// picture, an EQ band line and two-line knobs, in a rack too, and for the Clip View.
+const DETAIL_H = 304;
 
 export function Bottom() {
   const { ui, st } = useApp();
   useSignal(ui);
-  const [stored, setHeight] = useHeight();
-  const [, resized] = useState(0);
-  useEffect(() => { const f = () => resized((n) => n + 1); addEventListener("resize", f); return () => removeEventListener("resize", f); }, []);
-  const height = Math.min(stored, Math.max(160, Math.round(innerHeight * 0.45))); // never more than about half the window
-  const grip = (ev: React.PointerEvent) => {
-    const y0 = ev.clientY, h0 = height;
-    const move = (e: PointerEvent) => setHeight(h0 + (y0 - e.clientY));
-    const up = () => { removeEventListener("pointermove", move); removeEventListener("pointerup", up); };
-    addEventListener("pointermove", move);
-    addEventListener("pointerup", up);
-  };
   if (st.detailHidden) return null;
   return (
-    <section id="bottom" className="detail flex-none flex flex-col border-t border-line relative bg-side" style={{ height }}>
-      {/* The resize grip, always visible (U4): a short bar on the top edge. */}
-      <div aria-hidden="true" className="absolute inset-x-0 -top-1 h-2 cursor-ns-resize z-10 grid place-items-center group" onPointerDown={grip}>
-        <span className="w-8 h-[3px] rounded-1 bg-text3/60 group-hover:bg-text2" />
-      </div>
+    <section id="bottom" className="detail flex-none flex flex-col border-t border-line relative bg-side max-[699px]:hidden" style={{ height: DETAIL_H }}>
       <div className="flex-1 min-h-0 flex">
         <div className="flex-1 min-w-0 flex flex-col"><Detail /></div>
         <PictureDock />

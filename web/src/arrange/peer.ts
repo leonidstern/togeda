@@ -41,6 +41,8 @@ export const marker = z.object({ tick: finite, name: z.string() });
 export const file = z.object({
   name: z.string(), frames: z.number().check(z.gte(0)), folder: z.nullable(z.string()),
   by: z.string(), at: z.number(), deleted: z.optional(z.boolean()),
+  /** Its BWF time stamp, seconds since midnight (bwf.ts). */
+  stamp: z.optional(z.number().check(z.gte(0), z.lte(86400 * 2))),
 });
 export const folder = z.object({ name: z.string(), pos: z.number() });
 /** The picture track's video (model.ts Video): the file each person links on their own computer. */
@@ -51,6 +53,8 @@ export const video = z.object({
 });
 /** Its frame rate: [frames per second, drop frame]. */
 export const videoRate = z.tuple([z.number().check(z.gte(10), z.lte(120)), z.boolean()]);
+/** The song's start timecode with no picture (model.ts startTc): frames at its rate, and the rate. */
+export const startTc = z.tuple([z.number().check(z.gte(0), z.lte(120 * 86400)), z.number().check(z.gte(10), z.lte(120)), z.boolean()]);
 /** Where cuts in the picture are, in seconds of the video, at most 5,000. */
 export const videoCuts = z.object({ id: z.string(), at: z.array(z.number().check(z.gte(0))).check(z.maxLength(5000)) });
 /** The shared 720p copy of a video (model.ts VideoCopy): stored by its SHA-256 like audio. */
