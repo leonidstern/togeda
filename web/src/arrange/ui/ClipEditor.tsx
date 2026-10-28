@@ -135,7 +135,7 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
       // in its track color, as in the arrangement (look D, 2026-10-27).
       const xs = x(s), xe = x(e);
       const mid = (top + bottom) / 2, half = (bottom - top) / 2;
-      const region = () => { g.beginPath(); g.roundRect(xs + 0.5, top + 0.5, Math.max(1, xe - xs - 1), bottom - top - 1, 6); };
+      const region = () => { g.beginPath(); g.roundRect(xs + 0.5, top + 0.5, Math.max(1, xe - xs - 1), bottom - top - 1, 2); };
       g.globalAlpha = 0.85;
       g.fillStyle = color;
       region();
@@ -232,7 +232,7 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
       const lw = g.measureText(label).width + 10;
       const ly = clamp(gy - 18, top + 2, bottom - 16);
       g.fillStyle = "rgba(28,28,30,0.85)";
-      g.beginPath(); g.roundRect(xs + 8, ly, lw, 15, 4); g.fill();
+      g.beginPath(); g.roundRect(xs + 8, ly, lw, 15, 2); g.fill();
       g.fillStyle = "#e5e5e7";
       g.fillText(label, xs + 13, ly + 7.5);
       // Diamonds (over the gain label): drag up or down to bend a fade, double-click to straighten it.
@@ -251,7 +251,7 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
         const fw = 16;
         g.fillStyle = color;
         g.beginPath();
-        g.roundRect(left ? fx : fx - fw, 4, fw, 16, left ? [0, 4, 4, 0] : [4, 0, 0, 4]);
+        g.roundRect(left ? fx : fx - fw, 4, fw, 16, left ? [0, 2, 2, 0] : [2, 0, 0, 2]);
         g.fill();
         g.fillStyle = "#1c1c1e";
         g.fillText(text, (left ? fx : fx - fw) + 4.5, 12.5);
@@ -311,7 +311,7 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
       g.fillRect(cx, RULER, 1, h - RULER);
       const name = p.user;
       const nw = g.measureText(name).width + 12;
-      g.beginPath(); g.roundRect(cx + 4, RULER + 4, nw, 15, 4); g.fill();
+      g.beginPath(); g.roundRect(cx + 4, RULER + 4, nw, 15, 2); g.fill();
       g.fillStyle = "#fff";
       g.fillText(name, cx + 10, RULER + 11.5);
     }

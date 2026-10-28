@@ -22,7 +22,7 @@ export function AudioMenu({ caption = true }: { caption?: boolean }) {
         <Icon name="gauge" size={20} />{caption && <span className="lbl text-[12px]">Audio</span>}
       </Button></Tip>
       <Popover placement="bottom end" offset={6} containerPadding={8}
-        className="w-[300px] rounded-lg bg-sheet text-text text-[13px] leading-[1.35] outline-none shadow-[0_10px_30px_rgba(0,0,0,0.55),inset_0_0_0_1px_rgba(255,255,255,0.1)]">
+        className="w-[300px] rounded-[2px] bg-sheet text-text text-[13px] leading-[1.35] outline-none shadow-[0_10px_30px_rgba(0,0,0,0.55),inset_0_0_0_1px_rgba(255,255,255,0.1)]">
         <Dialog id="audio-menu" aria-label="Audio" className="outline-none p-3.5 flex flex-col gap-3"><AudioBody /></Dialog>
       </Popover>
     </DialogTrigger>

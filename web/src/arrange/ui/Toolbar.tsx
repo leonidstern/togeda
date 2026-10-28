@@ -28,7 +28,7 @@ const SNAP = [["bar", "Bar"], ["2", "1/2"], ["4", "1/4"], ["8", "1/8"], ["16", "
 // first, into More), the review's sending progress (the Share window has it
 // too), the loop fields, then a narrower position and title.
 const SNAP_AT = 1, AUDIO_AT = 2, AVATARS_AT = 3, CHIP_AT = 10, LOOP_AT = 11, FOLDS = 12;
-const segBtn = "w-9 h-seg border-0 rounded-[5px] text-text flex items-center justify-center";
+const segBtn = "w-9 h-seg border-0 rounded-[1px] text-text flex items-center justify-center";
 
 export function Toolbar() {
   const app = useApp();
@@ -121,7 +121,7 @@ export function Toolbar() {
         {n < LOOP_AT && <span className="w-[50px]">Start</span>}<span className="w-9">Loop</span>{n < LOOP_AT && <span className="w-[50px]">Length</span>}
       </div>
       </div>
-      <div className="lcd flex items-center h-ctl rounded-[7px] bg-lane shadow-[inset_0_0_0_1px_var(--color-seg)] px-1">
+      <div className="lcd flex items-center h-ctl rounded-[2px] bg-lane shadow-[inset_0_0_0_1px_var(--color-seg)] px-1">
         <Tip text="Position: click to switch bars and time"><Button id="position"
           className={cx("lbl h-seg border-0 bg-transparent text-text font-medium text-[15px] tracking-[0.4px]", n < FOLDS ? "min-w-[92px]" : "min-w-[72px]")} onPress={act.toggleClock} /></Tip>
         <span className="w-px h-4 bg-seg" />
@@ -179,7 +179,7 @@ function LoopField({ which }: { which: "start" | "length" }) {
       <ScrubField id={`loop-${which}`} label={len ? "Loop length, bars.beats.sixteenths" : "Loop start, bars.beats.sixteenths"}
         value={value} digits={0} min={len ? beat / 4 : 0} max={tpb * 9999} step={tpb} fine={beat / 4} perPx={tpb / 8} dragStep={tpb}
         format={(t) => fmtBars(t, tpb, beat, len)} parse={(s) => parseBars(s, tpb, beat, len)}
-        className={cx("w-[50px] h-seg border-0 rounded-[5px] bg-transparent text-text text-[12px] font-medium text-center tabular-nums outline-none",
+        className={cx("w-[50px] h-seg border-0 rounded-[1px] bg-transparent text-text text-[12px] font-medium text-center tabular-nums outline-none",
           !L.on && "text-text2")}
         onSet={set} onLive={set} />
     </Tip>
@@ -231,7 +231,7 @@ function ReviewBar({ collab }: { collab: Collab | null }) {
         <Button id="play" aria-label="Play" aria-keyshortcuts="Space" className={cx(segBtn, "[&.on]:bg-sel [&.on]:shadow-[0_1px_1px_rgba(0,0,0,0.3)]")} onPress={act.play}><Icon name="play" /></Button>
         <Button id="stop" aria-label="Stop" className={segBtn} onPress={act.stop}><Icon name="stop" /></Button>
       </Seg>
-      <div className="lcd flex items-center h-ctl rounded-[7px] bg-lane shadow-[inset_0_0_0_1px_var(--color-seg)] px-1">
+      <div className="lcd flex items-center h-ctl rounded-[2px] bg-lane shadow-[inset_0_0_0_1px_var(--color-seg)] px-1">
         <Tip text="Position: click to switch bars and time"><Button id="position" className="lbl h-seg min-w-[92px] border-0 bg-transparent text-text font-medium text-[15px] tracking-[0.4px]" onPress={act.toggleClock} /></Tip>
       </div>
       <ToolbarTimecode />

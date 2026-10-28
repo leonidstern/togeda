@@ -88,11 +88,11 @@ export function Browser() {
   const colorOf = (hash: string) => {
     const c = model.clips().find((x) => x.blob === hash);
     const t = c && model.track(c.span.t);
-    return t ? trackColor(t) : "#8e8e93";
+    return t ? trackColor(t) : "var(--color-text3)";
   };
 
   const fileItem = (f: (typeof files)[number]): Item => ({
-    key: `p:${f.hash}`, title: f.name, icon: "wave", color: f.clips.length ? colorOf(f.hash) : "#8e8e93", dim: !f.clips.length,
+    key: `p:${f.hash}`, title: f.name, icon: "wave", color: f.clips.length ? colorOf(f.hash) : "var(--color-text3)", dim: !f.clips.length,
     sub: [f.clips.length ? `${f.clips.length} clip${f.clips.length === 1 ? "" : "s"}` : "Unused", f.status].filter(Boolean).join(" · "),
     len: fmtLength(f.frames), type: DRAG.blob, data: f.hash, hash: f.hash,
     click: () => { if (f.clips.length) browse.selectClips(f.clips); },
@@ -164,7 +164,7 @@ export function Browser() {
 
   const libraryItems = (): Item[] => (lib.files ?? []).map((f) => ({
     key: `l:${f.hash}`, title: f.name.replace(/\.[^.]+$/, ""), sub: f.projectName ? `From ${f.projectName}` : when(f.added),
-    len: f.seconds ? fmtLength(f.seconds * 48000) : "", icon: "wave", color: "#8e8e93",
+    len: f.seconds ? fmtLength(f.seconds * 48000) : "", icon: "wave", color: "var(--color-text3)",
     type: DRAG.library, data: JSON.stringify(f), hash: media.get(f.hash) ? f.hash : undefined,
   }));
 
@@ -348,7 +348,7 @@ export function Browser() {
       <input ref={importer} type="file" accept="audio/*,.wav,.aif,.aiff,.flac,.mp3,.ogg,.m4a" multiple hidden
         onChange={(e) => { browse.importOnly(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
       <div className="h-ruler flex-none flex items-center px-2.5 bg-head border-b border-line">
-        <label className="flex-1 h-ctl flex items-center gap-1 pl-1.5 pr-1 rounded-md bg-lane text-text3 shadow-[inset_0_0_0_1px_var(--color-seg)] focus-within:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3)]">
+        <label className="flex-1 h-ctl flex items-center gap-1 pl-1.5 pr-1 rounded-[2px] bg-lane text-text3 shadow-[inset_0_0_0_1px_var(--color-seg)] focus-within:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3)]">
           <Icon name="search" />
           <input id="browser-search" aria-label="Search the browser" placeholder="Search" value={query} spellCheck={false}
             className="flex-1 min-w-0 border-0 outline-none bg-transparent text-text text-[12px] p-0 placeholder:text-text3"
@@ -373,7 +373,7 @@ export function Browser() {
           return (
             <button key={s} data-section={s} aria-current={on || undefined} onClick={() => setSection(s)}
               onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); if (!on) setSection(s); app.act.openMenu(e.clientX, e.clientY, sectionMenu(s)); }}
-              className={cx("h-ctl flex items-center gap-2 px-2 [@media(max-height:760px)]:gap-1.5 [@media(max-height:760px)]:px-1.5 border-0 rounded-md text-left text-[12px]", on ? "bg-ctl text-white font-medium" : "bg-transparent text-text hover:bg-white/5", none && "text-text2")}>
+              className={cx("h-ctl flex items-center gap-2 px-2 [@media(max-height:760px)]:gap-1.5 [@media(max-height:760px)]:px-1.5 border-0 rounded-[2px] text-left text-[12px]", on ? "bg-ctl text-white font-medium" : "bg-transparent text-text hover:bg-white/5", none && "text-text2")}>
               {glyph(SECTION_ICONS[s], none ? "var(--color-sel)" : "var(--color-accent)")}
               <span className="lbl flex-1 whitespace-nowrap">{SECTION_NAMES[s]}</span>
               <span className={cx("text-[11px] whitespace-nowrap", results ? (n ? "font-medium text-text" : "text-text3") : on ? "text-text2" : "text-text3")}>
@@ -399,18 +399,18 @@ export function Browser() {
         )}
         {!results && section === "library" && (
           <Button aria-label="Reload library" onPress={browse.loadLibrary} isDisabled={lib.loading}
-            className="lbl h-5 px-2 border-0 rounded bg-seg text-text text-[11px] disabled:opacity-40">Reload</Button>
+            className="lbl h-5 px-2 border-0 rounded-[1px] bg-seg text-text text-[11px] disabled:opacity-40">Reload</Button>
         )}
         {!results && section === "projects" && (
           <span className="flex gap-1">
             {projects.allowed && (
-              <Button onPress={() => void projects.create()} className="lbl h-5 px-2 border-0 rounded bg-seg text-text text-[11px]">New Project</Button>
+              <Button onPress={() => void projects.create()} className="lbl h-5 px-2 border-0 rounded-[1px] bg-seg text-text text-[11px]">New Project</Button>
             )}
-            <Button id="sign-out" onPress={() => void projects.signOut()} className="lbl h-5 px-2 border-0 rounded bg-seg text-text text-[11px]">Sign Out</Button>
+            <Button id="sign-out" onPress={() => void projects.signOut()} className="lbl h-5 px-2 border-0 rounded-[1px] bg-seg text-text text-[11px]">Sign Out</Button>
           </span>
         )}
         {!results && section === "places" && places.canAdd && canEdit() && (
-          <Button onPress={() => void places.add(expand)} className="lbl h-5 px-2 border-0 rounded bg-seg text-text text-[11px]">Add Folder…</Button>
+          <Button onPress={() => void places.add(expand)} className="lbl h-5 px-2 border-0 rounded-[1px] bg-seg text-text text-[11px]">Add Folder…</Button>
         )}
       </div>
 
@@ -438,7 +438,7 @@ export function Browser() {
         {!items.length && empty && <p className="m-0 px-2 py-2 text-[11px] leading-[1.4] text-text3">{empty}</p>}
         {!results && section === "project" && canEdit() && (
           <Button id="new-folder" onPress={() => void newFolder()}
-            className="h-ctl flex-none flex items-center gap-2 pl-2 border-0 rounded-md bg-transparent text-text2 text-[12px] text-left hover:bg-white/5">
+            className="h-ctl flex-none flex items-center gap-2 pl-2 border-0 rounded-[2px] bg-transparent text-text2 text-[12px] text-left hover:bg-white/5">
             <Icon name="plus" />New Folder…
           </Button>
         )}
@@ -502,10 +502,10 @@ function useRows(list: React.RefObject<HTMLDivElement | null>, items: Item[]) {
 
 function Segs({ value, onChange, options }: { value: string; onChange: (v: string) => void; options: [string, string][] }) {
   return (
-    <div role="group" className="flex gap-0.5 p-0.5 rounded-md bg-seg">
+    <div role="group" className="flex gap-0.5 p-0.5 rounded-[2px] bg-seg">
       {options.map(([v, label]) => (
         <button key={v} aria-pressed={value === v} onClick={() => onChange(v)}
-          className={cx("lbl h-5 px-2 border-0 rounded text-[11px] font-medium whitespace-nowrap", value === v ? "bg-sel text-white shadow-[0_1px_1px_rgba(0,0,0,0.3)]" : "bg-transparent text-text")}>{label}</button>
+          className={cx("lbl h-5 px-2 border-0 rounded-[1px] text-[11px] font-medium whitespace-nowrap", value === v ? "bg-sel text-white shadow-[0_1px_1px_rgba(0,0,0,0.3)]" : "bg-transparent text-text")}>{label}</button>
       ))}
     </div>
   );
@@ -527,7 +527,7 @@ function Row({ item: i, selected, playing, onSelect, onAdd, onMenu, onDropFiles 
       data-info={[i.title, i.sub, i.len].filter(Boolean).join(" · ") + (i.go ? ". Click to open this project."
         : i.toggle && !i.type ? ". Click the arrow to open or close it."
         : i.type ? ". Drag it onto a track, or double-click to add it to the selected track." : "")}
-      className={cx("flex-none flex items-center gap-2 rounded-md pr-2 cursor-default select-none", tall ? "h-10" : "h-ctl",
+      className={cx("flex-none flex items-center gap-2 rounded-[2px] pr-2 cursor-default select-none", tall ? "h-10" : "h-ctl",
         i.indent ? "pl-[30px]" : i.toggle ? "pl-1" : "pl-2", selected ? "bg-accent text-white" : "hover:bg-white/5",
         over && i.dropTo !== null && "shadow-[inset_0_0_0_1px_var(--color-accent)] bg-accent/15")}
       onClick={onSelect} onDoubleClick={onAdd}
@@ -566,7 +566,7 @@ function Row({ item: i, selected, playing, onSelect, onAdd, onMenu, onDropFiles 
       </span>
       {playing && <Icon name="bars" />}
       {i.count && <span className={cx("text-[11px]", selected ? "text-white/85" : "text-text3")}>{i.count}</span>}
-      {i.tag && <span className={cx("text-[10px] font-medium px-[5px] py-px rounded", selected ? "text-white shadow-[inset_0_0_0_1px_rgba(255,255,255,0.6)]" : "text-text2 shadow-[inset_0_0_0_1px_var(--color-ctl)]")}>{i.tag}</span>}
+      {i.tag && <span className={cx("text-[10px] font-medium px-[5px] py-px rounded-[1px]", selected ? "text-white shadow-[inset_0_0_0_1px_rgba(255,255,255,0.6)]" : "text-text2 shadow-[inset_0_0_0_1px_var(--color-ctl)]")}>{i.tag}</span>}
       {i.len && <span className={cx("text-[11px] tabular-nums", selected ? "text-white/85" : "text-text3")}>{i.len}</span>}
     </div>
   );
@@ -613,12 +613,12 @@ function PreviewBar({ current }: { current: Item | null }) {
       }}>
       <button aria-label="Preview on click" aria-pressed={on} onClick={() => browse.setPreviewOn(!on)}
         data-info={on ? "Preview on click is on" : "Preview on click is off"}
-        className={cx("size-ctl flex-none border-0 rounded-md grid place-items-center", on ? "bg-accent/20 text-accent" : "bg-transparent text-text2 hover:bg-white/5")}>
+        className={cx("size-ctl flex-none border-0 rounded-[2px] grid place-items-center", on ? "bg-accent/20 text-accent" : "bg-transparent text-text2 hover:bg-white/5")}>
         <Icon name="headphones" />
       </button>
       <button aria-label={playing ? "Stop preview" : "Play preview"} disabled={!playing && !target}
         onClick={() => { if (playing) browse.preview.stop(); else if (target) browse.play(target.key, target.type!, target.data!, target.title); }}
-        className="size-ctl flex-none border-0 rounded-md bg-seg text-text grid place-items-center disabled:opacity-40">
+        className="size-ctl flex-none border-0 rounded-[2px] bg-seg text-text grid place-items-center disabled:opacity-40">
         {playing
           ? <Icon name="stopSm" />
           : <Icon name="playSm" />}
@@ -772,7 +772,7 @@ function usePlaces(bridge: BridgeClient) {
           if (o) walk(k, entries.get(k), depth + 1);
         } else if (x.file) {
           placeFiles.set(k, x.file);
-          out.push({ key: k, title: x.name.replace(/\.[^.]+$/, ""), sub: x.name.split(".").pop()?.toUpperCase(), icon: "wave", color: "#8e8e93",
+          out.push({ key: k, title: x.name.replace(/\.[^.]+$/, ""), sub: x.name.split(".").pop()?.toUpperCase(), icon: "wave", color: "var(--color-text3)",
             indent: true, type: DRAG.place, data: k });
         }
       }

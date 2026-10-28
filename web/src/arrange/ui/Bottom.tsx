@@ -94,7 +94,7 @@ function Detail() {
         <Seg role="group" aria-label="Detail View">
           {(["clip", "track"] as const).map((v) => (
             <Button key={v} id={`detail-${v}`} aria-pressed={view === v} onPress={() => act.setDetail(v)}
-              className={cx("lbl h-seg px-3 rounded-[5px] text-[12px] font-medium", view === v && "bg-sel text-white shadow-[0_1px_1px_rgba(0,0,0,0.3)]")}>
+              className={cx("lbl h-seg px-3 rounded-[1px] text-[12px] font-medium", view === v && "bg-sel text-white shadow-[0_1px_1px_rgba(0,0,0,0.3)]")}>
               {v === "clip" ? "Clip" : "Track"}
             </Button>
           ))}
@@ -108,24 +108,24 @@ function Detail() {
         )}
         {view === "clip" && !sclip && st.view !== "session" && clip && (
           <>
-            <span className="flex items-center gap-[7px] min-w-0"><span className="size-[9px] rounded-[3px] flex-none" style={{ background: color }} /><ClipName key={clip.id} c={clip} /></span>
+            <span className="flex items-center gap-[7px] min-w-0"><span className="size-[9px] rounded-[2px] flex-none" style={{ background: color }} /><ClipName key={clip.id} c={clip} /></span>
             <span className="text-text2 text-[12px] whitespace-nowrap">on {track?.name ?? "?"}</span>
             <span className="flex-1" />
-            <Button className="lbl h-ctl px-2.5 rounded-md text-text2 text-[12px] hover:bg-ctl" onPress={() => commands.find((c) => c.id === "zoom-sel")?.run()}>Zoom to Clip</Button>
+            <Button className="lbl h-ctl px-2.5 rounded-[2px] text-text2 text-[12px] hover:bg-ctl" onPress={() => commands.find((c) => c.id === "zoom-sel")?.run()}>Zoom to Clip</Button>
           </>
         )}
         {view === "track" && (
           <>
-            {st.selectedTrack === "master" && <span className="flex items-center gap-[7px] font-medium text-[13px] min-w-0"><span className="size-[9px] rounded-[3px] flex-none bg-[#e5e5e7]" /><span className="truncate">Main</span></span>}
+            {st.selectedTrack === "master" && <span className="flex items-center gap-[7px] font-medium text-[13px] min-w-0"><span className="size-[9px] rounded-[2px] flex-none bg-text" /><span className="truncate">Main</span></span>}
             {st.selectedTrack === "master" && masterFx && <span className="text-text2 text-[12px] whitespace-nowrap">{masterFx.fx.length} plug-in{masterFx.fx.length === 1 ? "" : "s"}{masterChain ? ` · latency ${((masterChain.latency / 48000) * 1000).toFixed(1)} ms` : ""}{cpu(masterFx)}</span>}
-            {track && <span className="flex items-center gap-[7px] font-medium text-[13px] min-w-0"><span className="size-[9px] rounded-[3px] flex-none" style={{ background: color }} /><span className="truncate">{track.name}</span></span>}
+            {track && <span className="flex items-center gap-[7px] font-medium text-[13px] min-w-0"><span className="size-[9px] rounded-[2px] flex-none" style={{ background: color }} /><span className="truncate">{track.name}</span></span>}
             {track && <span className="text-text2 text-[12px] whitespace-nowrap">{track.fx.length} plug-in{track.fx.length === 1 ? "" : "s"}{chain ? ` · latency ${((chain.latency / 48000) * 1000).toFixed(1)} ms` : ""}{cpu(track)}</span>}
             <span className="flex-1" />
             <BridgeStatus quiet={!track && st.selectedTrack !== "master"} />
           </>
         )}
         {/* Hiding it gives the timeline the room; the shortcut is on the button, not only in a tip (U4). */}
-        <Button id="detail-hide" className="lbl h-ctl px-2.5 rounded-md text-text2 text-[12px] whitespace-nowrap hover:bg-ctl flex-none ml-auto"
+        <Button id="detail-hide" className="lbl h-ctl px-2.5 rounded-[2px] text-text2 text-[12px] whitespace-nowrap hover:bg-ctl flex-none ml-auto"
           onPress={() => commands.find((c) => c.id === "detail-view")?.run()}>Hide {keyLabel("Alt+D")}</Button>
       </div>
       {view === "track"
@@ -278,7 +278,7 @@ function ClipProps({ c }: { c: Clip }) {
 const grid = "grid grid-cols-[56px_minmax(0,1fr)] gap-x-1.5 gap-y-1.5 items-center";
 const rowLabel = "text-text2 whitespace-nowrap";
 const halfDouble = "h-ctl-sm px-1.5 border-0 rounded-[2px] bg-ctl text-text text-[12px] disabled:opacity-40";
-const setBtn = "h-ctl-sm px-2 border-0 rounded-[2px] bg-ctl text-text text-[12px] outline-none data-hovered:bg-sel data-disabled:opacity-40 data-focus-visible:outline-2 data-focus-visible:outline-accent";
+const setBtn = "h-ctl-sm px-2 border-0 rounded-[2px] bg-ctl text-text text-[12px] outline-none data-hovered:bg-sel data-disabled:opacity-40 data-focus-visible:outline-2 data-focus-visible:outline-accent/55";
 
 /** A place or length in bars.beats.sixteenths, typed or dragged (Start, End, Length). */
 function BarsField({ id, label, value, length, disabled, onSet }: { id: string; label: string; value: number; length?: boolean; disabled: boolean; onSet: (v: number) => void }) {

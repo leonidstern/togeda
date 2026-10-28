@@ -21,13 +21,13 @@ import { HeightGrip } from "./Headers";
 import { ScrubField } from "./ScrubField";
 
 const th = "th absolute inset-x-0 flex border-b overflow-hidden";
-const strip = "strip w-1 my-[5px] ml-1 rounded-sm flex-none";
+const strip = "strip w-1 my-[5px] ml-1 rounded-[1px] flex-none";
 const small = "h-[18px] px-1.5 rounded-[1px] border-0 text-[11px] font-medium whitespace-nowrap flex-none";
 
 /** "In Sync", "Out of Sync by 2 Frames": written by the frame loop; the dot follows data-state. */
 function SyncChip({ className }: { className?: string }) {
   return (
-    <span className={cx("chip inline-flex items-center gap-[5px] h-[18px] px-[7px] rounded-[1px] bg-lane text-[10.5px] whitespace-nowrap",
+    <span className={cx("chip inline-flex items-center gap-[5px] h-[18px] px-[7px] rounded-[1px] bg-lane text-[10px] whitespace-nowrap",
       "before:content-[''] before:size-[7px] before:rounded-full before:bg-green data-[state=off]:before:bg-orange data-[state=off]:shadow-[0_0_0_1px_var(--color-orange)] data-[state=none]:before:bg-text3",
       className)} data-picture-sync data-state="in">In Sync</span>
   );
@@ -97,7 +97,7 @@ export function PictureRow({ r }: { r: Row }) {
   return (
     <div className={cx(th, "picture bg-th-master border-line select-none")} style={{ top: r.y, height: r.h }} data-picture-row
       onContextMenu={(e) => { e.preventDefault(); if (!REVIEW) menu(e.clientX, e.clientY); }}>
-      <div className={strip} style={{ background: "#e5e5e7" }} />
+      <div className={strip} style={{ background: "var(--color-text)" }} />
       <div className="body flex-1 min-w-0 pl-2 pr-1 pt-1 pb-0.5 flex flex-col gap-0.5 overflow-hidden">
         <div className="h-[18px] flex-none flex items-center gap-1.5 min-w-0">
           <span className="name text-[12px] font-medium whitespace-nowrap">Picture</span>
@@ -231,7 +231,7 @@ export function ToolbarTimecode() {
   return (
     <>
       <span id="timecode" data-picture-tc data-info={`Timecode of the picture at the playhead. Go to Timecode: ${keyLabel("Alt+G")}`}
-        className="lcd h-ctl flex items-center px-2.5 rounded-[7px] bg-lane shadow-[inset_0_0_0_1px_var(--color-seg)] text-yellow text-[15px] font-medium tabular-nums tracking-[0.4px] whitespace-nowrap" />
+        className="lcd h-ctl flex items-center px-2.5 rounded-[2px] bg-lane shadow-[inset_0_0_0_1px_var(--color-seg)] text-yellow text-[15px] font-medium tabular-nums tracking-[0.4px] whitespace-nowrap" />
       <Select id="frame-rate" small label="Frame rate" value={rateId(model.videoRate())} isDisabled={!canEdit() || model.videoLocked()} className="flex-none"
         options={RATES.map((r) => ({ id: r.id, label: r.label }))}
         onChange={(id) => { const r = RATES.find((x) => x.id === id); if (r) app.picture.edit.setRate(r.rate); }} />

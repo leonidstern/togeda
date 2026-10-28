@@ -347,7 +347,7 @@ export class ArrangeCanvas {
       p.setColor(hex(ck, g.color));
       const dash = ck.PathEffect.MakeDash([6, 4]);
       p.setPathEffect(dash);
-      c.drawRRect(ck.RRectXY(ck.LTRBRect(this.x(view, g.s), r.y + 3, this.x(view, g.e), r.y + r.h - 3), 5, 5), p);
+      c.drawRRect(ck.RRectXY(ck.LTRBRect(this.x(view, g.s), r.y + 3, this.x(view, g.e), r.y + r.h - 3), 2, 2), p);
       p.setPathEffect(null);
       dash.delete();
     }
@@ -359,7 +359,7 @@ export class ArrangeCanvas {
     const rc = scene.recording, rcr = rc && scene.rows[rc.row];
     if (rc && rcr && scene.playhead > rc.s) {
       const x0 = this.x(view, rc.s), x1 = this.x(view, scene.playhead);
-      const rr = ck.RRectXY(ck.LTRBRect(x0, rcr.y + 3, x1, rcr.y + rcr.h - 3), 5, 5);
+      const rr = ck.RRectXY(ck.LTRBRect(x0, rcr.y + 3, x1, rcr.y + rcr.h - 3), 2, 2);
       p.setColor(hex(ck, C.red, 0.28));
       c.drawRRect(rr, p);
       p.setColor(hex(ck, C.red));
@@ -375,7 +375,7 @@ export class ArrangeCanvas {
       const tw = this.width(g.text, this.smallFont) + 12;
       const tx = Math.max(2, Math.min(w - tw - 2, x + 4)), ty = Math.max(visibleTop + 2, gr.y - 16);
       p.setColor(hex(ck, C.ink, 0.92));
-      c.drawRRect(ck.RRectXY(ck.XYWHRect(tx, ty, tw, 15), 4, 4), p);
+      c.drawRRect(ck.RRectXY(ck.XYWHRect(tx, ty, tw, 15), 2, 2), p);
       p.setColor(hex(ck, C.text));
       c.drawText(g.text, tx + 6, ty + 11, p, this.smallFont);
     }
@@ -683,7 +683,7 @@ export class ArrangeCanvas {
     const lane = r.kind === "lane";
     const head = lane ? 0 : CLIP_HEAD;
     const rect = ck.LTRBRect(x0, y0, x1, y1);
-    const rr = ck.RRectXY(rect, 5, 5);
+    const rr = ck.RRectXY(rect, 2, 2);
     p.setStyle(ck.PaintStyle.Fill);
     const a = clip.muted ? 0.4 : 1;
     c.save();
@@ -756,7 +756,7 @@ export class ArrangeCanvas {
       const label = `Used in ${h.label}`;
       const tw = this.width(label, this.smallFont) + 20;
       p.setColor(hex(ck, C.ink, 0.85));
-      c.drawRRect(ck.RRectXY(ck.XYWHRect(hx, y0 + 3, tw, 15), 7.5, 7.5), p);
+      c.drawRRect(ck.RRectXY(ck.XYWHRect(hx, y0 + 3, tw, 15), 2, 2), p);
       p.setColor(hex(ck, C.green));
       c.drawCircle(hx + 8, y0 + 10.5, 3, p);
       p.setColor(hex(ck, C.text));
@@ -768,13 +768,13 @@ export class ArrangeCanvas {
       p.setStyle(ck.PaintStyle.Stroke);
       p.setStrokeWidth(2);
       p.setColor(hex(ck, clip.ring));
-      c.drawRRect(ck.RRectXY(ck.LTRBRect(x0 + 1, y0 + 1, x1 - 1, y1 - 1), 5, 5), p);
+      c.drawRRect(ck.RRectXY(ck.LTRBRect(x0 + 1, y0 + 1, x1 - 1, y1 - 1), 2, 2), p);
       p.setStyle(ck.PaintStyle.Fill);
     }
     if (clip.tag) {
       const tw = this.width(clip.tag.text, this.smallFont) + 12;
       p.setColor(hex(ck, clip.tag.color));
-      c.drawRRect(ck.RRectXY(ck.XYWHRect(x1 - tw, y0, tw, 15), 5, 5), p);
+      c.drawRRect(ck.RRectXY(ck.XYWHRect(x1 - tw, y0, tw, 15), 2, 2), p);
       p.setColor(hex(ck, C.ink));
       this.text(c, clip.tag.text, x1 - tw + 6, y0 + 11, tw, this.smallFont);
     }
@@ -921,7 +921,7 @@ export class ArrangeCanvas {
       const tw = nw + this.width(m.name, this.smallFont) + 12;
       if (x + tw < 0) return;
       p.setColor(hex(ck, C.marker));
-      c.drawRRect(ck.RRectXY(ck.XYWHRect(x + 1, 2, tw, 14), 7, 7), p);
+      c.drawRRect(ck.RRectXY(ck.XYWHRect(x + 1, 2, tw, 14), 2, 2), p);
       if (num) { p.setColor(hex(ck, C.text2)); c.drawText(num, x + 7, 13, p, this.smallFont); }
       p.setColor(hex(ck, C.text));
       c.drawText(m.name, x + 7 + nw, 13, p, this.smallFont);
@@ -932,7 +932,7 @@ export class ArrangeCanvas {
       if (x < 0 || x > w) continue;
       p.setColor(hex(ck, o.color));
       c.drawRect(ck.XYWHRect(x, MARKERS_H, 2, RULER_H - MARKERS_H), p);
-      c.drawRRect(ck.RRectXY(ck.XYWHRect(x + 3, MARKERS_H, 11, 11), 3, 3), p);
+      c.drawRRect(ck.RRectXY(ck.XYWHRect(x + 3, MARKERS_H, 11, 11), 1, 1), p);
       p.setColor(hex(ck, C.ink));
       c.drawText(o.initial, x + 5, MARKERS_H + 9, p, this.smallFont);
     }
@@ -1018,7 +1018,7 @@ export class ArrangeCanvas {
       arrow.delete();
       const tw = this.width(u.name, this.smallFont) + 14;
       p.setColor(hex(ck, u.color));
-      c.drawRRect(ck.RRectXY(ck.XYWHRect(x + 10, y + 13, tw, 17), 8.5, 8.5), p);
+      c.drawRRect(ck.RRectXY(ck.XYWHRect(x + 10, y + 13, tw, 17), 2, 2), p);
       p.setColor(hex(ck, C.ink));
       c.drawText(u.name, x + 17, y + 25, p, this.smallFont);
     }

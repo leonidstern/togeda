@@ -9,7 +9,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Button, Dialog, DialogTrigger, Menu, MenuItem, MenuTrigger, Popover, Separator } from "react-aria-components";
 import { Icon } from "../../ui/Icon";
-import { cx, menuItem, menuPop, Push } from "../../ui/kit";
+import { cx, MenuCheck, menuItem, menuPop, Push } from "../../ui/kit";
 import type { BridgeClient } from "../bridge/client";
 import { keyLabel } from "../keys";
 import { RATE } from "../media";
@@ -84,9 +84,9 @@ const when = (t: number) => {
   const d = new Date(t), today = new Date().toDateString() === d.toDateString();
   return today ? d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }) : d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
 };
-const small = "h-ctl-sm px-2 text-[12px] leading-none whitespace-nowrap flex-none border-0 bg-ctl text-text rounded-[2px] outline-none data-hovered:bg-sel data-disabled:opacity-40 data-focus-visible:outline-2 data-focus-visible:outline-accent";
+const small = "h-ctl-sm px-2 text-[12px] leading-none whitespace-nowrap flex-none border-0 bg-ctl text-text rounded-[2px] outline-none data-hovered:bg-sel data-disabled:opacity-40 data-focus-visible:outline-2 data-focus-visible:outline-accent/55";
 const popup = cx(small.replace("flex-none", "flex-1"), "min-w-0 inline-flex items-center gap-1.5 text-left");
-const segBtn = "h-[18px] px-2 rounded-[2px] text-[12px] border-0 outline-none disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-accent";
+const segBtn = "h-[18px] px-2 rounded-[2px] text-[12px] border-0 outline-none disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-accent/55";
 
 /** The Clip View's Clip FX column for one clip in the arrangement. */
 export function ProcessColumn({ c }: { c: Clip }) {
@@ -199,7 +199,7 @@ export function ProcessColumn({ c }: { c: Clip }) {
     : pick && !ok && ready ? ["Loading the plug-in…", ""]
     : mine ? ["", ""]
     : changing !== null ? [`Renders ${changing} again${after ? `, and the ${after === 1 ? "version" : `${after} versions`} after it` : ""}.`, ""]
-    : later && pick ? [`Render drops ${later === 1 ? `version ${pv!.steps.length}` : `versions ${pv!.on + 1}–${pv!.steps.length}`} · ${keyLabel("Mod+Z")} undoes`, "text-[#ffb340]"]
+    : later && pick ? [`Render drops ${later === 1 ? `version ${pv!.steps.length}` : `versions ${pv!.on + 1}–${pv!.steps.length}`} · ${keyLabel("Mod+Z")} undoes`, "text-orange"]
     : previewing ? [`Preview on ${vName} · only you hear it`, ""]
     : !ready ? ["Connect Togeda Bridge in Track View.", ""]
     : !pick ? ["Pick a plug-in to render onto this clip.", ""]
@@ -232,22 +232,22 @@ export function ProcessColumn({ c }: { c: Clip }) {
                 if (key === "later") void removeLater(deps(app), share);
               }}>
               <MenuItem id="v0" data-proc-version="0" textValue="Original" className={menuItem}>
-                <span className="w-3.5 text-center text-[11px]">{!pv || pv.on === 0 ? "✓" : ""}</span>
+                <MenuCheck on={!pv || pv.on === 0} />
                 <span className="flex-1 whitespace-nowrap">Original</span>
               </MenuItem>
               {pv?.steps.map((s, i) => (
                 <MenuItem key={`v${i + 1}`} id={`v${i + 1}`} data-proc-version={String(i + 1)} textValue={s.p.name} className={menuItem}>
-                  <span className="w-3.5 text-center text-[11px]">{pv.on === i + 1 ? "✓" : ""}</span>
+                  <MenuCheck on={pv.on === i + 1} />
                   <span className="flex-1 whitespace-nowrap">{i + 1} {s.p.name}</span>
                   <span className="text-[11px] opacity-70 ml-4 whitespace-nowrap">{s.by}, {when(s.t)}</span>
                 </MenuItem>
               ))}
               {pv && pv.on > 0 && <>
                 <Separator className="h-px bg-white/10 my-[5px] mx-2" />
-                <MenuItem id="change" data-proc-change={String(pv.on)} className={menuItem}><span className="w-3.5" />Edit Settings…</MenuItem>
-                <MenuItem id="remove" data-proc-remove={String(pv.on)} className={menuItem}><span className="w-3.5" />Delete</MenuItem>
+                <MenuItem id="change" data-proc-change={String(pv.on)} className={menuItem}><MenuCheck />Edit Settings…</MenuItem>
+                <MenuItem id="remove" data-proc-remove={String(pv.on)} className={menuItem}><MenuCheck />Delete</MenuItem>
               </>}
-              {later > 0 && <MenuItem id="later" className={menuItem}><span className="w-3.5" />Delete Unused</MenuItem>}
+              {later > 0 && <MenuItem id="later" className={menuItem}><MenuCheck />Delete Unused</MenuItem>}
             </Menu>
           </Popover>
         </MenuTrigger>

@@ -33,7 +33,7 @@ const ADD_RETURN = 72;     // the + Return button after the last column
 const SLOT_H = 40;
 const HEAD_H = 35;         // the column heads' row
 const COMPACT_BELOW = 214; // mixer heights below this show the compact boxes
-const ACTIVE = "#ff9f0a";  // a playing track's number, as in Live
+const ACTIVE = "var(--color-orange)";  // a playing track's number, as in Live
 /** Dragging a Session clip between slots. */
 const CLIP_DRAG = "application/x-togeda-session-clip";
 
@@ -46,7 +46,7 @@ export function ViewSwitch() {
   const { st, act, commands } = useApp();
   const key = keyOf(commands, "view");
   return (
-    <Seg role="group" aria-label="View" className="flex-none !h-5 !p-px !rounded-[3px]">
+    <Seg role="group" aria-label="View" className="flex-none !h-5 !p-px !rounded-[2px]">
       {(["arrange", "session"] as const).map((v) => (
         <Button key={v} id={`view-${v}`} aria-pressed={st.view === v} className={cx(segItem, "!h-[18px] px-2 text-[11px] rounded-[2px]", st.view === v ? segOn : "text-text2")}
           data-info={v === "arrange" ? `Arrangement: the song on a timeline (${key} switches).` : `Session: clips to launch in any order and the mixer (${key} switches).`}
@@ -616,7 +616,7 @@ function SendBox({ t, ret, letter }: { t: Track; ret: Track; letter: string }) {
 export function Meter({ id, className }: { id: string; className?: string }) {
   return (
     <div className={cx("flex gap-px", className)} data-meter={id} aria-hidden="true" data-info="Level meter: how loud it plays now.">
-      {[0, 1].map((i) => <i key={i} className="flex-1 bg-[#111] relative overflow-hidden"><b className="absolute inset-0 bg-[linear-gradient(to_top,var(--color-green)_var(--lv,0%),transparent_var(--lv,0%))]" /></i>)}
+      {[0, 1].map((i) => <i key={i} className="flex-1 bg-meter relative overflow-hidden"><b className="absolute inset-0 bg-[linear-gradient(to_top,var(--color-green)_var(--lv,0%),transparent_var(--lv,0%))]" /></i>)}
     </div>
   );
 }
@@ -690,7 +690,7 @@ function PeakBox({ id }: { id: string }) {
   const { session } = useApp();
   return (
     <button type="button" data-peak={id} aria-label="Peak level: click to reset" onClick={(e) => { session.resetPeak(id); e.currentTarget.textContent = "−∞"; }}
-      className="lbl h-[18px] rounded-[9px] border-0 bg-lane text-text text-[10px] font-medium tabular-nums p-0">−∞</button>
+      className="lbl h-[18px] rounded-[1px] border-0 bg-lane text-text text-[10px] font-medium tabular-nums p-0">−∞</button>
   );
 }
 
@@ -710,9 +710,9 @@ function LiveFader({ id, db: held, name }: { id: string; db: number; name: strin
         value={dbToPos(db)} isDisabled={!canEdit()}
         onChange={(p) => act.volume(id, posToDb(p), false)} onChangeEnd={(p) => act.volume(id, posToDb(p), true)}>
         <SliderTrack ref={wheel} data-midi={`vol:${id}`} className="relative h-full w-[26px] touch-none" onPointerDownCapture={drag} onDoubleClick={() => { if (canEdit()) act.volume(id, 0, true); }}>
-          <Meter id={id} className="absolute right-0 inset-y-0 w-[12px] p-[2px] bg-[#111] shadow-[inset_0_0_0_1px_#000]" />
+          <Meter id={id} className="absolute right-0 inset-y-0 w-[12px] p-[2px] bg-meter shadow-[inset_0_0_0_1px_var(--color-line)]" />
           {/* React Aria centres the thumb on its left edge, so left-1/2 keeps it inside the track. */}
-          <SliderThumb className="left-1/2 w-[24px] h-3 outline-none data-focus-visible:outline-2 data-focus-visible:outline-accent/60">
+          <SliderThumb className="left-1/2 w-[24px] h-3 outline-none data-focus-visible:outline-2 data-focus-visible:outline-accent/55">
             <svg viewBox="0 0 24 12" className="block w-[24px] h-3" aria-hidden="true"><path d="M0 0.5 L9 6 L0 11.5Z" fill="var(--color-text)" /><path d="M9 6H24" stroke="var(--color-text)" strokeWidth="1" /></svg>
           </SliderThumb>
         </SliderTrack>
@@ -734,7 +734,7 @@ function ArcKnob({ label, value, bipolar, size = 26, disabled, attrs, onChange, 
   label: string; value: number; bipolar?: boolean; size?: number; disabled?: boolean; attrs?: Record<string, string>;
   onChange: (v: number, commit: boolean) => void; onReset: () => void;
 }) {
-  const r = size / 2 - 2.5, c = size / 2;
+  const r = (size * 11) / 26, c = size / 2;
   const pt = (deg: number) => { const a = (deg - 90) * (Math.PI / 180); return `${(c + r * Math.cos(a)).toFixed(2)} ${(c + r * Math.sin(a)).toFixed(2)}`; };
   const arc = (from: number, to: number) => `M ${pt(from)} A ${r} ${r} 0 ${Math.abs(to - from) > 180 ? 1 : 0} ${to > from ? 1 : 0} ${pt(to)}`;
   const at = A0 + value * SWEEP, zero = bipolar ? 0 : A0;
@@ -764,10 +764,11 @@ function ArcKnob({ label, value, bipolar, size = 26, disabled, attrs, onChange, 
         e.preventDefault(); e.stopPropagation();
         onChange(Math.max(0, Math.min(1, value + d * (e.shiftKey ? 0.01 : 0.05))), true);
       }}>
+      {/* Drawn as the plug-in knobs (Knob.tsx, Leo 2026-10-28: "use same knobs"): a blue arc on the control grey, a short pointer. */}
       <svg viewBox={`0 0 ${size} ${size}`} width={size} height={size} aria-hidden="true">
-        <path d={arc(A0, A0 + SWEEP)} fill="none" stroke="#111" strokeWidth="2.5" strokeLinecap="round" />
-        {Math.abs(at - zero) > 0.5 && <path d={arc(Math.min(zero, at), Math.max(zero, at))} fill="none" stroke="var(--color-text2)" strokeWidth="2.5" />}
-        <line x1={c} y1={c} x2={pt(at).split(" ")[0]} y2={pt(at).split(" ")[1]} stroke="var(--color-text)" strokeWidth="2" strokeLinecap="round" />
+        <path d={arc(A0, A0 + SWEEP)} className="fill-none stroke-ctl [stroke-width:2]" />
+        {Math.abs(at - zero) > 0.5 && <path d={arc(Math.min(zero, at), Math.max(zero, at))} className={cx("fill-none [stroke-width:2]", disabled ? "stroke-sel" : "stroke-accent")} />}
+        <line x1={c} y1={c - (size * 3) / 26} x2={c} y2={c - (size * 10) / 26} transform={`rotate(${at} ${c} ${c})`} className="stroke-text [stroke-width:1.5] [stroke-linecap:round]" />
       </svg>
     </span>
   );

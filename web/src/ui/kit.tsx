@@ -53,7 +53,7 @@ type PushStyle = { primary?: boolean; danger?: boolean; small?: boolean; wide?: 
 /** Push button classes, also for links that look like buttons. */
 export function pushClass({ primary, danger, small, wide }: PushStyle = {}): string {
   return cx(
-    "border-0 rounded-md whitespace-nowrap inline-flex items-center justify-center gap-2 disabled:opacity-40",
+    "border-0 rounded-[2px] whitespace-nowrap inline-flex items-center justify-center gap-2 disabled:opacity-40",
     raised,
     small ? "h-ctl-sm px-2 text-[12px]" : "h-ctl px-3",
     primary ? "bg-accent text-white" : cx("bg-ctl-raised", danger ? "text-red" : "text-text"),
@@ -65,7 +65,7 @@ export function Push({ primary, danger, small, wide, className, children, ...p }
   return <Button {...p} className={cx(pushClass({ primary, danger, small, wide }), className)}>{lbl(children)}</Button>;
 }
 
-export const toolClass = "h-ctl min-w-8 flex-none border-0 rounded-md bg-transparent text-text px-2 max-[1359px]:px-1.5 inline-flex items-center justify-center gap-1 whitespace-nowrap hover:bg-white/8";
+export const toolClass = "h-ctl min-w-8 flex-none border-0 rounded-[2px] bg-transparent text-text px-2 max-[1359px]:px-1.5 inline-flex items-center justify-center gap-1 whitespace-nowrap hover:bg-white/8";
 
 /** Borderless toolbar button. */
 export function Tool({ className, children, ...p }: ButtonProps & { className?: string }) {
@@ -79,13 +79,13 @@ export function ToolToggle({ className, children, ...p }: ToggleButtonProps & { 
 
 /** Segmented control frame: h-ctl, with h-seg items inside. */
 export function Seg({ className, children, ...p }: { className?: string; children: ReactNode; role?: string; "aria-label"?: string; "data-group"?: string }) {
-  return <div {...p} className={cx("flex gap-0.5 p-0.5 rounded-[7px] bg-seg", className)}>{children}</div>;
+  return <div {...p} className={cx("flex gap-0.5 p-0.5 rounded-[2px] bg-seg", className)}>{children}</div>;
 }
-export const segItem = "h-seg border-0 rounded-[5px] text-text px-3 flex items-center justify-center";
+export const segItem = "h-seg border-0 rounded-[1px] text-text px-3 flex items-center justify-center";
 export const segOn = "bg-sel shadow-[0_1px_1px_rgba(0,0,0,0.3)]";
 
 // Focus shows as a lighter edge, not a blue ring (Leo 2026-10-27).
-export const fieldClass = "h-ctl border-0 rounded-md bg-lane text-text px-2 min-w-0 outline-none shadow-[inset_0_0_0_1px_var(--color-seg)] "
+export const fieldClass = "h-ctl border-0 rounded-[2px] bg-lane text-text px-2 min-w-0 outline-none shadow-[inset_0_0_0_1px_var(--color-seg)] "
   + "focus:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3)] disabled:opacity-40";
 
 export function Avatar({ name, color, size = 24, className, title, ring }: { name: string; color: string; size?: number; className?: string; title?: string; ring?: string }) {
@@ -117,7 +117,7 @@ export function Sheet({ isOpen, onOpenChange, children, id, label, className, di
     <ModalOverlay isOpen={isOpen} onOpenChange={onOpenChange} isDismissable={dismissable}
       className="fixed inset-0 z-40 grid place-items-center bg-black/45">
       <Modal className="outline-none">
-        <Dialog id={id} aria-label={label} className={cx("max-h-[86vh] overflow-auto rounded-xl bg-sheet text-text text-[13px] leading-[1.35] outline-none select-text",
+        <Dialog id={id} aria-label={label} className={cx("max-h-[86vh] overflow-auto rounded-[2px] bg-sheet text-text text-[13px] leading-[1.35] outline-none select-text",
           "shadow-[0_20px_60px_rgba(0,0,0,0.6),inset_0_0_0_1px_rgba(255,255,255,0.08)]", className)}>{children}</Dialog>
       </Modal>
     </ModalOverlay>
@@ -136,9 +136,12 @@ export function Tip({ text, children }: { text: string; children: ReactElement }
 // ---------- Menus, pop-up buttons, check boxes (Leo 2026-10-27: our own
 // controls only, never the browser's) ----------
 
+/** A menu row's check column: the check by the current choice, else the same room. */
+export const MenuCheck = ({ on }: { on?: boolean }) => <span className="w-4 flex-none" aria-hidden="true">{on && <Icon name="check" />}</span>;
+
 /** A menu's panel and its rows, as in the right-click menus (ContextMenu.tsx). */
-export const menuPop = "min-w-[220px] p-[5px] rounded-lg bg-sheet outline-none shadow-[0_10px_30px_rgba(0,0,0,0.55),inset_0_0_0_1px_rgba(255,255,255,0.1)]";
-export const menuItem = "group flex items-center gap-2 text-text text-[13px] pl-1.5 pr-2.5 py-[3px] rounded outline-none cursor-default "
+export const menuPop = "min-w-[220px] p-[5px] rounded-[2px] bg-sheet outline-none shadow-[0_10px_30px_rgba(0,0,0,0.55),inset_0_0_0_1px_rgba(255,255,255,0.1)]";
+export const menuItem = "group flex items-center gap-2 text-text text-[13px] pl-1.5 pr-2.5 py-[3px] rounded-[1px] outline-none cursor-default "
   + "data-focused:bg-accent data-focused:text-white data-disabled:text-text3";
 
 export type SelectOption = { id: string; label: string; disabled?: boolean };
@@ -164,7 +167,7 @@ export function Select({ value, options, onChange, label, prefix, small, invalid
       disabledKeys={options.filter((o) => o.disabled).map((o) => key(o.id))}
       onSelectionChange={(k) => { const v = k === NONE ? "" : String(k); if (v !== value) onChange(v); }}>
       <Button {...rest} className={cx("popup w-full min-w-0 border-0 inline-flex items-center text-left disabled:opacity-40", raised,
-        small ? "h-[18px] rounded-[4px] gap-1 pl-1 pr-0.5 bg-ctl text-[10px]" : "h-ctl rounded-md gap-1.5 pl-2 pr-1 bg-ctl-raised",
+        small ? "h-[18px] rounded-[1px] gap-1 pl-1 pr-0.5 bg-ctl text-[10px]" : "h-ctl rounded-[2px] gap-1.5 pl-2 pr-1 bg-ctl-raised",
         invalid ? "text-red shadow-[inset_0_0_0_1px_var(--color-red)]" : "text-text")}>
         {prefix}
         {/* Clipped across only: the trimmed text box ends at the baseline, and descenders hang below it. */}
@@ -176,7 +179,7 @@ export function Select({ value, options, onChange, label, prefix, small, invalid
           {options.map((o) => (
             <ListBoxItem key={key(o.id)} id={key(o.id)} textValue={o.label} className={menuItem}>
               {({ isSelected }) => <>
-                <span className="w-3.5 text-center text-[11px]" aria-hidden="true">{isSelected ? "✓" : ""}</span>
+                <MenuCheck on={isSelected} />
                 <span className="flex-1 whitespace-nowrap">{o.label}</span>
               </>}
             </ListBoxItem>
@@ -187,7 +190,7 @@ export function Select({ value, options, onChange, label, prefix, small, invalid
   );
 }
 
-const box = "size-3.5 flex-none rounded-[4px] grid place-items-center shadow-[inset_0_0_0_1px_rgba(255,255,255,0.18)] bg-ctl "
+const box = "size-3.5 flex-none rounded-[2px] grid place-items-center shadow-[inset_0_0_0_1px_rgba(255,255,255,0.18)] bg-ctl "
   + "group-data-selected:bg-accent group-data-selected:shadow-none group-data-disabled:opacity-40";
 
 /** Check box with its label, as on the Mac. */
