@@ -146,8 +146,11 @@ export const MenuCheck = ({ on, small }: { on?: boolean; small?: boolean }) =>
 export const popPanel = "rounded-2 bg-panel text-text outline-none shadow-pop";
 export const menuPop = cx("min-w-[220px] p-[5px]", popPanel);
 const selectPop = cx("min-w-(--trigger-width)", popPanel);
+// Lit under the pointer or by the arrow keys, never just because the menu put focus on a row: a click outside
+// (on the ••• that opened it, say) moves focus into the menu as it closes (Leo 2026-10-28).
+export const menuItemLit = "data-hovered:bg-accent data-hovered:text-white data-focus-visible:bg-accent data-focus-visible:text-white data-open:bg-accent data-open:text-white";
 export const menuItem = "group flex items-center gap-2 text-text text-base pl-1.5 pr-2.5 py-[3px] rounded-1 outline-none cursor-default "
-  + "data-focused:bg-accent data-focused:text-white data-disabled:text-text3";
+  + menuItemLit + " data-disabled:text-text3";
 /** A small pop-up's choices, in its 10 px type. */
 const smallItem = "group flex items-center gap-1 text-text text-micro leading-[14px] pl-0.5 pr-1.5 rounded-1 outline-none cursor-default "
   + "data-focused:bg-accent data-focused:text-white data-disabled:text-text3";

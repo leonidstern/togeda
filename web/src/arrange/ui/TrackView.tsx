@@ -8,7 +8,7 @@
 
 import { useRef, useState, type ReactNode } from "react";
 import { Button, Dialog, DialogTrigger, Menu, MenuItem, MenuTrigger, Popover } from "react-aria-components";
-import { Checkbox, cx, fieldClass, menuPop, popPanel, Push, Select } from "../../ui/kit";
+import { Checkbox, cx, fieldClass, menuItemLit, menuPop, popPanel, Push, Select } from "../../ui/kit";
 import { catalogOn, setCatalogOn } from "../bridge/catalog";
 import { LINKS, type Param, type PluginInfo, type SlotStatus } from "../bridge/client";
 import { macroValue, newId, type FxRack, type FxSlot, type Track } from "../model";
@@ -131,7 +131,7 @@ function BridgeMenu() {
   );
 }
 
-const menuItem = "flex items-center text-text text-base px-2.5 py-[3px] rounded-1 outline-none cursor-default data-focused:bg-accent data-focused:text-white data-disabled:text-text3";
+const menuItem = `flex items-center text-text text-base px-2.5 py-[3px] rounded-1 outline-none cursor-default ${menuItemLit} data-disabled:text-text3`;
 const Dots = () => <Icon name="dots" />;
 
 export function TrackView({ t }: { t: Track }) {

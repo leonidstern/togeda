@@ -160,7 +160,7 @@ function AutoValue({ track, target }: { track: string; target: AutoTarget }) {
 export const auditionBtn = "audition size-ctl-sm flex-none border-0 rounded-2 p-0 bg-ctl text-white grid place-items-center data-selected:bg-accent";
 
 function LaneRow({ r, t }: { r: Row; t: Track }) {
-  const { st, act, personColor } = useApp();
+  const { st, act, personColor, canEdit } = useApp();
   const lane = t.lanes.find((l) => l.id === r.laneId);
   if (!lane) return null; // deleted since the rows were built
   const on = st.audition?.track === t.id && st.audition.lane === lane.id;
@@ -170,7 +170,9 @@ function LaneRow({ r, t }: { r: Row; t: Track }) {
         onChange={() => act.audition(`${t.id}/${lane.id}`)}><Icon name="playSm" /></ToggleButton>
       <span className="dot size-2 rounded-full flex-none" style={{ background: personColor(lane.by) }} />
       <span className="lane-name text-xs font-medium whitespace-nowrap">{lane.name}{lane.by ? ` · ${lane.by}` : ""}</span>
-      <span className="lane-src flex-1 text-right text-text3 text-micro leading-[12px] min-w-0 [overflow-wrap:anywhere]">{lane.src}</span>
+      <span className="flex-1" />
+      {/* Pro Tools' up arrow on a playlist lane: the range selected on this take (or all of it) goes into what the track plays. */}
+      {canEdit() && <Button className={topButton} data-copy-main={`${t.id}/${lane.id}`} onPress={() => act.copyToMain(t.id, lane.id)}>{lbl("Copy to Main")}</Button>}
     </div>
   );
 }
@@ -272,7 +274,7 @@ function TrackRow({ r, t, grab, dragging }: { r: Row; t: Track; grab: Grab; drag
   const renaming = renamingHere || st.renaming === t.id; // also from the header's right-click menu
   const db = st.liveVol.get(t.id) ?? t.volumeDb;
   const pan = st.livePan.get(t.id) ?? t.pan;
-  const folded = st.folded.has(t.id);
+  const folded = !st.takesShown.has(t.id);
   // A long name wraps to two lines (Leo 2026-10-28) and takes room from the inserts under it.
   const nameRef = useRef<HTMLDivElement>(null);
   const [nameH, setNameH] = useState(18);

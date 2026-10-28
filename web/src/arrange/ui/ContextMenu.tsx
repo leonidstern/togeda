@@ -52,7 +52,7 @@ function Entries({ items, done, autoFocus }: { items: MenuEntry[]; done: () => v
             <MenuCheck on={e.checked} />
             {e.swatch && <span className="size-2.5 rounded-1 flex-none shadow-[inset_0_0_0_1px_rgba(0,0,0,0.25)]" style={{ background: e.swatch }} />}
             <span className="flex-1 whitespace-nowrap">{e.label}</span>
-            {e.keys && <Keyboard className="font-sans text-text3 text-sm ml-4 group-data-focused:text-white/85 tracking-[0.04em]">{e.keys}</Keyboard>}
+            {e.keys && <Keyboard className="font-sans text-text3 text-sm ml-4 group-data-hovered:text-white/85 group-data-focus-visible:text-white/85 group-data-open:text-white/85 tracking-[0.04em]">{e.keys}</Keyboard>}
           </MenuItem>
         );
       })}

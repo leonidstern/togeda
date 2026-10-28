@@ -281,10 +281,19 @@ plays to, such as **→ Keys Bus**, when it isn't Main.
 
 ## Takes
 
-When a track has several takes, **U** shows them as lanes under the track.
-Drag across a take to use it in each section you sweep over, or double-click a
-take lane to use that take in the section under the pointer. A new section
-keeps the take that was playing where you added it.
+Takes work like playlists in Pro Tools. When a track has several takes, the
+track plays the first one and the others stay hidden. **U**, or **Show Takes**
+in the track's right-click menu, shows them as lanes under the track.
+
+To build a comp, drag across any range on a take lane, then press
+**Shift+Option+↑** or click **Copy to Main** on that lane. That part of the
+take now plays on the track, over what played there before. Repeat on other
+takes and ranges until the comp sounds right. Each part of a take that plays
+is tagged **Used** on its lane. Copy to Main with nothing selected uses the
+whole take, and double-clicking a take lane selects the take under the
+pointer. Use the play button on a lane to hear just that take.
+
+![Vocals takes: two bars of Take 2 copied in at the Chorus, a range selected on Take 3](images/takes.png)
 
 ## Moving around
 

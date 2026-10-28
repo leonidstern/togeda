@@ -142,21 +142,41 @@ await A.page.mouse.move(x + 200, y + 10);
 const cursor = await until(B, () => __arrange.scene().cursors.some((c) => c.name.toLowerCase().includes("anna")));
 ok("B sees A's live cursor", cursor);
 
-// 5. Takes: B picks a different take for the chorus, A hears it.
+// 5. Takes, as Pro Tools' playlists: B copies two bars of another take to the main track, A hears it.
 const take = await B.page.evaluate(() => {
   const m = __arrange.model;
   const t = m.tracks().find((x) => x.name === "Vocals");
   const chorus = m.sections().find((s) => s.name === "Chorus");
-  const before = m.compLane(t, chorus.key);
+  const at = chorus.start + m.ticksPerBar() / 2;
+  const before = m.compPlan(t).find((p) => at >= p.s && at < p.e).lane;
   const other = t.lanes.find((l) => l.id !== before);
-  m.chooseTake(t.id, chorus.key, other.id);
-  return { track: t.id, key: chorus.key, lane: other.id };
+  m.copyToMain(t.id, chorus.start, chorus.start + 2 * m.ticksPerBar(), other.id);
+  return { track: t.id, at, lane: other.id };
 });
-const chosen = await until(A, (t) => {
-  const m = __arrange.model;
-  return m.compLane(m.tracks().find((x) => x.id === t.track), t.key) === t.lane;
-}, take);
-ok("B chooses another chorus take, A gets it", chosen);
+const playsAt = (t) => __arrange.model.compPlan(__arrange.model.track(t.track)).find((p) => t.at >= p.s && t.at < p.e)?.lane === t.lane;
+ok("B copies two bars of another take to the main track, A gets it", await until(A, playsAt, take));
+
+// A does it by hand: Show Takes, drag a range on a take lane, Option+Shift+Up.
+const lanePick = await A.page.evaluate(() => {
+  const m = __arrange.model, t = m.tracks().find((x) => x.name === "Vocals");
+  __arrange.act.fold(t.id);
+  const verse = m.sections().find((s) => s.name === "Verse");
+  const at = verse.start + m.ticksPerBar();
+  const before = m.compPlan(t).find((p) => at >= p.s && at < p.e).lane;
+  return { track: t.id, at, lane: t.lanes.find((l) => l.id !== before).id, bar: m.ticksPerBar() };
+});
+await sleep(300);
+const laneRow = await A.page.evaluate((k) => { const r = __arrange.rows().find((x) => x.key === k); const st = __arrange.st; return { y: __arrange.rulerH + r.y - st.scrollY + r.h / 2, ppt: st.pxPerTick, scroll: st.scrollTick }; }, `${lanePick.track}/${lanePick.lane}`);
+const lx = (tick) => canvasBox.x + (tick - laneRow.scroll) * laneRow.ppt;
+await A.page.mouse.move(lx(lanePick.at - lanePick.bar / 2), canvasBox.y + laneRow.y);
+await A.page.mouse.down();
+await A.page.mouse.move(lx(lanePick.at + lanePick.bar / 2), canvasBox.y + laneRow.y, { steps: 6 });
+await A.page.mouse.up();
+const laneSel = await A.page.evaluate(() => __arrange.st.laneSel);
+ok("a drag on a take lane selects a range on that take", laneSel?.lane === lanePick.lane && laneSel.e > laneSel.s, JSON.stringify(laneSel));
+await A.page.keyboard.press("Alt+Shift+ArrowUp");
+ok("Option+Shift+Up copies it to the main track", await until(A, playsAt, lanePick));
+await A.page.evaluate((id) => __arrange.act.fold(id), lanePick.track);
 
 // 6. Audio pipeline: an imported file and a scratch take reach the other user.
 if (withMedia) {

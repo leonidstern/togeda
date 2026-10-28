@@ -4,9 +4,12 @@
 //
 // Takes (MVP decision, Leo 2026-10-26 11:46): a track can hold take lanes.
 // Lane metadata lives in the track's data map under flat keys `lane:<id>`;
-// clips in a lane carry `lane: <id>`. Markers split the song into sections,
-// and the track key `comp:<sectionKey>` names the lane that plays there
-// (default: the first lane). Flat keys keep concurrent choices conflict-free.
+// clips in a lane carry `lane: <id>`. The first lane plays unless a range of
+// another was copied to the main track, as Pro Tools' Copy Selection to Target
+// Playlist (Leo 2026-10-28): each copy is its own flat key `cmp:<id>`
+// {s, e, lane, at} and a later copy wins where they overlap. Projects from
+// before that chose a lane per section (`comp:<sectionKey>`); those still play,
+// under any range copied since. Flat keys keep concurrent choices conflict-free.
 
 import { LoroDoc, LoroMap, LoroTree, type LoroTreeNode, type TreeID } from "loro-crdt/web";
 import * as peer from "./peer";
@@ -32,6 +35,8 @@ export const bendOf = (shape: FadeShape) => (shape === "eqp" ? 0.37 : typeof sha
 export const shapeCode = (shape: FadeShape) => (shape === "eqp" ? 2 : bendOf(shape));
 
 export type Lane = { id: string; name: string; by: string; src: string; n: number };
+/** A range of a take copied to the main track: ticks, the lane, when (a later one wins where they overlap). */
+export type Comp = { id: string; s: number; e: number; lane: string; at: number };
 /**
  * One insert on a track, run by Togeda Bridge (bridge/). Each slot is its own
  * map under the track key `fx:<key>`, so two people inserting, bypassing,
@@ -111,7 +116,7 @@ const fxInfo = (params: (FxParamInfo & { v: number })[]) =>
  */
 export type Track = {
   id: string; kind: "audio" | "return"; name: string; color: number; volumeDb: number; pan: number; mute: boolean;
-  lanes: Lane[]; comp: Record<string, string>; fx: FxSlot[]; racks: FxRack[]; sends: Record<string, Send>;
+  lanes: Lane[]; comp: Record<string, string>; comps: Comp[]; fx: FxSlot[]; racks: FxRack[]; sends: Record<string, Send>;
   out: string | null; input: string | null;
 };
 /** Where a track plays, after loop checks. `wanted` is what its Audio To says. */
@@ -379,7 +384,7 @@ export class Model {
       const n = id ? this.node(id) : undefined;
       if (!id || !n) return [];
       return [{ id, kind: "return" as const, name: "Main", color: 0, volumeDb: this.master().volumeDb, pan: 0, mute: false,
-        lanes: [], comp: {}, fx: readFx(n.data), racks: readRacks(n.data), sends: {}, out: null, input: null }];
+        lanes: [], comp: {}, comps: [], fx: readFx(n.data), racks: readRacks(n.data), sends: {}, out: null, input: null }];
     })[0] ?? null;
   }
   /** Every chain the bridge runs: tracks, returns and the Master. */
@@ -394,6 +399,7 @@ export class Model {
         const d = n.data;
         const lanes: Lane[] = [];
         const comp: Record<string, string> = {};
+        const comps: Comp[] = [];
         const sends: Record<string, Send> = {};
         for (const k of d.keys()) {
           if (k.startsWith("lane:")) {
@@ -403,17 +409,22 @@ export class Model {
           } else if (k.startsWith("comp:")) {
             const v = peer.or(peer.str, d.get(k), null);
             if (v !== null) comp[k.slice(5)] = v;
+          } else if (k.startsWith("cmp:")) {
+            const v = d.get(k);
+            const c = v === null ? undefined : peer.valid(peer.comp, v, `take copy ${k}`);
+            if (c && c.e > c.s) comps.push({ id: k.slice(4), ...c });
           } else if (k.startsWith("send:") && kind === "audio") {
             const v = peer.or(peer.send, d.get(k), null);
             if (v) sends[k.slice(5)] = [v[0], !!v[1]];
           }
         }
         lanes.sort((a, b) => a.n - b.n || (a.id < b.id ? -1 : 1));
+        comps.sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : 1));
         return {
           id: nodeKey(n), kind, name: peer.or(peer.str, d.get("name"), kind === "return" ? "Return" : "Track"),
           color: peer.or(peer.int, d.get("color"), 0),
           volumeDb: peer.or(peer.num, d.get("volumeDb"), 0), pan: peer.or(peer.pan, d.get("pan"), 0),
-          mute: !!d.get("mute"), lanes, comp,
+          mute: !!d.get("mute"), lanes, comp, comps,
           fx: readFx(d),
           racks: readRacks(d),
           sends,
@@ -597,28 +608,63 @@ export class Model {
     ms.forEach((m, i) => out.push({ key: m.id, start: m.tick, end: ms[i + 1]?.tick ?? Infinity, name: m.name }));
     return out;
   }
-  /** The lane that plays in a section: the chosen one, else the first. */
+  /** The lane that plays in a section before any range was copied over it: the chosen one, else the first. */
   compLane(t: Track, sectionKey: string): string | null {
     const id = t.comp[sectionKey];
     if (id && t.lanes.some((l) => l.id === id)) return id;
     return t.lanes[0]?.id ?? null;
   }
   /**
-   * What a track with take lanes plays: per section, the parts of the chosen
-   * lane's clips inside that section. `audition` plays one lane throughout.
+   * Which lane plays where on a track with takes, in time order: the first
+   * lane, then sections chosen before range copies, then each copied range,
+   * later over earlier (Pro Tools' main playlist).
+   */
+  compPlan(t: Track): { s: number; e: number; lane: string }[] {
+    if (!t.lanes.length) return [];
+    const ids = new Set(t.lanes.map((l) => l.id));
+    let plan = [{ s: 0, e: Infinity, lane: t.lanes[0].id }];
+    const over = (s: number, e: number, lane: string) => {
+      if (!(e > s) || !ids.has(lane)) return;
+      const next: typeof plan = [];
+      for (const p of plan) {
+        if (p.e <= s || p.s >= e) { next.push(p); continue; }
+        if (p.s < s) next.push({ ...p, e: s });
+        if (p.e > e) next.push({ ...p, s: e });
+      }
+      next.push({ s: Math.max(0, s), e, lane });
+      plan = next.sort((a, b) => a.s - b.s);
+    };
+    for (const sec of this.sections()) if (t.comp[sec.key]) over(sec.start, sec.end, t.comp[sec.key]);
+    for (const c of t.comps) over(c.s, c.e, c.lane);
+    // Neighbors from the same lane are one piece, so a clip isn't cut where nothing changes.
+    return plan.reduce<typeof plan>((out, p) => {
+      const last = out.at(-1);
+      if (last && last.lane === p.lane && last.e === p.s) last.e = p.e; else out.push({ ...p });
+      return out;
+    }, []);
+  }
+  /**
+   * What a track with take lanes plays: the parts of each lane's clips where
+   * that lane plays (compPlan), cut at sections so each piece knows its
+   * section. `audition` plays one lane throughout.
    */
   compPieces(t: Track, clips: Clip[], audition: string | null = null): { clip: Clip; s: number; e: number; section: Section }[] {
     if (!t.lanes.length) return [];
     const out: { clip: Clip; s: number; e: number; section: Section }[] = [];
-    for (const sec of audition ? [{ key: "audition", start: 0, end: Infinity, name: "" }] : this.sections()) {
-      const lane = audition ?? this.compLane(t, sec.key);
+    const plan = audition ? [{ s: 0, e: Infinity, lane: audition }] : this.compPlan(t);
+    const sections = this.sections();
+    for (const p of plan) {
       for (const c of clips) {
-        if (c.span.t !== t.id || c.lane !== lane) continue;
-        const s = Math.max(c.span.s, sec.start), e = Math.min(c.span.s + this.lengthTicks(c), sec.end);
-        if (e > s) out.push({ clip: c, s, e, section: sec });
+        if (c.span.t !== t.id || c.lane !== p.lane) continue;
+        const s0 = Math.max(c.span.s, p.s), e0 = Math.min(c.span.s + this.lengthTicks(c), p.e);
+        if (!(e0 > s0)) continue;
+        for (const sec of sections) {
+          const s = Math.max(s0, sec.start), e = Math.min(e0, sec.end);
+          if (e > s) out.push({ clip: c, s, e, section: sec });
+        }
       }
     }
-    return out;
+    return out.sort((a, b) => a.s - b.s);
   }
   /** The tempo a clip's audio runs at on the timeline: its Seg. BPM when warped, else the project's. */
   clipBpm(c: Warpable): number { return isWarped(c) ? c.wb! : this.bpm(); }
@@ -1080,11 +1126,16 @@ export class Model {
     if (commit) this.doc.commit();
     return id;
   }
-  /** `laneId` null: no choice, the first lane plays. */
-  chooseTake(trackId: string, sectionKey: string, laneId: string | null, commit = true) {
-    const d = this.trackNode(trackId)?.data;
-    if (laneId === null) d?.delete(`comp:${sectionKey}`);
-    else d?.set(`comp:${sectionKey}`, laneId);
+  /**
+   * Pro Tools' Copy Selection to Target Playlist: lane `laneId` plays from
+   * `s` to `e` on the main track, over what played there. Copies it now
+   * covers whole are dropped, so the track's data doesn't grow with each try.
+   */
+  copyToMain(trackId: string, s: number, e: number, laneId: string, commit = true) {
+    const node = this.trackNode(trackId), t = this.track(trackId);
+    if (!node || !t || !(e > s)) return;
+    for (const c of t.comps) if (c.s >= s && c.e <= e) node.data.delete(`cmp:${c.id}`);
+    node.data.set(`cmp:${newId()}`, { s: Math.max(0, Math.round(s)), e: Math.round(e), lane: laneId, at: Date.now() });
     if (commit) this.doc.commit();
   }
 

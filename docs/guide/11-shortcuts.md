@@ -118,6 +118,7 @@ Duplicate in every set where the DAW's own key can't be used.
 | Fade In from the clip's start to the playhead | D |
 | Fade Out from the playhead to the clip's end | G |
 | Remove Crossfades | Cmd+Option+Delete |
+| Copy Selection to Main (from a take lane) | Shift+Option+↑ |
 | Clip Gain Up or Down 1 dB | Control+Shift+↑ / ↓ (Windows: Ctrl+Shift+↑ / ↓) |
 | Delete Time (whole song) | Cmd+Shift+Delete |
 | Insert Silence (whole song) | Cmd+Shift+E or Cmd+I |

@@ -139,12 +139,13 @@ const bridge = new BridgeClient();
 const st: LocalState = {
   selection: [],
   range: null,
+  laneSel: null,
   selectedTrack: null,
   armed: null,
   solo: new Set<string>(),
   audition: null,
   takeFocus: null,
-  folded: new Set<string>(),
+  takesShown: new Set<string>(), // take lanes start hidden, as Pro Tools' Playlists view and Live's take lanes
   heights: new Map<string, number>(),
   detailHidden: (() => { try { return localStorage.getItem("daw.detailHidden") === "1"; } catch { return false; } })(),
   loop: { on: false, s: 0, e: 0 },
@@ -250,8 +251,7 @@ let drag: null | {
   kind: "range"; tick0: number; row0: number; x0: number; y0: number; moved: boolean; free: boolean; // Pro Tools' Selector
   onClip: boolean; // pressed in a clip's top half
 } | {
-  kind: "comp"; track: string; lane: string; tick0: number; s: number; e: number; moved: boolean; // swipe over a take
-  prev: Map<string, string | null>; // section → its choice before the swipe, for Esc
+  kind: "comp"; track: string; lane: string; tick0: number; free: boolean; moved: boolean; // a range on a take (Pro Tools' playlists)
 } | {
   kind: "height"; id: string | null; h0: number; y0: number; last: number; // a track's bottom edge (Alt: every track)
 } | {
@@ -451,7 +451,7 @@ const ctx: Ctx = {
     addTrack() { if (canEdit()) model.addTrack(`Audio ${model.tracks().length + 1}`); },
     loadDemo,
     trackHeight: setTrackHeight,
-    fold(id) { st.folded.has(id) ? st.folded.delete(id) : st.folded.add(id); invalidate(); },
+    fold(id) { st.takesShown.has(id) ? st.takesShown.delete(id) : st.takesShown.add(id); invalidate(); },
     mute: toggleMute,
     solo: toggleSolo,
     arm(id) { if (!rec.on) { setArmed(st.armed === id ? null : id); invalidate(); } },
@@ -483,7 +483,7 @@ const ctx: Ctx = {
     },
     audioFrom(track, from) { if (canEdit() && from !== track) model.setAudioFrom(track, from); },
     pan: setPan,
-    useTake(track, sec, lane) { if (canEdit()) model.chooseTake(track, sec, lane); },
+    copyToMain(track, lane) { copyToMain(track, lane); },
     toggleMono() { st.mono = !st.mono; engine.setMono(st.mono); ui.bump(); },
     toggleBypass() { st.bypass = !st.bypass; dirtyEngine = true; invalidate(false); ui.bump(); },
     toggleAuto() { st.autoShow = !st.autoShow; if (!st.autoShow) st.autoSel = null; invalidate(); },
@@ -619,7 +619,7 @@ function buildScene(): Scene {
     const h = st.heights.get(t.id) ?? autoHeight(t.id);
     rows.push({ key: t.id, kind: "track", trackId: t.id, y, h, color: trackColor(t) });
     y += h;
-    if (t.lanes.length && !st.folded.has(t.id)) {
+    if (t.lanes.length && st.takesShown.has(t.id)) {
       for (const l of t.lanes) {
         rowOf.set(`${t.id}/${l.id}`, rows.length);
         rows.push({ key: `${t.id}/${l.id}`, kind: "lane", trackId: t.id, laneId: l.id, y, h: LANE_H, color: trackColor(t) });
@@ -654,16 +654,20 @@ function buildScene(): Scene {
       warped: map ? { at: (t: number) => map.frame(map.beat(frameAtS) + t / PPQ), sig: map.sig() } : undefined };
   };
   const usedBy = new Map<string, { s: number; e: number; label: string }[]>();
+  const sliver = model.framesToTicks(model.rate() / 10); // no tag for a sliver (F4)
   for (const t of tracks) {
     for (const p of model.compPieces(t, clips)) {
       const lane = t.lanes.find((l) => l.id === p.clip.lane)!;
       const key = `${p.clip.id}@${p.section.key}`;
+      // One "Used" tag per stretch of the take that plays, however many copies or sections it spans.
       const list = usedBy.get(p.clip.id) ?? [];
-      if (p.e - p.s > model.framesToTicks(model.rate() / 10)) list.push({ s: p.s, e: p.e, label: p.section.name }); // no tag for a sliver (F4)
+      const last = list.at(-1);
+      if (last && p.s <= last.e) last.e = Math.max(last.e, p.e);
+      else list.push({ s: p.s, e: p.e, label: "Used" });
       usedBy.set(p.clip.id, list);
       out.push({
         key, clipId: p.clip.id, row: rowOf.get(t.id)!, s: p.s, e: p.e,
-        name: `${p.section.key === "all" ? "" : `${p.section.name} · `}${lane.name}${lane.by ? ` · ${lane.by}` : ""}`,
+        name: `${lane.name}${lane.by ? ` · ${lane.by}` : ""}`,
         color: clipLook(p.clip, t), muted: t.mute || launcher.overridden(t.id) || !!p.clip.mute, pending: missing(p.clip.blob),
         wave: wave(p.clip, p.s), ring: ring(key), sel: mine.has(key), tag: null, editable: false,
       });
@@ -688,7 +692,7 @@ function buildScene(): Scene {
       key: c.id, clipId: c.id, row, s, e, name: `${c.mute ? "Muted · " : ""}${c.pv?.on ? `${c.name} (${versionLabel(c.pv)})` : c.name}`,
       color: clipLook(c, trackById.get(span.t) ?? t), muted: t.mute || launcher.overridden(t.id) || !!c.mute,
       pending: missing(c.blob), loading: loadingOf(c.blob), wave: wave(c, s), ring: ring(c.id), sel: mine.has(c.id), tag: tag(c.id),
-      dim: !!c.lane, highlights: c.lane ? usedBy.get(c.id) ?? [] : undefined, editable: true, top: !!preview?.has(c.id), loop: !c.lane && canEdit() && !!c.blob,
+      dim: !!c.lane, highlights: c.lane ? (usedBy.get(c.id) ?? []).filter((h) => h.e - h.s > sliver) : undefined, editable: true, top: !!preview?.has(c.id), loop: !c.lane && canEdit() && !!c.blob,
       fade: fades && !c.lane ? { fin: model.srcToTicks(c, fades[0]), fout: model.srcToTicks(c, fades[1], span.o + span.n - fades[1]), inShape: fades[2], outShape: fades[3],
         handles: canEdit() && (hoverClip === c.id || mine.has(c.id) || fadeDraft?.clip === c.id), xin: xin.has(c.id), xout: xout.has(c.id) } : undefined,
     });
@@ -729,7 +733,8 @@ function buildScene(): Scene {
     auto: autoEdit.draw(rows),
     picture: picEdit.draw(rows), rulerTc: picEdit.rulerTc(),
     xfades: xfades.flatMap((x) => { const row = rowOf.get(x.b.span.t); return row === undefined ? [] : [{ row, s: x.s, e: x.e, lin: x.lin }]; }),
-    range: st.range ? { s: st.range.s, e: st.range.e, rows: rows.flatMap((r, i) => (r.kind === "track" && st.range!.tracks.includes(r.trackId) ? [i] : [])) } : null,
+    range: st.range ? { s: st.range.s, e: st.range.e, rows: rows.flatMap((r, i) => (r.kind === "track" && st.range!.tracks.includes(r.trackId) ? [i] : [])) }
+      : st.laneSel ? { s: st.laneSel.s, e: st.laneSel.e, rows: rows.flatMap((r, i) => (r.key === `${st.laneSel!.track}/${st.laneSel!.lane}` ? [i] : [])) } : null,
   };
 }
 
@@ -1283,9 +1288,7 @@ async function stopRecording() {
     model.addClip({ track: t.id, tick, blob: take.meta.hash, frames: info.frames - offset, offset, name: info.name, lane }, false);
     // The newest take plays wherever it was recorded.
     const end = tick + model.framesToTicks(info.frames - offset);
-    // Not where it only overlaps by the latency correction: a take punched in at bar 5 isn't "used in" the bar before (F4).
-    const min = model.framesToTicks(model.rate() / 10);
-    for (const sec of model.sections()) if (Math.min(end, sec.end) - Math.max(tick, sec.start) > min) model.chooseTake(t.id, sec.key, lane, false);
+    model.copyToMain(t.id, tick, end, lane, false);
     doc.commit();
     toast(`Saved Take ${n} on ${t.name}`);
   } catch (e) {
@@ -1438,6 +1441,16 @@ canvasEl.addEventListener("pointerdown", (ev) => {
   if (st.autoSel) autoEdit.clearSel();
   if (row?.kind === "picture") { locate(snap(h.tick)); return; } // a click on the filmstrip shows that frame
   if (row && row.kind !== "master") st.selectedTrack = row.trackId;
+  if (row?.kind === "lane" && row.laneId) {
+    // A take lane selects a range on that take, anywhere, for Copy Selection to Main (Pro Tools' playlists, Leo 2026-10-28).
+    select([]);
+    focusSection(row.trackId, h.tick);
+    drag = { kind: "comp", track: row.trackId, lane: row.laneId, tick0: h.tick, free: ev.shiftKey, moved: false };
+    canvasEl.setPointerCapture(ev.pointerId);
+    dragStarted(cancelDrag);
+    invalidate();
+    return;
+  }
   if (!h.clip) {
     // Empty space: a click places the playhead, a drag selects a range of time on the tracks it covers (Pro Tools).
     select([]);
@@ -1500,14 +1513,6 @@ canvasEl.addEventListener("pointerdown", (ev) => {
       return;
     }
   }
-  if (row?.kind === "lane" && row.laneId && h.part === "body") {
-    // A take lane comps: dragging across a take uses it in each section it
-    // sweeps, as Logic's swipe comping; moving it would put it out of time (B6).
-    drag = { kind: "comp", track: row.trackId, lane: row.laneId, tick0: h.tick, s: clip.s, e: clip.e, moved: false, prev: new Map() };
-    canvasEl.setPointerCapture(ev.pointerId);
-    dragStarted(cancelDrag);
-    return;
-  }
   const all = model.clips();
   const orig = new Map<string, Span>();
   for (const k of st.selection) { const c = all.find((x) => x.id === k); if (c) orig.set(c.id, c.span); }
@@ -1519,10 +1524,35 @@ canvasEl.addEventListener("pointerdown", (ev) => {
 });
 canvasEl.addEventListener("mousedown", (ev) => { if (ev.button === 1) ev.preventDefault(); }); // no autoscroll
 
-/** Plays take `lane` in the section at `tick`. */
-function useTakeAt(trackId: string, lane: string, tick: number) {
-  const sec = model.sections().find((s) => tick >= s.start && tick < s.end);
-  if (sec && canEdit()) model.chooseTake(trackId, sec.key, lane);
+/** Selects the take under `tick` on a lane, whole (Pro Tools: a double-click selects the clip). */
+function selectTakeAt(trackId: string, lane: string, tick: number) {
+  const c = model.clips().find((x) => x.span.t === trackId && x.lane === lane && tick >= x.span.s && tick < x.span.s + model.lengthTicks(x));
+  if (!c) return;
+  select([]);
+  st.laneSel = { track: trackId, lane, s: c.span.s, e: c.span.s + model.lengthTicks(c) };
+  invalidate();
+}
+/**
+ * Pro Tools' Copy Selection to Target Playlist (Option+Shift+Up): the
+ * selection on a take lane plays on the main track from now on. With no
+ * selection on that lane, the whole take is copied.
+ */
+function copyToMain(trackId?: string, lane?: string) {
+  if (!canEdit()) return;
+  const sel = st.laneSel && (!lane || (st.laneSel.track === trackId && st.laneSel.lane === lane)) ? st.laneSel : null;
+  const tr = sel?.track ?? trackId, ln = sel?.lane ?? lane;
+  const t = tr ? model.track(tr) : undefined, l = t?.lanes.find((x) => x.id === ln);
+  if (!t || !l) { toast("Select a range on a take first"); return; }
+  let s = sel?.s, e = sel?.e;
+  if (s === undefined || e === undefined) {
+    const mine = model.clips().filter((c) => c.span.t === t.id && c.lane === l.id);
+    if (!mine.length) return;
+    s = Math.min(...mine.map((c) => c.span.s));
+    e = Math.max(...mine.map((c) => c.span.s + model.lengthTicks(c)));
+  }
+  model.copyToMain(t.id, s, e, l.id);
+  toast(`${l.name} copied to ${t.name}`);
+  invalidate();
 }
 
 function focusSection(trackId: string, tick: number) {
@@ -1596,7 +1626,7 @@ canvasEl.addEventListener("pointermove", (ev) => {
   setCursor();
   if (!drag) return;
   if (drag.kind === "range") { rangeDrag(drag, x, y, h.tick); return; }
-  if (drag.kind === "comp") { swipeComp(drag, h.tick); return; }
+  if (drag.kind === "comp") { laneDrag(drag, h.tick); return; }
   if (drag.kind === "repeat") {
     const end = Math.max(drag.min, snap(h.tick, ev.shiftKey));
     if (end !== drag.end || !drag.moved) { drag.end = end; drag.moved = true; scene = buildScene(); invalidate(false); }
@@ -1683,19 +1713,13 @@ function dragBend(d: Extract<NonNullable<typeof drag>, { kind: "fade" }>, y: num
   invalidate(false);
 }
 
-/** Swipe comping: the take plays in every section between the press and the pointer, within the take. */
-function swipeComp(d: Extract<NonNullable<typeof drag>, { kind: "comp" }>, tick: number) {
+/** A range on one take lane, between the press and the pointer (Pro Tools' Selector in Playlists view). */
+function laneDrag(d: Extract<NonNullable<typeof drag>, { kind: "comp" }>, tick: number) {
   if (!d.moved && Math.abs((tick - d.tick0) * st.pxPerTick) < 4) return;
   d.moved = true;
-  const t0 = Math.max(d.s, Math.min(d.tick0, tick)), t1 = Math.min(d.e, Math.max(d.tick0, tick));
-  const t = model.track(d.track);
-  for (const sec of model.sections()) {
-    if (sec.start <= t1 && sec.end > t0 && t && model.compLane(t, sec.key) !== d.lane) {
-      if (!d.prev.has(sec.key)) d.prev.set(sec.key, t.comp[sec.key] ?? null);
-      model.chooseTake(d.track, sec.key, d.lane, false);
-    }
-  }
-  invalidate(); // committed on release: one undo step
+  const s = Math.max(0, snap(Math.min(d.tick0, tick), d.free)), e = snap(Math.max(d.tick0, tick), d.free);
+  st.laneSel = e > s ? { track: d.track, lane: d.lane, s, e } : null;
+  invalidate(false);
 }
 
 /** The tracks from one row to another, top to bottom; a take lane counts as its track. */
@@ -1722,6 +1746,7 @@ function rangeDrag(d: Extract<NonNullable<typeof drag>, { kind: "range" }>, x: n
   const s = Math.max(0, snap(Math.min(d.tick0, tick), d.free)), e = snap(Math.max(d.tick0, tick), d.free);
   st.range = e > s && tracks.length ? { s, e, tracks } : null;
   mark = null;
+  st.laneSel = null;
   st.selection = st.range ? rangeClips(st.range).map((c) => c.id) : [];
   if (st.selection.length) st.fxSel = [];
   sync.setPresence({ sel: st.selection });
@@ -1737,7 +1762,7 @@ function cancelDrag() {
   else if (d.kind === "zoom") { st.pxPerTick = d.px0; st.scrollTick = d.scroll0; invalidate(false); }
   else if (d.kind === "loop") { st.loop = d.loop0; applyLoop(); }
   else if (d.kind === "range") select([]);
-  else if (d.kind === "comp") { for (const [sec, lane] of d.prev) model.chooseTake(d.track, sec, lane, false); doc.commit(); }
+  else if (d.kind === "comp") { st.laneSel = null; invalidate(false); }
   else if (d.kind === "height") setTrackHeight(d.id, d.h0, true);
   else if (d.kind === "fade") { fadeDraft = null; scene = buildScene(); }
   else if (d.kind === "repeat") scene = buildScene();
@@ -1779,7 +1804,7 @@ canvasEl.addEventListener("pointerup", () => {
     return;
   }
   if (d.kind === "comp") {
-    if (d.moved) doc.commit();
+    if (!d.moved) { st.laneSel = null; invalidate(false); } // a click on a take clears its selection
     return;
   }
   if (d.kind === "repeat") {
@@ -1905,9 +1930,9 @@ canvasEl.addEventListener("dblclick", (ev) => {
     }
     return;
   }
-  // A take lane: use this take in the section under the pointer (the Takes list left the bottom panel, Leo 2026-10-27).
+  // A take lane: select the take under the pointer, whole, ready for Copy Selection to Main.
   const row = h.area === "lane" && h.row !== null ? rows[h.row] : null;
-  if (row?.kind === "lane" && row.laneId) { useTakeAt(row.trackId, row.laneId, h.tick); return; }
+  if (row?.kind === "lane" && row.laneId) { selectTakeAt(row.trackId, row.laneId, h.tick); return; }
   if (h.area !== "markers") return;
   const near = model.markers().find((m) => Math.abs((m.tick - h.tick) * st.pxPerTick) < 40 && h.tick >= m.tick);
   if (near) renameSection(near.id);
@@ -2090,6 +2115,7 @@ const clipIds = () => st.selection.filter((s) => !s.includes("@"));
 const selectedClips = () => { const ids = new Set(clipIds()); return model.clips().filter((c) => ids.has(c.id)); };
 function select(keys: string[], range: LocalState["range"] = null) {
   mark = null;
+  st.laneSel = null;
   st.selection = keys;
   st.range = range;
   if (keys.length) st.fxSel = []; // one selection at a time: Delete acts on what was picked last
@@ -2652,6 +2678,7 @@ commands.push(
   { id: "remove-crossfade", label: "Remove Crossfades", group: "Edit", keys: ["Mod+Alt+Delete"], run: removeCrossfades, enabled: hasSel },
   // Pro Tools' Clip Mute is Cmd+M, which the Mac's browsers keep for minimizing.
   { id: "clip-mute", label: "Mute or Unmute Clips", group: "Edit", keys: [isMac ? "Ctl+M" : "Mod+M"], run: muteClips },
+  { id: "copy-to-main", label: "Copy Selection to Main", group: "Edit", keys: ["Shift+Alt+ArrowUp"], run: () => copyToMain(), enabled: () => !!st.laneSel },
   { id: "reverse", label: "Reverse Clips", group: "Edit", keys: ["Alt+Shift+R"], run: () => void reverse(), enabled: hasSel },
   { id: "consolidate", label: "Consolidate", group: "Edit", keys: ["Alt+Shift+3"], run: () => void consolidateSel(), enabled: hasSel },
   { id: "gain-up", label: "Clip Gain Up 1 dB", group: "Edit", keys: [isMac ? "Ctl+Shift+ArrowUp" : "Mod+Shift+ArrowUp"], run: () => clipGainStep(1) },
@@ -3036,12 +3063,10 @@ function canvasMenu(h: Hit): MenuEntry[] {
   if (row?.kind === "lane" && row.laneId) {
     const t = model.tracks().find((x) => x.id === row.trackId);
     const lane = t?.lanes.find((l) => l.id === row.laneId);
-    const sec = model.sections().find((s) => h.tick >= s.start && h.tick < s.end);
-    if (t && lane && sec) {
-      const where = sec.key === "all" ? "the Whole Song" : `“${sec.name}”`;
-      const inUse = model.compLane(t, sec.key) === lane.id;
-      takeItems.push({ id: "use-take", label: `Use ${lane.name} in ${where}`, checked: inUse, disabled: ro || inUse,
-        run: () => model.chooseTake(t.id, sec.key, lane.id) }, "-");
+    if (t && lane) {
+      const sel = st.laneSel?.track === t.id && st.laneSel.lane === lane.id;
+      takeItems.push(
+        cmd("copy-to-main", { label: sel ? "Copy Selection to Main" : `Copy ${lane.name} to Main`, disabled: ro, run: () => copyToMain(t.id, lane.id) }), "-");
     }
   }
   if (h.clip) {
@@ -3193,7 +3218,7 @@ function trackMenu(id: string): MenuEntry[] {
     { id: "solo", label: "Solo", keys: keyLabel("S"), checked: st.solo.has(id), run: () => toggleSolo(id) },
     ...(RECORDING ? [{ id: "arm", label: "Arm for Recording", checked: st.armed === id, disabled: ro || rec.on, run: () => ctx.act.arm(id) }] : []),
     ...ioMenu(id, ro),
-    ...(t.lanes.length ? [{ id: "fold", label: st.folded.has(id) ? "Show Takes" : "Hide Takes", keys: keyLabel("U"), run: () => ctx.act.fold(id) }] : []),
+    ...(t.lanes.length ? [{ id: "fold", label: st.takesShown.has(id) ? "Hide Takes" : "Show Takes", keys: keyLabel("U"), run: () => ctx.act.fold(id) }] : []),
     "-",
     { id: "track-clips", label: "Select All Clips on Track", run: () => select(scene.clips.filter((c) => c.editable && rows[c.row]?.trackId === id).map((c) => c.key)) },
     { id: "plugins", label: "Show Plug-ins", run: () => ctx.act.openFx(id) },
