@@ -54,7 +54,7 @@ export type LocalState = {
   scrollY: number;
   sidebar: boolean;
   fx: boolean;                               // Detail View shows the selected track (Track View), else the clip
-  process: boolean;                          // Detail View shows Process for the selected clip (when not fx)
+  process: boolean;                          // Alt+R asked the Clip View to open its Process plug-in picker
   fxSel: string[];                           // devices selected in Track View: slot keys, or "rack:<id>"
   macroMap: { rack: string; n: number } | null; // a rack in Map mode, and the macro a click maps to
   clock: "bars" | "time";

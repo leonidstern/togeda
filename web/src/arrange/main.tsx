@@ -336,7 +336,7 @@ const ctx: Ctx = {
       }
     },
     setView,
-    setDetail(view) { st.fx = view === "track"; st.process = view === "process"; showDetail(true); },
+    setDetail(view) { st.fx = view === "track"; st.process = view === "process"; showDetail(true); }, // "process": Clip View, picker open
     locate: (tick) => locate(tick),
     toggleFx() { st.fx = !st.fx; st.process = false; showDetail(true); },
     exportDialog,
@@ -523,7 +523,7 @@ function buildScene(): Scene {
     const fades = fadeDraft?.clip === c.id ? fadeDraft.fades : c.blob ? fadesOf(c, media.get(c.blob)?.frames) : null;
     out.push({
       // A processed clip says which version plays, in full (ui/ProcessView.tsx).
-      key: c.id, clipId: c.id, row, s, e, name: c.pv ? `${c.name} · ${versionLabel(c.pv)}` : c.name, color: trackColor(trackById.get(span.t) ?? t), muted: t.mute || launcher.overridden(t.id),
+      key: c.id, clipId: c.id, row, s, e, name: c.pv?.on ? `${c.name} (${versionLabel(c.pv)})` : c.name, color: trackColor(trackById.get(span.t) ?? t), muted: t.mute || launcher.overridden(t.id),
       pending: missing(c.blob), wave: wave(c, s), ring: ring(c.id), tag: tag(c.id),
       dim: !!c.lane, highlights: c.lane ? usedBy.get(c.id) ?? [] : undefined, editable: true, top: !!preview?.has(c.id),
       fade: fades && !c.lane ? { fin: model.srcToTicks(c, fades[0]), fout: model.srcToTicks(c, fades[1], span.o + span.n - fades[1]), inShape: fades[2], outShape: fades[3],
@@ -2167,7 +2167,7 @@ commands.push(
   { id: "view", label: "Arrangement or Session View", group: "View", keys: ["Tab"], run: () => setView(st.view === "session" ? "arrange" : "session"), viewer: true },
   { id: "detail", label: "Clip View or Track View", group: "View", keys: ["Shift+Tab"], run: () => ctx.act.setDetail(st.fx ? "clip" : "track"), viewer: true },
   // Pro Tools' AudioSuite: a plug-in rendered onto the clip (ui/ProcessView.tsx).
-  { id: "process", label: "Process with Plug-in…", group: "Edit", keys: ["Alt+R"], run: () => ctx.act.setDetail("process"), enabled: hasClips },
+  { id: "process", label: "Render with Plug-in…", group: "Edit", keys: ["Alt+R"], run: () => ctx.act.setDetail("process"), enabled: hasClips },
 
   { id: "zoom-in", label: "Zoom In", group: "View", keys: ["Mod+=", "="], run: () => zoomAt(size.w / 2, 1.5), viewer: true },
   { id: "zoom-out", label: "Zoom Out", group: "View", keys: ["Mod+-", "-"], run: () => zoomAt(size.w / 2, 1 / 1.5), viewer: true },

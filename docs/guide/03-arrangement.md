@@ -40,8 +40,15 @@ A clip has two halves, as with Pro Tools' Smart Tool:
   or off. The Snap pop-up in the toolbar does the same.
 
 Select a clip to see it in **Clip View** at the bottom (double-click it to
-bring Clip View back when Track View is showing): name, gain, fades and
-fade shape, and the warp settings ([Warping](05-warping.md)).
+bring Clip View back when Track View is showing). Its name is in the header:
+click it to rename the clip. Below it:
+
+- **Start** moves the clip, **End** and **Length** trim its end (in
+  bar.beat.sixteenth; type a value or drag up and down). **Set** puts Start
+  or End at the playhead.
+- **Gain**, **Fade In** and **Fade Out**, and the fade shape.
+- The warp settings ([Warping](05-warping.md)) and **Clip Plug-in**
+  ([Render a plug-in onto a clip](06-mixing.md#render-a-plug-in-onto-a-clip)).
 
 ![Clip View](images/clip-view.png)
 

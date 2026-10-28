@@ -71,10 +71,11 @@ ok("the split makes two clips of one recording", !!orig.right && (await clip(ori
 // Alt+R: Process for the selected clip.
 await page.evaluate((id) => { __arrange.st.selection = [id]; __arrange.act.invalidate(); }, orig.left);
 await page.keyboard.press("Alt+r");
-ok("Alt+R opens Process", await until(() => !!document.querySelector("#process")));
-ok("it offers all clips that play the audio", await until(() => /All 2 clips/.test(document.querySelector("#process")?.textContent ?? "")));
-await page.click('[data-proc-plugin]:has-text("Test Gain")');
-ok("the plug-in's card loads its knobs", await until(() => document.querySelectorAll("[data-proc-card] .fx-k [role=slider]").length > 0, null, 15000));
+ok("Alt+R opens the Process plug-in picker in the Clip View", await until(() => !!document.querySelector("#process") && !!document.querySelector("#fx-search")));
+ok("it offers all copies of the audio", await until(() => /All 2 Copies/.test(document.querySelector("#process")?.textContent ?? "")));
+await page.click('[data-fx-insert]:has-text("Test Gain")');
+const loaded = () => until(() => [...__arrange.bridge.chains.entries()].some(([k, v]) => k.startsWith("process:") && v.slots[0]?.status === "ok"), null, 15000);
+ok("the plug-in loads in Bridge", await loaded());
 const inst = await page.evaluate(() => [...__arrange.bridge.chains.keys()].find((k) => k.startsWith("process:")));
 await page.evaluate((i) => __arrange.bridge.setParam(i, "p", 0, 0.25), inst); // gain 0.5: -6.02 dB
 await sleep(300);
@@ -98,30 +99,34 @@ const left = await clip(orig.left), right = await clip(orig.right);
 ok("both play the step, at the same place in the audio", left.blob === step.b && right.blob === step.b && left.o === orig.o - step.at,
   `offset ${orig.o} -> ${left.o}, step from ${step.at}`);
 ok("the step starts 2 s before the clips", orig.o >= 96000 && step.at === orig.o - 96000, `step from ${step.at}, clip from ${orig.o}`);
-ok("the clip says which version plays", await page.evaluate((id) => __arrange.scene().clips.find((c) => c.clipId === id)?.name.endsWith("· 1 step: Test Gain"), orig.left));
+ok("the clip says which version plays", await page.evaluate((id) => __arrange.scene().clips.find((c) => c.clipId === id)?.name.endsWith(" (Test Gain)"), orig.left));
+// The Plays menu: the original and each step.
 if (SHOTS) {
-  await sleep(6000); // the "Processed" note gone
+  await sleep(6000); // the "Rendered" note gone
   await page.screenshot({ path: join(SHOTS, "process-clip.png") });
 }
+await page.click("#proc-versions");
+ok("the Version menu lists the original and the step", await until(() => document.querySelectorAll("[data-proc-versions] [data-proc-version]").length === 2));
 
-// Play This: the original, then the step again.
-await page.click('[data-proc-play="0"]');
-ok("Play This plays the original", await until((a) => {
+// Playing a version: the original, then the step again.
+await page.click('[data-proc-version="0"]');
+ok("picking Original plays it", await until((a) => {
   const c = __arrange.model.clips().find((x) => x.id === a.id);
   return c.blob === a.blob && c.span.o === a.o && c.pv?.on === 0;
 }, { id: orig.left, blob: orig.blob, o: orig.o }));
-await page.click('[data-proc-play="1"]');
+await page.click("#proc-versions");
+await page.click('[data-proc-version="1"]');
 ok("and the step again", await until((a) => __arrange.model.clips().find((x) => x.id === a.id).blob === a.b, { id: orig.left, b: step.b }));
 
 // Change: the step again with gain 0.
+await page.click("#proc-versions");
 await page.click('[data-proc-change="1"]');
-ok("Change opens the step's plug-in", await until(() => [...__arrange.bridge.chains.keys()].some((k) => k.startsWith("process:"))
-  && document.querySelectorAll("[data-proc-card] .fx-k [role=slider]").length > 0, null, 15000));
+ok("Change opens the step's plug-in", await loaded());
 const inst2 = await page.evaluate(() => [...__arrange.bridge.chains.keys()].find((k) => k.startsWith("process:")));
 await page.evaluate((i) => __arrange.bridge.setParam(i, "p", 0, 0), inst2);
 await sleep(300);
 await page.click("#proc-change");
-ok("Render Step 1 Again replaces the step", await until((a) => {
+ok("Edit Settings and Render replace the step", await until((a) => {
   const c = __arrange.model.clips().find((x) => x.id === a.id);
   return c.pv?.steps.length === 1 && c.pv.steps[0].b !== a.b && c.blob === c.pv.steps[0].b;
 }, { id: orig.left, b: step.b }, 30000));
@@ -135,6 +140,7 @@ await page.keyboard.press("Control+z");
 ok("one undo brings the half-gain step back", await until((a) => __arrange.model.clips().find((x) => x.id === a.id).blob === a.b, { id: orig.left, b: step.b }));
 
 // Remove: back to a plain clip on the original.
+await page.click("#proc-versions");
 await page.click('[data-proc-remove="1"]');
 ok("Remove takes the only step out: a plain clip again", await until((a) => {
   const cs = __arrange.model.clips(), l = cs.find((x) => x.id === a.left), r = cs.find((x) => x.id === a.right);

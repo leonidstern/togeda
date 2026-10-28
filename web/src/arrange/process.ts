@@ -36,18 +36,16 @@ export function sharing(model: Model, c: Clip): Clip[] {
   return [c, ...model.clips().filter((x) => x.id !== c.id && same(x, c))];
 }
 
-/** A version's name in full: "Original", or its steps' plug-ins in order. */
+/** The plug-ins rendered into the version playing, in order ("" for the original): the clip shows "Bass (Test Gain)". */
 export function versionLabel(pv: ClipProc | null): string {
-  if (!pv || pv.on === 0) return pv ? "Original" : "";
-  const names = pv.steps.slice(0, pv.on).map((s) => s.p.name);
-  return `${names.length} step${names.length === 1 ? "" : "s"}: ${names.join(", ")}`;
+  return pv ? pv.steps.slice(0, pv.on).map((s) => s.p.name).join(", ") : "";
 }
 
 /** Why these clips can't be processed now, or null. */
 export function processProblem(bridge: BridgeClient, clips: Clip[]): string | null {
-  if (!clips.length) return "Select a clip to process.";
+  if (!clips.length) return "Select a clip to render.";
   if (clips.some((c) => !c.blob)) return "That clip has no audio yet.";
-  if (bridge.state !== "ready") return "Connect Togeda Bridge to process clips: it runs the plug-in.";
+  if (bridge.state !== "ready") return "Connect Togeda Bridge to render clips: it runs the plug-in.";
   return null;
 }
 
@@ -166,7 +164,7 @@ export function playVersion(d: Pick<ProcDeps, "model" | "media" | "undo">, clips
   const shift = procAt(pv) - procAt(next);
   const len = on === 0 ? d.media.get(pv.ob)?.frames ?? Infinity : pv.steps[on - 1].n;
   const out = clips.find((c) => c.span.o + shift < 0 || c.span.o + shift + c.span.n > len);
-  if (out) throw new Error(`${out.name} now reaches past what step ${on} covers. Use Change on step 1 to render the steps for its new length.`);
+  if (out) throw new Error(`${out.name} now reaches past what step ${on} covers. Use Edit Settings on version 1 to render the versions for its new length.`);
   apply(d as ProcDeps, clips, pv, next);
 }
 
@@ -179,7 +177,7 @@ export function playVersion(d: Pick<ProcDeps, "model" | "media" | "undo">, clips
 async function rerender(d: ProcDeps, clips: Clip[], from: number, first: ProcSettings | null, drop: boolean, by: string): Promise<void> {
   const pv = clips[0].pv;
   if (!pv || from < 1 || from > pv.steps.length) return;
-  if (d.bridge.state !== "ready" && !(drop && from === pv.steps.length)) throw new Error("Connect Togeda Bridge: it renders the steps again.");
+  if (d.bridge.state !== "ready" && !(drop && from === pv.steps.length)) throw new Error("Connect Togeda Bridge: it renders the versions again.");
   const later = pv.steps.slice(drop ? from : from - 1);
   const todo = first && !drop ? later.slice(1) : later;
   const problem = missing(d.bridge, todo);
