@@ -8,7 +8,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button, Form, ToggleButton } from "react-aria-components";
-import { cx, fieldClass, Push, Select, Sheet } from "../../ui/kit";
+import { cx, fieldClass, popPanel, Push, Select, Sheet } from "../../ui/kit";
 import { useSignal } from "../../ui/store";
 import type { Row } from "../canvas";
 import { keyLabel } from "../keys";
@@ -21,25 +21,25 @@ import { HeightGrip } from "./Headers";
 import { ScrubField } from "./ScrubField";
 
 const th = "th absolute inset-x-0 flex border-b overflow-hidden";
-const strip = "strip w-1 my-[5px] ml-1 rounded-[1px] flex-none";
-const small = "h-[18px] px-1.5 rounded-[1px] border-0 text-[11px] font-medium whitespace-nowrap flex-none";
+const strip = "strip w-1 my-1.5 ml-1 rounded-1 flex-none";
+const small = "h-ctl-xs px-1.5 rounded-1 border-0 text-xs font-medium whitespace-nowrap flex-none";
 
 /** "In Sync", "Out of Sync by 2 Frames": written by the frame loop; the dot follows data-state. */
 function SyncChip({ className }: { className?: string }) {
   return (
-    <span className={cx("chip inline-flex items-center gap-[5px] h-[18px] px-[7px] rounded-[1px] bg-lane text-[10px] whitespace-nowrap",
-      "before:content-[''] before:size-[7px] before:rounded-full before:bg-green data-[state=off]:before:bg-orange data-[state=off]:shadow-[0_0_0_1px_var(--color-orange)] data-[state=none]:before:bg-text3",
+    <span className={cx("chip inline-flex items-center gap-1 h-ctl-xs px-[7px] rounded-1 bg-lane text-micro whitespace-nowrap",
+      "before:content-[''] before:size-2 before:rounded-full before:bg-green data-[state=off]:before:bg-orange data-[state=off]:shadow-[0_0_0_1px_var(--color-orange)] data-[state=none]:before:bg-text3",
       className)} data-picture-sync data-state="in">In Sync</span>
   );
 }
 
 /** A line under the header's name, as a track's inserts (Inserts.tsx): 18 px, one thing per line. */
-const line = "min-h-[18px] flex-none flex items-center gap-1 px-1.5 rounded-[1px] text-[11px] min-w-0";
+const line = "min-h-[18px] flex-none flex items-center gap-1 px-1.5 rounded-1 text-xs min-w-0";
 const lineBtn = cx(line, "border-0 text-left bg-lane text-text [overflow-wrap:anywhere] data-[pressed]:bg-seg");
 const addLine = cx(line, "border-0 text-left bg-transparent text-text3 shadow-[inset_0_0_0_1px_var(--color-lane)] whitespace-nowrap data-[pressed]:bg-lane disabled:opacity-60");
-const dim = "min-h-[18px] flex-none flex items-center text-text2 text-[10px] leading-[13px]";
-const toggle = "h-[18px] rounded-[1px] border-0 bg-seg text-text text-[11px] font-medium data-selected:bg-accent data-selected:text-white disabled:opacity-60";
-const box = "h-[18px] w-10 rounded-[1px] border-0 bg-lane text-text text-[11px] text-center tabular-nums outline-none shadow-[inset_0_0_0_1px_var(--color-seg)] focus:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3)]";
+const dim = "min-h-[18px] flex-none flex items-center text-text2 text-micro leading-[13px]";
+const toggle = "h-ctl-xs rounded-1 border-0 bg-seg text-text text-xs font-medium data-selected:bg-accent data-selected:text-white disabled:opacity-60";
+const box = "h-ctl-xs w-10 rounded-1 border-0 bg-lane text-text text-xs text-center tabular-nums outline-none shadow-[inset_0_0_0_1px_var(--color-seg)] focus:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3)]";
 const fmtOffset = (n: number) => `${n > 0 ? "+" : n < 0 ? "−" : "+"}${Math.abs(n)} f`;
 const parseOffset = (t: string) => { const n = Number(t.replace(/f(rames?)?/i, "").replace("−", "-").replace(",", ".").trim()); return Number.isFinite(n) ? n : null; };
 
@@ -95,14 +95,14 @@ export function PictureRow({ r }: { r: Row }) {
     </>;
   })();
   return (
-    <div className={cx(th, "picture bg-th-main border-line select-none")} style={{ top: r.y, height: r.h }} data-picture-row
+    <div className={cx(th, "picture bg-side border-line select-none")} style={{ top: r.y, height: r.h }} data-picture-row
       onContextMenu={(e) => { e.preventDefault(); if (!REVIEW) menu(e.clientX, e.clientY); }}>
       <div className={strip} style={{ background: "var(--color-text)" }} />
       <div className="body flex-1 min-w-0 pl-2 pr-1 pt-1 pb-0.5 flex flex-col gap-0.5 overflow-hidden">
-        <div className="h-[18px] flex-none flex items-center gap-1.5 min-w-0">
-          <span className="name text-[12px] font-medium whitespace-nowrap">Picture</span>
+        <div className="h-ctl-xs flex-none flex items-center gap-1.5 min-w-0">
+          <span className="name text-sm font-medium whitespace-nowrap">Picture</span>
           {!REVIEW && <Button id="picture-version" aria-label={`Cut of the picture: ${cut?.label ?? ""}`} data-info="The cut playing. Earlier cuts stay here with their cut marks."
-            className="h-4 flex items-center gap-0.5 pl-1.5 pr-0.5 rounded-[1px] border-0 bg-ctl text-text text-[10px] whitespace-nowrap data-[pressed]:bg-seg"
+            className="h-4 flex items-center gap-0.5 pl-1.5 pr-0.5 rounded-1 border-0 bg-ctl text-text text-micro whitespace-nowrap data-[pressed]:bg-seg"
             onPress={(e) => { const b = at(e); act.openMenu(b.left, b.bottom + 4, edit.versionItems(), e.pointerType === "keyboard"); }}>
             {cut?.label}<Icon name="chevron" className="size-3" />
           </Button>}
@@ -116,7 +116,7 @@ export function PictureRow({ r }: { r: Row }) {
         {!ro && (pic.state === "linked" || guide) && (guide
           ? <span className={dim} data-picture-guide>Guide: {model.track(guide)?.name}</span>
           : <Button id="picture-guide" className={addLine} isDisabled={pic.guiding !== null}
-            data-info="The video's own sound as a track, lined up with the picture" onPress={() => void edit.addGuide()}>+ Guide audio</Button>)}
+            data-info="The video's own sound as a track, lined up with the picture" onPress={() => void edit.addGuide()}>+ Guide Audio</Button>)}
       </div>
       <div className="ctl flex-none grid grid-cols-[40px_40px] auto-rows-[18px] gap-x-1 gap-y-0.5 pt-1 pr-1.5 content-start">
         <ToggleButton id="picture-window-toggle" className={toggle} isSelected={pic.state === "linked" && pic.mode !== "hidden"} isDisabled={pic.state !== "linked"}
@@ -128,7 +128,7 @@ export function PictureRow({ r }: { r: Row }) {
         <ScrubField id="picture-offset" label="Picture offset for you" value={pic.offset} reset={0} digits={0} min={-1000} max={1000} step={1} fine={1} dragStep={1}
           info={`Your picture offset: ${fmtOffset(pic.offset)}rames. Positive shows the picture later, for a screen that runs early. Only for you.`}
           format={fmtOffset} parse={parseOffset} className={box} onSet={(n) => pic.setOffset(n)} />
-        <span className={cx("h-[18px] grid place-items-center rounded-[1px] bg-seg text-text text-[11px] font-medium tabular-nums whitespace-nowrap",
+        <span className={cx("h-ctl-xs grid place-items-center rounded-1 bg-seg text-text text-xs font-medium tabular-nums whitespace-nowrap",
           "data-[state=off]:bg-red data-[state=off]:text-white data-[state=none]:text-text3")} data-picture-sync-box data-state="in"
           data-info="Sync: red with the frames when the picture falls behind (−) or runs ahead (+) of the sound">Sync</span>
       </div>
@@ -179,9 +179,9 @@ export function PictureWindow() {
     addEventListener("pointerup", up);
   };
   return (
-    <div id="picture-window" className="fixed z-30 bg-sheet rounded-[2px] shadow-[0_10px_30px_rgba(0,0,0,0.6),inset_0_0_0_1px_rgba(0,0,0,1)] flex flex-col"
+    <div id="picture-window" className={cx("fixed z-30 flex flex-col", popPanel)}
       style={{ left: x, top: y, width: w }}>
-      <div className="min-h-[26px] flex-none flex flex-wrap items-center gap-x-2 gap-y-1 px-2 py-[3px] text-[11px] cursor-grab active:cursor-grabbing" onPointerDown={(e) => drag(e, false)}>
+      <div className="min-h-[26px] flex-none flex flex-wrap items-center gap-x-2 gap-y-1 px-2 py-[3px] text-xs cursor-grab active:cursor-grabbing" onPointerDown={(e) => drag(e, false)}>
         <span className="font-medium">Picture</span>
         <SyncChip />
         <span className="flex-1" />
@@ -192,8 +192,8 @@ export function PictureWindow() {
         <Button aria-label="Hide the picture window" className={cx(small, "bg-seg text-text")} onPress={() => pic.setMode("hidden")}>Hide</Button>
       </div>
       <div ref={host} className="relative bg-black" style={{ height: w / aspect }}>
-        <span data-picture-outside className="absolute inset-x-2 top-1/2 -translate-y-1/2 text-center text-white font-medium text-[13px] leading-[1.4] pointer-events-none" />
-        <span data-picture-tc className="absolute left-1/2 bottom-2 -translate-x-1/2 bg-black/65 px-2 text-white font-medium text-[15px] leading-[1.4] font-mono tabular-nums pointer-events-none" />
+        <span data-picture-outside className="absolute inset-x-2 top-1/2 -translate-y-1/2 text-center text-white font-medium text-base leading-[1.4] pointer-events-none" />
+        <span data-picture-tc className="absolute left-1/2 bottom-2 -translate-x-1/2 bg-black/65 px-2 text-white font-medium text-title leading-[1.4] font-mono tabular-nums pointer-events-none" />
         <span aria-hidden className="absolute right-0 bottom-0 size-4 cursor-nwse-resize" onPointerDown={(e) => drag(e, true)} />
       </div>
     </div>
@@ -210,7 +210,7 @@ export function PictureDock() {
   const aspect = v.w && v.h ? v.w / v.h : 16 / 9;
   return (
     <div id="picture-dock" className="flex-none flex flex-col border-l border-line bg-black min-h-0" style={{ aspectRatio: `${aspect} / 1`, maxWidth: "45%" }}>
-      <div className="min-h-bar flex-none flex flex-wrap items-center gap-x-2 gap-y-1 px-2 py-[3px] bg-head border-b border-line text-[11px]">
+      <div className="min-h-bar flex-none flex flex-wrap items-center gap-x-2 gap-y-1 px-2 py-[3px] bg-panel border-b border-line text-xs">
         <span className="font-medium">Picture</span>
         <SyncChip />
         <span className="flex-1" />
@@ -218,8 +218,8 @@ export function PictureDock() {
         <Button className={cx(small, "bg-seg text-text")} onPress={() => { pic.popOut(); }}>Pop Out</Button>
       </div>
       <div ref={host} className="relative flex-1 min-h-0">
-        <span data-picture-outside className="absolute inset-x-2 top-1/2 -translate-y-1/2 text-center text-white font-medium text-[13px] leading-[1.4] pointer-events-none" />
-        <span data-picture-tc className="absolute left-1/2 bottom-2 -translate-x-1/2 bg-black/65 px-2 text-white font-medium text-[13px] leading-[1.4] font-mono tabular-nums pointer-events-none" />
+        <span data-picture-outside className="absolute inset-x-2 top-1/2 -translate-y-1/2 text-center text-white font-medium text-base leading-[1.4] pointer-events-none" />
+        <span data-picture-tc className="absolute left-1/2 bottom-2 -translate-x-1/2 bg-black/65 px-2 text-white font-medium text-base leading-[1.4] font-mono tabular-nums pointer-events-none" />
       </div>
     </div>
   );
@@ -233,7 +233,7 @@ export function ToolbarTimecode() {
   return (
     <>
       <span id="timecode" data-picture-tc data-info={`Timecode of the picture at the playhead. Go to Timecode: ${keyLabel("Alt+G")}`}
-        className="lcd h-ctl flex items-center px-2.5 rounded-[2px] bg-lane shadow-[inset_0_0_0_1px_var(--color-seg)] text-yellow text-[15px] font-medium tabular-nums tracking-[0.4px] whitespace-nowrap" />
+        className="lcd h-ctl flex items-center px-2.5 rounded-2 bg-lane shadow-[inset_0_0_0_1px_var(--color-seg)] text-yellow text-title font-medium tabular-nums tracking-[0.4px] whitespace-nowrap" />
       <Select id="frame-rate" small label="Frame rate" value={rateId(model.videoRate())} isDisabled={!canEdit() || model.videoLocked()} className="flex-none"
         options={RATES.map((r) => ({ id: r.id, label: r.label }))}
         onChange={(id) => { const r = RATES.find((x) => x.id === id); if (r) app.picture.edit.setRate(r.rate); }} />
@@ -251,13 +251,13 @@ export function ShareSheet() {
     <Sheet isOpen={!!info} onOpenChange={(o) => { if (!o) edit.closeShare(); }} id="share-picture" label="Share the picture with collaborators?" className="w-[min(470px,calc(100vw-32px))] px-5 pt-[18px] pb-4">
       {info && (
         <div className="flex flex-col gap-3">
-          <h2 className="m-0 text-[13px] font-medium">Share the Picture with Collaborators?</h2>
-          <div className="flex flex-col gap-0.5 bg-lane rounded-[2px] px-2.5 py-2 shadow-[inset_0_0_0_1px_var(--color-seg)]">
-            <span className="text-[12px]">{info.name} · {info.size} · {info.rate}</span>
-            <span className="text-text2 text-[11px]">Linked on this computer</span>
+          <h2 className="m-0 text-title font-medium">Share the Picture with Collaborators?</h2>
+          <div className="flex flex-col gap-0.5 bg-lane rounded-2 px-2.5 py-2 shadow-[inset_0_0_0_1px_var(--color-seg)]">
+            <span className="text-sm">{info.name} · {info.size} · {info.rate}</span>
+            <span className="text-text2 text-xs">Linked on this computer</span>
           </div>
-          <p className="m-0 text-text2 text-[12px] leading-[1.45]">Togeda makes a {info.lines}p copy, about {info.copy} for this {info.length} video, and uploads it. Everyone in this project then sees the picture without finding the file. Your original stays on this computer.</p>
-          <p className="m-0 text-text3 text-[11px] leading-[1.45]">You can change this later in the picture track's menu: Share Picture Copy, or Stop Sharing.</p>
+          <p className="m-0 text-text2 text-sm leading-[1.45]">Togeda makes a {info.lines}p copy, about {info.copy} for this {info.length} video, and uploads it. Everyone in this project then sees the picture without finding the file. Your original stays on this computer.</p>
+          <p className="m-0 text-text3 text-xs leading-[1.45]">You can change this later in the picture track's menu: Share Picture Copy, or Stop Sharing.</p>
           <div className="flex justify-end gap-2 mt-1">
             <Push id="share-later" onPress={() => edit.closeShare()}>Not Now</Push>
             <Push primary id="share-copy" onPress={() => edit.shareCopy()}>Share Copy</Push>
@@ -288,13 +288,13 @@ function SpotBody({ info }: { info: NonNullable<ReturnType<ReturnType<typeof use
   const row = "grid grid-cols-[96px_1fr] items-center gap-2";
   return (
     <Form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); setError(edit.spot(info.id, start, sync) ?? ""); }}>
-      <h2 className="m-0 text-[13px] font-medium">Spot “{info.name}”</h2>
-      <label className={row}><span className="text-text2 text-[12px]">Start</span>
+      <h2 className="m-0 text-title font-medium">Spot “{info.name}”</h2>
+      <label className={row}><span className="text-text2 text-sm">Start</span>
         <input id="spot-start" autoFocus value={start} onChange={(e) => setStart(e.target.value)} onFocus={(e) => e.target.select()} className={cx(fieldClass, "tabular-nums")} /></label>
-      <label className={row}><span className="text-text2 text-[12px]">Sync point</span>
+      <label className={row}><span className="text-text2 text-sm">Sync point</span>
         <input id="spot-sync" value={sync} onChange={(e) => setSync(e.target.value)} onFocus={(e) => e.target.select()} className={cx(fieldClass, "tabular-nums")} /></label>
-      <p className="m-0 text-text2 text-[11px] leading-[1.45]">Type a timecode, or press Use Playhead. The sync point is how far into the clip the moment is that should land on the start, such as the door's impact rather than the clip's first sample.</p>
-      {error && <p role="alert" className="m-0 text-red text-[12px]">{error}</p>}
+      <p className="m-0 text-text2 text-xs leading-[1.45]">Type a timecode, or press Use Playhead. The sync point is how far into the clip the moment is that should land on the start, such as the door's impact rather than the clip's first sample.</p>
+      {error && <p role="alert" className="m-0 text-red text-sm">{error}</p>}
       <div className="flex justify-end gap-2 mt-1">
         <Push id="spot-playhead" onPress={() => setStart(info.playhead)}>Use Playhead</Push>
         <Push data-cancel onPress={() => edit.closeSpot()}>Cancel</Push>

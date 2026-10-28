@@ -70,6 +70,7 @@ export type LocalState = {
   liveVol: Map<string, number>;              // fader drags: heard live, saved on release (ENG-113)
   livePan: Map<string, number>;
   dropRow: number | null;
+  trackDrop: number | null;                  // moving a track: the y of the line where it will go (headers and lanes)
   loading: boolean;                          // canvas and engine still starting
   menu: MenuState | null;                    // right-click menu
   shortcuts: boolean;                        // shortcut sheet (Cmd+/)

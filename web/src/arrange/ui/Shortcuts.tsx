@@ -75,10 +75,10 @@ export function Shortcuts() {
   useEffect(() => { if (!st.shortcuts) return; const t = setTimeout(check, 0); addEventListener("resize", check); return () => { clearTimeout(t); removeEventListener("resize", check); }; }, [st.shortcuts]);
   return (
     <Sheet isOpen={st.shortcuts} onOpenChange={act.setShortcuts} id="shortcuts" label="Keyboard Shortcuts" className="w-[min(1180px,calc(100vw-32px))] !overflow-hidden flex flex-col pt-[18px] pb-4">
-      <h2 className="m-0 mb-3 px-5 text-[15px] font-medium text-center">Keyboard Shortcuts</h2>
+      <h2 className="m-0 mb-3 px-5 text-title font-medium text-center">Keyboard Shortcuts</h2>
       {/* The key set follows the account to any browser (../keySet.ts). Its
           note sits on its own line so the switch never moves. */}
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mb-1.5 px-5 text-[12px]">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mb-1.5 px-5 text-sm">
         <span className="text-text2">Key set</span>
         <Seg role="group" aria-label="Key set">
           {SETS.map((k) => (
@@ -87,8 +87,8 @@ export function Shortcuts() {
           ))}
         </Seg>
       </div>
-      <p className="m-0 mb-4 px-5 text-[12px] text-text2">{glyphs(SETS.find((k) => k.id === keySet())!.note)}</p>
-      <div ref={list} onScroll={check} className={cx("min-h-0 overflow-auto px-5 text-[12px]", more && "[mask-image:linear-gradient(to_bottom,black_calc(100%_-_24px),transparent)]")}>
+      <p className="m-0 mb-4 px-5 text-sm text-text2">{glyphs(SETS.find((k) => k.id === keySet())!.note)}</p>
+      <div ref={list} onScroll={check} className={cx("min-h-0 overflow-auto px-5 text-sm", more && "[mask-image:linear-gradient(to_bottom,black_calc(100%_-_24px),transparent)]")}>
         <div className="grid grid-cols-[1.3fr_1fr_1fr] max-[900px]:grid-cols-2 gap-x-8 gap-y-5">
           {COLUMNS.map((col) => <div key={col[0]} className="flex flex-col gap-5">{col.map(group)}</div>)}
           <section className="col-span-full">
@@ -98,7 +98,7 @@ export function Shortcuts() {
         </div>
       </div>
       <div className={cx("flex items-center justify-end gap-3 mt-3 pt-3 px-5", more && "border-t border-line")}>
-        {more && <span className="flex-1 text-[12px] text-text2">Scroll for more shortcuts and the mouse gestures</span>}
+        {more && <span className="flex-1 text-sm text-text2">Scroll for more shortcuts and the mouse gestures</span>}
         <Push primary onPress={() => act.setShortcuts(false)}>Done</Push>
       </div>
     </Sheet>

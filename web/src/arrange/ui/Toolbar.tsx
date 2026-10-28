@@ -31,7 +31,7 @@ const NUDGE = [["grid", "Grid"], ["16", "1/16"], ["32", "1/32"], ["64", "1/64"],
 // first, into More), the review's sending progress (the Share window has it
 // too), the loop fields, then a narrower position and title.
 const SNAP_AT = 1, AUDIO_AT = 2, AVATARS_AT = 3, CHIP_AT = 10, LOOP_AT = 11, FOLDS = 12;
-const segBtn = "w-9 h-seg border-0 rounded-[1px] text-text flex items-center justify-center";
+const segBtn = "w-9 h-seg border-0 rounded-1 text-text flex items-center justify-center";
 
 export function Toolbar() {
   const app = useApp();
@@ -81,8 +81,8 @@ export function Toolbar() {
   const more = tools.filter((t) => folded.has(t.id)).reverse();
   if (REVIEW) return <ReviewBar collab={collab} />;
   return (
-    <header ref={bar} id="toolbar" className="h-[52px] flex-none flex items-center gap-1.5 min-[1360px]:gap-2 px-2 min-[1360px]:px-3 bg-toolbar border-b border-line shadow-[inset_0_-1px_0_rgba(255,255,255,0.04)]">
-      <Tool id="sidebar-toggle" aria-label="Show or Hide Browser" className="!text-text2" onPress={act.toggleSidebar}>
+    <header ref={bar} id="toolbar" className="h-toolbar flex-none flex items-center gap-1.5 min-[1360px]:gap-2 px-2 min-[1360px]:px-3 bg-panel border-b border-line shadow-[inset_0_-1px_0_rgba(255,255,255,0.04)]">
+      <Tool dim id="sidebar-toggle" aria-label="Show or Hide Browser" onPress={act.toggleSidebar}>
         <Icon name="sidebar" size={20} />
       </Tool>
       <div className={cx("title flex flex-col max-w-80 shrink", "leading-[1.2]", n < FOLDS ? "min-w-[72px]" : "min-w-[60px]")}>
@@ -91,13 +91,13 @@ export function Toolbar() {
           ? <input id="project-name-field" autoFocus value={naming} maxLength={120} aria-label="Project name" onFocus={(e) => e.target.select()}
               onChange={(e) => setNaming(e.target.value)} onBlur={() => { if (!cancel.current) void act.renameProject(naming); cancel.current = false; setNaming(null); }}
               onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") e.currentTarget.blur(); if (e.key === "Escape") { cancel.current = true; e.currentTarget.blur(); } }}
-              className="h-[18px] -ml-1 px-1 w-56 max-w-full bg-lane text-text text-[13px] font-medium border-0 outline-none rounded-[1px] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3)]" />
+              className="h-ctl-xs -ml-1 px-1 w-56 max-w-full bg-lane text-text text-base font-medium border-0 outline-none rounded-1 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3)]" />
           : <span id="project-name" data-info={`${app.projectName()}: this project.${renamable ? " Double-click to rename it." : ""}`}
               onDoubleClick={() => { if (renamable) setNaming(app.projectName()); }}
               className="font-medium line-clamp-2 [overflow-wrap:anywhere]">{app.projectName()}</span>}
       </div>
       <Seg role="group" aria-label="Transport">
-        <Tip text="Play (Space)"><Button id="play" data-midi="play" aria-label="Play" aria-keyshortcuts="Space" className={cx(segBtn, "[&.on]:bg-sel [&.on]:shadow-[0_1px_1px_rgba(0,0,0,0.3)]")} onPress={act.play}>
+        <Tip text="Play (Space)"><Button id="play" data-midi="play" aria-label="Play" aria-keyshortcuts="Space" className={cx(segBtn, "[&.on]:bg-sel [&.on]:shadow-seg")} onPress={act.play}>
           <Icon name="play" />
         </Button></Tip>
         <Tip text="Stop. Click again (or double-click) to go back to the start."><Button id="stop" data-midi="stop" aria-label="Stop" className={segBtn} onPress={act.stop}>
@@ -120,15 +120,15 @@ export function Toolbar() {
         </ToggleButton></Tip>
         {n < LOOP_AT && <LoopField which="length" />}
       </Seg>
-      <div aria-hidden className="absolute left-0 top-full flex gap-0.5 px-0.5 text-[10px] leading-[10px] text-text3 text-center pointer-events-none">
+      <div aria-hidden className="absolute left-0 top-full flex gap-0.5 px-0.5 text-micro leading-[10px] text-text3 text-center pointer-events-none">
         {n < LOOP_AT && <span className="w-[50px]">Start</span>}<span className="w-9">Loop</span>{n < LOOP_AT && <span className="w-[50px]">Length</span>}
       </div>
       </div>
-      <div className="lcd flex items-center h-ctl rounded-[2px] bg-lane shadow-[inset_0_0_0_1px_var(--color-seg)] px-1">
+      <div className="lcd flex items-center h-ctl rounded-2 bg-lane shadow-[inset_0_0_0_1px_var(--color-seg)] px-1">
         <Tip text="Position: click to switch bars and time"><Button id="position"
-          className={cx("lbl h-seg border-0 bg-transparent text-text font-medium text-[15px] tracking-[0.4px]", n < FOLDS ? "min-w-[92px]" : "min-w-[72px]")} onPress={act.toggleClock} /></Tip>
+          className={cx("lbl h-seg border-0 bg-transparent text-text font-medium text-title tracking-[0.4px]", n < FOLDS ? "min-w-[92px]" : "min-w-[72px]")} onPress={act.toggleClock} /></Tip>
         <span className="w-px h-4 bg-seg" />
-        <label className="cap flex items-baseline gap-1 px-2 text-text2"><Tempo /><span className="text-[11px]">BPM</span></label>
+        <label className="cap flex items-baseline gap-1 px-2 text-text2"><Tempo /><span className="text-xs">BPM</span></label>
         <span className="w-px h-4 bg-seg" />
         <Sig />
       </div>
@@ -144,16 +144,16 @@ export function Toolbar() {
       <span className="flex-1" />
       <span id="people" className="flex items-center">
         {people.slice(0, shown).map(([k, p], i) => (
-          <Avatar key={k} name={p.user} title={`${p.user}${k === sync.me ? " (you)" : ""}`} color={PEOPLE[p.colorIdx % 12]} ring="var(--color-toolbar)" className={i ? "-ml-1.5" : ""} />
+          <Avatar key={k} name={p.user} title={`${p.user}${k === sync.me ? " (you)" : ""}`} color={PEOPLE[p.colorIdx % 12]} ring="var(--color-panel)" className={i ? "-ml-1.5" : ""} />
         ))}
-        {people.length > shown && <span className="avatar -ml-1.5 h-6 min-w-6 px-1 rounded-full grid place-items-center text-[11px] font-medium bg-ctl text-white border-2 border-toolbar">+{people.length - shown}</span>}
+        {people.length > shown && <span className="avatar -ml-1.5 h-6 min-w-6 px-1 rounded-full grid place-items-center text-xs font-medium bg-ctl text-white border-2 border-panel">+{people.length - shown}</span>}
       </span>
       <AudioMenu caption={n < AUDIO_AT} />
       {!folded.has("midi") && <Tip text={`MIDI Map Mode: map your controller's knobs, faders and buttons (${keyLabel("Alt+M")})`}><ToolToggle id="midi-toggle" isSelected={app.midi.mapping} onChange={() => act.midiMap()}>MIDI</ToolToggle></Tip>}
       {!folded.has("fx") && <Tip text={`Track View: the selected track and its plug-ins (${keyOf(app.commands, "detail")})`}><ToolToggle id="fx-toggle" isSelected={st.fx} onChange={act.toggleFx}>Track View</ToolToggle></Tip>}
       {collab && <>
         {!collab.preview && !folded.has("comments") && <Tip text={`Comments (${keyLabel(commentKey(app.keySet()))} to add one)`}><ToolToggle id="comments-toggle" isSelected={collab.panel === "comments"} onChange={() => collab.togglePanel("comments")}>
-          Comments{unread > 0 && <span id="comments-new" aria-label={`${unread} new`} className="ml-1 min-w-4 h-4 px-1 rounded-[2px] bg-accent text-white text-[10px] font-medium leading-4 tabular-nums">{unread}</span>}
+          Comments{unread > 0 && <span id="comments-new" aria-label={`${unread} new`} className="ml-1 min-w-4 h-4 px-1 rounded-2 bg-accent text-white text-micro font-medium leading-4 tabular-nums">{unread}</span>}
         </ToolToggle></Tip>}
         {!folded.has("history") && <Tip text={`Version History (${keyLabel("Alt+H")})`}><ToolToggle id="history-toggle" isSelected={collab.panel === "history"} onChange={() => collab.togglePanel("history")}>History</ToolToggle></Tip>}
         {!collab.preview && n < CHIP_AT && <ReviewChip collab={collab} />}
@@ -161,7 +161,7 @@ export function Toolbar() {
       </>}
       {!folded.has("export") && <Tip text={`Export (${keyOf(app.commands, "export")})`}><Push id="export" onPress={act.exportDialog}>Export…</Push></Tip>}
       {!folded.has("import") && <Tip text="Audio files, a whole song from another DAW as a .dawproject file, or a video editor's sequence as an .aaf file"><Push id="import" onPress={() => file.current?.click()}>Import…</Push></Tip>}
-      {more.length > 0 && <Tool id="toolbar-more" className="!text-text2" onPress={(e) => {
+      {more.length > 0 && <Tool dim id="toolbar-more" onPress={(e) => {
         const r = (e.target as HTMLElement).getBoundingClientRect();
         act.openMenu(r.right - 220, r.bottom + 6, more.map(({ id, ...t }) => ({ id: `more-${id}`, ...t })), e.pointerType === "keyboard");
       }}>More</Tool>}
@@ -185,7 +185,7 @@ function LoopField({ which }: { which: "start" | "length" }) {
       <ScrubField id={`loop-${which}`} label={len ? "Loop length, bars.beats.sixteenths" : "Loop start, bars.beats.sixteenths"}
         value={value} digits={0} min={len ? beat / 4 : 0} max={tpb * 9999} step={tpb} fine={beat / 4} perPx={tpb / 8} dragStep={tpb}
         format={(t) => fmtBars(t, tpb, beat, len)} parse={(s) => parseBars(s, tpb, beat, len)}
-        className={cx("w-[50px] h-seg border-0 rounded-[1px] bg-transparent text-text text-[12px] font-medium text-center tabular-nums outline-none",
+        className={cx("w-[50px] h-seg border-0 rounded-1 bg-transparent text-text text-sm font-medium text-center tabular-nums outline-none",
           !L.on && "text-text2")}
         onSet={set} onLive={set} />
     </Tip>
@@ -196,7 +196,7 @@ function LoopField({ which }: { which: "start" | "length" }) {
 function Sig() {
   const { model, act, canEdit } = useApp();
   const [n, d] = model.sig();
-  const field = "w-[22px] border-0 bg-transparent text-text font-medium text-[13px] outline-none";
+  const field = "w-[22px] border-0 bg-transparent text-text font-medium text-base outline-none";
   return (
     <span id="sig" className="cap flex items-baseline px-1.5">
       <ScrubField id="sig-n" label="Beats per bar" value={n} digits={0} min={1} max={32} step={1} fine={1} perPx={0.15} disabled={!canEdit()}
@@ -215,7 +215,7 @@ function Tempo() {
   const { model, act } = useApp();
   return (
     <ScrubField id="bpm" label="Tempo in BPM" value={model.bpm()} digits={2} min={20} max={999} step={1} fine={0.01}
-      className="w-[54px] border-0 bg-transparent text-text font-medium text-[13px] text-right outline-none" onSet={(v) => void act.setTempo(v)} />
+      className="w-[54px] border-0 bg-transparent text-text font-medium text-base text-right outline-none" onSet={(v) => void act.setTempo(v)} />
   );
 }
 
@@ -228,21 +228,21 @@ function ReviewBar({ collab }: { collab: Collab | null }) {
   const { act } = useApp();
   const r = collab?.reviewer ?? REVIEW!.data;
   return (
-    <header id="toolbar" className="review h-[52px] flex-none flex items-center gap-2 px-3 bg-toolbar border-b border-line shadow-[inset_0_-1px_0_rgba(255,255,255,0.04)]">
+    <header id="toolbar" className="review h-toolbar flex-none flex items-center gap-2 px-3 bg-panel border-b border-line shadow-[inset_0_-1px_0_rgba(255,255,255,0.04)]">
       <div className="title flex flex-col min-w-0 shrink leading-[1.2]">
-        <span className="text-[11px] text-text2 whitespace-nowrap">{r.project}</span>
+        <span className="text-xs text-text2 whitespace-nowrap">{r.project}</span>
         <span id="project-name" className="font-medium line-clamp-2 [overflow-wrap:anywhere]">{reviewTitle(r)}</span>
       </div>
       <Seg role="group" aria-label="Transport">
-        <Button id="play" aria-label="Play" aria-keyshortcuts="Space" className={cx(segBtn, "[&.on]:bg-sel [&.on]:shadow-[0_1px_1px_rgba(0,0,0,0.3)]")} onPress={act.play}><Icon name="play" /></Button>
+        <Button id="play" aria-label="Play" aria-keyshortcuts="Space" className={cx(segBtn, "[&.on]:bg-sel [&.on]:shadow-seg")} onPress={act.play}><Icon name="play" /></Button>
         <Button id="stop" aria-label="Stop" className={segBtn} onPress={act.stop}><Icon name="stop" /></Button>
       </Seg>
-      <div className="lcd flex items-center h-ctl rounded-[2px] bg-lane shadow-[inset_0_0_0_1px_var(--color-seg)] px-1">
-        <Tip text="Position: click to switch bars and time"><Button id="position" className="lbl h-seg min-w-[92px] border-0 bg-transparent text-text font-medium text-[15px] tracking-[0.4px]" onPress={act.toggleClock} /></Tip>
+      <div className="lcd flex items-center h-ctl rounded-2 bg-lane shadow-[inset_0_0_0_1px_var(--color-seg)] px-1">
+        <Tip text="Position: click to switch bars and time"><Button id="position" className="lbl h-seg min-w-[92px] border-0 bg-transparent text-text font-medium text-title tracking-[0.4px]" onPress={act.toggleClock} /></Tip>
       </div>
       <ToolbarTimecode />
       <span className="flex-1" />
-      <span className="text-[12px] text-text2 whitespace-nowrap">For {r.me.name}</span>
+      <span className="text-sm text-text2 whitespace-nowrap">For {r.me.name}</span>
       <AudioMenu caption={false} />
       {collab && <ToolToggle id="comments-toggle" isSelected={collab.panel === "comments"} onChange={() => collab.togglePanel("comments")}>Comments</ToolToggle>}
       {collab && <Push id="review-comment" onPress={() => collab.setCommentMode(true)}>+ Comment</Push>}
@@ -255,5 +255,5 @@ const chipText = (collab: Collab) => (collab.reviewJob ? "sending" : "");
 
 function ReviewChip({ collab }: { collab: Collab }) {
   if (!collab.reviewJob) return null;
-  return <Tool id="review-chip" className="!text-[12px] !text-text2 tabular-nums" onPress={() => collab.openShare("review")}>Sending: {Math.round(collab.reviewJob.done * 100)}%</Tool>;
+  return <Tool dim id="review-chip" className="text-sm tabular-nums" onPress={() => collab.openShare("review")}>Sending: {Math.round(collab.reviewJob.done * 100)}%</Tool>;
 }

@@ -122,7 +122,7 @@ linking.
 
 ## Guide audio
 
-**+ Guide audio** under the picture's name puts the video's own sound (the
+**+ Guide Audio** under the picture's name puts the video's own sound (the
 editor's temp mix or production sound) on a new track at the top of the
 song, starting on the picture's first frame. It is an ordinary track: mute
 it, lower it or delete it when you no longer need it. **Spot Video…** moves

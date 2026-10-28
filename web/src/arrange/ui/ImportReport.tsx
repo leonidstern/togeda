@@ -14,7 +14,7 @@ export function ImportReportSheet() {
   const section = (title: string, lines: string[], id: string) => lines.length ? (
     <section data-section={id}>
       <h3 className={sheetH3}>{title}</h3>
-      <ul className="m-0 pl-4 flex flex-col gap-1 text-[12px] leading-[1.45]">
+      <ul className="m-0 pl-4 flex flex-col gap-1 text-sm leading-[1.45]">
         {lines.map((l, i) => <li key={i}>{l}</li>)}
       </ul>
     </section>
@@ -25,7 +25,7 @@ export function ImportReportSheet() {
       <div className={sheetBody}>
         <div>
           <h2 className={sheetH2}>Imported {r.file}</h2>
-          {r.app && <p className="m-0 mt-0.5 text-text2 text-[12px]">Saved by {r.app}</p>}
+          {r.app && <p className="m-0 mt-0.5 text-text2 text-sm">Saved by {r.app}</p>}
         </div>
         {section("Added", r.imported, "imported")}
         {section("Changed on the way", r.changed, "changed")}

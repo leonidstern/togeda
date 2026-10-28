@@ -19,16 +19,16 @@ import { fmtTime, like, loadReview, mediaSrc, peaksOf, postComment, reviewTitle,
 
 const MEDIA = (import.meta.env.VITE_MEDIA_URL as string | undefined) ?? "http://localhost:8787";
 const POLL_MS = 20_000;
-const small = "text-text2 text-[12px]";
+const small = "text-text2 text-sm";
 // 16 px: smaller text makes iOS zoom in on focus.
 const textarea = cx(fieldClass.replace("h-ctl ", ""), "w-full min-h-[44px] resize-none px-2.5 py-2 leading-[1.35] text-[16px]");
 
 /** A link that ended or can't open. */
 export function Ended({ text }: { text: string }) {
   return (
-    <div className="h-full grid place-items-center bg-arrange text-text px-6">
+    <div className="h-full grid place-items-center bg-lane text-text px-6">
       <div className="max-w-[420px] flex flex-col gap-3 text-center">
-        <b className="font-medium text-[15px]">Togeda</b>
+        <b className="font-medium text-title">Togeda</b>
         <p id="review-ended" className="m-0 text-text2 leading-[1.4]">{text}</p>
       </div>
     </div>
@@ -144,15 +144,15 @@ export function Phone({ token, initial }: { token: string; initial: ReviewView }
   };
   if (ended) return <Ended text={ended} />;
   return (
-    <div id="review-phone" className="h-full flex flex-col bg-arrange text-text text-[14px] select-text">
-      <header className="flex-none px-4 pt-[max(10px,env(safe-area-inset-top))] pb-2 bg-toolbar border-b border-line">
+    <div id="review-phone" className="h-full flex flex-col bg-lane text-text text-[14px] select-text">
+      <header className="flex-none px-4 pt-[max(10px,env(safe-area-inset-top))] pb-2 bg-panel border-b border-line">
         <div className={small}>{r.project}</div>
         <div className="flex items-baseline gap-2">
-          <b id="review-title" className="font-medium text-[15px]">{reviewTitle(r)}</b>
+          <b id="review-title" className="font-medium text-title">{reviewTitle(r)}</b>
           <span className="flex-1" />
           <span className={small}>for {r.me.name}</span>
         </div>
-        {r.newer && <a id="review-newer" className="block mt-1 text-accent text-[13px] no-underline" href={`/r/${r.newer.token}`}>A newer version is here: v{r.newer.n}. Open it</a>}
+        {r.newer && <a id="review-newer" className="block mt-1 text-accent text-base no-underline" href={`/r/${r.newer.token}`}>A newer version is here: v{r.newer.n}. Open it</a>}
       </header>
       <audio ref={audio} src={mediaSrc(MEDIA, r.mix, media.mix)} preload="auto" crossOrigin="anonymous"
         onLoadedMetadata={(e) => { const x = resume.current; resume.current = null; if (x) { e.currentTarget.currentTime = x.t; if (x.play) void e.currentTarget.play().catch(() => {}); } }}
@@ -170,7 +170,7 @@ export function Phone({ token, initial }: { token: string; initial: ReviewView }
         </div>
         {current && !draft && <ThreadCard t={current} r={r} token={token} voices={voices} open onToggle={() => setOpen(null)} onDone={refresh} />}
         {draft
-          ? <div className="mx-3 mt-2 p-3 rounded-[2px] bg-head flex flex-col gap-2">
+          ? <div className="mx-3 mt-2 p-3 rounded-2 bg-panel flex flex-col gap-2">
               <div className={small}>At {fmtTime(r, draft.at)}</div>
               <TakeBar rec={rec} />
               <textarea id="review-draft" className={textarea} rows={rec.state === "idle" ? 3 : 1} autoFocus maxLength={4000}
@@ -179,26 +179,26 @@ export function Phone({ token, initial }: { token: string; initial: ReviewView }
               <div className="flex gap-2">
                 <RecordButton rec={rec} big disabled={busy} />
                 <span className="flex-1" />
-                <Push className="!h-11" onPress={() => { rec.discard(); setDraft(null); setProblem(""); }}>Cancel</Push>
-                <Push primary id="review-send" className="!h-11" isDisabled={busy || rec.state === "recording" || (!draft.body.trim() && !hasTake)} onPress={send}>
+                <Push touch onPress={() => { rec.discard(); setDraft(null); setProblem(""); }}>Cancel</Push>
+                <Push touch primary id="review-send" isDisabled={busy || rec.state === "recording" || (!draft.body.trim() && !hasTake)} onPress={send}>
                   {busy ? "Sending…" : "Comment"}</Push>
               </div>
             </div>
           : <div className="flex gap-2 px-3 pt-2">
-              <Push className="flex-1 !h-11" isDisabled={!prev} onPress={() => prev && go(prev)}>‹ Previous</Push>
-              <Push primary id="review-comment" className="flex-1 !h-11" onPress={() => { pause(); setDraft({ at: time, body: "" }); }}>+ Comment</Push>
-              <Push className="flex-1 !h-11" isDisabled={!next} onPress={() => next && go(next)}>Next ›</Push>
+              <Push touch className="flex-1" isDisabled={!prev} onPress={() => prev && go(prev)}>Previous</Push>
+              <Push touch primary id="review-comment" className="flex-1" onPress={() => { pause(); setDraft({ at: time, body: "" }); }}>+ Comment</Push>
+              <Push touch className="flex-1" isDisabled={!next} onPress={() => next && go(next)}>Next</Push>
             </div>}
-        {problem && <p role="alert" className="mx-4 my-2 text-[13px] text-red">{problem}</p>}
+        {problem && <p role="alert" className="mx-4 my-2 text-base text-red">{problem}</p>}
         <div className="px-3 pt-3 pb-4 flex flex-col gap-2">
-          <h2 className="m-0 px-1 text-[13px] font-medium text-text2">Comments{threads.length ? ` (${threads.length})` : ""}</h2>
+          <h2 className="m-0 px-1 text-base font-medium text-text2">Comments{threads.length ? ` (${threads.length})` : ""}</h2>
           {threads.map((t) => <ThreadCard key={t.id} t={t} r={r} token={token} voices={voices} open={open === t.id} onToggle={() => (open === t.id ? setOpen(null) : go(t))} onDone={refresh} />)}
           {!threads.length && <p className={cx(small, "px-1")}>No comments yet. Play the mix and tap + Comment where something should change.</p>}
         </div>
       </div>
-      <footer className="flex-none flex items-center gap-2 px-3 pt-2 pb-[max(10px,env(safe-area-inset-bottom))] bg-toolbar border-t border-line">
+      <footer className="flex-none flex items-center gap-2 px-3 pt-2 pb-[max(10px,env(safe-area-inset-bottom))] bg-panel border-t border-line">
         <Button id="review-play" aria-label={playing ? "Pause" : "Play"} onPress={toggle}
-          className="size-11 flex-none border-0 rounded-[2px] bg-ctl text-text grid place-items-center"><Icon name={playing ? "pause" : "play"} size={20} /></Button>
+          className="size-11 flex-none border-0 rounded-2 bg-ctl text-text grid place-items-center"><Icon name={playing ? "pause" : "play"} size={20} /></Button>
         <span className={cx(small, "flex-1 text-right")}>Your comments go to {r.by || "the team"}</span>
       </footer>
     </div>
@@ -235,10 +235,10 @@ function ThreadCard({ t, r, token, voices, open, onToggle, onDone }: {
     } catch { setFailed("Couldn't send the reply. Check your connection and try again."); } finally { setBusy(false); } // the reply stays typed
   };
   return (
-    <div data-review-thread={t.id} className={cx("touch-manipulation select-none rounded-[2px] bg-head px-3 py-2.5 flex flex-col gap-1.5", open ? "shadow-[inset_0_0_0_1px_rgba(255,255,255,0.22)]" : "shadow-[inset_0_0_0_1px_rgba(255,255,255,0.05)]", t.done && "opacity-70")}
+    <div data-review-thread={t.id} className={cx("touch-manipulation select-none rounded-2 bg-panel px-3 py-2.5 flex flex-col gap-1.5", open ? "shadow-[inset_0_0_0_1px_rgba(255,255,255,0.22)]" : "shadow-[inset_0_0_0_1px_rgba(255,255,255,0.05)]", t.done && "opacity-70")}
       onClick={(e) => { if (!(e.target as HTMLElement).closest("button, textarea, a")) tap(); }}>
       <div className={cx("flex items-center gap-1.5", small)}>
-        <span className="min-w-5 h-5 rounded-[2px] grid place-items-center text-[11px] font-medium text-ink" style={{ background: personColor(t.name) }}>{t.n}</span>
+        <span className="min-w-5 h-5 rounded-2 grid place-items-center text-xs font-medium text-ink" style={{ background: personColor(t.name) }}>{t.n}</span>
         {t.at !== null ? fmtTime(r, t.at) : "General"}
         {t.done && <span>· Done</span>}
       </div>
@@ -251,15 +251,15 @@ function ThreadCard({ t, r, token, voices, open, onToggle, onDone }: {
               onPress={() => { if (held.current) { held.current = false; return; } void thumb(); }}
               onPressStart={() => { clearTimeout(hold.current); hold.current = window.setTimeout(() => { held.current = true; setWho((w) => !w); }, 500); }}
               onPressEnd={() => clearTimeout(hold.current)}
-              className={cx("h-6 pl-1.5 pr-1 border-0 rounded-[2px] text-[12px] inline-flex items-center gap-1.5 [-webkit-touch-callout:none]", t.liked ? "bg-accent/30 text-text shadow-[inset_0_0_0_1px_var(--color-accent)]" : "bg-ctl text-text2")}>
-              👍{likers.length > 0 && <Faces people={likers.map((p) => ({ name: p.name, color: personColor(p.name) }))} ring={t.liked ? "#16324d" : "var(--color-ctl)"} />}
+              className={cx("h-6 pl-1.5 pr-1 border-0 rounded-2 text-sm inline-flex items-center gap-1.5 [-webkit-touch-callout:none]", t.liked ? "bg-accent/35 text-text shadow-[inset_0_0_0_1px_var(--color-accent)]" : "bg-ctl text-text2")}>
+              <Icon name="thumb" />{likers.length > 0 && <Faces people={likers.map((p) => ({ name: p.name, color: personColor(p.name) }))} ring={t.liked ? "color-mix(in srgb, var(--color-accent) 30%, var(--color-ctl))" : "var(--color-ctl)"} />}
             </Button>
             {(open || who) && likers.length > 0 && <span data-review-likers className={small}>{likers.map((p) => (p.id === r.me.id ? "You" : p.name)).join(", ")}</span>}
           </div>
         )}
       </Message>
       {open ? t.replies.map((x) => <Message key={x.id} name={x.name} at={x.created} body={x.body} team={x.team} voice={x.voice} voices={voices} />)
-        : t.replies.length > 0 && <div className="text-[12px] text-accent pl-7">{t.replies.length} repl{t.replies.length === 1 ? "y" : "ies"}</div>}
+        : t.replies.length > 0 && <div className="text-sm text-accent pl-7">{t.replies.length} repl{t.replies.length === 1 ? "y" : "ies"}</div>}
       {open && (
         <div className="flex flex-col gap-1.5">
           <TakeBar rec={rec} />
@@ -267,10 +267,10 @@ function ThreadCard({ t, r, token, voices, open, onToggle, onDone }: {
           <div className="flex gap-1.5">
             <RecordButton rec={rec} big disabled={busy} />
             <span className="flex-1" />
-            <Push primary className="!h-11" data-review-reply={t.id} isDisabled={busy || rec.state === "recording" || (!reply.trim() && !hasTake)} onPress={() => void send()}>
+            <Push touch primary data-review-reply={t.id} isDisabled={busy || rec.state === "recording" || (!reply.trim() && !hasTake)} onPress={() => void send()}>
               {busy ? "Sending…" : "Reply"}</Push>
           </div>
-          {failed && <p role="alert" className="m-0 text-[13px] text-red">{failed}</p>}
+          {failed && <p role="alert" className="m-0 text-base text-red">{failed}</p>}
         </div>
       )}
     </div>
@@ -341,7 +341,7 @@ function Scrub({ r, peaks, time, threads, open, onSeek, onPin }: {
         <span className="absolute top-0 bottom-0 w-[2px] -ml-px bg-white pointer-events-none" style={{ left: `${(time / r.duration) * 100}%` }} />
         {threads.filter((t) => t.at !== null && !t.done).map((t) => (
           <Button key={t.id} data-pin={t.id} aria-label={`Comment ${t.n} by ${t.name}`} onPress={() => onPin(t)}
-            className={cx("absolute -top-6 -translate-x-1/2 min-w-[22px] h-[22px] px-1 border-0 rounded-[11px_11px_11px_2px] text-ink text-[11px] font-medium shadow-[0_1px_3px_rgba(0,0,0,0.5)]",
+            className={cx("absolute -top-6 -translate-x-1/2 min-w-[22px] h-ctl-sm px-1 border-0 rounded-[11px_11px_11px_2px] text-ink text-xs font-medium shadow-[0_1px_3px_rgba(0,0,0,0.5)]",
               open === t.id && "outline-2 outline-solid outline-white")}
             style={{ left: `${((t.at ?? 0) / r.duration) * 100}%`, background: personColor(t.name) }}>{t.n}</Button>
         ))}

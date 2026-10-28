@@ -23,7 +23,7 @@ function NoteRow({ n, onDone }: { n: Note; onDone: (done: boolean) => void }) {
   return (
     <li className={cx("py-2.5 border-b border-line flex gap-3 items-start", n.doneAt != null && "text-text2")} data-feedback={n.id}>
       <span className="flex-1 min-w-0 flex flex-col gap-1">
-        <span className="text-[12px] text-text2 break-all">
+        <span className="text-sm text-text2 break-all">
           {n.name || "Someone"}{n.email ? ` (${n.email})` : ""}, {ago(n.at)}{n.project ? `, in “${n.project}”` : ""}
           {n.doneAt != null ? `. Done ${ago(n.doneAt)}` : ""}
         </span>
@@ -54,10 +54,10 @@ function Feedback() {
   };
   const open = (notes ?? []).filter((n) => n.doneAt == null);
   const done = (notes ?? []).filter((n) => n.doneAt != null).sort((a, b) => b.doneAt! - a.doneAt!);
-  const h2 = "m-0 mt-4 text-[13px] font-medium text-text2";
+  const h2 = "m-0 mt-4 text-base font-medium text-text2";
   return (
     <section className="max-w-[640px] mx-auto mt-10 flex flex-col gap-3">
-      <h1 className="m-0 text-[22px] font-medium">Feedback</h1>
+      <h1 className="m-0 text-display font-medium">Feedback</h1>
       <p className={cx("m-0", problem ? "text-red" : "text-text2")} id="feedback-summary" role="status">
         {problem || (notes === null ? "Loading…" : notes.length === 0 ? "No feedback yet. People send it with the bug button at the bottom right of a project."
           : "From people using Togeda, newest first. Tick Done when you've dealt with one; untick to bring it back.")}
@@ -94,7 +94,7 @@ function Row({ p, busy, onLetIn, onRemove }: { p: Person; busy: boolean; onLetIn
     <li className="flex flex-wrap items-center gap-x-3 gap-y-2 py-2.5 border-b border-line" data-email={p.email}>
       <span className="flex-1 min-w-[200px] flex flex-col gap-0.5">
         <span className="break-all">{p.email}</span>
-        <span className="text-[12px] text-text2">
+        <span className="text-sm text-text2">
           {p.letInAt ? `Let in ${ago(p.letInAt)}` : `Asked ${ago(p.joinedAt)}`}, {FROM[p.source] ?? p.source}
           {p.account ? ", has an account" : ""}
         </span>
@@ -147,15 +147,15 @@ function Waitlist() {
   };
   const waiting = (people ?? []).filter((p) => !p.letInAt);
   const letInList = (people ?? []).filter((p) => p.letInAt);
-  const h2 = "m-0 mt-4 text-[13px] font-medium text-text2";
+  const h2 = "m-0 mt-4 text-base font-medium text-text2";
   return (
     <section className="max-w-[640px] mx-auto mt-8 flex flex-col gap-3">
-      <h1 className="m-0 text-[22px] font-medium">Waitlist</h1>
+      <h1 className="m-0 text-display font-medium">Waitlist</h1>
       <p className="m-0 text-text2">
         Only people you let in can make projects. Anyone can still open a project through a share link or an invite.
         Togeda doesn't send emails yet, so write to people yourself when you let them in.
       </p>
-      <p className="m-0 text-[12px] text-text2" id="admins">Admins, always let in: {admins.join(", ") || "none"}</p>
+      <p className="m-0 text-sm text-text2" id="admins">Admins, always let in: {admins.join(", ") || "none"}</p>
       <form noValidate className="flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); if (email.trim()) { void letIn(email.trim()); setEmail(""); } }}>
         <input id="let-in-email" className={cx(fieldClass, "flex-1 min-w-[200px]")} type="email" placeholder="name@example.com"
           aria-label="Email to let in" autoComplete="off" value={email} onChange={(e) => setEmail(e.target.value)} />

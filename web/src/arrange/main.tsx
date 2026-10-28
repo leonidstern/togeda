@@ -15,7 +15,7 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { api, devUser as savedDevUser, homeUrl, projectFromUrl, rememberProject } from "../account";
 import { openProject, openSnapshot } from "../sync/client";
-import { PEOPLE, TRACK } from "../palette";
+import { C, PEOPLE, TRACK } from "../palette";
 import { signal } from "../ui/store";
 import { mountCollab, type Collab } from "./collab";
 import { SIZE } from "../ui/sizes";
@@ -165,6 +165,7 @@ const st: LocalState = {
   liveVol: new Map<string, number>(),
   livePan: new Map<string, number>(),
   dropRow: null,
+  trackDrop: null,
   loading: true,
   menu: null,
   shortcuts: false,
@@ -630,8 +631,8 @@ function buildScene(): Scene {
   }
   if (!REVIEW) { // a review has no Main to show: the mix is the whole song
     const mh = st.heights.get("master") ?? autoHeight("master"); // Main's header can be made taller for its inserts too
-    rows.push({ key: "master", kind: "master", trackId: "master", y, h: mh, color: "#e5e5e7" });
-    autoEdit.addRows(rows, y + mh, "master", "#e5e5e7");
+    rows.push({ key: "master", kind: "master", trackId: "master", y, h: mh, color: C.text });
+    autoEdit.addRows(rows, y + mh, "master", C.text);
   }
 
   const trackById = new Map(tracks.map((t) => [t.id, t]));
@@ -724,11 +725,11 @@ function buildScene(): Scene {
     }
     if (typeof p.play === "number") playheads.push({ tick: p.play, color, initial: (p.user[0] ?? "?").toUpperCase() });
   }
-  if (fileGhost) ghosts.push({ ...fileGhost, color: myColor() });
+  if (fileGhost) ghosts.push({ ...fileGhost, color: C.accent }); // drop marks are the app's blue (Leo 2026-10-28)
   return {
     rows, clips: out, ticksPerBeat: (PPQ * 4) / model.sig()[1], ticksPerBar: model.ticksPerBar(), bpm: model.bpm(),
     markers: model.markers(), loop: st.loop, playhead: playheadTick(), others: playheads, cursors, ghosts,
-    accent: myColor(), dropRow: st.dropRow, selectedRow: rows.find((r) => r.kind !== "lane" && r.trackId === st.selectedTrack)?.key ?? null, guide: dragGuide(out),
+    accent: C.accent, dropRow: st.dropRow, trackDrop: st.trackDrop, selectedRow: rows.find((r) => r.kind !== "lane" && r.trackId === st.selectedTrack)?.key ?? null, guide: dragGuide(out),
     recording: rec.on && rowOf.has(rec.track) ? { row: rowOf.get(rec.track)!, s: rec.tick0 } : null,
     auto: autoEdit.draw(rows),
     picture: picEdit.draw(rows), rulerTc: picEdit.rulerTc(),

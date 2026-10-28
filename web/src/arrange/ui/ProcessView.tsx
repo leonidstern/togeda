@@ -9,7 +9,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Button, Dialog, DialogTrigger, Menu, MenuItem, MenuTrigger, Popover, Separator } from "react-aria-components";
 import { Icon } from "../../ui/Icon";
-import { cx, MenuCheck, menuItem, menuPop, Push } from "../../ui/kit";
+import { cx, MenuCheck, pushClass, menuItem, menuPop, popPanel, Push, segItemSm, segOn } from "../../ui/kit";
 import type { BridgeClient } from "../bridge/client";
 import { keyLabel } from "../keys";
 import { RATE } from "../media";
@@ -40,7 +40,7 @@ async function run(app: Ctx, clips: Clip[], label: string, f: (d: ProcDeps) => P
     }));
     return true;
   } catch (e) {
-    app.toast(abort.signal.aborted ? `${label} cancelled. Nothing changed.` : `${label} didn't finish: ${(e as Error).message}`);
+    app.toast(abort.signal.aborted ? `${label} canceled. Nothing changed.` : `${label} didn't finish: ${(e as Error).message}`);
     return false;
   } finally {
     job = null;
@@ -84,9 +84,8 @@ const when = (t: number) => {
   const d = new Date(t), today = new Date().toDateString() === d.toDateString();
   return today ? d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }) : d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
 };
-const small = "h-ctl-sm px-2 text-[12px] leading-none whitespace-nowrap flex-none border-0 bg-ctl text-text rounded-[2px] outline-none data-hovered:bg-sel data-disabled:opacity-40 data-focus-visible:outline-2 data-focus-visible:outline-accent/55";
+const small = cx(pushClass({ small: true }), "leading-none flex-none data-disabled:opacity-40");
 const popup = cx(small.replace("flex-none", "flex-1"), "min-w-0 inline-flex items-center gap-1.5 text-left");
-const segBtn = "h-[18px] px-2 rounded-[2px] text-[12px] border-0 outline-none disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-accent/55";
 
 /** The Clip View's Clip FX column for one clip in the arrangement. */
 export function ProcessColumn({ c }: { c: Clip }) {
@@ -239,11 +238,11 @@ export function ProcessColumn({ c }: { c: Clip }) {
                 <MenuItem key={`v${i + 1}`} id={`v${i + 1}`} data-proc-version={String(i + 1)} textValue={s.p.name} className={menuItem}>
                   <MenuCheck on={pv.on === i + 1} />
                   <span className="flex-1 whitespace-nowrap">{i + 1} {s.p.name}</span>
-                  <span className="text-[11px] opacity-70 ml-4 whitespace-nowrap">{s.by}, {when(s.t)}</span>
+                  <span className="text-xs opacity-70 ml-4 whitespace-nowrap">{s.by}, {when(s.t)}</span>
                 </MenuItem>
               ))}
               {pv && pv.on > 0 && <>
-                <Separator className="h-px bg-white/10 my-[5px] mx-2" />
+                <Separator className="h-px bg-white/10 my-1.5 mx-2" />
                 <MenuItem id="change" data-proc-change={String(pv.on)} className={menuItem}><MenuCheck />Edit Settings…</MenuItem>
                 <MenuItem id="remove" data-proc-remove={String(pv.on)} className={menuItem}><MenuCheck />Delete</MenuItem>
               </>}
@@ -263,7 +262,7 @@ export function ProcessColumn({ c }: { c: Clip }) {
           <Icon name="updown" className="flex-none text-text2" />
         </Button>
         <Popover placement="bottom start" offset={4} containerPadding={8}
-          className="w-[260px] h-[280px] rounded-[2px] bg-sheet text-text outline-none shadow-[0_10px_30px_rgba(0,0,0,0.55),inset_0_0_0_1px_rgba(255,255,255,0.1)]">
+          className={cx("w-[260px] h-[280px]", popPanel)}>
           <Dialog aria-label="Clip FX plug-in" className="h-full outline-none p-2 flex flex-col">
             <PluginPicker label="Search plug-ins" onClose={() => setPicking(false)} onPick={(p) => {
               choose({ id: p.id, name: p.name, vendor: p.vendor, format: p.format }); setPicking(false);
@@ -277,13 +276,13 @@ export function ProcessColumn({ c }: { c: Clip }) {
         <Button id="proc-preview" aria-pressed={previewing} isDisabled={!ok || !!mine} onPress={() => { if (!previewing) act.stop(); setPreviewing(!previewing); }}
           className={cx(small, previewing && "!bg-yellow !text-ink")}>Preview</Button>
         <span className="flex-1" />
-        <span className="text-text2 text-[11px] whitespace-nowrap">Handles {HANDLE / RATE} s</span>
+        <span className="text-text2 text-xs whitespace-nowrap">Handles {HANDLE / RATE} s</span>
       </span>
       {mine ? (
         <span data-proc-progress className="flex items-center gap-1.5">
-          <span className="relative flex-1 h-ctl-sm bg-seg rounded-[2px] overflow-hidden">
+          <span className="relative flex-1 h-ctl-sm bg-seg rounded-2 overflow-hidden">
             <span className="absolute inset-y-0 left-0 bg-accent" style={{ width: `${mine.done * 100}%` }} />
-            <span className="absolute inset-0 flex items-center px-2 text-[12px] whitespace-nowrap">Rendering {Math.round(mine.done * 100)}%</span>
+            <span className="absolute inset-0 flex items-center px-2 text-sm whitespace-nowrap">Rendering {Math.round(mine.done * 100)}%</span>
           </span>
           <Push small id="proc-cancel" onPress={() => mine.abort.abort()}>Cancel</Push>
         </span>
@@ -296,17 +295,17 @@ export function ProcessColumn({ c }: { c: Clip }) {
             <Push small primary key="run" id="proc-run" isDisabled={!canRun} className={cx(!canRun && "!bg-ctl !text-text")} onPress={() => void processNow()}>Render</Push>
             <span className="flex-1" />
             {share.length > 1 && (
-              <span role="radiogroup" aria-label="Which clips" className="flex gap-0.5 p-0.5 bg-seg rounded-[2px]">
+              <span role="radiogroup" aria-label="Which clips" className="flex gap-0.5 p-0.5 bg-seg rounded-2">
                 {([[true, `All ${share.length} Copies`], [false, "This Clip"]] as const).map(([v, text]) => (
                   <button key={text} type="button" role="radio" aria-checked={all === v} {...{ [v ? "data-proc-all" : "data-proc-one"]: "" }} disabled={!edit}
-                    onClick={() => setAll(v)} className={cx(segBtn, all === v ? "bg-sel text-text" : "bg-transparent text-text2")}>{text}</button>
+                    onClick={() => setAll(v)} className={cx(segItemSm, all === v && segOn)}>{text}</button>
                 ))}
               </span>
             )}
           </>}
         </span>
       )}
-      <span data-proc-note className={cx("min-h-4 text-[11px] leading-4 text-text2", tone)}>{note}</span>
+      <span data-proc-note className={cx("min-h-4 text-xs leading-4 text-text2", tone)}>{note}</span>
     </div>
   );
 }

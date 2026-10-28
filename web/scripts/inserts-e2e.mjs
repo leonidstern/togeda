@@ -54,7 +54,7 @@ await page.evaluate((id) => __arrange.act.trackHeight(id, 70, true), ids.bass);
 await sleep(200);
 ok("a track sized by hand shows one insert and how many more", (await names(ids.bass)).length === 1
   && /^2 more/.test(await page.textContent(`.th[data-track="${ids.bass}"] [data-insert-more]`) ?? ""));
-ok("a track with none offers + Add plug-in", (await page.textContent(`.th[data-track="${ids.keys}"] [data-insert-add]`))?.includes("Add plug-in"));
+ok("a track with none offers + Add plug-in", (await page.textContent(`.th[data-track="${ids.keys}"] [data-insert-add]`))?.includes("Add Plug-in"));
 ok("Main shows its inserts and integrated loudness", JSON.stringify(await names("master")) === '["Limiter"]'
   && /LUFS/.test(await page.textContent("#headers [data-loudness]") ?? "") && !/short/.test(await page.textContent("#headers [data-loudness]") ?? ""));
 
