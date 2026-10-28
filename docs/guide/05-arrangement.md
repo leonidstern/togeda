@@ -175,8 +175,9 @@ Under the track name are the track's plug-ins, one per line, in the order
 they play, as in the Pro Tools Edit window. After them comes where the track
 plays to, such as **→ Keys Bus**, when it isn't Main.
 
-- The square turns a plug-in on and off. **Off** shows next to one that is
-  off; **Missing** or **Failed** in yellow means it isn't running for you.
+- The square turns a plug-in on and off: filled is on, an outline with a grey
+  name is off. **Missing** or **Failed** in yellow means it isn't running for
+  you.
 - Click a name to see that plug-in in **Track View**; double-click it to open
   its **Plug-in Window**. Right-click for **Plug-in Window**, **Turn Off**,
   **Show in Track View** and **Delete**.
