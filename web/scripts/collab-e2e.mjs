@@ -139,6 +139,7 @@ await pick(A, "[data-cperson]", "ben");
 ok("person filter keeps Ben's two", await until(A, () => document.querySelectorAll("#panel .thread").length === 2));
 await A.fill("#comment-search", "swells");
 ok("Find narrows to one", await until(A, () => document.querySelectorAll("#panel .thread").length === 1));
+ok("Find marks the words", await until(A, () => document.querySelector("#panel .thread .find-hit")?.textContent === "swells"));
 await A.click("[data-comments-more]");
 const [csv] = await Promise.all([A.waitForEvent("download"), A.click("[data-export=csv]")]);
 const csvText = await (await import("node:fs/promises")).readFile(await csv.path(), "utf8");

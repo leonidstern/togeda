@@ -136,9 +136,12 @@ function Comments({ c }: { c: Collab }) {
       <PanelHead c={c} title="Comments" fill={
         <label className={cx(fieldClass, "flex-1 min-w-0 flex items-center gap-1.5 pl-2")}>
           <Icon name="search" className="flex-none text-text2" />
-          <input id="comment-search" type="search" aria-label="Find in comments" placeholder="Find" value={c.search}
+          {/* type="text": a search field brings the browser's own clear button; ours is below. */}
+          <input id="comment-search" type="text" aria-label="Find in comments" placeholder="Find" value={c.search}
             className="flex-1 w-0 min-w-0 bg-transparent border-0 outline-none text-text p-0" onChange={(e) => c.setSearch(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); c.setSearch(""); } }} />
+          {c.search && <Button data-clear-search aria-label="Clear Find" className="flex-none size-5 -mr-1 grid place-items-center text-text2 outline-none"
+            onPress={() => c.setSearch("")}><Icon name="clear" /></Button>}
         </label>
         }>
         <MenuTrigger>
@@ -327,7 +330,7 @@ function Message({ c, t, m, kind, open }: { c: Collab; t: Thread; m: Thread | Re
             <Push small data-edit-cancel onPress={() => c.setEditing(null)}>Cancel</Push>
             <Push small primary data-edit-save={key} onPress={() => c.edit(key, text)}>Save</Push>
           </div>
-        </> : <p className="mt-0.5 mb-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{withMentions(m.body, m.mentions.map((id) => c.nameOf(id)))}</p>}
+        </> : <p className="mt-0.5 mb-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{withMentions(m.body, m.mentions.map((id) => c.nameOf(id)), c.search.trim())}</p>}
         {(likes.length > 0 || (open && c.canComment())) && (
           <div className={cx("likes flex items-center gap-1.5 mt-1", small)}>
             {c.canComment()
@@ -343,12 +346,16 @@ function Message({ c, t, m, kind, open }: { c: Collab; t: Thread; m: Thread | Re
   );
 }
 
-/** Highlights the @Names this message names (longest first, so @Ana Silva wins over @Ana). */
-function withMentions(body: string, names: string[]) {
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** Highlights the @Names this message names (longest first, so @Ana Silva wins over @Ana) and the words Find looks for. */
+function withMentions(body: string, names: string[], find = "") {
   const list = [...new Set(names)].filter((n) => n && n !== "Someone").sort((a, b) => b.length - a.length);
-  if (!list.length) return body;
-  const re = new RegExp(`(@(?:${list.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")}))`, "giu");
-  return body.split(re).map((part, i) => i % 2 ? <span key={i} className="mention text-accent">{part}</span> : part);
+  const hits = (text: string, key: number) => !find ? text : text.split(new RegExp(`(${escapeRe(find)})`, "giu")).map((part, i) =>
+    i % 2 ? <mark key={`${key}.${i}`} className="find-hit bg-[#ffd60a]/35 text-text rounded-[1px]">{part}</mark> : part);
+  if (!list.length) return hits(body, 0);
+  const re = new RegExp(`(@(?:${list.map(escapeRe).join("|")}))`, "giu");
+  return body.split(re).map((part, i) => i % 2 ? <span key={i} className="mention text-accent">{part}</span> : hits(part, i));
 }
 
 function History({ c }: { c: Collab }) {

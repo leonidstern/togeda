@@ -37,7 +37,9 @@ many threads have something new. Opening a thread reads it; **Mark All
 Read** in the panel's **⋯** menu clears them all. Togeda remembers this for your account, on any
 computer. Togeda doesn't send emails about comments yet.
 
-**Find** at the top of the panel looks for words in the comments. The row
+**Find** at the top of the panel lists only the comments with those words
+(in the comment, its replies or the author's name) and marks the words.
+**✕** in the field or Esc clears it. The row
 under it chooses what the panel shows: **Open**, **New**, **Mine** (yours,
 and the ones that name you) or **Resolved**, from everyone or one person. **Copy Link** in an open thread copies a link that opens the
 project at that comment.
