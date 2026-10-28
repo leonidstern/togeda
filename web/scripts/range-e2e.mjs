@@ -138,23 +138,6 @@ await page.keyboard.press("Escape");
   await page.keyboard.press(`${mod}+z`);
 }
 
-// 5a. Clip View, as Live's: dragging across the waveform selects time on the clip; only its bar numbers move the playhead.
-{
-  const p0 = await at(ids.Bass, first[0] + bar / 4, 0.6);
-  await page.mouse.click(p0.x, p0.y);
-  await page.waitForSelector("#clip-editor", { timeout: 5000 });
-  const ed = await page.locator("#clip-editor").boundingBox();
-  const head1 = await page.evaluate(() => __arrange.st.stopTick);
-  await drag({ x: ed.x + ed.width * 0.3, y: ed.y + ed.height * 0.6 }, { x: ed.x + ed.width * 0.6, y: ed.y + ed.height * 0.6 });
-  const r = await range();
-  ok("dragging in the Clip View selects time on the clip, not the playhead", r && r.tracks.join() === ids.Bass && r.s >= first[0] && r.e <= first[1] && r.e > r.s
-    && (await page.evaluate(() => __arrange.st.stopTick)) === head1 && !!(await page.$("#clip-editor")), JSON.stringify(r));
-  await page.mouse.click(ed.x + ed.width * 0.5, ed.y + 10);
-  ok("a click on the Clip View's bar numbers moves the playhead", (await page.evaluate(() => __arrange.st.stopTick)) !== head1);
-  await page.mouse.click(ed.x + ed.width * 0.5, ed.y + ed.height * 0.6);
-  ok("a click on the waveform clears the range", !(await range()));
-}
-
 // 5b. The play strip draws a new loop only after a short hold, so a slip while clicking isn't a loop (Leo 2026-10-28).
 {
   const strip = async (tick) => { const q = await at(ids.Bass, tick, 0); return { x: q.x, y: (await page.evaluate(() => document.querySelector("#canvas").getBoundingClientRect().top + __arrange.rulerH)) - 4 }; };
@@ -171,6 +154,23 @@ await page.keyboard.press("Escape");
   const L = await page.evaluate(() => __arrange.st.loop);
   ok("press, hold, then drag draws the loop", L.on && L.s === S + 2 * bar && L.e === S + 3 * bar, JSON.stringify(L));
   await page.evaluate((l) => { const o = JSON.parse(l); __arrange.act.setLoop(o.s, o.e); if (__arrange.st.loop.on !== o.on) __arrange.act.toggleLoop(); }, loop0);
+}
+
+// 5a. Clip View, as Live's: dragging across the waveform selects time on the clip; only its bar numbers move the playhead.
+{
+  const p0 = await at(ids.Bass, first[0] + bar / 4, 0.6);
+  await page.mouse.click(p0.x, p0.y);
+  await page.waitForSelector("#clip-editor", { timeout: 5000 });
+  const ed = await page.locator("#clip-editor").boundingBox();
+  const head1 = await page.evaluate(() => __arrange.st.stopTick);
+  await drag({ x: ed.x + ed.width * 0.3, y: ed.y + ed.height * 0.6 }, { x: ed.x + ed.width * 0.6, y: ed.y + ed.height * 0.6 });
+  const r = await range();
+  ok("dragging in the Clip View selects time on the clip, not the playhead", r && r.tracks.join() === ids.Bass && r.s >= first[0] && r.e <= first[1] && r.e > r.s
+    && (await page.evaluate(() => __arrange.st.stopTick)) === head1 && !!(await page.$("#clip-editor")), JSON.stringify(r));
+  await page.mouse.click(ed.x + ed.width * 0.5, ed.y + 10);
+  ok("a click on the Clip View's bar numbers moves the playhead", (await page.evaluate(() => __arrange.st.stopTick)) !== head1);
+  await page.mouse.click(ed.x + ed.width * 0.5, ed.y + ed.height * 0.6);
+  ok("a click on the waveform clears the range", !(await range()));
 }
 
 // 6. Delete Time and Insert Silence work on the whole song: every track, automation and sections after the range move.
