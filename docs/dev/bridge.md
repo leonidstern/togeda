@@ -28,6 +28,17 @@ track's chain (track id `render:<n>:<track>`) and the page streams blocks
 through it on the live protocol, as fast as the plug-ins go, with the
 chain's latency taken out. Live playback keeps its own chain.
 
+`web/src/arrange/prints.ts` builds on it for exports with **Plug-ins:
+Printed** and for Commit Track (`commit.ts`): it prints every chain that
+plays, in the engine's render order, feeding each one the input the engine
+makes with the prints so far in it (`_daw_export_input`, the mix before Main
+for Main), then hands the prints to the engine (`_daw_export_print`,
+`daw::Prints` in `engine/src/export.cpp`), which plays them in place of the
+chains for every pass. Prints start 2 s before the range so reverbs and
+compressors are already going. `web/scripts/prints-e2e.mjs` checks it all
+with the headless Bridge's test plug-ins (local only: CI's web job has no
+Bridge).
+
 ## Build
 
 ```sh

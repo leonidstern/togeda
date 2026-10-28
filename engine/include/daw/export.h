@@ -114,15 +114,29 @@ private:
     double momentary_, shortTerm_, integrated_;
 };
 
+// Printed plug-ins (the shell runs each plug-in chain through Togeda Bridge
+// first, web/src/arrange/prints.ts): per track a window of its chain's
+// output, planar (left, then right, `frames` each), covering timeline frames
+// [at, at + frames). A printed track plays it instead of its clips and its
+// input (Player::process ext); `master` is Main's plug-ins' output, played
+// instead of the mix before the Main fader. Null entries are not printed.
+struct Prints {
+    int64_t at = 0;
+    int frames = 0;
+    std::vector<const float*> tracks;
+    const float* master = nullptr;
+};
+
 // Renders one export pass block by block from `start` (frame 0 for the
 // whole song) to `end`.
 class Exporter {
 public:
-    Exporter(Snapshot view, int channels, int64_t end, int64_t start = 0);
+    // master: the pass plays Main's print (the mix; stems leave Main's plug-ins out).
+    Exporter(Snapshot view, int channels, int64_t end, int64_t start = 0, bool master = false);
 
     // Renders up to `frames` into l (and r when stereo). Returns the frames
-    // rendered, 0 at the end.
-    int render(float* l, float* r, int frames);
+    // rendered, 0 at the end. prints, when given, must cover what is rendered.
+    int render(float* l, float* r, int frames, const Prints* prints = nullptr);
     int channels() const { return channels_; }
     int64_t length() const { return length_; }
     int64_t position() const { return transport_.position; }
@@ -133,8 +147,17 @@ private:
     Transport transport_;
     int channels_;
     int64_t length_;
+    bool master_;
     std::vector<float> peaks_;
+    std::vector<float> ext_;  // prints copied into Player's block layout
 };
+
+// What a track's plug-ins get in an export (`view` is the mix's exportView):
+// its clips plus everything that plays into it, prints in place of printed
+// tracks, for `frames` from `pos` into l and r. track -1: the mix before the
+// Main fader, what Main's plug-ins get.
+void printInput(const Snapshot& view, int track, int64_t pos, float* l, float* r, int frames, const Prints* prints,
+                RouteBuffers& rb);
 
 // Canonical WAV header: PCM 24-bit (44 bytes) or IEEE float with a fact
 // chunk (58 bytes). Returns the bytes written into out (>= kWavHeaderMax).
