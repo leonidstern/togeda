@@ -10,7 +10,7 @@ import { dbToGain, type Engine } from "./engine";
 import { RATE, type Media } from "./media";
 import { PPQ, returnLetter, type Model, type Track } from "./model";
 import { crc32, zip } from "./zipwrite";
-import { chains, PRINT_CHUNK, printChains, type PrintFeed } from "./prints";
+import { chains, PRINT_CHUNK, printChains, ringOut, type PrintFeed } from "./prints";
 import type { BridgeClient } from "./bridge/client";
 
 export { crc32, zip };
@@ -18,7 +18,10 @@ export { crc32, zip };
 export type ExportKind = "stems" | "mix" | "project";
 export type StemMode = "mixing" | "heard";
 export type Format = "int24" | "float32";
-export type ExportRange = "song" | "loop" | "selection";
+export type ExportRange = "song" | "loop" | "selection" | "bars";
+/** After the end: nothing, two seconds, or until the printed plug-ins fall silent (at most TAIL_MAX). */
+export type TailMode = "none" | "2s" | "silent";
+export const TAIL_MAX = 10 * RATE;
 /** Plug-ins printed through Togeda Bridge, or left out. */
 export type PluginMode = "printed" | "off";
 
@@ -29,6 +32,12 @@ export type ExportOptions = {
   tracks: string[];               // stems to include, by track id
   range: ExportRange;
   plugins: PluginMode;
+  /** Only with printed plug-ins: nothing else rings on past the end. Left out: none. */
+  tail?: TailMode;
+  /** Range "bars": ticks [start, end). */
+  bars?: [number, number];
+  /** The file name typed in the dialog (the extension is added); empty: the automatic one. */
+  name?: string;
   notes: string;
   gainDb: Map<string, number>;    // per file key ("mix" or track id): turn-down after a clip warning
 };
@@ -44,11 +53,16 @@ export type ExportContext = {
   /** Ticks [start, end): the loop and the selected clips' span, when there are. */
   loop?: [number, number] | null;
   selection?: [number, number] | null;
+  /** The selected track and the selected clips' tracks, for "Selected Tracks". */
+  selectedTracks?: string[];
+  /** Adds a rendered mix to Project Audio for everyone; missing for viewers. */
+  addToProject?: (file: File) => Promise<void>;
 };
 
 /** The ticks an export covers; null: the whole song from bar 1. */
-export function rangeTicks(ctx: ExportContext, range: ExportRange): [number, number] | null {
-  return range === "loop" ? ctx.loop ?? null : range === "selection" ? ctx.selection ?? null : null;
+export function rangeTicks(ctx: ExportContext, o: { range: ExportRange; bars?: [number, number] }): [number, number] | null {
+  const r = o.range === "loop" ? ctx.loop : o.range === "selection" ? ctx.selection : o.range === "bars" ? o.bars : null;
+  return r && r[1] > r[0] ? r : null;
 }
 /** "bars 5–13" (the bar each end is in; an end on a bar line is the bar before). */
 export function rangeLabel(model: Model, [s, e]: [number, number]): string {
@@ -175,14 +189,22 @@ export function stemNames(tracks: Track[]): Map<string, string> {
 const bpmTag = (bpm: number) => `${Number(bpm.toFixed(2))}bpm`;
 const formatTag = (f: Format) => `${RATE % 1000 ? (RATE / 1000).toFixed(1) : RATE / 1000}k${f === "int24" ? "24" : "32f"}`;
 
-export function exportFileName(ctx: ExportContext, kind: ExportKind, format: Format, range: ExportRange = "song"): string {
+type NameOpts = Pick<ExportOptions, "kind" | "format" | "range" | "bars"> & { name?: string };
+export function exportFileName(ctx: ExportContext, o: NameOpts): string {
+  const { kind, format } = o;
   const parts = [safeName(ctx.project, "Project")];
   if (ctx.version) parts.push(safeName(ctx.version.name, "Version"));
-  const r = kind !== "project" && rangeTicks(ctx, range);
+  const r = kind !== "project" && rangeTicks(ctx, o);
   if (r) parts.push(rangeLabel(ctx.model, r).replace("–", "-"));
   if (kind === "stems") return [...parts, bpmTag(ctx.model.bpm()), formatTag(format), "stems"].join(" - ") + ".zip";
   if (kind === "project") return parts.join(" - ") + ".dawproject";
   return [...parts, "mix"].join(" - ") + ".wav";
+}
+/** The name the download gets: the typed one with its extension, or the automatic one. */
+export function outName(ctx: ExportContext, o: NameOpts): string {
+  const ext = o.kind === "stems" ? ".zip" : o.kind === "project" ? ".dawproject" : ".wav";
+  const typed = safeName((o.name ?? "").replace(new RegExp(`\\${ext}$`, "i"), ""), "");
+  return typed ? typed + ext : exportFileName(ctx, o);
 }
 
 // ---------- Missing audio (PUX-154) ----------
@@ -207,7 +229,7 @@ const db = (lin: number) => (lin > 0 ? 20 * Math.log10(lin) : -Infinity);
 
 /** Renders every file of an export. Throws "cancelled" when the signal aborts. */
 export async function render(ctx: ExportContext, opts: ExportOptions,
-  progress: (done: number) => void, signal: AbortSignal): Promise<{ files: Rendered[]; loudness: Loudness; frames: number }> {
+  progress: (done: number) => void, signal: AbortSignal): Promise<{ files: Rendered[]; loudness: Loudness; frames: number; tail: number }> {
   let m = ctx.engine.prepareExport(ctx.model, ctx.media);
   // Warped clips export from the same renders that play (./warp.ts): wait for any still on the way.
   for (let i = 0; i < 4 && m && ctx.engine.warps.working(); i++) {
@@ -216,27 +238,33 @@ export async function render(ctx: ExportContext, opts: ExportOptions,
     m = ctx.engine.prepareExport(ctx.model, ctx.media);
   }
   if (!m) throw new Error("Audio isn't ready yet. Try again in a moment.");
-  const range = rangeTicks(ctx, opts.range);
-  if (range) m._daw_export_range(ctx.model.ticksToFrames(range[0]), ctx.model.ticksToFrames(range[1]));
-  const frames = m._daw_export_length();
-  if (frames <= 0) throw new Error("There is no audio to export.");
-  if (frames > 0xffffffff / 8) throw new Error("The song is too long for one WAV file (4 GB). Export stems or a shorter loop.");
+  const range = rangeTicks(ctx, opts);
+  const start = range ? ctx.model.ticksToFrames(range[0]) : 0;
+  const end = range ? ctx.model.ticksToFrames(range[1]) : m._daw_export_length();
+  if (end <= start) throw new Error("There is no audio to export.");
 
   // Plug-ins first: every chain through Togeda Bridge, then the passes play the prints.
-  const start = range ? ctx.model.ticksToFrames(range[0]) : 0;
+  // Only printed plug-ins ring on past the end, so only they get a tail.
   let feed: PrintFeed | null = null;
+  let tail = 0;
   const printing = opts.plugins === "printed" && chains(ctx.model).length > 0;
   if (printing) {
     if (!ctx.bridge || ctx.bridge.state !== "ready") throw new Error("Connect Togeda Bridge to print the plug-ins, or choose Plug-ins: Left Out.");
+    const most = opts.tail === "silent" ? TAIL_MAX : opts.tail === "2s" ? 2 * RATE : 0;
     try {
-      feed = (await printChains({ model: ctx.model, bridge: ctx.bridge, engine: ctx.engine, m, start, end: start + frames, main: true,
-        signal, progress: (d) => progress(d / 2) })).feed;
+      const p = await printChains({ model: ctx.model, bridge: ctx.bridge, engine: ctx.engine, m, start, end, tail: most, main: true,
+        signal, progress: (d) => progress(d / 2) });
+      feed = p.feed;
+      tail = opts.tail === "silent" ? ringOut(p.set, end) : most;
     } catch (e) {
       m._daw_export_end();
       if (signal.aborted) throw new Error("cancelled");
       throw e;
     }
   }
+  m._daw_export_range(start, end + tail);
+  const frames = m._daw_export_length();
+  if (frames > 0xffffffff / 8) { m._daw_export_end(); feed?.free(); throw new Error("The song is too long for one WAV file (4 GB). Export stems or a shorter loop."); }
   const share = printing ? 0.5 : 0; // of the progress bar, for the prints
   const printed = new Set<number>(feed ? feed.indices() : []);
 
@@ -244,7 +272,7 @@ export async function render(ctx: ExportContext, opts: ExportOptions,
   const names = stemNames(tracks);
   const master = dbToGain(ctx.model.master().volumeDb);
   const passes: { key: string; name: string; track: number; channels: number; measure: boolean }[] = [
-    { key: "mix", name: opts.kind === "stems" ? "00 Reference Mix.wav" : exportFileName(ctx, "mix", opts.format, opts.range), track: -1, channels: 2, measure: true },
+    { key: "mix", name: opts.kind === "stems" ? "00 Reference Mix.wav" : outName(ctx, opts), track: -1, channels: 2, measure: true },
   ];
   if (opts.kind === "stems") {
     for (const t of tracks) {
@@ -314,7 +342,7 @@ export async function render(ctx: ExportContext, opts: ExportOptions,
     feed?.free();
     m._free(out); m._free(hdr); m._free(lou);
   }
-  return { files, loudness, frames };
+  return { files, loudness, frames, tail };
 }
 
 // ---------- Session info.txt (review item 13) ----------
@@ -328,7 +356,7 @@ const fmtPan = (p: number) => (Math.abs(p) < 0.005 ? "C" : `${p < 0 ? "L" : "R"}
 const stamp = (ms: number) => new Date(ms).toISOString().replace("T", " ").slice(0, 16) + " UTC";
 
 export function sessionInfo(ctx: ExportContext, opts: ExportOptions, files: Rendered[], loudness: Loudness,
-  frames: number, missing: Missing[]): string {
+  frames: number, missing: Missing[], tail = 0): string {
   const { model } = ctx;
   const tracks = model.allTracks();
   const names = stemNames(tracks);
@@ -354,11 +382,13 @@ export function sessionInfo(ctx: ExportContext, opts: ExportOptions, files: Rend
   row("Processing", "Togeda adds none: no limiter, no normalizing, no dither");
   row("Stem mode", opts.mode === "mixing" ? "For mixing (pre-fader, pre-pan, unity gain)" : "As heard (post-fader, post-pan, master fader, stereo)");
   row("Pan law", "balance (0 dB at center; the far side fades out; applies to as-heard stems and the mix)");
-  const range = rangeTicks(ctx, opts.range);
+  const range = rangeTicks(ctx, opts);
+  const what = { loop: "the loop", selection: "the selected clips", bars: "typed in", song: "" }[opts.range];
   row("Start", range
-    ? `${rangeLabel(model, range)} of the song (${opts.range === "loop" ? "the loop" : "the selected clips"}), from ${clock(model.ticksToFrames(range[0]) / RATE)}, for every file`
+    ? `${rangeLabel(model, range)} of the song (${what}), from ${clock(model.ticksToFrames(range[0]) / RATE)}, for every file`
     : "bar 1 (0:00.000) for every file");
   row("Length", `${clock(frames / RATE)} (${frames} samples) for every file`);
+  row("Tail", tail ? `${(tail / RATE).toFixed(1)} s after the end, where the printed plug-ins ring out, in every file` : "none: every file stops at the end");
 
   h("Reference mix (00 Reference Mix.wav)");
   L.push("Shared mute is respected, everyone's solo is ignored.");
@@ -434,13 +464,13 @@ export function sessionInfo(ctx: ExportContext, opts: ExportOptions, files: Rend
   return L.join("\r\n") + "\r\n";
 }
 
-export function pack(ctx: ExportContext, opts: ExportOptions, r: { files: Rendered[]; loudness: Loudness; frames: number },
+export function pack(ctx: ExportContext, opts: ExportOptions, r: { files: Rendered[]; loudness: Loudness; frames: number; tail?: number },
   missing: Missing[]): { name: string; blob: Blob } {
-  if (opts.kind === "mix") return { name: exportFileName(ctx, "mix", opts.format, opts.range), blob: r.files[0].data };
-  const info = new TextEncoder().encode(sessionInfo(ctx, opts, r.files, r.loudness, r.frames, missing));
+  if (opts.kind === "mix") return { name: outName(ctx, opts), blob: r.files[0].data };
+  const info = new TextEncoder().encode(sessionInfo(ctx, opts, r.files, r.loudness, r.frames, missing, r.tail));
   const entries = [...r.files.map((f) => ({ name: f.name, data: f.data, crc: f.crc })),
     { name: "Session info.txt", data: new Blob([info]), crc: crc32(info) }];
-  return { name: exportFileName(ctx, "stems", opts.format, opts.range), blob: zip(entries) };
+  return { name: outName(ctx, opts), blob: zip(entries) };
 }
 
 export function download(name: string, blob: Blob) {

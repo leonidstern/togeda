@@ -8,11 +8,10 @@ import type { BridgeClient } from "./bridge/client";
 import type { Engine } from "./engine";
 import { RATE, type Media } from "./media";
 import { fxOff, type Model, type Track } from "./model";
-import { chains, printChains } from "./prints";
+import { chains, printChains, SILENT } from "./prints";
 
 /** Frames after the last clip so reverbs and delays ring out; trailing silence is trimmed. */
 const TAIL = 6 * RATE;
-const SILENT = 1e-4; // -80 dBFS
 
 /** Why a track can't be committed, or null. */
 export function commitProblem(model: Model, t: Track, bridge: BridgeClient): string | null {
