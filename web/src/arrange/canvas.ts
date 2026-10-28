@@ -177,7 +177,7 @@ export class ArrangeCanvas {
   private paint: Paint;
   private font: Font;
   private smallFont: Font;
-  private waves = new Map<string, { sig: string; range: string; px: number; outer: Shape; inner: Shape; line: boolean }>();
+  private waves = new Map<string, { sig: string; range: string; a0: number; a1: number; px: number; outer: Shape; inner: Shape; line: boolean }>();
   // While the zoom changes, waveforms are stretched from their last build and
   // rebuilt once it settles (S5: rebuilding every path each frame of a zoom).
   private zoomPx = 0;
@@ -422,10 +422,16 @@ export class ArrangeCanvas {
     if (cached && cached.sig === sig) {
       if (cached.px === view.pxPerTick && cached.range === range) return { ...cached, sx: 1 };
       // While zooming, the last shape is stretched (its width and visible
-      // part change with every step) and rebuilt once the zoom rests.
-      if (cached.px !== view.pxPerTick && performance.now() - this.zoomAt < 200) {
+      // part change with every step) and rebuilt once the zoom rests. It's
+      // rebuilt sooner when stretched past half or double (it goes coarse) or
+      // when it no longer covers the screen: a long zoom-out shrank the built
+      // part and left the rest of the clip empty (Leo, 2026-10-28 15:37).
+      const sx = view.pxPerTick / cached.px;
+      const v0 = Math.max(0, -x0), v1 = Math.min(width, view.width - x0);
+      const fits = sx > 0.5 && sx < 2 && cached.a0 * sx <= v0 + 1 && cached.a1 * sx >= v1 - 1;
+      if (cached.px !== view.pxPerTick && fits && performance.now() - this.zoomAt < 200) {
         this.settle ??= window.setTimeout(() => { this.settle = null; this.onSettled(); }, 220);
-        return { ...cached, sx: view.pxPerTick / cached.px };
+        return { ...cached, sx };
       }
     }
     cached?.outer?.delete();
@@ -529,7 +535,7 @@ export class ArrangeCanvas {
       outerShape = mesh(top);
       innerShape = mesh(loud);
     }
-    const entry = { sig, range, px: view.pxPerTick, outer: outerShape, inner: innerShape, line };
+    const entry = { sig, range, a0, a1, px: view.pxPerTick, outer: outerShape, inner: innerShape, line };
     this.waves.set(clip.key, entry);
     return { ...entry, sx: 1 };
   }
