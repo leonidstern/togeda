@@ -54,15 +54,17 @@ async function run(rt) {
   const warm = 2000, t0 = performance.now();
   let sent = 0;
   ws.bins.length = 0;
+  // Stamp arrival in the socket handler, not the send loop below: its 2 ms
+  // sleep is ~16 ms on Windows and would round every round trip up to that.
+  ws.onBin = (b) => {
+    const at = b.readDoubleLE(48);
+    if (at - t0 > warm) rtts.push(performance.now() - at);
+  };
   while (performance.now() - t0 < SECONDS * 1000 + warm) {
     // Blocks as the browser sends them: one per track every 21.3 ms, on time.
     const due = Math.floor((performance.now() - t0) / BLOCK_MS);
     for (; sent <= due; sent++)
       for (const s of streams) ws.send(block({ stream: s, epoch: 1, pos: sent * FRAMES, left: l, right: r }), true);
-    for (const b of ws.bins.splice(0)) {
-      const at = b.readDoubleLE(48);
-      if (at - t0 > warm) rtts.push(performance.now() - at);
-    }
     for (const m of ws.texts.splice(0)) if (m.t === "stats" && performance.now() - t0 > warm) cpu.push(m.cpu);
     await sleep(2);
   }

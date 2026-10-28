@@ -103,7 +103,7 @@ RealtimeThread::~RealtimeThread() {
 #if defined(__APPLE__)
     if (workgroup_) {
         auto wg = static_cast<os_workgroup_interval_t>(workgroup_);
-        if (open_) os_workgroup_interval_finish(wg, nullptr);
+        if (open_) (void)os_workgroup_interval_finish(wg, nullptr);
         os_workgroup_leave(wg, reinterpret_cast<os_workgroup_join_token_t>(token_));
         os_release(wg);
     }
@@ -143,7 +143,7 @@ void RealtimeThread::begin(int frames) {
 void RealtimeThread::end() {
 #if defined(__APPLE__)
     if (open_) {
-        os_workgroup_interval_finish(static_cast<os_workgroup_interval_t>(workgroup_), nullptr);
+        (void)os_workgroup_interval_finish(static_cast<os_workgroup_interval_t>(workgroup_), nullptr);
         open_ = false;
     }
 #endif

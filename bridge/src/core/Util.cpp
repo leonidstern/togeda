@@ -12,6 +12,7 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#include <intrin.h>
 #else
 #include <csignal>
 #include <spawn.h>
@@ -194,12 +195,27 @@ double nowMs() {
     return duration<double, std::milli>(steady_clock::now().time_since_epoch()).count();
 }
 
+#ifdef _WIN32
+// GetThreadTimes only charges the thread running at each ~16 ms clock tick,
+// so audio threads that wake right after a tick and finish before the next
+// read as almost idle. Thread cycle counts are exact; they tick with the
+// TSC, timed here against the performance counter once at start.
+static const double kCyclesPerMs = [] {
+    LARGE_INTEGER f, a, b;
+    QueryPerformanceFrequency(&f);
+    QueryPerformanceCounter(&a);
+    const uint64_t c0 = __rdtsc();
+    do QueryPerformanceCounter(&b); while (b.QuadPart - a.QuadPart < f.QuadPart / 50);
+    const double ms = double(b.QuadPart - a.QuadPart) * 1000.0 / double(f.QuadPart);
+    return double(__rdtsc() - c0) / ms;
+}();
+#endif
+
 double threadCpuMs() {
 #ifdef _WIN32
-    FILETIME created, exited, kernel, user;
-    if (!GetThreadTimes(GetCurrentThread(), &created, &exited, &kernel, &user)) return 0;
-    const auto ms = [](const FILETIME& f) { return ((uint64_t(f.dwHighDateTime) << 32) | f.dwLowDateTime) / 10000.0; };
-    return ms(kernel) + ms(user);
+    ULONG64 cycles = 0;
+    if (!QueryThreadCycleTime(GetCurrentThread(), &cycles)) return 0;
+    return double(cycles) / kCyclesPerMs;
 #else
     timespec ts{};
     clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);

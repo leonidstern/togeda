@@ -52,7 +52,7 @@ export function connect({ port, data, secure = true, origin, host = `127.0.0.1:$
         const payload = buf.subarray(hl, hl + len);
         buf = buf.subarray(hl + len);
         if (op === 1) ws.texts.push(JSON.parse(payload.toString()));
-        else if (op === 2) ws.bins.push(Buffer.from(payload));
+        else if (op === 2) (ws.onBin ? ws.onBin(Buffer.from(payload)) : ws.bins.push(Buffer.from(payload)));
         else if (op === 8) ws.closed = true;
       }
       deliver();
