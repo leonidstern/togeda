@@ -29,7 +29,8 @@ on the right.
 - **Stop All Clips** stops them; the small square in an empty slot stops just
   that track.
 - A track playing a Session clip stops playing its arrangement clips. **Back
-  to Arrangement** puts it back.
+  to Arrangement** puts it back: it shows under Main's name here and on its own
+  line above the track headers in the arrangement.
 
 Launching is personal: what you launch plays in your browser only, so each
 person can jam on their own. Changes to the clips and scenes themselves are
