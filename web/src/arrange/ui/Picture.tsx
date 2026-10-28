@@ -192,6 +192,7 @@ export function PictureWindow() {
         <Button aria-label="Hide the picture window" className={cx(small, "bg-seg text-text")} onPress={() => pic.setMode("hidden")}>Hide</Button>
       </div>
       <div ref={host} className="relative bg-black" style={{ height: w / aspect }}>
+        <span data-picture-outside className="absolute inset-x-2 top-1/2 -translate-y-1/2 text-center text-white font-medium text-[13px] leading-[1.4] pointer-events-none" />
         <span data-picture-tc className="absolute left-1/2 bottom-2 -translate-x-1/2 bg-black/65 px-2 text-white font-medium text-[15px] leading-[1.4] font-mono tabular-nums pointer-events-none" />
         <span aria-hidden className="absolute right-0 bottom-0 size-4 cursor-nwse-resize" onPointerDown={(e) => drag(e, true)} />
       </div>
@@ -217,6 +218,7 @@ export function PictureDock() {
         <Button className={cx(small, "bg-seg text-text")} onPress={() => { pic.popOut(); }}>Pop Out</Button>
       </div>
       <div ref={host} className="relative flex-1 min-h-0">
+        <span data-picture-outside className="absolute inset-x-2 top-1/2 -translate-y-1/2 text-center text-white font-medium text-[13px] leading-[1.4] pointer-events-none" />
         <span data-picture-tc className="absolute left-1/2 bottom-2 -translate-x-1/2 bg-black/65 px-2 text-white font-medium text-[13px] leading-[1.4] font-mono tabular-nums pointer-events-none" />
       </div>
     </div>

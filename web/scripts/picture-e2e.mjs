@@ -102,6 +102,14 @@ await anna.waitForFunction(() => { const el = __arrange.pic.el; return !el.seeki
 const shown = await anna.evaluate(() => ({ t: __arrange.pic.el.currentTime, tc: document.querySelector("#timecode").textContent }));
 ok("stopped, the picture shows the frame at the playhead", Math.abs(shown.t - 3) < 0.05, `${shown.t.toFixed(3)} s`);
 ok("timecode at 3 s is frame 71", shown.tc === "01:00:02:23", shown.tc);
+// After the picture: black, with one line saying where it ended (Leo 2026-10-28), then back on it.
+await anna.evaluate(async (t) => { __arrange.locate(t); }, await secTick(9));
+await sleep(300);
+const after = await anna.evaluate(() => ({ line: document.querySelector("#picture-window [data-picture-outside]")?.textContent, hidden: __arrange.pic.el.style.opacity === "0", chip: document.querySelector("#picture-window [data-picture-sync]")?.textContent }));
+ok("after the picture, the window is black and says where it ended", after.hidden && after.line === "After the picture · it ends at 01:00:07:00" && after.chip === "After the Picture", JSON.stringify(after));
+await anna.evaluate(async (t) => { __arrange.locate(t); }, await secTick(3));
+await sleep(300);
+ok("back on the picture, the line goes", await anna.evaluate(() => !document.querySelector("#picture-window [data-picture-outside]")?.textContent && __arrange.pic.el.style.opacity === ""));
 const labels = await anna.evaluate(() => { const s = __arrange.scene(); return s.rulerTc ? s.rulerTc(0, __arrange.model.framesToTicks(48000 * 8), __arrange.model.framesToTicks(48000)) : []; });
 ok("the ruler labels whole timecode seconds", labels.length >= 6 && labels[0].label === "01:00:00:00" && labels[1].label === "01:00:01:00", JSON.stringify(labels.slice(0, 3)));
 

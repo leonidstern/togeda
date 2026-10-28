@@ -740,10 +740,15 @@ function syncPicture(playing: boolean, ph: number) {
   for (const el of document.querySelectorAll<HTMLElement>("[data-picture-tc]")) el.textContent = tc;
   const pop = pic.popupTc();
   if (pop) pop.textContent = tc;
+  // Before or after the picture: the windows are black (./video.ts), with this line in the middle.
+  const outside = pic.outsideText(), popOut = pic.popupOutside();
+  for (const el of [...document.querySelectorAll<HTMLElement>("[data-picture-outside]"), ...(popOut ? [popOut] : [])]) if (el.textContent !== outside) el.textContent = outside;
   for (const el of document.querySelectorAll<HTMLElement>("[data-picture-sync]")) {
     const state = pic.state !== "linked" ? "none" : off > 1 ? "off" : "in";
-    if (el.dataset.state !== state || (state === "off" && el.dataset.frames !== String(off))) {
+    // Also when the playhead leaves or comes back to the picture, which keeps the state "in".
+    if (el.dataset.state !== state || el.dataset.outside !== String(pic.outside) || (state === "off" && el.dataset.frames !== String(off))) {
       el.dataset.state = state;
+      el.dataset.outside = String(pic.outside);
       el.dataset.frames = String(off);
       el.textContent = state === "off" ? `Out of Sync by ${off} Frames` : state === "in" ? (pic.outside === "before" ? "Before the Picture" : pic.outside === "after" ? "After the Picture" : "In Sync") : "Not Linked";
     }

@@ -15,7 +15,7 @@
 
 import type { MediaPipeline } from "../media";
 import type { Model, Video, VideoCopy } from "./model";
-import { FRAME_SLACK, frameAt, nearestRate, rateLabel, tcAt, videoTime, type Picture, type Rate } from "./timecode";
+import { FRAME_SLACK, frameAt, framesToTc, nearestRate, rateLabel, tcAt, videoTime, type Picture, type Rate } from "./timecode";
 import type { Copy, FromWorker, Probe } from "./video-worker";
 
 export type PictureMode = "float" | "dock" | "popout" | "hidden";
@@ -439,6 +439,9 @@ export class PictureTrack {
     const dur = Number.isFinite(this.el.duration) && this.el.duration > 0 ? this.el.duration : v.dur;
     const want = videoTime(p, t);
     this.outside = want < 0 ? "before" : want >= dur ? "after" : null;
+    // Outside the picture every window is black, with a line saying so (./ui/Picture.tsx, the pop-out), not a held frame.
+    const opacity = this.outside ? "0" : "";
+    if (this.el.style.opacity !== opacity) this.el.style.opacity = opacity;
     if (!playing || this.outside) {
       if (!this.el.paused) this.el.pause();
       this.el.playbackRate = 1;
@@ -529,7 +532,10 @@ export class PictureTrack {
     const tc = d.createElement("div");
     tc.id = "picture-tc";
     tc.style.cssText = "position:fixed;left:50%;bottom:10px;transform:translateX(-50%);background:rgba(0,0,0,.65);color:#fff;font:500 22px/1.4 ui-monospace,Menlo,monospace;padding:0 10px";
-    d.body.append(tc);
+    const outside = d.createElement("div");
+    outside.id = "picture-outside";
+    outside.style.cssText = "position:fixed;left:0;right:0;top:50%;transform:translateY(-50%);text-align:center;color:#fff;font:500 18px/1.4 system-ui,sans-serif";
+    d.body.append(tc, outside);
     this.mode = "popout";
     this.onChange();
     const watch = setInterval(() => {
@@ -541,6 +547,16 @@ export class PictureTrack {
   }
   /** The pop-out window's timecode line, written each frame. */
   popupTc(): HTMLElement | null { return this.popup && !this.popup.closed ? this.popup.document.getElementById("picture-tc") : null; }
+  /** The pop-out window's line before or after the picture. */
+  popupOutside(): HTMLElement | null { return this.popup && !this.popup.closed ? this.popup.document.getElementById("picture-outside") : null; }
+  /** "After the picture · it ends at 01:00:24:12" while the playhead is outside the video, else "". */
+  outsideText(): string {
+    const v = this.model.video();
+    if (!v || this.state !== "linked" || !this.outside) return "";
+    const r = this.model.videoRate();
+    return this.outside === "before" ? `Before the picture · it starts at ${framesToTc(v.tc, r)}`
+      : `After the picture · it ends at ${framesToTc(v.tc + Math.round(v.dur * r.fps), r)}`;
+  }
 
   /** "Ep3_v12.mp4 · 23.976 fps · 1920×1080" */
   summary(v: Video): string {
