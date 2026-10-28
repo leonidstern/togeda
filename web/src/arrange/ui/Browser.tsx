@@ -659,7 +659,13 @@ function useProjects(current: string) {
       setMessage(e instanceof ApiError && e.status === 401 ? "Sign in to see your projects." : "Couldn't load your projects.");
     }
   };
-  useEffect(() => { void load(); }, []);
+  useEffect(() => {
+    void load();
+    // A rename in the toolbar: the list must not keep the old name until a reload (Mac test 2026-10-28).
+    const again = () => void load();
+    window.addEventListener("togeda:projects", again);
+    return () => window.removeEventListener("togeda:projects", again);
+  }, []);
   const open = (id: string, tab = false) => { const url = projectUrl(id); if (tab) window.open(url, "_blank"); else location.assign(url); };
   const run = (what: () => Promise<unknown>) => async () => {
     try { await what(); } catch (e) { setMessage(`That did not work: ${String(e)}`); }

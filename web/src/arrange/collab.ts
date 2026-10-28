@@ -53,7 +53,7 @@ export type TeamReview = z.output<typeof reviewsReply>["reviews"][number];
 export const LIKE = "👍";
 export type Version = { id: string; kind: "auto" | "named" | "restore"; name: string | null; note: string | null; summary: string; at: number; authors: string[] };
 type HitInfo = { tick: number; trackId: string | null; clipId: string | null } | null;
-export type Banner = { kind: "signin" | "noaccess" | "viewer" | "preview" | "review"; text: string };
+export type Banner = { kind: "signin" | "noaccess" | "viewer" | "preview" | "review" | "retry"; text: string };
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnySync = SyncClient<any>;
@@ -639,14 +639,26 @@ export async function mountCollab(h: CollabHooks) {
 
   // ---------- Project info, title, sign-in banner ----------
 
+  // Can't reach the api (5xx, no reply, or a 401 while still signed in, as
+  // in a database blip): say so and keep trying, never "Sign in" (2026-10-28).
+  let infoRetry = 0, infoTimer = 0;
   async function loadInfo() {
     infoAt = Date.now();
+    clearTimeout(infoTimer);
     try {
       c.info = await api(`/v1/projects/${project}`, { project, schema: projectInfoReply });
       for (const p of c.info.people) names.set(p.id, p.name);
       document.title = `${c.info.name} · Togeda`;
+      infoRetry = 0;
+      if (c.banner?.kind === "retry" || c.banner?.kind === "signin") c.banner = null;
     } catch (e) {
-      if (e instanceof ApiError && (e.status === 401 || e.status === 403)) c.banner = { kind: e.status === 401 ? "signin" : "noaccess", text: "" };
+      const status = e instanceof ApiError ? e.status : 0;
+      if (status === 403) c.banner = { kind: "noaccess", text: "" };
+      else if (status === 401 && !(await signedIn())) c.banner = { kind: "signin", text: "" };
+      else if (status === 401 || status === 0 || status >= 500) {
+        c.banner = { kind: "retry", text: "" };
+        infoTimer = window.setTimeout(() => void loadInfo(), Math.min(30_000, 2000 * 2 ** infoRetry++));
+      }
     }
     h.changed();
   }

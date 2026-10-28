@@ -423,6 +423,7 @@ const ctx: Ctx = {
         info.name = n;
         document.title = `${n} · Togeda`;
         bridge.sync(model, project, n);
+        window.dispatchEvent(new Event("togeda:projects")); // the Projects list in the browser shows the new name
         ui.bump();
       } catch {
         toast("Couldn't rename the project. Check your connection and try again.");
@@ -580,7 +581,8 @@ function buildScene(): Scene {
   const trackById = new Map(tracks.map((t) => [t.id, t]));
   const out: DrawClip[] = [];
   const preview = drag?.kind === "clips" ? drag.preview : null;
-  const ring = (key: string) => (mine.has(key) ? myColor() : theirs.has(key) ? PEOPLE[theirs.get(key)!.colorIdx % 12] : null);
+  // Mine show as Live's light blue (DrawClip.sel), not a border; others' selections keep a ring in their color.
+  const ring = (key: string) => (mine.has(key) ? null : theirs.has(key) ? PEOPLE[theirs.get(key)!.colorIdx % 12] : null);
   const tag = (key: string) => {
     const p = theirs.get(key);
     return p && !mine.has(key) ? { text: p.user, color: PEOPLE[p.colorIdx % 12] } : null;
@@ -607,7 +609,7 @@ function buildScene(): Scene {
         key, clipId: p.clip.id, row: rowOf.get(t.id)!, s: p.s, e: p.e,
         name: `${p.section.key === "all" ? "" : `${p.section.name} · `}${lane.name}${lane.by ? ` · ${lane.by}` : ""}`,
         color: clipLook(p.clip, t), muted: t.mute || launcher.overridden(t.id) || !!p.clip.mute, pending: missing(p.clip.blob),
-        wave: wave(p.clip, p.s), ring: ring(key), tag: null, editable: false,
+        wave: wave(p.clip, p.s), ring: ring(key), sel: mine.has(key), tag: null, editable: false,
       });
     }
   }
@@ -629,7 +631,7 @@ function buildScene(): Scene {
       // A processed clip says which version plays, in full (ui/ProcessView.tsx).
       key: c.id, clipId: c.id, row, s, e, name: `${c.mute ? "Muted · " : ""}${c.pv?.on ? `${c.name} (${versionLabel(c.pv)})` : c.name}`,
       color: clipLook(c, trackById.get(span.t) ?? t), muted: t.mute || launcher.overridden(t.id) || !!c.mute,
-      pending: missing(c.blob), loading: loadingOf(c.blob), wave: wave(c, s), ring: ring(c.id), tag: tag(c.id),
+      pending: missing(c.blob), loading: loadingOf(c.blob), wave: wave(c, s), ring: ring(c.id), sel: mine.has(c.id), tag: tag(c.id),
       dim: !!c.lane, highlights: c.lane ? usedBy.get(c.id) ?? [] : undefined, editable: true, top: !!preview?.has(c.id), loop: !c.lane && canEdit() && !!c.blob,
       fade: fades && !c.lane ? { fin: model.srcToTicks(c, fades[0]), fout: model.srcToTicks(c, fades[1], span.o + span.n - fades[1]), inShape: fades[2], outShape: fades[3],
         handles: canEdit() && (hoverClip === c.id || mine.has(c.id) || fadeDraft?.clip === c.id), xin: xin.has(c.id), xout: xout.has(c.id) } : undefined,
@@ -1229,6 +1231,8 @@ function setTempo(v: number) {
 function undoRedo(what: "Undo" | "Redo") {
   const before = editSnapshot();
   const locked = model.videoLocked(), picture = pictureState();
+  // With nothing left, say so: the last step's message must not stay up as if it ran again (Mac test 2026-10-28).
+  if (!(what === "Undo" ? sync.undo.canUndo() : sync.undo.canRedo())) { toast(`Nothing to ${what.toLowerCase()}`); return; }
   if (what === "Undo") sync.undo.undo(); else sync.undo.redo();
   // Lock holds the picture for everyone: a step that would move or change it is put back.
   if (locked && model.videoLocked() && pictureState() !== picture) {

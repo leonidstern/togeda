@@ -20,12 +20,18 @@ The ruler has three rows:
 - **Play strip** (bottom): click to play from there. To draw a new loop,
   press and hold for a moment, then drag, so a slip while clicking doesn't
   make one. The loop brace sits here; drag its ends or its middle. It's
-  filled in your color when the loop is on and an outline when it's off. **L**
-  loops the selected clips, or turns the loop on and off.
+  light blue when the loop is on and gray when it's off. While it's on, a
+  dark line runs down the tracks at each end. **L** loops the selected clips,
+  or turns the loop on and off.
 
 The bar numbers and the play strip are lighter than the tracks, as in Live.
 When zoomed out, every other bar is numbered; the play strip carries the
 grid's lines, darker at each bar.
+
+Selected clips and selected time are light blue, as in Live: a selected
+clip's body turns light blue under its name bar, and a range lights the time
+it covers on each track, clips and empty space alike, with the grid showing
+through.
 
 Only these rows (and a picture track's filmstrip) move the playhead: a click
 on the tracks selects, it doesn't move the playhead.

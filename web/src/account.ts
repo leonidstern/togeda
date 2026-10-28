@@ -51,6 +51,17 @@ export async function accessToken(): Promise<string> {
   return data.session?.access_token ?? "";
 }
 
+/** Waits between tries of a read, in ms. */
+const RETRIES = [500, 1000, 2000, 4000];
+
+/** A new access token from Supabase, or "" when the session is gone. */
+async function refreshedToken(): Promise<string> {
+  const sb = supabase();
+  if (!sb || devUser()) return "";
+  const { data } = await sb.auth.refreshSession().catch(() => ({ data: { session: null } }));
+  return data.session?.access_token ?? "";
+}
+
 export async function signedIn(): Promise<boolean> {
   return Boolean(devUser() || (await accessToken()));
 }
@@ -104,10 +115,26 @@ export async function api(path: string, init: ApiInit & { schema?: z.ZodMiniType
   if (link) headers["X-Share-Link"] = link;
   if (init.body !== undefined) headers["Content-Type"] = "application/json";
   if (init.bytes) headers["Content-Type"] = "application/octet-stream";
-  const res = await fetch(`${API_URL}${path}`, {
-    method: init.method ?? "GET", headers,
+  const method = init.method ?? "GET";
+  const send = () => fetch(`${API_URL}${path}`, {
+    method, headers,
     body: init.bytes ? (init.bytes as BodyInit) : init.body === undefined ? undefined : JSON.stringify(init.body),
   });
+  // A read is retried with backoff when the api or the network fails (5xx,
+  // or no reply), and a 401 with a token gets one fresh token: a database
+  // blip once showed a signed-in user "Sign in" until a reload (2026-10-28).
+  let res: Response | null = null;
+  for (let i = 0; ; i++) {
+    const last = method !== "GET" || i === RETRIES.length;
+    try { res = await send(); } catch (e) { if (last) throw e; }
+    if (res && res.status === 401 && token && i === 0) {
+      const fresh = await refreshedToken();
+      if (fresh) { headers.Authorization = `Bearer ${fresh}`; continue; }
+    }
+    if (last || (res && res.status < 500)) break;
+    await new Promise((r) => setTimeout(r, RETRIES[i] * (0.8 + Math.random() * 0.4)));
+  }
+  if (!res) throw new ApiError(0, {});
   if (res.status === 426) needReload(); // the api is newer than this page
   if (!res.ok) throw new ApiError(res.status, await res.json().catch(() => ({})));
   if (init.raw) return await res.arrayBuffer();

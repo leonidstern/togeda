@@ -33,6 +33,7 @@ export const C = {
   rulerLine: v("cv-ruler-line", "#2c2c2e"),
   rulerBeat: v("cv-ruler-beat", "#38383a"),
   rulerText: v("cv-ruler-text", "#d1d1d6"),
+  selTime: v("cv-sel-time", "#a3d2e5"),
   line: v("line", "#000000"),
   ctl: v("ctl", "#48484a"),
   text: v("text", "#e5e5e7"),

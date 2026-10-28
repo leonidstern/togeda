@@ -54,6 +54,7 @@ export function CollabBanner() {
         {!c.signed && signIn}
       </>}
       {b.kind === "signin" && <><span>Sign in to open this project.</span><span className="flex-1" />{signIn}</>}
+      {b.kind === "retry" && <span id="retry-banner">Can't reach Togeda, retrying. Your changes are kept in this browser.</span>}
       {b.kind === "review" && <>
         <span id="review-banner">{b.text}</span><span className="flex-1" />
         {c.reviewer?.newer && <a className={cx(pushClass({ small: true, primary: true }), "no-underline inline-flex items-center")} href={`/r/${c.reviewer.newer.token}`}>Open v{c.reviewer.newer.n}</a>}
