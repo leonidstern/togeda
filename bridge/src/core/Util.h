@@ -44,6 +44,8 @@ std::string hex(const uint8_t* data, size_t n);
 double nowMs();
 // CPU time the calling thread has used, in milliseconds (not time spent waiting).
 double threadCpuMs();
+// CPU time of the whole process, in ms.
+double processCpuMs();
 // CPU time the connection threads spent streaming (TLS and WebSocket), in
 // milliseconds since start: the part of the bridge's CPU that isn't plug-ins.
 void addNetCpuMs(double ms);

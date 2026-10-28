@@ -47,7 +47,7 @@ export function BridgeStatus({ quiet = false, stacked = false }: { quiet?: boole
   const [code, setCode] = useState("");
   const pair = () => { if (code.replace(/\D/g, "").length === 6) void b.pair(code); };
   if (b.state === "ready") return <BridgeMenu />;
-  if (b.state === "connecting") return <span className="flex items-center gap-2 text-[12px] text-text2">{dot(false)}Looking for Togeda Bridge…</span>;
+  if (b.state === "connecting") return <span className="flex items-center gap-2 text-[12px] text-text2">{dot(false)}{b.message || "Looking for Togeda Bridge…"}</span>;
   if (b.state === "pairing") {
     return (
       <span className="flex items-center gap-2 text-[12px] text-text2">
@@ -61,7 +61,7 @@ export function BridgeStatus({ quiet = false, stacked = false }: { quiet?: boole
     );
   }
   const status = <span className="flex items-center gap-2 min-w-0">{dot(false)}<span className="min-w-0" data-info={b.message}>{b.message || "Togeda Bridge isn't running"}</span></span>;
-  const connect = <Push small primary={!quiet} data-fx="connect" onPress={() => void b.connect()}>Connect to Togeda Bridge</Push>;
+  const connect = <Push small primary={!quiet} data-fx="connect" onPress={() => void b.open()}>Open Togeda Bridge</Push>;
   if (stacked) {
     return (
       <span className="flex flex-col items-start gap-2 text-[12px] text-text2">
