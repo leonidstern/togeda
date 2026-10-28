@@ -159,8 +159,11 @@ export function useTypingFocus<T extends HTMLElement>() {
       if (el && document.activeElement !== el) el.focus();
       if (++n < 4) raf = requestAnimationFrame(hold);
     };
+    // A key pressed in the field is the user's: from then on focus goes where the keys take it (Down into a list).
+    const typed = () => { if (document.activeElement === ref.current) cancelAnimationFrame(raf); };
+    addEventListener("keydown", typed, true);
     hold();
-    return () => cancelAnimationFrame(raf);
+    return () => { cancelAnimationFrame(raf); removeEventListener("keydown", typed, true); };
   }, []);
   const early = () => performance.now() - born.current < 300;
   return { ref, early };
