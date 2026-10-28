@@ -5,7 +5,7 @@
 //
 //   node docs/site/build.mjs [out]      # default out: docs/site/dist
 //
-// Pages: README.md -> /docs/, 03-arrangement.md -> /docs/arrangement.
+// Pages: README.md -> /docs/, 05-arrangement.md -> /docs/arrangement.
 // `/` sends people to /docs/ until togeda.app has a home page of its own.
 import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
@@ -39,7 +39,11 @@ function inline(s) {
     return `<a href="${href}"${ext}>${text}</a>`;
   });
   s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
-  s = s.replace(/https?:\/\/[^\s<]+(?![^<]*<\/a>)(?![^<]*">)/g, (u) => (u.endsWith(".") ? `<a href="${u.slice(0, -1)}">${u.slice(0, -1)}</a>.` : `<a href="${u}">${u}</a>`));
+  s = s.replace(/https?:\/\/[^\s<]+(?![^<]*<\/a>)(?![^<]*">)/g, (u) => {
+    const tail = u.match(/[.,;:)]+$/)?.[0] ?? ""; // sentence punctuation after a bare URL is not part of it
+    u = u.slice(0, u.length - tail.length);
+    return `<a href="${u}">${u}</a>${tail}`;
+  });
   return s.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${esc(code[+i])}</code>`);
 }
 
@@ -95,33 +99,39 @@ rmSync(out, { recursive: true, force: true });
 mkdirSync(docs, { recursive: true });
 cpSync(join(guide, "images"), join(docs, "images"), { recursive: true });
 cpSync(join(here, "style.css"), join(docs, "style.css"));
-pages.forEach((p, n) => {
-  const prev = pages[n - 1], next = pages[n + 1];
-  const pager = `<nav class="pager">${prev ? `<a href="${prev.slug}">‹ ${esc(prev.file === "README.md" ? "Overview" : prev.title)}</a>` : "<span></span>"}${next ? `<a href="${next.slug}">${esc(next.title)} ›</a>` : ""}</nav>`;
-  const doc = `<!doctype html>
+// One page of the site. Every page sits under <base href="/docs/">, so the stylesheet and pictures resolve from /docs/.
+const shell = (title, contents, body) => `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${esc(p.file === "README.md" ? "Togeda guide" : `${p.title} · Togeda guide`)}</title>
+<title>${esc(title)}</title>
 <base href="/docs/">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500&display=swap">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header><a class="brand" href="./">Togeda <span>guide</span></a><a class="contents" href="${p.slug}#contents">Contents</a><a class="open" href="https://studio.togeda.app">Open Togeda</a></header>
-<div class="wrap">
+<header><a class="brand" href="./">Togeda <span>guide</span></a>${contents ? `<a class="contents" href="${contents}#contents">Contents</a>` : ""}<a class="open" href="https://studio.togeda.app">Open Togeda</a></header>
+${body}
+<footer><span>Togeda</span><a href="./">User guide</a><a href="/privacy">Privacy Policy</a></footer>
+</body>
+</html>
+`;
+pages.forEach((p, n) => {
+  const prev = pages[n - 1], next = pages[n + 1];
+  const pager = `<nav class="pager">${prev ? `<a href="${prev.slug}">‹ ${esc(prev.file === "README.md" ? "Overview" : prev.title)}</a>` : "<span></span>"}${next ? `<a href="${next.slug}">${esc(next.title)} ›</a>` : ""}</nav>`;
+  const body = `<div class="wrap">
 <nav class="toc" id="contents" aria-label="Guide"><h2>Contents</h2>${nav(p)}</nav>
 <main>
 ${p.body}
 ${pager}
 </main>
-</div>
-</body>
-</html>
-`;
-  writeFileSync(join(docs, p.file === "README.md" ? "index.html" : `${p.slug}.html`), doc);
+</div>`;
+  writeFileSync(join(docs, p.file === "README.md" ? "index.html" : `${p.slug}.html`), shell(p.file === "README.md" ? "Togeda guide" : `${p.title} · Togeda guide`, p.slug, body));
 });
+// The privacy policy (docs/site/privacy.md) at togeda.app/privacy.
+const privacy = render(readFileSync(join(here, "privacy.md"), "utf8"));
+writeFileSync(join(out, "privacy.html"), shell(`${privacy.title} · Togeda`, "", `<div class="wrap"><main class="solo">\n${privacy.body}\n</main></div>`));
 writeFileSync(join(out, "_redirects"), "/ /docs/ 302\n");
-console.log(`${pages.length} pages in ${docs}`);
+console.log(`${pages.length} pages in ${docs}, privacy policy in ${out}`);
