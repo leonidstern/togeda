@@ -93,7 +93,7 @@ export function createPluginPanel(h: PanelHost) {
           <button class="push small primary" data-fx="pair">Pair</button>${b.message ? `<span class="fx-msg">${esc(b.message)}</span>` : ""}`;
       default:
         return `<span class="fx-dot"></span><span>${esc(b.message || "Togeda Bridge runs your Audio Unit plug-ins on this Mac, so they play in Togeda.")}</span>
-          <span class="flex"></span><button class="push small primary" data-fx="connect">Connect to Togeda Bridge</button>`;
+          <span class="flex"></span><button class="push small primary" data-fx="connect">Open Togeda Bridge</button>`;
     }
   }
 
@@ -207,7 +207,7 @@ export function createPluginPanel(h: PanelHost) {
     if (slotRow && !btn) { ui.slot = slotRow.dataset.fxSlot!; return true; }
     if (!btn) return false;
     const d = btn.dataset;
-    if (d.fx === "connect") { void b.connect(); return true; }
+    if (d.fx === "connect") { void b.open(); return true; }
     if (d.fx === "disconnect") { b.disconnect(); return true; }
     if (d.fx === "rescan") { b.rescan(); return true; }
     if (d.fx === "pair") {
@@ -217,7 +217,7 @@ export function createPluginPanel(h: PanelHost) {
     }
     if (d.fx === "add") {
       ui.adding = !ui.adding;
-      if (ui.adding && b.state !== "ready") h.toast("Connect to Togeda Bridge to see your plug-ins.");
+      if (ui.adding && b.state !== "ready") h.toast("Open Togeda Bridge to see your plug-ins.");
       setTimeout(() => document.querySelector<HTMLInputElement>("#fx-search")?.focus());
       return true;
     }

@@ -375,6 +375,22 @@ fs::path dataDir() {
 
 }  // namespace
 
+// The page's "Open Togeda Bridge" button opens togeda-bridge://open
+// (web/src/arrange/bridge/client.ts). Registered for this user at every
+// start, so it follows the .exe when it moves.
+void registerLink() {
+    std::wstring exe(MAX_PATH, L'\0');
+    exe.resize(GetModuleFileNameW(nullptr, exe.data(), DWORD(exe.size())));
+    const std::wstring key = L"Software\\Classes\\togeda-bridge";
+    const std::wstring name = L"URL:Togeda Bridge", command = L"\"" + exe + L"\" \"%1\"";
+    const auto set = [](const std::wstring& k, const wchar_t* value, const std::wstring& data) {
+        RegSetKeyValueW(HKEY_CURRENT_USER, k.c_str(), value, REG_SZ, data.c_str(), DWORD((data.size() + 1) * sizeof(wchar_t)));
+    };
+    set(key, nullptr, name);
+    set(key, L"URL Protocol", L"");
+    set(key + L"\\shell\\open\\command", nullptr, command);
+}
+
 int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show) {
     // UTF-8 arguments, for the scan helper (Scan.h), which runs first.
     int argc = 0;
@@ -395,7 +411,10 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show) {
         const DWORD w = WaitForSingleObject(single, 20000);
         return w == WAIT_OBJECT_0 || w == WAIT_ABANDONED;
     };
+    // Opened by the page's link: the page only needs Bridge running, not in front.
+    const bool fromLink = std::any_of(args.begin(), args.end(), [](const std::string& a) { return a.rfind("togeda-bridge:", 0) == 0; });
     if (GetLastError() == ERROR_ALREADY_EXISTS && !(updated && oldQuit())) {
+        if (fromLink) return 0;
         if (HWND other = FindWindowW(kClass, nullptr)) {
             ShowWindow(other, SW_RESTORE);
             SetForegroundWindow(other);
@@ -442,11 +461,12 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show) {
     buildCopy();
     buildFormats();
     gBridge->start();
+    if (!std::getenv("DAW_BRIDGE_SNAPSHOT")) registerLink();
     if (Updater::enabled() && !std::getenv("DAW_BRIDGE_SNAPSHOT")) gUpdater = std::make_unique<Updater>();
     refresh();
     SetTimer(gWindow, kRefreshTimer, 1000, nullptr);
     if (std::getenv("DAW_BRIDGE_SNAPSHOT")) SetTimer(gWindow, kSnapshotTimer, 2000, nullptr);
-    ShowWindow(gWindow, show == SW_HIDE ? SW_SHOWNORMAL : show);
+    ShowWindow(gWindow, fromLink ? SW_SHOWMINNOACTIVE : show == SW_HIDE ? SW_SHOWNORMAL : show);
 
     ACCEL keys[] = {{FCONTROL | FVIRTKEY, 'N', kNewCode}, {FCONTROL | FVIRTKEY, 'R', kRescan},
                     {FCONTROL | FVIRTKEY, 'Q', kQuit}};

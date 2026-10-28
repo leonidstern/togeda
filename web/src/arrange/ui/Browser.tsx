@@ -270,7 +270,7 @@ export function Browser() {
   };
 
   // ----- right-click menus -----
-  const connectBridge: MenuEntry = { id: "b-bridge", label: "Connect to Togeda Bridge", disabled: bridge.state === "connecting" || bridge.state === "pairing", run: () => void bridge.connect() };
+  const connectBridge: MenuEntry = { id: "b-bridge", label: "Open Togeda Bridge", disabled: bridge.state === "connecting" || bridge.state === "pairing", run: () => void bridge.open() };
   const sectionMenu = (s: Section): MenuEntry[] => {
     const own: MenuEntry[] =
       s === "projects" ? [
