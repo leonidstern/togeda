@@ -50,17 +50,24 @@ const NAMES: Record<string, string> = {
   Return: isMac ? "↩" : "Enter", Escape: "Esc", Space: "Space", NumEnter: "Keypad Enter", NumAdd: "Keypad +", NumSub: "Keypad −", NumDiv: "Keypad /",
   PageUp: "Page Up", PageDown: "Page Down",
 };
+// The Keyboard Shortcuts sheet spells out punctuation, which is easy to miss
+// on its own ("Back One Bar  ,"); with a modifier only the apostrophe ("⌥'").
+const WORDS: Record<string, string> = {
+  ",": "Comma", ".": "Period", "/": "Slash", "'": "Apostrophe", ";": "Semicolon", "=": "Equals", "-": "Minus",
+  "[": "Left Bracket", "]": "Right Bracket", "\\": "Backslash", "`": "Backtick",
+};
 
 /** The modifier's name in prose: "Option-drag" on a Mac, "Alt-drag" elsewhere. */
 export const ALT = isMac ? "Option" : "Alt";
 /** How to open a context menu, in prose. */
 export const RIGHT_CLICK = isMac ? "Control-click" : "right-click";
 
-/** How a combo is shown in menus and the shortcut sheet: ⌘⇧E on a Mac, Ctrl+Shift+E elsewhere. */
-export function keyLabel(combo: string): string {
+/** How a combo is shown in menus and the shortcut sheet: ⌘⇧E on a Mac, Ctrl+Shift+E elsewhere.
+ *  words spells out punctuation, for the sheet. */
+export function keyLabel(combo: string, words = false): string {
   const parts = combo.split("+");
   const key = parts.pop() || "+";
-  const name = NAMES[key] ?? (/^Num[0-9]$/.test(key) ? `Keypad ${key[3]}` : key);
+  const name = (words && (!parts.length || key === "'") && WORDS[key]) || (NAMES[key] ?? (/^Num[0-9]$/.test(key) ? `Keypad ${key[3]}` : key));
   if (isMac) return `${parts.includes("Ctl") ? "⌃" : ""}${parts.includes("Alt") ? "⌥" : ""}${parts.includes("Shift") ? "⇧" : ""}${parts.includes("Mod") ? "⌘" : ""}${name}`;
   // Windows order: Ctrl, Alt, Shift, then the key.
   return [parts.includes("Mod") && "Ctrl", parts.includes("Alt") && "Alt", parts.includes("Shift") && "Shift", name].filter(Boolean).join("+");
