@@ -251,7 +251,7 @@ elseif(WIN32)
   target_link_libraries(daw-bridge-headless PRIVATE ${WIN_LIBS})
 
   add_executable(TogedaBridge WIN32 src/win/App.cpp src/win/Updater.cpp src/win/MidiWin.cpp ${WIN_SOURCES})
-  target_link_libraries(TogedaBridge PRIVATE daw_bridge_core ${WIN_LIBS} winhttp winmm)
+  target_link_libraries(TogedaBridge PRIVATE daw_bridge_core ${WIN_LIBS} winhttp winmm dwmapi)
   set_target_properties(TogedaBridge PROPERTIES OUTPUT_NAME "Togeda Bridge")
   if(MSVC)  # the manifest comes from TogedaBridge.rc
     target_link_options(daw-bridge-headless PRIVATE /MANIFEST:NO)

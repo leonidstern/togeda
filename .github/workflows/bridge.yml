@@ -90,15 +90,16 @@ jobs:
           DAW_BRIDGE_CLAP_PATH: ${{ github.workspace }}\build\test-clap\Release
       - name: Scheduling bench, old priority vs real-time threads (8 tracks × 2 plug-ins, every core busy)
         run: node bridge/tests/bridge-bench.mjs build/Release/daw-bridge-headless.exe
-      - name: Window screenshots (waiting, connected)
+      - name: Window screenshots (every state, the tray flyout, Settings)
         run: |
           mkdir -p shots
-          for state in waiting connected; do
+          states="waiting tab ending paused connected browsers another scanning skipped empty error update menu-connected menu-waiting settings"
+          for state in $states; do
             DAW_BRIDGE_SNAPSHOT_STATE=$state DAW_BRIDGE_SNAPSHOT="$(cygpath -w "$PWD/shots/bridge-$state-windows.bmp")" \
               timeout 60 "build/Release/Togeda Bridge.exe"
           done
           ls -l shots
-          test "$(ls shots/*.bmp | wc -l)" -eq 2
+          test "$(ls shots/*.bmp | wc -l)" -eq $(echo $states | wc -w)
       - uses: actions/upload-artifact@v4
         with:
           name: Togeda-Bridge-windows-screens
@@ -134,15 +135,18 @@ jobs:
           DAW_BRIDGE_CLAP_PATH: ${{ github.workspace }}/build/test-clap
       - name: Scheduling bench, old priority vs real-time threads (8 tracks × 2 plug-ins, every core busy)
         run: node bridge/tests/bridge-bench.mjs build/daw-bridge-headless
-      - name: Window screenshots (light, dark; waiting, connected)
+      - name: Window screenshots (every state, the menu-bar panel, Settings; one light)
         run: |
           mkdir -p shots
-          for look in light dark; do for state in waiting connected; do
-            DAW_BRIDGE_APPEARANCE=$look DAW_BRIDGE_SNAPSHOT_STATE=$state DAW_BRIDGE_SNAPSHOT="$PWD/shots/bridge-$state-$look.png" \
+          states="waiting tab ending paused connected browsers another scanning skipped empty error update menu-connected menu-waiting settings"
+          shoot() {
+            DAW_BRIDGE_APPEARANCE=$2 DAW_BRIDGE_SNAPSHOT_STATE=$1 DAW_BRIDGE_SNAPSHOT="$PWD/shots/bridge-$1-$2.png" \
               perl -e 'alarm 60; exec { $ARGV[0] } @ARGV or die "exec: $!"' "build/Togeda Bridge.app/Contents/MacOS/Togeda Bridge"
-          done; done
+          }
+          for state in $states; do shoot $state dark; done
+          shoot connected light
           ls -l shots
-          test "$(ls shots/*.png | wc -l)" -eq 4
+          test "$(ls shots/*.png | wc -l)" -eq $(( $(echo $states | wc -w) + 1 ))
       - uses: actions/upload-artifact@v4
         with:
           name: DAW-Bridge-screens

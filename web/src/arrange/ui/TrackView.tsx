@@ -2,7 +2,7 @@
 // as cards, signal flowing left to right, as Live's device view. Name, colour,
 // volume, pan, sends and mute live in the track header, its right-click menu
 // and the Mixer (Leo 16:41: no settings column here). Togeda Bridge runs the
-// plug-ins; without it, or without a plug-in on this Mac, a card is read-only
+// plug-ins; without it, or without a plug-in on this computer, a card is read-only
 // and says the track plays without it (rendered copies for collaborators come
 // later: bridge/conflicts.md).
 
@@ -23,7 +23,7 @@ import { DRAG } from "../browser";
 
 const STATUS: Record<string, string> = {
   loading: "Loading…",
-  missing: "Not installed on this Mac",
+  missing: `Not installed on this ${isMac ? "Mac" : "PC"}`,
   limit: "Too many plug-ins on this track",
 };
 const dot = (on: boolean, warn = false) => <span className={cx("size-[7px] rounded-full flex-none", warn ? "bg-yellow" : on ? "bg-green" : "bg-text3")} />;
