@@ -31,6 +31,8 @@ const GLYPHS = {
   loop: { body: <path d="M3 5V4.5A2.5 2.5 0 0 1 5.5 2H13l-2-1.5M13 7v.5A2.5 2.5 0 0 1 10.5 10H3l2 1.5" />, c: [8, 6], line: true },
   // Toolbar
   sidebar: { body: <><rect x="1" y="1" width="16" height="12" rx="2.5" /><path d="M6.5 1v12M2.8 4h2M2.8 6.5h2" /></>, c: [9, 7], line: true },
+  // Keyboard Shortcuts (toolbar): a keyboard, three keys and a space bar.
+  keyboard: { body: <path d="M1.5 3h13a.5.5 0 0 1 .5.5v8a.5.5 0 0 1-.5.5h-13a.5.5 0 0 1-.5-.5v-8a.5.5 0 0 1 .5-.5zM4 6h1M7.5 6h1M11 6h1M5 9.25h6" />, c: [8, 7.5], line: true },
   // Audio latency (the Audio menu): a gauge, its needle near the fast end.
   gauge: { body: <path d="M2 12a6 6 0 0 1 12 0M8 12l3.25-3.5M3.75 7.75l1 .75M8 6v1.25M12.25 7.75l-1 .75" />, c: [8, 9], line: true },
   // Browser

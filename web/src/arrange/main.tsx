@@ -2366,8 +2366,103 @@ const LOGIC_KEYS: Record<string, string[]> = {
   "export": ["Mod+B"],
   "shortcuts": ["Mod+/", "Alt+K"],
 };
-const SET_KEYS: Record<KeySet, Record<string, string[]>> = { pt: {}, live: LIVE_KEYS, logic: LOGIC_KEYS };
-const SET_TEXT: Record<KeySet, Record<string, string>> = { pt: {}, live: {}, logic: { "go-section": "1 to 9 or Keypad 1 to 9" } };
+// Cubase (Leo 2026-10-28, from Steinberg's default key commands). Its digits
+// pick tools, which Togeda doesn't have, so they stay Go to Section; Mac
+// keyboards have no Insert key, so Add Section is also Shift+M.
+const CUBASE_KEYS: Record<string, string[]> = {
+  "play": ["Space", "NumEnter", "Num0"],
+  "back": [",", "NumSub"],
+  "forward": [".", "NumAdd"],
+  "go-section": ["1", "2", "3", "4", "5", "6", "7", "8", "9", "Shift+1", "Shift+2", "Shift+3", "Shift+4", "Shift+5", "Shift+6", "Shift+7", "Shift+8", "Shift+9"],
+  "add-section": ["Insert", "Shift+M"],
+  "loop": ["P", "NumDiv"],
+  "split": ["Alt+X", "Mod+E"],
+  "duplicate": ["Mod+D", "Mod+K"],
+  "deselect": ["Escape", "Mod+Shift+A"],
+  "crossfade": ["X", "Mod+F"],
+  "fade-in": [],
+  "fade-out": [],
+  "insert-time": ["Mod+Shift+E"],
+  "delete-time": ["Shift+Delete", "Mod+Shift+Delete"],
+  "nudge-left": ["ArrowLeft"],
+  "nudge-right": ["ArrowRight"],
+  "hit-next": ["Alt+N"],
+  "hit-prev": ["Alt+B"],
+  "hit-extend": ["Shift+Alt+N"],
+  "hit-extend-back": ["Shift+Alt+B"],
+  "solo": ["S"],
+  "mute": ["M"],
+  "view": ["F3", "Mod+="],
+  "detail-view": ["Mod+Alt+E", "Alt+D"],
+  "zoom-in": ["H", "="],
+  "zoom-out": ["G", "-"],
+  "zoom-sel": ["Alt+S", "Z"],
+  "zoom-back": [],
+  "fit": ["Shift+F", "W"],
+  "fit-tracks": ["Mod+Alt+ArrowDown"],
+  "snap": ["J"],
+};
+// Studio One (from PreSonus' Studio One Pro 7 key command sheet). Its
+// Browser key, F5, is the browser's reload.
+const S1_KEYS: Record<string, string[]> = {
+  "back": [",", "NumSub"],
+  "forward": [".", "NumAdd"],
+  "loop": ["P", "NumDiv"],
+  "redo": ["Mod+Shift+Z", "Mod+Y"],
+  "split": ["Alt+X"],
+  "duplicate": ["D", "Mod+D"],
+  "heal": ["G", "Mod+J"],
+  "crossfade": ["X", "Mod+F"],
+  "fade-in": [],
+  "fade-out": [],
+  "delete": ["Delete"],
+  "nudge-left": ["ArrowLeft"],
+  "nudge-right": ["ArrowRight"],
+  "solo": ["S"],
+  "mute": ["M", "0"],
+  "new-track": ["T", "Mod+Alt+T"],
+  "view": ["F3", "Mod+="],
+  "detail-view": ["F2", "Alt+D"],
+  "zoom-in": ["E", "="],
+  "zoom-out": ["W", "-"],
+  "zoom-sel": ["Shift+S"],
+  "zoom-back": [],
+  "zoom-toggle": ["Z"],
+  "fit": ["Alt+Z"],
+  "snap": ["N"],
+  "export": ["Mod+E"],
+};
+// REAPER (from REAPER's Quick Start guide). Its Insert Track (Ctrl+T) is the
+// browser's new tab, Record (Ctrl+R) its reload, and on a Mac Cmd+M (Mixer)
+// minimizes the window; Ctrl+Page Up / Down switch tabs on Windows.
+const REAPER_KEYS: Record<string, string[]> = {
+  "play": ["Space", "Return", "Num0"],
+  "start": ["Home", "W"],
+  "loop": ["R", "Mod+Shift+L"],
+  "record": ["F9"],
+  "add-section": ["M", "NumEnter"],
+  "split": ["S", "Mod+E"],
+  "crossfade": ["X", "Mod+F"],
+  "zoom-back": [],
+  "solo": ["Shift+S"],
+  "mute": ["Shift+M", "0"],
+  "hit-prev": ["Shift+Tab", "Alt+ArrowLeft"],
+  "hit-extend": ["Shift+Alt+ArrowRight"],
+  "hit-extend-back": ["Shift+Alt+ArrowLeft"],
+  "view": isMac ? ["Mod+="] : ["Mod+M", "Mod+="],
+  "taller": ["PageUp", "Alt+="],
+  "shorter": ["PageDown", "Alt+-"],
+  "zoom-sel": isMac ? ["Mod+PageUp", "Z"] : ["Z"],
+  "fit": isMac ? ["Mod+PageDown", "Shift+PageDown"] : ["Shift+PageDown"],
+  "export": ["Mod+Alt+R"],
+  "new-return": ["Mod+Shift+Alt+T"],
+  "info-help": [],
+  "shortcuts": ["?", "Mod+/"],
+};
+const SET_KEYS: Record<KeySet, Record<string, string[]>> = { pt: {}, live: LIVE_KEYS, logic: LOGIC_KEYS, cubase: CUBASE_KEYS, s1: S1_KEYS, reaper: REAPER_KEYS };
+const SET_TEXT: Record<KeySet, Record<string, string>> = {
+  pt: {}, live: {}, logic: { "go-section": "1 to 9 or Keypad 1 to 9" }, cubase: { "go-section": "1 to 9 or Shift+1 to 9" }, s1: {}, reaper: {},
+};
 const PT_KEYS = new Map(commands.map((c) => [c.id, c.keys]));
 const PT_TEXT = new Map(commands.map((c) => [c.id, c.keyText]));
 /** Points every command at the set's keys: the keyboard, sheet and menus all read c.keys. */

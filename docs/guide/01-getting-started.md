@@ -41,7 +41,7 @@ Me** and **Trash**.
   Plug-ins and Places. Drag anything from here onto a track.
 - **Arrangement** (middle): tracks and clips on a timeline. Press **Cmd+=** for
   [Session View](06-session-view.md) and the mixer (**Tab** with
-  [Live keys](11-shortcuts.md#pro-tools-live-or-logic-keys), **Option+V** or **X** with Logic keys).
+  [Live keys](11-shortcuts.md#key-sets-pro-tools-live-logic-cubase-studio-one-or-reaper), **Option+V** or **X** with Logic keys).
 - **Detail View** (bottom): **Clip View** for the selected clip (with
   **Clip FX** to render a plug-in onto it, **Option+R**), **Track View**
   for the selected track's plug-ins. **Option+Shift+D** (Live keys: **Shift+Tab**) switches between Clip and Track View,

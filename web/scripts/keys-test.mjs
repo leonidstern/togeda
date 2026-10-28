@@ -1,8 +1,8 @@
 // Keyboard shortcuts (src/arrange/keys.ts and the command list in main.tsx):
 // no two commands share a key on the Mac or on Windows, the Mac's Control key
 // is its own key (Pro Tools' Control+E doesn't split), keypad keys are not
-// the main row's, and the labels read as each platform writes them. All key
-// sets, Pro Tools, Live and Logic, are checked.
+// the main row's, and the labels read as each platform writes them. All six key
+// sets (Pro Tools, Live, Logic, Cubase, Studio One, REAPER) are checked.
 // Usage: node web/scripts/keys-test.mjs
 
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -77,7 +77,7 @@ for (const isMac of [true, false]) {
     else if (line.includes("keys:")) ok(`${os}: the keys of ${id} can be read`, false, line.trim());
   }
   const sets = [["Pro Tools", pt]];
-  for (const [set, name] of [["Live", "LIVE_KEYS"], ["Logic", "LOGIC_KEYS"]]) {
+  for (const [set, name] of [["Live", "LIVE_KEYS"], ["Logic", "LOGIC_KEYS"], ["Cubase", "CUBASE_KEYS"], ["Studio One", "S1_KEYS"], ["REAPER", "REAPER_KEYS"]]) {
     const over = setMap(name, isMac);
     for (const id of over.keys()) if (!pt.has(id)) ok(`${set} set: ${id} is a command`, false);
     sets.push([set, new Map([...pt].map(([id, k]) => [id, over.get(id) ?? k]))]);
@@ -99,7 +99,7 @@ for (const isMac of [true, false]) {
     ok(`${os} ${set}: ${n} keys, no clashes`, n > 60);
     // Keys a web page never gets, or that Windows itself takes.
     const reserved = isMac ? ["Mod+N", "Mod+T", "Mod+W", "Mod+Q", "Mod+H", "Mod+M", "Mod+Space", "Mod+Tab", "Mod+Shift+N", "Mod+Shift+T"]
-      : ["Mod+N", "Mod+T", "Mod+W", "Mod+Tab", "Alt+Tab", "Mod+Shift+N", "Mod+Shift+T", "Alt+F4", "Shift+Alt+Tab", "Alt+Shift+Tab"];
+      : ["Mod+N", "Mod+T", "Mod+W", "Mod+Tab", "Alt+Tab", "Mod+Shift+N", "Mod+Shift+T", "Alt+F4", "Shift+Alt+Tab", "Alt+Shift+Tab", "Mod+PageUp", "Mod+PageDown", "F5", "Mod+R", "Mod+Shift+R"];
     const taken = reserved.filter((k) => owner.has(norm(k)));
     ok(`${os} ${set}: no key the browser or the system keeps`, !taken.length, taken.join(", "));
   }

@@ -140,6 +140,10 @@ export function Toolbar() {
         {people.length > shown && <span className="avatar -ml-1.5 h-6 min-w-6 px-1 rounded-full grid place-items-center text-[11px] font-medium bg-ctl text-white border-2 border-toolbar">+{people.length - shown}</span>}
       </span>
       <AudioMenu caption={n < AUDIO_AT} />
+      {/* The shortcut list and its key set (Pro Tools, Live, Logic...), Leo 2026-10-28. */}
+      <Tip text={`Keyboard Shortcuts and key set (${keyOf(app.commands, "shortcuts")})`}><Tool id="keys-toggle" aria-label="Keyboard Shortcuts" className="!text-text2" onPress={() => act.setShortcuts(true)}>
+        <Icon name="keyboard" size={20} />{n < AUDIO_AT && <span className="lbl text-[12px]">Shortcuts</span>}
+      </Tool></Tip>
       {!folded.has("midi") && <Tip text={`MIDI Map Mode: map your controller's knobs, faders and buttons (${keyLabel("Alt+M")})`}><ToolToggle id="midi-toggle" isSelected={app.midi.mapping} onChange={() => act.midiMap()}>MIDI</ToolToggle></Tip>}
       {!folded.has("fx") && <Tip text={`Track View: the selected track and its plug-ins (${keyOf(app.commands, "detail")})`}><ToolToggle id="fx-toggle" isSelected={st.fx} onChange={act.toggleFx}>Track View</ToolToggle></Tip>}
       {collab && <>

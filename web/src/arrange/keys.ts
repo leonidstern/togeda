@@ -23,7 +23,7 @@ export type Command = {
 const CODES: Record<string, string[]> = {
   Delete: ["Delete", "Backspace"], Return: ["Enter"], Space: ["Space"],
   ",": ["Comma"], ".": ["Period"], "/": ["Slash"], "'": ["Quote"], "=": ["Equal"], "-": ["Minus"], "[": ["BracketLeft"], "]": ["BracketRight"],
-  NumEnter: ["NumpadEnter"], NumAdd: ["NumpadAdd"], NumSub: ["NumpadSubtract"],
+  NumEnter: ["NumpadEnter"], NumAdd: ["NumpadAdd"], NumSub: ["NumpadSubtract"], NumDiv: ["NumpadDivide"],
 };
 
 function code(key: string): string[] {
@@ -47,7 +47,8 @@ export function matches(ev: KeyboardEvent, combo: string): boolean {
 
 const NAMES: Record<string, string> = {
   ArrowLeft: "←", ArrowRight: "→", ArrowUp: "↑", ArrowDown: "↓", Delete: isMac ? "⌫" : "Delete",
-  Return: isMac ? "↩" : "Enter", Escape: "Esc", Space: "Space", NumEnter: "Keypad Enter", NumAdd: "Keypad +", NumSub: "Keypad −",
+  Return: isMac ? "↩" : "Enter", Escape: "Esc", Space: "Space", NumEnter: "Keypad Enter", NumAdd: "Keypad +", NumSub: "Keypad −", NumDiv: "Keypad /",
+  PageUp: "Page Up", PageDown: "Page Down",
 };
 
 /** The modifier's name in prose: "Option-drag" on a Mac, "Alt-drag" elsewhere. */

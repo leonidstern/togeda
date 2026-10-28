@@ -97,7 +97,7 @@ with the song. Comments stay where they were.
 **Tab** moves the playhead to the next hit in the selected track's audio
 (a drum hit, the start of a note or word) or the next clip edge, and
 **Option+Tab** to the one before, as Tab to Transients does in Pro Tools.
-(With [Live keys](11-shortcuts.md#pro-tools-live-or-logic-keys), Tab switches views
+(With [Live keys](11-shortcuts.md#key-sets-pro-tools-live-logic-cubase-studio-one-or-reaper), Tab switches views
 and the Option+arrow keys below go to the hits. With Logic keys,
 **Control+.** and **Control+,** go to the next and previous hit, as in Logic.)
 **Option+→** and **Option+←** do the same (on Windows, **Alt+←** is the one
