@@ -21,9 +21,10 @@ export function AudioMenu() {
   const ms = a.baseMs !== null && a.outputMs !== null ? ` · ${(a.baseMs + a.outputMs).toFixed(1)} ms` : "";
   return (
     <DialogTrigger>
-      <Tip text="Audio: latency, output device and MIDI controllers"><Button id="audio-toggle" aria-label="Audio"
-        className="h-ctl-xs -mx-1 px-1 border-0 rounded-2 bg-transparent text-text2 inline-flex items-center gap-1 whitespace-nowrap hover:bg-white/6 hover:text-text data-pressed:bg-ctl">
-        <Icon name="gauge" /><span id="info-audio" className="lbl">{a.started ? `Latency ${a.mode === "low" ? "Low" : "Safe"}${ms}` : "Audio"}</span>
+      {/* Just the icon, as its neighbours in the info bar (Leo 2026-10-28); pointing at it names it with the latency. */}
+      <Tip text={`Audio: latency${a.started ? ` (${a.mode === "low" ? "Low" : "Safe"}${ms})` : ""}, output device and MIDI controllers`}><Button id="audio-toggle" aria-label="Audio"
+        className="size-ctl-xs p-0 border-0 rounded-2 bg-transparent text-text2 inline-flex items-center justify-center hover:bg-white/6 hover:text-text data-pressed:bg-ctl">
+        <Icon name="gauge" />
       </Button></Tip>
       <Popover placement="top end" offset={6} containerPadding={8}
         className={cx("w-[300px] text-base leading-[1.35]", popPanel)}>

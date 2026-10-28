@@ -47,7 +47,7 @@ Projects**, **Shared with Me** and **Trash**.
   then one strip of icons: **Comments**
   (a speech bubble, with a blue count when there are new ones), **Version
   History** (a clock), **Share** (a person with a plus), **Export** (an arrow
-  out of a tray) and **Import** (an arrow into a tray). Point at any of them
+  out of a page) and **Import** (an arrow into a page). Point at any of them
   and the info bar names it. In a narrow window the icons on the right move
   into a **More** menu.
 - **Browser** (left): Projects, Project Audio, Recordings, My Library,
@@ -62,7 +62,7 @@ Projects**, **Shared with Me** and **Trash**.
   to resize it.
 - **Info bar** (bottom edge): what the thing under the pointer does, and
   whether your changes are saved. Press **?** to hide or show it.
-  On its right: **Audio** (the gauge and your latency) opens the Audio menu,
+  On its right: **Audio** (the gauge) opens the Audio menu,
   the socket icon turns **MIDI Map Mode** on and off (**Option+M**), the bug
   button sends us feedback (see below), the keyboard button opens
   **Keyboard Shortcuts** (**⌘/**), and the last icon switches between the
@@ -102,7 +102,7 @@ after the reload.
 ## Add audio
 
 - Drag audio files (WAV, AIFF, FLAC, MP3, OGG, M4A) from the desktop onto a
-  track or onto empty space, or use **Import** (the arrow into a tray) in the toolbar.
+  track or onto empty space, or use **Import** (the arrow into a page) in the toolbar.
 - Drag from the browser on the left: files already in the project, **My
   Library** (audio from all your projects, with no second upload), or
   **Places** (folders on your computer).

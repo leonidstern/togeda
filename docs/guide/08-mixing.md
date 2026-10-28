@@ -244,7 +244,7 @@ plays dry.
 
 ## Audio settings
 
-**Audio** in the info bar (the gauge, with your latency next to it) opens the Audio menu: output latency
+**Audio** in the info bar (the gauge; point at it to see your latency) opens the Audio menu: output latency
 (**Low** or **Safe**), dropouts and your device's sample rate. Togeda moves to
 Safe by itself if Low drops out 3 times in 10 seconds while playing, and the
 Audio menu then says when it did. Dropouts while nothing plays don't count,
