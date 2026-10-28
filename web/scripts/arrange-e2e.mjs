@@ -128,7 +128,7 @@ const sa = await scene(A);
 const bass = sa.clips.find((c) => c.name === "Bass" && c.editable);
 const row = sa.rows[bass.row];
 const x = canvasBox.x + (bass.s - view.scroll) * view.ppt + 40;
-const y = canvasBox.y + view.ruler + row.y - view.scrollY + row.h / 2;
+const y = canvasBox.y + view.ruler + row.y - view.scrollY + 3 + 7; // the clip's name bar moves it (Live)
 await A.page.mouse.move(x, y);
 await A.page.mouse.down();
 await A.page.mouse.move(x + view.bar * view.ppt * 0.5, y, { steps: 6 });

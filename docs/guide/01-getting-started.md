@@ -26,9 +26,8 @@ studio.togeda.app opens the project you had open last.
 
 ## Your projects
 
-Choose **‹ Projects** above the project name, or the **Projects** section at
-the top of the browser on the left. It lists **My Projects**, **Shared with
-Me** and **Trash**.
+Choose **Projects** at the top of the browser on the left. It lists **My
+Projects**, **Shared with Me** and **Trash**.
 
 ![The Projects section](images/projects.png)
 
@@ -42,9 +41,9 @@ Me** and **Trash**.
 
 ## The project window
 
-- **Toolbar** (top): **‹ Projects** for your other projects; transport,
-  tempo, time signature, loop and Snap; who else is here; **Audio**; **Track
-  View** (the selected track's plug-ins), **Comments**, **History**,
+- **Toolbar** (top): the project name; transport, tempo, time signature,
+  loop and Snap; who else is here; **Audio**; **Track View** (the selected
+  track's plug-ins), **Comments**, **History**,
   **Share**, **Export…** and **Import…**. In a narrow window the buttons on
   the right move into a **More** menu.
 - **Browser** (left): Projects, Project Audio, Recordings, My Library,

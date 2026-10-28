@@ -329,7 +329,6 @@ const ctx: Ctx = {
     warpSet: setWarpParts,
     setSig(n, d) { if (canEdit() && (n !== model.sig()[0] || d !== model.sig()[1])) model.setSig(n, d); else ui.bump(); },
     toggleSidebar() { st.sidebar = !st.sidebar; ui.bump(); },
-    showProjects() { st.sidebar = true; ui.bump(); dispatchEvent(new Event("daw:show-projects")); },
     async renameProject(name: string) {
       const n = name.trim(), info = collab?.info;
       if (!n || !info || n === info.name) return;
@@ -346,6 +345,7 @@ const ctx: Ctx = {
     setView,
     setDetail(view) { st.fx = view === "track"; st.process = view === "process"; showDetail(true); }, // "process": Clip View, picker open
     locate: (tick) => locate(tick),
+    selectRange(r) { st.range = r && r.e > r.s ? r : null; if (st.range) { st.selection = rangeClips(st.range).map((c) => c.id); st.fxSel = []; } sync.setPresence({ sel: st.selection }); invalidate(); },
     toggleFx() { st.fx = !st.fx; st.process = false; showDetail(true); },
     exportDialog,
     importFiles(files) { void importAt(files, null, 0); },
@@ -1257,7 +1257,7 @@ canvasEl.addEventListener("pointerdown", (ev) => {
   sync.setPresence({ sel: st.selection });
   invalidate();
   if (h.part === "select") {
-    // The top half of a clip selects time, as Pro Tools' Smart Tool; the bottom half moves the clip.
+    // Below the title bar a clip selects time, as in Live; the title bar moves it.
     drag = { kind: "range", tick0: h.tick, row0: h.row!, x0: x, y0: y, moved: false, free: ev.shiftKey, onClip: true };
     canvasEl.setPointerCapture(ev.pointerId);
     dragStarted(cancelDrag);
@@ -1629,7 +1629,7 @@ canvasEl.addEventListener("dblclick", (ev) => {
   if (h.area === "play" && st.loop.e > st.loop.s && h.tick >= st.loop.s && h.tick <= st.loop.e) { toggleLoop(); return; }
   if (h.area === "lane" && h.row !== null && rows[h.row]?.kind === "auto") { autoEdit.dblclick(h.row, x, y); return; }
   // A clip (not a take): its Clip View, even with Track View showing or the Detail View hidden.
-  if (h.area === "lane" && h.clip && h.part === "body" && !(h.row !== null && rows[h.row]?.kind === "lane")) {
+  if (h.area === "lane" && h.clip && (h.part === "body" || h.part === "select") && !(h.row !== null && rows[h.row]?.kind === "lane")) {
     st.fx = false; st.process = false; st.detailHidden = false;
     invalidate();
     return;

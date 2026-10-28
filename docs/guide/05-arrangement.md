@@ -2,7 +2,7 @@
 
 Arrangement View is the timeline of the song: tracks top to bottom, time left
 to right. Editing follows the conventions engineers already know from Pro
-Tools: Smart Tool clip halves, Separate, Heal, Batch Fades, Tab to Transients
+Tools: the Selector, Separate, Heal, Batch Fades, Tab to Transients
 and clip gain. Zoom goes down to single samples.
 
 ![Arrangement View](images/arrangement.png)
@@ -30,13 +30,13 @@ drag them up or down, turn the scroll wheel over them, or click to type.
 
 ## Clips
 
-A clip has two halves, as with the Pro Tools Smart Tool:
+A clip has two zones, as in Live:
 
-- **Move**: drag the **bottom half** of a clip, or its name bar at the top.
+- **Move**: drag a clip by its **name bar** at the top.
   Hold **Option** to copy it, **Shift** to drag without snapping. The arrow keys move the selected clips
   by one grid step.
-- **Select time**: drag in the **top half** of a clip (below its name bar), or
-  on empty space. See [Selecting a range](#selecting-a-range) below.
+- **Select time**: drag anywhere in a clip below its name bar, or on empty
+  space. See [Selecting a range](#selecting-a-range) below.
 - **Trim**: drag a clip's left or right edge.
 - **Select several clips**: **Shift**-click or **Cmd**-click them.
 - **Split**: **Cmd+E** at the playhead, or right-click and choose **Split
@@ -57,11 +57,16 @@ click it to rename the clip. Below it:
 - The warp settings ([Warping](07-warping.md)) and **Clip FX**
   ([Render a plug-in onto a clip](08-mixing.md#render-a-plug-in-onto-a-clip)).
 
+On the clip's waveform, drag to select time on the clip, as in Live; the
+range is the same as in the arrangement, so **Delete**, **Cmd+E**, **Cmd+X**
+and **Cmd+C** act on it. A click on the bar numbers above it moves the
+playhead.
+
 ![Clip View](images/clip-view.png)
 
 ## Selecting a range
 
-Drag across time in the top half of a clip, or on empty space, and up or down
+Drag across time in a clip below its name bar, or on empty space, and up or down
 over the tracks you want. The time is lit on each of those tracks. Hold
 **Shift** while dragging to turn off snapping. **Esc** clears the range.
 

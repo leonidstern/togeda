@@ -8,8 +8,11 @@
 // (Live's): double-click the waveform to add one (it snaps to a nearby
 // transient, drawn as a small grey tick), drag one to move it, double-click
 // it to delete it; you hear the change when you let go (pre-rendered, see
-// ../warp.ts). A click elsewhere moves the playhead. Drawn on a 2D canvas, redrawn when
-// the clip, the playhead or someone's cursor moves.
+// ../warp.ts). As in Live, dragging across the waveform selects time on the
+// clip (the arrangement's range, so Delete, Split, Cut and Copy act on it),
+// and only the bar numbers move the playhead (Leo 2026-10-28, "clip edit why
+// its now just jumping on timeline instead of selecting it"). Drawn on a 2D
+// canvas, redrawn when the clip, the range, the playhead or someone's cursor moves.
 
 import { useEffect, useRef, useState } from "react";
 import { dark } from "../canvas";
@@ -26,7 +29,7 @@ const GAIN_MIN = -36, GAIN_MAX = 12; // the dashed line's range; the field takes
 const font = "10px -apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, sans-serif";
 
 type Draft = { span?: Span; fades?: Fades; gainDb?: number; wm?: WarpMarker[]; gp?: GainPt[] };
-type Grab = "fade-in" | "fade-out" | "curve-in" | "curve-out" | "start" | "end" | "gain" | "gain-pt" | "marker";
+type Grab = "fade-in" | "fade-out" | "curve-in" | "curve-out" | "start" | "end" | "gain" | "gain-pt" | "marker" | "range";
 const WARP = "#ffd60a";
 
 /** Where a fade's diamond sits: halfway along it, on its curve (a fade out mirrors its fade in). */
@@ -286,6 +289,15 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
     g.font = font;
     g.textBaseline = "middle";
 
+    // My range on this clip's track, lit as in the arrangement.
+    const rg = app.st.range;
+    if (rg && rg.tracks.includes(clip.span.t) && rg.e > v0 && rg.s < v1) {
+      const a = Math.round(x(Math.max(rg.s, v0))), b = Math.round(x(Math.min(rg.e, v1)));
+      g.fillStyle = "rgba(255,255,255,0.16)";
+      g.fillRect(a, RULER, b - a, h - RULER);
+      g.fillStyle = "rgba(255,255,255,0.7)";
+      g.fillRect(a, RULER, 1, h - RULER); g.fillRect(b - 1, RULER, 1, h - RULER);
+    }
     // My playhead, and collaborators' cursors on this track.
     const ph = app.playhead();
     if (ph >= v0 && ph <= v1) { g.fillStyle = "#fff"; g.fillRect(Math.round(x(ph)), RULER, 1, h - RULER); }
@@ -310,7 +322,7 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
   useEffect(() => {
     let raf = 0, last = "";
     const loop = () => {
-      const key = `${app.playhead()}|${JSON.stringify(app.others().map(([, p]) => p.cursor))}|${box.current?.clientWidth}x${box.current?.clientHeight}`;
+      const key = `${app.playhead()}|${JSON.stringify(app.st.range)}|${JSON.stringify(app.others().map(([, p]) => p.cursor))}|${box.current?.clientWidth}x${box.current?.clientHeight}`;
       if (key !== last) { last = key; draw(); }
       raf = requestAnimationFrame(loop);
     };
@@ -436,7 +448,12 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
       pt: k === "gain-pt" ? gainPtAt(px, py) : -1, x0: px } : null;
     if (k) dragStarted(() => { grab.current = null; setDraft({}); }); // Esc: as before the drag
     (ev.target as HTMLElement).setPointerCapture(ev.pointerId);
-    if (!k) app.act.locate(app.snap(geom().tick(ev.clientX - r.left), ev.shiftKey));
+    // The bar numbers move the playhead; the waveform selects time on the clip.
+    if (!k && py < RULER) app.act.locate(app.snap(geom().tick(px), ev.shiftKey));
+    else if (!k) {
+      grab.current = { kind: "range", moved: false, y0: py, b0: 0, marker: -1, pt: -1, x0: px };
+      dragStarted(() => { grab.current = null; app.act.selectRange(null); });
+    }
   }
 
   function onMove(ev: React.PointerEvent) {
@@ -445,8 +462,18 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
     const gb = grab.current;
     if (!gb) {
       const k = editable ? hitTest(px, py) : null;
-      cv.current!.style.cursor = k ? cursorFor(k) : "default";
+      cv.current!.style.cursor = k ? cursorFor(k) : py >= RULER ? "text" : "default";
       info.dom(gainWords(k, px, py));
+      return;
+    }
+    if (gb.kind === "range") {
+      if (!gb.moved && Math.abs(px - gb.x0) < 4) return;
+      gb.moved = true;
+      // Snapped, and only over the clip: the selection stays on this one clip.
+      const { tick } = geom(), a = tick(gb.x0), b = tick(px);
+      const rs = clamp(app.snap(Math.min(a, b), ev.shiftKey), s, e), re = clamp(app.snap(Math.max(a, b), ev.shiftKey), s, e);
+      app.act.selectRange(re > rs ? { s: rs, e: re, tracks: [clip.span.t] } : null);
+      info.drag(re > rs ? "Selecting time on the clip" : "");
       return;
     }
     gb.moved = true;
@@ -498,6 +525,7 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
     const gb = grab.current;
     grab.current = null;
     if (gb) { dragEnded(); info.drag(""); }
+    if (gb?.kind === "range") { if (!gb.moved) app.act.selectRange(null); return; }
     if (gb?.kind === "gain" && !gb.moved && editable) { addGainPt(gb.x0); setDraft({}); return; }
     if (!gb?.moved || !editable) { setDraft({}); return; }
     if (draft.gp) { model.setClip(clip.id, { gp: tidyGainPts(draft.gp) }); return; }

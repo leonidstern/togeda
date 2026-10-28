@@ -207,7 +207,9 @@ export type Ctx = {
     /** Detail View: the selected clip, the selected track (Alt+Shift+D), or Process for the clip (Alt+R). */
     setDetail(view: "clip" | "track" | "process"): void;
     locate(tick: number): void;
-    importFiles(files: File[]): void; addTrack(): void; loadDemo(): void; showProjects(): void;
+    /** A range of time (Pro Tools' Selector), with the clips it touches selected; null clears it. */
+    selectRange(range: { s: number; e: number; tracks: string[] } | null): void;
+    importFiles(files: File[]): void; addTrack(): void; loadDemo(): void;
     /** The project's name, for everyone (owners and editors). */
     renameProject(name: string): Promise<void>;
     fold(track: string): void; mute(track: string): void; solo(track: string): void; arm(track: string): void;
