@@ -2,7 +2,7 @@
 // 19:04). Rows come from the canvas scene, so headers and lanes line up; the
 // frame loop scrolls #header-rows. The browser panel is ./Browser.tsx.
 
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button, ToggleButton } from "react-aria-components";
 import { useSignal } from "../../ui/store";
 import { cx, lbl, nameBreaks, Select } from "../../ui/kit";
@@ -299,19 +299,17 @@ function TrackRow({ r, t, grab, dragging }: { r: Row; t: Track; grab: Grab; drag
       data-info="Audio To would make a feedback loop, so this track plays to the Main track.">Loop: plays to Main</TailLine>] : []),
     ...(RECORDING && fromName ? [<TailLine key="from" data-from-tag={t.id} data-info={`Records from ${fromName}`}>← {fromName}</TailLine>] : []),
   ];
-  // The header in a dark shade of the track color, lighter when selected (Leo 2026-10-28, "tint"); no color strip.
   return (
-    <div className={cx(th, "border-line select-none", t.mute && "muted", dragging && "opacity-50",
-      st.selectedTrack === t.id ? "selected bg-[color-mix(in_srgb,var(--tc)_42%,var(--color-panel))]"
-        : "bg-[color-mix(in_srgb,var(--tc)_26%,var(--color-panel))] hover:bg-[color-mix(in_srgb,var(--tc)_32%,var(--color-panel))]",
+    <div className={cx(th, "border-line select-none", t.mute && "muted", dragging && "opacity-50", st.selectedTrack === t.id ? "selected bg-seg" : "bg-panel hover:bg-[color-mix(in_srgb,var(--color-panel),white_3%)]",
       over && "shadow-[inset_0_0_0_1px_var(--color-accent)]")}
-      data-track={t.id} style={{ top: r.y, height: r.h, "--tc": col.color } as CSSProperties}
+      data-track={t.id} style={{ top: r.y, height: r.h }}
       onClick={(e) => { if (!(e.target as HTMLElement).closest("button, input, [role=slider], [data-height-grip], [data-insert]")) act.selectTrack(t.id); }}
       onPointerDown={(e) => { if (!(e.target as HTMLElement).closest("[data-insert]")) grab.down(e, t); }}
       onContextMenu={(e) => { if ((e.target as HTMLElement).closest("input")) return; e.preventDefault(); act.trackMenu(t.id, e.clientX, e.clientY); }}
       onDragOver={(e) => { if (canEdit() && e.dataTransfer.types.some((x) => x === "Files" || x.startsWith("application/x-daw-"))) { e.preventDefault(); setOver(true); } }}
       onDragLeave={() => setOver(false)}
       onDrop={(e) => { setOver(false); if (app.browse.drop(e.dataTransfer, t.id, null)) e.preventDefault(); }}>
+      <div className={strip} style={{ background: app.trackColor(t) }} />
       {/* Left: the name line, then the inserts one per line (Leo 2026-10-28, Pro Tools' Edit window inserts). */}
       <div className="body flex-1 min-w-0 pl-2 pr-1 pt-1 pb-0.5 flex flex-col gap-0.5 overflow-hidden">
         <div ref={nameRef} className="min-h-[18px] flex-none flex items-center gap-1 min-w-0">
