@@ -1,10 +1,72 @@
-// A plug-in window to the front, over Safari or Chrome too: on macOS 14 and
-// later an app asking to be active while another one is may be refused
-// (cooperative activation), so the window is also ordered front regardless.
+// Plug-in windows: where they open, whether they float, and bringing one to
+// the front over Safari or Chrome. On macOS 14 and later an app asking to be
+// active while another one is may be refused (cooperative activation), so the
+// window is also ordered front regardless.
 #pragma once
 #import <AppKit/AppKit.h>
 
+#include <atomic>
+#include <string>
+
 namespace bridge {
+
+// Settings > Keep plug-in windows in front (Bridge::pluginWindowsInFront),
+// set by the app. On: plug-in windows float above the browser, as plug-in
+// windows float above the arrangement in Live.
+inline std::atomic<bool> gPluginWindowsInFront{true};
+inline NSString* const kPluginWindowId = @"togeda.plugin";
+
+inline void levelPluginWindow(NSWindow* window) {
+    window.level = gPluginWindowsInFront ? NSFloatingWindowLevel : NSNormalWindowLevel;
+}
+
+// Before a plug-in window is first shown: it opens where it was last time
+// (by title, "Bass · Pro-Q 3"), otherwise on the screen with the pointer,
+// a little below and right of the plug-in windows already open.
+inline void placePluginWindow(NSWindow* window, const std::string& title) {
+    window.identifier = kPluginWindowId;
+    levelPluginWindow(window);
+    NSString* key = [@"PluginWindowOrigin " stringByAppendingString:[NSString stringWithUTF8String:title.c_str()] ?: @""];
+    NSString* saved = [NSUserDefaults.standardUserDefaults stringForKey:key];
+    NSPoint origin = saved ? NSPointFromString(saved) : NSZeroPoint;
+    BOOL onScreen = NO;
+    for (NSScreen* s in NSScreen.screens)
+        if (saved && NSPointInRect(NSMakePoint(origin.x + 40, origin.y + window.frame.size.height - 10), s.visibleFrame))
+            onScreen = YES;
+    if (onScreen) {
+        [window setFrameOrigin:origin];
+    } else {
+        NSScreen* screen = NSScreen.mainScreen;
+        for (NSScreen* s in NSScreen.screens)
+            if (NSPointInRect(NSEvent.mouseLocation, s.frame)) screen = s;
+        int open = 0;
+        for (NSWindow* w in NSApp.windows)
+            if (w != window && w.visible && [w.identifier isEqualToString:kPluginWindowId]) ++open;
+        const NSRect vf = screen.visibleFrame;
+        const NSSize size = window.frame.size;
+        CGFloat x = NSMidX(vf) - size.width / 2 + 24 * open, y = NSMidY(vf) - size.height / 2 - 24 * open;
+        x = MAX(NSMinX(vf), MIN(x, NSMaxX(vf) - size.width));
+        y = MAX(NSMinY(vf), MIN(y, NSMaxY(vf) - size.height));
+        [window setFrameOrigin:NSMakePoint(x, y)];
+    }
+    // Remember where it was moved to. The observer goes when the window closes.
+    __block id moved = [NSNotificationCenter.defaultCenter
+        addObserverForName:NSWindowDidMoveNotification
+                    object:window
+                     queue:nil
+                usingBlock:^(NSNotification* n) {
+                  NSWindow* w = n.object;
+                  [NSUserDefaults.standardUserDefaults setObject:NSStringFromPoint(w.frame.origin) forKey:key];
+                }];
+    __block id closed = [NSNotificationCenter.defaultCenter
+        addObserverForName:NSWindowWillCloseNotification
+                    object:window
+                     queue:nil
+                usingBlock:^(NSNotification*) {
+                  [NSNotificationCenter.defaultCenter removeObserver:moved];
+                  [NSNotificationCenter.defaultCenter removeObserver:closed];
+                }];
+}
 
 inline void bringToFront(NSWindow* window) {
     if (window.miniaturized) [window deminiaturize:nil];

@@ -8,6 +8,7 @@
 // stats tick never replaces a slider mid-drag or a search box mid-word.
 
 import { storeFxState } from "../fxstates";
+import { isMac } from "../keys";
 import { newId, type FxParamInfo, type Model, type Track } from "../model";
 import { LINKS, type BridgeClient, type PluginInfo, type SlotStatus } from "./client";
 
@@ -28,7 +29,7 @@ const BENCH = ["AU:aufx:mrev:appl", "AU:aufx:lmtr:appl"];
 
 const STATUS: Record<string, string> = {
   loading: "Loading…",
-  missing: "Not installed on this Mac",
+  missing: `Not installed on this ${isMac ? "Mac" : "PC"}`,
   limit: "Too many plug-ins on this track",
 };
 
@@ -92,7 +93,7 @@ export function createPluginPanel(h: PanelHost) {
           <input id="fx-code" inputmode="numeric" maxlength="7" placeholder="123 456" autocomplete="off" aria-label="Pairing code">
           <button class="push small primary" data-fx="pair">Pair</button>${b.message ? `<span class="fx-msg">${esc(b.message)}</span>` : ""}`;
       default:
-        return `<span class="fx-dot"></span><span>${esc(b.message || "Togeda Bridge runs your Audio Unit plug-ins on this Mac, so they play in Togeda.")}</span>
+        return `<span class="fx-dot"></span><span>${esc(b.message || `Togeda Bridge runs your plug-ins on this ${isMac ? "Mac" : "PC"}, so they play in Togeda.`)}</span>
           <span class="flex"></span><button class="push small primary" data-fx="connect">Open Togeda Bridge</button>`;
     }
   }
@@ -195,7 +196,7 @@ export function createPluginPanel(h: PanelHost) {
       }
       m.doc.commit();
     }
-    h.toast("Added two effects to 8 tracks. Allow them in Togeda Bridge, then play for a minute and read the numbers.");
+    h.toast("Added two effects to 8 tracks. Play for a minute, then read the numbers.");
   }
 
   function onClick(ev: MouseEvent) {

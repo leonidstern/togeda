@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Button, ToggleButton } from "react-aria-components";
 import { useSignal } from "../../ui/store";
-import { cx, Push, Select } from "../../ui/kit";
+import { cx, lbl, Select } from "../../ui/kit";
 import { Icon } from "../../ui/Icon";
 import type { Row } from "../canvas";
 import { dragEnded, dragStarted } from "../drags";
@@ -36,19 +36,22 @@ export function Headers() {
   if (app.st.view === "session" && shown.current) return shown.current;
   return shown.current = (
     <div id="headers" className="w-[260px] flex-none flex flex-col border-r border-line">
+      {/* Back to Arrangement gets a line of its own under the buttons, so all of them show in full. */}
       {REVIEW ? <div id="headers-top" className="h-ruler flex-none flex flex-col justify-center px-2.5 bg-head border-b border-line leading-[1.3]">
         {/* A reviewer's page: what was sent, by whom; no project tools (Leo 2026-10-28). */}
         <span className="text-[12px] font-medium">{reviewTitle(REVIEW.data)}</span>
         <span className="text-[11px] text-text2">Sent by {REVIEW.data.by || "the team"}</span>
       </div>
-      : <div id="headers-top" className="h-ruler flex-none flex items-center gap-2 px-2.5 bg-head border-b border-line">
-        <Push small id="add-track" onPress={act.addTrack}>+ Add Track</Push>
-        <ToggleButton id="automation" isSelected={app.st.autoShow} onChange={act.toggleAuto}
-          data-info={app.st.autoShow ? "Automation lanes are shown under the tracks (A hides them)" : "Show automation lanes under the tracks (A)"}
-          className="h-[22px] px-2 rounded-[1px] border-0 bg-seg text-text text-[11px] font-medium data-selected:bg-accent data-selected:text-white">Automation</ToggleButton>
-        {app.session.overriding() ? <BackToArrangement className="ml-auto !px-1.5 !text-[11px]" />
-          : !model.video() && app.canEdit() ? <Push small id="add-video" onPress={() => void app.picture.edit.add()}>Add Video…</Push>
-          : <span id="track-count" className="text-text3 text-[11px]">{tracks.length} track{tracks.length === 1 ? "" : "s"}</span>}
+      : <div id="headers-top" className="h-ruler flex-none flex flex-col justify-center gap-1 px-2.5 bg-head border-b border-line">
+        <div className="flex items-center gap-1">
+          <Button id="add-track" className={topButton} onPress={act.addTrack}>{lbl("+ Add Track")}</Button>
+          <ToggleButton id="automation" isSelected={app.st.autoShow} onChange={act.toggleAuto}
+            data-info={app.st.autoShow ? "Automation lanes are shown under the tracks (A hides them)" : "Show automation lanes under the tracks (A)"}
+            className={topButton}>{lbl("Automation")}</ToggleButton>
+          {!model.video() && app.canEdit() ? <Button id="add-video" className={topButton} onPress={() => void app.picture.edit.add()}>{lbl("Add Video…")}</Button>
+            : <span id="track-count" className="lbl ml-1 text-text3 text-[11px] whitespace-nowrap">{tracks.length} track{tracks.length === 1 ? "" : "s"}</span>}
+        </div>
+        {app.session.overriding() && <BackToArrangement className="!px-1.5 !text-[11px] !font-normal" />}
       </div>}
       <div id="header-viewport" className="flex-1 overflow-hidden relative">
         <div id="header-rows" ref={rowsEl} className="absolute inset-x-0 top-0" style={{ height: last ? last.y + last.h : 0 }}>
@@ -67,6 +70,10 @@ export function Headers() {
   );
 }
 
+// The buttons above the headers: one height, fill and type, square as in Live, sized so all three show in full (Leo 2026-10-28).
+const topButton = "h-ctl-sm flex-none px-1.5 inline-flex items-center rounded-[2px] border-0 bg-ctl text-text text-[11px] whitespace-nowrap "
+  + "hover:bg-sel data-selected:bg-accent data-selected:text-white";
+
 const th = "th absolute inset-x-0 flex border-b overflow-hidden";
 const strip = "strip w-1 my-[5px] ml-1 rounded-sm flex-none";
 
@@ -81,11 +88,12 @@ function MasterRow({ r }: { r: Row }) {
       data-track="master" onClick={(e) => { if (!(e.target as HTMLElement).closest("button, input, [role=slider], [data-insert]")) act.selectTrack("master"); }}>
       <div className={strip} style={{ background: "#e5e5e7" }} />
       <div className="body flex-1 min-w-0 pl-2 pr-1 pt-1 pb-0.5 flex flex-col gap-0.5 overflow-hidden">
-        <div className="h-[18px] flex-none flex items-center gap-2 min-w-0">
+        <div className="h-[18px] flex-none flex items-center min-w-0">
           <span className="name text-[12px] font-medium whitespace-nowrap">Main</span>
-          <Loudness short />
         </div>
-        {t && <Inserts t={t} sel="master" lines={insertLines(r.h)} />}
+        {/* Its own line, so the numbers show in full next to Mono and Bypass (Leo 2026-10-28). */}
+        <Loudness short className="-mt-0.5 self-start whitespace-nowrap" />
+        {t && <Inserts t={t} sel="master" lines={insertLines(r.h - 13)} />}
       </div>
       <div className="ctl flex-none grid grid-cols-[40px_40px] auto-rows-[18px] gap-x-1 gap-y-0.5 pt-1 pr-1.5 content-start">
         <MonoButton className="!px-0" />

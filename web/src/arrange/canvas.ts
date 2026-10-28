@@ -177,7 +177,7 @@ export class ArrangeCanvas {
   private paint: Paint;
   private font: Font;
   private smallFont: Font;
-  private waves = new Map<string, { sig: string; range: string; px: number; outer: Shape; inner: Shape; line: boolean }>();
+  private waves = new Map<string, { sig: string; range: string; a0: number; a1: number; px: number; outer: Shape; inner: Shape; line: boolean }>();
   // While the zoom changes, waveforms are stretched from their last build and
   // rebuilt once it settles (S5: rebuilding every path each frame of a zoom).
   private zoomPx = 0;
@@ -259,9 +259,10 @@ export class ArrangeCanvas {
         }
       }
       const edge = Math.min(EDGE_PX, w / 4);
-      // Pro Tools' Smart Tool (Leo 2026-10-28): the top half selects time, the bottom half moves the clip.
+      // Pro Tools' Smart Tool (Leo 2026-10-28): the top half selects time, the bottom half moves the clip;
+      // the clip's title bar moves it too, as in Live (Leo, same day: "cant grab a clip for its header").
       const r = scene.rows[row], top = r.y - view.scrollY + RULER_H + 3, mid = top + (r.h - 6) / 2;
-      const part = x - x0 < edge ? "left" : x1 - x < edge ? "right" : r.kind === "track" && y < mid - 2 ? "select" : "body";
+      const part = x - x0 < edge ? "left" : x1 - x < edge ? "right" : r.kind === "track" && y >= top + CLIP_HEAD && y < mid - 2 ? "select" : "body";
       return { area: "lane", tick, row, clip: c, part };
     }
     return { area: "lane", tick, row, clip: null, part: null };
@@ -402,10 +403,15 @@ export class ArrangeCanvas {
     const at = wv.warped?.at;
     const fr = at ? (x: number) => at(x / view.pxPerTick) : (x: number) => wv.frameAtS + x * framesPerPx;
     const line = !!wv.pcm?.length && framesPerPx < wv.perPeak / 2;
-    // A clip zoomed this far is far wider than the screen: build only the
-    // visible part, in 1024 px steps so scrolling rebuilds it now and then.
-    const a0 = line ? Math.floor(Math.max(0, -x0) / 1024) * 1024 : 0;
-    const a1 = line ? Math.min(width, Math.ceil(Math.max(0, view.width - x0) / 1024) * 1024 + 1024) : Math.min(Math.ceil(width), 20000);
+    // A clip much wider than the screen: build only the visible part and a
+    // screen either side (room for the stretched shape while zooming out), in
+    // 1024 px steps so scrolling rebuilds it now and then. Building all of a
+    // long clip zoomed in read every sample under it and sent a mesh of tens
+    // of thousands of columns to the GPU on each zoom step (Leo's zoom lag,
+    // 2026-10-28); it also stopped drawing past 20000 px.
+    const windowed = line || width > 3 * view.width;
+    const a0 = windowed ? Math.max(0, Math.floor((-x0 - view.width) / 1024) * 1024) : 0;
+    const a1 = windowed ? Math.min(Math.ceil(width), Math.ceil((2 * view.width - x0) / 1024) * 1024) : Math.ceil(width);
     const rms = !line && wv.pcm?.length ? this.rmsOf(wv.pcm, wv.perPeak) : null;
     const sig = `${this.dpr}|${clip.s}|${clip.e}|${wv.frameAtS}|${height}|${wv.peaks.length}|${wv.gain}|${line}|${!!wv.pcm}|${!!rms}|${wv.warped?.sig ?? ""}|${wv.line?.sig ?? ""}`;
     const range = `${a0}|${a1}`;
@@ -416,10 +422,16 @@ export class ArrangeCanvas {
     if (cached && cached.sig === sig) {
       if (cached.px === view.pxPerTick && cached.range === range) return { ...cached, sx: 1 };
       // While zooming, the last shape is stretched (its width and visible
-      // part change with every step) and rebuilt once the zoom rests.
-      if (cached.px !== view.pxPerTick && performance.now() - this.zoomAt < 200) {
+      // part change with every step) and rebuilt once the zoom rests. It's
+      // rebuilt sooner when stretched past half or double (it goes coarse) or
+      // when it no longer covers the screen: a long zoom-out shrank the built
+      // part and left the rest of the clip empty (Leo, 2026-10-28 15:37).
+      const sx = view.pxPerTick / cached.px;
+      const v0 = Math.max(0, -x0), v1 = Math.min(width, view.width - x0);
+      const fits = sx > 0.5 && sx < 2 && cached.a0 * sx <= v0 + 1 && cached.a1 * sx >= v1 - 1;
+      if (cached.px !== view.pxPerTick && fits && performance.now() - this.zoomAt < 200) {
         this.settle ??= window.setTimeout(() => { this.settle = null; this.onSettled(); }, 220);
-        return { ...cached, sx: view.pxPerTick / cached.px };
+        return { ...cached, sx };
       }
     }
     cached?.outer?.delete();
@@ -523,7 +535,7 @@ export class ArrangeCanvas {
       outerShape = mesh(top);
       innerShape = mesh(loud);
     }
-    const entry = { sig, range, px: view.pxPerTick, outer: outerShape, inner: innerShape, line };
+    const entry = { sig, range, a0, a1, px: view.pxPerTick, outer: outerShape, inner: innerShape, line };
     this.waves.set(clip.key, entry);
     return { ...entry, sx: 1 };
   }

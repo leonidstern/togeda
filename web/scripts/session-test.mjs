@@ -105,9 +105,20 @@ ok("nothing left to settle", !anna.s.settle() && !ben.s.settle());
 // Moving and copying between slots.
 const copy = anna.s.place(a1, drums, anna.s.scenes()[2].id, true);
 ok("copy makes a second clip", copy && copy !== a1 && anna.s.clips().filter((c) => c.blob === "1".repeat(64)).length === 2);
-const before = anna.s.at(drums, verse).id;
+const before = anna.s.at(drums, verse).id, third = anna.s.scenes()[2].id;
+const was = JSON.stringify((({ blob, o, n, len }) => ({ blob, o, n, len }))(anna.s.at(drums, verse)));
+const count = anna.s.clips().length;
 anna.s.place(copy, drums, verse, false);
-ok("a move into a full slot replaces what was there", anna.s.at(drums, verse)?.id === copy && !anna.s.clips().some((c) => c.id === before));
+ok("a move onto another clip swaps the two", anna.s.at(drums, verse)?.id === copy && anna.s.at(drums, third)?.id === before,
+  `${anna.s.at(drums, verse)?.id} ${anna.s.at(drums, third)?.id}`);
+ok("the swapped clip keeps its audio and nothing is deleted",
+  JSON.stringify((({ blob, o, n, len }) => ({ blob, o, n, len }))(anna.s.at(drums, third))) === was && anna.s.clips().length === count);
+const across = anna.s.place(before, bass, verse, false);
+ok("a swap works across tracks", across === before && anna.s.at(bass, verse)?.id === before && !!anna.s.at(drums, third),
+  `${anna.s.at(bass, verse)?.id} ${anna.s.at(drums, third)?.id}`);
+const beforeCopy = anna.s.at(drums, third).id;
+anna.s.place(copy, drums, third, true);
+ok("a copy onto a clip replaces it", anna.s.at(drums, third)?.id !== beforeCopy && !anna.s.clips().some((c) => c.id === beforeCopy));
 
 // Deleting a scene takes its clips.
 const chorus = anna.s.scenes()[1].id;

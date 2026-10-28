@@ -119,17 +119,25 @@ export async function openProject<P extends { colorIdx: number }>(
   const lockBase = `daw-peer-${opts.project}${opts.doc === "comments" ? "-comments" : ""}-`;
   let mine: `${number}` | null = null;
   let peers: string[] = [];
+  // The one peer a browser had before tabs got their own: never taken over,
+  // only its unsaved edits sent. A tab still on the old build uses it without
+  // a lock, so a tab on the new one would share it (test 2026-10-28).
+  let retired: string[] = [];
   {
     const tx = idb.transaction("kv", "readwrite");
     const kv = tx.objectStore("kv");
     peers = (await req(kv.get("peers"))) ?? [];
+    retired = (await req(kv.get("retired"))) ?? [];
     if (!peers.length) {
       const legacy: { peer: string; ackedOwn: number } | undefined = await req(kv.get("meta"));
-      if (legacy) { peers = [legacy.peer]; kv.put({ ackedOwn: legacy.ackedOwn }, `meta:${legacy.peer}`); kv.put(peers, "peers"); }
+      if (legacy) {
+        peers = [legacy.peer]; retired = [legacy.peer];
+        kv.put({ ackedOwn: legacy.ackedOwn }, `meta:${legacy.peer}`); kv.put(peers, "peers"); kv.put(retired, "retired");
+      }
     }
     await done(tx);
   }
-  for (const p of peers) if (await lockPeer(lockBase + p)) { mine = p as `${number}`; break; }
+  for (const p of peers) if (!retired.includes(p) && await lockPeer(lockBase + p)) { mine = p as `${number}`; break; }
   if (!mine) {
     const r = new BigUint64Array(1);
     crypto.getRandomValues(r);
@@ -144,7 +152,7 @@ export async function openProject<P extends { colorIdx: number }>(
     await done(tx);
   }
   const me = mine;
-  const legacyPeer = peers[0];
+  const legacyPeer = retired[0] ?? peers[0];
 
   // ---------- Doc load ----------
   await init({ module_or_path: wasmUrl });
@@ -417,6 +425,12 @@ export async function openProject<P extends { colorIdx: number }>(
         const tx = idb.transaction(["kv", "log"], "readwrite");
         tx.objectStore("log").clear();
         tx.objectStore("kv").delete("snap");
+        // And the peer that made them: its dropped counters must not be used
+        // again, so this browser's next tab starts a new one (test 2026-10-28).
+        peers = peers.filter((p) => p !== me);
+        const kv = tx.objectStore("kv"), all = kv.get("peers"); // as other tabs left it
+        all.onsuccess = () => kv.put(((all.result as string[] | undefined) ?? []).filter((p) => p !== me), "peers");
+        kv.delete(`meta:${me}`);
         syncProblem = "View only: your last changes weren’t saved. Reload to see the project.";
         changed();
       } else if (reason === R_MISSING_DEPS) {
@@ -452,9 +466,11 @@ export async function openProject<P extends { colorIdx: number }>(
     if (syncProblem) return syncProblem;
     // Short enough to show in full under the project name.
     // Offline stays said after an edit (I6): the changes wait in this browser.
-    if (n > 0) return netState === "online" ? `Saving ${n} change${n === 1 ? "" : "s"}…` : `${netState === "offline" ? "Offline · " : ""}${n} unsaved change${n === 1 ? "" : "s"}`;
+    // After two failed tries the server is down rather than slow: say so, and that edits stay here (Leo 2026-10-28).
+    const lost = netState === "connecting" && attempt >= 2;
+    if (n > 0) return netState === "online" ? `Saving ${n} change${n === 1 ? "" : "s"}…` : `${netState === "offline" ? "Offline · " : lost ? "Can't reach Togeda · " : ""}${n} unsaved change${n === 1 ? "" : "s"}`;
     if (netState === "online") return canEdit ? "Saved" : "View only";
-    return netState === "offline" ? "Offline" : "Connecting…";
+    return netState === "offline" ? "Offline" : lost ? "Can't reach Togeda, retrying" : "Connecting to Togeda…";
   }
   function statusState(): string {
     if (syncProblem) return "problem";

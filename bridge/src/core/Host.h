@@ -110,9 +110,10 @@ public:
     // thread: formats that must open plug-in files do so in helper processes
     // (Scan.h). Return early when `cancel` turns true (the bridge is quitting).
     virtual std::vector<PluginDesc> list(const std::atomic<bool>& cancel) = 0;
-    // Files the last list() skipped, by name: their helper crashed or they
-    // didn't finish loading (Scan.h). Scan thread, after list().
+    // Files the last list() skipped, by name: their helper crashed, or (hung)
+    // they didn't finish loading (Scan.h). Scan thread, after list().
     virtual std::vector<std::string> skipped() const { return {}; }
+    virtual std::vector<std::string> hung() const { return {}; }
     // The next list() tries the skipped files again (Rescan). Main thread.
     virtual void retrySkipped() {}
     // Main thread. `done` may run on any thread, with a plug-in or an error.

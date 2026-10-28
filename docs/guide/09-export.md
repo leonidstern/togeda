@@ -84,7 +84,8 @@ use DAWproject.
 stems' reference mix) is also added to Project Audio, so everyone in the
 project can play it or drag it onto a track. It's off until you turn it on,
 and only editors can use it. When an export is done, **Add Mix to Project
-Audio** does the same for that export.
+Audio** does the same for that export, for as long as the Export window
+stays open.
 
 The window remembers your choices for each project in this browser, except
 the bars, the name and the tracks.
