@@ -210,7 +210,6 @@ ok("Option+← goes back", (await page.evaluate(() => __arrange.st.stopTick)) < 
   const one = bass0.find(([a, b]) => a < T && b > T);
   await page.evaluate(({ one, t }) => { const c = __arrange.model.clips().find((x) => x.span.t === t && x.span.s === one && !x.lane); __arrange.st.selection = [c.id]; }, { one: one[0], t: ids.Bass });
   await page.keyboard.press(`${mod}+e`);
-  await sleep(300); // Select All takes what the timeline shows
   await page.keyboard.press(`${mod}+a`);
   await page.keyboard.press(`${mod}+f`);
   const mine = await xfades(`Math.abs(x.e - ${T}) <= 1`);
