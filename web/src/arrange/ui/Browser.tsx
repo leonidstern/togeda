@@ -89,7 +89,7 @@ export function Browser() {
   const [width, setWidth] = useState(() => Math.max(220, Math.min(420, Number(stored(WIDTH_KEY)) || 280)));
   const [dropping, setDropping] = useState(false);
   const places = usePlaces(bridge);
-  const projects = useProjects(app.projectId());
+  const projects = useProjects(app.projectId(), app.act.openProject);
   const list = useRef<HTMLDivElement>(null);
   const importer = useRef<HTMLInputElement>(null);
   const setSection = (s: Section) => { setSectionState(s); setCollState(null); setQuery(""); setSel(null); store(SECTION_KEY, s); store(COLL_KEY, ""); };
@@ -734,7 +734,7 @@ function PreviewBar({ current }: { current: Item | null }) {
 type ProjectRow = { id: string; name: string; editedAt: number; trashedAt: number | null; owner: string; role: string };
 type ProjectLists = { mine: ProjectRow[]; shared: ProjectRow[]; trash: ProjectRow[] };
 
-function useProjects(current: string) {
+function useProjects(current: string, openHere: (id: string) => void) {
   // The last list in this tab shows at once, then the fresh one replaces it.
   const [cached] = useState(() => kept<ProjectLists & { allowed: boolean }>(PROJECTS_KEY));
   const [list, setList] = useState<ProjectLists | null>(cached);
@@ -761,7 +761,8 @@ function useProjects(current: string) {
     window.addEventListener("togeda:projects", again);
     return () => window.removeEventListener("togeda:projects", again);
   }, []);
-  const open = (id: string, tab = false) => { const url = projectUrl(id); if (tab) window.open(url, "_blank"); else location.assign(url); };
+  // In this page, with the panel staying as it is (main.tsx switchProject).
+  const open = (id: string, tab = false) => { if (tab) window.open(projectUrl(id), "_blank"); else openHere(id); };
   const run = (what: () => Promise<unknown>) => async () => {
     try { await what(); } catch (e) { setMessage(`That did not work: ${String(e)}`); }
     await load();

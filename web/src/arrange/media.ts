@@ -49,6 +49,15 @@ export class Media {
   onReady(cb: (hash: string) => void) { this.listeners.push(cb); }
   private notify(hash: string) { for (const cb of this.listeners) cb(hash); }
 
+  /** Another project opens in this page: downloads stop and the demo worker goes. */
+  close() {
+    this.pipe.close();
+    this.synth?.terminate();
+    this.synth = null;
+    this.listeners = [];
+    this.progressListeners = [];
+  }
+
   get(hash: string): Audio | undefined { return this.audio.get(hash); }
   wave(hash: string): Wave | undefined { return this.waves.get(hash); }
   name(hash: string): string | undefined { return this.names.get(hash); }

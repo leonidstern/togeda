@@ -1111,6 +1111,73 @@ export class Model {
     if (before) node.moveBefore(target); else node.moveAfter(target);
     this.doc.commit();
   }
+  /**
+   * Pro Tools' Duplicate Track: a copy right below, named "<name>.dup1", with
+   * its clips (take lanes and Session clips too), plug-ins with their settings,
+   * racks and macros, sends, Audio From and To, automation, volume, pan, mute
+   * and color. One undo step. Null for a track that isn't an audio track.
+   */
+  duplicateTrack(id: string): string | null {
+    const src = this.trackNode(id), t = this.tracks().find((x) => x.id === id);
+    if (!src || !t) return null;
+    const node = this.newNode();
+    node.moveAfter(src);
+    const nid = nodeKey(node), d = node.data, from = src.data;
+    // Take lanes, plug-in slots and racks get new ids; what points at them follows.
+    const ids = new Map<string, string>();
+    const fresh = (old: string) => ids.get(old) ?? (ids.set(old, newId()), ids.get(old)!);
+    const base = t.name.replace(/\.dup\d+$/, ""), names = new Set(this.tracks().map((x) => x.name));
+    let n = 1;
+    while (names.has(`${base}.dup${n}`)) n++;
+    d.set("name", `${base}.dup${n}`);
+    const copyMap = (to: LoroMap, m: LoroMap, key: (k: string) => string | null, value = (_k: string, v: unknown) => v) => {
+      for (const k of m.keys()) {
+        const v = m.get(k), nk = key(k);
+        if (nk !== null && !(v instanceof LoroMap)) to.set(nk, value(k, v) as never);
+      }
+    };
+    for (const k of from.keys()) {
+      const v = from.get(k);
+      if (k === "id" || k === "name" || k === "deleted") continue;
+      if (k.startsWith("fx:")) {
+        if (!(v instanceof LoroMap) || v.get("deleted")) continue;
+        copyMap(d.setContainer(`fx:${fresh(k.slice(3))}`, new LoroMap()), v, (x) => x,
+          (x, val) => x === "rack" && typeof val === "string" ? fresh(val) : val);
+      } else if (k.startsWith("rack:")) {
+        if (!(v instanceof LoroMap)) continue;
+        // map:<n>:<slot>:<param>
+        copyMap(d.setContainer(`rack:${fresh(k.slice(5))}`, new LoroMap()), v, (x) => {
+          if (!x.startsWith("map:")) return x;
+          const a = x.indexOf(":", 4), b = x.indexOf(":", a + 1);
+          return a > 4 && b > a ? `${x.slice(0, a + 1)}${fresh(x.slice(a + 1, b))}${x.slice(b)}` : null;
+        });
+      } else if (k.startsWith("lane:")) d.set(`lane:${fresh(k.slice(5))}`, v as never);
+      else if (k.startsWith("comp:")) d.set(k, (typeof v === "string" ? fresh(v) : v) as never);
+      else if (k.startsWith("cmp:")) {
+        const c = v as { lane?: unknown } | null;
+        if (c && typeof c.lane === "string") d.set(`cmp:${newId()}`, { ...c, lane: fresh(c.lane) } as never);
+      } else if (!(v instanceof LoroMap)) d.set(k, v as never);
+    }
+    // Clips: arrangement and Session View alike, in their order (a later one plays over an earlier one).
+    let ct = this.nextCt();
+    const ctOf = (cid: string) => peer.or(peer.num, this.clip(cid)?.get("ct"), 0);
+    for (const cid of [...this.clipMap.keys()].sort((a, b) => ctOf(a) - ctOf(b))) {
+      const c = this.clip(cid);
+      const span = c?.get("span") as { t?: unknown } | undefined;
+      if (!c || c.get("deleted") || span?.t !== id) continue;
+      const m = this.clipMap.setContainer(newId(), new LoroMap());
+      copyMap(m, c, (x) => x, (x, val) => x === "span" ? { ...span, t: nid }
+        : x === "lane" && typeof val === "string" ? fresh(val) : x === "ct" ? ct++ : val);
+    }
+    // Automation points.
+    const pts = this.doc.getMap("autoPts");
+    for (const l of this.autoLanes().values()) {
+      if (l.node !== id) continue;
+      for (const p of l.pts) pts.set(newId(), [autoRef(nid, l.target), p.tick, p.v, p.sub]);
+    }
+    this.doc.commit();
+    return nid;
+  }
   deleteTrack(id: string) {
     const node = this.trackNode(id);
     if (!node) return;

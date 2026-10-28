@@ -1,6 +1,6 @@
 // Bottom panel: the Detail View (Leo 2026-10-27, as Live's): Clip View for
 // the selected clip, Track View for the selected track and its plug-ins,
-// switched with Alt+Shift+D. The Clip View's Process column (Alt+R) renders a
+// switched with its Clip | Track buttons. The Clip View's Process column (Alt+R) renders a
 // plug-in onto the clip (ProcessView.tsx). The mixer is the Session View's (Cmd+=), as in
 // Live. Takes are chosen in the arrangement's take lanes, not here.
 

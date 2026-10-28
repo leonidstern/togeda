@@ -32,9 +32,11 @@ Projects**, **Shared with Me** and **Trash**.
 
 - Click a project to open it. **New Project** starts an empty one, with one
   track (**Audio 1**) to drop audio on.
-- When you open another project, the browser comes back as you left it: the
-  same section, search, open folders and scroll, with the list already there.
-  Long project names wrap onto a second line, so you always see all of them.
+- Another project opens in the same window without loading the page again:
+  the browser stays as it is, with the same section, search, open folders and
+  scroll. The browser's Back and Forward buttons step between the projects
+  you opened. Long project names wrap onto a second line, so you always see
+  all of them.
 - Double-click the project name in the toolbar to rename it.
 - Right-click a project to open it in a new tab, rename it, move it to
   Trash, or leave a project someone shared with you. A project stays in
@@ -56,11 +58,15 @@ Projects**, **Shared with Me** and **Trash**.
   [Live keys](11-shortcuts.md#key-sets-pro-tools-live-logic-cubase-studio-one-or-reaper), **Option+V** or **X** with Logic keys).
 - **Detail View** (bottom): **Clip View** for the selected clip (with
   **Clip FX** to render a plug-in onto it, **Option+R**), **Track View**
-  for the selected track's plug-ins. **Option+Shift+D** (Live keys: **Shift+Tab**) switches between Clip and Track View,
+  for the selected track's plug-ins. Click **Clip** or **Track** at its top left to switch (Live keys: **Shift+Tab**; Logic, Cubase, Studio One and REAPER keys: **Option+Shift+D**),
   **Option+D** or its **Hide** button hides it. Drag the bar on its top edge
   to resize it.
 - **Info bar** (bottom edge): what the thing under the pointer does, and
   whether your changes are saved. Press **?** to hide or show it.
+  With a time selection or selected clips it also shows, as Live does, where
+  they start and end, their length in bars and their duration, such as
+  "Time Selection Start: 18.4.1 End: 19.3.2 Length: 0.3.1 (Duration:
+  0:01:413)", plus the timecode with a picture track.
   At its right end, the bug button sends us feedback (see below) and the
   keyboard button opens **Keyboard Shortcuts** (**⌘/**).
 

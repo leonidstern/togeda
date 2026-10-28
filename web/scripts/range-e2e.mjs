@@ -371,6 +371,17 @@ if (ov) {
   ok("dragging the overview's box moves it and keeps its size", Math.abs(w1 - w0) / w0 < 0.01, `${Math.round(w0)} -> ${Math.round(w1)} ticks`);
 }
 
+// The info bar shows a time selection as Live's status bar does (Leo 2026-10-28).
+{
+  const t = await page.evaluate(() => __arrange.model.tracks()[0].id);
+  // 18.4.1 to 19.3.2 in 4/4 at 120 BPM: 0.3.1 long, 1.625 s.
+  await page.evaluate((t) => { const b = __arrange.model.ticksPerBar(), q = b / 4; __arrange.st.range = { s: 17 * b + 3 * q, e: 18 * b + 2 * q + q / 4, tracks: [t] }; __arrange.st.selection = []; __arrange.act.invalidate(); }, t);
+  await sleep(300);
+  const text = (await page.textContent("#info-sel").catch(() => "")) ?? "";
+  ok("the info bar shows the time selection's start, end, length and duration", /Time Selection\s*Start: 18\.4\.1\s*End: 19\.3\.2\s*Length: 0\.3\.1\s*\(Duration: 0:01:625\)/.test(text), text);
+  await page.evaluate(() => { __arrange.st.range = null; __arrange.act.invalidate(); });
+}
+
 await browser.close();
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);

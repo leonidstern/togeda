@@ -92,7 +92,7 @@ export type Scene = {
   dropRow: number | null;
   /** Moving a track: the y of the 1 px line where it will go, across the lanes as in the headers. */
   trackDrop?: number | null;
-  /** The selected track's row key: its lane is lit too, so S, M, U and Alt+Shift+D's target shows (I2). */
+  /** The selected track's row key: its lane is lit too, so S, M, U and Duplicate Track's target shows (I2). */
   selectedRow?: string | null;
   /** While moving or trimming (C3): a line at the edge that snaps and a tag with where it is. */
   guide: { tick: number; row: number; text: string } | null;
@@ -578,6 +578,12 @@ export class ArrangeCanvas {
     const entry = { sig, range, a0, a1, px: view.pxPerTick, outer: outerShape, inner: innerShape, line, o: a0 };
     this.waves.set(clip.key, entry);
     return { ...entry, sx: 1 };
+  }
+
+  /** Another project opens in this page: its clips' shapes go. */
+  forget() {
+    for (const w of this.waves.values()) { w.outer?.delete(); w.inner?.delete(); }
+    this.waves.clear();
   }
 
   /** Fades as Live draws them: the part above each curve darkened, the curve, and (handles) the squares and diamonds on hover. */

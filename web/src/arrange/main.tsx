@@ -13,7 +13,7 @@
 import "../theme.css";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
-import { api, devUser as savedDevUser, homeUrl, projectFromUrl, rememberProject } from "../account";
+import { api, devUser as savedDevUser, homeUrl, projectFromUrl, projectUrl, rememberProject } from "../account";
 import { openProject, openSnapshot } from "../sync/client";
 import { C, PEOPLE, TRACK } from "../palette";
 import { signal } from "../ui/store";
@@ -80,7 +80,8 @@ const params = new URLSearchParams(location.search);
 const devUser = savedDevUser();
 if (!REVIEW && !projectFromUrl() && !devUser) location.replace(homeUrl());
 // A review has no project here: its own id names this page's storage (the picture's copy).
-const project = REVIEW?.data.id ?? projectFromUrl() ?? "00000000-0000-4000-8000-00000000da00"; // db/seeds/dev.sql
+// `let`: another project opens in this page with no reload (switchProject below, Leo 2026-10-28).
+let project = REVIEW?.data.id ?? projectFromUrl() ?? "00000000-0000-4000-8000-00000000da00"; // db/seeds/dev.sql
 registerServiceWorker();
 watchForUpdates();
 // Recorded and imported audio stays on this computer: ask the browser to keep it (first click, as Firefox asks the person).
@@ -104,26 +105,27 @@ const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySele
 // ---------- Startup ----------
 
 // Where you were, this browser's per project (saveView below); the Session View is read this early for presence.
-const VIEW_KEY = `daw.view.${project}`;
-const savedView = (() => { try { return JSON.parse(localStorage.getItem(VIEW_KEY) ?? "null")?.view === "session" ? "session" as const : "arrange" as const; } catch { return "arrange" as const; } })();
-const initial: Omit<Presence, "colorIdx" | "user"> = { area: savedView === "session" ? "session" : "arr", cursor: null, sel: [], drag: null, play: null, slot: null };
+let VIEW_KEY = `daw.view.${project}`;
+const savedViewOf = () => { try { return JSON.parse(localStorage.getItem(VIEW_KEY) ?? "null")?.view === "session" ? "session" as const : "arrange" as const; } catch { return "arrange" as const; } };
+const initialOf = (): Omit<Presence, "colorIdx" | "user"> => ({ area: savedViewOf() === "session" ? "session" : "arr", cursor: null, sel: [], drag: null, play: null, slot: null });
+const initial = initialOf();
 // The review's mix, at 48 kHz: the clip is this long and the decoded mix is cut to it.
 const reviewFrames = REVIEW ? Math.round(REVIEW.data.duration * 48000) : 0;
-const sync = REVIEW
+let sync = REVIEW
   ? await openSnapshot<Presence>(project, null, (d) => buildReviewDoc(d, REVIEW!.data, reviewFrames), initial, reviewTitle(REVIEW.data))
   : version
   ? await openSnapshot<Presence>(project, devUser, new Uint8Array(await api(`/v1/projects/${project}/versions/${version}/snapshot`, { project, raw: true })), initial)
   : await openProject<Presence>({ project, relayUrl, devUser }, initial);
-const { doc, me } = sync;
+let { doc, me } = sync;
 onBeforeReload(() => sync.flush());
-const model = new Model(doc, sync.user);
-const sessionData = new Session(model, sync.user);
+let model = new Model(doc, sync.user);
+let sessionData = new Session(model, sync.user);
 // Launched Session clips: this browser's, like the transport (./launcher.ts).
-const launcher = new Launcher();
+let launcher = new Launcher();
 // The engine asks for 48 kHz, so that is the device rate (ENG-87 later).
-const pipe = new MediaPipeline({ api: apiUrl, media: mediaUrl, project, rate: 48000, auth: () => sync.auth() });
-sync.onBlob((json) => pipe.onBlobFrame(json));
-const media = new Media(pipe);
+const newPipe = () => new MediaPipeline({ api: apiUrl, media: mediaUrl, project, rate: 48000, auth: () => sync.auth() });
+let pipe = newPipe();
+let media = new Media(pipe);
 if (REVIEW) {
   const r = REVIEW.data;
   pipe.useTokens({ ...r.media.voices, [r.mix]: r.media.mix, ...(r.picture && r.media.picture ? { [r.picture]: r.media.picture } : {}) }, r.media.expires);
@@ -136,7 +138,8 @@ const bridge = new BridgeClient();
 
 // ---------- Local state (PUX 1.1: never shared) ----------
 
-const st: LocalState = {
+/** This browser's state for the project, fresh (another project opening here starts from this too). */
+const freshState = (): LocalState => ({
   selection: [],
   range: null,
   laneSel: null,
@@ -170,7 +173,7 @@ const st: LocalState = {
   shortcuts: false,
   renaming: null,
   inlineEdit: null,
-  view: savedView,
+  view: savedViewOf(),
   sessionSel: [],
   slot: null,
   sessionMixerH: savedMixerHeight(),
@@ -181,7 +184,8 @@ const st: LocalState = {
   autoShown: new Map(),
   autoMode: new Map(),
   autoSel: null,
-};
+});
+const st: LocalState = freshState();
 if (REVIEW) {
   // Review mode: the timeline alone, its clock as the sender chose (Leo 2026-10-28).
   st.sidebar = false;
@@ -192,7 +196,8 @@ if (REVIEW) {
 /** The bridge link a track plays through: none while every plug-in is bypassed (only I hear that). */
 const linkFor = (id: string) => (st.bypass ? -1 : bridge.linkOf(id));
 // Automation (./automation.ts, ./autoEdit.ts): Touch and Latch return to the line over 100 ms, values at least 10 ms apart.
-const autoRec = new AutoRecorder(model, () => model.framesToTicks(model.rate() * 0.1), () => model.framesToTicks(model.rate() * 0.01));
+const newAutoRec = () => new AutoRecorder(model, () => model.framesToTicks(model.rate() * 0.1), () => model.framesToTicks(model.rate() * 0.01));
+let autoRec = newAutoRec();
 const autoNode = (track: string) => (track === "master" ? model.masterId() : track);
 const staticAuto = (track: string, target: AutoTarget) =>
   target === "pan" ? model.track(track)?.pan ?? 0 : track === "master" ? model.master().volumeDb : model.track(track)?.volumeDb ?? 0;
@@ -203,19 +208,24 @@ function heardAuto(track: string, target: AutoTarget): number {
   const node = autoNode(track), lane = node ? model.autoPlays(node, target) : undefined;
   return lane ? autoValueAt(lane.pts, target, playheadTick()) : staticAuto(track, target);
 }
-const autoEdit = createAutoEdit({
+const newAutoEdit = () => createAutoEdit({
   model, st, rec: autoRec, rows: () => rows, view: () => view(), snap: (t, free) => snap(t, free), canEdit: () => canEdit(),
   invalidate: (m) => { if (scene) scene.auto = autoEdit.draw(rows); invalidate(m); }, toast: (t) => toast(t), playhead: () => playheadTick(),
   staticValue: staticAuto, heardValue: heardAuto,
 });
+let autoEdit = newAutoEdit();
 // The picture track (./video.ts plays the file, ./pictureEdit.ts the timeline side).
-const pic = new PictureTrack(project, model);
-pic.notify = (t) => toast(t);
-pic.onChange = () => invalidate();
-pic.onThumb = () => invalidate(false);
-pic.media = pipe;
-if (REVIEW && pic.mode === "dock") pic.setMode("float"); // a reviewer's page has no Detail View to dock in
-const picEdit = createPictureEdit({
+function newPic() {
+  const p = new PictureTrack(project, model);
+  p.notify = (t) => toast(t);
+  p.onChange = () => invalidate();
+  p.onThumb = () => invalidate(false);
+  p.media = pipe;
+  if (REVIEW && p.mode === "dock") p.setMode("float"); // a reviewer's page has no Detail View to dock in
+  return p;
+}
+let pic = newPic();
+const newPicEdit = () => createPictureEdit({
   model, pic, user: () => sync.user, nameOf: (u) => (u === sync.user ? "You" : collab?.nameOf(u) ?? u), canEdit: () => canEdit(), invalidate: (m) => invalidate(m), toast: (t) => toast(t),
   playhead: () => playheadTick(), locate: (t) => locate(t), pxPerTick: () => st.pxPerTick,
   selected: () => selectedClips().map((c) => ({ id: c.id, name: c.name, s: c.span.s })),
@@ -229,6 +239,7 @@ const picEdit = createPictureEdit({
   undoGroup: (fn) => { sync.undo.groupStart(); try { fn(); } finally { sync.undo.groupEnd(); } },
   importGuide: (f, tick) => importGuide(f, tick),
 });
+let picEdit = newPicEdit();
 let picSeen: string | null = null;
 let size = { w: 800, h: 400 };
 let rows: Row[] = [];
@@ -276,7 +287,8 @@ const trackColor = (t: { color: number }) => TRACK[((t.color % 12) + 12) % 12];
 /** A clip's color on the timeline: grey when muted (Pro Tools), its own color, else its track's. */
 const clipLook = (c: Clip, t: { color: number }) => (c.mute ? MUTED_CLIP : c.color !== undefined ? TRACK[c.color] : trackColor(t));
 const MUTED_CLIP = "#7a7a80";
-const canEdit = () => sync.canEdit();
+let switching = false; // another project is opening in this page (switchProject): no edits meanwhile
+const canEdit = () => !switching && sync.canEdit();
 const projectName = () => REVIEW?.data.project ?? collab?.info?.name ?? "Project";
 const rec = { on: false, saving: false, track: "", from: null as string | null, tick0: 0 };
 const commands: Command[] = []; // filled under "Commands" below; the panels read it
@@ -293,14 +305,14 @@ const outFiles = new Map<string, string | null>(); // drag to the desktop: hash 
 // ---------- Panels (React, ./ui/) ----------
 
 const fxPanel = createPluginPanel({
-  bridge, model, canEdit, toast, project: () => project,
+  bridge, get model() { return model; }, canEdit, toast, project: () => project,
   track: () => (st.selectedTrack === "master" ? model.masterTrack() : model.track(st.selectedTrack)) ?? null,
   user: () => sync.user,
 });
 engine.warps.onChange = () => ui.bump();
 // MIDI controllers through Togeda Bridge (./midi/): ctx is read when a controller moves, after it's made.
 const midi = new MidiControl({
-  model, st, bridge, session: sessionData, canEdit,
+  get model() { return model; }, st, bridge, get session() { return sessionData; }, canEdit,
   volume: setVolume, pan: setPan, send: setSend, mute: toggleMute, solo: toggleSolo,
   selectTrack: (id) => ctx.act.selectTrack(id),
   playing: () => engine.playing(),
@@ -357,8 +369,22 @@ const fadesApi: FadesApi = {
   },
   deletePreset(name) { fadePresets = fadePresets.filter((p) => p.name !== name); savePresets(fadePresets); ui.bump(); },
 };
+function newSession() {
+  return sessionActions({
+    model, data: sessionData, sync, media, st, canEdit, toast,
+    invalidate: () => invalidate(),
+    openMenu: (x, y, items, keyboard) => openMenu(x, y, items, keyboard),
+    launcher,
+    transport: {
+      playing: () => engine.playing(),
+      position: () => (engine.playing() ? engine.position() : model.ticksToFrames(st.stopTick)),
+      start: () => play(),
+      publish: () => { dirtyEngine = true; },
+    },
+  });
+}
 const ctx: Ctx = {
-  ui, model, sync, media, bridge, fxPanel, st, rec, midi,
+  ui, model, sync, media, bridge, fxPanel, st, rec, midi, // model, sync and media change with the project (switchProject)
   collab: () => collab,
   rows: () => rows,
   canEdit, myColor, others, trackColor, personColor, fmtPos, audioState, fxTrouble, projectName, projectId: () => project, toast,
@@ -377,18 +403,7 @@ const ctx: Ctx = {
   keySet: () => keySet,
   picture: { track: pic, edit: picEdit },
   fades: fadesApi,
-  session: sessionActions({
-    model, data: sessionData, sync, media, st, canEdit, toast,
-    invalidate: () => invalidate(),
-    openMenu: (x, y, items, keyboard) => openMenu(x, y, items, keyboard),
-    launcher,
-    transport: {
-      playing: () => engine.playing(),
-      position: () => (engine.playing() ? engine.position() : model.ticksToFrames(st.stopTick)),
-      start: () => play(),
-      publish: () => { dirtyEngine = true; },
-    },
-  }),
+  session: newSession(),
   browse: {
     preview,
     previewOn: () => previewOn,
@@ -426,6 +441,7 @@ const ctx: Ctx = {
     warpSet: setWarpParts,
     setSig(n, d) { if (canEdit() && (n !== model.sig()[0] || d !== model.sig()[1])) model.setSig(n, d); else ui.bump(); },
     toggleSidebar() { st.sidebar = !st.sidebar; ui.bump(); },
+    openProject: (id) => void switchProject(id),
     async renameProject(name: string) {
       const n = name.trim(), info = collab?.info;
       if (!n || !info || n === info.name) return;
@@ -511,7 +527,8 @@ const ctx: Ctx = {
     invalidate: () => invalidate(),
   },
 };
-flushSync(() => createRoot($("#root")).render(<App ctx={ctx} project={project} />));
+const root = createRoot($("#root"));
+flushSync(() => root.render(<App ctx={ctx} project={project} />));
 const canvasEl = $<HTMLCanvasElement>("#canvas");
 const timeline = $("#timeline");
 let canvas!: ArrangeCanvas; // set once CanvasKit has loaded (end of this file)
@@ -999,30 +1016,47 @@ let neededAudio = new Set<string>();
 // there). Leo 2026-10-27: no projects page, start in a demo project.
 let arrived = false;
 let demoQueued = false;                  // Load Demo Song pressed before the project opened
-sync.onChange(() => {
-  if (arrived || version || REVIEW || !sync.joined() || !model.masterId()) return;
-  arrived = true;
-  rememberProject(project);
-  if (demoQueued) loadDemo();
-  if (params.has("demo")) {
-    if (canEdit() && !model.clips().length) loadDemo();
-    const url = new URL(location.href);
-    url.searchParams.delete("demo");
-    history.replaceState(null, "", url.pathname + url.search);
-  }
-});
-sync.onChange((w) => {
-  if (w.doc) {
-    // Clips an undo or a collaborator took away leave the selection ("2 clips selected" after undoing a split).
-    if (st.selection.length) {
-      const ids = new Set(model.clips().map((c) => c.id));
-      const kept = st.selection.filter((k) => ids.has(k.split("@")[0]));
-      if (kept.length !== st.selection.length) { st.selection = kept; sync.setPresence({ sel: kept }); }
+let switched = false;                    // another project opened in this page since it loaded
+/** Listens to the project's sync and media (again for each project opened here). */
+function wireProject() {
+  sync.onBlob((json) => pipe.onBlobFrame(json));
+  sync.onChange(() => {
+    if (arrived || version || REVIEW || !sync.joined() || !model.masterId()) return;
+    arrived = true;
+    rememberProject(project);
+    if (demoQueued) loadDemo();
+    if (params.has("demo") && !switched) {
+      if (canEdit() && !model.clips().length) loadDemo();
+      const url = new URL(location.href);
+      url.searchParams.delete("demo");
+      history.replaceState(null, "", url.pathname + url.search);
+    }
+  });
+  sync.onChange((w) => {
+    if (w.doc) {
+      // Clips an undo or a collaborator took away leave the selection ("2 clips selected" after undoing a split).
+      if (st.selection.length) {
+        const ids = new Set(model.clips().map((c) => c.id));
+        const kept = st.selection.filter((k) => ids.has(k.split("@")[0]));
+        if (kept.length !== st.selection.length) { st.selection = kept; sync.setPresence({ sel: kept }); }
+      }
+      invalidate();
+    } else if (w.presence) { dirtyPresence = true; invalidate(false); }
+    if (w.status && !w.doc) ui.bump(); // save and connection status in the toolbar
+  });
+  media.onImportFailed((name, error) => toast(`Couldn't add ${name}: ${importReason(error)}`));
+  // A download moved on: the clips on that file fill a little more.
+  media.onProgress(() => { scene = buildScene(); invalidate(false); });
+  media.onReady((hash) => {
+    if (pendingPreview?.hash === hash && media.get(hash)) {
+      const p = pendingPreview;
+      pendingPreview = null;
+      startPreview(p.key, hash, p.title);
     }
     invalidate();
-  } else if (w.presence) { dirtyPresence = true; invalidate(false); }
-  if (w.status && !w.doc) ui.bump(); // save and connection status in the toolbar
-});
+  });
+}
+wireProject();
 // The engine's reasons (engine/src/media/decode.cpp) in plain words, with the formats it reads (I3).
 const FORMATS = "WAV, AIFF, FLAC, MP3, OGG or M4A";
 const importReason = (error: string) =>
@@ -1032,17 +1066,6 @@ const importReason = (error: string) =>
   : /rate or channel/.test(error) ? "its sample rate or number of channels isn't supported"
   : /2 GB/.test(error) ? "it's over 2 GB, the largest file Togeda takes. Split it into shorter files"
   : error;
-media.onImportFailed((name, error) => toast(`Couldn't add ${name}: ${importReason(error)}`));
-// A download moved on: the clips on that file fill a little more.
-media.onProgress(() => { scene = buildScene(); invalidate(false); });
-media.onReady((hash) => {
-  if (pendingPreview?.hash === hash && media.get(hash)) {
-    const p = pendingPreview;
-    pendingPreview = null;
-    startPreview(p.key, hash, p.title);
-  }
-  invalidate();
-});
 
 // ---------- Transport (local, ENG-117) ----------
 
@@ -1147,7 +1170,7 @@ function recordSource(trackId: string): string | null {
 const TRACK_MIN_H = 36, TRACK_MAX_H = 200;
 /** How long a press on the play strip is held before dragging draws a new loop (Leo 2026-10-28: no loops from misclicks). */
 let loopHold = 300;
-const HEIGHTS_KEY = `daw.heights.${project}`;
+let HEIGHTS_KEY = `daw.heights.${project}`;
 /**
  * A track's height until someone sets one: tall enough for all its inserts and the + under them
  * (Leo 2026-10-28, instead of "N more in Track View"), never below the default. Main's too.
@@ -1193,15 +1216,13 @@ function zoomTracks(f: number) {
   for (const t of model.tracks()) setTrackHeight(t.id, (st.heights.get(t.id) ?? autoHeight(t.id)) * f, false);
   saveHeights();
 }
-try { for (const [k, v] of JSON.parse(localStorage.getItem(HEIGHTS_KEY) ?? "[]")) st.heights.set(k, v); } catch { /* private window */ }
 
 // The armed track is this browser's, kept per project across reloads.
-const ARMED_KEY = `daw.armed.${project}`;
+let ARMED_KEY = `daw.armed.${project}`;
 function setArmed(id: string | null) {
   st.armed = id;
   try { if (id) localStorage.setItem(ARMED_KEY, id); else localStorage.removeItem(ARMED_KEY); } catch { /* private window */ }
 }
-try { st.armed = localStorage.getItem(ARMED_KEY); } catch { /* private window */ }
 
 // Where you were (Leo 2026-10-27: a reload puts you back): view, playhead, loop,
 // selection and panels, this browser's per project. Saved as the page goes away.
@@ -1211,23 +1232,29 @@ function saveView() {
 }
 addEventListener("pagehide", saveView);
 document.addEventListener("visibilitychange", () => { if (document.hidden) saveView(); });
-try {
-  const v = JSON.parse(localStorage.getItem(VIEW_KEY) ?? "null");
-  const num = (x: unknown, d: number) => (typeof x === "number" && Number.isFinite(x) && x >= 0 ? x : d);
-  if (v && typeof v === "object") {
-    st.scrollTick = num(v.scrollTick, 0);
-    st.pxPerTick = num(v.pxPerTick, 0) || st.pxPerTick;
-    st.scrollY = num(v.scrollY, 0);
-    st.stopTick = num(v.stopTick, 0);
-    if (v.loop && typeof v.loop.on === "boolean") st.loop = { on: v.loop.on, s: num(v.loop.s, 0), e: num(v.loop.e, 0) };
-    if (Array.isArray(v.selection)) st.selection = v.selection.filter((x: unknown) => typeof x === "string");
-    if (typeof v.selectedTrack === "string") st.selectedTrack = v.selectedTrack;
-    for (const k of ["fx", "sidebar"] as const) if (typeof v[k] === "boolean") st[k] = v[k];
-    if (typeof v.snap === "string") st.snap = v.snap;
-    if (typeof v.nudge === "string") st.nudge = v.nudge;
-    if (v.clock === "bars" || v.clock === "time") st.clock = v.clock;
-  }
-} catch { /* private window or an old value */ }
+/** Track heights, the armed track and where you were, this browser's for the project. */
+function restoreView() {
+  try { for (const [k, v] of JSON.parse(localStorage.getItem(HEIGHTS_KEY) ?? "[]")) st.heights.set(k, v); } catch { /* private window */ }
+  try { st.armed = localStorage.getItem(ARMED_KEY); } catch { /* private window */ }
+  try {
+    const v = JSON.parse(localStorage.getItem(VIEW_KEY) ?? "null");
+    const num = (x: unknown, d: number) => (typeof x === "number" && Number.isFinite(x) && x >= 0 ? x : d);
+    if (v && typeof v === "object") {
+      st.scrollTick = num(v.scrollTick, 0);
+      st.pxPerTick = num(v.pxPerTick, 0) || st.pxPerTick;
+      st.scrollY = num(v.scrollY, 0);
+      st.stopTick = num(v.stopTick, 0);
+      if (v.loop && typeof v.loop.on === "boolean") st.loop = { on: v.loop.on, s: num(v.loop.s, 0), e: num(v.loop.e, 0) };
+      if (Array.isArray(v.selection)) st.selection = v.selection.filter((x: unknown) => typeof x === "string");
+      if (typeof v.selectedTrack === "string") st.selectedTrack = v.selectedTrack;
+      for (const k of ["fx", "sidebar"] as const) if (typeof v[k] === "boolean") st[k] = v[k];
+      if (typeof v.snap === "string") st.snap = v.snap;
+      if (typeof v.nudge === "string") st.nudge = v.nudge;
+      if (v.clock === "bars" || v.clock === "time") st.clock = v.clock;
+    }
+  } catch { /* private window or an old value */ }
+}
+restoreView();
 async function startRecording() {
   if (!canEdit() || rec.on || rec.saving || !engine.ready) return;
   // Nothing armed: the selected track if it has no audio yet, else a new
@@ -1307,7 +1334,7 @@ function toggleLoop() {
 // PUX-72: audio does not stretch in R1. The tempo changes at once (undo
 // brings it back) and says so once per project, not in a dialog each time
 // (Leo 2026-10-27, N1).
-const TEMPO_NOTE_KEY = `daw.tempoNote.${project}`;
+let TEMPO_NOTE_KEY = `daw.tempoNote.${project}`;
 function setTempo(v: number) {
   if (!canEdit() || !(v >= 20 && v <= 999)) { ui.bump(); return; }
   if (v === model.bpm()) return;
@@ -2567,6 +2594,17 @@ function newTrack() {
   invalidate();
   ui.bump();
 }
+/** Pro Tools' Duplicate Track (Track menu, Option+Shift+D): a copy under it, selected (Model.duplicateTrack). */
+function duplicateTrack(id = st.selectedTrack) {
+  const t = id ? model.tracks().find((x) => x.id === id) : undefined;
+  if (!t || !canEdit()) return;
+  const nid = model.duplicateTrack(t.id);
+  if (!nid) return;
+  st.selectedTrack = nid;
+  invalidate();
+  ui.bump();
+  toast(`Duplicated ${t.name}. ${keyLabel("Mod+Z")} takes the copy away.`);
+}
 /** Adds a section and opens its name for typing, as Logic does with a new marker. */
 function addSection(tick: number) {
   if (!canEdit()) return;
@@ -2618,10 +2656,11 @@ function ungroupFx(only?: string) {
 }
 const hasClips = () => clipIds().length > 0;
 const hasSel = () => hasClips() || !!st.range;
+const audioTrackSelected = () => !!st.selectedTrack && model.tracks().some((t) => t.id === st.selectedTrack);
 
 // ---------- Clip Mute, color, Reverse, Consolidate (./clipTools.ts) ----------
 
-const toolDeps = { model, media, engine, undo: sync.undo };
+const toolDeps = { get model() { return model; }, get media() { return media; }, engine, get undo() { return sync.undo; } };
 /** The clips Reverse and Mute act on: the selected ones, or with a range, the pieces in it (split off first). */
 function clipsHere(splitRange: boolean): Clip[] {
   const r = st.range;
@@ -2695,7 +2734,9 @@ commands.push(
   { id: "cut", label: "Cut", group: "Edit", keys: ["Mod+X"], run: () => { copySelection(); deleteSelection(); }, enabled: hasSel },
   { id: "copy", label: "Copy", group: "Edit", keys: ["Mod+C"], run: copySelection, enabled: hasSel, viewer: true },
   { id: "paste", label: "Paste at Playhead", group: "Edit", keys: ["Mod+V"], run: () => paste(), enabled: () => clipboard.length > 0 },
-  { id: "duplicate", label: "Duplicate", group: "Edit", keys: ["Mod+D"], run: () => (st.range ? duplicateRange() : select(model.duplicate(clipIds()))), enabled: hasSel },
+  // With no clips or time selected, the selected track (Live's Cmd+D on a track).
+  { id: "duplicate", label: "Duplicate", group: "Edit", keys: ["Mod+D"], run: () => (st.range ? duplicateRange() : hasSel() ? select(model.duplicate(clipIds())) : duplicateTrack()),
+    enabled: () => hasSel() || audioTrackSelected() },
   { id: "split", label: "Split at Playhead or Selection Edges", group: "Edit", keys: ["Mod+E"], run: split, enabled: hasSel },
   // Pro Tools' Cmd+H hides the browser on a Mac.
   { id: "heal", label: "Heal", group: "Edit", keys: isMac ? ["Mod+J"] : ["Mod+H", "Mod+J"], run: heal, enabled: hasSel },
@@ -2735,6 +2776,7 @@ commands.push(
   { id: "ungroup-fx", label: "Ungroup Plug-ins", group: "Tracks", keys: ["Mod+Shift+G"], run: () => ungroupFx(),
     enabled: () => { const t = fxTrack(); return !!t && fxUnits(t, st.fxSel).some((s) => s.rack); } },
   { id: "new-track", label: "New Audio Track", group: "Tracks", keys: ["Mod+Alt+T"], run: newTrack },
+  { id: "duplicate-track", label: "Duplicate Track", group: "Tracks", keys: ["Alt+Shift+D"], run: () => duplicateTrack(), enabled: audioTrackSelected },
   { id: "new-return", label: "New Return Track", group: "Tracks", keys: ["Mod+Alt+R"], run: addReturn, enabled: () => model.returns().length < MAX_RETURNS },
   { id: "taller", label: "Taller Tracks", group: "View", keys: ["Alt+="], run: () => zoomTracks(1.25), viewer: true },
   { id: "shorter", label: "Shorter Tracks", group: "View", keys: ["Alt+-"], run: () => zoomTracks(0.8), viewer: true },
@@ -2748,7 +2790,8 @@ commands.push(
   { id: "fold", label: "Show or Hide Takes", group: "Tracks", keys: ["U"], run: () => { const t = selected(); if (t) ctx.act.fold(t.id); }, viewer: true },
   // Pro Tools' Mix / Edit window key: the Session View is Togeda's mixer.
   { id: "view", label: "Arrangement or Session View", group: "View", keys: ["Mod+="], run: () => setView(st.view === "session" ? "arrange" : "session"), viewer: true },
-  { id: "detail", label: "Clip View or Track View", group: "View", keys: ["Alt+Shift+D"], run: () => ctx.act.setDetail(st.fx ? "clip" : "track"), viewer: true },
+  // Pro Tools keys: Option+Shift+D is Duplicate Track there, so this one is clicked (Clip | Track) or Shift+Tab in Live keys.
+  { id: "detail", label: "Clip View or Track View", group: "View", keys: [], run: () => ctx.act.setDetail(st.fx ? "clip" : "track"), viewer: true },
   // Pro Tools' AudioSuite: a plug-in rendered onto the clip (ui/ProcessView.tsx).
   { id: "process", label: "Render with Plug-in…", group: "Edit", keys: ["Alt+R"], run: () => ctx.act.setDetail("process"), enabled: hasClips },
 
@@ -2802,6 +2845,8 @@ const LIVE_KEYS: Record<string, string[]> = {
 // (Repeat) its reload, so Split and Duplicate keep their keys. C is Cycle, so
 // Add Comment is Shift+C in this set (commentKey in keySet.ts).
 const LOGIC_KEYS: Record<string, string[]> = {
+  "detail": ["Alt+Shift+D"],
+  "duplicate-track": [],
   "play": ["Space", "NumEnter", "Num0"],
   "back": [","],
   "forward": ["."],
@@ -2843,6 +2888,8 @@ const LOGIC_KEYS: Record<string, string[]> = {
 // pick tools, which Togeda doesn't have, so they stay Go to Section; Mac
 // keyboards have no Insert key, so Add Section is also Shift+M.
 const CUBASE_KEYS: Record<string, string[]> = {
+  "detail": ["Alt+Shift+D"],
+  "duplicate-track": [],
   "play": ["Space", "NumEnter", "Num0"],
   "back": [",", "NumSub"],
   "forward": [".", "NumAdd"],
@@ -2879,6 +2926,8 @@ const CUBASE_KEYS: Record<string, string[]> = {
 // Studio One (from PreSonus' Studio One Pro 7 key command sheet). Its
 // Browser key, F5, is the browser's reload.
 const S1_KEYS: Record<string, string[]> = {
+  "detail": ["Alt+Shift+D"],
+  "duplicate-track": [],
   "back": [",", "NumSub"],
   "forward": [".", "NumAdd"],
   "loop": ["P", "NumDiv"],
@@ -2911,6 +2960,8 @@ const S1_KEYS: Record<string, string[]> = {
 // browser's new tab, Record (Ctrl+R) its reload, and on a Mac Cmd+M (Mixer)
 // minimizes the window; Ctrl+Page Up / Down switch tabs on Windows.
 const REAPER_KEYS: Record<string, string[]> = {
+  "detail": ["Alt+Shift+D"],
+  "duplicate-track": [],
   "play": ["Space", "Return", "Num0"],
   "start": ["Home", "W"],
   "loop": ["R", "Mod+Shift+L"],
@@ -3254,6 +3305,7 @@ function trackMenu(id: string): MenuEntry[] {
     ...(chains(model).some((x) => x.id === id) ? [{ id: "commit-track", label: "Commit Track", disabled: ro || committing.has(id), run: () => void commit(id) }] : []),
     "-",
     cmd("new-track"),
+    cmd("duplicate-track", { run: () => duplicateTrack(id), disabled: ro }),
     cmd("new-return"),
     { id: "delete-track", label: "Delete Track", danger: true, disabled: ro, run: () => {
       model.deleteTrack(id);
@@ -3940,8 +3992,9 @@ addEventListener("beforeunload", (e) => { if (sync.unacked() > 0) e.preventDefau
 
 // Test and debugging hook.
 (window as unknown as { __arrange: unknown }).__arrange = {
-  model, media, pipe, engine, st, sync, rec, bridge, midi, fxPanel, session: ctx.session, canvas: () => canvas, act: ctx.act, autoEdit, commit,
-  pic, picEdit,
+  get model() { return model; }, get media() { return media; }, get pipe() { return pipe; }, engine, st, get sync() { return sync; }, rec, bridge, midi, fxPanel,
+  get session() { return ctx.session; }, canvas: () => canvas, act: ctx.act, get autoEdit() { return autoEdit; }, commit,
+  get pic() { return pic; }, get picEdit() { return picEdit; }, project: () => project,
   reviewLag: () => reviewLag,
   // Tests: one export's files, as the dialog would make them (./export.ts).
   exportRender: (o: ExportOptions) => renderExport({ model, media, engine, bridge, user: sync.user, project: "Test", projectId: project },
@@ -4009,7 +4062,7 @@ addEventListener("beforeunload", (e) => { if (sync.unacked() > 0) e.preventDefau
 };
 
 if (REVIEW) void loadReviewMix();
-collab = await mountCollab({
+const collabHooks = (): Parameters<typeof mountCollab>[0] => ({
   project, relayUrl, sync, model, version, canvasEl, fmtPos, toast, review: REVIEW,
   commentKey: () => commentKey(keySet),
   media: pipe,
@@ -4034,9 +4087,89 @@ collab = await mountCollab({
     };
   },
 });
+collab = await mountCollab(collabHooks());
 invalidate();
 sync.connect();
 sweepExportFiles();
+
+// ---------- Another project in this page ----------
+// Opening a project from the browser panel's Projects swaps the project
+// under the page instead of loading a new one, so the panel stays as it is
+// (Leo 2026-10-28, "could it not be reloaded with page on project change?").
+// The engine, Togeda Bridge, MIDI, the canvas and the panel carry on; the
+// project's sync, media, comments, picture and this browser's view of it
+// are made again. Back and Forward step between projects the same way.
+
+async function switchProject(id: string, push = true) {
+  if (id === project || switching) return;
+  const load = () => { if (push) location.assign(projectUrl(id)); else location.reload(); };
+  // A take, an export, an import or a Commit still writing into this project: the page loads instead (it asks first).
+  if (REVIEW || version || rec.on || rec.saving || exporting || importing || committing.size) { load(); return; }
+  switching = true;
+  try {
+    saveView();
+    if (engine.playing()) stop();
+    preview.stop();
+    st.menu = null; st.inlineEdit = null;
+    // Edits out before it goes: anything still unsent after 3 s, and the page loads (and asks) as before.
+    await sync.flush();
+    const until = performance.now() + 3000;
+    while (sync.unacked() > 0 && performance.now() < until) await new Promise((r) => setTimeout(r, 100));
+    if (sync.unacked() > 0) { switching = false; load(); return; }
+    st.loading = true;
+    ui.bump();
+    const next = await openProject<Presence>({ project: id, relayUrl, devUser }, initialOf());
+    // The project that goes.
+    collab?.close();
+    collab = null;
+    pic.close();
+    media.close();
+    await sync.close();
+    // The one that comes, all at once so nothing reads half of each.
+    project = id;
+    if (push) history.pushState(null, "", projectUrl(id));
+    VIEW_KEY = `daw.view.${project}`;
+    HEIGHTS_KEY = `daw.heights.${project}`;
+    ARMED_KEY = `daw.armed.${project}`;
+    TEMPO_NOTE_KEY = `daw.tempoNote.${project}`;
+    sync = next;
+    ({ doc, me } = sync);
+    model = new Model(doc, sync.user);
+    sessionData = new Session(model, sync.user);
+    launcher = new Launcher();
+    pipe = newPipe();
+    media = new Media(pipe);
+    autoRec = newAutoRec();
+    autoEdit = newAutoEdit();
+    pic = newPic();
+    picEdit = newPicEdit();
+    Object.assign(ctx, { model, sync, media, picture: { track: pic, edit: picEdit }, session: newSession() });
+    Object.assign(st, freshState(), { loading: true });
+    restoreView();
+    drag = null; fadeDraft = null; hoverClip = null; fileGhost = null; mark = null;
+    importReport = null; picSeen = null; pendingPreview = null; fadesOpen = false; zoomBack = null;
+    neededAudio = new Set(); arrived = false; demoQueued = false; lastBridge = ""; lastPresenceKey = "";
+    meterHold.clear(); meterShown.clear(); outFiles.clear();
+    switched = true;
+    canvas.forget();
+    wireProject();
+    root.render(<App ctx={ctx} project={project} />);
+    sync.connect();
+    collab = await mountCollab(collabHooks());
+    st.loading = false;
+    if (st.loop.e > st.loop.s) applyLoop();
+    dirtyModel = dirtyEngine = true;
+    invalidate();
+    ui.bump();
+    window.dispatchEvent(new Event("togeda:projects")); // the list's "Open now" and edit times
+  } catch (e) {
+    console.warn("switch project", e);
+    load();
+  } finally {
+    switching = false;
+  }
+}
+addEventListener("popstate", () => { const id = projectFromUrl(); if (id && id !== project) void switchProject(id, false); });
 
 let reviewLag: number | null = null; // tests: how late the decoder had the mix, in frames
 /** A reviewer's page plays the mix through the engine: download it once, decode it and line it up (../review/mix.ts). */

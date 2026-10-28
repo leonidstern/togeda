@@ -25,11 +25,15 @@ import { FadesSheet } from "./FadesSheet";
 import { REVIEW } from "../../review/data";
 
 export function App({ ctx, project }: { ctx: Ctx; project: string }) {
+  // Another project can open in this page (main.tsx switchProject): everything
+  // but the browser panel and the canvases starts again, keyed by the project.
+  // Siblings need keys of their own: two with one key are kept, not replaced.
+  const k = (part: string) => `${part}:${project}`;
   return (
     <AppContext.Provider value={ctx}>
-      <Toolbar />
-      <UpdateBar />
-      <CollabBanner />
+      <Toolbar key={k("Toolbar")} />
+      <UpdateBar key={k("UpdateBar")} />
+      <CollabBanner key={k("CollabBanner")} />
       <div id="middle" className="flex-1 min-h-0 flex">
         {!REVIEW && <Browser />}
         <main id="arrangement" className="flex-1 min-w-0 flex flex-col relative bg-lane">
@@ -39,34 +43,34 @@ export function App({ ctx, project }: { ctx: Ctx; project: string }) {
             <canvas id="overview" aria-label="Song overview" className="flex-1 min-w-0 block h-[38px] touch-none" />
           </div>
           <div className="flex-1 min-h-0 flex relative">
-            <Headers />
+            <Headers key={k("Headers")} />
             <div id="timeline" className="flex-1 min-w-0 relative overflow-hidden">
               <canvas id="canvas" className="block absolute left-0 top-0 touch-none" />
               <div id="insert-mark" hidden className="absolute left-0 top-0 w-px bg-insert [&.lit]:bg-ink pointer-events-none animate-[micro-pulse_1.2s_ease-in-out_infinite] motion-reduce:animate-none" />
               <InlineEdit />
-              <Pins />
+              <Pins key={k("Pins")} />
               <Loading />
             </div>
           </div>
         </main>
-        {!REVIEW && <SessionView />}
-        <SidePanel />
-        {!REVIEW && <MidiPanel />}
+        {!REVIEW && <SessionView key={k("SessionView")} />}
+        <SidePanel key={k("SidePanel")} />
+        {!REVIEW && <MidiPanel key={k("MidiPanel")} />}
       </div>
       {/* A reviewer's page is the timeline and the comments (Leo 2026-10-28). */}
-      {!REVIEW && <Bottom />}
-      <InfoBar />
+      {!REVIEW && <Bottom key={k("Bottom")} />}
+      <InfoBar key={k("InfoBar")} />
       <Toast />
-      <Export />
-      <ImportReportSheet />
-      <CollabSheets project={project} />
-      <MidiOverlay />
-      <ContextMenu />
-      <Shortcuts />
-      <PictureWindow />
-      <SpotSheet />
-      <FadesSheet />
-      <ShareSheet />
+      <Export key={k("Export")} />
+      <ImportReportSheet key={k("ImportReportSheet")} />
+      <CollabSheets key={k("CollabSheets")} project={project} />
+      <MidiOverlay key={k("MidiOverlay")} />
+      <ContextMenu key={k("ContextMenu")} />
+      <Shortcuts key={k("Shortcuts")} />
+      <PictureWindow key={k("PictureWindow")} />
+      <SpotSheet key={k("SpotSheet")} />
+      <FadesSheet key={k("FadesSheet")} />
+      <ShareSheet key={k("ShareSheet")} />
       <AskHost />
     </AppContext.Provider>
   );

@@ -248,6 +248,12 @@ clip. **Save to Computer…** and DAWproject exports include the line.
   keep "Audio N". Drag a header to reorder; right-click a header to rename,
   color or delete the track. Dropping files on an empty "Audio N" track names
   it after the first file, and the whole drop is one **Cmd+Z**.
+- **Duplicate Track** (**Option+Shift+D**, or right-click a header) adds a
+  copy right under the track, named like "Bass.dup1", as Pro Tools does. The
+  copy has the track's clips, takes, Session View clips, plug-ins with their
+  settings, racks, sends, Audio From and To, automation, volume, pan and
+  color. **Cmd+D** with a track selected and no clips or time selected
+  duplicates the track too, as in Live.
 - On the right of each header: the track number turns the track on and off
   (mute), **S** solos it, and the two boxes under them set volume and pan.
   Drag them or scroll over them (**Shift** for 0.1 dB steps), click to type an
