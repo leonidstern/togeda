@@ -16,13 +16,15 @@ const strip = async (name, out, edit = (c) => c) => {
 const peerTmp = await strip("peer.ts", "./.peer-test-peer.mjs");
 const wmTmp = await strip("warpmap.ts", "./.peer-test-warpmap.mjs");
 const valTmp = await strip("values.ts", "./.peer-test-values.mjs");
+const tcTmp = await strip("timecode.ts", "./.peer-test-timecode.mjs");
 const tmp = await strip("model.ts", "./.peer-test-model.mjs",
-  (c) => c.replace(/"loro-crdt\/web"/g, '"loro-crdt"').replace(/"\.\/peer"/g, '"./.peer-test-peer.mjs"').replace(/"\.\/warpmap"/g, '"./.peer-test-warpmap.mjs"').replace(/"\.\/values"/g, '"./.peer-test-values.mjs"'));
+  (c) => c.replace(/"loro-crdt\/web"/g, '"loro-crdt"').replace(/"\.\/peer"/g, '"./.peer-test-peer.mjs"').replace(/"\.\/warpmap"/g, '"./.peer-test-warpmap.mjs"').replace(/"\.\/values"/g, '"./.peer-test-values.mjs"').replace(/"\.\/timecode"/g, '"./.peer-test-timecode.mjs"'));
 const { Model } = await import(tmp.href);
 rmSync(tmp);
 rmSync(peerTmp);
 rmSync(wmTmp);
 rmSync(valTmp);
+rmSync(tcTmp);
 const { LoroDoc, LoroMap } = await import("loro-crdt");
 
 let failed = 0;

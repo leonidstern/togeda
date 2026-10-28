@@ -16,13 +16,15 @@ const strip = async (name, out, edit = (c) => c) => {
 const peerTmp = await strip("peer.ts", "./.undo-test-peer.mjs");
 const wmTmp = await strip("warpmap.ts", "./.undo-test-warpmap.mjs");
 const valTmp = await strip("values.ts", "./.undo-test-values.mjs");
+const tcTmp = await strip("timecode.ts", "./.undo-test-timecode.mjs");
 const tmp = await strip("model.ts", "./.undo-test-model.mjs",
-  (c) => c.replace(/"loro-crdt\/web"/g, '"loro-crdt"').replace(/"\.\/peer"/g, '"./.undo-test-peer.mjs"').replace(/"\.\/warpmap"/g, '"./.undo-test-warpmap.mjs"').replace(/"\.\/values"/g, '"./.undo-test-values.mjs"'));
+  (c) => c.replace(/"loro-crdt\/web"/g, '"loro-crdt"').replace(/"\.\/peer"/g, '"./.undo-test-peer.mjs"').replace(/"\.\/warpmap"/g, '"./.undo-test-warpmap.mjs"').replace(/"\.\/values"/g, '"./.undo-test-values.mjs"').replace(/"\.\/timecode"/g, '"./.undo-test-timecode.mjs"'));
 const { Model } = await import(tmp.href);
 rmSync(tmp);
 rmSync(peerTmp);
 rmSync(wmTmp);
 rmSync(valTmp);
+rmSync(tcTmp);
 const { LoroDoc, UndoManager } = await import("loro-crdt");
 
 let failed = 0;
