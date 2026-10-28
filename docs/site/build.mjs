@@ -94,6 +94,8 @@ function render(md) {
 }
 
 const pages = files.map((f) => ({ file: f, slug: slug(f), ...render(readFileSync(join(guide, f), "utf8")) }));
+// The name above already says "Togeda guide", so the Overview page is headed by its name in the page list.
+for (const p of pages) if (p.file === "README.md") p.body = p.body.replace(/^<h1>.*?<\/h1>/, "<h1>Overview</h1>");
 const nav = (cur) => pages.map((p) => `<a href="${p.slug}"${p === cur ? ' aria-current="page"' : ""}>${p.file === "README.md" ? "Overview" : esc(p.title)}</a>`).join("");
 
 rmSync(out, { recursive: true, force: true });
