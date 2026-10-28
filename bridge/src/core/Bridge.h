@@ -46,7 +46,8 @@ struct BridgeStatus {
     bool listening = false;
     int port = 0;
     std::string error;
-    std::string code;          // pairing code shown in the window
+    std::string code;          // pairing code shown in the window ("" while pairing is paused)
+    bool pairingPaused = false; // wrong codes were entered: no pairing until New Code
     bool tls = false;          // certificate ready
     int plugins = 0;           // listed in the DAW (shown formats)
     bool scanning = false;     // reading installed plug-ins (Scan.h); the list grows as each format is done
@@ -129,6 +130,8 @@ private:
     std::string error_;
     std::string code_;
     int wrongCodes_ = 0;
+    bool pairingPaused_ = false;
+    double codeMadeMs_ = 0;
 
     struct Pairing {
         std::string id, token, origin, name;

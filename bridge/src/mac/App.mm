@@ -338,6 +338,11 @@ std::string host(const std::string& origin) {
             instances ? [NSString stringWithFormat:@"%s\n%d plug-in%s running", host(paired->origin).c_str(), instances,
                                                    instances == 1 ? "" : "s"]
                       : ns(host(paired->origin));
+    } else if (st.pairingPaused) {
+        // Wrong codes came in (Bridge.cpp kMaxWrongCodes): nothing pairs until a new code.
+        _code.stringValue = @"Pairing paused";
+        _code.font = [NSFont systemFontOfSize:22 weight:NSFontWeightRegular];
+        _detail.stringValue = @"Wrong codes were typed. Choose New Pairing Code (⌘N) to pair.";
     } else {
         _code.stringValue = st.code.size() == 6 ? [NSString stringWithFormat:@"%s %s", st.code.substr(0, 3).c_str(),
                                                                              st.code.substr(3).c_str()]
