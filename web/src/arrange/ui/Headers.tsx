@@ -18,6 +18,7 @@ import { Inserts, insertLines, TailLine } from "./Inserts";
 import { RECORDING } from "../features";
 import { PictureRow } from "./Picture";
 import { Activator, BackToArrangement, Meter, PanBox, SoloButton, VolumeBox, type Col } from "./Session";
+import { REVIEW, reviewTitle } from "../../review/data";
 
 export function Headers() {
   const app = useApp();
@@ -36,7 +37,12 @@ export function Headers() {
   return shown.current = (
     <div id="headers" className="w-[260px] flex-none flex flex-col border-r border-line">
       {/* Back to Arrangement gets a line of its own under the buttons, so all of them show in full. */}
-      <div id="headers-top" className="h-ruler flex-none flex flex-col justify-center gap-1 px-2.5 bg-head border-b border-line">
+      {REVIEW ? <div id="headers-top" className="h-ruler flex-none flex flex-col justify-center px-2.5 bg-head border-b border-line leading-[1.3]">
+        {/* A reviewer's page: what was sent, by whom; no project tools (Leo 2026-10-28). */}
+        <span className="text-[12px] font-medium">{reviewTitle(REVIEW.data)}</span>
+        <span className="text-[11px] text-text2">Sent by {REVIEW.data.by || "the team"}</span>
+      </div>
+      : <div id="headers-top" className="h-ruler flex-none flex flex-col justify-center gap-1 px-2.5 bg-head border-b border-line">
         <div className="flex items-center gap-1">
           <Button id="add-track" className={topButton} onPress={act.addTrack}>{lbl("+ Add Track")}</Button>
           <ToggleButton id="automation" isSelected={app.st.autoShow} onChange={act.toggleAuto}
@@ -46,7 +52,7 @@ export function Headers() {
             : <span id="track-count" className="lbl ml-1 text-text3 text-[11px] whitespace-nowrap">{tracks.length} track{tracks.length === 1 ? "" : "s"}</span>}
         </div>
         {app.session.overriding() && <BackToArrangement className="!px-1.5 !text-[11px] !font-normal" />}
-      </div>
+      </div>}
       <div id="header-viewport" className="flex-1 overflow-hidden relative">
         <div id="header-rows" ref={rowsEl} className="absolute inset-x-0 top-0" style={{ height: last ? last.y + last.h : 0 }}>
           {/* Rows are rebuilt on the next frame, so a track deleted since then has none to draw. */}
@@ -54,6 +60,7 @@ export function Headers() {
             : r.kind === "picture" ? <PictureRow key="picture" r={r} />
             : r.kind === "auto" ? <AutoRow key={r.key} r={r} />
             : !byId.has(r.trackId) ? null
+            : REVIEW ? <ReviewMixRow key={r.key} r={r} t={byId.get(r.trackId)!} />
             : r.kind === "lane" ? <LaneRow key={r.key} r={r} t={byId.get(r.trackId)!} />
             : <TrackRow key={r.key} r={r} t={byId.get(r.trackId)!} grab={grab} dragging={drop?.id === r.trackId} />)}
           {drop && <div id="track-drop" className="absolute inset-x-0 h-0.5 -mt-px bg-accent z-10 pointer-events-none" style={{ top: drop.y }} />}
@@ -237,6 +244,22 @@ export function HeightGrip({ id, h, reset = 64 }: { id: string; h: number; reset
         el.addEventListener("pointermove", move);
         el.addEventListener("pointerup", up);
       }} />
+  );
+}
+
+/** A reviewer's one track: the printed mix, with no controls (Leo 2026-10-28, "Review mode, with defaults"). */
+function ReviewMixRow({ r, t }: { r: Row; t: Track }) {
+  const app = useApp();
+  const sent = REVIEW!.data;
+  return (
+    <div className={cx(th, "border-line select-none bg-head")} data-track={t.id} style={{ top: r.y, height: r.h }}>
+      <div className={strip} style={{ background: app.trackColor(t) }} />
+      <div className="body flex-1 min-w-0 pl-2 pr-2 pt-1 flex flex-col gap-0.5">
+        <span className="name text-[12px] font-medium whitespace-nowrap">{t.name}</span>
+        <span className="text-[11px] text-text2">The mix as you hear it</span>
+        {sent.people.length > 1 && <span className="text-[11px] text-text3 whitespace-normal">Reviewers: {sent.people.map((p) => p.name).join(", ")}</span>}
+      </div>
+    </div>
   );
 }
 

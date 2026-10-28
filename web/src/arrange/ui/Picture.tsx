@@ -16,6 +16,7 @@ import { framesToTc, RATES, rateId, rateLabel } from "../timecode";
 import { SIZE } from "../../ui/sizes";
 import { Icon } from "../../ui/Icon";
 import { useApp } from "./ctx";
+import { REVIEW } from "../../review/data";
 import { HeightGrip } from "./Headers";
 import { ScrubField } from "./ScrubField";
 
@@ -78,7 +79,7 @@ export function PictureRow({ r }: { r: Row }) {
       {pic.cutsDone !== null ? <span className={dim} data-picture-cuts>Finding cuts {Math.round(pic.cutsDone * 100)}%</span>
         : pic.guiding !== null ? <span className={dim} data-picture-guiding>Reading the sound {Math.round(pic.guiding * 100)}%</span>
         : <span className={dim} data-picture-start>Starts {framesToTc(v.tc, model.videoRate())}</span>}
-      {pic.source === "copy" && <Button id="picture-link-original" className={lineBtn} onPress={() => void edit.link()}>Link Your Original…</Button>}
+      {pic.source === "copy" && !REVIEW && <Button id="picture-link-original" className={lineBtn} onPress={() => void edit.link()}>Link Your Original…</Button>}
     </>;
     if (pic.fetching !== null) return <span className={dim} data-picture-fetching>Downloading the picture {Math.round(pic.fetching * 100)}%</span>;
     if (pic.state === "permission") return <Push small primary id="picture-allow" onPress={() => void pic.allow()} className="self-start">Allow Access</Push>;
@@ -95,21 +96,21 @@ export function PictureRow({ r }: { r: Row }) {
   })();
   return (
     <div className={cx(th, "picture bg-th-master border-line select-none")} style={{ top: r.y, height: r.h }} data-picture-row
-      onContextMenu={(e) => { e.preventDefault(); menu(e.clientX, e.clientY); }}>
+      onContextMenu={(e) => { e.preventDefault(); if (!REVIEW) menu(e.clientX, e.clientY); }}>
       <div className={strip} style={{ background: "#e5e5e7" }} />
       <div className="body flex-1 min-w-0 pl-2 pr-1 pt-1 pb-0.5 flex flex-col gap-0.5 overflow-hidden">
         <div className="h-[18px] flex-none flex items-center gap-1.5 min-w-0">
           <span className="name text-[12px] font-medium whitespace-nowrap">Picture</span>
-          <Button id="picture-version" aria-label={`Cut of the picture: ${cut?.label ?? ""}`} data-info="The cut playing. Earlier cuts stay here with their cut marks."
+          {!REVIEW && <Button id="picture-version" aria-label={`Cut of the picture: ${cut?.label ?? ""}`} data-info="The cut playing. Earlier cuts stay here with their cut marks."
             className="h-4 flex items-center gap-0.5 pl-1.5 pr-0.5 rounded-[1px] border-0 bg-ctl text-text text-[10px] whitespace-nowrap data-[pressed]:bg-seg"
             onPress={(e) => { const b = at(e); act.openMenu(b.left, b.bottom + 4, edit.versionItems(), e.pointerType === "keyboard"); }}>
             {cut?.label}<Icon name="chevron" className="size-3" />
-          </Button>
+          </Button>}
         </div>
-        <Button id="picture-menu" aria-label={`${v.name}: picture track menu`} className={lineBtn} data-picture-name
+        {REVIEW ? <span className={dim} data-picture-name>The picture as sent</span> : <Button id="picture-menu" aria-label={`${v.name}: picture track menu`} className={lineBtn} data-picture-name
           onPress={(e) => { const b = at(e); menu(b.left, b.bottom + 4, e.pointerType === "keyboard"); }}>
           {shownCopy ? `${shownCopy.h}p copy from ${edit.nameOf(shownCopy.by)}` : v.name}
-        </Button>
+        </Button>}
         <span className={dim} data-picture-info>{rateLabel(model.videoRate())} · {shownCopy ? `${shownCopy.w}×${shownCopy.h}` : `${v.w}×${v.h}`}</span>
         {status}
         {!ro && (pic.state === "linked" || guide) && (guide
@@ -121,9 +122,9 @@ export function PictureRow({ r }: { r: Row }) {
         <ToggleButton id="picture-window-toggle" className={toggle} isSelected={pic.state === "linked" && pic.mode !== "hidden"} isDisabled={pic.state !== "linked"}
           data-info={`The picture window (${keyLabel("Alt+V")})`}
           onChange={() => (pic.mode === "popout" ? pic.setMode("float") : edit.toggleWindow())}>Show</ToggleButton>
-        <ToggleButton id="picture-lock" className={toggle} isSelected={lock} isDisabled={ro}
+        {!REVIEW && <ToggleButton id="picture-lock" className={toggle} isSelected={lock} isDisabled={ro}
           data-info={lock ? "Locked for everyone: Spot Video, Frame Rate, new cuts and removing the track wait until it's unlocked" : "Lock the picture for everyone, so it can't be moved or re-timed by mistake"}
-          onChange={() => edit.toggleLock()}>Lock</ToggleButton>
+          onChange={() => edit.toggleLock()}>Lock</ToggleButton>}
         <ScrubField id="picture-offset" label="Picture offset for you" value={pic.offset} reset={0} digits={0} min={-1000} max={1000} step={1} fine={1} dragStep={1}
           info={`Your picture offset: ${fmtOffset(pic.offset)}rames. Positive shows the picture later, for a screen that runs early. Only for you.`}
           format={fmtOffset} parse={parseOffset} className={box} onSet={(n) => pic.setOffset(n)} />
@@ -160,7 +161,9 @@ export function PictureWindow() {
   if (!shown || !v) return null;
   const aspect = v.w && v.h ? v.w / v.h : 16 / 9;
   const w = Math.max(200, Math.min(box.w, innerWidth - 32)), h = w / aspect + (w < 560 ? 52 : 26); // the title bar wraps to two lines when narrow
-  const x = box.x < 0 ? innerWidth - w - 24 : Math.max(0, Math.min(box.x, innerWidth - w));
+  // At first right of the timeline, clear of the comments or history panel (300 px) when it's open.
+  const side = app.collab()?.panel ? 300 : 0;
+  const x = box.x < 0 ? Math.max(0, innerWidth - side - w - 24) : Math.max(0, Math.min(box.x, innerWidth - w));
   const y = box.y < 0 ? 140 : Math.max(0, Math.min(box.y, innerHeight - h));
   const drag = (e: React.PointerEvent, resize: boolean) => {
     if (e.button !== 0 || (e.target as HTMLElement).closest("button")) return;
@@ -183,8 +186,8 @@ export function PictureWindow() {
         <SyncChip />
         <span className="flex-1" />
         <span className="text-text2 whitespace-nowrap">Offset {pic.offset} frame{Math.abs(pic.offset) === 1 ? "" : "s"}</span>
-        <Button className={cx(small, "bg-seg text-text")} onPress={() => void app.picture.edit.setOffset()}>Set Offset…</Button>
-        <Button className={cx(small, "bg-seg text-text")} onPress={() => pic.setMode("dock")}>Dock</Button>
+        {!REVIEW && <Button className={cx(small, "bg-seg text-text")} onPress={() => void app.picture.edit.setOffset()}>Set Offset…</Button>}
+        {!REVIEW && <Button className={cx(small, "bg-seg text-text")} onPress={() => pic.setMode("dock")}>Dock</Button>}
         <Button className={cx(small, "bg-seg text-text")} onPress={() => { pic.popOut(); }}>Pop Out</Button>
         <Button aria-label="Hide the picture window" className={cx(small, "bg-seg text-text")} onPress={() => pic.setMode("hidden")}>Hide</Button>
       </div>

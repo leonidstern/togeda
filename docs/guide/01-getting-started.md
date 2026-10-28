@@ -122,20 +122,26 @@ Studio One and others.
 
 ## Share
 
-Choose **Share** to invite people by email or to turn on a link. Each person,
-and the link, gets a role: **Can view**, **Can comment** or **Can edit**.
-Changes by anyone show up for everyone straight away, with their name on
-their cursor.
+Choose **Share**. The **People** tab is for the project itself: **Invite to
+project** by email as **Can comment** or **Can edit**, and the **Project
+link**. Changes by anyone show up for everyone straight away, with their
+name on their cursor.
 
-![The Share sheet](images/share.png)
+![The Share window, People tab](images/share.png)
 
 - Owners and editors can invite. Togeda sends no email: an invited person
   joins when they sign in with that address, so send them the project link.
   Your invite also lets them past the waitlist.
-- A view link needs no account to listen. With a comment or edit link,
-  people sign in, then land in the project.
-- The owner changes roles, removes people and sets the link. **Reset Link**
-  makes the old link stop working.
+- **Project link** can be off, or let anyone with it listen, comment or
+  edit. A listen link needs no account. With a comment or edit link, people
+  sign in, then land in the project.
+- The owner changes roles, removes people and sets the link. **Make New
+  Link** makes the old link stop working.
 
-People who can view can still play the song, solo tracks and export. See
-[Working together](02-working-together.md) for what each role can do.
+People who open a listen link can still play the song, solo tracks and
+export. See [Working together](02-working-together.md) for what each role
+can do.
+
+The **Review** tab sends a mix to people outside the project, such as a
+director or a client: their own link to one version, with the picture, and
+no account needed. See [Sending for review](02-working-together.md#sending-for-review).

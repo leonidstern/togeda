@@ -23,6 +23,7 @@ import type { Session } from "../session";
 import type { PictureTrack } from "../video";
 import type { PictureEdit } from "../pictureEdit";
 import type { MidiControl } from "../midi/control";
+import type { ReviewSender } from "../../ShareDialog";
 
 export type Presence = {
   user: string; colorIdx: number; area: "arr" | "session";
@@ -202,7 +203,9 @@ export type Ctx = {
     warpMode(clip: string, mode: WarpMode): void; segBpm(clip: string, bpm: number): void;
     warpSet(clip: string, patch: Partial<Pick<Warp, "transpose" | "formants">>): void;
     toggleSidebar(): void; toggleFx(): void; exportDialog(): void;
-    /** Arrangement or Session View (Cmd+=). */
+    /** Can review in the Share window: a new version for these people, or more people on one sent (../../ShareDialog.tsx). */
+    sendReview: ReviewSender["send"];
+        /** Arrangement or Session View (Cmd+=). */
     setView(view: "arrange" | "session"): void;
     /** Detail View: the selected clip, the selected track (Alt+Shift+D), or Process for the clip (Alt+R). */
     setDetail(view: "clip" | "track" | "process"): void;

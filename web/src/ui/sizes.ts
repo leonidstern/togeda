@@ -17,4 +17,6 @@ export const SIZE = {
   master: px("master", 64),
   /** The picture track: its name, file, rate and size, start and guide audio lines. */
   picture: px("picture", 104),
+  /** The mix lane on a reviewer's page (../review/), the one track there. */
+  reviewMix: px("review-mix", 144),
 };

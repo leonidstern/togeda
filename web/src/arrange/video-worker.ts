@@ -6,16 +6,31 @@
 // (section B): every frame re-encoded at its own time, H.264 in an .mp4 with
 // mp4-muxer (MIT), hashed for upload; and reads the video's own sound for a
 // guide track (AAC or Opus through WebCodecs, or the PCM in an editor's .mov)
-// into a 24-bit WAV. Nothing leaves the computer here.
+// into a 24-bit WAV; and makes the small mix reviewers play (section F): the
+// printed mix encoded as AAC (Opus where the browser can't make AAC) in an
+// .mp4, with its waveform. Nothing leaves the computer here.
 
+import { SYNC_FRAMES } from "../review/mix";
 import { createFile, DataStream, Endianness, MP4BoxBuffer, type ISOFile, type Movie, type Sample } from "mp4box";
 import { ArrayBufferTarget, Muxer } from "mp4-muxer";
 
 // TypeScript 5.6's DOM lib has WebCodecs' video half only; the audio half
 // the guide track reads with, as far as it's used here.
-type AudioData = { numberOfFrames: number; numberOfChannels: number; copyTo(dst: Float32Array, o: { planeIndex: number; format: "f32-planar" }): void; close(): void };
 type AudioDecoderConfig = { codec: string; sampleRate: number; numberOfChannels: number; description?: BufferSource };
 declare class EncodedAudioChunk { constructor(init: { type: "key" | "delta"; timestamp: number; duration?: number; data: BufferSource }); }
+declare class AudioData {
+  constructor(init: { format: "f32"; sampleRate: number; numberOfFrames: number; numberOfChannels: number; timestamp: number; data: BufferSource });
+  readonly numberOfFrames: number; readonly numberOfChannels: number;
+  copyTo(dst: Float32Array, o: { planeIndex: number; format: "f32-planar" }): void; close(): void;
+}
+type AudioEncoderConfig = { codec: string; sampleRate: number; numberOfChannels: number; bitrate?: number };
+type EncodedAudioChunkMeta = { decoderConfig?: { codec: string; sampleRate: number; numberOfChannels: number; description?: BufferSource } };
+declare class AudioEncoder {
+  constructor(init: { output: (c: EncodedAudioChunk, meta?: EncodedAudioChunkMeta) => void; error: (e: DOMException) => void });
+  static isConfigSupported(c: AudioEncoderConfig): Promise<{ supported?: boolean }>;
+  readonly encodeQueueSize: number;
+  configure(c: AudioEncoderConfig): void; encode(d: AudioData): void; flush(): Promise<void>; close(): void;
+}
 declare class AudioDecoder {
   constructor(init: { output: (d: AudioData) => void; error: (e: DOMException) => void });
   static isConfigSupported(c: AudioDecoderConfig): Promise<{ supported?: boolean }>;
@@ -30,7 +45,17 @@ export type Probe = {
 };
 /** The shared copy (section B): at most 720 lines, every frame at its own time. */
 export type Copy = { blob: Blob; hash: string; size: number; w: number; h: number; codec: string };
-export type ToWorker = { kind: "probe"; file: File } | { kind: "cuts"; file: File } | { kind: "copy"; file: File } | { kind: "audio"; file: File };
+/**
+ * The mix reviewers play: an .mp4 with one sound track, its hash, and up to
+ * 2,000 levels (0..255) for its waveform. `sync` is SYNC_FRAMES of the mix
+ * itself (mono, 8-bit, base64) from frame `at`: encoders put a short silence
+ * before the sound, of a length that depends on the browser, so the review
+ * page finds this piece in what it decoded and lines the mix up with the
+ * picture to the sample (../review/mix.ts).
+ */
+export type ReviewMix = { blob: Blob; hash: string; codec: string; dur: number; peaks: number[]; sync: { at: number; data: string } | null };
+export type ToWorker = { kind: "probe"; file: File } | { kind: "cuts"; file: File } | { kind: "copy"; file: File } | { kind: "audio"; file: File }
+  | { kind: "mix"; wav: Blob };
 export type FromWorker =
   | { kind: "probe"; probe: Probe | null; error?: string }
   | { kind: "progress"; done: number }
@@ -38,6 +63,7 @@ export type FromWorker =
   | { kind: "copy"; copy: Copy }
   /** The video's own sound as a WAV, or null when it has none. */
   | { kind: "audio"; wav: Blob | null }
+  | { kind: "mix"; mix: ReviewMix }
   | { kind: "error"; error: string };
 
 const CHUNK = 4 << 20;
@@ -339,6 +365,99 @@ async function sound(file: File, post: (m: FromWorker) => void) {
   post({ kind: "audio", wav: chans[0].length ? wav(chans, rate) : null });
 }
 
+/** The parts of a WAV file the mix needs: where its samples are and how they're stored. */
+async function wavInfo(wav: Blob) {
+  const head = new DataView(await wav.slice(0, Math.min(wav.size, 4096)).arrayBuffer());
+  const tag = (o: number) => String.fromCharCode(head.getUint8(o), head.getUint8(o + 1), head.getUint8(o + 2), head.getUint8(o + 3));
+  if (head.byteLength < 12 || tag(0) !== "RIFF" || tag(8) !== "WAVE") throw new Error("the mix isn't a WAV file");
+  let o = 12, ch = 0, rate = 0, bits = 0, float = false;
+  while (o + 8 <= head.byteLength) {
+    const id = tag(o), size = head.getUint32(o + 4, true);
+    if (id === "fmt ") {
+      const fmt = head.getUint16(o + 8, true);
+      ch = head.getUint16(o + 10, true); rate = head.getUint32(o + 12, true); bits = head.getUint16(o + 22, true);
+      float = fmt === 3 || (fmt === 0xfffe && head.getUint16(o + 32, true) === 3);
+    } else if (id === "data") {
+      if (!float || bits !== 32 || !ch) throw new Error("the mix must be 32-bit float");
+      return { ch, rate, start: o + 8, frames: Math.floor(Math.min(size, wav.size - o - 8) / (4 * ch)) };
+    }
+    o += 8 + size + (size & 1);
+  }
+  throw new Error("the mix has no samples");
+}
+
+/**
+ * The review mix: AAC at 256 kbps (iPhones and every browser play it), or
+ * Opus at 192 kbps where this browser can't encode AAC (Firefox, Linux).
+ */
+async function reviewMix(wav: Blob, post: (m: FromWorker) => void) {
+  const { ch, rate, start, frames } = await wavInfo(wav);
+  const channels = Math.min(2, ch);
+  const aac: AudioEncoderConfig = { codec: "mp4a.40.2", sampleRate: rate, numberOfChannels: channels, bitrate: 256_000 };
+  const opus: AudioEncoderConfig = { codec: "opus", sampleRate: rate, numberOfChannels: channels, bitrate: 192_000 };
+  const useAac = !!(await AudioEncoder.isConfigSupported(aac).catch(() => null))?.supported;
+  if (!useAac && !(await AudioEncoder.isConfigSupported(opus).catch(() => null))?.supported) throw new Error("this browser can't make the review mix");
+  const muxer = new Muxer({ target: new ArrayBufferTarget(), audio: { codec: useAac ? "aac" : "opus", sampleRate: rate, numberOfChannels: channels }, fastStart: "in-memory", firstTimestampBehavior: "offset" });
+  let failed: unknown = null;
+  const encoder = new AudioEncoder({
+    output: (c, meta) => { try { muxer.addAudioChunk(c as never, meta as never); } catch (e) { failed ??= e; } },
+    error: (e) => { failed ??= e; },
+  });
+  encoder.configure(useAac ? aac : opus);
+  const BUCKETS = Math.min(2000, Math.max(1, Math.ceil(frames / 256)));
+  const peaks = new Float32Array(BUCKETS);
+  const STEP = rate; // a second at a time
+  // Where the sound starts most sharply in the first two minutes (the loudest jump between 1,024-frame blocks), for `sync`.
+  const BLOCK = 1024, scan = Math.min(frames, 120 * rate);
+  let prev = 0, best = { at: -1, jump: 0 }, acc = 0;
+  let lastPost = 0;
+  for (let f = 0; f < frames && !failed; f += STEP) {
+    const n = Math.min(STEP, frames - f);
+    const src = new Float32Array(await wav.slice(start + f * 4 * ch, start + (f + n) * 4 * ch).arrayBuffer());
+    const data = new Float32Array(n * channels);
+    for (let i = 0; i < n; i++) {
+      let peak = 0;
+      for (let c = 0; c < channels; c++) { const v = src[i * ch + c]; data[i * channels + c] = v; peak = Math.max(peak, Math.abs(v)); }
+      const b = Math.min(BUCKETS - 1, Math.floor(((f + i) / frames) * BUCKETS));
+      if (peak > peaks[b]) peaks[b] = peak;
+      const at = f + i;
+      if (at < scan) {
+        acc += src[i * ch] * src[i * ch];
+        if ((at + 1) % BLOCK === 0) {
+          const rms = Math.sqrt(acc / BLOCK);
+          if (rms - prev > best.jump) best = { at: at + 1 - BLOCK, jump: rms - prev };
+          prev = rms;
+          acc = 0;
+        }
+      }
+    }
+    while (encoder.encodeQueueSize > 8) await new Promise((ok) => setTimeout(ok, 1));
+    encoder.encode(new AudioData({ format: "f32", sampleRate: rate, numberOfFrames: n, numberOfChannels: channels, timestamp: Math.round((f / rate) * 1e6), data }));
+    if (performance.now() - lastPost > 300) { lastPost = performance.now(); post({ kind: "progress", done: Math.min(0.99, f / frames) }); }
+  }
+  if (!failed) await encoder.flush().catch((e) => { failed ??= e; });
+  encoder.close();
+  if (failed) throw failed instanceof Error ? failed : new Error(String(failed));
+  muxer.finalize();
+  const buf = muxer.target.buffer;
+  let sync: ReviewMix["sync"] = null;
+  if (best.at >= 0 && frames >= SYNC_FRAMES) {
+    const at = Math.max(0, Math.min(frames - SYNC_FRAMES, best.at - SYNC_FRAMES / 4));
+    const src = new Float32Array(await wav.slice(start + at * 4 * ch, start + (at + SYNC_FRAMES) * 4 * ch).arrayBuffer());
+    let top = 1e-9;
+    for (let i = 0; i < SYNC_FRAMES; i++) top = Math.max(top, Math.abs(src[i * ch]));
+    const bytes = new Uint8Array(SYNC_FRAMES);
+    for (let i = 0; i < SYNC_FRAMES; i++) bytes[i] = Math.round((src[i * ch] / top) * 127) & 0xff;
+    sync = { at, data: btoa(String.fromCharCode(...bytes)) };
+  }
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", buf));
+  const hash = Array.from(digest, (b) => b.toString(16).padStart(2, "0")).join("");
+  post({ kind: "mix", mix: {
+    blob: new Blob([buf], { type: "audio/mp4" }), hash, codec: useAac ? "aac" : "opus", dur: frames / rate,
+    peaks: Array.from(peaks, (p) => Math.round(Math.min(1, p) * 255)), sync,
+  } });
+}
+
 self.onmessage = async (e: MessageEvent<ToWorker>) => {
   const post = (m: FromWorker) => (self as unknown as Worker).postMessage(m);
   const m = e.data;
@@ -346,6 +465,7 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
     if (m.kind === "probe") post({ kind: "probe", probe: await probe(m.file) });
     else if (m.kind === "copy") await copy(m.file, post);
     else if (m.kind === "audio") await sound(m.file, post);
+    else if (m.kind === "mix") await reviewMix(m.wav, post);
     else await cuts(m.file, post);
   } catch (err) {
     if (m.kind === "probe") post({ kind: "probe", probe: null, error: String((err as Error)?.message ?? err) });

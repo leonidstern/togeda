@@ -24,6 +24,7 @@ const GLYPHS = {
   play: { body: <path d="M1.5 1.2c0-.6.6-.9 1.1-.6l7.6 4.8c.5.3.5.9 0 1.2L2.6 11.4c-.5.3-1.1 0-1.1-.6z" />, c: [6.04, 6], nudge: [0.75, 0] },
   playSm: { body: <path d="M1.5 0.8l6 3.7-6 3.7z" />, c: [4.5, 4.5], nudge: [0.5, 0] },
   stop: { body: <rect width="10" height="10" rx="1.5" />, c: [5, 5] },
+  pause: { body: <><rect width="3.5" height="11" rx="1" /><rect x="6.5" width="3.5" height="11" rx="1" /></>, c: [5, 5.5] },
   stopSm: { body: <rect width="8" height="8" rx="1.5" />, c: [4, 4] },
   pauseSm: { body: <><rect width="2.5" height="8" rx="0.5" /><rect x="5" width="2.5" height="8" rx="0.5" /></>, c: [3.75, 4] },
   record: { body: <circle cx="5" cy="5" r="5" />, c: [5, 5] },

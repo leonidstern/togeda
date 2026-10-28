@@ -64,9 +64,9 @@ await A.fill("[role=dialog] [name=email]", "ben@dev.local");
 await pick(A, "[role=dialog] [data-name=invite-role]", "Can comment");
 await A.click("[role=dialog] [data-invite]");
 ok("invite adds Ben", await until(A, () => /ben@dev\.local/.test(document.querySelector("[role=dialog] .msg")?.textContent ?? "")));
-await pick(A, "[role=dialog] [data-name=link]", "Anyone with the link can view");
-ok("link appears", await until(A, () => document.querySelector("[role=dialog] .linkbox input")?.value.includes("link=")));
-const link = await A.inputValue("[role=dialog] .linkbox input");
+await pick(A, "[role=dialog] [data-name=link]", "Anyone with the link can listen");
+ok("link appears", await until(A, () => document.querySelector("[role=dialog] [data-link-url]")?.textContent.includes("link=")));
+const link = await A.textContent("[role=dialog] [data-link-url]");
 await shot(A, "share-dialog");
 await A.click("[role=dialog] .foot button");
 
@@ -131,7 +131,7 @@ ok("opening it reads it", await until(A, () => !document.querySelector("#comment
 const reads = (await (await api("anna", `/v1/projects/${project}/comment-reads`)).json()).reads;
 ok("read state kept by the api", Boolean(reads[rangeId]), JSON.stringify(reads));
 await A.click(`[data-like="c:${rangeId}:${rangeId}"]`);
-ok("Ben sees Anna's like", await until(B2, (id) => /👍 1/.test(document.querySelector(`[data-like="c:${id}:${id}"]`)?.textContent ?? ""), rangeId));
+ok("Ben sees Anna's like, with her avatar icon", await until(B2, (id) => document.querySelector(`[data-like="c:${id}:${id}"]`)?.textContent === "👍A", rangeId));
 await B2.keyboard.press("Escape");
 await B2.keyboard.press("c");
 await B2.click("[data-song-comment]");
@@ -207,11 +207,12 @@ ok("preview shows the old state", await until(P, (n) => window.__arrange?.model.
 ok("preview banner", await until(P, () => document.querySelector("#collab-banner")?.textContent.includes("Viewing")));
 await shot(P, "preview");
 
-// 8. Live role change: Ben becomes a viewer and is told at once.
+// 8. Live role change: Ben becomes an editor and is told at once. "Can view" is no longer given (Leo 2026-10-28).
 const people = (await (await api("anna", `/v1/projects/${project}`)).json()).people;
 const ben = people.find((p) => p.name === "ben").id;
-await api("anna", `/v1/projects/${project}/members/${ben}`, "PATCH", { role: "viewer" });
-ok("Ben rejoins as viewer", await until(B, () => __arrange.sync.role() === 3, null, 10000));
+ok("viewer is no longer a role to give", (await api("anna", `/v1/projects/${project}/members/${ben}`, "PATCH", { role: "viewer" })).status === 400);
+await api("anna", `/v1/projects/${project}/members/${ben}`, "PATCH", { role: "editor" });
+ok("Ben rejoins as editor", await until(B, () => __arrange.sync.role() === 1, null, 10000));
 
 // 9. Trash hides it from Ben; restore brings it back.
 await api("anna", `/v1/projects/${project}`, "PATCH", { trashed: true });

@@ -2,7 +2,8 @@
 //! db/migrations applied at start-up, the audio blob and library endpoints (blobs.rs),
 //! projects, people, share links and versions (projects.rs), Session
 //! rooms connected to a project (apps.rs), plug-in settings in the
-//! bucket (fxstates.rs), the waitlist (waitlist.rs) and beta feedback
+//! bucket (fxstates.rs), review links for people outside the project
+//! (reviews.rs), the waitlist (waitlist.rs) and beta feedback
 //! (feedback.rs).
 
 mod apps;
@@ -11,6 +12,7 @@ mod feedback;
 mod fxstates;
 mod plugins;
 mod projects;
+mod reviews;
 mod waitlist;
 
 use std::sync::Arc;
@@ -226,6 +228,29 @@ async fn main() -> std::io::Result<()> {
                 .put(fxstates::put)
                 .layer(axum::extract::DefaultBodyLimit::max(fxstates::MAX_BYTES)),
         )
+        .route(
+            "/v1/projects/{id}/reviews",
+            get(reviews::list).post(reviews::create),
+        )
+        .route(
+            "/v1/projects/{id}/reviewers/{rid}",
+            patch(reviews::patch_reviewer),
+        )
+        .route(
+            "/v1/projects/{id}/reviews/{rv}/comments",
+            post(reviews::reply),
+        )
+        .route(
+            "/v1/projects/{id}/reviews/{rv}/reviewers",
+            post(reviews::add_reviewers),
+        )
+        .route(
+            "/v1/projects/{id}/review-comments/{cid}",
+            patch(reviews::patch_comment),
+        )
+        .route("/v1/review/{token}", get(reviews::view))
+        .route("/v1/review/{token}/comments", post(reviews::comment))
+        .route("/v1/review/{token}/likes/{cid}", post(reviews::like))
         .route(
             "/v1/projects/{id}/restore-lock",
             post(projects::lock_restore).delete(projects::unlock_restore),
