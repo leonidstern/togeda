@@ -253,7 +253,7 @@ type SlotProps = {
 };
 const SlotCell = memo(function SlotCell(props: SlotProps) {
   const { track, name, color, scene, clip, focused, selected, editable, mine, renaming, wave } = props;
-  const { st, session } = useApp();
+  const { st, session, act } = useApp();
   const [over, setOver] = useState(false);
   const pair = (x: string) => { const [n, col] = x.split("\t"); return { name: n, color: col }; };
   const who = props.who ? pair(props.who) : null;
@@ -273,6 +273,8 @@ const SlotCell = memo(function SlotCell(props: SlotProps) {
         const slot = scene ? { track: c.id, scene } : null;
         if (!clip) { session.select([], slot); return; }
         session.select(add ? (selected ? st.sessionSel.filter((x) => x !== clip.id) : [...st.sessionSel, clip.id]) : selected ? st.sessionSel : [clip.id], slot);
+        // A click on a clip shows its Clip View, even with the Detail View hidden (Leo 2026-10-28).
+        if (!add && st.detailHidden) act.setDetail("clip");
       }}
       onPointerEnter={() => scene && session.hover([c.id, scene])}
       onContextMenu={(ev) => { ev.preventDefault(); if (scene) session.slotMenu(c.id, scene, ev.clientX, ev.clientY); }}

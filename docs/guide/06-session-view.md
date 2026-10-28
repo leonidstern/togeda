@@ -20,6 +20,11 @@ on the right.
   arrangement, so you can jam over the parts of your song.
 - **Add Scene** adds an empty row. Double-click a scene or clip name to rename
   it.
+- Click a clip to see it in **Clip View** at the bottom; this also brings the
+  Detail View back if you hid it.
+- Drag a clip to another slot to move it. Drop it on another clip and the two
+  swap places; hold Option (Alt on Windows) to copy it there instead, which
+  replaces the clip in that slot.
 
 ## Launch
 
