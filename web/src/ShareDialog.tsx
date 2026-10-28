@@ -364,16 +364,13 @@ function ReviewTab({ project, review, close }: { project: string; review: Review
                 autoComplete="off" maxLength={80} value={r.name} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} />
               <input className={cx(fieldClass, "flex-1")} name={`reviewer-email-${i}`} type="email" placeholder="Email (optional)" aria-label="Reviewer's email"
                 autoComplete="off" value={r.email} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, email: e.target.value } : x)))} />
-              <Pick name={`reviewer-approves-${i}`} value={r.approve ? "approves" : "comments"}
-                onChange={(v) => setRows(rows.map((x, j) => (j === i ? { ...x, approve: v === "approves" } : x)))}
-                options={[{ id: "approves", label: "Approves" }, { id: "comments", label: "Comments" }]} />
               {rows.length > 1 && <Push small aria-label="Remove this reviewer" onPress={() => setRows(rows.filter((_, j) => j !== i))}>Remove</Push>}
             </div>
           ))}
           <div className="flex gap-2 items-center">
             <span className={label} />
             <Push small data-add-row onPress={() => setRows([...rows, blank()])}>+ Add Reviewer</Push>
-            <span className={note}>Approves gets Approve and Request Changes. Comments can only comment.</span>
+            <span className={note}>Each reviewer can comment, then Approve or Request Changes.</span>
           </div>
           {isNew && <>
             <div className="flex gap-2 items-center">
@@ -420,7 +417,7 @@ function ReviewTab({ project, review, close }: { project: string; review: Review
                     : p.decision === "approved" ? { text: `Approved ${whenAt((p.decidedAt ?? 0) * 1000)}`, cls: "!text-green" }
                     : p.decision === "changes" ? { text: `Asked for changes ${whenAt((p.decidedAt ?? 0) * 1000)}`, cls: "!text-yellow" }
                     : p.opens ? { text: `Opened ${p.opens === 1 ? "once" : `${p.opens} times`}`, cls: "" } : { text: "Not opened yet", cls: "" };
-                  const sub = [p.approve ? "Approves" : "Comments only", state.text, said ? `${said} comment${said === 1 ? "" : "s"}` : ""].filter(Boolean).join(" · ");
+                  const sub = [state.text, said ? `${said} comment${said === 1 ? "" : "s"}` : ""].filter(Boolean).join(" · ");
                   return (
                     <Person key={p.id} color={personColor(p.name)} initial={p.name} name={p.name} sub={sub} subClass={state.cls}>
                       <Push small data-copy-review={p.id} isDisabled={p.off} onPress={() => copyText(`l${p.id}`, reviewUrl(p.token))}>{copied === `l${p.id}` ? "Copied" : "Copy Link"}</Push>

@@ -66,9 +66,9 @@ version, with the picture and the mix, and nothing else.
    mix.
 3. For a new mix, a **Version name** such as Final Mix.
 4. **Reviewers**: a name for each, and an email if you like (Togeda doesn't
-   send mail yet, so you send the link yourself). **Approves** gives them
-   **Approve** and **Request Changes**; **Comments** can only comment.
-   **+ Add Reviewer** adds another person to the same send.
+   send mail yet, so you send the link yourself). Each reviewer can comment,
+   then **Approve** or **Request Changes**. **+ Add Reviewer** adds another
+   person to the same send.
 5. For a new mix, the **Comment times** (bars, minutes, or the picture's
    timecode) and how long the link works.
 6. Choose **Make Mix and Send** (or **Add to v1**). Togeda makes the mix
