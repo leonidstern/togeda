@@ -286,7 +286,7 @@ export function SpotSheet() {
   useSignal(edit.sheet);
   const info = edit.spotInfo();
   return (
-    <Sheet isOpen={!!info} onOpenChange={(o) => { if (!o) edit.closeSpot(); }} id="spot" label="Spot clip" className="w-[min(420px,calc(100vw-32px))] px-5 pt-[18px] pb-4">
+    <Sheet isOpen={!!info} onOpenChange={(o) => { if (!o) edit.closeSpot(); }} id="spot" label="Spot clip" className="w-[min(480px,calc(100vw-32px))] px-5 pt-[18px] pb-4">
       {info && <SpotBody key={info.id} info={info} />}
     </Sheet>
   );
@@ -296,18 +296,19 @@ function SpotBody({ info }: { info: NonNullable<ReturnType<ReturnType<typeof use
   const [start, setStart] = useState(info.start);
   const [sync, setSync] = useState("00:00:00:00");
   const [error, setError] = useState("");
-  const row = "grid grid-cols-[96px_1fr] items-center gap-2";
+  const row = "grid grid-cols-[96px_1fr_auto] items-center gap-2";
   return (
     <Form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); setError(edit.spot(info.id, start, sync) ?? ""); }}>
       <h2 className="m-0 text-title font-medium">Spot “{info.name}”</h2>
       <label className={row}><span className="text-text2 text-sm">Start</span>
-        <input id="spot-start" autoFocus value={start} onChange={(e) => setStart(e.target.value)} onFocus={(e) => e.target.select()} className={cx(fieldClass, "tabular-nums")} /></label>
+        <input id="spot-start" autoFocus value={start} onChange={(e) => setStart(e.target.value)} onFocus={(e) => e.target.select()} className={cx(fieldClass, "tabular-nums")} />
+        <Push small id="spot-playhead" onPress={() => setStart(info.playhead)}>Use Playhead</Push></label>
       <label className={row}><span className="text-text2 text-sm">Sync point</span>
-        <input id="spot-sync" value={sync} onChange={(e) => setSync(e.target.value)} onFocus={(e) => e.target.select()} className={cx(fieldClass, "tabular-nums")} /></label>
-      <p className="m-0 text-text2 text-xs leading-[1.45]">Type a timecode, or press Use Playhead. The sync point is how far into the clip the moment is that should land on the start, such as the door's impact rather than the clip's first sample.</p>
+        <input id="spot-sync" value={sync} onChange={(e) => setSync(e.target.value)} onFocus={(e) => e.target.select()} className={cx(fieldClass, "tabular-nums")} />
+        <Push small id="spot-sync-playhead" isDisabled={!info.syncAtPlayhead} onPress={() => info.syncAtPlayhead && setSync(info.syncAtPlayhead)}>Use Playhead</Push></label>
+      <p className="m-0 text-text2 text-xs leading-[1.45]">Type a timecode, or press Use Playhead. The sync point is how far into the clip the moment is that should land on the start, such as the door's impact rather than the clip's first sample. Put the playhead on that moment in the clip and press its Use Playhead to set it to the sample, or type frames with hundredths (00:00:00:12.40) or milliseconds (520 ms).</p>
       {error && <p role="alert" className="m-0 text-red text-sm">{error}</p>}
       <div className="flex justify-end gap-2 mt-1">
-        <Push id="spot-playhead" onPress={() => setStart(info.playhead)}>Use Playhead</Push>
         <Push data-cancel onPress={() => edit.closeSpot()}>Cancel</Push>
         <Push type="submit" primary id="spot-ok">Spot</Push>
       </div>

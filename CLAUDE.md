@@ -127,6 +127,11 @@ follow, add one line here in the same PR.
   Copy is uploaded only when the owner chooses it from the track menu (never
   prompted right after Add Video). Review links: reviewers only comment, no
   approvals.
+- BWF time stamps (Leo 2026-10-28): the song's Start Timecode lives in
+  Project Settings (the picture sets it when there is one). Stamped WAVs land
+  at their time (ENG-55 1-hour rule), Spot to Original Time Stamp on clips,
+  and every WAV Togeda writes (exports, Commit, Render, Consolidate, Save to
+  Computer) carries bext. Video sound has none.
 - AAF: import first (own reader, pyaaf2 as reference), then export for Pro
   Tools, then linked media. No OMF.
 - Plug-ins: Togeda Bridge only *runs* plug-ins (AU via Apple APIs, VST3 on

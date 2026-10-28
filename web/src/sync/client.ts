@@ -228,8 +228,9 @@ export async function openProject<P extends { colorIdx: number }>(
     });
   }
   const ownCounter = () => doc.oplogVersion().get(me) ?? 0;
-  // MIDI mappings (arrange/midi/control.ts) aren't edits to the song: Undo skips them.
-  const undo = new UndoManager(doc, { maxUndoSteps: 200, mergeInterval: 0, excludeOriginPrefixes: ["midi-map"] });
+  // MIDI mappings (arrange/midi/control.ts) aren't edits to the song, and nor
+  // is what the app finds on its own (the picture's cuts): Undo skips them.
+  const undo = new UndoManager(doc, { maxUndoSteps: 200, mergeInterval: 0, excludeOriginPrefixes: ["midi-map", "found"] });
 
   // ---------- Change notification ----------
   const listeners: ((what: Changes) => void)[] = [];
