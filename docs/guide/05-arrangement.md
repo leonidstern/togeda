@@ -13,8 +13,8 @@ The strip above the ruler shows the whole song: a thin line per track with
 its clips, the sections, the loop along the top, comment pins along the
 bottom and the playhead.
 
-- The **blue box** is what you see below. Drag it sideways to scroll, and
-  down or up to zoom in or out. Drag one of its ends to set the zoom.
+- The **blue box** is what you see below. Drag it to scroll; it keeps its
+  size. Drag one of its ends to set the zoom.
 - **Click** anywhere outside it to go there. **Double-click** to fit the
   whole song.
 - **Dashed boxes** show what your collaborators are looking at, in their
