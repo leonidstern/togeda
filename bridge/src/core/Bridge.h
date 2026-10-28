@@ -52,6 +52,7 @@ struct BridgeStatus {
     bool tls = false;          // certificate ready
     int plugins = 0;           // listed in the DAW (shown formats)
     bool scanning = false;     // reading installed plug-ins (Scan.h); the list grows as each format is done
+    std::vector<std::string> skipped;  // "Name (VST3)": crashed or didn't finish loading; Rescan tries again
     struct Client {
         std::string origin, name;
         bool authed = false;
@@ -126,6 +127,7 @@ private:
     Platform platform_;
     std::vector<std::unique_ptr<Host>> hosts_;
     std::vector<PluginDesc> catalog_;
+    std::map<std::string, std::vector<std::string>> skipped_;  // format -> file names (Host::skipped)
     bool scanning_ = false;
     std::thread scanner_;
     std::atomic<bool> scanCancel_{false};

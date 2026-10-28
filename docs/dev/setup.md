@@ -96,9 +96,26 @@ RELAY_BIN=services/target/debug/relay BRIDGE_BIN=build-bridge/daw-bridge-headles
 
 # Picture track: timecode math on its own, then Add Video, cut marks, the
 # picture in sync while playing, Spot, Go to Timecode, a second person linking
-# their copy (relay on :8100). Optional screenshot folder (the guide's images).
+# their copy, Lock, a new cut, + Guide audio (relay on :8103). Optional
+# screenshot folder (the guide's images).
 cd web && node scripts/timecode-test.mjs
 RELAY_BIN=services/target/debug/relay node web/scripts/picture-e2e.mjs http://localhost:4173/
+# fixtures/picture-v13.mp4 is the same picture with a tone from 2 s to 2.5 s (AAC):
+#   ffmpeg -i web/scripts/fixtures/picture.mp4 -f lavfi -i "sine=frequency=1000:sample_rate=48000:duration=7.007,volume='if(between(t,2,2.5),4,0)':eval=frame" \
+#     -map 0:v -map 1:a -c:v copy -c:a aac -b:a 64k -ac 2 -timecode 01:00:00:00 web/scripts/fixtures/picture-v13.mp4
+# The guide's picture pictures use 1080p clips (the 1080p clip below, and it with that sound):
+#   ffmpeg -i /tmp/picture-1080.mp4 -i web/scripts/fixtures/picture-v13.mp4 -map 0:v -map 1:a -c copy -timecode 01:00:00:00 /tmp/picture-1080-v13.mp4
+#   PICTURE_VIDEO=/tmp/picture-1080.mp4 PICTURE_VIDEO_2=/tmp/picture-1080-v13.mp4 ... picture-e2e.mjs http://localhost:4173/ docs/guide/images
+
+# Share Copy: the copy made in the browser, uploaded, checked by media-jobs,
+# and played by a second person on the same frames (its own relay :8101,
+# media-jobs :8102 and the media edge on :8787). Optional screenshot folder.
+RELAY_BIN=services/target/debug/relay MEDIA_JOBS_BIN=services/target/debug/media-jobs \
+  DATABASE_URL=... MEDIA_TOKEN_SECRET=dev node web/scripts/share-picture-e2e.mjs http://localhost:4173/
+# The guide's share pictures use a 1080p clip, so they show a 720p copy:
+#   ffmpeg -i web/scripts/fixtures/picture.mp4 -vf scale=1920:1080:flags=neighbor \
+#     -c:v libvpx-vp9 -b:v 2M -timecode 01:00:00:00 /tmp/picture-1080.mp4
+#   PICTURE_VIDEO=/tmp/picture-1080.mp4 ... share-picture-e2e.mjs http://localhost:4173/ docs/guide/images
 
 # Update bar (src/update.ts): a newer build, then pages the relay, the api or
 # version.json turn away; no services needed. Optional screenshot folder.

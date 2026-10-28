@@ -1,17 +1,23 @@
 // The picture track's panels (video design, sections A to C): its header
 // row, the picture window (floating, docked in the Detail View, or in its own
-// browser window), the toolbar's timecode and frame rate, and the Spot sheet.
-// The frame loop in main.tsx writes the timecode ([data-picture-tc]) and the
-// sync chip ([data-picture-sync]) each frame, so React doesn't re-render them.
+// browser window), the toolbar's timecode and frame rate, the Spot sheet, and
+// the Share the Picture sheet (section B).
+// The frame loop in main.tsx writes the timecode ([data-picture-tc]), the
+// sync chip ([data-picture-sync]) and the header's Sync box
+// ([data-picture-sync-box]) each frame, so React doesn't re-render them.
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Button, Form } from "react-aria-components";
+import { Button, Form, ToggleButton } from "react-aria-components";
 import { cx, fieldClass, Push, Select, Sheet } from "../../ui/kit";
 import { useSignal } from "../../ui/store";
 import type { Row } from "../canvas";
 import { keyLabel } from "../keys";
-import { framesToTc, RATES, rateId } from "../timecode";
+import { framesToTc, RATES, rateId, rateLabel } from "../timecode";
+import { SIZE } from "../../ui/sizes";
+import { Icon } from "../../ui/Icon";
 import { useApp } from "./ctx";
+import { HeightGrip } from "./Headers";
+import { ScrubField } from "./ScrubField";
 
 const th = "th absolute inset-x-0 flex border-b overflow-hidden";
 const strip = "strip w-1 my-[5px] ml-1 rounded-sm flex-none";
@@ -26,45 +32,106 @@ function SyncChip({ className }: { className?: string }) {
   );
 }
 
-/** The picture track's header: the file, its rate and size, where it starts, and what to do when it isn't linked here. */
+/** A line under the header's name, as a track's inserts (Inserts.tsx): 18 px, one thing per line. */
+const line = "min-h-[18px] flex-none flex items-center gap-1 px-1.5 rounded-[1px] text-[11px] min-w-0";
+const lineBtn = cx(line, "border-0 text-left bg-lane text-text [overflow-wrap:anywhere] data-[pressed]:bg-seg");
+const addLine = cx(line, "border-0 text-left bg-transparent text-text3 shadow-[inset_0_0_0_1px_var(--color-lane)] whitespace-nowrap data-[pressed]:bg-lane disabled:opacity-60");
+const dim = "min-h-[18px] flex-none flex items-center text-text2 text-[10px] leading-[13px]";
+const toggle = "h-[18px] rounded-[1px] border-0 bg-seg text-text text-[11px] font-medium data-selected:bg-accent data-selected:text-white disabled:opacity-60";
+const box = "h-[18px] w-10 rounded-[1px] border-0 bg-lane text-text text-[11px] text-center tabular-nums outline-none shadow-[inset_0_0_0_1px_var(--color-seg)] focus:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3)]";
+const fmtOffset = (n: number) => `${n > 0 ? "+" : n < 0 ? "−" : "+"}${Math.abs(n)} f`;
+const parseOffset = (t: string) => { const n = Number(t.replace(/f(rames?)?/i, "").replace("−", "-").replace(",", ".").trim()); return Number.isFinite(n) ? n : null; };
+
+/**
+ * The picture track's header, laid out as a track's (Leo 2026-10-28): the
+ * name with the cut playing (v12 ▾), then one line each for the file, its
+ * rate and size, where it starts, what's needed when it isn't linked here and
+ * + Guide audio; on the right Show and Lock over this person's offset and the
+ * Sync box, where a track has its number and S over volume and pan.
+ */
 export function PictureRow({ r }: { r: Row }) {
   const app = useApp();
   const { model, act, canEdit } = app;
   const { track: pic, edit } = app.picture;
   const v = model.video();
   if (!v) return null;
+  const at = (e: { target: EventTarget }) => (e.target as HTMLElement).getBoundingClientRect();
   const menu = (x: number, y: number, keyboard = false) => act.openMenu(x, y, edit.menu(), keyboard);
-  const windowOn = pic.mode !== "hidden";
+  const asks = edit.asking(), me = edit.me(), copy = model.videoCopy(), lock = model.videoLocked(), ro = !canEdit();
+  const cut = edit.versions().find((x) => x.playing);
+  const shownCopy = pic.source === "copy" ? copy : null;
+  const guide = model.videoGuide();
+  const status = (() => {
+    if (pic.sharing) {
+      const s = pic.sharing;
+      return <span className={dim} data-picture-sharing={s.step}>{s.step === "making" ? `Making the shared copy ${Math.round(s.done * 100)}%`
+        : s.step === "uploading" ? `Uploading the shared copy ${Math.round(s.done * 100)}%` : "Checking the shared copy…"}</span>;
+    }
+    if (asks.length) return <>
+      <span className={cx(dim, "!text-text")} data-picture-asks>{asks.map((u) => edit.nameOf(u)).join(", ")} asked for it</span>
+      <span className="flex-none flex gap-1">
+        <Push small primary id="picture-share-asked" onPress={() => edit.openShare()}>Share…</Push>
+        <Push small id="picture-asks-later" onPress={() => edit.notNowToAsks()}>Not Now</Push>
+      </span>
+    </>;
+    if (pic.state === "linked") return <>
+      {pic.cutsDone !== null ? <span className={dim} data-picture-cuts>Finding cuts {Math.round(pic.cutsDone * 100)}%</span>
+        : pic.guiding !== null ? <span className={dim} data-picture-guiding>Reading the sound {Math.round(pic.guiding * 100)}%</span>
+        : <span className={dim} data-picture-start>Starts {framesToTc(v.tc, model.videoRate())}</span>}
+      {pic.source === "copy" && <Button id="picture-link-original" className={lineBtn} onPress={() => void edit.link()}>Link Your Original…</Button>}
+    </>;
+    if (pic.fetching !== null) return <span className={dim} data-picture-fetching>Downloading the picture {Math.round(pic.fetching * 100)}%</span>;
+    if (pic.state === "permission") return <Push small primary id="picture-allow" onPress={() => void pic.allow()} className="self-start">Allow Access</Push>;
+    if (!copy && v.by !== me && !ro) return <>
+      {model.videoAsks().includes(me)
+        ? <span className={dim} data-picture-asked>Asked {edit.nameOf(v.by)}</span>
+        : <Push small primary id="picture-ask" className="self-start" onPress={() => edit.askToShare()}>Ask {edit.nameOf(v.by)} to Share</Push>}
+      <Button id="picture-link" className={lineBtn} onPress={() => void edit.link()}>Link Video…</Button>
+    </>;
+    return <>
+      <span className={dim}>{ro ? "Not on this computer" : "Not on this computer yet"}</span>
+      <Push small primary id="picture-link" className="self-start" onPress={() => void edit.link()}>Link Video…</Push>
+    </>;
+  })();
   return (
     <div className={cx(th, "picture bg-th-master border-line select-none")} style={{ top: r.y, height: r.h }} data-picture-row
       onContextMenu={(e) => { e.preventDefault(); menu(e.clientX, e.clientY); }}>
       <div className={strip} style={{ background: "#e5e5e7" }} />
-      <div className="body flex-1 min-w-0 px-2 py-1.5 flex flex-col justify-center gap-[3px]">
-        <div className="flex items-center gap-1.5">
-          <span className="name text-[12px] font-medium flex-1">Picture</span>
-          {pic.state === "linked" && (
-            <Button id="picture-window-toggle" aria-pressed={windowOn} className={cx(small, windowOn ? "bg-accent text-white" : "bg-seg text-text")}
-              data-info={`The picture window (${keyLabel("Alt+V")})`}
-              onPress={() => (pic.mode === "popout" ? pic.setMode("float") : edit.toggleWindow())}>{pic.mode === "popout" ? "Bring Back" : "Window"}</Button>
-          )}
-          <Button id="picture-menu" aria-label="Picture track menu" className={cx(small, "bg-seg text-text")}
-            onPress={(e) => { const b = (e.target as HTMLElement).getBoundingClientRect(); menu(b.left, b.bottom + 4, e.pointerType === "keyboard"); }}>Menu</Button>
+      <div className="body flex-1 min-w-0 pl-2 pr-1 pt-1 pb-0.5 flex flex-col gap-0.5 overflow-hidden">
+        <div className="h-[18px] flex-none flex items-center gap-1.5 min-w-0">
+          <span className="name text-[12px] font-medium whitespace-nowrap">Picture</span>
+          <Button id="picture-version" aria-label={`Cut of the picture: ${cut?.label ?? ""}`} data-info="The cut playing. Earlier cuts stay here with their cut marks."
+            className="h-4 flex items-center gap-0.5 pl-1.5 pr-0.5 rounded-[1px] border-0 bg-ctl text-text text-[10px] whitespace-nowrap data-[pressed]:bg-seg"
+            onPress={(e) => { const b = at(e); act.openMenu(b.left, b.bottom + 4, edit.versionItems(), e.pointerType === "keyboard"); }}>
+            {cut?.label}<Icon name="chevron" className="size-3" />
+          </Button>
         </div>
-        <span className="text-text2 text-[10px] whitespace-nowrap overflow-hidden text-ellipsis" data-picture-name>{pic.summary(v)}</span>
-        {pic.state === "linked" ? (
-          <span className="flex items-center gap-1.5 text-text2 text-[10px] whitespace-nowrap">
-            <span>Starts {framesToTc(v.tc, model.videoRate())}</span>
-            {pic.cutsDone !== null ? <span data-picture-cuts>Finding cuts {Math.round(pic.cutsDone * 100)}%</span> : <SyncChip />}
-          </span>
-        ) : pic.state === "permission" ? (
-          <Push small primary id="picture-allow" onPress={() => void pic.allow()} className="self-start">Allow Access to {v.name.length > 18 ? "the Video" : v.name}</Push>
-        ) : (
-          <span className="flex items-center gap-1.5">
-            <Push small primary id="picture-link" onPress={() => void edit.link()}>Link Video…</Push>
-            <span className="text-text3 text-[10px] whitespace-nowrap">{canEdit() ? "Not on this computer yet" : "Not on this computer"}</span>
-          </span>
-        )}
+        <Button id="picture-menu" aria-label={`${v.name}: picture track menu`} className={lineBtn} data-picture-name
+          onPress={(e) => { const b = at(e); menu(b.left, b.bottom + 4, e.pointerType === "keyboard"); }}>
+          {shownCopy ? `${shownCopy.h}p copy from ${edit.nameOf(shownCopy.by)}` : v.name}
+        </Button>
+        <span className={dim} data-picture-info>{rateLabel(model.videoRate())} · {shownCopy ? `${shownCopy.w}×${shownCopy.h}` : `${v.w}×${v.h}`}</span>
+        {status}
+        {!ro && (pic.state === "linked" || guide) && (guide
+          ? <span className={dim} data-picture-guide>Guide: {model.track(guide)?.name}</span>
+          : <Button id="picture-guide" className={addLine} isDisabled={pic.guiding !== null}
+            data-info="The video's own sound as a track, lined up with the picture" onPress={() => void edit.addGuide()}>+ Guide audio</Button>)}
       </div>
+      <div className="ctl flex-none grid grid-cols-[40px_40px] auto-rows-[18px] gap-x-1 gap-y-0.5 pt-1 pr-1.5 content-start">
+        <ToggleButton id="picture-window-toggle" className={toggle} isSelected={pic.state === "linked" && pic.mode !== "hidden"} isDisabled={pic.state !== "linked"}
+          data-info={`The picture window (${keyLabel("Alt+V")})`}
+          onChange={() => (pic.mode === "popout" ? pic.setMode("float") : edit.toggleWindow())}>Show</ToggleButton>
+        <ToggleButton id="picture-lock" className={toggle} isSelected={lock} isDisabled={ro}
+          data-info={lock ? "Locked for everyone: Spot Video, Frame Rate, new cuts and removing the track wait until it's unlocked" : "Lock the picture for everyone, so it can't be moved or re-timed by mistake"}
+          onChange={() => edit.toggleLock()}>Lock</ToggleButton>
+        <ScrubField id="picture-offset" label="Picture offset for you" value={pic.offset} reset={0} digits={0} min={-1000} max={1000} step={1} fine={1} dragStep={1}
+          info={`Your picture offset: ${fmtOffset(pic.offset)}rames. Positive shows the picture later, for a screen that runs early. Only for you.`}
+          format={fmtOffset} parse={parseOffset} className={box} onSet={(n) => pic.setOffset(n)} />
+        <span className={cx("h-[18px] grid place-items-center rounded-[1px] bg-seg text-text text-[11px] font-medium tabular-nums whitespace-nowrap",
+          "data-[state=off]:bg-red data-[state=off]:text-white data-[state=none]:text-text3")} data-picture-sync-box data-state="in"
+          data-info="Sync: red with the frames when the picture falls behind (−) or runs ahead (+) of the sound">Sync</span>
+      </div>
+      <HeightGrip id="picture" h={r.h} reset={SIZE.picture} />
     </div>
   );
 }
@@ -162,10 +229,37 @@ export function ToolbarTimecode() {
     <>
       <span id="timecode" data-picture-tc data-info={`Timecode of the picture at the playhead. Go to Timecode: ${keyLabel("Alt+G")}`}
         className="lcd h-ctl flex items-center px-2.5 rounded-[7px] bg-lane shadow-[inset_0_0_0_1px_var(--color-seg)] text-yellow text-[15px] font-medium tabular-nums tracking-[0.4px] whitespace-nowrap" />
-      <Select id="frame-rate" small label="Frame rate" value={rateId(model.videoRate())} isDisabled={!canEdit()} className="flex-none"
+      <Select id="frame-rate" small label="Frame rate" value={rateId(model.videoRate())} isDisabled={!canEdit() || model.videoLocked()} className="flex-none"
         options={RATES.map((r) => ({ id: r.id, label: r.label }))}
-        onChange={(id) => { const r = RATES.find((x) => x.id === id); if (r) model.setVideoRate(r.rate); }} />
+        onChange={(id) => { const r = RATES.find((x) => x.id === id); if (r) app.picture.edit.setRate(r.rate); }} />
     </>
+  );
+}
+
+/** Share the Picture with Collaborators? Asked once after Add Video, and from the track's menu. Nothing uploads before Share Copy. */
+export function ShareSheet() {
+  const app = useApp();
+  const edit = app.picture.edit;
+  useSignal(edit.sheet);
+  const info = edit.shareInfo();
+  return (
+    <Sheet isOpen={!!info} onOpenChange={(o) => { if (!o) edit.closeShare(); }} id="share-picture" label="Share the picture with collaborators?" className="w-[min(470px,calc(100vw-32px))] px-5 pt-[18px] pb-4">
+      {info && (
+        <div className="flex flex-col gap-3">
+          <h2 className="m-0 text-[13px] font-medium">Share the Picture with Collaborators?</h2>
+          <div className="flex flex-col gap-0.5 bg-lane rounded-[2px] px-2.5 py-2 shadow-[inset_0_0_0_1px_var(--color-seg)]">
+            <span className="text-[12px]">{info.name} · {info.size} · {info.rate}</span>
+            <span className="text-text2 text-[11px]">Linked on this computer</span>
+          </div>
+          <p className="m-0 text-text2 text-[12px] leading-[1.45]">Togeda makes a {info.lines}p copy, about {info.copy} for this {info.length} video, and uploads it. Everyone in this project then sees the picture without finding the file. Your original stays on this computer.</p>
+          <p className="m-0 text-text3 text-[11px] leading-[1.45]">You can change this later in the picture track's menu: Share Picture Copy, or Stop Sharing.</p>
+          <div className="flex justify-end gap-2 mt-1">
+            <Push id="share-later" onPress={() => edit.closeShare()}>Not Now</Push>
+            <Push primary id="share-copy" onPress={() => edit.shareCopy()}>Share Copy</Push>
+          </div>
+        </div>
+      )}
+    </Sheet>
   );
 }
 

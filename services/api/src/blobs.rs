@@ -1,10 +1,11 @@
 //! Audio blobs (collab-data.md section 9): claim hashes, open upload
 //! sessions, queue verification, issue media tokens, report state.
 //!
-//! - `POST /v1/blobs/check {project, files: [{hash, size}]}` (editors): per
-//!   hash `have` (a verified copy the caller may use, CD-80) or `upload` with
-//!   an upload session for the media edge (CD-78). An open session for the
-//!   same user, project and hash is reused, so uploads resume.
+//! - `POST /v1/blobs/check {project, files: [{hash, size, kind?}]}` (editors):
+//!   per hash `have` (a verified copy the caller may use, CD-80) or `upload`
+//!   with an upload session for the media edge (CD-78). An open session for
+//!   the same user, project and hash is reused, so uploads resume. `kind` is
+//!   `audio` (the default) or `video`, a picture copy (video design B).
 //! - `POST /v1/blobs/{hash}/complete {upload}`: the bytes are staged; queue
 //!   verification (CD-79).
 //! - `POST /v1/blobs/tokens {project, hashes}` (any role): 1-hour download
@@ -80,6 +81,19 @@ pub struct FileClaim {
     /// The file's name, for the caller's library.
     #[serde(default)]
     name: Option<String>,
+    /// `video` for a picture copy; anything else is audio.
+    #[serde(default)]
+    kind: Option<String>,
+}
+
+impl FileClaim {
+    fn kind(&self) -> &'static str {
+        if self.kind.as_deref() == Some("video") {
+            "video"
+        } else {
+            "audio"
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -168,14 +182,24 @@ async fn claim(
 ) -> Result<Answer> {
     let mut tx = db.begin().await?;
     sqlx::query(
-        "insert into blobs (hash, size, holder) values (decode($1, 'hex'), $2, $3::uuid)
+        "insert into blobs (hash, size, holder, kind) values (decode($1, 'hex'), $2, $3::uuid, $4)
          on conflict (hash) do nothing",
     )
     .bind(&f.hash)
     .bind(f.size)
     .bind(user)
+    .bind(f.kind())
     .execute(&mut *tx)
     .await?;
+    // The same bytes can't be audio for one project and a picture for another.
+    let kind: String = sqlx::query_scalar("select kind from blobs where hash = decode($1, 'hex')")
+        .bind(&f.hash)
+        .fetch_one(&mut *tx)
+        .await?;
+    if kind != f.kind() {
+        tx.rollback().await?;
+        return Ok(Answer::Refused { reason: "kind" });
+    }
     sqlx::query(
         "insert into blob_refs (project, hash) values ($1::uuid, decode($2, 'hex'))
          on conflict do nothing",

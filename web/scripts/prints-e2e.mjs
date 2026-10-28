@@ -133,7 +133,8 @@ console.log(`  printed export took ${ms} ms`);
 // Main's plug-ins: in the mix only.
 await page.click(`.th[data-track="master"]`);
 await page.waitForSelector("[data-fx=add]");
-await page.click("[data-fx=add]");
+// Main's Track View sits under the bottom edge at this size: press the button directly.
+await page.locator("[data-fx=add]").dispatchEvent("click");
 await page.fill("#fx-search", "Test Gain");
 await page.press("#fx-search", "Enter");
 const main = await page.evaluate(() => __arrange.model.masterId());
@@ -146,6 +147,18 @@ ok("Main's plug-ins are in the mix (-6.02 dB)", Math.abs(pm.mix - pr.mix + 6.02)
 ok("and not in the stems", (await diff("printed", "main", ids.Bass)) < 1e-6 && (await diff("printed", "main", ids.Drums)) < 1e-6);
 await page.evaluate((a) => __arrange.fxPanel.setParam(a.id, a.key, 0, 0.5), { id: main, key: mainGain });
 await sleep(800);
+
+// Tail: 2 s adds two seconds to every file; Until Silent adds only what still rings
+// (Test Gain and Test Delay leave nothing after the end); Left Out has nothing to ring.
+const tails = await page.evaluate(async (tracks) => {
+  const run = (plugins, tail) => __arrange.exportRender({ kind: "stems", mode: "heard", format: "float32", range: "song", plugins, tail,
+    tracks, notes: "", gainDb: new Map() });
+  const none = await run("printed", "none"), two = await run("printed", "2s"), silent = await run("printed", "silent"), off = await run("off", "2s");
+  return { none: none.frames, two: two.frames, silent: silent.frames, tail: silent.tail, off: off.frames, same: two.files.every((f) => f.frames === two.frames) };
+}, [ids.Drums, ids.Bass]);
+ok("Tail 2 s adds two seconds to every file", tails.two - tails.none === 96000 && tails.same, JSON.stringify(tails));
+ok("Until Silent adds only what rings on (here under 0.1 s)", tails.silent - tails.none === tails.tail && tails.tail < 4800, `${tails.tail} frames`);
+ok("with plug-ins left out there is no tail", tails.off === tails.none);
 
 // The Export window offers Printed with Togeda Bridge connected.
 await page.click("#export");

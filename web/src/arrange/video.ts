@@ -7,10 +7,16 @@
 // The file stays on the computer. In Chrome and Edge Togeda keeps a handle
 // to it (File System Access), so a reload asks only for permission again; in
 // Safari and Firefox the file has to be chosen again after a reload.
+//
+// Share Copy (section B): someone with the file can make a 720p copy here
+// (video-worker.ts) and upload it, only when they choose to. Collaborators
+// without the file then download that copy once, keep it in the browser's
+// own storage (OPFS) and play it like the original.
 
-import type { Model, Video } from "./model";
+import type { MediaPipeline } from "../media";
+import type { Model, Video, VideoCopy } from "./model";
 import { frameAt, nearestRate, rateLabel, tcAt, videoTime, type Picture, type Rate } from "./timecode";
-import type { FromWorker, Probe } from "./video-worker";
+import type { Copy, FromWorker, Probe } from "./video-worker";
 
 export type PictureMode = "float" | "dock" | "popout" | "hidden";
 /** none: no video in the project; missing: not linked on this computer; permission: linked before, the browser asks again. */
@@ -25,6 +31,28 @@ const MAX_THUMBS = 900;
 /** "1.24 GB", "380 MB". */
 export function fmtSize(bytes: number): string {
   return bytes >= 1e9 ? `${(bytes / 1e9).toFixed(2)} GB` : `${Math.max(1, Math.round(bytes / 1e6))} MB`;
+}
+
+/** The shared copies this browser keeps, one folder per project in the origin's private storage. */
+async function copyDir(project: string): Promise<FileSystemDirectoryHandle> {
+  const root = await (await navigator.storage.getDirectory()).getDirectoryHandle("picture", { create: true });
+  return root.getDirectoryHandle(project, { create: true });
+}
+async function readCopy(project: string, c: VideoCopy): Promise<File | null> {
+  try {
+    const f = await (await (await copyDir(project)).getFileHandle(`${c.hash}.mp4`)).getFile();
+    return f.size === c.size ? f : null; // a download cut short is fetched again
+  } catch { return null; }
+}
+async function keepCopy(project: string, c: VideoCopy, blob: Blob, keep: string[]) {
+  try {
+    const dir = await copyDir(project);
+    // Copies of cuts no longer in the project go; the other cuts' stay for switching back.
+    for await (const name of (dir as unknown as { keys(): AsyncIterable<string> }).keys()) if (!keep.includes(name.replace(/\.mp4$/, ""))) await dir.removeEntry(name).catch(() => {});
+    const w = await (await dir.getFileHandle(`${c.hash}.mp4`, { create: true })).createWritable();
+    await w.write(blob);
+    await w.close();
+  } catch { /* no private storage (Safari before 17, a private window): it downloads again next time */ }
 }
 
 type FileHandle = { kind: "file"; name: string; getFile(): Promise<File>; queryPermission?(o: object): Promise<string>; requestPermission?(o: object): Promise<string> };
@@ -56,6 +84,17 @@ export class PictureTrack {
   file: File | null = null;
   /** The video id the linked file is for. */
   private linked: string | null = null;
+  /** What plays: the original file from this computer, or the shared 720p copy. */
+  source: "original" | "copy" | null = null;
+  private copyHash: string | null = null;
+  /** For uploading and downloading the shared copy (main.tsx sets it). */
+  media: MediaPipeline | null = null;
+  /** Share Copy under way: making the copy, uploading it, or the server checking it; done is 0..1. */
+  sharing: { step: "making" | "uploading" | "checking"; done: number } | null = null;
+  /** The shared copy downloading, 0..1. */
+  fetching: number | null = null;
+  /** The video's own sound being read for a guide track, 0..1. */
+  guiding: number | null = null;
   state: LinkState = "none";
   mode: PictureMode;
   box: WindowBox;
@@ -84,6 +123,9 @@ export class PictureTrack {
     this.offset = this.load<number>(`daw.pictureOffset.${project}`, 0);
   }
 
+  /** Where this computer keeps the handle to a cut's file. */
+  private key(id: string) { return `${this.project}/${id}`; }
+
   private load<T>(key: string, fallback: T): T {
     try { return (JSON.parse(localStorage.getItem(key) ?? "null") as T) ?? fallback; } catch { return fallback; }
   }
@@ -108,19 +150,109 @@ export class PictureTrack {
 
   /** After the project loads or the video changes: links the file this computer had, or says what's needed. */
   async refresh() {
-    const v = this.model.video();
+    const v = this.model.video(), copy = this.model.videoCopy();
     if (!v) { if (this.state !== "none") { this.detach(); this.state = "none"; this.onChange(); } return; }
-    if (this.linked === v.id) return;
+    if (this.linked === v.id && (this.source === "original" || (copy && copy.hash === this.copyHash))) return;
     if (this.linked) this.detach();
     this.state = "missing";
-    const saved = await idb<{ id: string; handle: FileHandle }>((s) => s.get(this.project));
+    // One handle per cut, so switching between v12 and v13 needs no linking again (before versions: one per project).
+    const saved = await idb<{ id: string; handle: FileHandle }>((s) => s.get(this.key(v.id))) ?? await idb<{ id: string; handle: FileHandle }>((s) => s.get(this.project));
     if (saved?.id === v.id && saved.handle) {
       this.handle = saved.handle;
       const p = await saved.handle.queryPermission?.({ mode: "read" }).catch(() => "prompt") ?? "granted";
       if (p === "granted") { try { await this.attach(await saved.handle.getFile(), v); } catch { this.state = "missing"; } }
       else this.state = "permission";
     }
+    if ((this.state as LinkState) !== "linked" && copy) void this.useCopy(v, copy);
     this.onChange();
+  }
+
+  /** Plays the shared copy: from this browser's storage, else downloaded once. */
+  private async useCopy(v: Video, c: VideoCopy) {
+    if (this.fetching !== null) return;
+    let blob: Blob | null = await readCopy(this.project, c);
+    if (!blob) {
+      if (!this.media) return;
+      this.fetching = 0;
+      this.onChange();
+      blob = await this.media.fetchBlob(c.hash, (p) => { this.fetching = p; this.onChange(); }, "video/mp4").catch(() => null);
+      this.fetching = null;
+      if (!blob) { this.notify("Couldn't download the shared picture. Togeda tries again when you open the project."); this.onChange(); return; }
+      await keepCopy(this.project, c, blob, [c.hash, ...this.model.videoVersions().flatMap((x) => (x.copy ? [x.copy.hash] : []))]);
+    }
+    // Something else won meanwhile: the original got linked, or the copy changed.
+    if (this.state === "linked" || this.model.video()?.id !== v.id || this.model.videoCopy()?.hash !== c.hash) { this.onChange(); return; }
+    await this.attach(new File([blob], v.name, { type: "video/mp4" }), v, null, c.hash);
+  }
+
+  /** Someone with the file can share it: their original is linked and this browser can make video files. */
+  canShare(): boolean {
+    return this.source === "original" && typeof VideoEncoder !== "undefined" && typeof VideoDecoder !== "undefined";
+  }
+
+  /** Share Copy: makes the 720p copy here, uploads it, and names it in the project when the server has checked it. */
+  async shareCopy(by: string) {
+    const v = this.model.video(), file = this.file;
+    if (!v || !file || !this.canShare() || !this.media || this.sharing) return;
+    this.sharing = { step: "making", done: 0 };
+    this.onChange();
+    try {
+      const copy = await new Promise<Copy>((ok, err) => {
+        const w = new Worker(new URL("./video-worker.ts", import.meta.url), { type: "module" });
+        w.onmessage = (e: MessageEvent<FromWorker>) => {
+          const m = e.data;
+          if (m.kind === "progress") { this.sharing = { step: "making", done: m.done }; this.onChange(); return; }
+          w.terminate();
+          if (m.kind === "copy") ok(m.copy); else err(new Error(m.kind === "error" ? m.error : "unexpected answer"));
+        };
+        w.onerror = (e) => { w.terminate(); err(new Error(e.message || "the copy stopped")); };
+        w.postMessage({ kind: "copy", file });
+      });
+      if (this.model.video()?.id !== v.id) return;
+      this.sharing = { step: "uploading", done: 0 };
+      this.onChange();
+      await this.media.uploadVideo(copy.blob, copy.hash, (p) => { this.sharing = { step: p >= 1 ? "checking" : "uploading", done: p }; this.onChange(); });
+      if (this.model.video()?.id !== v.id) return;
+      this.model.setVideoCopy({ id: v.id, hash: copy.hash, size: copy.size, w: copy.w, h: copy.h, by });
+      this.notify(`The picture is shared: everyone in the project sees a ${copy.h}p copy. ${v.name} stays on this computer.`);
+    } catch (e) {
+      this.notify(`Couldn't share the picture: ${e instanceof Error ? e.message : String(e)}. Choose Share Picture Copy in the track's menu to try again.`);
+    } finally {
+      this.sharing = null;
+      this.onChange();
+    }
+  }
+
+  /**
+   * The linked original's own sound as a 24-bit WAV, named after the video, or
+   * null when it has none (copies have no sound: the original is needed).
+   */
+  async readSound(): Promise<File | null> {
+    const v = this.model.video(), file = this.file;
+    if (!v || !file || this.source !== "original" || this.guiding !== null) return null;
+    this.guiding = 0;
+    this.onChange();
+    try {
+      const wav = await new Promise<Blob | null>((ok, err) => {
+        const w = new Worker(new URL("./video-worker.ts", import.meta.url), { type: "module" });
+        w.onmessage = (e: MessageEvent<FromWorker>) => {
+          const m = e.data;
+          if (m.kind === "progress") { this.guiding = m.done; this.onChange(); return; }
+          w.terminate();
+          if (m.kind === "audio") ok(m.wav); else err(new Error(m.kind === "error" ? m.error : "unexpected answer"));
+        };
+        w.onerror = (e) => { w.terminate(); err(new Error(e.message || "reading stopped")); };
+        w.postMessage({ kind: "audio", file });
+      });
+      if (!wav) { this.notify(`${v.name} has no sound to make a guide track from.`); return null; }
+      return new File([wav], `${v.name.replace(/\.[^.]+$/, "")} Guide.wav`, { type: "audio/wav" });
+    } catch (e) {
+      this.notify(`Couldn't read the video's sound: ${e instanceof Error ? e.message : String(e)}.`);
+      return null;
+    } finally {
+      this.guiding = null;
+      this.onChange();
+    }
   }
 
   /** The browser asked again for a file linked before: ask inside the click. */
@@ -200,17 +332,22 @@ export class PictureTrack {
   /** Whether a chosen file is the project's video: same name and size (frame rate too when known). */
   matches(file: File, v: Video): boolean { return file.size === v.size && file.name === v.name; }
 
-  async attach(file: File, v: Video, handle: FileHandle | null = this.handle) {
+  /** Plays `file` as the project's video: the original (with its handle, kept for next time), or the shared copy (`copy`, its hash). */
+  async attach(file: File, v: Video, handle: FileHandle | null = this.handle, copy: string | null = null) {
     this.detach();
     this.file = file;
-    this.handle = handle;
     this.url = URL.createObjectURL(file);
     this.el.src = this.url;
     this.thumbEl.src = this.url;
     this.linked = v.id;
     this.state = "linked";
-    if (handle) await idb((s) => s.put({ id: v.id, handle }, this.project), true);
-    else await idb((s) => s.delete(this.project), true);
+    this.source = copy ? "copy" : "original";
+    this.copyHash = copy;
+    if (!copy) {
+      this.handle = handle;
+      if (handle) await idb((s) => s.put({ id: v.id, handle }, this.key(v.id)), true);
+      else await idb((s) => s.delete(this.key(v.id)), true);
+    }
     this.onChange();
   }
 
@@ -223,6 +360,8 @@ export class PictureTrack {
     this.url = null;
     this.file = null;
     this.linked = null;
+    this.source = null;
+    this.copyHash = null;
     for (const b of this.thumbs.values()) b.close();
     this.thumbs.clear();
     this.worker?.terminate();
@@ -234,9 +373,12 @@ export class PictureTrack {
   async unlink() {
     this.detach();
     this.handle = null;
+    const v = this.model.video();
+    if (v) await idb((s) => s.delete(this.key(v.id)), true);
     await idb((s) => s.delete(this.project), true);
     this.state = this.model.video() ? "missing" : "none";
     this.onChange();
+    void this.refresh(); // the shared copy, if there is one
   }
 
   // ---------- Cut marks ----------
@@ -244,7 +386,7 @@ export class PictureTrack {
   /** Finds the cuts once per video, if nobody has yet and this browser can decode it. */
   findCuts(canEdit: boolean) {
     const v = this.model.video();
-    if (!v || !canEdit || !this.file || this.linked !== v.id || this.cutsFor.has(v.id) || this.model.videoCuts().length) return;
+    if (!v || !canEdit || !this.file || this.source !== "original" || this.linked !== v.id || this.cutsFor.has(v.id) || this.model.videoCuts().length) return;
     if (typeof VideoDecoder === "undefined") return;
     this.cutsFor.add(v.id);
     const w = this.worker = new Worker(new URL("./video-worker.ts", import.meta.url), { type: "module" });
@@ -299,6 +441,8 @@ export class PictureTrack {
 
   /** Whole frames out of sync while playing (0 when stopped). */
   framesOff(): number { return this.el.paused ? 0 : Math.round(Math.abs(this.drift)); }
+  /** The same with its sign: positive when the picture is ahead of the sound. */
+  framesDrift(): number { return this.el.paused ? 0 : Math.round(this.drift); }
   setOffset(frames: number) { this.offset = Math.round(frames); this.save(); this.onChange(); }
 
   // ---------- The filmstrip ----------
@@ -377,5 +521,8 @@ export class PictureTrack {
   popupTc(): HTMLElement | null { return this.popup && !this.popup.closed ? this.popup.document.getElementById("picture-tc") : null; }
 
   /** "Ep3_v12.mp4 · 23.976 fps · 1920×1080" */
-  summary(v: Video): string { return `${v.name} · ${rateLabel(this.model.videoRate())} · ${v.w}×${v.h}`; }
+  summary(v: Video): string {
+    const c = this.source === "copy" ? this.model.videoCopy() : null;
+    return c ? `${c.h}p copy · ${rateLabel(this.model.videoRate())} · ${v.name}` : `${v.name} · ${rateLabel(this.model.videoRate())} · ${v.w}×${v.h}`;
+  }
 }

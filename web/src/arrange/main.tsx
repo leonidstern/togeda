@@ -73,7 +73,7 @@ const relayUrl = params.get("relay") ?? (import.meta.env.VITE_RELAY_URL as strin
 const apiUrl = (import.meta.env.VITE_API_URL as string | undefined) ?? "http://localhost:8081";
 const mediaUrl = (import.meta.env.VITE_MEDIA_URL as string | undefined) ?? "http://localhost:8787";
 
-const { track: TRACK_H, take: LANE_H, master: MASTER_H } = SIZE; // ../ui/sizes.ts, the same as the headers
+const { track: TRACK_H, take: LANE_H, master: MASTER_H, picture: PICTURE_H } = SIZE; // ../ui/sizes.ts, the same as the headers
 
 const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector(s) as T;
 
@@ -168,14 +168,17 @@ const pic = new PictureTrack(project, model);
 pic.notify = (t) => toast(t);
 pic.onChange = () => invalidate();
 pic.onThumb = () => invalidate(false);
+pic.media = pipe;
 const picEdit = createPictureEdit({
-  model, pic, user: () => sync.user, canEdit: () => canEdit(), invalidate: (m) => invalidate(m), toast: (t) => toast(t),
+  model, pic, user: () => sync.user, nameOf: (u) => (u === sync.user ? "You" : collab?.nameOf(u) ?? u), canEdit: () => canEdit(), invalidate: (m) => invalidate(m), toast: (t) => toast(t),
   playhead: () => playheadTick(), locate: (t) => locate(t), pxPerTick: () => st.pxPerTick,
   selected: () => selectedClips().map((c) => ({ id: c.id, name: c.name, s: c.span.s })),
   moveClips: (moves) => {
     const all = model.clips();
     select(model.placeClips(moves.flatMap((m) => { const c = all.find((x) => x.id === m.id); return c ? [{ id: c.id, span: { ...c.span, s: Math.max(0, m.s) } }] : []; })));
   },
+  undoGroup: (fn) => { sync.undo.groupStart(); try { fn(); } finally { sync.undo.groupEnd(); } },
+  importGuide: (f, tick) => importGuide(f, tick),
 });
 let picSeen: string | null = null;
 let size = { w: 800, h: 400 };
@@ -453,7 +456,7 @@ function buildScene(): Scene {
   const theirs = new Map<string, Presence>();
   for (const [, p] of others()) for (const id of p.sel ?? []) theirs.set(id, p);
   rows = [];
-  let y = picEdit.addRow(rows, 0, st.heights.get("picture") ?? TRACK_H + 8);
+  let y = picEdit.addRow(rows, 0, st.heights.get("picture") ?? PICTURE_H);
   const rowOf = new Map<string, number>();
   for (const t of tracks) {
     rowOf.set(t.id, rows.length);
@@ -640,7 +643,8 @@ function frame() {
     dirtyModel = dirtyPresence = false;
     if (canEdit() && !version && sessionData.settle()) return void invalidate(); // two clips in one slot (CD-35)
     openMedia();
-    if ((model.video()?.id ?? null) !== picSeen) { picSeen = model.video()?.id ?? null; void pic.refresh(); }
+    const picKey = `${model.video()?.id ?? ""}:${model.videoCopy()?.hash ?? ""}`;
+    if (picKey !== picSeen) { picSeen = picKey; void pic.refresh(); }
     pic.findCuts(canEdit() && !version);
     scene = buildScene();
     lastPresenceKey = presenceKey();
@@ -697,6 +701,13 @@ function syncPicture(playing: boolean, ph: number) {
       el.dataset.frames = String(off);
       el.textContent = state === "off" ? `Out of Sync by ${off} Frames` : state === "in" ? (pic.outside === "before" ? "Before the Picture" : pic.outside === "after" ? "After the Picture" : "In Sync") : "Not Linked";
     }
+  }
+  // The header's Sync box: grey "Sync", red with the frames ("−2 f": the picture is behind) when out of sync.
+  const drift = pic.framesDrift();
+  for (const el of document.querySelectorAll<HTMLElement>("[data-picture-sync-box]")) {
+    const state = pic.state !== "linked" ? "none" : off > 1 ? "off" : "in";
+    const text = state === "off" ? `${drift > 0 ? "+" : "−"}${off} f` : "Sync";
+    if (el.dataset.state !== state || el.textContent !== text) { el.dataset.state = state; el.textContent = text; }
   }
 }
 
@@ -930,7 +941,7 @@ const HEIGHTS_KEY = `daw.heights.${project}`;
 function setTrackHeight(id: string | null, h: number, commit: boolean) {
   const v = Math.round(Math.max(TRACK_MIN_H, Math.min(TRACK_MAX_H, h)));
   for (const t of id ? [id] : model.tracks().map((x) => x.id)) {
-    if (v === (t === "master" ? MASTER_H : TRACK_H)) st.heights.delete(t); else st.heights.set(t, v);
+    if (v === (t === "master" ? MASTER_H : t === "picture" ? PICTURE_H : TRACK_H)) st.heights.delete(t); else st.heights.set(t, v);
   }
   invalidate();
   if (commit) saveHeights();
@@ -2570,6 +2581,23 @@ async function importAt(files: File[], trackId: string | null, tick: number) {
   const first = added.length ? model.clips().find((c) => c.id === added[0])?.span.t : fresh?.id;
   if (first) reveal(first, added.length ? tick : null);
 }
+/** The picture's guide track (pictureEdit addGuide): first in the song, unwarped, its clip on the picture's first frame. */
+async function importGuide(f: File, tick: number): Promise<string | null> {
+  if (!canEdit()) return null;
+  const [info] = await media.importFiles([f], importProgress(""));
+  if (!info || !canEdit()) return null;
+  let t = "", id = "";
+  sync.undo.groupStart();
+  try {
+    t = model.addTrack(info.name.slice(0, 64));
+    model.moveTrack(t, model.tracks().find((x) => x.id !== t)?.id ?? null);
+    id = model.addClip({ track: t, tick, blob: info.hash, frames: info.frames, name: info.name.slice(0, 64) });
+  } finally { sync.undo.groupEnd(); }
+  select([id]);
+  st.selectedTrack = t;
+  reveal(t, tick);
+  return t;
+}
 // ---------- Warp (./warp.ts, ./tempo.ts) ----------
 
 /** A clip's audio tempo: its name, the file's ACID chunk, else a loop's length. */
@@ -2708,8 +2736,10 @@ function exportDialog() {
   const sel = model.clips().filter((c) => st.selection.includes(c.id));
   const selection: [number, number] | null = st.range ? [st.range.s, st.range.e] : sel.length
     ? [Math.min(...sel.map((c) => c.span.s)), Math.max(...sel.map((c) => c.span.s + model.lengthTicks(c)))] : null;
+  const selectedTracks = [...new Set([...(st.selectedTrack ? [st.selectedTrack] : []), ...sel.map((c) => c.span.t)])];
   exporting = { model, media, engine, bridge, user: sync.user, project: (model.meta.get("name") as string) || projectName(), projectId: project,
-    loop: st.loop.e > st.loop.s ? [st.loop.s, st.loop.e] : null, selection,
+    loop: st.loop.e > st.loop.s ? [st.loop.s, st.loop.e] : null, selection, selectedTracks,
+    addToProject: canEdit() ? (file) => importOnly([file]) : undefined,
     // Open comments go into Session info.txt.
     comments: (collab?.threads() ?? []).filter((t) => !t.resolved).map((t) => ({
       tick: collab!.tickOf(t.anchor), author: collab!.nameOf(t.author),

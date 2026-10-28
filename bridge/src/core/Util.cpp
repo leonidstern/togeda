@@ -24,6 +24,12 @@ extern char** environ;
 #endif
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
+#include <sys/qos.h>
+#if __has_include(<pthread/spawn.h>)
+#include <pthread/spawn.h>  // posix_spawnattr_set_qos_class_np
+#else
+extern "C" int posix_spawnattr_set_qos_class_np(posix_spawnattr_t* __restrict, qos_class_t);
+#endif
 #endif
 
 namespace bridge {
@@ -89,17 +95,17 @@ std::wstring quoteArg(const std::wstring& a) {
 }
 }  // namespace
 
-int runProcess(const std::vector<std::string>& argv, int timeoutMs, const std::atomic<bool>* cancel) {
+int runProcess(const std::vector<std::string>& argv, int timeoutMs, const ProcessOptions& options) {
     std::wstring cmd;
     for (const auto& a : argv) cmd += (cmd.empty() ? L"" : L" ") + quoteArg(toWide(a));
     STARTUPINFOW si{};
     si.cb = sizeof si;
     PROCESS_INFORMATION pi{};
-    if (!CreateProcessW(toWide(argv[0]).c_str(), cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr,
-                        nullptr, &si, &pi))
+    const DWORD flags = CREATE_NO_WINDOW | (options.background ? BELOW_NORMAL_PRIORITY_CLASS : 0);
+    if (!CreateProcessW(toWide(argv[0]).c_str(), cmd.data(), nullptr, nullptr, FALSE, flags, nullptr, nullptr, &si, &pi))
         return -1;
     CloseHandle(pi.hThread);
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
     int rc = -1;
     for (;;) {
         if (WaitForSingleObject(pi.hProcess, 20) == WAIT_OBJECT_0) {
@@ -108,9 +114,13 @@ int runProcess(const std::vector<std::string>& argv, int timeoutMs, const std::a
             rc = (code & 0xC0000000u) == 0xC0000000u ? -2 : int(code);  // an NTSTATUS error: it crashed
             break;
         }
-        if (std::chrono::steady_clock::now() > deadline || (cancel && *cancel)) {
+        if (options.progressed && options.progressed())
+            deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+        const bool late = std::chrono::steady_clock::now() > deadline;
+        if (late || (options.cancel && *options.cancel)) {
             TerminateProcess(pi.hProcess, 1);
             WaitForSingleObject(pi.hProcess, 5000);
+            rc = late ? kProcessTimedOut : -1;
             break;
         }
     }
@@ -118,22 +128,35 @@ int runProcess(const std::vector<std::string>& argv, int timeoutMs, const std::a
     return rc;
 }
 #else
-int runProcess(const std::vector<std::string>& argv, int timeoutMs, const std::atomic<bool>* cancel) {
+int runProcess(const std::vector<std::string>& argv, int timeoutMs, const ProcessOptions& options) {
     std::vector<char*> args;
     for (const auto& a : argv) args.push_back(const_cast<char*>(a.c_str()));
     args.push_back(nullptr);
+    posix_spawnattr_t attr;
+    posix_spawnattr_init(&attr);
+#ifdef __APPLE__
+    if (options.background) posix_spawnattr_set_qos_class_np(&attr, QOS_CLASS_UTILITY);
+#endif
     pid_t pid = 0;
-    if (posix_spawn(&pid, args[0], nullptr, nullptr, args.data(), environ) != 0) return -1;
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+    const int spawned = posix_spawn(&pid, args[0], nullptr, &attr, args.data(), environ);
+    posix_spawnattr_destroy(&attr);
+    if (spawned != 0) return -1;
+#ifndef __APPLE__
+    if (options.background) setpriority(PRIO_PROCESS, id_t(pid), 10);
+#endif
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
     for (;;) {
         int status = 0;
         const pid_t r = waitpid(pid, &status, WNOHANG);
         if (r == pid) return WIFEXITED(status) ? WEXITSTATUS(status) : WIFSIGNALED(status) ? -2 : -1;
         if (r < 0) return -1;
-        if (std::chrono::steady_clock::now() > deadline || (cancel && *cancel)) {
+        if (options.progressed && options.progressed())
+            deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+        const bool late = std::chrono::steady_clock::now() > deadline;
+        if (late || (options.cancel && *options.cancel)) {
             kill(pid, SIGKILL);
             waitpid(pid, &status, 0);
-            return -1;
+            return late ? kProcessTimedOut : -1;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
     }

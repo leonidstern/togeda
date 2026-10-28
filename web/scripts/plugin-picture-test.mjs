@@ -10,7 +10,7 @@ const src = readFileSync(new URL("../src/arrange/ui/pluginPicture.ts", import.me
 const { code } = await transformWithEsbuild(src, "pluginPicture.ts", { loader: "ts", format: "esm" });
 const tmp = new URL("./.plugin-picture.tmp.mjs", import.meta.url);
 writeFileSync(tmp, code);
-const { kindOf, parse, picture, eqAt, filterAt, shortName } = await import(tmp.href);
+const { kindOf, parse, picture, eqAt, filterAt, shortName, bandGr } = await import(tmp.href);
 rmSync(tmp);
 
 let failed = 0;
@@ -97,6 +97,23 @@ ok("reverb decay and pre-delay", verb?.kind === "reverb" && verb.decay === 2.5 &
 
 ok("an unknown plug-in gets knobs only", picture(kindOf("Fx", "Grit Box"), [P("Drive", "40 %"), P("Tone", "55 %")], "Grit Box") === null);
 ok("an EQ without frequencies gets knobs only", picture("eq", [P("Low", "+2 dB"), P("High", "-1 dB")]) === null);
+
+// Dialogue tools (TV and film): the name wins over tags that only say "Dynamics".
+ok("FabFilter Pro-DS is a de-esser, not a compressor", kindOf("Fx|Dynamics", "Pro-DS") === "deess");
+ok("a de-plosive is a de-esser kind", kindOf("Fx", "DePlosive: Dialogue") === "deess");
+ok("RX Voice De-noise is a de-noiser", kindOf("Fx|Dynamics", "RX 11 Voice De-noise") === "denoise");
+ok("Restoration tag says de-noiser", kindOf("Fx|Restoration", "Something") === "denoise");
+ok("CEDAR DNS is a de-noiser", kindOf("", "DNS One") === "denoise");
+ok("a noise gate stays a gate", kindOf("", "Noise Gate") === "dyn");
+const ds = picture("deess", [P("Threshold", "-30.0 dB"), P("Frequency", "6.5 kHz"), P("Range", "6 dB")], "DeEsser");
+ok("de-esser: band from its frequency up, threshold", ds?.kind === "deess" && near(ds.f, 6500) && ds.lo < 6500 && ds.hi === 20000 && ds.th === -30 && !ds.approx, JSON.stringify(ds));
+const dp = picture("deess", [P("Sensitivity", "50 %")], "DePlosive: Dialogue");
+ok("de-plosive without a frequency: low band, approx.", dp?.plosive && dp.f === 150 && dp.lo === 20 && dp.approx);
+const dn = picture("denoise", [P("Reduction", "12 dB"), P("Threshold", "-3 dB"), P("Ambience", "20 %")], "Voice De-noise");
+ok("de-noiser: its amount and knobs", dn?.kind === "denoise" && dn.amount === "Reduce 12 dB" && dn.knobs.length === 3, JSON.stringify(dn));
+ok("any de-noiser gets the picture", picture("denoise", [P("Strength", "5")], "dxRevive")?.kind === "denoise");
+const bi = Array(48).fill(-30), bo = bi.map((d, i) => (i > 40 ? d - 8 : d));
+ok("de-esser squash from the spectra", near(bandGr({ lo: 4600, hi: 20000 }, bi, bo), -8));
 
 const shorts = ["Band 2 Frequency", "Band 2 Gain", "Band 2 Q", "Threshold", "Dry/Wet Mix", "Decay Time at 0 Hz", "Output Level"].map(shortName);
 ok("short knob labels, without the band", shorts.join() === "Freq,Gain,Q,Thresh,Mix,Decay,Output", shorts.join());

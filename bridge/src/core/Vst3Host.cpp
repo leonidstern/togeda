@@ -22,6 +22,7 @@
 #include "public.sdk/source/common/memorystream.h"
 #include "public.sdk/source/vst/hosting/hostclasses.h"
 #include "public.sdk/source/vst/hosting/module.h"
+#include "public.sdk/source/vst/moduleinfo/moduleinfoparser.h"
 #include "public.sdk/source/vst/hosting/parameterchanges.h"
 #include "public.sdk/source/vst/hosting/processdata.h"
 #include "public.sdk/source/common/commonstringconvert.h"
@@ -449,7 +450,10 @@ public:
     std::string format() const override { return "VST3"; }
 
     std::vector<PluginDesc> list(const std::atomic<bool>& cancel) override {
-        const json bundles = scanInHelpers({"VST3", dataDir_ / "vst3-cache.json", "bundles"}, modulePaths(), cancel);
+        ScanSpec spec{"VST3", dataDir_ / "vst3-cache.json", "bundles", vst3ModuleInfo, retry_.exchange(false)};
+        auto scan = scanInHelpers(spec, modulePaths(), cancel);
+        skipped_ = fileNames(scan.skipped);
+        const json& bundles = scan.entries;
         std::vector<PluginDesc> out;
         std::map<std::string, std::string> paths;
         for (const auto& [path, entry] : bundles.items()) {
@@ -489,6 +493,9 @@ public:
         done(std::move(plugin), {});
     }
 
+    std::vector<std::string> skipped() const override { return skipped_; }
+    void retrySkipped() override { retry_ = true; }
+
 private:
     std::vector<std::string> modulePaths() {
         auto paths = VST3::Hosting::Module::getModulePaths();
@@ -514,9 +521,27 @@ private:
     std::vector<std::string> extraDirs_;
     std::mutex pathsMutex_;                                 // list() runs on the scan thread
     std::map<std::string, std::string> paths_;              // plug-in id -> bundle
+    std::vector<std::string> skipped_;                      // scan thread
+    std::atomic<bool> retry_{false};
     std::map<std::string, VST3::Hosting::Module::Ptr> modules_;  // stay loaded once used
 };
 
+}  // namespace
+
+namespace {
+// Effects only: synths wait for armed tracks (out of scope).
+bool listedEffect(const std::string& category, const std::vector<std::string>& sub) {
+    if (category != kVstAudioEffectClass) return false;
+    const bool fx = std::any_of(sub.begin(), sub.end(), [](const std::string& s) { return s.rfind("Fx", 0) == 0; });
+    const bool instrument = std::find(sub.begin(), sub.end(), "Instrument") != sub.end();
+    return !(instrument && !fx);
+}
+
+std::string joined(const std::vector<std::string>& sub) {
+    std::string s;
+    for (const auto& c : sub) s += (s.empty() ? "" : "|") + c;
+    return s;
+}
 }  // namespace
 
 json vst3ScanFile(const std::string& path) {
@@ -527,11 +552,7 @@ json vst3ScanFile(const std::string& path) {
     const auto& factory = module->getFactory();
     const std::string vendor = factory.info().vendor();
     for (const auto& c : factory.classInfos()) {
-        if (c.category() != kVstAudioEffectClass) continue;
-        const auto& sub = c.subCategories();
-        const bool fx = std::any_of(sub.begin(), sub.end(), [](const std::string& s) { return s.rfind("Fx", 0) == 0; });
-        const bool instrument = std::find(sub.begin(), sub.end(), "Instrument") != sub.end();
-        if (instrument && !fx) continue;  // synths wait for armed tracks (out of scope)
+        if (!listedEffect(c.category(), c.subCategories())) continue;
         classes.push_back({{"uid", c.ID().toString(false)},  // same id on every platform
                            {"name", c.name()},
                            {"vendor", c.vendor().empty() ? vendor : c.vendor()},
@@ -539,6 +560,28 @@ json vst3ScanFile(const std::string& path) {
                            {"sub", c.subCategoriesString()}});
     }
     return {{"classes", classes}, {"tags", true}};
+}
+
+// The bundle's Contents/Resources/moduleinfo.json (VST3 SDK 3.7.5 and later),
+// read without loading the plug-in: the way Steinberg asks hosts to scan. Its
+// class ids are written in the platform's own format, as the factory's are.
+json vst3ModuleInfo(const std::string& path) {
+    const auto file = VST3::Hosting::Module::getModuleInfoPath(path);
+    if (!file) return nullptr;
+    const auto info = Steinberg::ModuleInfoLib::parseJson(readFile(*file), nullptr);
+    if (!info) return nullptr;
+    json classes = json::array();
+    for (const auto& c : info->classes) {
+        if (!listedEffect(c.category, c.subCategories)) continue;
+        const auto uid = VST3::UID::fromString(c.cid);
+        if (!uid) return nullptr;  // a helper reads it instead
+        classes.push_back({{"uid", uid->toString(false)},
+                           {"name", c.name},
+                           {"vendor", c.vendor.empty() ? info->factoryInfo.vendor : c.vendor},
+                           {"version", c.version},
+                           {"sub", joined(c.subCategories)}});
+    }
+    return {{"classes", classes}, {"tags", true}, {"from", "moduleinfo"}};
 }
 
 std::unique_ptr<Host> makeVst3Host(fs::path dataDir, std::vector<std::string> extraDirs) {

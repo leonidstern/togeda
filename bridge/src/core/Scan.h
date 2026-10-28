@@ -3,12 +3,14 @@
 // which can take seconds per file or crash. On the main thread that froze the
 // window for minutes (Leo, 2026-10-27), and a force quit lost the whole scan.
 //
-// So each file is opened by `<this executable> --scan <format> <path> <out>`,
-// at most four at a time, from the bridge's scan thread. Results are cached by
-// path and modification time and the cache is saved after every file, so a
-// quit keeps what was scanned. A helper that crashes or fails blocks its path
-// from then on; one that times out (a licence dialog, say) is tried again at
-// the next scan.
+// So files are opened by `<this executable> --scan <format> <list> <out>`,
+// four helpers at a time from the bridge's scan thread, each reading a batch
+// of files at below normal priority. A format can describe a file without
+// opening it (VST3's moduleinfo.json); only the rest go to helpers. Results
+// are cached by path and modification time and the cache is saved as they
+// come in, so a quit keeps what was scanned. A file whose helper crashes, or
+// that doesn't finish loading within a minute (a licence dialog, say), is
+// skipped until Rescan, as DAWs do; the window lists them.
 #pragma once
 
 #include <atomic>
@@ -31,15 +33,28 @@ struct ScanSpec {
     std::string format;
     fs::path cacheFile;
     std::string key;
+    // Describes a file without running its code, or returns null to have a
+    // helper open it. Optional.
+    std::function<nlohmann::json(const std::string& path)> quick;
+    bool retry = false;  // Rescan: try the skipped files again
 };
 
-// Entries (path -> what the format's scan returned) for every path that isn't
-// blocked, scanning in helpers only the new or changed ones.
-nlohmann::json scanInHelpers(const ScanSpec& spec, const std::vector<std::string>& paths,
-                             const std::atomic<bool>& cancel);
+struct ScanResult {
+    nlohmann::json entries;            // path -> what the format's scan returned
+    std::vector<std::string> skipped;  // paths that crashed or didn't finish loading
+};
 
-// For main(): runs `--scan <format> <path> <out>` here, before anything else
-// starts. Returns false when the arguments aren't a scan; then rc is unset.
+// Entries for every path that isn't skipped, scanning only the new or
+// changed ones.
+ScanResult scanInHelpers(const ScanSpec& spec, const std::vector<std::string>& paths, const std::atomic<bool>& cancel);
+
+// A skipped file's name for the window: "Overstayer Saturator.vst3" -> "Overstayer Saturator".
+std::vector<std::string> fileNames(const std::vector<std::string>& paths);
+
+// For main(): runs `--scan <format> <list> <out>` here, before anything else
+// starts: each path in the list file (one per line) is described as a line
+// of JSON in out, {"i": n, "entry": {...}}, as soon as it's read. Returns
+// false when the arguments aren't a scan; then rc is unset.
 bool runScanHelper(int argc, const char* const* argv, int& rc);
 
 }  // namespace bridge

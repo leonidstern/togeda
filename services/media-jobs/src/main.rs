@@ -8,6 +8,8 @@
 //! proxy; copy the original to its content key if that key is empty; delete
 //! the staged copy; mark the blob ready and the project's ref verified; and
 //! `NOTIFY blob_state`, which the relay turns into `blob` frames (CD-79).
+//! A picture copy (blob kind `video`, video design B) gets the same hash
+//! check and an MP4 check, and no peaks or proxy.
 //! Storage is reached only through the media edge's internal routes.
 
 use std::path::{Path, PathBuf};
@@ -19,7 +21,7 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use sqlx::postgres::{PgListener, PgPoolOptions};
 use sqlx::PgPool;
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 /// A derived file larger than this is not stored: the edge takes at most
 /// 100 MB per request. Only proxies of files over about 80 minutes hit it;
@@ -43,6 +45,7 @@ struct Job {
     size: i64,
     attempts: i32,
     ready: bool,
+    video: bool,
 }
 
 #[derive(Deserialize)]
@@ -64,7 +67,7 @@ enum Outcome {
 
 impl Jobs {
     async fn claim(&self) -> Result<Option<Job>, sqlx::Error> {
-        let row: Option<(String, String, String, i64, i32, bool)> = sqlx::query_as(
+        let row: Option<(String, String, String, i64, i32, bool, bool)> = sqlx::query_as(
             "with next as (
                select upload from media_jobs
                where locked_until is null or locked_until < now()
@@ -74,20 +77,21 @@ impl Jobs {
              from next, uploads u, blobs b
              where j.upload = next.upload and u.id = j.upload and b.hash = u.hash
              returning u.id::text, encode(u.hash, 'hex'), u.project::text, u.size,
-                       j.attempts, b.state = 'ready'",
+                       j.attempts, b.state = 'ready', b.kind = 'video'",
         )
         .fetch_optional(&self.db)
         .await?;
-        Ok(
-            row.map(|(upload, hash, project, size, attempts, ready)| Job {
+        Ok(row.map(
+            |(upload, hash, project, size, attempts, ready, video)| Job {
                 upload,
                 hash,
                 project,
                 size,
                 attempts,
                 ready,
-            }),
-        )
+                video,
+            },
+        ))
     }
 
     fn url(&self, path: &str) -> String {
@@ -176,6 +180,25 @@ impl Jobs {
         // Someone already verified these bytes: possession is proven, and
         // peaks and proxy exist.
         let probe = if job.ready {
+            None
+        } else if job.video {
+            // A picture copy: an ISO media file starts with its ftyp box.
+            let mut head = [0u8; 8];
+            let read = match tokio::fs::File::open(&original).await {
+                Ok(mut f) => f.read_exact(&mut head).await.is_ok(),
+                Err(e) => return Outcome::Retry(e.to_string()),
+            };
+            let head = read && &head[4..8] == b"ftyp";
+            if !head {
+                let _ = self
+                    .edge(
+                        reqwest::Method::DELETE,
+                        &format!("staging/{}", job.upload),
+                        None,
+                    )
+                    .await;
+                return Outcome::Invalid("not an MP4 video".into());
+            }
             None
         } else {
             let (peaks, proxy) = (dir.join("peaks-v1"), dir.join("opus-v1"));

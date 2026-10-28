@@ -10,6 +10,7 @@ import type { BridgeClient } from "./bridge/client";
 import type { DawArrange } from "./engine";
 import { fxOff, type Model, type Track } from "./model";
 import { RATE } from "./media";
+export { ringOut, SILENT } from "./ringout";
 
 /** Frames the engine renders or reads per call: export.ts CHUNK. */
 export const PRINT_CHUNK = 1 << 16;
@@ -71,7 +72,7 @@ export type PrintOptions = {
   only?: string[];
   /** Main's plug-ins too (the mix); a stem export or a Commit leaves them out. */
   main: boolean;
-  /** Frames rendered after the end so tails ring out (Commit); exports stop at the end. */
+  /** Frames rendered after the end so tails ring out (Commit, an export's Tail). */
   tail?: number;
   signal?: AbortSignal;
   progress?(done: number): void;

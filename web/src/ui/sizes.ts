@@ -15,4 +15,6 @@ export const SIZE = {
   track: px("track", 64),
   take: px("take", 32),
   master: px("master", 64),
+  /** The picture track: its name, file, rate and size, start and guide audio lines. */
+  picture: px("picture", 104),
 };

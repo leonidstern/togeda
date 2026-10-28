@@ -6,10 +6,13 @@
 #include <clap/clap.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -173,7 +176,15 @@ const clap_plugin_t* create(const clap_plugin_factory_t*, const clap_host_t* hos
 }
 const clap_plugin_factory_t kFactory = {count, descriptor, create};
 
-bool entryInit(const char*) { return true; }
+// Scan tests (bridge-e2e): a copy named "...Hangs..." never finishes loading
+// and one named "...Crashes..." crashes, as some real plug-ins do in a scan.
+bool entryInit(const char* path) {
+    const std::string p = path ? path : "";
+    if (p.find("Hangs") != std::string::npos)
+        for (;;) std::this_thread::sleep_for(std::chrono::seconds(1));
+    if (p.find("Crashes") != std::string::npos) *static_cast<volatile int*>(nullptr) = 0;
+    return true;
+}
 void entryDeinit() {}
 const void* entryFactory(const char* id) { return std::strcmp(id, CLAP_PLUGIN_FACTORY_ID) == 0 ? &kFactory : nullptr; }
 

@@ -10,7 +10,7 @@
 // "-12.0 dB"), so they read the same as in its window. When a picture needs a
 // parameter that isn't there, there's no picture: the device keeps its knobs.
 
-export type Kind = "eq" | "dyn" | "delay" | "reverb" | "filter" | "trem" | "mod" | "crush" | "sat" | "width";
+export type Kind = "eq" | "dyn" | "delay" | "reverb" | "filter" | "trem" | "mod" | "crush" | "sat" | "width" | "denoise" | "deess";
 /** What the picture reads: a parameter's name, text, unit and 0..1 value. */
 export type PParam = { i: number; id: string; name: string; unit: string; text: string; v: number; steps: number; def?: number };
 
@@ -25,10 +25,15 @@ export type Picture =
   | { kind: "sat"; drive: number; hard: boolean; approx: boolean; knobs: PParam[] }
   | { kind: "lfo"; what: "mod" | "trem" | "pan"; hz: number | null; beats: number | null; rate: string; depth: number; approx: boolean; knobs: PParam[]; bpm?: number }
   | { kind: "crush"; bits: number | null; hz: number | null; approx: boolean; knobs: PParam[] }
-  | { kind: "width"; width: number; approx: boolean; knobs: PParam[] };
+  | { kind: "width"; width: number; approx: boolean; knobs: PParam[] }
+  | { kind: "denoise"; amount: string | null; approx: boolean; knobs: PParam[] }
+  | { kind: "deess"; f: number; lo: number; hi: number; th: number | null; plosive: boolean; approx: boolean; knobs: PParam[] };
 export type FilterType = "lp" | "hp" | "bp" | "notch";
 
 const KIND_WORDS: [Kind, RegExp][] = [
+  // dialogue tools for TV and film (Leo 2026-10-28): before the dynamics, which their tags often say
+  ["deess", /de-?ess|sibilan|de-?plos|plosive|\bpro-?ds\b/],
+  ["denoise", /de-?nois|noise.?(reduc|remov|suppress)|restoration|de-?reverb|de-?hum|de-?rustle|de-?click|de-?wind|de-?buzz|(dialogue|voice).?isolat|dxrevive|clarity.?vx|\bns1\b|\bdns\b|unveil|\bhush\b/],
   ["eq", /\beq\b|equali[sz]/],
   ["dyn", /dynamics|compress|limit|\bcomp\b|glue|gate|expander/],
   ["delay", /delay|echo/],
@@ -45,6 +50,8 @@ const KIND_WORDS: [Kind, RegExp][] = [
 /** The plug-in's kind from its own tags, then its name; null when neither says. */
 export function kindOf(tags: string, name: string): Kind | null {
   const t = tags.toLowerCase();
+  // A de-esser or de-noiser by name, though its tags only say "Dynamics" or "Restoration"
+  for (const [k, re] of KIND_WORDS.slice(0, 2)) if (re.test(name.toLowerCase())) return k;
   for (const [k, re] of KIND_WORDS) if (re.test(t)) return k;
   const n = name.toLowerCase();
   for (const [k, re] of KIND_WORDS) if (re.test(n)) return k;
@@ -288,6 +295,41 @@ function width(ps: PParam[]): Picture | null {
     knobs: [wp, find(ps, /mono|bass|low/, /width/), find(ps, /gain|output|level/), find(ps, /pan|balance/)].filter(notNull) };
 }
 
+/** A de-noiser: what it takes out is measured from the sound, so any one gets the picture. */
+function denoise(ps: PParam[]): Picture {
+  const ap = find(ps, /reduc|amount|strength|suppress|attenuat|de-?nois|noise.?(level|gain)/, /thresh|sensitiv/);
+  const knobs = [ap, find(ps, /thresh|sensitiv/), find(ps, /ambien|room|reverb|keep|mix|wet|dry|blend/, /reduc/),
+    find(ps, /output|out gain|\bgain\b|level/, /reduc|noise|thresh/)].filter(notNull);
+  return { kind: "denoise", amount: ap ? `${shortName(ap.name)} ${ap.text}${ap.unit && !ap.text.includes(ap.unit) ? ` ${ap.unit}` : ""}` : null,
+    approx: false, knobs: knobs.length ? knobs : ps.slice(0, 4) };
+}
+
+function deess(ps: PParam[], name: string): Picture {
+  const fp = find(ps, /freq|split|cross|tune|focus|centre|center/);
+  const f = fp && parse(fp.text, fp.unit);
+  const plosive = /plos/.test(name.toLowerCase());
+  const hz = f && (f.u === "hz" || f.u === "") && f.x >= 20 && f.x <= 20000 ? f.x : null;
+  const at = hz ?? (plosive ? 150 : 6000);
+  const tp = find(ps, /thresh|sensitiv|amount|intensity/);
+  // it works from its frequency up (down, for plosives)
+  return { kind: "deess", f: at, lo: plosive ? 20 : at / 1.4, hi: plosive ? at * 1.4 : 20000, th: db(tp), plosive, approx: hz === null,
+    knobs: [tp, fp, find(ps, /range|reduction|depth|max/), find(ps, /mode|type|listen|output/, /freq/)].filter(notNull) };
+}
+
+/** A de-esser's squash, from the spectra: the most its band comes out below what went in. */
+export function bandGr(pic: { lo: number; hi: number }, bi?: ArrayLike<number> | null, bo?: ArrayLike<number> | null): number | null {
+  if (!bi || !bo) return null;
+  let m = 0, any = false;
+  for (let i = 0; i < BANDS; i++) {
+    const f = 20 * Math.pow(1000, (i + 0.5) / BANDS);
+    if (f < pic.lo || f > pic.hi || bi[i] < -70) continue;
+    any = true; m = Math.min(m, bo[i] - bi[i]);
+  }
+  return any ? m : null;
+}
+
+const hzText = (f: number) => (f >= 1000 ? `${(f / 1000).toFixed(1)} kHz` : `${Math.round(f)} Hz`);
+
 /** The picture for these parameters, or null to show knobs only. */
 export function picture(kind: Kind | null, ps: PParam[], name = ""): Picture | null {
   const named = (re: RegExp) => ps.some((p) => re.test(p.name.toLowerCase()));
@@ -303,6 +345,8 @@ export function picture(kind: Kind | null, ps: PParam[], name = ""): Picture | n
   if (k === "mod" || k === "trem") return lfo(ps, k, name);
   if (k === "crush") return crush(ps);
   if (k === "width") return width(ps);
+  if (k === "denoise") return denoise(ps);
+  if (k === "deess") return deess(ps, name);
   return null;
 }
 
@@ -511,6 +555,64 @@ export function draw(g: CanvasRenderingContext2D, w: number, h: number, pic: Pic
     const bits = pic.bits === null ? "" : `${Number.isInteger(pic.bits) ? pic.bits : pic.bits.toFixed(1)} bit${pic.bits === 1 ? "" : "s"}`;
     const rate = pic.hz === null ? "" : pic.hz >= 1000 ? `${(pic.hz / 1000).toFixed(1)} kHz` : `${Math.round(pic.hz)} Hz`;
     corner([bits, rate].filter(Boolean).join(" · "));
+  } else if (pic.kind === "denoise") {
+    // What comes out, and above it, shaded, what it took out (in minus out, averaged over a second).
+    const X = (i: number) => ((i + 0.5) / BANDS) * w, SY = (d: number) => Math.max(1, h - ((d + 84) / 78) * h);
+    const fx = (f: number) => (Math.log(f / 20) / Math.log(1000)) * w;
+    [100, 1000, 10000].forEach((f) => vline(fx(f)));
+    spectrum();
+    const sp = live?.spectrum, cv = live?.curve;
+    let most = 0;
+    if (sp && cv) {
+      const gone = new Path2D();
+      for (let i = 0; i < BANDS; i++) {
+        const d = cv[i];
+        if (d === null || d > -0.5) continue;
+        most = Math.min(most, d);
+        const x0 = (i / BANDS) * w, x1 = ((i + 1) / BANDS) * w;
+        gone.rect(x0, SY(sp[i] - d), x1 - x0, SY(sp[i]) - SY(sp[i] - d));
+      }
+      g.fillStyle = c.gr ?? c.mark; g.globalAlpha = 0.55; g.fill(gone); g.globalAlpha = 1;
+      g.strokeStyle = c.gr ?? c.mark; g.lineWidth = 1; g.beginPath();
+      let on = false;
+      for (let i = 0; i < BANDS; i++) {
+        const d = cv[i];
+        if (d === null) { on = false; continue; }
+        const y = SY(sp[i] - Math.min(0, d));
+        if (on) g.lineTo(X(i), y); else g.moveTo(X(i), y);
+        on = true;
+      }
+      g.stroke();
+    }
+    g.fillStyle = c.text; g.font = "10px -apple-system, system-ui, sans-serif";
+    if (pic.amount) g.fillText(pic.amount, 4, 11);
+    corner(sp ? (most < -0.5 ? `Removes up to ${Math.abs(most).toFixed(0)} dB` : "Removes nothing now") : "Play to see what it removes");
+    label("1k", fx(1000)); label("10k", fx(10000));
+  } else if (pic.kind === "deess") {
+    // Its band over what comes out; the bar at the right is how much it squashes the band now.
+    const bw = 6, pw = w - bw - 6;
+    const X = (f: number) => (Math.log(f / 20) / Math.log(1000)) * pw;
+    [100, 1000, 10000].forEach((f) => vline(X(f)));
+    g.save(); g.beginPath(); g.rect(0, 0, pw, h); g.clip();
+    spectrum();
+    g.fillStyle = c.gr ?? c.mark; g.globalAlpha = 0.14; g.fillRect(X(pic.lo), 0, X(pic.hi) - X(pic.lo), h); g.globalAlpha = 1;
+    g.restore();
+    const fx = Math.round(X(pic.f)) + 0.5;
+    g.strokeStyle = c.curve; g.lineWidth = 1.5; g.beginPath(); g.moveTo(fx, 14); g.lineTo(fx, h); g.stroke();
+    dot(fx, 14);
+    g.fillStyle = c.text; g.font = "10px -apple-system, system-ui, sans-serif";
+    const tx = pic.f > 2000 ? 4 : fx + 8;
+    g.fillText(`${pic.plosive ? "De-plosive" : "De-ess"} ${hzText(pic.f)}`, tx, 11);
+    if (pic.th !== null) g.fillText(`Thresh ${pic.th.toFixed(1).replace("-", "−")} dB`, tx, 23);
+    label("1k", X(1000));
+    if (live) {
+      const bx = w - bw - 3, gr = live.gr;
+      g.fillStyle = c.disp; g.fillRect(bx, 3, bw, h - 6);
+      g.strokeStyle = c.grid; g.lineWidth = 1; g.strokeRect(bx + 0.5, 3.5, bw - 1, h - 7);
+      if (gr !== null && gr < -0.05) { g.fillStyle = c.gr ?? c.mark; g.fillRect(bx + 1, 4, bw - 2, Math.min(h - 8, (-gr / GR_SPAN) * (h - 6))); }
+      g.fillStyle = c.dot;
+      g.fillText(`${live.reported ? "GR" : "GR ≈"} ${gr === null || gr > -0.05 ? "0.0" : gr.toFixed(1).replace("-", "−")} dB`, tx, pic.th !== null ? 35 : 23);
+    }
   } else {
     // The width as an arc (Leo's pick); the needle is the output's correlation: up-left mono, right wide or out of phase.
     const r = h - 14, cx = Math.min(w / 2 - 30, r + 6), cy = h - 6;
@@ -539,7 +641,8 @@ const FILTER_NAMES: Record<FilterType, string> = { lp: "Low-pass", hp: "High-pas
 
 const SHORT: [RegExp, string][] = [[/frequency|freq\b/, "Freq"], [/threshold/, "Thresh"], [/feedback/, "Fdbk"], [/pre.?delay/, "Pre-dly"],
   [/damping/, "Damp"], [/high.?cut/, "Hi Cut"], [/low.?cut/, "Lo Cut"], [/bandwidth/, "Width"], [/makeup/, "Makeup"], [/output|master/, "Output"],
-  [/decay/, "Decay"], [/dry.?\/?.?wet|\bmix\b/, "Mix"], [/resonance/, "Res"], [/cutoff/, "Cutoff"]];
+  [/decay/, "Decay"], [/dry.?\/?.?wet|\bmix\b/, "Mix"], [/resonance/, "Res"], [/cutoff/, "Cutoff"],
+  [/sensitiv/, "Sens"], [/reduction/, "Reduce"], [/ambien/, "Ambience"]];
 /** A knob's label on a picture device: Live-short, without the band ("Band 2 Frequency" → "Freq"). */
 export function shortName(name: string): string {
   const n = name.toLowerCase();
@@ -561,5 +664,7 @@ export function describe(pic: Picture, sel: number): string {
   if (pic.kind === "lfo") return `${pic.what === "trem" ? "Tremolo" : pic.what === "pan" ? "Auto-pan" : "Modulation"}: rate ${pic.hz ? `${pic.hz.toFixed(2)} Hz` : pic.rate}, depth ${Math.round(pic.depth * 100)}%`;
   if (pic.kind === "crush") return `Bitcrusher${pic.bits !== null ? `, ${pic.bits} bits` : ""}${pic.hz !== null ? `, ${Math.round(pic.hz)} Hz` : ""}`;
   if (pic.kind === "width") return `Stereo width ${Math.round(pic.width * 100)}%`;
+  if (pic.kind === "denoise") return "De-noiser: what it removes, measured from the sound going in and out";
+  if (pic.kind === "deess") return `${pic.plosive ? "De-plosive" : "De-esser"} at ${hzText(pic.f)}${pic.th !== null ? `, threshold ${pic.th.toFixed(1)} dB` : ""}`;
   return `Reverb tail, about ${pic.decay.toFixed(1)} s`;
 }
