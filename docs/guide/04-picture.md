@@ -21,15 +21,18 @@ timecode (from the file's timecode track; 00:00:00:00 when it has none).
 
 The video file stays on your computer. Only its name, size, frame rate,
 start timecode and cut marks go into the project, so a 4 GB cut costs the
-project nothing. Togeda then asks whether to share a smaller copy with your
-collaborators ([Sharing the picture](#sharing-the-picture)). Nothing uploads
-unless you choose **Share Copy**.
+project nothing. To let your collaborators see it too, share a smaller copy
+from the track's menu ([Sharing the picture](#sharing-the-picture)). Nothing
+uploads unless you choose **Share Copy**.
 
 The picture has to be in a format your browser plays. H.264 plays
 everywhere. ProRes plays only in Safari on a Mac; if your browser can't play
 the file, ask the editor for an H.264 review export.
 
 ## Sharing the picture
+
+Adding a video uploads nothing. To let collaborators see the picture, choose
+**Share Picture Copy…** in the track's menu.
 
 ![Share the Picture with Collaborators?](images/share-picture.png)
 
@@ -39,8 +42,8 @@ then sees the picture without finding the file. The copy keeps every frame,
 the frame rate and the start timecode, so spotting and sync stay
 frame-accurate. Your original stays on your computer.
 
-- **Not Now** uploads nothing. Share later with **Share Picture Copy…** in
-  the track's menu, and stop with **Stop Sharing the Picture…**.
+- **Not Now** uploads nothing. Stop sharing later with **Stop Sharing the
+  Picture…** in the track's menu.
 - A collaborator without the file sees **Ask Ana to Share** on the picture
   track. You then see who asked, with **Share…** and **Not Now**.
 - A collaborator downloads the copy once. The browser keeps it, so the next

@@ -239,7 +239,7 @@ export function ToolbarTimecode() {
   );
 }
 
-/** Share the Picture with Collaborators? Asked once after Add Video, and from the track's menu. Nothing uploads before Share Copy. */
+/** Share the Picture with Collaborators? From the track's menu, or Share… when someone asked. Nothing uploads before Share Copy. */
 export function ShareSheet() {
   const app = useApp();
   const edit = app.picture.edit;

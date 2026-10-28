@@ -134,10 +134,9 @@ export function createPictureEdit(d: PictureDeps) {
       console.warn("attach video", e);
       await pic.attach(got.file, video, null).catch(() => {});
     }
-    d.toast(`${video.name} is on the picture track, ${rateLabel(r)}, starting ${framesToTc(video.tc, r)}. Your original stays on this computer.`);
+    // No sheet now (Leo 2026-10-28: "dont bring share window right away"): sharing is in the track's menu, and nothing uploads before Share Copy.
+    d.toast(`${video.name} is on the picture track, ${rateLabel(r)}, starting ${framesToTc(video.tc, r)}. Your original stays on this computer${pic.canShare() ? "; to show it to collaborators, choose Share Picture Copy… in the track's menu" : ""}.`);
     d.invalidate();
-    // Asked once per video: nothing uploads unless they choose Share Copy.
-    if (pic.canShare()) openShare();
   }
 
   // ---------- Sharing a copy (section B) ----------
