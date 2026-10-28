@@ -7,7 +7,8 @@ Ableton Live: per track the Out pop-up, a knob for each send, the peak level,
 volume, pan, fader and meter, the track number (turns the track on and off)
 and **S** for solo. Drag the line above it to make it taller or shorter; when
 it is short it folds into compact boxes. In Arrangement View each track header
-has the same number, **S**, volume and pan boxes.
+has the same number, **S**, volume and pan boxes, and lists the track's
+plug-ins under its name ([Inserts](03-arrangement.md#inserts)).
 
 Every knob, fader and number box works the same way: drag up or down
 (**Shift** for fine steps), or turn the scroll wheel over it. Double-click it
@@ -19,16 +20,19 @@ box to type a value.
 ## Checking the mix on Main
 
 **Main** is where every track ends up: the last row in Arrangement View and
-the last strip in Session View. Next to its volume:
+the last strip in Session View. Its header is laid out like a track's: Mono
+and Bypass on the right with the volume under them, and Main's plug-ins under
+its name. Next to its volume:
 
 - **Mono** folds the mix to mono, to hear what cancels or gets lost on a phone
   or a club speaker.
 - **Bypass** turns off every plug-in in the project, so you can hear the mix
   before and after them.
-- The **loudness** line shows, while playing, the last 3 seconds
-  (**short**), everything since you pressed Play (**int**, integrated) in LUFS,
-  and the highest true peak (**TP**) in dB. TP turns red above −1 dB. Click it
-  to start int and TP again.
+- The **loudness** readout shows, while playing, everything since you
+  pressed Play (integrated) in LUFS and the highest true peak (**TP**) in dB,
+  next to the name in Arrangement View. Session View's Main strip also shows
+  the last 3 seconds (**short**). TP turns red above −1 dB. Click it to start
+  integrated and TP again.
 
 Mono and Bypass change only what you hear; nobody else in the project hears
 them, and exports leave them out.
@@ -88,7 +92,8 @@ plug-in. Solo keeps the path open, as in Ableton Live.
 ## Plug-ins and racks
 
 Select a track and press **Shift+Tab** for **Track View**: its plug-ins as
-cards with knobs, left to right.
+cards with knobs, left to right. The track's header lists the same plug-ins
+by name ([Inserts](03-arrangement.md#inserts)).
 
 ![Track View with a rack](images/rack.png)
 

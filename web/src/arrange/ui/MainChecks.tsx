@@ -32,8 +32,13 @@ export function BypassButton({ className }: { className?: string }) {
 
 const fmt = (v: number) => (Number.isFinite(v) ? `${v < 0 ? "−" : ""}${Math.abs(v).toFixed(1)}` : "−∞");
 
-/** Short-term and integrated LUFS and true peak, read from the engine five times a second. Click: integrated and peak start again. */
-export function Loudness({ className, stacked = false }: { className?: string; stacked?: boolean }) {
+/**
+ * Short-term and integrated LUFS and true peak, read from the engine five
+ * times a second. Click: integrated and peak start again. `short`: integrated
+ * and peak only, for Main's name line in the arrangement (Session View's Main
+ * strip has all three).
+ */
+export function Loudness({ className, stacked = false, short = false }: { className?: string; stacked?: boolean; short?: boolean }) {
   const { loudness } = useApp();
   const lufs = useRef<HTMLSpanElement>(null);
   const tp = useRef<HTMLSpanElement>(null);
@@ -42,17 +47,18 @@ export function Loudness({ className, stacked = false }: { className?: string; s
     const show = () => {
       const l = loudness();
       if (!l || !lufs.current || !tp.current) return;
-      const a = `${fmt(l.shortTerm)} short · ${fmt(l.integrated)} int LUFS`, b = `${fmt(l.truePeak)} TP`;
+      const a = short ? `${fmt(l.integrated)} LUFS` : `${fmt(l.shortTerm)} short · ${fmt(l.integrated)} int LUFS`, b = `${fmt(l.truePeak)} TP`;
       if (a + b !== last) { last = a + b; lufs.current.textContent = a; tp.current.textContent = b; }
       tp.current.classList.toggle("over", l.truePeak > -1);
     };
     show();
     const id = setInterval(show, 200);
     return () => clearInterval(id);
-  }, [loudness]);
+  }, [loudness, short]);
   return (
     <button type="button" data-loudness aria-label="Main loudness: click to start integrated and true peak again"
-      data-info="Main's loudness while playing: short-term (last 3 s) and integrated (since play or a click) in LUFS, true peak in dBTP (red above −1). Click to start integrated and true peak again."
+      data-info={short ? "Main's loudness while playing: integrated (since play or a click) in LUFS, true peak in dBTP (red above −1). Click to start them again. Session View's Main strip also shows short-term."
+        : "Main's loudness while playing: short-term (last 3 s) and integrated (since play or a click) in LUFS, true peak in dBTP (red above −1). Click to start integrated and true peak again."}
       onClick={() => loudness(true)}
       className={cx("border-0 bg-transparent p-0 text-left text-[10px] leading-[13px] text-text2 tabular-nums whitespace-pre [&_.over]:text-red", className)}>
       <span ref={lufs} />{stacked ? "\n" : " · "}<span ref={tp} />

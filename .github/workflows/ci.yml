@@ -238,6 +238,11 @@ jobs:
           RELAY_BIN=../services/target/debug/relay \
           DATABASE_URL=postgres://postgres:postgres@localhost:5432/postgres \
           node scripts/main-checks-e2e.mjs http://localhost:4173/
+          # Inserts in the track headers: names, more, on/off, menu, reorder, move, Option-copy, Main;
+          # starts and kills its own relay on :8089.
+          RELAY_BIN=../services/target/debug/relay \
+          DATABASE_URL=postgres://postgres:postgres@localhost:5432/postgres \
+          node scripts/inserts-e2e.mjs http://localhost:4173/
           # Automation lanes: play and export, pointer edits, Touch, Latch, Write to Selection;
           # starts and kills its own relay on :8099.
           RELAY_BIN=../services/target/debug/relay \

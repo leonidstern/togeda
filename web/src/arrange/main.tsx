@@ -350,6 +350,7 @@ const ctx: Ctx = {
     setLatency(mode) { if (!rec.on) void engine.setMode(mode); },
     closeImportReport() { importReport = null; ui.bump(); },
     trackMenu(id, x, y) { st.selectedTrack = id; openMenu(x, y, trackMenu(id)); invalidate(); },
+    insertMenu(sel, track, unit, x, y) { st.selectedTrack = sel; st.fx = true; st.fxSel = [unit]; openMenu(x, y, insertMenu(sel, track, unit)); invalidate(); },
     moveTrack(id, before) { if (canEdit()) model.moveTrack(id, before); },
     closeMenu() { st.menu = null; ui.bump(); },
     openMenu: (x, y, items, keyboard) => openMenu(x, y, items, keyboard),
@@ -422,8 +423,9 @@ function buildScene(): Scene {
     }
     y = autoEdit.addRows(rows, y, t.id, trackColor(t));
   }
-  rows.push({ key: "master", kind: "master", trackId: "master", y, h: MASTER_H, color: "#e5e5e7" });
-  autoEdit.addRows(rows, y + MASTER_H, "master", "#e5e5e7");
+  const mh = st.heights.get("master") ?? MASTER_H; // Main's header can be made taller for its inserts too
+  rows.push({ key: "master", kind: "master", trackId: "master", y, h: mh, color: "#e5e5e7" });
+  autoEdit.addRows(rows, y + mh, "master", "#e5e5e7");
 
   const trackById = new Map(tracks.map((t) => [t.id, t]));
   const out: DrawClip[] = [];
@@ -853,7 +855,7 @@ const HEIGHTS_KEY = `daw.heights.${project}`;
 function setTrackHeight(id: string | null, h: number, commit: boolean) {
   const v = Math.round(Math.max(TRACK_MIN_H, Math.min(TRACK_MAX_H, h)));
   for (const t of id ? [id] : model.tracks().map((x) => x.id)) {
-    if (v === TRACK_H) st.heights.delete(t); else st.heights.set(t, v);
+    if (v === (t === "master" ? MASTER_H : TRACK_H)) st.heights.delete(t); else st.heights.set(t, v);
   }
   invalidate();
   if (commit) saveHeights();
@@ -2123,6 +2125,26 @@ function ioMenu(id: string, ro: boolean): MenuEntry[] {
       ...others.map((x) => ({ id: `from-${x.id}`, label: x.name, checked: t.input === x.id,
         disabled: ro || rec.on, run: () => ctx.act.audioFrom(id, x.id) })),
     ] }] : []),
+  ];
+}
+/** An insert in a track header (Inserts.tsx): the same words as Track View. */
+function insertMenu(sel: string, track: string, unit: string): MenuEntry[] {
+  const t = track === model.masterId() ? model.masterTrack() : model.track(track);
+  if (!t) return [];
+  const ro = !canEdit();
+  const rack = unit.startsWith("rack:") ? t.racks.find((r) => r.id === unit.slice(5)) : undefined;
+  const s = rack ? undefined : t.fx.find((x) => x.key === unit);
+  if (!rack && !s) return [];
+  const off = rack ? rack.bypass : s!.bypass;
+  const ok = !!s && bridge.state === "ready" && bridge.chains.get(t.id)?.slots.find((x) => x.key === s.key)?.status === "ok";
+  return [
+    ...(s ? [{ id: "insert-window", label: "Plug-in Window", disabled: !ok, run: () => bridge.openEditor(t.id, s.key) }] : []),
+    { id: "insert-bypass", label: off ? "Turn On" : "Turn Off", disabled: ro,
+      run: () => rack ? model.setRack(t.id, rack.id, { bypass: !off }) : model.setFxBypass(t.id, s!.key, !off) },
+    { id: "insert-show", label: "Show in Track View", run: () => { st.selectedTrack = sel; st.fx = true; st.fxSel = [unit]; invalidate(); } },
+    "-",
+    { id: "insert-delete", label: `Delete ${rack ? rack.name : s!.name}`, keys: keyLabel("Delete"), danger: true, disabled: ro,
+      run: () => { model.removeUnits(t.id, [unit]); st.fxSel = []; ui.bump(); } },
   ];
 }
 function trackMenu(id: string): MenuEntry[] {

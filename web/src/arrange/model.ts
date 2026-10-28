@@ -838,6 +838,27 @@ export class Model {
     old.set("deleted", { by: this.user, at: Date.now() });
     this.doc.commit();
   }
+  /**
+   * Copies a slot, settings and all, to `index` in another chain (or its
+   * own), as Option-dragging an insert does in Pro Tools; `move` takes it off
+   * the first chain in the same undo step. The copy plays on its own (not in
+   * a rack) under a new key, so the bridge loads it fresh.
+   */
+  copyFx(fromTrack: string, key: string, toTrack: string, index: number, move: boolean, newKey: string) {
+    const from = this.fxSlot(fromTrack, key), data = this.fxNode(toTrack);
+    if (!from || !data) return;
+    const m = data.setContainer(`fx:${newKey}`, new LoroMap());
+    for (const k of from.keys()) {
+      const v = from.get(k);
+      if (k === "pos" || k === "rack" || k === "deleted" || v instanceof LoroMap) continue;
+      m.set(k, v as never);
+    }
+    m.set("by", this.user);
+    m.set("pos", Math.max(-1, ...readFx(data).map((s) => s.pos)) + 1);
+    this.placeFx(toTrack, newKey, index, false);
+    if (move) from.set("deleted", { by: this.user, at: Date.now() });
+    this.doc.commit();
+  }
   /** Removes slots and racks (`rack:<id>`, with their plug-ins) as one undo step: Delete in Track View. */
   removeUnits(trackId: string, units: string[]) {
     const data = this.fxNode(trackId);
