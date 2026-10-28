@@ -100,7 +100,7 @@ RELAY_BIN=services/target/debug/relay BRIDGE_BIN=build-bridge/daw-bridge-headles
 cd web && node scripts/timecode-test.mjs
 RELAY_BIN=services/target/debug/relay node web/scripts/picture-e2e.mjs http://localhost:4173/
 
-# Clip Plug-in: a split clip rendered with Test Gain (2 s handles, both
+# Clip FX: a split clip rendered with Test Gain (2 s handles, both
 # pieces), the Version menu, Edit Settings with its undo, and Delete, with the headless
 # Bridge (relay on :8091). Optional screenshot folder (process-clip.png).
 RELAY_BIN=services/target/debug/relay BRIDGE_BIN=build-bridge/daw-bridge-headless \

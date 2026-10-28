@@ -178,7 +178,7 @@ function ClipProps({ c }: { c: Clip }) {
     if (Math.round(n) !== c.span.n) model.placeClips([{ id: c.id, span: { ...c.span, n: Math.round(n) } }]);
   };
   // The source line only when it says something the name doesn't: another file name, or audio not ready yet.
-  // A rendered clip's source is its original recording (the versions are in Clip Plug-in).
+  // A rendered clip's source is its original recording (the versions are in Clip FX).
   const src = c.pv ? c.pv.ob : c.blob;
   const srcName = src ? media.name(src) : undefined;
   const srcState = audioState(src);
@@ -187,7 +187,7 @@ function ClipProps({ c }: { c: Clip }) {
     // One small panel, as Live's Clip View (Leo 2026-10-27): the clip on the
     // left (its name is in the header, as Live's title bar; option A of
     // https://claude.ai/artifact/7PoJ81dUfTNBS9GGt3Fm8k, Leo 2026-10-28), Warp,
-    // then Clip Plug-in. No headings; fits the panel's height.
+    // then Clip FX. No headings; fits the panel's height.
     <div className="inspector flex-none flex border-r border-line text-[12px]">
       <div className="w-[244px] px-2.5 py-2.5 flex flex-col gap-1.5 overflow-y-auto">
         <div className={grid}>

@@ -47,7 +47,7 @@ click it to rename the clip. Below it:
   bar.beat.sixteenth; type a value or drag up and down). **Set** puts Start
   or End at the playhead.
 - **Gain**, **Fade In** and **Fade Out**, and the fade shape.
-- The warp settings ([Warping](05-warping.md)) and **Clip Plug-in**
+- The warp settings ([Warping](05-warping.md)) and **Clip FX**
   ([Render a plug-in onto a clip](06-mixing.md#render-a-plug-in-onto-a-clip)).
 
 ![Clip View](images/clip-view.png)

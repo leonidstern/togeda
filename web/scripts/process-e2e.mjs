@@ -80,7 +80,7 @@ const inst = await page.evaluate(() => [...__arrange.bridge.chains.keys()].find(
 await page.evaluate((i) => __arrange.bridge.setParam(i, "p", 0, 0.25), inst); // gain 0.5: -6.02 dB
 await sleep(300);
 await page.click("#proc-preview");
-ok("Preview runs", await until(() => document.querySelector("#proc-preview")?.textContent === "Stop Preview"));
+ok("Preview runs", await until(() => document.querySelector("#proc-preview")?.getAttribute("aria-pressed") === "true"));
 await sleep(1500);
 await page.click("#proc-preview");
 

@@ -1,4 +1,4 @@
-// Clip Plug-in (Leo 2026-10-28, as Pro Tools' AudioSuite and Studio One's
+// Clip FX (Leo 2026-10-28, as Pro Tools' AudioSuite and Studio One's
 // Event FX, its words): one small column in the Clip View, design
 // https://claude.ai/artifact/KaTHNXzckn1y5i8qrRo5Hc. Pick a plug-in, set it in
 // its Plug-in Window, Preview loops the clip through it, then Render renders
@@ -85,10 +85,10 @@ const when = (t: number) => {
   return today ? d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }) : d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
 };
 const small = "h-ctl-sm px-2 text-[12px] leading-none whitespace-nowrap flex-none border-0 bg-ctl text-text rounded-[2px] outline-none data-hovered:bg-sel data-disabled:opacity-40 data-focus-visible:outline-2 data-focus-visible:outline-accent";
-const popup = cx(small, "min-w-0 flex-1 inline-flex items-center gap-1.5 text-left");
+const popup = cx(small.replace("flex-none", "flex-1"), "min-w-0 inline-flex items-center gap-1.5 text-left");
 const segBtn = "h-[18px] px-2 rounded-[2px] text-[12px] border-0 outline-none disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-accent";
 
-/** The Clip View's Clip Plug-in column for one clip in the arrangement. */
+/** The Clip View's Clip FX column for one clip in the arrangement. */
 export function ProcessColumn({ c }: { c: Clip }) {
   const app = useApp();
   const { st, model, bridge, canEdit, toast, act, sync } = app;
@@ -107,7 +107,7 @@ export function ProcessColumn({ c }: { c: Clip }) {
   useEffect(() => {
     if (!st.process) return;
     st.process = false;
-    if (!ready) toast("Clip plug-ins run in Togeda Bridge. Connect to it in Track View.");
+    if (!ready) toast("Clip FX runs in Togeda Bridge. Connect to it in Track View.");
     else if (edit && changing === null) setPicking(true);
   }, [st.process]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -191,44 +191,94 @@ export function ProcessColumn({ c }: { c: Clip }) {
 
   const later = pv && pv.on < pv.steps.length ? pv.steps.length - pv.on : 0;
   const playing = pv && pv.on > 0 ? pv.steps[pv.on - 1] : null;
-  const loadText = pick && !ok ? status?.status === "failed" ? `Didn't load: ${status.error ?? ""}` : "Loading the plug-in…" : "";
+  const vName = playing ? `${pv!.on} ${playing.p.name}` : "Original";
   const noMenu = !edit || !!job || changing !== null;
+  // One line says what's going on, the most important first (UX review 2026-10-28).
+  const after = changing !== null && pv ? pv.steps.length - changing : 0;
+  const [note, tone] = status?.status === "failed" ? [`Didn't load: ${status.error ?? ""}`, "text-red"]
+    : pick && !ok && ready ? ["Loading the plug-in…", ""]
+    : mine ? ["", ""]
+    : changing !== null ? [`Renders ${changing} again${after ? `, and the ${after === 1 ? "version" : `${after} versions`} after it` : ""}.`, ""]
+    : later && pick ? [`Render drops ${later === 1 ? `version ${pv!.steps.length}` : `versions ${pv!.on + 1}–${pv!.steps.length}`} · ${keyLabel("Mod+Z")} undoes`, "text-[#ffb340]"]
+    : previewing ? [`Preview on ${vName} · only you hear it`, ""]
+    : !ready ? ["Connect Togeda Bridge in Track View.", ""]
+    : !pick ? ["Pick a plug-in to render onto this clip.", ""]
+    : ["", ""];
 
   return (
     <div id="process" className="w-[264px] px-2.5 py-2.5 flex flex-col gap-1.5 overflow-y-auto">
       <span className="flex items-center gap-1.5 font-medium">
-        {changing !== null ? `Edit Settings: ${changing} ${pick?.name ?? ""}` : "Clip Plug-in"}
+        {changing !== null ? "Edit Settings" : "Clip FX"}
         {!ready && <span className="text-text2 font-normal">· needs Togeda Bridge</span>}
       </span>
+      {/* What plays: Preview hears it and Render stacks on it. */}
       <span className="flex items-center gap-1.5">
-        <DialogTrigger isOpen={picking} onOpenChange={(o) => {
-          if (o && !ready) { toast("Clip plug-ins run in Togeda Bridge. Connect to it in Track View."); return; }
-          setPicking(o);
-        }}>
-          <Button id="proc-pick" aria-label="Clip plug-in" isDisabled={!edit || changing !== null || !!mine} className={popup}>
-            <span className={cx("flex-1 whitespace-nowrap overflow-x-clip", !pick && "text-text2")}>{pick?.name ?? "Choose Plug-in"}</span>
+        <span className="text-text2 w-[52px] flex-none">Version</span>
+        <MenuTrigger>
+          <Button id="proc-versions" aria-label="Version" isDisabled={!edit || !!mine || changing !== null}
+            className={cx(popup, changing !== null && "shadow-[inset_0_0_0_1px_var(--color-accent)] !opacity-100")}>
+            <span className="flex-1 whitespace-nowrap overflow-x-clip">{vName}</span>
             <Icon name="updown" className="flex-none text-text2" />
           </Button>
-          <Popover placement="bottom start" offset={4} containerPadding={8}
-            className="w-[260px] h-[280px] rounded-[2px] bg-sheet text-text outline-none shadow-[0_10px_30px_rgba(0,0,0,0.55),inset_0_0_0_1px_rgba(255,255,255,0.1)]">
-            <Dialog aria-label="Clip plug-in" className="h-full outline-none p-2 flex flex-col">
-              <PluginPicker label="Search plug-ins" onClose={() => setPicking(false)} onPick={(p) => {
-                choose({ id: p.id, name: p.name, vendor: p.vendor, format: p.format }); setPicking(false);
-              }} />
-            </Dialog>
+          <Popover placement="bottom start" offset={4} className={menuPop}>
+            <Menu data-proc-versions="" className="outline-none" aria-label="Versions"
+              disabledKeys={noMenu ? ["change", "remove", "later"] : later ? [] : ["later"]}
+              onAction={(k) => {
+                const key = String(k);
+                if (!pv) return;
+                if (key.startsWith("v")) { const n = Number(key.slice(1)); if (n !== pv.on) playNow(n); }
+                if (key === "change" && pv.on > 0) change(pv.on);
+                if (key === "remove" && pv.on > 0) void removeNow(pv.on);
+                if (key === "later") void removeLater(deps(app), share);
+              }}>
+              <MenuItem id="v0" data-proc-version="0" textValue="Original" className={menuItem}>
+                <span className="w-3.5 text-center text-[11px]">{!pv || pv.on === 0 ? "✓" : ""}</span>
+                <span className="flex-1 whitespace-nowrap">Original</span>
+              </MenuItem>
+              {pv?.steps.map((s, i) => (
+                <MenuItem key={`v${i + 1}`} id={`v${i + 1}`} data-proc-version={String(i + 1)} textValue={s.p.name} className={menuItem}>
+                  <span className="w-3.5 text-center text-[11px]">{pv.on === i + 1 ? "✓" : ""}</span>
+                  <span className="flex-1 whitespace-nowrap">{i + 1} {s.p.name}</span>
+                  <span className="text-[11px] opacity-70 ml-4 whitespace-nowrap">{s.by}, {when(s.t)}</span>
+                </MenuItem>
+              ))}
+              {pv && pv.on > 0 && <>
+                <Separator className="h-px bg-white/10 my-[5px] mx-2" />
+                <MenuItem id="change" data-proc-change={String(pv.on)} className={menuItem}><span className="w-3.5" />Edit Settings…</MenuItem>
+                <MenuItem id="remove" data-proc-remove={String(pv.on)} className={menuItem}><span className="w-3.5" />Delete</MenuItem>
+              </>}
+              {later > 0 && <MenuItem id="later" className={menuItem}><span className="w-3.5" />Delete Unused</MenuItem>}
+            </Menu>
           </Popover>
-        </DialogTrigger>
-        <Button id="proc-window" isDisabled={!ok} onPress={() => inst && bridge.openEditor(inst, "p")} className={small}>Plug-in Window</Button>
+        </MenuTrigger>
       </span>
-      {loadText && <span className="text-text2 text-[11px] leading-[1.35]">{loadText}</span>}
-      {changing === null && share.length > 1 && (
-        <span role="radiogroup" aria-label="Which clips" className="flex w-fit gap-0.5 p-0.5 bg-seg rounded-[2px]">
-          {([[true, `All ${share.length} Copies`], [false, "This Clip"]] as const).map(([v, text]) => (
-            <button key={text} type="button" role="radio" aria-checked={all === v} {...{ [v ? "data-proc-all" : "data-proc-one"]: "" }} disabled={!edit || !!mine}
-              onClick={() => setAll(v)} className={cx(segBtn, all === v ? "bg-sel text-text" : "bg-transparent text-text2")}>{text}</button>
-          ))}
-        </span>
-      )}
+      <span className="h-px bg-seg flex-none my-0.5" />
+      {/* A new render: the plug-in, its window and Preview, then Render. */}
+      <DialogTrigger isOpen={picking} onOpenChange={(o) => {
+        if (o && !ready) { toast("Clip FX runs in Togeda Bridge. Connect to it in Track View."); return; }
+        setPicking(o);
+      }}>
+        <Button id="proc-pick" aria-label="Clip FX plug-in" isDisabled={!edit || !ready || changing !== null || !!mine} className={cx(popup, "flex-none w-full")}>
+          <span className={cx("flex-1 whitespace-nowrap overflow-x-clip", !pick && "text-text2")}>{pick?.name ?? "Choose Plug-in"}</span>
+          <Icon name="updown" className="flex-none text-text2" />
+        </Button>
+        <Popover placement="bottom start" offset={4} containerPadding={8}
+          className="w-[260px] h-[280px] rounded-[2px] bg-sheet text-text outline-none shadow-[0_10px_30px_rgba(0,0,0,0.55),inset_0_0_0_1px_rgba(255,255,255,0.1)]">
+          <Dialog aria-label="Clip FX plug-in" className="h-full outline-none p-2 flex flex-col">
+            <PluginPicker label="Search plug-ins" onClose={() => setPicking(false)} onPick={(p) => {
+              choose({ id: p.id, name: p.name, vendor: p.vendor, format: p.format }); setPicking(false);
+            }} />
+          </Dialog>
+        </Popover>
+      </DialogTrigger>
+      <span className="flex items-center gap-1.5">
+        <Button id="proc-window" isDisabled={!ok || !!mine} onPress={() => inst && bridge.openEditor(inst, "p")} className={small}>Plug-in Window</Button>
+        {/* Lit while on, as Warp; its label stays, so nothing moves. */}
+        <Button id="proc-preview" aria-pressed={previewing} isDisabled={!ok || !!mine} onPress={() => { if (!previewing) act.stop(); setPreviewing(!previewing); }}
+          className={cx(small, previewing && "!bg-yellow !text-ink")}>Preview</Button>
+        <span className="flex-1" />
+        <span className="text-text2 text-[11px] whitespace-nowrap">Handles {HANDLE / RATE} s</span>
+      </span>
       {mine ? (
         <span data-proc-progress className="flex items-center gap-1.5">
           <span className="relative flex-1 h-ctl-sm bg-seg rounded-[2px] overflow-hidden">
@@ -238,59 +288,25 @@ export function ProcessColumn({ c }: { c: Clip }) {
           <Push small id="proc-cancel" onPress={() => mine.abort.abort()}>Cancel</Push>
         </span>
       ) : (
-        <span className="flex items-center gap-1.5 flex-wrap">
-          <Push small id="proc-preview" aria-pressed={previewing} isDisabled={!ok} onPress={() => { if (!previewing) act.stop(); setPreviewing(!previewing); }}
-            className={cx(previewing && "!bg-yellow !text-ink")}>{previewing ? "Stop Preview" : "Preview"}</Push>
+        <span className="flex items-center gap-1.5">
           {changing !== null ? <>
-            <Push small primary key="change" id="proc-change" isDisabled={!canRun} onPress={() => void changeNow()}>Render</Push>
+            <Push small primary key="change" id="proc-change" isDisabled={!canRun} className={cx(!canRun && "!bg-ctl !text-text")} onPress={() => void changeNow()}>Render</Push>
             <Push small id="proc-change-cancel" onPress={() => choose(null)}>Cancel</Push>
           </> : <>
-            <Push small primary key="run" id="proc-run" isDisabled={!canRun} onPress={() => void processNow()}>Render</Push>
-            <span className="text-text2 text-[11px]">Handles {HANDLE / RATE} s</span>
+            <Push small primary key="run" id="proc-run" isDisabled={!canRun} className={cx(!canRun && "!bg-ctl !text-text")} onPress={() => void processNow()}>Render</Push>
+            <span className="flex-1" />
+            {share.length > 1 && (
+              <span role="radiogroup" aria-label="Which clips" className="flex gap-0.5 p-0.5 bg-seg rounded-[2px]">
+                {([[true, `All ${share.length} Copies`], [false, "This Clip"]] as const).map(([v, text]) => (
+                  <button key={text} type="button" role="radio" aria-checked={all === v} {...{ [v ? "data-proc-all" : "data-proc-one"]: "" }} disabled={!edit}
+                    onClick={() => setAll(v)} className={cx(segBtn, all === v ? "bg-sel text-text" : "bg-transparent text-text2")}>{text}</button>
+                ))}
+              </span>
+            )}
           </>}
         </span>
       )}
-      {changing === null && later > 0 && pick && <span className="text-[#ffb340] text-[11px] leading-[1.35]">Deletes the {later === 1 ? "version" : `${later} versions`} after this one. {keyLabel("Mod+Z")} brings {later === 1 ? "it" : "them"} back.</span>}
-      {pv && (
-        <span className="flex items-center gap-1.5">
-          <span className="text-text2 w-[52px] flex-none">Version</span>
-          <MenuTrigger>
-            <Button id="proc-versions" aria-label="Version" isDisabled={!edit} className={popup}>
-              <span className="flex-1 whitespace-nowrap overflow-x-clip">{playing ? `${pv.on} ${playing.p.name}` : "Original"}</span>
-              <Icon name="updown" className="flex-none text-text2" />
-            </Button>
-            <Popover placement="bottom start" offset={4} className={menuPop}>
-              <Menu data-proc-versions="" className="outline-none" aria-label="Versions"
-                disabledKeys={noMenu ? ["change", "remove", "later", ...(job ? pv.steps.map((_, i) => `v${i + 1}`).concat("v0") : [])] : later ? [] : ["later"]}
-                onAction={(k) => {
-                  const key = String(k);
-                  if (key.startsWith("v")) { const n = Number(key.slice(1)); if (n !== pv.on) playNow(n); }
-                  if (key === "change" && pv.on > 0) change(pv.on);
-                  if (key === "remove" && pv.on > 0) void removeNow(pv.on);
-                  if (key === "later") void removeLater(deps(app), share);
-                }}>
-                <MenuItem id="v0" data-proc-version="0" textValue="Original" className={menuItem}>
-                  <span className="w-3.5 text-center text-[11px]">{pv.on === 0 ? "✓" : ""}</span>
-                  <span className="flex-1 whitespace-nowrap">Original</span>
-                </MenuItem>
-                {pv.steps.map((s, i) => (
-                  <MenuItem key={`v${i + 1}`} id={`v${i + 1}`} data-proc-version={String(i + 1)} textValue={s.p.name} className={menuItem}>
-                    <span className="w-3.5 text-center text-[11px]">{pv.on === i + 1 ? "✓" : ""}</span>
-                    <span className="flex-1 whitespace-nowrap">{i + 1} {s.p.name}</span>
-                    <span className="text-[11px] opacity-70 ml-4 whitespace-nowrap">{s.by}, {when(s.t)}</span>
-                  </MenuItem>
-                ))}
-                {pv.on > 0 && <>
-                  <Separator className="h-px bg-white/10 my-[5px] mx-2" />
-                  <MenuItem id="change" data-proc-change={String(pv.on)} className={menuItem}><span className="w-3.5" />Edit Settings…</MenuItem>
-                  <MenuItem id="remove" data-proc-remove={String(pv.on)} className={menuItem}><span className="w-3.5" />Delete</MenuItem>
-                </>}
-                {later > 0 && <MenuItem id="later" className={menuItem}><span className="w-3.5" />Delete Unused</MenuItem>}
-              </Menu>
-            </Popover>
-          </MenuTrigger>
-        </span>
-      )}
+      <span data-proc-note className={cx("min-h-4 text-[11px] leading-4 text-text2", tone)}>{note}</span>
     </div>
   );
 }

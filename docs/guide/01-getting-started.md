@@ -38,7 +38,7 @@ Me** and **Trash**.
 - **Arrangement** (middle): tracks and clips on a timeline. Press **Tab** for
   [Session View](04-session-view.md).
 - **Detail View** (bottom): **Clip View** for the selected clip (with
-  **Clip Plug-in** to render a plug-in onto it, **Option+R**), **Track View**
+  **Clip FX** to render a plug-in onto it, **Option+R**), **Track View**
   for the selected track's plug-ins. **Shift+Tab** switches between Clip and Track View,
   **Option+D** or its **Hide** button hides it. Drag the bar on its top edge
   to make it taller or shorter.

@@ -133,19 +133,26 @@ plug-ins, or to save CPU.
 ### Render a plug-in onto a clip
 
 **Render with Plug-in…** in a clip's right-click menu (or **Option+R**)
-opens the plug-in list in the **Clip Plug-in** column of the Clip View, as
+opens the plug-in list in the **Clip FX** column of the Clip View, as
 AudioSuite in Pro Tools: a plug-in is rendered onto the clip's audio, so
 everyone hears it, with or without the plug-in or Togeda Bridge. Use it for
 dialogue cleanup (a de-noiser or de-esser) or any plug-in you want printed
 onto one clip and not the whole track.
 
-![The Clip Plug-in column in the Clip View, with its Version menu open](images/process-clip.png)
+![The Clip FX column in the Clip View](images/process-clip.png)
+
+At the top, **Version** shows what the clip plays now; Preview and Render
+start from it. Below the line:
 
 1. Pick a plug-in. **Plug-in Window** opens it to set it up.
-2. **Preview** loops the clip through it while you change its settings (only
-   you hear it). It plays again a moment after each change.
-3. **Render** prints it. The clip's name now says which plug-ins play, such
-   as "Bass (Test Gain)".
+2. **Preview** (lit yellow while on) loops the clip through it while you
+   change its settings; only you hear it. It plays again a moment after each
+   change.
+3. **Render** prints it as a new version. The clip's name now says which
+   plug-ins play, such as "Bass (Test Gain)".
+
+The line at the bottom says what's going on: loading, previewing, or that a
+render will drop later versions.
 
 - Rendering includes **Handles 2 s** before and after the clip, so you can
   still trim and fade it. To make a clip longer than that, pick **Original**
