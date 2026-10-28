@@ -2,9 +2,6 @@
 
 Last updated 28 October 2026
 
-Togeda is run by **[LEGAL NAME]**, [POSTAL ADDRESS] ("we"). For anything
-about your data, write to **[CONTACT EMAIL]**.
-
 This policy covers the Togeda studio at https://studio.togeda.app, this site
 (https://togeda.app, including the user guide), the Togeda Bridge app for Mac
 and Windows, and jams that the Session app uploads into Togeda.
@@ -113,7 +110,7 @@ device's IP address.
 
 You can ask us for a copy of your data, to correct it, to delete it, to
 restrict or object to how we use it, and to receive it in a portable form.
-Write to [CONTACT EMAIL]. We answer within one month.
+Ask us and we answer within one month.
 
 When we delete your account, we remove your name and email address and
 delete the projects you own. Your edits and comments in other people's
