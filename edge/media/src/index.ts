@@ -32,7 +32,7 @@ const UPLOAD = new RegExp(`^/upload/(${UUID})(?:/mpu(?:/([^/]+)/(\\d+|complete))
 const INTERNAL = new RegExp(`^/internal/(staging|promote|derived)/(${UUID}|${HASH})(?:/(${HASH}|peaks-v1|opus-v1))?$`);
 const PROJECT_FILE = new RegExp(`^/internal/(doc/${UUID}/(?:project|comments)/\\d{1,18}|fx/${UUID}/${HASH})$`);
 const SINGLE_PUT_MAX = 16 << 20;
-const PROJECT_FILE_MAX = 64 << 20;
+const PROJECT_FILE_MAX = 95 << 20; // relay room.rs PACK_MAX_BYTES; Workers take request bodies up to 100 MB
 const MAX_FILE = 2_000_000_000;
 
 // APP_ORIGIN may list several origins, comma-separated (staging also lets in

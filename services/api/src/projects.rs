@@ -857,18 +857,26 @@ pub async fn version_snapshot(
         return Err(bad("bad version"));
     }
     let db = state.db()?;
+    // Packing (relay room.rs pack_to) holds this lock exclusively while it
+    // moves rows into a new snapshot and deletes the old one, so the version,
+    // the snapshot and the rows after it are read as one consistent set.
+    let mut tx = db.begin().await?;
+    sqlx::query("select pg_advisory_xact_lock_shared(4243, hashtext($1))")
+        .bind(&project)
+        .execute(&mut *tx)
+        .await?;
     let row: Option<(i64, Option<Vec<u8>>)> =
         sqlx::query_as("select seq, vv from versions where id = $1::uuid and project = $2::uuid")
             .bind(&version)
             .bind(&project)
-            .fetch_optional(db)
+            .fetch_optional(&mut *tx)
             .await?;
     let (seq, vv) = row.ok_or(ApiError(StatusCode::NOT_FOUND, "no such version"))?;
     let snap: Option<(i64, String)> = sqlx::query_as(
         "select seq, object_key from snapshots where project = $1::uuid and doc = 'project' order by seq desc limit 1",
     )
     .bind(&project)
-    .fetch_optional(db)
+    .fetch_optional(&mut *tx)
     .await?;
     let packed = match &snap {
         Some((_, key)) => Some(
@@ -893,8 +901,9 @@ pub async fn version_snapshot(
     .bind(&project)
     .bind(after)
     .bind(upto)
-    .fetch_all(db)
+    .fetch_all(&mut *tx)
     .await?;
+    tx.commit().await?;
     let bytes = tokio::task::spawn_blocking(move || -> std::result::Result<Vec<u8>, String> {
         let doc = loro::LoroDoc::new();
         if let Some(p) = packed {
