@@ -353,6 +353,24 @@ const cut0 = now0.o - was0.o;
 ok("Clip View Start trims the start: the clip starts a bar later and its audio stays where it was",
   !!startField && now0.s === was0.s + bar && cut0 > 0 && now0.n === was0.n - cut0, JSON.stringify({ was0, now0 }));
 
+// The overview's box keeps its size while it's dragged, wobbling up and down and past the song's end (Leo 2026-10-28).
+const ov = await page.locator("#overview").boundingBox();
+if (ov) {
+  await page.evaluate(() => { __arrange.st.scrollTick = 0; __arrange.st.pxPerTick = 0.05; __arrange.act.invalidate(); });
+  await sleep(300);
+  const span = () => page.evaluate(() => { const c = document.querySelector("#canvas"); return c.clientWidth / __arrange.st.pxPerTick; });
+  const w0 = await span(), x0 = await page.evaluate(() => __arrange.st.scrollTick);
+  const total = await page.evaluate(() => Math.max(__arrange.model.songEndTick() + 4 * __arrange.model.ticksPerBar(), 1));
+  const boxX = ov.x + Math.max(4, (x0 + w0 / 2) / total * ov.width);
+  await page.mouse.move(boxX, ov.y + ov.height / 2);
+  await page.mouse.down();
+  for (let i = 1; i <= 12; i++) await page.mouse.move(boxX + i * 60, ov.y + ov.height / 2 + (i % 2 ? 9 : -9));
+  await page.mouse.up();
+  await sleep(200);
+  const w1 = await span();
+  ok("dragging the overview's box moves it and keeps its size", Math.abs(w1 - w0) / w0 < 0.01, `${Math.round(w0)} -> ${Math.round(w1)} ticks`);
+}
+
 await browser.close();
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);

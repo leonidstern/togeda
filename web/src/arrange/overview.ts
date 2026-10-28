@@ -33,7 +33,7 @@ export class Overview {
   private c: CanvasRenderingContext2D;
   private d: OverviewData | null = null;
   private sig = "";
-  private drag: { kind: "move" | "l" | "r"; x: number; y: number; view: [number, number] } | null = null;
+  private drag: { kind: "move" | "l" | "r"; x: number; view: [number, number]; total: number } | null = null;
 
   constructor(private el: HTMLCanvasElement, private h: OverviewHost) {
     this.c = el.getContext("2d")!;
@@ -130,7 +130,7 @@ export class Overview {
       this.d = { ...this.d, view: [at - span / 2, at + span / 2] };
       kind = "move";
     }
-    this.drag = { kind, x, y: e.offsetY, view: [...this.d.view] };
+    this.drag = { kind, x, view: [...this.d.view], total: this.d.total };
     this.el.setPointerCapture(e.pointerId);
   }
 
@@ -142,14 +142,17 @@ export class Overview {
       this.el.style.cursor = k === "l" || k === "r" ? "ew-resize" : k === "move" ? "grab" : "pointer";
       return;
     }
-    const dt = this.t(e.offsetX) - this.t(g.x);
-    const [s0, e0] = g.view, min = this.d.total / 2000;
+    // In the strip's scale as the drag began: the strip grows as the box goes past the song's end,
+    // and reading the new scale made the box change size while it moved (Leo 2026-10-28).
+    const dt = ((e.offsetX - g.x) / this.width()) * g.total;
+    const [s0, e0] = g.view, min = g.total / 2000;
     if (g.kind === "l") this.h.setView(Math.min(s0 + dt, e0 - min), e0);
     else if (g.kind === "r") this.h.setView(s0, Math.max(e0 + dt, s0 + min));
     else {
-      // Sideways scrolls; down zooms in and up zooms out, around the box's middle (Live).
-      const span = (e0 - s0) * Math.exp(-(e.offsetY - g.y) * 0.02), mid = (s0 + e0) / 2 + dt;
-      this.h.setView(mid - span / 2, mid + span / 2);
+      // Moving keeps the box's size (Leo 2026-10-28: up and down zooming as in Live read as a bug); its edges resize it.
+      // ...and stays inside the strip, which would otherwise grow and redraw the box smaller.
+      const d = Math.max(-s0, Math.min(dt, Math.max(0, g.total - e0)));
+      this.h.setView(s0 + d, e0 + d);
       this.el.style.cursor = "grabbing";
     }
   }
