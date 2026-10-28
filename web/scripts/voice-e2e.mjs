@@ -1,7 +1,7 @@
 // Voice notes on comments end to end (Leo 2026-10-28): a commenter records
 // with Chromium's fake microphone while the song keeps playing, listens
 // back, and posts a voice-only comment; the api takes the voice file from a
-// commenter (not a viewer, not as audio, not too big), media-jobs checks it,
+// commenter (not someone who only listens, not as audio, not too big), media-jobs checks it,
 // and the owner plays it (the song stops) and replies with a voice note and
 // a line. Find and the CSV export read the notes.
 // Starts and kills its own relay (:8104), media-jobs (:8105) and the media
@@ -54,8 +54,8 @@ start(MEDIA_JOBS_BIN, [], { PORT: "8105", MEDIA_EDGE_URL: EDGE, DAW_MEDIA: proce
 await waitFor(`${EDGE}/healthz`);
 await waitFor("http://localhost:8105/healthz");
 
-const api = (user, path, method = "GET", body) => fetch(`${API}${path}`, {
-  method, headers: { "X-Dev-User": user, "Content-Type": "application/json" }, body: body && JSON.stringify(body),
+const api = (user, path, method = "GET", body, more = {}) => fetch(`${API}${path}`, {
+  method, headers: { ...(user ? { "X-Dev-User": user } : {}), "Content-Type": "application/json", ...more }, body: body && JSON.stringify(body),
 });
 const until = async (page, fn, arg, ms = 10000) => {
   try { await page.waitForFunction(fn, arg, { timeout: ms }); return true; } catch { return false; }
@@ -75,10 +75,11 @@ async function open(user) {
   return page;
 }
 
-// Anna owns the project; Ben comments, Carol views.
+// Anna owns the project; Ben comments; a signed-out visitor only has the
+// project's listen link (Can view is gone for people: Leo 2026-10-28).
 const anna = await open("anna");
 await anna.waitForFunction(() => window.__arrange?.collab()?.info, null, { timeout: 20000 });
-for (const [u, role] of [["ben", "commenter"], ["carol", "viewer"]]) {
+for (const [u, role] of [["ben", "commenter"]]) {
   await api(u, "/v1/me");
   const r = await api("anna", `/v1/projects/${project}/members`, "POST", { email: `${u}@dev.local`, role });
   ok(`${u} added as ${role}`, r.ok, String(r.status));
@@ -86,8 +87,11 @@ for (const [u, role] of [["ben", "commenter"], ["carol", "viewer"]]) {
 
 // The api: voice files from commenters only, as voice, at most 2 MB.
 const fake = "ab".repeat(32);
-const check = (user, kind, size) => api(user, "/v1/blobs/check", "POST", { project, files: [{ hash: fake, size, kind }] });
-ok("a viewer can't upload a voice note", (await check("carol", "voice", 1000)).status === 403);
+const check = (user, kind, size, more) => api(user, "/v1/blobs/check", "POST", { project, files: [{ hash: fake, size, kind }] }, more);
+const listen = await (await api("anna", `/v1/projects/${project}/link`, "PUT", { mode: "view" })).json();
+const visitor = (await check(null, "voice", 1000, { "X-Share-Link": listen.token })).status;
+ok("someone who can only listen can't upload a voice note", visitor === 403, String(visitor));
+await api("anna", `/v1/projects/${project}/link`, "PUT", { mode: "off" });
 ok("a commenter can't upload audio", (await check("ben", "audio", 1000)).status === 403);
 const big = await (await check("ben", "voice", 3_000_000)).json();
 ok("a voice note over 2 MB is refused", big.files?.[fake]?.reason === "too_large", JSON.stringify(big));

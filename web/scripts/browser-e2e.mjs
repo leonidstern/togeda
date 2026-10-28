@@ -76,8 +76,11 @@ await page.fill("#browser-search", "");
 // 3. Drag a file onto empty space below the tracks: a new track with it.
 const before = await clips();
 const tracksBefore = await page.evaluate(() => __arrange.model.tracks().length);
-const tl = await page.locator("#timeline").boundingBox();
-await row("Bass").dragTo(page.locator("#timeline"), { targetPosition: { x: 300, y: tl.height - 20 } });
+// Short tracks (take lanes start hidden), so there's room under the last row (Main) whatever the window and the overview take.
+await page.evaluate(() => __arrange.act.trackHeight(null, 36, false));
+await page.waitForTimeout(200);
+const below = await page.evaluate(() => { const r = __arrange.rows().at(-1); return __arrange.rulerH + r.y + r.h - __arrange.st.scrollY + 12; });
+await row("Bass").dragTo(page.locator("#timeline"), { targetPosition: { x: 300, y: below } });
 const afterDrop = await clips();
 const tracksAfter = await page.evaluate(() => __arrange.model.tracks().length);
 ok("dragging a file onto empty space makes a track with the clip", afterDrop.length === before.length + 1 && tracksAfter === tracksBefore + 1,

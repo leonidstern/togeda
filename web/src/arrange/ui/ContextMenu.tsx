@@ -5,7 +5,8 @@
 import { useRef } from "react";
 import { Keyboard, Menu, MenuItem, Popover, Separator, SubmenuTrigger } from "react-aria-components";
 import { useSignal } from "../../ui/store";
-import { cx, menuItem as item, menuPop as pop } from "../../ui/kit";
+import { cx, MenuCheck, menuItem as item, menuPop as pop } from "../../ui/kit";
+import { Icon } from "../../ui/Icon";
 import { useApp, type MenuEntry } from "./ctx";
 
 /** Runs once the closing menu has handed focus back, so a name field it opens keeps the focus. */
@@ -34,12 +35,12 @@ function Entries({ items, done, autoFocus }: { items: MenuEntry[]; done: () => v
   return (
     <Menu aria-label="Actions" autoFocus={autoFocus} className="flex flex-col outline-none max-h-[inherit] overflow-auto">
       {items.map((e, i) => {
-        if (e === "-") return <Separator key={`sep-${i}`} className="h-px bg-white/10 my-[5px] mx-2" />;
+        if (e === "-") return <Separator key={`sep-${i}`} className="h-px bg-white/10 my-1.5 mx-2" />;
         if ("items" in e) {
           return (
             <SubmenuTrigger key={e.id}>
               <MenuItem id={e.id} textValue={e.label} className={item}>
-                <span className="w-3.5" /><span className="flex-1">{e.label}</span><span aria-hidden="true" className="text-[10px]">▶</span>
+                <MenuCheck /><span className="flex-1">{e.label}</span><Icon name="chevron" className="-rotate-90" />
               </MenuItem>
               <Popover className={cx(pop, "min-w-[160px]")} offset={-4}><Entries items={e.items} done={done} /></Popover>
             </SubmenuTrigger>
@@ -48,10 +49,10 @@ function Entries({ items, done, autoFocus }: { items: MenuEntry[]; done: () => v
         return (
           <MenuItem key={e.id} id={e.id} data-menu={e.id} textValue={e.label} isDisabled={e.disabled}
             onAction={() => { done(); if (e.gesture) e.run(); else afterFocusReturns(e.run); }} className={cx(item, e.danger && "text-red")}>
-            <span className="w-3.5 text-center text-[11px]" aria-hidden="true">{e.checked ? "✓" : ""}</span>
-            {e.swatch && <span className="size-2.5 rounded-full flex-none" style={{ background: e.swatch }} />}
+            <MenuCheck on={e.checked} />
+            {e.swatch && <span className="size-2.5 rounded-1 flex-none shadow-[inset_0_0_0_1px_rgba(0,0,0,0.25)]" style={{ background: e.swatch }} />}
             <span className="flex-1 whitespace-nowrap">{e.label}</span>
-            {e.keys && <Keyboard className="font-sans text-text3 text-[12px] ml-4 group-data-focused:text-white/80 tracking-[0.04em]">{e.keys}</Keyboard>}
+            {e.keys && <Keyboard className="font-sans text-text3 text-sm ml-4 group-data-hovered:text-white/85 group-data-focus-visible:text-white/85 group-data-open:text-white/85 tracking-[0.04em]">{e.keys}</Keyboard>}
           </MenuItem>
         );
       })}

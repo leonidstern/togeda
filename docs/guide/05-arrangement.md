@@ -2,10 +2,26 @@
 
 Arrangement View is the timeline of the song: tracks top to bottom, time left
 to right. Editing follows the conventions engineers already know from Pro
-Tools: Smart Tool clip halves, Separate, Heal, Batch Fades, Tab to Transients
+Tools: the Selector, Separate, Heal, Batch Fades, Tab to Transients
 and clip gain. Zoom goes down to single samples.
 
 ![Arrangement View](images/arrangement.png)
+
+## The overview
+
+The strip above the ruler shows the whole song: a thin line per track with
+its clips, the sections, the loop along the top, comment pins along the
+bottom and the playhead.
+
+- The **blue box** is what you see below. Drag it sideways to scroll, and
+  down or up to zoom in or out. Drag one of its ends to set the zoom.
+- **Click** anywhere outside it to go there. **Double-click** to fit the
+  whole song.
+- **Dashed boxes** show what your collaborators are looking at, in their
+  colors. Click one to see what they see.
+- **Cmd+Option+O** (Windows: **Ctrl+Alt+O**) hides or shows it.
+
+![The overview with a collaborator's view](images/overview.png)
 
 ## The ruler
 
@@ -16,32 +32,76 @@ The ruler has three rows:
   or loop from it. The first nine are numbered: press **1** to **9** to jump
   to one.
 - **Bar numbers**: drag up or down to zoom, sideways to scroll; double-click
-  to fit the whole song. Drag on the bar numbers to set the loop.
-- **Play strip** (bottom): click to play from there. The loop brace sits
-  here; drag its ends. **L** loops the selected clips, or turns the loop on
-  and off.
+  to fit the whole song. A click moves the playhead there.
+- **Play strip** (bottom): click to play from there. To draw a new loop,
+  press and hold for a moment, then drag, so a slip while clicking doesn't
+  make one. The loop brace sits here; drag its ends or its middle. It's
+  light blue when the loop is on and gray when it's off. While it's on, a
+  dark line runs down the tracks at each end. **L** loops the selected clips,
+  or turns the loop on and off.
+
+The bar numbers and the play strip are lighter than the tracks, as in Live.
+When zoomed out, every other bar is numbered; the play strip carries the
+grid's lines, darker at each bar.
+
+Selected clips and selected time are light blue, as in Live: a selected
+clip's body turns light blue under its name bar, and a range lights the time
+it covers on each track, clips and empty space alike, with the grid showing
+through.
+
+Only these rows (and a picture track's filmstrip) move the playhead: a click
+on the tracks selects, it doesn't move the playhead. Instead it leaves a thin
+cyan line on that track, on the grid (hold **Shift** to place it freely),
+that slowly fades in and out so you can find it. Over a selected clip the
+line is dark. Selecting time, picking a clip or pressing **Esc** clears it.
 
 Tempo, time signature, loop start and loop length are fields in the toolbar:
 drag them up or down, turn the scroll wheel over them, or click to type.
 
 ## Clips
 
-A clip has two halves, as with the Pro Tools Smart Tool:
+A clip has two zones, as in Live:
 
-- **Move**: drag the **bottom half** of a clip. Hold **Option** to copy it,
-  **Shift** to drag without snapping. The arrow keys move the selected clips
-  by one grid step.
-- **Select time**: drag in the **top half** of a clip, or on empty space. See
-  [Selecting a range](#selecting-a-range) below. A click there moves the
-  playhead.
+- **Move**: drag a clip by its **name bar** at the top.
+  Hold **Option** to copy it, **Shift** to drag without snapping. The arrow keys move the selected clips
+  by the **Nudge** amount (see below).
+- **Select time**: drag anywhere in a clip below its name bar, or on empty
+  space. See [Selecting a range](#selecting-a-range) below.
 - **Trim**: drag a clip's left or right edge.
 - **Select several clips**: **Shift**-click or **Cmd**-click them.
 - **Split**: **Cmd+E** at the playhead, or right-click and choose **Split
   Here**. **Cmd+D** duplicates, **Delete** removes.
+- **Loop**: drag the **loop corner** (the circular arrow at the right end of
+  the name bar) to the right. The clip repeats end to end up to where you let
+  go, and the last repeat is cut short there, as with Logic's loop pointer.
+  Drag the corner back to remove repeats. The repeats are ordinary clips, so
+  you can move, trim or delete any one of them; one moved on its own leaves
+  the loop.
 - **Fades**: drag the small squares at a clip's top corners. Drag the diamond
   up or down to bend the curve; double-click it to make it straight again.
-- **Grid**: **Option+1** narrows it, **Option+2** widens it, **Option+4**
-  turns Snap on or off. The Snap pop-up in the toolbar does the same.
+  For exact lengths and shapes, use the [Fades dialog](#the-fades-dialog).
+- **Mute**: **Control+M** (Windows: **Ctrl+M**) mutes the selected clips, or
+  use **Mute** in Clip View or the right-click menu. A muted clip is grey,
+  says **Muted** before its name, and is silent; the track stays on.
+- **Color**: right-click a clip and choose a color under **Clip Color**.
+  **Track Color** goes back to the track's.
+- **Reverse**: **Option+Shift+R** (or **Reverse** in Clip View) plays the
+  selected clips backwards. The clip stays where it was, just as long. Togeda
+  writes the reversed audio as a new file in Project Audio, with two seconds
+  extra on each side so you can still trim it. **Cmd+Z** goes back.
+- **Consolidate**: **Option+Shift+3** turns the clips in a range (or the
+  selected clips) into one new clip per track, as they sound there, with clip
+  gain, fades, crossfades and warping. Gaps become silence. The track's fader
+  and plug-ins aren't printed.
+- **Grid**: **Option+1** narrows it, **Option+2** widens it, **Option+3**
+  switches it to triplets and back (1/8 to 1/8T), **Option+4** turns Snap on
+  or off. The **Snap** pop-up in the toolbar has every grid, triplets too.
+- **Nudge**: the **Nudge** pop-up next to Snap sets how far the arrow keys
+  move clips: the grid, a note (1/16, 1/32, 1/64) or a time (1, 10 or 100
+  ms; one frame with a picture track). With nothing selected, the arrows move
+  the playhead by the same amount.
+
+![A clip looped by its corner on Keys](images/loop-clip.png)
 
 Select a clip to see it in **Clip View** at the bottom (double-click it to
 bring Clip View back when Track View is showing). Its name is in the header:
@@ -54,11 +114,16 @@ click it to rename the clip. Below it:
 - The warp settings ([Warping](07-warping.md)) and **Clip FX**
   ([Render a plug-in onto a clip](08-mixing.md#render-a-plug-in-onto-a-clip)).
 
+On the clip's waveform, drag to select time on the clip, as in Live; the
+range is the same as in the arrangement, so **Delete**, **Cmd+E**, **Cmd+X**
+and **Cmd+C** act on it. A click on the bar numbers above it moves the
+playhead.
+
 ![Clip View](images/clip-view.png)
 
 ## Selecting a range
 
-Drag across time in the top half of a clip, or on empty space, and up or down
+Drag across time in a clip below its name bar, or on empty space, and up or down
 over the tracks you want. The time is lit on each of those tracks. Hold
 **Shift** while dragging to turn off snapping. **Esc** clears the range.
 
@@ -111,7 +176,7 @@ select up to it, then press **Cmd+E**.
 
 Where one clip ends and the next starts, a crossfade blends them so the edit
 doesn't click: the clip before fades out while the next fades in. Use
-**Crossfade** (**Cmd+F**, or right-click):
+**Crossfade** (**F**, or right-click):
 
 - **On selected clips**, every edit between them gets a 10 ms crossfade that
   ends right at the edit, so a drum hit or word that starts there plays in
@@ -121,7 +186,7 @@ doesn't click: the clip before fades out while the next fades in. Use
   with no edit in it fades in the clips that start inside it and fades out
   the clips that end inside it.
 
-**F** does the same as **Cmd+F**. **D** fades a clip in from its start to the
+**Cmd+Option+F** does the same as **F**. **D** fades a clip in from its start to the
 playhead, and **G** fades it out from the playhead to its end (with a range,
 up to its end and from its start). These are the Pro Tools keys for Fade
 from Start and Fade to End.
@@ -137,6 +202,27 @@ drag the square at the top of the second clip. **Remove Crossfades** in the
 right-click menu (**Cmd+Option+Delete**) takes the crossfades off the
 selected clips' edits. Every
 other clip edge already gets a short fade so it doesn't click.
+
+### The Fades dialog
+
+**Cmd+F** (or **Fades…** in the right-click menu) opens the Fades dialog for
+the selected clips or the range, as in Pro Tools:
+
+- **Fade In** and **Fade Out**: on or off, the length in milliseconds and the
+  shape (Linear, Equal Power, Fast Start or Slow Start), with a picture of
+  the curve.
+- **Crossfades**, where selected clips meet: the length, the link (**Equal
+  Power**, **Equal Gain**, or **Automatic**: equal gain across a cut in one
+  recording and equal power between different audio) and where it sits:
+  ending at the edit, centered on it, or starting at it. With a range, the
+  crossfade covers the range.
+
+An end that is a crossfade keeps it, and each fade reaches only as far as the
+clip has audio. **Apply** makes all of it one undo step. **Save as Preset…**
+keeps the settings under a name in your account, so they are there in any
+browser; click a preset to load it.
+
+![The Fades dialog](images/fades-dialog.png)
 
 ## Clip gain
 
@@ -177,27 +263,39 @@ Under the track name are the track's plug-ins, one per line, in the order
 they play, as in the Pro Tools Edit window. After them comes where the track
 plays to, such as **→ Keys Bus**, when it isn't Main.
 
-- The square turns a plug-in on and off. **Off** shows next to one that is
-  off; **Missing** or **Failed** in yellow means it isn't running for you.
+- The square turns a plug-in on and off: filled is on, an outline with a grey
+  name is off. **Missing** or **Failed** in yellow means it isn't running for
+  you.
 - Click a name to see that plug-in in **Track View**; double-click it to open
   its **Plug-in Window**. Right-click for **Plug-in Window**, **Turn Off**,
   **Show in Track View** and **Delete**.
 - Drag an insert up or down to reorder it, or onto another track's header to
   move it there. Hold **Option** to copy it instead, settings and all.
-- **+** (or **+ Add plug-in** on a track with none) lists your plug-ins to add
-  one at the end. You can also drag one in from the browser's **Plug-ins**
+- **+** (or **+ Add Plug-in** on a track with none) lists your plug-ins to add
+  one at the end. Plug-ins in your [collections](03-togeda-bridge.md#collections)
+  come first. You can also drag one in from the browser's **Plug-ins**
   section.
-- A normal-height track shows two lines. When there are more, the last line
-  says how many more and opens Track View; make the track taller to see them
-  all.
+- A track grows to show all its inserts and the **+** under them. Once you
+  drag its height yourself it keeps your size, and if the inserts no longer
+  fit, the last line says how many more and opens Track View. Double-click
+  the bottom edge to let it size itself again.
 - A rack takes one line, with the number of plug-ins in it.
 
 ## Takes
 
-When a track has several takes, **U** shows them as lanes under the track.
-Drag across a take to use it in each section you sweep over, or double-click a
-take lane to use that take in the section under the pointer. A new section
-keeps the take that was playing where you added it.
+Takes work like playlists in Pro Tools. When a track has several takes, the
+track plays the first one and the others stay hidden. **U**, or **Show Takes**
+in the track's right-click menu, shows them as lanes under the track.
+
+To build a comp, drag across any range on a take lane, then press
+**Shift+Option+↑** or click **Copy to Main** on that lane. That part of the
+take now plays on the track, over what played there before. Repeat on other
+takes and ranges until the comp sounds right. Each part of a take that plays
+is tagged **Used** on its lane. Copy to Main with nothing selected uses the
+whole take, and double-clicking a take lane selects the take under the
+pointer. Use the play button on a lane to hear just that take.
+
+![Vocals takes: two bars of Take 2 copied in at the Chorus, a range selected on Take 3](images/takes.png)
 
 ## Moving around
 

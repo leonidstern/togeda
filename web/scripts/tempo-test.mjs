@@ -66,6 +66,17 @@ for (let k = 0; k < 14; k++) {
   for (let i = 0; i < 4000; i++) scattered[at + i] += 0.5 * rnd() * Math.exp(-i / 800);
 }
 ok("scattered hits have no tempo", guess(scattered) === null, String(guess(scattered)));
+// Steady sounds have no pulse (test 2026-10-28 E4: a 1 kHz sine came in warped at 72 BPM).
+for (const secs of [2, 5, 10, 30]) {
+  const sine = new Float32Array(RATE * secs).map((_, i) => 0.5 * Math.sin((2 * Math.PI * 1000 * i) / RATE));
+  ok(`a ${secs} s 1 kHz sine has no tempo`, guess(sine) === null, String(guess(sine)));
+  const tone = new Float32Array(RATE * secs).map((_, i) => 0.5 * Math.sin((2 * Math.PI * 441 * i) / RATE));
+  ok(`a ${secs} s 441 Hz tone has no tempo`, guess(tone) === null, String(guess(tone)));
+  for (let k = 0; k < 5; k++) {
+    const noise = new Float32Array(RATE * secs).map(() => 0.3 * rnd());
+    ok(`${secs} s of white noise has no tempo (${k + 1})`, guess(noise) === null, String(guess(noise)));
+  }
+}
 const long = loop(120, 20);
 ok("over 30 s is not a loop", guess(long) === null);
 

@@ -10,7 +10,8 @@
 import { cloneElement, memo, useEffect, useRef, useState } from "react";
 import { Button, Slider, SliderThumb, SliderTrack, ToggleButton } from "react-aria-components";
 import { useSignal } from "../../ui/store";
-import { cx, Push, Select, Seg, segItem, segOn } from "../../ui/kit";
+import { cx, Push, Select, Seg, segItemSm, segOn } from "../../ui/kit";
+import { Icon } from "../../ui/Icon";
 import { autoValueAt, MAX_RETURNS, returnLetter, sendKey, SEND_OFF_DB, type AutoTarget, type Track } from "../model";
 import { LAUNCH_Q, type SessionClip } from "../session";
 import { MIXER_MIN } from "../sessionActions";
@@ -18,9 +19,10 @@ import { dbToPos, fmtPan, posToDb } from "../values";
 import { dragEnded, dragStarted } from "../drags";
 import { RECORDING } from "../features";
 import { ALT, keyOf } from "../keys";
-import { PEOPLE } from "../../palette";
+import { C, PEOPLE } from "../../palette";
 import { useFaderDrag, useFaderWheel } from "./Controls";
 import { useWheel } from "./wheel";
+import { KnobFace } from "./Knob";
 import { ScrubField } from "./ScrubField";
 import { TrackIO } from "./Routing";
 import { useApp, type Presence } from "./ctx";
@@ -33,7 +35,7 @@ const ADD_RETURN = 72;     // the + Return button after the last column
 const SLOT_H = 40;
 const HEAD_H = 35;         // the column heads' row
 const COMPACT_BELOW = 214; // mixer heights below this show the compact boxes
-const ACTIVE = "#ff9f0a";  // a playing track's number, as in Live
+const ACTIVE = "var(--color-orange)";  // a playing track's number, as in Live
 /** Dragging a Session clip between slots. */
 const CLIP_DRAG = "application/x-togeda-session-clip";
 
@@ -46,9 +48,9 @@ export function ViewSwitch() {
   const { st, act, commands } = useApp();
   const key = keyOf(commands, "view");
   return (
-    <Seg role="group" aria-label="View" className="flex-none !h-5 !p-px !rounded-[3px]">
+    <Seg role="group" aria-label="View" className="flex-none !h-5 !p-px !rounded-2">
       {(["arrange", "session"] as const).map((v) => (
-        <Button key={v} id={`view-${v}`} aria-pressed={st.view === v} className={cx(segItem, "!h-[18px] px-2 text-[11px] rounded-[2px]", st.view === v ? segOn : "text-text2")}
+        <Button key={v} id={`view-${v}`} aria-pressed={st.view === v} className={cx(segItemSm, "text-xs", st.view === v && segOn)}
           data-info={v === "arrange" ? `Arrangement: the song on a timeline (${key} switches).` : `Session: clips to launch in any order and the mixer (${key} switches).`}
           onPress={() => act.setView(v)}><span className="lbl">{v === "arrange" ? "Arrangement" : "Session"}</span></Button>
       ))}
@@ -65,8 +67,8 @@ export function BackToArrangement({ className }: { className?: string }) {
   if (!session.overriding()) return null;
   return (
     <Button onPress={session.backToArrangement} data-back-to-arrangement
-      className={cx("flex-none h-[22px] px-2 flex items-center gap-1.5 rounded-[2px] border-0 bg-ctl text-text text-[12px] font-medium hover:bg-sel", className)}>
-      <i className="size-[7px] rounded-full flex-none" style={{ background: ACTIVE }} aria-hidden="true" />
+      className={cx("flex-none h-ctl-sm px-2 flex items-center gap-1.5 rounded-2 border-0 bg-ctl text-text text-sm font-medium hover:bg-sel", className)}>
+      <i className="size-2 rounded-full flex-none" style={{ background: ACTIVE }} aria-hidden="true" />
       <span className="lbl whitespace-nowrap">Back to Arrangement</span>
     </Button>
   );
@@ -110,24 +112,24 @@ export function SessionView() {
   const addReturn = returns.length < MAX_RETURNS;
   const width = cols.length * (COL + GAP) + (addReturn ? ADD_RETURN + GAP : 0) + MAIN + 16;
   // On a short window the mixer gives way, so two rows of slots always show (test rerun U4).
-  const mixerH = boxH ? Math.max(MIXER_MIN, Math.min(st.sessionMixerH, boxH - HEAD_H - 2 * (SLOT_H + 3) - 5)) : st.sessionMixerH;
+  const mixerH = boxH ? Math.max(MIXER_MIN, Math.min(st.sessionMixerH, boxH - HEAD_H - 2 * (SLOT_H + 3) - 5 - 29)) : st.sessionMixerH;
   return shown.current = (
-    <section id="session" aria-label="Session View" className="flex-1 min-w-0 flex flex-col bg-arrange">
+    <section id="session" aria-label="Session View" className="flex-1 min-w-0 flex flex-col bg-lane">
       {/* One scroll box for both directions: the column heads stick to its top, the mixer to its
           bottom and the Main column to its right edge, so they stay in view however wide the set is. */}
       <div ref={scroller} className="flex-1 min-h-0 overflow-auto">
         <div className="min-h-full min-w-full flex flex-col" style={{ width }}>
-          <Row className="sticky top-0 z-20 bg-arrange pt-1.5 pb-[3px]">
+          <Row className="sticky top-0 z-20 bg-lane pt-1.5 pb-[3px]">
             {cols.map((c) => <ColumnHead key={c.id} c={c} selected={st.selectedTrack === c.id} />)}
             {addReturn && <Button data-act="add-return" isDisabled={!app.canEdit()} onPress={app.act.addReturn} aria-label="New return track"
-              className="h-[26px] flex-none rounded-[1px] border-0 bg-transparent text-text2 text-[12px] px-2 shadow-[inset_0_0_0_1px_var(--color-head)] hover:bg-head disabled:opacity-40"
+              className="h-[26px] flex-none rounded-1 border-0 bg-transparent text-text2 text-sm px-2 shadow-[inset_0_0_0_1px_var(--color-panel)] hover:bg-white/6 disabled:opacity-40"
               style={{ width: ADD_RETURN }}><span className="lbl">+ Return</span></Button>}
-            <MainCell className="h-[26px] bg-head flex items-center gap-2 pl-2.5 text-[12px] font-medium"
+            <MainCell className="h-[26px] bg-panel flex items-center gap-2 pl-2.5 text-sm font-medium"
               onContextMenu={(ev) => { ev.preventDefault(); session.sceneMenu(null, ev.clientX, ev.clientY); }}>
               {session.overriding() ? <BackToArrangement className="flex-1 min-w-0" /> : "Main"}
             </MainCell>
           </Row>
-          <div id="session-grid" role="grid" aria-label="Clip slots" className="flex-1 flex flex-col gap-[3px] pb-2"
+          <div id="session-grid" role="grid" aria-label="Clip slots" className="flex-1 flex flex-col gap-1"
             onPointerLeave={() => session.hover(null)}>
             {scenes.map((sc, i) => (
               <Row key={sc.id} role="row">
@@ -139,25 +141,33 @@ export function SessionView() {
               {cols.map((c) => <Slot key={c.id} c={c} scene={null} />)}
               <MainCell className="flex">
                 <Button id="add-scene" isDisabled={!app.canEdit()} onPress={() => session.addScene()}
-                  className="flex-1 h-[40px] flex items-center rounded-[1px] border-0 bg-transparent text-text2 text-left px-2.5 shadow-[inset_0_0_0_1px_var(--color-head)] hover:bg-head disabled:opacity-40">
+                  className="flex-1 h-[40px] flex items-center rounded-1 border-0 bg-transparent text-text2 text-left px-2.5 shadow-[inset_0_0_0_1px_var(--color-panel)] hover:bg-white/6 disabled:opacity-40">
                   <span className="lbl">Add Scene</span>
                 </Button>
               </MainCell>
             </Row>
+            {!scenes.length && <EmptyHint />}
+            {/* Empty slots fill the rest down to the mixer, so a track is one column from its name to its fader (Live). */}
             {scenes.length > 0 && (
-              <Row role="row">
-                {cols.map((c) => c.kind === "audio" ? <StopButton key={c.id} id={c.id} name={c.name} /> : <div key={c.id} className="flex-none" style={{ width: COL }} />)}
+              <Row className="flex-1 min-h-0">
+                {cols.map((c) => <FillCell key={c.id} c={c} />)}
+                <MainCell><span /></MainCell>
+              </Row>
+            )}
+          </div>
+          <div className="sticky bottom-0 z-20 flex-none bg-lane">
+            {/* The Stop buttons sit on the mixer, as in Live. */}
+            {scenes.length > 0 && (
+              <Row className="pt-[3px]">
+                {cols.map((c) => c.kind === "audio" ? <StopButton key={c.id} id={c.id} name={c.name} /> : <div key={c.id} className="flex-none bg-lane" style={{ width: COL }} />)}
                 <MainCell className="flex">
                   <Button id="stop-all-clips" data-midi="stopall" onPress={session.stopAll}
-                    className="flex-1 h-[26px] rounded-[1px] border-0 bg-head text-text text-[12px] text-left px-2.5 flex items-center gap-2 hover:bg-sel">
-                    <i className="size-[7px] rounded-[1px] bg-text2 flex-none" aria-hidden="true" /><span className="lbl">Stop All Clips</span>
+                    className="flex-1 h-[26px] rounded-1 border-0 bg-panel text-text text-sm text-left px-2.5 flex items-center gap-2 hover:bg-sel">
+                    <i className="size-2 rounded-1 bg-text2 flex-none" aria-hidden="true" /><span className="lbl">Stop All Clips</span>
                   </Button>
                 </MainCell>
               </Row>
             )}
-            {!scenes.length && <EmptyHint />}
-          </div>
-          <div className="sticky bottom-0 z-20 flex-none bg-arrange">
             <MixerGrip />
             <Row className="pb-2 pt-[3px]" style={{ height: mixerH }}>
               {cols.map((c) => <Strip key={c.id} c={c} compact={mixerH < COMPACT_BELOW} sig={stripSig(app, c)} />)}
@@ -175,7 +185,7 @@ function Row({ children, className, style, role }: { children: React.ReactNode; 
   const kids = Array.isArray(children) ? children : [children];
   const main = kids[kids.length - 1];
   return (
-    <div role={role} className={cx("flex gap-[3px] pl-2", className)} style={style}>
+    <div role={role} className={cx("flex gap-1 pl-2", className)} style={style}>
       {kids.slice(0, -1)}
       <span className="flex-1" />
       {main}
@@ -184,7 +194,7 @@ function Row({ children, className, style, role }: { children: React.ReactNode; 
 }
 function MainCell({ children, className, onContextMenu }: { children: React.ReactNode; className?: string; onContextMenu?: (ev: React.MouseEvent) => void }) {
   return (
-    <div className={cx("sticky right-0 z-10 flex-none pl-[3px] -ml-[3px] pr-2 bg-arrange", className)} style={{ width: MAIN + 11 }} onContextMenu={onContextMenu}>
+    <div className={cx("sticky right-0 z-10 flex-none pl-[3px] -ml-[3px] pr-2 bg-lane", className)} style={{ width: MAIN + 11 }} onContextMenu={onContextMenu}>
       {children}
     </div>
   );
@@ -197,8 +207,8 @@ const ColumnHead = memo(function ColumnHead({ c, selected }: { c: Col; selected:
   const { act } = useApp();
   return (
     <Button data-col={c.id} aria-label={`${c.name}: select track`}
-      className={cx("relative h-[26px] flex-none rounded-[1px] border-0 text-left pl-2.5 pr-1.5 text-[12px] font-medium text-text overflow-hidden whitespace-nowrap",
-        selected ? "bg-th-selected" : "bg-head")}
+      className={cx("relative h-[26px] flex-none rounded-1 border-0 text-left pl-2.5 pr-1.5 text-sm font-medium text-text overflow-hidden whitespace-nowrap",
+        selected ? "bg-seg" : "bg-panel")}
       style={{ width: COL }}
       onPress={() => act.selectTrack(c.id)}
       onContextMenu={(ev) => { ev.preventDefault(); act.trackMenu(c.id, ev.clientX, ev.clientY); }}>
@@ -236,24 +246,24 @@ function whoIsOn(others: [string, Presence][], track: string, scene: string, cli
  * app re-renders (a launch, a pointer moving; test rerun P1).
  */
 function Slot({ c, scene }: { c: Col; scene: string | null }) {
-  const { st, session, canEdit, others, myColor, media } = useApp();
-  if (c.kind === "return") return <div className="flex-none" style={{ width: COL, height: SLOT_H }} aria-hidden="true" />;
+  const { st, session, canEdit, others, media } = useApp();
+  if (c.kind === "return") return <div className="flex-none bg-lane" style={{ width: COL, height: SLOT_H }} aria-hidden="true" />;
   const clip = scene ? session.data.at(c.id, scene) : undefined;
   const who = scene ? whoIsOn(others(), c.id, scene, clip?.id) : null;
   const players = clip ? others().filter(([, p]) => p.launch?.[c.id] === clip.id).map(([, p]) => `${p.user}\t${PEOPLE[p.colorIdx % 12]}`).join("\n") : "";
   return <SlotCell track={c.id} name={c.name} color={c.color} scene={scene} clip={clip}
     focused={!!scene && st.slot?.track === c.id && st.slot.scene === scene} selected={!!clip && st.sessionSel.includes(clip.id)}
-    who={who ? `${who.name}\t${who.color}` : ""} players={players} editable={canEdit()} mine={myColor()}
+    who={who ? `${who.name}\t${who.color}` : ""} players={players} editable={canEdit()}
     renaming={!!clip && st.sessionRename === `clip:${clip.id}`} wave={clip?.blob ? media.wave(clip.blob) : undefined} />;
 }
 
 type SlotProps = {
   track: string; name: string; color: string; scene: string | null; clip: SessionClip | undefined;
-  focused: boolean; selected: boolean; who: string; players: string; editable: boolean; mine: string; renaming: boolean; wave: WaveData | undefined;
+  focused: boolean; selected: boolean; who: string; players: string; editable: boolean; renaming: boolean; wave: WaveData | undefined;
 };
 const SlotCell = memo(function SlotCell(props: SlotProps) {
-  const { track, name, color, scene, clip, focused, selected, editable, mine, renaming, wave } = props;
-  const { st, session } = useApp();
+  const { track, name, color, scene, clip, focused, selected, editable, renaming, wave } = props;
+  const { st, session, act } = useApp();
   const [over, setOver] = useState(false);
   const pair = (x: string) => { const [n, col] = x.split("\t"); return { name: n, color: col }; };
   const who = props.who ? pair(props.who) : null;
@@ -264,9 +274,10 @@ const SlotCell = memo(function SlotCell(props: SlotProps) {
   return (
     <div role="gridcell" data-slot={`${c.id}/${scene ?? "new"}`} data-midi={scene ? `clip:${c.id}:${scene}` : undefined} aria-selected={selected || focused} data-lclip={clip?.id} data-ltrack={clip ? c.id : undefined}
       aria-label={clip ? `${clip.name}, ${c.name}` : `Empty slot, ${c.name}`}
-      className={cx("group/slot relative flex-none rounded-[1px] overflow-hidden select-none", clip ? "lclip hover:brightness-110" : "bg-lane shadow-[inset_0_0_0_1px_var(--color-head)] hover:bg-head/60")}
+      className={cx("group/slot relative flex-none rounded-2 overflow-hidden select-none", clip ? "lclip hover:brightness-110" : "bg-lane shadow-[inset_0_0_0_1px_var(--color-panel)] hover:bg-panel/60")}
       style={{ width: COL, height: SLOT_H, ...(clip ? { background: `color-mix(in srgb, ${c.color} 85%, var(--color-lane))` } : {}),
-        ...(selected || focused || over ? { outline: `1.5px solid ${over ? "#fff" : mine}`, outlineOffset: -1.5 } : who ? { outline: `1.5px solid ${who.color}`, outlineOffset: -1.5 } : {}) }}
+        // A drop shows as every drop mark does: 1 px of the app's blue (Leo 2026-10-28).
+        ...(over ? { outline: "1px solid var(--color-accent)", outlineOffset: -1 } : selected || focused ? { outline: "1.5px solid var(--color-accent)", outlineOffset: -1.5 } : who ? { outline: `1.5px solid ${who.color}`, outlineOffset: -1.5 } : {}) }}
       onPointerDown={(ev) => {
         if (ev.button !== 0) return;
         const add = ev.shiftKey || ev.metaKey || ev.ctrlKey;
@@ -274,6 +285,9 @@ const SlotCell = memo(function SlotCell(props: SlotProps) {
         if (!clip) { session.select([], slot); return; }
         session.select(add ? (selected ? st.sessionSel.filter((x) => x !== clip.id) : [...st.sessionSel, clip.id]) : selected ? st.sessionSel : [clip.id], slot);
       }}
+      // A click on a clip shows its Clip View, even with the Detail View hidden (Leo 2026-10-28); on the
+      // click, not the press, so starting a drag doesn't open the panel and move the slots under it.
+      onClick={(ev) => { if (clip && !(ev.shiftKey || ev.metaKey || ev.ctrlKey) && st.detailHidden) act.setDetail("clip"); }}
       onPointerEnter={() => scene && session.hover([c.id, scene])}
       onContextMenu={(ev) => { ev.preventDefault(); if (scene) session.slotMenu(c.id, scene, ev.clientX, ev.clientY); }}
       draggable={!!clip && canEdit()}
@@ -290,14 +304,14 @@ const SlotCell = memo(function SlotCell(props: SlotProps) {
       }}>
       {clip ? <ClipFace clip={clip} color={c.color} track={c.id} scene={scene!} renaming={renaming} wave={wave} />
         : scene && <Button aria-label={`Stop ${c.name}`} onPress={() => session.stopTrack(c.id)}
-          className="absolute inset-0 m-auto size-5 grid place-items-center border-0 rounded-[1px] bg-transparent hover:bg-head">
-          <i className="size-[7px] rounded-[1px] bg-seg" aria-hidden="true" />
+          className="absolute inset-0 m-auto size-5 grid place-items-center border-0 rounded-1 bg-transparent hover:bg-white/6">
+          <i className="size-2 rounded-1 bg-seg" aria-hidden="true" />
         </Button>}
       {clip && <i data-progress className="absolute left-0 right-0 bottom-0 h-[2px] bg-[linear-gradient(to_right,#fff_var(--p,0%),transparent_var(--p,0%))] pointer-events-none" aria-hidden="true" />}
       {(who || players.length > 0) && (
         <span className="absolute left-1 right-1 bottom-1 z-[1] flex flex-wrap justify-end gap-0.5 pointer-events-none">
-          {players.map((p) => <span key={p.name} className="px-1 rounded-[1px] text-[10px] font-medium leading-[14px] text-ink" style={{ background: p.color }}>▶ {p.name}</span>)}
-          {who && !players.some((p) => p.name === who.name) && <span className="px-1.5 rounded-[1px] text-[10px] font-medium leading-[14px] text-ink" style={{ background: who.color }}>{who.name}</span>}
+          {players.map((p) => <span key={p.name} className="pl-0.5 pr-1 rounded-1 text-micro font-medium leading-[14px] text-ink inline-flex items-center" style={{ background: p.color }}><Icon name="playSm" style={{ width: 12, height: 14 }} />{p.name}</span>)}
+          {who && !players.some((p) => p.name === who.name) && <span className="px-1.5 rounded-1 text-micro font-medium leading-[14px] text-ink" style={{ background: who.color }}>{who.name}</span>}
         </span>
       )}
     </div>
@@ -308,7 +322,7 @@ function ClipFace({ clip, color, track, scene, renaming, wave }: { clip: Session
   const { session } = useApp();
   return (
     <>
-      <div className="h-4 flex items-center gap-1 pr-1.5 text-[11px] font-medium whitespace-nowrap overflow-hidden" style={{ background: color, color: inkOn(color) }}
+      <div className="h-4 flex items-center gap-1 pr-1.5 text-xs font-medium whitespace-nowrap overflow-hidden" style={{ background: color, color: inkOn(color) }}
         onDoubleClick={() => session.startRename(`clip:${clip.id}`)}>
         {/* The launch button: green while it plays, blinking until it starts (Live). */}
         <Button aria-label={`Launch ${clip.name}`} onPress={() => session.launch(track, scene)}
@@ -330,7 +344,7 @@ function ClipRename({ clip }: { clip: SessionClip }) {
   const done = useRef(false);
   const finish = (save: boolean) => { if (!done.current) { done.current = true; session.endRename(save ? v.trim() : null); } };
   return (
-    <input aria-label="Clip name" autoFocus value={v} maxLength={64} className="flex-1 min-w-0 h-[14px] bg-lane text-text text-[11px] px-1 border-0 outline-none rounded-[1px]"
+    <input aria-label="Clip name" autoFocus value={v} maxLength={64} className="flex-1 min-w-0 h-[14px] bg-lane text-text text-xs px-1 border-0 outline-none rounded-1"
       onFocus={(e) => e.target.select()} onChange={(e) => setV(e.target.value)} onBlur={() => finish(true)}
       onPointerDown={(e) => e.stopPropagation()}
       onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") finish(true); else if (e.key === "Escape") finish(false); }} />
@@ -341,14 +355,14 @@ function ClipRename({ clip }: { clip: SessionClip }) {
 function inkOn(hex: string): string {
   const n = parseInt(hex.slice(1, 7), 16);
   const l = ((n >> 16) & 255) * 0.299 + ((n >> 8) & 255) * 0.587 + (n & 255) * 0.114;
-  return l < 120 ? "#fff" : "var(--color-ink)";
+  return l < 120 ? C.white : "var(--color-ink)";
 }
 
 /** The clip's audio, drawn from the waveform peaks (Media.wave). */
 type WaveData = { peaks: ArrayLike<number>; perPeak: number };
 function Wave({ clip, color, wave }: { clip: SessionClip; color: string; wave: WaveData | undefined }) {
   // A dark wave on the clip color, light on the darkest colors, as in the arrangement (look D).
-  const url = wave ? waveImage(wave, clip, inkOn(color) === "#fff" ? "#ffffff" : "#1c1c1e") : "";
+  const url = wave ? waveImage(wave, clip, inkOn(color) === C.white ? C.white : C.ink) : "";
   return <div className="mx-1 mt-[3px] bg-no-repeat bg-[length:100%_100%]" style={{ width: COL - 8, height: SLOT_H - 22, backgroundImage: url ? `url(${url})` : undefined }} aria-hidden="true" />;
 }
 
@@ -392,17 +406,17 @@ function SceneCell({ id, name, named }: { id: string; name: string; named: boole
   return (
     <MainCell className="flex">
       <div role="rowheader" data-scene={id} data-midi={`scene:${id}`} aria-selected={focused}
-        className="flex-1 h-[40px] rounded-[1px] bg-head flex items-center gap-2 px-2.5 select-none"
+        className="flex-1 h-[40px] rounded-1 bg-panel flex items-center gap-2 px-2.5 select-none"
         style={focused ? { outline: "1.5px solid var(--color-accent)", outlineOffset: -1.5 } : undefined}
         onPointerDown={(ev) => { if (ev.button === 0) session.select([], { track: "main", scene: id }); }}
         onPointerEnter={() => session.hover(["main", id])}
         onDoubleClick={() => session.startRename(`scene:${id}`)}
         onContextMenu={(ev) => { ev.preventDefault(); session.sceneMenu(id, ev.clientX, ev.clientY); }}>
         <Button aria-label={`Launch scene ${name}`} onPress={() => session.launchScene(id)}
-          className="-ml-1.5 size-6 flex-none grid place-items-center border-0 rounded-[1px] bg-transparent p-0 text-text2 hover:bg-sel hover:text-text">
+          className="-ml-1.5 size-6 flex-none grid place-items-center border-0 rounded-1 bg-transparent p-0 text-text2 hover:bg-white/6 hover:text-text">
           <svg viewBox="0 0 8 8" className="size-2" aria-hidden="true"><path d="M1 0.5v7l6-3.5z" fill="currentColor" /></svg>
         </Button>
-        {renaming ? <SceneRename name={named ? name : ""} /> : <span className={cx("text-[12px] whitespace-nowrap overflow-hidden", !named && "text-text2")}>{name}</span>}
+        {renaming ? <SceneRename name={named ? name : ""} /> : <span className={cx("text-sm whitespace-nowrap overflow-hidden", !named && "text-text2")}>{name}</span>}
       </div>
     </MainCell>
   );
@@ -413,7 +427,7 @@ function SceneRename({ name }: { name: string }) {
   const done = useRef(false);
   const finish = (save: boolean) => { if (!done.current) { done.current = true; session.endRename(save ? v.trim() : null); } };
   return (
-    <input aria-label="Scene name" autoFocus value={v} maxLength={64} className="flex-1 min-w-0 h-6 bg-lane text-text text-[12px] px-1.5 border-0 outline-none rounded-[1px] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3)]"
+    <input aria-label="Scene name" autoFocus value={v} maxLength={64} className="flex-1 min-w-0 h-6 bg-lane text-text text-sm px-1.5 border-0 outline-none rounded-1 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3)]"
       onFocus={(e) => e.target.select()} onChange={(e) => setV(e.target.value)} onBlur={() => finish(true)}
       onPointerDown={(e) => e.stopPropagation()}
       onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") finish(true); else if (e.key === "Escape") finish(false); }} />
@@ -425,11 +439,43 @@ const StopButton = memo(function StopButton({ id, name }: { id: string; name: st
   const { session } = useApp();
   return (
     <Button data-lstop={id} aria-label={`Stop ${name}`} onPress={() => session.stopTrack(id)} style={{ width: COL }}
-      className="lstop group/stop flex-none h-[26px] rounded-[1px] border-0 bg-head flex items-center justify-center gap-1.5 text-[12px] text-text2 hover:bg-sel data-[state=on]:text-text">
-      <i className="size-[7px] rounded-[1px] bg-text2 group-data-[state=on]/stop:bg-green" aria-hidden="true" /><span className="lbl">Stop</span>
+      className="lstop group/stop flex-none h-[26px] rounded-1 border-0 bg-panel flex items-center justify-center gap-1.5 text-sm text-text2 hover:bg-sel data-[state=on]:text-text">
+      <i className="size-2 rounded-1 bg-text2 group-data-[state=on]/stop:bg-green" aria-hidden="true" /><span className="lbl">Stop</span>
     </Button>
   );
 });
+
+/**
+ * The empty slots under the last row, drawn down to the mixer (Live). Dropping there adds a scene,
+ * as on the row with Add Scene. A return's column is plain: returns have no clips.
+ */
+const FILL_SLOTS = [ // an empty slot (lane fill, head-colored edge) every SLOT_H + GAP, without a real cell each
+  `linear-gradient(to bottom, transparent ${SLOT_H}px, var(--color-lane) ${SLOT_H}px) 0 0 / 100% ${SLOT_H + GAP}px repeat-y`,
+  "linear-gradient(to right, var(--color-panel) 1px, transparent 1px calc(100% - 1px), var(--color-panel) calc(100% - 1px))",
+  `repeating-linear-gradient(to bottom, var(--color-panel) 0 1px, var(--color-lane) 1px ${SLOT_H - 1}px, var(--color-panel) ${SLOT_H - 1}px ${SLOT_H}px, var(--color-lane) ${SLOT_H}px ${SLOT_H + GAP}px)`,
+].join(", ");
+function FillCell({ c }: { c: Col }) {
+  const { session, canEdit } = useApp();
+  const [over, setOver] = useState(false);
+  if (c.kind === "return") return <div className="flex-none bg-lane" style={{ width: COL }} aria-hidden="true" />;
+  const accepts = (dt: DataTransfer) => canEdit() && (dt.types.includes(CLIP_DRAG) || dt.types.includes("Files") || dt.types.some((t) => t.startsWith("application/x-daw")));
+  return (
+    <div data-fill={c.id} aria-hidden="true" className="flex-none"
+      style={{ width: COL, background: FILL_SLOTS,
+        ...(over ? { outline: "1px solid var(--color-accent)", outlineOffset: -1 } : {}) }}
+      onPointerDown={(ev) => { if (ev.button === 0) session.select([], null); }}
+      onDragOver={(ev) => { if (!accepts(ev.dataTransfer)) return; ev.preventDefault(); ev.dataTransfer.dropEffect = ev.altKey || !ev.dataTransfer.types.includes(CLIP_DRAG) ? "copy" : "move"; setOver(true); }}
+      onDragLeave={() => setOver(false)}
+      onDrop={(ev) => {
+        setOver(false);
+        if (!accepts(ev.dataTransfer)) return;
+        ev.preventDefault();
+        const moving = ev.dataTransfer.getData(CLIP_DRAG);
+        if (moving) session.place(moving, c.id, null, ev.altKey);
+        else session.drop(ev.dataTransfer, c.id, null);
+      }} />
+  );
+}
 
 // ---------- Mixer ----------
 
@@ -498,7 +544,7 @@ export function Activator({ c, className }: { c: Col; className?: string }) {
   return (
     <ToggleButton data-activator={c.id} data-mute={c.id} data-midi={`mute:${c.id}`} isSelected={on} isDisabled={!canEdit()} aria-label={`${c.name} on`} onChange={() => act.mute(c.id)}
       data-info={on ? `${c.name} is on (track ${c.label}). Click to turn it off.` : `${c.name} is off (muted). Click to turn it on.`}
-      className={cx("h-[22px] rounded-[1px] border-0 text-[12px] font-medium tabular-nums disabled:opacity-60", className)}
+      className={cx("h-ctl-sm rounded-1 border-0 text-sm font-medium tabular-nums disabled:opacity-60", className)}
       style={on ? { background: ACTIVE, color: "var(--color-ink)" } : { background: "var(--color-seg)", color: "var(--color-text3)" }}>
       <span className="lbl">{c.label}</span>
     </ToggleButton>
@@ -508,13 +554,13 @@ export function SoloButton({ c, className }: { c: Col; className?: string }) {
   const { st, act } = useApp();
   return (
     <ToggleButton data-solo={c.id} data-midi={`solo:${c.id}`} isSelected={st.solo.has(c.id)} aria-label={`Solo ${c.name}`} onChange={() => act.solo(c.id)}
-      className={cx("h-[22px] rounded-[1px] border-0 bg-seg text-text text-[11px] font-medium data-selected:bg-accent data-selected:text-white", className)}>
+      className={cx("h-ctl-sm rounded-1 border-0 bg-seg text-text text-xs font-medium data-selected:bg-accent data-selected:text-white", className)}>
       <span className="lbl">S</span>
     </ToggleButton>
   );
 }
 
-const box = "h-[22px] w-full rounded-[1px] border-0 bg-lane text-text text-[11px] text-center tabular-nums outline-none shadow-[inset_0_0_0_1px_var(--color-seg)] focus:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3)] disabled:opacity-60";
+const box = "h-ctl-sm w-full rounded-1 border-0 bg-lane text-text text-xs text-center tabular-nums outline-none shadow-[inset_0_0_0_1px_var(--color-seg)] focus:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3)] disabled:opacity-60";
 
 /**
  * A control whose lane plays follows it (AUT-54): the value at my playhead,
@@ -559,7 +605,7 @@ function SendBox({ t, ret, letter }: { t: Track; ret: Track; letter: string }) {
   const db = st.liveVol.get(sendKey(t.id, ret.id)) ?? t.sends[ret.id]?.[0] ?? SEND_OFF_DB;
   return (
     <span className="relative flex">
-      <span className="absolute left-1.5 top-1/2 -translate-y-1/2 text-[10px] text-text2 pointer-events-none z-[1]">{letter}</span>
+      <span className="absolute left-1.5 top-1/2 -translate-y-1/2 text-micro text-text2 pointer-events-none z-[1]">{letter}</span>
       <ScrubField id={`ssend-${t.id}-${ret.id}`} midi={`send:${t.id}:${ret.id}`} label={`Send ${letter} (${ret.name}) of ${t.name}`} info={`Send ${letter} (${ret.name}) of ${t.name}: ${db <= -60 ? "off" : `${db.toFixed(1)} dB`}. Drag or scroll to change it, double-click or ${ALT}-click to turn it off.`} value={Math.max(-60, Math.min(0, db))} reset={SEND_OFF_DB} digits={1} min={-60} max={0} step={1} fine={0.1}
         format={fmtVol} parse={parseVol} disabled={!canEdit()} className={cx(box, "pl-3")} onSet={(v) => act.send(t.id, ret.id, v, true)} />
     </span>
@@ -573,7 +619,7 @@ function SendBox({ t, ret, letter }: { t: Track; ret: Track; letter: string }) {
 export function Meter({ id, className }: { id: string; className?: string }) {
   return (
     <div className={cx("flex gap-px", className)} data-meter={id} aria-hidden="true" data-info="Level meter: how loud it plays now.">
-      {[0, 1].map((i) => <i key={i} className="flex-1 bg-[#111] relative overflow-hidden"><b className="absolute inset-0 bg-[linear-gradient(to_top,var(--color-green)_var(--lv,0%),transparent_var(--lv,0%))]" /></i>)}
+      {[0, 1].map((i) => <i key={i} className="flex-1 bg-well relative overflow-hidden"><b className="absolute inset-0 bg-[linear-gradient(to_top,var(--color-green)_var(--lv,0%),transparent_var(--lv,0%))]" /></i>)}
     </div>
   );
 }
@@ -583,9 +629,9 @@ function CompactStrip({ c }: { c: Col | null }) {
   const { id, db, pan, name } = useStrip(c);
   const returns = model.returns();
   return (
-    <div data-strip={c ? id : undefined} className="h-full flex-none flex gap-1 p-1 bg-head rounded-[1px] overflow-hidden" style={{ width: c ? COL : MAIN }}>
+    <div data-strip={c ? id : undefined} className="h-full flex-none flex gap-1 p-1 bg-panel rounded-1 overflow-hidden" style={{ width: c ? COL : MAIN }}>
       <div className="flex-1 min-w-0 grid grid-cols-2 auto-rows-[22px] gap-1 content-start">
-        {c ? <><Activator c={c} /><SoloButton c={c} /></> : <span className="col-span-2 h-[22px] flex items-center px-1 text-[12px] font-medium">Main</span>}
+        {c ? <><Activator c={c} /><SoloButton c={c} /></> : <span className="col-span-2 h-ctl-sm flex items-center px-1 text-sm font-medium">Main</span>}
         <VolumeBox id={id} db={db} name={name} />
         {pan !== null ? <PanBox id={id} pan={pan} name={name} /> : <span />}
         {c?.kind === "audio" && <div className="col-span-2"><TrackIO t={c.t} /></div>}
@@ -606,7 +652,7 @@ function LiveStrip({ c }: { c: Col | null }) {
   const returns = model.returns();
   const sends = c?.kind === "audio" ? returns : [];
   return (
-    <div data-strip={c ? id : undefined} className="h-full flex-none flex flex-col gap-1.5 px-1.5 pt-1.5 pb-2 bg-head rounded-[1px] overflow-hidden"
+    <div data-strip={c ? id : undefined} className="h-full flex-none flex flex-col gap-1.5 px-1.5 pt-1.5 pb-2 bg-panel rounded-1 overflow-hidden"
       style={{ width: c ? COL : MAIN }}>
       {/* Every strip keeps the I/O's and the sends' room, so the faders line up. */}
       <div className="flex-none flex items-start gap-1" style={{ height: IO_H }}>
@@ -623,7 +669,7 @@ function LiveStrip({ c }: { c: Col | null }) {
           <VolumeBox id={id} db={db} name={name} />
           <span className="flex-1" />
           {pan !== null && <PanKnob id={id} pan={pan} name={name} />}
-          {c ? <><Activator c={c} /><SoloButton c={c} /></> : <span className="h-[22px] flex items-center justify-center text-[12px] font-medium">Main</span>}
+          {c ? <><Activator c={c} /><SoloButton c={c} /></> : <span className="h-ctl-sm flex items-center justify-center text-sm font-medium">Main</span>}
           {RECORDING && c?.kind === "audio" && <ArmButton c={c} />}
         </div>
         <LiveFader id={id} db={db} name={name} />
@@ -636,7 +682,7 @@ function ArmButton({ c }: { c: Col }) {
   const { st, act } = useApp();
   return (
     <ToggleButton isSelected={st.armed === c.id} aria-label={`Arm ${c.name}`} onChange={() => act.arm(c.id)}
-      className="h-[18px] rounded-[1px] border-0 bg-seg grid place-items-center data-selected:bg-red">
+      className="h-ctl-xs rounded-1 border-0 bg-seg grid place-items-center data-selected:bg-red">
       <i className="size-2 rounded-full bg-text" />
     </ToggleButton>
   );
@@ -647,7 +693,7 @@ function PeakBox({ id }: { id: string }) {
   const { session } = useApp();
   return (
     <button type="button" data-peak={id} aria-label="Peak level: click to reset" onClick={(e) => { session.resetPeak(id); e.currentTarget.textContent = "−∞"; }}
-      className="lbl h-[18px] rounded-[9px] border-0 bg-lane text-text text-[10px] font-medium tabular-nums p-0">−∞</button>
+      className="lbl h-ctl-xs rounded-1 border-0 bg-lane text-text text-micro font-medium tabular-nums p-0">−∞</button>
   );
 }
 
@@ -667,14 +713,14 @@ function LiveFader({ id, db: held, name }: { id: string; db: number; name: strin
         value={dbToPos(db)} isDisabled={!canEdit()}
         onChange={(p) => act.volume(id, posToDb(p), false)} onChangeEnd={(p) => act.volume(id, posToDb(p), true)}>
         <SliderTrack ref={wheel} data-midi={`vol:${id}`} className="relative h-full w-[26px] touch-none" onPointerDownCapture={drag} onDoubleClick={() => { if (canEdit()) act.volume(id, 0, true); }}>
-          <Meter id={id} className="absolute right-0 inset-y-0 w-[12px] p-[2px] bg-[#111] shadow-[inset_0_0_0_1px_#000]" />
+          <Meter id={id} className="absolute right-0 inset-y-0 w-[12px] p-[2px] bg-well shadow-[inset_0_0_0_1px_var(--color-line)]" />
           {/* React Aria centres the thumb on its left edge, so left-1/2 keeps it inside the track. */}
-          <SliderThumb className="left-1/2 w-[24px] h-3 outline-none data-focus-visible:outline-2 data-focus-visible:outline-accent/60">
+          <SliderThumb className="left-1/2 w-[24px] h-3 ">
             <svg viewBox="0 0 24 12" className="block w-[24px] h-3" aria-hidden="true"><path d="M0 0.5 L9 6 L0 11.5Z" fill="var(--color-text)" /><path d="M9 6H24" stroke="var(--color-text)" strokeWidth="1" /></svg>
           </SliderThumb>
         </SliderTrack>
       </Slider>
-      <div className="relative flex-1 min-w-0 text-[10px] text-text2 tabular-nums" aria-hidden="true">
+      <div className="relative flex-1 min-w-0 text-micro text-text2 tabular-nums" aria-hidden="true">
         {MARKS.map((m) => (
           <span key={m} className="absolute left-0 -translate-y-1/2 flex items-center gap-1 leading-none" style={{ top: `${(1 - dbToPos(m)) * 100}%` }}>
             <i className="w-1 h-px bg-sel" />{Math.abs(m)}
@@ -685,16 +731,11 @@ function LiveFader({ id, db: held, name }: { id: string; db: number; name: strin
   );
 }
 
-const A0 = -135, SWEEP = 270;
 /** An arc knob as in Live: drag up or down (Shift for fine), double-click resets, arrows step. */
 function ArcKnob({ label, value, bipolar, size = 26, disabled, attrs, onChange, onReset }: {
   label: string; value: number; bipolar?: boolean; size?: number; disabled?: boolean; attrs?: Record<string, string>;
   onChange: (v: number, commit: boolean) => void; onReset: () => void;
 }) {
-  const r = size / 2 - 2.5, c = size / 2;
-  const pt = (deg: number) => { const a = (deg - 90) * (Math.PI / 180); return `${(c + r * Math.cos(a)).toFixed(2)} ${(c + r * Math.sin(a)).toFixed(2)}`; };
-  const arc = (from: number, to: number) => `M ${pt(from)} A ${r} ${r} 0 ${Math.abs(to - from) > 180 ? 1 : 0} ${to > from ? 1 : 0} ${pt(to)}`;
-  const at = A0 + value * SWEEP, zero = bipolar ? 0 : A0;
   const wheel = useWheel<HTMLSpanElement>(value, (v, n, f) => Math.max(0, Math.min(1, v + n * (f ? 0.005 : 0.02))), onChange, disabled);
   return (
     <span ref={wheel} {...attrs} role="slider" tabIndex={0} aria-label={label} aria-valuemin={0} aria-valuemax={1} aria-valuenow={value} aria-disabled={disabled}
@@ -721,11 +762,8 @@ function ArcKnob({ label, value, bipolar, size = 26, disabled, attrs, onChange, 
         e.preventDefault(); e.stopPropagation();
         onChange(Math.max(0, Math.min(1, value + d * (e.shiftKey ? 0.01 : 0.05))), true);
       }}>
-      <svg viewBox={`0 0 ${size} ${size}`} width={size} height={size} aria-hidden="true">
-        <path d={arc(A0, A0 + SWEEP)} fill="none" stroke="#111" strokeWidth="2.5" strokeLinecap="round" />
-        {Math.abs(at - zero) > 0.5 && <path d={arc(Math.min(zero, at), Math.max(zero, at))} fill="none" stroke="var(--color-text2)" strokeWidth="2.5" />}
-        <line x1={c} y1={c} x2={pt(at).split(" ")[0]} y2={pt(at).split(" ")[1]} stroke="var(--color-text)" strokeWidth="2" strokeLinecap="round" />
-      </svg>
+      {/* The plug-in knobs' drawing (Knob.tsx, Leo 2026-10-28: "use same knobs"). */}
+      <KnobFace v={value} zero={bipolar ? 0.5 : 0} size={size} disabled={disabled} />
     </span>
   );
 }
@@ -736,7 +774,7 @@ function PanKnob({ id, pan, name }: { id: string; pan: number; name: string }) {
     <span className="flex flex-col items-center gap-0.5">
       <ArcKnob label={`Pan ${name}`} value={(pan + 1) / 2} bipolar disabled={!canEdit()} attrs={{ "data-midi": `pan:${id}` }}
         onChange={(v, commit) => act.pan(id, Math.round((v * 2 - 1) * 100) / 100, commit)} onReset={() => act.pan(id, 0, true)} />
-      <span className="text-[10px] text-text2 tabular-nums leading-none">{fmtPan(pan)}</span>
+      <span className="text-micro text-text2 tabular-nums leading-none">{fmtPan(pan)}</span>
     </span>
   );
 }
@@ -758,7 +796,7 @@ function SendKnob({ t, ret, letter }: { t: Track; ret: Track; letter: string }) 
       <ToggleButton data-send-pre={key} isSelected={pre} isDisabled={!canEdit()} aria-label={`Send ${letter} pre-fader`}
         data-info={`Send ${letter} is ${pre ? "pre-fader: it doesn't follow the volume" : "post-fader: it follows the volume"}. Click to switch.`}
         onChange={(on) => act.sendPre(t.id, ret.id, on)}
-        className="h-3 min-w-3 px-0.5 -mt-0.5 rounded-[1px] border-0 p-0 bg-transparent text-[10px] leading-3 text-text2 data-selected:bg-accent data-selected:text-white disabled:opacity-60">
+        className="h-3 min-w-3 px-0.5 -mt-0.5 rounded-1 border-0 p-0 bg-transparent text-micro leading-3 text-text2 data-selected:bg-accent data-selected:text-white disabled:opacity-60">
         {letter}
       </ToggleButton>
     </span>

@@ -453,6 +453,7 @@ public:
         ScanSpec spec{"VST3", dataDir_ / "vst3-cache.json", "bundles", vst3ModuleInfo, retry_.exchange(false)};
         auto scan = scanInHelpers(spec, modulePaths(), cancel);
         skipped_ = fileNames(scan.skipped);
+        hung_ = fileNames(scan.hung);
         const json& bundles = scan.entries;
         std::vector<PluginDesc> out;
         std::map<std::string, std::string> paths;
@@ -494,6 +495,7 @@ public:
     }
 
     std::vector<std::string> skipped() const override { return skipped_; }
+    std::vector<std::string> hung() const override { return hung_; }
     void retrySkipped() override { retry_ = true; }
 
 private:
@@ -521,7 +523,7 @@ private:
     std::vector<std::string> extraDirs_;
     std::mutex pathsMutex_;                                 // list() runs on the scan thread
     std::map<std::string, std::string> paths_;              // plug-in id -> bundle
-    std::vector<std::string> skipped_;                      // scan thread
+    std::vector<std::string> skipped_, hung_;               // scan thread
     std::atomic<bool> retry_{false};
     std::map<std::string, VST3::Hosting::Module::Ptr> modules_;  // stay loaded once used
 };

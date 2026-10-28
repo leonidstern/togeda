@@ -1,8 +1,8 @@
-// Range selection end to end (Pro Tools' Selector, Smart Tool halves): the
-// top half of a clip or empty space selects time on the tracks it covers;
+// Range selection end to end (Pro Tools' Selector): a clip below its name bar,
+// or empty space, selects time on the tracks it covers (as in Live);
 // Delete, Cut/Copy/Paste, Duplicate, Split (Separate) and Heal work on it;
-// the bottom half still moves clips; Option+arrows go to the next hit;
-// Cmd+F crossfades where clips meet.
+// the name bar moves clips; Option+arrows go to the next hit;
+// F crossfades where clips meet.
 // Usage: RELAY_BIN=services/target/debug/relay \
 //        node web/scripts/range-e2e.mjs http://localhost:4173/ [screenshot dir]
 
@@ -64,10 +64,10 @@ const bass0 = await spans(ids.Bass), keys0 = await spans(ids.Keys);
 const S = 6 * bar, E = 7 * bar; // bar 7 to bar 8
 ok("Bass and Keys have audio in bar 7", covered(bass0, S, E) && covered(keys0, S, E), JSON.stringify({ bass0, keys0 }));
 
-// 1. The top half of a clip selects time across the tracks the drag covers.
-await drag(await at(ids.Bass, S + bar / 64, 0.2), await at(ids.Keys, E - bar / 64, 0.2));
+// 1. A clip below its name bar selects time across the tracks the drag covers.
+await drag(await at(ids.Bass, S + bar / 64, 0.35), await at(ids.Keys, E - bar / 64, 0.35));
 let r = await range();
-ok("dragging a clip's top half selects time, snapped, on the tracks covered", r && r.s === S && r.e === E && r.tracks.join() === [ids.Bass, ids.Keys].join(), JSON.stringify(r));
+ok("dragging a clip below its name bar selects time, snapped, on the tracks covered", r && r.s === S && r.e === E && r.tracks.join() === [ids.Bass, ids.Keys].join(), JSON.stringify(r));
 ok("the clips stay where they were", JSON.stringify(await spans(ids.Bass)) === JSON.stringify(bass0));
 if (SHOTS) { // the user guide's picture (docs/guide/images/range.png), zoomed in on it
   await page.evaluate(({ S, bar }) => { const { st } = __arrange; st.pxPerTick = 1000 / (8 * bar); st.scrollTick = S - 3 * bar; __arrange.act.invalidate(); }, { S, bar });
@@ -101,7 +101,7 @@ const healed = await spans(ids.Bass);
 ok("Heal joins pieces of one clip lying end to end", JSON.stringify(healed) === JSON.stringify(bass0), JSON.stringify(healed));
 
 // 4. Copy a range and paste it at the playhead on another track; Duplicate puts a copy right after it.
-await drag(await at(ids.Bass, S + bar / 64, 0.2), await at(ids.Bass, E - bar / 64, 0.2));
+await drag(await at(ids.Bass, S + bar / 64, 0.35), await at(ids.Bass, E - bar / 64, 0.35));
 await page.keyboard.press(`${mod}+c`);
 await page.evaluate(({ t, at }) => { __arrange.st.selectedTrack = t; __arrange.locate(at); }, { t: ids.Guitar, at: 12 * bar });
 await page.keyboard.press(`${mod}+v`);
@@ -109,25 +109,76 @@ const pasted = await page.evaluate((t) => __arrange.model.clips().filter((c) => 
   .map((c) => Math.round(__arrange.model.lengthTicks(c))), ids.Guitar);
 ok("Copy and Paste put just the range's audio at the playhead", pasted.length === 1 && Math.abs(pasted[0] - (E - S)) <= 1, JSON.stringify(pasted));
 await page.keyboard.press(`${mod}+z`);
-await drag(await at(ids.Bass, S + bar / 64, 0.2), await at(ids.Bass, E - bar / 64, 0.2));
+await drag(await at(ids.Bass, S + bar / 64, 0.35), await at(ids.Bass, E - bar / 64, 0.35));
 await page.keyboard.press(`${mod}+d`);
 r = await range();
 const dup = await spans(ids.Bass);
 ok("Duplicate copies the range right after it and the range follows", r && r.s === E && r.e === E + (E - S) && dup.some(([a, b]) => a === E && b === 2 * E - S), JSON.stringify({ r, dup }));
 await page.keyboard.press(`${mod}+z`);
 
-// 5. A click in the top half moves the playhead; the bottom half still drags the clip.
+// 5. A click on the tracks leaves the playhead alone (Leo 2026-10-28); only the name bar drags the clip.
 await page.keyboard.press("Escape");
 ok("Esc clears the range", !(await range()));
-const p = await at(ids.Bass, S + bar / 2, 0.2);
+const head0 = await page.evaluate(() => __arrange.st.stopTick);
+const p = await at(ids.Bass, S + bar / 2, 0.35);
 await page.mouse.click(p.x, p.y);
 const head = await page.evaluate(() => __arrange.st.stopTick);
-ok("a click in a clip's top half moves the playhead there", Math.abs(head - (S + bar / 2)) <= bar / 16, `${head}`);
+ok("a click in a clip leaves the playhead where it was", head === head0, `${head0} → ${head}`);
 const first = bass0.find(([a, b]) => a <= S && b >= E);
+const before = await spans(ids.Bass);
 await drag(await at(ids.Bass, first[0] + bar / 4, 0.75), await at(ids.Bass, first[0] + bar / 4 + bar, 0.75));
-const moved = await spans(ids.Bass);
-ok("dragging a clip's bottom half moves it", moved.some(([a]) => a === first[0] + bar), JSON.stringify(moved));
-await page.keyboard.press(`${mod}+z`);
+const kept = await spans(ids.Bass);
+ok("dragging a clip's bottom half selects time and leaves the clip", JSON.stringify(kept) === JSON.stringify(before) && !!(await range()), JSON.stringify(kept));
+await page.keyboard.press("Escape");
+{
+  const title = async (tick) => { const q = await at(ids.Bass, tick, 0); return { x: q.x, y: q.y + 7 }; }; // in the 15 px name bar
+  await drag(await title(first[0] + bar / 4), await title(first[0] + bar / 4 + bar));
+  const byName = await spans(ids.Bass);
+  ok("dragging a clip by its name bar moves it", byName.some(([a]) => a === first[0] + bar) && !(await range()), JSON.stringify(byName));
+  await page.keyboard.press(`${mod}+z`);
+}
+
+// 5b. The play strip draws a new loop only after a short hold, so a slip while clicking isn't a loop (Leo 2026-10-28).
+{
+  const strip = async (tick) => { const q = await at(ids.Bass, tick, 0); return { x: q.x, y: (await page.evaluate(() => document.querySelector("#canvas").getBoundingClientRect().top + __arrange.rulerH)) - 4 }; };
+  const loop0 = await page.evaluate(() => JSON.stringify(__arrange.st.loop));
+  const a = await strip(S + 2 * bar), b = await strip(S + 3 * bar);
+  const putBack = () => page.evaluate((l) => { const o = JSON.parse(l); __arrange.act.setLoop(o.s, o.e); if (__arrange.st.loop.on !== o.on) __arrange.act.toggleLoop(); }, loop0);
+  // A drag takes over the 0.3 s hold on a slow CI runner, so the hold is made long for this one.
+  await page.evaluate(() => __arrange.loopHold(5000));
+  const t0 = Date.now();
+  await drag(a, b);
+  const quick = Date.now() - t0, loop1 = await page.evaluate(() => JSON.stringify(__arrange.st.loop));
+  await page.evaluate(() => __arrange.loopHold(300));
+  ok("a quick drag in the play strip doesn't draw a loop", loop1 === loop0 && quick < 5000, `${quick} ms, ${loop1}`);
+  await putBack();
+  await page.click("#stop");
+  await page.mouse.move(a.x, a.y);
+  await page.mouse.down();
+  await sleep(400);
+  await page.mouse.move(b.x, b.y, { steps: 4 });
+  await page.mouse.up();
+  const L = await page.evaluate(() => __arrange.st.loop);
+  ok("press, hold, then drag draws the loop", L.on && L.s === S + 2 * bar && L.e === S + 3 * bar, JSON.stringify(L));
+  await putBack();
+}
+
+// 5a. Clip View, as Live's: dragging across the waveform selects time on the clip; only its bar numbers move the playhead.
+{
+  const p0 = await at(ids.Bass, first[0] + bar / 4, 0.6);
+  await page.mouse.click(p0.x, p0.y);
+  await page.waitForSelector("#clip-editor", { timeout: 5000 });
+  const ed = await page.locator("#clip-editor").boundingBox();
+  const head1 = await page.evaluate(() => __arrange.st.stopTick);
+  await drag({ x: ed.x + ed.width * 0.3, y: ed.y + ed.height * 0.6 }, { x: ed.x + ed.width * 0.6, y: ed.y + ed.height * 0.6 });
+  const r = await range();
+  ok("dragging in the Clip View selects time on the clip, not the playhead", r && r.tracks.join() === ids.Bass && r.s >= first[0] && r.e <= first[1] && r.e > r.s
+    && (await page.evaluate(() => __arrange.st.stopTick)) === head1 && !!(await page.$("#clip-editor")), JSON.stringify(r));
+  await page.mouse.click(ed.x + ed.width * 0.5, ed.y + 10);
+  ok("a click on the Clip View's bar numbers moves the playhead", (await page.evaluate(() => __arrange.st.stopTick)) !== head1);
+  await page.mouse.click(ed.x + ed.width * 0.5, ed.y + ed.height * 0.6);
+  ok("a click on the waveform clears the range", !(await range()));
+}
 
 // 6. Delete Time and Insert Silence work on the whole song: every track, automation and sections after the range move.
 {
@@ -175,7 +226,7 @@ ok("Shift+Option+→ selects from there to the hit after it", r && r.s === hit &
 await page.keyboard.press("Alt+ArrowLeft");
 ok("Option+← goes back", (await page.evaluate(() => __arrange.st.stopTick)) < hit + 1);
 
-// 8. Cmd+F crossfades where selected clips meet: 10 ms up to the edit, both clips heard across it.
+// 8. F crossfades where selected clips meet: 10 ms up to the edit, both clips heard across it.
 {
   await page.keyboard.press("Escape");
   // The edit goes 20 ms after a note starts, so there is sound on both sides of it.
@@ -211,9 +262,9 @@ ok("Option+← goes back", (await page.evaluate(() => __arrange.st.stopTick)) < 
   await page.evaluate(({ one, t }) => { const c = __arrange.model.clips().find((x) => x.span.t === t && x.span.s === one && !x.lane); __arrange.st.selection = [c.id]; }, { one: one[0], t: ids.Bass });
   await page.keyboard.press(`${mod}+e`);
   await page.keyboard.press(`${mod}+a`);
-  await page.keyboard.press(`${mod}+f`);
+  await page.keyboard.press("f");
   const mine = await xfades(`Math.abs(x.e - ${T}) <= 1`);
-  ok("Cmd+F crossfades the edit: 10 ms, ending at it", mine && Math.abs(T - mine.s - ms10) <= 1, JSON.stringify({ T, ms10, mine }));
+  ok("F crossfades the edit: 10 ms, ending at it", mine && Math.abs(T - mine.s - ms10) <= 1, JSON.stringify({ T, ms10, mine }));
   const crossed = await rms(T - ms10, T);
   ok("across it both clips play at the same level (a cut in one recording: equal gain)", Math.abs(crossed - whole) < 1, `${whole.toFixed(1)} dB before, ${crossed.toFixed(1)} dB crossfaded`);
   if (SHOTS) {
@@ -226,7 +277,7 @@ ok("Option+← goes back", (await page.evaluate(() => __arrange.st.stopTick)) < 
   }
   // With a range across the edit, the crossfade spans the range.
   await page.evaluate(({ T, d, t }) => { __arrange.st.range = { s: T - d, e: T + d, tracks: t }; __arrange.st.selection = []; }, { T, d: bar / 32, t: [ids.Bass] });
-  await page.keyboard.press(`${mod}+f`);
+  await page.keyboard.press("f");
   const wide = await xfades(`Math.abs(x.s - ${T - bar / 32}) <= 1`);
   ok("with a range, the crossfade covers it", wide && Math.abs(wide.e - (T + bar / 32)) <= 1, JSON.stringify(wide));
   await page.evaluate(() => __arrange.command("remove-crossfade"));
@@ -240,7 +291,7 @@ ok("Option+← goes back", (await page.evaluate(() => __arrange.st.stopTick)) < 
   }, { T, t: ids.Bass });
   await sleep(300);
   const plain = await rms(T - ms10, T);
-  await page.keyboard.press(`${mod}+f`);
+  await page.keyboard.press("f");
   const eqp = await xfades(`Math.abs(x.e - ${T}) <= 1 && !x.lin`);
   const mixed = await rms(T - ms10, T);
   ok("between different audio the crossfade is equal power, the clip after it heard before the edit",

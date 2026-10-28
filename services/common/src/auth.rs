@@ -22,6 +22,35 @@ pub enum Auth {
     Jwt(Jwks),
 }
 
+/// Why `identify` failed: the caller's token (sign in again), or our side
+/// (the database or the JWKS fetch), which a retry can get past. Mixing the
+/// two showed a signed-in user "Sign in" during a database blip (Leo's Mac
+/// test, 2026-10-28 17:50).
+#[derive(Debug)]
+pub enum AuthError {
+    Token(String),
+    Internal(String),
+}
+
+impl std::fmt::Display for AuthError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            AuthError::Token(e) => write!(f, "{e}"),
+            AuthError::Internal(e) => write!(f, "internal: {e}"),
+        }
+    }
+}
+
+impl From<AuthError> for String {
+    fn from(e: AuthError) -> String {
+        e.to_string()
+    }
+}
+
+fn internal(e: impl std::fmt::Display) -> AuthError {
+    AuthError::Internal(e.to_string())
+}
+
 pub struct Jwks {
     url: String,
     issuer: String,
@@ -129,7 +158,7 @@ impl Auth {
         db: &PgPool,
         dev_user: Option<&str>,
         token: &str,
-    ) -> Result<String, String> {
+    ) -> Result<String, AuthError> {
         match self {
             Auth::Dev => {
                 let name = dev_user.unwrap_or_default();
@@ -139,7 +168,9 @@ impl Auth {
                         .bytes()
                         .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
                 {
-                    return Err("dev_user must be 1-32 of a-z, 0-9, -".into());
+                    return Err(AuthError::Token(
+                        "dev_user must be 1-32 of a-z, 0-9, -".into(),
+                    ));
                 }
                 // Same uuid as db/seeds/dev.sql: md5('dev:' || name).
                 let id: String = sqlx::query_scalar(
@@ -151,10 +182,10 @@ impl Auth {
                 .bind(name)
                 .fetch_one(db)
                 .await
-                .map_err(|e| e.to_string())?;
+                .map_err(internal)?;
                 accept_invites(db, &id, &format!("{name}@dev.local"))
                     .await
-                    .map_err(|e| e.to_string())?;
+                    .map_err(internal)?;
                 Ok(id)
             }
             Auth::Jwt(jwks) => {
@@ -177,10 +208,8 @@ impl Auth {
                 .bind(name)
                 .fetch_one(db)
                 .await
-                .map_err(|e| e.to_string())?;
-                accept_invites(db, &id, &email)
-                    .await
-                    .map_err(|e| e.to_string())?;
+                .map_err(internal)?;
+                accept_invites(db, &id, &email).await.map_err(internal)?;
                 Ok(id)
             }
         }
@@ -193,7 +222,7 @@ impl Auth {
         db: &PgPool,
         dev_user: Option<&str>,
         token: &str,
-    ) -> Result<Option<String>, String> {
+    ) -> Result<Option<String>, AuthError> {
         if token.is_empty() && dev_user.unwrap_or_default().is_empty() {
             return Ok(None);
         }
@@ -334,14 +363,20 @@ async fn accept_invites(db: &PgPool, user: &str, email: &str) -> Result<(), sqlx
 }
 
 impl Jwks {
-    async fn verify(&self, token: &str) -> Result<Claims, String> {
-        let header = decode_header(token).map_err(|e| format!("bad token: {e}"))?;
-        let kid = header.kid.clone().ok_or("token has no kid")?;
+    async fn verify(&self, token: &str) -> Result<Claims, AuthError> {
+        let bad = |e: String| AuthError::Token(e);
+        let header = decode_header(token).map_err(|e| bad(format!("bad token: {e}")))?;
+        let kid = header
+            .kid
+            .clone()
+            .ok_or_else(|| bad("token has no kid".into()))?;
         let key = match self.find(&kid).await {
             Some(k) => k,
             None => {
-                self.refresh().await?;
-                self.find(&kid).await.ok_or("unknown signing key")?
+                self.refresh().await.map_err(AuthError::Internal)?;
+                self.find(&kid)
+                    .await
+                    .ok_or_else(|| bad("unknown signing key".into()))?
             }
         };
         let mut v = Validation::new(header.alg);
@@ -349,7 +384,7 @@ impl Jwks {
         v.set_issuer(&[&self.issuer]);
         decode::<Claims>(token, &key, &v)
             .map(|d| d.claims)
-            .map_err(|e| format!("bad token: {e}"))
+            .map_err(|e| bad(format!("bad token: {e}")))
     }
 
     async fn find(&self, kid: &str) -> Option<DecodingKey> {

@@ -19,7 +19,7 @@
 | `docs/guide/` | The user guide, published at https://togeda.app/docs by `docs/site/build.mjs` | Markdown |
 
 
-Specs live outside the repo (`browser-daw/specs` in the project files);
+Specs live in [docs/specs](../specs/README.md);
 requirement IDs such as CD-54 or ENG-87 in code comments point there.
 
 ## Collaboration

@@ -5,6 +5,7 @@
 // and "Session info.txt". "Mix for mastering" is one WAV. No limiter, no
 // normalising, no dither. The engine renders and encodes (engine/src/export.cpp);
 // this file names, packs and downloads the files; ./ui/ExportDialog.tsx runs the dialog.
+// "Video" is the picture with the mix, for the editor (./movwrite.ts).
 
 import { dbToGain, type Engine } from "./engine";
 import { RATE, type Media } from "./media";
@@ -13,10 +14,12 @@ import { crc32, zip } from "./zipwrite";
 import { M4A_KBPS, wavToM4a } from "./m4a";
 import { chains, PRINT_CHUNK, printChains, ringOut, withExportEngine, type PrintFeed } from "./prints";
 import type { BridgeClient } from "./bridge/client";
+import { writeMov, type MovSource } from "./movwrite";
+import type { Rate } from "./timecode";
 
 export { crc32, zip };
 
-export type ExportKind = "stems" | "mix" | "project";
+export type ExportKind = "stems" | "mix" | "video" | "project";
 export type StemMode = "mixing" | "heard";
 export type Format = "int24" | "int16" | "float32";
 /** The files' sample rate: the engine's 48 kHz, or 44.1 kHz resampled (engine Resampler). */
@@ -45,6 +48,13 @@ export type ExportOptions = {
   tail?: TailMode;
   /** Range "bars": ticks [start, end). */
   bars?: [number, number];
+  /** Video: engine frames [start, end) of the picture, from its first frame to its last (or of the stretch To Share makes). */
+  span?: [number, number];
+  /** Video: the picture copied for the editor (.mov), or made smaller to share (.mp4, ./mp4share.ts). Left out: for the editor. */
+  videoFor?: "editor" | "share";
+  /** To Share: at most this many lines (never more than the picture has), and the timecode drawn on it. */
+  lines?: 1080 | 720;
+  burnIn?: boolean;
   /** The file name typed in the dialog (the extension is added); empty: the automatic one. */
   name?: string;
   notes: string;
@@ -66,7 +76,51 @@ export type ExportContext = {
   selectedTracks?: string[];
   /** Adds a rendered mix to Project Audio for everyone; missing for viewers. */
   addToProject?: (file: File) => Promise<void>;
+  /** The picture, when the project has one: for Export Video. */
+  picture?: ExportPicture;
 };
+
+export type ExportPicture = {
+  /** The cut's file name, where it plays (song seconds) and how long it is, as the project has them. */
+  name: string; at: number; dur: number;
+  /** "01:00:00:00" and "23.976 fps", "1920×1080". */
+  tc: string; endTc: string; rate: string; size: string;
+  /** The linked original on this computer; null with only the shared copy, or nothing linked. */
+  file: File | null;
+  /** What To Share reads: the original, or the shared copy when that's what's linked here; and which it is. */
+  shareFile: File | null; shareFrom: "original" | "copy" | null;
+  /** The frame rate and the first frame's timecode (a frame count at that rate), for the burn-in and frame snapping. */
+  r: Rate; tcFrames: number;
+  /** "the shared 720p copy", "nothing": what plays here when there's no original. */
+  instead: string;
+};
+
+/** Video: the picture's first to last frame, in engine frames. `dur` is the picture track's own length when read. */
+export function pictureSpan(p: ExportPicture, dur = p.dur): [number, number] {
+  const s = Math.round(p.at * RATE);
+  return [s, s + Math.round(dur * RATE)];
+}
+
+/**
+ * To Share: the picture's frames [first, first + count) the export covers,
+ * counted from its first frame: all of them, or the loop or selection where
+ * it overlaps the picture, inside whole frames. Null: no overlap.
+ */
+export function shareFrames(ctx: ExportContext, o: { range: ExportRange; bars?: [number, number] }, dur: number): { first: number; count: number } | null {
+  const p = ctx.picture;
+  if (!p) return null;
+  const all = Math.max(0, Math.round(dur * p.r.fps));
+  const r = o.range === "loop" || o.range === "selection" ? rangeTicks(ctx, o) : null;
+  if (!r) return all ? { first: 0, count: all } : null;
+  // A frame counts when the range covers all of it (a thousandth of a frame of slack for sample rounding).
+  const at = (tick: number) => (ctx.model.ticksToFrames(tick) / RATE - p.at) * p.r.fps;
+  const first = Math.max(0, Math.ceil(at(r[0]) - 1e-3)), end = Math.min(all, Math.floor(at(r[1]) + 1e-3));
+  return end > first ? { first, count: end - first } : null;
+}
+/** The engine frames of picture frames [first, first + count). */
+export function frameSpan(p: ExportPicture, first: number, count: number): [number, number] {
+  return [Math.round((p.at + first / p.r.fps) * RATE), Math.round((p.at + (first + count) / p.r.fps) * RATE)];
+}
 
 /** The ticks an export covers; null: the whole song from bar 1. */
 export function rangeTicks(ctx: ExportContext, o: { range: ExportRange; bars?: [number, number] }): [number, number] | null {
@@ -102,38 +156,55 @@ const CHUNK = PRINT_CHUNK; // frames per render call
 // Each WAV is written to the origin's private files (OPFS) as it renders,
 // so a stems export doesn't hold its hundreds of MB in memory; the ZIP is a
 // Blob made of those files. Without OPFS writers (older Safari) it stays in
-// memory as before. A finished export's files are removed at the next export,
-// once the browser has had time to copy the download, or (the tab closed
-// first) when Togeda next opens. A Web Lock marks files a tab still uses, so
-// opening Togeda in another tab doesn't remove them mid-export.
+// memory as before. Each export gets a folder of its own, so two tabs
+// exporting at once don't remove each other's files (test 2026-10-28). A
+// finished export's folder is removed once the browser has had time to copy
+// the download and the Export window is closed, at the next export in this
+// tab, or (the tab closed first) when Togeda next opens. A shared Web Lock
+// marks folders an open tab still uses, so opening Togeda elsewhere doesn't
+// remove them mid-export.
 type Sink = { write(b: Uint8Array): Promise<void>; done(): Promise<Blob> };
 const EXPORT_DIR = "export", EXPORT_LOCK = "togeda-export-files";
 let cleanup: number | null = null;
 let unlock: (() => void) | null = null;
+let current: string | null = null; // this tab's export folder
+let currentDir: FileSystemDirectoryHandle | null = null;
 const holdFiles = () => {
   if (unlock || !navigator.locks) return;
-  void navigator.locks.request(EXPORT_LOCK, () => new Promise<void>((done) => { unlock = done; })).catch(() => {});
+  void navigator.locks.request(EXPORT_LOCK, { mode: "shared" }, () => new Promise<void>((done) => { unlock = done; })).catch(() => {});
 };
-const removeFiles = () => navigator.storage.getDirectory().then((root) => root.removeEntry(EXPORT_DIR, { recursive: true })).catch(() => {});
-/** At startup: an earlier tab's export files, if no open tab still uses them. */
+const removeFolder = (name: string) => navigator.storage.getDirectory()
+  .then((root) => root.getDirectoryHandle(EXPORT_DIR))
+  .then((d) => d.removeEntry(name, { recursive: true })).catch(() => {});
+/** At startup: export files of tabs that are gone, if no open tab still uses any. */
 export function sweepExportFiles() {
   try {
-    void navigator.locks?.request(EXPORT_LOCK, { ifAvailable: true }, async (lock) => { if (lock) await removeFiles(); }).catch(() => {});
+    void navigator.locks?.request(EXPORT_LOCK, { ifAvailable: true }, async (lock) => {
+      if (lock) await navigator.storage.getDirectory().then((root) => root.removeEntry(EXPORT_DIR, { recursive: true })).catch(() => {});
+    }).catch(() => {});
   } catch { /* no OPFS or locks: nothing was written */ }
 }
 async function exportDir(): Promise<FileSystemDirectoryHandle | null> {
   try {
     holdFiles();
+    currentDir = null;
     const root = await navigator.storage.getDirectory();
     if (cleanup !== null) { clearTimeout(cleanup); cleanup = null; }
-    await root.removeEntry(EXPORT_DIR, { recursive: true }).catch(() => {});
-    const dir = await root.getDirectoryHandle(EXPORT_DIR, { create: true });
+    if (current) await removeFolder(current); // this tab's last export
+    current = crypto.randomUUID();
+    const all = await root.getDirectoryHandle(EXPORT_DIR, { create: true });
+    const dir = await all.getDirectoryHandle(current, { create: true });
     const probe = await dir.getFileHandle(".probe", { create: true });
     if (!("createWritable" in probe)) return null;
-    return dir;
+    return currentDir = dir;
   } catch {
     return null;
   }
+}
+/** A new file in the folder of the export just rendered, or null to keep it in memory. */
+export async function exportFile(name: string): Promise<FileSystemFileHandle | null> {
+  if (!current || !currentDir) return null;
+  try { return await currentDir.getFileHandle(name, { create: true }); } catch { return null; }
 }
 /** The disk refused a write: a private window's small quota, or a full disk. */
 class DiskFull extends Error {}
@@ -153,9 +224,12 @@ async function sink(dir: FileSystemDirectoryHandle | null, name: string, type: s
  */
 export function releaseExport(bytes = 0) {
   if (cleanup !== null) clearTimeout(cleanup);
+  const name = current;
   cleanup = window.setTimeout(() => {
     cleanup = null;
-    void removeFiles().then(() => { unlock?.(); unlock = null; });
+    if (!name || name !== current) return; // a newer export took over
+    current = null;
+    void removeFolder(name).then(() => { unlock?.(); unlock = null; });
   }, Math.max(60_000, bytes / 20_000));
 }
 
@@ -201,15 +275,17 @@ const bpmTag = (bpm: number) => `${Number(bpm.toFixed(2))}bpm`;
 const kHz = (rate: number) => (rate % 1000 ? (rate / 1000).toFixed(1) : String(rate / 1000));
 const formatTag = (f: Format, rate: number) => `${kHz(rate)}k${f === "int24" ? "24" : f === "int16" ? "16" : "32f"}`;
 
-type NameOpts = Pick<ExportOptions, "kind" | "format" | "range" | "bars" | "rate"> & { name?: string };
+type NameOpts = Pick<ExportOptions, "kind" | "format" | "range" | "bars" | "rate" | "videoFor"> & { name?: string };
+const videoExt = (o: NameOpts) => (o.videoFor === "share" ? ".mp4" : ".mov");
 export function exportFileName(ctx: ExportContext, o: NameOpts): string {
   const { kind, format } = o;
   const parts = [safeName(ctx.project, "Project")];
   if (ctx.version) parts.push(safeName(ctx.version.name, "Version"));
-  const r = kind !== "project" && rangeTicks(ctx, o);
+  const r = kind !== "project" && (kind !== "video" || o.videoFor === "share") && rangeTicks(ctx, o);
   if (r) parts.push(rangeLabel(ctx.model, r).replace("–", "-"));
   if (kind === "stems") return [...parts, bpmTag(ctx.model.bpm()), formatTag(format, o.rate ?? RATE), "stems"].join(" - ") + ".zip";
   if (kind === "project") return parts.join(" - ") + ".dawproject";
+  if (kind === "video") return [...parts, safeName((ctx.picture?.name ?? "Picture").replace(/\.[^.]+$/, ""), "Picture")].join(" - ") + videoExt(o);
   return [...parts, "mix"].join(" - ") + ".wav";
 }
 /** The M4A copy's name: the mix's, with .m4a. */
@@ -217,7 +293,7 @@ export const m4aName = (ctx: ExportContext, o: NameOpts) =>
   (o.kind === "stems" ? "00 Reference Mix.wav" : outName(ctx, { ...o, kind: "mix" })).replace(/\.wav$/i, ".m4a");
 /** The name the download gets: the typed one with its extension, or the automatic one. */
 export function outName(ctx: ExportContext, o: NameOpts): string {
-  const ext = o.kind === "stems" ? ".zip" : o.kind === "project" ? ".dawproject" : ".wav";
+  const ext = o.kind === "stems" ? ".zip" : o.kind === "project" ? ".dawproject" : o.kind === "video" ? videoExt(o) : ".wav";
   const typed = safeName((o.name ?? "").replace(new RegExp(`\\${ext}$`, "i"), ""), "");
   return typed ? typed + ext : exportFileName(ctx, o);
 }
@@ -250,7 +326,7 @@ export function render(ctx: ExportContext, opts: ExportOptions,
 
 async function renderFiles(ctx: ExportContext, opts: ExportOptions,
   progress: (done: number) => void, signal: AbortSignal): Promise<RenderResult> {
-  const range = rangeTicks(ctx, opts);
+  const range = opts.kind === "video" ? null : rangeTicks(ctx, opts);
   const printing = opts.plugins === "printed" && chains(ctx.model).length > 0;
   // A range's tail rings out the printed plug-ins over silence, not over the bars after it.
   const until = range && printing && opts.tail !== "none" ? ctx.model.ticksToFrames(range[1]) : undefined;
@@ -262,8 +338,10 @@ async function renderFiles(ctx: ExportContext, opts: ExportOptions,
     m = ctx.engine.prepareExport(ctx.model, ctx.media, until);
   }
   if (!m) throw new Error("Audio isn't ready yet. Try again in a moment.");
-  const start = range ? ctx.model.ticksToFrames(range[0]) : 0;
-  const end = range ? ctx.model.ticksToFrames(range[1]) : m._daw_export_length();
+  const video = opts.kind === "video";
+  if (video && !opts.span) throw new Error("The picture's length isn't known yet. Try again in a moment.");
+  const start = video ? opts.span![0] : range ? ctx.model.ticksToFrames(range[0]) : 0;
+  const end = video ? opts.span![1] : range ? ctx.model.ticksToFrames(range[1]) : m._daw_export_length();
   if (end <= start) throw new Error("There is no audio to export.");
 
   // Plug-ins first: every chain through Togeda Bridge, then the passes play the prints.
@@ -272,12 +350,13 @@ async function renderFiles(ctx: ExportContext, opts: ExportOptions,
   let tail = 0;
   if (printing) {
     if (!ctx.bridge || ctx.bridge.state !== "ready") throw new Error("Connect Togeda Bridge to print the plug-ins, or choose Plug-ins: Left Out.");
-    const most = opts.tail === "silent" ? TAIL_MAX : opts.tail === "2s" ? 2 * RATE : 0;
+    // A video ends with the picture.
+    const most = video ? 0 : opts.tail === "silent" ? TAIL_MAX : opts.tail === "2s" ? 2 * RATE : 0;
     try {
       const p = await printChains({ model: ctx.model, bridge: ctx.bridge, engine: ctx.engine, m, start, end, tail: most, main: true,
         signal, progress: (d) => progress(d / 2) });
       feed = p.feed;
-      tail = opts.tail === "silent" ? ringOut(p.set, end) : most;
+      tail = !video && opts.tail === "silent" ? ringOut(p.set, end) : most;
     } catch (e) {
       m._daw_export_end();
       if (signal.aborted) throw new Error("cancelled");
@@ -367,7 +446,7 @@ async function renderFiles(ctx: ExportContext, opts: ExportOptions,
   }
   const mix = files.find((f) => f.key === "mix");
   let m4a: RenderResult["m4a"];
-  if (opts.m4a && mix) {
+  if (opts.m4a && mix && !video) {
     const data = await wavToM4a(mix.data, signal);
     m4a = { data, crc: crc32(new Uint8Array(await data.arrayBuffer())) };
   }
@@ -412,7 +491,7 @@ export function sessionInfo(ctx: ExportContext, opts: ExportOptions, files: Rend
   row("Bit depth", opts.format === "int24" ? "24-bit integer WAV, no dither"
     : opts.format === "int16" ? "16-bit integer WAV, triangular (TPDF) dither, no noise shaping" : "32-bit float WAV");
   row("Processing", `Togeda adds none: no limiter, no normalizing${opts.format === "int16" ? "; dither only for 16-bit" : ", no dither"}`);
-  row("Stem mode", opts.mode === "mixing" ? "For mixing (pre-fader, pre-pan, unity gain)" : "As heard (post-fader, post-pan, master fader, stereo)");
+  row("Stem mode", opts.mode === "mixing" ? "For mixing (pre-fader, pre-pan, unity gain)" : "As heard (post-fader, post-pan, Main fader, stereo)");
   row("Pan law", "balance (0 dB at center; the far side fades out; applies to as-heard stems and the mix)");
   const range = rangeTicks(ctx, opts);
   const what = { loop: "the loop", selection: "the selected clips", bars: "typed in", song: "" }[opts.range];
@@ -495,6 +574,12 @@ export function sessionInfo(ctx: ExportContext, opts: ExportOptions, files: Rend
   for (const g of missing) warn.push(`Missing audio, exported as silence: “${g.clip}” on ${g.track} at bar ${g.bar}.`);
   L.push(...(warn.length ? warn : ["None."]));
   return L.join("\r\n") + "\r\n";
+}
+
+/** Video: the picture copied from the linked file, with the rendered mix as its sound. */
+export async function packVideo(ctx: ExportContext, opts: ExportOptions, r: RenderResult, src: MovSource): Promise<{ name: string; blob: Blob }> {
+  const mix = r.files[0];
+  return { name: outName(ctx, opts), blob: await writeMov(src, mix.data, { rate: r.rate, ch: mix.channels, bits: opts.format === "int16" ? 16 : 24 }) };
 }
 
 /** The download: the mix WAV, or the stems ZIP. A mix's M4A copy is a second download (m4aName). */

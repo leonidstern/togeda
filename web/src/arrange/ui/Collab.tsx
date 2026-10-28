@@ -8,9 +8,9 @@ import { personColor } from "../../palette";
 import { ShareDialog } from "../../ShareDialog";
 import { useSignal } from "../../ui/store";
 import { Icon } from "../../ui/Icon";
-import { Avatar, Checkbox, cx, fieldClass, menuItem, menuPop, Push, pushClass, Select, Sheet, sheetBody, sheetH2, Tip, Tool } from "../../ui/kit";
+import { Avatar, Checkbox, cx, Faces, fieldClass, menuItem, menuPop, Push, pushClass, Select, Sheet, sheetBody, sheetH2, Tip, Tool } from "../../ui/kit";
 import { RULER_H } from "../canvas";
-import { LIKE, type Collab, type Reply, type Spot, type Thread } from "../collab";
+import { type Collab, type Reply, type Spot, type Thread } from "../collab";
 import { whenAt } from "../browser";
 import { keyLabel } from "../keys";
 import { commentKey } from "../keySet";
@@ -18,8 +18,8 @@ import { useApp } from "./ctx";
 import { RecordButton, TakeBar, useRecorder, VoiceNote } from "./VoiceNote";
 import { spoken } from "../voice";
 
-const small = "text-text2 text-[11px]";
-const linkBtn = "border-0 bg-transparent text-accent px-0.5 text-[11px]";
+const small = "text-text2 text-xs";
+const linkBtn = "border-0 bg-transparent text-accent px-0.5 text-xs";
 // Comment boxes grow with their text up to about eight lines (N8), so they
 // need no resize corner, and a scroll bar only past that (Leo 2026-10-27: a
 // one-line Reply box showed both). fieldClass's fixed h-ctl is left out.
@@ -39,7 +39,7 @@ export function CollabBanner() {
   if (!c || !b) return null;
   const signIn = <Push small primary data-signin onPress={() => c.setSignInOpen(true)}>Sign In</Push>;
   return (
-    <div id="collab-banner" className="flex-none flex items-center gap-2.5 px-3 py-1.5 bg-seg border-b border-line text-[12px]">
+    <div id="collab-banner" className="flex-none flex items-center gap-2.5 px-3 py-1.5 bg-seg border-b border-line text-sm">
       {b.kind === "preview" && <>
         <span>{b.text}</span><span className="flex-1" />
         {b.text && c.canRestore() && <Push small primary data-restore-preview onPress={() => { location.href = c.restorePreviewUrl(); }}>Restore This Version</Push>}
@@ -54,18 +54,26 @@ export function CollabBanner() {
         {!c.signed && signIn}
       </>}
       {b.kind === "signin" && <><span>Sign in to open this project.</span><span className="flex-1" />{signIn}</>}
+      {b.kind === "retry" && <span id="retry-banner">Can't reach Togeda, retrying. Your changes are kept in this browser.</span>}
+      {b.kind === "review" && <>
+        <span id="review-banner">{b.text}</span><span className="flex-1" />
+        {c.reviewer?.newer && <a className={cx(pushClass({ small: true, primary: true }), "no-underline inline-flex items-center")} href={`/r/${c.reviewer.newer.token}`}>Open v{c.reviewer.newer.n}</a>}
+      </>}
     </div>
   );
 }
 
 export function CollabSheets({ project }: { project: string }) {
-  const { ui, collab } = useApp();
+  const { ui, collab, model, act, picture } = useApp();
   useSignal(ui);
   const c = collab();
   if (!c) return null;
   return (
     <>
-      <ShareDialog project={project} isOpen={c.shareOpen} onOpenChange={c.setShareOpen} onChange={c.reloadInfo} initial={c.info} />
+      <ShareDialog project={project} isOpen={c.shareOpen} onOpenChange={c.setShareOpen} onChange={c.reloadInfo} initial={c.info}
+        review={c.canEditProject() ? { reviews: c.reviews, hasPicture: !!model.videoCopy(), pictureUnshared: !!model.video() && !model.videoCopy(),
+          sharePicture: () => picture.edit.openShare(), tab: c.shareTab, setTab: c.setShareTab, job: c.reviewJob, sent: c.reviewSent,
+          clearSent: () => c.setReviewSent(null), send: act.sendReview, setOff: c.setReviewerOff } : undefined} />
       <SignInSheet c={c} />
     </>
   );
@@ -78,7 +86,7 @@ function SignInSheet({ c }: { c: Collab }) {
       <div className={sheetBody}>
         <h2 className={sheetH2}>Sign In</h2>
         <Push data-google onPress={async () => { const e = await signInWithGoogle(); if (e) setMsg(e); }}>Continue with Google</Push>
-        <p className="msg my-3 text-[12px] min-h-4 text-text2" role="status">{msg}</p>
+        <p className="msg my-3 text-sm min-h-4 text-text2" role="status">{msg}</p>
         <div className="foot flex gap-2 justify-end items-center"><Push slot="close">Cancel</Push></div>
       </div>
     </Sheet>
@@ -97,12 +105,12 @@ function NewComment({ c, spots }: { c: Collab; spots: Spot[] }) {
     <div id="new-comment" className="flex-none border-t border-line px-2.5 py-2 flex flex-col gap-1.5">
       <Select label="Where" data-where="" value={c.newSpot} onChange={(v) => { if (v === "timeline") c.pickOnTimeline(); else c.pickSpot(v as Spot["id"]); }}
         options={[...spots.map((s) => ({ id: s.id, label: s.label })), { id: "timeline", label: `Pick a Spot on the Timeline… (${keyLabel(commentKey(keySet()))})` }]} />
-      <TakeBar rec={rec} />
+      {c.canVoice() && <TakeBar rec={rec} />}
       <MentionBox c={c} above className={cx(textarea, voice ? "min-h-ctl" : "min-h-[4.5em]")} id="new-comment-body" rows={voice ? 1 : 3}
-        placeholder={voice ? "Add a line (optional)…" : "Your comment… Type @ to name someone."} autoFocus
+        placeholder={voice ? "Add a line (optional)…" : c.reviewer ? "Your comment…" : "Your comment… Type @ to name someone."} autoFocus
         value={body} onChange={setBody} onSend={post} onCancel={() => c.closeNewComment()} />
       <div className="flex gap-1.5">
-        <RecordButton rec={rec} disabled={!!c.sending} />
+        {c.canVoice() && <RecordButton rec={rec} disabled={!!c.sending} />}
         <span className="flex-1" />
         <Push small data-cancel-new onPress={() => c.closeNewComment()}>Cancel</Push>
         <Push small primary data-post-new isDisabled={!ready} onPress={post}>{c.sending === "new" ? "Sending…" : "Comment"}</Push>
@@ -128,15 +136,15 @@ function PanelHead({ c, title, fill, children }: { c: Collab; title: string; fil
   return (
     <div className={cx("ph flex items-center gap-1.5 pt-2.5 pr-2.5 pb-1.5", fill ? "pl-2.5" : "pl-3")}>
       {/* With a fill, the title takes the Show pop-up's width below, so Find lines up with the person pop-up (Leo 2026-10-28). */}
-      <h2 className={cx("m-0 text-[13px] font-medium", fill ? "w-[86px] flex-none" : null)}>{title}</h2>{fill ?? <span className="flex-1" />}
+      <h2 className={cx("m-0 text-base font-medium", fill ? "w-[86px] flex-none" : null)}>{title}</h2>{fill ?? <span className="flex-1" />}
       {children}
-      <Tool data-close aria-label="Close" className="close !text-text2 !min-w-6 !h-6" onPress={() => c.closePanel()}>✕</Tool>
+      <Tool dim small data-close aria-label="Close" className="close" onPress={() => c.closePanel()}><Icon name="close" /></Tool>
     </div>
   );
 }
 
 const panelBody = "pb flex-1 overflow-auto px-2.5 pt-1.5 pb-4 flex flex-col gap-2";
-const card = "rounded-lg bg-head px-[9px] py-2 flex flex-col";
+const card = "rounded-2 bg-panel px-[9px] py-2 flex flex-col";
 
 function Comments({ c }: { c: Collab }) {
   const all = c.threads();
@@ -157,14 +165,14 @@ function Comments({ c }: { c: Collab }) {
         </label>
         }>
         <MenuTrigger>
-          <Tool data-comments-more aria-label="More for comments" className="!text-text2 !min-w-6 !h-6"><Icon name="dots" /></Tool>
+          <Tool dim small data-comments-more aria-label="More for comments"><Icon name="dots" /></Tool>
           <Popover placement="bottom end" className={cx(menuPop, "w-[350px]")}>
             <Menu className="outline-none" disabledKeys={[...(unread ? [] : ["read"]), ...(list.length ? [] : ["midi", "csv"])]}
               onAction={(k) => { if (k === "read") c.markAllRead(); else c.exportComments(k === "csv" ? "csv" : "midi"); }}>
               <MenuItem id="read" data-mark-read className={menuItem}>Mark All Read{unread ? ` (${unread} New)` : ""}</MenuItem>
               <Separator className="my-1 border-t border-white/10" />
               <MenuSection>
-                <Header className="px-2 pt-0.5 pb-1 text-[11px] text-text2">Export the {list.length === 1 ? "comment" : `${list.length} comments`} shown</Header>
+                <Header className="px-2 pt-0.5 pb-1 text-xs text-text2">Export the {list.length === 1 ? "comment" : `${list.length} comments`} shown</Header>
                 <MenuItem id="midi" data-export="midi" className={menuItem}>As Markers for Pro Tools, Cubase or Logic (.mid)</MenuItem>
                 <MenuItem id="csv" data-export="csv" className={menuItem}>As a Spreadsheet (.csv)</MenuItem>
               </MenuSection>
@@ -175,15 +183,17 @@ function Comments({ c }: { c: Collab }) {
       {/* Which threads and from whom; Find sits in the header (Leo 2026-10-28). */}
       <div className="flex gap-1.5 mx-2.5 mb-1.5">
         <Select label="Show" data-cfilter="" className="w-[86px] flex-none" value={c.filter} onChange={(v) => c.setFilter(v as typeof c.filter)}
-          options={[{ id: "open", label: "Open" }, { id: "new", label: unread ? `New (${unread})` : "New" }, { id: "mine", label: "Mine" }, { id: "resolved", label: "Resolved" }]} />
+          options={[{ id: "open", label: "Open" }, { id: "new", label: unread ? `New (${unread})` : "New" }, { id: "mine", label: "Mine" }, { id: "resolved", label: "Resolved" },
+            // The team's Reviewers filter, once something was sent for review.
+            ...(!c.reviewer && c.reviews.length ? [{ id: "reviewers", label: "Reviewers" }] : [])]} />
         <Select label="From" data-cperson="" className="flex-1" prefix={<Icon name="person" className="flex-none text-text2" />} value={c.person} onChange={(v) => c.setPerson(v)}
           options={[{ id: "", label: "Everyone" }, ...people.map((p) => ({ id: p.id, label: p.id === c.myId() ? `${p.name} (You)` : p.name }))]} />
       </div>
       <div className={panelBody}>
-        {!c.canComment() && <p className={cx(small, "my-[11px]")}>{c.signed ? "You can read comments. Ask for comment access to add yours." : "Sign in to add comments."}</p>}
+        {!c.canComment() && <p className={cx(small, "my-3")}>{c.signed ? "You can read comments. Ask for comment access to add yours." : "Sign in to add comments."}</p>}
         {c.draft && !c.newComment && <Draft c={c} />}
         {list.map((t) => <ThreadCard key={t.id} c={c} t={t} n={all.findIndex((x) => x.id === t.id) + 1} />)}
-        {!list.length && (!c.draft || c.newComment) && <p className={cx(small, "my-[11px]")}>{c.person || c.search.trim() ? "No comments match. Choose Everyone, or clear Find." : c.filter === "new" ? "Nothing new. You've read every comment." : c.filter === "open" ? "No open comments yet." : "Nothing here."}</p>}
+        {!list.length && (!c.draft || c.newComment) && <p className={cx(small, "my-3")}>{c.person || c.search.trim() ? "No comments match. Choose Everyone, or clear Find." : c.filter === "new" ? "Nothing new. You've read every comment." : c.filter === "open" ? (c.reviewer ? "No comments yet. Press C, or + Comment, then click the mix where something should change." : "No open comments yet.") : "Nothing here."}</p>}
       </div>
       {/* At the foot, as Frame.io's comment box. */}
       {c.canComment() && (c.newComment ? <NewComment key={c.newComment.map((s) => s.label).join()} c={c} spots={c.newComment} /> : (
@@ -271,11 +281,11 @@ function Draft({ c }: { c: Collab }) {
   return (
     <div className={cx(card, "thread new gap-1.5 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.05)]")}>
       <div className={cx("where flex items-center gap-1.5", small)}>{c.whereOf(c.draft!)}{c.trackName(c.trackOf(c.draft!))}</div>
-      <TakeBar rec={rec} />
-      <MentionBox c={c} className={cx(textarea, "min-h-[4.5em]")} id="draft-body" rows={3} placeholder="Add a comment… Type @ to name someone." autoFocus
+      {c.canVoice() && <TakeBar rec={rec} />}
+      <MentionBox c={c} className={cx(textarea, "min-h-[4.5em]")} id="draft-body" rows={3} placeholder={c.reviewer ? "Add a comment…" : "Add a comment… Type @ to name someone."} autoFocus
         value={body} onChange={setBody} onSend={post} onCancel={() => c.cancelDraft()} />
       <div className="acts flex gap-1.5">
-        <RecordButton rec={rec} disabled={!!c.sending} />
+        {c.canVoice() && <RecordButton rec={rec} disabled={!!c.sending} />}
         <span className="flex-1" />
         <Push small data-cancel-draft onPress={() => c.cancelDraft()}>Cancel</Push>
         <Push small primary data-post isDisabled={!ready} onPress={post}>{c.sending === "new" ? "Sending…" : "Comment"}</Push>
@@ -284,12 +294,11 @@ function Draft({ c }: { c: Collab }) {
   );
 }
 
-const tag = "h-4 px-1 rounded-[2px] text-[10px] font-medium leading-4 whitespace-nowrap";
+const tag = "h-4 px-1 rounded-2 text-micro font-medium leading-4 whitespace-nowrap";
 
 function ThreadCard({ c, t, n }: { c: Collab; t: Thread; n: number }) {
   const open = c.openThread === t.id;
-  const mine = t.author === c.myId();
-  const canResolve = c.canEditProject() || (mine && c.canComment());
+  const canResolve = c.canResolve(t);
   const [reply, setReply] = useState("");
   const rec = useRecorder();
   const ready = (!!reply.trim() || rec.state === "done") && rec.state !== "recording" && !c.sending;
@@ -302,30 +311,30 @@ function ThreadCard({ c, t, n }: { c: Collab; t: Thread; n: number }) {
       className={cx(card, "thread gap-1.5", open ? "open shadow-[inset_0_0_0_1px_rgba(255,255,255,0.22)]" : "shadow-[inset_0_0_0_1px_rgba(255,255,255,0.05)]", t.resolved && "resolved opacity-70", fresh.length > 0 && "unread")}
       onClick={(e) => { if (!(e.target as HTMLElement).closest("button, textarea, a, [role=listbox]")) c.toggleThread(t.id); }}>
       <div className={cx("where flex items-center gap-1.5 flex-wrap", small)}>
-        <span className="num min-w-4 h-4 rounded-lg bg-ctl text-text grid place-items-center text-[10px] font-medium">{n}</span>
-        <span>{c.whereOf(t.anchor)}{c.trackName(c.trackOf(t.anchor))}{c.clipGone(t.anchor) && <> · <i>Clip deleted</i></>}</span>
+        <span className="num min-w-4 h-4 rounded-2 bg-ctl text-text grid place-items-center text-micro font-medium">{n}</span>
+        <span>{c.whereOf(t.anchor)}{t.review && !c.reviewer ? ` · Review v${t.review.n}` : c.trackName(c.trackOf(t.anchor))}{c.clipGone(t.anchor) && <> · <i>Clip deleted</i></>}</span>
         {fresh.length > 0 && <span className={cx(tag, "new-tag bg-accent text-white")}>New</span>}
         {c.mentionsMe(t) && <span className={cx(tag, "mention-tag bg-ctl text-text")}>Mentions You</span>}
         <span className="flex-1" />
-        {open && <Button className={linkBtn} data-copy-link={t.id} onPress={() => void c.copyLink(t.id)}>Copy Link</Button>}
+        {open && c.inDoc(t) && <Button className={linkBtn} data-copy-link={t.id} onPress={() => void c.copyLink(t.id)}>Copy Link</Button>}
         {!canResolve && t.resolved && <small>Resolved</small>}
       </div>
       <Message c={c} t={t} m={t} kind="c" open={open} />
       {open && t.replies.map((r) => <Message key={r.id} c={c} t={t} m={r} kind="r" open />)}
       {/* Resolve sits at the foot of the card (Leo 2026-10-28); open, beside Reply under the reply field. */}
       {open ? (c.canComment() || canResolve) && <>
-        {c.canComment() && <TakeBar rec={rec} />}
+        {c.canVoice(t) && <TakeBar rec={rec} />}
         {c.canComment() && <MentionBox c={c} className={textarea} id="reply-body" rows={1} placeholder={rec.state === "idle" ? "Reply…" : "Add a line (optional)…"} value={reply} onChange={setReply}
           onSend={() => void send()} onCancel={() => { setReply(""); rec.discard(); (document.activeElement as HTMLElement | null)?.blur(); }} />}
         <div className="acts flex items-center gap-1.5">
           {canResolve && <Push small data-resolve={t.id} onPress={() => c.resolve(t.id)}>{t.resolved ? "Reopen" : "Resolve"}</Push>}
           <span className="flex-1" />
-          {c.canComment() && <RecordButton rec={rec} disabled={!!c.sending} />}
+          {c.canVoice(t) && <RecordButton rec={rec} disabled={!!c.sending} />}
           {c.canComment() && <Push small primary data-reply={t.id} isDisabled={!ready} onPress={() => void send()}>{c.sending === t.id ? "Sending…" : "Reply"}</Push>}
         </div>
       </> : (t.replies.length > 0 || canResolve) && (
         <div className="foot flex items-center gap-1.5 pl-7">
-          {t.replies.length > 0 && <span className="more text-[11px] text-accent">{t.replies.length} repl{t.replies.length === 1 ? "y" : "ies"}{fresh.some((m) => m !== t) ? ", new" : ""}</span>}
+          {t.replies.length > 0 && <span className="more text-xs text-accent">{t.replies.length} repl{t.replies.length === 1 ? "y" : "ies"}{fresh.some((m) => m !== t) ? ", new" : ""}</span>}
           <span className="flex-1" />
           {canResolve && <Button className={linkBtn} data-resolve={t.id} onPress={() => c.resolve(t.id)}>{t.resolved ? "Reopen" : "Resolve"}</Button>}
         </div>
@@ -336,7 +345,7 @@ function ThreadCard({ c, t, n }: { c: Collab; t: Thread; n: number }) {
 
 function Message({ c, t, m, kind, open }: { c: Collab; t: Thread; m: Thread | Reply; kind: "c" | "r"; open: boolean }) {
   const key = `${kind}:${t.id}:${m.id}`;
-  const own = m.author === c.myId() && c.canComment();
+  const own = m.author === c.myId() && c.canComment() && c.canEditOwn(t);
   const isEditing = c.editing === key;
   const [text, setText] = useState(m.body);
   const name = c.nameOf(m.author);
@@ -364,13 +373,14 @@ function Message({ c, t, m, kind, open }: { c: Collab; t: Thread; m: Thread | Re
           </div>
         </> : m.body && <p className="mt-0.5 mb-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{withMentions(m.body, m.mentions.map((id) => c.nameOf(id)), c.search.trim())}</p>}
         {m.voice && !isEditing && <VoiceNote c={c} v={m.voice} k={key} />}
-        {(likes.length > 0 || (open && c.canComment())) && (
+        {(likes.length > 0 || (open && c.canComment() && c.inDoc(t))) && (
           <div className={cx("likes flex items-center gap-1.5 mt-1", small)}>
-            {c.canComment()
+            {/* 👍 with who, as their avatar icons (Telegram style, Leo 2026-10-28); names in words when the thread is open. */}
+            {c.canComment() && c.inDoc(t)
               ? <Button data-like={key} aria-pressed={liked} aria-label={liked ? "Take back your like" : "Like"} onPress={() => c.like(t.id, m.id)}
-                className={cx("h-[18px] px-1.5 rounded-[2px] border-0 text-[11px] tabular-nums outline-none data-focus-visible:outline-2 data-focus-visible:outline-accent", liked ? "bg-accent/30 text-text" : "bg-ctl text-text2")}>
-                {LIKE}{likes.length ? ` ${likes.length}` : ""}</Button>
-              : <span>{LIKE} {likes.length}</span>}
+                className={cx("h-5 pl-1.5 pr-1 rounded-2 border-0 text-xs inline-flex items-center gap-1 ", liked ? "bg-accent/35 text-text" : "bg-ctl text-text2")}>
+                <Icon name="thumb" />{likes.length > 0 && <Faces people={likes.map((id) => ({ name: c.nameOf(id), color: personColor(c.nameOf(id)) }))} size={14} ring={liked ? "color-mix(in srgb, var(--color-accent) 30%, var(--color-ctl))" : "var(--color-ctl)"} />}</Button>
+              : <span data-likes={key} className="h-5 pl-1.5 pr-1 rounded-2 bg-ctl inline-flex items-center gap-1 text-text2"><Icon name="thumb" /><Faces people={likes.map((id) => ({ name: c.nameOf(id), color: personColor(c.nameOf(id)) }))} size={14} /></span>}
             {open && likes.length > 0 && <span className="who min-w-0">{likes.map((id) => c.nameOf(id)).join(", ")}</span>}
           </div>
         )}
@@ -385,7 +395,7 @@ const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 function withMentions(body: string, names: string[], find = "") {
   const list = [...new Set(names)].filter((n) => n && n !== "Someone").sort((a, b) => b.length - a.length);
   const hits = (text: string, key: number) => !find ? text : text.split(new RegExp(`(${escapeRe(find)})`, "giu")).map((part, i) =>
-    i % 2 ? <mark key={`${key}.${i}`} className="find-hit bg-[#ffd60a]/35 text-text rounded-[1px]">{part}</mark> : part);
+    i % 2 ? <mark key={`${key}.${i}`} className="find-hit bg-yellow/35 text-text rounded-1">{part}</mark> : part);
   if (!list.length) return hits(body, 0);
   const re = new RegExp(`(@(?:${list.map(escapeRe).join("|")}))`, "giu");
   return body.split(re).map((part, i) => i % 2 ? <span key={i} className="mention text-accent">{part}</span> : hits(part, i));
@@ -398,12 +408,12 @@ function History({ c }: { c: Collab }) {
       <PanelHead c={c} title="Version History">
         {c.canEditProject() && <Push small data-save-version onPress={() => c.saveVersion()}>Save Version…</Push>}
       </PanelHead>
-      <Checkbox className="check px-3 pb-1.5 text-text2 text-[12px]" data-named="" isSelected={c.namedOnly} onChange={(on) => c.setNamedOnly(on)}>
+      <Checkbox className="check px-3 pb-1.5 text-text2 text-sm" data-named="" isSelected={c.namedOnly} onChange={(on) => c.setNamedOnly(on)}>
         Named versions only
       </Checkbox>
       <div className={panelBody}>
         {list.map((v) => (
-          <div key={v.id} className={cx(card, "version gap-[3px]", v.kind)}>
+          <div key={v.id} className={cx(card, "version gap-1", v.kind)}>
             <div className="vt">{v.kind === "named" ? <b className="font-medium">{v.name ?? ""}</b> : v.kind === "restore" ? <b className="font-medium">{v.name ?? "Restored"}</b> : <span>{whenAt(v.at)}</span>}</div>
             {/* Who and when only (Leo 2026-10-27): an edit count says little. */}
             <small className={small}>{v.kind === "auto" ? "" : `${whenAt(v.at)} · `}{v.authors.length ? v.authors.join(", ") : v.summary.split(":")[0]}</small>
@@ -414,7 +424,7 @@ function History({ c }: { c: Collab }) {
             </div>
           </div>
         ))}
-        {!list.length && <p className={cx(small, "my-[11px]")}>No versions yet. One is saved 2 minutes after people stop editing.</p>}
+        {!list.length && <p className={cx(small, "my-3")}>No versions yet. One is saved 2 minutes after people stop editing.</p>}
       </div>
     </>
   );
@@ -447,13 +457,13 @@ export function Pins() {
           const color = personColor(c.nameOf(t.author));
           return [
             // A range: a band on the ruler and a line on the track, from the pin to its end.
-            end !== null && <span key={`${t.id}.span`} className="pin-span absolute top-[23px] h-3 opacity-35 rounded-[1px]" style={{ left: x, width: Math.max(1, x2 - x), background: color }} />,
+            end !== null && <span key={`${t.id}.span`} className="pin-span absolute top-[23px] h-3 opacity-35 rounded-1" style={{ left: x, width: Math.max(1, x2 - x), background: color }} />,
             end !== null && y >= RULER_H && <span key={`${t.id}.line`} className="pin-line absolute h-0.5 -translate-y-1/2 opacity-80" style={{ left: x, top: y, width: Math.max(1, x2 - x), background: color }} />,
             <Tip key={t.id} text={`${c.nameOf(t.author)}: ${spoken(t.body, t.voice).slice(0, 80)}`}><Button data-thread={t.id} aria-label={`Comment ${n} by ${c.nameOf(t.author)}`} onPress={() => c.showThread(t.id)}
-              className={cx("pin absolute top-5 -translate-x-1/2 pointer-events-auto min-w-[18px] h-[18px] px-1 border-0 rounded-[9px_9px_9px_2px] text-ink text-[10px] font-medium shadow-[0_1px_3px_rgba(0,0,0,0.5)]",
+              className={cx("pin absolute top-5 -translate-x-1/2 pointer-events-auto min-w-[18px] h-ctl-xs px-1 border-0 rounded-[9px_9px_9px_2px] text-ink text-micro font-medium shadow-[0_1px_3px_rgba(0,0,0,0.5)]",
                 c.openThread === t.id && "on outline-2 outline-solid outline-white")}
               style={{ left: x, background: color }}>{n}</Button></Tip>,
-            y >= RULER_H && <span key={`${t.id}.dot`} className="pin-dot absolute size-1.5 rounded-[3px] -translate-x-1/2 shadow-[0_0_0_1.5px_rgba(0,0,0,0.6)]" style={{ left: x, top: y, background: color }} />,
+            y >= RULER_H && <span key={`${t.id}.dot`} className="pin-dot absolute size-1.5 rounded-full -translate-x-1/2 shadow-[0_0_0_1.5px_rgba(0,0,0,0.6)]" style={{ left: x, top: y, background: color }} />,
           ];
         })}
         {v && c.draft && (() => {
@@ -466,15 +476,15 @@ export function Pins() {
           const row = track ? rows.find((r) => r.kind === "track" && r.trackId === track) : undefined;
           const y = row ? RULER_H + row.y - v.scrollY + 4 : -1;
           return <>
-            {w > 0 && <span id="draft-span" className="pin-span absolute top-[23px] h-3 bg-accent opacity-40 rounded-[1px]" style={{ left: x, width: w }} />}
+            {w > 0 && <span id="draft-span" className="pin-span absolute top-[23px] h-3 bg-accent opacity-40 rounded-1" style={{ left: x, width: w }} />}
             {w > 0 && y >= RULER_H && <span className="pin-line absolute h-0.5 -translate-y-1/2 bg-accent" style={{ left: x, top: y, width: w }} />}
-            <span id="draft-pin" className="pin absolute top-5 -translate-x-1/2 min-w-[18px] h-[18px] px-1 rounded-[9px_9px_9px_2px] bg-accent text-white text-[11px] font-medium leading-[18px] text-center outline-2 outline-dashed outline-white/70" style={{ left: x }}>+</span>
-            {y >= RULER_H && <span className="pin-dot absolute size-1.5 rounded-[3px] -translate-x-1/2 bg-accent shadow-[0_0_0_1.5px_rgba(0,0,0,0.6)]" style={{ left: x, top: y }} />}
+            <span id="draft-pin" className="pin absolute top-5 -translate-x-1/2 min-w-[18px] h-ctl-xs px-1 rounded-[9px_9px_9px_2px] bg-accent text-white text-xs font-medium leading-[18px] text-center outline-2 outline-dashed outline-white/70" style={{ left: x }}>+</span>
+            {y >= RULER_H && <span className="pin-dot absolute size-1.5 rounded-full -translate-x-1/2 bg-accent shadow-[0_0_0_1.5px_rgba(0,0,0,0.6)]" style={{ left: x, top: y }} />}
           </>;
         })()}
       </div>
       {c.commentMode && (
-        <div id="comment-hint" className="absolute left-1/2 top-12 -translate-x-1/2 flex items-center gap-2.5 bg-[rgba(44,44,46,0.95)] text-text pl-3 pr-1.5 py-1.5 rounded-lg text-[12px] shadow-[0_4px_14px_rgba(0,0,0,0.5)] pointer-events-none whitespace-nowrap">
+        <div id="comment-hint" className="absolute left-1/2 top-12 -translate-x-1/2 flex items-center gap-2.5 bg-panel/95 text-text pl-3 pr-1.5 py-1.5 rounded-2 text-sm shadow-pop pointer-events-none whitespace-nowrap">
           <span>Click a clip or a spot on the timeline, or drag across a range. Esc cancels.</span>
           <Push small data-song-comment className="pointer-events-auto" onPress={() => c.startSongComment()}>Comment on Whole Song</Push>
         </div>

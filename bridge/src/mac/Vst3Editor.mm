@@ -78,7 +78,7 @@ Vst3Window* vst3OpenWindow(IPlugView* view, const std::string& title, std::funct
     w->delegate = [DawVst3WindowDelegate new];
     w->delegate.owner = w;
     w->window.delegate = w->delegate;
-    [w->window center];
+    placePluginWindow(w->window, title);
     bringToFront(w->window);
     return w;
 }

@@ -26,6 +26,7 @@ export const waitlistReply = z.object({
 export const feedbackReply = z.object({
   feedback: z.array(z.object({
     id: z.number(), at: z.number(), body: z.string(), name: z.string(), email: z.string(), project: z.nullable(z.string()),
+    doneAt: z._default(z.nullable(z.number()), null),
   })),
 });
 
@@ -57,16 +58,16 @@ export const createdReply = z.object({ id: z.string() });
 export const inviteReply = z.object({ status: z.string() });
 export const appCodeReply = z.object({ code: z.string() });
 
-export const blobCheckReply = z.object({
-  files: z.record(z.string(), z.discriminatedUnion("action", [
-    z.object({ action: z.literal("have") }),
-    z.object({ action: z.literal("refused"), reason: z.string() }),
-    z.object({
-      action: z.literal("upload"), upload: z.string(), token: z.string(), size: z.number(),
-      multipart: z.boolean(), partSize: z.number().check(z.positive()),
-    }),
-  ])),
-});
+/** Per file: the server has it, won't take it, or an upload session for the media edge. */
+const blobAnswer = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("have") }),
+  z.object({ action: z.literal("refused"), reason: z.string() }),
+  z.object({
+    action: z.literal("upload"), upload: z.string(), token: z.string(), size: z.number(),
+    multipart: z.boolean(), partSize: z.number().check(z.positive()),
+  }),
+]);
+export const blobCheckReply = z.object({ files: z.record(z.string(), blobAnswer) });
 export const blobStatusReply = z.object({
   blobs: z.record(z.string(), z.object({ state: z.string(), holderName: z.nullable(z.string()), error: z.nullable(z.string()) })),
 });
@@ -83,3 +84,57 @@ export function checked<S extends z.ZodMiniType>(schema: S, value: unknown, what
   if (!r.success) { console.warn(what, z.prettifyError(r.error)); throw new Error("Togeda's server sent something unexpected. Reload the page."); }
   return r.data;
 }
+
+// ---------- Send for Review (services/api/src/reviews.rs) ----------
+
+const when = z.nullable(z.number());
+/** What the review page draws besides the mix: tempo, and the picture as the project's meta keys hold it. */
+const reviewInfo = z.record(z.string(), z.unknown());
+
+export const reviewCreatedReply = z.object({
+  id: z.string(), n: z.number(), version: z.nullable(z.string()),
+  reviewers: z.array(z.object({ id: z.string(), name: z.string(), token: z.string() })),
+});
+export const reviewersAddedReply = z.object({ reviewers: z.array(z.object({ id: z.string(), name: z.string(), token: z.string() })) });
+
+/** A voice note on a review comment: the blob's hash, seconds, media type and wave digits (arrange/voice.ts). */
+const reviewVoice = z.optional(z.nullable(z.object({ h: z.string(), s: z.number(), t: z.string(), w: z.string() })));
+/** A reviewer's voice note: the answer to POST /v1/review/<token>/voice, and its check's state. */
+export const reviewVoiceReply = blobAnswer;
+export const reviewVoiceState = z.object({ state: z.string(), error: z.nullable(z.string()) });
+
+/** The team's list: every review with its people (and their links) and comments. */
+export const reviewsReply = z.object({
+  reviews: z.array(z.object({
+    id: z.string(), n: z.number(), label: text, version: z.nullable(z.string()), mix: z.string(), picture: z.nullable(z.string()),
+    info: z.nullable(reviewInfo), start: z.number(), duration: z.number(), times: z.string(), expires: z.number(), at: z.number(), by: text,
+    reviewers: z.array(z.object({
+      // Link and email: for editors only (they send reviews).
+      id: z.string(), name: z.string(), email: z.optional(text), off: z.boolean(), opens: z.number(),
+      lastOpen: when, token: z.optional(z.string()),
+    })),
+    comments: z.array(z.object({
+      id: z.string(), parent: z.nullable(z.string()), reviewer: z.nullable(z.string()), author: z.nullable(z.string()),
+      at: z.nullable(z.number()), until: z.nullable(z.number()), body: z.string(), internal: z.boolean(), voice: reviewVoice,
+      done: z.boolean(), doneBy: z.nullable(z.string()), likes: z.number(), likedBy: z.array(z.string()), created: z.number(),
+    })),
+  })),
+});
+
+/** A reviewer's page (GET /v1/review/<token>); an ended link answers only `expired` and who sent it. */
+export const reviewViewReply = z.union([
+  z.object({ expired: z.literal(true), by: z.nullable(z.string()) }),
+  z.object({
+    id: z.string(), n: z.number(), label: text, project: text, by: text, mix: z.string(), picture: z.nullable(z.string()),
+    info: z.nullable(reviewInfo), start: z.number(), duration: z.number(), times: z.string(), peaks: text, expires: z.number(),
+    me: z.object({ id: z.string(), name: z.string() }),
+    people: z.array(z.object({ id: z.string(), name: z.string() })),
+    comments: z.array(z.object({
+      id: z.string(), parent: z.nullable(z.string()), reviewer: z.nullable(z.string()), name: text, team: z.boolean(),
+      at: z.nullable(z.number()), until: z.nullable(z.number()), body: z.string(), done: z.boolean(), voice: reviewVoice,
+      likes: z.number(), liked: z.boolean(), likedBy: z.array(z.string()), created: z.number(),
+    })),
+    newer: z.nullable(z.object({ n: z.number(), label: text, token: z.string() })),
+    media: z.object({ expires: z.number(), mix: z.string(), picture: z.optional(z.string()), voices: z.optional(z.record(z.string(), z.string())) }),
+  }),
+]);

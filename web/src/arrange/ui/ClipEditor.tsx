@@ -1,6 +1,6 @@
 // Clip View waveform editor (Detail View, Leo 2026-10-27): the selected clip
 // with some of its source on either side, dimmed. Drag the S and E flags to
-// trim, the white squares to set the fades and the diamonds to bend them,
+// trim, the squares to set the fades and the diamonds to bend them,
 // the dashed line for clip gain. Click the line to put a point on it (Pro
 // Tools' clip gain), drag a point to shape the line, double-click or
 // Option-click a point to remove it; dragging the line between points moves
@@ -8,11 +8,15 @@
 // (Live's): double-click the waveform to add one (it snaps to a nearby
 // transient, drawn as a small grey tick), drag one to move it, double-click
 // it to delete it; you hear the change when you let go (pre-rendered, see
-// ../warp.ts). A click elsewhere moves the playhead. Drawn on a 2D canvas, redrawn when
-// the clip, the playhead or someone's cursor moves.
+// ../warp.ts). As in Live, dragging across the waveform selects time on the
+// clip (the arrangement's range, so Delete, Split, Cut and Copy act on it),
+// and only the bar numbers move the playhead (Leo 2026-10-28, "clip edit why
+// its now just jumping on timeline instead of selecting it"). Drawn on a 2D
+// canvas, redrawn when the clip, the range, the playhead or someone's cursor moves.
 
 import { useEffect, useRef, useState } from "react";
 import { dark } from "../canvas";
+import { C } from "../../palette";
 import { dragEnded, dragStarted } from "../drags";
 import { DEFAULT_FADE_FRAMES, GAIN_PTS_MAX, PPQ, bendOf, fadeGain, gainLineDb, isWarped, tidyGainPts, type Clip, type FadeShape, type Fades, type GainPt, type Span } from "../model";
 import { MIN_MARKER_BEATS, type WarpMarker } from "../warpmap";
@@ -26,8 +30,8 @@ const GAIN_MIN = -36, GAIN_MAX = 12; // the dashed line's range; the field takes
 const font = "10px -apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, sans-serif";
 
 type Draft = { span?: Span; fades?: Fades; gainDb?: number; wm?: WarpMarker[]; gp?: GainPt[] };
-type Grab = "fade-in" | "fade-out" | "curve-in" | "curve-out" | "start" | "end" | "gain" | "gain-pt" | "marker";
-const WARP = "#ffd60a";
+type Grab = "fade-in" | "fade-out" | "curve-in" | "curve-out" | "start" | "end" | "gain" | "gain-pt" | "marker" | "range";
+const WARP = C.yellow;
 
 /** Where a fade's diamond sits: halfway along it, on its curve (a fade out mirrors its fade in). */
 function diamond(x0: number, x1: number, shape: FadeShape, top: number, bottom: number): [number, number] {
@@ -106,11 +110,11 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
       const g = c.getContext("2d")!;
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
       g.clearRect(0, 0, w, h);
-      g.fillStyle = "#1c1c1e";
+      g.fillStyle = C.track;
       g.fillRect(0, RULER, w, h - RULER);
-      g.fillStyle = "#2a2a2c";
+      g.fillStyle = C.panel;
       g.fillRect(0, 0, w, RULER);
-      g.fillStyle = "#000";
+      g.fillStyle = C.line;
       g.fillRect(0, RULER - 1, w, 1);
 
       // Bars: every bar, or every 2, 4 … when they get close.
@@ -120,11 +124,11 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
       g.textBaseline = "middle";
       for (let bar = Math.floor(v0 / tpb / every) * every; bar * tpb <= v1; bar += every) {
         const bx = Math.round(x(bar * tpb)) + 0.5;
-        g.fillStyle = "#2c2c2e";
+        g.fillStyle = C.panel;
         g.fillRect(bx, RULER, 1, h - RULER);
-        g.fillStyle = "#48484a";
+        g.fillStyle = C.ctl;
         g.fillRect(bx, 0, 1, RULER);
-        g.fillStyle = "#98989d";
+        g.fillStyle = C.text2;
         g.fillText(String(bar + 1), bx + 4, RULER / 2);
       }
 
@@ -132,13 +136,13 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
       // in its track color, as in the arrangement (look D, 2026-10-27).
       const xs = x(s), xe = x(e);
       const mid = (top + bottom) / 2, half = (bottom - top) / 2;
-      const region = () => { g.beginPath(); g.roundRect(xs + 0.5, top + 0.5, Math.max(1, xe - xs - 1), bottom - top - 1, 6); };
+      const region = () => { g.beginPath(); g.roundRect(xs + 0.5, top + 0.5, Math.max(1, xe - xs - 1), bottom - top - 1, 2); };
       g.globalAlpha = 0.85;
       g.fillStyle = color;
       region();
       g.fill();
       g.globalAlpha = 1;
-      const ink = dark(color) ? "#ffffff" : "#1c1c1e";
+      const ink = dark(color) ? C.white : C.ink;
       if (wave && audio) {
         const pcm = audio.channels, cols = Math.round(w * dpr);
         // A column per device pixel, on whole pixels, from only its own
@@ -165,7 +169,7 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
         }
         g.globalAlpha = 1;
       } else {
-        g.fillStyle = "#98989d";
+        g.fillStyle = C.text2;
         g.textAlign = "center";
         g.fillText(clip.blob ? "Loading audio…" : "No audio", (xs + xe) / 2, mid);
         g.textAlign = "left";
@@ -197,13 +201,18 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
         g.fillStyle = "rgba(0,0,0,0.55)";
         g.fill();
         curve(x0, x1, rising, shape);
-        g.strokeStyle = "#fff";
+        g.strokeStyle = C.white;
         g.lineWidth = 1.5;
         g.stroke();
       }
-      g.fillStyle = "#fff";
-      g.fillRect(x(s + fin) - 5, top - 5, 10, 10);
-      g.fillRect(x(e - fout) - 5, top - 5, 10, 10);
+      // The fade squares and diamonds as on the timeline: small, the track's color in a 1 px dark edge (Leo 2026-10-28).
+      const handle = (pts: (r: number) => [number, number][]) => {
+        for (const [r, fill] of [[1, C.ink], [0.72, color]] as const) {
+          g.beginPath(); pts(r).forEach(([px, py], i) => (i ? g.lineTo(px, py) : g.moveTo(px, py))); g.closePath();
+          g.fillStyle = fill; g.fill();
+        }
+      };
+      for (const hx of [x(s + fin), x(e - fout)]) handle((r) => [[hx - 3 * r, top - 3 * r], [hx + 3 * r, top - 3 * r], [hx + 3 * r, top + 3 * r], [hx - 3 * r, top + 3 * r]]);
       // Clip gain: a dashed line through its points, and its value.
       const gy = Math.round(gainY(gainDb)) + 0.5;
       g.setLineDash([4, 3]);
@@ -222,42 +231,39 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
         const px = x(tickOf(f));
         if (px < xs - 0.5 || px > xe + 0.5) return;
         g.beginPath(); g.arc(px, gainY(lineDb(f)), i === held ? 5 : 4, 0, Math.PI * 2);
-        g.fillStyle = "#fff"; g.fill();
+        g.fillStyle = C.white; g.fill();
         g.strokeStyle = "rgba(0,0,0,0.6)"; g.lineWidth = 1; g.stroke();
       });
       const label = `Gain ${gainDb > 0 ? "+" : gainDb < 0 ? "−" : ""}${Math.abs(gainDb).toFixed(1)} dB${gp.length ? ` · ${gp.length} point${gp.length === 1 ? "" : "s"}` : ""}`;
       const lw = g.measureText(label).width + 10;
       const ly = clamp(gy - 18, top + 2, bottom - 16);
       g.fillStyle = "rgba(28,28,30,0.85)";
-      g.beginPath(); g.roundRect(xs + 8, ly, lw, 15, 4); g.fill();
-      g.fillStyle = "#e5e5e7";
+      g.beginPath(); g.roundRect(xs + 8, ly, lw, 15, 2); g.fill();
+      g.fillStyle = C.text;
       g.fillText(label, xs + 13, ly + 7.5);
       // Diamonds (over the gain label): drag up or down to bend a fade, double-click to straighten it.
       for (const [x0, x1, shape] of [[xs, x(s + fin), fades[2]], [x(e - fout), xe, fades[3]]] as const) {
         if (x1 - x0 < 20) continue;
         const [dx, dy] = diamond(x0, x1, shape, top, bottom);
-        g.beginPath(); g.moveTo(dx, dy - 6); g.lineTo(dx + 6, dy); g.lineTo(dx, dy + 6); g.lineTo(dx - 6, dy); g.closePath();
-        g.fillStyle = "rgba(0,0,0,0.6)"; g.fill();
-        g.beginPath(); g.moveTo(dx, dy - 4.5); g.lineTo(dx + 4.5, dy); g.lineTo(dx, dy + 4.5); g.lineTo(dx - 4.5, dy); g.closePath();
-        g.fillStyle = "#fff"; g.fill();
+        handle((r) => [[dx, dy - 4 * r], [dx + 4 * r, dy], [dx, dy + 4 * r], [dx - 4 * r, dy]]);
       }
 
       // S and E flags on the ruler.
-      g.font = `700 ${font}`;
+      g.font = `500 ${font}`;
       for (const [fx, text, left] of [[xs, "S", true], [xe, "E", false]] as const) {
         const fw = 16;
         g.fillStyle = color;
         g.beginPath();
-        g.roundRect(left ? fx : fx - fw, 4, fw, 16, left ? [0, 4, 4, 0] : [4, 0, 0, 4]);
+        g.roundRect(left ? fx : fx - fw, 4, fw, 16, left ? [0, 2, 2, 0] : [2, 0, 0, 2]);
         g.fill();
-        g.fillStyle = "#1c1c1e";
+        g.fillStyle = C.ink;
         g.fillText(text, (left ? fx : fx - fw) + 4.5, 12.5);
       }
       g.font = font;
 
       // Warp: transients as grey ticks, markers as yellow flags with a line down.
       if (warped && map) {
-        g.fillStyle = "#636366";
+        g.fillStyle = C.sel;
         if (onsets) for (const f of onsets) {
           const ox = Math.round(x(tickOf(f)));
           if (ox >= 0 && ox <= w) g.fillRect(ox, RULER, 1, 6);
@@ -286,9 +292,18 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
     g.font = font;
     g.textBaseline = "middle";
 
+    // My range on this clip's track, lit as in the arrangement.
+    const rg = app.st.range;
+    if (rg && rg.tracks.includes(clip.span.t) && rg.e > v0 && rg.s < v1) {
+      const a = Math.round(x(Math.max(rg.s, v0))), b = Math.round(x(Math.min(rg.e, v1)));
+      g.fillStyle = "rgba(255,255,255,0.16)";
+      g.fillRect(a, RULER, b - a, h - RULER);
+      g.fillStyle = "rgba(255,255,255,0.7)";
+      g.fillRect(a, RULER, 1, h - RULER); g.fillRect(b - 1, RULER, 1, h - RULER);
+    }
     // My playhead, and collaborators' cursors on this track.
     const ph = app.playhead();
-    if (ph >= v0 && ph <= v1) { g.fillStyle = "#fff"; g.fillRect(Math.round(x(ph)), RULER, 1, h - RULER); }
+    if (ph >= v0 && ph <= v1) { g.fillStyle = C.white; g.fillRect(Math.round(x(ph)), RULER, 1, h - RULER); }
     const rowTrack = new Map(app.rows().map((r) => [r.key, r.trackId]));
     for (const [, p] of app.others()) {
       if (!p.cursor || rowTrack.get(p.cursor[1]) !== clip.span.t) continue;
@@ -299,8 +314,8 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
       g.fillRect(cx, RULER, 1, h - RULER);
       const name = p.user;
       const nw = g.measureText(name).width + 12;
-      g.beginPath(); g.roundRect(cx + 4, RULER + 4, nw, 15, 4); g.fill();
-      g.fillStyle = "#fff";
+      g.beginPath(); g.roundRect(cx + 4, RULER + 4, nw, 15, 2); g.fill();
+      g.fillStyle = C.white;
       g.fillText(name, cx + 10, RULER + 11.5);
     }
   }
@@ -310,7 +325,7 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
   useEffect(() => {
     let raf = 0, last = "";
     const loop = () => {
-      const key = `${app.playhead()}|${JSON.stringify(app.others().map(([, p]) => p.cursor))}|${box.current?.clientWidth}x${box.current?.clientHeight}`;
+      const key = `${app.playhead()}|${JSON.stringify(app.st.range)}|${JSON.stringify(app.others().map(([, p]) => p.cursor))}|${box.current?.clientWidth}x${box.current?.clientHeight}`;
       if (key !== last) { last = key; draw(); }
       raf = requestAnimationFrame(loop);
     };
@@ -436,7 +451,12 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
       pt: k === "gain-pt" ? gainPtAt(px, py) : -1, x0: px } : null;
     if (k) dragStarted(() => { grab.current = null; setDraft({}); }); // Esc: as before the drag
     (ev.target as HTMLElement).setPointerCapture(ev.pointerId);
-    if (!k) app.act.locate(app.snap(geom().tick(ev.clientX - r.left), ev.shiftKey));
+    // The bar numbers move the playhead; the waveform selects time on the clip.
+    if (!k && py < RULER) app.act.locate(app.snap(geom().tick(px), ev.shiftKey));
+    else if (!k) {
+      grab.current = { kind: "range", moved: false, y0: py, b0: 0, marker: -1, pt: -1, x0: px };
+      dragStarted(() => { grab.current = null; app.act.selectRange(null); });
+    }
   }
 
   function onMove(ev: React.PointerEvent) {
@@ -445,8 +465,18 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
     const gb = grab.current;
     if (!gb) {
       const k = editable ? hitTest(px, py) : null;
-      cv.current!.style.cursor = k ? cursorFor(k) : "default";
+      cv.current!.style.cursor = k ? cursorFor(k) : py >= RULER ? "text" : "default";
       info.dom(gainWords(k, px, py));
+      return;
+    }
+    if (gb.kind === "range") {
+      if (!gb.moved && Math.abs(px - gb.x0) < 4) return;
+      gb.moved = true;
+      // Snapped, and only over the clip: the selection stays on this one clip.
+      const { tick } = geom(), a = tick(gb.x0), b = tick(px);
+      const rs = clamp(app.snap(Math.min(a, b), ev.shiftKey), s, e), re = clamp(app.snap(Math.max(a, b), ev.shiftKey), s, e);
+      app.act.selectRange(re > rs ? { s: rs, e: re, tracks: [clip.span.t] } : null);
+      info.drag(re > rs ? "Selecting time on the clip" : "");
       return;
     }
     gb.moved = true;
@@ -498,6 +528,7 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
     const gb = grab.current;
     grab.current = null;
     if (gb) { dragEnded(); info.drag(""); }
+    if (gb?.kind === "range") { if (!gb.moved) app.act.selectRange(null); return; }
     if (gb?.kind === "gain" && !gb.moved && editable) { addGainPt(gb.x0); setDraft({}); return; }
     if (!gb?.moved || !editable) { setDraft({}); return; }
     if (draft.gp) { model.setClip(clip.id, { gp: tidyGainPts(draft.gp) }); return; }

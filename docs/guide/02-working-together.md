@@ -18,10 +18,14 @@ Each person, and the share link, has a role. Set it in **Share** (see
 
 | Role | Can |
 |---|---|
-| **Can view** | Play the song, solo tracks, export, and map the **In every project** list to a MIDI controller |
+| **Can listen** (link only) | Play the song, solo tracks, export, and map the **In every project** list to a MIDI controller |
 | **Can comment** | All of the above, plus comment, reply and resolve |
 | **Can edit** | Edit the song, invite people, and add an exported mix to Project Audio |
-| **Owner** | All of the above, plus change roles, remove people, set link sharing and **Reset Link** |
+| **Owner** | All of the above, plus change roles, remove people, set the project link and **Make New Link** |
+
+**Can listen** is only for the project link: people you invite can comment
+or edit. People outside the project review a version instead; see [Sending
+for review](#sending-for-review).
 
 ## Shared and personal
 
@@ -60,7 +64,8 @@ because C is Cycle there. Then **click** a moment, or **drag**
 across a range such as "bars 12 to 15". A range shows as a band on the
 ruler. While placing, **Comment on Whole Song** is there too.
 
-People can reply, give a comment a 👍, and **Resolve** it. Type **@** to
+People can reply, give a comment a 👍, and **Resolve** it. The 👍 shows
+who gave it as their avatars; open the thread to see their names. Type **@** to
 name someone in the project: pick them from the list, and the comment shows
 **Mentions You** for them. Anyone who can comment can do all of this,
 without being able to edit.
@@ -112,6 +117,92 @@ The panel's **⋯** menu exports the comments the panel shows:
   voice note length, replies and likes.
 
 Open comments are also listed in **Session info.txt** in every stems export.
+
+## Sending for review
+
+When a director, a client or an artist needs to hear a version and say what
+to change, send it from the **Review** tab in **Share**. They don't join the
+project and need no account: each reviewer gets their own link to one
+version, with the picture and the mix, and nothing else.
+
+![The Review tab in the Share window](images/review-invite.png)
+
+1. Choose **Share**, then **Review**.
+2. **Mix**: **New Mix** bounces Main as you hear it now. **One Already
+   Sent** adds people to a version you sent before, so they hear the same
+   mix.
+3. For a new mix, a **Version name** such as Final Mix.
+4. **Reviewers**: a name for each, and an email if you like (Togeda doesn't
+   send mail yet, so you send the link yourself). **+ Add Reviewer** adds
+   another person to the same send. Reviewers of the same version see each
+   other's names and comments, and can reply to them.
+5. For a new mix, the **Comment times** (bars, minutes, or the picture's
+   timecode) and how long the link works.
+6. Choose **Make Mix and Send** (or **Add to v1**). Togeda makes the mix
+   with your plug-ins through Togeda Bridge (connect it first if tracks use
+   plug-ins), uploads a small AAC copy and saves the project as a named
+   version, "Review v1 · Final Mix", in History.
+
+While the mix is made, **Cancel** stops it and nothing is sent. **Keep
+Working** closes the window: the toolbar shows the progress next to
+**Share** (click it to open the Review tab), and Share has the links when
+it's done.
+
+If the project has a picture that isn't shared, the Review tab says so:
+**Share Picture Copy…** shares it first, or **Send Without Picture** sends
+the mix alone.
+
+![A version sent, with each reviewer's link](images/review-sent.png)
+
+When it's done, the Review tab says the version is ready to send: Togeda
+doesn't email reviewers yet, so you send each link yourself. The people you
+just added are marked **New**, with **Copy Link**. Every version
+sent is listed with its reviewers: whether and when they opened it, and how
+many comments they left. **Add Reviewer to v1** adds someone to that
+version, and the **On/Off** switch ends one person's link or brings it
+back. A page they have open stops within a minute and tells them to ask you
+for a new link; the sound they already loaded can play for up to an hour. **Send New Version…** opens the
+form again.
+
+### What a reviewer sees
+
+The reviewer's link opens the project page in review mode: the picture
+track, one **Mix v1** track with your mix, the ruler and the comments. The
+tracks, their names, plug-ins, History, Export and every edit stay hidden.
+On a computer the mix lines up with the picture to the sample in every
+browser. A project with no video shows only the mix.
+
+![The project page in review mode](images/review-mode.png)
+
+They press **C** (or **+ Comment**, or right-click and **Comment Here**) and
+click the mix to comment at that time. Reviewers only comment: there's no
+Approve button, so a reviewer who's happy says so in a comment.
+
+Reviewers can leave [voice notes](#voice-notes) too: **Record** in the
+comment box (and next to **Reply**) records up to a minute, with or without
+a line of text. They need no account for it; the note goes with their
+comment like a typed one.
+
+On a phone or tablet the same link opens a lighter layout: the picture on top, the mix
+as a scrub bar with the comment pins, the comments under it and the play
+button at the bottom. **Record** sits next to **Comment** and **Reply**
+there too, and voice notes play under the name. Double-tap a comment (or tap its 👍) to give it a
+thumbs up, shown on the message with the avatars of who gave it, as in a
+chat app. Open the thread, or press and hold the 👍, to see their names.
+
+![A review on a phone](images/review-phone.png)
+
+### Their comments in your project
+
+Reviewer comments show in your **Comments** panel with the others, marked
+with the version ("Review v1"), and pinned on the ruler at their time in the
+mix. Choose **Reviewers** in the panel's Show menu to see only them. When you
+reply, the reviewer sees your reply; a reply can be a voice note, and theirs
+play in the panel like your team's. **Resolve** marks it done for them too. Your team's own
+comments never show to reviewers. Reviewers of the same version see each
+other's comments; reviewers of one version don't see comments on another.
+
+![Reviewer comments in the Comments panel](images/review-team.png)
 
 ## Version history
 

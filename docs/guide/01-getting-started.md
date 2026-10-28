@@ -7,14 +7,13 @@ project window, updates, adding audio and sharing.
 
 ## Sign in
 
-Togeda is in private beta. Open **https://studio.togeda.app**, enter your
-email and choose **Join the Waitlist**. We write to you when it's your turn.
+Togeda is in private beta. Open **https://studio.togeda.app** and choose
+**Continue with Google**: that puts your Google address on the waitlist, and
+we write to you when it's your turn. If you've been let in already, your
+projects open straight away. Google is the only way to sign in. Someone who
+invites you to a project by email gives you access too.
 
 ![The waitlist on studio.togeda.app](images/waitlist.png)
-
-If you already have access, choose **Sign In with Google** under **Already
-have access?**. Google is the only way to sign in. Someone who invites you to
-a project by email gives you access too.
 
 Signed in but not let in yet? You can still work in any project someone
 shares with you; you just can't make projects of your own until it's your
@@ -26,9 +25,8 @@ studio.togeda.app opens the project you had open last.
 
 ## Your projects
 
-Choose **‹ Projects** above the project name, or the **Projects** section at
-the top of the browser on the left. It lists **My Projects**, **Shared with
-Me** and **Trash**.
+Choose **Projects** at the top of the browser on the left. It lists **My
+Projects**, **Shared with Me** and **Trash**.
 
 ![The Projects section](images/projects.png)
 
@@ -42,9 +40,9 @@ Me** and **Trash**.
 
 ## The project window
 
-- **Toolbar** (top): **‹ Projects** for your other projects; transport,
-  tempo, time signature, loop and Snap; who else is here; **Audio**; **Track
-  View** (the selected track's plug-ins), **Comments**, **History**,
+- **Toolbar** (top): the project name; transport, tempo, time signature,
+  loop and Snap; who else is here; **Audio**; **Track View** (the selected
+  track's plug-ins), **Comments**, **History**,
   **Share**, **Export…** and **Import…**. In a narrow window the buttons on
   the right move into a **More** menu.
 - **Browser** (left): Projects, Project Audio, Recordings, My Library,
@@ -107,6 +105,15 @@ a time, each on its own track, and the message at the bottom counts them
 ("Importing 2 of 5"). Files play at once, before they finish uploading. Short
 loops come in warped to the project tempo; see [Warping](07-warping.md).
 
+When you open a project in a new browser, or someone shares one with you, its
+audio still has to download. Each clip waits in its track color, faded, and
+fills up from left to right as its audio comes in. The name bar says
+**Loading** with how far along it is ("Loading 42%"). When the audio is still
+on a collaborator's computer, it says **Waiting for audio from** and their
+name.
+
+![A clip filling up as its audio loads](images/loading-clip.png)
+
 ### Songs from another DAW
 
 **Import…** also opens a `.dawproject` file from Bitwig Studio, Cubase,
@@ -123,20 +130,26 @@ Studio One and others.
 
 ## Share
 
-Choose **Share** to invite people by email or to turn on a link. Each person,
-and the link, gets a role: **Can view**, **Can comment** or **Can edit**.
-Changes by anyone show up for everyone straight away, with their name on
-their cursor.
+Choose **Share**. The **People** tab is for the project itself: **Invite to
+project** by email as **Can comment** or **Can edit**, and the **Project
+link**. Changes by anyone show up for everyone straight away, with their
+name on their cursor.
 
-![The Share sheet](images/share.png)
+![The Share window, People tab](images/share.png)
 
 - Owners and editors can invite. Togeda sends no email: an invited person
   joins when they sign in with that address, so send them the project link.
   Your invite also lets them past the waitlist.
-- A view link needs no account to listen. With a comment or edit link,
-  people sign in, then land in the project.
-- The owner changes roles, removes people and sets the link. **Reset Link**
-  makes the old link stop working.
+- **Project link** can be off, or let anyone with it listen, comment or
+  edit. A listen link needs no account. With a comment or edit link, people
+  sign in, then land in the project.
+- The owner changes roles, removes people and sets the link. **Make New
+  Link** makes the old link stop working.
 
-People who can view can still play the song, solo tracks and export. See
-[Working together](02-working-together.md) for what each role can do.
+People who open a listen link can still play the song, solo tracks and
+export. See [Working together](02-working-together.md) for what each role
+can do.
+
+The **Review** tab sends a mix to people outside the project, such as a
+director or a client: their own link to one version, with the picture, and
+no account needed. See [Sending for review](02-working-together.md#sending-for-review).

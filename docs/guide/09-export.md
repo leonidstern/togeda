@@ -1,8 +1,8 @@
 # Export
 
 Export delivers what the next person in the chain needs: stems that line up
-from the same start, a mix for mastering, or a DAWproject file that opens in
-another DAW. Choose 48 or 44.1 kHz, 24-bit, 16-bit with dither or 32-bit
+from the same start, a mix for mastering, the picture with your mix for the
+editor or to share, or a DAWproject file that opens in another DAW. Choose 48 or 44.1 kHz, 24-bit, 16-bit with dither or 32-bit
 float, and print plug-ins through Togeda Bridge or leave them out.
 
 **Export…** in the toolbar (**Cmd+Option+B**, Bounce Mix in Pro Tools; **Cmd+Shift+E** with Live keys, **Cmd+B** with Logic keys) opens the Export window. The
@@ -11,7 +11,8 @@ names, mono or stereo, and the plug-ins in each.
 
 ![Export](images/export.png)
 
-**Export** (top left) gives three choices:
+**Export** (top left) gives these choices (**Video** only when the project
+has a picture):
 
 - **Stems**: one ZIP with a WAV per track, all from the same start and the
   same length, mono tracks as mono files, plus the reference mix and
@@ -23,6 +24,8 @@ names, mono or stereo, and the plug-ins in each.
 - **Mix**: one stereo WAV, for mastering. Togeda adds no limiter and no
   normalizing (a limiter on Main is printed like any plug-in), and dither
   only for 16-bit.
+- **Video**: one `.mov` for the editor, with your picture and the Main mix
+  ([Video](#video)).
 - **DAWproject**: one `.dawproject` file for Bitwig Studio, Cubase, Studio
   One and others: tracks, clips with their audio and warp mode, Session View
   scenes and clips, sends, plug-ins with their settings (Main's too), volume,
@@ -86,9 +89,65 @@ use DAWproject.
 stems' reference mix) is also added to Project Audio, so everyone in the
 project can play it or drag it onto a track. It's off until you turn it on,
 and only editors can use it. When an export is done, **Add Mix to Project
-Audio** does the same for that export.
+Audio** does the same for that export, for as long as the Export window
+stays open.
 
 The window remembers your choices for each project in this browser, except
 the bars, the name and the tracks.
 
 Anyone who can view a project can export it.
+
+## Video
+
+For music to picture and post: the picture with your mix in it. **For**
+picks who it's for:
+
+- **For the Editor**: a .mov they drop into their timeline, as Pro Tools'
+  Bounce with **Same as Source** video.
+- **To Share**: a smaller .mp4 that plays anywhere, for a director or client.
+
+### For the Editor
+
+![Export Video](images/export-video.png)
+
+- **The picture is copied as it is**, frame for frame, not re-encoded: any
+  codec your file has (H.264, ProRes, DNxHR) at full quality, with its
+  timecode track, so it starts at the same timecode in the editor's timeline.
+  It takes about as long as copying the file.
+- **The sound is the Main mix** as stereo PCM at 48 kHz, **24-bit** or
+  **16-bit** (with dither), from the picture's first frame to its last. The
+  video's own sound is left out. Plug-ins are printed or left out as in a Mix
+  export.
+- **The whole picture**: a copied picture can only be cut on a keyframe, so
+  the file is always the whole cut, wherever it starts in the song.
+- It needs your linked original (**Link Video…** on the picture track). The
+  shared 720p copy isn't enough, and the window says so.
+- **Loudness**: pick a target, **−24** (ATSC A/85, US broadcast), **−23**
+  (EBU R128, European broadcast), **−16** (Apple) or **−14** (YouTube and
+  streaming), or **Off**. After the export Togeda shows the integrated
+  loudness, true peak and loudness range, and how far the mix is from the
+  target. If it's louder, **Turn Down and Export Again** lowers it by exactly
+  that much. Togeda never turns it up or limits it.
+
+![After Export Video](images/export-video-done.png)
+
+### To Share
+
+![Export Video To Share](images/export-video-share.png)
+
+- **The picture is made on your computer**: H.264 at **1080p** or **720p**
+  (never bigger than the picture you have), about 8 Mbps at 1080p and 4 Mbps
+  at 720p. It works from your linked original or from the shared 720p copy,
+  so collaborators without the original can make it too. A 20-minute cut
+  takes several minutes; the bar shows how far along it is, and **Cancel**
+  stops it.
+- **The sound is the Main mix** as AAC at 256 kbps. The video's own sound is
+  left out.
+- **Range**: the **Whole Picture**, the **Loop** or the **Selection**, in
+  whole frames of the picture. The window shows the first and last timecode.
+- **Burn in timecode** (on unless you turn it off) draws each frame's
+  timecode in white on a dark box at the bottom, so reviewers can name the
+  exact frame.
+- **Loudness** works as for the editor.
+- Firefox can't make AAC, so it offers **For the Editor** only. Chrome, Edge
+  and Safari make both.

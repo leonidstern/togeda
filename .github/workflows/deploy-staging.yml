@@ -107,15 +107,28 @@ jobs:
           # railway.json must not be git-ignored: `railway up` skips ignored files.
           for s in api relay media-jobs; do
             cp "deploy/railway/$s.json" railway.json
-            if ! railway up --service "$s" --ci; then
+            # Railway sometimes fails a deploy before it builds or starts
+            # anything ("Deploy failed", no logs of its own; 2026-10-28 it hit
+            # api, media-jobs and api again), and a later try usually got through.
+            if ! railway up --service "$s" --ci && \
+               ! { echo "::warning::$s deploy failed, trying once more"; sleep 20; railway up --service "$s" --ci; }; then
               echo "::group::$s build logs"
               railway logs --service "$s" --build 2>&1 | tail -150 || true
+              echo "::endgroup::"
+              # A build that passes can still fail to start (a migration, a
+              # panic, the health check): its own output says why.
+              echo "::group::$s deploy logs"
+              railway logs --service "$s" --deployment 2>&1 | tail -150 || true
               echo "::endgroup::"
               exit 1
             fi
           done
+      # Also when Deploy fails: Railway keeps the last good deployment
+      # running, and the web needs its address either way (a web built
+      # without it can't reach the api at all).
       - id: domains
         name: Public URLs
+        if: always()
         run: |
           api=$(railway domain --service api 2>&1 | grep -o 'https://[A-Za-z0-9.-]*' | head -1)
           relay=$(railway domain --service relay 2>&1 | grep -o 'https://[A-Za-z0-9.-]*' | head -1)
