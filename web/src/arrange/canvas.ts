@@ -82,11 +82,13 @@ export type Scene = {
   /** A take being recorded: drawn from where it started to the playhead (F4). */
   recording: { row: number; s: number } | null;
   auto: AutoDraw[];
+  /** My range selection: ticks and the rows it covers. */
+  range?: { s: number; e: number; rows: number[] } | null;
 };
 export type View = { pxPerTick: number; scrollTick: number; scrollY: number; width: number; height: number };
 export type Hit =
   | { area: "markers" | "bars" | "play"; tick: number }
-  | { area: "lane"; tick: number; row: number | null; clip: DrawClip | null; part: "body" | "left" | "right" | "fade-in" | "fade-out" | "curve-in" | "curve-out" | null };
+  | { area: "lane"; tick: number; row: number | null; clip: DrawClip | null; part: "body" | "select" | "left" | "right" | "fade-in" | "fade-out" | "curve-in" | "curve-out" | null };
 
 // Zoomed out the shapes are meshes of whole-pixel columns: no path to fill on
 // the GPU each frame (stress X5: 30 tracks scrolled at 6–10 fps).
@@ -240,7 +242,9 @@ export class ArrangeCanvas {
         }
       }
       const edge = Math.min(EDGE_PX, w / 4);
-      const part = x - x0 < edge ? "left" : x1 - x < edge ? "right" : "body";
+      // Pro Tools' Smart Tool (Leo 2026-10-28): the top half selects time, the bottom half moves the clip.
+      const r = scene.rows[row], top = r.y - view.scrollY + RULER_H + 3, mid = top + (r.h - 6) / 2;
+      const part = x - x0 < edge ? "left" : x1 - x < edge ? "right" : r.kind === "track" && y < mid - 2 ? "select" : "body";
       return { area: "lane", tick, row, clip: c, part };
     }
     return { area: "lane", tick, row, clip: null, part: null };
@@ -852,6 +856,21 @@ export class ArrangeCanvas {
       p.setColor(hex(ck, scene.accent, 0.7));
       c.drawRect(ck.LTRBRect(Math.round(a), RULER_H, Math.round(a) + 1, contentBottom), p);
       c.drawRect(ck.LTRBRect(Math.round(b) - 1, RULER_H, Math.round(b), contentBottom), p);
+    }
+    // My range selection: the time lit on each track it covers, a line at each end (Pro Tools).
+    if (scene.range && scene.range.e > scene.range.s) {
+      const a = this.x(view, scene.range.s), b = this.x(view, scene.range.e);
+      for (const i of scene.range.rows) {
+        const r = scene.rows[i];
+        if (!r) continue;
+        const y0 = Math.max(RULER_H, RULER_H + r.y - view.scrollY), y1 = Math.min(view.height, RULER_H + r.y + r.h - view.scrollY);
+        if (y1 <= y0) continue;
+        p.setColor(hex(ck, C.white, 0.16));
+        c.drawRect(ck.LTRBRect(a, y0, b, y1), p);
+        p.setColor(hex(ck, C.white, 0.8));
+        c.drawRect(ck.LTRBRect(Math.round(a), y0, Math.round(a) + 1, y1), p);
+        c.drawRect(ck.LTRBRect(Math.round(b) - 1, y0, Math.round(b), y1), p);
+      }
     }
     // My playhead.
     const px = Math.round(this.x(view, scene.playhead)) + 0.5;

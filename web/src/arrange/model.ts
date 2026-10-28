@@ -1092,12 +1092,14 @@ export class Model {
 
   /** Trims, splits or removes clips in the same lane under clip `id`. */
   private clearUnder(id: string, keep: string[]) {
-    const all = this.clips();
-    const top = all.find((c) => c.id === id);
-    if (!top) return;
-    const s0 = top.span.s, s1 = top.span.s + this.lengthTicks(top);
-    for (const c of all) {
-      if (keep.includes(c.id) || c.span.t !== top.span.t || c.lane !== top.lane) continue;
+    const top = this.clips().find((c) => c.id === id);
+    if (top) this.clearSpan(top.span.t, top.lane, top.span.s, top.span.s + this.lengthTicks(top), keep);
+  }
+
+  /** Trims, splits or removes the clips in one lane of a track between ticks s0 and s1. */
+  private clearSpan(track: string, lane: string | null, s0: number, s1: number, keep: string[] = []) {
+    for (const c of this.clips()) {
+      if (keep.includes(c.id) || c.span.t !== track || c.lane !== lane) continue;
       const c0 = c.span.s, c1 = c.span.s + this.lengthTicks(c);
       if (c1 <= s0 || c0 >= s1) continue;
       const m = this.clip(c.id)!;
@@ -1166,6 +1168,71 @@ export class Model {
     for (const id of placed) this.clearUnder(id, placed);
     this.doc.commit();
     return placed;
+  }
+
+  /**
+   * The audio of my clips (not take lanes) on `tracks` between ticks s and e,
+   * as clips cut to fit (Pro Tools' range selection): for Copy and Duplicate.
+   * A cut side has no fade; gain line, warp and gain stay.
+   */
+  rangePieces(tracks: string[], s: number, e: number): Clip[] {
+    const out: Clip[] = [];
+    for (const c of this.clips()) {
+      if (c.lane || !tracks.includes(c.span.t)) continue;
+      const c0 = c.span.s, c1 = c0 + this.lengthTicks(c), a = Math.max(s, c0), b = Math.min(e, c1);
+      if (b <= a) continue;
+      const off = a > c0 ? this.ticksToSrc(c, a - c0) : 0, end = b < c1 ? this.ticksToSrc(c, b - c0) : c.span.n;
+      const n = end - off;
+      if (n <= 0) continue;
+      const fades: Fades | null = c.fades && (a === c0 || b === c1)
+        ? [a === c0 ? Math.min(c.fades[0], n) : 0, b === c1 ? Math.min(c.fades[1], n) : 0, c.fades[2], c.fades[3]] : null;
+      out.push({ ...c, span: { ...c.span, s: a, o: c.span.o + off, n }, fades });
+    }
+    return out;
+  }
+
+  /** Removes the audio on `tracks` between ticks s and e, splitting clips at the edges (Delete on a range). */
+  clearRange(tracks: string[], s: number, e: number, commit = true) {
+    for (const t of tracks) this.clearSpan(t, null, s, e);
+    if (commit) this.doc.commit();
+  }
+
+  /**
+   * Pro Tools' Heal Separation: joins clips that are pieces of the same
+   * recording lying end to end (same file, the second starting where the
+   * first stops, same gain and warp). Returns the clips left.
+   */
+  heal(ids: string[]): string[] {
+    const sel = this.clips().filter((c) => ids.includes(c.id)).sort((a, b) => (a.span.t + (a.lane ?? "")).localeCompare(b.span.t + (b.lane ?? "")) || a.span.s - b.span.s);
+    const out: string[] = [];
+    let joined = 0;
+    for (let i = 0; i < sel.length; i++) {
+      const a = sel[i];
+      out.push(a.id);
+      while (i + 1 < sel.length) {
+        const b = sel[i + 1];
+        const end = a.span.s + this.lengthTicks(a);
+        const fits = b.span.t === a.span.t && b.lane === a.lane && b.blob === a.blob && b.ch === a.ch && b.gainDb === a.gainDb
+          && JSON.stringify(b.warp) === JSON.stringify(a.warp) && b.wb === a.wb
+          && Math.abs(b.span.s - end) <= 1 && Math.abs(b.span.o - (a.span.o + a.span.n)) <= 1;
+        if (!fits) break;
+        const m = this.clip(a.id)!;
+        a.span = { ...a.span, n: b.span.o + b.span.n - a.span.o };
+        m.set("span", a.span);
+        const gp = [...a.gp, ...b.gp].sort((x, y) => x[0] - y[0]);
+        if (gp.length) { a.gp = gp; m.set("gp", gp); }
+        if (a.fades || b.fades) {
+          a.fades = [a.fades?.[0] ?? 0, b.fades?.[1] ?? 0, a.fades?.[2] ?? "lin", b.fades?.[3] ?? "lin"];
+          m.set("fades", a.fades);
+        }
+        for (const w of b.wm) m.set(`wm:${w.f}`, w.b);
+        this.clip(b.id)?.set("deleted", { by: this.user, at: Date.now() });
+        joined++;
+        i++;
+      }
+    }
+    if (joined) this.doc.commit();
+    return joined ? out : [];
   }
 
   softDelete(ids: string[]) {
