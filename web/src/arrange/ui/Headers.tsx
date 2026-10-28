@@ -300,10 +300,10 @@ function TrackRow({ r, t, grab, dragging }: { r: Row; t: Track; grab: Grab; drag
     ...(RECORDING && fromName ? [<TailLine key="from" data-from-tag={t.id} data-info={`Records from ${fromName}`}>← {fromName}</TailLine>] : []),
   ];
   return (
-    <div className={cx(th, "border-line select-none", t.mute && "muted", dragging && "opacity-50", st.selectedTrack === t.id ? "selected bg-seg" : "bg-panel hover:bg-[color-mix(in_srgb,var(--color-panel),white_3%)]",
+    <div className={cx(th, "border-line select-none", t.mute && "muted", dragging && "opacity-50", app.selectedTracks().includes(t.id) ? "selected bg-seg" : "bg-panel hover:bg-[color-mix(in_srgb,var(--color-panel),white_3%)]",
       over && "shadow-[inset_0_0_0_1px_var(--color-accent)]")}
       data-track={t.id} style={{ top: r.y, height: r.h }}
-      onClick={(e) => { if (!(e.target as HTMLElement).closest("button, input, [role=slider], [data-height-grip], [data-insert]")) act.selectTrack(t.id); }}
+      onClick={(e) => { if (!(e.target as HTMLElement).closest("button, input, [role=slider], [data-height-grip], [data-insert]")) act.selectTrack(t.id, e.metaKey || e.ctrlKey ? "toggle" : e.shiftKey ? "extend" : undefined); }}
       onPointerDown={(e) => { if (!(e.target as HTMLElement).closest("[data-insert]")) grab.down(e, t); }}
       onContextMenu={(e) => { if ((e.target as HTMLElement).closest("input")) return; e.preventDefault(); act.trackMenu(t.id, e.clientX, e.clientY); }}
       onDragOver={(e) => { if (canEdit() && e.dataTransfer.types.some((x) => x === "Files" || x.startsWith("application/x-daw-"))) { e.preventDefault(); setOver(true); } }}

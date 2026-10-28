@@ -120,7 +120,7 @@ export function SessionView() {
       <div ref={scroller} className="flex-1 min-h-0 overflow-auto">
         <div className="min-h-full min-w-full flex flex-col" style={{ width }}>
           <Row className="sticky top-0 z-20 bg-lane pt-1.5 pb-[3px]">
-            {cols.map((c) => <ColumnHead key={c.id} c={c} selected={st.selectedTrack === c.id} />)}
+            {cols.map((c) => <ColumnHead key={c.id} c={c} selected={app.selectedTracks().includes(c.id)} />)}
             {addReturn && <Button data-act="add-return" isDisabled={!app.canEdit()} onPress={app.act.addReturn} aria-label="New return track"
               className="h-[26px] flex-none rounded-1 border-0 bg-transparent text-text2 text-sm px-2 shadow-[inset_0_0_0_1px_var(--color-panel)] hover:bg-white/6 disabled:opacity-40"
               style={{ width: ADD_RETURN }}><span className="lbl">+ Return</span></Button>}
@@ -210,7 +210,7 @@ const ColumnHead = memo(function ColumnHead({ c, selected }: { c: Col; selected:
       className={cx("relative h-[26px] flex-none rounded-1 border-0 text-left pl-2.5 pr-1.5 text-sm font-medium text-text overflow-hidden whitespace-nowrap",
         selected ? "bg-seg" : "bg-panel")}
       style={{ width: COL }}
-      onPress={() => act.selectTrack(c.id)}
+      onPress={(e) => act.selectTrack(c.id, e.metaKey || e.ctrlKey ? "toggle" : e.shiftKey ? "extend" : undefined)}
       onContextMenu={(ev) => { ev.preventDefault(); act.trackMenu(c.id, ev.clientX, ev.clientY); }}>
       <span className="absolute left-0 inset-y-0 w-[3px]" style={{ background: c.color }} />
       <span className="lbl">{c.name}</span>

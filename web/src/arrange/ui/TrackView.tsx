@@ -104,7 +104,7 @@ function BridgeMenu() {
               {!b.url.startsWith("wss") && row("Connection", "Unencrypted, on this computer")}
               {s ? <>
                 {row("Round trip", <>{ms(s.rtt50)} <span className="text-text3">(p95 {s.rtt95.toFixed(1)}, max {s.rttMax.toFixed(1)})</span></>)}
-                {row("Dropouts", `${s.dropouts} while playing, ${s.warmup} at start`)}
+                {row("Dropouts", `${s.dropouts} since Play, ${s.warmup} at start`)}
                 {s.ahead !== null && row("Headroom", `${s.ahead.toFixed(0)} ms ahead of playback`)}
                 {s.cpu !== null && row("CPU", `${s.cpu.toFixed(0)}% of one core`)}
                 {s.cpu !== null && s.net !== null && s.load !== null && row("Where it goes",

@@ -23,6 +23,24 @@ box to type a value.
 
 ![Mixer](images/mixer.png)
 
+### Several tracks at once
+
+**Cmd**-click track headers (or the track names above the Session View
+columns) to select several tracks, or **Shift**-click to select every track
+from the last one you clicked. Then a change on any of them goes to all of
+them, as in Logic:
+
+- **Out**: every selected track plays into the same track or return. A track
+  that would make a feedback loop keeps its Out, and a message says so.
+- The track number (on and off) and **S** (solo).
+- **Volume** and **pan** move by the same amount on each track, so the balance
+  between them stays. A track at -inf stays there.
+
+It's one undo step. A plain click on a header selects just that track again.
+Track View shows the track you clicked last.
+
+![Three tracks selected](images/tracks-selected.png)
+
 ## Checking the mix on Main
 
 **Main** is where every track ends up: the last row in Arrangement View and

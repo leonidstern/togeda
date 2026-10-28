@@ -191,6 +191,7 @@ deselects.
 | Scroll sideways | Shift+scroll |
 | Set the loop | Drag on the bar numbers |
 | Reorder tracks | Drag a track header |
+| Select several tracks | Cmd+click track headers, or Shift+click for every track in between |
 | Add or rename a section | Double-click the section strip |
 | Show a clip in Clip View | Double-click the clip |
 | Rename the project | Double-click its name in the toolbar |
