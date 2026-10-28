@@ -32,7 +32,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     }));
   });
   const [opts, setOpts] = useState<ExportOptions>(() => ({
-    kind: "stems", mode: "mixing", format: "int24", range: "song",
+    kind: "stems", mode: "mixing", format: "int24", range: "song", plugins: ctx.bridge?.state === "ready" ? "printed" : "off",
     tracks: tracks.filter((t) => !t.mute).map((t) => t.id), notes: lastNotes, gainDb: new Map(),
   }));
   const [missing, setMissing] = useState(() => missingAudio(model, media));
@@ -48,7 +48,8 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
   const stems = opts.kind === "stems";
   const range = opts.kind === "project" ? null : rangeTicks(ctx, opts.range);
   const project = opts.kind === "project";
-  const dry = withPlugins(model); // WAV exports leave their plug-ins out
+  const fx = withPlugins(model); // printed through Togeda Bridge, or left out
+  const bridgeOn = ctx.bridge?.state === "ready";
   const busy = stage !== "setup";
   const set = (patch: Partial<ExportOptions>) => { setOpts((o) => ({ ...o, ...patch, gainDb: new Map() })); setStage("setup"); setDetail(null); };
 
@@ -111,7 +112,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
   };
 
   const close = () => { if (abort.current) abort.current.abort(); else onClose(); };
-  const seg = (group: "kind" | "mode" | "format" | "range", items: [string, string, boolean?][], value: string) => (
+  const seg = (group: "kind" | "mode" | "format" | "range" | "plugins", items: [string, string, boolean?][], value: string) => (
     <Seg role="group" data-group={group} className="wide flex">
       {items.map(([v, label, off]) => (
         <Button key={v} data-v={v} aria-pressed={v === value} isDisabled={busy || off} onPress={() => set({ [group]: v } as Partial<ExportOptions>)}
@@ -138,7 +139,13 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
         </>}
         {stems && <>
           <span>Stems</span>{seg("mode", [["mixing", "For Mixing"], ["heard", "As Heard"]], opts.mode)}
-          <span /><p className={cx(sub, "mt-1 mb-2.5")}>{opts.mode === "mixing" ? "Pre-fader and pre-pan at unity gain: raw tracks for the engineer." : "Post-fader and post-pan, always stereo: the stems add up to the mix."}</p>
+          <span /><p className={cx(sub, "mt-1 mb-2.5")}>{opts.mode === "mixing" ? "Pre-fader and pre-pan at unity gain, for the engineer." : "Post-fader and post-pan, always stereo: the stems add up to the mix."}</p>
+        </>}
+        {!project && fx.length > 0 && <>
+          <span>Plug-ins</span>{seg("plugins", [["printed", "Printed", !bridgeOn], ["off", "Left Out"]], opts.plugins)}
+          <span /><p className={cx(sub, "mt-1 mb-2.5")}>{opts.plugins === "printed"
+            ? `${fx.slice(0, 4).join(", ")}${fx.length > 4 ? ` and ${fx.length - 4} more` : ""} run through Togeda Bridge first, as fast as the plug-ins go.${stems ? ` Each stem has its own track's plug-ins${fx.includes("Main") ? "; only the reference mix has Main's" : ""}.` : ""}`
+            : `${fx.slice(0, 4).join(", ")}${fx.length > 4 ? ` and ${fx.length - 4} more` : ""} export without their plug-ins.${bridgeOn ? "" : " Connect Togeda Bridge to print them."}`}</p>
         </>}
         <span>Format</span>{seg("format", [["int24", "24-bit WAV"], ["float32", "32-bit Float WAV"]], opts.format)}
         <span /><p className={cx(sub, "mt-1 mb-2.5")}>{RATE / 1000} kHz, the project rate.{project ? " For the audio files in the project." : ""}</p>
@@ -163,14 +170,6 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
             className="resize-y border-0 rounded-md bg-lane text-text px-2 py-1.5 text-[12px] leading-[1.4] shadow-[inset_0_0_0_1px_var(--color-seg)] outline-none" />
         </label>
       </>}
-      {!project && dry.length > 0 && (
-        <div className={warn}><b>Plug-ins aren't in WAV exports yet</b>
-          <ul className="my-1 pl-[18px] list-disc">
-            {dry.slice(0, 6).map((n) => <li key={n}>{n}</li>)}
-            {dry.length > 6 && <li>and {dry.length - 6} more</li>}
-          </ul>
-          These export without their plug-ins. DAWproject keeps them with their settings.</div>
-      )}
       {missing.length > 0 && (
         <div className={warn}><b>Waiting for audio ({missing.length} clip{missing.length > 1 ? "s" : ""})</b>
           <ul className="my-1 pl-[18px] list-disc">

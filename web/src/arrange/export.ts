@@ -8,8 +8,10 @@
 
 import { dbToGain, type Engine } from "./engine";
 import { RATE, type Media } from "./media";
-import { fxOff, PPQ, returnLetter, type Model, type Track } from "./model";
+import { PPQ, returnLetter, type Model, type Track } from "./model";
 import { crc32, zip } from "./zipwrite";
+import { chains, PRINT_CHUNK, printChains, type PrintFeed } from "./prints";
+import type { BridgeClient } from "./bridge/client";
 
 export { crc32, zip };
 
@@ -17,6 +19,8 @@ export type ExportKind = "stems" | "mix" | "project";
 export type StemMode = "mixing" | "heard";
 export type Format = "int24" | "float32";
 export type ExportRange = "song" | "loop" | "selection";
+/** Plug-ins printed through Togeda Bridge, or left out. */
+export type PluginMode = "printed" | "off";
 
 export type ExportOptions = {
   kind: ExportKind;
@@ -24,12 +28,15 @@ export type ExportOptions = {
   format: Format;
   tracks: string[];               // stems to include, by track id
   range: ExportRange;
+  plugins: PluginMode;
   notes: string;
   gainDb: Map<string, number>;    // per file key ("mix" or track id): turn-down after a clip warning
 };
 
 export type ExportContext = {
   model: Model; media: Media; engine: Engine; user: string; project: string;
+  /** Prints the plug-ins (./prints.ts); without it exports leave them out. */
+  bridge?: BridgeClient;
   /** The project's id, for plug-in settings stored by hash (../fxstates.ts). */
   projectId?: string;
   version?: { name: string; at: number } | null;
@@ -57,13 +64,13 @@ export type Rendered = {
 export type Loudness = { lufs: number; truePeak: number; lra: number; samplePeak: number };
 export type Missing = { track: string; clip: string; bar: number };
 
-/** Tracks, returns and Main with plug-ins on: WAV exports leave those plug-ins out (the export dialog and Session info say so). */
+/** Tracks, returns and Main with plug-ins on, by name: what an export prints or leaves out. */
 export function withPlugins(model: Model): string[] {
   const main = model.masterTrack()?.id;
-  return model.fxTracks().filter((t) => t.fx.some((s) => !fxOff(t, s))).map((t) => (t.id === main ? "Main" : t.name));
+  return chains(model).map((t) => (t.id === main ? "Main" : t.name));
 }
 
-const CHUNK = 1 << 16; // frames per render call
+const CHUNK = PRINT_CHUNK; // frames per render call
 
 // ---------- Rendered files go to disk (S8, ENG-125) ----------
 
@@ -215,6 +222,24 @@ export async function render(ctx: ExportContext, opts: ExportOptions,
   if (frames <= 0) throw new Error("There is no audio to export.");
   if (frames > 0xffffffff / 8) throw new Error("The song is too long for one WAV file (4 GB). Export stems or a shorter loop.");
 
+  // Plug-ins first: every chain through Togeda Bridge, then the passes play the prints.
+  const start = range ? ctx.model.ticksToFrames(range[0]) : 0;
+  let feed: PrintFeed | null = null;
+  const printing = opts.plugins === "printed" && chains(ctx.model).length > 0;
+  if (printing) {
+    if (!ctx.bridge || ctx.bridge.state !== "ready") throw new Error("Connect Togeda Bridge to print the plug-ins, or choose Plug-ins: Left Out.");
+    try {
+      feed = (await printChains({ model: ctx.model, bridge: ctx.bridge, engine: ctx.engine, m, start, end: start + frames, main: true,
+        signal, progress: (d) => progress(d / 2) })).feed;
+    } catch (e) {
+      m._daw_export_end();
+      if (signal.aborted) throw new Error("cancelled");
+      throw e;
+    }
+  }
+  const share = printing ? 0.5 : 0; // of the progress bar, for the prints
+  const printed = new Set<number>(feed ? feed.indices() : []);
+
   const tracks = ctx.model.allTracks();
   const names = stemNames(tracks);
   const master = dbToGain(ctx.model.master().volumeDb);
@@ -226,7 +251,7 @@ export async function render(ctx: ExportContext, opts: ExportOptions,
       if (!opts.tracks.includes(t.id) || stemSkip(ctx.model, t, opts.mode)) continue;
       const i = ctx.engine.trackIndexOf(t.id)!;
       passes.push({ key: t.id, name: names.get(t.id)!, track: i,
-        channels: opts.mode === "heard" ? 2 : m._daw_export_channels(i), measure: false });
+        channels: opts.mode === "heard" || printed.has(i) ? 2 : m._daw_export_channels(i), measure: false });
     }
   }
 
@@ -254,6 +279,7 @@ export async function render(ctx: ExportContext, opts: ExportOptions,
           await file.write(head);
           let done = 0;
           for (;;) {
+            feed?.window(start + done, Math.min(CHUNK, frames - done));
             const got = m._daw_export_render(CHUNK, fmt, dbToGain(gainDb), out);
             if (!got) break;
             const chunk = m.HEAPU8.slice(out, out + got * ch * bytes); // read after the call: memory may have grown
@@ -262,7 +288,7 @@ export async function render(ctx: ExportContext, opts: ExportOptions,
             done += got;
             // Hand the main thread back every ~80 ms so the page stays responsive.
             if (performance.now() - lastYield > 80) {
-              progress((n + done / frames) / passes.length);
+              progress(share + (1 - share) * (n + done / frames) / passes.length);
               await new Promise((r) => setTimeout(r, 0));
               lastYield = performance.now();
               if (signal.aborted) throw new Error("cancelled");
@@ -285,6 +311,7 @@ export async function render(ctx: ExportContext, opts: ExportOptions,
     }
   } finally {
     m._daw_export_end();
+    feed?.free();
     m._free(out); m._free(hdr); m._free(lou);
   }
   return { files, loudness, frames };
@@ -324,7 +351,7 @@ export function sessionInfo(ctx: ExportContext, opts: ExportOptions, files: Rend
   row("Key", key);
   row("Sample rate", `${RATE / 1000} kHz` + (model.rate() !== RATE ? ` (project rate ${model.rate() / 1000} kHz; sources were played at ${RATE / 1000} kHz)` : ", project rate, no resampling"));
   row("Bit depth", opts.format === "int24" ? "24-bit integer WAV, no dither" : "32-bit float WAV");
-  row("Processing", "none: no limiter, no normalising, no master effects");
+  row("Processing", "Togeda adds none: no limiter, no normalizing, no dither");
   row("Stem mode", opts.mode === "mixing" ? "For mixing (pre-fader, pre-pan, unity gain)" : "As heard (post-fader, post-pan, master fader, stereo)");
   row("Pan law", "balance (0 dB at center; the far side fades out; applies to as-heard stems and the mix)");
   const range = rangeTicks(ctx, opts.range);
@@ -359,11 +386,17 @@ export function sessionInfo(ctx: ExportContext, opts: ExportOptions, files: Rend
       : "These tracks play into another track in the mix. Their stems are their own clips only.");
     for (const [id, r] of routes) L.push(`${names.get(id)!} -> ${names.get(r.to!)!}`);
   }
-  const dry = withPlugins(model);
-  if (dry.length) {
+  const fx = withPlugins(model);
+  if (fx.length) {
     h("Plug-ins");
-    L.push("Plug-ins are not in WAV exports yet. These play through plug-ins in Togeda but export without them:");
-    for (const n of dry) L.push(n);
+    if (opts.plugins === "printed") {
+      L.push("Printed through Togeda Bridge, as they play in Togeda:");
+      for (const n of fx) L.push(n);
+      if (fx.includes("Main")) L.push("Main's plug-ins are in the reference mix only; the stems leave them out.");
+    } else {
+      L.push("Left out at export. These play through plug-ins in Togeda but export without them:");
+      for (const n of fx) L.push(n);
+    }
   }
   const returns = model.returns();
   if (returns.length) {

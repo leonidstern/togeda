@@ -19,7 +19,7 @@ import { mountCollab, type Collab } from "./collab";
 import { SIZE } from "../ui/sizes";
 import { ArrangeCanvas, RULER_H, type DrawClip, type Hit, type Row, type Scene, type View } from "./canvas";
 import { Engine, dbToGain, type LocalPlayState } from "./engine";
-import { sweepExportFiles, type ExportContext } from "./export";
+import { render as renderExport, sweepExportFiles, type ExportContext, type ExportOptions } from "./export";
 import { loadFxState, storeFxState } from "./fxstates";
 import { importDawproject, type ImportReport } from "./dawproject/apply";
 import { dragEnded, dragging, dragStarted, fileDrag } from "./drags";
@@ -35,6 +35,8 @@ import { bpmFromAcidFile, guessTempo, LOOP_SECONDS } from "./tempo";
 import { MAX_MARKERS, WarpMap } from "./warpmap";
 import { fadesOf } from "./ui/ClipEditor";
 import { BridgeClient } from "./bridge/client";
+import { commitProblem, commitTrack } from "./commit";
+import { chains } from "./prints";
 import { createPluginPanel } from "./bridge/panel";
 import { catalog } from "./bridge/catalog";
 import { App } from "./ui/App";
@@ -2214,6 +2216,7 @@ function trackMenu(id: string): MenuEntry[] {
     "-",
     { id: "track-clips", label: "Select All Clips on Track", run: () => select(scene.clips.filter((c) => c.editable && rows[c.row]?.trackId === id).map((c) => c.key)) },
     { id: "plugins", label: "Show Plug-ins", run: () => ctx.act.openFx(id) },
+    ...(chains(model).some((x) => x.id === id) ? [{ id: "commit-track", label: "Commit Track", disabled: ro || committing.has(id), run: () => void commit(id) }] : []),
     "-",
     cmd("new-track"),
     cmd("new-return"),
@@ -2223,6 +2226,28 @@ function trackMenu(id: string): MenuEntry[] {
       toast(`Deleted ${t.name}. ${keyLabel("Mod+Z")} brings it back.`);
     } },
   ];
+}
+// Commit Track (./commit.ts): prints the track through its plug-ins to a new track under it.
+const committing = new Set<string>();
+async function commit(id: string) {
+  const t = model.track(id);
+  if (!t || !canEdit() || committing.has(id)) return;
+  const problem = commitProblem(model, t, bridge);
+  if (problem) { toast(problem); return; }
+  committing.add(id);
+  let shown = -1;
+  toast(`Committing ${t.name}…`);
+  try {
+    const nid = await commitTrack({ model, media, engine, bridge, undo: sync.undo, progress: (d) => {
+      const pct = Math.floor(d * 10) * 10;
+      if (pct !== shown) { shown = pct; toast(`Committing ${t.name}… ${pct}%`); }
+    } }, id);
+    st.selectedTrack = nid;
+    reveal(nid, null);
+    toast(`Committed ${t.name} to a new track. The original is muted with its plug-ins off; ${keyLabel("Mod+Z")} undoes it.`);
+  } catch (e) {
+    toast(`Couldn't commit ${t.name}: ${(e as Error).message}`);
+  } finally { committing.delete(id); }
 }
 // Right-clicking anywhere else while a menu is open just closes it.
 addEventListener("contextmenu", (ev) => {
@@ -2458,7 +2483,7 @@ function exportDialog() {
   const sel = model.clips().filter((c) => st.selection.includes(c.id));
   const selection: [number, number] | null = sel.length
     ? [Math.min(...sel.map((c) => c.span.s)), Math.max(...sel.map((c) => c.span.s + model.lengthTicks(c)))] : null;
-  exporting = { model, media, engine, user: sync.user, project: (model.meta.get("name") as string) || projectName(), projectId: project,
+  exporting = { model, media, engine, bridge, user: sync.user, project: (model.meta.get("name") as string) || projectName(), projectId: project,
     loop: st.loop.e > st.loop.s ? [st.loop.s, st.loop.e] : null, selection };
   ui.bump();
 }
@@ -2757,8 +2782,11 @@ addEventListener("beforeunload", (e) => { if (sync.unacked() > 0) e.preventDefau
 
 // Test and debugging hook.
 (window as unknown as { __arrange: unknown }).__arrange = {
-  model, media, pipe, engine, st, sync, rec, bridge, fxPanel, session: ctx.session, canvas: () => canvas, act: ctx.act, autoEdit,
+  model, media, pipe, engine, st, sync, rec, bridge, fxPanel, session: ctx.session, canvas: () => canvas, act: ctx.act, autoEdit, commit,
   pic, picEdit,
+  // Tests: one export's files, as the dialog would make them (./export.ts).
+  exportRender: (o: ExportOptions) => renderExport({ model, media, engine, bridge, user: sync.user, project: "Test", projectId: project },
+    o, () => {}, new AbortController().signal),
   scene: () => scene,
   rows: () => rows,
   status: () => ({ text: sync.statusText(), unacked: sync.unacked(), joined: sync.joined(), engine: engine.ready, quanta: engine.quanta() }),
