@@ -58,9 +58,9 @@ await A.fill("[role=dialog] [name=email]", "ben@dev.local");
 await pick(A, "[role=dialog] [data-name=invite-role]", "Can comment");
 await A.click("[role=dialog] [data-invite]");
 ok("invite adds Ben", await until(A, () => /ben@dev\.local/.test(document.querySelector("[role=dialog] .msg")?.textContent ?? "")));
-await pick(A, "[role=dialog] [data-name=link]", "Anyone with the link can view");
-ok("link appears", await until(A, () => document.querySelector("[role=dialog] .linkbox input")?.value.includes("link=")));
-const link = await A.inputValue("[role=dialog] .linkbox input");
+await pick(A, "[role=dialog] [data-name=link]", "Anyone with the link can listen");
+ok("link appears", await until(A, () => document.querySelector("[role=dialog] [data-link-url]")?.textContent.includes("link=")));
+const link = await A.textContent("[role=dialog] [data-link-url]");
 await shot(A, "share-dialog");
 await A.click("[role=dialog] .foot button");
 

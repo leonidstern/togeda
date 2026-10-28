@@ -18,14 +18,14 @@ Each person, and the share link, has a role. Set it in **Share** (see
 
 | Role | Can |
 |---|---|
-| **Can view** (link only) | Play the song, solo tracks, export, and map the **In every project** list to a MIDI controller |
+| **Can listen** (link only) | Play the song, solo tracks, export, and map the **In every project** list to a MIDI controller |
 | **Can comment** | All of the above, plus comment, reply and resolve |
 | **Can edit** | Edit the song, invite people, and add an exported mix to Project Audio |
-| **Owner** | All of the above, plus change roles, remove people, set link sharing and **Reset Link** |
+| **Owner** | All of the above, plus change roles, remove people, set the project link and **Make New Link** |
 
-**Can view** is only for the share link: people you invite can comment or
-edit. **Can review** is for people outside the project; see [Sending for
-review](#sending-for-review).
+**Can listen** is only for the project link: people you invite can comment
+or edit. People outside the project review a version instead; see [Sending
+for review](#sending-for-review).
 
 ## Shared and personal
 
@@ -54,32 +54,46 @@ Anyone who can comment can use it without being able to edit.
 ## Sending for review
 
 When a director, a client or an artist needs to hear a version and say what
-to change, add them in **Share** with **Can review**. They don't join the
+to change, send it from the **Review** tab in **Share**. They don't join the
 project and need no account: each reviewer gets their own link to one
 version, with the picture and the mix, and nothing else.
 
-![Inviting a reviewer in the Share window](images/review-invite.png)
+![The Review tab in the Share window](images/review-invite.png)
 
-1. Choose **Share**, then **Can review** in the role menu.
-2. Type the reviewer's **Name**. The email is optional: Togeda doesn't send
-   mail yet, so you send the link yourself.
-3. **Version**: **A new mix of the project as it is now**, or a version you
-   already sent, so several people hear the same mix.
-4. For a new version: a **Name** for it (such as Final Mix), the **Times**
-   comments show (bars, minutes, or the picture's timecode) and how long the
-   link works.
-5. **Must approve** gives them **Approve** and **Request Changes**. Without
-   it they can only comment.
-6. Choose **Invite**. For a new version, Togeda makes the mix as you hear it
-   (with your plug-ins through Togeda Bridge, so connect it first if tracks
-   use plug-ins), uploads a small AAC copy and saves the project as a named
+1. Choose **Share**, then **Review**.
+2. **Mix**: **New Mix** bounces Main as you hear it now. **One Already
+   Sent** adds people to a version you sent before, so they hear the same
+   mix.
+3. For a new mix, a **Version name** such as Final Mix.
+4. **Reviewers**: a name for each, and an email if you like (Togeda doesn't
+   send mail yet, so you send the link yourself). **Approves** gives them
+   **Approve** and **Request Changes**; **Comments** can only comment.
+   **+ Add Reviewer** adds another person to the same send.
+5. For a new mix, the **Comment times** (bars, minutes, or the picture's
+   timecode) and how long the link works.
+6. Choose **Make Mix and Send** (or **Add to v1**). Togeda makes the mix
+   with your plug-ins through Togeda Bridge (connect it first if tracks use
+   plug-ins), uploads a small AAC copy and saves the project as a named
    version, "Review v1 · Final Mix", in History.
 
-The **Reviewers** list in the Share window shows each reviewer with
-**Copy Link**, whether they opened it, and what they decided. **Turn Off**
-ends one person's link; they're told to ask you for a new one. The toolbar
-shows the latest version's approvals next to **Share**, such as "v1: 1 of 2
-approved".
+While the mix is made, **Cancel** stops it and nothing is sent. **Keep
+Working** closes the window: the toolbar shows the progress next to
+**Share**, and Share has the links when it's done.
+
+If the project has a picture that isn't shared, the Review tab says so:
+**Share Picture Copy…** shares it first, or **Send Without Picture** sends
+the mix alone.
+
+![A version sent, with each reviewer's link](images/review-sent.png)
+
+When it's sent, each reviewer has **Copy Link** and **Copy Message** (a
+short note with the link, what to do and until when it works). **Sent for
+review** lists every version with its reviewers: whether they opened it,
+how many comments they left, and what they decided. **Add Reviewer** adds
+someone to that version, and **Turn Off** ends one person's link; they're
+told to ask you for a new one. The toolbar shows the latest version's
+approvals next to **Share**, such as "v1: 1 of 2 approved"; click it to
+open the Review tab.
 
 ### What a reviewer sees
 

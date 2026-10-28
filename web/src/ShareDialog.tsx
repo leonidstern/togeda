@@ -1,66 +1,98 @@
-// Share dialog (product-ux.md section 3.2, PUX-34): invite by email with a
-// role, people and their roles, link sharing with Copy and Reset. Used by
-// the home page card menu and the arrangement toolbar.
+// Share window (product-ux.md section 3.2, PUX-34), arrangement toolbar.
 //
-// Roles (Leo 2026-10-28): Can edit, Can comment, and Can review for people
-// outside the project. A reviewer gets their own link to one version: the
-// project page in review mode with the picture and the printed mix only
-// (../review/). Inviting the first reviewer of a version makes that mix
-// (the arranger's `review.send`); later ones can join a version already sent.
+// Two tabs (Leo 2026-10-28, design A+ after the Frame.io review,
+// https://claude.ai/artifact/D56zDREQ4JyRXtn6Rmz8V1):
+// - People: who is in the project (Can edit, Can comment) and the project
+//   link (off, or anyone with it can listen, comment or edit).
+// - Review: send a mix to people outside the project. Each reviewer gets
+//   their own link to one version: the project page in review mode with the
+//   picture and the printed mix only (../review/). A new version bounces Main
+//   as heard (the arranger's `review.send`); more people can be added to a
+//   version already sent. Every version sent is listed with its people.
+// Only people who can edit get the Review tab.
 
 import { useEffect, useRef, useState } from "react";
+import { Button } from "react-aria-components";
 import { whenAt } from "./arrange/browser";
 import type { TeamReview } from "./arrange/collab";
 import { api, ApiError, type ProjectInfo } from "./account";
 import { inviteReply, projectInfoReply } from "./replies";
 import { personColor } from "./palette";
-import { Avatar, Checkbox, cx, fieldClass, Push, Select, Sheet, sheetBody, sheetH2, sheetH3 } from "./ui/kit";
+import { Avatar, cx, fieldClass, Push, Seg, segItem, segOn, Select, Sheet, sheetBody, sheetH2, sheetH3 } from "./ui/kit";
 import { askConfirm } from "./ui/ask";
 
-// "Can view" is no longer given (Leo 2026-10-28): people in the project comment, people outside it review.
+// "Can view" is no longer given to people (Leo 2026-10-28): people in the project comment, people outside it review.
 const ROLES = ["editor", "commenter"] as const;
-const ROLE_NAME: Record<string, string> = { owner: "Owner", editor: "Can edit", commenter: "Can comment", reviewer: "Can review", viewer: "Can view", link: "Via link" };
-const LINK_NAME = { off: "Off: only people you invite", view: "Anyone with the link can view", comment: "Anyone with the link can comment", edit: "Anyone with the link can edit" };
+const ROLE_NAME: Record<string, string> = { owner: "Owner", editor: "Can edit", commenter: "Can comment", viewer: "Can view", link: "Via link" };
+const LINK_NAME = { off: "Off: only people you invite", view: "Anyone with the link can listen", comment: "Anyone with the link can comment", edit: "Anyone with the link can edit" };
 
 export function linkUrl(project: string, token: string): string {
   return `${location.origin}/p/${project}?link=${token}`;
 }
+export const reviewUrl = (token: string) => `${location.origin}/r/${token}`;
 
 const muted = "text-text2 text-[11px]";
 const note = "text-[11px] text-text3";
+const label = "w-[96px] flex-none text-text2 text-[12px]";
+const DAYS = [{ id: "7", label: "7 days" }, { id: "14", label: "14 days" }, { id: "30", label: "30 days" }, { id: "90", label: "90 days" }];
+const dateOf = (s: number) => new Date(s * 1000).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+const title = (r: { n: number; label: string }) => `v${r.n}${r.label ? ` · ${r.label}` : ""}`;
 
-function RoleSelect({ name, value, onChange, disabled, review }: { name: string; value: string; onChange?: (v: string) => void; disabled?: boolean; review?: boolean }) {
-  return <Select name={name} data-name={name} label="Role" value={value} isDisabled={disabled} onChange={(v) => onChange?.(v)}
-    options={[...ROLES, ...(review ? ["reviewer" as const] : [])].map((r) => ({ id: r, label: ROLE_NAME[r] }))} />;
-}
-
-/** What the arranger gives the Share window for Can review (the home page has none: no mix to make there). */
+/** What the arranger gives the Share window for the Review tab (people who can edit only). */
 export type ReviewSender = {
   reviews: TeamReview[];
   hasPicture: boolean;
   /** The project has a picture nobody shared a copy of: reviewers wouldn't see it. */
   pictureUnshared: boolean;
-  /** Makes and uploads the mix, then the review for these people; or adds them to the review `to`. Progress in words. */
-  send(o: { to: string | null; label: string; days: number; times: string; reviewers: { name: string; email: string; approve: boolean }[] },
-    progress: (text: string) => void): Promise<void>;
+  /** Opens Share Picture Copy (the picture track's own sheet). */
+  sharePicture(): void;
+  tab: "people" | "review";
+  setTab(t: "people" | "review"): void;
+  /** A new version being made: the step in words, 0-1, and Cancel. */
+  job: { text: string; done: number; cancel: () => void } | null;
+  /** The send that just finished, shown until Done: the version and the people added. */
+  sent: { id: string; ids: string[] } | null;
+  clearSent(): void;
+  /** Bounces the mix and makes the review for these people, or adds them to the review `to`. */
+  send(o: { to: string | null; label: string; days: number; times: string; reviewers: { name: string; email: string; approve: boolean }[] }): Promise<void>;
   setOff(reviewer: string, off: boolean): Promise<void>;
 };
-export const reviewUrl = (token: string) => `${location.origin}/r/${token}`;
-const DAYS = [{ id: "7", label: "7 days" }, { id: "14", label: "14 days" }, { id: "30", label: "30 days" }, { id: "90", label: "90 days" }];
 
-function Person({ color, initial, name, sub, children }: { color: string; initial: string; name: string; sub: string; children: React.ReactNode }) {
+/** A row of our own segmented buttons for a choice of two or three. */
+function Pick({ name, value, options, onChange, disabled }: {
+  name: string; value: string; options: { id: string; label: string; disabled?: boolean }[]; onChange: (v: string) => void; disabled?: boolean;
+}) {
+  return (
+    <Seg role="group" aria-label={name} data-group={name} className="flex-none self-start">
+      {options.map((o) => (
+        <Button key={o.id} data-pick={o.id} aria-pressed={value === o.id} isDisabled={disabled || o.disabled}
+          className={cx(segItem, "!h-[20px] !px-2.5 text-[12px] whitespace-nowrap disabled:opacity-40", value === o.id ? segOn : "text-text2")}
+          onPress={() => onChange(o.id)}>{o.label}</Button>
+      ))}
+    </Seg>
+  );
+}
+
+function Person({ color, initial, name, sub, subClass, children }: {
+  color: string; initial: string; name: string; sub: string; subClass?: string; children?: React.ReactNode;
+}) {
   return (
     <div className="person flex gap-2.5 items-center py-[5px]">
       {initial === "@"
         ? <span className="avatar size-6 rounded-full inline-grid place-items-center text-[11px] font-medium flex-none bg-ctl text-text">@</span>
         : <Avatar name={initial} color={color} />}
       <span className="flex-1 min-w-0 flex flex-col">
-        <span className="overflow-hidden text-ellipsis whitespace-nowrap">{name}</span>
-        <small className={muted}>{sub}</small>
+        <span className="break-words">{name}</span>
+        <small className={cx(muted, "break-words", subClass)}>{sub}</small>
       </span>
       {children}
     </div>
   );
+}
+
+/** A line under the control it answers. */
+function Msg({ m }: { m: { text: string; err: boolean } | null }) {
+  return m?.text ? <p className={cx("msg m-0 mt-1.5 text-[12px]", m.err ? "text-red" : "text-text2")} role="status">{m.text}</p> : null;
 }
 
 /** Last reply per project, so the sheet opens at once and refreshes behind. */
@@ -70,20 +102,11 @@ export function ShareDialog({ project, isOpen, onOpenChange, onChange, initial, 
   project: string; isOpen: boolean; onOpenChange: (open: boolean) => void; onChange?: () => void;
   /** Info the page already has (the arranger loads it on start). */
   initial?: ProjectInfo | null;
-  /** Can review: only where the mix can be made (the arranger). */
+  /** The Review tab: only for people who can edit. */
   review?: ReviewSender;
 }) {
   const [info, setInfo] = useState<ProjectInfo | null>(null);
-  const [msg, setMsg] = useState({ text: "", err: false });
-  const [email, setEmail] = useState("");
-  const [inviteRole, setInviteRole] = useState("editor");
-  const [rv, setRv] = useState({ name: "", approve: true, to: "new", label: "", days: "14", times: "" });
-  const [sending, setSending] = useState(false);
-  const linkRef = useRef<HTMLInputElement>(null);
-  const reviewing = inviteRole === "reviewer" && !!review;
-  const open = (review?.reviews ?? []).filter((r) => r.expires * 1000 > Date.now());
-  const times = rv.times || (review?.hasPicture ? "timecode" : "bars");
-
+  const tab = review ? review.tab : "people";
   const load = async () => {
     const i = await api(`/v1/projects/${project}`, { project, schema: projectInfoReply });
     seen.set(project, i);
@@ -91,7 +114,7 @@ export function ShareDialog({ project, isOpen, onOpenChange, onChange, initial, 
   };
 
   useEffect(() => {
-    if (!isOpen) { setInfo(null); setMsg({ text: "", err: false }); setEmail(""); return; }
+    if (!isOpen) { setInfo(null); return; }
     setInfo(seen.get(project) ?? (initial?.id === project ? initial : null));
     load().catch((e) => {
       onOpenChange(false);
@@ -100,60 +123,8 @@ export function ShareDialog({ project, isOpen, onOpenChange, onChange, initial, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, project]);
 
-  async function act(fn: () => Promise<unknown>, ok = ""): Promise<boolean> {
-    try {
-      await fn();
-      setMsg({ text: ok, err: false });
-      await load();
-      onChange?.();
-      return true;
-    } catch (e) {
-      setMsg({ text: "Couldn't save the change. Try again.", err: true });
-      return false;
-    }
-  }
-
-  async function inviteReviewer() {
-    const name = rv.name.trim(), mail = email.trim();
-    if (!review || sending) return;
-    if (!name) { setMsg({ text: "Enter the reviewer's name. The email is optional.", err: true }); return; }
-    if (mail && !mail.includes("@")) { setMsg({ text: "Enter an email address, or leave it empty.", err: true }); return; }
-    setSending(true);
-    try {
-      await review.send({ to: rv.to === "new" || !open.some((r) => r.id === rv.to) ? null : rv.to, label: rv.label.trim(), days: Number(rv.days), times,
-        reviewers: [{ name, email: mail, approve: rv.approve }] }, (text) => setMsg({ text, err: false }));
-      setMsg({ text: `${name} can open the review now. Copy their link below and send it to them.`, err: false });
-      setRv({ ...rv, name: "", label: "" });
-      setEmail("");
-    } catch (e) {
-      setMsg({ text: `Couldn't send the review: ${e instanceof Error ? e.message : String(e)}`, err: true });
-    } finally { setSending(false); }
-  }
-
-  async function invite() {
-    if (reviewing) { await inviteReviewer(); return; }
-    const to = email.trim();
-    if (!to.includes("@")) { setMsg({ text: "Enter an email address.", err: true }); return; }
-    let status = "";
-    const done = await act(async () => {
-      status = (await api(`/v1/projects/${project}/members`, { method: "POST", body: { email: to, role: inviteRole }, project, schema: inviteReply })).status;
-    });
-    if (done) setMsg({ text: status === "added" ? `${to} can open the project now.` : `Invited ${to}. They join when they sign in with that email; send them the project link.`, err: false });
-  }
-
-  function copy() {
-    const input = linkRef.current;
-    if (!input) return;
-    input.select();
-    void navigator.clipboard?.writeText(input.value).then(() => setMsg({ text: "Link copied.", err: false }), () => {});
-  }
-
-  const owner = info?.role === "owner";
-  const canInvite = owner || info?.role === "editor";
-  const link = info?.link;
-
   return (
-    <Sheet isOpen={isOpen} onOpenChange={onOpenChange} label="Share" className={cx(review ? "w-[min(560px,calc(100vw-32px))]" : "w-[min(480px,calc(100vw-32px))]")}>
+    <Sheet isOpen={isOpen} onOpenChange={onOpenChange} label="Share" className={review ? "w-[min(560px,calc(100vw-32px))]" : "w-[min(480px,calc(100vw-32px))]"}>
       {!info && (
         <div className={sheetBody}>
           <h2 className={sheetH2}>Share</h2>
@@ -164,121 +135,307 @@ export function ShareDialog({ project, isOpen, onOpenChange, onChange, initial, 
       {info && (
         <div className={cx(sheetBody, "in")}>
           <h2 className={sheetH2}>Share “{info.name}”</h2>
-          {canInvite && (
-            <div>
-              <h3 className={sheetH3}>{reviewing ? "Invite a reviewer" : "Invite by email"}</h3>
-              <form className="flex flex-col gap-2" onSubmit={(e) => { e.preventDefault(); void invite(); }}>
-                <div className="flex gap-2 items-center">
-                  {reviewing && <input className={cx(fieldClass, "w-[120px]")} name="reviewer-name" placeholder="Name" aria-label="Reviewer's name" autoComplete="off" maxLength={80}
-                    value={rv.name} onChange={(e) => setRv({ ...rv, name: e.target.value })} />}
-                  <input className={cx(fieldClass, "flex-1")} name="email" type="email" placeholder={reviewing ? "Email (optional)" : "name@example.com"} aria-label="Email" autoComplete="off"
-                    value={email} onChange={(e) => setEmail(e.target.value)} />
-                  <RoleSelect name="invite-role" value={inviteRole} onChange={setInviteRole} review={!!review} />
-                  <Push primary type="submit" data-invite isDisabled={sending}>Invite</Push>
-                </div>
-                {reviewing && <>
-                  <div className="flex gap-2 items-center">
-                    <span className={cx(muted, "w-[64px]")}>Version</span>
-                    <Select className="flex-1" name="review-to" data-name="review-to" label="Version" value={open.some((r) => r.id === rv.to) ? rv.to : "new"} onChange={(v) => setRv({ ...rv, to: v })}
-                      options={[{ id: "new", label: "A new mix of the project as it is now" },
-                        ...open.map((r) => ({ id: r.id, label: `v${r.n}${r.label ? ` · ${r.label}` : ""}, sent ${whenAt(r.at * 1000)}` }))]} />
-                  </div>
-                  {(rv.to === "new" || !open.some((r) => r.id === rv.to)) && <>
-                    <div className="flex gap-2 items-center">
-                      <span className={cx(muted, "w-[64px]")}>Name</span>
-                      <input className={cx(fieldClass, "flex-1")} name="review-label" placeholder={`v${(review!.reviews[0]?.n ?? 0) + 1}, or a name such as Final Mix`} aria-label="Version name"
-                        autoComplete="off" maxLength={120} value={rv.label} onChange={(e) => setRv({ ...rv, label: e.target.value })} />
-                    </div>
-                    <div className="flex gap-2 items-center">
-                      <span className={cx(muted, "w-[64px]")}>Times</span>
-                      <Select className="flex-1" name="review-times" data-name="review-times" label="Times in comments" value={times} onChange={(v) => setRv({ ...rv, times: v })}
-                        options={[{ id: "bars", label: "Bars" }, { id: "minutes", label: "Minutes and seconds" }, ...(review!.hasPicture ? [{ id: "timecode", label: "Timecode" }] : [])]} />
-                      <Select name="review-days" data-name="review-days" label="Link works for" value={rv.days} onChange={(v) => setRv({ ...rv, days: v })}
-                        options={DAYS} prefix={<span className="lbl text-text2">Link works</span>} />
-                    </div>
-                  </>}
-                  <Checkbox className="text-[12px]" data-must-approve="" isSelected={rv.approve} onChange={(on) => setRv({ ...rv, approve: on })}>
-                    Must approve: they get Approve and Request Changes
-                  </Checkbox>
-                  <p className={cx(note, "m-0")}>{rv.to === "new" || !open.some((r) => r.id === rv.to)
-                    ? `Togeda makes the mix as you hear it now and uploads it. The reviewer sees ${review!.hasPicture ? "the picture and this mix" : "this mix"}, no tracks, and needs no account.${review!.pictureUnshared ? " The picture isn't shared yet, so they won't see it: choose Share Picture Copy in the picture track's menu first." : ""}`
-                    : "They hear the same mix as the others on this version."}</p>
-                </>}
-              </form>
-            </div>
-          )}
-          <div>
-            <h3 className={sheetH3}>People</h3>
-            {info.people.map((p) => (
-              <Person key={p.id} color={personColor(p.name)} initial={p.name} name={`${p.name}${p.id === info.me ? " (you)" : ""}`} sub={p.email}>
-                {p.role === "owner" || p.role === "link" || !owner
-                  ? <span className={muted}>{ROLE_NAME[p.role] ?? p.role}</span>
-                  : <>
-                    <RoleSelect name={`role:${p.id}`} value={p.role}
-                      onChange={(role) => void act(() => api(`/v1/projects/${project}/members/${p.id}`, { method: "PATCH", body: { role }, project }), "Role changed.")} />
-                    <Push small aria-label={`Remove ${p.name}`} data-remove={p.id}
-                      onPress={() => void act(() => api(`/v1/projects/${project}/members/${p.id}`, { method: "DELETE", project }), "Removed.")}>Remove</Push>
-                  </>}
-              </Person>
-            ))}
-            {(info.invites ?? []).map((i) => (
-              <Person key={i.email} color="" initial="@" name={i.email} sub="Invited · joins when they sign in with this email">
-                <span className={muted}>{ROLE_NAME[i.role]}</span>
-                {canInvite && <Push small data-uninvite={i.email}
-                  onPress={() => void act(() => api(`/v1/projects/${project}/invites/${encodeURIComponent(i.email)}`, { method: "DELETE", project }), "Invite canceled.")}>Cancel</Push>}
-              </Person>
-            ))}
-          </div>
-          {review && open.length > 0 && (
-            <div id="share-reviewers">
-              <h3 className={sheetH3}>Reviewers</h3>
-              {open.slice(0, 4).map((r) => {
-                const need = r.reviewers.filter((p) => p.approve), ok = need.filter((p) => p.decision === "approved").length;
-                return (
-                  <div key={r.id} data-review={r.n} className="mb-2">
-                    <div className={cx(muted, "py-0.5")}>v{r.n}{r.label ? ` · ${r.label}` : ""} · sent {whenAt(r.at * 1000)}{r.by ? ` by ${r.by}` : ""}{need.length ? ` · ${ok} of ${need.length} approved` : ""}</div>
-                    {r.reviewers.map((p) => (
-                      <Person key={p.id} color={personColor(p.name)} initial={p.name} name={p.name}
-                        sub={[p.approve ? "Must approve" : "Comments only", p.off ? "Link off" : p.opens ? `Opened ${p.opens === 1 ? "once" : `${p.opens} times`}` : "Not opened yet",
-                          p.decision === "approved" ? "Approved" : p.decision === "changes" ? "Wants changes" : ""].filter(Boolean).join(" · ")}>
-                        <Push small data-copy-review={p.id} isDisabled={p.off}
-                          onPress={() => void navigator.clipboard?.writeText(reviewUrl(p.token)).then(() => setMsg({ text: `${p.name}'s link copied.`, err: false }), () => {})}>Copy Link</Push>
-                        {canInvite && <Push small data-review-off={p.id}
-                          onPress={() => void review.setOff(p.id, !p.off).then(() => setMsg({ text: p.off ? "Link on again." : `${p.name}'s link is off.`, err: false }), () => setMsg({ text: "Couldn't save the change. Try again.", err: true }))}>
-                          {p.off ? "Turn On" : "Turn Off"}</Push>}
-                      </Person>
-                    ))}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-          {link && (
-            <div>
-              <h3 className={sheetH3}>Link sharing</h3>
-              <div className="flex gap-2 items-center">
-                <Select className="flex-1" name="link" data-name="link" label="Link sharing" value={link.mode} isDisabled={!owner}
-                  onChange={(v) => void act(() => api(`/v1/projects/${project}/link`, { method: "PUT", body: { mode: v }, project }), "Link sharing updated.")}
-                  options={(Object.keys(LINK_NAME) as (keyof typeof LINK_NAME)[]).map((m) => ({ id: m, label: LINK_NAME[m] }))} />
-              </div>
-              {link.token && <>
-                <div className="linkbox flex gap-2 mt-2">
-                  <input ref={linkRef} className={cx(fieldClass, "flex-1 text-[11px] text-text2")} readOnly value={linkUrl(project, link.token)} aria-label="Share link" />
-                  <Push small primary data-copy onPress={copy}>Copy Link</Push>
-                  {owner && <Push small data-reset
-                    onPress={() => void act(() => api(`/v1/projects/${project}/link/reset`, { method: "POST", project }), "New link made. The old link no longer works.")}>Reset Link</Push>}
-                </div>
-                <p className={cx(note, "my-[11px]")}>{link.mode === "view" ? "No account needed to listen." : "People sign in, then land in the project."}</p>
-              </>}
-            </div>
-          )}
-          <p className={cx("msg my-3 text-[12px] min-h-4", msg.err ? "text-red" : "text-text2")} role="status">{msg.text}</p>
+          {review && <Pick name="share-tab" value={tab} onChange={(t) => review.setTab(t as "people" | "review")}
+            options={[{ id: "people", label: "People" }, { id: "review", label: "Review" }]} />}
+          {tab === "review" && review
+            ? <ReviewTab project={info.name} review={review} close={() => onOpenChange(false)} />
+            : <PeopleTab project={project} info={info} reload={async () => { await load(); onChange?.(); }} />}
           <div className="foot flex gap-2 justify-end items-center">
-            <span className={cx(note, "flex-1")}>People who had access may keep a copy of what they already opened.</span>
             <Push slot="close">Done</Push>
           </div>
         </div>
       )}
     </Sheet>
+  );
+}
+
+// ---------- People ----------
+
+function PeopleTab({ project, info, reload }: { project: string; info: ProjectInfo; reload: () => Promise<void> }) {
+  const [msg, setMsg] = useState<{ where: string; text: string; err: boolean } | null>(null);
+  const [email, setEmail] = useState("");
+  const [role, setRole] = useState("editor");
+  const [removing, setRemoving] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  const owner = info.role === "owner";
+  const canInvite = owner || info.role === "editor";
+  const link = info.link;
+  const at = (where: string) => (msg?.where === where ? msg : null);
+
+  async function act(where: string, fn: () => Promise<unknown>, ok = ""): Promise<boolean> {
+    try {
+      await fn();
+      setMsg({ where, text: ok, err: false });
+      await reload();
+      return true;
+    } catch {
+      setMsg({ where, text: "Couldn't save the change. Try again.", err: true });
+      return false;
+    }
+  }
+
+  async function invite() {
+    const to = email.trim();
+    if (!to.includes("@")) { setMsg({ where: "invite", text: "Enter an email address.", err: true }); return; }
+    let status = "";
+    const done = await act("invite", async () => {
+      status = (await api(`/v1/projects/${project}/members`, { method: "POST", body: { email: to, role }, project, schema: inviteReply })).status;
+    });
+    if (done) {
+      setMsg({ where: "invite", text: status === "added" ? `${to} can open the project now.` : `Invited ${to}. They join when they sign in with that email; send them the project link.`, err: false });
+      setEmail("");
+    }
+  }
+
+  return (
+    <>
+      {canInvite && (
+        <div>
+          <h3 className={sheetH3}>Invite to project</h3>
+          <form className="flex gap-2 items-center" onSubmit={(e) => { e.preventDefault(); void invite(); }}>
+            <input className={cx(fieldClass, "flex-1")} name="email" type="email" placeholder="Email address" aria-label="Email" autoComplete="off"
+              value={email} onChange={(e) => setEmail(e.target.value)} />
+            <Select name="invite-role" data-name="invite-role" label="Role" value={role} onChange={setRole}
+              options={ROLES.map((r) => ({ id: r, label: ROLE_NAME[r] }))} />
+            <Push primary type="submit" data-invite>Invite</Push>
+          </form>
+          <Msg m={at("invite")} />
+        </div>
+      )}
+      <div>
+        <h3 className={sheetH3}>People in this project</h3>
+        {info.people.map((p) => removing === p.id
+          ? (
+            <div key={p.id} className="person py-[5px] flex flex-col gap-1.5" data-removing={p.id}>
+              <span className="text-[12px]">Remove {p.name}? They lose access to the project. They may keep a copy of what they already opened.</span>
+              <span className="flex gap-2 justify-end">
+                <Push small onPress={() => setRemoving(null)}>Keep</Push>
+                <Push small danger data-remove-ok={p.id}
+                  onPress={() => { setRemoving(null); void act("people", () => api(`/v1/projects/${project}/members/${p.id}`, { method: "DELETE", project }), `${p.name} was removed.`); }}>Remove</Push>
+              </span>
+            </div>
+          )
+          : (
+            <Person key={p.id} color={personColor(p.name)} initial={p.name} name={`${p.name}${p.id === info.me ? " (you)" : ""}`} sub={p.email}>
+              {p.role === "owner" || p.role === "link" || !owner
+                ? <span className={muted}>{ROLE_NAME[p.role] ?? p.role}</span>
+                : <>
+                  <Select name={`role:${p.id}`} data-name={`role:${p.id}`} label="Role" value={p.role}
+                    onChange={(r) => void act("people", () => api(`/v1/projects/${project}/members/${p.id}`, { method: "PATCH", body: { role: r }, project }), "Role changed.")}
+                    options={ROLES.map((r) => ({ id: r, label: ROLE_NAME[r] }))} />
+                  <Push small aria-label={`Remove ${p.name}`} data-remove={p.id} onPress={() => setRemoving(p.id)}>Remove</Push>
+                </>}
+            </Person>
+          ))}
+        {(info.invites ?? []).map((i) => (
+          <Person key={i.email} color="" initial="@" name={i.email} sub={`Invited · ${ROLE_NAME[i.role] ?? i.role} · joins when they sign in with this email`}>
+            {canInvite && <Push small data-uninvite={i.email}
+              onPress={() => void act("people", () => api(`/v1/projects/${project}/invites/${encodeURIComponent(i.email)}`, { method: "DELETE", project }), "Invite canceled.")}>Cancel Invite</Push>}
+          </Person>
+        ))}
+        <Msg m={at("people")} />
+      </div>
+      {link && (
+        <div>
+          <h3 className={sheetH3}>Project link</h3>
+          <Select className="w-full" name="link" data-name="link" label="Project link" value={link.mode} isDisabled={!owner}
+            onChange={(v) => void act("link", () => api(`/v1/projects/${project}/link`, { method: "PUT", body: { mode: v }, project }), "")}
+            options={(Object.keys(LINK_NAME) as (keyof typeof LINK_NAME)[]).map((m) => ({ id: m, label: LINK_NAME[m] }))} />
+          {link.mode === "edit" && <p className="m-0 mt-1.5 text-[12px] text-red" data-link-warning>Anyone who gets this link can change the project.</p>}
+          {link.token && <>
+            <p className="linkbox m-0 mt-2 text-[12px] text-text break-all select-all" data-link-url>{linkUrl(project, link.token)}</p>
+            <div className="flex gap-2 mt-1.5 items-center">
+              <span className={cx(note, "flex-1")}>{link.mode === "view" ? "No account needed to listen." : "People sign in, then land in the project."}</span>
+              <Push small primary data-copy
+                onPress={() => void navigator.clipboard?.writeText(linkUrl(project, link.token!)).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); }, () => {})}>
+                {copied ? "Copied" : "Copy Link"}</Push>
+              {owner && <Push small data-reset
+                onPress={() => void act("link", () => api(`/v1/projects/${project}/link/reset`, { method: "POST", project }), "New link made. The old link stopped working.")}>Make New Link</Push>}
+            </div>
+          </>}
+          <Msg m={at("link")} />
+        </div>
+      )}
+    </>
+  );
+}
+
+// ---------- Review ----------
+
+type Row = { name: string; email: string; approve: boolean };
+const blank = (): Row => ({ name: "", email: "", approve: true });
+
+function ReviewTab({ project, review, close }: { project: string; review: ReviewSender; close: () => void }) {
+  const open = review.reviews.filter((r) => r.expires * 1000 > Date.now());
+  const [to, setTo] = useState<string>("new");
+  const [name, setName] = useState("");
+  const [rows, setRows] = useState<Row[]>([blank()]);
+  const [timesPick, setTimes] = useState("");
+  const [days, setDays] = useState("14");
+  const [noPicture, setNoPicture] = useState(false);
+  const [msg, setMsg] = useState<{ text: string; err: boolean } | null>(null);
+  const [copied, setCopied] = useState("");
+  const first = useRef<HTMLInputElement>(null);
+  const target = open.find((r) => r.id === to) ?? null;
+  const isNew = !target;
+  const times = timesPick || (review.hasPicture ? "timecode" : "bars");
+  const pictureBlocks = isNew && review.pictureUnshared && !noPicture;
+  const busy = !!review.job;
+
+  const copyText = (key: string, text: string) => void navigator.clipboard?.writeText(text).then(() => { setCopied(key); setTimeout(() => setCopied((k) => (k === key ? "" : k)), 1500); }, () => {});
+  const message = (r: TeamReview, p: TeamReview["reviewers"][number]) =>
+    `Hi ${p.name}, here's ${title(r)} of ${project}: ${reviewUrl(p.token)}\n`
+    + `Comment anywhere on the mix${p.approve ? ", then press Approve or Request Changes" : ""}. The link works until ${dateOf(r.expires)}.`;
+
+  async function send() {
+    const people = rows.map((r) => ({ ...r, name: r.name.trim(), email: r.email.trim() })).filter((r) => r.name || r.email);
+    if (!people.length || people.some((r) => !r.name)) { setMsg({ text: "Enter each reviewer's name. The email is optional.", err: true }); return; }
+    if (people.some((r) => r.email && !r.email.includes("@"))) { setMsg({ text: "Enter an email address, or leave it empty.", err: true }); return; }
+    setMsg(null);
+    try {
+      await review.send({ to: target?.id ?? null, label: name.trim(), days: Number(days), times, reviewers: people });
+      setRows([blank()]); setName(""); setTo("new");
+    } catch (e) {
+      const why = e instanceof Error ? e.message : String(e);
+      setMsg(why === "canceled" ? { text: "Canceled. Nothing was sent.", err: false } : { text: `Couldn't send it: ${why}`, err: true });
+    }
+  }
+
+  function addTo(id: string) {
+    review.clearSent();
+    setTo(id); setRows([blank()]); setMsg(null);
+    setTimeout(() => first.current?.focus(), 0);
+  }
+
+  const sent = review.sent && review.reviews.find((r) => r.id === review.sent!.id);
+  return (
+    <>
+      {review.job ? (
+        <div data-review-job>
+          <h3 className={sheetH3}>Sending</h3>
+          <p className="m-0 text-[12px]">{review.job.text}</p>
+          <div className="h-1 mt-1.5 rounded-[1px] bg-lane overflow-hidden"><div className="h-full bg-accent" style={{ width: `${Math.round(review.job.done * 100)}%` }} /></div>
+          <div className="flex gap-2 mt-2 items-center">
+            <span className={cx(note, "flex-1")}>Keep Working closes this window. The toolbar shows the progress, and Share has the links when it's done.</span>
+            <Push small data-review-cancel onPress={() => review.job?.cancel()}>Cancel</Push>
+            <Push small data-keep-working onPress={close}>Keep Working</Push>
+          </div>
+        </div>
+      ) : sent ? (
+        <div data-review-sent={sent.n}>
+          <h3 className={sheetH3}>Sent</h3>
+          <p className="m-0 mb-1 text-[13px] font-medium">{title(sent)} is ready. Copy each link and send it.</p>
+          {sent.reviewers.filter((p) => review.sent!.ids.includes(p.id)).map((p) => (
+            <div key={p.id} className="py-[5px] flex flex-col gap-1" data-sent-reviewer={p.id}>
+              <span className="flex gap-2 items-center">
+                <span className="flex-1">{p.name}</span>
+                <Push small data-copy-review={p.id} onPress={() => copyText(`l${p.id}`, reviewUrl(p.token))}>{copied === `l${p.id}` ? "Copied" : "Copy Link"}</Push>
+                <Push small data-copy-message={p.id} onPress={() => copyText(`m${p.id}`, message(sent, p))}>{copied === `m${p.id}` ? "Copied" : "Copy Message"}</Push>
+              </span>
+              <span className={cx(muted, "break-all select-all")}>{reviewUrl(p.token)}</span>
+            </div>
+          ))}
+          <div className="flex justify-end mt-1"><Push small data-sent-done onPress={() => review.clearSent()}>Send Another</Push></div>
+        </div>
+      ) : (
+        <form className="flex flex-col gap-2" data-review-form onSubmit={(e) => { e.preventDefault(); if (!pictureBlocks) void send(); }}>
+          <h3 className={sheetH3}>Send for review</h3>
+          <div className="flex gap-2 items-center">
+            <span className={label}>Mix</span>
+            <Pick name="review-mix" value={isNew ? "new" : "sent"} disabled={busy}
+              onChange={(v) => setTo(v === "new" ? "new" : open[0]?.id ?? "new")}
+              options={[{ id: "new", label: "New Mix" }, { id: "sent", label: "One Already Sent", disabled: !open.length }]} />
+          </div>
+          {isNew
+            ? <div className="flex gap-2 items-center">
+                <span className={label}>Version name</span>
+                <input className={cx(fieldClass, "flex-1")} name="review-label" placeholder={`v${(review.reviews[0]?.n ?? 0) + 1}, or a name such as Final Mix`} aria-label="Version name"
+                  autoComplete="off" maxLength={120} value={name} onChange={(e) => setName(e.target.value)} />
+              </div>
+            : <div className="flex gap-2 items-center">
+                <span className={label}>Version</span>
+                <Select className="flex-1" name="review-to" data-name="review-to" label="Version" value={target.id} onChange={setTo}
+                  options={open.map((r) => ({ id: r.id, label: `${title(r)}, sent ${whenAt(r.at * 1000)}` }))} />
+              </div>}
+          {rows.map((r, i) => (
+            <div key={i} className="flex gap-2 items-center" data-reviewer-row={i}>
+              <span className={label}>{i === 0 ? "Reviewers" : ""}</span>
+              <input ref={i === 0 ? first : undefined} className={cx(fieldClass, "w-[110px]")} name={`reviewer-name-${i}`} placeholder="Name" aria-label="Reviewer's name"
+                autoComplete="off" maxLength={80} value={r.name} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} />
+              <input className={cx(fieldClass, "flex-1")} name={`reviewer-email-${i}`} type="email" placeholder="Email (optional)" aria-label="Reviewer's email"
+                autoComplete="off" value={r.email} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, email: e.target.value } : x)))} />
+              <Pick name={`reviewer-approves-${i}`} value={r.approve ? "approves" : "comments"}
+                onChange={(v) => setRows(rows.map((x, j) => (j === i ? { ...x, approve: v === "approves" } : x)))}
+                options={[{ id: "approves", label: "Approves" }, { id: "comments", label: "Comments" }]} />
+              {rows.length > 1 && <Push small aria-label="Remove this reviewer" onPress={() => setRows(rows.filter((_, j) => j !== i))}>Remove</Push>}
+            </div>
+          ))}
+          <div className="flex gap-2 items-center">
+            <span className={label} />
+            <Push small data-add-row onPress={() => setRows([...rows, blank()])}>+ Add Reviewer</Push>
+            <span className={note}>Approves gets Approve and Request Changes. Comments can only comment.</span>
+          </div>
+          {isNew && <>
+            <div className="flex gap-2 items-center">
+              <span className={label}>Comment times</span>
+              <Pick name="review-times" value={times} onChange={setTimes}
+                options={[{ id: "bars", label: "Bars" }, { id: "minutes", label: "Minutes" }, ...(review.hasPicture ? [{ id: "timecode", label: "Timecode" }] : [])]} />
+            </div>
+            <div className="flex gap-2 items-center">
+              <span className={label}>Link works for</span>
+              <Select name="review-days" data-name="review-days" label="Link works for" value={days} onChange={setDays} options={DAYS} />
+              <span className={muted}>until {dateOf(Date.now() / 1000 + Number(days) * 86400)}</span>
+            </div>
+          </>}
+          {pictureBlocks && (
+            <div className="flex gap-2 items-center px-2.5 py-2 rounded-[2px] bg-yellow/10 shadow-[inset_0_0_0_1px_rgba(255,214,10,0.35)]" data-picture-warning>
+              <span className="flex-1 text-[12px]">The picture isn't shared, so reviewers won't see it.</span>
+              <Push small primary onPress={() => { close(); review.sharePicture(); }}>Share Picture Copy…</Push>
+              <Push small data-no-picture onPress={() => setNoPicture(true)}>Send Without Picture</Push>
+            </div>
+          )}
+          <div className="flex gap-2 items-center">
+            <span className={cx(note, "flex-1")}>{isNew
+              ? `Togeda bounces Main as you hear it now and uploads it. Reviewers see ${review.hasPicture && !review.pictureUnshared ? "the picture and the mix" : "the mix"}, not the tracks, and need no account.`
+              : `They hear the same mix as the others on v${target.n}.`}</span>
+            <Push primary type="submit" data-send isDisabled={busy || pictureBlocks}>{isNew ? "Make Mix and Send" : `Add to v${target.n}`}</Push>
+          </div>
+          <Msg m={msg} />
+        </form>
+      )}
+      {open.length > 0 && (
+        <div id="share-reviewers">
+          <h3 className={sheetH3}>Sent for review</h3>
+          {open.map((r) => {
+            const need = r.reviewers.filter((p) => p.approve), ok = need.filter((p) => p.decision === "approved").length;
+            return (
+              <div key={r.id} data-review={r.n} className="mb-3">
+                <div className="flex gap-2 items-baseline">
+                  <span className="font-medium">{title(r)}</span>
+                  <span className={cx(muted, "flex-1")}>Sent {whenAt(r.at * 1000)}{r.by ? ` by ${r.by}` : ""} · works until {dateOf(r.expires)}{need.length ? ` · ${ok} of ${need.length} approved` : ""}</span>
+                </div>
+                {r.reviewers.map((p) => {
+                  const said = r.comments.filter((c) => c.reviewer === p.id).length;
+                  const state = p.off ? { text: "Link off", cls: "text-text3" }
+                    : p.decision === "approved" ? { text: `Approved ${whenAt((p.decidedAt ?? 0) * 1000)}`, cls: "!text-green" }
+                    : p.decision === "changes" ? { text: `Asked for changes ${whenAt((p.decidedAt ?? 0) * 1000)}`, cls: "!text-yellow" }
+                    : p.opens ? { text: `Opened ${p.opens === 1 ? "once" : `${p.opens} times`}`, cls: "" } : { text: "Not opened yet", cls: "" };
+                  const sub = [p.approve ? "Approves" : "Comments only", state.text, said ? `${said} comment${said === 1 ? "" : "s"}` : ""].filter(Boolean).join(" · ");
+                  return (
+                    <Person key={p.id} color={personColor(p.name)} initial={p.name} name={p.name} sub={sub} subClass={state.cls}>
+                      <Push small data-copy-review={p.id} isDisabled={p.off} onPress={() => copyText(`l${p.id}`, reviewUrl(p.token))}>{copied === `l${p.id}` ? "Copied" : "Copy Link"}</Push>
+                      <Push small data-review-off={p.id}
+                        onPress={() => void review.setOff(p.id, !p.off).catch(() => setMsg({ text: "Couldn't save the change. Try again.", err: true }))}>
+                        {p.off ? "Turn On" : "Turn Off"}</Push>
+                    </Person>
+                  );
+                })}
+                <div className="flex justify-end"><Push small data-add-to={r.n} isDisabled={busy} onPress={() => addTo(r.id)}>Add Reviewer</Push></div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </>
   );
 }

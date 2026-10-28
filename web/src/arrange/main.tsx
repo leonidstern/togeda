@@ -372,7 +372,7 @@ const ctx: Ctx = {
     locate: (tick) => locate(tick),
     toggleFx() { st.fx = !st.fx; st.process = false; showDetail(true); },
     exportDialog,
-    sendReview: (o, progress) => sendReview(o, progress),
+    sendReview: (o) => sendReview(o),
     importFiles(files) { void importAt(files, null, 0); },
     addTrack() { if (canEdit()) model.addTrack(`Audio ${model.tracks().length + 1}`); },
     loadDemo,
@@ -2787,40 +2787,63 @@ async function importProjectFile(file: File) {
  * small and uploaded, with the picture's shared copy) or more people on a
  * version already sent. The api saves the project as a named version too.
  */
-async function sendReview(o: Parameters<ReviewSender["send"]>[0], progress: (text: string) => void) {
+async function sendReview(o: Parameters<ReviewSender["send"]>[0]) {
+  if (!collab) throw new Error("sharing isn't ready yet");
+  const c = collab;
   if (o.to) {
-    await api(`/v1/projects/${project}/reviews/${o.to}/reviewers`, { method: "POST", body: { reviewers: o.reviewers }, project, schema: reviewersAddedReply });
-    collab?.reloadReviews();
+    const added = await api(`/v1/projects/${project}/reviews/${o.to}/reviewers`, { method: "POST", body: { reviewers: o.reviewers }, project, schema: reviewersAddedReply });
+    await c.reloadReviews();
+    c.setReviewSent({ id: o.to, ids: added.reviewers.map((p) => p.id) });
     return;
   }
   if (!canEdit()) throw new Error("only people who can edit can send a new version");
   if (!model.clips().length) throw new Error("there's nothing to play yet. Add audio first");
   const printing = chains(model).length > 0;
   if (printing && bridge.state !== "ready") throw new Error("tracks use plug-ins, and the mix is made with them. Connect Togeda Bridge first");
-  const pct = (a: number, b: number, d: number) => `${Math.round((a + (b - a) * d) * 100)}%`;
-  progress("Making the mix… 0%");
-  const r = await renderExport({ model, media, engine, bridge, user: sync.user, project: projectName(), projectId: project },
-    { kind: "mix", mode: "mixing", format: "float32", tracks: [], range: "song", plugins: printing ? "printed" : "off", tail: "silent", notes: "", gainDb: new Map() },
-    (d) => progress(`Making the mix… ${pct(0, 0.5, d)}`), new AbortController().signal);
-  const mix = await new Promise<ReviewMix>((ok, err) => {
-    const w = new Worker(new URL("./video-worker.ts", import.meta.url), { type: "module" });
-    w.onmessage = (e: MessageEvent<FromWorker>) => {
-      const m = e.data;
-      if (m.kind === "progress") { progress(`Making the mix… ${pct(0.5, 0.9, m.done)}`); return; }
-      w.terminate();
-      if (m.kind === "mix") ok(m.mix); else err(new Error(m.kind === "error" ? m.error : "unexpected answer"));
-    };
-    w.onerror = (e) => { w.terminate(); err(new Error(e.message || "the mix stopped")); };
-    w.postMessage({ kind: "mix", wav: r.files[0].data });
-  });
-  await pipe.uploadVideo(mix.blob, mix.hash, (p) => progress(p >= 1 ? "Checking the upload…" : `Uploading the mix… ${Math.round(p * 100)}%`));
-  progress("Making the links…");
-  const copy = model.videoCopy();
-  await api(`/v1/projects/${project}/reviews`, { method: "POST", project, schema: reviewCreatedReply, body: {
-    label: o.label, mix: mix.hash, picture: copy?.hash ?? null, info: { ...reviewInfo(model), sync: mix.sync }, start: 0, duration: mix.dur,
-    peaks: mix.peaks, times: o.times, days: o.days, reviewers: o.reviewers,
-  } });
-  collab?.reloadReviews();
+  // Cancel stops at the next step; Keep Working closes Share and the toolbar shows the step (ReviewChip).
+  const ctl = new AbortController();
+  const step = (text: string, done: number) => c.setReviewJob({ text, done, cancel: () => ctl.abort() });
+  const stop = () => { if (ctl.signal.aborted) throw new Error("canceled"); };
+  const name = `v${(c.reviews[0]?.n ?? 0) + 1}${o.label ? ` · ${o.label}` : ""}`;
+  try {
+    step("Making the mix… 0%", 0);
+    const r = await renderExport({ model, media, engine, bridge, user: sync.user, project: projectName(), projectId: project },
+      { kind: "mix", mode: "mixing", format: "float32", tracks: [], range: "song", plugins: printing ? "printed" : "off", tail: "silent", notes: "", gainDb: new Map() },
+      (d) => step(`Making the mix… ${Math.round(d * 50)}%`, d * 0.5), ctl.signal);
+    stop();
+    const mix = await new Promise<ReviewMix>((ok, err) => {
+      const w = new Worker(new URL("./video-worker.ts", import.meta.url), { type: "module" });
+      const cancel = () => { w.terminate(); err(new Error("canceled")); };
+      ctl.signal.addEventListener("abort", cancel, { once: true });
+      const end = () => { w.terminate(); ctl.signal.removeEventListener("abort", cancel); };
+      w.onmessage = (e: MessageEvent<FromWorker>) => {
+        const m = e.data;
+        if (m.kind === "progress") { step(`Making the mix… ${Math.round(50 + m.done * 40)}%`, 0.5 + m.done * 0.4); return; }
+        end();
+        if (m.kind === "mix") ok(m.mix); else err(new Error(m.kind === "error" ? m.error : "unexpected answer"));
+      };
+      w.onerror = (e) => { end(); err(new Error(e.message || "the mix stopped")); };
+      w.postMessage({ kind: "mix", wav: r.files[0].data });
+    });
+    const mb = (n: number) => (n / 1e6).toFixed(n < 1e7 ? 1 : 0);
+    await pipe.uploadVideo(mix.blob, mix.hash, (p) => { stop(); step(p >= 1 ? "Checking the upload…" : `Uploading the mix… ${mb(mix.blob.size * p)} of ${mb(mix.blob.size)} MB`, 0.9 + p * 0.08); });
+    stop();
+    step("Making the links…", 0.98);
+    const copy = model.videoCopy();
+    const made = await api(`/v1/projects/${project}/reviews`, { method: "POST", project, schema: reviewCreatedReply, body: {
+      label: o.label, mix: mix.hash, picture: copy?.hash ?? null, info: { ...reviewInfo(model), sync: mix.sync }, start: 0, duration: mix.dur,
+      peaks: mix.peaks, times: o.times, days: o.days, reviewers: o.reviewers,
+    } });
+    await c.reloadReviews();
+    c.setReviewSent({ id: made.id, ids: made.reviewers.map((p) => p.id) });
+    if (!c.shareOpen) toast(`${name} is ready for review. Open Share to copy the links.`);
+  } catch (e) {
+    const why = ctl.signal.aborted ? "canceled" : e instanceof Error ? e.message : String(e);
+    if (!c.shareOpen && why !== "canceled") toast(`Couldn't send ${name}: ${why}`);
+    throw new Error(why);
+  } finally {
+    c.setReviewJob(null);
+  }
 }
 
 function exportDialog() {

@@ -58,7 +58,7 @@ export function CollabBanner() {
 }
 
 export function CollabSheets({ project }: { project: string }) {
-  const { ui, collab, model, act } = useApp();
+  const { ui, collab, model, act, picture } = useApp();
   useSignal(ui);
   const c = collab();
   if (!c) return null;
@@ -66,7 +66,8 @@ export function CollabSheets({ project }: { project: string }) {
     <>
       <ShareDialog project={project} isOpen={c.shareOpen} onOpenChange={c.setShareOpen} onChange={c.reloadInfo} initial={c.info}
         review={c.canEditProject() ? { reviews: c.reviews, hasPicture: !!model.videoCopy(), pictureUnshared: !!model.video() && !model.videoCopy(),
-          send: act.sendReview, setOff: c.setReviewerOff } : undefined} />
+          sharePicture: () => picture.edit.openShare(), tab: c.shareTab, setTab: c.setShareTab, job: c.reviewJob, sent: c.reviewSent,
+          clearSent: () => c.setReviewSent(null), send: act.sendReview, setOff: c.setReviewerOff } : undefined} />
       <SignInSheet c={c} />
     </>
   );

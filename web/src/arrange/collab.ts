@@ -87,6 +87,11 @@ export async function mountCollab(h: CollabHooks) {
     banner: null as Banner | null,
     panel: null as "comments" | "history" | null,
     shareOpen: false,
+    shareTab: "people" as "people" | "review",
+    /** A new review version being made: the step in words, 0-1, and how to stop it. */
+    reviewJob: null as { text: string; done: number; cancel: () => void } | null,
+    /** The send that just finished, shown in Share until Send Another: the review and the people added. */
+    reviewSent: null as { id: string; ids: string[] } | null,
     signInOpen: false,
     commentMode: false,
     draft: null as Anchor | null,
@@ -164,11 +169,14 @@ export async function mountCollab(h: CollabHooks) {
       h.changed();
     },
     closePanel() { c.panel = null; h.changed(); },
-    openShare() { c.shareOpen = true; void loadReviews(); h.changed(); },
+    openShare(tab?: "people" | "review") { c.shareOpen = true; if (tab) c.shareTab = tab; void loadReviews(); h.changed(); },
+    setShareTab(t: "people" | "review") { c.shareTab = t; h.changed(); },
+    setReviewJob(j: { text: string; done: number; cancel: () => void } | null) { c.reviewJob = j; h.changed(); },
+    setReviewSent(s: { id: string; ids: string[] } | null) { c.reviewSent = s; h.changed(); },
     setShareOpen(open: boolean) { c.shareOpen = open; h.changed(); },
     setSignInOpen(open: boolean) { c.signInOpen = open; h.changed(); },
     setFilter(f: "open" | "resolved" | "mine" | "reviewers") { c.filter = f; h.changed(); },
-    reloadReviews: () => void loadReviews(),
+    reloadReviews: () => loadReviews(),
     /** Turns one reviewer's link off or on again. */
     async setReviewerOff(id: string, off: boolean) {
       await api(`/v1/projects/${project}/reviewers/${id}`, { method: "PATCH", body: { off }, project });

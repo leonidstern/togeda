@@ -263,14 +263,18 @@ function chipState(collab: Collab) {
   const text = changes ? `v${r.n}: ${changes} want${changes === 1 ? "s" : ""} changes` : need.length ? `v${r.n}: ${ok} of ${need.length} approved` : `v${r.n} sent`;
   return { text, changes, ok, need: need.length };
 }
-const chipText = (collab: Collab) => chipState(collab)?.text ?? "";
+// While a mix is being made the chip says so; the fold only needs to know that it's there.
+const chipText = (collab: Collab) => (collab.reviewJob ? "sending" : chipState(collab)?.text ?? "");
 
 function ReviewChip({ collab }: { collab: Collab }) {
+  if (collab.reviewJob) {
+    return <Tool id="review-chip" className="!text-[12px] !text-text2 tabular-nums" onPress={() => collab.openShare("review")}>Sending: {Math.round(collab.reviewJob.done * 100)}%</Tool>;
+  }
   const c = chipState(collab);
   if (!c) return null;
   const { text, changes, ok, need } = c;
   return (
     <Tool id="review-chip" className={cx("!text-[12px]", changes ? "!text-yellow" : need && ok === need ? "!text-green" : "!text-text2")}
-      onPress={() => collab.openShare()}>{text}</Tool>
+      onPress={() => collab.openShare("review")}>{text}</Tool>
   );
 }

@@ -88,22 +88,32 @@ await anna.waitForSelector("#share-copy", { timeout: 20000 });
 await anna.click("#share-copy");
 await anna.waitForFunction(() => !!__arrange.model.videoCopy(), null, { timeout: 180000 });
 
-// The Share window: Can edit, Can comment, Can review; no Can view.
+// The Share window: People (Can edit, Can comment; no Can view) and Review tabs.
+const msgText = (p) => p.evaluate(() => document.querySelector("[role=dialog] .msg")?.textContent ?? "");
 await anna.click("#share");
 await anna.waitForSelector("[role=dialog] [data-invite]");
 await anna.click("[role=dialog] [data-name=invite-role]");
 const roles = (await anna.getByRole("option").allTextContents()).map((t) => t.replace("✓", "")).filter((t) => t.startsWith("Can "));
-ok("the roles are Can edit, Can comment and Can review", roles.join("|") === "Can edit|Can comment|Can review", roles.join("|"));
-await anna.getByRole("option", { name: "Can review", exact: true }).click();
-await anna.fill("[role=dialog] [name=reviewer-name]", "Priya");
+ok("people in the project get Can edit or Can comment", roles.join("|") === "Can edit|Can comment", roles.join("|"));
+await anna.getByRole("option", { name: "Can edit", exact: true }).click();
+await anna.click("[role=dialog] [data-group=share-tab] [data-pick=review]");
+await anna.fill("[role=dialog] [name=reviewer-name-0]", "Priya");
 await anna.fill("[role=dialog] [name=review-label]", "Final Mix");
-ok("a new version shows timecode for a project with a picture", (await anna.textContent("[role=dialog] [data-name=review-times]")).includes("Timecode"));
+ok("a new version shows timecode for a project with a picture",
+  await anna.getAttribute("[role=dialog] [data-group=review-times] [data-pick=timecode]", "aria-pressed") === "true");
 if (SHOTS) await anna.locator("[role=dialog]").screenshot({ path: `${SHOTS}/review-invite.png` });
+await anna.click("[role=dialog] [data-send]");
+await anna.waitForSelector("[role=dialog] [data-review-cancel]");
+if (SHOTS) await anna.locator("[role=dialog]").screenshot({ path: `${SHOTS}/review-sending.png` });
+await anna.click("[role=dialog] [data-review-cancel]");
+ok("Cancel stops the send", await until(anna, () => /Canceled\. Nothing was sent\./.test(document.querySelector("[role=dialog] .msg")?.textContent ?? ""), null, 60000), await msgText(anna));
+ok("and nothing was sent", (await api("anna", `/v1/projects/${project}/reviews`)).reviews.length === 0);
 const t0 = Date.now();
-await anna.click("[role=dialog] [data-invite]");
-ok("inviting makes and uploads the mix", await until(anna, () => /Priya can open the review now/.test(document.querySelector("[role=dialog] .msg")?.textContent ?? ""), null, 180000),
-  await anna.textContent("[role=dialog] .msg"));
+await anna.click("[role=dialog] [data-send]");
+ok("sending makes and uploads the mix", await until(anna, () => !!document.querySelector("[role=dialog] [data-review-sent]"), null, 180000), await msgText(anna));
 console.log(`  (${Date.now() - t0} ms)`);
+ok("the sent card has Priya's link and a message to copy", (await anna.textContent("[role=dialog] [data-review-sent]")).includes("v1 · Final Mix is ready")
+  && await anna.locator("[role=dialog] [data-review-sent] [data-copy-message]").count() === 1);
 const reviews = (await api("anna", `/v1/projects/${project}/reviews`)).reviews;
 const rv = reviews[0];
 ok("the review has the mix, the picture and Priya", reviews.length === 1 && rv.n === 1 && rv.label === "Final Mix" && !!rv.picture && rv.reviewers[0]?.name === "Priya" && rv.times === "timecode");
@@ -111,7 +121,7 @@ const versions = (await api("anna", `/v1/projects/${project}/versions`)).version
 ok("sending saved a named version", versions.some((v) => v.name === "Review v1 · Final Mix"));
 await anna.waitForSelector("[role=dialog] #share-reviewers [data-copy-review]");
 ok("the Share window lists Priya with Copy Link", (await anna.textContent("[role=dialog] #share-reviewers")).includes("Not opened yet"));
-if (SHOTS) await anna.locator("[role=dialog]").screenshot({ path: `${SHOTS}/review-reviewers.png` });
+if (SHOTS) await anna.locator("[role=dialog]").screenshot({ path: `${SHOTS}/review-sent.png` });
 await anna.keyboard.press("Escape");
 
 // Priya's link: the project page in review mode.
@@ -194,16 +204,15 @@ await priya.click("#review-approve");
 ok("Approve is saved", await until(priya, () => document.querySelector("#review-decision")?.textContent === "You approved v1"));
 
 // A second reviewer on the same version: no new mix.
-await anna.click("#share");
-await anna.waitForSelector("[role=dialog] [data-invite]");
-await pick(anna, "[role=dialog] [data-name=invite-role]", "Can review");
-await anna.fill("[role=dialog] [name=reviewer-name]", "Tom");
-await anna.click("[role=dialog] [data-name=review-to]");
-const offered = await anna.getByRole("option").allTextContents();
-ok("the version sent is offered again", offered.some((t) => t.startsWith("v1 · Final Mix, sent")), offered.join(" / "));
-await anna.getByRole("option", { name: /^v1 · Final Mix, sent/ }).click();
-await anna.click("[role=dialog] [data-invite]");
-ok("a second reviewer joins at once", await until(anna, () => /Tom can open the review now/.test(document.querySelector("[role=dialog] .msg")?.textContent ?? ""), null, 15000));
+await anna.click("#review-chip");
+ok("the approvals chip opens Share on the Review tab", await until(anna, () => document.querySelector("[role=dialog] [data-group=share-tab] [data-pick=review]")?.getAttribute("aria-pressed") === "true"));
+await anna.waitForSelector("[role=dialog] [data-add-to='1']");
+await anna.click("[role=dialog] [data-add-to='1']");
+const versionLabel = await anna.textContent("[role=dialog] [data-name=review-to]");
+ok("Add Reviewer picks the version sent", versionLabel.startsWith("v1 · Final Mix, sent") && (await anna.textContent("[role=dialog] [data-send]")) === "Add to v1", versionLabel);
+await anna.fill("[role=dialog] [name=reviewer-name-0]", "Tom");
+await anna.click("[role=dialog] [data-send]");
+ok("a second reviewer joins at once", await until(anna, () => /Tom/.test(document.querySelector("[role=dialog] [data-review-sent]")?.textContent ?? ""), null, 15000), await msgText(anna));
 const both = (await api("anna", `/v1/projects/${project}/reviews`)).reviews;
 ok("same review, two people", both.length === 1 && both[0].reviewers.length === 2);
 const tom = both[0].reviewers[1];

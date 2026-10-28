@@ -182,4 +182,5 @@ Click the file name on the picture track, or right-click the row.
 ([Cuts of the picture](#cuts-of-the-picture)). **Lock Picture** and **Add
 Guide Audio from Video** are here too.
 
-Not yet: review links and video export. They come next.
+To send the picture and the mix to a director or client, see [Sending for
+review](02-working-together.md#sending-for-review). Video export comes next.
