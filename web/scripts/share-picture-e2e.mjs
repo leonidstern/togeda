@@ -8,6 +8,8 @@
 // MEDIA_TOKEN_SECRET and the web app built with VITE_MEDIA_URL=http://localhost:8787.
 // Usage: RELAY_BIN=services/target/debug/relay MEDIA_JOBS_BIN=services/target/debug/media-jobs \
 //        DATABASE_URL=... MEDIA_TOKEN_SECRET=... node web/scripts/share-picture-e2e.mjs http://localhost:4173/ [screenshot dir]
+// PICTURE_VIDEO=<file> uses another clip with the fixture's frames, such as a
+// 1080p one for the guide's screenshots (docs/dev/setup.md).
 
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -24,7 +26,7 @@ if (!APP || !RELAY_BIN || !MEDIA_JOBS_BIN || !DATABASE_URL || !MEDIA_TOKEN_SECRE
   throw new Error("usage: RELAY_BIN=... MEDIA_JOBS_BIN=... DATABASE_URL=... MEDIA_TOKEN_SECRET=... share-picture-e2e.mjs <app url> [shots dir]");
 }
 const RELAY_PORT = "8101", EDGE = "http://localhost:8787";
-const VIDEO = fileURLToPath(new URL("./fixtures/picture.mp4", import.meta.url));
+const VIDEO = process.env.PICTURE_VIDEO ?? fileURLToPath(new URL("./fixtures/picture.mp4", import.meta.url));
 const dir = mkdtempSync(join(tmpdir(), "share-picture-"));
 const MINE = join(dir, "Ep3_v12.mp4");
 copyFileSync(VIDEO, MINE);
@@ -118,7 +120,9 @@ await anna.waitForSelector("[data-picture-sharing]", { timeout: 5000 }).catch(()
 await anna.waitForFunction(() => !!__arrange.model.videoCopy(), null, { timeout: 180000 });
 const copy = await anna.evaluate(() => __arrange.model.videoCopy());
 ok("Share Copy makes the copy, uploads it, and names it once checked", /^[0-9a-f]{64}$/.test(copy.hash) && copy.size > 10000, `${Date.now() - t0} ms, ${copy.size} bytes`);
-ok("a picture under 720 lines keeps its size", copy.w === 480 && copy.h === 270, `${copy.w}×${copy.h}`);
+const src = await anna.evaluate(() => __arrange.model.video());
+const lines = Math.min(720, src.h) & ~1;
+ok("the copy is at most 720 lines, never scaled up, same shape", copy.h === lines && Math.abs(copy.w / copy.h - src.w / src.h) < 0.01, `${src.w}×${src.h} to ${copy.w}×${copy.h}`);
 ok("the ask is answered", await anna.evaluate(() => __arrange.model.videoAsks().length === 0));
 const blob = await (await fetch(`http://localhost:8081/v1/blobs/status`, {
   method: "POST", headers: { "Content-Type": "application/json", "X-Dev-User": "anna" }, body: JSON.stringify({ project, hashes: [copy.hash] }),
@@ -128,8 +132,8 @@ ok("the server has it ready", blob?.blobs?.[copy.hash]?.state === "ready", JSON.
 // Ben plays the copy, on the same frames as Anna's original.
 await ben.waitForFunction(() => __arrange.pic.state === "linked" && __arrange.pic.source === "copy", null, { timeout: 60000 });
 await ben.waitForFunction(() => __arrange.pic.el.videoWidth > 0, null, { timeout: 10000 }).catch(() => {});
-ok("the collaborator plays the shared copy", await ben.evaluate(() => __arrange.pic.el.videoWidth === 480), String(await ben.evaluate(() => __arrange.pic.el.videoWidth)));
-ok("the track says it's a copy", (await ben.textContent("[data-picture-name]")).startsWith("270p copy"), await ben.textContent("[data-picture-name]"));
+ok("the collaborator plays the shared copy", await ben.evaluate(() => __arrange.pic.el.videoWidth) === copy.w, String(await ben.evaluate(() => __arrange.pic.el.videoWidth)));
+ok("the track says it's a copy", (await ben.textContent("[data-picture-name]")).startsWith(`${copy.h}p copy`), await ben.textContent("[data-picture-name]"));
 let worst = 0;
 for (const f of [0, 47, 48, 100, 119, 120, 160]) {
   const a = await colourAt(anna, f), b = await colourAt(ben, f), other = await colourAt(ben, f === 47 ? 48 : f === 48 ? 47 : f === 119 ? 120 : f === 120 ? 119 : f);
