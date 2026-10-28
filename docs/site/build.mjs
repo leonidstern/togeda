@@ -5,10 +5,11 @@
 //
 //   node docs/site/build.mjs [out]      # default out: docs/site/dist
 //
-// Pages: README.md -> /docs/, 03-arrangement.md -> /docs/arrangement.
+// Pages: README.md -> /docs/, 05-arrangement.md -> /docs/arrangement.
 // `/` sends people to /docs/ until togeda.app has a home page of its own.
 import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -39,7 +40,11 @@ function inline(s) {
     return `<a href="${href}"${ext}>${text}</a>`;
   });
   s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
-  s = s.replace(/https?:\/\/[^\s<]+(?![^<]*<\/a>)(?![^<]*">)/g, (u) => (u.endsWith(".") ? `<a href="${u.slice(0, -1)}">${u.slice(0, -1)}</a>.` : `<a href="${u}">${u}</a>`));
+  s = s.replace(/https?:\/\/[^\s<]+(?![^<]*<\/a>)(?![^<]*">)/g, (u) => {
+    const tail = u.match(/[.,;:)]+$/)?.[0] ?? ""; // sentence punctuation after a bare URL is not part of it
+    u = u.slice(0, u.length - tail.length);
+    return `<a href="${u}">${u}</a>${tail}`;
+  });
   return s.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${esc(code[+i])}</code>`);
 }
 
@@ -81,7 +86,9 @@ function render(md) {
     i++;
     while (i < lines.length && lines[i].trim() && !/^(#{1,3} |\||(\d+\.|-) )/.test(lines[i])) para += " " + lines[i++].trim();
     const one = inline(para);
-    html.push(/^<img [^>]+>$/.test(one) ? `<figure>${one}</figure>` : `<p>${one}</p>`);
+    // A picture opens full size when tapped: on a phone the app's screenshots are too small to read in the page.
+    const pic = one.match(/^<img src="([^"]+)" alt="([^"]*)"[^>]*>$/);
+    html.push(pic ? `<figure><a href="${pic[1]}">${one}</a>${pic[2] ? `<figcaption>${pic[2]}</figcaption>` : ""}</figure>` : `<p>${one}</p>`);
   }
   return { title, body: html.join("\n") };
 }
@@ -93,31 +100,50 @@ rmSync(out, { recursive: true, force: true });
 mkdirSync(docs, { recursive: true });
 cpSync(join(guide, "images"), join(docs, "images"), { recursive: true });
 cpSync(join(here, "style.css"), join(docs, "style.css"));
-pages.forEach((p, n) => {
-  const prev = pages[n - 1], next = pages[n + 1];
-  const pager = `<nav class="pager">${prev ? `<a href="${prev.slug}">‹ ${esc(prev.file === "README.md" ? "Overview" : prev.title)}</a>` : "<span></span>"}${next ? `<a href="${next.slug}">${esc(next.title)} ›</a>` : ""}</nav>`;
-  const doc = `<!doctype html>
+// "Updated" under the name: the day the guide last changed, else today.
+const updated = (() => {
+  let day = "";
+  try { day = execFileSync("git", ["log", "-1", "--format=%cs", "--", guide, here], { encoding: "utf8" }).trim(); } catch {}
+  const d = new Date(/^\d{4}-\d\d-\d\d$/.test(day) ? `${day}T12:00:00Z` : Date.now());
+  return d.toLocaleDateString("en-US", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+})();
+
+// One page of the site, laid out like daryl.cv (Leo 2026-10-28): the name and date, a plain page
+// list on the left, one column of text. On phones the list moves under the page and Contents jumps
+// to it. Every page sits under <base href="/docs/">, so the stylesheet and pictures resolve from /docs/.
+const shell = (title, cur, body) => `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${esc(p.file === "README.md" ? "Togeda guide" : `${p.title} · Togeda guide`)}</title>
+<title>${esc(title)}</title>
 <base href="/docs/">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500&display=swap">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header><a class="brand" href="./">Togeda <span>guide</span></a><a class="open" href="https://studio.togeda.app">Open Togeda</a></header>
 <div class="wrap">
-<nav class="toc" aria-label="Guide">${nav(p)}</nav>
+<aside>
+<header><div class="names"><a class="brand" href="./">Togeda guide</a><span>Updated ${updated}</span></div><a class="jump" href="${cur ? cur.slug : "/privacy"}#contents">Contents</a></header>
+<nav id="contents" aria-label="Guide"><span class="title">Contents</span>${nav(cur)}<a class="open" href="https://studio.togeda.app">Open Togeda</a></nav>
+</aside>
 <main>
-${p.body}
-${pager}
+${body}
 </main>
+<footer><a href="./">User guide</a><a href="/privacy">Privacy Policy</a></footer>
 </div>
 </body>
 </html>
 `;
-  writeFileSync(join(docs, p.file === "README.md" ? "index.html" : `${p.slug}.html`), doc);
+pages.forEach((p, n) => {
+  const prev = pages[n - 1], next = pages[n + 1];
+  const name = (q) => esc(q.file === "README.md" ? "Overview" : q.title);
+  const pager = `<nav class="pager" aria-label="Previous and next">${prev ? `<span>Previous: <a href="${prev.slug}">${name(prev)}</a></span>` : "<span></span>"}${next ? `<span>Next: <a href="${next.slug}">${name(next)}</a></span>` : ""}</nav>`;
+  writeFileSync(join(docs, p.file === "README.md" ? "index.html" : `${p.slug}.html`), shell(p.file === "README.md" ? "Togeda guide" : `${p.title} · Togeda guide`, p, `${p.body}\n${pager}`));
 });
+// The privacy policy (docs/site/privacy.md) at togeda.app/privacy.
+const privacy = render(readFileSync(join(here, "privacy.md"), "utf8"));
+writeFileSync(join(out, "privacy.html"), shell(`${privacy.title} · Togeda`, null, privacy.body));
 writeFileSync(join(out, "_redirects"), "/ /docs/ 302\n");
-console.log(`${pages.length} pages in ${docs}`);
+console.log(`${pages.length} pages in ${docs}, privacy policy in ${out}`);

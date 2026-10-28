@@ -1,14 +1,15 @@
 # MIDI controllers
 
-Plug in a MIDI controller (knobs, faders, buttons or pads) and move
-Togeda's volume, pan, sends, mutes, solos, rack macros, plug-in knobs, clip
-slots, scenes and transport with it. Controllers come in through
-[Togeda Bridge](02-togeda-bridge.md), so they work the same in Chrome, Edge,
-Safari and Firefox, on Mac and Windows.
+Map the knobs, faders, buttons and pads of a MIDI controller to Togeda's
+volume, pan, sends, mutes, solos, rack macros, plug-in knobs, clip slots,
+scenes and transport. With feedback on, Togeda lights the controller's
+buttons and moves its motor faders to match the screen. Controllers come in
+through [Togeda Bridge](03-togeda-bridge.md), so they work the same in
+Chrome, Edge, Safari and Firefox, on Mac and Windows.
 
 ## Connect your controller
 
-1. Open Togeda Bridge and pair it (see [Togeda Bridge](02-togeda-bridge.md)).
+1. Open Togeda Bridge and pair it (see [Togeda Bridge](03-togeda-bridge.md)).
 2. Plug in your controller. It shows up by itself under **MIDI Controllers**
    in the **Audio** menu at the top right.
 
@@ -30,12 +31,12 @@ app**: close that app, or turn the controller off there.
 1. Click **MIDI** in the toolbar, or press **Option+M**. Everything you can
    map gets a blue tint, and the MIDI Map panel opens on the right.
 2. Click a control in Togeda, for example a track's volume.
-3. Move a knob, fader or button on your controller. That's it: the control
-   now shows what it is mapped to (**CC 7**, **C3**).
+3. Move a knob, fader or button on your controller. The control now shows
+   what it is mapped to (**CC 7**, **C3**).
 4. Map more, or press **Esc** (or click **MIDI** again) to finish.
 
-Mapping a control again replaces its old mapping, and each knob, fader or
-button on the controller moves one thing.
+Mapping a control again replaces its old mapping. Each knob, fader or button
+on the controller moves one thing.
 
 The panel's **In every project** list has Play, Stop, Loop, Main Volume and
 the selected track's volume, pan, mute, solo and sends, plus Previous and Next
@@ -70,14 +71,14 @@ Each mapping in the panel shows what it moves and which control moves it, with
   **Pickup** waits until the control passes the value, then follows it.
   **Scale** moves toward the control so both meet at the end of its travel.
   **None** jumps to the control right away.
-- **Knob**: **Auto** tells endless knobs (encoders) apart from knobs with an
-  end by itself after a few turns. If it guesses wrong, pick the kind your
+- **Knob**: **Auto** tells endless knobs (encoders) from knobs with an end
+  stop by itself, after a few turns. If it guesses wrong, pick the kind your
   controller's manual names: **Absolute**, or **Relative** (Two's Complement,
   Binary Offset or Signed Bit).
 
 A pad or key (a MIDI note) mapped to a volume, pan or knob switches it
-between Min and Max. 14-bit faders (two CCs, n and n+32) are found by
-themselves while mapping.
+between Min and Max. 14-bit faders (two CCs, n and n+32) are detected
+automatically while mapping.
 
 ## Coming next
 
