@@ -281,7 +281,11 @@ plays to, such as **→ Keys Bus**, when it isn't Main.
   you.
 - Click a name to see that plug-in in **Track View**; double-click it to open
   its **Plug-in Window**. Right-click for **Plug-in Window**, **Turn Off**,
-  **Show in Track View** and **Delete**.
+  **Swap…**, **Rename…**, **Show in Track View** and **Delete**.
+- **Swap…** puts another plug-in in its place, keeping its place, rack and
+  on/off (it needs Togeda Bridge, which lists your plug-ins). **Rename…**
+  gives the insert a name of its own, shown here and in Track View; clear the
+  name to go back to the plug-in's.
 - Drag an insert up or down to reorder it, or onto another track's header to
   move it there. Hold **Option** to copy it instead, settings and all.
 - **+** (or **+ Add Plug-in** on a track with none) lists your plug-ins to add

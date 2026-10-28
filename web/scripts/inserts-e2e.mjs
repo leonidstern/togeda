@@ -81,12 +81,38 @@ await page.click(`[data-insert-bypass="d1"]`);
 // Right-click: the menu, and Delete from it.
 await page.click(`[data-insert="b3"] .nm`, { button: "right" });
 const items = await page.$$eval("[role=menu] [role=menuitem]", (els) => els.map((e) => e.textContent.trim()));
-ok("right-click: Plug-in Window, Turn Off, Show in Track View, Delete", ["Plug-in Window", "Turn Off", "Show in Track View"].every((w) => items.some((x) => x.startsWith(w)))
+ok("right-click: Plug-in Window, Turn Off, Swap, Rename, Show in Track View, Delete", ["Plug-in Window", "Turn Off", "Swap…", "Rename…", "Show in Track View"].every((w) => items.some((x) => x.startsWith(w)))
   && items.some((x) => x.startsWith("Delete Delay")), JSON.stringify(items));
 if (SHOTS) await page.screenshot({ path: `${SHOTS}/inserts-menu.png` });
 await page.locator("[role=menu] [role=menuitem]", { hasText: "Delete Delay" }).click();
 await sleep(100);
 ok("Delete removes it", JSON.stringify(await order(ids.bass)) === '["b1","b2"]', JSON.stringify(await order(ids.bass)));
+
+// Rename… types a name on the line; an empty name goes back to the plug-in's.
+const menuPick = async (unit, label) => {
+  await page.click(`[data-insert="${unit}"] .nm`, { button: "right" });
+  await page.locator("[role=menu] [role=menuitem]", { hasText: label }).click();
+};
+await menuPick("b1", "Rename…");
+await page.fill('[data-insert-rename="b1"]', "Low End EQ");
+await page.keyboard.press("Enter");
+await sleep(150);
+const label = await page.evaluate((id) => __arrange.model.track(id).fx.find((s) => s.key === "b1").label, ids.bass);
+ok("Rename… names the insert", label === "Low End EQ" && (await names(ids.bass))[0] === "Low End EQ", JSON.stringify(await names(ids.bass)));
+await menuPick("b1", "Rename…");
+await page.fill('[data-insert-rename="b1"]', "");
+await page.keyboard.press("Enter");
+await sleep(150);
+ok("an empty name goes back to the plug-in's", (await names(ids.bass))[0] === "EQ", JSON.stringify(await names(ids.bass)));
+await menuPick("b1", "Rename…");
+await page.fill('[data-insert-rename="b1"]', "Not this");
+await page.keyboard.press("Escape");
+await sleep(150);
+ok("Escape keeps the name", (await names(ids.bass))[0] === "EQ");
+// Swap… without Togeda Bridge says what it needs (the picker lists Bridge's plug-ins).
+await menuPick("b1", "Swap…");
+await sleep(150);
+ok("Swap… without Togeda Bridge says it needs it", /Swapping needs Togeda Bridge/.test(await page.textContent("body") ?? ""));
 
 // Drops: build the drag's data as the browser does, onto the place before an insert.
 const drop = (target, before, data, alt) => page.evaluate(({ target, before, data, alt }) => {

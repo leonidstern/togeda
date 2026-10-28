@@ -4,7 +4,7 @@
 // plays to. Track View stays where its knobs are; a click here opens it on
 // that plug-in. The same list is on Main's header.
 
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { Button, Dialog, DialogTrigger, Popover } from "react-aria-components";
 import { cx, popPanel } from "../../ui/kit";
 import { DRAG } from "../browser";
@@ -39,8 +39,12 @@ export function insertName(name: string, vendor: string): string {
  */
 export function Inserts({ t, sel, lines, tail = [] }: { t: Track; sel: string; lines: number; tail?: ReactNode[] }) {
   const app = useApp();
-  const { act, bridge, model, canEdit, st, fxPanel } = app;
+  const { act, bridge, model, canEdit, st, fxPanel, ui } = app;
   const [at, setAt] = useState<number | null>(null); // where a dragged insert would go
+  const lineEls = useRef(new Map<string, HTMLDivElement>());
+  // Rename… or Swap… from an insert's menu, on one of these lines.
+  const editing = st.insertEdit?.track === t.id ? st.insertEdit : null;
+  const endEdit = () => { st.insertEdit = null; ui.bump(); };
   const edit = canEdit();
   const all = units(t);
   const ready = bridge.state === "ready";
@@ -95,12 +99,13 @@ export function Inserts({ t, sel, lines, tail = [] }: { t: Track; sel: string; l
         const off = rack ? rack.bypass : s.bypass;
         const status = !rack && ready ? chain?.slots.find((x) => x.key === s.key)?.status : undefined;
         const word = status && status !== "ok" && status !== "loading" ? STATUS[status] ?? "Not running" : null;
-        const name = rack ? rack.name : insertName(s.name, s.vendor);
+        const name = rack ? rack.name : s.label || insertName(s.name, s.vendor);
+        const renaming = editing?.mode === "rename" && editing.unit === unit;
         const picked = st.selectedTrack === sel && st.fxSel.includes(unit);
         return (
-          <div key={unit} data-insert={unit} role="group" aria-label={name} draggable={edit}
+          <div key={unit} ref={(el) => { if (el) lineEls.current.set(unit, el); else lineEls.current.delete(unit); }} data-insert={unit} role="group" aria-label={name} draggable={edit && !renaming}
             onDragStart={(e) => { e.stopPropagation(); e.dataTransfer.setData(DRAG.fx, `${t.id}|${unit}`); e.dataTransfer.effectAllowed = "copyMove"; }}
-            onClick={(e) => { if ((e.target as HTMLElement).closest("button")) return; act.selectTrack(sel); act.selectFx(unit); }}
+            onClick={(e) => { if ((e.target as HTMLElement).closest("button, input")) return; act.selectTrack(sel); act.selectFx(unit); }}
             onDoubleClick={() => { if (!rack && ready && status === "ok") bridge.openEditor(t.id, s.key); }}
             onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); act.insertMenu(sel, t.id, unit, e.clientX, e.clientY); }}
             className={cx(line, "insert cursor-default", word ? "warn bg-[color-mix(in_srgb,var(--color-yellow)_22%,var(--color-lane))]" : "bg-lane",
@@ -114,7 +119,13 @@ export function Inserts({ t, sel, lines, tail = [] }: { t: Track; sel: string; l
               {/* Live's device switch, as in Track View: filled while on, an outline while off. */}
               <i className={cx("block size-2 rounded-1", word ? "bg-yellow" : off ? "shadow-[inset_0_0_0_1px_var(--color-text3)]" : "bg-accent")} />
             </Button>
-            <span className={cx("nm", off && "text-text3")}>{name}</span>
+            {renaming
+              ? <input data-insert-rename={unit} aria-label={`Rename ${name}`} autoFocus defaultValue={name} maxLength={64}
+                  className="flex-1 min-w-0 h-4 px-1 -ml-1 rounded-1 bg-panel text-text text-xs outline-none shadow-[0_0_0_1px_rgba(255,255,255,0.3)]"
+                  onFocus={(e) => e.target.select()}
+                  onBlur={(e) => { if (st.insertEdit) { const v = e.target.value; endEdit(); if (v.trim() !== name) rack ? model.setRack(t.id, rack.id, { name: v.trim() || rack.name }) : model.setFxLabel(t.id, s.key, v); } }}
+                  onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") e.currentTarget.blur(); else if (e.key === "Escape") { endEdit(); } }} />
+              : <span className={cx("nm", off && "text-text3")}>{name}</span>}
             {/* Off is the outlined square and the grey name (Leo 2026-10-28: no "Off" word). */}
             {(rack || word) && <span className={cx("ml-auto pl-1.5 text-micro", word ? "text-yellow" : "text-text3")}>
               {word ?? u.slots.length}</span>}
@@ -128,6 +139,23 @@ export function Inserts({ t, sel, lines, tail = [] }: { t: Track; sel: string; l
         </Button>
       )}
       {plus && <AddInsert t={t} label={all.length ? "+" : "+ Add Plug-in"} />}
+      {editing?.mode === "swap" && (() => {
+        const s = t.fx.find((x) => x.key === editing.unit), el = lineEls.current.get(editing.unit);
+        if (!s || !el) return null;
+        const name = s.label || insertName(s.name, s.vendor);
+        return (
+          <Popover isOpen onOpenChange={(o) => { if (!o) endEdit(); }} triggerRef={{ current: el }} placement="bottom start" offset={4} containerPadding={8}
+            className={cx(popPanel, "w-[240px] h-[260px]")}>
+            <Dialog aria-label={`Swap ${name}`} className="h-full outline-none p-2 flex flex-col">
+              {/* As the card's swap button: the new plug-in takes this one's place, rack and on/off. */}
+              <PluginPicker label={`Swap ${name} for`} onClose={endEdit} onPick={(p) => {
+                endEdit();
+                model.swapFx(t.id, s.key, { key: newId(), plugin: p.id, name: p.name, vendor: p.vendor, format: p.format });
+              }} />
+            </Dialog>
+          </Popover>
+        );
+      })()}
       {tail.slice(0, keep)}
     </div>
   );
