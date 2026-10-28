@@ -26,8 +26,6 @@ const CLIP_HEAD = 15;
 const LOOP_GRAB = 17, LOOP_MIN = 48;
 const EDGE_PX = 6;
 const FADE_GRAB = 7; // px around a fade handle
-/** The fade handles' color, Live's bright green. */
-const HANDLE_LIME = "#8cff5a";
 /** A fade's gain at u (0..1 along it): straight, or equal power. */
 /** A fade's height at u (0..1 left to right) as the engine plays it: a fade out mirrors its fade in. */
 const fadeAt = (u: number, rising: boolean, shape: FadeShape) => fadeGain(shape, rising ? u : 1 - u);
@@ -564,7 +562,7 @@ export class ArrangeCanvas {
   }
 
   /** Fades as Live draws them: the part above each curve darkened, the curve, and (handles) the squares and diamonds on hover. */
-  private drawFades(c: Canvas, f: NonNullable<DrawClip["fade"]>, x0: number, x1: number, top: number, bottom: number, px: number, handles = false) {
+  private drawFades(c: Canvas, f: NonNullable<DrawClip["fade"]>, x0: number, x1: number, top: number, bottom: number, px: number, handles = false, color = C.white) {
     const ck = this.ck, p = this.paint;
     const len = x1 - x0;
     const fin = Math.min(f.fin * px, len), fout = Math.min(f.fout * px, len - fin);
@@ -576,7 +574,7 @@ export class ArrangeCanvas {
       }
       return pts;
     };
-    if (handles) return this.drawFadeHandles(c, f, x0, x1, fin, fout, top, bottom);
+    if (handles) return this.drawFadeHandles(c, f, x0, x1, fin, fout, top, bottom, color);
     for (const [a, b, rising, shape] of [[x0, x0 + fin, true, f.inShape], [x1 - fout, x1, false, f.outShape]] as const) {
       if (b - a < 1 || (rising ? f.xin : f.xout)) continue;
       const pts = curve(a, b, rising, shape);
@@ -596,28 +594,28 @@ export class ArrangeCanvas {
   }
 
   /** The squares and diamonds, drawn after the clip's title so it never covers them. */
-  private drawFadeHandles(c: Canvas, f: NonNullable<DrawClip["fade"]>, x0: number, x1: number, fin: number, fout: number, top: number, bottom: number) {
+  private drawFadeHandles(c: Canvas, f: NonNullable<DrawClip["fade"]>, x0: number, x1: number, fin: number, fout: number, top: number, bottom: number, color: string) {
     const ck = this.ck, p = this.paint;
     if (!f.handles) return;
     const hy = handleY(top);
-    // As Live's (Leo 2026-10-28, "more visible on hover"): bright green with a dark edge, on any clip color.
-    const lime = hex(ck, HANDLE_LIME), edge = ck.Color4f(0.08, 0.08, 0.09, 0.9);
+    // As Live's (Leo 2026-10-28, "similar to live, also colored in track color"): solid in the track's
+    // color inside a dark edge and a light rim, so they read on the clip, its fade shade and the lanes.
+    const fill = hex(ck, color), edge = hex(ck, C.ink), rim = hex(ck, C.white, 0.85);
+    const square = (hx: number, r: number, col: Float32Array) => { p.setColor(col); c.drawRect(ck.LTRBRect(hx - r, hy - r, hx + r, hy + r), p); };
     for (const hx of f.xout ? [x0 + fin] : [x0 + fin, x1 - fout]) {
-      p.setColor(edge);
-      c.drawRect(ck.LTRBRect(hx - 5, hy - 5, hx + 5, hy + 5), p);
-      p.setColor(lime);
-      c.drawRect(ck.LTRBRect(hx - 4, hy - 4, hx + 4, hy + 4), p);
+      square(hx, 6, rim);
+      square(hx, 5, edge);
+      square(hx, 3.5, fill);
     }
     // Diamonds: drag up or down to bend the curve; a double-click straightens it.
     for (const [a, b, rising, shape] of [[x0, x0 + fin, true, f.inShape], [x1 - fout, x1, false, f.outShape]] as const) {
       if (b - a < 16 || (rising ? f.xin : f.xout)) continue;
       const [dx, dy] = curveMid(a, b, top, bottom, rising, shape);
-      p.setColor(edge);
-      const back = this.poly([dx, dy - 6, dx + 6, dy, dx, dy + 6, dx - 6, dy]);
-      c.drawPath(back, p); back.delete();
-      p.setColor(lime);
-      const dia = this.poly([dx, dy - 4.5, dx + 4.5, dy, dx, dy + 4.5, dx - 4.5, dy]);
-      c.drawPath(dia, p); dia.delete();
+      for (const [r, col] of [[8, rim], [6.5, edge], [4.5, fill]] as const) {
+        p.setColor(col);
+        const dia = this.poly([dx, dy - r, dx + r, dy, dx, dy + r, dx - r, dy]);
+        c.drawPath(dia, p); dia.delete();
+      }
     }
   }
 
@@ -777,7 +775,7 @@ export class ArrangeCanvas {
     }
     if (clip.wave?.line && !lane) this.drawGainLine(c, clip.wave.line.pts, x0, x1, y0 + head, y1, view, a);
     if (clip.fade && !lane) this.drawFades(c, clip.fade, x0, x1, y0 + head, y1, view.pxPerTick);
-    const fadeHandles = () => { if (clip.fade && !lane) this.drawFades(c, clip.fade, x0, x1, y0 + head, y1, view.pxPerTick, true); };
+    const fadeHandles = () => { if (clip.fade && !lane) this.drawFades(c, clip.fade, x0, x1, y0 + head, y1, view.pxPerTick, true, clip.color); };
     // The name stays at the visible left edge when the clip starts offscreen (C2).
     const nx = Math.max(x0, 0);
     if (head) {

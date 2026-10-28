@@ -1,6 +1,6 @@
 // Clip View waveform editor (Detail View, Leo 2026-10-27): the selected clip
 // with some of its source on either side, dimmed. Drag the S and E flags to
-// trim, the white squares to set the fades and the diamonds to bend them,
+// trim, the squares to set the fades and the diamonds to bend them,
 // the dashed line for clip gain. Click the line to put a point on it (Pro
 // Tools' clip gain), drag a point to shape the line, double-click or
 // Option-click a point to remove it; dragging the line between points moves
@@ -204,9 +204,14 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
         g.lineWidth = 1.5;
         g.stroke();
       }
-      g.fillStyle = "#fff";
-      g.fillRect(x(s + fin) - 5, top - 5, 10, 10);
-      g.fillRect(x(e - fout) - 5, top - 5, 10, 10);
+      // The fade squares and diamonds as on the timeline: the track's color in a dark edge and a light rim (Leo 2026-10-28).
+      const handle = (pts: (r: number) => [number, number][]) => {
+        for (const [r, fill] of [[1, "rgba(255,255,255,0.85)"], [0.8, "#1c1c1e"], [0.55, color]] as const) {
+          g.beginPath(); pts(r).forEach(([px, py], i) => (i ? g.lineTo(px, py) : g.moveTo(px, py))); g.closePath();
+          g.fillStyle = fill; g.fill();
+        }
+      };
+      for (const hx of [x(s + fin), x(e - fout)]) handle((r) => [[hx - 6 * r, top - 6 * r], [hx + 6 * r, top - 6 * r], [hx + 6 * r, top + 6 * r], [hx - 6 * r, top + 6 * r]]);
       // Clip gain: a dashed line through its points, and its value.
       const gy = Math.round(gainY(gainDb)) + 0.5;
       g.setLineDash([4, 3]);
@@ -239,10 +244,7 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
       for (const [x0, x1, shape] of [[xs, x(s + fin), fades[2]], [x(e - fout), xe, fades[3]]] as const) {
         if (x1 - x0 < 20) continue;
         const [dx, dy] = diamond(x0, x1, shape, top, bottom);
-        g.beginPath(); g.moveTo(dx, dy - 6); g.lineTo(dx + 6, dy); g.lineTo(dx, dy + 6); g.lineTo(dx - 6, dy); g.closePath();
-        g.fillStyle = "rgba(0,0,0,0.6)"; g.fill();
-        g.beginPath(); g.moveTo(dx, dy - 4.5); g.lineTo(dx + 4.5, dy); g.lineTo(dx, dy + 4.5); g.lineTo(dx - 4.5, dy); g.closePath();
-        g.fillStyle = "#fff"; g.fill();
+        handle((r) => [[dx, dy - 8 * r], [dx + 8 * r, dy], [dx, dy + 8 * r], [dx - 8 * r, dy]]);
       }
 
       // S and E flags on the ruler.
