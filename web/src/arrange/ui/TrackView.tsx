@@ -31,7 +31,7 @@ const dot = (on: boolean, warn = false) => <span className={cx("size-[7px] round
 /** Togeda Bridge's state and what to do about it: the Track View header and Places. */
 // Where to get Togeda Bridge (docs/guide/03-togeda-bridge.md): said on the
 // page, not only in the guide (I1).
-const BRIDGE_ZIP = `https://togeda-bridge.pages.dev/Togeda-Bridge-${isMac ? "macos" : "windows"}.zip`;
+const BRIDGE_ZIP = `https://bridge.togeda.app/Togeda-Bridge-${isMac ? "macos" : "windows"}.zip`;
 const linkCls = "text-accent hover:underline whitespace-nowrap";
 function GetBridge({ short = false }: { short?: boolean }) {
   return <a href={BRIDGE_ZIP} target="_blank" rel="noopener" className={linkCls}>{short ? "Get Togeda Bridge" : `Download Togeda Bridge for ${isMac ? "Mac" : "Windows"}`}</a>;

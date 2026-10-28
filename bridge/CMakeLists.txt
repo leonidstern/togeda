@@ -158,7 +158,7 @@ target_compile_options(daw_bridge_core PRIVATE "$<IF:$<CXX_COMPILER_ID:MSVC>,/W3
 # Updates (Sparkle on macOS, win/Updater.cpp on Windows) are checked only by
 # builds with the public key; CI derives it from the SPARKLE_PRIVATE_KEY secret.
 set(DAW_BRIDGE_ED_KEY "" CACHE STRING "Update signing public key, base64 (Sparkle's SUPublicEDKey)")
-set(DAW_BRIDGE_UPDATES "https://togeda-bridge.pages.dev" CACHE STRING "Where updates are published")
+set(DAW_BRIDGE_UPDATES "https://bridge.togeda.app" CACHE STRING "Where updates are published")
 set(DAW_BRIDGE_FEED "${DAW_BRIDGE_UPDATES}/appcast.xml")
 target_compile_definitions(daw_bridge_core PUBLIC DAW_BRIDGE_VERSION="${PROJECT_VERSION}"
   DAW_BRIDGE_BUILD_NUMBER=${DAW_BRIDGE_BUILD} DAW_BRIDGE_ED_KEY="${DAW_BRIDGE_ED_KEY}"

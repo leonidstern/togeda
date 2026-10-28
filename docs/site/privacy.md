@@ -75,7 +75,7 @@ offline. These are not tracking cookies. Clearing your browser's site data
 for studio.togeda.app removes them.
 
 Togeda Bridge keeps its settings and plug-in scan results on your computer,
-and checks for updates at https://togeda-bridge.pages.dev.
+and checks for updates at https://bridge.togeda.app.
 
 ## Why we use it
 
