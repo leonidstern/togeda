@@ -358,6 +358,14 @@ async function exportOnce(kind) {
   const mix = await exportOnce("mix");
   const mi = wavInfo(mix.file);
   ok("mix for mastering: one stereo WAV, same length as the stems", mix.name.endsWith(" - mix.wav") && mi.channels === 2 && mi.frames === infos[0].frames, `${mix.name} ${JSON.stringify(mi)}`);
+  // A folder per export, so two tabs exporting at once keep their own files (test 2026-10-28).
+  const folders = await A.page.evaluate(async () => {
+    const d = await (await navigator.storage.getDirectory()).getDirectoryHandle("export").catch(() => null);
+    const out = [];
+    if (d) for await (const [n, h] of d.entries()) if (h.kind === "directory") out.push(n);
+    return out;
+  });
+  ok("each export has its own folder; this tab's next export replaces it", folders.length === 1, JSON.stringify(folders));
 
   // Export review design B: remembered settings, All / None, typed bars and file name.
   await A.page.click("#export");
@@ -440,6 +448,20 @@ async function exportOnce(kind) {
   await A.page.keyboard.press("Delete");
   await sleep(200);
   ok("Delete after a Track View click keeps the selected clip", await A.page.evaluate((id) => __arrange.model.clips().some((c) => c.id === id), clip));
+  // Browser keys that would leave the project (Back) or cover it, in both views (test 2026-10-28 A5).
+  const isMac = await A.page.evaluate(() => /Mac/.test(navigator.platform));
+  const keys = [["ArrowLeft", { altKey: true }], ["ArrowRight", { altKey: true }], ["KeyD", { [isMac ? "metaKey" : "ctrlKey"]: true }], ["KeyJ", { [isMac ? "metaKey" : "ctrlKey"]: true }]];
+  for (const view of ["arrange", "session"]) {
+    await A.page.click(`#view-${view}`);
+    await A.page.click("#canvas, body", { position: { x: 5, y: 5 } }).catch(() => {});
+    const taken = await A.page.evaluate((keys) => keys.map(([code, mods]) => {
+      const e = new KeyboardEvent("keydown", { code, key: code.replace("Key", "").toLowerCase(), ...mods, bubbles: true, cancelable: true });
+      document.body.dispatchEvent(e);
+      return e.defaultPrevented;
+    }), keys);
+    ok(`${view}: Alt+Left/Right, Cmd/Ctrl+D and +J stay in Togeda`, taken.every(Boolean), JSON.stringify(taken));
+  }
+  await A.page.click("#view-arrange");
 }
 
 if (SHOTS) {

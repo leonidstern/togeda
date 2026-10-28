@@ -167,12 +167,20 @@ export class Session {
     if (commit) this.model.doc.commit();
     return id;
   }
-  /** Moves a clip to another slot, or copies it there; a clip already in that slot is replaced (as in Live). */
+  /**
+   * Moves a clip to another slot, or copies it there. A clip already in that slot swaps places with
+   * a moved one (Leo 2026-10-28) and is replaced by a copy.
+   */
   place(id: string, track: string, scene: string, copy: boolean): string | null {
     const c = this.clips().find((x) => x.id === id);
     if (!c || (c.track === track && c.scene === scene)) return null;
     const there = this.at(track, scene);
-    if (there) this.deleteClips([there.id], false);
+    if (there && copy) this.deleteClips([there.id], false);
+    else if (there) {
+      const m = this.model.clip(there.id)!;
+      m.set("span", { t: c.track, sc: c.scene, o: there.o, n: there.n });
+      m.set("by", this.user);
+    }
     let out = id;
     if (copy) {
       out = this.addClip({ track, scene, blob: c.blob, frames: c.n, name: c.name, offset: c.o, ch: c.ch, gainDb: c.gainDb, len: c.len, loop: c.loop, lq: c.lq, warp: c.warp, wb: c.wb, wm: c.wm }, false);

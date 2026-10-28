@@ -102,23 +102,31 @@ const CHUNK = PRINT_CHUNK; // frames per render call
 // Each WAV is written to the origin's private files (OPFS) as it renders,
 // so a stems export doesn't hold its hundreds of MB in memory; the ZIP is a
 // Blob made of those files. Without OPFS writers (older Safari) it stays in
-// memory as before. A finished export's files are removed at the next export,
-// once the browser has had time to copy the download, or (the tab closed
-// first) when Togeda next opens. A Web Lock marks files a tab still uses, so
-// opening Togeda in another tab doesn't remove them mid-export.
+// memory as before. Each export gets a folder of its own, so two tabs
+// exporting at once don't remove each other's files (test 2026-10-28). A
+// finished export's folder is removed once the browser has had time to copy
+// the download and the Export window is closed, at the next export in this
+// tab, or (the tab closed first) when Togeda next opens. A shared Web Lock
+// marks folders an open tab still uses, so opening Togeda elsewhere doesn't
+// remove them mid-export.
 type Sink = { write(b: Uint8Array): Promise<void>; done(): Promise<Blob> };
 const EXPORT_DIR = "export", EXPORT_LOCK = "togeda-export-files";
 let cleanup: number | null = null;
 let unlock: (() => void) | null = null;
+let current: string | null = null; // this tab's export folder
 const holdFiles = () => {
   if (unlock || !navigator.locks) return;
-  void navigator.locks.request(EXPORT_LOCK, () => new Promise<void>((done) => { unlock = done; })).catch(() => {});
+  void navigator.locks.request(EXPORT_LOCK, { mode: "shared" }, () => new Promise<void>((done) => { unlock = done; })).catch(() => {});
 };
-const removeFiles = () => navigator.storage.getDirectory().then((root) => root.removeEntry(EXPORT_DIR, { recursive: true })).catch(() => {});
-/** At startup: an earlier tab's export files, if no open tab still uses them. */
+const removeFolder = (name: string) => navigator.storage.getDirectory()
+  .then((root) => root.getDirectoryHandle(EXPORT_DIR))
+  .then((d) => d.removeEntry(name, { recursive: true })).catch(() => {});
+/** At startup: export files of tabs that are gone, if no open tab still uses any. */
 export function sweepExportFiles() {
   try {
-    void navigator.locks?.request(EXPORT_LOCK, { ifAvailable: true }, async (lock) => { if (lock) await removeFiles(); }).catch(() => {});
+    void navigator.locks?.request(EXPORT_LOCK, { ifAvailable: true }, async (lock) => {
+      if (lock) await navigator.storage.getDirectory().then((root) => root.removeEntry(EXPORT_DIR, { recursive: true })).catch(() => {});
+    }).catch(() => {});
   } catch { /* no OPFS or locks: nothing was written */ }
 }
 async function exportDir(): Promise<FileSystemDirectoryHandle | null> {
@@ -126,8 +134,10 @@ async function exportDir(): Promise<FileSystemDirectoryHandle | null> {
     holdFiles();
     const root = await navigator.storage.getDirectory();
     if (cleanup !== null) { clearTimeout(cleanup); cleanup = null; }
-    await root.removeEntry(EXPORT_DIR, { recursive: true }).catch(() => {});
-    const dir = await root.getDirectoryHandle(EXPORT_DIR, { create: true });
+    if (current) await removeFolder(current); // this tab's last export
+    current = crypto.randomUUID();
+    const all = await root.getDirectoryHandle(EXPORT_DIR, { create: true });
+    const dir = await all.getDirectoryHandle(current, { create: true });
     const probe = await dir.getFileHandle(".probe", { create: true });
     if (!("createWritable" in probe)) return null;
     return dir;
@@ -153,9 +163,12 @@ async function sink(dir: FileSystemDirectoryHandle | null, name: string, type: s
  */
 export function releaseExport(bytes = 0) {
   if (cleanup !== null) clearTimeout(cleanup);
+  const name = current;
   cleanup = window.setTimeout(() => {
     cleanup = null;
-    void removeFiles().then(() => { unlock?.(); unlock = null; });
+    if (!name || name !== current) return; // a newer export took over
+    current = null;
+    void removeFolder(name).then(() => { unlock?.(); unlock = null; });
   }, Math.max(60_000, bytes / 20_000));
 }
 

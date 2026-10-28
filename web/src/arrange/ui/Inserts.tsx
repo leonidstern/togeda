@@ -112,8 +112,9 @@ export function Inserts({ t, sel, lines, tail = [] }: { t: Track; sel: string; l
               <i className={cx("block size-[9px] rounded-[1px]", word ? "bg-yellow" : off ? "shadow-[inset_0_0_0_1px_var(--color-text3)]" : "bg-accent")} />
             </Button>
             <span className={cx("nm", off && "text-text3")}>{name}</span>
-            {(rack || off || word) && <span className={cx("ml-auto pl-1.5 text-[10px]", word ? "text-yellow" : "text-text3")}>
-              {word ?? (rack ? u.slots.length : "Off")}</span>}
+            {/* Off is the outlined square and the grey name (Leo 2026-10-28: no "Off" word). */}
+            {(rack || word) && <span className={cx("ml-auto pl-1.5 text-[10px]", word ? "text-yellow" : "text-text3")}>
+              {word ?? u.slots.length}</span>}
           </div>
         );
       })}

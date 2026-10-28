@@ -170,8 +170,8 @@ deselects.
 | Action | How |
 |---|---|
 | Grab the timeline | Hold Space and drag, middle-drag, or Option+Cmd+drag |
-| Select time (a range) | Drag in a clip's top half, or on empty space |
-| Move a clip | Drag its bottom half |
+| Select time (a range) | Drag in a clip's top half below its name, or on empty space |
+| Move a clip | Drag its bottom half or its name bar |
 | Add or remove a clip | Shift+click or Cmd+click |
 | Copy while dragging | Option+drag |
 | Drag without snapping | Shift+drag |

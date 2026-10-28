@@ -1,0 +1,108 @@
+// Session View clicks and drags end to end: a click on a clip shows its Clip
+// View (also from the Track View or with the Detail View hidden), and a clip
+// dragged onto another clip swaps places with it instead of deleting it.
+// Local only (UI tests stay out of CI).
+// Usage: RELAY_BIN=services/target/debug/relay \
+//        node web/scripts/session-e2e.mjs http://localhost:4173/ [screenshot dir]
+
+import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { chromium } from "playwright";
+
+const APP = process.argv[2];
+const SHOTS = process.argv[3];
+if (!APP || !process.env.RELAY_BIN) throw new Error("usage: RELAY_BIN=... session-e2e.mjs <app url> [shots dir]");
+const PORT = process.env.RELAY_PORT ?? "8104";
+const RELAY_URL = `ws://localhost:${PORT}/v1`;
+let failed = 0;
+const ok = (name, cond, detail = "") => {
+  if (!cond) failed++;
+  console.log(`${cond ? "PASS" : "FAIL"} ${name}${detail ? `: ${detail}` : ""}`);
+};
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const relay = spawn(process.env.RELAY_BIN, [], { env: { ...process.env, PORT, SUPABASE_URL: "" }, stdio: "ignore" });
+process.on("exit", () => relay.kill());
+await sleep(1000);
+
+const browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required"] });
+const ctx = await browser.newContext({ viewport: { width: 1440, height: 860 }, deviceScaleFactor: 2 });
+const page = await ctx.newPage();
+page.on("pageerror", (e) => { failed++; console.log("error", e.message); });
+await page.goto(`${APP}arrange.html?project=${randomUUID()}&dev_user=anna&relay=${RELAY_URL}`);
+await page.waitForFunction(() => window.__arrange?.status().text === "Saved", null, { timeout: 20000 });
+await page.click("#demo");
+await page.waitForFunction(() => __arrange.scene().clips.filter((c) => !c.pending && c.wave).length >= 6, null, { timeout: 30000 });
+await page.click("#view-session");
+await page.evaluate(() => __arrange.session.fromSections());
+await page.waitForSelector("#session [data-lclip]");
+
+const slot = (track, scene) => page.locator(`#session [data-slot="${track}/${scene}"]`);
+const at = (track, scene) => page.evaluate(([t, s]) => __arrange.session.data.at(t, s)?.id ?? null, [track, scene]);
+const shown = async () => { await sleep(200); return page.evaluate(() => ({ hidden: __arrange.st.detailHidden, fx: __arrange.st.fx, sel: __arrange.st.sessionSel,
+  head: document.querySelector("#bottom")?.querySelector(".h-bar")?.textContent ?? "" })); };
+const { tracks, scenes } = await page.evaluate(() => ({
+  tracks: __arrange.model.tracks().map((t) => t.id), scenes: __arrange.session.data.scenes().map((s) => s.id) }));
+const drums = tracks[0];
+const [s1, s2] = [scenes[1], scenes[2]];
+const a = await at(drums, s1), b = await at(drums, s2);
+ok("the demo's drums have clips in two scenes", !!a && !!b && a !== b);
+
+// 1. A click shows the Clip View, from the Track View too.
+await page.click("#detail-track");
+await slot(drums, s1).click({ position: { x: 80, y: 30 } });
+let s = await shown();
+ok("a click selects the clip and shows its Clip View", s.sel.join() === a && !s.fx && !s.hidden && /Session clip on/.test(s.head), JSON.stringify(s));
+
+// 2. With the Detail View hidden, a click brings it back on the Clip View.
+await page.click("#detail-hide");
+ok("the Detail View hides", (await shown()).hidden);
+await slot(drums, s2).click({ position: { x: 80, y: 30 } });
+s = await shown();
+ok("a click with the Detail View hidden opens it on the clip", s.sel.join() === b && !s.hidden && !s.fx && /Session clip on/.test(s.head), JSON.stringify(s));
+if (SHOTS) await page.screenshot({ path: `${SHOTS}/session-clip-view.png` });
+
+// 3. Dragging a clip onto another clip swaps them.
+await slot(drums, s1).dragTo(slot(drums, s2), { sourcePosition: { x: 80, y: 30 }, targetPosition: { x: 80, y: 30 } });
+await sleep(300);
+const after = [await at(drums, s1), await at(drums, s2)];
+ok("a clip dragged onto another swaps places with it", after[0] === b && after[1] === a, JSON.stringify({ a, b, after }));
+ok("the dragged clip stays selected", (await shown()).sel.join() === a);
+await page.keyboard.press("ControlOrMeta+z");
+await sleep(300);
+ok("one undo puts both back", (await at(drums, s1)) === a && (await at(drums, s2)) === b);
+
+// 4. Dragging onto an empty slot still just moves.
+const empty = await page.evaluate(([t, sc]) => sc.find((x) => !__arrange.session.data.at(t, x)) ?? null, [tracks[4], scenes]);
+const g = empty && await page.evaluate(([t, sc]) => sc.map((x) => __arrange.session.data.at(t, x)?.id).find(Boolean), [tracks[4], scenes]);
+if (empty && g) {
+  const from = await page.evaluate(([id]) => __arrange.session.data.clips().find((c) => c.id === id).scene, [g]);
+  await slot(tracks[4], from).dragTo(slot(tracks[4], empty), { sourcePosition: { x: 80, y: 30 }, targetPosition: { x: 80, y: 30 } });
+  await sleep(300);
+  ok("a clip dragged onto an empty slot moves there", (await at(tracks[4], empty)) === g && !(await at(tracks[4], from)));
+}
+
+// 5. Empty slots run down to the mixer, and a drop there adds a scene (Live).
+await page.click("#detail-hide");
+await sleep(300);
+const fill = await page.evaluate(() => {
+  const f = document.querySelector("#session [data-fill]")?.getBoundingClientRect(), s = document.querySelector("#session [data-lstop]")?.getBoundingClientRect();
+  return f && s ? { h: Math.round(f.height), gap: Math.round(s.top - f.bottom) } : null;
+});
+ok("the empty slots fill down to the Stop buttons on the mixer", !!fill && fill.h > 40 && fill.gap <= 4, JSON.stringify(fill));
+const nScenes = scenes.length;
+{
+  const from = await slot(drums, s1).boundingBox(), to = await page.locator(`#session [data-fill="${drums}"]`).boundingBox();
+  await page.mouse.move(from.x + 80, from.y + 30);
+  await page.mouse.down();
+  await page.mouse.move(to.x + 60, to.y + 10, { steps: 8 });
+  await page.mouse.up();
+}
+await sleep(300);
+const now = await page.evaluate(() => __arrange.session.data.scenes().map((s) => s.id));
+ok("a clip dropped on the empty slots below goes into a new scene", now.length === nScenes + 1 && (await at(drums, now.at(-1))) === a, `${nScenes} → ${now.length}`);
+if (SHOTS) await page.screenshot({ path: `${SHOTS}/session-columns.png` });
+
+await browser.close();
+if (failed) { console.log(`${failed} failed`); process.exit(1); }
+console.log("all passed");
+process.exit(0);

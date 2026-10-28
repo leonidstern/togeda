@@ -105,7 +105,8 @@ export function Toolbar() {
         </Button></Tip>}
       </Seg>
       {/* Captions under the loop fields: full words, no hover needed (Leo 2026-10-27). The loop is the arrangement's, so the Session View hides it but keeps its room: the position doesn't jump on Tab. */}
-      <div className={cx("flex flex-col gap-px", st.view === "session" && "invisible")} aria-hidden={st.view === "session" || undefined}>
+      {/* The captions hang under the fields, so the fields line up with the other boxes (Leo 2026-10-28). */}
+      <div className={cx("relative", st.view === "session" && "invisible")} aria-hidden={st.view === "session" || undefined}>
       <Seg role="group" aria-label="Loop">
         {n < LOOP_AT && <LoopField which="start" />}
         <Tip text="Loop On or Off (L)"><ToggleButton id="loop" data-midi="loop" aria-label="Loop" aria-keyshortcuts="L" isSelected={st.loop.on} onChange={act.toggleLoop}
@@ -114,7 +115,7 @@ export function Toolbar() {
         </ToggleButton></Tip>
         {n < LOOP_AT && <LoopField which="length" />}
       </Seg>
-      <div aria-hidden className="flex gap-0.5 px-0.5 text-[10px] leading-[11px] text-text3 text-center">
+      <div aria-hidden className="absolute left-0 top-full flex gap-0.5 px-0.5 text-[10px] leading-[10px] text-text3 text-center pointer-events-none">
         {n < LOOP_AT && <span className="w-[50px]">Start</span>}<span className="w-9">Loop</span>{n < LOOP_AT && <span className="w-[50px]">Length</span>}
       </div>
       </div>

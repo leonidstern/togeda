@@ -110,7 +110,7 @@ export function SessionView() {
   const addReturn = returns.length < MAX_RETURNS;
   const width = cols.length * (COL + GAP) + (addReturn ? ADD_RETURN + GAP : 0) + MAIN + 16;
   // On a short window the mixer gives way, so two rows of slots always show (test rerun U4).
-  const mixerH = boxH ? Math.max(MIXER_MIN, Math.min(st.sessionMixerH, boxH - HEAD_H - 2 * (SLOT_H + 3) - 5)) : st.sessionMixerH;
+  const mixerH = boxH ? Math.max(MIXER_MIN, Math.min(st.sessionMixerH, boxH - HEAD_H - 2 * (SLOT_H + 3) - 5 - 29)) : st.sessionMixerH;
   return shown.current = (
     <section id="session" aria-label="Session View" className="flex-1 min-w-0 flex flex-col bg-arrange">
       {/* One scroll box for both directions: the column heads stick to its top, the mixer to its
@@ -127,7 +127,7 @@ export function SessionView() {
               {session.overriding() ? <BackToArrangement className="flex-1 min-w-0" /> : "Main"}
             </MainCell>
           </Row>
-          <div id="session-grid" role="grid" aria-label="Clip slots" className="flex-1 flex flex-col gap-[3px] pb-2"
+          <div id="session-grid" role="grid" aria-label="Clip slots" className="flex-1 flex flex-col gap-[3px]"
             onPointerLeave={() => session.hover(null)}>
             {scenes.map((sc, i) => (
               <Row key={sc.id} role="row">
@@ -144,9 +144,20 @@ export function SessionView() {
                 </Button>
               </MainCell>
             </Row>
+            {!scenes.length && <EmptyHint />}
+            {/* Empty slots fill the rest down to the mixer, so a track is one column from its name to its fader (Live). */}
             {scenes.length > 0 && (
-              <Row role="row">
-                {cols.map((c) => c.kind === "audio" ? <StopButton key={c.id} id={c.id} name={c.name} /> : <div key={c.id} className="flex-none" style={{ width: COL }} />)}
+              <Row className="flex-1 min-h-0">
+                {cols.map((c) => <FillCell key={c.id} c={c} />)}
+                <MainCell><span /></MainCell>
+              </Row>
+            )}
+          </div>
+          <div className="sticky bottom-0 z-20 flex-none bg-arrange">
+            {/* The Stop buttons sit on the mixer, as in Live. */}
+            {scenes.length > 0 && (
+              <Row className="pt-[3px]">
+                {cols.map((c) => c.kind === "audio" ? <StopButton key={c.id} id={c.id} name={c.name} /> : <div key={c.id} className="flex-none bg-lane" style={{ width: COL }} />)}
                 <MainCell className="flex">
                   <Button id="stop-all-clips" data-midi="stopall" onPress={session.stopAll}
                     className="flex-1 h-[26px] rounded-[1px] border-0 bg-head text-text text-[12px] text-left px-2.5 flex items-center gap-2 hover:bg-sel">
@@ -155,9 +166,6 @@ export function SessionView() {
                 </MainCell>
               </Row>
             )}
-            {!scenes.length && <EmptyHint />}
-          </div>
-          <div className="sticky bottom-0 z-20 flex-none bg-arrange">
             <MixerGrip />
             <Row className="pb-2 pt-[3px]" style={{ height: mixerH }}>
               {cols.map((c) => <Strip key={c.id} c={c} compact={mixerH < COMPACT_BELOW} sig={stripSig(app, c)} />)}
@@ -237,7 +245,7 @@ function whoIsOn(others: [string, Presence][], track: string, scene: string, cli
  */
 function Slot({ c, scene }: { c: Col; scene: string | null }) {
   const { st, session, canEdit, others, myColor, media } = useApp();
-  if (c.kind === "return") return <div className="flex-none" style={{ width: COL, height: SLOT_H }} aria-hidden="true" />;
+  if (c.kind === "return") return <div className="flex-none bg-lane" style={{ width: COL, height: SLOT_H }} aria-hidden="true" />;
   const clip = scene ? session.data.at(c.id, scene) : undefined;
   const who = scene ? whoIsOn(others(), c.id, scene, clip?.id) : null;
   const players = clip ? others().filter(([, p]) => p.launch?.[c.id] === clip.id).map(([, p]) => `${p.user}\t${PEOPLE[p.colorIdx % 12]}`).join("\n") : "";
@@ -253,7 +261,7 @@ type SlotProps = {
 };
 const SlotCell = memo(function SlotCell(props: SlotProps) {
   const { track, name, color, scene, clip, focused, selected, editable, mine, renaming, wave } = props;
-  const { st, session } = useApp();
+  const { st, session, act } = useApp();
   const [over, setOver] = useState(false);
   const pair = (x: string) => { const [n, col] = x.split("\t"); return { name: n, color: col }; };
   const who = props.who ? pair(props.who) : null;
@@ -274,6 +282,9 @@ const SlotCell = memo(function SlotCell(props: SlotProps) {
         if (!clip) { session.select([], slot); return; }
         session.select(add ? (selected ? st.sessionSel.filter((x) => x !== clip.id) : [...st.sessionSel, clip.id]) : selected ? st.sessionSel : [clip.id], slot);
       }}
+      // A click on a clip shows its Clip View, even with the Detail View hidden (Leo 2026-10-28); on the
+      // click, not the press, so starting a drag doesn't open the panel and move the slots under it.
+      onClick={(ev) => { if (clip && !(ev.shiftKey || ev.metaKey || ev.ctrlKey) && st.detailHidden) act.setDetail("clip"); }}
       onPointerEnter={() => scene && session.hover([c.id, scene])}
       onContextMenu={(ev) => { ev.preventDefault(); if (scene) session.slotMenu(c.id, scene, ev.clientX, ev.clientY); }}
       draggable={!!clip && canEdit()}
@@ -430,6 +441,38 @@ const StopButton = memo(function StopButton({ id, name }: { id: string; name: st
     </Button>
   );
 });
+
+/**
+ * The empty slots under the last row, drawn down to the mixer (Live). Dropping there adds a scene,
+ * as on the row with Add Scene. A return's column is plain: returns have no clips.
+ */
+const FILL_SLOTS = [ // an empty slot (lane fill, head-colored edge) every SLOT_H + GAP, without a real cell each
+  `linear-gradient(to bottom, transparent ${SLOT_H}px, var(--color-arrange) ${SLOT_H}px) 0 0 / 100% ${SLOT_H + GAP}px repeat-y`,
+  "linear-gradient(to right, var(--color-head) 1px, transparent 1px calc(100% - 1px), var(--color-head) calc(100% - 1px))",
+  `repeating-linear-gradient(to bottom, var(--color-head) 0 1px, var(--color-lane) 1px ${SLOT_H - 1}px, var(--color-head) ${SLOT_H - 1}px ${SLOT_H}px, var(--color-arrange) ${SLOT_H}px ${SLOT_H + GAP}px)`,
+].join(", ");
+function FillCell({ c }: { c: Col }) {
+  const { session, canEdit } = useApp();
+  const [over, setOver] = useState(false);
+  if (c.kind === "return") return <div className="flex-none bg-lane" style={{ width: COL }} aria-hidden="true" />;
+  const accepts = (dt: DataTransfer) => canEdit() && (dt.types.includes(CLIP_DRAG) || dt.types.includes("Files") || dt.types.some((t) => t.startsWith("application/x-daw")));
+  return (
+    <div data-fill={c.id} aria-hidden="true" className="flex-none"
+      style={{ width: COL, background: FILL_SLOTS,
+        ...(over ? { outline: "1.5px solid #fff", outlineOffset: -1.5 } : {}) }}
+      onPointerDown={(ev) => { if (ev.button === 0) session.select([], null); }}
+      onDragOver={(ev) => { if (!accepts(ev.dataTransfer)) return; ev.preventDefault(); ev.dataTransfer.dropEffect = ev.altKey || !ev.dataTransfer.types.includes(CLIP_DRAG) ? "copy" : "move"; setOver(true); }}
+      onDragLeave={() => setOver(false)}
+      onDrop={(ev) => {
+        setOver(false);
+        if (!accepts(ev.dataTransfer)) return;
+        ev.preventDefault();
+        const moving = ev.dataTransfer.getData(CLIP_DRAG);
+        if (moving) session.place(moving, c.id, null, ev.altKey);
+        else session.drop(ev.dataTransfer, c.id, null);
+      }} />
+  );
+}
 
 // ---------- Mixer ----------
 
