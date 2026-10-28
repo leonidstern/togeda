@@ -5,15 +5,20 @@
 //
 // - Toolbar: Share, Comments and History; a banner for signed-out visitors.
 // - Comments live in the separate comments doc on its own socket (CD-7).
-//   Press C (or the + in the panel), then click a clip or a spot. Pins sit
-//   on the ruler, with a dot on the track. Threads: replies, edit and
-//   delete own, resolve (commenters only their own; CD-90 on the relay).
+//   Press C (or the + in the panel), then click a clip or a spot, drag
+//   across a range, or choose Whole Song. Pins sit on the ruler, with a dot
+//   on the track. Threads: replies, 👍, @names, edit and delete own,
+//   resolve (commenters only their own; CD-90 on the relay). What I've read
+//   is kept by the api (comment-reads), for the unread dots; ?comment=<id>
+//   opens one thread. Filters by person and words; export as markers or CSV.
 // - History lists versions; Preview opens one read-only in place
 //   (?version=); Restore commits the difference as one undoable commit.
 
 import { isContainer, LoroDoc, LoroMap, LoroTree, type Container } from "loro-crdt/web";
-import { api, ApiError, devUser, projectUrl, signedIn, type ProjectInfo } from "../account";
-import { projectInfoReply, versionsReply } from "../replies";
+import { api, ApiError, devUser, linkToken, projectUrl, signedIn, type ProjectInfo } from "../account";
+import { commentReadsReply, projectInfoReply, versionsReply } from "../replies";
+import { commentsCsv, commentsMidi } from "./comment-export";
+import { download } from "./export";
 import * as peer from "./peer";
 import { openProject, type SyncClient } from "../sync/client";
 import { askConfirm, askText } from "../ui/ask";
@@ -23,12 +28,16 @@ import type { Row, View } from "./canvas";
 import { Model } from "./model";
 import { keyLabel } from "./keys";
 
-export type Anchor = { k: "clip"; clip: string; dt: number } | { k: "time"; s: number; e: number | null; track: string | null };
-export type Reply = { id: string; author: string; at: number; body: string; deleted: unknown };
+/** dl and e make a range; "song" is a comment on the whole song. */
+export type Anchor = { k: "clip"; clip: string; dt: number; dl?: number | null } | { k: "time"; s: number; e: number | null; track: string | null } | { k: "song" };
+export type Reply = { id: string; author: string; at: number; body: string; mentions: string[]; deleted: unknown };
 export type Thread = {
   id: string; author: string; at: number; body: string; anchor: Anchor; resolved: { by: string; at: number } | null;
-  editedAt: number | null; deleted: unknown; replies: Reply[];
+  editedAt: number | null; deleted: unknown; replies: Reply[]; mentions: string[];
+  /** Comment or reply id to the people who liked it. */
+  likes: Record<string, string[]>;
 };
+export const LIKE = "👍";
 export type Version = { id: string; kind: "auto" | "named" | "restore"; name: string | null; note: string | null; summary: string; at: number; authors: string[] };
 type HitInfo = { tick: number; trackId: string | null; clipId: string | null } | null;
 export type Banner = { kind: "signin" | "noaccess" | "viewer" | "preview"; text: string };
@@ -80,6 +89,12 @@ export async function mountCollab(h: CollabHooks) {
     openThread: null as string | null,
     editing: null as string | null,
     filter: "open" as "open" | "resolved" | "mine",
+    /** Only this person's threads ("" everyone), and only threads with these words. */
+    person: "",
+    search: "",
+    /** What I've read (comment-reads); nothing counts as new until it's loaded. */
+    reads: {} as Record<string, number>,
+    readsLoaded: false,
     versions: [] as Version[],
     namedOnly: false,
     view,
@@ -115,17 +130,37 @@ export async function mountCollab(h: CollabHooks) {
           const r = peer.valid(peer.reply, raw, `reply ${rid}`);
           return r && !r.deleted ? [{ ...r, id: rid, deleted: r.deleted }] : [];
         }).sort((a, b) => a.at - b.at);
-        out.push({ ...v, id, resolved: v.resolved ?? null, editedAt: v.editedAt ?? null, deleted: v.deleted, replies });
+        const likes: Record<string, string[]> = {};
+        for (const [k, e] of Object.entries(v.reactions ?? {})) {
+          const at = k.lastIndexOf("|");
+          if (e && at > 0) (likes[k.slice(0, at)] ??= []).push(k.slice(at + 1));
+        }
+        out.push({ ...v, id, resolved: v.resolved ?? null, editedAt: v.editedAt ?? null, deleted: v.deleted, replies, likes });
       }
-      return out.sort((a, b) => c.tickOf(a.anchor) - c.tickOf(b.anchor) || a.at - b.at);
+      // Whole-song comments first, then in timeline order.
+      return out.sort((a, b) => (a.anchor.k === "song" ? -1 : c.tickOf(a.anchor)) - (b.anchor.k === "song" ? -1 : c.tickOf(b.anchor)) || a.at - b.at);
     },
-    /** Clip anchors follow the clip; a deleted clip keeps its last span (CD-19). */
+    /** Clip anchors follow the clip; a deleted clip keeps its last span (CD-19). Whole song: bar 1. */
     tickOf(a: Anchor): number {
+      if (a.k === "song") return 0;
       if (a.k === "time") return a.s;
       const span = peer.or(peer.span, model.clip(a.clip)?.get("span"), undefined);
       return (span?.s ?? 0) + a.dt;
     },
+    /** A range's end, or null for a moment. */
+    endOf(a: Anchor): number | null {
+      if (a.k === "time") return a.e;
+      if (a.k === "clip") return a.dl ? c.tickOf(a) + a.dl : null;
+      return null;
+    },
+    /** "9.1.1", "9.1.1 to 11.1.1" or "Whole song". */
+    whereOf(a: Anchor): string {
+      if (a.k === "song") return "Whole song";
+      const e = c.endOf(a);
+      return e === null ? h.fmtPos(c.tickOf(a)) : `${h.fmtPos(c.tickOf(a))} to ${h.fmtPos(e)}`;
+    },
     trackOf(a: Anchor): string | null {
+      if (a.k === "song") return null;
       if (a.k === "time") return a.track;
       return peer.or(peer.span, model.clip(a.clip)?.get("span"), undefined)?.t ?? null;
     },
@@ -136,6 +171,34 @@ export async function mountCollab(h: CollabHooks) {
     },
     clipGone: (a: Anchor) => a.k === "clip" && (!model.clip(a.clip) || Boolean(model.clip(a.clip)!.get("deleted"))),
 
+    /** People in the project, for @names and the person filter. */
+    people(): { id: string; name: string }[] {
+      const seen = new Set<string>();
+      return (c.info?.people ?? []).filter((p) => p.name && !seen.has(p.id) && seen.add(p.id)).map((p) => ({ id: p.id, name: p.name }));
+    },
+    /** The threads the panel shows: its tab, person and words. Export uses the same list. */
+    visible(): Thread[] {
+      const me = c.myId();
+      const words = c.search.trim().toLowerCase();
+      return c.threads().filter((t) => {
+        const msgs = [t, ...t.replies];
+        if (c.filter === "resolved" ? !t.resolved : c.filter === "mine" ? !msgs.some((m) => m.author === me || m.mentions.includes(me)) : t.resolved) return false;
+        if (c.person && !msgs.some((m) => m.author === c.person)) return false;
+        return !words || msgs.some((m) => m.body.toLowerCase().includes(words) || c.nameOf(m.author).toLowerCase().includes(words));
+      });
+    },
+
+    // ---------- Unread ----------
+    readAt: (id: string) => Math.max(c.reads[id] ?? 0, c.reads["*"] ?? 0),
+    /** Others' messages in a thread since I last opened it. */
+    newIn(t: Thread): (Thread | Reply)[] {
+      if (!c.readsLoaded) return [];
+      const seen = c.readAt(t.id), me = c.myId();
+      return [t, ...t.replies].filter((m) => m.author !== me && m.at > seen);
+    },
+    mentionsMe: (t: Thread) => c.newIn(t).some((m) => m.mentions.includes(c.myId())),
+    unreadCount: () => c.threads().filter((t) => c.newIn(t).length > 0).length,
+    markAllRead: () => markRead(["*"], c.threads()),
     togglePanel(p: "comments" | "history") {
       c.panel = c.panel === p ? null : p;
       if (c.panel === "history") void loadVersions();
@@ -146,6 +209,8 @@ export async function mountCollab(h: CollabHooks) {
     setShareOpen(open: boolean) { c.shareOpen = open; h.changed(); },
     setSignInOpen(open: boolean) { c.signInOpen = open; h.changed(); },
     setFilter(f: "open" | "resolved" | "mine") { c.filter = f; h.changed(); },
+    setPerson(id: string) { c.person = id; h.changed(); },
+    setSearch(text: string) { c.search = text; h.changed(); },
     setNamedOnly(on: boolean) { c.namedOnly = on; h.changed(); },
     setEditing(key: string | null) { c.editing = key; h.changed(); },
     cancelDraft() { c.draft = null; h.changed(); },
@@ -156,33 +221,75 @@ export async function mountCollab(h: CollabHooks) {
       h.canvasEl.style.cursor = c.commentMode ? "crosshair" : "";
       h.changed();
     },
-    /** Opens a pin's thread in the panel (PUX-131). */
+    /** Opens a pin's thread in the panel (PUX-131). Filters that would hide it are cleared. */
     showThread(id: string) {
       c.openThread = id;
-      c.filter = c.threads().find((t) => t.id === id)?.resolved ? "resolved" : "open";
+      const t = c.threads().find((x) => x.id === id);
+      c.filter = t?.resolved ? "resolved" : "open";
+      c.person = "";
+      c.search = "";
       c.panel = "comments";
+      if (t) markRead([id], [t]);
       h.changed();
     },
     /** Click on a thread card: open or close it; view and playhead go to the comment (PUX-133). */
     toggleThread(id: string) {
       c.openThread = c.openThread === id ? null : id;
       const t = c.threads().find((x) => x.id === c.openThread);
-      if (t) h.reveal(c.tickOf(t.anchor));
+      if (t && t.anchor.k !== "song") h.reveal(c.tickOf(t.anchor));
+      if (t) markRead([t.id], [t]);
       h.changed();
+    },
+    /** A comment on the whole song, with no time (from the hint while placing one). */
+    startSongComment() {
+      c.setCommentMode(false);
+      c.draft = { k: "song" };
+      c.openThread = null;
+      c.panel = "comments";
+      c.filter = "open";
+      h.changed();
+    },
+    /** Copies a link that opens the project at this comment. */
+    async copyLink(id: string) {
+      const link = linkToken(project);
+      const url = location.origin + projectUrl(project, { comment: id, ...(link ? { link } : {}) });
+      try {
+        await navigator.clipboard.writeText(url);
+        h.toast("Copied a link to this comment.");
+      } catch { h.toast("Couldn't copy the link. Your browser blocked the clipboard."); }
+    },
+    /** 👍 on a comment (mid = the thread id) or a reply, or takes it back. */
+    like(tid: string, mid: string) {
+      const m = thread(tid);
+      if (!m || !c.canComment()) return;
+      // A mergeable map: two people's first likes on an older thread land in the same one.
+      const map = m.ensureMergeableMap("reactions");
+      const key = `${mid}|${c.myId()}`;
+      map.set(key, map.get(key) ? null : LIKE);
+      comments!.doc.commit();
+    },
+    exportComments(kind: "midi" | "csv") {
+      const list = c.visible();
+      const name = (c.info?.name || "Project").replace(/[\\/:*?"<>|]+/g, " ").trim() || "Project";
+      if (kind === "midi") download(`${name} comments.mid`, commentsMidi(model, list, c));
+      else download(`${name} comments.csv`, commentsCsv(model, list, c));
+      h.toast(`Exported ${list.length === 1 ? "1 comment" : `${list.length} comments`}.`);
     },
     post(body: string) {
       if (!c.draft || !body.trim() || !comments || !cmap) return;
       const id = newId();
+      const text = body.trim().slice(0, 4000);
       const m = cmap.setContainer(id, new LoroMap());
       m.set("author", c.myId());
       m.set("at", Date.now());
-      m.set("body", body.trim().slice(0, 4000));
-      m.set("mentions", []);
+      m.set("body", text);
+      m.set("mentions", mentionsIn(text));
       m.set("anchor", c.draft);
       m.set("resolved", null);
       m.set("editedAt", null);
       m.set("deleted", null);
       m.setContainer("replies", new LoroMap());
+      m.ensureMergeableMap("reactions");
       comments.doc.commit();
       c.openThread = id;
       c.draft = null;
@@ -199,7 +306,8 @@ export async function mountCollab(h: CollabHooks) {
       if (!body.trim() || !m) return;
       const replies = m.get("replies");
       if (!(replies instanceof LoroMap)) return;
-      replies.set(newId(), { author: c.myId(), at: Date.now(), body: body.trim().slice(0, 4000), mentions: [], deleted: null });
+      const text = body.trim().slice(0, 4000);
+      replies.set(newId(), { author: c.myId(), at: Date.now(), body: text, mentions: mentionsIn(text), deleted: null });
       comments!.doc.commit();
     },
     /** key is kind:thread:message, kind c (the comment) or r (a reply). body null deletes. */
@@ -211,12 +319,12 @@ export async function mountCollab(h: CollabHooks) {
       const text = (body ?? "").trim().slice(0, 4000);
       if (kind === "c") {
         if (body === null) m.set("deleted", { by: c.myId(), at: Date.now() });
-        else { m.set("body", text); m.set("editedAt", Date.now()); }
+        else { m.set("body", text); m.set("mentions", mentionsIn(text)); m.set("editedAt", Date.now()); }
       } else {
         const replies = m.get("replies");
         if (replies instanceof LoroMap) {
           const r = replies.get(id) as Record<string, unknown> | undefined;
-          if (r) replies.set(id, body === null ? { ...r, deleted: { by: c.myId(), at: Date.now() } } : { ...r, body: text });
+          if (r) replies.set(id, body === null ? { ...r, deleted: { by: c.myId(), at: Date.now() } } : { ...r, body: text, mentions: mentionsIn(text) });
         }
       }
       comments!.doc.commit();
@@ -237,6 +345,27 @@ export async function mountCollab(h: CollabHooks) {
   function thread(id: string): LoroMap | null {
     const m = cmap?.get(id);
     return m instanceof LoroMap ? m : null;
+  }
+
+  /** The people named as @Name in a text, by id (longest names first, so @Ana Silva isn't also @Ana). */
+  function mentionsIn(text: string): string[] {
+    const out: string[] = [];
+    let rest = text;
+    for (const p of [...c.people()].sort((a, b) => b.name.length - a.name.length)) {
+      const re = new RegExp(`(^|\\s)@${escapeRe(p.name)}(?![\\p{L}\\p{N}_])`, "iu");
+      if (re.test(rest)) { out.push(p.id); rest = rest.replace(new RegExp(re.source, "giu"), " "); }
+    }
+    return out;
+  }
+
+  /** Marks threads read up to their newest message (or now), here and on the api. */
+  function markRead(ids: string[], ts: Thread[]) {
+    if (!signed || !c.myId() || !c.readsLoaded) return;
+    if (ids[0] !== "*" && !ts.some((t) => c.newIn(t).length)) return;
+    const at = Math.max(Date.now(), ...ts.flatMap((t) => [t.at, ...t.replies.map((r) => r.at)]));
+    for (const id of ids) c.reads[id] = Math.max(c.reads[id] ?? 0, at);
+    h.changed();
+    api(`/v1/projects/${project}/comment-reads`, { method: "PUT", body: { threads: ids, at }, project }).catch((e) => console.warn(e));
   }
 
   // ---------- Project info, title, sign-in banner ----------
@@ -274,29 +403,74 @@ export async function mountCollab(h: CollabHooks) {
 
   comments = await openProject<{ colorIdx: number }>({ project, relayUrl: h.relayUrl, devUser: devUser(), doc: "comments" }, {});
   cmap = comments.doc.getMap("comments");
-  comments.onChange(() => h.changed());
+  comments.onChange(() => {
+    // A reply arriving in the thread I have open is read already.
+    const t = c.panel === "comments" && c.openThread && document.visibilityState === "visible" ? c.threads().find((x) => x.id === c.openThread) : undefined;
+    if (t) markRead([t.id], [t]);
+    h.changed();
+  });
   onBeforeReload(() => comments!.flush());
   comments.connect();
+  if (signed) {
+    api(`/v1/projects/${project}/comment-reads`, { project, schema: commentReadsReply })
+      .then((r) => { c.reads = r.reads; c.readsLoaded = true; h.changed(); })
+      .catch((e) => console.warn(e));
+  }
+
+  // ?comment=<id> (Copy Link): open that thread once the comments have arrived.
+  const linked = new URLSearchParams(location.search).get("comment");
+  if (linked) {
+    const url = new URL(location.href);
+    url.searchParams.delete("comment");
+    history.replaceState(null, "", url);
+    const end = Date.now() + 15_000;
+    const find = () => {
+      const t = c.threads().find((x) => x.id === linked);
+      if (t) { c.showThread(t.id); if (t.anchor.k !== "song") h.reveal(c.tickOf(t.anchor)); }
+      else if (Date.now() < end) setTimeout(find, 300);
+      else h.toast("That comment was deleted, or isn't in this project.");
+    };
+    find();
+  }
   sync.onChange((w) => { if (w.presence) watchRestores(); });
 
   // ---------- Placing a comment (PUX-130) ----------
 
+  // A click comments on a moment; a drag across the timeline on a range.
   h.canvasEl.addEventListener("pointerdown", (ev) => {
     if (!c.commentMode) return;
     ev.stopImmediatePropagation();
     ev.preventDefault();
     const r = h.canvasEl.getBoundingClientRect();
-    const at = h.hit(ev.clientX - r.left, ev.clientY - r.top);
+    const x0 = ev.clientX - r.left, y0 = ev.clientY - r.top;
+    const at = h.hit(x0, y0);
     c.setCommentMode(false);
     if (!at) return;
     const clipSpan = at.clipId ? peer.or(peer.span, model.clip(at.clipId)?.get("span"), undefined) : undefined;
-    c.draft = clipSpan && at.clipId
-      ? { k: "clip", clip: at.clipId, dt: Math.max(0, Math.round(at.tick - clipSpan.s)) }
-      : { k: "time", s: Math.max(0, Math.round(at.tick)), e: null, track: at.trackId };
+    const place = (to: number | null) => {
+      let s = Math.max(0, Math.round(to === null ? at.tick : Math.min(at.tick, to)));
+      const e = to === null ? null : Math.round(Math.max(at.tick, to));
+      if (clipSpan && at.clipId) {
+        s = Math.max(s, clipSpan.s);
+        c.draft = { k: "clip", clip: at.clipId, dt: s - clipSpan.s, dl: e !== null && e > s ? e - s : null };
+      } else c.draft = { k: "time", s, e: e !== null && e > s ? e : null, track: at.trackId };
+    };
+    place(null);
     c.openThread = null;
     c.panel = "comments";
     c.filter = "open";
     h.changed();
+    let ranging = false;
+    const move = (e: PointerEvent) => {
+      const x = e.clientX - r.left;
+      if (!ranging && Math.abs(x - x0) < 4) return; // still a click
+      ranging = true;
+      const to = h.hit(x, y0);
+      if (to) { place(to.tick); h.changed(); }
+    };
+    const up = () => { removeEventListener("pointermove", move, true); removeEventListener("pointerup", up, true); };
+    addEventListener("pointermove", move, true);
+    addEventListener("pointerup", up, true);
   }, { capture: true });
 
   addEventListener("keydown", (ev) => {
@@ -402,6 +576,8 @@ export async function mountCollab(h: CollabHooks) {
 
   return c;
 }
+
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 function newId(): string {
   const b = crypto.getRandomValues(new Uint8Array(12));

@@ -1,5 +1,5 @@
 // Retakes the user guide's Arrangement, Inserts, Clip View, Export, Share,
-// Session View and Mixer pictures
+// Comments, Session View and Mixer pictures
 // (docs/guide/images) on the local stack: Anna's "Night Drive" demo song with
 // Ben in it, at 1440x860, 2x. Run after a change to what they show.
 // Usage: node web/scripts/guide-shots.mjs http://localhost:4173/ [out dir] (API on :8081)
@@ -92,6 +92,34 @@ await A.waitForTimeout(300);
 await A.screenshot({ path: `${OUT}share.png` });
 await A.keyboard.press("Escape");
 await A.waitForTimeout(300);
+
+// Comments: Ben drags across the Bass for a range and names Anna, adds a
+// whole-song comment; Anna sees both as new, and likes one.
+const bs = await at(B, await clip(B, "Bass"), 0.3), be = await at(B, await clip(B, "Bass"), 0.42);
+await B.keyboard.press("c");
+await B.mouse.move(bs.x, bs.y);
+await B.mouse.down();
+await B.mouse.move(be.x, bs.y, { steps: 8 });
+await B.mouse.up();
+await B.click("#draft-body");
+await B.keyboard.type("The bass gets muddy under the vocal here. @an");
+await B.keyboard.press("Enter");
+await B.keyboard.type("can you try a cut around 250 Hz?");
+await B.click("[data-post]");
+await B.keyboard.press("c");
+await B.click("[data-song-comment]");
+await B.fill("#draft-body", "Great mix overall. The chorus finally lifts.");
+await B.click("[data-post]");
+await A.click("#comments-toggle");
+await A.waitForFunction(() => document.querySelector("#comments-new")?.textContent === "2", null, { timeout: 10000 });
+// People who joined a dev project after the page loaded need the people list again.
+await A.evaluate(() => __arrange.collab().reloadInfo());
+await A.click("#panel .thread .msg p");
+await A.click("#panel .thread.open [data-like]");
+await A.mouse.move(700, 820);
+await A.waitForTimeout(800);
+await A.screenshot({ path: `${OUT}comments.png` });
+await A.click("#comments-toggle");
 
 // Session View (Tab) with one return: its clips and mixer (the top 580 px),
 // then the mixer's strips on their own.

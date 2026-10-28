@@ -919,6 +919,9 @@ impl Room {
     /// CD-90 on a fork: comments and replies carry their sender as author,
     /// only the author changes a body, commenters resolve only their own
     /// threads, nothing is hard-deleted, and no other root changes.
+    /// Reactions sit in each thread's `reactions` map, keyed
+    /// `<comment or reply id>|<user>`: anyone who comments sets or clears
+    /// only their own.
     fn comment_rules_ok(&self, user: &str, role: Role, bytes: &[u8]) -> bool {
         let after = self.doc.fork();
         if after.import(bytes).is_err() {
@@ -949,6 +952,9 @@ impl Room {
                 if replies.values().any(|r| author(r).as_deref() != Some(user)) {
                     return false;
                 }
+                if !reactions_ok(None, c.get("reactions"), user) {
+                    return false;
+                }
                 continue;
             };
             if old == c {
@@ -965,6 +971,9 @@ impl Room {
                 }
             }
             if c.get("resolved") != old.get("resolved") && !(mine || role.edits()) {
+                return false;
+            }
+            if !reactions_ok(old.get("reactions"), c.get("reactions"), user) {
                 return false;
             }
             let (br, ar) = (obj(old.get("replies")), obj(c.get("replies")));
@@ -986,6 +995,25 @@ impl Room {
         }
         true
     }
+}
+
+/// Every reaction that changed is the sender's own, and is an emoji or null
+/// (taken back).
+fn reactions_ok(before: Option<&Value>, after: Option<&Value>, user: &str) -> bool {
+    let empty = serde_json::Map::new();
+    let (b, a) = (
+        before.and_then(Value::as_object).unwrap_or(&empty),
+        after.and_then(Value::as_object).unwrap_or(&empty),
+    );
+    if after.is_some_and(|v| !v.is_object()) {
+        return false;
+    }
+    let own = |k: &str| k.rsplit_once('|').is_some_and(|(_, u)| u == user);
+    let fine =
+        |v: &Value| v.is_null() || v.as_str().is_some_and(|e| !e.is_empty() && e.len() <= 16);
+    b.keys().all(|k| a.contains_key(k) || own(k))
+        && a.iter()
+            .all(|(k, v)| b.get(k) == Some(v) || (own(k) && fine(v)))
 }
 
 /// Gives versions that only know their update row (named versions from the

@@ -66,7 +66,7 @@ On Windows, read **Ctrl** for **Cmd** and **Alt** for **Option**.
 | Narrow Grid / Widen Grid | Option+1 / Option+2 |
 | Snap On or Off | Option+4 |
 | Export… | Cmd+Shift+E |
-| Add Comment | C |
+| Add Comment (click a spot, or drag for a range) | C |
 | Version History | Option+H |
 | Show or Hide Info Bar Help | ? |
 | Keyboard Shortcuts | Cmd+/ |

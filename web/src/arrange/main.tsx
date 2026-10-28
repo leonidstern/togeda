@@ -2709,7 +2709,12 @@ function exportDialog() {
   const selection: [number, number] | null = st.range ? [st.range.s, st.range.e] : sel.length
     ? [Math.min(...sel.map((c) => c.span.s)), Math.max(...sel.map((c) => c.span.s + model.lengthTicks(c)))] : null;
   exporting = { model, media, engine, bridge, user: sync.user, project: (model.meta.get("name") as string) || projectName(), projectId: project,
-    loop: st.loop.e > st.loop.s ? [st.loop.s, st.loop.e] : null, selection };
+    loop: st.loop.e > st.loop.s ? [st.loop.s, st.loop.e] : null, selection,
+    // Open comments go into Session info.txt.
+    comments: (collab?.threads() ?? []).filter((t) => !t.resolved).map((t) => ({
+      tick: collab!.tickOf(t.anchor), author: collab!.nameOf(t.author),
+      text: `${t.anchor.k === "song" ? "(whole song) " : collab!.endOf(t.anchor) !== null ? `(to ${fmtPos(collab!.endOf(t.anchor)!)}) ` : ""}${t.body}`,
+    })) };
   ui.bump();
 }
 
@@ -3014,6 +3019,7 @@ addEventListener("beforeunload", (e) => { if (sync.unacked() > 0) e.preventDefau
     o, () => {}, new AbortController().signal),
   scene: () => scene,
   rows: () => rows,
+  collab: () => collab,
   status: () => ({ text: sync.statusText(), unacked: sync.unacked(), joined: sync.joined(), engine: engine.ready, quanta: engine.quanta() }),
   play, stop, locate,
   /** Tests: runs a command by id, as its menu item would (a command without a key). */

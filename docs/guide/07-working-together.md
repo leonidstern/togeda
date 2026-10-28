@@ -7,12 +7,43 @@ sent when you are back; the info bar says how many are still unsaved.
 
 ## Comments
 
-Press **C** (or **+ Comment** in the Comments panel) and click on the
-timeline to pin a comment to that moment and track. People can reply, and
-**Resolve** it; the panel shows Open, Resolved and Mine. Anyone who can
-comment can use it, without being able to edit.
+Press **C** (or **+ Comment** in the Comments panel), then:
+
+- **click** the timeline to pin a comment to that moment and track. On a
+  clip, the comment moves with the clip.
+- **drag** across the timeline to comment on a range, such as "bars 12 to
+  15". It shows as a band on the ruler.
+- choose **Comment on Whole Song** for a note that isn't about one place.
+
+People can reply, give a comment a 👍, and **Resolve** it. Type **@** to
+name someone in the project: pick them from the list, and the comment shows
+**Mentions You** for them. Anyone who can comment can do all of this,
+without being able to edit.
 
 ![Comments](images/comments.png)
+
+Comments you haven't read show **New**, and the Comments button shows how
+many threads have something new. Opening a thread reads it; **Mark All
+Read** clears them all. Togeda remembers this for your account, on any
+computer. Togeda doesn't send emails about comments yet.
+
+The panel shows **Open**, **Resolved** and **Mine** (yours, and the ones
+that name you). Narrow it to one person with the pop-up, or type in
+**Find**. **Copy Link** in an open thread copies a link that opens the
+project at that comment.
+
+### Export comments
+
+**Export…** in the Comments panel saves the comments the panel shows:
+
+- **Markers for Pro Tools, Cubase or Logic (.mid)**: a MIDI file with one
+  marker per comment, at the song's tempo, starting at bar 1. Import it in
+  your DAW at the start of the song, and the markers land on its marker
+  track (in Pro Tools, as memory locations).
+- **Spreadsheet (.csv)**: every comment with its bars, time, track, author,
+  replies and likes.
+
+Open comments are also listed in **Session info.txt** in every stems export.
 
 ## Version history
 

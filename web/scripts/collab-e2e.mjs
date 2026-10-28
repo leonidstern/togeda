@@ -95,6 +95,66 @@ await shot(B, "comments");
 await A.click("[data-resolve]");
 ok("resolved pin goes away for Ben", await until(B, () => document.querySelectorAll("#pins .pin").length === 0));
 
+// 4b. Ben drags across a range and names Anna with @; Anna sees it as new,
+// with "Mentions You"; opening it reads it. Likes, a whole-song comment,
+// person filter and Find, Export Comments, and a link to one comment.
+const B2 = B; // Ben's page again
+await B2.keyboard.press("c");
+await B2.mouse.move(box.x + 300, box.y + 90);
+await B2.mouse.down();
+await B2.mouse.move(box.x + 420, box.y + 90, { steps: 6 });
+await B2.mouse.up();
+ok("dragging makes a range draft", await until(B2, () => Boolean(document.querySelector("#draft-span")) && / to /.test(document.querySelector(".thread.new .where")?.textContent ?? "")),
+  await B2.evaluate(() => document.querySelector(".thread.new .where")?.textContent));
+await B2.click("#draft-body");
+await B2.keyboard.type("Score swells early @an");
+ok("@ lists people", await until(B2, () => document.querySelector("#mention-list [data-mention=anna]") !== null));
+await B2.keyboard.press("Enter");
+await B2.keyboard.type("can you check?");
+ok("Enter picks the name", (await B2.inputValue("#draft-body")) === "Score swells early @anna can you check?", await B2.inputValue("#draft-body"));
+await B2.click("[data-post]");
+ok("Anna sees one new thread", await until(A, () => document.querySelector("#comments-new")?.textContent === "1"));
+ok("card says New and Mentions You", await until(A, () => {
+  const c = [...document.querySelectorAll("#panel .thread")].find((x) => x.textContent.includes("Score swells"));
+  return Boolean(c?.querySelector(".new-tag") && c.querySelector(".mention-tag") && c.querySelector(".mention")?.textContent === "@anna");
+}));
+ok("range shows on the ruler", await until(A, () => document.querySelectorAll("#pins .pin-span").length === 1));
+const rangeId = await A.evaluate(() => __arrange.collab().threads().find((t) => t.body.startsWith("Score"))?.id);
+await A.click(`[data-open-thread="${rangeId}"] .msg p`);
+ok("opening it reads it", await until(A, () => !document.querySelector("#comments-new")));
+const reads = (await (await api("anna", `/v1/projects/${project}/comment-reads`)).json()).reads;
+ok("read state kept by the api", Boolean(reads[rangeId]), JSON.stringify(reads));
+await A.click(`[data-like="c:${rangeId}:${rangeId}"]`);
+ok("Ben sees Anna's like", await until(B2, (id) => /👍 1/.test(document.querySelector(`[data-like="c:${id}:${id}"]`)?.textContent ?? ""), rangeId));
+await B2.keyboard.press("Escape");
+await B2.keyboard.press("c");
+await B2.click("[data-song-comment]");
+await B2.fill("#draft-body", "Mix is great overall");
+await B2.click("[data-post]");
+ok("whole-song comment comes first, with no pin", await until(A, () => {
+  const first = document.querySelector("#panel .thread");
+  return first?.textContent.includes("Whole song") && first.textContent.includes("Mix is great") && document.querySelectorAll("#pins .pin").length === 1;
+}));
+await pick(A, "[data-cperson]", "ben");
+ok("person filter keeps Ben's two", await until(A, () => document.querySelectorAll("#panel .thread").length === 2));
+await A.fill("#comment-search", "swells");
+ok("Find narrows to one", await until(A, () => document.querySelectorAll("#panel .thread").length === 1));
+await A.click("[data-export-comments]");
+const [csv] = await Promise.all([A.waitForEvent("download"), A.click("[data-export=csv]")]);
+const csvText = await (await import("node:fs/promises")).readFile(await csv.path(), "utf8");
+ok("CSV has the comment shown", /Score swells early @anna/.test(csvText) && !/Mix is great/.test(csvText) && /Start \(Bars\)/.test(csvText), csvText.slice(0, 200));
+await A.fill("#comment-search", "");
+await A.click("[data-export-comments]");
+const [mid] = await Promise.all([A.waitForEvent("download"), A.click("[data-export=midi]")]);
+const midBytes = await (await import("node:fs/promises")).readFile(await mid.path());
+ok("MIDI file with markers", midBytes.subarray(0, 4).toString() === "MThd" && midBytes.includes(Buffer.from("Score swells early")) && midBytes.includes(Buffer.from("(whole song)")));
+await pick(A, "[data-cperson]", "Everyone");
+const L = await context("anna-link");
+await L.goto(`${APP}p/${project}?dev_user=anna&comment=${rangeId}`);
+await joined(L);
+ok("a comment link opens that thread", await until(L, (id) => document.querySelector("#panel .thread.open")?.getAttribute("data-open-thread") === id, rangeId, 15000));
+await L.close();
+
 // 5. A signed-out visitor opens the view link.
 const V = await context("visitor");
 await V.goto(link);
