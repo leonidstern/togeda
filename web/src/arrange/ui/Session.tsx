@@ -147,7 +147,7 @@ export function SessionView() {
               <Row role="row">
                 {cols.map((c) => c.kind === "audio" ? <StopButton key={c.id} id={c.id} name={c.name} /> : <div key={c.id} className="flex-none" style={{ width: COL }} />)}
                 <MainCell className="flex">
-                  <Button id="stop-all-clips" onPress={session.stopAll}
+                  <Button id="stop-all-clips" data-midi="stopall" onPress={session.stopAll}
                     className="flex-1 h-[26px] rounded-[1px] border-0 bg-head text-text text-[12px] text-left px-2.5 flex items-center gap-2 hover:bg-sel">
                     <i className="size-[7px] rounded-[1px] bg-text2 flex-none" aria-hidden="true" /><span className="lbl">Stop All Clips</span>
                   </Button>
@@ -261,7 +261,7 @@ const SlotCell = memo(function SlotCell(props: SlotProps) {
   const canEdit = () => editable;
   const accepts = (dt: DataTransfer) => canEdit() && (dt.types.includes(CLIP_DRAG) || dt.types.includes("Files") || dt.types.some((t) => t.startsWith("application/x-daw")));
   return (
-    <div role="gridcell" data-slot={`${c.id}/${scene ?? "new"}`} aria-selected={selected || focused} data-lclip={clip?.id} data-ltrack={clip ? c.id : undefined}
+    <div role="gridcell" data-slot={`${c.id}/${scene ?? "new"}`} data-midi={scene ? `clip:${c.id}:${scene}` : undefined} aria-selected={selected || focused} data-lclip={clip?.id} data-ltrack={clip ? c.id : undefined}
       aria-label={clip ? `${clip.name}, ${c.name}` : `Empty slot, ${c.name}`}
       className={cx("group/slot relative flex-none rounded-[1px] overflow-hidden select-none", clip ? "lclip hover:brightness-110" : "bg-lane shadow-[inset_0_0_0_1px_var(--color-head)] hover:bg-head/60")}
       style={{ width: COL, height: SLOT_H, ...(clip ? { background: `color-mix(in srgb, ${c.color} 85%, var(--color-lane))` } : {}),
@@ -390,7 +390,7 @@ function SceneCell({ id, name, named }: { id: string; name: string; named: boole
   const renaming = st.sessionRename === `scene:${id}`;
   return (
     <MainCell className="flex">
-      <div role="rowheader" data-scene={id} aria-selected={focused}
+      <div role="rowheader" data-scene={id} data-midi={`scene:${id}`} aria-selected={focused}
         className="flex-1 h-[40px] rounded-[1px] bg-head flex items-center gap-2 px-2.5 select-none"
         style={focused ? { outline: "1.5px solid var(--color-accent)", outlineOffset: -1.5 } : undefined}
         onPointerDown={(ev) => { if (ev.button === 0) session.select([], { track: "main", scene: id }); }}
@@ -495,7 +495,7 @@ export function Activator({ c, className }: { c: Col; className?: string }) {
   const { act, canEdit } = useApp();
   const on = !c.t.mute;
   return (
-    <ToggleButton data-activator={c.id} data-mute={c.id} isSelected={on} isDisabled={!canEdit()} aria-label={`${c.name} on`} onChange={() => act.mute(c.id)}
+    <ToggleButton data-activator={c.id} data-mute={c.id} data-midi={`mute:${c.id}`} isSelected={on} isDisabled={!canEdit()} aria-label={`${c.name} on`} onChange={() => act.mute(c.id)}
       data-info={on ? `${c.name} is on (track ${c.label}). Click to turn it off.` : `${c.name} is off (muted). Click to turn it on.`}
       className={cx("h-[22px] rounded-[1px] border-0 text-[12px] font-medium tabular-nums disabled:opacity-60", className)}
       style={on ? { background: ACTIVE, color: "var(--color-ink)" } : { background: "var(--color-seg)", color: "var(--color-text3)" }}>
@@ -506,7 +506,7 @@ export function Activator({ c, className }: { c: Col; className?: string }) {
 export function SoloButton({ c, className }: { c: Col; className?: string }) {
   const { st, act } = useApp();
   return (
-    <ToggleButton data-solo={c.id} isSelected={st.solo.has(c.id)} aria-label={`Solo ${c.name}`} onChange={() => act.solo(c.id)}
+    <ToggleButton data-solo={c.id} data-midi={`solo:${c.id}`} isSelected={st.solo.has(c.id)} aria-label={`Solo ${c.name}`} onChange={() => act.solo(c.id)}
       className={cx("h-[22px] rounded-[1px] border-0 bg-seg text-text text-[11px] font-medium data-selected:bg-accent data-selected:text-white", className)}>
       <span className="lbl">S</span>
     </ToggleButton>
@@ -541,7 +541,7 @@ export function VolumeBox({ id, db, name, at = "s", className }: { id: string; d
   const c = Math.max(-60, Math.min(6, v));
   // The box shows the number only; the info bar says what it is, with its unit (I4).
   const info = auto ? autoInfo : `${name} volume: ${c <= -60 ? "off (-inf dB)" : `${c.toFixed(1)} dB`}. Drag or scroll to change it, click to type, double-click or ${ALT}-click for 0 dB.`;
-  return <ScrubField id={`${at}vol-${id}`} label={`Volume ${name}`} info={info} value={c} reset={0} digits={1} min={-60} max={6} step={1} fine={0.1}
+  return <ScrubField id={`${at}vol-${id}`} midi={`vol:${id}`} label={`Volume ${name}`} info={info} value={c} reset={0} digits={1} min={-60} max={6} step={1} fine={0.1}
     format={fmtVol} parse={parseVol} disabled={!canEdit()} className={cx(box, auto && "!text-accent", className)}
     onLive={(x) => act.volume(id, x, false)} onSet={(x) => act.volume(id, x, true)} />;
 }
@@ -549,7 +549,7 @@ export function PanBox({ id, pan, name, at = "s", className }: { id: string; pan
   const { act, canEdit } = useApp();
   const [v, auto] = useAutomated(id, "pan", pan);
   const info = auto ? autoInfo : `${name} pan: ${Math.abs(v) < 0.005 ? "center" : `${Math.round(Math.abs(v) * 50)} ${v < 0 ? "left" : "right"}`}. Drag or scroll to change it, click to type, double-click or ${ALT}-click to center.`;
-  return <ScrubField id={`${at}pan-${id}`} label={`Pan ${name}`} info={info} value={v} reset={0} digits={2} min={-1} max={1} step={0.04} fine={0.02} perPx={0.01}
+  return <ScrubField id={`${at}pan-${id}`} midi={`pan:${id}`} label={`Pan ${name}`} info={info} value={v} reset={0} digits={2} min={-1} max={1} step={0.04} fine={0.02} perPx={0.01}
     format={fmtPan} parse={parsePan} disabled={!canEdit()} className={cx(box, auto && "!text-accent", className)}
     onLive={(x) => act.pan(id, x, false)} onSet={(x) => act.pan(id, x, true)} />;
 }
@@ -559,7 +559,7 @@ function SendBox({ t, ret, letter }: { t: Track; ret: Track; letter: string }) {
   return (
     <span className="relative flex">
       <span className="absolute left-1.5 top-1/2 -translate-y-1/2 text-[10px] text-text2 pointer-events-none z-[1]">{letter}</span>
-      <ScrubField id={`ssend-${t.id}-${ret.id}`} label={`Send ${letter} (${ret.name}) of ${t.name}`} info={`Send ${letter} (${ret.name}) of ${t.name}: ${db <= -60 ? "off" : `${db.toFixed(1)} dB`}. Drag or scroll to change it, double-click or ${ALT}-click to turn it off.`} value={Math.max(-60, Math.min(0, db))} reset={SEND_OFF_DB} digits={1} min={-60} max={0} step={1} fine={0.1}
+      <ScrubField id={`ssend-${t.id}-${ret.id}`} midi={`send:${t.id}:${ret.id}`} label={`Send ${letter} (${ret.name}) of ${t.name}`} info={`Send ${letter} (${ret.name}) of ${t.name}: ${db <= -60 ? "off" : `${db.toFixed(1)} dB`}. Drag or scroll to change it, double-click or ${ALT}-click to turn it off.`} value={Math.max(-60, Math.min(0, db))} reset={SEND_OFF_DB} digits={1} min={-60} max={0} step={1} fine={0.1}
         format={fmtVol} parse={parseVol} disabled={!canEdit()} className={cx(box, "pl-3")} onSet={(v) => act.send(t.id, ret.id, v, true)} />
     </span>
   );
@@ -665,7 +665,7 @@ function LiveFader({ id, db: held, name }: { id: string; db: number; name: strin
       <Slider aria-label={`Volume ${name}`} orientation="vertical" className="flex h-full" minValue={0} maxValue={1} step={0.005}
         value={dbToPos(db)} isDisabled={!canEdit()}
         onChange={(p) => act.volume(id, posToDb(p), false)} onChangeEnd={(p) => act.volume(id, posToDb(p), true)}>
-        <SliderTrack ref={wheel} className="relative h-full w-[26px] touch-none" onPointerDownCapture={drag} onDoubleClick={() => { if (canEdit()) act.volume(id, 0, true); }}>
+        <SliderTrack ref={wheel} data-midi={`vol:${id}`} className="relative h-full w-[26px] touch-none" onPointerDownCapture={drag} onDoubleClick={() => { if (canEdit()) act.volume(id, 0, true); }}>
           <Meter id={id} className="absolute right-0 inset-y-0 w-[12px] p-[2px] bg-[#111] shadow-[inset_0_0_0_1px_#000]" />
           {/* React Aria centres the thumb on its left edge, so left-1/2 keeps it inside the track. */}
           <SliderThumb className="left-1/2 w-[24px] h-3 outline-none data-focus-visible:outline-2 data-focus-visible:outline-accent/60">
@@ -733,7 +733,7 @@ function PanKnob({ id, pan, name }: { id: string; pan: number; name: string }) {
   const { act, canEdit } = useApp();
   return (
     <span className="flex flex-col items-center gap-0.5">
-      <ArcKnob label={`Pan ${name}`} value={(pan + 1) / 2} bipolar disabled={!canEdit()}
+      <ArcKnob label={`Pan ${name}`} value={(pan + 1) / 2} bipolar disabled={!canEdit()} attrs={{ "data-midi": `pan:${id}` }}
         onChange={(v, commit) => act.pan(id, Math.round((v * 2 - 1) * 100) / 100, commit)} onReset={() => act.pan(id, 0, true)} />
       <span className="text-[10px] text-text2 tabular-nums leading-none">{fmtPan(pan)}</span>
     </span>
@@ -751,7 +751,7 @@ function SendKnob({ t, ret, letter }: { t: Track; ret: Track; letter: string }) 
   return (
     <span className="flex flex-col items-center leading-none">
       <ArcKnob label={`Send ${letter} (${ret.name}) of ${t.name}`} value={toKnob(db)} size={24} disabled={!canEdit()}
-        attrs={{ "data-send": key, "data-info": `Send ${letter} (${ret.name}): ${db <= -60 ? "off" : `${db.toFixed(1)} dB`}. Drag or scroll, double-click or ${ALT}-click to turn it off.` }}
+        attrs={{ "data-send": key, "data-midi": `send:${t.id}:${ret.id}`, "data-info": `Send ${letter} (${ret.name}): ${db <= -60 ? "off" : `${db.toFixed(1)} dB`}. Drag or scroll, double-click or ${ALT}-click to turn it off.` }}
         onChange={(v, commit) => act.send(t.id, ret.id, fromKnob(v), commit)} onReset={() => act.send(t.id, ret.id, SEND_OFF_DB, true)} />
       {/* The letter switches the send to pre-fader (blue), as the old mixer's did. */}
       <ToggleButton data-send-pre={key} isSelected={pre} isDisabled={!canEdit()} aria-label={`Send ${letter} pre-fader`}

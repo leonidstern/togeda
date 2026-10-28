@@ -21,6 +21,7 @@ import type { LibraryFile, Preview } from "../browser";
 import type { Session } from "../session";
 import type { PictureTrack } from "../video";
 import type { PictureEdit } from "../pictureEdit";
+import type { MidiControl } from "../midi/control";
 
 export type Presence = {
   user: string; colorIdx: number; area: "arr" | "session";
@@ -91,6 +92,8 @@ export type Ctx = {
   sync: SyncClient<Presence>;
   media: Media;
   bridge: BridgeClient;
+  /** MIDI controllers: MIDI Map mode and the mappings (../midi/control.ts). */
+  midi: MidiControl;
   fxPanel: ReturnType<typeof createPluginPanel>;
   st: LocalState;
   rec: { on: boolean; saving: boolean; track: string; from: string | null };
@@ -241,6 +244,8 @@ export type Ctx = {
     groupFx(only?: string): void;
     ungroupFx(only?: string): void;
     macroMap(v: { rack: string; n: number } | null): void;
+    /** MIDI Map mode on or off; no argument switches it. */
+    midiMap(on?: boolean): void;
     /** Drops a volume, pan or send drag's live value (Esc): back to what is written. */
     dropLive(key: string): void;
     /** One track's height, or every track's (null); written to this browser on commit. */

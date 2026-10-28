@@ -141,6 +141,7 @@ endif()
 add_library(daw_bridge_core STATIC
   src/core/Bridge.cpp
   src/core/Places.cpp
+  src/core/Midi.cpp
   src/core/Chain.cpp
   src/core/Realtime.cpp
   src/core/Spectrum.cpp
@@ -208,8 +209,8 @@ if(APPLE)
 
   set_source_files_properties(src/mac/AppIcon.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
   add_executable(DawBridge MACOSX_BUNDLE src/mac/App.mm src/mac/AuHost.mm src/mac/Vst3Editor.mm src/mac/ClapEditor.mm
-    src/mac/AppIcon.icns)
-  target_link_libraries(DawBridge PRIVATE daw_bridge_core ${MAC_FRAMEWORKS})
+    src/mac/MidiMac.mm src/mac/AppIcon.icns)
+  target_link_libraries(DawBridge PRIVATE daw_bridge_core ${MAC_FRAMEWORKS} "-framework CoreMIDI")
   target_compile_options(DawBridge PRIVATE -fobjc-arc)
   set_target_properties(DawBridge PROPERTIES
     OUTPUT_NAME "Togeda Bridge"
@@ -245,8 +246,8 @@ elseif(WIN32)
   target_sources(daw-bridge-headless PRIVATE ${WIN_SOURCES})
   target_link_libraries(daw-bridge-headless PRIVATE ${WIN_LIBS})
 
-  add_executable(TogedaBridge WIN32 src/win/App.cpp src/win/Updater.cpp ${WIN_SOURCES})
-  target_link_libraries(TogedaBridge PRIVATE daw_bridge_core ${WIN_LIBS} winhttp)
+  add_executable(TogedaBridge WIN32 src/win/App.cpp src/win/Updater.cpp src/win/MidiWin.cpp ${WIN_SOURCES})
+  target_link_libraries(TogedaBridge PRIVATE daw_bridge_core ${WIN_LIBS} winhttp winmm)
   set_target_properties(TogedaBridge PROPERTIES OUTPUT_NAME "Togeda Bridge")
   if(MSVC)  # the manifest comes from TogedaBridge.rc
     target_link_options(daw-bridge-headless PRIVATE /MANIFEST:NO)

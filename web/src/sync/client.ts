@@ -214,7 +214,8 @@ export async function openProject<P extends { colorIdx: number }>(
     });
   }
   const ownCounter = () => doc.oplogVersion().get(me) ?? 0;
-  const undo = new UndoManager(doc, { maxUndoSteps: 200, mergeInterval: 0 });
+  // MIDI mappings (arrange/midi/control.ts) aren't edits to the song: Undo skips them.
+  const undo = new UndoManager(doc, { maxUndoSteps: 200, mergeInterval: 0, excludeOriginPrefixes: ["midi-map"] });
 
   // ---------- Change notification ----------
   const listeners: ((what: Changes) => void)[] = [];

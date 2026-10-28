@@ -16,8 +16,9 @@ Mac and Windows.
 6. [Mixing](06-mixing.md): mixer, checking the mix on Main, automation, sends and returns, routing, plug-in racks
 7. [Working together](07-working-together.md): comments, versions, project files, Session app jams
 8. [Export](08-export.md): stems, a mix, or a project for another DAW
-9. [Keyboard shortcuts](09-shortcuts.md)
+9. [MIDI controllers](09-midi-controllers.md): map knobs, faders and buttons on your controller
 10. [Working to picture](10-picture.md): a video on a picture track, timecode, cut marks, Spot
+11. [Keyboard shortcuts](11-shortcuts.md)
 
 Shortcuts are written for Mac. On Windows, read **Ctrl** for **Cmd** and
 **Alt** for **Option**.
@@ -27,9 +28,9 @@ Shortcuts are written for Mac. On Windows, read **Ctrl** for **Cmd** and
 - A computer with Chrome or Edge (best), Safari or Firefox. Phones and
   tablets are not supported yet.
 - Set your audio interface to 48 kHz: Togeda plays and exports at 48 kHz.
-- For your own plug-ins: [Togeda Bridge](02-togeda-bridge.md) on the same
+- For your own plug-ins and MIDI controllers: [Togeda Bridge](02-togeda-bridge.md) on the same
   computer.
 
-Not in Togeda yet: recording (it is built but hidden for now), MIDI, and
-plug-ins in exports (exports are dry; use **DAWproject** export to keep
+Not in Togeda yet: recording (it is built but hidden for now), MIDI tracks
+and instruments, and plug-ins in exports (exports are dry; use **DAWproject** export to keep
 your plug-in settings).

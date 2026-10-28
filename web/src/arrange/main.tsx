@@ -53,6 +53,7 @@ import { savedMixerHeight, sessionActions, sessionKey, showPeaks, showLaunches }
 import { Launcher } from "./launcher";
 import { PictureTrack } from "./video";
 import { createPictureEdit } from "./pictureEdit";
+import { MidiControl } from "./midi/control";
 
 const params = new URLSearchParams(location.search);
 const devUser = savedDevUser();
@@ -237,8 +238,23 @@ const fxPanel = createPluginPanel({
   user: () => sync.user,
 });
 engine.warps.onChange = () => ui.bump();
+// MIDI controllers through Togeda Bridge (./midi/): ctx is read when a controller moves, after it's made.
+const midi = new MidiControl({
+  model, st, bridge, session: sessionData, canEdit,
+  volume: setVolume, pan: setPan, send: setSend, mute: toggleMute, solo: toggleSolo,
+  selectTrack: (id) => ctx.act.selectTrack(id),
+  playing: () => engine.playing(),
+  play: () => ctx.act.play(),
+  stop: () => ctx.act.stop(),
+  toggleLoop,
+  launch: (track, scene) => ctx.session.launch(track, scene),
+  launchScene: (scene) => ctx.session.launchScene(scene),
+  stopAll: () => ctx.session.stopAll(),
+  playingClip: (track) => launcher.state(track, engine.position()).playing,
+});
+midi.onChange = () => ui.bump();
 const ctx: Ctx = {
-  ui, model, sync, media, bridge, fxPanel, st, rec,
+  ui, model, sync, media, bridge, fxPanel, st, rec, midi,
   collab: () => collab,
   rows: () => rows,
   canEdit, myColor, others, trackColor, personColor, fmtPos, audioState, fxTrouble, projectName, projectId: () => project, toast,
@@ -341,6 +357,7 @@ const ctx: Ctx = {
     groupFx: groupFx,
     ungroupFx: ungroupFx,
     macroMap(v) { st.macroMap = v; ui.bump(); },
+    midiMap(on) { midi.setMapping(on ?? !midi.mapping); },
     rename(id, name) { if (canEdit()) model.setTrack(id, { name }); },
     volume: setVolume,
     dropLive(key) { st.liveVol.delete(key); st.livePan.delete(key); dirtyEngine = true; invalidate(false); ui.bump(); },
@@ -2139,6 +2156,7 @@ commands.push(
   { id: "taller", label: "Taller Tracks", group: "View", keys: ["Alt+="], run: () => zoomTracks(1.25), viewer: true },
   { id: "shorter", label: "Shorter Tracks", group: "View", keys: ["Alt+-"], run: () => zoomTracks(0.8), viewer: true },
   { id: "detail-view", label: "Show or Hide Detail View", group: "View", keys: ["Alt+D"], run: () => showDetail(st.detailHidden), viewer: true },
+  { id: "midi-map", label: "MIDI Map Mode", group: "View", keys: ["Alt+M"], run: () => midi.setMapping(!midi.mapping), viewer: true },
   { id: "track-up", label: "Select Track Above", group: "Tracks", keys: ["ArrowUp"], run: () => selectTrackBy(-1), viewer: true },
   { id: "track-down", label: "Select Track Below", group: "Tracks", keys: ["ArrowDown"], run: () => selectTrackBy(1), viewer: true },
   { id: "solo", label: "Solo Selected Track", group: "Tracks", keys: ["S"], run: () => { const t = selected(); if (t) toggleSolo(t.id); }, viewer: true },
@@ -2989,7 +3007,7 @@ addEventListener("beforeunload", (e) => { if (sync.unacked() > 0) e.preventDefau
 
 // Test and debugging hook.
 (window as unknown as { __arrange: unknown }).__arrange = {
-  model, media, pipe, engine, st, sync, rec, bridge, fxPanel, session: ctx.session, canvas: () => canvas, act: ctx.act, autoEdit, commit,
+  model, media, pipe, engine, st, sync, rec, bridge, midi, fxPanel, session: ctx.session, canvas: () => canvas, act: ctx.act, autoEdit, commit,
   pic, picEdit,
   // Tests: one export's files, as the dialog would make them (./export.ts).
   exportRender: (o: ExportOptions) => renderExport({ model, media, engine, bridge, user: sync.user, project: "Test", projectId: project },

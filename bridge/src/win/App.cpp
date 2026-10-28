@@ -458,6 +458,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show) {
     gBridge = std::make_unique<Bridge>(o, p);
     gBridge->addHost(makeVst3Host(o.dataDir, {}));
     gBridge->addHost(makeClapHost(o.dataDir, {}, postMain));
+    gBridge->setMidi(makeSystemMidi());
     buildCopy();
     buildFormats();
     gBridge->start();

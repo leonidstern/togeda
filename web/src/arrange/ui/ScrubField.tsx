@@ -12,8 +12,10 @@ import { dragEnded, dragStarted } from "../drags";
 
 const PAUSE_MS = 500;
 
-export function ScrubField({ id, label, info, value, reset, digits, min, max, step, fine, perPx, dragStep, format, parse: read, disabled, className, onSet, onLive }: {
+export function ScrubField({ id, midi, label, info, value, reset, digits, min, max, step, fine, perPx, dragStep, format, parse: read, disabled, className, onSet, onLive }: {
   id: string; label: string; value: number; digits: number; min: number; max: number;
+  /** What MIDI Map mode maps it to (../midi/targets.ts). */
+  midi?: string;
   /** The default value: 0 dB, center, off. */
   reset?: number;
   /** The info bar's words for it, with the value and its unit (else the label). */
@@ -83,7 +85,7 @@ export function ScrubField({ id, label, info, value, reset, digits, min, max, st
   useEffect(() => () => { clearTimeout(timer.current); flush(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
-    <input id={id} ref={ref} aria-label={label} data-info={info} disabled={disabled} inputMode="decimal" className={className}
+    <input id={id} ref={ref} data-midi={midi} aria-label={label} data-info={info} disabled={disabled} inputMode="decimal" className={className}
       value={text ?? fmt(live ?? value)}
       style={{ cursor: document.activeElement === ref.current ? "text" : "ns-resize" }}
       onPointerDown={(ev) => {
