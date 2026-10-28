@@ -128,6 +128,7 @@ int main(int argc, char** argv) {
     }
 #endif
     if (formats.find("test") != std::string::npos) b->addHost(makeTestHost());
+    if (env("DAW_BRIDGE_MIDI") == "test") b->setMidi(makeTestMidi());  // "Togeda Test Controller" (Midi.h)
     std::stringstream hide(env("DAW_BRIDGE_HIDE"));
     for (std::string f; std::getline(hide, f, ',');)
         if (!f.empty()) b->setFormatShown(f, false);

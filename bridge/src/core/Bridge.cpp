@@ -134,6 +134,7 @@ struct Bridge::Session {
     int nextStream = 1;
     std::mutex paramMutex;         // parameter changes come from any thread
     std::map<std::pair<std::string, std::string>, std::set<int>> changed;
+    bool midi = false;             // the page takes MIDI controllers ("midiOn")
 };
 
 Bridge::Bridge(BridgeOptions options, Platform platform)
@@ -160,6 +161,7 @@ bool Bridge::start() {
             if (auto a = alive.lock(); a && *a) fn();
         });
     };
+    onMain_ = onMain;
     ServerHandlers h;
     h.originAllowed = [this](const std::string& o) { return originAllowed(o); };
     h.onOpen = [this, onMain](Connection::Ptr c) { onMain([this, c] { onOpen(c); }); };
@@ -190,6 +192,25 @@ bool Bridge::start() {
         return false;
     }
     startScan();
+    if (midi_) {
+        MidiPorts::Callbacks cb;
+        cb.changed = [onMain, this] { onMain([this] { refreshMidi(); }); };
+        cb.message = [onMain, this](const std::string& port, const uint8_t* d, size_t n) {
+            std::lock_guard<std::mutex> lock(midiMutex_);
+            if (midiQueue_.size() >= 4096) return;  // the page is far behind: drop, don't grow
+            midiQueue_.emplace_back(port, std::vector<uint8_t>(d, d + n));
+            if (midiFlushing_) return;
+            midiFlushing_ = true;
+            onMain([this] { flushMidi(); });
+        };
+        cb.sent = [onMain, this](const std::string& port, const uint8_t* d, size_t n) {
+            onMain([this, m = json{{"t", "midiSent"}, {"port", port}, {"d", std::vector<uint8_t>(d, d + n)}}] {
+                for (const auto& [id, s] : sessions_)
+                    if (s->authed) send(*s, m);
+            });
+        };
+        midi_->start(std::move(cb));
+    }
     lastCpuMs_ = cpuMs();
     lastCpuWall_ = nowMs();
     ticker_ = std::thread([this, onMain] {
@@ -212,6 +233,15 @@ void Bridge::stop() {
     scanCancel_ = true;  // helpers are killed; the scan thread ends within ~20 ms
     if (scanner_.joinable()) scanner_.join();
     if (ticker_.joinable()) ticker_.join();
+    if (midi_) {
+        for (const auto& [name, err] : midiIn_)
+            if (err.empty()) midi_->close(true, name);
+        for (const auto& [name, err] : midiOut_)
+            if (err.empty()) midi_->close(false, name);
+        midi_.reset();  // no more callbacks
+    }
+    midiIn_.clear();
+    midiOut_.clear();
     if (server_) server_->stop();
     server_.reset();
     {
@@ -300,6 +330,9 @@ void Bridge::loadState() {
         for (const auto& f : st.value("hiddenFormats", json::array())) hiddenFormats_.insert(f.get<std::string>());
         for (const auto& p : st.value("places", json::array()))
             places_.push_back({p.value("id", ""), p.value("name", ""), fs::path(p.value("path", ""))});
+        const json off = st.value("midiOff", json::object());
+        for (const auto& n : off.value("in", json::array())) midiOffIn_.insert(n.get<std::string>());
+        for (const auto& n : off.value("out", json::array())) midiOffOut_.insert(n.get<std::string>());
     } catch (...) {
     }
 }
@@ -312,7 +345,8 @@ void Bridge::saveState() const {
     json places = json::array();
     for (const auto& p : places_) places.push_back({{"id", p.id}, {"name", p.name}, {"path", p.path.string()}});
     writeFile(options_.dataDir / "settings.json",
-              json{{"hiddenFormats", hiddenFormats_}, {"places", places}}.dump(2, ' ', false, json::error_handler_t::replace));
+              json{{"hiddenFormats", hiddenFormats_}, {"places", places}, {"midiOff", {{"in", midiOffIn_}, {"out", midiOffOut_}}}}
+                  .dump(2, ' ', false, json::error_handler_t::replace));
 }
 
 // ---------- Plug-ins ----------
@@ -393,6 +427,13 @@ void Bridge::onClose(Connection::Ptr c) {
         streams_.erase(c->id);
     }
     sessions_.erase(c->id);  // chains and plug-ins go with it, on this thread
+    if (midiOwner_ == c->id) {
+        midiOwner_ = 0;
+        for (const auto& [id, s] : sessions_)
+            if (s->midi) midiOwner_ = id;  // the newest page that takes MIDI
+        sendMidiOwner();
+    }
+    refreshMidi();  // the last page gone: ports close
     if (platform_.changed) platform_.changed();
 }
 
@@ -480,6 +521,7 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
     }
 
     if (handlePlaces(sp, t, msg)) return;
+    if (handleMidi(sp, t, msg)) return;
 
     const std::string track = str(msg, "track", 100);
     if (track.empty()) return fail("bad-request", "missing track");
@@ -683,6 +725,130 @@ bool Bridge::handlePlaces(const SessionPtr& sp, const std::string& t, const json
         return fail("unreadable", "Togeda Bridge can't read that file.");
     return send(s, {{"t", "file"}, {"req", req}, {"offset", uint64_t(offset)}, {"size", size}, {"data", base64Encode(data)}}),
            true;
+}
+
+// ---------- MIDI controllers ----------
+
+// Opens the ports a paired page wants (all but those switched off) and
+// closes the rest; tells pages when what's there changed (true then). Main thread.
+bool Bridge::refreshMidi() {
+    if (!midi_) return false;
+    bool wanted = false;
+    for (const auto& [id, s] : sessions_) wanted = wanted || (s->authed && s->midi);
+    bool changed = false;
+    const auto update = [&](bool input, std::map<std::string, std::string>& state, const std::set<std::string>& off) {
+        const auto names = input ? midi_->inputs() : midi_->outputs();
+        std::map<std::string, std::string> next;
+        for (const auto& n : names) {
+            const auto was = state.find(n);
+            const bool open = was != state.end() && was->second.empty();
+            if (!wanted || off.count(n)) {
+                if (open) midi_->close(input, n);
+                next[n] = "Off";
+            } else if (open) {
+                next[n] = "";
+            } else {
+                std::string error;
+                next[n] = midi_->open(input, n, error) ? "" : (error.empty() ? "Didn't open" : error);
+            }
+        }
+        for (const auto& [n, err] : state)  // unplugged
+            if (!next.count(n) && err.empty()) midi_->close(input, n);
+        if (next != state) changed = true;
+        state = std::move(next);
+    };
+    update(true, midiIn_, midiOffIn_);
+    update(false, midiOut_, midiOffOut_);
+    if (changed) {
+        sendMidiPorts();
+        if (platform_.changed) platform_.changed();
+    }
+    return changed;
+}
+
+void Bridge::sendMidiPorts() {
+    const auto list = [](const std::map<std::string, std::string>& state, const std::set<std::string>& off) {
+        json a = json::array();
+        for (const auto& [name, err] : state) {
+            json p = {{"name", name}, {"on", !off.count(name)}, {"open", err.empty()}};
+            if (!err.empty() && !off.count(name)) p["error"] = err;
+            a.push_back(p);
+        }
+        return a;
+    };
+    const json m = {{"t", "midiPorts"}, {"ins", list(midiIn_, midiOffIn_)}, {"outs", list(midiOut_, midiOffOut_)}};
+    for (const auto& [id, s] : sessions_)
+        if (s->authed && s->midi) send(*s, m);
+}
+
+void Bridge::sendMidiOwner() {
+    for (const auto& [id, s] : sessions_)
+        if (s->authed && s->midi) send(*s, {{"t", "midiOwner"}, {"mine", id == midiOwner_}});
+}
+
+// Input since the last flush, to the page that owns the controllers.
+void Bridge::flushMidi() {
+    std::vector<std::pair<std::string, std::vector<uint8_t>>> q;
+    {
+        std::lock_guard<std::mutex> lock(midiMutex_);
+        q.swap(midiQueue_);
+        midiFlushing_ = false;
+    }
+    auto it = sessions_.find(midiOwner_);
+    if (q.empty() || it == sessions_.end() || !it->second->authed) return;
+    json ev = json::array();
+    for (auto& [port, d] : q) ev.push_back({port, d});
+    send(*it->second, {{"t", "midi"}, {"ev", ev}});
+}
+
+// "midiOn", "midiFocus", "midiSet", "midiOut" and "midiTest"; false for anything else.
+bool Bridge::handleMidi(const SessionPtr& sp, const std::string& t, const json& msg) {
+    Session& s = *sp;
+    if (t.rfind("midi", 0) != 0) return false;
+    if (t == "midiOn") {
+        s.midi = true;
+        if (!sessions_.count(midiOwner_) || !sessions_[midiOwner_]->midi) midiOwner_ = s.conn->id;
+        if (!refreshMidi()) sendMidiPorts();  // also when nothing changed: this page hasn't seen them
+        sendMidiOwner();
+        return true;
+    }
+    if (!s.midi) return send(s, {{"t", "error"}, {"code", "midi-off"}, {"for", t}}), true;
+    if (t == "midiFocus") {
+        if (midiOwner_ != s.conn->id) {
+            midiOwner_ = s.conn->id;
+            sendMidiOwner();
+        }
+        return true;
+    }
+    if (t == "midiSet") {
+        const std::string port = str(msg, "port", 300), dir = str(msg, "dir", 8);
+        auto& off = dir == "out" ? midiOffOut_ : midiOffIn_;
+        if (flag(msg, "on")) off.erase(port);
+        else off.insert(port);
+        saveState();
+        if (!refreshMidi()) sendMidiPorts();
+        return true;
+    }
+    // Bytes: what the page sends to a controller, or (test ports) what a controller sends.
+    std::vector<uint8_t> bytes;
+    if (auto d = msg.find("d"); d != msg.end() && d->is_array() && d->size() <= 8192)
+        for (const auto& b : *d)
+            if (b.is_number_integer() && b.get<int>() >= 0 && b.get<int>() <= 255) bytes.push_back(uint8_t(b.get<int>()));
+    const std::string port = str(msg, "port", 300);
+    if (t == "midiOut") {
+        // Only the page that owns the controllers lights them, so two tabs never fight.
+        auto it = midiOut_.find(port);
+        if (!midi_ || midiOwner_ != s.conn->id || it == midiOut_.end() || !it->second.empty()) return true;
+        MidiParser parser;
+        parser.feed(bytes.data(), bytes.size(), [&](const uint8_t* d, size_t n) { midi_->send(port, d, n); });
+        return true;
+    }
+    if (t == "midiTest") {
+        if (!midi_ || !midi_->inject(port, bytes)) send(s, {{"t", "error"}, {"code", "unsupported"}, {"for", t}});
+        return true;
+    }
+    send(s, {{"t", "error"}, {"code", "unknown"}, {"for", t}});
+    return true;
 }
 
 void Bridge::applyChain(const SessionPtr& sp, const std::string& track) {
@@ -917,6 +1083,7 @@ void Bridge::tick() {
     lastNetMs_ = n;
     lastCpuWall_ = w;
     sendStats();
+    refreshMidi();  // winmm has no notice when a controller is plugged in
     if (platform_.changed) platform_.changed();
 }
 
@@ -948,6 +1115,8 @@ BridgeStatus Bridge::status() const {
     st.plugins = int(std::count_if(catalog_.begin(), catalog_.end(),
                                    [this](const PluginDesc& d) { return formatShown(d.format); }));
     st.pairings = int(pairings_.size());
+    for (const auto& [name, err] : midiIn_)
+        if (err.empty()) st.midiOpen.push_back(name);
     st.cpu = cpu_;
     for (const auto& [id, sp] : sessions_) {
         BridgeStatus::Client c;

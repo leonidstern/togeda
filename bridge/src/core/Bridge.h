@@ -19,6 +19,7 @@
 #include "Cert.h"
 #include "Chain.h"
 #include "Host.h"
+#include "Midi.h"
 #include "Places.h"
 #include "Server.h"
 #include "Util.h"
@@ -59,6 +60,7 @@ struct BridgeStatus {
     };
     std::vector<Client> clients;
     int pairings = 0;
+    std::vector<std::string> midiOpen;  // MIDI inputs open for the page
     double cpu = 0;            // process CPU, % of one core
     bool playing = false;      // audio went through a chain in the last 10 s (an update waits)
 };
@@ -69,6 +71,8 @@ public:
     ~Bridge();
 
     void addHost(std::unique_ptr<Host> host);
+    // MIDI controllers (Midi.h); before start(). Without it pages see no ports.
+    void setMidi(std::unique_ptr<MidiPorts> midi) { midi_ = std::move(midi); }
     bool start();
     void stop();
 
@@ -144,6 +148,22 @@ private:
     nlohmann::json placesMessage() const;
     void sendPlaces();  // to every paired page
     bool handlePlaces(const SessionPtr& s, const std::string& t, const nlohmann::json& msg);
+
+    // MIDI (Midi.h). Ports are open while a paired page wants them; input
+    // goes to one page only, the one last clicked in (midiFocus).
+    std::unique_ptr<MidiPorts> midi_;
+    std::set<std::string> midiOffIn_, midiOffOut_;  // switched off by the person; saved
+    std::map<std::string, std::string> midiIn_, midiOut_;  // ports there now -> "" when open, else why not
+    int midiOwner_ = 0;                                   // connection id
+    std::mutex midiMutex_;
+    std::vector<std::pair<std::string, std::vector<uint8_t>>> midiQueue_;  // from MIDI threads, for flushMidi
+    bool midiFlushing_ = false;                           // under midiMutex_
+    bool refreshMidi();
+    void flushMidi();
+    void sendMidiPorts();
+    void sendMidiOwner();
+    bool handleMidi(const SessionPtr& s, const std::string& t, const nlohmann::json& msg);
+    std::function<void(std::function<void()>)> onMain_;  // postMain, skipped once the bridge is gone
 
     std::map<int, SessionPtr> sessions_;  // main thread
     // I/O threads look streams up here.

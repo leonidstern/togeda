@@ -106,6 +106,7 @@ std::string host(const std::string& origin) {
     _bridge->addHost(makeAuHost());
     _bridge->addHost(makeVst3Host(o.dataDir, {}));
     _bridge->addHost(makeClapHost(o.dataDir, {}, postMain));
+    _bridge->setMidi(makeSystemMidi());
     [self buildFormats];
     _bridge->start();
     [self checkTrust];
