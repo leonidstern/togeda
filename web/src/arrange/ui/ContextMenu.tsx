@@ -50,7 +50,7 @@ function Entries({ items, done, autoFocus }: { items: MenuEntry[]; done: () => v
           <MenuItem key={e.id} id={e.id} data-menu={e.id} textValue={e.label} isDisabled={e.disabled}
             onAction={() => { done(); if (e.gesture) e.run(); else afterFocusReturns(e.run); }} className={cx(item, e.danger && "text-red")}>
             <MenuCheck on={e.checked} />
-            {e.swatch && <span className="size-2.5 rounded-full flex-none" style={{ background: e.swatch }} />}
+            {e.swatch && <span className="size-2.5 rounded-[1px] flex-none shadow-[inset_0_0_0_1px_rgba(0,0,0,0.25)]" style={{ background: e.swatch }} />}
             <span className="flex-1 whitespace-nowrap">{e.label}</span>
             {e.keys && <Keyboard className="font-sans text-text3 text-[12px] ml-4 group-data-focused:text-white/80 tracking-[0.04em]">{e.keys}</Keyboard>}
           </MenuItem>

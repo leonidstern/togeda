@@ -425,7 +425,7 @@ export function Browser() {
               onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); if (!on) setColl(i); app.act.openMenu(e.clientX, e.clientY, collMenu(i)); }}
               onDoubleClick={() => void askRename(i)}
               className={cx("min-h-ctl py-1 flex items-center gap-2 px-2 [@media(max-height:760px)]:gap-1.5 [@media(max-height:760px)]:px-1.5 border-0 rounded-[2px] text-left text-[12px]", on ? "bg-ctl text-white font-medium" : "bg-transparent text-text hover:bg-white/5")}>
-              <span className="size-4 flex-none grid place-items-center"><span className="size-[9px] rounded-full" style={{ background: c.color }} /></span>
+              <span className="size-4 flex-none grid place-items-center"><span className="size-[9px] rounded-[1px]" style={{ background: c.color }} /></span>
               <span className="lbl flex-1 break-words">{collectionName(i)}</span>
               <span className={cx("text-[11px]", on ? "text-text2" : "text-text3")}>{n || ""}</span>
             </button>
