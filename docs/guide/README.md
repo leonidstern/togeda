@@ -60,7 +60,7 @@ and work in timecode, frame by frame.
 - **Guide audio** from the video's own sound, and a **shared copy** of the
   picture so every collaborator sees it.
 - **The editor's tracks** from an AAF, lined up with the picture by
-  timecode.
+  timecode, and your tracks back out as an AAF for Pro Tools or the editor.
 
 See [Working to picture](04-picture.md).
 
@@ -74,7 +74,7 @@ See [Working to picture](04-picture.md).
 6. [Session View](06-session-view.md): the clip grid, scenes and launching
 7. [Warping](07-warping.md): fitting audio to the project's tempo
 8. [Mixing](08-mixing.md): mixer, checks on Main, automation, sends and returns, routing, plug-in racks, Commit Track
-9. [Export](09-export.md): stems, a mix, or a project for another DAW
+9. [Export](09-export.md): stems, a mix, a video, a project for another DAW, or an AAF for Pro Tools
 10. [MIDI controllers](10-midi-controllers.md): map knobs, faders and buttons on your controller
 11. [Keyboard shortcuts](11-shortcuts.md)
 

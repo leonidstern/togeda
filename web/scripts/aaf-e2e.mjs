@@ -153,6 +153,41 @@ await A.keyboard.press("Meta+a");
 await A.keyboard.press("z");
 await A.mouse.click(1100, 540); // empty timeline below the tracks: nothing selected
 if (SHOTS) { await sleep(800); await A.screenshot({ path: `${SHOTS}/aaf-import.png` }); }
+
+// ---------- And out again: Export > AAF, read back with our reader ----------
+// A narrow toolbar folds Export into its More menu.
+if (await A.locator("#export").count()) await A.click("#export");
+else { await A.click("#toolbar-more"); await A.click('[data-menu="more-export"]'); }
+await A.waitForSelector("#export-dialog");
+await A.click('[data-group="kind"] [data-v="aaf"]');
+if (SHOTS) { await sleep(300); await A.locator("#export-dialog").screenshot({ path: `${SHOTS}/aaf-export.png` }); }
+await A.click('#export-dialog [data-act="go"]');
+await A.waitForFunction(() => window.__lastExport?.name?.endsWith(".aaf"), null, { timeout: 60000 });
+const out = await A.evaluate(async () => {
+  const e = window.__lastExport, b = new Uint8Array(await e.blob.arrayBuffer());
+  let s = ""; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000));
+  return { name: e.name, report: e.report, missing: e.missing, b64: btoa(s), text: document.querySelector("#export-dialog .ok")?.textContent ?? "" };
+});
+ok("Export AAF saves the file", out.missing.length === 0 && /Saved .*\.aaf/.test(out.text), out.text);
+const { createServer } = await import("vite");
+const vite = await createServer({ root: fileURLToPath(new URL("..", import.meta.url)), configFile: false, appType: "custom", logLevel: "error",
+  server: { middlewareMode: true }, optimizeDeps: { noDiscovery: true, include: [] } });
+const { readAaf } = await vite.ssrLoadModule("/src/arrange/aaf/read.ts");
+const plan = await readAaf(new Blob([Buffer.from(out.b64, "base64")]));
+await vite.close();
+// The sequence starts on the picture's frame at or before the song's start.
+const f0 = Math.floor((0 - place.at) * FPS - place.offset + 1e-3), seqAt = place.at + (f0 + place.offset) / FPS;
+ok("it starts at the picture's timecode there", plan.tc === place.tc + f0 && near(plan.fps, FPS, 1e-9), `${plan.tc} ${place.tc + f0} ${plan.fps}`);
+const back = plan.tracks.map((t) => [t.name, t.clips.map((c) => [+(c.start + seqAt).toFixed(4), c.mute, c.parts.length])]);
+const want = ["Dialog", "Music", "FX"].map((n) => [n, a.clips.filter((c) => c.track === n).map((c) => [+c.at.toFixed(4), c.mute, n === "Music" ? 2 : 1])]);
+ok("the tracks and clips come back where they were, the score in stereo, the door muted", JSON.stringify(back) === JSON.stringify(want), `${JSON.stringify(back)} vs ${JSON.stringify(want)}`);
+const dia2 = plan.tracks[0].clips[1];
+ok("the crossfade comes back", dia2.xf !== null && near(dia2.xf, 6 / FPS, 1 / 48000), String(dia2.xf));
+ok("clip gain comes back", near(plan.tracks[1].clips[0].gainDb, -4, 1e-6), String(plan.tracks[1].clips[0].gainDb));
+ok("the markers come back", plan.markers.map((m) => m.name).join() === "Scene 12,Door", JSON.stringify(plan.markers));
+await A.click('#export-dialog [data-act="close"]');
+await A.waitForSelector("#export-dialog", { state: "detached" });
+
 await A.keyboard.press("Meta+z"); // the Mac's keys: the page thinks it is on a Mac
 const undone = await A.waitForFunction(() => __arrange.model.clips().length === 0 && __arrange.model.markers().length === 0, null, { timeout: 5000 }).then(() => true, () => false);
 ok("one Cmd+Z removes the whole import, and only that", undone && (await A.evaluate(() => __arrange.model.videoCuts().length)) > 0, await A.evaluate(() => [document.activeElement?.outerHTML.slice(0, 80), __arrange.model.clips().length, [...document.querySelectorAll("[role=status], .toast")].map((e) => e.textContent).join("|")].join(" / ")));

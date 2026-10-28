@@ -136,9 +136,11 @@ cd web && node scripts/update-e2e.mjs http://localhost:4173/
 cd web && node scripts/dawproject-test.mjs
 RELAY_BIN=services/target/debug/relay node web/scripts/dawproject-e2e.mjs http://localhost:4173/
 
-# AAF import: the reader and the import on built files (aaf-fixtures.mjs), then
+# AAF import and export: the reader and the import on built files (aaf-fixtures.mjs),
+# the writer read back and a project out and back in, then
 # end to end under a picture (timecode, crossfade, stereo join, a second
-# browser, one undo; relay on :8105). Optional screenshot folder (aaf-import.png).
+# browser, one undo, Export > AAF read back; relay on :8105). Optional screenshot
+# folder (aaf-import.png, aaf-export.png).
 # aaf-dump.mjs prints a real file's objects when one doesn't come in right.
 cd web && node scripts/aaf-test.mjs
 RELAY_BIN=services/target/debug/relay node web/scripts/aaf-e2e.mjs http://localhost:4173/

@@ -19,7 +19,7 @@ import type { Rate } from "./timecode";
 
 export { crc32, zip };
 
-export type ExportKind = "stems" | "mix" | "video" | "project";
+export type ExportKind = "stems" | "mix" | "video" | "project" | "aaf";
 export type StemMode = "mixing" | "heard";
 export type Format = "int24" | "int16" | "float32";
 /** The files' sample rate: the engine's 48 kHz, or 44.1 kHz resampled (engine Resampler). */
@@ -281,10 +281,11 @@ export function exportFileName(ctx: ExportContext, o: NameOpts): string {
   const { kind, format } = o;
   const parts = [safeName(ctx.project, "Project")];
   if (ctx.version) parts.push(safeName(ctx.version.name, "Version"));
-  const r = kind !== "project" && (kind !== "video" || o.videoFor === "share") && rangeTicks(ctx, o);
+  const r = kind !== "project" && kind !== "aaf" && (kind !== "video" || o.videoFor === "share") && rangeTicks(ctx, o);
   if (r) parts.push(rangeLabel(ctx.model, r).replace("–", "-"));
   if (kind === "stems") return [...parts, bpmTag(ctx.model.bpm()), formatTag(format, o.rate ?? RATE), "stems"].join(" - ") + ".zip";
   if (kind === "project") return parts.join(" - ") + ".dawproject";
+  if (kind === "aaf") return parts.join(" - ") + ".aaf";
   if (kind === "video") return [...parts, safeName((ctx.picture?.name ?? "Picture").replace(/\.[^.]+$/, ""), "Picture")].join(" - ") + videoExt(o);
   return [...parts, "mix"].join(" - ") + ".wav";
 }
@@ -293,7 +294,7 @@ export const m4aName = (ctx: ExportContext, o: NameOpts) =>
   (o.kind === "stems" ? "00 Reference Mix.wav" : outName(ctx, { ...o, kind: "mix" })).replace(/\.wav$/i, ".m4a");
 /** The name the download gets: the typed one with its extension, or the automatic one. */
 export function outName(ctx: ExportContext, o: NameOpts): string {
-  const ext = o.kind === "stems" ? ".zip" : o.kind === "project" ? ".dawproject" : o.kind === "video" ? videoExt(o) : ".wav";
+  const ext = o.kind === "stems" ? ".zip" : o.kind === "project" ? ".dawproject" : o.kind === "aaf" ? ".aaf" : o.kind === "video" ? videoExt(o) : ".wav";
   const typed = safeName((o.name ?? "").replace(new RegExp(`\\${ext}$`, "i"), ""), "");
   return typed ? typed + ext : exportFileName(ctx, o);
 }

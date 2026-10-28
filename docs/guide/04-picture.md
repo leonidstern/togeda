@@ -162,6 +162,9 @@ of its own, with its clips where the editor cut them.
 
 One **Cmd+Z** removes the whole import.
 
+To send your tracks back to the editor, or on to the mix stage's Pro Tools,
+use **Export > AAF** (see [AAF](09-export.md#aaf)).
+
 ## Timecode
 
 - The toolbar shows the playhead's timecode in yellow, next to the frame
