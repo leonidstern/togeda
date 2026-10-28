@@ -508,6 +508,7 @@ async function exportOnce(kind) {
   const orig = await shape(bass);
   await A.page.click(`.th[data-track="${bass}"] .name`, { button: "right" });
   await A.page.click('[role=menuitem]:has-text("Duplicate Track")');
+  await until(A, () => __arrange.model.tracks().some((t) => t.name === "Bass.dup1")); // a slow runner adds it a moment later
   const copy = await A.page.evaluate((id) => { const ts = __arrange.model.tracks(); return ts[ts.findIndex((t) => t.id === id) + 1]?.id; }, bass);
   const dup = await shape(copy);
   ok("Duplicate Track: a copy right under it named Bass.dup1, with clips, plug-ins, rack and macro map, sends, automation, color",
