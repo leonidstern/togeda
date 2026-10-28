@@ -52,6 +52,7 @@ await clickHead(ids.Keys, [mod]);
 ok("Cmd-click again takes it out", JSON.stringify(await sel()) === JSON.stringify([ids.Drums]));
 await clickHead(ids.Keys, ["Shift"]);
 ok("Shift-click selects every track from the last click", JSON.stringify(await sel()) === JSON.stringify([ids.Drums, ids.Bass, ids.Keys]));
+await page.waitForFunction(() => document.querySelectorAll("#headers .th.selected").length === 3, null, { timeout: 3000 }).catch(() => {});
 const lit = await page.locator("#headers .th.selected").count();
 ok("all three headers show as selected", lit === 3, `${lit}`);
 if (SHOTS) await page.screenshot({ path: join(SHOTS, "tracks-selected.png"), clip: { x: 0, y: 40, width: 900, height: 420 } });
