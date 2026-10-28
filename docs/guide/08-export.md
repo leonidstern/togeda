@@ -49,8 +49,9 @@ up. Loudness and peaks are measured on the files as saved, and
 **Copy**: tick **M4A of the mix** for a small AAC file (256 kbps) to listen to
 on a phone. A Mix export saves it next to the WAV (your browser may ask to
 allow two downloads); stems put it in the ZIP as `00 Reference Mix.m4a`. The
-M4A needs a browser that makes AAC files: Chrome and Edge on Mac and Windows
-can, and where the browser can't, the box is greyed out and says so.
+M4A needs a browser that makes AAC files: Safari 26 or later, and Chrome and
+Edge on Mac and Windows, can; Firefox can't. Where the browser can't, the box
+is greyed out and says so.
 
 DAWproject keeps its audio at 48 kHz, in 24-bit or 32-bit float.
 

@@ -279,7 +279,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
         <span className={label}>Copy</span>
         <Checkbox className="text-[12px] min-w-0" data-act="m4a" isSelected={!!opts.m4a && !!m4aOk} isDisabled={busy || !m4aOk}
           onChange={(m4a) => set({ m4a })}>M4A of the mix (AAC {M4A_KBPS} kbps)</Checkbox>
-        <span className={subRow}>{m4aOk === false ? "This browser can't make AAC files, so there's no M4A copy here. Chrome and Edge on Mac and Windows can."
+        <span className={subRow}>{m4aOk === false ? "This browser can't make AAC files, so there's no M4A copy here. Safari 26 or later, and Chrome and Edge on Mac and Windows, can."
           : stems ? "A small file for listening on a phone, in the ZIP as 00 Reference Mix.m4a." : "A small file for listening on a phone, saved next to the WAV."}</span>
       </>}
     </div>
