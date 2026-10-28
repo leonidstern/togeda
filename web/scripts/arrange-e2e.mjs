@@ -464,6 +464,7 @@ async function exportOnce(kind) {
     return c.id;
   }, drumsT);
   const box = await A.page.locator("#bottom").boundingBox();
+  ok("the Detail View keeps one height, with no bar to resize it", Math.round(box.height) === 280 && !(await A.page.$("#bottom .cursor-ns-resize")), String(box.height));
   await A.page.mouse.click(box.x + box.width - 20, box.y + box.height - 10);
   await A.page.keyboard.press("Delete");
   await sleep(200);
