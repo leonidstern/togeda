@@ -87,7 +87,9 @@ CLAP). On `main` the macOS and Windows jobs also run, and the publish job:
 - **Windows:** not code signed yet.
 - **Updates:** with `SPARKLE_PRIVATE_KEY`, both builds are signed (Ed25519)
   and published with the update feeds to the Pages site
-  https://togeda-bridge.pages.dev (`appcast.xml` for Sparkle on the Mac,
+  https://bridge.togeda.app (`appcast.xml` for Sparkle on the Mac,
   `windows.json` for the Windows updater). The latest builds are always at
   `/Togeda-Bridge-macos.zip` and `/Togeda-Bridge-windows.zip`; the version is
-  `0.1.<run number>`.
+  `0.1.<run number>`. bridge.togeda.app is a custom domain on the Pages project
+  `togeda-bridge`; its old address https://togeda-bridge.pages.dev keeps
+  serving the same files, because builds made before the switch (2026-10-28) check there.

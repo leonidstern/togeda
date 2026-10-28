@@ -40,7 +40,7 @@ int main() {
     ok("a short signature fails", !verifyUpdate(msg2, "AAAA", "PUAXw+hDiVqStwqnTRt+vJyYLM8uxJaMwM1V8Sr0Zgw="));
 
     UpdateInfo u;
-    ok("feed parses", parseUpdateFeed(R"({"build":77,"version":"0.1.77","url":"https://togeda-bridge.pages.dev/Togeda-Bridge-0.1.77.exe","size":123,"sig":"x"})", u) &&
+    ok("feed parses", parseUpdateFeed(R"({"build":77,"version":"0.1.77","url":"https://bridge.togeda.app/Togeda-Bridge-0.1.77.exe","size":123,"sig":"x"})", u) &&
                           u.build == 77 && u.size == 123 && u.version == "0.1.77");
     ok("plain http refused", !parseUpdateFeed(R"({"build":77,"version":"0.1.77","url":"http://x/y.exe","size":1,"sig":"x"})", u));
     ok("junk refused", !parseUpdateFeed("<html>", u));
