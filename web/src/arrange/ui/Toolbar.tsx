@@ -63,12 +63,13 @@ export function Toolbar() {
     return () => ro.disconnect();
   }, []);
   const shown = n >= AVATARS_AT ? 1 : 5;
+  const unread = collab && !collab.preview ? collab.unreadCount() : 0;
   // What folds, in order (the last on the bar first). Each is also a More menu entry.
   const tools = [
     { id: "import", label: "Import…", run: () => file.current?.click(), gesture: true },
     { id: "export", label: "Export…", keys: keyLabel("Mod+Shift+E"), run: act.exportDialog },
     ...(collab ? [{ id: "history", label: "Version History", keys: keyLabel("Alt+H"), checked: collab.panel === "history", run: () => collab.togglePanel("history") }] : []),
-    ...(collab && !collab.preview ? [{ id: "comments", label: "Comments", keys: "C", checked: collab.panel === "comments", run: () => collab.togglePanel("comments") }] : []),
+    ...(collab && !collab.preview ? [{ id: "comments", label: unread ? `Comments (${unread} New)` : "Comments", keys: "C", checked: collab.panel === "comments", run: () => collab.togglePanel("comments") }] : []),
     { id: "midi", label: "MIDI Map Mode", keys: keyLabel("Alt+M"), checked: app.midi.mapping, run: () => act.midiMap() },
     { id: "fx", label: "Track View", keys: keyLabel("Shift+Tab"), checked: st.fx, run: act.toggleFx },
   ];
@@ -145,7 +146,9 @@ export function Toolbar() {
       {!folded.has("midi") && <Tip text={`MIDI Map Mode: map your controller's knobs, faders and buttons (${keyLabel("Alt+M")})`}><ToolToggle id="midi-toggle" isSelected={app.midi.mapping} onChange={() => act.midiMap()}>MIDI</ToolToggle></Tip>}
       {!folded.has("fx") && <Tip text={`Track View: the selected track and its plug-ins (${keyLabel("Shift+Tab")})`}><ToolToggle id="fx-toggle" isSelected={st.fx} onChange={act.toggleFx}>Track View</ToolToggle></Tip>}
       {collab && <>
-        {!collab.preview && !folded.has("comments") && <Tip text="Comments (C to add one)"><ToolToggle id="comments-toggle" isSelected={collab.panel === "comments"} onChange={() => collab.togglePanel("comments")}>Comments</ToolToggle></Tip>}
+        {!collab.preview && !folded.has("comments") && <Tip text="Comments (C to add one)"><ToolToggle id="comments-toggle" isSelected={collab.panel === "comments"} onChange={() => collab.togglePanel("comments")}>
+          Comments{unread > 0 && <span id="comments-new" aria-label={`${unread} new`} className="ml-1 min-w-4 h-4 px-1 rounded-[2px] bg-accent text-white text-[10px] font-medium leading-4 tabular-nums">{unread}</span>}
+        </ToolToggle></Tip>}
         {!folded.has("history") && <Tip text={`Version History (${keyLabel("Alt+H")})`}><ToolToggle id="history-toggle" isSelected={collab.panel === "history"} onChange={() => collab.togglePanel("history")}>History</ToolToggle></Tip>}
         {!collab.preview && n < CHIP_AT && <ReviewChip collab={collab} />}
         {!collab.preview && <Push id="share" primary onPress={() => collab.openShare()}>Share</Push>}

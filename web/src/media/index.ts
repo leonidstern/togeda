@@ -274,12 +274,13 @@ export class MediaPipeline extends EventTarget {
   }
 
   /**
-   * A picture copy (video design B): claims the bytes as video, uploads them
-   * and waits until media-jobs has checked them, so collaborators can fetch
-   * the copy as soon as the project names it. Throws with the reason.
+   * A picture copy (video design B) or a comment's voice note: claims the
+   * bytes as that kind, uploads them and waits until media-jobs has checked
+   * them, so collaborators can fetch the file as soon as the project names
+   * it. Throws with the reason.
    */
-  async uploadVideo(blob: Blob, hash: string, onProgress: (done: number) => void): Promise<void> {
-    const check = await this.api("/v1/blobs/check", { project: this.opts.project, files: [{ hash, size: blob.size, kind: "video" }] }, blobCheckReply);
+  async uploadFile(blob: Blob, hash: string, kind: "video" | "voice", onProgress: (done: number) => void): Promise<void> {
+    const check = await this.api("/v1/blobs/check", { project: this.opts.project, files: [{ hash, size: blob.size, kind }] }, blobCheckReply);
     const a = check.files[hash];
     if (!a || a.action === "refused") throw new Error(a?.reason ?? "refused");
     if (a.action === "upload") {

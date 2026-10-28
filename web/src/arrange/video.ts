@@ -211,7 +211,7 @@ export class PictureTrack {
       if (this.model.video()?.id !== v.id) return;
       this.sharing = { step: "uploading", done: 0 };
       this.onChange();
-      await this.media.uploadVideo(copy.blob, copy.hash, (p) => { this.sharing = { step: p >= 1 ? "checking" : "uploading", done: p }; this.onChange(); });
+      await this.media.uploadFile(copy.blob, copy.hash, "video", (p) => { this.sharing = { step: p >= 1 ? "checking" : "uploading", done: p }; this.onChange(); });
       if (this.model.video()?.id !== v.id) return;
       this.model.setVideoCopy({ id: v.id, hash: copy.hash, size: copy.size, w: copy.w, h: copy.h, by });
       this.notify(`The picture is shared: everyone in the project sees a ${copy.h}p copy. ${v.name} stays on this computer.`);

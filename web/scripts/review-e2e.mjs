@@ -175,8 +175,10 @@ if (SHOTS) { await priya.waitForFunction(() => [...document.querySelectorAll("#t
 await anna.reload();
 await anna.waitForFunction(() => window.__arrange?.status().text === "Saved", null, { timeout: 20000 });
 await anna.click("#comments-toggle");
-await anna.waitForSelector("[data-cfilter=reviewers]", { timeout: 10000 });
-await anna.click("[data-cfilter=reviewers]");
+// Reviewers in the panel's Show menu, once the reviews have loaded.
+await anna.waitForFunction(() => window.__arrange.collab()?.reviews.length > 0, null, { timeout: 10000 });
+await anna.click("[data-cfilter]");
+await anna.getByRole("option", { name: "Reviewers", exact: true }).click({ timeout: 10000 });
 const card = anna.locator("[data-open-thread^='rv:']");
 ok("the team sees the reviewer's comment in the Reviewers tab", (await card.textContent()).includes("The score swells too early here.") && (await card.textContent()).includes("Review v1"));
 await card.click();
@@ -192,7 +194,8 @@ ok("the reply and Resolve are saved with the review", after.length === 2 && afte
 // Priya sees the reply.
 await priya.reload();
 await priya.waitForFunction(() => window.__arrange?.collab()?.reviewer, null, { timeout: 20000 });
-await priya.click("[data-cfilter=resolved]");
+await priya.click("[data-cfilter]");
+await priya.getByRole("option", { name: "Resolved", exact: true }).click();
 ok("the reviewer sees the team's reply and that it's done", await until(priya, () => document.querySelector("[data-open-thread]")?.textContent.includes("1 reply")));
 
 // A second reviewer on the same version: no new mix.

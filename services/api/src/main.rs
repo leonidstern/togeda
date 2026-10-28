@@ -199,6 +199,10 @@ async fn main() -> std::io::Result<()> {
         )
         .route("/v1/projects/{id}/link/reset", post(projects::reset_link))
         .route(
+            "/v1/projects/{id}/comment-reads",
+            get(projects::comment_reads).put(projects::put_comment_reads),
+        )
+        .route(
             "/v1/projects/{id}/versions",
             get(projects::versions).post(projects::create_version),
         )

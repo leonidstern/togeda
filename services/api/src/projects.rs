@@ -14,6 +14,8 @@
 //! - `PUT .../link {mode}`, `POST .../link/reset` (owner, CD-89).
 //! - `GET`/`POST .../versions`, `GET .../versions/{v}/snapshot` (CD-69 to
 //!   CD-74), `POST`/`DELETE .../restore-lock` (CD-72).
+//! - `GET .../comment-reads`, `PUT .../comment-reads {threads, at}`: what
+//!   I've read in the comments doc (unread dots); thread `*` is all.
 //!
 //! Every change to people or the link sends `NOTIFY role_change`, so the
 //! relay makes open connections rejoin with their new role (CD-91).
@@ -651,6 +653,71 @@ pub async fn reset_link(
         return Err(forbidden("owner only"));
     }
     set_link(&state, &project, "", true).await
+}
+
+// ---------- Read comments ----------
+
+/// Thread ids are the comments doc's own (base64url, 16 chars); `*` is all.
+const READ_THREADS_MAX: usize = 500;
+
+pub async fn comment_reads(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(project): Path<String>,
+) -> Result<Json<Value>> {
+    let (me, _) = access(&state, &headers, &project).await?;
+    let Some(me) = me else {
+        return Ok(Json(json!({ "reads": {} })));
+    };
+    let rows: Vec<(String, i64)> = sqlx::query_as(
+        "select thread, at from comment_reads where \"user\" = $1::uuid and project = $2::uuid",
+    )
+    .bind(&me)
+    .bind(&project)
+    .fetch_all(state.db()?)
+    .await?;
+    let reads: serde_json::Map<String, Value> =
+        rows.into_iter().map(|(t, at)| (t, json!(at))).collect();
+    Ok(Json(json!({ "reads": reads })))
+}
+
+#[derive(Deserialize)]
+pub struct ReadsPut {
+    threads: Vec<String>,
+    at: i64,
+}
+
+/// Times only move forward, so two tabs can't make a thread unread again.
+pub async fn put_comment_reads(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(project): Path<String>,
+    Json(body): Json<ReadsPut>,
+) -> Result<StatusCode> {
+    let (me, _) = access(&state, &headers, &project).await?;
+    let me = me.ok_or(ApiError(StatusCode::UNAUTHORIZED, "sign in"))?;
+    let ok = |t: &String| {
+        t == "*"
+            || (!t.is_empty()
+                && t.len() <= 64
+                && t.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'))
+    };
+    if body.threads.len() > READ_THREADS_MAX || !body.threads.iter().all(ok) || body.at < 0 {
+        return Err(bad("bad threads"));
+    }
+    sqlx::query(
+        "insert into comment_reads (\"user\", project, thread, at)
+         select $1::uuid, $2::uuid, t, $4 from unnest($3::text[]) t
+         on conflict (\"user\", project, thread) do update set at = greatest(comment_reads.at, excluded.at)",
+    )
+    .bind(&me)
+    .bind(&project)
+    .bind(&body.threads)
+    .bind(body.at)
+    .execute(state.db()?)
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 // ---------- Versions (section 8) ----------
