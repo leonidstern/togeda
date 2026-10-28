@@ -211,7 +211,7 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
           g.fillStyle = fill; g.fill();
         }
       };
-      for (const hx of [x(s + fin), x(e - fout)]) handle((r) => [[hx - 3.5 * r, top - 3.5 * r], [hx + 3.5 * r, top - 3.5 * r], [hx + 3.5 * r, top + 3.5 * r], [hx - 3.5 * r, top + 3.5 * r]]);
+      for (const hx of [x(s + fin), x(e - fout)]) handle((r) => [[hx - 3 * r, top - 3 * r], [hx + 3 * r, top - 3 * r], [hx + 3 * r, top + 3 * r], [hx - 3 * r, top + 3 * r]]);
       // Clip gain: a dashed line through its points, and its value.
       const gy = Math.round(gainY(gainDb)) + 0.5;
       g.setLineDash([4, 3]);
@@ -244,7 +244,7 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
       for (const [x0, x1, shape] of [[xs, x(s + fin), fades[2]], [x(e - fout), xe, fades[3]]] as const) {
         if (x1 - x0 < 20) continue;
         const [dx, dy] = diamond(x0, x1, shape, top, bottom);
-        handle((r) => [[dx, dy - 5 * r], [dx + 5 * r, dy], [dx, dy + 5 * r], [dx - 5 * r, dy]]);
+        handle((r) => [[dx, dy - 4 * r], [dx + 4 * r, dy], [dx, dy + 4 * r], [dx - 4 * r, dy]]);
       }
 
       // S and E flags on the ruler.

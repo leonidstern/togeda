@@ -603,14 +603,14 @@ export class ArrangeCanvas {
     const fill = hex(ck, color), edge = hex(ck, C.ink);
     const square = (hx: number, r: number, col: Float32Array) => { p.setColor(col); c.drawRect(ck.LTRBRect(hx - r, hy - r, hx + r, hy + r), p); };
     for (const hx of f.xout ? [x0 + fin] : [x0 + fin, x1 - fout]) {
-      square(hx, 3.5, edge);
-      square(hx, 2.5, fill);
+      square(hx, 3, edge);
+      square(hx, 2, fill);
     }
     // Diamonds: drag up or down to bend the curve; a double-click straightens it.
     for (const [a, b, rising, shape] of [[x0, x0 + fin, true, f.inShape], [x1 - fout, x1, false, f.outShape]] as const) {
       if (b - a < 16 || (rising ? f.xin : f.xout)) continue;
       const [dx, dy] = curveMid(a, b, top, bottom, rising, shape);
-      for (const [r, col] of [[5, edge], [3.6, fill]] as const) {
+      for (const [r, col] of [[4, edge], [3, fill]] as const) {
         p.setColor(col);
         const dia = this.poly([dx, dy - r, dx + r, dy, dx, dy + r, dx - r, dy]);
         c.drawPath(dia, p); dia.delete();
