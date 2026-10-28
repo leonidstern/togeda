@@ -93,7 +93,7 @@ export type Scene = {
   /** Moving a track: the y of the 1 px line where it will go, across the lanes as in the headers. */
   trackDrop?: number | null;
   /** The selected track's row key: its lane is lit too, so S, M, U and Alt+Shift+D's target shows (I2). */
-  selectedRow?: string | null;
+  selectedRows?: string[];
   /** While moving or trimming (C3): a line at the edge that snaps and a tag with where it is. */
   guide: { tick: number; row: number; text: string } | null;
   /** A take being recorded: drawn from where it started to the playhead (F4). */
@@ -328,7 +328,7 @@ export class ArrangeCanvas {
     for (const [i, r] of scene.rows.entries()) {
       if (r.y + r.h < visibleTop || r.y > visibleBottom) continue;
       p.setStyle(ck.PaintStyle.Fill);
-      p.setColor(hex(ck, r.kind === "lane" || r.kind === "auto" ? C.lane : scene.selectedRow === r.key ? C.selected : r.kind === "master" ? C.main : C.track));
+      p.setColor(hex(ck, r.kind === "lane" || r.kind === "auto" ? C.lane : scene.selectedRows?.includes(r.key) ? C.selected : r.kind === "master" ? C.main : C.track));
       c.drawRect(ck.XYWHRect(0, r.y, w, r.h), p);
       for (let t = t0; t <= t1; t += minor) {
         const x = Math.round(this.x(view, t)) + 0.5;
