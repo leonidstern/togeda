@@ -269,9 +269,10 @@ plays to, such as **→ Keys Bus**, when it isn't Main.
 - **+** (or **+ Add plug-in** on a track with none) lists your plug-ins to add
   one at the end. You can also drag one in from the browser's **Plug-ins**
   section.
-- A normal-height track shows two lines. When there are more, the last line
-  says how many more and opens Track View; make the track taller to see them
-  all.
+- A track grows to show all its inserts and the **+** under them. Once you
+  drag its height yourself it keeps your size, and if the inserts no longer
+  fit, the last line says how many more and opens Track View. Double-click
+  the bottom edge to let it size itself again.
 - A rack takes one line, with the number of plug-ins in it.
 
 ## Takes

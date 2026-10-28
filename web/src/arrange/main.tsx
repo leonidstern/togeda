@@ -37,6 +37,8 @@ import { createAutoEdit } from "./autoEdit";
 import { bpmFromAcidFile, guessTempo, LOOP_SECONDS } from "./tempo";
 import { MAX_MARKERS, WarpMap } from "./warpmap";
 import { fadesOf } from "./ui/ClipEditor";
+import { INSERT_LINE } from "./ui/Inserts";
+import { units } from "./ui/TrackView";
 import { BridgeClient } from "./bridge/client";
 import { commitProblem, commitTrack } from "./commit";
 import { consolidate, reverseClips } from "./clipTools";
@@ -609,7 +611,7 @@ function buildScene(): Scene {
   const rowOf = new Map<string, number>();
   for (const t of tracks) {
     rowOf.set(t.id, rows.length);
-    const h = st.heights.get(t.id) ?? (REVIEW ? REVIEW_TRACK_H : TRACK_H);
+    const h = st.heights.get(t.id) ?? autoHeight(t.id);
     rows.push({ key: t.id, kind: "track", trackId: t.id, y, h, color: trackColor(t) });
     y += h;
     if (t.lanes.length && !st.folded.has(t.id)) {
@@ -622,7 +624,7 @@ function buildScene(): Scene {
     y = autoEdit.addRows(rows, y, t.id, trackColor(t));
   }
   if (!REVIEW) { // a review has no Main to show: the mix is the whole song
-    const mh = st.heights.get("master") ?? MASTER_H; // Main's header can be made taller for its inserts too
+    const mh = st.heights.get("master") ?? autoHeight("master"); // Main's header can be made taller for its inserts too
     rows.push({ key: "master", kind: "master", trackId: "master", y, h: mh, color: "#e5e5e7" });
     autoEdit.addRows(rows, y + mh, "master", "#e5e5e7");
   }
@@ -1122,10 +1124,25 @@ const TRACK_MIN_H = 36, TRACK_MAX_H = 200;
 /** How long a press on the play strip is held before dragging draws a new loop (Leo 2026-10-28: no loops from misclicks). */
 let loopHold = 300;
 const HEIGHTS_KEY = `daw.heights.${project}`;
+/**
+ * A track's height until someone sets one: tall enough for all its inserts and the + under them
+ * (Leo 2026-10-28, instead of "N more in Track View"), never below the default. Main's too.
+ */
+function autoHeight(id: string): number {
+  const base = id === "master" ? MASTER_H : id === "picture" ? PICTURE_H : REVIEW ? REVIEW_TRACK_H : TRACK_H;
+  const t = id === "picture" || REVIEW ? null : id === "master" ? model.masterTrack() : model.track(id);
+  if (!t) return base;
+  const route = id === "master" ? undefined : model.routes().get(id);
+  const tail = (route?.to ? 1 : 0) + (route?.problem === "loop" ? 1 : 0) + (RECORDING && t.input && t.input !== t.id ? 1 : 0);
+  const lines = units(t).length + (canEdit() ? 1 : 0) + tail;
+  // insertLines (ui/Inserts.tsx) backwards: the name line, then a line each; Main has its loudness line too.
+  return Math.max(base, (id === "master" ? 35 : 22) + INSERT_LINE * lines);
+}
 function setTrackHeight(id: string | null, h: number, commit: boolean) {
   const v = Math.round(Math.max(TRACK_MIN_H, Math.min(TRACK_MAX_H, h)));
   for (const t of id ? [id] : model.tracks().map((x) => x.id)) {
-    if (v === (t === "master" ? MASTER_H : t === "picture" ? PICTURE_H : TRACK_H)) st.heights.delete(t); else st.heights.set(t, v);
+    // Back at the default (a double-click on the edge) or the inserts' own height: sized by its inserts again.
+    if (v === (t === "master" ? MASTER_H : t === "picture" ? PICTURE_H : TRACK_H) || v === autoHeight(t)) st.heights.delete(t); else st.heights.set(t, v);
   }
   invalidate();
   if (commit) saveHeights();
@@ -1149,7 +1166,7 @@ function showDetail(on: boolean) {
 }
 function saveHeights() { try { localStorage.setItem(HEIGHTS_KEY, JSON.stringify([...st.heights])); } catch { /* private window */ } }
 function zoomTracks(f: number) {
-  for (const t of model.tracks()) setTrackHeight(t.id, (st.heights.get(t.id) ?? TRACK_H) * f, false);
+  for (const t of model.tracks()) setTrackHeight(t.id, (st.heights.get(t.id) ?? autoHeight(t.id)) * f, false);
   saveHeights();
 }
 try { for (const [k, v] of JSON.parse(localStorage.getItem(HEIGHTS_KEY) ?? "[]")) st.heights.set(k, v); } catch { /* private window */ }

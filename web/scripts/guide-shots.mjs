@@ -41,7 +41,7 @@ await api("anna", `/v1/projects/${project}/members`, "POST", { email: "carl@dev.
 await A.reload();
 await A.waitForFunction(() => window.__arrange?.status().text === "Saved", null, { timeout: 20000 });
 // Plug-ins on the tracks and Main, so the headers show inserts (saved in the
-// project; Togeda Bridge needn't run). Vocals is taller and still has one more than it shows.
+// project; Togeda Bridge needn't run). Each track grows to show all of them.
 await A.evaluate(() => {
   const m = __arrange.model, by = (n) => m.tracks().find((t) => t.name === n);
   const add = (t, list) => list.forEach(([name, vendor], i) => m.addFx(t.id, { key: `${t.id.replace(/\W/g, "")}x${i}`, plugin: `guide.${i}`, name, vendor, format: "VST3" }));
@@ -52,7 +52,6 @@ await A.evaluate(() => {
   add(m.masterTrack(), [["Ozone 11 Maximizer", "iZotope"]]);
   const bass = by("Bass");
   m.setFxBypass(bass.id, bass.fx[1].key, true);
-  __arrange.act.trackHeight(by("Vocals").id, 96, true);
 });
 const B = await open("ben");
 await A.waitForFunction(() => document.querySelectorAll("#people .avatar").length >= 2, null, { timeout: 10000 });
@@ -62,7 +61,7 @@ const at = (page, id, dx = 0.4) => page.evaluate(([id, dx]) => {
   const { model, st } = __arrange;
   const c = model.clips().find((x) => x.id === id);
   const row = __arrange.rows().find((r) => r.trackId === c.span.t);
-  const cv = document.querySelector("canvas").getBoundingClientRect();
+  const cv = document.querySelector("#canvas").getBoundingClientRect();
   const len = model.lengthTicks(c);
   return { x: cv.left + (c.span.s + len * dx - st.scrollTick) * st.pxPerTick, y: cv.top + __arrange.rulerH + row.y - st.scrollY + row.h / 2 };
 }, [id, dx]);
