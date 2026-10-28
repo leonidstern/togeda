@@ -1,7 +1,9 @@
 // The waitlist, for admins (Leo 2026-10-28; services/api/src/waitlist.rs):
 // everyone who asked to join, newest first, with Let In and Remove, and a
 // field to let in any email by hand; below, the feedback people sent from
-// the arranger's info bar (services/api/src/feedback.rs). Togeda sends no
+// the arranger's info bar (services/api/src/feedback.rs), as tasks: tick
+// Done and an item moves to Done below, untick to bring it back (Leo
+// 2026-10-28, "complete feedback as a tasks"). Togeda sends no
 // emails yet, so the page says to write to people yourself. Nothing in the
 // app links here (Leo 2026-10-28: "just give me a link"): admins open
 // studio.togeda.app/waitlist.
@@ -13,9 +15,24 @@ import { ago, api, ApiError, signedIn, type Me } from "../account";
 import { Bar, SignIn } from "../home/Home";
 import { feedbackReply, meReply, waitlistReply } from "../replies";
 import { AskHost, askConfirm } from "../ui/ask";
-import { cx, fieldClass, Push } from "../ui/kit";
+import { Checkbox, cx, fieldClass, Push } from "../ui/kit";
 
-type Note = { id: number; at: number; body: string; name: string; email: string; project: string | null };
+type Note = { id: number; at: number; body: string; name: string; email: string; project: string | null; doneAt: number | null };
+
+function NoteRow({ n, onDone }: { n: Note; onDone: (done: boolean) => void }) {
+  return (
+    <li className={cx("py-2.5 border-b border-line flex gap-3 items-start", n.doneAt != null && "text-text2")} data-feedback={n.id}>
+      <span className="flex-1 min-w-0 flex flex-col gap-1">
+        <span className="text-[12px] text-text2 break-all">
+          {n.name || "Someone"}{n.email ? ` (${n.email})` : ""}, {ago(n.at)}{n.project ? `, in “${n.project}”` : ""}
+          {n.doneAt != null ? `. Done ${ago(n.doneAt)}` : ""}
+        </span>
+        <p className="m-0 whitespace-pre-wrap break-words">{n.body}</p>
+      </span>
+      <Checkbox className="flex-none mt-0.5" isSelected={n.doneAt != null} onChange={onDone} data-done-box="">Done</Checkbox>
+    </li>
+  );
+}
 
 function Feedback() {
   const [notes, setNotes] = useState<Note[] | null>(null);
@@ -23,23 +40,41 @@ function Feedback() {
   useEffect(() => {
     api("/v1/feedback", { schema: feedbackReply }).then((r) => setNotes(r.feedback), () => setProblem("Can't load the feedback. Check your connection, then reload."));
   }, []);
+  // Ticked here at once; put back if the api says no.
+  const mark = async (n: Note, done: boolean) => {
+    const set = (doneAt: number | null) => setNotes((all) => all && all.map((x) => (x.id === n.id ? { ...x, doneAt } : x)));
+    set(done ? Date.now() : null);
+    try {
+      await api("/v1/feedback/done", { method: "POST", body: { id: n.id, done } });
+      setProblem("");
+    } catch {
+      set(n.doneAt);
+      setProblem("That did not save. Check your connection and try again.");
+    }
+  };
+  const open = (notes ?? []).filter((n) => n.doneAt == null);
+  const done = (notes ?? []).filter((n) => n.doneAt != null).sort((a, b) => b.doneAt! - a.doneAt!);
+  const h2 = "m-0 mt-4 text-[13px] font-medium text-text2";
   return (
     <section className="max-w-[640px] mx-auto mt-10 flex flex-col gap-3">
       <h1 className="m-0 text-[22px] font-medium">Feedback</h1>
-      <p className="m-0 text-text2" id="feedback-summary">
+      <p className={cx("m-0", problem ? "text-red" : "text-text2")} id="feedback-summary" role="status">
         {problem || (notes === null ? "Loading…" : notes.length === 0 ? "No feedback yet. People send it with the bug button at the bottom right of a project."
-          : `${notes.length} from people using Togeda, newest first`)}
+          : "From people using Togeda, newest first. Tick Done when you've dealt with one; untick to bring it back.")}
       </p>
-      <ul id="feedback" className="m-0 p-0 list-none">
-        {(notes ?? []).map((n) => (
-          <li key={n.id} className="py-2.5 border-b border-line flex flex-col gap-1" data-feedback={n.id}>
-            <span className="text-[12px] text-text2 break-all">
-              {n.name || "Someone"}{n.email ? ` (${n.email})` : ""}, {ago(n.at)}{n.project ? `, in “${n.project}”` : ""}
-            </span>
-            <p className="m-0 whitespace-pre-wrap break-words">{n.body}</p>
-          </li>
-        ))}
-      </ul>
+      {notes !== null && notes.length > 0 && (
+        <>
+          <h2 className={h2}>To Do · {open.length}</h2>
+          {open.length === 0 && <p className="m-0 text-text2">Nothing left to do.</p>}
+          <ul id="feedback" className="m-0 p-0 list-none">
+            {open.map((n) => <NoteRow key={n.id} n={n} onDone={(d) => void mark(n, d)} />)}
+          </ul>
+          <h2 className={h2}>Done · {done.length}</h2>
+          <ul id="feedback-done" className="m-0 p-0 list-none">
+            {done.map((n) => <NoteRow key={n.id} n={n} onDone={(d) => void mark(n, d)} />)}
+          </ul>
+        </>
+      )}
     </section>
   );
 }

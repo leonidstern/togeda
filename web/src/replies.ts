@@ -26,6 +26,7 @@ export const waitlistReply = z.object({
 export const feedbackReply = z.object({
   feedback: z.array(z.object({
     id: z.number(), at: z.number(), body: z.string(), name: z.string(), email: z.string(), project: z.nullable(z.string()),
+    doneAt: z._default(z.nullable(z.number()), null),
   })),
 });
 
