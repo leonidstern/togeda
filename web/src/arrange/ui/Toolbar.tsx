@@ -23,7 +23,7 @@ const SNAP = [["bar", "Bar"], ["2", "1/2"], ["4", "1/4"], ["8", "1/8"], ["16", "
 // What goes, in order, while the toolbar doesn't fit: the Snap caption, the
 // Audio caption, all avatars but one, the five buttons in Toolbar's `tools`
 // (into More), the loop fields, then a narrower position and title.
-const SNAP_AT = 1, AUDIO_AT = 2, AVATARS_AT = 3, LOOP_AT = 9, FOLDS = 10;
+const SNAP_AT = 1, AUDIO_AT = 2, AVATARS_AT = 3, LOOP_AT = 10, FOLDS = 11;
 const segBtn = "w-9 h-seg border-0 rounded-[5px] text-text flex items-center justify-center";
 
 export function Toolbar() {
@@ -66,6 +66,7 @@ export function Toolbar() {
     { id: "export", label: "Export…", keys: keyLabel("Mod+Shift+E"), run: act.exportDialog },
     ...(collab ? [{ id: "history", label: "Version History", keys: keyLabel("Alt+H"), checked: collab.panel === "history", run: () => collab.togglePanel("history") }] : []),
     ...(collab && !collab.preview ? [{ id: "comments", label: "Comments", keys: "C", checked: collab.panel === "comments", run: () => collab.togglePanel("comments") }] : []),
+    { id: "midi", label: "MIDI Map Mode", keys: keyLabel("Alt+M"), checked: app.midi.mapping, run: () => act.midiMap() },
     { id: "fx", label: "Track View", keys: keyLabel("Shift+Tab"), checked: st.fx, run: act.toggleFx },
   ];
   const folded = new Set(tools.slice(0, Math.max(0, n - AVATARS_AT)).map((t) => t.id));
@@ -89,10 +90,10 @@ export function Toolbar() {
               className="font-medium whitespace-nowrap overflow-hidden text-ellipsis">{app.projectName()}</span>}
       </div>
       <Seg role="group" aria-label="Transport">
-        <Tip text="Play (Space)"><Button id="play" aria-label="Play" aria-keyshortcuts="Space" className={cx(segBtn, "[&.on]:bg-sel [&.on]:shadow-[0_1px_1px_rgba(0,0,0,0.3)]")} onPress={act.play}>
+        <Tip text="Play (Space)"><Button id="play" data-midi="play" aria-label="Play" aria-keyshortcuts="Space" className={cx(segBtn, "[&.on]:bg-sel [&.on]:shadow-[0_1px_1px_rgba(0,0,0,0.3)]")} onPress={act.play}>
           <Icon name="play" />
         </Button></Tip>
-        <Tip text="Stop. Click again (or double-click) to go back to the start."><Button id="stop" aria-label="Stop" className={segBtn} onPress={act.stop}>
+        <Tip text="Stop. Click again (or double-click) to go back to the start."><Button id="stop" data-midi="stop" aria-label="Stop" className={segBtn} onPress={act.stop}>
           <Icon name="stop" />
         </Button></Tip>
         {RECORDING && <Tip text="Record a take on the armed track, or on a new track (R)"><Button id="record" aria-label="Record a take on the armed track, or on a new track" isDisabled={!app.canEdit() || rec.saving}
@@ -105,7 +106,7 @@ export function Toolbar() {
       <div className={cx("flex flex-col gap-px", st.view === "session" && "invisible")} aria-hidden={st.view === "session" || undefined}>
       <Seg role="group" aria-label="Loop">
         {n < LOOP_AT && <LoopField which="start" />}
-        <Tip text="Loop On or Off (L)"><ToggleButton id="loop" aria-label="Loop" aria-keyshortcuts="L" isSelected={st.loop.on} onChange={act.toggleLoop}
+        <Tip text="Loop On or Off (L)"><ToggleButton id="loop" data-midi="loop" aria-label="Loop" aria-keyshortcuts="L" isSelected={st.loop.on} onChange={act.toggleLoop}
           className={cx(segBtn, "data-selected:bg-accent data-selected:text-white")}>
           <Icon name="loop" />
         </ToggleButton></Tip>
@@ -137,6 +138,7 @@ export function Toolbar() {
         {people.length > shown && <span className="avatar -ml-1.5 h-6 min-w-6 px-1 rounded-full grid place-items-center text-[11px] font-medium bg-ctl text-white border-2 border-toolbar">+{people.length - shown}</span>}
       </span>
       <AudioMenu caption={n < AUDIO_AT} />
+      {!folded.has("midi") && <Tip text={`MIDI Map Mode: map your controller's knobs, faders and buttons (${keyLabel("Alt+M")})`}><ToolToggle id="midi-toggle" isSelected={app.midi.mapping} onChange={() => act.midiMap()}>MIDI</ToolToggle></Tip>}
       {!folded.has("fx") && <Tip text={`Track View: the selected track and its plug-ins (${keyLabel("Shift+Tab")})`}><ToolToggle id="fx-toggle" isSelected={st.fx} onChange={act.toggleFx}>Track View</ToolToggle></Tip>}
       {collab && <>
         {!collab.preview && !folded.has("comments") && <Tip text="Comments (C to add one)"><ToolToggle id="comments-toggle" isSelected={collab.panel === "comments"} onChange={() => collab.togglePanel("comments")}>Comments</ToolToggle></Tip>}

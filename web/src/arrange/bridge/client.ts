@@ -48,6 +48,8 @@ export type RenderOptions = {
   onProgress?(done: number): void;
 };
 export type BridgePlace = { id: string; name: string };
+/** A MIDI port on this computer (bridge core/Midi.h): on unless switched off, open once Bridge has it, error why not. */
+export type MidiPort = { name: string; on: boolean; open: boolean; error?: string };
 export type BridgeEntry = { name: string; dir?: boolean; size?: number };
 
 const hexBytes = (h: string) => new Uint8Array(h.match(/../g)!.map((x) => parseInt(x, 16)));
@@ -86,6 +88,16 @@ export class BridgeClient {
   /** A parameter the plug-in changed itself (its window): main.ts writes the model. */
   onParam: (track: string, key: string, id: string, v: number) => void = () => {};
   onChange: () => void = () => {};
+  /** MIDI controllers: the ports, and whether this page owns them (the tab last clicked in gets their messages). */
+  midiIns: MidiPort[] = [];
+  midiOuts: MidiPort[] = [];
+  midiMine = false;
+  /** A controller's message (one complete message), for ../midi/. */
+  onMidi: (port: string, data: number[]) => void = () => {};
+  /** The ports or the owner changed. */
+  onMidiChange: () => void = () => {};
+  /** Tests: feedback that went out to a test port. */
+  onMidiSent: (data: number[]) => void = () => {};
 
   private worker: Worker | null = null;
   private nonce = "";
@@ -162,6 +174,10 @@ export class BridgeClient {
       this.chains.clear();
       this.sent.clear();
       this.places = [];
+      this.midiIns = [];
+      this.midiOuts = [];
+      this.midiMine = false;
+      this.onMidiChange();
       for (const w of this.waiting.values()) w.fail(new Error("Togeda Bridge closed the connection."));
       this.waiting.clear();
       this.adding?.(null);
@@ -209,6 +225,7 @@ export class BridgeClient {
         this.pending = null;
         this.change("ready", "");
         this.send({ t: "plugins" });
+        this.send({ t: "midiOn" });
         return;
       }
       case "plugins":
@@ -280,6 +297,20 @@ export class BridgeClient {
         this.canAddPlace = !!msg.canAdd;
         if (this.adding && msg.added !== undefined) { this.adding(msg.added); this.adding = null; }
         return this.onChange();
+      case "midiPorts":
+        this.midiIns = msg.ins;
+        this.midiOuts = msg.outs;
+        this.onMidiChange();
+        return this.onChange();
+      case "midiOwner":
+        this.midiMine = msg.mine;
+        this.onMidiChange();
+        return this.onChange();
+      case "midi":
+        for (const [port, d] of msg.ev) this.onMidi(port, d);
+        return;
+      case "midiSent":
+        return this.onMidiSent(msg.d);
       case "listing":
       case "file":
         this.waiting.get(msg.req)?.ok(msg);
@@ -589,6 +620,20 @@ export class BridgeClient {
     this.send({ t: "set", track, key, i, v });
     return p?.id ?? null;
   }
+  /** A parameter by its id, as a MIDI mapping moves it (the page may not have its list). */
+  setParamById(track: string, key: string, id: string, v: number) {
+    const k = `${track}|${key}`;
+    const p = this.params.get(k)?.find((x) => x.id === id);
+    if (p) p.v = v;
+    (this.values.get(k) ?? this.values.set(k, {}).get(k)!)[id] = v;
+    this.send({ t: "set", track, key, id, v });
+  }
+  /** This page takes the MIDI controllers (a click in it). */
+  midiFocus() { if (this.state === "ready" && !this.midiMine) this.send({ t: "midiFocus" }); }
+  /** Switches a port on or off for Togeda; Bridge remembers it on this computer. */
+  midiSet(port: string, dir: "in" | "out", on: boolean) { this.send({ t: "midiSet", port, dir, on }); }
+  /** Feedback to a controller: one or more complete messages. */
+  midiOut(port: string, d: number[]) { if (this.midiMine) this.send({ t: "midiOut", port, d }); }
   openEditor(track: string, key: string) { this.send({ t: "editor", track, key }); }
   rescan() { this.send({ t: "scan" }); }
 

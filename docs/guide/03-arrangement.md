@@ -160,7 +160,7 @@ keeps the take that was playing where you added it.
 | Fit the song in the window | **W** |
 | Grab the timeline | hold **Space** and drag, or drag with the middle button |
 
-All of them are in [Keyboard shortcuts](09-shortcuts.md).
+All of them are in [Keyboard shortcuts](11-shortcuts.md).
 
 You can zoom in all the way to single samples. Past the sixteenths the
 waveform becomes the curve the samples play, the ruler shows the song time

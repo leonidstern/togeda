@@ -56,6 +56,7 @@ On Windows, read **Ctrl** for **Cmd** and **Alt** for **Option**.
 | Arrangement or Session View | Tab |
 | Clip View or Track View | Shift+Tab |
 | Show or Hide Detail View | Option+D |
+| MIDI Map Mode | Option+M |
 | Show or Hide Automation | A |
 | Show or Hide Picture Window | Option+V |
 | Zoom In / Out | Cmd+= / Cmd+-, or = / - |

@@ -18,6 +18,8 @@ const slot = z.object({
 const param = z.object({ i: z.int(), id: str, name: str, unit: str, v: num, text: str, steps: z.int(), def: z.optional(num) });
 const bands = z.array(z.int()).check(z.maxLength(64));
 const info = z.object({ id: str, name: str, unit: str, v: num, text: str });
+const midiPort = z.object({ name: str, on: z.boolean(), open: z.boolean(), error: z.optional(str) });
+const midiBytes = z.array(z.int().check(z.gte(0), z.lte(255))).check(z.maxLength(1024));
 
 const message = z.discriminatedUnion("t", [
   z.object({ t: z.literal("hello"), nonce: id, version: z.optional(str) }),
@@ -63,6 +65,16 @@ const message = z.discriminatedUnion("t", [
   z.object({ t: z.literal("file"), req: z.int(), offset: num, size: num, data: z.string().check(z.maxLength(6_000_000)) }),
   z.object({ t: z.literal("error"), code: z.optional(id), message: z.optional(str), for: z.optional(id), req: z.optional(z.int()) }),
   z.object({ t: z.literal("pong"), at: z.optional(num) }),
+  // MIDI controllers (bridge core/Midi.h): the ports on this computer, whether
+  // this page owns them, and their messages, each [port, bytes].
+  z.object({
+    t: z.literal("midiPorts"),
+    ins: z.array(midiPort).check(z.maxLength(256)), outs: z.array(midiPort).check(z.maxLength(256)),
+  }),
+  z.object({ t: z.literal("midiOwner"), mine: z.boolean() }),
+  z.object({ t: z.literal("midi"), ev: z.array(z.tuple([str, midiBytes])).check(z.maxLength(4096)) }),
+  // What went out to a test port (headless Bridge with DAW_BRIDGE_MIDI=test), for tests.
+  z.object({ t: z.literal("midiSent"), port: str, d: midiBytes }),
 ]);
 export type BridgeMessage = z.infer<typeof message>;
 

@@ -1,15 +1,17 @@
 // Audio menu in the top bar: latency mode (Low or Safe, ../latency.ts), the
 // output latency the browser reports, Chrome's dropout count, a warning when
-// the output device is not at 48 kHz, and the direct monitoring tip.
+// the output device is not at 48 kHz, the direct monitoring tip, and the
+// MIDI controllers Togeda Bridge sees (../midi, MIDI Map mode).
 
 import { useEffect, useState } from "react";
 import { Button, Dialog, DialogTrigger, Popover } from "react-aria-components";
 import { useSignal } from "../../ui/store";
-import { cx, Seg, segItem, segOn, Tip, toolClass } from "../../ui/kit";
+import { Checkbox, cx, Seg, segItem, segOn, Tip, toolClass } from "../../ui/kit";
 import { Icon } from "../../ui/Icon";
 import { ENGINE_RATE, HIGH_LATENCY_MS } from "../latency";
 import { useApp } from "./ctx";
 import { RECORDING } from "../features";
+import { keyLabel } from "../keys";
 
 const khz = (r: number) => `${(r / 1000).toFixed(r % 1000 ? 1 : 0)} kHz`;
 
@@ -76,6 +78,35 @@ function AudioBody() {
       {RECORDING && <p className="m-0 text-text2 text-[12px] border-t border-white/10 pt-2.5">
         Recording: to hear yourself without delay, use your audio interface's direct monitoring. Takes are moved back by the latency automatically.
       </p>}
+      <MidiPorts />
     </>
+  );
+}
+
+/** The controllers Togeda Bridge sees: Use takes its knobs and buttons, Feedback lights its LEDs and moves its motor faders. */
+function MidiPorts() {
+  const { bridge, act } = useApp();
+  const names = [...new Set([...bridge.midiIns, ...bridge.midiOuts].map((p) => p.name))];
+  return (
+    <section id="midi-ports" className="flex flex-col gap-1.5 border-t border-white/10 pt-2.5 text-[12px]">
+      <span className="font-medium text-[13px]">MIDI Controllers</span>
+      {bridge.state !== "ready" ? <p className="m-0 text-text2">MIDI controllers come in through Togeda Bridge. Open it to use yours.</p>
+        : !names.length ? <p className="m-0 text-text2">None found. Plug one in and it shows up here by itself.</p>
+        : <div className="grid grid-cols-[1fr_auto_auto] gap-x-3 gap-y-1 items-center">
+            <span className="text-text3">Controller</span><span className="text-text3">Use</span><span className="text-text3">Feedback</span>
+            {names.map((n) => {
+              const i = bridge.midiIns.find((p) => p.name === n), o = bridge.midiOuts.find((p) => p.name === n);
+              const err = i?.error ?? o?.error;
+              return (
+                <div key={n} data-port={n} className="contents">
+                  <span className="min-w-0 break-words">{n}{err && <span className="block text-yellow">{err}</span>}</span>
+                  {i ? <Checkbox aria-label={`Use ${n}`} isSelected={i.on} onChange={(on) => bridge.midiSet(n, "in", on)} /> : <span />}
+                  {o ? <Checkbox aria-label={`Feedback to ${n}`} isSelected={o.on} onChange={(on) => bridge.midiSet(n, "out", on)} /> : <span />}
+                </div>
+              );
+            })}
+          </div>}
+      <p className="m-0 text-text2">Map knobs, faders and buttons in <Button id="audio-midi-map" className="inline p-0 border-0 bg-transparent text-accent text-[12px] cursor-default outline-none" onPress={() => act.midiMap(true)}>MIDI Map mode</Button> ({keyLabel("Alt+M")}).</p>
+    </section>
   );
 }

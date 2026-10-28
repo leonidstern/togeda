@@ -298,7 +298,7 @@ function Macros({ t, rack, slots }: { t: Track; rack: FxRack; slots: FxSlot[] })
                       sel === n ? "bg-accent text-white" : m.maps.length ? "bg-ctl text-text" : "bg-seg text-text3")}
                     onClick={() => { if (sel !== null) act.macroMap({ rack: rack.id, n }); }}
                     onDoubleClick={() => { if (edit) setNaming({ n, v: m.name ?? "" }); }}>{name}</button>}
-              <Knob name={name} noLabel value={m.v} steps={0} def={0} disabled={!edit}
+              <Knob name={name} noLabel value={m.v} steps={0} def={0} disabled={!edit} midi={`macro:${t.id}:${rack.id}:${n}`}
                 text={one?.text || String(Math.round(m.v * 127))}
                 onStart={() => fxPanel.setDragging(true)} onChange={(v) => turnMacro(app, t, rack, n, v)} onEnd={() => fxPanel.setDragging(false)} />
             </div>
@@ -551,6 +551,7 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
             {knobs.map((p) => {
               const macro = macroOf.get(p.id);
               const knob = <Knob name={p.name} label={pic ? shortName(p.name) : undefined} value={p.v} steps={p.steps} def={p.def}
+                midi={macro === undefined ? `param:${t.id}:${s.key}:${p.id}` : undefined}
                 // a mapped parameter follows its macro, as in Live
                 disabled={!edit || !params || mapN !== null || macro !== undefined}
                 text={`${p.text}${p.unit && !p.text.includes(p.unit) ? ` ${p.unit}` : ""}`}

@@ -3,8 +3,9 @@
 Browsers can't load plug-ins, so Togeda Bridge does it for them. It is a
 small app that runs next to your browser and hosts your **Audio Units** (Mac),
 **VST3** and **CLAP** plug-ins. Their audio goes to and from Togeda; their
-windows open on your desktop as usual. Bridge also lets Safari and Firefox
-use **Places** (folders on your computer).
+windows open on your desktop as usual. Bridge also brings in your
+[MIDI controllers](09-midi-controllers.md) and lets Safari and Firefox use
+**Places** (folders on your computer).
 
 ## Install
 

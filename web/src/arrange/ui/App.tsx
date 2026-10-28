@@ -15,6 +15,7 @@ import { ImportReportSheet } from "./ImportReport";
 import { Browser } from "./Browser";
 import { Headers } from "./Headers";
 import { InfoBar } from "./InfoBar";
+import { MidiOverlay, MidiPanel } from "./MidiMap";
 import { SessionView } from "./Session";
 import { Shortcuts } from "./Shortcuts";
 import { Toolbar } from "./Toolbar";
@@ -40,6 +41,7 @@ export function App({ ctx, project }: { ctx: Ctx; project: string }) {
         </main>
         <SessionView />
         <SidePanel />
+        <MidiPanel />
       </div>
       <Bottom />
       <InfoBar />
@@ -47,6 +49,7 @@ export function App({ ctx, project }: { ctx: Ctx; project: string }) {
       <Export />
       <ImportReportSheet />
       <CollabSheets project={project} />
+      <MidiOverlay />
       <ContextMenu />
       <Shortcuts />
       <PictureWindow />
