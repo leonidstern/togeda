@@ -1,9 +1,10 @@
 // The waitlist, for admins (Leo 2026-10-28; services/api/src/waitlist.rs):
 // everyone who asked to join, newest first, with Let In and Remove, and a
 // field to let in any email by hand; below, the feedback people sent from
-// the arranger's info bar (services/api/src/feedback.rs). Togeda sends no emails yet, so the page
-// says to write to people yourself. Opened from the Projects section of the
-// arranger's browser panel (Waitlist), or /waitlist.
+// the arranger's info bar (services/api/src/feedback.rs). Togeda sends no
+// emails yet, so the page says to write to people yourself. Nothing in the
+// app links here (Leo 2026-10-28: "just give me a link"): admins open
+// studio.togeda.app/waitlist.
 
 import "../theme.css";
 import { useEffect, useState } from "react";

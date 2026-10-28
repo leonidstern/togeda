@@ -125,9 +125,6 @@ try {
   const R = await page("anna", true);
   await R.goto(`${APP}p/${made.body.id}?dev_user=anna`);
   await R.waitForFunction(() => window.__arrange?.status().joined, null, { timeout: 30000 });
-  await R.click("#all-projects");
-  ok("admins get Waitlist in the Projects section", await R.locator("#open-waitlist").isVisible());
-  await R.locator("#browser").getByText("Project Audio", { exact: true }).click();
   await R.hover("#send-feedback");
   ok("the bug names itself in the info bar", /^Send Feedback/.test(await R.locator("#info-text").textContent()));
   await R.click("#open-shortcuts");

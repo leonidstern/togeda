@@ -276,7 +276,6 @@ export function Browser() {
       s === "projects" ? [
         { id: "b-new-project", label: "New Project", disabled: !projects.allowed, run: () => void projects.create() },
         { id: "b-reload-projects", label: "Reload Projects", run: () => void projects.load() },
-        ...(projects.admin ? [{ id: "b-waitlist", label: "Open Waitlist", run: () => window.open("/waitlist", "_blank") }] : []),
         "-",
         { id: "b-sign-out", label: "Sign Out", run: () => void projects.signOut() },
       ]
@@ -410,9 +409,6 @@ export function Browser() {
         )}
         {!results && section === "projects" && (
           <span className="flex gap-1">
-            {projects.admin && (
-              <Button id="open-waitlist" onPress={() => window.open("/waitlist", "_blank")} className="lbl h-5 px-2 border-0 rounded bg-seg text-text text-[11px]">Waitlist</Button>
-            )}
             {projects.allowed && (
               <Button onPress={() => void projects.create()} className="lbl h-5 px-2 border-0 rounded bg-seg text-text text-[11px]">New Project</Button>
             )}
@@ -656,14 +652,14 @@ type ProjectLists = { mine: ProjectRow[]; shared: ProjectRow[]; trash: ProjectRo
 function useProjects(current: string) {
   const [list, setList] = useState<ProjectLists | null>(null);
   const [message, setMessage] = useState("Loading…");
-  // Waitlist (services/api/src/waitlist.rs): who may make projects, and who lets people in.
-  const [standing, setStanding] = useState({ allowed: true, admin: false });
+  // Waitlist (services/api/src/waitlist.rs): who may make projects.
+  const [allowed, setAllowed] = useState(true);
   const load = async () => {
     try {
       const get = async (f: string) => (await api(`/v1/projects?filter=${f}`, { schema: projectsReply })).projects;
       const [mine, shared, trash, me] = await Promise.all([get("mine"), get("shared"), get("trash"), api("/v1/me", { schema: meReply })]);
       setList({ mine, shared, trash });
-      setStanding({ allowed: me.allowed, admin: me.admin });
+      setAllowed(me.allowed);
       setMessage(me.allowed ? "No other projects yet." : "You're on the waitlist, so you can't make projects yet. Projects shared with you show here.");
     } catch (e) {
       setMessage(e instanceof ApiError && e.status === 401 ? "Sign in to see your projects." : "Couldn't load your projects.");
@@ -710,7 +706,7 @@ function useProjects(current: string) {
     load,
     message,
     count: list ? list.mine.length + list.shared.length : 0,
-    ...standing,
+    allowed,
     items: (): Item[] => (list ? [
       ...group("My Projects", byEdit(list.mine), (p) => row(p, false)),
       ...group("Shared with Me", byEdit(list.shared), (p) => row(p, true)),
