@@ -77,6 +77,12 @@ RELAY_BIN=services/target/debug/relay node web/scripts/main-checks-e2e.mjs http:
 # (relay on :8099). Optional screenshot folder.
 RELAY_BIN=services/target/debug/relay node web/scripts/automation-e2e.mjs http://localhost:4173/
 
+# Range selection: the top half of a clip selects time, the bottom half moves
+# it; Delete, Copy/Paste, Duplicate, Split and Heal on a range; Option+arrows
+# to the next hit; Delete Time and Insert Silence; crossfades, heard in an
+# export (relay on :8100). Optional screenshot folder.
+RELAY_BIN=services/target/debug/relay node web/scripts/range-e2e.mjs http://localhost:4173/
+
 # Printed plug-ins: exports with Plug-ins Printed or Left Out, latency taken
 # out, Main's plug-ins in the mix only, Commit Track and its undo, with the
 # headless Bridge's test plug-ins (docs/dev/bridge.md; relay on :8093)

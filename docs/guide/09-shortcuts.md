@@ -22,11 +22,17 @@ On Windows, read **Ctrl** for **Cmd** and **Alt** for **Option**.
 | Redo | Cmd+Shift+Z |
 | Cut, Copy, Paste at Playhead | Cmd+X, Cmd+C, Cmd+V |
 | Duplicate | Cmd+D |
-| Split at Playhead | Cmd+E |
+| Split at Playhead or Selection Edges | Cmd+E |
+| Heal (join split pieces) | Cmd+J |
+| Crossfade the edits in the selection or range | Cmd+F |
+| Delete Time (whole song) | Cmd+Shift+Delete |
+| Insert Silence (whole song) | Cmd+I |
 | Delete (clips, automation points, or selected plug-ins) | Delete |
 | Select All Clips | Cmd+A |
 | Deselect | Esc |
 | Move Left or Right by Grid | ← → |
+| Go to Next or Previous Hit | Option+→ / Option+← |
+| Select to Next or Previous Hit | Shift+Option+→ / Shift+Option+← |
 
 ## Tracks
 
@@ -65,7 +71,8 @@ On Windows, read **Ctrl** for **Cmd** and **Alt** for **Option**.
 | Action | How |
 |---|---|
 | Grab the timeline | Hold Space and drag, middle-drag, or Option+Cmd+drag |
-| Select several clips | Drag on empty space |
+| Select time (a range) | Drag in a clip's top half, or on empty space |
+| Move a clip | Drag its bottom half |
 | Add or remove a clip | Shift+click or Cmd+click |
 | Copy while dragging | Option+drag |
 | Drag without snapping | Shift+drag |

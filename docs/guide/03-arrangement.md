@@ -22,10 +22,16 @@ them up or down, turn the scroll wheel over them, or click to type.
 
 ## Clips
 
-- **Move**: drag a clip. Hold **Option** to copy it, **Shift** to drag without
-  snapping. Arrow keys move the selected clips by one grid step.
+A clip has two halves, as with Pro Tools' Smart Tool:
+
+- **Move**: drag the **bottom half** of a clip. Hold **Option** to copy it,
+  **Shift** to drag without snapping. Arrow keys move the selected clips by
+  one grid step.
+- **Select time**: drag in the **top half** of a clip, or on empty space. See
+  [Selecting a range](#selecting-a-range) below. A click there moves the
+  playhead.
 - **Trim**: drag a clip's left or right edge.
-- **Select several**: drag on empty space, or **Shift**-click.
+- **Select several clips**: **Shift**-click or **Cmd**-click them.
 - **Split**: **Cmd+E** at the playhead, or right-click **Split
   Here**. **Cmd+D** duplicates, **Delete** removes.
 - **Fades**: drag the small squares at a clip's top corners. Drag the diamond
@@ -38,6 +44,74 @@ bring Clip View back when Track View is showing): name, gain, fades and
 fade shape, and the warp settings ([Warping](05-warping.md)).
 
 ![Clip View](images/clip-view.png)
+
+## Selecting a range
+
+Drag across time in the top half of a clip, or on empty space, and up or down
+over the tracks you want. The time is lit on each of those tracks. **Shift**
+while dragging turns off snapping, and **Esc** clears the range.
+
+![A range over Bass and Keys](images/range.png)
+
+What the edit keys do with a range:
+
+- **Delete** removes the audio in it and cuts the clips at its edges.
+- **Cmd+C** and **Cmd+X** copy or cut just that audio; **Cmd+V** pastes it at
+  the playhead on the selected track.
+- **Cmd+D** puts a copy right after it, and the range moves onto the copy.
+- **Cmd+E** splits the clips at both edges (Pro Tools' Separate).
+- **Cmd+J** (**Heal**) joins pieces of one clip that still sit end to end, for
+  example after a split you didn't want. It works on the selected clips or
+  the clips in the range.
+- **L** loops it, **Z** zooms to it, and **Export** can export just it
+  (**Range: Selection**).
+
+### Deleting or adding time in the whole song
+
+To cut a bar out of the song or add room for a new intro, select a range of
+that length (on any track) and use:
+
+- **Delete Time** (**Cmd+Shift+Delete**): takes that time out of every track.
+  Everything after it, with its automation and sections, moves up to close
+  the gap.
+- **Insert Silence** (**Cmd+I**): adds that much empty time at the start of
+  the range on every track. Clips across it are split, and everything from
+  there moves later.
+
+Both are in the right-click menu of a range and undo in one step. The loop
+moves with the song. Comments stay where they were.
+
+### Going to the next hit
+
+**Option+→** moves the playhead to the next hit in the selected track's audio
+(a drum hit, the start of a note or word) or the next clip edge, and
+**Option+←** to the one before, like Pro Tools' Tab to Transients. Add
+**Shift** to select from the playhead up to the hit, or to stretch a range to
+it. With a range, it looks at the range's tracks. Use it to split right on a
+hit: select up to it, then **Cmd+E**.
+
+### Crossfades
+
+Where one clip ends and the next starts, a crossfade blends them so the edit
+doesn't click: the clip before fades out while the next fades in. Use
+**Crossfade** (**Cmd+F**, or right-click):
+
+- **On selected clips**, every edit between them gets a 10 ms crossfade that
+  ends right at the edit, so a drum hit or word that starts there plays in
+  full. This is Pro Tools' Batch Fades. With one clip selected, both of its
+  edges get one.
+- **With a range** over an edit, the crossfade covers the range.
+
+![A crossfade across an edit on Bass](images/crossfade.png)
+
+A crossfade is drawn as an X across the edit. It uses audio from just before
+the second clip's start and just after the first clip's end, so it reaches
+only as far as those clips have more audio. Between two different sounds it's
+equal power. At a cut in one recording, where both sides are the same sound,
+it's equal gain so the level stays even. To make it longer after the edit,
+drag the square at the top of the second clip. **Remove Crossfades** in the
+right-click menu takes the crossfades off the selected clips' edits. Every
+other clip edge already gets a short fade so it doesn't click.
 
 ## Clip gain
 

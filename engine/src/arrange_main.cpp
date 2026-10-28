@@ -436,6 +436,14 @@ EMSCRIPTEN_KEEPALIVE void daw_project_clip_stream(int stream, double streamAt) {
     gBuilding->clips.back().streamAt = int64_t(streamAt);
 }
 
+// After daw_project_clip: its fade-in (bit 1) or fade-out (bit 2) is a
+// crossfade with the clip it overlaps (daw/player.h ClipPlay::xfadeIn).
+EMSCRIPTEN_KEEPALIVE void daw_project_clip_xfade(int edges) {
+    if (!gBuilding || gBuilding->clips.empty()) return;
+    gBuilding->clips.back().xfadeIn = edges & 1;
+    gBuilding->clips.back().xfadeOut = edges & 2;
+}
+
 // A clip gain line (daw/player.h GainEnv): n points, timeline frames and dB.
 // Returns its index for daw_project_clip_env.
 EMSCRIPTEN_KEEPALIVE int daw_project_env(const double* at, const float* db, int n) {

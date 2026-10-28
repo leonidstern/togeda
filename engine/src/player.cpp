@@ -111,8 +111,10 @@ void renderClips(const Snapshot& s, int t, std::size_t ci, int64_t pos, int fram
         for (int64_t f = lo; f < hi; ++f) {
             const int i = int(f - pos);
             if (covered[i]) continue;
-            covered[i] = true;  // a clip without audio still hides what is under it
             const int64_t k = f - c.start;
+            // A clip without audio still hides what is under it; a crossfade
+            // edge lets it through.
+            if (!((c.xfadeIn && k < c.fadeIn) || (c.xfadeOut && c.length - k <= c.fadeOut))) covered[i] = true;
             const int64_t sf = c.offset + k;
             float l = 0.0f, r = 0.0f;
             if (src && src->data && sf >= 0 && sf < src->frames) {
@@ -134,8 +136,8 @@ void renderClips(const Snapshot& s, int t, std::size_t ci, int64_t pos, int fram
             }
             float g = c.gain * envelope(c, k);
             if (env) g *= std::exp2(env->dbAt(f) * 0.16609640474f);  // log2(10) / 20
-            tl[i] = l * g;
-            tr[i] = r * g;
+            tl[i] += l * g;
+            tr[i] += r * g;
         }
     }
 }
