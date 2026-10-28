@@ -7,13 +7,22 @@ sent when you are back; the info bar says how many are still unsaved.
 
 ## Comments
 
-Press **C** (or **+ Comment** in the Comments panel), then:
+**New Comment…** at the foot of the Comments panel opens a window that
+says where the comment will go. Pick one:
 
-- **click** the timeline to pin a comment to that moment and track. On a
-  clip, the comment moves with the clip.
-- **drag** across the timeline to comment on a range, such as "bars 12 to
-  15". It shows as a band on the ruler.
-- choose **Comment on Whole Song** for a note that isn't about one place.
+- **Selection** or **Clip**: the range or the clip you have selected. A
+  comment on a clip moves with the clip.
+- **Playhead**: the moment the playhead is at, on the selected track.
+- **Whole Song**: a note that isn't about one place.
+
+Type the comment and choose **Comment**.
+
+![New Comment window](images/new-comment.png)
+
+To put a comment straight on the timeline, press **C** (or choose **pick a
+spot on the timeline** in the window), then **click** a moment, or **drag**
+across a range such as "bars 12 to 15". A range shows as a band on the
+ruler. While placing, **Comment on Whole Song** is there too.
 
 People can reply, give a comment a 👍, and **Resolve** it. Type **@** to
 name someone in the project: pick them from the list, and the comment shows
@@ -27,9 +36,9 @@ many threads have something new. Opening a thread reads it; **Mark All
 Read** in the panel's **⋯** menu clears them all. Togeda remembers this for your account, on any
 computer. Togeda doesn't send emails about comments yet.
 
-One row at the top of the panel chooses what it shows: **Open**, **New**,
-**Mine** (yours, and the ones that name you) or **Resolved**; everyone or
-one person; and words to **Find**. **Copy Link** in an open thread copies a link that opens the
+**Find** at the top of the panel looks for words in the comments. The row
+under it chooses what the panel shows: **Open**, **New**, **Mine** (yours,
+and the ones that name you) or **Resolved**, from everyone or one person. **Copy Link** in an open thread copies a link that opens the
 project at that comment.
 
 ### Export comments

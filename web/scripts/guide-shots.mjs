@@ -1,5 +1,5 @@
 // Retakes the user guide's Arrangement, Inserts, Clip View, Export, Share,
-// Comments, Session View and Mixer pictures
+// Comments, New Comment, Session View and Mixer pictures
 // (docs/guide/images) on the local stack: Anna's "Night Drive" demo song with
 // Ben in it, at 1440x860, 2x. Run after a change to what they show.
 // Usage: node web/scripts/guide-shots.mjs http://localhost:4173/ [out dir] (API on :8081)
@@ -119,6 +119,15 @@ await A.click("#panel .thread.open [data-like]");
 await A.mouse.move(700, 820);
 await A.waitForTimeout(800);
 await A.screenshot({ path: `${OUT}comments.png` });
+// New Comment… with the Bass clip selected: Clip, Playhead or Whole Song.
+await A.mouse.click(bass.x, bass.y);
+await A.click("[data-new-comment]");
+await A.waitForSelector("#new-comment");
+await A.keyboard.type("Could we double this bass line an octave up?");
+await A.waitForTimeout(400);
+const nc = await A.locator("#new-comment").boundingBox();
+await A.screenshot({ path: `${OUT}new-comment.png`, clip: { x: nc.x - 24, y: nc.y - 24, width: nc.width + 48, height: nc.height + 48 } });
+await A.keyboard.press("Escape");
 await A.click("#comments-toggle");
 
 // Session View (Tab) with one return: its clips and mixer (the top 580 px),

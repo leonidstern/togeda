@@ -56,11 +56,25 @@ export type CollabHooks = {
   rows: () => Row[];
   hit: (x: number, y: number) => HitInfo;
   reveal: (tick: number) => void;
+  /** Where a new comment from + Comment can go: the selection, the playhead. */
+  here: () => Here;
   fmtPos: (tick: number) => string;
   /** Panels re-render. */
   changed: () => void;
   toast: (text: string) => void;
 };
+
+export type Here = {
+  playhead: number;
+  /** A time range; its track when it covers one. */
+  range: { s: number; e: number; track: string | null } | null;
+  /** The one selected clip (no range). */
+  clip: { id: string; name: string; len: number } | null;
+  track: string | null;
+};
+
+/** A spot the New Comment window offers. */
+export type Spot = { id: "selection" | "playhead" | "song"; anchor: Anchor; label: string };
 
 export type Collab = Awaited<ReturnType<typeof mountCollab>>;
 
@@ -86,6 +100,8 @@ export async function mountCollab(h: CollabHooks) {
     signInOpen: false,
     commentMode: false,
     draft: null as Anchor | null,
+    /** The New Comment window (+ Comment), with the spots it offers. */
+    newComment: null as Spot[] | null,
     openThread: null as string | null,
     editing: null as string | null,
     filter: "open" as "open" | "resolved" | "mine" | "new",
@@ -216,6 +232,38 @@ export async function mountCollab(h: CollabHooks) {
     setNamedOnly(on: boolean) { c.namedOnly = on; h.changed(); },
     setEditing(key: string | null) { c.editing = key; h.changed(); },
     cancelDraft() { c.draft = null; h.changed(); },
+    /** + Comment: a window that says where the comment goes (Leo 2026-10-28). */
+    openNewComment() {
+      if (!c.canComment()) return;
+      const here = h.here();
+      const on = (track: string | null) => c.trackName(track);
+      const spots: Spot[] = [];
+      if (here.range) {
+        const a: Anchor = { k: "time", s: here.range.s, e: here.range.e, track: here.range.track };
+        spots.push({ id: "selection", anchor: a, label: `Selection: ${c.whereOf(a)}${on(here.range.track)}` });
+      } else if (here.clip) {
+        const a: Anchor = { k: "clip", clip: here.clip.id, dt: 0, dl: here.clip.len };
+        spots.push({ id: "selection", anchor: a, label: `Clip “${here.clip.name}”: ${c.whereOf(a)}${on(c.trackOf(a))}` });
+      }
+      const p: Anchor = { k: "time", s: Math.max(0, Math.round(here.playhead)), e: null, track: here.track };
+      spots.push({ id: "playhead", anchor: p, label: `Playhead: ${c.whereOf(p)}${on(here.track)}` });
+      spots.push({ id: "song", anchor: { k: "song" }, label: "Whole Song" });
+      c.setCommentMode(false);
+      c.newComment = spots;
+      h.changed();
+    },
+    closeNewComment() { c.newComment = null; h.changed(); },
+    /** Posts from the New Comment window, at the spot picked there. */
+    postAt(anchor: Anchor, body: string) {
+      if (!body.trim()) return;
+      c.draft = anchor;
+      c.newComment = null;
+      c.panel = "comments";
+      c.filter = "open";
+      c.post(body);
+    },
+    /** From the window: place the comment on the timeline instead (C). */
+    pickOnTimeline() { c.newComment = null; c.setCommentMode(true); },
     reloadInfo: () => void loadInfo(),
 
     setCommentMode(on: boolean) {

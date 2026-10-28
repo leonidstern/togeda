@@ -8,9 +8,9 @@ import { personColor } from "../../palette";
 import { ShareDialog } from "../../ShareDialog";
 import { useSignal } from "../../ui/store";
 import { Icon } from "../../ui/Icon";
-import { Avatar, Checkbox, cx, fieldClass, menuItem, menuPop, Push, pushClass, Select, Sheet, sheetBody, sheetH2, Tip, Tool } from "../../ui/kit";
+import { Avatar, Checkbox, cx, fieldClass, menuItem, menuPop, Push, pushClass, Radio, RadioGroup, Select, Sheet, sheetBody, sheetH2, sheetH3, Tip, Tool } from "../../ui/kit";
 import { RULER_H } from "../canvas";
-import { LIKE, type Collab, type Reply, type Thread } from "../collab";
+import { LIKE, type Collab, type Reply, type Spot, type Thread } from "../collab";
 import { whenAt } from "../browser";
 import { useApp } from "./ctx";
 
@@ -63,6 +63,7 @@ export function CollabSheets({ project }: { project: string }) {
     <>
       <ShareDialog project={project} isOpen={c.shareOpen} onOpenChange={c.setShareOpen} onChange={c.reloadInfo} initial={c.info} />
       <SignInSheet c={c} />
+      {c.newComment && <NewCommentSheet c={c} spots={c.newComment} />}
     </>
   );
 }
@@ -81,6 +82,34 @@ function SignInSheet({ c }: { c: Collab }) {
   );
 }
 
+/** + Comment: says where the comment goes before you write it (Leo 2026-10-28). */
+function NewCommentSheet({ c, spots }: { c: Collab; spots: Spot[] }) {
+  const [pick, setPick] = useState<Spot["id"]>(spots[0].id);
+  const [body, setBody] = useState("");
+  const post = () => c.postAt(spots.find((s) => s.id === pick)!.anchor, body);
+  const row = "flex items-center gap-2.5 rounded-[2px] bg-side px-2.5 py-2 text-left data-selected:shadow-[inset_0_0_0_1px_var(--color-accent)]";
+  return (
+    <Sheet isOpen onOpenChange={(open) => { if (!open) c.closeNewComment(); }} id="new-comment" label="New Comment" className="w-[min(440px,calc(100vw-32px))]">
+      <div className={sheetBody}>
+        <h2 className={sheetH2}>New Comment</h2>
+        <div>
+          <h3 className={sheetH3}>Where</h3>
+          <RadioGroup aria-label="Where" value={pick} onChange={(v) => setPick(v as Spot["id"])} className="flex flex-col gap-1">
+            {spots.map((s) => <Radio key={s.id} value={s.id} data-spot={s.id} className={row}><span className="flex-1">{s.label}</span></Radio>)}
+          </RadioGroup>
+          <p className={cx(small, "mt-1.5 mb-0")}>Or <Button data-pick-timeline className="text-accent underline underline-offset-2 outline-none" onPress={() => c.pickOnTimeline()}>pick a spot on the timeline</Button>: click it, or drag across a range. C does this too.</p>
+        </div>
+        <MentionBox c={c} className={cx(textarea, "min-h-[5.5em]")} id="new-comment-body" rows={4} placeholder="Your comment… Type @ to name someone." autoFocus
+          value={body} onChange={setBody} onSend={post} onCancel={() => c.closeNewComment()} />
+        <div className="foot flex gap-2 justify-end items-center">
+          <Push slot="close">Cancel</Push>
+          <Push primary data-post-new isDisabled={!body.trim()} onPress={post}>Comment</Push>
+        </div>
+      </div>
+    </Sheet>
+  );
+}
+
 export function SidePanel() {
   const { ui, collab } = useApp();
   useSignal(ui);
@@ -93,10 +122,11 @@ export function SidePanel() {
   );
 }
 
-function PanelHead({ c, title, children }: { c: Collab; title: string; children?: React.ReactNode }) {
+/** `fill` takes the room between the title and the buttons (Comments: Find). */
+function PanelHead({ c, title, fill, children }: { c: Collab; title: string; fill?: React.ReactNode; children?: React.ReactNode }) {
   return (
     <div className="ph flex items-center gap-1.5 pt-2.5 pr-2.5 pb-1.5 pl-3">
-      <h2 className="m-0 text-[13px] font-medium">{title}</h2><span className="flex-1" />
+      <h2 className="m-0 text-[13px] font-medium">{title}</h2>{fill ?? <span className="flex-1" />}
       {children}
       <Tool data-close aria-label="Close" className="close !text-text2 !min-w-6 !h-6" onPress={() => c.closePanel()}>✕</Tool>
     </div>
@@ -113,8 +143,14 @@ function Comments({ c }: { c: Collab }) {
   const people = c.people().filter((p) => all.some((t) => [t, ...t.replies].some((m) => m.author === p.id)));
   return (
     <>
-      <PanelHead c={c} title="Comments">
-        {c.canComment() && <Push small data-new-comment onPress={() => c.setCommentMode(true)}>+ Comment</Push>}
+      <PanelHead c={c} title="Comments" fill={
+        <label className={cx(fieldClass, "flex-1 min-w-0 ml-1 flex items-center gap-1 pl-1.5")}>
+          <Icon name="search" className="flex-none text-text2" />
+          <input id="comment-search" type="search" aria-label="Find in comments" placeholder="Find" value={c.search}
+            className="flex-1 w-0 min-w-0 bg-transparent border-0 outline-none text-text p-0" onChange={(e) => c.setSearch(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); c.setSearch(""); } }} />
+        </label>
+        }>
         <MenuTrigger>
           <Tool data-comments-more aria-label="More for comments" className="!text-text2 !min-w-6 !h-6"><Icon name="dots" /></Tool>
           <Popover placement="bottom end" className={cx(menuPop, "w-[350px]")}>
@@ -131,25 +167,25 @@ function Comments({ c }: { c: Collab }) {
           </Popover>
         </MenuTrigger>
       </PanelHead>
-      {/* One row: which threads, from whom, and words to find (Leo 2026-10-28). */}
+      {/* Which threads and from whom; Find sits in the header (Leo 2026-10-28). */}
       <div className="flex gap-1.5 mx-2.5 mb-1.5">
         <Select label="Show" data-cfilter="" className="w-[86px] flex-none" value={c.filter} onChange={(v) => c.setFilter(v as typeof c.filter)}
           options={[{ id: "open", label: "Open" }, { id: "new", label: unread ? `New (${unread})` : "New" }, { id: "mine", label: "Mine" }, { id: "resolved", label: "Resolved" }]} />
         <Select label="From" data-cperson="" className="flex-1" prefix={<Icon name="person" className="flex-none text-text2" />} value={c.person} onChange={(v) => c.setPerson(v)}
           options={[{ id: "", label: "Everyone" }, ...people.map((p) => ({ id: p.id, label: p.id === c.myId() ? `${p.name} (You)` : p.name }))]} />
-        <label className={cx(fieldClass, "w-[74px] flex-none flex items-center gap-1 pl-1.5")}>
-          <Icon name="search" className="flex-none text-text2" />
-          <input id="comment-search" type="search" aria-label="Find in comments" placeholder="Find" value={c.search}
-            className="flex-1 w-0 min-w-0 bg-transparent border-0 outline-none text-text p-0" onChange={(e) => c.setSearch(e.target.value)}
-            onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); c.setSearch(""); } }} />
-        </label>
       </div>
       <div className={panelBody}>
         {!c.canComment() && <p className={cx(small, "my-[11px]")}>{c.signed ? "You can read comments. Ask for comment access to add yours." : "Sign in to add comments."}</p>}
         {c.draft && <Draft c={c} />}
         {list.map((t) => <ThreadCard key={t.id} c={c} t={t} n={all.findIndex((x) => x.id === t.id) + 1} />)}
-        {!list.length && !c.draft && <p className={cx(small, "my-[11px]")}>{c.person || c.search.trim() ? "No comments match. Choose Everyone, or clear Find." : c.filter === "new" ? "Nothing new. You've read every comment." : c.filter === "open" ? "No open comments. Press C, then click the timeline or drag across a range." : "Nothing here."}</p>}
+        {!list.length && !c.draft && <p className={cx(small, "my-[11px]")}>{c.person || c.search.trim() ? "No comments match. Choose Everyone, or clear Find." : c.filter === "new" ? "Nothing new. You've read every comment." : c.filter === "open" ? "No open comments yet." : "Nothing here."}</p>}
       </div>
+      {/* At the foot, as Frame.io's comment box: opens the New Comment window. */}
+      {c.canComment() && (
+        <div className="flex-none border-t border-line px-2.5 py-2">
+          <Push data-new-comment className="w-full" onPress={() => c.openNewComment()}>New Comment…</Push>
+        </div>
+      )}
     </>
   );
 }

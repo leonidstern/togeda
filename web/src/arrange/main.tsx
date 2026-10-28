@@ -3070,6 +3070,15 @@ collab = await mountCollab({
     return { tick: hh.tick, trackId: row && row.kind !== "master" && row.kind !== "picture" ? row.trackId : null, clipId: hh.clip?.editable ? hh.clip.clipId : null };
   },
   reveal: (tick) => { st.scrollTick = Math.max(0, tick - (size.w * 0.25) / st.pxPerTick); locate(tick); },
+  here: () => {
+    const sel = st.range ? [] : model.clips().filter((c) => st.selection.includes(c.id));
+    return {
+      playhead: playheadTick(),
+      range: st.range ? { s: st.range.s, e: st.range.e, track: st.range.tracks.length === 1 ? st.range.tracks[0] : null } : null,
+      clip: sel.length === 1 ? { id: sel[0].id, name: sel[0].name, len: Math.round(model.lengthTicks(sel[0])) } : null,
+      track: st.selectedTrack,
+    };
+  },
 });
 invalidate();
 sync.connect();
