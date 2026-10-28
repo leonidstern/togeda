@@ -106,7 +106,7 @@ ScanResult scanInHelpers(const ScanSpec& spec, const std::vector<std::string>& p
     const auto result = [&] {
         ScanResult r{entries, {}};
         r.skipped.assign(blocked.begin(), blocked.end());
-        r.skipped.insert(r.skipped.end(), hung.begin(), hung.end());
+        r.hung.assign(hung.begin(), hung.end());
         return r;
     };
     save();  // also forgets plug-ins that were removed

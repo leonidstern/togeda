@@ -138,6 +138,7 @@ bool Updater::check() {
         }
     }
     log("version " + u.version + " ready");
+    version_ = u.version;  // before ready_, which publishes it
     ready_ = true;
     return true;
 }
