@@ -72,6 +72,19 @@ without being able to edit.
 
 ![Comments](images/comments.png)
 
+### On a phone
+
+On a phone (a window under 700 pixels wide) the project opens with a lighter
+bar: Play, the position, **Comments**, **Version History** and **More**
+(Share, Export and Import). The timeline shows the track names, and Comments and
+Version History open over it at full width; **✕** closes them. People who
+can listen or comment see positions as minutes and seconds instead of bars;
+click the position to switch. Reviewers outside the project get a review
+link, which has its own phone layout (see [What a reviewer
+sees](#what-a-reviewer-sees)).
+
+![Comments on a phone](images/phone-comments.png)
+
 ### Voice notes
 
 Sometimes it's quicker to hum the line or say "more like this". **Record**
@@ -112,9 +125,13 @@ The panel's **⋯** menu exports the comments the panel shows:
 - **Markers for Pro Tools, Cubase or Logic (.mid)**: a MIDI file with one
   marker per comment, at the song's tempo, starting at bar 1. Import it in
   your DAW at the start of the song, and the markers land on its marker
-  track (in Pro Tools, as memory locations).
+  track (in Pro Tools, as memory locations). With a picture, the file also
+  carries the song's start timecode (an SMPTE offset, such as 00:59:58:00):
+  Logic and Cubase place it there, and in Pro Tools you import it with
+  **Spot** at that timecode, which the message after the export shows.
 - **Spreadsheet (.csv)**: every comment with its bars, time, track, author,
-  voice note length, replies and likes.
+  voice note length, replies and likes. With a picture it has the start and
+  end timecode of each comment too.
 
 Open comments are also listed in **Session info.txt** in every stems export.
 
@@ -208,8 +225,10 @@ other's comments; reviewers of one version don't see comments on another.
 
 **Option+H** opens Version History. A version is saved two minutes after
 people stop editing, with who edited and when. **Save Version…** saves a
-named version now. **Preview** opens an older version read-only, and
-**Restore This Version** brings it back for everyone.
+named version now. **Preview** opens an older version read-only, at the
+spot that was playing, so you can compare two versions at the same moment;
+**Back to Current** returns there too. **Restore This Version** brings it
+back for everyone.
 
 Named versions are kept for as long as the project exists. Automatic
 versions from the last 30 days are all kept; before that, the last one of

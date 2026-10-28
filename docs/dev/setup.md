@@ -136,6 +136,21 @@ cd web && node scripts/update-e2e.mjs http://localhost:4173/
 # (a stretched clip rendered by media.wasm, a second browser, one undo)
 cd web && node scripts/dawproject-test.mjs
 RELAY_BIN=services/target/debug/relay node web/scripts/dawproject-e2e.mjs http://localhost:4173/
+
+# AAF import and export: the reader and the import on built files (aaf-fixtures.mjs),
+# the writer read back and a project out and back in, then
+# end to end under a picture (timecode, crossfade, stereo join, a second
+# browser, one undo, Export > AAF read back; relay on :8105). Optional screenshot
+# folder (aaf-import.png, aaf-export.png).
+# aaf-dump.mjs prints a real file's objects when one doesn't come in right.
+cd web && node scripts/aaf-test.mjs
+RELAY_BIN=services/target/debug/relay node web/scripts/aaf-e2e.mjs http://localhost:4173/
+# BWF time stamps (bwf.ts): the bext chunk read and written, then end to end
+# (Start Timecode, stamped drops, Spot to Original Time Stamp, the 1-hour rule,
+# a stamped mix export; relay on :8106). Optional screenshot folder
+# (project-settings.png).
+cd web && node scripts/bwf-test.mjs
+RELAY_BIN=services/target/debug/relay node web/scripts/bwf-e2e.mjs http://localhost:4173/
 ```
 
 ## Pages

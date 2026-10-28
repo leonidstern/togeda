@@ -86,6 +86,8 @@ export type LocalState = {
   autoShown: Map<string, AutoTarget[]>;      // lanes shown per track ("master" for Main); default Volume
   autoMode: Map<string, AutoMode>;           // my Touch or Latch per track (Pro Tools' modes); Read when unset
   autoSel: { node: string; target: AutoTarget; s: number; e: number; ids: string[] } | null; // time selection and points in one lane
+  /** Project Settings is open (ui/ProjectSettings.tsx). */
+  settings: boolean;
   inlineEdit: { key: string; x: number; y: number; w: number; h: number; value: string; commit: (v: string) => void } | null; // a name typed on the timeline
 };
 
@@ -213,6 +215,8 @@ export type Ctx = {
     warpMode(clip: string, mode: WarpMode): void; segBpm(clip: string, bpm: number): void;
     warpSet(clip: string, patch: Partial<Pick<Warp, "transpose" | "formants">>): void;
     toggleSidebar(): void; toggleFx(): void; exportDialog(): void;
+    /** Project Settings: the song's start timecode (time stamps). */
+    projectSettings(open: boolean): void;
     /** Can review in the Share window: a new version for these people, or more people on one sent (../../ShareDialog.tsx). */
     sendReview: ReviewSender["send"];
         /** Arrangement or Session View (Cmd+=). */

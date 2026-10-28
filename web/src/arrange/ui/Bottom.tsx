@@ -56,7 +56,7 @@ export function Bottom() {
   };
   if (st.detailHidden) return null;
   return (
-    <section id="bottom" className="detail flex-none flex flex-col border-t border-line relative bg-side" style={{ height }}>
+    <section id="bottom" className="detail flex-none flex flex-col border-t border-line relative bg-side max-[699px]:hidden" style={{ height }}>
       {/* The resize grip, always visible (U4): a short bar on the top edge. */}
       <div aria-hidden="true" className="absolute inset-x-0 -top-1 h-2 cursor-ns-resize z-10 grid place-items-center group" onPointerDown={grip}>
         <span className="w-8 h-[3px] rounded-1 bg-text3/60 group-hover:bg-text2" />

@@ -89,7 +89,8 @@ follow, add one line here in the same PR.
 - Toolbar (2026-10-28): transport, loop and displays centered; name, Snap,
   Nudge left; frame rate, people and one icon strip (Comments, History,
   Share, Export, Import) right. Audio, MIDI Map and the view switch are info
-  bar icons. Track headers are tinted with the track color.
+  bar icons. Track headers keep a colored line on the left; Leo rejected
+  tinting the whole header (2026-10-28).
 - Zoom speed 1.28x per wheel notch, 1.5x for keys: don't slow it.
 - Main's row (and its automation lanes) stays at the bottom of Arrangement
   View when the tracks don't all fit; with few tracks it sits under the last
@@ -129,6 +130,11 @@ follow, add one line here in the same PR.
   Copy is uploaded only when the owner chooses it from the track menu (never
   prompted right after Add Video). Review links: reviewers only comment, no
   approvals.
+- BWF time stamps (Leo 2026-10-28): the song's Start Timecode lives in
+  Project Settings (the picture sets it when there is one). Stamped WAVs land
+  at their time (ENG-55 1-hour rule), Spot to Original Time Stamp on clips,
+  and every WAV Togeda writes (exports, Commit, Render, Consolidate, Save to
+  Computer) carries bext. Video sound has none.
 - AAF: import first (own reader, pyaaf2 as reference), then export for Pro
   Tools, then linked media. No OMF.
 - Plug-ins: Togeda Bridge only *runs* plug-ins (AU via Apple APIs, VST3 on
