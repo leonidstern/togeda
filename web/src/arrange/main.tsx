@@ -2547,6 +2547,10 @@ const ARRANGE_ONLY = new Set(["cut", "copy", "paste", "duplicate", "split", "hea
   "nudge-left", "nudge-right", "clip-prev", "clip-next", "nudge-frame-left", "nudge-frame-right", "spot", "hit-next", "hit-prev", "hit-extend", "hit-extend-back", "track-up", "track-down", "taller", "shorter", "fold",
   "zoom-in", "zoom-out", "zoom-sel", "zoom-back", "zoom-toggle", "fit", "fit-tracks", "grid-narrow", "grid-wide", "snap"]);
 const FOCUSABLE = "button, a, input, [tabindex], [role=button], [role=slider]";
+// Browser keys that leave the project or cover it (Back and Forward, bookmark,
+// Downloads, Find, History, Clear Data): taken in both views whatever the key
+// set binds, so a key set without them can't send you out (test 2026-10-28 A5).
+const BROWSER_KEYS = ["Alt+ArrowLeft", "Alt+ArrowRight", "Mod+[", "Mod+]", "Mod+D", "Mod+J", "Mod+F", "Mod+I", "Mod+Y", "Mod+H", "Mod+Shift+Backspace", "Mod+Shift+Delete"];
 addEventListener("keydown", (ev) => {
   const t = ev.target as HTMLElement;
   if (keysTaken(t, ev) || (ev.key === "Enter" && t.closest("button, a, [role=button]"))) return;
@@ -2557,7 +2561,10 @@ addEventListener("keydown", (ev) => {
     && sessionKey(ev, ctx.session, st, model.tracks().map((x) => x.id))) { ev.preventDefault(); return; }
   const c = commands.find((x) => (x.id !== "play" || ev.code !== "Space") && x.keys.some((k) => matches(ev, k)));
   const plain = !ev.metaKey && !ev.ctrlKey && !ev.altKey;
-  if (!c) { if (plain && (ev.code === "Quote" || ev.code === "Slash")) ev.preventDefault(); return; } // Firefox's Quick Find
+  if (!c) {
+    if ((plain && (ev.code === "Quote" || ev.code === "Slash")) || BROWSER_KEYS.some((k) => matches(ev, k))) ev.preventDefault(); // Firefox's Quick Find
+    return;
+  }
   lastKey = ev.code;
   // Tab goes to the next hit from anywhere but a control someone tabbed to: there it moves the focus on.
   const tab = ev.code === "Tab";

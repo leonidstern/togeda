@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Button, ToggleButton } from "react-aria-components";
 import { useSignal } from "../../ui/store";
-import { cx, Push, Select } from "../../ui/kit";
+import { cx, lbl, Select } from "../../ui/kit";
 import { Icon } from "../../ui/Icon";
 import type { Row } from "../canvas";
 import { dragEnded, dragStarted } from "../drags";
@@ -35,14 +35,17 @@ export function Headers() {
   if (app.st.view === "session" && shown.current) return shown.current;
   return shown.current = (
     <div id="headers" className="w-[260px] flex-none flex flex-col border-r border-line">
-      <div id="headers-top" className="h-ruler flex-none flex items-center gap-2 px-2.5 bg-head border-b border-line">
-        <Push small id="add-track" onPress={act.addTrack}>+ Add Track</Push>
-        <ToggleButton id="automation" isSelected={app.st.autoShow} onChange={act.toggleAuto}
-          data-info={app.st.autoShow ? "Automation lanes are shown under the tracks (A hides them)" : "Show automation lanes under the tracks (A)"}
-          className="h-[22px] px-2 rounded-[1px] border-0 bg-seg text-text text-[11px] font-medium data-selected:bg-accent data-selected:text-white">Automation</ToggleButton>
-        {app.session.overriding() ? <BackToArrangement className="ml-auto !px-1.5 !text-[11px]" />
-          : !model.video() && app.canEdit() ? <Push small id="add-video" onPress={() => void app.picture.edit.add()}>Add Video…</Push>
-          : <span id="track-count" className="text-text3 text-[11px]">{tracks.length} track{tracks.length === 1 ? "" : "s"}</span>}
+      {/* Back to Arrangement gets a line of its own under the buttons, so all of them show in full. */}
+      <div id="headers-top" className="h-ruler flex-none flex flex-col justify-center gap-1 px-2.5 bg-head border-b border-line">
+        <div className="flex items-center gap-1">
+          <Button id="add-track" className={topButton} onPress={act.addTrack}>{lbl("+ Add Track")}</Button>
+          <ToggleButton id="automation" isSelected={app.st.autoShow} onChange={act.toggleAuto}
+            data-info={app.st.autoShow ? "Automation lanes are shown under the tracks (A hides them)" : "Show automation lanes under the tracks (A)"}
+            className={topButton}>{lbl("Automation")}</ToggleButton>
+          {!model.video() && app.canEdit() ? <Button id="add-video" className={topButton} onPress={() => void app.picture.edit.add()}>{lbl("Add Video…")}</Button>
+            : <span id="track-count" className="lbl ml-1 text-text3 text-[11px] whitespace-nowrap">{tracks.length} track{tracks.length === 1 ? "" : "s"}</span>}
+        </div>
+        {app.session.overriding() && <BackToArrangement className="!px-1.5 !text-[11px] !font-normal" />}
       </div>
       <div id="header-viewport" className="flex-1 overflow-hidden relative">
         <div id="header-rows" ref={rowsEl} className="absolute inset-x-0 top-0" style={{ height: last ? last.y + last.h : 0 }}>
@@ -59,6 +62,10 @@ export function Headers() {
     </div>
   );
 }
+
+// The buttons above the headers: one height, fill and type, square as in Live, sized so all three show in full (Leo 2026-10-28).
+const topButton = "h-ctl-sm flex-none px-1.5 inline-flex items-center rounded-[2px] border-0 bg-ctl text-text text-[11px] whitespace-nowrap "
+  + "hover:bg-sel data-selected:bg-accent data-selected:text-white";
 
 const th = "th absolute inset-x-0 flex border-b overflow-hidden";
 const strip = "strip w-1 my-[5px] ml-1 rounded-sm flex-none";

@@ -10,6 +10,8 @@ marker on every bar so a live performance stays on the grid.
 - **Loops** up to 30 seconds come in warped. Togeda guesses their tempo from
   the file name, the file's own tempo tag or the loop's length. It prefers
   tempos near 120, so a beat that could be 60 or 120 BPM comes in at 120.
+  Steady sounds without hits (a tone, noise, a held pad) have no tempo to
+  find, so they come in at their own speed.
 - **Longer files** (whole songs, stems) come in at their own speed, and Clip
   View says so. Press **Warp** on one, or choose **Auto-Warp** in Clip View
   (or right-click its waveform). Togeda finds the tempo and the bars, puts a

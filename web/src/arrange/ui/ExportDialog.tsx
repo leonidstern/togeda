@@ -82,6 +82,11 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
   const [progress, setProgress] = useState(0);
   const result = useRef<Result | null>(null);
   const saved = useRef<{ name: string; mix: Blob | null } | null>(null);
+  // The files stay while this window is open: "Add Mix to Project Audio"
+  // reads the mix from them (test 2026-10-28: removed after a minute, the add
+  // failed). Closing it lets them go, once the download has had time.
+  const held = useRef<number | null>(null);
+  useEffect(() => () => { if (held.current !== null) releaseExport(held.current); }, []);
   const abort = useRef<AbortController | null>(null);
 
   // Reload (the update bar) asks first while this renders.
@@ -127,7 +132,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     const out = pack(ctx, o, r, miss);
     download(out.name, out.blob);
     if (o.kind === "mix" && r.m4a) download(m4aName(ctx, o), r.m4a.data);
-    releaseExport(out.blob.size);
+    held.current = out.blob.size;
     const l = r.loudness;
     const mix = r.files.find((f) => f.key === "mix")?.data ?? null;
     const mixName = exportFileName(ctx, { ...o, kind: "mix" });
