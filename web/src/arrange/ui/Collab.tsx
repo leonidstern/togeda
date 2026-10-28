@@ -89,7 +89,7 @@ function NewComment({ c, spots }: { c: Collab; spots: Spot[] }) {
     <div id="new-comment" className="flex-none border-t border-line px-2.5 py-2 flex flex-col gap-1.5">
       <Select label="Where" data-where="" value={c.newSpot} onChange={(v) => { if (v === "timeline") c.pickOnTimeline(); else c.pickSpot(v as Spot["id"]); }}
         options={[...spots.map((s) => ({ id: s.id, label: s.label })), { id: "timeline", label: "Pick a Spot on the Timeline… (C)" }]} />
-      <MentionBox c={c} className={cx(textarea, "min-h-[4.5em]")} id="new-comment-body" rows={3} placeholder="Your comment… Type @ to name someone." autoFocus
+      <MentionBox c={c} above className={cx(textarea, "min-h-[4.5em]")} id="new-comment-body" rows={3} placeholder="Your comment… Type @ to name someone." autoFocus
         value={body} onChange={setBody} onSend={post} onCancel={() => c.closeNewComment()} />
       <div className="flex gap-1.5 justify-end">
         <Push small data-cancel-new onPress={() => c.closeNewComment()}>Cancel</Push>
@@ -190,9 +190,11 @@ const sendKeys = (fn: () => void, cancel: () => void) => (e: React.KeyboardEvent
 };
 
 /** A comment box that lists the project's people after @ (arrows and Enter or Tab pick one; Esc closes the list). */
-function MentionBox({ c, value, onChange, onSend, onCancel, className, ...ta }: {
+function MentionBox({ c, value, onChange, onSend, onCancel, className, above, ...ta }: {
   c: Collab; value: string; onChange: (v: string) => void; onSend: () => void; onCancel: () => void; className: string;
   id: string; rows: number; placeholder?: string; autoFocus?: boolean;
+  /** The @ list opens above the field (the New Comment box sits at the panel's foot). */
+  above?: boolean;
 }) {
   const ref = useRef<HTMLTextAreaElement>(null);
   const [q, setQ] = useState<{ start: number; text: string } | null>(null);
@@ -236,7 +238,7 @@ function MentionBox({ c, value, onChange, onSend, onCancel, className, ...ta }: 
           sendKeys(onSend, onCancel)(e);
         }} />
       {people.length > 0 && (
-        <div role="listbox" aria-label="People" id="mention-list" className={cx(menuPop, "absolute left-0 top-full mt-1 z-20 min-w-[200px]")}>
+        <div role="listbox" aria-label="People" id="mention-list" className={cx(menuPop, "absolute left-0 z-20 min-w-[200px]", above ? "bottom-full mb-1" : "top-full mt-1")}>
           {people.map((p, i) => (
             <div key={p.id} role="option" aria-selected={i === sel} data-mention={p.name}
               className={cx(menuItem, i === sel && "bg-accent text-white")} onMouseDown={(e) => { e.preventDefault(); pick(p.name); }}>
@@ -285,17 +287,24 @@ function ThreadCard({ c, t, n }: { c: Collab; t: Thread; n: number }) {
         {c.mentionsMe(t) && <span className={cx(tag, "mention-tag bg-ctl text-text")}>Mentions You</span>}
         <span className="flex-1" />
         {open && <Button className={linkBtn} data-copy-link={t.id} onPress={() => void c.copyLink(t.id)}>Copy Link</Button>}
-        {canResolve ? <Button className={linkBtn} data-resolve={t.id} onPress={() => c.resolve(t.id)}>{t.resolved ? "Reopen" : "Resolve"}</Button>
-          : t.resolved && <small>Resolved</small>}
+        {!canResolve && t.resolved && <small>Resolved</small>}
       </div>
       <Message c={c} t={t} m={t} kind="c" open={open} />
-      {open ? t.replies.map((r) => <Message key={r.id} c={c} t={t} m={r} kind="r" open />)
-        : t.replies.length > 0 && <div className="more text-[11px] text-accent pl-7">{t.replies.length} repl{t.replies.length === 1 ? "y" : "ies"}{fresh.some((m) => m !== t) ? ", new" : ""}</div>}
-      {open && c.canComment() && (
-        <div className="reply flex gap-1.5 items-end">
-          <MentionBox c={c} className={textarea} id="reply-body" rows={1} placeholder="Reply…" value={reply} onChange={setReply}
-            onSend={send} onCancel={() => { setReply(""); (document.activeElement as HTMLElement | null)?.blur(); }} />
-          <Push small primary data-reply={t.id} onPress={send}>Reply</Push>
+      {open && t.replies.map((r) => <Message key={r.id} c={c} t={t} m={r} kind="r" open />)}
+      {/* Resolve sits at the foot of the card (Leo 2026-10-28); open, beside Reply under the reply field. */}
+      {open ? (c.canComment() || canResolve) && <>
+        {c.canComment() && <MentionBox c={c} className={textarea} id="reply-body" rows={1} placeholder="Reply…" value={reply} onChange={setReply}
+          onSend={send} onCancel={() => { setReply(""); (document.activeElement as HTMLElement | null)?.blur(); }} />}
+        <div className="acts flex items-center gap-1.5">
+          {canResolve && <Push small data-resolve={t.id} onPress={() => c.resolve(t.id)}>{t.resolved ? "Reopen" : "Resolve"}</Push>}
+          <span className="flex-1" />
+          {c.canComment() && <Push small primary data-reply={t.id} isDisabled={!reply.trim()} onPress={send}>Reply</Push>}
+        </div>
+      </> : (t.replies.length > 0 || canResolve) && (
+        <div className="foot flex items-center gap-1.5 pl-7">
+          {t.replies.length > 0 && <span className="more text-[11px] text-accent">{t.replies.length} repl{t.replies.length === 1 ? "y" : "ies"}{fresh.some((m) => m !== t) ? ", new" : ""}</span>}
+          <span className="flex-1" />
+          {canResolve && <Button className={linkBtn} data-resolve={t.id} onPress={() => c.resolve(t.id)}>{t.resolved ? "Reopen" : "Resolve"}</Button>}
         </div>
       )}
     </div>

@@ -5,14 +5,17 @@
 // Usage: node web/scripts/guide-shots.mjs http://localhost:4173/ [out dir] (API on :8081)
 
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 
 const APP = process.argv[2] ?? "http://localhost:4173/";
 const OUT = process.argv[3] ?? fileURLToPath(new URL("../../docs/guide/images/", import.meta.url));
 const API = process.env.API_URL ?? "http://localhost:8081";
+// The page's protocol (src/protocol.ts): an older X-Daw gets 426 from the api.
+const PROTOCOL = (await readFile(new URL("../src/protocol.ts", import.meta.url), "utf8")).match(/PROTOCOL = (\d+)/)[1];
 const api = (user, path, method = "GET", body) => fetch(`${API}${path}`, {
-  method, headers: { "X-Dev-User": user, "X-Daw": "1", "Content-Type": "application/json" }, body: body && JSON.stringify(body),
+  method, headers: { "X-Dev-User": user, "X-Daw": PROTOCOL, "Content-Type": "application/json" }, body: body && JSON.stringify(body),
 });
 const project = randomUUID();
 const browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required"] });
