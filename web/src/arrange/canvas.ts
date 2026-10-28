@@ -90,6 +90,8 @@ export type Scene = {
   ghosts: { row: number; s: number; e: number; color: string }[];
   accent: string;
   dropRow: number | null;
+  /** Moving a track: the y of the 1 px line where it will go, across the lanes as in the headers. */
+  trackDrop?: number | null;
   /** The selected track's row key: its lane is lit too, so S, M, U and Alt+Shift+D's target shows (I2). */
   selectedRow?: string | null;
   /** While moving or trimming (C3): a line at the edge that snaps and a tag with where it is. */
@@ -358,11 +360,11 @@ export class ArrangeCanvas {
       const r = scene.rows[g.row] ?? (g.row === scene.rows.length ? { y: below, h: 64 } : null);
       if (!r) continue;
       p.setStyle(ck.PaintStyle.Stroke);
-      p.setStrokeWidth(2);
+      p.setStrokeWidth(1);
       p.setColor(hex(ck, g.color));
       const dash = ck.PathEffect.MakeDash([6, 4]);
       p.setPathEffect(dash);
-      c.drawRRect(ck.RRectXY(ck.LTRBRect(this.x(view, g.s), r.y + 3, this.x(view, g.e), r.y + r.h - 3), 2, 2), p);
+      c.drawRRect(ck.RRectXY(ck.LTRBRect(this.x(view, g.s) + 0.5, r.y + 3.5, this.x(view, g.e) - 0.5, r.y + r.h - 3.5), 2, 2), p);
       p.setPathEffect(null);
       dash.delete();
     }
@@ -382,10 +384,16 @@ export class ArrangeCanvas {
       p.setColor(hex(ck, C.text));
       this.text(c, "Recording", Math.max(x0, 0) + 6, rcr.y + 14, x1 - Math.max(x0, 0) - 12, this.smallFont);
     }
+    // Drop marks are the app's blue, 1 px, as in the panels (Leo 2026-10-28).
+    if (scene.trackDrop != null) {
+      p.setStyle(ck.PaintStyle.Fill);
+      p.setColor(hex(ck, C.accent));
+      c.drawRect(ck.XYWHRect(0, scene.trackDrop - 1, w, 1), p);
+    }
     const g = scene.guide, gr = g && scene.rows[g.row];
     if (g && gr) {
       const x = Math.round(this.x(view, g.tick)) + 0.5;
-      p.setColor(hex(ck, scene.accent, 0.9));
+      p.setColor(hex(ck, C.accent));
       c.drawRect(ck.XYWHRect(x - 0.5, visibleTop, 1, visibleBottom - visibleTop), p);
       const tw = this.width(g.text, this.smallFont) + 12;
       const tx = Math.max(2, Math.min(w - tw - 2, x + 4)), ty = Math.max(visibleTop + 2, gr.y - 16);

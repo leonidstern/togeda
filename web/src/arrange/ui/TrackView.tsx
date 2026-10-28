@@ -373,7 +373,8 @@ export function Chain({ t }: { t: Track }) {
     const places = [...el.querySelectorAll<HTMLElement>("[data-fx-at]")].map((s) => ({ r: s.getBoundingClientRect(), at: Number(s.dataset.fxAt) }));
     const found = places.findIndex((p) => x < p.r.left + p.r.width / 2);
     const i = found < 0 ? t.fx.length : places[found].at;
-    const edge = found < 0 ? places.at(-1)?.r.right ?? b.left + 8 : places[found].r.left;
+    // On the 1 px line between cards (or the chain's edge), so the drop line covers it.
+    const edge = found < 0 ? places.at(-1)?.r.right ?? b.left + 8 : places[found].r.left - 1;
     return { i, x: edge - b.left + el.scrollLeft };
   };
   return (
@@ -405,7 +406,7 @@ export function Chain({ t }: { t: Track }) {
             : <Card key={u.slots[0].key} t={t} s={u.slots[0]} />)}
         </div>
       )}
-      {at && <div className="absolute top-2 bottom-2 w-0.5 -ml-px rounded-[1px] bg-accent pointer-events-none z-10" style={{ left: at.x }} />}
+      {at && <div className="absolute top-2 bottom-2 w-px bg-accent pointer-events-none z-10" style={{ left: at.x }} />}
       <AddSlot t={t} disabled={!canEdit()} ready={bridge.state === "ready"} />
     </div>
   );

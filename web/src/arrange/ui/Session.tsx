@@ -274,7 +274,8 @@ const SlotCell = memo(function SlotCell(props: SlotProps) {
       aria-label={clip ? `${clip.name}, ${c.name}` : `Empty slot, ${c.name}`}
       className={cx("group/slot relative flex-none rounded-[1px] overflow-hidden select-none", clip ? "lclip hover:brightness-110" : "bg-lane shadow-[inset_0_0_0_1px_var(--color-head)] hover:bg-head/60")}
       style={{ width: COL, height: SLOT_H, ...(clip ? { background: `color-mix(in srgb, ${c.color} 85%, var(--color-lane))` } : {}),
-        ...(selected || focused || over ? { outline: `1.5px solid ${over ? "#fff" : mine}`, outlineOffset: -1.5 } : who ? { outline: `1.5px solid ${who.color}`, outlineOffset: -1.5 } : {}) }}
+        // A drop shows as every drop mark does: 1 px of the app's blue (Leo 2026-10-28).
+        ...(over ? { outline: "1px solid var(--color-accent)", outlineOffset: -1 } : selected || focused ? { outline: `1.5px solid ${mine}`, outlineOffset: -1.5 } : who ? { outline: `1.5px solid ${who.color}`, outlineOffset: -1.5 } : {}) }}
       onPointerDown={(ev) => {
         if (ev.button !== 0) return;
         const add = ev.shiftKey || ev.metaKey || ev.ctrlKey;
@@ -459,7 +460,7 @@ function FillCell({ c }: { c: Col }) {
   return (
     <div data-fill={c.id} aria-hidden="true" className="flex-none"
       style={{ width: COL, background: FILL_SLOTS,
-        ...(over ? { outline: "1.5px solid #fff", outlineOffset: -1.5 } : {}) }}
+        ...(over ? { outline: "1px solid var(--color-accent)", outlineOffset: -1 } : {}) }}
       onPointerDown={(ev) => { if (ev.button === 0) session.select([], null); }}
       onDragOver={(ev) => { if (!accepts(ev.dataTransfer)) return; ev.preventDefault(); ev.dataTransfer.dropEffect = ev.altKey || !ev.dataTransfer.types.includes(CLIP_DRAG) ? "copy" : "move"; setOver(true); }}
       onDragLeave={() => setOver(false)}

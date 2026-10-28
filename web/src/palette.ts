@@ -18,6 +18,7 @@ export const C = {
   lane: v("cv-lane", "#18181a"),
   main: v("cv-main", "#161617"),
   drop: v("cv-drop", "#24324a"),
+  accent: v("accent", "#0a84ff"),
   selected: v("cv-selected", "#232326"),
   bar: v("cv-bar", "#2c2c2e"),
   beat: v("cv-beat", "#222224"),

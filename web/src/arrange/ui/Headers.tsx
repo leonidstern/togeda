@@ -30,7 +30,8 @@ export function Headers() {
   const last = rows.at(-1);
   const [drop, setDrop] = useState<{ id: string; y: number } | null>(null);
   const rowsEl = useRef<HTMLDivElement>(null);
-  const grab = useTrackDrag(app, rows, tracks, rowsEl, setDrop);
+  // The timeline draws the same line across the lanes (canvas.ts trackDrop).
+  const grab = useTrackDrag(app, rows, tracks, rowsEl, (d) => { setDrop(d); app.st.trackDrop = d?.y ?? null; app.act.invalidate(); });
   // Hidden behind the Session View: keep what was drawn, so launches there don't redraw 32 rows (test rerun P1).
   const shown = useRef<React.ReactElement | null>(null);
   if (app.st.view === "session" && shown.current) return shown.current;
@@ -63,7 +64,7 @@ export function Headers() {
             : REVIEW ? <ReviewMixRow key={r.key} r={r} t={byId.get(r.trackId)!} />
             : r.kind === "lane" ? <LaneRow key={r.key} r={r} t={byId.get(r.trackId)!} />
             : <TrackRow key={r.key} r={r} t={byId.get(r.trackId)!} grab={grab} dragging={drop?.id === r.trackId} />)}
-          {drop && <div id="track-drop" className="absolute inset-x-0 h-0.5 -mt-px bg-accent z-10 pointer-events-none" style={{ top: drop.y }} />}
+          {drop && <div id="track-drop" className="absolute inset-x-0 h-px -mt-px bg-accent z-10 pointer-events-none" style={{ top: drop.y }} />}
         </div>
       </div>
     </div>
@@ -298,7 +299,7 @@ function TrackRow({ r, t, grab, dragging }: { r: Row; t: Track; grab: Grab; drag
   ];
   return (
     <div className={cx(th, "border-line select-none", t.mute && "muted", dragging && "opacity-50", st.selectedTrack === t.id ? "selected bg-th-selected" : "bg-head hover:bg-[color-mix(in_srgb,var(--color-head),white_3%)]",
-      over && "shadow-[inset_0_0_0_2px_var(--color-accent)]")}
+      over && "shadow-[inset_0_0_0_1px_var(--color-accent)]")}
       data-track={t.id} style={{ top: r.y, height: r.h }}
       onClick={(e) => { if (!(e.target as HTMLElement).closest("button, input, [role=slider], [data-height-grip], [data-insert]")) act.selectTrack(t.id); }}
       onPointerDown={(e) => { if (!(e.target as HTMLElement).closest("[data-insert]")) grab.down(e, t); }}

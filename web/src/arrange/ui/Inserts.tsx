@@ -104,7 +104,10 @@ export function Inserts({ t, sel, lines, tail = [] }: { t: Track; sel: string; l
             onDoubleClick={() => { if (!rack && ready && status === "ok") bridge.openEditor(t.id, s.key); }}
             onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); act.insertMenu(sel, t.id, unit, e.clientX, e.clientY); }}
             className={cx(line, "insert cursor-default", word ? "warn bg-[color-mix(in_srgb,var(--color-yellow)_22%,var(--color-lane))]" : "bg-lane",
-              picked && "picked shadow-[inset_0_0_0_1px_var(--color-text)]", n === at && "shadow-[inset_0_2px_0_var(--color-accent)]")}>
+              picked && "picked shadow-[inset_0_0_0_1px_var(--color-text)]",
+              // Where a dragged insert goes: a 1 px line in the gap above it, or under the last one.
+              n === at && "relative before:absolute before:inset-x-0 before:-top-[1.5px] before:h-px before:bg-accent before:pointer-events-none",
+              n === shown.length - 1 && at === shown.length && "relative after:absolute after:inset-x-0 after:-bottom-[1.5px] after:h-px after:bg-accent after:pointer-events-none")}>
             <Button data-insert-bypass={unit} aria-label={off ? `Turn on ${name}` : `Turn off ${name}`} aria-pressed={!off} isDisabled={!edit}
               onPress={() => rack ? model.setRack(t.id, rack.id, { bypass: !off }) : model.setFxBypass(t.id, s.key, !off)}
               className="size-3.5 grid place-items-center flex-none border-0 p-0 bg-transparent outline-none data-focus-visible:outline-2 data-focus-visible:outline-accent/55">
@@ -118,7 +121,6 @@ export function Inserts({ t, sel, lines, tail = [] }: { t: Track; sel: string; l
           </div>
         );
       })}
-      {at !== null && at >= shown.length && <div className="h-0.5 -mt-0.5 bg-accent pointer-events-none" />}
       {more > 0 && (
         <Button data-insert-more={t.id} onPress={() => act.openFx(sel)}
           className={cx(line, "border-0 bg-transparent text-text2 text-[10px] pl-[18px] outline-none data-hovered:text-text")}>
