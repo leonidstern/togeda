@@ -32,11 +32,23 @@ type Props = {
 const A0 = -135, SWEEP = 270, R = 11;
 const clamp = (v: number) => Math.max(0, Math.min(1, v));
 
-/** The lit part of the ring, from the knob's minimum to its value. */
-function arc(v: number): string {
+/**
+ * The one knob drawing (plug-in knobs here, the mixer's pan and send knobs in
+ * Session.tsx): a blue arc on the control grey and a short pointer. `zero` is
+ * where the arc starts, 0.5 for a pan knob.
+ */
+export function KnobFace({ v, zero = 0, size = 26, disabled }: { v: number; zero?: number; size?: number; disabled?: boolean }) {
+  const c = size / 2, r = (R * size) / 26;
   const rad = (d: number) => (d - 90) * (Math.PI / 180);
-  const p = (d: number) => `${(13 + R * Math.cos(rad(d))).toFixed(2)} ${(13 + R * Math.sin(rad(d))).toFixed(2)}`;
-  return `M ${p(A0)} A ${R} ${R} 0 ${v * SWEEP > 180 ? 1 : 0} 1 ${p(A0 + v * SWEEP)}`;
+  const p = (d: number) => `${(c + r * Math.cos(rad(d))).toFixed(2)} ${(c + r * Math.sin(rad(d))).toFixed(2)}`;
+  const arc = (a: number, b: number) => `M ${p(A0 + a * SWEEP)} A ${r} ${r} 0 ${(b - a) * SWEEP > 180 ? 1 : 0} 1 ${p(A0 + b * SWEEP)}`;
+  return (
+    <svg className="block" width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden="true">
+      <path d={arc(0, 1)} className="fill-none stroke-ctl [stroke-width:2]" />
+      {Math.abs(v - zero) > 0.004 && <path d={arc(Math.min(zero, v), Math.max(zero, v))} className={cx("fill-none [stroke-width:2]", disabled ? "stroke-sel" : "stroke-accent")} />}
+      <line x1={c} y1={c - (3 * size) / 26} x2={c} y2={c - (10 * size) / 26} transform={`rotate(${A0 + v * SWEEP} ${c} ${c})`} className="stroke-text [stroke-width:1.5] [stroke-linecap:round]" />
+    </svg>
+  );
 }
 
 export function Knob({ name, label, noLabel, value, text, steps, def, disabled, midi, onChange, onStart, onEnd }: Props) {
@@ -141,11 +153,7 @@ export function Knob({ name, label, noLabel, value, text, steps, def, disabled, 
           e.stopPropagation();
           nudge(to);
         }}>
-        <svg className="size-[26px] block" viewBox="0 0 26 26" aria-hidden="true">
-          <path d={arc(1)} className="fill-none stroke-ctl [stroke-width:2]" />
-          {v > 0.004 && <path d={arc(v)} className={cx("fill-none [stroke-width:2]", disabled ? "stroke-sel" : "stroke-accent")} />}
-          <line x1="13" y1="10" x2="13" y2="3" transform={`rotate(${A0 + v * SWEEP} 13 13)`} className="stroke-text [stroke-width:1.5] [stroke-linecap:round]" />
-        </svg>
+        <KnobFace v={v} disabled={disabled} />
       </span>
       <span className="text-xs leading-[13px] tabular-nums max-w-full text-center line-clamp-2 [overflow-wrap:anywhere]" data-info={text} aria-hidden="true">{text}</span>
     </span>

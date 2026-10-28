@@ -8,7 +8,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button, Form, ToggleButton } from "react-aria-components";
-import { cx, fieldClass, Push, Select, Sheet } from "../../ui/kit";
+import { cx, fieldClass, popPanel, Push, Select, Sheet } from "../../ui/kit";
 import { useSignal } from "../../ui/store";
 import type { Row } from "../canvas";
 import { keyLabel } from "../keys";
@@ -179,7 +179,7 @@ export function PictureWindow() {
     addEventListener("pointerup", up);
   };
   return (
-    <div id="picture-window" className="fixed z-30 bg-panel rounded-2 shadow-pop flex flex-col"
+    <div id="picture-window" className={cx("fixed z-30 flex flex-col", popPanel)}
       style={{ left: x, top: y, width: w }}>
       <div className="min-h-[26px] flex-none flex flex-wrap items-center gap-x-2 gap-y-1 px-2 py-[3px] text-xs cursor-grab active:cursor-grabbing" onPointerDown={(e) => drag(e, false)}>
         <span className="font-medium">Picture</span>

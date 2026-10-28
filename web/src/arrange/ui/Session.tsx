@@ -10,7 +10,7 @@
 import { cloneElement, memo, useEffect, useRef, useState } from "react";
 import { Button, Slider, SliderThumb, SliderTrack, ToggleButton } from "react-aria-components";
 import { useSignal } from "../../ui/store";
-import { cx, Push, Select, Seg, segItem, segOn } from "../../ui/kit";
+import { cx, Push, Select, Seg, segItemSm, segOn } from "../../ui/kit";
 import { Icon } from "../../ui/Icon";
 import { autoValueAt, MAX_RETURNS, returnLetter, sendKey, SEND_OFF_DB, type AutoTarget, type Track } from "../model";
 import { LAUNCH_Q, type SessionClip } from "../session";
@@ -22,6 +22,7 @@ import { ALT, keyOf } from "../keys";
 import { C, PEOPLE } from "../../palette";
 import { useFaderDrag, useFaderWheel } from "./Controls";
 import { useWheel } from "./wheel";
+import { KnobFace } from "./Knob";
 import { ScrubField } from "./ScrubField";
 import { TrackIO } from "./Routing";
 import { useApp, type Presence } from "./ctx";
@@ -49,7 +50,7 @@ export function ViewSwitch() {
   return (
     <Seg role="group" aria-label="View" className="flex-none !h-5 !p-px !rounded-2">
       {(["arrange", "session"] as const).map((v) => (
-        <Button key={v} id={`view-${v}`} aria-pressed={st.view === v} className={cx(segItem, "!h-ctl-xs px-2 text-xs rounded-2", st.view === v ? segOn : "text-text2")}
+        <Button key={v} id={`view-${v}`} aria-pressed={st.view === v} className={cx(segItemSm, "text-xs", st.view === v && segOn)}
           data-info={v === "arrange" ? `Arrangement: the song on a timeline (${key} switches).` : `Session: clips to launch in any order and the mixer (${key} switches).`}
           onPress={() => act.setView(v)}><span className="lbl">{v === "arrange" ? "Arrangement" : "Session"}</span></Button>
       ))}
@@ -121,7 +122,7 @@ export function SessionView() {
           <Row className="sticky top-0 z-20 bg-lane pt-1.5 pb-[3px]">
             {cols.map((c) => <ColumnHead key={c.id} c={c} selected={st.selectedTrack === c.id} />)}
             {addReturn && <Button data-act="add-return" isDisabled={!app.canEdit()} onPress={app.act.addReturn} aria-label="New return track"
-              className="h-[26px] flex-none rounded-1 border-0 bg-transparent text-text2 text-sm px-2 shadow-[inset_0_0_0_1px_var(--color-panel)] hover:bg-panel disabled:opacity-40"
+              className="h-[26px] flex-none rounded-1 border-0 bg-transparent text-text2 text-sm px-2 shadow-[inset_0_0_0_1px_var(--color-panel)] hover:bg-white/6 disabled:opacity-40"
               style={{ width: ADD_RETURN }}><span className="lbl">+ Return</span></Button>}
             <MainCell className="h-[26px] bg-panel flex items-center gap-2 pl-2.5 text-sm font-medium"
               onContextMenu={(ev) => { ev.preventDefault(); session.sceneMenu(null, ev.clientX, ev.clientY); }}>
@@ -140,7 +141,7 @@ export function SessionView() {
               {cols.map((c) => <Slot key={c.id} c={c} scene={null} />)}
               <MainCell className="flex">
                 <Button id="add-scene" isDisabled={!app.canEdit()} onPress={() => session.addScene()}
-                  className="flex-1 h-[40px] flex items-center rounded-1 border-0 bg-transparent text-text2 text-left px-2.5 shadow-[inset_0_0_0_1px_var(--color-panel)] hover:bg-panel disabled:opacity-40">
+                  className="flex-1 h-[40px] flex items-center rounded-1 border-0 bg-transparent text-text2 text-left px-2.5 shadow-[inset_0_0_0_1px_var(--color-panel)] hover:bg-white/6 disabled:opacity-40">
                   <span className="lbl">Add Scene</span>
                 </Button>
               </MainCell>
@@ -303,7 +304,7 @@ const SlotCell = memo(function SlotCell(props: SlotProps) {
       }}>
       {clip ? <ClipFace clip={clip} color={c.color} track={c.id} scene={scene!} renaming={renaming} wave={wave} />
         : scene && <Button aria-label={`Stop ${c.name}`} onPress={() => session.stopTrack(c.id)}
-          className="absolute inset-0 m-auto size-5 grid place-items-center border-0 rounded-1 bg-transparent hover:bg-panel">
+          className="absolute inset-0 m-auto size-5 grid place-items-center border-0 rounded-1 bg-transparent hover:bg-white/6">
           <i className="size-[7px] rounded-1 bg-seg" aria-hidden="true" />
         </Button>}
       {clip && <i data-progress className="absolute left-0 right-0 bottom-0 h-[2px] bg-[linear-gradient(to_right,#fff_var(--p,0%),transparent_var(--p,0%))] pointer-events-none" aria-hidden="true" />}
@@ -412,7 +413,7 @@ function SceneCell({ id, name, named }: { id: string; name: string; named: boole
         onDoubleClick={() => session.startRename(`scene:${id}`)}
         onContextMenu={(ev) => { ev.preventDefault(); session.sceneMenu(id, ev.clientX, ev.clientY); }}>
         <Button aria-label={`Launch scene ${name}`} onPress={() => session.launchScene(id)}
-          className="-ml-1.5 size-6 flex-none grid place-items-center border-0 rounded-1 bg-transparent p-0 text-text2 hover:bg-sel hover:text-text">
+          className="-ml-1.5 size-6 flex-none grid place-items-center border-0 rounded-1 bg-transparent p-0 text-text2 hover:bg-white/6 hover:text-text">
           <svg viewBox="0 0 8 8" className="size-2" aria-hidden="true"><path d="M1 0.5v7l6-3.5z" fill="currentColor" /></svg>
         </Button>
         {renaming ? <SceneRename name={named ? name : ""} /> : <span className={cx("text-sm whitespace-nowrap overflow-hidden", !named && "text-text2")}>{name}</span>}
@@ -730,16 +731,11 @@ function LiveFader({ id, db: held, name }: { id: string; db: number; name: strin
   );
 }
 
-const A0 = -135, SWEEP = 270;
 /** An arc knob as in Live: drag up or down (Shift for fine), double-click resets, arrows step. */
 function ArcKnob({ label, value, bipolar, size = 26, disabled, attrs, onChange, onReset }: {
   label: string; value: number; bipolar?: boolean; size?: number; disabled?: boolean; attrs?: Record<string, string>;
   onChange: (v: number, commit: boolean) => void; onReset: () => void;
 }) {
-  const r = (size * 11) / 26, c = size / 2;
-  const pt = (deg: number) => { const a = (deg - 90) * (Math.PI / 180); return `${(c + r * Math.cos(a)).toFixed(2)} ${(c + r * Math.sin(a)).toFixed(2)}`; };
-  const arc = (from: number, to: number) => `M ${pt(from)} A ${r} ${r} 0 ${Math.abs(to - from) > 180 ? 1 : 0} ${to > from ? 1 : 0} ${pt(to)}`;
-  const at = A0 + value * SWEEP, zero = bipolar ? 0 : A0;
   const wheel = useWheel<HTMLSpanElement>(value, (v, n, f) => Math.max(0, Math.min(1, v + n * (f ? 0.005 : 0.02))), onChange, disabled);
   return (
     <span ref={wheel} {...attrs} role="slider" tabIndex={0} aria-label={label} aria-valuemin={0} aria-valuemax={1} aria-valuenow={value} aria-disabled={disabled}
@@ -766,12 +762,8 @@ function ArcKnob({ label, value, bipolar, size = 26, disabled, attrs, onChange, 
         e.preventDefault(); e.stopPropagation();
         onChange(Math.max(0, Math.min(1, value + d * (e.shiftKey ? 0.01 : 0.05))), true);
       }}>
-      {/* Drawn as the plug-in knobs (Knob.tsx, Leo 2026-10-28: "use same knobs"): a blue arc on the control grey, a short pointer. */}
-      <svg viewBox={`0 0 ${size} ${size}`} width={size} height={size} aria-hidden="true">
-        <path d={arc(A0, A0 + SWEEP)} className="fill-none stroke-ctl [stroke-width:2]" />
-        {Math.abs(at - zero) > 0.5 && <path d={arc(Math.min(zero, at), Math.max(zero, at))} className={cx("fill-none [stroke-width:2]", disabled ? "stroke-sel" : "stroke-accent")} />}
-        <line x1={c} y1={c - (size * 3) / 26} x2={c} y2={c - (size * 10) / 26} transform={`rotate(${at} ${c} ${c})`} className="stroke-text [stroke-width:1.5] [stroke-linecap:round]" />
-      </svg>
+      {/* The plug-in knobs' drawing (Knob.tsx, Leo 2026-10-28: "use same knobs"). */}
+      <KnobFace v={value} zero={bipolar ? 0.5 : 0} size={size} disabled={disabled} />
     </span>
   );
 }

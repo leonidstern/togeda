@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState } from "react";
 import { AskHost } from "../../ui/ask";
 import { useSignal } from "../../ui/store";
-import { cx } from "../../ui/kit";
+import { cx, popPanel } from "../../ui/kit";
 import { Bottom } from "./Bottom";
 import { CollabBanner, CollabSheets, Pins, SidePanel } from "./Collab";
 import { ContextMenu } from "./ContextMenu";
@@ -113,7 +113,7 @@ function Export() {
 // A message that says something went wrong. It stays until closed (I3):
 // a 6 s toast is easy to miss, and the next message used to replace it.
 const isError = (t: string) => /^(Couldn't|Could not|Can't|Cannot|That did not work)/.test(t);
-const toastCls = "bg-panel text-text px-3.5 py-[9px] rounded-2 text-sm shadow-pop";
+const toastCls = cx("px-3.5 py-[9px] text-sm", popPanel);
 
 /** Shows the last message for 6 s; errors stay, newest last, until closed. */
 function Toast() {

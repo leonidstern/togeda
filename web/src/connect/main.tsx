@@ -64,7 +64,7 @@ function Connect({ me }: { me: Me }) {
           </Radio>
         ))}
       </RadioGroup>
-      <Push primary id="connect-go" className="!h-ctl-lg" isDisabled={busy || (pick === "new" && !name.trim())} onPress={async () => {
+      <Push large primary id="connect-go" isDisabled={busy || (pick === "new" && !name.trim())} onPress={async () => {
         setBusy(true);
         try {
           const project = pick === "new"
@@ -78,7 +78,7 @@ function Connect({ me }: { me: Me }) {
           setMsg(e instanceof ApiError && e.status === 401 ? "Your sign-in ran out. Sign out and sign in again." : "Couldn't connect the room. Check your connection and try again.");
         }
       }}>Connect</Push>
-      <Push id="connect-cancel" className="!h-ctl-lg" onPress={() => back({ error: "cancelled" })}>Cancel</Push>
+      <Push large id="connect-cancel" onPress={() => back({ error: "cancelled" })}>Cancel</Push>
       <p className="m-0 text-sm text-text3">
         Signed in as {me.name}. Not you? <button className="border-0 bg-transparent p-0 text-accent underline cursor-pointer" onClick={async () => { await signOut(); location.reload(); }}>Sign Out</button>
       </p>

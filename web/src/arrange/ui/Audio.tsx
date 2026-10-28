@@ -6,7 +6,7 @@
 import { useEffect, useState } from "react";
 import { Button, Dialog, DialogTrigger, Popover } from "react-aria-components";
 import { useSignal } from "../../ui/store";
-import { Checkbox, cx, Seg, segItem, segOn, Tip, toolClass } from "../../ui/kit";
+import { Checkbox, cx, popPanel, Seg, segItem, segOn, Tip, toolClass } from "../../ui/kit";
 import { Icon } from "../../ui/Icon";
 import { BACKOFF_EVENTS, BACKOFF_WINDOW_MS, ENGINE_RATE, HIGH_LATENCY_MS } from "../latency";
 import { useApp } from "./ctx";
@@ -22,7 +22,7 @@ export function AudioMenu({ caption = true }: { caption?: boolean }) {
         <Icon name="gauge" size={20} />{caption && <span className="lbl text-sm">Audio</span>}
       </Button></Tip>
       <Popover placement="bottom end" offset={6} containerPadding={8}
-        className="w-[300px] rounded-2 bg-panel text-text text-base leading-[1.35] outline-none shadow-pop">
+        className={cx("w-[300px] text-base leading-[1.35]", popPanel)}>
         <Dialog id="audio-menu" aria-label="Audio" className="outline-none p-3.5 flex flex-col gap-3"><AudioBody /></Dialog>
       </Popover>
     </DialogTrigger>

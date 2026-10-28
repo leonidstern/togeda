@@ -82,7 +82,7 @@ export function Toolbar() {
   if (REVIEW) return <ReviewBar collab={collab} />;
   return (
     <header ref={bar} id="toolbar" className="h-toolbar flex-none flex items-center gap-1.5 min-[1360px]:gap-2 px-2 min-[1360px]:px-3 bg-panel border-b border-line shadow-[inset_0_-1px_0_rgba(255,255,255,0.04)]">
-      <Tool id="sidebar-toggle" aria-label="Show or Hide Browser" className="!text-text2" onPress={act.toggleSidebar}>
+      <Tool dim id="sidebar-toggle" aria-label="Show or Hide Browser" onPress={act.toggleSidebar}>
         <Icon name="sidebar" size={20} />
       </Tool>
       <div className={cx("title flex flex-col max-w-80 shrink", "leading-[1.2]", n < FOLDS ? "min-w-[72px]" : "min-w-[60px]")}>
@@ -161,7 +161,7 @@ export function Toolbar() {
       </>}
       {!folded.has("export") && <Tip text={`Export (${keyOf(app.commands, "export")})`}><Push id="export" onPress={act.exportDialog}>Export…</Push></Tip>}
       {!folded.has("import") && <Tip text="Audio files, or a whole song from another DAW as a .dawproject file"><Push id="import" onPress={() => file.current?.click()}>Import…</Push></Tip>}
-      {more.length > 0 && <Tool id="toolbar-more" className="!text-text2" onPress={(e) => {
+      {more.length > 0 && <Tool dim id="toolbar-more" onPress={(e) => {
         const r = (e.target as HTMLElement).getBoundingClientRect();
         act.openMenu(r.right - 220, r.bottom + 6, more.map(({ id, ...t }) => ({ id: `more-${id}`, ...t })), e.pointerType === "keyboard");
       }}>More</Tool>}
@@ -255,5 +255,5 @@ const chipText = (collab: Collab) => (collab.reviewJob ? "sending" : "");
 
 function ReviewChip({ collab }: { collab: Collab }) {
   if (!collab.reviewJob) return null;
-  return <Tool id="review-chip" className="!text-sm !text-text2 tabular-nums" onPress={() => collab.openShare("review")}>Sending: {Math.round(collab.reviewJob.done * 100)}%</Tool>;
+  return <Tool dim id="review-chip" className="text-sm tabular-nums" onPress={() => collab.openShare("review")}>Sending: {Math.round(collab.reviewJob.done * 100)}%</Tool>;
 }

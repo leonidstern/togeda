@@ -138,7 +138,7 @@ function PanelHead({ c, title, fill, children }: { c: Collab; title: string; fil
       {/* With a fill, the title takes the Show pop-up's width below, so Find lines up with the person pop-up (Leo 2026-10-28). */}
       <h2 className={cx("m-0 text-base font-medium", fill ? "w-[86px] flex-none" : null)}>{title}</h2>{fill ?? <span className="flex-1" />}
       {children}
-      <Tool data-close aria-label="Close" className="close !text-text2 !min-w-6 !h-6" onPress={() => c.closePanel()}><Icon name="close" /></Tool>
+      <Tool dim small data-close aria-label="Close" className="close" onPress={() => c.closePanel()}><Icon name="close" /></Tool>
     </div>
   );
 }
@@ -165,7 +165,7 @@ function Comments({ c }: { c: Collab }) {
         </label>
         }>
         <MenuTrigger>
-          <Tool data-comments-more aria-label="More for comments" className="!text-text2 !min-w-6 !h-6"><Icon name="dots" /></Tool>
+          <Tool dim small data-comments-more aria-label="More for comments"><Icon name="dots" /></Tool>
           <Popover placement="bottom end" className={cx(menuPop, "w-[350px]")}>
             <Menu className="outline-none" disabledKeys={[...(unread ? [] : ["read"]), ...(list.length ? [] : ["midi", "csv"])]}
               onAction={(k) => { if (k === "read") c.markAllRead(); else c.exportComments(k === "csv" ? "csv" : "midi"); }}>
@@ -484,7 +484,7 @@ export function Pins() {
         })()}
       </div>
       {c.commentMode && (
-        <div id="comment-hint" className="absolute left-1/2 top-12 -translate-x-1/2 flex items-center gap-2.5 bg-[rgba(44,44,46,0.95)] text-text pl-3 pr-1.5 py-1.5 rounded-2 text-sm shadow-pop pointer-events-none whitespace-nowrap">
+        <div id="comment-hint" className="absolute left-1/2 top-12 -translate-x-1/2 flex items-center gap-2.5 bg-panel/95 text-text pl-3 pr-1.5 py-1.5 rounded-2 text-sm shadow-pop pointer-events-none whitespace-nowrap">
           <span>Click a clip or a spot on the timeline, or drag across a range. Esc cancels.</span>
           <Push small data-song-comment className="pointer-events-auto" onPress={() => c.startSongComment()}>Comment on Whole Song</Push>
         </div>

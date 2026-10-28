@@ -6,7 +6,7 @@
 
 import { useState, type ReactNode } from "react";
 import { Button, Dialog, DialogTrigger, Popover } from "react-aria-components";
-import { cx } from "../../ui/kit";
+import { cx, popPanel } from "../../ui/kit";
 import { DRAG } from "../browser";
 import { newId, type Track } from "../model";
 import { useApp } from "./ctx";
@@ -148,7 +148,7 @@ function AddInsert({ t, label }: { t: Track; label: string }) {
         {label}
       </Button>
       <Popover placement="bottom start" offset={4} containerPadding={8}
-        className="w-[240px] h-[260px] rounded-2 bg-panel text-text outline-none shadow-pop">
+        className={cx("w-[240px] h-[260px]", popPanel)}>
         <Dialog aria-label={`Add a plug-in to ${t.name}`} className="h-full outline-none p-2 flex flex-col">
           <PluginPicker label="Search plug-ins" onClose={() => setOpen(false)} onPick={(p) => { fxPanel.insert(p, t.id); setOpen(false); }} />
         </Dialog>

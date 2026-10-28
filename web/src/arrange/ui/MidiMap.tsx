@@ -98,7 +98,7 @@ export function MidiPanel() {
     <aside id="midi-panel" className="w-[360px] flex-none flex flex-col bg-side border-l border-line min-h-0">
       <div className="flex items-center gap-1.5 pt-2.5 pr-2.5 pb-1.5 pl-3">
         <h2 className="m-0 text-base font-medium">MIDI Map</h2><span className="flex-1" />
-        <Tool data-close aria-label="Close MIDI Map mode" className="!text-text2 !min-w-6 !h-6" onPress={() => midi.setMapping(false)}><Icon name="close" /></Tool>
+        <Tool dim small data-close aria-label="Close MIDI Map mode" onPress={() => midi.setMapping(false)}><Icon name="close" /></Tool>
       </div>
       <div className="flex-1 overflow-auto px-3 pt-1 pb-4 flex flex-col gap-3 text-sm leading-[1.35] [&>*]:flex-none">
         <p id="midi-status" className={cx("m-0", learning ? "text-text" : "text-text2")}>
@@ -164,7 +164,7 @@ function MappingRow({ m }: { m: Mapping }) {
           </>}
         </>}
         <span className="flex-1" />
-        <Tool aria-label={`Delete the mapping for ${midi.label(m)}`} className="!text-text2 !min-w-6 !h-6 text-xs" onPress={() => midi.remove(m.id)}>Delete</Tool>
+        <Tool aria-label={`Delete the mapping for ${midi.label(m)}`} dim small className="text-xs" onPress={() => midi.remove(m.id)}>Delete</Tool>
       </div>
     </div>
   );

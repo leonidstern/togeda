@@ -46,30 +46,29 @@ export function lbl<T>(children: T): T | ReactElement {
   return typeof children === "string" || typeof children === "number" ? <span className="lbl">{children}</span> : children;
 }
 
-const raised = "shadow-[0_0.5px_1px_rgba(0,0,0,0.4),inset_0_0.5px_0_rgba(255,255,255,0.1)]";
-
-type PushStyle = { primary?: boolean; danger?: boolean; small?: boolean; wide?: boolean };
+/** Sizes: small 22 px, regular 28, large 32 (sign-in, connect), touch 44 (phones). Flat, as Live's. */
+type PushStyle = { primary?: boolean; danger?: boolean; small?: boolean; large?: boolean; touch?: boolean; wide?: boolean };
 
 /** Push button classes, also for links that look like buttons. */
-export function pushClass({ primary, danger, small, wide }: PushStyle = {}): string {
+export function pushClass({ primary, danger, small, large, touch, wide }: PushStyle = {}): string {
   return cx(
     "border-0 rounded-2 whitespace-nowrap inline-flex items-center justify-center gap-2 disabled:opacity-40",
-    raised,
-    small ? "h-ctl-sm px-2 text-sm" : "h-ctl px-3",
+    touch ? "h-11 px-3" : large ? "h-ctl-lg px-3" : small ? "h-ctl-sm px-2 text-sm" : "h-ctl px-3",
     primary ? "bg-accent text-white" : cx("bg-ctl", danger ? "text-red" : "text-text"),
     wide && "w-full",
   );
 }
 
-export function Push({ primary, danger, small, wide, className, children, ...p }: ButtonProps & PushStyle & { className?: string }) {
-  return <Button {...p} className={cx(pushClass({ primary, danger, small, wide }), className)}>{lbl(children)}</Button>;
+export function Push({ primary, danger, small, large, touch, wide, className, children, ...p }: ButtonProps & PushStyle & { className?: string }) {
+  return <Button {...p} className={cx(pushClass({ primary, danger, small, large, touch, wide }), className)}>{lbl(children)}</Button>;
 }
 
-export const toolClass = "h-ctl min-w-8 flex-none border-0 rounded-2 bg-transparent text-text px-2 max-[1359px]:px-1.5 inline-flex items-center justify-center gap-1 whitespace-nowrap hover:bg-white/6";
+const toolBase = "flex-none border-0 rounded-2 bg-transparent px-2 max-[1359px]:px-1.5 inline-flex items-center justify-center gap-1 whitespace-nowrap hover:bg-white/6";
+export const toolClass = cx(toolBase, "h-ctl min-w-8 text-text");
 
-/** Borderless toolbar button. */
-export function Tool({ className, children, ...p }: ButtonProps & { className?: string }) {
-  return <Button {...p} className={cx(toolClass, className)}>{lbl(children)}</Button>;
+/** Borderless toolbar button; dim for secondary ones (grey text), small for the 24 px ones in panel heads. */
+export function Tool({ dim, small, className, children, ...p }: ButtonProps & { dim?: boolean; small?: boolean; className?: string }) {
+  return <Button {...p} className={cx(toolBase, small ? "h-6 min-w-6" : "h-ctl min-w-8", dim ? "text-text2" : "text-text", className)}>{lbl(children)}</Button>;
 }
 
 /** Toolbar toggle: grey fill while on (aria-pressed). */
@@ -77,12 +76,14 @@ export function ToolToggle({ className, children, ...p }: ToggleButtonProps & { 
   return <ToggleButton {...p} className={cx(toolClass, "data-selected:bg-ctl data-selected:hover:bg-ctl", className)}>{lbl(children)}</ToggleButton>;
 }
 
-/** Segmented control frame: h-ctl, with h-seg items inside. */
+/** Segmented control frame, in two sizes by its items: h-ctl with segItem (24 px)
+    inside, or h-ctl-sm with segItemSm (18 px). The chosen item adds segOn. */
 export function Seg({ className, children, ...p }: { className?: string; children: ReactNode; role?: string; "aria-label"?: string; "data-group"?: string }) {
   return <div {...p} className={cx("flex gap-0.5 p-0.5 rounded-2 bg-seg", className)}>{children}</div>;
 }
-export const segItem = "h-seg border-0 rounded-1 text-text px-3 flex items-center justify-center";
-export const segOn = "bg-sel shadow-seg";
+export const segItem = "h-seg px-3 border-0 rounded-1 bg-transparent text-text2 inline-flex items-center justify-center whitespace-nowrap disabled:opacity-40";
+export const segItemSm = "h-ctl-xs px-2 border-0 rounded-1 bg-transparent text-sm text-text2 inline-flex items-center justify-center whitespace-nowrap disabled:opacity-40";
+export const segOn = "!bg-sel !text-text shadow-seg";
 
 // Focus shows as a lighter edge, not a blue ring (Leo 2026-10-27).
 export const fieldClass = "h-ctl border-0 rounded-2 bg-lane text-text px-2 min-w-0 outline-none shadow-[inset_0_0_0_1px_var(--color-seg)] "
@@ -141,8 +142,10 @@ export const MenuCheck = ({ on, small }: { on?: boolean; small?: boolean }) =>
   <span className={cx(small ? "w-2.5 [&_svg]:size-2.5" : "w-4", "flex-none inline-flex")} aria-hidden="true">{on && <Icon name="check" />}</span>;
 
 /** A menu's panel and its rows, as in the right-click menus (ContextMenu.tsx). */
-export const menuPop = "min-w-[220px] p-[5px] rounded-2 bg-panel outline-none shadow-pop";
-const selectPop = "min-w-(--trigger-width) rounded-2 bg-panel outline-none shadow-pop";
+/** Anything that pops up over the page: menus, pop-overs, the Picture window, toasts. */
+export const popPanel = "rounded-2 bg-panel text-text outline-none shadow-pop";
+export const menuPop = cx("min-w-[220px] p-[5px]", popPanel);
+const selectPop = cx("min-w-(--trigger-width)", popPanel);
 export const menuItem = "group flex items-center gap-2 text-text text-base pl-1.5 pr-2.5 py-[3px] rounded-1 outline-none cursor-default "
   + "data-focused:bg-accent data-focused:text-white data-disabled:text-text3";
 /** A small pop-up's choices, in its 10 px type. */
@@ -171,7 +174,7 @@ export function Select({ value, options, onChange, label, prefix, small, invalid
       onOpenChange={setOpen}
       disabledKeys={options.filter((o) => o.disabled).map((o) => key(o.id))}
       onSelectionChange={(k) => { const v = k === NONE ? "" : String(k); if (v !== value) onChange(v); }}>
-      <Button {...rest} className={cx("popup w-full min-w-0 border-0 inline-flex items-center text-left disabled:opacity-40", raised,
+      <Button {...rest} className={cx("popup w-full min-w-0 border-0 inline-flex items-center text-left disabled:opacity-40",
         small ? "h-ctl-xs rounded-1 gap-1 pl-1 pr-0.5 bg-ctl text-micro" : "h-ctl rounded-2 gap-1.5 pl-2 pr-1 bg-ctl",
         invalid ? "text-red shadow-[inset_0_0_0_1px_var(--color-red)]" : "text-text")}>
         {prefix}

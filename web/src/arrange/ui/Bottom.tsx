@@ -8,7 +8,7 @@ import { useEffect, useState } from "react";
 import { Button, ToggleButton } from "react-aria-components";
 import { useSignal } from "../../ui/store";
 import { C, TRACK } from "../../palette";
-import { cx, fieldClass, Seg, Select } from "../../ui/kit";
+import { cx, fieldClass, pushClass, Seg, segItem, segItemSm, segOn, Select } from "../../ui/kit";
 import { isWarped, PPQ, WARP_MODES, type Clip, type FadeShape, type WarpMode } from "../model";
 import { fmtBars, parseBars } from "../values";
 import { LAUNCH_Q, type SessionClip } from "../session";
@@ -96,7 +96,7 @@ function Detail() {
         <Seg role="group" aria-label="Detail View">
           {(["clip", "track"] as const).map((v) => (
             <Button key={v} id={`detail-${v}`} aria-pressed={view === v} onPress={() => act.setDetail(v)}
-              className={cx("lbl h-seg px-3 rounded-1 text-sm font-medium", view === v && "bg-sel text-white shadow-seg")}>
+              className={cx("lbl", segItem, view === v && segOn)}>
               {v === "clip" ? "Clip" : "Track"}
             </Button>
           ))}
@@ -134,7 +134,7 @@ function Detail() {
           </>
         )}
         {/* Hiding it gives the timeline the room; the shortcut is on the button, not only in a tip (U4). */}
-        <Button id="detail-hide" className="lbl h-ctl px-2.5 rounded-2 text-text2 text-sm whitespace-nowrap hover:bg-ctl flex-none ml-auto"
+        <Button id="detail-hide" className="lbl h-ctl px-2.5 rounded-2 text-text2 text-sm whitespace-nowrap hover:bg-white/6 flex-none ml-auto"
           onPress={() => commands.find((c) => c.id === "detail-view")?.run()}>Hide {keyLabel("Alt+D")}</Button>
       </div>
       {view === "track"
@@ -286,8 +286,9 @@ function ClipProps({ c }: { c: Clip }) {
 }
 const grid = "grid grid-cols-[56px_minmax(0,1fr)] gap-x-1.5 gap-y-1.5 items-center";
 const rowLabel = "text-text2 whitespace-nowrap";
-const halfDouble = "h-ctl-sm px-1.5 border-0 rounded-2 bg-ctl text-text text-sm disabled:opacity-40";
-const setBtn = "h-ctl-sm px-2 border-0 rounded-2 bg-ctl text-text text-sm data-hovered:bg-sel data-disabled:opacity-40";
+// The kit's small push button (one small-button look across the app).
+const halfDouble = pushClass({ small: true });
+const setBtn = pushClass({ small: true });
 
 /** A place or length in bars.beats.sixteenths, typed or dragged (Start, End, Length). */
 function BarsField({ id, label, value, length, disabled, onSet }: { id: string; label: string; value: number; length?: boolean; disabled: boolean; onSet: (v: number) => void }) {
@@ -344,7 +345,7 @@ function SessionClipProps({ c }: { c: SessionClip }) {
             <Seg role="group" aria-label="Loop" className="w-fit">
               {([true, false] as const).map((v) => (
                 <Button key={String(v)} id={`sclip-loop-${v ? "on" : "off"}`} aria-pressed={c.loop === v} isDisabled={!edit} onPress={() => session.setClip(c.id, { loop: v })}
-                  className={cx("lbl h-seg px-3 rounded-2 text-sm font-medium", c.loop === v && "bg-sel text-white")}>{v ? "On" : "Off"}</Button>
+                  className={cx("lbl", segItemSm, c.loop === v && segOn)}>{v ? "On" : "Off"}</Button>
               ))}
             </Seg>
             <label htmlFor="sclip-len" className={label}>Length</label>

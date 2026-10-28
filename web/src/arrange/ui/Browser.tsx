@@ -9,7 +9,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Button } from "react-aria-components";
 import { useSignal } from "../../ui/store";
-import { cx, Push } from "../../ui/kit";
+import { cx, Push, Seg, segItemSm, segOn } from "../../ui/kit";
 import { askConfirm, askText } from "../../ui/ask";
 import { Icon, type IconName } from "../../ui/Icon";
 import {
@@ -550,12 +550,12 @@ function useRows(list: React.RefObject<HTMLDivElement | null>, items: Item[]) {
 
 function Segs({ value, onChange, options }: { value: string; onChange: (v: string) => void; options: [string, string][] }) {
   return (
-    <div role="group" className="flex gap-0.5 p-0.5 rounded-2 bg-seg">
+    <Seg role="group">
       {options.map(([v, label]) => (
         <button key={v} aria-pressed={value === v} onClick={() => onChange(v)}
-          className={cx("lbl h-5 px-2 border-0 rounded-1 text-xs font-medium whitespace-nowrap", value === v ? "bg-sel text-white shadow-seg" : "bg-transparent text-text")}>{label}</button>
+          className={cx("lbl", segItemSm, value === v && segOn)}>{label}</button>
       ))}
-    </div>
+    </Seg>
   );
 }
 

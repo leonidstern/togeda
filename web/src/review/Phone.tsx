@@ -179,15 +179,15 @@ export function Phone({ token, initial }: { token: string; initial: ReviewView }
               <div className="flex gap-2">
                 <RecordButton rec={rec} big disabled={busy} />
                 <span className="flex-1" />
-                <Push className="!h-11" onPress={() => { rec.discard(); setDraft(null); setProblem(""); }}>Cancel</Push>
-                <Push primary id="review-send" className="!h-11" isDisabled={busy || rec.state === "recording" || (!draft.body.trim() && !hasTake)} onPress={send}>
+                <Push touch onPress={() => { rec.discard(); setDraft(null); setProblem(""); }}>Cancel</Push>
+                <Push touch primary id="review-send" isDisabled={busy || rec.state === "recording" || (!draft.body.trim() && !hasTake)} onPress={send}>
                   {busy ? "Sending…" : "Comment"}</Push>
               </div>
             </div>
           : <div className="flex gap-2 px-3 pt-2">
-              <Push className="flex-1 !h-11" isDisabled={!prev} onPress={() => prev && go(prev)}>Previous</Push>
-              <Push primary id="review-comment" className="flex-1 !h-11" onPress={() => { pause(); setDraft({ at: time, body: "" }); }}>+ Comment</Push>
-              <Push className="flex-1 !h-11" isDisabled={!next} onPress={() => next && go(next)}>Next</Push>
+              <Push touch className="flex-1" isDisabled={!prev} onPress={() => prev && go(prev)}>Previous</Push>
+              <Push touch primary id="review-comment" className="flex-1" onPress={() => { pause(); setDraft({ at: time, body: "" }); }}>+ Comment</Push>
+              <Push touch className="flex-1" isDisabled={!next} onPress={() => next && go(next)}>Next</Push>
             </div>}
         {problem && <p role="alert" className="mx-4 my-2 text-base text-red">{problem}</p>}
         <div className="px-3 pt-3 pb-4 flex flex-col gap-2">
@@ -267,7 +267,7 @@ function ThreadCard({ t, r, token, voices, open, onToggle, onDone }: {
           <div className="flex gap-1.5">
             <RecordButton rec={rec} big disabled={busy} />
             <span className="flex-1" />
-            <Push primary className="!h-11" data-review-reply={t.id} isDisabled={busy || rec.state === "recording" || (!reply.trim() && !hasTake)} onPress={() => void send()}>
+            <Push touch primary data-review-reply={t.id} isDisabled={busy || rec.state === "recording" || (!reply.trim() && !hasTake)} onPress={() => void send()}>
               {busy ? "Sending…" : "Reply"}</Push>
           </div>
           {failed && <p role="alert" className="m-0 text-base text-red">{failed}</p>}

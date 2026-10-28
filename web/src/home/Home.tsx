@@ -20,7 +20,7 @@ export function SignIn() {
     <section className="signin max-w-[360px] mx-auto mt-[10vh] flex flex-col gap-3 text-center">
       <h1 className="m-0 text-display font-medium">Make music together</h1>
       <p className="m-0 text-text2">Sign in to open your projects. The first time, you start in a demo song of your own.</p>
-      <Push id="google" className="!h-ctl-lg !bg-white !text-ink font-medium"
+      <Push large id="google" className="!bg-white !text-ink font-medium"
         onPress={async () => { const e = await signInWithGoogle(); if (e) setMsg({ text: e, err: true }); }}>{GOOGLE}Continue with Google</Push>
       <p className={cx("msg m-0", msg.err ? "text-red" : "text-text2")} role="status" id="msg">{msg.text}</p>
     </section>
@@ -37,7 +37,7 @@ export function Waitlist() {
     <section className="signin max-w-[320px] mx-auto mt-[10vh] px-2 flex flex-col gap-3 text-center">
       <h1 className="m-0 text-display font-medium">Togeda is in private beta</h1>
       <p className="m-0 text-text2">Make music together in the browser. Continue with Google to join the waitlist. If you've been let in, your projects open right away.</p>
-      <Push id="google" className="!h-ctl-lg !bg-white !text-ink font-medium"
+      <Push large id="google" className="!bg-white !text-ink font-medium"
         onPress={async () => { const e = await signInWithGoogle(); if (e) setMsg({ text: e, err: true }); }}>{GOOGLE}Continue with Google</Push>
       <p className={cx("msg m-0", msg.err ? "text-red" : "text-text2")} role="status" id="msg">{msg.text}</p>
     </section>
@@ -65,7 +65,7 @@ export function Opening({ me, problem, onRetry }: { me: Me; problem: string; onR
       <Bar me={me} />
       <main id="app" className="max-w-[420px] mx-auto px-4 mt-[10vh] flex flex-col gap-3 text-center">
         <p id="opening" className="m-0 text-text2" role="status">{problem || "Opening your project…"}</p>
-        {problem && <Push primary id="retry" className="!h-ctl-lg" onPress={onRetry}>Try Again</Push>}
+        {problem && <Push large primary id="retry" onPress={onRetry}>Try Again</Push>}
       </main>
     </>
   );

@@ -8,7 +8,7 @@
 
 import { useRef, useState, type ReactNode } from "react";
 import { Button, Dialog, DialogTrigger, Menu, MenuItem, MenuTrigger, Popover } from "react-aria-components";
-import { Checkbox, cx, fieldClass, Push, Select } from "../../ui/kit";
+import { Checkbox, cx, fieldClass, menuPop, popPanel, Push, Select } from "../../ui/kit";
 import { catalogOn, setCatalogOn } from "../bridge/catalog";
 import { LINKS, type Param, type PluginInfo, type SlotStatus } from "../bridge/client";
 import { macroValue, newId, type FxRack, type FxSlot, type Track } from "../model";
@@ -95,7 +95,7 @@ function BridgeMenu() {
         {dot(true, warn)}Togeda Bridge{warn && ` · ${s.dropouts} dropout${s.dropouts === 1 ? "" : "s"}`}<Icon name="chevron" />
       </Button>
       <Popover placement="bottom end" offset={6} containerPadding={8}
-        className="w-[300px] rounded-2 bg-panel text-text text-sm leading-[1.35] outline-none shadow-pop">
+        className={cx("w-[300px] text-sm leading-[1.35]", popPanel)}>
         <Dialog id="bridge-menu" aria-label="Togeda Bridge" className="outline-none p-3.5 flex flex-col gap-3">
           {({ close }) => <>
             <div className="flex items-center gap-2 text-base font-medium">{dot(true, warn)}Togeda Bridge {b.version} · connected</div>
@@ -211,8 +211,8 @@ function Rack({ t, rack, slots }: { t: Track; rack: FxRack; slots: FxSlot[] }) {
           </>}
         </>}
         <MenuTrigger>
-          <Button aria-label={`More for ${rack.name}`} className="h-5 w-5 grid place-items-center text-text2 hover:bg-sel "><Dots /></Button>
-          <Popover className="min-w-[180px] p-[5px] rounded-2 bg-panel outline-none shadow-pop">
+          <Button aria-label={`More for ${rack.name}`} className="h-5 w-5 grid place-items-center text-text2 hover:bg-white/6 "><Dots /></Button>
+          <Popover className={menuPop}>
             <Menu className="outline-none" disabledKeys={edit ? [...(i === 0 ? ["left"] : []), ...(i === count - 1 ? ["right"] : [])] : ["left", "right", "rename", "ungroup", "remove"]}
               onAction={(k) => {
                 if (k === "left" || k === "right") model.moveRack(t.id, rack.id, k === "left" ? -1 : 1);
@@ -241,7 +241,7 @@ function Rack({ t, rack, slots }: { t: Track; rack: FxRack; slots: FxSlot[] }) {
   );
 }
 
-const tiny = "h-4 px-1.5 text-xs leading-none whitespace-nowrap flex-none bg-ctl text-text data-hovered:bg-sel data-disabled:opacity-40";
+const tiny = "h-ctl-xs px-1.5 text-xs leading-none whitespace-nowrap flex-none border-0 rounded-1 bg-ctl text-text data-disabled:opacity-40";
 type App = ReturnType<typeof useApp>;
 
 /** A parameter's name and shown value: the bridge's when the plug-in runs here, else the ones saved with the project. */
@@ -330,7 +330,7 @@ function MacroMaps({ t, rack, n, slots }: { t: Track; rack: FxRack; n: number; s
               Max <Percent value={m.max} label={`${p.name} maximum`} onSet={(v) => app.model.setMacroRange(t.id, rack.id, n, m.slot, m.param, m.min, v)} />
               <span className="flex-1" />
               <Button aria-label={`Unmap ${p.name}`} onPress={() => app.model.unmapMacro(t.id, rack.id, n, m.slot, m.param)}
-                className="h-4 px-1.5 text-xs leading-none text-text2 bg-ctl outline-none data-hovered:bg-sel">Unmap</Button>
+                className={cx(tiny, "text-text2")}>Unmap</Button>
             </div>
           </div>
         );
@@ -503,12 +503,12 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
         {s.bypass && <span className="text-micro leading-[14px] px-1 border border-sel text-text2 flex-none">Off</span>}
         {pic?.approx && <span className="text-micro leading-[14px] px-1 border border-sel text-text2 flex-none" data-info="The picture is a sketch from the plug-in's settings">approx.</span>}
         <Button data-fx-swap={s.key} aria-label={`Swap ${s.name} for another plug-in`} aria-pressed={swapping} isDisabled={!edit} onPress={() => { if (ready) { setConfiguring(false); setSwapping(!swapping); } else toast("Swapping needs Togeda Bridge: it lists your plug-ins. Connect to it at the top of Track View."); }}
-          className={cx("h-5 w-5 grid place-items-center flex-none text-text2 hover:bg-ctl data-disabled:opacity-40", swapping && "bg-accent text-white")}>
+          className={cx("h-5 w-5 grid place-items-center flex-none text-text2 hover:bg-white/6 data-disabled:opacity-40", swapping && "bg-accent text-white")}>
           <Icon name="swap" />
         </Button>
         <MenuTrigger>
-          <Button aria-label={`More for ${s.name}`} className="h-5 w-5 grid place-items-center text-text2 hover:bg-ctl "><Dots /></Button>
-          <Popover className="min-w-[180px] p-[5px] rounded-2 bg-panel outline-none shadow-pop">
+          <Button aria-label={`More for ${s.name}`} className="h-5 w-5 grid place-items-center text-text2 hover:bg-white/6 "><Dots /></Button>
+          <Popover className={menuPop}>
             <Menu className="outline-none" disabledKeys={[...(i === 0 || !edit ? ["left"] : []), ...(i === t.fx.length - 1 || !edit ? ["right"] : []), ...(edit ? [] : ["remove", "group", "ungroup"]), ...(edit && shown.length ? [] : ["configure"])]}
               onAction={(k) => {
                 // one place left or right; past a rack's edge it leaves the rack or joins the one next to it
@@ -579,7 +579,7 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
       </div>
       <div className="h-ctl-sm flex-none flex items-center gap-1 px-1.5 border-t border-line">
         <Button data-fx-edit={s.key} isDisabled={!ok} onPress={() => bridge.openEditor(t.id, s.key)}
-          className="h-4 px-1.5 text-xs leading-none whitespace-nowrap flex-none bg-ctl text-text rounded-2 data-hovered:bg-sel data-disabled:opacity-40">
+          className={tiny}>
           Plug-in Window
         </Button>
         <span className="flex-1" />

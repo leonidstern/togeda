@@ -18,7 +18,7 @@ import type { TeamReview } from "./arrange/collab";
 import { api, ApiError, type ProjectInfo } from "./account";
 import { inviteReply, projectInfoReply } from "./replies";
 import { personColor } from "./palette";
-import { Avatar, cx, fieldClass, Push, Seg, segItem, segOn, Select, Sheet, sheetBody, sheetH2, sheetH3 } from "./ui/kit";
+import { Avatar, cx, fieldClass, Push, Seg, segItemSm, segOn, Select, Sheet, sheetBody, sheetH2, sheetH3 } from "./ui/kit";
 import { askConfirm } from "./ui/ask";
 
 // "Can view" is no longer given to people (Leo 2026-10-28): people in the project comment, people outside it review.
@@ -66,7 +66,7 @@ function Pick({ name, value, options, onChange, disabled }: {
     <Seg role="group" aria-label={name} data-group={name} className="flex-none self-start">
       {options.map((o) => (
         <Button key={o.id} data-pick={o.id} aria-pressed={value === o.id} isDisabled={disabled || o.disabled}
-          className={cx(segItem, "!h-[20px] !px-2.5 text-sm whitespace-nowrap disabled:opacity-40", value === o.id ? segOn : "text-text2")}
+          className={cx(segItemSm, value === o.id && segOn)}
           onPress={() => onChange(o.id)}>{o.label}</Button>
       ))}
     </Seg>

@@ -8,7 +8,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "react-aria-components";
-import { Checkbox, cx, fieldClass, Push, Sheet } from "../../ui/kit";
+import { Checkbox, cx, fieldClass, Push, segItem, segOn, Sheet } from "../../ui/kit";
 import { writeDawproject } from "../dawproject/write";
 import { fxState, loadFxState } from "../fxstates";
 import {
@@ -322,7 +322,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     <div role="group" data-group={group} className="flex flex-wrap gap-0.5 p-0.5 rounded-2 bg-seg min-w-0">
       {items.map(([v, label, dis]) => (
         <Button key={v} data-v={v} aria-pressed={v === value} isDisabled={busy || off || dis} onPress={() => pick(v)}
-          className={cx("lbl flex-1 h-ctl-sm rounded-1 px-2 text-sm whitespace-nowrap disabled:text-text3", v === value && "bg-sel shadow-seg")}>{label}</Button>
+          className={cx("lbl flex-1 px-2", segItem, v === value && segOn)}>{label}</Button>
       ))}
     </div>
   );

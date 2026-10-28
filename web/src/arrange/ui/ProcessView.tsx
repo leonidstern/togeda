@@ -9,7 +9,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Button, Dialog, DialogTrigger, Menu, MenuItem, MenuTrigger, Popover, Separator } from "react-aria-components";
 import { Icon } from "../../ui/Icon";
-import { cx, MenuCheck, menuItem, menuPop, Push } from "../../ui/kit";
+import { cx, MenuCheck, pushClass, menuItem, menuPop, popPanel, Push, segItemSm, segOn } from "../../ui/kit";
 import type { BridgeClient } from "../bridge/client";
 import { keyLabel } from "../keys";
 import { RATE } from "../media";
@@ -84,9 +84,8 @@ const when = (t: number) => {
   const d = new Date(t), today = new Date().toDateString() === d.toDateString();
   return today ? d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }) : d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
 };
-const small = "h-ctl-sm px-2 text-sm leading-none whitespace-nowrap flex-none border-0 bg-ctl text-text rounded-2 data-hovered:bg-sel data-disabled:opacity-40";
+const small = cx(pushClass({ small: true }), "leading-none flex-none data-disabled:opacity-40");
 const popup = cx(small.replace("flex-none", "flex-1"), "min-w-0 inline-flex items-center gap-1.5 text-left");
-const segBtn = "h-ctl-xs px-2 rounded-2 text-sm border-0 disabled:opacity-40";
 
 /** The Clip View's Clip FX column for one clip in the arrangement. */
 export function ProcessColumn({ c }: { c: Clip }) {
@@ -263,7 +262,7 @@ export function ProcessColumn({ c }: { c: Clip }) {
           <Icon name="updown" className="flex-none text-text2" />
         </Button>
         <Popover placement="bottom start" offset={4} containerPadding={8}
-          className="w-[260px] h-[280px] rounded-2 bg-panel text-text outline-none shadow-pop">
+          className={cx("w-[260px] h-[280px]", popPanel)}>
           <Dialog aria-label="Clip FX plug-in" className="h-full outline-none p-2 flex flex-col">
             <PluginPicker label="Search plug-ins" onClose={() => setPicking(false)} onPick={(p) => {
               choose({ id: p.id, name: p.name, vendor: p.vendor, format: p.format }); setPicking(false);
@@ -299,7 +298,7 @@ export function ProcessColumn({ c }: { c: Clip }) {
               <span role="radiogroup" aria-label="Which clips" className="flex gap-0.5 p-0.5 bg-seg rounded-2">
                 {([[true, `All ${share.length} Copies`], [false, "This Clip"]] as const).map(([v, text]) => (
                   <button key={text} type="button" role="radio" aria-checked={all === v} {...{ [v ? "data-proc-all" : "data-proc-one"]: "" }} disabled={!edit}
-                    onClick={() => setAll(v)} className={cx(segBtn, all === v ? "bg-sel text-text" : "bg-transparent text-text2")}>{text}</button>
+                    onClick={() => setAll(v)} className={cx(segItemSm, all === v && segOn)}>{text}</button>
                 ))}
               </span>
             )}

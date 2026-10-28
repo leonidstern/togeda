@@ -36,10 +36,9 @@ const roundBtn = "size-6 flex-none grid place-items-center rounded-2 border-0 ";
 
 /** Record, Stop, Record Again, by where the take is. */
 export function RecordButton({ rec, disabled, big }: { rec: VoiceRecorder; disabled?: boolean; big?: boolean }) {
-  const size = big ? "!h-11" : undefined;
-  if (rec.state === "recording") return <Push small={!big} className={size} data-voice-stop onPress={() => rec.stop()}><Icon name="stopSm" className="text-red" />Stop</Push>;
+  if (rec.state === "recording") return <Push small={!big} touch={big} data-voice-stop onPress={() => rec.stop()}><Icon name="stopSm" className="text-red" />Stop</Push>;
   return (
-    <Push small={!big} className={size} data-voice-record isDisabled={disabled || rec.state === "asking"} onPress={() => void rec.start()}>
+    <Push small={!big} touch={big} data-voice-record isDisabled={disabled || rec.state === "asking"} onPress={() => void rec.start()}>
       <Icon name="mic" />{rec.state === "asking" ? "Allow the Mic…" : rec.state === "done" ? "Record Again" : "Record"}
     </Push>
   );
