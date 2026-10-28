@@ -1,7 +1,10 @@
 // Clip View waveform editor (Detail View, Leo 2026-10-27): the selected clip
 // with some of its source on either side, dimmed. Drag the S and E flags to
 // trim, the white squares to set the fades and the diamonds to bend them,
-// the dashed line for clip gain. On a warped clip, yellow warp markers
+// the dashed line for clip gain. Click the line to put a point on it (Pro
+// Tools' clip gain), drag a point to shape the line, double-click or
+// Option-click a point to remove it; dragging the line between points moves
+// all of it. On a warped clip, yellow warp markers
 // (Live's): double-click the waveform to add one (it snaps to a nearby
 // transient, drawn as a small grey tick), drag one to move it, double-click
 // it to delete it; you hear the change when you let go (pre-rendered, see
@@ -11,8 +14,10 @@
 import { useEffect, useRef, useState } from "react";
 import { dark } from "../canvas";
 import { dragEnded, dragStarted } from "../drags";
-import { DEFAULT_FADE_FRAMES, PPQ, bendOf, fadeGain, isWarped, type Clip, type FadeShape, type Fades, type Span } from "../model";
+import { DEFAULT_FADE_FRAMES, GAIN_PTS_MAX, PPQ, bendOf, fadeGain, gainLineDb, isWarped, tidyGainPts, type Clip, type FadeShape, type Fades, type GainPt, type Span } from "../model";
 import { MIN_MARKER_BEATS, type WarpMarker } from "../warpmap";
+import { info } from "../info";
+import { isMac } from "../keys";
 import { useApp } from "./ctx";
 
 const RULER = 24;
@@ -20,8 +25,8 @@ const PAD_Y = 10;
 const GAIN_MIN = -36, GAIN_MAX = 12; // the dashed line's range; the field takes -70 to +24
 const font = "10px -apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, sans-serif";
 
-type Draft = { span?: Span; fades?: Fades; gainDb?: number; wm?: WarpMarker[] };
-type Grab = "fade-in" | "fade-out" | "curve-in" | "curve-out" | "start" | "end" | "gain" | "marker";
+type Draft = { span?: Span; fades?: Fades; gainDb?: number; wm?: WarpMarker[]; gp?: GainPt[] };
+type Grab = "fade-in" | "fade-out" | "curve-in" | "curve-out" | "start" | "end" | "gain" | "gain-pt" | "marker";
 const WARP = "#ffd60a";
 
 /** Where a fade's diamond sits: halfway along it, on its curve (a fade out mirrors its fade in). */
@@ -31,6 +36,7 @@ function diamond(x0: number, x1: number, shape: FadeShape, top: number, bottom: 
 }
 
 const dbToGain = (db: number) => Math.pow(10, db / 20);
+const fmtDb = (db: number) => `${db > 0 ? "+" : db < 0 ? "−" : ""}${Math.abs(db).toFixed(1)} dB`;
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 
 /** The fades the engine plays: saved ones, else a 4 ms declick on edges that cut into the source. */
@@ -44,7 +50,7 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
   const box = useRef<HTMLDivElement>(null);
   const cv = useRef<HTMLCanvasElement>(null);
   const [draft, setDraft] = useState<Draft>({});
-  const grab = useRef<{ kind: Grab; moved: boolean; y0: number; b0: number; marker: number } | null>(null);
+  const grab = useRef<{ kind: Grab; moved: boolean; y0: number; b0: number; marker: number; pt: number; x0: number } | null>(null);
   const base = useRef<{ key: string; canvas: HTMLCanvasElement } | null>(null);
 
   // A committed draft stays drawn until the model hands back the new clip, so
@@ -54,6 +60,9 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
   const audio = clip.blob ? media.get(clip.blob) : undefined;
   const fades = draft.fades ?? fadesOf(clip, audio?.frames);
   const gainDb = draft.gainDb ?? clip.gainDb;
+  const gp = draft.gp ?? clip.gp;
+  /** The line's dB at a source frame. */
+  const lineDb = (f: number) => gainLineDb({ gainDb, gp }, f);
   // The clip as drawn: with the draft's span and markers.
   const dc: Clip = { ...clip, span, wm: draft.wm ?? clip.wm };
   const warped = isWarped(clip);
@@ -89,7 +98,7 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
     // pixel every frame).
     const wave = clip.blob ? media.wave(clip.blob) : undefined;
     const tpb = model.ticksPerBar();
-    const key = JSON.stringify([el.width, el.height, v0, v1, span, gainDb, fades, color, wave?.peaks.length ?? -1, audio?.frames ?? -1, tpb,
+    const key = JSON.stringify([el.width, el.height, v0, v1, span, gainDb, gp, grab.current?.kind === "gain-pt" ? grab.current.pt : -1, fades, color, wave?.peaks.length ?? -1, audio?.frames ?? -1, tpb,
       warped && map?.sig(), onsets?.length ?? -1, grab.current?.kind === "marker" ? grab.current.marker : -1]);
     if (!base.current || base.current.key !== key) {
       const c = base.current?.canvas ?? document.createElement("canvas");
@@ -131,7 +140,7 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
       g.globalAlpha = 1;
       const ink = dark(color) ? "#ffffff" : "#1c1c1e";
       if (wave && audio) {
-        const gain = dbToGain(gainDb), pcm = audio.channels, cols = Math.round(w * dpr);
+        const pcm = audio.channels, cols = Math.round(w * dpr);
         // A column per device pixel, on whole pixels, from only its own
         // frames: the samples once a column is narrower than a peak bin.
         const snap = (v: number) => Math.round(v * dpr) / dpr;
@@ -149,7 +158,7 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
             for (let i = i0; i < i1; i++) p = Math.max(p, wave.peaks[i]);
           }
           const inside = px >= xs && px < xe;
-          const a = snap(Math.min(1, p * (inside ? gain : 1)) * half);
+          const a = snap(Math.min(1, p * (inside ? dbToGain(lineDb((f0 + f1) / 2)) : 1)) * half);
           g.globalAlpha = inside ? 0.85 : 0.35;
           g.fillStyle = inside ? ink : color;
           g.fillRect(px, snap(mid) - a, 1 / dpr, Math.max(1 / dpr, a * 2));
@@ -195,14 +204,28 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
       g.fillStyle = "#fff";
       g.fillRect(x(s + fin) - 5, top - 5, 10, 10);
       g.fillRect(x(e - fout) - 5, top - 5, 10, 10);
-      // Clip gain: a dashed line and its value.
+      // Clip gain: a dashed line through its points, and its value.
       const gy = Math.round(gainY(gainDb)) + 0.5;
       g.setLineDash([4, 3]);
       g.strokeStyle = "rgba(255,255,255,0.7)";
       g.lineWidth = 1;
-      g.beginPath(); g.moveTo(xs, gy); g.lineTo(xe, gy); g.stroke();
+      g.beginPath();
+      if (!gp.length) { g.moveTo(xs, gy); g.lineTo(xe, gy); } else {
+        g.moveTo(xs, gainY(lineDb(span.o)));
+        for (const [f] of gp) { const px = x(tickOf(f)); if (px > xs && px < xe) g.lineTo(px, gainY(lineDb(f))); }
+        g.lineTo(xe, gainY(lineDb(span.o + span.n)));
+      }
+      g.stroke();
       g.setLineDash([]);
-      const label = `Gain ${gainDb > 0 ? "+" : gainDb < 0 ? "−" : ""}${Math.abs(gainDb).toFixed(1)} dB`;
+      const held = grab.current?.kind === "gain-pt" ? grab.current.pt : -1;
+      gp.forEach(([f], i) => {
+        const px = x(tickOf(f));
+        if (px < xs - 0.5 || px > xe + 0.5) return;
+        g.beginPath(); g.arc(px, gainY(lineDb(f)), i === held ? 5 : 4, 0, Math.PI * 2);
+        g.fillStyle = "#fff"; g.fill();
+        g.strokeStyle = "rgba(0,0,0,0.6)"; g.lineWidth = 1; g.stroke();
+      });
+      const label = `Gain ${gainDb > 0 ? "+" : gainDb < 0 ? "−" : ""}${Math.abs(gainDb).toFixed(1)} dB${gp.length ? ` · ${gp.length} point${gp.length === 1 ? "" : "s"}` : ""}`;
       const lw = g.measureText(label).width + 10;
       const ly = clamp(gy - 18, top + 2, bottom - 16);
       g.fillStyle = "rgba(28,28,30,0.85)";
@@ -300,6 +323,32 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
   function fadeTicks(len: number): [number, number] {
     return [Math.min(model.srcToTicks(dc, fades[0]), len), Math.min(model.srcToTicks(dc, fades[1], span.o + span.n - fades[1]), len)];
   }
+  /** The source frame under x px (the clip's own map). */
+  const frameAt = (px: number) => span.o + model.ticksToSrc(dc, geom().tick(px) - span.s);
+  /** The gain point under the pointer (6 px), inside the clip. */
+  const gainPtAt = (px: number, py: number): number => {
+    const { x, gainY } = geom();
+    let best = -1, bestD = 36;
+    gp.forEach(([f], i) => {
+      const gx = x(tickOf(f));
+      if (gx < x(s) - 0.5 || gx > x(e) + 0.5) return;
+      const d = (gx - px) ** 2 + (gainY(lineDb(f)) - py) ** 2;
+      if (d <= bestD) { best = i; bestD = d; }
+    });
+    return best;
+  };
+  /** A new point on the line at x px, where the line already is. */
+  // The model's clip, not the prop: a click right after a drag comes before the panel draws again.
+  const now = () => model.clips().find((c) => c.id === clip.id) ?? clip;
+  function addGainPt(px: number) {
+    const c = now();
+    if (c.gp.length >= GAIN_PTS_MAX) return;
+    const f = Math.round(frameAt(px));
+    model.setClip(c.id, { gp: tidyGainPts([...c.gp, [f, gainLineDb(c, f) - c.gainDb]]) });
+  }
+  function removeGainPt(i: number) {
+    model.setClip(clip.id, { gp: now().gp.filter((_, j) => j !== i) });
+  }
   /** The warp marker under the pointer: its flag, or its line (3 px either side). */
   const markerAt = (px: number, py: number): number => {
     if (!warped || !map) return -1;
@@ -325,11 +374,22 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
     if (py < RULER && px >= x(s) - 2 && px <= x(s) + 18) return "start";
     if (py < RULER && px >= x(e) - 18 && px <= x(e) + 2) return "end";
     if (py >= RULER && py <= RULER + 12 && markerAt(px, py) >= 0) return "marker";
-    if (Math.abs(py - gainY(gainDb)) <= 5 && px >= x(s) && px <= x(e)) return "gain";
+    if (gainPtAt(px, py) >= 0) return "gain-pt";
+    if (px >= x(s) && px <= x(e) && Math.abs(py - gainY(lineDb(frameAt(px)))) <= 5) return "gain";
     if (markerAt(px, py) >= 0) return "marker";
     return null;
   };
-  const cursorFor = (k: Grab | null) => (k === "gain" || k === "curve-in" || k === "curve-out" ? "ns-resize" : k ? "ew-resize" : "default");
+  /** The info bar's words for the gain line and its points. */
+  const gainWords = (k: Grab | null, px: number, py: number): string => {
+    const alt = isMac ? "Option" : "Alt";
+    if (k === "gain-pt") {
+      const p = gp[gainPtAt(px, py)];
+      return p ? `Gain point ${fmtDb(lineDb(p[0]))}: drag to move it · double-click or ${alt}-click: remove it` : "";
+    }
+    if (k === "gain") return `Clip gain ${fmtDb(gainDb)}: click to add a point · drag up or down to move the whole line${gp.length ? "" : " · double-click: 0 dB"}`;
+    return "";
+  };
+  const cursorFor = (k: Grab | null) => (k === "gain-pt" ? "move" : k === "gain" || k === "curve-in" || k === "curve-out" ? "ns-resize" : k ? "ew-resize" : "default");
 
   /** A marker's new beat for a pointer at tick `t`: between its neighbours, and no segment slower than 20 BPM or past 8x the tempo. */
   function markerBeat(i: number, t: number): number {
@@ -369,7 +429,11 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
     const r = box.current!.getBoundingClientRect();
     const k = editable ? hitTest(ev.clientX - r.left, ev.clientY - r.top) : null;
     const b0 = k === "curve-in" ? bendOf(fades[2]) : k === "curve-out" ? bendOf(fades[3]) : 0;
-    grab.current = k ? { kind: k, moved: false, y0: ev.clientY - r.top, b0, marker: k === "marker" ? markerAt(ev.clientX - r.left, ev.clientY - r.top) : -1 } : null;
+    const px = ev.clientX - r.left, py = ev.clientY - r.top;
+    // Option-click a gain point: remove it (Pro Tools).
+    if (k === "gain-pt" && ev.altKey) { removeGainPt(gainPtAt(px, py)); return; }
+    grab.current = k ? { kind: k, moved: false, y0: py, b0, marker: k === "marker" ? markerAt(px, py) : -1,
+      pt: k === "gain-pt" ? gainPtAt(px, py) : -1, x0: px } : null;
     if (k) dragStarted(() => { grab.current = null; setDraft({}); }); // Esc: as before the drag
     (ev.target as HTMLElement).setPointerCapture(ev.pointerId);
     if (!k) app.act.locate(app.snap(geom().tick(ev.clientX - r.left), ev.shiftKey));
@@ -379,7 +443,12 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
     const r = box.current!.getBoundingClientRect();
     const px = ev.clientX - r.left, py = ev.clientY - r.top;
     const gb = grab.current;
-    if (!gb) { cv.current!.style.cursor = editable ? cursorFor(hitTest(px, py)) : "default"; return; }
+    if (!gb) {
+      const k = editable ? hitTest(px, py) : null;
+      cv.current!.style.cursor = k ? cursorFor(k) : "default";
+      info.dom(gainWords(k, px, py));
+      return;
+    }
     gb.moved = true;
     const { tick, top, bottom } = geom();
     const t = tick(px), o = clip.span, oe = o.s + model.srcToTicks(clip, o.n);
@@ -398,9 +467,20 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
       if (Math.abs(v) < 0.04) v = 0;
       const sh: FadeShape = v === 0 ? "lin" : Math.round(v * 100) / 100;
       setDraft({ fades: gb.kind === "curve-in" ? [fades[0], fades[1], sh, fades[3]] : [fades[0], fades[1], fades[2], sh] });
+    } else if (gb.kind === "gain-pt") {
+      // Between its neighbours in time, and anywhere on the dB scale (Shift: no snap).
+      const pts = clip.gp, i = gb.pt;
+      const lo = i > 0 ? pts[i - 1][0] + 1 : 0, hi = i < pts.length - 1 ? pts[i + 1][0] - 1 : audio?.frames ?? Infinity;
+      const f = clamp(span.o + model.ticksToSrc(dc, app.snap(t, ev.shiftKey) - span.s), lo, hi);
+      const db = GAIN_MIN + ((bottom - py) / (bottom - top)) * (GAIN_MAX - GAIN_MIN);
+      const rel = Math.round((clamp(db, GAIN_MIN, GAIN_MAX) - clip.gainDb) * 10) / 10;
+      setDraft({ gp: pts.map((p, j): GainPt => (j === i ? [Math.round(f), rel] : p)) });
+      info.drag(`Gain point ${fmtDb(clip.gainDb + rel)}`);
     } else if (gb.kind === "gain") {
       const db = GAIN_MIN + ((bottom - py) / (bottom - top)) * (GAIN_MAX - GAIN_MIN);
-      setDraft({ gainDb: Math.round(clamp(db, GAIN_MIN, GAIN_MAX) * 10) / 10 });
+      const v = Math.round(clamp(db, GAIN_MIN, GAIN_MAX) * 10) / 10;
+      setDraft({ gainDb: v });
+      info.drag(`Clip gain ${fmtDb(v)}${clip.gp.length ? " · the whole line moves" : ""}`);
     } else if (gb.kind === "start") {
       // As the timeline's edge trim: not before the source's first sample (PUX-65).
       const minS = o.s - model.srcToTicks(clip, o.o, 0);
@@ -417,8 +497,10 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
   function onUp() {
     const gb = grab.current;
     grab.current = null;
-    if (gb) dragEnded();
+    if (gb) { dragEnded(); info.drag(""); }
+    if (gb?.kind === "gain" && !gb.moved && editable) { addGainPt(gb.x0); setDraft({}); return; }
     if (!gb?.moved || !editable) { setDraft({}); return; }
+    if (draft.gp) { model.setClip(clip.id, { gp: tidyGainPts(draft.gp) }); return; }
     if (draft.wm) { model.setWarpMarkers(clip.id, draft.wm, audio?.frames); return; }
     if (draft.span) model.placeClips([{ id: clip.id, span: draft.span }]);
     if (draft.fades) model.setClip(clip.id, { fades: draft.fades });
@@ -428,7 +510,8 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
   function onDouble(ev: React.MouseEvent) {
     const r = box.current!.getBoundingClientRect();
     const k = editable ? hitTest(ev.clientX - r.left, ev.clientY - r.top) : null;
-    if (k === "gain") model.setClip(clip.id, { gainDb: 0 });
+    if (k === "gain-pt") removeGainPt(gainPtAt(ev.clientX - r.left, ev.clientY - r.top));
+    if (k === "gain" && !clip.gp.length) model.setClip(clip.id, { gainDb: 0 });
     if (k === "curve-in") model.setClip(clip.id, { fades: [fades[0], fades[1], "lin", fades[3]] });
     if (k === "curve-out") model.setClip(clip.id, { fades: [fades[0], fades[1], fades[2], "lin"] });
     // Live: double-click a warp marker to delete it, the waveform to add one.
@@ -437,18 +520,23 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
   }
 
   function onMenu(ev: React.MouseEvent) {
-    if (!warped || !editable) return;
     ev.preventDefault();
+    if (!editable) return;
     const r = box.current!.getBoundingClientRect();
-    const px = ev.clientX - r.left, py = ev.clientY - r.top, t = geom().tick(px), i = markerAt(px, py);
+    const px = ev.clientX - r.left, py = ev.clientY - r.top, t = geom().tick(px), i = markerAt(px, py), gi = gainPtAt(px, py);
+    const inside = t >= s && t <= e;
     app.act.openMenu(ev.clientX, ev.clientY, [
-      i >= 0
-        ? { id: "warp-delete", label: "Delete Warp Marker", run: () => deleteMarker(i) }
-        : { id: "warp-add", label: "Add Warp Marker", run: () => addMarker(t) },
-      "-",
-      { id: "warp-straighten", label: "Remove All Warp Markers", disabled: !clip.wm.length,
-        run: () => model.setWarpMarkers(clip.id, [], audio?.frames) },
-      { id: "warp-auto", label: "Auto-Warp", run: () => app.act.autoWarp(clip.id) },
+      gi >= 0
+        ? { id: "gain-delete", label: "Delete Gain Point", run: () => removeGainPt(gi) }
+        : { id: "gain-add", label: "Add Gain Point", disabled: !inside, run: () => addGainPt(px) },
+      { id: "gain-clear", label: "Remove All Gain Points", disabled: !clip.gp.length, run: () => model.setClip(clip.id, { gp: [] }) },
+      ...(warped ? ["-" as const,
+        i >= 0
+          ? { id: "warp-delete", label: "Delete Warp Marker", run: () => deleteMarker(i) }
+          : { id: "warp-add", label: "Add Warp Marker", run: () => addMarker(t) },
+        { id: "warp-straighten", label: "Remove All Warp Markers", disabled: !clip.wm.length,
+          run: () => model.setWarpMarkers(clip.id, [], audio?.frames) },
+        { id: "warp-auto", label: "Auto-Warp", run: () => app.act.autoWarp(clip.id) }] : []),
     ]);
   }
 

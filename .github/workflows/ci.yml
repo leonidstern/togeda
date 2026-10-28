@@ -229,6 +229,15 @@ jobs:
           RELAY_BIN=../services/target/debug/relay \
           DATABASE_URL=postgres://postgres:postgres@localhost:5432/postgres \
           node scripts/engine-memory-e2e.mjs http://localhost:4173/
+          # Clip gain lines: points play and export, Clip View edits them; starts and kills its own relay on :8095.
+          RELAY_BIN=../services/target/debug/relay \
+          DATABASE_URL=postgres://postgres:postgres@localhost:5432/postgres \
+          node scripts/clip-gain-e2e.mjs http://localhost:4173/
+          # Main's checks: live loudness, Mono, Bypass all plug-ins, 1 to 9 jump to sections;
+          # starts and kills its own relay on :8097.
+          RELAY_BIN=../services/target/debug/relay \
+          DATABASE_URL=postgres://postgres:postgres@localhost:5432/postgres \
+          node scripts/main-checks-e2e.mjs http://localhost:4173/
           # A jam from the Session app: connect, upload with the app token, import; starts and kills
           # its own media-jobs and edge.
           MEDIA_JOBS_BIN=../services/target/debug/media-jobs DAW_MEDIA=../build/daw-media \

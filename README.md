@@ -19,7 +19,7 @@ small app for Mac and Windows.
   later visits open the project you had open last.
 - **Projects you share**: a link or invites, each person can view, comment or
   edit; live cursors, comments pinned to the timeline, version history.
-- **Arrangement View**: clips, takes with swipe comping, bendable fades,
+- **Arrangement View**: clips, clip gain lines with points, takes with swipe comping, bendable fades,
   sections, a Live-style ruler and loop, an info bar that explains what is
   under the pointer.
 - **Session View** (Tab): a clip grid with scenes, launching on the bar, and
@@ -27,7 +27,8 @@ small app for Mac and Windows.
 - **Warping**: loops follow the project tempo; Complex, Re-Pitch and Beats
   modes, warp markers, Transpose and Formants, Auto-Warp for whole songs.
 - **Mixing**: mixer, sends and up to four returns, track-to-track routing,
-  plug-in chains and racks with eight macros through Togeda Bridge.
+  plug-in chains and racks with eight macros through Togeda Bridge; on Main,
+  a live loudness meter (LUFS, true peak), Mono and Bypass all plug-ins.
 - **Audio in and out**: drag in files, My Library, Places (folders on your
   computer), shared project folders; `.dawproject` import and export; stems
   and mix export as 24-bit or 32-bit float WAV.

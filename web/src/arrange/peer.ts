@@ -19,6 +19,8 @@ export const lane = z.object({ name: z.string(), by: z.string(), src: z.string()
 export const send = z.tuple([finite, z.optional(z.unknown())]);
 /** A clip's warp settings: [on, mode, transpose in semitones, formants] (model.ts Warp). */
 export const warp = z.tuple([z.boolean(), z.string(), z.number().check(z.gte(-48), z.lte(48)), z.boolean()]);
+/** A clip's gain line points (Pro Tools' clip gain): [source frame, dB on top of the clip's gain], at most 1,000. */
+export const gainPts = z.array(z.tuple([z.number().check(z.gte(0)), z.number().check(z.gte(-96), z.lte(48))])).check(z.maxLength(1000));
 export const marker = z.object({ tick: z.number().check(z.gte(0)), name: z.string() });
 /** A Project Audio file everyone in the project sees, and the folders they sit in (Leo 2026-10-27). */
 export const file = z.object({

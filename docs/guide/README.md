@@ -10,10 +10,10 @@ Mac and Windows.
 
 1. [Getting started](01-getting-started.md): sign in, your first demo song, projects, updates, sharing, adding audio
 2. [Togeda Bridge](02-togeda-bridge.md): install it, pair it, use your plug-ins
-3. [Arrangement View](03-arrangement.md): clips, takes, fades, loop, sections
+3. [Arrangement View](03-arrangement.md): clips, clip gain, takes, fades, loop, sections
 4. [Session View](04-session-view.md): the clip grid, scenes and launching
 5. [Warping](05-warping.md): fitting audio to the project's tempo
-6. [Mixing](06-mixing.md): mixer, sends and returns, routing, plug-in racks
+6. [Mixing](06-mixing.md): mixer, checking the mix on Main, sends and returns, routing, plug-in racks
 7. [Working together](07-working-together.md): comments, versions, project files, Session app jams
 8. [Export](08-export.md): stems, a mix, or a project for another DAW
 9. [Keyboard shortcuts](09-shortcuts.md)

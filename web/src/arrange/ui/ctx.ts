@@ -63,6 +63,8 @@ export type LocalState = {
   slot: { track: string; scene: string } | null; // the Session View's focused slot; track "main" is the scene's own cell
   sessionMixerH: number;                     // the Session View's mixer height, this browser's
   sessionRename: string | null;              // "scene:<id>" or "clip:<id>" whose name field is open
+  mono: boolean;                             // Main folded to mono, for me only (a mono check)
+  bypass: boolean;                           // every plug-in bypassed, for me only (a before/after check)
   inlineEdit: { key: string; x: number; y: number; w: number; h: number; value: string; commit: (v: string) => void } | null; // a name typed on the timeline
 };
 
@@ -109,6 +111,8 @@ export type Ctx = {
   toasts: { listen(f: (text: string) => void): () => void };
   exporting: () => ExportContext | null;
   audio: () => ReturnType<Engine["audioStatus"]> & { started: boolean; recording: boolean };
+  /** Main's loudness while playing; reset starts integrated and true peak again. */
+  loudness: (reset?: boolean) => ReturnType<Engine["loudness"]>;
   /** The last DAWproject import's report while its sheet is open. */
   importReport: () => ImportReport | null;
   commands: Command[];
@@ -200,6 +204,9 @@ export type Ctx = {
     pan(id: string, v: number, commit: boolean): void;
     useTake(track: string, section: string, lane: string): void;
     clipGain(db: number): void;
+    /** Mono check and a before/after with every plug-in bypassed, both heard only by me. */
+    toggleMono(): void;
+    toggleBypass(): void;
     closeExport(): void;
     setLatency(mode: LatencyMode): void;
     closeImportReport(): void;

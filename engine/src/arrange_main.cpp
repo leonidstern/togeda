@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
@@ -81,6 +82,12 @@ daw::Transport gTransport;
 // Plug-in tracks (daw/bridge.h): shared with the bridge worker.
 daw::BridgeLink gLinks[daw::kBridgeLinks];
 daw::BridgeStreams gStreams(gLinks);
+// Main's live loudness (daw::LiveLoudness), measured on the mix while
+// playing, before Mono folds it: momentary, short-term, integrated, true peak.
+daw::LiveLoudness gLoudness(48000);
+std::atomic<double> gLoud[4] = {-INFINITY, -INFINITY, -INFINITY, -INFINITY};
+std::atomic<int> gLoudReset{0};
+std::atomic<int> gMono{0};  // local: Main folded to mono (both sides L+R / 2)
 std::atomic<double> gBpm{120};
 std::atomic<int> gSigNum{4}, gSigDen{4};
 
@@ -215,6 +222,17 @@ bool process(int numInputs, const AudioSampleFrame* inputs, int numOutputs,
         std::memset(out, 0, sizeof(float) * 2 * kQuantum);
         std::fill(peaks, peaks + (s.tracks.size() < kMaxTracks ? s.tracks.size() : kMaxTracks), 0.0f);
     }
+    if (restart) gLoudness.clear();
+    if (gLoudReset.exchange(0, std::memory_order_relaxed)) gLoudness.reset();
+    if (gTransport.playing) {
+        gLoudness.add(out, out + kQuantum, kQuantum);
+        gLoud[0].store(gLoudness.momentary(), std::memory_order_relaxed);
+        gLoud[1].store(gLoudness.shortTerm(), std::memory_order_relaxed);
+        gLoud[2].store(gLoudness.integrated(), std::memory_order_relaxed);
+        gLoud[3].store(gLoudness.truePeakDb(), std::memory_order_relaxed);
+    }
+    if (gMono.load(std::memory_order_relaxed))
+        for (int i = 0; i < kQuantum; ++i) out[i] = out[kQuantum + i] = 0.5f * (out[i] + out[kQuantum + i]);
     float* outs[2] = {out, out + kQuantum};
     daw::gTestSignal.render(outs, 2, kQuantum, gQuanta.load(std::memory_order_relaxed) * uint64_t(kQuantum));
 
@@ -398,6 +416,28 @@ EMSCRIPTEN_KEEPALIVE void daw_project_clip_stream(int stream, double streamAt) {
     gBuilding->clips.back().streamAt = int64_t(streamAt);
 }
 
+// A clip gain line (daw/player.h GainEnv): n points, timeline frames and dB.
+// Returns its index for daw_project_clip_env.
+EMSCRIPTEN_KEEPALIVE int daw_project_env(const double* at, const float* db, int n) {
+    if (!gBuilding || n <= 0) return -1;
+    daw::GainEnv e;
+    e.at.reserve(std::size_t(n));
+    e.db.reserve(std::size_t(n));
+    for (int i = 0; i < n; ++i) {
+        const int64_t f = int64_t(at[i]);
+        if (!e.at.empty() && f <= e.at.back()) continue;  // ascending only
+        e.at.push_back(f);
+        e.db.push_back(std::clamp(db[i], -144.0f, 48.0f));
+    }
+    gBuilding->envs.push_back(std::move(e));
+    return int(gBuilding->envs.size()) - 1;
+}
+// After daw_project_clip: that clip follows gain line `env`.
+EMSCRIPTEN_KEEPALIVE void daw_project_clip_env(int env) {
+    if (!gBuilding || gBuilding->clips.empty()) return;
+    gBuilding->clips.back().env = env;
+}
+
 // Live warp streams (daw/stream.h). map: `points` [render frame, source
 // frame] pairs from render frame 0; spans: `count` [start, length, renderAt]
 // triples in timeline frames. A plan with the same core continues the audio
@@ -547,6 +587,19 @@ EMSCRIPTEN_KEEPALIVE double daw_position() {
     return double(gPosition.load(std::memory_order_relaxed));
 }
 // Peak since the last read, then cleared. Track -1 is the master.
+// Main's live loudness into out[0..3]: momentary, short-term and integrated
+// LUFS and true peak dBTP (-inf before there is any). reset: integrated and
+// true peak start again at the next block.
+EMSCRIPTEN_KEEPALIVE void daw_loudness(double* out, int reset) {
+    for (int i = 0; i < 4; ++i) out[i] = gLoud[i].load(std::memory_order_relaxed);
+    if (reset) {
+        gLoudReset.store(1, std::memory_order_relaxed);
+        gLoud[2].store(-INFINITY, std::memory_order_relaxed);
+        gLoud[3].store(-INFINITY, std::memory_order_relaxed);
+    }
+}
+// Main folded to mono, for me only (a mono check).
+EMSCRIPTEN_KEEPALIVE void daw_set_mono(int on) { gMono.store(on ? 1 : 0, std::memory_order_relaxed); }
 EMSCRIPTEN_KEEPALIVE float daw_take_peak(int track) {
     const int i = track < 0 ? kMaxTracks : track;
     if (i > kMaxTracks) return 0.0f;

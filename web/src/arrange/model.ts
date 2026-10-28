@@ -124,7 +124,37 @@ export type Clip = {
   id: string; span: Span; name: string; blob: string | null; ch: number | null;
   gainDb: number; fades: Fades | null; ct: number; lane: string | null;
   warp: Warp | null; wb: number | null; wm: WarpMarker[];
+  /** Clip gain line points, by source frame (GainPt). Empty: a flat line at gainDb. */
+  gp: GainPt[];
 };
+/**
+ * A point on a clip's gain line, one atomic value `gp` per clip: the source
+ * frame it sits on (so trimming, splitting and copying keep it on the same
+ * sound) and dB on top of the clip's gain, so the Gain field moves the whole
+ * line. Straight in dB between points, flat before the first and after the
+ * last (engine: daw/player.h GainEnv).
+ */
+export type GainPt = [f: number, db: number];
+export const GAIN_PTS_MAX = 1000;
+/** A clip's gain line in dB at source frame f: its gain plus the line. */
+export function gainLineDb(c: Pick<Clip, "gainDb" | "gp">, f: number): number {
+  const p = c.gp;
+  if (!p.length) return c.gainDb;
+  if (f <= p[0][0]) return c.gainDb + p[0][1];
+  for (let i = 1; i < p.length; i++) {
+    if (f < p[i][0]) return c.gainDb + p[i - 1][1] + ((p[i][1] - p[i - 1][1]) * (f - p[i - 1][0])) / (p[i][0] - p[i - 1][0]);
+  }
+  return c.gainDb + p[p.length - 1][1];
+}
+/** Points sorted by frame, one per frame, rounded (frames whole, dB to 0.1). */
+export function tidyGainPts(pts: readonly GainPt[]): GainPt[] {
+  const out: GainPt[] = [];
+  for (const [f, db] of [...pts].sort((a, b) => a[0] - b[0])) {
+    const p: GainPt = [Math.max(0, Math.round(f)), Math.round(Math.max(-96, Math.min(48, db)) * 10) / 10];
+    if (out.length && out[out.length - 1][0] === p[0]) out[out.length - 1] = p; else out.push(p);
+  }
+  return out.slice(0, GAIN_PTS_MAX);
+}
 /** Warp modes (ENG-81, Live's names): Complex keeps the pitch, Re-Pitch is tape style, Beats slices at transients. */
 export type WarpMode = "complex" | "repitch" | "beats";
 export const WARP_MODES: { id: WarpMode; label: string }[] = [
@@ -351,6 +381,7 @@ export class Model {
         gainDb: peer.or(peer.num, c.get("gainDb"), 0), fades: peer.or(peer.fades, c.get("fades"), null),
         ct: peer.or(peer.num, c.get("ct"), 0), lane: peer.or(peer.str, c.get("lane"), null),
         warp: readWarp(c.get("warp")), wb: peer.or(peer.bpm, c.get("wb"), null), wm: markersOf(c),
+        gp: [...peer.or(peer.gainPts, c.get("gp"), [])].sort((a, b) => a[0] - b[0]),
       });
     }
     // CD-28: creation order, then id.
@@ -880,6 +911,7 @@ export class Model {
     const m = this.clip(id);
     if (!m) return;
     m.set("gainDb", src.gainDb);
+    if (src.gp.length) m.set("gp", src.gp);
     if (src.fades) m.set("fades", src.fades);
     if (src.warp) m.set("warp", warpValue(src.warp));
     if (src.wb) m.set("wb", src.wb);
@@ -994,7 +1026,7 @@ export class Model {
   }
 
   setSpan(id: string, span: Span) { this.clip(id)?.set("span", span); this.doc.commit(); }
-  setClip(id: string, fields: { gainDb?: number; name?: string; fades?: Fades }) {
+  setClip(id: string, fields: { gainDb?: number; name?: string; fades?: Fades; gp?: GainPt[] }) {
     const m = this.clip(id);
     if (!m) return;
     for (const [k, v] of Object.entries(fields)) m.set(k, v as never);

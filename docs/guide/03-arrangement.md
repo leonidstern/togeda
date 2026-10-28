@@ -10,7 +10,8 @@ The ruler has three rows:
 
 - **Sections** (top): named parts of the song such as Intro or Chorus.
   Double-click the strip to add or rename one; right-click a section to play
-  or loop from it.
+  or loop from it. The first nine are numbered: press **1** to **9** to jump
+  to one.
 - **Bar numbers**: drag up or down to zoom, sideways to scroll; double-click
   to fit the whole song. Drag on the bar numbers to set the loop.
 - **Play strip** (bottom): click to play from there. The loop brace sits here;
@@ -38,6 +39,23 @@ fade shape, and the warp settings ([Warping](05-warping.md)).
 
 ![Clip View](images/clip-view.png)
 
+## Clip gain
+
+The dashed line in Clip View is the clip's gain, as in Pro Tools. Use it to
+even out a part before any plug-in, for example a loud word in a vocal.
+
+- **Drag the line** up or down to change the whole clip. The **Gain** field
+  does the same.
+- **Click the line** to put a point on it, then **drag the point** to shape
+  the line. The level goes straight from one point to the next, and stays
+  where the first and last points are before and after them.
+- **Double-click** a point, or **Option**-click it, to remove it. Right-click
+  for **Add Gain Point** and **Remove All Gain Points**.
+
+A clip with points shows its line on the timeline too, and its waveform
+follows it. The points stay on the same sound when you trim, split or copy the
+clip. **Save to Computer…** and DAW Project exports include the line.
+
 ## Tracks
 
 - **Cmd+Option+T** adds an audio track. Drag a header to reorder;
@@ -62,6 +80,7 @@ keeps the take that was playing where you added it.
 | Play or stop | **Space** |
 | Go to the start | **Return** or **Home**, or click Stop again (or double-click it) |
 | One bar back or forward | **,** and **.** |
+| Go to section 1 to 9 | **1** to **9** |
 | Zoom | **Cmd+scroll**, pinch, or **=** and **-** |
 | Zoom to the selection, and back | **Z**, then **X** |
 | Fit the song in the window | **W** |

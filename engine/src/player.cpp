@@ -28,6 +28,16 @@ float envelope(const ClipPlay& c, int64_t k) {
 
 }  // namespace
 
+float GainEnv::dbAt(int64_t f) const {
+    if (at.empty()) return 0.0f;
+    const auto it = std::upper_bound(at.begin(), at.end(), f);
+    if (it == at.begin()) return db.front();
+    if (it == at.end()) return db.back();
+    const std::size_t i = std::size_t(it - at.begin());
+    const double u = double(f - at[i - 1]) / double(at[i] - at[i - 1]);
+    return float(db[i - 1] + (db[i] - db[i - 1]) * u);
+}
+
 void Snapshot::prepare() {
     std::sort(clips.begin(), clips.end(), [](const ClipPlay& a, const ClipPlay& b) {
         if (a.track != b.track) return a.track < b.track;
@@ -43,7 +53,7 @@ void Snapshot::prepare() {
             ClipPlay& b = clips[j];
             if (b.track != a.track || b.start > end) break;
             if (b.start == end && b.source == a.source && b.channel == a.channel &&
-                b.offset == a.offset + a.length && b.gain == a.gain) {
+                b.offset == a.offset + a.length && b.gain == a.gain && b.env == a.env) {
                 a.fadeOut = 0;
                 b.fadeIn = 0;
             }
@@ -81,6 +91,7 @@ void renderClips(const Snapshot& s, int t, std::size_t ci, int64_t pos, int fram
         int64_t fadeFrom = 0;
         const int64_t r0 = c.streamAt + (lo - c.start);
         if (c.stream >= 0 && s.streams) sCount = s.streams->fetch(c.stream, r0, int(hi - lo), sl, sr, sFirst, fadeFrom);
+        const GainEnv* env = c.env >= 0 && std::size_t(c.env) < s.envs.size() ? &s.envs[std::size_t(c.env)] : nullptr;
         for (int64_t f = lo; f < hi; ++f) {
             const int i = int(f - pos);
             if (covered[i]) continue;
@@ -105,7 +116,8 @@ void renderClips(const Snapshot& s, int t, std::size_t ci, int64_t pos, int fram
                 l += (sl[j] - l) * x;
                 r += (sr[j] - r) * x;
             }
-            const float g = c.gain * envelope(c, k);
+            float g = c.gain * envelope(c, k);
+            if (env) g *= std::exp2(env->dbAt(f) * 0.16609640474f);  // log2(10) / 20
             tl[i] = l * g;
             tr[i] = r * g;
         }

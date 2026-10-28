@@ -26,6 +26,7 @@ int trackChannels(const Snapshot& s, int track) {
 Snapshot exportView(const Snapshot& s, int track, StemMode mode, float masterGain) {
     Snapshot v;
     v.sources = s.sources;
+    v.envs = s.envs;
     v.tracks = s.tracks;
     for (TrackPlay& t : v.tracks) t.solo = false;  // solo is local (PUX-152)
     v.master = track < 0 || mode == StemMode::AsHeard ? masterGain : 1.0f;
@@ -76,14 +77,14 @@ Snapshot exportView(const Snapshot& s, int track, StemMode mode, float masterGai
 
 // ---------- Loudness ----------
 
-double LoudnessMeter::Biquad::run(int ch, double x) {
+double KBiquad::run(int ch, double x) {
     const double y = b0 * x + z1[ch];
     z1[ch] = b1 * x - a1 * y + z2[ch];
     z2[ch] = b2 * x - a2 * y;
     return y;
 }
 
-LoudnessMeter::LoudnessMeter(int rate) : step_(std::max(1, rate / 10)) {
+void kWeighting(int rate, KBiquad& shelf, KBiquad& highpass) {
     // K-weighting for any rate (the BS.1770 48 kHz coefficients, re-derived
     // through the bilinear transform as libebur128 does).
     const double pi = 3.14159265358979323846;
@@ -93,26 +94,30 @@ LoudnessMeter::LoudnessMeter(int rate) : step_(std::max(1, rate / 10)) {
         const double vh = std::pow(10.0, g / 20.0);
         const double vb = std::pow(vh, 0.4996667741545416);
         const double a0 = 1.0 + k / q + k * k;
-        shelf_.b0 = (vh + vb * k / q + k * k) / a0;
-        shelf_.b1 = 2.0 * (k * k - vh) / a0;
-        shelf_.b2 = (vh - vb * k / q + k * k) / a0;
-        shelf_.a1 = 2.0 * (k * k - 1.0) / a0;
-        shelf_.a2 = (1.0 - k / q + k * k) / a0;
+        shelf.b0 = (vh + vb * k / q + k * k) / a0;
+        shelf.b1 = 2.0 * (k * k - vh) / a0;
+        shelf.b2 = (vh - vb * k / q + k * k) / a0;
+        shelf.a1 = 2.0 * (k * k - 1.0) / a0;
+        shelf.a2 = (1.0 - k / q + k * k) / a0;
     }
     {
         const double f0 = 38.13547087602444, q = 0.5003270373238773;
         const double k = std::tan(pi * f0 / rate);
         const double a0 = 1.0 + k / q + k * k;
-        highpass_.b0 = 1.0;
-        highpass_.b1 = -2.0;
-        highpass_.b2 = 1.0;
-        highpass_.a1 = 2.0 * (k * k - 1.0) / a0;
-        highpass_.a2 = (1.0 - k / q + k * k) / a0;
+        highpass.b0 = 1.0;
+        highpass.b1 = -2.0;
+        highpass.b2 = 1.0;
+        highpass.a1 = 2.0 * (k * k - 1.0) / a0;
+        highpass.a2 = (1.0 - k / q + k * k) / a0;
     }
-    // True peak: 4x polyphase interpolator, 48-tap Blackman-windowed sinc,
-    // each phase normalised to unity gain at DC.
-    constexpr int n = 4 * kTaps;
-    taps_.assign(n, 0.0f);
+}
+
+std::vector<float> truePeakTaps() {
+    // 4x polyphase interpolator, 48-tap Blackman-windowed sinc, each phase
+    // normalised to unity gain at DC.
+    const double pi = 3.14159265358979323846;
+    constexpr int kTaps = kTruePeakTaps, n = 4 * kTaps;
+    std::vector<float> taps(n, 0.0f);
     for (int p = 0; p < 4; ++p) {
         double sum = 0;
         for (int k = 0; k < kTaps; ++k) {
@@ -121,11 +126,17 @@ LoudnessMeter::LoudnessMeter(int rate) : step_(std::max(1, rate / 10)) {
             const double sinc = x == 0 ? 1.0 : std::sin(pi * x) / (pi * x);
             const double w = 0.42 - 0.5 * std::cos(2 * pi * (i + 0.5) / n) +
                              0.08 * std::cos(4 * pi * (i + 0.5) / n);
-            taps_[std::size_t(p * kTaps + k)] = float(sinc * w);
+            taps[std::size_t(p * kTaps + k)] = float(sinc * w);
             sum += sinc * w;
         }
-        for (int k = 0; k < kTaps; ++k) taps_[std::size_t(p * kTaps + k)] = float(taps_[std::size_t(p * kTaps + k)] / sum);
+        for (int k = 0; k < kTaps; ++k) taps[std::size_t(p * kTaps + k)] = float(taps[std::size_t(p * kTaps + k)] / sum);
     }
+    return taps;
+}
+
+LoudnessMeter::LoudnessMeter(int rate) : step_(std::max(1, rate / 10)) {
+    kWeighting(rate, shelf_, highpass_);
+    taps_ = truePeakTaps();
     hist_.assign(2 * kTaps, 0.0f);
 }
 
@@ -216,6 +227,89 @@ double LoudnessMeter::truePeakDb() const {
 double LoudnessMeter::samplePeakDb() const {
     return samplePeak_ > 0 ? 20.0 * std::log10(samplePeak_)
                            : -std::numeric_limits<double>::infinity();
+}
+
+// ---------- Live loudness ----------
+
+LiveLoudness::LiveLoudness(int rate) : step_(std::max(1, rate / 10)) {
+    kWeighting(rate, shelf_, highpass_);
+    taps_ = truePeakTaps();
+    hist_.assign(2 * kTruePeakTaps, 0.0f);
+    clear();
+}
+
+void LiveLoudness::clear() {
+    std::fill(ring_, ring_ + kSteps, 0.0);
+    ringPos_ = ringFilled_ = 0;
+    acc_ = 0;
+    filled_ = 0;
+    momentary_ = shortTerm_ = -std::numeric_limits<double>::infinity();
+    reset();
+}
+
+void LiveLoudness::reset() {
+    std::fill(binEnergy_, binEnergy_ + kBins, 0.0);
+    std::fill(binCount_, binCount_ + kBins, 0u);
+    integrated_ = -std::numeric_limits<double>::infinity();
+    truePeak_ = 0;
+}
+
+double LiveLoudness::truePeakDb() const {
+    return truePeak_ > 0 ? 20.0 * std::log10(truePeak_) : -std::numeric_limits<double>::infinity();
+}
+
+void LiveLoudness::add(const float* l, const float* r, int frames) {
+    constexpr int kTaps = kTruePeakTaps;
+    for (int i = 0; i < frames; ++i) {
+        const float x[2] = {l[i], r[i]};
+        histPos_ = (histPos_ + 1) % kTaps;
+        for (int ch = 0; ch < 2; ++ch) {
+            truePeak_ = std::max(truePeak_, std::fabs(x[ch]));
+            float* h = &hist_[std::size_t(ch * kTaps)];
+            h[histPos_] = x[ch];
+            for (int p = 0; p < 4; ++p) {
+                const float* t = &taps_[std::size_t(p * kTaps)];
+                float y = 0;
+                for (int k = 0; k < kTaps; ++k) y += t[k] * h[(histPos_ - k + kTaps) % kTaps];
+                truePeak_ = std::max(truePeak_, std::fabs(y));
+            }
+            const double k = highpass_.run(ch, shelf_.run(ch, x[ch]));
+            acc_ += k * k;
+        }
+        if (++filled_ == step_) step();
+    }
+}
+
+void LiveLoudness::step() {
+    ring_[ringPos_] = acc_;
+    ringPos_ = (ringPos_ + 1) % kSteps;
+    ringFilled_ = std::min(ringFilled_ + 1, kSteps);
+    acc_ = 0;
+    filled_ = 0;
+    auto mean = [&](int n) {
+        double sum = 0;
+        for (int i = 1; i <= n; ++i) sum += ring_[(ringPos_ - i + kSteps) % kSteps];
+        return std::max(0.0, sum) / double(n * step_);
+    };
+    const double inf = -std::numeric_limits<double>::infinity();
+    momentary_ = ringFilled_ >= 4 ? lufs(mean(4)) : inf;
+    shortTerm_ = ringFilled_ >= kSteps ? lufs(mean(kSteps)) : ringFilled_ >= 4 ? lufs(mean(ringFilled_)) : inf;
+    if (ringFilled_ < 4) return;
+    // The 400 ms block that just ended (75% overlap): into the histogram,
+    // then the two gates over it.
+    const double e = mean(4), le = lufs(e);
+    if (!(le > -70.0)) return;
+    const int bin = std::clamp(int((le + 70.0) * 10.0), 0, kBins - 1);
+    binEnergy_[bin] += e;
+    ++binCount_[bin];
+    double sum = 0;
+    uint64_t n = 0;
+    for (int b = 0; b < kBins; ++b) sum += binEnergy_[b], n += binCount_[b];
+    const double gate = lufs(sum / double(n)) - 10.0;
+    double gated = 0;
+    uint64_t m = 0;
+    for (int b = std::max(0, int((gate + 70.0) * 10.0)); b < kBins; ++b) gated += binEnergy_[b], m += binCount_[b];
+    integrated_ = m ? lufs(gated / double(m)) : inf;
 }
 
 // ---------- Rendering ----------
