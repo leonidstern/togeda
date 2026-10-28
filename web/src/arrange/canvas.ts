@@ -19,9 +19,15 @@ import { fadeGain, PPQ, type FadeShape } from "./model";
 export const RULER_H = SIZE.ruler;
 const MARKERS_H = 18;
 export const BARS_END = MARKERS_H + 20;
+/** A marker name no one typed: empty, or another DAW's default ("Untitled", "Marker 3", "Locator"). */
+export const madeUpName = (name: string) => /^\s*(untitled|new)?\s*(marker|locator|cue|memory location|section)?\s*\d*\s*$/i.test(name);
 const CLIP_HEAD = 15;
+/** The loop corner (Logic's loop pointer): its width in the name bar, and the narrowest clip that shows it. */
+const LOOP_GRAB = 17, LOOP_MIN = 48;
 const EDGE_PX = 6;
-const FADE_GRAB = 6; // px around a fade handle
+const FADE_GRAB = 7; // px around a fade handle
+/** The fade handles' color, Live's bright green. */
+const HANDLE_LIME = "#8cff5a";
 /** A fade's gain at u (0..1 along it): straight, or equal power. */
 /** A fade's height at u (0..1 left to right) as the engine plays it: a fade out mirrors its fade in. */
 const fadeAt = (u: number, rising: boolean, shape: FadeShape) => fadeGain(shape, rising ? u : 1 - u);
@@ -58,6 +64,8 @@ export type DrawClip = {
   dim?: boolean;                                   // take-lane clip
   highlights?: { s: number; e: number; label: string }[]; // used parts of a take lane
   editable: boolean;                               // comp pieces are not dragged
+  /** Logic's loop pointer: the name bar's right corner drags out repeats (main.tsx loopClip). */
+  loop?: boolean;
   top?: boolean;                                   // being dragged: drawn over the others (N3)
   /** Fade lengths in ticks and shapes; `handles` when the clip is hovered or selected (as Live). */
   /** xin, xout: that edge is a crossfade, drawn with Scene.xfades; only the fade-in's square shows (it sets the part after the edit). */
@@ -105,7 +113,7 @@ export type RulerTc = (t0: number, t1: number, minTicks: number) => { tick: numb
 export type View = { pxPerTick: number; scrollTick: number; scrollY: number; width: number; height: number };
 export type Hit =
   | { area: "markers" | "bars" | "play"; tick: number }
-  | { area: "lane"; tick: number; row: number | null; clip: DrawClip | null; part: "body" | "select" | "left" | "right" | "fade-in" | "fade-out" | "curve-in" | "curve-out" | null };
+  | { area: "lane"; tick: number; row: number | null; clip: DrawClip | null; part: "body" | "select" | "left" | "right" | "loop" | "fade-in" | "fade-out" | "curve-in" | "curve-out" | null };
 
 // Zoomed out the shapes are meshes of whole-pixel columns: no path to fill on
 // the GPU each frame (stress X5: 30 tracks scrolled at 6–10 fps).
@@ -262,6 +270,7 @@ export class ArrangeCanvas {
       // As in Live (Leo 2026-10-28, "make dragging clip on header and selecting on other zone"):
       // the clip's title bar moves it, the rest of it selects time. Take lanes comp instead.
       const r = scene.rows[row], top = r.y - view.scrollY + RULER_H + 3;
+      if (c.loop && r.kind === "track" && w >= LOOP_MIN && y < top + CLIP_HEAD && x1 - x < LOOP_GRAB) return { area: "lane", tick, row, clip: c, part: "loop" };
       const part = x - x0 < edge ? "left" : x1 - x < edge ? "right" : r.kind === "track" && y >= top + CLIP_HEAD ? "select" : "body";
       return { area: "lane", tick, row, clip: c, part };
     }
@@ -336,7 +345,7 @@ export class ArrangeCanvas {
       if (!r || r.y + r.h < visibleTop || r.y > visibleBottom) continue;
       const x0 = this.x(view, clip.s), x1 = this.x(view, clip.e);
       if (x1 < 0 || x0 > w) continue;
-      this.drawClip(c, clip, r, x0, x1, view);
+      this.drawClip(c, clip, r, x0, x1, view, minor, major);
     }
     for (const g of scene.ghosts) {
       // Past the last row: a drop that makes a new track.
@@ -577,21 +586,23 @@ export class ArrangeCanvas {
     const ck = this.ck, p = this.paint;
     if (!f.handles) return;
     const hy = handleY(top);
+    // As Live's (Leo 2026-10-28, "more visible on hover"): bright green with a dark edge, on any clip color.
+    const lime = hex(ck, HANDLE_LIME), edge = ck.Color4f(0.08, 0.08, 0.09, 0.9);
     for (const hx of f.xout ? [x0 + fin] : [x0 + fin, x1 - fout]) {
-      p.setColor(ck.Color4f(0, 0, 0, 0.6));
+      p.setColor(edge);
+      c.drawRect(ck.LTRBRect(hx - 5, hy - 5, hx + 5, hy + 5), p);
+      p.setColor(lime);
       c.drawRect(ck.LTRBRect(hx - 4, hy - 4, hx + 4, hy + 4), p);
-      p.setColor(ck.Color4f(1, 1, 1, 1));
-      c.drawRect(ck.LTRBRect(hx - 3, hy - 3, hx + 3, hy + 3), p);
     }
     // Diamonds: drag up or down to bend the curve; a double-click straightens it.
     for (const [a, b, rising, shape] of [[x0, x0 + fin, true, f.inShape], [x1 - fout, x1, false, f.outShape]] as const) {
       if (b - a < 16 || (rising ? f.xin : f.xout)) continue;
       const [dx, dy] = curveMid(a, b, top, bottom, rising, shape);
-      p.setColor(ck.Color4f(0, 0, 0, 0.6));
-      const back = this.poly([dx, dy - 5, dx + 5, dy, dx, dy + 5, dx - 5, dy]);
+      p.setColor(edge);
+      const back = this.poly([dx, dy - 6, dx + 6, dy, dx, dy + 6, dx - 6, dy]);
       c.drawPath(back, p); back.delete();
-      p.setColor(ck.Color4f(1, 1, 1, 1));
-      const dia = this.poly([dx, dy - 3.5, dx + 3.5, dy, dx, dy + 3.5, dx - 3.5, dy]);
+      p.setColor(lime);
+      const dia = this.poly([dx, dy - 4.5, dx + 4.5, dy, dx, dy + 4.5, dx - 4.5, dy]);
       c.drawPath(dia, p); dia.delete();
     }
   }
@@ -677,7 +688,7 @@ export class ArrangeCanvas {
     for (const [px, py] of xy) if (px >= x0 && px <= x1) c.drawCircle(px, py, 2.5, p);
   }
 
-  private drawClip(c: Canvas, clip: DrawClip, r: Row, x0: number, x1: number, view: View) {
+  private drawClip(c: Canvas, clip: DrawClip, r: Row, x0: number, x1: number, view: View, minor: number, major: number) {
     const ck = this.ck, p = this.paint;
     const y0 = r.y + 3, y1 = r.y + r.h - 3;
     const lane = r.kind === "lane";
@@ -701,8 +712,18 @@ export class ArrangeCanvas {
     } else {
       // Leo's pick (look D, 2026-10-27): as Ableton, a light clip in the
       // track color with a dark waveform. Take lanes stay dim.
-      p.setColor(hex(ck, clip.color, (clip.dim ? 0.1 : 0.85) * a));
+      // Solid, with the bar and beat lines over it as in Live (Leo 2026-10-28, "i like this contrast").
+      p.setColor(hex(ck, clip.color, (clip.dim ? 0.1 : 1) * a));
       c.drawRect(rect, p);
+      if (!clip.dim) {
+        const lo = Math.max(clip.s, view.scrollTick), hi = Math.min(clip.e, view.scrollTick + view.width / view.pxPerTick);
+        for (let t = Math.ceil(lo / minor) * minor; t < hi; t += minor) {
+          const x = Math.round(this.x(view, t)) + 0.5;
+          if (x <= x0 + 1) continue;
+          p.setColor(hex(ck, C.ink, (Math.abs(t % major) < 1e-6 ? 0.22 : 0.1) * a));
+          c.drawRect(ck.XYWHRect(x, y0 + head, 1, y1 - y0 - head), p);
+        }
+      }
     }
     for (const h of clip.highlights ?? []) {
       p.setColor(hex(ck, clip.color, 0.3));
@@ -718,7 +739,7 @@ export class ArrangeCanvas {
         p.setColor(hex(ck, ink, light));
         fill(outer);
         p.setColor(hex(ck, ink, solid));
-        if (line) { p.setStyle(ck.PaintStyle.Stroke); p.setStrokeWidth(1 / sx); }
+        if (line) { p.setStyle(ck.PaintStyle.Stroke); p.setStrokeWidth(1.5 / sx); }
         fill(inner);
         p.setStyle(ck.PaintStyle.Fill);
       };
@@ -726,7 +747,7 @@ export class ArrangeCanvas {
       // On whole device pixels, so the columns' edges are sharp.
       c.translate(Math.round(x0 * this.dpr) / this.dpr, Math.round((y0 + head) * this.dpr) / this.dpr);
       c.scale(sx, 1);
-      paint((clip.dim ? 0.2 : 0.3) * a, (clip.dim ? 0.4 : 0.85) * a);
+      paint((clip.dim ? 0.2 : 0.45) * a, (clip.dim ? 0.4 : 1) * a);
       for (const h of clip.highlights ?? []) {
         c.save();
         c.clipRect(ck.LTRBRect((this.x(view, h.s) - x0) / sx, 0, (this.x(view, h.e) - x0) / sx, y1 - y0), ck.ClipOp.Intersect, false);
@@ -745,8 +766,11 @@ export class ArrangeCanvas {
       c.drawRect(ck.LTRBRect(x0, y0, x1, y0 + head), p);
       // A hairline under the name: the body is now nearly the name bar's color (look D).
       if (!clip.pending && !clip.dim) { p.setColor(hex(ck, C.ink, 0.25)); c.drawRect(ck.LTRBRect(x0, y0 + head - 1 / this.dpr, x1, y0 + head), p); }
-      p.setColor(hex(ck, clip.pending || clip.muted || dark(clip.color) ? C.text : C.ink));
-      this.text(c, clip.pending ? `Waiting for audio · ${clip.name}` : clip.name, nx + 6, y0 + 11, x1 - nx - 12, this.smallFont);
+      const ink = clip.pending || clip.muted || dark(clip.color) ? C.text : C.ink;
+      const corner = !!clip.loop && x1 - x0 >= LOOP_MIN;
+      p.setColor(hex(ck, ink));
+      this.text(c, clip.pending ? `Waiting for audio · ${clip.name}` : clip.name, nx + 6, y0 + 11, x1 - nx - 12 - (corner ? LOOP_GRAB : 0), this.smallFont);
+      if (corner) this.drawLoopCorner(c, x1, y0, ink);
     } else if (!clip.highlights?.length) {
       p.setColor(hex(ck, C.text, 0.75));
       this.text(c, clip.name, nx + 6, y0 + 12, x1 - nx - 12, this.font);
@@ -778,6 +802,32 @@ export class ArrangeCanvas {
       p.setColor(hex(ck, C.ink));
       this.text(c, clip.tag.text, x1 - tw + 6, y0 + 11, tw, this.smallFont);
     }
+  }
+
+  /** The loop corner: a hairline and a circular arrow at the name bar's right end, always shown so it can be found (no hover-only parts). */
+  private drawLoopCorner(c: Canvas, x1: number, y0: number, ink: string) {
+    const ck = this.ck, p = this.paint;
+    p.setColor(hex(ck, ink, 0.25));
+    c.drawRect(ck.LTRBRect(x1 - LOOP_GRAB, y0 + 3, x1 - LOOP_GRAB + 1 / this.dpr, y0 + CLIP_HEAD - 3), p);
+    const cx = x1 - LOOP_GRAB / 2, cy = y0 + 7.5, r = 3.5;
+    const b = new ck.PathBuilder();
+    for (let i = 0; i <= 12; i++) {
+      const a = ((-40 + i * 25) * Math.PI) / 180;
+      if (i) b.lineTo(cx + r * Math.cos(a), cy + r * Math.sin(a)); else b.moveTo(cx + r * Math.cos(a), cy + r * Math.sin(a));
+    }
+    const arc = b.detachAndDelete();
+    p.setColor(hex(ck, ink, 0.85));
+    p.setStyle(ck.PaintStyle.Stroke);
+    p.setStrokeWidth(1);
+    c.drawPath(arc, p);
+    arc.delete();
+    p.setStyle(ck.PaintStyle.Fill);
+    // The arrow's head at the arc's end, pointing along it.
+    const a = (260 * Math.PI) / 180, ex = cx + r * Math.cos(a), ey = cy + r * Math.sin(a);
+    const tx = -Math.sin(a), ty = Math.cos(a), nx = Math.cos(a), ny = Math.sin(a);
+    const head = this.poly([ex + tx * 2.5, ey + ty * 2.5, ex + nx * 2, ey + ny * 2, ex - nx * 2, ey - ny * 2]);
+    c.drawPath(head, p);
+    head.delete();
   }
 
   // SkImages of the filmstrip's pictures, by bitmap; the oldest go first.
@@ -914,17 +964,18 @@ export class ArrangeCanvas {
     }
     // Markers (PUX-77) as pills.
     // The first nine carry their number: that key jumps there (Pro Tools' memory locations).
+    // A name another DAW made up ("Untitled", "Marker 3") isn't drawn: the number says as much (Leo, 2026-10-28).
     scene.markers.forEach((m, i) => {
       const x = this.x(view, m.tick);
       if (x > w) return;
-      const num = i < 9 ? String(i + 1) : "", nw = num ? this.width(num, this.smallFont) + 5 : 0;
-      const tw = nw + this.width(m.name, this.smallFont) + 12;
+      const name = madeUpName(m.name) ? "" : m.name;
+      const num = i < 9 || !name ? String(i + 1) : "", nw = num ? this.width(num, this.smallFont) + (name ? 5 : 0) : 0;
+      const tw = nw + this.width(name, this.smallFont) + 12;
       if (x + tw < 0) return;
       p.setColor(hex(ck, C.marker));
       c.drawRRect(ck.RRectXY(ck.XYWHRect(x + 1, 2, tw, 14), 2, 2), p);
       if (num) { p.setColor(hex(ck, C.text2)); c.drawText(num, x + 7, 13, p, this.smallFont); }
-      p.setColor(hex(ck, C.text));
-      c.drawText(m.name, x + 7 + nw, 13, p, this.smallFont);
+      if (name) { p.setColor(hex(ck, C.text)); c.drawText(name, x + 7 + nw, 13, p, this.smallFont); }
     });
     // Others' playheads on the ruler only (PUX-44).
     for (const o of scene.others) {

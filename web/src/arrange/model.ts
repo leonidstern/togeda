@@ -136,6 +136,8 @@ export type Clip = {
    * Null: an ordinary fade-in.
    */
   xf: number | null;
+  /** The crossfade's link, set in the Fades dialog: equal power or equal gain. Left out: equal gain across a cut in one recording, else equal power. */
+  xs?: "eqp" | "lin";
   /** Process Clip: the steps rendered onto this clip's audio, or null. `blob` is the one playing. */
   pv: ClipProc | null;
   /**
@@ -144,6 +146,12 @@ export type Clip = {
    * clips do too, without the mark.
    */
   spot?: boolean;
+  /** Muted (Pro Tools' Clip Mute, Live's 0): kept on the timeline, greyed, not heard or exported. */
+  mute?: boolean;
+  /** Its own color (a track color index), else the track's. */
+  color?: number;
+  /** A repeat made by dragging the loop corner (Logic's loop pointer): the id of the clip it repeats. */
+  lg?: string;
 };
 /**
  * Process Clip (Pro Tools' AudioSuite, Leo 2026-10-28): plug-ins rendered
@@ -298,6 +306,12 @@ export function versionLabel(v: Video, i: number): string {
   return m ? `v${Number(m[1])}` : `Cut ${i + 1}`;
 }
 export const MAX_CUTS = 5000;
+/** Repeats one loop drag makes at most. */
+export const MAX_REPEATS = 256;
+/** A clip's own color: a track color index, else null. */
+export function clipColor(v: unknown): number | null {
+  return Number.isInteger(v) && (v as number) >= 0 && (v as number) < 12 ? (v as number) : null;
+}
 
 export function newId(): string {
   const b = crypto.getRandomValues(new Uint8Array(12));
@@ -473,6 +487,10 @@ export class Model {
         xf: peer.or(peer.frames, c.get("xf"), null),
         pv: readProc(c.get("pv")),
         ...(c.get("spot") === true ? { spot: true } : {}),
+        ...(c.get("mute") === true ? { mute: true } : {}),
+        ...(clipColor(c.get("color")) !== null ? { color: clipColor(c.get("color"))! } : {}),
+        ...(typeof c.get("lg") === "string" ? { lg: c.get("lg") as string } : {}),
+        ...(c.get("xs") === "eqp" || c.get("xs") === "lin" ? { xs: c.get("xs") as "eqp" | "lin" } : {}),
       });
     }
     // CD-28: creation order, then id.
@@ -1096,10 +1114,13 @@ export class Model {
     if (src.pv) m.set("pv", src.pv);
     if (src.fades) m.set("fades", src.fades);
     if (src.fades && src.xf !== null) m.set("xf", src.xf);
+    if (src.fades && src.xf !== null && src.xs) m.set("xs", src.xs);
     if (src.warp) m.set("warp", warpValue(src.warp));
     if (src.wb) m.set("wb", src.wb);
     for (const w of src.wm) m.set(`wm:${w.f}`, w.b);
     if (src.spot) m.set("spot", true);
+    if (src.mute) m.set("mute", true);
+    if (src.color !== undefined) m.set("color", src.color);
   }
 
   /**
@@ -1172,6 +1193,8 @@ export class Model {
         const m = this.clip(id)!;
         m.set("span", mv.span);
         m.set("ct", this.nextCt()); // the dropped clip plays on top
+        // A repeat moved on its own leaves its loop; moved with the clip it repeats, it stays in it.
+        if (src.lg && !moves.some((x) => x.id === src.lg)) m.delete("lg");
       }
       placed.push(id);
     }
@@ -1217,6 +1240,71 @@ export class Model {
     if (!m) return;
     for (const [k, v] of Object.entries(fields)) m.set(k, v as never);
     this.doc.commit();
+  }
+
+  /** Clip Mute and clip color on several clips, one undo step. A color of null: the track's again. */
+  setClipLook(ids: string[], look: { mute?: boolean; color?: number | null }) {
+    for (const id of ids) {
+      const m = this.clip(id);
+      if (!m) continue;
+      if (look.mute !== undefined) { if (look.mute) m.set("mute", true); else m.delete("mute"); }
+      if (look.color !== undefined) { if (look.color === null) m.delete("color"); else m.set("color", look.color); }
+    }
+    this.doc.commit();
+  }
+
+  /**
+   * Reverse: the clip plays `blob`, its audio backwards, from frame `o` for
+   * as long as before. Fades swap ends, the gain line and warp markers come
+   * mirrored (`gp`, `wm`, in the new file's frames), a crossfade into it is
+   * dropped. One undo step.
+   */
+  reverseClip(id: string, blob: string, o: number, gp: GainPt[], wm: WarpMarker[]) {
+    const m = this.clip(id), c = this.clips().find((x) => x.id === id);
+    if (!m || !c) return;
+    m.set("blob", blob);
+    m.delete("ch");
+    m.delete("pv");
+    m.set("span", { ...c.span, o });
+    if (c.fades) m.set("fades", [c.fades[1], c.fades[0], c.fades[3], c.fades[2]] satisfies Fades);
+    m.delete("xf");
+    if (gp.length) m.set("gp", gp); else m.delete("gp");
+    for (const w of c.wm) m.delete(`wm:${w.f}`);
+    for (const w of wm) m.set(`wm:${w.f}`, w.b);
+    this.doc.commit();
+  }
+
+  /**
+   * Logic's loop pointer: clip `id` repeats end to end up to tick `end`, the
+   * last repeat cut short. The repeats it had before are replaced; an end at
+   * or before the clip's own leaves it alone. Returns the repeats' ids.
+   */
+  loopClip(id: string, end: number): string[] {
+    const src = this.clips().find((c) => c.id === id);
+    if (!src) return [];
+    for (const c of this.clips()) if (c.lg === id) this.clip(c.id)!.set("deleted", { by: this.user, at: Date.now() });
+    const out: string[] = [];
+    for (const { s, n } of this.repeatSpans(src, end)) {
+      const r = this.addClip({ track: src.span.t, tick: s, blob: src.blob, frames: n, name: src.name, offset: src.span.o, lane: src.lane, ch: src.ch }, false);
+      // A repeat cut short has no fade-out; none crossfades into the one before.
+      this.copySound(r, { ...src, xf: null, fades: n < src.span.n && src.fades ? [Math.min(src.fades[0], n), 0, src.fades[2], src.fades[3]] : src.fades });
+      this.clip(r)!.set("lg", id);
+      out.push(r);
+    }
+    for (const r of out) this.clearUnder(r, [id, ...out]);
+    this.doc.commit();
+    return out;
+  }
+  /** Where loopClip puts the repeats of `src` up to tick `end`: start ticks and source frames, the last cut short. */
+  repeatSpans(src: Clip, end: number): { s: number; n: number }[] {
+    const out: { s: number; n: number }[] = [];
+    const len = this.lengthTicks(src);
+    for (let s = src.span.s + len; s < end - 1 && len > 0 && out.length < MAX_REPEATS; s += len) {
+      const n = s + len <= end ? src.span.n : this.ticksToSrc(src, end - s);
+      if (n <= 0) break;
+      out.push({ s, n });
+    }
+    return out;
   }
 
   /**
@@ -1392,19 +1480,20 @@ export class Model {
       const pre = Math.min(this.srcToTicks(b, xf, b.span.o - xf), this.lengthTicks(a));
       const post = Math.min(this.srcToTicks(b, b.fades[0]), this.lengthTicks(b),
         Number.isFinite(af) ? this.srcToTicks(a, Math.max(0, af), a.span.o + a.span.n) : Infinity);
-      const lin = a.blob === b.blob && a.ch === b.ch && Math.abs(a.span.o + a.span.n - b.span.o) <= 2 && !isWarped(a) && !isWarped(b);
+      const lin = b.xs ? b.xs === "lin" : a.blob === b.blob && a.ch === b.ch && Math.abs(a.span.o + a.span.n - b.span.o) <= 2 && !isWarped(a) && !isWarped(b);
       if (pre + post > 0) out.push({ a, b, s: b.span.s - pre, e: b.span.s + post, lin });
     }
     return out;
   }
 
   /** Fades and crossfades (Clip.xf) on several clips, one undo step. */
-  setFades(edits: { id: string; fades: Fades; xf: number | null }[]) {
+  setFades(edits: { id: string; fades: Fades; xf: number | null; xs?: "eqp" | "lin" | null }[]) {
     for (const e of edits) {
       const m = this.clip(e.id);
       if (!m) continue;
       m.set("fades", e.fades);
       if (e.xf === null) m.delete("xf"); else m.set("xf", Math.max(0, Math.round(e.xf)));
+      if (e.xf === null || e.xs === null) m.delete("xs"); else if (e.xs) m.set("xs", e.xs);
     }
     if (edits.length) this.doc.commit();
   }

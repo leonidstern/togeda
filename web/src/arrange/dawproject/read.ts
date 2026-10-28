@@ -535,7 +535,7 @@ export async function buildPlan(project: El, zip: Zip): Promise<Plan> {
     const u = unitOf(mk.attrs.timeUnit) ?? arrUnit;
     for (const m of kids(mk, "Marker")) {
       const time = num(m.attrs.time);
-      if (time !== undefined) markers.push({ sec: root.abs(time, u), name: (m.attrs.name || "Marker").slice(0, 64) });
+      if (time !== undefined) markers.push({ sec: root.abs(time, u), name: (m.attrs.name ?? "").slice(0, 64) });
     }
   }
 

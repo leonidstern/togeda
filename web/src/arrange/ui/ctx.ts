@@ -2,6 +2,7 @@
 // engine and the canvas; it builds one Ctx and bumps `ui` when the panels
 // should re-render.
 
+import type { FadesApi } from "../fadePresets";
 import { createContext, useContext } from "react";
 import type { SyncClient } from "../../sync/client";
 import type { Signal } from "../../ui/store";
@@ -51,6 +52,8 @@ export type LocalState = {
   loop: { on: boolean; s: number; e: number };
   stopTick: number;
   snap: string;
+  /** What the arrows move by (Pro Tools' Nudge): "grid", a note ("16"), milliseconds ("10ms") or "frame". */
+  nudge: string;
   pxPerTick: number;
   scrollTick: number;
   scrollY: number;
@@ -137,6 +140,8 @@ export type Ctx = {
   keySet: () => KeySet;
   /** The picture track: this browser's file and window (../video.ts) and the timeline side (../pictureEdit.ts). */
   picture: { track: PictureTrack; edit: PictureEdit };
+  /** The Fades dialog (Cmd+F): ../fadePresets.ts. Changes bump `ui`. */
+  fades: FadesApi;
   /** Session View (clip launcher): data and what its grid does. */
   session: {
     data: Session;
@@ -196,7 +201,7 @@ export type Ctx = {
   };
   act: {
     play(): void; stop(): void; record(): void; toggleLoop(): void; setLoop(s: number, e: number): void; toggleClock(): void;
-    setSnap(v: string): void; setTempo(bpm: number): void; setSig(n: number, d: number): void;
+    setSnap(v: string): void; setNudge(v: string): void; setTempo(bpm: number): void; setSig(n: number, d: number): void;
     warp(clip: string, on: boolean): void;
     /** Finds the clip's beats in its file and warps it to them, a marker on every bar (Live's Auto-Warp). */
     autoWarp(clip: string): void;
