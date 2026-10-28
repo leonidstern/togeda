@@ -484,7 +484,7 @@ export function sessionInfo(ctx: ExportContext, opts: ExportOptions, files: Rend
   row("Bit depth", opts.format === "int24" ? "24-bit integer WAV, no dither"
     : opts.format === "int16" ? "16-bit integer WAV, triangular (TPDF) dither, no noise shaping" : "32-bit float WAV");
   row("Processing", `Togeda adds none: no limiter, no normalizing${opts.format === "int16" ? "; dither only for 16-bit" : ", no dither"}`);
-  row("Stem mode", opts.mode === "mixing" ? "For mixing (pre-fader, pre-pan, unity gain)" : "As heard (post-fader, post-pan, master fader, stereo)");
+  row("Stem mode", opts.mode === "mixing" ? "For mixing (pre-fader, pre-pan, unity gain)" : "As heard (post-fader, post-pan, Main fader, stereo)");
   row("Pan law", "balance (0 dB at center; the far side fades out; applies to as-heard stems and the mix)");
   const range = rangeTicks(ctx, opts);
   const what = { loop: "the loop", selection: "the selected clips", bars: "typed in", song: "" }[opts.range];

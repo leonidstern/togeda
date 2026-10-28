@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState } from "react";
 import { AskHost } from "../../ui/ask";
 import { useSignal } from "../../ui/store";
-import { cx } from "../../ui/kit";
+import { cx, popPanel } from "../../ui/kit";
 import { Bottom } from "./Bottom";
 import { CollabBanner, CollabSheets, Pins, SidePanel } from "./Collab";
 import { ContextMenu } from "./ContextMenu";
@@ -32,17 +32,17 @@ export function App({ ctx, project }: { ctx: Ctx; project: string }) {
       <CollabBanner />
       <div id="middle" className="flex-1 min-h-0 flex">
         {!REVIEW && <Browser />}
-        <main id="arrangement" className="flex-1 min-w-0 flex flex-col relative bg-arrange">
+        <main id="arrangement" className="flex-1 min-w-0 flex flex-col relative bg-lane">
           {/* The song overview (arrange/overview.ts), over the timeline only; View > Overview hides it. */}
           <div id="overview-row" className="h-[38px] flex-none flex border-b border-line">
-            <div className="w-[260px] flex-none bg-head border-r border-line" />
+            <div className="w-[260px] flex-none bg-panel border-r border-line" />
             <canvas id="overview" aria-label="Song overview" className="flex-1 min-w-0 block h-[38px] touch-none" />
           </div>
           <div className="flex-1 min-h-0 flex relative">
             <Headers />
             <div id="timeline" className="flex-1 min-w-0 relative overflow-hidden">
               <canvas id="canvas" className="block absolute left-0 top-0 touch-none" />
-              <div id="insert-mark" hidden className="absolute left-0 top-0 w-px bg-cv-insert [&.lit]:bg-ink pointer-events-none animate-[micro-pulse_1.2s_ease-in-out_infinite] motion-reduce:animate-none" />
+              <div id="insert-mark" hidden className="absolute left-0 top-0 w-px bg-insert [&.lit]:bg-ink pointer-events-none animate-[micro-pulse_1.2s_ease-in-out_infinite] motion-reduce:animate-none" />
               <InlineEdit />
               <Pins />
               <Loading />
@@ -91,12 +91,12 @@ function InlineField({ e }: { e: NonNullable<Ctx["st"]["inlineEdit"]> }) {
   const done = useRef(false);
   const finish = (save: boolean) => { if (!done.current) { done.current = true; act.endEdit(save ? v.trim() : null); } };
   // As wide as its text (Leo 2026-10-27): a hidden copy of the text sizes the box the input fills.
-  const text = "text-[11px] font-medium px-1.5 whitespace-pre";
+  const text = "text-xs font-medium px-1.5 whitespace-pre";
   return (
     <div className="absolute z-10 flex min-w-6 max-w-[260px]" style={{ left: e.x, top: e.y, height: e.h }}>
       <span aria-hidden className={cx(text, "invisible overflow-hidden pr-2")}>{v || " "}</span>
       <input id="inline-edit" aria-label="Name" autoFocus value={v} maxLength={64}
-        className={cx(text, "absolute inset-0 w-full rounded-[2px] bg-lane text-text outline-none shadow-[0_0_0_1px_rgba(255,255,255,0.3),0_4px_12px_rgba(0,0,0,0.5)]")}
+        className={cx(text, "absolute inset-0 w-full rounded-2 bg-lane text-text outline-none shadow-[0_0_0_1px_rgba(255,255,255,0.3),0_4px_12px_rgba(0,0,0,0.5)]")}
         onFocus={(ev) => ev.target.select()} onChange={(ev) => setV(ev.target.value)} onBlur={() => finish(true)}
         onKeyDown={(ev) => { if (ev.key === "Enter") finish(true); else if (ev.key === "Escape") finish(false); }} />
     </div>
@@ -113,7 +113,7 @@ function Export() {
 // A message that says something went wrong. It stays until closed (I3):
 // a 6 s toast is easy to miss, and the next message used to replace it.
 const isError = (t: string) => /^(Couldn't|Could not|Can't|Cannot|That did not work)/.test(t);
-const toastCls = "bg-sheet text-text px-3.5 py-[9px] rounded-[2px] text-[12px] shadow-[0_8px_30px_rgba(0,0,0,0.6),inset_0_0_0_1px_rgba(255,255,255,0.1)]";
+const toastCls = cx("px-3.5 py-[9px] text-sm", popPanel);
 
 /** Shows the last message for 6 s; errors stay, newest last, until closed. */
 function Toast() {
@@ -135,9 +135,9 @@ function Toast() {
     <div className="fixed left-1/2 bottom-6 z-50 -translate-x-1/2 flex flex-col items-center gap-2 pointer-events-none">
       {errors.map((e) => (
         <div key={e.n} role="alert" className={cx("toast-error pointer-events-auto flex items-center gap-3 max-w-[560px]", toastCls, "shadow-[0_8px_30px_rgba(0,0,0,0.6),inset_0_0_0_1px_var(--color-red)]")}>
-          <span className="size-[7px] rounded-full bg-red flex-none" />
+          <span className="size-2 rounded-full bg-red flex-none" />
           <span className="leading-[1.35]">{e.text}</span>
-          <button type="button" className="flex-none h-6 px-2.5 border-0 rounded-[2px] bg-ctl text-text text-[12px] hover:bg-sel"
+          <button type="button" className="flex-none h-6 px-2.5 border-0 rounded-2 bg-ctl text-text text-sm hover:bg-sel"
             onClick={() => setErrors((all) => all.filter((x) => x !== e))}>OK</button>
         </div>
       ))}

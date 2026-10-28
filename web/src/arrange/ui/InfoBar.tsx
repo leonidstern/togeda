@@ -30,7 +30,7 @@ export function InfoBar() {
     ? info.text() || (n > 1 ? `${n} clips selected` : "Point at anything to see what it does. Press ? to hide this help.")
     : "";
   return (
-    <footer id="info-bar" className="h-6 flex-none flex items-center gap-4 px-3 bg-toolbar shadow-[inset_0_1px_0_var(--color-seg)] text-[11px] text-text2 min-w-0">
+    <footer id="info-bar" className="h-6 flex-none flex items-center gap-4 px-3 bg-panel shadow-[inset_0_1px_0_var(--color-seg)] text-xs text-text2 min-w-0">
       <span id="info-text" className="flex-1 min-w-0 overflow-hidden whitespace-nowrap">{text}</span>
       <BridgeState />
       <AudioState />
@@ -58,7 +58,7 @@ function SyncStatus() {
   const state = sync.statusState();
   const dot = state === "saved" ? "bg-green" : state === "offline" || state === "online" ? "bg-yellow" : state === "problem" ? "bg-red" : "bg-text3";
   return (
-    <span id="sync" data-state={state} data-info={SYNC_INFO[state] ?? "Sending your changes to the server…"} className="flex items-center gap-[5px] whitespace-nowrap">
+    <span id="sync" data-state={state} data-info={SYNC_INFO[state] ?? "Sending your changes to the server…"} className="flex items-center gap-1 whitespace-nowrap">
       <Dot c={dot} /><span id="sync-text">{sync.statusText()}</span>
     </span>
   );
@@ -73,7 +73,7 @@ function AudioState() {
 
 function BridgeState() {
   const { bridge: b } = useApp();
-  if (b.state === "ready") return <span id="info-bridge" className="flex items-center gap-[5px] whitespace-nowrap"><Dot c="bg-green" />Togeda Bridge · {b.plugins.length} plug-ins</span>;
-  if (b.state === "connecting") return <span id="info-bridge" className="flex items-center gap-[5px] whitespace-nowrap"><Dot c="bg-text3" />Looking for Togeda Bridge…{b.access === "prompt" && " If the browser asks about apps on this device, choose Allow."}</span>;
+  if (b.state === "ready") return <span id="info-bridge" className="flex items-center gap-1 whitespace-nowrap"><Dot c="bg-green" />Togeda Bridge · {b.plugins.length} plug-ins</span>;
+  if (b.state === "connecting") return <span id="info-bridge" className="flex items-center gap-1 whitespace-nowrap"><Dot c="bg-text3" />Looking for Togeda Bridge…{b.access === "prompt" && " If the browser asks about apps on this device, choose Allow."}</span>;
   return null;
 }

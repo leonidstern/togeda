@@ -6,7 +6,7 @@
 
 import { useState, type ReactNode } from "react";
 import { Button, Dialog, DialogTrigger, Popover } from "react-aria-components";
-import { cx } from "../../ui/kit";
+import { cx, popPanel } from "../../ui/kit";
 import { DRAG } from "../browser";
 import { newId, type Track } from "../model";
 import { useApp } from "./ctx";
@@ -21,7 +21,7 @@ export const INSERT_LINE = 20;
 /** How many lines fit under the name line in a header `h` px tall (4 px above the name, 2 below the last line). */
 export const insertLines = (h: number) => Math.max(0, Math.floor((h - 4 - 18 - 2 + 2) / INSERT_LINE));
 
-const line = "h-[18px] flex-none flex items-center gap-1 pl-[3px] pr-1.5 rounded-[1px] text-[11px] whitespace-nowrap min-w-0";
+const line = "h-ctl-xs flex-none flex items-center gap-1 pl-[3px] pr-1.5 rounded-1 text-xs whitespace-nowrap min-w-0";
 const STATUS: Record<string, string> = { missing: "Missing", failed: "Failed", limit: "Too many", crashed: "Crashed" };
 
 /** The plug-in's name without its maker in front or a format at the end ("FabFilter Pro-Q 4 (Mono)" is Pro-Q 4). */
@@ -104,28 +104,30 @@ export function Inserts({ t, sel, lines, tail = [] }: { t: Track; sel: string; l
             onDoubleClick={() => { if (!rack && ready && status === "ok") bridge.openEditor(t.id, s.key); }}
             onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); act.insertMenu(sel, t.id, unit, e.clientX, e.clientY); }}
             className={cx(line, "insert cursor-default", word ? "warn bg-[color-mix(in_srgb,var(--color-yellow)_22%,var(--color-lane))]" : "bg-lane",
-              picked && "picked shadow-[inset_0_0_0_1px_var(--color-text)]", n === at && "shadow-[inset_0_2px_0_var(--color-accent)]")}>
+              picked && "picked shadow-[inset_0_0_0_1px_var(--color-text)]",
+              // Where a dragged insert goes: a 1 px line in the gap above it, or under the last one.
+              n === at && "relative before:absolute before:inset-x-0 before:-top-[1.5px] before:h-px before:bg-accent before:pointer-events-none",
+              n === shown.length - 1 && at === shown.length && "relative after:absolute after:inset-x-0 after:-bottom-[1.5px] after:h-px after:bg-accent after:pointer-events-none")}>
             <Button data-insert-bypass={unit} aria-label={off ? `Turn on ${name}` : `Turn off ${name}`} aria-pressed={!off} isDisabled={!edit}
               onPress={() => rack ? model.setRack(t.id, rack.id, { bypass: !off }) : model.setFxBypass(t.id, s.key, !off)}
-              className="size-3.5 grid place-items-center flex-none border-0 p-0 bg-transparent outline-none data-focus-visible:outline-2 data-focus-visible:outline-accent/55">
+              className="size-3.5 grid place-items-center flex-none border-0 p-0 bg-transparent ">
               {/* Live's device switch, as in Track View: filled while on, an outline while off. */}
-              <i className={cx("block size-[9px] rounded-[1px]", word ? "bg-yellow" : off ? "shadow-[inset_0_0_0_1px_var(--color-text3)]" : "bg-accent")} />
+              <i className={cx("block size-2 rounded-1", word ? "bg-yellow" : off ? "shadow-[inset_0_0_0_1px_var(--color-text3)]" : "bg-accent")} />
             </Button>
             <span className={cx("nm", off && "text-text3")}>{name}</span>
             {/* Off is the outlined square and the grey name (Leo 2026-10-28: no "Off" word). */}
-            {(rack || word) && <span className={cx("ml-auto pl-1.5 text-[10px]", word ? "text-yellow" : "text-text3")}>
+            {(rack || word) && <span className={cx("ml-auto pl-1.5 text-micro", word ? "text-yellow" : "text-text3")}>
               {word ?? u.slots.length}</span>}
           </div>
         );
       })}
-      {at !== null && at >= shown.length && <div className="h-0.5 -mt-0.5 bg-accent pointer-events-none" />}
       {more > 0 && (
         <Button data-insert-more={t.id} onPress={() => act.openFx(sel)}
-          className={cx(line, "border-0 bg-transparent text-text2 text-[10px] pl-[18px] outline-none data-hovered:text-text")}>
+          className={cx(line, "border-0 bg-transparent text-text2 text-micro pl-[18px] outline-none data-hovered:text-text")}>
           {more} more in Track View
         </Button>
       )}
-      {plus && <AddInsert t={t} label={all.length ? "+" : "+ Add plug-in"} />}
+      {plus && <AddInsert t={t} label={all.length ? "+" : "+ Add Plug-in"} />}
       {tail.slice(0, keep)}
     </div>
   );
@@ -142,11 +144,11 @@ function AddInsert({ t, label }: { t: Track; label: string }) {
       setOpen(o);
     }}>
       <Button data-insert-add={t.id} aria-label={`Add a plug-in to ${t.name}`}
-        className={cx(line, "justify-start px-1.5 border-0 bg-transparent text-text3 shadow-[inset_0_0_0_1px_var(--color-lane)] outline-none data-hovered:text-text data-focus-visible:outline-2 data-focus-visible:outline-accent/55")}>
+        className={cx(line, "justify-start px-1.5 border-0 bg-transparent text-text3 shadow-[inset_0_0_0_1px_var(--color-lane)] data-hovered:text-text")}>
         {label}
       </Button>
       <Popover placement="bottom start" offset={4} containerPadding={8}
-        className="w-[240px] h-[260px] rounded-[2px] bg-sheet text-text outline-none shadow-[0_10px_30px_rgba(0,0,0,0.55),inset_0_0_0_1px_rgba(255,255,255,0.1)]">
+        className={cx("w-[240px] h-[260px]", popPanel)}>
         <Dialog aria-label={`Add a plug-in to ${t.name}`} className="h-full outline-none p-2 flex flex-col">
           <PluginPicker label="Search plug-ins" onClose={() => setOpen(false)} onPick={(p) => { fxPanel.insert(p, t.id); setOpen(false); }} />
         </Dialog>
@@ -157,5 +159,5 @@ function AddInsert({ t, label }: { t: Track; label: string }) {
 
 /** A line after the inserts, framed so it doesn't read as one: Audio To, a feedback loop warning, Audio From. */
 export function TailLine({ children, className, ...p }: { children: ReactNode; className?: string } & Record<`data-${string}`, string>) {
-  return <span {...p} className={cx(line, "px-1.5 text-[10px] text-text2 shadow-[inset_0_0_0_1px_var(--color-ctl)]", className)}>{children}</span>;
+  return <span {...p} className={cx(line, "px-1.5 text-micro text-text2 shadow-[inset_0_0_0_1px_var(--color-ctl)]", className)}>{children}</span>;
 }

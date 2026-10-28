@@ -24,22 +24,21 @@ function Wave({ bars, played = 0, color }: { bars: number[]; played?: number; co
   return (
     <span className="wave flex-1 min-w-0 h-5 flex items-center gap-px overflow-hidden" aria-hidden="true">
       {bars.map((v, i) => (
-        <span key={i} className={cx("flex-1 min-w-px rounded-[1px]", !color && (i / bars.length < played ? "bg-accent" : "bg-text2/70"))}
+        <span key={i} className={cx("flex-1 min-w-px rounded-1", !color && (i / bars.length < played ? "bg-accent" : "bg-text2/70"))}
           style={{ height: `${Math.max(2, Math.round(v * 18))}px`, background: color }} />
       ))}
     </span>
   );
 }
 const digits = (w: string) => [...w].map((d) => Number(d) / 9);
-const bar = "voice flex items-center gap-2 h-8 px-1.5 rounded-[2px] bg-ctl/60 text-[11px] tabular-nums";
-const roundBtn = "size-6 flex-none grid place-items-center rounded-[2px] border-0 outline-none data-focus-visible:outline-2 data-focus-visible:outline-accent/55";
+const bar = "voice flex items-center gap-2 h-8 px-1.5 rounded-2 bg-ctl/60 text-xs tabular-nums";
+const roundBtn = "size-6 flex-none grid place-items-center rounded-2 border-0 ";
 
 /** Record, Stop, Record Again, by where the take is. */
 export function RecordButton({ rec, disabled, big }: { rec: VoiceRecorder; disabled?: boolean; big?: boolean }) {
-  const size = big ? "!h-11" : undefined;
-  if (rec.state === "recording") return <Push small={!big} className={size} data-voice-stop onPress={() => rec.stop()}><Icon name="stopSm" className="text-red" />Stop</Push>;
+  if (rec.state === "recording") return <Push small={!big} touch={big} data-voice-stop onPress={() => rec.stop()}><Icon name="stopSm" className="text-red" />Stop</Push>;
   return (
-    <Push small={!big} className={size} data-voice-record isDisabled={disabled || rec.state === "asking"} onPress={() => void rec.start()}>
+    <Push small={!big} touch={big} data-voice-record isDisabled={disabled || rec.state === "asking"} onPress={() => void rec.start()}>
       <Icon name="mic" />{rec.state === "asking" ? "Allow the Mic…" : rec.state === "done" ? "Record Again" : "Record"}
     </Push>
   );
@@ -47,12 +46,12 @@ export function RecordButton({ rec, disabled, big }: { rec: VoiceRecorder; disab
 
 /** The red line while recording, then the take to play back or remove (✕); and the mic error, if any. */
 export function TakeBar({ rec }: { rec: VoiceRecorder }) {
-  if (rec.error) return <p data-voice-error className="m-0 text-[11px] text-red">{rec.error}</p>;
+  if (rec.error) return <p data-voice-error className="m-0 text-xs text-red">{rec.error}</p>;
   if (rec.state === "recording") {
     const live = rec.levels.slice(-BARS);
     return (
       <div data-voice-recording className={cx(bar, "bg-red/15 shadow-[inset_0_0_0_1px_var(--color-red)]")}>
-        <span className="size-2 flex-none ml-1 rounded-full bg-red animate-pulse" />
+        <span className="size-2 flex-none ml-1 rounded-full bg-red animate-[rec-blink_1s_steps(2)_infinite] motion-reduce:animate-none" />
         <Wave bars={[...Array(BARS - live.length).fill(0), ...live]} color="var(--color-red)" />
         <span className="flex-none text-text">{clock(rec.secs)} / {clock(VOICE_MAX_S)}</span>
       </div>

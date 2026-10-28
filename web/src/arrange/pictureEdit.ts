@@ -16,6 +16,7 @@ import type { MenuEntry } from "./ui/ctx";
 import { fmtSize, type PictureTrack } from "./video";
 import { fmtBars, parseBars } from "./values";
 import { keyLabel } from "./keys";
+import { C } from "../palette";
 
 export type PictureDeps = {
   model: Model; pic: PictureTrack; user: () => string;
@@ -73,7 +74,7 @@ export function createPictureEdit(d: PictureDeps) {
   /** The picture track's row, first in the arrangement, when the project has a video. */
   function addRow(rows: Row[], y: number, h: number): number {
     if (!model.video()) return y;
-    rows.push({ key: "picture", kind: "picture", trackId: "picture", y, h, color: "#e5e5e7" });
+    rows.push({ key: "picture", kind: "picture", trackId: "picture", y, h, color: C.text });
     return y + h;
   }
 

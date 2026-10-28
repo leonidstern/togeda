@@ -9,7 +9,7 @@ import type { Track } from "../model";
 import { useApp } from "./ctx";
 import { RECORDING } from "../features";
 
-const lbl = "text-text3 text-[10px] font-medium w-5 flex-none";
+const lbl = "text-text3 text-micro font-medium w-5 flex-none";
 
 export function TrackIO({ t }: { t: Track }) {
   const { model, act, canEdit, rec } = useApp();
@@ -22,7 +22,7 @@ export function TrackIO({ t }: { t: Track }) {
     ? `${model.track(route.wanted)?.name ?? "That track"} would make a loop, so ${t.name} plays to the Main track.`
     : route?.problem === "missing" ? "The track it played into was deleted, so it plays to the Main track." : "";
   return (
-    <div className="io w-full flex flex-col gap-[3px]" role="group" aria-label={`Input and output of ${t.name}`}>
+    <div className="io w-full flex flex-col gap-1" role="group" aria-label={`Input and output of ${t.name}`}>
       {RECORDING && <div className="flex items-center gap-1">
         <span className={lbl}>In</span>
         <Select small lazy className="flex-1" data-audio-from={t.id} label={`Audio From for ${t.name}`} value={from} isDisabled={!canEdit() || rec.on}

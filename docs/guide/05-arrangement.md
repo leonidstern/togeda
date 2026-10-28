@@ -269,7 +269,7 @@ plays to, such as **→ Keys Bus**, when it isn't Main.
   **Show in Track View** and **Delete**.
 - Drag an insert up or down to reorder it, or onto another track's header to
   move it there. Hold **Option** to copy it instead, settings and all.
-- **+** (or **+ Add plug-in** on a track with none) lists your plug-ins to add
+- **+** (or **+ Add Plug-in** on a track with none) lists your plug-ins to add
   one at the end. Plug-ins in your [collections](03-togeda-bridge.md#collections)
   come first. You can also drag one in from the browser's **Plug-ins**
   section.
