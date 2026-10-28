@@ -415,7 +415,7 @@ const ctx: Ctx = {
     record() { void (rec.on ? stopRecording() : startRecording()); },
     toggleLoop,
     setLoop(s, e) { if (e > s) { st.loop = { on: true, s: Math.max(0, s), e }; applyLoop(); ui.bump(); } },
-    toggleClock() { st.clock = st.clock === "bars" ? "time" : "bars"; invalidate(false); },
+    toggleClock() { st.clock = st.clock === "bars" ? "time" : "bars"; clockChosen = true; invalidate(false); },
     setSnap(v) { st.snap = v; ui.bump(); },
     setNudge(v) { st.nudge = v; ui.bump(); },
     setTempo,
@@ -1204,10 +1204,14 @@ function setArmed(id: string | null) {
 }
 try { st.armed = localStorage.getItem(ARMED_KEY); } catch { /* private window */ }
 
+// Bars or time: chosen here before, or (for people who only view or comment) time on their first visit.
+let clockChosen = false;
 // Where you were (Leo 2026-10-27: a reload puts you back): view, playhead, loop,
 // selection and panels, this browser's per project. Saved as the page goes away.
 function saveView() {
-  const { view, scrollTick, pxPerTick, scrollY, stopTick, loop, selection, selectedTrack, fx, sidebar, snap, nudge, clock } = st;
+  const { view, scrollTick, pxPerTick, scrollY, loop, selection, selectedTrack, fx, sidebar, snap, nudge, clock } = st;
+  // While playing, where it plays now: Preview of a version (a reload) then opens at the same spot, for an A/B.
+  const stopTick = engine.playing() ? playheadTick() : st.stopTick;
   try { localStorage.setItem(VIEW_KEY, JSON.stringify({ view, scrollTick, pxPerTick, scrollY, stopTick, loop, selection, selectedTrack, fx, sidebar, snap, nudge, clock })); } catch { /* private window */ }
 }
 addEventListener("pagehide", saveView);
@@ -1226,7 +1230,7 @@ try {
     for (const k of ["fx", "sidebar"] as const) if (typeof v[k] === "boolean") st[k] = v[k];
     if (typeof v.snap === "string") st.snap = v.snap;
     if (typeof v.nudge === "string") st.nudge = v.nudge;
-    if (v.clock === "bars" || v.clock === "time") st.clock = v.clock;
+    if (v.clock === "bars" || v.clock === "time") { st.clock = v.clock; clockChosen = true; }
   }
 } catch { /* private window or an old value */ }
 async function startRecording() {
@@ -3969,6 +3973,8 @@ collab = await mountCollab({
   // A voice note plays on its own; the song stops where it is.
   pauseSong: () => { if (engine.playing()) togglePlay(); },
   changed: () => ui.bump(),
+  // A client listening in reads minutes and seconds, not bars (the scenario run, 2026-10-28).
+  roleKnown: (edits) => { if (!edits && !clockChosen && !REVIEW) { st.clock = "time"; clockChosen = true; invalidate(false); } },
   rows: () => rows,
   hit: (x, y) => {
     const hh = canvas.hit(scene, view(), x, y);

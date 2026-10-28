@@ -69,6 +69,28 @@ export function tcToFrames(text: string, r: Rate): number | null {
   return f;
 }
 
+/**
+ * A length into a clip (the Spot sync point) as HH:MM:SS:FF, with optional
+ * subframes after a dot (00:00:00:12.43, hundredths of a frame, as Pro Tools
+ * shows them) or as milliseconds ("535 ms"): frames, or null.
+ */
+export function lengthToFrames(text: string, r: Rate): number | null {
+  const t = text.trim(), ms = /^(\d+(?:\.\d+)?)\s*ms$/i.exec(t);
+  if (ms) return (Number(ms[1]) / 1000) * r.fps;
+  const parts = t.split(/[:;.,]/);
+  if (parts.length === 5 && /^\d{1,2}$/.test(parts[4].trim())) {
+    const f = tcToFrames(parts.slice(0, 4).join(":"), { fps: r.fps, df: false });
+    return f === null ? null : f + Number(parts[4].trim().padEnd(2, "0")) / 100;
+  }
+  return tcToFrames(t, { fps: r.fps, df: false });
+}
+/** A length in frames as HH:MM:SS:FF, with subframes when it isn't on a whole frame. */
+export function framesToLength(frames: number, r: Rate): string {
+  let whole = Math.floor(frames + 1e-9), sub = Math.round((frames - whole) * 100);
+  if (sub >= 100) { whole++; sub = 0; }
+  return framesToTc(whole, { fps: r.fps, df: false }) + (sub ? `.${String(sub).padStart(2, "0")}` : "");
+}
+
 /** Where the picture sits and how it plays: `at` is where its first frame is, in seconds of the song. */
 export type Picture = { rate: Rate; tc: number; at: number; offset: number };
 
