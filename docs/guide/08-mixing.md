@@ -71,6 +71,10 @@ The second pop-up is the lane's mode:
 - **Off** stops the lane, for everyone, and the track plays at its volume and
   pan again.
 
+Touch and Latch write where you hear the music, after your speakers' delay.
+If someone else draws points in the same stretch while you record a pass,
+your pass wins there.
+
 Touch and Latch are yours alone; others see the points you write. While a
 lane plays, the track's volume and pan boxes follow it in blue.
 
@@ -135,6 +139,10 @@ same plug-ins, or to save CPU.
 - **Cmd+Z** undoes the whole Commit in one step.
 - It needs Togeda Bridge connected. A track that other tracks play into
   (through Audio To) can't be committed; commit those tracks first.
+- Commit Track and Export take turns: while one runs, the other asks you to
+  try again when it's done. Reload asks first while a Commit runs.
+- If someone edits the track while it commits, the Commit stops and asks you
+  to commit it again, so the new track always sounds like the track now.
 
 ### Render a plug-in onto a clip
 
@@ -161,7 +169,10 @@ The line at the bottom says what's going on: loading, previewing, or that a
 render will drop later versions.
 
 - Rendering includes **Handles 2 s** before and after the clip, so you can
-  still trim and fade it. To make a clip longer than that, pick **Original**
+  still trim and fade it. At the end of the recording, a reverb or delay
+  rings out past it until it falls silent (up to 10 s), and you can drag the
+  clip's end out over that tail. **End** in the clip's panel says so when it
+  stops at the end of the audio. To make a clip longer than that, pick **Original**
   in the **Version** menu, trim it, then pick version 1 and **Edit
   Settings…**: the versions render again for its new length.
 - Clips split or copied from one recording share their versions. Render
@@ -246,7 +257,7 @@ plays dry.
 
 ## Audio settings
 
-**Audio** in the toolbar opens the Audio menu: output latency
+**Audio** in the info bar (the gauge; point at it to see your latency) opens the Audio menu: output latency
 (**Low** or **Safe**), dropouts and your device's sample rate. Togeda moves to
 Safe by itself if Low drops out 3 times in 10 seconds while playing, and the
 Audio menu then says when it did. Dropouts while nothing plays don't count,

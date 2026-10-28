@@ -69,6 +69,18 @@ const GLYPHS = {
   bug: { body: <><rect x="5" y="5" width="6" height="9" rx="3" /><path d="M6 5a2 2 0 0 1 4 0M8 8v6M5 8.5H2.5M11 8.5h2.5M5 11.5L3 13M11 11.5l2 1.5M5.5 6.5l-2-1.5M10.5 6.5l2-1.5" /></>, c: [8, 8.5], line: true },
   keyboard: { body: <><rect x="1.5" y="4" width="13" height="8" rx="1.5" /><path d="M4 6.75h1M7.5 6.75h1M11 6.75h1M4.5 9.5h7" /></>, c: [8, 8], line: true },
   plus: { body: <path d="M8 2v12M2 8h12" />, c: [8, 8], line: true },
+  // MIDI Map Mode in the info bar: a 5-pin DIN socket.
+  midi: { body: <><circle cx="8" cy="8" r="6" /><circle cx="4.75" cy="8.5" r="0.5" /><circle cx="11.25" cy="8.5" r="0.5" /><circle cx="5.6" cy="5.6" r="0.5" /><circle cx="10.4" cy="5.6" r="0.5" /><circle cx="8" cy="4.6" r="0.5" /><path d="M7 11.75h2" /></>, c: [8, 8], line: true },
+  // Info bar: the view you are in, Arrangement (tracks across) or Session (columns).
+  viewArrange: { body: <path d="M2 4h12M2 8h12M2 12h12" />, c: [8, 8], line: true },
+  viewSession: { body: <path d="M4 2v12M8 2v12M12 2v12" />, c: [8, 8], line: true },
+  // Toolbar: Comments, Version History, Share, Export and Import.
+  comment: { body: <path d="M2.5 2.75h11c.4 0 .75.35.75.75v7c0 .4-.35.75-.75.75H7.5l-3 2.5v-2.5h-2c-.4 0-.75-.35-.75-.75v-7c0-.4.35-.75.75-.75z" />, c: [8, 8.13], line: true },
+  history: { body: <><path d="M2.5 8a5.5 5.5 0 1 0 1.6-3.9M2.4 2.3v2.4h2.4" /><path d="M8 5v3.25l2.25 1.5" /></>, c: [8, 8], line: true },
+  share: { body: <><circle cx="6" cy="5.5" r="2.5" /><path d="M1.5 14c.4-2.4 2.25-3.9 4.5-3.9s4.1 1.5 4.5 3.9M12.75 4.5v5M10.25 7h5" /></>, c: [8.38, 8.25], line: true },
+  // The same page with an arrow pointing out of it (Export) or back into it (Import), so the two read as a pair (Leo 2026-10-28).
+  export: { body: <path d="M3 2h5.5L11 4.5V7M11 12v2H3V2M7 9.5h8M13 7.5l2 2-2 2" />, c: [9, 8], line: true },
+  import: { body: <path d="M3 2h5.5L11 4.5V7M11 12v2H3V2M8 9.5h7M10 7.5l-2 2 2 2" />, c: [9, 8], line: true },
 } satisfies Record<string, Glyph>;
 
 export type IconName = keyof typeof GLYPHS;

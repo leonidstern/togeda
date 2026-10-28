@@ -163,7 +163,7 @@ ok("a comment link opens that thread", await until(L, (id) => document.querySele
 await L.close();
 // New Comment… opens a box at the panel's foot that says where it goes.
 await B2.click("[data-new-comment]");
-ok("New Comment offers the playhead first", await until(B2, () => /^Playhead: \d+\.\d+\.\d+/.test(document.querySelector("#new-comment [data-where]")?.textContent ?? "")),
+ok("New Comment offers the playhead first", await until(B2, () => /^Playhead: (\d+\.\d+\.\d+|\d+:\d\d\.\d\d)/.test(document.querySelector("#new-comment [data-where]")?.textContent ?? "")),
   await B2.evaluate(() => document.querySelector("#new-comment [data-where]")?.textContent));
 await pick(B2, "#new-comment [data-where]", "Whole Song");
 await B2.fill("#new-comment-body", "Vocals sit well");

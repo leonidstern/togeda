@@ -34,7 +34,7 @@ export async function m4aSupported(rate: number): Promise<boolean> {
 type Wav = { rate: number; channels: number; bits: number; float: boolean; data: number; bytes: number };
 
 async function readWav(wav: Blob): Promise<Wav> {
-  const v = new DataView(await wav.slice(0, 256).arrayBuffer());
+  const v = new DataView(await wav.slice(0, 4096).arrayBuffer()); // room for a bext chunk (bwf.ts) before data
   const tag = (at: number) => String.fromCharCode(v.getUint8(at), v.getUint8(at + 1), v.getUint8(at + 2), v.getUint8(at + 3));
   let fmt: Omit<Wav, "data" | "bytes"> | null = null;
   for (let at = 12; at + 8 <= v.byteLength;) {

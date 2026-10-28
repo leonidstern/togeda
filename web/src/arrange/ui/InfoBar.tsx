@@ -1,9 +1,9 @@
 // The info bar along the window's bottom edge (Live's Info View, Leo
 // 2026-10-27): on the left what the pointer is over or the drag in progress,
-// in full words; on the right sync, audio and Togeda Bridge state, then the
-// Arrangement | Session switch (Cmd+=). "?" hides
-// the left side's hover words. Send Feedback and Keyboard Shortcuts as
-// icons (./Feedback.tsx).
+// in full words; on the right Togeda Bridge state, the Audio menu (its
+// latency), sync state, then MIDI Map Mode, Send Feedback and Keyboard
+// Shortcuts as icons (./Feedback.tsx), and the Arrangement | Session switch
+// (Cmd+=). "?" hides the left side's hover words.
 
 import { useEffect } from "react";
 import { cx } from "../../ui/kit";
@@ -11,7 +11,8 @@ import { useSignal } from "../../ui/store";
 import { domInfo, info } from "../info";
 import { useApp } from "./ctx";
 import { REVIEW } from "../../review/data";
-import { FeedbackButton, ShortcutsButton } from "./Feedback";
+import { FeedbackButton, MidiButton, ShortcutsButton } from "./Feedback";
+import { AudioMenu } from "./Audio";
 import { PPQ } from "../model";
 import { fmtBars } from "../values";
 import { ViewSwitch } from "./Session";
@@ -36,9 +37,10 @@ export function InfoBar() {
       <span id="info-text" className="flex-1 min-w-0 overflow-hidden whitespace-nowrap">{text}</span>
       <SelectionInfo />
       <BridgeState />
-      <AudioState />
+      <AudioMenu />
       <SyncStatus />
       <span className="flex items-center gap-1">
+        {!REVIEW && <MidiButton />}
         <FeedbackButton />
         <ShortcutsButton />
       </span>
@@ -92,13 +94,6 @@ function SyncStatus() {
       <Dot c={dot} /><span id="sync-text">{sync.statusText()}</span>
     </span>
   );
-}
-
-function AudioState() {
-  const a = useApp().audio();
-  if (!a.started) return null;
-  const ms = a.baseMs !== null && a.outputMs !== null ? ` · ${(a.baseMs + a.outputMs).toFixed(1)} ms` : "";
-  return <span id="info-audio" className="whitespace-nowrap">Latency {a.mode === "low" ? "Low" : "Safe"}{ms}</span>;
 }
 
 function BridgeState() {

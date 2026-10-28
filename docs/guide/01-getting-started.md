@@ -42,15 +42,25 @@ Projects**, **Shared with Me** and **Trash**.
   Trash, or leave a project someone shared with you. A project stays in
   Trash for 30 days. **Trash** is a folder at the bottom of the list, closed
   until you click its arrow; right-click a project in it to **Restore** it.
+  After 30 days it is deleted for good, with its history and versions. Audio
+  it shares with your other projects stays in those.
+- Right-click the open project and choose **Project Settings…** for the
+  song's Start Timecode (see [Start timecode and time
+  stamps](04-picture.md#start-timecode-and-time-stamps)).
 - **Sign Out** is in the same place.
 
 ## The project window
 
-- **Toolbar** (top): the project name; transport, tempo, time signature,
-  loop and Snap; who else is here; **Audio**; **Track View** (the selected
-  track's plug-ins), **Comments**, **History**,
-  **Share**, **Export…** and **Import…**. In a narrow window the buttons on
-  the right move into a **More** menu.
+- **Toolbar** (top), in three parts. On the left, the project name, **Snap**
+  and **Nudge**. In the middle, always in the same place: Play, Stop, the loop
+  fields, the position, tempo and time signature (and the timecode in a film
+  project). On the right, the frame rate (film projects), who else is here,
+  then one strip of icons: **Comments**
+  (a speech bubble, with a blue count when there are new ones), **Version
+  History** (a clock), **Share** (a person with a plus), **Export** (an arrow
+  out of a page) and **Import** (an arrow back into the page). Point at any of them
+  and the info bar names it. In a narrow window the icons on the right move
+  into a **More** menu.
 - **Browser** (left): Projects, Project Audio, Recordings, My Library,
   Plug-ins and Places. Drag anything from here onto a track.
 - **Arrangement** (middle): tracks and clips on a timeline. Press **Cmd+=** for
@@ -59,16 +69,19 @@ Projects**, **Shared with Me** and **Trash**.
 - **Detail View** (bottom): **Clip View** for the selected clip (with
   **Clip FX** to render a plug-in onto it, **Option+R**), **Track View**
   for the selected track's plug-ins. Click **Clip** or **Track** at its top left to switch (Live keys: **Shift+Tab**; Logic, Cubase, Studio One and REAPER keys: **Option+Shift+D**),
-  **Option+D** or its **Hide** button hides it. Drag the bar on its top edge
-  to resize it.
+  **Option+D** or its **Hide** button hides it. It always keeps the same
+  height, with room for a plug-in's picture and two rows of knobs.
 - **Info bar** (bottom edge): what the thing under the pointer does, and
   whether your changes are saved. Press **?** to hide or show it.
   With a time selection or selected clips it also shows, as Live does, where
   they start and end, their length in bars and their duration, such as
   "Time Selection Start: 18.4.1 End: 19.3.2 Length: 0.3.1 (Duration:
   0:01:413)", plus the timecode with a picture track.
-  At its right end, the bug button sends us feedback (see below) and the
-  keyboard button opens **Keyboard Shortcuts** (**⌘/**).
+  On its right: **Audio** (the gauge) opens the Audio menu,
+  the socket icon turns **MIDI Map Mode** on and off (**Option+M**), the bug
+  button sends us feedback (see below), the keyboard button opens
+  **Keyboard Shortcuts** (**⌘/**), and the last icon switches between the
+  arrangement (horizontal lines) and Session View (vertical lines).
 
 Messages appear at the bottom of the window. An error message stays until
 you choose **OK**. Undo and Redo name what they changed, such as "Undo: Bass
@@ -104,7 +117,7 @@ after the reload.
 ## Add audio
 
 - Drag audio files (WAV, AIFF, FLAC, MP3, OGG, M4A) from the desktop onto a
-  track or onto empty space, or use **Import…** in the toolbar.
+  track or onto empty space, or use **Import** (the arrow into a page) in the toolbar.
 - Drag from the browser on the left: files already in the project, **My
   Library** (audio from all your projects, with no second upload), or
   **Places** (folders on your computer).
@@ -114,6 +127,20 @@ Large files show their progress as they come in. Several files come in one at
 a time, each on its own track, and the message at the bottom counts them
 ("Importing 2 of 5"). Files play at once, before they finish uploading. Short
 loops come in warped to the project tempo; see [Warping](07-warping.md).
+
+### Files with a time stamp
+
+WAVs from Pro Tools, field recorders and most DAWs carry a time stamp (BWF):
+the time of day they were recorded, or where they sat in the session. Such
+files land at that time, counted from the song's **Start Timecode**
+([Start timecode and time stamps](04-picture.md#start-timecode-and-time-stamps)),
+so stems from another session line up on their own. Files without one land
+where you drop them.
+
+If the time stamps are before the song's start, or an hour or more after it
+(a Pro Tools session at 01:00:00:00 dropped on a song that starts at
+00:00:00:00), the files keep their spacing from where you dropped them, and
+the message at the bottom says which Start Timecode would place them.
 
 When you open a project in a new browser, or someone shares one with you, its
 audio still has to download. Each clip waits in its track color, faded, and
@@ -126,7 +153,7 @@ name.
 
 ### Songs from another DAW
 
-**Import…** also opens a `.dawproject` file from Bitwig Studio, Cubase,
+**Import** also opens a `.dawproject` file from Bitwig Studio, Cubase,
 Studio One and others.
 
 - Audio, fades, warping (with its mode), sends, volume and pan come across.
@@ -137,6 +164,10 @@ Studio One and others.
   included, and play through Togeda Bridge.
 - MIDI and the other DAW's own devices are left out. A short report lists
   what was skipped.
+
+An editor's `.aaf` (Premiere Pro, Media Composer, Resolve, Pro Tools) opens
+the same way, with its tracks lined up with the picture by timecode; see
+[The editor's tracks](04-picture.md#the-editors-tracks-aaf).
 
 ## Share
 

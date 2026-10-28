@@ -237,7 +237,7 @@ export function Browser() {
     empty = projects.message;
   } else if (section === "project") {
     items = projectItems();
-    empty = unusedOnly ? "Every file is used." : "No audio yet. Drop audio files or a .dawproject here, or onto a track.";
+    empty = unusedOnly ? "Every file is used." : "No audio yet. Drop audio files, a .dawproject or an .aaf here, or onto a track.";
   } else if (section === "recordings") {
     items = recordingItems();
     empty = "Jams recorded in a room on iPhone or iPad, and takes recorded here, show up here.";
@@ -375,7 +375,7 @@ export function Browser() {
 
   return (
     <aside id="browser" aria-label="Browser" hidden={!st.sidebar}
-      className={cx("relative flex-none bg-side border-r border-line flex flex-col min-h-0",
+      className={cx("relative flex-none bg-side border-r border-line flex flex-col min-h-0 max-[699px]:hidden",
         // Files from the desktop: a 1 px frame drawn over the search bar and rows, which would hide an inset shadow.
         dropping && "after:absolute after:inset-0 after:z-20 after:pointer-events-none after:shadow-[inset_0_0_0_1px_var(--color-accent)]")}
       style={{ width }}
@@ -735,6 +735,7 @@ type ProjectRow = { id: string; name: string; editedAt: number; trashedAt: numbe
 type ProjectLists = { mine: ProjectRow[]; shared: ProjectRow[]; trash: ProjectRow[] };
 
 function useProjects(current: string, openHere: (id: string) => void) {
+  const { act } = useApp();
   // The last list in this tab shows at once, then the fresh one replaces it.
   const [cached] = useState(() => kept<ProjectLists & { allowed: boolean }>(PROJECTS_KEY));
   const [list, setList] = useState<ProjectLists | null>(cached);
@@ -780,6 +781,7 @@ function useProjects(current: string, openHere: (id: string) => void) {
     await api(`/v1/projects/${p.id}/members/${me.id}`, { method: "DELETE", project: p.id });
   });
   const manage = (p: ProjectRow): MenuEntry[] => [
+    ...(p.id === current ? [{ id: "b-project-settings", label: "Project Settings…", run: () => act.projectSettings(true) }] : []),
     ...(p.role === "owner" || p.role === "editor" ? [{ id: "b-rename-project", label: "Rename…", run: () => void rename(p)() }] : []),
     ...(p.id === current ? [] : p.role === "owner"
       ? [{ id: "b-trash-project", label: "Move to Trash", danger: true, run: () => void run(() => patch(p.id, { trashed: true }))() }]

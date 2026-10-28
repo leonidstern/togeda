@@ -154,8 +154,10 @@ that length (on any track) and use:
   the range on every track. Clips across it are split, and everything from
   there moves later.
 
-Both are in a range's right-click menu and undo in one step. The loop moves
-with the song. Comments stay where they were.
+Both are in a range's right-click menu and undo in one step; the range stays
+selected after the undo. The loop moves with the song. Comments stay where
+they were. When two people use them at the same moment, both apply, and a clip
+someone moves meanwhile keeps its move.
 
 ### Going to the next hit
 
@@ -243,11 +245,12 @@ clip. **Save to Computer…** and DAWproject exports include the line.
 
 ## Tracks
 
-- **Cmd+Option+T** or **+ Add Track** adds an audio track with its name open
-  for typing: type a name and press **Return**, or just press **Return** to
-  keep "Audio N". Drag a header to reorder; right-click a header to rename,
-  color or delete the track. Dropping files on an empty "Audio N" track names
-  it after the first file, and the whole drop is one **Cmd+Z**.
+- **Cmd+Option+T** adds an audio track with its name open for typing: type a
+  name and press **Return**, or just press **Return** to keep "Audio N". A
+  line in the track's color runs down the left of each header. Drag a header
+  to reorder; right-click a header to rename, color or delete the track.
+  Dropping files on an empty "Audio N" track names it after the first file,
+  and the whole drop is one **Cmd+Z**.
 - **Duplicate Track** (**Option+Shift+D**, or right-click a header) adds a
   copy right under the track, named like "Bass.dup1", as Pro Tools does. The
   copy has the track's clips, takes, Session View clips, plug-ins with their

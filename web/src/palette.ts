@@ -58,3 +58,10 @@ export function personColor(name: string): string {
   for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
   return PEOPLE[h % PEOPLE.length];
 }
+
+/** Text on a track colour: dark on light colours, white on dark ones. */
+export function inkOn(hex: string): string {
+  const n = parseInt(hex.slice(1, 7), 16);
+  const l = ((n >> 16) & 255) * 0.299 + ((n >> 8) & 255) * 0.587 + (n & 255) * 0.114;
+  return l < 120 ? C.white : "var(--color-ink)";
+}

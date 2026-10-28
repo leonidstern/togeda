@@ -126,6 +126,9 @@ jobs:
         working-directory: web
       - run: node scripts/dawproject-test.mjs
         working-directory: web
+      - name: AAF import (editor sequences with embedded audio)
+        run: node scripts/aaf-test.mjs
+        working-directory: web
       - name: Tempo guesses for warping (names, ACID chunks, loop lengths)
         run: node scripts/tempo-test.mjs
         working-directory: web
@@ -134,6 +137,9 @@ jobs:
         working-directory: web
       - name: Timecode (rates, drop frame, the picture's frames)
         run: node scripts/timecode-test.mjs
+        working-directory: web
+      - name: BWF time stamps (bext chunk read and written)
+        run: node scripts/bwf-test.mjs
         working-directory: web
       - name: Export tail ends where the printed plug-ins fall silent
         run: node scripts/ringout-test.mjs

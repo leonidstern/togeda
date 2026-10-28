@@ -12,6 +12,7 @@
 //! check and an MP4 check, and no peaks or proxy; a comment's voice note
 //! (kind `voice`) a WebM, Ogg or MP4 check, and none either.
 //! Storage is reached only through the media edge's internal routes.
+//! cleanup.rs deletes trashed projects and unused files once a day.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -30,6 +31,9 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 const MAX_DERIVED: usize = 95_000_000;
 const MAX_ATTEMPTS: i32 = 5;
 
+mod cleanup;
+
+#[derive(Clone)]
 struct Jobs {
     db: PgPool,
     http: reqwest::Client,
@@ -413,6 +417,7 @@ async fn main() -> std::io::Result<()> {
         tool: std::env::var("DAW_MEDIA").unwrap_or_else(|_| "daw-media".into()),
         tmp: std::env::temp_dir().join("media-jobs"),
     };
+    tokio::spawn(jobs.clone().clean_daily());
     tokio::spawn(jobs.work());
     let app = Router::new().route(
         "/healthz",

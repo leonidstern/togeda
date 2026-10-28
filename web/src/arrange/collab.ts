@@ -25,7 +25,7 @@ import { api, ApiError, devUser, linkToken, projectUrl, signedIn, type ProjectIn
 import { commentReadsReply, projectInfoReply, reviewsReply, versionsReply } from "../replies";
 import { loadReview, postComment, sendVoice as uploadReviewVoice, type ReviewView } from "../review/data";
 import type * as z from "zod/mini";
-import { commentsCsv, commentsMidi } from "./comment-export";
+import { commentsCsv, commentsMidi, songStartTc } from "./comment-export";
 import { download } from "./export";
 import * as peer from "./peer";
 import { openProject, type SyncClient } from "../sync/client";
@@ -82,6 +82,8 @@ export type CollabHooks = {
   review?: { token: string; data: ReviewView } | null;
   /** Add Comment's key in the key set in use: C, or Shift+C with Logic keys. */
   commentKey: () => string;
+  /** Once the project's info arrives: whether this person can edit it. */
+  roleKnown?: (edits: boolean) => void;
 };
 
 export type Here = {
@@ -216,8 +218,7 @@ export async function mountCollab(h: CollabHooks) {
     tickOf(a: Anchor): number {
       if (a.k === "song") return 0;
       if (a.k === "time") return a.s;
-      const span = peer.or(peer.span, model.clip(a.clip)?.get("span"), undefined);
-      return (span?.s ?? 0) + a.dt;
+      return (model.spanOf(a.clip)?.s ?? 0) + a.dt;
     },
     /** A range's end, or null for a moment. */
     endOf(a: Anchor): number | null {
@@ -234,7 +235,7 @@ export async function mountCollab(h: CollabHooks) {
     trackOf(a: Anchor): string | null {
       if (a.k === "song") return null;
       if (a.k === "time") return a.track;
-      return peer.or(peer.span, model.clip(a.clip)?.get("span"), undefined)?.t ?? null;
+      return model.spanOf(a.clip)?.t ?? null;
     },
     trackName(id: string | null): string {
       if (!id) return "";
@@ -399,7 +400,8 @@ export async function mountCollab(h: CollabHooks) {
       const name = (c.info?.name || "Project").replace(/[\\/:*?"<>|]+/g, " ").trim() || "Project";
       if (kind === "midi") download(`${name} comments.mid`, commentsMidi(model, list, c));
       else download(`${name} comments.csv`, commentsCsv(model, list, c));
-      h.toast(`Exported ${list.length === 1 ? "1 comment" : `${list.length} comments`}.`);
+      const tc = kind === "midi" ? songStartTc(model) : null;
+      h.toast(`Exported ${list.length === 1 ? "1 comment" : `${list.length} comments`}.${tc ? ` The file starts at ${tc.text}, the song's start: in Pro Tools, import it with Spot and that timecode.` : ""}`);
     },
     /** Posts at the draft's spot; a voice note uploads first. True once posted. */
     async post(body: string, take: Take | null = null): Promise<boolean> {
@@ -685,6 +687,7 @@ export async function mountCollab(h: CollabHooks) {
       c.info = await api(`/v1/projects/${project}`, { project, schema: projectInfoReply });
       for (const p of c.info.people) names.set(p.id, p.name);
       document.title = `${c.info.name} · Togeda`;
+      h.roleKnown?.(c.info.role === "owner" || c.info.role === "editor");
       infoRetry = 0;
       if (c.banner?.kind === "retry" || c.banner?.kind === "signin") c.banner = null;
     } catch (e) {
@@ -780,7 +783,7 @@ export async function mountCollab(h: CollabHooks) {
       c.setCommentMode(false);
       if (!at) return;
       c.newComment = null;
-      const clipSpan = at.clipId ? peer.or(peer.span, model.clip(at.clipId)?.get("span"), undefined) : undefined;
+      const clipSpan = at.clipId ? model.spanOf(at.clipId) : undefined;
       const place = (to: number | null) => {
         let s = Math.max(0, Math.round(to === null ? at.tick : Math.min(at.tick, to)));
         const e = to === null ? null : Math.round(Math.max(at.tick, to));

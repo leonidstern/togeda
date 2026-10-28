@@ -2,8 +2,8 @@
 
 Session View is a grid of clips you start and stop while the song plays, as
 in Ableton Live. Use it to jam over the parts of a song, try arrangements, or
-audition ideas without touching the timeline. Press **Cmd+=** (or choose
-**Session** at the bottom right) to open it, as Pro Tools' Mix window. With
+audition ideas without touching the timeline. Press **Cmd+=** (or click the view icon at the bottom right:
+horizontal lines in the arrangement, vertical in Session) to open it, as Pro Tools' Mix window. With
 [Live keys](11-shortcuts.md#key-sets-pro-tools-live-logic-cubase-studio-one-or-reaper) it's **Tab**, as in Live, and with Logic keys **Option+V** or **X**.
 
 Each column is a track, each row a **scene**. Under each column is that

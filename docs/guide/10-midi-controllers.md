@@ -28,12 +28,12 @@ app**: close that app, or turn the controller off there.
 
 ## Map a knob, fader or button
 
-1. Click **MIDI** in the toolbar, or press **Option+M**. Everything you can
+1. Click the **MIDI Map Mode** icon (a 5-pin socket) in the info bar, or press **Option+M**. Everything you can
    map gets a blue tint, and the MIDI Map panel opens on the right.
 2. Click a control in Togeda, for example a track's volume.
 3. Move a knob, fader or button on your controller. The control now shows
    what it is mapped to (**CC 7**, **C3**).
-4. Map more, or press **Esc** (or click **MIDI** again) to finish.
+4. Map more, or press **Esc** (or click the icon again) to finish.
 
 Mapping a control again replaces its old mapping. Each knob, fader or button
 on the controller moves one thing.

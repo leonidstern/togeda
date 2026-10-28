@@ -9,6 +9,7 @@ import { checked } from "../replies";
 import { RATE, type Media } from "./media";
 import { fadeGain, type FadeShape, type Model } from "./model";
 import type { BridgeClient } from "./bridge/client";
+import { bextChunk, withChunk } from "./bwf";
 
 export type Section = "projects" | "project" | "recordings" | "library" | "plugins" | "places";
 
@@ -323,9 +324,12 @@ export async function decodeFile(ctx: AudioContext, file: File): Promise<{ chann
   return { channels: Array.from({ length: b.numberOfChannels }, (_, i) => b.getChannelData(i)), rate: b.sampleRate };
 }
 
-/** A clip's own audio as a 24-bit WAV (Save to Computer on a clip): its trimmed part, clip gain and fades. */
+/**
+ * A clip's own audio as a 24-bit WAV (Save to Computer on a clip): its trimmed
+ * part, clip gain and fades; `stamp` adds a BWF time stamp (bwf.ts) at where it plays.
+ */
 export function clipWav(channels: Float32Array[], offset: number, frames: number, gainDb: number, fadeIn: number, fadeOut: number,
-  inShape: FadeShape = "lin", outShape: FadeShape = "lin", line?: (frame: number) => number): Blob {
+  inShape: FadeShape = "lin", outShape: FadeShape = "lin", line?: (frame: number) => number, stamp?: { at: number; name: string }): Blob {
   const ch = Math.min(2, channels.length);
   const n = Math.max(0, Math.min(frames, (channels[0]?.length ?? 0) - offset));
   const g = gainDb <= -60 ? 0 : Math.pow(10, gainDb / 20);
@@ -347,7 +351,9 @@ export function clipWav(channels: Float32Array[], offset: number, frames: number
       bytes[o++] = x & 0xff; bytes[o++] = (x >> 8) & 0xff; bytes[o++] = (x >> 16) & 0xff;
     }
   }
-  return new Blob([bytes], { type: "audio/wav" });
+  if (!stamp) return new Blob([bytes], { type: "audio/wav" });
+  const head = withChunk(bytes.subarray(0, 44), bextChunk({ at: stamp.at, rate: RATE, description: stamp.name, channels: ch, bits: 24 }));
+  return new Blob([head, bytes.subarray(44)], { type: "audio/wav" });
 }
 
 /** Saves a blob as a download (Save to Computer). */

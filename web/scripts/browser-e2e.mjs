@@ -131,8 +131,11 @@ await page.mouse.click(canvasBox.x + box.x, canvasBox.y + box.y, { button: "righ
 const [download] = await Promise.all([page.waitForEvent("download", { timeout: 5000 }).catch(() => null), page.click("[role=menuitem]:has-text('Save to Computer')")]);
 const wav = download ? await readFile(await download.path()) : null;
 const frames = await page.evaluate((id) => __arrange.model.clips().find((c) => c.id === id).span.n, bassClip.id);
-ok("Save to Computer saves the clip as a WAV", !!wav && wav.toString("ascii", 8, 12) === "WAVE" && wav.readUInt16LE(34) === 24
-  && wav.readUInt32LE(40) === frames * wav.readUInt16LE(22) * 3, download?.suggestedFilename() ?? "no download");
+// The chunks by name: a BWF time stamp (bext) can come before fmt.
+const chunk = (b, id) => { for (let o = 12; o + 8 <= b.length; o += 8 + b.readUInt32LE(o + 4) + (b.readUInt32LE(o + 4) & 1)) if (b.toString("ascii", o, o + 4) === id) return { at: o + 8, size: b.readUInt32LE(o + 4) }; return null; };
+const fmt = wav && chunk(wav, "fmt "), data = wav && chunk(wav, "data");
+ok("Save to Computer saves the clip as a WAV", !!wav && wav.toString("ascii", 8, 12) === "WAVE" && !!fmt && !!data && wav.readUInt16LE(fmt.at + 14) === 24
+  && data.size === frames * wav.readUInt16LE(fmt.at + 2) * 3, download?.suggestedFilename() ?? "no download");
 
 // 8. Width: drag the right edge; it stays after a reload.
 const edge = await page.locator("#browser [role=separator]").boundingBox();
