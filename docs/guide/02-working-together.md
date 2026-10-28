@@ -173,7 +173,8 @@ Approve button, so a reviewer who's happy says so in a comment.
 
 On a phone the same link opens a lighter layout: the picture on top, the mix
 as a scrub bar with the comment pins, the comments under it and the play
-button at the bottom.
+button at the bottom. Double-tap a comment (or tap its 👍) to give it a
+thumbs up, shown on the message as in a chat app.
 
 ![A review on a phone](images/review-phone.png)
 

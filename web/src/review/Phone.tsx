@@ -6,7 +6,7 @@
 // so a 20 minute mix needs no decoded copy in memory, and the timeline
 // renderer isn't loaded.
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button } from "react-aria-components";
 import { ago } from "../account";
 import { personColor } from "../palette";
@@ -158,24 +158,36 @@ export function Phone({ token, initial }: { token: string; initial: ReviewView }
 function ThreadCard({ t, r, token, open, onToggle, onDone }: { t: Thread; r: ReviewView; token: string; open: boolean; onToggle: () => void; onDone: () => Promise<void> }) {
   const [reply, setReply] = useState("");
   const [busy, setBusy] = useState(false);
+  const thumb = async () => { await like(token, t.id).catch(() => {}); await onDone(); };
+  // One tap opens or closes the thread; a double-tap gives a 👍 instead, so a
+  // tap waits a moment to see whether a second one follows.
+  const pending = useRef(0);
+  const tap = () => {
+    if (pending.current) { clearTimeout(pending.current); pending.current = 0; void thumb(); return; }
+    pending.current = window.setTimeout(() => { pending.current = 0; onToggle(); }, 300);
+  };
   const send = async () => {
     if (!reply.trim()) return;
     setBusy(true);
     try { await postComment(token, { at: null, body: reply.trim(), parent: t.id }); setReply(""); await onDone(); } catch { /* stays typed */ } finally { setBusy(false); }
   };
   return (
-    <div data-review-thread={t.id} className={cx("rounded-[2px] bg-head px-3 py-2.5 flex flex-col gap-1.5", open ? "shadow-[inset_0_0_0_1px_rgba(255,255,255,0.22)]" : "shadow-[inset_0_0_0_1px_rgba(255,255,255,0.05)]", t.done && "opacity-70")}
-      onClick={(e) => { if (!(e.target as HTMLElement).closest("button, textarea, a")) onToggle(); }}>
+    <div data-review-thread={t.id} className={cx("touch-manipulation select-none rounded-[2px] bg-head px-3 py-2.5 flex flex-col gap-1.5", open ? "shadow-[inset_0_0_0_1px_rgba(255,255,255,0.22)]" : "shadow-[inset_0_0_0_1px_rgba(255,255,255,0.05)]", t.done && "opacity-70")}
+      onClick={(e) => { if (!(e.target as HTMLElement).closest("button, textarea, a")) tap(); }}>
       <div className={cx("flex items-center gap-1.5", small)}>
         <span className="min-w-5 h-5 rounded-[2px] grid place-items-center text-[11px] font-medium text-ink" style={{ background: personColor(t.name) }}>{t.n}</span>
         {t.at !== null ? fmtTime(r, t.at) : "General"}
         {t.done && <span>· Done</span>}
-        <span className="flex-1" />
-        <Button className="border-0 bg-transparent text-text2 px-1 text-[12px]" aria-label="Thumbs up" onPress={async () => { await like(token, t.id).catch(() => {}); await onDone(); }}>
-          {t.liked ? "👍 You" : "👍"}{t.likes > (t.liked ? 1 : 0) ? ` ${t.likes}` : ""}
-        </Button>
       </div>
-      <Message name={t.name} at={t.created} body={t.body} />
+      <Message name={t.name} at={t.created} body={t.body}>
+        {/* On the message, as Telegram's reactions (Leo 2026-10-28): double-tap the comment, or tap the 👍. */}
+        {(t.likes > 0 || open) && (
+          <Button data-review-like={t.id} aria-pressed={t.liked} aria-label={t.liked ? "Take back your thumbs up" : "Thumbs up"} onPress={() => void thumb()}
+            className={cx("mt-1 h-6 px-2 border-0 rounded-[2px] text-[12px] tabular-nums inline-flex items-center gap-1", t.liked ? "bg-accent/30 text-text shadow-[inset_0_0_0_1px_var(--color-accent)]" : "bg-ctl text-text2")}>
+            👍{t.likes ? <span>{t.likes}</span> : null}
+          </Button>
+        )}
+      </Message>
       {open ? t.replies.map((x) => <Message key={x.id} name={x.name} at={x.created} body={x.body} team={x.team} />)
         : t.replies.length > 0 && <div className="text-[12px] text-accent pl-7">{t.replies.length} repl{t.replies.length === 1 ? "y" : "ies"}</div>}
       {open && (
@@ -188,13 +200,14 @@ function ThreadCard({ t, r, token, open, onToggle, onDone }: { t: Thread; r: Rev
   );
 }
 
-function Message({ name, at, body, team }: { name: string; at: number; body: string; team?: boolean }) {
+function Message({ name, at, body, team, children }: { name: string; at: number; body: string; team?: boolean; children?: ReactNode }) {
   return (
     <div className="flex gap-2">
       <Avatar name={name} color={personColor(name)} size={20} />
       <div className="flex-1 min-w-0">
         <div className="flex items-baseline gap-1.5"><b className="font-medium">{name}</b><small className={small}>{team ? "Team · " : ""}{ago(at * 1000)}</small></div>
         <p className="mt-0.5 mb-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{body}</p>
+        {children}
       </div>
     </div>
   );
