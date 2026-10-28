@@ -16,10 +16,14 @@ The ruler has three rows:
   or loop from it. The first nine are numbered: press **1** to **9** to jump
   to one.
 - **Bar numbers**: drag up or down to zoom, sideways to scroll; double-click
-  to fit the whole song. Drag on the bar numbers to set the loop.
-- **Play strip** (bottom): click to play from there. The loop brace sits
-  here; drag its ends. **L** loops the selected clips, or turns the loop on
-  and off.
+  to fit the whole song. A click moves the playhead there.
+- **Play strip** (bottom): click to play from there. To draw a new loop,
+  press and hold for a moment, then drag, so a slip while clicking doesn't
+  make one. The loop brace sits here; drag its ends or its middle. **L**
+  loops the selected clips, or turns the loop on and off.
+
+Only these rows (and a picture track's filmstrip) move the playhead: a click
+on the tracks selects, it doesn't move the playhead.
 
 Tempo, time signature, loop start and loop length are fields in the toolbar:
 drag them up or down, turn the scroll wheel over them, or click to type.
@@ -28,12 +32,11 @@ drag them up or down, turn the scroll wheel over them, or click to type.
 
 A clip has two halves, as with the Pro Tools Smart Tool:
 
-- **Move**: drag the **bottom half** of a clip. Hold **Option** to copy it,
-  **Shift** to drag without snapping. The arrow keys move the selected clips
+- **Move**: drag the **bottom half** of a clip, or its name bar at the top.
+  Hold **Option** to copy it, **Shift** to drag without snapping. The arrow keys move the selected clips
   by one grid step.
-- **Select time**: drag in the **top half** of a clip, or on empty space. See
-  [Selecting a range](#selecting-a-range) below. A click there moves the
-  playhead.
+- **Select time**: drag in the **top half** of a clip (below its name bar), or
+  on empty space. See [Selecting a range](#selecting-a-range) below.
 - **Trim**: drag a clip's left or right edge.
 - **Select several clips**: **Shift**-click or **Cmd**-click them.
 - **Split**: **Cmd+E** at the playhead, or right-click and choose **Split

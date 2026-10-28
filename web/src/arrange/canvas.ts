@@ -259,9 +259,10 @@ export class ArrangeCanvas {
         }
       }
       const edge = Math.min(EDGE_PX, w / 4);
-      // Pro Tools' Smart Tool (Leo 2026-10-28): the top half selects time, the bottom half moves the clip.
+      // Pro Tools' Smart Tool (Leo 2026-10-28): the top half selects time, the bottom half moves the clip;
+      // the clip's title bar moves it too, as in Live (Leo, same day: "cant grab a clip for its header").
       const r = scene.rows[row], top = r.y - view.scrollY + RULER_H + 3, mid = top + (r.h - 6) / 2;
-      const part = x - x0 < edge ? "left" : x1 - x < edge ? "right" : r.kind === "track" && y < mid - 2 ? "select" : "body";
+      const part = x - x0 < edge ? "left" : x1 - x < edge ? "right" : r.kind === "track" && y >= top + CLIP_HEAD && y < mid - 2 ? "select" : "body";
       return { area: "lane", tick, row, clip: c, part };
     }
     return { area: "lane", tick, row, clip: null, part: null };
@@ -402,10 +403,15 @@ export class ArrangeCanvas {
     const at = wv.warped?.at;
     const fr = at ? (x: number) => at(x / view.pxPerTick) : (x: number) => wv.frameAtS + x * framesPerPx;
     const line = !!wv.pcm?.length && framesPerPx < wv.perPeak / 2;
-    // A clip zoomed this far is far wider than the screen: build only the
-    // visible part, in 1024 px steps so scrolling rebuilds it now and then.
-    const a0 = line ? Math.floor(Math.max(0, -x0) / 1024) * 1024 : 0;
-    const a1 = line ? Math.min(width, Math.ceil(Math.max(0, view.width - x0) / 1024) * 1024 + 1024) : Math.min(Math.ceil(width), 20000);
+    // A clip much wider than the screen: build only the visible part and a
+    // screen either side (room for the stretched shape while zooming out), in
+    // 1024 px steps so scrolling rebuilds it now and then. Building all of a
+    // long clip zoomed in read every sample under it and sent a mesh of tens
+    // of thousands of columns to the GPU on each zoom step (Leo's zoom lag,
+    // 2026-10-28); it also stopped drawing past 20000 px.
+    const windowed = line || width > 3 * view.width;
+    const a0 = windowed ? Math.max(0, Math.floor((-x0 - view.width) / 1024) * 1024) : 0;
+    const a1 = windowed ? Math.min(Math.ceil(width), Math.ceil((2 * view.width - x0) / 1024) * 1024) : Math.ceil(width);
     const rms = !line && wv.pcm?.length ? this.rmsOf(wv.pcm, wv.perPeak) : null;
     const sig = `${this.dpr}|${clip.s}|${clip.e}|${wv.frameAtS}|${height}|${wv.peaks.length}|${wv.gain}|${line}|${!!wv.pcm}|${!!rms}|${wv.warped?.sig ?? ""}|${wv.line?.sig ?? ""}`;
     const range = `${a0}|${a1}`;

@@ -195,6 +195,7 @@ let drag: null | {
 } | {
   kind: "loop"; tick0: number; moved: boolean; loop0: LocalState["loop"];
   at: number; move?: number; // where the press was (a click locates there); move: grabbed inside the loop, ticks from its start
+  held?: number; // a new loop: when the press began, as it only draws after LOOP_HOLD (a slip while clicking isn't a loop)
 } | {
   kind: "zoom"; x0: number; y0: number; tick: number; px0: number; scroll0: number; moved: boolean; // the bar numbers (Live)
 } | {
@@ -945,6 +946,8 @@ function recordSource(trackId: string): string | null {
 // header's or the timeline's line under a track (Option/Alt for every track),
 // or Taller/Shorter Tracks. A double-click on the line resets it.
 const TRACK_MIN_H = 36, TRACK_MAX_H = 200;
+/** How long a press on the play strip is held before dragging draws a new loop (Leo 2026-10-28: no loops from misclicks). */
+const LOOP_HOLD = 300;
 const HEIGHTS_KEY = `daw.heights.${project}`;
 function setTrackHeight(id: string | null, h: number, commit: boolean) {
   const v = Math.round(Math.max(TRACK_MIN_H, Math.min(TRACK_MAX_H, h)));
@@ -1198,7 +1201,8 @@ canvasEl.addEventListener("pointerdown", (ev) => {
     const edge = loopEdge(x), L = st.loop;
     const inside = L.e > L.s && h.tick > L.s && h.tick < L.e;
     const tick0 = edge === "s" ? L.e : edge === "e" ? L.s : snap(h.tick);
-    drag = { kind: "loop", tick0, at: snap(h.tick), moved: false, loop0: { ...L }, move: !edge && inside ? h.tick - L.s : undefined };
+    drag = { kind: "loop", tick0, at: snap(h.tick), moved: false, loop0: { ...L }, move: !edge && inside ? h.tick - L.s : undefined,
+      held: !edge && !inside ? performance.now() : undefined };
     canvasEl.setPointerCapture(ev.pointerId);
     dragStarted(cancelDrag);
     return;
@@ -1358,7 +1362,7 @@ canvasEl.addEventListener("pointermove", (ev) => {
     if (drag.move !== undefined) {
       const L = drag.loop0, s = Math.max(0, snap(h.tick - drag.move));
       if (s !== L.s || drag.moved) { drag.moved = true; st.loop = { on: true, s, e: s + (L.e - L.s) }; applyLoop(); }
-    } else if (Math.abs(t - drag.tick0) > 0) {
+    } else if (Math.abs(t - drag.tick0) > 0 && (drag.moved || drag.held === undefined || performance.now() - drag.held >= LOOP_HOLD)) {
       drag.moved = true;
       st.loop = { on: true, s: Math.min(t, drag.tick0), e: Math.max(t, drag.tick0) };
       applyLoop();
@@ -1512,7 +1516,8 @@ canvasEl.addEventListener("pointerup", () => {
     return;
   }
   if (d.kind === "range") {
-    if (!d.moved) locate(snap(d.tick0, d.free)); // a click places the playhead (Pro Tools' edit cursor)
+    // A click on the tracks leaves the playhead where it is (Leo 2026-10-28): only the bar numbers, the
+    // play strip and the picture's filmstrip move it.
     return;
   }
   if (d.kind === "zoom") {

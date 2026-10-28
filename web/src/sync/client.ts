@@ -466,9 +466,11 @@ export async function openProject<P extends { colorIdx: number }>(
     if (syncProblem) return syncProblem;
     // Short enough to show in full under the project name.
     // Offline stays said after an edit (I6): the changes wait in this browser.
-    if (n > 0) return netState === "online" ? `Saving ${n} change${n === 1 ? "" : "s"}…` : `${netState === "offline" ? "Offline · " : ""}${n} unsaved change${n === 1 ? "" : "s"}`;
+    // After two failed tries the server is down rather than slow: say so, and that edits stay here (Leo 2026-10-28).
+    const lost = netState === "connecting" && attempt >= 2;
+    if (n > 0) return netState === "online" ? `Saving ${n} change${n === 1 ? "" : "s"}…` : `${netState === "offline" ? "Offline · " : lost ? "Can't reach Togeda · " : ""}${n} unsaved change${n === 1 ? "" : "s"}`;
     if (netState === "online") return canEdit ? "Saved" : "View only";
-    return netState === "offline" ? "Offline" : "Connecting…";
+    return netState === "offline" ? "Offline" : lost ? "Can't reach Togeda, retrying" : "Connecting to Togeda…";
   }
   function statusState(): string {
     if (syncProblem) return "problem";
