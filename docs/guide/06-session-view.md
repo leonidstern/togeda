@@ -22,6 +22,9 @@ on the right.
   it.
 - Click a clip to see it in **Clip View** at the bottom; this also brings the
   Detail View back if you hid it.
+- Each track is one column from its name down to its fader: empty slots fill
+  the grid down to the mixer. Drop audio or a clip on the empty slots below
+  the last scene to add a scene for it.
 - Drag a clip to another slot to move it. Drop it on another clip and the two
   swap places; hold Option (Alt on Windows) to copy it there instead, which
   replaces the clip in that slot.
@@ -31,8 +34,8 @@ on the right.
 - Click a clip's triangle to start it. It starts on the next bar; change this
   with the **Launch** pop-up at the top. A scene's triangle, in the **Main**
   column, starts its whole row.
-- **Stop All Clips** stops them; the small square in an empty slot stops just
-  that track.
+- **Stop All Clips** stops them. Each track's **Stop** button sits just above
+  its mixer strip; the small square in an empty slot also stops that track.
 - A track playing a Session clip stops playing its arrangement clips. **Back
   to Arrangement** puts it back.
 

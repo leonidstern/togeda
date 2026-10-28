@@ -81,6 +81,27 @@ if (empty && g) {
   ok("a clip dragged onto an empty slot moves there", (await at(tracks[4], empty)) === g && !(await at(tracks[4], from)));
 }
 
+// 5. Empty slots run down to the mixer, and a drop there adds a scene (Live).
+await page.click("#detail-hide");
+await sleep(300);
+const fill = await page.evaluate(() => {
+  const f = document.querySelector("#session [data-fill]")?.getBoundingClientRect(), s = document.querySelector("#session [data-lstop]")?.getBoundingClientRect();
+  return f && s ? { h: Math.round(f.height), gap: Math.round(s.top - f.bottom) } : null;
+});
+ok("the empty slots fill down to the Stop buttons on the mixer", !!fill && fill.h > 40 && fill.gap <= 4, JSON.stringify(fill));
+const nScenes = scenes.length;
+{
+  const from = await slot(drums, s1).boundingBox(), to = await page.locator(`#session [data-fill="${drums}"]`).boundingBox();
+  await page.mouse.move(from.x + 80, from.y + 30);
+  await page.mouse.down();
+  await page.mouse.move(to.x + 60, to.y + 10, { steps: 8 });
+  await page.mouse.up();
+}
+await sleep(300);
+const now = await page.evaluate(() => __arrange.session.data.scenes().map((s) => s.id));
+ok("a clip dropped on the empty slots below goes into a new scene", now.length === nScenes + 1 && (await at(drums, now.at(-1))) === a, `${nScenes} → ${now.length}`);
+if (SHOTS) await page.screenshot({ path: `${SHOTS}/session-columns.png` });
+
 await browser.close();
 if (failed) { console.log(`${failed} failed`); process.exit(1); }
 console.log("all passed");
