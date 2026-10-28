@@ -123,7 +123,7 @@ sync.onBlob((json) => pipe.onBlobFrame(json));
 const media = new Media(pipe);
 if (REVIEW) {
   const r = REVIEW.data;
-  pipe.useTokens({ [r.mix]: r.media.mix, ...(r.picture && r.media.picture ? { [r.picture]: r.media.picture } : {}) }, r.media.expires);
+  pipe.useTokens({ ...r.media.voices, [r.mix]: r.media.mix, ...(r.picture && r.media.picture ? { [r.picture]: r.media.picture } : {}) }, r.media.expires);
   const b = atob(r.peaks), peaks = Float32Array.from(b, (c) => c.charCodeAt(0) / 255);
   media.hold(r.mix, peaks, reviewFrames / Math.max(1, peaks.length));
 }

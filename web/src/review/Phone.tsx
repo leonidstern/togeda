@@ -4,7 +4,8 @@
 // comment pins, the comments under it and the buttons at the bottom. The
 // mix plays in the browser's own <audio> (not shown: our buttons drive it),
 // so a 20 minute mix needs no decoded copy in memory, and the timeline
-// renderer isn't loaded.
+// renderer isn't loaded. Comments and replies can be voice notes, as on a
+// computer (../arrange/voice.ts).
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button } from "react-aria-components";
@@ -12,7 +13,9 @@ import { ago, ApiError } from "../account";
 import { personColor } from "../palette";
 import { Icon } from "../ui/Icon";
 import { Avatar, cx, Faces, fieldClass, Push } from "../ui/kit";
-import { fmtTime, like, loadReview, mediaSrc, peaksOf, postComment, reviewTitle, type ReviewComment, type ReviewView } from "./data";
+import { RecordButton, TakeBar, TakePlayer, useRecorder } from "../arrange/ui/VoiceNote";
+import type { VoiceRecorder } from "../arrange/voice";
+import { fmtTime, like, loadReview, mediaSrc, peaksOf, postComment, reviewTitle, sendVoice, type ReviewComment, type ReviewView } from "./data";
 
 const MEDIA = (import.meta.env.VITE_MEDIA_URL as string | undefined) ?? "http://localhost:8787";
 const POLL_MS = 20_000;
@@ -33,6 +36,16 @@ export function Ended({ text }: { text: string }) {
 }
 
 type Thread = ReviewComment & { replies: ReviewComment[]; n: number };
+type Note = NonNullable<ReviewComment["voice"]>;
+/** Plays a posted voice note from the media store; the mix pauses. */
+type Voices = { src: (v: Note) => string | null; pauseMix: () => void };
+
+/** Posts with the take's voice note uploaded first; the take goes once it's in. */
+async function withVoice(token: string, rec: VoiceRecorder, post: (voice: Note | null) => Promise<void>) {
+  const voice = rec.state === "done" && rec.take ? await sendVoice(token, rec.take) : null;
+  await post(voice);
+  rec.discard();
+}
 
 export function Phone({ token, initial }: { token: string; initial: ReviewView }) {
   const [r, setR] = useState(initial);
@@ -44,6 +57,7 @@ export function Phone({ token, initial }: { token: string; initial: ReviewView }
   const [draft, setDraft] = useState<{ at: number; body: string } | null>(null);
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState(false);
+  const rec = useRecorder();
   const peaks = useMemo(() => peaksOf(initial), [initial]);
   const info = r.info ?? {};
   const at = Number(info.videoAt ?? 0);
@@ -115,10 +129,18 @@ export function Phone({ token, initial }: { token: string; initial: ReviewView }
       else setProblem(e instanceof ApiError && e.status === 429 ? "That's a lot of comments at once. Wait a minute, then send it again." : fail);
     } finally { setBusy(false); }
   };
+  const hasTake = rec.state === "done" && !!rec.take;
   const send = () => {
     const d = draft;
-    if (!d?.body.trim()) return;
-    void run(async () => { await postComment(token, { at: d.at, body: d.body.trim() }); setDraft(null); }, "Couldn't send the comment. Check your connection and try again.");
+    if (!d || (!d.body.trim() && !hasTake) || rec.state === "recording") return;
+    void run(async () => {
+      await withVoice(token, rec, (voice) => postComment(token, { at: d.at, body: d.body.trim(), voice }));
+      setDraft(null);
+    }, "Couldn't send the comment. Check your connection and try again.");
+  };
+  const voices: Voices = {
+    src: (v) => (r.media.voices?.[v.h] ? mediaSrc(MEDIA, v.h, r.media.voices[v.h]) : null),
+    pauseMix: () => audio.current?.pause(),
   };
   if (ended) return <Ended text={ended} />;
   return (
@@ -146,15 +168,20 @@ export function Phone({ token, initial }: { token: string; initial: ReviewView }
           <span id="review-time" className="font-medium">{fmtTime(r, time)}</span>
           <span className={small}>{fmtTime(r, r.duration)}</span>
         </div>
-        {current && !draft && <ThreadCard t={current} r={r} token={token} open onToggle={() => setOpen(null)} onDone={refresh} />}
+        {current && !draft && <ThreadCard t={current} r={r} token={token} voices={voices} open onToggle={() => setOpen(null)} onDone={refresh} />}
         {draft
           ? <div className="mx-3 mt-2 p-3 rounded-[2px] bg-head flex flex-col gap-2">
               <div className={small}>At {fmtTime(r, draft.at)}</div>
-              <textarea id="review-draft" className={textarea} rows={3} autoFocus maxLength={4000} placeholder="What should change here?"
+              <TakeBar rec={rec} />
+              <textarea id="review-draft" className={textarea} rows={rec.state === "idle" ? 3 : 1} autoFocus maxLength={4000}
+                placeholder={rec.state === "idle" ? "What should change here? Or record it." : "Add a line (optional)…"}
                 value={draft.body} onChange={(e) => setDraft({ ...draft, body: e.target.value })} />
-              <div className="flex gap-2 justify-end">
-                <Push onPress={() => { setDraft(null); setProblem(""); }}>Cancel</Push>
-                <Push primary id="review-send" isDisabled={busy || !draft.body.trim()} onPress={send}>Comment</Push>
+              <div className="flex gap-2">
+                <RecordButton rec={rec} big disabled={busy} />
+                <span className="flex-1" />
+                <Push className="!h-11" onPress={() => { rec.discard(); setDraft(null); setProblem(""); }}>Cancel</Push>
+                <Push primary id="review-send" className="!h-11" isDisabled={busy || rec.state === "recording" || (!draft.body.trim() && !hasTake)} onPress={send}>
+                  {busy ? "Sending…" : "Comment"}</Push>
               </div>
             </div>
           : <div className="flex gap-2 px-3 pt-2">
@@ -165,7 +192,7 @@ export function Phone({ token, initial }: { token: string; initial: ReviewView }
         {problem && <p role="alert" className="mx-4 my-2 text-[13px] text-red">{problem}</p>}
         <div className="px-3 pt-3 pb-4 flex flex-col gap-2">
           <h2 className="m-0 px-1 text-[13px] font-medium text-text2">Comments{threads.length ? ` (${threads.length})` : ""}</h2>
-          {threads.map((t) => <ThreadCard key={t.id} t={t} r={r} token={token} open={open === t.id} onToggle={() => (open === t.id ? setOpen(null) : go(t))} onDone={refresh} />)}
+          {threads.map((t) => <ThreadCard key={t.id} t={t} r={r} token={token} voices={voices} open={open === t.id} onToggle={() => (open === t.id ? setOpen(null) : go(t))} onDone={refresh} />)}
           {!threads.length && <p className={cx(small, "px-1")}>No comments yet. Play the mix and tap + Comment where something should change.</p>}
         </div>
       </div>
@@ -178,9 +205,14 @@ export function Phone({ token, initial }: { token: string; initial: ReviewView }
   );
 }
 
-function ThreadCard({ t, r, token, open, onToggle, onDone }: { t: Thread; r: ReviewView; token: string; open: boolean; onToggle: () => void; onDone: () => Promise<void> }) {
+function ThreadCard({ t, r, token, voices, open, onToggle, onDone }: {
+  t: Thread; r: ReviewView; token: string; voices: Voices; open: boolean; onToggle: () => void; onDone: () => Promise<void>;
+}) {
   const [reply, setReply] = useState("");
   const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState("");
+  const rec = useRecorder();
+  const hasTake = rec.state === "done" && !!rec.take;
   const thumb = async () => { await like(token, t.id).catch(() => {}); await onDone(); };
   // One tap opens or closes the thread; a double-tap gives a 👍 instead, so a
   // tap waits a moment to see whether a second one follows.
@@ -193,9 +225,14 @@ function ThreadCard({ t, r, token, open, onToggle, onDone }: { t: Thread; r: Rev
     pending.current = window.setTimeout(() => { pending.current = 0; onToggle(); }, 300);
   };
   const send = async () => {
-    if (!reply.trim()) return;
+    if ((!reply.trim() && !hasTake) || rec.state === "recording") return;
     setBusy(true);
-    try { await postComment(token, { at: null, body: reply.trim(), parent: t.id }); setReply(""); await onDone(); } catch { /* stays typed */ } finally { setBusy(false); }
+    setFailed("");
+    try {
+      await withVoice(token, rec, (voice) => postComment(token, { at: null, body: reply.trim(), parent: t.id, voice }));
+      setReply("");
+      await onDone();
+    } catch { setFailed("Couldn't send the reply. Check your connection and try again."); } finally { setBusy(false); } // the reply stays typed
   };
   return (
     <div data-review-thread={t.id} className={cx("touch-manipulation select-none rounded-[2px] bg-head px-3 py-2.5 flex flex-col gap-1.5", open ? "shadow-[inset_0_0_0_1px_rgba(255,255,255,0.22)]" : "shadow-[inset_0_0_0_1px_rgba(255,255,255,0.05)]", t.done && "opacity-70")}
@@ -205,7 +242,7 @@ function ThreadCard({ t, r, token, open, onToggle, onDone }: { t: Thread; r: Rev
         {t.at !== null ? fmtTime(r, t.at) : "General"}
         {t.done && <span>· Done</span>}
       </div>
-      <Message name={t.name} at={t.created} body={t.body}>
+      <Message name={t.name} at={t.created} body={t.body} voice={t.voice} voices={voices}>
         {/* On the message, as Telegram's reactions (Leo 2026-10-28): double-tap the comment, or tap the 👍. */}
         {/* With who: their avatar icons on the chip; their names in words when the thread is open, or on a long press. */}
         {(t.likes > 0 || open) && (
@@ -221,25 +258,36 @@ function ThreadCard({ t, r, token, open, onToggle, onDone }: { t: Thread; r: Rev
           </div>
         )}
       </Message>
-      {open ? t.replies.map((x) => <Message key={x.id} name={x.name} at={x.created} body={x.body} team={x.team} />)
+      {open ? t.replies.map((x) => <Message key={x.id} name={x.name} at={x.created} body={x.body} team={x.team} voice={x.voice} voices={voices} />)
         : t.replies.length > 0 && <div className="text-[12px] text-accent pl-7">{t.replies.length} repl{t.replies.length === 1 ? "y" : "ies"}</div>}
       {open && (
-        <div className="flex gap-1.5 items-end">
-          <textarea className={textarea} rows={1} placeholder="Reply…" maxLength={4000} value={reply} onChange={(e) => setReply(e.target.value)} />
-          <Push primary isDisabled={busy || !reply.trim()} onPress={() => void send()}>Reply</Push>
+        <div className="flex flex-col gap-1.5">
+          <TakeBar rec={rec} />
+          <textarea className={textarea} rows={1} placeholder={rec.state === "idle" ? "Reply…" : "Add a line (optional)…"} maxLength={4000} value={reply} onChange={(e) => setReply(e.target.value)} />
+          <div className="flex gap-1.5">
+            <RecordButton rec={rec} big disabled={busy} />
+            <span className="flex-1" />
+            <Push primary className="!h-11" data-review-reply={t.id} isDisabled={busy || rec.state === "recording" || (!reply.trim() && !hasTake)} onPress={() => void send()}>
+              {busy ? "Sending…" : "Reply"}</Push>
+          </div>
+          {failed && <p role="alert" className="m-0 text-[13px] text-red">{failed}</p>}
         </div>
       )}
     </div>
   );
 }
 
-function Message({ name, at, body, team, children }: { name: string; at: number; body: string; team?: boolean; children?: ReactNode }) {
+function Message({ name, at, body, team, voice, voices, children }: {
+  name: string; at: number; body: string; team?: boolean; voice?: Note | null; voices: Voices; children?: ReactNode;
+}) {
+  const src = voice ? voices.src(voice) : null;
   return (
     <div className="flex gap-2">
       <Avatar name={name} color={personColor(name)} size={20} />
       <div className="flex-1 min-w-0">
         <div className="flex items-baseline gap-1.5"><b className="font-medium">{name}</b><small className={small}>{team ? "Team · " : ""}{ago(at * 1000)}</small></div>
-        <p className="mt-0.5 mb-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{body}</p>
+        {voice && src && <div className="mt-1"><TakePlayer url={src} secs={voice.s} wave={voice.w} onPlay={voices.pauseMix} /></div>}
+        {body && <p className="mt-0.5 mb-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{body}</p>}
         {children}
       </div>
     </div>
