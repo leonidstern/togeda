@@ -43,6 +43,7 @@ stop it, choose **Quit** (Mac) or **Exit** (Windows) in the icon's panel or
 menu.
 
 ![The Togeda Bridge panel in the Mac menu bar](images/bridge-menu.png)
+![The Togeda Bridge panel from the Windows notification area](images/bridge-tray.png)
 
 ## Pair it with your browser
 
@@ -94,8 +95,8 @@ pointer.
 
 Togeda Bridge updates itself on both systems. It downloads a new version in
 the background and installs it only when no browser is connected, so it never
-stops a playing project. The footer then says **Version … is ready**; choose
-**Install Now** to install it at once.
+stops a playing project. The bottom of the window then says when the update
+installs; choose **Install Now** to install it at once.
 
 ## Use plug-ins
 

@@ -162,7 +162,7 @@ PanelView makePanel(const PanelInput& in) {
     if (in.installing) {
         v.footer = "Installing " + in.update + "\xE2\x80\xA6";
     } else if (!in.update.empty()) {
-        v.footer = "Version " + in.update + " is ready. It installs when no browser is connected.";
+        v.footer = "Update " + in.update + " installs when no browser is connected.";
         v.footerButtons.push_back({PanelAction::InstallUpdate, "Install Now", true});
     } else {
         v.footer = "Version " + in.version;
