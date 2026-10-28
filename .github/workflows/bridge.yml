@@ -86,6 +86,8 @@ jobs:
         env:
           DAW_BRIDGE_VST3_PATH: ${{ runner.temp }}\vst3
           DAW_BRIDGE_CLAP_PATH: ${{ github.workspace }}\build\test-clap\Release
+      - name: Scheduling bench, old priority vs real-time threads (8 tracks × 2 plug-ins, every core busy)
+        run: node bridge/tests/bridge-bench.mjs build/Release/daw-bridge-headless.exe
       - name: Window screenshots (waiting, connected)
         run: |
           mkdir -p shots
@@ -128,6 +130,8 @@ jobs:
         env:
           DAW_BRIDGE_VST3_PATH: ${{ runner.temp }}/vst3
           DAW_BRIDGE_CLAP_PATH: ${{ github.workspace }}/build/test-clap
+      - name: Scheduling bench, old priority vs real-time threads (8 tracks × 2 plug-ins, every core busy)
+        run: node bridge/tests/bridge-bench.mjs build/daw-bridge-headless
       - name: Window screenshots (light, dark; waiting, connected)
         run: |
           mkdir -p shots

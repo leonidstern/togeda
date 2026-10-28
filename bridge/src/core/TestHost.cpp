@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <vector>
 
@@ -22,6 +23,7 @@ public:
         w_ = 0;
     }
     void process(float* left, float* right, int frames, const BlockTime&) override {
+        burn(frames);
         const float g = gain_.load() * 2.0f;
         if (!delay_) {
             for (int i = 0; i < frames; ++i) left[i] *= g, right[i] *= g;
@@ -109,6 +111,20 @@ private:
     static constexpr int kMaxDelay = 2000;
     bool delay_;
     std::atomic<float> gain_{0.5f};
+    // DAW_BRIDGE_TEST_LOAD=n: n dependent multiply-adds per sample, so the
+    // bench (tests/bridge-bench.mjs) has plug-ins that take real CPU time.
+    static int load() {
+        static const int n = [] { const char* v = std::getenv("DAW_BRIDGE_TEST_LOAD"); return v ? std::max(0, std::atoi(v)) : 0; }();
+        return n;
+    }
+    void burn(int frames) {
+        const int n = load();
+        if (!n) return;
+        float acc = sink_;
+        for (int i = 0; i < frames * n; ++i) acc = acc * 0.999999f + 1e-7f;
+        sink_ = acc;
+    }
+    float sink_ = 0;
     std::atomic<bool> long_{false};
     std::vector<float> buf_[2];
     size_t w_ = 0;

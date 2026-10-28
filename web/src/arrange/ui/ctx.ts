@@ -237,6 +237,8 @@ export type Ctx = {
     setLatency(mode: LatencyMode): void;
     closeImportReport(): void;
     trackMenu(track: string, x: number, y: number): void;
+    /** An insert's right-click menu in a track header: `sel` selects the track ("master" for Main), `track` holds the chain. */
+    insertMenu(sel: string, track: string, unit: string, x: number, y: number): void;
     /** Track View's devices (Live's racks): select one (`add`: Shift or Cmd held), group the selection (Cmd+G), ungroup (Cmd+Shift+G). */
     selectFx(unit: string | null, add?: boolean): void;
     groupFx(only?: string): void;

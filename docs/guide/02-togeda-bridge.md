@@ -26,10 +26,11 @@ system.
 
 ## Pair it with your browser
 
-1. Open Togeda Bridge. It shows a six-digit code.
-2. In a Togeda project, choose **Connect to Togeda Bridge** (in Track View, or
-   in the Plug-ins section of the browser).
-3. Type the code and choose **Pair**.
+1. In a Togeda project, choose **Open Togeda Bridge** (in Track View, or in
+   the Plug-ins section of the browser). The first time, open the app yourself
+   once; after that this button starts it, and your browser asks once whether
+   it may open Togeda Bridge.
+2. Togeda Bridge shows a six-digit code. Type it and choose **Pair**.
 
 You pair once per browser. After that Togeda finds Bridge by itself, also
 after a reload, and plug-ins load without asking.

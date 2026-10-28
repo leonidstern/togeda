@@ -143,6 +143,7 @@ add_library(daw_bridge_core STATIC
   src/core/Places.cpp
   src/core/Midi.cpp
   src/core/Chain.cpp
+  src/core/Realtime.cpp
   src/core/Spectrum.cpp
   src/core/Cert.cpp
   src/core/Server.cpp
@@ -165,7 +166,9 @@ target_compile_definitions(daw_bridge_core PUBLIC DAW_BRIDGE_VERSION="${PROJECT_
 add_executable(update-test tests/update-test.cpp)
 target_link_libraries(update-test PRIVATE daw_bridge_core)
 if(WIN32)
-  target_link_libraries(daw_bridge_core PUBLIC ws2_32 ole32)
+  target_link_libraries(daw_bridge_core PUBLIC ws2_32 ole32 avrt)  # avrt: MMCSS for chain threads (core/Realtime.cpp)
+elseif(APPLE)
+  target_link_libraries(daw_bridge_core PUBLIC "-framework AudioToolbox")  # audio work intervals (core/Realtime.cpp)
 endif()
 if(DAW_BRIDGE_VST3)
   target_sources(daw_bridge_core PRIVATE src/core/Vst3Host.cpp)

@@ -154,6 +154,25 @@ export class BridgeClient {
     this.post({ type: "connect", url });
   }
 
+  /** Connects, starting Togeda Bridge first through its togeda-bridge:// link
+   *  when it isn't running (the browser asks once). A page can't tell whether
+   *  the link worked, so it looks for Bridge for 20 s, then says what to do. */
+  async open() {
+    if (!(await reachable())) {
+      this.change("connecting", "Opening Togeda Bridge…");
+      const a = document.createElement("a");
+      a.href = "togeda-bridge://open";
+      a.click();
+      for (const until = Date.now() + 20_000; Date.now() < until;) {
+        await new Promise((r) => setTimeout(r, 1000));
+        if (await reachable()) break;
+      }
+    }
+    await this.connect();
+    if (this.state === "unreachable" && !isSafari())
+      this.change(undefined, "Togeda Bridge didn't open. If it isn't on this computer yet, download it, open it once, then try again.");
+  }
+
   disconnect() {
     this.post({ type: "close" });
     this.change("off", "");
@@ -681,6 +700,8 @@ export class BridgeClient {
     return lines;
   }
 }
+
+const reachable = async () => (await Promise.all(URLS.map(probe))).some(Boolean);
 
 function probe(url: string): Promise<boolean> {
   return new Promise((resolve) => {

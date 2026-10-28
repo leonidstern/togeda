@@ -1,5 +1,5 @@
-// Retakes the user guide's Arrangement, Clip View, Export, Share, Session View
-// and Mixer pictures
+// Retakes the user guide's Arrangement, Inserts, Clip View, Export, Share,
+// Session View and Mixer pictures
 // (docs/guide/images) on the local stack: Anna's "Night Drive" demo song with
 // Ben in it, at 1440x860, 2x. Run after a change to what they show.
 // Usage: node web/scripts/guide-shots.mjs http://localhost:4173/ [out dir] (API on :8081)
@@ -37,6 +37,20 @@ await api("anna", `/v1/projects/${project}/members`, "POST", { email: "ben@dev.l
 await api("anna", `/v1/projects/${project}/members`, "POST", { email: "carl@dev.local", role: "commenter" });
 await A.reload();
 await A.waitForFunction(() => window.__arrange?.status().text === "Saved", null, { timeout: 20000 });
+// Plug-ins on the tracks and Main, so the headers show inserts (saved in the
+// project; Togeda Bridge needn't run). Vocals is taller and still has one more than it shows.
+await A.evaluate(() => {
+  const m = __arrange.model, by = (n) => m.tracks().find((t) => t.name === n);
+  const add = (t, list) => list.forEach(([name, vendor], i) => m.addFx(t.id, { key: `${t.id.replace(/\W/g, "")}x${i}`, plugin: `guide.${i}`, name, vendor, format: "VST3" }));
+  add(by("Drums"), [["Pro-Q 4", "FabFilter"], ["Decapitator", "Soundtoys"]]);
+  add(by("Bass"), [["Pro-Q 4", "FabFilter"], ["CLA-76", "Waves"]]);
+  add(by("Keys"), [["ValhallaRoom", "Valhalla DSP"]]);
+  add(by("Vocals"), [["Pro-Q 4", "FabFilter"], ["CLA-2A", "Waves"], ["EchoBoy", "Soundtoys"], ["ValhallaRoom", "Valhalla DSP"]]);
+  add(m.masterTrack(), [["Ozone 11 Maximizer", "iZotope"]]);
+  const bass = by("Bass");
+  m.setFxBypass(bass.id, bass.fx[1].key, true);
+  __arrange.act.trackHeight(by("Vocals").id, 96, true);
+});
 const B = await open("ben");
 await A.waitForFunction(() => document.querySelectorAll("#people .avatar").length >= 2, null, { timeout: 10000 });
 
@@ -60,6 +74,8 @@ await A.mouse.click(bass.x, bass.y);
 await A.mouse.move(bass.x, bass.y + 400);
 await A.waitForTimeout(1500);
 await A.screenshot({ path: `${OUT}arrangement.png` });
+const heads = await A.locator("#headers").boundingBox();
+await A.screenshot({ path: `${OUT}inserts.png`, clip: { x: heads.x, y: heads.y, width: heads.width, height: Math.min(heads.height, 330) } });
 await A.screenshot({ path: `${OUT}clip-view.png`, clip: { x: 0, y: 860 - 265, width: 1440, height: 265 } });
 
 // Export and Share over the Drums clip.
