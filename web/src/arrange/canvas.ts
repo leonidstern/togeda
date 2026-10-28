@@ -60,7 +60,8 @@ export type DrawClip = {
   editable: boolean;                               // comp pieces are not dragged
   top?: boolean;                                   // being dragged: drawn over the others (N3)
   /** Fade lengths in ticks and shapes; `handles` when the clip is hovered or selected (as Live). */
-  fade?: { fin: number; fout: number; inShape: FadeShape; outShape: FadeShape; handles: boolean };
+  /** xin, xout: that edge is a crossfade, drawn with Scene.xfades; only the fade-in's square shows (it sets the part after the edit). */
+  fade?: { fin: number; fout: number; inShape: FadeShape; outShape: FadeShape; handles: boolean; xin?: boolean; xout?: boolean };
 };
 export type Scene = {
   rows: Row[]; clips: DrawClip[];
@@ -82,11 +83,15 @@ export type Scene = {
   /** A take being recorded: drawn from where it started to the playhead (F4). */
   recording: { row: number; s: number } | null;
   auto: AutoDraw[];
+  /** My range selection: ticks and the rows it covers. */
+  range?: { s: number; e: number; rows: number[] } | null;
+  /** Crossfades where clips meet (model.ts Clip.xf), in ticks. */
+  xfades?: { row: number; s: number; e: number; lin: boolean }[];
 };
 export type View = { pxPerTick: number; scrollTick: number; scrollY: number; width: number; height: number };
 export type Hit =
   | { area: "markers" | "bars" | "play"; tick: number }
-  | { area: "lane"; tick: number; row: number | null; clip: DrawClip | null; part: "body" | "left" | "right" | "fade-in" | "fade-out" | "curve-in" | "curve-out" | null };
+  | { area: "lane"; tick: number; row: number | null; clip: DrawClip | null; part: "body" | "select" | "left" | "right" | "fade-in" | "fade-out" | "curve-in" | "curve-out" | null };
 
 // Zoomed out the shapes are meshes of whole-pixel columns: no path to fill on
 // the GPU each frame (stress X5: 30 tracks scrolled at 6–10 fps).
@@ -230,17 +235,19 @@ export class ArrangeCanvas {
         const top = scene.rows[row].y - view.scrollY + RULER_H + 3 + CLIP_HEAD;
         const near = (hx: number) => Math.abs(x - hx) <= FADE_GRAB && Math.abs(y - handleY(top)) <= FADE_GRAB;
         if (near(x0 + c.fade.fin * view.pxPerTick)) return { area: "lane", tick, row, clip: c, part: "fade-in" };
-        if (near(x1 - c.fade.fout * view.pxPerTick)) return { area: "lane", tick, row, clip: c, part: "fade-out" };
+        if (!c.fade.xout && near(x1 - c.fade.fout * view.pxPerTick)) return { area: "lane", tick, row, clip: c, part: "fade-out" };
         // The curve's diamond, in the middle of each fade.
         const bottom = scene.rows[row].y - view.scrollY + RULER_H + scene.rows[row].h - 3;
         for (const [a, b, rising, shape, part] of [[x0, x0 + c.fade.fin * view.pxPerTick, true, c.fade.inShape, "curve-in"], [x1 - c.fade.fout * view.pxPerTick, x1, false, c.fade.outShape, "curve-out"]] as const) {
-          if (b - a < 16) continue;
+          if (b - a < 16 || (rising ? c.fade.xin : c.fade.xout)) continue; // a crossfade is always equal power
           const [dx, dy] = curveMid(a, b, top, bottom, rising, shape);
           if (Math.abs(x - dx) <= FADE_GRAB && Math.abs(y - dy) <= FADE_GRAB) return { area: "lane", tick, row, clip: c, part };
         }
       }
       const edge = Math.min(EDGE_PX, w / 4);
-      const part = x - x0 < edge ? "left" : x1 - x < edge ? "right" : "body";
+      // Pro Tools' Smart Tool (Leo 2026-10-28): the top half selects time, the bottom half moves the clip.
+      const r = scene.rows[row], top = r.y - view.scrollY + RULER_H + 3, mid = top + (r.h - 6) / 2;
+      const part = x - x0 < edge ? "left" : x1 - x < edge ? "right" : r.kind === "track" && y < mid - 2 ? "select" : "body";
       return { area: "lane", tick, row, clip: c, part };
     }
     return { area: "lane", tick, row, clip: null, part: null };
@@ -520,7 +527,7 @@ export class ArrangeCanvas {
     };
     if (handles) return this.drawFadeHandles(c, f, x0, x1, fin, fout, top, bottom);
     for (const [a, b, rising, shape] of [[x0, x0 + fin, true, f.inShape], [x1 - fout, x1, false, f.outShape]] as const) {
-      if (b - a < 1) continue;
+      if (b - a < 1 || (rising ? f.xin : f.xout)) continue;
       const pts = curve(a, b, rising, shape);
       const shade = this.poly([...pts, ...(rising ? [a, top] : [b, top])]);
       p.setColor(ck.Color4f(0, 0, 0, 0.45));
@@ -542,7 +549,7 @@ export class ArrangeCanvas {
     const ck = this.ck, p = this.paint;
     if (!f.handles) return;
     const hy = handleY(top);
-    for (const hx of [x0 + fin, x1 - fout]) {
+    for (const hx of f.xout ? [x0 + fin] : [x0 + fin, x1 - fout]) {
       p.setColor(ck.Color4f(0, 0, 0, 0.6));
       c.drawRect(ck.LTRBRect(hx - 4, hy - 4, hx + 4, hy + 4), p);
       p.setColor(ck.Color4f(1, 1, 1, 1));
@@ -550,7 +557,7 @@ export class ArrangeCanvas {
     }
     // Diamonds: drag up or down to bend the curve; a double-click straightens it.
     for (const [a, b, rising, shape] of [[x0, x0 + fin, true, f.inShape], [x1 - fout, x1, false, f.outShape]] as const) {
-      if (b - a < 16) continue;
+      if (b - a < 16 || (rising ? f.xin : f.xout)) continue;
       const [dx, dy] = curveMid(a, b, top, bottom, rising, shape);
       p.setColor(ck.Color4f(0, 0, 0, 0.6));
       const back = this.poly([dx, dy - 5, dx + 5, dy, dx, dy + 5, dx - 5, dy]);
@@ -852,6 +859,46 @@ export class ArrangeCanvas {
       p.setColor(hex(ck, scene.accent, 0.7));
       c.drawRect(ck.LTRBRect(Math.round(a), RULER_H, Math.round(a) + 1, contentBottom), p);
       c.drawRect(ck.LTRBRect(Math.round(b) - 1, RULER_H, Math.round(b), contentBottom), p);
+    }
+    // Crossfades: across the edit, the clip before fading out and the one after fading in (Pro Tools' X).
+    for (const xf of scene.xfades ?? []) {
+      const r = scene.rows[xf.row];
+      if (!r) continue;
+      const a = this.x(view, xf.s), b = Math.max(a + 2, this.x(view, xf.e));
+      const top = RULER_H + r.y - view.scrollY + 3 + CLIP_HEAD, bottom = RULER_H + r.y + r.h - view.scrollY - 3;
+      if (b < 0 || a > view.width || bottom <= Math.max(RULER_H, top)) continue;
+      c.save();
+      c.clipRect(ck.LTRBRect(0, RULER_H, view.width, view.height), ck.ClipOp.Intersect, false);
+      p.setColor(hex(ck, C.ink, 0.35));
+      c.drawRect(ck.LTRBRect(a, top, b, bottom), p);
+      p.setStyle(ck.PaintStyle.Stroke); p.setStrokeWidth(1.25); p.setColor(ck.Color4f(1, 1, 1, 0.85));
+      for (const rising of [true, false]) {
+        const line = new ck.PathBuilder();
+        for (let i = 0; i <= 24; i++) {
+          const u = i / 24, px = a + (b - a) * u, py = bottom - fadeAt(u, rising, xf.lin ? "lin" : "eqp") * (bottom - top);
+          if (i) line.lineTo(px, py); else line.moveTo(px, py);
+        }
+        const path = line.detachAndDelete();
+        c.drawPath(path, p);
+        path.delete();
+      }
+      p.setStyle(ck.PaintStyle.Fill);
+      c.restore();
+    }
+    // My range selection: the time lit on each track it covers, a line at each end (Pro Tools).
+    if (scene.range && scene.range.e > scene.range.s) {
+      const a = this.x(view, scene.range.s), b = this.x(view, scene.range.e);
+      for (const i of scene.range.rows) {
+        const r = scene.rows[i];
+        if (!r) continue;
+        const y0 = Math.max(RULER_H, RULER_H + r.y - view.scrollY), y1 = Math.min(view.height, RULER_H + r.y + r.h - view.scrollY);
+        if (y1 <= y0) continue;
+        p.setColor(hex(ck, C.white, 0.16));
+        c.drawRect(ck.LTRBRect(a, y0, b, y1), p);
+        p.setColor(hex(ck, C.white, 0.8));
+        c.drawRect(ck.LTRBRect(Math.round(a), y0, Math.round(a) + 1, y1), p);
+        c.drawRect(ck.LTRBRect(Math.round(b) - 1, y0, Math.round(b), y1), p);
+      }
     }
     // My playhead.
     const px = Math.round(this.x(view, scene.playhead)) + 0.5;
