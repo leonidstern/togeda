@@ -58,16 +58,16 @@ export const createdReply = z.object({ id: z.string() });
 export const inviteReply = z.object({ status: z.string() });
 export const appCodeReply = z.object({ code: z.string() });
 
-export const blobCheckReply = z.object({
-  files: z.record(z.string(), z.discriminatedUnion("action", [
-    z.object({ action: z.literal("have") }),
-    z.object({ action: z.literal("refused"), reason: z.string() }),
-    z.object({
-      action: z.literal("upload"), upload: z.string(), token: z.string(), size: z.number(),
-      multipart: z.boolean(), partSize: z.number().check(z.positive()),
-    }),
-  ])),
-});
+/** Per file: the server has it, won't take it, or an upload session for the media edge. */
+const blobAnswer = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("have") }),
+  z.object({ action: z.literal("refused"), reason: z.string() }),
+  z.object({
+    action: z.literal("upload"), upload: z.string(), token: z.string(), size: z.number(),
+    multipart: z.boolean(), partSize: z.number().check(z.positive()),
+  }),
+]);
+export const blobCheckReply = z.object({ files: z.record(z.string(), blobAnswer) });
 export const blobStatusReply = z.object({
   blobs: z.record(z.string(), z.object({ state: z.string(), holderName: z.nullable(z.string()), error: z.nullable(z.string()) })),
 });
@@ -97,6 +97,12 @@ export const reviewCreatedReply = z.object({
 });
 export const reviewersAddedReply = z.object({ reviewers: z.array(z.object({ id: z.string(), name: z.string(), token: z.string() })) });
 
+/** A voice note on a review comment: the blob's hash, seconds, media type and wave digits (arrange/voice.ts). */
+const reviewVoice = z.optional(z.nullable(z.object({ h: z.string(), s: z.number(), t: z.string(), w: z.string() })));
+/** A reviewer's voice note: the answer to POST /v1/review/<token>/voice, and its check's state. */
+export const reviewVoiceReply = blobAnswer;
+export const reviewVoiceState = z.object({ state: z.string(), error: z.nullable(z.string()) });
+
 /** The team's list: every review with its people (and their links) and comments. */
 export const reviewsReply = z.object({
   reviews: z.array(z.object({
@@ -109,7 +115,7 @@ export const reviewsReply = z.object({
     })),
     comments: z.array(z.object({
       id: z.string(), parent: z.nullable(z.string()), reviewer: z.nullable(z.string()), author: z.nullable(z.string()),
-      at: z.nullable(z.number()), until: z.nullable(z.number()), body: z.string(), internal: z.boolean(),
+      at: z.nullable(z.number()), until: z.nullable(z.number()), body: z.string(), internal: z.boolean(), voice: reviewVoice,
       done: z.boolean(), doneBy: z.nullable(z.string()), likes: z.number(), likedBy: z.array(z.string()), created: z.number(),
     })),
   })),
@@ -125,10 +131,10 @@ export const reviewViewReply = z.union([
     people: z.array(z.object({ id: z.string(), name: z.string() })),
     comments: z.array(z.object({
       id: z.string(), parent: z.nullable(z.string()), reviewer: z.nullable(z.string()), name: text, team: z.boolean(),
-      at: z.nullable(z.number()), until: z.nullable(z.number()), body: z.string(), done: z.boolean(),
+      at: z.nullable(z.number()), until: z.nullable(z.number()), body: z.string(), done: z.boolean(), voice: reviewVoice,
       likes: z.number(), liked: z.boolean(), likedBy: z.array(z.string()), created: z.number(),
     })),
     newer: z.nullable(z.object({ n: z.number(), label: text, token: z.string() })),
-    media: z.object({ expires: z.number(), mix: z.string(), picture: z.optional(z.string()) }),
+    media: z.object({ expires: z.number(), mix: z.string(), picture: z.optional(z.string()), voices: z.optional(z.record(z.string(), z.string())) }),
   }),
 ]);

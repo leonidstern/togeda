@@ -39,7 +39,7 @@ const MAX_HASHES: usize = 1000;
 const LIBRARY_NAME_MAX: usize = 200;
 const LIBRARY_MAX: i64 = 2000;
 /// A minute of voice: about 250 KB as Opus, more as Safari's AAC.
-const VOICE_MAX_BYTES: i64 = 2_000_000;
+pub(crate) const VOICE_MAX_BYTES: i64 = 2_000_000;
 
 pub struct ApiError(pub StatusCode, pub &'static str);
 
@@ -92,6 +92,16 @@ pub struct FileClaim {
 }
 
 impl FileClaim {
+    /// A voice note of `size` bytes (a reviewer's, reviews.rs).
+    pub(crate) fn voice(hash: &str, size: i64) -> Self {
+        FileClaim {
+            hash: hash.to_string(),
+            size,
+            name: None,
+            kind: Some("voice".into()),
+        }
+    }
+
     fn kind(&self) -> &'static str {
         match self.kind.as_deref() {
             Some("video") => "video",
@@ -109,7 +119,7 @@ pub struct CheckReq {
 
 #[derive(Serialize)]
 #[serde(tag = "action", rename_all = "lowercase")]
-enum Answer {
+pub(crate) enum Answer {
     Have,
     Upload {
         upload: String,
@@ -183,7 +193,7 @@ async fn remember(db: &PgPool, user: &str, project: &str, hash: &str, name: &str
     Ok(())
 }
 
-async fn claim(
+pub(crate) async fn claim(
     db: &PgPool,
     project: &str,
     user: &str,
@@ -332,18 +342,24 @@ pub async fn complete(
     if user.is_empty() {
         return Err(ApiError(StatusCode::UNAUTHORIZED, "sign in"));
     }
+    finish_upload(db, &req.upload, &user).await?;
+    Ok((StatusCode::ACCEPTED, Json(json!({ "state": "verifying" }))))
+}
+
+/// The upload's bytes are staged: queue media-jobs to check them (once).
+pub(crate) async fn finish_upload(db: &PgPool, upload: &str, user: &str) -> Result<()> {
     let mut tx = db.begin().await?;
     let done = sqlx::query(
         "update uploads set state = 'complete'
          where id = $1::uuid and \"user\" = $2::uuid and state = 'open'",
     )
-    .bind(&req.upload)
-    .bind(&user)
+    .bind(upload)
+    .bind(user)
     .execute(&mut *tx)
     .await?;
     if done.rows_affected() == 1 {
         sqlx::query("insert into media_jobs (upload) values ($1::uuid) on conflict do nothing")
-            .bind(&req.upload)
+            .bind(upload)
             .execute(&mut *tx)
             .await?;
         sqlx::query("select pg_notify('media_jobs', '')")
@@ -351,7 +367,7 @@ pub async fn complete(
             .await?;
     }
     tx.commit().await?;
-    Ok((StatusCode::ACCEPTED, Json(json!({ "state": "verifying" }))))
+    Ok(())
 }
 
 #[derive(sqlx::FromRow)]
