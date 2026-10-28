@@ -2,11 +2,12 @@
 // (product-ux.md sections 3, 10 and 11). State and actions: ../collab.ts.
 
 import { useLayoutEffect, useRef, useState } from "react";
-import { Button, Menu, MenuItem, MenuTrigger, Popover, Tab, TabList, Tabs } from "react-aria-components";
+import { Button, Header, Menu, MenuItem, MenuSection, MenuTrigger, Popover, Separator } from "react-aria-components";
 import { ago, homeUrl, signInWithGoogle } from "../../account";
 import { personColor } from "../../palette";
 import { ShareDialog } from "../../ShareDialog";
 import { useSignal } from "../../ui/store";
+import { Icon } from "../../ui/Icon";
 import { Avatar, Checkbox, cx, fieldClass, menuItem, menuPop, Push, pushClass, Select, Sheet, sheetBody, sheetH2, Tip, Tool } from "../../ui/kit";
 import { RULER_H } from "../canvas";
 import { LIKE, type Collab, type Reply, type Thread } from "../collab";
@@ -113,45 +114,41 @@ function Comments({ c }: { c: Collab }) {
   return (
     <>
       <PanelHead c={c} title="Comments">
+        {c.canComment() && <Push small data-new-comment onPress={() => c.setCommentMode(true)}>+ Comment</Push>}
         <MenuTrigger>
-          <Push small data-export-comments isDisabled={!list.length}>Export…</Push>
-          <Popover placement="bottom end" className={cx(menuPop, "w-[260px]")}>
-            <p className="m-0 px-2 pt-1 pb-1.5 text-[11px] text-text2">The {list.length === 1 ? "comment" : `${list.length} comments`} shown, as:</p>
-            <Menu className="outline-none" onAction={(k) => c.exportComments(k === "csv" ? "csv" : "midi")}>
-              <MenuItem id="midi" data-export="midi" className={menuItem}>Markers for Pro Tools, Cubase or Logic (.mid)</MenuItem>
-              <MenuItem id="csv" data-export="csv" className={menuItem}>Spreadsheet (.csv)</MenuItem>
+          <Tool data-comments-more aria-label="More for comments" className="!text-text2 !min-w-6 !h-6"><Icon name="dots" /></Tool>
+          <Popover placement="bottom end" className={cx(menuPop, "w-[350px]")}>
+            <Menu className="outline-none" disabledKeys={[...(unread ? [] : ["read"]), ...(list.length ? [] : ["midi", "csv"])]}
+              onAction={(k) => { if (k === "read") c.markAllRead(); else c.exportComments(k === "csv" ? "csv" : "midi"); }}>
+              <MenuItem id="read" data-mark-read className={menuItem}>Mark All Read{unread ? ` (${unread} New)` : ""}</MenuItem>
+              <Separator className="my-1 border-t border-white/10" />
+              <MenuSection>
+                <Header className="px-2 pt-0.5 pb-1 text-[11px] text-text2">Export the {list.length === 1 ? "comment" : `${list.length} comments`} shown</Header>
+                <MenuItem id="midi" data-export="midi" className={menuItem}>As Markers for Pro Tools, Cubase or Logic (.mid)</MenuItem>
+                <MenuItem id="csv" data-export="csv" className={menuItem}>As a Spreadsheet (.csv)</MenuItem>
+              </MenuSection>
             </Menu>
           </Popover>
         </MenuTrigger>
-        {c.canComment() && <Push small data-new-comment onPress={() => c.setCommentMode(true)}>+ Comment</Push>}
       </PanelHead>
-      <Tabs selectedKey={c.filter} onSelectionChange={(k) => c.setFilter(k as typeof c.filter)}>
-        <TabList aria-label="Show" className="seg-sm flex gap-0.5 p-0.5 mx-2.5 mb-1.5 rounded-[7px] bg-seg">
-          {(["open", "resolved", "mine"] as const).map((f) => (
-            <Tab key={f} id={f} data-cfilter={f} className={({ isSelected }) => cx("flex-1 h-ctl-sm rounded-[5px] text-[12px] grid place-items-center outline-none", isSelected && "bg-sel")}>
-              <span className="lbl">{f === "open" ? "Open" : f === "resolved" ? "Resolved" : "Mine"}</span>
-            </Tab>
-          ))}
-        </TabList>
-      </Tabs>
+      {/* One row: which threads, from whom, and words to find (Leo 2026-10-28). */}
       <div className="flex gap-1.5 mx-2.5 mb-1.5">
-        <Select label="From" data-cperson="" className="w-[118px] flex-none" value={c.person} onChange={(v) => c.setPerson(v)}
+        <Select label="Show" data-cfilter="" className="w-[86px] flex-none" value={c.filter} onChange={(v) => c.setFilter(v as typeof c.filter)}
+          options={[{ id: "open", label: "Open" }, { id: "new", label: unread ? `New (${unread})` : "New" }, { id: "mine", label: "Mine" }, { id: "resolved", label: "Resolved" }]} />
+        <Select label="From" data-cperson="" className="flex-1" prefix={<Icon name="person" className="flex-none text-text2" />} value={c.person} onChange={(v) => c.setPerson(v)}
           options={[{ id: "", label: "Everyone" }, ...people.map((p) => ({ id: p.id, label: p.id === c.myId() ? `${p.name} (You)` : p.name }))]} />
-        <input id="comment-search" type="search" aria-label="Find in comments" placeholder="Find…" value={c.search}
-          className={cx(fieldClass, "flex-1 w-0")} onChange={(e) => c.setSearch(e.target.value)}
-          onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); c.setSearch(""); } }} />
+        <label className={cx(fieldClass, "w-[74px] flex-none flex items-center gap-1 pl-1.5")}>
+          <Icon name="search" className="flex-none text-text2" />
+          <input id="comment-search" type="search" aria-label="Find in comments" placeholder="Find" value={c.search}
+            className="flex-1 w-0 min-w-0 bg-transparent border-0 outline-none text-text p-0" onChange={(e) => c.setSearch(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); c.setSearch(""); } }} />
+        </label>
       </div>
-      {unread > 0 && (
-        <div className={cx("flex items-center gap-1.5 mx-3 mb-1", small)}>
-          <span className="new-count">{unread === 1 ? "1 thread has something new" : `${unread} threads have something new`}</span><span className="flex-1" />
-          <Button className={linkBtn} data-mark-read onPress={() => c.markAllRead()}>Mark All Read</Button>
-        </div>
-      )}
       <div className={panelBody}>
         {!c.canComment() && <p className={cx(small, "my-[11px]")}>{c.signed ? "You can read comments. Ask for comment access to add yours." : "Sign in to add comments."}</p>}
         {c.draft && <Draft c={c} />}
         {list.map((t) => <ThreadCard key={t.id} c={c} t={t} n={all.findIndex((x) => x.id === t.id) + 1} />)}
-        {!list.length && !c.draft && <p className={cx(small, "my-[11px]")}>{c.person || c.search.trim() ? "No comments match. Choose Everyone, or clear Find." : c.filter === "open" ? "No open comments. Press C, then click the timeline or drag across a range." : "Nothing here."}</p>}
+        {!list.length && !c.draft && <p className={cx(small, "my-[11px]")}>{c.person || c.search.trim() ? "No comments match. Choose Everyone, or clear Find." : c.filter === "new" ? "Nothing new. You've read every comment." : c.filter === "open" ? "No open comments. Press C, then click the timeline or drag across a range." : "Nothing here."}</p>}
       </div>
     </>
   );

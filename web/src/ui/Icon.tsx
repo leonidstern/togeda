@@ -41,6 +41,8 @@ const GLYPHS = {
   mic: { body: <><rect x="5.75" y="1.75" width="4.5" height="8" rx="2.25" /><path d="M3.5 8a4.5 4.5 0 0 0 9 0M8 12.5v2" /></>, c: [8, 8.13], line: true },
   library: { body: <path d="M3 2.5v11M6.5 2.5v11M10 3l3 10.5" />, c: [8, 8], line: true },
   headphones: { body: <><path d="M2.5 10V8a5.5 5.5 0 0 1 11 0v2" /><rect x="1.75" y="9.5" width="3" height="4.75" rx="1" /><rect x="11.25" y="9.5" width="3" height="4.75" rx="1" /></>, c: [8, 8.38], line: true },
+  // One person (the comments panel's From pop-up).
+  person: { body: <><circle cx="8" cy="5.5" r="2.75" /><path d="M2.75 14c.45-2.6 2.6-4.25 5.25-4.25s4.8 1.65 5.25 4.25" /></>, c: [8, 8.13], line: true },
   search: { body: <><circle cx="6.5" cy="6.5" r="4" /><path d="M9.5 9.5l3 3" /></>, c: [7.5, 7.5], line: true },
   clear: { body: <path d="M0 0l5 5M5 0l-5 5" />, c: [2.5, 2.5], line: true },
   bars: { body: <path d="M0 2h2v4H0zM3 0h2v8H3zM6 1h2v6H6z" />, c: [4, 4] },

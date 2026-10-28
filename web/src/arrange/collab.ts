@@ -88,7 +88,7 @@ export async function mountCollab(h: CollabHooks) {
     draft: null as Anchor | null,
     openThread: null as string | null,
     editing: null as string | null,
-    filter: "open" as "open" | "resolved" | "mine",
+    filter: "open" as "open" | "resolved" | "mine" | "new",
     /** Only this person's threads ("" everyone), and only threads with these words. */
     person: "",
     search: "",
@@ -182,7 +182,9 @@ export async function mountCollab(h: CollabHooks) {
       const words = c.search.trim().toLowerCase();
       return c.threads().filter((t) => {
         const msgs = [t, ...t.replies];
-        if (c.filter === "resolved" ? !t.resolved : c.filter === "mine" ? !msgs.some((m) => m.author === me || m.mentions.includes(me)) : t.resolved) return false;
+        const show = c.filter === "resolved" ? Boolean(t.resolved) : c.filter === "mine" ? msgs.some((m) => m.author === me || m.mentions.includes(me))
+          : c.filter === "new" ? c.newIn(t).length > 0 : !t.resolved;
+        if (!show) return false;
         if (c.person && !msgs.some((m) => m.author === c.person)) return false;
         return !words || msgs.some((m) => m.body.toLowerCase().includes(words) || c.nameOf(m.author).toLowerCase().includes(words));
       });
@@ -208,7 +210,7 @@ export async function mountCollab(h: CollabHooks) {
     openShare() { c.shareOpen = true; h.changed(); },
     setShareOpen(open: boolean) { c.shareOpen = open; h.changed(); },
     setSignInOpen(open: boolean) { c.signInOpen = open; h.changed(); },
-    setFilter(f: "open" | "resolved" | "mine") { c.filter = f; h.changed(); },
+    setFilter(f: "open" | "resolved" | "mine" | "new") { c.filter = f; h.changed(); },
     setPerson(id: string) { c.person = id; h.changed(); },
     setSearch(text: string) { c.search = text; h.changed(); },
     setNamedOnly(on: boolean) { c.namedOnly = on; h.changed(); },

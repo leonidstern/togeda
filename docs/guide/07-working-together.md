@@ -24,17 +24,17 @@ without being able to edit.
 
 Comments you haven't read show **New**, and the Comments button shows how
 many threads have something new. Opening a thread reads it; **Mark All
-Read** clears them all. Togeda remembers this for your account, on any
+Read** in the panel's **⋯** menu clears them all. Togeda remembers this for your account, on any
 computer. Togeda doesn't send emails about comments yet.
 
-The panel shows **Open**, **Resolved** and **Mine** (yours, and the ones
-that name you). Narrow it to one person with the pop-up, or type in
-**Find**. **Copy Link** in an open thread copies a link that opens the
+One row at the top of the panel chooses what it shows: **Open**, **New**,
+**Mine** (yours, and the ones that name you) or **Resolved**; everyone or
+one person; and words to **Find**. **Copy Link** in an open thread copies a link that opens the
 project at that comment.
 
 ### Export comments
 
-**Export…** in the Comments panel saves the comments the panel shows:
+The panel's **⋯** menu exports the comments the panel shows:
 
 - **Markers for Pro Tools, Cubase or Logic (.mid)**: a MIDI file with one
   marker per comment, at the song's tempo, starting at bar 1. Import it in
