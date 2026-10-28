@@ -32,13 +32,20 @@ export function App({ ctx, project }: { ctx: Ctx; project: string }) {
       <CollabBanner />
       <div id="middle" className="flex-1 min-h-0 flex">
         {!REVIEW && <Browser />}
-        <main id="arrangement" className="flex-1 min-w-0 flex relative bg-arrange">
-          <Headers />
-          <div id="timeline" className="flex-1 min-w-0 relative overflow-hidden">
-            <canvas id="canvas" className="block absolute left-0 top-0 touch-none" />
-            <InlineEdit />
-            <Pins />
-            <Loading />
+        <main id="arrangement" className="flex-1 min-w-0 flex flex-col relative bg-arrange">
+          {/* The song overview (arrange/overview.ts), over the timeline only; View > Overview hides it. */}
+          <div id="overview-row" className="h-[38px] flex-none flex border-b border-line">
+            <div className="w-[260px] flex-none bg-head border-r border-line" />
+            <canvas id="overview" aria-label="Song overview" className="flex-1 min-w-0 block h-[38px] touch-none" />
+          </div>
+          <div className="flex-1 min-h-0 flex relative">
+            <Headers />
+            <div id="timeline" className="flex-1 min-w-0 relative overflow-hidden">
+              <canvas id="canvas" className="block absolute left-0 top-0 touch-none" />
+              <InlineEdit />
+              <Pins />
+              <Loading />
+            </div>
           </div>
         </main>
         {!REVIEW && <SessionView />}

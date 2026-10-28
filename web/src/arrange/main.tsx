@@ -20,6 +20,7 @@ import { signal } from "../ui/store";
 import { mountCollab, type Collab } from "./collab";
 import { SIZE } from "../ui/sizes";
 import { ArrangeCanvas, RULER_H, type DrawClip, type Hit, type Row, type Scene, type View } from "./canvas";
+import { Overview, type OverviewData } from "./overview";
 import { Engine, dbToGain, type LocalPlayState } from "./engine";
 import { render as renderExport, sweepExportFiles, type ExportContext, type ExportOptions } from "./export";
 import { loadFxState, storeFxState } from "./fxstates";
@@ -505,6 +506,51 @@ const canvasEl = $<HTMLCanvasElement>("#canvas");
 const timeline = $("#timeline");
 let canvas!: ArrangeCanvas; // set once CanvasKit has loaded (end of this file)
 
+// ---------- Song overview (./overview.ts) ----------
+
+const OVERVIEW_KEY = "daw.overview";
+let overviewOn = (() => { try { return localStorage.getItem(OVERVIEW_KEY) !== "0"; } catch { return true; } })();
+const overview = new Overview($<HTMLCanvasElement>("#overview"), { setView: setViewRange, fit: fitSong });
+$("#overview-row").hidden = !overviewOn || !!REVIEW;
+function toggleOverview() {
+  overviewOn = !overviewOn;
+  try { localStorage.setItem(OVERVIEW_KEY, overviewOn ? "1" : "0"); } catch { /* private window */ }
+  $("#overview-row").hidden = !overviewOn || !!REVIEW;
+  invalidate(false);
+}
+/** Shows ticks s to e across the timeline (the overview's box). */
+function setViewRange(s: number, e: number) {
+  st.pxPerTick = clampZoom(size.w / Math.max(PPQ / 4, e - s));
+  st.scrollTick = Math.max(0, s);
+  if (engine.playing()) followPaused = true; // as a scroll: Follow waits until the playhead is back in view
+  invalidate(false);
+}
+function overviewData(ph: number): OverviewData {
+  const bar = model.ticksPerBar();
+  const view: [number, number] = [st.scrollTick, st.scrollTick + size.w / st.pxPerTick];
+  const songEnd = Math.max(model.songEndTick(), 16 * bar);
+  const others_ = others().flatMap(([, p]) => p.view && p.area === "arr" ? [{ name: p.user, color: PEOPLE[p.colorIdx % PEOPLE.length], view: p.view }] : []);
+  // The song and a little after it, and whatever anyone is looking at past it.
+  const total = Math.max(songEnd + 4 * bar, view[1], ...others_.map((o) => o.view[1]));
+  const byRow = new Map<number, [number, number][]>();
+  for (const c of scene.clips) if (!c.dim) (byRow.get(c.row) ?? byRow.set(c.row, []).get(c.row)!).push([c.s, c.e]);
+  const tracks = scene.rows.flatMap((r, i) => r.kind === "track" ? [{ color: r.color, clips: byRow.get(i) ?? [] }] : []);
+  return {
+    total, tracks, view, playhead: ph, others: others_,
+    sections: model.sections().map((x) => [x.start, Number.isFinite(x.end) ? x.end : songEnd] as [number, number]),
+    loop: st.loop.e > st.loop.s ? st.loop : null,
+    pins: (collab?.threads() ?? []).filter((t) => !t.resolved && t.anchor.k !== "song").map((t) => collab!.tickOf(t.anchor)),
+  };
+}
+// What I'm looking at, for collaborators' overviews: sent when it settles.
+let viewSent = "", viewTimer = 0;
+function sendView() {
+  const v: [number, number] = [Math.round(st.scrollTick), Math.round(st.scrollTick + size.w / st.pxPerTick)];
+  const k = v.join(",");
+  if (k === viewSent || viewTimer) return;
+  viewTimer = window.setTimeout(() => { viewTimer = 0; viewSent = k; sync.setPresence({ view: [Math.round(st.scrollTick), Math.round(st.scrollTick + size.w / st.pxPerTick)] }); }, 200);
+}
+
 // ---------- Time and values ----------
 
 function snapTicks(): number {
@@ -798,6 +844,8 @@ function frame() {
     if (performance.now() - lastPresencePlay > 200) { lastPresencePlay = performance.now(); sync.setPresence({ play: Math.round(ph) }); }
   }
   if (st.view !== "session") canvas.draw(scene, view()); // hidden behind the Session View (test rerun P1)
+  if (st.view !== "session" && overviewOn && !REVIEW) overview.draw(overviewData(ph));
+  if (!REVIEW) sendView();
   collab?.frame(view());
   $("#position").textContent = fmtPos(ph);
   syncPicture(playing, ph);
@@ -2590,6 +2638,7 @@ commands.push(
   { id: "taller", label: "Taller Tracks", group: "View", keys: ["Alt+="], run: () => zoomTracks(1.25), viewer: true },
   { id: "shorter", label: "Shorter Tracks", group: "View", keys: ["Alt+-"], run: () => zoomTracks(0.8), viewer: true },
   { id: "detail-view", label: "Show or Hide Detail View", group: "View", keys: ["Alt+D"], run: () => showDetail(st.detailHidden), viewer: true },
+  { id: "overview", label: "Show or Hide Overview", group: "View", keys: ["Mod+Alt+O"], run: toggleOverview, viewer: true },
   { id: "midi-map", label: "MIDI Map Mode", group: "View", keys: ["Alt+M"], run: () => midi.setMapping(!midi.mapping), viewer: true },
   { id: "track-up", label: "Select Track Above", group: "Tracks", keys: ["ArrowUp"], run: () => selectTrackBy(-1), viewer: true },
   { id: "track-down", label: "Select Track Below", group: "Tracks", keys: ["ArrowDown"], run: () => selectTrackBy(1), viewer: true },
