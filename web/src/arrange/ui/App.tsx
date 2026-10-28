@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState } from "react";
 import { AskHost } from "../../ui/ask";
 import { useSignal } from "../../ui/store";
-import { cx, popPanel } from "../../ui/kit";
+import { cx, popPanel, useTypingFocus } from "../../ui/kit";
 import { Bottom } from "./Bottom";
 import { CollabBanner, CollabSheets, Pins, SidePanel } from "./Collab";
 import { ContextMenu } from "./ContextMenu";
@@ -90,14 +90,15 @@ function InlineField({ e }: { e: NonNullable<Ctx["st"]["inlineEdit"]> }) {
   const [v, setV] = useState(e.value);
   const done = useRef(false);
   const finish = (save: boolean) => { if (!done.current) { done.current = true; act.endEdit(save ? v.trim() : null); } };
+  const { ref, early } = useTypingFocus<HTMLInputElement>();
   // As wide as its text (Leo 2026-10-27): a hidden copy of the text sizes the box the input fills.
   const text = "text-xs font-medium px-1.5 whitespace-pre";
   return (
     <div className="absolute z-10 flex min-w-6 max-w-[260px]" style={{ left: e.x, top: e.y, height: e.h }}>
       <span aria-hidden className={cx(text, "invisible overflow-hidden pr-2")}>{v || " "}</span>
-      <input id="inline-edit" aria-label="Name" autoFocus value={v} maxLength={64}
+      <input ref={ref} id="inline-edit" aria-label="Name" value={v} maxLength={64}
         className={cx(text, "absolute inset-0 w-full rounded-2 bg-lane text-text outline-none shadow-[0_0_0_1px_rgba(255,255,255,0.3),0_4px_12px_rgba(0,0,0,0.5)]")}
-        onFocus={(ev) => ev.target.select()} onChange={(ev) => setV(ev.target.value)} onBlur={() => finish(true)}
+        onFocus={(ev) => ev.target.select()} onChange={(ev) => setV(ev.target.value)} onBlur={() => { if (!early()) finish(true); }}
         onKeyDown={(ev) => { if (ev.key === "Enter") finish(true); else if (ev.key === "Escape") finish(false); }} />
     </div>
   );

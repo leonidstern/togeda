@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Button, ToggleButton } from "react-aria-components";
 import { useSignal } from "../../ui/store";
-import { cx, lbl, nameBreaks, Select } from "../../ui/kit";
+import { cx, lbl, nameBreaks, Select, useTypingFocus } from "../../ui/kit";
 import { Icon } from "../../ui/Icon";
 import type { Row } from "../canvas";
 import { dragEnded, dragStarted } from "../drags";
@@ -351,10 +351,11 @@ export function RenameField({ name, onDone }: { name: string; onDone: (name: str
   const [v, setV] = useState(name);
   const done = useRef(false);
   const finish = (save: boolean) => { if (done.current) return; done.current = true; onDone(save && v.trim() ? v.trim().slice(0, 64) : null); };
+  const { ref, early } = useTypingFocus<HTMLInputElement>();
   return (
-    <input autoFocus value={v} aria-label="Track name" onChange={(e) => setV(e.target.value)} onFocus={(e) => e.target.select()}
+    <input ref={ref} value={v} aria-label="Track name" onChange={(e) => setV(e.target.value)} onFocus={(e) => e.target.select()}
       className="w-[140px] text-sm font-medium bg-lane border-0 rounded-1 outline-none shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3)]"
       onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") finish(true); if (e.key === "Escape") finish(false); }}
-      onBlur={() => finish(true)} />
+      onBlur={() => { if (!early()) finish(true); }} />
   );
 }

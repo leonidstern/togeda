@@ -30,7 +30,8 @@ The ruler has three rows:
 - **Sections** (top): named parts of the song such as Intro or Chorus.
   Double-click the strip to add or rename one; right-click a section to play
   or loop from it. The first nine are numbered: press **1** to **9** to jump
-  to one.
+  to one. **Keypad Enter** adds one at the playhead and opens its name; while
+  the song plays it adds one without the name, so you can keep marking.
 - **Bar numbers**: drag up or down to zoom, sideways to scroll; double-click
   to fit the whole song. A click moves the playhead there.
 - **Play strip** (bottom): click to play from there. To draw a new loop,
@@ -243,8 +244,11 @@ clip. **Save to Computer…** and DAWproject exports include the line.
 
 ## Tracks
 
-- **Cmd+Option+T** adds an audio track. Drag a header to reorder;
-  right-click a header to rename, color or delete the track.
+- **Cmd+Option+T** or **+ Add Track** adds an audio track with its name open
+  for typing: type a name and press **Return**, or just press **Return** to
+  keep "Audio N". Drag a header to reorder; right-click a header to rename,
+  color or delete the track. Dropping files on an empty "Audio N" track names
+  it after the first file, and the whole drop is one **Cmd+Z**.
 - On the right of each header: the track number turns the track on and off
   (mute), **S** solos it, and the two boxes under them set volume and pan.
   Drag them or scroll over them (**Shift** for 0.1 dB steps), click to type an

@@ -298,6 +298,39 @@ ok("Option+← goes back", (await page.evaluate(() => __arrange.st.stopTick)) < 
     eqp && Math.abs(mixed - plain) > 0.1 && mixed > plain - 3, `${plain.toFixed(2)} dB without, ${mixed.toFixed(2)} dB with`);
 }
 
+// Names take the keyboard (scenario run 2026-10-28: typed names ran as shortcuts).
+await page.evaluate(() => { __arrange.st.range = null; document.activeElement?.blur(); });
+await page.keyboard.press(`${mod}+Alt+KeyT`);
+await page.keyboard.type("Lead Vox");
+await page.keyboard.press("Enter");
+await sleep(300);
+ok("New Audio Track opens its name for typing", await page.evaluate(() => __arrange.model.tracks().at(-1)?.name === "Lead Vox"),
+  await page.evaluate(() => __arrange.model.tracks().map((t) => t.name).join(", ")));
+const marks0 = await page.evaluate(() => __arrange.model.markers().length);
+await page.keyboard.press("Space");
+await sleep(500);
+await page.keyboard.press("NumpadEnter");
+await sleep(100);
+await page.keyboard.press("Space");
+await sleep(300);
+ok("Keypad Enter while playing adds a section without a name field, and Space still stops",
+  await page.evaluate((n) => __arrange.model.markers().length === n + 1 && !__arrange.engine.playing() && !document.getElementById("inline-edit"), marks0));
+
+// Clip gain on a range inside a clip: points at the range's edges, the clip's own gain unchanged (Pro Tools).
+const gainClip = await page.evaluate(({ t, bar }) => {
+  const m = __arrange.model, c = m.clips().find((x) => x.span.t === t && !x.lane);
+  m.setClip(c.id, { gp: [], gainDb: 0 });
+  __arrange.st.selection = [];
+  __arrange.st.range = { s: c.span.s + bar, e: c.span.s + 2 * bar, tracks: [t] };
+  return c.id;
+}, { t: ids.Keys, bar });
+await page.keyboard.press("Control+Shift+ArrowUp"); // Control on a Mac too (Pro Tools)
+await sleep(300);
+const g = await page.evaluate((id) => { const c = __arrange.model.clips().find((x) => x.id === id); return { gainDb: c.gainDb, gp: c.gp }; }, gainClip);
+ok("clip gain on part of a clip steps the range up 1 dB with points at its edges", g.gainDb === 0 && g.gp.length === 4
+  && g.gp[0][1] === 0 && g.gp[1][1] === 1 && g.gp[2][1] === 1 && g.gp[3][1] === 0, JSON.stringify(g));
+await page.evaluate(() => { __arrange.st.range = null; });
+
 await browser.close();
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);

@@ -31,7 +31,7 @@ import { MediaPipeline } from "../media";
 import { ScratchRecorder } from "../media/recorder";
 import { RECORDING } from "./features";
 import { HIGH_LATENCY_MS } from "./latency";
-import { autoValueAt, DEFAULT_FADE_FRAMES, gainLineDb, isWarped, MAX_RETURNS, Model, PPQ, SEND_OFF_DB, bendOf, sendKey, type AutoTarget, type Clip, type Fades, type Span, type Track, type Warp, type WarpMode } from "./model";
+import { autoValueAt, DEFAULT_FADE_FRAMES, gainLineDb, isWarped, tidyGainPts, MAX_RETURNS, Model, PPQ, SEND_OFF_DB, bendOf, sendKey, type AutoTarget, type Clip, type Fades, type Span, type Track, type Warp, type WarpMode } from "./model";
 import { AutoRecorder, targetName } from "./automation";
 import { createAutoEdit } from "./autoEdit";
 import { bpmFromAcidFile, guessTempo, LOOP_SECONDS } from "./tempo";
@@ -448,7 +448,7 @@ const ctx: Ctx = {
     exportDialog,
     sendReview: (o) => sendReview(o),
     importFiles(files) { void importAt(files, null, 0); },
-    addTrack() { if (canEdit()) model.addTrack(`Audio ${model.tracks().length + 1}`); },
+    addTrack() { newTrack(); },
     loadDemo,
     trackHeight: setTrackHeight,
     fold(id) { st.takesShown.has(id) ? st.takesShown.delete(id) : st.takesShown.add(id); invalidate(); },
@@ -2378,14 +2378,40 @@ function fadeTo(dir: "in" | "out") {
 }
 /** Pro Tools' clip gain nudge (Control+Shift+↑ and ↓): the selected clips 1 dB up or down. */
 function clipGainStep(db: number) {
-  const ids = new Set(st.range ? rangeClips(st.range).map((c) => c.id) : clipIds());
+  const range = st.range;
+  const ids = new Set(range ? rangeClips(range).map((c) => c.id) : clipIds());
   if (!ids.size) { toast("Select clips first: the clip gain of each goes up or down 1 dB."); return; }
   if (!canEdit()) return;
   const cs = model.clips().filter((c) => ids.has(c.id));
+  let partial = 0;
   sync.undo.groupStart();
-  try { for (const c of cs) model.setClip(c.id, { gainDb: Math.round(Math.max(-70, Math.min(24, c.gainDb + db)) * 10) / 10 }); } finally { sync.undo.groupEnd(); }
+  try {
+    for (const c of cs) {
+      if (range && rangeGain(c, range.s, range.e, db)) partial++;
+      else model.setClip(c.id, { gainDb: Math.round(Math.max(-70, Math.min(24, c.gainDb + db)) * 10) / 10 });
+    }
+  } finally { sync.undo.groupEnd(); }
+  if (partial) { toast(`Clip gain ${db > 0 ? "+" : "−"}${Math.abs(db).toFixed(1)} dB on the range, with points at its edges.`); return; }
   const g = Math.max(-70, Math.min(24, cs[0].gainDb + db));
   toast(`Clip gain ${g > 0 ? "+" : g < 0 ? "−" : ""}${Math.abs(g).toFixed(1)} dB${cs.length > 1 ? ` on the first of ${cs.length} clips` : ""}.`);
+}
+/**
+ * A range over part of a clip: its gain line steps by `db` inside the range, with a
+ * point at each edge and one 1 ms outside it, as Pro Tools' clip gain on a
+ * selection (scenario run 2026-10-28). False when the range covers the whole clip.
+ */
+function rangeGain(c: Clip, s: number, e: number, db: number): boolean {
+  const end = c.span.s + model.lengthTicks(c), t0 = Math.max(s, c.span.s), t1 = Math.min(e, end);
+  if (t0 <= c.span.s && t1 >= end) return false;
+  const at = (t: number) => c.span.o + model.ticksToSrc(c, t - c.span.s), f0 = at(t0), f1 = at(t1), ms = RATE / 1000;
+  const rel = (f: number) => gainLineDb(c, f) - c.gainDb;
+  const pts: [number, number][] = c.gp.filter(([f]) => f < f0 - ms || f > f1 + ms);
+  for (const [f, v] of c.gp) if (f > f0 && f < f1) pts.push([f, v + db]);
+  if (t0 > c.span.s) pts.push([f0 - ms, rel(f0 - ms)]);
+  pts.push([f0, rel(f0) + db], [f1, rel(f1) + db]);
+  if (t1 < end) pts.push([f1 + ms, rel(f1 + ms)]);
+  model.setClip(c.id, { gp: tidyGainPts(pts) });
+  return true;
 }
 /** Cmd+J: Heal, joins pieces of one clip that sit end to end again (Pro Tools' Heal Separation). */
 function heal() {
@@ -2537,13 +2563,17 @@ function loopSelection() {
 function newTrack() {
   if (!canEdit()) return;
   st.selectedTrack = model.addTrack(`Audio ${model.tracks().length + 1}`);
+  // Its name opens for typing, as the name field in Pro Tools' New Tracks; Enter keeps "Audio N".
+  st.renaming = st.selectedTrack;
   invalidate();
+  ui.bump();
 }
 /** Adds a section and opens its name for typing, as Logic does with a new marker. */
 function addSection(tick: number) {
   if (!canEdit()) return;
   const id = model.addMarker(tick, SECTION_NAMES[model.markers().length % SECTION_NAMES.length]);
-  renameSection(id);
+  // While playing, as Pro Tools' auto-named markers: no name field to catch the next key (Space to stop).
+  if (engine.playing()) invalidate(); else renameSection(id);
 }
 // Names are edited in place on the timeline, never in a browser dialog.
 function renameSection(id: string) {
@@ -3323,26 +3353,30 @@ async function importAt(files: File[], trackId: string | null, tick: number) {
   files = files.filter((f) => !projects.includes(f));
   const added: string[] = [];
   // Each file lands as soon as it is decoded, with "3 of 30" while the rest
-  // come in (stress X4: a batch showed nothing for up to 45 s).
-  for (const [i, f] of files.entries()) {
-    const of = files.length > 1 ? `${i + 1} of ${files.length}: ` : "";
-    if (of && f.size < 8 << 20) toast(`Importing ${of}${f.name}…`);
-    const acid = new Map<string, number | null>();
-    if (/\.wave?$/i.test(f.name)) acid.set(f.name.replace(/\.[^.]+$/, ""), await bpmFromAcidFile(f));
-    const [info] = await media.importFiles([f], importProgress(of));
-    if (!info) continue;
-    if (!canEdit()) break;
-    let id = "";
-    // One undo step per file with its new track.
-    sync.undo.groupStart();
-    try {
-      const t = added.length === 0 && trackId ? trackId : model.addTrack(info.name.slice(0, 64));
-      id = model.addClip({ track: t, tick, blob: info.hash, frames: info.frames, name: info.name.slice(0, 64) });
-    } finally { sync.undo.groupEnd(); }
-    added.push(id);
-    autoWarp([id], acid);
-    if (added.length === 1) { select([id]); reveal(model.clips().find((c) => c.id === id)?.span.t ?? "", tick); }
-  }
+  // come in (stress X4: a batch showed nothing for up to 45 s). The whole drop
+  // is one undo step (scenario run: 13 stems took 13 undos), and Warp on the
+  // loops in it is the step after, so the first Cmd+Z turns Warp off.
+  const acid = new Map<string, number | null>();
+  sync.undo.groupStart();
+  try {
+    for (const [i, f] of files.entries()) {
+      const of = files.length > 1 ? `${i + 1} of ${files.length}: ` : "";
+      if (of && f.size < 8 << 20) toast(`Importing ${of}${f.name}…`);
+      if (/\.wave?$/i.test(f.name)) acid.set(f.name.replace(/\.[^.]+$/, ""), await bpmFromAcidFile(f));
+      const [info] = await media.importFiles([f], importProgress(of));
+      if (!info) continue;
+      if (!canEdit()) break;
+      const name = info.name.slice(0, 64);
+      const t = added.length === 0 && trackId ? trackId : model.addTrack(name);
+      // An empty track nobody named takes the file's name, as a new track would.
+      const into = model.track(t);
+      if (t === trackId && into && /^Audio \d+$/.test(into.name) && !model.clips().some((c) => c.span.t === t)) model.setTrack(t, { name });
+      const id = model.addClip({ track: t, tick, blob: info.hash, frames: info.frames, name });
+      added.push(id);
+      if (added.length === 1) { select([id]); reveal(model.clips().find((c) => c.id === id)?.span.t ?? "", tick); }
+    }
+  } finally { sync.undo.groupEnd(); }
+  autoWarp(added, acid);
   if (files.length > 1 && added.length) toast(`Imported ${added.length} file${added.length === 1 ? "" : "s"}.`);
   // What came in is selected and on screen (C6).
   const fresh = model.tracks().find((t) => !before.has(t.id));
@@ -3436,9 +3470,23 @@ async function autoWarpSong(id: string, turningOn = false) {
     toast(`Couldn't find a steady beat in ${c.name}. Set its Seg. BPM, or double-click the waveform to add markers.`);
     return;
   }
-  const bpm = Math.round(grid.bpm * 100) / 100, fpb = (RATE * 60) / bpm;
+  let beats = Array.from(grid.beats), down = grid.downbeat, found = grid.bpm;
+  // A double-time read (a 100 BPM kick heard at 199, scenario run 2026-10-28):
+  // every other beat, when it's 180 or more and half is nearer the song's tempo.
+  const proj = model.bpm();
+  if (found >= 180 && Math.abs(Math.log2(found / 2 / proj)) < Math.abs(Math.log2(found / proj))) {
+    beats = beats.filter((_, i) => (((i - down) % 2) + 2) % 2 === 0);
+    down = Math.floor(down / 2);
+    found /= 2;
+  }
+  // Within 0.2 % of the song's tempo is the song's tempo (an in-time 120 BPM loop read as 119.84).
+  const bpm = Math.abs(found / proj - 1) < 0.002 ? proj : Math.round(found * 100) / 100, fpb = (RATE * 60) / bpm;
+  // A clip that starts on a bar with a beat at its first sample: that beat is the
+  // downbeat, so warping doesn't move Start (it moved an in-time loop to 1.4.3).
+  const near = beats.findIndex((f) => Math.abs(f - c.span.o) < RATE * 0.03);
+  if (near >= 0 && c.span.s % model.ticksPerBar() === 0) down = near % 4;
   const bars: number[] = [];
-  for (let i = grid.downbeat; i < grid.beats.length; i += 4) bars.push(grid.beats[i]);
+  for (let i = down; i < beats.length; i += 4) bars.push(beats[i]);
   const b0 = 4 * Math.ceil(bars[0] / fpb / 4);
   const markers = bars.slice(0, MAX_MARKERS).map((f, j) => ({ f, b: b0 + 4 * j }));
   // Where the first downbeat lands now, then the nearest bar line from 0 on.
