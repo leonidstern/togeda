@@ -697,7 +697,8 @@ export function PluginPicker({ label, onPick, onClose }: { label: string; onPick
           if (e.key === "ArrowDown") { e.preventDefault(); options()[0]?.focus(); }
           if (e.key === "Escape") onClose();
         }} onBlur={leaving} />
-      <div className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-px" role="listbox" aria-label="Plug-ins">
+      {/* Focusable, so a press on its scrollbar (Safari moves focus there) isn't a blur to outside that closes the picker (Leo 2026-10-28). */}
+      <div tabIndex={-1} className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-px outline-none" role="listbox" aria-label="Plug-ins">
         {list.length ? <>
           {kept.length > 0 && head("In Collections")}
           {kept.map(option)}

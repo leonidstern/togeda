@@ -30,7 +30,7 @@ use sqlx::postgres::{PgListener, PgPoolOptions};
 use sqlx::PgPool;
 use tokio::sync::{mpsc, Mutex};
 
-use common::auth::{self, Auth};
+use common::auth::{self, Auth, AuthError};
 use proto::{frame, Reason, JOIN, PRESENCE, REJECT, UPDATE};
 use room::{DocKind, Room, RoomMsg};
 
@@ -354,22 +354,35 @@ async fn client(socket: WebSocket, q: JoinQuery, app: Shared) {
     let Ok(Some(Ok(Message::Binary(data)))) = first else {
         return;
     };
+    // Err(Refused): the token or the access is wrong, so the client stops.
+    // Err(Busy): our side failed (database, JWKS), so the socket just closes
+    // and the client reconnects with backoff instead of going view-only.
+    enum Fail {
+        Refused(String),
+        Busy(String),
+    }
+    let refused = |e: &str| Fail::Refused(e.to_string());
     let joined = async {
         if data.len() < 5 || data[0] != JOIN {
-            return Err("expected join".to_string());
+            return Err(refused("expected join"));
         }
-        let (token, vv) = proto::parse_join(&data[5..]).ok_or("bad join")?;
+        let (token, vv) = proto::parse_join(&data[5..]).ok_or_else(|| refused("bad join"))?;
         let user = app
             .auth
             .identify_opt(&app.db, q.dev_user.as_deref(), token)
-            .await?;
+            .await
+            .map_err(|e| match e {
+                AuthError::Token(e) => Fail::Refused(e),
+                AuthError::Internal(e) => Fail::Busy(e),
+            })?;
         let role = app
             .auth
             .role(&app.db, &q.project, user.as_deref(), q.link.as_deref())
-            .await?
-            .ok_or("no access to this project")?;
+            .await
+            .map_err(Fail::Busy)?
+            .ok_or_else(|| refused("no access to this project"))?;
         let kind = DocKind::parse(&q.doc).unwrap_or(DocKind::Project);
-        let room = app.room(&q.project, kind).await?;
+        let room = app.room(&q.project, kind).await.map_err(Fail::Busy)?;
         // A signed-out visitor only views; the name keeps presence apart.
         let user = user.unwrap_or_else(|| format!("anon:{}", q.key));
         Ok((user, role, vv.to_vec(), room))
@@ -377,11 +390,16 @@ async fn client(socket: WebSocket, q: JoinQuery, app: Shared) {
     .await;
     let (user, role, vv, room) = match joined {
         Ok(j) => j,
-        Err(e) => {
+        Err(Fail::Refused(e)) => {
             tracing::info!(project = %q.project, "join refused: {e}");
             let _ = sink
                 .send(frame(REJECT, 0, &[Reason::Unauthorized as u8]))
                 .await;
+            let _ = sink.close().await;
+            return;
+        }
+        Err(Fail::Busy(e)) => {
+            tracing::warn!(project = %q.project, "join failed on our side: {e}");
             let _ = sink.close().await;
             return;
         }

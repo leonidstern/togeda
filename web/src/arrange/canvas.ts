@@ -59,6 +59,8 @@ export type DrawClip = {
     /** A clip gain line with points: its gain over `gain` at a source frame, a text that changes with it, and its points (tick, dB). */
     line?: { at: (frame: number) => number; sig: string; pts: [number, number][] } } | null;
   ring: string | null; tag: { text: string; color: string } | null;
+  /** Selected by me: drawn in Live's light blue below the name bar, no border (Leo 2026-10-28). */
+  sel?: boolean;
   dim?: boolean;                                   // take-lane clip
   highlights?: { s: number; e: number; label: string }[]; // used parts of a take lane
   editable: boolean;                               // comp pieces are not dragged
@@ -321,6 +323,7 @@ export class ArrangeCanvas {
     const { minor, major } = this.gridStep(scene, view);
     const t0 = Math.floor(view.scrollTick / minor) * minor;
     const t1 = view.scrollTick + w / view.pxPerTick;
+    const range = scene.range && scene.range.e > scene.range.s ? scene.range : null;
 
     for (const [i, r] of scene.rows.entries()) {
       if (r.y + r.h < visibleTop || r.y > visibleBottom) continue;
@@ -332,6 +335,8 @@ export class ArrangeCanvas {
         p.setColor(hex(ck, Math.abs(t % major) < 1e-6 ? C.bar : C.beat));
         c.drawRect(ck.XYWHRect(x, r.y, 1, r.h), p);
       }
+      // My range: Live's light blue with the grid showing through, under the clips.
+      if (range && range.rows.includes(i)) this.drawSelTime(c, range.s, range.e, r.y, r.y + r.h - 1, view, minor, major);
       p.setColor(hex(ck, r.kind === "lane" || r.kind === "auto" ? C.main : C.line));
       c.drawRect(ck.XYWHRect(0, r.y + r.h - 1, w, 1), p);
     }
@@ -351,7 +356,10 @@ export class ArrangeCanvas {
       if (!r || r.y + r.h < visibleTop || r.y > visibleBottom) continue;
       const x0 = this.x(view, clip.s), x1 = this.x(view, clip.e);
       if (x1 < 0 || x0 > w) continue;
-      this.drawClip(c, clip, r, x0, x1, view, minor, major);
+      // With a range, only the part of a clip inside it is lit (Live); otherwise a selected clip is, whole.
+      const sel = range ? (range.rows.includes(clip.row) && range.s < clip.e && range.e > clip.s ? { s: Math.max(range.s, clip.s), e: Math.min(range.e, clip.e) } : null)
+        : clip.sel ? { s: clip.s, e: clip.e } : null;
+      this.drawClip(c, clip, r, x0, x1, view, minor, major, sel);
     }
     for (const g of scene.ghosts) {
       // Past the last row: a drop that makes a new track.
@@ -699,7 +707,21 @@ export class ArrangeCanvas {
     for (const [px, py] of xy) if (px >= x0 && px <= x1) c.drawCircle(px, py, 2.5, p);
   }
 
-  private drawClip(c: Canvas, clip: DrawClip, r: Row, x0: number, x1: number, view: View, minor: number, major: number) {
+  /** Selected time, as Live draws it: light blue, the grid's lines darker on it. */
+  private drawSelTime(c: Canvas, s: number, e: number, y0: number, y1: number, view: View, minor: number, major: number) {
+    const ck = this.ck, p = this.paint;
+    const a = this.x(view, s), b = this.x(view, e);
+    p.setColor(hex(ck, C.selTime));
+    c.drawRect(ck.LTRBRect(a, y0, b, y1), p);
+    for (let t = Math.ceil(s / minor) * minor; t < e; t += minor) {
+      const x = Math.round(this.x(view, t)) + 0.5;
+      if (x <= a + 1) continue;
+      p.setColor(hex(ck, C.ink, Math.abs(t % major) < 1e-6 ? 0.3 : 0.14));
+      c.drawRect(ck.XYWHRect(x, y0, 1, y1 - y0), p);
+    }
+  }
+
+  private drawClip(c: Canvas, clip: DrawClip, r: Row, x0: number, x1: number, view: View, minor: number, major: number, sel: { s: number; e: number } | null = null) {
     const ck = this.ck, p = this.paint;
     const y0 = r.y + 3, y1 = r.y + r.h - 3;
     const lane = r.kind === "lane";
@@ -740,6 +762,8 @@ export class ArrangeCanvas {
           c.drawRect(ck.XYWHRect(x, y0 + head, 1, y1 - y0 - head), p);
         }
       }
+      // Selected (the clip, or the part of it in my range): the body turns Live's light blue; the name bar keeps its color.
+      if (sel && !clip.dim) this.drawSelTime(c, sel.s, sel.e, y0 + head, y1, view, minor, major);
     }
     for (const h of clip.highlights ?? []) {
       p.setColor(hex(ck, clip.color, 0.3));
@@ -749,7 +773,7 @@ export class ArrangeCanvas {
     if (wave) {
       const { outer, inner, sx, line } = wave;
       // Dark on the clip, light on the darkest track colors (indigo velvet).
-      const ink = clip.dim ? clip.color : dark(clip.color) ? C.white : C.ink;
+      const ink = clip.dim ? clip.color : dark(clip.color) && !(sel && sel.s <= clip.s && sel.e >= clip.e) ? C.white : C.ink;
       const fill = (sh: Shape) => { if (!sh) return; if (line) c.drawPath(sh as Path, p); else c.drawVertices(sh as Vertices, ck.BlendMode.Modulate, p); };
       const paint = (light: number, solid: number) => {
         p.setColor(hex(ck, ink, light));
@@ -911,17 +935,24 @@ export class ArrangeCanvas {
     p.setStyle(ck.PaintStyle.Fill);
     p.setColor(hex(ck, C.ruler));
     c.drawRect(ck.XYWHRect(0, 0, w, MARKERS_H), p);
-    p.setColor(hex(ck, C.markers));
+    // The bar numbers and the play strip are lighter than the lanes, with the grid's lines through the play strip, as in Live (Leo 2026-10-28).
+    p.setColor(hex(ck, C.rulerBars));
     c.drawRect(ck.XYWHRect(0, MARKERS_H, w, BARS_END - MARKERS_H), p);
-    p.setColor(hex(ck, C.lane));
+    p.setColor(hex(ck, C.rulerPlay));
     c.drawRect(ck.XYWHRect(0, BARS_END, w, RULER_H - BARS_END), p);
+    const { minor } = this.gridStep(scene, view);
+    const t0 = Math.floor(view.scrollTick / minor) * minor;
+    const t1 = view.scrollTick + w / view.pxPerTick;
+    for (let t = t0; t <= t1; t += minor) {
+      const isBar = Math.abs(t % scene.ticksPerBar) < 1e-6;
+      p.setColor(hex(ck, isBar ? C.rulerLine : C.rulerBeat));
+      c.drawRect(ck.XYWHRect(Math.round(this.x(view, t)), BARS_END, 1, RULER_H - BARS_END), p);
+    }
     p.setColor(hex(ck, C.line));
-    c.drawRect(ck.XYWHRect(0, BARS_END, w, 1), p);
     c.drawRect(ck.XYWHRect(0, RULER_H - 1, w, 1), p);
 
     // Timecode along the play strip when the project has a picture (video design A), under the loop brace.
     if (scene.rulerTc) {
-      const t1 = view.scrollTick + w / view.pxPerTick;
       for (const m of scene.rulerTc(view.scrollTick, t1, 96 / view.pxPerTick)) {
         const x = Math.round(this.x(view, m.tick)) + 0.5;
         p.setColor(hex(ck, "#6b5f17"));
@@ -934,40 +965,45 @@ export class ArrangeCanvas {
     // with a triangle at each end and its length inside.
     if (scene.loop.e > scene.loop.s) {
       const a = this.x(view, scene.loop.s), b = this.x(view, scene.loop.e), top = BARS_END + 3, h = RULER_H - BARS_END - 7;
-      p.setColor(scene.loop.on ? hex(ck, scene.accent, 0.9) : hex(ck, C.tickBar));
-      c.drawRRect(ck.RRectXY(ck.LTRBRect(a, top, b, top + h), 2, 2), p);
+      // Live's brace: a dark outline with hollow triangles, filled light blue while the loop is on (Leo 2026-10-28), grey while off.
+      const on = scene.loop.on;
+      p.setColor(hex(ck, on ? C.selTime : C.rulerBars));
+      c.drawRect(ck.LTRBRect(a, top, b, top + h), p);
+      p.setStyle(ck.PaintStyle.Stroke);
+      p.setStrokeWidth(1);
+      p.setColor(hex(ck, "#0a0a0a"));
+      c.drawRect(ck.LTRBRect(Math.round(a) + 0.5, top + 0.5, Math.round(b) - 0.5, top + h - 0.5), p);
       if (b - a >= 2 * h) {
-        p.setColor(hex(ck, C.white, 0.92));
         const t = h - 4, tl = this.poly([a + 2, top + 2, a + 2 + t * 0.7, top + 2 + t / 2, a + 2, top + 2 + t]);
         const tr = this.poly([b - 2, top + 2, b - 2 - t * 0.7, top + 2 + t / 2, b - 2, top + 2 + t]);
         c.drawPath(tl, p); c.drawPath(tr, p);
         tl.delete(); tr.delete();
       }
+      p.setStyle(ck.PaintStyle.Fill);
       // Whole bars in words, otherwise bars.beats.sixteenths as in the toolbar's Length.
       const len = scene.loop.e - scene.loop.s, tb = scene.ticksPerBar, tq = scene.ticksPerBeat;
       const bars = Math.floor(len / tb), beats = Math.floor((len % tb) / tq), six = Math.round((len % tq) / (tq / 4));
       const label = len % tb === 0 ? `${bars} bar${bars === 1 ? "" : "s"}` : `${bars}.${beats}.${six}`;
       const lw = this.width(label, this.smallFont);
       if (b - a > lw + 4 * h) {
-        p.setColor(hex(ck, C.white));
+        p.setColor(hex(ck, scene.loop.on ? C.ink : C.rulerText));
         c.drawText(label, (a + b - lw) / 2, top + h - 2.5, p, this.smallFont);
       }
     }
-    // Bar numbers.
-    const { minor } = this.gridStep(scene, view);
-    const step = scene.ticksPerBar * Math.max(1, Math.ceil(36 / (scene.ticksPerBar * view.pxPerTick)));
-    const t0 = Math.floor(view.scrollTick / minor) * minor;
-    const t1 = view.scrollTick + w / view.pxPerTick;
-    for (let t = t0; t <= t1; t += minor) {
-      const x = Math.round(this.x(view, t)) + 0.5;
-      const isBar = Math.abs(t % scene.ticksPerBar) < 1e-6;
-      p.setColor(hex(ck, isBar ? C.tickBar : C.tick));
-      c.drawRect(ck.XYWHRect(x, isBar ? MARKERS_H : BARS_END - 5, 1, isBar ? BARS_END - MARKERS_H : 5), p);
+    // Bar numbers, as Live draws them: a numbered bar gets a short hooked tick, the others a notch at the bottom.
+    const tb = scene.ticksPerBar;
+    const step = tb * Math.max(1, Math.ceil(36 / (tb * view.pxPerTick)));
+    p.setColor(hex(ck, C.rulerTick));
+    for (let t = Math.floor(view.scrollTick / tb) * tb; t <= t1; t += tb) {
+      if (t < 0) continue;
+      const x = Math.round(this.x(view, t)), numbered = Math.abs(t % step) < 1e-6;
+      c.drawRect(ck.XYWHRect(x, numbered ? BARS_END - 8 : BARS_END - 2, 1, numbered ? 8 : 2), p);
+      if (numbered) c.drawRect(ck.XYWHRect(x, BARS_END - 8, 3, 1), p);
     }
+    p.setColor(hex(ck, C.rulerText));
     for (let t = Math.floor(view.scrollTick / step) * step; t <= t1; t += step) {
       if (t < 0) continue;
-      p.setColor(hex(ck, C.text2));
-      c.drawText(String(Math.round(t / scene.ticksPerBar) + 1), this.x(view, t) + 4, BARS_END - 6, p, this.smallFont);
+      c.drawText(String(Math.round(t / tb) + 1), this.x(view, t) + 5, BARS_END - 3, p, this.smallFont);
     }
     // Zoomed in past the sixteenths (the super zoom): the song time.
     if (minor * view.pxPerTick > w / 2 && scene.bpm > 0) {
@@ -978,11 +1014,12 @@ export class ArrangeCanvas {
         const ms = i * stepMs, x = this.x(view, ms / msPerTick);
         if (x > w) break;
         if (ms < 0) continue;
-        p.setColor(hex(ck, C.tick));
-        c.drawRect(ck.XYWHRect(Math.round(x) + 0.5, BARS_END - 5, 1, 5), p);
+        p.setColor(hex(ck, C.rulerTick));
+        c.drawRect(ck.XYWHRect(Math.round(x), BARS_END - 8, 1, 8), p);
+        c.drawRect(ck.XYWHRect(Math.round(x), BARS_END - 8, 3, 1), p);
         const min = Math.floor(ms / 60_000), sec = (ms - min * 60_000) / 1000;
-        p.setColor(hex(ck, C.text2));
-        c.drawText(`${min}:${sec.toFixed(dec).padStart(dec + 3, "0")}`, x + 4, BARS_END - 6, p, this.smallFont);
+        p.setColor(hex(ck, C.rulerText));
+        c.drawText(`${min}:${sec.toFixed(dec).padStart(dec + 3, "0")}`, x + 5, BARS_END - 3, p, this.smallFont);
       }
     }
     // Markers (PUX-77) as pills.
@@ -1015,14 +1052,12 @@ export class ArrangeCanvas {
   private drawOverlay(c: Canvas, scene: Scene, view: View) {
     const ck = this.ck, p = this.paint;
     p.setStyle(ck.PaintStyle.Fill);
-    // The loop, while on, tints the tracks with a line at each end (as in Live).
+    // The loop, while on: a dark line down the tracks at each end, no tint (as in Live, Leo 2026-10-28).
     const lastRow = scene.rows[scene.rows.length - 1];
     const contentBottom = Math.min(view.height, RULER_H - view.scrollY + (lastRow ? lastRow.y + lastRow.h : 0));
     if (scene.loop.on && scene.loop.e > scene.loop.s && contentBottom > RULER_H) {
       const a = this.x(view, scene.loop.s), b = this.x(view, scene.loop.e);
-      p.setColor(hex(ck, scene.accent, 0.1));
-      c.drawRect(ck.LTRBRect(a, RULER_H, b, contentBottom), p);
-      p.setColor(hex(ck, scene.accent, 0.7));
+      p.setColor(hex(ck, "#0a0a0a", 0.9));
       c.drawRect(ck.LTRBRect(Math.round(a), RULER_H, Math.round(a) + 1, contentBottom), p);
       c.drawRect(ck.LTRBRect(Math.round(b) - 1, RULER_H, Math.round(b), contentBottom), p);
     }
@@ -1051,21 +1086,7 @@ export class ArrangeCanvas {
       p.setStyle(ck.PaintStyle.Fill);
       c.restore();
     }
-    // My range selection: the time lit on each track it covers, a line at each end (Pro Tools).
-    if (scene.range && scene.range.e > scene.range.s) {
-      const a = this.x(view, scene.range.s), b = this.x(view, scene.range.e);
-      for (const i of scene.range.rows) {
-        const r = scene.rows[i];
-        if (!r) continue;
-        const y0 = Math.max(RULER_H, RULER_H + r.y - view.scrollY), y1 = Math.min(view.height, RULER_H + r.y + r.h - view.scrollY);
-        if (y1 <= y0) continue;
-        p.setColor(hex(ck, C.white, 0.16));
-        c.drawRect(ck.LTRBRect(a, y0, b, y1), p);
-        p.setColor(hex(ck, C.white, 0.8));
-        c.drawRect(ck.LTRBRect(Math.round(a), y0, Math.round(a) + 1, y1), p);
-        c.drawRect(ck.LTRBRect(Math.round(b) - 1, y0, Math.round(b), y1), p);
-      }
-    }
+    // My range selection is drawn under the clips (drawLanes), as Live's light blue.
     // My playhead.
     const px = Math.round(this.x(view, scene.playhead)) + 0.5;
     if (px >= 0 && px <= view.width) {

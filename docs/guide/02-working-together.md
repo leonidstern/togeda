@@ -178,9 +178,15 @@ They press **C** (or **+ Comment**, or right-click and **Comment Here**) and
 click the mix to comment at that time. Reviewers only comment: there's no
 Approve button, so a reviewer who's happy says so in a comment.
 
+Reviewers can leave [voice notes](#voice-notes) too: **Record** in the
+comment box (and next to **Reply**) records up to a minute, with or without
+a line of text. They need no account for it; the note goes with their
+comment like a typed one.
+
 On a phone or tablet the same link opens a lighter layout: the picture on top, the mix
 as a scrub bar with the comment pins, the comments under it and the play
-button at the bottom. Double-tap a comment (or tap its 👍) to give it a
+button at the bottom. **Record** sits next to **Comment** and **Reply**
+there too, and voice notes play under the name. Double-tap a comment (or tap its 👍) to give it a
 thumbs up, shown on the message with the avatars of who gave it, as in a
 chat app. Open the thread, or press and hold the 👍, to see their names.
 
@@ -191,7 +197,8 @@ chat app. Open the thread, or press and hold the 👍, to see their names.
 Reviewer comments show in your **Comments** panel with the others, marked
 with the version ("Review v1"), and pinned on the ruler at their time in the
 mix. Choose **Reviewers** in the panel's Show menu to see only them. When you
-reply, the reviewer sees your reply; **Resolve** marks it done for them too. Your team's own
+reply, the reviewer sees your reply; a reply can be a voice note, and theirs
+play in the panel like your team's. **Resolve** marks it done for them too. Your team's own
 comments never show to reviewers. Reviewers of the same version see each
 other's comments; reviewers of one version don't see comments on another.
 

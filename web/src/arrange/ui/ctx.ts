@@ -34,6 +34,7 @@ export type Presence = {
   play: number | null;                       // my playhead tick while playing (PUX-44)
   slot?: [string, string] | null;            // Session View: track id, scene id under my pointer
   launch?: Record<string, string>;           // Session clips I play or am about to, by track (launches are mine, PUX-3)
+  view?: [number, number] | null;            // the ticks I see in the arrangement, for others' overviews (overview.ts)
 };
 
 /** Local state (PUX 1.1: never shared). */

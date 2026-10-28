@@ -6,7 +6,9 @@
 // sample. Priya comments at a time (reviewers only comment: no approvals,
 // Leo 2026-10-28); Anna sees it in the Comments panel's Reviewers tab,
 // replies and resolves it; Priya sees both. A second reviewer joins the same
-// version; a phone gets the lighter layout; a link turned off ends.
+// version; a phone gets the lighter layout; a link turned off ends. Voice
+// notes: Priya posts one through her link (it uploads in the sender's name),
+// Anna plays it, and Tom records one with his phone comment.
 // Starts and kills its own relay (:8104), media-jobs (:8105) and the media
 // edge (wrangler dev, local R2, :8787); expects the api with
 // MEDIA_TOKEN_SECRET and the web app built with VITE_MEDIA_URL=http://localhost:8787.
@@ -63,7 +65,10 @@ start(MEDIA_JOBS_BIN, [], { PORT: "8105", MEDIA_EDGE_URL: EDGE, DAW_MEDIA: proce
 await waitFor(`${EDGE}/healthz`);
 await waitFor("http://localhost:8105/healthz");
 
-const browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required"] });
+// Chromium's fake microphone plays a beep each second, for the voice notes.
+const browser = await chromium.launch({
+  args: ["--autoplay-policy=no-user-gesture-required", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"],
+});
 const project = randomUUID();
 const api = (user, path, method = "GET", body) => fetch(`${API}${path}`, {
   method, headers: { "Content-Type": "application/json", "X-Daw": "2", "X-Dev-User": user }, body: body ? JSON.stringify(body) : undefined,
@@ -84,6 +89,9 @@ await anna.click("#demo");
 await anna.waitForFunction(() => __arrange.scene().clips.filter((c) => !c.pending).length >= 6, null, { timeout: 30000 });
 const [fc] = await Promise.all([anna.waitForEvent("filechooser"), anna.click("#add-video")]);
 await fc.setFiles(VIDEO);
+// Sharing the copy is from the track's menu (Share Picture Copy…), never right after Add Video.
+await anna.waitForFunction(() => __arrange.pic.state === "linked", null, { timeout: 20000 });
+await anna.evaluate(() => __arrange.picEdit.openShare());
 await anna.waitForSelector("#share-copy", { timeout: 20000 });
 await anna.click("#share-copy");
 await anna.waitForFunction(() => !!__arrange.model.videoCopy(), null, { timeout: 180000 });
@@ -215,6 +223,34 @@ await priya.click("[data-cfilter]");
 await priya.getByRole("option", { name: "Resolved", exact: true }).click();
 ok("the reviewer sees the team's reply and that it's done", await until(priya, () => document.querySelector("[data-open-thread]")?.textContent.includes("1 reply")));
 
+// A voice note from Priya: no account, so it uploads through her link in the sender's name.
+const fakeVoice = { h: "ab".repeat(32), s: 2, t: "audio/webm", w: "0123456789" };
+ok("a comment can't name a voice note that isn't uploaded and checked", (await raw(null, `/v1/review/${tok}/comments`, "POST", { at: 1, body: "", voice: fakeVoice })).status === 409);
+ok("a reviewer's voice note over 2 MB is refused", (await raw(null, `/v1/review/${tok}/voice`, "POST", { hash: "cd".repeat(32), size: 3_000_000 })).status === 400);
+await priya.click("#review-comment");
+await priya.mouse.click(box.x + 260, box.y + 56 + 104 + 60);
+await priya.waitForSelector("#draft-body");
+await priya.click("[data-voice-record]");
+await sleep(1600);
+await priya.click("[data-voice-stop]");
+await priya.waitForSelector("[data-voice-take]");
+await priya.click("[data-post]");
+ok("a reviewer's voice-only comment posts once the file is checked", await until(priya, () => !document.querySelector("#draft-body"), null, 60000), await priya.evaluate(() => [...document.querySelectorAll("#toast")].map((t) => t.textContent).join(" / ")));
+const spoken = (await api("anna", `/v1/projects/${project}/reviews`)).reviews[0].comments.find((c) => c.voice);
+ok("it's kept with the review as a voice note, with no text", !!spoken && spoken.body === "" && spoken.voice.s > 1 && /^[0-9a-f]{64}$/.test(spoken.voice.h)
+  && spoken.reviewer === rv.reviewers[0].id, JSON.stringify(spoken));
+await priya.click("[data-cfilter]");
+await priya.getByRole("option", { name: "Open", exact: true }).click();
+await priya.locator("[data-open-thread^='rv:']").first().click();
+ok("Priya plays her note back", await until(priya, () => !!document.querySelector("[data-voice-note]"), null, 10000));
+// Anna gets it in the Reviewers tab and plays it from the project's own media.
+await anna.evaluate(() => __arrange.collab().reloadReviews());
+ok("the team sees the reviewer's voice note", await until(anna, () => __arrange.collab().threads().some((t) => t.review && t.voice), null, 10000));
+await anna.locator(`[data-open-thread='rv:${spoken.id}']`).click();
+await anna.click(`[data-voice-note] button`);
+ok("Anna plays it", await until(anna, () => __arrange.collab().voiceOn(), null, 15000));
+if (SHOTS) await anna.screenshot({ path: `${SHOTS}/review-voice.png` });
+
 // A second reviewer on the same version: no new mix.
 await anna.click("#share");
 await anna.click("[role=dialog] [data-group=share-tab] [data-pick=review]");
@@ -241,10 +277,17 @@ ok("the phone shows Priya's comment and the team's reply", (await phone.textCont
 await phone.click("#review-play");
 ok("the mix plays", await until(phone, () => document.querySelector("audio").currentTime > 0.3, null, 15000));
 await phone.click("#review-play");
+ok("the phone shows Priya's voice note", await until(phone, () => !!document.querySelector("#review-phone [data-voice-note]"), null, 10000));
 await phone.click("#review-comment");
+await phone.click("[data-voice-record]");
+await sleep(1200);
+await phone.click("[data-voice-stop]");
+await phone.waitForSelector("[data-voice-take]");
 await phone.fill("#review-draft", "Love the ending.");
 await phone.click("#review-send");
-ok("a comment from the phone is saved at its time", await until(phone, () => document.querySelectorAll("[data-review-thread]").length === 2, null, 10000));
+ok("a comment from the phone is saved at its time", await until(phone, () => document.querySelectorAll("[data-review-thread]").length === 3, null, 60000));
+const fromPhone = (await api("anna", `/v1/projects/${project}/reviews`)).reviews[0].comments.find((c) => c.body === "Love the ending.");
+ok("with its voice note", fromPhone?.voice?.s > 0.8, JSON.stringify(fromPhone));
 // 👍 on the message, as Telegram: double-tap a comment.
 await phone.locator("[data-review-thread] p", { hasText: "The score swells too early here." }).dblclick();
 ok("a double-tap gives a comment a thumbs up, on the message with who as an avatar icon", await until(phone, () => {

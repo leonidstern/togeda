@@ -24,8 +24,14 @@
 //!   comments they may see and who else reviews it. Without `poll` it
 //!   counts as an open. A link that is off or expired answers 410 with the
 //!   name of who sent it.
-//! - `POST /v1/review/{token}/comments {at?, until?, body, parent?}`.
+//! - `POST /v1/review/{token}/comments {at?, until?, body, parent?, voice?}`.
 //! - `POST /v1/review/{token}/likes/{cid}`: thumbs up, again to take it back.
+//! - `POST /v1/review/{token}/voice {hash, size}`, then
+//!   `POST /v1/review/{token}/voice/{hash}/complete {upload}` and
+//!   `GET /v1/review/{token}/voice/{hash}` until it's `ready`: a voice note,
+//!   uploaded like a member's (blobs.rs) but in the name of who sent the
+//!   review, since reviewers have no account. A comment or reply then names
+//!   it as `voice: {h, s, t, w}`; the team's replies can carry one too.
 
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -38,7 +44,7 @@ use sha2::Sha256;
 use common::auth::{is_uuid, link_hash};
 use common::tokens;
 
-use crate::blobs::ApiError;
+use crate::blobs::{claim, finish_upload, ApiError, FileClaim, VOICE_MAX_BYTES};
 use crate::projects::{access, link_secret, new_version, DISPLAY};
 use crate::AppState;
 
@@ -56,6 +62,45 @@ const INFO_MAX: usize = 64 * 1024;
 const MEDIA_SECONDS: u64 = 30 * 60;
 /// A reviewer's comments and replies in one minute, at most.
 const COMMENTS_PER_MINUTE: i64 = 20;
+/// Voice notes started in one review in one minute, at most.
+const VOICES_PER_MINUTE: i64 = 20;
+
+/// A voice note on a review comment, as the project's comments keep it (web/src/arrange/voice.ts).
+#[derive(Deserialize)]
+pub struct Voice {
+    h: String,
+    s: f64,
+    t: String,
+    w: String,
+}
+
+impl Voice {
+    /// The note as stored, if it's well formed and its blob is checked and in the project.
+    async fn checked(&self, db: &sqlx::PgPool, project: &str) -> Result<String> {
+        let ok_type = self.t.len() <= 60 && self.t.starts_with("audio/");
+        if !is_hash(&self.h)
+            || !(self.s.is_finite() && self.s > 0.0 && self.s <= 61.0)
+            || !ok_type
+            || self.w.len() > 64
+            || !self.w.bytes().all(|b| b.is_ascii_digit())
+        {
+            return Err(bad("bad voice note"));
+        }
+        let ready: bool = sqlx::query_scalar(
+            "select exists (select 1 from blob_refs r join blobs b on b.hash = r.hash
+                            where r.project = $1::uuid and r.hash = decode($2, 'hex')
+                              and r.state = 'verified' and b.kind = 'voice')",
+        )
+        .bind(project)
+        .bind(&self.h)
+        .fetch_one(db)
+        .await?;
+        if !ready {
+            return Err(ApiError(StatusCode::CONFLICT, "voice note not checked yet"));
+        }
+        Ok(json!({ "h": self.h, "s": self.s, "t": self.t, "w": self.w }).to_string())
+    }
+}
 
 fn bad(msg: &'static str) -> ApiError {
     ApiError(StatusCode::BAD_REQUEST, msg)
@@ -335,7 +380,7 @@ pub async fn list(
                   (select coalesce(json_agg(json_build_object(
                       'id', c.id, 'parent', c.parent, 'reviewer', c.reviewer,
                       'author', (select {DISPLAY} from users u where u.id = c.author),
-                      'at', c.at, 'until', c.until, 'body', c.body, 'internal', c.internal,
+                      'at', c.at, 'until', c.until, 'body', c.body, 'internal', c.internal, 'voice', c.voice,
                       'done', c.done_at is not null,
                       'doneBy', (select {DISPLAY} from users u where u.id = c.done_by),
                       'likes', cardinality(c.likes), 'likedBy', to_jsonb(c.likes),
@@ -402,9 +447,12 @@ pub async fn patch_reviewer(
 #[derive(Deserialize)]
 pub struct TeamReply {
     parent: String,
+    #[serde(default)]
     body: String,
     #[serde(default)]
     internal: bool,
+    #[serde(default)]
+    voice: Option<Voice>,
 }
 
 pub async fn reply(
@@ -419,16 +467,20 @@ pub async fn reply(
     }
     let me = me.ok_or(forbidden("sign in"))?;
     let body = req.body.trim();
-    if body.is_empty()
+    if (body.is_empty() && req.voice.is_none())
         || body.chars().count() > BODY_MAX
         || !is_uuid(&review)
         || !is_uuid(&req.parent)
     {
         return Err(bad("bad reply"));
     }
+    let voice = match &req.voice {
+        Some(v) => Some(v.checked(state.db()?, &project).await?),
+        None => None,
+    };
     let id: Option<String> = sqlx::query_scalar(
-        "insert into review_comments (review, parent, author, body, internal)
-         select r.id, c.id, $4::uuid, $5, $6 from reviews r join review_comments c on c.review = r.id
+        "insert into review_comments (review, parent, author, body, internal, voice)
+         select r.id, c.id, $4::uuid, $5, $6, $7::text::jsonb from reviews r join review_comments c on c.review = r.id
          where r.project = $1::uuid and r.id = $2::uuid and c.id = $3::uuid and c.parent is null
          returning id::text",
     )
@@ -438,6 +490,7 @@ pub async fn reply(
     .bind(&me)
     .bind(body)
     .bind(req.internal)
+    .bind(voice)
     .fetch_optional(state.db()?)
     .await?;
     let id = id.ok_or(ApiError(StatusCode::NOT_FOUND, "no such comment"))?;
@@ -551,7 +604,7 @@ pub async fn view(
                           'id', c.id, 'parent', c.parent, 'reviewer', c.reviewer,
                           'name', coalesce((select v.name from reviewers v where v.id = c.reviewer),
                                            (select {DISPLAY} from users u where u.id = c.author)),
-                          'team', c.author is not null, 'at', c.at, 'until', c.until, 'body', c.body,
+                          'team', c.author is not null, 'at', c.at, 'until', c.until, 'body', c.body, 'voice', c.voice,
                           'done', c.done_at is not null,
                           'likes', cardinality(c.likes), 'liked', $2::uuid = any(c.likes), 'likedBy', to_jsonb(c.likes),
                           'created', extract(epoch from c.created_at)::float8) order by c.created_at), '[]')
@@ -591,6 +644,17 @@ pub async fn view(
             media[key] = json!(tokens::download(media_secret, &h, until));
         }
     }
+    // The voice notes in the comments, by hash.
+    let mut voices = serde_json::Map::new();
+    for c in out["comments"].as_array().into_iter().flatten() {
+        if let Some(h) = c["voice"]["h"].as_str().filter(|h| is_hash(h)) {
+            voices.insert(
+                h.to_string(),
+                json!(tokens::download(media_secret, h, until)),
+            );
+        }
+    }
+    media["voices"] = Value::Object(voices);
     out["media"] = media;
     Ok(Json(out))
 }
@@ -601,9 +665,12 @@ pub struct ReviewerComment {
     at: Option<f64>,
     #[serde(default)]
     until: Option<f64>,
+    #[serde(default)]
     body: String,
     #[serde(default)]
     parent: Option<String>,
+    #[serde(default)]
+    voice: Option<Voice>,
 }
 
 pub async fn comment(
@@ -613,12 +680,12 @@ pub async fn comment(
 ) -> Result<Json<Value>> {
     let (me, review) = reviewer(&state, &token).await?;
     let body = req.body.trim();
-    if body.is_empty() || body.chars().count() > BODY_MAX {
+    if (body.is_empty() && req.voice.is_none()) || body.chars().count() > BODY_MAX {
         return Err(bad("bad comment"));
     }
-    let (duration, recent): (f64, i64) = sqlx::query_as(
+    let (duration, recent, project): (f64, i64, String) = sqlx::query_as(
         "select r.duration, (select count(*) from review_comments c where c.reviewer = $2::uuid
-                             and c.created_at > now() - interval '1 minute')
+                             and c.created_at > now() - interval '1 minute'), r.project::text
          from reviews r where r.id = $1::uuid",
     )
     .bind(&review)
@@ -641,9 +708,13 @@ pub async fn comment(
     if req.parent.as_deref().is_some_and(|p| !is_uuid(p)) {
         return Err(bad("bad parent"));
     }
+    let voice = match &req.voice {
+        Some(v) => Some(v.checked(state.db()?, &project).await?),
+        None => None,
+    };
     let id: Option<String> = sqlx::query_scalar(
-        "insert into review_comments (review, parent, reviewer, at, until, body)
-         select $1::uuid, $2::uuid, $3::uuid, $4, $5, $6
+        "insert into review_comments (review, parent, reviewer, at, until, body, voice)
+         select $1::uuid, $2::uuid, $3::uuid, $4, $5, $6, $7::text::jsonb
          where $2::uuid is null or exists (select 1 from review_comments c where c.id = $2::uuid
                                            and c.review = $1::uuid and c.parent is null and not c.internal)
          returning id::text",
@@ -654,6 +725,7 @@ pub async fn comment(
     .bind(if req.parent.is_some() { None } else { req.at })
     .bind(if req.parent.is_some() { None } else { req.until })
     .bind(body)
+    .bind(voice)
     .fetch_optional(state.db()?)
     .await?;
     let id = id.ok_or(ApiError(StatusCode::NOT_FOUND, "no such comment"))?;
@@ -681,4 +753,124 @@ pub async fn like(
     .await?;
     let liked = liked.ok_or(ApiError(StatusCode::NOT_FOUND, "no such comment"))?;
     Ok(Json(json!({ "liked": liked })))
+}
+
+// ---------- A reviewer's voice notes ----------
+
+/// The review's project and who sent it: a reviewer's note uploads in their name.
+async fn sender(state: &AppState, review: &str) -> Result<(String, String)> {
+    Ok(
+        sqlx::query_as("select project::text, created_by::text from reviews where id = $1::uuid")
+            .bind(review)
+            .fetch_one(state.db()?)
+            .await?,
+    )
+}
+
+#[derive(Deserialize)]
+pub struct VoiceClaim {
+    hash: String,
+    size: i64,
+}
+
+/// Claims a voice note's bytes: an upload session for the media edge, or `have`.
+pub async fn voice(
+    State(state): State<AppState>,
+    Path(token): Path<String>,
+    Json(req): Json<VoiceClaim>,
+) -> Result<Json<Value>> {
+    let (_, review) = reviewer(&state, &token).await?;
+    if !is_hash(&req.hash) || req.size <= 0 || req.size > VOICE_MAX_BYTES {
+        return Err(bad("bad voice note"));
+    }
+    let (project, by) = sender(&state, &review).await?;
+    let db = state.db()?;
+    let recent: i64 = sqlx::query_scalar(
+        "select count(*) from uploads where project = $1::uuid and \"user\" = $2::uuid
+         and created_at > now() - interval '1 minute'",
+    )
+    .bind(&project)
+    .bind(&by)
+    .fetch_one(db)
+    .await?;
+    if recent >= VOICES_PER_MINUTE {
+        return Err(ApiError(StatusCode::TOO_MANY_REQUESTS, "slow down"));
+    }
+    let secret = state.media_secret.as_deref().ok_or(ApiError(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "media not configured",
+    ))?;
+    let answer = claim(
+        db,
+        &project,
+        &by,
+        &FileClaim::voice(&req.hash, req.size),
+        secret,
+    )
+    .await?;
+    Ok(Json(json!(answer)))
+}
+
+#[derive(Deserialize)]
+pub struct VoiceDone {
+    upload: String,
+}
+
+/// The note's bytes are on the media edge: queue the check.
+pub async fn voice_complete(
+    State(state): State<AppState>,
+    Path((token, hash)): Path<(String, String)>,
+    Json(req): Json<VoiceDone>,
+) -> Result<StatusCode> {
+    let (_, review) = reviewer(&state, &token).await?;
+    if !is_hash(&hash) || !is_uuid(&req.upload) {
+        return Err(bad("bad upload"));
+    }
+    let (project, by) = sender(&state, &review).await?;
+    let db = state.db()?;
+    let ours: bool = sqlx::query_scalar(
+        "select exists (select 1 from uploads where id = $1::uuid and hash = decode($2, 'hex')
+                        and project = $3::uuid and \"user\" = $4::uuid)",
+    )
+    .bind(&req.upload)
+    .bind(&hash)
+    .bind(&project)
+    .bind(&by)
+    .fetch_one(db)
+    .await?;
+    if !ours {
+        return Err(ApiError(StatusCode::NOT_FOUND, "no such upload"));
+    }
+    finish_upload(db, &req.upload, &by).await?;
+    Ok(StatusCode::ACCEPTED)
+}
+
+/// Where the note's check is: `ready`, `verifying`, `failed` or `invalid`.
+pub async fn voice_state(
+    State(state): State<AppState>,
+    Path((token, hash)): Path<(String, String)>,
+) -> Result<Json<Value>> {
+    let (_, review) = reviewer(&state, &token).await?;
+    if !is_hash(&hash) {
+        return Err(bad("bad voice note"));
+    }
+    let (project, _) = sender(&state, &review).await?;
+    let row: Option<(String, String, Option<String>)> = sqlx::query_as(
+        "select b.state::text, r.state::text, b.error from blobs b
+         join blob_refs r on r.hash = b.hash and r.project = $1::uuid
+         where b.hash = decode($2, 'hex') and b.kind = 'voice'",
+    )
+    .bind(&project)
+    .bind(&hash)
+    .fetch_optional(state.db()?)
+    .await?;
+    let (blob, reference, error) =
+        row.ok_or(ApiError(StatusCode::NOT_FOUND, "no such voice note"))?;
+    let state = match (blob.as_str(), reference.as_str()) {
+        ("ready", "verified") => "ready",
+        ("invalid", _) => "invalid",
+        ("failed", _) => "failed",
+        _ => "verifying",
+    };
+    Ok(Json(json!({ "state": state, "error": error })))
 }

@@ -56,9 +56,9 @@ ol { margin: 0 0 14px; padding-left: 22px; display: flex; flex-direction: column
 ol > li::marker { color: var(--text2); }
 strong { font-weight: 500; }
 code { font: 13px ui-monospace, "SF Mono", Menlo, Consolas, monospace; background: var(--code); padding: 1px 5px; }
-figure { margin: 20px 0 26px; display: flex; flex-direction: column; gap: 6px; }
-figure a { display: block; cursor: zoom-in; }
-figure img { display: block; width: 100%; height: auto; border: 1px solid var(--line); }
+figure { margin: 20px 0 26px; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+figure a { display: block; max-width: 100%; cursor: zoom-in; }
+figure img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); }
 figcaption { color: var(--text2); font-size: 13px; }
 .table { overflow-x: auto; margin: 0 0 18px; }
 table { border-collapse: collapse; width: 100%; font-size: 14px; }

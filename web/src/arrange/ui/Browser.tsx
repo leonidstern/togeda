@@ -427,7 +427,7 @@ export function Browser() {
               onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); if (!on) setColl(i); app.act.openMenu(e.clientX, e.clientY, collMenu(i)); }}
               onDoubleClick={() => void askRename(i)}
               className={cx("min-h-ctl py-1 flex items-center gap-2 px-2 [@media(max-height:760px)]:gap-1.5 [@media(max-height:760px)]:px-1.5 border-0 rounded-[2px] text-left text-[12px]", on ? "bg-ctl text-white font-medium" : "bg-transparent text-text hover:bg-white/5")}>
-              <span className="size-4 flex-none grid place-items-center"><span className="size-[9px] rounded-full" style={{ background: c.color }} /></span>
+              <span className="size-4 flex-none grid place-items-center"><span className="size-[9px] rounded-[1px]" style={{ background: c.color }} /></span>
               <span className="lbl flex-1 break-words">{collectionName(i)}</span>
               <span className={cx("text-[11px]", on ? "text-text2" : "text-text3")}>{n || ""}</span>
             </button>
@@ -709,7 +709,13 @@ function useProjects(current: string) {
       setMessage(e instanceof ApiError && e.status === 401 ? "Sign in to see your projects." : "Couldn't load your projects.");
     }
   };
-  useEffect(() => { void load(); }, []);
+  useEffect(() => {
+    void load();
+    // A rename in the toolbar: the list must not keep the old name until a reload (Mac test 2026-10-28).
+    const again = () => void load();
+    window.addEventListener("togeda:projects", again);
+    return () => window.removeEventListener("togeda:projects", again);
+  }, []);
   const open = (id: string, tab = false) => { const url = projectUrl(id); if (tab) window.open(url, "_blank"); else location.assign(url); };
   const run = (what: () => Promise<unknown>) => async () => {
     try { await what(); } catch (e) { setMessage(`That did not work: ${String(e)}`); }

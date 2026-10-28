@@ -6,7 +6,9 @@
 
 import type * as z from "zod/mini";
 import { api } from "../account";
-import { reviewViewReply } from "../replies";
+import { reviewViewReply, reviewVoiceReply, reviewVoiceState } from "../replies";
+import { uploadBlob } from "../media/upload";
+import { sha256, type Take, type Voice } from "../arrange/voice";
 import { nearestRate, tcAt } from "../arrange/timecode";
 
 type Reply = z.output<typeof reviewViewReply>;
@@ -26,8 +28,33 @@ export function loadReview(token: string, poll = false): Promise<Reply> {
   return api(`/v1/review/${token}${poll ? "?poll=1" : ""}`, { schema: reviewViewReply });
 }
 
-export async function postComment(token: string, c: { at: number | null; until?: number | null; body: string; parent?: string | null }) {
+export async function postComment(token: string, c: { at: number | null; until?: number | null; body: string; parent?: string | null; voice?: Voice | null }) {
   await api(`/v1/review/${token}/comments`, { method: "POST", body: c });
+}
+
+const MEDIA = (import.meta.env.VITE_MEDIA_URL as string | undefined) ?? "http://localhost:8787";
+
+/**
+ * A reviewer's voice note: claimed through their link (it uploads in the
+ * name of who sent the review), uploaded to the media store, and checked
+ * there before a comment may name it. Throws with the reason.
+ */
+export async function sendVoice(token: string, take: Take): Promise<Voice> {
+  const hash = await sha256(take.blob);
+  const a = await api(`/v1/review/${token}/voice`, { method: "POST", body: { hash, size: take.blob.size }, schema: reviewVoiceReply });
+  if (a.action === "refused") throw new Error(a.reason === "too_large" ? "it's too long" : a.reason);
+  if (a.action === "upload") {
+    await uploadBlob(MEDIA, take.blob, a, () => {});
+    await api(`/v1/review/${token}/voice/${hash}/complete`, { method: "POST", body: { upload: a.upload } });
+    for (const t0 = Date.now(); ;) {
+      const s = await api(`/v1/review/${token}/voice/${hash}`, { schema: reviewVoiceState });
+      if (s.state === "ready") break;
+      if (s.state === "failed" || s.state === "invalid") throw new Error(s.error ?? "the server couldn't read it");
+      if (Date.now() - t0 > 60_000) throw new Error("the server took too long to check it");
+      await new Promise((ok) => setTimeout(ok, 700));
+    }
+  }
+  return { h: hash, s: take.secs, t: take.type, w: take.wave };
 }
 export async function like(token: string, comment: string) {
   await api(`/v1/review/${token}/likes/${comment}`, { method: "POST" });
