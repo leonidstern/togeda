@@ -106,8 +106,24 @@ cards with knobs, left to right.
   the macros at random. **Cmd+Shift+G** ungroups.
 
 Select the **Main** track (the last header) for its Track View: plug-ins
-there, such as a compressor or limiter, work on the whole mix. Exports don't
-include the Main track's plug-ins yet.
+there, such as a compressor or limiter, work on the whole mix. Exports print
+them into the mix (see [Export](08-export.md)).
+
+### Commit Track
+
+**Commit Track** in a track's right-click menu prints the track through its
+plug-ins to a new audio track right under it, called "*name* Committed", as
+in Pro Tools. Use it to share a sound with bandmates who don't have the same
+plug-ins, or to save CPU.
+
+![Commit Track in the track menu](images/commit-track.png)
+
+- The new track takes over the volume, pan, sends, Audio To and volume and pan
+  automation. Reverb and delay tails ring out after the last clip.
+- The original stays, muted and with its plug-ins off, so you can go back.
+- **Cmd+Z** undoes the whole Commit in one step.
+- It needs Togeda Bridge connected. A track that other tracks play into
+  (through Audio To) can't be committed; commit those tracks first.
 
 ### Pictures and meters
 

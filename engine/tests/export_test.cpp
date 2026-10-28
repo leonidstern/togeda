@@ -128,6 +128,50 @@ int main() {
     }
 
     {
+        // Printed plug-ins: a printed track plays its print instead of its
+        // clips, in the mix and its stems; Main's print replaces the mix
+        // before the Main fader, in the mix only.
+        std::vector<float> p1(2 * 5500), pm(2 * 5500);
+        for (std::size_t i = 0; i < 5500; ++i) {
+            p1[i] = 0.1f;            // left
+            p1[5500 + i] = -0.2f;    // right
+            pm[i] = pm[5500 + i] = 0.3f;
+        }
+        daw::Prints pr;
+        pr.at = 0;
+        pr.frames = 5500;
+        pr.tracks = {nullptr, p1.data()};
+        auto pass = [&](int track, daw::StemMode mode, const daw::Prints& p) {
+            daw::Exporter e(daw::exportView(s, track, mode, 0.5f), 2, 5500, 0, track < 0);
+            std::vector<float> l, r;
+            float bl[1000], br[1000];
+            while (int n = e.render(bl, br, 1000, &p)) { l.insert(l.end(), bl, bl + n); r.insert(r.end(), br, br + n); }
+            return std::make_pair(l, r);
+        };
+        const auto st = pass(1, daw::StemMode::ForMixing, pr);
+        check(near(st.first[4000], 0.1) && near(st.second[4000], -0.2), "a printed track's stem is its print");
+        const auto mx = pass(-1, daw::StemMode::AsHeard, pr);
+        // Track 1 at -0.5 pan (left full, right half), master 0.5; track 0 as before.
+        check(near(mx.first[100], 0.5 * 0.1) && near(mx.second[100], 0.5 * 0.5 * -0.2), "the mix plays the print");
+        check(near(mx.first[1050], 0.5 * 0.1) && near(mx.second[1050], 0.5 * (0.5 * -0.2 + 0.5 * mono[50])),
+              "unprinted tracks still play their clips");
+        pr.master = pm.data();
+        const auto mm = pass(-1, daw::StemMode::AsHeard, pr);
+        check(near(mm.first[2000], 0.5 * 0.3) && near(mm.second[2000], 0.5 * 0.3), "Main's print replaces the mix before the fader");
+        const auto hs = pass(1, daw::StemMode::AsHeard, pr);
+        check(near(hs.first[100], 0.5 * 0.1), "stems leave Main's plug-ins out");
+
+        // What a chain gets: a track's own clips, and the mix before the fader with prints in it.
+        daw::Snapshot v = daw::exportView(s, -1, daw::StemMode::AsHeard, 1.0f);
+        daw::RouteBuffers rb;
+        std::vector<float> il(300), ir(300);
+        daw::printInput(v, 0, 1000, il.data(), ir.data(), 300, &pr, rb);
+        check(near(il[50], mono[50]) && near(ir[50], mono[50]), "printInput: a track's clips, before its fader");
+        daw::printInput(v, -1, 1000, il.data(), ir.data(), 300, &pr, rb);
+        check(near(il[50], 0.1) && near(ir[50], 0.5 * -0.2 + 0.5 * mono[50]), "printInput -1: the mix with the prints, before Main");
+    }
+
+    {
         // Returns (ENG-24): in the mix, as their own stems, and the as-heard
         // stems of tracks and returns sum to the mix.
         daw::Snapshot r = s;

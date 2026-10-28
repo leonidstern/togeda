@@ -95,6 +95,8 @@ std::atomic<int> gSigNum{4}, gSigDen{4};
 // editing are untouched (ENG-86). Sources are shared read-only.
 daw::Snapshot* gExportSrc = nullptr;
 std::unique_ptr<daw::Exporter> gExporter;
+daw::Prints gPrints;                         // daw_export_print
+std::unique_ptr<daw::Snapshot> gPrintView;   // the mix's view, for daw_export_input
 std::unique_ptr<daw::LoudnessMeter> gMeter;
 std::vector<float> gExportL, gExportR;
 daw::EncodeStats gExportStats;
@@ -507,6 +509,7 @@ EMSCRIPTEN_KEEPALIVE void daw_project_commit_export() {
     gBuilding->sources.assign(gSources, gSources + gSourceCount);
     delete gExportSrc;
     gExportSrc = gBuilding;
+    gPrintView.reset();
     gBuilding = nullptr;
 }
 // The frames the next passes render: [start, end), or the whole song from 0
@@ -531,8 +534,8 @@ EMSCRIPTEN_KEEPALIVE int daw_export_begin(int track, int mode, float masterGain,
     if (!gExportSrc) return 0;
     const auto m = mode ? daw::StemMode::AsHeard : daw::StemMode::ForMixing;
     gExporter = exportRanged()
-        ? std::make_unique<daw::Exporter>(daw::exportView(*gExportSrc, track, m, masterGain), channels, gExportEnd, gExportStart)
-        : std::make_unique<daw::Exporter>(daw::exportView(*gExportSrc, track, m, masterGain), channels, daw::exportLength(*gExportSrc));
+        ? std::make_unique<daw::Exporter>(daw::exportView(*gExportSrc, track, m, masterGain), channels, gExportEnd, gExportStart, track < 0)
+        : std::make_unique<daw::Exporter>(daw::exportView(*gExportSrc, track, m, masterGain), channels, daw::exportLength(*gExportSrc), 0, track < 0);
     gMeter = measure && gExporter->channels() == 2 ? std::make_unique<daw::LoudnessMeter>(rate) : nullptr;
     gExportStats = {};
     return gExporter->channels();
@@ -543,7 +546,7 @@ EMSCRIPTEN_KEEPALIVE int daw_export_render(int frames, int format, float gain, u
     if (!gExporter || frames <= 0) return 0;
     gExportL.resize(std::size_t(frames));
     gExportR.resize(std::size_t(frames));
-    const int n = gExporter->render(gExportL.data(), gExportR.data(), frames);
+    const int n = gExporter->render(gExportL.data(), gExportR.data(), frames, gPrints.frames ? &gPrints : nullptr);
     const int ch = gExporter->channels();
     if (gain != 1.0f)
         for (int i = 0; i < n; ++i) gExportL[std::size_t(i)] *= gain, gExportR[std::size_t(i)] *= gain;
@@ -562,7 +565,38 @@ EMSCRIPTEN_KEEPALIVE void daw_export_loudness(double* out) {
     out[2] = gMeter->range();
     out[3] = gMeter->samplePeakDb();
 }
+// Printed plug-ins (daw::Prints, web/src/arrange/prints.ts). The shell owns
+// the buffers: each planar (left, then right), refilled before every render
+// or input call with the window that call covers. track -1 is Main.
+EMSCRIPTEN_KEEPALIVE void daw_export_print(int track, const float* data) {
+    if (track < 0) { gPrints.master = data; return; }
+    if (track >= daw::kMaxTracks) return;
+    if (gPrints.tracks.size() <= std::size_t(track)) gPrints.tracks.resize(std::size_t(track) + 1, nullptr);
+    gPrints.tracks[std::size_t(track)] = data;
+}
+EMSCRIPTEN_KEEPALIVE void daw_export_print_window(double at, int frames) {
+    gPrints.at = int64_t(at);
+    gPrints.frames = frames;
+}
+// The order prints are made in: every track before the tracks it plays or
+// sends into. Writes track indices to out (kMaxTracks ints), returns the count.
+EMSCRIPTEN_KEEPALIVE int daw_export_order(int* out) {
+    if (!gExportSrc) return 0;
+    if (!gPrintView) gPrintView = std::make_unique<daw::Snapshot>(daw::exportView(*gExportSrc, -1, daw::StemMode::AsHeard, 1.0f));
+    std::copy(gPrintView->order.begin(), gPrintView->order.end(), out);
+    return int(gPrintView->order.size());
+}
+// What a chain gets, for `frames` (<= the print window) from `pos`, planar
+// into out (left, then right, `frames` each): track -1 is Main's input.
+EMSCRIPTEN_KEEPALIVE void daw_export_input(int track, double pos, int frames, float* out) {
+    if (!gExportSrc || frames <= 0) return;
+    if (!gPrintView) gPrintView = std::make_unique<daw::Snapshot>(daw::exportView(*gExportSrc, -1, daw::StemMode::AsHeard, 1.0f));
+    static daw::RouteBuffers rb;
+    daw::printInput(*gPrintView, track, int64_t(pos), out, out + frames, frames, gPrints.frames ? &gPrints : nullptr, rb);
+}
 EMSCRIPTEN_KEEPALIVE void daw_export_end() {
+    gPrints = {};
+    gPrintView.reset();
     gExportStart = gExportEnd = 0;
     gExporter.reset();
     gMeter.reset();
