@@ -124,7 +124,7 @@ export function ShareDialog({ project, isOpen, onOpenChange, onChange, initial, 
   }, [isOpen, project]);
 
   return (
-    <Sheet isOpen={isOpen} onOpenChange={onOpenChange} label="Share" className={review ? "w-[min(560px,calc(100vw-32px))]" : "w-[min(480px,calc(100vw-32px))]"}>
+    <Sheet isOpen={isOpen} onOpenChange={onOpenChange} label="Share" className="w-[min(480px,calc(100vw-32px))]">
       {!info && (
         <div className={sheetBody}>
           <h2 className={sheetH2}>Share</h2>
@@ -238,7 +238,7 @@ function PeopleTab({ project, info, reload }: { project: string; info: ProjectIn
       {link && (
         <div>
           <h3 className={sheetH3}>Project link</h3>
-          <Select className="w-full" name="link" data-name="link" label="Project link" value={link.mode} isDisabled={!owner}
+          <Select className="w-fit max-w-full" name="link" data-name="link" label="Project link" value={link.mode} isDisabled={!owner}
             onChange={(v) => void act("link", () => api(`/v1/projects/${project}/link`, { method: "PUT", body: { mode: v }, project }), "")}
             options={(Object.keys(LINK_NAME) as (keyof typeof LINK_NAME)[]).map((m) => ({ id: m, label: LINK_NAME[m] }))} />
           {link.mode === "edit" && <p className="m-0 mt-1.5 text-[12px] text-red" data-link-warning>Anyone who gets this link can change the project.</p>}
