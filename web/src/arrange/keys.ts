@@ -22,7 +22,7 @@ export type Command = {
 
 const CODES: Record<string, string[]> = {
   Delete: ["Delete", "Backspace"], Return: ["Enter"], Space: ["Space"],
-  ",": ["Comma"], ".": ["Period"], "/": ["Slash"], "=": ["Equal"], "-": ["Minus"], "[": ["BracketLeft"], "]": ["BracketRight"],
+  ",": ["Comma"], ".": ["Period"], "/": ["Slash"], "'": ["Quote"], "=": ["Equal"], "-": ["Minus"], "[": ["BracketLeft"], "]": ["BracketRight"],
   NumEnter: ["NumpadEnter"], NumAdd: ["NumpadAdd"], NumSub: ["NumpadSubtract"],
 };
 

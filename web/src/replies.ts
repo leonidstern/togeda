@@ -32,6 +32,9 @@ export const projectsReply = z.object({
   })),
 });
 
+/** What I've read in the comments doc: thread id (or "*") to a time in ms. */
+export const commentReadsReply = z.object({ reads: z.record(z.string(), z.number()) });
+
 export const createdReply = z.object({ id: z.string() });
 export const inviteReply = z.object({ status: z.string() });
 export const appCodeReply = z.object({ code: z.string() });

@@ -42,7 +42,7 @@ import { createPluginPanel } from "./bridge/panel";
 import { catalog } from "./bridge/catalog";
 import { App } from "./ui/App";
 import { ALT, isMac, keyLabel, matches, RIGHT_CLICK, type Command } from "./keys";
-import { accountKeySet, type KeySet, localKeySet, saveKeySet } from "./keySet";
+import { accountKeySet, commentKey, type KeySet, localKeySet, saveKeySet } from "./keySet";
 import type { Ctx, LocalState, MenuEntry, Presence } from "./ui/ctx";
 import { fmtBars, meterPct } from "./values";
 import { info } from "./info";
@@ -54,6 +54,7 @@ import { Session } from "./session";
 import { savedMixerHeight, sessionActions, sessionKey, showPeaks, showLaunches } from "./sessionActions";
 import { Launcher } from "./launcher";
 import { PictureTrack } from "./video";
+import { spoken } from "./voice";
 import { createPictureEdit } from "./pictureEdit";
 import { MidiControl } from "./midi/control";
 
@@ -2079,6 +2080,25 @@ function selectTrackBy(dir: number) {
   st.selectedTrack = order[Math.max(0, Math.min(order.length - 1, i < 0 ? 0 : i + dir))];
   reveal(st.selectedTrack, null);
 }
+/**
+ * Logic's ← / →: the clip before or after the selected one in its row, or,
+ * with none selected, the next or previous one from the playhead on the
+ * selected track.
+ */
+function selectClipBy(dir: number) {
+  scene = buildScene();
+  const cur = scene.clips.find((c) => c.key === st.selection[0]);
+  const row = cur ? cur.row : rows.findIndex((r) => r.kind === "track" && r.trackId === st.selectedTrack);
+  if (row < 0) return;
+  const list = scene.clips.filter((c) => c.editable && c.row === row).sort((a, b) => a.s - b.s);
+  const ph = playheadTick();
+  const i = cur ? list.findIndex((c) => c.key === cur.key) : -1;
+  const to = i >= 0 ? list[i + dir] : dir > 0 ? list.find((c) => c.e > ph) : [...list].reverse().find((c) => c.s < ph);
+  if (!to) return;
+  st.selectedTrack = rows[row].trackId;
+  select([to.key]);
+  reveal(rows[row].trackId, to.s);
+}
 /** Splits and keeps both halves selected, as in Live (C6). */
 function splitKeep(ids: string[], tick: number) {
   const right = model.split(ids, tick);
@@ -2237,6 +2257,9 @@ commands.push(
   { id: "hit-extend-back", label: "Select to Previous Hit", group: "Edit", keys: isMac ? ["Shift+Alt+Tab", "Shift+Alt+ArrowLeft"] : ["Shift+Alt+ArrowLeft"], run: () => toTransient(-1, true), viewer: true },
   { id: "nudge-left", label: "Move Left by Grid", group: "Edit", keys: ["ArrowLeft", "NumSub"], run: () => nudge(-1), viewer: true },
   { id: "nudge-right", label: "Move Right by Grid", group: "Edit", keys: ["ArrowRight", "NumAdd"], run: () => nudge(1), viewer: true },
+  // Logic's ← / → (Leo 2026-10-28): keys only in the Logic set.
+  { id: "clip-prev", label: "Select Previous Clip", group: "Edit", keys: [], run: () => selectClipBy(-1), viewer: true },
+  { id: "clip-next", label: "Select Next Clip", group: "Edit", keys: [], run: () => selectClipBy(1), viewer: true },
   { id: "nudge-frame-left", label: "Move Left One Frame", group: "Edit", keys: ["Shift+,"], run: () => picEdit.nudgeFrame(-1), enabled: () => !!model.video(), viewer: true },
   { id: "nudge-frame-right", label: "Move Right One Frame", group: "Edit", keys: ["Shift+."], run: () => picEdit.nudgeFrame(1), enabled: () => !!model.video(), viewer: true },
   { id: "spot", label: "Spot Clip to Timecode…", group: "Edit", keys: ["Alt+P"], run: () => picEdit.openSpot(), enabled: () => !!model.video() },
@@ -2265,7 +2288,7 @@ commands.push(
   { id: "zoom-out", label: "Zoom Out", group: "View", keys: ["Mod+[", "-", "Mod+-"], run: () => zoomAt(size.w / 2, 1 / 1.5), viewer: true },
   { id: "zoom-sel", label: "Zoom to Selection", group: "View", keys: isMac ? ["Ctl+Mod+]", "Z"] : ["Z"], run: zoomToSelection, viewer: true },
   { id: "zoom-back", label: "Zoom Back", group: "View", keys: ["X"], run: zoomOut, viewer: true },
-  ...(isMac ? [{ id: "zoom-toggle", label: "Zoom Toggle", group: "View", keys: ["Ctl+E"], run: zoomToggle, viewer: true } as Command] : []),
+  { id: "zoom-toggle", label: "Zoom Toggle", group: "View", keys: isMac ? ["Ctl+E"] : [], run: zoomToggle, viewer: true },
   { id: "fit", label: "Fit Song in Window", group: "View", keys: isMac ? ["Ctl+Mod+[", "W"] : ["W"], run: fitSong, viewer: true },
   { id: "fit-tracks", label: "Fit Tracks in Window", group: "View", keys: ["H"], run: fitTracks, viewer: true },
   { id: "picture-window", label: "Show or Hide Picture Window", group: "View", keys: ["Mod+9", "Alt+V"], run: () => picEdit.toggleWindow(), enabled: () => !!model.video(), viewer: true },
@@ -2301,11 +2324,59 @@ const LIVE_KEYS: Record<string, string[]> = {
   "fit": ["W"],
   "export": ["Mod+Shift+E"],
 };
+// The Logic key set (Leo 2026-10-28, checked against Apple's Logic Pro key
+// command tables). Logic's Cmd+T (Split) is the browser's new tab and Cmd+R
+// (Repeat) its reload, so Split and Duplicate keep their keys. C is Cycle, so
+// Add Comment is Shift+C in this set (commentKey in keySet.ts).
+const LOGIC_KEYS: Record<string, string[]> = {
+  "play": ["Space", "NumEnter", "Num0"],
+  "back": [","],
+  "forward": ["."],
+  "go-section": ["1", "2", "3", "4", "5", "6", "7", "8", "9", "Num1", "Num2", "Num3", "Num4", "Num5", "Num6", "Num7", "Num8", "Num9"],
+  "add-section": ["Alt+'"],
+  "loop": ["C", "U", "Mod+U"],
+  "fold": ["Alt+F"],
+  "crossfade": isMac ? ["Ctl+Alt+X", "Mod+Alt+F"] : ["Mod+Alt+X", "Mod+Alt+F"],
+  "fade-in": [],
+  "fade-out": [],
+  "insert-time": isMac ? ["Ctl+Mod+I", "Mod+I"] : ["Mod+I"],
+  "delete-time": isMac ? ["Ctl+Mod+X", "Mod+Shift+Delete"] : ["Mod+Shift+Delete"],
+  "delete": ["Delete"],
+  "nudge-left": ["Alt+ArrowLeft"],
+  "nudge-right": ["Alt+ArrowRight"],
+  "clip-prev": ["ArrowLeft"],
+  "clip-next": ["ArrowRight"],
+  "hit-next": isMac ? ["Ctl+."] : ["Mod+."],
+  "hit-prev": isMac ? ["Ctl+,"] : ["Mod+,"],
+  "hit-extend": ["Shift+Alt+ArrowRight"],
+  "hit-extend-back": ["Shift+Alt+ArrowLeft"],
+  "solo": ["S"],
+  "mute": ["M"],
+  "new-track": ["Mod+Alt+A"],
+  "taller": ["Mod+ArrowDown", "Alt+="],
+  "shorter": ["Mod+ArrowUp", "Alt+-"],
+  "view": ["Alt+V", "X"],
+  "detail-view": ["E", "Alt+D"],
+  "picture-window": ["Mod+9"],
+  "zoom-in": ["Mod+ArrowRight", "="],
+  "zoom-out": ["Mod+ArrowLeft", "-"],
+  "zoom-sel": [],
+  "zoom-back": [],
+  "zoom-toggle": ["Z"],
+  "export": ["Mod+B"],
+  "shortcuts": ["Mod+/", "Alt+K"],
+};
+const SET_KEYS: Record<KeySet, Record<string, string[]>> = { pt: {}, live: LIVE_KEYS, logic: LOGIC_KEYS };
+const SET_TEXT: Record<KeySet, Record<string, string>> = { pt: {}, live: {}, logic: { "go-section": "1 to 9 or Keypad 1 to 9" } };
 const PT_KEYS = new Map(commands.map((c) => [c.id, c.keys]));
+const PT_TEXT = new Map(commands.map((c) => [c.id, c.keyText]));
 /** Points every command at the set's keys: the keyboard, sheet and menus all read c.keys. */
 function setKeySet(set: KeySet, bump = true) {
   keySet = set;
-  for (const c of commands) c.keys = (set === "live" && LIVE_KEYS[c.id]) || PT_KEYS.get(c.id) || [];
+  for (const c of commands) {
+    c.keys = SET_KEYS[set][c.id] ?? PT_KEYS.get(c.id) ?? [];
+    c.keyText = SET_TEXT[set][c.id] ?? PT_TEXT.get(c.id);
+  }
   if (bump) ui.bump();
 }
 setKeySet(keySet, false); // before the first paint, which ui.bump() can't start yet
@@ -2378,7 +2449,7 @@ addEventListener("blur", () => { space = null; setCursor(); });
 
 // What only means something on the timeline; the Session View has its own keys (sessionKey).
 const ARRANGE_ONLY = new Set(["cut", "copy", "paste", "duplicate", "split", "heal", "crossfade", "fade-in", "fade-out", "remove-crossfade", "gain-up", "gain-down", "delete-time", "insert-time", "delete", "select-all", "deselect",
-  "nudge-left", "nudge-right", "nudge-frame-left", "nudge-frame-right", "spot", "hit-next", "hit-prev", "hit-extend", "hit-extend-back", "track-up", "track-down", "taller", "shorter", "fold",
+  "nudge-left", "nudge-right", "clip-prev", "clip-next", "nudge-frame-left", "nudge-frame-right", "spot", "hit-next", "hit-prev", "hit-extend", "hit-extend-back", "track-up", "track-down", "taller", "shorter", "fold",
   "zoom-in", "zoom-out", "zoom-sel", "zoom-back", "zoom-toggle", "fit", "fit-tracks", "grid-narrow", "grid-wide", "snap"]);
 const FOCUSABLE = "button, a, input, [tabindex], [role=button], [role=slider]";
 addEventListener("keydown", (ev) => {
@@ -2869,7 +2940,12 @@ function exportDialog() {
   const selectedTracks = [...new Set([...(st.selectedTrack ? [st.selectedTrack] : []), ...sel.map((c) => c.span.t)])];
   exporting = { model, media, engine, bridge, user: sync.user, project: (model.meta.get("name") as string) || projectName(), projectId: project,
     loop: st.loop.e > st.loop.s ? [st.loop.s, st.loop.e] : null, selection, selectedTracks,
-    addToProject: canEdit() ? (file) => importOnly([file]) : undefined };
+    addToProject: canEdit() ? (file) => importOnly([file]) : undefined,
+    // Open comments go into Session info.txt.
+    comments: (collab?.threads() ?? []).filter((t) => !t.resolved).map((t) => ({
+      tick: collab!.tickOf(t.anchor), author: collab!.nameOf(t.author),
+      text: `${t.anchor.k === "song" ? "(whole song) " : collab!.endOf(t.anchor) !== null ? `(to ${fmtPos(collab!.endOf(t.anchor)!)}) ` : ""}${spoken(t.body, t.voice)}`,
+    })) };
   ui.bump();
 }
 
@@ -3174,6 +3250,7 @@ addEventListener("beforeunload", (e) => { if (sync.unacked() > 0) e.preventDefau
     o, () => {}, new AbortController().signal),
   scene: () => scene,
   rows: () => rows,
+  collab: () => collab,
   status: () => ({ text: sync.statusText(), unacked: sync.unacked(), joined: sync.joined(), engine: engine.ready, quanta: engine.quanta() }),
   play, stop, locate,
   /** Tests: runs a command by id, as its menu item would (a command without a key). */
@@ -3185,6 +3262,10 @@ addEventListener("beforeunload", (e) => { if (sync.unacked() > 0) e.preventDefau
 
 collab = await mountCollab({
   project, relayUrl, sync, model, version, canvasEl, fmtPos, toast,
+  commentKey: () => commentKey(keySet),
+  media: pipe,
+  // A voice note plays on its own; the song stops where it is.
+  pauseSong: () => { if (engine.playing()) togglePlay(); },
   changed: () => ui.bump(),
   rows: () => rows,
   hit: (x, y) => {
@@ -3194,6 +3275,15 @@ collab = await mountCollab({
     return { tick: hh.tick, trackId: row && row.kind !== "master" && row.kind !== "picture" ? row.trackId : null, clipId: hh.clip?.editable ? hh.clip.clipId : null };
   },
   reveal: (tick) => { st.scrollTick = Math.max(0, tick - (size.w * 0.25) / st.pxPerTick); locate(tick); },
+  here: () => {
+    const sel = st.range ? [] : model.clips().filter((c) => st.selection.includes(c.id));
+    return {
+      playhead: playheadTick(),
+      range: st.range ? { s: st.range.s, e: st.range.e, track: st.range.tracks.length === 1 ? st.range.tracks[0] : null } : null,
+      clip: sel.length === 1 ? { id: sel[0].id, name: sel[0].name, len: Math.round(model.lengthTicks(sel[0])) } : null,
+      track: st.selectedTrack,
+    };
+  },
 });
 invalidate();
 sync.connect();

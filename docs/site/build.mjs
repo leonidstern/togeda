@@ -108,6 +108,9 @@ const updated = (() => {
   return d.toLocaleDateString("en-US", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
 })();
 
+// Browsers keep style.css for hours, so its URL carries a hash too: a new look must not meet an old stylesheet.
+const cssVersion = createHash("sha1").update(readFileSync(join(here, "style.css"))).digest("hex").slice(0, 8);
+
 // One page of the site, laid out like daryl.cv (Leo 2026-10-28): the name and date, a plain page
 // list on the left, one column of text. On phones the list moves under the page and Contents jumps
 // to it. Every page sits under <base href="/docs/">, so the stylesheet and pictures resolve from /docs/.
@@ -120,7 +123,7 @@ const shell = (title, cur, body) => `<!doctype html>
 <base href="/docs/">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500&display=swap">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=${cssVersion}">
 </head>
 <body>
 <div class="wrap">

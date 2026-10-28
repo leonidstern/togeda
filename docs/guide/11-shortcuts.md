@@ -10,29 +10,51 @@ between the timeline and the mixer, **Cmd+]** and **Cmd+[** to zoom, and the
 keypad as Pro Tools' Transport keypad. Where Pro Tools has no key, or the
 browser keeps it (Cmd+H, Cmd+T, Cmd+Shift+N), Togeda uses **Live**'s.
 
-## Pro Tools or Live keys
+## Pro Tools, Live or Logic keys
 
-Coming from Live? Open the shortcut list (**Cmd+/**) and pick **Live** next to
-**Keys**. Togeda remembers the choice in your account, so it follows you to
-any browser. The tables below are the Pro Tools keys; with Live keys these
-change and everything else stays the same:
+Coming from Live or Logic? Open the shortcut list (**Cmd+/**) and pick
+**Live** or **Logic** next to **Keys**. Togeda remembers the choice in your
+account, so it follows you to any browser. The tables further down are the
+Pro Tools keys; with Live or Logic keys these change and everything else
+stays the same:
 
-| Action | Pro Tools keys | Live keys |
-|---|---|---|
-| Arrangement or Session View | Cmd+= | Tab |
-| Clip View or Track View | Option+Shift+D | Shift+Tab |
-| Go to Next or Previous Hit | Tab / Option+Tab, or Option+→ / Option+← | Option+→ / Option+← |
-| Select to Next or Previous Hit | Shift+Tab / Shift+Option+Tab, or Shift+Option+→ / Shift+Option+← | Shift+Option+→ / Shift+Option+← |
-| Loop Selection / Loop On or Off | Cmd+Shift+L, L or Keypad 4 | Cmd+L, L or Keypad 4 |
-| Crossfade | Cmd+F, F or Cmd+Option+F | Cmd+Option+F, Cmd+F or F |
-| Insert Silence | Cmd+Shift+E or Cmd+I | Cmd+I |
-| Solo Selected Track | Shift+S or S | S or Shift+S |
-| Mute Selected Track | Shift+M, M or 0 | 0, M or Shift+M |
-| Zoom In / Out | Cmd+] / Cmd+[, or = / - | Cmd+= / Cmd+-, or = / - |
-| Zoom to Selection | Control+Cmd+] or Z | Z |
-| Zoom Toggle (Mac) | Control+E | none |
-| Fit Song in Window | Control+Cmd+[ or W | W |
-| Export… | Cmd+Option+B | Cmd+Shift+E (Live's Cmd+Shift+R reloads the page in a browser) |
+| Action | Pro Tools keys | Live keys | Logic keys |
+|---|---|---|---|
+| Arrangement or Session View | Cmd+= | Tab | Option+V or X |
+| Clip View or Track View | Option+Shift+D | Shift+Tab | Option+Shift+D |
+| Show or Hide Detail View | Option+D | Option+D | E or Option+D |
+| Play / Stop | Space or Keypad 0 | Space or Keypad 0 | Space, Keypad Enter or Keypad 0 |
+| Back / Forward One Bar | , / . or Keypad 1 / 2 | , / . or Keypad 1 / 2 | , / . |
+| Go to Section 1 to 9 | 1 to 9 | 1 to 9 | 1 to 9 or Keypad 1 to 9 |
+| Add Section at Playhead | Keypad Enter | Keypad Enter | Option+' |
+| Loop Selection / Loop On or Off | Cmd+Shift+L, L or Keypad 4 | Cmd+L, L or Keypad 4 | C, U or Cmd+U |
+| Show or Hide Takes | U | U | Option+F |
+| Add Comment | C | C | Shift+C |
+| Go to Next or Previous Hit | Tab / Option+Tab, or Option+→ / Option+← | Option+→ / Option+← | Control+. / Control+, (Windows: Ctrl+. / Ctrl+,) |
+| Select to Next or Previous Hit | Shift+Tab / Shift+Option+Tab, or Shift+Option+→ / Shift+Option+← | Shift+Option+→ / Shift+Option+← | Shift+Option+→ / Shift+Option+← |
+| Move Left or Right by Grid | ← → or Keypad − + | ← → or Keypad − + | Option+← / Option+→ |
+| Select Previous or Next Clip | none | none | ← / → |
+| Crossfade | Cmd+F, F or Cmd+Option+F | Cmd+Option+F, Cmd+F or F | Control+Option+X or Cmd+Option+F (Windows: Ctrl+Alt+X) |
+| Fade In / Fade Out to the playhead | D / G | D / G | none |
+| Insert Silence | Cmd+Shift+E or Cmd+I | Cmd+I | Control+Cmd+I or Cmd+I |
+| Delete Time | Cmd+Shift+Delete | Cmd+Shift+Delete | Control+Cmd+X or Cmd+Shift+Delete |
+| Delete | Delete or Cmd+B | Delete or Cmd+B | Delete |
+| Solo Selected Track | Shift+S or S | S or Shift+S | S |
+| Mute Selected Track | Shift+M, M or 0 | 0, M or Shift+M | M |
+| New Audio Track | Cmd+Option+T | Cmd+Option+T | Cmd+Option+A |
+| Taller / Shorter Tracks | Option+= / Option+- | Option+= / Option+- | Cmd+↓ / Cmd+↑, or Option+= / Option+- |
+| Zoom In / Out | Cmd+] / Cmd+[, or = / - | Cmd+= / Cmd+-, or = / - | Cmd+→ / Cmd+←, or = / - |
+| Zoom to Selection | Control+Cmd+] or Z | Z | Z, and Z again zooms back |
+| Zoom Back | X | X | Z |
+| Zoom Toggle (Mac) | Control+E | none | Z |
+| Fit Song in Window | Control+Cmd+[ or W | W | W |
+| Show or Hide Picture Window | Cmd+9 or Option+V | Cmd+9 or Option+V | Cmd+9 |
+| Export… | Cmd+Option+B | Cmd+Shift+E | Cmd+B |
+| Keyboard Shortcuts | Cmd+/ | Cmd+/ | Cmd+/ or Option+K |
+
+Two keys from other DAWs can't work in a browser: Cmd+T (Split in Logic) opens
+a new tab, and Cmd+R (Repeat in Logic) and Cmd+Shift+R (Export in Live) reload
+the page. Togeda keeps Cmd+E for Split and Cmd+D for Duplicate in every set.
 
 ## Transport
 
@@ -108,7 +130,7 @@ change and everything else stays the same:
 | Narrow Grid / Widen Grid | Option+1 / Option+2 |
 | Snap On or Off | Option+4 |
 | Export… | Cmd+Option+B |
-| Add Comment | C |
+| Add Comment (click a spot, or drag for a range) | C |
 | Version History | Option+H |
 | Show or Hide Info Bar Help | ? |
 | Keyboard Shortcuts | Cmd+/ |

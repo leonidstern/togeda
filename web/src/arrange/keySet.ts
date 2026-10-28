@@ -1,12 +1,15 @@
-// Which key set the keyboard follows: Pro Tools (the default) or Live.
+// Which key set the keyboard follows: Pro Tools (the default), Live or Logic.
 // Saved to the account (user_metadata.togedaKeys) so it follows the user to
 // another browser, and in this browser for the first paint and when signed out.
 
 import { devUser, supabase } from "../account";
 
-export type KeySet = "pt" | "live";
+export type KeySet = "pt" | "live" | "logic";
 const STORE = "togeda.keys";
-const valid = (v: unknown): v is KeySet => v === "pt" || v === "live";
+const valid = (v: unknown): v is KeySet => v === "pt" || v === "live" || v === "logic";
+
+/** Add Comment: C, or Shift+C in the Logic set, where C is Cycle (Leo 2026-10-28). */
+export const commentKey = (set: KeySet) => (set === "logic" ? "Shift+C" : "C");
 
 /** This browser's last choice, known before the account answers. */
 export function localKeySet(): KeySet {

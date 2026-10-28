@@ -74,14 +74,3 @@ See [Working to picture](04-picture.md).
 
 Shortcuts are written for Mac. On Windows, read **Ctrl** for **Cmd** and
 **Alt** for **Option**.
-
-## What you need
-
-- A computer with Chrome or Edge (best), Safari or Firefox. Phones and
-  tablets are not supported yet.
-- An audio interface set to 48 kHz: Togeda plays and exports at 48 kHz.
-- For your own plug-ins and MIDI controllers: [Togeda
-  Bridge](03-togeda-bridge.md) on the same computer.
-
-Not in Togeda yet: recording (it is built but hidden for now), MIDI tracks
-and instruments, review links and video export.

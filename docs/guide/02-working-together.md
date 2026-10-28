@@ -40,12 +40,78 @@ Togeda Bridge; see [Togeda Bridge](03-togeda-bridge.md#use-plug-ins).
 
 ## Comments
 
-Press **C** (or **+ Comment** in the Comments panel) and click on the
-timeline to pin a comment to that moment and track. People can reply and
-**Resolve** it. The panel filters by **Open**, **Resolved** and **Mine**.
-Anyone who can comment can use it without being able to edit.
+**New Comment…** at the foot of the Comments panel opens a small box there.
+Its pop-up says where the comment will go, and the spot shows on the
+timeline while you type:
+
+- **Selection** or **Clip**: the range or the clip you have selected. A
+  comment on a clip moves with the clip.
+- **Playhead**: the moment the playhead is at, on the selected track.
+- **Whole Song**: a note that isn't about one place.
+
+Type the comment and choose **Comment**.
+
+![New Comment box](images/new-comment.png)
+
+To put a comment straight on the timeline, press **C** (or choose **Pick a
+Spot on the Timeline…** in the pop-up). With
+[Logic keys](11-shortcuts.md#pro-tools-live-or-logic-keys) it's **Shift+C**,
+because C is Cycle there. Then **click** a moment, or **drag**
+across a range such as "bars 12 to 15". A range shows as a band on the
+ruler. While placing, **Comment on Whole Song** is there too.
+
+People can reply, give a comment a 👍, and **Resolve** it. Type **@** to
+name someone in the project: pick them from the list, and the comment shows
+**Mentions You** for them. Anyone who can comment can do all of this,
+without being able to edit.
 
 ![Comments](images/comments.png)
+
+### Voice notes
+
+Sometimes it's quicker to hum the line or say "more like this". **Record**
+in the New Comment box (and next to **Reply**) records a voice note of up to
+a minute. The song keeps playing, so you can talk or hum along; the
+browser's echo cancellation keeps the speakers out of the note as well as it
+can, and headphones keep it out entirely. The first time, the browser asks
+to use the microphone.
+
+**Stop** ends the note (a minute ends it on its own). Play it back, choose
+**Record Again**, or remove it with **✕**. A line of text is optional.
+
+![A voice note before it's sent](images/voice-take.png)
+
+In the comment, the note shows under the text with its length. Playing it
+stops the song, and the line fills in blue as it plays. Find, the exports
+and **Session info.txt** read a note as "(voice note 0:12)", or "Voice note,
+0:12" when it has no text, and the spreadsheet has a **Voice Note** column.
+
+![A voice note in a comment and a reply](images/voice-notes.png)
+
+Comments you haven't read show **New**, and the Comments button shows how
+many threads have something new. Opening a thread reads it; **Mark All
+Read** in the panel's **⋯** menu clears them all. Togeda remembers this for your account, on any
+computer. Togeda doesn't send emails about comments yet.
+
+**Find** at the top of the panel lists only the comments with those words
+(in the comment, its replies or the author's name) and marks the words.
+**✕** in the field or Esc clears it. The row
+under it chooses what the panel shows: **Open**, **New**, **Mine** (yours,
+and the ones that name you) or **Resolved**, from everyone or one person. **Copy Link** in an open thread copies a link that opens the
+project at that comment.
+
+### Export comments
+
+The panel's **⋯** menu exports the comments the panel shows:
+
+- **Markers for Pro Tools, Cubase or Logic (.mid)**: a MIDI file with one
+  marker per comment, at the song's tempo, starting at bar 1. Import it in
+  your DAW at the start of the song, and the markers land on its marker
+  track (in Pro Tools, as memory locations).
+- **Spreadsheet (.csv)**: every comment with its bars, time, track, author,
+  voice note length, replies and likes.
+
+Open comments are also listed in **Session info.txt** in every stems export.
 
 ## Version history
 

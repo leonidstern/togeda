@@ -6,6 +6,7 @@ import { Button, Keyboard } from "react-aria-components";
 import { useSignal } from "../../ui/store";
 import { cx, Push, Seg, segItem, segOn, Sheet, sheetH3 } from "../../ui/kit";
 import { isMac, keyLabel } from "../keys";
+import { commentKey } from "../keySet";
 import { useApp } from "./ctx";
 
 const mod = isMac ? "⌘" : "Ctrl+", alt = isMac ? "⌥" : "Alt+", shift = isMac ? "⇧" : "Shift+";
@@ -28,10 +29,10 @@ const GESTURES: [string, string][] = [
   ["Reset a knob, fader or box", `Double-click or ${alt}click it`],
   ["More actions", isMac ? "Right-click or Control-click" : "Right-click"],
 ];
-const OTHER: [string, string][] = [["Add Comment", "C"], ["Version History", `${alt}H`]];
 const SETS = [
   { id: "pt", name: "Pro Tools", note: `Tab goes to the next hit, ${mod}= switches Arrangement and Session.` },
   { id: "live", name: "Live", note: `Tab switches Arrangement and Session, ${shift}Tab Clip and Track View.` },
+  { id: "logic", name: "Logic", note: `C is Cycle, ${alt}V or X switches Arrangement and Session, ← → select clips.` },
 ] as const;
 
 export function Shortcuts() {
@@ -73,7 +74,7 @@ export function Shortcuts() {
             <h3 className={sheetH3}>{g}</h3>
             <div className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-1">
               {commands.filter((c) => c.group === g && c.keys.length).map((c) => row(c.label, c.keyText ?? c.keys.map(keyLabel)))}
-              {g === "View" && OTHER.map(([l, k]) => row(l, k))}
+              {g === "View" && [row("Add Comment", keyLabel(commentKey(keySet()))), row("Version History", `${alt}H`)]}
             </div>
           </section>
         ))}

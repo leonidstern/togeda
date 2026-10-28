@@ -1,8 +1,8 @@
 // Keyboard shortcuts (src/arrange/keys.ts and the command list in main.tsx):
 // no two commands share a key on the Mac or on Windows, the Mac's Control key
 // is its own key (Pro Tools' Control+E doesn't split), keypad keys are not
-// the main row's, and the labels read as each platform writes them. Both key
-// sets, Pro Tools and Live, are checked.
+// the main row's, and the labels read as each platform writes them. All key
+// sets, Pro Tools, Live and Logic, are checked.
 // Usage: node web/scripts/keys-test.mjs
 
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -56,10 +56,14 @@ function keysOf(line, isMac) {
   const body = m[4].replace(/isMac \? "([^"]*)" : "([^"]*)"/g, (_, a, b) => `"${isMac ? a : b}"`);
   return strings(body);
 }
-// The Live key set: LIVE_KEYS in main.tsx, "id": [..] per line, over the Pro Tools keys.
-const liveBlock = main.slice(main.indexOf("const LIVE_KEYS"), main.indexOf("const PT_KEYS"));
-const live = new Map([...liveBlock.matchAll(/^\s*"([\w-]+)": (\[(?:[^\]"]|"[^"]*")*\]),$/gm)].map((m) => [m[1], strings(m[2])]));
-ok("the Live set moves the view to Tab and has a dozen-odd changes", live.get("view")?.[0] === "Tab" && live.size > 10, String(live.size));
+// The other key sets: LIVE_KEYS and LOGIC_KEYS in main.tsx, "id": [..] or "id": isMac ? [..] : [..] per line, over the Pro Tools keys.
+const setMap = (name, isMac) => {
+  const from = main.indexOf(`const ${name}`);
+  const text = main.slice(from, main.indexOf("\n};", from));
+  return new Map(text.split("\n").map((l) => [l.match(/^\s*"([\w-]+)": /)?.[1], keysOf(l.replace(/^(\s*"[\w-]+"): /, "keys: "), isMac)]).filter(([id, k]) => id && k));
+};
+ok("the Live set moves the view to Tab", setMap("LIVE_KEYS", true).get("view")?.[0] === "Tab");
+ok("the Logic set puts the loop on C and Session View on Option+V", setMap("LOGIC_KEYS", true).get("loop")?.[0] === "C" && setMap("LOGIC_KEYS", false).get("view")?.[0] === "Alt+V");
 const norm = (k) => k.split("+").length > 1 ? [...k.split("+").slice(0, -1).sort(), k.split("+").pop()].join("+") : k;
 for (const isMac of [true, false]) {
   const os = isMac ? "Mac" : "Windows";
@@ -72,8 +76,12 @@ for (const isMac of [true, false]) {
     if (keys) pt.set(id, keys);
     else if (line.includes("keys:")) ok(`${os}: the keys of ${id} can be read`, false, line.trim());
   }
-  for (const id of live.keys()) if (!pt.has(id) && id !== "zoom-toggle") ok(`Live set: ${id} is a command`, false);
-  const sets = [["Pro Tools", pt], ["Live", new Map([...pt].map(([id, k]) => [id, live.get(id) ?? k]))]];
+  const sets = [["Pro Tools", pt]];
+  for (const [set, name] of [["Live", "LIVE_KEYS"], ["Logic", "LOGIC_KEYS"]]) {
+    const over = setMap(name, isMac);
+    for (const id of over.keys()) if (!pt.has(id)) ok(`${set} set: ${id} is a command`, false);
+    sets.push([set, new Map([...pt].map(([id, k]) => [id, over.get(id) ?? k]))]);
+  }
   for (const [set, keysById] of sets) {
     const owner = new Map();
     let n = 0;
@@ -83,6 +91,10 @@ for (const isMac of [true, false]) {
         if (owner.has(norm(k))) ok(`${os} ${set}: ${k} belongs to one command`, false, `${owner.get(norm(k))} and ${id}`);
         owner.set(norm(k), id);
       }
+    }
+    // Add Comment (collab.ts) and Version History are keys too: C, or Shift+C in the Logic set.
+    for (const [k, id] of [[set === "Logic" ? "Shift+C" : "C", "add-comment"], ["Alt+H", "history"]]) {
+      if (owner.has(norm(k))) ok(`${os} ${set}: ${k} belongs to one command`, false, `${owner.get(norm(k))} and ${id}`);
     }
     ok(`${os} ${set}: ${n} keys, no clashes`, n > 60);
     // Keys a web page never gets, or that Windows itself takes.
