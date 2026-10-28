@@ -47,6 +47,7 @@ import { catalog } from "./bridge/catalog";
 import { App } from "./ui/App";
 import { ALT, isMac, keyLabel, matches, RIGHT_CLICK, type Command } from "./keys";
 import { accountKeySet, commentKey, type KeySet, localKeySet, saveKeySet } from "./keySet";
+import { loadAccountCollections } from "./collections";
 import type { Ctx, LocalState, MenuEntry, Presence } from "./ui/ctx";
 import { fmtBars, meterPct } from "./values";
 import { info } from "./info";
@@ -2802,6 +2803,7 @@ function setKeySet(set: KeySet, bump = true) {
 }
 setKeySet(keySet, false); // before the first paint, which ui.bump() can't start yet
 void accountKeySet().then((set) => { if (set && set !== keySet) { setKeySet(set); saveKeySet(set); } }).catch(() => {});
+void loadAccountCollections().catch(() => {});
 
 // ---------- Keyboard ----------
 
@@ -2816,7 +2818,9 @@ const keysTaken = (t: HTMLElement, ev: KeyboardEvent) => {
   // The browser list keeps only the keys it moves and adds with: Space plays and Cmd+Z, Delete and the rest still work.
   if (t.closest("#browser-list") && !t.closest("[role=dialog], [role=menu]")) {
     return /^(Arrow|Page)|^(Home|End|Enter|ContextMenu)$/.test(ev.key) && !ev.metaKey && !ev.ctrlKey && !ev.altKey
-      || (ev.key === "F10" && ev.shiftKey);
+      || (ev.key === "F10" && ev.shiftKey)
+      // On a plug-in, 1-5 and 0 put it in a collection (ui/Collections.tsx)
+      || (/^[0-5]$/.test(ev.key) && !ev.metaKey && !ev.ctrlKey && !ev.altKey && !!t.closest("#browser-list[data-plugin-row]"));
   }
   if (t.closest("[role=dialog], [role=menu], [role=listbox]")) return true;
   // A number field (tempo, bars) has no use for Space: it plays, as everywhere else.
