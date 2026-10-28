@@ -210,11 +210,11 @@ function useTrackDrag(app: ReturnType<typeof useApp>, rows: Row[], tracks: Track
 const tb = "tb relative before:absolute before:-inset-x-[2px] before:-inset-y-[3px] before:content-[''] w-6 flex-none h-[18px] border-0 rounded-[5px] p-0 bg-ctl text-[10px] font-medium grid place-items-center";
 
 /** The header's bottom edge: drag for this track's height, Option/Alt+drag for every track, double-click to reset (C5). */
-function HeightGrip({ id, h }: { id: string; h: number }) {
+export function HeightGrip({ id, h, reset = 64 }: { id: string; h: number; reset?: number }) {
   const { act } = useApp();
   return (
     <div aria-hidden="true" data-height-grip={id} className="absolute inset-x-0 bottom-0 h-1.5 cursor-ns-resize z-10"
-      onDoubleClick={(e) => { e.stopPropagation(); act.trackHeight(e.altKey ? null : id, 64, true); }}
+      onDoubleClick={(e) => { e.stopPropagation(); act.trackHeight(e.altKey ? null : id, reset, true); }}
       onPointerDown={(e) => {
         if (e.button !== 0) return;
         e.stopPropagation();

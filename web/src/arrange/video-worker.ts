@@ -4,10 +4,24 @@
 // cuts by decoding every frame with WebCodecs and comparing each one, shrunk
 // to 32×18, with the one before; and makes the 720p copy collaborators play
 // (section B): every frame re-encoded at its own time, H.264 in an .mp4 with
-// mp4-muxer (MIT), hashed for upload. Nothing leaves the computer here.
+// mp4-muxer (MIT), hashed for upload; and reads the video's own sound for a
+// guide track (AAC or Opus through WebCodecs, or the PCM in an editor's .mov)
+// into a 24-bit WAV. Nothing leaves the computer here.
 
 import { createFile, DataStream, Endianness, MP4BoxBuffer, type ISOFile, type Movie, type Sample } from "mp4box";
 import { ArrayBufferTarget, Muxer } from "mp4-muxer";
+
+// TypeScript 5.6's DOM lib has WebCodecs' video half only; the audio half
+// the guide track reads with, as far as it's used here.
+type AudioData = { numberOfFrames: number; numberOfChannels: number; copyTo(dst: Float32Array, o: { planeIndex: number; format: "f32-planar" }): void; close(): void };
+type AudioDecoderConfig = { codec: string; sampleRate: number; numberOfChannels: number; description?: BufferSource };
+declare class EncodedAudioChunk { constructor(init: { type: "key" | "delta"; timestamp: number; duration?: number; data: BufferSource }); }
+declare class AudioDecoder {
+  constructor(init: { output: (d: AudioData) => void; error: (e: DOMException) => void });
+  static isConfigSupported(c: AudioDecoderConfig): Promise<{ supported?: boolean }>;
+  readonly decodeQueueSize: number;
+  configure(c: AudioDecoderConfig): void; decode(c: EncodedAudioChunk): void; flush(): Promise<void>; close(): void;
+}
 
 export type Probe = {
   dur: number; w: number; h: number; fps: number; df: boolean; tc: number; codec: string;
@@ -16,12 +30,14 @@ export type Probe = {
 };
 /** The shared copy (section B): at most 720 lines, every frame at its own time. */
 export type Copy = { blob: Blob; hash: string; size: number; w: number; h: number; codec: string };
-export type ToWorker = { kind: "probe"; file: File } | { kind: "cuts"; file: File } | { kind: "copy"; file: File };
+export type ToWorker = { kind: "probe"; file: File } | { kind: "cuts"; file: File } | { kind: "copy"; file: File } | { kind: "audio"; file: File };
 export type FromWorker =
   | { kind: "probe"; probe: Probe | null; error?: string }
   | { kind: "progress"; done: number }
   | { kind: "cuts"; at: number[] }
   | { kind: "copy"; copy: Copy }
+  /** The video's own sound as a WAV, or null when it has none. */
+  | { kind: "audio"; wav: Blob | null }
   | { kind: "error"; error: string };
 
 const CHUNK = 4 << 20;
@@ -218,12 +234,118 @@ async function copy(file: File, post: (m: FromWorker) => void) {
   post({ kind: "copy", copy: { blob: new Blob([buf], { type: "video/mp4" }), hash, size: buf.byteLength, w, h, codec: pick.codec } });
 }
 
+/** Uncompressed sound in QuickTime files: bytes per sample, big-endian, float. */
+const PCM: Record<string, { bytes: number; be: boolean; float?: boolean }> = {
+  sowt: { bytes: 2, be: false }, twos: { bytes: 2, be: true }, in24: { bytes: 3, be: true }, in32: { bytes: 4, be: true }, fl32: { bytes: 4, be: true, float: true },
+};
+
+/** A 24-bit WAV of `ch` channels. */
+function wav(chans: Float32Array[], rate: number): Blob {
+  const n = chans[0]?.length ?? 0, ch = chans.length, data = n * ch * 3;
+  const out = new Uint8Array(44 + data), dv = new DataView(out.buffer);
+  const str = (o: number, t: string) => { for (let i = 0; i < t.length; i++) out[o + i] = t.charCodeAt(i); };
+  str(0, "RIFF"); dv.setUint32(4, 36 + data, true); str(8, "WAVE"); str(12, "fmt ");
+  dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, ch, true); dv.setUint32(24, rate, true);
+  dv.setUint32(28, rate * ch * 3, true); dv.setUint16(32, ch * 3, true); dv.setUint16(34, 24, true); str(36, "data"); dv.setUint32(40, data, true);
+  let o = 44;
+  for (let i = 0; i < n; i++) for (let c = 0; c < ch; c++) {
+    const v = Math.round(Math.max(-1, Math.min(1, chans[c][i])) * 8388607);
+    out[o++] = v & 255; out[o++] = (v >> 8) & 255; out[o++] = (v >> 16) & 255;
+  }
+  return new Blob([out], { type: "audio/wav" });
+}
+
+/**
+ * The guide track: the file's first sound track, decoded whole, starting
+ * where the video's first frame is (the encoder's lead-in that the edit list
+ * skips is left out, so the sound stays on the picture's frames).
+ */
+async function sound(file: File, post: (m: FromWorker) => void) {
+  const { mp4, info } = await open(file);
+  const a = info.audioTracks[0];
+  if (!a?.audio) { post({ kind: "audio", wav: null }); return; }
+  const rate = a.audio.sample_rate, ch = Math.max(1, Math.min(8, a.audio.channel_count));
+  const trak = mp4.getTrackById(a.id) as unknown as {
+    edts?: { elst?: { entries: { media_time: number }[] } };
+    mdia: { minf: { stbl: { stsd: { entries: Record<string, unknown>[] } } } };
+  };
+  const entry = trak.mdia.minf.stbl.stsd.entries[0] as { type?: string; esds?: { esd?: { descs?: { descs?: { data?: Uint8Array }[] }[] } } };
+  const lead = Math.max(0, trak.edts?.elst?.entries.find((e) => e.media_time >= 0)?.media_time ?? 0) * rate / a.timescale;
+  const parts: Float32Array[][] = Array.from({ length: ch }, () => []);
+  const pcm = PCM[entry.type ?? ""];
+  let failed: unknown = null;
+  const decoder = pcm ? null : new AudioDecoder({
+    output: (d) => {
+      try {
+        for (let c = 0; c < ch; c++) {
+          const buf = new Float32Array(d.numberOfFrames);
+          d.copyTo(buf, { planeIndex: Math.min(c, d.numberOfChannels - 1), format: "f32-planar" });
+          parts[c].push(buf);
+        }
+      } catch (e) { failed ??= e; }
+      d.close();
+    },
+    error: (e) => { failed ??= e; },
+  });
+  if (decoder) {
+    const desc = entry.esds?.esd?.descs?.[0]?.descs?.[0]?.data;
+    const config: AudioDecoderConfig = { codec: a.codec.startsWith("mp4a") ? a.codec : a.codec.toLowerCase(), sampleRate: rate, numberOfChannels: ch, ...(desc ? { description: desc } : {}) };
+    if (!(await AudioDecoder.isConfigSupported(config).catch(() => null))?.supported) throw new Error(`this browser can't read its sound (${a.codec})`);
+    decoder.configure(config);
+  }
+  const waiting: EncodedAudioChunk[] = [];
+  let read = 0;
+  mp4.onSamples = (id, _u, samples) => {
+    for (const s of samples) {
+      if (!s.data) continue;
+      read++;
+      if (pcm) {
+        const fmt = pcm, n = Math.floor(s.data.length / (fmt.bytes * ch)), dv = new DataView(s.data.buffer, s.data.byteOffset, s.data.byteLength);
+        const out = Array.from({ length: ch }, () => new Float32Array(n));
+        for (let i = 0; i < n; i++) for (let c = 0; c < ch; c++) {
+          const o = (i * ch + c) * fmt.bytes;
+          out[c][i] = fmt.float ? dv.getFloat32(o, !fmt.be)
+            : fmt.bytes === 2 ? dv.getInt16(o, !fmt.be) / 32768
+            : fmt.bytes === 4 ? dv.getInt32(o, !fmt.be) / 2147483648
+            : (((fmt.be ? (s.data[o] << 16) | (s.data[o + 1] << 8) | s.data[o + 2] : (s.data[o + 2] << 16) | (s.data[o + 1] << 8) | s.data[o]) << 8) >> 8) / 8388608;
+        }
+        out.forEach((x, c) => parts[c].push(x));
+      } else waiting.push(new EncodedAudioChunk({ type: "key", timestamp: (s.cts * 1e6) / s.timescale, duration: (s.duration * 1e6) / s.timescale, data: s.data }));
+    }
+    mp4.releaseUsedSamples(id, samples[samples.length - 1].number + 1);
+  };
+  let lastPost = 0;
+  const drain = async () => {
+    while (decoder && waiting.length && !failed) {
+      while (decoder.decodeQueueSize > 16) await new Promise((ok) => setTimeout(ok, 2));
+      decoder.decode(waiting.shift()!);
+    }
+    if (performance.now() - lastPost > 500) { lastPost = performance.now(); post({ kind: "progress", done: Math.min(0.99, read / Math.max(1, a.nb_samples)) }); }
+  };
+  mp4.setExtractionOptions(a.id, undefined, { nbSamples: 200 });
+  mp4.start();
+  await feed(file, mp4, () => !!failed, mp4.seek(0, true).offset, drain);
+  mp4.flush();
+  await drain();
+  if (decoder) { if (!failed) await decoder.flush().catch((e) => { failed ??= e; }); decoder.close(); }
+  if (failed) throw failed instanceof Error ? failed : new Error(String(failed));
+  const skip = Math.round(lead);
+  const chans = parts.map((list) => {
+    const all = new Float32Array(list.reduce((n, x) => n + x.length, 0));
+    let o = 0;
+    for (const x of list) { all.set(x, o); o += x.length; }
+    return all.subarray(Math.min(skip, all.length));
+  });
+  post({ kind: "audio", wav: chans[0].length ? wav(chans, rate) : null });
+}
+
 self.onmessage = async (e: MessageEvent<ToWorker>) => {
   const post = (m: FromWorker) => (self as unknown as Worker).postMessage(m);
   const m = e.data;
   try {
     if (m.kind === "probe") post({ kind: "probe", probe: await probe(m.file) });
     else if (m.kind === "copy") await copy(m.file, post);
+    else if (m.kind === "audio") await sound(m.file, post);
     else await cuts(m.file, post);
   } catch (err) {
     if (m.kind === "probe") post({ kind: "probe", probe: null, error: String((err as Error)?.message ?? err) });

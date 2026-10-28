@@ -44,11 +44,11 @@ async function readCopy(project: string, c: VideoCopy): Promise<File | null> {
     return f.size === c.size ? f : null; // a download cut short is fetched again
   } catch { return null; }
 }
-async function keepCopy(project: string, c: VideoCopy, blob: Blob) {
+async function keepCopy(project: string, c: VideoCopy, blob: Blob, keep: string[]) {
   try {
     const dir = await copyDir(project);
-    // An older cut's copy goes: only the current one is played.
-    for await (const name of (dir as unknown as { keys(): AsyncIterable<string> }).keys()) if (name !== `${c.hash}.mp4`) await dir.removeEntry(name).catch(() => {});
+    // Copies of cuts no longer in the project go; the other cuts' stay for switching back.
+    for await (const name of (dir as unknown as { keys(): AsyncIterable<string> }).keys()) if (!keep.includes(name.replace(/\.mp4$/, ""))) await dir.removeEntry(name).catch(() => {});
     const w = await (await dir.getFileHandle(`${c.hash}.mp4`, { create: true })).createWritable();
     await w.write(blob);
     await w.close();
@@ -93,6 +93,8 @@ export class PictureTrack {
   sharing: { step: "making" | "uploading" | "checking"; done: number } | null = null;
   /** The shared copy downloading, 0..1. */
   fetching: number | null = null;
+  /** The video's own sound being read for a guide track, 0..1. */
+  guiding: number | null = null;
   state: LinkState = "none";
   mode: PictureMode;
   box: WindowBox;
@@ -120,6 +122,9 @@ export class PictureTrack {
     this.box = saved.box ?? { x: -1, y: -1, w: 560 };
     this.offset = this.load<number>(`daw.pictureOffset.${project}`, 0);
   }
+
+  /** Where this computer keeps the handle to a cut's file. */
+  private key(id: string) { return `${this.project}/${id}`; }
 
   private load<T>(key: string, fallback: T): T {
     try { return (JSON.parse(localStorage.getItem(key) ?? "null") as T) ?? fallback; } catch { return fallback; }
@@ -150,7 +155,8 @@ export class PictureTrack {
     if (this.linked === v.id && (this.source === "original" || (copy && copy.hash === this.copyHash))) return;
     if (this.linked) this.detach();
     this.state = "missing";
-    const saved = await idb<{ id: string; handle: FileHandle }>((s) => s.get(this.project));
+    // One handle per cut, so switching between v12 and v13 needs no linking again (before versions: one per project).
+    const saved = await idb<{ id: string; handle: FileHandle }>((s) => s.get(this.key(v.id))) ?? await idb<{ id: string; handle: FileHandle }>((s) => s.get(this.project));
     if (saved?.id === v.id && saved.handle) {
       this.handle = saved.handle;
       const p = await saved.handle.queryPermission?.({ mode: "read" }).catch(() => "prompt") ?? "granted";
@@ -172,7 +178,7 @@ export class PictureTrack {
       blob = await this.media.fetchBlob(c.hash, (p) => { this.fetching = p; this.onChange(); }, "video/mp4").catch(() => null);
       this.fetching = null;
       if (!blob) { this.notify("Couldn't download the shared picture. Togeda tries again when you open the project."); this.onChange(); return; }
-      await keepCopy(this.project, c, blob);
+      await keepCopy(this.project, c, blob, [c.hash, ...this.model.videoVersions().flatMap((x) => (x.copy ? [x.copy.hash] : []))]);
     }
     // Something else won meanwhile: the original got linked, or the copy changed.
     if (this.state === "linked" || this.model.video()?.id !== v.id || this.model.videoCopy()?.hash !== c.hash) { this.onChange(); return; }
@@ -213,6 +219,38 @@ export class PictureTrack {
       this.notify(`Couldn't share the picture: ${e instanceof Error ? e.message : String(e)}. Choose Share Picture Copy in the track's menu to try again.`);
     } finally {
       this.sharing = null;
+      this.onChange();
+    }
+  }
+
+  /**
+   * The linked original's own sound as a 24-bit WAV, named after the video, or
+   * null when it has none (copies have no sound: the original is needed).
+   */
+  async readSound(): Promise<File | null> {
+    const v = this.model.video(), file = this.file;
+    if (!v || !file || this.source !== "original" || this.guiding !== null) return null;
+    this.guiding = 0;
+    this.onChange();
+    try {
+      const wav = await new Promise<Blob | null>((ok, err) => {
+        const w = new Worker(new URL("./video-worker.ts", import.meta.url), { type: "module" });
+        w.onmessage = (e: MessageEvent<FromWorker>) => {
+          const m = e.data;
+          if (m.kind === "progress") { this.guiding = m.done; this.onChange(); return; }
+          w.terminate();
+          if (m.kind === "audio") ok(m.wav); else err(new Error(m.kind === "error" ? m.error : "unexpected answer"));
+        };
+        w.onerror = (e) => { w.terminate(); err(new Error(e.message || "reading stopped")); };
+        w.postMessage({ kind: "audio", file });
+      });
+      if (!wav) { this.notify(`${v.name} has no sound to make a guide track from.`); return null; }
+      return new File([wav], `${v.name.replace(/\.[^.]+$/, "")} Guide.wav`, { type: "audio/wav" });
+    } catch (e) {
+      this.notify(`Couldn't read the video's sound: ${e instanceof Error ? e.message : String(e)}.`);
+      return null;
+    } finally {
+      this.guiding = null;
       this.onChange();
     }
   }
@@ -307,8 +345,8 @@ export class PictureTrack {
     this.copyHash = copy;
     if (!copy) {
       this.handle = handle;
-      if (handle) await idb((s) => s.put({ id: v.id, handle }, this.project), true);
-      else await idb((s) => s.delete(this.project), true);
+      if (handle) await idb((s) => s.put({ id: v.id, handle }, this.key(v.id)), true);
+      else await idb((s) => s.delete(this.key(v.id)), true);
     }
     this.onChange();
   }
@@ -335,6 +373,8 @@ export class PictureTrack {
   async unlink() {
     this.detach();
     this.handle = null;
+    const v = this.model.video();
+    if (v) await idb((s) => s.delete(this.key(v.id)), true);
     await idb((s) => s.delete(this.project), true);
     this.state = this.model.video() ? "missing" : "none";
     this.onChange();
@@ -401,6 +441,8 @@ export class PictureTrack {
 
   /** Whole frames out of sync while playing (0 when stopped). */
   framesOff(): number { return this.el.paused ? 0 : Math.round(Math.abs(this.drift)); }
+  /** The same with its sign: positive when the picture is ahead of the sound. */
+  framesDrift(): number { return this.el.paused ? 0 : Math.round(this.drift); }
   setOffset(frames: number) { this.offset = Math.round(frames); this.save(); this.onChange(); }
 
   // ---------- The filmstrip ----------

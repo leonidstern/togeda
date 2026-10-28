@@ -50,6 +50,12 @@ export const videoCopy = z.object({
 });
 /** Who asked for the copy of a video (model.ts videoAsks), at most 100 people. */
 export const videoAsk = z.object({ id: z.string(), by: z.array(z.string()).check(z.maxLength(100)) });
+/** The picture's cuts kept side by side (model.ts videoVersions), at most 50, each with its marks and copy. */
+export const videoVersions = z.array(z.object({
+  v: video, cuts: z.nullable(z.array(z.number().check(z.gte(0))).check(z.maxLength(5000))), copy: z.nullable(videoCopy),
+})).check(z.maxLength(50));
+/** The audio track holding a video's own sound (model.ts videoGuide). */
+export const videoGuide = z.object({ id: z.string(), track: z.string() });
 export const paramInfo = z.array(z.object({ id: z.string(), name: z.string(), unit: z.string(), text: z.string(), steps: z.optional(z.int().check(z.gte(2), z.lte(1 << 20))) }));
 /** A macro mapping's range: [min, max], 0..1 each (model.ts MacroMap). */
 export const range = z.tuple([z.number().check(z.gte(0), z.lte(1)), z.number().check(z.gte(0), z.lte(1))]);
