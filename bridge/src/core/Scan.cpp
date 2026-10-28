@@ -104,7 +104,7 @@ ScanResult scanInHelpers(const ScanSpec& spec, const std::vector<std::string>& p
         writeFile(spec.cacheFile, json{{spec.key, entries}, {"blocked", blocked}, {"hung", hung}}.dump(1));
     };
     const auto result = [&] {
-        ScanResult r{entries, {}};
+        ScanResult r{entries, {}, {}};
         r.skipped.assign(blocked.begin(), blocked.end());
         r.hung.assign(hung.begin(), hung.end());
         return r;

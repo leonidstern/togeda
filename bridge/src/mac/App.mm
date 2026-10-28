@@ -48,21 +48,21 @@ NSColor* rgb(uint32_t hex) {
 }
 
 // Togeda's dark grays (web/src/theme.css).
-NSColor* cBg() { return rgb(0x1e1e1e); }
-NSColor* cSheet() { return rgb(0x2c2c2e); }
-NSColor* cText() { return rgb(0xe5e5e7); }
-NSColor* cText2() { return rgb(0xa1a1a6); }
-NSColor* cCtl() { return rgb(0x48484a); }
-NSColor* cCtlDown() { return rgb(0x636366); }
-NSColor* cAccent() { return rgb(0x0a84ff); }
-NSColor* cLine() { return rgb(0x000000); }
+NSColor* colBg() { return rgb(0x1e1e1e); }
+NSColor* colSheet() { return rgb(0x2c2c2e); }
+NSColor* colText() { return rgb(0xe5e5e7); }
+NSColor* colText2() { return rgb(0xa1a1a6); }
+NSColor* colCtl() { return rgb(0x48484a); }
+NSColor* colCtlDown() { return rgb(0x636366); }
+NSColor* colAccent() { return rgb(0x0a84ff); }
+NSColor* colLine() { return rgb(0x000000); }
 
 NSColor* dotColor(PanelDot d) {
     switch (d) {
-    case PanelDot::Attention: return cAccent();
+    case PanelDot::Attention: return colAccent();
     case PanelDot::Ok: return rgb(0x30d158);
     case PanelDot::Problem: return rgb(0xff453a);
-    default: return cText2();
+    default: return colText2();
     }
 }
 
@@ -104,7 +104,7 @@ NSString* const kGuide = @"https://togeda.app/docs/togeda-bridge";
     return self;
 }
 - (void)setText:(NSString*)text {
-    NSColor* color = self.link ? cAccent() : self.primary ? NSColor.whiteColor : cText();
+    NSColor* color = self.link ? colAccent() : self.primary ? NSColor.whiteColor : colText();
     NSMutableParagraphStyle* p = [NSMutableParagraphStyle new];
     p.alignment = self.link ? NSTextAlignmentLeft : NSTextAlignmentCenter;
     self.title = text;  // VoiceOver reads the title
@@ -118,8 +118,8 @@ NSString* const kGuide = @"https://togeda.app/docs/togeda-bridge";
 - (void)drawRect:(NSRect)dirty {
     if (!self.link) {
         const BOOL down = self.cell.isHighlighted;
-        NSColor* fill = self.primary ? cAccent() : cCtl();
-        if (down) fill = self.primary ? [cAccent() blendedColorWithFraction:0.25 ofColor:NSColor.blackColor] : cCtlDown();
+        NSColor* fill = self.primary ? colAccent() : colCtl();
+        if (down) fill = self.primary ? [colAccent() blendedColorWithFraction:0.25 ofColor:NSColor.blackColor] : colCtlDown();
         [fill setFill];
         [[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:2 yRadius:2] fill];
     }
@@ -141,9 +141,9 @@ NSString* const kGuide = @"https://togeda.app/docs/togeda-bridge";
 @implementation TBBar
 - (BOOL)isFlipped { return YES; }
 - (void)drawRect:(NSRect)r {
-    [cCtl() setFill];
+    [colCtl() setFill];
     NSRectFill(self.bounds);
-    [self.color ?: cAccent() setFill];
+    [self.color ?: colAccent() setFill];
     NSRectFill(NSMakeRect(0, 0, self.bounds.size.width * self.fraction, self.bounds.size.height));
 }
 @end
@@ -194,21 +194,21 @@ static CGFloat panelHeight(CGFloat top) {
     if (!self) return nil;
     _menu = menu;
     _top = top;
-    _dotColor = cText2();
-    _status = label(13, NSFontWeightMedium, cText());
-    _code = label(30, NSFontWeightRegular, cText());
+    _dotColor = colText2();
+    _status = label(13, NSFontWeightMedium, colText());
+    _code = label(30, NSFontWeightRegular, colText());
     _code.font = [NSFont monospacedDigitSystemFontOfSize:30 weight:NSFontWeightRegular];
     _bar = [TBBar new];
-    _codeNote = label(11, NSFontWeightRegular, cText2());
+    _codeNote = label(11, NSFontWeightRegular, colText2());
     _codeNote.alignment = NSTextAlignmentRight;
-    _b1 = label(13, NSFontWeightMedium, cText());
-    _b1d = label(11, NSFontWeightRegular, cText2());
-    _b2 = label(13, NSFontWeightMedium, cText());
-    _b2d = label(11, NSFontWeightRegular, cText2());
-    _more = label(11, NSFontWeightRegular, cText2());
-    _message = label(13, NSFontWeightRegular, cText(), 3);
-    _instruction = label(11, NSFontWeightRegular, cText2(), 2);
-    _footer = label(11, NSFontWeightRegular, cText2(), 2);
+    _b1 = label(13, NSFontWeightMedium, colText());
+    _b1d = label(11, NSFontWeightRegular, colText2());
+    _b2 = label(13, NSFontWeightMedium, colText());
+    _b2d = label(11, NSFontWeightRegular, colText2());
+    _more = label(11, NSFontWeightRegular, colText2());
+    _message = label(13, NSFontWeightRegular, colText(), 3);
+    _instruction = label(11, NSFontWeightRegular, colText2(), 2);
+    _footer = label(11, NSFontWeightRegular, colText2(), 2);
     for (NSView* v in @[ _status, _code, _bar, _codeNote, _b1, _b1d, _b2, _b2d, _more, _message, _instruction, _footer ])
         [self addSubview:v];
     _buttons = [NSMutableArray new];
@@ -217,8 +217,8 @@ static CGFloat panelHeight(CGFloat top) {
     _rowValues = [NSMutableArray new];
     _rowLinks = [NSMutableArray new];
     for (int i = 0; i < 3; ++i) {
-        NSTextField* l = label(11, NSFontWeightRegular, cText2());
-        NSTextField* v = label(11, NSFontWeightRegular, cText());
+        NSTextField* l = label(11, NSFontWeightRegular, colText2());
+        NSTextField* v = label(11, NSFontWeightRegular, colText());
         TBButton* link = [TBButton new];
         link.link = YES;
         link.target = self;
@@ -238,9 +238,9 @@ static CGFloat panelHeight(CGFloat top) {
 - (CGFloat)height { return panelHeight(_top); }
 
 - (void)drawRect:(NSRect)dirty {
-    [(_menu ? cSheet() : cBg()) setFill];
+    [(_menu ? colSheet() : colBg()) setFill];
     NSRectFill(self.bounds);
-    [cLine() setFill];
+    [colLine() setFill];
     NSRectFill(_line1);
     NSRectFill(_line2);
     [_dotColor setFill];
@@ -301,7 +301,7 @@ static CGFloat panelHeight(CGFloat top) {
         _code.frame = NSMakeRect(kM - 1, y, w, 40);
         _bar.hidden = v.codeLeft < 0;
         _bar.fraction = std::max(0.0, v.codeLeft);
-        _bar.color = v.codeEnding ? rgb(0xffd60a) : cAccent();
+        _bar.color = v.codeEnding ? rgb(0xffd60a) : colAccent();
         _bar.frame = NSMakeRect(kM, y + 44, w, 2);
         [_bar setNeedsDisplay:YES];
         _codeNote.stringValue = ns(v.codeNote);
@@ -609,7 +609,7 @@ static CGFloat panelHeight(CGFloat top) {
     _window.titlebarAppearsTransparent = YES;
     _window.movableByWindowBackground = YES;
     _window.releasedWhenClosed = NO;
-    _window.backgroundColor = cBg();
+    _window.backgroundColor = colBg();
     _window.contentView = _windowPanel;
     [_window center];
 }
@@ -691,7 +691,7 @@ static CGFloat panelHeight(CGFloat top) {
                              }
                              return YES;
                            }];
-    img.template = YES;
+    [img setTemplate:YES];
     img.accessibilityDescription = @"Togeda Bridge";
     _item.button.image = img;
 }
@@ -877,7 +877,7 @@ static CGFloat panelHeight(CGFloat top) {
                                                     defer:NO];
         _settings.title = @"Togeda Bridge Settings";
         _settings.releasedWhenClosed = NO;
-        _settings.backgroundColor = cBg();
+        _settings.backgroundColor = colBg();
         _settingsStack = [NSStackView new];
         _settingsStack.orientation = NSUserInterfaceLayoutOrientationVertical;
         _settingsStack.alignment = NSLayoutAttributeLeading;
@@ -893,7 +893,7 @@ static CGFloat panelHeight(CGFloat top) {
 }
 
 - (NSTextField*)heading:(NSString*)t {
-    NSTextField* l = label(11, NSFontWeightMedium, cText2());
+    NSTextField* l = label(11, NSFontWeightMedium, colText2());
     l.stringValue = t.uppercaseString;
     return l;
 }
@@ -906,7 +906,7 @@ static CGFloat panelHeight(CGFloat top) {
 }
 
 - (NSTextField*)text:(NSString*)t secondary:(BOOL)secondary {
-    NSTextField* l = label(12, NSFontWeightRegular, secondary ? cText2() : cText(), 3);
+    NSTextField* l = label(12, NSFontWeightRegular, secondary ? colText2() : colText(), 3);
     l.stringValue = t;
     l.preferredMaxLayoutWidth = 348;
     return l;
