@@ -86,6 +86,10 @@ follow, add one line here in the same PR.
   very subtle brightness change. Scrollbars 4 px, square.
 - Pop-ups are at least as wide as their button, same font size.
 - The Slab mark (the Bridge icon) is also the Togeda favicon and logo.
+- Toolbar (2026-10-28): transport, loop and displays centered; name, Snap,
+  Nudge left; frame rate, people and one icon strip (Comments, History,
+  Share, Export, Import) right. Audio, MIDI Map and the view switch are info
+  bar icons. Track headers are tinted with the track color.
 - Zoom speed 1.28x per wheel notch, 1.5x for keys: don't slow it.
 
 ## Product decisions already made
