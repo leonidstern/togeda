@@ -19,12 +19,15 @@ import { AudioMenu } from "./Audio";
 import { RECORDING } from "../features";
 import { LaunchQuantize } from "./Session";
 import { ToolbarTimecode } from "./Picture";
+import { REVIEW, reviewTitle } from "../../review/data";
+import type { Collab } from "../collab";
 
 const SNAP = [["bar", "Bar"], ["2", "1/2"], ["4", "1/4"], ["8", "1/8"], ["16", "1/16"], ["32", "1/32"], ["off", "Off"]].map(([id, label]) => ({ id, label }));
 // What goes, in order, while the toolbar doesn't fit: the Snap caption, the
-// Audio caption, all avatars but one, the five buttons in Toolbar's `tools`
-// (into More), the loop fields, then a narrower position and title.
-const SNAP_AT = 1, AUDIO_AT = 2, AVATARS_AT = 3, LOOP_AT = 10, FOLDS = 11;
+// Audio caption, all avatars but one, Toolbar's `tools` (Import and Export
+// first, into More), the review's sending progress (the Share window has it
+// too), the loop fields, then a narrower position and title.
+const SNAP_AT = 1, AUDIO_AT = 2, AVATARS_AT = 3, CHIP_AT = 10, LOOP_AT = 11, FOLDS = 12;
 const segBtn = "w-9 h-seg border-0 rounded-[5px] text-text flex items-center justify-center";
 
 export function Toolbar() {
@@ -45,7 +48,7 @@ export function Toolbar() {
   // is on it changes.
   const bar = useRef<HTMLElement>(null);
   const [fold, setFold] = useState({ n: 0, at: "" });
-  const what = `${people.length}|${st.view}|${collab ? collab.preview : "-"}`;
+  const what = `${people.length}|${st.view}|${collab ? collab.preview : "-"}|${collab ? chipText(collab) : ""}`;
   const n = fold.at === what ? fold.n : 0;
   useLayoutEffect(() => {
     const el = bar.current;
@@ -71,8 +74,9 @@ export function Toolbar() {
     { id: "midi", label: "MIDI Map Mode", keys: keyLabel("Alt+M"), checked: app.midi.mapping, run: () => act.midiMap() },
     { id: "fx", label: "Track View", keys: keyOf(app.commands, "detail"), checked: st.fx, run: act.toggleFx },
   ];
-  const folded = new Set(tools.slice(0, Math.max(0, n - AVATARS_AT)).map((t) => t.id));
+  const folded = new Set(tools.slice(0, Math.max(0, n - AVATARS_AT - (n >= CHIP_AT ? 1 : 0))).map((t) => t.id));
   const more = tools.filter((t) => folded.has(t.id)).reverse();
+  if (REVIEW) return <ReviewBar collab={collab} />;
   return (
     <header ref={bar} id="toolbar" className="h-[52px] flex-none flex items-center gap-1.5 min-[1360px]:gap-2 px-2 min-[1360px]:px-3 bg-toolbar border-b border-line shadow-[inset_0_-1px_0_rgba(255,255,255,0.04)]">
       <Tool id="sidebar-toggle" aria-label="Show or Hide Browser" className="!text-text2" onPress={act.toggleSidebar}>
@@ -148,6 +152,7 @@ export function Toolbar() {
           Comments{unread > 0 && <span id="comments-new" aria-label={`${unread} new`} className="ml-1 min-w-4 h-4 px-1 rounded-[2px] bg-accent text-white text-[10px] font-medium leading-4 tabular-nums">{unread}</span>}
         </ToolToggle></Tip>}
         {!folded.has("history") && <Tip text={`Version History (${keyLabel("Alt+H")})`}><ToolToggle id="history-toggle" isSelected={collab.panel === "history"} onChange={() => collab.togglePanel("history")}>History</ToolToggle></Tip>}
+        {!collab.preview && n < CHIP_AT && <ReviewChip collab={collab} />}
         {!collab.preview && <Push id="share" primary onPress={() => collab.openShare()}>Share</Push>}
       </>}
       {!folded.has("export") && <Tip text={`Export (${keyOf(app.commands, "export")})`}><Push id="export" onPress={act.exportDialog}>Export…</Push></Tip>}
@@ -208,4 +213,43 @@ function Tempo() {
     <ScrubField id="bpm" label="Tempo in BPM" value={model.bpm()} digits={2} min={20} max={999} step={1} fine={0.01}
       className="w-[54px] border-0 bg-transparent text-text font-medium text-[13px] text-right outline-none" onSet={(v) => void act.setTempo(v)} />
   );
+}
+
+/**
+ * A reviewer's toolbar (Leo 2026-10-28, review mode): what was sent, play and
+ * stop, the position and Comments. Reviewers only comment: no approvals (Leo
+ * 2026-10-28). Nothing that opens the project's tools.
+ */
+function ReviewBar({ collab }: { collab: Collab | null }) {
+  const { act } = useApp();
+  const r = collab?.reviewer ?? REVIEW!.data;
+  return (
+    <header id="toolbar" className="review h-[52px] flex-none flex items-center gap-2 px-3 bg-toolbar border-b border-line shadow-[inset_0_-1px_0_rgba(255,255,255,0.04)]">
+      <div className="title flex flex-col min-w-0 shrink leading-[1.2]">
+        <span className="text-[11px] text-text2 whitespace-nowrap">{r.project}</span>
+        <span id="project-name" className="font-medium whitespace-nowrap overflow-hidden text-ellipsis">{reviewTitle(r)}</span>
+      </div>
+      <Seg role="group" aria-label="Transport">
+        <Button id="play" aria-label="Play" aria-keyshortcuts="Space" className={cx(segBtn, "[&.on]:bg-sel [&.on]:shadow-[0_1px_1px_rgba(0,0,0,0.3)]")} onPress={act.play}><Icon name="play" /></Button>
+        <Button id="stop" aria-label="Stop" className={segBtn} onPress={act.stop}><Icon name="stop" /></Button>
+      </Seg>
+      <div className="lcd flex items-center h-ctl rounded-[7px] bg-lane shadow-[inset_0_0_0_1px_var(--color-seg)] px-1">
+        <Tip text="Position: click to switch bars and time"><Button id="position" className="lbl h-seg min-w-[92px] border-0 bg-transparent text-text font-medium text-[15px] tracking-[0.4px]" onPress={act.toggleClock} /></Tip>
+      </div>
+      <ToolbarTimecode />
+      <span className="flex-1" />
+      <span className="text-[12px] text-text2 whitespace-nowrap">For {r.me.name}</span>
+      <AudioMenu caption={false} />
+      {collab && <ToolToggle id="comments-toggle" isSelected={collab.panel === "comments"} onChange={() => collab.togglePanel("comments")}>Comments</ToolToggle>}
+      {collab && <Push id="review-comment" onPress={() => collab.setCommentMode(true)}>+ Comment</Push>}
+    </header>
+  );
+}
+
+// While a mix is being made for review the chip says so; the fold only needs to know that it's there.
+const chipText = (collab: Collab) => (collab.reviewJob ? "sending" : "");
+
+function ReviewChip({ collab }: { collab: Collab }) {
+  if (!collab.reviewJob) return null;
+  return <Tool id="review-chip" className="!text-[12px] !text-text2 tabular-nums" onPress={() => collab.openShare("review")}>Sending: {Math.round(collab.reviewJob.done * 100)}%</Tool>;
 }

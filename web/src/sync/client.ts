@@ -509,11 +509,13 @@ export async function openProject<P extends { colorIdx: number }>(
 
 /** A read-only doc from a version snapshot (CD-71): same shape, no network. */
 export async function openSnapshot<P extends { colorIdx: number }>(
-  project: string, devUser: string | null, bytes: Uint8Array, initial: Omit<P, "colorIdx" | "user">,
+  project: string, devUser: string | null, bytes: Uint8Array | ((doc: LoroDoc) => void), initial: Omit<P, "colorIdx" | "user">,
+  status = "Earlier version, read-only",
 ): Promise<SyncClient<P>> {
   await init({ module_or_path: wasmUrl });
   const doc = new LoroDoc();
-  doc.import(bytes);
+  // Bytes of a saved version, or a doc made here (a review: ../review/doc.ts).
+  if (typeof bytes === "function") bytes(doc); else doc.import(bytes);
   const local = { user: "", ...initial, colorIdx: 0 } as unknown as P;
   return {
     doc, me: "0", user: "", undo: new UndoManager(doc, {}), presence: new EphemeralStore<Record<string, P>>(30_000), loadMs: 0,
@@ -525,7 +527,7 @@ export async function openSnapshot<P extends { colorIdx: number }>(
     joined: () => true,
     net: () => "online",
     unacked: () => 0,
-    statusText: () => "Earlier version, read-only",
+    statusText: () => status,
     statusState: () => "saved",
     onChange: () => {},
     onBlob: () => {},

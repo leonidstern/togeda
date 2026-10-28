@@ -10,6 +10,7 @@ import { cx } from "../../ui/kit";
 import { useSignal } from "../../ui/store";
 import { domInfo, info } from "../info";
 import { useApp } from "./ctx";
+import { REVIEW } from "../../review/data";
 import { FeedbackButton, ShortcutsButton } from "./Feedback";
 import { ViewSwitch } from "./Session";
 
@@ -39,7 +40,7 @@ export function InfoBar() {
         <ShortcutsButton />
       </span>
       {/* Arrangement | Session at the bottom right, as Bitwig's view switch: the toolbar has no room left at 1280 px. */}
-      <ViewSwitch />
+      {!REVIEW && <ViewSwitch />}
     </footer>
   );
 }

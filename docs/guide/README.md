@@ -20,8 +20,11 @@ track.
 - **Comments**: pinned to a moment and a track, with replies and **Resolve**.
 - **Version History**: versions saved automatically as you work, named
   versions on demand, and **Restore This Version** for everyone.
-- **Roles and links**: invite people, or turn on a share link, as **Can
-  view**, **Can comment** or **Can edit**.
+- **Roles and links**: invite people as **Can comment** or **Can edit**, or
+  turn on a project link that lets anyone with it listen, comment or edit.
+- **Send for review**: a director or client gets their own link to one
+  version, with the picture and the mix, and comments pinned to a time. No
+  account needed, and it works on a phone.
 
 See [Working together](02-working-together.md).
 
@@ -62,7 +65,7 @@ See [Working to picture](04-picture.md).
 ## In this guide
 
 1. [Getting started](01-getting-started.md): the waitlist and signing in, the demo song, projects, the project window, updates, adding audio, sharing
-2. [Working together](02-working-together.md): live editing, roles, comments, versions, Project Audio, Session app jams
+2. [Working together](02-working-together.md): live editing, roles, comments, sending for review, versions, Project Audio, Session app jams
 3. [Togeda Bridge](03-togeda-bridge.md): install it, pair it, use your plug-ins
 4. [Working to picture](04-picture.md): a video on a picture track, timecode, cut marks, cuts, guide audio, Spot
 5. [Arrangement View](05-arrangement.md): clips, ranges, crossfades, clip gain, tracks, inserts, takes

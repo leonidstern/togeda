@@ -6,7 +6,9 @@
 // Design: https://claude.ai/artifact/Cbx4bVXe1CdE556RwaRtdR
 // Dev: arrange.html?dev_user=anna (relay without SUPABASE_URL).
 // Sharing, comments and versions: ./collab.ts. ?version=<id> opens an
-// earlier version read-only.
+// earlier version read-only. A reviewer's link (/r/<token>) opens this page
+// in review mode (REVIEW, ../review/): only the picture and the printed mix,
+// comments with pins (reviewers only comment, no approvals).
 
 import "../theme.css";
 import { flushSync } from "react-dom";
@@ -57,11 +59,18 @@ import { PictureTrack } from "./video";
 import { spoken } from "./voice";
 import { createPictureEdit } from "./pictureEdit";
 import { MidiControl } from "./midi/control";
+import { fmtTime, REVIEW, reviewTitle } from "../review/data";
+import { buildReviewDoc, reviewInfo } from "../review/doc";
+import { reviewCreatedReply, reviewersAddedReply } from "../replies";
+import type { FromWorker, ReviewMix } from "./video-worker";
+import type { ReviewSender } from "../ShareDialog";
+import { decodeMix } from "../review/mix";
 
 const params = new URLSearchParams(location.search);
 const devUser = savedDevUser();
-if (!projectFromUrl() && !devUser) location.replace(homeUrl());
-const project = projectFromUrl() ?? "00000000-0000-4000-8000-00000000da00"; // db/seeds/dev.sql
+if (!REVIEW && !projectFromUrl() && !devUser) location.replace(homeUrl());
+// A review has no project here: its own id names this page's storage (the picture's copy).
+const project = REVIEW?.data.id ?? projectFromUrl() ?? "00000000-0000-4000-8000-00000000da00"; // db/seeds/dev.sql
 registerServiceWorker();
 watchForUpdates();
 // Recorded and imported audio stays on this computer: ask the browser to keep it (first click, as Firefox asks the person).
@@ -77,6 +86,8 @@ const apiUrl = (import.meta.env.VITE_API_URL as string | undefined) ?? "http://l
 const mediaUrl = (import.meta.env.VITE_MEDIA_URL as string | undefined) ?? "http://localhost:8787";
 
 const { track: TRACK_H, take: LANE_H, master: MASTER_H, picture: PICTURE_H } = SIZE; // ../ui/sizes.ts, the same as the headers
+/** The mix lane on a reviewer's page: the main thing on it, so a tall waveform. */
+const REVIEW_TRACK_H = SIZE.reviewMix;
 
 const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector(s) as T;
 
@@ -86,7 +97,11 @@ const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySele
 const VIEW_KEY = `daw.view.${project}`;
 const savedView = (() => { try { return JSON.parse(localStorage.getItem(VIEW_KEY) ?? "null")?.view === "session" ? "session" as const : "arrange" as const; } catch { return "arrange" as const; } })();
 const initial: Omit<Presence, "colorIdx" | "user"> = { area: savedView === "session" ? "session" : "arr", cursor: null, sel: [], drag: null, play: null, slot: null };
-const sync = version
+// The review's mix, at 48 kHz: the clip is this long and the decoded mix is cut to it.
+const reviewFrames = REVIEW ? Math.round(REVIEW.data.duration * 48000) : 0;
+const sync = REVIEW
+  ? await openSnapshot<Presence>(project, null, (d) => buildReviewDoc(d, REVIEW!.data, reviewFrames), initial, reviewTitle(REVIEW.data))
+  : version
   ? await openSnapshot<Presence>(project, devUser, new Uint8Array(await api(`/v1/projects/${project}/versions/${version}/snapshot`, { project, raw: true })), initial)
   : await openProject<Presence>({ project, relayUrl, devUser }, initial);
 const { doc, me } = sync;
@@ -99,6 +114,12 @@ const launcher = new Launcher();
 const pipe = new MediaPipeline({ api: apiUrl, media: mediaUrl, project, rate: 48000, auth: () => sync.auth() });
 sync.onBlob((json) => pipe.onBlobFrame(json));
 const media = new Media(pipe);
+if (REVIEW) {
+  const r = REVIEW.data;
+  pipe.useTokens({ [r.mix]: r.media.mix, ...(r.picture && r.media.picture ? { [r.picture]: r.media.picture } : {}) }, r.media.expires);
+  const b = atob(r.peaks), peaks = Float32Array.from(b, (c) => c.charCodeAt(0) / 255);
+  media.hold(r.mix, peaks, reviewFrames / Math.max(1, peaks.length));
+}
 const engine = new Engine();
 // Plug-in tracks through Togeda Bridge (bridge/ in the repo).
 const bridge = new BridgeClient();
@@ -148,6 +169,13 @@ const st: LocalState = {
   autoMode: new Map(),
   autoSel: null,
 };
+if (REVIEW) {
+  // Review mode: the timeline alone, its clock as the sender chose (Leo 2026-10-28).
+  st.sidebar = false;
+  st.detailHidden = true;
+  st.clock = REVIEW.data.times === "bars" ? "bars" : "time";
+  st.view = "arrange";
+}
 /** The bridge link a track plays through: none while every plug-in is bypassed (only I hear that). */
 const linkFor = (id: string) => (st.bypass ? -1 : bridge.linkOf(id));
 // Automation (./automation.ts, ./autoEdit.ts): Touch and Latch return to the line over 100 ms, values at least 10 ms apart.
@@ -173,6 +201,7 @@ pic.notify = (t) => toast(t);
 pic.onChange = () => invalidate();
 pic.onThumb = () => invalidate(false);
 pic.media = pipe;
+if (REVIEW && pic.mode === "dock") pic.setMode("float"); // a reviewer's page has no Detail View to dock in
 const picEdit = createPictureEdit({
   model, pic, user: () => sync.user, nameOf: (u) => (u === sync.user ? "You" : collab?.nameOf(u) ?? u), canEdit: () => canEdit(), invalidate: (m) => invalidate(m), toast: (t) => toast(t),
   playhead: () => playheadTick(), locate: (t) => locate(t), pxPerTick: () => st.pxPerTick,
@@ -226,7 +255,7 @@ const myColor = () => PEOPLE[sync.colorIdx() % PEOPLE.length];
 const others = () => Object.entries(sync.presence.getAllStates()).filter(([k, v]) => k !== me && v) as [string, Presence][];
 const trackColor = (t: { color: number }) => TRACK[((t.color % 12) + 12) % 12];
 const canEdit = () => sync.canEdit();
-const projectName = () => collab?.info?.name ?? "Project";
+const projectName = () => REVIEW?.data.project ?? collab?.info?.name ?? "Project";
 const rec = { on: false, saving: false, track: "", from: null as string | null, tick0: 0 };
 const commands: Command[] = []; // filled under "Commands" below; the panels read it
 let keySet: KeySet = localKeySet(); // Pro Tools or Live keys (LIVE_KEYS below); the panels read it from the first paint
@@ -348,6 +377,7 @@ const ctx: Ctx = {
     locate: (tick) => locate(tick),
     toggleFx() { st.fx = !st.fx; st.process = false; showDetail(true); },
     exportDialog,
+    sendReview: (o) => sendReview(o),
     importFiles(files) { void importAt(files, null, 0); },
     addTrack() { if (canEdit()) model.addTrack(`Audio ${model.tracks().length + 1}`); },
     loadDemo,
@@ -437,6 +467,8 @@ function snap(t: number, free = false): number {
   return Math.max(0, free || !g ? Math.round(t) : Math.round(t / g) * g);
 }
 function fmtPos(t: number): string {
+  // A review sent with the picture's timecode reads in timecode (the sender's choice).
+  if (REVIEW?.data.times === "timecode" && st.clock === "time") return fmtTime(REVIEW.data, model.ticksToFrames(t) / model.rate());
   if (st.clock === "time") {
     const s = (t / PPQ) * (60 / model.bpm());
     return `${Math.floor(s / 60)}:${(s % 60).toFixed(2).padStart(5, "0")}`;
@@ -468,7 +500,7 @@ function buildScene(): Scene {
   const rowOf = new Map<string, number>();
   for (const t of tracks) {
     rowOf.set(t.id, rows.length);
-    const h = st.heights.get(t.id) ?? TRACK_H;
+    const h = st.heights.get(t.id) ?? (REVIEW ? REVIEW_TRACK_H : TRACK_H);
     rows.push({ key: t.id, kind: "track", trackId: t.id, y, h, color: trackColor(t) });
     y += h;
     if (t.lanes.length && !st.folded.has(t.id)) {
@@ -480,9 +512,11 @@ function buildScene(): Scene {
     }
     y = autoEdit.addRows(rows, y, t.id, trackColor(t));
   }
-  const mh = st.heights.get("master") ?? MASTER_H; // Main's header can be made taller for its inserts too
-  rows.push({ key: "master", kind: "master", trackId: "master", y, h: mh, color: "#e5e5e7" });
-  autoEdit.addRows(rows, y + mh, "master", "#e5e5e7");
+  if (!REVIEW) { // a review has no Main to show: the mix is the whole song
+    const mh = st.heights.get("master") ?? MASTER_H; // Main's header can be made taller for its inserts too
+    rows.push({ key: "master", kind: "master", trackId: "master", y, h: mh, color: "#e5e5e7" });
+    autoEdit.addRows(rows, y + mh, "master", "#e5e5e7");
+  }
 
   const trackById = new Map(tracks.map((t) => [t.id, t]));
   const out: DrawClip[] = [];
@@ -803,7 +837,7 @@ let neededAudio = new Set<string>();
 let arrived = false;
 let demoQueued = false;                  // Load Demo Song pressed before the project opened
 sync.onChange(() => {
-  if (arrived || version || !sync.joined() || !model.masterId()) return;
+  if (arrived || version || REVIEW || !sync.joined() || !model.masterId()) return;
   arrived = true;
   rememberProject(project);
   if (demoQueued) loadDemo();
@@ -1658,7 +1692,15 @@ canvasEl.addEventListener("contextmenu", (ev) => {
   ev.preventDefault();
   if (drag) return;
   const { x, y } = local(ev);
-  openMenu(ev.clientX, ev.clientY, canvasMenu(canvas.hit(scene, view(), x, y)));
+  const h = canvas.hit(scene, view(), x, y);
+  if (REVIEW) { // a reviewer's page: comment or play here, nothing of the project's
+    openMenu(ev.clientX, ev.clientY, [
+      { id: "review-comment-here", label: "Comment Here", keys: "C", run: () => collab?.commentAt(Math.max(0, h.tick)) },
+      { id: "review-play-here", label: "Play from Here", run: () => { locate(Math.max(0, h.tick)); if (!engine.playing()) play(); } },
+    ]);
+    return;
+  }
+  openMenu(ev.clientX, ev.clientY, canvasMenu(h));
 });
 
 canvasEl.addEventListener("wheel", (ev) => {
@@ -2547,6 +2589,9 @@ addEventListener("keyup", (ev) => {
 }, { capture: true });
 addEventListener("blur", () => { space = null; setCursor(); });
 
+// A reviewer's keys: play, move, zoom and the picture; nothing that opens the project's tools.
+const REVIEW_KEYS = new Set(["start", "back", "forward", "loop", "select-all", "deselect", "nudge-frame-left", "nudge-frame-right", "taller", "shorter",
+  "zoom-in", "zoom-out", "zoom-sel", "zoom-back", "fit", "picture-window", "go-tc", "info-help", "shortcuts"]);
 // What only means something on the timeline; the Session View has its own keys (sessionKey).
 const ARRANGE_ONLY = new Set(["cut", "copy", "paste", "duplicate", "split", "heal", "crossfade", "fade-in", "fade-out", "remove-crossfade", "gain-up", "gain-down", "delete-time", "insert-time", "delete", "select-all", "deselect",
   "nudge-left", "nudge-right", "clip-prev", "clip-next", "nudge-frame-left", "nudge-frame-right", "spot", "hit-next", "hit-prev", "hit-extend", "hit-extend-back", "track-up", "track-down", "taller", "shorter", "fold",
@@ -2582,6 +2627,7 @@ addEventListener("keydown", (ev) => {
   ev.preventDefault();
   if (dragging()) return; // no undo or edits in the middle of a drag (N4)
   if ((!c.viewer && !canEdit()) || (c.enabled && !c.enabled())) return;
+  if (REVIEW && !REVIEW_KEYS.has(c.id)) return;
   c.run();
 });
 
@@ -3038,6 +3084,72 @@ async function importProjectFile(file: File) {
 
 // ---------- Export (PUX-150, ./export.ts) ----------
 
+// ---------- Send for Review (Share window, Can review; ../review/) ----------
+
+/**
+ * People with "Can review": a new version (the mix as it plays now, encoded
+ * small and uploaded, with the picture's shared copy) or more people on a
+ * version already sent. The api saves the project as a named version too.
+ */
+async function sendReview(o: Parameters<ReviewSender["send"]>[0]) {
+  if (!collab) throw new Error("sharing isn't ready yet");
+  const c = collab;
+  if (o.to) {
+    const added = await api(`/v1/projects/${project}/reviews/${o.to}/reviewers`, { method: "POST", body: { reviewers: o.reviewers }, project, schema: reviewersAddedReply });
+    await c.reloadReviews();
+    c.setReviewSent({ id: o.to, ids: added.reviewers.map((p) => p.id) });
+    return;
+  }
+  if (!canEdit()) throw new Error("only people who can edit can send a new version");
+  if (!model.clips().length) throw new Error("there's nothing to play yet. Add audio first");
+  const printing = chains(model).length > 0;
+  if (printing && bridge.state !== "ready") throw new Error("tracks use plug-ins, and the mix is made with them. Connect Togeda Bridge first");
+  // Cancel stops at the next step; Keep Working closes Share and the toolbar shows the step (ReviewChip).
+  const ctl = new AbortController();
+  const step = (text: string, done: number) => c.setReviewJob({ text, done, cancel: () => ctl.abort() });
+  const stop = () => { if (ctl.signal.aborted) throw new Error("canceled"); };
+  const name = `v${(c.reviews[0]?.n ?? 0) + 1}${o.label ? ` · ${o.label}` : ""}`;
+  try {
+    step("Making the mix… 0%", 0);
+    const r = await renderExport({ model, media, engine, bridge, user: sync.user, project: projectName(), projectId: project },
+      { kind: "mix", mode: "mixing", format: "float32", tracks: [], range: "song", plugins: printing ? "printed" : "off", tail: "silent", notes: "", gainDb: new Map() },
+      (d) => step(`Making the mix… ${Math.round(d * 50)}%`, d * 0.5), ctl.signal);
+    stop();
+    const mix = await new Promise<ReviewMix>((ok, err) => {
+      const w = new Worker(new URL("./video-worker.ts", import.meta.url), { type: "module" });
+      const cancel = () => { w.terminate(); err(new Error("canceled")); };
+      ctl.signal.addEventListener("abort", cancel, { once: true });
+      const end = () => { w.terminate(); ctl.signal.removeEventListener("abort", cancel); };
+      w.onmessage = (e: MessageEvent<FromWorker>) => {
+        const m = e.data;
+        if (m.kind === "progress") { step(`Making the mix… ${Math.round(50 + m.done * 40)}%`, 0.5 + m.done * 0.4); return; }
+        end();
+        if (m.kind === "mix") ok(m.mix); else err(new Error(m.kind === "error" ? m.error : "unexpected answer"));
+      };
+      w.onerror = (e) => { end(); err(new Error(e.message || "the mix stopped")); };
+      w.postMessage({ kind: "mix", wav: r.files[0].data });
+    });
+    const mb = (n: number) => (n / 1e6).toFixed(n < 1e7 ? 1 : 0);
+    await pipe.uploadFile(mix.blob, mix.hash, "video", (p) => { stop(); step(p >= 1 ? "Checking the upload…" : `Uploading the mix… ${mb(mix.blob.size * p)} of ${mb(mix.blob.size)} MB`, 0.9 + p * 0.08); });
+    stop();
+    step("Making the links…", 0.98);
+    const copy = model.videoCopy();
+    const made = await api(`/v1/projects/${project}/reviews`, { method: "POST", project, schema: reviewCreatedReply, body: {
+      label: o.label, mix: mix.hash, picture: copy?.hash ?? null, info: { ...reviewInfo(model), sync: mix.sync }, start: 0, duration: mix.dur,
+      peaks: mix.peaks, times: o.times, days: o.days, reviewers: o.reviewers,
+    } });
+    await c.reloadReviews();
+    c.setReviewSent({ id: made.id, ids: made.reviewers.map((p) => p.id) });
+    if (!c.shareOpen) toast(`${name} is ready for review. Open Share to copy the links.`);
+  } catch (e) {
+    const why = ctl.signal.aborted ? "canceled" : e instanceof Error ? e.message : String(e);
+    if (!c.shareOpen && why !== "canceled") toast(`Couldn't send ${name}: ${why}`);
+    throw new Error(why);
+  } finally {
+    c.setReviewJob(null);
+  }
+}
+
 function exportDialog() {
   if (exporting) return;
   // The loop and the selected clips' span, for a mix or stems of just that part (rough list).
@@ -3327,7 +3439,7 @@ bridge.onChange = () => {
 if (engine.module()) bridge.attach(engine.module()!);
 // A browser paired before reconnects by itself on every load (it needs the
 // engine, so after attach); the first time is the user's click.
-if (localStorage.getItem("daw.bridge")) void bridge.connect(true);
+if (!REVIEW && localStorage.getItem("daw.bridge")) void bridge.connect(true);
 canvas.onSettled = () => invalidate(false); // sharp waveforms once a zoom stops
 st.loading = false;
 if (st.loop.e > st.loop.s) applyLoop(); // a loop kept from before the reload
@@ -3352,6 +3464,7 @@ addEventListener("beforeunload", (e) => { if (sync.unacked() > 0) e.preventDefau
 (window as unknown as { __arrange: unknown }).__arrange = {
   model, media, pipe, engine, st, sync, rec, bridge, midi, fxPanel, session: ctx.session, canvas: () => canvas, act: ctx.act, autoEdit, commit,
   pic, picEdit,
+  reviewLag: () => reviewLag,
   // Tests: one export's files, as the dialog would make them (./export.ts).
   exportRender: (o: ExportOptions) => renderExport({ model, media, engine, bridge, user: sync.user, project: "Test", projectId: project },
     o, () => {}, new AbortController().signal),
@@ -3367,8 +3480,9 @@ addEventListener("beforeunload", (e) => { if (sync.unacked() > 0) e.preventDefau
   fxState: (hash: string) => loadFxState(project, hash),
 };
 
+if (REVIEW) void loadReviewMix();
 collab = await mountCollab({
-  project, relayUrl, sync, model, version, canvasEl, fmtPos, toast,
+  project, relayUrl, sync, model, version, canvasEl, fmtPos, toast, review: REVIEW,
   commentKey: () => commentKey(keySet),
   media: pipe,
   // A voice note plays on its own; the song stops where it is.
@@ -3395,3 +3509,22 @@ collab = await mountCollab({
 invalidate();
 sync.connect();
 sweepExportFiles();
+
+let reviewLag: number | null = null; // tests: how late the decoder had the mix, in frames
+/** A reviewer's page plays the mix through the engine: download it once, decode it and line it up (../review/mix.ts). */
+async function loadReviewMix() {
+  const r = REVIEW!.data;
+  try {
+    const blob = await pipe.fetchBlob(r.mix, () => {}, "audio/mp4");
+    if (!blob) throw new Error("no mix");
+    const info = r.info ?? {};
+    const sync = info.sync as { at: number; data: string } | undefined;
+    const d = await decodeMix(blob, reviewFrames, sync && typeof sync.at === "number" && typeof sync.data === "string" ? sync : null);
+    media.putHeld(r.mix, d.channels);
+    reviewLag = d.lag;
+    invalidate();
+  } catch (e) {
+    console.warn("review mix", e);
+    toast("Couldn't load the mix. Check your connection and reload the page.");
+  }
+}

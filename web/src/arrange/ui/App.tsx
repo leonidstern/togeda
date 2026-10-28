@@ -21,6 +21,7 @@ import { Shortcuts } from "./Shortcuts";
 import { Toolbar } from "./Toolbar";
 import { UpdateBar } from "./UpdateBar";
 import { PictureWindow, ShareSheet, SpotSheet } from "./Picture";
+import { REVIEW } from "../../review/data";
 
 export function App({ ctx, project }: { ctx: Ctx; project: string }) {
   return (
@@ -29,7 +30,7 @@ export function App({ ctx, project }: { ctx: Ctx; project: string }) {
       <UpdateBar />
       <CollabBanner />
       <div id="middle" className="flex-1 min-h-0 flex">
-        <Browser />
+        {!REVIEW && <Browser />}
         <main id="arrangement" className="flex-1 min-w-0 flex relative bg-arrange">
           <Headers />
           <div id="timeline" className="flex-1 min-w-0 relative overflow-hidden">
@@ -39,11 +40,12 @@ export function App({ ctx, project }: { ctx: Ctx; project: string }) {
             <Loading />
           </div>
         </main>
-        <SessionView />
+        {!REVIEW && <SessionView />}
         <SidePanel />
-        <MidiPanel />
+        {!REVIEW && <MidiPanel />}
       </div>
-      <Bottom />
+      {/* A reviewer's page is the timeline and the comments (Leo 2026-10-28). */}
+      {!REVIEW && <Bottom />}
       <InfoBar />
       <Toast />
       <Export />
