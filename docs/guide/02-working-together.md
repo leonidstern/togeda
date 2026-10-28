@@ -75,8 +75,8 @@ without being able to edit.
 ### On a phone
 
 On a phone (a window under 700 pixels wide) the project opens with a lighter
-bar: Play, the position, **Comments** and **More** (Version History, Share,
-Export and Import). The timeline shows the track names, and Comments and
+bar: Play, the position, **Comments**, **Version History** and **More**
+(Share, Export and Import). The timeline shows the track names, and Comments and
 Version History open over it at full width; **✕** closes them. People who
 can listen or comment see positions as minutes and seconds instead of bars;
 click the position to switch. Reviewers outside the project get a review

@@ -168,9 +168,9 @@ use **Export > AAF** (see [AAF](09-export.md#aaf)).
 
 ## Timecode
 
-- The toolbar shows the playhead's timecode in yellow, next to the frame
-  rate. Pick another rate there if the file's rate is wrong; it changes for
-  everyone. The rates are 23.976, 24, 25, 29.97, 29.97 Drop, 30, 50, 59.94,
+- The middle of the toolbar shows the playhead's timecode in yellow, and
+  its right side the frame rate. Pick another rate there if the file's rate
+  is wrong; it changes for everyone. The rates are 23.976, 24, 25, 29.97, 29.97 Drop, 30, 50, 59.94,
   59.94 Drop and 60 fps. Drop-frame rates count with semicolons.
 - The bottom row of the ruler shows timecode under the bar numbers.
 - **Go to Timecode…** (**Option+G**) moves the playhead to the timecode you

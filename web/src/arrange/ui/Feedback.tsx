@@ -4,10 +4,11 @@
 // what should work better; admins read it on the Waitlist page
 // (services/api/src/feedback.rs). Signed-in people only, so a link visitor
 // doesn't see the button. Next to it, a keyboard button opens Keyboard
-// Shortcuts (Leo 2026-10-28). Both name themselves in the info bar.
+// Shortcuts (Leo 2026-10-28), and before them MIDI Map Mode. They name
+// themselves in the info bar.
 
 import { useState } from "react";
-import { Button } from "react-aria-components";
+import { Button, ToggleButton } from "react-aria-components";
 import { api, ApiError } from "../../account";
 import { Icon } from "../../ui/Icon";
 import { cx, fieldClass, Push, Sheet, sheetBody, sheetH2 } from "../../ui/kit";
@@ -21,6 +22,16 @@ export function ShortcutsButton() {
   return (
     <Button id="open-shortcuts" aria-label="Keyboard Shortcuts" data-info={`Keyboard Shortcuts (${keyLabel("Mod+/")}): every key in Togeda.`}
       onPress={() => act.setShortcuts(true)} className={iconButton}><Icon name="keyboard" /></Button>
+  );
+}
+
+/** MIDI Map Mode (Alt+M), lit blue while on (Leo 2026-10-28: an icon in the info bar, not MIDI on the toolbar). */
+export function MidiButton() {
+  const { midi, act } = useApp();
+  return (
+    <ToggleButton id="midi-toggle" aria-label="MIDI Map Mode" isSelected={midi.mapping} onChange={() => act.midiMap()}
+      data-info={`MIDI Map Mode (${keyLabel("Alt+M")}): map your controller's knobs, faders and buttons.`}
+      className={cx(iconButton, "data-selected:bg-accent data-selected:text-white")}><Icon name="midi" /></ToggleButton>
   );
 }
 

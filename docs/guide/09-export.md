@@ -6,7 +6,7 @@ editor or to share, a DAWproject file that opens in another DAW, or an AAF
 for Pro Tools and the video editor. Choose 48 or 44.1 kHz, 24-bit, 16-bit with dither or 32-bit
 float, and print plug-ins through Togeda Bridge or leave them out.
 
-**Export…** in the toolbar (**Cmd+Option+B**, Bounce Mix in Pro Tools; **Cmd+Shift+E** with Live keys, **Cmd+B** with Logic keys) opens the Export window. The
+**Export** in the toolbar (the arrow out of a page) (**Cmd+Option+B**, Bounce Mix in Pro Tools; **Cmd+Shift+E** with Live keys, **Cmd+B** with Logic keys) opens the Export window. The
 settings are on the left. On the right are the files you'll get, with their
 names, mono or stereo, and the plug-ins in each.
 

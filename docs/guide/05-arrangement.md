@@ -243,7 +243,8 @@ clip. **Save to Computer…** and DAWproject exports include the line.
 
 ## Tracks
 
-- **Cmd+Option+T** adds an audio track. Drag a header to reorder;
+- **Cmd+Option+T** adds an audio track. A line in the track's color runs down
+  the left of each header. Drag a header to reorder;
   right-click a header to rename, color or delete the track.
 - On the right of each header: the track number turns the track on and off
   (mute), **S** solos it, and the two boxes under them set volume and pan.

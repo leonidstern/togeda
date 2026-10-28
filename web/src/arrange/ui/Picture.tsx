@@ -228,12 +228,23 @@ export function PictureDock() {
 /** Timecode and frame rate in the toolbar, with a picture in the project. */
 export function ToolbarTimecode() {
   const app = useApp();
-  const { model, canEdit } = app;
+  const { model } = app;
   if (!model.video()) return null;
   return (
     <>
       <span id="timecode" data-picture-tc data-info={`Timecode of the picture at the playhead. Go to Timecode: ${keyLabel("Alt+G")}`}
         className="lcd h-ctl flex items-center px-2.5 rounded-2 bg-lane shadow-[inset_0_0_0_1px_var(--color-seg)] text-yellow text-title font-medium tabular-nums tracking-[0.4px] whitespace-nowrap" />
+    </>
+  );
+}
+
+/** The picture's frame rate, on the right of the toolbar (film projects only). */
+export function ToolbarFrameRate() {
+  const app = useApp();
+  const { model, canEdit } = app;
+  if (!model.video()) return null;
+  return (
+    <>
       <Select id="frame-rate" small label="Frame rate" value={rateId(model.videoRate())} isDisabled={!canEdit() || model.videoLocked()} className="flex-none"
         options={RATES.map((r) => ({ id: r.id, label: r.label }))}
         onChange={(id) => { const r = RATES.find((x) => x.id === id); if (r) app.picture.edit.setRate(r.rate); }} />
