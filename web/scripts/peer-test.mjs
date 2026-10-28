@@ -54,7 +54,7 @@ bad(null);
 const gc = mallory.clip(good);
 gc.set("gainDb", "loud"); gc.set("fades", [10, "x", "lin", "lin"]); gc.set("name", 42);
 gc.set("warp", [true, "complex", "up", false]); gc.set("wb", -5);
-mallory.markerMap.set("m2", { tick: -1, name: "Before" });
+mallory.markerMap.set("m2", { tick: "soon", name: "Before" }); // a stored tick may be below 0 (its Delete Time shift), but not text
 mallory.markerMap.set("m3", "chorus");
 const node = mallory.tree.roots().find((n) => n.id === t);
 node.data.set("pan", 9); node.data.set("volumeDb", "max"); node.data.set("name", { x: 1 });
