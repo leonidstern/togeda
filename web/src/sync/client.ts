@@ -77,6 +77,9 @@ function done(tx: IDBTransaction): Promise<void> {
 // own: the writing tab's counter end for its own commits; p: that tab's peer
 // (older entries have none and belong to the single peer of the old "meta").
 type LogEntry = { u: Uint8Array; own: number | null; p?: string };
+/** A record in the log: one entry, or a burst written as one record (`b`). */
+type LogRecord = LogEntry | { b: LogEntry[] };
+const entries = (recs: LogRecord[]): LogEntry[] => recs.flatMap((r) => ("b" in r ? r.b : [r]));
 type Meta = { ackedOwn: number };
 
 /**
@@ -155,7 +158,7 @@ export async function openProject<P extends { colorIdx: number }>(
     const tx = idb.transaction(["kv", "log"]);
     meta = (await req(tx.objectStore("kv").get(`meta:${me}`))) ?? meta;
     const snap: Uint8Array | undefined = await req(tx.objectStore("kv").get("snap"));
-    const log: LogEntry[] = await req(tx.objectStore("log").getAll());
+    const log = entries(await req(tx.objectStore("log").getAll()));
     const blobs = [...(snap ? [snap] : []), ...log.map((e) => e.u)];
     if (blobs.length) doc.importBatch(blobs);
     logCount = log.length;
@@ -189,23 +192,26 @@ export async function openProject<P extends { colorIdx: number }>(
   async function flush() {
     const batch = queued;
     queued = [];
+    // The batch goes into the log first, as one record, so a burst is on
+    // disk at once (stress Y3: 2000 records took over a second to write, and
+    // a reload a second after 2000 edits could keep none of them). The
+    // slower compaction comes after.
+    const add = idb.transaction("log", "readwrite");
+    add.objectStore("log").add(batch.length === 1 ? batch[0].e : { b: batch.map((x) => x.e) } satisfies LogRecord);
+    await done(add);
+    for (const { e, ok } of batch) { if (e.own !== null && e.own > durableOwn) durableOwn = e.own; ok(); }
     logCount += batch.length;
     if (logCount > 500) {
       // Other tabs write to the same log: take their entries into this doc
       // first, so the snapshot that replaces the log keeps them.
       const tx = idb.transaction(["kv", "log"], "readwrite");
-      const log: LogEntry[] = await req(tx.objectStore("log").getAll());
+      const log = entries(await req(tx.objectStore("log").getAll()));
       if (log.length) doc.importBatch(log.map((e) => e.u));
       tx.objectStore("kv").put(doc.export({ mode: "snapshot" }), "snap");
       tx.objectStore("log").clear();
       logCount = 0;
       await done(tx);
-    } else {
-      const tx = idb.transaction("log", "readwrite");
-      for (const { e } of batch) tx.objectStore("log").add(e);
-      await done(tx);
     }
-    for (const { e, ok } of batch) { if (e.own !== null && e.own > durableOwn) durableOwn = e.own; ok(); }
   }
   function persist(u: Uint8Array, own: number | null): Promise<void> {
     return new Promise((ok) => {
