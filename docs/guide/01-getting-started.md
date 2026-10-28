@@ -41,8 +41,9 @@ Me** and **Trash**.
   Plug-ins and Places. Drag anything from here onto a track.
 - **Arrangement** (middle): tracks and clips on a timeline. Press **Tab** for
   [Session View](06-session-view.md).
-- **Detail View** (bottom): **Clip View** for the selected clip, **Track View**
-  for the selected track's plug-ins. **Shift+Tab** switches between them;
+- **Detail View** (bottom): **Clip View** for the selected clip (with
+  **Clip FX** to render a plug-in onto it, **Option+R**), **Track View**
+  for the selected track's plug-ins. **Shift+Tab** switches between Clip and Track View,
   **Option+D** or its **Hide** button hides it. Drag the bar on its top edge
   to resize it.
 - **Info bar** (bottom edge): what the thing under the pointer does, and

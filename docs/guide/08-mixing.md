@@ -134,6 +134,51 @@ same plug-ins, or to save CPU.
 - It needs Togeda Bridge connected. A track that other tracks play into
   (through Audio To) can't be committed; commit those tracks first.
 
+### Render a plug-in onto a clip
+
+**Render with Plug-in…** in a clip's right-click menu (or **Option+R**)
+opens the plug-in list in the **Clip FX** column of the Clip View, as
+AudioSuite in Pro Tools: a plug-in is rendered onto the clip's audio, so
+everyone hears it, with or without the plug-in or Togeda Bridge. Use it for
+dialogue cleanup (a de-noiser or de-esser) or any plug-in you want printed
+onto one clip and not the whole track.
+
+![The Clip FX column in the Clip View](images/process-clip.png)
+
+At the top, **Version** shows what the clip plays now; Preview and Render
+start from it. Below the line:
+
+1. Pick a plug-in. **Plug-in Window** opens it to set it up.
+2. **Preview** (lit yellow while on) loops the clip through it while you
+   change its settings; only you hear it. It plays again a moment after each
+   change.
+3. **Render** prints it as a new version. The clip's name now says which
+   plug-ins play, such as "Bass (Test Gain)".
+
+The line at the bottom says what's going on: loading, previewing, or that a
+render will drop later versions.
+
+- Rendering includes **Handles 2 s** before and after the clip, so you can
+  still trim and fade it. To make a clip longer than that, pick **Original**
+  in the **Version** menu, trim it, then pick version 1 and **Edit
+  Settings…**: the versions render again for its new length.
+- Clips split or copied from one recording share their versions. Render
+  works on **All Copies** or **This Clip** (which then gets its own versions).
+- The **Version** menu lists the Original and each render with who made it
+  and when. Picking one plays it at once, for everyone. **Edit Settings…**
+  opens the version's plug-in with its saved settings; **Render** renders it
+  and the versions after it again. **Delete** takes the version out and
+  renders the ones after it again. Editing a version needs its plug-in in
+  your Togeda Bridge.
+- Rendering on an earlier version deletes the versions after it; **Delete
+  Unused** does that on purpose. **Cmd+Z** undoes each Render, version
+  switch, Edit Settings or Delete in one step, and the original is always
+  kept.
+- Exports, stems and Commit Track use the version playing.
+- Tools that only work in a DAW's offline or ARA mode (VocALign, Revoice Pro,
+  CEDAR Retouch) and plug-ins that only come as AAX can't be used: a clip
+  plug-in runs the way it plays live.
+
 ### Pictures and meters
 
 Many plug-ins get a picture of what they do above their four main knobs:

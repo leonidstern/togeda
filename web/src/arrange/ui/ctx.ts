@@ -54,6 +54,7 @@ export type LocalState = {
   scrollY: number;
   sidebar: boolean;
   fx: boolean;                               // Detail View shows the selected track (Track View), else the clip
+  process: boolean;                          // Alt+R asked the Clip View to open its Process plug-in picker
   fxSel: string[];                           // devices selected in Track View: slot keys, or "rack:<id>"
   macroMap: { rack: string; n: number } | null; // a rack in Map mode, and the macro a click maps to
   clock: "bars" | "time";
@@ -200,8 +201,8 @@ export type Ctx = {
     toggleSidebar(): void; toggleFx(): void; exportDialog(): void;
     /** Arrangement or Session View (Tab). */
     setView(view: "arrange" | "session"): void;
-    /** Detail View: the selected clip or the selected track (Shift+Tab). */
-    setDetail(view: "clip" | "track"): void;
+    /** Detail View: the selected clip, the selected track (Shift+Tab), or Process for the clip (Alt+R). */
+    setDetail(view: "clip" | "track" | "process"): void;
     locate(tick: number): void;
     importFiles(files: File[]): void; addTrack(): void; loadDemo(): void; showProjects(): void;
     /** The project's name, for everyone (owners and editors). */
