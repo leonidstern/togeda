@@ -116,6 +116,11 @@ void refresh() {
         v.detail = instances ? wformat("%s\n%d plug-in%s running", host(paired->origin).c_str(), instances,
                                        instances == 1 ? "" : "s")
                              : toWide(host(paired->origin));
+    } else if (st.pairingPaused) {
+        // Wrong codes came in (Bridge.cpp kMaxWrongCodes): nothing pairs until a new code.
+        v.name = true;
+        v.code = L"Pairing paused";
+        v.detail = L"Wrong codes were typed. Press Ctrl+N for a new code.";
     } else {
         v.code = toWide(st.code.size() == 6 ? st.code.substr(0, 3) + " " + st.code.substr(3) : st.code);
         v.detail = L"Enter this code in the DAW to connect.";

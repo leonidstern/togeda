@@ -625,7 +625,7 @@ export async function buildPlan(project: El, zip: Zip): Promise<Plan> {
       slotOf.set(d, key);
       out.push({ key, plugin, name, vendor: (d.attrs.deviceVendor ?? "").slice(0, 64), format, bypass: deviceOff(d), state: b64 });
     }
-    if (left.length) skip(`${info.name}: ${left.join(", ")} (the source DAW's own devices and instruments don't come across)`);
+    if (left.length) skip(`${info.name}: ${left.join(", ")} (built-in devices and instruments from the other DAW can't be imported)`);
     return out;
   }
 
@@ -682,7 +682,7 @@ export async function buildPlan(project: El, zip: Zip): Promise<Plan> {
     const isGroup = info.group && !isReturn;
     if (isGroup) {
       const n = infos.filter((x) => x.parent === info || (x.channel?.attrs.destination && x.channel.attrs.destination === info.channel?.attrs.id)).length;
-      change(`Group "${info.name}" comes in as a track that its ${plural(n, "track")} play into (Audio To), with its volume, pan, plug-ins and automation.`);
+      change(`Group “${info.name}” comes in as a track that its ${plural(n, "track")} play into (Audio To), with its volume, pan, plug-ins and automation.`);
     }
     const audioClips = t?.audio ?? [];
     const content = info.el.attrs.contentType ?? "";
@@ -752,10 +752,10 @@ export async function buildPlan(project: El, zip: Zip): Promise<Plan> {
       dest = d.channel?.attrs.destination;
     }
   }
-  if (tracks.some((p) => p.auto.length) || master.auto.length) change("Automation is saved with the project; it plays once automation lands in the engine.");
+  if (tracks.some((p) => p.auto.length) || master.auto.length) change("Automation is kept with the project but doesn't play back yet.");
 
   if (midi.length) skip(`MIDI tracks: ${midi.join("; ")}. Bounce them to audio in the source DAW and import again.`);
-  if (missing.size) skip(`Audio stored outside the file: ${[...missing].map((m) => m.split(/[\\/]/).pop()).join(", ")}. Export with "include audio" or import those files separately.`);
+  if (missing.size) skip(`Audio stored outside the file: ${[...missing].map((m) => m.split(/[\\/]/).pop()).join(", ")}. Export again with “Include audio”, or import those files separately.`);
   if (launcher) skip(`${plural(launcher, "clip slot")} outside a scene`);
   const warpedBy = new Map<string, number[]>();
   for (const w of warpedRatios) {

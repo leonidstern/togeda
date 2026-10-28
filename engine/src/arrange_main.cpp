@@ -13,6 +13,7 @@
 #include <emscripten/wasm_worker.h>
 #include <emscripten/webaudio.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdlib>
@@ -490,8 +491,17 @@ EMSCRIPTEN_KEEPALIVE void daw_project_commit_export() {
     gExportSrc = gBuilding;
     gBuilding = nullptr;
 }
+// The frames the next passes render: [start, end), or the whole song from 0
+// when end <= start (the default). daw_export_length() gives end - start.
+static int64_t gExportStart = 0, gExportEnd = 0;
+EMSCRIPTEN_KEEPALIVE void daw_export_range(double start, double end) {
+    gExportStart = int64_t(std::max(0.0, start));
+    gExportEnd = int64_t(std::max(0.0, end));
+}
+static bool exportRanged() { return gExportEnd > gExportStart; }
 EMSCRIPTEN_KEEPALIVE double daw_export_length() {
-    return gExportSrc ? double(daw::exportLength(*gExportSrc)) : 0.0;
+    if (!gExportSrc) return 0.0;
+    return exportRanged() ? double(gExportEnd - gExportStart) : double(daw::exportLength(*gExportSrc));
 }
 EMSCRIPTEN_KEEPALIVE int daw_export_channels(int track) {
     return gExportSrc ? daw::trackChannels(*gExportSrc, track) : 1;
@@ -502,8 +512,9 @@ EMSCRIPTEN_KEEPALIVE int daw_export_begin(int track, int mode, float masterGain,
                                           int measure, int rate) {
     if (!gExportSrc) return 0;
     const auto m = mode ? daw::StemMode::AsHeard : daw::StemMode::ForMixing;
-    gExporter = std::make_unique<daw::Exporter>(daw::exportView(*gExportSrc, track, m, masterGain),
-                                                channels, daw::exportLength(*gExportSrc));
+    gExporter = exportRanged()
+        ? std::make_unique<daw::Exporter>(daw::exportView(*gExportSrc, track, m, masterGain), channels, gExportEnd, gExportStart)
+        : std::make_unique<daw::Exporter>(daw::exportView(*gExportSrc, track, m, masterGain), channels, daw::exportLength(*gExportSrc));
     gMeter = measure && gExporter->channels() == 2 ? std::make_unique<daw::LoudnessMeter>(rate) : nullptr;
     gExportStats = {};
     return gExporter->channels();
@@ -534,6 +545,7 @@ EMSCRIPTEN_KEEPALIVE void daw_export_loudness(double* out) {
     out[3] = gMeter->samplePeakDb();
 }
 EMSCRIPTEN_KEEPALIVE void daw_export_end() {
+    gExportStart = gExportEnd = 0;
     gExporter.reset();
     gMeter.reset();
     gExportL = {};

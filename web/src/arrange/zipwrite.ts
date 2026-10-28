@@ -27,7 +27,7 @@ export function zip(entries: { name: string; data: Blob; crc: number }[], now = 
   for (const e of entries) {
     const name = enc.encode(e.name);
     const size = e.data.size;
-    if (offset + size > 0xfffffffe) throw new Error("The export is larger than 4 GB, which needs ZIP64 (not built yet).");
+    if (offset + size > 0xfffffffe) throw new Error("This export is over 4 GB, too big for one ZIP. Export fewer tracks at a time.");
     const local = new DataView(new ArrayBuffer(30));
     local.setUint32(0, 0x04034b50, true);
     local.setUint16(4, 20, true);

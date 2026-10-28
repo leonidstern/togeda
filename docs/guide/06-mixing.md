@@ -9,6 +9,11 @@ and **S** for solo. Drag the line above it to make it taller or shorter; when
 it is short it folds into compact boxes. In Arrangement View each track header
 has the same number, **S**, volume and pan boxes.
 
+Every knob, fader and number box works the same way: drag up or down
+(**Shift** for fine steps), or turn the scroll wheel over it. Double-click it
+or **Option**-click it to reset (0 dB, center, or a send off). Click a number
+box to type a value.
+
 ![Mixer](images/mixer.png)
 
 ## Checking the mix on Main
@@ -42,7 +47,7 @@ no returns.
 ## Routing
 
 The **Out** pop-up at the top of a mixer strip sends a track to another track
-or a return instead of Main, for example to put several tracks through one
+or a return instead of the Main track, for example to put several tracks through one
 plug-in. Solo keeps the path open, as in Ableton Live.
 
 ## Plug-ins and racks
@@ -64,6 +69,10 @@ cards with knobs, left to right.
   has eight **Macros**: choose **Map**, then move any plug-in control to link
   it to a macro. One macro can turn several controls at once. **Rand** sets
   the macros at random. **Cmd+Shift+G** ungroups.
+
+Select the **Main** track (the last header) for its Track View: plug-ins
+there, such as a compressor or limiter, work on the whole mix. Exports don't
+include the Main track's plug-ins yet.
 
 ### Pictures and meters
 
@@ -123,6 +132,6 @@ plays dry.
 
 ## Audio settings
 
-The gauge button in the toolbar opens the **Audio** menu: output latency
+**Audio** in the toolbar opens the Audio menu: output latency
 (**Low** or **Safe**), dropouts and your device's sample rate. Togeda moves to
 Safe by itself if Low keeps dropping out.

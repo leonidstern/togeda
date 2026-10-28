@@ -42,8 +42,13 @@ export function matches(ev: KeyboardEvent, combo: string): boolean {
 
 const NAMES: Record<string, string> = {
   ArrowLeft: "←", ArrowRight: "→", ArrowUp: "↑", ArrowDown: "↓", Delete: isMac ? "⌫" : "Delete",
-  Return: isMac ? "↩" : "Enter", Escape: "Esc", Space: "Space", "=": "+",
+  Return: isMac ? "↩" : "Enter", Escape: "Esc", Space: "Space", "=": isMac ? "+" : "Plus",
 };
+
+/** The modifier's name in prose: "Option-drag" on a Mac, "Alt-drag" elsewhere. */
+export const ALT = isMac ? "Option" : "Alt";
+/** How to open a context menu, in prose. */
+export const RIGHT_CLICK = isMac ? "Control-click" : "right-click";
 
 /** How a combo is shown in menus and the shortcut sheet: ⌘⇧E on a Mac, Ctrl+Shift+E elsewhere. */
 export function keyLabel(combo: string): string {
@@ -51,5 +56,6 @@ export function keyLabel(combo: string): string {
   const key = parts.pop() || "+";
   const name = NAMES[key] ?? key;
   if (isMac) return `${parts.includes("Alt") ? "⌥" : ""}${parts.includes("Shift") ? "⇧" : ""}${parts.includes("Mod") ? "⌘" : ""}${name}`;
-  return [...parts.map((p) => (p === "Mod" ? "Ctrl" : p)), name].join("+");
+  // Windows order: Ctrl, Alt, Shift, then the key.
+  return [parts.includes("Mod") && "Ctrl", parts.includes("Alt") && "Alt", parts.includes("Shift") && "Shift", name].filter(Boolean).join("+");
 }

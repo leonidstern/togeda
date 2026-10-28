@@ -21,6 +21,7 @@ import { signal } from "../ui/store";
 import { onBeforeReload } from "../update";
 import type { Row, View } from "./canvas";
 import { Model } from "./model";
+import { keyLabel } from "./keys";
 
 export type Anchor = { k: "clip"; clip: string; dt: number } | { k: "time"; s: number; e: number | null; track: string | null };
 export type Reply = { id: string; author: string; at: number; body: string; deleted: unknown };
@@ -58,6 +59,7 @@ export async function mountCollab(h: CollabHooks) {
   const { project, sync, model } = h;
   const signed = await signedIn();
   const names = new Map<string, string>();
+  let infoAt = 0; // when the people list was last asked for
   const seenRestores = new Set<string>();
   /** Pins follow scroll and zoom without re-rendering the panels. */
   const view = signal();
@@ -85,7 +87,14 @@ export async function mountCollab(h: CollabHooks) {
     rows: h.rows,
     fmtPos: h.fmtPos,
 
-    nameOf: (id: string) => names.get(id) ?? (id === c.info?.me ? "You" : "Someone"),
+    nameOf: (id: string) => {
+      const n = names.get(id);
+      if (n) return n;
+      if (id === c.info?.me) return "You";
+      // Someone who joined after the list was loaded (stress Y7): ask again, at most every 10 s.
+      if (c.info && Date.now() - infoAt > 10_000) { infoAt = Date.now(); void loadInfo(); }
+      return "Someone";
+    },
     myId: () => c.info?.me ?? "",
     canComment: () => !!comments && comments.role() >= 0 && comments.role() <= 2,
     canEditProject: () => sync.canEdit(),
@@ -233,6 +242,7 @@ export async function mountCollab(h: CollabHooks) {
   // ---------- Project info, title, sign-in banner ----------
 
   async function loadInfo() {
+    infoAt = Date.now();
     try {
       c.info = await api(`/v1/projects/${project}`, { project, schema: projectInfoReply });
       for (const p of c.info.people) names.set(p.id, p.name);
@@ -313,7 +323,7 @@ export async function mountCollab(h: CollabHooks) {
     try {
       await api(`/v1/projects/${project}/versions`, { method: "POST", body: { name, kind: "named" }, project });
       h.toast(`Saved version “${name}”.`);
-    } catch (e) { h.toast(`Could not save the version: ${String(e)}`); }
+    } catch (e) { console.warn(e); h.toast("Couldn't save the version. Check your connection and try again."); }
     await loadVersions();
   }
 
@@ -334,7 +344,7 @@ export async function mountCollab(h: CollabHooks) {
       await api(`/v1/projects/${project}/restore-lock`, { method: "POST", project });
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) h.toast(`${String(e.body.by ?? "Someone")} is restoring a version. Try again in a moment.`);
-      else h.toast(`Could not restore: ${String(e)}`);
+      else { console.warn(e); h.toast("Couldn't restore the version. Check your connection and try again."); }
       return;
     }
     try {
@@ -347,9 +357,10 @@ export async function mountCollab(h: CollabHooks) {
       await settle();
       await api(`/v1/projects/${project}/versions`, { method: "POST", body: { kind: "restore", name: `Restored ${when}` }, project });
       sync.setPresence({ restored: { id, at: v.at, n: Date.now() } });
-      h.toast(`Restored the version from ${when}. Press ${navigator.platform.startsWith("Mac") ? "Cmd" : "Ctrl"}+Z to undo.`);
+      h.toast(`Restored the version from ${when}. ${keyLabel("Mod+Z")} undoes it.`);
     } catch (e) {
-      h.toast(`Could not restore: ${String(e)}`);
+      console.warn(e);
+      h.toast("Couldn't restore the version. Check your connection and try again.");
     } finally {
       await api(`/v1/projects/${project}/restore-lock`, { method: "DELETE", project }).catch(() => {});
       void loadVersions();

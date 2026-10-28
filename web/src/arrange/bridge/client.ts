@@ -7,6 +7,7 @@
 // https pages), so we try wss first; Chrome can fall back to ws.
 
 import type { DawArrange } from "../engine";
+import { fxState, loadFxState } from "../fxstates";
 import { fxOff, type FxParamInfo, type FxSlot, type Model, type Track } from "../model";
 import { catalogSeen } from "./catalog";
 import type { BridgeMessage } from "./messages";
@@ -91,6 +92,8 @@ export class BridgeClient {
   private sent = new Map<string, string>();  // track -> chain signature last sent
   private on = new Set<number>();            // links switched on in the engine
   private stateTimers = new Map<string, number>();
+  private lastSync: [Model, string, string] | null = null;
+  private noState = new Set<string>();        // settings hashes that couldn't be fetched: load with defaults
   private values = new Map<string, Record<string, number>>(); // "track|key" -> parameter values the bridge has
   private mod: DawArrange | null = null;
   private nextReq = 1;
@@ -115,7 +118,7 @@ export class BridgeClient {
    *  quiet: the page's own reconnect on load, which stays off without a
    *  message when Togeda Bridge isn't running. */
   async connect(quiet = false) {
-    if (!this.mod) return this.change("unreachable", "The audio engine hasn't loaded.");
+    if (!this.mod) return this.change("unreachable", "Audio isn't ready yet. Try again in a moment.");
     this.change("connecting", "");
     // A first socket on the page: Chrome shows its local-network prompt for
     // the page, then the worker's socket is allowed too.
@@ -201,7 +204,7 @@ export class BridgeClient {
         // The bridge proves it holds our token: not some other app on the port (security critique 9).
         if (this.pending && msg.mac !== await hmac(this.pending.token, `bridge|${this.pending.nonce}|${this.nonce}`)) {
           this.disconnect();
-          return this.change("unreachable", "Something else is answering on Togeda Bridge's port. Quit it and start Togeda Bridge.");
+          return this.change("unreachable", "Another app is using Togeda Bridge's port. Quit that app, then open Togeda Bridge again.");
         }
         this.pending = null;
         this.change("ready", "");
@@ -284,7 +287,7 @@ export class BridgeClient {
         return;
       case "error":
         if (msg.req !== undefined && this.waiting.has(msg.req)) {
-          this.waiting.get(msg.req)!.fail(new Error(msg.message ?? "Togeda Bridge refused."));
+          this.waiting.get(msg.req)!.fail(new Error(msg.message ?? "Togeda Bridge refused the connection. Pair again."));
           this.waiting.delete(msg.req);
           return;
         }
@@ -293,7 +296,9 @@ export class BridgeClient {
           localStorage.removeItem(STORE);
           return this.change("pairing", "Togeda Bridge doesn't know this browser any more. Pair again.");
         }
-        if (msg.code === "bad-code") return this.change("pairing", msg.message ?? "Wrong code.");
+        if (msg.code === "bad-code") return this.change("pairing", msg.message ?? "That code doesn't match. Check the code in Togeda Bridge and try again.");
+        // After 3 wrong codes Bridge stops pairing until a new code is made in its window.
+        if (msg.code === "pairing-paused") return this.change("pairing", msg.message ?? "Togeda Bridge stopped pairing after wrong codes. Choose New Pairing Code in Togeda Bridge, then type the new code.");
         if (msg.message) this.change(undefined, msg.message);
         return;
     }
@@ -336,6 +341,7 @@ export class BridgeClient {
 
   /** Sends changed chains to the bridge. Call after model changes. */
   sync(model: Model, project: string, projectName: string) {
+    this.lastSync = [model, project, projectName];
     this.model = model;
     this.project = { id: project, name: projectName };
     if (this.state !== "ready") return;
@@ -365,8 +371,24 @@ export class BridgeClient {
       const sig = JSON.stringify(t.fx.map((s) => [s.key, s.plugin, fxOff(t, s)])); // off with its rack too
       want.set(t.id, sig);
       if (this.sent.get(t.id) === sig) continue;
+      // Settings stored by hash come from the bucket first; the chain waits for them.
+      const waiting = t.fx.filter((s) => s.stateHash && fxState(s.stateHash) === undefined && !this.noState.has(s.stateHash));
+      if (waiting.length) {
+        // Until then the track keeps the chain it had (if any), and the next sync tries again.
+        const had = this.sent.get(t.id);
+        if (had === undefined) want.delete(t.id);
+        else want.set(t.id, had);
+        for (const s of waiting) {
+          void loadFxState(project, s.stateHash!).then((b64) => {
+            if (b64 === null) this.noState.add(s.stateHash!);
+            if (this.lastSync) this.sync(...this.lastSync);
+          });
+        }
+        continue;
+      }
+      const state = (s: FxSlot) => (s.stateHash ? (fxState(s.stateHash) ?? null) : s.state);
       this.send({ t: "chain", track: t.id, trackName: t.name, project, projectName, rate: 48000,
-        slots: t.fx.map((s: FxSlot) => ({ key: s.key, plugin: s.plugin, bypass: fxOff(t, s), state: s.state, by: s.by, params: s.params })) });
+        slots: t.fx.map((s: FxSlot) => ({ key: s.key, plugin: s.plugin, bypass: fxOff(t, s), state: state(s), by: s.by, params: s.params })) });
     }
     this.syncValues(model);
     for (const id of this.sent.keys()) {
@@ -429,12 +451,15 @@ export class BridgeClient {
     const abort = () => fail(new Error("Render cancelled."));
     o.signal?.addEventListener("abort", abort);
     try {
+      // Settings stored by hash come from the bucket first (fxstates.ts).
+      const states = await Promise.all(t.fx.map((s) =>
+        s.stateHash ? loadFxState(this.project.id, s.stateHash).then((b64) => b64 ?? s.state) : Promise.resolve(s.state)));
       const ready = await new Promise<{ stream: number; latency: number }>((ok, no) => {
         const timer = setTimeout(() => no(new Error("Togeda Bridge took too long to load the plug-ins.")), 120_000);
         loaded = { ok: (v) => { clearTimeout(timer); ok(v); }, no: (e) => { clearTimeout(timer); no(e); } };
         if (failed) return loaded.no(failed);
         this.send({ t: "chain", track: id, trackName: `${t.name} (render)`, project: this.project.id, projectName: this.project.name, rate: 48000,
-          slots: t.fx.map((s: FxSlot) => ({ key: s.key, plugin: s.plugin, bypass: fxOff(t, s), state: s.state, by: s.by, params: s.params })) });
+          slots: t.fx.map((s: FxSlot, i) => ({ key: s.key, plugin: s.plugin, bypass: fxOff(t, s), state: states[i], by: s.by, params: s.params })) });
       });
       loaded = null;
       stream = ready.stream;

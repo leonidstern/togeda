@@ -4,9 +4,12 @@
 // No services needed: the relay and api are stood in for.
 // Usage: pnpm build && pnpm preview & node scripts/update-e2e.mjs http://localhost:4173/ [screenshot dir]
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { chromium } from "playwright";
 
 const app = process.argv[2] ?? "http://localhost:4173/";
+// This build's protocol (src/protocol.ts): the same one is "a newer build", the next one "reload to keep working".
+const PROTOCOL = Number(readFileSync(new URL("../src/protocol.ts", import.meta.url), "utf8").match(/PROTOCOL = (\d+)/)[1]);
 const shots = process.argv[3];
 const browser = await chromium.launch();
 let failed = false;
@@ -35,7 +38,7 @@ const focus = (page) => page.evaluate(() => dispatchEvent(new Event("focus")));
   check((await bar(own)) === null, "same build: no bar");
   await own.close();
 
-  const page = await open({ version: { build: "000000000000", protocol: 1 } });
+  const page = await open({ version: { build: "000000000000", protocol: PROTOCOL } });
   await focus(page);
   await page.waitForSelector("#update-bar[data-state=new]", { timeout: 5000 });
   check((await bar(page)).text.startsWith("New version is ready"), "newer build: bar shows");
@@ -49,7 +52,7 @@ const focus = (page) => page.evaluate(() => dispatchEvent(new Event("focus")));
 
 // Pages the services turn away.
 for (const [what, opts] of [
-  ["version.json protocol 2", { version: { build: "000000000000", protocol: 2 } }],
+  [`version.json protocol ${PROTOCOL + 1}`, { version: { build: "000000000000", protocol: PROTOCOL + 1 } }],
   ["relay closes with 4426", { relayClose: 4426 }],
   ["api answers 426", { api426: true }],
 ]) {

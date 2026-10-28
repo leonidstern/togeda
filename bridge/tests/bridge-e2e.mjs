@@ -172,7 +172,8 @@ function checkAligned(got, pos, sig, gain, upTo, what) {
 // ---------- Run ----------
 
 const proc = spawn(bin, [], {
-  env: { ...process.env, DAW_BRIDGE_DATA: data, DAW_BRIDGE_PORT: String(PORT), DAW_BRIDGE_CODE: CODE,
+  // ORIGIN is a dev address, which builds with a CI run number (macOS, Windows) don't let in by themselves.
+  env: { ...process.env, DAW_BRIDGE_DATA: data, DAW_BRIDGE_PORT: String(PORT), DAW_BRIDGE_CODE: CODE, DAW_BRIDGE_ORIGINS: ORIGIN,
     DAW_BRIDGE_FORMATS: formats, DAW_BRIDGE_PICK: samples,
     // CLAP left out of the DAW's list (the window's checkboxes): a project that uses one still loads it.
     DAW_BRIDGE_HIDE: formats.includes("clap") ? "CLAP" : "" },
@@ -188,6 +189,8 @@ try {
   ok((await connect({ origin: "https://evil.example" })).status?.includes("403"), "refuses a foreign Origin");
   ok((await connect({ host: `evil.example:${PORT}` })).status?.includes("421"), "refuses a foreign Host (DNS rebinding)");
   ok((await connect({ secure: false, origin: "" })).status?.includes("403"), "refuses a missing Origin");
+  ok((await connect({ origin: "https://0a1b2c3d.browser-daw-staging.pages.dev" })).status?.includes("403"),
+    "refuses a Pages preview address (old deployments stay online)");
 
   // Pairing over wss, with the bridge's own authority as the only trusted CA.
   const a = await connect();
@@ -196,6 +199,8 @@ try {
   ok(hello.nonce?.length === 32 && hello.tls === true, "hello with a nonce over TLS");
   a.send({ t: "plugins" });
   ok((await a.msg("error")).code === "unauthenticated", "nothing works before pairing");
+  a.send({ t: "ping", at: "x" });  // used to end the process (nlohmann's value() throws on a wrong type)
+  ok((await a.next((m) => m.t === "pong")).at === 0, "a field of the wrong type is read as its default, before pairing");
   a.send({ t: "pair", code: "000000", name: "test" });
   ok((await a.msg("paired")).code === "bad-code", "wrong code refused");
   a.send({ t: "pair", code: CODE, name: "Chrome on test" });
@@ -539,14 +544,32 @@ try {
   b.send({ t: "removePlace", place });
   ok((await b.next((m) => m.t === "places" && !m.list.length)).list.length === 0, "Remove from Places forgets it");
 
+  // Wrong types in a paired session's chain: defaults, not a crash.
+  b.send({ t: "chain", track: "typed", rate: "fast", slots: [{ key: "k", plugin: 5, bypass: "yes" }] });
+  ok((await b.next((m) => m.t === "chain" && m.track === "typed")).slots?.length === 1,
+    "a chain with fields of the wrong type gets an answer");
+  b.send({ t: "unchain", track: "typed" });
+
   // A stranger with a made-up pairing.
   const c = await connect();
   const h3 = await c.msg("hello");
   c.send({ t: "auth", id: "deadbeef", nonce: "0".repeat(32), mac: "x" });
   ok((await c.msg("error")).code === "unpaired", "unknown pairing refused");
   void h3;
+
+  // Guessing the code: after 3 wrong codes pairing stops, even for the right code, until New Code.
+  const d = await connect();
+  await d.msg("hello");
+  const tries = [];
+  for (const code of ["000001", "000002", "000003", CODE]) {
+    d.send({ t: "pair", code, name: "guess" });
+    tries.push((await d.next((m) => m.t === "error" && m.for === "pair")).code);
+  }
+  ok(tries.join() === "bad-code,bad-code,pairing-paused,pairing-paused",
+    `pairing pauses after 3 wrong codes (${tries.join(", ")})`);
   b.close();
   c.close();
+  d.close();
 } catch (e) {
   console.error(e);
   failures++;

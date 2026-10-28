@@ -7,11 +7,11 @@
 // For now CanvasKit is driven from TypeScript; moving the drawing into
 // render.wasm (C++ against Skia) is a later step of ENG-101.
 
-import CanvasKitInit, { type Canvas, type CanvasKit, type Font, type GrDirectContext, type Paint, type Path, type Surface } from "canvaskit-wasm";
+import CanvasKitInit, { type Canvas, type CanvasKit, type Font, type GrDirectContext, type Paint, type Path, type Surface, type Vertices } from "canvaskit-wasm";
 import ckWasm from "canvaskit-wasm/bin/canvaskit.wasm?url";
 import { C } from "../palette";
 import { SIZE } from "../ui/sizes";
-import { fadeGain, type FadeShape } from "./model";
+import { fadeGain, PPQ, type FadeShape } from "./model";
 
 /** As tall as the bar above the track headers (the bar size token). */
 // The ruler, as in Live (Leo 2026-10-27): sections, bar numbers (drag to
@@ -56,6 +56,8 @@ export type DrawClip = {
 export type Scene = {
   rows: Row[]; clips: DrawClip[];
   ticksPerBeat: number; ticksPerBar: number;
+  /** For the song time on the ruler at the deepest zooms. */
+  bpm: number;
   markers: { tick: number; name: string }[];
   loop: { on: boolean; s: number; e: number };
   playhead: number;
@@ -64,6 +66,8 @@ export type Scene = {
   ghosts: { row: number; s: number; e: number; color: string }[];
   accent: string;
   dropRow: number | null;
+  /** The selected track's row key: its lane is lit too, so S, U and Shift+Tab's target shows (I2). */
+  selectedRow?: string | null;
   /** While moving or trimming (C3): a line at the edge that snaps and a tag with where it is. */
   guide: { tick: number; row: number; text: string } | null;
   /** A take being recorded: drawn from where it started to the playhead (F4). */
@@ -74,7 +78,28 @@ export type Hit =
   | { area: "markers" | "bars" | "play"; tick: number }
   | { area: "lane"; tick: number; row: number | null; clip: DrawClip | null; part: "body" | "left" | "right" | "fade-in" | "fade-out" | "curve-in" | "curve-out" | null };
 
-type WavePaths = { outer: Path; inner: Path; sx: number; line: boolean };
+// Zoomed out the shapes are meshes of whole-pixel columns: no path to fill on
+// the GPU each frame (stress X5: 30 tracks scrolled at 6–10 fps).
+type Shape = Path | Vertices | null;
+type WavePaths = { outer: Shape; inner: Shape; sx: number; line: boolean };
+
+/** Lanczos taps either side: enough for the curve to read true, cheap per point. */
+const TAPS = 8;
+const sinc = (x: number) => (x === 0 ? 1 : Math.sin(Math.PI * x) / (Math.PI * x));
+/**
+ * The audio between samples as it plays back (band-limited, Lanczos-windowed
+ * sinc), not straight lines: it shows peaks that fall between two samples.
+ */
+function sampleAt(data: Float32Array, t: number): number {
+  const k0 = Math.floor(t);
+  let v = 0;
+  for (let k = k0 - TAPS + 1; k <= k0 + TAPS; k++) {
+    if (k < 0 || k >= data.length) continue;
+    const d = t - k;
+    v += data[k] * sinc(d) * sinc(d / TAPS);
+  }
+  return v;
+}
 // Loudness per overview bin, by decoded file; null while it is being made.
 const rmsCache = new WeakMap<Float32Array, Float32Array | null>();
 
@@ -106,7 +131,7 @@ async function makeRms(pcm: Float32Array[], per: number): Promise<Float32Array> 
 }
 
 /** A fill dark enough that its title needs light text (indigo velvet). */
-const dark = (c: string) => {
+export const dark = (c: string) => {
   const n = parseInt(c.slice(1, 7), 16), lin = (v: number) => ((v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
   return 0.2126 * lin(n >> 16) + 0.7152 * lin((n >> 8) & 255) + 0.0722 * lin(n & 255) < 0.18;
 };
@@ -123,7 +148,7 @@ export class ArrangeCanvas {
   private paint: Paint;
   private font: Font;
   private smallFont: Font;
-  private waves = new Map<string, { sig: string; px: number; outer: Path; inner: Path; line: boolean }>();
+  private waves = new Map<string, { sig: string; range: string; px: number; outer: Shape; inner: Shape; line: boolean }>();
   // While the zoom changes, waveforms are stretched from their last build and
   // rebuilt once it settles (S5: rebuilding every path each frame of a zoom).
   private zoomPx = 0;
@@ -253,7 +278,7 @@ export class ArrangeCanvas {
     for (const [i, r] of scene.rows.entries()) {
       if (r.y + r.h < visibleTop || r.y > visibleBottom) continue;
       p.setStyle(ck.PaintStyle.Fill);
-      p.setColor(hex(ck, scene.dropRow === i ? C.drop : r.kind === "lane" ? C.lane : r.kind === "master" ? C.master : C.track));
+      p.setColor(hex(ck, scene.dropRow === i ? C.drop : r.kind === "lane" ? C.lane : scene.selectedRow === r.key ? C.selected : r.kind === "master" ? C.master : C.track));
       c.drawRect(ck.XYWHRect(0, r.y, w, r.h), p);
       for (let t = t0; t <= t1; t += minor) {
         const x = Math.round(this.x(view, t)) + 0.5;
@@ -345,23 +370,27 @@ export class ArrangeCanvas {
     const a0 = line ? Math.floor(Math.max(0, -x0) / 1024) * 1024 : 0;
     const a1 = line ? Math.min(width, Math.ceil(Math.max(0, view.width - x0) / 1024) * 1024 + 1024) : Math.min(Math.ceil(width), 20000);
     const rms = !line && wv.pcm?.length ? this.rmsOf(wv.pcm, wv.perPeak) : null;
-    const sig = `${clip.s}|${clip.e}|${wv.frameAtS}|${height}|${wv.peaks.length}|${wv.gain}|${line}|${!!wv.pcm}|${!!rms}|${a0}|${a1}|${wv.warped?.sig ?? ""}|${wv.line?.sig ?? ""}`;
+    const sig = `${this.dpr}|${clip.s}|${clip.e}|${wv.frameAtS}|${height}|${wv.peaks.length}|${wv.gain}|${line}|${!!wv.pcm}|${!!rms}|${wv.warped?.sig ?? ""}|${wv.line?.sig ?? ""}`;
+    const range = `${a0}|${a1}`;
     // The clip's gain at a source frame, with its gain line.
     const lineAt = wv.line?.at;
     const gainAt = lineAt ? (f: number) => wv.gain * lineAt(f) : () => wv.gain;
     const cached = this.waves.get(clip.key);
     if (cached && cached.sig === sig) {
-      if (cached.px === view.pxPerTick) return { ...cached, sx: 1 };
-      if (performance.now() - this.zoomAt < 200) {
+      if (cached.px === view.pxPerTick && cached.range === range) return { ...cached, sx: 1 };
+      // While zooming, the last shape is stretched (its width and visible
+      // part change with every step) and rebuilt once the zoom rests.
+      if (cached.px !== view.pxPerTick && performance.now() - this.zoomAt < 200) {
         this.settle ??= window.setTimeout(() => { this.settle = null; this.onSettled(); }, 220);
         return { ...cached, sx: view.pxPerTick / cached.px };
       }
     }
-    cached?.outer.delete();
+    cached?.outer?.delete();
     cached?.inner?.delete();
     const ck = this.ck;
-    const outer = new ck.PathBuilder(), inner = new ck.PathBuilder();
+    let outerShape: Shape = null, innerShape: Shape = null;
     if (line) {
+      const outer = new ck.PathBuilder(), inner = new ck.PathBuilder();
       const pcm = wv.pcm!, n = pcm.length >= 2 && height >= 40 ? 2 : 1, strip = height / n;
       for (let ch = 0; ch < n; ch++) {
         const data = pcm[ch], mid = strip * ch + strip / 2, amp = (strip / 2) * 0.9;
@@ -376,10 +405,22 @@ export class ArrangeCanvas {
             if (wv.warped) { while (x < a1 && fr(x + 1) <= f) x++; const a = fr(x), b = fr(x + 1); pts.push([x + (b > a ? (f - a) / (b - a) : 0), y(data[f], f)]); }
             else pts.push([(f - wv.frameAtS) / framesPerPx, y(data[f], f)]);
           }
+          // Two pixels or more a sample (the super zoom, as Ableton): the
+          // curve the samples make, a point per pixel (Leo picked it without
+          // sample dots, 2026-10-27).
+          if (framesPerPx <= 0.5) {
+            pts.length = 0;
+            for (let x = a0; x <= a1; x++) {
+              const t = fr(x);
+              if (t < -TAPS || t > data.length + TAPS) continue;
+              pts.push([x, y(sampleAt(data, t), t)]);
+            }
+          }
         } else {
-          // A few samples per pixel: each column spans its lowest to highest sample.
-          for (let x = a0; x <= a1; x++) {
-            const f0 = Math.floor(fr(x)), f1 = Math.floor(fr(x + 1));
+          // A few samples per pixel: each device pixel's column spans its lowest to highest sample.
+          const dpr = this.dpr;
+          for (let d = Math.floor(a0 * dpr); d <= a1 * dpr; d++) {
+            const x = d / dpr, f0 = Math.floor(fr(x)), f1 = Math.floor(fr((d + 1) / dpr));
             if (f1 <= 0 || f0 >= data.length) continue;
             let lo = Infinity, hi = -Infinity;
             for (let f = Math.max(0, f0); f < Math.min(data.length, Math.max(f1, f0 + 1)); f++) { const v = data[f]; if (v < lo) lo = v; if (v > hi) hi = v; }
@@ -394,30 +435,58 @@ export class ArrangeCanvas {
         outer.lineTo(pts[pts.length - 1][0], mid);
         outer.close();
       }
+      outerShape = outer.detachAndDelete();
+      innerShape = inner.detachAndDelete();
     } else {
-      const mid = height / 2, amp = mid * 0.95;
+      // A column per device pixel (two per point on Retina), flat-topped and
+      // on whole pixels so the edges stay sharp (Leo's crisper waveforms,
+      // 2026-10-27). Each column reads only its own frames: the overview
+      // bins, or the samples once a column is narrower than a bin, so it
+      // never borrows its neighbour's peak when zoomed in.
+      const dpr = this.dpr, snap = (v: number) => Math.round(v * dpr) / dpr;
+      const mid = snap(height / 2), amp = mid * 0.95;
+      const pcm = wv.pcm?.length ? wv.pcm : null;
+      const d0 = Math.floor(a0 * dpr), d1 = Math.ceil(a1 * dpr);
       const top: number[] = [], loud: number[] = [];
-      for (let x = a0; x <= a1; x++) {
-        const f0 = fr(x), f1 = f0 + Math.max(fr(x + 1) - f0, wv.perPeak);
+      for (let d = d0; d < d1; d++) {
+        const f0 = fr(d / dpr), f1 = fr((d + 1) / dpr);
         let m = 0, sq = 0, k = 0;
-        for (let i = Math.floor(f0 / wv.perPeak); i < Math.ceil(f1 / wv.perPeak) && i < wv.peaks.length; i++) {
-          if (i < 0) continue;
-          if (wv.peaks[i] > m) m = wv.peaks[i];
-          if (rms) { sq += rms[i] * rms[i]; k++; }
+        if (pcm && f1 - f0 < wv.perPeak) {
+          const e = Math.min(pcm[0].length, Math.max(Math.floor(f1), Math.floor(f0) + 1));
+          for (const ch of pcm)
+            for (let f = Math.max(0, Math.floor(f0)); f < e; f++) { const v = Math.abs(ch[f]); if (v > m) m = v; }
+          // The loudness stays the bin's: over a few samples it would be the peak.
+          const i = Math.floor(f0 / wv.perPeak);
+          if (rms && i >= 0 && i < rms.length) { sq = rms[i] * rms[i]; k = 1; }
+        } else {
+          const i0 = Math.floor(f0 / wv.perPeak), i1 = Math.max(i0 + 1, Math.ceil(f1 / wv.perPeak));
+          for (let i = Math.max(0, i0); i < i1 && i < wv.peaks.length; i++) {
+            if (wv.peaks[i] > m) m = wv.peaks[i];
+            if (rms) { sq += rms[i] * rms[i]; k++; }
+          }
         }
         const g = gainAt(f0);
-        top.push(Math.min(1, m * g) * amp);
+        top.push(snap(Math.min(1, m * g) * amp));
         // Without the samples yet, a third of the peak stands in for the loudness.
-        loud.push(Math.min(1, (rms ? (k ? Math.sqrt(sq / k) * 1.4 : 0) : m / 3) * g, m * g) * amp);
+        loud.push(snap(Math.min(1, (k ? Math.sqrt(sq / k) * 1.4 : rms ? 0 : m / 3) * g, m * g) * amp));
       }
-      for (const [b, v] of [[outer, top], [inner, loud]] as const) {
-        b.moveTo(a0, mid - v[0]);
-        for (let i = 1; i < v.length; i++) b.lineTo(a0 + i, mid - v[i]);
-        for (let i = v.length - 1; i >= 0; i--) b.lineTo(a0 + i, mid + v[i]);
-        b.close();
-      }
+      const x = (i: number) => (d0 + i) / dpr;
+      // Two triangles a run of equal columns; the columns sit on whole device
+      // pixels, so they need no antialiasing and look as the filled path did.
+      const mesh = (v: number[]) => {
+        const pts: number[] = [];
+        for (let i = 0; i < v.length;) {
+          let j = i + 1;
+          while (j < v.length && v[j] === v[i]) j++;
+          if (v[i] > 0) { const xa = x(i), xb = x(j), ya = mid - v[i], yb = mid + v[i]; pts.push(xa, ya, xb, ya, xb, yb, xa, ya, xb, yb, xa, yb); }
+          i = j;
+        }
+        return pts.length ? ck.MakeVertices(ck.VertexMode.Triangles, pts, null, null, null, false) : null;
+      };
+      outerShape = mesh(top);
+      innerShape = mesh(loud);
     }
-    const entry = { sig, px: view.pxPerTick, outer: outer.detachAndDelete(), inner: inner.detachAndDelete(), line };
+    const entry = { sig, range, px: view.pxPerTick, outer: outerShape, inner: innerShape, line };
     this.waves.set(clip.key, entry);
     return { ...entry, sx: 1 };
   }
@@ -520,7 +589,9 @@ export class ArrangeCanvas {
         path.delete();
       }
     } else {
-      p.setColor(hex(ck, clip.color, (clip.dim ? 0.1 : 0.26) * a));
+      // Leo's pick (look D, 2026-10-27): as Ableton, a light clip in the
+      // track color with a dark waveform. Take lanes stay dim.
+      p.setColor(hex(ck, clip.color, (clip.dim ? 0.1 : 0.85) * a));
       c.drawRect(rect, p);
     }
     for (const h of clip.highlights ?? []) {
@@ -530,22 +601,26 @@ export class ArrangeCanvas {
     const wave = this.wavePath(clip, x0, x1 - x0, y1 - y0 - head, view);
     if (wave) {
       const { outer, inner, sx, line } = wave;
+      // Dark on the clip, light on the darkest track colors (indigo velvet).
+      const ink = clip.dim ? clip.color : dark(clip.color) ? C.white : C.ink;
+      const fill = (sh: Shape) => { if (!sh) return; if (line) c.drawPath(sh as Path, p); else c.drawVertices(sh as Vertices, ck.BlendMode.Modulate, p); };
       const paint = (light: number, solid: number) => {
-        p.setColor(hex(ck, clip.color, light));
-        c.drawPath(outer, p);
-        p.setColor(hex(ck, clip.color, solid));
+        p.setColor(hex(ck, ink, light));
+        fill(outer);
+        p.setColor(hex(ck, ink, solid));
         if (line) { p.setStyle(ck.PaintStyle.Stroke); p.setStrokeWidth(1 / sx); }
-        c.drawPath(inner, p);
+        fill(inner);
         p.setStyle(ck.PaintStyle.Fill);
       };
       c.save();
-      c.translate(x0, y0 + head);
+      // On whole device pixels, so the columns' edges are sharp.
+      c.translate(Math.round(x0 * this.dpr) / this.dpr, Math.round((y0 + head) * this.dpr) / this.dpr);
       c.scale(sx, 1);
-      paint((clip.dim ? 0.15 : 0.42) * a, (clip.dim ? 0.35 : 0.95) * a);
+      paint((clip.dim ? 0.2 : 0.3) * a, (clip.dim ? 0.4 : 0.85) * a);
       for (const h of clip.highlights ?? []) {
         c.save();
         c.clipRect(ck.LTRBRect((this.x(view, h.s) - x0) / sx, 0, (this.x(view, h.e) - x0) / sx, y1 - y0), ck.ClipOp.Intersect, false);
-        paint(0.5, 1);
+        paint(0.6, 1);
         c.restore();
       }
       c.restore();
@@ -558,6 +633,8 @@ export class ArrangeCanvas {
     if (head) {
       p.setColor(clip.pending ? hex(ck, C.ctl) : hex(ck, clip.color, clip.muted ? 0.35 : 1));
       c.drawRect(ck.LTRBRect(x0, y0, x1, y0 + head), p);
+      // A hairline under the name: the body is now nearly the name bar's color (look D).
+      if (!clip.pending && !clip.dim) { p.setColor(hex(ck, C.ink, 0.25)); c.drawRect(ck.LTRBRect(x0, y0 + head - 1 / this.dpr, x1, y0 + head), p); }
       p.setColor(hex(ck, clip.pending || clip.muted || dark(clip.color) ? C.text : C.ink));
       this.text(c, clip.pending ? `Waiting for audio · ${clip.name}` : clip.name, nx + 6, y0 + 11, x1 - nx - 12, this.smallFont);
     } else if (!clip.highlights?.length) {
@@ -644,6 +721,22 @@ export class ArrangeCanvas {
       if (t < 0) continue;
       p.setColor(hex(ck, C.text2));
       c.drawText(String(Math.round(t / scene.ticksPerBar) + 1), this.x(view, t) + 4, BARS_END - 6, p, this.smallFont);
+    }
+    // Zoomed in past the sixteenths (the super zoom): the song time.
+    if (minor * view.pxPerTick > w / 2 && scene.bpm > 0) {
+      const msPerTick = 60_000 / (scene.bpm * PPQ), pxPerMs = view.pxPerTick / msPerTick;
+      const stepMs = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100].find((s) => s * pxPerMs >= 90) ?? 100;
+      const dec = stepMs < 1 ? 4 : 3;
+      for (let i = Math.floor((view.scrollTick * msPerTick) / stepMs); ; i++) {
+        const ms = i * stepMs, x = this.x(view, ms / msPerTick);
+        if (x > w) break;
+        if (ms < 0) continue;
+        p.setColor(hex(ck, C.tick));
+        c.drawRect(ck.XYWHRect(Math.round(x) + 0.5, BARS_END - 5, 1, 5), p);
+        const min = Math.floor(ms / 60_000), sec = (ms - min * 60_000) / 1000;
+        p.setColor(hex(ck, C.text2));
+        c.drawText(`${min}:${sec.toFixed(dec).padStart(dec + 3, "0")}`, x + 4, BARS_END - 6, p, this.smallFont);
+      }
     }
     // Markers (PUX-77) as pills.
     // The first nine carry their number: that key jumps there (Pro Tools' memory locations).

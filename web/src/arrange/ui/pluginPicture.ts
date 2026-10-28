@@ -493,7 +493,7 @@ export function draw(g: CanvasRenderingContext2D, w: number, h: number, pic: Pic
     g.stroke();
     if (pan) { g.fillStyle = c.text; g.font = "10px -apple-system, system-ui, sans-serif"; g.fillText("L", 2, top + 4); g.fillText("R", 2, bot + 2); }
     if (live?.t !== undefined) { const t = live.t % span; dot(Math.max(x0, X(t)), Y(t)); }
-    corner(`${pic.hz ? `${pic.hz < 10 ? pic.hz.toFixed(2) : pic.hz.toFixed(1)} Hz` : pic.rate} · Depth ${Math.round(pic.depth * 100)} %`);
+    corner(`${pic.hz ? `${pic.hz < 10 ? pic.hz.toFixed(2) : pic.hz.toFixed(1)} Hz` : pic.rate} · Depth ${Math.round(pic.depth * 100)}%`);
   } else if (pic.kind === "crush") {
     // A 1 kHz sine over 2 ms, and what's left of it: steps for the bits, holds for the rate.
     const mid = h / 2 + 4, amp = h / 2 - 12;
@@ -528,7 +528,7 @@ export function draw(g: CanvasRenderingContext2D, w: number, h: number, pic: Pic
     g.fillText("mono", cx - r, cy + 4 > h ? h - 1 : cy + 4); g.textAlign = "right"; g.fillText("wide", cx + r, cy + 4 > h ? h - 1 : cy + 4); g.textAlign = "left";
     const tx = cx + r + 12;
     g.font = "11px -apple-system, system-ui, sans-serif";
-    g.fillText(`Width ${Math.round(pic.width * 100)} %`, tx, 16);
+    g.fillText(`Width ${Math.round(pic.width * 100)}%`, tx, 16);
     g.fillText("Correlation", tx, 34);
     g.fillStyle = c.dot;
     g.fillText(corr === null ? "—" : `${corr >= 0 ? "+" : "−"}${Math.abs(corr).toFixed(2)}`, tx, 48);
@@ -555,11 +555,11 @@ export function describe(pic: Picture, sel: number): string {
     return `EQ curve, ${pic.bands.length} band${pic.bands.length === 1 ? "" : "s"}${b ? `; ${b.label}: ${b.g.toFixed(1)} dB at ${Math.round(b.f)} Hz` : ""}`;
   }
   if (pic.kind === "dyn") return pic.gate ? `Gate: threshold ${pic.th.toFixed(1)} dB` : `Compressor curve: threshold ${pic.th.toFixed(1)} dB, ratio ${pic.ratio.toFixed(1)} to 1`;
-  if (pic.kind === "delay") return `Delay repeats, feedback ${Math.round(pic.fb * 100)} %`;
+  if (pic.kind === "delay") return `Delay repeats, feedback ${Math.round(pic.fb * 100)}%`;
   if (pic.kind === "filter") return `${FILTER_NAMES[pic.type]} filter at ${Math.round(pic.f)} Hz`;
   if (pic.kind === "sat") return `Saturation curve, drive ${pic.drive.toFixed(1)} dB`;
-  if (pic.kind === "lfo") return `${pic.what === "trem" ? "Tremolo" : pic.what === "pan" ? "Auto-pan" : "Modulation"}: rate ${pic.hz ? `${pic.hz.toFixed(2)} Hz` : pic.rate}, depth ${Math.round(pic.depth * 100)} %`;
+  if (pic.kind === "lfo") return `${pic.what === "trem" ? "Tremolo" : pic.what === "pan" ? "Auto-pan" : "Modulation"}: rate ${pic.hz ? `${pic.hz.toFixed(2)} Hz` : pic.rate}, depth ${Math.round(pic.depth * 100)}%`;
   if (pic.kind === "crush") return `Bitcrusher${pic.bits !== null ? `, ${pic.bits} bits` : ""}${pic.hz !== null ? `, ${Math.round(pic.hz)} Hz` : ""}`;
-  if (pic.kind === "width") return `Stereo width ${Math.round(pic.width * 100)} %`;
+  if (pic.kind === "width") return `Stereo width ${Math.round(pic.width * 100)}%`;
   return `Reverb tail, about ${pic.decay.toFixed(1)} s`;
 }

@@ -10,6 +10,7 @@ import { useSignal } from "../../ui/store";
 import { Avatar, Checkbox, cx, fieldClass, Push, pushClass, Sheet, sheetBody, sheetH2, Tip, Tool } from "../../ui/kit";
 import { RULER_H } from "../canvas";
 import type { Collab, Thread } from "../collab";
+import { whenAt } from "../browser";
 import { useApp } from "./ctx";
 
 const small = "text-text2 text-[11px]";
@@ -40,8 +41,8 @@ export function CollabBanner() {
         <a className={cx(pushClass({ small: true }), "no-underline inline-flex items-center")} href={c.currentUrl()}>Back to Current</a>
       </>}
       {b.kind === "noaccess" && <>
-        <span>You have no access to this project. Ask the owner to share it with you.</span><span className="flex-1" />
-        <a className={cx(pushClass({ small: true }), "no-underline inline-flex items-center")} href={homeUrl()}>Your Projects</a>
+        <span>You don't have access to this project. Ask the owner to share it with you.</span><span className="flex-1" />
+        <a className={cx(pushClass({ small: true }), "no-underline inline-flex items-center")} href={homeUrl()}>Projects</a>
       </>}
       {b.kind === "viewer" && <>
         <span>You can view this project.{c.signed ? "" : " Sign in to comment if the link allows it."}</span><span className="flex-1" />
@@ -68,9 +69,9 @@ export function CollabSheets({ project }: { project: string }) {
 function SignInSheet({ c }: { c: Collab }) {
   const [msg, setMsg] = useState("");
   return (
-    <Sheet isOpen={c.signInOpen} onOpenChange={c.setSignInOpen} label="Sign in" className="w-[min(480px,calc(100vw-32px))]">
+    <Sheet isOpen={c.signInOpen} onOpenChange={c.setSignInOpen} label="Sign In" className="w-[min(480px,calc(100vw-32px))]">
       <div className={sheetBody}>
-        <h2 className={sheetH2}>Sign in</h2>
+        <h2 className={sheetH2}>Sign In</h2>
         <Push data-google onPress={async () => { const e = await signInWithGoogle(); if (e) setMsg(e); }}>Continue with Google</Push>
         <p className="msg my-3 text-[12px] min-h-4 text-text2" role="status">{msg}</p>
         <div className="foot flex gap-2 justify-end items-center"><Push slot="close">Cancel</Push></div>
@@ -238,8 +239,9 @@ function History({ c }: { c: Collab }) {
       <div className={panelBody}>
         {list.map((v) => (
           <div key={v.id} className={cx(card, "version gap-[3px]", v.kind)}>
-            <div className="vt">{v.kind === "named" ? <b className="font-medium">{v.name ?? ""}</b> : v.kind === "restore" ? <b className="font-medium">{v.name ?? "Restored"}</b> : <span>{new Date(v.at).toLocaleString()}</span>}</div>
-            <small className={small}>{v.kind === "auto" ? "" : `${new Date(v.at).toLocaleString()} · `}{v.summary}</small>
+            <div className="vt">{v.kind === "named" ? <b className="font-medium">{v.name ?? ""}</b> : v.kind === "restore" ? <b className="font-medium">{v.name ?? "Restored"}</b> : <span>{whenAt(v.at)}</span>}</div>
+            {/* Who and when only (Leo 2026-10-27): an edit count says little. */}
+            <small className={small}>{v.kind === "auto" ? "" : `${whenAt(v.at)} · `}{v.authors.length ? v.authors.join(", ") : v.summary.split(":")[0]}</small>
             {v.note && <p className="my-0.5 text-text2">{v.note}</p>}
             <div className="acts flex gap-1.5 justify-end">
               <a className={cx(pushClass({ small: true }), "no-underline inline-flex items-center")} href={c.previewUrl(v.id)}>Preview</a>

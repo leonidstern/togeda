@@ -17,6 +17,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::proto::{frame, Reason, ACK, BLOB, JOINED, PRESENCE, REJECT, UPDATE};
 use common::auth::Role;
+use common::store::{doc_path, Store};
 
 /// The genesis peer (CD-15). Clients may never write as this peer.
 pub const SYS_PEER: u64 = 1;
@@ -34,6 +35,24 @@ const QUIET: Duration = Duration::from_secs(120);
 const QUIET: Duration = Duration::from_millis(300);
 /// ... or after this long of continuous editing.
 const BUSY: Duration = Duration::from_secs(30 * 60);
+/// CD-58: the history is packed into the bucket after this many updates ...
+#[cfg(not(test))]
+const PACK_ROWS: i64 = 1000;
+#[cfg(test)]
+const PACK_ROWS: i64 = 20;
+/// ... or this long after the first change since the last pack, and when the
+/// room unloads.
+#[cfg(not(test))]
+const PACK_AFTER: Duration = Duration::from_secs(10 * 60);
+#[cfg(test)]
+const PACK_AFTER: Duration = Duration::from_millis(500);
+/// A pack that failed is tried again after this long.
+#[cfg(not(test))]
+const PACK_RETRY: Duration = Duration::from_secs(60);
+#[cfg(test)]
+const PACK_RETRY: Duration = Duration::from_millis(200);
+/// CD-74: auto versions older than this thin to the last one per day.
+const THIN_AFTER_DAYS: i32 = 30;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum DocKind {
@@ -198,16 +217,24 @@ pub struct Room {
     edits: BTreeMap<String, u32>,
     first_edit: Option<tokio::time::Instant>,
     last_edit: tokio::time::Instant,
+    /// Where packed history goes (CD-58); None keeps it all in update_log.
+    store: Option<Store>,
+    /// Update rows after the newest packed snapshot, and when the first of
+    /// them (or the last failed pack) was.
+    unpacked: i64,
+    pack_due: Option<tokio::time::Instant>,
 }
 
 impl Room {
-    /// Takes the lease (bumping its epoch), then loads the update log (CD-57).
+    /// Takes the lease (bumping its epoch), then loads the newest packed
+    /// snapshot and the update log after it (CD-57, CD-58).
     pub async fn load(
         project: String,
         kind: DocKind,
         node: &str,
         db: &PgPool,
         writes: mpsc::UnboundedSender<WriteReq>,
+        store: Option<Store>,
     ) -> Result<Room, String> {
         let err = |e: sqlx::Error| e.to_string();
         let epoch: i64 = sqlx::query_scalar(
@@ -221,15 +248,37 @@ impl Room {
         .fetch_one(db)
         .await
         .map_err(err)?;
-        let rows: Vec<(i64, Vec<u8>)> = sqlx::query_as(
-            "select seq, bytes from update_log where project = $1::uuid and doc = $2::doc_kind order by seq",
+        let snap: Option<(i64, String)> = sqlx::query_as(
+            "select seq, object_key from snapshots where project = $1::uuid and doc = $2::doc_kind
+             order by seq desc limit 1",
         )
         .bind(&project)
         .bind(kind.as_str())
-        .fetch_all(db)
+        .fetch_optional(db)
         .await
         .map_err(err)?;
         let doc = LoroDoc::new();
+        let packed = snap.as_ref().map_or(0, |(s, _)| *s);
+        if let Some((_, key)) = &snap {
+            let store = store
+                .as_ref()
+                .ok_or("history is packed but MEDIA_EDGE_URL is not set")?;
+            let bytes = store
+                .get(key)
+                .await?
+                .ok_or_else(|| format!("packed history {key} is missing"))?;
+            doc.import(&bytes).map_err(|e| e.to_string())?;
+        }
+        let rows: Vec<(i64, Vec<u8>)> = sqlx::query_as(
+            "select seq, bytes from update_log where project = $1::uuid and doc = $2::doc_kind and seq > $3
+             order by seq",
+        )
+        .bind(&project)
+        .bind(kind.as_str())
+        .bind(packed)
+        .fetch_all(db)
+        .await
+        .map_err(err)?;
         let blobs: Vec<Vec<u8>> = rows.iter().map(|(_, b)| b.clone()).collect();
         if !blobs.is_empty() {
             doc.import_batch(&blobs).map_err(|e| e.to_string())?;
@@ -250,16 +299,19 @@ impl Room {
             last_colour: HashMap::new(),
             conns: HashMap::new(),
             epoch,
-            next_seq: rows.last().map_or(1, |(s, _)| s + 1),
+            next_seq: rows.last().map_or(packed, |(s, _)| *s) + 1,
             writes,
             edits: BTreeMap::new(),
             first_edit: None,
             last_edit: tokio::time::Instant::now(),
+            store,
+            unpacked: rows.len() as i64,
+            pack_due: (!rows.is_empty()).then(|| tokio::time::Instant::now() + PACK_AFTER),
         };
-        if rows.is_empty() && kind == DocKind::Project {
+        if snap.is_none() && rows.is_empty() && kind == DocKind::Project {
             room.genesis().await?;
         }
-        tracing::info!(project = %room.project, updates = rows.len(), epoch, "room loaded");
+        tracing::info!(project = %room.project, packed, updates = rows.len(), epoch, "room loaded");
         Ok(room)
     }
 
@@ -280,12 +332,13 @@ impl Room {
         data.insert("kind", "master").map_err(e)?;
         data.insert("name", "Master").map_err(e)?;
         meta.insert("masterId", master.to_string()).map_err(e)?;
-        for (i, name) in ["Drums", "Bass", "Keys", "Vocals"].iter().enumerate() {
+        // One empty track to drop audio on (Leo 2026-10-27: not four named ones).
+        {
             let id = tree.create(None).map_err(e)?;
             let d: LoroMap = tree.get_meta(id).map_err(e)?;
             d.insert("kind", "audio").map_err(e)?;
-            d.insert("name", *name).map_err(e)?;
-            d.insert("color", i as i64).map_err(e)?;
+            d.insert("name", "Audio 1").map_err(e)?;
+            d.insert("color", 0i64).map_err(e)?;
             d.insert("volumeDb", 0.0).map_err(e)?;
             d.insert("pan", 0.0).map_err(e)?;
             d.insert("mute", false).map_err(e)?;
@@ -323,7 +376,11 @@ impl Room {
         self.writes
             .send(req)
             .map_err(|_| "writer gone".to_string())?;
-        wait.await.map_err(|_| "writer gone".to_string())?
+        wait.await.map_err(|_| "writer gone".to_string())??;
+        self.unpacked += 1;
+        self.pack_due
+            .get_or_insert_with(|| tokio::time::Instant::now() + PACK_AFTER);
+        Ok(())
     }
 
     fn send(&self, conn: u64, msg: Message) {
@@ -682,23 +739,39 @@ impl Room {
             .map_err(|e| e.to_string())
     }
 
+    #[cfg(test)]
+    pub fn clip_count(&self) -> usize {
+        self.doc.get_map("clips").len()
+    }
+
     pub fn is_idle(&self) -> bool {
         self.conns.is_empty()
     }
 
     /// Cuts an auto version after 2 minutes with no edits, or after 30
-    /// minutes of continuous editing (CD-70).
+    /// minutes of continuous editing (CD-70), and packs the history when
+    /// it is due (CD-58).
     pub async fn tick(&mut self) {
-        let Some(first) = self.first_edit else { return };
-        if self.last_edit.elapsed() >= QUIET || first.elapsed() >= BUSY {
-            self.cut_version().await;
+        if let Some(first) = self.first_edit {
+            if self.last_edit.elapsed() >= QUIET || first.elapsed() >= BUSY {
+                self.cut_version().await;
+            }
+        }
+        let due = self
+            .pack_due
+            .is_some_and(|t| tokio::time::Instant::now() >= t);
+        if self.unpacked >= PACK_ROWS || due {
+            self.pack().await;
         }
     }
 
-    /// Before unloading, keeps the last edits as a version.
+    /// Before unloading, keeps the last edits as a version and packs them.
     pub async fn unload(&mut self) {
         if self.first_edit.is_some() {
             self.cut_version().await;
+        }
+        if self.unpacked > 0 {
+            self.pack().await;
         }
     }
 
@@ -706,16 +779,18 @@ impl Room {
         let authors: Vec<String> = self.edits.keys().cloned().collect();
         let n: u32 = self.edits.values().sum();
         let r = sqlx::query(
-            "insert into versions (project, seq, kind, authors, summary)
+            "insert into versions (project, seq, kind, authors, summary, vv)
              select $1::uuid, $2, 'auto', $3::uuid[],
                     coalesce(string_agg(coalesce(nullif(u.name, ''), split_part(u.email, '@', 1)), ', '
-                                        order by u.name), 'Someone') || ': ' || $4
+                                        order by u.name), 'Someone') || ': ' || $4,
+                    $5
              from users u where u.id = any($3::uuid[])",
         )
         .bind(&self.project)
         .bind(self.next_seq - 1)
         .bind(&authors)
         .bind(format!("{n} edit{}", if n == 1 { "" } else { "s" }))
+        .bind(self.doc.oplog_vv().encode())
         .execute(&self.db)
         .await;
         match r {
@@ -725,6 +800,120 @@ impl Room {
             }
             Err(e) => tracing::error!(project = %self.project, "version: {e}"),
         }
+    }
+
+    /// CD-58: writes the doc with its full history to the bucket, reads it
+    /// back, then trims update_log up to it. Nothing a person sees changes:
+    /// every version and every edit stay in the packed history.
+    pub async fn pack(&mut self) {
+        let Some(store) = self.store.clone() else {
+            return;
+        };
+        if self.unpacked == 0 {
+            self.pack_due = None;
+            return;
+        }
+        let seq = self.next_seq - 1;
+        let key = doc_path(&self.project, self.kind.as_str(), seq);
+        match self.pack_to(&store, seq, &key).await {
+            Ok(old) => {
+                self.unpacked = 0;
+                self.pack_due = None;
+                // The newest snapshot holds all history: older ones are spare.
+                for k in old.iter().filter(|k| **k != key) {
+                    if let Err(e) = store.delete(k).await {
+                        tracing::warn!(project = %self.project, "spare snapshot {k}: {e}");
+                    }
+                }
+                tracing::info!(project = %self.project, doc = self.kind.as_str(), seq, "history packed");
+            }
+            Err(e) => {
+                // An uploaded snapshot that wasn't recorded is only a spare
+                // file; it's never deleted here in case the commit went through.
+                tracing::error!(project = %self.project, doc = self.kind.as_str(), "pack: {e}");
+                self.pack_due = Some(tokio::time::Instant::now() + PACK_RETRY);
+            }
+        }
+    }
+
+    async fn pack_to(&self, store: &Store, seq: i64, key: &str) -> Result<Vec<String>, String> {
+        let bytes = self
+            .doc
+            .export(ExportMode::Snapshot)
+            .map_err(|e| e.to_string())?;
+        store.put(key, bytes.clone()).await?;
+        if store.get(key).await?.as_deref() != Some(&bytes[..]) {
+            return Err("the stored snapshot reads back different".into());
+        }
+        let err = |e: sqlx::Error| e.to_string();
+        let mut tx = self.db.begin().await.map_err(err)?;
+        let epoch: Option<i64> = sqlx::query_scalar(
+            "select epoch from room_leases where project = $1::uuid and doc = $2::doc_kind for update",
+        )
+        .bind(&self.project)
+        .bind(self.kind.as_str())
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(err)?;
+        if epoch != Some(self.epoch) {
+            return Err("lease lost".into());
+        }
+        if self.kind == DocKind::Project {
+            // Named versions from the api take the same lock (projects.rs).
+            sqlx::query("select pg_advisory_xact_lock(4243, hashtext($1))")
+                .bind(&self.project)
+                .execute(&mut *tx)
+                .await
+                .map_err(err)?;
+            place_versions(&mut tx, &self.project, seq).await?;
+            // CD-74: named and restore versions stay; auto versions past 30
+            // days keep the last one per day (the list showed only those).
+            sqlx::query(
+                "delete from versions v where v.project = $1::uuid and v.kind = 'auto'
+                   and v.created_at < now() - make_interval(days => $2)
+                   and v.id not in (select distinct on (date_trunc('day', created_at)) id from versions
+                                    where project = $1::uuid and kind = 'auto'
+                                    order by date_trunc('day', created_at), created_at desc)",
+            )
+            .bind(&self.project)
+            .bind(THIN_AFTER_DAYS)
+            .execute(&mut *tx)
+            .await
+            .map_err(err)?;
+        }
+        sqlx::query(
+            "insert into snapshots (project, doc, seq, object_key, vv) values ($1::uuid, $2::doc_kind, $3, $4, $5)
+             on conflict (project, doc, seq) do update set object_key = excluded.object_key, vv = excluded.vv",
+        )
+        .bind(&self.project)
+        .bind(self.kind.as_str())
+        .bind(seq)
+        .bind(key)
+        .bind(self.doc.oplog_vv().encode())
+        .execute(&mut *tx)
+        .await
+        .map_err(err)?;
+        let old: Vec<String> = sqlx::query_scalar(
+            "delete from snapshots where project = $1::uuid and doc = $2::doc_kind and seq < $3
+             returning object_key",
+        )
+        .bind(&self.project)
+        .bind(self.kind.as_str())
+        .bind(seq)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(err)?;
+        sqlx::query(
+            "delete from update_log where project = $1::uuid and doc = $2::doc_kind and seq <= $3",
+        )
+        .bind(&self.project)
+        .bind(self.kind.as_str())
+        .bind(seq)
+        .execute(&mut *tx)
+        .await
+        .map_err(err)?;
+        tx.commit().await.map_err(err)?;
+        Ok(old)
     }
 
     /// CD-90 on a fork: comments and replies carry their sender as author,
@@ -797,4 +986,68 @@ impl Room {
         }
         true
     }
+}
+
+/// Gives versions that only know their update row (named versions from the
+/// api, and versions from before packing) their version vector, from the
+/// rows about to be trimmed: everything in the last snapshot plus each row
+/// up to the version's (CD-69).
+async fn place_versions(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    project: &str,
+    upto: i64,
+) -> Result<(), String> {
+    let err = |e: sqlx::Error| e.to_string();
+    let pending: Vec<(String, i64)> = sqlx::query_as(
+        "select id::text, seq from versions where project = $1::uuid and vv is null and seq <= $2 order by seq",
+    )
+    .bind(project)
+    .bind(upto)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(err)?;
+    let Some(last) = pending.last().map(|(_, s)| *s) else {
+        return Ok(());
+    };
+    let base: Option<Vec<u8>> = sqlx::query_scalar(
+        "select vv from snapshots where project = $1::uuid and doc = 'project' order by seq desc limit 1",
+    )
+    .bind(project)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(err)?;
+    let mut vv = match base {
+        Some(b) => VersionVector::decode(&b).map_err(|e| e.to_string())?,
+        None => VersionVector::default(),
+    };
+    let rows: Vec<(i64, Vec<u8>)> = sqlx::query_as(
+        "select seq, bytes from update_log where project = $1::uuid and doc = 'project' and seq <= $2 order by seq",
+    )
+    .bind(project)
+    .bind(last)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(err)?;
+    let mut placed = Vec::with_capacity(pending.len());
+    let mut i = 0;
+    for (seq, bytes) in &rows {
+        while i < pending.len() && pending[i].1 < *seq {
+            placed.push((pending[i].0.clone(), vv.encode()));
+            i += 1;
+        }
+        let meta = LoroDoc::decode_import_blob_meta(bytes, false).map_err(|e| e.to_string())?;
+        vv.merge(&meta.partial_end_vv);
+    }
+    for (id, _) in &pending[i..] {
+        placed.push((id.clone(), vv.encode()));
+    }
+    for (id, v) in placed {
+        sqlx::query("update versions set vv = $2 where id = $1::uuid")
+            .bind(&id)
+            .bind(v)
+            .execute(&mut **tx)
+            .await
+            .map_err(err)?;
+    }
+    Ok(())
 }

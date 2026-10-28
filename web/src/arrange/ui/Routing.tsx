@@ -19,8 +19,8 @@ export function TrackIO({ t }: { t: Track }) {
   const others = model.allTracks().filter((x) => x.id !== t.id);
   const from = t.input && others.some((x) => x.id === t.input) ? t.input : "";
   const warn = route?.problem === "loop"
-    ? `${model.track(route.wanted)?.name ?? "That track"} would make a loop, so ${t.name} plays to Main.`
-    : route?.problem === "missing" ? "The track it played into was deleted, so it plays to Main." : "";
+    ? `${model.track(route.wanted)?.name ?? "That track"} would make a loop, so ${t.name} plays to the Main track.`
+    : route?.problem === "missing" ? "The track it played into was deleted, so it plays to the Main track." : "";
   return (
     <div className="io w-full flex flex-col gap-[3px]" role="group" aria-label={`Input and output of ${t.name}`}>
       {RECORDING && <div className="flex items-center gap-1">

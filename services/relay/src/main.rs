@@ -5,9 +5,10 @@
 //! update is validated, imported, written to Postgres (group commit), and
 //! only then forwarded and acked (CD-53, CD-54). Role and link changes from
 //! the api arrive as `NOTIFY role_change` and make the project's rooms
-//! close their sockets, so clients rejoin with their new role (CD-91). Not
-//! yet here: compaction to snapshots (CD-58), consistent hashing over
-//! several nodes, presence rate limits, and loro-protocol framing.
+//! close their sockets, so clients rejoin with their new role (CD-91). Rooms
+//! pack their history into the bucket and trim the update log (CD-58). Not
+//! yet here: consistent hashing over several nodes, presence rate limits,
+//! and loro-protocol framing.
 
 mod proto;
 mod room;
@@ -48,12 +49,19 @@ struct App {
     writes: mpsc::UnboundedSender<room::WriteReq>,
     rooms: Mutex<HashMap<String, mpsc::UnboundedSender<RoomMsg>>>,
     next_conn: AtomicU64,
+    /// Packed history (CD-58); None keeps every update in Postgres.
+    store: Option<common::store::Store>,
 }
 
 type Shared = Arc<App>;
 
 impl App {
-    fn new(db: PgPool, auth: Auth, origins: Vec<String>) -> Shared {
+    fn new(
+        db: PgPool,
+        auth: Auth,
+        origins: Vec<String>,
+        store: Option<common::store::Store>,
+    ) -> Shared {
         let (writes, rx) = mpsc::unbounded_channel();
         tokio::spawn(room::writer(db.clone(), rx));
         let node = std::env::var("RAILWAY_REPLICA_ID")
@@ -66,6 +74,7 @@ impl App {
             writes,
             rooms: Mutex::new(HashMap::new()),
             next_conn: AtomicU64::new(1),
+            store,
         })
     }
 
@@ -87,6 +96,7 @@ impl App {
             &self.node,
             &self.db,
             self.writes.clone(),
+            self.store.clone(),
         )
         .await?;
         let (tx, rx) = mpsc::unbounded_channel();
@@ -446,7 +456,11 @@ async fn main() -> std::io::Result<()> {
         .map(String::from)
         .collect();
     let db = connect(&common::env("DATABASE_URL")).await;
-    let state = App::new(db, Auth::from_env(), origins);
+    let store = common::store::Store::from_env();
+    if store.is_none() {
+        tracing::warn!("MEDIA_EDGE_URL or MEDIA_TOKEN_SECRET not set: history is never packed");
+    }
+    let state = App::new(db, Auth::from_env(), origins, store);
     tokio::spawn(blob_events(state.clone()));
     tokio::spawn(role_events(state.clone()));
     tokio::spawn(jam_events(state.clone()));

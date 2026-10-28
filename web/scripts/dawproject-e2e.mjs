@@ -100,14 +100,17 @@ ok("report names the skipped MIDI track", /Bass \(1 note\)/.test(report));
 ok("report says the stretched clip comes in warped", /Drums: 1 stretched clip at 80% speed comes in warped/.test(report), report);
 if (SHOTS) await A.screenshot({ path: `${SHOTS}/dawproject-report.png` });
 
-const state = (p) => p.evaluate(() => {
+const state = (p) => p.evaluate(async () => {
   const m = __arrange.model;
   const tracks = m.tracks();
+  // Plug-in settings: from the bucket by hash when the api stores them, else inline.
+  const saved = new Map();
+  for (const f of tracks.flatMap((t) => t.fx)) saved.set(f.key, f.stateHash ? await __arrange.fxState(f.stateHash) : f.state);
   const nodes = m.tree.roots().map((n) => Object.fromEntries(n.data.keys().map((k) => [k, n.data.get(k)])));
   const pts = m.doc.getMap("autoPts");
   return {
     bpm: m.bpm(), sig: m.sig(),
-    tracks: tracks.map((t) => ({ id: t.id, name: t.name, volumeDb: t.volumeDb, pan: t.pan, color: t.color, fx: t.fx.map((f) => [f.plugin, f.state]) })),
+    tracks: tracks.map((t) => ({ id: t.id, name: t.name, volumeDb: t.volumeDb, pan: t.pan, color: t.color, fx: t.fx.map((f) => [f.plugin, saved.get(f.key)]) })),
     clips: m.clips().map((c) => ({ track: c.span.t, s: c.span.s, o: c.span.o, n: c.span.n, name: c.name, blob: c.blob, fades: c.fades, warp: c.warp, wb: c.wb, wm: c.wm })),
     returns: nodes.filter((n) => n.kind === "return").map((n) => n.name),
     sends: nodes.flatMap((n) => Object.keys(n).filter((k) => k.startsWith("send:")).map((k) => n[k])),

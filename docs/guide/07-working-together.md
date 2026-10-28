@@ -17,9 +17,13 @@ comment can use it, without being able to edit.
 ## Version history
 
 **Option+H** opens Version History. A version is saved two minutes after people
-stop editing; **Save Version…** saves one with a name now. **Preview** opens an
+stop editing, with who edited and when; **Save Version…** saves one with a name now. **Preview** opens an
 older version read-only, and **Restore This Version** brings it back for
 everyone.
+
+Versions you name are kept for as long as the project exists. Automatic
+versions from the last 30 days are all kept; before that, the last one of
+each day stays.
 
 ## Project Audio and folders
 
@@ -48,7 +52,7 @@ ones shared with you and the Trash; see [Getting started](01-getting-started.md#
 ## Jams from the Session app
 
 The host of a jam room in the **Session** app on iPhone or iPad can choose
-**Connect with DAW** and pick a Togeda project. The jam is recorded with a
+**Connect with Togeda** and pick a Togeda project. The jam is recorded with a
 clip per player and lands in the project's **Recordings** section. Everyone
 in the room gets a link to view and export it; the owner can make them
 editors from **Share**.

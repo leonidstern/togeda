@@ -19,7 +19,8 @@ import { mountCollab, type Collab } from "./collab";
 import { SIZE } from "../ui/sizes";
 import { ArrangeCanvas, RULER_H, type DrawClip, type Hit, type Row, type Scene, type View } from "./canvas";
 import { Engine, dbToGain, type LocalPlayState } from "./engine";
-import type { ExportContext } from "./export";
+import { sweepExportFiles, type ExportContext } from "./export";
+import { loadFxState, storeFxState } from "./fxstates";
 import { importDawproject, type ImportReport } from "./dawproject/apply";
 import { dragEnded, dragging, dragStarted, fileDrag } from "./drags";
 import { Media, RATE } from "./media";
@@ -28,14 +29,14 @@ import { ScratchRecorder } from "../media/recorder";
 import { RECORDING } from "./features";
 import { HIGH_LATENCY_MS } from "./latency";
 import { gainLineDb, isWarped, MAX_RETURNS, Model, PPQ, SEND_OFF_DB, bendOf, sendKey, type Clip, type Fades, type Span, type Track, type Warp, type WarpMode } from "./model";
-import { bpmFromAcid, guessTempo, LOOP_SECONDS } from "./tempo";
+import { bpmFromAcidFile, guessTempo, LOOP_SECONDS } from "./tempo";
 import { MAX_MARKERS, WarpMap } from "./warpmap";
 import { fadesOf } from "./ui/ClipEditor";
 import { BridgeClient } from "./bridge/client";
 import { createPluginPanel } from "./bridge/panel";
 import { catalog } from "./bridge/catalog";
 import { App } from "./ui/App";
-import { isMac, keyLabel, matches, type Command } from "./keys";
+import { ALT, isMac, keyLabel, matches, RIGHT_CLICK, type Command } from "./keys";
 import type { Ctx, LocalState, MenuEntry, Presence } from "./ui/ctx";
 import { fmtBars, meterPct } from "./values";
 import { info } from "./info";
@@ -187,11 +188,11 @@ const outFiles = new Map<string, string | null>(); // drag to the desktop: hash 
 // ---------- Panels (React, ./ui/) ----------
 
 const fxPanel = createPluginPanel({
-  bridge, model, canEdit, toast,
+  bridge, model, canEdit, toast, project: () => project,
   track: () => (st.selectedTrack === "master" ? model.masterTrack() : model.track(st.selectedTrack)) ?? null,
   user: () => sync.user,
 });
-engine.warps.onOnsets = () => ui.bump();
+engine.warps.onChange = () => ui.bump();
 const ctx: Ctx = {
   ui, model, sync, media, bridge, fxPanel, st, rec,
   collab: () => collab,
@@ -257,6 +258,19 @@ const ctx: Ctx = {
     setSig(n, d) { if (canEdit() && (n !== model.sig()[0] || d !== model.sig()[1])) model.setSig(n, d); else ui.bump(); },
     toggleSidebar() { st.sidebar = !st.sidebar; ui.bump(); },
     showProjects() { st.sidebar = true; ui.bump(); dispatchEvent(new Event("daw:show-projects")); },
+    async renameProject(name: string) {
+      const n = name.trim(), info = collab?.info;
+      if (!n || !info || n === info.name) return;
+      try {
+        await api(`/v1/projects/${project}`, { method: "PATCH", body: { name: n }, project });
+        info.name = n;
+        document.title = `${n} · Togeda`;
+        bridge.sync(model, project, n);
+        ui.bump();
+      } catch {
+        toast("Couldn't rename the project. Check your connection and try again.");
+      }
+    },
     setView,
     setDetail(view) { st.fx = view === "track"; showDetail(true); },
     locate: (tick) => locate(tick),
@@ -292,7 +306,7 @@ const ctx: Ctx = {
     addReturn,
     audioTo(track, to) {
       if (!canEdit()) return;
-      if (to !== null && !model.canRoute(track, to)) { toast("That would make a loop, so it isn't allowed."); return; }
+      if (to !== null && !model.canRoute(track, to)) { toast("That would make a feedback loop, so Audio To stays as it was."); return; }
       model.setAudioTo(track, to);
     },
     audioFrom(track, from) { if (canEdit() && from !== track) model.setAudioFrom(track, from); },
@@ -331,7 +345,8 @@ function snapTicks(): number {
   return (PPQ * 4) / Number(st.snap);
 }
 function snap(t: number, free = false): number {
-  const g = snapTicks();
+  // Zoomed in past the grid (the super zoom), edits go where you put them.
+  const g = snapTicks() * st.pxPerTick > size.w ? 0 : snapTicks();
   return Math.max(0, free || !g ? Math.round(t) : Math.round(t / g) * g);
 }
 function fmtPos(t: number): string {
@@ -447,9 +462,9 @@ function buildScene(): Scene {
   }
   if (fileGhost) ghosts.push({ ...fileGhost, color: myColor() });
   return {
-    rows, clips: out, ticksPerBeat: (PPQ * 4) / model.sig()[1], ticksPerBar: model.ticksPerBar(),
+    rows, clips: out, ticksPerBeat: (PPQ * 4) / model.sig()[1], ticksPerBar: model.ticksPerBar(), bpm: model.bpm(),
     markers: model.markers(), loop: st.loop, playhead: playheadTick(), others: playheads, cursors, ghosts,
-    accent: myColor(), dropRow: st.dropRow, guide: dragGuide(out),
+    accent: myColor(), dropRow: st.dropRow, selectedRow: rows.find((r) => r.kind !== "lane" && r.trackId === st.selectedTrack)?.key ?? null, guide: dragGuide(out),
     recording: rec.on && rowOf.has(rec.track) ? { row: rowOf.get(rec.track)!, s: rec.tick0 } : null,
   };
 }
@@ -501,12 +516,12 @@ function audioState(blob: string | null): string {
   const s = media.state(blob);
   const here = media.get(blob) ? "on this device" : media.wave(blob) ? "loading" : "";
   switch (s?.state) {
-    case "local": return "Saved on this device, upload waiting";
+    case "local": return "On this device, waiting to upload";
     case "uploading": return `Uploading ${Math.round((s.progress ?? 0) * 100)}%`;
     case "verifying": return "Checking upload";
     case "ready": return here === "on this device" ? "Ready" : "Downloading";
     case "waiting": return s.holderName ? `Waiting for audio from ${s.holderName}` : "Waiting for audio";
-    case "failed": return `Upload failed${s.error ? `: ${s.error}` : ""}. It retries when you are online.`;
+    case "failed": return "Upload failed. Togeda retries when you're online.";
     case "invalid": return "Not a readable audio file";
     default: return here ? `Audio ${here}` : "Waiting for audio";
   }
@@ -654,10 +669,12 @@ let neededAudio = new Set<string>();
 // (../home/main.tsx), and fill a first project's demo song (?demo=1, from
 // there). Leo 2026-10-27: no projects page, start in a demo project.
 let arrived = false;
+let demoQueued = false;                  // Load Demo Song pressed before the project opened
 sync.onChange(() => {
   if (arrived || version || !sync.joined() || !model.masterId()) return;
   arrived = true;
   rememberProject(project);
+  if (demoQueued) loadDemo();
   if (params.has("demo")) {
     if (canEdit() && !model.clips().length) loadDemo();
     const url = new URL(location.href);
@@ -666,13 +683,27 @@ sync.onChange(() => {
   }
 });
 sync.onChange((w) => {
-  if (w.doc) invalidate();
-  else if (w.presence) { dirtyPresence = true; invalidate(false); }
+  if (w.doc) {
+    // Clips an undo or a collaborator took away leave the selection ("2 clips selected" after undoing a split).
+    if (st.selection.length) {
+      const ids = new Set(model.clips().map((c) => c.id));
+      const kept = st.selection.filter((k) => ids.has(k.split("@")[0]));
+      if (kept.length !== st.selection.length) { st.selection = kept; sync.setPresence({ sel: kept }); }
+    }
+    invalidate();
+  } else if (w.presence) { dirtyPresence = true; invalidate(false); }
   if (w.status && !w.doc) ui.bump(); // save and connection status in the toolbar
 });
-media.onImportFailed((name, error) => toast(/quota|storage/i.test(error)
-  ? `Couldn't add ${name}: this browser has no more storage space for audio`
-  : `Couldn't add ${name}: ${error}`));
+// The engine's reasons (engine/src/media/decode.cpp) in plain words, with the formats it reads (I3).
+const FORMATS = "WAV, AIFF, FLAC, MP3, OGG or M4A";
+const importReason = (error: string) =>
+  /quota|storage/i.test(error) ? "this browser is out of storage. Delete unused files in Project Audio, or free disk space"
+  : error === "unsupported format" ? `Togeda can't read this file. Use ${FORMATS}`
+  : /corrupt/.test(error) ? "the file is damaged, or its audio is encoded in a way Togeda can't read"
+  : /rate or channel/.test(error) ? "its sample rate or number of channels isn't supported"
+  : /2 GB/.test(error) ? "it's over 2 GB, the largest file Togeda takes. Split it into shorter files"
+  : error;
+media.onImportFailed((name, error) => toast(`Couldn't add ${name}: ${importReason(error)}`));
 media.onReady((hash) => {
   if (pendingPreview?.hash === hash && media.get(hash)) {
     const p = pendingPreview;
@@ -691,6 +722,14 @@ function play() {
   engine.play(model.ticksToFrames(st.stopTick));
   followPaused = false;
   invalidate(false);
+  // Play in a project with no audio yet says why it's quiet (I6).
+  if (!model.clips().some((c) => c.blob) && !sessionData.clips().length) toast("Nothing to play yet: drag audio files onto a track, use Import…, or Load Demo Song.");
+}
+// Scrolling away while playing stops Follow (as in Live): said once, so it isn't a mystery (I6).
+let followTold = false;
+function pauseFollow() {
+  if (!followPaused && !followTold) { followTold = true; toast("Follow is paused while you look around. Scroll back to the playhead and it follows again."); }
+  followPaused = true;
 }
 let launchSeen = 0, launchSent = "", overSeen = false;
 /** Launched clips each frame: more loop passes for the engine, the arrangement loop, presence and the grid's play states. */
@@ -719,7 +758,7 @@ function stop() {
   launcher.stopped();
   dirtyEngine = true;
   if (engine.playing()) { engine.stop(); }
-  else st.stopTick = 0; // a second Stop returns to the start, as in Live
+  else { st.stopTick = 0; st.scrollTick = 0; } // a second Stop (or a double-click) returns to the start, as in Live, and shows it
   sync.setPresence({ play: null });
   invalidate(false);
 }
@@ -747,7 +786,7 @@ function toast(text: string) { toastListeners.forEach((f) => f(text)); }
 catalog.notify = toast;
 // A latency change replaces the AudioContext: the microphone opens again on the next take.
 // The engine heap (2 GB, ENG-69) holds every decoded source whole until streaming from disk lands.
-engine.onMemoryFull(() => toast("Out of audio memory, so some clips won't play. The browser engine holds about 2 GB of decoded audio for now."));
+engine.onMemoryFull(() => toast("Out of audio memory: some clips won't play. Togeda holds about 2 GB of audio at a time for now; remove long files you don't need."));
 engine.onChange(() => { if (recorder && !rec.on) { recorder.closeInput(); recorder = null; } ui.bump(); });
 setInterval(() => {
   if (engine.checkDropouts(rec.on)) toast("Audio dropped out at low latency, so it switched to Safe. Change it in the Audio menu.");
@@ -952,13 +991,31 @@ function describeEdit(a: ReturnType<typeof editSnapshot>, b: ReturnType<typeof e
     changed: [...y.keys()].filter((k) => x.has(k) && x.get(k) !== y.get(k)).length,
   });
   const t = diff(a.tracks, b.tracks), c = diff(a.clips, b.clips);
+  // What changed on the clips or tracks, by name when it's one, as Live's
+  // "Undo Move Clip" (I5): "Bass moved", "3 clips: fades".
+  const what = (x: Map<string, string>, y: Map<string, string>, words: Record<string, string>) => {
+    const ids = [...y.keys()].filter((k) => x.has(k) && x.get(k) !== y.get(k));
+    const found = new Set<string>();
+    for (const id of ids) {
+      const p = JSON.parse(x.get(id)!), q = JSON.parse(y.get(id)!);
+      for (const k of Object.keys(q)) if (JSON.stringify(p[k]) !== JSON.stringify(q[k])) found.add(words[k] ?? "changed");
+      if (p.span && q.span && (p.span.s !== q.span.s || p.span.t !== q.span.t)) found.add("moved");
+      if (p.span && q.span && (p.span.n !== q.span.n || p.span.o !== q.span.o)) found.add("trimmed");
+    }
+    found.delete("span");
+    const verbs = [...found].join(" and ") || "changed";
+    return ids.length === 1 ? `${JSON.parse(y.get(ids[0])!).name} ${verbs}` : `${ids.length} ${words.$}: ${verbs}`;
+  };
   const parts: string[] = [];
-  if (t.added) parts.push(`${count(t.added, "track")} back`);
+  if (t.added) parts.push(`${count(t.added, "track")} restored`);
   if (t.removed) parts.push(`${count(t.removed, "track")} removed`);
-  if (c.added) parts.push(`${count(c.added, "clip")} back`);
+  if (c.added) parts.push(`${count(c.added, "clip")} restored`);
   if (c.removed) parts.push(`${count(c.removed, "clip")} removed`);
-  if (c.changed) parts.push(`${count(c.changed, "clip")} changed`);
-  if (t.changed && !t.added && !t.removed) parts.push(`${count(t.changed, "track")} changed`);
+  if (c.changed) parts.push(what(a.clips, b.clips, { $: "clips", span: "span", name: "renamed", gainDb: "gain changed", fades: "fades changed",
+    warp: "warp changed", wb: "warp changed", wm: "warp markers changed", lane: "moved to another take", ch: "channel changed" }));
+  if (t.changed && !t.added && !t.removed) parts.push(what(a.tracks, b.tracks, { $: "tracks", name: "renamed", color: "color changed",
+    volumeDb: "volume changed", pan: "pan changed", mute: "turned on or off", lanes: "takes changed", comp: "take choice changed",
+    fx: "plug-ins changed", racks: "racks changed", sends: "sends changed", out: "output changed", input: "input changed" }));
   if (a.bpm !== b.bpm) parts.push(`tempo ${b.bpm} BPM`);
   if (a.markers !== b.markers) parts.push("sections changed");
   if (a.files !== b.files && !parts.length) parts.push("Project Audio changed");
@@ -1115,7 +1172,7 @@ canvasEl.addEventListener("pointermove", (ev) => {
   if (drag?.kind === "pan") {
     st.scrollTick = Math.max(0, drag.scrollTick - (x - drag.x0) / st.pxPerTick);
     scrollYTo(drag.scrollY - (y - drag.y0));
-    if (engine.playing()) followPaused = true;
+    if (engine.playing()) pauseFollow();
     return;
   }
   if (drag?.kind === "height") { drag.last = drag.h0 + y - drag.y0; setTrackHeight(drag.id, drag.last, false); return; }
@@ -1125,7 +1182,7 @@ canvasEl.addEventListener("pointermove", (ev) => {
     // The tick under the press stays under the pointer.
     st.pxPerTick = clampZoom(drag.px0 * Math.exp((y - drag.y0) * 0.012));
     st.scrollTick = Math.max(0, drag.tick - x / st.pxPerTick);
-    if (engine.playing()) followPaused = true;
+    if (engine.playing()) pauseFollow();
     invalidate(false);
     return;
   }
@@ -1336,7 +1393,7 @@ function dragText(): string {
     case "clips": {
       const p = d.preview.get(d.primary);
       if (!p || !d.moved) return "";
-      if (d.mode === "move") return `${d.copy ? "Copy" : "Move"} to ${fmtPos(p.s)}${shiftFree}${d.copy ? "" : " · Alt: copy"}`;
+      if (d.mode === "move") return `${d.copy ? "Copy" : "Move"} to ${fmtPos(p.s)}${shiftFree}${d.copy ? "" : ` · ${ALT}: copy`}`;
       const pc = model.clips().find((x) => x.id === d.primary);
       return d.mode === "left" ? `Clip starts at ${fmtPos(p.s)}${shiftFree}` : `Clip ends at ${fmtPos(p.s + (pc ? model.srcToTicks(pc, p.n) : model.framesToTicks(p.n)))}${shiftFree}`;
     }
@@ -1351,14 +1408,14 @@ function dragText(): string {
     }
     case "loop": return st.loop.e > st.loop.s ? `Loop from ${fmtPos(st.loop.s)}, ${fmtBars(st.loop.e - st.loop.s, tpb, beat, true)} long` : "";
     case "zoom": return "Zoom: drag up or down · scroll: drag sideways";
-    case "height": return `Track height: ${Math.round(d.last)} px · Alt: every track`;
+    case "height": return `Track height: ${Math.round(d.last)} px · ${ALT}: every track`;
     case "marquee": return `${st.selection.length} selected · Shift: add to the selection`;
     default: return "";
   }
 }
 function hoverText(h: Hit, x: number, y: number): string {
   const edit = canEdit();
-  if (heightEdge(y)) return "Track edge: drag to resize the track · double-click: standard height (Alt: every track)";
+  if (heightEdge(y)) return `Track edge: drag to resize · double-click: standard height · ${ALT}: every track`;
   if (h.area === "markers") return edit ? "Sections: double-click to add a section · double-click a name to rename it" : "Sections";
   if (h.area === "bars") return "Bar numbers: drag up or down to zoom, sideways to scroll · click: move the playhead · double-click: fit the song";
   if (h.area === "play") {
@@ -1379,7 +1436,7 @@ function hoverText(h: Hit, x: number, y: number): string {
     case "fade-in": return "Fade in: drag to change its length";
     case "fade-out": return "Fade out: drag to change its length";
     case "curve-in": case "curve-out": return "Fade curve: drag up or down to bend it · double-click: straight";
-    default: return `${where} · drag to move · Alt-drag: copy · right-click for more`;
+    default: return `${where} · drag to move · ${ALT}-drag to copy · ${RIGHT_CLICK} for more`;
   }
 }
 canvasEl.addEventListener("pointermove", (ev) => {
@@ -1400,6 +1457,12 @@ canvasEl.addEventListener("dblclick", (ev) => {
   if (h.area === "bars") { fitSong(); return; } // the bar numbers: the whole song
   // Double-click the loop brace: loop on or off, as in Live (the loop is this browser's own, so viewers too).
   if (h.area === "play" && st.loop.e > st.loop.s && h.tick >= st.loop.s && h.tick <= st.loop.e) { toggleLoop(); return; }
+  // A clip (not a take): its Clip View, even with Track View showing or the Detail View hidden.
+  if (h.area === "lane" && h.clip && h.part === "body" && !(h.row !== null && rows[h.row]?.kind === "lane")) {
+    st.fx = false; st.detailHidden = false;
+    invalidate();
+    return;
+  }
   if (!canEdit()) return;
   // A fade's diamond: straight again.
   if (h.area === "lane" && h.clip && (h.part === "curve-in" || h.part === "curve-out")) {
@@ -1439,10 +1502,11 @@ canvasEl.addEventListener("wheel", (ev) => {
   const dx = ev.shiftKey ? ev.deltaY : ev.deltaX;
   const dy = ev.shiftKey ? 0 : ev.deltaY;
   st.scrollTick = Math.max(0, st.scrollTick + dx / st.pxPerTick);
-  if (dx && engine.playing()) followPaused = true;
+  if (dx && engine.playing()) pauseFollow();
   scrollYBy(dy);
 }, { passive: false });
-$("#header-viewport").addEventListener("wheel", (ev) => { ev.preventDefault(); scrollYBy(ev.deltaY); }, { passive: false });
+// A control under the pointer that took the wheel (a pan knob, a value box) keeps it: the list doesn't scroll too.
+$("#header-viewport").addEventListener("wheel", (ev) => { if (ev.defaultPrevented) return; ev.preventDefault(); scrollYBy(ev.deltaY); }, { passive: false });
 
 function scrollYBy(dy: number) { scrollYTo(st.scrollY + dy); }
 function scrollYTo(v: number) {
@@ -1459,7 +1523,9 @@ function zoomAt(x: number, factor: number) {
 }
 function clampZoom(pxPerTick: number) {
   const bar = model.ticksPerBar();
-  return Math.min(4000 / bar, Math.max(4 / bar, pxPerTick));
+  // In as far as 16 px a sample, as Ableton (the waveform then draws the samples).
+  const deepest = Math.max(4000 / bar, (16 * model.rate() * 60) / (model.bpm() * PPQ));
+  return Math.min(deepest, Math.max(4 / bar, pxPerTick));
 }
 
 // ---------- Panel actions (headers, bottom panel, mixer) ----------
@@ -1530,7 +1596,8 @@ let clipboard: Clip[] = [];
 let zoomBack: { pxPerTick: number; scrollTick: number; scrollY: number } | null = null;
 let lastSnap = "16";
 const SNAPS = ["bar", "2", "4", "8", "16", "32"]; // wide to narrow
-const COLOR_NAMES = ["Orange", "Green", "Pink", "Brown", "Cyan", "Yellow", "Indigo", "Red", "Mint", "Purple", "Blue", "Grey"];
+// Names for palette.ts TRACK, in its order (keep the two together).
+const COLOR_NAMES = ["Orange", "Periwinkle", "Amber", "Indigo", "Vermilion", "Teal", "Pink", "Sky", "Sand", "Purple", "Lilac", "Gray"];
 const SECTION_NAMES = ["Intro", "Verse", "Chorus", "Bridge", "Outro"];
 
 const clipIds = () => st.selection.filter((s) => !s.includes("@"));
@@ -1554,11 +1621,21 @@ function jumpBars(dir: number) {
   locate((dir < 0 ? Math.ceil(at - 1e-6) - 1 : Math.floor(at + 1e-6) + 1) * bar);
 }
 function copySelection() { const sel = selectedClips(); if (sel.length) clipboard = sel; }
+// Where the last click was: Delete acts on that part of the window only (stress X3).
+let clickedDetail = false;
+addEventListener("pointerdown", (e) => { clickedDetail = !!(e.target as Element | null)?.closest?.("#bottom"); }, { capture: true });
 function deleteSelection() {
   const t = fxTrack();
   if (t && st.fxSel.length) { model.removeUnits(t.id, st.fxSel); st.fxSel = []; ui.bump(); return; } // Track View's devices
+  // A click in Track View (on a knob, between devices) with no device picked:
+  // nothing to delete there, and not the clip that may be off screen (Live).
+  if (t && clickedDetail) return;
   const ids = clipIds();
-  if (ids.length) { model.softDelete(ids); select([]); }
+  if (ids.length) {
+    const one = ids.length === 1 ? model.clips().find((c) => c.id === ids[0])?.name : null;
+    model.softDelete(ids); select([]);
+    toast(`Deleted ${one ?? `${ids.length} clips`}. ${keyLabel("Mod+Z")} brings ${ids.length === 1 ? "it" : "them"} back.`);
+  }
 }
 /** Pastes at `at` on `track`, keeping the copied clips' track layout below it (Logic, Live). */
 function paste(at = playheadTick(), track = st.selectedTrack) {
@@ -1755,7 +1832,14 @@ let lastKey = ""; // the key that ran the command (go-section reads its digit)
  * the shortcuts still work (B7).
  */
 const keysTaken = (t: HTMLElement, ev: KeyboardEvent) => {
+  // The browser list keeps only the keys it moves and adds with: Space plays and Cmd+Z, Delete and the rest still work.
+  if (t.closest("#browser-list") && !t.closest("[role=dialog], [role=menu]")) {
+    return /^(Arrow|Page)|^(Home|End|Enter|ContextMenu)$/.test(ev.key) && !ev.metaKey && !ev.ctrlKey && !ev.altKey
+      || (ev.key === "F10" && ev.shiftKey);
+  }
   if (t.closest("[role=dialog], [role=menu], [role=listbox]")) return true;
+  // A number field (tempo, bars) has no use for Space: it plays, as everywhere else.
+  if (ev.code === "Space" && t.matches("input[inputmode=decimal]")) return false;
   if ((t.tagName === "INPUT" && (t as HTMLInputElement).type === "range") || t.closest("[role=slider], [role=tablist]")) {
     return /^(Arrow|Page)|^(Home|End)$/.test(ev.key) && !ev.metaKey && !ev.ctrlKey && !ev.altKey;
   }
@@ -1944,23 +2028,23 @@ function trackMenu(id: string): MenuEntry[] {
   if (!t) return [];
   const ro = !canEdit();
   if (t.kind === "return") return [
-    { id: "rename-track", label: "Rename Return Track", disabled: ro, run: () => { st.renaming = id; ui.bump(); } },
+    { id: "rename-track", label: "Rename Return Track…", disabled: ro, run: () => { st.renaming = id; ui.bump(); } },
     "-",
     { id: "mute", label: "Mute", checked: t.mute, disabled: ro, run: () => toggleMute(id) },
     { id: "solo", label: "Solo", checked: st.solo.has(id), run: () => toggleSolo(id) },
     "-",
-    { id: "plugins", label: "Plug-ins…", run: () => ctx.act.openFx(id) },
+    { id: "plugins", label: "Show Plug-ins", run: () => ctx.act.openFx(id) },
     "-",
     cmd("new-return"),
     { id: "delete-track", label: "Delete Return Track", danger: true, disabled: ro, run: () => {
       model.deleteTrack(id);
       if (st.selectedTrack === id) st.selectedTrack = null;
-      toast(`Deleted ${t.name}. ${isMac ? "Cmd" : "Ctrl"}+Z brings it back.`);
+      toast(`Deleted ${t.name}. ${keyLabel("Mod+Z")} brings it back.`);
     } },
   ];
   return [
-    { id: "rename-track", label: "Rename Track", disabled: ro, run: () => { st.renaming = id; ui.bump(); } },
-    { id: "color", label: "Colour", items: TRACK.map((c, i) => ({
+    { id: "rename-track", label: "Rename Track…", disabled: ro, run: () => { st.renaming = id; ui.bump(); } },
+    { id: "color", label: "Color", items: TRACK.map((c, i) => ({
       id: `color-${i}`, label: COLOR_NAMES[i], swatch: c, checked: ((t.color % 12) + 12) % 12 === i, disabled: ro,
       run: () => model.setTrack(id, { color: i }),
     })) },
@@ -1972,14 +2056,14 @@ function trackMenu(id: string): MenuEntry[] {
     ...(t.lanes.length ? [{ id: "fold", label: st.folded.has(id) ? "Show Takes" : "Hide Takes", keys: keyLabel("U"), run: () => ctx.act.fold(id) }] : []),
     "-",
     { id: "track-clips", label: "Select All Clips on Track", run: () => select(scene.clips.filter((c) => c.editable && rows[c.row]?.trackId === id).map((c) => c.key)) },
-    { id: "plugins", label: "Plug-ins…", run: () => ctx.act.openFx(id) },
+    { id: "plugins", label: "Show Plug-ins", run: () => ctx.act.openFx(id) },
     "-",
     cmd("new-track"),
     cmd("new-return"),
     { id: "delete-track", label: "Delete Track", danger: true, disabled: ro, run: () => {
       model.deleteTrack(id);
       if (st.selectedTrack === id) st.selectedTrack = null;
-      toast(`Deleted ${t.name}. ${isMac ? "Cmd" : "Ctrl"}+Z brings it back.`);
+      toast(`Deleted ${t.name}. ${keyLabel("Mod+Z")} brings it back.`);
     } },
   ];
 }
@@ -2029,6 +2113,20 @@ addEventListener("keydown", (ev) => {
 
 // ---------- Audio in: import button, file drop, sidebar drag ----------
 
+/**
+ * A big file takes seconds to read and decode: the toast says how far it is
+ * (P3), every 5%, so nothing looks stuck. Small files come in too fast to need it.
+ */
+function importProgress(of = "") {
+  let last = -1;
+  return (f: File, done: number) => {
+    const pct = Math.floor(done * 20) * 5;
+    if (f.size < 8 << 20 || pct === last) return;
+    last = pct;
+    toast(`${of}${pct >= 100 ? `Adding ${f.name}…` : `Importing ${f.name}… ${pct}%`}`);
+  };
+}
+
 async function importAt(files: File[], trackId: string | null, tick: number) {
   if (!canEdit() || !files.length) return;
   const before = new Set(model.tracks().map((t) => t.id));
@@ -2036,21 +2134,28 @@ async function importAt(files: File[], trackId: string | null, tick: number) {
   for (const f of projects) await importProjectFile(f);
   files = files.filter((f) => !projects.includes(f));
   const added: string[] = [];
-  const acid = new Map<string, number | null>();
-  if (files.length) {
-    for (const f of files) if (/\.wave?$/i.test(f.name) && f.size < 32 << 20) acid.set(f.name.replace(/\.[^.]+$/, ""), bpmFromAcid(await f.arrayBuffer()));
-    const infos = await media.importFiles(files);
-    // One undo step for the new tracks and their clips.
+  // Each file lands as soon as it is decoded, with "3 of 30" while the rest
+  // come in (stress X4: a batch showed nothing for up to 45 s).
+  for (const [i, f] of files.entries()) {
+    const of = files.length > 1 ? `${i + 1} of ${files.length}: ` : "";
+    if (of && f.size < 8 << 20) toast(`Importing ${of}${f.name}…`);
+    const acid = new Map<string, number | null>();
+    if (/\.wave?$/i.test(f.name)) acid.set(f.name.replace(/\.[^.]+$/, ""), await bpmFromAcidFile(f));
+    const [info] = await media.importFiles([f], importProgress(of));
+    if (!info) continue;
+    if (!canEdit()) break;
+    let id = "";
+    // One undo step per file with its new track.
     sync.undo.groupStart();
     try {
-      infos.forEach((f, i) => {
-        let t = i === 0 ? trackId : null;
-        if (!t) t = model.addTrack(f.name.slice(0, 64));
-        added.push(model.addClip({ track: t, tick, blob: f.hash, frames: f.frames, name: f.name.slice(0, 64) }));
-      });
+      const t = added.length === 0 && trackId ? trackId : model.addTrack(info.name.slice(0, 64));
+      id = model.addClip({ track: t, tick, blob: info.hash, frames: info.frames, name: info.name.slice(0, 64) });
     } finally { sync.undo.groupEnd(); }
-    autoWarp(added, acid);
+    added.push(id);
+    autoWarp([id], acid);
+    if (added.length === 1) { select([id]); reveal(model.clips().find((c) => c.id === id)?.span.t ?? "", tick); }
   }
+  if (files.length > 1 && added.length) toast(`Imported ${added.length} file${added.length === 1 ? "" : "s"}.`);
   // What came in is selected and on screen (C6).
   const fresh = model.tracks().find((t) => !before.has(t.id));
   if (added.length) select(added);
@@ -2162,12 +2267,13 @@ function setWarpParts(id: string, patch: Partial<Pick<Warp, "transpose" | "forma
 
 /** A .dawproject (./dawproject/): its tracks join this project as one undo step; a report sheet follows. */
 async function importProjectFile(file: File) {
-  if (importing) { toast("Another import is still running"); return; }
+  if (importing) { toast("Another import is still running. Try again when it finishes."); return; }
   importing = true;
   const release = holdReload("An import");
   try {
     importReport = await importDawproject(file, {
       model, media, user: sync.user, progress: toast,
+      storeState: (b64) => storeFxState(project, b64),
       group(write) {
         sync.undo.groupStart();
         try { write(); } finally { sync.undo.groupEnd(); }
@@ -2175,7 +2281,11 @@ async function importProjectFile(file: File) {
     });
     toast(`Imported ${file.name}`);
   } catch (e) {
-    toast(`Couldn't import ${file.name}: ${e instanceof Error ? e.message : e}`);
+    // ZIP and XML details mean nothing to a musician: they go to the console.
+    const why = e instanceof Error ? e.message : String(e);
+    console.warn("dawproject import", why);
+    toast(`Couldn't import ${file.name}: ${/zip|xml|archive|offset|unclosed|</i.test(why)
+      ? "the file is damaged or isn't a DAWproject file. Export it again from your DAW." : why}`);
   } finally {
     importing = false;
     release();
@@ -2187,7 +2297,12 @@ async function importProjectFile(file: File) {
 
 function exportDialog() {
   if (exporting) return;
-  exporting = { model, media, engine, user: sync.user, project: (model.meta.get("name") as string) || projectName() };
+  // The loop and the selected clips' span, for a mix or stems of just that part (rough list).
+  const sel = model.clips().filter((c) => st.selection.includes(c.id));
+  const selection: [number, number] | null = sel.length
+    ? [Math.min(...sel.map((c) => c.span.s)), Math.max(...sel.map((c) => c.span.s + model.lengthTicks(c)))] : null;
+  exporting = { model, media, engine, user: sync.user, project: (model.meta.get("name") as string) || projectName(), projectId: project,
+    loop: st.loop.e > st.loop.s ? [st.loop.s, st.loop.e] : null, selection };
   ui.bump();
 }
 
@@ -2296,7 +2411,7 @@ async function addItem(type: string, data: string, track: string | null, tick: n
   const at = tick;
   if (type === DRAG.blob) {
     const a = media.get(data);
-    if (!a) { void media.ensure(data); toast("That audio is still loading"); return; }
+    if (!a) { void media.ensure(data); toast("That audio is still loading. Try again in a moment."); return; }
     // After a reload media has no name for it: the panel's title, else a clip's (C6).
     const name = media.name(data) || title || model.clips().find((c) => c.blob === data)?.name || "Audio";
     placeAudio([{ hash: data, frames: a.frames, name }], track, at);
@@ -2344,7 +2459,7 @@ async function importOnly(files: File[], folder: string | null = null) {
   const audio = files.filter((f) => !/\.dawproject$/i.test(f.name));
   if (!audio.length) return;
   importFolder = folder;
-  const added = await media.importFiles(audio).finally(() => { importFolder = null; });
+  const added = await media.importFiles(audio, importProgress()).finally(() => { importFolder = null; });
   doc.commit();
   const where = folder ? model.folders().find((f) => f.id === folder)?.name ?? "Project Audio" : "Project Audio";
   toast(added.length === 1 ? `Added ${added[0].name} to ${where}` : `Added ${added.length} files to ${where}`);
@@ -2366,7 +2481,7 @@ async function refreshLibrary() {
 
 async function saveFile(hash: string) {
   const o = await media.original(hash).catch(() => null);
-  if (!o) { toast("That file isn't on this computer or the server yet"); return; }
+  if (!o) { toast("That file hasn't finished uploading from its owner's computer yet."); return; }
   saveBlob(o.blob, o.name);
 }
 function saveClip(c: Clip) {
@@ -2393,11 +2508,13 @@ function prepareOut(hash: string) {
 
 /**
  * One undo step. Not before the server's first state (masterId): the demo's
- * tracks would sit next to the new project's own Drums, Bass, Keys and
- * Vocals. Not when the project already has audio (a double click). B9.
+ * tracks would sit next to the new project's own Audio 1. Not when the project already has audio (a double click). B9.
  */
 function loadDemo() {
-  if (!canEdit() || !model.masterId() || model.clips().length) return;
+  // Pressed while the project is still opening: load it once it's in.
+  if (!model.masterId() || !sync.joined()) { demoQueued = true; return; }
+  demoQueued = false;
+  if (!canEdit() || model.clips().length) return;
   sync.undo.groupStart();
   try { writeDemo(); } finally { sync.undo.groupEnd(); }
 }
@@ -2405,6 +2522,9 @@ function writeDemo() {
   const bpm = model.bpm();
   const bar = model.ticksPerBar();
   const frames = (bars: number) => model.ticksToFrames(bars * bar);
+  // A new project's empty "Audio 1" becomes the Drums.
+  const [only] = model.tracks();
+  if (model.tracks().length === 1 && only.name === "Audio 1") model.setTrack(only.id, { name: "Drums", color: 0 });
   const ensureTrack = (name: string, color: number) =>
     model.tracks().find((t) => t.name === name)?.id ?? model.addTrack(name, color);
   const drums = ensureTrack("Drums", 0), bass = ensureTrack("Bass", 1), keys = ensureTrack("Keys", 2);
@@ -2412,7 +2532,7 @@ function writeDemo() {
   const ids: Record<string, string> = {};
   for (const [name, at] of [["Intro", 0], ["Verse", 4], ["Chorus", 12], ["Verse 2", 20], ["Outro", 28]] as const) {
     const id = Math.random().toString(36).slice(2, 10);
-    model.markerMap.set(id, { tick: at * bar, name });
+    model.putMarker(id, at * bar, name);
     ids[name] = id;
   }
   const clip = (track: string, at: number, bars: number, kind: string, seed: number, name: string, lane?: string) =>
@@ -2480,12 +2600,14 @@ addEventListener("beforeunload", (e) => { if (sync.unacked() > 0) e.preventDefau
 
 // Test and debugging hook.
 (window as unknown as { __arrange: unknown }).__arrange = {
-  model, media, pipe, engine, st, sync, rec, bridge, fxPanel, session: ctx.session,
+  model, media, pipe, engine, st, sync, rec, bridge, fxPanel, session: ctx.session, canvas: () => canvas,
   scene: () => scene,
   rows: () => rows,
   status: () => ({ text: sync.statusText(), unacked: sync.unacked(), joined: sync.joined(), engine: engine.ready, quanta: engine.quanta() }),
   play, stop, locate,
   rulerH: RULER_H,
+  /** Plug-in settings (base64) by hash, as this page has them. */
+  fxState: (hash: string) => loadFxState(project, hash),
 };
 
 collab = await mountCollab({
@@ -2502,3 +2624,4 @@ collab = await mountCollab({
 });
 invalidate();
 sync.connect();
+sweepExportFiles();

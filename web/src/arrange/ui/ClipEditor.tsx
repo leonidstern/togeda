@@ -12,6 +12,7 @@
 // the clip, the playhead or someone's cursor moves.
 
 import { useEffect, useRef, useState } from "react";
+import { dark } from "../canvas";
 import { dragEnded, dragStarted } from "../drags";
 import { DEFAULT_FADE_FRAMES, GAIN_PTS_MAX, PPQ, bendOf, fadeGain, gainLineDb, isWarped, tidyGainPts, type Clip, type FadeShape, type Fades, type GainPt, type Span } from "../model";
 import { MIN_MARKER_BEATS, type WarpMarker } from "../warpmap";
@@ -127,22 +128,40 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
         g.fillText(String(bar + 1), bx + 4, RULER / 2);
       }
 
-      // The source: dimmed outside the clip, bright inside.
+      // The source: dimmed outside the clip; inside, a dark wave on the clip
+      // in its track color, as in the arrangement (look D, 2026-10-27).
       const xs = x(s), xe = x(e);
       const mid = (top + bottom) / 2, half = (bottom - top) / 2;
+      const region = () => { g.beginPath(); g.roundRect(xs + 0.5, top + 0.5, Math.max(1, xe - xs - 1), bottom - top - 1, 6); };
+      g.globalAlpha = 0.85;
+      g.fillStyle = color;
+      region();
+      g.fill();
+      g.globalAlpha = 1;
+      const ink = dark(color) ? "#ffffff" : "#1c1c1e";
       if (wave && audio) {
-        for (let px = 0; px < w; px++) {
-          const t0 = v0 + (px / w) * (v1 - v0), t1 = v0 + ((px + 1) / w) * (v1 - v0);
+        const pcm = audio.channels, cols = Math.round(w * dpr);
+        // A column per device pixel, on whole pixels, from only its own
+        // frames: the samples once a column is narrower than a peak bin.
+        const snap = (v: number) => Math.round(v * dpr) / dpr;
+        for (let d = 0; d < cols; d++) {
+          const px = d / dpr;
+          const t0 = v0 + (d / cols) * (v1 - v0), t1 = v0 + ((d + 1) / cols) * (v1 - v0);
           const f0 = span.o + model.ticksToSrc(dc, t0 - s), f1 = span.o + model.ticksToSrc(dc, t1 - s);
           if (f1 <= 0 || f0 >= audio.frames) continue;
-          const i0 = Math.max(0, Math.floor(f0 / wave.perPeak)), i1 = Math.min(wave.peaks.length - 1, Math.floor(f1 / wave.perPeak));
           let p = 0;
-          for (let i = i0; i <= i1; i++) p = Math.max(p, wave.peaks[i]);
+          if (pcm.length && f1 - f0 < wave.perPeak) {
+            const e = Math.min(audio.frames, Math.max(Math.floor(f1), Math.floor(f0) + 1));
+            for (const ch of pcm) for (let f = Math.max(0, Math.floor(f0)); f < e; f++) p = Math.max(p, Math.abs(ch[f]));
+          } else {
+            const i0 = Math.max(0, Math.floor(f0 / wave.perPeak)), i1 = Math.min(wave.peaks.length, Math.max(i0 + 1, Math.ceil(f1 / wave.perPeak)));
+            for (let i = i0; i < i1; i++) p = Math.max(p, wave.peaks[i]);
+          }
           const inside = px >= xs && px < xe;
-          const a = Math.min(1, p * (inside ? dbToGain(lineDb((f0 + f1) / 2)) : 1)) * half;
-          g.globalAlpha = inside ? 0.9 : 0.3;
-          g.fillStyle = color;
-          g.fillRect(px, mid - a, 1, Math.max(1, a * 2));
+          const a = snap(Math.min(1, p * (inside ? dbToGain(lineDb((f0 + f1) / 2)) : 1)) * half);
+          g.globalAlpha = inside ? 0.85 : 0.35;
+          g.fillStyle = inside ? ink : color;
+          g.fillRect(px, snap(mid) - a, 1 / dpr, Math.max(1 / dpr, a * 2));
         }
         g.globalAlpha = 1;
       } else {
@@ -152,13 +171,10 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
         g.textAlign = "left";
       }
 
-      // The clip region.
-      g.fillStyle = `${color}22`;
+      // The clip region's edge (its fill is under the waveform).
       g.strokeStyle = color;
       g.lineWidth = 1;
-      g.beginPath();
-      g.roundRect(xs + 0.5, top + 0.5, Math.max(1, xe - xs - 1), bottom - top - 1, 6);
-      g.fill();
+      region();
       g.stroke();
 
       // Fades: a dark wedge and its curve, a handle on top.

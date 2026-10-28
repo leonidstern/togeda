@@ -313,7 +313,9 @@ const unzip = (b) => {
   return out;
 };
 async function exportOnce(kind) {
-  await A.page.click("#export");
+  // A narrow toolbar folds Export into its More menu.
+  if (await A.page.locator("#export").count()) await A.page.click("#export");
+  else { await A.page.click("#toolbar-more"); await A.page.click('[data-menu="more-export"]'); }
   if (kind === "mix") await A.page.click('#export-dialog [data-group="kind"] [data-v="mix"]');
   else await A.page.fill("#export-notes", "Vocals are comped from two takes.");
   if (SHOTS && kind === "stems") await A.page.locator("#export-dialog").screenshot({ path: `${SHOTS}/export-dialog.png` });
@@ -350,11 +352,35 @@ async function exportOnce(kind) {
   ok("24-bit PCM at 48 kHz", infos.every((i) => i.rate === 48000 && ((i.code === 1 && i.bits === 24) || (i.code === 3 && i.bits === 32))));
   const info = files.get("Session info.txt").toString("utf8");
   if (SHOTS) await writeFile(`${SHOTS}/Session info.txt`, info);
-  ok("Session info lists tempo, loudness, tracks and notes", /120 BPM, 4\/4/.test(info) && /Integrated: +-?\d+\.\d LUFS/.test(info) && /Vocals are comped/.test(info) && /Pan law/.test(info) && /Sends and returns/.test(info) && /Drums\.wav: A \+?0\.0 dB pre/.test(info), "");
+  ok("Session info lists tempo, loudness, tracks and notes", /120 BPM, 4\/4/.test(info) && /Integrated: +[-−]?\d+\.\d LUFS/.test(info) && /Vocals are comped/.test(info) && /Pan law/.test(info) && /Sends and returns/.test(info) && /Drums\.wav: A \+?0\.0 dB pre/.test(info), "");
   console.log(`stems export: ${(file.length / 1e6).toFixed(1)} MB in ${Date.now() - t0} ms; mix ${summary.loudness.lufs.toFixed(1)} LUFS, TP ${summary.loudness.truePeak.toFixed(1)} dBTP`);
   const mix = await exportOnce("mix");
   const mi = wavInfo(mix.file);
   ok("mix for mastering: one stereo WAV, same length as the stems", mix.name.endsWith(" - mix.wav") && mi.channels === 2 && mi.frames === infos[0].frames, `${mix.name} ${JSON.stringify(mi)}`);
+}
+
+// 9. Delete after a click in Track View leaves the selected clip alone (stress X3).
+{
+  await A.page.click("#view-arrange");
+  const drumsT = await A.page.evaluate(() => __arrange.model.tracks().find((t) => t.name === "Drums").id);
+  // The steps before leave the track list scrolled down; Drums (the first track) is above the
+  // header viewport, where a click lands on the toolbar. Scroll back to the top first.
+  const hv = await A.page.locator("#header-viewport").boundingBox();
+  await A.page.mouse.move(hv.x + hv.width / 2, hv.y + hv.height / 2);
+  await A.page.mouse.wheel(0, -100000);
+  await A.page.waitForFunction(() => __arrange.st.scrollY === 0, null, { timeout: 5000 });
+  await A.page.click(`.th[data-track="${drumsT}"] .name`);
+  await A.page.waitForSelector("#bottom");
+  const clip = await A.page.evaluate((t) => {
+    const c = __arrange.model.clips().find((x) => x.span.t === t && !x.lane);
+    __arrange.st.selection = [c.id];
+    return c.id;
+  }, drumsT);
+  const box = await A.page.locator("#bottom").boundingBox();
+  await A.page.mouse.click(box.x + box.width - 20, box.y + box.height - 10);
+  await A.page.keyboard.press("Delete");
+  await sleep(200);
+  ok("Delete after a Track View click keeps the selected clip", await A.page.evaluate((id) => __arrange.model.clips().some((c) => c.id === id), clip));
 }
 
 if (SHOTS) {

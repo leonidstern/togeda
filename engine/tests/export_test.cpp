@@ -116,6 +116,17 @@ int main() {
     check(mix.l.size() == 5500 && worst < 1e-6, "as-heard stems of unmuted tracks sum to the mix");
     check(mix.l[4000] == 0.0f, "the mix leaves the muted track out");
 
+    // A range (the loop or a selection): frames start..end of the same mix.
+    {
+        daw::Exporter e(daw::exportView(s, -1, daw::StemMode::AsHeard, 0.5f), 2, 3000, 1000);
+        std::vector<float> l, r;
+        float bl[700], br[700];
+        while (int n = e.render(bl, br, 700)) { l.insert(l.end(), bl, bl + n); r.insert(r.end(), br, br + n); }
+        bool same = l.size() == 2000;
+        for (std::size_t i = 0; same && i < l.size(); ++i) same = near(l[i], mix.l[i + 1000]) && near(r[i], mix.r[i + 1000]);
+        check(same, "a range renders the mix's frames from start to end");
+    }
+
     {
         // Returns (ENG-24): in the mix, as their own stems, and the as-heard
         // stems of tracks and returns sum to the mix.

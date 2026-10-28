@@ -19,7 +19,9 @@ use **Places** (folders on your computer).
   yet, so Windows SmartScreen asks first: choose **More info**, then **Run
   anyway**.
 
-Togeda Bridge updates itself on both systems.
+Togeda Bridge updates itself on both systems. Until it runs, Track View and
+the browser's Plug-ins section show a **Download Togeda Bridge** link for your
+system.
 
 ## Pair it with your browser
 
@@ -30,6 +32,11 @@ Togeda Bridge updates itself on both systems.
 
 You pair once per browser. After that Togeda finds Bridge by itself, also
 after a reload, and plug-ins load without asking.
+
+A code lasts 5 minutes; Bridge then shows a new one. If a wrong code is
+typed three times, Bridge shows **Pairing paused** and accepts no code until
+you choose **New Pairing Code** (⌘N on a Mac, Ctrl+N on Windows). This stops
+other programs or pages from guessing the code.
 
 ![Track View with Togeda Bridge connected](images/track-view.png)
 
@@ -49,6 +56,9 @@ after a reload, and plug-ins load without asking.
   need the same plug-ins installed and their own Bridge to hear them. A card
   says **Not installed on this Mac** when a plug-in is missing; the track then
   plays without it.
+- A plug-in's settings are saved with the project a moment after you stop
+  changing them, so they open the same for everyone and in every saved
+  version. Settings up to 4 MB are kept; offline, up to 180 KB.
 - Togeda runs plug-ins on up to 64 tracks at once, Main and returns first.
   Past that, a track's plug-in cards say **Plays without it** and the track
   plays dry.

@@ -7,12 +7,14 @@
 // The panel keeps a fixed skeleton and refreshes its parts separately, so a
 // stats tick never replaces a slider mid-drag or a search box mid-word.
 
+import { storeFxState } from "../fxstates";
 import { newId, type FxParamInfo, type Model, type Track } from "../model";
 import { LINKS, type BridgeClient, type PluginInfo, type SlotStatus } from "./client";
 
 export type PanelHost = {
   bridge: BridgeClient;
   model: Model;
+  project: () => string;
   track: () => Track | null;
   canEdit: () => boolean;
   user: () => string;
@@ -27,11 +29,18 @@ const BENCH = ["AU:aufx:mrev:appl", "AU:aufx:lmtr:appl"];
 const STATUS: Record<string, string> = {
   loading: "Loading…",
   missing: "Not installed on this Mac",
-  limit: "Too many plug-ins",
+  limit: "Too many plug-ins on this track",
 };
 
 export function createPluginPanel(h: PanelHost) {
   const ui = { slot: null as string | null, adding: false, search: "", filter: "", code: "", dragging: false };
+  const saves = new Map<string, number>(); // "track|key" -> latest settings save, so an older upload can't win
+  function saveInline(track: string, key: string, plugin: string, data: string, params: (FxParamInfo & { v: number })[]) {
+    if (h.model.setFxState(track, key, plugin, data, params) || warned.has(`${track}|${key}`)) return;
+    warned.add(`${track}|${key}`);
+    const name = h.model.fxTracks().find((t) => t.id === track)?.fx.find((s) => s.key === key)?.name ?? "This plug-in";
+    h.toast(`${name}'s settings are too big to share (${Math.round((data.length * 3) / 4 / 1024)} KB). Others get its knob values only.`);
+  }
   const cache = new WeakMap<Element, string>();
   const put = (el: Element | null, html: string) => {
     if (!el || cache.get(el) === html) return;
@@ -83,7 +92,7 @@ export function createPluginPanel(h: PanelHost) {
           <input id="fx-code" inputmode="numeric" maxlength="7" placeholder="123 456" autocomplete="off" aria-label="Pairing code">
           <button class="push small primary" data-fx="pair">Pair</button>${b.message ? `<span class="fx-msg">${esc(b.message)}</span>` : ""}`;
       default:
-        return `<span class="fx-dot"></span><span>${esc(b.message || "Togeda Bridge runs your Audio Units for this project's tracks, on this Mac.")}</span>
+        return `<span class="fx-dot"></span><span>${esc(b.message || "Togeda Bridge runs your Audio Unit plug-ins on this Mac, so they play in Togeda.")}</span>
           <span class="flex"></span><button class="push small primary" data-fx="connect">Connect to Togeda Bridge</button>`;
     }
   }
@@ -278,15 +287,22 @@ export function createPluginPanel(h: PanelHost) {
     /** Slider drags: hold the parameter list still until release. */
     setDragging(on: boolean) { ui.dragging = on; if (!on) h.model.doc.commit(); },
     reset(el: HTMLElement) { delete el.dataset.mode; },
-    /** Saved settings for a slot (from the bridge's "state" reply). */
+    /**
+     * Saved settings for a slot (from the bridge's "state" reply): stored in
+     * the bucket and only their hash written into the project. Offline, the
+     * blob itself goes in, as before.
+     */
     saveState(track: string, key: string, plugin: string, data: string, params: (FxParamInfo & { v: number })[]) {
+      if (!h.canEdit()) return;
       // The state reply has no step counts; the slot's live parameter list does.
       const live = new Map((h.bridge.params.get(`${track}|${key}`) ?? []).map((p) => [p.id, p.steps]));
       const withSteps = params.map((p) => ({ ...p, steps: live.get(p.id) }));
-      if (!h.canEdit() || h.model.setFxState(track, key, plugin, data, withSteps) || warned.has(`${track}|${key}`)) return;
-      warned.add(`${track}|${key}`);
-      const name = h.model.fxTracks().find((t) => t.id === track)?.fx.find((s) => s.key === key)?.name ?? "This plug-in";
-      h.toast(`${name}'s settings are too big to share (${Math.round((data.length * 3) / 4 / 1024)} KB). Others get its knob values only.`);
+      const k = `${track}|${key}`, n = (saves.get(k) ?? 0) + 1;
+      saves.set(k, n);
+      const latest = () => saves.get(k) === n && h.canEdit();
+      storeFxState(h.project(), data).then(
+        (hash) => { if (latest()) h.model.setFxStateHash(track, key, plugin, hash, withSteps); },
+        () => { if (latest()) saveInline(track, key, plugin, data, withSteps); });
     },
     /** A parameter the plug-in changed itself (its own window): into the project. */
     saveParam(track: string, key: string, id: string, v: number) {

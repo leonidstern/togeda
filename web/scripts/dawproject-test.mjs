@@ -299,7 +299,7 @@ test("groups come in as tracks their tracks play into; returns and sends; volume
   assert.equal(plan.tracks[2].volumeDb, -2);
   assert.equal(plan.master.volumeDb, -1);
   assert.deepEqual(plan.master.auto[0].points.map((p) => [p.sec, p.value]), [[4.8, -10]]);
-  assert.ok(plan.report.changed.some((s) => s.startsWith('Group "Drums" comes in as a track that its 1 track play')), plan.report.changed.join("\n"));
+  assert.ok(plan.report.changed.some((s) => s.startsWith('Group “Drums” comes in as a track that its 1 track play')), plan.report.changed.join("\n"));
   assert.ok(plan.report.skipped.some((s) => s === "Kick: automation of send levels"), plan.report.skipped.join("\n"));
 });
 
@@ -560,6 +560,44 @@ test("Session View slots, warp mode names from other DAWs and stepped parameters
   const [on, mode] = plan.tracks[0].auto;
   assert.deepEqual(on.points.map((p) => p.value), [0, 1], "BoolPoints as 0 and 1");
   assert.deepEqual(mode.points.map((p) => p.value), [1], "enum index 4 of 5 is the top");
+});
+
+test("plug-in settings stored by hash: the project keeps only the hash, export and import still carry them", async () => {
+  const { Model } = await vite.ssrLoadModule("/src/arrange/model.ts");
+  const { writeDawproject } = await vite.ssrLoadModule("/src/arrange/dawproject/write.ts");
+  const { importDawproject } = await vite.ssrLoadModule("/src/arrange/dawproject/apply.ts");
+  const { LoroDoc } = loro;
+  const project = (user) => {
+    const m = new Model(new LoroDoc(), user);
+    const main = m.tree.createNode();
+    main.data.set("kind", "master");
+    m.meta.set("masterId", main.id);
+    return m;
+  };
+  const dbv3 = new Uint8Array([0x44, 0x42, 0x56, 0x33, 3, 0, 0, 0, 1, 2, 3, 0, 0, 0, 0]);
+  const b64 = Buffer.from(dbv3).toString("base64");
+  const hash = "ab".repeat(32);
+  const lim = { key: "lim", plugin: "VST3:00112233445566778899AABBCCDDEEFF", name: "Limiter", vendor: "Test", format: "VST3", bypass: false, state: b64, by: "anna" };
+  const m = project("anna");
+  m.importProject({ bpm: 120, sig: [4, 4], clearEmpty: false, markers: [], master: { volumeDb: 0, fx: [lim], auto: [] }, tracks: [] });
+  const main = m.masterId();
+  assert.equal(m.masterTrack().fx[0].state, b64, "an import without the bucket keeps the blob inline");
+  m.setFxStateHash(main, "lim", lim.plugin, hash, []);
+  assert.deepEqual([m.masterTrack().fx[0].state, m.masterTrack().fx[0].stateHash], [null, hash], "saving by hash drops the inline blob");
+  const before = m.doc.export({ mode: "update" }).length;
+  m.setFxStateHash(main, "lim", lim.plugin, hash, []);
+  assert.equal(m.doc.export({ mode: "update" }).length, before, "saving the same settings again writes nothing");
+
+  const out = writeDawproject(m, { title: "Song", format: "int24", audio: () => undefined, fxState: (h) => (h === hash ? b64 : undefined) });
+  const { plan } = await readDawproject(out.blob);
+  assert.equal(plan.master.fx[0].state, b64, "export fetches the settings by hash");
+
+  const m2 = project("ben");
+  const bucket = new Map();
+  await importDawproject(new File([out.blob], "song.dawproject"), { model: m2, media: { importFile: async () => null }, user: "ben",
+    storeState: async (s) => { bucket.set(hash, s); return hash; }, group: (w) => w(), progress: () => {} });
+  const slot = m2.masterTrack().fx[0];
+  assert.deepEqual([slot.state, slot.stateHash, bucket.get(hash)], [null, hash, b64], "import stores the settings and keeps the hash");
 });
 
 test("not a DAWproject file", async () => {

@@ -188,6 +188,8 @@ export type Ctx = {
     setDetail(view: "clip" | "track"): void;
     locate(tick: number): void;
     importFiles(files: File[]): void; addTrack(): void; loadDemo(): void; showProjects(): void;
+    /** The project's name, for everyone (owners and editors). */
+    renameProject(name: string): Promise<void>;
     fold(track: string): void; mute(track: string): void; solo(track: string): void; arm(track: string): void;
     audition(key: string): void; openFx(track: string): void; selectTrack(track: string): void;
     rename(track: string, name: string): void;

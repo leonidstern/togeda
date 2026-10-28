@@ -13,11 +13,11 @@ import { RECORDING } from "../features";
 
 const khz = (r: number) => `${(r / 1000).toFixed(r % 1000 ? 1 : 0)} kHz`;
 
-export function AudioMenu() {
+export function AudioMenu({ caption = true }: { caption?: boolean }) {
   return (
     <DialogTrigger>
       <Tip text="Audio: latency and device"><Button id="audio-toggle" aria-label="Audio" className={cx(toolClass, "!text-text2 data-pressed:bg-ctl")}>
-        <Icon name="gauge" size={20} />
+        <Icon name="gauge" size={20} />{caption && <span className="lbl text-[12px]">Audio</span>}
       </Button></Tip>
       <Popover placement="bottom end" offset={6} containerPadding={8}
         className="w-[300px] rounded-lg bg-sheet text-text text-[13px] leading-[1.35] outline-none shadow-[0_10px_30px_rgba(0,0,0,0.55),inset_0_0_0_1px_rgba(255,255,255,0.1)]">
@@ -55,7 +55,7 @@ function AudioBody() {
       <dl id="audio-status" className="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[12px]">
         <dt className="text-text2">Output latency</dt>
         <dd className="m-0" data-field="latency">
-          {total === null ? "Starts with playback" : `${total.toFixed(1)} ms`}
+          {total === null ? "Shown once audio plays" : `${total.toFixed(1)} ms`}
           {total !== null && <span className="text-text3"> ({a.baseMs!.toFixed(1)} buffer + {a.outputMs!.toFixed(1)} device)</span>}
         </dd>
         <dt className="text-text2">Dropouts</dt>

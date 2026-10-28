@@ -398,6 +398,28 @@ const live = await page.evaluate(async () => {
   ok("repitch: the new render swaps in with no gap", swap.length === 0, `silent ms: ${JSON.stringify(swap)}`);
 }
 
+// Several files at once land one by one, each on its own track and warped (stress X4).
+{
+  const p4 = await ctx.newPage();
+  await p4.goto(`${APP}arrange.html?project=${randomUUID()}&dev_user=anna&relay=ws://localhost:${PORT}/v1`);
+  await p4.waitForFunction(() => window.__arrange?.status().text === "Saved", null, { timeout: 20000 });
+  const names = ["Loop A", "Loop B", "Loop C"];
+  // Different bytes each, so none is the same media as Groove.
+  const paths = names.map((n, i) => { const p = join(dir, `${n}.wav`), d = Buffer.from(data); d.writeInt16LE(100 + i, 0); writeFileSync(p, Buffer.concat([head, d])); return p; });
+  const toasts = [];
+  await p4.exposeFunction("__toastSeen", (t) => toasts.push(t));
+  await p4.evaluate(() => new MutationObserver(() => window.__toastSeen(document.querySelector("#toast")?.textContent ?? ""))
+    .observe(document.querySelector("#toast"), { childList: true, characterData: true, subtree: true }));
+  await p4.setInputFiles("#file", paths);
+  const all = await p4.waitForFunction((ns) => ns.every((n) => __arrange.model.clips().find((c) => c.name === n)?.warp?.on), names, { timeout: 30000 })
+    .then(() => true).catch(() => false);
+  ok("three files come in, each warped", all);
+  const tracks = await p4.evaluate((ns) => ns.map((n) => __arrange.model.clips().find((c) => c.name === n)?.span.t), names);
+  ok("each on its own track", new Set(tracks).size === 3 && tracks.every(Boolean), JSON.stringify(tracks));
+  ok("the toast counts them in and says when all are in", toasts.some((t) => t.includes("2 of 3")) && toasts.some((t) => t.includes("Imported 3 files.")), JSON.stringify(toasts));
+  await p4.close();
+}
+
 await browser.close();
 if (failed) { console.log(`${failed} failed`); process.exit(1); }
 console.log("warp-e2e passed");

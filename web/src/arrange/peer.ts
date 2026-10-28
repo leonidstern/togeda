@@ -37,6 +37,8 @@ export const legacyFx = z.array(z.object({
 }));
 
 export const str = z.string();
+/** A SHA-256 in hex: plug-in settings in the bucket (model.ts FxSlot `sh`). */
+export const sha256 = z.string().check(z.regex(/^[0-9a-f]{64}$/));
 /** A device's knobs (Configure): parameter ids. */
 export const knobs = z.array(z.string()).check(z.maxLength(16));
 export const num = finite;

@@ -33,6 +33,8 @@ export type WriteOptions = {
   audioName?: (hash: string) => string | undefined;
   format: AudioFormat;
   app?: string;
+  /** Plug-in settings (base64) by hash, for slots that keep them in the bucket (../fxstates.ts). */
+  fxState?: (hash: string) => string | undefined;
 };
 export type WriteResult = { blob: Blob; report: string[]; files: number; plugins: number; lanes: number };
 
@@ -227,8 +229,9 @@ export function writeDawproject(model: Model, opts: WriteOptions): WriteResult {
         else params.push(tag("RealParameter", { ...base, unit: "normalized", min: 0, max: 1, value: v, id: el }));
       }
       let state = "";
-      if (s.state) {
-        const bytes = d.state(fromBase64(s.state));
+      const saved = s.stateHash ? (opts.fxState?.(s.stateHash) ?? null) : s.state;
+      if (saved) {
+        const bytes = d.state(fromBase64(saved));
         if (bytes) {
           const path = name("plugins", `${s.name} ${s.key}`.slice(0, 50), d.ext);
           files.push({ name: path, data: bytes });
