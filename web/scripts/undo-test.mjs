@@ -22,6 +22,12 @@ process.on("exit", () => rmSync(tempoMapTmp, { force: true }));
 const tmp = await strip("model.ts", "./.undo-test-model.mjs",
   (c) => c.replace(/"loro-crdt\/web"/g, '"loro-crdt"').replace(/"\.\/peer"/g, '"./.undo-test-peer.mjs"').replace(/"\.\/warpmap"/g, '"./.undo-test-warpmap.mjs"').replace(/"\.\/values"/g, '"./.undo-test-values.mjs"').replace(/"\.\/timecode"/g, '"./.undo-test-timecode.mjs"').replace(/"\.\/tempomap"/g, '"./.undo-test-tempomap.mjs"'));
 const { Model } = await import(tmp.href);
+const voiceTmp = await strip("voice.ts", "./.undo-test-voice.mjs");
+const exportTmp = await strip("comment-export.ts", "./.undo-test-export.mjs",
+  (c) => c.replace(/"\.\/model"/g, `"${tmp.href}"`).replace(/"\.\/timecode"/g, '"./.undo-test-timecode.mjs"').replace(/"\.\/voice"/g, '"./.undo-test-voice.mjs"'));
+const { commentsCsv, commentsMidi, songStartTc } = await import(exportTmp.href);
+rmSync(exportTmp);
+rmSync(voiceTmp);
 rmSync(tmp);
 rmSync(peerTmp);
 rmSync(wmTmp);
@@ -104,6 +110,87 @@ ok("tracks without a kept id use their tree id", om.tracks()[0]?.id === n.id && 
   const om = new Model(old, "anna");
   om.setMarker("m1", { name: "Start" });
   ok("an old plain marker reads and renames", JSON.stringify(om.markers()) === JSON.stringify([{ id: "m1", tick: 960, name: "Start", time: false }]), JSON.stringify(om.markers()));
+}
+
+// A tempo change with a picture: the guide audio (also an earlier cut's, after a new cut and Delete Time),
+// spotted clips and markers keep their time; other clips stay on their bars. One undo puts it all back.
+{
+  const d = new LoroDoc();
+  const u = new UndoManager(d, { maxUndoSteps: 50, mergeInterval: 0 });
+  const pm = new Model(d, "anna");
+  const vid = (id) => ({ id, name: `${id}.mp4`, size: 1, dur: 120, w: 1920, h: 1080, tc: 0, by: "anna" });
+  pm.addVideoVersion(vid("v1"), { fps: 24000 / 1001, df: false });
+  const g = pm.addTrack("Guide"), music = pm.addTrack("Music");
+  pm.addClip({ track: g, tick: 0, blob: "g".repeat(64), frames: 48000 * 120, name: "Guide" });
+  pm.addClip({ track: music, tick: 7680, blob: "m".repeat(64), frames: 48000 * 4, name: "Cue" });
+  pm.setVideoGuide(g);
+  pm.setTimebase([music], "bars"); // with a picture audio tracks start as Time tracks; this one is set to follow the bars
+  pm.addMarker(30720, "1M1"); // 32 s at 120 BPM
+  pm.addVideoVersion(vid("v2"), { fps: 24000 / 1001, df: false }); // the editor's new cut
+  pm.deleteTime(3840, 7680); // 2 bars out, as in the conform
+  const sec = (tick) => pm.ticksToFrames(tick) / pm.rate();
+  const before = { guide: pm.clips().filter((c) => c.span.t === g).map((c) => sec(c.span.s)), marker: sec(pm.markers()[0].tick), cue: pm.clips().find((c) => c.name === "Cue").span.s };
+  pm.setTempo(100);
+  const after = { guide: pm.clips().filter((c) => c.span.t === g).map((c) => sec(c.span.s)), marker: sec(pm.markers()[0].tick), cue: pm.clips().find((c) => c.name === "Cue").span.s };
+  const near = (a, b) => Math.abs(a - b) < 0.001;
+  ok("an earlier cut's guide audio keeps its time on a tempo change", before.guide.length === 2 && before.guide.every((t, i) => near(t, after.guide[i])), JSON.stringify({ before, after }));
+  ok("markers keep their time on a tempo change with a picture", near(before.marker, after.marker), JSON.stringify({ before, after }));
+  ok("clips on a Bars track stay on their bars", before.cue === after.cue, JSON.stringify({ before: before.cue, after: after.cue }));
+  u.undo();
+  ok("one undo puts the tempo, guide and markers back", pm.bpm() === 120 && near(sec(pm.markers()[0].tick), before.marker));
+  // No picture: markers stay on their bars, as before.
+  const nm = new Model(new LoroDoc(), "anna");
+  nm.addMarker(3840, "Verse");
+  nm.setTempo(90);
+  ok("without a picture markers stay on their bars", nm.markers()[0].tick === 3840);
+}
+
+// Comments exported with a picture: timecode columns in the CSV, and the song's start as an SMPTE offset in the .mid.
+{
+  const d = new LoroDoc();
+  const pm = new Model(d, "anna");
+  pm.addVideoVersion({ id: "v1", name: "film.mp4", size: 1, dur: 120, w: 1920, h: 1080, tc: 86424, by: "anna" }, { fps: 24, df: false }); // 01:00:01:00
+  pm.setVideoAt(3); // the picture's first frame 3 s into the song: the song starts at 00:59:58:00
+  const th = (id, tick, end) => ({ id, author: "ben", body: "Door slam late", voice: null, anchor: { k: "time", tick, end }, resolved: false, likes: {}, replies: [], at: 0 });
+  const w = { nameOf: () => "Ben", tickOf: (a) => a.tick ?? 0, endOf: (a) => a.end ?? null, trackOf: () => null };
+  const list = [th("a", 0, null), th("b", 1920 * 10, 1920 * 12)]; // 0 s and 10 s (to 12 s) at 120 BPM
+  const csv = await commentsCsv(pm, list, w).text();
+  const rows = csv.replace(/^\uFEFF/, "").trim().split("\r\n").map((r) => r.split(","));
+  const col = (name) => rows[0].indexOf(name);
+  ok("the CSV has timecode columns with a picture", col("Start (Timecode)") > 0 && col("End (Timecode)") > 0, rows[0].join(","));
+  ok("the CSV's timecodes are the picture's", rows[1][col("Start (Timecode)")] === "00:59:58:00" && rows[2][col("Start (Timecode)")] === "01:00:08:00" && rows[2][col("End (Timecode)")] === "01:00:10:00", JSON.stringify(rows.slice(1).map((r) => [r[col("Start (Timecode)")], r[col("End (Timecode)")]])));
+  ok("the song's start timecode", songStartTc(pm)?.text === "00:59:58:00", JSON.stringify(songStartTc(pm)));
+  const mid = new Uint8Array(await commentsMidi(pm, list, w).arrayBuffer());
+  const at = mid.findIndex((b, i) => b === 0xff && mid[i + 1] === 0x54 && mid[i + 2] === 5);
+  ok("the .mid has an SMPTE offset of 00:59:58:00 at 24 fps", at > 0 && [...mid.slice(at + 3, at + 8)].join() === [0, 59, 58, 0, 0].join(), [...mid.slice(at + 3, at + 8)].join());
+  const plain = new Model(new LoroDoc(), "anna");
+  const pcsv = await commentsCsv(plain, list, w).text(), pmid = new Uint8Array(await commentsMidi(plain, list, w).arrayBuffer());
+  ok("without a picture: no timecode columns, no SMPTE offset", !pcsv.includes("Timecode") && !pmid.some((b, i) => b === 0xff && pmid[i + 1] === 0x54));
+}
+
+// The song's start timecode (Project Settings) and file time stamps (bwf.ts).
+{
+  const near = (a, b) => Math.abs(a - b) < 0.001;
+  const d = new LoroDoc();
+  const sm = new Model(d, "anna");
+  ok("a new song starts at 00:00:00:00", sm.startTc().frames === 0 && sm.startSeconds() === 0 && !sm.startTc().fromPicture);
+  sm.setStartTc(108000, { fps: 29.97, df: false }); // 01:00:00:00 at 29.97: Pro Tools counts it 3603.6 s from midnight
+  ok("01:00:00:00 at 29.97 is 3603.6 s from midnight", near(sm.startSeconds(), 3603.6) && Math.abs(sm.startTc().rate.fps - 30000 / 1001) < 1e-9, String(sm.startSeconds()));
+  const ben = new Model(new LoroDoc(), "ben");
+  ben.doc.import(d.export({ mode: "snapshot" }));
+  ok("the start timecode is shared", ben.startTc().frames === 108000);
+  const u = new UndoManager(d, {});
+  sm.addFile("h1", "Boom.wav", 48000);
+  sm.setFileStamp("h1", 3700.5);
+  ok("a file keeps its time stamp", sm.files().find((f) => f.hash === "h1")?.stamp === 3700.5);
+  sm.moveFiles(["h1"], null);
+  ok("moving a file keeps its time stamp", sm.files().find((f) => f.hash === "h1")?.stamp === 3700.5);
+  u.undo(); u.undo();
+  ok("undo takes the time stamp off again", sm.files().find((f) => f.hash === "h1")?.stamp === undefined);
+  // With a picture, the picture sets it: its first frame (01:00:01:00 at 24) 3 s into the song.
+  sm.addVideoVersion({ id: "v1", name: "film.mp4", size: 1, dur: 120, w: 1920, h: 1080, tc: 86424, by: "anna" }, { fps: 24, df: false });
+  sm.setVideoAt(3);
+  ok("the picture sets the start: 00:59:58:00", sm.startTc().fromPicture && sm.startTc().frames === 86352 && near(sm.startSeconds(), 3598), String(sm.startSeconds()));
 }
 
 console.log(failed ? `${failed} failed` : "all passed");

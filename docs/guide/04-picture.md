@@ -126,18 +126,51 @@ linking.
 editor's temp mix or production sound) on a new track at the top of the
 song, starting on the picture's first frame. It is an ordinary track: mute
 it, lower it or delete it when you no longer need it. **Spot Video…** moves
-it with the picture, and it stays on the picture when the tempo changes.
+it with the picture, and it stays on the picture when the tempo changes,
+also after you switch to a new cut.
 
 The sound comes from your linked file, so link your original first if you
 play a shared copy (copies have no sound). AAC, Opus and the uncompressed
 sound in an editor's .mov (16, 24 and 32-bit, and float) all work, however
 long the film.
 
+## The editor's tracks (AAF)
+
+Ask the editor for an AAF of the sequence with the audio embedded, and drop
+the `.aaf` onto the timeline or choose it with **Import…**. Premiere Pro
+(**Embed Audio**), Media Composer (**Embed Media**), DaVinci Resolve and Pro
+Tools all write one. Each of the editor's audio tracks comes in as a track
+of its own, with its clips where the editor cut them.
+
+![An editor's AAF under the picture](images/aaf-import.png)
+
+- **Lined up by timecode.** With a picture track, the sequence lands on the
+  picture's frames: a sequence starting at 01:00:01:00 starts on the picture's
+  01:00:01:00, wherever the picture starts in the song. Without one, it plays
+  from the song's start; add the video afterwards with its first frame at the
+  sequence's start timecode.
+- **Spotted.** The clips keep their time when the tempo changes, as the
+  picture does (see [Spot](#spot)).
+- **What comes across:** clip gain and gain keyframes, fades, crossfades
+  (with the audio under them), muted clips, track levels and markers. A
+  stereo clip the editor keeps as two mono files comes in as one stereo clip.
+- **What doesn't:** clip and track pan, track volume automation and the
+  editor's audio effects. The report after the import lists what was left
+  out.
+- **Linked audio.** An AAF that only points to its audio files brings in no
+  clips yet; the report says which. Ask for it again with the audio
+  embedded.
+
+One **Cmd+Z** removes the whole import.
+
+To send your tracks back to the editor, or on to the mix stage's Pro Tools,
+use **Export > AAF** (see [AAF](09-export.md#aaf)).
+
 ## Timecode
 
-- The toolbar shows the playhead's timecode in yellow, next to the frame
-  rate. Pick another rate there if the file's rate is wrong; it changes for
-  everyone. The rates are 23.976, 24, 25, 29.97, 29.97 Drop, 30, 50, 59.94,
+- The middle of the toolbar shows the playhead's timecode in yellow, and
+  its right side the frame rate. Pick another rate there if the file's rate
+  is wrong; it changes for everyone. The rates are 23.976, 24, 25, 29.97, 29.97 Drop, 30, 50, 59.94,
   59.94 Drop and 60 fps. Drop-frame rates count with semicolons.
 - The bottom row of the ruler shows timecode under the bar numbers.
 - **Go to Timecode…** (**Option+G**) moves the playhead to the timecode you
@@ -153,9 +186,11 @@ Spot puts a clip on an exact frame, as in Pro Tools.
 
 1. Select a clip and press **Option+P** (or **Spot Clip to Timecode…**).
 2. Type the **Start** timecode, or press **Use Playhead**.
-3. Optionally type a **Sync point**: how far into the clip the moment is that
+3. Optionally set a **Sync point**: how far into the clip the moment is that
    should land on the start, such as a door's impact rather than the clip's
-   first sample.
+   first sample. Put the playhead on that moment in the clip and press the
+   sync point's **Use Playhead** to set it to the sample, or type frames with
+   hundredths (**00:00:00:12.40**) or milliseconds (**520 ms**).
 
 ![Spot](images/spot.png)
 
@@ -165,12 +200,34 @@ for the score without moving the effects you spotted.
 
 In a project with a picture, audio tracks are **Time** tracks and sections
 are locked to their time unless you choose otherwise, so a tempo change
-moves nothing off the picture. Set a music track to **Bars** (right-click
-its header, **Timebase**) to keep it on the grid; see
-[Timebase](05-arrangement.md#timebase-bars-or-time).
+moves nothing off the picture, and cue points you put on hits stay on them.
+Set a music track to **Bars** (right-click its header, **Timebase**) to keep
+it on the grid; see [Timebase](05-arrangement.md#timebase-bars-or-time).
 
 **Spot Video…** in the track's menu moves the picture instead: type where
 its first frame plays, as a bar (**9.1.1**) or a time (**0:16**).
+
+## Start timecode and time stamps
+
+The song's **Start Timecode** is the timecode at bar 1, as Pro Tools'
+Session Start. With a picture, the picture sets it (Spot Video moves it).
+Without one, set it in **Project Settings…** (right-click the open project
+in **Projects** on the left), with its frame rate; it is 00:00:00:00 until
+you do. It is the same for everyone in the project.
+
+![Project Settings](images/project-settings.png)
+
+Time stamps count from it:
+
+- WAVs with a time stamp land at their time when you add them
+  ([Files with a time stamp](01-getting-started.md#files-with-a-time-stamp)).
+- **Spot to Original Time Stamp** in a clip's right-click menu puts the
+  selected clips back at the time their files were stamped with, as in Pro
+  Tools. Clips whose files have no time stamp stay where they are.
+- Every WAV Togeda makes carries a time stamp at its first sample: exports
+  ([Export](09-export.md)), Commit Track, Render with Plug-in, Consolidate
+  and **Save to Computer…**. In Pro Tools, **Spot to Original Time Stamp**
+  (or dragging them in with **Spot** mode) puts them in the same place.
 
 ## The picture window
 

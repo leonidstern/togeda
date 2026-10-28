@@ -10,7 +10,7 @@ import { askConfirm, askText } from "../ui/ask";
 import { signal } from "../ui/store";
 import type { PictureDraw, Row, RulerTc } from "./canvas";
 import { versionLabel, type Model, type Video } from "./model";
-import { FRAME_SLACK, frameAt, framesToTc, nominal, RATES, rateId, rateLabel, tcToFrames, timeOfFrame, type Picture, type Rate } from "./timecode";
+import { FRAME_SLACK, frameAt, framesToLength, framesToTc, lengthToFrames, nominal, RATES, rateId, rateLabel, tcToFrames, timeOfFrame, type Picture, type Rate } from "./timecode";
 import type { MenuEntry } from "./ui/ctx";
 import { fmtSize, type PictureTrack } from "./video";
 import { keyLabel } from "./keys";
@@ -333,16 +333,19 @@ export function createPictureEdit(d: PictureDeps) {
   function spotInfo() {
     if (!spotting || !model.video()) return null;
     const c = model.clips().find((x) => x.id === spotting);
-    return c ? { id: c.id, name: c.name, start: tcOfTick(c.span.s), playhead: tcOfTick(d.playhead()) } : null;
+    if (!c) return null;
+    // The playhead inside the clip (on the door's impact, say): the sync point there, to the sample.
+    const ph = d.playhead(), into = ph > c.span.s && ph < c.span.s + model.lengthTicks(c) ? (secOf(ph) - secOf(c.span.s)) * model.videoRate().fps : null;
+    return { id: c.id, name: c.name, start: tcOfTick(c.span.s), playhead: tcOfTick(ph), syncAtPlayhead: into === null ? null : framesToLength(into, model.videoRate()) };
   }
   const tcOfTick = (tick: number) => framesToTc((model.video()?.tc ?? 0) + frameAt(shared(), secOf(tick)), model.videoRate());
   /** Places the clip so its sync point (frames into it) lands on `startTc`. Returns an error to show, or null. */
   function spot(id: string, startTc: string, syncTc: string): string | null {
     const r = model.videoRate(), v = model.video();
     if (!v) return "There's no picture in this project.";
-    const f = tcToFrames(startTc, r), sp = syncTc.trim() ? tcToFrames(syncTc, r) : 0;
+    const f = tcToFrames(startTc, r), sp = syncTc.trim() ? lengthToFrames(syncTc, r) : 0;
     if (f === null) return `Type the start as a timecode, such as ${framesToTc(v.tc, r)}.`;
-    if (sp === null) return "Type the sync point as a timecode into the clip, such as 00:00:00:03.";
+    if (sp === null) return "Type the sync point as a timecode into the clip, such as 00:00:00:03 or 00:00:00:03.50, or in milliseconds, such as 125 ms.";
     const t = timeOfFrame(shared(), f - v.tc) - sp / r.fps;
     if (t < 0) return "That would put the clip before the start of the song.";
     d.moveClips([{ id, s: tickAt(t) }], true);

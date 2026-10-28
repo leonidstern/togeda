@@ -184,6 +184,23 @@ const spotted = await anna.evaluate((id) => {
 }, clip);
 ok("Spot puts the sync point on the timecode", Math.abs(spotted - (120 - 12) / FPS) < 0.002, `${spotted.toFixed(4)} s`);
 
+// The sync point at the playhead, between frames (the door's impact): the clip lands to the millisecond, not the frame.
+const impact = spotted + 0.5137; // 12.3 frames into the clip at 23.976
+await anna.evaluate((t) => __arrange.locate(Math.round(__arrange.model.framesToTicks(t * __arrange.model.rate()))), impact);
+await anna.evaluate((id) => { __arrange.st.selection = [id]; __arrange.picEdit.openSpot(); }, clip);
+await anna.waitForSelector("#spot-sync-playhead");
+await anna.click("#spot-sync-playhead");
+const syncText = await anna.inputValue("#spot-sync");
+ok("Use Playhead sets the sync point in frames and hundredths", /^00:00:00:12\.\d\d$/.test(syncText), syncText);
+await anna.fill("#spot-start", "01:00:06:00");
+await anna.click("#spot-ok");
+await sleep(300);
+const fine = await anna.evaluate((id) => {
+  const c = __arrange.model.clips().find((x) => x.id === id);
+  return __arrange.model.ticksToFrames(c.span.s) / __arrange.model.rate();
+}, clip);
+ok("the playhead's moment lands on the timecode, within a millisecond", Math.abs(fine + (impact - spotted) - 144 / FPS) < 0.001, `${((fine + impact - spotted) - 144 / FPS) * 1000} ms`);
+
 // Go to Timecode (Option+G).
 await anna.keyboard.press("Alt+g");
 await anna.waitForSelector("#ask [name=answer]");

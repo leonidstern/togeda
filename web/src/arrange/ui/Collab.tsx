@@ -125,7 +125,7 @@ export function SidePanel() {
   const c = collab();
   if (!c || !c.panel) return null;
   return (
-    <aside id="panel" className="w-[300px] flex-none flex flex-col bg-side border-l border-line min-h-0">
+    <aside id="panel" className="w-[300px] flex-none flex flex-col bg-side border-l border-line min-h-0 max-[699px]:absolute max-[699px]:inset-0 max-[699px]:w-auto max-[699px]:z-30 max-[699px]:border-l-0">
       {c.panel === "comments" ? <Comments c={c} /> : <History c={c} />}
     </aside>
   );

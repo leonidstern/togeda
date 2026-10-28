@@ -86,6 +86,11 @@ follow, add one line here in the same PR.
   very subtle brightness change. Scrollbars 4 px, square.
 - Pop-ups are at least as wide as their button, same font size.
 - The Slab mark (the Bridge icon) is also the Togeda favicon and logo.
+- Toolbar (2026-10-28): transport, loop and displays centered; name, Snap,
+  Nudge left; frame rate, people and one icon strip (Comments, History,
+  Share, Export, Import) right. Audio, MIDI Map and the view switch are info
+  bar icons. Track headers keep a colored line on the left; Leo rejected
+  tinting the whole header (2026-10-28).
 - Zoom speed 1.28x per wheel notch, 1.5x for keys: don't slow it.
 
 ## Product decisions already made
@@ -129,6 +134,11 @@ follow, add one line here in the same PR.
   Copy is uploaded only when the owner chooses it from the track menu (never
   prompted right after Add Video). Review links: reviewers only comment, no
   approvals.
+- BWF time stamps (Leo 2026-10-28): the song's Start Timecode lives in
+  Project Settings (the picture sets it when there is one). Stamped WAVs land
+  at their time (ENG-55 1-hour rule), Spot to Original Time Stamp on clips,
+  and every WAV Togeda writes (exports, Commit, Render, Consolidate, Save to
+  Computer) carries bext. Video sound has none.
 - AAF: import first (own reader, pyaaf2 as reference), then export for Pro
   Tools, then linked media. No OMF.
 - Plug-ins: Togeda Bridge only *runs* plug-ins (AU via Apple APIs, VST3 on
@@ -137,6 +147,10 @@ follow, add one line here in the same PR.
   prompt.** Plug-in favorites are five Live-style colored collections.
 - Waveforms like Logic (outer peak + inner RMS); clips solid in track color
   with a darker waveform.
+- Storage cleanup (Leo 2026-10-28): projects in Trash are deleted for good
+  after 30 days; a blob no project references is deleted 30 days later;
+  unverified uploads after 7 days (media-jobs cleanup.rs). No "Delete
+  forever" button yet.
 
 ### Parked or dropped (don't raise again)
 

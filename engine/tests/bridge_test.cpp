@@ -125,9 +125,16 @@ int main() {
         rig.play(200, 1, true);
         const int64_t start = rig.t.position;
         const auto out = rig.play(400, 0, false);
-        check(rig.link->dropouts > 0, "a stalled bridge counts dropouts");
+        check(rig.link->dropouts == 1, "a stalled bridge counts one dropout, however long it lasts");
         check(std::fabs(out.back() - rig.audio[std::size_t(start + 400 * 128 - 1)]) < 1e-6f,
               "and plays the dry clips meanwhile, not silence");
+        // Stop, then play again with the bridge answering: the count is for this play.
+        rig.t.playing = false;
+        rig.play(10, 1, false);
+        rig.t.playing = true;
+        rig.t.position = 0;
+        rig.play(200, 1, true);
+        check(rig.link->dropouts == 0, "play starts the count again");
     }
     {
         // Latency change: the worker asks for a new epoch; playback continues.

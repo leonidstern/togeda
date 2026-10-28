@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Button, ToggleButton } from "react-aria-components";
 import { useSignal } from "../../ui/store";
-import { cx, lbl, nameBreaks, Select } from "../../ui/kit";
+import { cx, lbl, nameBreaks, Select, useTypingFocus } from "../../ui/kit";
 import { Icon } from "../../ui/Icon";
 import type { Row } from "../canvas";
 import { dragEnded, dragStarted } from "../drags";
@@ -36,7 +36,7 @@ export function Headers() {
   const shown = useRef<React.ReactElement | null>(null);
   if (app.st.view === "session" && shown.current) return shown.current;
   return shown.current = (
-    <div id="headers" className="w-[260px] flex-none flex flex-col border-r border-line">
+    <div id="headers" className="w-[260px] max-[699px]:w-[132px] flex-none flex flex-col border-r border-line">
       {/* Back to Arrangement gets a line of its own under the buttons, so all of them show in full. */}
       {REVIEW ? <div id="headers-top" className="h-ruler flex-none flex flex-col justify-center px-2.5 bg-panel border-b border-line leading-[1.3]">
         {/* A reviewer's page: what was sent, by whom; no project tools (Leo 2026-10-28). */}
@@ -46,10 +46,10 @@ export function Headers() {
       : <div id="headers-top" className="h-ruler flex-none flex flex-col justify-center gap-1 px-2.5 bg-panel border-b border-line">
         <div className="flex items-center gap-1">
           <Button id="add-track" className={topButton} onPress={act.addTrack}>{lbl("+ Add Track")}</Button>
-          <ToggleButton id="automation" isSelected={app.st.autoShow} onChange={act.toggleAuto}
+          <ToggleButton id="automation" className={cx(topButton, "max-[699px]:hidden")} isSelected={app.st.autoShow} onChange={act.toggleAuto}
             data-info={app.st.autoShow ? "Automation lanes are shown under the tracks (A hides them)" : "Show automation lanes under the tracks (A)"}
-            className={topButton}>{lbl("Automation")}</ToggleButton>
-          {!model.video() && app.canEdit() ? <Button id="add-video" className={topButton} onPress={() => void app.picture.edit.add()}>{lbl("Add Video…")}</Button>
+            >{lbl("Automation")}</ToggleButton>
+          {!model.video() && app.canEdit() ? <Button id="add-video" className={cx(topButton, "max-[699px]:hidden")} onPress={() => void app.picture.edit.add()}>{lbl("Add Video…")}</Button>
             : <span id="track-count" className="lbl ml-1 text-text3 text-xs whitespace-nowrap">{tracks.length} track{tracks.length === 1 ? "" : "s"}</span>}
         </div>
         {app.session.overriding() && <BackToArrangement className="!px-1.5 !text-xs !font-normal" />}
@@ -97,7 +97,7 @@ function MasterRow({ r }: { r: Row }) {
         <Loudness short className="-mt-0.5 self-start whitespace-nowrap" />
         {t && <Inserts t={t} sel="master" lines={insertLines(r.h - 13)} />}
       </div>
-      <div className="ctl flex-none grid grid-cols-[40px_40px] auto-rows-[18px] gap-x-1 gap-y-0.5 pt-1 pr-1.5 content-start">
+      <div className="ctl flex-none grid grid-cols-[40px_40px] auto-rows-[18px] gap-x-1 gap-y-0.5 pt-1 pr-1.5 content-start max-[699px]:hidden">
         <MonoButton className="!px-0" />
         <BypassButton className="!px-0" />
         <VolumeBox id="master" db={db} name="Main" at="h" className="!h-ctl-xs !w-10" />
@@ -326,10 +326,10 @@ function TrackRow({ r, t, grab, dragging }: { r: Row; t: Track; grab: Grab; drag
     ...(RECORDING && fromName ? [<TailLine key="from" data-from-tag={t.id} data-info={`Records from ${fromName}`}>← {fromName}</TailLine>] : []),
   ];
   return (
-    <div className={cx(th, "border-line select-none", t.mute && "muted", dragging && "opacity-50", st.selectedTrack === t.id ? "selected bg-seg" : "bg-panel hover:bg-[color-mix(in_srgb,var(--color-panel),white_3%)]",
+    <div className={cx(th, "border-line select-none", t.mute && "muted", dragging && "opacity-50", app.selectedTracks().includes(t.id) ? "selected bg-seg" : "bg-panel hover:bg-[color-mix(in_srgb,var(--color-panel),white_3%)]",
       over && "shadow-[inset_0_0_0_1px_var(--color-accent)]")}
       data-track={t.id} style={{ top: r.y, height: r.h }}
-      onClick={(e) => { if (!(e.target as HTMLElement).closest("button, input, [role=slider], [data-height-grip], [data-insert]")) act.selectTrack(t.id); }}
+      onClick={(e) => { if (!(e.target as HTMLElement).closest("button, input, [role=slider], [data-height-grip], [data-insert]")) act.selectTrack(t.id, e.metaKey || e.ctrlKey ? "toggle" : e.shiftKey ? "extend" : undefined); }}
       onPointerDown={(e) => { if (!(e.target as HTMLElement).closest("[data-insert]")) grab.down(e, t); }}
       onContextMenu={(e) => { if ((e.target as HTMLElement).closest("input")) return; e.preventDefault(); act.trackMenu(t.id, e.clientX, e.clientY); }}
       onDragOver={(e) => { if (canEdit() && e.dataTransfer.types.some((x) => x === "Files" || x.startsWith("application/x-daw-"))) { e.preventDefault(); setOver(true); } }}
@@ -363,7 +363,7 @@ function TrackRow({ r, t, grab, dragging }: { r: Row; t: Track; grab: Grab; drag
         <Inserts t={t} sel={t.id} lines={insertLines(r.h - (nameH - 18))} tail={tail} />
       </div>
       {/* Right: Live's compact controls in one block, as in the Session mixer: the number turns the track on and off (mute), S solos; volume and pan under them. */}
-      <div className="ctl flex-none grid grid-cols-[40px_40px] auto-rows-[18px] gap-x-1 gap-y-0.5 pt-1 pr-1.5 content-start">
+      <div className="ctl flex-none grid grid-cols-[40px_40px] auto-rows-[18px] gap-x-1 gap-y-0.5 pt-1 pr-1.5 content-start max-[699px]:hidden">
         <Activator c={col} className="!h-ctl-xs text-xs" />
         <SoloButton c={col} className="!h-ctl-xs" />
         {r.h >= 48 && <>
@@ -381,10 +381,11 @@ export function RenameField({ name, onDone }: { name: string; onDone: (name: str
   const [v, setV] = useState(name);
   const done = useRef(false);
   const finish = (save: boolean) => { if (done.current) return; done.current = true; onDone(save && v.trim() ? v.trim().slice(0, 64) : null); };
+  const { ref, early } = useTypingFocus<HTMLInputElement>();
   return (
-    <input autoFocus value={v} aria-label="Track name" onChange={(e) => setV(e.target.value)} onFocus={(e) => e.target.select()}
+    <input ref={ref} value={v} aria-label="Track name" onChange={(e) => setV(e.target.value)} onFocus={(e) => e.target.select()}
       className="w-[140px] text-sm font-medium bg-lane border-0 rounded-1 outline-none shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3)]"
       onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") finish(true); if (e.key === "Escape") finish(false); }}
-      onBlur={() => finish(true)} />
+      onBlur={() => { if (!early()) finish(true); }} />
   );
 }

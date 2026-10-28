@@ -16,11 +16,30 @@ has the same number, **S**, volume and pan boxes, and lists the track's
 plug-ins under its name ([Inserts](05-arrangement.md#inserts)).
 
 Every knob, fader and number box works the same way: drag up or down
-(**Shift** for fine steps), or turn the scroll wheel over it. Double-click it
+(**Shift** for fine steps), or turn the scroll wheel over it (a scroll that
+starts elsewhere, or goes sideways, scrolls past it). Double-click it
 or **Option**-click it to reset (0 dB, center, or a send off). Click a number
 box to type a value.
 
 ![Mixer](images/mixer.png)
+
+### Several tracks at once
+
+**Cmd**-click track headers (or the track names above the Session View
+columns) to select several tracks, or **Shift**-click to select every track
+from the last one you clicked. Then a change on any of them goes to all of
+them, as in Logic:
+
+- **Out**: every selected track plays into the same track or return. A track
+  that would make a feedback loop keeps its Out, and a message says so.
+- The track number (on and off) and **S** (solo).
+- **Volume** and **pan** move by the same amount on each track, so the balance
+  between them stays. A track at -inf stays there.
+
+It's one undo step. A plain click on a header selects just that track again.
+Track View shows the track you clicked last.
+
+![Three tracks selected](images/tracks-selected.png)
 
 ## Checking the mix on Main
 
@@ -70,6 +89,10 @@ The second pop-up is the lane's mode:
 - **Off** stops the lane, for everyone, and the track plays at its volume and
   pan again.
 
+Touch and Latch write where you hear the music, after your speakers' delay.
+If someone else draws points in the same stretch while you record a pass,
+your pass wins there.
+
 Touch and Latch are yours alone; others see the points you write. While a
 lane plays, the track's volume and pan boxes follow it in blue.
 
@@ -95,7 +118,8 @@ plug-in. Solo keeps the path open, as in Ableton Live.
 
 ## Plug-ins and racks
 
-Select a track and press **Option+Shift+D** for **Track View**: its plug-ins as
+Select a track and choose **Track** at the top left of the Detail View for
+**Track View** (or **Show Plug-ins** in the header's right-click menu): its plug-ins as
 cards with knobs, left to right. The track's header lists the same plug-ins
 by name ([Inserts](05-arrangement.md#inserts)).
 
@@ -133,6 +157,10 @@ same plug-ins, or to save CPU.
 - **Cmd+Z** undoes the whole Commit in one step.
 - It needs Togeda Bridge connected. A track that other tracks play into
   (through Audio To) can't be committed; commit those tracks first.
+- Commit Track and Export take turns: while one runs, the other asks you to
+  try again when it's done. Reload asks first while a Commit runs.
+- If someone edits the track while it commits, the Commit stops and asks you
+  to commit it again, so the new track always sounds like the track now.
 
 ### Render a plug-in onto a clip
 
@@ -159,7 +187,10 @@ The line at the bottom says what's going on: loading, previewing, or that a
 render will drop later versions.
 
 - Rendering includes **Handles 2 s** before and after the clip, so you can
-  still trim and fade it. To make a clip longer than that, pick **Original**
+  still trim and fade it. At the end of the recording, a reverb or delay
+  rings out past it until it falls silent (up to 10 s), and you can drag the
+  clip's end out over that tail. **End** in the clip's panel says so when it
+  stops at the end of the audio. To make a clip longer than that, pick **Original**
   in the **Version** menu, trim it, then pick version 1 and **Edit
   Settings…**: the versions render again for its new length.
 - Clips split or copied from one recording share their versions. Render
@@ -244,7 +275,7 @@ plays dry.
 
 ## Audio settings
 
-**Audio** in the toolbar opens the Audio menu: output latency
+**Audio** in the info bar (the gauge; point at it to see your latency) opens the Audio menu: output latency
 (**Low** or **Safe**), dropouts and your device's sample rate. Togeda moves to
 Safe by itself if Low drops out 3 times in 10 seconds while playing, and the
 Audio menu then says when it did. Dropouts while nothing plays don't count,

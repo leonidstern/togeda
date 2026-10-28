@@ -1,10 +1,14 @@
 // Export Comments (Comments panel): the comments shown, as markers in a
 // Standard MIDI File, which Pro Tools, Cubase and Logic import onto their
 // marker track (Pro Tools: memory locations), or as a CSV spreadsheet.
-// Both start at bar 1 with the song's tempo and time signature.
+// Both start at bar 1 with the song's tempo and time signature. With a
+// picture, the CSV has the timecode too, and the MIDI file the timecode of
+// the song's start (an SMPTE offset, which Logic and Cubase read; Pro Tools
+// spots the file there).
 
 import type { Anchor, Thread } from "./collab";
 import { PPQ, type Model } from "./model";
+import { framesToTc, nominal, tcAt, type Picture } from "./timecode";
 import { clock as voiceClock, spoken } from "./voice";
 
 type Where = {
@@ -20,6 +24,21 @@ function bars(model: Model, t: number): string { return model.barsText(t); }
 function clock(model: Model, t: number): string {
   const s = model.tempoMap().frameAt(t) / model.rate();
   return `${Math.floor(s / 60)}:${(s % 60).toFixed(3).padStart(6, "0")}`;
+}
+/** Where the project's picture is, as everyone reads its timecode (no one's own offset), or null. */
+function picture(model: Model): Picture | null {
+  const v = model.video();
+  return v ? { rate: model.videoRate(), tc: v.tc, at: model.videoAt(), offset: 0 } : null;
+}
+/** 01:00:21:07 at tick t. */
+const timecode = (model: Model, p: Picture, t: number) => tcAt(p, model.ticksToFrames(t) / model.rate());
+/** The timecode at the song's start (00:59:58:00 with the picture there), with hundredths of a frame. */
+export function songStartTc(model: Model): { text: string; h: number; m: number; s: number; f: number; sub: number; fps: number; df: boolean } | null {
+  const p = picture(model);
+  if (!p) return null;
+  const at = p.tc - p.at * p.rate.fps, whole = Math.floor(at + 1e-6), sub = Math.min(99, Math.round((at - whole) * 100));
+  const text = framesToTc(whole, p.rate), [h, m, s, f] = text.split(/[:;]/).map(Number);
+  return { text, h, m, s, f, sub, fps: p.rate.fps, df: p.rate.df };
 }
 /** 2026-10-28 09:14, in local time. */
 function posted(at: number): string {
@@ -43,6 +62,12 @@ export function commentsMidi(model: Model, list: Thread[], w: Where): Blob {
   const map = model.tempoMap();
   const tempo = (bpm: number) => { const us = Math.round(60_000_000 / bpm); return meta(0x51, [(us >> 16) & 0xff, (us >> 8) & 0xff, us & 0xff]); };
   const events: [number, number[]][] = [[0, meta(0x03, utf8("Comments"))], [0, tempo(map.bpm0)]];
+  const tc = songStartTc(model);
+  if (tc) {
+    // SMPTE offset: the rate in the hour byte (24, 25, 30 drop, 30); 23.976 counts as 24 and 29.97 as 30, as DAWs write it.
+    const n = nominal(tc.fps), half = n > 30 ? 2 : 1, code = n / half === 24 ? 0 : n / half === 25 ? 1 : tc.df ? 2 : 3;
+    events.push([0, meta(0x54, [(code << 5) | tc.h, tc.m, tc.s, Math.floor(tc.f / half), tc.sub])]);
+  }
   // The tempo map: a step at each point; MIDI has no ramps, so a ramp steps every sixteenth.
   let from = 0;
   for (const p of map.points) {
@@ -81,8 +106,9 @@ const cell = (v: string | number) => {
 export function commentsCsv(model: Model, list: Thread[], w: Where): Blob {
   const trackName = (id: string | null) => (id && model.tracks().find((t) => t.id === id)?.name) || "";
   const likes = (t: Thread, id: string) => (t.likes[id] ?? []).length;
+  const p = picture(model), tc = (t: number | null) => (!p ? [] : t === null ? [""] : [timecode(model, p, t)]);
   const rows: (string | number)[][] = [[
-    "Number", "Status", "Start (Bars)", "Start (Time)", "End (Bars)", "End (Time)", "Track",
+    "Number", "Status", "Start (Bars)", "Start (Time)", ...(p ? ["Start (Timecode)"] : []), "End (Bars)", "End (Time)", ...(p ? ["End (Timecode)"] : []), "Track",
     "From", "Comment", "Voice Note", "Likes", "Replies", "Posted",
   ]];
   list.forEach((t, i) => {
@@ -91,8 +117,8 @@ export function commentsCsv(model: Model, list: Thread[], w: Where): Blob {
     const replies = t.replies.map((r) => `${w.nameOf(r.author)}: ${oneLine(spoken(r.body, r.voice))}`).join("\n");
     rows.push([
       i + 1, t.resolved ? "Resolved" : "Open",
-      song ? "Whole song" : bars(model, s), song ? "" : clock(model, s),
-      e === null ? "" : bars(model, e), e === null ? "" : clock(model, e),
+      song ? "Whole song" : bars(model, s), song ? "" : clock(model, s), ...tc(song ? null : s),
+      e === null ? "" : bars(model, e), e === null ? "" : clock(model, e), ...tc(e),
       trackName(w.trackOf(t.anchor)), w.nameOf(t.author), t.body, t.voice ? voiceClock(t.voice.s) : "", likes(t, t.id), replies,
       posted(t.at),
     ]);

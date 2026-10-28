@@ -9,7 +9,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Button } from "react-aria-components";
 import { useSignal } from "../../ui/store";
-import { cx, Push, Seg, segItemSm, segOn } from "../../ui/kit";
+import { cx, nameBreaks, Push, Seg, segItemSm, segOn } from "../../ui/kit";
 import { askConfirm, askText } from "../../ui/ask";
 import { Icon, type IconName } from "../../ui/Icon";
 import {
@@ -61,6 +61,14 @@ const COLL_KEY = "daw.browserCollection";
 const COLL_FOLD_KEY = "daw.browserCollectionsFolded";
 const stored = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
 const store = (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* private window */ } };
+// Opening another project loads a new page: the panel comes back as it was
+// (Leo 2026-10-28, "when i open another project can this panel not reload?").
+// Per tab, so a project opened in a new tab starts fresh.
+const KEEP_KEY = "daw.browserKeep";
+const PROJECTS_KEY = "daw.projectsList";
+const kept = <T,>(k: string): T | null => { try { const v = sessionStorage.getItem(k); return v ? JSON.parse(v) as T : null; } catch { return null; } };
+const keep = (k: string, v: unknown) => { try { if (v === null) sessionStorage.removeItem(k); else sessionStorage.setItem(k, JSON.stringify(v)); } catch { /* private window */ } };
+type Kept = { query: string; open: string[]; sel: string | null; scroll: number };
 
 // ---------- Panel ----------
 
@@ -72,15 +80,16 @@ export function Browser() {
   const [section, setSectionState] = useState<Section>(() => (stored(SECTION_KEY) as Section | null) ?? "project");
   /** A collection on show instead of the section (as Live's Collections, under the sections). */
   const [coll, setCollState] = useState<number | null>(() => { const v = stored(COLL_KEY); return v !== null && /^[0-4]$/.test(v) ? Number(v) : null; });
-  const [query, setQuery] = useState("");
-  const [sel, setSel] = useState<string | null>(null);
+  const [was] = useState(() => { const k = kept<Kept>(KEEP_KEY); keep(KEEP_KEY, null); return k; });
+  const [query, setQuery] = useState(was?.query ?? "");
+  const [sel, setSel] = useState<string | null>(was?.sel ?? null);
   const [unusedOnly, setUnusedOnly] = useState(false);
   const [recFilter, setRecFilter] = useState<"all" | "jams" | "takes">("all");
-  const [open, setOpen] = useState<Set<string>>(() => new Set());
+  const [open, setOpen] = useState<Set<string>>(() => new Set(was?.open));
   const [width, setWidth] = useState(() => Math.max(220, Math.min(420, Number(stored(WIDTH_KEY)) || 280)));
   const [dropping, setDropping] = useState(false);
   const places = usePlaces(bridge);
-  const projects = useProjects(app.projectId());
+  const projects = useProjects(app.projectId(), app.act.openProject);
   const list = useRef<HTMLDivElement>(null);
   const importer = useRef<HTMLInputElement>(null);
   const setSection = (s: Section) => { setSectionState(s); setCollState(null); setQuery(""); setSel(null); store(SECTION_KEY, s); store(COLL_KEY, ""); };
@@ -224,11 +233,11 @@ export function Browser() {
       : memberCount(coll) ? "None of these plug-ins are on this computer."
       : `Nothing in ${collectionName(coll)} yet. Right-click a plug-in, or select it and press ${coll + 1}, to add it here.`;
   } else if (section === "projects") {
-    items = projects.items();
+    items = projects.items(isOpen("pt:trash", false), () => toggle("pt:trash"));
     empty = projects.message;
   } else if (section === "project") {
     items = projectItems();
-    empty = unusedOnly ? "Every file is used." : "No audio yet. Drop audio files or a .dawproject here, or onto a track.";
+    empty = unusedOnly ? "Every file is used." : "No audio yet. Drop audio files, a .dawproject or an .aaf here, or onto a track.";
   } else if (section === "recordings") {
     items = recordingItems();
     empty = "Jams recorded in a room on iPhone or iPad, and takes recorded here, show up here.";
@@ -250,10 +259,26 @@ export function Browser() {
     : here === "library" ? "Audio you uploaded to any of your projects. Dragging it into this one reuses the stored file, so nothing uploads again."
     : coll !== null || here === "plugins" ? (bridge.state === "ready" && bridge.plugins.length ? "Drag a plug-in onto a track, or double-click to add it to the selected track. Keys 1-5 put the selected plug-in in a collection, 0 takes it out." : "")
     : here === "places" ? places.hint
-    : here === "projects" ? "Click a project to open it. This one keeps its place, so you come back to where you were."
+    : here === "projects" ? ""
     : "Drag onto a track, or onto empty space for a new track.";
 
   const rows = useRows(list, items);
+  // Kept for the next page in this tab: search, open folders, selection, scroll.
+  const now = useRef<Kept>({ query, open: [], sel, scroll: 0 });
+  now.current = { query, open: [...open], sel, scroll: list.current?.scrollTop ?? 0 };
+  useEffect(() => {
+    const save = () => keep(KEEP_KEY, { ...now.current, scroll: list.current?.scrollTop ?? now.current.scroll });
+    window.addEventListener("pagehide", save);
+    return () => window.removeEventListener("pagehide", save);
+  }, []);
+  // Back to the old scroll once its rows are there (a list that loads later waits for them).
+  const scrollTo = useRef(was?.scroll ?? 0);
+  useEffect(() => {
+    const el = list.current;
+    if (!scrollTo.current || !el || !items.length) return;
+    el.scrollTop = scrollTo.current;
+    if (el.scrollTop >= scrollTo.current - 1 || el.scrollHeight - el.clientHeight <= el.scrollTop + 1) scrollTo.current = 0;
+  });
 
   // ----- selection and keys -----
   const selectable = items.filter((i) => !i.group);
@@ -350,7 +375,7 @@ export function Browser() {
 
   return (
     <aside id="browser" aria-label="Browser" hidden={!st.sidebar}
-      className={cx("relative flex-none bg-side border-r border-line flex flex-col min-h-0",
+      className={cx("relative flex-none bg-side border-r border-line flex flex-col min-h-0 max-[699px]:hidden",
         // Files from the desktop: a 1 px frame drawn over the search bar and rows, which would hide an inset shadow.
         dropping && "after:absolute after:inset-0 after:z-20 after:pointer-events-none after:shadow-[inset_0_0_0_1px_var(--color-accent)]")}
       style={{ width }}
@@ -437,7 +462,7 @@ export function Browser() {
       <div className="h-px flex-none bg-line" />
 
       <div className="h-9 flex-none flex items-center gap-2 px-3">
-        <span className="flex-1 min-w-0 text-xs font-medium text-text2 whitespace-nowrap overflow-hidden text-ellipsis">{head}</span>
+        <span className="flex-1 min-w-0 text-xs font-medium text-text2 break-words">{head}</span>
         {!results && here === "project" && (
           <Segs value={unusedOnly ? "unused" : "all"} onChange={(v) => setUnusedOnly(v === "unused")}
             options={[["all", "All"], ["unused", `Unused ${files.filter((f) => !f.clips.length).length}`]]} />
@@ -477,7 +502,7 @@ export function Browser() {
           <div role="presentation" className="flex-none flex flex-col gap-px" style={{ paddingTop: rows.before, paddingBottom: rows.after }}>
             {items.slice(rows.first, rows.last + 1).map((i) => i.group
               ? <div key={i.key} role="presentation" className="flex-none h-ctl flex items-center px-2 pt-2.5 pb-1 text-xs font-medium text-text3"><span className="flex-1">{i.group}</span>{i.count}</div>
-              : <Row key={i.key} item={i} selected={i.key === sel} playing={browse.preview.key === i.key}
+              : <Row key={i.key} item={i} measure={rows.measure} selected={i.key === sel} playing={browse.preview.key === i.key}
                   onSelect={() => choose(i)} onAdd={() => open2(i)}
                   onDropFiles={i.dropTo !== undefined && canEdit() ? (fs, hash) => { setDropping(false); if (fs.length) browse.importOnly(fs, i.dropTo); else if (hash) fileTo([hash], i.dropTo!); } : undefined}
                   onMenu={(x, y) => { setSel(i.key); if (i.hash) browse.prepareOut(i.hash); rowMenu(i, x, y); }} />)}
@@ -512,6 +537,20 @@ export function Browser() {
  */
 function useRows(list: React.RefObject<HTMLDivElement | null>, items: Item[]) {
   const [view, setView] = useState({ top: 0, height: 1000 });
+  // Long names wrap, so a row can be taller than its one-line height: rows in
+  // view report theirs, the rest count as one line until drawn.
+  const sizes = useRef(new Map<string, number>());
+  const [, remeasured] = useState(0);
+  const [ro] = useState(() => new ResizeObserver((es) => {
+    let changed = false;
+    for (const e of es) {
+      const el = e.target as HTMLElement, k = el.dataset.item, h = el.offsetHeight;
+      if (k && h && sizes.current.get(k) !== h) { sizes.current.set(k, h); changed = true; }
+    }
+    if (changed) remeasured((n) => n + 1);
+  }));
+  useEffect(() => () => ro.disconnect(), []);
+  const height = (i: Item) => sizes.current.get(i.key) ?? rowHeight(i);
   useEffect(() => {
     const el = list.current;
     if (!el) return;
@@ -527,7 +566,7 @@ function useRows(list: React.RefObject<HTMLDivElement | null>, items: Item[]) {
   let y = 0, first = -1, last = -1;
   for (const [n, i] of items.entries()) {
     tops.push(y);
-    const h = rowHeight(i);
+    const h = height(i);
     if (y + h >= view.top - MARGIN && y <= view.top + view.height + MARGIN) { if (first < 0) first = n; last = n; }
     y += h + 1;
   }
@@ -536,12 +575,14 @@ function useRows(list: React.RefObject<HTMLDivElement | null>, items: Item[]) {
   return {
     first, last,
     before: tops[first] ?? 0,
-    after: items.length ? total - tops[last] - rowHeight(items[last]) : 0,
+    after: items.length ? total - tops[last] - height(items[last]) : 0,
+    /** A row's ref: watches its height. */
+    measure: (el: HTMLDivElement | null) => { if (el) ro.observe(el); },
     /** Scrolls row n into view (keyboard moves). */
     reveal(n: number) {
       const el = list.current;
       if (!el || n < 0 || n >= items.length) return;
-      const t = tops[n], b = t + rowHeight(items[n]);
+      const t = tops[n], b = t + height(items[n]);
       if (t < el.scrollTop) el.scrollTop = t;
       else if (b > el.scrollTop + el.clientHeight) el.scrollTop = b - el.clientHeight;
     },
@@ -559,8 +600,8 @@ function Segs({ value, onChange, options }: { value: string; onChange: (v: strin
   );
 }
 
-function Row({ item: i, selected, playing, onSelect, onAdd, onMenu, onDropFiles }: {
-  item: Item; selected: boolean; playing: boolean; onSelect: () => void; onAdd: () => void; onMenu: (x: number, y: number) => void;
+function Row({ item: i, measure, selected, playing, onSelect, onAdd, onMenu, onDropFiles }: {
+  item: Item; measure: (el: HTMLDivElement | null) => void; selected: boolean; playing: boolean; onSelect: () => void; onAdd: () => void; onMenu: (x: number, y: number) => void;
   /** A folder (or a top-level file) takes files from the desktop, or a file from the list, dropped on it. */
   onDropFiles?: (files: File[], hash: string | null) => void;
 }) {
@@ -569,13 +610,13 @@ function Row({ item: i, selected, playing, onSelect, onAdd, onMenu, onDropFiles 
   const takes = (e: React.DragEvent) => !!onDropFiles && (e.dataTransfer.types.includes("Files") || e.dataTransfer.types.includes(DRAG.blob));
   const tall = !!i.sub;
   return (
-    <div id={`b-${i.key}`} role="option" aria-selected={selected} aria-expanded={i.toggle ? !!i.open : undefined}
+    <div ref={measure} id={`b-${i.key}`} role="option" aria-selected={selected} aria-expanded={i.toggle ? !!i.open : undefined}
       data-item={i.key} draggable={!!i.type}
       // What a click, double-click or drag does with this row, in the info bar (I4).
       data-info={[i.title, i.sub, i.len].filter(Boolean).join(" · ") + (i.go ? ". Click to open this project."
         : i.toggle && !i.type ? ". Click the arrow to open or close it."
         : i.type ? ". Drag it onto a track, or double-click to add it to the selected track." : "")}
-      className={cx("flex-none flex items-center gap-2 rounded-2 pr-2 cursor-default select-none", tall ? "h-10" : "h-ctl",
+      className={cx("flex-none flex items-center gap-2 rounded-2 pr-2 py-1 cursor-default select-none", tall ? "min-h-10" : "min-h-ctl",
         i.indent ? "pl-[30px]" : i.toggle ? "pl-1" : "pl-2", selected ? "bg-accent text-white" : "hover:bg-white/6",
         over && i.dropTo !== null && "shadow-[inset_0_0_0_1px_var(--color-accent)]")}
       onClick={onSelect} onDoubleClick={onAdd}
@@ -607,10 +648,10 @@ function Row({ item: i, selected, playing, onSelect, onAdd, onMenu, onDropFiles 
         ? <span className="size-ctl-xs flex-none rounded-full grid place-items-center text-micro font-medium text-ink" style={{ background: i.color }}>{(i.initial?.[0] ?? "?").toUpperCase()}</span>
         : i.icon ? glyph(i.icon, selected ? "var(--color-white)" : i.color ?? "var(--color-accent)") : null}
       <span className="flex-1 min-w-0 flex flex-col gap-px">
-        <span className={cx("text-sm whitespace-nowrap overflow-hidden text-ellipsis", !selected && i.dim && "text-text2", i.toggle && !i.indent && !i.icon && "font-medium")}>
-          {playing && <span className="sr-only">Playing: </span>}{i.title}
+        <span className={cx("text-sm break-words", !selected && i.dim && "text-text2", i.toggle && !i.indent && !i.icon && "font-medium")}>
+          {playing && <span className="sr-only">Playing: </span>}{nameBreaks(i.title)}
         </span>
-        {i.sub && <span className={cx("text-xs whitespace-nowrap overflow-hidden text-ellipsis", selected ? "text-white/85" : "text-text3")}>{i.sub}</span>}
+        {i.sub && <span className={cx("text-xs break-words", selected ? "text-white/85" : "text-text3")}>{i.sub}</span>}
       </span>
       {playing && <Icon name="bars" />}
       {i.plugin && <CollectionDots p={i.plugin} />}
@@ -693,19 +734,24 @@ function PreviewBar({ current }: { current: Item | null }) {
 type ProjectRow = { id: string; name: string; editedAt: number; trashedAt: number | null; owner: string; role: string };
 type ProjectLists = { mine: ProjectRow[]; shared: ProjectRow[]; trash: ProjectRow[] };
 
-function useProjects(current: string) {
-  const [list, setList] = useState<ProjectLists | null>(null);
+function useProjects(current: string, openHere: (id: string) => void) {
+  const { act } = useApp();
+  // The last list in this tab shows at once, then the fresh one replaces it.
+  const [cached] = useState(() => kept<ProjectLists & { allowed: boolean }>(PROJECTS_KEY));
+  const [list, setList] = useState<ProjectLists | null>(cached);
   const [message, setMessage] = useState("Loading…");
   // Waitlist (services/api/src/waitlist.rs): who may make projects.
-  const [allowed, setAllowed] = useState(true);
+  const [allowed, setAllowed] = useState(cached?.allowed ?? true);
   const load = async () => {
     try {
       const get = async (f: string) => (await api(`/v1/projects?filter=${f}`, { schema: projectsReply })).projects;
       const [mine, shared, trash, me] = await Promise.all([get("mine"), get("shared"), get("trash"), api("/v1/me", { schema: meReply })]);
       setList({ mine, shared, trash });
       setAllowed(me.allowed);
+      keep(PROJECTS_KEY, { mine, shared, trash, allowed: me.allowed });
       setMessage(me.allowed ? "No other projects yet." : "You're on the waitlist, so you can't make projects yet. Projects shared with you show here.");
     } catch (e) {
+      if (e instanceof ApiError && e.status === 401) { setList(null); keep(PROJECTS_KEY, null); }
       setMessage(e instanceof ApiError && e.status === 401 ? "Sign in to see your projects." : "Couldn't load your projects.");
     }
   };
@@ -716,7 +762,8 @@ function useProjects(current: string) {
     window.addEventListener("togeda:projects", again);
     return () => window.removeEventListener("togeda:projects", again);
   }, []);
-  const open = (id: string, tab = false) => { const url = projectUrl(id); if (tab) window.open(url, "_blank"); else location.assign(url); };
+  // In this page, with the panel staying as it is (main.tsx switchProject).
+  const open = (id: string, tab = false) => { if (tab) window.open(projectUrl(id), "_blank"); else openHere(id); };
   const run = (what: () => Promise<unknown>) => async () => {
     try { await what(); } catch (e) { setMessage(`That did not work: ${String(e)}`); }
     await load();
@@ -734,6 +781,7 @@ function useProjects(current: string) {
     await api(`/v1/projects/${p.id}/members/${me.id}`, { method: "DELETE", project: p.id });
   });
   const manage = (p: ProjectRow): MenuEntry[] => [
+    ...(p.id === current ? [{ id: "b-project-settings", label: "Project Settings…", run: () => act.projectSettings(true) }] : []),
     ...(p.role === "owner" || p.role === "editor" ? [{ id: "b-rename-project", label: "Rename…", run: () => void rename(p)() }] : []),
     ...(p.id === current ? [] : p.role === "owner"
       ? [{ id: "b-trash-project", label: "Move to Trash", danger: true, run: () => void run(() => patch(p.id, { trashed: true }))() }]
@@ -757,10 +805,14 @@ function useProjects(current: string) {
     message,
     count: list ? list.mine.length + list.shared.length : 0,
     allowed,
-    items: (): Item[] => (list ? [
+    /** Trash opens and closes like a folder, closed to start (Leo 2026-10-28). */
+    items: (trashOpen: boolean, toggleTrash: () => void): Item[] => (list ? [
       ...group("My Projects", byEdit(list.mine), (p) => row(p, false)),
       ...group("Shared with Me", byEdit(list.shared), (p) => row(p, true)),
-      ...group("Trash", list.trash, trashed),
+      ...(list.trash.length ? [
+        { key: "pt:trash", title: "Trash", icon: "folder" as const, color: "var(--color-text3)", count: String(list.trash.length), open: trashOpen, toggle: toggleTrash },
+        ...(trashOpen ? list.trash.map((p) => ({ ...trashed(p), indent: true })) : []),
+      ] : []),
     ] : []),
     async create() {
       // Numbered, so new projects can be told apart in the list (I6).
@@ -774,7 +826,7 @@ function useProjects(current: string) {
           : "Couldn't make a project. Check your connection and try again.");
       }
     },
-    async signOut() { await signOut(); location.assign(homeUrl()); },
+    async signOut() { keep(PROJECTS_KEY, null); keep(KEEP_KEY, null); await signOut(); location.assign(homeUrl()); },
   };
 }
 

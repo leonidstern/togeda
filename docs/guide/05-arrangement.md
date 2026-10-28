@@ -13,15 +13,13 @@ The strip above the ruler shows the whole song: a thin line per track with
 its clips, the sections, the loop along the top, comment pins along the
 bottom and the playhead.
 
-- The **blue box** is what you see below. Drag it sideways to scroll, and
-  down or up to zoom in or out. Drag one of its ends to set the zoom.
+- The **blue box** is what you see below. Drag it to scroll; it keeps its
+  size. Drag one of its ends to set the zoom.
 - **Click** anywhere outside it to go there. **Double-click** to fit the
   whole song.
-- **Dashed boxes** show what your collaborators are looking at, in their
-  colors. Click one to see what they see.
 - **Cmd+Option+O** (Windows: **Ctrl+Alt+O**) hides or shows it.
 
-![The overview with a collaborator's view](images/overview.png)
+![The overview](images/overview.png)
 
 ## The ruler
 
@@ -30,9 +28,11 @@ The ruler has three rows:
 - **Sections** (top): named parts of the song such as Intro or Chorus.
   Double-click the strip to add or rename one; right-click a section to play
   or loop from it. The first nine are numbered: press **1** to **9** to jump
-  to one. **Lock to Time** in a section's right-click menu keeps it at its
-  time when the tempo changes (Logic's Lock SMPTE Position); a locked
-  section shows a padlock.
+  to one. **Keypad Enter** adds one at the playhead and opens its name; while
+  the song plays it adds one without the name, so you can keep marking.
+  **Lock to Time** in a section's right-click menu keeps it at its time when
+  the tempo changes (Logic's Lock SMPTE Position); a locked section shows a
+  padlock.
 - **Bar numbers**: drag up or down to zoom, sideways to scroll; double-click
   to fit the whole song. A click moves the playhead there.
 - **Play strip** (bottom): click to play from there. To draw a new loop,
@@ -146,9 +146,10 @@ Select a clip to see it in **Clip View** at the bottom (double-click it to
 bring Clip View back when Track View is showing). Its name is in the header:
 click it to rename the clip. Below it:
 
-- **Start** moves the clip, **End** and **Length** trim its end (in
+- **Start** trims the clip's start and **End** and **Length** its end, while
+  the audio stays where it is, as dragging an edge does (in
   bar.beat.sixteenth; type a value or drag up and down). **Set** puts Start
-  or End at the playhead.
+  or End at the playhead. To move the clip, drag it.
 - **Gain**, **Fade In** and **Fade Out**, and the fade shape.
 - The warp settings ([Warping](07-warping.md)) and **Clip FX**
   ([Render a plug-in onto a clip](08-mixing.md#render-a-plug-in-onto-a-clip)).
@@ -193,8 +194,10 @@ that length (on any track) and use:
   the range on every track. Clips across it are split, and everything from
   there moves later.
 
-Both are in a range's right-click menu and undo in one step. The loop moves
-with the song. Comments stay where they were.
+Both are in a range's right-click menu and undo in one step; the range stays
+selected after the undo. The loop moves with the song. Comments stay where
+they were. When two people use them at the same moment, both apply, and a clip
+someone moves meanwhile keeps its move.
 
 ### Going to the next hit
 
@@ -282,8 +285,18 @@ clip. **Save to Computer…** and DAWproject exports include the line.
 
 ## Tracks
 
-- **Cmd+Option+T** adds an audio track. Drag a header to reorder;
-  right-click a header to rename, color or delete the track.
+- **Cmd+Option+T** adds an audio track with its name open for typing: type a
+  name and press **Return**, or just press **Return** to keep "Audio N". A
+  line in the track's color runs down the left of each header. Drag a header
+  to reorder; right-click a header to rename, color or delete the track.
+  Dropping files on an empty "Audio N" track names it after the first file,
+  and the whole drop is one **Cmd+Z**.
+- **Duplicate Track** (**Option+Shift+D**, or right-click a header) adds a
+  copy right under the track, named like "Bass.dup1", as Pro Tools does. The
+  copy has the track's clips, takes, Session View clips, plug-ins with their
+  settings, racks, sends, Audio From and To, automation, volume, pan and
+  color. **Cmd+D** with a track selected and no clips or time selected
+  duplicates the track too, as in Live.
 - On the right of each header: the track number turns the track on and off
   (mute), **S** solos it, and the two boxes under them set volume and pan.
   Drag them or scroll over them (**Shift** for 0.1 dB steps), click to type an

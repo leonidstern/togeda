@@ -25,7 +25,7 @@ import { api, ApiError, devUser, linkToken, projectUrl, signedIn, type ProjectIn
 import { commentReadsReply, projectInfoReply, reviewsReply, versionsReply } from "../replies";
 import { loadReview, postComment, sendVoice as uploadReviewVoice, type ReviewView } from "../review/data";
 import type * as z from "zod/mini";
-import { commentsCsv, commentsMidi } from "./comment-export";
+import { commentsCsv, commentsMidi, songStartTc } from "./comment-export";
 import { download } from "./export";
 import * as peer from "./peer";
 import { openProject, type SyncClient } from "../sync/client";
@@ -82,6 +82,8 @@ export type CollabHooks = {
   review?: { token: string; data: ReviewView } | null;
   /** Add Comment's key in the key set in use: C, or Shift+C with Logic keys. */
   commentKey: () => string;
+  /** Once the project's info arrives: whether this person can edit it. */
+  roleKnown?: (edits: boolean) => void;
 };
 
 export type Here = {
@@ -108,9 +110,21 @@ export async function mountCollab(h: CollabHooks) {
   const view = signal();
   let lastView: View | null = null;
   let comments: Awaited<ReturnType<typeof openProject<{ colorIdx: number }>>> | null = null;
+  // Listeners and timers for as long as the project is open here (close()).
+  const life = new AbortController();
+  const timers: number[] = [];
   let cmap: LoroMap | null = null;
 
   const c = {
+    /** Another project opens in this page: comments, timers and listeners let go. */
+    close() {
+      life.abort();
+      for (const t of timers) clearInterval(t);
+      clearInterval(tickTimer);
+      clearTimeout(infoTimer);
+      player.pause();
+      void comments?.close();
+    },
     signed,
     preview: Boolean(h.version),
     info: null as ProjectInfo | null,
@@ -204,8 +218,7 @@ export async function mountCollab(h: CollabHooks) {
     tickOf(a: Anchor): number {
       if (a.k === "song") return 0;
       if (a.k === "time") return a.s;
-      const span = peer.or(peer.span, model.clip(a.clip)?.get("span"), undefined);
-      return (span?.s ?? 0) + a.dt;
+      return (model.spanOf(a.clip)?.s ?? 0) + a.dt;
     },
     /** A range's end, or null for a moment. */
     endOf(a: Anchor): number | null {
@@ -222,7 +235,7 @@ export async function mountCollab(h: CollabHooks) {
     trackOf(a: Anchor): string | null {
       if (a.k === "song") return null;
       if (a.k === "time") return a.track;
-      return peer.or(peer.span, model.clip(a.clip)?.get("span"), undefined)?.t ?? null;
+      return model.spanOf(a.clip)?.t ?? null;
     },
     trackName(id: string | null): string {
       if (!id) return "";
@@ -387,7 +400,8 @@ export async function mountCollab(h: CollabHooks) {
       const name = (c.info?.name || "Project").replace(/[\\/:*?"<>|]+/g, " ").trim() || "Project";
       if (kind === "midi") download(`${name} comments.mid`, commentsMidi(model, list, c));
       else download(`${name} comments.csv`, commentsCsv(model, list, c));
-      h.toast(`Exported ${list.length === 1 ? "1 comment" : `${list.length} comments`}.`);
+      const tc = kind === "midi" ? songStartTc(model) : null;
+      h.toast(`Exported ${list.length === 1 ? "1 comment" : `${list.length} comments`}.${tc ? ` The file starts at ${tc.text}, the song's start: in Pro Tools, import it with Spot and that timecode.` : ""}`);
     },
     /** Posts at the draft's spot; a voice note uploads first. True once posted. */
     async post(body: string, take: Take | null = null): Promise<boolean> {
@@ -673,6 +687,7 @@ export async function mountCollab(h: CollabHooks) {
       c.info = await api(`/v1/projects/${project}`, { project, schema: projectInfoReply });
       for (const p of c.info.people) names.set(p.id, p.name);
       document.title = `${c.info.name} · Togeda`;
+      h.roleKnown?.(c.info.role === "owner" || c.info.role === "editor");
       infoRetry = 0;
       if (c.banner?.kind === "retry" || c.banner?.kind === "signin") c.banner = null;
     } catch (e) {
@@ -693,7 +708,7 @@ export async function mountCollab(h: CollabHooks) {
     const r = h.review.data;
     if (r.newer) c.banner = { kind: "review", text: `A newer version is here: v${r.newer.n}${r.newer.label ? ` · ${r.newer.label}` : ""}.` };
     placeComments();
-    setInterval(() => { if (document.visibilityState === "visible") void refreshReview(); }, 20_000);
+    timers.push(window.setInterval(() => { if (document.visibilityState === "visible") void refreshReview(); }, 20_000));
     c.panel = "comments";
     h.changed();
     return c;
@@ -768,7 +783,7 @@ export async function mountCollab(h: CollabHooks) {
       c.setCommentMode(false);
       if (!at) return;
       c.newComment = null;
-      const clipSpan = at.clipId ? peer.or(peer.span, model.clip(at.clipId)?.get("span"), undefined) : undefined;
+      const clipSpan = at.clipId ? model.spanOf(at.clipId) : undefined;
       const place = (to: number | null) => {
         let s = Math.max(0, Math.round(to === null ? at.tick : Math.min(at.tick, to)));
         const e = to === null ? null : Math.round(Math.max(at.tick, to));
@@ -794,7 +809,7 @@ export async function mountCollab(h: CollabHooks) {
       const up = () => { removeEventListener("pointermove", move, true); removeEventListener("pointerup", up, true); };
       addEventListener("pointermove", move, true);
       addEventListener("pointerup", up, true);
-    }, { capture: true });
+    }, { capture: true, signal: life.signal });
 
     addEventListener("keydown", (ev) => {
       const t = ev.target as HTMLElement;
@@ -803,10 +818,10 @@ export async function mountCollab(h: CollabHooks) {
       // By physical key, as all the shortcuts are: C also works on a Cyrillic or Greek layout.
       if (matches(ev, h.commentKey()) && c.canComment()) { ev.preventDefault(); c.setCommentMode(!c.commentMode); return; }
       // Esc leaves comment mode in main.tsx's key handler, so it doesn't drop the clip selection too.
-    });
+    }, { signal: life.signal });
   }
 
-  setInterval(() => { if (document.visibilityState === "visible" && (c.panel === "comments" || c.shareOpen)) void loadReviews(); }, 30_000);
+  timers.push(window.setInterval(() => { if (document.visibilityState === "visible" && (c.panel === "comments" || c.shareOpen)) void loadReviews(); }, 30_000));
 
   // ---------- History (section 11) ----------
 
@@ -892,11 +907,12 @@ export async function mountCollab(h: CollabHooks) {
 
   // ---------- Viewer banner ----------
 
-  const roleCheck = setInterval(() => {
+  const roleCheck = window.setInterval(() => {
     if (sync.role() < 0) return;
     clearInterval(roleCheck);
     if (sync.role() === 3) { c.banner = { kind: "viewer", text: "" }; h.changed(); }
   }, 300);
+  timers.push(roleCheck);
   if (!signed && !new URLSearchParams(location.search).get("link")) {
     setTimeout(() => { if (sync.role() < 0) { c.banner = { kind: "signin", text: "" }; h.changed(); } }, 4000);
   }

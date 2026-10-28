@@ -46,6 +46,8 @@ export type LocalState = {
   /** A range selected on one take lane, for Copy Selection to Main (Pro Tools' playlists). */
   laneSel: { track: string; lane: string; s: number; e: number } | null;
   selectedTrack: string | null;
+  /** Several selected tracks (Cmd- or Shift-click on headers), with selectedTrack among them; empty for one. */
+  trackSel: string[];
   armed: string | null;                      // track that records (one at a time in the MVP)
   solo: Set<string>;
   audition: { track: string; lane: string } | null;
@@ -91,6 +93,8 @@ export type LocalState = {
   autoShown: Map<string, AutoTarget[]>;      // lanes shown per track ("master" for Main); default Volume
   autoMode: Map<string, AutoMode>;           // my Touch or Latch per track (Pro Tools' modes); Read when unset
   autoSel: { node: string; target: AutoTarget; s: number; e: number; ids: string[] } | null; // time selection and points in one lane
+  /** Project Settings is open (ui/ProjectSettings.tsx). */
+  settings: boolean;
   inlineEdit: { key: string; x: number; y: number; w: number; h: number; value: string; commit: (v: string) => void } | null; // a name typed on the timeline
 };
 
@@ -117,6 +121,8 @@ export type Ctx = {
   rec: { on: boolean; saving: boolean; track: string; from: string | null };
   collab: () => Collab | null;
   rows: () => Row[];
+  /** The selected tracks in track order (one, or several with Cmd- or Shift-click). */
+  selectedTracks: () => string[];
   canEdit: () => boolean;
   myColor: () => string;
   others: () => [string, Presence][];
@@ -222,20 +228,24 @@ export type Ctx = {
     warpMode(clip: string, mode: WarpMode): void; segBpm(clip: string, bpm: number): void;
     warpSet(clip: string, patch: Partial<Pick<Warp, "transpose" | "formants">>): void;
     toggleSidebar(): void; toggleFx(): void; exportDialog(): void;
+    /** Project Settings: the song's start timecode (time stamps). */
+    projectSettings(open: boolean): void;
     /** Can review in the Share window: a new version for these people, or more people on one sent (../../ShareDialog.tsx). */
     sendReview: ReviewSender["send"];
         /** Arrangement or Session View (Cmd+=). */
     setView(view: "arrange" | "session"): void;
-    /** Detail View: the selected clip, the selected track (Alt+Shift+D), or Process for the clip (Alt+R). */
+    /** Detail View: the selected clip, the selected track (Clip | Track), or Process for the clip (Alt+R). */
     setDetail(view: "clip" | "track" | "process"): void;
     locate(tick: number): void;
     /** A range of time (Pro Tools' Selector), with the clips it touches selected; null clears it. */
     selectRange(range: { s: number; e: number; tracks: string[] } | null): void;
     importFiles(files: File[]): void; addTrack(): void; loadDemo(): void;
     /** The project's name, for everyone (owners and editors). */
+    /** Opens another project in this page, the browser panel staying as it is (main.tsx switchProject). */
+    openProject(id: string): void;
     renameProject(name: string): Promise<void>;
     fold(track: string): void; mute(track: string): void; solo(track: string): void; arm(track: string): void;
-    audition(key: string): void; openFx(track: string): void; selectTrack(track: string): void;
+    audition(key: string): void; openFx(track: string): void; selectTrack(track: string, how?: "toggle" | "extend"): void;
     rename(track: string, name: string): void;
     volume(id: string, db: number, commit: boolean): void;
     /** A track's send to a return (ENG-24): level heard live while dragging, saved on commit. */

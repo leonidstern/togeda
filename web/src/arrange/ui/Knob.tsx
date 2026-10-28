@@ -8,6 +8,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { cx, nameBreaks } from "../../ui/kit";
+import { wheelTurns } from "./wheel";
 
 type Props = {
   name: string;
@@ -80,7 +81,7 @@ export function Knob({ name, label, noLabel, value, text, steps, def, disabled, 
     const el = ref.current;
     if (!el) return;
     const wheel = (e: WheelEvent) => {
-      if (cb.current.disabled || e.deltaY === 0 || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+      if (cb.current.disabled || e.deltaY === 0 || !wheelTurns(el, e)) return;
       e.preventDefault();
       // A mouse notch moves a step of 2 %; a trackpad's pixels move smoothly.
       const d = e.deltaMode === 0 ? -e.deltaY / 600 : -Math.sign(e.deltaY) * 0.02;

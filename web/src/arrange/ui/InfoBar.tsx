@@ -1,9 +1,9 @@
 // The info bar along the window's bottom edge (Live's Info View, Leo
 // 2026-10-27): on the left what the pointer is over or the drag in progress,
-// in full words; on the right sync, audio and Togeda Bridge state, then the
-// Arrangement | Session switch (Cmd+=). "?" hides
-// the left side's hover words. Send Feedback and Keyboard Shortcuts as
-// icons (./Feedback.tsx).
+// in full words; on the right Togeda Bridge state, the Audio menu (its
+// latency), sync state, then MIDI Map Mode, Send Feedback and Keyboard
+// Shortcuts as icons (./Feedback.tsx), and the Arrangement | Session switch
+// (Cmd+=). "?" hides the left side's hover words.
 
 import { useEffect } from "react";
 import { cx } from "../../ui/kit";
@@ -11,7 +11,9 @@ import { useSignal } from "../../ui/store";
 import { domInfo, info } from "../info";
 import { useApp } from "./ctx";
 import { REVIEW } from "../../review/data";
-import { FeedbackButton, ShortcutsButton } from "./Feedback";
+import { FeedbackButton, MidiButton, ShortcutsButton } from "./Feedback";
+import { AudioMenu } from "./Audio";
+import { fmtBars } from "../values";
 import { ViewSwitch } from "./Session";
 
 export function InfoBar() {
@@ -32,16 +34,46 @@ export function InfoBar() {
   return (
     <footer id="info-bar" className="h-6 flex-none flex items-center gap-4 px-3 bg-panel shadow-[inset_0_1px_0_var(--color-seg)] text-xs text-text2 min-w-0">
       <span id="info-text" className="flex-1 min-w-0 overflow-hidden whitespace-nowrap">{text}</span>
+      <SelectionInfo />
       <BridgeState />
-      <AudioState />
+      <AudioMenu />
       <SyncStatus />
       <span className="flex items-center gap-1">
+        {!REVIEW && <MidiButton />}
         <FeedbackButton />
         <ShortcutsButton />
       </span>
       {/* Arrangement | Session at the bottom right, as Bitwig's view switch: the toolbar has no room left at 1280 px. */}
       {!REVIEW && <ViewSwitch />}
     </footer>
+  );
+}
+
+/** Live's status bar for a selection: where it starts and ends, how long, and for how long in time (Leo 2026-10-28). */
+function SelectionInfo() {
+  const { st, model, picture, fmtPos } = useApp();
+  const clips = st.range ? [] : model.clips().filter((c) => st.selection.some((k) => k.split("@")[0] === c.id));
+  const span = st.range ? [st.range.s, st.range.e] : clips.length
+    ? [Math.min(...clips.map((c) => c.span.s)), Math.max(...clips.map((c) => c.span.s + model.lengthTicks(c)))] : null;
+  if (!span || span[1] <= span[0]) return null;
+  const [s, e] = span;
+  const sec = (t: number) => model.ticksToFrames(t) / model.rate();
+  // Bars through the tempo map's signatures; a length in the bars where it starts.
+  const tpb = model.ticksPerBarAt(s), beat = model.beatTicksAt(s);
+  // Live's minutes:seconds:milliseconds
+  const time = (x: number) => { const ms = Math.round(x * 1000); return `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}:${String(ms % 1000).padStart(3, "0")}`; };
+  const pos = (t: number) => (st.clock === "time" ? time(sec(t)) : fmtPos(t));
+  const what = st.range ? "Time Selection" : clips.length === 1 ? `Clip ${clips[0].name}`.trim() : `${clips.length} Clips`;
+  const tc = model.video() ? picture.track.tc(sec(s)) : null;
+  return (
+    <span id="info-sel" className="flex-none flex items-center gap-3 whitespace-nowrap tabular-nums">
+      <span className="text-text">{what}</span>
+      <span>Start: {pos(s)}</span>
+      <span>End: {pos(e)}</span>
+      {st.clock !== "time" && <span>Length: {fmtBars(e - s, tpb, beat, true)}</span>}
+      <span>{st.clock === "time" ? "Length" : "(Duration"}: {time(sec(e) - sec(s))}{st.clock === "time" ? "" : ")"}</span>
+      {tc && <span>Timecode: {tc}</span>}
+    </span>
   );
 }
 
@@ -62,13 +94,6 @@ function SyncStatus() {
       <Dot c={dot} /><span id="sync-text">{sync.statusText()}</span>
     </span>
   );
-}
-
-function AudioState() {
-  const a = useApp().audio();
-  if (!a.started) return null;
-  const ms = a.baseMs !== null && a.outputMs !== null ? ` · ${(a.baseMs + a.outputMs).toFixed(1)} ms` : "";
-  return <span id="info-audio" className="whitespace-nowrap">Latency {a.mode === "low" ? "Low" : "Safe"}{ms}</span>;
 }
 
 function BridgeState() {

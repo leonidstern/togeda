@@ -776,7 +776,7 @@ export class BridgeClient {
     if (!s) return [];
     const lines = [
       `Round trip ${s.rtt50.toFixed(1)} ms median, ${s.rtt95.toFixed(1)} ms p95, ${s.rttMax.toFixed(1)} ms max`,
-      `Dropouts ${s.dropouts} (dry blocks while playing), start-up ${s.warmup}`,
+      `Dropouts ${s.dropouts} (gaps since Play), start-up ${s.warmup}`,
     ];
     if (s.ahead !== null) lines.push(`Headroom: processed audio at least ${s.ahead.toFixed(0)} ms ahead of playback`);
     if (s.cpu !== null) lines.push(`Togeda Bridge CPU ${s.cpu.toFixed(0)}% of one core, plug-ins ${(s.load! * 100).toFixed(1)}% of real time (${s.chains} chains)`);

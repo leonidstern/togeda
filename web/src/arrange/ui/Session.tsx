@@ -10,7 +10,7 @@
 import { cloneElement, memo, useEffect, useRef, useState } from "react";
 import { Button, Slider, SliderThumb, SliderTrack, ToggleButton } from "react-aria-components";
 import { useSignal } from "../../ui/store";
-import { cx, Push, Select, Seg, segItemSm, segOn } from "../../ui/kit";
+import { cx, Push, Select } from "../../ui/kit";
 import { Icon } from "../../ui/Icon";
 import { autoValueAt, MAX_RETURNS, returnLetter, sendKey, SEND_OFF_DB, type AutoTarget, type Track } from "../model";
 import { LAUNCH_Q, type SessionClip } from "../session";
@@ -19,7 +19,7 @@ import { dbToPos, fmtPan, posToDb } from "../values";
 import { dragEnded, dragStarted } from "../drags";
 import { RECORDING } from "../features";
 import { ALT, keyOf } from "../keys";
-import { C, PEOPLE } from "../../palette";
+import { C, inkOn, PEOPLE } from "../../palette";
 import { useFaderDrag, useFaderWheel } from "./Controls";
 import { useWheel } from "./wheel";
 import { KnobFace } from "./Knob";
@@ -43,18 +43,18 @@ export type Col = { id: string; kind: "audio" | "return"; name: string; color: s
 
 // ---------- Toolbar and info bar ----------
 
-/** Arrangement | Session, in the info bar (Cmd+= or, in the Live key set, Tab switches too). */
+/** Arrangement or Session, one icon in the info bar (Leo 2026-10-28: "one click toggle icon"): horizontal
+    lines for the arrangement, vertical for Session, showing the view you are in. Its id names the view a click
+    goes to (#view-session in the arrangement). Cmd+= or, in the Live key set, Tab switches too. */
 export function ViewSwitch() {
   const { st, act, commands } = useApp();
   const key = keyOf(commands, "view");
+  const to = st.view === "session" ? "arrange" : "session";
   return (
-    <Seg role="group" aria-label="View" className="flex-none !h-5 !p-px !rounded-2">
-      {(["arrange", "session"] as const).map((v) => (
-        <Button key={v} id={`view-${v}`} aria-pressed={st.view === v} className={cx(segItemSm, "text-xs", st.view === v && segOn)}
-          data-info={v === "arrange" ? `Arrangement: the song on a timeline (${key} switches).` : `Session: clips to launch in any order and the mixer (${key} switches).`}
-          onPress={() => act.setView(v)}><span className="lbl">{v === "arrange" ? "Arrangement" : "Session"}</span></Button>
-      ))}
-    </Seg>
+    <Button id={`view-${to}`} data-view={st.view} aria-label={to === "session" ? "Show Session View" : "Show Arrangement View"}
+      data-info={st.view === "session" ? `Session View: clips to launch and the mixer. Click (or ${key}) for the Arrangement.` : `Arrangement View: the song on a timeline. Click (or ${key}) for Session View.`}
+      className="size-ctl-xs p-0 border-0 rounded-2 bg-transparent text-text2 inline-flex items-center justify-center hover:bg-white/6 hover:text-text"
+      onPress={() => act.setView(to)}><Icon name={st.view === "session" ? "viewSession" : "viewArrange"} /></Button>
   );
 }
 
@@ -120,7 +120,7 @@ export function SessionView() {
       <div ref={scroller} className="flex-1 min-h-0 overflow-auto">
         <div className="min-h-full min-w-full flex flex-col" style={{ width }}>
           <Row className="sticky top-0 z-20 bg-lane pt-1.5 pb-[3px]">
-            {cols.map((c) => <ColumnHead key={c.id} c={c} selected={st.selectedTrack === c.id} />)}
+            {cols.map((c) => <ColumnHead key={c.id} c={c} selected={app.selectedTracks().includes(c.id)} />)}
             {addReturn && <Button data-act="add-return" isDisabled={!app.canEdit()} onPress={app.act.addReturn} aria-label="New return track"
               className="h-[26px] flex-none rounded-1 border-0 bg-transparent text-text2 text-sm px-2 shadow-[inset_0_0_0_1px_var(--color-panel)] hover:bg-white/6 disabled:opacity-40"
               style={{ width: ADD_RETURN }}><span className="lbl">+ Return</span></Button>}
@@ -210,7 +210,7 @@ const ColumnHead = memo(function ColumnHead({ c, selected }: { c: Col; selected:
       className={cx("relative h-[26px] flex-none rounded-1 border-0 text-left pl-2.5 pr-1.5 text-sm font-medium text-text overflow-hidden whitespace-nowrap",
         selected ? "bg-seg" : "bg-panel")}
       style={{ width: COL }}
-      onPress={() => act.selectTrack(c.id)}
+      onPress={(e) => act.selectTrack(c.id, e.metaKey || e.ctrlKey ? "toggle" : e.shiftKey ? "extend" : undefined)}
       onContextMenu={(ev) => { ev.preventDefault(); act.trackMenu(c.id, ev.clientX, ev.clientY); }}>
       <span className="absolute left-0 inset-y-0 w-[3px]" style={{ background: c.color }} />
       <span className="lbl">{c.name}</span>
@@ -349,13 +349,6 @@ function ClipRename({ clip }: { clip: SessionClip }) {
       onPointerDown={(e) => e.stopPropagation()}
       onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") finish(true); else if (e.key === "Escape") finish(false); }} />
   );
-}
-
-/** Text on a track colour: dark on light colours, white on dark ones. */
-function inkOn(hex: string): string {
-  const n = parseInt(hex.slice(1, 7), 16);
-  const l = ((n >> 16) & 255) * 0.299 + ((n >> 8) & 255) * 0.587 + (n & 255) * 0.114;
-  return l < 120 ? C.white : "var(--color-ink)";
 }
 
 /** The clip's audio, drawn from the waveform peaks (Media.wave). */

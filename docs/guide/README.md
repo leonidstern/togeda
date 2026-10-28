@@ -59,6 +59,8 @@ and work in timecode, frame by frame.
   to compare.
 - **Guide audio** from the video's own sound, and a **shared copy** of the
   picture so every collaborator sees it.
+- **The editor's tracks** from an AAF, lined up with the picture by
+  timecode, and your tracks back out as an AAF for Pro Tools or the editor.
 
 See [Working to picture](04-picture.md).
 
@@ -67,12 +69,12 @@ See [Working to picture](04-picture.md).
 1. [Getting started](01-getting-started.md): the waitlist and signing in, the demo song, projects, the project window, updates, adding audio, sharing
 2. [Working together](02-working-together.md): live editing, roles, comments, sending for review, versions, Project Audio, Session app jams
 3. [Togeda Bridge](03-togeda-bridge.md): install it, pair it, use your plug-ins
-4. [Working to picture](04-picture.md): a video on a picture track, timecode, cut marks, cuts, guide audio, Spot
+4. [Working to picture](04-picture.md): a video on a picture track, timecode, cut marks, cuts, guide audio, the editor's AAF, Spot
 5. [Arrangement View](05-arrangement.md): clips, ranges, crossfades, clip gain, tracks, inserts, takes
 6. [Session View](06-session-view.md): the clip grid, scenes and launching
 7. [Warping](07-warping.md): fitting audio to the project's tempo
 8. [Mixing](08-mixing.md): mixer, checks on Main, automation, sends and returns, routing, plug-in racks, Commit Track
-9. [Export](09-export.md): stems, a mix, or a project for another DAW
+9. [Export](09-export.md): stems, a mix, a video, a project for another DAW, or an AAF for Pro Tools
 10. [MIDI controllers](10-midi-controllers.md): map knobs, faders and buttons on your controller
 11. [Keyboard shortcuts](11-shortcuts.md)
 
