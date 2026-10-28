@@ -114,8 +114,9 @@ export function SidePanel() {
 /** `fill` takes the room between the title and the buttons (Comments: Find). */
 function PanelHead({ c, title, fill, children }: { c: Collab; title: string; fill?: React.ReactNode; children?: React.ReactNode }) {
   return (
-    <div className="ph flex items-center gap-1.5 pt-2.5 pr-2.5 pb-1.5 pl-3">
-      <h2 className="m-0 text-[13px] font-medium">{title}</h2>{fill ?? <span className="flex-1" />}
+    <div className={cx("ph flex items-center gap-1.5 pt-2.5 pr-2.5 pb-1.5", fill ? "pl-2.5" : "pl-3")}>
+      {/* With a fill, the title takes the Show pop-up's width below, so Find lines up with the person pop-up (Leo 2026-10-28). */}
+      <h2 className={cx("m-0 text-[13px] font-medium", fill ? "w-[86px] flex-none" : null)}>{title}</h2>{fill ?? <span className="flex-1" />}
       {children}
       <Tool data-close aria-label="Close" className="close !text-text2 !min-w-6 !h-6" onPress={() => c.closePanel()}>✕</Tool>
     </div>
@@ -133,7 +134,7 @@ function Comments({ c }: { c: Collab }) {
   return (
     <>
       <PanelHead c={c} title="Comments" fill={
-        <label className={cx(fieldClass, "flex-1 min-w-0 ml-1 flex items-center gap-1 pl-1.5")}>
+        <label className={cx(fieldClass, "flex-1 min-w-0 flex items-center gap-1.5 pl-2")}>
           <Icon name="search" className="flex-none text-text2" />
           <input id="comment-search" type="search" aria-label="Find in comments" placeholder="Find" value={c.search}
             className="flex-1 w-0 min-w-0 bg-transparent border-0 outline-none text-text p-0" onChange={(e) => c.setSearch(e.target.value)}
