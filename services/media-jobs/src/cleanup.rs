@@ -44,7 +44,9 @@ impl Jobs {
             .send()
             .await
             .map_err(|e| e.to_string())?;
-        if !r.status().is_success() && r.status() != reqwest::StatusCode::NOT_FOUND {
+        // Strict: the edge answers 204 even for files already gone, so a 404
+        // means an edge without these routes, and nothing must be dropped.
+        if !r.status().is_success() {
             return Err(format!("edge delete {path}: {}", r.status()));
         }
         Ok(r)
