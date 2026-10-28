@@ -1,8 +1,8 @@
 # Togeda user guide
 
 Togeda is a music studio in the browser, built for several people to work in
-one project at the same time. Open **https://studio.togeda.app** and join the
-waitlist, or sign in if you have access ([Sign in](01-getting-started.md#sign-in)).
+one project at the same time. Open **https://studio.togeda.app** and continue
+with Google to join the waitlist or, if you have access, to sign in ([Sign in](01-getting-started.md#sign-in)).
 Arrange, warp, mix and export with your collaborators, each on their own
 computer. Your own plug-ins and MIDI controllers run through **Togeda
 Bridge**, a small free app for Mac and Windows.

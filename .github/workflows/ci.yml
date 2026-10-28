@@ -257,7 +257,7 @@ jobs:
           RELAY_BIN=../services/target/debug/relay \
           DATABASE_URL=postgres://postgres:postgres@localhost:5432/postgres \
           node scripts/automation-e2e.mjs http://localhost:4173/
-          # Waitlist and feedback: the form, the gate on new projects, the admins' page and
+          # Waitlist and feedback: Google-only home, the gate on new projects, the admins' page and
           # Send Feedback; starts and kills its own api on :8091 (waitlist on).
           API_BIN=../services/target/debug/api \
           DATABASE_URL=postgres://postgres:postgres@localhost:5432/postgres \
