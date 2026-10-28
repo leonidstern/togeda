@@ -39,6 +39,9 @@ const std::vector<std::string> kDevOrigins = {
 // tries per code the person makes (a 6-digit code fell to guessing in 9 s).
 constexpr int kMaxWrongCodes = 3;
 constexpr double kCodeLifetimeMs = 5 * 60 * 1000;
+// After a code runs out it still pairs this long, and typing it later says it
+// changed instead of counting as a wrong code.
+constexpr double kLastCodeGraceMs = 30 * 1000, kLastCodeKnownMs = 5 * 60 * 1000;
 
 std::string randomHex(size_t bytes) {
     std::vector<uint8_t> b(bytes);
@@ -116,6 +119,7 @@ struct Bridge::TrackState {
 struct Bridge::Session {
     Connection::Ptr conn;
     bool authed = false;
+    double openedMs = 0;
     std::string pairingId, name, nonce;
     std::map<std::string, TrackState> tracks;
     int nextStream = 1;
@@ -138,9 +142,12 @@ Bridge::~Bridge() {
 void Bridge::addHost(std::unique_ptr<Host> host) { hosts_.push_back(std::move(host)); }
 
 bool Bridge::start() {
+    // Try Again in the window calls this again after the port was taken.
+    if (server_) return true;
+    error_.clear();
     std::string err;
-    identity_ = loadOrCreateIdentity(options_.dataDir, err);
-    if (!identity_) error_ = "Certificate: " + err;  // plain ws still works (Chrome)
+    if (!identity_) identity_ = loadOrCreateIdentity(options_.dataDir, err);
+    certError_ = identity_ ? "" : err;  // plain ws still works (Chrome)
 
     std::weak_ptr<bool> alive = alive_;
     auto onMain = [this, alive](std::function<void()> fn) {
@@ -173,7 +180,8 @@ bool Bridge::start() {
     };
     server_ = std::make_unique<Server>(std::move(h), identity_.get());
     if (!server_->start(options_.port)) {
-        error_ = "Port " + std::to_string(options_.port) + " is in use. Is Togeda Bridge already running?";
+        error_ = "Port " + std::to_string(options_.port) +
+                 " is in use, maybe by a second copy of Togeda Bridge. Quit it, then choose Try Again.";
         server_.reset();
         if (platform_.changed) platform_.changed();
         return false;
@@ -241,6 +249,11 @@ void Bridge::stop() {
 // ---------- Pairing, origins ----------
 
 void Bridge::newCode() {
+    lastCode_.clear();
+    makeCode();
+}
+
+void Bridge::makeCode() {
     uint32_t r = 0;
     random().fill(&r, sizeof r);
     char buf[8];
@@ -256,6 +269,30 @@ void Bridge::forgetPairings() {
     pairings_.clear();
     saveState();
     for (auto& [id, s] : sessions_) s->conn->close();
+    if (platform_.changed) platform_.changed();
+}
+
+std::vector<Bridge::PairingInfo> Bridge::pairings() const {
+    std::vector<PairingInfo> out;
+    for (const auto& p : pairings_) out.push_back({p.id, p.name, p.origin, p.created});
+    return out;
+}
+
+void Bridge::forgetPairing(const std::string& id) {
+    const auto n = pairings_.size();
+    pairings_.erase(std::remove_if(pairings_.begin(), pairings_.end(), [&](const Pairing& p) { return p.id == id; }),
+                    pairings_.end());
+    if (pairings_.size() == n) return;
+    saveState();
+    for (auto& [cid, s] : sessions_)
+        if (s->pairingId == id) s->conn->close();
+    if (platform_.changed) platform_.changed();
+}
+
+void Bridge::setPluginWindowsInFront(bool on) {
+    if (on == pluginWindowsInFront_) return;
+    pluginWindowsInFront_ = on;
+    saveState();
     if (platform_.changed) platform_.changed();
 }
 
@@ -316,6 +353,7 @@ void Bridge::loadState() {
     try {
         const auto st = json::parse(readFile(options_.dataDir / "settings.json"));
         for (const auto& f : st.value("hiddenFormats", json::array())) hiddenFormats_.insert(f.get<std::string>());
+        pluginWindowsInFront_ = st.value("pluginWindowsInFront", true);
         for (const auto& p : st.value("places", json::array()))
             places_.push_back({p.value("id", ""), p.value("name", ""), fs::path(p.value("path", ""))});
         const json off = st.value("midiOff", json::object());
@@ -333,7 +371,8 @@ void Bridge::saveState() const {
     json places = json::array();
     for (const auto& p : places_) places.push_back({{"id", p.id}, {"name", p.name}, {"path", p.path.string()}});
     writeFile(options_.dataDir / "settings.json",
-              json{{"hiddenFormats", hiddenFormats_}, {"places", places}, {"midiOff", {{"in", midiOffIn_}, {"out", midiOffOut_}}}}
+              json{{"hiddenFormats", hiddenFormats_}, {"pluginWindowsInFront", pluginWindowsInFront_}, {"places", places},
+                   {"midiOff", {{"in", midiOffIn_}, {"out", midiOffOut_}}}}
                   .dump(2, ' ', false, json::error_handler_t::replace));
 }
 
@@ -350,9 +389,10 @@ void Bridge::startScan() {
             auto list = hosts_[i]->list(scanCancel_);
             if (scanCancel_) return;
             platform_.postMain([this, alive, format = hosts_[i]->format(), list = std::move(list),
-                                skipped = hosts_[i]->skipped(), last = i + 1 == hosts_.size()] {
+                                skipped = hosts_[i]->skipped(), hung = hosts_[i]->hung(), last = i + 1 == hosts_.size()] {
                 if (auto a = alive.lock(); !a || !*a) return;
                 skipped_[format] = skipped;
+                hung_[format] = hung;
                 catalog_.erase(std::remove_if(catalog_.begin(), catalog_.end(),
                                               [&](const PluginDesc& d) { return d.format == format; }),
                                catalog_.end());
@@ -402,6 +442,7 @@ void Bridge::onOpen(Connection::Ptr c) {
     auto s = std::make_shared<Session>();
     s->conn = c;
     s->nonce = randomHex(16);
+    s->openedMs = nowMs();
     sessions_[c->id] = s;
     json formats = json::array();
     for (auto& h : hosts_) formats.push_back(h->format());
@@ -455,16 +496,22 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
 
     if (t == "pair") {
         if (pairingPaused_)
-            return fail("pairing-paused", "Togeda Bridge stopped pairing after wrong codes. Choose New Pairing Code "
-                                          "in Togeda Bridge, then type the new code.");
-        if (code_.empty() || !sameText(str(msg, "code", 12), code_)) {
+            return fail("pairing-paused", "Togeda Bridge stopped pairing after 3 wrong codes. Choose New Code in "
+                                          "Togeda Bridge, then type the new code.");
+        const std::string typed = str(msg, "code", 12);
+        const double sinceLast = nowMs() - lastCodeEndMs_;
+        const bool last = !lastCode_.empty() && sameText(typed, lastCode_);
+        if (last && sinceLast > kLastCodeGraceMs)
+            return fail("code-changed", "That code changed. Type the new code shown in Togeda Bridge.");
+        if (!last && (code_.empty() || !sameText(typed, code_))) {
             if (++wrongCodes_ >= kMaxWrongCodes) {
                 pairingPaused_ = true;
                 code_.clear();
+                lastCode_.clear();
                 if (platform_.changed) platform_.changed();
-                return fail("pairing-paused", "That code doesn't match, and Togeda Bridge stopped pairing after "
-                                              "wrong codes. Choose New Pairing Code in Togeda Bridge, then type "
-                                              "the new code.");
+                return fail("pairing-paused", "That code doesn't match, and Togeda Bridge stopped pairing after 3 "
+                                              "wrong codes. Choose New Code in Togeda Bridge, then type the new "
+                                              "code.");
             }
             return fail("bad-code", "That code doesn't match the one in Togeda Bridge.");
         }
@@ -1062,8 +1109,13 @@ void Bridge::flushLevels() {
 }
 
 void Bridge::tick() {
-    // Codes don't last: the window shows the next one.
-    if (!pairingPaused_ && options_.fixedCode.empty() && nowMs() - codeMadeMs_ > kCodeLifetimeMs) newCode();
+    // Codes don't last: the window shows the next one. The last one is kept for a while (kLastCodeGraceMs).
+    if (!pairingPaused_ && options_.fixedCode.empty() && nowMs() - codeMadeMs_ > kCodeLifetimeMs) {
+        lastCode_ = code_;
+        lastCodeEndMs_ = nowMs();
+        makeCode();
+    }
+    if (!lastCode_.empty() && nowMs() - lastCodeEndMs_ > kLastCodeKnownMs) lastCode_.clear();
     const double c = cpuMs(), n = netCpuMs(), w = nowMs();
     if (w > lastCpuWall_) {
         cpu_ = 100.0 * (c - lastCpuMs_) / (w - lastCpuWall_);
@@ -1099,7 +1151,10 @@ BridgeStatus Bridge::status() const {
     st.listening = server_ != nullptr;
     st.port = options_.port;
     st.error = error_;
+    st.certError = certError_;
     st.code = code_;
+    if (options_.fixedCode.empty() && !code_.empty())
+        st.codeLeftMs = std::max(0.0, kCodeLifetimeMs - (nowMs() - codeMadeMs_));
     st.pairingPaused = pairingPaused_;
     st.tls = identity_ != nullptr;
     st.scanning = scanning_;
@@ -1110,18 +1165,22 @@ BridgeStatus Bridge::status() const {
         if (err.empty()) st.midiOpen.push_back(name);
     st.cpu = cpu_;
     for (const auto& [format, names] : skipped_)
-        for (const auto& n : names) st.skipped.push_back(n + " (" + format + ")");
+        for (const auto& n : names) st.skipped.push_back({n, format, false});
+    for (const auto& [format, names] : hung_)
+        for (const auto& n : names) st.skipped.push_back({n, format, true});
     for (const auto& [id, sp] : sessions_) {
         BridgeStatus::Client c;
         c.origin = sp->conn->origin;
         c.name = sp->name;
         c.authed = sp->authed;
+        c.ageMs = nowMs() - sp->openedMs;
         for (const auto& [track, ts] : sp->tracks) {
             if (!ts.chain) continue;
             ++c.tracks;
             c.instances += int(ts.chain->slots().size());
             if (nowMs() - ts.chain->lastBlockMs() < 10000) st.playing = true;
         }
+        st.running += c.instances;
         st.clients.push_back(c);
     }
     return st;

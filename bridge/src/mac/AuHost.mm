@@ -430,7 +430,7 @@ private:
           if (me->onEditorClosed) me->onEditorClosed();
         };
         w.delegate = delegate_;
-        [w center];
+        placePluginWindow(w, title.UTF8String ?: "");
         window_ = w;
         bringToFront(w);
     }

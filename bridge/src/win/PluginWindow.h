@@ -4,6 +4,7 @@
 
 #include <windows.h>
 
+#include <atomic>
 #include <functional>
 #include <string>
 
@@ -14,7 +15,15 @@ struct PluginWindowEvents {
     std::function<void(int w, int h)> resized;    // client size, after the user resized
 };
 
-// Client area of width x height, centred on the screen, shown and in front.
+// Settings > Keep plug-in windows in front (Bridge::pluginWindowsInFront),
+// set by the app: plug-in windows stay above the browser. levelPluginWindows()
+// applies a change to the windows already open.
+extern std::atomic<bool> gPluginWindowsInFront;
+void levelPluginWindows();
+
+// Client area of width x height where this plug-in's window was last time
+// (by title), otherwise on the screen with the pointer, a little below and
+// right of the plug-in windows already open; shown and in front.
 HWND openPluginWindow(const std::string& title, int width, int height, bool resizable, PluginWindowEvents events);
 void resizePluginWindow(HWND window, int width, int height);  // client size, from the plug-in
 void closePluginWindow(HWND window);                          // from the bridge: no closedByUser

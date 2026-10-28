@@ -41,7 +41,8 @@ struct ScanSpec {
 
 struct ScanResult {
     nlohmann::json entries;            // path -> what the format's scan returned
-    std::vector<std::string> skipped;  // paths that crashed or didn't finish loading
+    std::vector<std::string> skipped;  // paths whose helper crashed
+    std::vector<std::string> hung;     // paths that didn't finish loading in time
 };
 
 // Entries for every path that isn't skipped, scanning only the new or

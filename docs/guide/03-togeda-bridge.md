@@ -23,27 +23,80 @@ Track](08-mixing.md#commit-track), and lets Safari and Firefox use **Places**
   yet, so Windows SmartScreen asks first: choose **More info**, then **Run
   anyway**.
 
-Togeda Bridge updates itself on both systems. Until it runs, Track View and
-the browser's Plug-ins section show a **Download Togeda Bridge** link for your
-system.
+Until Togeda Bridge runs, Track View and the browser's Plug-ins section show
+a **Download Togeda Bridge** link for your system.
+
+## Where it lives
+
+Togeda Bridge runs in the background, like a sync app:
+
+- **Mac:** its icon is in the **menu bar**, at the top right of the screen.
+  Click it to see the code or what's connected; right-click it for a menu.
+  It has no Dock icon, except while a plug-in window is open.
+- **Windows:** its icon is in the **notification area** at the right of the
+  taskbar. If you don't see it, click the **^** arrow; you can drag it out so
+  it always shows. Click it to see the code or what's connected; right-click
+  it for a menu.
+
+Closing the Togeda Bridge window doesn't stop it: plug-ins keep playing. To
+stop it, choose **Quit** (Mac) or **Exit** (Windows) in the icon's panel or
+menu.
+
+![The Togeda Bridge panel in the Mac menu bar](images/bridge-menu.png)
+![The Togeda Bridge panel from the Windows notification area](images/bridge-tray.png)
 
 ## Pair it with your browser
 
 1. In a Togeda project, choose **Open Togeda Bridge** (in Track View, or in
    the Plug-ins section of the browser). The first time, open the app yourself
-   once; after that this button starts it, and your browser asks once whether
-   it may open Togeda Bridge.
-2. Togeda Bridge shows a six-digit code. Type it and choose **Pair**.
+   once; after that this button starts it. Your browser asks once whether it
+   may open Togeda Bridge: choose **Always allow**.
+2. The Togeda Bridge window shows a six-digit code. When a Togeda page is
+   waiting for it, the window says **Togeda is waiting for this code** and
+   names the site, so you only type it where it belongs. Type it in Togeda and
+   choose **Pair**. **Copy Code** puts it on the clipboard.
+
+![The Togeda Bridge window with a pairing code](images/bridge-window.png)
 
 You pair once per browser. After that Togeda finds Bridge by itself, also
-after a reload, and plug-ins load without asking.
+after a reload, and plug-ins load without asking. To pair a second browser,
+choose **Pair Another Browser**.
 
-A code lasts 5 minutes; Bridge then shows a new one. After three wrong codes,
-Bridge shows **Pairing paused** and accepts no code until you choose **New
-Pairing Code** (**Cmd+N** on a Mac, **Ctrl+N** on Windows). This stops other
-programs or pages from guessing the code.
+A code lasts 5 minutes. The bar under it runs down, and in the last minute it
+turns yellow and counts down to the new code. If you type the old code within
+30 seconds of the change, it still works. After three wrong codes, Bridge
+shows **Pairing paused** and accepts no code until you choose **New Code**
+(**Cmd+N** on a Mac, **Ctrl+N** on Windows). This stops other programs or
+pages from guessing the code.
 
-![Track View with Togeda Bridge connected](images/track-view.png)
+Once paired, the window lists each connected browser and how many tracks and
+plug-ins it uses, and three lines: **Plug-ins** (found, and how many are
+running), **MIDI** and **CPU**. On a Mac, Safari needs a one-time set-up: the
+third line says **Safari: Not set up** with a **Set Up…** link until it's
+done.
+
+## Settings
+
+Choose **Settings…** in the window or the icon's panel (**Cmd+,** on a Mac):
+
+- **Plug-ins:** which formats Togeda lists (AU, VST3, CLAP), **Keep plug-in
+  windows in front** (on by default, so they stay above your browser), and
+  **Rescan Plug-ins**.
+- **Browsers:** every paired browser, with **Forget** to unpair one.
+- **Places:** the folders Safari and Firefox may read, with **Remove**.
+- **MIDI:** the inputs Bridge has open.
+- **General:** **Open at login** (Mac) or **Open at sign-in** (Windows) and
+  the version. On a Mac, **Check for Updates…** is here too.
+
+Plug-in windows open where you last left them, or on the screen with your
+pointer.
+
+## Updates
+
+Togeda Bridge updates itself on both systems. It downloads a new version in
+the background and installs it only when no browser is connected, so it never
+stops a playing project. The bottom of the window then says when the update
+installs; choose **Install Now** to install it at once.
 
 ## Use plug-ins
 
@@ -61,8 +114,8 @@ programs or pages from guessing the code.
 
 - Plug-ins run on the computer of the person who is listening. Collaborators
   need the same plug-ins installed and their own Bridge to hear them. A card
-  says **Not installed on this Mac** when a plug-in is missing; the track then
-  plays without it. To share the sound itself, use [Commit
+  says **Not installed on this Mac** (or **PC**) when a plug-in is missing;
+  the track then plays without it. To share the sound itself, use [Commit
   Track](08-mixing.md#commit-track).
 - A plug-in's settings are saved with the project a moment after you stop
   changing them, so they open the same for everyone and in every saved
@@ -75,12 +128,12 @@ programs or pages from guessing the code.
   plays dry.
 - Bridge scans your plug-ins in small background helpers, so a plug-in that
   crashes or never finishes loading can't take Bridge down. Such plug-ins are
-  skipped, and the Bridge window lists them by name. Press **Try Again**
-  there, or Rescan, once you've fixed them (with an update or a license, for
-  example).
+  skipped: the Plug-ins line says how many didn't load, and **Show** lists
+  them by name with the reason. Press **Try Again** there, or Rescan, once
+  you've fixed them (with an update or a license, for example).
 - Togeda sends each plug-in's name and the names of its controls once, so it
   can draw better pictures on plug-in cards. It never sends audio, settings or
-  who you are. Turn off **Share plug-in control names** in the Togeda Bridge
-  menu to stop it.
+  who you are. Turn off **Share plug-in control names** under the **Togeda
+  Bridge** button in Track View to stop it.
 
 See [Mixing](08-mixing.md#plug-ins-and-racks) for racks and macros.

@@ -42,7 +42,7 @@ ClapWindow* clapOpenWindow(const std::string& title, int width, int height, bool
     w->delegate = [DawClapWindowDelegate new];
     w->delegate.owner = w;
     w->window.delegate = w->delegate;
-    [w->window center];
+    placePluginWindow(w->window, title);
     bringToFront(w->window);
     return w;
 }
