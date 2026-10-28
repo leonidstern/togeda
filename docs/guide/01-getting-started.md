@@ -35,7 +35,9 @@ Projects**, **Shared with Me** and **Trash**.
 - Double-click the project name in the toolbar to rename it.
 - Right-click a project to open it in a new tab, rename it, move it to
   Trash, or leave a project someone shared with you. A project stays in
-  Trash for 30 days; right-click it there to **Restore** it.
+  Trash for 30 days; right-click it there to **Restore** it. After 30 days
+  it is deleted for good, with its history and versions. Audio it shares
+  with your other projects stays in those.
 - **Sign Out** is in the same place.
 
 ## The project window

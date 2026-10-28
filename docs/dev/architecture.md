@@ -6,7 +6,7 @@
 | `engine/src/media`, `engine/tools` | Media library (decode, SHA-256, peaks, Opus proxies, FLAC takes, latency calibration): `media.wasm` for the browser's media worker, `daw-media` for media-jobs | C++20; dr_libs (MIT-0), libopus and libFLAC (BSD) |
 | `services/relay` | Sync relay: WebSocket rooms (section 6 of collab-data) | Rust |
 | `services/api` | REST API, runs `db/migrations` at start-up | Rust |
-| `services/media-jobs` | Upload verification, peaks, Opus proxies (runs `daw-media`) | Rust |
+| `services/media-jobs` | Upload verification, peaks, Opus proxies (runs `daw-media`); daily storage cleanup (trash after 30 days, unused blobs, stale uploads) | Rust |
 | `services/common` | Shared start-up code (logging, `/healthz`, shutdown) | Rust |
 | `web/` | Shell: panels and menus (React with React Aria, styled with Tailwind 4; colours in `src/theme.css`), the CanvasKit timeline, sign-in, networking | TypeScript, Vite |
 | `edge/media/` | The only door to R2: token-checked downloads (CD-83), uploads to staging (CD-78), internal routes for media-jobs, the relay and the api | TypeScript, Cloudflare Worker |
