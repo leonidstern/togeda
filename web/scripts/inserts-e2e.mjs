@@ -129,13 +129,20 @@ const clipsBefore = await page.evaluate(() => __arrange.model.clips().length);
 await page.mouse.dblclick(cv.left + 400, (main.top + main.bottom) / 2);
 await sleep(200);
 ok("Main's band takes the clicks", await page.evaluate(() => __arrange.model.clips().length) === clipsBefore);
+// A new track scrolls into view above Main, not behind it.
+const added = await page.evaluate(() => { __arrange.act.addTrack(); return __arrange.model.tracks().at(-1).id; });
+await sleep(300);
+const addedBox = await box(`#headers .th[data-track="${added}"]`);
+main = await box('#headers [data-track="master"]');
+ok("a new track shows above Main", addedBox.top >= vp.top && addedBox.bottom <= main.top + 1, `${addedBox.bottom} vs ${main.top}`);
+await page.click(`.th[data-track="${added}"] .name`); // not covered by Main
 await page.mouse.move(vp.left + 100, vp.top + 50);
 for (let i = 0; i < 20; i++) await page.mouse.wheel(0, 400);
 await sleep(300);
 main = await box('#headers [data-track="master"]');
 const lastTrack = await page.evaluate(() => { const r = [...document.querySelectorAll("#headers .th[data-track]")].filter((e) => e.dataset.track !== "master").at(-1).getBoundingClientRect(); return r.bottom; });
 ok("scrolled to the end, Main is back under the last track", Math.abs(main.top - lastTrack) <= 1, `${main.top} vs ${lastTrack}`);
-await page.evaluate(() => { for (const t of __arrange.model.tracks().filter((t) => t.name.startsWith("Extra"))) __arrange.model.deleteTrack(t.id); });
+await page.evaluate((id) => { for (const t of __arrange.model.tracks().filter((t) => t.name.startsWith("Extra") || t.id === id)) __arrange.model.deleteTrack(t.id); }, added);
 await sleep(300);
 ok("with few tracks Main sits under the last one", await page.$eval("#header-rows", (e) => e.style.getPropertyValue("--pin")) === "0px");
 

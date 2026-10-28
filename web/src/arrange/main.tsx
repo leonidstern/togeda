@@ -452,7 +452,7 @@ const ctx: Ctx = {
     projectSettings(open) { st.settings = open; ui.bump(); },
     sendReview: (o) => sendReview(o),
     importFiles(files) { void importAt(files, null, 0); },
-    addTrack() { if (canEdit()) model.addTrack(`Audio ${model.tracks().length + 1}`); },
+    addTrack() { if (canEdit()) reveal(model.addTrack(`Audio ${model.tracks().length + 1}`), null); },
     loadDemo,
     trackHeight: setTrackHeight,
     fold(id) { st.takesShown.has(id) ? st.takesShown.delete(id) : st.takesShown.add(id); invalidate(); },
@@ -2560,7 +2560,7 @@ function loopSelection() {
 function newTrack() {
   if (!canEdit()) return;
   st.selectedTrack = model.addTrack(`Audio ${model.tracks().length + 1}`);
-  invalidate();
+  reveal(st.selectedTrack, null); // not behind a pinned Main
 }
 /** Adds a section and opens its name for typing, as Logic does with a new marker. */
 function addSection(tick: number) {
@@ -3991,6 +3991,8 @@ addEventListener("beforeunload", (e) => { if (sync.unacked() > 0) e.preventDefau
   collab: () => collab,
   status: () => ({ text: sync.statusText(), unacked: sync.unacked(), joined: sync.joined(), engine: engine.ready, quanta: engine.quanta() }),
   play, stop, locate,
+  /** Tests: scrolls a track's row into view, out from behind a pinned Main. */
+  revealTrack: (id: string) => reveal(id, null),
   /** Tests: runs a command by id, as its menu item would (a command without a key). */
   command: (id: string) => commands.find((c) => c.id === id)?.run(),
   rulerH: RULER_H,
