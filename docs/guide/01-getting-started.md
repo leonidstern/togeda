@@ -47,7 +47,7 @@ Projects**, **Shared with Me** and **Trash**.
   then one strip of icons: **Comments**
   (a speech bubble, with a blue count when there are new ones), **Version
   History** (a clock), **Share** (a person with a plus), **Export** (an arrow
-  out of a page) and **Import** (an arrow into a page). Point at any of them
+  out of a page) and **Import** (an arrow back into the page). Point at any of them
   and the info bar names it. In a narrow window the icons on the right move
   into a **More** menu.
 - **Browser** (left): Projects, Project Audio, Recordings, My Library,

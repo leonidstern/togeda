@@ -78,9 +78,9 @@ const GLYPHS = {
   comment: { body: <path d="M2.5 2.75h11c.4 0 .75.35.75.75v7c0 .4-.35.75-.75.75H7.5l-3 2.5v-2.5h-2c-.4 0-.75-.35-.75-.75v-7c0-.4.35-.75.75-.75z" />, c: [8, 8.13], line: true },
   history: { body: <><path d="M2.5 8a5.5 5.5 0 1 0 1.6-3.9M2.4 2.3v2.4h2.4" /><path d="M8 5v3.25l2.25 1.5" /></>, c: [8, 8], line: true },
   share: { body: <><circle cx="6" cy="5.5" r="2.5" /><path d="M1.5 14c.4-2.4 2.25-3.9 4.5-3.9s4.1 1.5 4.5 3.9M12.75 4.5v5M10.25 7h5" /></>, c: [8.38, 8.25], line: true },
-  // A page with an arrow going out of it (Export) or coming into it (Import) (Leo 2026-10-28: not the tray arrows).
+  // The same page with an arrow pointing out of it (Export) or back into it (Import), so the two read as a pair (Leo 2026-10-28).
   export: { body: <path d="M3 2h5.5L11 4.5V7M11 12v2H3V2M7 9.5h8M13 7.5l2 2-2 2" />, c: [9, 8], line: true },
-  import: { body: <path d="M6 2h5.5L14 4.5V14H6v-2M1 9.5h8M7 7.5l2 2-2 2" />, c: [7.5, 8], line: true },
+  import: { body: <path d="M3 2h5.5L11 4.5V7M11 12v2H3V2M8 9.5h7M10 7.5l-2 2 2 2" />, c: [9, 8], line: true },
 } satisfies Record<string, Glyph>;
 
 export type IconName = keyof typeof GLYPHS;
