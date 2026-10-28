@@ -1,7 +1,8 @@
 # Keyboard shortcuts
 
-Press **Cmd+/** in a project to see this list in the app.
-On Windows, read **Ctrl** for **Cmd** and **Alt** for **Option**.
+Every shortcut in Togeda, by area. Press **Cmd+/** in a project to see this
+list in the app. On Windows, read **Ctrl** for **Cmd** and **Alt** for
+**Option**.
 
 ## Transport
 

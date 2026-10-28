@@ -1,10 +1,14 @@
 # Session View
 
-Press **Tab** (or choose **Session** at the bottom right) for a grid of clips
-you can start and stop while the song plays, as in Ableton Live. Each column
-is a track, each row a **scene**. Under each column is that track's mixer;
-this is Togeda's mixer (see [Mixing](06-mixing.md)). With more tracks than fit,
-scroll sideways: the scene names in the **Main** column stay on the right.
+Session View is a grid of clips you start and stop while the song plays, as
+in Ableton Live. Use it to jam over the parts of a song, try arrangements, or
+audition ideas without touching the timeline. Press **Tab** (or choose
+**Session** at the bottom right) to open it.
+
+Each column is a track, each row a **scene**. Under each column is that
+track's mixer; this is Togeda's mixer (see [Mixing](08-mixing.md)). With more
+tracks than fit, scroll sideways: the scene names in the **Main** column stay
+on the right.
 
 ![Session View](images/session-view.png)
 
@@ -18,10 +22,11 @@ scroll sideways: the scene names in the **Main** column stay on the right.
 
 ## Launch
 
-- Click a clip's triangle to start it; it starts on the next bar (change this
-  with the **Launch** pop-up at the top). A scene's triangle, in the **Main**
+- Click a clip's triangle to start it. It starts on the next bar; change this
+  with the **Launch** pop-up at the top. A scene's triangle, in the **Main**
   column, starts its whole row.
-- **Stop All Clips** stops them; the small square in an empty slot stops just that track.
+- **Stop All Clips** stops them; the small square in an empty slot stops just
+  that track.
 - A track playing a Session clip stops playing its arrangement clips. **Back
   to Arrangement** puts it back.
 

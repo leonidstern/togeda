@@ -29,7 +29,7 @@ const STATUS: Record<string, string> = {
 const dot = (on: boolean, warn = false) => <span className={cx("size-[7px] rounded-full flex-none", warn ? "bg-yellow" : on ? "bg-green" : "bg-text3")} />;
 
 /** Togeda Bridge's state and what to do about it: the Track View header and Places. */
-// Where to get Togeda Bridge (docs/guide/02-togeda-bridge.md): said on the
+// Where to get Togeda Bridge (docs/guide/03-togeda-bridge.md): said on the
 // page, not only in the guide (I1).
 const BRIDGE_ZIP = `https://togeda-bridge.pages.dev/Togeda-Bridge-${isMac ? "macos" : "windows"}.zip`;
 const linkCls = "text-accent hover:underline whitespace-nowrap";
