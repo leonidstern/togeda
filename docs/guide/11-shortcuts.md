@@ -10,6 +10,30 @@ between the timeline and the mixer, **Cmd+]** and **Cmd+[** to zoom, and the
 keypad as Pro Tools' Transport keypad. Where Pro Tools has no key, or the
 browser keeps it (Cmd+H, Cmd+T, Cmd+Shift+N), Togeda uses **Live**'s.
 
+## Pro Tools or Live keys
+
+Coming from Live? Open the shortcut list (**Cmd+/**) and pick **Live** next to
+**Keys**. Togeda remembers the choice in your account, so it follows you to
+any browser. The tables below are the Pro Tools keys; with Live keys these
+change and everything else stays the same:
+
+| Action | Pro Tools keys | Live keys |
+|---|---|---|
+| Arrangement or Session View | Cmd+= | Tab |
+| Clip View or Track View | Option+Shift+D | Shift+Tab |
+| Go to Next or Previous Hit | Tab / Option+Tab, or Option+→ / Option+← | Option+→ / Option+← |
+| Select to Next or Previous Hit | Shift+Tab / Shift+Option+Tab, or Shift+Option+→ / Shift+Option+← | Shift+Option+→ / Shift+Option+← |
+| Loop Selection / Loop On or Off | Cmd+Shift+L, L or Keypad 4 | Cmd+L, L or Keypad 4 |
+| Crossfade | Cmd+F, F or Cmd+Option+F | Cmd+Option+F, Cmd+F or F |
+| Insert Silence | Cmd+Shift+E or Cmd+I | Cmd+I |
+| Solo Selected Track | Shift+S or S | S or Shift+S |
+| Mute Selected Track | Shift+M, M or 0 | 0, M or Shift+M |
+| Zoom In / Out | Cmd+] / Cmd+[, or = / - | Cmd+= / Cmd+-, or = / - |
+| Zoom to Selection | Control+Cmd+] or Z | Z |
+| Zoom Toggle (Mac) | Control+E | none |
+| Fit Song in Window | Control+Cmd+[ or W | W |
+| Export… | Cmd+Option+B | Cmd+Shift+E (Live's Cmd+Shift+R reloads the page in a browser) |
+
 ## Transport
 
 | Action | Keys |
@@ -68,7 +92,7 @@ browser keeps it (Cmd+H, Cmd+T, Cmd+Shift+N), Togeda uses **Live**'s.
 
 | Action | Keys |
 |---|---|
-| Arrangement or Session View (the mixer) | Cmd+= |
+| Arrangement or Session View (the mixer) | Cmd+= (Live keys: Tab) |
 | Clip View or Track View | Option+Shift+D |
 | Show or Hide Detail View | Option+D |
 | MIDI Map Mode | Option+M |

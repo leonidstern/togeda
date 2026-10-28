@@ -42,6 +42,7 @@ import { createPluginPanel } from "./bridge/panel";
 import { catalog } from "./bridge/catalog";
 import { App } from "./ui/App";
 import { ALT, isMac, keyLabel, matches, RIGHT_CLICK, type Command } from "./keys";
+import { accountKeySet, type KeySet, localKeySet, saveKeySet } from "./keySet";
 import type { Ctx, LocalState, MenuEntry, Presence } from "./ui/ctx";
 import { fmtBars, meterPct } from "./values";
 import { info } from "./info";
@@ -226,6 +227,7 @@ const canEdit = () => sync.canEdit();
 const projectName = () => collab?.info?.name ?? "Project";
 const rec = { on: false, saving: false, track: "", from: null as string | null, tick0: 0 };
 const commands: Command[] = []; // filled under "Commands" below; the panels read it
+let keySet: KeySet = localKeySet(); // Pro Tools or Live keys (LIVE_KEYS below); the panels read it from the first paint
 
 // Browser panel state (see "Browser panel" below).
 const preview = new Preview(() => ui.bump());
@@ -275,6 +277,7 @@ const ctx: Ctx = {
   autoNode,
   importReport: () => importReport,
   commands,
+  keySet: () => keySet,
   picture: { track: pic, edit: picEdit },
   session: sessionActions({
     model, data: sessionData, sync, media, st, canEdit, toast,
@@ -397,6 +400,7 @@ const ctx: Ctx = {
     closeMenu() { st.menu = null; ui.bump(); },
     openMenu: (x, y, items, keyboard) => openMenu(x, y, items, keyboard),
     setShortcuts(open) { st.shortcuts = open; ui.bump(); },
+    setKeySet(set) { setKeySet(set); saveKeySet(set); },
     endEdit(value) {
       const e = st.inlineEdit;
       st.inlineEdit = null;
@@ -2273,6 +2277,39 @@ commands.push(
   { id: "info-help", label: "Show or Hide Info Bar Help", group: "View", keys: ["?"], run: info.toggleHelp, viewer: true },
   { id: "shortcuts", label: "Keyboard Shortcuts", group: "View", keys: ["Mod+/"], run: () => ctx.act.setShortcuts(!st.shortcuts), viewer: true },
 );
+
+// The Live key set (Leo 2026-10-28, chosen in the shortcut sheet): Live's
+// keys where they differ from Pro Tools'; every other command keeps its keys.
+// Live's Export (Cmd+Shift+R) is the browser's reload, so Live users keep
+// the key Togeda had before. Checked for clashes by scripts/keys-test.mjs.
+const LIVE_KEYS: Record<string, string[]> = {
+  "view": ["Tab"],
+  "detail": ["Shift+Tab"],
+  "hit-next": ["Alt+ArrowRight"],
+  "hit-prev": ["Alt+ArrowLeft"],
+  "hit-extend": ["Shift+Alt+ArrowRight"],
+  "hit-extend-back": ["Shift+Alt+ArrowLeft"],
+  "loop": ["Mod+L", "L", "Num4"],
+  "crossfade": ["Mod+Alt+F", "Mod+F", "F"],
+  "insert-time": ["Mod+I"],
+  "solo": ["S", "Shift+S"],
+  "mute": ["0", "M", "Shift+M"],
+  "zoom-in": ["Mod+=", "="],
+  "zoom-out": ["Mod+-", "-"],
+  "zoom-sel": ["Z"],
+  "zoom-toggle": [],
+  "fit": ["W"],
+  "export": ["Mod+Shift+E"],
+};
+const PT_KEYS = new Map(commands.map((c) => [c.id, c.keys]));
+/** Points every command at the set's keys: the keyboard, sheet and menus all read c.keys. */
+function setKeySet(set: KeySet, bump = true) {
+  keySet = set;
+  for (const c of commands) c.keys = (set === "live" && LIVE_KEYS[c.id]) || PT_KEYS.get(c.id) || [];
+  if (bump) ui.bump();
+}
+setKeySet(keySet, false); // before the first paint, which ui.bump() can't start yet
+void accountKeySet().then((set) => { if (set && set !== keySet) { setKeySet(set); saveKeySet(set); } }).catch(() => {});
 
 // ---------- Keyboard ----------
 

@@ -64,3 +64,9 @@ export function keyLabel(combo: string): string {
   // Windows order: Ctrl, Alt, Shift, then the key.
   return [parts.includes("Mod") && "Ctrl", parts.includes("Alt") && "Alt", parts.includes("Shift") && "Shift", name].filter(Boolean).join("+");
 }
+
+/** A command's first key as the menus write it, in the key set in use ("" when it has none). */
+export const keyOf = (commands: Command[], id: string) => {
+  const k = commands.find((c) => c.id === id)?.keys[0];
+  return k ? keyLabel(k) : "";
+};

@@ -1,7 +1,8 @@
 // Keyboard shortcuts (src/arrange/keys.ts and the command list in main.tsx):
 // no two commands share a key on the Mac or on Windows, the Mac's Control key
 // is its own key (Pro Tools' Control+E doesn't split), keypad keys are not
-// the main row's, and the labels read as each platform writes them.
+// the main row's, and the labels read as each platform writes them. Both key
+// sets, Pro Tools and Live, are checked.
 // Usage: node web/scripts/keys-test.mjs
 
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -48,34 +49,48 @@ const block = main.slice(main.indexOf("commands.push("), main.indexOf("// ------
 const strings = (s) => [...s.matchAll(/"([^"]*)"/g)].map((m) => m[1]);
 /** The keys of one command line for a platform: keys: [..], keys: isMac ? [..] : [..], [isMac ? "a" : "b", ..]. */
 function keysOf(line, isMac) {
-  const m = line.match(/keys: (isMac \? (\[[^\]]*\]) : (\[[^\]]*\])|\[((?:[^\]"]|"[^"]*")*)\])/);
+  const list = String.raw`\[(?:[^\]"]|"[^"]*")*\]`; // a "]" inside quotes (Cmd+]) doesn't end it
+  const m = line.match(new RegExp(String.raw`keys: (isMac \? (${list}) : (${list})|\[((?:[^\]"]|"[^"]*")*)\])`));
   if (!m) return null;
   if (m[2]) return strings(isMac ? m[2] : m[3]);
   const body = m[4].replace(/isMac \? "([^"]*)" : "([^"]*)"/g, (_, a, b) => `"${isMac ? a : b}"`);
   return strings(body);
 }
+// The Live key set: LIVE_KEYS in main.tsx, "id": [..] per line, over the Pro Tools keys.
+const liveBlock = main.slice(main.indexOf("const LIVE_KEYS"), main.indexOf("const PT_KEYS"));
+const live = new Map([...liveBlock.matchAll(/^\s*"([\w-]+)": (\[(?:[^\]"]|"[^"]*")*\]),$/gm)].map((m) => [m[1], strings(m[2])]));
+ok("the Live set moves the view to Tab and has a dozen-odd changes", live.get("view")?.[0] === "Tab" && live.size > 10, String(live.size));
+const norm = (k) => k.split("+").length > 1 ? [...k.split("+").slice(0, -1).sort(), k.split("+").pop()].join("+") : k;
 for (const isMac of [true, false]) {
-  const owner = new Map();
-  let n = 0;
+  const os = isMac ? "Mac" : "Windows";
+  const pt = new Map();
   for (const line of block.split("\n")) {
     const id = line.match(/id: "([^"]+)"/)?.[1];
     if (!id) continue;
     if (/^\s*\.\.\.\(isMac \?/.test(line) && !isMac) continue; // Mac-only commands
     const keys = keysOf(line, isMac);
-    if (!keys) continue;
-    for (const k of keys) {
-      n++;
-      const norm = k.split("+").length > 1 ? [...k.split("+").slice(0, -1).sort(), k.split("+").pop()].join("+") : k;
-      if (owner.has(norm)) ok(`${isMac ? "Mac" : "Windows"}: ${k} belongs to one command`, false, `${owner.get(norm)} and ${id}`);
-      owner.set(norm, id);
-    }
+    if (keys) pt.set(id, keys);
+    else if (line.includes("keys:")) ok(`${os}: the keys of ${id} can be read`, false, line.trim());
   }
-  ok(`${isMac ? "Mac" : "Windows"}: ${n} keys, no clashes`, n > 60);
-  // Keys a web page never gets, or that Windows itself takes.
-  const reserved = isMac ? ["Mod+N", "Mod+T", "Mod+W", "Mod+Q", "Mod+H", "Mod+M", "Mod+Space", "Mod+Tab", "Mod+Shift+N", "Mod+Shift+T"]
-    : ["Mod+N", "Mod+T", "Mod+W", "Mod+Tab", "Alt+Tab", "Mod+Shift+N", "Mod+Shift+T", "Alt+F4", "Shift+Alt+Tab", "Alt+Shift+Tab"];
-  const taken = reserved.filter((k) => owner.has([...k.split("+").slice(0, -1).sort(), k.split("+").pop()].join("+")));
-  ok(`${isMac ? "Mac" : "Windows"}: no key the browser or the system keeps`, !taken.length, taken.join(", "));
+  for (const id of live.keys()) if (!pt.has(id) && id !== "zoom-toggle") ok(`Live set: ${id} is a command`, false);
+  const sets = [["Pro Tools", pt], ["Live", new Map([...pt].map(([id, k]) => [id, live.get(id) ?? k]))]];
+  for (const [set, keysById] of sets) {
+    const owner = new Map();
+    let n = 0;
+    for (const [id, keys] of keysById) {
+      for (const k of keys) {
+        n++;
+        if (owner.has(norm(k))) ok(`${os} ${set}: ${k} belongs to one command`, false, `${owner.get(norm(k))} and ${id}`);
+        owner.set(norm(k), id);
+      }
+    }
+    ok(`${os} ${set}: ${n} keys, no clashes`, n > 60);
+    // Keys a web page never gets, or that Windows itself takes.
+    const reserved = isMac ? ["Mod+N", "Mod+T", "Mod+W", "Mod+Q", "Mod+H", "Mod+M", "Mod+Space", "Mod+Tab", "Mod+Shift+N", "Mod+Shift+T"]
+      : ["Mod+N", "Mod+T", "Mod+W", "Mod+Tab", "Alt+Tab", "Mod+Shift+N", "Mod+Shift+T", "Alt+F4", "Shift+Alt+Tab", "Alt+Shift+Tab"];
+    const taken = reserved.filter((k) => owner.has(norm(k)));
+    ok(`${os} ${set}: no key the browser or the system keeps`, !taken.length, taken.join(", "));
+  }
 }
 
 if (failed) { console.log(`${failed} failed`); process.exit(1); }

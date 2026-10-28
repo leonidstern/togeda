@@ -2,9 +2,9 @@
 // mouse gestures, from the same list the keyboard and menus use.
 
 import { Fragment, useEffect, useRef, useState } from "react";
-import { Keyboard } from "react-aria-components";
+import { Button, Keyboard } from "react-aria-components";
 import { useSignal } from "../../ui/store";
-import { cx, Push, Sheet, sheetH3 } from "../../ui/kit";
+import { cx, Push, Seg, segItem, segOn, Sheet, sheetH3 } from "../../ui/kit";
 import { isMac, keyLabel } from "../keys";
 import { useApp } from "./ctx";
 
@@ -29,9 +29,13 @@ const GESTURES: [string, string][] = [
   ["More actions", isMac ? "Right-click or Control-click" : "Right-click"],
 ];
 const OTHER: [string, string][] = [["Add Comment", "C"], ["Version History", `${alt}H`]];
+const SETS = [
+  { id: "pt", name: "Pro Tools", note: `Tab goes to the next hit, ${mod}= switches Arrangement and Session.` },
+  { id: "live", name: "Live", note: `Tab switches Arrangement and Session, ${shift}Tab Clip and Track View.` },
+] as const;
 
 export function Shortcuts() {
-  const { ui, st, act, commands } = useApp();
+  const { ui, st, act, commands, keySet } = useApp();
   useSignal(ui);
   const groups = ["Transport", "Edit", "Tracks", "View"] as const;
   // Several keys wrap between combos ("⌘F or F or ⌥⌘F"), never inside one.
@@ -52,6 +56,17 @@ export function Shortcuts() {
   return (
     <Sheet isOpen={st.shortcuts} onOpenChange={act.setShortcuts} id="shortcuts" label="Keyboard Shortcuts" className="w-[min(1080px,calc(100vw-32px))] !overflow-hidden flex flex-col pt-[18px] pb-4">
       <h2 className="m-0 mb-3 px-5 text-[15px] font-medium text-center">Keyboard Shortcuts</h2>
+      {/* The key set follows the account to any browser (../keySet.ts). */}
+      <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 mb-3 px-5 text-[12px]">
+        <span className="text-text2">Keys</span>
+        <Seg role="group" aria-label="Key set">
+          {SETS.map((k) => (
+            <Button key={k.id} data-keys={k.id} aria-pressed={keySet() === k.id} className={cx(segItem, keySet() === k.id && segOn)}
+              onPress={() => act.setKeySet(k.id)}>{k.name}</Button>
+          ))}
+        </Seg>
+        <span className="text-text2">{SETS.find((k) => k.id === keySet())!.note}</span>
+      </div>
       <div ref={list} onScroll={check} className="min-h-0 overflow-auto px-5 grid grid-cols-[repeat(auto-fit,minmax(320px,1fr))] gap-x-8 gap-y-4 text-[12px]">
         {groups.map((g) => (
           <section key={g}>

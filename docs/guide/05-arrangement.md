@@ -97,6 +97,8 @@ with the song. Comments stay where they were.
 **Tab** moves the playhead to the next hit in the selected track's audio
 (a drum hit, the start of a note or word) or the next clip edge, and
 **Option+Tab** to the one before, as Tab to Transients does in Pro Tools.
+(With [Live keys](11-shortcuts.md#pro-tools-or-live-keys), Tab switches views
+and the Option+arrow keys below go to the hits.)
 **Option+→** and **Option+←** do the same (on Windows, **Alt+←** is the one
 before). Add **Shift** to select from the playhead up to the hit, or to
 extend a range to it. With a range, it looks at the range's tracks. To split right on a hit,

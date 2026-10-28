@@ -15,6 +15,7 @@ import type { Collab } from "../collab";
 import type { ExportContext } from "../export";
 import type { ImportReport } from "../dawproject/apply";
 import type { Command } from "../keys";
+import type { KeySet } from "../keySet";
 import type { Engine } from "../engine";
 import type { LatencyMode } from "../latency";
 import type { LibraryFile, Preview } from "../browser";
@@ -131,6 +132,8 @@ export type Ctx = {
   /** The last DAWproject import's report while its sheet is open. */
   importReport: () => ImportReport | null;
   commands: Command[];
+  /** The key set the commands follow: Pro Tools (default) or Live. */
+  keySet: () => KeySet;
   /** The picture track: this browser's file and window (../video.ts) and the timeline side (../pictureEdit.ts). */
   picture: { track: PictureTrack; edit: PictureEdit };
   /** Session View (clip launcher): data and what its grid does. */
@@ -257,6 +260,8 @@ export type Ctx = {
     /** Our right-click menu at x, y; keyboard: opened with Shift+F10 or the Menu key (its first item is lit). */
     openMenu(x: number, y: number, items: MenuEntry[], keyboard?: boolean): void;
     setShortcuts(open: boolean): void;
+    /** Switches the keys to Pro Tools' or Live's and saves the choice to the account. */
+    setKeySet(set: KeySet): void;
     endEdit(value: string | null): void;
     invalidate(): void;
   };

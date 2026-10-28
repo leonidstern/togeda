@@ -17,7 +17,7 @@ import { MIXER_MIN } from "../sessionActions";
 import { dbToPos, fmtPan, posToDb } from "../values";
 import { dragEnded, dragStarted } from "../drags";
 import { RECORDING } from "../features";
-import { ALT, keyLabel } from "../keys";
+import { ALT, keyOf } from "../keys";
 import { PEOPLE } from "../../palette";
 import { useFaderDrag, useFaderWheel } from "./Controls";
 import { useWheel } from "./wheel";
@@ -41,14 +41,15 @@ export type Col = { id: string; kind: "audio" | "return"; name: string; color: s
 
 // ---------- Toolbar and info bar ----------
 
-/** Arrangement | Session, in the info bar (Cmd+= switches too). */
+/** Arrangement | Session, in the info bar (Cmd+= or, in the Live key set, Tab switches too). */
 export function ViewSwitch() {
-  const { st, act } = useApp();
+  const { st, act, commands } = useApp();
+  const key = keyOf(commands, "view");
   return (
     <Seg role="group" aria-label="View" className="flex-none !h-5 !p-px !rounded-[3px]">
       {(["arrange", "session"] as const).map((v) => (
         <Button key={v} id={`view-${v}`} aria-pressed={st.view === v} className={cx(segItem, "!h-[18px] px-2 text-[11px] rounded-[2px]", st.view === v ? segOn : "text-text2")}
-          data-info={v === "arrange" ? `Arrangement: the song on a timeline (${keyLabel("Mod+=")} switches).` : `Session: clips to launch in any order and the mixer (${keyLabel("Mod+=")} switches).`}
+          data-info={v === "arrange" ? `Arrangement: the song on a timeline (${key} switches).` : `Session: clips to launch in any order and the mixer (${key} switches).`}
           onPress={() => act.setView(v)}><span className="lbl">{v === "arrange" ? "Arrangement" : "Session"}</span></Button>
       ))}
     </Seg>

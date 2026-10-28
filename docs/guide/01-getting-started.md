@@ -40,10 +40,11 @@ Me** and **Trash**.
 - **Browser** (left): Projects, Project Audio, Recordings, My Library,
   Plug-ins and Places. Drag anything from here onto a track.
 - **Arrangement** (middle): tracks and clips on a timeline. Press **Cmd+=** for
-  [Session View](06-session-view.md) and the mixer.
+  [Session View](06-session-view.md) and the mixer (**Tab** if you pick
+  [Live keys](11-shortcuts.md#pro-tools-or-live-keys)).
 - **Detail View** (bottom): **Clip View** for the selected clip (with
   **Clip FX** to render a plug-in onto it, **Option+R**), **Track View**
-  for the selected track's plug-ins. **Option+Shift+D** switches between Clip and Track View,
+  for the selected track's plug-ins. **Option+Shift+D** (Live keys: **Shift+Tab**) switches between Clip and Track View,
   **Option+D** or its **Hide** button hides it. Drag the bar on its top edge
   to resize it.
 - **Info bar** (bottom edge): what the thing under the pointer does, and

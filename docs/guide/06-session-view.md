@@ -3,7 +3,8 @@
 Session View is a grid of clips you start and stop while the song plays, as
 in Ableton Live. Use it to jam over the parts of a song, try arrangements, or
 audition ideas without touching the timeline. Press **Cmd+=** (or choose
-**Session** at the bottom right) to open it, as Pro Tools' Mix window.
+**Session** at the bottom right) to open it, as Pro Tools' Mix window. With
+[Live keys](11-shortcuts.md#pro-tools-or-live-keys) it's **Tab**, as in Live.
 
 Each column is a track, each row a **scene**. Under each column is that
 track's mixer; this is Togeda's mixer (see [Mixing](08-mixing.md)). With more
@@ -37,4 +38,4 @@ shared like everything else.
 Scenes and their clips travel with **DAWproject** files: an import adds the
 other DAW's clip launcher scenes after yours, and an export writes yours.
 
-**Cmd+=** goes back to the arrangement.
+**Cmd+=** (Live keys: **Tab**) goes back to the arrangement.

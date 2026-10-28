@@ -7,7 +7,7 @@ plug-in bypass, LUFS and true peak.
 
 ## Mixer
 
-The mixer is in **Session View** (press **Cmd+=**, the Mix window key in Pro Tools), under the clip columns, as in
+The mixer is in **Session View** (press **Cmd+=**, the Mix window key in Pro Tools, or **Tab** with Live keys), under the clip columns, as in
 Ableton Live. Each strip has the Out pop-up, a knob for each send, the peak
 level, volume, pan, fader and meter, the track number (turns the track on and
 off) and **S** for solo. Drag the line above the mixer to resize it; when it
