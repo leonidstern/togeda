@@ -20,6 +20,7 @@ import { signal } from "../ui/store";
 import { mountCollab, type Collab } from "./collab";
 import { SIZE } from "../ui/sizes";
 import { ArrangeCanvas, RULER_H, type DrawClip, type Hit, type Row, type Scene, type View } from "./canvas";
+import { Overview, type OverviewData } from "./overview";
 import { Engine, dbToGain, type LocalPlayState } from "./engine";
 import { render as renderExport, sweepExportFiles, type ExportContext, type ExportOptions, type ExportPicture } from "./export";
 import { loadFxState, storeFxState } from "./fxstates";
@@ -36,6 +37,8 @@ import { createAutoEdit } from "./autoEdit";
 import { bpmFromAcidFile, guessTempo, LOOP_SECONDS } from "./tempo";
 import { MAX_MARKERS, WarpMap } from "./warpmap";
 import { fadesOf } from "./ui/ClipEditor";
+import { INSERT_LINE } from "./ui/Inserts";
+import { units } from "./ui/TrackView";
 import { BridgeClient } from "./bridge/client";
 import { commitProblem, commitTrack } from "./commit";
 import { consolidate, reverseClips } from "./clipTools";
@@ -229,6 +232,8 @@ let size = { w: 800, h: 400 };
 let rows: Row[] = [];
 let scene: Scene;
 let fileGhost: { row: number; s: number; e: number } | null = null;
+/** Live's insert marker: where a click on the tracks landed, as a thin line on that row (Leo 2026-10-28). */
+let mark: { tick: number; row: string } | null = null;
 let drag: null | {
   kind: "clips"; mode: "move" | "left" | "right"; x0: number; y0: number; row0: number; tick0: number; copy: boolean;
   orig: Map<string, Span>; preview: Map<string, Span>; moved: boolean; primary: string;
@@ -428,6 +433,7 @@ const ctx: Ctx = {
         info.name = n;
         document.title = `${n} · Togeda`;
         bridge.sync(model, project, n);
+        window.dispatchEvent(new Event("togeda:projects")); // the Projects list in the browser shows the new name
         ui.bump();
       } catch {
         toast("Couldn't rename the project. Check your connection and try again.");
@@ -509,6 +515,51 @@ const canvasEl = $<HTMLCanvasElement>("#canvas");
 const timeline = $("#timeline");
 let canvas!: ArrangeCanvas; // set once CanvasKit has loaded (end of this file)
 
+// ---------- Song overview (./overview.ts) ----------
+
+const OVERVIEW_KEY = "daw.overview";
+let overviewOn = (() => { try { return localStorage.getItem(OVERVIEW_KEY) !== "0"; } catch { return true; } })();
+const overview = new Overview($<HTMLCanvasElement>("#overview"), { setView: setViewRange, fit: fitSong });
+$("#overview-row").hidden = !overviewOn || !!REVIEW;
+function toggleOverview() {
+  overviewOn = !overviewOn;
+  try { localStorage.setItem(OVERVIEW_KEY, overviewOn ? "1" : "0"); } catch { /* private window */ }
+  $("#overview-row").hidden = !overviewOn || !!REVIEW;
+  invalidate(false);
+}
+/** Shows ticks s to e across the timeline (the overview's box). */
+function setViewRange(s: number, e: number) {
+  st.pxPerTick = clampZoom(size.w / Math.max(PPQ / 4, e - s));
+  st.scrollTick = Math.max(0, s);
+  if (engine.playing()) followPaused = true; // as a scroll: Follow waits until the playhead is back in view
+  invalidate(false);
+}
+function overviewData(ph: number): OverviewData {
+  const bar = model.ticksPerBar();
+  const view: [number, number] = [st.scrollTick, st.scrollTick + size.w / st.pxPerTick];
+  const songEnd = Math.max(model.songEndTick(), 16 * bar);
+  const others_ = others().flatMap(([, p]) => p.view && p.area === "arr" ? [{ name: p.user, color: PEOPLE[p.colorIdx % PEOPLE.length], view: p.view }] : []);
+  // The song and a little after it, and whatever anyone is looking at past it.
+  const total = Math.max(songEnd + 4 * bar, view[1], ...others_.map((o) => o.view[1]));
+  const byRow = new Map<number, [number, number][]>();
+  for (const c of scene.clips) if (!c.dim) (byRow.get(c.row) ?? byRow.set(c.row, []).get(c.row)!).push([c.s, c.e]);
+  const tracks = scene.rows.flatMap((r, i) => r.kind === "track" ? [{ color: r.color, clips: byRow.get(i) ?? [] }] : []);
+  return {
+    total, tracks, view, playhead: ph, others: others_,
+    sections: model.sections().map((x) => [x.start, Number.isFinite(x.end) ? x.end : songEnd] as [number, number]),
+    loop: st.loop.e > st.loop.s ? st.loop : null,
+    pins: (collab?.threads() ?? []).filter((t) => !t.resolved && t.anchor.k !== "song").map((t) => collab!.tickOf(t.anchor)),
+  };
+}
+// What I'm looking at, for collaborators' overviews: sent when it settles.
+let viewSent = "", viewTimer = 0;
+function sendView() {
+  const v: [number, number] = [Math.round(st.scrollTick), Math.round(st.scrollTick + size.w / st.pxPerTick)];
+  const k = v.join(",");
+  if (k === viewSent || viewTimer) return;
+  viewTimer = window.setTimeout(() => { viewTimer = 0; viewSent = k; sync.setPresence({ view: [Math.round(st.scrollTick), Math.round(st.scrollTick + size.w / st.pxPerTick)] }); }, 200);
+}
+
 // ---------- Time and values ----------
 
 function snapTicks(): number {
@@ -564,7 +615,7 @@ function buildScene(): Scene {
   const rowOf = new Map<string, number>();
   for (const t of tracks) {
     rowOf.set(t.id, rows.length);
-    const h = st.heights.get(t.id) ?? (REVIEW ? REVIEW_TRACK_H : TRACK_H);
+    const h = st.heights.get(t.id) ?? autoHeight(t.id);
     rows.push({ key: t.id, kind: "track", trackId: t.id, y, h, color: trackColor(t) });
     y += h;
     if (t.lanes.length && !st.folded.has(t.id)) {
@@ -577,7 +628,7 @@ function buildScene(): Scene {
     y = autoEdit.addRows(rows, y, t.id, trackColor(t));
   }
   if (!REVIEW) { // a review has no Main to show: the mix is the whole song
-    const mh = st.heights.get("master") ?? MASTER_H; // Main's header can be made taller for its inserts too
+    const mh = st.heights.get("master") ?? autoHeight("master"); // Main's header can be made taller for its inserts too
     rows.push({ key: "master", kind: "master", trackId: "master", y, h: mh, color: "#e5e5e7" });
     autoEdit.addRows(rows, y + mh, "master", "#e5e5e7");
   }
@@ -585,7 +636,8 @@ function buildScene(): Scene {
   const trackById = new Map(tracks.map((t) => [t.id, t]));
   const out: DrawClip[] = [];
   const preview = drag?.kind === "clips" ? drag.preview : null;
-  const ring = (key: string) => (mine.has(key) ? myColor() : theirs.has(key) ? PEOPLE[theirs.get(key)!.colorIdx % 12] : null);
+  // Mine show as Live's light blue (DrawClip.sel), not a border; others' selections keep a ring in their color.
+  const ring = (key: string) => (mine.has(key) ? null : theirs.has(key) ? PEOPLE[theirs.get(key)!.colorIdx % 12] : null);
   const tag = (key: string) => {
     const p = theirs.get(key);
     return p && !mine.has(key) ? { text: p.user, color: PEOPLE[p.colorIdx % 12] } : null;
@@ -612,7 +664,7 @@ function buildScene(): Scene {
         key, clipId: p.clip.id, row: rowOf.get(t.id)!, s: p.s, e: p.e,
         name: `${p.section.key === "all" ? "" : `${p.section.name} · `}${lane.name}${lane.by ? ` · ${lane.by}` : ""}`,
         color: clipLook(p.clip, t), muted: t.mute || launcher.overridden(t.id) || !!p.clip.mute, pending: missing(p.clip.blob),
-        wave: wave(p.clip, p.s), ring: ring(key), tag: null, editable: false,
+        wave: wave(p.clip, p.s), ring: ring(key), sel: mine.has(key), tag: null, editable: false,
       });
     }
   }
@@ -634,7 +686,7 @@ function buildScene(): Scene {
       // A processed clip says which version plays, in full (ui/ProcessView.tsx).
       key: c.id, clipId: c.id, row, s, e, name: `${c.mute ? "Muted · " : ""}${c.pv?.on ? `${c.name} (${versionLabel(c.pv)})` : c.name}`,
       color: clipLook(c, trackById.get(span.t) ?? t), muted: t.mute || launcher.overridden(t.id) || !!c.mute,
-      pending: missing(c.blob), loading: loadingOf(c.blob), wave: wave(c, s), ring: ring(c.id), tag: tag(c.id),
+      pending: missing(c.blob), loading: loadingOf(c.blob), wave: wave(c, s), ring: ring(c.id), sel: mine.has(c.id), tag: tag(c.id),
       dim: !!c.lane, highlights: c.lane ? usedBy.get(c.id) ?? [] : undefined, editable: true, top: !!preview?.has(c.id), loop: !c.lane && canEdit() && !!c.blob,
       fade: fades && !c.lane ? { fin: model.srcToTicks(c, fades[0]), fout: model.srcToTicks(c, fades[1], span.o + span.n - fades[1]), inShape: fades[2], outShape: fades[3],
         handles: canEdit() && (hoverClip === c.id || mine.has(c.id) || fadeDraft?.clip === c.id), xin: xin.has(c.id), xout: xout.has(c.id) } : undefined,
@@ -801,6 +853,9 @@ function frame() {
     if (performance.now() - lastPresencePlay > 200) { lastPresencePlay = performance.now(); sync.setPresence({ play: Math.round(ph) }); }
   }
   if (st.view !== "session") canvas.draw(scene, view()); // hidden behind the Session View (test rerun P1)
+  placeMark();
+  if (st.view !== "session" && overviewOn && !REVIEW) overview.draw(overviewData(ph));
+  if (!REVIEW) sendView();
   collab?.frame(view());
   $("#position").textContent = fmtPos(ph);
   syncPicture(playing, ph);
@@ -809,6 +864,20 @@ function frame() {
   $("#header-rows").style.transform = `translateY(${-st.scrollY}px)`;
   if (playing || drag) invalidate(false);
   else if (metersActive && !meterLoop) { meterLoop = true; requestAnimationFrame(meterFrame); }
+}
+
+/** The insert line is a DOM line over the canvas, so its soft pulse costs no canvas redraws. */
+function placeMark() {
+  const el = $("#insert-mark");
+  const r = mark && st.view !== "session" ? rows.find((x) => x.key === mark!.row) : null;
+  const x = r ? Math.round((mark!.tick - st.scrollTick) * st.pxPerTick) : -1;
+  const top = r ? Math.max(RULER_H, RULER_H + r.y - st.scrollY) : 0, bottom = r ? Math.min(size.h, RULER_H + r.y + r.h - 1 - st.scrollY) : 0;
+  const show = !!r && x >= 0 && x < size.w && bottom > top;
+  el.hidden = !show;
+  // On a lit clip (light blue) the line is dark, as the grid lines there are.
+  const ri = r ? rows.indexOf(r) : -1;
+  el.classList.toggle("lit", show && scene.clips.some((c) => c.row === ri && c.sel && mark!.tick >= c.s && mark!.tick < c.e));
+  if (show) { el.style.transform = `translate(${x}px, ${top}px)`; el.style.height = `${bottom - top}px`; }
 }
 
 /** The picture follows what is heard: the engine's position less the output latency. */
@@ -1074,10 +1143,25 @@ const TRACK_MIN_H = 36, TRACK_MAX_H = 200;
 /** How long a press on the play strip is held before dragging draws a new loop (Leo 2026-10-28: no loops from misclicks). */
 let loopHold = 300;
 const HEIGHTS_KEY = `daw.heights.${project}`;
+/**
+ * A track's height until someone sets one: tall enough for all its inserts and the + under them
+ * (Leo 2026-10-28, instead of "N more in Track View"), never below the default. Main's too.
+ */
+function autoHeight(id: string): number {
+  const base = id === "master" ? MASTER_H : id === "picture" ? PICTURE_H : REVIEW ? REVIEW_TRACK_H : TRACK_H;
+  const t = id === "picture" || REVIEW ? null : id === "master" ? model.masterTrack() : model.track(id);
+  if (!t) return base;
+  const route = id === "master" ? undefined : model.routes().get(id);
+  const tail = (route?.to ? 1 : 0) + (route?.problem === "loop" ? 1 : 0) + (RECORDING && t.input && t.input !== t.id ? 1 : 0);
+  const lines = units(t).length + (canEdit() ? 1 : 0) + tail;
+  // insertLines (ui/Inserts.tsx) backwards: the name line, then a line each; Main has its loudness line too.
+  return Math.max(base, (id === "master" ? 35 : 22) + INSERT_LINE * lines);
+}
 function setTrackHeight(id: string | null, h: number, commit: boolean) {
   const v = Math.round(Math.max(TRACK_MIN_H, Math.min(TRACK_MAX_H, h)));
   for (const t of id ? [id] : model.tracks().map((x) => x.id)) {
-    if (v === (t === "master" ? MASTER_H : t === "picture" ? PICTURE_H : TRACK_H)) st.heights.delete(t); else st.heights.set(t, v);
+    // Back at the default (a double-click on the edge) or the inserts' own height: sized by its inserts again.
+    if (v === (t === "master" ? MASTER_H : t === "picture" ? PICTURE_H : TRACK_H) || v === autoHeight(t)) st.heights.delete(t); else st.heights.set(t, v);
   }
   invalidate();
   if (commit) saveHeights();
@@ -1101,7 +1185,7 @@ function showDetail(on: boolean) {
 }
 function saveHeights() { try { localStorage.setItem(HEIGHTS_KEY, JSON.stringify([...st.heights])); } catch { /* private window */ } }
 function zoomTracks(f: number) {
-  for (const t of model.tracks()) setTrackHeight(t.id, (st.heights.get(t.id) ?? TRACK_H) * f, false);
+  for (const t of model.tracks()) setTrackHeight(t.id, (st.heights.get(t.id) ?? autoHeight(t.id)) * f, false);
   saveHeights();
 }
 try { for (const [k, v] of JSON.parse(localStorage.getItem(HEIGHTS_KEY) ?? "[]")) st.heights.set(k, v); } catch { /* private window */ }
@@ -1234,6 +1318,8 @@ function setTempo(v: number) {
 function undoRedo(what: "Undo" | "Redo") {
   const before = editSnapshot();
   const locked = model.videoLocked(), picture = pictureState();
+  // With nothing left, say so: the last step's message must not stay up as if it ran again (Mac test 2026-10-28).
+  if (!(what === "Undo" ? sync.undo.canUndo() : sync.undo.canRedo())) { toast(`Nothing to ${what.toLowerCase()}`); return; }
   if (what === "Undo") sync.undo.undo(); else sync.undo.redo();
   // Lock holds the picture for everyone: a step that would move or change it is put back.
   if (locked && model.videoLocked() && pictureState() !== picture) {
@@ -1389,6 +1475,7 @@ canvasEl.addEventListener("pointerdown", (ev) => {
   }
   st.fx = false; // as in Live: a clip shows the Clip View
   st.range = null;
+  mark = null;
   sync.setPresence({ sel: st.selection });
   invalidate();
   if (h.part === "select") {
@@ -1633,6 +1720,7 @@ function rangeDrag(d: Extract<NonNullable<typeof drag>, { kind: "range" }>, x: n
   const tracks = tracksBetween(d.row0 < 0 ? ri : d.row0, ri);
   const s = Math.max(0, snap(Math.min(d.tick0, tick), d.free)), e = snap(Math.max(d.tick0, tick), d.free);
   st.range = e > s && tracks.length ? { s, e, tracks } : null;
+  mark = null;
   st.selection = st.range ? rangeClips(st.range).map((c) => c.id) : [];
   if (st.selection.length) st.fxSel = [];
   sync.setPresence({ sel: st.selection });
@@ -1675,7 +1763,9 @@ canvasEl.addEventListener("pointerup", () => {
   }
   if (d.kind === "range") {
     // A click on the tracks leaves the playhead where it is (Leo 2026-10-28): only the bar numbers, the
-    // play strip and the picture's filmstrip move it.
+    // play strip and the picture's filmstrip move it. It leaves Live's insert line there instead.
+    const r = rows[d.row0];
+    if (!d.moved && r && (r.kind === "track" || r.kind === "lane")) { mark = { tick: Math.max(0, snap(d.tick0, d.free)), row: r.key }; invalidate(false); }
     return;
   }
   if (d.kind === "zoom") {
@@ -1998,6 +2088,7 @@ const SECTION_NAMES = ["Intro", "Verse", "Chorus", "Bridge", "Outro"];
 const clipIds = () => st.selection.filter((s) => !s.includes("@"));
 const selectedClips = () => { const ids = new Set(clipIds()); return model.clips().filter((c) => ids.has(c.id)); };
 function select(keys: string[], range: LocalState["range"] = null) {
+  mark = null;
   st.selection = keys;
   st.range = range;
   if (keys.length) st.fxSel = []; // one selection at a time: Delete acts on what was picked last
@@ -2591,6 +2682,7 @@ commands.push(
   { id: "taller", label: "Taller Tracks", group: "View", keys: ["Alt+="], run: () => zoomTracks(1.25), viewer: true },
   { id: "shorter", label: "Shorter Tracks", group: "View", keys: ["Alt+-"], run: () => zoomTracks(0.8), viewer: true },
   { id: "detail-view", label: "Show or Hide Detail View", group: "View", keys: ["Alt+D"], run: () => showDetail(st.detailHidden), viewer: true },
+  { id: "overview", label: "Show or Hide Overview", group: "View", keys: ["Mod+Alt+O"], run: toggleOverview, viewer: true },
   { id: "midi-map", label: "MIDI Map Mode", group: "View", keys: ["Alt+M"], run: () => midi.setMapping(!midi.mapping), viewer: true },
   { id: "track-up", label: "Select Track Above", group: "Tracks", keys: ["ArrowUp"], run: () => selectTrackBy(-1), viewer: true },
   { id: "track-down", label: "Select Track Below", group: "Tracks", keys: ["ArrowDown"], run: () => selectTrackBy(1), viewer: true },

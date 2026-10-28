@@ -33,7 +33,7 @@ use serde_json::{json, Value};
 use sha2::Sha256;
 use sqlx::PgPool;
 
-use common::auth::{is_uuid, link_hash, Role};
+use common::auth::{is_uuid, link_hash, AuthError, Role};
 
 use crate::blobs::ApiError;
 use crate::{waitlist, AppState};
@@ -64,7 +64,14 @@ async fn user_opt(state: &AppState, headers: &HeaderMap) -> Result<Option<String
         .auth
         .identify_opt(db, dev_user, token)
         .await
-        .map_err(|_| ApiError(StatusCode::UNAUTHORIZED, "sign in"))
+        .map_err(|e| match e {
+            AuthError::Token(_) => ApiError(StatusCode::UNAUTHORIZED, "sign in"),
+            // Our side (database, JWKS): the page retries rather than asking to sign in.
+            AuthError::Internal(e) => {
+                tracing::warn!("sign-in check failed: {e}");
+                ApiError(StatusCode::SERVICE_UNAVAILABLE, "try again")
+            }
+        })
 }
 
 pub(crate) async fn user(state: &AppState, headers: &HeaderMap) -> Result<String> {

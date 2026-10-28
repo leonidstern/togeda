@@ -137,11 +137,16 @@ export function Tip({ text, children }: { text: string; children: ReactElement }
 // controls only, never the browser's) ----------
 
 /** A menu row's check column: the check by the current choice, else the same room. */
-export const MenuCheck = ({ on }: { on?: boolean }) => <span className="w-4 flex-none" aria-hidden="true">{on && <Icon name="check" />}</span>;
+export const MenuCheck = ({ on, small }: { on?: boolean; small?: boolean }) =>
+  <span className={cx(small ? "w-2.5 [&_svg]:size-2.5" : "w-4", "flex-none inline-flex")} aria-hidden="true">{on && <Icon name="check" />}</span>;
 
 /** A menu's panel and its rows, as in the right-click menus (ContextMenu.tsx). */
 export const menuPop = "min-w-[220px] p-[5px] rounded-[2px] bg-sheet outline-none shadow-[0_10px_30px_rgba(0,0,0,0.55),inset_0_0_0_1px_rgba(255,255,255,0.1)]";
+const selectPop = "min-w-(--trigger-width) rounded-[2px] bg-sheet outline-none shadow-[0_10px_30px_rgba(0,0,0,0.55),inset_0_0_0_1px_rgba(255,255,255,0.1)]";
 export const menuItem = "group flex items-center gap-2 text-text text-[13px] pl-1.5 pr-2.5 py-[3px] rounded-[1px] outline-none cursor-default "
+  + "data-focused:bg-accent data-focused:text-white data-disabled:text-text3";
+/** A small pop-up's choices, in its 10 px type. */
+const smallItem = "group flex items-center gap-1 text-text text-[10px] leading-[14px] pl-0.5 pr-1.5 rounded-[1px] outline-none cursor-default "
   + "data-focused:bg-accent data-focused:text-white data-disabled:text-text3";
 
 export type SelectOption = { id: string; label: string; disabled?: boolean };
@@ -174,12 +179,13 @@ export function Select({ value, options, onChange, label, prefix, small, invalid
         <SelectValue className={cx("lbl flex-1 whitespace-nowrap", small ? "min-w-0 overflow-x-clip" : "font-medium")} />
         <Icon name="updown" className={cx("flex-none text-text2", small && "scale-75")} />
       </Button>
-      <Popover offset={4} className={cx(menuPop, "min-w-(--trigger-width)")}>
+      {/* As wide as the pop-up button (wider only for a long name) and in its type size (Leo 2026-10-28). */}
+      <Popover offset={4} className={cx(selectPop, small ? "p-0.5" : "p-[5px]")}>
         <ListBox className="flex flex-col outline-none max-h-[inherit] overflow-auto">
           {options.map((o) => (
-            <ListBoxItem key={key(o.id)} id={key(o.id)} textValue={o.label} className={menuItem}>
+            <ListBoxItem key={key(o.id)} id={key(o.id)} textValue={o.label} className={small ? smallItem : menuItem}>
               {({ isSelected }) => <>
-                <MenuCheck on={isSelected} />
+                <MenuCheck on={isSelected} small={small} />
                 <span className="flex-1 whitespace-nowrap">{o.label}</span>
               </>}
             </ListBoxItem>

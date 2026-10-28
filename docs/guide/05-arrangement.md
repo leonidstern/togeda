@@ -7,6 +7,22 @@ and clip gain. Zoom goes down to single samples.
 
 ![Arrangement View](images/arrangement.png)
 
+## The overview
+
+The strip above the ruler shows the whole song: a thin line per track with
+its clips, the sections, the loop along the top, comment pins along the
+bottom and the playhead.
+
+- The **blue box** is what you see below. Drag it sideways to scroll, and
+  down or up to zoom in or out. Drag one of its ends to set the zoom.
+- **Click** anywhere outside it to go there. **Double-click** to fit the
+  whole song.
+- **Dashed boxes** show what your collaborators are looking at, in their
+  colors. Click one to see what they see.
+- **Cmd+Option+O** (Windows: **Ctrl+Alt+O**) hides or shows it.
+
+![The overview with a collaborator's view](images/overview.png)
+
 ## The ruler
 
 The ruler has three rows:
@@ -19,11 +35,25 @@ The ruler has three rows:
   to fit the whole song. A click moves the playhead there.
 - **Play strip** (bottom): click to play from there. To draw a new loop,
   press and hold for a moment, then drag, so a slip while clicking doesn't
-  make one. The loop brace sits here; drag its ends or its middle. **L**
-  loops the selected clips, or turns the loop on and off.
+  make one. The loop brace sits here; drag its ends or its middle. It's
+  light blue when the loop is on and gray when it's off. While it's on, a
+  dark line runs down the tracks at each end. **L** loops the selected clips,
+  or turns the loop on and off.
+
+The bar numbers and the play strip are lighter than the tracks, as in Live.
+When zoomed out, every other bar is numbered; the play strip carries the
+grid's lines, darker at each bar.
+
+Selected clips and selected time are light blue, as in Live: a selected
+clip's body turns light blue under its name bar, and a range lights the time
+it covers on each track, clips and empty space alike, with the grid showing
+through.
 
 Only these rows (and a picture track's filmstrip) move the playhead: a click
-on the tracks selects, it doesn't move the playhead.
+on the tracks selects, it doesn't move the playhead. Instead it leaves a thin
+cyan line on that track, on the grid (hold **Shift** to place it freely),
+that slowly fades in and out so you can find it. Over a selected clip the
+line is dark. Selecting time, picking a clip or pressing **Esc** clears it.
 
 Tempo, time signature, loop start and loop length are fields in the toolbar:
 drag them up or down, turn the scroll wheel over them, or click to type.
@@ -243,9 +273,10 @@ plays to, such as **→ Keys Bus**, when it isn't Main.
   one at the end. Plug-ins in your [collections](03-togeda-bridge.md#collections)
   come first. You can also drag one in from the browser's **Plug-ins**
   section.
-- A normal-height track shows two lines. When there are more, the last line
-  says how many more and opens Track View; make the track taller to see them
-  all.
+- A track grows to show all its inserts and the **+** under them. Once you
+  drag its height yourself it keeps your size, and if the inserts no longer
+  fit, the last line says how many more and opens Track View. Double-click
+  the bottom edge to let it size itself again.
 - A rack takes one line, with the number of plug-ins in it.
 
 ## Takes

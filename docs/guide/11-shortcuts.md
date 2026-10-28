@@ -150,6 +150,7 @@ Duplicate in every set where the DAW's own key can't be used.
 | Arrangement or Session View (the mixer) | Cmd+= (Live keys: Tab) |
 | Clip View or Track View | Option+Shift+D |
 | Show or Hide Detail View | Option+D |
+| Show or Hide Overview | Cmd+Option+O |
 | MIDI Map Mode | Option+M |
 | Show or Hide Automation | A |
 | Show or Hide Picture Window | Cmd+9 or Option+V |
