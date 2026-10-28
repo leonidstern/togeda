@@ -539,14 +539,13 @@ function overviewData(ph: number): OverviewData {
   const bar = model.ticksPerBar();
   const view: [number, number] = [st.scrollTick, st.scrollTick + size.w / st.pxPerTick];
   const songEnd = Math.max(model.songEndTick(), 16 * bar);
-  const others_ = others().flatMap(([, p]) => p.view && p.area === "arr" ? [{ name: p.user, color: PEOPLE[p.colorIdx % PEOPLE.length], view: p.view }] : []);
-  // The song and a little after it, and whatever anyone is looking at past it.
-  const total = Math.max(songEnd + 4 * bar, view[1], ...others_.map((o) => o.view[1]));
+  // The song and a little after it, and my view past it.
+  const total = Math.max(songEnd + 4 * bar, view[1]);
   const byRow = new Map<number, [number, number][]>();
   for (const c of scene.clips) if (!c.dim) (byRow.get(c.row) ?? byRow.set(c.row, []).get(c.row)!).push([c.s, c.e]);
   const tracks = scene.rows.flatMap((r, i) => r.kind === "track" ? [{ color: r.color, clips: byRow.get(i) ?? [] }] : []);
   return {
-    total, tracks, view, playhead: ph, others: others_,
+    total, tracks, view, playhead: ph,
     sections: model.sections().map((x) => [x.start, Number.isFinite(x.end) ? x.end : songEnd] as [number, number]),
     loop: st.loop.e > st.loop.s ? st.loop : null,
     pins: (collab?.threads() ?? []).filter((t) => !t.resolved && t.anchor.k !== "song").map((t) => collab!.tickOf(t.anchor)),

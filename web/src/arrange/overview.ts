@@ -18,7 +18,6 @@ export type OverviewData = {
   playhead: number;
   pins: number[];
   view: [number, number];                          // mine, in ticks
-  others: { name: string; color: string; view: [number, number] }[];
 };
 
 export type OverviewHost = {
@@ -55,7 +54,7 @@ export class Overview {
     const px = (t: number) => Math.round((t / d.total) * w);
     // What can be seen at this size: ticks rounded to pixels, so playing doesn't redraw every frame.
     const sig = [w, dpr, d.total, px(d.playhead), d.view.map(px), d.loop && [px(d.loop.s), px(d.loop.e), d.loop.on],
-      d.others.map((o) => [o.color, o.view.map(px)]), d.pins.map(px), d.sections.map((s) => s.map(px)),
+      d.pins.map(px), d.sections.map((s) => s.map(px)),
       d.tracks.map((t) => [t.color, t.clips.map((c) => c.map(px))])].join("|") + JSON.stringify(d.tracks.length);
     this.d = d;
     if (sig === this.sig) return;
@@ -88,15 +87,6 @@ export class Overview {
     // Comment pins along the bottom.
     c.fillStyle = C.white;
     for (const p of d.pins) c.fillRect(Math.round(this.x(p)) - 1, H - 4, 3, 3);
-    // Collaborators' views: dashed, in their color.
-    c.setLineDash([3, 2]);
-    c.lineWidth = 1;
-    for (const o of d.others) {
-      c.strokeStyle = o.color;
-      const a = this.x(o.view[0]), b = this.x(o.view[1]);
-      c.strokeRect(Math.round(a) + 0.5, 1.5, Math.max(3, Math.round(b - a) - 1), H - 3);
-    }
-    c.setLineDash([]);
     // My view.
     const a = Math.round(this.x(d.view[0])), b = Math.round(this.x(d.view[1]));
     c.fillStyle = "rgba(255,255,255,0.07)";
@@ -122,9 +112,7 @@ export class Overview {
     const x = e.offsetX;
     let kind = this.hit(x);
     if (!kind) {
-      // A collaborator's box: what they see. Elsewhere: my view, centred there.
-      const o = this.d.others.find((o) => x >= this.x(o.view[0]) && x <= this.x(o.view[1]));
-      if (o) { this.h.setView(o.view[0], o.view[1]); return; }
+      // Elsewhere: my view, centred there. (Collaborators' views aren't drawn: Leo 2026-10-28.)
       const span = this.d.view[1] - this.d.view[0], at = this.t(x);
       this.h.setView(at - span / 2, at + span / 2);
       this.d = { ...this.d, view: [at - span / 2, at + span / 2] };

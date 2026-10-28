@@ -17,11 +17,9 @@ bottom and the playhead.
   size. Drag one of its ends to set the zoom.
 - **Click** anywhere outside it to go there. **Double-click** to fit the
   whole song.
-- **Dashed boxes** show what your collaborators are looking at, in their
-  colors. Click one to see what they see.
 - **Cmd+Option+O** (Windows: **Ctrl+Alt+O**) hides or shows it.
 
-![The overview with a collaborator's view](images/overview.png)
+![The overview](images/overview.png)
 
 ## The ruler
 
