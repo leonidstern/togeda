@@ -1,7 +1,8 @@
 // Connect a Session room to a project (services/api/src/apps.rs). The host
 // of a room in the Session app on iPhone or iPad opens
 // /connect?app=session&challenge=<hex>&state=<s>&room=<name> in the system's
-// sign-in sheet. Signed out: the home sign-in, back here. Signed in: pick one
+// sign-in sheet. Signed out: Google sign-in, back here (hosts already have
+// access; someone on the waitlist sees that instead). Signed in: pick one
 // of your projects or a new one; Connect gets a one-time code and returns it
 // to the app's own address, which closes the sheet. Cancel returns without
 // one. Everyone in the room then gets the project's link, to view.
@@ -10,7 +11,7 @@ import "../theme.css";
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { api, ApiError, displayName, signedIn, signOut, type Me } from "../account";
-import { Bar, SignIn } from "../home/Home";
+import { Bar, OnWaitlist, SignIn } from "../home/Home";
 import { appCodeReply, createdReply, meReply, projectsReply } from "../replies";
 import { cx, fieldClass, Push, Radio, RadioGroup } from "../ui/kit";
 
@@ -102,5 +103,6 @@ if (!valid) {
   } catch {
     me = { id: "", email: "", name: await displayName() };
   }
-  root.render(<><Bar me={me} /><main className="px-4 pb-12"><Connect me={me} /></main></>);
+  // Connecting makes or uses a project of your own: not while on the waitlist.
+  root.render(me.allowed === false ? <OnWaitlist me={me} /> : <><Bar me={me} /><main className="px-4 pb-12"><Connect me={me} /></main></>);
 }

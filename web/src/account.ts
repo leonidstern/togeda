@@ -115,7 +115,8 @@ export async function api(path: string, init: ApiInit & { schema?: z.ZodMiniType
   return checked(init.schema, res.status === 204 ? undefined : await res.json(), path);
 }
 
-export type Me = { id: string; email: string; name: string };
+/** allowed: may make projects; admin: runs the waitlist (services/api/src/waitlist.rs). */
+export type Me = { id: string; email: string; name: string; allowed?: boolean; admin?: boolean };
 export type Person = { id: string; name: string; email: string; role: string };
 export type ProjectInfo = {
   id: string; name: string; owner: string; role: "owner" | "editor" | "commenter" | "viewer";

@@ -9,7 +9,25 @@ import * as z from "zod/mini";
 const text = z.pipe(z.nullable(z.string()), z.transform((v) => v ?? ""));
 const role = z.enum(["owner", "editor", "commenter", "viewer"]);
 
-export const meReply = z.object({ id: z.string(), email: text, name: text });
+/** allowed: may make projects (the waitlist, services/api/src/waitlist.rs);
+    an api from before the waitlist leaves both out. */
+export const meReply = z.object({
+  id: z.string(), email: text, name: text,
+  allowed: z._default(z.boolean(), true), admin: z._default(z.boolean(), false),
+});
+
+export const waitlistReply = z.object({
+  people: z.array(z.object({
+    email: z.string(), joinedAt: z.number(), source: z.string(), letInAt: z.nullable(z.number()), account: z.boolean(),
+  })),
+  admins: z.array(z.string()),
+});
+
+export const feedbackReply = z.object({
+  feedback: z.array(z.object({
+    id: z.number(), at: z.number(), body: z.string(), name: z.string(), email: z.string(), project: z.nullable(z.string()),
+  })),
+});
 
 export const projectInfoReply = z.object({
   id: z.string(), name: text, owner: z.string(), role, me: z.nullable(z.string()),
