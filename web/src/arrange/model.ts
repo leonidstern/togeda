@@ -1198,6 +1198,67 @@ export class Model {
   }
 
   /**
+   * Live's Delete Time: takes ticks [s, e) out of the whole song. Audio in it
+   * goes from every track and take lane, and clips, automation points and
+   * sections after it move up. One undo step.
+   */
+  deleteTime(s: number, e: number) {
+    const len = Math.round(e - s);
+    if (len <= 0) return;
+    const lanes = new Map<string, [string, string | null]>();
+    for (const c of this.clips()) lanes.set(`${c.span.t}/${c.lane}`, [c.span.t, c.lane]);
+    for (const [t, lane] of lanes.values()) this.clearSpan(t, lane, s, e);
+    for (const c of this.clips()) if (c.span.s >= e) this.clip(c.id)?.set("span", { ...c.span, s: c.span.s - len });
+    const pts = this.doc.getMap("autoPts");
+    for (const id of pts.keys()) {
+      const p = peer.valid(peer.autoPt, pts.get(id), `automation point ${id}`);
+      if (!p || p[1] < s) continue;
+      if (p[1] < e) pts.delete(id);
+      else pts.set(id, [p[0], p[1] - len, p[2], p[3] ?? 0]);
+    }
+    // A section that started inside the time now starts where it was cut (one per place).
+    let atCut = this.markers().some((m) => m.tick === s);
+    for (const m of this.markers()) {
+      if (m.tick >= e) this.moveMarker(m, m.tick - len);
+      else if (m.tick > s) { if (atCut) this.markerMap.delete(m.id); else { this.moveMarker(m, s); atCut = true; } }
+    }
+    this.doc.commit();
+  }
+
+  /**
+   * Live's Insert Silence: `len` ticks of nothing at tick s in the whole
+   * song. Clips across s are split; clips, automation points and sections
+   * from s on move later. One undo step.
+   */
+  insertTime(s: number, len: number) {
+    len = Math.round(len);
+    if (len <= 0) return;
+    for (const c of this.clips()) {
+      const c0 = c.span.s, c1 = c0 + this.lengthTicks(c);
+      if (c0 >= s) { this.clip(c.id)?.set("span", { ...c.span, s: c0 + len }); continue; }
+      if (c1 <= s) continue;
+      const head = this.ticksToSrc(c, s - c0);
+      this.clip(c.id)!.set("span", { ...c.span, n: head });
+      const right = this.addClip({ track: c.span.t, tick: s + len, blob: c.blob, frames: c.span.n - head, name: c.name,
+        offset: c.span.o + head, lane: c.lane, ch: c.ch }, false);
+      this.copySound(right, { ...c, fades: null });
+    }
+    const pts = this.doc.getMap("autoPts");
+    for (const id of pts.keys()) {
+      const p = peer.valid(peer.autoPt, pts.get(id), `automation point ${id}`);
+      if (p && p[1] >= s) pts.set(id, [p[0], p[1] + len, p[2], p[3] ?? 0]);
+    }
+    for (const m of this.markers()) if (m.tick >= s) this.moveMarker(m, m.tick + len);
+    this.doc.commit();
+  }
+
+  private moveMarker(m: Marker, tick: number) {
+    const v = this.markerMap.get(m.id);
+    if (v instanceof LoroMap) v.set("tick", Math.round(tick));
+    else this.putMarker(m.id, Math.round(tick), m.name);
+  }
+
+  /**
    * Pro Tools' Heal Separation: joins clips that are pieces of the same
    * recording lying end to end (same file, the second starting where the
    * first stops, same gain and warp). Returns the clips left.

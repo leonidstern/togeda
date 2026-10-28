@@ -1806,6 +1806,19 @@ function toTransient(dir: 1 | -1, extend: boolean) {
   }
   reveal(tracks[0], best);
 }
+/** Live's Delete Time and Insert Silence: the range's time, on every track, everything after moving up or later. */
+function shiftTime(del: boolean) {
+  const r = st.range;
+  if (!r) { toast(`Select a range first: ${del ? "Delete Time takes its time out" : "Insert Silence adds that much time"} on every track.`); return; }
+  if (!canEdit()) return;
+  const len = r.e - r.s, how = fmtBars(len, model.ticksPerBar(), (PPQ * 4) / model.sig()[1], true);
+  if (del) model.deleteTime(r.s, r.e); else model.insertTime(r.s, len);
+  // The loop follows the song (Live).
+  const L = st.loop, moveT = (t: number) => (del ? (t >= r.e ? t - len : t > r.s ? r.s : t) : t >= r.s ? t + len : t);
+  if (L.e > L.s) { st.loop = { ...L, s: moveT(L.s), e: moveT(L.e) }; if (st.loop.e <= st.loop.s) st.loop = { on: false, s: 0, e: 0 }; applyLoop(); }
+  select([], del ? null : r);
+  toast(`${del ? `Deleted ${how} of time` : `Inserted ${how} of silence`} at ${fmtPos(r.s)} on every track. ${keyLabel("Mod+Z")} undoes it.`);
+}
 /** Cmd+J: Heal, joins pieces of one clip that sit end to end again (Pro Tools' Heal Separation). */
 function heal() {
   const ids = st.range ? rangeClips(st.range).map((c) => c.id) : clipIds();
@@ -1987,6 +2000,8 @@ commands.push(
   { id: "duplicate", label: "Duplicate", group: "Edit", keys: ["Mod+D"], run: () => (st.range ? duplicateRange() : select(model.duplicate(clipIds()))), enabled: hasSel },
   { id: "split", label: "Split at Playhead or Selection Edges", group: "Edit", keys: ["Mod+E"], run: split, enabled: hasSel },
   { id: "heal", label: "Heal", group: "Edit", keys: ["Mod+J"], run: heal, enabled: hasSel },
+  { id: "delete-time", label: "Delete Time", group: "Edit", keys: ["Mod+Shift+Delete"], run: () => shiftTime(true), enabled: () => !!st.range },
+  { id: "insert-time", label: "Insert Silence", group: "Edit", keys: ["Mod+I"], run: () => shiftTime(false), enabled: () => !!st.range },
   { id: "delete", label: "Delete", group: "Edit", keys: ["Delete"], run: deleteSelection, enabled: () => autoEdit.hasSelection() || hasSel() || (!!fxTrack() && st.fxSel.length > 0) },
   { id: "select-all", label: "Select All Clips", group: "Edit", keys: ["Mod+A"], run: () => select(scene.clips.filter((c) => c.editable).map((c) => c.key)), viewer: true },
   { id: "deselect", label: "Deselect", group: "Edit", keys: ["Escape"], run: () => { autoEdit.clearSel(); select([]); }, viewer: true },
@@ -2091,7 +2106,7 @@ addEventListener("keyup", (ev) => {
 addEventListener("blur", () => { space = null; setCursor(); });
 
 // What only means something on the timeline; the Session View has its own keys (sessionKey).
-const ARRANGE_ONLY = new Set(["cut", "copy", "paste", "duplicate", "split", "heal", "delete", "select-all", "deselect", "nudge-left", "nudge-right", "hit-next", "hit-prev", "hit-extend", "hit-extend-back",
+const ARRANGE_ONLY = new Set(["cut", "copy", "paste", "duplicate", "split", "heal", "delete-time", "insert-time", "delete", "select-all", "deselect", "nudge-left", "nudge-right", "hit-next", "hit-prev", "hit-extend", "hit-extend-back",
   "track-up", "track-down", "taller", "shorter", "fold", "zoom-in", "zoom-out", "zoom-sel", "zoom-back", "fit", "grid-narrow", "grid-wide", "snap"]);
 addEventListener("keydown", (ev) => {
   const t = ev.target as HTMLElement;
@@ -2106,7 +2121,7 @@ addEventListener("keydown", (ev) => {
   if (c.id === "view" && t !== document.body && t.matches("button, a, input, [tabindex], [role=button], [role=slider]")) return;
   if (st.view === "session" && ARRANGE_ONLY.has(c.id)) return;
   if (dragging()) { ev.preventDefault(); return; } // no undo or edits in the middle of a drag (N4)
-  if (c.id === "duplicate" || c.id === "split" || c.id === "heal") ev.preventDefault(); // the browser's bookmark and find keys, even with nothing selected
+  if (["duplicate", "split", "heal", "delete-time", "insert-time"].includes(c.id)) ev.preventDefault(); // the browser's bookmark and find keys, even with nothing selected
   if ((!c.viewer && !canEdit()) || (c.enabled && !c.enabled())) return;
   if ((c.id === "copy" || c.id === "cut") && getSelection()?.toString()) return; // copying text from a panel
   ev.preventDefault();
@@ -2158,6 +2173,7 @@ function canvasMenu(h: Hit): MenuEntry[] {
       cmd("cut"), cmd("copy"), cmd("paste"), cmd("duplicate"), cmd("delete"),
       "-",
       cmd("split"), cmd("heal"),
+      ...(st.range ? [cmd("delete-time"), cmd("insert-time")] : []),
       { id: "split-here", label: "Split Here", disabled: ro || !one, run: () => { if (one) splitKeep([one], at); } },
       "-",
       { id: "rename-clip", label: "Rename Clip…", disabled: ro || !one, run: () => { if (one) renameClip(one); } },
@@ -2174,6 +2190,7 @@ function canvasMenu(h: Hit): MenuEntry[] {
   return [
     ...takeItems,
     ...(inRange ? [cmd("cut"), cmd("copy"), cmd("duplicate"), cmd("delete"), "-", cmd("split"), cmd("heal"), "-",
+      cmd("delete-time"), cmd("insert-time"), "-",
       cmd("loop", { label: "Loop Selection" }), cmd("zoom-sel"), "-"] as MenuEntry[] : []),
     cmd("paste", { label: "Paste Here", run: () => paste(tick, track ?? st.selectedTrack) }),
     cmd("select-all"),

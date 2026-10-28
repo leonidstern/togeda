@@ -66,6 +66,21 @@ What the edit keys do with a range:
 - **L** loops it, **Z** zooms to it, and **Export** can export just it
   (**Range: Selection**).
 
+### Deleting or adding time in the whole song
+
+To cut a bar out of the song or add room for a new intro, select a range of
+that length (on any track) and use:
+
+- **Delete Time** (**Cmd+Shift+Delete**): takes that time out of every track.
+  Everything after it, with its automation and sections, moves up to close
+  the gap.
+- **Insert Silence** (**Cmd+I**): adds that much empty time at the start of
+  the range on every track. Clips across it are split, and everything from
+  there moves later.
+
+Both are in the right-click menu of a range and undo in one step. The loop
+moves with the song. Comments stay where they were.
+
 ### Going to the next hit
 
 **Option+→** moves the playhead to the next hit in the selected track's audio

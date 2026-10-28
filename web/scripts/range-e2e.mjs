@@ -128,7 +128,38 @@ const moved = await spans(ids.Bass);
 ok("dragging a clip's bottom half moves it", moved.some(([a]) => a === first[0] + bar), JSON.stringify(moved));
 await page.keyboard.press(`${mod}+z`);
 
-// 6. Option+→ goes to the next hit in the selected track's audio; with Shift it selects up to it.
+// 6. Delete Time and Insert Silence work on the whole song: every track, automation and sections after the range move.
+{
+  const drums0 = await spans(ids.Drums);
+  const snap = () => page.evaluate(() => ({ markers: __arrange.model.markers().map((m) => m.tick),
+    auto: __arrange.model.autoLane(__arrange.model.tracks()[0].id, "vol")?.pts.map((p) => p.tick) ?? [] }));
+  await page.evaluate((t) => __arrange.model.editAuto(__arrange.model.tracks()[0].id, "vol", { put: [{ tick: t, v: -6 }] }), 10 * bar);
+  const before = await snap();
+  await page.evaluate(({ S, E, t }) => { __arrange.st.range = { s: S, e: E, tracks: t }; __arrange.st.selection = []; }, { S, E, t: [ids.Bass] });
+  await page.keyboard.press(`${mod}+Shift+Backspace`);
+  await sleep(200);
+  const del = await snap(), drumsDel = await spans(ids.Drums);
+  const end0 = drums0[drums0.length - 1][1];
+  ok("Delete Time takes the time out of every track", drumsDel.length === 2 && drumsDel[0][1] === S && drumsDel[1][0] === S && drumsDel[1][1] === end0 - bar,
+    JSON.stringify(drumsDel));
+  ok("automation and sections after it move up", del.auto.includes(9 * bar) && del.markers.every((t, i) => before.markers[i] < E ? t <= before.markers[i] : t === before.markers[i] - bar),
+    JSON.stringify({ before, del }));
+  await page.keyboard.press(`${mod}+z`);
+  await sleep(200);
+  ok("one undo puts it back", JSON.stringify(await spans(ids.Drums)) === JSON.stringify(drums0) && JSON.stringify(await snap()) === JSON.stringify(before));
+  await page.evaluate(({ S, E, t }) => { __arrange.st.range = { s: S, e: E, tracks: t }; __arrange.st.selection = []; }, { S, E, t: [ids.Bass] });
+  await page.keyboard.press(`${mod}+i`);
+  await sleep(200);
+  const ins = await snap(), drumsIns = await spans(ids.Drums);
+  ok("Insert Silence adds the range's length of nothing on every track", drumsIns.length === 2 && drumsIns[0][1] === S && drumsIns[1][0] === E && drumsIns[1][1] === end0 + bar,
+    JSON.stringify(drumsIns));
+  ok("automation and sections from there move later", ins.auto.includes(11 * bar) && ins.markers.every((t, i) => (before.markers[i] >= S ? t === before.markers[i] + bar : t === before.markers[i])),
+    JSON.stringify({ before, ins }));
+  await page.keyboard.press(`${mod}+z`);
+  await page.keyboard.press("Escape");
+}
+
+// 7. Option+→ goes to the next hit in the selected track's audio; with Shift it selects up to it.
 await page.evaluate((t) => { __arrange.st.selectedTrack = t; __arrange.locate(0); }, ids.Drums);
 let hit = 0;
 for (let i = 0; i < 20 && !hit; i++) {
