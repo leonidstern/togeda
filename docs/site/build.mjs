@@ -9,6 +9,7 @@
 // `/` sends people to /docs/ until togeda.app has a home page of its own.
 import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -86,8 +87,8 @@ function render(md) {
     while (i < lines.length && lines[i].trim() && !/^(#{1,3} |\||(\d+\.|-) )/.test(lines[i])) para += " " + lines[i++].trim();
     const one = inline(para);
     // A picture opens full size when tapped: on a phone the app's screenshots are too small to read in the page.
-    const pic = one.match(/^<img src="([^"]+)"[^>]*>$/);
-    html.push(pic ? `<figure><a href="${pic[1]}">${one}</a></figure>` : `<p>${one}</p>`);
+    const pic = one.match(/^<img src="([^"]+)" alt="([^"]*)"[^>]*>$/);
+    html.push(pic ? `<figure><a href="${pic[1]}">${one}</a>${pic[2] ? `<figcaption>${pic[2]}</figcaption>` : ""}</figure>` : `<p>${one}</p>`);
   }
   return { title, body: html.join("\n") };
 }
@@ -99,8 +100,18 @@ rmSync(out, { recursive: true, force: true });
 mkdirSync(docs, { recursive: true });
 cpSync(join(guide, "images"), join(docs, "images"), { recursive: true });
 cpSync(join(here, "style.css"), join(docs, "style.css"));
-// One page of the site. Every page sits under <base href="/docs/">, so the stylesheet and pictures resolve from /docs/.
-const shell = (title, contents, body) => `<!doctype html>
+// "Updated" under the name: the day the guide last changed, else today.
+const updated = (() => {
+  let day = "";
+  try { day = execFileSync("git", ["log", "-1", "--format=%cs", "--", guide, here], { encoding: "utf8" }).trim(); } catch {}
+  const d = new Date(/^\d{4}-\d\d-\d\d$/.test(day) ? `${day}T12:00:00Z` : Date.now());
+  return d.toLocaleDateString("en-US", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+})();
+
+// One page of the site, laid out like daryl.cv (Leo 2026-10-28): the name and date, a plain page
+// list on the left, one column of text. On phones the list moves under the page and Contents jumps
+// to it. Every page sits under <base href="/docs/">, so the stylesheet and pictures resolve from /docs/.
+const shell = (title, cur, body) => `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -112,26 +123,27 @@ const shell = (title, contents, body) => `<!doctype html>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header><a class="brand" href="./">Togeda <span>guide</span></a>${contents ? `<a class="contents" href="${contents}#contents">Contents</a>` : ""}<a class="open" href="https://studio.togeda.app">Open Togeda</a></header>
+<div class="wrap">
+<aside>
+<header><div class="names"><a class="brand" href="./">Togeda guide</a><span>Updated ${updated}</span></div><a class="jump" href="${cur ? cur.slug : "/privacy"}#contents">Contents</a></header>
+<nav id="contents" aria-label="Guide"><span class="title">Contents</span>${nav(cur)}<a class="open" href="https://studio.togeda.app">Open Togeda</a></nav>
+</aside>
+<main>
 ${body}
-<footer><span>Togeda</span><a href="./">User guide</a><a href="/privacy">Privacy Policy</a></footer>
+</main>
+<footer><a href="./">User guide</a><a href="/privacy">Privacy Policy</a></footer>
+</div>
 </body>
 </html>
 `;
 pages.forEach((p, n) => {
   const prev = pages[n - 1], next = pages[n + 1];
-  const pager = `<nav class="pager">${prev ? `<a href="${prev.slug}">‹ ${esc(prev.file === "README.md" ? "Overview" : prev.title)}</a>` : "<span></span>"}${next ? `<a href="${next.slug}">${esc(next.title)} ›</a>` : ""}</nav>`;
-  const body = `<div class="wrap">
-<nav class="toc" id="contents" aria-label="Guide"><h2>Contents</h2>${nav(p)}</nav>
-<main>
-${p.body}
-${pager}
-</main>
-</div>`;
-  writeFileSync(join(docs, p.file === "README.md" ? "index.html" : `${p.slug}.html`), shell(p.file === "README.md" ? "Togeda guide" : `${p.title} · Togeda guide`, p.slug, body));
+  const name = (q) => esc(q.file === "README.md" ? "Overview" : q.title);
+  const pager = `<nav class="pager" aria-label="Previous and next">${prev ? `<span>Previous: <a href="${prev.slug}">${name(prev)}</a></span>` : "<span></span>"}${next ? `<span>Next: <a href="${next.slug}">${name(next)}</a></span>` : ""}</nav>`;
+  writeFileSync(join(docs, p.file === "README.md" ? "index.html" : `${p.slug}.html`), shell(p.file === "README.md" ? "Togeda guide" : `${p.title} · Togeda guide`, p, `${p.body}\n${pager}`));
 });
 // The privacy policy (docs/site/privacy.md) at togeda.app/privacy.
 const privacy = render(readFileSync(join(here, "privacy.md"), "utf8"));
-writeFileSync(join(out, "privacy.html"), shell(`${privacy.title} · Togeda`, "", `<div class="wrap"><main class="solo">\n${privacy.body}\n</main></div>`));
+writeFileSync(join(out, "privacy.html"), shell(`${privacy.title} · Togeda`, null, privacy.body));
 writeFileSync(join(out, "_redirects"), "/ /docs/ 302\n");
 console.log(`${pages.length} pages in ${docs}, privacy policy in ${out}`);
