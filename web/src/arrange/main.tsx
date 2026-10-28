@@ -36,6 +36,7 @@ import { MAX_MARKERS, WarpMap } from "./warpmap";
 import { fadesOf } from "./ui/ClipEditor";
 import { BridgeClient } from "./bridge/client";
 import { commitProblem, commitTrack } from "./commit";
+import { versionLabel } from "./process";
 import { chains } from "./prints";
 import { createPluginPanel } from "./bridge/panel";
 import { catalog } from "./bridge/catalog";
@@ -121,6 +122,7 @@ const st: LocalState = {
   scrollY: 0,
   sidebar: true,
   fx: false,
+  process: false,
   fxSel: [],
   macroMap: null,
   clock: "bars",
@@ -334,9 +336,9 @@ const ctx: Ctx = {
       }
     },
     setView,
-    setDetail(view) { st.fx = view === "track"; showDetail(true); },
+    setDetail(view) { st.fx = view === "track"; st.process = view === "process"; showDetail(true); },
     locate: (tick) => locate(tick),
-    toggleFx() { st.fx = !st.fx; showDetail(true); },
+    toggleFx() { st.fx = !st.fx; st.process = false; showDetail(true); },
     exportDialog,
     importFiles(files) { void importAt(files, null, 0); },
     addTrack() { if (canEdit()) model.addTrack(`Audio ${model.tracks().length + 1}`); },
@@ -520,7 +522,8 @@ function buildScene(): Scene {
     const s = span.s, e = span.s + model.lengthTicks(c);
     const fades = fadeDraft?.clip === c.id ? fadeDraft.fades : c.blob ? fadesOf(c, media.get(c.blob)?.frames) : null;
     out.push({
-      key: c.id, clipId: c.id, row, s, e, name: c.name, color: trackColor(trackById.get(span.t) ?? t), muted: t.mute || launcher.overridden(t.id),
+      // A processed clip says which version plays, in full (ui/ProcessView.tsx).
+      key: c.id, clipId: c.id, row, s, e, name: c.pv ? `${c.name} · ${versionLabel(c.pv)}` : c.name, color: trackColor(trackById.get(span.t) ?? t), muted: t.mute || launcher.overridden(t.id),
       pending: missing(c.blob), wave: wave(c, s), ring: ring(c.id), tag: tag(c.id),
       dim: !!c.lane, highlights: c.lane ? usedBy.get(c.id) ?? [] : undefined, editable: true, top: !!preview?.has(c.id),
       fade: fades && !c.lane ? { fin: model.srcToTicks(c, fades[0]), fout: model.srcToTicks(c, fades[1], span.o + span.n - fades[1]), inShape: fades[2], outShape: fades[3],
@@ -1606,7 +1609,7 @@ canvasEl.addEventListener("dblclick", (ev) => {
   if (h.area === "lane" && h.row !== null && rows[h.row]?.kind === "auto") { autoEdit.dblclick(h.row, x, y); return; }
   // A clip (not a take): its Clip View, even with Track View showing or the Detail View hidden.
   if (h.area === "lane" && h.clip && h.part === "body" && !(h.row !== null && rows[h.row]?.kind === "lane")) {
-    st.fx = false; st.detailHidden = false;
+    st.fx = false; st.process = false; st.detailHidden = false;
     invalidate();
     return;
   }
@@ -2163,6 +2166,8 @@ commands.push(
   { id: "fold", label: "Show or Hide Takes", group: "Tracks", keys: ["U"], run: () => { const t = selected(); if (t) ctx.act.fold(t.id); }, viewer: true },
   { id: "view", label: "Arrangement or Session View", group: "View", keys: ["Tab"], run: () => setView(st.view === "session" ? "arrange" : "session"), viewer: true },
   { id: "detail", label: "Clip View or Track View", group: "View", keys: ["Shift+Tab"], run: () => ctx.act.setDetail(st.fx ? "clip" : "track"), viewer: true },
+  // Pro Tools' AudioSuite: a plug-in rendered onto the clip (ui/ProcessView.tsx).
+  { id: "process", label: "Process with Plug-in…", group: "Edit", keys: ["Alt+R"], run: () => ctx.act.setDetail("process"), enabled: hasClips },
 
   { id: "zoom-in", label: "Zoom In", group: "View", keys: ["Mod+=", "="], run: () => zoomAt(size.w / 2, 1.5), viewer: true },
   { id: "zoom-out", label: "Zoom Out", group: "View", keys: ["Mod+-", "-"], run: () => zoomAt(size.w / 2, 1 / 1.5), viewer: true },
@@ -2318,6 +2323,7 @@ function canvasMenu(h: Hit): MenuEntry[] {
       "-",
       { id: "rename-clip", label: "Rename Clip…", disabled: ro || !one, run: () => { if (one) renameClip(one); } },
       { id: "reset-gain", label: "Reset Clip Gain", disabled: ro || !c?.gainDb, run: () => { if (one) model.setClip(one, { gainDb: 0 }); } },
+      cmd("process", { disabled: ro || !c?.blob }),
       "-",
       { id: "save-clip", label: "Save to Computer…", disabled: !c?.blob || !media.get(c.blob), run: () => { if (c) saveClip(c); } },
       "-",

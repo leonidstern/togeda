@@ -29,6 +29,7 @@ On Windows, read **Ctrl** for **Cmd** and **Alt** for **Option**.
 | Crossfade the edits in the selection or range | Cmd+F |
 | Delete Time (whole song) | Cmd+Shift+Delete |
 | Insert Silence (whole song) | Cmd+I |
+| Process with Plug-in… | Option+R |
 | Delete (clips, automation points, or selected plug-ins) | Delete |
 | Select All Clips | Cmd+A |
 | Deselect | Esc |

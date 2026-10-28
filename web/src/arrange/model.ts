@@ -136,7 +136,24 @@ export type Clip = {
    * Null: an ordinary fade-in.
    */
   xf: number | null;
+  /** Process Clip: the steps rendered onto this clip's audio, or null. `blob` is the one playing. */
+  pv: ClipProc | null;
 };
+/**
+ * Process Clip (Pro Tools' AudioSuite, Leo 2026-10-28): plug-ins rendered
+ * onto a clip's audio, one step at a time, the original kept. Each step is a
+ * file of the original's frames [at, at + n) through the step before it and
+ * then its plug-in (`p`, settings `sh` by hash or `st` inline, values `v`).
+ * `on` steps play: 0 is the original, and the clip's `blob` is always the
+ * file that plays, so the engine and exports need nothing new. Copies and
+ * split pieces carry the same value and are processed together.
+ */
+export type ProcStep = { b: string; at: number; n: number; p: { id: string; name: string; vendor: string; format: string };
+  sh: string | null; st: string | null; v: Record<string, number>; by: string; t: number };
+/** `ch`: the original's channel the clip played (steps are that channel alone). */
+export type ClipProc = { ob: string; ch?: number | null; on: number; steps: ProcStep[] };
+/** Where the clip's playing file starts in the original's frames. */
+export const procAt = (pv: ClipProc | null) => (pv && pv.on > 0 ? pv.steps[pv.on - 1].at : 0);
 /**
  * A point on a clip's gain line, one atomic value `gp` per clip: the source
  * frame it sits on (so trimming, splitting and copying keep it on the same
@@ -429,6 +446,7 @@ export class Model {
         warp: readWarp(c.get("warp")), wb: peer.or(peer.bpm, c.get("wb"), null), wm: markersOf(c),
         gp: [...peer.or(peer.gainPts, c.get("gp"), [])].sort((a, b) => a[0] - b[0]),
         xf: peer.or(peer.frames, c.get("xf"), null),
+        pv: readProc(c.get("pv")),
       });
     }
     // CD-28: creation order, then id.
@@ -1049,6 +1067,7 @@ export class Model {
     if (!m) return;
     m.set("gainDb", src.gainDb);
     if (src.gp.length) m.set("gp", src.gp);
+    if (src.pv) m.set("pv", src.pv);
     if (src.fades) m.set("fades", src.fades);
     if (src.fades && src.xf !== null) m.set("xf", src.xf);
     if (src.warp) m.set("warp", warpValue(src.warp));
@@ -1170,6 +1189,30 @@ export class Model {
     const m = this.clip(id);
     if (!m) return;
     for (const [k, v] of Object.entries(fields)) m.set(k, v as never);
+    this.doc.commit();
+  }
+
+  /**
+   * Process Clip: the clips play another file of the same audio, `shift`
+   * frames later in it than in the one before (negative: earlier), so their
+   * offsets, gain lines and warp markers move with it; `ch` is the file's
+   * channel they play (null: all). One undo step.
+   */
+  setClipAudio(ids: string[], blob: string, shift: number, pv: ClipProc | null, ch: number | null) {
+    for (const id of ids) {
+      const m = this.clip(id), c = this.clips().find((x) => x.id === id);
+      if (!m || !c) continue;
+      m.set("blob", blob);
+      // a step is the one channel the clip played; the original needs it picked again
+      if (ch === null) m.delete("ch"); else m.set("ch", ch);
+      if (shift) {
+        m.set("span", { ...c.span, o: Math.max(0, c.span.o + shift) });
+        if (c.gp.length) m.set("gp", c.gp.map(([f, db]) => [Math.max(0, f + shift), db] as GainPt));
+        for (const w of c.wm) m.delete(`wm:${w.f}`);
+        for (const w of c.wm) m.set(`wm:${w.f + shift}`, w.b);
+      }
+      if (pv) m.set("pv", pv); else m.delete("pv");
+    }
     this.doc.commit();
   }
 
@@ -1590,6 +1633,10 @@ export function readWarp(v: unknown): Warp | null {
   return w ? { on: w[0], mode: WARP_MODES.some((x) => x.id === w[1]) ? (w[1] as WarpMode) : "complex", transpose: w[2], formants: w[3] } : null;
 }
 /** A clip map's warp markers (`wm:<frame>` keys). */
+function readProc(v: unknown): ClipProc | null {
+  const pv = peer.or(peer.proc, v, null);
+  return pv && pv.on <= pv.steps.length ? pv : null;
+}
 export const markersOf = (m: LoroMap): WarpMarker[] => readMarkers(m.keys().map((k) => [k, m.get(k)] as [string, unknown]));
 
 /** A track's slots in chain order (see FxSlot), from slot maps or the older whole-chain value. */

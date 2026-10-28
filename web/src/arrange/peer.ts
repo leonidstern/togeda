@@ -51,6 +51,15 @@ export const legacyFx = z.array(z.object({
   bypass: z.boolean(), state: z.nullable(z.string()), by: z.string(),
 }));
 
+/** A clip's processing (Process Clip, model.ts ClipProc): the original file, the steps on it, and how many play. */
+const procStep = z.object({
+  b: z.string(), at: z.number().check(z.gte(0)), n: z.number().check(z.gt(0)),
+  p: z.object({ id: z.string(), name: z.string(), vendor: z.string(), format: z.string() }),
+  sh: z.nullable(z.string()), st: z.nullable(z.string()), v: z.record(z.string(), z.number()),
+  by: z.string(), t: z.number(),
+});
+export const proc = z.object({ ob: z.string(), ch: z.optional(z.nullable(z.int().check(z.gte(0)))), on: z.int().check(z.gte(0)), steps: z.array(procStep).check(z.maxLength(32)) });
+
 export const str = z.string();
 /** A SHA-256 in hex: plug-in settings in the bucket (model.ts FxSlot `sh`). */
 export const sha256 = z.string().check(z.regex(/^[0-9a-f]{64}$/));

@@ -1,6 +1,7 @@
 // Bottom panel: the Detail View (Leo 2026-10-27, as Live's): Clip View for
 // the selected clip, Track View for the selected track and its plug-ins,
-// switched with Shift+Tab. The mixer is the Session View's (Tab), as in
+// switched with Shift+Tab, and Process (Alt+R) to render a plug-in onto the
+// clip (ProcessView.tsx). The mixer is the Session View's (Tab), as in
 // Live. Takes are chosen in the arrangement's take lanes, not here.
 
 import { useEffect, useState } from "react";
@@ -17,6 +18,7 @@ import { keyLabel } from "../keys";
 import { BridgeStatus, Chain, TrackView } from "./TrackView";
 import { ScrubField } from "./ScrubField";
 import { PictureDock } from "./Picture";
+import { ProcessView } from "./ProcessView";
 
 const emptyCls = "empty flex-1 grid place-items-center text-text3";
 const label = "text-text2 text-right whitespace-nowrap";
@@ -68,7 +70,7 @@ export function Bottom() {
 
 function Detail() {
   const { st, act, model, trackColor, commands, bridge, session } = useApp();
-  const view = st.fx ? "track" : "clip";
+  const view = st.fx ? "track" : st.process ? "process" : "clip";
   // In the Session View the Clip View shows the selected Session clip.
   const sclip = st.view === "session" && st.sessionSel.length === 1 ? session.data.clips().find((x) => x.id === st.sessionSel[0]) : undefined;
   const ids = st.selection.map((k) => k.split("@")[0]);
@@ -90,10 +92,10 @@ function Detail() {
     <>
       <div className="h-bar flex-none flex items-center gap-3 px-3 border-b border-line bg-head min-w-0">
         <Seg role="group" aria-label="Detail View">
-          {(["clip", "track"] as const).map((v) => (
+          {(["clip", "process", "track"] as const).map((v) => (
             <Button key={v} id={`detail-${v}`} aria-pressed={view === v} onPress={() => act.setDetail(v)}
               className={cx("lbl h-seg px-3 rounded-[5px] text-[12px] font-medium", view === v && "bg-sel text-white shadow-[0_1px_1px_rgba(0,0,0,0.3)]")}>
-              {v === "clip" ? "Clip" : "Track"}
+              {v === "clip" ? "Clip" : v === "process" ? "Process" : "Track"}
             </Button>
           ))}
         </Seg>
@@ -103,6 +105,14 @@ function Detail() {
             <span className="truncate">{sclip.name}</span>
             <span className="text-text2 text-[12px] font-normal whitespace-nowrap">Session clip on {model.track(sclip.track)?.name ?? "?"}, scene {(() => { const i = session.data.scenes().findIndex((x) => x.id === sclip.scene); const n = session.data.scenes()[i]?.name; return n || String(i + 1); })()}</span>
           </span>
+        )}
+        {view === "process" && st.view !== "session" && clip && (
+          <>
+            <span className="flex items-center gap-[7px] font-medium text-[13px] min-w-0"><span className="size-[9px] rounded-[3px] flex-none" style={{ background: color }} /><span className="truncate">{clip.name}</span></span>
+            <span className="text-text2 text-[12px] whitespace-nowrap">on {track?.name ?? "?"} · {(clip.span.n / 48000).toFixed(1)} s</span>
+            <span className="flex-1" />
+            <BridgeStatus quiet />
+          </>
         )}
         {view === "clip" && !sclip && st.view !== "session" && clip && (
           <>
@@ -129,6 +139,8 @@ function Detail() {
       {view === "track"
         ? st.selectedTrack === "master" ? <MasterView />
         : track ? <TrackView key={track.id} t={track} /> : <div className={emptyCls}>Select a track to see its settings and plug-ins.</div>
+        : view === "process" ? st.view !== "session" && clip ? <ProcessView key={clip.id} c={clip} />
+          : <div className={emptyCls}>{st.view === "session" ? "Process works on clips in the arrangement." : st.selection.length > 1 ? "Select one clip to process it with a plug-in." : "Select a clip to process it with a plug-in."}</div>
         : st.view === "session" ? sclip ? <SessionClipProps key={sclip.id} c={sclip} />
           : <div className={emptyCls}>{st.sessionSel.length > 1 ? `${st.sessionSel.length} clips selected` : "Select a clip to see its details."}</div>
         : clip ? <div className="flex-1 min-h-0 flex"><ClipProps key={clip.id} c={clip} /><ClipEditor clip={clip} color={color} /></div>

@@ -1,0 +1,230 @@
+// Process Clip (Pro Tools' AudioSuite, Leo 2026-10-28, design
+// https://claude.ai/artifact/GymfzmbrvWuqgLUPipBLhE): a plug-in rendered onto
+// a clip's audio through Togeda Bridge, so everyone hears it without the
+// plug-in or Bridge. Each Process adds a step on top of the one playing; the
+// original is always kept. A step remembers its plug-in and settings, so
+// Change renders it again and Remove takes it out, and the steps after it
+// render again from the new audio. Clips cut or copied from one recording
+// carry the same steps and are processed together (model.ts ClipProc).
+
+import type { BridgeClient, RenderSlot } from "./bridge/client";
+import { wav } from "./commit";
+import { loadFxState, storeFxState } from "./fxstates";
+import { RATE, type Media } from "./media";
+import { procAt, type Clip, type ClipProc, type Model, type ProcStep } from "./model";
+
+/** Audio around the clip processed too, so it can still be trimmed and faded (Pro Tools' handles). */
+export const HANDLE = 2 * RATE;
+/** Settings this small stay in the project when the bucket can't take them. */
+const INLINE_STATE = 64 << 10;
+
+export type ProcPlugin = ProcStep["p"];
+/** What a step renders with: the plug-in and its settings (base64) and values. */
+export type ProcSettings = { plugin: ProcPlugin; state: string | null; params: Record<string, number> };
+
+export type ProcDeps = {
+  model: Model; media: Media; bridge: BridgeClient; project: string;
+  undo: { groupStart(): void; groupEnd(): void };
+  signal?: AbortSignal;
+  /** 0 to 1 over everything the call renders. */
+  progress?(done: number): void;
+};
+
+const same = (a: Clip, b: Clip) => a.blob === b.blob && a.ch === b.ch && JSON.stringify(a.pv) === JSON.stringify(b.pv);
+/** The clips that play the same audio with the same steps as `c`: split pieces and copies, `c` first. */
+export function sharing(model: Model, c: Clip): Clip[] {
+  return [c, ...model.clips().filter((x) => x.id !== c.id && same(x, c))];
+}
+
+/** A version's name in full: "Original", or its steps' plug-ins in order. */
+export function versionLabel(pv: ClipProc | null): string {
+  if (!pv || pv.on === 0) return pv ? "Original" : "";
+  const names = pv.steps.slice(0, pv.on).map((s) => s.p.name);
+  return `${names.length} step${names.length === 1 ? "" : "s"}: ${names.join(", ")}`;
+}
+
+/** Why these clips can't be processed now, or null. */
+export function processProblem(bridge: BridgeClient, clips: Clip[]): string | null {
+  if (!clips.length) return "Select a clip to process.";
+  if (clips.some((c) => !c.blob)) return "That clip has no audio yet.";
+  if (bridge.state !== "ready") return "Connect Togeda Bridge to process clips: it runs the plug-in.";
+  return null;
+}
+
+async function channels(d: ProcDeps, hash: string, ch: number | null | undefined): Promise<Float32Array[]> {
+  await d.media.ensure(hash);
+  const a = d.media.get(hash);
+  if (!a?.channels.length) throw new Error("The clip's audio isn't loaded yet. Try again in a moment.");
+  return ch != null ? [a.channels[ch] ?? a.channels[0]] : a.channels.slice(0, 2);
+}
+
+/** The audio through one plug-in, the same length, in as many channels as went in. */
+async function run(d: ProcDeps, input: Float32Array[], s: ProcSettings, share: [number, number]): Promise<Float32Array[]> {
+  const frames = input[0].length, l = new Float32Array(frames), r = new Float32Array(frames);
+  const slot: RenderSlot = { key: "p", plugin: s.plugin.id, state: s.state, params: s.params, by: "" };
+  await d.bridge.render("process", frames, {
+    tail: 0, bpm: d.model.bpm(), sigNum: d.model.sig()[0], sigDen: d.model.sig()[1], signal: d.signal,
+    chain: { name: s.plugin.name, slots: [slot] },
+    read: (pos, n) => [input[0].subarray(pos, pos + n), (input[1] ?? input[0]).subarray(pos, pos + n)],
+    write: (pos, a, b) => { l.set(a, pos); r.set(b, pos); },
+    onProgress: (done) => d.progress?.(share[0] + (done / frames) * (share[1] - share[0])),
+  });
+  if (input.length === 2) return [l, r];
+  for (let i = 0; i < frames; i++) l[i] = (l[i] + r[i]) / 2;
+  return [l];
+}
+
+/** Uploads a step's audio; resolves to its file's hash. */
+async function save(d: ProcDeps, audio: Float32Array[], name: string): Promise<string> {
+  const info = await d.media.importFile(wav(audio, `${name.slice(0, 60)}.wav`));
+  return info.hash;
+}
+
+/** A step's settings for the project: by hash in the bucket, else inline when small. */
+async function keep(d: ProcDeps, state: string | null): Promise<{ sh: string | null; st: string | null }> {
+  if (!state) return { sh: null, st: null };
+  try { return { sh: await storeFxState(d.project, state), st: null }; }
+  catch { return { sh: null, st: state.length <= INLINE_STATE ? state : null }; }
+}
+
+/** A saved step's settings, to render it again. */
+export async function stepSettings(project: string, s: ProcStep): Promise<ProcSettings> {
+  const state = s.sh ? (await loadFxState(project, s.sh)) ?? s.st : s.st;
+  return { plugin: s.p, state, params: s.v };
+}
+
+function missing(bridge: BridgeClient, steps: ProcStep[]): string | null {
+  const gone = steps.find((s) => !bridge.plugins.some((p) => p.id === s.p.id));
+  return gone ? `${gone.p.name} isn't in your Togeda Bridge, so the steps after it can't render again.` : null;
+}
+
+/** The original's frames the clips need, with handles. */
+function region(clips: Clip[], origFrames: number, at: number): [number, number] {
+  let lo = Infinity, hi = 0;
+  for (const c of clips) { lo = Math.min(lo, c.span.o + at); hi = Math.max(hi, c.span.o + c.span.n + at); }
+  return [Math.max(0, lo - HANDLE), Math.min(origFrames, hi + HANDLE)];
+}
+
+/** Writes the clips' new steps and which plays, moving them onto that file. One undo step. */
+function apply(d: ProcDeps, clips: Clip[], before: ClipProc | null, pv: ClipProc) {
+  const blob = pv.on === 0 ? pv.ob : pv.steps[pv.on - 1].b;
+  const shift = procAt(before) - procAt(pv);
+  d.undo.groupStart();
+  try { d.model.setClipAudio(clips.map((c) => c.id), blob, shift, pv, pv.on > 0 ? null : pv.ch ?? null); }
+  finally { d.undo.groupEnd(); }
+}
+
+/**
+ * Renders the clips' audio (as it plays now, with handles) through the
+ * plug-in and plays the result: a new step on top of the one playing. Steps
+ * after the one playing are dropped (undo brings them back).
+ */
+export async function processClips(d: ProcDeps, clips: Clip[], s: ProcSettings, by: string): Promise<void> {
+  const problem = processProblem(d.bridge, clips);
+  if (problem) throw new Error(problem);
+  const c = clips[0], pv = c.pv;
+  const ob = pv?.ob ?? c.blob!, ch = pv ? pv.ch ?? null : c.ch;
+  let input: Float32Array[], at: number, n: number;
+  if (!pv || pv.on === 0) {
+    const orig = await channels(d, ob, ch);
+    [at, n] = (([lo, hi]) => [lo, hi - lo])(region(clips, orig[0].length, 0));
+    input = orig.map((x) => x.subarray(at, at + n));
+  } else {
+    const top = pv.steps[pv.on - 1];
+    input = await channels(d, top.b, null);
+    at = top.at; n = input[0].length;
+  }
+  const out = await run(d, input, s, [0, 0.9]);
+  const b = await save(d, out, `${c.name} ${s.plugin.name}`);
+  d.progress?.(1);
+  const step: ProcStep = { b, at, n, p: s.plugin, ...(await keep(d, s.state)), v: s.params, by, t: Date.now() };
+  const steps = [...(pv ? pv.steps.slice(0, pv.on) : []), step];
+  apply(d, clips, pv, { ob, ch, on: steps.length, steps });
+}
+
+/**
+ * The clip's own audio as it goes into a new step (`k` null: on top of the
+ * version playing) or into step `k` when it is changed, at most `max` frames:
+ * what Preview plays through the plug-in.
+ */
+export async function previewInput(d: ProcDeps, c: Clip, k: number | null, max = 30 * RATE): Promise<Float32Array[]> {
+  const pv = c.pv, under = k === null ? pv?.on ?? 0 : k - 1;
+  const file = !pv || under === 0 ? { b: pv?.ob ?? c.blob!, at: 0, ch: pv ? pv.ch ?? null : c.ch }
+    : { b: pv.steps[under - 1].b, at: pv.steps[under - 1].at, ch: null };
+  const all = await channels(d, file.b, file.ch);
+  const from = Math.max(0, Math.min(all[0].length, c.span.o + procAt(pv) - file.at));
+  return all.map((x) => x.subarray(from, Math.min(x.length, from + Math.min(c.span.n, max))));
+}
+/** That audio through the plug-in. */
+export const previewRender = (d: ProcDeps, input: Float32Array[], s: ProcSettings) => run(d, input, s, [0, 1]);
+
+/** Plays version `on` (0: the original). Throws when a clip reaches past what that version covers. */
+export function playVersion(d: Pick<ProcDeps, "model" | "media" | "undo">, clips: Clip[], on: number) {
+  const pv = clips[0].pv;
+  if (!pv || on < 0 || on > pv.steps.length || on === pv.on) return;
+  const next = { ...pv, on };
+  const shift = procAt(pv) - procAt(next);
+  const len = on === 0 ? d.media.get(pv.ob)?.frames ?? Infinity : pv.steps[on - 1].n;
+  const out = clips.find((c) => c.span.o + shift < 0 || c.span.o + shift + c.span.n > len);
+  if (out) throw new Error(`${out.name} now reaches past what step ${on} covers. Use Change on step 1 to render the steps for its new length.`);
+  apply(d as ProcDeps, clips, pv, next);
+}
+
+/**
+ * Renders steps again from step `from` (1-based) on: with `first` as that
+ * step's settings when given (Change), else each with its own. `drop` takes
+ * step `from` out instead (Remove). Step 1 is cut again to the clips' length
+ * now, with handles.
+ */
+async function rerender(d: ProcDeps, clips: Clip[], from: number, first: ProcSettings | null, drop: boolean, by: string): Promise<void> {
+  const pv = clips[0].pv;
+  if (!pv || from < 1 || from > pv.steps.length) return;
+  if (d.bridge.state !== "ready" && !(drop && from === pv.steps.length)) throw new Error("Connect Togeda Bridge: it renders the steps again.");
+  const later = pv.steps.slice(drop ? from : from - 1);
+  const todo = first && !drop ? later.slice(1) : later;
+  const problem = missing(d.bridge, todo);
+  if (problem) throw new Error(problem);
+  const kept = pv.steps.slice(0, from - 1);
+  const jobs: { s: ProcSettings; by: string; t: number }[] = [];
+  if (first && !drop) jobs.push({ s: first, by, t: Date.now() });
+  for (const s of todo) jobs.push({ s: await stepSettings(d.project, s), by: s.by, t: s.t });
+  const steps = [...kept];
+  let input: Float32Array[] = [], at = 0, n = 0;
+  if (!jobs.length) { /* the last step removed: nothing to render */ }
+  else if (from === 1) {
+    const orig = await channels(d, pv.ob, pv.ch);
+    [at, n] = (([lo, hi]) => [lo, hi - lo])(region(clips, orig[0].length, procAt(pv)));
+    input = orig.map((x) => x.subarray(at, at + n));
+  } else {
+    const prev = kept[kept.length - 1];
+    input = await channels(d, prev.b, null);
+    at = prev.at; n = prev.n;
+  }
+  for (const [i, j] of jobs.entries()) {
+    input = await run(d, input, j.s, [i / jobs.length, ((i + 0.9) / jobs.length)]);
+    const b = await save(d, input, `${clips[0].name} ${j.s.plugin.name}`);
+    steps.push({ b, at, n, p: j.s.plugin, ...(await keep(d, j.s.state)), v: j.s.params, by: j.by, t: j.t });
+  }
+  d.progress?.(1);
+  // The same version keeps playing: one step fewer above a removed one.
+  const on = Math.min(drop && pv.on >= from ? pv.on - 1 : pv.on, steps.length);
+  if (!steps.length) { removeLater(d, clips, true); return; }
+  apply(d, clips, pv, { ...pv, on, steps });
+}
+
+/** Change: step `k` with new settings, and the steps after it again. */
+export const changeStep = (d: ProcDeps, clips: Clip[], k: number, s: ProcSettings, by: string) => rerender(d, clips, k, s, false, by);
+/** Remove: step `k` out, and the steps after it again without it. */
+export const removeStep = (d: ProcDeps, clips: Clip[], k: number, by: string) => rerender(d, clips, k, null, true, by);
+
+/** Drops the steps above the one playing (their files stay in Project Audio). */
+export function removeLater(d: Pick<ProcDeps, "model" | "undo">, clips: Clip[], all = false) {
+  const pv = clips[0].pv;
+  if (!pv || (!all && pv.on >= pv.steps.length)) return;
+  // none left: a plain clip on its original again
+  const next = pv.on === 0 || all ? null : { ...pv, steps: pv.steps.slice(0, pv.on) };
+  d.undo.groupStart();
+  try { d.model.setClipAudio(clips.map((c) => c.id), next ? clips[0].blob! : pv.ob, next ? 0 : procAt(pv), next,
+    next && next.on > 0 ? null : pv.ch ?? null); }
+  finally { d.undo.groupEnd(); }
+}

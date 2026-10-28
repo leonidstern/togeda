@@ -36,16 +36,16 @@ function extent(model: Model, t: Track): [number, number] {
   return [Number.isFinite(s) ? s : 0, e];
 }
 
-/** A stereo 32-bit float WAV. */
-function wav(l: Float32Array, r: Float32Array, name: string): File {
-  const n = l.length, data = n * 8, b = new ArrayBuffer(58 + data), v = new DataView(b);
+/** A 32-bit float WAV of one or two channels. */
+export function wav(chs: Float32Array[], name: string): File {
+  const k = chs.length, n = chs[0].length, data = n * 4 * k, b = new ArrayBuffer(58 + data), v = new DataView(b);
   const tag = (o: number, s: string) => { for (let i = 0; i < 4; i++) v.setUint8(o + i, s.charCodeAt(i)); };
   tag(0, "RIFF"); v.setUint32(4, 50 + data, true); tag(8, "WAVE");
-  tag(12, "fmt "); v.setUint32(16, 18, true); v.setUint16(20, 3, true); v.setUint16(22, 2, true);
-  v.setUint32(24, RATE, true); v.setUint32(28, RATE * 8, true); v.setUint16(32, 8, true); v.setUint16(34, 32, true); v.setUint16(36, 0, true);
+  tag(12, "fmt "); v.setUint32(16, 18, true); v.setUint16(20, 3, true); v.setUint16(22, k, true);
+  v.setUint32(24, RATE, true); v.setUint32(28, RATE * 4 * k, true); v.setUint16(32, 4 * k, true); v.setUint16(34, 32, true); v.setUint16(36, 0, true);
   tag(38, "fact"); v.setUint32(42, 4, true); v.setUint32(46, n, true);
   tag(50, "data"); v.setUint32(54, data, true);
-  for (let i = 0, o = 58; i < n; i++, o += 8) { v.setFloat32(o, l[i], true); v.setFloat32(o + 4, r[i], true); }
+  for (let i = 0, o = 58; i < n; i++) for (let c = 0; c < k; c++, o += 4) v.setFloat32(o, chs[c][i], true);
   return new File([b], name, { type: "audio/wav" });
 }
 
@@ -83,7 +83,7 @@ export async function commitTrack(d: CommitDeps, trackId: string): Promise<strin
   }
 
   const name = `${t.name} Committed`.slice(0, 64);
-  const info = await d.media.importFile(wav(audio.l, audio.r, `${name}.wav`));
+  const info = await d.media.importFile(wav([audio.l, audio.r], `${name}.wav`));
   const now = model.track(trackId);
   if (!now) throw new Error("That track was deleted while it committed.");
 

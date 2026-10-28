@@ -130,6 +130,44 @@ plug-ins, or to save CPU.
 - It needs Togeda Bridge connected. A track that other tracks play into
   (through Audio To) can't be committed; commit those tracks first.
 
+### Process a clip
+
+**Process with Plug-in…** in a clip's right-click menu (or **Option+R**)
+opens **Process** in the Detail View, as AudioSuite in Pro Tools: a plug-in is
+rendered onto the clip's audio, so everyone hears it, with or without the
+plug-in or Togeda Bridge. Use it for dialogue cleanup (a de-noiser or
+de-esser) or any plug-in you want printed onto one clip and not the whole
+track.
+
+![Process in the Detail View, with the clip's versions](images/process-clip.png)
+
+1. Pick a plug-in from the list on the left. Its card shows its picture and
+   knobs; **Plug-in Window** opens its own window.
+2. **Preview** loops the clip through it while you turn the knobs (only you
+   hear it). It plays again a moment after each change.
+3. **Process** renders it. The clip now says which version plays, such as
+   "Bass · 1 step: Test Gain".
+
+- Processing includes **2 s before and after** the clip, so you can still
+  trim and fade it. To make a clip longer than that, **Play This** on the
+  Original, trim it, then **Change…** on step 1: the steps render again for
+  its new length.
+- Clips split or copied from one recording share their steps. Process works
+  on **all of them** or **only this clip** (which then gets its own steps).
+- **Versions** lists the Original and each step with who made it and when.
+  **Play This** switches to any of them at once, for everyone. **Change…**
+  opens a step's plug-in with its saved settings; **Render Step N Again**
+  renders it and the steps after it. **Remove** takes a step out and renders
+  the steps after it again. Changing a step needs its plug-in in your
+  Togeda Bridge.
+- Processing on an earlier version drops the steps after it; **Remove Steps
+  Not Playing** does that on purpose. **Cmd+Z** undoes each Process, Play
+  This, Change or Remove in one step, and the original is always kept.
+- Exports, stems and Commit Track use the version playing.
+- Tools that only work in a DAW's offline or ARA mode (VocALign, Revoice Pro,
+  CEDAR Retouch) and plug-ins that only come as AAX can't be used: Process
+  runs a plug-in the way it plays live.
+
 ### Pictures and meters
 
 Many plug-ins get a picture of what they do above their four main knobs:

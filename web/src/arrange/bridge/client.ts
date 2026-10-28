@@ -18,6 +18,7 @@ const URLS = [`wss://127.0.0.1:${PORT}/v1`, `ws://127.0.0.1:${PORT}/v1`];
 export const LINKS = 64;       // daw::kBridgeLinks
 const STORE = "daw.bridge";    // pairing for this origin: { id, token }
 const RENDER = "render:";      // track id prefix of render chains (render())
+const PROCESS = "process:";    // track id prefix of Process Clip's plug-in (openProcess())
 const RENDER_BLOCK = 4096;     // frames per block (bridge kMaxFrames)
 const RENDER_AHEAD = 16;       // blocks in flight: the bridge queues whatever it is sent
 
@@ -44,9 +45,12 @@ export type RenderOptions = {
   tail?: number;
   /** Timeline frame of position 0, and the tempo, for tempo-synced plug-ins. */
   timeline?: number; bpm?: number; sigNum?: number; sigDen?: number;
+  /** These plug-ins instead of the track's (Process Clip): one chain made for this render. */
+  chain?: { name: string; slots: RenderSlot[] };
   signal?: AbortSignal;
   onProgress?(done: number): void;
 };
+export type RenderSlot = { key: string; plugin: string; state: string | null; params: Record<string, number>; by: string };
 export type BridgePlace = { id: string; name: string };
 /** A MIDI port on this computer (bridge core/Midi.h): on unless switched off, open once Bridge has it, error why not. */
 export type MidiPort = { name: string; on: boolean; open: boolean; error?: string };
@@ -273,6 +277,7 @@ export class BridgeClient {
         const p = this.params.get(k)?.find((x) => x.i === msg.i);
         if (p) { p.v = msg.v; p.text = msg.text; }
         const id = msg.id ?? "";
+        if (msg.track.startsWith(PROCESS)) { if (!msg.echo) this.processRev++; return this.onChange(); }
         // An echo of our own "set": its text only, the value is already ours.
         if (id && !msg.echo) {
           (this.values.get(k) ?? this.values.set(k, {}).get(k)!)[id] = msg.v;
@@ -281,8 +286,14 @@ export class BridgeClient {
         return this.onChange();
       }
       case "dirty":
+        if (msg.track.startsWith(PROCESS)) { this.processRev++; return this.onChange(); }
         return this.saveSoon(msg.track, msg.key);
       case "state":
+        if (msg.track.startsWith(PROCESS)) {
+          this.stateWaiting.get(msg.track)?.({ data: msg.data, params: msg.params ?? [] });
+          this.stateWaiting.delete(msg.track);
+          return;
+        }
         return this.onState(msg.track, msg.key, msg.plugin, msg.data, msg.params ?? []);
       case "editor": {
         const k = `${msg.track}|${msg.key}`;
@@ -462,7 +473,7 @@ export class BridgeClient {
    *  input comes back as it went in, Bridge or not. Rejects with a message that
    *  names the plug-in when one isn't installed or doesn't load. */
   async render(trackId: string, frames: number, o: RenderOptions): Promise<{ latency: number }> {
-    const t = this.model?.fxTracks().find((x) => x.id === trackId);
+    const t = o.chain ? null : this.model?.fxTracks().find((x) => x.id === trackId);
     const tail = Math.max(0, Math.round(o.tail ?? 2 * 48000)), total = frames + tail;
     const input = async (pos: number, n: number): Promise<[Float32Array, Float32Array]> => {
       const l = new Float32Array(n), r = new Float32Array(n);
@@ -473,7 +484,7 @@ export class BridgeClient {
       }
       return [l, r];
     };
-    if (!t || !t.fx.some((s) => !fxOff(t, s))) {
+    if (!o.chain && (!t || !t.fx.some((s) => !fxOff(t, s)))) {
       for (let pos = 0; pos < total; pos += RENDER_BLOCK) {
         if (o.signal?.aborted) throw new Error("Render cancelled.");
         const n = Math.min(RENDER_BLOCK, total - pos), [l, r] = await input(pos, n);
@@ -502,14 +513,14 @@ export class BridgeClient {
     o.signal?.addEventListener("abort", abort);
     try {
       // Settings stored by hash come from the bucket first (fxstates.ts).
-      const states = await Promise.all(t.fx.map((s) =>
-        s.stateHash ? loadFxState(this.project.id, s.stateHash).then((b64) => b64 ?? s.state) : Promise.resolve(s.state)));
+      const slots = o.chain ? o.chain.slots.map((s) => ({ ...s, bypass: false })) : await Promise.all(t!.fx.map(async (s: FxSlot) => ({
+        key: s.key, plugin: s.plugin, bypass: fxOff(t!, s), by: s.by, params: s.params,
+        state: s.stateHash ? (await loadFxState(this.project.id, s.stateHash)) ?? s.state : s.state })));
       const ready = await new Promise<{ stream: number; latency: number }>((ok, no) => {
         const timer = setTimeout(() => no(new Error("Togeda Bridge took too long to load the plug-ins.")), 120_000);
         loaded = { ok: (v) => { clearTimeout(timer); ok(v); }, no: (e) => { clearTimeout(timer); no(e); } };
         if (failed) return loaded.no(failed);
-        this.send({ t: "chain", track: id, trackName: `${t.name} (render)`, project: this.project.id, projectName: this.project.name, rate: 48000,
-          slots: t.fx.map((s: FxSlot, i) => ({ key: s.key, plugin: s.plugin, bypass: fxOff(t, s), state: states[i], by: s.by, params: s.params })) });
+        this.send({ t: "chain", track: id, trackName: `${o.chain?.name ?? t!.name} (render)`, project: this.project.id, projectName: this.project.name, rate: 48000, slots });
       });
       loaded = null;
       stream = ready.stream;
@@ -557,6 +568,31 @@ export class BridgeClient {
       this.send({ t: "unchain", track: id });
     }
   }
+
+  /** Process Clip: a plug-in of its own, loaded but not playing, for its card and window. Returns its track id (key "p"). */
+  openProcess(plugin: string, state: string | null, params: Record<string, number>, name: string): string {
+    const id = `${PROCESS}${this.nextRender++}`;
+    this.send({ t: "chain", track: id, trackName: name, project: this.project.id, projectName: this.project.name, rate: 48000,
+      slots: [{ key: "p", plugin, bypass: false, state, by: "", params }] });
+    return id;
+  }
+  closeProcess(id: string) {
+    this.send({ t: "unchain", track: id });
+    this.chains.delete(id);
+    this.params.delete(`${id}|p`);
+    this.stateWaiting.delete(id);
+  }
+  /** The process plug-in's settings now: base64 and its parameter values. */
+  processState(id: string): Promise<{ data: string; params: { id: string; v: number }[] }> {
+    return new Promise((ok, no) => {
+      const timer = setTimeout(() => { this.stateWaiting.delete(id); no(new Error("Togeda Bridge didn't send the plug-in's settings.")); }, 15_000);
+      this.stateWaiting.set(id, (s) => { clearTimeout(timer); ok(s); });
+      this.send({ t: "state", track: id, key: "p" });
+    });
+  }
+  /** Goes up when a process plug-in's settings change (its card or its window). */
+  processRev = 0;
+  private stateWaiting = new Map<string, (s: { data: string; params: { id: string; v: number }[] }) => void>();
 
   // Collaborators' parameter changes reach running plug-ins as they happen.
   // A slot that has just started gets every value again (it may have loaded
