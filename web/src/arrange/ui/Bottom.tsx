@@ -34,7 +34,7 @@ export function Bottom() {
   useSignal(ui);
   if (st.detailHidden) return null;
   return (
-    <section id="bottom" className="detail flex-none flex flex-col border-t border-line relative bg-side" style={{ height: DETAIL_H }}>
+    <section id="bottom" className="detail flex-none flex flex-col border-t border-line relative bg-side max-[699px]:hidden" style={{ height: DETAIL_H }}>
       <div className="flex-1 min-h-0 flex">
         <div className="flex-1 min-w-0 flex flex-col"><Detail /></div>
         <PictureDock />

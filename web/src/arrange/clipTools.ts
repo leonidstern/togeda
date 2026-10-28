@@ -103,7 +103,7 @@ export async function consolidate(d: ClipToolDeps, tracks: string[], s: number, 
     const inside = model.clips().filter((c) => c.span.t === t && !c.lane && !c.mute && c.span.s < e && c.span.s + model.lengthTicks(c) > s)
       .sort((a, b) => a.span.s - b.span.s);
     const name = (inside[0]?.name || model.track(t)?.name || "Audio").slice(0, 64);
-    const info = await d.media.importFile(wav(chs, `${name.slice(0, 50)} Consolidated.wav`));
+    const info = await d.media.importFile(wav(chs, `${name.slice(0, 50)} Consolidated.wav`, model.startSeconds() + start / RATE)); // stamped at s (bwf.ts)
     const colors = new Set(inside.map((c) => c.color));
     placed.push({ t, hash: info.hash, frames: info.frames, name, ...(colors.size === 1 && inside[0]?.color !== undefined ? { color: inside[0].color } : {}) });
   }
@@ -114,6 +114,7 @@ export async function consolidate(d: ClipToolDeps, tracks: string[], s: number, 
     for (const p of placed) {
       const id = model.addClip({ track: p.t, tick: s, blob: p.hash, frames: p.frames, name: p.name }, false);
       if (p.color !== undefined) model.setClipLook([id], { color: p.color });
+      model.setFileStamp(p.hash, model.startSeconds() + start / RATE, false);
       ids.push(id);
     }
     model.doc.commit();

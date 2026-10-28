@@ -38,6 +38,9 @@ Projects**, **Shared with Me** and **Trash**.
   Trash for 30 days; right-click it there to **Restore** it. After 30 days
   it is deleted for good, with its history and versions. Audio it shares
   with your other projects stays in those.
+- Right-click the open project and choose **Project Settings…** for the
+  song's Start Timecode (see [Start timecode and time
+  stamps](04-picture.md#start-timecode-and-time-stamps)).
 - **Sign Out** is in the same place.
 
 ## The project window
@@ -115,6 +118,20 @@ a time, each on its own track, and the message at the bottom counts them
 ("Importing 2 of 5"). Files play at once, before they finish uploading. Short
 loops come in warped to the project tempo; see [Warping](07-warping.md).
 
+### Files with a time stamp
+
+WAVs from Pro Tools, field recorders and most DAWs carry a time stamp (BWF):
+the time of day they were recorded, or where they sat in the session. Such
+files land at that time, counted from the song's **Start Timecode**
+([Start timecode and time stamps](04-picture.md#start-timecode-and-time-stamps)),
+so stems from another session line up on their own. Files without one land
+where you drop them.
+
+If the time stamps are before the song's start, or an hour or more after it
+(a Pro Tools session at 01:00:00:00 dropped on a song that starts at
+00:00:00:00), the files keep their spacing from where you dropped them, and
+the message at the bottom says which Start Timecode would place them.
+
 When you open a project in a new browser, or someone shares one with you, its
 audio still has to download. Each clip waits in its track color, faded, and
 fills up from left to right as its audio comes in. The name bar says
@@ -137,6 +154,10 @@ Studio One and others.
   included, and play through Togeda Bridge.
 - MIDI and the other DAW's own devices are left out. A short report lists
   what was skipped.
+
+An editor's `.aaf` (Premiere Pro, Media Composer, Resolve, Pro Tools) opens
+the same way, with its tracks lined up with the picture by timecode; see
+[The editor's tracks](04-picture.md#the-editors-tracks-aaf).
 
 ## Share
 

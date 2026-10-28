@@ -9,6 +9,8 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "react-aria-components";
 import { Checkbox, cx, fieldClass, Push, segItem, segOn, Sheet } from "../../ui/kit";
+import { aafSequence } from "../aaf/sequence";
+import { writeAaf } from "../aaf/write";
 import { writeDawproject } from "../dawproject/write";
 import { fxState, loadFxState } from "../fxstates";
 import {
@@ -133,10 +135,12 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
 
   const stems = opts.kind === "stems";
   const project = opts.kind === "project";
+  const aaf = opts.kind === "aaf";
+  const asFile = project || aaf; // one file of the arrangement, nothing rendered
   const video = opts.kind === "video";
   const toShare = video && opts.videoFor === "share";
   const picture = ctx.picture;
-  const range = project || video ? null : rangeTicks(ctx, opts);
+  const range = asFile || video ? null : rangeTicks(ctx, opts);
   const fx = withPlugins(model); // printed through Togeda Bridge, or left out
   const printing = opts.plugins === "printed" && fx.length > 0;
   const busy = stage !== "setup";
@@ -156,7 +160,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
   const stemCh = (t: Track) => opts.mode === "heard" || (printing && t.fx.some((s) => !fxOff(t, s))) ? 2 : channels.get(t.id) ?? 2;
   const picked = stems ? tracks.filter(on) : [];
   const fileCount = stems ? picked.length + 1 : 1;
-  const totalBytes = project ? 0 : toShare ? ((shareRate + SHARE_AUDIO) / 8) * seconds
+  const totalBytes = asFile ? 0 : toShare ? ((shareRate + SHARE_AUDIO) / 8) * seconds
     : frames * bytes * (2 + picked.reduce((n, t) => n + stemCh(t), 0)) + (video ? picture?.file?.size ?? 0 : 0);
   // For the Editor needs the original: it copies the picture as it is. To Share decodes the original or the shared copy.
   const shareTc = (f: number) => picture ? framesToTc(picture.tcFrames + f, picture.r) : "";
@@ -281,12 +285,43 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     (window as unknown as { __lastExport?: unknown }).__lastExport = { name, size: r.blob.size, report: r.report, files: r.files, plugins: r.plugins, lanes: r.lanes };
   };
 
+  // An .aaf for Pro Tools and video editors: the clips as they sit, the audio inside (./aaf/).
+  const goAaf = async (o: ExportOptions) => {
+    setMissing(missingAudio(model, media));
+    setStage("running");
+    setDetail(null);
+    setProgress(0.2);
+    await new Promise((r) => setTimeout(r, 30)); // the bar shows before the work
+    const pic = ctx.picture ? { rate: ctx.picture.r, tc: ctx.picture.tcFrames, at: ctx.picture.at, offset: 0 } : null;
+    let blob: Blob, seq: ReturnType<typeof aafSequence>;
+    try {
+      seq = aafSequence(model, media, { warps: ctx.engine.warps, picture: pic, title: ctx.project });
+      blob = writeAaf(seq.out);
+    } catch (e) {
+      setStage("setup");
+      setDetail(<div className={warn}>Couldn't write the AAF: {e instanceof Error ? e.message : String(e)}.</div>);
+      return;
+    }
+    const name = outName(ctx, o);
+    download(name, blob);
+    held.current = blob.size;
+    saved.current = null;
+    const clips = seq.out.tracks.reduce((n, t) => n + t.clips.length, 0);
+    const notes = [...seq.report, ...(seq.missing.length ? [`Left out, still loading: ${list(seq.missing.slice(0, 4))}${seq.missing.length > 4 ? ` and ${seq.missing.length - 4} more` : ""}.`] : []),
+      ...(blob.size > 2e9 ? ["It's over 2 GB, which some apps can't open. Export a shorter part of the song or fewer tracks if it won't open."] : [])];
+    setDetail(<div className={ok}><b>Saved {name}</b><br />{seq.out.tracks.length} track{seq.out.tracks.length === 1 ? "" : "s"}, {clips} clip{clips === 1 ? "" : "s"}, {mb(blob.size)}{pic ? `, starting at ${framesToTc(seq.out.tc.start, pic.rate)}` : ""}.
+      {notes.length > 0 && <ul className="mt-1 mb-0 pl-[18px] list-disc">{notes.map((l) => <li key={l}>{l}</li>)}</ul>}</div>);
+    setStage("done");
+    (window as unknown as { __lastExport?: unknown }).__lastExport = { name, size: blob.size, blob, report: notes, tracks: seq.out.tracks.length, clips, missing: seq.missing };
+  };
+
   const go = async (o: ExportOptions) => {
     // A video ends with the picture: no tail, 48 kHz, 24 or 16-bit (To Share: float for the AAC), no M4A.
     if (o.kind === "video") o = { ...o, span: span!, tail: "none", m4a: false, rate: RATE,
       format: o.videoFor === "share" ? "float32" : o.format === "int16" ? "int16" : "int24" };
     save(ctx, o, addMix, target);
     if (o.kind === "project") { await goProject(o); return; }
+    if (o.kind === "aaf") { await goAaf(o); return; }
     lastNotes = o.notes;
     const miss = missingAudio(model, media);
     setMissing(miss);
@@ -319,10 +354,10 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
   const seg = (group: "kind" | "mode" | "format" | "rate" | "range" | "plugins" | "tail", items: [string, string, boolean?][], value: string | undefined, off = false) =>
     segOf(group, items, value, (v) => set({ [group]: group === "rate" ? Number(v) : v } as Partial<ExportOptions>), off);
   const segOf = (group: string, items: [string, string, boolean?][], value: string | undefined, pick: (v: string) => void, off = false) => (
-    <div role="group" data-group={group} className="flex flex-wrap gap-0.5 p-0.5 rounded-2 bg-seg min-w-0">
+    <div role="group" data-group={group} className={cx("flex gap-0.5 p-0.5 rounded-2 bg-seg min-w-0", items.length > 4 ? "flex-nowrap" : "flex-wrap")}>
       {items.map(([v, label, dis]) => (
         <Button key={v} data-v={v} aria-pressed={v === value} isDisabled={busy || off || dis} onPress={() => pick(v)}
-          className={cx("lbl flex-1 px-2", segItem, v === value && segOn)}>{label}</Button>
+          className={cx("lbl flex-1", segItem, items.length > 4 ? "!px-1.5" : "px-2", v === value && segOn)}>{label}</Button>
       ))}
     </div>
   );
@@ -361,10 +396,11 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
 
   const left = (
     <div className="grid grid-cols-[58px_minmax(0,1fr)] items-center gap-x-2.5 gap-y-1.5 content-start">
-      <span className={label}>Export</span>{seg("kind", [["stems", "Stems"], ["mix", "Mix"], ...(picture ? [["video", "Video"] as [string, string]] : []), ["project", "DAWproject"]], opts.kind)}
+      <span className={label}>Export</span>{seg("kind", [["stems", "Stems"], ["mix", "Mix"], ...(picture ? [["video", "Video"] as [string, string]] : []), ["project", "DAWproject"], ["aaf", "AAF"]], opts.kind)}
       <span className={subRow}>{stems ? "One ZIP: a WAV per track, all the same length, plus the reference mix and Session info.txt."
         : video ? "The picture with the Main mix as its sound. The video's own sound is left out."
         : project ? "One .dawproject file for Bitwig Studio, Cubase, Studio One and others: tracks, clips with their audio, sends, plug-ins with their settings, automation and sections."
+        : aaf ? `One .aaf file for Pro Tools, Media Composer, Premiere Pro and Resolve: each track's clips with their audio inside, clip gain, fades and crossfades, volume and pan, and markers${picture ? `, starting at the picture's timecode` : ""}. Tracks go dry: plug-ins and sends stay here.`
         : `One stereo WAV. No limiter, no normalizing${opts.format === "int16" ? "; 16-bit is dithered" : ", no dither"}.`}</span>
       {video && picture && <>
         <span className={label}>For</span>{segOf("for", [["editor", "For the Editor"], ["share", "To Share", aacOk === false]], opts.videoFor ?? "editor",
@@ -385,13 +421,13 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
           ? shareRange ? `${shareTc(shareRange.first)} to ${shareTc(shareRange.first + shareRange.count)} (${clock(seconds)})${opts.range === "loop" ? ": the loop" : opts.range === "selection" ? ": the selection" : ""}, whole frames of the picture.` : "Nothing of the picture is in it."
           : `${picture.tc} to ${picture.endTc} (${clock(seconds)}), from the picture's first frame, where it starts in the song. A copied picture can only be cut on a keyframe, so the editor's file is always the whole picture.`}</span>
       </>}
-      {!project && !video && <>
+      {!asFile && !video && <>
         <span className={label}>Range</span>{seg("range", [["song", "Whole Song"], ["loop", "Loop", !ctx.loop], ["selection", "Selection", !ctx.selection], ["bars", "Bars"]], opts.range)}
         {opts.range === "bars"
           ? <div className="col-start-2 flex items-center gap-1.5 text-sm text-text2 mb-1">Bars {barField(0)} to {barField(1)} <span className="tabular-nums">{rangeText()}</span></div>
           : <span className={subRow}>{rangeText()}</span>}
       </>}
-      {!project && !video && fx.length > 0 && <>
+      {!asFile && !video && fx.length > 0 && <>
         <span className={label}>Tail</span>{seg("tail", [["none", "None"], ["2s", "2 s"], ["silent", "Until Silent"]], opts.tail, !printing)}
         <span className={subRow}>{!printing ? "Only printed plug-ins ring on, so with Left Out every file stops at the end."
           : opts.tail === "silent" ? "Reverb and delay ring out after the end until they fall silent, up to 10 s. Every file gets the same tail."
@@ -401,18 +437,21 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
         <span className={label}>Stems</span>{seg("mode", [["mixing", "For Mixing"], ["heard", "As Heard"]], opts.mode)}
         <span className={subRow}>{opts.mode === "mixing" ? "Pre-fader and pre-pan at unity gain, for the engineer. Mono tracks stay mono." : "Post-fader and post-pan, always stereo: the stems add up to the mix."}</span>
       </>}
-      {!project && fx.length > 0 && <>
+      {!asFile && fx.length > 0 && <>
         <span className={label}>Plug-ins</span>{seg("plugins", [["printed", "Printed", !bridgeOn], ["off", "Left Out"]], opts.plugins)}
         <span className={subRow}>{opts.plugins === "printed"
           ? `Through Togeda Bridge first, as fast as the plug-ins go.${stems ? ` Each stem has its own track's plug-ins${fx.includes("Main") ? "; only the reference mix has Main's" : ""}.` : ""}`
           : `Every file is dry, as if the plug-ins were off.${bridgeOn ? "" : " Connect Togeda Bridge to print them."}`}</span>
       </>}
-      <span className={label}>{toShare ? "Sound" : "Format"}</span>{project
+      <span className={label}>{toShare ? "Sound" : "Format"}</span>{aaf
+        ? segOf("format", [["int24", "24-bit WAV"]], "int24", () => {})
+        : project
         ? seg("format", [["int24", "24-bit WAV"], ["float32", "32-bit Float WAV"]], opts.format === "float32" ? "float32" : "int24")
         : toShare ? segOf("sound", [["aac", `AAC ${SHARE_AUDIO / 1000} kbps`]], "aac", () => {})
         : video ? seg("format", [["int24", "24-bit"], ["int16", "16-bit"]], opts.format === "int16" ? "int16" : "int24")
         : seg("format", [["int24", "24-bit"], ["int16", "16-bit"], ["float32", "32-bit Float"]], opts.format)}
-      <span className={subRow}>{project ? `${RATE / 1000} kHz, the project rate. For the audio files in the project.`
+      <span className={subRow}>{aaf ? `${RATE / 1000} kHz, the project rate, a mono file per channel inside the .aaf, as Pro Tools keeps them. Warped clips go as they play here.`
+        : project ? `${RATE / 1000} kHz, the project rate. For the audio files in the project.`
         : toShare ? `The Main mix, stereo, ${RATE / 1000} kHz.`
         : video ? `Stereo PCM at ${RATE / 1000} kHz, the rate for video${opts.format === "int16" ? ", with triangular dither" : ", no dither"}.`
         : opts.format === "int16" ? "WAV files with triangular dither, for CD and players that need 16-bit."
@@ -428,7 +467,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
         <Checkbox className="text-sm min-w-0" data-act="burn-in" isSelected={opts.burnIn !== false} isDisabled={busy} onChange={(burnIn) => set({ burnIn })}>Burn in timecode</Checkbox>
         <span className={subRow}>{opts.burnIn !== false ? "White on a dark box at the bottom of every frame, so reviewers can name the exact frame." : "A clean picture, nothing drawn on it."}</span>
       </>}
-      {!project && !video && <>
+      {!asFile && !video && <>
         <span className={label}>Rate</span>{seg("rate", [["48000", "48 kHz"], ["44100", "44.1 kHz"]], String(rate))}
         <span className={subRow}>{rate === RATE ? "The project rate, no resampling." : "Resampled from 48 kHz, flat to 20 kHz. For CD and music services that ask for 44.1 kHz."}</span>
         <span className={label}>Copy</span>
@@ -477,6 +516,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
             <span className="text-text2">Length</span><span className="tabular-nums">{clock(seconds)}{picture.file ? ` · about ${mb(totalBytes)}` : ""}</span>
           </div>
           : project ? fileRow("project", outName(ctx, opts), "DAWproject", "Every track, clip, send, plug-in setting and automation lane")
+          : aaf ? fileRow("aaf", outName(ctx, opts), "AAF", `Every track's clips and audio, fades, clip gain, volume and pan${picture ? `, from ${picture.tc}` : ""}`)
             : !stems ? fileRow("mix", outName(ctx, opts), "Stereo", printing ? `Every track's plug-ins; ${mainLine}` : "Plug-ins left out")
             : <>
               {fileRow("mix", "00 Reference Mix.wav", "Stereo", printing ? mainLine : undefined)}
@@ -500,7 +540,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
   );
 
   const canAdd = !!ctx.addToProject;
-  const summary = project ? "" : toShare ? (shareRate && shareRange ? `1 file, ${clock(seconds)}, about ${mb(totalBytes)}` : "")
+  const summary = asFile ? "" : toShare ? (shareRate && shareRange ? `1 file, ${clock(seconds)}, about ${mb(totalBytes)}` : "")
     : video ? (picture?.file ? `1 file, ${clock(seconds)}, about ${mb(totalBytes)}` : "")
     : `${fileCount} file${fileCount === 1 ? "" : "s"}, ${clock(seconds)} each${printing && opts.tail !== "none" ? " plus the tail" : ""}, about ${mb(totalBytes)}`;
 
@@ -515,7 +555,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
             {missing.slice(0, 6).map((g, i) => <li key={i}>{g.clip} on {g.track}, bar {g.bar}</li>)}
             {missing.length > 6 && <li>and {missing.length - 6} more</li>}
           </ul>
-          {project ? "They're left out of the .dawproject file." : "They export as silence and are listed in Session info.txt."}</div>
+          {asFile ? `They're left out of the ${aaf ? ".aaf" : ".dawproject"} file.` : "They export as silence and are listed in Session info.txt."}</div>
       )}
       {noVideo && <div data-no-video className={warn}>{noVideo}</div>}
       {detail}
@@ -530,7 +570,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
               : <Push small className={square} data-act="add-mix" onPress={() => void addToProject(saved.current!.name, saved.current!.mix!)}>Add Mix to Project Audio</Push>)}
           </span>
           : <>
-            {!project && !video && <Checkbox className="text-sm mr-auto" data-act="add-mix-check" isSelected={addMix && canAdd} isDisabled={busy || !canAdd} onChange={setAddMix}>
+            {!asFile && !video && <Checkbox className="text-sm mr-auto" data-act="add-mix-check" isSelected={addMix && canAdd} isDisabled={busy || !canAdd} onChange={setAddMix}>
               {canAdd ? "Add the mix to Project Audio" : "Only editors can add the mix to Project Audio"}</Checkbox>}
             <span className="text-text2 text-xs tabular-nums">{summary}</span>
           </>}
@@ -546,7 +586,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
           : <>
             <Push className={square} data-act="close" onPress={close}>Cancel</Push>
             <Push primary className={square} data-act="go" isDisabled={stage === "running" || (stems && !picked.length) || (video && (!!noVideo || (toShare ? !shareSrc || aacOk === null : !src)))} onPress={() => void go(opts)}>
-              {missing.length ? "Export Without Them" : project ? "Export" : video ? "Export Video" : `Export ${fileCount} File${fileCount === 1 ? "" : "s"}`}</Push>
+              {missing.length ? "Export Without Them" : asFile ? "Export" : video ? "Export Video" : `Export ${fileCount} File${fileCount === 1 ? "" : "s"}`}</Push>
           </>}
       </div>
     </Sheet>
