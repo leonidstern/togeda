@@ -34,24 +34,27 @@ namespace {
 constexpr const wchar_t* kClass = L"TogedaBridgeWindow";
 constexpr UINT kRun = WM_APP + 1;  // lParam: a std::function<void()>* from postMain
 constexpr UINT_PTR kRefreshTimer = 1, kSnapshotTimer = 2, kCopiedTimer = 3;
-enum : UINT { kNewCode = 100, kRescan, kForget, kQuit, kCopyCode, kFormatBase = 200 };
+enum : UINT { kNewCode = 100, kRescan, kForget, kQuit, kCopyCode, kRetry, kFormatBase = 200 };
 
 HWND gWindow = nullptr;
 std::unique_ptr<Bridge> gBridge;
 std::unique_ptr<Updater> gUpdater;
 std::vector<std::pair<HWND, std::string>> gFormats;  // checkbox, format
 int gDpi = 96;
-HWND gCopy = nullptr;
+HWND gCopy = nullptr, gRetry = nullptr;
 HFONT gStateFont, gCodeFont, gNameFont, gSmallFont, gFooterFont;
 
 // What the window shows, from the last refresh.
 struct View {
     std::wstring state, code, detail, footer;
+    std::wstring skipped;  // plug-ins the scan skipped (Scan.h), with Try Again under them
     COLORREF dot = RGB(170, 170, 170);
     bool name = false;  // `code` holds the connected browser's name
 } gView;
 
 int px(int v) { return MulDiv(v, gDpi, 96); }
+
+void fitHeight(bool skipped);
 
 HFONT font(int size, int weight) {
     return CreateFontW(-px(size), 0, 0, 0, weight, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
@@ -127,19 +130,42 @@ void refresh() {
     }
     v.footer = wformat("%d plug-ins%s · CPU %.0f%%", st.plugins, st.scanning ? ", looking for more…" : "",
                        st.cpu);
+    if (!st.skipped.empty() && !st.scanning) {
+        std::string names;
+        for (const auto& n : st.skipped) names += (names.empty() ? "" : ", ") + n;
+        v.skipped = toWide("Skipped, crashed or didn't finish loading: " + names);
+    }
+    if (v.skipped.empty() != gView.skipped.empty()) fitHeight(!v.skipped.empty());
     gView = v;
     ShowWindow(gCopy, !paired && st.code.size() == 6 ? SW_SHOW : SW_HIDE);
+    ShowWindow(gRetry, gView.skipped.empty() ? SW_HIDE : SW_SHOW);
     for (const auto& [box, format] : gFormats)
         SendMessageW(box, BM_SETCHECK, gBridge->formatShown(format) ? BST_CHECKED : BST_UNCHECKED, 0);
     InvalidateRect(gWindow, nullptr, TRUE);
 }
 
-// Layout, in 96-dpi pixels: status line, code, detail, format checkboxes, footer.
-constexpr int kWidth = 300, kHeight = 224;
+// Layout, in 96-dpi pixels: status line, code, detail, format checkboxes,
+// skipped plug-ins and Try Again (only when there are some), footer.
+constexpr int kWidth = 300, kHeight = 224, kSkippedHeight = 76;
 constexpr RECT kStateRow{0, 16, kWidth, 34}, kCode{0, 40, kWidth, 86}, kCopy{kWidth / 2 - 45, 88, kWidth / 2 + 45, 112},
     kDetail{20, 116, kWidth - 20, 152};
 constexpr int kFormatsTop = 160, kFormatsHeight = 20;
+constexpr RECT kSkipped{20, 188, kWidth - 20, 232}, kRetryRect{kWidth / 2 - 45, 236, kWidth / 2 + 45, 260};
 constexpr RECT kFooter{0, 194, kWidth, 212};
+
+RECT footerRect() {
+    RECT r = kFooter;
+    if (!gView.skipped.empty()) r.top += kSkippedHeight, r.bottom += kSkippedHeight;
+    return r;
+}
+
+// The window grows by the skipped plug-ins' lines and Try Again while there are some.
+void fitHeight(bool skipped) {
+    RECT window, r{0, 0, px(kWidth), px(kHeight + (skipped ? kSkippedHeight : 0))};
+    AdjustWindowRectEx(&r, DWORD(GetWindowLongW(gWindow, GWL_STYLE)), TRUE, 0);
+    GetWindowRect(gWindow, &window);
+    SetWindowPos(gWindow, nullptr, window.left, window.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+}
 
 RECT scaled(RECT r) { return {px(r.left), px(r.top), px(r.right), px(r.bottom)}; }
 
@@ -175,7 +201,8 @@ void paint(HDC dc) {
     text(dc, gView.code, scaled(kCode), gView.name ? gNameFont : gCodeFont, GetSysColor(COLOR_WINDOWTEXT),
          DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_END_ELLIPSIS);
     text(dc, gView.detail, scaled(kDetail), gSmallFont, secondary, DT_CENTER | DT_WORDBREAK);
-    text(dc, gView.footer, scaled(kFooter), gFooterFont, tertiary, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+    if (!gView.skipped.empty()) text(dc, gView.skipped, scaled(kSkipped), gSmallFont, secondary, DT_CENTER | DT_WORDBREAK);
+    text(dc, gView.footer, scaled(footerRect()), gFooterFont, tertiary, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
 }
 
 // Leo 2026-10-27: a button to copy the pairing code, to paste it in the DAW.
@@ -185,6 +212,15 @@ void buildCopy() {
                             r.right - r.left, r.bottom - r.top, gWindow, reinterpret_cast<HMENU>(UINT_PTR(kCopyCode)),
                             GetModuleHandleW(nullptr), nullptr);
     SendMessageW(gCopy, WM_SETFONT, reinterpret_cast<WPARAM>(gSmallFont), TRUE);
+}
+
+// Try Again under the skipped plug-ins: a rescan that tries them again.
+void buildRetry() {
+    const RECT r = scaled(kRetryRect);
+    gRetry = CreateWindowExW(0, L"BUTTON", L"Try Again", WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON, r.left, r.top,
+                             r.right - r.left, r.bottom - r.top, gWindow, reinterpret_cast<HMENU>(UINT_PTR(kRetry)),
+                             GetModuleHandleW(nullptr), nullptr);
+    SendMessageW(gRetry, WM_SETFONT, reinterpret_cast<WPARAM>(gSmallFont), TRUE);
 }
 
 void copyCode() {
@@ -320,7 +356,7 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             copyCode();
         } else if (id == kNewCode) {
             gBridge->newCode();
-        } else if (id == kRescan) {
+        } else if (id == kRescan || id == kRetry) {
             gBridge->rescan();
         } else if (id == kForget) {
             gBridge->forgetPairings();
@@ -460,6 +496,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int show) {
     gBridge->addHost(makeClapHost(o.dataDir, {}, postMain));
     gBridge->setMidi(makeSystemMidi());
     buildCopy();
+    buildRetry();
     buildFormats();
     gBridge->start();
     if (!std::getenv("DAW_BRIDGE_SNAPSHOT")) registerLink();

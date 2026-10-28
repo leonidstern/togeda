@@ -22,6 +22,16 @@ wrong type reads as its default and never ends the process.
 | Windows app (VST3, CLAP; own updater) | `bridge/src/win` |
 | Headless build for tests and CI | `bridge/src/headless` |
 
+Plug-in scanning (`core/Scan.cpp`): VST3 bundles with a
+`Contents/Resources/moduleinfo.json` are read from it without loading the
+plug-in. Everything else is opened by helper processes (`--scan <format>
+<list> <out>`), four at a time and 16 files each, at below normal priority.
+A helper writes one JSON line per file as it goes; the bridge restarts it
+after the file it crashed or hung on (60 s without progress). Those files are
+skipped until Rescan (`Host::retrySkipped`), and the window lists them
+(`BridgeStatus::skipped`). The e2e checks this with copies of the test CLAP
+named "Hangs" and "Crashes" (`DAW_BRIDGE_SCAN_TIMEOUT_MS` shortens the wait).
+
 Offline rendering (exports, Commit) goes through `bridge.render()` in
 `web/src/arrange/bridge/client.ts`: Togeda Bridge loads its own copy of the
 track's chain (track id `render:<n>:<track>`) and the page streams blocks

@@ -537,7 +537,10 @@ public:
     std::string format() const override { return "CLAP"; }
 
     std::vector<PluginDesc> list(const std::atomic<bool>& cancel) override {
-        const json files = scanInHelpers({"CLAP", dataDir_ / "clap-cache.json", "files"}, pluginPaths(), cancel);
+        ScanSpec spec{"CLAP", dataDir_ / "clap-cache.json", "files", nullptr, retry_.exchange(false)};
+        auto scan = scanInHelpers(spec, pluginPaths(), cancel);
+        skipped_ = fileNames(scan.skipped);
+        const json& files = scan.entries;
         std::vector<PluginDesc> out;
         std::map<std::string, std::string> paths;
         for (const auto& [path, entry] : files.items()) {
@@ -574,6 +577,9 @@ public:
         if (!plugin->setup(id.substr(std::strlen(kPrefix)), maxFrames, error)) return done(nullptr, error);
         done(std::move(plugin), {});
     }
+
+    std::vector<std::string> skipped() const override { return skipped_; }
+    void retrySkipped() override { retry_ = true; }
 
 private:
     // The standard folders (searched recursively), $CLAP_PATH, and the extra ones.
@@ -629,6 +635,8 @@ private:
     PostMain post_;
     std::mutex pathsMutex_;                                   // list() runs on the scan thread
     std::map<std::string, std::string> paths_;                // plug-in id -> file or bundle
+    std::vector<std::string> skipped_;                        // scan thread
+    std::atomic<bool> retry_{false};
     std::map<std::string, std::shared_ptr<Module>> modules_;  // stay loaded once used
 };
 

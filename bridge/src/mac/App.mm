@@ -65,6 +65,8 @@ std::string host(const std::string& origin) {
     NSButton* _safari;
     NSTextField* _footer;
     NSStackView* _formats;
+    NSTextField* _skipped;
+    NSButton* _retry;
     id<NSObject> _activity;
     BOOL _trusted;
     SPUStandardUpdaterController* _updater;
@@ -235,11 +237,21 @@ std::string host(const std::string& origin) {
     _formats = [NSStackView new];
     _formats.spacing = 12;
 
+    // Plug-ins the scan skipped (Scan.h), by name, with Rescan as a button.
+    _skipped = label(@"", 11, NSFontWeightRegular);
+    _skipped.textColor = NSColor.secondaryLabelColor;
+    _skipped.alignment = NSTextAlignmentCenter;
+    _retry = [NSButton buttonWithTitle:@"Try Again" target:self action:@selector(rescan:)];
+    _retry.bezelStyle = NSBezelStyleRounded;
+    _retry.controlSize = NSControlSizeSmall;
+    _retry.font = [NSFont systemFontOfSize:11];
+
     _footer = label(@"", 10, NSFontWeightRegular);
     _footer.textColor = NSColor.tertiaryLabelColor;
     _footer.alignment = NSTextAlignmentCenter;
 
-    NSStackView* stack = [NSStackView stackViewWithViews:@[ stateRow, _code, _copy, _detail, _safari, _formats, _footer ]];
+    NSStackView* stack =
+        [NSStackView stackViewWithViews:@[ stateRow, _code, _copy, _detail, _safari, _formats, _skipped, _retry, _footer ]];
     stack.orientation = NSUserInterfaceLayoutOrientationVertical;
     stack.alignment = NSLayoutAttributeCenterX;
     stack.spacing = 6;
@@ -249,6 +261,7 @@ std::string host(const std::string& origin) {
     stack.edgeInsets = NSEdgeInsetsMake(34, 20, 16, 20);  // top clears the window buttons
     stack.translatesAutoresizingMaskIntoConstraints = NO;
     [_detail.widthAnchor constraintLessThanOrEqualToConstant:240].active = YES;
+    [_skipped.widthAnchor constraintLessThanOrEqualToConstant:240].active = YES;
 
     NSView* content = _window.contentView;
     [content addSubview:stack];
@@ -355,6 +368,12 @@ std::string host(const std::string& origin) {
     _safari.hidden = _trusted || !st.tls;
     for (NSButton* b in _formats.arrangedSubviews)
         b.state = _bridge->formatShown(b.identifier.UTF8String) ? NSControlStateValueOn : NSControlStateValueOff;
+    std::string skipped;
+    for (const auto& n : st.skipped) skipped += (skipped.empty() ? "" : ", ") + n;
+    _skipped.stringValue = st.skipped.empty() ? @""
+                                              : [NSString stringWithFormat:@"Skipped, crashed or didn't finish loading: %s",
+                                                                           skipped.c_str()];
+    _skipped.hidden = _retry.hidden = st.skipped.empty() || st.scanning;
     _footer.stringValue = [NSString stringWithFormat:@"%d plug-ins%@ · CPU %.0f%%", st.plugins,
                                                      st.scanning ? @", looking for more…" : @"", st.cpu];
 }

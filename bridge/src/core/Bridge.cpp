@@ -260,6 +260,7 @@ void Bridge::forgetPairings() {
 }
 
 void Bridge::rescan() {
+    for (auto& h : hosts_) h->retrySkipped();
     startScan();
     if (platform_.changed) platform_.changed();
 }
@@ -349,8 +350,9 @@ void Bridge::startScan() {
             auto list = hosts_[i]->list(scanCancel_);
             if (scanCancel_) return;
             platform_.postMain([this, alive, format = hosts_[i]->format(), list = std::move(list),
-                                last = i + 1 == hosts_.size()] {
+                                skipped = hosts_[i]->skipped(), last = i + 1 == hosts_.size()] {
                 if (auto a = alive.lock(); !a || !*a) return;
+                skipped_[format] = skipped;
                 catalog_.erase(std::remove_if(catalog_.begin(), catalog_.end(),
                                               [&](const PluginDesc& d) { return d.format == format; }),
                                catalog_.end());
@@ -1105,6 +1107,8 @@ BridgeStatus Bridge::status() const {
     for (const auto& [name, err] : midiIn_)
         if (err.empty()) st.midiOpen.push_back(name);
     st.cpu = cpu_;
+    for (const auto& [format, names] : skipped_)
+        for (const auto& n : names) st.skipped.push_back(n + " (" + format + ")");
     for (const auto& [id, sp] : sessions_) {
         BridgeStatus::Client c;
         c.origin = sp->conn->origin;

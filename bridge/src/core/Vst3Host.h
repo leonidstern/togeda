@@ -26,6 +26,8 @@ std::unique_ptr<Host> makeVst3Host(std::filesystem::path dataDir, std::vector<st
 // Loads one bundle in this process and lists its effects: the scan helper's
 // work (Scan.h), never called in the bridge itself.
 nlohmann::json vst3ScanFile(const std::string& path);
+// Describes a bundle from its moduleinfo.json without loading it; null when it has none.
+nlohmann::json vst3ModuleInfo(const std::string& path);
 
 // Native editor window (macOS: mac/Vst3Editor.mm, Windows: win/Vst3Editor.cpp;
 // elsewhere none yet). Attaches the view, follows its resize requests;
