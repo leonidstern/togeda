@@ -8,6 +8,7 @@ import { TRACK } from "../../palette";
 import type { Media, MediaInfo } from "../media";
 import { PPQ, type Fades, type ImportFx, type ImportLane, type ImportSpec, type ImportTrack, type Model } from "../model";
 import { Session } from "../session";
+import { TempoMap, ticksPerBar } from "../tempomap";
 import { MAX_MARKERS, WarpMap, type WarpMarker } from "../warpmap";
 import { readDawproject, type PlanAuto, type PlanClip } from "./read";
 
@@ -52,11 +53,19 @@ export async function importDawproject(file: File, h: {
   // make way); otherwise ours stays and the audio lands at the same seconds.
   const empty = model.clips().length === 0 && new Session(model, h.user).clips().length === 0;
   const bpm = empty ? plan.bpm : model.bpm();
+  const rate = model.rate();
+  // An empty project takes the file's tempo map too (steps, ramps, signature changes); one with
+  // audio keeps its own map, and the audio lands at the seconds it was heard.
+  const tempo = empty ? planMap(plan, rate) : null;
+  const map = tempo?.map ?? model.tempoMap();
   if (!empty && Math.abs(plan.bpm - bpm) > 1e-6) {
     report.changed.push(`The project keeps its tempo of ${+bpm.toFixed(2)} BPM (the file is at ${+plan.bpm.toFixed(2)}); the audio still plays at the times it was heard.`);
   }
-  const rate = model.rate();
-  const ticks = (sec: number) => sec * (bpm / 60) * PPQ;
+  if (!empty && plan.tempo.length) report.changed.push(`The song's tempo changes were left out (the project keeps its own tempo); clips stay where they were heard.`);
+  if (!empty && plan.sigs.length > 1) report.changed.push("Time signature changes were left out; the project keeps its own.");
+  const ticks = (sec: number) => map.tickAt(sec * rate);
+  /** Beats from a clip's start at `start` seconds to `t` seconds after it. */
+  const beatsIn = (start: number) => (t: number) => (ticks(start + t) - ticks(start)) / PPQ;
 
   // Audio: every file once. A warped or stretched clip stays warped here,
   // its warp map as warp markers (step 2), unless the map is one our warping
@@ -64,7 +73,7 @@ export async function importDawproject(file: File, h: {
   // its own, as before.
   const clips = plan.tracks.flatMap((t) => [...t.clips, ...t.slots.map((x) => x.clip)]);
   const live = new Map<object, { wb: number; wm: WarpMarker[]; o: number; n: number }>();
-  for (const c of clips) if (c.warp) { const w = liveWarp(c.warp, bpm, rate); if (w) live.set(c, w); }
+  for (const c of clips) if (c.warp) { const w = liveWarp(c.warp, beatsIn(c.start), rate); if (w) live.set(c, w); }
   const files = [...new Set(clips.filter((c) => !c.warp || live.has(c)).map((c) => c.file))];
   const warped = clips.filter((c) => c.warp && !live.has(c));
   const total = files.length + warped.length;
@@ -125,8 +134,9 @@ export async function importDawproject(file: File, h: {
     if (w) {
       // Warp markers: the clip starts on its first marker's frame; a part
       // before the song's start is cut off.
-      const map = new WarpMap(w.wm, w.wb, rate);
-      const srcOf = (sec: number) => Math.round(map.frame(map.beat(w.o) + (sec * bpm) / 60) - w.o); // source frames after the start
+      const wmap = new WarpMap(w.wm, w.wb, rate);
+      const beats = beatsIn(c.start);
+      const srcOf = (sec: number) => Math.round(wmap.frame(wmap.beat(w.o) + beats(sec)) - w.o); // source frames after the start
       const cut = c.start < 0 ? srcOf(-c.start) : 0, o = w.o + cut;
       const n = Math.min(w.n - cut, info.frames - o);
       if (n <= 0) return null;
@@ -192,14 +202,16 @@ export async function importDawproject(file: File, h: {
     ? { volumeDb: plan.master.volumeDb, auto: plan.master.auto.map(mainLane), fx: mainFx } : null;
   laneCount += master?.auto.length ?? 0;
   const spec: ImportSpec = {
-    bpm: empty ? plan.bpm : null, sig: empty ? plan.sig : null, clearEmpty: empty, tracks, master,
+    bpm: empty ? tempo!.map.bpm0 : null, sig: empty ? tempo!.map.sig0 as [number, number] : null, clearEmpty: empty, tracks, master,
+    tempo: tempo?.map.points.map(({ tick, bpm, ramp }) => ({ tick, bpm, ramp })), sigs: tempo?.map.sigs.map(({ bar, n, d }) => ({ bar, n, d })),
     markers: plan.markers.map((m) => ({ tick: ticks(m.sec), name: m.name })),
   };
   // Session View: new scenes after the project's own, each slot's clip in it.
   let slotCount = 0;
   const slots = plan.tracks.map((t) => t.slots.flatMap((x) => {
     const m = modelClip(x.clip);
-    return m ? [{ scene: x.scene, loop: x.loop, len: Math.max(1, Math.round(ticks(x.len))), clip: m }] : [];
+    // Session View clips play at the song's first tempo.
+    return m ? [{ scene: x.scene, loop: x.loop, len: Math.max(1, Math.round(x.len * (map.bpm0 / 60) * PPQ)), clip: m }] : [];
   }));
   const usedScenes = new Set(slots.flat().map((x) => x.scene));
   h.progress(`Adding ${plural(tracks.length, "track")}…`);
@@ -229,8 +241,34 @@ export async function importDawproject(file: File, h: {
       spec.markers.length ? plural(spec.markers.length, "marker") : "",
       usedScenes.size ? `${plural(usedScenes.size, "scene")} with ${plural(slotCount, "Session View clip")}` : ""].filter(Boolean).join(", "),
   );
-  if (empty) report.imported.push(`Tempo ${+plan.bpm.toFixed(2)} BPM, ${plan.sig[0]}/${plan.sig[1]}`);
+  if (empty) {
+    const m = tempo!.map, more = [m.points.length ? plural(m.points.length, "tempo change") : "", m.sigs.length ? plural(m.sigs.length, "time signature change") : ""].filter(Boolean);
+    report.imported.push(`Tempo ${+m.bpm0.toFixed(2)} BPM, ${m.sig0[0]}/${m.sig0[1]}${more.length ? `, with ${more.join(" and ")}` : ""}`);
+  }
   return report;
+}
+
+/**
+ * The file's tempo map as ours: its tempo points (a "linear" point glides to
+ * the next, which here is a ramp on that next point) and its signature
+ * changes on whole bars, counted through the signatures before them.
+ */
+export function planMap(plan: { bpm: number; sig: [number, number]; tempo: { beat: number; bpm: number; linear: boolean }[]; sigs: { beat: number; n: number; d: number }[] }, rate: number) {
+  const src = plan.tempo, at0 = src.filter((p) => p.beat <= 0).at(-1);
+  const bpm0 = Math.min(999, Math.max(20, at0?.bpm ?? src[0]?.bpm ?? plan.bpm));
+  // A point that changes nothing (the same tempo, no ramp into it or from it) is left out.
+  const pts = src.flatMap((p, i) => (p.beat > 0 && (p.bpm !== src[i - 1]?.bpm || p.linear) ? [{ id: `t${i}`, tick: Math.round(p.beat * PPQ), bpm: Math.min(999, Math.max(20, p.bpm)), ramp: !!src[i - 1]?.linear }] : []));
+  let sig0 = plan.sig, bar = 0, beat = 0, [n, d] = plan.sig;
+  const sigs: { id: string; bar: number; n: number; d: number }[] = [];
+  for (const [i, s] of plan.sigs.entries()) {
+    if (s.beat <= 1e-6) { sig0 = [s.n, s.d]; [n, d] = sig0; continue; }
+    const at = bar + Math.max(1, Math.round((s.beat - beat) / (ticksPerBar(n, d) / PPQ)));
+    if (s.n === n && s.d === d) continue;
+    beat += ((at - bar) * ticksPerBar(n, d)) / PPQ;
+    bar = at; n = s.n; d = s.d;
+    sigs.push({ id: `s${i}`, bar, n, d });
+  }
+  return { map: new TempoMap(bpm0, pts, rate, sig0, sigs) };
 }
 
 /**
@@ -240,17 +278,20 @@ export async function importDawproject(file: File, h: {
  * the map has fewer than two usable points, goes back, has a segment our
  * warping can't play (past 8x or under 1/8x), or too many points.
  */
-export function liveWarp(warp: [number, number][], bpm: number, rate: number): { wb: number; wm: WarpMarker[]; o: number; n: number } | null {
-  // Source seconds per timeline second between two markers.
-  const speed = (a: WarpMarker, b: WarpMarker) => (b.f - a.f) / rate / (((b.b - a.b) * 60) / bpm);
-  const wm: WarpMarker[] = [];
+export function liveWarp(warp: [number, number][], bpm: number | ((t: number) => number), rate: number): { wb: number; wm: WarpMarker[]; o: number; n: number } | null {
+  // Beats from the clip's start: at one tempo, or through the song's tempo map.
+  const beatsOf = typeof bpm === "number" ? (t: number) => (t * bpm) / 60 : bpm;
+  const wm: WarpMarker[] = [], at: number[] = [];
   for (const [t, src] of warp) {
-    const m = { f: Math.round(src * rate), b: (t * bpm) / 60 }, last = wm[wm.length - 1];
+    const m = { f: Math.round(src * rate), b: beatsOf(t) }, last = wm[wm.length - 1];
     if (last && (m.f <= last.f || m.b <= last.b)) continue;
-    if (last && !(speed(last, m) >= 1 / 8 && speed(last, m) <= 8)) return null;
-    wm.push(m);
+    // Source seconds per timeline second between two markers.
+    const speed = last ? (m.f - last.f) / rate / (t - at[at.length - 1]) : 1;
+    if (!(speed >= 1 / 8 && speed <= 8)) return null;
+    wm.push(m); at.push(t);
   }
   if (wm.length < 2 || wm.length > MAX_MARKERS) return null;
   const first = wm[0], last = wm[wm.length - 1];
-  return { wb: Math.min(999, Math.max(20, bpm / speed(first, last))), wm, o: first.f, n: last.f - first.f };
+  // Seg. BPM: the clip's beats per minute of its own audio.
+  return { wb: Math.min(999, Math.max(20, (60 * (last.b - first.b)) / ((last.f - first.f) / rate))), wm, o: first.f, n: last.f - first.f };
 }

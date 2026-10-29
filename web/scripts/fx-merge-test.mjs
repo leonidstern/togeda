@@ -19,8 +19,10 @@ const peerTmp = await strip("peer.ts", "./.fx-merge-peer.mjs");
 const wmTmp = await strip("warpmap.ts", "./.fx-merge-warpmap.mjs");
 const valTmp = await strip("values.ts", "./.fx-merge-values.mjs");
 const tcTmp = await strip("timecode.ts", "./.fx-merge-timecode.mjs");
+const tempoMapTmp = await strip("tempomap.ts", "./.fx-merge-tempomap.mjs");
+process.on("exit", () => rmSync(tempoMapTmp, { force: true }));
 const tmp = await strip("model.ts", "./.fx-merge-model.mjs",
-  (c) => c.replace(/"loro-crdt\/web"/g, '"loro-crdt"').replace(/"\.\/peer"/g, '"./.fx-merge-peer.mjs"').replace(/"\.\/warpmap"/g, '"./.fx-merge-warpmap.mjs"').replace(/"\.\/values"/g, '"./.fx-merge-values.mjs"').replace(/"\.\/timecode"/g, '"./.fx-merge-timecode.mjs"'));
+  (c) => c.replace(/"loro-crdt\/web"/g, '"loro-crdt"').replace(/"\.\/peer"/g, '"./.fx-merge-peer.mjs"').replace(/"\.\/warpmap"/g, '"./.fx-merge-warpmap.mjs"').replace(/"\.\/values"/g, '"./.fx-merge-values.mjs"').replace(/"\.\/timecode"/g, '"./.fx-merge-timecode.mjs"').replace(/"\.\/tempomap"/g, '"./.fx-merge-tempomap.mjs"'));
 const { Model, fxOff, macroValue } = await import(tmp.href);
 rmSync(tmp);
 rmSync(peerTmp);

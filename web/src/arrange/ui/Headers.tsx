@@ -59,6 +59,7 @@ export function Headers() {
           {/* Rows are rebuilt on the next frame, so a track deleted since then has none to draw. */}
           {rows.map((r) => r.kind === "master" ? <MasterRow key="master" r={r} />
             : r.kind === "picture" ? <PictureRow key="picture" r={r} />
+            : r.kind === "tempo" ? <TempoRow key="tempo" r={r} />
             : r.kind === "auto" ? <AutoRow key={r.key} r={r} />
             : !byId.has(r.trackId) ? null
             : REVIEW ? <ReviewMixRow key={r.key} r={r} t={byId.get(r.trackId)!} />
@@ -105,6 +106,31 @@ function MasterRow({ r }: { r: Row }) {
       </div>
       <Meter id="master" className="w-[5px] my-1.5 mr-1.5 flex-none" />
       <HeightGrip id="master" h={r.h} />
+    </div>
+  );
+}
+
+/**
+ * The tempo track's header: its name with the tempo and signature at my
+ * playhead, and how to add changes, as Logic's global tracks show them.
+ */
+function TempoRow({ r }: { r: Row }) {
+  const app = useApp();
+  const { model, act, here, playhead, canEdit } = app;
+  useSignal(here);
+  const t = playhead(), [n, d] = model.sigAt(t), bpm = model.bpmAt(t);
+  const menu = (e: { clientX: number; clientY: number }) => act.openMenu(e.clientX, e.clientY, app.tempo.menu(t, -1, -1));
+  return (
+    <div className={cx(th, "tempo border-main bg-side select-none")} style={{ top: r.y, height: r.h }} data-track="tempo"
+      onContextMenu={(e) => { e.preventDefault(); menu(e); }}>
+      <div className={strip} style={{ background: "var(--color-accent)" }} />
+      <div className="body flex-1 min-w-0 pl-2 pr-2 pt-1 pb-1 flex flex-col gap-0.5">
+        <div className="h-ctl-xs flex-none flex items-center gap-2 min-w-0">
+          <span className="name text-sm font-medium whitespace-nowrap">Tempo</span>
+          <span className="text-xs text-text2 whitespace-nowrap tabular-nums" data-tempo-here>{Number(bpm.toFixed(2))} BPM · {n}/{d}</span>
+        </div>
+        <span className="text-xs text-text3 leading-[1.3]">{canEdit() ? "Double-click the line to add a tempo change, the top strip a time signature" : "Tempo and time signature changes"}</span>
+      </div>
     </div>
   );
 }
@@ -322,7 +348,8 @@ function TrackRow({ r, t, grab, dragging }: { r: Row; t: Track; grab: Grab; drag
       <div className={strip} style={{ background: app.trackColor(t) }} />
       {/* Left: the name line, then the inserts one per line (Leo 2026-10-28, Pro Tools' Edit window inserts). */}
       <div className="body flex-1 min-w-0 pl-2 pr-1 pt-1 pb-0.5 flex flex-col gap-0.5 overflow-hidden">
-        <div ref={nameRef} className="min-h-[18px] flex-none flex items-center gap-1 min-w-0">
+        {/* The tags (takes, Time) wrap under the name rather than squeeze it mid-word. */}
+        <div ref={nameRef} className="min-h-[18px] flex-none flex flex-wrap items-center gap-x-1 gap-y-0.5 min-w-0">
           {t.group && (
             <Button className="fold size-4 border-0 p-0 bg-transparent text-text2 grid place-items-center" data-group-fold={t.id}
               aria-expanded={groupOpen} aria-label={groupOpen ? "Close group" : "Open group"} onPress={() => act.foldGroup(t.id)}>
@@ -337,10 +364,13 @@ function TrackRow({ r, t, grab, dragging }: { r: Row; t: Track; grab: Grab; drag
           )}
           {renaming
             ? <RenameField name={t.name} onDone={(name) => { setRenaming(false); st.renaming = null; if (name) act.rename(t.id, name); }} />
-            : <span className={cx("name text-sm leading-[14px] font-medium min-w-0 line-clamp-2 [overflow-wrap:anywhere]", t.mute && "text-text3")} data-rename={t.id}
+            : <span className={cx("name text-sm leading-[14px] font-medium shrink-0 max-w-full line-clamp-2 [overflow-wrap:anywhere]", t.mute && "text-text3")} data-rename={t.id}
               data-info="Double-click to rename" onDoubleClick={() => { if (canEdit()) setRenaming(true); }}>{nameBreaks(t.name)}</span>}
           {t.lanes.length > 0 && <span className="chip text-micro bg-ctl rounded-1 px-1.5 py-px whitespace-nowrap">{t.lanes.length} take{t.lanes.length === 1 ? "" : "s"}</span>}
           {t.group && <span className="chip text-micro bg-ctl rounded-1 px-1.5 py-px whitespace-nowrap" data-group-count={t.id}>{memberCount} track{memberCount === 1 ? "" : "s"}</span>}
+          {/* Pro Tools' timebase (Leo 2026-10-28): a Time track keeps its clips at their time when the tempo changes. */}
+          {t.timebase === "time" && <span className="timebase chip text-micro bg-ctl rounded-1 px-1.5 py-px whitespace-nowrap" data-timebase={t.id}
+            data-info="Time track: clips and automation stay at their time when the tempo changes · right-click the header to change the timebase">Time</span>}
           <span className="flex-1" />
           {RECORDING && <ToggleButton className={cx(tb, "arm text-red data-selected:bg-red data-selected:text-white !rounded-1")} data-arm={t.id} isSelected={st.armed === t.id}
             aria-label={`Arm ${t.name} for recording`} isDisabled={!canEdit()} onChange={() => act.arm(t.id)}>

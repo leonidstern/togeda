@@ -71,6 +71,7 @@ import { probeShare } from "./mp4share";
 import { readPcm, soundTracks } from "./mov";
 import { spoken } from "./voice";
 import { createPictureEdit } from "./pictureEdit";
+import { createTempoEdit } from "./tempoEdit";
 import { MidiControl } from "./midi/control";
 import { fmtTime, REVIEW, reviewTitle } from "../review/data";
 import { buildReviewDoc, reviewInfo } from "../review/doc";
@@ -188,6 +189,8 @@ const freshState = (): LocalState => ({
   bypass: false,
   autoShow: false,
   autoShown: new Map(),
+  tempoShow: null,
+  tempoSel: null,
   autoMode: new Map(),
   autoSel: null,
 });
@@ -202,7 +205,7 @@ if (REVIEW) {
 /** The bridge link a track plays through: none while every plug-in is bypassed (only I hear that). */
 const linkFor = (id: string) => (st.bypass ? -1 : bridge.linkOf(id));
 // Automation (./automation.ts, ./autoEdit.ts): Touch and Latch return to the line over 100 ms, values at least 10 ms apart.
-const newAutoRec = () => new AutoRecorder(model, () => model.framesToTicks(model.rate() * 0.1), () => model.framesToTicks(model.rate() * 0.01));
+const newAutoRec = () => new AutoRecorder(model, () => model.ticksFor(playheadTick(), model.rate() * 0.1), () => model.ticksFor(playheadTick(), model.rate() * 0.01));
 let autoRec = newAutoRec();
 const autoNode = (track: string) => (track === "master" ? model.masterId() : track);
 const staticAuto = (track: string, target: AutoTarget) =>
@@ -220,6 +223,12 @@ const newAutoEdit = () => createAutoEdit({
   staticValue: staticAuto, heardValue: heardAuto,
 });
 let autoEdit = newAutoEdit();
+// The tempo track (./tempoEdit.ts): tempo and signature changes.
+const newTempoEdit = () => createTempoEdit({
+  model, st, rows: () => rows, snap: (t, free) => snap(t, free), canEdit: () => canEdit(),
+  invalidate: (m) => { if (scene) scene.tempo = tempoEdit.draw(rows); invalidate(m); }, toast: (t) => toast(t),
+});
+let tempoEdit = newTempoEdit();
 // The picture track (./video.ts plays the file, ./pictureEdit.ts the timeline side).
 function newPic() {
   const p = new PictureTrack(project, model);
@@ -285,6 +294,9 @@ let exporting: ExportContext | null = null;
 let importReport: ImportReport | null = null;
 let importing = false;
 const ui = signal();
+/** The tempo and signature where the playhead is changed (the toolbar shows them; the tempo map moves them along the song). */
+const here = signal();
+let hereKey = "";
 const toastListeners = new Set<(text: string) => void>();
 
 const myColor = () => PEOPLE[sync.colorIdx() % PEOPLE.length];
@@ -505,14 +517,14 @@ function newSession() {
   });
 }
 const ctx: Ctx = {
-  ui, model, sync, media, bridge, fxPanel, st, rec, midi, // model, sync and media change with the project (switchProject)
+  ui, here, model, sync, media, bridge, fxPanel, st, rec, midi, // model, sync and media change with the project (switchProject)
   collab: () => collab,
   rows: () => rows,
   selectedTracks: () => selectedTracks(),
   inClosedGroup: (t) => inClosedGroup(t),
   canEdit, myColor, others, trackColor, personColor, fmtPos, audioState, fxTrouble, projectName, projectId: () => project, toast,
-  warpPending: (c) => isWarped(c) && engine.warps.pending(c, model.bpm()),
-  warpFailed: (c) => isWarped(c) && engine.warps.failedFor(c, model.bpm()),
+  warpPending: (c) => isWarped(c) && engine.warps.pending(c, warpTempoOf(c)),
+  warpFailed: (c) => isWarped(c) && engine.warps.failedFor(c, warpTempoOf(c)),
   onsets: (blob) => engine.warps.onsets(media, blob),
   playhead: () => playheadTick(),
   snap: (tick, free) => snap(tick, free),
@@ -525,6 +537,7 @@ const ctx: Ctx = {
   commands,
   keySet: () => keySet,
   picture: { track: pic, edit: picEdit },
+  tempo: tempoEdit,
   fades: fadesApi,
   strip: stripApi,
   session: newSession(),
@@ -563,7 +576,13 @@ const ctx: Ctx = {
     warpMode: setWarpMode,
     segBpm: setSegBpm,
     warpSet: setWarpParts,
-    setSig(n, d) { if (canEdit() && (n !== model.sig()[0] || d !== model.sig()[1])) model.setSig(n, d); else ui.bump(); },
+    setSig(n, d) {
+      // The signature where the playhead is: the change in force there, or the song's first.
+      const map = model.tempoMap(), bar = Math.floor(map.barAt(playheadTick()) + 1e-9), ch = map.sigs.filter((x) => x.bar <= bar).at(-1);
+      const [n0, d0] = ch ? [ch.n, ch.d] : model.sig();
+      if (!canEdit() || (n === n0 && d === d0)) { ui.bump(); return; }
+      if (ch) model.editSigs([{ id: ch.id, bar: ch.bar, n, d }]); else model.setSig(n, d);
+    },
     toggleSidebar() { st.sidebar = !st.sidebar; ui.bump(); },
     openProject: (id) => void switchProject(id),
     async renameProject(name: string) {
@@ -710,10 +729,12 @@ function sendView() {
 
 // ---------- Time and values ----------
 
+/** The song's tempo where a warped clip plays (model.ts warpTempo). */
+const warpTempoOf = (c: Clip) => model.warpTempo(c, (c.blob && media.get(c.blob)?.frames) || c.span.o + c.span.n);
 function snapTicks(): number {
   if (st.snap === "off") return 0;
   if (st.snap === "frame") return model.video() ? model.framesToTicks(model.rate() / model.videoRate().fps) : PPQ / 4;
-  if (st.snap === "bar") return model.ticksPerBar();
+  if (st.snap === "bar") return model.ticksPerBarAt(playheadTick());
   // Triplets ("8t"): three in the time of two (Leo's pick 6, 2026-10-28).
   if (st.snap.endsWith("t")) return ((PPQ * 4) / Number(st.snap.slice(0, -1))) * (2 / 3);
   return (PPQ * 4) / Number(st.snap);
@@ -727,21 +748,25 @@ function snap(t: number, free = false): number {
   }
   // Zoomed in past the grid (the super zoom), edits go where you put them.
   const g = snapTicks() * st.pxPerTick > size.w ? 0 : snapTicks();
-  return Math.max(0, free || !g ? Math.round(t) : Math.round(t / g) * g);
+  if (free || !g) return Math.max(0, Math.round(t));
+  const map = model.tempoMap();
+  if (map.oneSig) return Math.max(0, Math.round(t / g) * g);
+  // With signature changes the grid starts again at each bar line.
+  const bar = Math.floor(map.barAt(t) + 1e-9), bs = map.tickOfBar(bar), next = map.tickOfBar(bar + 1);
+  if (st.snap === "bar") return Math.max(0, t - bs < next - t ? bs : next);
+  const c = bs + Math.round((t - bs) / g) * g;
+  return Math.max(0, Math.round(Math.abs(next - t) < Math.abs(c - t) ? next : c));
 }
 function fmtPos(t: number): string {
   // A review sent with the picture's timecode reads in timecode (the sender's choice).
   if (REVIEW?.data.times === "timecode" && st.clock === "time") return fmtTime(REVIEW.data, model.ticksToFrames(t) / model.rate());
   if (st.clock === "time") {
-    const s = (t / PPQ) * (60 / model.bpm());
+    const s = model.tempoMap().frameAt(t) / model.rate();
     return `${Math.floor(s / 60)}:${(s % 60).toFixed(2).padStart(5, "0")}`;
   }
-  const tpb = model.ticksPerBar();
-  const beatT = (PPQ * 4) / model.sig()[1];
-  const bar = Math.floor(t / tpb) + 1;
-  const beat = Math.floor((t % tpb) / beatT) + 1;
-  const six = Math.floor((t % beatT) / (beatT / 4)) + 1;
-  return `${bar}.${beat}.${six}`;
+  // Bars and beats through the tempo map's signatures.
+  const p = model.tempoMap().pos(t), beatT = (PPQ * 4) / p.d;
+  return `${p.bar + 1}.${p.beat + 1}.${Math.floor(p.ticks / (beatT / 4)) + 1}`;
 }
 
 function playheadTick(): number {
@@ -775,6 +800,7 @@ function buildScene(): Scene {
   for (const [, p] of others()) for (const id of p.sel ?? []) theirs.set(id, p);
   rows = [];
   let y = picEdit.addRow(rows, 0, st.heights.get("picture") ?? PICTURE_H);
+  if (!REVIEW) y = tempoEdit.addRow(rows, y);
   const rowOf = new Map<string, number>();
   const foldedInto = new Map<string, number>(); // a track in a closed group -> the row its clips show on, dimmed (Logic)
   for (const t of tracks) {
@@ -820,7 +846,10 @@ function buildScene(): Scene {
       line: c.gp.length ? { at: (f: number) => dbToGain(gainLineDb(c, f) - c.gainDb), sig: JSON.stringify(c.gp),
         pts: c.gp.map(([f]): [number, number] => [c.span.s + model.srcToTicks(c, f - c.span.o), gainLineDb(c, f)]) } : undefined,
       pcm: media.get(c.blob!)?.channels,
-      warped: map ? { at: (t: number) => map.frame(map.beat(frameAtS) + t / PPQ), sig: map.sig() } : undefined };
+      warped: map ? { at: (t: number) => map.frame(map.beat(frameAtS) + t / PPQ), sig: map.sig() }
+        // Unwarped audio across a tempo change: a tick isn't the same length all along the clip.
+        : !isWarped(c) && !model.tempoMap().steadyOver(s, c.span.s + model.lengthTicks(c))
+          ? { at: (t: number) => c.span.o + model.ticksToSrc(c, s - c.span.s + t), sig: `${model.mapHash()}@${c.span.s}` } : undefined };
   };
   const usedBy = new Map<string, { s: number; e: number; label: string }[]>();
   const sliver = model.framesToTicks(model.rate() / 10); // no tag for a sliver (F4)
@@ -892,7 +921,7 @@ function buildScene(): Scene {
     if (p.drag) {
       const c = clips.find((x) => x.id === p.drag!.target);
       const row = c?.lane ? rowOf.get(`${p.drag.value.t}/${c.lane}`) : rowOf.get(p.drag.value.t);
-      if (row !== undefined) ghosts.push({ row, s: p.drag.value.s, e: p.drag.value.s + (c ? model.srcToTicks(c, p.drag.value.n) : model.framesToTicks(p.drag.value.n)), color });
+      if (row !== undefined) ghosts.push({ row, s: p.drag.value.s, e: p.drag.value.s + (c ? model.srcToTicks({ ...c, span: p.drag.value }, p.drag.value.n) : model.ticksFor(p.drag.value.s, p.drag.value.n)), color });
     }
     if (p.cursor) {
       const row = rowOf.get(p.cursor[1]);
@@ -902,11 +931,11 @@ function buildScene(): Scene {
   }
   if (fileGhost) ghosts.push({ ...fileGhost, color: C.accent }); // drop marks are the app's blue (Leo 2026-10-28)
   return {
-    rows, clips: out, ticksPerBeat: (PPQ * 4) / model.sig()[1], ticksPerBar: model.ticksPerBar(), bpm: model.bpm(),
+    rows, clips: out, ticksPerBeat: (PPQ * 4) / model.sig()[1], ticksPerBar: model.ticksPerBar(), bpm: model.bpm(), map: model.tempoMap(),
     markers: model.markers(), loop: st.loop, playhead: playheadTick(), others: playheads, cursors, ghosts,
     accent: C.accent, dropRow: st.dropRow, trackDrop: st.trackDrop, selectedRows: (() => { const sel = selectedTracks(); return rows.filter((r) => r.kind !== "lane" && r.kind !== "auto" && sel.includes(r.trackId)).map((r) => r.key); })(), guide: dragGuide(out),
     recording: rec.on && rowOf.has(rec.track) ? { row: rowOf.get(rec.track)!, s: rec.tick0 } : null,
-    auto: autoEdit.draw(rows),
+    auto: autoEdit.draw(rows), tempo: tempoEdit.draw(rows),
     picture: picEdit.draw(rows), rulerTc: picEdit.rulerTc(),
     xfades: xfades.flatMap((x) => { const row = rowOf.get(x.b.span.t); return row === undefined ? [] : [{ row, s: x.s, e: x.e, lin: x.lin }]; }),
     strip: stripDraw(rowOf),
@@ -923,15 +952,15 @@ function dragGuide(clips: Scene["clips"]): Scene["guide"] {
   const p = d.preview.get(d.primary), c = clips.find((x) => x.clipId === d.primary && x.editable);
   if (!p || !c) return null;
   const pc = model.clips().find((x) => x.id === d.primary);
-  const s = p.s, e = p.s + (pc ? model.srcToTicks(pc, p.n) : model.framesToTicks(p.n));
+  const s = p.s, e = p.s + (pc ? model.srcToTicks({ ...pc, span: p }, p.n) : model.ticksFor(p.s, p.n));
   if (d.mode === "move") return { tick: s, row: c.row, text: fmtPos(s) };
   const tick = d.mode === "left" ? s : e;
-  return { tick, row: c.row, text: `${fmtPos(tick)} · ${fmtLen(e - s)}` };
+  return { tick, row: c.row, text: `${fmtPos(tick)} · ${fmtLen(e - s, s)}` };
 }
 /** A length in bars.beats.sixteenths, or in seconds on the time clock. */
-function fmtLen(t: number): string {
-  if (st.clock === "time") return `${((t / PPQ) * (60 / model.bpm())).toFixed(2)} s`;
-  const tpb = model.ticksPerBar(), beatT = (PPQ * 4) / model.sig()[1];
+function fmtLen(t: number, from = 0): string {
+  if (st.clock === "time") return `${((model.tempoMap().frameAt(from + t) - model.tempoMap().frameAt(from)) / model.rate()).toFixed(2)} s`;
+  const tpb = model.ticksPerBarAt(from), beatT = model.beatTicksAt(from);
   return `${Math.floor(t / tpb)}.${Math.floor((t % tpb) / beatT)}.${Math.floor((t % beatT) / (beatT / 4))}`;
 }
 
@@ -1052,6 +1081,8 @@ function frame() {
   if (!REVIEW) sendView();
   collab?.frame(view());
   $("#position").textContent = fmtPos(ph);
+  const tm = model.tempoMap(), hk = `${tm.bpmAt(ph).toFixed(2)}|${tm.sigAt(ph).join("/")}`;
+  if (hk !== hereKey) { hereKey = hk; here.bump(); if (engine.ready) engine.tempoHere(model, ph); }
   syncPicture(playing, ph);
   $("#play").classList.toggle("on", playing);
   updateMeters();
@@ -1505,7 +1536,10 @@ async function stopRecording() {
   }
 }
 function toggleLoop() {
-  if (st.loop.e <= st.loop.s) { const b = model.ticksPerBar(); const s = Math.floor(st.stopTick / b) * b; st.loop = { on: true, s, e: s + 4 * b }; }
+  if (st.loop.e <= st.loop.s) {
+    const map = model.tempoMap(), bar = Math.floor(map.barAt(st.stopTick) + 1e-9);
+    st.loop = { on: true, s: map.tickOfBar(bar), e: map.tickOfBar(bar + 4) };
+  }
   else st.loop.on = !st.loop.on;
   applyLoop();
   ui.bump();
@@ -1516,8 +1550,10 @@ function toggleLoop() {
 let TEMPO_NOTE_KEY = `daw.tempoNote.${project}`;
 function setTempo(v: number) {
   if (!canEdit() || !(v >= 20 && v <= 999)) { ui.bump(); return; }
-  if (v === model.bpm()) return;
-  model.setTempo(v);
+  // The tempo where the playhead is: the first tempo, or the tempo point in force there.
+  const at = playheadTick();
+  if (v === model.tempoMap().bpmAt(model.tempoMap().points.filter((p) => p.tick <= at).at(-1)?.tick ?? 0)) return;
+  model.setTempo(v, at);
   let noted = false;
   try { noted = !!localStorage.getItem(TEMPO_NOTE_KEY); localStorage.setItem(TEMPO_NOTE_KEY, "1"); } catch { /* private window */ }
   if (model.clips().some((c) => !isWarped(c)) && !noted) toast(`Clips without Warp keep their speed when the tempo changes. ${keyLabel("Mod+Z")} brings the old tempo back.`);
@@ -1545,7 +1581,7 @@ function editSnapshot() {
   return {
     tracks: new Map(model.allTracks().map((t) => [t.id, JSON.stringify(t)])),
     clips: new Map(model.clips().map((c) => [c.id, JSON.stringify(c)])),
-    markers: JSON.stringify(model.markers()), bpm: model.bpm(),
+    markers: JSON.stringify(model.markers()), bpm: model.bpm(), tempo: model.tempoMap().sig(),
     files: JSON.stringify([model.files(), model.folders()]),
   };
 }
@@ -1583,6 +1619,7 @@ function describeEdit(a: ReturnType<typeof editSnapshot>, b: ReturnType<typeof e
     volumeDb: "volume changed", pan: "pan changed", mute: "turned on or off", lanes: "takes changed", comp: "take choice changed",
     fx: "plug-ins changed", racks: "racks changed", sends: "sends changed", out: "output changed", input: "input changed" }));
   if (a.bpm !== b.bpm) parts.push(`tempo ${b.bpm} BPM`);
+  else if (a.tempo !== b.tempo) parts.push("tempo map changed");
   if (a.markers !== b.markers) parts.push("sections changed");
   if (a.files !== b.files && !parts.length) parts.push("Project Audio changed");
   return parts.join(", ");
@@ -1644,6 +1681,11 @@ canvasEl.addEventListener("pointerdown", (ev) => {
     if (autoEdit.down(h.row!, h.tick, x, y, ev)) { canvasEl.setPointerCapture(ev.pointerId); dragStarted(() => autoEdit.cancel()); }
     return;
   }
+  if (row?.kind === "tempo") {
+    if (tempoEdit.down(h.row!, h.tick, x, y, ev)) { canvasEl.setPointerCapture(ev.pointerId); dragStarted(() => tempoEdit.cancel()); }
+    return;
+  }
+  if (st.tempoSel) { st.tempoSel = null; scene.tempo = tempoEdit.draw(rows); }
   if (st.autoSel) autoEdit.clearSel();
   if (row?.kind === "picture") { locate(snap(h.tick)); return; } // a click on the filmstrip shows that frame
   if (row && row.kind !== "master") st.selectedTrack = row.trackId;
@@ -1797,6 +1839,11 @@ canvasEl.addEventListener("pointermove", (ev) => {
   const { x, y } = local(ev);
   if (autoEdit.dragging()) {
     const text = autoEdit.move(canvas.hit(scene, view(), x, y).tick, x, y, ev.shiftKey);
+    if (text) info.drag(text);
+    return;
+  }
+  if (tempoEdit.dragging()) {
+    const text = tempoEdit.move(canvas.hit(scene, view(), x, y).tick, x, y, ev.shiftKey);
     if (text) info.drag(text);
     return;
   }
@@ -1979,6 +2026,7 @@ function cancelDrag() {
 
 canvasEl.addEventListener("pointerup", () => {
   if (autoEdit.dragging()) { autoEdit.up(); dragEnded(); info.drag(""); return; }
+  if (tempoEdit.dragging()) { tempoEdit.up(); dragEnded(); info.drag(""); return; }
   const d = drag;
   drag = null;
   dragEnded();
@@ -2072,7 +2120,11 @@ function dragText(): string {
 function hoverText(h: Hit, x: number, y: number): string {
   const edit = canEdit();
   if (heightEdge(y)) return `Track edge: drag to resize · double-click: standard height · ${ALT}: every track`;
-  if (h.area === "markers") return edit ? "Sections: double-click to add a section · double-click a name to rename it" : "Sections";
+  if (h.area === "markers") {
+    const m = model.markers().filter((x) => x.tick <= h.tick && (h.tick - x.tick) * st.pxPerTick < 160).at(-1);
+    const lock = m ? (m.time ? ` · ${m.name || "This section"} is locked to its time: a tempo change doesn't move it` : "") : "";
+    return (edit ? "Sections: double-click to add a section · double-click a name to rename it · right-click: Lock to Time" : "Sections") + lock;
+  }
   if (h.area === "bars") return "Bar numbers: drag up or down to zoom, sideways to scroll · click: move the playhead · double-click: fit the song";
   if (h.area === "play") {
     if (loopEdge(x)) return "Loop edge: drag to change the loop";
@@ -2082,6 +2134,7 @@ function hoverText(h: Hit, x: number, y: number): string {
   if (h.area !== "lane") return "";
   const row = h.row !== null ? rows[h.row] : null;
   if (row?.kind === "auto") return autoEdit.hoverText(h.row!, h.tick, x, y);
+  if (row?.kind === "tempo") return tempoEdit.hoverText(h.row!, h.tick, x, y);
   if (row?.kind === "picture") return model.video() ? `Picture ${pic.tc(picEdit.secOf(h.tick))}: click to see this frame · right-click for the picture track's menu` : "";
   const c = h.clip;
   if (!c) return row?.kind === "lane" ? "Take lane: double-click to use this take here" : row && edit ? "Drag to select time on these tracks · drop audio files here · right-click for more" : "";
@@ -2100,7 +2153,7 @@ function hoverText(h: Hit, x: number, y: number): string {
   }
 }
 canvasEl.addEventListener("pointermove", (ev) => {
-  if (autoEdit.dragging()) return;
+  if (autoEdit.dragging() || tempoEdit.dragging()) return;
   info.drag(dragText());
   if (drag) return;
   const { x, y } = local(ev);
@@ -2119,6 +2172,7 @@ canvasEl.addEventListener("dblclick", (ev) => {
   // Double-click the loop brace: loop on or off, as in Live (the loop is this browser's own, so viewers too).
   if (h.area === "play" && st.loop.e > st.loop.s && h.tick >= st.loop.s && h.tick <= st.loop.e) { toggleLoop(); return; }
   if (h.area === "lane" && h.row !== null && rows[h.row]?.kind === "auto") { autoEdit.dblclick(h.row, x, y); return; }
+  if (h.area === "lane" && h.row !== null && rows[h.row]?.kind === "tempo") { tempoEdit.dblclick(h.row, h.tick, x, y); return; }
   // A clip (not a take): its Clip View, even with Track View showing or the Detail View hidden.
   if (h.area === "lane" && h.clip && (h.part === "body" || h.part === "select") && !(h.row !== null && rows[h.row]?.kind === "lane")) {
     st.fx = false; st.process = false; st.detailHidden = false;
@@ -2157,7 +2211,7 @@ canvasEl.addEventListener("contextmenu", (ev) => {
     ]);
     return;
   }
-  openMenu(ev.clientX, ev.clientY, canvasMenu(h));
+  openMenu(ev.clientX, ev.clientY, canvasMenu(h, x, y));
 });
 
 canvasEl.addEventListener("wheel", (ev) => {
@@ -2393,8 +2447,8 @@ function selectionRange(): [number, number] | null {
 
 function transport() { if (rec.on) void stopRecording(); else togglePlay(); }
 function jumpBars(dir: number) {
-  const bar = model.ticksPerBar(), at = playheadTick() / bar;
-  locate((dir < 0 ? Math.ceil(at - 1e-6) - 1 : Math.floor(at + 1e-6) + 1) * bar);
+  const map = model.tempoMap(), at = map.barAt(playheadTick());
+  locate(map.tickOfBar(dir < 0 ? Math.ceil(at - 1e-6) - 1 : Math.floor(at + 1e-6) + 1));
 }
 function copySelection() {
   const sel = st.range ? model.rangePieces(st.range.tracks, st.range.s, st.range.e) : selectedClips();
@@ -2685,6 +2739,7 @@ function heal() {
 let clickedDetail = false;
 addEventListener("pointerdown", (e) => { clickedDetail = !!(e.target as Element | null)?.closest?.("#bottom"); }, { capture: true });
 function deleteSelection() {
+  if (tempoEdit.deleteSelected()) return;
   if (autoEdit.deleteSelected()) return;
   const t = fxTrack();
   if (t && st.fxSel.length) { model.removeUnits(t.id, st.fxSel); st.fxSel = []; ui.bump(); return; } // Track View's devices
@@ -2720,8 +2775,8 @@ function paste(at = playheadTick(), track = st.selectedTrack) {
  */
 function nudgeTicks(): { step: number; onGrid: boolean } {
   const n = st.nudge;
-  if (n === "frame" && model.video()) return { step: model.framesToTicks(model.rate() / model.videoRate().fps), onGrid: false };
-  if (n.endsWith("ms")) return { step: model.framesToTicks((model.rate() * Number(n.slice(0, -2))) / 1000), onGrid: false };
+  if (n === "frame" && model.video()) return { step: model.ticksFor(playheadTick(), model.rate() / model.videoRate().fps), onGrid: false };
+  if (n.endsWith("ms")) return { step: model.ticksFor(playheadTick(), (model.rate() * Number(n.slice(0, -2))) / 1000), onGrid: false };
   if (/^\d+$/.test(n)) return { step: (PPQ * 4) / Number(n), onGrid: false };
   return { step: snapTicks() || PPQ / 4, onGrid: true };
 }
@@ -2983,6 +3038,7 @@ commands.push(
   { id: "go-section", label: "Go to Section 1 to 9", group: "Transport", keys: ["1", "2", "3", "4", "5", "6", "7", "8", "9"], keyText: "1 to 9",
     run: () => { const m = model.markers()[Number(lastKey.slice(-1)) - 1]; if (m) locate(m.tick); }, viewer: true },
   { id: "automation", label: "Show or Hide Automation", group: "View", keys: ["A"], run: () => ctx.act.toggleAuto(), viewer: true },
+  { id: "tempo-track", label: "Show or Hide Tempo Track", group: "View", keys: [], run: () => tempoEdit.toggle(), viewer: true },
   { id: "write-sel", label: "Write Current Value to Selection", group: "Edit", keys: [], run: () => { autoEdit.writeToSelection(); },
     enabled: () => !!st.autoSel && st.autoSel.e > st.autoSel.s },
   { id: "mono", label: "Mono (only you hear it)", group: "Transport", keys: [], run: () => ctx.act.toggleMono(), viewer: true },
@@ -3015,7 +3071,7 @@ commands.push(
   { id: "gain-down", label: "Clip Gain Down 1 dB", group: "Edit", keys: [isMac ? "Ctl+Shift+ArrowDown" : "Mod+Shift+ArrowDown"], run: () => clipGainStep(-1) },
   { id: "delete-time", label: "Delete Time", group: "Edit", keys: ["Mod+Shift+Delete"], run: () => shiftTime(true), enabled: () => !!st.range },
   { id: "insert-time", label: "Insert Silence", group: "Edit", keys: ["Mod+Shift+E", "Mod+I"], run: () => shiftTime(false), enabled: () => !!st.range },
-  { id: "delete", label: "Delete", group: "Edit", keys: ["Delete", "Mod+B"], run: deleteSelection, enabled: () => autoEdit.hasSelection() || hasSel() || (!!fxTrack() && st.fxSel.length > 0) },
+  { id: "delete", label: "Delete", group: "Edit", keys: ["Delete", "Mod+B"], run: deleteSelection, enabled: () => !!st.tempoSel || autoEdit.hasSelection() || hasSel() || (!!fxTrack() && st.fxSel.length > 0) },
   { id: "select-all", label: "Select All Clips", group: "Edit", keys: ["Mod+A"], run: () => { scene = buildScene(); select(scene.clips.filter((c) => c.editable).map((c) => c.key)); }, viewer: true }, // fresh: a split just before has new clips
   { id: "deselect", label: "Deselect", group: "Edit", keys: ["Escape"], run: () => { autoEdit.clearSel(); select([]); }, viewer: true },
   // Pro Tools' Tab to Transient. Its previous-hit key on Windows (Ctrl+Tab) is the browser's.
@@ -3403,9 +3459,10 @@ function cmd(id: string, over: { label?: string; run?: () => void; disabled?: bo
   };
 }
 
-function canvasMenu(h: Hit): MenuEntry[] {
+function canvasMenu(h: Hit, x = -1, y = -1): MenuEntry[] {
   if (h.area !== "lane") return rulerMenu(h.tick);
   const row = h.row !== null ? rows[h.row] : null;
+  if (row?.kind === "tempo") return tempoEdit.menu(h.tick, x, y);
   if (row?.kind === "auto" && row.laneId) return autoEdit.menu(row.trackId, row.laneId as AutoTarget, h.tick);
   if (row?.kind === "picture") return picEdit.menu();
   if (row && row.kind !== "master") st.selectedTrack = row.trackId;
@@ -3492,9 +3549,13 @@ function rulerMenu(tick: number): MenuEntry[] {
       { id: "play-section", label: `Play from “${sec.name}”`, run: () => { locate(sec.start); if (!engine.playing()) play(); } },
       { id: "loop-section", label: `Loop “${sec.name}”`, run: () => { st.loop = { on: true, s: sec.start, e: end }; applyLoop(); ui.bump(); } },
       { id: "rename-section", label: "Rename Section…", disabled: ro, run: () => renameSection(sec.key) },
+      // Logic's Lock SMPTE Position: the section keeps its time when the tempo changes.
+      { id: "lock-section", label: "Lock to Time", checked: !!model.markers().find((m) => m.id === sec.key)?.time, disabled: ro,
+        run: () => model.setMarkerLock([sec.key], !model.markers().find((m) => m.id === sec.key)?.time) },
       { id: "delete-section", label: "Delete Section", danger: true, disabled: ro, run: () => model.deleteMarker(sec.key) });
   }
-  items.push("-", { id: "loop-toggle", label: st.loop.on ? "Turn Loop Off" : "Turn Loop On", keys: keyLabel("L"), run: toggleLoop });
+  items.push("-", { id: "loop-toggle", label: st.loop.on ? "Turn Loop Off" : "Turn Loop On", keys: keyLabel("L"), run: toggleLoop },
+    { id: "tempo-track-show", label: "Show Tempo Track", checked: tempoEdit.shown(), run: tempoEdit.toggle });
   return items;
 }
 
@@ -3571,6 +3632,14 @@ function trackMenu(id: string): MenuEntry[] {
     { id: "solo", label: "Solo", keys: keyLabel("S"), checked: st.solo.has(id), run: () => toggleSolo(id) },
     ...(RECORDING ? [{ id: "arm", label: "Arm for Recording", checked: st.armed === id, disabled: ro || rec.on, run: () => ctx.act.arm(id) }] : []),
     ...ioMenu(id, ro),
+    // Pro Tools' timebase: Bars (ticks) or Time (samples), Leo 2026-10-28.
+    { id: "timebase", label: "Timebase", items: [
+      { id: "tb-bars", label: "Bars: Follows the Tempo", checked: t.timebase === "bars", disabled: ro, run: () => model.setTimebase([id], "bars") },
+      { id: "tb-time", label: "Time: Stays at Its Time", checked: t.timebase === "time", disabled: ro, run: () => model.setTimebase([id], "time") },
+      "-",
+      { id: "tb-all-bars", label: "Set All Tracks to Bars", disabled: ro, run: () => model.setTimebase(model.tracks().map((x) => x.id), "bars") },
+      { id: "tb-all-time", label: "Set All Tracks to Time", disabled: ro, run: () => model.setTimebase(model.tracks().map((x) => x.id), "time") },
+    ] },
     ...(t.lanes.length ? [{ id: "fold", label: st.takesShown.has(id) ? "Hide Takes" : "Show Takes", keys: keyLabel("U"), run: () => ctx.act.fold(id) }] : []),
     "-",
     ...(t.group ? [
@@ -3808,7 +3877,7 @@ function setWarpOn(id: string, on: boolean) {
   // A song warped for the first time: its beats decide (Auto-Warp).
   const a = c.blob ? media.get(c.blob) : undefined;
   if (on && !c.wb && !c.wm.length && a && a.frames / RATE > LOOP_SECONDS) { void autoWarpSong(id, true); return; }
-  model.setWarp(id, { ...(c.warp ?? WARP_ON), on }, on && !c.wb ? clipTempo(c) ?? model.bpm() : null);
+  model.setWarp(id, { ...(c.warp ?? WARP_ON), on }, on && !c.wb ? clipTempo(c) ?? model.bpmAt(c.span.s) : null);
 }
 /** Under this the beats are too unclear to trust (on-beat onsets against the average; drums score 10 and more). */
 const MIN_BEAT_CONFIDENCE = 1.6;
@@ -4030,7 +4099,7 @@ timeline.addEventListener("dragover", (ev) => {
   const d = dropTarget(ev);
   // A Project Audio file shows where its clip will land and how long it is (C3).
   const a = fileDrag.blob ? media.get(fileDrag.blob) : undefined;
-  const g = a && d.row !== null ? { row: d.row, s: d.tick, e: d.tick + model.framesToTicks(a.frames) } : null;
+  const g = a && d.row !== null ? { row: d.row, s: d.tick, e: d.tick + model.ticksFor(d.tick, a.frames) } : null;
   if (st.dropRow !== d.row || g?.s !== fileGhost?.s || g?.row !== fileGhost?.row) { st.dropRow = d.row; fileGhost = g; invalidate(); }
 });
 timeline.addEventListener("dragleave", () => { st.dropRow = null; fileGhost = null; invalidate(); });
@@ -4048,9 +4117,10 @@ timeline.addEventListener("drop", (ev) => {
 /** Seconds to the next beat while the song plays, so a preview lands on it (at the file's own speed). */
 function previewDelay(): number {
   if (!engine.playing()) return 0;
-  const beat = model.ticksToFrames((PPQ * 4) / model.sig()[1]);
-  if (beat <= 0) return 0;
-  return ((beat - (engine.position() % beat)) % beat) / RATE;
+  // To the next beat of the song, through the tempo map.
+  const map = model.tempoMap(), pos = engine.position(), t = map.tickAt(pos), bt = map.beatTicksAt(t), bs = map.barStart(t);
+  const next = bs + Math.ceil((t - bs) / bt - 1e-9) * bt;
+  return Math.max(0, map.frameAt(next) - pos) / RATE;
 }
 function audioContext(): AudioContext | null {
   if (!engine.started) engine.start(); // inside the click
@@ -4338,7 +4408,7 @@ addEventListener("beforeunload", (e) => { if (sync.unacked() > 0) e.preventDefau
 (window as unknown as { __arrange: unknown }).__arrange = {
   get model() { return model; }, get media() { return media; }, get pipe() { return pipe; }, engine, st, get sync() { return sync; }, rec, bridge, midi, fxPanel,
   get session() { return ctx.session; }, canvas: () => canvas, act: ctx.act, get autoEdit() { return autoEdit; }, commit,
-  get pic() { return pic; }, get picEdit() { return picEdit; }, project: () => project,
+  get pic() { return pic; }, get picEdit() { return picEdit; }, get tempoEdit() { return tempoEdit; }, project: () => project,
   reviewLag: () => reviewLag,
   // Tests: one export's files, as the dialog would make them (./export.ts).
   exportRender: (o: ExportOptions) => renderExport({ model, media, engine, bridge, user: sync.user, project: "Test", projectId: project },
@@ -4489,9 +4559,10 @@ async function switchProject(id: string, push = true) {
     media = new Media(pipe);
     autoRec = newAutoRec();
     autoEdit = newAutoEdit();
+    tempoEdit = newTempoEdit();
     pic = newPic();
     picEdit = newPicEdit();
-    Object.assign(ctx, { model, sync, media, picture: { track: pic, edit: picEdit }, session: newSession() });
+    Object.assign(ctx, { model, sync, media, picture: { track: pic, edit: picEdit }, tempo: tempoEdit, session: newSession() });
     Object.assign(st, freshState(), { loading: true });
     clockChosen = false;
     restoreView();

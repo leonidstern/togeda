@@ -13,7 +13,6 @@ import { useApp } from "./ctx";
 import { REVIEW } from "../../review/data";
 import { FeedbackButton, MidiButton, ShortcutsButton } from "./Feedback";
 import { AudioMenu } from "./Audio";
-import { PPQ } from "../model";
 import { fmtBars } from "../values";
 import { ViewSwitch } from "./Session";
 
@@ -52,17 +51,18 @@ export function InfoBar() {
 
 /** Live's status bar for a selection: where it starts and ends, how long, and for how long in time (Leo 2026-10-28). */
 function SelectionInfo() {
-  const { st, model, picture } = useApp();
+  const { st, model, picture, fmtPos } = useApp();
   const clips = st.range ? [] : model.clips().filter((c) => st.selection.some((k) => k.split("@")[0] === c.id));
   const span = st.range ? [st.range.s, st.range.e] : clips.length
     ? [Math.min(...clips.map((c) => c.span.s)), Math.max(...clips.map((c) => c.span.s + model.lengthTicks(c)))] : null;
   if (!span || span[1] <= span[0]) return null;
   const [s, e] = span;
   const sec = (t: number) => model.ticksToFrames(t) / model.rate();
-  const tpb = model.ticksPerBar(), beat = (PPQ * 4) / model.sig()[1];
+  // Bars through the tempo map's signatures; a length in the bars where it starts.
+  const tpb = model.ticksPerBarAt(s), beat = model.beatTicksAt(s);
   // Live's minutes:seconds:milliseconds
   const time = (x: number) => { const ms = Math.round(x * 1000); return `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}:${String(ms % 1000).padStart(3, "0")}`; };
-  const pos = (t: number) => (st.clock === "time" ? time(sec(t)) : fmtBars(t, tpb, beat));
+  const pos = (t: number) => (st.clock === "time" ? time(sec(t)) : fmtPos(t));
   const what = st.range ? "Time Selection" : clips.length === 1 ? `Clip ${clips[0].name}`.trim() : `${clips.length} Clips`;
   const tc = model.video() ? picture.track.tc(sec(s)) : null;
   return (

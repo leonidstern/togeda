@@ -19,13 +19,10 @@ type Where = {
 };
 
 /** 9.1.1 in bars, beats and sixteenths, whatever the panel's clock shows. */
-function bars(model: Model, t: number): string {
-  const tpb = model.ticksPerBar(), beat = (PPQ * 4) / model.sig()[1];
-  return `${Math.floor(t / tpb) + 1}.${Math.floor((t % tpb) / beat) + 1}.${Math.floor((t % beat) / (beat / 4)) + 1}`;
-}
+function bars(model: Model, t: number): string { return model.barsText(t); }
 /** 1:04.250 */
 function clock(model: Model, t: number): string {
-  const s = (t / PPQ) * (60 / model.bpm());
+  const s = model.tempoMap().frameAt(t) / model.rate();
   return `${Math.floor(s / 60)}:${(s % 60).toFixed(3).padStart(6, "0")}`;
 }
 /** Where the project's picture is, as everyone reads its timecode (no one's own offset), or null. */
@@ -34,7 +31,7 @@ function picture(model: Model): Picture | null {
   return v ? { rate: model.videoRate(), tc: v.tc, at: model.videoAt(), offset: 0 } : null;
 }
 /** 01:00:21:07 at tick t. */
-const timecode = (model: Model, p: Picture, t: number) => tcAt(p, (t / PPQ) * (60 / model.bpm()));
+const timecode = (model: Model, p: Picture, t: number) => tcAt(p, model.ticksToFrames(t) / model.rate());
 /** The timecode at the song's start (00:59:58:00 with the picture there), with hundredths of a frame. */
 export function songStartTc(model: Model): { text: string; h: number; m: number; s: number; f: number; sub: number; fps: number; df: boolean } | null {
   const p = picture(model);
@@ -62,19 +59,23 @@ const meta = (type: number, data: number[]) => [0xff, type, ...vlq(data.length),
 /** Format 0, 960 ticks a quarter like the project, so ticks carry over as they are. */
 export function commentsMidi(model: Model, list: Thread[], w: Where): Blob {
   const utf8 = (s: string) => [...new TextEncoder().encode(s)];
-  const [n, d] = model.sig();
-  const usPerQuarter = Math.round(60_000_000 / model.bpm());
-  const events: [number, number[]][] = [
-    [0, meta(0x03, utf8("Comments"))],
-    [0, meta(0x51, [(usPerQuarter >> 16) & 0xff, (usPerQuarter >> 8) & 0xff, usPerQuarter & 0xff])],
-    [0, meta(0x58, [n, Math.round(Math.log2(d)), 24, 8])],
-  ];
+  const map = model.tempoMap();
+  const tempo = (bpm: number) => { const us = Math.round(60_000_000 / bpm); return meta(0x51, [(us >> 16) & 0xff, (us >> 8) & 0xff, us & 0xff]); };
+  const events: [number, number[]][] = [[0, meta(0x03, utf8("Comments"))], [0, tempo(map.bpm0)]];
   const tc = songStartTc(model);
   if (tc) {
     // SMPTE offset: the rate in the hour byte (24, 25, 30 drop, 30); 23.976 counts as 24 and 29.97 as 30, as DAWs write it.
     const n = nominal(tc.fps), half = n > 30 ? 2 : 1, code = n / half === 24 ? 0 : n / half === 25 ? 1 : tc.df ? 2 : 3;
     events.push([0, meta(0x54, [(code << 5) | tc.h, tc.m, tc.s, Math.floor(tc.f / half), tc.sub])]);
   }
+  // The tempo map: a step at each point; MIDI has no ramps, so a ramp steps every sixteenth.
+  let from = 0;
+  for (const p of map.points) {
+    if (p.ramp) for (let t = from + PPQ / 4; t < p.tick; t += PPQ / 4) events.push([Math.round(t), tempo(map.bpmAt(t))]);
+    events.push([p.tick, tempo(p.bpm)]);
+    from = p.tick;
+  }
+  for (const x of map.sigStarts()) events.push([Math.round(x.tick), meta(0x58, [x.n, Math.round(Math.log2(x.d)), 24, 8])]);
   list.forEach((t, i) => {
     const end = w.endOf(t.anchor);
     const range = end !== null ? ` (to ${bars(model, end)})` : t.anchor.k === "song" ? " (whole song)" : "";
@@ -82,7 +83,7 @@ export function commentsMidi(model: Model, list: Thread[], w: Where): Blob {
     const text = `${i + 1} ${w.nameOf(t.author)}: ${oneLine(spoken(t.body, t.voice))}`.slice(0, 120) + range;
     events.push([Math.round(w.tickOf(t.anchor)), meta(0x06, utf8(text))]);
   });
-  events.sort((a, b) => a[0] - b[0]);
+  events.sort((a, b) => a[0] - b[0]); // stable: tempo and signature before a marker on the same tick
   const track: number[] = [];
   let last = 0;
   for (const [at, ev] of events) { track.push(...vlq(at - last), ...ev); last = at; }

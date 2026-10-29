@@ -10,11 +10,9 @@ import { askConfirm, askText } from "../ui/ask";
 import { signal } from "../ui/store";
 import type { PictureDraw, Row, RulerTc } from "./canvas";
 import { versionLabel, type Model, type Video } from "./model";
-import { PPQ } from "./model";
 import { FRAME_SLACK, frameAt, framesToLength, framesToTc, lengthToFrames, nominal, RATES, rateId, rateLabel, tcToFrames, timeOfFrame, type Picture, type Rate } from "./timecode";
 import type { MenuEntry } from "./ui/ctx";
 import { fmtSize, type PictureTrack } from "./video";
-import { fmtBars, parseBars } from "./values";
 import { keyLabel } from "./keys";
 import { C } from "../palette";
 
@@ -297,14 +295,13 @@ export function createPictureEdit(d: PictureDeps) {
   /** Spot Video…: where the picture's first frame plays, as a song position or a time. */
   async function spotVideo() {
     if (!d.canEdit() || locked("Spot Video")) return;
-    const tpb = model.ticksPerBar(), beat = (PPQ * 4) / model.sig()[1];
-    const now = fmtBars(tickOf(model.videoAt()), tpb, beat);
+    const now = model.barsText(tickOf(model.videoAt()));
     const v = await askText({ title: "Start the picture at", label: "A song position (bars.beats.sixteenths) or a time (minutes:seconds)", value: now, ok: "Spot" });
     if (v === null) return;
     let sec: number | null = null;
     const m = /^(\d+):(\d+(?:\.\d+)?)$/.exec(v.trim());
     if (m) sec = Number(m[1]) * 60 + Number(m[2]);
-    else { const t = parseBars(v, tpb, beat); if (t !== null) sec = secOf(t); }
+    else { const t = model.parseBarsText(v); if (t !== null) sec = secOf(t); }
     if (sec === null) { d.toast(`Couldn't read “${v}”. Type a position such as 3.1.1, or a time such as 0:04.5.`); return; }
     // The guide track's clips move with the picture, in the same undo step.
     const g = model.videoGuide(), shift = Math.round(tickOf(sec) - tickOf(model.videoAt()));

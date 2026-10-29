@@ -16,14 +16,22 @@ import type { Warp, WarpMode } from "./model";
 import type { Media } from "./media";
 import { RATE } from "./media";
 import { WarpMap, type WarpMarker } from "./warpmap";
+import { PPQ, type TempoMap } from "./tempomap";
 
 /** What a clip plays: the audio by key, and where in it each source frame is heard. */
 export type WarpPlay = { key: string; at: (srcFrame: number) => number };
 /** What a render needs from a clip (arrangement or Session). */
 export type Warpable = { id: string; blob: string | null; warp: Warp | null; wb: number | null; wm?: readonly WarpMarker[] };
 
+/**
+ * The song's tempo where a warped clip plays: one tempo, or (when the tempo
+ * map changes under the clip) the map, the tick its source's first frame
+ * falls on (`t0`) and the tick its last does (`t1`), as Model.warpTempo gives.
+ */
+export type WarpTempo = number | { map: TempoMap; t0: number; t1: number };
+
 const MODE_CODE: Record<WarpMode, number> = { complex: 0, repitch: 1, beats: 2 };
-type Job = { key: string; group: string; blob: string; warp: Warp; bpm: number; map: WarpMap };
+type Job = { key: string; group: string; blob: string; warp: Warp; bpm: number; map: WarpMap; curve: { map: TempoMap; t0: number; t1: number } | null };
 
 /** FNV-1a, for short render keys. */
 function hash(s: string): string {
@@ -32,17 +40,34 @@ function hash(s: string): string {
   return (h >>> 0).toString(36);
 }
 
-/** Source frame → render frame for a job: its clip beats at the project tempo, from source frame 0. */
-function placer(map: WarpMap, bpm: number): (f: number) => number {
-  const perBeat = (RATE * 60) / bpm, b0 = map.beat(0);
+/** Source frame → render frame for a job: its clip beats at the song's tempo, from source frame 0. */
+function placer(job: Pick<Job, "map" | "bpm" | "curve">): (f: number) => number {
+  const { map, bpm, curve } = job, b0 = map.beat(0);
+  if (curve) {
+    // Through the tempo map: the beat's tick in the song, then that tick's frame.
+    const f0 = curve.map.frameAt(curve.t0);
+    return (f) => curve.map.frameAt(curve.t0 + (map.beat(f) - b0) * PPQ) - f0;
+  }
+  const perBeat = (RATE * 60) / bpm;
   return (f) => (map.beat(f) - b0) * perBeat;
 }
 
-/** A job's map over a file of `frames`: [render frame, source frame] at its ends and every marker inside it. */
+/**
+ * A job's map over a file of `frames`: [render frame, source frame] at its
+ * ends and every marker inside it, and through a tempo map at each tempo
+ * point and every half beat of a ramp.
+ */
 function mapPoints(job: Job, frames: number): number[] {
-  const at = placer(job.map, job.bpm);
-  const fs = [0, ...job.map.markers.map((m) => m.f).filter((f) => f > 0 && f < frames), frames];
-  return fs.flatMap((f) => [at(f), f]);
+  const at = placer(job);
+  const fs = new Set([0, ...job.map.markers.map((m) => m.f).filter((f) => f > 0 && f < frames), frames]);
+  const c = job.curve;
+  if (c) {
+    const b0 = job.map.beat(0), src = (t: number) => Math.round(job.map.frame(b0 + (t - c.t0) / PPQ));
+    for (const p of c.map.between(c.t0, c.t1)) fs.add(src(p.tick));
+    const ramps = c.map.between(c.t0, Infinity).some((p) => p.ramp);
+    if (ramps) for (let t = Math.ceil(c.t0 / (PPQ / 2)) * (PPQ / 2); t < c.t1; t += PPQ / 2) if (!c.map.steadyOver(t, t + PPQ / 2)) fs.add(src(t));
+  }
+  return [...fs].filter((f) => f >= 0 && f <= frames).sort((a, b) => a - b).flatMap((f) => [at(f), f]);
 }
 
 /** A song's beats (source frames), its tempo, which beat starts a bar, and how sure (over 2 is clear). */
@@ -71,15 +96,19 @@ export class Warps {
   /** Call before a pass over the clips (Engine.fill). */
   begin() { this.wanted.clear(); }
 
-  /** The render a clip wants at `bpm`, or null when it plays its source as it is. */
-  private job(c: Warpable, bpm: number): Job | null {
+  /** The render a clip wants at the song's tempo, or null when it plays its source as it is. */
+  private job(c: Warpable, tempo: WarpTempo): Job | null {
     if (!c.blob || !c.warp?.on || !c.wb) return null;
     const markers = c.wm ?? [];
     const warp = c.warp.mode === "repitch" ? { ...c.warp, transpose: 0, formants: false } : c.warp;
-    if (!markers.length && Math.abs(bpm - c.wb) < 1e-9 && !warp.transpose) return null;
+    const curve = typeof tempo === "number" ? null : tempo, bpm = curve ? curve.map.bpmAt(curve.t0) : (tempo as number);
+    if (!curve && !markers.length && Math.abs(bpm - c.wb) < 1e-9 && !warp.transpose) return null;
     const map = new WarpMap(markers, c.wb, RATE);
-    const key = `warp:${c.blob}:${hash(JSON.stringify([warp.mode, warp.transpose, warp.formants, bpm, map.sig()]))}`;
-    return { key, group: c.id, blob: c.blob, warp, bpm, map };
+    // Under a changing tempo the render depends on where the clip sits: its start tick and the points it spans.
+    const where = curve ? [Math.round(curve.t0 * 1000) / 1000, curve.map.between(curve.t0, curve.t1).map((p) => [p.tick - curve.t0, p.bpm, p.ramp]),
+      curve.map.bpmAt(curve.t1)] : null;
+    const key = `warp:${c.blob}:${hash(JSON.stringify([warp.mode, warp.transpose, warp.formants, bpm, map.sig(), ...(where ? [where] : [])]))}`;
+    return { key, group: c.id, blob: c.blob, warp, bpm, map, curve };
   }
 
   /**
@@ -88,15 +117,15 @@ export class Warps {
    * last render it had, else (null) its source as it is. So a long render
    * going into the engine leaves no gap.
    */
-  play(media: Media, c: Warpable, bpm: number, has: (key: string) => boolean = () => true): WarpPlay | null {
+  play(media: Media, c: Warpable, bpm: WarpTempo, has: (key: string) => boolean = () => true): WarpPlay | null {
     const job = this.job(c, bpm);
     if (!job) return null;
     this.wanted.set(job.key, job);
     if (this.ready.has(job.key) && media.get(job.key)) {
-      if (has(job.key)) { this.latest.set(job.group, job); return { key: job.key, at: placer(job.map, job.bpm) }; }
+      if (has(job.key)) { this.latest.set(job.group, job); return { key: job.key, at: placer(job) }; }
     } else this.request(media, job);
     const last = this.latest.get(job.group);
-    return last && media.get(last.key) ? { key: last.key, at: placer(last.map, last.bpm) } : null;
+    return last && media.get(last.key) ? { key: last.key, at: placer(last) } : null;
   }
 
   /**
@@ -125,21 +154,21 @@ export class Warps {
    * and Beats stream as Complex; Re-Pitch at the pitch its speed gives. null
    * with no warp.
    */
-  live(c: Warpable, bpm: number): LiveWarp | null {
+  live(c: Warpable, bpm: WarpTempo): LiveWarp | null {
     const job = this.job(c, bpm);
     if (!job || this.failed.has(job.key)) return null;
-    const transpose = job.warp.mode === "repitch" ? 12 * Math.log2(bpm / c.wb!) : job.warp.transpose;
-    return { key: job.key, at: placer(job.map, job.bpm), points: (frames) => mapPoints(job, frames),
+    const transpose = job.warp.mode === "repitch" ? 12 * Math.log2(job.bpm / c.wb!) : job.warp.transpose;
+    return { key: job.key, at: placer(job), points: (frames) => mapPoints(job, frames),
       transpose, formants: job.warp.mode === "complex" && job.warp.formants, ready: this.latest.get(job.group)?.key === job.key };
   }
 
   /** Whether a clip's render failed (it plays its source as it is); tried again when better audio arrives. */
-  failedFor(c: Warpable, bpm: number): boolean {
+  failedFor(c: Warpable, bpm: WarpTempo): boolean {
     const job = this.job(c, bpm);
     return !!job && this.failed.has(job.key);
   }
   /** Whether a clip's wanted render is still on the way. */
-  pending(c: Warpable, bpm: number): boolean {
+  pending(c: Warpable, bpm: WarpTempo): boolean {
     const job = this.job(c, bpm);
     return !!job && !this.ready.has(job.key) && !this.failed.has(job.key);
   }

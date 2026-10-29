@@ -117,6 +117,13 @@ follow, add one line here in the same PR.
   Exports: 24-bit/16-bit dithered/32-bit float WAV, 48 or 44.1 kHz, M4A AAC
   256k of the mix, Tail Until Silent by default, DAWproject, plug-ins printed
   via Bridge. No MP3 (LGPL encoders).
+- Tempo (Leo 2026-10-28): each track is Bars or Time (Pro Tools' tick/sample
+  timebase, `tb` on the track); sections can be locked to time (`lock`).
+  With a picture, audio tracks default to Time and sections to locked.
+  Tempo map (gap plan 4b): steps and linear ramps (root map `tempo`) and
+  signature changes on whole bars (`sigs`), drawn on a tempo track under the
+  ruler (shown once the song has a change). Session View clips and Togeda
+  Bridge plug-ins still see the song's first tempo.
 - Group tracks are Logic summing stacks (tree nodes with `group: true`,
   tracks as children, nestable, always summing). Cmd+G groups selected
   tracks; in Track View it still groups plug-ins into a rack. .dawproject

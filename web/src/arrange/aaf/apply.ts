@@ -6,7 +6,7 @@
 
 import type { ImportReport } from "../dawproject/apply";
 import type { Media, MediaInfo } from "../media";
-import { PPQ, type Fades, type ImportTrack, type Model } from "../model";
+import { type Fades, type ImportTrack, type Model } from "../model";
 import { Session } from "../session";
 import { framesToTc, nearestRate, type Picture } from "../timecode";
 import { interleave } from "./pcm";
@@ -27,9 +27,10 @@ export async function importAaf(file: File, h: {
   h.progress(`Reading ${file.name}…`);
   const plan = await readAaf(file);
   const report: ImportReport = { file: file.name, app: plan.app, imported: [], changed: [...plan.changed], skipped: [...plan.skipped] };
-  const rate = model.rate(), bpm = model.bpm();
-  const ticks = (sec: number) => sec * (bpm / 60) * PPQ;
-  const secOf = (tick: number) => tick / PPQ / (bpm / 60);
+  const rate = model.rate();
+  // Through the tempo map: AAF places everything in time.
+  const ticks = (sec: number) => model.framesToTicks(sec * rate);
+  const secOf = (tick: number) => model.ticksToFrames(tick) / rate;
   const tcRate = nearestRate(plan.fps, plan.df);
   const tcText = plan.tc !== null ? framesToTc(plan.tc, tcRate) : null;
 

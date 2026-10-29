@@ -19,7 +19,9 @@ const peerTmp = await strip("peer.ts", "./.session-test-peer.mjs");
 const wmTmp = await strip("warpmap.ts", "./.session-test-warpmap.mjs");
 const valTmp = await strip("values.ts", "./.session-test-values.mjs");
 const tcTmp = await strip("timecode.ts", "./.session-test-timecode.mjs");
-const modelTmp = await strip("model.ts", "./.session-test-model.mjs", (c) => loro(c).replace(/"\.\/peer"/g, '"./.session-test-peer.mjs"').replace(/"\.\/warpmap"/g, '"./.session-test-warpmap.mjs"').replace(/"\.\/values"/g, '"./.session-test-values.mjs"').replace(/"\.\/timecode"/g, '"./.session-test-timecode.mjs"'));
+const tempoMapTmp = await strip("tempomap.ts", "./.session-test-tempomap.mjs");
+process.on("exit", () => rmSync(tempoMapTmp, { force: true }));
+const modelTmp = await strip("model.ts", "./.session-test-model.mjs", (c) => loro(c).replace(/"\.\/peer"/g, '"./.session-test-peer.mjs"').replace(/"\.\/warpmap"/g, '"./.session-test-warpmap.mjs"').replace(/"\.\/values"/g, '"./.session-test-values.mjs"').replace(/"\.\/timecode"/g, '"./.session-test-timecode.mjs"').replace(/"\.\/tempomap"/g, '"./.session-test-tempomap.mjs"'));
 const sessionTmp = await strip("session.ts", "./.session-test-session.mjs",
   (c) => loro(c).replace(/"\.\/peer"/g, '"./.session-test-peer.mjs"').replace(/"\.\/model"/g, '"./.session-test-model.mjs"'));
 const { Model } = await import(modelTmp.href);
