@@ -17,7 +17,7 @@
 
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -29,6 +29,8 @@ const { RELAY_BIN, MEDIA_JOBS_BIN, DATABASE_URL, MEDIA_TOKEN_SECRET } = process.
 if (!APP || !RELAY_BIN || !MEDIA_JOBS_BIN || !DATABASE_URL || !MEDIA_TOKEN_SECRET) {
   throw new Error("usage: RELAY_BIN=... MEDIA_JOBS_BIN=... DATABASE_URL=... MEDIA_TOKEN_SECRET=... review-e2e.mjs <app url> [shots dir]");
 }
+// The page's protocol (src/protocol.ts): an older X-Daw gets 426 from the api.
+const PROTOCOL = readFileSync(new URL("../src/protocol.ts", import.meta.url), "utf8").match(/PROTOCOL = (\d+)/)[1];
 const RELAY_PORT = "8104", EDGE = "http://localhost:8787", API = "http://localhost:8081";
 const VIDEO = process.env.PICTURE_VIDEO ?? fileURLToPath(new URL("./fixtures/picture-v13.mp4", import.meta.url));
 const dir = mkdtempSync(join(tmpdir(), "review-"));
@@ -71,7 +73,7 @@ const browser = await chromium.launch({
 });
 const project = randomUUID();
 const api = (user, path, method = "GET", body) => fetch(`${API}${path}`, {
-  method, headers: { "Content-Type": "application/json", "X-Daw": "2", "X-Dev-User": user }, body: body ? JSON.stringify(body) : undefined,
+  method, headers: { "Content-Type": "application/json", "X-Daw": PROTOCOL, "X-Dev-User": user }, body: body ? JSON.stringify(body) : undefined,
 }).then((r) => r.json());
 async function page(url, size = { width: 1440, height: 860 }, who = "") {
   const ctx = await browser.newContext({ viewport: size, deviceScaleFactor: 2 });
@@ -172,7 +174,7 @@ ok("opening the link counts", opens === 1, String(opens));
 // The reviewer test's findings (2026-10-28): links stay with editors, times stay in the mix,
 // polls keep the same media token, and the team can mark reviewer comments read.
 const raw = (user, path, method = "GET", body) => fetch(`${API}${path}`, {
-  method, headers: { "Content-Type": "application/json", "X-Daw": "2", ...(user ? { "X-Dev-User": user } : {}) }, body: body ? JSON.stringify(body) : undefined,
+  method, headers: { "Content-Type": "application/json", "X-Daw": PROTOCOL, ...(user ? { "X-Dev-User": user } : {}) }, body: body ? JSON.stringify(body) : undefined,
 });
 await api("carl", "/v1/me");
 await api("anna", `/v1/projects/${project}/members`, "POST", { email: "carl@dev.local", role: "commenter" });

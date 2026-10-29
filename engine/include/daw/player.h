@@ -7,6 +7,7 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <vector>
 
@@ -160,6 +161,32 @@ struct RouteBuffers {
     float* right(int t) { return left(t) + 128; }
 };
 
+// Faders, pans and sends dragged live: the shell writes them here between
+// snapshots, each track's tagged with the seq of the snapshot they apply
+// over (a newer snapshot carries the value itself). NaN: the snapshot's
+// value. Ardour keeps control values apart from the graph the same way, so a
+// drag doesn't republish the whole project every frame.
+struct LiveControls {
+    static constexpr int kMaster = kMaxTracks;  // index of the master's gain
+    std::atomic<uint64_t> seq[kMaxTracks + 1] = {};
+    std::atomic<float> gain[kMaxTracks + 1] = {};
+    std::atomic<float> pan[kMaxTracks] = {};
+    std::atomic<float> send[kMaxTracks][kMaxReturns] = {};
+    // Main thread: sets one value, clearing the track's others when they
+    // belong to an older snapshot. what: 0 gain, 1 pan, 2 + r send to return r.
+    void set(int t, int what, float v, uint64_t snapshotSeq);
+};
+
+// Gains as heard, moving smoothly toward what the snapshot (or a live drag)
+// asks for, so faders, pans, sends, mute and solo never step (Ardour's
+// declicked gain). Kept by the player per track index.
+struct TrackSmooth {
+    float l = 1.0f, r = 1.0f;             // fader and pan, per side
+    float send[kMaxReturns] = {};         // send levels
+    float direct = 0.0f, sends = 0.0f;    // gates: own output, sends (0 muted .. 1)
+    bool set = false;                     // false: jump to the target (play start)
+};
+
 struct Transport {
     bool playing = false;
     int64_t position = 0;
@@ -209,15 +236,44 @@ public:
     static void renderMix(const Snapshot& s, int64_t pos, float* outL, float* outR, int frames, RouteBuffers& rb,
                           const float* const* ext = nullptr);
 
+    // Playback only (the shell's; export leaves these off so a bounce is the
+    // song exactly): live drags, and short fades wherever the audio would
+    // jump (play, stop, a locate while playing, a loop wrap), as Ardour
+    // declicks its transport.
+    const LiveControls* live = nullptr;
+    bool declick = false;
+    // The transport held in silence while plug-in streams cue up after play
+    // or a locate (BridgeStreams::prepare returned false): fades out what was
+    // playing instead of cutting it. outL/outR are overwritten.
+    void hold(const Snapshot& s, float* outL, float* outR, int frames);
+
+    static constexpr int kDeclick = 128;  // frames of a transport fade (2.7 ms at 48 kHz)
+
 private:
     // One routing pass. target -1: the mix into outL/outR (added), with
     // peaks and the tap. target >= 0: only the tracks that reach it, and its
-    // input into outL/outR (overwritten).
+    // input into outL/outR (overwritten). sm (the mix in playback only):
+    // smoothed gains per track, and lv the live controls over s.
     static void route(const Snapshot& s, int64_t pos, int frames, const float* const* ext, int extOffset,
                       int target, RouteBuffers& rb, float* outL, float* outR, float* trackPeaks, int tap,
-                      float* tapL, float* tapR);
+                      float* tapL, float* tapR, TrackSmooth* sm = nullptr, const LiveControls* lv = nullptr);
+    // The mix at pos with no plug-ins, after the master volume, for a fade
+    // out of where playback was (into oldL/oldR, overwritten).
+    void renderOld(const Snapshot& s, int64_t pos, int frames, float* oldL, float* oldR);
+    // Crossfades `frames` of out (from playback) with where playback was, as
+    // far as a running transport fade goes.
+    void fade(const Snapshot& s, float* outL, float* outR, int frames);
+    float masterGain(const Snapshot& s, int64_t pos, int frames, float& dm);
 
     RouteBuffers rb_;
+    TrackSmooth smooth_[kMaxTracks];
+    float master_ = 1.0f;     // smoothed static master volume
+    bool masterSet_ = false;
+    bool was_ = false;        // played the last block
+    int64_t next_ = 0;        // where playback would go on after the last block
+    int fadeLeft_ = 0;        // frames of the running transport fade still to go
+    bool fadeOld_ = false;    // it fades out the audio at oldPos_ (else only fades in)
+    int64_t oldPos_ = 0;
 };
 
 }  // namespace daw

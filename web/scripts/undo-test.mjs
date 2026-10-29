@@ -365,6 +365,27 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   u.undo(); u.undo();
   ok("both undo exactly", m.clips().length === 800 && m.clips().every((c) => c.span.s === Math.floor(all.indexOf(c.id) / 16) * 1920), String(m.clips().length));
   d.commit();
+  // Slices, Delete Time and Insert Silence read the list once too, and the
+  // Delete Time counters are kept as they're written (Ardour comparison 2026-10-29).
+  const time = (label, f) => { const t = performance.now(); u.step(label, f); return performance.now() - t; };
+  const sliceMs = time("Quantize Audio", () => m.sliceAudio(tracks, 0, 1920 * 8, Array.from({ length: 16 }, (_, k) => ({ from: k * 960 + 30, to: k * 960 })), { fill: true, xf: 96 }));
+  ok("slices on 16 tracks of 800 clips take under 1 s", sliceMs < 1000, `${sliceMs.toFixed(0)} ms`);
+  u.undo();
+  ok("slices undo exactly", m.clips().length === 800, String(m.clips().length));
+  const delMs = time("Delete Time", () => m.deleteTime(1920 * 10, 1920 * 12));
+  ok("Delete Time on 800 clips takes under 1 s", delMs < 1000, `${delMs.toFixed(0)} ms`);
+  ok("Delete Time removes the clips in it and moves the rest up",
+    m.clips().length === 768 && m.clips().every((c) => c.span.s < 1920 * 10 || (c.span.s >= 1920 * 10 && c.span.s % 1920 === 0 && c.span.s <= 1920 * 47)),
+    String(m.clips().length));
+  const onMs = time("Delete Time", () => m.deleteTimeOn(tracks.slice(0, 8), 0, 1920));
+  ok("Delete Time on 8 tracks takes under 1 s", onMs < 1000, `${onMs.toFixed(0)} ms`);
+  ok("only those tracks move up", m.clips().filter((c) => c.span.t === tracks[0]).every((c) => c.span.s % 1920 === 0)
+    && m.clips().filter((c) => c.span.t === tracks[15])[0]?.span.s === 0, String(m.clips().length));
+  const insMs = time("Insert Silence", () => m.insertTime(1920 * 2 + 960, 1920));
+  ok("Insert Silence on 800 clips takes under 1 s", insMs < 1000, `${insMs.toFixed(0)} ms`);
+  u.undo(); u.undo(); u.undo();
+  ok("Delete Time and Insert Silence undo exactly", m.clips().length === 800 && m.clips().every((c) => c.span.s === Math.floor(all.indexOf(c.id) / 16) * 1920), String(m.clips().length));
+  d.commit();
 }
 // Two moved clips landing on one long clip: the second trims the pieces the first left.
 {

@@ -26,9 +26,10 @@ import { TRACK } from "../../palette";
 import { ago, api, ApiError, homeUrl, projectUrl, signOut } from "../../account";
 import { createdReply, meReply, projectsReply } from "../../replies";
 import { BridgeStatus } from "./TrackView";
-import { COLLECTIONS, collectionName, inCollection, memberCount, useCollections } from "../collections";
+import { COLLECTIONS, collectionName, inCollection, memberCount, pluginKey, useCollections } from "../collections";
 import { askRename, collectionEntries, collectionKey, CollectionDots } from "./Collections";
 import type { PluginInfo } from "../bridge/client";
+import { deletePreset, presets, presetsFor, presetsLoaded, rackPresets, renamePreset, setPresetColors, usePresets, type PresetEntry } from "../presets";
 
 // ---------- Rows ----------
 
@@ -40,7 +41,7 @@ type Item = {
   count?: string;            // header's right side
   title: string; sub?: string; len?: string;
   icon?: RowIcon; color?: string; initial?: string;
-  dim?: boolean; indent?: boolean;
+  dim?: boolean; indent?: boolean | 2; // 2: under an indented row (a plug-in's presets)
   open?: boolean; toggle?: () => void; // disclosure
   type?: string; data?: string;        // DRAG type and payload: drag, preview, add
   hash?: string;                       // a file in this project: drag to the desktop, Save to Computer
@@ -48,6 +49,7 @@ type Item = {
   menu?: MenuEntry[];
   tag?: string;                        // plug-in format
   plugin?: PluginInfo;                 // a plug-in: its collection dots, menu entries and keys 1-5
+  preset?: PresetEntry;                // one of the person's presets: the same, plus Rename and Delete
   go?: () => void;                     // a click goes there (another project)
   dropTo?: string | null;              // a Project Audio folder (null: the top level) that takes dropped files
   shown?: { on: boolean; set: (on: boolean) => void }; // a track in the Tracks list: shown or hidden for me
@@ -82,6 +84,7 @@ export function Browser() {
   const { ui, st, model, media, bridge, browse, canEdit, trackColor, personColor } = app;
   useSignal(ui);
   useCollections();
+  usePresets();
   const [section, setSectionState] = useState<Section>(() => (stored(SECTION_KEY) as Section | null) ?? "project");
   /** A collection on show instead of the section (as Live's Collections, under the sections). */
   const [coll, setCollState] = useState<number | null>(() => { const v = stored(COLL_KEY); return v !== null && /^[0-4]$/.test(v) ? Number(v) : null; });
@@ -100,7 +103,7 @@ export function Browser() {
   const setSection = (s: Section) => { setSectionState(s); setCollState(null); setQuery(""); setSel(null); store(SECTION_KEY, s); store(COLL_KEY, ""); };
   // Folded until a plug-in is in one, unless the user opened or folded it.
   const [collFold, setCollFold] = useState(() => stored(COLL_FOLD_KEY));
-  const collFolded = collFold === "1" || (collFold !== "0" && COLLECTIONS.every((_, i) => !memberCount(i)));
+  const collFolded = collFold === "1" || (collFold !== "0" && COLLECTIONS.every((_, i) => !memberCount(i)) && !presets().some((e) => e.colors));
   /** The section on show, or null for a collection. */
   const here: Section | null = coll === null ? section : null;
   const setColl = (i: number) => { setCollState(i); setQuery(""); setSel(null); store(COLL_KEY, String(i)); };
@@ -243,11 +246,39 @@ export function Browser() {
       const k = `m:${maker}`, o = all || isOpen(k, byMaker.size <= 3);
       return [
         { key: k, title: maker, count: String(list.length), open: o, toggle: () => toggle(k) },
-        ...(o ? list.sort((a, b) => a.name.localeCompare(b.name)).map((p): Item => ({
-          key: `x:${p.id}`, title: p.name, tag: p.format, indent: true, type: DRAG.plugin, data: p.id, plugin: p,
-        })) : []),
+        ...(o ? list.sort((a, b) => a.name.localeCompare(b.name)).flatMap((p): Item[] => {
+          // Your presets for it sit under it, folded until opened.
+          const mine = presetsFor(p).here, pk = `pp:${p.id}`, po = all || isOpen(pk, false);
+          return [
+            { key: `x:${p.id}`, title: p.name, tag: p.format, indent: true, type: DRAG.plugin, data: p.id, plugin: p,
+              ...(mine.length ? { count: String(mine.length), open: po, toggle: () => toggle(pk) } : {}) },
+            ...(mine.length && po ? mine.map((e) => presetItem(e, 2)) : []),
+          ];
+        }) : []),
       ];
     });
+  };
+
+  /** A preset's row: drag or double-click it onto a track, as a plug-in. */
+  const presetItem = (e: PresetEntry, indent: boolean | 2): Item => {
+    const missing = bridge.state === "ready"
+      ? e.plugins.filter((x) => !bridge.plugins.some((p) => p.format === x.format && pluginKey(p) === pluginKey(x))).length : 0;
+    return {
+      key: `r:${e.id}`, title: e.name, indent, type: DRAG.preset, data: e.id, preset: e,
+      sub: e.kind === "rack" ? [e.plugins.map((x) => x.name).join(" · "), missing ? `${missing} not installed` : ""].filter(Boolean).join(" · ")
+        : indent === 2 ? undefined : [e.plugins[0]?.name, e.plugins[0]?.format, missing ? "not installed" : ""].filter(Boolean).join(" · "),
+      dim: missing > 0,
+    };
+  };
+  /** Rack presets on top of the plug-ins (Live's browser keeps racks with their devices). */
+  const rackItems = (): Item[] => {
+    if (!presetsLoaded()) return [];
+    const racks = rackPresets(), k = "rk", o = isOpen(k, true);
+    return [
+      { key: k, title: "Racks", count: String(racks.length), open: o, toggle: () => toggle(k) },
+      ...(!o ? [] : racks.length ? racks.map((e) => presetItem(e, true))
+        : [{ key: "rk:none", title: "No rack presets yet. Group plug-ins into a rack (Cmd+G), then save it with the arrow at the right of its preset line.", indent: true, dim: true } as Item]),
+    ];
   };
 
   // ----- search: every section at once, grouped -----
@@ -258,6 +289,7 @@ export function Browser() {
       ["My Library", libraryItems().filter((i) => matches(query, i.title, i.sub ?? ""))],
       ["Plug-ins", bridge.plugins.filter((p) => matches(query, p.name, p.vendor, p.category))
         .map((p): Item => ({ key: `x:${p.id}`, title: p.name, sub: p.vendor, tag: p.format, type: DRAG.plugin, data: p.id, plugin: p }))],
+      ["Presets", presets().filter((e) => matches(query, e.name, ...e.plugins.map((x) => x.name))).map((e) => presetItem(e, false))],
   ];
   const counts = results ? Object.fromEntries(results.map(([g, l]) => [g, l.length])) : null;
 
@@ -268,11 +300,14 @@ export function Browser() {
     items = results.flatMap(([g, l]) => (l.length ? [{ key: `g:${g}`, group: g, title: "", count: String(l.length) } as Item, ...l] : []));
     empty = `Nothing matches “${query.trim()}”.`;
   } else if (coll !== null) {
-    items = bridge.state === "ready" ? bridge.plugins.filter((p) => inCollection(p, coll)).sort((a, b) => a.name.localeCompare(b.name) || a.format.localeCompare(b.format))
-      .map((p): Item => ({ key: `x:${p.id}`, title: p.name, sub: p.vendor, tag: p.format, type: DRAG.plugin, data: p.id, plugin: p })) : [];
-    empty = bridge.state !== "ready" ? "Connect to Togeda Bridge to see the plug-ins in this collection."
+    items = [
+      ...(bridge.state === "ready" ? bridge.plugins.filter((p) => inCollection(p, coll)).sort((a, b) => a.name.localeCompare(b.name) || a.format.localeCompare(b.format))
+        .map((p): Item => ({ key: `x:${p.id}`, title: p.name, sub: p.vendor, tag: p.format, type: DRAG.plugin, data: p.id, plugin: p })) : []),
+      ...presets().filter((e) => e.colors & (1 << coll)).map((e) => presetItem(e, false)),
+    ];
+    empty = bridge.state !== "ready" && memberCount(coll) ? "Connect to Togeda Bridge to see the plug-ins in this collection."
       : memberCount(coll) ? "None of these plug-ins are on this computer."
-      : `Nothing in ${collectionName(coll)} yet. Right-click a plug-in, or select it and press ${coll + 1}, to add it here.`;
+      : `Nothing in ${collectionName(coll)} yet. Right-click a plug-in or a preset, or select it and press ${coll + 1}, to add it here.`;
   } else if (section === "projects") {
     items = projects.items(isOpen("pt:trash", false), () => toggle("pt:trash"));
     empty = projects.message;
@@ -292,7 +327,7 @@ export function Browser() {
     items = libraryItems();
     empty = lib.error || (lib.loading || !lib.files ? "Loading…" : "Audio you add to any of your projects shows up here.");
   } else if (section === "plugins") {
-    items = bridge.state === "ready" ? pluginItems(false) : [];
+    items = [...rackItems(), ...(bridge.state === "ready" ? pluginItems(false) : [])];
     empty = bridge.state === "ready" ? "Togeda Bridge lists no plug-ins." : "";
   } else {
     items = places.items(isOpen, toggle);
@@ -304,7 +339,7 @@ export function Browser() {
   const hint = results ? "Up and Down move through results, Return adds to the selected track."
     : here === "recordings" ? "Drag a jam to add every player as a track, lined up. Drag one player for just that track."
     : here === "library" ? "Audio you uploaded to any of your projects. Dragging it into this one reuses the stored file, so nothing uploads again."
-    : coll !== null || here === "plugins" ? (bridge.state === "ready" && bridge.plugins.length ? "Drag a plug-in onto a track, or double-click to add it to the selected track. Keys 1-5 put the selected plug-in in a collection, 0 takes it out." : "")
+    : coll !== null || here === "plugins" ? (bridge.state === "ready" && bridge.plugins.length ? "Drag a plug-in or a preset onto a track, or double-click to add it to the selected track. Keys 1-5 put the selected one in a collection, 0 takes it out." : "")
     : here === "places" ? places.hint
     : here === "projects" ? ""
     : here === "tracks" ? "Untick a track to hide it: only you stop seeing it, everyone else keeps it. Click a track to go to it."
@@ -351,6 +386,7 @@ export function Browser() {
     else if (e.key === "ArrowLeft" && current?.toggle && current.open) { e.preventDefault(); current.toggle(); }
     else if (e.key === "Enter" && current) { e.preventDefault(); add(current); }
     else if (collectionKey(e, current?.plugin ?? null, app.toast)) e.preventDefault();
+    else if (current?.preset && presetKey(e, current.preset)) e.preventDefault();
     else if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
       e.preventDefault();
       const r = (current && document.getElementById(`b-${current.key}`) || e.currentTarget).getBoundingClientRect();
@@ -426,7 +462,8 @@ export function Browser() {
 
   return (
     <aside id="browser" aria-label="Browser" hidden={!st.sidebar}
-      className={cx("relative flex-none bg-side border-r border-line flex flex-col min-h-0 max-[699px]:hidden",
+      // A size container: a short panel (a short window, or the Detail View open) puts the sections two to a row.
+      className={cx("relative flex-none bg-side border-r border-line flex flex-col min-h-0 [container-type:size] max-[699px]:hidden",
         // Files from the desktop: a 1 px frame drawn over the search bar and rows, which would hide an inset shadow.
         dropping && "after:absolute after:inset-0 after:z-20 after:pointer-events-none after:shadow-[inset_0_0_0_1px_var(--color-accent)]")}
       style={{ width }}
@@ -466,8 +503,8 @@ export function Browser() {
         </label>
       </div>
 
-      {/* On a short window the sections sit two to a row, so the list below keeps room for more than one row (U5). */}
-      <nav aria-label="Browser sections" className="flex-none flex flex-col gap-px px-2 py-1.5 [@media(max-height:760px)]:grid [@media(max-height:760px)]:grid-cols-2 [@media(max-height:760px)]:gap-x-1 [@media(max-height:760px)]:px-1.5">
+      {/* On a short panel the sections sit two to a row, so the list below keeps room for more than one row (U5). */}
+      <nav aria-label="Browser sections" className="flex-none flex flex-col gap-px px-2 py-1.5 [@container(max-height:680px)]:grid [@container(max-height:680px)]:grid-cols-2 [@container(max-height:680px)]:gap-x-1 [@container(max-height:680px)]:px-1.5">
         {(["projects", "project", "tracks", "sections", "recordings", "library", "plugins", "places"] as Section[]).map((s) => {
           const on = !results && here === s;
           const n = searchCount[s];
@@ -475,13 +512,13 @@ export function Browser() {
           return (
             <button key={s} data-section={s} aria-current={on || undefined} onClick={() => setSection(s)}
               onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); if (!on) setSection(s); app.act.openMenu(e.clientX, e.clientY, sectionMenu(s)); }}
-              className={cx("h-ctl flex items-center gap-2 px-2 [@media(max-height:760px)]:gap-1.5 [@media(max-height:760px)]:px-1.5 border-0 rounded-2 text-left text-sm", on ? "bg-ctl text-white font-medium" : "bg-transparent text-text hover:bg-white/6", none && "text-text2")}>
+              className={cx("h-ctl flex items-center gap-2 px-2 [@container(max-height:680px)]:gap-1.5 [@container(max-height:680px)]:px-1.5 border-0 rounded-2 text-left text-sm", on ? "bg-ctl text-white font-medium" : "bg-transparent text-text hover:bg-white/6", none && "text-text2")}>
               {glyph(SECTION_ICONS[s], none ? "var(--color-sel)" : "var(--color-accent)")}
               <span className="lbl flex-1 whitespace-nowrap">{SECTION_NAMES[s]}</span>
               <span className={cx("text-xs whitespace-nowrap", results ? (n ? "font-medium text-text" : "text-text3") : on ? "text-text2" : "text-text3")}>
                 {results ? n ?? 0 : s === "recordings" && sectionCount[s]
                   // Two to a row there is no room for "2 jams · 3 takes": the total stands in.
-                  ? <><span className="[@media(max-height:760px)]:hidden">{sectionCount[s]}</span><span className="hidden [@media(max-height:760px)]:inline">{rec.jams.length + rec.takes.length}</span></>
+                  ? <><span className="[@container(max-height:680px)]:hidden">{sectionCount[s]}</span><span className="hidden [@container(max-height:680px)]:inline">{rec.jams.length + rec.takes.length}</span></>
                   : sectionCount[s]}
               </span>
             </button>
@@ -489,20 +526,20 @@ export function Browser() {
         })}
       </nav>
       {/* Collections, as Live's: five colors, renamable, plug-ins for now (../collections.ts). */}
-      <nav aria-label="Collections" className="flex-none flex flex-col gap-px px-2 pb-1.5 [@media(max-height:760px)]:grid [@media(max-height:760px)]:grid-cols-2 [@media(max-height:760px)]:gap-x-1 [@media(max-height:760px)]:px-1.5">
+      <nav aria-label="Collections" className="flex-none flex flex-col gap-px px-2 pb-1.5 [@container(max-height:680px)]:grid [@container(max-height:680px)]:grid-cols-2 [@container(max-height:680px)]:gap-x-1 [@container(max-height:680px)]:px-1.5">
         {/* Folds away, so a short window keeps room for the list below. */}
         <button aria-expanded={!collFolded} onClick={() => { const v = collFolded ? "0" : "1"; setCollFold(v); store(COLL_FOLD_KEY, v); }}
-          className="h-6 flex items-center gap-1 px-1 border-0 bg-transparent text-left text-xs font-medium text-text3 hover:text-text [@media(max-height:760px)]:col-span-2">
+          className="h-6 flex items-center gap-1 px-1 border-0 bg-transparent text-left text-xs font-medium text-text3 hover:text-text [@container(max-height:680px)]:col-span-2">
           {chevron(!collFolded)}Collections
         </button>
         {!collFolded && COLLECTIONS.map((c, i) => {
           const on = !results && coll === i;
-          const n = memberCount(i);
+          const n = memberCount(i) + presets().filter((e) => e.colors & (1 << i)).length;
           return (
             <button key={i} data-collection={i} aria-current={on || undefined} onClick={() => setColl(i)}
               onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); if (!on) setColl(i); app.act.openMenu(e.clientX, e.clientY, collMenu(i)); }}
               onDoubleClick={() => void askRename(i)}
-              className={cx("min-h-ctl py-1 flex items-center gap-2 px-2 [@media(max-height:760px)]:gap-1.5 [@media(max-height:760px)]:px-1.5 border-0 rounded-2 text-left text-sm", on ? "bg-ctl text-white font-medium" : "bg-transparent text-text hover:bg-white/6")}>
+              className={cx("min-h-ctl py-1 flex items-center gap-2 px-2 [@container(max-height:680px)]:gap-1.5 [@container(max-height:680px)]:px-1.5 border-0 rounded-2 text-left text-sm", on ? "bg-ctl text-white font-medium" : "bg-transparent text-text hover:bg-white/6")}>
               <span className="size-4 flex-none grid place-items-center"><span className="size-2 rounded-1" style={{ background: c.color }} /></span>
               <span className="lbl flex-1 break-words">{collectionName(i)}</span>
               <span className={cx("text-xs", on ? "text-text2" : "text-text3")}>{n || ""}</span>
@@ -681,7 +718,7 @@ function Row({ item: i, measure, selected, playing, onSelect, onAdd, onMenu, onD
         : i.toggle && !i.type ? ". Click the arrow to open or close it."
         : i.type ? ". Drag it onto a track, or double-click to add it to the selected track." : "")}
       className={cx("flex-none flex items-center gap-2 rounded-2 pr-2 py-1 cursor-default select-none", tall ? "min-h-10" : "min-h-ctl",
-        i.indent ? "pl-[30px]" : i.toggle ? "pl-1" : "pl-2", selected ? "bg-accent text-white" : "hover:bg-white/6",
+        i.indent === 2 ? "pl-[46px]" : i.indent ? (i.toggle ? "pl-[6px]" : "pl-[30px]") : i.toggle ? "pl-1" : "pl-2", selected ? "bg-accent text-white" : "hover:bg-white/6",
         over && i.dropTo !== null && "shadow-[inset_0_0_0_1px_var(--color-accent)]",
         mark === "before" && "shadow-[inset_0_1px_0_0_var(--color-accent)]", mark === "after" && "shadow-[inset_0_-1px_0_0_var(--color-accent)]")}
       onClick={onSelect} onDoubleClick={onAdd}
@@ -736,6 +773,7 @@ function Row({ item: i, measure, selected, playing, onSelect, onAdd, onMenu, onD
       </span>
       {playing && <Icon name="bars" />}
       {i.plugin && <CollectionDots p={i.plugin} />}
+      {i.preset && <PresetDots colors={i.preset.colors} />}
       {i.count && <span className={cx("text-xs", selected ? "text-white/85" : "text-text3")}>{i.count}</span>}
       {i.tag && <span className={cx("text-micro font-medium px-[5px] py-px rounded-1", selected ? "text-white shadow-[inset_0_0_0_1px_rgba(255,255,255,0.6)]" : "text-text2 shadow-[inset_0_0_0_1px_var(--color-ctl)]")}>{i.tag}</span>}
       {i.len && <span className={cx("text-xs tabular-nums", selected ? "text-white/85" : "text-text3")}>{i.len}</span>}
@@ -756,6 +794,7 @@ function rowEntries(app: ReturnType<typeof useApp>, i: Item, add: (i: Item) => v
   else if (i.click && !i.toggle && !i.shown) items.push({ id: "b-allow", label: "Allow Access", run: i.click }); // a Places folder locked since a restart
   if (i.hash) items.push("-", { id: "b-save", label: "Save to Computer…", run: () => browse.save(i.hash!) });
   if (i.plugin) items.push("-", ...collectionEntries(i.plugin, app.toast));
+  if (i.preset) items.push("-", ...presetEntries(i.preset));
   if (i.menu) items.push("-", ...i.menu);
   return items[0] === "-" ? items.slice(1) : items;
 }
@@ -996,4 +1035,48 @@ function usePlaces(bridge: BridgeClient) {
       if (id) { expand(`pl:${id}`); void openDir(`pl:${id}`, bridgeFolder(bridge, id), false); }
     },
   };
+}
+
+// ---------- Presets ----------
+
+const presetBit = (e: PresetEntry, i: number) => !!(e.colors & (1 << i));
+const recolor = (e: PresetEntry, colors: number) => void setPresetColors(e, colors).catch(() => undefined);
+
+/** A preset's collection dots, as a plug-in's. */
+function PresetDots({ colors }: { colors: number }) {
+  const on = COLLECTIONS.map((_, i) => i).filter((i) => colors & (1 << i));
+  if (!on.length) return null;
+  return (
+    <span className="flex-none flex items-center gap-1">
+      <span className="sr-only">In {on.map(collectionName).join(", ")}</span>
+      {on.map((i) => <span key={i} aria-hidden className="size-2 rounded-1" style={{ background: COLLECTIONS[i].color }} />)}
+    </span>
+  );
+}
+
+/** A preset's right-click entries: collections (as a plug-in's), Rename and Delete. */
+function presetEntries(e: PresetEntry): MenuEntry[] {
+  return [
+    ...COLLECTIONS.map((c, i): MenuEntry => ({
+      id: `pcoll-${i}`, label: collectionName(i), swatch: c.color, checked: presetBit(e, i), keys: String(i + 1),
+      run: () => recolor(e, e.colors ^ (1 << i)),
+    })),
+    ...(e.colors ? [{ id: "pcoll-none", label: "Remove from Collections", keys: "0", run: () => recolor(e, 0) } as MenuEntry] : []),
+    "-",
+    { id: "p-rename", label: "Rename Preset…", run: () => void (async () => {
+      const name = await askText({ title: "Rename Preset", label: "Name", value: e.name, ok: "Rename" });
+      if (name?.trim()) await renamePreset(e, name);
+    })() },
+    { id: "p-delete", label: "Delete Preset…", run: () => void (async () => {
+      if (await askConfirm({ title: `Delete "${e.name}"?`, message: "It goes from your presets. Racks and plug-ins already loaded with it keep their settings.", ok: "Delete", danger: true })) await deletePreset(e);
+    })() },
+  ];
+}
+
+/** Keys 1-5 and 0 on a preset row, as on a plug-in's. */
+function presetKey(k: { key: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean }, e: PresetEntry): boolean {
+  if (k.metaKey || k.ctrlKey || k.altKey || !/^[0-5]$/.test(k.key)) return false;
+  const n = Number(k.key);
+  recolor(e, n ? e.colors ^ (1 << (n - 1)) : 0);
+  return true;
 }

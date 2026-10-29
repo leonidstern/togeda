@@ -49,6 +49,7 @@ export type DawArrange = {
   _daw_project_master(gain: number): void;
   /** Track i follows a VCA at this linear gain (its lane: _daw_project_auto kind 2). */
   _daw_project_vca?(i: number, gain: number): void;
+  _daw_live_set?(i: number, what: number, v: number): void; // optional: engine builds before live drags
   _daw_project_master_link?(link: number): void; // optional: engine builds before master plug-ins
   _daw_project_clip(track: number, start: number, length: number, source: number, offset: number, channel: number,
     gain: number, fadeIn: number, fadeOut: number, inShape: number, outShape: number, order: number): void; // shape: 2 equal power, else a bend -1..1
@@ -105,6 +106,7 @@ export type LocalPlayState = {
 export class Engine {
   private mod: DawArrange | null = null;
   private trackIndex = new Map<string, number>();
+  private returnIndex = new Map<string, number>();
   started = false;
 
   async load(): Promise<void> {
@@ -338,6 +340,32 @@ export class Engine {
     this.tempoHere(model, model.framesToTicks(this.position()));
     m._daw_project_commit();
   }
+  /**
+   * A fader (dB), pan or send (dB) being dragged, heard from the next audio
+   * block without publishing the whole project again: Ardour keeps control
+   * values apart from the graph, and a drag used to rebuild every clip each
+   * frame. The next sync carries the value itself. False when it needs a
+   * sync instead (an older engine, or a track the engine doesn't have yet).
+   */
+  live(id: string, what: "vol" | "pan" | { ret: string }, v: number): boolean {
+    const m = this.mod;
+    if (!m?._daw_live_set) return false;
+    if (id === "master") {
+      if (what !== "vol") return false;
+      m._daw_live_set(-1, 0, dbToGain(v));
+      return true;
+    }
+    const i = this.trackIndex.get(id);
+    if (i === undefined) return false;
+    if (what === "vol") m._daw_live_set(i, 0, dbToGain(v));
+    else if (what === "pan") m._daw_live_set(i, 1, v);
+    else {
+      const r = this.returnIndex.get(what.ret);
+      if (r === undefined) return false;
+      m._daw_live_set(i, 2 + r, dbToGain(v));
+    }
+    return true;
+  }
   /** Plug-ins hear the tempo and signature at tick `at` (Togeda Bridge's host tempo). */
   tempoHere(model: Model, at: number) {
     const [num, den] = model.sigAt(at);
@@ -422,6 +450,7 @@ export class Engine {
     const returns = model.returns();
     const clips = model.clips();
     this.trackIndex = new Map([...tracks, ...returns].map((t, i) => [t.id, i]));
+    this.returnIndex = new Map(returns.map((r, i) => [r.id, i]));
     m._daw_project_begin(tracks.length + returns.length, clips.length);
     // A VCA mutes, solos and turns its tracks (Pro Tools' VCA Master); it plays nothing itself.
     const byId = new Map(tracks.map((t) => [t.id, t]));

@@ -445,6 +445,137 @@ int main() {
         check(near(tap[10], (1.0f + 0.5f) * sine[10], 1e-5f), "tap on a bus: what it plays");
     }
 
+    // Playback declicks (Ardour comparison 2026-10-29): the shell's player
+    // fades at every transport edge and smooths every gain change.
+    {
+        std::vector<float> dc(96000, 1.0f);
+        auto s = oneTrack(dc);
+        s.clips.push_back({.track = 0, .start = 0, .length = 96000, .source = 0});
+        s.prepare();
+        daw::Player p;
+        p.declick = true;
+        daw::Transport t;
+        t.playing = true;
+        t.position = 1000;
+        float l[128], r[128], peaks[2], master;
+        // Largest step between neighbouring samples, across blocks.
+        float last = 0.0f, jump = 0.0f;
+        auto run = [&](int blocks) {
+            for (int b = 0; b < blocks; ++b) {
+                p.process(s, t, l, r, 128, peaks, master);
+                for (int i = 0; i < 128; ++i) { jump = std::max(jump, std::fabs(l[i] - last)); last = l[i]; }
+            }
+        };
+        run(1);
+        check(l[0] < 0.02f && near(l[127], 1.0f, 1e-6f), "play fades in over one block");
+        run(3);
+        check(jump < 0.02f, "and never steps");
+        t.playing = false;
+        run(1);
+        check(l[0] > 0.98f && l[127] < 0.02f && jump < 0.02f, "Stop fades out instead of cutting");
+        run(1);
+        check(l[0] == 0.0f && l[127] == 0.0f, "then silence");
+
+        // A locate while playing crossfades old and new places: here from
+        // full level into a gap, so the level falls smoothly.
+        auto g = oneTrack(dc);
+        g.clips.push_back({.track = 0, .start = 0, .length = 20000, .source = 0});
+        g.prepare();
+        daw::Player q;
+        q.declick = true;
+        daw::Transport u;
+        u.playing = true;
+        float l2[128], r2[128];
+        for (int b = 0; b < 4; ++b) q.process(g, u, l2, r2, 128, peaks, master);
+        u.position = 30000;
+        q.process(g, u, l2, r2, 128, peaks, master);
+        float step = 0.0f;
+        for (int i = 1; i < 128; ++i) step = std::max(step, std::fabs(l2[i] - l2[i - 1]));
+        check(l2[0] > 0.98f && l2[127] < 0.02f && step < 0.02f, "a locate crossfades");
+
+        // A loop wrap from a clip into silence fades out what follows the loop end.
+        auto w = oneTrack(dc);
+        w.clips.push_back({.track = 0, .start = 0, .length = 1000, .source = 0});
+        w.clips.push_back({.track = 0, .start = 2000, .length = 4000, .source = 0});
+        w.prepare();
+        daw::Player lp;
+        lp.declick = true;
+        daw::Transport v;
+        v.playing = true;
+        v.position = 2000;
+        v.loop = true;
+        v.loopStart = 1100;  // silence at the loop start
+        v.loopEnd = 2560;
+        float l3[128], r3[128];
+        last = 0.0f;
+        jump = 0.0f;
+        for (int b = 0; b < 8; ++b) {
+            lp.process(w, v, l3, r3, 128, peaks, master);
+            for (int i = 0; i < 128; ++i) {
+                if (b > 0) jump = std::max(jump, std::fabs(l3[i] - last));
+                last = l3[i];
+            }
+        }
+        check(jump < 0.02f, "a loop wrap fades instead of cutting");
+
+        // Cueing plug-ins after a locate holds the transport: hold fades out.
+        daw::Player h;
+        h.declick = true;
+        daw::Transport ht;
+        ht.playing = true;
+        ht.position = 5000;
+        h.process(s, ht, l, r, 128, peaks, master);
+        h.process(s, ht, l, r, 128, peaks, master);
+        h.hold(s, l, r, 128);
+        check(l[0] > 0.98f && l[127] < 0.02f, "a held transport fades out");
+
+        // A fader change between snapshots ramps; mute fades.
+        daw::Player m;
+        m.declick = true;
+        daw::Transport mt;
+        mt.playing = true;
+        auto a = s;
+        for (int b = 0; b < 4; ++b) m.process(a, mt, l, r, 128, peaks, master);
+        a.tracks[0].gain = 0.25f;
+        m.process(a, mt, l, r, 128, peaks, master);
+        step = 0.0f;
+        for (int i = 1; i < 128; ++i) step = std::max(step, std::fabs(l[i] - l[i - 1]));
+        check(l[0] > 0.99f && l[127] < 0.8f && step < 0.01f, "a fader change ramps");
+        for (int b = 0; b < 20; ++b) m.process(a, mt, l, r, 128, peaks, master);
+        check(near(l[64], 0.25f, 1e-4f), "and settles on the new value");
+        a.tracks[0].mute = true;
+        m.process(a, mt, l, r, 128, peaks, master);
+        check(l[0] > 0.24f && l[127] > 0.0f && l[127] < 0.2f, "mute fades out");
+        m.process(a, mt, l, r, 128, peaks, master);
+        m.process(a, mt, l, r, 128, peaks, master);
+        check(l[64] == 0.0f, "and then is silent");
+
+        // Live controls: a dragged fader over this snapshot, ignored by a newer one.
+        static daw::LiveControls live;
+        daw::Player d;
+        d.declick = true;
+        d.live = &live;
+        auto b = s;
+        b.seq = 7;
+        daw::Transport dt;
+        dt.playing = true;
+        live.set(0, 0, 0.5f, 7);
+        for (int k = 0; k < 30; ++k) d.process(b, dt, l, r, 128, peaks, master);
+        check(near(l[64], 0.5f, 1e-4f), "a live fader drag is heard");
+        live.set(0, 1, -1.0f, 7);
+        for (int k = 0; k < 30; ++k) d.process(b, dt, l, r, 128, peaks, master);
+        check(near(l[64], 0.5f, 1e-4f) && near(r[64], 0.0f, 1e-4f), "a live pan keeps the live fader");
+        b.seq = 8;  // the commit: the snapshot has the value now
+        for (int k = 0; k < 30; ++k) d.process(b, dt, l, r, 128, peaks, master);
+        check(near(l[64], 1.0f, 1e-4f) && near(r[64], 1.0f, 1e-4f), "a newer snapshot wins over the drag");
+        live.set(-1 + daw::LiveControls::kMaster + 1, 0, 0.5f, 8);
+        for (int k = 0; k < 30; ++k) d.process(b, dt, l, r, 128, peaks, master);
+        check(near(l[64], 0.5f, 1e-4f), "a live Main fader drag is heard");
+
+        // Export keeps neither: a bounce starts at full level.
+        check(near(render(s, 1000, 128)[0], 1.0f), "export doesn't fade in");
+    }
+
     if (failures == 0) std::puts("player_test: all passed");
     return failures == 0 ? 0 : 1;
 }

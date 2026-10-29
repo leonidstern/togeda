@@ -5,6 +5,7 @@
 //!   project or comments doc up to update `seq` (CD-58). update_log keeps
 //!   only the updates after the newest one.
 //! - `fx/<project>/<sha256>`: a plug-in's saved settings, written once.
+//! - `preset/<user>/<sha256>`: the same for a person's presets (api presets.rs).
 //!
 //! `Store::memory()` stands in for the edge in tests.
 
@@ -28,6 +29,10 @@ pub fn doc_path(project: &str, doc: &str, seq: i64) -> String {
 
 pub fn fx_path(project: &str, hash: &str) -> String {
     format!("fx/{project}/{hash}")
+}
+
+pub fn preset_path(user: &str, hash: &str) -> String {
+    format!("preset/{user}/{hash}")
 }
 
 impl Store {

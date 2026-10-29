@@ -43,6 +43,11 @@ follow, add one line here in the same PR.
 - **UI and screenshot tests are local only** (align-check, menus-e2e and
   similar). Don't add GitHub Actions jobs for them. Actions minutes are
   limited: avoid pushes that start CI nobody needs.
+- **Heavy tests run on Leo's computer** (Leo 2026-10-29): CI's smoke job
+  keeps only smoke, sync-e2e and media-e2e; the other browser e2e tests and
+  the 36 workflow scenarios (`web/scripts/scenarios/`, perf-test personas)
+  run with `web/scripts/local-tests.sh`, optionally nightly. A new e2e test
+  goes into that script, not ci.yml.
 - **Show, don't describe.** Leo often reads on his phone: give results as
   screenshots or a short page, not long text. Lead with the result.
 - He picks among options quickly ("1-3", "b", "all recs"). Read his short
@@ -152,6 +157,18 @@ follow, add one line here in the same PR.
   selection, not pan or Out; VCAs are fader-only tracks (`vca: true`,
   members' `vcaOf`) applied in the engine. Both are made from the track menu,
   no keys (Cmd+G stays group tracks).
+- Presets (Leo 2026-10-29): racks and single plug-ins save to the person's
+  account (db `presets`, settings at `preset/<user>/<hash>`) and load in any
+  project as a copy, so collaborators hear them. Design A: a preset line
+  ‹ name ▾ › Compare Save under each rack title and plug-in card (Pro Tools/
+  Logic). Plug-ins' own presets and preset files load through Bridge.
+  Collections in the Save sheet are toggled colors, no "None" chip. Clicking a
+  rack's name doesn't open presets (double-click still renames).
+- Racks are compact like Live's (Leo 2026-10-29, compact rack A): a view
+  column (Macros, Devices, Map, Rand) down the left edge, plug-ins and racks
+  fold to 22 px strips with the name written bottom to top (a folded rack is
+  46 px with its view column), the rack's preset line sits in its title bar,
+  and only the macros in use show, in one column, plus "+ Macro".
 - Takes: comping like Pro Tools playlists (copy any range to Main, Shift+
   Option+Up); take lanes hidden by default.
 - Clip mouse zones like Live: the clip's name bar moves it, the rest selects
@@ -231,6 +248,13 @@ panel, edit summaries in History, FLAC for Clip FX renders, renaming inserts
 - Every Bridge-to-page message needs a Zod schema in
   `web/src/arrange/bridge/messages.ts` or the page drops it.
 - Never stretch or scan plug-ins on a real-time or main thread.
+- Timeline waveforms (2026-10-29, "zoom like native"): builds share a 4 ms
+  budget per frame (stretched shapes stand in), copies of a file share one
+  shape, and the fills under sample lines and lines with a few samples a
+  pixel are triangle meshes, never filled or unantialiased paths (a zigzag
+  path is a GPU stencil of overlapping fans: ~10 ms a clip each frame, and
+  the draw timer doesn't see it). Check with `web/scripts/zoom-bench.mjs`
+  (its frame gaps show GPU time).
 - Never write a clip's `span` raw: use `model.setSpan` / `stored()` (Delete
   Time counters).
 - Undo steps go through `undo.step(name, fn)` (web/src/arrange/undo.ts), never

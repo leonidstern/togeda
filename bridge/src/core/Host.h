@@ -51,6 +51,15 @@ struct ParamInfo {
     float def = -1;       // default, normalised; below 0 when the plug-in doesn't say
 };
 
+// A preset a plug-in offers: one of its own (factory programs), or a
+// preset file for it in the format's standard folders, by the sub-folder
+// it lies in ("" for the plug-in's own and files at the top).
+struct PresetInfo {
+    std::string name;
+    std::string folder;
+    bool file = false;
+};
+
 class Plugin {
 public:
     virtual ~Plugin() = default;
@@ -74,6 +83,13 @@ public:
     // dB, NaN when it can't tell.
     virtual bool meter(float& raw) { (void)raw; return false; }
     virtual float meterDb(float raw) { return raw; }
+    // Main thread: the presets the plug-in offers (its own, then files), and
+    // loading one of them by its place in that list. False when it can't.
+    virtual std::vector<PresetInfo> presets() { return {}; }
+    virtual bool loadPreset(int index) {
+        (void)index;
+        return false;
+    }
     virtual bool hasEditor() = 0;
     virtual void openEditor(const std::string& title) = 0;
     virtual void closeEditor() = 0;

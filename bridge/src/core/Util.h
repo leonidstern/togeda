@@ -50,6 +50,20 @@ std::wstring toWide(const std::string& s);
 std::string toUtf8(const std::wstring& w);
 #endif
 
+// Preset files for one plug-in in a format's standard folders: files with
+// extension `ext` (".vstpreset") under <root>/<vendor>/<plug-in name>/ in
+// each root, sorted by sub-folder and name, at most `limit`. `folder` is the
+// sub-folder a file lies in, "" at the top.
+struct PresetFile {
+    fs::path path;
+    std::string name;
+    std::string folder;
+};
+std::vector<PresetFile> presetFiles(const std::vector<fs::path>& roots, const std::string& vendor,
+                                    const std::string& name, const std::string& ext, size_t limit = 500);
+// The folders VST3 preset files go in (VST3 SDK, "Preset Locations"), the user's first.
+std::vector<fs::path> vst3PresetRoots();
+
 std::string base64Encode(const uint8_t* data, size_t n);
 inline std::string base64Encode(const std::vector<uint8_t>& v) { return base64Encode(v.data(), v.size()); }
 bool base64Decode(const std::string& s, std::vector<uint8_t>& out);

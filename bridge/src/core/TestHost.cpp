@@ -103,6 +103,14 @@ public:
         raw = std::min(0.0f, 20.0f * std::log10(std::max(gain_.load() * 2.0f, 1e-6f)));
         return true;
     }
+    // Two presets of its own: Gain at 1x ("Unity") and 0.5x ("Half").
+    std::vector<PresetInfo> presets() override { return {{"Unity", "", false}, {"Half", "", false}}; }
+    bool loadPreset(int index) override {
+        if (index < 0 || index > 1) return false;
+        gain_ = index == 0 ? 0.5f : 0.25f;
+        if (onParamChanged) onParamChanged(0);
+        return true;
+    }
     bool hasEditor() override { return false; }
     void openEditor(const std::string&) override {}
     void closeEditor() override {}

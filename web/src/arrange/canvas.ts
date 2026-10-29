@@ -12,6 +12,7 @@ import ckWasm from "canvaskit-wasm/bin/canvaskit.wasm?url";
 import { C } from "../palette";
 import { SIZE } from "../ui/sizes";
 import { fadeGain, PPQ, type FadeShape } from "./model";
+import { fromPcm, fromPeaks, peakIn, rmsIn, type Levels } from "./peaks";
 import { ticksPerBar as barTicks, type TempoMap } from "./tempomap";
 
 /** As tall as the bar above the track headers (the bar size token). */
@@ -140,7 +141,8 @@ export type PictureDraw = {
 };
 /** Timecode labels for the ruler's play strip, between t0 and t1, at least `minTicks` apart. */
 export type RulerTc = (t0: number, t1: number, minTicks: number) => { tick: number; label: string }[];
-export type View = { pxPerTick: number; scrollTick: number; scrollY: number; width: number; height: number; pin?: Pin };
+/** `focusX`: the pointer's x over the timeline, where waveforms sharpen first after a zoom. */
+export type View = { pxPerTick: number; scrollTick: number; scrollY: number; width: number; height: number; pin?: Pin; focusX?: number };
 /**
  * Main's rows when they stay at the bottom of the view (Leo 2026-10-28: with
  * more tracks than fit, Main stays on screen): the rows from content y `y` on
@@ -162,13 +164,7 @@ export type Hit =
 // Zoomed out the shapes are meshes of whole-pixel columns: no path to fill on
 // the GPU each frame (stress X5: 30 tracks scrolled at 6–10 fps).
 type Shape = Path | Vertices | null;
-/**
- * `o`: the x (px from the clip's start) the shapes are built from. Zoomed in
- * on a long clip, x reaches hundreds of millions of px, past what the GPU's
- * 32-bit floats hold: the waveform fell apart or vanished (Leo 2026-10-28,
- * "zoomed too far and all waves gone"). Shapes are built near 0 and drawn at o.
- */
-type WavePaths = { outer: Shape; inner: Shape; hot: Vertices | null; mids: number[]; sx: number; line: boolean; o: number };
+
 /** Where a sample counts as clipped (Ardour's default clip level, −0.1 dBFS): its peaks are drawn red. */
 const CLIP_LEVEL = 0.9886;
 
@@ -200,44 +196,53 @@ function sampleAt(data: Float32Array, t: number): number {
   }
   return v;
 }
-// Loudness per overview bin, by decoded file; null while it is being made.
-const rmsCache = new WeakMap<Float32Array, Float32Array | null>();
+// A file's waveform levels (./peaks.ts), by its overview: from the overview
+// alone at first, then from the samples once they are in (null while those
+// are being read). Kept by overview, so the engine taking over the samples
+// (a new array) doesn't make them again.
+const peakLevels = new WeakMap<Float32Array, Levels>();
+const pcmLevels = new WeakMap<Float32Array, Levels | null>();
+// A number per file (its overview), for the keys of shapes that copies share.
+const srcIds = new WeakMap<Float32Array, number>();
+let nextSrc = 1;
+const srcId = (a: Float32Array) => { let id = srcIds.get(a); if (!id) srcIds.set(a, (id = nextSrc++)); return id; };
 
 /**
- * Loudness (RMS) per overview bin, both channels, a slice at a time so a long
- * file never holds up the page (a 1 GB file is about a second of work).
- * `per` is frames per bin and needn't be whole (files not at 48 kHz).
+ * A waveform shape built for one zoom (`px`) and window (`a0`..`a1`, px from
+ * the clip's start). Clips that show the same part of a file the same way
+ * (copies, repeats) share one, as Ardour does: `refs` counts them. `hard`
+ * must match for a shape to stand in for a clip at another zoom.
+ *
+ * `o`: the x (px from the clip's start) the shapes are built from. Zoomed in
+ * on a long clip, x reaches hundreds of millions of px, past what the GPU's
+ * 32-bit floats hold: the waveform fell apart or vanished (Leo 2026-10-28,
+ * "zoomed too far and all waves gone"). Shapes are built near 0 and drawn at o.
  */
-async function makeRms(pcm: Float32Array[], per: number): Promise<Float32Array> {
-  const n = pcm[0].length, bins = Math.ceil(n / per), r = new Float32Array(bins);
-  const STEP = 1 << 21; // frames per slice, a few ms
-  for (let start = 0; start < bins;) {
-    const end = Math.min(bins, start + Math.max(1, Math.floor(STEP / per)));
-    for (const ch of pcm)
-      for (let i = start; i < end; i++) {
-        const e = Math.min(n, Math.floor((i + 1) * per));
-        let sq = 0;
-        for (let f = Math.floor(i * per); f < e; f++) { const v = ch[f]; sq += v * v; }
-        r[i] += sq;
-      }
-    for (let i = start; i < end; i++) {
-      const k = (Math.min(n, Math.floor((i + 1) * per)) - Math.floor(i * per)) * pcm.length;
-      r[i] = k > 0 ? Math.sqrt(r[i] / k) : 0;
-    }
-    start = end;
-    if (start < bins) await new Promise((ok) => setTimeout(ok));
-  }
-  return r;
-}
+type WaveEntry = { key: string; hard: string; a0: number; a1: number; px: number; outer: Shape; inner: Shape; line: boolean; o: number;
+  refs: number; pts: number; drawn: boolean; dense: boolean; parts: LinePart[]; hot: Vertices | null; mids: number[] };
+/** The sample line in pieces of about 512 px, so a frame draws only the pieces on screen. */
+type LinePart = { x0: number; x1: number; outer: Vertices | null; inner: Path | Vertices | null };
+const PART_PX = 512;
+const deleteWave = (e: WaveEntry) => { e.outer?.delete(); e.inner?.delete(); e.hot?.delete(); for (const q of e.parts) { q.outer?.delete(); q.inner?.delete(); } };
+/** Time a frame may spend building waveforms; the rest catch up over the next frames, nearest the pointer first. */
+const BUILD_MS = 4;
 
 /** A fill dark enough that its title needs light text (indigo velvet). */
 export const dark = (c: string) => {
   const n = parseInt(c.slice(1, 7), 16), lin = (v: number) => ((v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
   return 0.2126 * lin(n >> 16) + 0.7152 * lin((n >> 8) & 255) + 0.0722 * lin(n & 255) < 0.18;
 };
+// Colors are made once: a frame sets about a thousand of them.
+const colors = new Map<string, Float32Array>();
 const hex = (ck: CanvasKit, c: string, a = 1) => {
-  const n = parseInt(c.slice(1), 16);
-  return ck.Color((n >> 16) & 255, (n >> 8) & 255, n & 255, a);
+  const k = `${c}${a}`;
+  let v = colors.get(k);
+  if (!v) {
+    if (colors.size > 4000) colors.clear();
+    const n = parseInt(c.slice(1), 16);
+    colors.set(k, (v = ck.Color((n >> 16) & 255, (n >> 8) & 255, n & 255, a)));
+  }
+  return v;
 };
 
 export class ArrangeCanvas {
@@ -248,7 +253,15 @@ export class ArrangeCanvas {
   private paint: Paint;
   private font: Font;
   private smallFont: Font;
-  private waves = new Map<string, { sig: string; range: string; a0: number; a1: number; px: number; outer: Shape; inner: Shape; hot: Vertices | null; mids: number[]; line: boolean; o: number }>();
+  private waves = new Map<string, WaveEntry>();
+  /** The shape each clip drew last (its key), and the frame it was last on screen. */
+  private lastOf = new Map<string, { key: string; seen: number }>();
+  private frameNo = 0;
+  /** Build time left in this frame (ms), and whether a clip was left with a stretched shape. */
+  private budget = 0;
+  private deferred = false;
+  /** What a new sample-line path costs on its first draw, per point (ms, measured as they draw). */
+  private lineMsPerPt = 0.0005;
   // While the zoom changes, waveforms are stretched from their last build and
   // rebuilt once it settles (S5: rebuilding every path each frame of a zoom).
   private zoomPx = 0;
@@ -346,6 +359,9 @@ export class ArrangeCanvas {
     const s = this.surface;
     if (!s) return;
     if (view.pxPerTick !== this.zoomPx) { this.zoomPx = view.pxPerTick; this.zoomAt = performance.now(); }
+    this.frameNo++;
+    this.deferred = false;
+    this.planWaves(scene, view);
     const c = s.getCanvas();
     c.save();
     c.scale(this.dpr, this.dpr);
@@ -365,6 +381,10 @@ export class ArrangeCanvas {
     this.drawOverlay(c, scene, view);
     c.restore();
     s.flush();
+    // Shapes of clips off screen for about ten seconds go (deleted clips, far away parts).
+    if (this.frameNo % 120 === 0)
+      for (const [k, v] of this.lastOf) if (this.frameNo - v.seen > 600) { this.lastOf.delete(k); this.release(v.key); }
+    if (this.deferred) this.onSettled(); // the stretched ones catch up in the next frames
   }
 
   private x(view: View, tick: number) { return (tick - view.scrollTick) * view.pxPerTick; }
@@ -411,17 +431,31 @@ export class ArrangeCanvas {
     const visibleTop = view.scrollY, visibleBottom = view.scrollY + view.height - top;
     const range = scene.range && scene.range.e > scene.range.s ? scene.range : null;
 
+    // The rows, then the grid's lines once across each run of rows that touch
+    // and share a color (a line per row and grid line was a thousand draws a
+    // frame), then ranges and the rows' bottom lines over them.
+    const shown: [number, Row, boolean][] = [];
+    p.setStyle(ck.PaintStyle.Fill);
     for (const [i, r] of scene.rows.entries()) {
       if (r.y + r.h < visibleTop || r.y > visibleBottom) continue;
-      p.setStyle(ck.PaintStyle.Fill);
       const sel = r.kind !== "lane" && r.kind !== "auto" && r.kind !== "tempo" && !!scene.selectedRows?.includes(r.key);
       p.setColor(hex(ck, r.kind === "lane" || r.kind === "auto" || r.kind === "tempo" ? C.lane : sel ? C.selected : r.kind === "master" ? C.main : C.track));
       c.drawRect(ck.XYWHRect(0, r.y, w, r.h), p);
+      shown.push([i, r, sel]);
+    }
+    for (let j = 0; j < shown.length;) {
+      const sel = shown[j][2], y0 = shown[j][1].y;
+      let k = j + 1;
+      while (k < shown.length && shown[k][2] === sel && shown[k][1].y === shown[k - 1][1].y + shown[k - 1][1].h) k++;
+      const y1 = shown[k - 1][1].y + shown[k - 1][1].h;
       for (const g of this.grid) {
         const x = Math.round(this.x(view, g.t)) + 0.5;
         p.setColor(hex(ck, sel ? (g.major ? C.selBar : C.selBeat) : g.major ? C.bar : C.beat));
-        c.drawRect(ck.XYWHRect(x, r.y, 1, r.h), p);
+        c.drawRect(ck.XYWHRect(x, y0, 1, y1 - y0), p);
       }
+      j = k;
+    }
+    for (const [i, r] of shown) {
       // My range: Live's light blue with the grid showing through, under the clips.
       if (range && range.rows.includes(i)) this.drawSelTime(c, range.s, range.e, r.y, r.y + r.h - 1, view);
       p.setColor(hex(ck, r.kind === "lane" || r.kind === "auto" || r.kind === "tempo" ? C.main : C.line));
@@ -521,71 +555,137 @@ export class ArrangeCanvas {
     c.restore();
   }
 
-  /** Loudness per overview bin (makeRms), or null until it is made; a redraw follows. */
-  private rmsOf(pcm: Float32Array[], per: number): Float32Array | null {
-    const key = pcm[0];
-    if (rmsCache.has(key)) return rmsCache.get(key)!;
-    rmsCache.set(key, null);
-    void makeRms(pcm, per).then((r) => { rmsCache.set(key, r); this.onSettled(); });
-    return null;
+  /** The file's levels: from its samples once they are read (a redraw follows), else from its overview. */
+  private levelsOf(peaks: Float32Array, perPeak: number, pcm: Float32Array[] | null): Levels {
+    if (pcm) {
+      const l = pcmLevels.get(peaks);
+      if (l) return l;
+      if (l === undefined) {
+        pcmLevels.set(peaks, null);
+        void fromPcm(pcm).then((r) => { pcmLevels.set(peaks, r); this.onSettled(); });
+      }
+    }
+    let l = peakLevels.get(peaks);
+    if (!l) peakLevels.set(peaks, (l = fromPeaks(peaks, perPeak)));
+    return l;
+  }
+
+  /** This clip draws `e` now: it holds it, and lets go of the shape it drew before. */
+  private use(clipKey: string, e: WaveEntry) {
+    const prev = this.lastOf.get(clipKey);
+    if (prev?.key === e.key) { prev.seen = this.frameNo; return; }
+    e.refs++;
+    this.lastOf.set(clipKey, { key: e.key, seen: this.frameNo });
+    if (prev) this.release(prev.key);
+  }
+  private release(key: string) {
+    const e = this.waves.get(key);
+    if (!e || --e.refs > 0) return;
+    deleteWave(e);
+    this.waves.delete(key);
+  }
+
+  /**
+   * Builds the waveforms of the clips in view that need it, nearest the
+   * pointer first, until this frame's build time is spent; the others keep
+   * their last shape, stretched, and catch up over the next frames (Leo
+   * 2026-10-29: every clip rebuilt in one frame made zooming stutter).
+   */
+  private planWaves(scene: Scene, view: View) {
+    this.budget = BUILD_MS;
+    const fx = view.focusX ?? view.width / 2;
+    const todo: { clip: DrawClip; x0: number; w: number; h: number; d: number }[] = [];
+    for (const clip of scene.clips) {
+      const r = scene.rows[clip.row];
+      if (!clip.wave || !r) continue;
+      const ty = rowTop(view, r);
+      if (ty + r.h < RULER_H || ty > view.height) continue;
+      const x0 = this.x(view, clip.s), x1 = this.x(view, clip.e);
+      if (x1 < 0 || x0 > view.width) continue;
+      todo.push({ clip, x0, w: x1 - x0, h: r.h - 6 - (r.kind === "lane" ? 0 : CLIP_HEAD), d: Math.max(0, x0 - fx, fx - x1) });
+    }
+    todo.sort((a, b) => a.d - b.d);
+    for (const t of todo) this.wavePath(t.clip, t.x0, t.w, t.h, view, true);
   }
 
   // The waveform as Leo picked (design B, 2026-10-27): zoomed out, a light
   // peak shape with the loudness (RMS) solid inside it; zoomed in past the
   // overview, a strip per channel with the samples as a line filled to the
   // centre. `outer` is filled light, `inner` solid (or stroked for samples).
-  private wavePath(clip: DrawClip, x0: number, width: number, height: number, view: View): WavePaths | null {
+  // `plan`: the build-ahead pass (planWaves), which builds only while this
+  // frame has build time left; drawing builds only when no earlier shape can
+  // stand in (a new clip, an edit, or a stretch that no longer covers it).
+  private wavePath(clip: DrawClip, x0: number, width: number, height: number, view: View, plan = false): { e: WaveEntry; sx: number } | null {
     const wv = clip.wave;
     if (!wv || width < 2 || height < 4) return null;
     const framesPerPx = wv.framesPerTick / view.pxPerTick;
     // Source frame at x px from the clip's start (warp markers bend it).
     const at = wv.warped?.at;
     const fr = at ? (x: number) => at(x / view.pxPerTick) : (x: number) => wv.frameAtS + x * framesPerPx;
-    const line = !!wv.pcm?.length && framesPerPx < wv.perPeak / 2;
+    const pcm = wv.pcm?.length ? wv.pcm : null;
+    const line = !!pcm && framesPerPx < wv.perPeak / 2;
     // A clip much wider than the screen: build only the visible part and a
     // screen either side (room for the stretched shape while zooming out), in
     // 1024 px steps so scrolling rebuilds it now and then. Building all of a
     // long clip zoomed in read every sample under it and sent a mesh of tens
     // of thousands of columns to the GPU on each zoom step (Leo's zoom lag,
     // 2026-10-28); it also stopped drawing past 20000 px.
+    // The sample line takes half a screen either side, in 512 px steps: its
+    // antialiased line costs the GPU by its points on every frame.
     const windowed = line || width > 3 * view.width;
-    const a0 = windowed ? Math.max(0, Math.floor((-x0 - view.width) / 1024) * 1024) : 0;
-    const a1 = windowed ? Math.min(Math.ceil(width), Math.ceil((2 * view.width - x0) / 1024) * 1024) : Math.ceil(width);
-    const rms = !line && wv.pcm?.length ? this.rmsOf(wv.pcm, wv.perPeak) : null;
-    const sig = `${this.dpr}|${clip.s}|${clip.e}|${wv.frameAtS}|${height}|${wv.peaks.length}|${wv.gain}|${line}|${!!wv.pcm}|${!!rms}|${wv.warped?.sig ?? ""}|${wv.line?.sig ?? ""}`;
-    const range = `${a0}|${a1}`;
+    const side = line ? view.width / 2 : view.width, step = line ? 512 : 1024;
+    const a0 = windowed ? Math.max(0, Math.floor((-x0 - side) / step) * step) : 0;
+    const a1 = windowed ? Math.min(Math.ceil(width), Math.ceil((view.width + side - x0) / step) * step) : Math.ceil(width);
+    const levels = line ? null : this.levelsOf(wv.peaks, wv.perPeak, pcm);
+    // What the shape shows: the same for every copy of the file placed the same way.
+    const hard = `${this.dpr}|${srcId(wv.peaks)}|${wv.frameAtS}|${wv.framesPerTick}|${height}|${wv.gain}|${wv.warped?.sig ?? ""}|${wv.line?.sig ?? ""}`;
+    const key = `${hard}|${line}|${!!pcm}|${!!levels?.sq}|${view.pxPerTick}|${a0}|${a1}`;
+    const fresh = this.waves.get(key);
+    if (fresh) { this.use(clip.key, fresh); return { e: fresh, sx: 1 }; }
+    // The shape this clip drew last stands in, stretched, while its new one
+    // waits. While zooming, the last shape is stretched (its width and visible
+    // part change with every step) and rebuilt once the zoom rests, sooner
+    // when stretched past half or double (it goes coarse), and always when it
+    // no longer covers the screen: a long zoom-out shrank the built part and
+    // left the rest of the clip empty (Leo, 2026-10-28 15:37).
+    const last = this.lastOf.get(clip.key), old = last && this.waves.get(last.key);
+    if (old && old.hard === hard) {
+      const sx = view.pxPerTick / old.px;
+      const v0 = Math.max(0, -x0), v1 = Math.min(width, view.width - x0);
+      if (old.a0 * sx <= v0 + 1 && old.a1 * sx >= v1 - 1) {
+        if (old.px !== view.pxPerTick && sx > 0.5 && sx < 2 && performance.now() - this.zoomAt < 200) {
+          this.settle ??= window.setTimeout(() => { this.settle = null; this.onSettled(); }, 220);
+          last.seen = this.frameNo;
+          return { e: old, sx };
+        }
+        if (!plan || this.budget <= 0) { this.deferred = true; last.seen = this.frameNo; return { e: old, sx }; }
+      }
+    }
+    if (plan && this.budget <= 0) return null; // drawing builds it: nothing can stand in
+    const t0 = performance.now();
+    const e = this.buildWave(clip, fr, framesPerPx, line, pcm, levels, a0, a1, height, key, hard, view);
+    this.budget -= performance.now() - t0 + (line ? e.pts * this.lineMsPerPt : 0);
+    this.waves.set(key, e);
+    this.use(clip.key, e);
+    return { e, sx: 1 };
+  }
+
+  private buildWave(clip: DrawClip, fr: (x: number) => number, framesPerPx: number, line: boolean, pcm: Float32Array[] | null, levels: Levels | null,
+    a0: number, a1: number, height: number, key: string, hard: string, view: View): WaveEntry {
+    const wv = clip.wave!;
     // The clip's gain at a source frame, with its gain line.
     const lineAt = wv.line?.at;
     const gainAt = lineAt ? (f: number) => wv.gain * lineAt(f) : () => wv.gain;
-    const cached = this.waves.get(clip.key);
-    if (cached && cached.sig === sig) {
-      if (cached.px === view.pxPerTick && cached.range === range) return { ...cached, sx: 1 };
-      // While zooming, the last shape is stretched (its width and visible
-      // part change with every step) and rebuilt once the zoom rests. It's
-      // rebuilt sooner when stretched past half or double (it goes coarse) or
-      // when it no longer covers the screen: a long zoom-out shrank the built
-      // part and left the rest of the clip empty (Leo, 2026-10-28 15:37).
-      const sx = view.pxPerTick / cached.px;
-      const v0 = Math.max(0, -x0), v1 = Math.min(width, view.width - x0);
-      const fits = sx > 0.5 && sx < 2 && cached.a0 * sx <= v0 + 1 && cached.a1 * sx >= v1 - 1;
-      if (cached.px !== view.pxPerTick && fits && performance.now() - this.zoomAt < 200) {
-        this.settle ??= window.setTimeout(() => { this.settle = null; this.onSettled(); }, 220);
-        return { ...cached, sx };
-      }
-    }
-    cached?.outer?.delete();
-    cached?.inner?.delete();
-    cached?.hot?.delete();
     const ck = this.ck;
-    let outerShape: Shape = null, innerShape: Shape = null;
+    let outerShape: Shape = null, innerShape: Shape = null, count = 0;
+    const parts: LinePart[] = [];
     // Clipped peaks (Ardour): 2 px red marks at the tips, judged on the file's samples before clip gain or waveform zoom.
     const hot: number[] = [], mids: number[] = [];
     const hotRect = (xa: number, xb: number, ya: number, yb: number) => hot.push(xa, ya, xb, ya, xb, yb, xa, ya, xb, yb, xa, yb);
     if (line) {
-      const outer = new ck.PathBuilder(), inner = new ck.PathBuilder();
-      const pcm = wv.pcm!, n = pcm.length >= 2 && height >= 40 ? 2 : 1, strip = height / n;
+      const n = pcm!.length >= 2 && height >= 40 ? 2 : 1, strip = height / n;
       for (let ch = 0; ch < n; ch++) {
-        const data = pcm[ch], mid = strip * ch + strip / 2, amp = (strip / 2) * 0.9;
+        const data = pcm![ch], mid = strip * ch + strip / 2, amp = (strip / 2) * 0.9;
         mids.push(mid);
         const y = (v: number, f: number) => mid - Math.max(-1, Math.min(1, v * gainAt(f))) * amp;
         const mark = (px: number, v: number, f: number) => { if (Math.abs(v) >= CLIP_LEVEL) { const py = y(v, f); hotRect(px - 1 - a0, px + 1 - a0, py - 1, py + 1); } };
@@ -625,50 +725,72 @@ export class ArrangeCanvas {
           }
         }
         if (!pts.length) continue;
+        count += pts.length;
         for (const pt of pts) pt[0] -= a0;
-        pts.forEach(([px, py], i) => { if (i) inner.lineTo(px, py); else inner.moveTo(px, py); });
-        outer.moveTo(pts[0][0], mid);
-        for (const [px, py] of pts) outer.lineTo(px, py);
-        outer.lineTo(pts[pts.length - 1][0], mid);
-        outer.close();
+        // A piece ends on the next one's first point, so the line runs on and the fills meet without overlapping.
+        for (let i = 0; i < pts.length;) {
+          const k = Math.floor(pts[i][0] / PART_PX);
+          let j = i + 1;
+          while (j < pts.length && Math.floor(pts[j][0] / PART_PX) === k) j++;
+          const seg = pts.slice(i, Math.min(pts.length, j + 1));
+          // Triangles, not paths: a filled or unantialiased path of a
+          // zigzag goes to the GPU as a stencil of overlapping fans, every
+          // pixel of the clip drawn hundreds of times a frame (2026-10-29).
+          // The fill to the centre: a quad a segment, split where it crosses.
+          const fillTri: number[] = [];
+          for (let n = 0; n + 1 < seg.length; n++) {
+            const [xa, ya] = seg[n], [xb, yb] = seg[n + 1];
+            if (xb <= xa) continue;
+            if ((ya - mid) * (yb - mid) < 0) {
+              const xc = xa + ((xb - xa) * (mid - ya)) / (yb - ya);
+              fillTri.push(xa, mid, xa, ya, xc, mid, xc, mid, xb, yb, xb, mid);
+            } else fillTri.push(xa, mid, xa, ya, xb, yb, xa, mid, xb, yb, xb, mid);
+          }
+          let inner: Path | Vertices | null;
+          if (framesPerPx >= 1) {
+            // A column per device pixel: the line as a 1.5 px quad a segment, a little longer so the joins close.
+            const w = 0.75, tri: number[] = [];
+            for (let n = 0; n + 1 < seg.length; n++) {
+              const [xa, ya] = seg[n], [xb, yb] = seg[n + 1], dx = xb - xa, dy = yb - ya, len = Math.hypot(dx, dy);
+              if (!len) continue;
+              const ux = (dx / len) * w, uy = (dy / len) * w, nx = -uy, ny = ux;
+              const ax = xa - ux, ay = ya - uy, bx = xb + ux, by = yb + uy;
+              tri.push(ax + nx, ay + ny, bx + nx, by + ny, bx - nx, by - ny, ax + nx, ay + ny, bx - nx, by - ny, ax - nx, ay - ny);
+            }
+            inner = tri.length ? ck.MakeVertices(ck.VertexMode.Triangles, tri, null, null, null, false) : null;
+          } else {
+            const b = new ck.PathBuilder();
+            seg.forEach(([px, py], n) => { if (n) b.lineTo(px, py); else b.moveTo(px, py); });
+            inner = b.detachAndDelete();
+          }
+          const outer = fillTri.length ? ck.MakeVertices(ck.VertexMode.Triangles, fillTri, null, null, null, false) : null;
+          parts.push({ x0: seg[0][0], x1: seg[seg.length - 1][0], outer, inner });
+          i = j;
+        }
       }
-      outerShape = outer.detachAndDelete();
-      innerShape = inner.detachAndDelete();
     } else {
       // A column per device pixel (two per point on Retina), flat-topped and
       // on whole pixels so the edges stay sharp (Leo's crisper waveforms,
-      // 2026-10-27). Each column reads only its own frames: the overview
-      // bins, or the samples once a column is narrower than a bin, so it
-      // never borrows its neighbour's peak when zoomed in.
+      // 2026-10-27). Each column reads only its own frames, from the levels
+      // and (with the samples) the samples at its ends, so it never borrows
+      // its neighbour's peak when zoomed in.
       const dpr = this.dpr, snap = (v: number) => Math.round(v * dpr) / dpr;
       const mid = snap(height / 2), amp = mid * 0.95;
+      const l = levels!;
       mids.push(mid);
-      const pcm = wv.pcm?.length ? wv.pcm : null;
       const clipped: boolean[] = [];
       const d0 = Math.floor(a0 * dpr), d1 = Math.ceil(a1 * dpr);
       const top: number[] = [], loud: number[] = [];
       for (let d = d0; d < d1; d++) {
         const f0 = fr(d / dpr), f1 = fr((d + 1) / dpr);
-        let m = 0, sq = 0, k = 0;
-        if (pcm && f1 - f0 < wv.perPeak) {
-          const e = Math.min(pcm[0].length, Math.max(Math.floor(f1), Math.floor(f0) + 1));
-          for (const ch of pcm)
-            for (let f = Math.max(0, Math.floor(f0)); f < e; f++) { const v = Math.abs(ch[f]); if (v > m) m = v; }
-          // The loudness stays the bin's: over a few samples it would be the peak.
-          const i = Math.floor(f0 / wv.perPeak);
-          if (rms && i >= 0 && i < rms.length) { sq = rms[i] * rms[i]; k = 1; }
-        } else {
-          const i0 = Math.floor(f0 / wv.perPeak), i1 = Math.max(i0 + 1, Math.ceil(f1 / wv.perPeak));
-          for (let i = Math.max(0, i0); i < i1 && i < wv.peaks.length; i++) {
-            if (wv.peaks[i] > m) m = wv.peaks[i];
-            if (rms) { sq += rms[i] * rms[i]; k++; }
-          }
-        }
+        const m = f1 <= 0 ? 0 : peakIn(l, pcm, f0, f1);
+        // The loudness never over less than an overview bin: over a few samples it would be the peak.
+        const rms = rmsIn(l, f0, f1, wv.perPeak);
         const g = gainAt(f0);
         clipped.push(m >= CLIP_LEVEL);
         top.push(snap(Math.min(1, m * g) * amp));
         // Without the samples yet, a third of the peak stands in for the loudness.
-        loud.push(snap(Math.min(1, (k ? Math.sqrt(sq / k) * 1.4 : rms ? 0 : m / 3) * g, m * g) * amp));
+        loud.push(snap(Math.min(1, (rms !== null ? rms * 1.4 : m / 3) * g, m * g) * amp));
       }
       const x = (i: number) => (d0 + i) / dpr - a0;
       // Two triangles a run of equal columns; the columns sit on whole device
@@ -681,6 +803,7 @@ export class ArrangeCanvas {
           if (v[i] > 0) { const xa = x(i), xb = x(j), ya = mid - v[i], yb = mid + v[i]; pts.push(xa, ya, xb, ya, xb, yb, xa, ya, xb, yb, xa, yb); }
           i = j;
         }
+        count += pts.length / 2;
         return pts.length ? ck.MakeVertices(ck.VertexMode.Triangles, pts, null, null, null, false) : null;
       };
       outerShape = mesh(top);
@@ -694,15 +817,15 @@ export class ArrangeCanvas {
       }
     }
     const hotShape = hot.length ? ck.MakeVertices(ck.VertexMode.Triangles, hot, null, null, null, false) : null;
-    const entry = { sig, range, a0, a1, px: view.pxPerTick, outer: outerShape, inner: innerShape, hot: hotShape, mids, line, o: a0 };
-    this.waves.set(clip.key, entry);
-    return { ...entry, sx: 1 };
+    return { key, hard, a0, a1, px: view.pxPerTick, outer: outerShape, inner: innerShape, line, o: a0, refs: 0, pts: count, drawn: false,
+      dense: line && framesPerPx >= 1, parts, hot: hotShape, mids };
   }
 
   /** Another project opens in this page: its clips' shapes go. */
   forget() {
-    for (const w of this.waves.values()) { w.outer?.delete(); w.inner?.delete(); w.hot?.delete(); }
+    for (const w of this.waves.values()) deleteWave(w);
     this.waves.clear();
+    this.lastOf.clear();
   }
 
   /** Fades as Live draws them: the part above each curve darkened, the curve, and (handles) the squares and diamonds on hover. */
@@ -980,21 +1103,36 @@ export class ArrangeCanvas {
     }
     const wave = this.wavePath(clip, x0, x1 - x0, y1 - y0 - head, view);
     if (wave) {
-      const { outer, inner, hot, mids, sx, line, o } = wave;
+      const { e, sx } = wave, { outer, inner, hot, mids, line, o } = e;
+      // A new sample-line path costs most on its first draw (the GPU's triangles are made then): timed, for the build budget.
+      const first = line && !e.drawn, t0 = first ? performance.now() : 0;
       // Dark on the clip, light on the darkest track colors (indigo velvet).
       const ink = clip.dim ? clip.color : dark(clip.color) && !(sel && sel.s <= clip.s && sel.e >= clip.e) ? C.white : C.ink;
-      const fill = (sh: Shape) => { if (!sh) return; if (line) c.drawPath(sh as Path, p); else c.drawVertices(sh as Vertices, ck.BlendMode.Modulate, p); };
+      // The sample line's pieces on screen (in the shape's own x, before the stretch).
+      const tx = Math.round((x0 + o * sx) * this.dpr) / this.dpr, s0 = -tx / sx, s1 = (view.width - tx) / sx;
+      const on = e.parts.filter((q) => q.x1 >= s0 && q.x0 <= s1);
+      const fill = (sh: Shape | "outer" | "inner") => {
+        if (sh === "outer" || sh === "inner") { for (const q of on) fill(q[sh]); return; }
+        if (sh instanceof ck.Path) c.drawPath(sh, p);
+        else if (sh) c.drawVertices(sh, ck.BlendMode.Modulate, p);
+      };
+      // Antialiased, a sample line of tens of thousands of points cost the
+      // GPU's triangles on every frame, about 10 ms a clip (2026-10-29). The
+      // light fill is triangles under the line; with a few samples a pixel
+      // (`dense`) the line is triangles too, a column per device pixel as the
+      // zoomed-out columns are. Fewer samples than pixels, the line is a
+      // smooth antialiased curve.
       const paint = (light: number, solid: number) => {
         p.setColor(hex(ck, ink, light));
-        fill(outer);
+        fill(line ? "outer" : outer);
         p.setColor(hex(ck, ink, solid));
-        if (line) { p.setStyle(ck.PaintStyle.Stroke); p.setStrokeWidth(1.5 / sx); }
-        fill(inner);
+        if (line && !e.dense) { p.setStyle(ck.PaintStyle.Stroke); p.setStrokeWidth(1.5 / sx); }
+        fill(line ? "inner" : inner);
         p.setStyle(ck.PaintStyle.Fill);
       };
       c.save();
       // On whole device pixels, so the columns' edges are sharp.
-      c.translate(Math.round((x0 + o * sx) * this.dpr) / this.dpr, Math.round((y0 + head) * this.dpr) / this.dpr);
+      c.translate(tx, Math.round((y0 + head) * this.dpr) / this.dpr);
       c.scale(sx, 1);
       // A center line through the clip (Ardour's zero line), so silence reads as a line rather than nothing.
       const u0 = (Math.max(x0, 0) - x0) / sx - o, u1 = (Math.min(x1, view.width) - x0) / sx - o;
@@ -1011,6 +1149,8 @@ export class ArrangeCanvas {
       }
       if (hot) { p.setColor(hex(ck, C.red, a)); c.drawVertices(hot, ck.BlendMode.Modulate, p); }
       c.restore();
+      e.drawn = true;
+      if (first && e.pts > 200) this.lineMsPerPt = this.lineMsPerPt * 0.7 + ((performance.now() - t0) / e.pts) * 0.3;
     }
     if (clip.wave?.line && !lane) this.drawGainLine(c, clip.wave.line.pts, x0, x1, y0 + head, y1, view, a);
     if (clip.fade && !lane) this.drawFades(c, clip.fade, x0, x1, y0 + head, y1, view.pxPerTick);
@@ -1418,10 +1558,18 @@ export class ArrangeCanvas {
     return b.detachAndDelete();
   }
 
+  // Text widths are measured once per font (names and labels repeat every frame).
+  private widths = new Map<Font, Map<string, number>>();
   private width(text: string, font: Font): number {
-    const ids = font.getGlyphIDs(text);
-    let w = 0;
-    for (const v of font.getGlyphWidths(ids)) w += v;
+    let m = this.widths.get(font);
+    if (!m) this.widths.set(font, (m = new Map()));
+    let w = m.get(text);
+    if (w === undefined) {
+      if (m.size > 5000) m.clear();
+      w = 0;
+      for (const v of font.getGlyphWidths(font.getGlyphIDs(text))) w += v;
+      m.set(text, w);
+    }
     return w;
   }
 

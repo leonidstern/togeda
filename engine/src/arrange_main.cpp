@@ -78,6 +78,9 @@ std::atomic<uint32_t> gQuanta{0};
 
 daw::Player gPlayer;
 daw::Transport gTransport;
+daw::LiveControls gLive;  // faders, pans and sends dragged between snapshots (daw_live_set)
+// Playback declicks its transport and hears live drags; export keeps neither.
+const bool gPlayerSetUp = (gPlayer.declick = true, gPlayer.live = &gLive, true);
 
 // Plug-in tracks (daw/bridge.h): shared with the bridge worker.
 daw::BridgeLink gLinks[daw::kBridgeLinks];
@@ -224,7 +227,7 @@ bool process(int numInputs, const AudioSampleFrame* inputs, int numOutputs,
         if (tap >= 0 && gTransport.playing) daw::gInput.captureTrack(tapped, tapped + kQuantum, kQuantum, uint64_t(at));
         gStreams.advance(kQuantum);
     } else {
-        std::memset(out, 0, sizeof(float) * 2 * kQuantum);
+        gPlayer.hold(s, out, out + kQuantum, kQuantum);  // fades out what played before the locate
         std::fill(peaks, peaks + (s.tracks.size() < kMaxTracks ? s.tracks.size() : kMaxTracks), 0.0f);
     }
     if (restart) gLoudness.clear();
@@ -382,6 +385,13 @@ EMSCRIPTEN_KEEPALIVE void daw_project_out(int i, int to) {
     if (!gBuilding || i < 0 || i >= int(gBuilding->tracks.size())) return;
     gBuilding->tracks[std::size_t(i)].out = to;
 }
+// A fader (what 0), pan (1) or send to return r (2 + r) being dragged on
+// track i (-1: the master's fader), heard from the next quantum without a
+// new snapshot. The next commit carries the value itself.
+EMSCRIPTEN_KEEPALIVE void daw_live_set(int i, int what, float v) {
+    gLive.set(i < 0 ? daw::LiveControls::kMaster : i, what, v, gCommitSeq);
+}
+
 EMSCRIPTEN_KEEPALIVE void daw_project_master(float gain) {
     if (gBuilding) gBuilding->master = gain;
 }

@@ -54,6 +54,8 @@ import { ALT, isMac, keyLabel, matches, RIGHT_CLICK, type Command } from "./keys
 import { askConfirm, askForm, askText } from "../ui/ask";
 import { accountKeySet, commentKey, type KeySet, localKeySet, saveKeySet } from "./keySet";
 import { loadAccountCollections } from "./collections";
+import { forgetFactoryPresets, loadPreset, loadPresets, presets, presetsFor, presetsLoaded, presetState, rackPresets, unitIndex, type PresetHost } from "./presets";
+import { askAndSave } from "./ui/Presets";
 import type { Ctx, LocalState, MenuEntry, Presence, QuantizeApi } from "./ui/ctx";
 import { fmtBars, meterPct } from "./values";
 import { info } from "./info";
@@ -880,18 +882,25 @@ function setViewRange(s: number, e: number) {
   if (engine.playing()) followPaused = true; // as a scroll: Follow waits until the playhead is back in view
   invalidate(false);
 }
+// The song's part of the overview, made again only with a new scene (an edit,
+// a collaborator): read from the project every frame, it cost scrolling 2-3 ms a frame.
+let ovSong: { scene: Scene | null; bar: number; songEnd: number; tracks: OverviewData["tracks"]; sections: [number, number][] } =
+  { scene: null, bar: 0, songEnd: 0, tracks: [], sections: [] };
 function overviewData(ph: number): OverviewData {
-  const bar = model.ticksPerBar();
+  if (ovSong.scene !== scene) {
+    const bar = model.ticksPerBar(), songEnd = Math.max(model.songEndTick(), 16 * bar);
+    const byRow = new Map<number, [number, number][]>();
+    for (const c of scene.clips) if (!c.dim) (byRow.get(c.row) ?? byRow.set(c.row, []).get(c.row)!).push([c.s, c.e]);
+    ovSong = { scene, bar, songEnd,
+      tracks: scene.rows.flatMap((r, i) => r.kind === "track" ? [{ color: r.color, clips: byRow.get(i) ?? [] }] : []),
+      sections: model.sections().map((x) => [x.start, Number.isFinite(x.end) ? x.end : songEnd] as [number, number]) };
+  }
+  const { bar, songEnd, tracks, sections } = ovSong;
   const view: [number, number] = [st.scrollTick, st.scrollTick + size.w / st.pxPerTick];
-  const songEnd = Math.max(model.songEndTick(), 16 * bar);
   // The song and a little after it, and my view past it.
   const total = Math.max(songEnd + 4 * bar, view[1]);
-  const byRow = new Map<number, [number, number][]>();
-  for (const c of scene.clips) if (!c.dim) (byRow.get(c.row) ?? byRow.set(c.row, []).get(c.row)!).push([c.s, c.e]);
-  const tracks = scene.rows.flatMap((r, i) => r.kind === "track" ? [{ color: r.color, clips: byRow.get(i) ?? [] }] : []);
   return {
-    total, tracks, view, playhead: ph,
-    sections: model.sections().map((x) => [x.start, Number.isFinite(x.end) ? x.end : songEnd] as [number, number]),
+    total, tracks, view, playhead: ph, sections,
     loop: st.loop.e > st.loop.s ? st.loop : null,
     pins: (collab?.threads() ?? []).filter((t) => !t.resolved && t.anchor.k !== "song").map((t) => collab!.tickOf(t.anchor)),
   };
@@ -1213,7 +1222,10 @@ function fmtLen(t: number, from = 0): string {
   return `${Math.floor(t / tpb)}.${Math.floor((t % tpb) / beatT)}.${Math.floor((t % beatT) / (beatT / 4))}`;
 }
 
-const view = (): View => ({ pxPerTick: st.pxPerTick, scrollTick: st.scrollTick, scrollY: st.scrollY, width: size.w, height: size.h, pin: pinOf() });
+// The pointer over the timeline (the zoom keys zoom there, waveforms sharpen there first).
+let overTimeline = false, pointerX: number | null = null;
+const view = (): View => ({ pxPerTick: st.pxPerTick, scrollTick: st.scrollTick, scrollY: st.scrollY, width: size.w, height: size.h, pin: pinOf(),
+  focusX: overTimeline && pointerX !== null ? pointerX : undefined });
 /** Main and its lanes: where they start and how tall they are together. */
 function mainBlock(): { y: number; h: number } | null {
   const i = rows.findIndex((r) => r.kind === "master"), last = rows.at(-1);
@@ -3000,8 +3012,8 @@ function autoMove(id: string, target: AutoTarget, v: number, commit: boolean): b
       autoRec.release(node, target, heardTick());
       if (mode === "touch") live.delete(id); // Latch holds the value until Stop
     }
-    if (!commit) live.set(id, v);
-    dirtyEngine = true;
+    if (!commit) liveDrag(live, id, v, target);
+    else dirtyEngine = true;
     invalidate(false);
     ui.bump();
     return true;
@@ -3026,6 +3038,17 @@ function autoStop() {
 }
 
 // Volume and pan drags: heard live, written once on release (CD-31, ENG-113).
+// The first step of a drag republishes the project (a held control leaves
+// its automation out); the rest go straight to the engine. A VCA's fader
+// turns its tracks, so it always republishes.
+function liveDrag(live: Map<string, number>, key: string, v: number, what: "vol" | "pan" | { track: string; ret: string }) {
+  const first = !live.has(key);
+  live.set(key, v);
+  const vca = typeof what === "string" && key !== "master" && !!model.track(key)?.vca;
+  const fast = !first && !vca && engine.ready
+    && (typeof what === "string" ? engine.live(key, what, v) : engine.live(what.track, { ret: what.ret }, v));
+  if (!fast) dirtyEngine = true;
+}
 function setVolume(id: string, db: number, commit: boolean) {
   if (!canEdit()) return;
   if (autoMove(id, "vol", db, commit)) return;
@@ -3034,8 +3057,7 @@ function setVolume(id: string, db: number, commit: boolean) {
     if (id === "master") model.setMasterVolume(db);
     else model.setTrack(id, { volumeDb: Math.round(db * 10) / 10 });
   } else {
-    st.liveVol.set(id, db);
-    dirtyEngine = true;
+    liveDrag(st.liveVol, id, db, "vol");
     invalidate(false);
   }
   ui.bump();
@@ -3047,8 +3069,7 @@ function setSend(track: string, ret: string, db: number, commit: boolean) {
     st.liveVol.delete(key);
     model.setSend(track, ret, db, model.tracks().find((t) => t.id === track)?.sends[ret]?.[1] ?? false);
   } else {
-    st.liveVol.set(key, db);
-    dirtyEngine = true;
+    liveDrag(st.liveVol, key, db, { track, ret });
     invalidate(false);
   }
   ui.bump();
@@ -3066,8 +3087,7 @@ function setPan(id: string, v: number, commit: boolean) {
     st.livePan.delete(id);
     model.setTrack(id, { pan: v });
   } else {
-    st.livePan.set(id, v);
-    dirtyEngine = true;
+    liveDrag(st.livePan, id, v, "pan");
     invalidate(false);
   }
   ui.bump();
@@ -4642,6 +4662,7 @@ function setKeySet(set: KeySet, bump = true) {
 setKeySet(keySet, false); // before the first paint, which ui.bump() can't start yet
 void accountKeySet().then((set) => { if (set && set !== keySet) { setKeySet(set); saveKeySet(set); } }).catch(() => {});
 void loadAccountCollections().catch(() => {});
+void loadPresets().catch((e) => console.warn("presets:", e));
 
 // ---------- Keyboard ----------
 
@@ -4687,7 +4708,6 @@ addEventListener("pointerup", (ev) => {
 // The hand only works over the timeline: elsewhere Space plays on the way
 // down, without waiting for the key to come up (S7).
 let space: { used: boolean } | null = null;
-let overTimeline = false, pointerX: number | null = null;
 canvasEl.addEventListener("pointerenter", () => { overTimeline = true; });
 canvasEl.addEventListener("pointerleave", () => { overTimeline = false; pointerX = null; });
 canvasEl.addEventListener("pointermove", (ev) => { pointerX = local(ev).x; });
@@ -4957,8 +4977,25 @@ function insertMenu(sel: string, track: string, unit: string): MenuEntry[] {
     } }] : []),
     { id: "insert-show", label: "Show in Track View", run: () => { st.selectedTrack = sel; st.fx = true; st.fxSel = [unit]; invalidate(); } },
     "-",
+    ...presetEntries(t, unit, sel, ro),
+    "-",
     { id: "insert-delete", label: `Delete ${rack ? rack.name : s!.name}`, keys: keyLabel("Delete"), danger: true, disabled: ro,
       run: () => { model.removeUnits(t.id, [unit]); st.fxSel = []; ui.bump(); } },
+  ];
+}
+/** An insert's presets (./presets.ts): Load Preset › (yours; the plug-in's own are on its preset line) and Save as New Preset…. */
+function presetEntries(t: Track, unit: string, sel: string, ro: boolean): MenuEntry[] {
+  const s = unit.startsWith("rack:") ? undefined : t.fx.find((x) => x.key === unit);
+  const mine = s ? presetsFor(s).here : rackPresets();
+  const h = { ...presetHost, canEdit, toast };
+  const done = (p: Promise<string | null>) => void p.then((u) => { if (u) { st.selectedTrack = sel; st.fxSel = [u]; invalidate(); } },
+    (e: unknown) => toast(e instanceof Error ? e.message : String(e)));
+  const at = unitIndex(t, unit);
+  return [
+    mine.length && !ro
+      ? { id: "insert-presets", label: "Load Preset", items: mine.map((e): MenuEntry => ({ id: `insert-preset-${e.id}`, label: e.name, run: () => done(loadPreset(h, e, t.id, at, unit)) })) }
+      : { id: "insert-presets", label: "Load Preset", disabled: true, run: () => {} },
+    { id: "insert-save-preset", label: "Save as New Preset…", disabled: !presetsLoaded(), run: () => done(askAndSave(h, t, unit, presetState(t, unit).ref?.name ?? (s ? s.name : t.racks.find((r) => `rack:${r.id}` === unit)?.name ?? ""))) },
   ];
 }
 function trackMenu(id: string): MenuEntry[] {
@@ -5636,6 +5673,14 @@ async function addItem(type: string, data: string, track: string | null, tick: n
   } else if (type === DRAG.place) {
     const h = placeFiles.get(data);
     if (h) await importAt([await h.getFile()], track, at);
+  } else if (type === DRAG.preset) {
+    const e = presets().find((x) => x.id === data);
+    if (!e) return;
+    const t = track ?? model.addTrack(e.name.slice(0, 64));
+    const at = model.fxTracks().find((x) => x.id === t)?.fx.length ?? 0;
+    await loadPreset(presetHost, e, t, at, null).catch((err: unknown) => toast(err instanceof Error ? err.message : String(err)));
+    st.selectedTrack = t; st.fx = true;
+    invalidate();
   } else if (type === DRAG.plugin) {
     const p = bridge.plugins.find((x) => x.id === data);
     if (!p) return;
@@ -5647,7 +5692,7 @@ async function addItem(type: string, data: string, track: string | null, tick: n
 }
 
 function dropItem(dt: DataTransfer, track: string | null, tick: number | null): boolean {
-  for (const type of [DRAG.blob, DRAG.jam, DRAG.library, DRAG.place, DRAG.plugin]) {
+  for (const type of [DRAG.blob, DRAG.jam, DRAG.library, DRAG.place, DRAG.plugin, DRAG.preset]) {
     const data = dt.getData(type);
     if (data) { void addItem(type, data, track, tick, dt.getData("text/plain") || undefined); return true; }
   }
@@ -5787,6 +5832,8 @@ function writeDemo() {
 // ---------- Plug-ins (Togeda Bridge) ----------
 
 bridge.onState = (track, key, plugin, data, params) => fxPanel.saveState(track, key, plugin, data, params);
+bridge.onRescan = forgetFactoryPresets;
+const presetHost: PresetHost = { model, bridge, project: () => project, user: () => model.user };
 bridge.onParam = (track, key, id, v) => {
   fxPanel.saveParam(track, key, id, v);
   // Map mode (Track View racks): a control moved in a Plug-in Window maps to the chosen macro, as in Live.

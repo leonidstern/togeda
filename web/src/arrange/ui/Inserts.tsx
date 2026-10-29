@@ -11,6 +11,7 @@ import { DRAG } from "../browser";
 import { newId, type Track } from "../model";
 import { useApp } from "./ctx";
 import { PluginPicker, units } from "./TrackView";
+import { chainDrag, dropOnChain, usePresetHost } from "./Presets";
 
 /**
  * One line: an insert, the + under them, "N more", or Audio To. 18 px tall
@@ -56,7 +57,8 @@ export function Inserts({ t, sel, lines, tail = [] }: { t: Track; sel: string; l
   const more = all.length - shown.length;
   const plus = edit && fits && all.length < room && !t.vca; // a VCA has no plug-ins
   const keep = Math.max(0, lines - shown.length - (more ? 1 : 0) - (plus ? 1 : 0));
-  const accepts = (dt: DataTransfer) => edit && !t.vca && (dt.types.includes(DRAG.plugin) || dt.types.includes(DRAG.fx));
+  const presetHost = usePresetHost();
+  const accepts = (dt: DataTransfer) => edit && !t.vca && (dt.types.includes(DRAG.plugin) || chainDrag(dt));
   /** The place under the pointer: before the insert whose middle is below it. */
   const placeAt = (e: React.DragEvent<HTMLElement>) => {
     const rows = [...e.currentTarget.querySelectorAll<HTMLElement>("[data-insert]")];
@@ -70,7 +72,7 @@ export function Inserts({ t, sel, lines, tail = [] }: { t: Track; sel: string; l
       onDragOver={(e) => {
         if (!accepts(e.dataTransfer)) return;
         e.preventDefault(); e.stopPropagation();
-        e.dataTransfer.dropEffect = e.dataTransfer.types.includes(DRAG.fx) ? (e.altKey ? "copy" : "move") : "copy";
+        e.dataTransfer.dropEffect = e.dataTransfer.types.includes(DRAG.fx) && !e.altKey ? "move" : "copy";
         setAt(placeAt(e));
       }}
       onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setAt(null); }}
@@ -79,19 +81,17 @@ export function Inserts({ t, sel, lines, tail = [] }: { t: Track; sel: string; l
         if (!accepts(e.dataTransfer)) return;
         e.preventDefault(); e.stopPropagation();
         const i = chainIndex(placeAt(e));
-        const id = e.dataTransfer.getData(DRAG.plugin), moved = e.dataTransfer.getData(DRAG.fx);
+        const id = e.dataTransfer.getData(DRAG.plugin);
         const p = id && bridge.plugins.find((x) => x.id === id);
         if (p) { fxPanel.insert(p, t.id, i); return; }
+        // a preset, or a unit from another track (moves; Option copies) or Option on its own (copies)
+        if (dropOnChain(presetHost, e.dataTransfer, t, i, e.altKey)) return;
+        const moved = e.dataTransfer.getData(DRAG.fx);
         if (!moved) return;
-        const [track, unit] = moved.split("|");
-        if (track === t.id && !e.altKey) {
-          // as in Track View: a slot or a rack's slots no longer count where they were
-          const before = t.fx.slice(0, i).filter((s) => (unit.startsWith("rack:") ? s.rack === unit.slice(5) : s.key === unit)).length;
-          model.placeUnit(t.id, unit, i - before);
-        } else if (!unit.startsWith("rack:")) {
-          // another track (moves; Option copies), or Option on its own track (copies)
-          model.copyFx(track, unit, t.id, i, !e.altKey, newId());
-        } else app.toast("Racks move within their own track. Drag the plug-ins in it one by one.");
+        const unit = moved.split("|")[1];
+        // as in Track View: a slot or a rack's slots no longer count where they were
+        const before = t.fx.slice(0, i).filter((s) => (unit.startsWith("rack:") ? s.rack === unit.slice(5) : s.key === unit)).length;
+        model.placeUnit(t.id, unit, i - before);
       }}>
       {shown.map((u, n) => {
         const s = u.slots[0], rack = u.rack;
