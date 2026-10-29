@@ -125,6 +125,8 @@ follow, add one line here in the same PR.
   (#f18701 #7678ed #f7b801 #3d348b #f35b04 + 7 matching, in theme.css).
   Leo rejected Apple system colors for tracks: don't propose them again.
   All colors are tokens in theme.css (palette.ts reads the same CSS vars).
+  Buttons on track headers and strips are the button grey (`ctl`), never
+  `seg`: a selected header is `seg` and hid the S box (Leo 2026-10-29).
 - Drop marks are 1 px of the accent color. Fade handles are Live-size, lime
   #8cff5a. Selected time is light blue with the grid through it. Hover is a
   very subtle brightness change. Scrollbars 4 px, square.

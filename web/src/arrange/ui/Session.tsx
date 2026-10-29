@@ -560,7 +560,8 @@ export function SoloButton({ c, className }: { c: Col; className?: string }) {
       onPressStart={(e) => { altPress = e.altKey; cmdPress = isMac ? e.metaKey : e.ctrlKey; }}
       onChange={() => { if (cmdPress) act.soloSafe(c.id); else act.solo(c.id, altPress); }}
       data-info={`${st.solo.has(c.id) ? `${c.name} is soloed, for you only. Click to unsolo it.` : `Solo ${c.name}: only you hear it.`} ${ALT}-click: ${st.solo.has(c.id) ? "unsolo every track" : "solo every track"}. ${MOD}-click: ${c.t.safe ? "solo safe is on (other solos never mute it), turn it off" : "solo safe, so other solos never mute it"}.`}
-      className={cx("h-ctl-sm rounded-1 border-0 bg-seg text-text text-xs font-medium data-selected:bg-accent data-selected:text-white",
+      // Off in the button grey: bg-seg is a selected header's own grey, which hid the box (Leo 2026-10-29).
+      className={cx("h-ctl-sm rounded-1 border-0 bg-ctl text-text text-xs font-medium data-selected:bg-accent data-selected:text-white",
         c.t.safe && "shadow-[inset_0_0_0_1px_var(--color-text2)] data-selected:shadow-[inset_0_0_0_1px_var(--color-text)]", className)}>
       <span className="lbl">S</span>
     </ToggleButton>
