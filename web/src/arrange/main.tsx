@@ -80,7 +80,7 @@ import { reviewCreatedReply, reviewersAddedReply } from "../replies";
 import type { FromWorker, ReviewMix } from "./video-worker";
 import type { ReviewSender } from "../ShareDialog";
 import { decodeMix } from "../review/mix";
-import { Undo } from "./undo";
+import { type Done, partsOf, Undo } from "./undo";
 
 const params = new URLSearchParams(location.search);
 const devUser = savedDevUser();
@@ -649,6 +649,7 @@ function openQuantize() {
 
 const ctx: Ctx = {
   ui, here, model, sync, undo, media, bridge, fxPanel, st, rec, midi, // model, sync, undo and media change with the project (switchProject)
+  undoTo,
   collab: () => collab,
   rows: () => rows,
   selectedTracks: () => selectedTracks(),
@@ -1685,7 +1686,7 @@ function setTempo(v: number) {
   // The tempo where the playhead is: the first tempo, or the tempo point in force there.
   const at = playheadTick();
   if (v === model.tempoMap().bpmAt(model.tempoMap().points.filter((p) => p.tick <= at).at(-1)?.tick ?? 0)) return;
-  model.setTempo(v, at);
+  undo.step("Change Tempo", () => model.setTempo(v, at));
   let noted = false;
   try { noted = !!localStorage.getItem(TEMPO_NOTE_KEY); localStorage.setItem(TEMPO_NOTE_KEY, "1"); } catch { /* private window */ }
   if (model.clips().some((c) => !isWarped(c)) && !noted) toast(`Clips without Warp keep their speed when the tempo changes. ${keyLabel("Mod+Z")} brings the old tempo back.`);
@@ -1699,29 +1700,40 @@ function setTempo(v: number) {
 function undoRedo(what: "Undo" | "Redo") {
   // With nothing left, say so: the last step's message must not stay up as if it ran again (Mac test 2026-10-28).
   if (!(what === "Undo" ? undo.canUndo() : undo.canRedo())) { toast(`Nothing to ${what.toLowerCase()}`); return; }
+  runUndo(what, () => { const d = what === "Undo" ? undo.undo() : undo.redo(); return d ? [d] : []; }, () => { if (what === "Undo") undo.redo(); else undo.undo(); });
+}
+/** A click in the Undo History list: back (or forward) to just after step `id`, or to the start with null. */
+function undoTo(id: number | null) {
+  const { undo: back, redo } = undo.steps();
+  const was = back.at(-1)?.id ?? null;
+  if (id === was) return;
+  const what = id === null || back.some((s) => s.id === id) ? "Undo" : "Redo";
+  if (what === "Redo" && !redo.some((s) => s.id === id)) return;
+  runUndo(what, () => undo.to(id), () => undo.to(was));
+}
+/** Runs undo steps and says what they did; `putBack` reverses them when the picture is locked. */
+function runUndo(what: "Undo" | "Redo", run: () => Done[], putBack: () => void) {
   const before = editSnapshot();
   const locked = model.videoLocked(), picture = pictureState();
-  const done = what === "Undo" ? undo.undo() : undo.redo();
-  if (!done) return;
+  const done = run();
+  if (!done.length) return;
   // Lock holds the picture for everyone: a step that would move or change it is put back.
   if (locked && model.videoLocked() && pictureState() !== picture) {
-    if (what === "Undo") undo.redo(); else undo.undo();
+    putBack();
     toast(`The picture is locked, so ${what} waits until it's unlocked. Press Lock in the picture track's header to unlock it.`);
     return;
   }
+  const keptN = done.reduce((n, d) => n + d.kept, 0), by = [...new Set(done.flatMap((d) => d.by))];
   // Nothing in view changed and nothing was kept: say which parts of the song it was.
-  const said = describeEdit(before, editSnapshot()) || (done.kept ? "" : rootsChanged(done.roots));
-  const head = done.name ? `${what} ${done.name}` : what;
-  const kept = !done.kept ? "" : ` Kept ${done.kept === 1 ? "a newer change" : `${done.kept} newer changes`} by ${done.by.length ? listNames(done.by) : "a collaborator"}.`;
+  const said = describeEdit(before, editSnapshot()) || (keptN ? "" : rootsChanged(done.flatMap((d) => d.roots)));
+  const head = done.length > 1 ? `${what} ${done.length} steps` : done[0].name ? `${what} ${done[0].name}` : what;
+  const kept = !keptN ? "" : ` Kept ${keptN === 1 ? "a newer change" : `${keptN} newer changes`} by ${by.length ? listNames(by) : "a collaborator"}.`;
   toast(`${said ? `${head}: ${said}` : head}.${kept}`.replace(/\.\./g, "."));
 }
 const listNames = (names: string[]) => (names.length < 3 ? names.join(" and ") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
 /** What a step changed when nothing in the snapshot shows it, from the parts of the song it wrote (./undo.ts). */
 function rootsChanged(roots: string[]): string {
-  const words: Record<string, string> = { autoPts: "automation", autoWr: "automation", scenes: "Session View", sceneData: "Session View",
-    meta: "project settings", structure: "tracks", clips: "clips", markers: "sections", tempo: "tempo", sigs: "time signatures",
-    files: "Project Audio", folders: "Project Audio", mixGroups: "mix groups" };
-  const parts = [...new Set(roots.map((r) => (r.startsWith("dt:") ? "time" : words[r] ?? "")).filter(Boolean))];
+  const parts = partsOf(roots);
   return parts.length ? `${listNames(parts)} changed` : "";
 }
 /** What Lock holds: the picture, where it starts and its frame rate. */
@@ -1749,7 +1761,11 @@ function describeEdit(a: ReturnType<typeof editSnapshot>, b: ReturnType<typeof e
     const found = new Set<string>();
     for (const id of ids) {
       const p = JSON.parse(x.get(id)!), q = JSON.parse(y.get(id)!);
-      for (const k of Object.keys(q)) if (JSON.stringify(p[k]) !== JSON.stringify(q[k]) && words[k] !== "") found.add(words[k] ?? "changed");
+      // Keys on either side: Undo of Clip Mute removes the key.
+      for (const k of new Set([...Object.keys(p), ...Object.keys(q)])) {
+        if (JSON.stringify(p[k]) === JSON.stringify(q[k]) || words[k] === "") continue;
+        found.add(k === "mute" && words.$ === "clips" ? (q.mute ? "muted" : "unmuted") : words[k] ?? "changed");
+      }
       if (p.span && q.span && (p.span.s !== q.span.s || p.span.t !== q.span.t)) found.add("moved");
       if (p.span && q.span && (p.span.n !== q.span.n || p.span.o !== q.span.o)) found.add("trimmed");
     }
@@ -1765,7 +1781,7 @@ function describeEdit(a: ReturnType<typeof editSnapshot>, b: ReturnType<typeof e
   if (c.removed) parts.push(`${count(c.removed, "clip")} removed`);
   // Which clip plays on top (ct) changes with a move but isn't news on its own.
   if (c.changed) parts.push(what(a.clips, b.clips, { $: "clips", span: "span", ct: "", name: "renamed", gainDb: "gain changed", fades: "fades changed",
-    warp: "warp changed", wb: "warp changed", wm: "warp markers changed", lane: "moved to another take", ch: "channel changed" }));
+    warp: "warp changed", wb: "warp changed", wm: "warp markers changed", lane: "moved to another take", ch: "channel changed", mute: "muted", color: "color changed" }));
   if (t.changed && !t.added && !t.removed) parts.push(what(a.tracks, b.tracks, { $: "tracks", name: "renamed", color: "color changed",
     volumeDb: "volume changed", pan: "pan changed", mute: "turned on or off", lanes: "takes changed", comp: "take choice changed",
     fx: "plug-ins changed", racks: "racks changed", sends: "sends changed", out: "output changed", input: "input changed" }));
@@ -3246,6 +3262,8 @@ commands.push(
 
   { id: "undo", label: "Undo", group: "Edit", keys: ["Mod+Z"], run: () => undoRedo("Undo") },
   { id: "redo", label: "Redo", group: "Edit", keys: isMac ? ["Mod+Shift+Z"] : ["Mod+Shift+Z", "Mod+Y"], run: () => undoRedo("Redo") },
+  // Logic's key; Pro Tools has none. Opens the History panel on its Undo tab.
+  { id: "undo-history", label: "Undo History", group: "Edit", keys: ["Mod+Alt+Z"], run: () => collab?.showUndoHistory() },
   { id: "cut", label: "Cut", group: "Edit", keys: ["Mod+X"], run: () => { copySelection(); deleteSelection(); }, enabled: hasSel },
   { id: "copy", label: "Copy", group: "Edit", keys: ["Mod+C"], run: copySelection, enabled: hasSel, viewer: true },
   { id: "paste", label: "Paste at Playhead", step: "Paste", group: "Edit", keys: ["Mod+V"], run: () => paste(), enabled: () => clipboard.length > 0 },
@@ -3342,7 +3360,7 @@ commands.push(
 // names a choice ("Mute or Unmute Clips") leaves it to a step inside, or to
 // what Undo finds changed.
 for (const c of commands) {
-  if (c.id === "undo" || c.id === "redo") continue;
+  if (c.id === "undo" || c.id === "redo" || c.id === "undo-history") continue;
   const run = c.run, name = c.step ?? (/ or |\/|…$/.test(c.label) ? null : c.label);
   c.run = () => undo.step(name, run);
 }

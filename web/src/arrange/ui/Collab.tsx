@@ -1,14 +1,14 @@
 // Banner, comments and history panel, ruler pins and the sign-in sheet
 // (product-ux.md sections 3, 10 and 11). State and actions: ../collab.ts.
 
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Button, Header, Menu, MenuItem, MenuSection, MenuTrigger, Popover, Separator } from "react-aria-components";
 import { ago, homeUrl, signInWithGoogle } from "../../account";
 import { personColor } from "../../palette";
 import { ShareDialog } from "../../ShareDialog";
 import { useSignal } from "../../ui/store";
 import { Icon } from "../../ui/Icon";
-import { Avatar, Checkbox, cx, Faces, fieldClass, menuItem, menuPop, Push, pushClass, Select, Sheet, sheetBody, sheetH2, Tip, Tool } from "../../ui/kit";
+import { Avatar, Checkbox, cx, Faces, fieldClass, menuItem, menuPop, Push, pushClass, Seg, segItemSm, segOn, Select, Sheet, sheetBody, sheetH2, Tip, Tool } from "../../ui/kit";
 import { RULER_H } from "../canvas";
 import { type Collab, type Reply, type Spot, type Thread } from "../collab";
 import { whenAt } from "../browser";
@@ -402,12 +402,72 @@ function withMentions(body: string, names: string[], find = "") {
 }
 
 function History({ c }: { c: Collab }) {
+  // Editors get two tabs: this tab's undo steps and the saved versions (Leo 2026-10-29, design A).
+  const tabs = c.canEditProject();
+  const tab = tabs ? c.historyTab : "versions";
+  return (
+    <>
+      <PanelHead c={c} title={tabs ? "History" : "Version History"}>
+        {c.canEditProject() && <Push small data-save-version onPress={() => c.saveVersion()}>Save Version…</Push>}
+      </PanelHead>
+      {tabs && (
+        <Seg role="group" aria-label="History" className="mx-2.5 mb-1.5">
+          {(["undo", "versions"] as const).map((t) => (
+            <Button key={t} id={`history-${t}`} aria-pressed={tab === t} onPress={() => c.setHistoryTab(t)} className={cx("flex-1", segItemSm, tab === t && segOn)}
+              data-info={t === "undo" ? `Your undo steps in this tab (${keyLabel("Mod+Alt+Z")})` : "Every saved version of the song, and going back to one"}>
+              {t === "undo" ? "Undo" : "Versions"}
+            </Button>
+          ))}
+        </Seg>
+      )}
+      {tab === "undo" ? <UndoList /> : <Versions c={c} />}
+    </>
+  );
+}
+
+const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+
+/**
+ * The Undo History list, as Pro Tools' window and Logic's list: newest on
+ * top, steps Redo can put back grayed above the "Now" line. A click goes back
+ * (or forward) to just after that step. Name and time only, as Versions.
+ */
+function UndoList() {
+  const { undo, undoTo } = useApp();
+  useSyncExternalStore(undo.subscribe, undo.get);
+  const { undo: back, redo } = undo.steps();
+  const row = (id: number | null, name: string, at: number, kind: "redo" | "now" | "back" | "start", n: number) => (
+    <Button key={id ?? "start"} data-step={id ?? "start"} onPress={() => undoTo(id)}
+      data-info={kind === "now" ? `${name}: where the song is now` : kind === "redo" ? `Click to redo up to “${name}”: ${n === 1 ? "1 step" : `${n} steps`}`
+        : kind === "start" ? `Click to undo all ${n === 1 ? "1 step" : `${n} steps`} made in this tab` : `Click to go back to just after “${name}”: undoes ${n === 1 ? "1 step" : `${n} steps`}`}
+      className={cx("undo-step w-full flex items-baseline gap-2 px-[9px] py-[5px] border-0 rounded-2 text-left text-base cursor-default",
+        kind === "redo" ? "redo bg-transparent text-text3" : kind === "start" ? "bg-transparent text-text2 text-sm" : "bg-panel text-text",
+        kind === "now" && "now shadow-[inset_2px_0_0_var(--color-accent)]")}>
+      <span className="flex-1 [overflow-wrap:anywhere]">{name}</span>
+      <span className={cx("text-xs flex-none", kind === "redo" ? "text-text3" : "text-text2")}>{clock(at)}</span>
+    </Button>
+  );
+  return (
+    <>
+      <div id="undo-list" className="pb flex-1 overflow-auto px-2.5 pt-0.5 pb-3 flex flex-col gap-0.5">
+        {[...redo].reverse().map((s, i) => row(s.id, s.name, s.at, "redo", redo.length - i))}
+        {/* "Now": where the song is; what's above it, Redo can put back. */}
+        <div className="relative h-px bg-accent my-1 flex-none" aria-hidden>
+          <span className="absolute right-0 -top-[7px] px-1 bg-side text-micro text-accent leading-[14px]">Now</span>
+        </div>
+        {[...back].reverse().map((s, i) => row(s.id, s.name, s.at, i === 0 ? "now" : "back", i))}
+        {row(null, "Opened in this tab", undo.since, "start", back.length)}
+        {!back.length && !redo.length && <p className={cx(small, "my-2 px-1")}>Your edits will show here. Click one to go back to it.</p>}
+      </div>
+      <p className={cx(small, "flex-none m-0 px-3 pb-3")}>Your own edits in this tab, up to 200. To go further back, use Versions.</p>
+    </>
+  );
+}
+
+function Versions({ c }: { c: Collab }) {
   const list = c.versions.filter((v) => !c.namedOnly || v.kind === "named");
   return (
     <>
-      <PanelHead c={c} title="Version History">
-        {c.canEditProject() && <Push small data-save-version onPress={() => c.saveVersion()}>Save Version…</Push>}
-      </PanelHead>
       <Checkbox className="check px-3 pb-1.5 text-text2 text-sm" data-named="" isSelected={c.namedOnly} onChange={(on) => c.setNamedOnly(on)}>
         Named versions only
       </Checkbox>

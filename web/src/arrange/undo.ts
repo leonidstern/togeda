@@ -15,6 +15,7 @@
 //   the step (CD-40, Figma's rule: you only ever undo your own change).
 //   Loro undoes only this browser's ops, but a step's inverse writes the old
 //   value over theirs; those values are written back, out of the history.
+// - steps() and to(): the Undo History list (History panel, Option+Cmd+Z).
 
 import { isContainer, LoroMap, type LoroDoc, type LoroEventBatch, type UndoManager, type Value } from "loro-crdt/web";
 
@@ -31,6 +32,8 @@ export const MAX_STEPS = 200;
 /** What one step changed, so Undo can name it and spare collaborators' newer values. */
 type Meta = {
   name: string | null;
+  /** When the step was made (Date.now()). */
+  at: number;
   /** The doc's root containers it wrote (structure, clips, autoPts, …). */
   roots: Set<string>;
   /** Container id → key → the value this step (or its last undo or redo) left there, as JSON ("" when removed). */
@@ -50,6 +53,17 @@ export type Done = {
   by: string[];
 };
 
+/** One row of the Undo History list. */
+export type Step = { id: number; name: string; at: number };
+
+/** Words for the parts of the song a step wrote, by root container (structure, clips, …). */
+export function partsOf(roots: Iterable<string>): string[] {
+  const words: Record<string, string> = { autoPts: "automation", autoWr: "automation", scenes: "Session View", sceneData: "Session View",
+    meta: "project settings", structure: "tracks", clips: "clips", markers: "sections", tempo: "tempo", sigs: "time signatures",
+    files: "Project Audio", folders: "Project Audio", mixGroups: "mix groups" };
+  return [...new Set([...roots].map((r) => (r.startsWith("dt:") ? "time" : words[r] ?? "")).filter(Boolean))];
+}
+
 /** A JSON text for any value with keys in order (Loro's key order differs between peers). */
 function canon(v: unknown): string {
   if (v === undefined) return "";
@@ -67,24 +81,42 @@ export class Undo {
   private seq = 0;
   private metas = new Map<number, Meta>();
   private gesture: { key: string; name: string; timer: ReturnType<typeof setTimeout> | null } | null = null;
+  /** The steps on Loro's two stacks, oldest first, for the list (Loro only shows the top one). */
+  private undos: number[] = [];
+  private redos: number[] = [];
+  /** When this tab's history starts (the list's last row). */
+  readonly since = Date.now();
+  private ver = 0;
+  private subs = new Set<() => void>();
+  private bumping = false;
 
   constructor(private doc: LoroDoc, private um: UndoManager, private peerName: (peer: string) => string | null = () => null) {
     um.setMaxUndoSteps(MAX_STEPS);
     um.setMergeInterval(0); // a step is a commit or a group, never "edits close in time"
     for (const p of Object.values(QUIET)) um.addExcludeOriginPrefix(p);
-    um.setOnPush((_isUndo, _range, ev) => {
-      if (this.replay !== null) return { value: this.replay, cursors: [] };
+    um.setOnPush((isUndo, _range, ev) => {
+      if (this.replay !== null) {
+        this.put(isUndo, this.replay);
+        return { value: this.replay, cursors: [] };
+      }
+      if (this.replay === null && isUndo) this.redos = []; // a new edit drops what Redo had
       let id = this.openId;
       if (id === null) {
         id = ++this.seq;
-        this.metas.set(id, { name: this.name, roots: new Set(), wrote: new Map(), kept: new Set() });
+        this.metas.set(id, { name: this.name, at: Date.now(), roots: new Set(), wrote: new Map(), kept: new Set() });
         if (this.depth > 0) this.openId = id;
         this.prune();
       }
       const meta = this.metas.get(id)!;
       meta.name ??= this.name;
       if (ev) this.record(meta, ev);
+      this.put(true, id);
       return { value: id, cursors: [] };
+    });
+    um.setOnPop((isUndo, v) => {
+      const list = isUndo ? this.undos : this.redos;
+      if (list.at(-1) === v.value) list.pop();
+      this.changed();
     });
   }
 
@@ -124,7 +156,9 @@ export class Undo {
       this.replay = id;
       try { this.um.undo(); } finally { this.replay = null; }
       this.um.clearRedo(); // a new edit had cleared it already
+      this.redos = [];
       this.metas.delete(id);
+      this.changed();
     };
   }
 
@@ -202,7 +236,7 @@ export class Undo {
     const id = typeof top === "number" ? top : null;
     const meta = id !== null ? this.metas.get(id) : undefined;
     const before = meta ? this.read(meta) : null;
-    this.replay = id;
+    this.replay = id ?? -1; // -1: a step from before this Undo (a list row named "Edit")
     try { if (redo) this.um.redo(); else this.um.undo(); } finally { this.replay = null; }
     this.doc.commit();
     const by = new Set<string>();
@@ -213,7 +247,68 @@ export class Undo {
       const after = this.read(meta);
       for (const [cid, keys] of after) for (const [k, v] of keys) meta.wrote.get(cid)?.set(k, v.text);
     }
+    this.sync();
     return { name: meta?.name ?? null, roots: meta ? [...meta.roots] : [], kept, by: [...by] };
+  }
+
+  // ---------- The Undo History list ----------
+
+  /** For React (ui/store.ts's Signal): bumped when the list changes. */
+  subscribe = (f: () => void) => { this.subs.add(f); return () => { this.subs.delete(f); }; };
+  get = () => this.ver;
+
+  /** The list: steps Undo can take back (oldest first), and steps Redo can put back (next first). */
+  steps(): { undo: Step[]; redo: Step[] } {
+    const row = (id: number): Step => {
+      const m = this.metas.get(id);
+      const parts = m ? partsOf(m.roots) : [];
+      const name = m?.name ?? (parts.length ? `Change ${parts[0].replace(/\b\w/g, (x) => x.toUpperCase())}` : "Edit");
+      return { id, name, at: m?.at ?? this.since };
+    };
+    return { undo: this.undos.map(row), redo: [...this.redos].reverse().map(row) };
+  }
+
+  /**
+   * Goes back to just after step `id` (one on either list), or to the start
+   * of this tab's history with null, by undoing or redoing step by step.
+   * Returns what each run did, in order.
+   */
+  to(id: number | null): Done[] {
+    const done: Done[] = [];
+    const back = id === null || this.undos.includes(id);
+    for (let n = 0; n < 2 * MAX_STEPS + 10; n++) {
+      if (back ? (id !== null && this.undos.at(-1) === id) || !this.um.canUndo() : !this.redos.includes(id!)) break;
+      const d = back ? this.undo() : this.redo();
+      if (!d) break;
+      done.push(d);
+    }
+    return done;
+  }
+
+  /** A step joins its stack once, however many commits it took. */
+  private put(isUndo: boolean, id: number) {
+    const list = isUndo ? this.undos : this.redos;
+    if (list.at(-1) !== id) list.push(id);
+    if (list.length > MAX_STEPS) list.shift(); // Loro drops the oldest too
+    this.changed();
+  }
+  /**
+   * Lines the list up with Loro after an undo or a redo: a step a remote edit
+   * split in two (a knob drag while someone else edits) is still on the stack.
+   */
+  private sync() {
+    for (const [list, top, can] of [[this.undos, this.um.topUndoValue(), this.um.canUndo()], [this.redos, this.um.topRedoValue(), this.um.canRedo()]] as const) {
+      if (!can) { list.length = 0; continue; }
+      if (typeof top !== "number" || list.at(-1) === top) continue;
+      const i = list.lastIndexOf(top);
+      if (i >= 0) list.length = i + 1; else list.push(top);
+    }
+    this.changed();
+  }
+  private changed() {
+    if (this.bumping) return;
+    this.bumping = true;
+    queueMicrotask(() => { this.bumping = false; this.ver++; this.subs.forEach((f) => f()); });
   }
 
   /**
@@ -286,6 +381,7 @@ export class Undo {
     const ids = [...this.metas.keys()];
     // The newest ones cover both stacks.
     for (const id of ids.slice(-2 * MAX_STEPS - 10)) live.add(id);
+    for (const id of [...this.undos, ...this.redos]) live.add(id);
     for (const id of ids) if (!live.has(id)) this.metas.delete(id);
   }
 }

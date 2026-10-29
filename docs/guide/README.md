@@ -18,8 +18,9 @@ track.
 - **Live presence**: each person's name on their cursor and playhead, and
   who else is here in the toolbar.
 - **Comments**: pinned to a moment and a track, with replies and **Resolve**.
-- **Version History**: versions saved automatically as you work, named
-  versions on demand, and **Restore This Version** for everyone.
+- **History**: your undo steps, newest on top, to click back to; versions
+  saved automatically as you work, named versions on demand, and **Restore
+  This Version** for everyone.
 - **Roles and links**: invite people as **Can comment** or **Can edit**, or
   turn on a project link that lets anyone with it listen, comment or edit.
 - **Send for review**: a director or client gets their own link to one

@@ -108,6 +108,7 @@ Duplicate in every set where the DAW's own key can't be used.
 |---|---|
 | Undo | Cmd+Z |
 | Redo | Cmd+Shift+Z (Windows: also Ctrl+Y) |
+| Undo History | Cmd+Option+Z |
 | Cut, Copy, Paste at Playhead | Cmd+X, Cmd+C, Cmd+V |
 | Duplicate | Cmd+D |
 | Split at Playhead or Selection Edges (Separate) | Cmd+E |
@@ -171,7 +172,7 @@ Duplicate in every set where the DAW's own key can't be used.
 | Snap On or Off | Option+4 |
 | Export… | Cmd+Option+B |
 | Add Comment (click a spot, or drag for a range) | C |
-| Version History | Option+H |
+| History (undo steps and versions) | Option+H |
 | Show or Hide Info Bar Help | ? |
 | Keyboard Shortcuts | Cmd+/ |
 

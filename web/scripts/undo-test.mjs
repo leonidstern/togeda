@@ -256,6 +256,48 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   d.commit();
 }
 
+// The Undo History list (History panel, Cmd+Option+Z): names in order, Now, and a click goes back or forward.
+{
+  const { d, u, m } = fresh();
+  const names = (l) => l.map((s) => s.name).join(",");
+  const a = u.step("Add Track", () => m.addTrack("Bass"));
+  u.step("Rename", () => m.setTrack(a, { name: "Bass 2" }));
+  const end = u.begin("Plug-in Parameter");
+  for (let i = 1; i <= 5; i++) m.setTrack(a, { volumeDb: -i });
+  end();
+  m.setTrack(a, { pan: 0.5 }); // no step of its own: named by what it wrote
+  let l = u.steps();
+  ok("the list holds each step once, oldest first", names(l.undo) === "Add Track,Rename,Plug-in Parameter,Change Tracks" && !l.redo.length, names(l.undo));
+  ok("each step has a time", l.undo.every((s) => s.at >= u.since && s.at <= Date.now()));
+  const rename = l.undo[1].id;
+  const done = u.to(rename);
+  l = u.steps();
+  ok("a click on a step goes back to just after it", done.length === 2 && m.track(a)?.name === "Bass 2" && m.track(a)?.volumeDb === 0 && !m.track(a)?.pan,
+    `${done.length} ${JSON.stringify(m.track(a))}`);
+  ok("the steps after it wait for Redo, next first", names(l.undo) === "Add Track,Rename" && names(l.redo) === "Plug-in Parameter,Change Tracks", `${names(l.undo)} | ${names(l.redo)}`);
+  u.to(l.redo[1].id);
+  l = u.steps();
+  ok("a click on a grayed step redoes up to it", names(l.undo) === "Add Track,Rename,Plug-in Parameter,Change Tracks" && !l.redo.length && m.track(a)?.pan === 0.5);
+  u.to(null);
+  ok("Opened in this tab undoes them all", !u.canUndo() && !m.track(a) && u.steps().redo.length === 4);
+  u.redo();
+  u.step("Mute", () => m.setTrack(a, { mute: true }));
+  l = u.steps();
+  ok("a new edit drops what Redo had", names(l.undo) === "Add Track,Mute" && !l.redo.length && !u.canRedo(), `${names(l.undo)} | ${names(l.redo)}`);
+  const esc = u.begin("Plug-in Parameter");
+  m.setTrack(a, { volumeDb: -9 });
+  m.setTrack(a, { volumeDb: 0 });
+  esc(false);
+  ok("a drag canceled with Esc leaves no row", names(u.steps().undo) === "Add Track,Mute", names(u.steps().undo));
+  let bumps = 0;
+  const off = u.subscribe(() => bumps++);
+  u.undo();
+  await wait(0);
+  off();
+  ok("the list says when it changed", bumps === 1 && u.get() > 0, String(bumps));
+  d.commit();
+}
+
 // Moves in a plug-in's own window (no end event): a run is one step, ended by a pause.
 {
   const { u, m } = fresh();

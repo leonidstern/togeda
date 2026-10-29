@@ -120,6 +120,8 @@ export type Ctx = {
   sync: SyncClient<Presence>;
   /** Undo and Redo, and named steps (../undo.ts). */
   undo: Undo;
+  /** A click in the Undo History list: back or forward to just after a step, or to the start (null). */
+  undoTo(id: number | null): void;
   media: Media;
   bridge: BridgeClient;
   /** MIDI controllers: MIDI Map mode and the mappings (../midi/control.ts). */
