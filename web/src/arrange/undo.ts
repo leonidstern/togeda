@@ -15,7 +15,12 @@
 //   the step (CD-40, Figma's rule: you only ever undo your own change).
 //   Loro undoes only this browser's ops, but a step's inverse writes the old
 //   value over theirs; those values are written back, out of the history.
-// - steps() and to(): the Undo History list (the History panel's Undo tab).
+//   When no collaborator has written to what the step wrote, that check is
+//   skipped (a song played alone pays nothing for it).
+// - The selection comes back with each step (as in Ardour): Undo returns the
+//   selection from when the step began, Redo the one from when it was undone.
+// - steps(), to() and toward(): the Undo History list (the History panel's
+//   Undo tab); main.tsx runs a long jump a few steps per frame.
 
 import { isContainer, LoroMap, type LoroDoc, type LoroEventBatch, type UndoManager, type Value } from "loro-crdt/web";
 
@@ -40,6 +45,11 @@ type Meta = {
   wrote: Map<string, Map<string, string>>;
   /** Keys a collaborator changed since: Undo and Redo leave them as they are. */
   kept: Set<string>;
+  /** The count of imports when `wrote` was last right: a later import touching one of its containers means a check. */
+  seen: number;
+  /** The selection when the step began, and when it was last undone (what Redo gives back). */
+  selBefore: unknown;
+  selAfter: unknown;
 };
 
 /** What an undo or a redo did. */
@@ -51,6 +61,8 @@ export type Done = {
   kept: number;
   /** Who made them, when known. */
   by: string[];
+  /** The selection to show now (the caller's own shape), or null to leave it. */
+  sel: unknown;
 };
 
 /** One row of the Undo History list. */
@@ -89,8 +101,16 @@ export class Undo {
   private ver = 0;
   private subs = new Set<() => void>();
   private bumping = false;
+  /** The selection when the open step began. */
+  private selOpen: unknown = null;
+  /** Imports (collaborators' edits) so far, and the count at each container's last one. */
+  private imports = 0;
+  private touched = new Map<string, number>();
+  /** While a quick undo or redo runs: the step whose values its own writes update. */
+  private tracking: Meta | null = null;
 
-  constructor(private doc: LoroDoc, private um: UndoManager, private peerName: (peer: string) => string | null = () => null) {
+  constructor(private doc: LoroDoc, private um: UndoManager, private peerName: (peer: string) => string | null = () => null,
+    private selection: () => unknown = () => null) {
     um.setMaxUndoSteps(MAX_STEPS);
     um.setMergeInterval(0); // a step is a commit or a group, never "edits close in time"
     for (const p of Object.values(QUIET)) um.addExcludeOriginPrefix(p);
@@ -103,7 +123,8 @@ export class Undo {
       let id = this.openId;
       if (id === null) {
         id = ++this.seq;
-        this.metas.set(id, { name: this.name, at: Date.now(), roots: new Set(), wrote: new Map(), kept: new Set() });
+        const sel = this.depth > 0 ? this.selOpen : this.selection();
+        this.metas.set(id, { name: this.name, at: Date.now(), roots: new Set(), wrote: new Map(), kept: new Set(), seen: this.imports, selBefore: sel, selAfter: null });
         if (this.depth > 0) this.openId = id;
         this.prune();
       }
@@ -112,6 +133,11 @@ export class Undo {
       if (ev) this.record(meta, ev);
       this.put(true, id);
       return { value: id, cursors: [] };
+    });
+    doc.subscribe((ev) => {
+      if (ev.by === "local") { if (this.tracking) this.track(this.tracking, ev); return; }
+      this.imports++; // an import or a checkout: someone else's values
+      for (const e of ev.events) this.touched.set(e.target, this.imports);
     });
     um.setOnPop((isUndo, v) => {
       const list = isUndo ? this.undos : this.redos;
@@ -200,6 +226,7 @@ export class Undo {
     // came in (main.tsx media.onAdded) belongs to the step that places it.
     this.name = name;
     this.openId = null;
+    this.selOpen = this.selection();
     this.um.groupStart();
   }
   private close() {
@@ -235,10 +262,17 @@ export class Undo {
     const top = redo ? this.um.topRedoValue() : this.um.topUndoValue();
     const id = typeof top === "number" ? top : null;
     const meta = id !== null ? this.metas.get(id) : undefined;
-    const before = meta ? this.read(meta) : null;
+    if (meta && !redo) meta.selAfter = this.selection();
+    // Nobody else wrote there since: the values are this step's own, so no
+    // check; the run's own writes say what it left.
+    const quick = !!meta && !meta.kept.size && ![...meta.wrote.keys()].some((cid) => (this.touched.get(cid) ?? 0) > meta.seen);
+    const before = meta && !quick ? this.read(meta) : null;
     this.replay = id ?? -1; // -1: a step from before this Undo (a list row named "Edit")
-    try { if (redo) this.um.redo(); else this.um.undo(); } finally { this.replay = null; }
-    this.doc.commit();
+    if (quick) this.tracking = meta!;
+    try {
+      if (redo) this.um.redo(); else this.um.undo();
+      this.doc.commit();
+    } finally { this.replay = null; this.tracking = null; }
     const by = new Set<string>();
     let kept = 0;
     if (meta && before) {
@@ -247,8 +281,9 @@ export class Undo {
       const after = this.read(meta);
       for (const [cid, keys] of after) for (const [k, v] of keys) meta.wrote.get(cid)?.set(k, v.text);
     }
+    if (meta) meta.seen = this.imports;
     this.sync();
-    return { name: meta?.name ?? null, roots: meta ? [...meta.roots] : [], kept, by: [...by] };
+    return { name: meta?.name ?? null, roots: meta ? [...meta.roots] : [], kept, by: [...by], sel: meta ? (redo ? meta.selAfter : meta.selBefore) : null };
   }
 
   // ---------- The Undo History list ----------
@@ -275,14 +310,27 @@ export class Undo {
    */
   to(id: number | null): Done[] {
     const done: Done[] = [];
-    const back = id === null || this.undos.includes(id);
     for (let n = 0; n < 2 * MAX_STEPS + 10; n++) {
-      if (back ? (id !== null && this.undos.at(-1) === id) || !this.um.canUndo() : !this.redos.includes(id!)) break;
-      const d = back ? this.undo() : this.redo();
+      const d = this.toward(id);
       if (!d) break;
       done.push(d);
     }
     return done;
+  }
+
+  /** One step of to(id): null once there (or when the step is gone from both lists). */
+  toward(id: number | null): Done | null {
+    if (id === null || this.undos.includes(id)) return (id !== null && this.undos.at(-1) === id) || !this.um.canUndo() ? null : this.undo();
+    return this.redos.includes(id) ? this.redo() : null;
+  }
+
+  /** How many steps to(id) takes. */
+  distance(id: number | null): number {
+    if (id === null) return this.undos.length;
+    const i = this.undos.indexOf(id);
+    if (i >= 0) return this.undos.length - 1 - i;
+    const j = this.redos.indexOf(id);
+    return j >= 0 ? this.redos.length - j : 0;
   }
 
   /** A step joins its stack once, however many commits it took. */
@@ -339,6 +387,15 @@ export class Undo {
   }
 
   // ---------- Bookkeeping ----------
+
+  /** A quick run's own writes: what it left in the keys the step wrote. */
+  private track(meta: Meta, ev: LoroEventBatch) {
+    for (const e of ev.events) {
+      const keys = e.diff.type === "map" ? meta.wrote.get(e.target) : undefined;
+      if (!keys || e.diff.type !== "map") continue;
+      for (const [k, v] of Object.entries(e.diff.updated)) if (keys.has(k) && !isContainer(v)) keys.set(k, canon(v));
+    }
+  }
 
   private record(meta: Meta, ev: LoroEventBatch) {
     for (const e of ev.events) {

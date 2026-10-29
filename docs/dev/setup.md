@@ -107,6 +107,11 @@ RELAY_BIN=services/target/debug/relay node web/scripts/automation-e2e.mjs http:/
 # export (relay on :8100). Optional screenshot folder.
 RELAY_BIN=services/target/debug/relay node web/scripts/range-e2e.mjs http://localhost:4173/
 
+# Undo: the selection coming back with Undo and Redo, a long Undo History
+# jump running a few steps per frame (frame gaps, progress, Esc stops it)
+# (relay on :8121). Optional screenshot folder.
+RELAY_BIN=services/target/debug/relay node web/scripts/undo-e2e.mjs http://localhost:4173/
+
 # Printed plug-ins: exports with Plug-ins Printed or Left Out, latency taken
 # out, Main's plug-ins in the mix only, Commit Track and its undo, with the
 # headless Bridge's test plug-ins (docs/dev/bridge.md; relay on :8093)

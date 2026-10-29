@@ -130,7 +130,8 @@ let { doc, me } = sync;
 onBeforeReload(() => sync.flush());
 let model = new Model(doc, sync.user);
 // Undo and Redo: named steps, and collaborators' newer values spared (./undo.ts).
-const newUndo = () => new Undo(doc, sync.undo, (peer) => (sync.presence.get(peer) as Presence | undefined)?.user || null); // presence carries display names
+const newUndo = () => new Undo(doc, sync.undo, (peer) => (sync.presence.get(peer) as Presence | undefined)?.user || null, // presence carries display names
+  (): PastSel => ({ selection: st.selection, range: st.range })); // each step keeps the selection (Ardour)
 let undo = newUndo();
 let sessionData = new Session(model, sync.user);
 // Launched Session clips: this browser's, like the transport (./launcher.ts).
@@ -334,7 +335,9 @@ const trackColor = (t: { color: number }) => TRACK[((t.color % 12) + 12) % 12];
 const clipLook = (c: Clip, t: { color: number }) => (c.mute ? MUTED_CLIP : c.color !== undefined ? TRACK[c.color] : trackColor(t));
 const MUTED_CLIP = "#7a7a80";
 let switching = false; // another project is opening in this page (switchProject): no edits meanwhile
-const canEdit = () => !switching && sync.canEdit();
+/** Stops a long Undo History jump where it is (undoTo); null when none runs. */
+let jumping: (() => void) | null = null;
+const canEdit = () => !switching && !jumping && sync.canEdit(); // an edit mid-jump would become a step the jump undoes
 const projectName = () => REVIEW?.data.project ?? collab?.info?.name ?? "Project";
 const rec = { on: false, saving: false, track: "", from: null as string | null, tick0: 0 };
 const commands: Command[] = []; // filled under "Commands" below; the panels read it
@@ -2025,37 +2028,67 @@ function setTempo(v: number) {
  * names the step; a step with no name says what changed.
  */
 function undoRedo(what: "Undo" | "Redo") {
+  jumping?.();
   // With nothing left, say so: the last step's message must not stay up as if it ran again (Mac test 2026-10-28).
   if (!(what === "Undo" ? undo.canUndo() : undo.canRedo())) { toast(`Nothing to ${what.toLowerCase()}`); return; }
   runUndo(what, () => { const d = what === "Undo" ? undo.undo() : undo.redo(); return d ? [d] : []; }, () => { if (what === "Undo") undo.redo(); else undo.undo(); });
 }
 /** A click in the Undo History list: back (or forward) to just after step `id`, or to the start with null. */
 function undoTo(id: number | null) {
+  jumping?.();
   const { undo: back, redo } = undo.steps();
   const was = back.at(-1)?.id ?? null;
   if (id === was) return;
   const what = id === null || back.some((s) => s.id === id) ? "Undo" : "Redo";
   if (what === "Redo" && !redo.some((s) => s.id === id)) return;
-  runUndo(what, () => undo.to(id), () => undo.to(was));
+  const total = undo.distance(id);
+  if (total <= 8) { runUndo(what, () => undo.to(id), () => undo.to(was)); return; }
+  // A long jump runs a few steps per frame so the page keeps up: each step
+  // older than a big change (an import, a collaborator's paste) takes Loro
+  // tens of ms. Esc stops it where it is; the song redraws as it goes.
+  const end = startUndo(what), done: Done[] = [];
+  const finish = () => { jumping = null; end(done, () => undo.to(was)); };
+  const tick = () => {
+    if (jumping !== finish) return;
+    const t0 = performance.now();
+    while (performance.now() - t0 < 12) {
+      const d = undo.toward(id);
+      if (!d) { finish(); return; }
+      done.push(d);
+    }
+    toast(`${what === "Undo" ? "Going back" : "Going forward"} ${total} steps: ${done.length} done. Press Esc to stop here.`);
+    if (document.hidden) setTimeout(tick, 0); else requestAnimationFrame(tick);
+  };
+  jumping = finish;
+  tick();
 }
 /** Runs undo steps and says what they did; `putBack` reverses them when the picture is locked. */
 function runUndo(what: "Undo" | "Redo", run: () => Done[], putBack: () => void) {
+  const end = startUndo(what);
+  end(run(), putBack);
+}
+/** Notes what the song looks like before undo steps run; the returned function says what they did. */
+function startUndo(what: "Undo" | "Redo") {
   const before = editSnapshot();
   const locked = model.videoLocked(), picture = pictureState();
-  const done = run();
-  if (!done.length) return;
-  // Lock holds the picture for everyone: a step that would move or change it is put back.
-  if (locked && model.videoLocked() && pictureState() !== picture) {
-    putBack();
-    toast(`The picture is locked, so ${what} waits until it's unlocked. Press Lock in the picture track's header to unlock it.`);
-    return;
-  }
-  const keptN = done.reduce((n, d) => n + d.kept, 0), by = [...new Set(done.flatMap((d) => d.by))];
-  // Nothing in view changed and nothing was kept: say which parts of the song it was.
-  const said = describeEdit(before, editSnapshot()) || (keptN ? "" : rootsChanged(done.flatMap((d) => d.roots)));
-  const head = done.length > 1 ? `${what} ${done.length} steps` : done[0].name ? `${what} ${done[0].name}` : what;
-  const kept = !keptN ? "" : ` Kept ${keptN === 1 ? "a newer change" : `${keptN} newer changes`} by ${by.length ? listNames(by) : "a collaborator"}.`;
-  toast(`${said ? `${head}: ${said}` : head}.${kept}`.replace(/\.\./g, "."));
+  return (done: Done[], putBack: () => void) => {
+    if (!done.length) return;
+    // Lock holds the picture for everyone: a step that would move or change it is put back.
+    if (locked && model.videoLocked() && pictureState() !== picture) {
+      putBack();
+      toast(`The picture is locked, so ${what} waits until it's unlocked. Press Lock in the picture track's header to unlock it.`);
+      return;
+    }
+    // The selection the last step had (Ardour): what was selected before it, or for Redo when it was undone.
+    const sel = [...done].reverse().find((d) => d.sel)?.sel as PastSel | undefined;
+    if (sel) showSelection(sel);
+    const keptN = done.reduce((n, d) => n + d.kept, 0), by = [...new Set(done.flatMap((d) => d.by))];
+    // Nothing in view changed and nothing was kept: say which parts of the song it was.
+    const said = describeEdit(before, editSnapshot()) || (keptN ? "" : rootsChanged(done.flatMap((d) => d.roots)));
+    const head = done.length > 1 ? `${what} ${done.length} steps` : done[0].name ? `${what} ${done[0].name}` : what;
+    const kept = !keptN ? "" : ` Kept ${keptN === 1 ? "a newer change" : `${keptN} newer changes`} by ${by.length ? listNames(by) : "a collaborator"}.`;
+    toast(`${said ? `${head}: ${said}` : head}.${kept}`.replace(/\.\./g, "."));
+  };
 }
 const listNames = (names: string[]) => (names.length < 3 ? names.join(" and ") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
 /** What a step changed when nothing in the snapshot shows it, from the parts of the song it wrote (./undo.ts). */
@@ -4041,6 +4074,14 @@ function keepPrev(keys: string[], range: LocalState["range"]) {
   if (selBack.length > 32) selBack.shift();
   selFwd.length = 0;
 }
+/** Puts a kept selection back, without clips that are gone; Restore Last Selection can go back to the one it replaces. */
+function showSelection(p: PastSel) {
+  const ids = new Set(model.clips().map((c) => c.id));
+  const keys = p.selection.filter((k) => ids.has(k.split("@")[0]));
+  if (keys.join() === st.selection.join() && JSON.stringify(p.range) === JSON.stringify(st.range)) return;
+  select(keys, p.range);
+  st.trackSel = p.range && p.range.tracks.length > 1 ? p.range.tracks : [];
+}
 function restoreSelection(dir: -1 | 1 = -1) {
   const from = dir < 0 ? selBack : selFwd, to = dir < 0 ? selFwd : selBack;
   const ids = new Set(model.clips().map((c) => c.id));
@@ -4850,6 +4891,8 @@ addEventListener("keydown", (ev) => {
   }
   // Esc leaves comment mode, and only that: the selection stays.
   if (ev.code === "Escape" && collab?.commentMode) { ev.preventDefault(); collab.setCommentMode(false); return; }
+  // Esc stops a long Undo History jump where it is, and only that.
+  if (ev.code === "Escape" && jumping) { ev.preventDefault(); jumping(); return; }
   if (st.view === "session" && !t.closest("[role=slider], [role=separator]") && !dragging()
     && sessionKey(ev, ctx.session, st, model.tracks().map((x) => x.id))) { ev.preventDefault(); return; }
   const c = commands.find((x) => (x.id !== "play" || ev.code !== "Space") && x.keys.some((k) => matches(ev, k)));
@@ -5994,7 +6037,7 @@ addEventListener("beforeunload", (e) => { if (sync.unacked() > 0) e.preventDefau
 
 // Test and debugging hook.
 (window as unknown as { __arrange: unknown }).__arrange = {
-  get model() { return model; }, get media() { return media; }, get pipe() { return pipe; }, engine, st, get sync() { return sync; }, rec, bridge, midi, fxPanel, drops,
+  get model() { return model; }, get undo() { return undo; }, get media() { return media; }, get pipe() { return pipe; }, engine, st, get sync() { return sync; }, rec, bridge, midi, fxPanel, drops,
   get session() { return ctx.session; }, canvas: () => canvas, act: ctx.act, get autoEdit() { return autoEdit; }, commit,
   get pic() { return pic; }, get picEdit() { return picEdit; }, get tempoEdit() { return tempoEdit; }, quantize: quantizeApi, project: () => project,
   reviewLag: () => reviewLag,
