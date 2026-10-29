@@ -122,11 +122,17 @@ const starts = await page.evaluate((ids) => ids.map((t) => __arrange.model.clips
 ok("the same cuts on both tracks, so they stay in phase", starts[0].length >= 15 && JSON.stringify(starts[0]) === JSON.stringify(starts[1]), JSON.stringify(starts.map((s) => s.length)));
 const gaps = await page.evaluate((t) => {
   const m = __arrange.model, cs = m.clips().filter((c) => c.span.t === t).sort((a, b) => a.span.s - b.span.s);
-  let gap = 0, xf = 0;
-  for (let i = 1; i < cs.length; i++) { const end = cs[i - 1].span.s + m.lengthTicks(cs[i - 1]); gap = Math.max(gap, cs[i].span.s - end); if (cs[i].xf) xf++; }
-  return { gap, xf, n: cs.length };
+  let gap = 0, xf = 0, before = 0;
+  for (let i = 1; i < cs.length; i++) {
+    const end = cs[i - 1].span.s + m.lengthTicks(cs[i - 1]);
+    gap = Math.max(gap, cs[i].span.s - end);
+    if (cs[i].xf) xf++;
+    if (cs[i].xf && !cs[i].fades?.[0]) before++; // no fade-in after the cut: the piece before stops there
+  }
+  return { gap, xf, before, n: cs.length };
 }, ids[0]);
-ok("Fill Gaps: no gaps between pieces, a crossfade at each cut", gaps.gap <= 1 && gaps.xf === gaps.n - 1, JSON.stringify(gaps));
+ok("Fill Gaps: no gaps between pieces, a crossfade at each cut, wholly before it (no hit heard twice)",
+  gaps.gap <= 1 && gaps.xf === gaps.n - 1 && gaps.before === gaps.xf, JSON.stringify(gaps));
 
 await page.keyboard.press("Meta+z");
 await page.waitForTimeout(300);

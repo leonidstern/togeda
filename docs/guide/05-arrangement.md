@@ -410,7 +410,8 @@ open it:
 - **Sensitivity**: how quiet a hit may be and still count. Turn it down when
   quiet ghost notes or bleed get cut.
 - **Fill Gaps** (Slices): each piece starts earlier in its own audio to fill
-  the gap a move leaves, and every cut gets a crossfade (5 ms by default).
+  the gap a move leaves, and every cut gets a crossfade (5 ms by default)
+  that ends at the cut, so no hit is heard twice.
 
 While the dialog is open (at the bottom right, with the selection zoomed to
 fill the timeline beside it) the timeline shows each hit as a yellow line

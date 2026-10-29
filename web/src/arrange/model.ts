@@ -2245,8 +2245,10 @@ export class Model {
    * each piece by its cut's move (pieces before the first cut stay). A piece
    * that now runs into the next one is trimmed; with `fill`, a gap is filled
    * by starting the next piece earlier in its audio (its hit isn't doubled),
-   * and every cut gets a crossfade of `xf` frames. Doesn't commit; returns
-   * the new pieces.
+   * and every cut gets a crossfade of `xf` frames that ends at the cut: the
+   * piece before never plays on past its end, where the next hit starts (a
+   * flam when the next piece moved later). Doesn't commit; returns the new
+   * pieces.
    */
   sliceAudio(tracks: string[], s: number, e: number, moves: { from: number; to: number }[], o: { fill: boolean; xf: number }): string[] {
     const bounds = [{ at: s, d: 0 }, ...moves.filter((m) => m.from > s && m.from < e).map((m) => ({ at: m.from, d: m.to - m.from })), { at: e, d: 0 }];
@@ -2305,8 +2307,9 @@ export class Model {
         }
         if (o.fill && o.xf > 0) {
           const m = this.clip(b.id)!, f = (m.get("fades") as Fades | undefined) ?? [0, 0, "eqp", "eqp"];
-          const xf = Math.min(o.xf, b.o, Math.floor(b.n / 2));
-          if (xf > 0) { m.set("fades", [xf, f[1], "eqp", f[3]]); m.set("xf", xf); }
+          // Wholly before the cut (the Fades dialog's Before): no fade-in after it, so `a` plays on 0 frames.
+          const xf = Math.min(o.xf, b.o, Math.floor(a.n / 2));
+          if (xf > 0) { m.set("fades", [0, f[1], "eqp", f[3]]); m.set("xf", xf); }
         }
       }
     }
