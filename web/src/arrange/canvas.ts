@@ -105,6 +105,8 @@ export type Scene = {
   range?: { s: number; e: number; rows: number[] } | null;
   /** Crossfades where clips meet (model.ts Clip.xf), in ticks. */
   xfades?: { row: number; s: number; e: number; lin: boolean }[];
+  /** Strip Silence's preview, in ticks: what goes (dark) and what stays (outlined). */
+  strip?: { row: number; s: number; e: number; keep: boolean }[];
 };
 /**
  * The picture track's lane (video design A): the filmstrip from the first
@@ -1101,6 +1103,27 @@ export class ArrangeCanvas {
         path.delete();
       }
       p.setStyle(ck.PaintStyle.Fill);
+      c.restore();
+    }
+    // Strip Silence's preview (Pro Tools): the audio that goes is dark, each piece that stays is outlined.
+    if (scene.strip?.length) {
+      c.save();
+      c.clipRect(ck.LTRBRect(0, RULER_H, view.width, view.height), ck.ClipOp.Intersect, false);
+      for (const b of scene.strip) {
+        const r = scene.rows[b.row];
+        if (!r) continue;
+        const a = Math.round(this.x(view, b.s)), e = Math.max(a + 1, Math.round(this.x(view, b.e)));
+        const top = RULER_H + r.y - view.scrollY + 3, bottom = RULER_H + r.y + r.h - view.scrollY - 3;
+        if (e < 0 || a > view.width || bottom <= RULER_H) continue;
+        if (b.keep) {
+          p.setStyle(ck.PaintStyle.Stroke); p.setStrokeWidth(1); p.setColor(ck.Color4f(1, 1, 1, 0.9));
+          c.drawRect(ck.LTRBRect(a + 0.5, top + 0.5, e - 0.5, bottom - 0.5), p);
+          p.setStyle(ck.PaintStyle.Fill);
+        } else {
+          p.setColor(hex(ck, C.line, 0.6));
+          c.drawRect(ck.LTRBRect(a, top, e, bottom), p);
+        }
+      }
       c.restore();
     }
     // My range selection is drawn under the clips (drawLanes), as Live's light blue.
