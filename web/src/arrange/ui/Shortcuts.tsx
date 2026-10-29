@@ -31,6 +31,7 @@ const GESTURES: [string, string][] = [
   ["Add or rename a section", "Double-click the section strip"],
   ["Move or delete a section", `Drag it, or ${alt}click it`],
   ["Move a section with its music", "Drag it in the browser's Sections list"],
+  ["Draw automation freehand", `${alt}drag on a lane`],
   ["Show a clip in Clip View", "Double-click the clip"],
   ["Rename the project", "Double-click its name in the toolbar"],
   ["Change a knob, fader or box", `Drag up or down (${isMac ? "⇧ or ⌘" : "Shift or Ctrl"}: fine), or scroll over it`],
