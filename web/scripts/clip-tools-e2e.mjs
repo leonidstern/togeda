@@ -120,6 +120,8 @@ await sleep(300);
   await selectClips([c.id]);
   await page.keyboard.press("Control+m"); // Ctrl+M on a Mac too: Cmd+M minimizes the window
   ok("Mute Clip mutes only the clip", (await clipsOn(ids.Bass))[0].mute && !(await page.evaluate((t) => __arrange.model.track(t).mute, ids.Bass)));
+  // The timeline is drawn on the next frame: wait for it rather than read the old one.
+  await until((id) => __arrange.scene().clips.find((x) => x.key === id)?.muted, c.id, 3000);
   const drawn = await page.evaluate((id) => __arrange.scene().clips.find((x) => x.key === id), c.id);
   ok("a muted clip says so and is gray", drawn.muted && drawn.name.startsWith("Muted · ") && drawn.color === "#7a7a80", JSON.stringify({ name: drawn.name, color: drawn.color }));
   ok("the Clip View's Mute button is lit", await page.locator("#clip-mute[data-selected]").count() === 1 || await page.locator("#clip-mute[aria-pressed=true]").count() === 1);
@@ -137,8 +139,9 @@ await sleep(300);
   await page.getByRole("menuitem", { name: "Teal", exact: true }).click();
   await until((id) => __arrange.model.clips().find((x) => x.id === id)?.color === 5, c.id, 3000); // a menu item runs once focus is back
   const teal = (await clipsOn(ids.Bass))[0].color;
-  const drawn = await page.evaluate((id) => __arrange.scene().clips.find((x) => x.key === id).color, c.id);
   const trackColor = await page.evaluate((t) => __arrange.rows().find((r) => r.kind === "track" && r.trackId === t).color, ids.Bass);
+  await until(([id, tc]) => __arrange.scene().clips.find((x) => x.key === id)?.color !== tc, [c.id, trackColor], 3000); // drawn on the next frame
+  const drawn = await page.evaluate((id) => __arrange.scene().clips.find((x) => x.key === id).color, c.id);
   ok("Clip Color sets the clip's own color, drawn on the timeline", teal === 5 && drawn !== trackColor, JSON.stringify({ teal, drawn, trackColor }));
   await page.mouse.click(p.x, p.y, { button: "right" });
   await page.getByRole("menuitem", { name: "Clip Color", exact: true }).click();
@@ -158,7 +161,9 @@ await sleep(300);
   const same = await page.evaluate(async ({ a, b, o, n, o2 }) => {
     const { media } = __arrange;
     await media.ensure(a); await media.ensure(b);
-    const A = media.get(a).channels[0], B = media.get(b).channels[0];
+    // A file of 30 s or more streams from disk (#191) and holds no channels: read it in as the preview does.
+    const pcm = async (h) => (media.get(h).channels ?? await media.pcm(h))[0];
+    const A = await pcm(a), B = await pcm(b);
     let worst = 0;
     for (let k = 0; k < n; k += 997) worst = Math.max(worst, Math.abs(B[o2 + k] - A[o + n - 1 - k]));
     return worst;
