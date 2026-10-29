@@ -219,7 +219,8 @@ follow, add one line here in the same PR.
 - Project loader (Leo 2026-10-29, pick 19 of the loader page): the Slab as a
   stereo level meter (two halves, peak marks that hold and fall) and "Opening
   the project", no progress line or made-up steps (`ui/ProjectLoader.tsx`).
-  Animation uses `motion` (motion/react, MIT); still with reduced motion.
+  The browser's Web Animations play it, no animation library (Leo
+  2026-10-29: motion was dropped as a dependency); still with reduced motion.
 - Update bar: "New version is ready" + Reload, never auto-reload. Bump
   PROTOCOL in both `services/common/src/lib.rs` and `web/src/protocol.ts`
   when old open pages can't work with new services.
