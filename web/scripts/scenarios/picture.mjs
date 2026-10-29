@@ -38,7 +38,8 @@ export async function addCut(page, file, name) {
 /** + Guide Audio: the video's sound as a track; returns its track id once its audio is in. */
 export async function guide(page) {
   await page.click("#picture-guide");
-  await page.waitForFunction(() => !!__arrange.model.videoGuide() && __arrange.model.clips().some((c) => c.span.t === __arrange.model.videoGuide() && __arrange.media.get(c.blob)?.channels), null, { timeout: 30000 });
+  // Its audio is here once media knows it; at 30 s or more it streams from disk (#191), so no channels are held.
+  await page.waitForFunction(() => !!__arrange.model.videoGuide() && __arrange.model.clips().some((c) => c.span.t === __arrange.model.videoGuide() && !!__arrange.media.get(c.blob)), null, { timeout: 30000 });
   await sleep(1500); // its clip settles (the first export after it can come out silent otherwise)
   return page.evaluate(() => __arrange.model.videoGuide());
 }

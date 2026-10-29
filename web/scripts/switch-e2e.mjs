@@ -65,7 +65,7 @@ await p2.click("#add-track");
 ok("an edit in B reaches the switched page", await until(p1, (n) => __arrange.model.tracks().length === n + 2, bTracks.length));
 // Undo is B's own: one step takes back this page's track, and nothing from A comes back.
 await p1.evaluate(() => document.activeElement?.blur());
-await p1.keyboard.press("Control+z");
+await p1.keyboard.press("ControlOrMeta+z"); // Cmd+Z on a Mac
 await p1.waitForTimeout(500);
 const afterUndo = await p1.evaluate(() => ({ n: __arrange.model.tracks().length, clips: __arrange.model.clips().length }));
 ok("undo takes back only this page's edit in B", afterUndo.n === bTracks.length + 1 && afterUndo.clips === 0, JSON.stringify(afterUndo));

@@ -129,7 +129,7 @@ const src = await anna.evaluate(() => __arrange.model.video());
 const lines = Math.min(720, src.h) & ~1;
 ok("the copy is at most 720 lines, never scaled up, same shape", copy.h === lines && Math.abs(copy.w / copy.h - src.w / src.h) < 0.01, `${src.w}×${src.h} to ${copy.w}×${copy.h}`);
 ok("the ask is answered", await anna.evaluate(() => __arrange.model.videoAsks().length === 0));
-const blob = await (await fetch(`http://localhost:8081/v1/blobs/status`, {
+const blob = await (await fetch(`${process.env.API_URL ?? "http://localhost:8081"}/v1/blobs/status`, {
   method: "POST", headers: { "Content-Type": "application/json", "X-Dev-User": "anna" }, body: JSON.stringify({ project, hashes: [copy.hash] }),
 })).json().catch(() => null);
 ok("the server has it ready", blob?.blobs?.[copy.hash]?.state === "ready", JSON.stringify(blob));
