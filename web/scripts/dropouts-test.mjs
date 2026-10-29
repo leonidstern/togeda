@@ -33,6 +33,7 @@ check(changes === 5, `listeners hear each real add (${changes})`);
 const name = (id) => ({ bass: "Bass", keys: "Keys" })[id];
 check(dropText(log.list[1], name) === "Bass: plug-ins came back late (heaviest: Pro-Q)", dropText(log.list[1], name));
 check(dropText(log.list[2], name) === "Keys: plug-ins came back late", dropText(log.list[2], name));
+check(dropText({ cause: "disk" }, name) === "A long file wasn't read from disk in time", "disk text");
 for (let i = 0; i < 300; i++) log.add({ tick: i, cause: "memory" }, 20_000 + i * 5000);
 check(log.list.length === 200 && log.list === list, "at most 200 lines, in the same array");
 log.clear();

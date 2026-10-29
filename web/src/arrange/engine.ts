@@ -5,8 +5,10 @@
 
 import { DEFAULT_FADE_FRAMES, isWarped, Model, sendKey, shapeCode, type AutoTarget, type Clip, type Fades, type Track } from "./model";
 import { dbToPos } from "./values";
-import { Media } from "./media";
+import { Media, RATE } from "./media";
+import { STREAMING } from "./features";
 import { Warps, type LiveWarp } from "./warp";
+import { AHEAD_S, CUE_S, SLOTS, Streamer, type DiskSpan } from "./streamer";
 import type { EngineHandle } from "../media/recorder";
 import { uncut, type Piece } from "./launcher";
 import { createContext, deviceRate, dropouts, DropoutWatch, saveMode, savedMode, type LatencyMode } from "./latency";
@@ -41,6 +43,10 @@ export type DawArrange = {
   _daw_source_new(frames: number, channels: number): number;
   _daw_source_free(id: number): void;
   _daw_source_data(id: number): number;
+  _daw_pages_new(slots: number): number;
+  _daw_source_paged(frames: number, channels: number): number;
+  _daw_source_table(id: number): number;
+  _daw_disk_misses(): number;
   _daw_project_begin(tracks: number, clips: number): void;
   _daw_project_track(i: number, gain: number, pan: number, mute: number, solo: number, link: number): void;
   _daw_project_return(i: number, ret: number): void;
@@ -109,7 +115,14 @@ export class Engine {
   private returnIndex = new Map<string, number>();
   started = false;
 
+  private loadedOk: () => void = () => {};
+  /** Settles once load() has finished, well or not. */
+  readonly loaded = new Promise<void>((ok) => { this.loadedOk = ok; });
+
   async load(): Promise<void> {
+    try { await this.loadModule(); } finally { this.loadedOk(); }
+  }
+  private async loadModule(): Promise<void> {
     const w = window as unknown as { createDawArrange?: () => Promise<DawArrange> };
     if (!w.createDawArrange) {
       await new Promise<void>((ok, err) => {
@@ -121,7 +134,60 @@ export class Engine {
       });
     }
     this.mod = await w.createDawArrange!();
+    // Streaming from disk: the page cache, made once (an older engine build has none).
+    if (STREAMING && this.mod._daw_pages_new) {
+      const pool = this.mod._daw_pages_new(SLOTS);
+      if (pool) {
+        this.streamer.start(this.mod.HEAPU8.buffer as SharedArrayBuffer, pool, 2);
+        setInterval(() => {
+          // Right after a jump while playing, the new place is still being read: expected, not a dropout.
+          if (performance.now() - this.playedAt < 600) this.mod?._daw_disk_misses();
+          this.wantPages();
+        }, 50);
+      }
+    }
   }
+
+  /** Reads long files from disk into the engine's page cache (./streamer.ts). */
+  readonly streamer = new Streamer();
+  /** Where streamed files play in the live snapshot and in the last export one. */
+  private diskSpans: DiskSpan[] = [];
+  private exportSpans: DiskSpan[] = [];
+  private pagedIds = new Set<number>(); // source ids streamed from disk
+  private wantedAt = 0;
+  private wantedKey = "";
+
+  /** Asks for the pages what plays next needs: ahead of the playhead while playing, the cue at it while stopped. */
+  private wantPages() {
+    if (!this.streamer.started) return;
+    const playing = this.playing(), now = performance.now(), pos = playing ? this.position() : this.parkedAt ?? this.position();
+    const key = `${playing}|${playing ? 0 : pos}|${this.loopStart}|${this.diskSpans.length}|${this.diskSpans[0]?.join()}`;
+    if (key === this.wantedKey && (!playing || now - this.wantedAt < 100)) return;
+    this.wantedKey = key;
+    this.wantedAt = now;
+    void this.streamer.want(this.diskSpans, pos, playing ? AHEAD_S : CUE_S, RATE, this.loopStart);
+  }
+  private loopStart: number | null = null;
+  private parkedAt: number | null = null;
+  private playedAt = 0;
+
+  /** Where the stopped playhead is (the page's own, which the engine doesn't follow): its start is read, so Play starts at once. */
+  parked(frame: number) {
+    this.parkedAt = frame;
+    this.wantPages();
+  }
+  /** Before Play from `from`: waits (a moment at most) for the pages the start needs; null when nothing streams. */
+  cue(from: number): Promise<void> | null {
+    if (!this.diskSpans.length) return null;
+    return Promise.race([this.streamer.want(this.diskSpans, from, CUE_S, RATE, null, true), new Promise<void>((ok) => setTimeout(ok, 400))]);
+  }
+  /** Export (./export.ts): waits for the pages of the next `frames` from `from` in the export snapshot. */
+  async cueExport(from: number, frames: number): Promise<void> {
+    if (!this.exportSpans.length) return;
+    await this.streamer.want(this.exportSpans, from, frames / RATE, RATE, null, true);
+  }
+  /** Frames heard silent since the last call because the disk was too slow (a page wasn't in). */
+  takeDiskMisses(): number { return performance.now() - this.playedAt < 600 ? 0 : this.mod?._daw_disk_misses?.() ?? 0; }
   get ready(): boolean { return !!this.mod; }
   /** The module, for the recorder (web/src/media/recorder.ts). */
   handle(): EngineHandle | null { return this.mod as unknown as EngineHandle | null; }
@@ -172,6 +238,8 @@ export class Engine {
       outputMs: c ? (c.outputLatency ?? 0) * 1000 : null,
       dropouts: c && dropouts(c) !== null ? this.pastDropouts + dropouts(c)! : null,
       backedOff: this.backedOff,
+      /** Long files playing from disk, and the last second's reads (Pro Tools' Disk meter); null when nothing streams. */
+      disk: this.pagedIds.size ? { files: this.pagedIds.size, mbs: this.streamer.stats.mbs, broken: this.streamer.stats.broken } : null,
     };
   }
 
@@ -242,9 +310,16 @@ export class Engine {
   private release(key: string) {
     const known = this.sources.get(key);
     if (!known || !this.mod) return;
-    this.mod._daw_source_free(known.id);
+    this.freeSource(known.id);
     this.sources.delete(key);
     this.refused.clear();
+  }
+  /** Frees an engine source; a streamed one once the streamer has stopped filling its page table. */
+  private freeSource(id: number) {
+    if (!this.pagedIds.delete(id)) { this.mod?._daw_source_free(id); return; }
+    // Its pages leave their table at once on a drop, so it waits until the
+    // snapshot the audio thread plays has moved on (a frame or two; a hidden tab's are 100 ms).
+    setTimeout(() => void this.streamer.drop(id).then(() => this.mod?._daw_source_free(id)), 1000);
   }
 
   // Audio nothing needs, by hash: since when (N6).
@@ -274,8 +349,11 @@ export class Engine {
 
   private source(media: Media, hash: string | null): number {
     if (!this.mod || !hash) return -1;
-    const a = media.get(hash);
-    if (!a || !(a.frames > 0) || !a.channels.length) return -1;
+    const m = media.get(hash);
+    if (!m || !(m.frames > 0)) return -1;
+    if (m.disk) return this.paged(media, hash, m.version, m.frames, m.count);
+    if (!m.channels?.length) return -1;
+    const a = { version: m.version, frames: m.frames, channels: m.channels };
     const known = this.sources.get(hash);
     if (known?.version === a.version) return known.id;
     // A proxy replaced by the original: the old copy plays until the new one
@@ -305,6 +383,41 @@ export class Engine {
     return id;
   }
 
+  /** A long file that plays from disk: the engine reads it from the page cache the streamer fills (./streamer.ts). */
+  private paged(media: Media, hash: string, version: number, frames: number, channels: number): number {
+    const m = this.mod!, known = this.sources.get(hash);
+    if (known?.version === version) return known.id;
+    const key = `${hash}#${version}`;
+    if (known && this.swapping.has(key)) return known.id;
+    const disk = media.get(hash)?.disk;
+    const id = disk ? m._daw_source_paged(frames, channels) : -1;
+    if (id < 0) return known?.id ?? -1;
+    this.streamer.grew(m.HEAPU8.buffer as SharedArrayBuffer); // the table can sit past where the worker's view ends
+    this.streamer.add(id, hash, disk!, frames, channels, m._daw_source_table(id));
+    this.pagedIds.add(id);
+    if (!known) {
+      this.sources.set(hash, { version, id });
+      return id;
+    }
+    // A proxy replaced by the original (or a copy in memory by one on disk):
+    // the old one plays on until the new one's pages where it plays are in
+    // (as N4 for memory), then the next snapshot takes the new one.
+    this.swapping.add(key);
+    const spans = this.diskSpans.filter((sp) => sp[0] === known.id).map((sp): DiskSpan => [id, sp[1], sp[2], sp[3]]);
+    const from = this.playing() ? this.position() : this.parkedAt ?? this.position();
+    void Promise.race([this.streamer.want(spans, from, CUE_S, RATE, this.loopStart, true), new Promise<void>((ok) => setTimeout(ok, 1000))]).then(() => {
+      this.swapping.delete(key);
+      const now = this.sources.get(hash);
+      if (media.get(hash)?.version !== version || !now || now.version === version) { this.freeSource(id); return; }
+      this.freeSource(now.id);
+      this.refused.clear();
+      this.sources.set(hash, { version, id });
+      media.refresh(hash); // the page publishes the project again
+    });
+    return known.id;
+  }
+  private swapping = new Set<string>(); // `hash#version` paged copies waiting for their first pages
+
   // Copying a long file in one go held the page up (about half a second for
   // 30 MB of WAV), so it goes in slices between frames.
   private async copyIn(media: Media, hash: string, a: { version: number; frames: number; channels: Float32Array[] }, id: number) {
@@ -326,7 +439,7 @@ export class Engine {
     const heap = this.mod!.HEAPF32, base = this.mod!._daw_source_data(id) >>> 2;
     const old = this.sources.get(hash);
     if (old && old.id !== id) { // the copy it replaces: freed once the audio thread moves on
-      this.mod!._daw_source_free(old.id);
+      this.freeSource(old.id);
       this.refused.clear();
     }
     this.sources.set(hash, { version: a.version, id });
@@ -525,6 +638,7 @@ export class Engine {
       x: number; env: (() => number) | null; st: LiveStream | null; ro: number;
       head: boolean; tail: boolean; pre: number; after: number };
     const pieces: Part[] = [];
+    const spans: DiskSpan[] = [], keep = new Set<string>();
     const push = (ti: number, c: (typeof clips)[number], s: number, e: number) => {
       if (c.mute) return; // Clip Mute: on the timeline, not heard or exported
       // A Time clip's start to the frame (model.ts Clip.tf).
@@ -622,6 +736,7 @@ export class Engine {
       }
       m._daw_project_clip(p.ti, p.a, p.len, p.src, p.fo, p.c.ch ?? -1,
         dbToGain(p.c.gainDb), p.f[0], p.f[1], shapeCode(p.f[2]), shapeCode(p.f[3]), p.c.ct);
+      if (this.pagedIds.has(p.src)) spans.push([p.src, p.a, p.len, p.fo]);
       if (p.env) m._daw_project_clip_env(p.env());
       if (p.x) m._daw_project_clip_xfade(p.x);
       if (p.st) {
@@ -635,9 +750,15 @@ export class Engine {
       const w = isWarped(p) ? this.warps.play(media, p, model.bpmAt(model.framesToTicks(p.start))) : null;
       const key = w?.key ?? p.blob, ro = Math.round((w?.at ?? same)(p.offset));
       const d = declick(key, ro, p.length);
+      if (p.blob) keep.add(p.blob);
       m._daw_project_clip(ti, p.start, p.length, this.source(media, key), ro, p.ch ?? -1, dbToGain(p.gainDb),
         d[0], d[1], 0, 0, p.order);
     }
+    // Warped clips and Session clips play from memory: a live warp stream
+    // and a launch anywhere in a file need all of it at hand.
+    for (const c of clips) if (c.blob && isWarped(c)) keep.add(c.blob);
+    media.keep(keep);
+    if (live) { this.diskSpans = spans; this.wantPages(); } else this.exportSpans = spans;
     this.warps.end(media, (key) => this.release(key));
     if (live) this.sendStreams(m);
   }
@@ -656,13 +777,18 @@ export class Engine {
     this.from = fromFrame;
     this.cmd = { playing: true, from: fromFrame, quanta: this.quanta() };
     this.mod._daw_play(fromFrame);
+    this.playedAt = performance.now();
+    this.wantPages();
   }
   stop() {
     if (!this.mod) return;
     this.cmd = { playing: false, from: this.position(), quanta: this.quanta() };
     this.mod._daw_stop();
   }
-  setLoop(on: boolean, start: number, end: number) { this.mod?._daw_set_loop(on ? 1 : 0, start, end); }
+  setLoop(on: boolean, start: number, end: number) {
+    this.loopStart = on ? start : null;
+    this.mod?._daw_set_loop(on ? 1 : 0, start, end);
+  }
   playing(): boolean { return this.settled() ? !!this.mod?._daw_playing() : this.cmd!.playing; }
   position(): number { return this.settled() ? this.mod?._daw_position() ?? 0 : this.cmd!.from; }
   quanta(): number { return this.mod?._daw_quanta() ?? 0; }

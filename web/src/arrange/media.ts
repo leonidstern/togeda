@@ -13,11 +13,20 @@ export { PEAK_FRAMES, RATE };
 
 export type MediaInfo = { hash: string; name: string; rate: number; channels: number; frames: number };
 export type Audio = {
-  channels: Float32Array[];
+  /** The samples, per channel; null when the file plays from disk (`disk`): read it with Media.pcm(). */
+  channels: Float32Array[] | null;
+  /** How many channels it plays (at most 2). */
+  count: number;
   frames: number;
+  /** A long file this browser has decoded on disk: the engine streams it (./streamer.ts), nothing holds it all. */
+  disk?: DiskFile;
   /** Bumped when better audio replaces it (proxy, then original). */
   version: number;
 };
+/** A decoded file in this browser's storage (web/src/media/worker.ts layout): interleaved float32, `stride` channels. */
+export type DiskFile = { path: string; stride: number };
+/** Files at least this long (device frames, 30 s) play from disk once decoded there, when streaming is on. */
+export const DISK_FRAMES = 30 * RATE;
 /** Mono overview: max |sample| per `perPeak` device frames, 0..1. */
 export type Wave = { peaks: Float32Array; perPeak: number };
 
@@ -48,6 +57,8 @@ export class Media {
 
   onReady(cb: (hash: string) => void) { this.listeners.push(cb); }
   private notify(hash: string) { for (const cb of this.listeners) cb(hash); }
+  /** Tells the page `hash` changed (the engine took a new copy of it). */
+  refresh(hash: string) { this.notify(hash); }
 
   /** Another project opens in this page: downloads stop and the demo worker goes. */
   close() {
@@ -93,7 +104,28 @@ export class Media {
    */
   useEngineCopy(hash: string, version: number, channels: Float32Array[]) {
     const a = this.audio.get(hash);
-    if (a && a.version === version) { a.channels = channels; this.notify(hash); }
+    if (a && a.version === version && a.channels) { a.channels = channels; this.notify(hash); }
+  }
+
+  /**
+   * Streaming from disk (./streamer.ts): asked whether a long decoded file
+   * can play from disk here; false keeps it in memory (no storage, or the
+   * file can't be opened). Unset: everything stays in memory.
+   */
+  diskOk: ((hash: string, f: DiskFile, frames: number) => Promise<boolean>) | null = null;
+
+  /**
+   * The samples of `hash` from `start` for `frames` (all by default), per
+   * channel, from memory or, for a file that plays from disk, read from
+   * there (a fresh copy: let it go when done). Null when it isn't here.
+   */
+  async pcm(hash: string, start = 0, frames?: number): Promise<Float32Array[] | null> {
+    const a = this.audio.get(hash);
+    if (!a) return null;
+    const end = frames === undefined ? a.frames : Math.min(a.frames, start + frames);
+    if (a.channels) return start === 0 && end === a.frames ? a.channels : a.channels.map((c) => c.subarray(start, end));
+    const r = await this.pipe.pcm(hash, start, Math.max(0, end - start));
+    return r?.channels.length ? r.channels.slice(0, 2) : null;
   }
 
   /**
@@ -108,7 +140,7 @@ export class Media {
   }
   putHeld(hash: string, channels: Float32Array[]) {
     const frames = channels[0]?.length ?? 0;
-    this.audio.set(hash, { channels, frames, version: (this.audio.get(hash)?.version ?? 0) + 1 });
+    this.audio.set(hash, { channels, count: channels.length, frames, version: (this.audio.get(hash)?.version ?? 0) + 1 });
     this.waves.set(hash, { peaks: overview(channels, frames), perPeak: PEAK_FRAMES });
     this.notify(hash);
   }
@@ -116,7 +148,7 @@ export class Media {
   /** A warped clip's render (./warp.ts): playable by its key like a source, but not a file. */
   putRender(key: string, channels: Float32Array[]) {
     this.renders.add(key);
-    this.audio.set(key, { channels, frames: channels[0]?.length ?? 0, version: (this.audio.get(key)?.version ?? 0) + 1 });
+    this.audio.set(key, { channels, count: channels.length, frames: channels[0]?.length ?? 0, version: (this.audio.get(key)?.version ?? 0) + 1 });
     this.notify(key);
   }
   dropRender(key: string) { this.audio.delete(key); this.renders.delete(key); }
@@ -134,7 +166,7 @@ export class Media {
 
   private putPcm(hash: string, channels: Float32Array[], peaks?: Float32Array) {
     const frames = channels[0]?.length ?? 0;
-    this.audio.set(hash, { channels, frames, version: (this.audio.get(hash)?.version ?? 0) + 1 });
+    this.audio.set(hash, { channels, count: channels.length, frames, version: (this.audio.get(hash)?.version ?? 0) + 1 });
     if (!this.waves.has(hash)) this.waves.set(hash, { peaks: peaks ?? overview(channels, frames), perPeak: PEAK_FRAMES });
     this.notify(hash);
   }
@@ -182,8 +214,58 @@ export class Media {
     if (!meta) return;
     this.remember(meta);
     const frames = Math.ceil((meta.frames * RATE) / meta.rate);
+    if (frames >= DISK_FRAMES && this.diskOk && await this.toDisk(hash, meta, frames)) return;
     const r = await this.pipe.pcm(hash, 0, frames);
     if (r?.channels.length) this.putPcm(hash, r.channels.slice(0, 2));
+  }
+
+  /**
+   * Reads files that play from disk into memory for a job that wants every
+   * file's samples at once (DAWproject and AAF exports): get() has their
+   * channels until the returned function lets them go.
+   */
+  async inMemory(hashes: Iterable<string>): Promise<() => void> {
+    const read: string[] = [];
+    for (const h of new Set(hashes)) {
+      const a = this.audio.get(h);
+      if (!a || a.channels) continue;
+      const pcm = await this.pcm(h);
+      if (pcm && this.audio.get(h) === a && !a.channels) { a.channels = pcm; read.push(h); }
+    }
+    return () => { for (const h of read) { const a = this.audio.get(h); if (a?.disk) a.channels = null; } };
+  }
+
+  /**
+   * Files that must be in memory whole (warped clips, Session clips): one
+   * that plays from disk is read in, and plays from memory from then on.
+   */
+  keep(hashes: Set<string>) {
+    for (const h of hashes) {
+      const a = this.audio.get(h);
+      if (!a?.disk || this.keeping.has(h)) continue;
+      this.keeping.add(h);
+      void this.pcm(h).then((pcm) => {
+        this.keeping.delete(h);
+        if (pcm && this.audio.get(h) === a) this.putPcm(h, pcm);
+      });
+    }
+  }
+  private keeping = new Set<string>();
+
+  /** A long file plays from its decoded copy on disk: no samples held, the waveform from its peaks. */
+  private async toDisk(hash: string, meta: Meta, frames: number): Promise<boolean> {
+    // Not decoded at this rate yet: one frame's read decodes it (worker.ts pcm).
+    if (!meta.decoded.includes(RATE) && !meta.proxies.includes(RATE)) {
+      await this.pipe.pcm(hash, 0, 1);
+      meta = (await this.pipe.meta(hash)) ?? meta;
+    }
+    const kind = meta.decoded.includes(RATE) ? "f32" : meta.proxies.includes(RATE) ? "pxy" : null;
+    if (!kind) return false;
+    const disk: DiskFile = { path: `cache/${hash}@${RATE}.${kind}`, stride: meta.channels };
+    if (!await this.diskOk!(hash, disk, frames)) return false;
+    this.audio.set(hash, { channels: null, count: Math.min(2, meta.channels), frames, disk, version: (this.audio.get(hash)?.version ?? 0) + 1 });
+    this.notify(hash);
+    return true;
   }
 
   private remember(meta: Meta) {

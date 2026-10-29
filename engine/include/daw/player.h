@@ -15,11 +15,23 @@ namespace daw {
 
 class WarpStreams;
 
-// Planar float audio: channel c starts at data + c * frames.
+// Streaming from disk (web/src/arrange/streamer.ts): a long file's samples
+// come in pages of kPageFrames frames, `channels` interleaved, in one page
+// cache (slots of kPageFrames * kPageChannels floats). A worker fills a slot
+// and then publishes it in the file's page table as slot + 1; 0 is "not here".
+inline constexpr int kPageShift = 14;
+inline constexpr int kPageFrames = 1 << kPageShift;
+inline constexpr int kPageChannels = 2;
+
+// Planar float audio: channel c starts at data + c * frames. Or, for a file
+// streamed from disk, no data: page p is pages[p] (see above) in pool.
 struct Source {
     const float* data = nullptr;
     int64_t frames = 0;
     int channels = 0;
+    const uint32_t* pages = nullptr;
+    const float* pool = nullptr;
+    bool playable() const { return data || pages; }
 };
 
 enum class FadeShape : uint8_t { Linear = 0, EqualPower = 1 };
@@ -198,6 +210,10 @@ struct Transport {
 class Player {
 public:
     static constexpr int kMaxBlock = 128;
+
+    // Frames of streamed files heard silent because their page wasn't in
+    // yet (the disk was too slow), since the last call.
+    static uint32_t takeDiskMisses();
 
     // Renders `frames` (<= kMaxBlock) into outL/outR (overwritten) and
     // advances the transport. trackPeaks (size >= tracks) and masterPeak

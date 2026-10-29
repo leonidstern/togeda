@@ -233,6 +233,8 @@ follow, add one line here in the same PR.
   load meters, safe mode, disk streaming). A native engine in Togeda Bridge
   (Mac playback first, behind a switch, browser engine stays the default) is
   specced but waits for Leo's go; don't build it before he says so.
+  Files of 30 s or more stream from disk (OPFS, a 192 MB page cache, see
+  docs/dev/architecture.md); warped and Session View clips stay in memory.
 - Detail View (Clip/Track View) is a fixed 304 px, with no resize
   (Leo 2026-10-28).
 - The plug-in picker keeps favorites only: no Recent or By Type lists

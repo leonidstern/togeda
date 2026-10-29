@@ -75,6 +75,40 @@ void Snapshot::prepare() {
 
 namespace {
 
+std::atomic<uint32_t> gDiskMisses{0};
+
+// `m` frames of a streamed file from source frame f into l/r, a page at a
+// time: a page that isn't in yet plays silent and counts as a miss.
+void readPages(const Source& src, int64_t f, int m, int channel, float* l, float* r) {
+    const int st = src.channels >= 2 ? 2 : 1;  // floats per frame in a page
+    const bool pick = channel >= 0 && channel < src.channels;
+    uint32_t missed = 0;
+    for (int j = 0; j < m;) {
+        const int64_t at = f + j;
+        const int in = int(at & (kPageFrames - 1));
+        const int run = std::min(m - j, kPageFrames - in);
+        const uint32_t slot = __atomic_load_n(&src.pages[at >> kPageShift], __ATOMIC_ACQUIRE);
+        float* la = l + j;
+        float* ra = r + j;
+        if (!slot) {
+            std::fill(la, la + run, 0.0f);
+            std::fill(ra, ra + run, 0.0f);
+            missed += uint32_t(run);
+        } else {
+            const float* d = src.pool + std::size_t(slot - 1) * kPageFrames * kPageChannels + std::size_t(in) * st;
+            if (st == 1) {
+                for (int k = 0; k < run; ++k) la[k] = ra[k] = d[k];
+            } else if (pick) {
+                for (int k = 0; k < run; ++k) la[k] = ra[k] = d[2 * k + channel];
+            } else {
+                for (int k = 0; k < run; ++k) { la[k] = d[2 * k]; ra[k] = d[2 * k + 1]; }
+            }
+        }
+        j += run;
+    }
+    if (missed) gDiskMisses.fetch_add(missed, std::memory_order_relaxed);
+}
+
 // Clips of track t from clip index ci (the track's first) into tl/tr.
 //
 // Each clip works in passes over its frames in the block, each a straight
@@ -149,13 +183,15 @@ void renderClips(const Snapshot& s, int t, std::size_t ci, int64_t pos, int fram
         const Source* src = c.source >= 0 && c.source < int(s.sources.size()) ? &s.sources[std::size_t(c.source)] : nullptr;
         const int64_t sf0 = c.offset + k0;
         int a = 0, b = 0;  // frames [a, b) have source samples
-        if (src && src->data) {
+        if (src && src->playable()) {
             a = int(std::clamp<int64_t>(-sf0, 0, n));
             b = int(std::clamp<int64_t>(src->frames - sf0, a, n));
         }
         std::fill(l, l + a, 0.0f);
         std::fill(r, r + a, 0.0f);
-        if (b > a) {
+        if (b > a && src->pages) {
+            readPages(*src, sf0 + a, b - a, c.channel, l + a, r + a);
+        } else if (b > a) {
             const float* d = src->data + sf0 + a;  // frame a
             const int m = b - a;
             float* la = l + a;
@@ -197,6 +233,8 @@ void renderClips(const Snapshot& s, int t, std::size_t ci, int64_t pos, int fram
 }
 
 }  // namespace
+
+uint32_t Player::takeDiskMisses() { return gDiskMisses.exchange(0, std::memory_order_relaxed); }
 
 void Player::renderDry(const Snapshot& s, int track, int64_t pos, float* outL, float* outR, int frames) {
     frames = std::clamp(frames, 0, kMaxBlock);

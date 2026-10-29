@@ -683,6 +683,44 @@ int main() {
         check(same, "the clip render in passes matches frame by frame exactly");
     }
 
+    {  // A streamed file (pages in a cache) plays exactly what the planar copy plays; a page not in yet is silent and counted.
+        const int frames = 3 * daw::kPageFrames + 500;
+        std::vector<float> stereo(std::size_t(frames) * 2);  // planar
+        for (int i = 0; i < frames; ++i) { stereo[std::size_t(i)] = std::sin(0.031f * float(i)); stereo[std::size_t(frames + i)] = std::cos(0.017f * float(i)); }
+        const int pages = (frames + daw::kPageFrames - 1) / daw::kPageFrames;
+        std::vector<float> pool(std::size_t(pages + 1) * daw::kPageFrames * daw::kPageChannels);
+        std::vector<uint32_t> table(static_cast<std::size_t>(pages), 0u);
+        for (int p = 0; p < pages; ++p) {  // page p in slot pages - p (not in order)
+            const int slot = pages - p;
+            for (int i = 0; i < daw::kPageFrames && p * daw::kPageFrames + i < frames; ++i) {
+                const int f = p * daw::kPageFrames + i;
+                pool[std::size_t(slot) * daw::kPageFrames * 2 + std::size_t(i) * 2] = stereo[std::size_t(f)];
+                pool[std::size_t(slot) * daw::kPageFrames * 2 + std::size_t(i) * 2 + 1] = stereo[std::size_t(frames + f)];
+            }
+            table[std::size_t(p)] = uint32_t(slot + 1);
+        }
+        auto run = [&](bool paged, int channel, std::vector<float>* right) {
+            daw::Snapshot s;
+            s.tracks.push_back({});
+            if (paged) s.sources.push_back({nullptr, frames, 2, table.data(), pool.data()});
+            else s.sources.push_back({stereo.data(), frames, 2});
+            s.clips.push_back({.track = 0, .start = 100, .length = frames - 900, .source = 0, .offset = 700, .channel = channel, .gain = 0.7f});
+            return render(s, 0, frames, {}, right);
+        };
+        std::vector<float> pr, rr;
+        check(run(true, -1, &pr) == run(false, -1, &rr) && pr == rr, "streamed: the same samples as in memory, across pages");
+        check(run(true, 1, nullptr) == run(false, 1, nullptr), "streamed: one channel picked");
+        daw::Player::takeDiskMisses();
+        table[1] = 0;  // page 1 not in
+        std::vector<float> mr;
+        const auto missing = run(true, -1, &mr);
+        const uint32_t missed = daw::Player::takeDiskMisses();
+        const int64_t p1 = daw::kPageFrames - 700 + 100;  // where page 1 starts on the timeline
+        check(missing[std::size_t(p1)] == 0.0f && missing[std::size_t(p1 + daw::kPageFrames - 1)] == 0.0f && missing[std::size_t(p1 - 1)] != 0.0f,
+              "streamed: a page not in plays silent");
+        check(missed == uint32_t(daw::kPageFrames), "streamed: its frames count as missed");
+    }
+
     check(rt::allocs == 0, "the audio path never allocates or frees (Player::process)");
     if (failures == 0) std::puts("player_test: all passed");
     return failures == 0 ? 0 : 1;

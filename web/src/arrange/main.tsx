@@ -27,10 +27,10 @@ import { loadFxState, storeFxState } from "./fxstates";
 import { importAaf } from "./aaf/apply";
 import { importDawproject, type ImportReport } from "./dawproject/apply";
 import { dragEnded, dragging, dragStarted, fileDrag } from "./drags";
-import { Media, RATE } from "./media";
+import { Media, RATE, type Audio } from "./media";
 import { MediaPipeline } from "../media";
 import { ScratchRecorder } from "../media/recorder";
-import { RECORDING } from "./features";
+import { RECORDING, STREAMING } from "./features";
 import { HIGH_LATENCY_MS } from "./latency";
 import { autoValueAt, DEFAULT_FADE_FRAMES, gainLineDb, holdsClips, isWarped, tidyGainPts, MAX_RETURNS, Model, PPQ, SEND_OFF_DB, bendOf, sendKey, type AutoTarget, type Clip, type Fades, type Marker, type Span, type Track, type Warp, type WarpMode } from "./model";
 import { AutoRecorder, targetName } from "./automation";
@@ -139,7 +139,13 @@ let launcher = new Launcher();
 // The engine asks for 48 kHz, so that is the device rate (ENG-87 later).
 const newPipe = () => new MediaPipeline({ api: apiUrl, media: mediaUrl, project, rate: 48000, auth: () => sync.auth() });
 let pipe = newPipe();
-let media = new Media(pipe);
+// Long files play from their decoded copy on disk when this browser can read it (./streamer.ts).
+function newMedia() {
+  const m = new Media(pipe);
+  if (STREAMING && !REVIEW) m.diskOk = async (hash, f, frames) => { await engine.loaded; return engine.streamer.open(hash, f, frames); };
+  return m;
+}
+let media = newMedia();
 if (REVIEW) {
   const r = REVIEW.data;
   pipe.useTokens({ ...r.media.voices, [r.mix]: r.media.mix, ...(r.picture && r.media.picture ? { [r.picture]: r.media.picture } : {}) }, r.media.expires);
@@ -425,16 +431,61 @@ let stripOpen = false;
 let stripV: StripSettings = (() => {
   try { return { ...STRIP_DEFAULTS, ...JSON.parse(localStorage.getItem("daw.strip") ?? "{}") }; } catch { return { ...STRIP_DEFAULTS }; }
 })();
+// Files that play from disk hold no samples here: zoomed in to the sample
+// line, the canvas gets the part on screen (and a screen either side), read
+// when the view moves past it; the loudness inside the peaks is read a slice
+// at a time (canvas.ts levelsOf).
+const diskViews = new Map<string, { v: number; from: number; to: number; pcm: Float32Array[] | null; reading: boolean }>();
+const diskReads = new Map<string, NonNullable<DrawClip["wave"]>["read"]>();
+function diskWave(blob: string, a: Audio, perPeak: number, srcPerTick: number, s: number, srcAt: (ticksAfterS: number) => number) {
+  let read = diskReads.get(`${blob}#${a.version}`);
+  if (!read) diskReads.set(`${blob}#${a.version}`, read = { frames: a.frames, channels: a.count, at: (start, n) => media.pcm(blob, start, n) });
+  if (srcPerTick / st.pxPerTick >= perPeak / 2) return { pcm: undefined, from: undefined, read };
+  const t0 = Math.max(0, st.scrollTick - s), t1 = Math.max(t0, st.scrollTick + size.w / st.pxPerTick - s);
+  const f0 = Math.max(0, Math.floor(Math.min(srcAt(t0), srcAt(t1)))), f1 = Math.min(a.frames, Math.ceil(Math.max(srcAt(t0), srcAt(t1))));
+  let v = diskViews.get(blob);
+  if (v && v.v !== a.version) v = undefined;
+  if (v?.pcm && v.from <= f0 && v.to >= f1) return { pcm: v.pcm, from: v.from, read };
+  if (!v?.reading) {
+    const from = Math.max(0, f0 - (f1 - f0)), to = Math.min(a.frames, f1 + (f1 - f0));
+    const got = { v: a.version, from, to, pcm: v?.pcm ?? null, reading: true };
+    if (v) { got.from = v.from; got.to = v.to; } // the old part shows until the new one is in
+    diskViews.set(blob, got);
+    void media.pcm(blob, from, to - from).then((pcm) => {
+      if (diskViews.get(blob) !== got) return;
+      diskViews.set(blob, { v: a.version, from, to, pcm, reading: false });
+      invalidate(false);
+    });
+  }
+  return v?.pcm ? { pcm: v.pcm, from: v.from, read } : { pcm: undefined, from: undefined, read };
+}
 const stripLevels = new Map<string, { v: number; lv: Float32Array; block: number }>();
+const diskLevels = new Map<string, { v: number; lv: Float32Array | null }>();
+/** The levels of a file that plays from disk: read once in the background, null until then (then a redraw). */
+function diskLevelsOf(blob: string, ch: number | null, v: number): Float32Array | null {
+  const key = `${blob}|${ch ?? ""}`, had = diskLevels.get(key);
+  if (had?.v === v) return had.lv;
+  diskLevels.set(key, { v, lv: null });
+  void media.pcm(blob).then((pcm) => {
+    if (!pcm || diskLevels.get(key)?.v !== v) return;
+    diskLevels.set(key, { v, lv: levels(pcm, ch) });
+    ui.bump();
+    invalidate(false);
+  });
+  return null;
+}
 /** A clip's level, from its decoded audio, else the waveform's peaks while that comes. */
 function levelsOf(c: Clip): { lv: Float32Array; block: number } | null {
   const a = media.get(c.blob!), key = `${c.blob}|${c.ch ?? ""}`;
   if (a) {
     const had = stripLevels.get(key);
     if (had && had.v === a.version) return had;
-    const got = { v: a.version, lv: levels(a.channels, c.ch), block: STRIP_BLOCK };
-    stripLevels.set(key, got);
-    return got;
+    const lv = a.channels ? levels(a.channels, c.ch) : diskLevelsOf(c.blob!, c.ch, a.version);
+    if (lv) {
+      const got = { v: a.version, lv, block: STRIP_BLOCK };
+      stripLevels.set(key, got);
+      return got;
+    }
   }
   const w = media.wave(c.blob!);
   return w ? { lv: w.peaks, block: w.perPeak } : null;
@@ -574,9 +625,18 @@ function quantHits(q: { tracks: string[]; s: number; e: number }): { hits: Quant
     const c0 = c.span.s, c1 = c0 + model.lengthTicks(c);
     if (c1 <= q.s || c0 >= q.e) continue;
     const on = engine.warps.onsets(media, c.blob), a = media.get(c.blob);
-    if (!on) { waiting = c.name; continue; }
+    // A file on disk: its attacks' loudness from its levels (to within 3 ms).
+    const lv = a && !a.channels ? diskLevelsOf(c.blob, null, a.version) : null;
+    if (!on || (a && !a.channels && !lv)) { waiting = c.name; continue; }
+    const db = (f: number) => {
+      if (a?.channels) return hitDb(a.channels, f, RATE);
+      if (!lv) return 0;
+      let peak = 0;
+      for (let b = Math.floor(f / STRIP_BLOCK), end = Math.min(lv.length, Math.ceil((f + RATE * 0.01) / STRIP_BLOCK)); b < end; b++) peak = Math.max(peak, lv[b]);
+      return peak > 0 ? 20 * Math.log10(peak) : -120;
+    };
     for (const f of on) if (f >= c.span.o && f < c.span.o + c.span.n)
-      hits.push({ track: c.span.t, tick: c0 + model.srcToTicks(c, f - c.span.o), db: a ? hitDb(a.channels, f, RATE) : 0 });
+      hits.push({ track: c.span.t, tick: c0 + model.srcToTicks(c, f - c.span.o), db: db(f) });
   }
   return { hits, waiting };
 }
@@ -1135,10 +1195,13 @@ function buildScene(): Scene {
     const w = c.blob ? media.wave(c.blob) : undefined;
     if (!w) return null;
     const frameAtS = c.span.o + model.ticksToSrc(c, s - c.span.s), map = c.wm.length ? model.warpMap(c) : null;
+    const a = media.get(c.blob!);
+    const disk = a?.disk ? diskWave(c.blob!, a, w.perPeak, model.srcPerTick(c), s,
+      map ? (t) => map.frame(map.beat(frameAtS) + t / PPQ) : (t) => c.span.o + model.ticksToSrc(c, s - c.span.s + t)) : null;
     return { peaks: w.peaks, perPeak: w.perPeak, frameAtS, framesPerTick: model.srcPerTick(c), gain: dbToGain(c.gainDb) * waveZoom,
       line: c.gp.length ? { at: (f: number) => dbToGain(gainLineDb(c, f) - c.gainDb), sig: JSON.stringify(c.gp),
         pts: c.gp.map(([f]): [number, number] => [c.span.s + model.srcToTicks(c, f - c.span.o), gainLineDb(c, f)]) } : undefined,
-      pcm: media.get(c.blob!)?.channels,
+      pcm: disk ? disk.pcm : a?.channels ?? undefined, pcmFrom: disk?.from, read: disk?.read,
       warped: map ? { at: (t: number) => map.frame(map.beat(frameAtS) + t / PPQ), sig: map.sig() }
         // Unwarped audio across a tempo change: a tick isn't the same length all along the clip.
         : !isWarped(c) && !model.tempoMap().steadyOver(s, c.span.s + model.lengthTicks(c))
@@ -1413,6 +1476,7 @@ function frame() {
   const playing = engine.playing();
   const ph = playheadTick(), heard = playing ? heardTick() : ph;
   frameLaunches(playing);
+  if (!playing) engine.parked(model.ticksToFrames(st.stopTick));
   if (playing) autoRec.tick(heard);
   scene.playhead = heard;
   scene.loop = st.loop; // a loop drag or the toolbar's loop fields move it without rebuilding the scene
@@ -1697,14 +1761,24 @@ function toggleStopReturn() {
 }
 /** Where a Stop leaves the playhead. */
 const stopPlace = () => (stopReturns() && playStart !== null ? playStart : playheadTick());
+/** A Play waiting for the start of long files to be read from disk (Engine.cue); a Stop or a second Play drops it. */
+let cueing: object | null = null;
 function play() {
-  if (!engine.ready) return;
+  if (!engine.ready || cueing) return;
   if (!engine.started) engine.start();
   engine.sync(model, media, localPlay(model.ticksToFrames(st.stopTick)), st.liveVol, st.livePan, linkFor);
-  engine.play(model.ticksToFrames(st.stopTick));
-  playStart = st.stopTick;
-  followPaused = false;
-  invalidate(false);
+  const go = () => {
+    engine.play(model.ticksToFrames(st.stopTick));
+    playStart = st.stopTick;
+    followPaused = false;
+    invalidate(false);
+  };
+  const wait = engine.cue(model.ticksToFrames(st.stopTick));
+  if (!wait) go();
+  else {
+    const me = (cueing = {});
+    void wait.then(() => { if (cueing === me) { cueing = null; go(); } });
+  }
   // Play in a project with no audio yet says why it's quiet (I6).
   if (!model.clips().some((c) => c.blob) && !sessionData.clips().length) toast("Nothing to play yet: drag audio files onto a track, use Import…, or Load Demo Song.");
 }
@@ -1738,6 +1812,7 @@ function localPlay(pos = engine.playing() ? engine.position() : model.ticksToFra
   return { solo: st.solo, audition: st.audition, launch: { pieces: launcher.pieces(pos), cuts: launcher.cuts() } };
 }
 function stop() {
+  cueing = null;
   autoStop();
   launcher.stopped();
   dirtyEngine = true;
@@ -1748,6 +1823,7 @@ function stop() {
   invalidate(false);
 }
 function togglePlay() {
+  if (cueing) { cueing = null; return; }
   if (!engine.playing()) { play(); return; }
   autoStop(); st.stopTick = stopPlace(); stopAt = null; launcher.stopped(); dirtyEngine = true; engine.stop(); sync.setPresence({ play: null });
   showTick(st.stopTick);
@@ -1793,7 +1869,7 @@ let recorder: ScratchRecorder | null = null;
 function toast(text: string) { toastListeners.forEach((f) => f(text)); }
 catalog.notify = toast;
 // A latency change replaces the AudioContext: the microphone opens again on the next take.
-// The engine heap (2 GB, ENG-69) holds every decoded source whole until streaming from disk lands.
+// The engine heap (2 GB, ENG-69) holds every decoded source whole, except long files, which stream from disk (./streamer.ts).
 engine.onMemoryFull(() => drops.add({ tick: playheadTick(), cause: "memory" }));
 engine.onMemoryFull(() => toast("Out of audio memory: some clips won't play. Togeda holds about 2 GB of audio at a time for now; remove long files you don't need."));
 engine.onChange(() => { if (recorder && !rec.on) { recorder.closeInput(); recorder = null; } ui.bump(); });
@@ -1801,6 +1877,8 @@ setInterval(() => {
   if (engine.checkDropouts(rec.on)) toast("Audio dropped out at low latency, so it switched to Safe. Change it in the Audio menu.");
   const heard = engine.takeDropouts();
   if (heard) drops.add({ tick: heardTick(), cause: "output", n: heard });
+  const slow = engine.takeDiskMisses();
+  if (slow) drops.add({ tick: heardTick(), cause: "disk" }); // frames played silent this second: one dropout
   for (const l of linkDrops.take(bridge.linkStats)) drops.add({ tick: heardTick(), cause: "plugins", track: l.track, n: l.n, plugin: bridge.heaviest(l.track) });
   if (engine.prune(media, neededAudio)) invalidate();
 }, 1000);
@@ -5751,7 +5829,10 @@ function audioContext(): AudioContext | null {
 }
 function startPreview(key: string, hash: string, title = media.name(hash) ?? "Audio") {
   const a = media.get(hash), ctx = audioContext();
-  if (a && ctx) preview.play(key, title, ctx, a.channels, RATE, previewDelay());
+  if (!a || !ctx) return;
+  if (a.channels) { preview.play(key, title, ctx, a.channels, RATE, previewDelay()); return; }
+  // A file on disk: read in for the preview only.
+  void media.pcm(hash).then((pcm) => { if (pcm) preview.play(key, title, ctx, pcm, RATE, previewDelay()); });
 }
 
 async function playItem(key: string, type: string, data: string, name?: string) {
@@ -5919,13 +6000,17 @@ function spotToStamp() {
   const done = moves.length ? `Spotted ${moves.length === 1 ? "1 clip" : `${moves.length} clips`} to the time ${moves.length === 1 ? "it was" : "they were"} recorded.` : "";
   toast([done, why && `${why[0].toUpperCase()}${why.slice(1)}.`].filter(Boolean).join(" "));
 }
-function saveClip(c: Clip) {
+async function saveClip(c: Clip) {
   const a = c.blob ? media.get(c.blob) : undefined;
   if (!a) return;
+  // A file on disk: just the part the clip plays, read in (its gain line counts from the file's start).
+  const chans = a.channels ?? await media.pcm(c.blob!, c.span.o, c.span.n);
+  if (!chans) return;
+  const o = a.channels ? c.span.o : 0, shift = c.span.o - o;
   const f = c.fades ?? [0, 0];
-  const line = c.gp.length ? (fr: number) => dbToGain(gainLineDb(c, fr) - c.gainDb) : undefined;
+  const line = c.gp.length ? (fr: number) => dbToGain(gainLineDb(c, fr + shift) - c.gainDb) : undefined;
   const at = model.startSeconds() + model.ticksToFrames(c.span.s) / RATE;
-  saveBlob(clipWav(a.channels, c.span.o, c.span.n, c.gainDb, f[0], f[1], f[2], f[3], line, { at, name: c.name || "Clip" }), `${(c.name || "Clip").replace(/[\\/:*?"<>|]/g, "_")}.wav`);
+  saveBlob(clipWav(chans, o, c.span.n, c.gainDb, f[0], f[1], f[2], f[3], line, { at, name: c.name || "Clip" }), `${(c.name || "Clip").replace(/[\\/:*?"<>|]/g, "_")}.wav`);
 }
 
 const MIME: Record<string, string> = { wav: "audio/wav", wave: "audio/wav", aif: "audio/aiff", aiff: "audio/aiff", mp3: "audio/mpeg", flac: "audio/flac", ogg: "audio/ogg", opus: "audio/ogg", m4a: "audio/mp4" };
@@ -6189,7 +6274,7 @@ async function switchProject(id: string, push = true) {
     sessionData = new Session(model, sync.user);
     launcher = new Launcher();
     pipe = newPipe();
-    media = new Media(pipe);
+    media = newMedia();
     autoRec = newAutoRec();
     autoEdit = newAutoEdit();
     tempoEdit = newTempoEdit();

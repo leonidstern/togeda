@@ -1,5 +1,6 @@
 // Audio menu in the info bar (Leo 2026-10-28: Audio as an icon there): latency mode (Low or Safe, ../latency.ts), the
-// output latency the browser reports, the dropouts heard while playing with where and why (../dropouts.ts), a warning when
+// output latency the browser reports, the dropouts heard while playing with where and why (../dropouts.ts), long files
+// playing from disk (../streamer.ts), a warning when
 // the output device is not at 48 kHz, the direct monitoring tip, and the
 // MIDI controllers Togeda Bridge sees (../midi, MIDI Map mode).
 
@@ -75,6 +76,10 @@ function AudioBody() {
         <dt className="text-text2">Dropouts</dt>
         <dd className="m-0" data-field="dropouts">{app.drops.list.length ? `${app.drops.total()} while playing`
           : a.dropouts === null ? (a.started ? "None from plug-ins; this browser doesn't report its own" : "–") : "None while playing"}</dd>
+        {a.disk && <><dt className="text-text2">From disk</dt><dd className="m-0" data-field="disk">
+          {a.disk.files} long {a.disk.files === 1 ? "file" : "files"}{a.disk.mbs >= 0.05 ? ` · reading ${a.disk.mbs.toFixed(1)} MB/s` : ""}
+          {a.disk.broken > 0 && <span className="text-yellow"> · {a.disk.broken} couldn't be read and play silent: reload the page</span>}
+        </dd></>}
         {a.deviceRate !== null && <><dt className="text-text2">Output device</dt><dd className="m-0" data-field="rate">{khz(a.deviceRate)}</dd></>}
       </dl>
       <DropList />
@@ -85,7 +90,7 @@ function AudioBody() {
       )}
       {a.deviceRate !== null && a.deviceRate !== ENGINE_RATE && (
         <p id="audio-rate-warning" className="m-0 text-sm text-yellow">
-          Your output device runs at {khz(a.deviceRate)}, so the browser converts Session's 48 kHz audio, which adds latency.
+          Your output device runs at {khz(a.deviceRate)}, so the browser converts Togeda's 48 kHz audio, which adds latency.
           Set the device to 48 kHz (on a Mac: Audio MIDI Setup), then reload.
         </p>
       )}

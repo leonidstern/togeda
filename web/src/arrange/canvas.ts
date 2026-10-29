@@ -12,7 +12,7 @@ import ckWasm from "canvaskit-wasm/bin/canvaskit.wasm?url";
 import { C } from "../palette";
 import { SIZE } from "../ui/sizes";
 import { fadeGain, PPQ, type FadeShape } from "./model";
-import { fromPcm, fromPeaks, peakIn, rmsIn, type Levels } from "./peaks";
+import { fromPcm, fromPeaks, fromReads, peakIn, rmsIn, type Levels } from "./peaks";
 import { ticksPerBar as barTicks, type TempoMap } from "./tempomap";
 
 /** As tall as the bar above the track headers (the bar size token). */
@@ -67,6 +67,10 @@ export type DrawClip = {
   wave: { peaks: Float32Array; perPeak: number; frameAtS: number; framesPerTick: number; gain: number;
     /** The samples, once decoded: zoomed in past the overview, the waveform is drawn from them as a line. */
     pcm?: Float32Array[];
+    /** A file that plays from disk: `pcm` is only the part from this source frame (the part on screen, zoomed in). */
+    pcmFrom?: number;
+    /** A file that plays from disk: reads its samples a slice at a time, for the loudness inside the peaks. */
+    read?: { frames: number; channels: number; at: (start: number, frames: number) => Promise<Float32Array[] | null> };
     /** A clip with warp markers: the source frame `ticks` after `s`, and a text that changes with the map. */
     warped?: { at: (ticks: number) => number; sig: string };
     /** A clip gain line with points: its gain over `gain` at a source frame, a text that changes with it, and its points (tick, dB). */
@@ -560,13 +564,13 @@ export class ArrangeCanvas {
   }
 
   /** The file's levels: from its samples once they are read (a redraw follows), else from its overview. */
-  private levelsOf(peaks: Float32Array, perPeak: number, pcm: Float32Array[] | null): Levels {
-    if (pcm) {
+  private levelsOf(peaks: Float32Array, perPeak: number, pcm: Float32Array[] | null, read?: NonNullable<DrawClip["wave"]>["read"]): Levels {
+    if (pcm || read) {
       const l = pcmLevels.get(peaks);
       if (l) return l;
       if (l === undefined) {
         pcmLevels.set(peaks, null);
-        void fromPcm(pcm).then((r) => { pcmLevels.set(peaks, r); this.onSettled(); });
+        void (pcm ? fromPcm(pcm) : fromReads(read!.frames, read!.channels, read!.at)).then((r) => { if (r) pcmLevels.set(peaks, r); this.onSettled(); });
       }
     }
     let l = peakLevels.get(peaks);
@@ -628,6 +632,7 @@ export class ArrangeCanvas {
     const fr = at ? (x: number) => at(x / view.pxPerTick) : (x: number) => wv.frameAtS + x * framesPerPx;
     const pcm = wv.pcm?.length ? wv.pcm : null;
     const line = !!pcm && framesPerPx < wv.perPeak / 2;
+    const whole = wv.pcmFrom === undefined ? pcm : null; // a disk file's pcm is only the part on screen
     // A clip much wider than the screen: build only the visible part and a
     // screen either side (room for the stretched shape while zooming out), in
     // 1024 px steps so scrolling rebuilds it now and then. Building all of a
@@ -640,10 +645,10 @@ export class ArrangeCanvas {
     const side = line ? view.width / 2 : view.width, step = line ? 512 : 1024;
     const a0 = windowed ? Math.max(0, Math.floor((-x0 - side) / step) * step) : 0;
     const a1 = windowed ? Math.min(Math.ceil(width), Math.ceil((view.width + side - x0) / step) * step) : Math.ceil(width);
-    const levels = line ? null : this.levelsOf(wv.peaks, wv.perPeak, pcm);
+    const levels = line ? null : this.levelsOf(wv.peaks, wv.perPeak, whole, wv.read);
     // What the shape shows: the same for every copy of the file placed the same way.
     const hard = `${this.dpr}|${srcId(wv.peaks)}|${wv.frameAtS}|${wv.framesPerTick}|${height}|${wv.gain}|${wv.warped?.sig ?? ""}|${wv.line?.sig ?? ""}`;
-    const key = `${hard}|${line}|${!!pcm}|${!!levels?.sq}|${view.pxPerTick}|${a0}|${a1}`;
+    const key = `${hard}|${line}|${!!pcm}|${wv.pcmFrom ?? ""}|${!!levels?.sq}|${view.pxPerTick}|${a0}|${a1}`;
     const fresh = this.waves.get(key);
     if (fresh) { this.use(clip.key, fresh); return { e: fresh, sx: 1 }; }
     // The shape this clip drew last stands in, stretched, while its new one
@@ -667,7 +672,7 @@ export class ArrangeCanvas {
     }
     if (plan && this.budget <= 0) return null; // drawing builds it: nothing can stand in
     const t0 = performance.now();
-    const e = this.buildWave(clip, fr, framesPerPx, line, pcm, levels, a0, a1, height, key, hard, view);
+    const e = this.buildWave(clip, fr, framesPerPx, line, line ? pcm : whole, levels, a0, a1, height, key, hard, view);
     this.budget -= performance.now() - t0 + (line ? e.pts * this.lineMsPerPt : 0);
     this.waves.set(key, e);
     this.use(clip.key, e);
@@ -689,20 +694,22 @@ export class ArrangeCanvas {
     if (line) {
       const n = pcm!.length >= 2 && height >= 40 ? 2 : 1, strip = height / n;
       for (let ch = 0; ch < n; ch++) {
-        const data = pcm![ch], mid = strip * ch + strip / 2, amp = (strip / 2) * 0.9;
+        // `data` starts at source frame `off` (the part on screen of a file on disk), else at 0.
+        const data = pcm![ch], off = wv.pcmFrom ?? 0, len = off + data.length, mid = strip * ch + strip / 2, amp = (strip / 2) * 0.9;
         mids.push(mid);
         const y = (v: number, f: number) => mid - Math.max(-1, Math.min(1, v * gainAt(f))) * amp;
         const mark = (px: number, v: number, f: number) => { if (Math.abs(v) >= CLIP_LEVEL) { const py = y(v, f); hotRect(px - 1 - a0, px + 1 - a0, py - 1, py + 1); } };
         const pts: [number, number][] = [];
         if (framesPerPx < 1) {
           // Fewer samples than pixels: join the samples themselves.
-          const f0 = Math.max(0, Math.floor(fr(a0))), f1 = Math.min(data.length - 1, Math.ceil(fr(a1)));
+          const f0 = Math.max(off, Math.floor(fr(a0))), f1 = Math.min(len - 1, Math.ceil(fr(a1)));
           // Warped: each sample at its own place (frame → px by stepping, the map being monotonic).
           let x = a0;
           for (let f = f0; f <= f1; f++) {
-            if (wv.warped) { while (x < a1 && fr(x + 1) <= f) x++; const a = fr(x), b = fr(x + 1); pts.push([x + (b > a ? (f - a) / (b - a) : 0), y(data[f], f)]); }
-            else pts.push([(f - wv.frameAtS) / framesPerPx, y(data[f], f)]);
-            mark(pts[pts.length - 1][0], data[f], f);
+            const v = data[f - off];
+            if (wv.warped) { while (x < a1 && fr(x + 1) <= f) x++; const a = fr(x), b = fr(x + 1); pts.push([x + (b > a ? (f - a) / (b - a) : 0), y(v, f)]); }
+            else pts.push([(f - wv.frameAtS) / framesPerPx, y(v, f)]);
+            mark(pts[pts.length - 1][0], v, f);
           }
           // Two pixels or more a sample (the super zoom, as Ableton): the
           // curve the samples make, a point per pixel (Leo picked it without
@@ -711,8 +718,8 @@ export class ArrangeCanvas {
             pts.length = 0;
             for (let x = a0; x <= a1; x++) {
               const t = fr(x);
-              if (t < -TAPS || t > data.length + TAPS) continue;
-              pts.push([x, y(sampleAt(data, t), t)]);
+              if (t < off - TAPS || t > len + TAPS) continue;
+              pts.push([x, y(sampleAt(data, t - off), t)]);
             }
           }
         } else {
@@ -720,9 +727,9 @@ export class ArrangeCanvas {
           const dpr = this.dpr;
           for (let d = Math.floor(a0 * dpr); d <= a1 * dpr; d++) {
             const x = d / dpr, f0 = Math.floor(fr(x)), f1 = Math.floor(fr((d + 1) / dpr));
-            if (f1 <= 0 || f0 >= data.length) continue;
+            if (f1 <= off || f0 >= len) continue;
             let lo = Infinity, hi = -Infinity;
-            for (let f = Math.max(0, f0); f < Math.min(data.length, Math.max(f1, f0 + 1)); f++) { const v = data[f]; if (v < lo) lo = v; if (v > hi) hi = v; }
+            for (let f = Math.max(off, f0); f < Math.min(len, Math.max(f1, f0 + 1)); f++) { const v = data[f - off]; if (v < lo) lo = v; if (v > hi) hi = v; }
             pts.push([x, y(lo, f0)]);
             if (hi !== lo) pts.push([x, y(hi, f0)]);
             mark(x, lo, f0); mark(x, hi, f0);

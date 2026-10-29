@@ -74,7 +74,7 @@ export class PrintFeed {
 }
 
 export type PrintOptions = {
-  model: Model; bridge: BridgeClient; engine: { exportIndexOf(id: string): number | undefined };
+  model: Model; bridge: BridgeClient; engine: { exportIndexOf(id: string): number | undefined; cueExport(from: number, frames: number): Promise<void> };
   /** The export snapshot, already prepared (engine.prepareExport). */
   m: DawArrange;
   /** Timeline frames to print: [start, end). The prints start PREROLL earlier when they can. */
@@ -122,7 +122,8 @@ export async function printChains(o: PrintOptions): Promise<{ set: PrintSet; fee
       const out = new Float32Array(frames * 2);
       await o.bridge.render(t.id, frames, {
         tail: 0, timeline: at, bpm: model.bpmAt(model.framesToTicks(at)), sigNum: model.sigAt(model.framesToTicks(at))[0], sigDen: model.sigAt(model.framesToTicks(at))[1], signal: o.signal,
-        read: (pos, k) => {
+        read: async (pos, k) => {
+          await o.engine.cueExport(at + pos, k);
           feed.window(at + pos, k);
           m._daw_export_input(index, at + pos, k, inPtr);
           const h = m.HEAPF32, b = inPtr >> 2;
