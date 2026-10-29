@@ -24,6 +24,7 @@ export function Headers() {
   const app = useApp();
   // Not again for a clip edit or a collaborator's selection: a clip-heavy room re-rendered every row for each.
   useShared(app.ui, () => app.model.trackStamp());
+  useSignal(app.layout); // a track height being dragged
   const { model, act } = app;
   const rows = app.rows();
   const tracks = model.tracks();

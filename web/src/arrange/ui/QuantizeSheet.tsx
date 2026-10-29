@@ -16,6 +16,7 @@ import { useApp } from "./ctx";
 export function QuantizeSheet() {
   const app = useApp();
   useSignal(app.ui);
+  useSignal(app.selTime); // a time selection being dragged out
   const info = app.quantize.info();
   return (
     <Sheet isOpen={!!info} onOpenChange={(o) => { if (!o) app.quantize.close(); }} id="quantize" label="Quantize Audio" side className="w-[min(460px,calc(100vw-32px))] px-5 pt-[18px] pb-4">

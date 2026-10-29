@@ -343,6 +343,11 @@ closed, reply from a banner; Leo 2026-10-29 "no").
   write); writes Undo skips use `undo.quiet` or a `found`/`midi-map` origin.
   A mass edit reads `clips()` once (`workingClips`): every unsaved write makes
   `clips()` read the doc again.
+- Big sessions (5,000 clips): ask a lane by time (`model.lane(track, lane)`,
+  `lanes()`) and use `model.clipEnd(c)`, never a walk over `clips()` per
+  clip or per pointer move. A change only to what I see (a range or height
+  drag) goes through `viewChanged`, not `invalidate()` (the edit path:
+  engine, Bridge, every panel).
 - Local stack: docs/dev/setup.md. Rebuild the engine Wasm after engine
   changes on main (stale Wasm gives "_daw_* is not a function"). Let the api
   create schema `daw` itself (it runs the migrations; hand-applied ones land

@@ -17,13 +17,16 @@ import { chromium } from "playwright";
 const APP = process.argv[2];
 if (!APP || !process.env.RELAY_BIN) throw new Error("usage: RELAY_BIN=... timeline-bench.mjs <app url>");
 const PORT = process.env.RELAY_PORT ?? "8097";
-const TRACKS = Number(process.env.TRACKS ?? 30);
+// FILM=1: film-size material (a dialog conform): 100 tracks of 50 short clips each,
+// 5,000 clips that each show their own part of their file (no shared shapes).
+const FILM = process.env.FILM === "1";
+const TRACKS = Number(process.env.TRACKS ?? (FILM ? 100 : 30));
 const relay = spawn(process.env.RELAY_BIN, [], { env: { ...process.env, PORT, SUPABASE_URL: "" }, stdio: "ignore" });
 process.on("exit", () => relay.kill());
 await new Promise((r) => setTimeout(r, 1000));
 
 // A 20 s file per track, each a little different (noise bursts over a tone).
-const RATE = 48000, SECS = 20, dir = mkdtempSync(join(tmpdir(), "bench-"));
+const RATE = 48000, SECS = FILM ? 10 : 20, dir = mkdtempSync(join(tmpdir(), "bench-"));
 const files = [];
 for (let t = 0; t < TRACKS; t++) {
   const n = RATE * SECS, data = Buffer.alloc(n * 2);
@@ -54,13 +57,22 @@ await page.goto(`${APP}arrange.html?project=${randomUUID()}&dev_user=anna&relay=
 await page.waitForFunction(() => window.__arrange?.status().text === "Saved", null, { timeout: 20000 });
 await page.setInputFiles("#file", files);
 await page.waitForFunction((n) => __arrange.model.clips().length >= n, TRACKS, { timeout: 180000 });
-// Six more copies along each track: about 70 bars of song.
-await page.evaluate(() => {
-  const m = __arrange.model;
-  for (const c of m.clips()) for (let k = 1; k <= 6; k++) m.addClip({ track: c.span.t, tick: c.span.s + k * m.lengthTicks(c), blob: c.blob, frames: c.span.n, name: c.name });
+// Six more copies along each track: about 70 bars of song. FILM: 50 clips of 1.6 s on each
+// track, 2.4 s apart, each from its own place in the file.
+await page.evaluate((film) => {
+  const m = __arrange.model, R = 48000;
+  if (film) {
+    const len = Math.round(1.6 * R);
+    for (const c of m.clips()) {
+      const at = (j) => Math.round(((j * 0.163) % 8) * R);
+      m.setSpan(c.id, { ...c.span, s: 0, o: at(0), n: len }, false);
+      for (let j = 1; j < 50; j++) m.addClip({ track: c.span.t, tick: m.framesToTicks(j * 2.4 * R), blob: c.blob, frames: len, offset: at(j), name: `${c.name} ${j + 1}` }, false);
+    }
+    m.doc.commit();
+  } else for (const c of m.clips()) for (let k = 1; k <= 6; k++) m.addClip({ track: c.span.t, tick: c.span.s + k * m.lengthTicks(c), blob: c.blob, frames: c.span.n, name: c.name });
   __arrange.st.pxPerTick = 1600 / (m.ticksPerBar() * 32);
   __arrange.st.scrollTick = 0;
-});
+}, FILM);
 await page.waitForFunction(() => [...new Set(__arrange.model.clips().map((c) => c.blob))].every((h) => __arrange.media.wave(h)), null, { timeout: 120000 });
 await page.waitForTimeout(1500);
 
