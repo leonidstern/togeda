@@ -214,6 +214,13 @@ follow, add one line here in the same PR.
   Copy is uploaded only when the owner chooses it from the track menu (never
   prompted right after Add Video). Review links: reviewers only comment, no
   approvals.
+- Picture tools (Leo 2026-10-29, "go with recs" on the Pro Tools picture
+  comparison): Add New Cut compares the cuts frame by frame and offers
+  Conform (moves clips, automation, sections, comments per shot, one undo; no
+  EDL needed); Set Picture Timecode, head and tail pops with a 2-pop check,
+  window sizes / Full Screen / Keep on Top, a per-person timecode overlay that
+  also places To Share's burn-in, a dropped-frames line after a play, and
+  Option+Shift+. / , for the next/previous cut mark.
 - BWF time stamps (Leo 2026-10-28): the song's Start Timecode lives in
   Project Settings (the picture sets it when there is one). Stamped WAVs land
   at their time (ENG-55 1-hour rule), Spot to Original Time Stamp on clips,
