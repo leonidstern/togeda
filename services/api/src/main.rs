@@ -3,14 +3,15 @@
 //! projects, people, share links and versions (projects.rs), Session
 //! rooms connected to a project (apps.rs), plug-in settings in the
 //! bucket (fxstates.rs), review links for people outside the project
-//! (reviews.rs), the waitlist (waitlist.rs) and beta feedback
-//! (feedback.rs).
+//! (reviews.rs), the waitlist (waitlist.rs), beta feedback
+//! (feedback.rs) and rack and plug-in presets (presets.rs).
 
 mod apps;
 mod blobs;
 mod feedback;
 mod fxstates;
 mod plugins;
+mod presets;
 mod projects;
 mod reviews;
 mod waitlist;
@@ -182,6 +183,21 @@ async fn main() -> std::io::Result<()> {
         .route("/v1/blobs/status", post(blobs::status))
         .route("/v1/library", get(blobs::library))
         .route("/v1/plugins", post(plugins::add))
+        .route("/v1/presets", get(presets::list).post(presets::create))
+        .route(
+            "/v1/presets/{id}",
+            get(presets::get)
+                .put(presets::replace)
+                .patch(presets::rename)
+                .delete(presets::delete)
+                .layer(axum::extract::DefaultBodyLimit::max(2 * presets::BODY_MAX)),
+        )
+        .route(
+            "/v1/presets/states/{hash}",
+            get(presets::get_state)
+                .put(presets::put_state)
+                .layer(axum::extract::DefaultBodyLimit::max(presets::STATE_MAX)),
+        )
         .route("/v1/apps/code", post(apps::code))
         .route("/v1/apps/token", post(apps::token))
         .route("/v1/apps/me", get(apps::me).delete(apps::disconnect_me))
