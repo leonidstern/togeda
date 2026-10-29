@@ -253,7 +253,9 @@ GPU shader waveforms (parked 2026-10-29 after smooth zoom "works fast";
 raise only if Leo reports zoom blur or lag), Sequence Clips, Align Starts to
 Insert Line, showing a knob's automation lane when it moves, pushing later
 automation points, fade-anchored trims, and Pro Tools' Scrub, audition with
-pre-roll, zoom presets and named track heights (left out as rudimentary).
+pre-roll, zoom presets and named track heights (left out as rudimentary),
+new comments in Togeda Bridge (banners, an inbox that works with the browser
+closed, reply from a banner; Leo 2026-10-29 "no").
 
 ## Hosting and deploy
 

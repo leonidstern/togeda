@@ -99,6 +99,7 @@ NSString* const kGuide = @"https://togeda.app/docs/togeda-bridge";
 - (instancetype)init {
     self = [super initWithFrame:NSMakeRect(0, 0, 80, 22)];
     if (!self) return nil;
+    self.title = @"";  // not NSButton's own "Button" before setText
     self.bordered = NO;
     self.focusRingType = NSFocusRingTypeExterior;
     return self;
@@ -665,11 +666,18 @@ static CGFloat panelHeight(CGFloat top) {
         return;
     }
     if (_popover.shown) return [_popover performClose:nil];
-    [self refresh];
+    [self preparePopover];
     [_popover showRelativeToRect:_item.button.bounds ofView:_item.button preferredEdge:NSRectEdgeMinY];
     [_popover.contentViewController.view.window makeKeyWindow];
     if (@available(macOS 14.0, *)) [NSApp activate];
     else [NSApp activateIgnoringOtherApps:YES];
+}
+
+// Filled before it opens: refresh only fills it while shown, and the first
+// click otherwise showed an empty panel until the next tick (Leo 2026-10-29).
+- (void)preparePopover {
+    [self refresh];
+    [_popoverPanel show:[self panel:YES]];
 }
 
 // The menu-bar icon: dim while nothing is connected, full when connected,
@@ -1146,8 +1154,8 @@ static CGFloat panelHeight(CGFloat top) {
           v = s->_settings.contentView.superview;
       } else if ([state hasPrefix:@"menu-"]) {
           s->_snapshotState = [state substringFromIndex:5];
-          TBPanelView* p = [[TBPanelView alloc] initForMenu:YES];
-          [p show:[s panel:YES]];
+          TBPanelView* p = s->_popoverPanel;  // the panel a click on the icon opens, filled the same way
+          [s preparePopover];
           NSWindow* w = [[NSWindow alloc] initWithContentRect:p.frame styleMask:NSWindowStyleMaskBorderless
                                                       backing:NSBackingStoreBuffered defer:NO];
           w.contentView = p;
