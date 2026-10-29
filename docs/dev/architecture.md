@@ -122,7 +122,11 @@ keeps everything in memory.
    original back through the edge). `blobs.proxy` says it was made.
 4. Cold open: peaks for visible clips, then proxies, then originals, nearest
    the playhead first, 6 at a time, with 1-hour per-hash tokens. A file with
-   no proxy yet just loads its original.
+   no proxy yet loads its original, and asks for the proxy again (5 s, then
+   less often, for about 6 minutes) while the original is still coming: the
+   first collaborator usually opens right after the share that queued it.
+   A stored proxy's meta takes the source's rate and length from its header,
+   so it plays (and draws its waveform) until the original replaces it.
 5. Scratch recording: the engine worklet copies one input channel into a
    ring; the take is shifted by the calibrated (or estimated) latency,
    stored as 24-bit FLAC and uploaded like a dropped file.

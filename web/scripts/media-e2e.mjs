@@ -17,6 +17,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { chromium } from "playwright";
 const MEDIA_PORT = process.env.MEDIA_PORT ?? "8787"; // the media edge (local-tests.sh may move it)
+const JOBS_PORT = process.env.MEDIA_JOBS_PORT ?? "8092";
 
 const APP = process.argv[2];
 const { MEDIA_JOBS_BIN, DAW_MEDIA, DATABASE_URL, MEDIA_TOKEN_SECRET } = process.env;
@@ -90,9 +91,9 @@ async function waitFor(url, ms = 60000) {
 const edgeDir = resolve(new URL("../../edge/media", import.meta.url).pathname);
 start("pnpm", ["exec", "wrangler", "dev", "--local", "--port", MEDIA_PORT, "--persist-to", join(dir, "r2"),
   "--var", `APP_ORIGIN:${new URL(APP).origin}`, "--var", `MEDIA_TOKEN_SECRET:${MEDIA_TOKEN_SECRET}`], {}, edgeDir);
-start(MEDIA_JOBS_BIN, [], { PORT: "8092", MEDIA_EDGE_URL: EDGE, DAW_MEDIA: resolve(DAW_MEDIA), RUST_LOG: "info" });
+start(MEDIA_JOBS_BIN, [], { PORT: JOBS_PORT, MEDIA_EDGE_URL: EDGE, DAW_MEDIA: resolve(DAW_MEDIA), RUST_LOG: "info" });
 await waitFor(`${EDGE}/healthz`);
-await waitFor("http://localhost:8092/healthz");
+await waitFor(`http://localhost:${JOBS_PORT}/healthz`);
 const project = randomUUID();
 
 // ---------- Anna imports and uploads ----------
@@ -251,6 +252,19 @@ const pcm = await ben.evaluate(async (h) => {
 }, hLarge);
 const want = Math.sin((2 * Math.PI * 220 * (48000 + 100)) / 48000) * 0.5;
 ok("collaborator plays the original", pcm?.quality === "original" && pcm.ch === 2 && pcm.n === 4800 && Math.abs(pcm.v - want) < 1e-4, JSON.stringify(pcm));
+// The proxy as stored on its own (the original not here): its meta has the
+// source's rate and length, so a player reads all of it (M2: rate 0 and no
+// length read 0 frames, and collaborators heard silence until the original).
+const stored = await ben.evaluate(async ([url, token]) => {
+  const m = window.media, h = "f".repeat(64);
+  const bytes = new Uint8Array(await (await fetch(url, { headers: { "X-Media-Token": token } })).arrayBuffer());
+  const okStore = await m.call({ op: "storeProxy", hash: h, bytes, rate: 48000, meta: {} });
+  const meta = await m.meta(h);
+  const r = await m.pcm(h, 48000, 4800);
+  return { okStore, rate: meta?.rate, frames: meta?.frames, ch: meta?.channels, quality: r?.quality, n: r?.channels[0].length, v: r?.channels[0][100] };
+}, [`${EDGE}/${hLarge}/opus-v1`, tokens.tokens[hLarge]]);
+ok("a stored proxy knows its source's rate and length, and plays", stored.okStore && stored.rate === 48000 && stored.frames === 62 * 48000 && stored.ch === 2
+  && stored.quality === "proxy" && stored.n === 4800 && Math.abs(stored.v - want) < 0.05, JSON.stringify(stored));
 
 await browser.close();
 for (const p of procs) p.kill();

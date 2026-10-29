@@ -336,6 +336,10 @@ closed, reply from a banner; Leo 2026-10-29 "no").
   (layout in `engine/include/daw/snapshot_io.h`), then
   `node web/scripts/snapshot-test.mjs --write` refreshes the shared fixture.
   Engine.fill only reads (it runs in `model.reading()`).
+- Comments are read through `collab.threads()`, which keeps its list until
+  the comments doc, the song or the reviews change (`pinTicks()` for the
+  overview); don't read the comments doc per frame. The overview draws its
+  tracks into a kept image and only the box, loop, pins and playhead on top.
 - Never write a clip's `span` raw: use `model.setSpan` / `stored()` (Delete
   Time counters).
 - Undo steps go through `undo.step(name, fn)` (web/src/arrange/undo.ts), never
