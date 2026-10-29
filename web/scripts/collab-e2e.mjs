@@ -65,7 +65,8 @@ await pick(A, "[role=dialog] [data-name=invite-role]", "Can comment");
 await A.click("[role=dialog] [data-invite]");
 ok("invite adds Ben", await until(A, () => /ben@dev\.local/.test(document.querySelector("[role=dialog] .msg")?.textContent ?? "")));
 await pick(A, "[role=dialog] [data-name=link]", "Anyone with the link can listen");
-ok("link appears", await until(A, () => document.querySelector("[role=dialog] [data-link-url]")?.textContent.includes("link=")));
+ok("link appears, named after the song", await until(A, () => /\/p\/untitled-project(-\d+)?\/[0-9A-Za-z]{16}$/.test(document.querySelector("[role=dialog] [data-link-url]")?.textContent ?? "")),
+  await A.textContent("[role=dialog] [data-link-url]"));
 const link = await A.textContent("[role=dialog] [data-link-url]");
 await shot(A, "share-dialog");
 await A.click("[role=dialog] .foot button");

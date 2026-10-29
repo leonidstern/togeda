@@ -172,6 +172,9 @@ jobs:
         working-directory: edge/media
       - run: pnpm typecheck
         working-directory: edge/media
+      # The Pages Functions behind link previews (edge/pages), with the edge's Workers types.
+      - run: ../media/node_modules/.bin/tsc --noEmit -p .
+        working-directory: edge/pages
 
   # Whole stack on one runner: Postgres, relay, api, the built web app and
   # engine, checked in headless Chromium by the same script staging uses.

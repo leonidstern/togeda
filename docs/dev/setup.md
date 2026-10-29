@@ -168,6 +168,13 @@ RELAY_BIN=services/target/debug/relay MEDIA_JOBS_BIN=services/target/debug/media
 #     -c:v libvpx-vp9 -b:v 2M -timecode 01:00:00:00 /tmp/picture-1080.mp4
 #   PICTURE_VIDEO=/tmp/picture-1080.mp4 ... share-picture-e2e.mjs http://localhost:4173/ docs/guide/images
 
+# Share links: /p/<song-name>/<code>, its preview card, a visitor joining,
+# an older link, Make New Link. With API_BIN it starts its own media edge,
+# api (:8093) and the built app behind the Pages Functions (wrangler pages dev
+# web/dist --cwd edge/pages, :8798), so the preview tags are checked too.
+API_BIN=services/target/debug/api DATABASE_URL=... MEDIA_TOKEN_SECRET=dev \
+  node web/scripts/share-links-e2e.mjs http://localhost:4173/
+
 # Clip FX: a split clip rendered with Test Gain (2 s handles, both
 # pieces), the Version menu, Edit Settings with its undo, and Delete, with the headless
 # Bridge (relay on :8091). Optional screenshot folder (process-clip.png).
@@ -204,7 +211,9 @@ RELAY_BIN=services/target/debug/relay node web/scripts/bwf-e2e.mjs http://localh
 | Address | What |
 |---|---|
 | `/` | Sign-in. Signed in, it opens the last project, or the newest; a first sign-in gets a new "Demo Song", opened with `?demo=1` so the arranger loads the demo |
-| `/p/<id>` (or `/arrange?project=<id>`) | A project. `&link=<token>` opens a share link, `&version=<id>` an earlier version read-only |
+| `/p/<song-name>/<code>` | A project's share link: only the 16-letter code counts (`GET /v1/links/<code>` finds the project) |
+| `/p/<id>` (or `/arrange?project=<id>`) | A project. `&link=<token>` opens an older share link, `&version=<id>` an earlier version read-only |
+| `/r/<song-name>-v<n>/<code>` | A reviewer's link (older ones are `/r/<token>`) |
 | `/connect` | The Session app's "Connect with Togeda" sign-in sheet |
 | `/check.html` | Staging check: cross-origin isolation, api and database health, relay, sign-in, a test tone through the Wasm mixer |
 | `/media.html` | Audio pipeline check: drop files, watch them upload and verify, record a scratch take, calibrate latency; `?open=<hash>,<hash>` cold-opens blobs as a collaborator would |

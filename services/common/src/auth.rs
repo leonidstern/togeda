@@ -118,10 +118,33 @@ impl Role {
     }
 }
 
-/// SHA-256 of a share link token, as stored in `share_links.token_hash`.
+/// SHA-256 of a share link token, as stored in `share_links.token_hash`
+/// (and of a link code, in `code_hash`).
 pub fn link_hash(token: &str) -> Vec<u8> {
     use sha2::{Digest, Sha256};
     Sha256::digest(token.as_bytes()).to_vec()
+}
+
+const CODE_LETTERS: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+/// Letters in a link code: about 95 bits, as hard to guess as the tokens.
+pub const CODE_LEN: usize = 16;
+
+/// A link's short code (Leo 2026-10-29, prettier links): 16 letters and
+/// digits from HMAC(secret, message), so it can be shown again without
+/// storing it. Works wherever the older 32-letter token does.
+pub fn link_code(secret: &str, message: &str) -> String {
+    use hmac::{Hmac, Mac};
+    let mut mac = Hmac::<sha2::Sha256>::new_from_slice(secret.as_bytes()).expect("any key length");
+    mac.update(message.as_bytes());
+    mac.finalize().into_bytes()[..CODE_LEN]
+        .iter()
+        .map(|b| CODE_LETTERS[*b as usize % CODE_LETTERS.len()] as char)
+        .collect()
+}
+
+/// A link code's shape (not whether it works).
+pub fn is_code(s: &str) -> bool {
+    s.len() == CODE_LEN && s.bytes().all(|b| b.is_ascii_alphanumeric())
 }
 
 impl Auth {
@@ -247,8 +270,8 @@ impl Auth {
             Some(u) => self.member_role(db, project, u).await?,
             None => None,
         };
-        let row: Option<(String, Vec<u8>)> = sqlx::query_as(
-            "select l.mode::text, l.token_hash from share_links l join projects p on p.id = l.project
+        let row: Option<(String, Vec<u8>, Option<Vec<u8>>)> = sqlx::query_as(
+            "select l.mode::text, l.token_hash, l.code_hash from share_links l join projects p on p.id = l.project
              where l.project = $1::uuid and p.trashed_at is null and l.mode <> 'off'",
         )
         .bind(project)
@@ -256,13 +279,16 @@ impl Auth {
         .await
         .map_err(err)?;
         let mut via_link = None;
-        if let Some((mode, hash)) = row {
+        if let Some((mode, hash, code)) = row {
             let mode = match mode.as_str() {
                 "edit" => Role::Editor,
                 "comment" => Role::Commenter,
                 _ => Role::Viewer,
             };
-            let token_ok = link.is_some_and(|t| link_hash(t) == hash);
+            // The link's token or its short code (prettier links).
+            let token_ok = link
+                .map(link_hash)
+                .is_some_and(|h| h == hash || code.as_ref() == Some(&h));
             match user {
                 // Comment and edit links need sign-in (CD-89, PUX-35).
                 None if token_ok => via_link = Some(Role::Viewer),
@@ -432,6 +458,17 @@ pub fn is_uuid(s: &str) -> bool {
 mod tests {
     use super::*;
     use jsonwebtoken::{encode, EncodingKey, Header};
+
+    #[test]
+    fn link_codes_are_short_stable_and_secret() {
+        let a = link_code("secret", "code:p:1");
+        assert!(is_code(&a), "{a}");
+        assert_eq!(a, link_code("secret", "code:p:1"));
+        assert_ne!(a, link_code("secret", "code:p:2"));
+        assert_ne!(a, link_code("other", "code:p:1"));
+        assert!(!is_code("9f86d081884c7d659a2feaa0c55ad015"));
+        assert!(!is_code("K7mQ2xP9vR4tW8n-"));
+    }
 
     /// Serves a JWKS with one HMAC key ("secret") the way Supabase serves
     /// its signing keys, and checks tokens against it.

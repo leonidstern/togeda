@@ -17,6 +17,7 @@ import { commentKey } from "../keySet";
 import { useApp } from "./ctx";
 import { RecordButton, TakeBar, useRecorder, VoiceNote } from "./VoiceNote";
 import { spoken } from "../voice";
+import { newerUrl } from "../../review/data";
 
 const small = "text-text2 text-xs";
 const linkBtn = "border-0 bg-transparent text-accent px-0.5 text-xs";
@@ -57,7 +58,7 @@ export function CollabBanner() {
       {b.kind === "retry" && <span id="retry-banner">Can't reach Togeda, retrying. Your changes are kept in this browser.</span>}
       {b.kind === "review" && <>
         <span id="review-banner">{b.text}</span><span className="flex-1" />
-        {c.reviewer?.newer && <a className={cx(pushClass({ small: true, primary: true }), "no-underline inline-flex items-center")} href={`/r/${c.reviewer.newer.token}`}>Open v{c.reviewer.newer.n}</a>}
+        {c.reviewer?.newer && <a className={cx(pushClass({ small: true, primary: true }), "no-underline inline-flex items-center")} href={newerUrl(c.reviewer) ?? ""}>Open v{c.reviewer.newer.n}</a>}
       </>}
     </div>
   );
@@ -70,7 +71,7 @@ export function CollabSheets({ project }: { project: string }) {
   if (!c) return null;
   return (
     <>
-      <ShareDialog project={project} isOpen={c.shareOpen} onOpenChange={c.setShareOpen} onChange={c.reloadInfo} initial={c.info}
+      <ShareDialog project={project} isOpen={c.shareOpen} onOpenChange={c.setShareOpen} onChange={c.reloadInfo} initial={c.info} card={act.shareCard}
         review={c.canEditProject() ? { reviews: c.reviews, hasPicture: !!model.videoCopy(), pictureUnshared: !!model.video() && !model.videoCopy(),
           sharePicture: () => picture.edit.openShare(), tab: c.shareTab, setTab: c.setShareTab, job: c.reviewJob, sent: c.reviewSent,
           clearSent: () => c.setReviewSent(null), send: act.sendReview, setOff: c.setReviewerOff } : undefined} />

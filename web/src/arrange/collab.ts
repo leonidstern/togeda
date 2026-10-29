@@ -21,7 +21,7 @@
 //   only. Reviewers only comment (no approvals, Leo 2026-10-28).
 
 import { isContainer, LoroDoc, LoroMap, LoroTree, type LoroTreeNode, type Container } from "loro-crdt/web";
-import { api, ApiError, devUser, linkToken, projectUrl, signedIn, type ProjectInfo } from "../account";
+import { api, ApiError, cameByLink, devUser, linkToken, projectUrl, signedIn, type ProjectInfo } from "../account";
 import { commentReadsReply, projectInfoReply, reviewsReply, versionsReply } from "../replies";
 import { loadReview, postComment, sendVoice as uploadReviewVoice, type ReviewView } from "../review/data";
 import type * as z from "zod/mini";
@@ -941,7 +941,7 @@ export async function mountCollab(h: CollabHooks) {
     if (sync.role() === 3) { c.banner = { kind: "viewer", text: "" }; h.changed(); }
   }, 300);
   timers.push(roleCheck);
-  if (!signed && !new URLSearchParams(location.search).get("link")) {
+  if (!signed && !cameByLink()) {
     setTimeout(() => { if (sync.role() < 0) { c.banner = { kind: "signin", text: "" }; h.changed(); } }, 4000);
   }
 

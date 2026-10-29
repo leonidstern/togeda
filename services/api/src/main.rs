@@ -4,12 +4,14 @@
 //! rooms connected to a project (apps.rs), plug-in settings in the
 //! bucket (fxstates.rs), review links for people outside the project
 //! (reviews.rs), the waitlist (waitlist.rs), beta feedback
-//! (feedback.rs) and rack and plug-in presets (presets.rs).
+//! (feedback.rs), rack and plug-in presets (presets.rs) and what a link
+//! shows when pasted in a chat app (links.rs).
 
 mod apps;
 mod blobs;
 mod feedback;
 mod fxstates;
+mod links;
 mod plugins;
 mod presets;
 mod projects;
@@ -265,6 +267,20 @@ async fn main() -> std::io::Result<()> {
             "/v1/projects/{id}/review-comments/{cid}",
             patch(reviews::patch_comment),
         )
+        .route("/v1/links/{code}", get(links::open))
+        .route("/v1/links/{code}/card.png", get(links::card))
+        .route(
+            "/v1/projects/{id}/card",
+            axum::routing::put(links::put_card)
+                .layer(axum::extract::DefaultBodyLimit::max(links::CARD_MAX)),
+        )
+        .route(
+            "/v1/projects/{id}/reviews/{rv}/card",
+            axum::routing::put(links::put_review_card)
+                .layer(axum::extract::DefaultBodyLimit::max(links::CARD_MAX)),
+        )
+        .route("/v1/review/{token}/card", get(links::review_info))
+        .route("/v1/review/{token}/card.png", get(links::review_card))
         .route("/v1/review/{token}", get(reviews::view))
         .route("/v1/review/{token}/comments", post(reviews::comment))
         .route("/v1/review/{token}/likes/{cid}", post(reviews::like))

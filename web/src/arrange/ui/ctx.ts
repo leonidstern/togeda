@@ -263,6 +263,8 @@ export type Ctx = {
     projectSettings(open: boolean): void;
     /** Can review in the Share window: a new version for these people, or more people on one sent (../../ShareDialog.tsx). */
     sendReview: ReviewSender["send"];
+    /** Draws the project link's preview card and keeps it with the link, when the song changed since the last one. */
+    shareCard: () => void;
         /** Arrangement or Session View (Cmd+=). */
     setView(view: "arrange" | "session"): void;
     /** Detail View: the selected clip, the selected track (Clip | Track), or Process for the clip (Alt+R). */

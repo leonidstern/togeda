@@ -3,13 +3,15 @@
 // access token. Sign-in is a full-page redirect (no pop-ups: COOP blocks
 // them). Dev: ?dev_user=name (services without SUPABASE_URL) is kept for
 // the tab in sessionStorage and sent as X-Dev-User.
-// A share link is the page URL with ?link=<token>; the token is kept per
-// project in localStorage and sent as X-Share-Link and in the relay join.
+// A share link is /p/<song-name>/<code> (./links.ts), or the older page URL
+// with ?link=<token>; the code or token is kept per project in localStorage
+// and sent as X-Share-Link and in the relay join.
 
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import type * as z from "zod/mini";
 import { PROTOCOL } from "./protocol";
-import { checked } from "./replies";
+import { codeIn } from "./links";
+import { checked, linkOpenReply } from "./replies";
 import { needReload } from "./update";
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL as string | undefined;
@@ -149,7 +151,7 @@ export type ProjectInfo = {
   id: string; name: string; owner: string; role: "owner" | "editor" | "commenter" | "viewer";
   me: string | null; people: Person[];
   invites?: { email: string; role: string }[];
-  link?: { mode: "off" | "view" | "comment" | "edit"; token: string | null };
+  link?: { mode: "off" | "view" | "comment" | "edit"; token: string | null; code?: string | null };
 };
 
 /** A project's page: /p/<id>, plus query values such as version or link. */
@@ -159,9 +161,36 @@ export function projectUrl(id: string, extra: Record<string, string> = {}): stri
   return `/p/${id}${q ? `?${q}` : ""}`;
 }
 
-/** The project id in a /p/<id> path, or in the older ?project= form. */
+/** The project a /p/<song-name>/<code> link opened (openLink). */
+let opened: { path: string; project: string } | null = null;
+
+/**
+ * Opens a /p/<song-name>/<code> link: asks the api which project it is and
+ * keeps the code as that project's link. "none" for any other address;
+ * "gone" when the link is off or was replaced; "error" when the api didn't answer.
+ */
+export async function openLink(): Promise<"none" | "ok" | "gone" | "error"> {
+  const path = location.pathname, code = codeIn(path, "p");
+  if (!code) return "none";
+  try {
+    const r = await api(`/v1/links/${code}`, { schema: linkOpenReply });
+    store("local")?.setItem(`link:${r.project}`, code);
+    opened = { path, project: r.project };
+    return "ok";
+  } catch (e) {
+    return e instanceof ApiError && e.status === 404 ? "gone" : "error";
+  }
+}
+
+/** The project id in a /p/<id> path, a /p/<song-name>/<code> link once opened, or the older ?project= form. */
 export function projectFromUrl(): string | null {
+  if (opened && opened.path === location.pathname) return opened.project;
   return /^\/p\/([0-9a-f-]{36})\/?$/.exec(location.pathname)?.[1] ?? new URLSearchParams(location.search).get("project");
+}
+
+/** This page was opened through a share link (a code, or ?link=). */
+export function cameByLink(): boolean {
+  return !!opened || params.has("link");
 }
 
 const LAST_PROJECT = "togeda.lastProject";

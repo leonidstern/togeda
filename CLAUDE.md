@@ -218,6 +218,11 @@ follow, add one line here in the same PR.
   Copy is uploaded only when the owner chooses it from the track menu (never
   prompted right after Add Video). Review links: reviewers only comment, no
   approvals.
+- Share links (Leo 2026-10-29, "ok" on recs 1, 3, 6): `/p/<song-name>/<code>`
+  and `/r/<song-name>-v<n>/<code>` (16-letter code, only the code counts; old
+  links keep working). Chat previews show a card the sharer's page draws
+  (arrangement or mix waveform, never a picture frame), served by the Pages
+  Functions in `edge/pages`.
 - Picture tools (Leo 2026-10-29, "go with recs" on the Pro Tools picture
   comparison): Add New Cut compares the cuts frame by frame and offers
   Conform (moves clips, automation, sections, comments per shot, one undo; no
