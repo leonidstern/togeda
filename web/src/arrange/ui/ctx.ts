@@ -71,6 +71,7 @@ export type LocalState = {
   fx: boolean;                               // Detail View shows the selected track (Track View), else the clip
   process: boolean;                          // Alt+R asked the Clip View to open its Process plug-in picker
   fxSel: string[];                           // devices selected in Track View: slot keys, or "rack:<id>"
+  insertEdit: { track: string; unit: string } | null; // an insert's Swap… from its menu
   macroMap: { rack: string; n: number } | null; // a rack in Map mode, and the macro a click maps to
   clock: "bars" | "time";
   liveVol: Map<string, number>;              // fader drags: heard live, saved on release (ENG-113)

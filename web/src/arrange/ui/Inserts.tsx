@@ -4,7 +4,7 @@
 // plays to. Track View stays where its knobs are; a click here opens it on
 // that plug-in. The same list is on Main's header.
 
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { Button, Dialog, DialogTrigger, Popover } from "react-aria-components";
 import { cx, popPanel } from "../../ui/kit";
 import { DRAG } from "../browser";
@@ -39,8 +39,12 @@ export function insertName(name: string, vendor: string): string {
  */
 export function Inserts({ t, sel, lines, tail = [] }: { t: Track; sel: string; lines: number; tail?: ReactNode[] }) {
   const app = useApp();
-  const { act, bridge, model, canEdit, st, fxPanel } = app;
+  const { act, bridge, model, canEdit, st, fxPanel, ui } = app;
   const [at, setAt] = useState<number | null>(null); // where a dragged insert would go
+  const lineEls = useRef(new Map<string, HTMLDivElement>());
+  // Swap… from an insert's menu, on one of these lines.
+  const editing = st.insertEdit?.track === t.id ? st.insertEdit : null;
+  const endEdit = () => { st.insertEdit = null; ui.bump(); };
   const edit = canEdit();
   const all = units(t);
   const ready = bridge.state === "ready";
@@ -98,7 +102,7 @@ export function Inserts({ t, sel, lines, tail = [] }: { t: Track; sel: string; l
         const name = rack ? rack.name : insertName(s.name, s.vendor);
         const picked = st.selectedTrack === sel && st.fxSel.includes(unit);
         return (
-          <div key={unit} data-insert={unit} role="group" aria-label={name} draggable={edit}
+          <div key={unit} ref={(el) => { if (el) lineEls.current.set(unit, el); else lineEls.current.delete(unit); }} data-insert={unit} role="group" aria-label={name} draggable={edit}
             onDragStart={(e) => { e.stopPropagation(); e.dataTransfer.setData(DRAG.fx, `${t.id}|${unit}`); e.dataTransfer.effectAllowed = "copyMove"; }}
             onClick={(e) => { if ((e.target as HTMLElement).closest("button")) return; act.selectTrack(sel); act.selectFx(unit); }}
             onDoubleClick={() => { if (!rack && ready && status === "ok") bridge.openEditor(t.id, s.key); }}
@@ -128,6 +132,23 @@ export function Inserts({ t, sel, lines, tail = [] }: { t: Track; sel: string; l
         </Button>
       )}
       {plus && <AddInsert t={t} label={all.length ? "+" : "+ Add Plug-in"} />}
+      {editing && (() => {
+        const s = t.fx.find((x) => x.key === editing.unit), el = lineEls.current.get(editing.unit);
+        if (!s || !el) return null;
+        const name = insertName(s.name, s.vendor);
+        return (
+          <Popover isOpen onOpenChange={(o) => { if (!o) endEdit(); }} triggerRef={{ current: el }} placement="bottom start" offset={4} containerPadding={8}
+            className={cx(popPanel, "w-[240px] h-[260px]")}>
+            <Dialog aria-label={`Swap ${name}`} className="h-full outline-none p-2 flex flex-col">
+              {/* As the card's swap button: the new plug-in takes this one's place, rack and on/off. */}
+              <PluginPicker label={`Swap ${name} for`} onClose={endEdit} onPick={(p) => {
+                endEdit();
+                model.swapFx(t.id, s.key, { key: newId(), plugin: p.id, name: p.name, vendor: p.vendor, format: p.format });
+              }} />
+            </Dialog>
+          </Popover>
+        );
+      })()}
       {tail.slice(0, keep)}
     </div>
   );

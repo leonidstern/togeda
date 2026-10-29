@@ -168,6 +168,7 @@ const freshState = (): LocalState => ({
   fx: false,
   process: false,
   fxSel: [],
+  insertEdit: null,
   macroMap: null,
   clock: "bars",
   liveVol: new Map<string, number>(),
@@ -2910,8 +2911,10 @@ function newTrack() {
   st.selectedTrack = model.addTrack(`Audio ${model.tracks().length + 1}`);
   // Its name opens for typing, as the name field in Pro Tools' New Tracks; Enter keeps "Audio N".
   st.renaming = st.selectedTrack;
-  reveal(st.selectedTrack, null); // not behind a pinned Main
+  const id = st.selectedTrack;
+  reveal(id, null); // not behind a pinned Main
   ui.bump();
+  requestAnimationFrame(() => reveal(id, null)); // again once heights that follow the headers have settled
 }
 /** Pro Tools' Duplicate Track (Track menu, Option+Shift+D): a copy under it, selected (Model.duplicateTrack). */
 function duplicateTrack(id = st.selectedTrack) {
@@ -3649,6 +3652,11 @@ function insertMenu(sel: string, track: string, unit: string): MenuEntry[] {
     ...(s ? [{ id: "insert-window", label: "Plug-in Window", disabled: !ok, run: () => bridge.openEditor(t.id, s.key) }] : []),
     { id: "insert-bypass", label: off ? "Turn On" : "Turn Off", disabled: ro,
       run: () => rack ? model.setRack(t.id, rack.id, { bypass: !off }) : model.setFxBypass(t.id, s!.key, !off) },
+    // Swap happens on the insert's line in the header (Inserts.tsx).
+    ...(s ? [{ id: "insert-swap", label: "Swap…", disabled: ro, run: () => {
+      if (bridge.state !== "ready") toast("Swapping needs Togeda Bridge: it lists your plug-ins. Connect to it at the top of Track View.");
+      else { st.insertEdit = { track: t.id, unit }; ui.bump(); }
+    } }] : []),
     { id: "insert-show", label: "Show in Track View", run: () => { st.selectedTrack = sel; st.fx = true; st.fxSel = [unit]; invalidate(); } },
     "-",
     { id: "insert-delete", label: `Delete ${rack ? rack.name : s!.name}`, keys: keyLabel("Delete"), danger: true, disabled: ro,
