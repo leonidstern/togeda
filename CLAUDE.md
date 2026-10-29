@@ -179,6 +179,8 @@ follow, add one line here in the same PR.
 - Quantize Audio (gap plan 5, Beat Detective): Slices (same cuts on every
   selected track, Fill Gaps with crossfades) or Warp Markers; lead track or
   all, strength, swing, sensitivity; timeline preview; one undo. No key.
+  Its crossfades end at each cut (Leo 2026-10-29): the piece before never
+  plays on into the next hit, which made flams.
 - Mix groups (Pro Tools wording) link volume (relative), mute, solo and
   selection, not pan or Out; VCAs are fader-only tracks (`vca: true`,
   members' `vcaOf`) applied in the engine. Both are made from the track menu,
