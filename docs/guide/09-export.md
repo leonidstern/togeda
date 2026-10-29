@@ -164,7 +164,7 @@ picks who it's for:
   target. If it's louder, **Turn Down and Export Again** lowers it by exactly
   that much. Togeda never turns it up or limits it.
 
-![After Export Video](images/export-video-done.png)
+![A mix 11.6 dB over the −24 LUFS target, turned down and exported again](videos/loudness.mp4)
 
 ### To Share
 

@@ -193,7 +193,7 @@ change ships with its pictures).
 
 `node scripts/guide-videos.mjs http://localhost:4173/ [clip ...]` records the
 guide's videos into docs/guide/videos: silent 2x loops (H.264 .mp4 with a .jpg
-poster), all eight or the named ones. It needs ffmpeg; `review` also needs the
+poster), all of them or the named ones. It needs ffmpeg; `review` also needs the
 media edge and media-jobs above, with the api started with
 `MEDIA_TOKEN_SECRET=dev`. A user guide change ships with its videos too.
 

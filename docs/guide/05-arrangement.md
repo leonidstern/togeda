@@ -503,7 +503,7 @@ is tagged **Used** on its lane. Copy to Main with nothing selected uses the
 whole take, and double-clicking a take lane selects the take under the
 pointer. Use the play button on a lane to hear just that take.
 
-![Vocals takes: two bars of Take 2 copied in at the Chorus, a range selected on Take 3](images/takes.png)
+![Two bars of Take 3 copied to the Vocals with Shift+Option+↑](videos/comping.mp4)
 
 ## Moving around
 

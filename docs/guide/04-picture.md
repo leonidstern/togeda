@@ -120,6 +120,8 @@ marks and shared copy, so you can go back to it to compare. The list names
 each cut from its file name (**v13** from Ep3_v13.mp4), or **Cut 1**, **Cut
 2** when the name has no version.
 
+![Reel 1 v4 from the editor: Add New Cut…, and v3 stays in the list](videos/cut.mp4)
+
 Your audio stays where it is when you switch cuts. Togeda remembers which
 file you linked for each cut, so in Chrome and Edge switching back needs no
 linking.
@@ -232,6 +234,8 @@ Time stamps count from it:
   ([Export](09-export.md)), Commit Track, Render with Plug-in, Consolidate
   and **Save to Computer…**. In Pro Tools, **Spot to Original Time Stamp**
   (or dragging them in with **Spot** mode) puts them in the same place.
+
+![The boom and lav WAVs from the shoot land at their time stamps under the picture](videos/stamps.mp4)
 
 ## The picture window
 

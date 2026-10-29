@@ -11,6 +11,12 @@
 //   spot      Spot Clip… sheet, Option+P (Working to picture › Spot)
 //   aaf       AAF import report, the imported tracks (Working to picture › AAF)
 //   deliver   Export dialog, Video for the editor (Export)
+//   stamps    time-stamped WAVs landing at their timecode, the toast (Working to picture › Start timecode)
+//   cut       the picture's cut list, Add New Cut… (Working to picture › Cuts of the picture)
+//   loudness  Export Video with a loudness target, Turn Down and Export Again (Export › Video)
+//   comping   take lanes, Copy to Main (Shift+Option+Up), Used tags (Arrangement View › Takes)
+//
+// Keys pressed show as a small keycap next to the pointer.
 //
 // Usage: node web/scripts/guide-videos.mjs http://localhost:4173/ [clip ...]
 // Needs the api on :8081 and the relay on :8080; review also needs the media
@@ -24,6 +30,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
+import { transformWithEsbuild } from "vite";
 import { buildAaf } from "./aaf-fixtures.mjs";
 
 const APP = process.argv[2] ?? "http://localhost:4173/";
@@ -74,6 +81,22 @@ const pointer = (page, touch = false) => page.evaluate((touch) => {
     setTimeout(() => r.remove(), 400);
   }, true);
 }, touch);
+
+/** Presses a key and shows it as a keycap by the pointer for a moment (`label` in Mac notation). */
+async function key(page, keys, label) {
+  await page.evaluate(([label, at]) => {
+    const k = document.createElement("div");
+    k.textContent = label;
+    Object.assign(k.style, { position: "fixed", left: `${at.x + 18}px`, top: `${at.y + 20}px`, zIndex: 2147483647, pointerEvents: "none",
+      font: "500 13px/1 Inter, system-ui, sans-serif", color: "#e5e5e7", background: "#2c2c2e", border: "1px solid #48484a", borderRadius: "2px",
+      padding: "5px 7px", boxShadow: "0 1px 3px rgba(0,0,0,.5)", transition: "opacity .25s" });
+    document.documentElement.appendChild(k);
+    setTimeout(() => { k.style.opacity = "0"; }, 1100);
+    setTimeout(() => k.remove(), 1400);
+  }, [label, cur.get(page) ?? { x: 700, y: 400 }]);
+  await sleep(250);
+  await page.keyboard.press(keys);
+}
 
 /** Chromium's screencast: a PNG on every repaint with its time (the wall clock, in seconds). Returns stop() -> the frames. */
 async function record(page) {
@@ -130,7 +153,7 @@ function encode(name, inputs, { poster = 2, fade = 0.4, width = 1760, crf = 26 }
   const mp4 = join(OUT, `${name}.mp4`);
   execFileSync("ffmpeg", [...args, "-filter_complex", graph, "-map", "[out]", "-r", "30", "-c:v", "libx264", "-preset", "slow", "-crf", String(crf), "-tune", "animation",
     "-profile:v", "high", "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-an", mp4]);
-  execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-ss", String(Math.min(poster, dur - 1)), "-i", mp4, "-frames:v", "1", "-q:v", "4", join(OUT, `${name}.jpg`)]);
+  execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-ss", String(Math.min(poster, dur - 1)), "-i", mp4, "-frames:v", "1", "-q:v", "6", join(OUT, `${name}.jpg`)]);
   const kb = Math.round(readFileSync(mp4).length / 1024);
   console.log(`${name}: ${(dur - fade).toFixed(1)} s, ${kb} KB`);
 }
@@ -220,6 +243,31 @@ const music = once(async () => {
 const PICTURE = join(tmp, "Reel1_v3.mp4");
 const picture = once(() => execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-i", fileURLToPath(new URL("./fixtures/picture-v13.mp4", import.meta.url)),
   "-vf", "scale=1920:1080:flags=neighbor", "-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "copy", "-timecode", "01:00:00:00", PICTURE]));
+
+// The editor's next cut: the same shots, the middle one shorter (cuts at 2 s and 4 s).
+const CUT = join(tmp, "Reel1_v4.mp4");
+const cut = once(() => execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-i", fileURLToPath(new URL("./fixtures/picture-v13.mp4", import.meta.url)),
+  "-filter_complex", "[0:v]trim=0:2,setpts=PTS-STARTPTS[a];[0:v]trim=3:7,setpts=PTS-STARTPTS[b];[a][b]concat=n=2:v=1,scale=1920:1080:flags=neighbor[v]",
+  "-map", "[v]", "-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p", "-timecode", "01:00:00:00", CUT]));
+
+/** A field recorder's WAV: a 48 kHz mono burst `sec` long, stamped at `at` seconds since midnight (as bwf-e2e.mjs). */
+async function stamped(name, sec, at) {
+  // Stamped with our own writer, as bwf-e2e.mjs does.
+  const mod = new URL("./.guide-videos-bwf.mjs", import.meta.url);
+  writeFileSync(mod, (await transformWithEsbuild(readFileSync(new URL("../src/arrange/bwf.ts", import.meta.url), "utf8"), "bwf.ts", { loader: "ts", format: "esm" })).code);
+  const { bextChunk, withChunk } = await import(mod.href);
+  rmSync(mod);
+  const n = Math.round(sec * 48000), b = Buffer.alloc(44 + n * 2);
+  b.write("RIFF", 0); b.writeUInt32LE(36 + n * 2, 4); b.write("WAVEfmt ", 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22);
+  b.writeUInt32LE(48000, 24); b.writeUInt32LE(96000, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write("data", 36); b.writeUInt32LE(n * 2, 40);
+  let seed = at;
+  for (let i = 0; i < n; i++) {
+    seed = (seed * 16807) % 2147483647;
+    const t = i / 48000, env = Math.max(0, Math.sin(t * 2 * Math.PI * 1.7)) ** 2;
+    b.writeInt16LE(Math.round(((seed / 2147483647) * 2 - 1) * env * 12000), 44 + i * 2);
+  }
+  return { name, mimeType: "audio/wav", buffer: Buffer.from(Buffer.concat([withChunk(new Uint8Array(b.subarray(0, 44)), bextChunk({ at, rate: 48000, description: name, channels: 1, bits: 16 })), b.subarray(44)])) };
+}
 
 /** The editor's AAF: dialog, music and effects from 01:00:01:00, a second into the picture (as aaf-e2e.mjs). */
 function editorAaf() {
@@ -330,7 +378,8 @@ const clips = {
     await park(B, { x: s.x + 160, y: s.mid + 200 });
     const stop = await record(B);
     await sleep(500);
-    await B.keyboard.press("c");
+    await key(B, "c", "C");
+    await sleep(300);
     await glide(B, { x: s.x, y: s.mid });
     await B.mouse.down();
     await glide(B, { x: e.x, y: s.mid }, 700);
@@ -366,7 +415,7 @@ const clips = {
     await park(A, { x: 900, y: 600 });
     const stop = await record(A);
     await sleep(600);
-    await A.keyboard.press("Alt+h");
+    await key(A, "Alt+h", "⌥H");
     await A.waitForSelector("#panel .version.named [data-restore]");
     await sleep(500);
     await tap(A, "#panel .version.named [data-restore]", 900);
@@ -407,13 +456,14 @@ const clips = {
     await pointer(A);
     await A.keyboard.press("Alt+v").catch(() => {});
     const door = await clipAt(A, "FX", 0.5, 0);
+    const was = await A.evaluate((id) => __arrange.model.clips().find((c) => c.id === id).span, door.id);
     await park(A, { x: door.x + 120, y: door.mid + 160 });
     const stop = await record(A);
     await sleep(500);
     await glide(A, { x: door.x, y: door.mid }, 800);
     await A.mouse.down(); await sleep(60); await A.mouse.up();
     await sleep(400);
-    await A.keyboard.press("Alt+p");
+    await key(A, "Alt+p", "⌥P");
     await A.waitForSelector("#spot-start");
     await sleep(400);
     await tap(A, "#spot-start", 600);
@@ -427,7 +477,7 @@ const clips = {
     const frames = await stop();
     const head = await box(A, "#headers");
     encode("spot", [{ frames, crop: fit({ x: head.x, y: 40, w: 1440 - head.x, h: (await tracksEnd(A)) + 2 - 40 }) }], { poster: 2.6 });
-    await A.keyboard.press("Meta+z");
+    await A.evaluate(([id, span]) => __arrange.model.setSpan(id, span), [door.id, was]);
     await A.keyboard.press("Alt+v").catch(() => {});
   },
 
@@ -457,7 +507,7 @@ const clips = {
     await park(A, { x: 760, y: 700 });
     const stop = await record(A);
     await sleep(600);
-    await A.keyboard.press("Meta+Alt+b"); // Export… (Cmd+Option+B)
+    await key(A, "Meta+Alt+b", "⌘⌥B"); // Export…
     await A.waitForSelector("#export-dialog");
     await sleep(500);
     await tap(A, '#export-dialog [data-group="kind"] [data-v="video"]', 700);
@@ -471,8 +521,122 @@ const clips = {
     await sleep(1800);
     const frames = await stop();
     const d = await box(A, "#export-dialog");
-    encode("deliver", [{ frames, crop: fit({ x: d.x - 24, y: d.y - 24, w: d.w + 48, h: d.h + 48 }) }], { poster: 4.6 });
+    encode("deliver", [{ frames, crop: fit({ x: d.x - 24, y: d.y - 24, w: d.w + 48, h: d.h + 48 }) }], { poster: 4.6, crf: 30 });
     await A.click('#export-dialog [data-act="close"]');
+  },
+
+  // Production sound: two WAVs stamped by the recorder land at their timecode under the picture.
+  async stamps() {
+    const { A } = await filmOnce();
+    await pointer(A);
+    await A.keyboard.press("Alt+v").catch(() => {});
+    await park(A, { x: 900, y: 650 });
+    // 01:00:00:00 at 23.976 fps is 3603.6 s after midnight (its timecode runs 0.1% slow): these land at 01:00:01:12 and 01:00:03:00.
+    const files = [await stamped("SC12_T3_Boom.wav", 2.5, 3605.1), await stamped("SC12_T3_Lav.wav", 2.5, 3606.6)];
+    const stop = await record(A);
+    await sleep(900);
+    await A.setInputFiles("#file", files);
+    await A.waitForFunction(() => __arrange.model.clips().filter((c) => /SC12_T3_/.test(c.name)).length === 2, null, { timeout: 30000 });
+    await A.waitForFunction(() => __arrange.scene().clips.filter((c) => /SC12_T3_/.test(c.name) && !c.pending && c.wave).length === 2, null, { timeout: 30000 }).catch(() => {});
+    await sleep(2600);
+    const frames = await stop();
+    const head = await box(A, "#headers");
+    encode("stamps", [{ frames, crop: fit({ x: head.x, y: 40, w: 1440 - head.x, h: Math.min(820, (await tracksEnd(A)) + 2) - 40 }) }], { poster: 2.4 });
+    await A.evaluate(() => { const m = __arrange.model; for (const t of m.tracks().filter((x) => /SC12_T3_/.test(x.name))) m.deleteTrack(t.id); });
+    await A.keyboard.press("Alt+v").catch(() => {});
+  },
+
+  // A new cut from the editor: Add New Cut…, v4 plays with its own cut marks, v3 stays in the list.
+  async cut() {
+    cut();
+    const { A } = await filmOnce();
+    await pointer(A);
+    await park(A, { x: 700, y: 650 });
+    const stop = await record(A);
+    await sleep(600);
+    await tap(A, "#picture-version", 800);
+    await A.locator("[role=menu]").first().waitFor();
+    await sleep(500);
+    const item = A.locator('[role=menuitem]:has-text("Add New Cut")');
+    const at = await item.boundingBox();
+    await glide(A, { x: at.x + 40, y: at.y + at.height / 2 }, 500);
+    await sleep(150);
+    const [fc] = await Promise.all([A.waitForEvent("filechooser"), item.click()]);
+    await fc.setFiles(CUT);
+    await A.waitForFunction(() => /v4/.test(__arrange.model.video()?.name ?? "") && __arrange.pic.state === "linked", null, { timeout: 20000 });
+    await A.waitForFunction(() => __arrange.model.videoCuts().length > 0, null, { timeout: 30000 }).catch(() => {});
+    await sleep(1000);
+    await tap(A, "#picture-version", 700);
+    await sleep(1600);
+    await A.keyboard.press("Escape");
+    await glide(A, { x: 700, y: 650 }, 600);
+    await sleep(400);
+    const frames = await stop();
+    const head = await box(A, "#headers");
+    encode("cut", [{ frames, crop: fit({ x: head.x, y: 40, w: 1440 - head.x, h: (await tracksEnd(A)) + 2 - 40 }) }], { poster: 4.5 });
+  },
+
+  // Export Video on the −24 LUFS target: the mix is louder, Turn Down and Export Again lands on it.
+  async loudness() {
+    const { A } = await filmOnce();
+    await pointer(A);
+    await A.evaluate(() => __arrange.command("export"));
+    await A.waitForSelector("#export-dialog");
+    await A.click('#export-dialog [data-group="kind"] [data-v="video"]');
+    await A.waitForFunction(() => !document.querySelector('#export-dialog [data-act="go"]')?.disabled, null, { timeout: 15000 });
+    const d0 = await box(A, "#export-dialog");
+    await park(A, { x: d0.x + d0.w - 160, y: d0.y + d0.h - 120 });
+    const stop = await record(A);
+    await sleep(600);
+    await tap(A, '#export-dialog [data-group="target"] [data-v="-24"]', 800);
+    await sleep(400);
+    await tap(A, '#export-dialog [data-act="go"]', 700);
+    await A.waitForSelector('#export-dialog [data-act="target"]', { timeout: 60000 });
+    await sleep(1400);
+    await tap(A, '#export-dialog [data-act="target"]', 700);
+    await A.waitForFunction(() => /Saved/.test(document.querySelector("#export-dialog")?.textContent ?? "") && !document.querySelector('#export-dialog [data-act="target"]'), null, { timeout: 60000 });
+    await sleep(2000);
+    const frames = await stop();
+    const d = await box(A, "#export-dialog");
+    encode("loudness", [{ frames, crop: fit({ x: d.x - 24, y: d.y - 24, w: d.w + 48, h: d.h + 48 }) }], { poster: 5, crf: 30 });
+    await A.click('#export-dialog [data-act="close"]');
+  },
+
+  // Comping as in Pro Tools: the Vocals' takes shown, two bars of Take 3 selected, Shift+Option+Up.
+  async comping() {
+    const { A } = await music();
+    await pointer(A);
+    const vocals = await A.evaluate(() => __arrange.model.tracks().find((t) => t.name === "Vocals").id);
+    await A.evaluate((id) => { __arrange.act.fold(id); }, vocals);
+    await sleep(500);
+    const lane = await A.evaluate((id) => {
+      const { model: m, st } = __arrange, t = m.track(id), bar = m.ticksPerBar();
+      const chorus = m.sections().find((s) => s.name === "Chorus");
+      const r = __arrange.rows().filter((x) => x.kind === "lane" && x.trackId === id)[2];
+      const cv = document.querySelector("#canvas").getBoundingClientRect();
+      const x = (tick) => cv.left + (tick - st.scrollTick) * st.pxPerTick;
+      return { y: cv.top + __arrange.rulerH + r.y - st.scrollY + r.h / 2, s: x(chorus.start + 2 * bar), e: x(chorus.start + 4 * bar) };
+    }, vocals);
+    await park(A, { x: lane.s - 60, y: lane.y + 140 });
+    const stop = await record(A);
+    await sleep(600);
+    await glide(A, { x: lane.s, y: lane.y }, 800);
+    await A.mouse.down();
+    await glide(A, { x: lane.e, y: lane.y }, 800);
+    await A.mouse.up();
+    await sleep(500);
+    await key(A, "Shift+Alt+ArrowUp", "⇧⌥↑");
+    await sleep(1800);
+    await glide(A, { x: lane.s - 60, y: lane.y + 140 }, 700);
+    await sleep(400);
+    const frames = await stop();
+    const head = await box(A, "#headers"), rows = await A.evaluate((id) => {
+      const rs = __arrange.rows().filter((x) => x.trackId === id), cv = document.querySelector("#canvas").getBoundingClientRect();
+      return { top: cv.top + __arrange.rulerH + rs[0].y - __arrange.st.scrollY, bottom: cv.top + __arrange.rulerH + rs.at(-1).y + rs.at(-1).h - __arrange.st.scrollY };
+    }, vocals);
+    encode("comping", [{ frames, crop: fit({ x: head.x, y: 40, w: 1440 - head.x, h: Math.round(rows.bottom) + 8 - 40 }) }], { poster: 3.4 });
+    await A.keyboard.press("Meta+z");
+    await A.evaluate((id) => { __arrange.st.laneSel = null; __arrange.act.fold(id); }, vocals);
   },
 
   // Anna sends Reel 1 for review; Tom's phone plays it and comments; it lands in Anna's Reviewers tab.
