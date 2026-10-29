@@ -60,6 +60,9 @@ follow, add one line here in the same PR.
   the 36 workflow scenarios (`web/scripts/scenarios/`, perf-test personas)
   run with `web/scripts/local-tests.sh`, optionally nightly. A new e2e test
   goes into that script, not ci.yml.
+- Performance numbers live in local-tests' `perf.json` (nightly and `--perf`,
+  `web/test-results/<date>/`, compared night to night in `perf.txt`); a perf
+  PR quotes its before and after from it (Leo 2026-10-29).
 - **Show, don't describe.** Leo often reads on his phone: give results as
   screenshots or a short page, not long text. Lead with the result.
 - He picks among options quickly ("1-3", "b", "all recs"). Read his short

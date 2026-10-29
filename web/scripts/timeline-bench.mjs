@@ -1,12 +1,15 @@
 // Timeline redraw at 30 tracks (stress X5): scroll and zoom with the wheel
 // over 30 tracks of clips, and report the time spent drawing per frame.
 // Local only: RELAY_BIN=... DATABASE_URL=... node scripts/timeline-bench.mjs <app url>
+// PERF_JSON=<file> adds each case's draw median and p95 to that file
+// (local-tests.sh --perf).
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright";
+import { metric, record } from "./perf-lib.mjs";
 
 const APP = process.argv[2];
 if (!APP || !process.env.RELAY_BIN) throw new Error("usage: RELAY_BIN=... timeline-bench.mjs <app url>");
@@ -62,7 +65,12 @@ await page.evaluate(() => {
 });
 // In-page: one wheel event per animation frame, as a trackpad sends them;
 // the gap between frames is what the eye sees.
-const go = async (label, ev, play) => console.log(await page.evaluate(([label, src, play]) => window.__bench(label, eval(src), play), [label, ev.toString(), play]));
+const stats = {};
+const go = async (label, ev, play) => {
+  const r = await page.evaluate(([label, src, play]) => window.__bench(label, eval(src), play), [label, ev.toString(), play]);
+  console.log(r.line);
+  stats[label] = r.stats;
+};
 await page.evaluate(() => {
   window.__bench = async (label, ev, play) => {
     const el = document.querySelector("#canvas"), r = el.getBoundingClientRect();
@@ -80,7 +88,8 @@ await page.evaluate(() => {
     if (play) __arrange.stop();
     const q = (a, f) => { const d = a.slice().sort((x, y) => x - y); return d[Math.min(d.length - 1, Math.floor(d.length * f))] ?? 0; };
     const d = window.__draws;
-    return `${label}: frame median ${q(gaps, 0.5).toFixed(1)} ms, p90 ${q(gaps, 0.9).toFixed(1)} ms; draw median ${q(d, 0.5).toFixed(1)} ms, p90 ${q(d, 0.9).toFixed(1)} ms, ${d.length} draws`;
+    return { line: `${label}: frame median ${q(gaps, 0.5).toFixed(1)} ms, p90 ${q(gaps, 0.9).toFixed(1)} ms; draw median ${q(d, 0.5).toFixed(1)} ms, p90 ${q(d, 0.9).toFixed(1)} ms, ${d.length} draws`,
+      stats: { draws: d.length, drawMed: q(d, 0.5), drawP95: q(d, 0.95), frameMed: q(gaps, 0.5), frameP90: q(gaps, 0.9) } };
   };
 });
 await go("scroll sideways", (i) => ({ dx: 20 }));
@@ -88,5 +97,11 @@ await go("scroll down/up", (i) => ({ dy: i < 60 ? 15 : -15 }));
 await go("zoom", (i) => ({ dy: i < 60 ? -8 : 8, zoom: true }));
 await go("playing, still", () => ({}), true);
 await go("playing, scroll down/up", (i) => ({ dy: i < 60 ? 15 : -15 }), true);
+const metrics = {};
+for (const [label, s] of Object.entries(stats)) {
+  metrics[`timeline ${label}: draw median`] = metric(s.drawMed, "ms", "lower", 0.5);
+  metrics[`timeline ${label}: draw p95`] = metric(s.drawP95, "ms", "lower", 1);
+}
+record("timeline-bench", metrics, { tracks: TRACKS, cases: stats });
 await browser.close();
 process.exit(0);
