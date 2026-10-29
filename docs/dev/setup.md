@@ -130,6 +130,25 @@ RELAY_BIN=services/target/debug/relay node web/scripts/picture-e2e.mjs http://lo
 #   ffmpeg -i /tmp/picture-1080.mp4 -i web/scripts/fixtures/picture-v13.mp4 -map 0:v -map 1:a -c copy -timecode 01:00:00:00 /tmp/picture-1080-v13.mp4
 #   PICTURE_VIDEO=/tmp/picture-1080.mp4 PICTURE_VIDEO_2=/tmp/picture-1080-v13.mp4 ... picture-e2e.mjs http://localhost:4173/ docs/guide/images
 
+# The picture tools (Set Picture Timecode, cut mark keys, Sections from Cut
+# Marks, window sizes and overlay, dropped frames, head and tail pops with the
+# 2-pop check, Conform to a new cut) on a recut test reel (relay on :8117).
+# Optional screenshot folder (picture-overlay.png, picture-conform.png).
+RELAY_BIN=services/target/debug/relay node web/scripts/picture-tools-e2e.mjs http://localhost:4173/
+# fixtures/conform-v1.mp4 and conform-v2.mp4: 160×90 VP9 from 00:59:57:00, a leader with a flash on frame 24,
+# then shots A to E; v2 trims A, adds X, moves E up, takes B out and is regraded a little:
+#   R=24000/1001; S=160x90
+#   gen(){ ffmpeg -v error -y -f lavfi -i "$1" -frames:v $2 -r $R -pix_fmt yuv420p -c:v ffv1 $3.mkv; }
+#   gen "color=black:s=$S:r=$R" 24 lead1; gen "color=white:s=$S:r=$R" 1 flash; gen "color=black:s=$S:r=$R" 47 lead2
+#   gen "testsrc2=s=$S:r=$R" 48 A; gen "mandelbrot=s=$S:r=$R" 72 B; gen "cellauto=s=$S:r=$R:seed=7:rule=110" 48 C
+#   gen "life=s=$S:r=$R:seed=3:mold=10" 48 D; gen "gradients=s=$S:r=$R:speed=0.05:seed=5" 72 E; gen "zoneplate=s=$S:r=$R:kt2=1:kx2=3:ky2=3" 36 X
+#   ffmpeg -v error -y -i A.mkv -vf "trim=start_frame=12,setpts=PTS-STARTPTS" -c:v ffv1 A2.mkv
+#   cat_(){ out=$1; shift; n=$#; inputs=""; f=""; i=0; for x in "$@"; do inputs="$inputs -i $x.mkv"; f="$f[$i:v]"; i=$((i+1)); done
+#     ffmpeg -v error -y $inputs -filter_complex "${f}concat=n=$n:v=1:a=0,format=yuv420p$EXTRA[v]" -map "[v]" -r $R \
+#       -c:v libvpx-vp9 -crf 48 -b:v 0 -row-mt 1 -g 48 -timecode 00:59:57:00 $out; }
+#   EXTRA="" cat_ conform-v1.mp4 lead1 flash lead2 A B C D E
+#   EXTRA=",eq=brightness=0.03:contrast=1.05" cat_ conform-v2.mp4 lead1 flash lead2 A2 X E C D
+
 # Share Copy: the copy made in the browser, uploaded, checked by media-jobs,
 # and played by a second person on the same frames (its own relay :8101,
 # media-jobs :8102 and the media edge on :8787). Optional screenshot folder.

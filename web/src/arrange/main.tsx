@@ -265,8 +265,10 @@ const newPicEdit = () => createPictureEdit({
     if (!spot) { select(undo.step("Move Clip", place)); return; }
     undo.step("Spot Clip", () => { const ids = place(); model.setSpotted(ids); select(ids); });
   },
-  undoGroup: (fn) => undo.step(null, fn),
+  undoGroup: (fn, name) => undo.step(name ?? null, fn),
+  range: () => st.range,
   importGuide: (f, tick) => importGuide(f, tick),
+  importPops: (f, ticks, name, markers) => importPops(f, ticks, name, markers),
 });
 let picEdit = newPicEdit();
 let picSeen: string | null = null;
@@ -993,7 +995,10 @@ function fmtPos(t: number): string {
     const s = model.tempoMap().frameAt(t) / model.rate();
     return `${Math.floor(s / 60)}:${(s % 60).toFixed(2).padStart(5, "0")}`;
   }
-  // Bars and beats through the tempo map's signatures.
+  return barPos(t);
+}
+/** Bars and beats through the tempo map's signatures: "5.1.1". */
+function barPos(t: number): string {
   const p = model.tempoMap().pos(t), beatT = (PPQ * 4) / p.d;
   return `${p.bar + 1}.${p.beat + 1}.${Math.floor(p.ticks / (beatT / 4)) + 1}`;
 }
@@ -1437,6 +1442,9 @@ function syncPicture(playing: boolean, ph: number) {
   for (const el of document.querySelectorAll<HTMLElement>("[data-picture-tc]")) el.textContent = tc;
   const pop = pic.popupTc();
   if (pop) pop.textContent = tc;
+  // The overlay's song position, under the timecode when chosen (Timecode Overlay in the picture's menu).
+  const bars = pic.overlay.on && pic.overlay.bars ? barPos(playing ? model.framesToTicks(Math.max(0, t) * model.rate()) : ph) : "";
+  for (const el of [...document.querySelectorAll<HTMLElement>("[data-picture-bars]"), ...(pic.popupBars() ? [pic.popupBars()!] : [])]) if (el.textContent !== bars) el.textContent = bars;
   // Before or after the picture: the windows are black (./video.ts), with this line in the middle.
   const outside = pic.outsideText(), popOut = pic.popupOutside();
   for (const el of [...document.querySelectorAll<HTMLElement>("[data-picture-outside]"), ...(popOut ? [popOut] : [])]) if (el.textContent !== outside) el.textContent = outside;
@@ -4380,6 +4388,9 @@ commands.push(
   { id: "clip-next", label: "Select Next Clip", group: "Edit", keys: isMac ? ["Ctl+Mod+'"] : [], run: () => selectClipBy(1), viewer: true },
   { id: "nudge-frame-left", label: "Move Left One Frame", group: "Edit", keys: ["Shift+,"], run: () => picEdit.nudgeFrame(-1), enabled: () => !!model.video(), viewer: true },
   { id: "nudge-frame-right", label: "Move Right One Frame", group: "Edit", keys: ["Shift+."], run: () => picEdit.nudgeFrame(1), enabled: () => !!model.video(), viewer: true },
+  // Pro Tools' Tab to the next cut on a video track; Option+Shift so section and frame keys stay.
+  { id: "cut-prev", label: "Go to Previous Cut Mark", group: "Transport", keys: ["Alt+Shift+,"], run: () => picEdit.goToCut(-1), enabled: () => !!model.video(), viewer: true },
+  { id: "cut-next", label: "Go to Next Cut Mark", group: "Transport", keys: ["Alt+Shift+."], run: () => picEdit.goToCut(1), enabled: () => !!model.video(), viewer: true },
   { id: "spot", label: "Spot Clip…", group: "Edit", keys: ["Alt+P"], run: () => void spot(), enabled: hasClips },
   { id: "rename-clip", label: "Rename Clip…", group: "Edit", keys: ["Alt+Shift+N"], run: () => { const id = clipIds()[0]; if (id) renameClip(id); }, enabled: hasClips },
   { id: "spot-stamp", label: "Spot to Original Time Stamp", group: "Edit", keys: [], run: () => spotToStamp(), enabled: () => selectedClips().some((c) => stampOf(c) !== null) },
@@ -4743,7 +4754,7 @@ addEventListener("blur", () => { space = null; setCursor(); });
 
 // A reviewer's keys: play, move, zoom and the picture; nothing that opens the project's tools.
 const REVIEW_KEYS = new Set(["start", "back", "forward", "loop", "select-all", "deselect", "nudge-frame-left", "nudge-frame-right", "taller", "shorter",
-  "zoom-in", "zoom-out", "zoom-sel", "zoom-back", "fit", "picture-window", "go-tc", "clock", "info-help", "shortcuts", "play-sel", "section-prev", "section-next", "follow", "wave-up", "wave-down"]);
+  "zoom-in", "zoom-out", "zoom-sel", "zoom-back", "fit", "picture-window", "go-tc", "clock", "info-help", "shortcuts", "play-sel", "section-prev", "section-next", "cut-prev", "cut-next", "follow", "wave-up", "wave-down"]);
 // What only means something on the timeline; the Session View has its own keys (sessionKey).
 const ARRANGE_ONLY = new Set(["center-playhead", "cut", "copy", "paste", "duplicate", "split", "heal", "crossfade", "fade-in", "fade-out", "remove-crossfade", "gain-up", "gain-down", "delete-time", "insert-time", "delete", "select-all", "deselect",
   "nudge-left", "nudge-right", "clip-prev", "clip-next", "nudge-frame-left", "nudge-frame-right", "spot", "hit-next", "hit-prev", "hit-extend", "hit-extend-back", "track-up", "track-down", "taller", "shorter", "fold",
@@ -5296,6 +5307,25 @@ async function importGuide(f: File, tick: number): Promise<string | null> {
   reveal(t, tick);
   return t;
 }
+/** Head and tail pops (pictureEdit addPops): a track under the guide (else first), one spotted clip per pop, FFOA/LFOA sections. One undo. */
+async function importPops(f: File, ticks: number[], name: string, markers: { tick: number; name: string }[]): Promise<string | null> {
+  if (!canEdit()) return null;
+  const [info] = await media.importFiles([f], importProgress(""));
+  if (!info || !canEdit()) return null;
+  let t = "", ids: string[] = [];
+  undo.step("Add Head and Tail Pops", () => {
+    t = model.addTrack(name);
+    const order = model.tracks().filter((x) => x.id !== t), g = order.findIndex((x) => x.id === model.videoGuide());
+    model.moveTrack(t, order[g + 1]?.id ?? null);
+    ids = ticks.map((tick) => model.addClip({ track: t, tick, blob: info.hash, frames: info.frames, name: tick === ticks[0] ? "2-Pop" : "Tail Pop" }));
+    model.setSpotted(ids);
+    for (const m of markers) model.addMarker(m.tick, m.name);
+  });
+  select(ids);
+  st.selectedTrack = t;
+  reveal(t, ticks[0] ?? 0);
+  return t;
+}
 // ---------- Warp (./warp.ts, ./tempo.ts) ----------
 
 /** A clip's audio tempo: its name, the file's ACID chunk, else a loop's length. */
@@ -5538,7 +5568,7 @@ function exportPicture(): ExportPicture | undefined {
   const original = pic.state === "linked" && pic.source === "original" ? pic.file : null;
   return {
     name: v.name, at: model.videoAt(), dur: v.dur, tc: framesToTc(v.tc, r), endTc: framesToTc(v.tc + Math.round(v.dur * r.fps), r),
-    rate: rateLabel(r), size: `${v.w}×${v.h}`, file: original, r, tcFrames: v.tc,
+    rate: rateLabel(r), size: `${v.w}×${v.h}`, file: original, r, tcFrames: v.tc, burn: { top: pic.overlay.top, size: pic.overlay.size },
     shareFile: pic.state === "linked" ? pic.file : null, shareFrom: pic.state === "linked" ? pic.source : null,
     instead: pic.state === "linked" && pic.source === "copy" && copy ? `the shared ${copy.h}p copy` : "nothing",
   };

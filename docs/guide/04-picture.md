@@ -95,6 +95,12 @@ starts, and the guide audio. On the right, where a track has its number and
   can't keep up it turns red and shows the frames, such as **−2 f** when the
   picture is two frames behind the sound (**+** when it runs ahead).
 
+After a play in which the picture dropped frames or fell out of sync, a line
+in orange stays under the name until the next play, as Pro Tools' dropped
+frames counter does: **4 frames dropped at 01:00:12:04** (the picture
+window's title bar says it in full). Click it to go where it started. Closing other tabs and apps, a smaller
+picture window, or a shared copy instead of a 4K original usually helps.
+
 Under the header:
 
 - **Filmstrip**: frames from the video along the timeline. Click the row to
@@ -105,6 +111,11 @@ Under the header:
   pixels of it. While you drag a clip, the picture window shows the frame
   at the clip's dragged edge, so you can line a sound up with what you see;
   it goes back to the playhead's frame when you let go.
+  **Option+Shift+.** and **Option+Shift+,** move the playhead to the next
+  or previous cut mark (and to the picture's first and last frames), as Tab
+  does on a video track in Pro Tools. **Sections from Cut Marks** in the
+  track's menu adds a section at each cut, named **Shot 1**, **Shot 2**…;
+  with time selected, only the cuts in it. One **Cmd+Z** takes them out.
 - **Sync** in the picture window's title bar reads **In Sync**, **Out of
   Sync by N Frames**, or **Before the Picture** / **After the Picture** when
   the playhead is outside the video. There the picture window and the
@@ -120,11 +131,36 @@ marks and shared copy, so you can go back to it to compare. The list names
 each cut from its file name (**v13** from Ep3_v13.mp4), or **Cut 1**, **Cut
 2** when the name has no version.
 
-![Reel 1 v4 from the editor: Add New Cut…, and v3 stays in the list](videos/cut.mp4)
+![Reel 1 v4 from the editor: Add New Cut…, Conform, and v3 stays in the list](videos/cut.mp4)
 
 Your audio stays where it is when you switch cuts. Togeda remembers which
 file you linked for each cut, so in Chrome and Edge switching back needs no
 linking.
+
+### Conform to a new cut
+
+When the editor recuts, the sound has to follow the picture. After **Add New
+Cut…**, Togeda compares the new cut with the one before, frame by frame, and
+lists what changed: where the picture comes earlier or later, new picture,
+shots that moved and picture taken out. It works even when the new cut is
+regraded, recompressed or has a new burn-in, and needs no EDL.
+
+![Conform to v2: what changed from v1](images/picture-conform.png)
+
+**Conform** moves every clip, automation point, section and comment with the
+picture it was on, for every track:
+
+- Picture taken out takes its sound with it.
+- New picture gets silence on every track, ready for new sound.
+- A shot that moved takes its sound along.
+
+One **Cmd+Z** puts everything back. **Not Now** leaves the session as it is;
+**Compare with Earlier Cut and Conform…** in the track's menu opens the list
+again later. When nothing changed, Togeda just says so.
+
+Togeda needs both cuts' frames on your computer: the cut before is read when
+its cut marks were found, the new one when you link it. Comparing a long film
+takes about as long as finding its cut marks.
 
 ## Guide audio
 
@@ -181,6 +217,11 @@ use **Export > AAF** (see [AAF](09-export.md#aaf)).
 - The bottom row of the ruler shows timecode under the bar numbers.
 - **Go to Position…** (**Option+G**) moves the playhead to the timecode you
   type.
+- **Set Picture Timecode…** in the track's menu is for a video without a
+  timecode track (it reads 00:00:00:00) or with the wrong one, as Pro Tools'
+  **Current Timecode Position**. Put the playhead on a frame, read its
+  timecode off the burn-in and type it; every frame of the picture is
+  labeled from it. Nothing moves; the ruler, the toolbar and exports follow.
 - **Shift+,** and **Shift+.** (the **<** and **>** keys, next to the
   **,** and **.** that step by a bar) move the playhead one frame. With clips
   selected they move the clips one frame instead.
@@ -213,6 +254,23 @@ it on the grid; see [Timebase](05-arrangement.md#timebase-bars-or-time).
 **Spot Video…** in the track's menu moves the picture instead: type where
 its first frame plays, as a bar (**9.1.1**) or a time (**0:16**).
 
+## Head and tail pops
+
+**Add Head and Tail Pops…** in the track's menu adds the 2-pop and the tail
+pop, as on a dub stage: one frame of 1 kHz tone at −20 dBFS two seconds before
+the first frame of action (FFOA) and two seconds after the last (LFOA). They
+go on a track of their own, **Pops**, spotted so a tempo change can't move
+them, with sections at **FFOA** and **LFOA**. Togeda suggests the hour after
+the leader (01:00:00:00) and the picture's last frame; type others if the
+reel starts or ends elsewhere. They play in every export, so the next room
+can check sync.
+
+Then Togeda checks the 2-pop against the picture: the leader's 2 flash is one
+white frame. The line under the picture's name says **2-pop in sync with the
+picture's flash**, or how far off it is, such as **2-pop 2 frames late: the
+flash is at 00:59:58:00**. Click the line, or choose **Check 2-Pop Sync**, to
+check again after a change.
+
 ## Start timecode and time stamps
 
 The song's **Start Timecode** is the timecode at bar 1, as Pro Tools'
@@ -244,10 +302,31 @@ hide the picture. In its title bar:
 
 - **Dock** puts the picture in the Detail View at the bottom, next to the
   clip or track. **Float** takes it out again.
-- **Pop Out** opens the picture in its own browser window, to put it on a
-  second screen. It shows the timecode too.
+- **Window** opens the picture's menu (also on a right-click on the
+  picture):
+  - **Quarter Size**, **Half Size**, **Actual Size** and **Double Size** of
+    the video's own pixels.
+  - **Full Screen** fills this screen; **Esc** goes back.
+  - **Pop Out to Its Own Window** opens the picture in a browser window of
+    its own, with the timecode. Double-click it (or press **F**) for full
+    screen.
+  - **Pop Out to Another Display** puts that window on your second screen,
+    filling it (Chrome and Edge; the browser asks once).
+  - **Keep on Top of Other Apps** keeps the picture over every app, also
+    when you switch to another one (Chrome and Edge).
+  - **Timecode Overlay** (below).
 - Drag the title bar to move the window, and its bottom-right corner to
   resize it.
+
+![The picture window's menu, with the timecode at the top and the song position under it](images/picture-overlay.png)
+
+### Timecode overlay
+
+The timecode over the picture is yours to set (only for you): on or off, at
+the top or the bottom, small, medium or large (it grows with the window), on
+no box, a light, dark or black box, and optionally the song position in bars
+under it. The pop-out window uses the same, and so does **Burn in timecode**
+when you export a video to share.
 
 ## Offset for you
 
@@ -265,8 +344,11 @@ Click the file name on the picture track, or right-click the row.
 ![The picture track's menu](images/picture-menu.png)
 
 **Replace with New Cut…** does the same as **Add New Cut…** in the cut list
-([Cuts of the picture](#cuts-of-the-picture)). **Lock Picture** and **Add
-Guide Audio from Video** are here too.
+([Cuts of the picture](#cuts-of-the-picture)). **Picture Window** (sizes,
+Full Screen, Pop Out, Keep on Top, the overlay), **Set Picture Timecode…**,
+the cut mark moves, **Sections from Cut Marks**, **Compare with Earlier Cut
+and Conform…**, **Add Head and Tail Pops…**, **Check 2-Pop Sync**, **Lock
+Picture** and **Add Guide Audio from Video** are here too.
 
 To send the picture and the mix to a director or client, see [Sending for
 review](02-working-together.md#sending-for-review). To give the editor the

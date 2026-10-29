@@ -3,8 +3,10 @@
 // browser window), the toolbar's timecode and frame rate, the Spot sheet, and
 // the Share the Picture sheet (section B).
 // The frame loop in main.tsx writes the timecode ([data-picture-tc]), the
-// sync chip ([data-picture-sync]) and the header's Sync box
-// ([data-picture-sync-box]) each frame, so React doesn't re-render them.
+// song position under it ([data-picture-bars]), the sync chip
+// ([data-picture-sync]) and the header's Sync box ([data-picture-sync-box])
+// each frame, so React doesn't re-render them. The Conform sheet lists what
+// changed between two cuts (pictureEdit.ts, conform.ts).
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button, Form, ToggleButton } from "react-aria-components";
@@ -13,6 +15,7 @@ import { useSignal } from "../../ui/store";
 import type { Row } from "../canvas";
 import { keyLabel } from "../keys";
 import { framesToTc, RATES, rateId, rateLabel } from "../timecode";
+import { OVERLAY_SIZE, type WindowBox } from "../video";
 import { SIZE } from "../../ui/sizes";
 import { Icon } from "../../ui/Icon";
 import { useApp } from "./ctx";
@@ -61,7 +64,7 @@ export function PictureRow({ r }: { r: Row }) {
   const asks = edit.asking(), me = edit.me(), copy = model.videoCopy(), lock = model.videoLocked(), ro = !canEdit();
   const cut = edit.versions().find((x) => x.playing);
   const shownCopy = pic.source === "copy" ? copy : null;
-  const guide = model.videoGuide();
+  const guide = model.videoGuide(), pops = edit.popInfo(), comparing = edit.comparing();
   const status = (() => {
     if (pic.sharing) {
       const s = pic.sharing;
@@ -113,6 +116,11 @@ export function PictureRow({ r }: { r: Row }) {
         </Button>}
         <span className={dim} data-picture-info>{rateLabel(model.videoRate())} · {shownCopy ? `${shownCopy.w}×${shownCopy.h}` : `${v.w}×${v.h}`}</span>
         {status}
+        {comparing && <span className={dim} data-picture-comparing>Comparing with {comparing}{pic.reading !== null ? `: reading frames ${Math.round(pic.reading * 100)}%` : "…"}</span>}
+        {pic.lastPass && <Button id="picture-pass" className={cx(lineBtn, "!text-orange")} data-info="Frames the picture dropped or fell behind in the last play. Click to go where it started."
+          onPress={() => edit.goToPass()}>{pic.passText(true)}</Button>}
+        {pops && <Button id="picture-pops" className={cx(lineBtn, !pops.ok && "!text-orange")} data-picture-pops={pops.ok ? "ok" : "off"}
+          data-info="The head pop against the picture's 2-pop flash. Click to check again." onPress={() => void edit.checkPops()}>{pops.text}</Button>}
         {!ro && (pic.state === "linked" || guide) && (guide
           ? <span className={dim} data-picture-guide>Guide: {model.track(guide)?.name}</span>
           : <Button id="picture-guide" className={addLine} isDisabled={pic.guiding !== null}
@@ -147,6 +155,41 @@ function useVideoHost(on: boolean) {
   return host;
 }
 
+/**
+ * The timecode over the picture, as this person set it (Timecode Overlay in
+ * the picture window's menu): top or bottom, three sizes in parts of the
+ * picture's height, a box from none to black, the song position under it.
+ */
+function TcOverlay() {
+  const app = useApp();
+  useSignal(app.ui);
+  const o = app.picture.track.overlay;
+  return (
+    <div data-picture-overlay className={cx("absolute left-1/2 -translate-x-1/2 flex flex-col items-center px-[0.5em] text-white font-medium leading-[1.3] font-mono tabular-nums whitespace-nowrap pointer-events-none",
+      o.top ? "top-[2cqh]" : "bottom-[2cqh]", !o.on && "hidden")}
+      style={{ fontSize: `max(11px, ${OVERLAY_SIZE[o.size]}cqh)`, background: `rgb(0 0 0 / ${o.box}%)`, textShadow: o.box ? undefined : "0 0 3px #000, 0 0 1px #000" }}>
+      <span data-picture-tc />
+      {/* Always there, so the frame loop can fill it as soon as it's turned on. */}
+      <span data-picture-bars className={cx("text-[0.6em] opacity-85", !o.bars && "hidden")} />
+    </div>
+  );
+}
+/** The picture's menu on a right-click: sizes, full screen, pop out, on top, overlay. */
+function useWindowMenu() {
+  const app = useApp();
+  return (e: React.MouseEvent) => { e.preventDefault(); e.stopPropagation(); app.act.openMenu(e.clientX, e.clientY, app.picture.edit.windowItems()); };
+}
+/** The Window ▾ button in the picture's title bar: the same menu. */
+function WindowMenuButton() {
+  const app = useApp();
+  return (
+    <Button id="picture-window-menu" className={cx(small, "bg-seg text-text flex items-center gap-0.5 pr-0.5")} data-info="Sizes, Full Screen, Pop Out, Keep on Top and the timecode overlay (also on a right-click on the picture)"
+      onPress={(e) => { const b = (e.target as HTMLElement).getBoundingClientRect(); app.act.openMenu(b.left, b.bottom + 4, app.picture.edit.windowItems(), e.pointerType === "keyboard"); }}>
+      Window<Icon name="chevron" className="size-3" />
+    </Button>
+  );
+}
+
 /** The picture over the timeline: drag its title bar to move it, its corner to size it. */
 export function PictureWindow() {
   const app = useApp();
@@ -156,8 +199,12 @@ export function PictureWindow() {
   const v = model.video();
   const shown = !!v && pic.state === "linked" && pic.mode === "float";
   const host = useVideoHost(shown);
-  const [box, setBox] = useState(pic.box);
-  useEffect(() => { if (!shown) return; const f = () => setBox((b) => ({ ...b })); addEventListener("resize", f); return () => removeEventListener("resize", f); }, [shown]);
+  const onMenu = useWindowMenu();
+  // While dragging, the box here; otherwise the saved one, which the menu's sizes set.
+  const [dragBox, setDrag] = useState<WindowBox | null>(null);
+  const [, setSize] = useState(0);
+  useEffect(() => { if (!shown) return; const f = () => setSize((n) => n + 1); addEventListener("resize", f); return () => removeEventListener("resize", f); }, [shown]);
+  const box = dragBox ?? pic.box;
   if (!shown || !v) return null;
   const aspect = v.w && v.h ? v.w / v.h : 16 / 9;
   const w = Math.max(200, Math.min(box.w, innerWidth - 32)), h = w / aspect + (w < 560 ? 52 : 26); // the title bar wraps to two lines when narrow
@@ -172,9 +219,9 @@ export function PictureWindow() {
     let last = { ...start };
     const move = (ev: PointerEvent) => {
       last = resize ? { ...start, w: Math.max(200, start.w + ev.clientX - x0) } : { ...start, x: start.x + ev.clientX - x0, y: start.y + ev.clientY - y0 };
-      setBox(last);
+      setDrag(last);
     };
-    const up = () => { removeEventListener("pointermove", move); removeEventListener("pointerup", up); pic.setBox(last); };
+    const up = () => { removeEventListener("pointermove", move); removeEventListener("pointerup", up); pic.setBox(last); setDrag(null); };
     addEventListener("pointermove", move);
     addEventListener("pointerup", up);
   };
@@ -188,12 +235,13 @@ export function PictureWindow() {
         <span className="text-text2 whitespace-nowrap">Offset {pic.offset} frame{Math.abs(pic.offset) === 1 ? "" : "s"}</span>
         {!REVIEW && <Button className={cx(small, "bg-seg text-text")} onPress={() => void app.picture.edit.setOffset()}>Set Offset…</Button>}
         {!REVIEW && <Button className={cx(small, "bg-seg text-text")} onPress={() => pic.setMode("dock")}>Dock</Button>}
-        <Button className={cx(small, "bg-seg text-text")} onPress={() => { pic.popOut(); }}>Pop Out</Button>
+        <WindowMenuButton />
         <Button aria-label="Hide the picture window" className={cx(small, "bg-seg text-text")} onPress={() => pic.setMode("hidden")}>Hide</Button>
+        {pic.lastPass && <span className="basis-full text-orange whitespace-normal" data-picture-pass>{pic.passText()}</span>}
       </div>
-      <div ref={host} className="relative bg-black" style={{ height: w / aspect }}>
+      <div ref={host} data-picture-host onContextMenu={onMenu} className="relative bg-black [container-type:size]" style={{ height: w / aspect }}>
         <span data-picture-outside className="absolute inset-x-2 top-1/2 -translate-y-1/2 text-center text-white font-medium text-base leading-[1.4] pointer-events-none" />
-        <span data-picture-tc className="absolute left-1/2 bottom-2 -translate-x-1/2 bg-black/65 px-2 text-white font-medium text-title leading-[1.4] font-mono tabular-nums pointer-events-none" />
+        <TcOverlay />
         <span aria-hidden className="absolute right-0 bottom-0 size-4 cursor-nwse-resize" onPointerDown={(e) => drag(e, true)} />
       </div>
     </div>
@@ -206,6 +254,7 @@ export function PictureDock() {
   const pic = app.picture.track, v = app.model.video();
   const shown = !!v && pic.state === "linked" && pic.mode === "dock";
   const host = useVideoHost(shown);
+  const onMenu = useWindowMenu();
   if (!shown || !v) return null;
   const aspect = v.w && v.h ? v.w / v.h : 16 / 9;
   return (
@@ -215,11 +264,11 @@ export function PictureDock() {
         <SyncChip />
         <span className="flex-1" />
         <Button className={cx(small, "bg-seg text-text")} onPress={() => pic.setMode("float")}>Float</Button>
-        <Button className={cx(small, "bg-seg text-text")} onPress={() => { pic.popOut(); }}>Pop Out</Button>
+        <WindowMenuButton />
       </div>
-      <div ref={host} className="relative flex-1 min-h-0">
+      <div ref={host} data-picture-host onContextMenu={onMenu} className="relative flex-1 min-h-0 [container-type:size]">
         <span data-picture-outside className="absolute inset-x-2 top-1/2 -translate-y-1/2 text-center text-white font-medium text-base leading-[1.4] pointer-events-none" />
-        <span data-picture-tc className="absolute left-1/2 bottom-2 -translate-x-1/2 bg-black/65 px-2 text-white font-medium text-base leading-[1.4] font-mono tabular-nums pointer-events-none" />
+        <TcOverlay />
       </div>
     </div>
   );
@@ -313,5 +362,35 @@ function SpotBody({ info }: { info: NonNullable<ReturnType<ReturnType<typeof use
         <Push type="submit" primary id="spot-ok">Spot</Push>
       </div>
     </Form>
+  );
+}
+
+/**
+ * Conform: after a new cut (or Compare with Earlier Cut…), what changed from
+ * the cut before, shot by shot, and one button that moves the session to
+ * match (Pro Tools users do this with an EDL and a conform tool).
+ */
+export function ConformSheet() {
+  const app = useApp();
+  const edit = app.picture.edit;
+  useSignal(edit.sheet);
+  const info = edit.conformInfo();
+  return (
+    <Sheet isOpen={!!info} onOpenChange={(o) => { if (!o) edit.closeConform(); }} id="conform" label="Conform to the new cut" className="w-[min(520px,calc(100vw-32px))] px-5 pt-[18px] pb-4">
+      {info && (
+        <div className="flex flex-col gap-3">
+          <h2 className="m-0 text-title font-medium">Conform to {info.to}?</h2>
+          <p className="m-0 text-text2 text-sm">What changed from {info.from}, frame by frame:</p>
+          <ul id="conform-changes" className="m-0 p-0 list-none flex flex-col gap-1 max-h-[45vh] overflow-y-auto bg-lane rounded-2 px-2.5 py-2 shadow-[inset_0_0_0_1px_var(--color-seg)]">
+            {info.changes.map((c, i) => <li key={i} className="text-sm leading-[1.4] tabular-nums" data-kind={c.kind}>{c.text}</li>)}
+          </ul>
+          <p className="m-0 text-text2 text-sm leading-[1.45]">Conform moves every clip, automation point, section and comment with the picture it was on. Taken-out picture takes its sound with it, new picture gets silence, and moved shots take theirs along. One Undo puts everything back.</p>
+          <div className="flex justify-end gap-2 mt-1">
+            <Push id="conform-later" onPress={() => edit.closeConform()}>Not Now</Push>
+            <Push primary id="conform-ok" isDisabled={!app.canEdit()} onPress={() => edit.conformNow()}>Conform</Push>
+          </div>
+        </div>
+      )}
+    </Sheet>
   );
 }

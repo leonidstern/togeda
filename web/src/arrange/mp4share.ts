@@ -52,7 +52,7 @@ export async function packShare(ctx: ExportContext, opts: ExportOptions, r: Rend
   const out = await exportFile("share.mp4");
   const job: ShareJob = {
     file, wav: r.files[0].data, ...frames, fps: p.r.fps, w, h, bitrate: shareBitrate(w, h),
-    tc: opts.burnIn === false ? null : { start: p.tcFrames + frames.first, rate: p.r }, out,
+    tc: opts.burnIn === false ? null : { start: p.tcFrames + frames.first, rate: p.r, ...p.burn }, out,
     opus: !!(window as unknown as { __shareOpus?: boolean }).__shareOpus,
   };
   const blob = await new Promise<Blob>((ok, err) => {

@@ -181,8 +181,10 @@ picks who it's for:
 - **Range**: the **Whole Picture**, the **Loop** or the **Selection**, in
   whole frames of the picture. The window shows the first and last timecode.
 - **Burn in timecode** (on unless you turn it off) draws each frame's
-  timecode in white on a dark box at the bottom, so reviewers can name the
-  exact frame.
+  timecode in white on a dark box, so reviewers can name the exact frame. It
+  sits at the bottom or the top, small, medium or large, as you set your
+  picture window's timecode overlay
+  ([Timecode overlay](04-picture.md#timecode-overlay)).
 - **Loudness** works as for the editor.
 - Firefox can't make AAC, so it offers **For the Editor** only. Chrome, Edge
   and Safari make both.

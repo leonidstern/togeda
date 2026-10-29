@@ -472,7 +472,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
       {toShare && <>
         <span className={label}>Timecode</span>
         <Checkbox className="text-sm min-w-0" data-act="burn-in" isSelected={opts.burnIn !== false} isDisabled={busy} onChange={(burnIn) => set({ burnIn })}>Burn in timecode</Checkbox>
-        <span className={subRow}>{opts.burnIn !== false ? "White on a dark box at the bottom of every frame, so reviewers can name the exact frame." : "A clean picture, nothing drawn on it."}</span>
+        <span className={subRow}>{opts.burnIn !== false ? `White on a dark box at the ${picture?.burn.top ? "top" : "bottom"} of every frame (${picture?.burn.size ?? "medium"}, as your timecode overlay), so reviewers can name the exact frame.` : "A clean picture, nothing drawn on it."}</span>
       </>}
       {!asFile && !video && <>
         <span className={label}>Rate</span>{seg("rate", [["48000", "48 kHz"], ["44100", "44.1 kHz"]], String(rate))}
