@@ -7,6 +7,7 @@ import type { StripSettings } from "../strip";
 import type { QuantizeSettings } from "../quantize";
 import { createContext, useContext } from "react";
 import type { SyncClient } from "../../sync/client";
+import type { Undo } from "../undo";
 import type { Signal } from "../../ui/store";
 import type { BridgeClient } from "../bridge/client";
 import type { createPluginPanel } from "../bridge/panel";
@@ -117,6 +118,8 @@ export type Ctx = {
   here: Signal;
   model: Model;
   sync: SyncClient<Presence>;
+  /** Undo and Redo, and named steps (../undo.ts). */
+  undo: Undo;
   media: Media;
   bridge: BridgeClient;
   /** MIDI controllers: MIDI Map mode and the mappings (../midi/control.ts). */

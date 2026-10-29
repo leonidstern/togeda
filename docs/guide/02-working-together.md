@@ -42,6 +42,16 @@ person can check and audition on their own:
 Plug-ins run on the computer of the person listening, through their own
 Togeda Bridge; see [Togeda Bridge](03-togeda-bridge.md#use-plug-ins).
 
+### Undo with others
+
+**Cmd+Z** undoes only your own edits, never someone else's. If someone changed
+the same thing after you (moved the clip you moved, turned the same fader),
+their change stays, and the message says so: "Undo Move Clip. Kept a newer
+change by Ben." Each browser tab keeps its own undo history, the
+last 200 steps; a reload or another project starts a new one. To go back
+further, or to undo everyone's edits, restore a version (see
+[Version history](#version-history)).
+
 ## Comments
 
 **New Comment…** at the foot of the Comments panel opens a small box there.

@@ -84,8 +84,8 @@ Projects**, **Shared with Me** and **Trash**.
   arrangement (horizontal lines) and Session View (vertical lines).
 
 Messages appear at the bottom of the window. An error message stays until
-you choose **OK**. Undo and Redo name what they changed, such as "Undo: Bass
-moved".
+you choose **OK**. Undo and Redo name the step and what it changed, such as
+"Undo Move Clip: Bass moved" (see [Undo with others](02-working-together.md#undo-with-others)).
 
 Togeda remembers where you were: a reload brings back the same view, zoom and
 scroll.

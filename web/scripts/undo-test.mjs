@@ -1,6 +1,8 @@
-// Undo and redo of edits that make tracks (src/arrange/model.ts). Loro's redo
-// re-creates an undone tree node under a new tree id, so clips, sends and
-// track lookups must follow the id the track was made with.
+// Undo and redo (src/arrange/undo.ts) as the song page sets it up: named
+// steps, gestures, what Undo skips, collaborators' newer values kept, and
+// mass edits staying fast. Then edits that make tracks (src/arrange/model.ts):
+// Loro's redo re-creates an undone tree node under a new tree id, so clips,
+// sends and track lookups must follow the id the track was made with.
 // Usage: node web/scripts/undo-test.mjs
 
 import { rmSync, readFileSync, writeFileSync } from "node:fs";
@@ -26,6 +28,9 @@ const voiceTmp = await strip("voice.ts", "./.undo-test-voice.mjs");
 const exportTmp = await strip("comment-export.ts", "./.undo-test-export.mjs",
   (c) => c.replace(/"\.\/model"/g, `"${tmp.href}"`).replace(/"\.\/timecode"/g, '"./.undo-test-timecode.mjs"').replace(/"\.\/voice"/g, '"./.undo-test-voice.mjs"'));
 const { commentsCsv, commentsMidi, songStartTc } = await import(exportTmp.href);
+const undoTmp = await strip("undo.ts", "./.undo-test-undo.mjs", (c) => c.replace(/"loro-crdt\/web"/g, '"loro-crdt"'));
+const { Undo, QUIET } = await import(undoTmp.href);
+rmSync(undoTmp);
 rmSync(exportTmp);
 rmSync(voiceTmp);
 rmSync(tmp);
@@ -43,15 +48,16 @@ const ok = (name, cond, detail = "") => {
 
 const doc = new LoroDoc();
 doc.setPeerId(7n);
-const undo = new UndoManager(doc, { maxUndoSteps: 200, mergeInterval: 0 });
+const undo = new Undo(doc, new UndoManager(doc, {}));
 const m = new Model(doc, "anna");
 const ret = m.addReturn("Reverb");
 
 // An import: the track and its clip as one step (main.tsx importAt).
-undo.groupStart();
-const t = m.addTrack("Vox");
-m.addClip({ track: t, tick: 0, blob: "a".repeat(64), frames: 48000, name: "Vox" });
-undo.groupEnd();
+let t = "";
+undo.step("Import Audio", () => {
+  t = m.addTrack("Vox");
+  m.addClip({ track: t, tick: 0, blob: "a".repeat(64), frames: 48000, name: "Vox" });
+});
 m.setSend(t, ret, -6, false);
 
 undo.undo(); // send
@@ -191,6 +197,145 @@ ok("tracks without a kept id use their tree id", om.tracks()[0]?.id === n.id && 
   sm.addVideoVersion({ id: "v1", name: "film.mp4", size: 1, dur: 120, w: 1920, h: 1080, tc: 86424, by: "anna" }, { fps: 24, df: false });
   sm.setVideoAt(3);
   ok("the picture sets the start: 00:59:58:00", sm.startTc().fromPicture && sm.startTc().frames === 86352 && near(sm.startSeconds(), 3598), String(sm.startSeconds()));
+}
+
+// ---------- undo.ts ----------
+const fresh = (peerId = 1n) => { const d = new LoroDoc(); d.setPeerId(peerId); return { d, u: new Undo(d, new UndoManager(d, {})), m: new Model(d, "anna") }; };
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Steps carry their names, nest, and the outermost names it.
+{
+  const { u, m } = fresh();
+  const a = m.addTrack("Bass");
+  u.step("Rename", () => u.step("Inner", () => m.setTrack(a, { name: "Bass 2" })));
+  ok("the next undo is named after its step", u.next() === "Rename", String(u.next()));
+  const done = u.undo();
+  ok("undo says the step's name", done?.name === "Rename" && m.track(a)?.name === "Bass", JSON.stringify(done));
+  ok("redo keeps the name", u.next(true) === "Rename" && u.redo()?.name === "Rename" && m.track(a)?.name === "Bass 2");
+  // A step without a name says what it wrote.
+  m.setTrack(a, { volumeDb: -6 });
+  const plain = u.undo();
+  ok("an unnamed step lists the parts it wrote", plain?.name === null && plain.roots.includes("structure"), JSON.stringify(plain));
+}
+
+// Quiet writes stay out of Undo; an edit pending before one stays undoable.
+{
+  const { d, u, m } = fresh();
+  const a = m.addTrack("Bass");
+  d.getMap("meta").set("x", 1); // pending, not committed
+  u.quiet(QUIET.found, () => d.getMap("meta").set("found", 1));
+  ok("the pending edit is a step of its own", u.undo() !== null && d.getMap("meta").get("x") === undefined);
+  ok("the quiet write stays", d.getMap("meta").get("found") === 1);
+  ok("the track is the step before", u.canUndo() && (u.undo(), !m.track(a)));
+}
+
+// A knob drag: its commits (collaborators hear them) are one step; Esc leaves none.
+{
+  const { d, u, m } = fresh();
+  const a = m.addTrack("Bass");
+  const end = u.begin("Plug-in Parameter");
+  for (let i = 1; i <= 20; i++) m.setTrack(a, { volumeDb: -i }); // 20 commits, as a 2 s drag
+  end();
+  ok("a 20-commit drag is one undo step", (u.undo(), m.track(a)?.volumeDb === 0 && !!m.track(a)), String(m.track(a)?.volumeDb));
+  u.redo();
+  const esc = u.begin("Plug-in Parameter");
+  m.setTrack(a, { volumeDb: -30 });
+  m.setTrack(a, { volumeDb: -20 }); // Esc: the caller puts the start value back
+  esc(false);
+  ok("a drag canceled with Esc leaves no step", u.next() === "Plug-in Parameter" && (u.undo(), m.track(a)?.volumeDb === 0), `${u.next()} ${m.track(a)?.volumeDb}`);
+  ok("and doesn't clear what Redo had", u.canRedo());
+  // A step that ends during a drag (a render finishing): the drag goes on in a step of its own.
+  u.redo();
+  const drag = u.begin("Plug-in Parameter");
+  m.setTrack(a, { pan: 0.5 });
+  u.step("Render with Plug-in", () => m.setTrack(a, { name: "Bass Rendered" }));
+  m.setTrack(a, { pan: 0.7 });
+  drag();
+  ok("a step mid-drag is its own; the drag's two parts", u.next() === "Plug-in Parameter" && (u.undo(), m.track(a)?.pan === 0.5) && u.next() === "Render with Plug-in", `${m.track(a)?.pan} ${u.next()}`);
+  ok("Undo during a drag ends it first", (() => { const e = u.begin("x"); m.setTrack(a, { pan: -1 }); const r = u.undo(); e(); return r?.name === "x" && m.track(a)?.pan === 0.5; })());
+  d.commit();
+}
+
+// Moves in a plug-in's own window (no end event): a run is one step, ended by a pause.
+{
+  const { u, m } = fresh();
+  const a = m.addTrack("Bass");
+  for (let i = 1; i <= 10; i++) { u.hold("fx:a", "Plug-in Parameter", 40); m.setTrack(a, { volumeDb: -i }); }
+  await wait(60);
+  m.setTrack(a, { name: "After" });
+  u.undo();
+  ok("after the pause, the next edit is its own step", m.track(a)?.name === "Bass" && m.track(a)?.volumeDb === -10);
+  u.undo();
+  ok("a run of 10 plug-in window moves is one step", m.track(a)?.volumeDb === 0, String(m.track(a)?.volumeDb));
+}
+
+// Undo never puts back a value a collaborator changed since (CD-40).
+{
+  const A = fresh(1n), B = { d: new LoroDoc() };
+  B.d.setPeerId(2n);
+  A.u = new Undo(A.d, new UndoManager(A.d, {}), (p) => (p === "2" ? "Ben" : null));
+  B.m = new Model(B.d, "ben");
+  const sync = () => { A.d.commit(); B.d.commit(); B.d.import(A.d.export({ mode: "update", from: B.d.oplogVersion() })); A.d.import(B.d.export({ mode: "update", from: A.d.oplogVersion() })); };
+  const tr = A.m.addTrack("Drums");
+  const c = A.m.addClip({ track: tr, tick: 0, blob: "c".repeat(64), frames: 48000, name: "Kick" });
+  A.u.undo(); A.u.redo(); // the clip stays; the history starts at the move
+  sync();
+  const at = (mm) => mm.clips().find((x) => x.id === c);
+  A.u.step("Move Clip", () => { A.m.setSpan(c, { ...at(A.m).span, s: 1000 }); A.m.setClip(c, { gainDb: -3 }); });
+  sync();
+  B.m.setSpan(c, { ...at(B.m).span, s: 2000 }); // Ben moves it again
+  sync();
+  const r = A.u.undo();
+  sync();
+  ok("Anna's undo keeps Ben's newer move", at(A.m).span.s === 2000 && at(B.m).span.s === 2000, `${at(A.m).span.s} ${at(B.m).span.s}`);
+  ok("and still undoes her own gain change", at(B.m).gainDb === 0);
+  ok("it says whose change it kept", r?.kept === 1 && r.by.join() === "Ben", JSON.stringify(r));
+  A.u.redo(); sync();
+  ok("redo doesn't move it over Ben's place either", at(B.m).span.s === 2000 && at(B.m).gainDb === -3, JSON.stringify([at(B.m).span.s, at(B.m).gainDb]));
+  // Anna, Ben, Anna on one fader, then two undos: Ben's value is what's left.
+  A.u.step("Volume", () => A.m.setTrack(tr, { volumeDb: -6 })); sync();
+  B.m.setTrack(tr, { volumeDb: -9 }); sync();
+  A.u.step("Volume", () => A.m.setTrack(tr, { volumeDb: -12 })); sync();
+  A.u.undo(); sync();
+  A.u.undo(); sync();
+  ok("two undos over Ben's fader move leave his value", B.m.track(tr)?.volumeDb === -9, String(B.m.track(tr)?.volumeDb));
+  // A field nobody else touched still goes back.
+  A.u.step("Rename", () => A.m.setTrack(tr, { name: "Kit" })); sync();
+  A.u.undo(); sync();
+  ok("a value only Anna changed goes back", B.m.track(tr)?.name === "Drums");
+}
+
+// Mass edits read the clip list once (2026-10-29 undo audit: moving 100 of 2,000 clips took 13 s).
+{
+  const { d, u, m } = fresh();
+  const tracks = Array.from({ length: 16 }, (_, i) => m.addTrack(`T${i}`));
+  const all = [];
+  u.step("Add", () => { for (let i = 0; i < 800; i++) all.push(m.addClip({ track: tracks[i % 16], tick: Math.floor(i / 16) * 1920, blob: "d".repeat(64), frames: 48000, name: `C${i}` }, false)); });
+  const sel = m.clips().slice(0, 100);
+  let t0 = performance.now();
+  u.step("Move Clip", () => m.placeClips(sel.map((c) => ({ id: c.id, span: { ...c.span, s: c.span.s + 480 } }))));
+  const moveMs = performance.now() - t0;
+  t0 = performance.now();
+  u.step("Duplicate", () => m.duplicate(sel.map((c) => c.id)));
+  const dupMs = performance.now() - t0;
+  ok("moving 100 of 800 clips takes under 1 s", moveMs < 1000, `${moveMs.toFixed(0)} ms`);
+  ok("Cmd+D on 100 of 800 clips takes under 1 s", dupMs < 1000, `${dupMs.toFixed(0)} ms`);
+  u.undo(); u.undo();
+  ok("both undo exactly", m.clips().length === 800 && m.clips().every((c) => c.span.s === Math.floor(all.indexOf(c.id) / 16) * 1920), String(m.clips().length));
+  d.commit();
+}
+// Two moved clips landing on one long clip: the second trims the pieces the first left.
+{
+  const { m } = fresh();
+  const tr = m.addTrack("T");
+  const long = m.addClip({ track: tr, tick: 0, blob: "l".repeat(64), frames: 48000 * 8, name: "Long" }); // 8 s: 15360 ticks at 120 BPM; 1 s clips are 1920
+  const a = m.addClip({ track: tr, tick: 20000, blob: "a".repeat(64), frames: 48000, name: "A" });
+  const b = m.addClip({ track: tr, tick: 30000, blob: "b".repeat(64), frames: 48000, name: "B" });
+  const span = (id) => m.clips().find((c) => c.id === id).span;
+  m.placeClips([{ id: a, span: { ...span(a), s: 960 } }, { id: b, span: { ...span(b), s: 3840 } }]);
+  const pieces = m.clips().filter((c) => c.name === "Long").map((c) => [c.span.s, c.span.s + m.lengthTicks(c)]).sort((x, y) => x[0] - y[0]);
+  ok("the long clip is cut around both", JSON.stringify(pieces) === JSON.stringify([[0, 960], [2880, 3840], [5760, 15360]]), JSON.stringify(pieces));
+  ok("the long clip's first piece keeps its id", m.clips().some((c) => c.id === long && c.span.s === 0));
 }
 
 console.log(failed ? `${failed} failed` : "all passed");

@@ -242,15 +242,9 @@ export async function openProject<P extends { colorIdx: number }>(
     });
   }
   const ownCounter = () => doc.oplogVersion().get(me) ?? 0;
-  // MIDI mappings (arrange/midi/control.ts) aren't edits to the song, and nor
-  // is what the app finds on its own (the picture's cuts): Undo skips them.
-  const undo = new UndoManager(doc, { maxUndoSteps: 200, mergeInterval: 0, excludeOriginPrefixes: ["midi-map", "found"] });
-  // Groups nest: Loro refuses a groupStart inside a group, and a step made of
-  // smaller grouped steps (a file drop that auto-warps each file) is one undo.
-  const groupStart = undo.groupStart.bind(undo), groupEnd = undo.groupEnd.bind(undo);
-  let depth = 0;
-  undo.groupStart = () => { if (depth++ === 0) groupStart(); };
-  undo.groupEnd = () => { if (depth > 0 && --depth === 0) groupEnd(); };
+  // Made before any edit, so it sees all of this tab's; the song page sets it
+  // up (steps, names, what it skips) in arrange/undo.ts.
+  const undo = new UndoManager(doc, { maxUndoSteps: 200, mergeInterval: 0 });
 
   // ---------- Change notification ----------
   const listeners: ((what: Changes) => void)[] = [];

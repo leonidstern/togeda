@@ -80,6 +80,7 @@ import { reviewCreatedReply, reviewersAddedReply } from "../replies";
 import type { FromWorker, ReviewMix } from "./video-worker";
 import type { ReviewSender } from "../ShareDialog";
 import { decodeMix } from "../review/mix";
+import { Undo } from "./undo";
 
 const params = new URLSearchParams(location.search);
 const devUser = savedDevUser();
@@ -124,6 +125,9 @@ let sync = REVIEW
 let { doc, me } = sync;
 onBeforeReload(() => sync.flush());
 let model = new Model(doc, sync.user);
+// Undo and Redo: named steps, and collaborators' newer values spared (./undo.ts).
+const newUndo = () => new Undo(doc, sync.undo, (peer) => (sync.presence.get(peer) as Presence | undefined)?.user || null); // presence carries display names
+let undo = newUndo();
 let sessionData = new Session(model, sync.user);
 // Launched Session clips: this browser's, like the transport (./launcher.ts).
 let launcher = new Launcher();
@@ -249,11 +253,10 @@ const newPicEdit = () => createPictureEdit({
   moveClips: (moves, spot) => {
     const all = model.clips();
     const place = () => model.placeClips(moves.flatMap((m) => { const c = all.find((x) => x.id === m.id); return c ? [{ id: c.id, span: { ...c.span, s: Math.max(0, m.s) } }] : []; }));
-    if (!spot) { select(place()); return; }
-    sync.undo.groupStart();
-    try { const ids = place(); model.setSpotted(ids); select(ids); } finally { sync.undo.groupEnd(); }
+    if (!spot) { select(undo.step("Move Clip", place)); return; }
+    undo.step("Spot Clip", () => { const ids = place(); model.setSpotted(ids); select(ids); });
   },
-  undoGroup: (fn) => { sync.undo.groupStart(); try { fn(); } finally { sync.undo.groupEnd(); } },
+  undoGroup: (fn) => undo.step(null, fn),
   importGuide: (f, tick) => importGuide(f, tick),
 });
 let picEdit = newPicEdit();
@@ -328,6 +331,7 @@ const fxPanel = createPluginPanel({
   bridge, get model() { return model; }, canEdit, toast, project: () => project,
   track: () => (st.selectedTrack === "master" ? model.masterTrack() : model.track(st.selectedTrack)) ?? null,
   user: () => sync.user,
+  get undo() { return undo; },
 });
 engine.warps.onChange = () => ui.bump();
 // MIDI controllers through Togeda Bridge (./midi/): ctx is read when a controller moves, after it's made.
@@ -507,7 +511,7 @@ const stripApi: Ctx["strip"] = {
 };
 function newSession() {
   return sessionActions({
-    model, data: sessionData, sync, media, st, canEdit, toast,
+    model, data: sessionData, sync, undo, media, st, canEdit, toast,
     invalidate: () => invalidate(),
     openMenu: (x, y, items, keyboard) => openMenu(x, y, items, keyboard),
     launcher,
@@ -581,8 +585,7 @@ const quantizeApi: QuantizeApi = {
     if (!p || !canEdit()) return { ok: false, text: "Select a range of time, or clips, to quantize." };
     if (p.waiting) return { ok: false, text: `Still finding the hits in “${p.waiting}”. Try again in a moment.` };
     if (!p.moves.length) return { ok: false, text: "No hits found here. Turn up Sensitivity, or pick another track to find the hits in." };
-    sync.undo.groupStart();
-    try {
+    undo.step("Quantize Audio", () => {
       if (v.method === "warp") pinHits(p.q, p.moves);
       else {
         // Each cut a little ahead of its hit, so no attack is cut into; the piece still moves by the hit's distance to its line.
@@ -591,7 +594,7 @@ const quantizeApi: QuantizeApi = {
         model.sliceAudio(p.q.tracks, p.q.s, p.q.e, cutAt, { fill: v.fill, xf: Math.round((v.xfadeMs / 1000) * RATE) });
       }
       model.doc.commit();
-    } finally { sync.undo.groupEnd(); }
+    });
     lastQuantize = v;
     quantizeApi.close();
     select([]);
@@ -645,7 +648,7 @@ function openQuantize() {
 }
 
 const ctx: Ctx = {
-  ui, here, model, sync, media, bridge, fxPanel, st, rec, midi, // model, sync and media change with the project (switchProject)
+  ui, here, model, sync, undo, media, bridge, fxPanel, st, rec, midi, // model, sync, undo and media change with the project (switchProject)
   collab: () => collab,
   rows: () => rows,
   selectedTracks: () => selectedTracks(),
@@ -772,8 +775,7 @@ const ctx: Ctx = {
       const ids = editTargets(track).filter((x) => x !== to && model.track(x)?.kind === "audio");
       const bad = ids.filter((x) => to !== null && !model.canRoute(x, to));
       if (bad.includes(track) || (ids.length === 1 && bad.length)) { toast("That would make a feedback loop, so Audio To stays as it was."); return; }
-      sync.undo.groupStart();
-      try { for (const x of ids) if (!bad.includes(x)) model.setAudioTo(x, to); } finally { sync.undo.groupEnd(); }
+      undo.step("Audio To", () => { for (const x of ids) if (!bad.includes(x)) model.setAudioTo(x, to); });
       if (bad.length) toast(`${bad.length === 1 ? "One selected track" : `${bad.length} selected tracks`} would make a feedback loop, so ${bad.length === 1 ? "its" : "their"} Audio To stays as it was.`);
     },
     audioFrom(track, from) { if (canEdit() && from !== track) model.setAudioFrom(track, from); },
@@ -1689,21 +1691,38 @@ function setTempo(v: number) {
   if (model.clips().some((c) => !isWarped(c)) && !noted) toast(`Clips without Warp keep their speed when the tempo changes. ${keyLabel("Mod+Z")} brings the old tempo back.`);
 }
 
-/** Undo and redo say what they changed (N4): a step can be far from view. */
+/**
+ * Undo and redo say which step ran and what it changed (N4): a step can be
+ * far from view. "Undo Duplicate: 4 clips removed", as Pro Tools' Edit menu
+ * names the step; a step with no name says what changed.
+ */
 function undoRedo(what: "Undo" | "Redo") {
+  // With nothing left, say so: the last step's message must not stay up as if it ran again (Mac test 2026-10-28).
+  if (!(what === "Undo" ? undo.canUndo() : undo.canRedo())) { toast(`Nothing to ${what.toLowerCase()}`); return; }
   const before = editSnapshot();
   const locked = model.videoLocked(), picture = pictureState();
-  // With nothing left, say so: the last step's message must not stay up as if it ran again (Mac test 2026-10-28).
-  if (!(what === "Undo" ? sync.undo.canUndo() : sync.undo.canRedo())) { toast(`Nothing to ${what.toLowerCase()}`); return; }
-  if (what === "Undo") sync.undo.undo(); else sync.undo.redo();
+  const done = what === "Undo" ? undo.undo() : undo.redo();
+  if (!done) return;
   // Lock holds the picture for everyone: a step that would move or change it is put back.
   if (locked && model.videoLocked() && pictureState() !== picture) {
-    if (what === "Undo") sync.undo.redo(); else sync.undo.undo();
+    if (what === "Undo") undo.redo(); else undo.undo();
     toast(`The picture is locked, so ${what} waits until it's unlocked. Press Lock in the picture track's header to unlock it.`);
     return;
   }
-  const said = describeEdit(before, editSnapshot());
-  if (said) toast(`${what}: ${said}`);
+  // Nothing in view changed and nothing was kept: say which parts of the song it was.
+  const said = describeEdit(before, editSnapshot()) || (done.kept ? "" : rootsChanged(done.roots));
+  const head = done.name ? `${what} ${done.name}` : what;
+  const kept = !done.kept ? "" : ` Kept ${done.kept === 1 ? "a newer change" : `${done.kept} newer changes`} by ${done.by.length ? listNames(done.by) : "a collaborator"}.`;
+  toast(`${said ? `${head}: ${said}` : head}.${kept}`.replace(/\.\./g, "."));
+}
+const listNames = (names: string[]) => (names.length < 3 ? names.join(" and ") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
+/** What a step changed when nothing in the snapshot shows it, from the parts of the song it wrote (./undo.ts). */
+function rootsChanged(roots: string[]): string {
+  const words: Record<string, string> = { autoPts: "automation", autoWr: "automation", scenes: "Session View", sceneData: "Session View",
+    meta: "project settings", structure: "tracks", clips: "clips", markers: "sections", tempo: "tempo", sigs: "time signatures",
+    files: "Project Audio", folders: "Project Audio", mixGroups: "mix groups" };
+  const parts = [...new Set(roots.map((r) => (r.startsWith("dt:") ? "time" : words[r] ?? "")).filter(Boolean))];
+  return parts.length ? `${listNames(parts)} changed` : "";
 }
 /** What Lock holds: the picture, where it starts and its frame rate. */
 const pictureState = () => JSON.stringify([model.video()?.id ?? null, model.videoAt(), model.videoRate()]);
@@ -1730,12 +1749,13 @@ function describeEdit(a: ReturnType<typeof editSnapshot>, b: ReturnType<typeof e
     const found = new Set<string>();
     for (const id of ids) {
       const p = JSON.parse(x.get(id)!), q = JSON.parse(y.get(id)!);
-      for (const k of Object.keys(q)) if (JSON.stringify(p[k]) !== JSON.stringify(q[k])) found.add(words[k] ?? "changed");
+      for (const k of Object.keys(q)) if (JSON.stringify(p[k]) !== JSON.stringify(q[k]) && words[k] !== "") found.add(words[k] ?? "changed");
       if (p.span && q.span && (p.span.s !== q.span.s || p.span.t !== q.span.t)) found.add("moved");
       if (p.span && q.span && (p.span.n !== q.span.n || p.span.o !== q.span.o)) found.add("trimmed");
     }
     found.delete("span");
-    const verbs = [...found].join(" and ") || "changed";
+    if (!found.size) return "";
+    const verbs = [...found].join(" and ");
     return ids.length === 1 ? `${JSON.parse(y.get(ids[0])!).name} ${verbs}` : `${ids.length} ${words.$}: ${verbs}`;
   };
   const parts: string[] = [];
@@ -1743,7 +1763,8 @@ function describeEdit(a: ReturnType<typeof editSnapshot>, b: ReturnType<typeof e
   if (t.removed) parts.push(`${count(t.removed, "track")} removed`);
   if (c.added) parts.push(`${count(c.added, "clip")} restored`);
   if (c.removed) parts.push(`${count(c.removed, "clip")} removed`);
-  if (c.changed) parts.push(what(a.clips, b.clips, { $: "clips", span: "span", name: "renamed", gainDb: "gain changed", fades: "fades changed",
+  // Which clip plays on top (ct) changes with a move but isn't news on its own.
+  if (c.changed) parts.push(what(a.clips, b.clips, { $: "clips", span: "span", ct: "", name: "renamed", gainDb: "gain changed", fades: "fades changed",
     warp: "warp changed", wb: "warp changed", wm: "warp markers changed", lane: "moved to another take", ch: "channel changed" }));
   if (t.changed && !t.added && !t.removed) parts.push(what(a.tracks, b.tracks, { $: "tracks", name: "renamed", color: "color changed",
     volumeDb: "volume changed", pan: "pan changed", mute: "turned on or off", lanes: "takes changed", comp: "take choice changed",
@@ -1752,7 +1773,7 @@ function describeEdit(a: ReturnType<typeof editSnapshot>, b: ReturnType<typeof e
   else if (a.tempo !== b.tempo) parts.push("tempo map changed");
   if (a.markers !== b.markers) parts.push("sections changed");
   if (a.files !== b.files && !parts.length) parts.push("Project Audio changed");
-  return parts.join(", ");
+  return parts.filter(Boolean).join(", ");
 }
 
 // ---------- Canvas input ----------
@@ -2449,8 +2470,7 @@ function selectTrack(id: string, how?: "toggle" | "extend") {
 function forTracks(id: string, fn: (x: string) => void, linked = false) {
   const ids = editTargets(id, linked);
   if (ids.length < 2) { fn(id); return; }
-  sync.undo.groupStart();
-  try { ids.forEach(fn); } finally { sync.undo.groupEnd(); }
+  undo.step(null, () => ids.forEach(fn));
 }
 /**
  * Volume or pan moved on a selected track: the others move by as much
@@ -2463,8 +2483,8 @@ function relative(id: string, v: number, commit: boolean, value: (x: string) => 
   if (ids.length < 2) { set(id, v, commit); return; }
   const d = v - value(id); // the stored values: they change only when the move commits
   const to = new Map(ids.map((x) => [x, x === id ? v : lo === -60 && value(x) <= -60 ? value(x) : Math.min(hi, Math.max(lo, value(x) + d))]));
-  if (commit) sync.undo.groupStart();
-  try { for (const x of ids) set(x, to.get(x)!, commit); } finally { if (commit) sync.undo.groupEnd(); }
+  const all = () => { for (const x of ids) set(x, to.get(x)!, commit); };
+  if (commit) undo.step(null, all); else all();
 }
 
 function toggleSolo(id: string) { st.solo.has(id) ? st.solo.delete(id) : st.solo.add(id); invalidate(); }
@@ -2633,11 +2653,10 @@ function duplicateRange() {
 function split() {
   const r = st.range;
   if (!r) { splitKeep(clipIds(), playheadTick()); return; }
-  sync.undo.groupStart();
-  try {
+  undo.step("Separate Clip", () => {
     const ids = rangeClips(r).map((c) => c.id);
     model.split([...ids, ...model.split(ids, r.s)], r.e);
-  } finally { sync.undo.groupEnd(); }
+  });
   select(rangeClips(r).filter((c) => c.span.s >= r.s).map((c) => c.id), r);
 }
 /**
@@ -2857,13 +2876,12 @@ function clipGainStep(db: number) {
   if (!canEdit()) return;
   const cs = model.clips().filter((c) => ids.has(c.id));
   let partial = 0;
-  sync.undo.groupStart();
-  try {
+  undo.step("Clip Gain", () => {
     for (const c of cs) {
       if (range && rangeGain(c, range.s, range.e, db)) partial++;
       else model.setClip(c.id, { gainDb: Math.round(Math.max(-70, Math.min(24, c.gainDb + db)) * 10) / 10 });
     }
-  } finally { sync.undo.groupEnd(); }
+  });
   if (partial) { toast(`Clip gain ${db > 0 ? "+" : "−"}${Math.abs(db).toFixed(1)} dB on the range, with points at its edges.`); return; }
   const g = Math.max(-70, Math.min(24, cs[0].gainDb + db));
   toast(`Clip gain ${g > 0 ? "+" : g < 0 ? "−" : ""}${Math.abs(g).toFixed(1)} dB${cs.length > 1 ? ` on the first of ${cs.length} clips` : ""}.`);
@@ -3156,7 +3174,7 @@ const audioTrackSelected = () => !!st.selectedTrack && model.tracks().some((t) =
 
 // ---------- Clip Mute, color, Reverse, Consolidate (./clipTools.ts) ----------
 
-const toolDeps = { get model() { return model; }, get media() { return media; }, engine, get undo() { return sync.undo; } };
+const toolDeps = { get model() { return model; }, get media() { return media; }, engine, get undo() { return undo; } };
 /** The clips Reverse and Mute act on: the selected ones, or with a range, the pieces in it (split off first). */
 function clipsHere(splitRange: boolean): Clip[] {
   const r = st.range;
@@ -3230,7 +3248,7 @@ commands.push(
   { id: "redo", label: "Redo", group: "Edit", keys: isMac ? ["Mod+Shift+Z"] : ["Mod+Shift+Z", "Mod+Y"], run: () => undoRedo("Redo") },
   { id: "cut", label: "Cut", group: "Edit", keys: ["Mod+X"], run: () => { copySelection(); deleteSelection(); }, enabled: hasSel },
   { id: "copy", label: "Copy", group: "Edit", keys: ["Mod+C"], run: copySelection, enabled: hasSel, viewer: true },
-  { id: "paste", label: "Paste at Playhead", group: "Edit", keys: ["Mod+V"], run: () => paste(), enabled: () => clipboard.length > 0 },
+  { id: "paste", label: "Paste at Playhead", step: "Paste", group: "Edit", keys: ["Mod+V"], run: () => paste(), enabled: () => clipboard.length > 0 },
   // With no clips or time selected, the selected track (Live's Cmd+D on a track).
   { id: "duplicate", label: "Duplicate", group: "Edit", keys: ["Mod+D"], run: () => (st.range ? duplicateRange() : hasSel() ? select(model.duplicate(clipIds())) : duplicateTrack()),
     enabled: () => hasSel() || audioTrackSelected() },
@@ -3246,7 +3264,7 @@ commands.push(
   { id: "fade-out", label: "Fade Out from Playhead", group: "Edit", keys: ["G"], run: () => fadeTo("out") },
   { id: "remove-crossfade", label: "Remove Crossfades", group: "Edit", keys: ["Mod+Alt+Delete"], run: removeCrossfades, enabled: hasSel },
   // Pro Tools' Clip Mute is Cmd+M, which the Mac's browsers keep for minimizing.
-  { id: "clip-mute", label: "Mute or Unmute Clips", group: "Edit", keys: [isMac ? "Ctl+M" : "Mod+M"], run: muteClips },
+  { id: "clip-mute", label: "Mute or Unmute Clips", step: "Clip Mute", group: "Edit", keys: [isMac ? "Ctl+M" : "Mod+M"], run: muteClips },
   { id: "copy-to-main", label: "Copy Selection to Main", group: "Edit", keys: ["Shift+Alt+ArrowUp"], run: () => copyToMain(), enabled: () => !!st.laneSel },
   { id: "reverse", label: "Reverse Clips", group: "Edit", keys: ["Alt+Shift+R"], run: () => void reverse(), enabled: hasSel },
   { id: "consolidate", label: "Consolidate", group: "Edit", keys: ["Alt+Shift+3"], run: () => void consolidateSel(), enabled: hasSel },
@@ -3273,9 +3291,9 @@ commands.push(
   { id: "spot-stamp", label: "Spot to Original Time Stamp", group: "Edit", keys: [], run: () => spotToStamp(), enabled: () => selectedClips().some((c) => stampOf(c) !== null) },
 
   // Cmd+G groups the plug-ins selected in Track View, else the selected tracks (Leo 2026-10-28).
-  { id: "group-fx", label: "Group Tracks or Plug-ins", group: "Tracks", keys: ["Mod+G"], run: () => (fxGrouping() ? groupFx() : groupSelectedTracks()),
+  { id: "group-fx", label: "Group Tracks or Plug-ins", step: "Group", group: "Tracks", keys: ["Mod+G"], run: () => (fxGrouping() ? groupFx() : groupSelectedTracks()),
     enabled: () => fxGrouping() || selectedTracks().some((x) => model.track(x)?.kind === "audio") },
-  { id: "ungroup-fx", label: "Ungroup Tracks or Plug-ins", group: "Tracks", keys: ["Mod+Shift+G"], run: () => (fxUngrouping() ? ungroupFx() : ungroupSelected()),
+  { id: "ungroup-fx", label: "Ungroup Tracks or Plug-ins", step: "Ungroup", group: "Tracks", keys: ["Mod+Shift+G"], run: () => (fxUngrouping() ? ungroupFx() : ungroupSelected()),
     enabled: () => fxUngrouping() || !!model.track(st.selectedTrack)?.group },
   { id: "group-tracks", label: "Group Tracks", group: "Tracks", keys: [], run: () => groupSelectedTracks(),
     enabled: () => selectedTracks().some((x) => model.track(x)?.kind === "audio") },
@@ -3292,7 +3310,7 @@ commands.push(
   { id: "track-up", label: "Select Track Above", group: "Tracks", keys: ["ArrowUp"], run: () => selectTrackBy(-1), viewer: true },
   { id: "track-down", label: "Select Track Below", group: "Tracks", keys: ["ArrowDown"], run: () => selectTrackBy(1), viewer: true },
   { id: "solo", label: "Solo Selected Track", group: "Tracks", keys: ["Shift+S", "S"], run: () => { const t = selected(); if (t) toggleSolo(t.id); }, viewer: true },
-  { id: "mute", label: "Mute Selected Track", group: "Tracks", keys: ["Shift+M", "M", "0"], run: () => { const t = selected(); if (t) toggleMute(t.id); } },
+  { id: "mute", label: "Mute Selected Track", step: "Mute", group: "Tracks", keys: ["Shift+M", "M", "0"], run: () => { const t = selected(); if (t) toggleMute(t.id); } },
   { id: "fold", label: "Show or Hide Takes", group: "Tracks", keys: ["U"], run: () => { const t = selected(); if (t) ctx.act.fold(t.id); }, viewer: true },
   // Pro Tools' Mix / Edit window key: the Session View is Togeda's mixer.
   { id: "view", label: "Arrangement or Session View", group: "View", keys: ["Mod+="], run: () => setView(st.view === "session" ? "arrange" : "session"), viewer: true },
@@ -3319,6 +3337,15 @@ commands.push(
   { id: "info-help", label: "Show or Hide Info Bar Help", group: "View", keys: ["?"], run: info.toggleHelp, viewer: true },
   { id: "shortcuts", label: "Keyboard Shortcuts", group: "View", keys: ["Mod+/"], run: () => ctx.act.setShortcuts(!st.shortcuts), viewer: true },
 );
+// What a command writes is one undo step named after it ("Undo: Duplicate"),
+// whether it ran from a key, a menu or a panel (./undo.ts). A label that
+// names a choice ("Mute or Unmute Clips") leaves it to a step inside, or to
+// what Undo finds changed.
+for (const c of commands) {
+  if (c.id === "undo" || c.id === "redo") continue;
+  const run = c.run, name = c.step ?? (/ or |\/|…$/.test(c.label) ? null : c.label);
+  c.run = () => undo.step(name, run);
+}
 
 // The Live key set (Leo 2026-10-28, chosen in the shortcut sheet): Live's
 // keys where they differ from Pro Tools'; every other command keeps its keys.
@@ -3835,7 +3862,7 @@ function trackMenu(id: string): MenuEntry[] {
   // Mix groups and VCAs this track can join; with several tracks selected, all of them do.
   const picked = () => (selectedTracks().includes(id) ? selectedTracks() : [id]).filter((x) => !model.track(x)?.vca);
   const n = selectedTracks().includes(id) ? picked().length : 1;
-  const forPicked = (fn: (x: string) => void) => { sync.undo.groupStart(); try { picked().forEach(fn); } finally { sync.undo.groupEnd(); } };
+  const forPicked = (fn: (x: string) => void) => undo.step("Mix Group", () => picked().forEach(fn));
   const mg = model.mixGroup(t.mix);
   const vcas = model.tracks().filter((x) => x.vca);
   const mixMenu: MenuEntry = { id: "mix-group", label: "Mix Group", items: [
@@ -3912,7 +3939,7 @@ async function commit(id: string) {
   let shown = -1;
   toast(`Committing ${t.name}…`);
   try {
-    const nid = await commitTrack({ model, media, engine, bridge, undo: sync.undo, progress: (d) => {
+    const nid = await commitTrack({ model, media, engine, bridge, undo, progress: (d) => {
       const pct = Math.floor(d * 10) * 10;
       if (pct !== shown) { shown = pct; toast(`Committing ${t.name}… ${pct}%`); }
     } }, id);
@@ -3991,32 +4018,35 @@ async function importAt(files: File[], trackId: string | null, tick: number) {
   files = files.filter((f) => !projects.includes(f));
   const added: string[] = [];
   const place = await stampedPlaces(files, tick);
-  // Each file lands as soon as it is decoded, with "3 of 30" while the rest
-  // come in (stress X4: a batch showed nothing for up to 45 s). The whole drop
-  // is one undo step (scenario run: 13 stems took 13 undos), and Warp on the
-  // loops in it is the step after, so the first Cmd+Z turns Warp off.
+  // The toast counts "3 of 30" while the files are read (stress X4: a batch
+  // showed nothing for up to 45 s). The whole drop is one undo step
+  // (scenario run: 13 stems took 13 undos), written once every file is in:
+  // a step left open across the waits took in whatever else was edited
+  // meanwhile, and split in pieces when a collaborator edited (2026-10-29
+  // undo audit). Warp on the loops in it is the step after, so the first
+  // Cmd+Z turns Warp off.
   const acid = new Map<string, number | null>();
-  sync.undo.groupStart();
-  try {
-    for (const [i, f] of files.entries()) {
-      const of = files.length > 1 ? `${i + 1} of ${files.length}: ` : "";
-      if (of && f.size < 8 << 20) toast(`Importing ${of}${f.name}…`);
-      if (/\.wave?$/i.test(f.name)) acid.set(f.name.replace(/\.[^.]+$/, ""), await bpmFromAcidFile(f));
-      const [info] = await media.importFiles([f], importProgress(of));
-      if (!info) continue;
-      if (!canEdit()) break;
+  const got: { i: number; info: { hash: string; frames: number; name: string } }[] = [];
+  for (const [i, f] of files.entries()) {
+    const of = files.length > 1 ? `${i + 1} of ${files.length}: ` : "";
+    if (of && f.size < 8 << 20) toast(`Importing ${of}${f.name}…`);
+    if (/\.wave?$/i.test(f.name)) acid.set(f.name.replace(/\.[^.]+$/, ""), await bpmFromAcidFile(f));
+    const [info] = await media.importFiles([f], importProgress(of));
+    if (info) got.push({ i, info });
+    if (!canEdit()) break;
+  }
+  if (got.length && canEdit()) undo.step(got.length === 1 ? "Import Audio" : `Import ${got.length} Files`, () => {
+    for (const { i, info } of got) {
       const name = info.name.slice(0, 64);
-      const t = added.length === 0 && trackId ? trackId : model.addTrack(name);
+      const t = added.length === 0 && trackId && model.track(trackId) ? trackId : model.addTrack(name);
       // An empty track nobody named takes the file's name, as a new track would.
       const into = model.track(t);
       if (t === trackId && into && /^Audio \d+$/.test(into.name) && !model.clips().some((c) => c.span.t === t)) model.setTrack(t, { name });
-      const id = model.addClip({ track: t, tick: place.at[i], blob: info.hash, frames: info.frames, name });
+      added.push(model.addClip({ track: t, tick: place.at[i], blob: info.hash, frames: info.frames, name }, false));
       const stamp = place.stamps[i];
       if (stamp !== null) model.setFileStamp(info.hash, stamp, false);
-      added.push(id);
-      if (added.length === 1) { select([id]); reveal(model.clips().find((c) => c.id === id)?.span.t ?? "", place.at[i]); }
     }
-  } finally { sync.undo.groupEnd(); }
+  });
   autoWarp(added, acid);
   if (place.note && added.length) toast(place.note);
   else if (files.length > 1 && added.length) toast(`Imported ${added.length} file${added.length === 1 ? "" : "s"}.`);
@@ -4057,12 +4087,11 @@ async function importGuide(f: File, tick: number): Promise<string | null> {
   const [info] = await media.importFiles([f], importProgress(""));
   if (!info || !canEdit()) return null;
   let t = "", id = "";
-  sync.undo.groupStart();
-  try {
+  undo.step("Import Audio", () => {
     t = model.addTrack(info.name.slice(0, 64));
     model.moveTrack(t, model.tracks().find((x) => x.id !== t)?.id ?? null);
     id = model.addClip({ track: t, tick, blob: info.hash, frames: info.frames, name: info.name.slice(0, 64) });
-  } finally { sync.undo.groupEnd(); }
+  });
   select([id]);
   st.selectedTrack = t;
   reveal(t, tick);
@@ -4115,10 +4144,7 @@ function autoWarp(ids: string[], acid = new Map<string, number | null>()) {
   // Songs stay as they are until asked (ENG-84): the Clip View offers Warp.
   const note = !songs.length ? "" : `${songs.length === 1 ? songs[0].name : `${songs.length} songs`} came in at ${songs.length === 1 ? "its" : "their"} own speed. Press Warp in the Clip View to find the beats and follow the tempo.`;
   if (!found.length) { if (note) toast(note); return; }
-  sync.undo.groupStart();
-  try {
-    for (const { c, g } of found) warpLoop(c, g, WARP_ON);
-  } finally { sync.undo.groupEnd(); }
+  undo.step("Warp", () => { for (const { c, g } of found) warpLoop(c, g, WARP_ON); });
   const what = found.length === 1 ? `${found[0].c.name} (${fmtBpm(found[0].g.from === "length" ? Math.round(found[0].g.bpm) : found[0].g.bpm)} BPM)` : `${found.length} loops`;
   toast(`Warped ${what} to the project tempo. ${keyLabel("Mod+Z")} turns Warp off.${note ? ` ${note}` : ""}`);
 }
@@ -4130,8 +4156,7 @@ function setWarpOn(id: string, on: boolean) {
   if (on && !c.wb && !c.wm.length && a && a.frames / RATE > LOOP_SECONDS) { void autoWarpSong(id, true); return; }
   const g = on && !c.wb ? clipGuess(c) : null;
   if (g) {
-    sync.undo.groupStart();
-    try { warpLoop(c, g, { ...(c.warp ?? WARP_ON), on }); } finally { sync.undo.groupEnd(); }
+    undo.step("Warp", () => warpLoop(c, g, { ...(c.warp ?? WARP_ON), on }));
     return;
   }
   // No tempo of its own: the song's where it sits, whole.
@@ -4184,12 +4209,11 @@ async function autoWarpSong(id: string, turningOn = false) {
   let s = Math.round(c.span.s + to - at);
   if (s < 0 && s > -PPQ / 32) s = 0; // a few ms early at the very start: start at 0 instead of a beat later
   while (s < 0) s += inTime ? beat : tm.ticksPerBarAt(0);
-  sync.undo.groupStart();
-  try {
+  undo.step("Auto-Warp", () => {
     model.setWarp(id, { ...(c.warp ?? WARP_ON), on: true }, bpm);
     model.setWarpMarkers(id, markers);
     model.setSpan(id, { ...c.span, s });
-  } finally { sync.undo.groupEnd(); }
+  });
   toast(`Warped ${c.name} at ${bpm} BPM with a marker on each of its ${markers.length} bars. ${keyLabel("Mod+Z")} undoes it.`);
 }
 function setWarpMode(id: string, mode: WarpMode) {
@@ -4219,10 +4243,7 @@ async function importProjectFile(file: File) {
   importing = true;
   const release = holdReload("An import");
   const aaf = /\.aaf$/i.test(file.name);
-  const group = (write: () => void) => {
-    sync.undo.groupStart();
-    try { write(); } finally { sync.undo.groupEnd(); }
-  };
+  const group = (write: () => void) => undo.step(aaf ? "Import AAF" : "Import DAWproject", write);
   try {
     importReport = aaf
       ? await importAaf(file, { model, media, user: sync.user, progress: toast, group, picture: model.video() ? { ...pic.place(), offset: 0 } : null })
@@ -4432,13 +4453,12 @@ function defaultTarget(): { track: string | null; tick: number } {
 function placeAudio(items: { hash: string; frames: number; name: string; offset?: number }[], track: string | null, tick: number) {
   if (!canEdit() || !items.length) return;
   const added: string[] = [];
-  sync.undo.groupStart();
-  try {
+  undo.step("Add Audio", () => {
     for (const it of items) {
       const t = items.length === 1 && track ? track : model.addTrack(it.name.slice(0, 64));
       added.push(model.addClip({ track: t, tick: Math.max(0, tick + (it.offset ?? 0)), blob: it.hash, frames: media.get(it.hash)?.frames ?? it.frames, name: it.name.slice(0, 64) }));
     }
-  } finally { sync.undo.groupEnd(); }
+  });
   autoWarp(added);
   select(added); // dropped clips are selected, ready to nudge or trim (N7)
 }
@@ -4498,7 +4518,7 @@ async function importOnly(files: File[], folder: string | null = null) {
   if (!audio.length) return;
   importFolder = folder;
   const added = await media.importFiles(audio, importProgress()).finally(() => { importFolder = null; });
-  doc.commit();
+  undo.step(added.length === 1 ? "Add File" : `Add ${added.length} Files`, () => {}); // the listings written as they came in
   const where = folder ? model.folders().find((f) => f.id === folder)?.name ?? "Project Audio" : "Project Audio";
   toast(added.length === 1 ? `Added ${added[0].name} to ${where}` : `Added ${added.length} files to ${where}`);
   invalidate();
@@ -4578,8 +4598,7 @@ function loadDemo() {
   if (!model.masterId() || !sync.joined()) { demoQueued = true; return; }
   demoQueued = false;
   if (!canEdit() || model.clips().length) return;
-  sync.undo.groupStart();
-  try { writeDemo(); } finally { sync.undo.groupEnd(); }
+  undo.step("Load Demo Song", writeDemo);
 }
 function writeDemo() {
   const bpm = model.bpm();
@@ -4810,6 +4829,7 @@ async function switchProject(id: string, push = true) {
     sync = next;
     ({ doc, me } = sync);
     model = new Model(doc, sync.user);
+    undo = newUndo();
     sessionData = new Session(model, sync.user);
     launcher = new Launcher();
     pipe = newPipe();
@@ -4819,7 +4839,7 @@ async function switchProject(id: string, push = true) {
     tempoEdit = newTempoEdit();
     pic = newPic();
     picEdit = newPicEdit();
-    Object.assign(ctx, { model, sync, media, picture: { track: pic, edit: picEdit }, tempo: tempoEdit, session: newSession() });
+    Object.assign(ctx, { model, sync, undo, media, picture: { track: pic, edit: picEdit }, tempo: tempoEdit, session: newSession() });
     Object.assign(st, freshState(), { loading: true });
     clockChosen = false;
     restoreView();

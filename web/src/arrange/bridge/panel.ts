@@ -6,6 +6,7 @@
 import { storeFxState } from "../fxstates";
 import { newId, type FxParamInfo, type Model, type Track } from "../model";
 import type { BridgeClient, PluginInfo } from "./client";
+import type { Undo } from "../undo";
 
 export type PanelHost = {
   bridge: BridgeClient;
@@ -15,6 +16,7 @@ export type PanelHost = {
   canEdit: () => boolean;
   user: () => string;
   toast: (text: string) => void;
+  undo: Pick<Undo, "begin" | "hold">;
 };
 
 // Apple's own effects, on every Mac: the 8 x 2 measurement uses them.
@@ -25,6 +27,7 @@ export function createPluginPanel(h: PanelHost) {
   const saves = new Map<string, number>(); // "track|key" -> latest settings save, so an older upload can't win
   const warned = new Set<string>(); // slots whose settings were too big to save, told once
   let lastParamCommit = 0;
+  let endDrag: ((keep?: boolean) => void) | null = null;
   function saveInline(track: string, key: string, plugin: string, data: string, params: (FxParamInfo & { v: number })[]) {
     if (h.model.setFxState(track, key, plugin, data, params) || warned.has(`${track}|${key}`)) return;
     warned.add(`${track}|${key}`);
@@ -83,8 +86,19 @@ export function createPluginPanel(h: PanelHost) {
     insert,
     bench,
     setParam,
-    /** Slider drags: hold the parameter list still until release. */
-    setDragging(on: boolean) { ui.dragging = on; if (!on) h.model.doc.commit(); },
+    /**
+     * Slider drags: hold the parameter list still until release. The drag,
+     * with the commits collaborators hear it by, is one undo step; `keep`
+     * false is Esc (the knob has put the value back).
+     */
+    setDragging(on: boolean, keep = true) {
+      if (on === ui.dragging) return;
+      ui.dragging = on;
+      if (on) { endDrag = h.undo.begin("Plug-in Parameter"); return; }
+      h.model.doc.commit();
+      endDrag?.(keep);
+      endDrag = null;
+    },
     /**
      * Saved settings for a slot (from the bridge's "state" reply): stored in
      * the bucket and only their hash written into the project. Offline, the
@@ -104,7 +118,10 @@ export function createPluginPanel(h: PanelHost) {
     },
     /** A parameter the plug-in changed itself (its own window): into the project. */
     saveParam(track: string, key: string, id: string, v: number) {
-      if (h.canEdit()) h.model.setFxParam(track, key, id, v);
+      if (!h.canEdit()) return;
+      // The plug-in sends a turn about 20 times a second, with no end: a run of them is one undo step.
+      if (!ui.dragging) h.undo.hold(`fx:${track}|${key}`, "Plug-in Parameter");
+      h.model.setFxParam(track, key, id, v);
     },
   };
 }

@@ -13,6 +13,7 @@ import * as z from "zod/mini";
 import { supabase, devUser } from "../../account";
 import { decode, detectKnob, encode, relStep, sameSrc, srcText, type KnobMode, type Src } from "./decode";
 import { target, type MidiHost, type Target } from "./targets";
+import { QUIET } from "../undo";
 
 export type Takeover = "pickup" | "scale" | "none";
 export type Mapping = {
@@ -302,8 +303,9 @@ export class MidiControl {
     if (!this.h.canEdit()) return;
     const raw = JSON.stringify(this.project);
     this.projectRaw = raw;
+    this.h.model.doc.commit(); // an edit still pending stays undoable
     this.h.model.doc.getMap(DOC_MAP).set(this.h.model.user, raw);
-    this.h.model.doc.commit({ origin: "midi-map" }); // not a step for Undo (sync/client.ts)
+    this.h.model.doc.commit({ origin: QUIET.midiMap }); // not a step for Undo (../undo.ts)
   }
 }
 

@@ -18,6 +18,8 @@ export type Command = {
   keyText?: string;
   /** Also runs while the user can only view (zoom, transport, selection). */
   viewer?: boolean;
+  /** What Undo calls the step the command makes, when the label won't do ("Paste at Playhead": "Paste"). */
+  step?: string;
 };
 
 const CODES: Record<string, string[]> = {
