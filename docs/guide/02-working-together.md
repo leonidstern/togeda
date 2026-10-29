@@ -49,7 +49,9 @@ Togeda Bridge; see [Togeda Bridge](03-togeda-bridge.md#use-plug-ins).
 **Cmd+Z** undoes only your own edits, never someone else's. If someone changed
 the same thing after you (moved the clip you moved, turned the same fader),
 their change stays, and the message says so: "Undo Move Clip. Kept a newer
-change by Ben." Each browser tab keeps its own undo history, the
+change by Ben." Undo also brings back what was selected before the step (the
+clip you deleted comes back selected), and Redo what was selected when you
+undid it. Each browser tab keeps its own undo history, the
 last 200 steps; a reload or another project starts a new one. To go back
 further, or to undo everyone's edits, restore a version (see
 [Version history](#version-history)).
@@ -58,7 +60,9 @@ The **Undo** tab of the History panel (**Option+H**) lists your steps in
 this tab by name and time, newest on top. The blue **Now** line marks where the song is; the grayed steps above it are the
 ones Redo can put back. Click a step to go back, or forward, to just after
 it; **Opened in this tab** undoes them all. Collaborators' newer changes are
-kept, as with Cmd+Z.
+kept, as with Cmd+Z. A long jump runs while you watch the song change, with
+"Going back 37 steps: 12 done" at the bottom of the window; **Esc** stops it
+where it is. You can't edit until it's done or stopped.
 
 ![Undo History](images/undo-history.png)
 
