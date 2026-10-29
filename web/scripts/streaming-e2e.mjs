@@ -113,6 +113,18 @@ ok("a jump while playing sounds again within a moment", p2 > 0.05 && m2 < 0.5 * 
 await sleep(1500);
 const m3 = await misses();
 ok("then plays on from disk with nothing missed", m3 === 0, `${m3} frames missed`);
+// A better copy arriving while it plays (a collaborator's proxy, then the original): the old one plays until the new one's pages are in.
+await misses();
+const swapped = await page.evaluate(async () => {
+  const { media, engine, model } = __arrange, h = model.clips()[0].blob, a = media.get(h);
+  media.audio.set(h, { ...a, version: a.version + 1 });
+  media.refresh(h);
+  for (let i = 0; i < 40 && engine.sources.get(h)?.version !== a.version + 1; i++) await new Promise((r) => setTimeout(r, 50));
+  await new Promise((r) => setTimeout(r, 500));
+  return engine.sources.get(h)?.version === a.version + 1;
+});
+const m4 = await misses();
+ok("a new copy arriving while it plays takes over with no gap", swapped && m4 === 0, `${swapped ? "swapped" : "not swapped"}, ${m4} frames missed`);
 const menu = await page.evaluate(() => JSON.stringify(__arrange.engine.audioStatus().disk));
 ok("the Audio menu has what it reads", /"files":1/.test(menu), menu);
 ok("no disk dropouts in the list", !(await page.evaluate(() => __arrange.drops.list.some((d) => d.cause === "disk"))), await page.evaluate(() => JSON.stringify(__arrange.drops.list)));

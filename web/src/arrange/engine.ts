@@ -317,7 +317,9 @@ export class Engine {
   /** Frees an engine source; a streamed one once the streamer has stopped filling its page table. */
   private freeSource(id: number) {
     if (!this.pagedIds.delete(id)) { this.mod?._daw_source_free(id); return; }
-    void this.streamer.drop(id).then(() => this.mod?._daw_source_free(id));
+    // Its pages leave their table at once on a drop, so it waits until the
+    // snapshot the audio thread plays has moved on (a frame or two; a hidden tab's are 100 ms).
+    setTimeout(() => void this.streamer.drop(id).then(() => this.mod?._daw_source_free(id)), 1000);
   }
 
   // Audio nothing needs, by hash: since when (N6).
@@ -385,16 +387,36 @@ export class Engine {
   private paged(media: Media, hash: string, version: number, frames: number, channels: number): number {
     const m = this.mod!, known = this.sources.get(hash);
     if (known?.version === version) return known.id;
+    const key = `${hash}#${version}`;
+    if (known && this.swapping.has(key)) return known.id;
     const disk = media.get(hash)?.disk;
     const id = disk ? m._daw_source_paged(frames, channels) : -1;
     if (id < 0) return known?.id ?? -1;
     this.streamer.grew(m.HEAPU8.buffer as SharedArrayBuffer); // the table can sit past where the worker's view ends
     this.streamer.add(id, hash, disk!, frames, channels, m._daw_source_table(id));
     this.pagedIds.add(id);
-    if (known) this.freeSource(known.id); // a proxy's pages, replaced by the original's
-    this.sources.set(hash, { version, id });
-    return id;
+    if (!known) {
+      this.sources.set(hash, { version, id });
+      return id;
+    }
+    // A proxy replaced by the original (or a copy in memory by one on disk):
+    // the old one plays on until the new one's pages where it plays are in
+    // (as N4 for memory), then the next snapshot takes the new one.
+    this.swapping.add(key);
+    const spans = this.diskSpans.filter((sp) => sp[0] === known.id).map((sp): DiskSpan => [id, sp[1], sp[2], sp[3]]);
+    const from = this.playing() ? this.position() : this.parkedAt ?? this.position();
+    void Promise.race([this.streamer.want(spans, from, CUE_S, RATE, this.loopStart, true), new Promise<void>((ok) => setTimeout(ok, 1000))]).then(() => {
+      this.swapping.delete(key);
+      const now = this.sources.get(hash);
+      if (media.get(hash)?.version !== version || !now || now.version === version) { this.freeSource(id); return; }
+      this.freeSource(now.id);
+      this.refused.clear();
+      this.sources.set(hash, { version, id });
+      media.refresh(hash); // the page publishes the project again
+    });
+    return known.id;
   }
+  private swapping = new Set<string>(); // `hash#version` paged copies waiting for their first pages
 
   // Copying a long file in one go held the page up (about half a second for
   // 30 MB of WAV), so it goes in slices between frames.

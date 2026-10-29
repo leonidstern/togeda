@@ -57,6 +57,8 @@ export class Media {
 
   onReady(cb: (hash: string) => void) { this.listeners.push(cb); }
   private notify(hash: string) { for (const cb of this.listeners) cb(hash); }
+  /** Tells the page `hash` changed (the engine took a new copy of it). */
+  refresh(hash: string) { this.notify(hash); }
 
   /** Another project opens in this page: downloads stop and the demo worker goes. */
   close() {
