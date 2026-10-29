@@ -831,18 +831,25 @@ function setViewRange(s: number, e: number) {
   if (engine.playing()) followPaused = true; // as a scroll: Follow waits until the playhead is back in view
   invalidate(false);
 }
+// The song's part of the overview, made again only with a new scene (an edit,
+// a collaborator): read from the project every frame, it cost scrolling 2-3 ms a frame.
+let ovSong: { scene: Scene | null; bar: number; songEnd: number; tracks: OverviewData["tracks"]; sections: [number, number][] } =
+  { scene: null, bar: 0, songEnd: 0, tracks: [], sections: [] };
 function overviewData(ph: number): OverviewData {
-  const bar = model.ticksPerBar();
+  if (ovSong.scene !== scene) {
+    const bar = model.ticksPerBar(), songEnd = Math.max(model.songEndTick(), 16 * bar);
+    const byRow = new Map<number, [number, number][]>();
+    for (const c of scene.clips) if (!c.dim) (byRow.get(c.row) ?? byRow.set(c.row, []).get(c.row)!).push([c.s, c.e]);
+    ovSong = { scene, bar, songEnd,
+      tracks: scene.rows.flatMap((r, i) => r.kind === "track" ? [{ color: r.color, clips: byRow.get(i) ?? [] }] : []),
+      sections: model.sections().map((x) => [x.start, Number.isFinite(x.end) ? x.end : songEnd] as [number, number]) };
+  }
+  const { bar, songEnd, tracks, sections } = ovSong;
   const view: [number, number] = [st.scrollTick, st.scrollTick + size.w / st.pxPerTick];
-  const songEnd = Math.max(model.songEndTick(), 16 * bar);
   // The song and a little after it, and my view past it.
   const total = Math.max(songEnd + 4 * bar, view[1]);
-  const byRow = new Map<number, [number, number][]>();
-  for (const c of scene.clips) if (!c.dim) (byRow.get(c.row) ?? byRow.set(c.row, []).get(c.row)!).push([c.s, c.e]);
-  const tracks = scene.rows.flatMap((r, i) => r.kind === "track" ? [{ color: r.color, clips: byRow.get(i) ?? [] }] : []);
   return {
-    total, tracks, view, playhead: ph,
-    sections: model.sections().map((x) => [x.start, Number.isFinite(x.end) ? x.end : songEnd] as [number, number]),
+    total, tracks, view, playhead: ph, sections,
     loop: st.loop.e > st.loop.s ? st.loop : null,
     pins: (collab?.threads() ?? []).filter((t) => !t.resolved && t.anchor.k !== "song").map((t) => collab!.tickOf(t.anchor)),
   };
@@ -1094,7 +1101,10 @@ function fmtLen(t: number, from = 0): string {
   return `${Math.floor(t / tpb)}.${Math.floor((t % tpb) / beatT)}.${Math.floor((t % beatT) / (beatT / 4))}`;
 }
 
-const view = (): View => ({ pxPerTick: st.pxPerTick, scrollTick: st.scrollTick, scrollY: st.scrollY, width: size.w, height: size.h, pin: pinOf() });
+// The pointer over the timeline (the zoom keys zoom there, waveforms sharpen there first).
+let overTimeline = false, pointerX: number | null = null;
+const view = (): View => ({ pxPerTick: st.pxPerTick, scrollTick: st.scrollTick, scrollY: st.scrollY, width: size.w, height: size.h, pin: pinOf(),
+  focusX: overTimeline && pointerX !== null ? pointerX : undefined });
 /** Main and its lanes: where they start and how tall they are together. */
 function mainBlock(): { y: number; h: number } | null {
   const i = rows.findIndex((r) => r.kind === "master"), last = rows.at(-1);
@@ -3562,7 +3572,6 @@ addEventListener("pointerup", (ev) => {
 // The hand only works over the timeline: elsewhere Space plays on the way
 // down, without waiting for the key to come up (S7).
 let space: { used: boolean } | null = null;
-let overTimeline = false, pointerX: number | null = null;
 canvasEl.addEventListener("pointerenter", () => { overTimeline = true; });
 canvasEl.addEventListener("pointerleave", () => { overTimeline = false; pointerX = null; });
 canvasEl.addEventListener("pointermove", (ev) => { pointerX = local(ev).x; });

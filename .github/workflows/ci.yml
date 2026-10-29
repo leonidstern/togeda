@@ -124,6 +124,9 @@ jobs:
       - name: Launching Session clips (boundaries, loops, stops, arrangement cuts)
         run: node scripts/launcher-test.mjs
         working-directory: web
+      - name: Waveform levels (peaks and loudness over any range)
+        run: node scripts/peaks-test.mjs
+        working-directory: web
       - run: node scripts/dawproject-test.mjs
         working-directory: web
       - name: AAF import (editor sequences with embedded audio)

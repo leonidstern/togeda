@@ -212,6 +212,11 @@ panel, edit summaries in History, FLAC for Clip FX renders, renaming inserts
 - Every Bridge-to-page message needs a Zod schema in
   `web/src/arrange/bridge/messages.ts` or the page drops it.
 - Never stretch or scan plug-ins on a real-time or main thread.
+- Timeline waveforms (2026-10-29, "zoom like native"): builds share a 4 ms
+  budget per frame (stretched shapes stand in), copies of a file share one
+  shape, and sample lines with a few samples a pixel (and the fills under
+  them) are drawn without antialiasing (it cost the GPU ~10 ms a clip each
+  frame). Check with `web/scripts/zoom-bench.mjs`.
 - Never write a clip's `span` raw: use `model.setSpan` / `stored()` (Delete
   Time counters).
 - Local stack: docs/dev/setup.md. Rebuild the engine Wasm after engine

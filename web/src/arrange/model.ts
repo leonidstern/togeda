@@ -465,9 +465,11 @@ export class Model {
   private memo = new Map<string, unknown[]>();
   private memoAt = "";
   private cached<T>(name: string, make: () => T[]): T[] {
-    // Uncommitted edits (a drag writes as it goes, commits on release) only
-    // add ops, so their count tells one pending state from the next.
-    const at = `${JSON.stringify(this.doc.frontiers())}+${this.doc.getPendingTxnLength()}`;
+    // Ops are only ever added (edits, undo, collaborators' changes), so the
+    // count tells one state from the next, and uncommitted edits (a drag
+    // writes as it goes, commits on release) count as pending until then.
+    // Reading the frontiers each time cost a frame 2-3 ms of text decoding.
+    const at = `${this.doc.opCount()}+${this.doc.getPendingTxnLength()}`;
     if (at !== this.memoAt) { this.memo.clear(); this.memoAt = at; }
     let v = this.memo.get(name) as T[] | undefined;
     if (!v) { v = make(); this.memo.set(name, v); }
