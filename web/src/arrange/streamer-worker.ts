@@ -30,10 +30,15 @@ export type StreamerOut =
   | { t: "ready"; ready: number }
   | { t: "stats"; reads: number; bytes: number; ms: number; failed: number; broken: number };
 
-// Reads in flight, for several files at once: one OPFS read takes about
-// 2.5 ms, so four at a time kept up with about 64 stereo files but not 128
-// or 256 (Ardour comparison 2026-10-29, option 11).
+// Reads in flight, for several files at once, and RUN pages of one file in
+// one read (the page wanted and the ones after it, while slots are free):
+// reading from disk costs per read more than per byte (on Leo's Mac, 16
+// reads at a time: 117 MB/s in 128 KB reads, 354 MB/s in 384 KB, 2.4 GB/s
+// in 1 MB), so a page at a time kept up with about 64 stereo files but not
+// 128 or 256, which need 49 and 98 MB/s (Ardour comparison 2026-10-29,
+// option 11).
 const READS = 16;
+const RUN = 4;
 const COOL_MS = 100;      // a slot out of its table rests this long before it is filled again
 const KEEP_MS = 2000;     // a page nobody asked for this long gives its slot back
 // Free or cooling slots kept in hand: pages nobody wants now (the ones just
@@ -121,38 +126,51 @@ function pump() {
         if (!later) later = setTimeout(() => { later = null; pump(); }, cooling.length ? Math.max(5, COOL_MS - (now - cooling[0].at)) : COOL_MS);
         return;
       }
-      void read(id, s, p, sl);
+      // The pages after it come in the same read, wanted yet or not: playing on, they soon are.
+      const slots = [sl];
+      for (let q = p + 1; q < p + RUN && q * PAGE_FRAMES < s.frames; q++) {
+        if (s.pages.has(q) || loading.has(pk(id, q))) break;
+        const more = slot(now);
+        if (more === null) break;
+        slots.push(more);
+      }
+      void read(id, s, p, slots);
     }
     if (inflight >= READS) return;
   }
 }
 
-async function read(id: number, s: Src, p: number, sl: number) {
-  const k = pk(id, p);
-  loading.add(k);
+/** Pages p, p + 1, ... of source `id` in one read, one slot each. */
+async function read(id: number, s: Src, p: number, slots: number[]) {
+  const keys = slots.map((_, i) => pk(id, p + i));
+  keys.forEach((k) => loading.add(k));
   inflight++;
   const t0 = performance.now();
   try {
     const f = await files.get(s.key);
     if (!f) throw new Error("file gone");
-    const first = p * PAGE_FRAMES, n = Math.min(PAGE_FRAMES, s.frames - first);
+    const first = p * PAGE_FRAMES, n = Math.min(slots.length * PAGE_FRAMES, s.frames - first);
     const bytes = await f.slice(first * s.stride * 4, (first + n) * s.stride * 4).arrayBuffer();
-    if (sources.get(id) !== s) { free.push(sl); return; } // dropped while reading
-    const src = new Float32Array(bytes), got = src.length / s.stride;
-    const base = (pool >>> 2) + sl * slotFloats;
-    if (s.channels === 1 || s.stride === 1) for (let i = 0; i < got; i++) f32[base + i] = src[i * s.stride];
-    else for (let i = 0; i < got; i++) { f32[base + 2 * i] = src[i * s.stride]; f32[base + 2 * i + 1] = src[i * s.stride + 1]; }
-    // Published only now, with the samples in: slot + 1 (0 is "not here").
-    Atomics.store(u32, (s.table >>> 2) + p, sl + 1);
-    s.pages.set(p, sl);
-    owner.set(sl, { id, p, wanted: performance.now() });
+    if (sources.get(id) !== s) { free.push(...slots); return; } // dropped while reading
+    const src = new Float32Array(bytes), all = src.length / s.stride;
+    slots.forEach((sl, j) => {
+      const from = j * PAGE_FRAMES, got = Math.min(PAGE_FRAMES, all - from);
+      if (got <= 0) { free.push(sl); return; }
+      const base = (pool >>> 2) + sl * slotFloats, o = from * s.stride;
+      if (s.channels === 1 || s.stride === 1) for (let i = 0; i < got; i++) f32[base + i] = src[o + i * s.stride];
+      else for (let i = 0; i < got; i++) { f32[base + 2 * i] = src[o + i * s.stride]; f32[base + 2 * i + 1] = src[o + i * s.stride + 1]; }
+      // Published only now, with the samples in: slot + 1 (0 is "not here").
+      Atomics.store(u32, (s.table >>> 2) + p + j, sl + 1);
+      s.pages.set(p + j, sl);
+      owner.set(sl, { id, p: p + j, wanted: performance.now() });
+    });
     stats.reads++; stats.bytes += bytes.byteLength; stats.ms += performance.now() - t0;
   } catch {
     stats.failed++;
     s.broken = true; // plays silent; the page asks for it again after a reload
-    free.push(sl);
+    free.push(...slots);
   } finally {
-    loading.delete(k);
+    keys.forEach((k) => loading.delete(k));
     inflight--;
     answer();
     pump();
