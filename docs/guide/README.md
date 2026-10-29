@@ -7,7 +7,7 @@ Arrange, warp, mix and export with your collaborators, each on their own
 computer. Your own plug-ins and MIDI controllers run through **Togeda
 Bridge**, a small free app for Mac and Windows.
 
-![A project in Togeda](images/arrangement.png)
+![Ben moves the Bass clip on his screen; Anna sees his named cursor and the move as it happens](videos/together.mp4)
 
 ## Work together in real time
 

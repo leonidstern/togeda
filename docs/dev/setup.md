@@ -237,6 +237,14 @@ pnpm build && pnpm preview --port 4173
 Arrangement, Clip View and Mixer pictures into docs/guide/images (a user guide
 change ships with its pictures).
 
+`node scripts/guide-videos.mjs http://localhost:4173/ [clip ...]` records the
+guide's videos into docs/guide/videos: silent 2x 60 fps loops (H.264 .mp4 with a
+.jpg poster), all of them or the named ones. The pages run in slow time while
+recording (SLOW, default 3) because the screencast only manages 20-30 frames a
+second, so a run takes about half an hour. It needs ffmpeg; `review` also needs the
+media edge and media-jobs above, with the api started with
+`MEDIA_TOKEN_SECRET=dev`. A user guide change ships with its videos too.
+
 For Track View with plug-ins, run the bridge's headless build with its test
 plug-ins (see [bridge.md](bridge.md)):
 `DAW_BRIDGE_CODE=123456 DAW_BRIDGE_FORMATS=test build/daw-bridge-headless`,
