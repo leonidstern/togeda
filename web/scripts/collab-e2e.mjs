@@ -204,7 +204,7 @@ ok("restore brings the old track list back", await until(A, (n) => __arrange.mod
 ok("Ben gets the restore toast", await until(B, () => /restored the version/.test(document.querySelector("#toast")?.textContent ?? "")));
 ok("restore version listed", await until(A, () => document.querySelector("#panel .version.restore") !== null));
 await shot(A, "history");
-await A.keyboard.press("Control+z");
+await A.keyboard.press("ControlOrMeta+z");
 ok("undo the restore", await until(A, (n) => __arrange.model.tracks().length === n + 2, t0));
 
 // 7. Preview an earlier version read-only.

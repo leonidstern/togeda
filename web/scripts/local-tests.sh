@@ -44,6 +44,10 @@ esac
 # ---------- Nightly: launchd runs --nightly at 04:00; it tests a clean copy of main ----------
 
 LABEL=app.togeda.local-tests
+# One run at a time on this computer (any clone, the nightly copy too): two
+# runs share the ports and the togeda_tests database.
+LOCK=/tmp/togeda-tests.lock
+lock_pid() { local p; p="$(cat "$LOCK/pid" 2>/dev/null)"; [ -n "$p" ] && kill -0 "$p" 2>/dev/null && echo "$p"; }
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 if [ "$MODE" = nightly-on ]; then
   if [ "$(uname)" != Darwin ]; then
@@ -83,6 +87,7 @@ if [ "$MODE" = nightly ]; then
   SHA="$(git rev-parse origin/main)"
   LAST="$WEB/test-results/.nightly-sha"
   if [ -f "$LAST" ] && [ "$(cat "$LAST")" = "$SHA" ]; then echo "$(date): main unchanged ($SHA), no run"; exit 0; fi
+  if [ -n "$(lock_pid)" ]; then echo "$(date): another run is going (PID $(lock_pid)), no run"; exit 0; fi
   COPY="$HOME/Library/Caches/togeda-nightly"
   [ "$(uname)" = Darwin ] || COPY="${XDG_CACHE_HOME:-$HOME/.cache}/togeda-nightly"
   if [ -d "$COPY/.git" ] || [ -f "$COPY/.git" ]; then git -C "$COPY" checkout -q --detach "$SHA"; else git worktree add -q --detach "$COPY" "$SHA"; fi
@@ -93,6 +98,12 @@ if [ "$MODE" = nightly ]; then
   if [ "$(uname)" = Darwin ]; then osascript -e "display notification \"$line\" with title \"Togeda tests $([ $ok = 1 ] && echo passed || echo found failures)\"" || true; fi
   exit 0
 fi
+
+if ! mkdir "$LOCK" 2>/dev/null; then
+  if [ -n "$(lock_pid)" ]; then echo "Another run of local-tests.sh is going (PID $(lock_pid)). Wait for it to finish, then run this again."; exit 1; fi
+  rm -rf "$LOCK"; mkdir "$LOCK"
+fi
+echo $$ > "$LOCK/pid"
 
 # ---------- Results folder ----------
 
@@ -134,7 +145,7 @@ kill_tree() { local c; for c in $(pgrep -P "$1" 2>/dev/null); do kill_tree "$c";
 cleanup() {
   for p in ${PIDS[@]+"${PIDS[@]}"}; do kill_tree "$p"; done
   sleep 1
-  rm -rf "$RUN_TMP"
+  rm -rf "$RUN_TMP" "$LOCK"
   # The test database goes too (made fresh at the start of each run).
   [ -n "$OWN_DB" ] && psql "$OWN_DB" -qc "drop database if exists togeda_tests with (force)" >/dev/null 2>&1 || true
 }
