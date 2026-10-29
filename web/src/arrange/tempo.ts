@@ -4,6 +4,9 @@
 // count fits and tell a loop from a one-shot or a pad. Our own code: the
 // usual tempo libraries are GPL or AGPL.
 
+/** A tempo as people read it: "120", with decimals only when it has them ("120.5"; Leo 2026-10-28). */
+export const fmtBpm = (bpm: number) => String(Number(bpm.toFixed(2)));
+
 export type TempoGuess = { bpm: number; from: "name" | "file" | "length" };
 
 const MIN_BPM = 60, MAX_BPM = 200;
@@ -133,7 +136,8 @@ export function bpmFromLoop(channels: Float32Array[], frames: number, rate: numb
   let off = 0, k = 0;
   for (const f of [0.3, 0.37, 0.63, 0.7]) { off += ac(lag * f); k++; }
   if (ac(lag) < 0.25 || ac(lag) - off / k < 0.2) return null;
-  // Decoders add a few ms (MP3 padding): a tempo near a whole number is that number.
+  // Decoders add a few ms (MP3 padding): a tempo near a whole number is that number. Otherwise
+  // the exact fit: Warp shows it whole and pins the loop's length with markers (main.tsx warpLoop).
   const r = Math.round(best.bpm);
   return Math.abs(best.bpm - r) < best.bpm * 0.003 ? r : Math.round(best.bpm * 100) / 100;
 }
@@ -146,4 +150,36 @@ export function guessTempo(name: string, channels: Float32Array[] | null, frames
   if (acid) return { bpm: acid, from: "file" };
   const fromLength = channels ? bpmFromLoop(channels, frames, rate) : null;
   return fromLength ? { bpm: fromLength, from: "length" } : null;
+}
+
+/** Found beats in a file: their frames, the tempo, which beat starts the first bar. */
+export type Beats = { beats: ArrayLike<number>; bpm: number; downbeat: number };
+
+/**
+ * Auto-Warp's beats made usable (gap plan step 5): a tracker can lock onto
+ * every eighth (a kick at 100 read as 199) or every half note. A tempo past
+ * 180 or under 70 moves by octaves into that range, to the octave nearest
+ * the song's tempo where the clip sits, keeping the beats in step (every
+ * other one, or one between each). Then the tempo is a whole number (Leo
+ * 2026-10-28: found tempos are whole, only typed ones have decimals), so a
+ * loop made at 120 isn't read as 119.84.
+ */
+export function settleBeats(b: Beats, near: number): Beats {
+  let beats = Array.from(b.beats), bpm = b.bpm, downbeat = b.downbeat;
+  const LO = 70, HI = 180;
+  if (bpm > HI || bpm < LO) {
+    const options = [-2, -1, 1, 2].map((k) => bpm * 2 ** k).filter((x) => x >= LO && x <= HI);
+    const to = options.sort((x, y) => Math.abs(Math.log(x / near)) - Math.abs(Math.log(y / near)))[0];
+    while (to && bpm > to * 1.5 && beats.length >= 16) {
+      const keep = beats.filter((_, i) => (((i - downbeat) % 2) + 2) % 2 === 0);
+      downbeat = keep.indexOf(beats[downbeat]);
+      beats = keep; bpm /= 2;
+    }
+    while (to && bpm < to / 1.5 && beats.length >= 2) {
+      const more: number[] = [];
+      beats.forEach((f, i) => { more.push(f); if (i + 1 < beats.length) more.push(Math.round((f + beats[i + 1]) / 2)); });
+      beats = more; bpm *= 2; downbeat *= 2;
+    }
+  }
+  return { beats, bpm: Math.round(bpm), downbeat: Math.max(0, downbeat) };
 }

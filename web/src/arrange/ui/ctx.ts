@@ -4,6 +4,7 @@
 
 import type { FadesApi } from "../fadePresets";
 import type { StripSettings } from "../strip";
+import type { QuantizeSettings } from "../quantize";
 import { createContext, useContext } from "react";
 import type { SyncClient } from "../../sync/client";
 import type { Signal } from "../../ui/store";
@@ -176,6 +177,8 @@ export type Ctx = {
     close(): void;
     apply(separate: boolean): void;
   };
+  /** Quantize Audio (ui/QuantizeSheet.tsx, ../quantize.ts). */
+  quantize: QuantizeApi;
   /** Session View (clip launcher): data and what its grid does. */
   session: {
     data: Session;
@@ -323,3 +326,14 @@ export function useApp(): Ctx {
   if (!c) throw new Error("no app context");
   return c;
 }
+
+/** What the Quantize Audio sheet asks of the page (main.tsx). */
+export type QuantizeApi = {
+  /** Open with: the tracks, where, and the settings to start from. */
+  info(): { tracks: { id: string; name: string }[]; where: string; start: QuantizeSettings } | null;
+  /** Shows the cuts and moves on the timeline; returns how many. */
+  preview(v: QuantizeSettings): { hits: number; cuts: number; moving: number; waiting: string };
+  close(): void;
+  /** Quantizes (one undo step); returns what it did, or why it couldn't. */
+  apply(v: QuantizeSettings): { ok: boolean; text: string };
+};

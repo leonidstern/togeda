@@ -1866,6 +1866,77 @@ export class Model {
     return out;
   }
 
+  /**
+   * Quantize Audio by slices (./quantize.ts, Pro Tools' Beat Detective):
+   * cuts every clip on `tracks` in ticks [s, e) at each move's `from` and at
+   * s and e, the same cuts on every track so a kit stays in phase, and moves
+   * each piece by its cut's move (pieces before the first cut stay). A piece
+   * that now runs into the next one is trimmed; with `fill`, a gap is filled
+   * by starting the next piece earlier in its audio (its hit isn't doubled),
+   * and every cut gets a crossfade of `xf` frames. Doesn't commit; returns
+   * the new pieces.
+   */
+  sliceAudio(tracks: string[], s: number, e: number, moves: { from: number; to: number }[], o: { fill: boolean; xf: number }): string[] {
+    const bounds = [{ at: s, d: 0 }, ...moves.filter((m) => m.from > s && m.from < e).map((m) => ({ at: m.from, d: m.to - m.from })), { at: e, d: 0 }];
+    const dOf = (x: number) => { let d = 0; for (const b of bounds) { if (b.at > x) break; d = b.d; } return d; };
+    const made: string[] = [];
+    type Piece = { id: string; src: Clip; s: number; o: number; n: number; prev: Piece | null };
+    const as = (p: Piece): Clip => ({ ...p.src, span: { ...p.src.span, s: p.s, o: p.o, n: p.n } });
+    for (const t of tracks) {
+      const pieces: Piece[] = [];
+      for (const c of this.clips()) {
+        if (c.lane || c.span.t !== t) continue;
+        const c0 = c.span.s, c1 = c0 + this.lengthTicks(c);
+        if (c1 <= s || c0 >= e) continue;
+        const edges = [c0, ...bounds.map((b) => b.at).filter((x) => x > c0 && x < c1), c1];
+        if (edges.length === 2 && dOf(c0) === 0) continue;
+        let prev: Piece | null = null;
+        for (let k = 0; k + 1 < edges.length; k++) {
+          const a = edges[k], b = edges[k + 1], last = k + 2 === edges.length;
+          const off = k ? this.ticksToSrc(c, a - c0) : 0, end = last ? c.span.n : this.ticksToSrc(c, b - c0), n = end - off;
+          if (n <= 0) continue;
+          const at = a + dOf(a);
+          const fades: Fades | null = c.fades ? [k === 0 ? c.fades[0] : 0, last ? c.fades[1] : 0, c.fades[2], c.fades[3]] : null;
+          let id = c.id;
+          if (k === 0) {
+            this.clip(c.id)!.set("span", this.stored(c.id, { ...c.span, s: at, n }));
+            if (fades) this.clip(c.id)!.set("fades", fades);
+          } else {
+            id = this.addClip({ track: t, tick: at, blob: c.blob, frames: n, name: c.name, offset: c.span.o + off, ch: c.ch }, false);
+            this.copySound(id, { ...c, fades, xf: null });
+            made.push(id);
+          }
+          const p: Piece = { id, src: c, s: at, o: c.span.o + off, n, prev };
+          pieces.push(p);
+          prev = p;
+        }
+      }
+      // Where neighbours from one clip now meet: trim an overlap, fill a gap, crossfade the cut.
+      for (const b of pieces) {
+        const a = b.prev;
+        if (!a) continue;
+        const aEnd = a.s + this.srcToTicks(as(a), a.n);
+        if (b.s < aEnd - 0.5) {
+          a.n = Math.max(1, this.ticksToSrc(as(a), b.s - a.s));
+          this.clip(a.id)!.set("span", this.stored(a.id, as(a).span));
+        } else if (o.fill && b.s > aEnd + 0.5) {
+          const want = this.ticksToSrc(as(b), b.s - aEnd, Math.max(0, b.o - this.ticksToSrc(as(b), b.s - aEnd))), need = Math.min(b.o, Math.max(0, want));
+          if (need > 0) {
+            const back = this.srcToTicks(as(b), need, b.o - need);
+            b.s = Math.round(b.s - back); b.o -= need; b.n += need;
+            this.clip(b.id)!.set("span", this.stored(b.id, as(b).span));
+          }
+        }
+        if (o.fill && o.xf > 0) {
+          const m = this.clip(b.id)!, f = (m.get("fades") as Fades | undefined) ?? [0, 0, "eqp", "eqp"];
+          const xf = Math.min(o.xf, b.o, Math.floor(b.n / 2));
+          if (xf > 0) { m.set("fades", [xf, f[1], "eqp", f[3]]); m.set("xf", xf); }
+        }
+      }
+    }
+    return made;
+  }
+
   /** Removes the audio on `tracks` between ticks s and e, splitting clips at the edges (Delete on a range). */
   clearRange(tracks: string[], s: number, e: number, commit = true) {
     for (const t of tracks) this.clearSpan(t, null, s, e);

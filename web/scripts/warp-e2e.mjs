@@ -334,6 +334,71 @@ const live = await page.evaluate(async () => {
   await p2.close();
 }
 
+// 10b. Tempo detection fixes (gap plan step 5, scenario run 2026-10-28): Warp on
+// an in-time 45 s loop at 120 read 119.84 and moved its Start from 1.1.1 to
+// 1.4.3; Auto-Warp read a 100 BPM kick as 199 and moved it too. Found tempos
+// are whole (Leo 2026-10-28); a loop made at 87.5 keeps exactly its bars.
+{
+  const wav = (name, sec, bpm, { kickEvery = 1, hats = true } = {}) => {
+    const n = Math.round(sec * RATE), x = new Float32Array(n), bt = (60 / bpm) * RATE;
+    const add = (at, len, f) => { for (let i = 0; i < len && at + i < n; i++) x[at + i] += f(i); };
+    for (let k = 0; k * bt < n; k++) {
+      const at = Math.round(k * bt);
+      if (k % kickEvery === 0) add(at, 9000, (i) => 0.8 * Math.sin((2 * Math.PI * 55 * i) / RATE) * Math.exp(-i / 2500));
+      if (kickEvery > 1 && k % 2 === 1) add(at, 6000, (i) => 0.45 * rnd() * Math.exp(-i / 1500));
+      if (hats) for (let h = 0; h < 2; h++) add(Math.round(at + (h * bt) / 2), 1500, (i) => 0.3 * rnd() * Math.exp(-i / 300));
+    }
+    const d = Buffer.alloc(n * 4);
+    for (let i = 0; i < n; i++) { const v = Math.round(Math.max(-1, Math.min(1, x[i])) * 32767); d.writeInt16LE(v, i * 4); d.writeInt16LE(v, i * 4 + 2); }
+    const h = Buffer.from(head);
+    h.writeUInt32LE(36 + d.length, 4); h.writeUInt32LE(d.length, 40);
+    const f = join(dir, `${name}.wav`);
+    writeFileSync(f, Buffer.concat([h, d]));
+    return f;
+  };
+  const p3 = await ctx.newPage();
+  p3.on("pageerror", (e) => { failed++; console.log("pageerror", e.message); });
+  await p3.goto(`${APP}arrange.html?project=${randomUUID()}&dev_user=anna&relay=ws://localhost:${PORT}/v1`);
+  await p3.waitForFunction(() => window.__arrange?.status().text === "Saved", null, { timeout: 20000 });
+  const get = (name) => p3.evaluate((name) => {
+    const m = __arrange.model, c = m.clips().find((x) => x.name === name);
+    return c && { id: c.id, wb: c.wb, wm: c.wm.length, s: c.span.s, on: !!c.warp?.on, bars: m.lengthTicks(c) / m.ticksPerBar() };
+  }, name);
+  const drop = async (f, name) => {
+    await p3.setInputFiles("#file", f);
+    await p3.waitForFunction((name) => __arrange.model.clips().some((x) => x.name === name), name, { timeout: 30000 });
+    await p3.evaluate((name) => { const m = __arrange.model, c = m.clips().find((x) => x.name === name); m.setSpan(c.id, { ...c.span, s: 0 }); }, name);
+  };
+  const warpIt = async (name) => {
+    const id = (await get(name)).id;
+    await p3.evaluate((id) => __arrange.act.warp(id, true), id);
+    await p3.waitForFunction((name) => { const c = __arrange.model.clips().find((x) => x.name === name); return c?.warp?.on && c.wb; }, name, { timeout: 30000 }).catch(() => {});
+    await p3.waitForTimeout(300);
+    return get(name);
+  };
+
+  await p3.evaluate(() => __arrange.model.setTempo(120));
+  await drop(wav("InTime", 45, 120), "InTime");
+  let r = await warpIt("InTime");
+  ok("Warp on an in-time 45 s loop at 120: Seg. BPM 120, a whole number", r.on && r.wb === 120, JSON.stringify(r));
+  ok("and its Start stays on 1.1.1", r.s === 0, JSON.stringify(r));
+
+  await p3.evaluate(() => __arrange.model.setTempo(100));
+  // (The double-time reading itself is in tempo-test.mjs: settleBeats folds 199 to 100.)
+  await drop(wav("Kick", 40, 100), "Kick");
+  r = await warpIt("Kick");
+  ok("Auto-Warp on a 100 BPM kick in a 100 BPM song: 100 BPM", r.on && r.wb === 100, JSON.stringify(r));
+  ok("and it stays where it was", r.s === 0, JSON.stringify(r));
+
+  await p3.evaluate(() => __arrange.model.setTempo(120));
+  await drop(wav("Groove87", 8 * 4 * 60 / 87.5, 87.5, { kickEvery: 2 }), "Groove87");
+  await p3.waitForFunction(() => __arrange.model.clips().find((x) => x.name === "Groove87")?.warp, null, { timeout: 30000 }).catch(() => {});
+  r = await get("Groove87");
+  ok("a loop made at 87.5 shows a whole 88", r.on && r.wb === 88, JSON.stringify(r));
+  ok("and still lasts exactly 8 bars, pinned by a marker at each end", Math.abs(r.bars - 8) < 1e-3 && r.wm === 2, JSON.stringify(r));
+  await p3.close();
+}
+
 // 11. A tempo change near the end of a long Re-Pitch or Beats clip (test
 // rerun 2026-10-27): the old render ran out (2.5 s of silence) and a new
 // one swapped in with a 90-125 ms gap. A steady tone shows any gap.
