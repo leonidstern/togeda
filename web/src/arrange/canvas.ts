@@ -7,7 +7,7 @@
 // For now CanvasKit is driven from TypeScript; moving the drawing into
 // render.wasm (C++ against Skia) is a later step of ENG-101.
 
-import CanvasKitInit, { type Canvas, type CanvasKit, type Font, type GrDirectContext, type Paint, type Path, type Surface, type Vertices } from "canvaskit-wasm";
+import CanvasKitInit, { type Canvas, type CanvasKit, type GrDirectContext, type Image, type Paint, type Path, type Surface, type Vertices } from "canvaskit-wasm";
 import ckWasm from "canvaskit-wasm/bin/canvaskit.wasm?url";
 import { C } from "../palette";
 import { SIZE } from "../ui/sizes";
@@ -234,6 +234,9 @@ const PART_PX = 512;
 const deleteWave = (e: WaveEntry) => { e.outer?.delete(); e.inner?.delete(); e.hot?.delete(); for (const q of e.parts) { q.outer?.delete(); q.inner?.delete(); } };
 /** Time a frame may spend building waveforms; the rest catch up over the next frames, nearest the pointer first. */
 const BUILD_MS = 4;
+/** The panels' font stack (theme.css --font-sans). */
+const SANS = `-apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, sans-serif`;
+type Font = { size: number };
 
 /** A fill dark enough that its title needs light text (indigo velvet). */
 export const dark = (c: string) => {
@@ -259,8 +262,9 @@ export class ArrangeCanvas {
   private gr: GrDirectContext | null = null;
   private noGl = false;
   private paint: Paint;
-  private font: Font;
-  private smallFont: Font;
+  /** Clip names on take lanes, and the rest of the timeline's text. */
+  private font: Font = { size: 11 };
+  private smallFont: Font = { size: 10 };
   private waves = new Map<string, WaveEntry>();
   /** The shape each clip drew last (its key), and the frame it was last on screen. */
   private lastOf = new Map<string, { key: string; seen: number }>();
@@ -278,29 +282,17 @@ export class ArrangeCanvas {
   /** Asked for a redraw once a zoom has settled. */
   onSettled: () => void = () => {};
   private dpr = 1;
-  private constructor(private ck: CanvasKit, private el: HTMLCanvasElement, typeface: ArrayBuffer) {
+  private constructor(private ck: CanvasKit, private el: HTMLCanvasElement) {
     this.paint = new ck.Paint();
     this.paint.setAntiAlias(true);
-    const face = ck.Typeface.MakeTypefaceFromData(typeface);
-    this.font = new ck.Font(face, 11);
-    this.smallFont = new ck.Font(face, 10);
-    // Glyphs placed at their exact advances, not whole 10 or 11 px pixels: the
-    // canvas is drawn at 2x on Retina, so rounded advances showed as uneven
-    // letter spacing ("Leonid" with gaps). Light hinting keeps the shapes.
-    for (const f of [this.font, this.smallFont]) {
-      f.setSubpixel(true);
-      f.setLinearMetrics(true);
-      f.setHinting(ck.FontHinting.Slight);
-      f.setEdging(ck.FontEdging.AntiAlias);
-    }
   }
 
   static async create(el: HTMLCanvasElement): Promise<ArrangeCanvas> {
-    const [ck, font] = await Promise.all([
-      CanvasKitInit({ locateFile: () => ckWasm }),
-      fetch("/fonts/Inter-Medium.ttf").then((r) => r.arrayBuffer()),
-    ]);
-    return new ArrangeCanvas(ck, el, font);
+    // The panels' font loaded first, so the first frame's text isn't made in a stand-in (Inter loads where there's no SF Pro).
+    const [ck] = await Promise.all([CanvasKitInit({ locateFile: () => ckWasm }), document.fonts.load(`500 10px ${SANS}`).catch(() => {})]);
+    const cv = new ArrangeCanvas(ck, el);
+    document.fonts.addEventListener("loadingdone", () => { cv.fontsChanged(); cv.onSettled(); });
+    return cv;
   }
 
   resize(width: number, height: number) {
@@ -558,7 +550,7 @@ export class ArrangeCanvas {
       p.setColor(hex(ck, C.ink, 0.92));
       c.drawRRect(ck.RRectXY(ck.XYWHRect(tx, ty, tw, 15), 2, 2), p);
       p.setColor(hex(ck, C.text));
-      c.drawText(g.text, tx + 6, ty + 11, p, this.smallFont);
+      this.text(c, g.text, tx + 6, ty + 11, Infinity, this.smallFont);
     }
     c.restore();
   }
@@ -971,7 +963,7 @@ export class ArrangeCanvas {
       p.setColor(hex(ck, C.marker));
       c.drawRRect(ck.RRectXY(ck.XYWHRect(at + 1, r.y + 3, lw, 13), 1, 1), p);
       p.setColor(hex(ck, C.text));
-      c.drawText(s.label, at + 5, r.y + 13, p, this.smallFont);
+      this.text(c, s.label, at + 5, r.y + 13, Infinity, this.smallFont);
       if (i) { p.setColor(hex(ck, C.text2, 0.5)); c.drawRect(ck.XYWHRect(Math.round(x), r.y + 3, 1, r.h - 6), p); }
     });
     // The line: from the song's tempo, through each change.
@@ -1003,7 +995,7 @@ export class ArrangeCanvas {
     // The song's tempo at the left edge, then each change's: a square and its BPM, unless they would crowd.
     const label = (text: string, x: number, yy: number) => {
       p.setColor(hex(ck, C.text));
-      c.drawText(text, x, Math.max(top + 9, Math.min(bottom - 2, yy - 4)), p, this.smallFont);
+      this.text(c, text, x, Math.max(top + 9, Math.min(bottom - 2, yy - 4)), Infinity, this.smallFont);
     };
     const first = t.pts.find((q) => this.x(view, q.tick) > 0);
     if (!first || this.x(view, first.tick) > 40) label(t.label(t.pts.filter((q) => this.x(view, q.tick) <= 0).at(-1)?.bpm ?? t.bpm0), 4, y(t.pts.filter((q) => this.x(view, q.tick) <= 0).at(-1)?.bpm ?? t.bpm0));
@@ -1391,7 +1383,7 @@ export class ArrangeCanvas {
         p.setColor(hex(ck, C.yellow, 0.35));
         c.drawRect(ck.XYWHRect(x, BARS_END + 2, 1, RULER_H - BARS_END - 4), p);
         p.setColor(hex(ck, C.yellow, 0.85));
-        c.drawText(m.label, x + 4, RULER_H - 5, p, this.smallFont);
+        this.text(c, m.label, x + 4, RULER_H - 5, Infinity, this.smallFont);
       }
     }
     // Loop brace (local, PUX-76) in the play strip, as Live draws it: a bar
@@ -1418,7 +1410,7 @@ export class ArrangeCanvas {
       const lw = this.width(label, this.smallFont);
       if (b - a > lw + 4 * h) {
         p.setColor(hex(ck, scene.loop.on ? C.ink : C.rulerText));
-        c.drawText(label, (a + b - lw) / 2, top + h - 2.5, p, this.smallFont);
+        this.text(c, label, (a + b - lw) / 2, top + h - 2.5, Infinity, this.smallFont);
       }
     }
     // Bar numbers, as Live draws them: a numbered bar gets a short hooked tick, the others a notch at the bottom.
@@ -1437,7 +1429,7 @@ export class ArrangeCanvas {
         if (!numbered) continue;
         c.drawRect(ck.XYWHRect(x, BARS_END - 8, 3, 1), p);
         p.setColor(hex(ck, C.rulerText));
-        c.drawText(String(bar + 1), x + 5, BARS_END - 3, p, this.smallFont);
+        this.text(c, String(bar + 1), x + 5, BARS_END - 3, Infinity, this.smallFont);
       }
     }
     // Zoomed in past the sixteenths (the super zoom): the song time.
@@ -1457,7 +1449,7 @@ export class ArrangeCanvas {
         c.drawRect(ck.XYWHRect(Math.round(x), BARS_END - 8, 3, 1), p);
         const min = Math.floor(ms / 60_000), sec = (ms - min * 60_000) / 1000;
         p.setColor(hex(ck, C.rulerText));
-        c.drawText(`${min}:${sec.toFixed(dec).padStart(dec + 3, "0")}`, x + 5, BARS_END - 3, p, this.smallFont);
+        this.text(c, `${min}:${sec.toFixed(dec).padStart(dec + 3, "0")}`, x + 5, BARS_END - 3, Infinity, this.smallFont);
       }
     }
     // Markers (PUX-77) as pills.
@@ -1470,8 +1462,8 @@ export class ArrangeCanvas {
       p.setColor(hex(ck, m.color ?? C.marker));
       c.drawRRect(ck.RRectXY(ck.XYWHRect(x + 1, 2, tw, 14), 2, 2), p);
       if (m.time) this.drawLock(c, x + 7, 4, m.color ? C.ink : C.text2);
-      if (num) { p.setColor(hex(ck, m.color ? C.ink : C.text2, m.color ? 0.7 : 1)); c.drawText(num, x + 7 + lw, 13, p, this.smallFont); }
-      if (name) { p.setColor(hex(ck, m.color ? C.ink : C.text)); c.drawText(name, x + 7 + lw + nw, 13, p, this.smallFont); }
+      if (num) { p.setColor(hex(ck, m.color ? C.ink : C.text2, m.color ? 0.7 : 1)); this.text(c, num, x + 7 + lw, 13, Infinity, this.smallFont); }
+      if (name) { p.setColor(hex(ck, m.color ? C.ink : C.text)); this.text(c, name, x + 7 + lw + nw, 13, Infinity, this.smallFont); }
     });
     // My range's ends as small blue flags at the top of the bar numbers (Pro Tools' selection markers); they drag.
     if (scene.range && scene.range.e > scene.range.s) {
@@ -1505,7 +1497,7 @@ export class ArrangeCanvas {
       c.drawRect(ck.XYWHRect(x, MARKERS_H, 2, RULER_H - MARKERS_H), p);
       c.drawRRect(ck.RRectXY(ck.XYWHRect(x + 3, MARKERS_H, 11, 11), 5.5, 5.5), p);
       p.setColor(hex(ck, C.ink));
-      c.drawText(o.initial, x + 5, MARKERS_H + 9, p, this.smallFont);
+      this.text(c, o.initial, x + 5, MARKERS_H + 9, Infinity, this.smallFont);
     }
   }
 
@@ -1625,7 +1617,7 @@ export class ArrangeCanvas {
       p.setColor(hex(ck, u.color));
       c.drawRRect(ck.RRectXY(ck.XYWHRect(x + 10, y + 13, tw, 17), 2, 2), p);
       p.setColor(hex(ck, C.ink));
-      c.drawText(u.name, x + 17, y + 25, p, this.smallFont);
+      this.text(c, u.name, x + 17, y + 25, Infinity, this.smallFont);
     }
   }
 
@@ -1638,6 +1630,17 @@ export class ArrangeCanvas {
     return b.detachAndDelete();
   }
 
+  // Text is drawn by the browser's own text engine (Canvas 2D), as the panels'
+  // text is, and placed as images on whole device pixels: CanvasKit's own
+  // glyphs (FreeType in Wasm) came out soft and heavy next to the headers on a
+  // Mac (Leo 2026-10-29). Each text, size and color is made once.
+  /** The panels' font (SF Pro on a Mac, else the bundled Inter) at a canvas font's size. */
+  private css(font: Font) { return `500 ${font.size}px ${SANS}`; }
+  private measure = document.createElement("canvas").getContext("2d")!;
+  private labels = new Map<string, { img: Image; w: number; h: number; asc: number }>();
+  private labelDpr = 0;
+  /** Where each text is drawn before it is copied into an image (a resize clears it). */
+  private scratch = document.createElement("canvas");
   // Text widths are measured once per font (names and labels repeat every frame).
   private widths = new Map<Font, Map<string, number>>();
   private width(text: string, font: Font): number {
@@ -1646,21 +1649,58 @@ export class ArrangeCanvas {
     let w = m.get(text);
     if (w === undefined) {
       if (m.size > 5000) m.clear();
-      w = 0;
-      for (const v of font.getGlyphWidths(font.getGlyphIDs(text))) w += v;
+      this.measure.font = this.css(font);
+      w = this.measure.measureText(text).width;
       m.set(text, w);
     }
     return w;
   }
 
-  /** Draws text cut to maxWidth with an ellipsis. */
+  /** The panels' fonts have loaded: text made before then may be in a stand-in font, so it is made again. */
+  fontsChanged() {
+    for (const l of this.labels.values()) l.img.delete();
+    this.labels.clear();
+    this.widths.clear();
+  }
+
+  /** Text as an image in the paint's color, made by Canvas 2D at the canvas's pixel ratio; the least recently drawn go first. */
+  private label(text: string, font: Font) {
+    if (this.labelDpr !== this.dpr) { this.fontsChanged(); this.labelDpr = this.dpr; }
+    const [r, g, b, a] = this.paint.getColor();
+    const key = `${font.size} ${r.toFixed(3)},${g.toFixed(3)},${b.toFixed(3)},${a.toFixed(3)}|${text}`;
+    let l = this.labels.get(key);
+    if (l) { this.labels.delete(key); this.labels.set(key, l); return l; }
+    if (this.labels.size > 3000) {
+      for (const [k, old] of this.labels) { old.img.delete(); this.labels.delete(k); if (this.labels.size <= 2500) break; }
+    }
+    const d = this.dpr, size = font.size;
+    const asc = Math.ceil(size * 1.05 * d), el = this.scratch;
+    el.width = Math.max(1, Math.ceil((this.width(text, font) + 2) * d));
+    el.height = asc + Math.ceil(size * 0.35 * d);
+    const g2 = el.getContext("2d")!;
+    g2.scale(d, d);
+    g2.font = this.css(font);
+    g2.fillStyle = `rgba(${Math.round(r * 255)},${Math.round(g * 255)},${Math.round(b * 255)},${a})`;
+    g2.fillText(text, 0, asc / d);
+    l = { img: this.ck.MakeImageFromCanvasImageSource(el), w: el.width, h: el.height, asc };
+    this.labels.set(key, l);
+    return l;
+  }
+
+  /** Draws text (its baseline at y) in the paint's color, cut to maxWidth with an ellipsis. */
   private text(c: Canvas, text: string, x: number, y: number, maxWidth: number, font: Font) {
-    if (maxWidth < 8) return;
+    if (maxWidth < 8 || !text) return;
     let t = text;
     if (this.width(t, font) > maxWidth) {
       while (t.length > 1 && this.width(t + "…", font) > maxWidth) t = t.slice(0, -1);
       t += "…";
     }
-    c.drawText(t, x, y, this.paint, font);
+    const ck = this.ck, p = this.paint, l = this.label(t, font), d = this.dpr;
+    // On whole device pixels, so the image's pixels land 1:1 on the screen's.
+    const px = Math.round(x * d) / d, py = Math.round(y * d) / d - l.asc / d;
+    const color = p.getColor();
+    p.setColor(ck.WHITE);
+    c.drawImageRectOptions(l.img, ck.XYWHRect(0, 0, l.w, l.h), ck.XYWHRect(px, py, l.w / d, l.h / d), ck.FilterMode.Nearest, ck.MipmapMode.None, p);
+    p.setColor(color);
   }
 }
