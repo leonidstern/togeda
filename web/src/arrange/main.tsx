@@ -915,6 +915,42 @@ function snap(t: number, free = false): number {
   const c = bs + Math.round((t - bs) / g) * g;
   return Math.max(0, Math.round(Math.abs(next - t) < Math.abs(c - t) ? next : c));
 }
+const LOOP_SKIP = new Set(["loop"]);
+/** What the last drag step snapped to besides the grid, for the drag's tag and the info bar ("" for the grid). */
+let magnetHit = "";
+const MAGNET_PX = 8;
+/**
+ * Ardour's snap targets: with Snap on, an edge within 8 px of another clip's
+ * start or end, a section, the loop or the playhead goes there instead of to
+ * the grid. `ticks` are the dragged edges (a moved clip's start and end);
+ * the result is how far to shift them. `skip` leaves out what is being
+ * dragged (clip and section ids, "loop").
+ */
+function magnetFor(ticks: number[], skip?: Set<string>): { delta: number; label: string } | null {
+  if (st.snap === "off" || !ticks.length) return null;
+  const reach = MAGNET_PX / st.pxPerTick, v0 = st.scrollTick - reach, v1 = st.scrollTick + size.w / st.pxPerTick + reach;
+  let best: { delta: number; label: string } | null = null, bd = reach;
+  const consider = (t: number, label: string) => {
+    if (t < v0 || t > v1) return;
+    for (const a of ticks) if (Math.abs(t - a) < bd) { bd = Math.abs(t - a); best = { delta: t - a, label }; }
+  };
+  for (const c of model.clips()) {
+    if (c.lane || skip?.has(c.id)) continue;
+    const s = c.span.s;
+    consider(s, `start of “${c.name}”`);
+    consider(s + model.lengthTicks(c), `end of “${c.name}”`);
+  }
+  for (const m of model.markers()) if (!skip?.has(m.id)) consider(m.tick, `section “${m.name}”`);
+  if (st.loop.e > st.loop.s && !skip?.has("loop")) { consider(st.loop.s, "loop start"); consider(st.loop.e, "loop end"); }
+  consider(playheadTick(), "playhead");
+  return best;
+}
+/** snap() with the snap targets first; Shift (free) skips both. */
+function snapTo(t: number, free: boolean, skip?: Set<string>): number {
+  const m = free ? null : magnetFor([t], skip);
+  if (m) { magnetHit = m.label; return Math.max(0, Math.round(t + m.delta)); }
+  return snap(t, free);
+}
 function fmtPos(t: number): string {
   // A review sent with the picture's timecode reads in timecode (the sender's choice).
   if (REVIEW?.data.times === "timecode" && st.clock === "time") return fmtTime(REVIEW.data, model.ticksToFrames(t) / model.rate());
@@ -1114,7 +1150,7 @@ function buildScene(): Scene {
     rows, clips: out, ticksPerBeat: (PPQ * 4) / model.sig()[1], ticksPerBar: model.ticksPerBar(), bpm: model.bpm(), map: model.tempoMap(),
     markers: model.markers().map((m) => ({ ...m, tick: markerDraft?.id === m.id ? markerDraft.tick : m.tick,
       color: m.color !== undefined ? TRACK[((m.color % 12) + 12) % 12] : undefined })), loop: st.loop, playhead: playheadTick(), others: playheads, cursors, ghosts,
-    accent: C.accent, dropRow: st.dropRow, trackDrop: st.trackDrop, selectedRows: (() => { const sel = selectedTracks(); return rows.filter((r) => r.kind !== "lane" && r.kind !== "auto" && sel.includes(r.trackId)).map((r) => r.key); })(), guide: dragGuide(out),
+    accent: C.accent, dropRow: st.dropRow, trackDrop: st.trackDrop, selectedRows: (() => { const sel = selectedTracks(); return rows.filter((r) => r.kind !== "lane" && r.kind !== "auto" && sel.includes(r.trackId)).map((r) => r.key); })(), guide: dragGuide(out), snapLine: drag ? null : snapHover,
     recording: rec.on && rowOf.has(rec.track) ? { row: rowOf.get(rec.track)!, s: rec.tick0 } : null,
     auto: autoEdit.draw(rows), tempo: tempoEdit.draw(rows),
     picture: picEdit.draw(rows), rulerTc: picEdit.rulerTc(),
@@ -1135,9 +1171,20 @@ function dragGuide(clips: Scene["clips"]): Scene["guide"] {
   if (!p || !c) return null;
   const pc = model.clips().find((x) => x.id === d.primary);
   const s = p.s, e = p.s + (pc ? model.srcToTicks({ ...pc, span: p }, p.n) : model.ticksFor(p.s, p.n));
-  if (d.mode === "move") return { tick: s, row: c.row, text: fmtPos(s) };
+  const at = magnetHit ? ` · ${magnetHit}` : "";
+  if (d.mode === "move") return { tick: s, row: c.row, text: `${fmtPos(s)}${at}` };
   const tick = d.mode === "left" ? s : e;
-  return { tick, row: c.row, text: `${fmtPos(tick)} · ${fmtLen(e - s, s)}` };
+  const edge = pc ? fileEdge(pc, p, d.mode) : "";
+  return { tick, row: c.row, text: `${fmtPos(tick)} · ${fmtLen(e - s, s)}${at}${edge ? ` · ${edge}` : ""}` };
+}
+/**
+ * A trimmed edge on the start or end of its audio file, which a trim can't
+ * pass (Ardour's one-way trim cursor), in words; "" elsewhere.
+ */
+function fileEdge(c: Clip, span: Span, side: "left" | "right"): string {
+  if (side === "left") return span.o <= 0 ? "the file starts here" : "";
+  const frames = c.blob ? media.get(c.blob)?.frames : undefined;
+  return frames !== undefined && span.o + span.n >= frames ? "the file ends here" : "";
 }
 /** A length in bars.beats.sixteenths, or in seconds on the time clock. */
 function fmtLen(t: number, from = 0): string {
@@ -1291,15 +1338,41 @@ function frame() {
   $("#position").textContent = fmtPos(ph);
   const tm = model.tempoMap(), hk = `${tm.bpmAt(ph).toFixed(2)}|${tm.sigAt(ph).join("/")}`;
   if (hk !== hereKey) { hereKey = hk; here.bump(); if (engine.ready) engine.tempoHere(model, ph); }
-  syncPicture(playing, ph);
+  // Moving or trimming a clip, the picture shows the frame at the dragged edge (Ardour); back to the playhead after.
+  syncPicture(playing, !playing && drag?.kind === "clips" && drag.moved && scene.guide ? scene.guide.tick : ph);
   $("#play").classList.toggle("on", playing);
   updateMeters();
   $("#header-rows").style.transform = `translateY(${-st.scrollY}px)`;
   const pin = pinOf(), hr = $("#header-rows"); // Main's headers follow its rows (Headers.tsx)
   hr.style.setProperty("--pin", `${pin?.shift ?? 0}px`);
   hr.style.setProperty("--pin-line", pin ? "var(--color-ink)" : "transparent");
-  if (playing || drag) invalidate(false);
+  if (drag || autoEdit.dragging() || tempoEdit.dragging()) edgeScroll();
+  if (playing || drag || autoEdit.dragging() || tempoEdit.dragging()) invalidate(false);
   else if (metersActive && !meterLoop) { meterLoop = true; requestAnimationFrame(meterFrame); }
+}
+
+/**
+ * Ardour's autoscroll: a drag held at the timeline's edge (the last 24 px, or
+ * past it) scrolls the view, faster the further out the pointer is; the drag
+ * goes on as if the pointer moved. Moves and ranges also scroll up and down.
+ */
+const EDGE_PX = 24;
+function edgeScroll() {
+  const ev = lastMove, d = drag;
+  if (!ev || !pressAt) return;
+  if (d && (d.kind === "pan" || d.kind === "height" || d.kind === "zoom" || (d.kind === "fade" && d.bend))) return;
+  const { x, y } = local(ev);
+  if (Math.hypot(x - pressAt.x, y - pressAt.y) < 6) return; // not until the pointer has left the press
+  const speed = (over: number) => Math.sign(over) * Math.min(48, 2 + Math.abs(over) * 0.75);
+  const over = x > size.w - EDGE_PX ? x - (size.w - EDGE_PX) : x < EDGE_PX && st.scrollTick > 0 ? x - EDGE_PX : 0;
+  const crossTracks = d?.kind === "clips" && d.mode === "move" || d?.kind === "range";
+  const overY = !crossTracks ? 0 : y > size.h - EDGE_PX ? y - (size.h - EDGE_PX) : y < RULER_H + EDGE_PX && st.scrollY > 0 ? y - (RULER_H + EDGE_PX) : 0;
+  if (!over && !overY) return;
+  if (over) st.scrollTick = Math.max(0, st.scrollTick + speed(over) / st.pxPerTick);
+  if (overY) scrollYBy(speed(overY));
+  if (engine.playing()) pauseFollow();
+  onMove(ev);
+  if (drag) info.drag(dragText());
 }
 
 /** The insert line is a DOM line over the canvas, so its soft pulse costs no canvas redraws. */
@@ -2110,6 +2183,8 @@ function focusSection(trackId: string, tick: number) {
 
 let hoverRepeat = false;
 let hoverEdge = false, hoverHeight = false, hoverCurve = false, hoverLoop = false, hoverSelect = false;
+/** An automation lane's cursor under the pointer (autoEdit.cursorAt): its selection's edge, inside it, or the line. */
+let hoverAuto: string | null = null;
 let hoverRuler: "zoom" | "play" | null = null;
 /** The clip part under the pointer when it can be edited (trim edges, fades, the name bar), for its cursor. */
 let hoverPart: string | null = null, hoverPill = false, altHeld = false;
@@ -2143,11 +2218,20 @@ function setCursor() {
   const part = !d && hoverPart ? (hoverPart === "left" ? TRIM_L : hoverPart === "right" ? TRIM_R : hoverPart === "fade-in" || hoverPart === "fade-out" ? FADE_CURSOR
     : hoverPart === "body" ? (altHeld ? "copy" : "grab") : null) : null;
   canvasEl.style.cursor = drag?.kind === "pan" ? "grabbing" : space ? "grab" : collab?.commentMode ? "crosshair" : drag?.kind === "height" || hoverHeight ? "ns-resize"
-    : clipDrag ?? (d?.kind === "fade" && !d.bend ? FADE_CURSOR : d?.kind === "marker" && d.moved ? "grabbing" : null) ?? (!d && hoverPill ? "pointer" : null) ?? part ?? (hoverEdge ? "ew-resize" : drag?.kind === "repeat" || (!drag && hoverRepeat) ? LOOP_CURSOR : drag?.kind === "loop" && drag.move !== undefined ? "grabbing" : hoverLoop ? "grab" : drag?.kind === "zoom" || (!drag && hoverRuler === "zoom") ? ZOOM_CURSOR : !drag && hoverRuler === "play" ? PLAY_CURSOR : hoverCurve ? "pointer" : drag?.kind === "range" || (!drag && hoverSelect) ? "text" : "default");
+    : (!d ? hoverAuto : null) ?? clipDrag ?? (d?.kind === "fade" && !d.bend ? FADE_CURSOR : d?.kind === "marker" && d.moved ? "grabbing" : null) ?? (!d && hoverPill ? "pointer" : null) ?? part ?? (hoverEdge ? "ew-resize" : drag?.kind === "repeat" || (!drag && hoverRepeat) ? LOOP_CURSOR : drag?.kind === "loop" && drag.move !== undefined ? "grabbing" : hoverLoop ? "grab" : drag?.kind === "zoom" || (!drag && hoverRuler === "zoom") ? ZOOM_CURSOR : !drag && hoverRuler === "play" ? PLAY_CURSOR : hoverCurve ? "pointer" : drag?.kind === "range" || (!drag && hoverSelect) ? "text" : "default");
 }
 
-canvasEl.addEventListener("pointermove", (ev) => {
+/** The last pointer move over the canvas: an edge scroll replays it (edgeScroll). */
+let lastMove: PointerEvent | null = null;
+/** Where the last press was: an edge scroll waits until the pointer has moved from it. */
+let pressAt: { x: number; y: number } | null = null;
+/** Ardour's snapped cursor: a faint line where a click under the pointer lands on the grid (null: none). */
+let snapHover: number | null = null;
+canvasEl.addEventListener("pointerdown", (ev) => { pressAt = local(ev); snapHover = null; }, true);
+canvasEl.addEventListener("pointermove", (ev) => { lastMove = ev; onMove(ev); });
+function onMove(ev: PointerEvent) {
   const { x, y } = local(ev);
+  magnetHit = "";
   if (autoEdit.dragging()) {
     const text = autoEdit.move(canvas.hit(scene, view(), x, y).tick, x, y, ev.shiftKey);
     if (text) info.drag(text);
@@ -2187,19 +2271,25 @@ canvasEl.addEventListener("pointermove", (ev) => {
   hoverCurve = h.area === "lane" && (h.part === "curve-in" || h.part === "curve-out");
   hoverRepeat = h.area === "lane" && h.part === "loop";
   hoverSelect = h.area === "lane" && (h.part === "select" || (!h.clip && h.row !== null && rows[h.row]?.kind === "track"));
+  hoverAuto = !drag && h.area === "lane" && h.row !== null && rows[h.row]?.kind === "auto" ? autoEdit.cursorAt(h.row, h.tick, x, y) : null;
   hoverLoop = h.area === "play" && st.loop.e > st.loop.s && h.tick > st.loop.s && h.tick < st.loop.e;
   hoverRuler = h.area === "bars" ? "zoom" : h.area === "play" ? "play" : null;
   hoverPart = h.area === "lane" && h.clip?.editable && !h.clip.dim && canEdit() && !rangeEdge(x, h.row) ? h.part : null;
   hoverPill = h.area === "markers" && canvas.markerAt(scene, view(), x) >= 0;
   pointerText(h.area === "lane" || h.area === "bars" || h.area === "play" || h.area === "markers" ? h.tick : null);
   setCursor();
+  // The snapped cursor (Ardour): over the tracks with Snap on, a faint line where a click lands. Shift (no snap) hides it.
+  const kind = h.area === "lane" && h.row !== null ? rows[h.row]?.kind : null;
+  const grid = st.snap !== "off" && snapTicks() * st.pxPerTick <= size.w;
+  const sl = !drag && !space && grid && !ev.shiftKey && !hoverHeight && !collab?.commentMode && (kind === "track" || kind === "lane" || kind === "auto") ? snap(h.tick) : null;
+  if (sl !== snapHover) { snapHover = sl; scene.snapLine = sl; invalidate(false); }
   if (!drag) return;
   if (drag.kind === "range") { rangeDrag(drag, x, y, h.tick); return; }
   if (drag.kind === "comp") { laneDrag(drag, h.tick); return; }
   if (drag.kind === "marker") {
     if ((!drag.moved && Math.abs(x - drag.x0) < 3) || !canEdit()) return;
     drag.moved = true;
-    drag.at = snap(drag.tick0 + (x - drag.x0) / st.pxPerTick, ev.shiftKey);
+    drag.at = snapTo(drag.tick0 + (x - drag.x0) / st.pxPerTick, ev.shiftKey, new Set([drag.id]));
     markerDraft = { id: drag.id, tick: drag.at };
     scene = buildScene();
     invalidate(false);
@@ -2211,9 +2301,9 @@ canvasEl.addEventListener("pointermove", (ev) => {
     return;
   }
   if (drag.kind === "loop") {
-    const t = snap(h.tick);
+    const t = snapTo(h.tick, false, LOOP_SKIP);
     if (drag.move !== undefined) {
-      const L = drag.loop0, s = Math.max(0, snap(h.tick - drag.move));
+      const L = drag.loop0, s = Math.max(0, snapTo(h.tick - drag.move, false, LOOP_SKIP));
       if (s !== L.s || drag.moved) { drag.moved = true; st.loop = { on: true, s, e: s + (L.e - L.s) }; applyLoop(); }
     } else if (Math.abs(t - drag.tick0) > 0 && (drag.moved || drag.held === undefined || performance.now() - drag.held >= loopHold)) {
       drag.moved = true;
@@ -2225,7 +2315,12 @@ canvasEl.addEventListener("pointermove", (ev) => {
   const d = drag;
   const free = ev.shiftKey; // Shift+drag: no snap (PUX-64)
   const dt = h.tick - d.tick0;
-  if (Math.abs(x - d.x0) > 2 || Math.abs(y - d.y0) > 2) d.moved = true; // a move to another track can be straight down (F1)
+  // A drag starts after 3 px either way (a move to another track can be straight down, F1); a copy
+  // after 8 px, so a shaky Option-click doesn't leave a duplicate (Ardour).
+  const pull = d.copy ? 8 : 3;
+  if (!d.moved && Math.abs(x - d.x0) <= pull && Math.abs(y - d.y0) <= pull) return;
+  d.moved = true;
+  const skip = new Set([...d.orig.keys(), ...(d.roll ? [d.roll] : [])]);
   const tracksRows = trackRows();
   const rowShift = h.area === "lane" && h.row !== null && tracksRows.includes(h.row) && rows[d.row0].kind === "track"
     ? tracksRows.indexOf(h.row) - tracksRows.indexOf(d.row0) : 0;
@@ -2235,8 +2330,13 @@ canvasEl.addEventListener("pointermove", (ev) => {
   // one on the grid snaps to it. Dragged straight to another track, it keeps its time.
   const g = snapTicks() * st.pxPerTick > size.w ? 0 : snapTicks();
   const onGrid = Math.abs(snap(lead.s) - lead.s) < 1;
-  const delta = rowShift && Math.abs(x - d.x0) < 6 ? 0
+  const straight = rowShift && Math.abs(x - d.x0) < 6;
+  let delta = straight ? 0
     : onGrid || free || !g || model.video() ? snap(lead.s + dt, free) - lead.s : Math.round(dt / g) * g;
+  // Snap targets (Ardour): the clip's start or end within 8 px of another clip's edge, a section, the loop or the playhead.
+  const leadClip = all.find((x) => x.id === d.primary);
+  const m = d.mode === "move" && !straight && !free && leadClip ? magnetFor([lead.s + dt, lead.s + dt + model.lengthTicks(leadClip)], skip) : null;
+  if (m) { delta = Math.round(dt + m.delta); magnetHit = m.label; }
   for (const [id, o] of d.orig) {
     const c = all.find((x) => x.id === id);
     if (!c || id === d.roll) continue;
@@ -2252,12 +2352,12 @@ canvasEl.addEventListener("pointermove", (ev) => {
     } else if (d.mode === "left") {
       const end = o.s + model.srcToTicks(c, o.n);
       const minS = o.s - model.srcToTicks(c, o.o, 0); // no audio before sample 0 (PUX-65)
-      const s = Math.min(end - PPQ / 8, Math.max(minS, snap(o.s + dt, free)));
+      const s = Math.min(end - PPQ / 8, Math.max(minS, snapTo(o.s + dt, free, skip)));
       const cut = model.ticksToSrc(c, s - o.s);
       d.preview.set(id, { ...o, s, o: o.o + cut, n: o.n - cut });
     } else {
       const a = c.blob ? media.get(c.blob) : undefined;
-      const end = snap(o.s + model.srcToTicks(c, o.n) + dt, free);
+      const end = snapTo(o.s + model.srcToTicks(c, o.n) + dt, free, skip);
       let n = Math.max(model.ticksToSrc(c, PPQ / 8), model.ticksToSrc(c, end - o.s));
       if (a) n = Math.min(n, a.frames - o.o); // not past the end of the source (PUX-65)
       d.preview.set(id, { ...o, n });
@@ -2280,14 +2380,14 @@ canvasEl.addEventListener("pointermove", (ev) => {
   sync.setPresence({ drag: { target: d.primary, value: d.preview.get(d.primary)! } });
   scene = buildScene();
   invalidate(false);
-});
+}
 
 /** A fade handle follows the pointer: the fade ends where it is, snapped unless Shift, never past the other fade. */
 function dragFade(d: Extract<NonNullable<typeof drag>, { kind: "fade" }>, tick: number, free: boolean) {
   const c = model.clips().find((x) => x.id === d.clip);
   if (!c) return;
   const len = c.span.n, s = c.span.s;
-  const at = snap(tick, free);
+  const at = snapTo(tick, free, new Set([c.id]));
   const f: Fades = [...d.fades];
   if (d.which === "in") f[0] = Math.max(0, Math.min(len - f[1], model.ticksToSrc(c, at - s)));
   else f[1] = Math.max(0, Math.min(len - f[0], len - model.ticksToSrc(c, at - s)));
@@ -2365,7 +2465,7 @@ function rangeDrag(d: Extract<NonNullable<typeof drag>, { kind: "range" }>, x: n
   let ri = rows.findIndex((r) => cy >= r.y && cy < r.y + r.h);
   if (ri < 0) ri = cy < 0 ? 0 : rows.length - 1;
   const tracks = d.keep ? tracksBetween(Math.min(d.keep[0], ri), Math.max(d.keep[1], ri)) : tracksBetween(d.row0 < 0 ? ri : d.row0, ri);
-  const s = Math.max(0, snap(Math.min(d.tick0, tick), d.free)), e = snap(Math.max(d.tick0, tick), d.free);
+  const s = Math.max(0, snapTo(Math.min(d.tick0, tick), d.free)), e = snapTo(Math.max(d.tick0, tick), d.free);
   st.range = e > s && tracks.length ? { s, e, tracks } : null;
   // A range over several tracks selects them too (Pro Tools' linked track and edit selection).
   st.trackSel = st.range && tracks.length > 1 ? tracks : [];
@@ -2466,6 +2566,8 @@ canvasEl.addEventListener("pointerleave", () => sync.setPresence({ cursor: null 
 
 // The info bar's words for the timeline (Live's Info View): the drag in progress, else what is under the pointer.
 const shiftFree = " · Shift: no snap";
+/** The snap target the drag went to, for the info bar (Ardour's snap targets). */
+const atHit = () => (magnetHit ? ` · at the ${magnetHit}` : "");
 function dragText(): string {
   const d = drag;
   if (!d) return "";
@@ -2474,8 +2576,11 @@ function dragText(): string {
     case "clips": {
       const p = d.preview.get(d.primary);
       if (!p || !d.moved) return "";
-      if (d.mode === "move") return `${d.copy ? "Copy" : "Move"} to ${fmtPos(p.s)}${shiftFree}${d.copy ? "" : ` · ${ALT}: copy`}`;
+      const at = magnetHit ? ` at the ${magnetHit}` : "";
+      if (d.mode === "move") return `${d.copy ? "Copy" : "Move"} to ${fmtPos(p.s)}${at}${shiftFree}${d.copy ? "" : ` · ${ALT}: copy`}`;
       const pc = model.clips().find((x) => x.id === d.primary);
+      const edge = pc ? fileEdge(pc, p, d.mode) : "";
+      if (edge) return `${d.mode === "left" ? "Clip starts" : "Clip ends"} at ${fmtPos(d.mode === "left" ? p.s : p.s + model.srcToTicks({ ...pc!, span: p }, p.n))}: ${edge}, so it can't go further out${shiftFree}`;
       const roll = d.roll ? " · rolling the edit: the clip next to it follows" : ` · ${ALT}: roll the edit with the clip next to it`;
       return d.mode === "left" ? `Clip starts at ${fmtPos(p.s)}${shiftFree}${roll}` : `Clip ends at ${fmtPos(p.s + (pc ? model.srcToTicks({ ...pc, span: p }, p.n) : model.framesToTicks(p.n)))}${shiftFree}${roll}`;
     }
@@ -2486,17 +2591,17 @@ function dragText(): string {
         return `${which} curve: ${b === 0 ? "straight" : `${b > 0 ? "fast" : "slow"} start (${b > 0 ? "+" : ""}${b.toFixed(2)})`} · Shift: finer · double-click: straight`;
       }
       const fc = model.clips().find((x) => x.id === d.clip);
-      return `${which}: ${(f[d.which === "in" ? 0 : 1] / model.rate() / (fc ? model.warpSpeed(fc) : 1)).toFixed(2)} s${shiftFree}`;
+      return `${which}: ${(f[d.which === "in" ? 0 : 1] / model.rate() / (fc ? model.warpSpeed(fc) : 1)).toFixed(2)} s${atHit()}${shiftFree}`;
     }
-    case "loop": return st.loop.e > st.loop.s ? `Loop from ${fmtPos(st.loop.s)}, ${fmtBars(st.loop.e - st.loop.s, tpb, beat, true)} long` : "";
+    case "loop": return st.loop.e > st.loop.s ? `Loop from ${fmtPos(st.loop.s)}, ${fmtBars(st.loop.e - st.loop.s, tpb, beat, true)} long${atHit()}` : "";
     case "repeat": {
       const c = model.clips().find((x) => x.id === d.root), n = c ? model.repeatSpans(c, d.end).length : 0;
       return `Loop “${c?.name ?? "clip"}” to ${fmtPos(d.end)}: ${n === 0 ? "no repeats" : n === 1 ? "1 repeat" : `${n} repeats`}${shiftFree}`;
     }
     case "zoom": return "Zoom: drag up or down · scroll: drag sideways";
-    case "marker": { const m = model.markers().find((x) => x.id === d.id); return d.moved ? `Section “${m?.name ?? ""}” to ${fmtPos(d.at)}${shiftFree}` : ""; }
+    case "marker": { const m = model.markers().find((x) => x.id === d.id); return d.moved ? `Section “${m?.name ?? ""}” to ${fmtPos(d.at)}${atHit()}${shiftFree}` : ""; }
     case "height": return `Track height: ${Math.round(d.last)} px · ${ALT}: every track · ${ALT}+Shift: the selected tracks`;
-    case "range": return st.range ? `${fmtPos(st.range.s)} to ${fmtPos(st.range.e)} on ${st.range.tracks.length === 1 ? "1 track" : `${st.range.tracks.length} tracks`}${shiftFree}` : "";
+    case "range": return st.range ? `${fmtPos(st.range.s)} to ${fmtPos(st.range.e)} on ${st.range.tracks.length === 1 ? "1 track" : `${st.range.tracks.length} tracks`}${atHit()}${shiftFree}` : "";
     default: return "";
   }
 }
@@ -2535,8 +2640,11 @@ function hoverText(h: Hit, x: number, y: number): string {
   const where = `“${c.name}” ${fmtPos(c.s)} to ${fmtPos(c.e)}`;
   if (!c.editable || !edit) return where;
   switch (h.part) {
-    case "left": return `${where} · drag to trim the start · ${ALT}-drag: roll the edit`;
-    case "right": return `${where} · drag to trim the end · ${ALT}-drag: roll the edit`;
+    case "left": case "right": {
+      // At the file's start or end a trim only goes inward (Ardour's one-way trim cursor), in words.
+      const mc = model.clips().find((x) => x.id === c.clipId), edge = mc ? fileEdge(mc, mc.span, h.part) : "";
+      return `${where} · drag to trim the ${h.part === "left" ? "start" : "end"}${edge ? ` (${edge}: it can only get shorter)` : ""} · ${ALT}-drag: roll the edit`;
+    }
     case "fade-in": case "fade-out": return `${fadeWords(c.clipId, h.part === "fade-in" ? "in" : "out")}: drag to change its length`;
     case "curve-in": case "curve-out": return "Fade curve: drag up or down to bend it · double-click: straight";
     case "loop": return `${where} · loop corner: drag right to repeat the clip, back to remove repeats`;
@@ -2551,7 +2659,10 @@ canvasEl.addEventListener("pointermove", (ev) => {
   const { x, y } = local(ev);
   info.canvas(hoverText(canvas.hit(scene, view(), x, y), x, y));
 });
-canvasEl.addEventListener("pointerleave", () => { info.canvas(""); pointerText(null); });
+canvasEl.addEventListener("pointerleave", () => {
+  info.canvas(""); pointerText(null);
+  if (snapHover !== null && !drag) { snapHover = null; scene.snapLine = null; invalidate(false); }
+});
 // Option held: the name bar's cursor says a drag copies.
 for (const t of ["keydown", "keyup"] as const) addEventListener(t, (ev) => { if (ev.altKey !== altHeld) { altHeld = ev.altKey; setCursor(); } });
 /** The info bar's Pointer readout: where the pointer is on the timeline (Pro Tools' Cursor display), snapped as a click would be. */

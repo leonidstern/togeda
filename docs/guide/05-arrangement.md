@@ -70,7 +70,9 @@ trim a clip's start or end to it. Without one, or while the song plays, they
 use the playhead.
 
 The right end of the info bar shows where the pointer is on the timeline, as
-Pro Tools' Cursor display does, snapped as a click there would be.
+Pro Tools' Cursor display does, snapped as a click there would be. Over the
+tracks a faint line under the pointer shows the same place: where a click or
+a drag will start on the grid. Hold **Shift** (no snap) and it goes away.
 
 Tempo, time signature, loop start and loop length are fields in the toolbar:
 drag them up or down, turn the scroll wheel over them, or click to type.
@@ -117,7 +119,9 @@ signature changes along.
 A clip has two zones, as in Live:
 
 - **Move**: drag a clip by its **name bar** at the top.
-  Hold **Option** to copy it, **Shift** to drag without snapping. A clip that
+  Hold **Option** to copy it, **Shift** to drag without snapping. A copy
+  starts only after the pointer has moved a little further than a move does,
+  so an Option-click that slips doesn't leave a duplicate. A clip that
   sits off the grid keeps its distance from the grid as it moves (Pro Tools'
   Relative Grid), and a drag straight up or down to another track keeps its
   time. The arrow keys move the selected clips by the **Nudge** amount (see
@@ -129,7 +133,9 @@ A clip has two zones, as in Live:
   other shorter, with no gap (a rolling edit). **Option+Shift+[** and
   **Option+Shift+]** trim the selected clips' start or end to the insert
   line. The pointer shows what a drag will do: a bracket on an edge, a fade
-  pointer on a fade handle.
+  pointer on a fade handle. Where the audio file itself starts or ends, the
+  info bar says so ("the file starts here: it can only get shorter"), and a
+  trim that reaches it says it can't go further.
 - **Select several clips**: **Shift**-click or **Cmd**-click them.
 - **Split**: **Cmd+E** or **B** at the insert line (or the playhead), or
   right-click and choose **Split Here**. **Cmd+D** duplicates, **Delete**
@@ -164,6 +170,13 @@ A clip has two zones, as in Live:
   selected clips) into one new clip per track, as they sound there, with clip
   gain, fades, crossfades and warping. Gaps become silence. The track's fader
   and plug-ins aren't printed.
+- **Snap targets**: with Snap on, a dragged clip, edge, fade, range, loop or
+  section also snaps to things nearby: another clip's start or end, a
+  section, the loop or the playhead, when it comes within 8 pixels. The tag
+  by the pointer names what it snapped to ("10.1.1 · playhead").
+- **Drag past the edge**: drag a clip, an edge, a range, a fade or an
+  automation point to the edge of the window and the view scrolls along,
+  faster the further out you go. Clips and ranges also scroll up and down.
 - **Grid**: **Option+1** narrows it, **Option+2** widens it, **Option+3**
   switches it to triplets and back (1/8 to 1/8T), **Option+4** turns Snap on
   or off. The **Snap** pop-up in the toolbar has every grid, triplets too.
@@ -171,6 +184,9 @@ A clip has two zones, as in Live:
   move clips: the grid, a note (1/16, 1/32, 1/64) or a time (1, 10 or 100
   ms; one frame with a picture track). With nothing selected, the arrows move
   the playhead by the same amount.
+
+Waveforms have a faint center line, so a quiet stretch still shows where the
+clip is. A peak that reaches full scale (clipping) gets a red mark at its tip.
 
 ![A clip looped by its corner on Keys](images/loop-clip.png)
 
