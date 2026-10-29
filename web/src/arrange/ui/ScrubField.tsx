@@ -9,6 +9,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { dragEnded, dragStarted } from "../drags";
+import { fineKey } from "./wheel";
 
 const PAUSE_MS = 500;
 
@@ -84,7 +85,7 @@ export function ScrubField({ id, midi, label, info, value, reset, digits, min, m
       const d = ev.deltaY || ev.deltaX;
       if (!d) return;
       ev.preventDefault();
-      nudge(d < 0 ? 1 : -1, ev.shiftKey);
+      nudge(d < 0 ? 1 : -1, fineKey(ev));
     };
     el.addEventListener("wheel", wheel, { passive: false });
     return () => el.removeEventListener("wheel", wheel);
@@ -106,10 +107,10 @@ export function ScrubField({ id, midi, label, info, value, reset, digits, min, m
         const move = (e: PointerEvent) => {
           if (!moved && Math.abs(e.clientY - ev.clientY) < 3) return;
           if (!moved) { moved = true; dragStarted(() => { show(null); end(); }); }
-          acc += (y - e.clientY) * (e.shiftKey ? fine : perPx ?? step / 2);
+          acc += (y - e.clientY) * (fineKey(e) ? fine : perPx ?? step / 2);
           y = e.clientY;
           acc = Math.min(max, Math.max(min, acc));
-          last = clamp(acc, e.shiftKey ? fine : dragStep ?? fine);
+          last = clamp(acc, fineKey(e) ? fine : dragStep ?? fine);
           show(last);
         };
         const end = () => {

@@ -52,9 +52,8 @@ last 200 steps; a reload or another project starts a new one. To go back
 further, or to undo everyone's edits, restore a version (see
 [Version history](#version-history)).
 
-**Cmd+Option+Z** (or the **Undo** tab of the History panel, **Option+H**)
-lists your steps in this tab by name and time, newest on top. The blue
-**Now** line marks where the song is; the grayed steps above it are the
+The **Undo** tab of the History panel (**Option+H**) lists your steps in
+this tab by name and time, newest on top. The blue **Now** line marks where the song is; the grayed steps above it are the
 ones Redo can put back. Click a step to go back, or forward, to just after
 it; **Opened in this tab** undoes them all. Collaborators' newer changes are
 kept, as with Cmd+Z.

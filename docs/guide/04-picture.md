@@ -100,7 +100,9 @@ Under the header:
 - **Cut marks**: yellow lines where the picture cuts. Togeda finds them once,
   on the computer of the first editor who links the file, and shares them.
   With Snap on, clips you drag snap to a cut when they come within a few
-  pixels of it.
+  pixels of it. While you drag a clip, the picture window shows the frame
+  at the clip's dragged edge, so you can line a sound up with what you see;
+  it goes back to the playhead's frame when you let go.
 - **Sync** in the picture window's title bar reads **In Sync**, **Out of
   Sync by N Frames**, or **Before the Picture** / **After the Picture** when
   the playhead is outside the video. There the picture window and the
@@ -173,7 +175,7 @@ use **Export > AAF** (see [AAF](09-export.md#aaf)).
   is wrong; it changes for everyone. The rates are 23.976, 24, 25, 29.97, 29.97 Drop, 30, 50, 59.94,
   59.94 Drop and 60 fps. Drop-frame rates count with semicolons.
 - The bottom row of the ruler shows timecode under the bar numbers.
-- **Go to Timecode…** (**Option+G**) moves the playhead to the timecode you
+- **Go to Position…** (**Option+G**) moves the playhead to the timecode you
   type.
 - **Shift+,** and **Shift+.** (the **<** and **>** keys, next to the
   **,** and **.** that step by a bar) move the playhead one frame. With clips
@@ -184,7 +186,7 @@ use **Export > AAF** (see [AAF](09-export.md#aaf)).
 
 Spot puts a clip on an exact frame, as in Pro Tools.
 
-1. Select a clip and press **Option+P** (or **Spot Clip to Timecode…**).
+1. Select a clip and press **Option+P** (or **Spot Clip…**).
 2. Type the **Start** timecode, or press **Use Playhead**.
 3. Optionally set a **Sync point**: how far into the clip the moment is that
    should land on the start, such as a door's impact rather than the clip's

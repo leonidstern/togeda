@@ -8,7 +8,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { cx, nameBreaks } from "../../ui/kit";
-import { wheelTurns } from "./wheel";
+import { fineKey, wheelTurns } from "./wheel";
 import { dragEnded, dragStarted } from "../drags";
 
 type Props = {
@@ -87,7 +87,7 @@ export function Knob({ name, label, noLabel, value, text, steps, def, disabled, 
       e.preventDefault();
       // A mouse notch moves a step of 2 %; a trackpad's pixels move smoothly.
       const d = e.deltaMode === 0 ? -e.deltaY / 600 : -Math.sign(e.deltaY) * 0.02;
-      const step = steps > 2 ? Math.sign(d) / (steps - 1) : d * (e.shiftKey ? 0.25 : 1);
+      const step = steps > 2 ? Math.sign(d) / (steps - 1) : d * (fineKey(e) ? 0.25 : 1);
       nudgeRef.current(cur.current + step);
     };
     el.addEventListener("wheel", wheel, { passive: false });
@@ -137,7 +137,7 @@ export function Knob({ name, label, noLabel, value, text, steps, def, disabled, 
             // On touch a drag starts after a 6 px move, so a sideways swipe still scrolls.
             if (!moved && e.pointerType !== "mouse" && Math.abs(dy) < 6) return;
             if (!moved) { moved = true; onStart?.(); dragStarted(cancel); } // Cmd+Z waits for the drag (N4)
-            const n = snap(start + dy / (e.shiftKey ? 600 : 150));
+            const n = snap(start + dy / (fineKey(e) ? 600 : 150));
             setLive(n);
             onChange?.(n);
           };

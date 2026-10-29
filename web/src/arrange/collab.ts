@@ -284,7 +284,7 @@ export async function mountCollab(h: CollabHooks) {
     },
     closePanel() { c.panel = null; h.changed(); },
     setHistoryTab(t: "undo" | "versions") { c.historyTab = t; h.changed(); },
-    /** Undo History (Option+Cmd+Z, Logic's key): the History panel on its Undo tab, or closed when it shows already. */
+    /** Undo History (the command): the History panel on its Undo tab, or closed when it shows already. */
     showUndoHistory() {
       if (c.reviewer) return;
       if (c.panel === "history" && c.historyTab === "undo") c.panel = null;

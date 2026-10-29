@@ -256,7 +256,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   d.commit();
 }
 
-// The Undo History list (History panel, Cmd+Option+Z): names in order, Now, and a click goes back or forward.
+// The Undo History list (the History panel's Undo tab): names in order, Now, and a click goes back or forward.
 {
   const { d, u, m } = fresh();
   const names = (l) => l.map((s) => s.name).join(",");

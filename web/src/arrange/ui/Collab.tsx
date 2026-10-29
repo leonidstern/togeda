@@ -414,7 +414,7 @@ function History({ c }: { c: Collab }) {
         <Seg role="group" aria-label="History" className="mx-2.5 mb-1.5">
           {(["undo", "versions"] as const).map((t) => (
             <Button key={t} id={`history-${t}`} aria-pressed={tab === t} onPress={() => c.setHistoryTab(t)} className={cx("flex-1", segItemSm, tab === t && segOn)}
-              data-info={t === "undo" ? `Your undo steps in this tab (${keyLabel("Mod+Alt+Z")})` : "Every saved version of the song, and going back to one"}>
+              data-info={t === "undo" ? "Your undo steps in this tab, to go back or forward to" : "Every saved version of the song, and going back to one"}>
               {t === "undo" ? "Undo" : "Versions"}
             </Button>
           ))}

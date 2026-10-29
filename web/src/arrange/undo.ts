@@ -15,7 +15,7 @@
 //   the step (CD-40, Figma's rule: you only ever undo your own change).
 //   Loro undoes only this browser's ops, but a step's inverse writes the old
 //   value over theirs; those values are written back, out of the history.
-// - steps() and to(): the Undo History list (History panel, Option+Cmd+Z).
+// - steps() and to(): the Undo History list (the History panel's Undo tab).
 
 import { isContainer, LoroMap, type LoroDoc, type LoroEventBatch, type UndoManager, type Value } from "loro-crdt/web";
 

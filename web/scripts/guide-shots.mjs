@@ -167,7 +167,7 @@ const box = await A.evaluate(() => {
 });
 await A.screenshot({ path: `${OUT}mixer.png`, clip: box });
 
-// Undo History (Cmd+Option+Z) in a fresh tab: a few edits on the Bass clip and
+// Undo History (History panel, Undo tab) in a fresh tab: a few edits on the Bass clip and
 // a tempo change, the last two undone, the pointer on a step.
 await A.reload();
 await A.waitForFunction(() => window.__arrange?.status().text === "Saved", null, { timeout: 20000 });

@@ -11,7 +11,7 @@ import { fadeGain, type FadeShape, type Model } from "./model";
 import type { BridgeClient } from "./bridge/client";
 import { bextChunk, withChunk } from "./bwf";
 
-export type Section = "projects" | "project" | "recordings" | "library" | "plugins" | "places";
+export type Section = "projects" | "project" | "tracks" | "recordings" | "library" | "plugins" | "places";
 
 /** dataTransfer types for drags out of the panel (main.tsx reads them on drop). */
 export const DRAG = {

@@ -96,7 +96,8 @@ export type Scene = {
   bpm: number;
   /** The tempo map: the grid and bar numbers follow its signatures, the song time its tempo. */
   map?: TempoMap;
-  markers: { tick: number; name: string; time?: boolean }[];
+  /** Sections; `color` a track color's hex when one was picked (Pro Tools' marker colors). */
+  markers: { tick: number; name: string; time?: boolean; color?: string }[];
   loop: { on: boolean; s: number; e: number };
   playhead: number;
   others: { tick: number; color: string; initial: string }[];
@@ -110,6 +111,8 @@ export type Scene = {
   selectedRows?: string[];
   /** While moving or trimming (C3): a line at the edge that snaps and a tag with where it is. */
   guide: { tick: number; row: number; text: string } | null;
+  /** Ardour's snapped cursor: a faint line where a click under the pointer lands on the grid. */
+  snapLine?: number | null;
   /** A take being recorded: drawn from where it started to the playhead (F4). */
   recording: { row: number; s: number } | null;
   auto: AutoDraw[];
@@ -165,7 +168,9 @@ type Shape = Path | Vertices | null;
  * 32-bit floats hold: the waveform fell apart or vanished (Leo 2026-10-28,
  * "zoomed too far and all waves gone"). Shapes are built near 0 and drawn at o.
  */
-type WavePaths = { outer: Shape; inner: Shape; sx: number; line: boolean; o: number };
+type WavePaths = { outer: Shape; inner: Shape; hot: Vertices | null; mids: number[]; sx: number; line: boolean; o: number };
+/** Where a sample counts as clipped (Ardour's default clip level, −0.1 dBFS): its peaks are drawn red. */
+const CLIP_LEVEL = 0.9886;
 
 /** Lanczos taps either side: enough for the curve to read true, cheap per point. */
 const TAPS = 8;
@@ -243,7 +248,7 @@ export class ArrangeCanvas {
   private paint: Paint;
   private font: Font;
   private smallFont: Font;
-  private waves = new Map<string, { sig: string; range: string; a0: number; a1: number; px: number; outer: Shape; inner: Shape; line: boolean; o: number }>();
+  private waves = new Map<string, { sig: string; range: string; a0: number; a1: number; px: number; outer: Shape; inner: Shape; hot: Vertices | null; mids: number[]; line: boolean; o: number }>();
   // While the zoom changes, waveforms are stretched from their last build and
   // rebuilt once it settles (S5: rebuilding every path each frame of a zoom).
   private zoomPx = 0;
@@ -498,6 +503,10 @@ export class ArrangeCanvas {
       c.drawRect(ck.XYWHRect(0, scene.trackDrop - 1, w, 1), p);
     }
     const g = scene.guide, gr = g && scene.rows[g.row];
+    if (!g && scene.snapLine != null) {
+      const x = Math.round(this.x(view, scene.snapLine));
+      if (x >= 0 && x <= w) { p.setColor(hex(ck, C.text, 0.28)); c.drawRect(ck.XYWHRect(x, visibleTop, 1, visibleBottom - visibleTop), p); }
+    }
     if (g && gr) {
       const x = Math.round(this.x(view, g.tick)) + 0.5;
       p.setColor(hex(ck, C.accent));
@@ -566,14 +575,20 @@ export class ArrangeCanvas {
     }
     cached?.outer?.delete();
     cached?.inner?.delete();
+    cached?.hot?.delete();
     const ck = this.ck;
     let outerShape: Shape = null, innerShape: Shape = null;
+    // Clipped peaks (Ardour): 2 px red marks at the tips, judged on the file's samples before clip gain or waveform zoom.
+    const hot: number[] = [], mids: number[] = [];
+    const hotRect = (xa: number, xb: number, ya: number, yb: number) => hot.push(xa, ya, xb, ya, xb, yb, xa, ya, xb, yb, xa, yb);
     if (line) {
       const outer = new ck.PathBuilder(), inner = new ck.PathBuilder();
       const pcm = wv.pcm!, n = pcm.length >= 2 && height >= 40 ? 2 : 1, strip = height / n;
       for (let ch = 0; ch < n; ch++) {
         const data = pcm[ch], mid = strip * ch + strip / 2, amp = (strip / 2) * 0.9;
+        mids.push(mid);
         const y = (v: number, f: number) => mid - Math.max(-1, Math.min(1, v * gainAt(f))) * amp;
+        const mark = (px: number, v: number, f: number) => { if (Math.abs(v) >= CLIP_LEVEL) { const py = y(v, f); hotRect(px - 1 - a0, px + 1 - a0, py - 1, py + 1); } };
         const pts: [number, number][] = [];
         if (framesPerPx < 1) {
           // Fewer samples than pixels: join the samples themselves.
@@ -583,6 +598,7 @@ export class ArrangeCanvas {
           for (let f = f0; f <= f1; f++) {
             if (wv.warped) { while (x < a1 && fr(x + 1) <= f) x++; const a = fr(x), b = fr(x + 1); pts.push([x + (b > a ? (f - a) / (b - a) : 0), y(data[f], f)]); }
             else pts.push([(f - wv.frameAtS) / framesPerPx, y(data[f], f)]);
+            mark(pts[pts.length - 1][0], data[f], f);
           }
           // Two pixels or more a sample (the super zoom, as Ableton): the
           // curve the samples make, a point per pixel (Leo picked it without
@@ -605,6 +621,7 @@ export class ArrangeCanvas {
             for (let f = Math.max(0, f0); f < Math.min(data.length, Math.max(f1, f0 + 1)); f++) { const v = data[f]; if (v < lo) lo = v; if (v > hi) hi = v; }
             pts.push([x, y(lo, f0)]);
             if (hi !== lo) pts.push([x, y(hi, f0)]);
+            mark(x, lo, f0); mark(x, hi, f0);
           }
         }
         if (!pts.length) continue;
@@ -625,7 +642,9 @@ export class ArrangeCanvas {
       // never borrows its neighbour's peak when zoomed in.
       const dpr = this.dpr, snap = (v: number) => Math.round(v * dpr) / dpr;
       const mid = snap(height / 2), amp = mid * 0.95;
+      mids.push(mid);
       const pcm = wv.pcm?.length ? wv.pcm : null;
+      const clipped: boolean[] = [];
       const d0 = Math.floor(a0 * dpr), d1 = Math.ceil(a1 * dpr);
       const top: number[] = [], loud: number[] = [];
       for (let d = d0; d < d1; d++) {
@@ -646,6 +665,7 @@ export class ArrangeCanvas {
           }
         }
         const g = gainAt(f0);
+        clipped.push(m >= CLIP_LEVEL);
         top.push(snap(Math.min(1, m * g) * amp));
         // Without the samples yet, a third of the peak stands in for the loudness.
         loud.push(snap(Math.min(1, (k ? Math.sqrt(sq / k) * 1.4 : rms ? 0 : m / 3) * g, m * g) * amp));
@@ -665,15 +685,23 @@ export class ArrangeCanvas {
       };
       outerShape = mesh(top);
       innerShape = mesh(loud);
+      const tip = Math.min(2, mid);
+      for (let i = 0; i < top.length;) {
+        let j = i + 1;
+        while (j < top.length && clipped[j] === clipped[i] && top[j] === top[i]) j++;
+        if (clipped[i] && top[i] > 0) { hotRect(x(i), x(j), mid - top[i], mid - top[i] + tip); hotRect(x(i), x(j), mid + top[i] - tip, mid + top[i]); }
+        i = j;
+      }
     }
-    const entry = { sig, range, a0, a1, px: view.pxPerTick, outer: outerShape, inner: innerShape, line, o: a0 };
+    const hotShape = hot.length ? ck.MakeVertices(ck.VertexMode.Triangles, hot, null, null, null, false) : null;
+    const entry = { sig, range, a0, a1, px: view.pxPerTick, outer: outerShape, inner: innerShape, hot: hotShape, mids, line, o: a0 };
     this.waves.set(clip.key, entry);
     return { ...entry, sx: 1 };
   }
 
   /** Another project opens in this page: its clips' shapes go. */
   forget() {
-    for (const w of this.waves.values()) { w.outer?.delete(); w.inner?.delete(); }
+    for (const w of this.waves.values()) { w.outer?.delete(); w.inner?.delete(); w.hot?.delete(); }
     this.waves.clear();
   }
 
@@ -950,7 +978,7 @@ export class ArrangeCanvas {
     }
     const wave = this.wavePath(clip, x0, x1 - x0, y1 - y0 - head, view);
     if (wave) {
-      const { outer, inner, sx, line, o } = wave;
+      const { outer, inner, hot, mids, sx, line, o } = wave;
       // Dark on the clip, light on the darkest track colors (indigo velvet).
       const ink = clip.dim ? clip.color : dark(clip.color) && !(sel && sel.s <= clip.s && sel.e >= clip.e) ? C.white : C.ink;
       const fill = (sh: Shape) => { if (!sh) return; if (line) c.drawPath(sh as Path, p); else c.drawVertices(sh as Vertices, ck.BlendMode.Modulate, p); };
@@ -966,6 +994,12 @@ export class ArrangeCanvas {
       // On whole device pixels, so the columns' edges are sharp.
       c.translate(Math.round((x0 + o * sx) * this.dpr) / this.dpr, Math.round((y0 + head) * this.dpr) / this.dpr);
       c.scale(sx, 1);
+      // A center line through the clip (Ardour's zero line), so silence reads as a line rather than nothing.
+      const u0 = (Math.max(x0, 0) - x0) / sx - o, u1 = (Math.min(x1, view.width) - x0) / sx - o;
+      if (u1 > u0) {
+        p.setColor(hex(ck, ink, (clip.dim ? 0.15 : 0.3) * a));
+        for (const m of mids) c.drawRect(ck.LTRBRect(u0, m - 0.5, u1, m + 0.5), p);
+      }
       paint((clip.dim ? 0.2 : 0.45) * a, (clip.dim ? 0.4 : 1) * a);
       for (const h of clip.highlights ?? []) {
         c.save();
@@ -973,6 +1007,7 @@ export class ArrangeCanvas {
         paint(0.6, 1);
         c.restore();
       }
+      if (hot) { p.setColor(hex(ck, C.red, a)); c.drawVertices(hot, ck.BlendMode.Modulate, p); }
       c.restore();
     }
     if (clip.wave?.line && !lane) this.drawGainLine(c, clip.wave.line.pts, x0, x1, y0 + head, y1, view, a);
@@ -1219,19 +1254,14 @@ export class ArrangeCanvas {
     // The first nine carry their number: that key jumps there (Pro Tools' memory locations).
     // A name another DAW made up ("Untitled", "Marker 3") isn't drawn: the number says as much (Leo, 2026-10-28).
     scene.markers.forEach((m, i) => {
-      const x = this.x(view, m.tick);
-      if (x > w) return;
-      const name = madeUpName(m.name) ? "" : m.name;
-      const num = i < 9 || !name ? String(i + 1) : "", nw = num ? this.width(num, this.smallFont) + (name ? 5 : 0) : 0;
-      // Locked to its time (Logic's Lock SMPTE Position): a padlock before the number.
-      const lw = m.time ? 9 : 0;
-      const tw = lw + nw + this.width(name, this.smallFont) + 12;
-      if (x + tw < 0) return;
-      p.setColor(hex(ck, C.marker));
+      const { x, tw, name, num, lw, nw } = this.pill(scene, view, i);
+      if (x > w || x + tw < 0) return;
+      // A colored section (Pro Tools' marker colors) has dark words on its color.
+      p.setColor(hex(ck, m.color ?? C.marker));
       c.drawRRect(ck.RRectXY(ck.XYWHRect(x + 1, 2, tw, 14), 2, 2), p);
-      if (m.time) this.drawLock(c, x + 7, 4, C.text2);
-      if (num) { p.setColor(hex(ck, C.text2)); c.drawText(num, x + 7 + lw, 13, p, this.smallFont); }
-      if (name) { p.setColor(hex(ck, C.text)); c.drawText(name, x + 7 + lw + nw, 13, p, this.smallFont); }
+      if (m.time) this.drawLock(c, x + 7, 4, m.color ? C.ink : C.text2);
+      if (num) { p.setColor(hex(ck, m.color ? C.ink : C.text2, m.color ? 0.7 : 1)); c.drawText(num, x + 7 + lw, 13, p, this.smallFont); }
+      if (name) { p.setColor(hex(ck, m.color ? C.ink : C.text)); c.drawText(name, x + 7 + lw + nw, 13, p, this.smallFont); }
     });
     // Others' playheads on the ruler only (PUX-44).
     for (const o of scene.others) {
@@ -1245,9 +1275,38 @@ export class ArrangeCanvas {
     }
   }
 
+  /** Where a section's pill sits on the ruler and what it says. */
+  private pill(scene: Scene, view: View, i: number) {
+    const m = scene.markers[i], x = this.x(view, m.tick);
+    const name = madeUpName(m.name) ? "" : m.name;
+    const num = i < 9 || !name ? String(i + 1) : "", nw = num ? this.width(num, this.smallFont) + (name ? 5 : 0) : 0;
+    // Locked to its time (Logic's Lock SMPTE Position): a padlock before the number.
+    const lw = m.time ? 9 : 0;
+    return { x, tw: lw + nw + this.width(name, this.smallFont) + 12, name, num, lw, nw };
+  }
+  /** The section whose pill is under x on the section strip (the one drawn on top), or -1. */
+  markerAt(scene: Scene, view: View, x: number): number {
+    for (let i = scene.markers.length - 1; i >= 0; i--) {
+      const p = this.pill(scene, view, i);
+      if (x >= p.x - 2 && x <= p.x + 1 + p.tw) return i;
+    }
+    return -1;
+  }
+
   private drawOverlay(c: Canvas, scene: Scene, view: View) {
     const ck = this.ck, p = this.paint;
     p.setStyle(ck.PaintStyle.Fill);
+    // Each section starts with a faint line down the tracks, in its color.
+    {
+      const last = scene.rows[scene.rows.length - 1];
+      const bottom = Math.min(view.height, last ? rowTop(view, last) + last.h : RULER_H);
+      for (const m of scene.markers) {
+        const x = Math.round(this.x(view, m.tick));
+        if (x < 0 || x > view.width || bottom <= RULER_H) continue;
+        p.setColor(hex(ck, m.color ?? C.text3, m.color ? 0.45 : 0.3));
+        c.drawRect(ck.XYWHRect(x + 1, RULER_H, 1, bottom - RULER_H), p);
+      }
+    }
     // The loop, while on: a dark line down the tracks at each end, no tint (as in Live, Leo 2026-10-28).
     const lastRow = scene.rows[scene.rows.length - 1];
     const contentBottom = Math.min(view.height, lastRow ? rowTop(view, lastRow) + lastRow.h : RULER_H - view.scrollY);

@@ -54,7 +54,7 @@ and work in timecode, frame by frame.
 - **Picture track** in sync with the sound, with a filmstrip and the cut
   marks edits snap to.
 - **Timecode** in the toolbar and the ruler, from 23.976 to 60 fps,
-  drop-frame included, with **Go to Timecode** and one-frame nudges.
+  drop-frame included, with **Go to Position** and one-frame nudges.
 - **Spot** a clip to a timecode, with a sync point.
 - **Cuts of the picture**: link v13 when the editor sends it, and keep v12
   to compare.

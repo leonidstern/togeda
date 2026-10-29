@@ -533,12 +533,15 @@ const parsePan = (s: string) => {
 
 /** The track number (or letter): lit while the track plays, dark when muted; it switches mute. */
 // The compact controls below are shared with the arrangement's track headers (Headers.tsx, Leo 2026-10-27: "match").
+// Option-click on mute or solo sets every track the same way (Pro Tools, Leo 2026-10-29).
+let altPress = false;
 export function Activator({ c, className }: { c: Col; className?: string }) {
   const { act, canEdit } = useApp();
   const on = !c.t.mute;
   return (
-    <ToggleButton data-activator={c.id} data-mute={c.id} data-midi={`mute:${c.id}`} isSelected={on} isDisabled={!canEdit()} aria-label={`${c.name} on`} onChange={() => act.mute(c.id)}
-      data-info={on ? `${c.name} is on (track ${c.label}). Click to turn it off.` : `${c.name} is off (muted). Click to turn it on.`}
+    <ToggleButton data-activator={c.id} data-mute={c.id} data-midi={`mute:${c.id}`} isSelected={on} isDisabled={!canEdit()} aria-label={`${c.name} on`}
+      onPressStart={(e) => { altPress = e.altKey; }} onChange={() => act.mute(c.id, altPress)}
+      data-info={`${on ? `${c.name} is on (track ${c.label}). Click to turn it off.` : `${c.name} is off (muted). Click to turn it on.`} ${ALT}-click: every track.`}
       className={cx("h-ctl-sm rounded-1 border-0 text-sm font-medium tabular-nums disabled:opacity-60", className)}
       style={on ? { background: ACTIVE, color: "var(--color-ink)" } : { background: "var(--color-seg)", color: "var(--color-text3)" }}>
       <span className="lbl">{c.label}</span>
@@ -548,7 +551,9 @@ export function Activator({ c, className }: { c: Col; className?: string }) {
 export function SoloButton({ c, className }: { c: Col; className?: string }) {
   const { st, act } = useApp();
   return (
-    <ToggleButton data-solo={c.id} data-midi={`solo:${c.id}`} isSelected={st.solo.has(c.id)} aria-label={`Solo ${c.name}`} onChange={() => act.solo(c.id)}
+    <ToggleButton data-solo={c.id} data-midi={`solo:${c.id}`} isSelected={st.solo.has(c.id)} aria-label={`Solo ${c.name}`}
+      onPressStart={(e) => { altPress = e.altKey; }} onChange={() => act.solo(c.id, altPress)}
+      data-info={`${st.solo.has(c.id) ? `${c.name} is soloed, for you only. Click to unsolo it.` : `Solo ${c.name}: only you hear it.`} ${ALT}-click: ${st.solo.has(c.id) ? "unsolo every track" : "solo every track"}.`}
       className={cx("h-ctl-sm rounded-1 border-0 bg-seg text-text text-xs font-medium data-selected:bg-accent data-selected:text-white", className)}>
       <span className="lbl">S</span>
     </ToggleButton>
