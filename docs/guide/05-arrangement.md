@@ -209,8 +209,11 @@ A clip has two zones, as in Live:
   ms; one frame with a picture track). With nothing selected, the arrows move
   the playhead by the same amount.
 
-Waveforms have a faint center line, so a quiet stretch still shows where the
-clip is. A peak that reaches full scale (clipping) gets a red mark at its tip.
+Zoomed out, a waveform shows its average loudness solid and its peaks in a
+lighter shade around it. Where the peaks reach only a few pixels past the
+loudness (a steady tone, say), the waveform is all solid. Waveforms have a
+faint center line, so a quiet stretch still shows where the clip is. A peak
+that reaches full scale (clipping) gets a red mark at its tip.
 
 ![A clip looped by its corner on Keys](images/loop-clip.png)
 

@@ -235,7 +235,8 @@ follow, add one line here in the same PR.
   live in the browser. **Pairing is the only trust step: no per-plug-in load
   prompt.** Plug-in favorites are five Live-style colored collections.
 - Waveforms like Logic (outer peak + inner RMS); clips solid in track color
-  with a darker waveform.
+  with a darker waveform. A peak rim under 4 px round the RMS isn't drawn
+  (the RMS fills to the peak; Leo 2026-10-29 "drop" the grey outline).
 - Storage cleanup (Leo 2026-10-28): projects in Trash are deleted for good
   after 30 days; a blob no project references is deleted 30 days later;
   unverified uploads after 7 days (media-jobs cleanup.rs). No "Delete
