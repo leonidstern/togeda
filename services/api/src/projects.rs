@@ -900,10 +900,11 @@ pub async fn delete_version(
         return Err(bad("bad version"));
     }
     let db = state.db()?;
-    let used: bool = sqlx::query_scalar("select exists(select 1 from reviews where version = $1::uuid)")
-        .bind(&version)
-        .fetch_one(db)
-        .await?;
+    let used: bool =
+        sqlx::query_scalar("select exists(select 1 from reviews where version = $1::uuid)")
+            .bind(&version)
+            .fetch_one(db)
+            .await?;
     if used {
         return Err(ApiError(StatusCode::CONFLICT, "a review uses this version"));
     }
