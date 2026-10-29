@@ -138,6 +138,9 @@ jobs:
       - name: Tempo map (ramps, signature changes, bar 500 within a frame)
         run: node scripts/tempo-map-test.mjs
         working-directory: web
+      - name: Quantize Audio's plan (lead track, sensitivity, strength, swing)
+        run: node scripts/quantize-test.mjs
+        working-directory: web
       - name: Warp markers (map, edits, merges, DAWproject maps)
         run: node scripts/warp-markers-test.mjs
         working-directory: web

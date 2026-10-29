@@ -25,6 +25,7 @@ import { FadesSheet } from "./FadesSheet";
 import { StripPanel } from "./StripPanel";
 import { ProjectSettingsSheet } from "./ProjectSettings";
 import { FindTrack } from "./FindTrack";
+import { QuantizeSheet } from "./QuantizeSheet";
 import { REVIEW } from "../../review/data";
 import { RULER_H } from "../canvas";
 
@@ -78,6 +79,7 @@ export function App({ ctx, project }: { ctx: Ctx; project: string }) {
       <SpotSheet key={k("SpotSheet")} />
       <FadesSheet key={k("FadesSheet")} />
       <StripPanel key={k("StripPanel")} />
+      <QuantizeSheet key={k("QuantizeSheet")} />
       <ProjectSettingsSheet key={k("ProjectSettingsSheet")} />
       <FindTrack key={k("FindTrack")} />
       <ShareSheet key={k("ShareSheet")} />

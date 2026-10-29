@@ -81,12 +81,21 @@ await page.click(`[data-insert-bypass="d1"]`);
 // Right-click: the menu, and Delete from it.
 await page.click(`[data-insert="b3"] .nm`, { button: "right" });
 const items = await page.$$eval("[role=menu] [role=menuitem]", (els) => els.map((e) => e.textContent.trim()));
-ok("right-click: Plug-in Window, Turn Off, Show in Track View, Delete", ["Plug-in Window", "Turn Off", "Show in Track View"].every((w) => items.some((x) => x.startsWith(w)))
+ok("right-click: Plug-in Window, Turn Off, Swap, Show in Track View, Delete", ["Plug-in Window", "Turn Off", "Swap…", "Show in Track View"].every((w) => items.some((x) => x.startsWith(w)))
   && items.some((x) => x.startsWith("Delete Delay")), JSON.stringify(items));
 if (SHOTS) await page.screenshot({ path: `${SHOTS}/inserts-menu.png` });
 await page.locator("[role=menu] [role=menuitem]", { hasText: "Delete Delay" }).click();
 await sleep(100);
 ok("Delete removes it", JSON.stringify(await order(ids.bass)) === '["b1","b2"]', JSON.stringify(await order(ids.bass)));
+
+const menuPick = async (unit, label) => {
+  await page.click(`[data-insert="${unit}"] .nm`, { button: "right" });
+  await page.locator("[role=menu] [role=menuitem]", { hasText: label }).click();
+};
+// Swap… without Togeda Bridge says what it needs (the picker lists Bridge's plug-ins).
+await menuPick("b1", "Swap…");
+await sleep(150);
+ok("Swap… without Togeda Bridge says it needs it", /Swapping needs Togeda Bridge/.test(await page.textContent("body") ?? ""));
 
 // Drops: build the drag's data as the browser does, onto the place before an insert.
 const drop = (target, before, data, alt) => page.evaluate(({ target, before, data, alt }) => {

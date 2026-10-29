@@ -3,7 +3,8 @@
 Arrangement View is the timeline of the song: tracks top to bottom, time left
 to right. Editing follows the conventions engineers already know from Pro
 Tools: the Selector, Separate, Heal, Batch Fades, Strip Silence, Tab to
-Transients and clip gain. Zoom goes down to single samples.
+Transients, Beat Detective (Quantize Audio) and clip gain. Zoom goes down to
+single samples.
 
 ![Arrangement View](images/arrangement.png)
 
@@ -335,6 +336,37 @@ clips; **Close** or **Esc** closes it.
 
 ![Strip Silence](images/strip-silence.png)
 
+### Quantize Audio
+
+**Quantize Audio…** in the right-click menu of a range or a clip moves
+the hits in a recording onto the grid, as Beat Detective does in Pro Tools.
+Select a range of time across the tracks to tighten, or their clips, then
+open it:
+
+- **Method**: **Slices** cuts the audio at each hit and moves the pieces.
+  **Warp Markers** puts a warp marker at each hit instead and stretches the
+  audio between them; nothing is cut, and a clip that wasn't warped is warped
+  in Beats mode at the song's tempo, so it plays as before.
+- **Find Hits In**: **All Tracks**, or one track (the kick or the snare)
+  whose hits decide. Every selected track is cut, or pinned, at the same
+  places, so tracks recorded together, such as a multitrack drum kit, stay
+  in phase.
+- **Grid**: 1/4 to 1/32, or 1/8 and 1/16 triplets. Hits move to the nearest
+  line, counted from each bar.
+- **Strength**: how far each hit moves toward its line (100% is all the way).
+- **Swing**: how late every other line sits; 100% is a triplet feel.
+- **Sensitivity**: how quiet a hit may be and still count. Turn it down when
+  quiet ghost notes or bleed get cut.
+- **Fill Gaps** (Slices): each piece starts earlier in its own audio to fill
+  the gap a move leaves, and every cut gets a crossfade (5 ms by default).
+
+While the dialog is open (at the bottom right, with the selection zoomed to
+fill the timeline beside it) the timeline shows each hit as a yellow line
+and, where it moves, a dark line where it will go, with the count under the
+settings. **Apply** is one undo step.
+
+![Quantize Audio](images/quantize-audio.png)
+
 ## Clip gain
 
 The dashed line in Clip View is the clip's gain, as in Pro Tools. Use it to
@@ -426,7 +458,9 @@ plays to, such as **→ Keys Bus**, when it isn't Main.
   you.
 - Click a name to see that plug-in in **Track View**; double-click it to open
   its **Plug-in Window**. Right-click for **Plug-in Window**, **Turn Off**,
-  **Show in Track View** and **Delete**.
+  **Swap…**, **Show in Track View** and **Delete**.
+- **Swap…** puts another plug-in in its place, keeping its place, rack and
+  on/off (it needs Togeda Bridge, which lists your plug-ins).
 - Drag an insert up or down to reorder it, or onto another track's header to
   move it there. Hold **Option** to copy it instead, settings and all.
 - **+** (or **+ Add Plug-in** on a track with none) lists your plug-ins to add
