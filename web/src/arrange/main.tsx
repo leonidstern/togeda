@@ -2245,6 +2245,16 @@ function zoomAt(x: number, factor: number) {
   st.scrollTick = Math.max(0, tick - x / st.pxPerTick);
   invalidate(false);
 }
+/**
+ * Where the zoom keys zoom: at the pointer when it's over the timeline, as the
+ * wheel does (Leo 2026-10-29: after a delete the view jumped away from it),
+ * else at the playhead when it shows, else the middle.
+ */
+function keyZoomX(): number {
+  if (overTimeline && pointerX !== null) return pointerX;
+  const px = (playheadTick() - st.scrollTick) * st.pxPerTick;
+  return px >= 0 && px <= size.w ? px : size.w / 2;
+}
 function clampZoom(pxPerTick: number) {
   const bar = model.ticksPerBar();
   // In as far as 16 px a sample, as Ableton (the waveform then draws the samples).
@@ -3116,8 +3126,8 @@ commands.push(
   // Pro Tools' AudioSuite: a plug-in rendered onto the clip (ui/ProcessView.tsx).
   { id: "process", label: "Render with Plug-in…", group: "Edit", keys: ["Alt+R"], run: () => ctx.act.setDetail("process"), enabled: hasClips },
 
-  { id: "zoom-in", label: "Zoom In", group: "View", keys: ["Mod+]", "="], run: () => zoomAt(size.w / 2, 1.5), viewer: true },
-  { id: "zoom-out", label: "Zoom Out", group: "View", keys: ["Mod+[", "-", "Mod+-"], run: () => zoomAt(size.w / 2, 1 / 1.5), viewer: true },
+  { id: "zoom-in", label: "Zoom In", group: "View", keys: ["Mod+]", "="], run: () => zoomAt(keyZoomX(), 1.5), viewer: true },
+  { id: "zoom-out", label: "Zoom Out", group: "View", keys: ["Mod+[", "-", "Mod+-"], run: () => zoomAt(keyZoomX(), 1 / 1.5), viewer: true },
   { id: "zoom-sel", label: "Zoom to Selection", group: "View", keys: isMac ? ["Ctl+Mod+]", "Z"] : ["Z"], run: zoomToSelection, viewer: true },
   { id: "zoom-back", label: "Zoom Back", group: "View", keys: ["X"], run: zoomOut, viewer: true },
   { id: "zoom-toggle", label: "Zoom Toggle", group: "View", keys: isMac ? ["Ctl+E"] : [], run: zoomToggle, viewer: true },
@@ -3377,9 +3387,10 @@ addEventListener("pointerup", (ev) => {
 // The hand only works over the timeline: elsewhere Space plays on the way
 // down, without waiting for the key to come up (S7).
 let space: { used: boolean } | null = null;
-let overTimeline = false;
+let overTimeline = false, pointerX: number | null = null;
 canvasEl.addEventListener("pointerenter", () => { overTimeline = true; });
-canvasEl.addEventListener("pointerleave", () => { overTimeline = false; });
+canvasEl.addEventListener("pointerleave", () => { overTimeline = false; pointerX = null; });
+canvasEl.addEventListener("pointermove", (ev) => { pointerX = local(ev).x; });
 addEventListener("keydown", (ev) => {
   if (ev.code !== "Space" || keysTaken(ev.target as HTMLElement, ev)) return;
   ev.preventDefault();

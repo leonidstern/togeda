@@ -536,6 +536,18 @@ async function exportOnce(kind) {
   ok("Cmd+D with no clips or time selected duplicates the selected track", await until(A, (n) => __arrange.model.tracks().length === n + 1, n0));
 }
 
+// 11. The zoom keys zoom at the pointer over the timeline, as the wheel does (Leo 2026-10-29).
+{
+  const at = (x) => A.page.evaluate((x) => __arrange.st.scrollTick + x / __arrange.st.pxPerTick, x);
+  await A.page.mouse.move(canvasBox.x + 300, canvasBox.y + 200);
+  const t0 = await at(300);
+  await A.page.keyboard.press("=");
+  await sleep(100);
+  const t1 = await at(300);
+  await A.page.keyboard.press("-");
+  await sleep(100);
+  ok("= and - zoom at the pointer: the time under it stays", Math.abs(t1 - t0) < 2 && Math.abs((await at(300)) - t0) < 2, `${t0} ${t1}`);
+}
 if (SHOTS) {
   await B.page.mouse.move(canvasBox.x + 700, canvasBox.y + 260);
   await A.page.mouse.move(canvasBox.x + 520, canvasBox.y + 330);
