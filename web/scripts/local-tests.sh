@@ -19,6 +19,14 @@
 # database on the local Postgres as you), CHROME=1 runs the scenarios in
 # Google Chrome (AAC and M4A work there, not in Chromium).
 
+# launchd and bash don't load zsh's Homebrew and nvm setup: find the tools here.
+for b in /opt/homebrew/bin/brew /usr/local/bin/brew; do [ -x "$b" ] && { eval "$("$b" shellenv)"; break; }; done
+# Homebrew keeps postgresql@16's psql and pg_isready off the path.
+for d in /opt/homebrew/opt/postgresql@16/bin /usr/local/opt/postgresql@16/bin; do [ -d "$d" ] && PATH="$d:$PATH"; done
+[ -d "$HOME/.cargo/bin" ] && PATH="$HOME/.cargo/bin:$PATH"
+if ! command -v node >/dev/null && [ -s "${NVM_DIR:-$HOME/.nvm}/nvm.sh" ]; then . "${NVM_DIR:-$HOME/.nvm}/nvm.sh" >/dev/null 2>&1; fi
+export PATH
+
 set -eo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 WEB="$ROOT/web"
@@ -50,6 +58,7 @@ if [ "$MODE" = nightly-on ]; then
 <plist version="1.0"><dict>
   <key>Label</key><string>$LABEL</string>
   <key>ProgramArguments</key><array><string>/bin/bash</string><string>-lc</string><string>"$WEB/scripts/local-tests.sh" --nightly</string></array>
+  <key>EnvironmentVariables</key><dict><key>PATH</key><string>$PATH</string></dict>
   <key>StartCalendarInterval</key><dict><key>Hour</key><integer>4</integer><key>Minute</key><integer>0</integer></dict>
   <key>StandardOutPath</key><string>$WEB/test-results/nightly.log</string>
   <key>StandardErrorPath</key><string>$WEB/test-results/nightly.log</string>
@@ -104,9 +113,17 @@ cleanup() { for p in ${PIDS[@]+"${PIDS[@]}"}; do kill_tree "$p"; done; }
 trap cleanup EXIT INT TERM
 up() { (echo > "/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
 wait_http() { for _ in $(seq "${2:-60}"); do curl -sf "$1" >/dev/null 2>&1 && return 0; sleep 1; done; say "not up: $1"; return 1; }
-for p in 8080 8081 8082 8787 4173 8120 47800; do
+for p in 8080 8081 8082 4173 8120; do
   if up "$p"; then echo "Port $p is in use (your own local stack?). Stop it, then run this again."; exit 1; fi
 done
+# The media edge takes the first free port from 8787 (another app may hold it).
+EDGE=8787
+while up "$EDGE"; do EDGE=$((EDGE + 1)); done
+export MEDIA_PORT="$EDGE"
+# Pages look for Togeda Bridge on 47800 only: with the Togeda Bridge app open
+# there, the scenarios that need Bridge are skipped (they never use your app).
+BRIDGE_FREE=1
+up 47800 && BRIDGE_FREE=0
 
 # Postgres, and a database of its own.
 if ! pg_isready -q -h localhost 2>/dev/null; then
@@ -130,8 +147,9 @@ say "engine tools (daw-media)"
 cmake -S engine -B build -G Ninja -DCMAKE_BUILD_TYPE=Release >>"$LOG" 2>&1
 cmake --build build --target daw-media >>"$LOG" 2>&1
 BRIDGE_BIN=""
-say "headless Togeda Bridge (its test plug-ins)"
-if cmake -S bridge -B build-bridge -G Ninja -DCMAKE_BUILD_TYPE=Release >>"$LOG" 2>&1 && cmake --build build-bridge --target daw-bridge-headless >>"$LOG" 2>&1; then
+if [ "$BRIDGE_FREE" = 0 ]; then
+  say "headless Togeda Bridge: skipped, port 47800 is in use (the Togeda Bridge app?): quit it to run the Bridge scenarios"
+elif say "headless Togeda Bridge (its test plug-ins)" && cmake -S bridge -B build-bridge -G Ninja -DCMAKE_BUILD_TYPE=Release >>"$LOG" 2>&1 && cmake --build build-bridge --target daw-bridge-headless >>"$LOG" 2>&1; then
   BRIDGE_BIN="$ROOT/build-bridge/daw-bridge-headless"
 else say "  the Bridge didn't build: scenarios that need it are skipped (see run.log)"; fi
 say "services (api, relay, media-jobs)"
@@ -148,7 +166,7 @@ else
 fi
 say "web app"
 (cd web && pnpm install --frozen-lockfile >>"$LOG" 2>&1 \
-  && VITE_API_URL=http://localhost:8081 VITE_RELAY_URL=ws://localhost:8080/v1 VITE_MEDIA_URL=http://localhost:8787 pnpm build >>"$LOG" 2>&1 \
+  && VITE_API_URL=http://localhost:8081 VITE_RELAY_URL=ws://localhost:8080/v1 VITE_MEDIA_URL=http://localhost:$EDGE pnpm build >>"$LOG" 2>&1 \
   && pnpm exec playwright install chromium >>"$LOG" 2>&1)
 (cd edge/media && pnpm install --frozen-lockfile >>"$LOG" 2>&1)
 
@@ -173,7 +191,11 @@ E2E_RESULTS=()
 run_e2e() { # name, then env assignments
   local name="$1"; shift
   local t=$(date +%s)
-  if env "$@" node "scripts/$name.mjs" "$APP" >"$OUT/e2e/$name.log" 2>&1; then r=Pass; else r=Fail; fi
+  # In a process group of its own: what a test leaves behind (wrangler's
+  # workerd outlives pnpm) is stopped with it, so the next test gets the port.
+  set -m; env "$@" node "scripts/$name.mjs" "$APP" >"$OUT/e2e/$name.log" 2>&1 & local pid=$!; set +m
+  if wait "$pid"; then r=Pass; else r=Fail; fi
+  kill -- "-$pid" 2>/dev/null || true
   local line="$r    $name ($(( $(date +%s) - t )) s)"
   [ "$r" = Fail ] && line="$line: $(grep -m1 -E '^ *FAIL|Error|error' "$OUT/e2e/$name.log" | cut -c1-140)"
   E2E_RESULTS+=("$line"); say "  $line"
@@ -204,12 +226,12 @@ fi
 
 if [ "$MODE" != e2e ]; then
   step "Scenarios"
-  (cd "$ROOT/edge/media" && exec pnpm exec wrangler dev --local --port 8787 --persist-to "$OUT/r2" \
+  (cd "$ROOT/edge/media" && exec pnpm exec wrangler dev --local --port "$EDGE" --persist-to "$OUT/r2" \
     --var "APP_ORIGIN:http://localhost:4173" --var "MEDIA_TOKEN_SECRET:$MEDIA_TOKEN_SECRET" >"$OUT/edge.log" 2>&1) & PIDS+=($!)
-  wait_http http://localhost:8787/healthz 90 || true
-  PORT=8082 MEDIA_EDGE_URL=http://localhost:8787 DAW_MEDIA="$ROOT/build/daw-media" "$S/media-jobs" >"$OUT/media-jobs.log" 2>&1 & PIDS+=($!)
+  wait_http "http://localhost:$EDGE/healthz" 90 || true
+  PORT=8082 MEDIA_EDGE_URL="http://localhost:$EDGE" DAW_MEDIA="$ROOT/build/daw-media" "$S/media-jobs" >"$OUT/media-jobs.log" 2>&1 & PIDS+=($!)
   wait_http http://localhost:8082/healthz 30 || true
-  RELAY_BIN="$S/relay" BRIDGE_BIN="$BRIDGE_BIN" OUT="$OUT/scenarios" FIXTURES="$WEB/scenario-fixtures" \
+  RELAY_BIN="$S/relay" BRIDGE_BIN="$BRIDGE_BIN" MEDIA_URL="http://localhost:$EDGE" OUT="$OUT/scenarios" FIXTURES="$WEB/scenario-fixtures" \
     BROWSER_CHANNEL="$([ "${CHROME:-}" = 1 ] && echo chrome)" \
     node scripts/scenarios-e2e.mjs "$APP" ${IDS[@]+"${IDS[@]}"} 2>&1 | tee "$OUT/scenarios.log" | grep -E '^[A-Z]{2}-[0-9]{2} |-> ' || true
 fi

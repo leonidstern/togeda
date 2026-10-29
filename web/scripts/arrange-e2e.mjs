@@ -14,6 +14,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { chromium } from "playwright";
+const MEDIA_PORT = process.env.MEDIA_PORT ?? "8787"; // the media edge (local-tests.sh may move it)
 
 const APP = process.argv[2];
 const SHOTS = process.argv[3];
@@ -43,10 +44,10 @@ const withMedia = !!(MEDIA_JOBS_BIN && DAW_MEDIA && MEDIA_TOKEN_SECRET);
 const tmp = mkdtempSync(join(tmpdir(), "arrange-e2e-"));
 if (withMedia) {
   const edgeDir = resolve(new URL("../../edge/media", import.meta.url).pathname);
-  run("pnpm", ["exec", "wrangler", "dev", "--local", "--port", "8787", "--persist-to", join(tmp, "r2"),
+  run("pnpm", ["exec", "wrangler", "dev", "--local", "--port", MEDIA_PORT, "--persist-to", join(tmp, "r2"),
     "--var", `APP_ORIGIN:${new URL(APP).origin}`, "--var", `MEDIA_TOKEN_SECRET:${MEDIA_TOKEN_SECRET}`], {}, edgeDir);
-  run(MEDIA_JOBS_BIN, [], { PORT: "8093", MEDIA_EDGE_URL: "http://localhost:8787", DAW_MEDIA: resolve(DAW_MEDIA) });
-  for (const url of ["http://localhost:8787/healthz", "http://localhost:8093/healthz"]) {
+  run(MEDIA_JOBS_BIN, [], { PORT: "8093", MEDIA_EDGE_URL: `http://localhost:${MEDIA_PORT}`, DAW_MEDIA: resolve(DAW_MEDIA) });
+  for (const url of [`http://localhost:${MEDIA_PORT}/healthz`, "http://localhost:8093/healthz"]) {
     for (let i = 0; i < 120; i++) { try { if ((await fetch(url)).ok) break; } catch {} await sleep(500); }
   }
 }

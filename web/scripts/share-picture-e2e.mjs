@@ -5,7 +5,7 @@
 // as the original, keeps it for next time, and Stop Sharing takes it away.
 // Starts and kills its own relay (:8101), media-jobs (:8102) and the media
 // edge (wrangler dev, local R2, :8787); expects the api with
-// MEDIA_TOKEN_SECRET and the web app built with VITE_MEDIA_URL=http://localhost:8787.
+// MEDIA_TOKEN_SECRET and the web app built with VITE_MEDIA_URL=http://localhost:8787 (or MEDIA_PORT).
 // Usage: RELAY_BIN=services/target/debug/relay MEDIA_JOBS_BIN=services/target/debug/media-jobs \
 //        DATABASE_URL=... MEDIA_TOKEN_SECRET=... node web/scripts/share-picture-e2e.mjs http://localhost:4173/ [screenshot dir]
 // PICTURE_VIDEO=<file> uses another clip with the fixture's frames, such as a
@@ -18,6 +18,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
+const MEDIA_PORT = process.env.MEDIA_PORT ?? "8787"; // the media edge (local-tests.sh may move it)
 
 const APP = process.argv[2];
 const SHOTS = process.argv[3];
@@ -25,7 +26,7 @@ const { RELAY_BIN, MEDIA_JOBS_BIN, DATABASE_URL, MEDIA_TOKEN_SECRET } = process.
 if (!APP || !RELAY_BIN || !MEDIA_JOBS_BIN || !DATABASE_URL || !MEDIA_TOKEN_SECRET) {
   throw new Error("usage: RELAY_BIN=... MEDIA_JOBS_BIN=... DATABASE_URL=... MEDIA_TOKEN_SECRET=... share-picture-e2e.mjs <app url> [shots dir]");
 }
-const RELAY_PORT = "8101", EDGE = "http://localhost:8787";
+const RELAY_PORT = "8101", EDGE = `http://localhost:${MEDIA_PORT}`;
 const VIDEO = process.env.PICTURE_VIDEO ?? fileURLToPath(new URL("./fixtures/picture.mp4", import.meta.url));
 const dir = mkdtempSync(join(tmpdir(), "share-picture-"));
 const MINE = join(dir, "Ep3_v12.mp4");
@@ -50,7 +51,7 @@ async function waitFor(url, ms = 60000) {
   throw new Error(`${url} did not come up`);
 }
 start(RELAY_BIN, [], { PORT: RELAY_PORT, SUPABASE_URL: "" });
-start("pnpm", ["exec", "wrangler", "dev", "--local", "--port", "8787", "--persist-to", join(dir, "r2"),
+start("pnpm", ["exec", "wrangler", "dev", "--local", "--port", MEDIA_PORT, "--persist-to", join(dir, "r2"),
   "--var", `APP_ORIGIN:${new URL(APP).origin}`, "--var", `MEDIA_TOKEN_SECRET:${MEDIA_TOKEN_SECRET}`], {}, resolve(fileURLToPath(new URL("../../edge/media", import.meta.url))));
 start(MEDIA_JOBS_BIN, [], { PORT: "8102", MEDIA_EDGE_URL: EDGE, DAW_MEDIA: process.env.DAW_MEDIA ?? "daw-media" });
 await waitFor(`${EDGE}/healthz`);
@@ -65,7 +66,7 @@ async function open(user, ctx) {
   await ctx.addInitScript(() => { delete window.showOpenFilePicker; });
   const page = await ctx.newPage();
   page.on("pageerror", (e) => { failed++; console.log("error", user, e.message); });
-  page.on("request", (r) => { if (user === "ben" && /^http:\/\/localhost:8787\/[0-9a-f]{64}$/.test(r.url())) edgeHits.ben++; });
+  page.on("request", (r) => { if (user === "ben" && r.url().startsWith(`${EDGE}/`) && /\/[0-9a-f]{64}$/.test(r.url())) edgeHits.ben++; });
   await page.goto(`${APP}arrange.html?project=${project}&dev_user=${user}&relay=ws://localhost:${RELAY_PORT}/v1`);
   await page.waitForFunction(() => window.__arrange?.status().text === "Saved", null, { timeout: 20000 });
   return page;
