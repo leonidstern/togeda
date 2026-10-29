@@ -17,10 +17,14 @@ export type PanelHost = {
   user: () => string;
   toast: (text: string) => void;
   undo: Pick<Undo, "begin" | "hold">;
+  /** SyncClient.sendSlowly: own edits go out together for a while. */
+  sendSlowly: (ms: number) => void;
 };
 
 // Apple's own effects, on every Mac: the 8 x 2 measurement uses them.
 const BENCH = ["AU:aufx:mrev:appl", "AU:aufx:lmtr:appl"];
+/** Moves in a plug-in's own window reach collaborators at most this often (saveParam). */
+const WINDOW_SEND_MS = 250;
 
 export function createPluginPanel(h: PanelHost) {
   const ui = { slot: null as string | null, dragging: false };
@@ -116,11 +120,19 @@ export function createPluginPanel(h: PanelHost) {
         (hash) => { if (latest()) h.model.setFxStateHash(track, key, plugin, hash, withSteps); },
         () => { if (latest()) saveInline(track, key, plugin, data, withSteps); });
     },
-    /** A parameter the plug-in changed itself (its own window): into the project. */
+    /**
+     * A parameter the plug-in changed itself (its own window): into the
+     * project. The plug-in sends a turn 12-20 times a second with no end, and
+     * each update sent is a row on the server and a re-read on every
+     * collaborator's page (perf check D2, 2026-10-29). So each move is
+     * committed here as before, but collaborators get them together
+     * WINDOW_SEND_MS apart; the last one goes out that long after the last
+     * move. A run of moves is one undo step.
+     */
     saveParam(track: string, key: string, id: string, v: number) {
       if (!h.canEdit()) return;
-      // The plug-in sends a turn about 20 times a second, with no end: a run of them is one undo step.
       if (!ui.dragging) h.undo.hold(`fx:${track}|${key}`, "Plug-in Parameter");
+      h.sendSlowly(WINDOW_SEND_MS);
       h.model.setFxParam(track, key, id, v);
     },
   };

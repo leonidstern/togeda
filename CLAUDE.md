@@ -60,6 +60,9 @@ follow, add one line here in the same PR.
   the 36 workflow scenarios (`web/scripts/scenarios/`, perf-test personas)
   run with `web/scripts/local-tests.sh`, optionally nightly. A new e2e test
   goes into that script, not ci.yml.
+- Performance numbers live in local-tests' `perf.json` (nightly and `--perf`,
+  `web/test-results/<date>/`, compared night to night in `perf.txt`); a perf
+  PR quotes its before and after from it (Leo 2026-10-29).
 - **Show, don't describe.** Leo often reads on his phone: give results as
   screenshots or a short page, not long text. Lead with the result.
 - He picks among options quickly ("1-3", "b", "all recs"). Read his short
@@ -346,6 +349,10 @@ closed, reply from a banner; Leo 2026-10-29 "no").
   (layout in `engine/include/daw/snapshot_io.h`), then
   `node web/scripts/snapshot-test.mjs --write` refreshes the shared fixture.
   Engine.fill only reads (it runs in `model.reading()`).
+- Comments are read through `collab.threads()`, which keeps its list until
+  the comments doc, the song or the reviews change (`pinTicks()` for the
+  overview); don't read the comments doc per frame. The overview draws its
+  tracks into a kept image and only the box, loop, pins and playhead on top.
 - Never write a clip's `span` raw: use `model.setSpan` / `stored()` (Delete
   Time counters).
 - Undo steps go through `undo.step(name, fn)` (web/src/arrange/undo.ts), never
@@ -360,6 +367,18 @@ closed, reply from a banner; Leo 2026-10-29 "no").
 - Force pushes are often blocked: after a squash merge, restart the branch
   from origin/main and `git merge -s ours` the old branch tip before pushing.
 - Kill local services by PID; `pkill -f relay` can kill your own shell.
+- Relay (Leo 2026-10-29, performance picks 2 and 15): a room forwards an
+  update once it is checked and writes it behind (one batched statement per
+  writer round); the sender's ack waits for the write. Nothing in a room's
+  message path awaits Postgres or the bucket (presence, packing). Packing
+  checks the new snapshot opens before recording it and keeps two
+  generations (the previous snapshot and the rows after it); never trim
+  update_log up to the newest snapshot. Opening goes through
+  `services/common/src/history.rs` (falls back, logs "FELL BACK").
+- Moves in a plug-in's own window go out to the relay together at most
+  every 250 ms (`sync.sendSlowly`, performance pick 1): never one update per
+  Bridge `param` message. Keep committing each move locally: a pending
+  (uncommitted) write makes the model re-read the whole song on every read.
 
 ## Specs
 

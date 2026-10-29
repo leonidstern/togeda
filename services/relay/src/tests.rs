@@ -2,8 +2,10 @@
 //! (CI's services job has one) and are skipped otherwise.
 
 use super::*;
+use common::store::doc_path;
 use futures_util::{SinkExt, StreamExt};
 use loro::{ExportMode, LoroDoc, LoroMap, VersionVector};
+use sqlx::Connection;
 use tokio_tungstenite::tungstenite::Message as T;
 
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../../db/migrations");
@@ -115,7 +117,7 @@ async fn rows(db: &PgPool, project: &str) -> i64 {
 }
 
 #[tokio::test]
-async fn update_is_durable_before_it_is_forwarded_and_acked() {
+async fn update_is_forwarded_and_acked_once_durable() {
     let Some((url, db)) = setup().await else {
         return;
     };
@@ -130,10 +132,10 @@ async fn update_is_durable_before_it_is_forwarded_and_acked() {
     a.send(msg(3, 7, &u)).await.unwrap();
     let ack = next(&mut a).await;
     assert_eq!((ack[0], &ack[1..5]), (4, &7u32.to_be_bytes()[..]));
+    // The ack comes after the write.
+    assert_eq!(rows(&db, &project).await, 2);
     let fwd = next(&mut b).await;
     assert_eq!(fwd[0], 3);
-    // Forward and ack both happen after the write.
-    assert_eq!(rows(&db, &project).await, 2);
     doc_b.import(&fwd[5..]).unwrap();
     assert!(doc_b.get_map("clips").get("c1").is_some());
 
@@ -145,6 +147,52 @@ async fn update_is_durable_before_it_is_forwarded_and_acked() {
     // A third user cold-joins and gets the clip.
     let (_c, doc_c, _) = join(&url, &project, "carl", 1003).await;
     assert!(doc_c.get_map("clips").get("c1").is_some());
+}
+
+#[tokio::test]
+async fn edits_and_presence_go_out_while_the_write_waits() {
+    let Some((url, db)) = setup().await else {
+        return;
+    };
+    let project = new_project(&db).await;
+    let (mut a, doc_a, _) = join(&url, &project, "anna", 1101).await;
+    let (mut b, doc_b, _) = join(&url, &project, "ben", 1102).await;
+    // A slow database: the project's row is locked, so the write waits.
+    let mut lock = sqlx::PgConnection::connect(&std::env::var("DATABASE_URL").unwrap())
+        .await
+        .unwrap();
+    let mut hold = lock.begin().await.unwrap();
+    sqlx::query("select 1 from daw.projects where id = $1::uuid for update")
+        .bind(&project)
+        .execute(&mut *hold)
+        .await
+        .unwrap();
+    let u = add_clip(&doc_a, "c1");
+    a.send(msg(3, 7, &u)).await.unwrap();
+    let fwd = next(&mut b).await;
+    assert_eq!(fwd[0], 3, "forwarded before the write");
+    doc_b.import(&fwd[5..]).unwrap();
+    assert!(doc_b.get_map("clips").get("c1").is_some());
+    let here = loro::awareness::EphemeralStore::new(30_000);
+    here.set("1101", "here");
+    a.send(msg(6, 0, &here.encode("1101"))).await.unwrap();
+    assert_eq!(next(&mut b).await[0], 6, "presence doesn't wait either");
+    // No ack until it is written, also for a resend of it meanwhile.
+    a.send(msg(3, 8, &u)).await.unwrap();
+    assert!(
+        tokio::time::timeout(Duration::from_millis(300), a.next())
+            .await
+            .is_err(),
+        "no ack before the write"
+    );
+    assert_eq!(rows(&db, &project).await, 1);
+    hold.rollback().await.unwrap();
+    let ack = next(&mut a).await;
+    assert_eq!((ack[0], &ack[1..5]), (4, &7u32.to_be_bytes()[..]));
+    assert_eq!(rows(&db, &project).await, 2, "acked once written");
+    let ack = next(&mut a).await;
+    assert_eq!((ack[0], &ack[1..5]), (4, &8u32.to_be_bytes()[..]));
+    assert_eq!(rows(&db, &project).await, 2);
 }
 
 #[tokio::test]
@@ -675,18 +723,18 @@ async fn history_is_packed_into_the_bucket_and_nothing_is_lost() {
             0
         );
     }
-    // 31 rows is past PACK_ROWS: the next tick packs.
-    let mut left = rows(&db, &project).await;
-    for _ in 0..30 {
-        if left == 0 {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        left = rows(&db, &project).await;
-    }
-    assert_eq!(left, 0, "update_log trimmed");
+    // 31 rows is past PACK_ROWS: the next tick packs. The rows stay, as
+    // the generation behind it, until the next pack.
+    assert_eq!(snapshots_until(&db, &project, 31).await.last(), Some(&31));
+    let first: i64 = sqlx::query_scalar("select min(seq) from update_log where project = $1::uuid")
+        .bind(&project)
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert!(first <= 31);
     let (seq, key): (i64, String) = sqlx::query_as(
-        "select seq, object_key from snapshots where project = $1::uuid and doc = 'project'",
+        "select seq, object_key from snapshots where project = $1::uuid and doc = 'project'
+         order by seq desc limit 1",
     )
     .bind(&project)
     .fetch_one(&db)
@@ -727,8 +775,9 @@ async fn history_is_packed_into_the_bucket_and_nothing_is_lost() {
     assert_eq!(kept, ["old named", "late", "next day"]);
 
     // More edits, then a cold join (from packed history plus the rows after it) sees everything.
+    let kept = rows(&db, &project).await;
     assert_eq!(answer(&mut a, add_clip(&doc_a, "after"), 40).await, 0);
-    assert_eq!(rows(&db, &project).await, 1);
+    assert_eq!(rows(&db, &project).await, kept + 1);
     let (_b, doc_b, _) = join(&url, &project, "ben", 8002).await;
     assert_eq!(doc_b.get_map("clips").len(), 31);
 
@@ -761,5 +810,116 @@ async fn history_is_packed_into_the_bucket_and_nothing_is_lost() {
             _ => {}
         }
     }
-    assert_eq!(rows(&db, &project).await, 1);
+    assert_eq!(rows(&db, &project).await, kept + 1);
+}
+
+/// The project's snapshot seqs, oldest first, once the newest is `newest`
+/// (polls: packs run on a task of their own, on the room's ticks).
+async fn snapshots_until(db: &PgPool, project: &str, newest: i64) -> Vec<i64> {
+    let mut seqs: Vec<i64> = Vec::new();
+    for _ in 0..60 {
+        seqs = sqlx::query_scalar(
+            "select seq from snapshots where project = $1::uuid and doc = 'project' order by seq",
+        )
+        .bind(project)
+        .fetch_all(db)
+        .await
+        .unwrap();
+        if seqs.last() == Some(&newest) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    seqs
+}
+
+#[tokio::test]
+async fn a_snapshot_that_wont_open_falls_back_to_the_one_before() {
+    let Some((url, db, store)) = setup_with_store().await else {
+        return;
+    };
+    let project = new_project(&db).await;
+    let (mut a, doc_a, _) = join(&url, &project, "anna", 8101).await;
+    for i in 0..25 {
+        assert_eq!(
+            answer(&mut a, add_clip(&doc_a, &format!("c{i}")), i).await,
+            0
+        );
+    }
+    snapshots_until(&db, &project, 26).await;
+    for i in 25..50 {
+        assert_eq!(
+            answer(&mut a, add_clip(&doc_a, &format!("c{i}")), i).await,
+            0
+        );
+    }
+    // Two generations: the new snapshot, and the one before with the rows after it.
+    let seqs = snapshots_until(&db, &project, 51).await;
+    assert_eq!(seqs.len(), 2, "{seqs:?}");
+    let prev = seqs[0];
+    let left: (i64, i64) =
+        sqlx::query_as("select min(seq), max(seq) from update_log where project = $1::uuid")
+            .bind(&project)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(
+        left,
+        (prev + 1, 51),
+        "rows after the previous snapshot stay"
+    );
+
+    // The newest snapshot goes bad in the bucket.
+    let key = doc_path(&project, "project", 51);
+    let good = store.get(&key).await.unwrap().unwrap();
+    store
+        .put(&key, good[..good.len() / 2].to_vec())
+        .await
+        .unwrap();
+    let opened = common::history::open(&db, Some(&store), &project, "project", i64::MAX)
+        .await
+        .unwrap();
+    assert_eq!((opened.base, opened.newest), (prev, 51));
+    assert_eq!(opened.doc.get_map("clips").len(), 50);
+
+    // Another node takes the room: it opens from the one before, then packs a
+    // good newest snapshot over the bad one.
+    let (writes, rx) = mpsc::unbounded_channel();
+    tokio::spawn(room::writer(db.clone(), rx));
+    let mut other = Room::load(
+        project.clone(),
+        DocKind::Project,
+        "test-node",
+        &db,
+        writes,
+        Some(store.clone()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(other.clip_count(), 50);
+    other.pack_and_wait().await;
+    let fixed = store.get(&key).await.unwrap().unwrap();
+    let doc = LoroDoc::new();
+    doc.import(&fixed).unwrap();
+    assert_eq!(doc.get_map("clips").len(), 50);
+    assert_eq!(snapshots_until(&db, &project, 51).await, [prev, 51]);
+
+    // A newest snapshot missing from the bucket: a project packed once
+    // opens from its rows alone (nothing was trimmed), else from the one before.
+    let p2 = new_project(&db).await;
+    let (mut b, doc_b, _) = join(&url, &p2, "anna", 8102).await;
+    for i in 0..25 {
+        assert_eq!(
+            answer(&mut b, add_clip(&doc_b, &format!("c{i}")), i).await,
+            0
+        );
+    }
+    let seqs = snapshots_until(&db, &p2, 26).await;
+    store.delete(&doc_path(&p2, "project", 26)).await.unwrap();
+    let opened = common::history::open(&db, Some(&store), &p2, "project", i64::MAX)
+        .await
+        .unwrap();
+    let before = if seqs.len() > 1 { seqs[0] } else { 0 };
+    assert_eq!((opened.base, opened.newest), (before, 26));
+    assert_eq!(opened.doc.get_map("clips").len(), 25);
 }

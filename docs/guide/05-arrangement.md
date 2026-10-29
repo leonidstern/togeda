@@ -12,7 +12,8 @@ single samples.
 
 The strip above the ruler shows the whole song: a thin line per track with
 its clips, the sections, the loop along the top, comment pins along the
-bottom and the playhead.
+bottom and the playhead. With more tracks than the strip has lines, nearby
+tracks share a line, so every track still shows.
 
 - The **blue box** is what you see below. Drag it to scroll; it keeps its
   size. Drag one of its ends to set the zoom.

@@ -2,6 +2,8 @@
 //! graceful shutdown. Each service has `GET /healthz` (CD-93).
 
 pub mod auth;
+#[cfg(feature = "history")]
+pub mod history;
 pub mod media;
 pub mod store;
 pub mod tokens;

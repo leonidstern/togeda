@@ -36,6 +36,17 @@ unload the room (`web/src/sync/client.ts`). Plug-in slots, racks, Session View
 slots and warp markers are stored as flat keys so that edits by two people at
 once merge instead of overwriting each other.
 
+The relay passes each change on as soon as it has checked it, and writes it
+to Postgres behind that: one writer task puts everything in flight (all rooms,
+and every change a busy room took meanwhile) into one statement. The sender's
+ack, and so its "Saved", comes only after the write; until then the change
+stays in its IndexedDB and goes again after a reconnect. Presence never waits
+for a write, and history packing runs off the room's task. Moves in a
+plug-in's own window (12-20 a second) are committed and stored locally as
+they come, but go out to the relay together at most every 250 ms, the last
+one 250 ms after the last move (`SyncClient.sendSlowly`, `bridge/panel.ts`
+saveParam).
+
 Delete Time and Insert Silence don't rewrite positions: they add to a root
 counter `dt:<id>` per clip, section and automation point, and a position is
 the stored value plus that counter (`model.ts` shifts). Two at once both apply,
@@ -46,13 +57,18 @@ the next edit of that lane deletes them.
 
 ### Keeping the database small
 
-- **Packed history (CD-58).** Every change is written to `update_log` before
-  anyone else sees it. After 1,000 changes, 10 minutes after the first new
-  one, or when the room closes, the relay writes the whole document with its
-  history to R2 (`doc/<project>/<doc>/<seq>`, through the edge's internal
-  routes), reads it back, and deletes the rows it covers in the same
-  transaction that records it in `snapshots`, under the room's lease. A room
-  loads the newest snapshot plus the rows after it. 1,200 small edits are
+- **Packed history (CD-58).** Every change is written to `update_log`.
+  After 1,000 changes, 10 minutes after the first new one, or when the room
+  closes, the relay writes the whole document with its history to R2
+  (`doc/<project>/<doc>/<seq>`, through the edge's internal routes), reads it
+  back, opens it in a fresh document and checks it holds every change, and
+  only then records it in `snapshots`, under the room's lease. Two
+  generations stay, as Ardour keeps a .bak: the new snapshot, the one before
+  it and every row after that one; older snapshots and rows go in the same
+  transaction. A room (and a version preview in the api) opens the newest
+  snapshot plus the rows after it; when that snapshot won't open, it opens
+  the one before plus its rows, logs "FELL BACK", and the room packs a good
+  one at once (`services/common/src/history.rs`). 1,200 small edits are
   about 290 KB as rows and 17 KB packed.
 - **Versions** are positions in that history: `versions.vv` is the version
   vector at the version (CD-69). The relay sets it for auto versions; named
@@ -135,7 +151,11 @@ keeps everything in memory.
    original back through the edge). `blobs.proxy` says it was made.
 4. Cold open: peaks for visible clips, then proxies, then originals, nearest
    the playhead first, 6 at a time, with 1-hour per-hash tokens. A file with
-   no proxy yet just loads its original.
+   no proxy yet loads its original, and asks for the proxy again (5 s, then
+   less often, for about 6 minutes) while the original is still coming: the
+   first collaborator usually opens right after the share that queued it.
+   A stored proxy's meta takes the source's rate and length from its header,
+   so it plays (and draws its waveform) until the original replaces it.
 5. Scratch recording: the engine worklet copies one input channel into a
    ring; the take is shifted by the calibrated (or estimated) latency,
    stored as 24-bit FLAC and uploaded like a dropped file.
