@@ -298,6 +298,8 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ]; then
   run_e2e collab-e2e
   run_e2e solo-sync-e2e
   run_e2e browser-e2e
+  # A plug-in that stops working (needs the headless Bridge, built above unless the app holds 47800).
+  if [ -n "$BRIDGE_BIN" ]; then run_e2e plugin-stopped-e2e "$R" "BRIDGE_BIN=$BRIDGE_BIN" RELAY_PORT=8094; fi
 fi
 
 # ---------- The scenarios, with the media edge, media-jobs and the headless Bridge ----------
