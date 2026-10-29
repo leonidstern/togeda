@@ -32,7 +32,7 @@ import { MediaPipeline } from "../media";
 import { ScratchRecorder } from "../media/recorder";
 import { RECORDING } from "./features";
 import { HIGH_LATENCY_MS } from "./latency";
-import { autoValueAt, DEFAULT_FADE_FRAMES, gainLineDb, isWarped, tidyGainPts, MAX_RETURNS, Model, PPQ, SEND_OFF_DB, bendOf, sendKey, type AutoTarget, type Clip, type Fades, type Span, type Track, type Warp, type WarpMode } from "./model";
+import { autoValueAt, DEFAULT_FADE_FRAMES, gainLineDb, holdsClips, isWarped, tidyGainPts, MAX_RETURNS, Model, PPQ, SEND_OFF_DB, bendOf, sendKey, type AutoTarget, type Clip, type Fades, type Span, type Track, type Warp, type WarpMode } from "./model";
 import { AutoRecorder, targetName } from "./automation";
 import { createAutoEdit } from "./autoEdit";
 import { bpmFromAcidFile, fmtBpm, guessTempo, LOOP_SECONDS, settleBeats, type TempoGuess } from "./tempo";
@@ -741,8 +741,8 @@ const ctx: Ctx = {
     trackHeight: setTrackHeight,
     fold(id) { st.takesShown.has(id) ? st.takesShown.delete(id) : st.takesShown.add(id); invalidate(); },
     foldGroup(id) { st.closedGroups.has(id) ? st.closedGroups.delete(id) : st.closedGroups.add(id); invalidate(); },
-    mute: (id) => { const on = !model.track(id)?.mute; forTracks(id, (x) => { if (!!model.track(x)?.mute !== on) toggleMute(x); }); },
-    solo: (id) => { const on = !st.solo.has(id); forTracks(id, (x) => { if (st.solo.has(x) !== on) toggleSolo(x); }); },
+    mute: (id) => { const on = !model.track(id)?.mute; forTracks(id, (x) => { if (!!model.track(x)?.mute !== on) toggleMute(x); }, true); },
+    solo: (id) => { const on = !st.solo.has(id); forTracks(id, (x) => { if (st.solo.has(x) !== on) toggleSolo(x); }, true); },
     arm(id) { if (!rec.on) { setArmed(st.armed === id ? null : id); invalidate(); } },
     audition: toggleAudition,
     openFx(id) { st.selectedTrack = id; st.fx = true; invalidate(); },
@@ -757,7 +757,7 @@ const ctx: Ctx = {
     macroMap(v) { st.macroMap = v; ui.bump(); },
     midiMap(on) { midi.setMapping(on ?? !midi.mapping); },
     rename(id, name) { if (canEdit()) model.setTrack(id, { name }); },
-    volume: (id, db, commit) => relative(id, db, commit, (x) => x === "master" ? model.master().volumeDb : model.track(x)?.volumeDb ?? 0, -60, 6, setVolume),
+    volume: (id, db, commit) => relative(id, db, commit, (x) => x === "master" ? model.master().volumeDb : model.track(x)?.volumeDb ?? 0, -60, 6, setVolume, true),
     dropLive(key) { st.liveVol.delete(key); st.livePan.delete(key); dirtyEngine = true; invalidate(false); ui.bump(); },
     send: setSend,
     sendPre(track, ret, pre) {
@@ -1598,7 +1598,7 @@ async function startRecording() {
   if (!canEdit() || rec.on || rec.saving || !engine.ready) return;
   // Nothing armed: the selected track if it has no audio yet, else a new
   // track, so a take never replaces what another track plays (B8).
-  const empty = (id: string | null) => id && model.track(id)?.kind === "audio" && !model.track(id)?.group && !model.clips().some((c) => c.span.t === id);
+  const empty = (id: string | null) => id && holdsClips(model.track(id)) && !model.clips().some((c) => c.span.t === id);
   const track = (st.armed && model.track(st.armed) ? st.armed : null)
     ?? (empty(st.selectedTrack) ? st.selectedTrack : null)
     ?? model.addTrack(`Audio ${model.tracks().length + 1}`);
@@ -1760,8 +1760,8 @@ function local(ev: MouseEvent) {
   const r = canvasEl.getBoundingClientRect();
   return { x: ev.clientX - r.left, y: ev.clientY - r.top };
 }
-/** Rows that can hold clips (a group's row sums its tracks and holds none). */
-function trackRows(): number[] { return rows.map((r, i) => (r.kind === "track" && !model.track(r.trackId)?.group ? i : -1)).filter((i) => i >= 0); }
+/** Rows that can hold clips (a group's row sums its tracks, a VCA's moves them: neither holds any). */
+function trackRows(): number[] { return rows.map((r, i) => (r.kind === "track" && holdsClips(model.track(r.trackId)) ? i : -1)).filter((i) => i >= 0); }
 
 canvasEl.addEventListener("pointerdown", (ev) => {
   const { x, y } = local(ev);
@@ -2374,6 +2374,16 @@ function zoomAt(x: number, factor: number) {
   st.scrollTick = Math.max(0, tick - x / st.pxPerTick);
   invalidate(false);
 }
+/**
+ * Where the zoom keys zoom: at the pointer when it's over the timeline, as the
+ * wheel does (Leo 2026-10-29: after a delete the view jumped away from it),
+ * else at the playhead when it shows, else the middle.
+ */
+function keyZoomX(): number {
+  if (overTimeline && pointerX !== null) return pointerX;
+  const px = (playheadTick() - st.scrollTick) * st.pxPerTick;
+  return px >= 0 && px <= size.w ? px : size.w / 2;
+}
 function clampZoom(pxPerTick: number) {
   const bar = model.ticksPerBar();
   // In as far as 16 px a sample, as Ableton (the waveform then draws the samples).
@@ -2394,18 +2404,36 @@ function selectedTracks(): string[] {
   if (!id) return [];
   return id !== "master" && st.trackSel.length > 1 && st.trackSel.includes(id) ? st.trackSel : [id];
 }
-/** The tracks a change on `id` goes to: every selected track when `id` is one of them. */
-function editTargets(id: string): string[] {
+/**
+ * The tracks a change on `id` goes to: every selected track when `id` is one
+ * of them; `linked` (volume, mute, solo) adds the other tracks in their mix
+ * groups that are on (Pro Tools).
+ */
+function editTargets(id: string, linked = false): string[] {
   const sel = selectedTracks();
-  return sel.length > 1 && sel.includes(id) ? sel : [id];
+  const base = sel.length > 1 && sel.includes(id) ? sel : [id];
+  if (!linked) return base;
+  const out = new Set(base);
+  for (const x of base) {
+    const g = model.mixGroup(model.track(x)?.mix);
+    if (g?.on) for (const m of model.mixMembers(g.id)) out.add(m);
+  }
+  return [...out];
+}
+/** A track's mix group's tracks, while the group is on (else just the track). */
+function linkedTo(id: string): string[] {
+  const g = model.mixGroup(model.track(id)?.mix);
+  return g?.on ? model.mixMembers(g.id) : [id];
 }
 /** A click on a track header: alone, Cmd to add or take out one, Shift for every track from the last click. */
 function selectTrack(id: string, how?: "toggle" | "extend") {
   const order = trackOrder();
-  if (id === "master" || !how || !order.includes(id)) { st.trackSel = []; trackAnchor = id; }
+  // A track in a mix group that's on selects with its group (Pro Tools).
+  const link = id === "master" ? [id] : linkedTo(id);
+  if (id === "master" || !how || !order.includes(id)) { st.trackSel = link.length > 1 ? order.filter((x) => link.includes(x)) : []; trackAnchor = id; }
   else if (how === "toggle") {
     const cur = selectedTracks().filter((x) => x !== "master");
-    const next = cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id];
+    const next = cur.includes(id) ? cur.filter((x) => !link.includes(x)) : [...cur, ...link];
     st.trackSel = order.filter((x) => next.includes(x));
     if (!next.includes(id)) id = next.at(-1) ?? id; // Track View shows another selected one
     trackAnchor = id;
@@ -2417,8 +2445,8 @@ function selectTrack(id: string, how?: "toggle" | "extend") {
   st.fx = true;
   invalidate();
 }
-function forTracks(id: string, fn: (x: string) => void) {
-  const ids = editTargets(id);
+function forTracks(id: string, fn: (x: string) => void, linked = false) {
+  const ids = editTargets(id, linked);
   if (ids.length < 2) { fn(id); return; }
   sync.undo.groupStart();
   try { ids.forEach(fn); } finally { sync.undo.groupEnd(); }
@@ -2429,8 +2457,8 @@ function forTracks(id: string, fn: (x: string) => void) {
  * at -inf stays there.
  */
 function relative(id: string, v: number, commit: boolean, value: (x: string) => number, lo: number, hi: number,
-  set: (x: string, v: number, commit: boolean) => void) {
-  const ids = editTargets(id);
+  set: (x: string, v: number, commit: boolean) => void, linked = false) {
+  const ids = editTargets(id, linked);
   if (ids.length < 2) { set(id, v, commit); return; }
   const d = v - value(id); // the stored values: they change only when the move commits
   const to = new Map(ids.map((x) => [x, x === id ? v : lo === -60 && value(x) <= -60 ? value(x) : Math.min(hi, Math.max(lo, value(x) + d))]));
@@ -2886,7 +2914,7 @@ function deleteSelection() {
 /** Pastes at `at` on `track`, keeping the copied clips' track layout below it (Logic, Live). */
 function paste(at = playheadTick(), track = st.selectedTrack) {
   if (!clipboard.length || !canEdit()) return;
-  const order = model.tracks().filter((t) => !t.group).map((t) => t.id); // groups hold no clips
+  const order = model.tracks().filter(holdsClips).map((t) => t.id); // groups and VCAs hold no clips
   const src = clipboard.map((c) => order.indexOf(c.span.t));
   const first = Math.min(...src.map((i) => (i < 0 ? Infinity : i)));
   const base = Number.isFinite(first) ? first : 0;
@@ -3079,7 +3107,7 @@ const fxGrouping = () => !!fxTrack() && st.fxSel.length > 0;
 const fxUngrouping = () => { const t = fxTrack(); return !!t && fxUnits(t, st.fxSel).some((s) => s.rack); };
 /** Cmd+G on tracks: a group track (Logic's summing stack) with the selected tracks in it. */
 function groupSelectedTracks() {
-  const ids = selectedTracks().filter((x) => model.track(x)?.kind === "audio");
+  const ids = selectedTracks().filter((x) => model.track(x)?.kind === "audio" && !model.track(x)?.vca);
   if (!ids.length || !canEdit()) return;
   const id = model.groupTracks(ids, `Group ${model.tracks().filter((t) => t.group).length + 1}`);
   if (!id) return;
@@ -3097,9 +3125,31 @@ function ungroupSelected() {
   st.selectedTrack = first;
   invalidate();
 }
+/** A mix group (Pro Tools) of the selected tracks, or the clicked one. */
+function newMixGroup(id = st.selectedTrack) {
+  if (!id || !canEdit()) return;
+  const ids = (selectedTracks().includes(id) ? selectedTracks() : [id]).filter((x) => model.track(x)?.kind === "audio" && !model.track(x)?.vca);
+  const n = model.mixGroups().length + 1;
+  if (model.addMixGroup(ids, `Mix ${n}`)) {
+    st.trackSel = ids.length > 1 ? ids : [];
+    toast(`Mix ${n}: volume, mute, solo and selection of ${ids.length === 1 ? "its track" : `its ${ids.length} tracks`} move together.`);
+    invalidate();
+  }
+}
+/** A VCA (Pro Tools' VCA Master) for the selected tracks, or the clicked one. */
+function newVca(id = st.selectedTrack) {
+  if (!id || !canEdit()) return;
+  const ids = (selectedTracks().includes(id) ? selectedTracks() : [id]).filter((x) => model.track(x)?.kind === "audio" && !model.track(x)?.vca);
+  const v = model.addVca(ids, `VCA ${model.tracks().filter((t) => t.vca).length + 1}`);
+  if (!v) return;
+  st.trackSel = [];
+  st.selectedTrack = v;
+  toast(`${model.track(v)?.name} moves the volume, mute and solo of ${ids.length === 1 ? "its track" : `its ${ids.length} tracks`}.`);
+  invalidate();
+}
 const hasClips = () => clipIds().length > 0;
 const hasSel = () => hasClips() || !!st.range;
-const audioTrackSelected = () => !!st.selectedTrack && model.tracks().some((t) => t.id === st.selectedTrack && !t.group);
+const audioTrackSelected = () => !!st.selectedTrack && model.tracks().some((t) => t.id === st.selectedTrack && !t.group && !t.vca);
 
 // ---------- Clip Mute, color, Reverse, Consolidate (./clipTools.ts) ----------
 
@@ -3226,6 +3276,8 @@ commands.push(
     enabled: () => fxUngrouping() || !!model.track(st.selectedTrack)?.group },
   { id: "group-tracks", label: "Group Tracks", group: "Tracks", keys: [], run: () => groupSelectedTracks(),
     enabled: () => selectedTracks().some((x) => model.track(x)?.kind === "audio") },
+  { id: "new-mix-group", label: "New Mix Group", group: "Tracks", keys: [], run: () => newMixGroup(), enabled: () => holdsClips(model.track(st.selectedTrack)) || !!model.track(st.selectedTrack)?.group },
+  { id: "new-vca", label: "New VCA", group: "Tracks", keys: [], run: () => newVca(), enabled: () => model.track(st.selectedTrack)?.kind === "audio" && !model.track(st.selectedTrack)?.vca },
   { id: "new-track", label: "New Audio Track", group: "Tracks", keys: ["Mod+Alt+T"], run: newTrack },
   { id: "duplicate-track", label: "Duplicate Track", group: "Tracks", keys: ["Alt+Shift+D"], run: () => duplicateTrack(), enabled: audioTrackSelected },
   { id: "new-return", label: "New Return Track", group: "Tracks", keys: ["Mod+Alt+R"], run: addReturn, enabled: () => model.returns().length < MAX_RETURNS },
@@ -3246,8 +3298,8 @@ commands.push(
   // Pro Tools' AudioSuite: a plug-in rendered onto the clip (ui/ProcessView.tsx).
   { id: "process", label: "Render with Plug-in…", group: "Edit", keys: ["Alt+R"], run: () => ctx.act.setDetail("process"), enabled: hasClips },
 
-  { id: "zoom-in", label: "Zoom In", group: "View", keys: ["Mod+]", "="], run: () => zoomAt(size.w / 2, 1.5), viewer: true },
-  { id: "zoom-out", label: "Zoom Out", group: "View", keys: ["Mod+[", "-", "Mod+-"], run: () => zoomAt(size.w / 2, 1 / 1.5), viewer: true },
+  { id: "zoom-in", label: "Zoom In", group: "View", keys: ["Mod+]", "="], run: () => zoomAt(keyZoomX(), 1.5), viewer: true },
+  { id: "zoom-out", label: "Zoom Out", group: "View", keys: ["Mod+[", "-", "Mod+-"], run: () => zoomAt(keyZoomX(), 1 / 1.5), viewer: true },
   { id: "zoom-sel", label: "Zoom to Selection", group: "View", keys: isMac ? ["Ctl+Mod+]", "Z"] : ["Z"], run: zoomToSelection, viewer: true },
   { id: "zoom-back", label: "Zoom Back", group: "View", keys: ["X"], run: zoomOut, viewer: true },
   { id: "zoom-toggle", label: "Zoom Toggle", group: "View", keys: isMac ? ["Ctl+E"] : [], run: zoomToggle, viewer: true },
@@ -3507,9 +3559,10 @@ addEventListener("pointerup", (ev) => {
 // The hand only works over the timeline: elsewhere Space plays on the way
 // down, without waiting for the key to come up (S7).
 let space: { used: boolean } | null = null;
-let overTimeline = false;
+let overTimeline = false, pointerX: number | null = null;
 canvasEl.addEventListener("pointerenter", () => { overTimeline = true; });
-canvasEl.addEventListener("pointerleave", () => { overTimeline = false; });
+canvasEl.addEventListener("pointerleave", () => { overTimeline = false; pointerX = null; });
+canvasEl.addEventListener("pointermove", (ev) => { pointerX = local(ev).x; });
 addEventListener("keydown", (ev) => {
   if (ev.code !== "Space" || keysTaken(ev.target as HTMLElement, ev)) return;
   ev.preventDefault();
@@ -3752,6 +3805,46 @@ function trackMenu(id: string): MenuEntry[] {
       toast(`Deleted ${t.name}. ${keyLabel("Mod+Z")} brings it back.`);
     } },
   ];
+  const colorMenu: MenuEntry = { id: "color", label: "Color", items: TRACK.map((c, i) => ({
+    id: `color-${i}`, label: COLOR_NAMES[i], swatch: c, checked: ((t.color % 12) + 12) % 12 === i, disabled: ro,
+    run: () => model.setTrack(id, { color: i }),
+  })) };
+  if (t.vca) return [
+    { id: "rename-track", label: "Rename VCA…", disabled: ro, run: () => { st.renaming = id; ui.bump(); } },
+    colorMenu,
+    "-",
+    { id: "mute", label: "Mute", checked: t.mute, disabled: ro, run: () => toggleMute(id) },
+    { id: "solo", label: "Solo", keys: keyLabel("S"), checked: st.solo.has(id), run: () => toggleSolo(id) },
+    "-",
+    { id: "vca-select", label: "Select Its Tracks", run: () => { const m = model.vcaMembers(id); if (m.length) { st.trackSel = m.length > 1 ? m : []; st.selectedTrack = m[0]; invalidate(); } } },
+    "-",
+    { id: "delete-track", label: "Delete VCA", danger: true, disabled: ro, run: () => {
+      model.deleteTrack(id);
+      if (st.selectedTrack === id) st.selectedTrack = null;
+      toast(`Deleted ${t.name}; its tracks keep their own volume. ${keyLabel("Mod+Z")} brings it back.`);
+    } },
+  ];
+  // Mix groups and VCAs this track can join; with several tracks selected, all of them do.
+  const picked = () => (selectedTracks().includes(id) ? selectedTracks() : [id]).filter((x) => !model.track(x)?.vca);
+  const n = selectedTracks().includes(id) ? picked().length : 1;
+  const forPicked = (fn: (x: string) => void) => { sync.undo.groupStart(); try { picked().forEach(fn); } finally { sync.undo.groupEnd(); } };
+  const mg = model.mixGroup(t.mix);
+  const vcas = model.tracks().filter((x) => x.vca);
+  const mixMenu: MenuEntry = { id: "mix-group", label: "Mix Group", items: [
+    { id: "mix-new", label: n > 1 ? `New Mix Group from ${n} Tracks` : "New Mix Group", disabled: ro, run: () => newMixGroup(id) },
+    ...(model.mixGroups().length ? ["-" as const] : []),
+    ...model.mixGroups().map((g) => ({ id: `mix-${g.id}`, label: g.name, swatch: TRACK[((g.color % 12) + 12) % 12], checked: t.mix === g.id, disabled: ro,
+      run: () => forPicked((x) => model.setMix(x, t.mix === g.id ? null : g.id)) })),
+    ...(mg ? ["-" as const,
+      { id: "mix-on", label: mg.on ? `Turn Off ${mg.name}` : `Turn On ${mg.name}`, disabled: ro, run: () => model.setMixGroup(mg.id, { on: !mg.on }) },
+      { id: "mix-delete", label: `Delete ${mg.name}`, danger: true, disabled: ro, run: () => model.deleteMixGroup(mg.id) }] : []),
+  ] };
+  const vcaMenu: MenuEntry = { id: "vca", label: "VCA", items: [
+    { id: "vca-new", label: n > 1 ? `New VCA for ${n} Tracks` : "New VCA for This Track", disabled: ro, run: () => newVca(id) },
+    ...(vcas.length ? ["-" as const] : []),
+    ...vcas.map((v) => ({ id: `vca-${v.id}`, label: v.name, checked: t.vcaOf === v.id, disabled: ro,
+      run: () => forPicked((x) => model.setVca(x, t.vcaOf === v.id ? null : v.id)) })),
+  ] };
   return [
     { id: "rename-track", label: "Rename Track…", disabled: ro, run: () => { st.renaming = id; ui.bump(); } },
     { id: "color", label: "Color", items: TRACK.map((c, i) => ({
@@ -3781,6 +3874,8 @@ function trackMenu(id: string): MenuEntry[] {
         keys: keyLabel("Mod+G"), disabled: ro, run: () => { if (!selectedTracks().includes(id)) selectTrack(id); groupSelectedTracks(); } },
       ...(t.parent ? [{ id: "out-of-group", label: "Move Out of Group", disabled: ro, run: () => model.moveIntoGroup(id, null) }] : []),
     ]),
+    mixMenu,
+    vcaMenu,
     "-",
     ...(t.group ? [] : [{ id: "track-clips", label: "Select All Clips on Track", run: () => select(scene.clips.filter((c) => c.editable && rows[c.row]?.trackId === id).map((c) => c.key)) },
     ]),
@@ -3788,7 +3883,7 @@ function trackMenu(id: string): MenuEntry[] {
     ...(!t.group && chains(model).some((x) => x.id === id) ? [{ id: "commit-track", label: "Commit Track", disabled: ro || committing.has(id), run: () => void commit(id) }] : []),
     "-",
     cmd("new-track"),
-    ...(t.group ? [] : [cmd("duplicate-track", { run: () => duplicateTrack(id), disabled: ro })]),
+    ...(t.group || t.vca ? [] : [cmd("duplicate-track", { run: () => duplicateTrack(id), disabled: ro })]),
     cmd("new-return"),
     { id: "delete-track", label: t.group ? "Delete Group and Its Tracks" : "Delete Track", danger: true, disabled: ro, run: () => {
       model.deleteTrack(id);
@@ -4245,7 +4340,7 @@ function dropTarget(ev: DragEvent): { row: number | null; trackId: string | null
   const h = canvas.hit(scene, view(), x, Math.max(RULER_H, y));
   const row = h.area === "lane" ? h.row : null;
   const r = row !== null ? rows[row] : null;
-  const trackId = r && r.kind !== "master" && r.kind !== "picture" && !model.track(r.trackId)?.group ? r.trackId : null;
+  const trackId = r && r.kind !== "master" && r.kind !== "picture" && holdsClips(model.track(r.trackId)) ? r.trackId : null;
   return { row: trackId ? row : rows.length, trackId, tick: snap(h.tick) };
 }
 timeline.addEventListener("dragover", (ev) => {
@@ -4322,7 +4417,7 @@ async function playItem(key: string, type: string, data: string, name?: string) 
 /** Where a double-click (or Return) puts an item: the selected track at the playhead, else a new track. */
 function defaultTarget(): { track: string | null; tick: number } {
   const t = model.track(st.selectedTrack);
-  return { track: t?.kind === "audio" && !t.group ? t.id : null, tick: snap(playheadTick()) };
+  return { track: holdsClips(t) ? t!.id : null, tick: snap(playheadTick()) };
 }
 
 /** Audio onto `track` (or new tracks) at `tick`, as one undo step. Several files always get a track each. */

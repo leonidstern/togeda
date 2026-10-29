@@ -48,7 +48,7 @@ stays the same (Cubase, Studio One and REAPER are listed after this table):
 | New Audio Track | Cmd+Option+T | Cmd+Option+T | Cmd+Option+A |
 | Duplicate Track | Option+Shift+D, or Cmd+D on a selected track | Option+Shift+D, or Cmd+D on a selected track | Cmd+D on a selected track |
 | Taller / Shorter Tracks | Option+= / Option+- | Option+= / Option+- | Cmd+↓ / Cmd+↑, or Option+= / Option+- |
-| Zoom In / Out | Cmd+] / Cmd+[, or = / - | Cmd+= / Cmd+-, or = / - | Cmd+→ / Cmd+←, or = / - |
+| Zoom In / Out (at the pointer when it is over the timeline, else at the playhead) | Cmd+] / Cmd+[, or = / - | Cmd+= / Cmd+-, or = / - | Cmd+→ / Cmd+←, or = / - |
 | Zoom to Selection | Control+Cmd+] or Z | Z | Z, and Z again zooms back |
 | Zoom Back | X | X | Z |
 | Zoom Toggle (Mac) | Control+E | none | Z |
@@ -159,7 +159,7 @@ Duplicate in every set where the DAW's own key can't be used.
 | MIDI Map Mode | Option+M |
 | Show or Hide Automation | A |
 | Show or Hide Picture Window | Cmd+9 or Option+V |
-| Zoom In / Out | Cmd+] / Cmd+[, or = / - |
+| Zoom In / Out (at the pointer when it is over the timeline, else at the playhead) | Cmd+] / Cmd+[, or = / - |
 | Zoom to Selection | Control+Cmd+] or Z (Windows: Z) |
 | Zoom Back | X |
 | Zoom Toggle (Mac) | Control+E |

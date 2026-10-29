@@ -103,6 +103,19 @@ int main() {
         m.master = 1.0f;
         check(render(m, 0, 1024)[500] == 0.0f, "master lane: silences the mix");
     }
+    {  // VCA: a gain on top of the track's own fader, or its VCA's volume lane.
+        std::vector<float> dc(48000, 1.0f);
+        auto s = oneTrack(dc);
+        s.clips.push_back({.track = 0, .start = 0, .length = 48000, .source = 0});
+        s.tracks[0].gain = 0.5f;
+        s.tracks[0].vca = 0.5f;
+        check(near(render(s, 0, 1024)[500], 0.25f, 1e-5f), "VCA: multiplies the track's fader");
+        s.lanes.push_back({{0, 12800}, {0.8f, 0.0f}});  // 0 dB down to silence
+        s.tracks[0].vcaLane = 0;
+        auto out = render(s, 0, 16000);
+        check(near(out[0], 0.5f, 1e-4f), "VCA lane: used instead of the VCA fader");
+        check(out[14000] == 0.0f, "VCA lane: silences the track after its last point");
+    }
     {  // PUX-66: a split clip plays sample-identical to the original, even with edge fades.
         auto whole = oneTrack(sine);
         whole.clips.push_back({.track = 0, .start = 0, .length = 20000, .source = 0, .fadeIn = 192, .fadeOut = 192});

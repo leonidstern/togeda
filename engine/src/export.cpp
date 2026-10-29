@@ -70,6 +70,8 @@ Snapshot exportView(const Snapshot& s, int track, StemMode mode, float masterGai
                     t.gain = 1.0f;
                     t.pan = 0.0f;  // balance law: unity on both sides at centre
                     t.volLane = t.panLane = -1;  // pre-fader: no volume or pan automation (AUT-33)
+                    t.vca = 1.0f;  // nor its VCA
+                    t.vcaLane = -1;
                 }
             } else if (!in[i]) {
                 t.mute = true;

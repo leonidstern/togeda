@@ -12,7 +12,7 @@ import { Button, Slider, SliderThumb, SliderTrack, ToggleButton } from "react-ar
 import { useSignal } from "../../ui/store";
 import { cx, Push, Select } from "../../ui/kit";
 import { Icon } from "../../ui/Icon";
-import { autoValueAt, MAX_RETURNS, returnLetter, sendKey, SEND_OFF_DB, type AutoTarget, type Track } from "../model";
+import { autoValueAt, holdsClips, MAX_RETURNS, returnLetter, sendKey, SEND_OFF_DB, type AutoTarget, type Track } from "../model";
 import { LAUNCH_Q, type SessionClip } from "../session";
 import { MIXER_MIN } from "../sessionActions";
 import { dbToPos, fmtPan, posToDb } from "../values";
@@ -249,7 +249,7 @@ function whoIsOn(others: [string, Presence][], track: string, scene: string, cli
 function Slot({ c, scene }: { c: Col; scene: string | null }) {
   const { st, session, canEdit, others, media } = useApp();
   // A group sums its tracks and holds no clips of its own, like a return.
-  if (c.kind === "return" || c.t.group) return <div className="flex-none bg-lane" style={{ width: COL, height: SLOT_H }} aria-hidden="true" />;
+  if (!holdsClips(c.t)) return <div className="flex-none bg-lane" style={{ width: COL, height: SLOT_H }} aria-hidden="true" />;
   const clip = scene ? session.data.at(c.id, scene) : undefined;
   const who = scene ? whoIsOn(others(), c.id, scene, clip?.id) : null;
   const players = clip ? others().filter(([, p]) => p.launch?.[c.id] === clip.id).map(([, p]) => `${p.user}\t${PEOPLE[p.colorIdx % 12]}`).join("\n") : "";
@@ -452,7 +452,7 @@ const FILL_SLOTS = [ // an empty slot (lane fill, head-colored edge) every SLOT_
 function FillCell({ c }: { c: Col }) {
   const { session, canEdit } = useApp();
   const [over, setOver] = useState(false);
-  if (c.kind === "return" || c.t.group) return <div className="flex-none bg-lane" style={{ width: COL }} aria-hidden="true" />;
+  if (!holdsClips(c.t)) return <div className="flex-none bg-lane" style={{ width: COL }} aria-hidden="true" />;
   const accepts = (dt: DataTransfer) => canEdit() && (dt.types.includes(CLIP_DRAG) || dt.types.includes("Files") || dt.types.some((t) => t.startsWith("application/x-daw")));
   return (
     <div data-fill={c.id} aria-hidden="true" className="flex-none"
@@ -511,7 +511,7 @@ function useStrip(c: Col | null) {
   const { st, model } = useApp();
   const id = c?.id ?? "master";
   const db = st.liveVol.get(id) ?? (c ? c.t.volumeDb : model.master().volumeDb);
-  const pan = c ? st.livePan.get(id) ?? c.t.pan : null;
+  const pan = c && !c.t.vca ? st.livePan.get(id) ?? c.t.pan : null; // a VCA is a fader only
   return { id, db, pan, name: c?.name ?? "Main" };
 }
 
@@ -629,8 +629,8 @@ function CompactStrip({ c }: { c: Col | null }) {
         {c ? <><Activator c={c} /><SoloButton c={c} /></> : <span className="col-span-2 h-ctl-sm flex items-center px-1 text-sm font-medium">Main</span>}
         <VolumeBox id={id} db={db} name={name} />
         {pan !== null ? <PanBox id={id} pan={pan} name={name} /> : <span />}
-        {c?.kind === "audio" && <div className="col-span-2"><TrackIO t={c.t} /></div>}
-        {c?.kind === "audio" && returns.map((r, i) => <SendBox key={r.id} t={c.t} ret={r} letter={returnLetter(i)} />)}
+        {c?.kind === "audio" && !c.t.vca && <div className="col-span-2"><TrackIO t={c.t} /></div>}
+        {c?.kind === "audio" && !c.t.vca && returns.map((r, i) => <SendBox key={r.id} t={c.t} ret={r} letter={returnLetter(i)} />)}
       </div>
       <Meter id={id} className="w-[7px]" />
     </div>
@@ -645,13 +645,13 @@ function LiveStrip({ c }: { c: Col | null }) {
   const { model } = useApp();
   const { id, db, pan, name } = useStrip(c);
   const returns = model.returns();
-  const sends = c?.kind === "audio" ? returns : [];
+  const sends = c?.kind === "audio" && !c.t.vca ? returns : [];
   return (
     <div data-strip={c ? id : undefined} className="h-full flex-none flex flex-col gap-1.5 px-1.5 pt-1.5 pb-2 bg-panel rounded-1 overflow-hidden"
       style={{ width: c ? COL : MAIN }}>
       {/* Every strip keeps the I/O's and the sends' room, so the faders line up. */}
       <div className="flex-none flex items-start gap-1" style={{ height: IO_H }}>
-        {c?.kind === "audio" && <TrackIO t={c.t} />}
+        {c?.kind === "audio" && !c.t.vca && <TrackIO t={c.t} />}
         {!c && <><MonoButton className="flex-1" /><BypassButton className="flex-1" /></>}
       </div>
       <div className="h-[34px] flex-none flex items-start justify-center gap-1" role="group" aria-label={sends.length ? `Sends of ${name}` : undefined}>

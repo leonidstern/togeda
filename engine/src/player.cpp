@@ -196,11 +196,13 @@ Gains trackGains(const Snapshot& s, const TrackPlay& t, int64_t pos, int frames)
     Gains g;
     const AutoLane* vol = laneOf(s, t.volLane);
     const AutoLane* pan = laneOf(s, t.panLane);
+    const AutoLane* vca = laneOf(s, t.vcaLane);
     auto at = [&](int64_t f, float& l, float& r) {
-        balance(vol ? faderGain(vol->valueAt(f)) : t.gain, pan ? pan->valueAt(f) : t.pan, l, r);
+        balance((vol ? faderGain(vol->valueAt(f)) : t.gain) * (vca ? faderGain(vca->valueAt(f)) : t.vca),
+                pan ? pan->valueAt(f) : t.pan, l, r);
     };
     at(pos, g.l, g.r);
-    if ((vol || pan) && frames > 0) {
+    if ((vol || pan || vca) && frames > 0) {
         float l1, r1;
         at(pos + frames, l1, r1);
         g.dl = (l1 - g.l) / float(frames);

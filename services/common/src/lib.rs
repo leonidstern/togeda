@@ -21,7 +21,7 @@ pub const VERSION: &str = match option_env!("GIT_SHA") {
 /// `PROTOCOL` in web/src/update.ts) when a change means an open page can no
 /// longer work with the new services: the relay and the api then turn older
 /// pages away, and those show "Reload to keep working".
-pub const PROTOCOL: u32 = 5;
+pub const PROTOCOL: u32 = 6;
 
 /// True when a page sent `v` (missing: a page from before PROTOCOL existed,
 /// which is protocol 1) and it is older than these services.

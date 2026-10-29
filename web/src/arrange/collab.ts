@@ -955,6 +955,13 @@ export function applyState(doc: LoroDoc, target: LoroDoc, by: string) {
   const deleted = { by, at: Date.now() };
   syncMap(doc.getMap("meta"), target.getMap("meta"));
   syncMap(doc.getMap("markers"), target.getMap("markers"));
+  // Mix groups: made since the version are deleted, as tracks are.
+  const mix = doc.getMap("mixGroups"), tmix = target.getMap("mixGroups");
+  syncMap(mix, tmix);
+  for (const id of mix.keys()) {
+    const g = mix.get(id) as Record<string, unknown> | undefined;
+    if (tmix.get(id) === undefined && g && typeof g === "object" && !g.deleted) mix.set(id, { ...g, deleted: true });
+  }
   const clips = doc.getMap("clips"), tclips = target.getMap("clips");
   for (const id of clips.keys()) {
     const c = clips.get(id);
