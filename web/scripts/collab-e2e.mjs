@@ -182,11 +182,8 @@ ok("visitor joins through the link", await joined(V));
 ok("visitor is view-only", (await V.evaluate(() => __arrange.sync.role())) === 3);
 ok("view banner shown", await until(V, () => document.querySelector("#collab-banner")?.textContent.includes("You can view")));
 
-// 6. Versions: save, change, restore, undo. Comments are not undo steps, so one edit first for the Undo tab.
+// 6. Versions: save, change, restore, undo.
 const tracks = () => A.evaluate(() => __arrange.model.tracks().length);
-const before = await tracks();
-await A.click("#add-track");
-await until(A, (n) => __arrange.model.tracks().length === n + 1, before);
 const t0 = await tracks();
 await A.click("#history-toggle");
 // Anna has only commented so far: the list holds just its start row.
