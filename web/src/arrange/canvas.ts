@@ -759,16 +759,19 @@ export class ArrangeCanvas {
           }
           let inner: Path | Vertices | null;
           if (framesPerPx >= 1) {
-            // A column per device pixel: the line as a 1.5 px quad a segment, a little longer so the joins close.
-            const w = 0.75, tri: number[] = [];
+            // A column per device pixel: the line as a 1.5 px quad a segment, a little longer so the joins close,
+            // with a rim a device pixel wide fading out along each side (antialiased, still triangles).
+            const w = 0.75, e = 0.5 / this.dpr, tri: number[] = [], col: number[] = [], idx: number[] = [];
             for (let n = 0; n + 1 < seg.length; n++) {
               const [xa, ya] = seg[n], [xb, yb] = seg[n + 1], dx = xb - xa, dy = yb - ya, len = Math.hypot(dx, dy);
               if (!len) continue;
-              const ux = (dx / len) * w, uy = (dy / len) * w, nx = -uy, ny = ux;
-              const ax = xa - ux, ay = ya - uy, bx = xb + ux, by = yb + uy;
-              tri.push(ax + nx, ay + ny, bx + nx, by + ny, bx - nx, by - ny, ax + nx, ay + ny, bx - nx, by - ny, ax - nx, ay - ny);
+              const ux = (dx / len) * w, uy = (dy / len) * w, px = -dy / len, py = dx / len;
+              const ax = xa - ux, ay = ya - uy, bx = xb + ux, by = yb + uy, o = tri.length / 2;
+              for (const d of [-(w + e), -(w - e), w - e, w + e]) tri.push(ax + px * d, ay + py * d, bx + px * d, by + py * d);
+              col.push(0x00ffffff, 0x00ffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0x00ffffff, 0x00ffffff);
+              for (let r = 0; r < 3; r++) { const q = o + r * 2; idx.push(q, q + 1, q + 3, q, q + 3, q + 2); }
             }
-            inner = tri.length ? ck.MakeVertices(ck.VertexMode.Triangles, tri, null, null, null, false) : null;
+            inner = tri.length ? ck.MakeVertices(ck.VertexMode.Triangles, tri, null, new Uint32Array(col), idx, false) : null;
           } else {
             const b = new ck.PathBuilder();
             seg.forEach(([px, py], n) => { if (n) b.lineTo(px, py); else b.moveTo(px, py); });
@@ -799,9 +802,11 @@ export class ArrangeCanvas {
         const rms = rmsIn(l, f0, f1, wv.perPeak);
         const g = gainAt(f0);
         clipped.push(m >= CLIP_LEVEL);
-        top.push(snap(Math.min(1, m * g) * amp));
+        // Under half a device pixel is nothing, as the whole-pixel columns had it (a decay's tail ends rather than thins out).
+        const cut = (v: number) => (v * dpr < 0.5 ? 0 : v);
+        top.push(cut(Math.min(1, m * g) * amp));
         // Without the samples yet, a third of the peak stands in for the loudness.
-        loud.push(snap(Math.min(1, (rms !== null ? rms * 1.4 : m / 3) * g, m * g) * amp));
+        loud.push(cut(Math.min(1, (rms !== null ? rms * 1.4 : m / 3) * g, m * g) * amp));
       }
       // A peak rim of a few pixels round the loudness reads as a grey outline
       // (Leo, 2026-10-29: "drop"): where it is under RIM_PX on average over
@@ -815,18 +820,59 @@ export class ArrangeCanvas {
         if ((sum[b] - sum[a]) / (b - a) < RIM_PX) loud[i] = top[i];
       }
       const x = (i: number) => (d0 + i) / dpr - a0;
-      // Two triangles a run of equal columns; the columns sit on whole device
-      // pixels, so they need no antialiasing and look as the filled path did.
+      // The outline through the columns' middles, filled, with a faded rim
+      // one device pixel wide along it (alpha 1 inside to 0 outside): the
+      // edges are antialiased as a path's would be, but stay triangles
+      // (Leo, 2026-10-29: smoother edges at the same speed). Points closer
+      // than a quarter pixel to the line through their neighbours go.
+      const h = 0.5 / dpr, tol = 0.25 / dpr;
+      const X = new Float64Array(top.length + 2), V = new Float64Array(top.length + 2);
       const mesh = (v: number[]) => {
-        const pts: number[] = [];
-        for (let i = 0; i < v.length;) {
-          let j = i + 1;
-          while (j < v.length && v[j] === v[i]) j++;
-          if (v[i] > 0) { const xa = x(i), xb = x(j), ya = mid - v[i], yb = mid + v[i]; pts.push(xa, ya, xb, ya, xb, yb, xa, ya, xb, yb, xa, yb); }
-          i = j;
+        const n = v.length;
+        if (!n) return null;
+        let m = 0;
+        X[m] = x(0); V[m++] = v[0];
+        for (let i = 0; i < n; i++) {
+          const xc = x(i) + h, vi = v[i];
+          // Drop the last point when it sits on the line from the one before it to this one.
+          if (m >= 2) {
+            const xa = X[m - 2], va = V[m - 2];
+            if (Math.abs(va + ((vi - va) * (X[m - 1] - xa)) / (xc - xa) - V[m - 1]) < tol) m--;
+          }
+          X[m] = xc; V[m++] = vi;
         }
-        count += pts.length / 2;
-        return pts.length ? ck.MakeVertices(ck.VertexMode.Triangles, pts, null, null, null, false) : null;
+        X[m] = x(n); V[m++] = v[n - 1];
+        // Four points each (inner and outer, top and bottom; 16-bit indices, so at most 16383 of them).
+        const step = Math.ceil(m / 16383);
+        const pts = new Float32Array(Math.ceil(m / step) * 8), col = new Uint32Array(Math.ceil(m / step) * 4), idx: number[] = [];
+        let q = 0, prevZero = true;
+        for (let k = 0; k < m; k += step) {
+          // The outward normal of the top edge (y = mid - v), averaged over the two segments and stretched at corners (at most 2x).
+          const kp = Math.max(0, k - step), kn = Math.min(m - 1, k + step);
+          let ax = 0, ay = 0, bx = 0, by = 0;
+          if (kp < k) { const ex = X[k] - X[kp], ey = V[kp] - V[k], l = Math.hypot(ex, ey) || 1; ax = ey / l; ay = -ex / l; }
+          if (kn > k) { const ex = X[kn] - X[k], ey = V[k] - V[kn], l = Math.hypot(ex, ey) || 1; bx = ey / l; by = -ex / l; }
+          let ux = ax + bx, uy = ay + by;
+          const ul = Math.hypot(ux, uy) || 1; ux /= ul; uy /= ul;
+          const c = Math.max(0.5, kn > k ? ux * bx + uy * by : ux * ax + uy * ay);
+          const nx = (ux / c) * h, ny = (uy / c) * h, yv = mid - V[k];
+          const iy = Math.min(mid, yv - ny), oy = yv + ny, o = q * 8;
+          pts[o] = X[k] - nx; pts[o + 1] = iy; pts[o + 2] = X[k] + nx; pts[o + 3] = oy;
+          pts[o + 4] = X[k] - nx; pts[o + 5] = 2 * mid - iy; pts[o + 6] = X[k] + nx; pts[o + 7] = 2 * mid - oy;
+          col[q * 4] = 0xffffffff; col[q * 4 + 1] = 0x00ffffff; col[q * 4 + 2] = 0xffffffff; col[q * 4 + 3] = 0x00ffffff;
+          const zero = V[k] <= 0;
+          if (q > 0 && !(zero && prevZero)) {
+            const a0 = (q - 1) * 4, b0 = q * 4;
+            // Body between the inner edges, then the fading rims, top and bottom.
+            idx.push(a0, b0, b0 + 2, a0, b0 + 2, a0 + 2,
+              a0, b0, b0 + 1, a0, b0 + 1, a0 + 1,
+              a0 + 2, b0 + 2, b0 + 3, a0 + 2, b0 + 3, a0 + 3);
+          }
+          prevZero = zero;
+          q++;
+        }
+        count += idx.length;
+        return idx.length ? ck.MakeVertices(ck.VertexMode.Triangles, pts.subarray(0, q * 8), null, col.subarray(0, q * 4), idx, false) : null;
       };
       outerShape = mesh(top);
       innerShape = mesh(loud);

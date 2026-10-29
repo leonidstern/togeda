@@ -5,7 +5,8 @@
 // Local only: RELAY_BIN=... DATABASE_URL=... node scripts/zoom-bench.mjs <app url>
 // ONLY=ADE runs those cases; PROFILE=1 adds a CPU profile (INCL=frame,draw:
 // time inside those functions; CALLERS=name: who calls it); SHOTS=<dir>
-// takes pictures at five zooms instead (before/after looks).
+// takes pictures at five zooms instead (before/after looks); FIXTURE=fades
+// gives the files straight fades and decaying hits.
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, writeFileSync } from "node:fs";
@@ -30,7 +31,11 @@ for (let t = 0; t < TRACKS; t++) {
   for (let i = 0; i < n; i++) {
     seed = (seed * 16807) % 2147483647;
     const env = Math.exp(-((i % 12000) / 3000));
-    const v = 0.4 * Math.sin((2 * Math.PI * (110 + t * 20) * i) / RATE) + 0.4 * env * (seed / 2147483647 - 0.5);
+    // FIXTURE=fades: tone bursts with straight fades in and out, then hits that decay (edges to judge antialiasing by).
+    const b = i % RATE, fade = Math.min(1, b / 9600, Math.max(0, (36000 - b) / 9600));
+    const v = process.env.FIXTURE === "fades"
+      ? (t % 2 ? 0.9 * Math.exp(-((i % 24000) / 4000)) * (seed / 2147483647 - 0.5) * 2 : 0.8 * fade * Math.sin((2 * Math.PI * 220 * i) / RATE))
+      : 0.4 * Math.sin((2 * Math.PI * (110 + t * 20) * i) / RATE) + 0.4 * env * (seed / 2147483647 - 0.5);
     data.writeInt16LE(Math.round(v * 32767), i * 2);
   }
   const h = Buffer.alloc(44);

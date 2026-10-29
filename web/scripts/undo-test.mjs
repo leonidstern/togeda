@@ -347,6 +347,68 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   ok("a value only Anna changed goes back", B.m.track(tr)?.name === "Drums");
 }
 
+// Alone, Undo skips the collaborator check; its own writes keep it right for
+// the next undo or redo after someone else does write (Ardour comparison 2026-10-29).
+{
+  const A = fresh(1n), B = { d: new LoroDoc() };
+  B.d.setPeerId(2n);
+  B.m = new Model(B.d, "ben");
+  const sync = () => { A.d.commit(); B.d.commit(); B.d.import(A.d.export({ mode: "update", from: B.d.oplogVersion() })); A.d.import(B.d.export({ mode: "update", from: A.d.oplogVersion() })); };
+  const tr = A.m.addTrack("Bass");
+  const c = A.m.addClip({ track: tr, tick: 0, blob: "e".repeat(64), frames: 48000, name: "Line" });
+  A.u.undo(); A.u.redo();
+  sync();
+  let reads = 0;
+  const read = A.u.read.bind(A.u);
+  A.u.read = (meta) => { reads++; return read(meta); };
+  const at = (mm) => mm.clips().find((x) => x.id === c);
+  A.u.step("Gain", () => A.m.setClip(c, { gainDb: -6 }));
+  A.u.undo(); A.u.redo(); A.u.undo();
+  ok("alone, undo and redo don't read for the check", reads === 0 && at(A.m).gainDb === 0, `${reads} reads, ${at(A.m).gainDb}`);
+  sync();
+  B.m.setClip(c, { name: "Line 2" }); // Ben touches the clip, not its gain
+  sync();
+  const r = A.u.redo();
+  sync();
+  ok("after Ben edits the clip, Redo checks and still puts the gain back", reads > 0 && at(A.m).gainDb === -6 && at(B.m).gainDb === -6 && r?.kept === 0 && at(B.m).name === "Line 2",
+    `${reads} reads, ${at(B.m).gainDb}, kept ${r?.kept}`);
+  B.m.setClip(c, { gainDb: -1 }); sync();
+  A.u.undo(); sync();
+  ok("and keeps his gain once he changes it", at(B.m).gainDb === -1, String(at(B.m).gainDb));
+}
+
+// The selection comes back with each step (Ardour): Undo gives the one from
+// before the step, Redo the one from when it was undone.
+{
+  const d = new LoroDoc(); d.setPeerId(1n);
+  let sel = { selection: ["a"], range: null };
+  const u = new Undo(d, new UndoManager(d, {}), () => null, () => sel);
+  const m = new Model(d, "anna");
+  const tr = m.addTrack("Keys");
+  d.commit();
+  u.step("Delete Clip", () => { sel = { selection: [], range: null }; m.setTrack(tr, { name: "Keys 2" }); });
+  sel = { selection: ["b"], range: { s: 0, e: 960, tracks: [tr] } };
+  const back = u.undo();
+  ok("Undo gives the selection from before the step", JSON.stringify(back?.sel) === JSON.stringify({ selection: ["a"], range: null }), JSON.stringify(back?.sel));
+  sel = { selection: [], range: null };
+  const fwd = u.redo();
+  ok("Redo gives the one from when it was undone", fwd?.sel?.selection?.[0] === "b" && fwd.sel.range?.e === 960, JSON.stringify(fwd?.sel));
+}
+
+// A long Undo History jump goes one step at a time (main.tsx runs a few per frame).
+{
+  const { u, m } = fresh();
+  const tr = m.addTrack("Pad");
+  for (let i = 1; i <= 12; i++) u.step("Volume", () => m.setTrack(tr, { volumeDb: -i }));
+  const first = u.steps().undo.find((s) => s.name === "Volume").id;
+  ok("it knows how many steps a jump takes", u.distance(first) === 11 && u.distance(null) === u.steps().undo.length, String(u.distance(first)));
+  let n = 0;
+  while (u.toward(first)) n++;
+  ok("step by step it stops just after the step", n === 11 && m.track(tr)?.volumeDb === -1 && u.toward(first) === null, `${n} ${m.track(tr)?.volumeDb}`);
+  const last = u.steps().redo.at(-1).id;
+  ok("and forward again", u.distance(last) === 11 && u.to(last).length === 11 && m.track(tr)?.volumeDb === -12);
+}
+
 // Mass edits read the clip list once (2026-10-29 undo audit: moving 100 of 2,000 clips took 13 s).
 {
   const { d, u, m } = fresh();
