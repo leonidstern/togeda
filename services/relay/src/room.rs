@@ -448,10 +448,16 @@ impl Room {
                     },
                 );
                 let client_vv = VersionVector::decode(&vv).unwrap_or_default();
-                let missing = self
-                    .doc
-                    .export(ExportMode::updates(&client_vv))
-                    .unwrap_or_default();
+                // A browser with nothing yet (a new computer, a cleared
+                // cache) gets a snapshot: it imports in a few ms however long
+                // the song's history is, where replaying every update took
+                // seconds (2.1 s at 100k edits; Ardour comparison 2026-10-29).
+                let mode = if client_vv.is_empty() {
+                    ExportMode::Snapshot
+                } else {
+                    ExportMode::updates(&client_vv)
+                };
+                let missing = self.doc.export(mode).unwrap_or_default();
                 let server_vv = self.doc.oplog_vv().encode();
                 let mut body = Vec::new();
                 body.push(role as u8);

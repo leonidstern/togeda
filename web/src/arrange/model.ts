@@ -655,12 +655,27 @@ export class Model {
   // made at once both apply, and a move made at the same time keeps both
   // (stress test A1). Where a thing is: what's stored plus its counter; a
   // write stores the place less the counter.
-  private shifts(): Map<string, number> {
-    return new Map(this.cached("shifts", () => Object.keys(this.doc.getShallowValue())
-      .filter((k) => k.startsWith("dt:")).map((k) => [k.slice(3), this.doc.getCounter(k).value] as [string, number])));
+  // Delete Time counters, read again only when the doc has no unsaved
+  // writes and has changed; this model's own unsaved shifts are added as
+  // they're written, so a mass edit doesn't scan every root for each clip it
+  // writes (as maxCt does).
+  private shiftMemo = { at: "", map: new Map<string, number>() };
+  private shiftMap(): Map<string, number> {
+    const at = this.doc.getPendingTxnLength() === 0 || !this.shiftMemo.at ? JSON.stringify(this.doc.frontiers()) : this.shiftMemo.at;
+    if (at !== this.shiftMemo.at) {
+      this.shiftMemo = { at, map: new Map(Object.keys(this.doc.getShallowValue())
+        .filter((k) => k.startsWith("dt:")).map((k) => [k.slice(3), this.doc.getCounter(k).value] as [string, number])) };
+    }
+    return this.shiftMemo.map;
   }
-  private shiftOf(id: string): number { return this.shifts().get(id) ?? 0; }
-  private shiftBy(id: string, ticks: number) { if (ticks) this.doc.getCounter(`dt:${id}`).increment(ticks); }
+  private shifts(): Map<string, number> { return new Map(this.shiftMap()); }
+  private shiftOf(id: string): number { return this.shiftMap().get(id) ?? 0; }
+  private shiftBy(id: string, ticks: number) {
+    if (!ticks) return;
+    const map = this.shiftMap();
+    this.doc.getCounter(`dt:${id}`).increment(ticks);
+    map.set(id, (map.get(id) ?? 0) + ticks);
+  }
   /** A clip's span as stored. */
   private stored(id: string, span: Span): Span {
     const d = this.shiftOf(id);
@@ -1869,7 +1884,7 @@ export class Model {
 
   /** Cmd+D: places copies right after the selection (PUX-68). */
   duplicate(ids: string[]): string[] {
-    const sel = this.clips().filter((c) => ids.includes(c.id));
+    const pick = new Set(ids), sel = this.clips().filter((c) => pick.has(c.id));
     if (!sel.length) return [];
     const start = Math.min(...sel.map((c) => c.span.s));
     const end = Math.max(...sel.map((c) => c.span.s + this.lengthTicks(c)));
@@ -1930,9 +1945,13 @@ export class Model {
     const made: string[] = [];
     type Piece = { id: string; src: Clip; s: number; o: number; n: number; prev: Piece | null };
     const as = (p: Piece): Clip => ({ ...p.src, span: { ...p.src.span, s: p.s, o: p.o, n: p.n } });
+    // One read for all tracks: a track's writes don't touch another track's
+    // clips, and reading again after each track's writes made 16 tracks of
+    // slices take seconds on a 2,000-clip song.
+    const all = this.clips();
     for (const t of tracks) {
       const pieces: Piece[] = [];
-      for (const c of this.clips()) {
+      for (const c of all) {
         if (c.lane || c.span.t !== t) continue;
         const c0 = c.span.s, c1 = c0 + this.lengthTicks(c);
         if (c1 <= s || c0 >= e) continue;
@@ -2004,7 +2023,7 @@ export class Model {
     const work = this.workingClips();
     for (const c of work.values()) lanes.set(`${c.span.t}/${c.lane}`, [c.span.t, c.lane]);
     for (const [t, lane] of lanes.values()) this.clearSpan(t, lane, s, e, new Set(), work);
-    for (const c of this.clips()) if (c.span.s >= e) this.shiftBy(c.id, -len);
+    for (const c of work.values()) if (c.span.s >= e) this.shiftBy(c.id, -len);
     this.settleAuto();
     const pts = this.doc.getMap("autoPts"), shifts = this.shifts();
     for (const id of pts.keys()) {
@@ -2060,9 +2079,10 @@ export class Model {
     const len = Math.round(e - s);
     if (len <= 0) return;
     const lanes = new Map<string, [string, string | null]>();
-    for (const c of this.clips()) if (tracks.includes(c.span.t)) lanes.set(`${c.span.t}/${c.lane}`, [c.span.t, c.lane]);
-    for (const [t, lane] of lanes.values()) this.clearSpan(t, lane, s, e);
-    for (const c of this.clips()) if (tracks.includes(c.span.t) && c.span.s >= e) this.shiftBy(c.id, -len);
+    const on = new Set(tracks), work = this.workingClips();
+    for (const c of work.values()) if (on.has(c.span.t)) lanes.set(`${c.span.t}/${c.lane}`, [c.span.t, c.lane]);
+    for (const [t, lane] of lanes.values()) this.clearSpan(t, lane, s, e, new Set(), work);
+    for (const c of work.values()) if (on.has(c.span.t) && c.span.s >= e) this.shiftBy(c.id, -len);
     this.doc.commit();
   }
   /** Insert Silence on `tracks` only: their clips from s on move `len` later, a clip across s is split. One undo step. */
@@ -2179,7 +2199,7 @@ export class Model {
    * first stops, same gain and warp). Returns the clips left.
    */
   heal(ids: string[]): string[] {
-    const sel = this.clips().filter((c) => ids.includes(c.id)).sort((a, b) => (a.span.t + (a.lane ?? "")).localeCompare(b.span.t + (b.lane ?? "")) || a.span.s - b.span.s);
+    const pick = new Set(ids), sel = this.clips().filter((c) => pick.has(c.id)).sort((a, b) => (a.span.t + (a.lane ?? "")).localeCompare(b.span.t + (b.lane ?? "")) || a.span.s - b.span.s);
     const out: string[] = [];
     let joined = 0;
     for (let i = 0; i < sel.length; i++) {

@@ -110,8 +110,28 @@ void renderClips(const Snapshot& s, int t, std::size_t ci, int64_t pos, int fram
         const int64_t r0 = c.streamAt + (lo - c.start);
         if (c.stream >= 0 && s.streams) sCount = s.streams->fetch(c.stream, r0, int(hi - lo), sl, sr, sFirst, fadeFrom);
         const GainEnv* env = c.env >= 0 && std::size_t(c.env) < s.envs.size() ? &s.envs[std::size_t(c.env)] : nullptr;
+        // A gain line is looked up once per straight piece in the block and
+        // stepped by a constant ratio within it (straight in dB is geometric
+        // in gain): a lookup and exp2 per sample made such clips cost 2.3x
+        // (Ardour comparison 2026-10-29).
+        constexpr float kDbToLog2 = 0.16609640474f;  // log2(10) / 20
+        float eg = 1.0f, er = 1.0f;
+        int64_t until = lo;  // where the current piece ends
+        auto piece = [&](int64_t f) {
+            const auto it = std::upper_bound(env->at.begin(), env->at.end(), f);
+            until = it == env->at.end() ? hi : std::min(hi, *it);
+            const float d0 = env->dbAt(f);
+            eg = std::exp2(d0 * kDbToLog2);
+            er = until > f + 1 ? std::exp2((env->dbAt(until) - d0) * kDbToLog2 / float(until - f)) : 1.0f;
+        };
         for (int64_t f = lo; f < hi; ++f) {
             const int i = int(f - pos);
+            float ev = 1.0f;
+            if (env) {
+                if (f >= until) piece(f);
+                ev = eg;
+                eg *= er;
+            }
             if (covered[i]) continue;
             const int64_t k = f - c.start;
             // A clip without audio still hides what is under it. A crossfade
@@ -138,7 +158,7 @@ void renderClips(const Snapshot& s, int t, std::size_t ci, int64_t pos, int fram
                 r += (sr[j] - r) * x;
             }
             float g = c.gain * envelope(c, k);
-            if (env) g *= std::exp2(env->dbAt(f) * 0.16609640474f);  // log2(10) / 20
+            if (env) g *= ev;
             tl[i] += l * g;
             tr[i] += r * g;
         }
@@ -192,14 +212,24 @@ struct Gains {
     float left(int i) const { return l + dl * float(i); }
     float right(int i) const { return r + dr * float(i); }
 };
-Gains trackGains(const Snapshot& s, const TrackPlay& t, int64_t pos, int frames) {
+// A live drag's value for track ti over this snapshot, or `v`.
+float liveOr(const Snapshot& s, const LiveControls* lv, const std::atomic<float>& x, int ti, float v) {
+    if (!lv || ti < 0 || lv->seq[ti].load(std::memory_order_acquire) != s.seq) return v;
+    const float o = x.load(std::memory_order_relaxed);
+    return std::isnan(o) ? v : o;
+}
+
+Gains trackGains(const Snapshot& s, const TrackPlay& t, int64_t pos, int frames, int ti = -1,
+                 const LiveControls* lv = nullptr) {
     Gains g;
     const AutoLane* vol = laneOf(s, t.volLane);
     const AutoLane* pan = laneOf(s, t.panLane);
     const AutoLane* vca = laneOf(s, t.vcaLane);
+    const float gain = lv && ti >= 0 ? liveOr(s, lv, lv->gain[ti], ti, t.gain) : t.gain;
+    const float pn = lv && ti >= 0 ? liveOr(s, lv, lv->pan[ti], ti, t.pan) : t.pan;
     auto at = [&](int64_t f, float& l, float& r) {
-        balance((vol ? faderGain(vol->valueAt(f)) : t.gain) * (vca ? faderGain(vca->valueAt(f)) : t.vca),
-                pan ? pan->valueAt(f) : t.pan, l, r);
+        balance((vol ? faderGain(vol->valueAt(f)) : gain) * (vca ? faderGain(vca->valueAt(f)) : t.vca),
+                pan ? pan->valueAt(f) : pn, l, r);
     };
     at(pos, g.l, g.r);
     if ((vol || pan || vca) && frames > 0) {
@@ -212,14 +242,42 @@ Gains trackGains(const Snapshot& s, const TrackPlay& t, int64_t pos, int frames)
 }
 
 // Adds track t's send to return r: pre-fader from tl/tr, post-fader with g.
+// The level ramps from lvl by dl a frame (smoothed playback), else is flat.
 void addSend(const TrackPlay& t, int r, const float* tl, const float* tr, const Gains& g, int frames,
-             float* busL, float* busR) {
-    const float lvl = t.send[r];
-    if (!(lvl > 0.0f)) return;
+             float* busL, float* busR, float lvl, float dl = 0.0f) {
+    if (!(lvl > 0.0f) && !(dl > 0.0f) && !(lvl + dl * float(frames) > 0.0f)) return;
     for (int i = 0; i < frames; ++i) {
-        busL[i] += tl[i] * (t.sendPre[r] ? lvl : lvl * g.left(i));
-        busR[i] += tr[i] * (t.sendPre[r] ? lvl : lvl * g.right(i));
+        const float v = lvl + dl * float(i);
+        busL[i] += tl[i] * (t.sendPre[r] ? v : v * g.left(i));
+        busR[i] += tr[i] * (t.sendPre[r] ? v : v * g.right(i));
     }
+}
+
+// Smoothing: a static value (or one dragged live) is approached with a 5 ms
+// time constant; automation is followed as written. Gates (mute, solo) fade
+// linearly over kGate frames.
+constexpr float kSmoothFrames = 240.0f;  // 5 ms at 48 kHz
+constexpr float kGate = 256.0f;          // 5.3 ms
+float approach(float cur, float want, float alpha) {
+    const float d = want - cur;
+    return std::fabs(d) < 1e-5f ? want : cur + d * alpha;
+}
+float gateTo(float cur, float want, int frames) {
+    const float step = float(frames) / kGate;
+    return want > cur ? std::min(want, cur + step) : std::max(want, cur - step);
+}
+// Turns the block's target gains into a ramp from what was heard (sm).
+void smoothGains(Gains& g, TrackSmooth& sm, bool automated, float alpha, int frames) {
+    const float l1 = g.l + g.dl * float(frames), r1 = g.r + g.dr * float(frames);
+    if (!sm.set) { sm.l = g.l; sm.r = g.r; }
+    const float el = automated ? l1 : approach(sm.l, g.l, alpha);
+    const float er = automated ? r1 : approach(sm.r, g.r, alpha);
+    g.l = sm.l;
+    g.r = sm.r;
+    g.dl = (el - sm.l) / float(frames);
+    g.dr = (er - sm.r) / float(frames);
+    sm.l = el;
+    sm.r = er;
 }
 
 std::size_t firstClip(const Snapshot& s, int track) {
@@ -313,8 +371,10 @@ void prepareRouting(Snapshot& s) {
 
 void Player::route(const Snapshot& s, int64_t pos, int frames, const float* const* ext, int extOffset,
                    int target, RouteBuffers& rb, float* outL, float* outR, float* trackPeaks, int tap,
-                   float* tapL, float* tapR) {
+                   float* tapL, float* tapR, TrackSmooth* sm, const LiveControls* lv) {
     const bool mix = target < 0;
+    if (!mix) sm = nullptr;
+    const float alpha = 1.0f - std::exp(-float(frames) / kSmoothFrames);
     const int n = std::min(int(s.tracks.size()), int(s.receives.size()));  // 0 before prepare()
     auto wanted = [&](int t) { return mix || t == target || s.feeds(t, target); };
     for (int t = 0; t < n; ++t)
@@ -330,10 +390,24 @@ void Player::route(const Snapshot& s, int64_t pos, int frames, const float* cons
         const TrackPlay& tp = s.tracks[std::size_t(t)];
         const float* e = ext ? ext[t] : nullptr;
         const bool isTap = mix && t == tap && tapL;
-        const Gains g = trackGains(s, tp, pos, frames);
+        Gains g = trackGains(s, tp, pos, frames, t, sm ? lv : nullptr);
+        TrackSmooth* ts = sm ? &sm[t] : nullptr;
+        if (ts) smoothGains(g, *ts, laneOf(s, tp.volLane) || laneOf(s, tp.panLane) || laneOf(s, tp.vcaLane), alpha, frames);
+        // Own output's gate: on/off as the snapshot says, or a fade from what
+        // was heard (smoothed playback).
+        auto gate = [&](float& cur, bool want, float& d) {
+            const float g0 = ts && ts->set ? cur : (want ? 1.0f : 0.0f);
+            const float g1 = ts ? gateTo(g0, want ? 1.0f : 0.0f, frames) : g0;
+            d = (g1 - g0) / float(frames);
+            cur = g1;
+            return g0;
+        };
 
         if (isReturn(tp)) {  // returns feed only the master
-            const bool on = mix && returnOn(s, t);
+            float dummy = 0, dg = 0;
+            const float g0 = gate(ts ? ts->direct : dummy, mix && returnOn(s, t), dg);
+            const bool on = mix && (g0 > 0.0f || dg > 0.0f);
+            if (ts) ts->set = true;
             if (!on && !isTap) continue;
             const float* inL = e ? e + extOffset : s.receives[std::size_t(t)] ? rb.left(t) : kSilence;
             const float* inR = e ? e + kMaxBlock + extOffset : s.receives[std::size_t(t)] ? rb.right(t) : kSilence;
@@ -342,9 +416,10 @@ void Player::route(const Snapshot& s, int64_t pos, int frames, const float* cons
                 const float l = inL[i] * g.left(i);
                 const float r = inR[i] * g.right(i);
                 if (on) {
-                    outL[i] += l;
-                    outR[i] += r;
-                    peak = std::max(peak, std::max(std::fabs(l), std::fabs(r)));
+                    const float k = g0 + dg * float(i);
+                    outL[i] += l * k;
+                    outR[i] += r * k;
+                    peak = std::max(peak, std::max(std::fabs(l * k), std::fabs(r * k)));
                 }
                 if (isTap) {
                     tapL[i] = tp.mute ? 0.0f : l;
@@ -355,13 +430,29 @@ void Player::route(const Snapshot& s, int64_t pos, int frames, const float* cons
             continue;
         }
 
+        // Send levels this block: flat, or (smoothed) a ramp from what was heard.
+        float lvl[kMaxReturns], dlvl[kMaxReturns] = {};
+        for (int r = 0; r < kMaxReturns; ++r) {
+            lvl[r] = tp.send[r];
+            if (!ts) continue;
+            const float want = lv ? liveOr(s, lv, lv->send[t][r], t, tp.send[r]) : tp.send[r];
+            if (!ts->set) ts->send[r] = want;
+            const float end = approach(ts->send[r], want, alpha);
+            lvl[r] = ts->send[r];
+            dlvl[r] = (end - ts->send[r]) / float(frames);
+            ts->send[r] = end;
+        }
+        float dummyS = 0, dummyD = 0, dsg = 0, ddg = 0;
+        const float sg0 = gate(ts ? ts->sends : dummyS, sendsOn(s, t), dsg);
+        const float dg0 = gate(ts ? ts->direct : dummyD, directOn(s, t), ddg);
+        if (ts) ts->set = true;
         bool sends = false;
-        if (sendsOn(s, t))
+        if (sg0 > 0.0f || dsg > 0.0f)
             for (int r = 0; r < kMaxReturns; ++r) {
                 const int rt = s.retTrack[r];
-                sends = sends || (rt >= 0 && tp.send[r] > 0.0f && rt != tp.out && (mix || rt == target));
+                sends = sends || (rt >= 0 && (lvl[r] > 0.0f || dlvl[r] != 0.0f) && rt != tp.out && (mix || rt == target));
             }
-        const bool direct = directOn(s, t) && (tp.out >= 0 ? wanted(tp.out) : mix);
+        const bool direct = (dg0 > 0.0f || ddg > 0.0f) && (tp.out >= 0 ? wanted(tp.out) : mix);
         if (!direct && !sends && !isTap) continue;
 
         if (e) {
@@ -378,8 +469,10 @@ void Player::route(const Snapshot& s, int64_t pos, int frames, const float* cons
         if (sends)
             for (int r = 0; r < kMaxReturns; ++r) {
                 const int rt = s.retTrack[r];
-                if (rt >= 0 && rt != tp.out && (mix || rt == target))
-                    addSend(tp, r, tl, tr, g, frames, rb.left(rt), rb.right(rt));
+                if (rt < 0 || rt == tp.out || !(mix || rt == target)) continue;
+                // The sends' gate rides on the level ramp.
+                const float a = lvl[r] * sg0, b = (lvl[r] + dlvl[r] * float(frames)) * (sg0 + dsg * float(frames));
+                addSend(tp, r, tl, tr, g, frames, rb.left(rt), rb.right(rt), a, (b - a) / float(frames));
             }
         float* dl = tp.out >= 0 ? rb.left(tp.out) : outL;
         float* dr = tp.out >= 0 ? rb.right(tp.out) : outR;
@@ -388,9 +481,10 @@ void Player::route(const Snapshot& s, int64_t pos, int frames, const float* cons
             const float l = tl[i] * g.left(i);
             const float r = tr[i] * g.right(i);
             if (direct) {
-                dl[i] += l;
-                dr[i] += r;
-                peak = std::max(peak, std::max(std::fabs(l), std::fabs(r)));
+                const float k = dg0 + ddg * float(i);
+                dl[i] += l * k;
+                dr[i] += r * k;
+                peak = std::max(peak, std::max(std::fabs(l * k), std::fabs(r * k)));
             }
             if (isTap) {
                 tapL[i] = tp.mute ? 0.0f : l;
@@ -436,6 +530,87 @@ void Player::renderMix(const Snapshot& s, int64_t pos, float* outL, float* outR,
     route(s, pos, frames, ext, 0, -1, rb, outL, outR, peaks, -1, nullptr, nullptr);
 }
 
+void LiveControls::set(int t, int what, float v, uint64_t snapshotSeq) {
+    if (t < 0 || t > kMaster || (t == kMaster && what != 0) || what < 0 || what >= 2 + kMaxReturns) return;
+    constexpr float kNone = __builtin_nanf("");
+    if (seq[t].load(std::memory_order_relaxed) != snapshotSeq) {
+        gain[t].store(kNone, std::memory_order_relaxed);
+        if (t < kMaster) {
+            pan[t].store(kNone, std::memory_order_relaxed);
+            for (auto& x : send[t]) x.store(kNone, std::memory_order_relaxed);
+        }
+    }
+    (what == 0 ? gain[t] : what == 1 ? pan[t] : send[t][what - 2]).store(v, std::memory_order_relaxed);
+    seq[t].store(snapshotSeq, std::memory_order_release);
+}
+
+// The master volume for a block from pos: m0 rising by dm a frame.
+float Player::masterGain(const Snapshot& s, int64_t pos, int frames, float& dm) {
+    if (const AutoLane* m = laneOf(s, s.masterLane)) {
+        const float m0 = faderGain(m->valueAt(pos)), m1 = faderGain(m->valueAt(pos + frames));
+        dm = (m1 - m0) / float(frames);
+        if (declick && masterSet_ && std::fabs(master_ - m0) > 1e-5f) {  // the lane just came back
+            dm = (m1 - master_) / float(frames);
+            const float from = master_;
+            master_ = m1;
+            return from;
+        }
+        master_ = m1;
+        masterSet_ = true;
+        return m0;
+    }
+    float want = s.master;
+    if (live) want = liveOr(s, live, live->gain[LiveControls::kMaster], LiveControls::kMaster, want);
+    if (!declick) { dm = 0.0f; return want; }
+    if (!masterSet_) { master_ = want; masterSet_ = true; }
+    const float from = master_;
+    master_ = approach(from, want, 1.0f - std::exp(-float(frames) / kSmoothFrames));
+    dm = (master_ - from) / float(frames);
+    return from;
+}
+
+void Player::renderOld(const Snapshot& s, int64_t pos, int frames, float* oldL, float* oldR) {
+    std::fill(oldL, oldL + frames, 0.0f);
+    std::fill(oldR, oldR + frames, 0.0f);
+    float peaks[kMaxTracks] = {};
+    route(s, pos, frames, nullptr, 0, -1, rb_, oldL, oldR, peaks, -1, nullptr, nullptr);
+    if (const AutoLane* m = laneOf(s, s.masterLane)) {
+        const float m0 = faderGain(m->valueAt(pos));
+        for (int i = 0; i < frames; ++i) { oldL[i] *= m0; oldR[i] *= m0; }
+    } else {
+        for (int i = 0; i < frames; ++i) { oldL[i] *= master_; oldR[i] *= master_; }
+    }
+}
+
+void Player::fade(const Snapshot& s, float* outL, float* outR, int frames) {
+    const int n = std::min(frames, fadeLeft_);
+    if (n <= 0) return;
+    float oL[kMaxBlock], oR[kMaxBlock];
+    if (fadeOld_) renderOld(s, oldPos_, n, oL, oR);
+    for (int i = 0; i < n; ++i) {
+        const float x = float(kDeclick - fadeLeft_ + i + 1) / float(kDeclick);  // new audio, up to 1
+        outL[i] = outL[i] * x + (fadeOld_ ? oL[i] * (1.0f - x) : 0.0f);
+        outR[i] = outR[i] * x + (fadeOld_ ? oR[i] * (1.0f - x) : 0.0f);
+    }
+    fadeLeft_ -= n;
+    oldPos_ += n;
+}
+
+void Player::hold(const Snapshot& s, float* outL, float* outR, int frames) {
+    frames = std::clamp(frames, 0, kMaxBlock);
+    std::fill(outL, outL + frames, 0.0f);
+    std::fill(outR, outR + frames, 0.0f);
+    if (!declick) return;
+    if (was_) {
+        fadeLeft_ = kDeclick;
+        fadeOld_ = true;
+        oldPos_ = next_;
+        was_ = false;
+    }
+    if (fadeOld_) fade(s, outL, outR, frames);
+    if (fadeLeft_ <= 0) fadeOld_ = false;
+}
+
 void Player::process(const Snapshot& s, Transport& t, float* outL, float* outR, int frames,
                      float* trackPeaks, float& masterPeak, const float* const* ext, int tap, float* tapOut,
                      const float* masterExt) {
@@ -445,9 +620,30 @@ void Player::process(const Snapshot& s, Transport& t, float* outL, float* outR, 
     std::fill(trackPeaks, trackPeaks + s.tracks.size(), 0.0f);
     if (tapOut) std::fill(tapOut, tapOut + 2 * kMaxBlock, 0.0f);
     masterPeak = 0.0f;
-    if (!t.playing) return;
+    if (!t.playing) {
+        // Stop: fade out where playback was instead of cutting to silence.
+        if (declick) {
+            hold(s, outL, outR, frames);
+            for (int i = 0; i < frames; ++i)
+                masterPeak = std::max(masterPeak, std::max(std::fabs(outL[i]), std::fabs(outR[i])));
+        }
+        return;
+    }
+    if (declick) {
+        if (!was_) {  // play: fade in (fading out a stop's tail if it still runs)
+            for (TrackSmooth& x : smooth_) x.set = false;
+            masterSet_ = false;
+            if (fadeLeft_ <= 0) fadeOld_ = false;
+            fadeLeft_ = kDeclick;
+        } else if (t.position != next_) {  // a locate while playing: crossfade
+            fadeLeft_ = kDeclick;
+            fadeOld_ = true;
+            oldPos_ = next_;
+        }
+    }
 
     const bool looping = t.loop && t.loopEnd > t.loopStart;
+    TrackSmooth* sm = declick ? smooth_ : nullptr;
     int done = 0;
     while (done < frames) {
         // Wrap only when playback reaches the loop end from before it, so
@@ -456,28 +652,34 @@ void Player::process(const Snapshot& s, Transport& t, float* outL, float* outR, 
         int n = frames - done;
         if (inside) n = int(std::min<int64_t>(n, t.loopEnd - t.position));
         route(s, t.position, n, ext, done, -1, rb_, outL + done, outR + done, trackPeaks, tap,
-              tapOut ? tapOut + done : nullptr, tapOut ? tapOut + kMaxBlock + done : nullptr);
+              tapOut ? tapOut + done : nullptr, tapOut ? tapOut + kMaxBlock + done : nullptr, sm, live);
         if (masterExt) {
             std::copy(masterExt + done, masterExt + done + n, outL + done);
             std::copy(masterExt + kMaxBlock + done, masterExt + kMaxBlock + done + n, outR + done);
         }
-        if (const AutoLane* m = laneOf(s, s.masterLane)) {
-            const float m0 = faderGain(m->valueAt(t.position));
-            const float dm = (faderGain(m->valueAt(t.position + n)) - m0) / float(n);
+        float dm = 0.0f;
+        const float m0 = masterGain(s, t.position, n, dm);
+        if (m0 != 1.0f || dm != 0.0f)
             for (int i = 0; i < n; ++i) {
                 outL[done + i] *= m0 + dm * float(i);
                 outR[done + i] *= m0 + dm * float(i);
             }
-        } else if (s.master != 1.0f) {
-            for (int i = done; i < done + n; ++i) {
-                outL[i] *= s.master;
-                outR[i] *= s.master;
-            }
-        }
+        if (declick) fade(s, outL + done, outR + done, n);
         t.position += n;
         done += n;
-        if (inside && t.position == t.loopEnd) t.position = t.loopStart;
+        if (inside && t.position == t.loopEnd) {
+            t.position = t.loopStart;
+            // The loop wrap: what follows the loop's end fades out under its start.
+            if (declick) {
+                fadeLeft_ = kDeclick;
+                fadeOld_ = true;
+                oldPos_ = t.loopEnd;
+            }
+        }
     }
+    if (declick && fadeLeft_ <= 0) fadeOld_ = false;
+    was_ = true;
+    next_ = t.position;
     for (int i = 0; i < frames; ++i)
         masterPeak = std::max(masterPeak, std::max(std::fabs(outL[i]), std::fabs(outR[i])));
 }

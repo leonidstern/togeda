@@ -106,19 +106,31 @@ private:
         bool loop = false;
         int64_t loopStart = 0, loopEnd = 0;
         bool returned = false;  // this epoch has played returned audio
-        bool dry = false;       // the last quantum played dry: a gap already counted
         int play = -1;          // the play its link's counts belong to
+        // Frames of the open send block rendered so far: a block is rendered
+        // a quantum's worth at a time and sent when full, so 64 lanes don't
+        // all render 1,024 frames in the same quantum (Ardour comparison
+        // 2026-10-29: that quantum took 9x the others with a Master plug-in).
+        int part = 0;
+        // For a lane that takes other lanes' processed audio: where the open
+        // block reads each of them, -1 for dry (see gather).
+        int32_t srcAt[kBridgeLinks];
         float buf[2 * Player::kMaxBlock];
+        float lastL = 0.0f, lastR = 0.0f;  // the last sample this lane played processed
+        bool dry = false;       // the last quantum played dry: a gap already counted
     };
     void start(int k, const Transport& t);
     void fill(int k, const Snapshot& s, int track, const BridgeTempo& tempo);  // track -1: the master
     bool ready(int k, int frames) const;
     int64_t returned(int k) const;  // frames back from the bridge in the lane's epoch, -1 if none
-    // For a lane whose track others play or send into: points extTmp_ at
-    // each bridged upstream track's processed audio for the block at stream
-    // position `sendPos`, or leaves it null to render that track dry. False
-    // to wait for audio still out. target -1: the master (every track).
+    // For a lane whose track others play or send into: notes in the lane's
+    // srcAt where each bridged upstream track's processed audio for the
+    // block at stream position `sendPos` is, or -1 to render that track dry.
+    // False to wait for audio still out. target -1: the master (every track).
     bool gather(int k, const Snapshot& s, int target, int32_t sendPos, bool mayWait);
+    // Copies `n` frames from `done` into the open block of each source in
+    // lane k's srcAt into tmp_, and points extTmp_ at them.
+    void bind(int k, const Snapshot& s, int target, int done, int n);
 
     BridgeLink* links_;
     Lane lanes_[kBridgeLinks];
@@ -128,7 +140,6 @@ private:
     int plays_ = 0;         // plays so far: a link's counts start again in each
     int cued_ = 0;
     // Return lanes' scratch: source track audio copied out of the return rings.
-    int32_t srcAt_[kBridgeLinks];   // per source link: its stream position for the block, -1 for dry
     float tmp_[kBridgeLinks][2 * Player::kMaxBlock];
     const float* extTmp_[kMaxTracks] = {};
     float zero_[2 * Player::kMaxBlock] = {};
