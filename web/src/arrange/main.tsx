@@ -325,6 +325,9 @@ let markerDraft: { id: string; tick: number } | null = null;
 let fadeDraft: { clip: string; fades: Fades } | null = null;
 let hoverClip: string | null = null;
 let collab: Collab | null = null;
+// Whose playback this page follows (Follow, below at setFollowing).
+let following: { key: string; user: string } | null = null;
+let followDriving = false, leaderLast: number | null = null, leaderView = "";
 let exporting: ExportContext | null = null;
 let importReport: ImportReport | null = null;
 let importing = false;
@@ -742,7 +745,7 @@ const ctx: Ctx = {
   selectedTracks: () => selectedTracks(),
   inClosedGroup: (t) => inClosedGroup(t) || isHidden(t),
   parsePos: (text) => parsePos(text),
-  canEdit, myColor, others, trackColor, personColor, fmtPos, audioState, fxTrouble, projectName, projectId: () => project, toast,
+  canEdit, myColor, others, following: () => following, trackColor, personColor, fmtPos, audioState, fxTrouble, projectName, projectId: () => project, toast,
   warpPending: (c) => isWarped(c) && engine.warps.pending(c, warpTempoOf(c)),
   warpFailed: (c) => isWarped(c) && engine.warps.failedFor(c, warpTempoOf(c)),
   onsets: (blob) => engine.warps.onsets(media, blob),
@@ -860,6 +863,8 @@ const ctx: Ctx = {
     },
     hideTracks: (ids, hide) => hideTracks(ids, hide),
     showTrack(id) { if (st.hidden.has(id)) hideTracks([id], false); selectTrack(id); reveal(id, null); },
+    follow: (key) => setFollowing(key),
+    goToPlayhead: (key) => { const p = others().find(([k]) => k === key)?.[1]; if (p && typeof p.play === "number") { locate(p.play); showTick(p.play); } },
     findTrack(open) { st.findTrack = open; ui.bump(); },
     arm(id) { if (!rec.on) { setArmed(st.armed === id ? null : id); invalidate(); } },
     audition: toggleAudition,
@@ -1713,7 +1718,7 @@ function wireProject() {
       // A rename or a recolor redraws, but leaves the engine and media alone (model.soundStamp).
       dirtyModel = true;
       invalidate(false);
-    } else if (w.presence) { dirtyPresence = true; invalidate(false); }
+    } else if (w.presence) { dirtyPresence = true; invalidate(false); followStep(); }
     if (w.status && !w.doc) ui.bump(); // save and connection status in the toolbar
   });
   media.onImportFailed((name, error) => toast(`Couldn't add ${name}: ${importReason(error)}`));
@@ -1812,6 +1817,7 @@ function localPlay(pos = engine.playing() ? engine.position() : model.ticksToFra
   return { solo: st.solo, audition: st.audition, launch: { pieces: launcher.pieces(pos), cuts: launcher.cuts() } };
 }
 function stop() {
+  ownTransport();
   cueing = null;
   autoStop();
   launcher.stopped();
@@ -3347,7 +3353,45 @@ function selectionRange(): [number, number] | null {
   return sel.length ? [Math.min(...sel.map((c) => c.s)), Math.max(...sel.map((c) => c.e))] : null;
 }
 
-function transport() { if (rec.on) void stopRecording(); else togglePlay(); }
+// ---------- Follow a collaborator (Pro Tools' Satellite Link, Leo 2026-10-29, 17a: playhead and view) ----------
+// Your playhead follows their play, stops and jumps; while they're stopped you see what they see. You hear
+// the song on your own computer, with your own solo and plug-ins. Your own Space or Stop ends it.
+function setFollowing(key: string | null) {
+  if (!key) {
+    if (following) toast(`Stopped following ${following.user}.`);
+    following = null; ui.bump(); return;
+  }
+  const p = others().find(([k]) => k === key)?.[1];
+  if (!p) return;
+  following = { key, user: p.user }; leaderLast = null; leaderView = "";
+  toast(`Following ${p.user}: their play, stops and jumps move your playhead and view. Space or Stop stops following.`);
+  followStep();
+  ui.bump();
+}
+function followStep() {
+  if (!following) return;
+  const p = others().find(([k]) => k === following!.key)?.[1];
+  if (!p) { toast(`${following.user} left, so you're no longer following.`); following = null; ui.bump(); return; }
+  followDriving = true;
+  try {
+    const here = engine.playing() || !!cueing;
+    if (typeof p.play === "number") {
+      if (!here) { locate(p.play); play(); }
+      // Presence comes about every 200 ms: a gap past that is a jump on their side.
+      else if (Math.abs(model.ticksToFrames(heardTick()) - model.ticksToFrames(p.play)) / RATE > 0.75) locate(p.play);
+      leaderLast = p.play;
+    } else {
+      if (here) togglePlay();
+      if (leaderLast !== null) { locate(leaderLast); leaderLast = null; }
+      const v = p.view;
+      if (v && v[1] > v[0] && `${v[0]}:${v[1]}` !== leaderView) { leaderView = `${v[0]}:${v[1]}`; zoomTo(v[0], v[1]); }
+    }
+  } finally { followDriving = false; }
+}
+/** Your own Play or Stop while following ends following first. */
+function ownTransport() { if (following && !followDriving) setFollowing(null); }
+
+function transport() { ownTransport(); if (rec.on) void stopRecording(); else togglePlay(); }
 /** Option+, and Option+. : the playhead to the section before or after it. */
 function jumpSection(dir: number) {
   const ph = playheadTick(), ms = model.markers();

@@ -31,7 +31,6 @@ import { holdReload } from "../../update";
 type Result = Awaited<ReturnType<typeof render>>;
 type Stage = "setup" | "running" | "clipped" | "done";
 
-let lastNotes = "";
 
 const sub = "sub text-text2 text-xs leading-[1.4]";
 const box = "px-2.5 py-2 rounded-2 text-sm leading-[1.4] mt-2.5";
@@ -89,7 +88,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
       rate: s.rate === 44100 ? 44100 : 48000, m4a: !!s.m4a,
       plugins: bridgeOn && s.plugins !== "off" ? "printed" : "off", tail: s.tail ?? "silent",
       bars: ctx.loop ?? [0, map.tickOfBar(songBars)], name: "",
-      tracks: tracks.filter((t) => !t.mute).map((t) => t.id), notes: lastNotes, gainDb: new Map(),
+      tracks: tracks.filter((t) => !t.mute).map((t) => t.id), notes: "", gainDb: new Map(),
       videoFor: s.videoFor === "share" ? "share" : "editor", lines: s.lines === 720 ? 720 : 1080, burnIn: s.burnIn !== false,
     };
   });
@@ -337,7 +336,7 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     const shownOpts = o;
     if (oneOff) o = { ...o, ...oneOff };
     if (o.kind === "aaf") { await goAaf(o); return; }
-    lastNotes = o.notes;
+    o = { ...o, notes: model.notes() }; // the Notes tab (Leo 2026-10-29) replaces the window's own notes box
     const miss = missingAudio(model, media);
     setMissing(miss);
     setOpts(shownOpts);
@@ -548,9 +547,8 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
             </>}
         </div>
       </div>
-      {stems && <textarea id="export-notes" rows={3} placeholder="Notes for the engineer, written into Session info.txt" disabled={busy} value={opts.notes}
-        onChange={(e) => { const notes = e.target.value; setOpts((o) => ({ ...o, notes })); }}
-        className={cx(fieldClass, "h-auto! resize-none py-1.5 text-sm leading-[1.4] placeholder:text-text3")} />}
+      {stems && <p id="export-notes" className="m-0 text-xs text-text2">
+        {model.notes().trim() ? "Session info.txt includes the project's Notes (the Notes tab in Comments)." : "Notes for the engineer go in the Notes tab in Comments; Session info.txt includes them."}</p>}
     </div>
   );
 

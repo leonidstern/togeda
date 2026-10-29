@@ -126,7 +126,7 @@ export function SidePanel() {
   if (!c || !c.panel) return null;
   return (
     <aside id="panel" className="w-[300px] flex-none flex flex-col bg-side border-l border-line min-h-0 max-[699px]:absolute max-[699px]:inset-0 max-[699px]:w-auto max-[699px]:z-30 max-[699px]:border-l-0">
-      {c.panel === "comments" ? <Comments c={c} /> : <History c={c} />}
+      {c.panel === "comments" ? (c.commentsTab === "notes" ? <Notes c={c} /> : <Comments c={c} />) : <History c={c} />}
     </aside>
   );
 }
@@ -182,6 +182,7 @@ function Comments({ c }: { c: Collab }) {
           </Popover>
         </MenuTrigger>
       </PanelHead>
+      <CommentsTabs c={c} />
       {/* Which threads and from whom; Find sits in the header (Leo 2026-10-28). */}
       <div className="flex gap-1.5 mx-2.5 mb-1.5">
         <Select label="Show" data-cfilter="" className="w-[86px] flex-none" value={c.filter} onChange={(v) => c.setFilter(v as typeof c.filter)}
@@ -414,6 +415,51 @@ function withMentions(body: string, names: string[], find = "") {
   if (!list.length) return hits(body, 0);
   const re = new RegExp(`(@(?:${list.map(escapeRe).join("|")}))`, "giu");
   return body.split(re).map((part, i) => i % 2 ? <span key={i} className="mention text-accent">{part}</span> : hits(part, i));
+}
+
+/** Comments | Notes under the panel's title (Leo 2026-10-29, Logic's Project Notes). */
+function CommentsTabs({ c }: { c: Collab }) {
+  return (
+    <Seg role="group" aria-label="Comments or Notes" className="mx-2.5 mb-1.5">
+      {(["comments", "notes"] as const).map((t) => (
+        <Button key={t} id={`comments-tab-${t}`} aria-pressed={c.commentsTab === t} onPress={() => c.setCommentsTab(t)} className={cx("flex-1", segItemSm, c.commentsTab === t && segOn)}
+          data-info={t === "comments" ? "Comments pinned to a moment or a track" : "One text for the whole project that everyone edits: lyrics, credits, mics, delivery specs, to-dos"}>
+          {t === "comments" ? "Comments" : "Notes"}
+        </Button>
+      ))}
+    </Seg>
+  );
+}
+
+/** One shared text for the project, edited live by everyone who can edit; Stems exports write it into Session info.txt. */
+function Notes({ c }: { c: Collab }) {
+  const { model } = useApp();
+  const [, tick] = useState(0);
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    // A collaborator's typing arrives as a doc change: show it, keeping your cursor where it was in your text.
+    const sub = model.doc.getText("notes").subscribe(() => {
+      const el = ref.current, at = el && document.activeElement === el ? [el.selectionStart, el.selectionEnd] as const : null;
+      tick((n) => n + 1);
+      if (at && el) requestAnimationFrame(() => el.setSelectionRange(Math.min(at[0], el.value.length), Math.min(at[1], el.value.length)));
+    });
+    return () => sub();
+  }, [model]);
+  const edit = c.canEditProject();
+  return (
+    <>
+      <PanelHead c={c} title="Notes" />
+      <CommentsTabs c={c} />
+      <div className="flex-1 min-h-0 flex flex-col gap-1.5 px-2.5 pb-3">
+        <textarea ref={ref} id="project-notes" aria-label="Project notes" value={c.notes()} readOnly={!edit}
+          placeholder={edit ? "Lyrics, credits, the mic list, delivery specs, to-dos…" : "No notes yet."}
+          onChange={(e) => c.setNotes(e.target.value)}
+          onKeyDown={(e) => e.stopPropagation()}
+          className={cx(fieldClass.replace("h-ctl ", ""), "flex-1 min-h-0 w-full resize-none px-2 py-1.5 leading-[1.45] overflow-y-auto")} />
+        <p className={cx(small, "m-0")}>{edit ? "Everyone in the project sees this as you type. Stems exports put it in Session info.txt." : "Only people who can edit the project change these notes."}</p>
+      </div>
+    </>
+  );
 }
 
 function History({ c }: { c: Collab }) {

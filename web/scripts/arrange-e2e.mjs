@@ -340,7 +340,7 @@ async function exportOnce(kind) {
   else { await A.page.click("#toolbar-more"); await A.page.click('[data-menu="more-export"]'); }
   // The dialog opens on the last export's settings: pick the kind every time.
   await A.page.click(`#export-dialog [data-group="kind"] [data-v="${kind}"]`);
-  if (kind === "stems") await A.page.fill("#export-notes", "Vocals are comped from two takes.");
+  if (kind === "stems") await A.page.evaluate(() => __arrange.collab().setNotes("Vocals are comped from two takes.")); // the Notes tab goes into Session info.txt
   if (SHOTS && kind === "stems") await A.page.locator("#export-dialog").screenshot({ path: `${SHOTS}/export-dialog.png` });
   const dl = A.page.waitForEvent("download", { timeout: 60000 });
   await A.page.click('#export-dialog [data-act="go"]');

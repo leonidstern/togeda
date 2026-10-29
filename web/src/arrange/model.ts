@@ -374,6 +374,8 @@ export type Warpable = Pick<Clip, "warp" | "wb"> & { wm?: readonly WarpMarker[] 
  */
 export type Marker = { id: string; tick: number; name: string; time: boolean; color?: number };
 /** A file in Project Audio, shared by everyone in the project; `folder` null is the top level. */
+/** The Notes tab holds up to this many characters. */
+export const NOTES_MAX = 20_000;
 export type ProjectFile = { hash: string; name: string; frames: number; folder: string | null; by: string; at: number; deleted: boolean; stamp?: number };
 export type ProjectFolder = { id: string; name: string; pos: number };
 
@@ -597,14 +599,14 @@ export class Model {
     if (tracks) this.trackEdits++;
   }
   /** Roots the track headers don't read (with Delete Time's counters). */
-  private static readonly CLIP_ROOTS = new Set(["clips", "markers", "files", "folders", "comments"]);
+  private static readonly CLIP_ROOTS = new Set(["clips", "markers", "files", "folders", "comments", "notes"]);
   private trackEdits = 0;
   /** Changes whenever something other than clips, markers or Project Audio changed, or there are uncommitted writes. */
   trackStamp(): string { return `${this.trackEdits}+${this.doc.getPendingTxnLength()}`; }
   // What can't change what the engine plays: comments, Project Audio's list
   // and folders, and names, colors and locks of clips and tracks. Everything
   // else counts, so an unknown change still reaches the engine.
-  private static readonly QUIET_ROOTS = new Set(["comments", "files", "folders"]);
+  private static readonly QUIET_ROOTS = new Set(["comments", "files", "folders", "notes"]);
   private static readonly QUIET_KEYS = new Set(["name", "color", "lock"]);
   private static quiet(e: LoroEvent): boolean {
     const [root, child] = e.path;
@@ -903,6 +905,14 @@ export class Model {
   spanOf(id: string): Span | undefined {
     const span = peer.or(peer.span, this.clip(id)?.get("span"), undefined);
     return span && { ...span, s: span.s + this.shiftOf(id) };
+  }
+
+  /** The Notes tab (Logic's Project Notes, Leo 2026-10-29): one text for the whole project that everyone edits live. */
+  notes(): string { return this.doc.getText("notes").toString(); }
+  /** Writes `next` as the smallest edit from what's there, so two people typing in different places both keep theirs. */
+  setNotes(next: string) {
+    const t = this.doc.getText("notes");
+    if (t.toString() !== next) t.update(next.slice(0, NOTES_MAX));
   }
 
   /** Every file listed in Project Audio, deleted ones too (marked). */

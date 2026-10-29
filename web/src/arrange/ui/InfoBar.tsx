@@ -50,6 +50,7 @@ export function InfoBar() {
       {/* Where the pointer is on the timeline (Pro Tools' Cursor display), written by main.tsx as it moves. */}
       <span id="info-pointer" className="flex-none whitespace-nowrap tabular-nums" data-info="Where the pointer is on the timeline, snapped as a click there would be" />
       <SelectionInfo />
+      <FollowInfo />
       <BridgeState />
       <AudioMenu />
       <AudioLoadInfo />
@@ -168,6 +169,20 @@ function SyncStatus() {
   return (
     <span id="sync" data-state={state} data-info={SYNC_INFO[state] ?? "Sending your changes to the server…"} className="flex items-center gap-1 whitespace-nowrap">
       <Dot c={dot} /><span id="sync-text">{sync.statusText()}</span>
+    </span>
+  );
+}
+
+/** While you follow someone's playback: who, and a way out (Space or Stop also ends it). */
+function FollowInfo() {
+  const { following, act } = useApp();
+  const f = following();
+  if (!f) return null;
+  return (
+    <span id="info-follow" className="flex-none flex items-center gap-1.5 whitespace-nowrap text-text"
+      data-info={`Your playhead and view follow ${f.user}'s play, stops and jumps. Space or Stop also stops following.`}>
+      Following {f.user}
+      <Button data-stop-follow className="h-5 px-1.5 rounded-1 border-0 bg-ctl text-text text-xs cursor-default outline-none hover:brightness-110" onPress={() => act.follow(null)}>Stop Following</Button>
     </span>
   );
 }

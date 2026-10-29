@@ -31,6 +31,7 @@ import * as peer from "./peer";
 import { openProject, type SyncClient } from "../sync/client";
 import { askConfirm, askText } from "../ui/ask";
 import { whenAt } from "./browser";
+import { QUIET } from "./undo";
 import { signal } from "../ui/store";
 import { onBeforeReload } from "../update";
 import type { Row, View } from "./canvas";
@@ -168,6 +169,8 @@ export async function mountCollab(h: CollabHooks) {
     namedOnly: false,
     /** The History panel's tab: this tab's undo steps, or the saved versions. */
     historyTab: "undo" as "undo" | "versions",
+    /** The Comments panel's tabs: the threads, or the project's Notes (Leo 2026-10-29). */
+    commentsTab: "comments" as "comments" | "notes",
     view,
     lastView: () => lastView,
     rows: h.rows,
@@ -290,6 +293,15 @@ export async function mountCollab(h: CollabHooks) {
     },
     closePanel() { c.panel = null; h.changed(); },
     setHistoryTab(t: "undo" | "versions") { c.historyTab = t; h.changed(); },
+    setCommentsTab(t: "comments" | "notes") { c.commentsTab = t; h.changed(); },
+    /** The Notes tab's text; editors write it (15a), everyone reads it. */
+    notes: () => model.notes(),
+    setNotes(text: string) {
+      if (!c.canEditProject()) return;
+      model.doc.commit(); // anything pending is someone's edit: it stays undoable
+      model.setNotes(text);
+      model.doc.commit({ origin: QUIET.notes });
+    },
     /** Undo History (the command): the History panel on its Undo tab, or closed when it shows already. */
     showUndoHistory() {
       if (c.reviewer) return;

@@ -11,6 +11,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "react-aria-components";
 import { useSignal } from "../../ui/store";
 import { Checkbox, cx, nameBreaks, Push, Seg, segItemSm, segOn } from "../../ui/kit";
+import { accountPins, localPins, savePins } from "../pins";
 import { askConfirm, askText } from "../../ui/ask";
 import { Icon, type IconName } from "../../ui/Icon";
 import {
@@ -859,6 +860,9 @@ function useProjects(current: string, openHere: (id: string) => void) {
   // The last list in this tab shows at once, then the fresh one replaces it.
   const [cached] = useState(() => kept<ProjectLists & { allowed: boolean }>(PROJECTS_KEY));
   const [list, setList] = useState<ProjectLists | null>(cached);
+  const [pins, setPins] = useState<string[]>(localPins);
+  useEffect(() => { void accountPins().then((p) => { if (p) { setPins(p); savePins(p); } }); }, []);
+  const pin = (id: string, on: boolean) => { const next = on ? [id, ...pins.filter((x) => x !== id)] : pins.filter((x) => x !== id); setPins(next); savePins(next); };
   const [message, setMessage] = useState("Loading…");
   // Waitlist (services/api/src/waitlist.rs): who may make projects.
   const [allowed, setAllowed] = useState(cached?.allowed ?? true);
@@ -901,6 +905,7 @@ function useProjects(current: string, openHere: (id: string) => void) {
     await api(`/v1/projects/${p.id}/members/${me.id}`, { method: "DELETE", project: p.id });
   });
   const manage = (p: ProjectRow): MenuEntry[] => [
+    pins.includes(p.id) ? { id: "b-unpin-project", label: "Unpin", run: () => pin(p.id, false) } : { id: "b-pin-project", label: "Pin to Top", run: () => pin(p.id, true) },
     ...(p.id === current ? [{ id: "b-project-settings", label: "Project Settings…", run: () => act.projectSettings(true) }] : []),
     ...(p.role === "owner" || p.role === "editor" ? [{ id: "b-rename-project", label: "Rename…", run: () => void rename(p)() }] : []),
     ...(p.id === current ? [] : p.role === "owner"
@@ -927,8 +932,10 @@ function useProjects(current: string, openHere: (id: string) => void) {
     allowed,
     /** Trash opens and closes like a folder, closed to start (Leo 2026-10-28). */
     items: (trashOpen: boolean, toggleTrash: () => void): Item[] => (list ? [
-      ...group("My Projects", byEdit(list.mine), (p) => row(p, false)),
-      ...group("Shared with Me", byEdit(list.shared), (p) => row(p, true)),
+      // Pinned on top, in the order they were pinned (newest first); they leave the groups below.
+      ...group("Pinned", pins.flatMap((id) => [...list.mine, ...list.shared].filter((p) => p.id === id)), (p) => row(p, list.shared.includes(p))),
+      ...group("My Projects", byEdit(list.mine.filter((p) => !pins.includes(p.id))), (p) => row(p, false)),
+      ...group("Shared with Me", byEdit(list.shared.filter((p) => !pins.includes(p.id))), (p) => row(p, true)),
       ...(list.trash.length ? [
         { key: "pt:trash", title: "Trash", icon: "folder" as const, color: "var(--color-text3)", count: String(list.trash.length), open: trashOpen, toggle: toggleTrash },
         ...(trashOpen ? list.trash.map((p) => ({ ...trashed(p), indent: true })) : []),

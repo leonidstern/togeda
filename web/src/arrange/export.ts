@@ -489,7 +489,7 @@ export function sessionInfo(ctx: ExportContext, opts: ExportOptions, files: Rend
   row("Project", ctx.project);
   row("Version", ctx.version ? `${ctx.version.name} (${stamp(ctx.version.at)})` : "current state (not a saved version)");
   row("Exported", `${stamp(Date.now())} by ${ctx.user}`);
-  if (opts.notes.trim()) { h("Notes for the engineer"); L.push(...opts.notes.trim().split(/\r?\n/)); }
+  if (opts.notes.trim()) { h("Notes"); L.push(...opts.notes.trim().split(/\r?\n/)); }
 
   h("Format");
   row("Tempo", `${Number(model.bpm().toFixed(2))} BPM, ${num}/${den}` + (map.steady && map.oneSig ? "" : " at the start; changes below"));

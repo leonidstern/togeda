@@ -30,6 +30,8 @@ export const QUIET = {
   midiMap: "midi-map",
   /** What the app finds or fixes on its own (the picture's cuts), and values Undo keeps for collaborators. */
   found: "found",
+  /** Typing in the Notes tab: the text field has its own undo, and Cmd+Z there shouldn't step the song. */
+  notes: "notes",
 } as const;
 
 export const MAX_STEPS = 200;
