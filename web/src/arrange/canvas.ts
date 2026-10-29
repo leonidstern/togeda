@@ -45,7 +45,7 @@ export type Row = { key: string; kind: "track" | "lane" | "master" | "auto" | "p
  * dimmed. `rec`: a pass is being recorded on it (drawn red).
  */
 export type AutoDraw = { row: number; read: boolean; color: string; pts: { id: string; tick: number; f: number }[]; base: number;
-  sel: Set<string>; range: { s: number; e: number } | null; rec: boolean; hover: string | null };
+  sel: Set<string>; range: { s: number; e: number } | null; rec: boolean; hover: string | null; hoverLine?: boolean };
 /** The drawing area inside an automation row: points sit between these. */
 export const autoBox = (r: { y: number; h: number }) => ({ top: r.y + 6, bottom: r.y + r.h - 6 });
 /**
@@ -869,9 +869,11 @@ export class ArrangeCanvas {
     p.setColor(hex(ck, color, 0.12 * alpha));
     c.drawPath(fill, p);
     p.setStyle(ck.PaintStyle.Stroke);
-    p.setStrokeWidth(1.5);
+    p.setStrokeWidth(a.hoverLine ? 2 : 1.5);
     p.setColor(hex(ck, color, alpha));
     c.drawPath(stroke, p);
+    // Under the pointer the line brightens (Ardour), so a press is seen to grab it.
+    if (a.hoverLine) { p.setStrokeWidth(1); p.setColor(hex(ck, C.white, 0.45 * alpha)); c.drawPath(stroke, p); }
     stroke.delete();
     fill.delete();
     // Points: dots, selected ones white with an accent ring; hidden when they would crowd each other.

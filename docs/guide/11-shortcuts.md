@@ -224,6 +224,7 @@ deselects.
 | Select several tracks | Cmd+click track headers, or Shift+click for every track in between |
 | Add or rename a section | Double-click the section strip |
 | Move or delete a section | Drag it, or Option+click it |
+| Draw automation freehand | Option+drag on a lane |
 | Show a clip in Clip View | Double-click the clip |
 | Rename the project | Double-click its name in the toolbar |
 | Change a knob, fader or box | Drag up or down (Shift or Cmd: fine), or scroll over it |

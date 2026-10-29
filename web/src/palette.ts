@@ -2,7 +2,11 @@
 // so the CanvasKit timeline and the panels share one set of colours.
 
 const css = typeof document === "undefined" ? null : getComputedStyle(document.documentElement);
-const v = (name: string, fallback: string) => css?.getPropertyValue(`--color-${name}`).trim() || fallback;
+// The build's CSS minifier shortens colors (#ffffff to #fff); the canvas reads six digits, so they're spelled out again.
+const v = (name: string, fallback: string) => {
+  const c = css?.getPropertyValue(`--color-${name}`).trim() || fallback;
+  return /^#[0-9a-f]{3}$/i.test(c) ? `#${c.slice(1).replace(/./g, "$&$&")}` : c;
+};
 
 /** Presence colours by the relay's colour index (CD-48). */
 export const PEOPLE = ["#0a84ff", "#ff375f", "#30d158", "#ffd60a", "#bf5af2", "#ff9f0a", "#64d2ff", "#5e5ce6", "#ff453a", "#ac8e68", "#66d4cf", "#ff6482"]

@@ -218,6 +218,60 @@ now = await pts();
 const edges = now.filter((q) => q[0] === 2.5 * bar || q[0] === 3.5 * bar);
 ok("raising a selection keeps the line outside it and lifts it inside", edges.length === 4 && now[0][1] === -30 && now.at(-1)[1] === -30 && edges[1][1] > -30, JSON.stringify(now));
 
+// ---------- The line brightens under the pointer ----------
+await page.keyboard.press(`${process.platform === "darwin" ? "Meta" : "Control"}+z`);
+await page.evaluate(() => { __arrange.st.autoSel = null; __arrange.act.invalidate(); });
+await sleep(200);
+const lit = () => page.evaluate((key) => {
+  const a = __arrange, i = a.rows().findIndex((r) => r.key === key);
+  return !!a.scene().auto.find((x) => x.row === i)?.hoverLine;
+}, `${ids.Bass}/auto:vol`);
+g = await geo();
+p = lane(g, 3 * bar, pos(-30));
+await page.mouse.move(p.x, p.y - 20);
+await sleep(100);
+await page.mouse.move(p.x, p.y);
+await sleep(150);
+const onIt = await lit();
+const near = { x: p.x - 300, y: p.y - 30, width: 600, height: 60 };
+if (SHOTS) await page.screenshot({ path: join(SHOTS, "07-line-lit.png"), clip: near });
+await page.mouse.move(p.x, p.y - 14);
+await sleep(150);
+if (SHOTS) await page.screenshot({ path: join(SHOTS, "07-line-unlit.png"), clip: near });
+ok("the line under the pointer is drawn brighter, and not once the pointer leaves it", onIt && !(await lit()), `${onIt}`);
+
+// ---------- Option-drag draws the line freehand ----------
+await page.evaluate((id) => { const m = __arrange.model; m.editAuto(id, "vol", { remove: m.autoLane(id, "vol").pts.map((q) => q.id) }); }, ids.Bass);
+await sleep(200);
+g = await geo();
+const a0 = lane(g, 5 * bar, 0.4), a1 = lane(g, 7 * bar, 0.4);
+await page.mouse.move(a0.x, a0.y);
+await page.keyboard.down("Alt");
+await sleep(100);
+const cross = await page.evaluate(() => getComputedStyle(document.querySelector("#canvas")).cursor);
+await page.mouse.down();
+const N = 24;
+for (let i = 1; i <= N; i++) {
+  const t = i / N;
+  await page.mouse.move(a0.x + (a1.x - a0.x) * t, a0.y - Math.sin(t * Math.PI * 2) * 10, { steps: 2 });
+  if (i === N / 2) texts = [await page.locator("#info-text").textContent().catch(() => "")];
+}
+await shot("06-freehand");
+await page.mouse.up();
+await page.keyboard.up("Alt");
+await sleep(200);
+now = await pts();
+const inner = now.filter((q) => q[0] > 5 * bar + 1 && q[0] < 7 * bar - 1);
+const vs = inner.map((q) => q[1]);
+ok("Option over a lane shows the pencil's crosshair", cross === "crosshair", cross);
+ok("an Option-drag draws the line: points along the stroke that rise and fall", inner.length >= 4 && Math.max(...vs) - Math.min(...vs) > 3, JSON.stringify(now));
+ok("the drawn line keeps only the points it needs", now.length < 60, `${now.length} points`);
+ok("the line outside the stroke stays at the track's level", now[0][1] === 0 && now.at(-1)[1] === 0, JSON.stringify([now[0], now.at(-1)]));
+ok("the readout says it's drawing", /Drawing Volume/.test(texts.join(" ")), texts.join(" | ").slice(0, 160));
+await page.keyboard.press(`${process.platform === "darwin" ? "Meta" : "Control"}+z`);
+await sleep(200);
+ok("one undo takes the whole stroke back", (await pts()).length === 0, JSON.stringify(await pts()));
+
 console.log(failed ? `${failed} failed` : "all passed");
 await browser.close();
 process.exit(failed ? 1 : 0);

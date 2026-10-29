@@ -73,7 +73,12 @@ under each track and under Main. The pop-up on the left of a lane picks
 **Volume** or **Pan**; right-click a lane to show both.
 
 - **Click the line** to add a point there. **Drag the line** between two
-  points to move that stretch up or down; both points keep their time.
+  points to move that stretch up or down; both points keep their time. The
+  line brightens under the pointer when a click would grab it.
+- **Option-drag** (the pointer becomes a crosshair) to draw the line
+  freehand, as with Pro Tools' Pencil. What you draw replaces the line under
+  it, and the line before and after stays as it was. Togeda keeps only the
+  points the shape needs, and one **Cmd+Z** takes the whole stroke back.
 - **Drag a point** to move it. Hold **Shift** or **Cmd** for fine moves. The
   info bar shows the new value and the change, such as **Volume -3.0 dB
   (+2.5 dB)**. A volume point stops at **0 dB** on the way through; hold

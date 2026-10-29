@@ -29,6 +29,7 @@ const GESTURES: [string, string][] = [
   ["Mute or solo every track", `${alt}click M or S`],
   ["Add or rename a section", "Double-click the section strip"],
   ["Move or delete a section", `Drag it, or ${alt}click it`],
+  ["Draw automation freehand", `${alt}drag on a lane`],
   ["Show a clip in Clip View", "Double-click the clip"],
   ["Rename the project", "Double-click its name in the toolbar"],
   ["Change a knob, fader or box", `Drag up or down (${isMac ? "⇧ or ⌘" : "Shift or Ctrl"}: fine), or scroll over it`],
