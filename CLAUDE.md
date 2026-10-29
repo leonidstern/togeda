@@ -60,6 +60,9 @@ follow, add one line here in the same PR.
   the 36 workflow scenarios (`web/scripts/scenarios/`, perf-test personas)
   run with `web/scripts/local-tests.sh`, optionally nightly. A new e2e test
   goes into that script, not ci.yml.
+- Performance numbers live in local-tests' `perf.json` (nightly and `--perf`,
+  `web/test-results/<date>/`, compared night to night in `perf.txt`); a perf
+  PR quotes its before and after from it (Leo 2026-10-29).
 - **Show, don't describe.** Leo often reads on his phone: give results as
   screenshots or a short page, not long text. Lead with the result.
 - He picks among options quickly ("1-3", "b", "all recs"). Read his short
@@ -125,6 +128,8 @@ follow, add one line here in the same PR.
   (#f18701 #7678ed #f7b801 #3d348b #f35b04 + 7 matching, in theme.css).
   Leo rejected Apple system colors for tracks: don't propose them again.
   All colors are tokens in theme.css (palette.ts reads the same CSS vars).
+  Buttons on track headers and strips are the button grey (`ctl`), never
+  `seg`: a selected header is `seg` and hid the S box (Leo 2026-10-29).
 - Drop marks are 1 px of the accent color. Fade handles are Live-size, lime
   #8cff5a. Selected time is light blue with the grid through it. Hover is a
   very subtle brightness change. Scrollbars 4 px, square.
@@ -152,7 +157,9 @@ follow, add one line here in the same PR.
 - New projects start with one empty "Audio 1" track and **no default
   returns** (up to 4 returns, added by users).
 - **Session View (Tab) is the mixer.** There is no separate Mixer panel and
-  no Alt+M. Clip launches are personal (each person hears their own).
+  no Alt+M. Clip launches are personal (each person hears their own). The
+  arrows scroll the grid to the slot they select, clear of the column heads,
+  Stop row and mixer (Leo 2026-10-29).
 - **Recording is hidden** behind `?record=1` (`web/src/arrange/features.ts`
   RECORDING); the code stays. Don't re-add recording UI unless Leo asks.
 - **No MIDI tracks/instruments** (parked). MIDI *controllers* work through
@@ -205,12 +212,20 @@ follow, add one line here in the same PR.
   time. Clicking a track never moves the playhead (only bar numbers, the play
   strip and the filmstrip do).
 - Version History shows name and time only, no per-edit summaries.
+- A file dropped from My Library (Leo 2026-10-29): its clip goes in at once,
+  in the loading look, and the server's yes comes behind it; if the server
+  refuses, the clip comes back out (Undo skips that) with "Couldn't add …".
 - Undo (Leo 2026-10-29, "do recs" on the undo audit): Cmd+Z undoes only your
   own edits and never puts back a value a collaborator changed since (it says
   "Kept a newer change by Ben"); each step has a name ("Undo Duplicate: 4
   clips removed"); a knob drag or a run of plug-in window moves is one step;
   mixer moves stay undoable (no Pro Tools-style setting). History per tab,
   200 steps. Undo History (Leo 2026-10-29, design A): an Undo tab beside Versions in the History panel (Option+H), no key of its own (Cmd+Option+Z is Pro Tools' Restore Last Selection), newest on top, name and time only, a click goes back or forward to a step. Undo brings back the selection from before the step and Redo the one from when it was undone (Ardour, Leo 2026-10-29 "do recs"); a long Undo History jump runs a few steps per frame, Esc stops it.
+- Project loader (Leo 2026-10-29, pick 19 of the loader page): the Slab as a
+  stereo level meter (two halves, peak marks that hold and fall) and "Opening
+  the project", no progress line or made-up steps (`ui/ProjectLoader.tsx`).
+  The browser's Web Animations play it, no animation library (Leo
+  2026-10-29: motion was dropped as a dependency); still with reduced motion.
 - Update bar: "New version is ready" + Reload, never auto-reload. Bump
   PROTOCOL in both `services/common/src/lib.rs` and `web/src/protocol.ts`
   when old open pages can't work with new services.
@@ -255,10 +270,19 @@ follow, add one line here in the same PR.
 - Waveforms like Logic (outer peak + inner RMS); clips solid in track color
   with a darker waveform. A peak rim under 4 px round the RMS isn't drawn
   (the RMS fills to the peak; Leo 2026-10-29 "drop" the grey outline).
+- Solo server use (Leo 2026-10-29, "ok" on options 1-4): alone in a project
+  a browser sends no presence, sends edits together every 2 s, and a tab
+  hidden 10 minutes with everything saved closes its sockets. Every edit
+  still goes to the server: it's the backup (keeping solo projects only in
+  the browser was not taken).
 - Storage cleanup (Leo 2026-10-28): projects in Trash are deleted for good
   after 30 days; a blob no project references is deleted 30 days later;
   unverified uploads after 7 days (media-jobs cleanup.rs). No "Delete
   forever" button yet.
+- Opus proxies only for shared projects (Leo 2026-10-29, solo server use
+  option 4): uploads always get peaks; the proxy is made once a project with
+  the file has another member or a share link on (reviews don't count),
+  and until then everyone loads the original.
 
 ### Parked or dropped (don't raise again)
 
@@ -323,6 +347,10 @@ closed, reply from a banner; Leo 2026-10-29 "no").
   (layout in `engine/include/daw/snapshot_io.h`), then
   `node web/scripts/snapshot-test.mjs --write` refreshes the shared fixture.
   Engine.fill only reads (it runs in `model.reading()`).
+- Comments are read through `collab.threads()`, which keeps its list until
+  the comments doc, the song or the reviews change (`pinTicks()` for the
+  overview); don't read the comments doc per frame. The overview draws its
+  tracks into a kept image and only the box, loop, pins and playhead on top.
 - Never write a clip's `span` raw: use `model.setSpan` / `stored()` (Delete
   Time counters).
 - Undo steps go through `undo.step(name, fn)` (web/src/arrange/undo.ts), never
@@ -330,6 +358,11 @@ closed, reply from a banner; Leo 2026-10-29 "no").
   write); writes Undo skips use `undo.quiet` or a `found`/`midi-map` origin.
   A mass edit reads `clips()` once (`workingClips`): every unsaved write makes
   `clips()` read the doc again.
+- Big sessions (5,000 clips): ask a lane by time (`model.lane(track, lane)`,
+  `lanes()`) and use `model.clipEnd(c)`, never a walk over `clips()` per
+  clip or per pointer move. A change only to what I see (a range or height
+  drag) goes through `viewChanged`, not `invalidate()` (the edit path:
+  engine, Bridge, every panel).
 - Local stack: docs/dev/setup.md. Rebuild the engine Wasm after engine
   changes on main (stale Wasm gives "_daw_* is not a function"). Let the api
   create schema `daw` itself (it runs the migrations; hand-applied ones land
@@ -337,6 +370,18 @@ closed, reply from a banner; Leo 2026-10-29 "no").
 - Force pushes are often blocked: after a squash merge, restart the branch
   from origin/main and `git merge -s ours` the old branch tip before pushing.
 - Kill local services by PID; `pkill -f relay` can kill your own shell.
+- Relay (Leo 2026-10-29, performance picks 2 and 15): a room forwards an
+  update once it is checked and writes it behind (one batched statement per
+  writer round); the sender's ack waits for the write. Nothing in a room's
+  message path awaits Postgres or the bucket (presence, packing). Packing
+  checks the new snapshot opens before recording it and keeps two
+  generations (the previous snapshot and the rows after it); never trim
+  update_log up to the newest snapshot. Opening goes through
+  `services/common/src/history.rs` (falls back, logs "FELL BACK").
+- Moves in a plug-in's own window go out to the relay together at most
+  every 250 ms (`sync.sendSlowly`, performance pick 1): never one update per
+  Bridge `param` message. Keep committing each move locally: a pending
+  (uncommitted) write makes the model re-read the whole song on every read.
 
 ## Specs
 

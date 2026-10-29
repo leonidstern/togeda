@@ -3,10 +3,13 @@
 //   daw-media derive <input> <peaks-out> <proxy-out>
 //
 // Decodes the input once, writes peaks-v1 and opus-v1, and prints one JSON
-// line: {"format","rate","channels","frames","bits","float","bwf"}. An input
+// line: {"format","rate","channels","frames","bits","float","bwf"}. An output
+// given as "-" is not made: a solo project's upload gets its peaks only, and
+// its proxy later, once the project is shared (media-jobs). An input
 // that is not valid audio prints {"error": "..."} and exits with 2; other
 // failures exit with 1.
 #include <cstdio>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -63,22 +66,30 @@ int main(int argc, char** argv) {
     if (!dec) return invalid(error);
     const AudioInfo info = dec->info();
 
+    const bool wantPeaks = std::string(argv[3]) != "-", wantProxy = std::string(argv[4]) != "-";
     PeakBuilder peaks(info.channels);
-    ProxyEncoder proxy(info.rate, info.channels);
-    if (!proxy.ok()) return invalid("proxy encoder failed");
+    std::unique_ptr<ProxyEncoder> proxy;
+    if (wantProxy) {
+        proxy = std::make_unique<ProxyEncoder>(info.rate, info.channels);
+        if (!proxy->ok()) return invalid("proxy encoder failed");
+    }
     std::vector<float> buf(size_t(16384) * info.channels);
     uint64_t frames = 0;
     for (size_t n; (n = dec->read(buf.data(), 16384)) > 0;) {
-        peaks.add(buf.data(), n);
-        proxy.add(buf.data(), n);
+        if (wantPeaks) peaks.add(buf.data(), n);
+        if (proxy) proxy->add(buf.data(), n);
         frames += n;
     }
     std::fclose(f);
     if (frames == 0) return invalid("no audio");
 
-    auto proxyBytes = proxy.finish();
-    if (proxyBytes.empty()) return invalid("proxy encoder failed");
-    if (!writeFile(argv[3], peaks.finish(info.rate)) || !writeFile(argv[4], proxyBytes)) {
+    std::vector<uint8_t> proxyBytes;
+    if (proxy) {
+        proxyBytes = proxy->finish();
+        if (proxyBytes.empty()) return invalid("proxy encoder failed");
+    }
+    if ((wantPeaks && !writeFile(argv[3], peaks.finish(info.rate))) ||
+        (wantProxy && !writeFile(argv[4], proxyBytes))) {
         std::perror("write");
         return 1;
     }

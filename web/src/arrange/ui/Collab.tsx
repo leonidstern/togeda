@@ -493,8 +493,9 @@ function Versions({ c }: { c: Collab }) {
 
 /** Comment pins on the ruler with a dot on the track (PUX-131). */
 export function Pins() {
-  const { ui, collab } = useApp();
+  const { ui, collab, layout } = useApp();
   useSignal(ui);
+  useSignal(layout); // a track height being dragged moves the dots
   const c = collab();
   useSignal(c?.view ?? ui);
   const v = c?.lastView();

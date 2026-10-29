@@ -134,9 +134,20 @@ ok("one undo takes the copy out", JSON.stringify(await markers()) === JSON.strin
 
 // 4. Make Inactive: no sound, no solo, greyed header with an Inactive chip; shared and one undo step.
 const dr = ids.Drums;
-await page.evaluate((t) => { __arrange.locate(t); __arrange.play(); }, 13 * bar);
-await sleep(1500);
-const peakOf = async (id) => { await page.evaluate((id) => __arrange.engine.peak(id), id); await sleep(1200); return page.evaluate((id) => __arrange.engine.peak(id), id); };
+// The track's loudest over the same stretch of the song before and after, longer than a bar (the demo's
+// drums hit about once a bar). The headers' meters take the engine's peaks every frame, so one read after
+// a wait saw only the last frame's: it failed or passed by where a hit fell. Read every few ms instead.
+const peakOf = (id) => page.evaluate(async ([id, t]) => {
+  const a = __arrange;
+  if (a.engine.playing()) a.stop();
+  a.locate(t);
+  a.play();
+  await new Promise((r) => setTimeout(r, 300));
+  let max = 0;
+  const end = performance.now() + 2600;
+  while (performance.now() < end) { max = Math.max(max, a.engine.peak(id)); await new Promise((r) => setTimeout(r, 4)); }
+  return max;
+}, [id, 13 * bar]);
 const before = await peakOf(dr);
 await page.evaluate((id) => { __arrange.st.selection = []; __arrange.act.selectTrack(id); }, dr);
 await page.click(`[data-track="${dr}"] [data-rename]`, { button: "right" });

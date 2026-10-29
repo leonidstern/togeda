@@ -342,7 +342,7 @@ impl Auth {
             .execute(db)
             .await
             .map_err(|e| e.to_string())?;
-            sqlx::query(
+            let added = sqlx::query(
                 "insert into members (project, \"user\", role)
                  select p.id, $2::uuid, case when p.owner = $2::uuid then 'owner' else 'editor' end::role
                  from projects p where p.id = $1::uuid and p.name = 'Dev project'
@@ -353,6 +353,13 @@ impl Auth {
             .execute(db)
             .await
             .map_err(|e| e.to_string())?;
+            if added.rows_affected() > 0 {
+                sqlx::query("select queue_proxies($1::uuid)")
+                    .bind(project)
+                    .execute(db)
+                    .await
+                    .map_err(|e| e.to_string())?;
+            }
         }
         let role: Option<String> = sqlx::query_scalar(
             "select m.role::text from members m join projects p on p.id = m.project
@@ -373,18 +380,26 @@ async fn accept_invites(db: &PgPool, user: &str, email: &str) -> Result<(), sqlx
     if email.is_empty() {
         return Ok(());
     }
-    sqlx::query(
+    let joined: Vec<String> = sqlx::query_scalar(
         "with taken as (
            delete from invites where lower(email) = lower($2) returning project, role, expires_at
          )
          insert into members (project, \"user\", role)
          select project, $1::uuid, role from taken where expires_at > now()
-         on conflict (project, \"user\") do nothing",
+         on conflict (project, \"user\") do nothing
+         returning project::text",
     )
     .bind(user)
     .bind(email)
-    .execute(db)
+    .fetch_all(db)
     .await?;
+    // Another member opens these projects: their files get their proxies.
+    for project in joined {
+        sqlx::query("select queue_proxies($1::uuid)")
+            .bind(&project)
+            .execute(db)
+            .await?;
+    }
     Ok(())
 }
 

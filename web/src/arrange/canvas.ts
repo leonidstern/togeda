@@ -11,7 +11,7 @@ import CanvasKitInit, { type Canvas, type CanvasKit, type GrDirectContext, type 
 import ckWasm from "canvaskit-wasm/bin/canvaskit.wasm?url";
 import { C } from "../palette";
 import { SIZE } from "../ui/sizes";
-import { fadeGain, PPQ, type FadeShape } from "./model";
+import { fadeGain, PPQ, Sorted, type FadeShape } from "./model";
 import { fromPcm, fromPeaks, fromReads, peakIn, rmsIn, type Levels } from "./peaks";
 import { ticksPerBar as barTicks, type TempoMap } from "./tempomap";
 
@@ -322,9 +322,10 @@ export class ArrangeCanvas {
     const ly = contentY(view, y);
     const row = scene.rows.findIndex((r) => ly >= r.y && ly < r.y + r.h);
     if (row < 0) return { area: "lane", tick, row: null, clip: null, part: null };
-    // Topmost first: later clips draw on top.
-    for (let i = scene.clips.length - 1; i >= 0; i--) {
-      const c = scene.clips[i];
+    // Topmost first: later clips draw on top. Only this row's clips at this tick (rowClips).
+    const at = this.rowClips(scene)[row]?.touching(tick, tick) ?? [];
+    for (let k = at.length - 1; k >= 0; k--) {
+      const c = scene.clips[at[k]];
       if (c.row !== row || tick < c.s || tick > c.e) continue;
       const x0 = (c.s - view.scrollTick) * view.pxPerTick, x1 = (c.e - view.scrollTick) * view.pxPerTick;
       const w = x1 - x0;
@@ -351,6 +352,32 @@ export class ArrangeCanvas {
       return { area: "lane", tick, row, clip: c, part };
     }
     return { area: "lane", tick, row, clip: null, part: null };
+  }
+
+  /**
+   * Each row's clips (their places in scene.clips), sorted by time with the
+   * latest end so far (model.ts Sorted): drawing, building waveforms and hit tests
+   * visit only the clips on screen or under the pointer, not every clip of
+   * the song. Made once per scene; in scene order, so the topmost stays last.
+   */
+  private byRow = new WeakMap<DrawClip[], (Sorted<number> | undefined)[]>();
+  private rowClips(scene: Scene): (Sorted<number> | undefined)[] {
+    let r = this.byRow.get(scene.clips);
+    if (r) return r;
+    const lists: number[][] = [];
+    scene.clips.forEach((c, i) => (lists[c.row] ??= []).push(i));
+    r = Array.from(lists, (l) => l && new Sorted(l, (i) => scene.clips[i].s, (i) => scene.clips[i].e));
+    this.byRow.set(scene.clips, r);
+    return r;
+  }
+  /** The clips (places in scene.clips, in order) on rows that `rowShown` lets through, between ticks t0 and t1. */
+  private clipsIn(scene: Scene, t0: number, t1: number, rowShown: (r: Row) => boolean): number[] {
+    const by = this.rowClips(scene), out: number[] = [];
+    for (let i = 0; i < by.length; i++) {
+      const r = scene.rows[i], l = by[i];
+      if (l && r && rowShown(r)) for (const k of l.touching(t0, t1)) out.push(k);
+    }
+    return out.sort((a, b) => a - b);
   }
 
   // ---------- Drawing ----------
@@ -473,8 +500,10 @@ export class ArrangeCanvas {
 
     if (scene.picture) this.drawPicture(c, scene.picture, scene.rows[scene.picture.row], view);
 
-    // Dragged clips last, so they show over what they would cover (N3).
-    for (const clip of scene.clips.some((c) => c.top) ? [...scene.clips.filter((c) => !c.top), ...scene.clips.filter((c) => c.top)] : scene.clips) {
+    // Dragged clips last, so they show over what they would cover (N3). Only the rows and times on screen.
+    const t0 = view.scrollTick - 1, t1 = view.scrollTick + w / view.pxPerTick + 1; // a tick to spare: the pixel test below decides
+    const inView = this.clipsIn(scene, t0, t1, (r) => !(r.y + r.h < visibleTop || r.y > visibleBottom)).map((i) => scene.clips[i]);
+    for (const clip of inView.some((c) => c.top) ? [...inView.filter((c) => !c.top), ...inView.filter((c) => c.top)] : inView) {
       const r = scene.rows[clip.row];
       if (!r || r.y + r.h < visibleTop || r.y > visibleBottom) continue;
       const x0 = this.x(view, clip.s), x1 = this.x(view, clip.e);
@@ -595,8 +624,9 @@ export class ArrangeCanvas {
     this.budget = BUILD_MS;
     const fx = view.focusX ?? view.width / 2;
     const todo: { clip: DrawClip; x0: number; w: number; h: number; d: number }[] = [];
-    for (const clip of scene.clips) {
-      const r = scene.rows[clip.row];
+    const t0 = view.scrollTick - 1, t1 = view.scrollTick + view.width / view.pxPerTick + 1;
+    for (const i of this.clipsIn(scene, t0, t1, (r) => { const ty = rowTop(view, r); return !(ty + r.h < RULER_H || ty > view.height); })) {
+      const clip = scene.clips[i], r = scene.rows[clip.row];
       if (!clip.wave || !r) continue;
       const ty = rowTop(view, r);
       if (ty + r.h < RULER_H || ty > view.height) continue;

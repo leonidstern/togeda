@@ -15,6 +15,11 @@ const R_INVALID = 1, R_MISSING_DEPS = 2, R_BAD_PEER = 3, R_FORBIDDEN = 4, R_UNAU
 /** Under the relay's 256 KiB message cap (CD-50), with room for the frame. */
 const MAX_UPDATE = 192 * 1024;
 const CLOSE_RELOAD = 4426; // the relay is newer than this page (services/relay/src/main.rs)
+// Alone in a project (Leo 2026-10-29, solo server use 1-3): no presence goes
+// out, own edits go out together at most this often, and a tab hidden for
+// SLEEP_MS with everything saved lets go of its socket until it's shown.
+const SOLO_BATCH_MS = 2000;
+const SLEEP_MS = 10 * 60_000;
 
 export type SyncOptions = {
   project: string;
@@ -22,6 +27,8 @@ export type SyncOptions = {
   devUser: string | null; // dev sign-in (relay without SUPABASE_URL)
   /** The comments doc has its own socket and no presence (CD-7). */
   doc?: "project" | "comments";
+  /** Whether nobody else has the project open, for a client without presence: the project's own client knows. */
+  alone?: () => boolean;
 };
 
 export type NetState = "connecting" | "online" | "offline";
@@ -54,8 +61,17 @@ export interface SyncClient<P extends { colorIdx: number }> {
   onChange(cb: (what: Changes) => void): void;
   /** media-jobs finished with a blob (BLOB frame JSON, for MediaPipeline.onBlobFrame). */
   onBlob(cb: (json: string) => void): void;
+  /**
+   * For the next `ms`, this browser's own edits go out together at most
+   * every `ms` (moves in a plug-in's own window, 12-20 commits a second):
+   * one update, one row on the server and one re-read on each collaborator's
+   * page per `ms`, not per commit. Each edit is on disk at once as always.
+   */
+  sendSlowly(ms: number): void;
   /** Resolves once every edit so far is in IndexedDB (before a reload). */
   flush(): Promise<void>;
+  /** Nobody else has the project open (no one else's presence). */
+  alone(): boolean;
   /** Headers for the REST api: X-Dev-User in dev, else a fresh Supabase bearer token. */
   auth(): Promise<Record<string, string>>;
   connect(): void;
@@ -272,6 +288,9 @@ export async function openProject<P extends { colorIdx: number }>(
   let local = { user, ...initial, colorIdx } as unknown as P;
   let presenceTimer: number | null = null;
   let lastPresence = 0;
+  const alone = opts.alone ?? (() => !Object.entries(presence.getAllStates()).some(([k, v]) => k !== me && v));
+  // Alone, presence stays here: nobody would get it. Joining always says it
+  // once (others answer with theirs), and it all goes out when someone comes.
   function setPresence(p: Partial<P>) {
     local = { ...local, ...p };
     if (presenceTimer !== null) return;
@@ -279,13 +298,13 @@ export async function openProject<P extends { colorIdx: number }>(
     presenceTimer = window.setTimeout(() => {
       presenceTimer = null;
       lastPresence = performance.now();
-      presence.set(me, local);
+      if (!alone()) presence.set(me, local);
     }, wait);
   }
   const withPresence = opts.doc !== "comments";
   let heartbeat = 0;
   if (withPresence) {
-    heartbeat = window.setInterval(() => presence.set(me, local), 10_000);
+    heartbeat = window.setInterval(() => { if (!alone()) presence.set(me, local); }, 10_000);
     presence.subscribeLocalUpdates((bytes) => send(PRESENCE, 0, bytes));
   }
   presence.subscribe(() => changed("presence"));
@@ -303,6 +322,9 @@ export async function openProject<P extends { colorIdx: number }>(
   let stale = false; // the relay turned this page away: no more tries until a reload
   let canEdit = true;
   let role = -1;
+  let asleep = false; // a hidden tab let go of its socket (SLEEP_MS)
+  let sleepTimer: number | null = null;
+  let batchTimer: number | null = null;
 
   function frame(kind: number, s: number, body: Uint8Array): Uint8Array {
     const out = new Uint8Array(new ArrayBuffer(5 + body.length));
@@ -341,6 +363,38 @@ export async function openProject<P extends { colorIdx: number }>(
       sentTo.set(p, Math.max(c, sentTo.get(p) ?? 0));
     }
   }
+  /** Own edits out now, or alone in a shown tab within SOLO_BATCH_MS: one message (and one row on the server) for a run of edits. */
+  function sendOwn(now = !alone() || document.hidden) {
+    if (now) {
+      if (batchTimer !== null) { clearTimeout(batchTimer); batchTimer = null; }
+      pushOwn();
+    } else batchTimer ??= window.setTimeout(() => { batchTimer = null; pushOwn(); }, SOLO_BATCH_MS);
+  }
+  // sendSlowly(): own edits within a slow window go out at most every slowMs.
+  let slowMs = 0, slowUntil = 0, lastOut = 0, slowTimer: number | null = null;
+  function afterCommit() {
+    const t = performance.now();
+    if (t >= slowUntil || document.hidden || alone()) { lastOut = t; sendOwn(); return; }
+    const wait = lastOut + slowMs - t;
+    if (wait <= 0) { lastOut = t; sendOwn(); return; }
+    slowTimer ??= window.setTimeout(() => { slowTimer = null; lastOut = performance.now(); sendOwn(); }, wait);
+  }
+  /** Hidden for SLEEP_MS, saved and alone: the socket closes, so the relay can unload the project; shown again, it reconnects. */
+  function sleepLater() {
+    if (sleepTimer !== null) { clearTimeout(sleepTimer); sleepTimer = null; }
+    if (!document.hidden || stale) return;
+    sleepTimer = window.setTimeout(() => {
+      sleepTimer = null;
+      if (!document.hidden) return;
+      if (!joined || unacked() > 0 || queued.length > 0 || !alone()) { sleepLater(); return; }
+      asleep = true;
+      const sock = ws;
+      ws = null; joined = false; inflight.clear(); sentTo.clear();
+      netState = "connecting"; // nobody sees it: the tab is hidden
+      sock?.close();
+      changed();
+    }, SLEEP_MS);
+  }
   function acked(end: number) {
     if (end <= meta.ackedOwn) return;
     meta.ackedOwn = end;
@@ -351,7 +405,8 @@ export async function openProject<P extends { colorIdx: number }>(
   }
 
   function connect() {
-    if (stale) return;
+    if (stale || (asleep && document.hidden)) return;
+    asleep = false;
     if (retryTimer !== null) { clearTimeout(retryTimer); retryTimer = null; }
     if (ws || !navigator.onLine) { if (!navigator.onLine) netState = "offline"; changed(); return; }
     netState = "connecting";
@@ -395,6 +450,14 @@ export async function openProject<P extends { colorIdx: number }>(
   addEventListener("online", connect, on);
   addEventListener("offline", () => { netState = "offline"; ws?.close(); changed(); }, on);
   addEventListener("focus", () => { if (!ws) connect(); }, on);
+  // Hidden: batched edits go now (the tab may be closing) and the sleep timer starts; shown: awake again.
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) sendOwn(true);
+    else if (asleep) connect();
+    sleepLater();
+  }, on);
+  addEventListener("pagehide", () => sendOwn(true), on);
+  sleepLater(); // a tab opened in the background
 
   async function onFrame(f: Uint8Array) {
     const kind = f[0];
@@ -468,7 +531,10 @@ export async function openProject<P extends { colorIdx: number }>(
         changed();
       }
     } else if (kind === PRESENCE) {
+      const was = alone();
       presence.apply(body);
+      // Someone came: they see me at once, and edits waiting for a batch go out.
+      if (was && !alone()) { presence.set(me, local); sendOwn(true); }
     } else if (kind === BLOB) {
       const json = new TextDecoder().decode(body);
       for (const cb of blobListeners) cb(json);
@@ -478,7 +544,8 @@ export async function openProject<P extends { colorIdx: number }>(
   doc.subscribeLocalUpdates((bytes) => {
     const end = ownCounter();
     pendingEnds.push(end);
-    persist(bytes.slice(), end).then(pushOwn);
+    persist(bytes.slice(), end).then(afterCommit);
+    if (asleep) { asleep = false; connect(); sleepLater(); } // an edit while hidden (a MIDI controller): awake to save it
     changed("doc");
   });
   doc.subscribe(() => changed("doc"));
@@ -509,9 +576,10 @@ export async function openProject<P extends { colorIdx: number }>(
     role: () => role,
     joined: () => joined,
     net: () => netState,
-    unacked, statusText, statusState,
+    unacked, statusText, statusState, alone,
     onChange: (cb) => { listeners.push(cb); },
     onBlob: (cb) => { blobListeners.push(cb); },
+    sendSlowly: (ms) => { slowMs = ms; slowUntil = performance.now() + ms; },
     flush: async () => {
       doc.commit();
       // A commit's update reaches persist() from Loro's callback; wait until the queue is idle.
@@ -533,12 +601,15 @@ export async function openProject<P extends { colorIdx: number }>(
       clearInterval(heartbeat);
       if (retryTimer !== null) clearTimeout(retryTimer);
       if (presenceTimer !== null) clearTimeout(presenceTimer);
+      if (sleepTimer !== null) clearTimeout(sleepTimer);
+      if (slowTimer !== null) clearTimeout(slowTimer);
       listeners.length = 0;
       blobListeners.length = 0;
       doc.commit();
       await new Promise((ok) => setTimeout(ok, 0));
       let w: Promise<void>;
       do { w = writeChain; await w; } while (w !== writeChain || queued.length > 0);
+      sendOwn(true); // a batch still waiting
       saveMeta(true);
       const sock = ws;
       ws = null; joined = false;
@@ -570,10 +641,12 @@ export async function openSnapshot<P extends { colorIdx: number }>(
     joined: () => true,
     net: () => "online",
     unacked: () => 0,
+    alone: () => true,
     statusText: () => status,
     statusState: () => "saved",
     onChange: () => {},
     onBlob: () => {},
+    sendSlowly: () => {},
     flush: async () => {},
     auth: async () => {
       const link = linkToken(project);

@@ -118,8 +118,10 @@ export function SessionView() {
   return shown.current = (
     <section id="session" aria-label="Session View" className="flex-1 min-w-0 flex flex-col bg-lane">
       {/* One scroll box for both directions: the column heads stick to its top, the mixer to its
-          bottom and the Main column to its right edge, so they stay in view however wide the set is. */}
-      <div ref={scroller} className="flex-1 min-h-0 overflow-auto">
+          bottom and the Main column to its right edge, so they stay in view however wide the set is.
+          Its scroll padding is what they cover, so a slot scrolled into view (the arrows) comes out clear of them. */}
+      <div ref={scroller} className="flex-1 min-h-0 overflow-auto"
+        style={{ scrollPaddingTop: HEAD_H, scrollPaddingBottom: (scenes.length ? 29 : 0) + 5 + mixerH, scrollPaddingRight: MAIN + 11 }}>
         <div className="min-h-full min-w-full flex flex-col" style={{ width }}>
           <Row className="sticky top-0 z-20 bg-lane pt-1.5 pb-[3px]">
             {cols.map((c) => <ColumnHead key={c.id} c={c} selected={app.selectedTracks().includes(c.id)} />)}
@@ -560,7 +562,8 @@ export function SoloButton({ c, className }: { c: Col; className?: string }) {
       onPressStart={(e) => { altPress = e.altKey; cmdPress = isMac ? e.metaKey : e.ctrlKey; }}
       onChange={() => { if (cmdPress) act.soloSafe(c.id); else act.solo(c.id, altPress); }}
       data-info={`${st.solo.has(c.id) ? `${c.name} is soloed, for you only. Click to unsolo it.` : `Solo ${c.name}: only you hear it.`} ${ALT}-click: ${st.solo.has(c.id) ? "unsolo every track" : "solo every track"}. ${MOD}-click: ${c.t.safe ? "solo safe is on (other solos never mute it), turn it off" : "solo safe, so other solos never mute it"}.`}
-      className={cx("h-ctl-sm rounded-1 border-0 bg-seg text-text text-xs font-medium data-selected:bg-accent data-selected:text-white",
+      // Off in the button grey: bg-seg is a selected header's own grey, which hid the box (Leo 2026-10-29).
+      className={cx("h-ctl-sm rounded-1 border-0 bg-ctl text-text text-xs font-medium data-selected:bg-accent data-selected:text-white",
         c.t.safe && "shadow-[inset_0_0_0_1px_var(--color-text2)] data-selected:shadow-[inset_0_0_0_1px_var(--color-text)]", className)}>
       <span className="lbl">S</span>
     </ToggleButton>

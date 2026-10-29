@@ -23,7 +23,7 @@ const tempoMapTmp = await strip("tempomap.ts", "./.undo-test-tempomap.mjs");
 process.on("exit", () => rmSync(tempoMapTmp, { force: true }));
 const tmp = await strip("model.ts", "./.undo-test-model.mjs",
   (c) => c.replace(/"loro-crdt\/web"/g, '"loro-crdt"').replace(/"\.\/peer"/g, '"./.undo-test-peer.mjs"').replace(/"\.\/warpmap"/g, '"./.undo-test-warpmap.mjs"').replace(/"\.\/values"/g, '"./.undo-test-values.mjs"').replace(/"\.\/timecode"/g, '"./.undo-test-timecode.mjs"').replace(/"\.\/tempomap"/g, '"./.undo-test-tempomap.mjs"'));
-const { Model } = await import(tmp.href);
+const { Model, Sorted } = await import(tmp.href);
 const voiceTmp = await strip("voice.ts", "./.undo-test-voice.mjs");
 const exportTmp = await strip("comment-export.ts", "./.undo-test-export.mjs",
   (c) => c.replace(/"\.\/model"/g, `"${tmp.href}"`).replace(/"\.\/timecode"/g, '"./.undo-test-timecode.mjs"').replace(/"\.\/voice"/g, '"./.undo-test-voice.mjs"'));
@@ -461,6 +461,57 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const pieces = m.clips().filter((c) => c.name === "Long").map((c) => [c.span.s, c.span.s + m.lengthTicks(c)]).sort((x, y) => x[0] - y[0]);
   ok("the long clip is cut around both", JSON.stringify(pieces) === JSON.stringify([[0, 960], [2880, 3840], [5760, 15360]]), JSON.stringify(pieces));
   ok("the long clip's first piece keeps its id", m.clips().some((c) => c.id === long && c.span.s === 0));
+}
+
+// Clips found by lane and time (model.ts Sorted): the same ones, in the same order, as a walk over all of them.
+{
+  let seed = 11;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const items = Array.from({ length: 300 }, (_, i) => { const s = Math.floor(rnd() * 10000); return { i, s, e: s + 1 + Math.floor(rnd() * 800) }; });
+  const by = new Sorted(items, (x) => x.s, (x) => x.e);
+  let same = true;
+  for (let k = 0; k < 500; k++) {
+    const a = Math.floor(rnd() * 11000), b = a + Math.floor(rnd() * 600), t = Math.floor(rnd() * 11000);
+    const want = items.filter((x) => x.s <= b && x.e >= a), got = by.touching(a, b);
+    if (want.length !== got.length || want.some((x, j) => x !== got[j])) same = false;
+    if (by.nextStart(t) !== Math.min(Infinity, ...items.filter((x) => x.s > t).map((x) => x.s))) same = false;
+    if (by.endBefore(t) !== Math.max(-Infinity, ...items.filter((x) => x.s < t).map((x) => x.e))) same = false;
+  }
+  ok("clips by time: binary search finds what a walk over all finds", same);
+}
+// Moves onto busy lanes: the clears that ask only their lane cut, trim and remove what a walk over every clip did.
+{
+  const { m } = fresh();
+  const trs = [m.addTrack("A"), m.addTrack("B")];
+  let seed = 5;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const ref = []; // the reference: [name, track, start, end] in ticks, in the order they were made
+  for (let i = 0; i < 120; i++) { // 25 frames a tick at 120 BPM and 48 kHz: whole ticks stay whole
+    const t = trs[i % 2], s = Math.floor(rnd() * 40000), len = 200 + Math.floor(rnd() * 3000);
+    m.addClip({ track: t, tick: s, blob: "c".repeat(64), frames: len * 25, name: `C${i}` }, false);
+    ref.push({ name: `C${i}`, t, s, e: s + len });
+  }
+  m.doc.commit();
+  const moves = [];
+  for (let k = 0; k < 12; k++) {
+    const c = m.clips().find((x) => x.name === `C${k * 9}`), t = trs[Math.floor(rnd() * 2)], s = Math.floor(rnd() * 40000);
+    moves.push({ id: c.id, span: { ...c.span, t, s } });
+    const r = ref.find((x) => x.name === c.name);
+    r.e = s + (r.e - r.s); r.s = s; r.t = t; r.placed = true;
+  }
+  m.placeClips(moves);
+  for (const p of ref.filter((x) => x.placed)) for (const c of [...ref]) {
+    if (c.placed || c.gone || c.t !== p.t || c.e <= p.s || c.s >= p.e) continue;
+    if (c.s >= p.s && c.e <= p.e) c.gone = true;
+    else if (c.s < p.s && c.e > p.e) { ref.push({ name: c.name, t: c.t, s: p.e, e: c.e }); c.e = p.s; }
+    else if (c.s < p.s) c.e = p.s;
+    else c.s = p.e;
+  }
+  const key = (list) => list.map((x) => `${x.name}:${x.t}:${x.s}:${x.e}`).sort().join("|");
+  const got = key(m.clips().map((c) => ({ name: c.name, t: c.span.t, s: c.span.s, e: c.span.s + m.lengthTicks(c) })));
+  ok("moves onto busy lanes clear what a walk over every clip cleared", got === key(ref.filter((x) => !x.gone)), `${m.clips().length} clips`);
+  ok("each lane's clips by time match the song's", [...m.lanes().values()].reduce((n, l) => n + l.length, 0) === m.clips().length
+    && m.clips().every((c) => m.lane(c.span.t, c.lane).items.includes(c)) && m.songEndTick() === Math.max(...m.clips().map((c) => c.span.s + m.lengthTicks(c))));
 }
 
 console.log(failed ? `${failed} failed` : "all passed");

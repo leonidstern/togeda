@@ -32,7 +32,7 @@ if (!APP || !RELAY_BIN || !MEDIA_JOBS_BIN || !DATABASE_URL || !MEDIA_TOKEN_SECRE
 }
 // The page's protocol (src/protocol.ts): an older X-Daw gets 426 from the api.
 const PROTOCOL = readFileSync(new URL("../src/protocol.ts", import.meta.url), "utf8").match(/PROTOCOL = (\d+)/)[1];
-const RELAY_PORT = "8104", EDGE = `http://localhost:${MEDIA_PORT}`, API = "http://localhost:8081";
+const RELAY_PORT = "8104", EDGE = `http://localhost:${MEDIA_PORT}`, API = process.env.API_URL ?? "http://localhost:8081";
 const VIDEO = process.env.PICTURE_VIDEO ?? fileURLToPath(new URL("./fixtures/picture-v13.mp4", import.meta.url));
 const dir = mkdtempSync(join(tmpdir(), "review-"));
 let failed = 0;

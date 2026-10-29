@@ -21,6 +21,7 @@ const FIELDS: { key: keyof StripSettings; label: string; unit: string; min: numb
 export function StripPanel() {
   const app = useApp();
   useSignal(app.ui);
+  useSignal(app.selTime); // a time selection being dragged out
   const info = app.strip.info();
   const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
   useEffect(() => {

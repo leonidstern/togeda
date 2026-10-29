@@ -17,6 +17,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { chromium } from "playwright";
 const MEDIA_PORT = process.env.MEDIA_PORT ?? "8787"; // the media edge (local-tests.sh may move it)
+const JOBS_PORT = process.env.MEDIA_JOBS_PORT ?? "8092";
 
 const APP = process.argv[2];
 const { MEDIA_JOBS_BIN, DAW_MEDIA, DATABASE_URL, MEDIA_TOKEN_SECRET } = process.env;
@@ -90,9 +91,9 @@ async function waitFor(url, ms = 60000) {
 const edgeDir = resolve(new URL("../../edge/media", import.meta.url).pathname);
 start("pnpm", ["exec", "wrangler", "dev", "--local", "--port", MEDIA_PORT, "--persist-to", join(dir, "r2"),
   "--var", `APP_ORIGIN:${new URL(APP).origin}`, "--var", `MEDIA_TOKEN_SECRET:${MEDIA_TOKEN_SECRET}`], {}, edgeDir);
-start(MEDIA_JOBS_BIN, [], { PORT: "8092", MEDIA_EDGE_URL: EDGE, DAW_MEDIA: resolve(DAW_MEDIA), RUST_LOG: "info" });
+start(MEDIA_JOBS_BIN, [], { PORT: JOBS_PORT, MEDIA_EDGE_URL: EDGE, DAW_MEDIA: resolve(DAW_MEDIA), RUST_LOG: "info" });
 await waitFor(`${EDGE}/healthz`);
-await waitFor("http://localhost:8092/healthz");
+await waitFor(`http://localhost:${JOBS_PORT}/healthz`);
 const project = randomUUID();
 
 // ---------- Anna imports and uploads ----------
@@ -174,9 +175,32 @@ const got = Buffer.from(await res.arrayBuffer());
 ok("original served by content hash", res.ok && sha(got) === hSmall);
 res = await fetch(`${EDGE}/${hLarge}`, { headers: { "X-Media-Token": tokens.tokens[hLarge], Range: "bytes=0-99" } });
 ok("range read", res.status === 206 && (await res.arrayBuffer()).byteLength === 100);
-res = await fetch(`${EDGE}/${hLarge}/opus-v1`, { headers: { "X-Media-Token": tokens.tokens[hLarge] } });
-const proxy = await res.arrayBuffer();
-ok("Opus proxy near 160 kbps", res.ok && proxy.byteLength > 1.1e6 && proxy.byteLength < 1.4e6, `${proxy.byteLength} bytes for 62 s`);
+// Opus proxies only for shared projects (Leo 2026-10-29): Anna is alone so far.
+const opus = (hash, token) => fetch(`${EDGE}/${hash}/opus-v1`, { headers: { "X-Media-Token": token } });
+res = await opus(hLarge, tokens.tokens[hLarge]);
+ok("solo project: peaks but no Opus proxy", res.status === 404, `${res.status}`);
+// Ben opens it (a dev user becomes an editor of the dev project): sharing queues the proxies.
+await api("/v1/blobs/status", { project, hashes: [hLarge] }, "ben");
+let proxy = new ArrayBuffer(0);
+for (let i = 0; i < 120 && !proxy.byteLength; i++) {
+  res = await opus(hLarge, tokens.tokens[hLarge]);
+  if (res.ok) proxy = await res.arrayBuffer();
+  else await sleep(500);
+}
+ok("once shared, the Opus proxy is built, near 160 kbps", proxy.byteLength > 1.1e6 && proxy.byteLength < 1.4e6, `${proxy.byteLength} bytes for 62 s`);
+// A file uploaded into the shared project gets its proxy with its peaks.
+const later = wav24(3, 330), hLater = sha(later);
+const laterUp = (await (await api("/v1/blobs/check", { project, files: [{ hash: hLater, size: later.length }] })).json()).files[hLater];
+await fetch(`${EDGE}/upload/${laterUp.upload}`, { method: "PUT", headers: { "X-Upload-Token": laterUp.token }, body: later });
+await api(`/v1/blobs/${hLater}/complete`, { upload: laterUp.upload });
+let laterState;
+for (let i = 0; i < 120 && laterState !== "ready"; i++) {
+  laterState = (await (await api("/v1/blobs/status", { project, hashes: [hLater] })).json()).blobs[hLater]?.state;
+  if (laterState !== "ready") await sleep(500);
+}
+const laterToken = (await (await api("/v1/blobs/tokens", { project, hashes: [hLater] })).json()).tokens[hLater];
+res = await opus(hLater, laterToken);
+ok("shared project: a new upload has its proxy when it's ready", laterState === "ready" && res.ok, `${laterState} ${res.status}`);
 res = await fetch(`${EDGE}/${hLarge}`, { headers: { "X-Media-Token": tokens.tokens[hSmall] } });
 ok("a token for one hash does not open another", res.status === 403);
 
@@ -228,6 +252,19 @@ const pcm = await ben.evaluate(async (h) => {
 }, hLarge);
 const want = Math.sin((2 * Math.PI * 220 * (48000 + 100)) / 48000) * 0.5;
 ok("collaborator plays the original", pcm?.quality === "original" && pcm.ch === 2 && pcm.n === 4800 && Math.abs(pcm.v - want) < 1e-4, JSON.stringify(pcm));
+// The proxy as stored on its own (the original not here): its meta has the
+// source's rate and length, so a player reads all of it (M2: rate 0 and no
+// length read 0 frames, and collaborators heard silence until the original).
+const stored = await ben.evaluate(async ([url, token]) => {
+  const m = window.media, h = "f".repeat(64);
+  const bytes = new Uint8Array(await (await fetch(url, { headers: { "X-Media-Token": token } })).arrayBuffer());
+  const okStore = await m.call({ op: "storeProxy", hash: h, bytes, rate: 48000, meta: {} });
+  const meta = await m.meta(h);
+  const r = await m.pcm(h, 48000, 4800);
+  return { okStore, rate: meta?.rate, frames: meta?.frames, ch: meta?.channels, quality: r?.quality, n: r?.channels[0].length, v: r?.channels[0][100] };
+}, [`${EDGE}/${hLarge}/opus-v1`, tokens.tokens[hLarge]]);
+ok("a stored proxy knows its source's rate and length, and plays", stored.okStore && stored.rate === 48000 && stored.frames === 62 * 48000 && stored.ch === 2
+  && stored.quality === "proxy" && stored.n === 4800 && Math.abs(stored.v - want) < 0.05, JSON.stringify(stored));
 
 await browser.close();
 for (const p of procs) p.kill();

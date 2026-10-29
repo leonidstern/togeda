@@ -500,6 +500,11 @@ pub async fn add_member(
         .bind(new_role)
         .execute(db)
         .await?;
+        // Another member opens the project: its files get their proxies.
+        sqlx::query("select queue_proxies($1::uuid)")
+            .bind(&project)
+            .execute(db)
+            .await?;
         notify_roles(db, &project).await?;
         "added"
     } else {
@@ -658,6 +663,11 @@ pub(crate) async fn set_link(
             .execute(&mut *tx)
             .await?;
     }
+    // A link that's on lets others open the project: its files get their proxies.
+    sqlx::query("select queue_proxies($1::uuid)")
+        .bind(project)
+        .execute(&mut *tx)
+        .await?;
     let mode: String =
         sqlx::query_scalar("select mode::text from share_links where project = $1::uuid")
             .bind(project)
@@ -899,7 +909,8 @@ pub(crate) async fn new_version(
 /// State-only snapshot of the project doc as it was at the version (CD-71):
 /// the packed history (CD-58) plus the update rows after it, checked out at
 /// the version's version vector, or (for a version not yet placed) the rows
-/// up to its own.
+/// up to its own. A newest snapshot that won't open falls back to the one
+/// before it and its rows, as the relay does (common history.rs).
 pub async fn version_snapshot(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -910,9 +921,10 @@ pub async fn version_snapshot(
         return Err(bad("bad version"));
     }
     let db = state.db()?;
-    // Packing (relay room.rs pack_to) holds this lock exclusively while it
-    // moves rows into a new snapshot and deletes the old one, so the version,
-    // the snapshot and the rows after it are read as one consistent set.
+    // Packing (relay room.rs) holds this lock exclusively while it places
+    // versions, records a snapshot and trims rows, so the version, the
+    // snapshots and the rows after them are read as one consistent set. (A
+    // pack waiting on it no longer holds up the room: it runs off the room.)
     let mut tx = db.begin().await?;
     sqlx::query("select pg_advisory_xact_lock_shared(4243, hashtext($1))")
         .bind(&project)
@@ -925,46 +937,16 @@ pub async fn version_snapshot(
             .fetch_optional(&mut *tx)
             .await?;
     let (seq, vv) = row.ok_or(ApiError(StatusCode::NOT_FOUND, "no such version"))?;
-    let snap: Option<(i64, String)> = sqlx::query_as(
-        "select seq, object_key from snapshots where project = $1::uuid and doc = 'project' order by seq desc limit 1",
-    )
-    .bind(&project)
-    .fetch_optional(&mut *tx)
-    .await?;
-    let packed = match &snap {
-        Some((_, key)) => Some(
-            state
-                .store()?
-                .get(key)
-                .await
-                .map_err(|e| {
-                    tracing::error!("snapshot: {e}");
-                    ApiError(StatusCode::BAD_GATEWAY, "storage")
-                })?
-                .ok_or(ApiError(StatusCode::INTERNAL_SERVER_ERROR, "snapshot"))?,
-        ),
-        None => None,
-    };
-    let after = snap.as_ref().map_or(0, |(s, _)| *s);
     let upto = if vv.is_some() { i64::MAX } else { seq };
-    let rows: Vec<Vec<u8>> = sqlx::query_scalar(
-        "select bytes from update_log where project = $1::uuid and doc = 'project' and seq > $2 and seq <= $3
-         order by seq",
-    )
-    .bind(&project)
-    .bind(after)
-    .bind(upto)
-    .fetch_all(&mut *tx)
-    .await?;
+    let opened = common::history::open(db, state.store().ok(), &project, "project", upto)
+        .await
+        .map_err(|e| {
+            tracing::error!("snapshot: {e}");
+            ApiError(StatusCode::INTERNAL_SERVER_ERROR, "snapshot")
+        })?;
     tx.commit().await?;
+    let doc = opened.doc;
     let bytes = tokio::task::spawn_blocking(move || -> std::result::Result<Vec<u8>, String> {
-        let doc = loro::LoroDoc::new();
-        if let Some(p) = packed {
-            doc.import(&p).map_err(|e| e.to_string())?;
-        }
-        if !rows.is_empty() {
-            doc.import_batch(&rows).map_err(|e| e.to_string())?;
-        }
         let at = match vv {
             Some(v) => {
                 let v = loro::VersionVector::decode(&v).map_err(|e| e.to_string())?;
