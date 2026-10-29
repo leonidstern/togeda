@@ -61,6 +61,8 @@ figure a { display: block; max-width: 100%; cursor: zoom-in; }
 figure img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); }
 figcaption { color: var(--text2); font-size: 13px; }
 figure video { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); background: #000; cursor: pointer; }
+/* No browser video controls anywhere, not even iPhone Safari's big play button when it won't autoplay. */
+figure video::-webkit-media-controls, figure video::-webkit-media-controls-start-playback-button, figure video::-webkit-media-controls-overlay-play-button { display: none !important; -webkit-appearance: none; }
 /* Pause/Play: a word in the caption line, like the page's links. */
 .pause { font: inherit; color: var(--text); background: none; border: 0; padding: 0; margin-right: 8px; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; cursor: pointer; }
 .table { overflow-x: auto; margin: 0 0 18px; }
