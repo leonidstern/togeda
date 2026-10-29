@@ -548,6 +548,7 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
   const ok = ready && status?.status === "ok";
   const warn = ready && (bridge.noLink(t.id) || (!!status && status.status !== "ok" && status.status !== "loading"));
   const badge = !ready ? "Plays without it: Togeda Bridge isn't running"
+    : bridge.safe ? "Plays without it: plug-ins are off for this song (safe mode, in the Audio menu)"
     : bridge.noLink(t.id) ? `Plays without it: Togeda runs plug-ins on ${LINKS} tracks at most`
     : !status ? "" : status.status === "ok" ? status.warning ?? ""
     : status.status === "failed" ? `Didn't load: ${status.error ?? ""}` : `${STATUS[status.status] ?? status.status}${status.status === "loading" ? "" : " · plays without it"}`;
@@ -703,7 +704,8 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
         <span className="flex-1" />
         {/* Its CPU while playing (Leo 2026-10-27: which plug-in costs what), as a share of one core. */}
         {/* the parameter count gives way to it, so neither is cut off on a narrow card */}
-        {ok && cpu !== undefined && !s.bypass ? <span className="text-xs text-text3 tabular-nums whitespace-nowrap" data-fx-cpu={s.key}>CPU {(cpu * 100).toFixed(cpu < 0.1 ? 1 : 0)}%</span>
+        {ok && !s.bypass && bridge.asleep.has(pk) ? <span className="text-xs text-text3 whitespace-nowrap" data-fx-cpu={s.key}>Asleep: silent</span>
+        : ok && cpu !== undefined && !s.bypass ? <span className="text-xs text-text3 tabular-nums whitespace-nowrap" data-fx-cpu={s.key}>CPU {(cpu * 100).toFixed(cpu < 0.1 ? 1 : 0)}%</span>
         : <span className="text-xs text-text3 min-w-0 [overflow-wrap:anywhere]">{params ? (count ? `${count} param${count === 1 ? "" : "s"}` : "") : saved.length ? `Saved by ${s.by}` : s.state || s.stateHash ? "Saved settings" : ""}</span>}
       </div>
       </>}

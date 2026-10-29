@@ -306,6 +306,29 @@ try {
     await stream(b, chain.stream, 7, 0, dc, dc.l.length - 2000);
     const quiet = await b.next((x) => x.t === "levels" && x.slots.some((sl) => sl.w.some((w) => w[0] === 7)), false, 600).catch(() => null);
     ok(!quiet, "no levels once the page turns the meters off");
+
+    // Silent plug-ins sleep (Pro Tools' Dynamic Plug-in Processing): after a
+    // second of silence in and out they skip processing and say so in the
+    // stats; the first sound wakes them with the alignment intact.
+    const nS = 1024 * 72;  // 1.5 s
+    const silence = { l: new Float32Array(nS), r: new Float32Array(nS) };
+    // Stats that arrive after the older ones are drained reflect every block already back.
+    const isT1 = (x) => x.t === "stats" && x.tracks.some((t) => t.track === "t1" && t.slots?.length);
+    const t1Stats = async (pred) => {
+      while (await b.next(isT1, false, 5).then(() => true, () => false));
+      const m = await b.next(isT1, false, 3000).catch(() => null);
+      return !!m && pred(m.tracks.find((t) => t.track === "t1").slots);
+    };
+    await stream(b, chain.stream, 10, 0, silence, nS - 2000);
+    ok(await t1Stats((sl) => sl.every((s) => s.asleep)), "silent plug-ins sleep after a second of silence");
+    const wake = signal(10, 1024 * 8);
+    got = await stream(b, chain.stream, 10, nS, wake, wake.l.length);
+    checkAligned(got, nS, wake, 0.5, wake.l.length - 2000, "sound wakes them, still aligned");
+    ok(await t1Stats((sl) => sl.every((s) => !s.asleep)), "awake again in the stats");
+    b.send({ t: "sleep", on: false });
+    await stream(b, chain.stream, 11, 0, silence, nS - 2000);
+    ok(await t1Stats((sl) => sl.every((s) => !s.asleep)), "with sleep off they keep processing silence");
+    b.send({ t: "sleep", on: true });
   }
 
   if (formats.includes("au")) {

@@ -41,6 +41,7 @@ import { fadesOf } from "./ui/ClipEditor";
 import { INSERT_LINE } from "./ui/Inserts";
 import { units } from "./ui/TrackView";
 import { BridgeClient } from "./bridge/client";
+import { DropoutLog, LinkDropWatch } from "./dropouts";
 import { commitProblem, commitTrack } from "./commit";
 import { clipPeaks, consolidate, reverseClips } from "./clipTools";
 import { accountPresets, localPresets, savePresets, type FadesApi, type FadeSettings } from "./fadePresets";
@@ -147,6 +148,9 @@ if (REVIEW) {
 const engine = new Engine();
 // Plug-in tracks through Togeda Bridge (bridge/ in the repo).
 const bridge = new BridgeClient();
+/** Dropouts heard while playing, with where and why (./dropouts.ts): the Audio menu and the ruler show them. */
+const drops = new DropoutLog();
+const linkDrops = new LinkDropWatch();
 
 // ---------- Local state (PUX 1.1: never shared) ----------
 
@@ -351,6 +355,7 @@ const fxPanel = createPluginPanel({
   get undo() { return undo; },
 });
 engine.warps.onChange = () => ui.bump();
+drops.onChange(() => { ui.bump(); invalidate(false); });
 // MIDI controllers through Togeda Bridge (./midi/): ctx is read when a controller moves, after it's made.
 const midi = new MidiControl({
   get model() { return model; }, st, bridge, get session() { return sessionData; }, canEdit,
@@ -681,6 +686,7 @@ const ctx: Ctx = {
   toasts: { listen(f) { toastListeners.add(f); return () => toastListeners.delete(f); } },
   exporting: () => exporting,
   audio: () => ({ ...engine.audioStatus(), started: engine.started, recording: rec.on }),
+  drops,
   loudness: (reset) => engine.loudness(reset),
   autoNode,
   importReport: () => importReport,
@@ -1178,7 +1184,7 @@ function buildScene(): Scene {
   return {
     rows, clips: out, ticksPerBeat: (PPQ * 4) / model.sig()[1], ticksPerBar: model.ticksPerBar(), bpm: model.bpm(), map: model.tempoMap(),
     markers: model.markers().map((m) => ({ ...m, tick: markerDraft?.id === m.id ? markerDraft.tick : m.tick,
-      color: m.color !== undefined ? TRACK[((m.color % 12) + 12) % 12] : undefined })), loop: st.loop, playhead: playheadTick(), others: playheads, cursors, ghosts,
+      color: m.color !== undefined ? TRACK[((m.color % 12) + 12) % 12] : undefined })), loop: st.loop, playhead: playheadTick(), drops: drops.list, others: playheads, cursors, ghosts,
     accent: C.accent, dropRow: st.dropRow, trackDrop: st.trackDrop, selectedRows: (() => { const sel = selectedTracks(); return rows.filter((r) => r.kind !== "lane" && r.kind !== "auto" && sel.includes(r.trackId)).map((r) => r.key); })(), guide: dragGuide(out), snapLine: drag ? null : snapHover,
     recording: rec.on && rowOf.has(rec.track) ? { row: rowOf.get(rec.track)!, s: rec.tick0 } : null,
     auto: autoEdit.draw(rows), tempo: tempoEdit.draw(rows),
@@ -1703,10 +1709,14 @@ function toast(text: string) { toastListeners.forEach((f) => f(text)); }
 catalog.notify = toast;
 // A latency change replaces the AudioContext: the microphone opens again on the next take.
 // The engine heap (2 GB, ENG-69) holds every decoded source whole until streaming from disk lands.
+engine.onMemoryFull(() => drops.add({ tick: playheadTick(), cause: "memory" }));
 engine.onMemoryFull(() => toast("Out of audio memory: some clips won't play. Togeda holds about 2 GB of audio at a time for now; remove long files you don't need."));
 engine.onChange(() => { if (recorder && !rec.on) { recorder.closeInput(); recorder = null; } ui.bump(); });
 setInterval(() => {
   if (engine.checkDropouts(rec.on)) toast("Audio dropped out at low latency, so it switched to Safe. Change it in the Audio menu.");
+  const heard = engine.takeDropouts();
+  if (heard) drops.add({ tick: heardTick(), cause: "output", n: heard });
+  for (const l of linkDrops.take(bridge.linkStats)) drops.add({ tick: heardTick(), cause: "plugins", track: l.track, n: l.n, plugin: bridge.heaviest(l.track) });
   if (engine.prune(media, neededAudio)) invalidate();
 }, 1000);
 // Once per opened input: slow outputs (ENG-120) and separate input and output clocks.
@@ -5881,7 +5891,7 @@ addEventListener("beforeunload", (e) => { if (sync.unacked() > 0) e.preventDefau
 
 // Test and debugging hook.
 (window as unknown as { __arrange: unknown }).__arrange = {
-  get model() { return model; }, get media() { return media; }, get pipe() { return pipe; }, engine, st, get sync() { return sync; }, rec, bridge, midi, fxPanel,
+  get model() { return model; }, get media() { return media; }, get pipe() { return pipe; }, engine, st, get sync() { return sync; }, rec, bridge, midi, fxPanel, drops,
   get session() { return ctx.session; }, canvas: () => canvas, act: ctx.act, get autoEdit() { return autoEdit; }, commit,
   get pic() { return pic; }, get picEdit() { return picEdit; }, get tempoEdit() { return tempoEdit; }, quantize: quantizeApi, project: () => project,
   reviewLag: () => reviewLag,

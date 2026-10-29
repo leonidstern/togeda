@@ -21,6 +21,7 @@ import type { ImportReport } from "../dawproject/apply";
 import type { Command } from "../keys";
 import type { KeySet } from "../keySet";
 import type { Engine } from "../engine";
+import type { DropoutLog } from "../dropouts";
 import type { LatencyMode } from "../latency";
 import type { LibraryFile, Preview } from "../browser";
 import type { Session } from "../session";
@@ -165,6 +166,8 @@ export type Ctx = {
   toasts: { listen(f: (text: string) => void): () => void };
   exporting: () => ExportContext | null;
   audio: () => ReturnType<Engine["audioStatus"]> & { started: boolean; recording: boolean };
+  /** Dropouts heard while playing, with where and why (../dropouts.ts). */
+  drops: DropoutLog;
   /** A lane's node: the track id, or Main's for "master". */
   autoNode: (track: string) => string | null;
   /** Main's loudness while playing; reset starts integrated and true peak again. */

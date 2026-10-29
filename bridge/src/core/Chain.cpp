@@ -12,6 +12,7 @@ namespace bridge {
 
 namespace {
 constexpr double kBypassFadeSeconds = 0.01;  // on/off crossfade, short enough to feel instant
+constexpr float kSilence = 1e-6f;            // -120 dBFS: below this a block counts as silent
 
 float peak(const float* a, const float* b, int n) {
     float p = 0;
@@ -20,6 +21,8 @@ float peak(const float* a, const float* b, int n) {
 }
 
 }  // namespace
+
+std::atomic<bool> Chain::sleepSilent{true};
 
 Slot::~Slot() {
     if (plugin) plugin->closeEditor();
@@ -102,7 +105,7 @@ Chain::Stats Chain::takeStats() {
     st.late = late_.exchange(0);
     for (auto& s : slots()) {
         const double b = s->busyMs.exchange(0);
-        st.slots.emplace_back(s->key, audio > 0 ? b / audio : 0);
+        st.slots.push_back({s->key, audio > 0 ? b / audio : 0, s->asleep.load(std::memory_order_relaxed)});
     }
     return st;
 }
@@ -188,11 +191,13 @@ void Chain::process(std::vector<uint8_t>& block) {
                 for (auto& d : s->delay) std::fill(d.begin(), d.end(), 0.0f);
                 s->delayPos = 0;
                 s->mix = -1;
+                s->quiet = 0;
                 if (Spectrum* an = s->analyser.load(std::memory_order_acquire)) an->reset();
             }
         }
         float* ch[2] = {left, right};
         const float step = float(1.0 / (rate_ * kBypassFadeSeconds));
+        const bool sleepy = sleepSilent.load(std::memory_order_relaxed);
         int upTo = 0;  // latency of the slots so far, this one included
         for (auto& s : slots_) {
             upTo += s->latency;
@@ -221,9 +226,19 @@ void Chain::process(std::vector<uint8_t>& block) {
             if (s->mix == 0 && target == 0) {  // off
                 for (int c = 0; c < 2; ++c) std::memcpy(ch[c], s->dry[c].data(), size_t(h.frames) * sizeof(float));
             } else {
-                const double p0 = threadCpuMs();
-                s->plugin->process(left, right, h.frames, time);
-                s->busyMs = s->busyMs + (threadCpuMs() - p0);
+                // Only a fully-on slot sleeps; a fade on or off always runs.
+                const bool silentIn = sleepy && s->mix == 1 && target == 1 && peak(left, right, h.frames) < kSilence;
+                if (silentIn && s->quiet >= int(rate_) + s->latency) {
+                    for (int c = 0; c < 2; ++c) std::memset(ch[c], 0, size_t(h.frames) * sizeof(float));
+                    s->asleep.store(true, std::memory_order_relaxed);
+                } else {
+                    s->asleep.store(false, std::memory_order_relaxed);
+                    const double p0 = threadCpuMs();
+                    s->plugin->process(left, right, h.frames, time);
+                    s->busyMs = s->busyMs + (threadCpuMs() - p0);
+                    // A tail (reverb, delay) keeps it awake until it has died away.
+                    s->quiet = silentIn && peak(left, right, h.frames) < kSilence ? s->quiet + h.frames : 0;
+                }
                 if (float raw; s->metered.load(std::memory_order_relaxed) && s->plugin->meter(raw)) gr = raw;
                 if (s->mix != 1 || target != 1) {  // fading on or off
                     float m = s->mix;

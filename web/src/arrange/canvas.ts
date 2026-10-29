@@ -102,6 +102,8 @@ export type Scene = {
   loop: { on: boolean; s: number; e: number };
   playhead: number;
   others: { tick: number; color: string; initial: string }[];
+  /** Dropouts heard while playing (./dropouts.ts): marked in the play strip, as Ardour marks xruns. */
+  drops?: { tick: number }[];
   cursors: { tick: number; y: number; color: string; name: string }[];
   ghosts: { row: number; s: number; e: number; color: string }[];
   accent: string;
@@ -1413,6 +1415,18 @@ export class ArrangeCanvas {
         if (x < -8 || x > w + 8) continue;
         c.drawRect(ck.XYWHRect(x, MARKERS_H, 1, BARS_END - MARKERS_H), p);
         const tri = this.poly([x + (dir > 0 ? 0 : 1), MARKERS_H, x + dir * 7 + (dir > 0 ? 1 : 0), MARKERS_H, x + (dir > 0 ? 0 : 1), MARKERS_H + 7]);
+        c.drawPath(tri, p);
+        tri.delete();
+      }
+    }
+    // Dropouts: a yellow line down the play strip with a small peak at its foot, so you can play the spot again.
+    if (scene.drops?.length) {
+      p.setColor(hex(ck, C.yellow));
+      for (const d of scene.drops) {
+        const x = Math.round(this.x(view, d.tick));
+        if (x < -4 || x > w + 4) continue;
+        c.drawRect(ck.XYWHRect(x, BARS_END, 1, RULER_H - 1 - BARS_END), p);
+        const tri = this.poly([x - 3, RULER_H - 1, x + 4, RULER_H - 1, x + 0.5, RULER_H - 6]);
         c.drawPath(tri, p);
         tri.delete();
       }
