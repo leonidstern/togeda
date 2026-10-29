@@ -68,6 +68,7 @@ async fn setup() -> Option<(Jobs, Deleted)> {
         http: reqwest::Client::new(),
         edge,
         key: "test".into(),
+        secret: "test".into(),
         tool: String::new(),
         tmp: std::env::temp_dir(),
     };

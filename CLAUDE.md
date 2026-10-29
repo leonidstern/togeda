@@ -268,6 +268,10 @@ follow, add one line here in the same PR.
   after 30 days; a blob no project references is deleted 30 days later;
   unverified uploads after 7 days (media-jobs cleanup.rs). No "Delete
   forever" button yet.
+- Opus proxies only for shared projects (Leo 2026-10-29, solo server use
+  option 4): uploads always get peaks; the proxy is made once a project with
+  the file has another member or a share link on (reviews don't count),
+  and until then everyone loads the original.
 
 ### Parked or dropped (don't raise again)
 
