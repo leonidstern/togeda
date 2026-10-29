@@ -32,7 +32,7 @@ import { MediaPipeline } from "../media";
 import { ScratchRecorder } from "../media/recorder";
 import { RECORDING, STREAMING } from "./features";
 import { HIGH_LATENCY_MS } from "./latency";
-import { autoValueAt, DEFAULT_FADE_FRAMES, gainLineDb, holdsClips, isWarped, tidyGainPts, MAX_RETURNS, Model, PPQ, SEND_OFF_DB, bendOf, sendKey, type AutoTarget, type Clip, type Fades, type Marker, type Span, type Track, type Warp, type WarpMode } from "./model";
+import { autoValueAt, DEFAULT_FADE_FRAMES, Points, gainLineDb, holdsClips, isWarped, tidyGainPts, MAX_RETURNS, Model, PPQ, SEND_OFF_DB, bendOf, sendKey, type AutoTarget, type Clip, type Fades, type Marker, type Span, type Track, type Warp, type WarpMode } from "./model";
 import { AutoRecorder, targetName } from "./automation";
 import { createAutoEdit } from "./autoEdit";
 import { bpmFromAcidFile, fmtBpm, guessTempo, LOOP_SECONDS, settleBeats, type TempoGuess } from "./tempo";
@@ -331,6 +331,8 @@ let importing = false;
 const ui = panelSignal();
 /** The tempo and signature where the playhead is changed (the toolbar shows them; the tempo map moves them along the song). */
 const here = signal();
+const selTime = signal();
+const layout = signal();
 let hereKey = "";
 const toastListeners = new Set<(text: string) => void>();
 
@@ -736,7 +738,7 @@ function openQuantize() {
 }
 
 const ctx: Ctx = {
-  ui, here, model, sync, undo, media, bridge, fxPanel, st, rec, midi, // model, sync, undo and media change with the project (switchProject)
+  ui, here, selTime, layout, model, sync, undo, media, bridge, fxPanel, st, rec, midi, // model, sync, undo and media change with the project (switchProject)
   undoTo,
   collab: () => collab,
   rows: () => rows,
@@ -1041,16 +1043,46 @@ function magnetFor(ticks: number[], skip?: Set<string>): { delta: number; label:
     if (t < v0 || t > v1) return;
     for (const a of ticks) if (Math.abs(t - a) < bd) { bd = Math.abs(t - a); best = { delta: t - a, label }; }
   };
-  for (const c of model.clips()) {
-    if (c.lane || skip?.has(c.id)) continue;
-    const s = c.span.s;
-    consider(s, `start of “${c.name}”`);
-    consider(s + model.lengthTicks(c), `end of “${c.name}”`);
-  }
+  // Clip edges: the nearest found by binary search among them, sorted once per drag (clipEdges);
+  // first in clip order, then start before end, wins a tie, as walking them all did.
+  const { clips, pts } = clipEdges(skip);
+  let bk = Infinity, hit = -1, hd = 0;
+  ticks.forEach((a, ai) => {
+    for (const id of pts.between(a - bd, a + bd)) {
+      const c = clips[id >> 1], t = id & 1 ? model.clipEnd(c) : c.span.s;
+      if (t < v0 || t > v1) continue;
+      const d = Math.abs(t - a), key = id * ticks.length + ai;
+      if (d < bd || (hit >= 0 && d === bd && key < bk)) { bd = d; bk = key; hit = id; hd = t - a; }
+    }
+  });
+  if (hit >= 0) { const c = clips[hit >> 1]; best = { delta: hd, label: `${hit & 1 ? "end" : "start"} of “${c.name}”` }; }
   for (const m of model.markers()) if (!skip?.has(m.id)) consider(m.tick, `section “${m.name}”`);
   if (st.loop.e > st.loop.s && !skip?.has("loop")) { consider(st.loop.s, "loop start"); consider(st.loop.e, "loop end"); }
   consider(playheadTick(), "playhead");
   return best;
+}
+/**
+ * The clips' starts and ends as snap targets (not take lanes, not `skip`),
+ * sorted once while the song and `skip` stay the same, so a drag's pointer
+ * moves search them instead of walking every clip (and working out every
+ * clip's end) each time. Point 2i is clip i's start, 2i+1 its end.
+ */
+let edgesMemo: { at: string; skip: Set<string> | undefined; clips: Clip[]; pts: Points } | null = null;
+function clipEdges(skip?: Set<string>): { clips: Clip[]; pts: Points } {
+  const at = model.stamp();
+  if (edgesMemo && edgesMemo.at === at && edgesMemo.skip === skip) return edgesMemo;
+  const clips = model.clips().filter((c) => !c.lane && !skip?.has(c.id));
+  const ticks: number[] = [];
+  model.reading(() => { for (const c of clips) ticks.push(c.span.s, model.clipEnd(c)); });
+  edgesMemo = { at, skip, clips, pts: new Points(ticks) };
+  return edgesMemo;
+}
+/** What a drag leaves out of the snap targets, made once per drag (clipEdges keeps its sorted targets for it). */
+const dragSkips = new WeakMap<object, Set<string>>();
+function skipFor(d: object, make: () => Iterable<string>): Set<string> {
+  let s = dragSkips.get(d);
+  if (!s) dragSkips.set(d, (s = new Set(make())));
+  return s;
 }
 /** snap() with the snap targets first; Shift (free) skips both. */
 function snapTo(t: number, free: boolean, skip?: Set<string>): number {
@@ -1151,7 +1183,17 @@ function scenePeople(clips = model.clips(), rowOf = new Map(rows.map((r, i) => [
 /** Others' selections (rings on clips): when only this stays the same, presence needs no new scene. */
 const peopleSelKey = () => others().map(([k, p]) => `${k}:${p.colorIdx}:${p.sel?.join(",")}`).join("|");
 let peopleSel = "";
-function buildScene(): Scene {
+/**
+ * Each clip's drawing as last built, with what it was built from: the clip
+ * and track as read (a new object when they change), its row, its audio and
+ * waveform as loaded, the tempo map, Waveform Zoom, whether I can edit and
+ * whether a launch overrides the track. All the same: the drawing is kept.
+ */
+type DrawMemo = { c: Clip; t: Track; row: number; a: unknown; pcm: unknown; wv: unknown; map: unknown; zoom: number; edit: boolean; over: boolean; ld: string; dc: DrawClip };
+let drawMemo = new Map<string, DrawMemo>();
+/** The scene, read with the song held as it is (the tempo map read once, not once per clip). */
+function buildScene(): Scene { return model.reading(sceneNow); }
+function sceneNow(): Scene {
   const tracks = model.tracks();
   const clips = model.clips();
   const mine = new Set(st.selection);
@@ -1239,12 +1281,13 @@ function buildScene(): Scene {
   const xfades = model.crossfades(clips, audioAfter);
   const xin = new Set(xfades.map((x) => x.b.id)), xout = new Set(xfades.map((x) => x.a.id));
   const looping = drag?.kind === "repeat" ? drag : null;
+  const map = model.tempoMap(), editing = canEdit(), memoNext: typeof drawMemo = new Map();
   for (const c0 of clips) {
     const t = trackById.get(c0.span.t);
     if (!t) continue; // CD-37: unknown or deleted track
     if (looping && c0.lg === looping.root) continue; // drawn below as they'll be
     const span = preview?.get(c0.id) ?? c0.span;
-    const c = { ...c0, span };
+    const c = span === c0.span ? c0 : { ...c0, span }; // the same object while it isn't dragged: its end and warp map stay worked out
     const row = c.lane ? rowOf.get(`${t.id}/${c.lane}`) : rowOf.get(span.t);
     if (row === undefined) {
       const g = c.lane ? undefined : foldedInto.get(span.t);
@@ -1253,18 +1296,37 @@ function buildScene(): Scene {
         color: clipLook(c, t), muted: t.mute || !!t.off || !!c.mute, pending: missing(c.blob), wave: wave(c, span.s), ring: null, tag: null, dim: true, editable: false });
       continue; // folded lane
     }
-    const s = span.s, e = span.s + model.lengthTicks(c);
-    const fades = fadeDraft?.clip === c.id ? fadeDraft.fades : c.blob ? fadesOf(c, media.get(c.blob)?.frames) : null;
-    out.push({
+    // A clip whose drawing can't have changed keeps it: only who selected it and its fade handles are
+    // set again (a range or height drag rebuilt every clip of the song on each pointer move).
+    const a = c.blob ? media.get(c.blob) : undefined, wv = c.blob ? media.wave(c.blob) : undefined;
+    const ld = loadingOf(c.blob), over = launcher.overridden(t.id), ldKey = ld ? `${ld.done}|${ld.text}` : "";
+    const old = drawMemo.get(c.id);
+    const keepIt = c === c0 && !c.lane && fadeDraft?.clip !== c.id && !a?.disk;
+    const handles = editing && (hoverClip === c.id || mine.has(c.id) || fadeDraft?.clip === c.id);
+    if (keepIt && old && old.c === c && old.t === t && old.row === row && old.a === a && old.pcm === a?.channels && old.wv === wv
+      && old.map === map && old.zoom === waveZoom && old.edit === editing && old.over === over && old.ld === ldKey) {
+      const dc = old.dc;
+      dc.ring = ring(c.id); dc.sel = mine.has(c.id); dc.tag = tag(c.id);
+      if (dc.fade) { dc.fade.handles = handles; dc.fade.xin = xin.has(c.id); dc.fade.xout = xout.has(c.id); }
+      memoNext.set(c.id, old);
+      out.push(dc);
+      continue;
+    }
+    const s = span.s, e = model.clipEnd(c);
+    const fades = fadeDraft?.clip === c.id ? fadeDraft.fades : c.blob ? fadesOf(c, a?.frames) : null;
+    const dc: DrawClip = {
       // A processed clip says which version plays, in full (ui/ProcessView.tsx).
       key: c.id, clipId: c.id, row, s, e, name: `${c.lock ? "Locked · " : ""}${c.mute ? "Muted · " : ""}${c.pv?.on ? `${c.name} (${versionLabel(c.pv)})` : c.name}`,
-      color: clipLook(c, trackById.get(span.t) ?? t), muted: t.mute || !!t.off || launcher.overridden(t.id) || !!c.mute,
-      pending: missing(c.blob), loading: loadingOf(c.blob), wave: wave(c, s), ring: ring(c.id), sel: mine.has(c.id), tag: tag(c.id),
-      dim: !!c.lane, highlights: c.lane ? (usedBy.get(c.id) ?? []).filter((h) => h.e - h.s > sliver) : undefined, editable: true, top: !!preview?.has(c.id), loop: !c.lane && canEdit() && !!c.blob,
+      color: clipLook(c, trackById.get(span.t) ?? t), muted: t.mute || !!t.off || over || !!c.mute,
+      pending: missing(c.blob), loading: ld, wave: wave(c, s), ring: ring(c.id), sel: mine.has(c.id), tag: tag(c.id),
+      dim: !!c.lane, highlights: c.lane ? (usedBy.get(c.id) ?? []).filter((h) => h.e - h.s > sliver) : undefined, editable: true, top: !!preview?.has(c.id), loop: !c.lane && editing && !!c.blob,
       fade: fades && !c.lane ? { fin: model.srcToTicks(c, fades[0]), fout: model.srcToTicks(c, fades[1], span.o + span.n - fades[1]), inShape: fades[2], outShape: fades[3],
-        handles: canEdit() && (hoverClip === c.id || mine.has(c.id) || fadeDraft?.clip === c.id), xin: xin.has(c.id), xout: xout.has(c.id) } : undefined,
-    });
+        handles, xin: xin.has(c.id), xout: xout.has(c.id) } : undefined,
+    };
+    if (keepIt) memoNext.set(c.id, { c, t, row, a, pcm: a?.channels, wv, map, zoom: waveZoom, edit: editing, over, ld: ldKey, dc });
+    out.push(dc);
   }
+  drawMemo = memoNext;
 
   const root = looping && clips.find((c) => c.id === looping.root);
   if (looping && root) {
@@ -1295,6 +1357,16 @@ function buildScene(): Scene {
   };
 }
 
+/**
+ * The hovered clip shows its fade handles (as in Live): only the clips that
+ * were or are hovered change, in the scene as it is (not a new scene of
+ * every clip for each clip the pointer crosses).
+ */
+function showHandles(ids: (string | null)[]) {
+  const mine = new Set(st.selection);
+  for (const c of scene.clips) if (c.fade && c.editable && !c.dim && ids.includes(c.clipId))
+    c.fade.handles = canEdit() && (hoverClip === c.clipId || mine.has(c.key) || fadeDraft?.clip === c.clipId);
+}
 /** Where the dragged edge is, for the line and tag on the timeline (C3). */
 function dragGuide(clips: Scene["clips"]): Scene["guide"] {
   const d = drag;
@@ -1393,6 +1465,17 @@ let dirtyLocal = true, soundSeen = "";
 // dirtyScene: the scene needs building again, once, in the next frame (download progress, drag steps).
 let dirtyScene = false;
 function sceneLater() { dirtyScene = true; invalidate(false); }
+// Changes only to what I see (a time selection or a track height being dragged): the timeline's
+// scene and the panels that show them, after the rows are built; never the edit path (engine,
+// Togeda Bridge, downloads, every panel), which made each pointer move cost 77 ms in a 5,000-clip
+// song. `panels`: the selected clips or tracks changed too, which other panels show.
+let dirtyView = false, dirtyLayout = false, dirtyPanels = false;
+function viewChanged(what: { rows?: boolean; panels?: boolean } = {}) {
+  dirtyView = true;
+  if (what.rows) dirtyLayout = true;
+  if (what.panels) dirtyPanels = true;
+  sceneLater();
+}
 function invalidate(model = true) {
   if (model) { dirtyModel = true; dirtyEngine = true; dirtyLocal = true; }
   if (frameQueued) return;
@@ -1461,21 +1544,22 @@ function frame() {
     lastPresenceKey = presenceKey();
     if (dirtyLocal) ui.bump();
     else ui.shared(); // the track headers skip a clip edit (Headers.tsx)
-    dirtyLocal = false;
-  } else if (dirtyPresence) {
+    dirtyLocal = dirtyPanels = false;
+  } else if (dirtyPresence || dirtyScene) {
     // Cursors, playheads, others' selections and drags: the scene only, no media, engine or bridge work;
     // only the people in it when their selections stayed (a cursor moves up to 30 times a second each).
+    const people = dirtyPresence, rebuild = dirtyScene || peopleSelKey() !== peopleSel;
     dirtyPresence = dirtyScene = false;
-    if (peopleSelKey() === peopleSel) {
+    if (!rebuild) {
       Object.assign(scene, scenePeople());
       if (fileGhost) scene.ghosts.push({ ...fileGhost, color: C.accent });
     } else scene = buildScene();
-    const k = presenceKey();
+    const k = people ? presenceKey() : lastPresenceKey;
     if (k !== lastPresenceKey) { lastPresenceKey = k; ui.shared(); }
-  } else if (dirtyScene) {
-    dirtyScene = false;
-    scene = buildScene();
   }
+  if (dirtyLayout) { dirtyLayout = false; layout.bump(); }
+  if (dirtyView) { dirtyView = false; selTime.bump(); }
+  if (dirtyPanels) { dirtyPanels = false; ui.bump(); }
   if (dirtyEngine && engine.ready) {
     dirtyEngine = false;
     engine.sync(model, media, localPlay(), st.liveVol, st.livePan, linkFor);
@@ -1932,7 +2016,8 @@ function setTrackHeight(id: string | string[] | null, h: number, commit: boolean
     // Back at the default (a double-click on the edge) or the inserts' own height: sized by its inserts again.
     if (v === (t === "master" ? MASTER_H : t === "picture" ? PICTURE_H : TRACK_H) || v === autoHeight(t)) st.heights.delete(t); else st.heights.set(t, v);
   }
-  invalidate();
+  // While dragging, the timeline, the headers and the pins; when it's set, everything.
+  if (commit) invalidate(); else viewChanged({ rows: true });
   if (commit) saveHeights();
 }
 /** Arrangement or Session View (Cmd+=, PUX-220): this browser's, kept per project. */
@@ -2437,7 +2522,7 @@ canvasEl.addEventListener("mousedown", (ev) => { if (ev.button === 1) ev.prevent
 
 /** Selects the take under `tick` on a lane, whole (Pro Tools: a double-click selects the clip). */
 function selectTakeAt(trackId: string, lane: string, tick: number) {
-  const c = model.clips().find((x) => x.span.t === trackId && x.lane === lane && tick >= x.span.s && tick < x.span.s + model.lengthTicks(x));
+  const c = model.lane(trackId, lane).touching(tick, tick).find((x) => x.lane === lane && tick >= x.span.s && tick < model.clipEnd(x));
   if (!c) return;
   select([]);
   st.laneSel = { track: trackId, lane, s: c.span.s, e: c.span.s + model.lengthTicks(c) };
@@ -2556,7 +2641,7 @@ function onMove(ev: PointerEvent) {
   const h = canvas.hit(scene, view(), x, y);
   hoverHeight = !drag && !space && !collab?.commentMode && !!heightEdge(y);
   const hc = h.area === "lane" && h.clip && !h.clip.dim ? h.clip.clipId : null;
-  if (hc !== hoverClip && !drag) { hoverClip = hc; scene = buildScene(); invalidate(false); }
+  if (hc !== hoverClip && !drag) { const was = hoverClip; hoverClip = hc; showHandles([was, hc]); invalidate(false); }
   if (drag?.kind === "fade") { if (drag.bend) dragBend(drag, y, ev.shiftKey); else dragFade(drag, h.tick, ev.shiftKey); return; }
   if (h.area === "lane" && h.row !== null) sync.setPresence({ cursor: [Math.round(h.tick), rows[h.row].key] });
   hoverEdge = (h.area === "lane" && !!h.clip?.editable && (h.part === "left" || h.part === "right" || h.part === "fade-in" || h.part === "fade-out")) || (h.area === "play" && !!loopEdge(x))
@@ -2584,7 +2669,8 @@ function onMove(ev: PointerEvent) {
   if (drag.kind === "marker") {
     if ((!drag.moved && Math.abs(x - drag.x0) < 3) || !canEdit()) return;
     drag.moved = true;
-    drag.at = snapTo(drag.tick0 + (x - drag.x0) / st.pxPerTick, ev.shiftKey, new Set([drag.id]));
+    const id = drag.id;
+    drag.at = snapTo(drag.tick0 + (x - drag.x0) / st.pxPerTick, ev.shiftKey, skipFor(drag, () => [id]));
     markerDraft = { id: drag.id, tick: drag.at };
     sceneLater();
     return;
@@ -2615,11 +2701,12 @@ function onMove(ev: PointerEvent) {
   if (!d.moved && Math.abs(x - d.x0) <= pull && Math.abs(y - d.y0) <= pull) return;
   if (!d.moved && d.locked) lockedToast(d.locked); // the selected clips that are locked stay behind
   d.moved = true;
-  const skip = new Set([...d.orig.keys(), ...(d.roll ? [d.roll] : [])]);
+  const skip = skipFor(d, () => [...d.orig.keys(), ...(d.roll ? [d.roll] : [])]);
   const tracksRows = trackRows();
-  const rowShift = h.area === "lane" && h.row !== null && tracksRows.includes(h.row) && rows[d.row0].kind === "track"
-    ? tracksRows.indexOf(h.row) - tracksRows.indexOf(d.row0) : 0;
-  const all = model.clips();
+  // Where each row is among the tracks' rows, once per move (not a search per dragged clip).
+  const trackIdx = new Map(tracksRows.map((r, i) => [r, i])), rowIdx = new Map(rows.map((r, i) => [r.key, i]));
+  const rowShift = h.area === "lane" && h.row !== null && trackIdx.has(h.row) && rows[d.row0].kind === "track"
+    ? trackIdx.get(h.row)! - (trackIdx.get(d.row0) ?? -1) : 0;
   const lead = d.orig.get(d.primary)!;
   // Relative grid (Pro Tools): a clip off the grid moves by whole grid steps and stays as far off it;
   // one on the grid snaps to it. Dragged straight to another track, it keeps its time.
@@ -2631,17 +2718,17 @@ function onMove(ev: PointerEvent) {
   let delta = straight ? 0
     : onGrid || free || !g || model.video() ? snap(lead.s + dt, free) - lead.s : Math.round(dt / g) * g;
   // Snap targets (Ardour): the clip's start or end within 8 px of another clip's edge, a section, the loop or the playhead.
-  const leadClip = all.find((x) => x.id === d.primary);
+  const leadClip = model.clipById(d.primary);
   const m = d.mode === "move" && !straight && !free && leadClip ? magnetFor([lead.s + dt, lead.s + dt + model.lengthTicks(leadClip)], skip) : null;
   if (m) { delta = Math.round(dt + m.delta); magnetHit = m.label; }
   for (const [id, o] of d.orig) {
-    const c = all.find((x) => x.id === id);
+    const c = model.clipById(id);
     if (!c || id === d.roll) continue;
     if (d.mode === "move") {
       const leadS = lead.s + delta;
       let t = o.t;
       if (!c.lane && rowShift) {
-        const i = tracksRows.indexOf(rows.findIndex((r) => r.key === o.t));
+        const i = trackIdx.get(rowIdx.get(o.t) ?? -1) ?? -1;
         const target = rows[tracksRows[Math.max(0, Math.min(tracksRows.length - 1, i + rowShift))]];
         if (target) t = target.trackId;
       }
@@ -2660,8 +2747,8 @@ function onMove(ev: PointerEvent) {
       d.preview.set(id, { ...o, n });
     }
   }
-  const pn = d.roll ? all.find((x) => x.id === d.roll) : undefined, po = d.roll ? d.orig.get(d.roll) : undefined, p = d.preview.get(d.primary)!;
-  const pc = all.find((x) => x.id === d.primary);
+  const pn = d.roll ? model.clipById(d.roll) : undefined, po = d.roll ? d.orig.get(d.roll) : undefined, p = d.preview.get(d.primary)!;
+  const pc = model.clipById(d.primary);
   if (pn && po && pc) {
     if (d.mode === "left") { // the clip before ends where this one now starts
       const a = pn.blob ? media.get(pn.blob) : undefined;
@@ -2684,7 +2771,7 @@ function dragFade(d: Extract<NonNullable<typeof drag>, { kind: "fade" }>, tick: 
   const c = model.clipById(d.clip);
   if (!c) return;
   const len = c.span.n, s = c.span.s;
-  const at = snapTo(tick, free, new Set([c.id]));
+  const at = snapTo(tick, free, skipFor(d, () => [c.id]));
   const f: Fades = [...d.fades];
   if (d.which === "in") f[0] = Math.max(0, Math.min(len - f[1], model.ticksToSrc(c, at - s)));
   else f[1] = Math.max(0, Math.min(len - f[0], len - model.ticksToSrc(c, at - s)));
@@ -2726,9 +2813,11 @@ function tracksBetween(r0: number, r1: number): string[] {
   }
   return out;
 }
-/** My clips (not take lanes) that a range touches. */
+/** My clips (not take lanes) that a range touches, in the order they were made (each track's lane asked by time). */
 const rangeClips = (r: NonNullable<LocalState["range"]>) =>
-  model.clips().filter((c) => !c.lane && r.tracks.includes(c.span.t) && c.span.s < r.e && c.span.s + model.lengthTicks(c) > r.s);
+  inMade([...new Set(r.tracks)].flatMap((t) => model.lane(t, null).touching(r.s, r.e).filter((c) => c.span.s < r.e && model.clipEnd(c) > r.s)));
+/** Clips in the order clips() has them (CD-28: made first, then id), as a walk over every clip gave them. */
+const inMade = (list: Clip[]) => list.sort((a, b) => a.ct - b.ct || (a.id < b.id ? -1 : 1));
 
 /** The rows the range covers, first and last (its tracks' rows). */
 function rangeRows(): [number, number] {
@@ -2775,16 +2864,22 @@ function rangeDrag(d: Extract<NonNullable<typeof drag>, { kind: "range" }>, x: n
     : d.keep ? tracksBetween(Math.min(d.keep[0], ri), Math.max(d.keep[1], ri)) : tracksBetween(d.row0 < 0 ? ri : d.row0, ri);
   const s = Math.max(0, snapTo(Math.min(d.tick0, tick), d.free)), e = snapTo(Math.max(d.tick0, tick), d.free);
   st.range = e > s && tracks.length ? { s, e, tracks } : null;
+  // What the other panels show (the selected clips and tracks) changes only now and then while
+  // the range follows the pointer: the timeline and the info bar follow every move.
+  const before = [st.trackSel, st.selectedTrack, st.selection, st.fxSel.length, mark, st.laneSel] as const;
   // A range over several tracks selects them too (Pro Tools' linked track and edit selection).
-  st.trackSel = st.range && tracks.length > 1 ? tracks : [];
+  const trackSel = st.range && tracks.length > 1 ? tracks : [];
+  if (!sameList(trackSel, st.trackSel)) st.trackSel = trackSel;
   if (st.range && !tracks.includes(st.selectedTrack ?? "")) st.selectedTrack = tracks[0];
   mark = null;
   st.laneSel = null;
-  st.selection = st.range ? rangeClips(st.range).map((c) => c.id) : [];
+  const sel = st.range ? rangeClips(st.range).map((c) => c.id) : [];
+  if (!sameList(sel, st.selection)) { st.selection = sel; sync.setPresence({ sel }); }
   if (st.selection.length) st.fxSel = [];
-  sync.setPresence({ sel: st.selection });
-  invalidate();
+  const now = [st.trackSel, st.selectedTrack, st.selection, st.fxSel.length, mark, st.laneSel] as const;
+  viewChanged({ panels: before.some((x, i) => x !== now[i]) });
 }
+const sameList = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
 
 /** Esc while dragging: everything as it was before the drag (F3). */
 function cancelDrag() {
@@ -2827,6 +2922,7 @@ canvasEl.addEventListener("pointerup", () => {
     // play strip and the picture's filmstrip move it. It leaves Live's insert line there instead.
     const r = rows[d.row0];
     if (!d.moved && r && (r.kind === "track" || r.kind === "lane")) { mark = { tick: Math.max(0, snap(d.tick0, d.free)), row: r.key }; invalidate(false); }
+    if (d.moved) viewChanged({ panels: true }); // the panels see where it ended
     return;
   }
   if (d.kind === "zoom") {
@@ -3401,7 +3497,7 @@ const editTrack = () => markRow()?.trackId ?? st.selectedTrack;
 /** Clips under the edit point on the insert line's row (else the selected track). */
 function clipsAtEdit(at: number): Clip[] {
   const r = markRow(), track = r?.trackId ?? st.selectedTrack, lane = r?.kind === "lane" ? r.laneId ?? null : null;
-  return model.clips().filter((c) => c.span.t === track && (c.lane ?? null) === lane && at > c.span.s && at < c.span.s + model.lengthTicks(c));
+  return track ? model.lane(track, lane).touching(at, at).filter((c) => at > c.span.s && at < model.clipEnd(c)) : [];
 }
 /** Cmd+E or B: splits at the insert line (or the playhead), or with a range at both its edges (Pro Tools' Separate). */
 function split() {
@@ -3470,9 +3566,9 @@ function shiftTime(del: boolean) {
 }
 /** Clips that sit end to end on the main lane of `tracks`: a before the edit, b after it. */
 function edits(tracks: string[]): { a: Clip; b: Clip; t: number }[] {
-  const cs = model.clips().filter((c) => !c.lane && c.blob && tracks.includes(c.span.t));
+  const cs = inMade([...new Set(tracks)].flatMap((t) => model.lane(t, null).items.filter((c) => c.blob)));
   const ends = new Map<string, Clip>();
-  for (const c of cs) ends.set(`${c.span.t}:${Math.round(c.span.s + model.lengthTicks(c))}`, c);
+  for (const c of cs) ends.set(`${c.span.t}:${Math.round(model.clipEnd(c))}`, c);
   const out: { a: Clip; b: Clip; t: number }[] = [];
   for (const b of cs) {
     const at = Math.round(b.span.s), a = [0, -1, 1].map((d) => ends.get(`${b.span.t}:${at + d}`)).find((x) => x && x !== b);
@@ -3483,7 +3579,7 @@ function edits(tracks: string[]): { a: Clip; b: Clip; t: number }[] {
 /** The edits a crossfade command works on: inside the range, or next to the selected clips (between them when there are several). */
 function editsHere() {
   const r = st.range, sel = new Set(clipIds());
-  const tracks = r ? r.tracks : [...new Set(model.clips().filter((c) => sel.has(c.id)).map((c) => c.span.t))];
+  const tracks = r ? r.tracks : [...new Set([...sel].flatMap((id) => model.clipById(id)?.span.t ?? []))];
   return edits(tracks).filter(({ a, b, t }) => (r ? t >= r.s && t <= r.e : sel.size > 1 ? sel.has(a.id) && sel.has(b.id) : sel.has(a.id) || sel.has(b.id)));
 }
 const XFADE_MS = 10;
@@ -3893,9 +3989,7 @@ function lockClips() {
   model.setClipLook(sel.map((c) => c.id), { lock });
   toast(lock ? `Locked ${plural(sel.length, "clip")}: ${sel.length === 1 ? "it stays" : "they stay"} where ${sel.length === 1 ? "it is" : "they are"} until unlocked.` : `Unlocked ${plural(sel.length, "clip")}.`);
 }
-/** The other clips in a clip's lane (the track's main lane or its take lane). */
-const laneMates = (c: Clip) => model.clips().filter((x) => x.id !== c.id && x.span.t === c.span.t && (x.lane ?? null) === (c.lane ?? null));
-const clipEnd = (c: Clip) => c.span.s + model.lengthTicks(c);
+const clipEnd = (c: Clip) => model.clipEnd(c);
 /** A clip's span to play ticks [a, b), reaching past its edges as far as its file has audio; null when nothing changes. */
 function spanTo(c: Clip, a: number, b: number): Span | null {
   const c0 = c.span.s, frames = (c.blob && media.get(c.blob)?.frames) || c.span.o + c.span.n;
@@ -3914,15 +4008,15 @@ function trimToNeighbor(which: "next" | "prev") {
   if (!sel.length) { toast(`Select clips first: each one's ${which === "next" ? "end meets the next clip" : "start meets the clip before it"}.`); return; }
   let short = 0;
   const list = sel.flatMap((c) => {
-    const mates = laneMates(c);
+    const mates = model.lane(c.span.t, c.lane); // the clip's own lane (the track's main lane or its take lane), by time
     if (which === "next") {
-      const to = Math.min(...mates.filter((x) => x.span.s > c.span.s).map((x) => x.span.s));
+      const to = mates.nextStart(c.span.s);
       if (!Number.isFinite(to)) return [];
       const span = spanTo(c, c.span.s, to);
       if (span && span.s + model.lengthTicks({ ...c, span }) < to - 1) short++;
       return span ? [{ id: c.id, span }] : [];
     }
-    const to = Math.max(...mates.filter((x) => x.span.s < c.span.s).map(clipEnd));
+    const to = mates.endBefore(c.span.s);
     if (!Number.isFinite(to)) return [];
     const span = spanTo(c, to, clipEnd(c));
     if (span && span.s > to + 1) short++;

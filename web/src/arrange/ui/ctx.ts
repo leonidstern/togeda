@@ -121,6 +121,10 @@ export type Ctx = {
   ui: PanelSignal;
   /** Bumped when the tempo or signature at the playhead changes (the toolbar's fields). */
   here: Signal;
+  /** Bumped while a time selection is dragged out (the info bar's Start, End and Length), without `ui`. */
+  selTime: Signal;
+  /** Bumped when track heights change (the headers, the comment pins), after the timeline's rows have. */
+  layout: Signal;
   model: Model;
   sync: SyncClient<Presence>;
   /** Undo and Redo, and named steps (../undo.ts). */
