@@ -220,6 +220,11 @@ follow, add one line here in the same PR.
 - A file dropped from My Library (Leo 2026-10-29): its clip goes in at once,
   in the loading look, and the server's yes comes behind it; if the server
   refuses, the clip comes back out (Undo skips that) with "Couldn't add …".
+- Voice notes (Leo 2026-10-29, design 2 of the voice note page): any way out
+  of a comment box while its note records asks "Stop recording?" (Throw Away,
+  Keep Recording, Stop Recording keeps the take and stays), `leaveVoice` in
+  `ui/VoiceNote.tsx`; a box that closes some other way stops and keeps the
+  take, so the mic is never on out of sight.
 - Undo (Leo 2026-10-29, "do recs" on the undo audit): Cmd+Z undoes only your
   own edits and never puts back a value a collaborator changed since (it says
   "Kept a newer change by Ben"); each step has a name ("Undo Duplicate: 4

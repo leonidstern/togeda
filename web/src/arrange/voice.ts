@@ -45,7 +45,13 @@ export async function sha256(blob: Blob): Promise<string> {
 
 /** One take at a time: Record, Stop (or a minute), then the take to listen to and send. */
 export class VoiceRecorder {
+  /** The one recording now, if any (one mic). */
+  static live: VoiceRecorder | null = null;
   state: "idle" | "asking" | "recording" | "done" = "idle";
+  /** The comment box it records in ("t:<thread>", "new", "draft"), for leaveVoice (ui/VoiceNote). */
+  owner = "";
+  /** Where, for the question: "on comment 3". */
+  where = "";
   error = "";
   secs = 0;
   /** Levels so far, one per 50 ms, for the red line while recording. */
@@ -98,6 +104,7 @@ export class VoiceRecorder {
     this.t0 = performance.now();
     rec.start(250);
     this.state = "recording";
+    VoiceRecorder.live = this;
     this.timer = window.setInterval(() => {
       an.getFloatTimeDomainData(buf);
       let sum = 0;
@@ -134,6 +141,7 @@ export class VoiceRecorder {
   }
 
   private release() {
+    if (VoiceRecorder.live === this) VoiceRecorder.live = null;
     this.stream?.getTracks().forEach((t) => t.stop());
     this.stream = null;
     void this.ctx?.close().catch(() => {});
