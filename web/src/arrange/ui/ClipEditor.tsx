@@ -144,7 +144,7 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
       g.globalAlpha = 1;
       const ink = dark(color) ? C.white : C.ink;
       if (wave && audio) {
-        const pcm = audio.channels, cols = Math.round(w * dpr);
+        const pcm = audio.channels ?? [], cols = Math.round(w * dpr); // none for a file on disk: its peaks
         // A column per device pixel, on whole pixels, from only its own
         // frames: the samples once a column is narrower than a peak bin.
         const snap = (v: number) => Math.round(v * dpr) / dpr;

@@ -130,6 +130,9 @@ jobs:
       - name: Dropout log (lines, counts per Play)
         run: node scripts/dropouts-test.mjs
         working-directory: web
+      - name: Streaming from disk (which pages are read first)
+        run: node scripts/streamer-test.mjs
+        working-directory: web
       - run: node scripts/dawproject-test.mjs
         working-directory: web
       - name: AAF import (editor sequences with embedded audio)

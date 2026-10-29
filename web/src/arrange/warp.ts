@@ -77,6 +77,14 @@ export type BeatGrid = { beats: Uint32Array; bpm: number; downbeat: number; conf
 export type LiveWarp = { key: string; at: (srcFrame: number) => number; points: (frames: number) => number[];
   transpose: number; formants: boolean; ready: boolean };
 
+/** A fresh copy of a source's first `frames` (from memory or disk) to hand to the worker, or null when it isn't here. */
+async function copyOf(media: Media, key: string, frames: number): Promise<Float32Array[] | null> {
+  const a = media.get(key);
+  // A file in memory may live in the engine's shared heap: copy it. One from disk is a fresh read already.
+  if (a?.channels) return a.channels.map((ch) => ch.slice(0, frames));
+  return media.pcm(key, 0, frames);
+}
+
 export class Warps {
   private ready = new Map<string, Job>();      // renders the media store holds
   private latest = new Map<string, Job>();     // per clip: its newest render, played until the wanted one is ready
@@ -232,23 +240,24 @@ export class Warps {
       this.busy = job.key;
       const version = src.version;
       const N = src.frames, map = mapPoints(job, N);
-      // A copy: the source may live in the engine's shared heap.
-      const channels = src.channels.map((ch) => ch.slice(0, N));
-      this.post({ kind: "warp", key: job.key, channels, rate: RATE, map, mode: MODE_CODE[job.warp.mode], transpose: job.warp.transpose,
-        formants: job.warp.formants }, channels.map((c) => c.buffer));
-      this.worker!.onmessage = (e: MessageEvent<{ key: string; channels: Float32Array[] | null; error?: string }>) => {
-        const { key, channels: out, error } = e.data;
-        this.busy = null;
-        if (out) {
-          this.ready.set(key, job);
-          media.putRender(key, out);
-        } else {
-          console.warn("warp render failed", key, error);
-          this.failed.set(key, version);
-          this.onChange(); // nothing else redraws on a failure: no render reaches the media store
-        }
-        this.next(media);
-      };
+      void copyOf(media, job.blob, N).then((channels) => {
+        if (!channels) { this.busy = null; this.failed.set(job.key, version); this.onChange(); this.next(media); return; }
+        this.post({ kind: "warp", key: job.key, channels, rate: RATE, map, mode: MODE_CODE[job.warp.mode], transpose: job.warp.transpose,
+          formants: job.warp.formants }, channels.map((c) => c.buffer));
+        this.worker!.onmessage = (e: MessageEvent<{ key: string; channels: Float32Array[] | null; error?: string }>) => {
+          const { key, channels: out, error } = e.data;
+          this.busy = null;
+          if (out) {
+            this.ready.set(key, job);
+            media.putRender(key, out);
+          } else {
+            console.warn("warp render failed", key, error);
+            this.failed.set(key, version);
+            this.onChange(); // nothing else redraws on a failure: no render reaches the media store
+          }
+          this.next(media);
+        };
+      });
       return;
     }
     const blob = this.onsetQueue.shift();
@@ -256,14 +265,16 @@ export class Warps {
       const src = media.get(blob);
       if (!src) { this.next(media); return; }
       this.busy = `onsets:${blob}`;
-      const channels = src.channels.map((ch) => ch.slice(0, src.frames));
-      this.post({ kind: "onsets", key: blob, channels, rate: RATE }, channels.map((c) => c.buffer));
-      this.worker!.onmessage = (e: MessageEvent<{ key: string; onsets: Uint32Array | null }>) => {
-        this.busy = null;
-        this.onsetsOf.set(blob, e.data.onsets ?? new Uint32Array(0));
-        this.onChange();
-        this.next(media);
-      };
+      void copyOf(media, blob, src.frames).then((channels) => {
+        if (!channels) { this.busy = null; this.next(media); return; }
+        this.post({ kind: "onsets", key: blob, channels, rate: RATE }, channels.map((c) => c.buffer));
+        this.worker!.onmessage = (e: MessageEvent<{ key: string; onsets: Uint32Array | null }>) => {
+          this.busy = null;
+          this.onsetsOf.set(blob, e.data.onsets ?? new Uint32Array(0));
+          this.onChange();
+          this.next(media);
+        };
+      });
       return;
     }
     const want = this.beatQueue.shift();
@@ -271,14 +282,16 @@ export class Warps {
       const src = media.get(want.blob);
       if (!src) { want.done(null); this.next(media); return; }
       this.busy = `beats:${want.blob}`;
-      const channels = src.channels.map((ch) => ch.slice(0, src.frames));
-      this.post({ kind: "beats", key: want.blob, channels, rate: RATE, perBar: 4 }, channels.map((c) => c.buffer));
-      this.worker!.onmessage = (e: MessageEvent<BeatGrid & { key: string; beats: Uint32Array | null }>) => {
-        this.busy = null;
-        const { beats, bpm, downbeat, confidence } = e.data;
-        want.done(beats?.length ? { beats, bpm, downbeat, confidence } : null);
-        this.next(media);
-      };
+      void copyOf(media, want.blob, src.frames).then((channels) => {
+        if (!channels) { this.busy = null; want.done(null); this.next(media); return; }
+        this.post({ kind: "beats", key: want.blob, channels, rate: RATE, perBar: 4 }, channels.map((c) => c.buffer));
+        this.worker!.onmessage = (e: MessageEvent<BeatGrid & { key: string; beats: Uint32Array | null }>) => {
+          this.busy = null;
+          const { beats, bpm, downbeat, confidence } = e.data;
+          want.done(beats?.length ? { beats, bpm, downbeat, confidence } : null);
+          this.next(media);
+        };
+      });
       return;
     }
     const w = this.idleWaiters;

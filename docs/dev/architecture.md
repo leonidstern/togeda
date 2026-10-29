@@ -73,6 +73,23 @@ while that render is made. Tracks with plug-ins send their audio to Togeda
 Bridge and play its processed audio a few blocks later, aligned to the
 sample.
 
+Files of 30 s or more stream from disk instead of sitting in the engine's
+heap (`web/src/arrange/streamer.ts`, `streamer-worker.ts`): the engine keeps
+a fixed page cache (1536 pages of 16384 stereo frames, 192 MB) and a page
+table per file; a worker reads the decoded OPFS copy a page at a time with
+async `File.slice` reads (no sync handle, so the media worker keeps its
+own), writes the samples into a free slot and only then publishes the slot
+in the table, which the audio thread reads with an acquire load. A page
+that isn't in plays silent and counts as a disk dropout. The page asks for
+the next 4 s while playing and the first second from the playhead (and the
+loop start) while stopped; Play waits up to 400 ms for those pages, and
+exports wait for each chunk's pages. A slot leaves its table and rests
+250 ms before it is filled again. Warped clips and Session View clips are
+kept in memory (`Media.keep`); tools that need a whole file (Strip Silence,
+Quantize, warp analysis, DAWproject and AAF export) read it with
+`Media.pcm` or hold it for the job with `Media.inMemory`. `?stream=0`
+keeps everything in memory.
+
 ## Audio pipeline
 
 1. Drop a file: the media worker hashes it (SHA-256, CD-76), keeps the

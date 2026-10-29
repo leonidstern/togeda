@@ -49,7 +49,7 @@ std::vector<int> gFreeSlots;  // ids whose source was freed, reused first
 // snapshot committed after the free (its seq is larger), so a block that is
 // still reading them never touches freed memory.
 struct PendingFree {
-    float* data;
+    float* data;  // samples, or a streamed file's page table
     uint64_t seq;
 };
 std::vector<PendingFree> gPendingFrees;
@@ -110,7 +110,7 @@ daw::EncodeStats gExportStats;
 bool exportUses(const float* data) {
     if (!gExportSrc) return false;
     for (const auto& src : gExportSrc->sources)
-        if (src.data == data) return true;
+        if (src.data == data || reinterpret_cast<const float*>(src.pages) == data) return true;
     return false;
 }
 
@@ -347,11 +347,45 @@ EMSCRIPTEN_KEEPALIVE int daw_source_new(double frames, int channels) {
 // Drops a source (one replaced by better audio). Snapshots committed from now
 // on leave it out; its memory goes once the audio thread has moved past it.
 EMSCRIPTEN_KEEPALIVE void daw_source_free(int id) {
-    if (id < 0 || id >= gSourceCount || !gSources[id].data) return;
-    gPendingFrees.push_back({const_cast<float*>(gSources[id].data), gCommitSeq});
+    if (id < 0 || id >= gSourceCount || !gSources[id].playable()) return;
+    float* mem = gSources[id].data ? const_cast<float*>(gSources[id].data)
+                                   : reinterpret_cast<float*>(const_cast<uint32_t*>(gSources[id].pages));
+    gPendingFrees.push_back({mem, gCommitSeq});
     gSources[id] = {};
     gFreeSlots.push_back(id);
 }
+
+// Streaming from disk (web/src/arrange/streamer.ts). One page cache of
+// `slots` pages for every streamed file, made once; the streaming worker
+// fills it. Null when there is no memory for it.
+float* gPagePool = nullptr;
+EMSCRIPTEN_KEEPALIVE float* daw_pages_new(int slots) {
+    if (!gPagePool && slots > 0)
+        gPagePool = static_cast<float*>(std::malloc(std::size_t(slots) * daw::kPageFrames * daw::kPageChannels * sizeof(float)));
+    return gPagePool;
+}
+// A file streamed from disk: a source with an empty page table (daw_source_table) the worker fills. -1 when out of slots or memory.
+EMSCRIPTEN_KEEPALIVE int daw_source_paged(double frames, int channels) {
+    if (!gPagePool || (gFreeSlots.empty() && gSourceCount >= kMaxSources) || frames <= 0 || channels < 1) return -1;
+    freeRetired();
+    const std::size_t pages = (std::size_t(frames) + daw::kPageFrames - 1) / daw::kPageFrames;
+    auto* table = static_cast<uint32_t*>(std::calloc(pages, sizeof(uint32_t)));
+    if (!table) return -1;
+    int id;
+    if (!gFreeSlots.empty()) {
+        id = gFreeSlots.back();
+        gFreeSlots.pop_back();
+    } else {
+        id = gSourceCount++;
+    }
+    gSources[id] = {nullptr, int64_t(frames), std::min(channels, 2), table, gPagePool};
+    return id;
+}
+EMSCRIPTEN_KEEPALIVE uint32_t* daw_source_table(int id) {
+    return id >= 0 && id < gSourceCount ? const_cast<uint32_t*>(gSources[id].pages) : nullptr;
+}
+// Frames heard silent since the last call because a streamed page wasn't in.
+EMSCRIPTEN_KEEPALIVE int daw_disk_misses() { return int(daw::Player::takeDiskMisses()); }
 EMSCRIPTEN_KEEPALIVE float* daw_source_data(int id) {
     return id >= 0 && id < gSourceCount ? const_cast<float*>(gSources[id].data) : nullptr;
 }

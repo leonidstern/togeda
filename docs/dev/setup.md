@@ -212,7 +212,7 @@ your own Mac with one command:
 ```sh
 brew install postgresql@16 cmake ninja ffmpeg rustup node pnpm   # once; emsdk 4.0.10 too, to build the engine
 web/scripts/local-tests.sh                  # builds, starts its own stack, about 15 to 20 min
-web/scripts/local-tests.sh --e2e            # only the 17 browser tests
+web/scripts/local-tests.sh --e2e            # only the browser tests
 web/scripts/local-tests.sh --scenarios LP-03 MX-08   # some scenarios
 web/scripts/local-tests.sh --nightly-on     # every night at 04:00 when main changed (--nightly-off)
 ```
@@ -239,7 +239,9 @@ checks, habit keys and pictures, and `e2e/*.log` each browser test's output.
 The nightly run tests a clean copy of main (in `~/Library/Caches/togeda-nightly`),
 so your own branch is never touched, and shows a notification when it's done.
 
-The 17 browser tests are the `*-e2e.mjs` scripts the smoke job used to run.
+The browser tests are the `*-e2e.mjs` scripts the smoke job used to run, plus
+newer ones such as `streaming-e2e.mjs` (long files from disk; `BIG=1` adds
+90 minutes of audio, more than the engine's memory holds).
 The scenarios (`scripts/scenarios-e2e.mjs`, `scripts/scenarios/`) are the 36
 Pro Tools and Logic workflows from the perf-test personas: each does what the
 persona does, with their habit keys, and measures the result on exports. They

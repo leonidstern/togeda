@@ -436,6 +436,23 @@ Audio menu then says when it did. Dropouts while nothing plays don't count.
 
 ![Audio menu with dropouts and plug-ins](images/audio-menu.png)
 
+### Long files play from disk
+
+A file longer than 30 seconds plays from its copy in your browser's storage,
+as Pro Tools plays from disk: Togeda reads the next few seconds ahead of the
+playhead instead of holding the whole file in memory, so an hour-long
+dialog take or a film's full mix plays as easily as a short loop. Play
+starts at once, because the start of what plays from the playhead is read
+while you are stopped. After a jump while playing, the new place sounds a
+moment later. **From disk** in the Audio menu says how many files play this
+way and how fast they are read.
+
+Warped clips and Session View clips stay in memory: they can jump anywhere
+in a file at any time. Add `?stream=0` to the page address to keep every
+file in memory (for a test).
+
+![Audio menu with long files playing from disk](images/audio-menu-disk.png)
+
 ### Dropouts
 
 Every dropout you hear while playing gets a **yellow mark** in the ruler's
@@ -447,6 +464,9 @@ marks xruns:
 - **Bass: plug-ins came back late (heaviest: …)**: Togeda Bridge returned
   that track's plug-ins too late, so it played without them for a moment. The
   heaviest plug-in on the track is named.
+- **A long file wasn't read from disk in time**: the browser's storage was
+  too slow for a moment, so that part played silent. Close other tabs that
+  use a lot of storage, or play the spot again.
 - **Audio memory full**: some clips stayed silent.
 
 Click a line to move the playhead there and play the spot again. Dropouts

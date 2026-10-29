@@ -37,7 +37,7 @@ export function aafSequence(model: Model, media: Media, o: { warps: Warps; pictu
     const known = sources.get(key);
     if (known) return known;
     const pcm = media.get(key);
-    if (!pcm || !pcm.channels.length) return null;
+    if (!pcm?.channels?.length) return null; // a file on disk the caller didn't read in (Media.inMemory)
     const chans = pcm.channels.slice(0, 2);
     const s: AafOutSource = { key, name, frames: pcm.frames, channels: chans.map((c) => wavFile([c], rate, "int24")) };
     bytes += s.channels.reduce((n, w) => n + (w instanceof Blob ? w.size : w.length), 0);

@@ -57,9 +57,9 @@ export function processProblem(bridge: BridgeClient, clips: Clip[]): string | nu
 
 async function channels(d: ProcDeps, hash: string, ch: number | null | undefined): Promise<Float32Array[]> {
   await d.media.ensure(hash);
-  const a = d.media.get(hash);
-  if (!a?.channels.length) throw new Error("The clip's audio isn't loaded yet. Try again in a moment.");
-  return ch != null ? [a.channels[ch] ?? a.channels[0]] : a.channels.slice(0, 2);
+  const all = await d.media.pcm(hash);
+  if (!all?.length) throw new Error("The clip's audio isn't loaded yet. Try again in a moment.");
+  return ch != null ? [all[ch] ?? all[0]] : all.slice(0, 2);
 }
 
 /**

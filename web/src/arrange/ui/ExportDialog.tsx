@@ -276,8 +276,13 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     // Plug-in settings stored by hash come from the bucket first.
     const hashes = model.fxTracks().flatMap((t) => t.fx).map((s) => s.stateHash).filter((h): h is string => !!h);
     if (ctx.projectId) await Promise.all(hashes.map((h) => loadFxState(ctx.projectId!, h)));
-    const r = writeDawproject(model, { title: ctx.project, format: o.format === "float32" ? "float32" : "int24", audio: (h) => media.get(h), audioName: (h) => media.name(h),
-      fxState });
+    // Long files play from disk: read them in while the project is written.
+    const done = await media.inMemory(model.clips().flatMap((c) => c.blob ? [c.blob] : []));
+    let r: ReturnType<typeof writeDawproject>;
+    try {
+      r = writeDawproject(model, { title: ctx.project, format: o.format === "float32" ? "float32" : "int24", audioName: (h) => media.name(h), fxState,
+        audio: (h) => { const a = media.get(h); return a?.channels ? { channels: a.channels, frames: a.frames } : undefined; } });
+    } finally { done(); }
     const name = outName(ctx, o);
     download(name, r.blob);
     saved.current = null;
@@ -296,14 +301,17 @@ export function ExportDialog({ ctx, onClose }: { ctx: ExportContext; onClose: ()
     await new Promise((r) => setTimeout(r, 30)); // the bar shows before the work
     const pic = ctx.picture ? { rate: ctx.picture.r, tc: ctx.picture.tcFrames, at: ctx.picture.at, offset: 0 } : null;
     let blob: Blob, seq: ReturnType<typeof aafSequence>;
+    const done = await media.inMemory(model.clips().flatMap((c) => c.blob ? [c.blob] : []));
     try {
       seq = aafSequence(model, media, { warps: ctx.engine.warps, picture: pic, title: ctx.project });
       blob = writeAaf(seq.out);
     } catch (e) {
+      done();
       setStage("setup");
       setDetail(<div className={warn}>Couldn't write the AAF: {e instanceof Error ? e.message : String(e)}.</div>);
       return;
     }
+    done();
     const name = outName(ctx, o);
     download(name, blob);
     held.current = blob.size;

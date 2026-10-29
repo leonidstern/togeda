@@ -419,6 +419,7 @@ async function renderFiles(ctx: ExportContext, opts: ExportOptions,
           for (;;) {
             const done = m._daw_export_position() - start; // engine frames rendered
             feed?.window(start + done, Math.max(0, Math.min(CHUNK, length - done)));
+            await ctx.engine.cueExport(start + done, CHUNK); // long files: their pages for this chunk
             const got = m._daw_export_render(CHUNK, fmt, dbToGain(gainDb), out);
             if (!got) break;
             const chunk = m.HEAPU8.slice(out, out + got * ch * bytes); // read after the call: memory may have grown

@@ -20,9 +20,9 @@ export type ClipToolDeps = {
 /** The channels a clip plays from its file: one when it picks a channel. */
 async function played(d: ClipToolDeps, c: Clip): Promise<Float32Array[]> {
   await d.media.ensure(c.blob!);
-  const a = d.media.get(c.blob!);
-  if (!a?.channels.length) throw new Error(`The audio of “${c.name}” isn't loaded yet. Try again in a moment.`);
-  return c.ch != null ? [a.channels[c.ch] ?? a.channels[0]] : a.channels.slice(0, 2);
+  const all = await d.media.pcm(c.blob!);
+  if (!all?.length) throw new Error(`The audio of “${c.name}” isn't loaded yet. Try again in a moment.`);
+  return c.ch != null ? [all[c.ch] ?? all[0]] : all.slice(0, 2);
 }
 
 /**
@@ -109,6 +109,7 @@ export async function consolidate(d: ClipToolDeps, tracks: string[], s: number, 
       const ch = m._daw_export_begin(i, 0, 1, m._daw_export_channels(i), 0, RATE, RATE);
       const n = end - start, chs = Array.from({ length: ch }, () => new Float32Array(n));
       for (let pos = 0; ;) {
+        await engine.cueExport(start + pos, CHUNK);
         const got = m._daw_export_render(CHUNK, 1, 1, out); // Float32, interleaved
         if (!got) break;
         const heap = m.HEAPF32, base = out >> 2; // read after the call: memory may have grown

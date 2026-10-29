@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # Togeda's heavy tests on your own computer instead of GitHub Actions (Leo
 # 2026-10-29): the 17 browser end-to-end tests that used to run in CI's smoke
-# job, then the 36 workflow scenarios (scripts/scenarios-e2e.mjs, perf-test
-# scenarios.md). Builds what it needs, starts its own services, stops them at
-# the end, and writes web/test-results/<date>/summary.txt (one line per test)
-# and scenarios/report.html (each scenario's checks and pictures).
+# job (and newer ones, such as streaming from disk), then the 36 workflow
+# scenarios (scripts/scenarios-e2e.mjs, perf-test scenarios.md). Builds what
+# it needs, starts its own services, stops them at the end, and writes
+# web/test-results/<date>/summary.txt (one line per test) and
+# scenarios/report.html (each scenario's checks and pictures).
 #
 #   web/scripts/local-tests.sh                 everything, about 15 to 20 min
-#   web/scripts/local-tests.sh --e2e           only the 17 browser tests
+#   web/scripts/local-tests.sh --e2e           only the browser tests
 #   web/scripts/local-tests.sh --scenarios     only the scenarios (or some: --scenarios LP-03 MX-08)
 #   web/scripts/local-tests.sh --nightly-on    every night at 04:00, when main changed (launchd on a Mac)
 #   web/scripts/local-tests.sh --nightly-off
@@ -226,7 +227,7 @@ wait_http http://localhost:4173/ 30
 APP=http://localhost:4173/
 say "up: api :8081, relay :8080, app :4173"
 
-# ---------- The 17 browser tests (CI's smoke job runs only smoke, sync and media) ----------
+# ---------- The browser tests (CI's smoke job runs only smoke, sync and media) ----------
 
 E2E_RESULTS=()
 run_e2e() { # name, then env assignments
@@ -248,6 +249,7 @@ if [ "$MODE" != scenarios ]; then
   run_e2e dawproject-e2e "$R"
   run_e2e warp-e2e "$R"
   run_e2e engine-memory-e2e "$R"
+  run_e2e streaming-e2e "$R"
   run_e2e clip-gain-e2e "$R"
   run_e2e main-checks-e2e "$R"
   run_e2e inserts-e2e "$R"

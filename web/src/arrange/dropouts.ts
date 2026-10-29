@@ -3,11 +3,11 @@
 // playing goes in this list with where it happened on the timeline and why:
 // the browser's output ran late (the computer was busy), a track's plug-ins
 // came back from Togeda Bridge too late (it played without them for a
-// moment), or audio didn't fit in memory. The Audio menu lists them and the
-// ruler marks them; nothing stops playback. The list is this tab's only, not
-// part of the project.
+// moment), a long file wasn't read from disk in time, or audio didn't fit
+// in memory. The Audio menu lists them and the ruler marks them; nothing
+// stops playback. The list is this tab's only, not part of the project.
 
-export type DropCause = "output" | "plugins" | "memory";
+export type DropCause = "output" | "plugins" | "disk" | "memory";
 export type Drop = {
   /** Where on the timeline, in ticks (about: the engine is asked once a second). */
   tick: number;
@@ -79,6 +79,7 @@ export function dropText(d: Drop, trackName: (id: string) => string): string {
       const t = d.track ? trackName(d.track) : "A track";
       return `${t}: plug-ins came back late${d.plugin ? ` (heaviest: ${d.plugin})` : ""}`;
     }
+    case "disk": return "A long file wasn't read from disk in time";
     case "memory": return "Audio memory full: some clips stayed silent";
   }
 }

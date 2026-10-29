@@ -36,23 +36,33 @@ export function fromPeaks(peaks: Float32Array, per: number): Levels {
  * Levels from the samples, a slice at a time so a long file never holds up
  * the page (the loudness used to be made the same way, makeRms).
  */
-export async function fromPcm(pcm: Float32Array[]): Promise<Levels> {
-  const n = pcm[0].length, bins = Math.ceil(n / LEVEL_FRAMES);
+export function fromPcm(pcm: Float32Array[]): Promise<Levels> {
+  return fromReads(pcm[0].length, pcm.length, async (start, n) => pcm.map((ch) => ch.subarray(start, start + n))) as Promise<Levels>;
+}
+
+/**
+ * The same from reads of `frames` in slices (a file that plays from disk:
+ * only a slice is ever held). Null when a read fails.
+ */
+export async function fromReads(n: number, channels: number, read: (start: number, frames: number) => Promise<Float32Array[] | null>): Promise<Levels | null> {
+  const bins = Math.ceil(n / LEVEL_FRAMES);
   const peak = new Float32Array(bins), sq = new Float32Array(bins);
   const STEP = 1 << 20; // frames per slice, a couple of ms
   for (let start = 0; start < bins;) {
-    const end = Math.min(bins, start + STEP / LEVEL_FRAMES);
-    for (const ch of pcm)
+    const end = Math.min(bins, start + STEP / LEVEL_FRAMES), f0 = start * LEVEL_FRAMES;
+    const part = await read(f0, Math.min(n, end * LEVEL_FRAMES) - f0);
+    if (!part) return null;
+    for (const ch of part)
       for (let i = start; i < end; i++) {
         let m = peak[i], s = 0;
-        for (let f = i * LEVEL_FRAMES, e = Math.min(n, f + LEVEL_FRAMES); f < e; f++) { const v = ch[f]; s += v * v; if (v > m) m = v; else if (-v > m) m = -v; }
+        for (let f = i * LEVEL_FRAMES - f0, e = Math.min(ch.length, f + LEVEL_FRAMES); f < e; f++) { const v = ch[f]; s += v * v; if (v > m) m = v; else if (-v > m) m = -v; }
         peak[i] = m;
         sq[i] += s;
       }
     start = end;
     if (start < bins) await new Promise((ok) => setTimeout(ok));
   }
-  return { per: LEVEL_FRAMES, peak: pyramid(peak, false), sq: pyramid(sq, true), channels: pcm.length };
+  return { per: LEVEL_FRAMES, peak: pyramid(peak, false), sq: pyramid(sq, true), channels };
 }
 
 /** The largest of bins [i0, i1) of level 0, climbing to coarser levels for the middle. */
