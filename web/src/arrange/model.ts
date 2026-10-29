@@ -290,7 +290,7 @@ export type Warpable = Pick<Clip, "warp" | "wb"> & { wm?: readonly WarpMarker[] 
  * Lock SMPTE Position): the `lock` key when someone chose, else locked in a
  * project with a picture.
  */
-export type Marker = { id: string; tick: number; name: string; time: boolean };
+export type Marker = { id: string; tick: number; name: string; time: boolean; color?: number };
 /** A file in Project Audio, shared by everyone in the project; `folder` null is the top level. */
 export type ProjectFile = { hash: string; name: string; frames: number; folder: string | null; by: string; at: number; deleted: boolean; stamp?: number };
 export type ProjectFolder = { id: string; name: string; pos: number };
@@ -796,7 +796,7 @@ export class Model {
       .flatMap((id) => {
         const v = this.markerMap.get(id);
         const m = peer.valid(peer.marker, v instanceof LoroMap ? v.toJSON() : v, `marker ${id}`);
-        return m ? [{ id, tick: Math.max(0, m.tick + (shifts.get(id) ?? 0)), name: m.name, time: m.lock ?? !!this.video() }] : [];
+        return m ? [{ id, tick: Math.max(0, m.tick + (shifts.get(id) ?? 0)), name: m.name, time: m.lock ?? !!this.video(), ...(m.color !== undefined ? { color: m.color } : {}) }] : [];
       })
       .sort((a, b) => a.tick - b.tick || (a.id < b.id ? -1 : 1));
   }
@@ -944,8 +944,11 @@ export class Model {
   }
   private nextCt(): number { return Math.max(Date.now(), this.maxCt() + 1); } // CD-28
 
-  addTrack(name: string, color?: number): string {
+  /** A new audio track, at the end or right after track `after` (Pro Tools: under the selected track). */
+  addTrack(name: string, color?: number, after?: string | null): string {
     const node = this.newNode();
+    const prev = after ? this.trackNode(after) : undefined;
+    if (prev) node.moveAfter(prev);
     const d = node.data;
     d.set("kind", "audio");
     d.set("name", name);
@@ -2001,6 +2004,38 @@ export class Model {
     this.doc.commit();
   }
 
+  /**
+   * Pro Tools' Shuffle delete on a range: the audio between s and e goes from
+   * `tracks` (their take lanes too), and their clips after it move up. Other
+   * tracks, automation and sections stay. One undo step.
+   */
+  deleteTimeOn(tracks: string[], s: number, e: number) {
+    const len = Math.round(e - s);
+    if (len <= 0) return;
+    const lanes = new Map<string, [string, string | null]>();
+    for (const c of this.clips()) if (tracks.includes(c.span.t)) lanes.set(`${c.span.t}/${c.lane}`, [c.span.t, c.lane]);
+    for (const [t, lane] of lanes.values()) this.clearSpan(t, lane, s, e);
+    for (const c of this.clips()) if (tracks.includes(c.span.t) && c.span.s >= e) this.shiftBy(c.id, -len);
+    this.doc.commit();
+  }
+  /** Insert Silence on `tracks` only: their clips from s on move `len` later, a clip across s is split. One undo step. */
+  insertTimeOn(tracks: string[], s: number, len: number) {
+    len = Math.round(len);
+    if (len <= 0) return;
+    for (const c of this.clips()) {
+      if (!tracks.includes(c.span.t)) continue;
+      const c0 = c.span.s, c1 = c0 + this.lengthTicks(c);
+      if (c0 >= s) { this.shiftBy(c.id, len); continue; }
+      if (c1 <= s) continue;
+      const head = this.ticksToSrc(c, s - c0);
+      this.clip(c.id)!.set("span", this.stored(c.id, { ...c.span, n: head }));
+      const right = this.addClip({ track: c.span.t, tick: s + len, blob: c.blob, frames: c.span.n - head, name: c.name,
+        offset: c.span.o + head, lane: c.lane, ch: c.ch }, false);
+      this.copySound(right, { ...c, fades: null });
+    }
+    this.doc.commit();
+  }
+
   private moveMarker(m: Marker, tick: number) {
     const v = this.markerMap.get(m.id);
     if (v instanceof LoroMap) v.set("tick", Math.round(tick) - this.shiftOf(m.id));
@@ -2207,15 +2242,16 @@ export class Model {
     }
     this.doc.commit();
   }
-  setMarker(id: string, fields: { tick?: number; name?: string }) {
+  /** A section's place, name or color (a track color's index; null: the standard one). */
+  setMarker(id: string, fields: { tick?: number; name?: string; color?: number | null }) {
     const m = this.markers().find((x) => x.id === id);
     if (!m) return;
-    const v = this.markerMap.get(id);
+    const got = this.markerMap.get(id);
+    const v = got instanceof LoroMap ? got : this.putMarker(id, Math.round(fields.tick ?? m.tick), fields.name ?? m.name);
     // Only the fields that changed: a rename and a move by two people both stay.
-    if (v instanceof LoroMap) {
-      if (fields.tick !== undefined) v.set("tick", Math.round(fields.tick) - this.shiftOf(id));
-      if (fields.name !== undefined) v.set("name", fields.name);
-    } else this.putMarker(id, Math.round(fields.tick ?? m.tick), fields.name ?? m.name);
+    if (fields.tick !== undefined) v.set("tick", Math.round(fields.tick) - this.shiftOf(id));
+    if (fields.name !== undefined) v.set("name", fields.name);
+    if (fields.color === null) v.delete("color"); else if (fields.color !== undefined) v.set("color", fields.color);
     this.doc.commit();
   }
   /**

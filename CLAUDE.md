@@ -52,6 +52,11 @@ follow, add one line here in the same PR.
   keeps the key. Every new key goes through `web/scripts/keys-test.mjs`
   (checks all key sets) and is added to `web/src/arrange/ui/Shortcuts.tsx` and
   `docs/guide/11-shortcuts.md` together.
+- Pro Tools key set clashes go the Pro Tools way (Leo 2026-10-29): Option+R
+  is Repeat (Render with Plug-in on Option+Shift+P; other sets keep Option+R
+  for Render), Cmd+Option+F is Find Track (Crossfade on F), and Stop returns
+  the playhead to where play started (Control+N toggles; other sets don't).
+  Point edits (split, paste, fades, trims) use the insert line while stopped.
 - Test personas are long-time Pro Tools and Logic users: critique a feature
   against what they expect there.
 - Permissive licences only (MIT, BSD, zlib, Apache, MIT-0). GPL/AGPL/LGPL code

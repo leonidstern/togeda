@@ -5,7 +5,7 @@
 import { dbToPos, posToDb } from "../values";
 import { dragEnded, dragStarted } from "../drags";
 import { useApp } from "./ctx";
-import { useWheel } from "./wheel";
+import { fineKey, useWheel } from "./wheel";
 
 /**
  * A fader as in a DAW (F6): pressing anywhere on it doesn't jump, a drag
@@ -28,7 +28,7 @@ export function useFaderDrag(id: string, db: number, axis: "x" | "y") {
     dragStarted(() => { end(); act.dropLive(id); }); // Esc: back to where it was (N5)
     const move = (e: PointerEvent) => {
       const at = axis === "x" ? e.clientX : e.clientY;
-      pos = Math.max(0, Math.min(1, pos + ((axis === "x" ? at - last : last - at) / len) * (e.shiftKey ? 0.2 : 1)));
+      pos = Math.max(0, Math.min(1, pos + ((axis === "x" ? at - last : last - at) / len) * (fineKey(e) ? 0.2 : 1)));
       last = at;
       moved = true;
       act.volume(id, posToDb(pos), false);
