@@ -63,6 +63,10 @@ RELAY_BIN=services/target/debug/relay node web/scripts/sync-e2e.mjs http://local
 # with MEDIA_JOBS_BIN, DAW_MEDIA and MEDIA_TOKEN_SECRET also upload and scratch recording
 RELAY_BIN=services/target/debug/relay node web/scripts/arrange-e2e.mjs http://localhost:4173/
 
+# Zoom and scroll smoothness at 30 tracks: draw time per frame and the
+# slowest frames for scroll, pinch, wheel zoom and deep zooms (relay on :8097)
+RELAY_BIN=services/target/debug/relay node web/scripts/zoom-bench.mjs http://localhost:4173/
+
 # Clip gain lines: points play and export through the engine, Clip View
 # adds, drags and removes them (relay on :8095). Optional screenshot folder.
 RELAY_BIN=services/target/debug/relay node web/scripts/clip-gain-e2e.mjs http://localhost:4173/

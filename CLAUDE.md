@@ -244,6 +244,13 @@ panel, edit summaries in History, FLAC for Clip FX renders, renaming inserts
 - Every Bridge-to-page message needs a Zod schema in
   `web/src/arrange/bridge/messages.ts` or the page drops it.
 - Never stretch or scan plug-ins on a real-time or main thread.
+- Timeline waveforms (2026-10-29, "zoom like native"): builds share a 4 ms
+  budget per frame (stretched shapes stand in), copies of a file share one
+  shape, and the fills under sample lines and lines with a few samples a
+  pixel are triangle meshes, never filled or unantialiased paths (a zigzag
+  path is a GPU stencil of overlapping fans: ~10 ms a clip each frame, and
+  the draw timer doesn't see it). Check with `web/scripts/zoom-bench.mjs`
+  (its frame gaps show GPU time).
 - Never write a clip's `span` raw: use `model.setSpan` / `stored()` (Delete
   Time counters).
 - Undo steps go through `undo.step(name, fn)` (web/src/arrange/undo.ts), never
