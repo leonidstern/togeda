@@ -465,6 +465,9 @@ export function Browser() {
         </label>
       </div>
 
+      {/* The sections and Collections scroll on their own when the panel is short (Detail View open on a
+          900 px screen), so the list below always keeps room for a few rows. */}
+      <div className="shrink min-h-0 overflow-y-auto flex flex-col">
       {/* On a short window the sections sit two to a row, so the list below keeps room for more than one row (U5). */}
       <nav aria-label="Browser sections" className="flex-none flex flex-col gap-px px-2 py-1.5 [@media(max-height:760px)]:grid [@media(max-height:760px)]:grid-cols-2 [@media(max-height:760px)]:gap-x-1 [@media(max-height:760px)]:px-1.5">
         {(["projects", "project", "tracks", "sections", "recordings", "library", "plugins", "places"] as Section[]).map((s) => {
@@ -509,6 +512,7 @@ export function Browser() {
           );
         })}
       </nav>
+      </div>
       <div className="h-px flex-none bg-line" />
 
       <div className="h-9 flex-none flex items-center gap-2 px-3">
@@ -556,7 +560,7 @@ export function Browser() {
 
       <div ref={list} id="browser-list" role="listbox" aria-label={head} tabIndex={0} onKeyDown={onKey} data-plugin-row={current?.plugin ? "" : undefined}
         aria-activedescendant={current ? `b-${current.key}` : undefined}
-        className="flex-1 min-h-0 overflow-y-auto outline-none flex flex-col gap-px px-2 pb-1">
+        className="flex-1 min-h-40 overflow-y-auto outline-none flex flex-col gap-px px-2 pb-1">
         {items.length > 0 && (
           <div role="presentation" className="flex-none flex flex-col gap-px" style={{ paddingTop: rows.before, paddingBottom: rows.after }}>
             {items.slice(rows.first, rows.last + 1).map((i) => i.group
