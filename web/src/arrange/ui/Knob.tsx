@@ -16,6 +16,8 @@ type Props = {
   label?: string;
   /** No name above (the caller shows it, as a rack's macros do). */
   noLabel?: boolean;
+  /** The value beside the knob instead of under it (a rack's macro column). */
+  row?: boolean;
   value: number;
   text: string;
   steps: number;
@@ -52,7 +54,7 @@ export function KnobFace({ v, zero = 0, size = 26, disabled }: { v: number; zero
   );
 }
 
-export function Knob({ name, label, noLabel, value, text, steps, def, disabled, midi, onChange, onStart, onEnd }: Props) {
+export function Knob({ name, label, noLabel, row, value, text, steps, def, disabled, midi, onChange, onStart, onEnd }: Props) {
   const [live, setLive] = useState<number | null>(null);
   const v = live ?? value;
   const snap = (x: number) => (steps > 2 ? Math.round(clamp(x) * (steps - 1)) / (steps - 1) : clamp(x));
@@ -107,7 +109,7 @@ export function Knob({ name, label, noLabel, value, text, steps, def, disabled, 
   }
 
   return (
-    <span className="fx-k flex flex-col items-center gap-0.5 w-[52px] min-w-0">
+    <span className={cx("fx-k flex items-center min-w-0", row ? "flex-row gap-1.5 w-full" : "flex-col gap-0.5 w-[52px]")}>
       {!noLabel && <span className="text-xs leading-[13px] text-text3 max-w-full text-center line-clamp-2 [overflow-wrap:anywhere]" data-info={name} aria-hidden="true">{nameBreaks(label ?? name)}</span>}
       <span ref={ref} data-midi={midi} role="slider" tabIndex={0} aria-label={name} aria-valuemin={0} aria-valuemax={1} aria-valuenow={Math.round(v * 1000) / 1000}
         aria-valuetext={text} aria-orientation="vertical" aria-readonly={disabled || undefined}
@@ -156,7 +158,7 @@ export function Knob({ name, label, noLabel, value, text, steps, def, disabled, 
         }}>
         <KnobFace v={v} disabled={disabled} />
       </span>
-      <span className="text-xs leading-[13px] tabular-nums max-w-full text-center line-clamp-2 [overflow-wrap:anywhere]" data-info={text} aria-hidden="true">{text}</span>
+      <span className={cx("text-xs leading-[13px] tabular-nums max-w-full line-clamp-2 [overflow-wrap:anywhere]", row ? "flex-1 min-w-0 text-left" : "text-center")} data-info={text} aria-hidden="true">{text}</span>
     </span>
   );
 }

@@ -67,6 +67,8 @@ export type FxSlot = {
   look: { kind: string | null; knobs: string[] | null };
   /** The plug-in preset it was loaded from or saved as (PresetRef), else null. */
   preset: PresetRef | null;
+  /** Folded to a narrow strip in Track View, as Live's devices (shared, like a rack's fold). */
+  folded: boolean;
 };
 /**
  * Plug-ins grouped together, as Live's Audio Effect Rack (Leo 2026-10-27;
@@ -77,7 +79,14 @@ export type FxSlot = {
  * people moving slots at once can't split a rack. A rack with no slots
  * left isn't shown; ungrouping marks it `deleted`.
  */
-export type FxRack = { id: string; name: string; bypass: boolean; folded: boolean; showMacros: boolean; macros: Macro[]; preset: PresetRef | null };
+export type FxRack = {
+  id: string; name: string; bypass: boolean; folded: boolean;
+  /** Live's view column (Leo 2026-10-29, compact rack A): the macros and the devices, each shown or hidden. */
+  showMacros: boolean; showDevices: boolean;
+  /** Macros 1 to this many show even unmapped (+ Macro); mapped or named ones always show. */
+  macroCount: number;
+  macros: Macro[]; preset: PresetRef | null;
+};
 /**
  * A rack's macro knob, as in Live. Its value is in the rack map at `mv:<n>`,
  * a name someone gave it at `mn:<n>`, and each parameter it turns at
@@ -1111,6 +1120,14 @@ export class Model {
     m.set("deleted", { by: this.user, at: Date.now() });
     this.doc.commit();
   }
+  /** Folds a device to a strip in Track View, or opens it. */
+  setFxFolded(trackId: string, key: string, folded: boolean) {
+    const m = this.fxSlot(trackId, key);
+    if (!m) return;
+    if (folded) m.set("folded", true);
+    else m.delete("folded");
+    this.doc.commit();
+  }
   setFxBypass(trackId: string, key: string, bypass: boolean) {
     const m = this.fxSlot(trackId, key);
     if (!m) return;
@@ -1184,10 +1201,11 @@ export class Model {
     if (rack instanceof LoroMap) rack.set("deleted", { by: this.user, at: Date.now() });
     this.doc.commit();
   }
-  setRack(trackId: string, rackId: string, patch: Partial<Pick<FxRack, "name" | "bypass" | "folded" | "showMacros">>) {
+  setRack(trackId: string, rackId: string, patch: Partial<Pick<FxRack, "name" | "bypass" | "folded" | "showMacros" | "showDevices" | "macroCount">>) {
     const rack = this.rackMap(trackId, rackId);
     if (!rack) return;
-    for (const [k, v] of Object.entries(patch)) rack.set(k === "showMacros" ? "macros" : k, v as never);
+    const keys: Record<string, string> = { showMacros: "macros", showDevices: "devices", macroCount: "mc" };
+    for (const [k, v] of Object.entries(patch)) rack.set(keys[k] ?? k, v as never);
     this.doc.commit();
   }
   private rackMap(trackId: string, rackId: string): LoroMap | undefined {
@@ -2796,10 +2814,11 @@ function readFx(d: LoroMap): FxSlot[] {
       rack: peer.or(peer.str, m.get("rack"), null),
       look: { kind: peer.or(peer.str, m.get("kind"), null), knobs: peer.or(peer.knobs, m.get("knobs"), null) },
       preset: peer.or(peer.presetRef, m.get("preset"), null),
+      folded: !!m.get("folded"),
     });
   }
   const legacy = out.length ? null : peer.or(peer.legacyFx, d.get("fx"), null);
-  if (legacy) return legacy.map((s, i) => ({ ...s, stateHash: null, pos: i, params: {}, info: null, rack: null, look: { kind: null, knobs: null }, preset: null }));
+  if (legacy) return legacy.map((s, i) => ({ ...s, stateHash: null, pos: i, params: {}, info: null, rack: null, look: { kind: null, knobs: null }, preset: null, folded: false }));
   // A slot naming a rack that is gone plays on its own.
   for (const s of out) {
     const r = s.rack ? d.get(`rack:${s.rack}`) : null;
@@ -2833,6 +2852,7 @@ function readRacks(d: LoroMap): FxRack[] {
       macros[n].maps.push({ slot, param: k.slice(b + 1), min: r[0], max: r[1] });
     }
     return { id, name: peer.or(peer.str, m.get("name"), "Rack"), bypass: !!m.get("bypass"), folded: !!m.get("folded"),
-      showMacros: m.get("macros") !== false, macros, preset: peer.or(peer.presetRef, m.get("preset"), null) };
+      showMacros: m.get("macros") !== false, showDevices: m.get("devices") !== false,
+      macroCount: Math.max(0, Math.min(MACROS, Math.round(peer.or(peer.num, m.get("mc"), 0)))), macros, preset: peer.or(peer.presetRef, m.get("preset"), null) };
   });
 }

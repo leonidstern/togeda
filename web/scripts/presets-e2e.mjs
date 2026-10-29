@@ -188,6 +188,52 @@ await page.keyboard.press("Escape");
 const held = await page.evaluate((id) => __arrange.model.track(id).fx.every((s) => s.stateHash || s.state), ids.Keys);
 ok("the project holds each plug-in's settings", held);
 
+// Compact rack (Leo 2026-10-29, Live): plug-ins and racks fold to strips, the
+// view column shows Macros and Devices, only the macros in use show.
+await page.click(`.th[data-track="${ids.Drums}"] .name`);
+await sleep(400);
+const drum = (await racks(ids.Drums))[0].id;
+const R = `[data-fx-rack="${drum}"]`;
+const rk = () => page.evaluate((id) => { const r = __arrange.model.track(id).racks[0]; return { folded: r.folded, macros: r.showMacros, devices: r.showDevices, mc: r.macroCount }; }, ids.Drums);
+const k0 = (await fx(ids.Drums)).find((s) => s.rack === drum).key;
+const slotFolded = () => page.evaluate((a) => !!__arrange.model.track(a.id).fx.find((s) => s.key === a.key)?.folded, { id: ids.Drums, key: k0 });
+ok("the rack's preset sits in its title bar", !!(await page.$(`${R} > div:first-child [data-preset-line="rack:${drum}"]`)));
+await page.click(`[data-fx-fold="${k0}"]`);
+await sleep(300);
+const sw = await page.locator(`[data-fx-strip="${k0}"]`).evaluate((e) => e.getBoundingClientRect().width).catch(() => 0);
+ok("a plug-in folds to a 22 px strip", (await slotFolded()) && sw > 0 && sw <= 24, `${sw}`);
+if (SHOTS) await page.locator(".fx-chain").screenshot({ path: `${SHOTS}/rack-fold.png` });
+await page.dblclick(`[data-fx-strip="${k0}"] > span`);
+await sleep(300);
+ok("double-clicking the strip opens it", !(await slotFolded()));
+await page.dblclick(`[data-fx-slot="${k0}"] .nm`);
+await sleep(300);
+ok("double-clicking a plug-in's title bar folds it", await slotFolded());
+await page.click(`[data-fx-open="${k0}"]`);
+await sleep(300);
+if (!(await rk()).macros) { await page.click(`${R} [data-rack-view=Macros]`); await sleep(300); }
+const m0 = (await page.$$(`${R} [data-macro]`)).length;
+ok("Macros shows only the macros in use, and + Macro", (await rk()).macros && m0 < 8 && !!(await page.$(`${R} [data-macro-add]`)), `${m0}`);
+await page.click(`${R} [data-macro-add]`);
+await sleep(300);
+ok("+ Macro shows the next macro", (await page.$$(`${R} [data-macro]`)).length === m0 + 1);
+await page.click(`${R} [data-rack-view="map:${drum}"]`);
+await sleep(300);
+ok("Map turns on Map mode", await page.evaluate((id) => __arrange.st.macroMap?.rack === id, drum));
+if (SHOTS) await page.locator(".fx-chain").screenshot({ path: `${SHOTS}/rack-map.png` });
+await page.click(`${R} [data-rack-view="map:${drum}"]`);
+await page.click(`${R} [data-rack-view=Devices]`);
+await sleep(200);
+await page.click(`${R} [data-rack-view=Macros]`);
+await sleep(300);
+const shut = await rk();
+ok("hiding both views folds the rack", shut.folded && !!(await page.$(`[data-fx-strip="rack:${drum}"]`)));
+if (SHOTS) await page.locator(".fx-chain").screenshot({ path: `${SHOTS}/rack-folded.png` });
+await page.click(`[data-fx-open="rack:${drum}"]`);
+await sleep(300);
+const back = await rk();
+ok("opening the rack shows its devices", !back.folded && back.devices);
+
 await browser.close();
 // Leave the dev account as it was: other tests count collections.
 for (const e of await mine()) await fetch(`${API}/v1/presets/${e.id}`, { method: "DELETE", headers: H });

@@ -6,7 +6,7 @@
 // presets), then the plug-in's own and its preset files through Togeda
 // Bridge. Data: ../presets.ts.
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Button, Form } from "react-aria-components";
 import { askConfirm, askText } from "../../ui/ask";
 import { cx, fieldClass, Push, Sheet, sheetH2 } from "../../ui/kit";
@@ -52,7 +52,11 @@ type Choice = { kind: "mine"; e: PresetEntry } | { kind: "factory"; i: number; f
  * Save. `onUnit` follows the rack or slot when a preset replaces it (a new
  * key), so a selection can move with it.
  */
-export function PresetLine({ t, unit, onUnit }: { t: Track; unit: string; onUnit?: (unit: string) => void }) {
+export function PresetLine({ t, unit, onUnit, inline, children }: {
+  t: Track; unit: string; onUnit?: (unit: string) => void; inline?: boolean;
+  /** After the save arrow (the rack's ··· menu), so it stays at the right end. */
+  children?: ReactNode;
+}) {
   const app = useApp();
   const h = usePresetHost();
   usePresets();
@@ -83,30 +87,34 @@ export function PresetLine({ t, unit, onUnit }: { t: Track; unit: string; onUnit
   const menu = (x: number, y: number, keyboard = false) => app.act.openMenu(x, y, presetMenu(h, t, unit, choices, at, changed, load, onUnit), keyboard);
 
   return (
-    // On a narrow card Compare and the arrow wrap under the name rather than squeezing it.
-    <div data-preset-line={unit} className="flex-none min-h-5 flex flex-wrap items-center gap-x-0.5 pr-0.5 bg-raised border-b border-line"
+    // ‹ name › and then Compare and the arrow: one row when there is room, else
+    // Compare and the arrow wrap to the right of a second row. Names wrap
+    // between words. In a rack's title bar (`inline`) it sits after the name.
+    <div data-preset-line={unit} className={cx("flex flex-wrap items-center gap-x-0.5 pr-0.5 min-w-0",
+      inline ? "flex-1 basis-[232px] min-h-5" : "flex-none min-h-5 bg-raised border-b border-line")}
       data-info={`${rack ? "Rack" : "Plug-in"} presets: ‹ and › step through them, the name lists them, Compare plays the preset as loaded, the arrow saves.`}>
-      <span className="flex-1 min-w-[112px] flex items-center gap-0.5">
+      <span className="flex-1 basis-[96px] min-h-5 flex items-center gap-0.5">
         <Button aria-label={`Previous ${what} preset`} isDisabled={!edit || !choices.length} onPress={() => step(-1)} className={arrow}>
           <Icon name="chevron" className="rotate-90" />
         </Button>
         <Button data-preset-menu={unit} aria-label={`Presets for ${what}: ${ref?.name ?? "no preset"}`}
           onPress={(e) => { const r = (e.target as HTMLElement).getBoundingClientRect(); menu(r.left, r.bottom + 2, e.pointerType === "keyboard"); }}
-          className="flex-1 min-w-0 min-h-5 flex items-center gap-1 px-1 text-left text-xs leading-[13px] hover:bg-white/6">
-          <span className={cx("min-w-0 break-words", !ref && "text-text3")} data-preset-name={unit}>{ref?.name ?? "No preset"}</span>
-          <Icon name="chevron" className="text-text2" />
+          className="flex-1 min-h-5 flex items-center gap-1 px-1 py-px text-left text-xs leading-[13px] hover:bg-white/6">
+          <span className={cx("break-words", !ref && "text-text3")} data-preset-name={unit}>{ref?.name ?? "No preset"}</span>
+          <Icon name="chevron" className="text-text2 flex-none" />
         </Button>
         <Button aria-label={`Next ${what} preset`} isDisabled={!edit || !choices.length} onPress={() => step(1)} className={arrow}>
           <Icon name="chevron" className="-rotate-90" />
         </Button>
       </span>
-      <span className="flex-none ml-auto flex items-center gap-0.5">
+      <span className="ml-auto min-h-5 flex-none flex items-center gap-0.5">
         <Button data-preset-compare={unit} aria-pressed={comparing} isDisabled={!edit || (!changed && !comparing)}
           onPress={() => run(backToPreset(h, t, unit, true))}
           className={cx(tiny, comparing && "bg-accent text-white")}>Compare</Button>
         <Button data-preset-save={unit} aria-label={`Save ${what} preset`} onPress={save} className={arrow}>
           <Icon name="save" />
         </Button>
+        {children}
       </span>
     </div>
   );

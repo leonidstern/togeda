@@ -199,10 +199,32 @@ by name ([Inserts](05-arrangement.md#inserts)).
   another plug-in in the same place.
 - While playing, each card shows its CPU, and the line above the cards shows
   the track's total plug-in CPU and latency.
-- **Cmd+G** groups the selected plug-ins into a **rack**. A rack
-  has eight **Macros**: choose **Map**, then move any plug-in control to link
-  it to a macro. One macro can turn several controls at once. **Rand** sets
-  the macros at random. **Cmd+Shift+G** ungroups.
+- Click the arrow by a plug-in's name, or double-click its title bar, to
+  **fold** it to a narrow strip with its name and preset written up the side,
+  as in Live. Double-click the strip, or click its arrow, to open it again.
+- **Cmd+G** groups the selected plug-ins into a **rack**. **Cmd+Shift+G**
+  ungroups.
+
+![A folded plug-in in a rack](images/rack-fold.png)
+
+### Racks
+
+A rack looks like Live's: the title bar with its name and
+[preset](#presets), and a column of buttons down its left edge.
+
+- **Macros** shows the rack's macros in one column: only the ones in use.
+  **+ Macro** adds the next one, up to eight. Double-click a macro's name to
+  rename it.
+- **Map** (while the macros show) links controls to a macro: pick the macro,
+  then click any plug-in knob in the rack or move a control in its Plug-in
+  Window. One macro can turn several controls at once; click a mapped knob
+  again to unmap it. **Rand** sets the mapped macros at random.
+- **Devices** shows or hides the rack's plug-ins.
+- Hide both, click the arrow by the rack's name, or double-click its title
+  bar, and the rack folds to a strip with its name and preset. Click
+  **Macros** or **Devices** on a folded rack to open it with that view.
+
+![A rack in Map mode with one macro](images/rack-map.png)
 
 ### Presets
 
@@ -212,7 +234,8 @@ saved to your account, so they follow you to any computer.
 
 ![Preset lines on a rack and its plug-ins](images/presets-line.png)
 
-Under each rack's title bar and each plug-in card's sits a preset line:
+A rack's preset sits in its title bar, after the name (under it when the rack
+is narrow); each plug-in card has its preset line under its title bar:
 
 - **‹** and **›** step through the presets; the name opens the preset menu.
 - **Compare** lights once you change anything after loading or saving. Click
