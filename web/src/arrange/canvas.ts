@@ -221,9 +221,9 @@ const srcId = (a: Float32Array) => { let id = srcIds.get(a); if (!id) srcIds.set
 type WaveEntry = { key: string; hard: string; a0: number; a1: number; px: number; outer: Shape; inner: Shape; line: boolean; o: number;
   refs: number; pts: number; drawn: boolean; dense: boolean; parts: LinePart[]; hot: Vertices | null; mids: number[] };
 /** The sample line in pieces of about 512 px, so a frame draws only the pieces on screen. */
-type LinePart = { x0: number; x1: number; outer: Path; inner: Path };
+type LinePart = { x0: number; x1: number; outer: Vertices | null; inner: Path | Vertices | null };
 const PART_PX = 512;
-const deleteWave = (e: WaveEntry) => { e.outer?.delete(); e.inner?.delete(); e.hot?.delete(); for (const q of e.parts) { q.outer.delete(); q.inner.delete(); } };
+const deleteWave = (e: WaveEntry) => { e.outer?.delete(); e.inner?.delete(); e.hot?.delete(); for (const q of e.parts) { q.outer?.delete(); q.inner?.delete(); } };
 /** Time a frame may spend building waveforms; the rest catch up over the next frames, nearest the pointer first. */
 const BUILD_MS = 4;
 
@@ -733,13 +733,38 @@ export class ArrangeCanvas {
           let j = i + 1;
           while (j < pts.length && Math.floor(pts[j][0] / PART_PX) === k) j++;
           const seg = pts.slice(i, Math.min(pts.length, j + 1));
-          const outer = new ck.PathBuilder(), inner = new ck.PathBuilder();
-          seg.forEach(([px, py], n) => { if (n) inner.lineTo(px, py); else inner.moveTo(px, py); });
-          outer.moveTo(seg[0][0], mid);
-          for (const [px, py] of seg) outer.lineTo(px, py);
-          outer.lineTo(seg[seg.length - 1][0], mid);
-          outer.close();
-          parts.push({ x0: seg[0][0], x1: seg[seg.length - 1][0], outer: outer.detachAndDelete(), inner: inner.detachAndDelete() });
+          // Triangles, not paths: a filled or unantialiased path of a
+          // zigzag goes to the GPU as a stencil of overlapping fans, every
+          // pixel of the clip drawn hundreds of times a frame (2026-10-29).
+          // The fill to the centre: a quad a segment, split where it crosses.
+          const fillTri: number[] = [];
+          for (let n = 0; n + 1 < seg.length; n++) {
+            const [xa, ya] = seg[n], [xb, yb] = seg[n + 1];
+            if (xb <= xa) continue;
+            if ((ya - mid) * (yb - mid) < 0) {
+              const xc = xa + ((xb - xa) * (mid - ya)) / (yb - ya);
+              fillTri.push(xa, mid, xa, ya, xc, mid, xc, mid, xb, yb, xb, mid);
+            } else fillTri.push(xa, mid, xa, ya, xb, yb, xa, mid, xb, yb, xb, mid);
+          }
+          let inner: Path | Vertices | null;
+          if (framesPerPx >= 1) {
+            // A column per device pixel: the line as a 1.5 px quad a segment, a little longer so the joins close.
+            const w = 0.75, tri: number[] = [];
+            for (let n = 0; n + 1 < seg.length; n++) {
+              const [xa, ya] = seg[n], [xb, yb] = seg[n + 1], dx = xb - xa, dy = yb - ya, len = Math.hypot(dx, dy);
+              if (!len) continue;
+              const ux = (dx / len) * w, uy = (dy / len) * w, nx = -uy, ny = ux;
+              const ax = xa - ux, ay = ya - uy, bx = xb + ux, by = yb + uy;
+              tri.push(ax + nx, ay + ny, bx + nx, by + ny, bx - nx, by - ny, ax + nx, ay + ny, bx - nx, by - ny, ax - nx, ay - ny);
+            }
+            inner = tri.length ? ck.MakeVertices(ck.VertexMode.Triangles, tri, null, null, null, false) : null;
+          } else {
+            const b = new ck.PathBuilder();
+            seg.forEach(([px, py], n) => { if (n) b.lineTo(px, py); else b.moveTo(px, py); });
+            inner = b.detachAndDelete();
+          }
+          const outer = fillTri.length ? ck.MakeVertices(ck.VertexMode.Triangles, fillTri, null, null, null, false) : null;
+          parts.push({ x0: seg[0][0], x1: seg[seg.length - 1][0], outer, inner });
           i = j;
         }
       }
@@ -1087,25 +1112,23 @@ export class ArrangeCanvas {
       const tx = Math.round((x0 + o * sx) * this.dpr) / this.dpr, s0 = -tx / sx, s1 = (view.width - tx) / sx;
       const on = e.parts.filter((q) => q.x1 >= s0 && q.x0 <= s1);
       const fill = (sh: Shape | "outer" | "inner") => {
-        if (sh === "outer" || sh === "inner") { for (const q of on) c.drawPath(q[sh], p); return; }
-        if (sh) c.drawVertices(sh as Vertices, ck.BlendMode.Modulate, p);
+        if (sh === "outer" || sh === "inner") { for (const q of on) fill(q[sh]); return; }
+        if (sh instanceof ck.Path) c.drawPath(sh, p);
+        else if (sh) c.drawVertices(sh, ck.BlendMode.Modulate, p);
       };
       // Antialiased, a sample line of tens of thousands of points cost the
       // GPU's triangles on every frame, about 10 ms a clip (2026-10-29). The
-      // light fill's edges lie under the line, so it never needs it; with a
-      // few samples a pixel (`dense`) the line is a column per device pixel
-      // on whole pixels, as the zoomed-out columns are, and doesn't either.
-      // Fewer samples than pixels, the line is a smooth curve and keeps it.
+      // light fill is triangles under the line; with a few samples a pixel
+      // (`dense`) the line is triangles too, a column per device pixel as the
+      // zoomed-out columns are. Fewer samples than pixels, the line is a
+      // smooth antialiased curve.
       const paint = (light: number, solid: number) => {
         p.setColor(hex(ck, ink, light));
-        if (line) p.setAntiAlias(false);
         fill(line ? "outer" : outer);
-        p.setAntiAlias(!e.dense);
         p.setColor(hex(ck, ink, solid));
-        if (line) { p.setStyle(ck.PaintStyle.Stroke); p.setStrokeWidth(1.5 / sx); }
+        if (line && !e.dense) { p.setStyle(ck.PaintStyle.Stroke); p.setStrokeWidth(1.5 / sx); }
         fill(line ? "inner" : inner);
         p.setStyle(ck.PaintStyle.Fill);
-        p.setAntiAlias(true);
       };
       c.save();
       // On whole device pixels, so the columns' edges are sharp.
