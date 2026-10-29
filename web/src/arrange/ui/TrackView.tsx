@@ -7,7 +7,7 @@
 // later: bridge/conflicts.md).
 
 import { useRef, useState, type ReactNode } from "react";
-import { Button, Dialog, DialogTrigger, Menu, MenuItem, MenuTrigger, Popover } from "react-aria-components";
+import { Button, Dialog, DialogTrigger, Menu, MenuItem, MenuTrigger, Popover, Separator, SubmenuTrigger } from "react-aria-components";
 import { Checkbox, cx, fieldClass, menuItemLit, menuPop, nameBreaks, popPanel, Push, Select, useTypingFocus } from "../../ui/kit";
 import { catalogOn, setCatalogOn } from "../bridge/catalog";
 import { LINKS, type Param, type PluginInfo, type SlotStatus } from "../bridge/client";
@@ -22,7 +22,7 @@ import { Icon } from "../../ui/Icon";
 import { DRAG } from "../browser";
 import { collectionsOf, useCollections } from "../collections";
 import { collectionEntries, collectionKey, CollectionDots } from "./Collections";
-import { chainDrag, dropOnChain, PresetLine, usePresetHost } from "./Presets";
+import { chainDrag, dropOnChain, PresetLine, useCardPresets, usePresetHost } from "./Presets";
 
 const STATUS: Record<string, string> = {
   loading: "Loading…",
@@ -295,7 +295,7 @@ function Rack({ t, rack, slots }: { t: Track; rack: FxRack; slots: FxSlot[] }) {
             : <span data-rack-name className="text-xs font-medium flex-1 min-w-0 whitespace-nowrap" onDoubleClick={() => { if (edit) setName(rack.name); }}>{rack.name}</span>}
           {rack.bypass && <span className="text-micro leading-[14px] px-1 border border-sel text-text2 flex-none">Off</span>}
         </span>
-        <PresetLine t={t} unit={unit} inline onUnit={(u) => { if (mapping) act.macroMap(null); if (sel) act.selectFx(u); }}>
+        <PresetLine t={t} unit={unit} onUnit={(u) => { if (mapping) act.macroMap(null); if (sel) act.selectFx(u); }}>
           <MenuTrigger>
             <Button aria-label={`More for ${rack.name}`} className="h-5 w-5 grid place-items-center text-text2 hover:bg-white/6 "><Dots /></Button>
             <Popover className={menuPop}>
@@ -542,6 +542,7 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
   const mapN = rack && st.macroMap?.rack === rack.id ? st.macroMap.n : null;
   const status: SlotStatus | undefined = bridge.chains.get(t.id)?.slots.find((x) => x.key === s.key);
   const edit = canEdit();
+  const presets = useCardPresets(t, s.key, (u) => { if (st.fxSel.includes(s.key)) act.selectFx(u); });
   const i = t.fx.indexOf(s);
   const picked = st.fxSel.includes(s.key);
   const ready = bridge.state === "ready";
@@ -635,11 +636,29 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
                 if (k === "remove") model.removeFx(t.id, s.key);
                 if (k === "configure") { setSwapping(false); setConfiguring(true); }
                 if (k === "fold") model.setFxFolded(t.id, s.key, true);
+                if (k === "save-preset") presets.save();
               }}>
               <MenuItem id="left" className={menuItem}>Move Left</MenuItem>
               <MenuItem id="right" className={menuItem}>Move Right</MenuItem>
               <MenuItem id="fold" className={menuItem}>Fold</MenuItem>
               <MenuItem id="configure" className={menuItem}>Configure…</MenuItem>
+              <Separator className="h-px bg-white/10 my-1.5 mx-2" />
+              {presets.mine.length && edit
+                ? <SubmenuTrigger>
+                    <MenuItem id="load-preset" textValue="Load Preset" className={menuItem}><span className="flex-1">Load Preset</span><Icon name="chevron" className="-rotate-90 text-text2 ml-4" /></MenuItem>
+                    <Popover className={menuPop}>
+                      <Menu className="outline-none" onAction={(k) => presets.load(String(k))}>
+                        {presets.mine.map((e) => (
+                          <MenuItem key={e.id} id={e.id} textValue={e.name} data-card-preset={e.name} className={menuItem}>
+                            <span className="w-4 flex-none">{e.id === presets.current && <Icon name="check" />}</span>{e.name}
+                          </MenuItem>
+                        ))}
+                      </Menu>
+                    </Popover>
+                  </SubmenuTrigger>
+                : <MenuItem id="load-preset" className={menuItem} isDisabled>Load Preset</MenuItem>}
+              <MenuItem id="save-preset" data-card-save-preset className={menuItem}>Save Preset…</MenuItem>
+              <Separator className="h-px bg-white/10 my-1.5 mx-2" />
               <MenuItem id="group" className={menuItem}><span className="flex-1">{picked && st.fxSel.length > 1 ? "Group Selected" : "Group"}</span><span className="text-text3 ml-4">{keyLabel("Mod+G")}</span></MenuItem>
               {s.rack && <MenuItem id="ungroup" className={menuItem}><span className="flex-1">Ungroup</span><span className="text-text3 ml-4">{keyLabel("Mod+Shift+G")}</span></MenuItem>}
               <MenuItem id="remove" className={cx(menuItem, "text-red")}><span className="flex-1">Remove {s.name}</span><span className="text-text3 ml-4">{keyLabel("Delete")}</span></MenuItem>
@@ -647,7 +666,6 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
           </Popover>
         </MenuTrigger>
       </div>
-      <PresetLine t={t} unit={s.key} onUnit={(u) => { if (picked) act.selectFx(u); }} />
       {badge && (
         <div className={cx("flex-none flex items-center gap-1 px-1.5 py-0.5 text-xs leading-[14px]", warn ? "bg-orange/14 text-orange" : "bg-white/6 text-text2")}>
           <Icon name="info" />

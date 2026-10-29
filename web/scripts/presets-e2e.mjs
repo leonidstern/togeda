@@ -81,7 +81,7 @@ await page.evaluate((a) => __arrange.fxPanel.setParam(a.id, a.key, 0, 0.3), { id
 const rackId = await page.evaluate((a) => __arrange.model.groupFx(a.id, [a.gain, a.delay]), { id: ids.Drums, gain, delay });
 const RACK = `rack:${rackId}`;
 await sleep(500);
-ok("the rack and each plug-in have a preset line", !!(await page.$(`[data-preset-line="${RACK}"]`)) && !!(await page.$(`[data-preset-line="${gain}"]`)) && !!(await page.$(`[data-preset-line="${delay}"]`)));
+ok("the rack has a preset line, its plug-ins none", !!(await page.$(`[data-preset-line="${RACK}"]`)) && !(await page.$(`[data-preset-line="${gain}"]`)) && !(await page.$(`[data-preset-line="${delay}"]`)));
 ok("a fresh rack shows No preset", (await text(`[data-preset-name="${RACK}"]`)) === "No preset");
 if (SHOTS) await page.locator(".fx-chain").screenshot({ path: `${SHOTS}/presets-line.png` });
 
@@ -117,23 +117,14 @@ await page.click(compare);
 await sleep(300);
 ok("and back to the edit", Math.abs((await p0()) - 0.6) < 0.002, String(await p0()));
 
-// A plug-in's own presets, from Togeda Bridge, in its preset menu.
+// A plug-in's presets are in its card's ··· menu (Leo 2026-10-29): yours, and Save Preset….
 const gainNow = (await fx(ids.Drums)).find((s) => s.name === "Test Gain").key;
-await page.click(`[data-preset-menu="${gainNow}"]`);
-await page.waitForSelector("[data-menu]");
+const cardMenu = async (k) => { await page.click(`[data-fx-slot="${k}"] [aria-label="More for Test Gain"]`); await page.waitForSelector("[data-card-save-preset]"); };
+await cardMenu(gainNow);
 const items = await menuItems();
-ok("the menu lists the plug-in's own presets", items.includes("Unity") && items.includes("Half"), JSON.stringify(items));
-if (SHOTS) await page.screenshot({ path: `${SHOTS}/presets-menu.png`, clip: await page.evaluate((k) => {
-  const a = document.querySelector(`[data-preset-line="${k}"]`).getBoundingClientRect(), m = document.querySelector("[data-menu]").closest("[role=menu]").getBoundingClientRect();
-  const x = Math.min(a.left, m.left) - 8, y = Math.min(a.top, m.top) - 8;
-  return { x, y, width: Math.max(a.right, m.right) + 8 - x, height: Math.max(a.bottom, m.bottom) + 8 - y };
-}, gainNow) });
-await pick("Half");
-ok("loading one sets the plug-in and shows its name", await until((k) => document.querySelector(`[data-preset-name="${k}"]`)?.textContent === "Half", gainNow)
-  && Math.abs((await p0()) - 0.25) < 0.002, String(await p0()));
-
-// Save Test Gain on its own as a plug-in preset.
-await page.click(`[data-preset-save="${gainNow}"]`);
+ok("the card menu has Load Preset (none yet) and Save Preset…", items.includes("Load Preset") && items.includes("Save Preset…")
+  && (await page.locator("[role=menuitem]", { hasText: /^Load Preset$/ }).getAttribute("aria-disabled")) === "true", JSON.stringify(items));
+await page.click("[data-card-save-preset]");
 await page.waitForSelector("#save-preset input[name=preset-name]");
 await page.fill("#save-preset input[name=preset-name]", "Quiet");
 await page.click("#save-preset [data-ok]");
@@ -141,6 +132,19 @@ ok("a plug-in preset is saved", await until(() => !document.querySelector("#save
 let quiet;
 for (let i = 0; i < 20 && !quiet; i++) { await sleep(250); quiet = (await mine()).find((e) => e.name === "Quiet"); }
 ok("for Test Gain in its format", quiet?.kind === "plugin" && quiet.plugins[0]?.name === "Test Gain", JSON.stringify(quiet) + await text("[data-toast], .toast"));
+const gainKey = async () => (await fx(ids.Drums)).find((s) => s.name === "Test Gain").key;
+await page.evaluate(async (a) => __arrange.fxPanel.setParam(a.id, a.key, 0, 0.2), { id: ids.Drums, key: await gainKey() });
+await sleep(300);
+await cardMenu(await gainKey());
+await page.locator("[role=menuitem]", { hasText: /^Load Preset$/ }).click();
+await page.waitForSelector('[data-card-preset="Quiet"]');
+if (SHOTS) await page.screenshot({ path: `${SHOTS}/presets-menu.png`, clip: await page.evaluate((k) => {
+  const rs = [document.querySelector(`[data-fx-slot="${k}"]`), ...document.querySelectorAll("[role=menu]")].map((e) => e.getBoundingClientRect());
+  const x = Math.min(...rs.map((r) => r.left)) - 8, y = Math.min(...rs.map((r) => r.top)) - 8;
+  return { x, y, width: Math.max(...rs.map((r) => r.right)) + 8 - x, height: Math.min(Math.max(...rs.map((r) => r.bottom)) + 8, 860) - y };
+}, await gainKey()) });
+await page.click('[data-card-preset="Quiet"]');
+ok("Load Preset › Quiet puts its settings back", await (async () => { for (let i = 0; i < 20; i++) { await sleep(200); if (Math.abs((await p0()) - 0.6) < 0.002) return true; } return false; })(), String(await p0()));
 
 // The browser: Racks on top, presets under their plug-in. Taller, so the
 // list shows under the sections and the collections (open once a preset is in one).

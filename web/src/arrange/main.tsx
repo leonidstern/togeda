@@ -55,7 +55,7 @@ import { ALT, isMac, keyLabel, matches, RIGHT_CLICK, type Command } from "./keys
 import { askConfirm, askForm, askText } from "../ui/ask";
 import { accountKeySet, commentKey, type KeySet, localKeySet, saveKeySet } from "./keySet";
 import { loadAccountCollections } from "./collections";
-import { forgetFactoryPresets, loadPreset, loadPresets, presets, presetsFor, presetsLoaded, presetState, rackPresets, unitIndex, type PresetHost } from "./presets";
+import { loadPreset, loadPresets, presets, presetsFor, presetsLoaded, presetState, rackPresets, unitIndex, type PresetHost } from "./presets";
 import { askAndSave } from "./ui/Presets";
 import type { Ctx, LocalState, MenuEntry, Presence, QuantizeApi } from "./ui/ctx";
 import { fmtBars, meterPct } from "./values";
@@ -5198,7 +5198,7 @@ function insertMenu(sel: string, track: string, unit: string): MenuEntry[] {
       run: () => { model.removeUnits(t.id, [unit]); st.fxSel = []; ui.bump(); } },
   ];
 }
-/** An insert's presets (./presets.ts): Load Preset › (yours; the plug-in's own are on its preset line) and Save as New Preset…. */
+/** An insert's presets (./presets.ts): Load Preset › (yours) and Save as New Preset…. */
 function presetEntries(t: Track, unit: string, sel: string, ro: boolean): MenuEntry[] {
   const s = unit.startsWith("rack:") ? undefined : t.fx.find((x) => x.key === unit);
   const mine = s ? presetsFor(s).here : rackPresets();
@@ -6073,7 +6073,6 @@ function writeDemo() {
 // ---------- Plug-ins (Togeda Bridge) ----------
 
 bridge.onState = (track, key, plugin, data, params) => fxPanel.saveState(track, key, plugin, data, params);
-bridge.onRescan = forgetFactoryPresets;
 const presetHost: PresetHost = { model, bridge, project: () => project, user: () => model.user };
 bridge.onParam = (track, key, id, v) => {
   fxPanel.saveParam(track, key, id, v);

@@ -366,16 +366,6 @@ export class BridgeClient {
       case "dirty":
         if (msg.track.startsWith(PROCESS)) { this.processRev++; return this.onChange(); }
         return this.saveSoon(msg.track, msg.key);
-      case "presets":
-      case "presetLoaded":
-        if (msg.req !== undefined) { this.waiting.get(msg.req)?.ok(msg); this.waiting.delete(msg.req); }
-        if (msg.t === "presetLoaded") {
-          // The project gets its settings and values (bridge/panel.ts); the knobs read the new ones.
-          const have = this.values.get(`${msg.track}|${msg.key}`) ?? this.values.set(`${msg.track}|${msg.key}`, {}).get(`${msg.track}|${msg.key}`)!;
-          for (const p of msg.params ?? []) have[p.id] = p.v;
-          this.requestParams(msg.track, msg.key);
-        }
-        return;
       case "state":
         if (msg.req !== undefined && this.waiting.has(msg.req)) { this.waiting.get(msg.req)!.ok(msg); this.waiting.delete(msg.req); }
         if (msg.track.startsWith(PROCESS)) {
@@ -470,17 +460,6 @@ export class BridgeClient {
   async slotState(track: string, key: string): Promise<{ data: string; params: (FxParamInfo & { v: number })[] }> {
     const m = await this.request({ t: "state", track, key }, 10_000);
     if (m.t !== "state") throw new Error("Togeda Bridge sent something else.");
-    return { data: m.data, params: m.params ?? [] };
-  }
-  /** The presets a running slot's plug-in offers: its own, then preset files (by sub-folder). */
-  async presetList(track: string, key: string): Promise<{ name: string; folder: string; file: boolean }[]> {
-    const m = await this.request({ t: "presets", track, key }, 10_000);
-    return m.t === "presets" ? m.list : [];
-  }
-  /** Loads one of those presets into the running plug-in: its settings and values after. */
-  async loadPreset(track: string, key: string, i: number): Promise<{ data: string; params: (FxParamInfo & { v: number })[] }> {
-    const m = await this.request({ t: "loadPreset", track, key, i }, 20_000);
-    if (m.t !== "presetLoaded") throw new Error("Togeda Bridge sent something else.");
     return { data: m.data, params: m.params ?? [] };
   }
   /** Shows Togeda Bridge's folder dialog; the new place's id, or null if cancelled. */
@@ -803,9 +782,7 @@ export class BridgeClient {
   /** Feedback to a controller: one or more complete messages. */
   midiOut(port: string, d: number[]) { if (this.midiMine) this.send({ t: "midiOut", port, d }); }
   openEditor(track: string, key: string) { this.send({ t: "editor", track, key }); }
-  rescan() { this.send({ t: "scan" }); this.onRescan(); }
-  /** Rescan Plug-ins: preset files may have come or gone too (presets.ts). */
-  onRescan: () => void = () => {};
+  rescan() { this.send({ t: "scan" }); }
 
   // Settings go into the project a moment after the last change (one write, not one per knob step).
   private saveSoon(track: string, key: string) {
