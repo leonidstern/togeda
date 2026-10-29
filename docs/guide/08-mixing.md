@@ -116,6 +116,37 @@ The **Out** pop-up at the top of a mixer strip sends a track to another track
 or a return instead of Main, for example to put several tracks through one
 plug-in. Solo keeps the path open, as in Ableton Live.
 
+## Group tracks
+
+A group track sums the tracks inside it, like a summing stack in Logic or a
+group track in Live: one fader, pan, plug-ins and sends for all of them.
+
+- Select the tracks (**Cmd**-click their headers) and press **Cmd+G**, or
+  right-click one of them and pick **Group 3 Tracks** (with three selected).
+  The group takes the place of the first track, in its color, with the tracks
+  inside it in order.
+- The tracks inside play into the group, so their Out shows no line; give one
+  an Out of its own to send it somewhere else. The group plays to Main, or
+  wherever its own Out says. Groups can hold groups.
+- Click the arrow by the group's name to close it: its tracks are hidden, in
+  Session View too, and their clips show dimmed on the group's lane. Click it
+  again to open it. Closing is yours alone; others keep their own view.
+- Drag a track between the tracks of an open group to put it in, or out of
+  the group to take it out (or pick **Move Out of Group** in its menu).
+- A group holds no clips of its own. Soloing a track keeps its group playing.
+- **Cmd+Shift+G** (or **Ungroup Tracks** in its menu) puts the tracks back
+  where the group was and removes the group. **Delete Group and Its Tracks**
+  deletes all of them; **Cmd+Z** brings them back.
+
+In **Track View**, Cmd+G still groups the selected plug-ins into a rack.
+
+DAWproject files keep groups both ways: a group from Bitwig, Cubase or Studio
+One comes in as a group with its tracks inside.
+
+![A group track, open](images/group-tracks.png)
+
+![The same group, closed](images/group-closed.png)
+
 ## Plug-ins and racks
 
 Select a track and choose **Track** at the top left of the Detail View for

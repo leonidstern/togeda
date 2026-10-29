@@ -55,8 +55,12 @@ export type PlanTrack = {
   clips: PlanClip[];
   auto: PlanAuto[];
   sends: { to: string; db: number; pre: boolean }[];
-  /** Audio To: the key of the track or return this one plays into; absent for Main. */
+  /** Audio To: the key of the track or return this one plays into; absent for Main (or its group). */
   out?: string;
+  /** A group (a Track with Tracks inside): it sums them and holds no clips. */
+  group?: boolean;
+  /** The key of the group this track sits in. */
+  parent?: string;
   slots: PlanSlot[];
 };
 export type Report = { changed: string[]; skipped: string[] };
@@ -678,13 +682,16 @@ export async function buildPlan(project: El, zip: Zip): Promise<Plan> {
     }
     if (info.role === "vca") { skip(`${info.name}: VCA fader`); continue; }
     const isReturn = info.role === "effect";
-    // A group comes in as an audio track that its tracks play into (Audio To below).
+    // A Track with Tracks inside comes in as a group; a submix channel on its
+    // own comes in as a track that its tracks play into (Audio To below).
     const isGroup = info.group && !isReturn;
-    if (isGroup) {
-      const n = infos.filter((x) => x.parent === info || (x.channel?.attrs.destination && x.channel.attrs.destination === info.channel?.attrs.id)).length;
+    const nested = isGroup && infos.some((x) => x.parent === info);
+    if (isGroup && !nested) {
+      const n = infos.filter((x) => x.channel?.attrs.destination && x.channel.attrs.destination === info.channel?.attrs.id).length;
       change(`Group “${info.name}” comes in as a track that its ${plural(n, "track")} play into (Audio To), with its volume, pan, plug-ins and automation.`);
     }
-    const audioClips = t?.audio ?? [];
+    const audioClips = nested ? [] : t?.audio ?? [];
+    if (nested && t?.audio.length) skip(`${info.name}: ${plural(t.audio.length, "clip")} on a group track`);
     const content = info.el.attrs.contentType ?? "";
     if (!isReturn && !isGroup && !audioClips.length && !slotsOf.has(info) && (t?.notes || (content && !content.includes("audio")))) {
       const inst = info.channel ? devices(info.channel).filter((d) => d.attrs.deviceRole === "instrument").map((d) => d.attrs.deviceName || d.attrs.name).filter(Boolean) : [];
@@ -699,7 +706,8 @@ export async function buildPlan(project: El, zip: Zip): Promise<Plan> {
       pan: panOf(info.channel),
       mute: muteOf(info.channel),
       fx: await plugins(info), clips: isReturn ? [] : audioClips, auto: [], sends: [],
-      slots: isReturn ? [] : slotsOf.get(info) ?? [],
+      slots: isReturn || nested ? [] : slotsOf.get(info) ?? [],
+      ...(nested ? { group: true } : {}),
     };
     plan.auto = lanesFor(info, t?.auto ?? []);
     if (isReturn) {
@@ -737,18 +745,20 @@ export async function buildPlan(project: El, zip: Zip): Promise<Plan> {
   for (const info of infos) {
     const plan = planOf.get(info);
     if (!plan || plan.kind !== "audio") continue;
+    let up = info.parent;
+    while (up && !planOf.has(up)) up = up.parent;
+    const home = up && up.role !== "master" ? planOf.get(up)! : null;
+    if (home?.group) plan.parent = home.key; // a track inside a group plays into it
     let dest = info.channel?.attrs.destination;
     if (!dest) {
-      let up = info.parent;
-      while (up && !planOf.has(up)) up = up.parent;
-      if (up && up.role !== "master") plan.out = planOf.get(up)!.key;
+      if (home && !home.group) plan.out = home.key;
       continue;
     }
     for (let k = 0; dest && k < 32; k++) {
       const d = byChannel.get(dest);
       if (!d || d.role === "master") break;
       const target = planOf.get(d);
-      if (target && target !== plan) { plan.out = target.key; break; }
+      if (target && target !== plan) { if (target !== home || !home.group) plan.out = target.key; break; }
       dest = d.channel?.attrs.destination;
     }
   }

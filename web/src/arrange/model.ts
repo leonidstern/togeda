@@ -118,6 +118,16 @@ export type Track = {
   id: string; kind: "audio" | "return"; name: string; color: number; volumeDb: number; pan: number; mute: boolean;
   lanes: Lane[]; comp: Record<string, string>; comps: Comp[]; fx: FxSlot[]; racks: FxRack[]; sends: Record<string, Send>;
   out: string | null; input: string | null;
+  /**
+   * A group track (Logic's summing stack, Live's group): an audio track with
+   * no clips whose members are its children in the track tree. A member
+   * with no Audio To plays into it. Groups can hold groups.
+   */
+  group?: boolean;
+  /** The group this track is in, or null at the top. */
+  parent?: string | null;
+  /** How many groups deep (0 at the top). */
+  depth?: number;
 };
 /** Where a track plays, after loop checks. `wanted` is what its Audio To says. */
 export type Route = { to: string | null; wanted: string | null; problem: "loop" | "missing" | null };
@@ -262,8 +272,12 @@ export type ImportTrack = {
   kind: "audio" | "return"; name: string; color: number; volumeDb: number; pan: number; mute: boolean;
   fx: ImportFx[];
   sends: { to: number; db: number; pre: boolean }[];
-  /** Audio To, by index into `tracks`; null for the master. */
+  /** Audio To, by index into `tracks`; null for the master (or the group it's in). */
   out: number | null;
+  /** A group: its tracks sit inside it (by `parent`) and play into it. */
+  group?: boolean;
+  /** The group this track sits in, by index into `tracks` (an earlier one). */
+  parent?: number | null;
   clips: { tick: number; blob: string; frames: number; offset: number; name: string; fades: Fades | null;
     warp?: { wb: number; wm: WarpMarker[]; mode: WarpMode };
     /** From an AAF (aaf/apply.ts): clip gain and its line, a crossfade with the clip before, clip mute, the file's channel, spotted to the picture. */
@@ -394,10 +408,23 @@ export class Model {
     const m = this.masterTrack();
     return m ? [...this.allTracks(), m] : this.allTracks();
   }
+  /** Live track nodes in track order: each group, then its members (a deleted group hides its members). */
+  private walk(): { n: LoroTreeNode; parent: string | null; depth: number }[] {
+    const out: { n: LoroTreeNode; parent: string | null; depth: number }[] = [];
+    const visit = (ns: LoroTreeNode[], parent: string | null, depth: number) => {
+      for (const n of ns) {
+        if (n.data.get("deleted")) continue;
+        out.push({ n, parent, depth });
+        if (n.data.get("group") === true && depth < 8) visit(n.children() ?? [], nodeKey(n), depth + 1);
+      }
+    };
+    visit(this.tree.roots(), null, 0);
+    return out;
+  }
   private nodes(kind: Track["kind"]): Track[] {
-    return this.tree.roots()
-      .filter((n) => n.data.get("kind") === kind && !n.data.get("deleted"))
-      .map((n) => {
+    return this.walk()
+      .filter(({ n }) => n.data.get("kind") === kind)
+      .map(({ n, parent, depth }) => {
         const d = n.data;
         const lanes: Lane[] = [];
         const comp: Record<string, string> = {};
@@ -432,6 +459,7 @@ export class Model {
           sends,
           out: kind === "audio" ? peer.or(peer.str, d.get("out"), null) : null,
           input: kind === "audio" ? peer.or(peer.str, d.get("in"), null) : null,
+          group: kind === "audio" && d.get("group") === true, parent, depth,
         };
       });
   }
@@ -455,7 +483,7 @@ export class Model {
     for (const t of tracks) {
       const wanted = t.out && t.out !== t.id ? t.out : null;
       let problem: Route["problem"] = null;
-      let to = wanted;
+      let to = wanted ?? (t.parent && ids.has(t.parent) ? t.parent : null); // no Audio To: into its group
       if (to && !ids.has(to)) { problem = "missing"; to = null; }
       for (let x = to, k = 0; x && k <= tracks.length; x = out.get(x)?.to ?? null, k++)
         if (x === t.id) { problem = "loop"; to = null; break; }
@@ -777,7 +805,7 @@ export class Model {
   node(id: string): LoroTreeNode | undefined {
     const n = this.tree.has(id as TreeID) ? this.tree.getNodeByID(id as TreeID) : undefined;
     if (n && !this.tree.isNodeDeleted(n.id)) return n;
-    return this.tree.roots().find((r) => r.data.get("id") === id);
+    return this.tree.nodes().find((r) => !this.tree.isNodeDeleted(r.id) && r.data.get("id") === id);
   }
   /** A new top-level node that keeps its first id (see node()). */
   private newNode(): LoroTreeNode {
@@ -1173,12 +1201,69 @@ export class Model {
     this.doc.commit();
   }
   /** Moves a track before another one, or after the last one when `before` is null. */
+  /**
+   * Moves a track before another one (into that one's group), or to the end
+   * at the top when `before` is null. A group can't go into itself.
+   */
   moveTrack(id: string, before: string | null) {
     const node = this.trackNode(id);
-    const lastId = this.tracks().at(-1)?.id;
+    const lastId = this.tracks().filter((t) => !t.parent).at(-1)?.id;
     const target = before ? this.trackNode(before) : lastId && lastId !== id ? this.trackNode(lastId) : undefined;
-    if (!node || !target || before === id) return;
+    if (!node || !target || before === id || this.inside(before ?? "", id)) return;
     if (before) node.moveBefore(target); else node.moveAfter(target);
+    this.doc.commit();
+  }
+  /** Moves a track into a group, as its last member (`group` null: out to the top, after its group). */
+  moveIntoGroup(id: string, group: string | null) {
+    const node = this.trackNode(id);
+    if (!node || id === group || (group && this.inside(group, id))) return;
+    if (group) { const g = this.trackNode(group); if (!g) return; node.move(g, g.children()?.length ?? 0); }
+    else { const p = node.parent(); if (!p) return; node.moveAfter(p); }
+    this.doc.commit();
+  }
+  /** Whether track `id` is `group` or inside it, at any depth. */
+  inside(id: string, group: string): boolean {
+    for (let x: string | null | undefined = id, k = 0; x && k < 16; x = this.track(x)?.parent, k++) if (x === group) return true;
+    return false;
+  }
+  /** The group's members, at any depth, in track order. */
+  members(group: string): string[] {
+    return this.tracks().filter((t) => t.id !== group && this.inside(t.id, group)).map((t) => t.id);
+  }
+  /**
+   * Cmd+G on tracks: a group track where the first of them was, with them in
+   * it in track order, in the first one's color. Returns its id. One undo step.
+   */
+  groupTracks(ids: string[], name = "Group"): string | null {
+    const order = this.tracks().filter((t) => t.kind === "audio" && ids.includes(t.id));
+    // Inside a group only one level: a member of a picked group goes along with it.
+    const picked = order.filter((t) => !order.some((o) => o.id !== t.id && this.inside(t.id, o.id)));
+    if (!picked.length) return null;
+    const first = this.trackNode(picked[0].id)!;
+    const parent = first.parent();
+    const g = parent ? parent.createNode(first.index() ?? 0) : this.tree.createNode(undefined, first.index() ?? 0);
+    g.data.set("id", g.id);
+    for (const [k, v] of Object.entries({ kind: "audio", group: true, name, color: picked[0].color, volumeDb: 0, pan: 0, mute: false }))
+      g.data.set(k, v as never);
+    picked.forEach((t, i) => {
+      const n = this.trackNode(t.id)!;
+      n.move(g, i);
+      if (n.data.get("out") === g.id) n.data.set("out", null);
+    });
+    this.doc.commit();
+    return g.id;
+  }
+  /** Ungroup: the members go where the group was, in order, and the group track is deleted. One undo step. */
+  ungroup(id: string) {
+    const g = this.trackNode(id);
+    if (!g || g.data.get("group") !== true) return;
+    let after = g;
+    for (const n of [...(g.children() ?? [])]) {
+      n.moveAfter(after);
+      if (n.data.get("out") === id) n.data.set("out", null);
+      after = n;
+    }
+    g.data.set("deleted", { by: this.user, at: Date.now() });
     this.doc.commit();
   }
   /**
@@ -1189,7 +1274,8 @@ export class Model {
    */
   duplicateTrack(id: string): string | null {
     const src = this.trackNode(id), t = this.tracks().find((x) => x.id === id);
-    if (!src || !t) return null;
+    // A group track's copy would be an empty group: not offered.
+    if (!src || !t || t.group) return null;
     const node = this.newNode();
     node.moveAfter(src);
     const nid = nodeKey(node), d = node.data, from = src.data;
@@ -1872,9 +1958,17 @@ export class Model {
       const node = this.newNode();
       const d = node.data;
       for (const [k, v] of Object.entries({ kind: t.kind, name: t.name.slice(0, 64), color: t.color, volumeDb: t.volumeDb, pan: t.pan, mute: t.mute })) d.set(k, v);
+      if (t.group && t.kind === "audio") d.set("group", true);
       writeFx(d, t.fx, 0);
       grow(200);
-      return { id: node.id, d };
+      return { id: node.id, d, node };
+    });
+    // Groups: each track into its group, in order (a group always comes before its tracks).
+    spec.tracks.forEach((t, i) => {
+      const p = t.parent ?? null;
+      if (p === null || p >= i || !spec.tracks[p]?.group) return;
+      const g = ids[p].node;
+      ids[i].node.move(g, g.children()?.length ?? 0);
     });
     spec.tracks.forEach((t, i) => {
       const { id, d } = ids[i];

@@ -259,7 +259,7 @@ test("plug-ins: VST3 preset becomes the bridge's DBV3 blob, AU preset gives the 
   assert.deepEqual(lane.points.map((p) => [p.sec, p.value, p.hold]), [[0, 0.2, false], [(4 * 60) / 155, 0.8, true]]);
 });
 
-test("groups come in as tracks their tracks play into; returns and sends; volume, pan and Main automation", async () => {
+test("groups come in as groups with their tracks inside; returns and sends; volume, pan and Main automation", async () => {
   const plan = await read(`<Project version="1.0"><Application name="Cubase" version="14"/>
     <Transport><Tempo unit="bpm" value="100"/></Transport>
     <Structure>
@@ -285,7 +285,9 @@ test("groups come in as tracks their tracks play into; returns and sends; volume
   assert.deepEqual(plan.tracks.map((t) => [t.name, t.kind]), [["Drums", "audio"], ["Kick", "audio"], ["Reverb", "return"], ["Delay", "return"]]);
   const [drums, kick] = plan.tracks;
   assert.deepEqual([drums.volumeDb, drums.pan, drums.mute, drums.fx.map((f) => f.name), drums.clips.length], [-6, 0.5, true, ["Glue"], 0], "the group keeps its own mixer and plug-ins");
-  assert.equal(kick.out, drums.key, "Kick plays into the group");
+  assert.equal(drums.group, true, "a Track with Tracks inside is a group");
+  assert.equal(kick.parent, drums.key, "Kick sits in the group");
+  assert.equal(kick.out, undefined, "and plays into it with no Audio To");
   assert.equal(drums.out, undefined, "the group plays to Main");
   assert.equal(kick.volumeDb, -3, "nothing folded in");
   assert.equal(kick.mute, false);
@@ -299,11 +301,10 @@ test("groups come in as tracks their tracks play into; returns and sends; volume
   assert.equal(plan.tracks[2].volumeDb, -2);
   assert.equal(plan.master.volumeDb, -1);
   assert.deepEqual(plan.master.auto[0].points.map((p) => [p.sec, p.value]), [[4.8, -10]]);
-  assert.ok(plan.report.changed.some((s) => s.startsWith('Group “Drums” comes in as a track that its 1 track play')), plan.report.changed.join("\n"));
   assert.ok(plan.report.skipped.some((s) => s === "Kick: automation of send levels"), plan.report.skipped.join("\n"));
 });
 
-test("Audio To: a channel routed into another track, a group or a return; a track inside a group with no destination plays into it", async () => {
+test("Audio To: a channel routed into another track, a submix or a return; a track inside a group sits in it", async () => {
   const clip = (t) => `<Lanes track="${t}"><Clips><Clip time="0" duration="4" contentTimeUnit="seconds"><Audio duration="3" channels="2" sampleRate="48000"><File path="a.wav"/></Audio></Clip></Clips></Lanes>`;
   const plan = await read(`<Project version="1.0"><Transport><Tempo unit="bpm" value="120"/></Transport>
     <Structure>
@@ -320,8 +321,8 @@ test("Audio To: a channel routed into another track, a group or a return; a trac
     <Arrangement><Lanes timeUnit="beats">${["b", "s", "h", "c", "v", "k"].map(clip).join("")}</Lanes></Arrangement></Project>`, { "a.wav": wav() });
   const by = Object.fromEntries(plan.tracks.map((t) => [t.name, t]));
   assert.equal(by.Snare.out, by.Bus.key, "into an audio track");
-  assert.equal(by.Hat.out, by.Group.key, "into the group");
-  assert.equal(by.Clap.out, by.Group.key, "no destination: the group it sits in");
+  assert.deepEqual([by.Hat.parent, by.Hat.out], [by.Group.key, undefined], "in the group, routed to it");
+  assert.deepEqual([by.Clap.parent, by.Clap.out], [by.Group.key, undefined], "in the group, no destination");
   assert.equal(by.Group.out, by.Bus.key, "the group into the bus");
   assert.equal(by.Vox.out, by.Verb.key, "into a return");
   assert.equal(by.Keys.out, undefined, "the master");
@@ -598,6 +599,56 @@ test("plug-in settings stored by hash: the project keeps only the hash, export a
     storeState: async (s) => { bucket.set(hash, s); return hash; }, group: (w) => w(), progress: () => {} });
   const slot = m2.masterTrack().fx[0];
   assert.deepEqual([slot.state, slot.stateHash, bucket.get(hash)], [null, hash, b64], "import stores the settings and keeps the hash");
+});
+
+test("groups: a submix on its own stays a track others play into; groups export nested and come back as groups", async () => {
+  const flat = await read(`<Project version="1.0"><Transport><Tempo unit="bpm" value="120"/></Transport>
+    <Structure>
+      <Track id="b" name="Sub" contentType="audio"><Channel id="bc" role="submix" destination="mc"/></Track>
+      <Track id="t" name="Tom" contentType="audio"><Channel id="tc" destination="bc"/></Track>
+      <Track id="m" name="Master"><Channel id="mc" role="master"/></Track>
+    </Structure><Arrangement><Lanes timeUnit="beats"/></Arrangement></Project>`, {});
+  const fb = Object.fromEntries(flat.tracks.map((t) => [t.name, t]));
+  assert.deepEqual([fb.Sub.group, fb.Tom.parent, fb.Tom.out], [undefined, undefined, fb.Sub.key], "a flat submix keeps Audio To");
+  assert.ok(flat.report.changed.some((x) => x.startsWith("Group “Sub” comes in as a track that its 1 track play")), flat.report.changed.join("\n"));
+
+  const { Model } = await vite.ssrLoadModule("/src/arrange/model.ts");
+  const { writeDawproject } = await vite.ssrLoadModule("/src/arrange/dawproject/write.ts");
+  const { importDawproject } = await vite.ssrLoadModule("/src/arrange/dawproject/apply.ts");
+  const { Zip } = await vite.ssrLoadModule("/src/arrange/dawproject/zip.ts");
+  const project = (user) => {
+    const m = new Model(new loro.LoroDoc(), user);
+    const main = m.tree.createNode();
+    main.data.set("kind", "master");
+    m.meta.set("masterId", main.id);
+    return m;
+  };
+  const m = project("anna");
+  const rate = m.rate();
+  const t = (name) => ({ kind: "audio", name, color: 0, volumeDb: 0, pan: 0, mute: false, fx: [], sends: [], out: null, auto: [],
+    clips: [{ tick: 0, blob: "h1", frames: rate, offset: 0, name, fades: null }] });
+  const [kick, snare, hat, keys] = m.importProject({ bpm: 120, sig: [4, 4], clearEmpty: false, markers: [], master: null,
+    tracks: [t("Kick"), t("Snare"), t("Hat"), t("Keys")] });
+  const drums = m.groupTracks([kick, snare], "Drums");
+  const top = m.groupTracks([drums, hat], "All Drums");
+  assert.deepEqual(m.tracks().map((x) => [x.name, x.depth ?? 0, x.parent ? m.track(x.parent).name : null]),
+    [["All Drums", 0, null], ["Drums", 1, "All Drums"], ["Kick", 2, "Drums"], ["Snare", 2, "Drums"], ["Hat", 1, "All Drums"], ["Keys", 0, null]], "nested in order");
+  assert.equal(m.routes().get(kick)?.to, drums, "Kick plays into its group");
+  assert.equal(m.routes().get(drums)?.to, top, "the group into its group");
+
+  const pcm = new Map([["h1", { channels: [new Float32Array(rate), new Float32Array(rate)], frames: rate }]]);
+  const out = writeDawproject(m, { title: "Song", format: "int24", audio: (h) => pcm.get(h), audioName: () => "a" });
+  const zipped = await Zip.open(out.blob);
+  const xml = await zipped.text(zipped.find("project.xml"));
+  assert.ok(/<Track [^>]*name="All Drums"[^>]*><Channel [^>]*role="submix"[^>]*>.*?<\/Channel><Track [^>]*name="Drums"/s.test(xml), "the group nests its tracks");
+
+  const m2 = project("ben");
+  const media = { importFile: async (f) => ({ hash: `h:${f.name}`, name: f.name, rate, channels: 2, frames: Math.floor((f.size - 44) / 6) }) };
+  const report = await importDawproject(new File([out.blob], "song.dawproject"), { model: m2, media, user: "ben", group: (w) => w(), progress: () => {} });
+  assert.deepEqual(m2.tracks().map((x) => [x.name, !!x.group, x.parent ? m2.track(x.parent).name : null]),
+    [["All Drums", true, null], ["Drums", true, "All Drums"], ["Kick", false, "Drums"], ["Snare", false, "Drums"], ["Hat", false, "All Drums"], ["Keys", false, null]], "groups come back");
+  assert.ok(m2.tracks().every((x) => x.out === null || x.out === undefined), "with no Audio To");
+  assert.ok(report.imported[0].startsWith("4 audio tracks, 2 groups"), report.imported.join("\n"));
 });
 
 test("not a DAWproject file", async () => {
