@@ -2188,6 +2188,8 @@ let hoverAuto: string | null = null;
 let hoverRuler: "zoom" | "play" | null = null;
 /** The clip part under the pointer when it can be edited (trim edges, fades, the name bar), for its cursor. */
 let hoverPart: string | null = null, hoverPill = false, altHeld = false;
+/** The pointer is over an automation lane: Option changes its cursor at once. */
+let overLane = false;
 // Live's ruler cursors: a magnifier over the bar numbers, a speaker over the play strip.
 const svgCursor = (body: string, x: number, y: number, fallback: string) =>
   `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' width='20' height='20'>${body}</svg>`)}") ${x} ${y}, ${fallback}`;
@@ -2271,7 +2273,9 @@ function onMove(ev: PointerEvent) {
   hoverCurve = h.area === "lane" && (h.part === "curve-in" || h.part === "curve-out");
   hoverRepeat = h.area === "lane" && h.part === "loop";
   hoverSelect = h.area === "lane" && (h.part === "select" || (!h.clip && h.row !== null && rows[h.row]?.kind === "track"));
-  hoverAuto = !drag && h.area === "lane" && h.row !== null && rows[h.row]?.kind === "auto" ? autoEdit.cursorAt(h.row, h.tick, x, y) : null;
+  hoverAuto = !drag && h.area === "lane" && h.row !== null && rows[h.row]?.kind === "auto" ? autoEdit.cursorAt(h.row, h.tick, x, y, altHeld) : null;
+  overLane = h.area === "lane" && h.row !== null && rows[h.row]?.kind === "auto";
+  if (!drag && !overLane) autoEdit.unhover();
   hoverLoop = h.area === "play" && st.loop.e > st.loop.s && h.tick > st.loop.s && h.tick < st.loop.e;
   hoverRuler = h.area === "bars" ? "zoom" : h.area === "play" ? "play" : null;
   hoverPart = h.area === "lane" && h.clip?.editable && !h.clip.dim && canEdit() && !rangeEdge(x, h.row) ? h.part : null;
@@ -2662,9 +2666,16 @@ canvasEl.addEventListener("pointermove", (ev) => {
 canvasEl.addEventListener("pointerleave", () => {
   info.canvas(""); pointerText(null);
   if (snapHover !== null && !drag) { snapHover = null; scene.snapLine = null; invalidate(false); }
+  overLane = false;
+  if (!drag && !autoEdit.dragging()) autoEdit.unhover();
 });
 // Option held: the name bar's cursor says a drag copies.
-for (const t of ["keydown", "keyup"] as const) addEventListener(t, (ev) => { if (ev.altKey !== altHeld) { altHeld = ev.altKey; setCursor(); } });
+for (const t of ["keydown", "keyup"] as const) addEventListener(t, (ev) => {
+  if (ev.altKey === altHeld) return;
+  altHeld = ev.altKey;
+  // Over a lane, Option turns the pointer into the pencil's crosshair at once.
+  if (lastMove && !drag && !autoEdit.dragging() && overLane) onMove(lastMove); else setCursor();
+});
 /** The info bar's Pointer readout: where the pointer is on the timeline (Pro Tools' Cursor display), snapped as a click would be. */
 let pointerShown = "";
 function pointerText(tick: number | null) {
