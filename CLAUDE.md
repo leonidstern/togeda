@@ -207,6 +207,9 @@ follow, add one line here in the same PR.
   time. Clicking a track never moves the playhead (only bar numbers, the play
   strip and the filmstrip do).
 - Version History shows name and time only, no per-edit summaries.
+- A file dropped from My Library (Leo 2026-10-29): its clip goes in at once,
+  in the loading look, and the server's yes comes behind it; if the server
+  refuses, the clip comes back out (Undo skips that) with "Couldn't add …".
 - Undo (Leo 2026-10-29, "do recs" on the undo audit): Cmd+Z undoes only your
   own edits and never puts back a value a collaborator changed since (it says
   "Kept a newer change by Ben"); each step has a name ("Undo Duplicate: 4
