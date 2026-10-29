@@ -61,8 +61,21 @@ s = await shown();
 ok("a click with the Detail View hidden opens it on the clip", s.sel.join() === b && !s.hidden && !s.fx && /Session clip on/.test(s.head), JSON.stringify(s));
 if (SHOTS) await page.screenshot({ path: `${SHOTS}/session-clip-view.png` });
 
+/**
+ * A drag from one slot to another, with the target scrolled into view first: dragTo scrolls between the
+ * press and the move, and the browser then drags whatever slot is under the pointer.
+ */
+async function drag(from, to) {
+  await to.scrollIntoViewIfNeeded();
+  const f = await from.boundingBox(), t = await to.boundingBox();
+  await page.mouse.move(f.x + 80, f.y + 15);
+  await page.mouse.down();
+  await page.mouse.move(t.x + 80, t.y + 15, { steps: 8 });
+  await page.mouse.up();
+}
+
 // 3. Dragging a clip onto another clip swaps them.
-await slot(drums, s1).dragTo(slot(drums, s2), { sourcePosition: { x: 80, y: 30 }, targetPosition: { x: 80, y: 30 } });
+await drag(slot(drums, s1), slot(drums, s2));
 await sleep(300);
 const after = [await at(drums, s1), await at(drums, s2)];
 ok("a clip dragged onto another swaps places with it", after[0] === b && after[1] === a, JSON.stringify({ a, b, after }));
@@ -71,12 +84,24 @@ await page.keyboard.press("ControlOrMeta+z");
 await sleep(300);
 ok("one undo puts both back", (await at(drums, s1)) === a && (await at(drums, s2)) === b);
 
+// The arrows scroll to the slot they select, clear of the column heads and the mixer (Leo 2026-10-29).
+await page.evaluate(() => { document.querySelector("#session-grid").parentElement.parentElement.scrollTop = 0; });
+await slot(drums, scenes[0]).click({ position: { x: 80, y: 20 } });
+for (let i = 1; i < scenes.length; i++) await page.keyboard.press("ArrowDown");
+await sleep(200);
+const seen = await page.evaluate(([t, sc]) => {
+  const box = document.querySelector("#session-grid").parentElement.parentElement, r = document.querySelector(`#session [data-slot="${t}/${sc}"]`).getBoundingClientRect();
+  const head = box.querySelector(".sticky.top-0").getBoundingClientRect(), foot = box.querySelector(".sticky.bottom-0").getBoundingClientRect();
+  return { at: __arrange.st.slot?.scene === sc, top: Math.round(r.top - head.bottom), bottom: Math.round(foot.top - r.bottom) };
+}, [drums, scenes.at(-1)]);
+ok("the arrows scroll to the slot they select, above the mixer", seen.at && seen.top >= 0 && seen.bottom >= 0, JSON.stringify(seen));
+
 // 4. Dragging onto an empty slot still just moves.
 const empty = await page.evaluate(([t, sc]) => sc.find((x) => !__arrange.session.data.at(t, x)) ?? null, [tracks[4], scenes]);
 const g = empty && await page.evaluate(([t, sc]) => sc.map((x) => __arrange.session.data.at(t, x)?.id).find(Boolean), [tracks[4], scenes]);
 if (empty && g) {
   const from = await page.evaluate(([id]) => __arrange.session.data.clips().find((c) => c.id === id).scene, [g]);
-  await slot(tracks[4], from).dragTo(slot(tracks[4], empty), { sourcePosition: { x: 80, y: 30 }, targetPosition: { x: 80, y: 30 } });
+  await drag(slot(tracks[4], from), slot(tracks[4], empty));
   await sleep(300);
   ok("a clip dragged onto an empty slot moves there", (await at(tracks[4], empty)) === g && !(await at(tracks[4], from)));
 }

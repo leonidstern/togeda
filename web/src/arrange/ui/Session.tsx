@@ -118,8 +118,10 @@ export function SessionView() {
   return shown.current = (
     <section id="session" aria-label="Session View" className="flex-1 min-w-0 flex flex-col bg-lane">
       {/* One scroll box for both directions: the column heads stick to its top, the mixer to its
-          bottom and the Main column to its right edge, so they stay in view however wide the set is. */}
-      <div ref={scroller} className="flex-1 min-h-0 overflow-auto">
+          bottom and the Main column to its right edge, so they stay in view however wide the set is.
+          Its scroll padding is what they cover, so a slot scrolled into view (the arrows) comes out clear of them. */}
+      <div ref={scroller} className="flex-1 min-h-0 overflow-auto"
+        style={{ scrollPaddingTop: HEAD_H, scrollPaddingBottom: (scenes.length ? 29 : 0) + 5 + mixerH, scrollPaddingRight: MAIN + 11 }}>
         <div className="min-h-full min-w-full flex flex-col" style={{ width }}>
           <Row className="sticky top-0 z-20 bg-lane pt-1.5 pb-[3px]">
             {cols.map((c) => <ColumnHead key={c.id} c={c} selected={app.selectedTracks().includes(c.id)} />)}
