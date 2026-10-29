@@ -6,6 +6,12 @@ that is not obvious from the code: product names, Leo's rules, and the
 decisions already made, so nobody asks him again. Read it before any work.
 README.md and docs/dev/ explain the code; this file explains the choices.
 
+Focus (Leo 2026-10-29): Togeda is a collaboration tool for music and for
+TV/film post-production ("we support all they need"), not a generic DAW.
+Docs, videos and feature research lead with working together (share,
+comment, review, history) and picture work (spot, stamps, AAF, conform,
+deliver, loudness).
+
 Keep this file current: when Leo makes a decision that later work must
 follow, add one line here in the same PR.
 
@@ -57,7 +63,21 @@ follow, add one line here in the same PR.
 - **Show, don't describe.** Leo often reads on his phone: give results as
   screenshots or a short page, not long text. Lead with the result.
 - He picks among options quickly ("1-3", "b", "all recs"). Read his short
-  answers literally and say how you read them.
+  answers literally and say how you read them. "recs" or "do recs" means
+  build exactly the options you marked as recommended, nothing more; so
+  every research page numbers its options and marks the recommended ones.
+  Options he didn't pick are not offered again unless he asks.
+- **Leo calls the info bar the "text bar".** Icon-only toolbar buttons are
+  fine when the info bar names them (Leo 2026-10-28: no captions under the
+  toolbar's compact fields).
+- Real-device tests (persona and scenario rounds) run on Leo's MacBook Pro
+  through Remote Control (visible Chrome, real Safari, the signed Bridge with
+  his own plug-ins); headless cloud Chromium is for quick regression checks
+  only. Phones stay emulated.
+- During scheduled or overnight runs never ask or wait for Leo: pick the
+  documented defaults, note each call, and leave a morning summary.
+- The Claude GitHub App isn't installed on this repo, so PR events (CI,
+  reviews, merges) don't reach sessions: check PRs and CI by hand.
 - **Don't re-raise parked or dropped ideas** (list below) unless he does.
 - Shortcuts: Pro Tools first, Live where Pro Tools has none or the browser
   keeps the key. Every new key goes through `web/scripts/keys-test.mjs`
@@ -200,13 +220,23 @@ follow, add one line here in the same PR.
   and every WAV Togeda writes (exports, Commit, Render, Consolidate, Save to
   Computer) carries bext. Video sound has none.
 - AAF: import first (own reader, pyaaf2 as reference), then export for Pro
-  Tools, then linked media. No OMF.
+  Tools, then linked media. No OMF. Stems/M&E inside the editor's .mov are
+  on hold.
+- Engine (Leo 2026-10-29): the browser engine comes first (dropout causes,
+  load meters, safe mode, disk streaming). A native engine in Togeda Bridge
+  (Mac playback first, behind a switch, browser engine stays the default) is
+  specced but waits for Leo's go; don't build it before he says so.
+- Detail View (Clip/Track View) is a fixed 304 px, with no resize
+  (Leo 2026-10-28).
+- The plug-in picker keeps favorites only: no Recent or By Type lists
+  (Leo 2026-10-29).
 - Plug-ins: Togeda Bridge only *runs* plug-ins (AU via Apple APIs, VST3 on
   Steinberg's MIT SDK, CLAP; no JUCE). Search, chains, racks, params and UI
   live in the browser. **Pairing is the only trust step: no per-plug-in load
   prompt.** Plug-in favorites are five Live-style colored collections.
 - Waveforms like Logic (outer peak + inner RMS); clips solid in track color
-  with a darker waveform.
+  with a darker waveform. A peak rim under 4 px round the RMS isn't drawn
+  (the RMS fills to the peak; Leo 2026-10-29 "drop" the grey outline).
 - Storage cleanup (Leo 2026-10-28): projects in Trash are deleted for good
   after 30 days; a blob no project references is deleted 30 days later;
   unverified uploads after 7 days (media-jobs cleanup.rs). No "Delete
@@ -214,11 +244,18 @@ follow, add one line here in the same PR.
 
 ### Parked or dropped (don't raise again)
 
-Capture/BPM-detect-when-stopped (dropped), the Bridge playing the whole mix
-natively (parked), MIDI tracks and instruments (parked), the timeline
-playhead layer, meters on the Clip FX card, Apple track colors, the Mixer
-panel, edit summaries in History, FLAC for Clip FX renders, renaming inserts
-(Leo 2026-10-29: inserts keep the plug-in's name).
+Capture/BPM-detect-when-stopped (dropped), MIDI tracks and instruments
+(parked), the timeline playhead layer, meters on the Clip FX card, Apple
+track colors, the Mixer panel, edit summaries in History, FLAC for Clip FX
+renders, renaming inserts (Leo 2026-10-29: inserts keep the plug-in's name),
+a Mac desktop app (Electron shell with Bridge inside; parked 2026-10-29),
+GPU shader waveforms (parked 2026-10-29 after smooth zoom "works fast";
+raise only if Leo reports zoom blur or lag), Sequence Clips, Align Starts to
+Insert Line, showing a knob's automation lane when it moves, pushing later
+automation points, fade-anchored trims, and Pro Tools' Scrub, audition with
+pre-roll, zoom presets and named track heights (left out as rudimentary),
+new comments in Togeda Bridge (banners, an inbox that works with the browser
+closed, reply from a banner; Leo 2026-10-29 "no").
 
 ## Hosting and deploy
 
@@ -269,7 +306,9 @@ panel, edit summaries in History, FLAC for Clip FX renders, renaming inserts
   A mass edit reads `clips()` once (`workingClips`): every unsaved write makes
   `clips()` read the doc again.
 - Local stack: docs/dev/setup.md. Rebuild the engine Wasm after engine
-  changes on main (stale Wasm gives "_daw_* is not a function").
+  changes on main (stale Wasm gives "_daw_* is not a function"). Let the api
+  create schema `daw` itself (it runs the migrations; hand-applied ones land
+  in `public` and the api then panics).
 - Force pushes are often blocked: after a squash merge, restart the branch
   from origin/main and `git merge -s ours` the old branch tip before pushing.
 - Kill local services by PID; `pkill -f relay` can kill your own shell.
@@ -287,4 +326,7 @@ decisions above: where they disagree, this file and the code win.
 Ardour's source (features to files; GPL, read only)
 (feature map with Togeda status, one-line-per-section indexes with page
 links). Use it before rereading a manual; the full text is in project files
-`browser-daw/reference/` (README there).
+`browser-daw/reference/` (README there). The manuals' text is the vendors'
+copyright, so only indexes and the feature map go in the repo, and
+docs/reference stays private (only docs/guide is published to togeda.app).
+Update the Togeda status in TOPICS.md when a feature ships.

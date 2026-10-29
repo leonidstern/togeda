@@ -26,8 +26,10 @@ const message = z.discriminatedUnion("t", [
   z.object({ t: z.literal("paired"), id, token: id }),
   z.object({ t: z.literal("ready"), mac: z.optional(id) }),
   z.object({ t: z.literal("plugins"), list: z.array(plugin).check(z.maxLength(20_000)), scanning: z.optional(z.boolean()) }),
-  z.object({ t: z.literal("chain"), track: id, stream: z.int(), latency: num, slots: z.array(slot).check(z.maxLength(256)) }),
-  z.object({ t: z.literal("latency"), track: id, samples: num }),
+  // realign: the bridge lines a running stream up with a new latency itself (Chain::refreshLatency);
+  // older bridges need a new epoch for it.
+  z.object({ t: z.literal("chain"), track: id, stream: z.int(), latency: num, realign: z.optional(z.boolean()), slots: z.array(slot).check(z.maxLength(256)) }),
+  z.object({ t: z.literal("latency"), track: id, samples: num, realign: z.optional(z.boolean()) }),
   z.object({ t: z.literal("params"), track: id, key: id, list: z.array(param).check(z.maxLength(4000)) }),
   z.object({ t: z.literal("param"), track: id, key: id, i: z.int(), id: z.optional(str), v: num, text: str, echo: z.optional(z.boolean()) }),
   z.object({ t: z.literal("dirty"), track: id, key: id }),

@@ -49,7 +49,7 @@ function Detail() {
   // In the Session View the Clip View shows the selected Session clip.
   const sclip = st.view === "session" && st.sessionSel.length === 1 ? session.data.clips().find((x) => x.id === st.sessionSel[0]) : undefined;
   const ids = st.selection.map((k) => k.split("@")[0]);
-  const clip = ids.length === 1 ? model.clips().find((x) => x.id === ids[0]) : undefined;
+  const clip = ids.length === 1 ? model.clipById(ids[0]) : undefined;
   const track = view === "track"
     ? model.track(st.selectedTrack)
     : clip && model.tracks().find((t) => t.id === clip.span.t);

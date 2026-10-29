@@ -1,6 +1,6 @@
 # Getting started
 
-Togeda runs at **https://studio.togeda.app**. The studio needs no installer:
+Togeda runs at **https://studio.togeda.app**. Unlike a desktop DAW, it needs no installer:
 sign in, and your projects and their audio are stored online, ready on any
 computer you sign in on. This chapter covers signing in, projects, the
 project window, updates, adding audio and sharing.

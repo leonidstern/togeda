@@ -15,6 +15,22 @@ export function signal(): Signal {
   };
 }
 
+/**
+ * The panels' signal. bump() is for this person's own changes; shared() for
+ * changes that came through the project doc or other people's presence, which
+ * a view that reads only part of the doc can skip (useShared).
+ */
+export type PanelSignal = Signal & { shared(): void; local(): number };
+export function panelSignal(): PanelSignal {
+  const s = signal();
+  let shared = 0;
+  return { ...s, shared() { shared++; s.bump(); }, local: () => s.get() - shared };
+}
+/** Re-renders on my own changes, and on shared ones only when `part()` (a stamp of what the view reads) changed. */
+export function useShared(s: PanelSignal, part: () => string): string {
+  return useSyncExternalStore(s.subscribe, () => `${s.local()}|${part()}`);
+}
+
 export function useSignal(s: Signal): number {
   return useSyncExternalStore(s.subscribe, s.get);
 }

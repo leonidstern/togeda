@@ -169,6 +169,8 @@ type Shape = Path | Vertices | null;
 
 /** Where a sample counts as clipped (Ardour's default clip level, −0.1 dBFS): its peaks are drawn red. */
 const CLIP_LEVEL = 0.9886;
+/** A peak rim thinner than this (px) round the loudness isn't drawn: the loudness fills to the peak. */
+const RIM_PX = 4;
 
 /** Lanczos taps either side: enough for the curve to read true, cheap per point. */
 const TAPS = 8;
@@ -793,6 +795,17 @@ export class ArrangeCanvas {
         top.push(snap(Math.min(1, m * g) * amp));
         // Without the samples yet, a third of the peak stands in for the loudness.
         loud.push(snap(Math.min(1, (rms !== null ? rms * 1.4 : m / 3) * g, m * g) * amp));
+      }
+      // A peak rim of a few pixels round the loudness reads as a grey outline
+      // (Leo, 2026-10-29: "drop"): where it is under RIM_PX on average over
+      // the nearby columns, the loudness fills to the peak. Averaged, so a
+      // rim near the limit doesn't speckle column by column.
+      const sum = [0];
+      for (let i = 0; i < top.length; i++) sum.push(sum[i] + top[i] - loud[i]);
+      const half = Math.round(4 * dpr);
+      for (let i = 0; i < top.length; i++) {
+        const a = Math.max(0, i - half), b = Math.min(top.length, i + half + 1);
+        if ((sum[b] - sum[a]) / (b - a) < RIM_PX) loud[i] = top[i];
       }
       const x = (i: number) => (d0 + i) / dpr - a0;
       // Two triangles a run of equal columns; the columns sit on whole device

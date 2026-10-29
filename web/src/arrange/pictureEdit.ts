@@ -341,7 +341,7 @@ export function createPictureEdit(d: PictureDeps) {
   /** The clip's start as a timecode, and the frame inside it that should land there. */
   function spotInfo() {
     if (!spotting || !model.video()) return null;
-    const c = model.clips().find((x) => x.id === spotting);
+    const c = model.clipById(spotting);
     if (!c) return null;
     // The playhead inside the clip (on the door's impact, say): the sync point there, to the sample.
     const ph = d.playhead(), into = ph > c.span.s && ph < c.span.s + model.lengthTicks(c) ? (secOf(ph) - secOf(c.span.s)) * model.videoRate().fps : null;

@@ -214,6 +214,41 @@ try {
     got = await stream(b, chain.stream, 3, 0, sig3, sig3.l.length - 2000);
     checkAligned(got, 0, sig3, 1.0, sig3.l.length - 2000, "epoch 3, latency 2000");
 
+    // A latency change mid-stream lines the output up again without a new
+    // epoch (Ardour comparison pick 15): shorter leaves a gap that fades out
+    // and in, longer goes out again over the last frames sent, crossfaded.
+    {
+      const N = 1024 * 8;
+      const sine = (p) => 0.2 * Math.sin(p / 300);
+      const part = (from) => {
+        const l = new Float32Array(N), r = new Float32Array(N);
+        for (let i = 0; i < N; i++) { l[i] = sine(from + i); r[i] = -l[i]; }
+        return { l, r };
+      };
+      const all = new Map();
+      const more = async (pos, expect) => { for (const [p, v] of await stream(b, chain.stream, 3, pos, part(pos), expect)) all.set(p, v); };
+      await more(N, N);                                         // out to 14384 at latency 2000
+      b.send({ t: "set", track: "t1", key: "a", i: 1, v: 0 });
+      const shorter = await b.msg("latency");
+      ok(shorter.samples === 1000 && shorter.realign === true, "latency change reported, realigned by the bridge");
+      await more(2 * N, 256 + 1000 + N);                        // fade out, silence at 14384..15384, then out to 23576
+      b.send({ t: "set", track: "t1", key: "a", i: 1, v: 1 });
+      ok((await b.msg("latency")).samples === 2000, "latency back to 2000");
+      await more(3 * N, 256 + N - 1000);                        // 23320..23576 again, then out to 30768
+      const end = 4 * N - 2000, gapFrom = 2 * N - 2000, gapTo = gapFrom + 1000;
+      let missing = 0, wrong = 0, notSilent = 0, step = 0, prev = all.get(N)?.[0] ?? 0;
+      for (let p = N; p < end; p++) {
+        const v = all.get(p);
+        if (!v) { missing++; continue; }
+        if (p >= gapFrom && p < gapTo) { if (v[0] !== 0 || v[1] !== 0) notSilent++; }
+        else if ((p < gapFrom - 256 || p >= gapTo + 256) && Math.abs(v[0] - sine(p)) > 1e-6) wrong++;
+        step = Math.max(step, Math.abs(v[0] - prev));
+        prev = v[0];
+      }
+      ok(missing === 0 && wrong === 0 && notSilent === 0 && step < 0.01,
+        `a latency change mid-stream realigns: no frame missing (${missing}), aligned before and after (${wrong} off), silent gap (${notSilent}), largest step ${step.toFixed(4)}`);
+    }
+
     // Round trip of one block on loopback.
     const t0 = performance.now();
     const one = signal(4, 1024);

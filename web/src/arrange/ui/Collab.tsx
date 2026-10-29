@@ -10,7 +10,7 @@ import { useSignal } from "../../ui/store";
 import { Icon } from "../../ui/Icon";
 import { Avatar, Checkbox, cx, Faces, fieldClass, menuItem, menuPop, Push, pushClass, Seg, segItemSm, segOn, Select, Sheet, sheetBody, sheetH2, Tip, Tool } from "../../ui/kit";
 import { RULER_H } from "../canvas";
-import { type Collab, type Reply, type Spot, type Thread } from "../collab";
+import { pinShift, type Collab, type Reply, type Spot, type Thread } from "../collab";
 import { whenAt } from "../browser";
 import { keyLabel } from "../keys";
 import { commentKey } from "../keySet";
@@ -502,46 +502,57 @@ export function Pins() {
   // Numbered as in the panel, whole-song comments included (they have no pin).
   const all = v ? c.threads() : [];
   const list = all.filter((t) => !t.resolved && t.anchor.k !== "song");
+  // A track's dot line, under the ruler (null: no track, or it isn't shown).
+  const rowY = (track: string | null | undefined) => {
+    const row = track ? rows.find((r) => r.kind === "track" && r.trackId === track) : undefined;
+    return row ? row.y + 4 : null;
+  };
+  // Where the comment being written will sit (C6).
+  const draft = v && c.draft && c.draft.k !== "song" ? (() => {
+    const x = c.tickOf(c.draft!) * v.pxPerTick, end = c.endOf(c.draft!);
+    return { x, w: end === null ? 0 : Math.max(1, end * v.pxPerTick - x), y: rowY(c.trackOf(c.draft!)) };
+  })() : null;
   return (
     <>
-      <div id="pins" className="absolute inset-0 pointer-events-none overflow-hidden">
-        {v && list.map((t) => {
-          const n = all.indexOf(t) + 1;
-          const x = (c.tickOf(t.anchor) - v.scrollTick) * v.pxPerTick;
-          const end = c.endOf(t.anchor);
-          const x2 = end === null ? x : (end - v.scrollTick) * v.pxPerTick;
-          if (x2 < -12 || x > v.width + 12) return null;
-          const track = c.trackOf(t.anchor);
-          const row = track ? rows.find((r) => r.kind === "track" && r.trackId === track) : undefined;
-          const y = row ? RULER_H + row.y - v.scrollY + 4 : -1;
-          const color = personColor(c.nameOf(t.author));
-          return [
-            // A range: a band on the ruler and a line on the track, from the pin to its end.
-            end !== null && <span key={`${t.id}.span`} className="pin-span absolute top-[23px] h-3 opacity-35 rounded-1" style={{ left: x, width: Math.max(1, x2 - x), background: color }} />,
-            end !== null && y >= RULER_H && <span key={`${t.id}.line`} className="pin-line absolute h-0.5 -translate-y-1/2 opacity-80" style={{ left: x, top: y, width: Math.max(1, x2 - x), background: color }} />,
-            <Tip key={t.id} text={`${c.nameOf(t.author)}: ${spoken(t.body, t.voice).slice(0, 80)}`}><Button data-thread={t.id} aria-label={`Comment ${n} by ${c.nameOf(t.author)}`} onPress={() => c.showThread(t.id)}
-              className={cx("pin absolute top-5 -translate-x-1/2 pointer-events-auto min-w-[18px] h-ctl-xs px-1 border-0 rounded-[9px_9px_9px_2px] text-ink text-micro font-medium shadow-[0_1px_3px_rgba(0,0,0,0.5)]",
-                c.openThread === t.id && "on outline-2 outline-solid outline-white")}
-              style={{ left: x, background: color }}>{n}</Button></Tip>,
-            y >= RULER_H && <span key={`${t.id}.dot`} className="pin-dot absolute size-1.5 rounded-full -translate-x-1/2 shadow-[0_0_0_1.5px_rgba(0,0,0,0.6)]" style={{ left: x, top: y, background: color }} />,
-          ];
-        })}
-        {v && c.draft && (() => {
-          // Where the comment being written will sit (C6).
-          if (c.draft.k === "song") return null;
-          const x = (c.tickOf(c.draft) - v.scrollTick) * v.pxPerTick;
-          const end = c.endOf(c.draft);
-          const w = end === null ? 0 : Math.max(1, (end - c.tickOf(c.draft)) * v.pxPerTick);
-          const track = c.trackOf(c.draft);
-          const row = track ? rows.find((r) => r.kind === "track" && r.trackId === track) : undefined;
-          const y = row ? RULER_H + row.y - v.scrollY + 4 : -1;
-          return <>
-            {w > 0 && <span id="draft-span" className="pin-span absolute top-[23px] h-3 bg-accent opacity-40 rounded-1" style={{ left: x, width: w }} />}
-            {w > 0 && y >= RULER_H && <span className="pin-line absolute h-0.5 -translate-y-1/2 bg-accent" style={{ left: x, top: y, width: w }} />}
-            <span id="draft-pin" className="pin absolute top-5 -translate-x-1/2 min-w-[18px] h-ctl-xs px-1 rounded-[9px_9px_9px_2px] bg-accent text-white text-xs font-medium leading-[18px] text-center outline-2 outline-dashed outline-white/70" style={{ left: x }}>+</span>
-            {y >= RULER_H && <span className="pin-dot absolute size-1.5 rounded-full -translate-x-1/2 bg-accent shadow-[0_0_0_1.5px_rgba(0,0,0,0.6)]" style={{ left: x, top: y }} />}
-          </>;
-        })()}
+      {/* In song pixels, moved by --sx and --sy as the view scrolls (collab.ts frame); the dots and lines on the tracks are clipped under the ruler. */}
+      <div id="pins" className="absolute inset-0 pointer-events-none overflow-hidden" style={v ? pinShift(v) as React.CSSProperties : undefined}>
+        <div className="absolute inset-0" style={{ transform: "translateX(var(--sx))" }}>
+          {v && list.map((t) => {
+            const n = all.indexOf(t) + 1;
+            const x = c.tickOf(t.anchor) * v.pxPerTick, end = c.endOf(t.anchor);
+            const color = personColor(c.nameOf(t.author));
+            return [
+              // A range: a band on the ruler, and a line on the track from the pin to its end.
+              end !== null && <span key={`${t.id}.span`} className="pin-span absolute top-[23px] h-3 opacity-35 rounded-1" style={{ left: x, width: Math.max(1, end * v.pxPerTick - x), background: color }} />,
+              <Tip key={t.id} text={`${c.nameOf(t.author)}: ${spoken(t.body, t.voice).slice(0, 80)}`}><Button data-thread={t.id} aria-label={`Comment ${n} by ${c.nameOf(t.author)}`} onPress={() => c.showThread(t.id)}
+                className={cx("pin absolute top-5 -translate-x-1/2 pointer-events-auto min-w-[18px] h-ctl-xs px-1 border-0 rounded-[9px_9px_9px_2px] text-ink text-micro font-medium shadow-[0_1px_3px_rgba(0,0,0,0.5)]",
+                  c.openThread === t.id && "on outline-2 outline-solid outline-white")}
+                style={{ left: x, background: color }}>{n}</Button></Tip>,
+            ];
+          })}
+          {v && draft && <>
+            {draft.w > 0 && <span id="draft-span" className="pin-span absolute top-[23px] h-3 bg-accent opacity-40 rounded-1" style={{ left: draft.x, width: draft.w }} />}
+            <span id="draft-pin" className="pin absolute top-5 -translate-x-1/2 min-w-[18px] h-ctl-xs px-1 rounded-[9px_9px_9px_2px] bg-accent text-white text-xs font-medium leading-[18px] text-center outline-2 outline-dashed outline-white/70" style={{ left: draft.x }}>+</span>
+          </>}
+        </div>
+        <div className="absolute inset-x-0 bottom-0 overflow-hidden" style={{ top: RULER_H }}>
+          <div className="absolute inset-0" style={{ transform: "translate(var(--sx), var(--sy))" }}>
+            {v && list.map((t) => {
+              const y = rowY(c.trackOf(t.anchor));
+              if (y === null) return null;
+              const x = c.tickOf(t.anchor) * v.pxPerTick, end = c.endOf(t.anchor);
+              const color = personColor(c.nameOf(t.author));
+              return [
+                end !== null && <span key={`${t.id}.line`} className="pin-line absolute h-0.5 -translate-y-1/2 opacity-80" style={{ left: x, top: y, width: Math.max(1, end * v.pxPerTick - x), background: color }} />,
+                <span key={`${t.id}.dot`} className="pin-dot absolute size-1.5 rounded-full -translate-x-1/2 shadow-[0_0_0_1.5px_rgba(0,0,0,0.6)]" style={{ left: x, top: y, background: color }} />,
+              ];
+            })}
+            {v && draft && draft.y !== null && <>
+              {draft.w > 0 && <span className="pin-line absolute h-0.5 -translate-y-1/2 bg-accent" style={{ left: draft.x, top: draft.y, width: draft.w }} />}
+              <span className="pin-dot absolute size-1.5 rounded-full -translate-x-1/2 bg-accent shadow-[0_0_0_1.5px_rgba(0,0,0,0.6)]" style={{ left: draft.x, top: draft.y }} />
+            </>}
+          </div>
+        </div>
       </div>
       {c.commentMode && (
         <div id="comment-hint" className="absolute left-1/2 top-12 -translate-x-1/2 flex items-center gap-2.5 bg-panel/95 text-text pl-3 pr-1.5 py-1.5 rounded-2 text-sm shadow-pop pointer-events-none whitespace-nowrap">

@@ -1,6 +1,6 @@
 # Working together
 
-Togeda is built for several people in one project at once: a band writing
+Togeda is a DAW built for several people in one project at once: a band writing
 from different cities, a producer and an artist, a mixer and a client. There
 is no session to send back and forth: everyone with access works on the same
 song, live.

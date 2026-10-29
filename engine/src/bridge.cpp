@@ -29,6 +29,7 @@ void BridgeStreams::start(int k, const Transport& t) {
     L.returned = false;
     L.dry = false;
     L.part = 0;
+    L.base = int32_t(pre);
     // The counts are for this play (Leo 2026-10-28): a long session's old gaps don't stay on.
     if (L.play != plays_) {
         L.play = plays_;
@@ -88,13 +89,20 @@ void BridgeStreams::fill(int k, const Snapshot& s, int track, const BridgeTempo&
             const bool inside = looping && r.position < r.loopEnd;
             int n = std::min({kBridgeBlock - done, int(Player::kMaxBlock), budget});
             if (inside) n = int(std::min<int64_t>(n, r.loopEnd - r.position));
+            if (master) {  // one piece per quantum of playback, so its peaks are that quantum's
+                const int32_t at = slot.pos + done;
+                if (at < L.base) n = std::min<int>(n, L.base - at);
+                else n = std::min<int>(n, Player::kMaxBlock - (at - L.base) % Player::kMaxBlock);
+            }
             if (!input) {
                 Player::renderDry(s, track, r.position, slot.left + done, slot.right + done, n);
             } else {
                 bind(k, s, track, done, n);
-                if (master)
-                    Player::renderMix(s, r.position, slot.left + done, slot.right + done, n, rb_, extTmp_);
-                else
+                if (master) {
+                    float peaks[kMaxTracks];
+                    Player::renderMix(s, r.position, slot.left + done, slot.right + done, n, rb_, extTmp_, peaks);
+                    keepPeaks(L, slot.pos + done, n, peaks, int(s.tracks.size()));
+                } else
                     Player::renderInput(s, track, r.position, slot.left + done, slot.right + done, n, rb_, extTmp_);
                 std::fill(extTmp_, extTmp_ + kMaxTracks, nullptr);
             }
@@ -108,6 +116,36 @@ void BridgeStreams::fill(int k, const Snapshot& s, int track, const BridgeTempo&
         B.sendPos.store(sendPos + kBridgeBlock, std::memory_order_relaxed);
         B.sendW.store(++w, std::memory_order_release);
     }
+}
+
+void BridgeStreams::keepPeaks(const Lane& L, int32_t at, int n, const float* peaks, int tracks) {
+    if (at < L.base) {  // the pre-roll isn't played
+        n -= L.base - at;
+        at = L.base;
+    }
+    tracks = std::min(tracks, kMaxTracks);
+    for (int32_t c = (at - L.base) / Player::kMaxBlock; n > 0 && c <= (at + n - 1 - L.base) / Player::kMaxBlock; ++c) {
+        const int64_t tag = (int64_t(L.epoch) << 32) | uint32_t(c);
+        float* p = chunkPeaks_[uint32_t(c) % kPeakChunks];
+        int64_t& was = chunkTag_[uint32_t(c) % kPeakChunks];
+        if (was != tag) {
+            std::fill(p, p + tracks, 0.0f);
+            was = tag;
+        }
+        for (int t = 0; t < tracks; ++t) p[t] = std::max(p[t], peaks[t]);
+    }
+}
+
+bool BridgeStreams::takePeaks(const Lane& L, int32_t at, int n, int tracks) {
+    tracks = std::min(tracks, kMaxTracks);
+    std::fill(masterPeaks_, masterPeaks_ + tracks, 0.0f);
+    if (at < L.base) return false;
+    for (int32_t c = (at - L.base) / Player::kMaxBlock; c <= (at + n - 1 - L.base) / Player::kMaxBlock; ++c) {
+        if (chunkTag_[uint32_t(c) % kPeakChunks] != ((int64_t(L.epoch) << 32) | uint32_t(c))) return false;
+        const float* p = chunkPeaks_[uint32_t(c) % kPeakChunks];
+        for (int t = 0; t < tracks; ++t) masterPeaks_[t] = std::max(masterPeaks_[t], p[t]);
+    }
+    return true;
 }
 
 int64_t BridgeStreams::returned(int k) const {
@@ -175,6 +213,7 @@ bool BridgeStreams::prepare(const Snapshot& s, const Transport& t, bool restart,
     std::fill(ext, ext + n, nullptr);
     bool seen[kBridgeLinks] = {};
     master_ = nullptr;
+    peaksOk_ = false;
     const int mk = s.masterLink;
     const bool masterOn = mk >= 0 && mk < kBridgeLinks && links_[mk].on.load(std::memory_order_relaxed);
     bool masterLane = false;
@@ -307,6 +346,7 @@ bool BridgeStreams::prepare(const Snapshot& s, const Transport& t, bool restart,
                 Player::renderMix(s, t.position, L.buf, L.buf + Player::kMaxBlock, frames, rb_, ext);
                 rampFrom(L);
                 master_ = L.buf;
+                peaksOk_ = takePeaks(L, B.playPos.load(std::memory_order_relaxed), frames, int(s.tracks.size()));
             }
         } else {
             readBack(L, B);
@@ -316,6 +356,7 @@ bool BridgeStreams::prepare(const Snapshot& s, const Transport& t, bool restart,
             }
             heard(L);
             master_ = L.buf;
+            peaksOk_ = takePeaks(L, B.playPos.load(std::memory_order_relaxed), frames, int(s.tracks.size()));
             L.returned = true;
             L.dry = false;
         }

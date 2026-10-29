@@ -502,11 +502,18 @@ export async function mountCollab(h: CollabHooks) {
     saveVersion: () => void saveVersion(),
     restore: (id: string) => void restore(id),
 
-    /** Called every frame with the canvas view; pins follow scroll and zoom. */
+    /**
+     * Called every frame with the canvas view. Pins sit in song pixels and
+     * are moved as one by a transform when the view scrolls (as the track
+     * headers are): only a zoom or a resize renders them again.
+     */
     frame(v: View) {
       if (lastView && v.scrollTick === lastView.scrollTick && v.pxPerTick === lastView.pxPerTick && v.scrollY === lastView.scrollY && v.width === lastView.width) return;
+      const zoomed = !lastView || v.pxPerTick !== lastView.pxPerTick || v.width !== lastView.width;
       lastView = { ...v };
-      view.bump();
+      const el = document.getElementById("pins");
+      if (el) for (const [k, x] of Object.entries(pinShift(v))) el.style.setProperty(k, x);
+      if (zoomed) view.bump();
     },
   };
 
@@ -972,6 +979,11 @@ function syncMap(live: LoroMap, target: LoroMap) {
  * (CD-24), so concurrent edits to them stay restorable; objects deleted
  * since come back under their old IDs.
  */
+/** The scroll that moves the comment pins (Collab.tsx Pins): CSS variables on #pins. */
+export function pinShift(v: View): Record<"--sx" | "--sy", string> {
+  return { "--sx": `${-v.scrollTick * v.pxPerTick}px`, "--sy": `${-v.scrollY}px` };
+}
+
 export function applyState(doc: LoroDoc, target: LoroDoc, by: string) {
   const deleted = { by, at: Date.now() };
   syncMap(doc.getMap("meta"), target.getMap("meta"));

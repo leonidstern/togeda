@@ -11,7 +11,7 @@
 // before that chose a lane per section (`comp:<sectionKey>`); those still play,
 // under any range copied since. Flat keys keep concurrent choices conflict-free.
 
-import { LoroDoc, LoroMap, LoroTree, type LoroTreeNode, type TreeID } from "loro-crdt/web";
+import { LoroDoc, LoroMap, LoroTree, type LoroEvent, type LoroEventBatch, type LoroTreeNode, type TreeID } from "loro-crdt/web";
 import * as peer from "./peer";
 import { dbToPos, posToDb } from "./values";
 import { MAX_MARKERS, readMarkers, WarpMap, type WarpMarker } from "./warpmap";
@@ -477,6 +477,7 @@ export class Model {
     this.meta = doc.getMap("meta");
     this.fileMap = doc.getMap("files");
     this.folderMap = doc.getMap("folders");
+    doc.subscribe((b) => this.heard(b));
   }
 
   // ---------- Reading ----------
@@ -542,17 +543,103 @@ export class Model {
     return a && a[0] === c.span.s && a[2] === this.mapHash() ? a[1] : this.ticksToFrames(c.span.s);
   }
 
-  // Reads are kept until the doc changes: a frame asks for clips() several
-  // times (scene, media, engine, bridge), and each read checks every value.
+  // Reads are kept until what they read changes: a frame asks for clips()
+  // several times (scene, media, engine, bridge), and each read checks every
+  // value. A commit's events (local, a collaborator's or a version preview)
+  // name the roots, clips and track nodes it changed, so a fader move or a
+  // rename re-reads one track, and a clip edit re-reads that clip; every
+  // other clip and track keeps its object. Uncommitted writes (a drag writes
+  // as it goes, commits on release) have no events yet: a change in their
+  // count clears every read, as a change the events don't explain does.
+  /** The roots each read reads ("dt" is every Delete Time counter); a read not listed is cleared by any change. */
+  private static readonly DEPS: Record<string, readonly string[]> = {
+    tempoMap: ["tempo", "sigs", "meta"],
+    tracks: ["structure", "meta"], returns: ["structure", "meta"], masterTrack: ["structure", "meta"],
+    routes: ["structure", "meta"],
+    clips: ["clips", "dt"], clipIndex: ["clips", "dt"], files: ["files"], folders: ["folders"],
+    markers: ["markers", "dt", "meta"],
+    autoLanes: ["autoPts", "autoWr", "structure", "meta", "dt"],
+  };
   private memo = new Map<string, unknown[]>();
   private memoAt = "";
+  /** What changed since the reads were last checked (heard). */
+  private news = { all: false, roots: new Set<string>(), clips: new Set<string>(), nodes: new Set<string>() };
+  /** opCount when the last events came, and how many batches have come. */
+  private heardOps = -1;
+  private batches = 0;
+  /** Clips and track nodes as last read, by clip id and tree id (null: not an audio clip). */
+  private clipObjs = new Map<string, Clip | null>();
+  private nodeObjs = new Map<string, Track>();
+  private heard(b: LoroEventBatch) {
+    const n = this.news;
+    let sound = false, tracks = false;
+    for (const e of b.events) {
+      const [root, child] = e.path;
+      if (!sound && !Model.quiet(e)) sound = true;
+      if (!tracks && !(typeof root === "string" && (Model.CLIP_ROOTS.has(root) || root.startsWith("dt:")))) tracks = true;
+      if (typeof root !== "string") { n.all = true; continue; }
+      if (root.startsWith("dt:")) {
+        n.roots.add("dt");
+        n.clips.add(root.slice(3));
+        this.shiftMemo?.set(root.slice(3), this.doc.getCounter(root).value);
+        continue;
+      }
+      n.roots.add(root);
+      if (root === "clips") {
+        if (child !== undefined) n.clips.add(String(child));
+        else if (e.diff.type === "map") for (const k of Object.keys(e.diff.updated)) n.clips.add(k);
+        else n.all = true;
+      } else if (root === "structure" && child !== undefined) n.nodes.add(String(child));
+    }
+    this.heardOps = this.doc.opCount();
+    this.batches++;
+    if (sound) this.sounds++;
+    if (tracks) this.trackEdits++;
+  }
+  /** Roots the track headers don't read (with Delete Time's counters). */
+  private static readonly CLIP_ROOTS = new Set(["clips", "markers", "files", "folders", "comments"]);
+  private trackEdits = 0;
+  /** Changes whenever something other than clips, markers or Project Audio changed, or there are uncommitted writes. */
+  trackStamp(): string { return `${this.trackEdits}+${this.doc.getPendingTxnLength()}`; }
+  // What can't change what the engine plays: comments, Project Audio's list
+  // and folders, and names, colors and locks of clips and tracks. Everything
+  // else counts, so an unknown change still reaches the engine.
+  private static readonly QUIET_ROOTS = new Set(["comments", "files", "folders"]);
+  private static readonly QUIET_KEYS = new Set(["name", "color", "lock"]);
+  private static quiet(e: LoroEvent): boolean {
+    const [root, child] = e.path;
+    if (typeof root === "string" && Model.QUIET_ROOTS.has(root)) return true;
+    if ((root !== "clips" && root !== "structure") || child === undefined || e.path.length !== 2 || e.diff.type !== "map") return false;
+    return Object.keys(e.diff.updated).every((k) => Model.QUIET_KEYS.has(k));
+  }
+  private sounds = 0;
+  /**
+   * Changes whenever an edit may change what plays (heard: not a rename or a
+   * recolor), or there are uncommitted writes: the engine skips the others.
+   */
+  soundStamp(): string { return `${this.sounds}+${this.doc.getPendingTxnLength()}`; }
+  /** Changes whenever what the doc reads as may have: for other readers' caches (session.ts). */
+  stamp(): string { return `${this.doc.opCount()}+${this.doc.getPendingTxnLength()}+${this.batches}`; }
+  /** Drops the reads, clips and tracks that changed since they were last checked. */
+  private settle() {
+    const at = this.stamp(), n = this.news;
+    if (at === this.memoAt) return;
+    this.memoAt = at;
+    this.news = { all: false, roots: new Set(), clips: new Set(), nodes: new Set() };
+    if (n.all || this.doc.getPendingTxnLength() > 0 || this.doc.opCount() !== this.heardOps) {
+      this.memo.clear(); this.clipObjs.clear(); this.nodeObjs.clear();
+      return;
+    }
+    for (const name of [...this.memo.keys()]) {
+      const deps = Model.DEPS[name];
+      if (!deps || deps.some((r) => n.roots.has(r))) this.memo.delete(name);
+    }
+    for (const id of n.clips) this.clipObjs.delete(id);
+    if (n.roots.has("meta")) this.nodeObjs.clear(); // a picture's guide track sets the timebase
+    else for (const id of n.nodes) this.nodeObjs.delete(id);
+  }
   private cached<T>(name: string, make: () => T[]): T[] {
-    // Ops are only ever added (edits, undo, collaborators' changes), so the
-    // count tells one state from the next, and uncommitted edits (a drag
-    // writes as it goes, commits on release) count as pending until then.
-    // Reading the frontiers each time cost a frame 2-3 ms of text decoding.
-    const at = `${this.doc.opCount()}+${this.doc.getPendingTxnLength()}`;
-    if (at !== this.memoAt) { this.memo.clear(); this.memoAt = at; }
+    this.settle();
     let v = this.memo.get(name) as T[] | undefined;
     if (!v) { v = make(); this.memo.set(name, v); }
     return v.slice();
@@ -606,49 +693,56 @@ export class Model {
     return this.walk()
       .filter(({ n }) => n.data.get("kind") === kind)
       .map(({ n, parent, depth }) => {
-        const d = n.data;
-        const lanes: Lane[] = [];
-        const comp: Record<string, string> = {};
-        const comps: Comp[] = [];
-        const sends: Record<string, Send> = {};
-        for (const k of d.keys()) {
-          if (k.startsWith("lane:")) {
-            const v = d.get(k);
-            const l = v === null ? undefined : peer.valid(peer.lane, v, `take lane ${k}`);
-            if (l) lanes.push({ id: k.slice(5), ...l });
-          } else if (k.startsWith("comp:")) {
-            const v = peer.or(peer.str, d.get(k), null);
-            if (v !== null) comp[k.slice(5)] = v;
-          } else if (k.startsWith("cmp:")) {
-            const v = d.get(k);
-            const c = v === null ? undefined : peer.valid(peer.comp, v, `take copy ${k}`);
-            if (c && c.e > c.s) comps.push({ id: k.slice(4), ...c });
-          } else if (k.startsWith("send:") && kind === "audio") {
-            const v = peer.or(peer.send, d.get(k), null);
-            if (v) sends[k.slice(5)] = [v[0], !!v[1]];
-          }
-        }
-        lanes.sort((a, b) => a.n - b.n || (a.id < b.id ? -1 : 1));
-        comps.sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : 1));
-        return {
-          id: nodeKey(n), kind, name: peer.or(peer.str, d.get("name"), kind === "return" ? "Return" : "Track"),
-          color: peer.or(peer.int, d.get("color"), 0),
-          volumeDb: peer.or(peer.num, d.get("volumeDb"), 0), pan: peer.or(peer.pan, d.get("pan"), 0),
-          mute: !!d.get("mute"), lanes, comp, comps,
-          fx: readFx(d),
-          racks: readRacks(d),
-          sends,
-          out: kind === "audio" ? peer.or(peer.str, d.get("out"), null) : null,
-          input: kind === "audio" ? peer.or(peer.str, d.get("in"), null) : null,
-          timebase: kind === "audio" ? this.timebaseOf(nodeKey(n), d.get("tb")) : "bars",
-          group: kind === "audio" && d.get("group") === true, parent, depth,
-          vca: kind === "audio" && d.get("vca") === true,
-          vcaOf: kind === "audio" ? peer.or(peer.str, d.get("vcaOf"), null) : null,
-          mix: kind === "audio" ? peer.or(peer.str, d.get("mix"), null) : null,
-          ...(d.get("safe") === true ? { safe: true } : {}),
-          ...(d.get("off") === true ? { off: true } : {}),
-        };
+        const was = this.nodeObjs.get(n.id);
+        if (was && was.parent === parent && was.depth === depth) return was;
+        const t = this.readNode(n, kind, parent, depth);
+        this.nodeObjs.set(n.id, t);
+        return t;
       });
+  }
+  private readNode(n: LoroTreeNode, kind: Track["kind"], parent: string | null, depth: number): Track {
+    const d = n.data;
+    const lanes: Lane[] = [];
+    const comp: Record<string, string> = {};
+    const comps: Comp[] = [];
+    const sends: Record<string, Send> = {};
+    for (const k of d.keys()) {
+      if (k.startsWith("lane:")) {
+        const v = d.get(k);
+        const l = v === null ? undefined : peer.valid(peer.lane, v, `take lane ${k}`);
+        if (l) lanes.push({ id: k.slice(5), ...l });
+      } else if (k.startsWith("comp:")) {
+        const v = peer.or(peer.str, d.get(k), null);
+        if (v !== null) comp[k.slice(5)] = v;
+      } else if (k.startsWith("cmp:")) {
+        const v = d.get(k);
+        const c = v === null ? undefined : peer.valid(peer.comp, v, `take copy ${k}`);
+        if (c && c.e > c.s) comps.push({ id: k.slice(4), ...c });
+      } else if (k.startsWith("send:") && kind === "audio") {
+        const v = peer.or(peer.send, d.get(k), null);
+        if (v) sends[k.slice(5)] = [v[0], !!v[1]];
+      }
+    }
+    lanes.sort((a, b) => a.n - b.n || (a.id < b.id ? -1 : 1));
+    comps.sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : 1));
+    return {
+      id: nodeKey(n), kind, name: peer.or(peer.str, d.get("name"), kind === "return" ? "Return" : "Track"),
+      color: peer.or(peer.int, d.get("color"), 0),
+      volumeDb: peer.or(peer.num, d.get("volumeDb"), 0), pan: peer.or(peer.pan, d.get("pan"), 0),
+      mute: !!d.get("mute"), lanes, comp, comps,
+      fx: readFx(d),
+      racks: readRacks(d),
+      sends,
+      out: kind === "audio" ? peer.or(peer.str, d.get("out"), null) : null,
+      input: kind === "audio" ? peer.or(peer.str, d.get("in"), null) : null,
+      timebase: kind === "audio" ? this.timebaseOf(nodeKey(n), d.get("tb")) : "bars",
+      group: kind === "audio" && d.get("group") === true, parent, depth,
+      vca: kind === "audio" && d.get("vca") === true,
+      vcaOf: kind === "audio" ? peer.or(peer.str, d.get("vcaOf"), null) : null,
+      mix: kind === "audio" ? peer.or(peer.str, d.get("mix"), null) : null,
+      ...(d.get("safe") === true ? { safe: true } : {}),
+      ...(d.get("off") === true ? { off: true } : {}),
+    };
   }
   /**
    * Audio To for every audio track, in track order (the engine's order):
@@ -657,13 +751,9 @@ export class Model {
    */
   routes(tracks?: Track[], returns?: Track[]): Map<string, Route> {
     // Read once per doc version: every strip and header asks.
-    const key = tracks || returns ? null : JSON.stringify(this.doc.frontiers());
-    if (key !== null && this.routeCache?.key === key) return this.routeCache.routes;
-    const routes = this.resolveRoutes(tracks ?? this.tracks(), returns ?? this.returns());
-    if (key !== null) this.routeCache = { key, routes };
-    return routes;
+    if (tracks || returns) return this.resolveRoutes(tracks ?? this.tracks(), returns ?? this.returns());
+    return this.cached("routes", () => [this.resolveRoutes(this.tracks(), this.returns())])[0];
   }
-  private routeCache: { key: string; routes: Map<string, Route> } | null = null;
   private resolveRoutes(tracks: Track[], returns: Track[]): Map<string, Route> {
     const ids = new Set([...tracks, ...returns].map((t) => t.id));
     const out = new Map<string, Route>();
@@ -699,35 +789,44 @@ export class Model {
 
   clip(id: string): LoroMap | undefined { const c = this.clipMap.get(id); return c instanceof LoroMap ? c : undefined; }
   clips(): Clip[] { return this.cached("clips", () => this.readClips()); }
+  /** A clip as clips() has it, by id: drags ask on every pointer move. */
+  clipById(id: string): Clip | undefined {
+    return this.cached("clipIndex", () => [new Map(this.clips().map((c) => [c.id, c]))])[0].get(id);
+  }
   private readClips(): Clip[] {
     const out: Clip[] = [];
-    const shifts = this.shifts();
     for (const id of this.clipMap.keys()) {
-      const c = this.clip(id);
-      if (!c || c.get("deleted") || c.get("kind") !== "audio") continue;
-      let span = peer.valid(peer.span, c.get("span"), `clip ${id}`);
-      if (!span) continue;
-      if (shifts.has(id)) span = { ...span, s: span.s + shifts.get(id)! };
-      out.push({
-        id, span, name: peer.or(peer.str, c.get("name"), ""),
-        blob: peer.or(peer.str, c.get("blob"), null), ch: peer.or(peer.int, c.get("ch"), null),
-        gainDb: peer.or(peer.num, c.get("gainDb"), 0), fades: peer.or(peer.fades, c.get("fades"), null),
-        ct: peer.or(peer.num, c.get("ct"), 0), lane: peer.or(peer.str, c.get("lane"), null),
-        warp: readWarp(c.get("warp")), wb: peer.or(peer.bpm, c.get("wb"), null), wm: markersOf(c),
-        gp: [...peer.or(peer.gainPts, c.get("gp"), [])].sort((a, b) => a[0] - b[0]),
-        xf: peer.or(peer.frames, c.get("xf"), null),
-        pv: readProc(c.get("pv")),
-        ...(c.get("spot") === true ? { spot: true } : {}),
-        ...(peer.or(peer.timeAnchor, c.get("tf"), null) ? { tf: peer.or(peer.timeAnchor, c.get("tf"), null)! } : {}),
-        ...(c.get("mute") === true ? { mute: true } : {}),
-        ...(c.get("lock") === true ? { lock: true } : {}),
-        ...(clipColor(c.get("color")) !== null ? { color: clipColor(c.get("color"))! } : {}),
-        ...(typeof c.get("lg") === "string" ? { lg: c.get("lg") as string } : {}),
-        ...(c.get("xs") === "eqp" || c.get("xs") === "lin" ? { xs: c.get("xs") as "eqp" | "lin" } : {}),
-      });
+      let c = this.clipObjs.get(id);
+      if (c === undefined) this.clipObjs.set(id, (c = this.readClip(id)));
+      if (c) out.push(c);
     }
     // CD-28: creation order, then id.
     return out.sort((a, b) => a.ct - b.ct || (a.id < b.id ? -1 : 1));
+  }
+  private readClip(id: string): Clip | null {
+    const c = this.clip(id);
+    if (!c || c.get("deleted") || c.get("kind") !== "audio") return null;
+    let span = peer.valid(peer.span, c.get("span"), `clip ${id}`);
+    if (!span) return null;
+    const shift = this.shiftOf(id);
+    if (shift) span = { ...span, s: span.s + shift };
+    return {
+      id, span, name: peer.or(peer.str, c.get("name"), ""),
+      blob: peer.or(peer.str, c.get("blob"), null), ch: peer.or(peer.int, c.get("ch"), null),
+      gainDb: peer.or(peer.num, c.get("gainDb"), 0), fades: peer.or(peer.fades, c.get("fades"), null),
+      ct: peer.or(peer.num, c.get("ct"), 0), lane: peer.or(peer.str, c.get("lane"), null),
+      warp: readWarp(c.get("warp")), wb: peer.or(peer.bpm, c.get("wb"), null), wm: markersOf(c),
+      gp: [...peer.or(peer.gainPts, c.get("gp"), [])].sort((a, b) => a[0] - b[0]),
+      xf: peer.or(peer.frames, c.get("xf"), null),
+      pv: readProc(c.get("pv")),
+      ...(c.get("spot") === true ? { spot: true } : {}),
+      ...(peer.or(peer.timeAnchor, c.get("tf"), null) ? { tf: peer.or(peer.timeAnchor, c.get("tf"), null)! } : {}),
+      ...(c.get("mute") === true ? { mute: true } : {}),
+      ...(c.get("lock") === true ? { lock: true } : {}),
+      ...(clipColor(c.get("color")) !== null ? { color: clipColor(c.get("color"))! } : {}),
+      ...(typeof c.get("lg") === "string" ? { lg: c.get("lg") as string } : {}),
+      ...(c.get("xs") === "eqp" || c.get("xs") === "lin" ? { xs: c.get("xs") as "eqp" | "lin" } : {}),
+    };
   }
 
   // ---------- Time shifts (Delete Time, Insert Silence) ----------
@@ -736,18 +835,15 @@ export class Model {
   // made at once both apply, and a move made at the same time keeps both
   // (stress test A1). Where a thing is: what's stored plus its counter; a
   // write stores the place less the counter.
-  // Delete Time counters, read again only when the doc has no unsaved
-  // writes and has changed; this model's own unsaved shifts are added as
-  // they're written, so a mass edit doesn't scan every root for each clip it
-  // writes (as maxCt does).
-  private shiftMemo = { at: "", map: new Map<string, number>() };
+  // Delete Time counters, read once, then kept by the events of each
+  // commit (heard) and by this model's own writes as they're made, so a
+  // mass edit doesn't scan every root for each clip it writes (as maxCt
+  // does), and a song with thousands of counters doesn't scan them all on
+  // every later edit.
+  private shiftMemo: Map<string, number> | null = null;
   private shiftMap(): Map<string, number> {
-    const at = this.doc.getPendingTxnLength() === 0 || !this.shiftMemo.at ? JSON.stringify(this.doc.frontiers()) : this.shiftMemo.at;
-    if (at !== this.shiftMemo.at) {
-      this.shiftMemo = { at, map: new Map(Object.keys(this.doc.getShallowValue())
-        .filter((k) => k.startsWith("dt:")).map((k) => [k.slice(3), this.doc.getCounter(k).value] as [string, number])) };
-    }
-    return this.shiftMemo.map;
+    return this.shiftMemo ??= new Map(Object.keys(this.doc.getShallowValue())
+      .filter((k) => k.startsWith("dt:")).map((k) => [k.slice(3), this.doc.getCounter(k).value] as [string, number]));
   }
   private shifts(): Map<string, number> { return new Map(this.shiftMap()); }
   private shiftOf(id: string): number { return this.shiftMap().get(id) ?? 0; }
@@ -1067,7 +1163,7 @@ export class Model {
   private ctMax = { at: "", max: 0 };
   private lastCt = 0;
   private maxCt(): number {
-    const at = this.doc.getPendingTxnLength() === 0 || !this.ctMax.at ? JSON.stringify(this.doc.frontiers()) : this.ctMax.at;
+    const at = this.doc.getPendingTxnLength() === 0 || !this.ctMax.at ? this.stamp() : this.ctMax.at;
     if (at !== this.ctMax.at) {
       let m = 0;
       for (const id of this.clipMap.keys()) m = Math.max(m, peer.or(peer.num, this.clip(id)?.get("ct"), 0));
@@ -1887,7 +1983,7 @@ export class Model {
    * markers both keep theirs.
    */
   setWarpMarkers(id: string, next: readonly WarpMarker[], srcFrames?: number) {
-    const c = this.clips().find((x) => x.id === id), m = this.clip(id);
+    const c = this.clipById(id), m = this.clip(id);
     if (!c || !m || !isWarped(c)) return;
     const e = this.warpEdit(c, next, srcFrames);
     const keep = new Map(e.wm.map((w) => [`wm:${w.f}`, w.b]));
@@ -2004,7 +2100,7 @@ export class Model {
    * dropped. One undo step.
    */
   reverseClip(id: string, blob: string, o: number, gp: GainPt[], wm: WarpMarker[]) {
-    const m = this.clip(id), c = this.clips().find((x) => x.id === id);
+    const m = this.clip(id), c = this.clipById(id);
     if (!m || !c) return;
     m.set("blob", blob);
     m.delete("ch");
@@ -2024,7 +2120,7 @@ export class Model {
    * or before the clip's own leaves it alone. Returns the repeats' ids.
    */
   loopClip(id: string, end: number): string[] {
-    const src = this.clips().find((c) => c.id === id);
+    const src = this.clipById(id);
     if (!src) return [];
     for (const c of this.clips()) if (c.lg === id) this.clip(c.id)!.set("deleted", { by: this.user, at: Date.now() });
     const out: string[] = [];
