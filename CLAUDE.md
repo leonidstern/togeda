@@ -303,8 +303,10 @@ closed, reply from a banner; Leo 2026-10-29 "no").
   shape, and the fills under sample lines and lines with a few samples a
   pixel are triangle meshes, never filled or unantialiased paths (a zigzag
   path is a GPU stencil of overlapping fans: ~10 ms a clip each frame, and
-  the draw timer doesn't see it). Check with `web/scripts/zoom-bench.mjs`
-  (its frame gaps show GPU time).
+  the draw timer doesn't see it). Their edges are antialiased by a faded
+  rim one device pixel wide (vertex alpha, drawn with BlendMode.Modulate;
+  Leo 2026-10-29 "smoother edges"). Check with `web/scripts/zoom-bench.mjs`
+  (its frame gaps show GPU time; FIXTURE=fades for edges).
 - Never write a clip's `span` raw: use `model.setSpan` / `stored()` (Delete
   Time counters).
 - Undo steps go through `undo.step(name, fn)` (web/src/arrange/undo.ts), never
