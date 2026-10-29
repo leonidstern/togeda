@@ -213,10 +213,29 @@ export class Media {
     const meta = await this.pipe.meta(hash);
     if (!meta) return;
     this.remember(meta);
-    const frames = Math.ceil((meta.frames * RATE) / meta.rate);
-    if (frames >= DISK_FRAMES && this.diskOk && await this.toDisk(hash, meta, frames)) return;
-    const r = await this.pipe.pcm(hash, 0, frames);
-    if (r?.channels.length) this.putPcm(hash, r.channels.slice(0, 2));
+    // A length the meta doesn't know (a proxy stored by an older page) reads to the end.
+    const known = meta.rate > 0 && Number.isFinite(meta.frames);
+    const frames = known ? Math.ceil((meta.frames * RATE) / meta.rate) : undefined;
+    if (frames !== undefined && frames >= DISK_FRAMES && this.diskOk && await this.toDisk(hash, meta, frames)) {
+      this.played(hash, !!this.audio.get(hash)?.disk?.path.endsWith(".pxy"));
+      return;
+    }
+    const r = await this.pipe.pcm(hash, 0, frames ?? 2 ** 31);
+    if (!r?.channels[0]?.length) return;
+    this.putPcm(hash, r.channels.slice(0, 2));
+    this.played(hash, r.quality === "proxy");
+  }
+  /** Files playing from their Opus proxy, until the original is in. */
+  private proxied = new Set<string>();
+  // The original replacing a proxy: the waveform's levels (canvas.ts, kept
+  // by the overview array) are made again from it, with a new overview array.
+  private played(hash: string, proxy: boolean) {
+    if (proxy) { this.proxied.add(hash); return; }
+    const w = this.waves.get(hash);
+    if (this.proxied.delete(hash) && w) {
+      this.waves.set(hash, { ...w, peaks: w.peaks.slice() });
+      this.notify(hash);
+    }
   }
 
   /**

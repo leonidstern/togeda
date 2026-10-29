@@ -114,6 +114,9 @@ export async function mountCollab(h: CollabHooks) {
   const life = new AbortController();
   const timers: number[] = [];
   let cmap: LoroMap | null = null;
+  // Collab.threads and pinTicks as last read, and what they were read from.
+  let threadMemo: { key: string; reviews: TeamReview[]; reviewer: ReviewView | null; list: Thread[] } | null = null;
+  let pinMemo: { of: Thread[]; ticks: number[] } | null = null;
 
   const c = {
     /** Another project opens in this page: comments, timers and listeners let go. */
@@ -194,30 +197,26 @@ export async function mountCollab(h: CollabHooks) {
     currentUrl: () => projectUrl(project),
     restorePreviewUrl: () => projectUrl(project, { restore: h.version ?? "" }),
 
+    /**
+     * Every thread, in timeline order. Read again only when the comments, the
+     * song (clip moves, Delete Time) or the reviews changed: the overview,
+     * the pins, the toolbar and the panel ask on every frame or bump, and 200
+     * threads took 7 ms a read. The same array until then: don't change it.
+     */
     threads(): Thread[] {
-      const out: Thread[] = reviewThreads();
-      if (!cmap) return out.sort((a, b) => c.tickOf(a.anchor) - c.tickOf(b.anchor) || a.at - b.at);
-      for (const id of cmap.keys()) {
-        const m = cmap.get(id);
-        if (!(m instanceof LoroMap)) continue;
-        const v = peer.valid(peer.thread, m.toJSON(), `comment ${id}`);
-        if (!v || v.deleted) continue;
-        const replies: Reply[] = Object.entries(v.replies ?? {}).flatMap(([rid, raw]) => {
-          const r = peer.valid(peer.reply, raw, `reply ${rid}`);
-          return r && !r.deleted ? [{ ...r, id: rid, voice: r.voice ?? null, deleted: r.deleted }] : [];
-        }).sort((a, b) => a.at - b.at);
-        const likes: Record<string, string[]> = {};
-        for (const [k, e] of Object.entries(v.reactions ?? {})) {
-          const at = k.lastIndexOf("|");
-          if (e && at > 0) (likes[k.slice(0, at)] ??= []).push(k.slice(at + 1));
-        }
-        // A comment on a time moves with Delete Time, Insert Silence and tempo changes (Model.timeComments).
-        const d = v.anchor.k === "time" ? model.commentShift(id) : 0;
-        const anchor: Anchor = d && v.anchor.k === "time" ? { ...v.anchor, s: v.anchor.s + d, e: v.anchor.e === null ? null : v.anchor.e + d } : v.anchor;
-        out.push({ ...v, id, anchor, voice: v.voice ?? null, resolved: v.resolved ?? null, editedAt: v.editedAt ?? null, deleted: v.deleted, replies, likes });
-      }
-      // Whole-song comments first, then in timeline order.
-      return out.sort((a, b) => (a.anchor.k === "song" ? -1 : c.tickOf(a.anchor)) - (b.anchor.k === "song" ? -1 : c.tickOf(b.anchor)) || a.at - b.at);
+      const d = comments?.doc;
+      const key = `${d ? `${d.opCount()}+${d.getPendingTxnLength()}` : "-"}|${model.stamp()}`;
+      const m = threadMemo;
+      if (m && m.key === key && m.reviews === c.reviews && m.reviewer === c.reviewer) return m.list;
+      const list = readThreads();
+      threadMemo = { key, reviews: c.reviews, reviewer: c.reviewer, list };
+      return list;
+    },
+    /** Open comments with a place in the song, and that place, for the overview's pins. */
+    pinTicks(): number[] {
+      const all = c.threads();
+      if (pinMemo?.of !== all) pinMemo = { of: all, ticks: all.filter((t) => !t.resolved && t.anchor.k !== "song").map((t) => c.tickOf(t.anchor)) };
+      return pinMemo.ticks;
     },
     /** Clip anchors follow the clip; a deleted clip keeps its last span (CD-19). Whole song: bar 1. */
     tickOf(a: Anchor): number {
@@ -558,6 +557,34 @@ export async function mountCollab(h: CollabHooks) {
       c.sending = null;
       h.changed();
     }
+  }
+
+  // ---------- Reading the threads (Collab.threads keeps the result) ----------
+
+  function readThreads(): Thread[] {
+    const out: Thread[] = reviewThreads();
+    if (cmap) for (const id of cmap.keys()) {
+      const m = cmap.get(id);
+      if (!(m instanceof LoroMap)) continue;
+      const v = peer.valid(peer.thread, m.toJSON(), `comment ${id}`);
+      if (!v || v.deleted) continue;
+      const replies: Reply[] = Object.entries(v.replies ?? {}).flatMap(([rid, raw]) => {
+        const r = peer.valid(peer.reply, raw, `reply ${rid}`);
+        return r && !r.deleted ? [{ ...r, id: rid, voice: r.voice ?? null, deleted: r.deleted }] : [];
+      }).sort((a, b) => a.at - b.at);
+      const likes: Record<string, string[]> = {};
+      for (const [k, e] of Object.entries(v.reactions ?? {})) {
+        const at = k.lastIndexOf("|");
+        if (e && at > 0) (likes[k.slice(0, at)] ??= []).push(k.slice(at + 1));
+      }
+      // A comment on a time moves with Delete Time, Insert Silence and tempo changes (Model.timeComments).
+      const d = v.anchor.k === "time" ? model.commentShift(id) : 0;
+      const anchor: Anchor = d && v.anchor.k === "time" ? { ...v.anchor, s: v.anchor.s + d, e: v.anchor.e === null ? null : v.anchor.e + d } : v.anchor;
+      out.push({ ...v, id, anchor, voice: v.voice ?? null, resolved: v.resolved ?? null, editedAt: v.editedAt ?? null, deleted: v.deleted, replies, likes });
+    }
+    // Whole-song comments first, then in timeline order (each place read once, not per comparison).
+    const tick = new Map(out.map((t) => [t, t.anchor.k === "song" ? -1 : c.tickOf(t.anchor)]));
+    return out.sort((a, b) => tick.get(a)! - tick.get(b)! || a.at - b.at);
   }
 
   // ---------- Reviews ----------

@@ -318,32 +318,55 @@ async function pcm(hash: string, rate: number, start: number, frames: number): P
   return { channels: planar, quality: kind === "f32" ? "original" : "proxy" };
 }
 
+// The source's rate, length and channels from an opus-v1 header
+// (engine/include/daw/media.h); null when it isn't one.
+function proxyHeader(b: Uint8Array): { rate: number; frames: number; channels: number } | null {
+  if (b.length < 32 || String.fromCharCode(...b.subarray(0, 4)) !== "OPX1") return null;
+  const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  return { rate: v.getUint32(4, true), frames: Number(v.getBigUint64(8, true)), channels: v.getUint16(16, true) };
+}
+
+// Decodes an Opus proxy to cache/<hash>@<rate>.pxy. Its meta takes the
+// source's rate and length from the proxy's header: without them a
+// collaborator's player read 0 frames and stayed silent until the original
+// came (M2). The decoded audio goes to the file straight from the Wasm heap,
+// in 8 MB writes, not through a second whole copy in JS (M9).
 async function storeProxy(hash: string, bytes: Uint8Array, rate: number, meta: Partial<Meta>): Promise<boolean> {
+  const head = proxyHeader(bytes);
+  if (!head) return false;
+  const path = `cache/${hash}@${rate}.pxy`;
+  // Opened before the decode: nothing may await while the decoded audio sits in the heap.
+  const w = await store.write(path);
   const p = mod._malloc(bytes.length);
   const out = mod._malloc(8);
   mod.HEAPU8.set(bytes, p);
   const data = mod._media_proxy_decode(p, bytes.length, rate, out, out + 4);
   mod._free(p);
-  if (!data) {
-    mod._free(out);
-    return false;
-  }
   const ch = mod.HEAPU32[out >> 2];
   const frames = mod.HEAPU32[(out >> 2) + 1];
   mod._free(out);
-  const w = await store.write(`cache/${hash}@${rate}.pxy`);
-  w.write(mod.HEAPU8.slice(data, data + frames * ch * 4));
+  if (data) {
+    const end = data + frames * ch * 4;
+    for (let at = data; at < end; at += 8 << 20) w.write(mod.HEAPU8.subarray(at, Math.min(end, at + (8 << 20))));
+    mod._free(data);
+  }
   w.close();
-  mod._free(data);
+  if (!data || !frames) {
+    await store.remove(path);
+    return false;
+  }
   const old = await readMeta(hash);
   await writeMeta({
-    format: "", rate: 0, bits: 0, float: false, bwf: -1, name: "", size: 0, decoded: [],
+    format: "", bits: 0, float: false, bwf: -1, name: "", size: 0, decoded: [],
     ...meta,
     ...old,
+    // A proxy stored before this fix left rate 0 and no length.
+    rate: old?.rate || head.rate,
+    frames: old?.rate && Number.isFinite(old.frames) ? old.frames : head.frames,
     hash,
     channels: ch,
     proxies: [...new Set([...(old?.proxies ?? []), rate])],
-  } as Meta);
+  });
   return true;
 }
 
