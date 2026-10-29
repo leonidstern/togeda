@@ -1,0 +1,230 @@
+#!/usr/bin/env bash
+# Togeda's heavy tests on your own computer instead of GitHub Actions (Leo
+# 2026-10-29): the 17 browser end-to-end tests that used to run in CI's smoke
+# job, then the 36 workflow scenarios (scripts/scenarios-e2e.mjs, perf-test
+# scenarios.md). Builds what it needs, starts its own services, stops them at
+# the end, and writes web/test-results/<date>/summary.txt (one line per test)
+# and scenarios/report.html (each scenario's checks and pictures).
+#
+#   web/scripts/local-tests.sh                 everything, about 15 to 20 min
+#   web/scripts/local-tests.sh --e2e           only the 17 browser tests
+#   web/scripts/local-tests.sh --scenarios     only the scenarios (or some: --scenarios LP-03 MX-08)
+#   web/scripts/local-tests.sh --nightly-on    every night at 04:00, when main changed (launchd on a Mac)
+#   web/scripts/local-tests.sh --nightly-off
+#
+# Needs (docs/dev/setup.md, "Tests on your computer"): Postgres 16, Rust,
+# Node 22 with pnpm, CMake and Ninja, ffmpeg (the picture fixtures); emsdk
+# 4.0.10 to build the engine (else it comes from staging, which can be
+# behind this branch). Settings: DATABASE_URL (default: a togeda_tests
+# database on the local Postgres as you), CHROME=1 runs the scenarios in
+# Google Chrome (AAC and M4A work there, not in Chromium).
+
+set -eo pipefail
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+WEB="$ROOT/web"
+MODE=all
+IDS=()
+case "${1:-}" in
+  --e2e) MODE=e2e; shift ;;
+  --scenarios) MODE=scenarios; shift; IDS=("$@") ;;
+  --nightly) MODE=nightly; shift ;;
+  --nightly-on|--nightly-off) MODE="${1#--}"; shift ;;
+  "") ;;
+  *) echo "usage: $0 [--e2e | --scenarios [ids...] | --nightly-on | --nightly-off]"; exit 2 ;;
+esac
+
+# ---------- Nightly: launchd runs --nightly at 04:00; it tests a clean copy of main ----------
+
+LABEL=app.togeda.local-tests
+PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
+if [ "$MODE" = nightly-on ]; then
+  if [ "$(uname)" != Darwin ]; then
+    echo "Not a Mac: add this line with crontab -e instead:"
+    echo "0 4 * * * /bin/bash -lc '$WEB/scripts/local-tests.sh --nightly'"
+    exit 0
+  fi
+  mkdir -p "$HOME/Library/LaunchAgents" "$WEB/test-results"
+  cat > "$PLIST" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>$LABEL</string>
+  <key>ProgramArguments</key><array><string>/bin/bash</string><string>-lc</string><string>"$WEB/scripts/local-tests.sh" --nightly</string></array>
+  <key>StartCalendarInterval</key><dict><key>Hour</key><integer>4</integer><key>Minute</key><integer>0</integer></dict>
+  <key>StandardOutPath</key><string>$WEB/test-results/nightly.log</string>
+  <key>StandardErrorPath</key><string>$WEB/test-results/nightly.log</string>
+</dict></plist>
+EOF
+  launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
+  launchctl bootstrap "gui/$(id -u)" "$PLIST"
+  echo "Nightly tests on: 04:00 each night when main changed (a Mac asleep then runs them when it wakes)."
+  echo "Results: $WEB/test-results/, a notification when they finish. Off: $0 --nightly-off"
+  exit 0
+fi
+if [ "$MODE" = nightly-off ]; then
+  launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
+  rm -f "$PLIST"
+  echo "Nightly tests off."
+  exit 0
+fi
+if [ "$MODE" = nightly ]; then
+  # A copy of main beside the repo, so your own branch and files are never touched.
+  cd "$ROOT"
+  git fetch -q origin main
+  SHA="$(git rev-parse origin/main)"
+  LAST="$WEB/test-results/.nightly-sha"
+  if [ -f "$LAST" ] && [ "$(cat "$LAST")" = "$SHA" ]; then echo "$(date): main unchanged ($SHA), no run"; exit 0; fi
+  COPY="$HOME/Library/Caches/togeda-nightly"
+  [ "$(uname)" = Darwin ] || COPY="${XDG_CACHE_HOME:-$HOME/.cache}/togeda-nightly"
+  if [ -d "$COPY/.git" ] || [ -f "$COPY/.git" ]; then git -C "$COPY" checkout -q --detach "$SHA"; else git worktree add -q --detach "$COPY" "$SHA"; fi
+  OUT_ROOT="$WEB/test-results" "$COPY/web/scripts/local-tests.sh" && ok=1 || ok=0
+  echo "$SHA" > "$LAST"
+  RES="$(ls -td "$WEB"/test-results/20* | head -1)"
+  line="$(sed -n 2p "$RES/summary.txt" 2>/dev/null)"
+  if [ "$(uname)" = Darwin ]; then osascript -e "display notification \"$line\" with title \"Togeda tests $([ $ok = 1 ] && echo passed || echo found failures)\"" || true; fi
+  exit 0
+fi
+
+# ---------- Results folder ----------
+
+OUT="${OUT_ROOT:-$WEB/test-results}/$(date +%Y-%m-%d-%H%M)"
+mkdir -p "$OUT/e2e"
+ln -sfn "$OUT" "${OUT_ROOT:-$WEB/test-results}/latest"
+LOG="$OUT/run.log"
+say() { echo "$*" | tee -a "$LOG"; }
+step() { say ""; say "== $* =="; }
+T0=$(date +%s)
+
+# ---------- Services: free ports first, everything we start is stopped at the end (by PID) ----------
+
+PIDS=()
+# With their children (wrangler runs workerd under pnpm), by PID.
+kill_tree() { local c; for c in $(pgrep -P "$1" 2>/dev/null); do kill_tree "$c"; done; kill "$1" 2>/dev/null || true; }
+cleanup() { for p in ${PIDS[@]+"${PIDS[@]}"}; do kill_tree "$p"; done; }
+trap cleanup EXIT INT TERM
+up() { (echo > "/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
+wait_http() { for _ in $(seq "${2:-60}"); do curl -sf "$1" >/dev/null 2>&1 && return 0; sleep 1; done; say "not up: $1"; return 1; }
+for p in 8080 8081 8082 8787 4173 8120 47800; do
+  if up "$p"; then echo "Port $p is in use (your own local stack?). Stop it, then run this again."; exit 1; fi
+done
+
+# Postgres, and a database of its own.
+if ! pg_isready -q -h localhost 2>/dev/null; then
+  if command -v brew >/dev/null; then brew services start postgresql@16 >/dev/null 2>&1 || true; fi
+  for _ in $(seq 20); do pg_isready -q -h localhost 2>/dev/null && break; sleep 1; done
+  pg_isready -q -h localhost || { echo "Postgres isn't running on localhost:5432 (brew install postgresql@16)."; exit 1; }
+fi
+if [ -z "${DATABASE_URL:-}" ]; then
+  DATABASE_URL="postgres://$(whoami)@localhost:5432/togeda_tests"
+  psql "postgres://$(whoami)@localhost:5432/postgres" -tAc "select 1 from pg_database where datname = 'togeda_tests'" | grep -q 1 \
+    || psql "postgres://$(whoami)@localhost:5432/postgres" -qc "create database togeda_tests"
+fi
+export DATABASE_URL
+export MEDIA_TOKEN_SECRET=local-media-secret
+
+# ---------- Builds ----------
+
+step "Builds"
+cd "$ROOT"
+say "engine tools (daw-media)"
+cmake -S engine -B build -G Ninja -DCMAKE_BUILD_TYPE=Release >>"$LOG" 2>&1
+cmake --build build --target daw-media >>"$LOG" 2>&1
+BRIDGE_BIN=""
+say "headless Togeda Bridge (its test plug-ins)"
+if cmake -S bridge -B build-bridge -G Ninja -DCMAKE_BUILD_TYPE=Release >>"$LOG" 2>&1 && cmake --build build-bridge --target daw-bridge-headless >>"$LOG" 2>&1; then
+  BRIDGE_BIN="$ROOT/build-bridge/daw-bridge-headless"
+else say "  the Bridge didn't build: scenarios that need it are skipped (see run.log)"; fi
+say "services (api, relay, media-jobs)"
+(cd services && cargo build --locked -p relay -p api -p media-jobs >>"$LOG" 2>&1)
+mkdir -p web/public/engine
+if command -v emcmake >/dev/null; then
+  say "engine for the browser (Emscripten)"
+  emcmake cmake -S engine -B build-wasm -G Ninja -DCMAKE_BUILD_TYPE=Release >>"$LOG" 2>&1
+  cmake --build build-wasm >>"$LOG" 2>&1
+  cp build-wasm/daw_{engine,media,arrange}.{js,wasm} web/public/engine/
+else
+  say "  no emcmake: the engine comes from staging (main's last deploy), so engine changes on this branch aren't tested"
+  (cd web && node scripts/engine-from-staging.mjs --force >>"$LOG" 2>&1)
+fi
+say "web app"
+(cd web && pnpm install --frozen-lockfile >>"$LOG" 2>&1 \
+  && VITE_API_URL=http://localhost:8081 VITE_RELAY_URL=ws://localhost:8080/v1 VITE_MEDIA_URL=http://localhost:8787 pnpm build >>"$LOG" 2>&1 \
+  && pnpm exec playwright install chromium >>"$LOG" 2>&1)
+(cd edge/media && pnpm install --frozen-lockfile >>"$LOG" 2>&1)
+
+# ---------- The stack: api (migrations), dev users, relay, the built app ----------
+
+step "Stack"
+S="$ROOT/services/target/debug"
+PORT=8081 "$S/api" >"$OUT/api.log" 2>&1 & PIDS+=($!)
+wait_http http://localhost:8081/healthz 60
+psql "$DATABASE_URL" -q -v ON_ERROR_STOP=1 -f db/seeds/dev.sql >>"$LOG" 2>&1
+PORT=8080 SUPABASE_URL= "$S/relay" >"$OUT/relay.log" 2>&1 & PIDS+=($!)
+wait_http http://localhost:8080/healthz 30
+cd "$WEB"
+npx vite preview --port 4173 --strictPort >"$OUT/preview.log" 2>&1 & PIDS+=($!)
+wait_http http://localhost:4173/ 30
+APP=http://localhost:4173/
+say "up: api :8081, relay :8080, app :4173"
+
+# ---------- The 17 browser tests (CI's smoke job runs only smoke, sync and media) ----------
+
+E2E_RESULTS=()
+run_e2e() { # name, then env assignments
+  local name="$1"; shift
+  local t=$(date +%s)
+  if env "$@" node "scripts/$name.mjs" "$APP" >"$OUT/e2e/$name.log" 2>&1; then r=Pass; else r=Fail; fi
+  local line="$r    $name ($(( $(date +%s) - t )) s)"
+  [ "$r" = Fail ] && line="$line: $(grep -m1 -E '^ *FAIL|Error|error' "$OUT/e2e/$name.log" | cut -c1-140)"
+  E2E_RESULTS+=("$line"); say "  $line"
+}
+if [ "$MODE" != scenarios ]; then
+  step "Browser tests"
+  R="RELAY_BIN=$S/relay"; M="MEDIA_JOBS_BIN=$S/media-jobs"; D="DAW_MEDIA=$ROOT/build/daw-media"
+  run_e2e arrange-e2e "$R" "$M" "$D"
+  run_e2e dawproject-e2e "$R"
+  run_e2e warp-e2e "$R"
+  run_e2e engine-memory-e2e "$R"
+  run_e2e clip-gain-e2e "$R"
+  run_e2e main-checks-e2e "$R"
+  run_e2e inserts-e2e "$R"
+  run_e2e collections-e2e "$R"
+  run_e2e automation-e2e "$R"
+  run_e2e waitlist-e2e "API_BIN=$S/api"
+  run_e2e picture-e2e "$R"
+  run_e2e share-picture-e2e "$R" "$M" "$D"
+  run_e2e voice-e2e "$R" "$M"
+  run_e2e range-e2e "$R"
+  run_e2e jam-e2e "$M" "$D"
+  run_e2e collab-e2e
+  run_e2e browser-e2e
+fi
+
+# ---------- The scenarios, with the media edge, media-jobs and the headless Bridge ----------
+
+if [ "$MODE" != e2e ]; then
+  step "Scenarios"
+  (cd "$ROOT/edge/media" && exec pnpm exec wrangler dev --local --port 8787 --persist-to "$OUT/r2" \
+    --var "APP_ORIGIN:http://localhost:4173" --var "MEDIA_TOKEN_SECRET:$MEDIA_TOKEN_SECRET" >"$OUT/edge.log" 2>&1) & PIDS+=($!)
+  wait_http http://localhost:8787/healthz 90 || true
+  PORT=8082 MEDIA_EDGE_URL=http://localhost:8787 DAW_MEDIA="$ROOT/build/daw-media" "$S/media-jobs" >"$OUT/media-jobs.log" 2>&1 & PIDS+=($!)
+  wait_http http://localhost:8082/healthz 30 || true
+  RELAY_BIN="$S/relay" BRIDGE_BIN="$BRIDGE_BIN" OUT="$OUT/scenarios" FIXTURES="$WEB/scenario-fixtures" \
+    BROWSER_CHANNEL="$([ "${CHROME:-}" = 1 ] && echo chrome)" \
+    node scripts/scenarios-e2e.mjs "$APP" ${IDS[@]+"${IDS[@]}"} 2>&1 | tee "$OUT/scenarios.log" | grep -E '^[A-Z]{2}-[0-9]{2} |-> ' || true
+fi
+
+# ---------- One summary ----------
+
+{
+  echo "Togeda local tests · $(git -C "$ROOT" rev-parse --short HEAD) $(git -C "$ROOT" rev-parse --abbrev-ref HEAD) · $(date '+%Y-%m-%d %H:%M') · $(( ($(date +%s) - T0) / 60 )) min"
+  fails=0
+  for l in ${E2E_RESULTS[@]+"${E2E_RESULTS[@]}"}; do case "$l" in Fail*) fails=$((fails + 1)) ;; esac; done
+  if [ ${#E2E_RESULTS[@]} -gt 0 ]; then
+    echo "Browser tests: $(( ${#E2E_RESULTS[@]} - fails )) of ${#E2E_RESULTS[@]} pass"
+    for l in "${E2E_RESULTS[@]}"; do echo "  $l"; done
+  fi
+  if [ -f "$OUT/scenarios/summary.txt" ]; then echo; cat "$OUT/scenarios/summary.txt"; echo "Report: $OUT/scenarios/report.html"; fi
+} > "$OUT/summary.txt"
+echo; cat "$OUT/summary.txt"
+grep -q '^Fail\|^  Fail' "$OUT/summary.txt" && exit 1 || exit 0
