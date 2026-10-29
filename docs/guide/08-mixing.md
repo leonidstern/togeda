@@ -252,12 +252,13 @@ Save a rack or a single plug-in with its settings as a **preset**, and load it
 on any track in any of your projects, as in Pro Tools and Logic. Presets are
 saved to your account, so they follow you to any computer.
 
-![Preset lines on a rack and its plug-ins](images/presets-line.png)
+![A rack's preset in its title bar](images/presets-line.png)
 
 A rack's preset sits in its title bar, after the name (under it when the rack
-is narrow); each plug-in card has its preset line under its title bar:
+is narrow):
 
-- **‹** and **›** step through the presets; the name opens the preset menu.
+- **‹** and **›** step through your rack presets; the name opens the preset
+  menu.
 - **Compare** lights once you change anything after loading or saving. Click
   it to hear the preset as it was, and again to go back to your changes.
 - The arrow at the right saves it: name it, pick any collections (click a
@@ -267,12 +268,15 @@ is narrow); each plug-in card has its preset line under its title bar:
 
 ![Save Rack Preset](images/presets-save.png)
 
-The preset menu lists your presets for this plug-in in this format (or your
-rack presets), then the plug-in's own presets and preset files through Togeda
-Bridge, then **Save**, **Save as New Preset…**, **Rename Preset…**, **Delete
-Preset…** and **Back to** the preset as loaded.
+The rack's preset menu lists your rack presets, then **Save**, **Save as New
+Preset…**, **Rename Preset…**, **Delete Preset…** and **Back to** the preset
+as loaded.
 
-![A plug-in's preset menu](images/presets-menu.png)
+A plug-in card's **···** menu has **Load Preset**, with your presets for that
+plug-in in its format, and **Save Preset…**, which saves the plug-in and its
+settings the same way.
+
+![A plug-in's ··· menu with its presets](images/presets-menu.png)
 
 - A rack preset keeps every plug-in's settings and the macros with their
   names, values and mappings. A preset never holds the track's volume, sends

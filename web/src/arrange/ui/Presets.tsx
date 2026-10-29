@@ -1,12 +1,12 @@
 // Presets on the device (Leo 2026-10-29: design A of the UX round, as Pro
-// Tools' and Logic's plug-in headers): under each rack's title bar and each
-// plug-in card's, ‹ and › step through the presets, the name opens the
-// preset menu, Compare plays the preset as loaded and back, and Save saves
-// it. The menu lists your presets for this plug-in and format (or your rack
-// presets), then the plug-in's own and its preset files through Togeda
-// Bridge. Data: ../presets.ts.
+// Tools' and Logic's headers): in each rack's title bar, ‹ and › step
+// through your rack presets, the name opens the preset menu, Compare plays
+// the preset as loaded and back, and the arrow saves it. A plug-in card has
+// no preset line (Leo 2026-10-29, "keep only ability to save users presets
+// there"): its ··· menu loads your presets for it and saves a new one.
+// Data: ../presets.ts.
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Button, Form } from "react-aria-components";
 import { askConfirm, askText } from "../../ui/ask";
 import { cx, fieldClass, Push, Sheet, sheetH2 } from "../../ui/kit";
@@ -16,8 +16,8 @@ import { COLLECTIONS, collectionName, useCollections } from "../collections";
 import { DRAG } from "../browser";
 import { newId, presetOf, type Track } from "../model";
 import {
-  backToPreset, copyUnit, deletePreset, factoryPresets, isComparing, loadFactoryPreset, loadPreset, presetsFor, presetsLoaded, presetState,
-  presets, rackPresets, renamePreset, savePreset, unitIndex, usePresets, type FactoryPreset, type PresetEntry, type PresetHost,
+  backToPreset, copyUnit, deletePreset, isComparing, loadPreset, presetsFor, presetsLoaded, presetState,
+  presets, rackPresets, renamePreset, savePreset, unitIndex, usePresets, type PresetEntry, type PresetHost,
 } from "../presets";
 import { useApp, type MenuEntry } from "./ctx";
 
@@ -30,80 +30,78 @@ export function usePresetHost(): PresetHost & { canEdit: () => boolean; toast: (
   return { model, bridge, project: projectId, user: () => model.user, canEdit, toast };
 }
 
-/** A running plug-in's own presets and preset files ([] until Togeda Bridge lists them, or when it doesn't run here). */
-function useFactory(t: Track, key: string | null): FactoryPreset[] {
-  const { bridge } = useApp();
-  const s = key ? t.fx.find((x) => x.key === key) : undefined;
-  const running = !!s && bridge.state === "ready" && bridge.chains.get(t.id)?.slots.find((x) => x.key === s.key)?.status === "ok";
-  const [list, setList] = useState<{ plugin: string; items: FactoryPreset[] } | null>(null);
-  useEffect(() => {
-    if (!running || !s) return;
-    let live = true;
-    void factoryPresets(bridge, t, s.key, s.plugin).then((items) => { if (live) setList({ plugin: s.plugin, items }); });
-    return () => { live = false; };
-  }, [running, s?.plugin]); // eslint-disable-line react-hooks/exhaustive-deps
-  return running && s && list?.plugin === s.plugin ? list.items : [];
+/**
+ * A plug-in card's presets for its ··· menu: yours for this plug-in and
+ * format, the one loaded, and Save Preset…. `onUnit` follows the slot when a
+ * preset replaces it (a new key).
+ */
+export function useCardPresets(t: Track, key: string, onUnit?: (unit: string) => void) {
+  const h = usePresetHost();
+  usePresets();
+  const s = t.fx.find((x) => x.key === key);
+  const mine = s ? presetsFor(s).here : [];
+  const { ref } = presetState(t, key);
+  const run = (p: Promise<string | null | void>) => {
+    void p.then((u) => { if (typeof u === "string") onUnit?.(u); }, (e: unknown) => h.toast(e instanceof Error ? e.message : String(e)));
+  };
+  return {
+    mine,
+    current: ref?.id ?? null,
+    load: (id: string) => {
+      const e = mine.find((x) => x.id === id);
+      if (e && h.canEdit()) run(loadPreset(h, e, t.id, unitIndex(t, key), key));
+    },
+    save: () => run(askAndSave(h, t, key, ref?.name ?? s?.name ?? "")),
+  };
 }
 
-type Choice = { kind: "mine"; e: PresetEntry } | { kind: "factory"; i: number; f: FactoryPreset };
-
 /**
- * The preset line of a rack (`rack:<id>`) or plug-in card: ‹ name › Compare
- * Save. `onUnit` follows the rack or slot when a preset replaces it (a new
- * key), so a selection can move with it.
+ * A rack's preset line (`unit` is `rack:<id>`): ‹ name › Compare Save.
+ * `onUnit` follows the rack when a preset replaces it (a new key), so a
+ * selection can move with it.
  */
-export function PresetLine({ t, unit, onUnit, inline, children }: {
-  t: Track; unit: string; onUnit?: (unit: string) => void; inline?: boolean;
+export function PresetLine({ t, unit, onUnit, children }: {
+  t: Track; unit: string; onUnit?: (unit: string) => void;
   /** After the save arrow (the rack's ··· menu), so it stays at the right end. */
   children?: ReactNode;
 }) {
   const app = useApp();
   const h = usePresetHost();
   usePresets();
-  const rack = unit.startsWith("rack:");
-  const slot = rack ? null : t.fx.find((s) => s.key === unit) ?? null;
-  const factory = useFactory(t, slot?.key ?? null);
   const { ref, changed } = presetState(t, unit);
   const comparing = isComparing(t.id, unit);
   const edit = h.canEdit();
-  const mine = rack ? rackPresets() : slot ? presetsFor(slot).here : [];
-  const choices: Choice[] = [...mine.map((e): Choice => ({ kind: "mine", e })), ...factory.map((f, i): Choice => ({ kind: "factory", i, f }))];
-  const at = choices.findIndex((c) => (c.kind === "mine" ? c.e.id === ref?.id : !!ref?.factory && c.f.name === ref.name));
-  const what = rack ? "rack" : slot?.name ?? "plug-in";
+  const choices = rackPresets();
+  const at = choices.findIndex((e) => e.id === ref?.id);
 
   const run = (p: Promise<string | null | void> | string | null | void) => {
     void Promise.resolve(p).then((u) => { if (typeof u === "string") onUnit?.(u); }, (e: unknown) => h.toast(e instanceof Error ? e.message : String(e)));
   };
-  const load = (c: Choice) => {
-    if (!edit) return;
-    if (c.kind === "mine") run(loadPreset(h, c.e, t.id, unitIndex(t, unit), unit));
-    else if (slot) run(loadFactoryPreset(h, t, slot.key, c.i, c.f.name));
-  };
+  const load = (e: PresetEntry) => { if (edit) run(loadPreset(h, e, t.id, unitIndex(t, unit), unit)); };
   const step = (dir: 1 | -1) => {
     if (!choices.length) return;
     load(choices[at < 0 ? (dir > 0 ? 0 : choices.length - 1) : (at + dir + choices.length) % choices.length]);
   };
-  const save = () => run(askAndSave(h, t, unit, ref?.name ?? (rack ? t.racks.find((r) => r.id === unit.slice(5))?.name : slot?.name) ?? ""));
+  const save = () => run(askAndSave(h, t, unit, ref?.name ?? t.racks.find((r) => r.id === unit.slice(5))?.name ?? ""));
   const menu = (x: number, y: number, keyboard = false) => app.act.openMenu(x, y, presetMenu(h, t, unit, choices, at, changed, load, onUnit), keyboard);
 
   return (
-    // ‹ name › and then Compare and the arrow: one row when there is room, else
-    // Compare and the arrow wrap to the right of a second row. Names wrap
-    // between words. In a rack's title bar (`inline`) it sits after the name.
-    <div data-preset-line={unit} className={cx("flex flex-wrap items-center gap-x-0.5 pr-0.5 min-w-0",
-      inline ? "flex-1 basis-[232px] min-h-5" : "flex-none min-h-5 bg-raised border-b border-line")}
-      data-info={`${rack ? "Rack" : "Plug-in"} presets: ‹ and › step through them, the name lists them, Compare plays the preset as loaded, the arrow saves.`}>
+    // After the rack's name: ‹ name › and then Compare and the arrow, one row
+    // when there is room, else Compare and the arrow wrap to the right of a
+    // second row. Names wrap between words.
+    <div data-preset-line={unit} className="flex-1 basis-[232px] min-h-5 flex flex-wrap items-center gap-x-0.5 pr-0.5 min-w-0"
+      data-info="Rack presets: ‹ and › step through them, the name lists them, Compare plays the preset as loaded, the arrow saves.">
       <span className="flex-1 basis-[96px] min-h-5 flex items-center gap-0.5">
-        <Button aria-label={`Previous ${what} preset`} isDisabled={!edit || !choices.length} onPress={() => step(-1)} className={arrow}>
+        <Button aria-label="Previous rack preset" isDisabled={!edit || !choices.length} onPress={() => step(-1)} className={arrow}>
           <Icon name="chevron" className="rotate-90" />
         </Button>
-        <Button data-preset-menu={unit} aria-label={`Presets for ${what}: ${ref?.name ?? "no preset"}`}
+        <Button data-preset-menu={unit} aria-label={`Presets for rack: ${ref?.name ?? "no preset"}`}
           onPress={(e) => { const r = (e.target as HTMLElement).getBoundingClientRect(); menu(r.left, r.bottom + 2, e.pointerType === "keyboard"); }}
           className="flex-1 min-h-5 flex items-center gap-1 px-1 py-px text-left text-xs leading-[13px] hover:bg-white/6">
           <span className={cx("break-words", !ref && "text-text3")} data-preset-name={unit}>{ref?.name ?? "No preset"}</span>
           <Icon name="chevron" className="text-text2 flex-none" />
         </Button>
-        <Button aria-label={`Next ${what} preset`} isDisabled={!edit || !choices.length} onPress={() => step(1)} className={arrow}>
+        <Button aria-label="Next rack preset" isDisabled={!edit || !choices.length} onPress={() => step(1)} className={arrow}>
           <Icon name="chevron" className="-rotate-90" />
         </Button>
       </span>
@@ -111,7 +109,7 @@ export function PresetLine({ t, unit, onUnit, inline, children }: {
         <Button data-preset-compare={unit} aria-pressed={comparing} isDisabled={!edit || (!changed && !comparing)}
           onPress={() => run(backToPreset(h, t, unit, true))}
           className={cx(tiny, comparing && "bg-accent text-white")}>Compare</Button>
-        <Button data-preset-save={unit} aria-label={`Save ${what} preset`} onPress={save} className={arrow}>
+        <Button data-preset-save={unit} aria-label="Save rack preset" onPress={save} className={arrow}>
           <Icon name="save" />
         </Button>
         {children}
@@ -120,25 +118,16 @@ export function PresetLine({ t, unit, onUnit, inline, children }: {
   );
 }
 
-/** The preset menu's entries: the presets to load, then Save, Save as New, Rename, Delete and Back To. */
-function presetMenu(h: ReturnType<typeof usePresetHost>, t: Track, unit: string, choices: Choice[], at: number, changed: boolean,
-  load: (c: Choice) => void, onUnit?: (u: string) => void): MenuEntry[] {
-  const rack = unit.startsWith("rack:");
-  const slot = rack ? null : t.fx.find((s) => s.key === unit) ?? null;
+/** The rack preset menu's entries: your rack presets to load, then Save, Save as New, Rename, Delete and Back To. */
+function presetMenu(h: ReturnType<typeof usePresetHost>, t: Track, unit: string, choices: PresetEntry[], at: number, changed: boolean,
+  load: (e: PresetEntry) => void, onUnit?: (u: string) => void): MenuEntry[] {
   const { ref } = presetState(t, unit);
-  const own = ref?.id ? choices.find((c): c is Extract<Choice, { kind: "mine" }> => c.kind === "mine" && c.e.id === ref.id)?.e ?? null : null;
+  const own = ref?.id ? choices.find((e) => e.id === ref.id) ?? null : null;
   const edit = h.canEdit();
   const head = (id: string, label: string): MenuEntry => ({ id, label, disabled: true, run: () => {} });
-  const out: MenuEntry[] = [head("h-mine", rack ? "Your rack presets" : `Your ${slot?.name} presets (${slot?.format})`)];
-  const mine = choices.filter((c) => c.kind === "mine");
-  if (!mine.length) out.push(head("none", rack ? "None saved yet: save this rack with the arrow" : "None saved yet"));
-  choices.forEach((c, i) => {
-    if (c.kind === "factory" && (i === 0 || choices[i - 1].kind === "mine" || (choices[i - 1] as Extract<Choice, { kind: "factory" }>).f.folder !== c.f.folder)) {
-      out.push("-", head(`h-f${i}`, c.f.file ? `Preset files${c.f.folder ? `: ${c.f.folder}` : ""}` : `${slot?.name}'s own presets`));
-    }
-    out.push({ id: `p${i}`, label: c.kind === "mine" ? c.e.name : c.f.name, checked: i === at, disabled: !edit, run: () => load(c) });
-  });
-  const other = slot ? presetsFor(slot).other : 0;
+  const out: MenuEntry[] = [head("h-mine", "Your rack presets")];
+  if (!choices.length) out.push(head("none", "None saved yet: save this rack with the arrow"));
+  choices.forEach((e, i) => out.push({ id: `p${i}`, label: e.name, checked: i === at, disabled: !edit, run: () => load(e) }));
   const name = ref?.name ?? "";
   const run = (p: Promise<unknown>) => void p.catch((e: unknown) => h.toast(e instanceof Error ? e.message : String(e)));
   out.push("-",
@@ -149,12 +138,11 @@ function presetMenu(h: ReturnType<typeof usePresetHost>, t: Track, unit: string,
       if (v && own) { await renamePreset(own, v); if (edit) h.model.setPresetRef(t.id, unit, { ...ref!, name: v.trim().slice(0, 64) }); }
     })()) },
     { id: "delete", label: "Delete Preset…", danger: true, disabled: !own, run: () => run((async () => {
-      if (own && await askConfirm({ title: `Delete "${own.name}"?`, message: "It goes from your presets. Racks and plug-ins already loaded with it keep their settings.", ok: "Delete", danger: true }))
+      if (own && await askConfirm({ title: `Delete "${own.name}"?`, message: "It goes from your presets. Racks already loaded with it keep their settings.", ok: "Delete", danger: true }))
         await deletePreset(own);
     })()) },
     { id: "back", label: name ? `Back to "${name}"` : "Back to the Preset", disabled: !edit || !changed, run: () => { const u = backToPreset(h, t, unit, false); if (u) onUnit?.(u); } },
   );
-  if (other) out.push("-", head("other", `${other} preset${other === 1 ? "" : "s"} of another format of ${slot?.name} don't load here.`));
   return out;
 }
 

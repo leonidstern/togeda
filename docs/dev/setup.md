@@ -93,7 +93,7 @@ RELAY_BIN=services/target/debug/relay node web/scripts/main-checks-e2e.mjs http:
 RELAY_BIN=services/target/debug/relay node web/scripts/inserts-e2e.mjs http://localhost:4173/
 
 # Rack and plug-in presets: saving a rack and a plug-in to the account,
-# Compare, the Bridge's own presets, the browser's Racks group, loading onto
+# Compare, a plug-in card's Load Preset menu, the browser's Racks group, loading onto
 # another track, racks dragged between tracks' inserts (relay on :8107; needs
 # the api with MEDIA_EDGE_URL and the media edge above). Optional screenshot
 # folder (the guide's presets-*.png).

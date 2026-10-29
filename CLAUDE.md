@@ -188,8 +188,10 @@ follow, add one line here in the same PR.
 - Presets (Leo 2026-10-29): racks and single plug-ins save to the person's
   account (db `presets`, settings at `preset/<user>/<hash>`) and load in any
   project as a copy, so collaborators hear them. Design A: a preset line
-  ‹ name ▾ › Compare Save under each rack title and plug-in card (Pro Tools/
-  Logic). Plug-ins' own presets and preset files load through Bridge.
+  ‹ name ▾ › Compare Save in each rack's title bar (Pro Tools/Logic). Plug-in
+  cards have no preset line and no factory presets (Leo 2026-10-29, "keep only
+  ability to save users presets there"): Load Preset › and Save Preset… in
+  the card's ··· menu.
   Collections in the Save sheet are toggled colors, no "None" chip. Clicking a
   rack's name doesn't open presets (double-click still renames).
 - Racks are compact like Live's (Leo 2026-10-29, compact rack A): a view

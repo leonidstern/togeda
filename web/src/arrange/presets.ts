@@ -210,39 +210,6 @@ export function copyUnit(h: PresetHost, from: Track, unit: string, to: string, i
   return now;
 }
 
-// ---------- A plug-in's own presets, through Togeda Bridge ----------
-
-export type FactoryPreset = { name: string; folder: string; file: boolean };
-const factory = new Map<string, Promise<FactoryPreset[]>>(); // plug-in id -> its list (the same in every slot)
-
-/** The presets a running plug-in offers (its own, then files); empty when it doesn't run here. */
-export function factoryPresets(bridge: BridgeClient, t: Track, key: string, plugin: string): Promise<FactoryPreset[]> {
-  let p = factory.get(plugin);
-  if (!p) {
-    p = bridge.presetList(t.id, key).catch(() => { factory.delete(plugin); return []; });
-    factory.set(plugin, p);
-  }
-  return p;
-}
-/** Forgets the lists (Rescan Plug-ins: preset files may have come or gone). */
-export const forgetFactoryPresets = () => factory.clear();
-
-/**
- * Loads a plug-in's own preset into a running slot: the plug-in loads it,
- * its settings and every value go into the project as one undo step, and
- * the slot shows it as its preset.
- */
-export async function loadFactoryPreset(h: PresetHost, t: Track, key: string, i: number, name: string) {
-  const r = await h.bridge.loadPreset(t.id, key, i);
-  const sh = await storeFxState(h.project(), r.data).catch(() => null);
-  const s = t.fx.find((x) => x.key === key);
-  if (!s) return;
-  const params = Object.fromEntries(r.params.map((p) => [p.id, Math.max(0, Math.min(1, p.v))]));
-  const base: PresetBody = { v: 1, slots: [{ plugin: s.plugin, name: s.name, vendor: s.vendor, format: s.format, bypass: s.bypass, sh,
-    params, info: null, look: s.look }], rack: null };
-  h.model.setFactoryPreset(t.id, key, sh, r.data, params, { id: null, name, by: h.user(), factory: true, base });
-}
-
 /** Puts a preset in the colored collections (a bit each), or takes it out. */
 export async function setPresetColors(e: PresetEntry, colors: number) {
   set(list.map((x) => (x.id === e.id ? { ...x, colors } : x)));

@@ -1624,21 +1624,6 @@ export class Model {
     this.doc.commit();
     return body.rack ? `rack:${rackId}` : keys[0];
   }
-  /**
-   * A plug-in's own preset, loaded by the plug-in itself (presets.ts): its
-   * settings (by hash, else inline when they fit) and every value, and the
-   * preset it is now, as one undo step.
-   */
-  setFactoryPreset(trackId: string, key: string, sh: string | null, state: string, params: Record<string, number>, ref: PresetRef) {
-    const m = this.fxSlot(trackId, key);
-    if (!m) return;
-    if (sh) { m.set("sh", sh); if (m.get("state") != null) m.set("state", null); }
-    else if (state.length <= MAX_FX_STATE) { m.set("state", state); if (m.get("sh") != null) m.set("sh", null); }
-    for (const [id, v] of Object.entries(params)) if (Math.abs(((m.get(`p:${id}`) as number) ?? -1) - v) >= 1e-6) m.set(`p:${id}`, v);
-    m.set("preset", { ...ref, base: ref.base && { ...ref.base, slots: ref.base.slots.map((x) => ({ ...x, info: null })) } } as never);
-    m.set("by", this.user);
-    this.doc.commit();
-  }
   /** Which preset a rack (`rack:<id>`) or slot is now (after Save or Save As), or none. */
   setPresetRef(trackId: string, unit: string, ref: PresetRef | null) {
     const m = unit.startsWith("rack:") ? this.rackMap(trackId, unit.slice(5)) : this.fxSlot(trackId, unit);
