@@ -95,6 +95,7 @@ const menuPick = async (unit, label) => {
 };
 await menuPick("b1", "Rename…");
 await page.fill('[data-insert-rename="b1"]', "Low End EQ");
+if (SHOTS) await page.locator(`.th[data-track="${ids.bass}"]`).screenshot({ path: `${SHOTS}/inserts-rename.png` });
 await page.keyboard.press("Enter");
 await sleep(150);
 const label = await page.evaluate((id) => __arrange.model.track(id).fx.find((s) => s.key === "b1").label, ids.bass);
