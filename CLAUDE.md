@@ -43,6 +43,11 @@ follow, add one line here in the same PR.
 - **UI and screenshot tests are local only** (align-check, menus-e2e and
   similar). Don't add GitHub Actions jobs for them. Actions minutes are
   limited: avoid pushes that start CI nobody needs.
+- **Heavy tests run on Leo's computer** (Leo 2026-10-29): CI's smoke job
+  keeps only smoke, sync-e2e and media-e2e; the other browser e2e tests and
+  the 36 workflow scenarios (`web/scripts/scenarios/`, perf-test personas)
+  run with `web/scripts/local-tests.sh`, optionally nightly. A new e2e test
+  goes into that script, not ci.yml.
 - **Show, don't describe.** Leo often reads on his phone: give results as
   screenshots or a short page, not long text. Lead with the result.
 - He picks among options quickly ("1-3", "b", "all recs"). Read his short

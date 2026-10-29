@@ -166,6 +166,40 @@ RELAY_BIN=services/target/debug/relay node web/scripts/bwf-e2e.mjs http://localh
 With the dev services, add `?dev_user=anna` (or `ben`, `carl`) to sign in
 without Supabase. `?record=1` shows the hidden recording controls.
 
+## Tests on your computer
+
+CI runs only the quick checks (unit tests, builds, smoke, two-browser sync and
+the audio pipeline), so Actions minutes go further. Everything heavier runs on
+your own Mac with one command:
+
+```sh
+brew install postgresql@16 cmake ninja ffmpeg rustup node pnpm   # once; emsdk 4.0.10 too, to build the engine
+web/scripts/local-tests.sh                  # builds, starts its own stack, about 15 to 20 min
+web/scripts/local-tests.sh --e2e            # only the 17 browser tests
+web/scripts/local-tests.sh --scenarios LP-03 MX-08   # some scenarios
+web/scripts/local-tests.sh --nightly-on     # every night at 04:00 when main changed (--nightly-off)
+```
+
+It needs the ports 8080, 8081, 8082, 8787, 4173, 8120 and 47800 free (stop a
+local stack first), and makes a `togeda_tests` database on the local Postgres
+(or set `DATABASE_URL`). Without `emcmake` on the path the engine comes from
+staging, which can be behind your branch. `CHROME=1` runs the scenarios in
+Google Chrome, where AAC and M4A work.
+
+Results go to `web/test-results/<date>/` (`latest` points at the newest):
+`summary.txt` has one line per test, `scenarios/report.html` each scenario's
+checks, habit keys and pictures, and `e2e/*.log` each browser test's output.
+The nightly run tests a clean copy of main (in `~/Library/Caches/togeda-nightly`),
+so your own branch is never touched, and shows a notification when it's done.
+
+The 17 browser tests are the `*-e2e.mjs` scripts the smoke job used to run.
+The scenarios (`scripts/scenarios-e2e.mjs`, `scripts/scenarios/`) are the 36
+Pro Tools and Logic workflows from the perf-test personas: each does what the
+persona does, with their habit keys, and measures the result on exports. They
+make their own audio and picture fixtures (`web/scenario-fixtures/`, once). A
+scenario is Pass, Gaps (works, with things Togeda doesn't have yet, listed as
+Missing), Fail or Skip (a service or Togeda Bridge wasn't there).
+
 ## A quick stack for screenshots
 
 No Emscripten needed: the engine comes from staging.
