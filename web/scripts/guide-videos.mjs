@@ -12,7 +12,7 @@
 //   aaf       AAF import report, the imported tracks (Working to picture › AAF)
 //   deliver   Export dialog, Video for the editor (Export)
 //   stamps    time-stamped WAVs landing at their timecode, the toast (Working to picture › Start timecode)
-//   cut       the picture's cut list, Add New Cut… (Working to picture › Cuts of the picture)
+//   cut       the picture's cut list, Add New Cut…, the Conform sheet (Working to picture › Cuts of the picture)
 //   loudness  Export Video with a loudness target, Turn Down and Export Again (Export › Video)
 //   comping   take lanes, Copy to Main (Shift+Option+Up), Used tags (Arrangement View › Takes)
 //
@@ -57,6 +57,8 @@ const browser = await chromium.launch({
 async function open(user, project, { url, size = { width: 1440, height: 860 } } = {}) {
   const ctx = await browser.newContext({ viewport: size, deviceScaleFactor: 2, acceptDownloads: true });
   await ctx.addInitScript(() => { delete window.showOpenFilePicker; });
+  // The screencast makes headless Chromium drop video frames; the picture track would say so after each play.
+  await ctx.addInitScript(() => { HTMLVideoElement.prototype.getVideoPlaybackQuality = () => ({ droppedVideoFrames: 0, totalVideoFrames: 0 }); });
   // The guide is written for the Mac: its key names in the videos too.
   await ctx.addInitScript(() => Object.defineProperty(Navigator.prototype, "platform", { get: () => "MacIntel" }));
   // Slow time for the page: its clock, frames, timers and media (CSS animations go through CDP in record()).
@@ -613,7 +615,7 @@ const clips = {
     await A.keyboard.press("Alt+v").catch(() => {});
   },
 
-  // A new cut from the editor: Add New Cut…, v4 plays with its own cut marks, v3 stays in the list.
+  // A new cut from the editor: Add New Cut…, Conform to it (a second taken out), v3 stays in the list.
   async cut() {
     cut();
     const { A } = await filmOnce();
@@ -632,6 +634,11 @@ const clips = {
     await fc.setFiles(CUT);
     await A.waitForFunction(() => /v4/.test(__arrange.model.video()?.name ?? "") && __arrange.pic.state === "linked", null, { timeout: 20000 });
     await A.waitForFunction(() => __arrange.model.videoCuts().length > 0, null, { timeout: 30000 }).catch(() => {});
+    await A.waitForSelector("#conform", { timeout: 60000 });
+    await sleep(400);
+    const sheet = await box(A, "#conform");
+    await sleep(1400);
+    await tap(A, "#conform-ok", 700);
     await sleep(1000);
     await tap(A, "#picture-version", 700);
     await sleep(1600);
@@ -640,7 +647,7 @@ const clips = {
     await sleep(400);
     const frames = await stop();
     const head = await box(A, "#headers");
-    encode("cut", [{ frames, crop: fit({ x: head.x, y: 40, w: 1440 - head.x, h: (await tracksEnd(A)) + 2 - 40 }) }], { poster: 4.5 });
+    encode("cut", [{ frames, crop: fit({ x: head.x, y: 40, w: 1440 - head.x, h: Math.max((await tracksEnd(A)) + 2, sheet.y + sheet.h + 12) - 40 }) }], { poster: 4.5 });
   },
 
   // Export Video on the −24 LUFS target: the mix is louder, Turn Down and Export Again lands on it.

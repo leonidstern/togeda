@@ -3,16 +3,20 @@
 // removing the video, sharing a copy with collaborators (section B), Spot,
 // Go to Timecode, nudging by a frame, and snapping to frames and cuts; the
 // header's cuts of the picture (v11, v12), Lock and the guide track made from
-// the video's own sound. ./video.ts plays the file; main.tsx passes what this
-// needs, as for ./autoEdit.ts.
+// the video's own sound; Set Picture Timecode, the picture window's sizes and
+// overlay, going from cut mark to cut mark, head and tail pops with the
+// 2-pop check, and Conform to a new cut (picture research 2026-10-29,
+// ./conform.ts). ./video.ts plays the file; main.tsx passes what this needs,
+// as for ./autoEdit.ts.
 
-import { askConfirm, askText } from "../ui/ask";
+import { askConfirm, askForm, askText } from "../ui/ask";
 import { signal } from "../ui/store";
 import type { PictureDraw, Row, RulerTc } from "./canvas";
 import { versionLabel, type Model, type Video } from "./model";
 import { FRAME_SLACK, frameAt, framesToLength, framesToTc, lengthToFrames, nominal, RATES, rateId, rateLabel, tcToFrames, timeOfFrame, type Picture, type Rate } from "./timecode";
 import type { MenuEntry } from "./ui/ctx";
-import { fmtSize, type PictureTrack } from "./video";
+import { fmtSize, PictureTrack, type Overlay } from "./video";
+import { compareCuts, findFlash, unchanged, type Comparison } from "./conform";
 import { keyLabel } from "./keys";
 import { C } from "../palette";
 
@@ -27,8 +31,12 @@ export type PictureDeps = {
   selected: () => { id: string; name: string; s: number }[];
   /** Moves clips to new starts, one undo step; `spot` marks them spotted to the picture (they keep their time when the tempo changes). */
   moveClips: (moves: { id: string; s: number }[], spot?: boolean) => void;
-  /** Runs `fn` as one undo step. */
-  undoGroup: (fn: () => void) => void;
+  /** Runs `fn` as one undo step, named `name` in Undo History. */
+  undoGroup: (fn: () => void, name?: string) => void;
+  /** The selected range of time, if any. */
+  range: () => { s: number; e: number } | null;
+  /** Puts `file` (one frame of tone) at each tick on a new track named `name` under the guide track (or first), spotted; returns the track. */
+  importPops: (file: File, ticks: number[], name: string, markers: { tick: number; name: string }[]) => Promise<string | null>;
   /** Imports a guide track's file at `tick` as a new track first in the song; returns the track, or null. */
   importGuide: (file: File, tick: number) => Promise<string | null>;
 };
@@ -223,8 +231,9 @@ export function createPictureEdit(d: PictureDeps) {
     model.addVideoVersion(next.video, next.rate);
     await pic.attach(file, next.video, handle);
     const list = model.videoVersions(), was = before ? list.findIndex((x) => x.v.id === before.id) : -1;
-    d.toast(`The picture is now ${versionLabel(next.video, list.length - 1)}, ${next.video.name}.${was >= 0 ? ` ${versionLabel(list[was].v, was)} stays in the list of cuts.` : ""} Everyone else links their copy of it.`);
+    d.toast(`The picture is now ${versionLabel(next.video, list.length - 1)}, ${next.video.name}.${was >= 0 ? ` ${versionLabel(list[was].v, was)} stays in the list of cuts. Togeda compares the two and shows what changed.` : ""} Everyone else links their copy of it.`);
     d.invalidate();
+    if (before && was >= 0) void compareWhenRead(before.id, next.video.id);
   }
 
   // ---------- Cuts of the picture, Lock, guide audio ----------
@@ -409,20 +418,28 @@ export function createPictureEdit(d: PictureDeps) {
   function menu(): MenuEntry[] {
     const v = model.video();
     if (!v) return [];
-    const ro = !d.canEdit(), linked = pic.state === "linked", lock = model.videoLocked();
+    const ro = !d.canEdit(), lock = model.videoLocked();
     const shown = pic.mode !== "hidden";
     return [
       { id: "pic-window", label: shown ? "Hide Picture Window" : "Show Picture Window", keys: keyLabel("Alt+V"), run: () => toggleWindow() },
       { id: "pic-dock", label: pic.mode === "dock" ? "Float Picture Window" : "Dock in Detail View", run: () => pic.setMode(pic.mode === "dock" ? "float" : "dock") },
-      { id: "pic-pop", label: "Pop Out to Its Own Window", disabled: !linked, run: () => { pic.popOut(); }, gesture: true },
+      { id: "pic-winmenu", label: "Picture Window", items: windowItems() },
       "-",
       { id: "pic-spot", label: "Spot Video…", disabled: ro || lock, run: () => void spotVideo() },
       { id: "pic-offset", label: `Offset for You… (${pic.offset} frame${Math.abs(pic.offset) === 1 ? "" : "s"})`, run: () => void setOffset() },
       { id: "pic-rate", label: `Frame Rate (${rateLabel(model.videoRate())})`, items: rateItems() },
       { id: "pic-goto", label: "Go to Timecode…", keys: keyLabel("Alt+G"), run: () => void goTo() },
+      { id: "pic-settc", label: "Set Picture Timecode…", disabled: ro || lock, run: () => void setTimecode() },
       { id: "pic-lock", label: lock ? "Unlock Picture" : "Lock Picture", disabled: ro, run: () => toggleLock() },
       "-",
+      { id: "pic-cut-next", label: "Go to Next Cut Mark", keys: keyLabel("Alt+Shift+."), run: () => goToCut(1) },
+      { id: "pic-cut-prev", label: "Go to Previous Cut Mark", keys: keyLabel("Alt+Shift+,"), run: () => goToCut(-1) },
+      { id: "pic-sections", label: d.range() ? "Sections from Cut Marks in Selection" : "Sections from Cut Marks", disabled: ro || !model.videoCuts().length, run: () => void sectionsFromCuts() },
+      "-",
       { id: "pic-cuts", label: `Cut (${versions().find((x) => x.playing)?.label ?? ""})`, items: versionItems() },
+      { id: "pic-compare", label: comparing ? `Comparing with ${comparing}…` : "Compare with Earlier Cut and Conform…", disabled: ro || versions().length < 2 || !!comparing, run: () => void compare() },
+      { id: "pic-pops", label: "Add Head and Tail Pops…", disabled: ro || !!model.videoPops(), run: () => void addPops() },
+      { id: "pic-pop-check", label: "Check 2-Pop Sync", disabled: !model.videoPops(), run: () => void checkPops() },
       { id: "pic-guide", label: "Add Guide Audio from Video", disabled: ro || !!model.videoGuide() || pic.source !== "original" || pic.guiding !== null, run: () => void addGuide() },
       model.videoCopy()
         ? { id: "pic-stop-share", label: "Stop Sharing the Picture…", disabled: ro, run: () => void stopSharing() }
@@ -438,7 +455,329 @@ export function createPictureEdit(d: PictureDeps) {
     pic.setMode(pic.mode === "hidden" ? "float" : "hidden");
   }
 
+
+  // ---------- Set Picture Timecode (Pro Tools' Current Timecode Position) ----------
+
+  /**
+   * For a picture without a timecode track (it reads 00:00:00:00), or with the
+   * wrong one: the timecode of the frame at the playhead, read off its
+   * burn-in, or of the first frame. Only the labels change; nothing moves.
+   */
+  async function setTimecode() {
+    const v = model.video();
+    if (!v || !d.canEdit() || locked("Set Picture Timecode")) return;
+    const r = model.videoRate(), f = frameAt(shared(), secOf(d.playhead())), frames = Math.max(1, Math.round(v.dur * r.fps));
+    const at = f >= 0 && f < frames ? f : 0;
+    const text = await askText({
+      title: "Set picture timecode",
+      label: at ? `The frame at the playhead (frame ${at + 1} of the picture) is` : "The picture's first frame is",
+      value: framesToTc(v.tc + at, r), ok: "Set Timecode",
+    });
+    if (text === null) return;
+    const n = tcToFrames(text, r);
+    if (n === null) { d.toast(`Couldn't read “${text}”. Type a timecode such as 01:00:00:00.`); return; }
+    const day = nominal(r.fps) * 86400, tc = (((n - at) % day) + day) % day;
+    if (model.video()?.id !== v.id) return;
+    d.undoGroup(() => model.setVideoTc(tc), "Set Picture Timecode");
+    d.toast(`The picture now starts at ${framesToTc(tc, r)}. Nothing moved: the timecode on the ruler, the toolbar and in exports follows.`);
+    d.invalidate();
+  }
+
+  // ---------- The picture window: sizes, full screen, on top, overlay ----------
+
+  /** Full Screen for the floating or docked picture (Esc goes back). */
+  function fullScreen() {
+    if (pic.mode === "popout") { d.toast("Double-click the picture in its own window (or press F there) for full screen."); return; }
+    if (pic.mode === "hidden") pic.setMode("float");
+    pic.fullScreen(document.querySelector<HTMLElement>("[data-picture-host]"));
+  }
+  /** Pop Out on another display than this one, filling its free area (Chrome and Edge ask once). */
+  async function popToScreen() {
+    const all = await PictureTrack.screens();
+    const other = all.find((x) => !x.current);
+    if (!other) {
+      d.toast(all.length ? "Togeda finds only this display. Connect another one, or use Pop Out and drag the window." : "To put the picture on another display, allow Window Management for Togeda when the browser asks, or use Pop Out and drag the window there.");
+      return;
+    }
+    if (await pic.popOut({ screen: other })) d.toast(`The picture is on ${other.label}. Double-click it there (or press F) for full screen.`);
+  }
+  function overlayItems(): MenuEntry[] {
+    const o = pic.overlay, set = (x: Partial<Overlay>) => pic.setOverlay(x);
+    const sizes = [["small", "Small"], ["medium", "Medium"], ["large", "Large"]] as const;
+    const boxes = [[0, "No Box"], [35, "Light Box"], [65, "Dark Box"], [100, "Black Box"]] as const;
+    return [
+      { id: "ov-on", label: "Show Timecode Overlay", checked: o.on, run: () => set({ on: !o.on }) },
+      "-",
+      { id: "ov-top", label: "At the Top", checked: o.top, run: () => set({ top: true, on: true }) },
+      { id: "ov-bottom", label: "At the Bottom", checked: !o.top, run: () => set({ top: false, on: true }) },
+      "-",
+      ...sizes.map(([z, label]) => ({ id: `ov-${z}`, label, checked: o.size === z, run: () => set({ size: z, on: true }) })),
+      "-",
+      ...boxes.map(([b, label]) => ({ id: `ov-box-${b}`, label, checked: o.box === b, run: () => set({ box: b, on: true }) })),
+      "-",
+      { id: "ov-bars", label: "Song Position Under It", checked: o.bars, run: () => set({ bars: !o.bars, on: true }) },
+    ];
+  }
+  /** The picture window's menu (right-click the picture), also under Picture Window in the track's menu. */
+  function windowItems(): MenuEntry[] {
+    const v = model.video();
+    if (!v) return [];
+    const linked = pic.state === "linked", w = pic.el.videoWidth || v.w || 960;
+    const size = (k: number, label: string): MenuEntry => ({
+      id: `pic-size-${k}`, label, disabled: !linked,
+      checked: pic.mode === "float" && Math.abs(pic.box.w - Math.max(200, Math.round(w * k))) < 2,
+      run: () => { pic.setMode("float"); pic.setBox({ ...pic.box, w: Math.max(200, Math.round(w * k)) }, true); },
+    });
+    const top = PictureTrack.canKeepOnTop();
+    return [
+      size(0.25, "Quarter Size"), size(0.5, "Half Size"), size(1, "Actual Size"), size(2, "Double Size"),
+      { id: "pic-full", label: "Full Screen", disabled: !linked, run: () => fullScreen(), gesture: true },
+      "-",
+      { id: "pic-pop", label: "Pop Out to Its Own Window", disabled: !linked, run: () => { void pic.popOut(); }, gesture: true },
+      { id: "pic-pop-screen", label: "Pop Out to Another Display", disabled: !linked || !("getScreenDetails" in window), run: () => void popToScreen(), gesture: true },
+      { id: "pic-top", label: top ? "Keep on Top of Other Apps" : "Keep on Top (Chrome and Edge)", checked: pic.onTop, disabled: !linked || !top,
+        run: () => { if (pic.onTop) pic.setMode("float"); else void pic.popOut({ top: true }); }, gesture: true },
+      "-",
+      { id: "pic-overlay", label: "Timecode Overlay", items: overlayItems() },
+    ];
+  }
+
+  // ---------- Cut marks: going there, sections ----------
+
+  /** The playhead to the next (or previous) cut mark, or the picture's first or last frame: Pro Tools' Tab on a video track. */
+  function goToCut(dir: 1 | -1) {
+    const v = model.video();
+    if (!v) return;
+    const at = model.videoAt(), ph = d.playhead();
+    const stops = [0, ...model.videoCuts(), v.dur].map((c) => tickAt(at + c));
+    const to = dir > 0 ? stops.find((t) => t > ph + 0.5) : [...stops].reverse().find((t) => t < ph - 0.5);
+    if (to !== undefined) d.locate(to);
+  }
+  /** A section at each cut mark (in the selected time, if any), named Shot 1, Shot 2… after the shots of the picture. */
+  async function sectionsFromCuts() {
+    const v = model.video();
+    if (!v || !d.canEdit()) return;
+    const cuts = model.videoCuts();
+    if (!cuts.length) { d.toast("There are no cut marks yet. They're found when someone who can edit links the video."); return; }
+    const r = d.range(), at = model.videoAt();
+    const have = new Set(model.markers().map((m) => m.tick));
+    const add = [0, ...cuts].map((c, i) => ({ tick: tickAt(at + c), name: `Shot ${i + 1}` }))
+      .filter((x) => (!r || (x.tick >= r.s && x.tick < r.e)) && !have.has(x.tick));
+    if (!add.length) { d.toast(r ? "There's no cut mark without a section in the selected time." : "Every cut mark already has a section."); return; }
+    if (add.length > 40 && !(await askConfirm({ title: `Add ${add.length} sections?`, message: "One at each cut mark. Select a range of time first to add them only there.", ok: "Add Sections" }))) return;
+    d.undoGroup(() => { for (const x of add) model.addMarker(x.tick, x.name); }, "Sections from Cut Marks");
+    d.toast(`${add.length} section${add.length === 1 ? "" : "s"}, one at each cut mark${r ? " in the selected time" : ""}, named after the shots: ${add[0].name}${add.length > 1 ? `, ${add[1].name}…` : ""}.`);
+    d.invalidate(true);
+  }
+
+  // ---------- Head and tail pops (2-pop) ----------
+
+  /** One frame of 1 kHz at −20 dBFS, mono, 24-bit, as the 2-pop is made. */
+  function popFile(fps: number): File {
+    const rate = model.rate(), n = Math.round(rate / fps), out = new DataView(new ArrayBuffer(44 + n * 3));
+    const text = (o: number, t: string) => { for (let i = 0; i < t.length; i++) out.setUint8(o + i, t.charCodeAt(i)); };
+    text(0, "RIFF"); out.setUint32(4, 36 + n * 3, true); text(8, "WAVE"); text(12, "fmt ");
+    out.setUint32(16, 16, true); out.setUint16(20, 1, true); out.setUint16(22, 1, true); out.setUint32(24, rate, true);
+    out.setUint32(28, rate * 3, true); out.setUint16(32, 3, true); out.setUint16(34, 24, true); text(36, "data"); out.setUint32(40, n * 3, true);
+    for (let i = 0; i < n; i++) {
+      const v = Math.round(Math.sin((2 * Math.PI * 1000 * i) / rate) * 0.1 * 8388607);
+      out.setUint8(44 + i * 3, v & 255); out.setUint8(45 + i * 3, (v >> 8) & 255); out.setUint8(46 + i * 3, (v >> 16) & 255);
+    }
+    return new File([out.buffer], "2-Pop.wav", { type: "audio/wav" });
+  }
+  /** Add Head and Tail Pops…: the 2-pop two seconds before FFOA and the tail pop two seconds after LFOA, with sections at both. */
+  async function addPops() {
+    const v = model.video();
+    if (!v || !d.canEdit()) return;
+    const r = model.videoRate(), n = nominal(r.fps), first = v.tc, last = v.tc + Math.max(0, Math.round(v.dur * r.fps) - 1);
+    // FFOA: the hour after a leader (01:00:00:00 after 00:59:52:00), else the picture's first frame.
+    const hour = Math.ceil(first / (n * 3600)) * n * 3600;
+    const ffoa0 = hour > first && hour - first <= 60 * n && hour <= last ? hour : first;
+    const got = await askForm({
+      title: "Add head and tail pops",
+      message: "One frame of 1 kHz tone at −20 dBFS two seconds before the first frame of action (the 2-pop) and two seconds after the last, on a track of their own, with sections at FFOA and LFOA. They play in every export.",
+      fields: [{ id: "ffoa", label: "First frame of action (FFOA)", value: framesToTc(ffoa0, r) }, { id: "lfoa", label: "Last frame of action (LFOA)", value: framesToTc(last, r) }],
+      ok: "Add Pops",
+    });
+    if (!got) return;
+    const f = tcToFrames(got.fields.ffoa ?? "", r), l = tcToFrames(got.fields.lfoa ?? "", r);
+    if (f === null || l === null) { d.toast("Type both as timecodes, such as 01:00:00:00."); return; }
+    if (l < f) { d.toast("The last frame of action comes before the first. Type them again."); return; }
+    const p = shared(), at = (frame: number) => timeOfFrame(p, frame - v.tc);
+    const head = at(f - 2 * n), tail = at(l + 2 * n);
+    if (head < 0) { d.toast("The 2-pop would be before the start of the song. Spot the picture later (Spot Video… in its menu), then add the pops."); return; }
+    const track = await d.importPops(popFile(r.fps), [tickAt(head), tickAt(tail)], "Pops", [{ tick: tickAt(at(f)), name: "FFOA" }, { tick: tickAt(at(l)), name: "LFOA" }]);
+    if (!track) return;
+    model.setVideoPops(track);
+    d.invalidate(true);
+    await checkPops();
+  }
+  /** What the last 2-pop check found, for the picture track's header. */
+  let pops: { id: string; ok: boolean; text: string } | null = null;
+  /** Check 2-Pop Sync: the picture's flash next to the head pop, frame for frame. */
+  async function checkPops() {
+    const v = model.video(), t = model.videoPops();
+    if (!v) return;
+    const head = t ? model.clips().filter((c) => c.span.t === t && !c.lane).sort((a, b) => a.span.s - b.span.s)[0] : undefined;
+    if (!head) { d.toast("There's no 2-pop to check. Choose Add Head and Tail Pops… first."); return; }
+    const p = shared(), r = p.rate, pop = frameAt(p, secOf(head.span.s)), win = Math.round(r.fps);
+    const prints = await pic.printsFor(v, model.videoCopy(), [Math.max(0, (pop - win) / r.fps), (pop + win + 2) / r.fps]);
+    if (!prints) { pops = { id: v.id, ok: false, text: "2-pop not checked: link the video" }; sheet.bump(); d.toast(`To check the 2-pop against the picture, link ${v.name} on this computer.`); return; }
+    const flash = findFlash(prints, r.fps, pop, win), at = framesToTc(v.tc + pop, r);
+    if (flash === null) pops = { id: v.id, ok: false, text: `No flash in the picture near the 2-pop (${at})` };
+    else if (flash === pop) pops = { id: v.id, ok: true, text: "2-pop in sync with the picture's flash" };
+    else {
+      const k = Math.abs(flash - pop);
+      pops = { id: v.id, ok: false, text: `2-pop ${k} frame${k === 1 ? "" : "s"} ${pop > flash ? "late" : "early"}: the flash is at ${framesToTc(v.tc + flash, r)}` };
+    }
+    d.toast(pops.text + ".");
+    sheet.bump();
+    d.invalidate();
+  }
+  /** The playhead to where the last play's dropped frames started (the line in the header). */
+  function goToPass() {
+    const r = pic.lastPass;
+    if (r) d.locate(model.framesToTicks(r.at * model.rate()));
+  }
+  const popInfo = () => (pops && pops.id === model.video()?.id ? pops : null);
+
+  // ---------- Conform to a new cut (./conform.ts) ----------
+
+  type Change = { kind: "shift" | "added" | "removed" | "moved"; at: number; text: string };
+  let conform: { fromId: string; fromLabel: string; toId: string; toLabel: string; c: Comparison; changes: Change[] } | null = null;
+  /** The cut being compared with, while its frames are read. */
+  let comparing: string | null = null;
+  /** "2 s 6 f", "12 frames". */
+  function fmtLen(frames: number): string {
+    const n = nominal(model.videoRate().fps), s = Math.floor(frames / n), f = frames % n;
+    return s ? `${s} s${f ? ` ${f} f` : ""}` : `${f} frame${f === 1 ? "" : "s"}`;
+  }
+  function changesOf(c: Comparison, from: Video, to: Video, fromLabel: string): Change[] {
+    const r = model.videoRate(), tcNew = (f: number) => framesToTc(to.tc + f, r), tcOld = (f: number) => framesToTc(from.tc + f, r);
+    const out: Change[] = [];
+    let was = 0;
+    for (const run of c.runs.filter((x) => !x.moved)) {
+      const by = run.n0 - run.o0;
+      if (by !== was) out.push({ kind: "shift", at: run.n0, text: `From ${tcNew(run.n0)} the picture is ${fmtLen(Math.abs(by))} ${by > 0 ? "later" : "earlier"} than in ${fromLabel}` });
+      was = by;
+    }
+    for (const a of c.added) out.push({ kind: "added", at: a.n0, text: `New picture at ${tcNew(a.n0)}, ${fmtLen(a.len)}` });
+    for (const run of c.runs.filter((x) => x.moved)) out.push({ kind: "moved", at: run.n0, text: `Moved: ${fmtLen(run.len)} from ${tcOld(run.o0)} in ${fromLabel} to ${tcNew(run.n0)}` });
+    for (const x of c.removed) {
+      // Listed where it was cut out: after the run that showed the frames before it.
+      const before = c.runs.filter((run) => !run.moved && run.o0 + run.len <= x.o0).pop();
+      out.push({ kind: "removed", at: before ? before.n0 + before.len : 0, text: `Taken out: ${fmtLen(x.len)} of ${fromLabel} at ${tcOld(x.o0)}` });
+    }
+    return out.sort((a, b) => a.at - b.at || (a.kind === "removed" ? -1 : 1));
+  }
+  /**
+   * Compare with an earlier cut (the one before by default): reads both
+   * cuts' frames on this computer, then opens the Conform sheet with what
+   * changed (a toast when nothing did).
+   */
+  async function compare(fromId?: string) {
+    const list = model.videoVersions(), now = model.video();
+    if (!now || list.length < 2 || comparing) return;
+    const i = list.findIndex((x) => x.v.id === now.id);
+    const from = (fromId ? list.find((x) => x.v.id === fromId) : list[i - 1]) ?? list.find((x) => x.v.id !== now.id);
+    if (!from || from.v.id === now.id) return;
+    const fromLabel = versionLabel(from.v, list.indexOf(from)), toLabel = versionLabel(now, i);
+    comparing = fromLabel;
+    sheet.bump();
+    d.invalidate();
+    try {
+      const a = await pic.printsFor(from.v, from.copy);
+      const b = a && await pic.printsFor(now, model.videoCopy());
+      if (!a || !b) {
+        d.toast(`To compare the cuts, Togeda needs both files on this computer: link ${!a ? `${fromLabel} (${from.v.name})` : `${toLabel} (${now.name})`}. Switch to that cut in the list of cuts and choose Link Video…`);
+        return;
+      }
+      if (model.video()?.id !== now.id) return;
+      const c = compareCuts(a, b, model.videoRate().fps, model.videoCuts());
+      if (unchanged(c)) { d.toast(`${toLabel} has the same picture as ${fromLabel}, frame for frame: nothing to conform.`); return; }
+      conform = { fromId: from.v.id, fromLabel, toId: now.id, toLabel, c, changes: changesOf(c, from.v, now, fromLabel) };
+    } finally {
+      comparing = null;
+      sheet.bump();
+      d.invalidate();
+    }
+  }
+  /** After Add New Cut: once its frames are read (cut marks found), compare it with the cut before. */
+  async function compareWhenRead(fromId: string, toId: string) {
+    for (let i = 0; i < 1200 && model.video()?.id === toId; i++) {
+      if (pic.state === "linked" && pic.cutsDone === null && (model.videoCuts().length || typeof VideoDecoder === "undefined" || i > 4)) break;
+      await new Promise((ok) => setTimeout(ok, 500));
+    }
+    if (model.video()?.id === toId && d.canEdit()) await compare(fromId);
+  }
+  function conformInfo() {
+    if (!conform || conform.toId !== model.video()?.id) return null;
+    return { from: conform.fromLabel, to: conform.toLabel, changes: conform.changes };
+  }
+  function closeConform() { conform = null; sheet.bump(); }
+  /**
+   * Conform: every clip, automation point, section and comment moves with
+   * the picture it was on. Taken-out picture takes its audio with it; new
+   * picture gets silence; moved shots take theirs along. One undo step.
+   */
+  function conformNow() {
+    const info = conform;
+    if (!info || !d.canEdit() || info.toId !== model.video()?.id) return;
+    const c = info.c, p = shared(), fps = p.rate.fps;
+    const F = (f: number) => tickAt(p.at + f / fps);
+    const spine = c.runs.filter((r) => !r.moved).sort((a, b) => a.n0 - b.n0);
+    const moved = c.runs.filter((r) => r.moved).sort((a, b) => a.n0 - b.n0);
+    // Comments and sections on a moved shot go where the shot goes.
+    const onMoved = <T,>(list: T[], tick: (x: T) => number) => moved.flatMap((r) => {
+      const s = F(r.o0), e = F(r.o0 + r.len), to = F(r.n0);
+      return list.flatMap((x) => { const t = tick(x); return t >= s && t < e ? [{ x, tick: to + (t - s) }] : []; });
+    });
+    const notes = onMoved(model.timeComments(), (x) => x.s + model.commentShift(x.id)).map((m) => ({ id: m.x.id, tick: m.tick }));
+    const marks = onMoved(model.markers(), (x) => x.tick);
+    const end = Math.max(model.songEndTick(), F(c.oldFrames), F(c.newFrames), ...model.markers().map((m) => m.tick)) + tickOf(60);
+    d.undoGroup(() => {
+      // 1. Moved shots' audio waits past the end of the song.
+      let hold = end;
+      const holds: { n0: number; len: number; at: number; ticks: number }[] = [];
+      for (const r of moved) {
+        const s = F(r.o0), e = F(r.o0 + r.len);
+        model.copySongRange(s, e, hold);
+        holds.push({ n0: r.n0, len: r.len, at: hold, ticks: e - s });
+        hold += e - s;
+      }
+      const holdStart = end;
+      // 2. From the end back: the old picture's frames between the shots that kept their order go, the new picture's come in.
+      let net = 0;
+      for (let i = spine.length; i >= 0; i--) {
+        const oldA = i === 0 ? 0 : spine[i - 1].o0 + spine[i - 1].len, oldB = i === spine.length ? c.oldFrames : spine[i].o0;
+        const newA = i === 0 ? 0 : spine[i - 1].n0 + spine[i - 1].len, newB = i === spine.length ? c.newFrames : spine[i].n0;
+        const pos = F(oldA);
+        if (oldB > oldA) { const e = F(oldB); model.deleteTime(pos, e); net -= e - pos; }
+        if (newB > newA) { const len = tickAt(secOf(pos) + (newB - newA) / fps) - pos; model.insertTime(pos, len); net += len; }
+      }
+      // 3. Moved shots into their places: in at the new picture's frames, and the room made for them in step 2 goes.
+      let drift = net;
+      for (const h of holds) {
+        const to = F(h.n0), room = F(h.n0 + h.len) - to;
+        model.copySongRange(h.at + drift, h.at + drift + h.ticks, to);
+        model.deleteTime(to + h.ticks, to + h.ticks + room);
+        drift += h.ticks - room;
+      }
+      // 4. The waiting area goes, and the comments on moved shots land with them.
+      if (holds.length) model.deleteTime(holdStart + drift, hold + drift);
+      if (notes.length) model.placeComments(notes);
+      for (const m of marks) model.setMarker(m.x.id, { tick: m.tick });
+    }, `Conform to ${info.toLabel}`);
+    const n = info.changes.length;
+    conform = null;
+    sheet.bump();
+    d.toast(`Conformed to ${info.toLabel}: ${n} change${n === 1 ? "" : "s"} from ${info.fromLabel}. One Undo puts everything back.`);
+    d.invalidate(true);
+  }
+
   return {
+    setTimecode, windowItems, overlayItems, fullScreen, goToCut, sectionsFromCuts, addPops, checkPops, popInfo, goToPass,
+    compare, compareWhenRead, conformInfo, closeConform, conformNow, comparing: () => comparing,
     addRow, draw, rulerTc, add, link, replace, remove, setOffset, spotVideo, goTo, openSpot, closeSpot, spotInfo, spot,
     nudgeFrame, snapFrame, nearCut, menu, rateItems, setRate, toggleWindow, sheet, secOf, tickOf,
     versions, useVersion, versionItems, toggleLock, addGuide,

@@ -861,6 +861,11 @@ export class Model {
   timeComments: () => { id: string; s: number; track: string | null }[] = () => [];
   /** How far Delete Time, Insert Silence and tempo changes moved a time comment. */
   commentShift(id: string): number { return this.shiftOf(id); }
+  /** Puts time comments at these ticks (Conform: the comments on a shot that moved go with it). Doesn't commit. */
+  placeComments(moves: { id: string; tick: number }[]) {
+    const all = new Map(this.timeComments().map((c) => [c.id, c]));
+    for (const m of moves) { const c = all.get(m.id); if (c) this.shiftBy(c.id, Math.max(0, Math.round(m.tick)) - (c.s + this.shiftOf(c.id))); }
+  }
   /** Moves time comments on `tracks` (null: every one) the way `at` says, from where each is now. */
   private shiftComments(at: (tick: number) => number, tracks: string[] | null = null) {
     for (const c of this.timeComments()) {
@@ -2824,7 +2829,7 @@ export class Model {
   }
   /** Adds or replaces the project's video (null removes the picture track). One undo step. */
   setVideo(v: Video | null, rate?: Rate) {
-    if (!v) { for (const k of ["video", "videoRate", "videoAt", "videoCuts", "videoCopy", "videoAsk", "videoVersions", "videoLock", "videoGuide"]) this.meta.delete(k); }
+    if (!v) { for (const k of ["video", "videoRate", "videoAt", "videoCuts", "videoCopy", "videoAsk", "videoVersions", "videoLock", "videoGuide", "videoPops"]) this.meta.delete(k); }
     else {
       this.meta.set("video", v);
       if (rate) this.meta.set("videoRate", [rate.fps, rate.df]);
@@ -2905,6 +2910,19 @@ export class Model {
     return this.video() && g && this.tracks().some((t) => t.id === g.track) ? g.track : null;
   }
   setVideoRate(r: Rate) { this.meta.set("videoRate", [r.fps, r.df]); this.doc.commit(); }
+  /** Set Picture Timecode: the picture's first frame is timecode `tc` (a frame count). Nothing moves. */
+  setVideoTc(tc: number) {
+    const v = this.video();
+    if (!v) return;
+    this.meta.set("video", { ...v, tc: Math.max(0, Math.round(tc)) });
+    this.doc.commit();
+  }
+  /** The track holding the head and tail pops, while it is in the song. */
+  videoPops(): string | null {
+    const p = peer.or(peer.videoPops, this.meta.get("videoPops"), null);
+    return this.video() && p && this.tracks().some((t) => t.id === p.track) ? p.track : null;
+  }
+  setVideoPops(track: string) { this.meta.set("videoPops", { track }); this.doc.commit(); }
   setVideoAt(seconds: number) { this.meta.set("videoAt", Math.max(0, seconds)); this.doc.commit(); }
   setVideoCuts(id: string, at: number[]) {
     if (this.video()?.id !== id) return;

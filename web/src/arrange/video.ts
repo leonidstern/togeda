@@ -16,12 +16,23 @@
 import type { MediaPipeline } from "../media";
 import type { Model, Video, VideoCopy } from "./model";
 import { FRAME_SLACK, frameAt, framesToTc, nearestRate, rateLabel, tcAt, videoTime, type Picture, type Rate } from "./timecode";
-import type { Copy, FromWorker, Probe } from "./video-worker";
+import type { Copy, FromWorker, Prints, Probe } from "./video-worker";
 
 export type PictureMode = "float" | "dock" | "popout" | "hidden";
 /** none: no video in the project; missing: not linked on this computer; permission: linked before, the browser asks again. */
 export type LinkState = "none" | "missing" | "permission" | "linked";
 export type WindowBox = { x: number; y: number; w: number };
+/**
+ * The timecode over the picture (Pro Tools' Timecode Overlay), this person's:
+ * on or off, at the top or the bottom, its size, how dark the box behind it
+ * is (0 to 100), and the song position under it.
+ */
+export type Overlay = { on: boolean; top: boolean; size: "small" | "medium" | "large"; box: number; bars: boolean };
+export const OVERLAY: Overlay = { on: true, top: false, size: "medium", box: 65, bars: false };
+/** The overlay's type, as a share of the picture's height. */
+export const OVERLAY_SIZE = { small: 4.5, medium: 6.5, large: 9 } as const;
+/** What the last play showed: frames the browser dropped and how far the picture fell out of sync, from where. */
+export type PassReport = { dropped: number; behind: number; at: number };
 
 const ACCEPT = { "video/*": [".mp4", ".mov", ".m4v"] };
 const DB = "togeda-picture";
@@ -96,15 +107,16 @@ async function dropOriginal(project: string, id: string) {
 
 type FileHandle = { kind: "file"; name: string; getFile(): Promise<File>; queryPermission?(o: object): Promise<string>; requestPermission?(o: object): Promise<string> };
 
-function idb<T>(run: (s: IDBObjectStore) => IDBRequest<T>, write = false): Promise<T | undefined> {
+/** "links": the file handle per cut; "prints": each cut's frame fingerprints (./conform.ts), made once per computer. */
+function idb<T>(run: (s: IDBObjectStore) => IDBRequest<T>, write = false, store: "links" | "prints" = "links"): Promise<T | undefined> {
   return new Promise((ok) => {
     try {
-      const open = indexedDB.open(DB, 1);
-      open.onupgradeneeded = () => open.result.createObjectStore("links");
+      const open = indexedDB.open(DB, 2);
+      open.onupgradeneeded = () => { for (const n of ["links", "prints"]) if (!open.result.objectStoreNames.contains(n)) open.result.createObjectStore(n); };
       open.onerror = () => ok(undefined);
       open.onsuccess = () => {
-        const tx = open.result.transaction("links", write ? "readwrite" : "readonly");
-        const r = run(tx.objectStore("links"));
+        const tx = open.result.transaction(store, write ? "readwrite" : "readonly");
+        const r = run(tx.objectStore(store));
         r.onsuccess = () => ok(r.result);
         r.onerror = () => ok(undefined);
         tx.oncomplete = () => open.result.close();
@@ -147,6 +159,16 @@ export class PictureTrack {
   cutsDone: number | null = null;
   private cutsFor = new Set<string>();
   private popup: Window | null = null;
+  /** The pop-out is Chrome's picture-in-picture window, which stays above other apps (Keep on Top). */
+  onTop = false;
+  /** This person's timecode overlay. */
+  overlay: Overlay;
+  /** The last play, while it showed dropped or late frames; cleared when play starts again. */
+  lastPass: PassReport | null = null;
+  private pass: { dropped0: number; t0: number; started: number; dropped: number; behind: number; at: number | null } | null = null;
+  /** Fingerprints being read for a cut (Conform, the 2-pop check): 0..1. */
+  reading: number | null = null;
+  private prints = new Map<string, Prints>();
   onChange: () => void = () => {};
   /** Says something went wrong or is needed (the page's toast). */
   notify: (text: string) => void = () => {};
@@ -156,9 +178,10 @@ export class PictureTrack {
     this.thumbEl = document.createElement("video");
     for (const v of [this.el, this.thumbEl]) { v.muted = true; v.playsInline = true; v.preload = "auto"; v.disablePictureInPicture = true; }
     this.el.className = "block w-full h-full object-contain bg-black";
-    const saved = this.load<{ mode?: PictureMode; box?: WindowBox; offset?: number }>("daw.picture", {});
+    const saved = this.load<{ mode?: PictureMode; box?: WindowBox; offset?: number; overlay?: Partial<Overlay> }>("daw.picture", {});
     this.mode = saved.mode && saved.mode !== "popout" ? saved.mode : "float";
     this.box = saved.box ?? { x: -1, y: -1, w: 560 };
+    this.overlay = { ...OVERLAY, ...saved.overlay };
     this.offset = this.load<number>(`daw.pictureOffset.${project}`, 0);
   }
 
@@ -170,7 +193,7 @@ export class PictureTrack {
   }
   private save() {
     try {
-      localStorage.setItem("daw.picture", JSON.stringify({ mode: this.mode === "popout" ? "float" : this.mode, box: this.box }));
+      localStorage.setItem("daw.picture", JSON.stringify({ mode: this.mode === "popout" ? "float" : this.mode, box: this.box, overlay: this.overlay }));
       localStorage.setItem(`daw.pictureOffset.${this.project}`, JSON.stringify(this.offset));
     } catch { /* private window */ }
   }
@@ -478,6 +501,7 @@ export class PictureTrack {
         w.terminate();
         if (this.worker === w) this.worker = null;
         this.cutsDone = null;
+        if (m.kind === "cuts") void this.keepPrints(v.id, m.prints);
         if (m.kind === "cuts" && this.model.video()?.id === v.id) this.model.setVideoCuts(v.id, m.at);
       }
       this.onChange();
@@ -485,6 +509,69 @@ export class PictureTrack {
     w.onerror = () => { w.terminate(); this.cutsDone = null; this.onChange(); };
     w.postMessage({ kind: "cuts", file: this.file });
     this.onChange();
+  }
+
+  // ---------- Fingerprints (./conform.ts) ----------
+
+  private async keepPrints(id: string, p: Prints) {
+    this.prints.set(id, p);
+    await idb((s) => s.put(p, id), true, "prints");
+  }
+
+  /**
+   * A cut's file on this computer: linked now, its handle from before (asking
+   * again inside a click), the copy Safari and Firefox keep, or the shared
+   * copy this browser downloaded, which has every frame.
+   */
+  private async fileOf(v: Video, copy: VideoCopy | null): Promise<File | null> {
+    if (this.linked === v.id && this.file) return this.file;
+    const saved = await idb<{ id: string; handle: FileHandle }>((s) => s.get(this.key(v.id)));
+    if (saved?.handle) {
+      try {
+        let p = await saved.handle.queryPermission?.({ mode: "read" }).catch(() => "prompt") ?? "granted";
+        if (p !== "granted") p = await saved.handle.requestPermission?.({ mode: "read" }).catch(() => "denied") ?? "denied";
+        if (p === "granted") return await saved.handle.getFile();
+      } catch { /* moved or deleted: try the copies */ }
+    }
+    if (!keepsHandles()) { const kept = await readOriginal(this.project, v); if (kept) return kept; }
+    if (copy) return readCopy(this.project, copy);
+    return null;
+  }
+
+  /**
+   * Every frame's fingerprint of cut `v`: kept from before, else read from its
+   * file on this computer (a minute or two for a long film; `reading` says how
+   * far). With `range` (seconds of the video) only those frames, not kept.
+   * Null when this computer has no file for it.
+   */
+  async printsFor(v: Video, copy: VideoCopy | null, range?: [number, number]): Promise<Prints | null> {
+    const have = this.prints.get(v.id) ?? await idb<Prints>((s) => s.get(v.id), false, "prints");
+    if (have) { this.prints.set(v.id, have); return have; }
+    const file = await this.fileOf(v, copy);
+    if (!file || typeof VideoDecoder === "undefined") return null;
+    this.reading = 0;
+    this.onChange();
+    try {
+      const got = await new Promise<Prints>((ok, err) => {
+        const w = new Worker(new URL("./video-worker.ts", import.meta.url), { type: "module" });
+        w.onmessage = (e: MessageEvent<FromWorker>) => {
+          const m = e.data;
+          if (m.kind === "progress") { this.reading = m.done; this.onChange(); return; }
+          w.terminate();
+          if (m.kind === "prints") ok(m.prints); else err(new Error(m.kind === "error" ? m.error : "unexpected answer"));
+        };
+        w.onerror = (e) => { w.terminate(); err(new Error(e.message || "reading stopped")); };
+        w.postMessage(range ? { kind: "prints", file, from: range[0], to: range[1] } : { kind: "prints", file });
+      });
+      if (!range) await this.keepPrints(v.id, got);
+      return got;
+    } catch (e) {
+      this.notify(`Couldn't read the frames of ${v.name}: ${e instanceof Error ? e.message : String(e)}.`);
+      return null;
+    } finally {
+      this.reading = null;
+      this.onChange();
+    }
   }
 
   // ---------- Playing in time with the song ----------
@@ -500,6 +587,7 @@ export class PictureTrack {
     // Outside the picture every window is black, with a line saying so (./ui/Picture.tsx, the pop-out), not a held frame.
     const opacity = this.outside ? "0" : "";
     if (this.el.style.opacity !== opacity) this.el.style.opacity = opacity;
+    this.watchPass(playing, t);
     if (!playing || this.outside) {
       if (!this.el.paused) this.el.pause();
       this.el.playbackRate = 1;
@@ -521,6 +609,42 @@ export class PictureTrack {
     if (Math.abs(d) > 6) { this.el.currentTime = want; this.drift = 0; }
     else this.el.playbackRate = Math.max(0.94, Math.min(1.06, 1 - d * 0.03));
   }
+
+  /**
+   * Pro Tools' Dropped Frames indicator: while playing, counts the frames the
+   * browser dropped and how far the picture fell out of sync, and where it
+   * started; after Stop, `lastPass` keeps that until the next play. The first
+   * half second of a play (the picture starting) doesn't count.
+   */
+  private watchPass(playing: boolean, t: number) {
+    const dropped = () => this.el.getVideoPlaybackQuality?.().droppedVideoFrames ?? 0;
+    if (playing && !this.pass) {
+      this.pass = { dropped0: dropped(), t0: t, started: performance.now(), dropped: 0, behind: 0, at: null };
+      if (this.lastPass) { this.lastPass = null; this.onChange(); }
+      return;
+    }
+    const p = this.pass;
+    if (!p) return;
+    if (playing) {
+      if (performance.now() - p.started < 500 || this.outside) { p.dropped0 = dropped(); return; }
+      const n = dropped() - p.dropped0, off = this.framesOff();
+      if ((n > p.dropped || off > 1) && p.at === null) p.at = t;
+      p.dropped = Math.max(p.dropped, n);
+      if (off > 1) p.behind = Math.max(p.behind, off);
+      return;
+    }
+    this.pass = null;
+    if (p.at !== null && (p.dropped > 0 || p.behind > 1)) { this.lastPass = { dropped: p.dropped, behind: p.behind, at: p.at }; this.onChange(); }
+  }
+  /** "Last play: 4 frames dropped, from 01:00:12:04", or ""; short: "4 frames dropped at 01:00:12:04" (the header). */
+  passText(short = false): string {
+    const r = this.lastPass;
+    if (!r) return "";
+    if (short) return `${r.dropped ? `${r.dropped} frame${r.dropped === 1 ? "" : "s"} dropped` : `${r.behind} frames behind`} at ${this.tc(r.at)}`;
+    const what = [r.dropped ? `${r.dropped} frame${r.dropped === 1 ? "" : "s"} dropped` : "", r.behind > 1 ? `out of sync by up to ${r.behind} frames` : ""].filter(Boolean).join(", ");
+    return `Last play: ${what}, from ${this.tc(r.at)}`;
+  }
+  clearPass() { if (this.lastPass) { this.lastPass = null; this.onChange(); } }
 
   /** Whole frames out of sync while playing (0 when stopped). */
   framesOff(): number { return this.el.paused ? 0 : Math.round(Math.abs(this.drift)); }
@@ -575,34 +699,99 @@ export class PictureTrack {
     this.save();
     this.onChange();
   }
-  setBox(b: WindowBox) { this.box = b; this.save(); }
+  setBox(b: WindowBox, notify = false) { this.box = b; this.save(); if (notify) this.onChange(); }
 
-  /** The picture in its own browser window, to drag to a second screen or a TV. The same element moves there and back. */
-  popOut(): boolean {
-    const w = window.open("", "togeda-picture", "popup,width=960,height=560");
-    if (!w) { this.notify("Couldn't open the picture window. Allow pop-ups for Togeda, then choose Pop Out again."); return false; }
+  setOverlay(o: Partial<Overlay>) {
+    this.overlay = { ...this.overlay, ...o };
+    this.save();
+    this.styleOverlay();
+    this.onChange();
+  }
+
+  /** Chrome and Edge's picture-in-picture window for any page (Document Picture-in-Picture), which stays on top of other apps. */
+  static canKeepOnTop(): boolean { return "documentPictureInPicture" in window; }
+  /** The displays Chrome knows about (Window Management), asking the first time; [] elsewhere or when not allowed. */
+  static async screens(): Promise<{ label: string; left: number; top: number; width: number; height: number; current: boolean }[]> {
+    const w = window as unknown as { getScreenDetails?: () => Promise<{ screens: { label: string; availLeft: number; availTop: number; availWidth: number; availHeight: number }[]; currentScreen: object }> };
+    if (!w.getScreenDetails) return [];
+    try {
+      const d = await w.getScreenDetails();
+      return d.screens.map((x, i) => ({ label: x.label || `Display ${i + 1}`, left: x.availLeft, top: x.availTop, width: x.availWidth, height: x.availHeight, current: x === d.currentScreen }));
+    } catch { return []; }
+  }
+
+  /**
+   * The picture in its own browser window, to drag to a second screen or a
+   * TV, or put there (`screen`: filling that display's free area). The same
+   * element moves there and back. Keep on Top (`top`) uses Chrome's
+   * picture-in-picture window instead, which stays above other apps.
+   * Call it inside a click: browsers open windows only then.
+   */
+  async popOut(o: { top?: boolean; screen?: { left: number; top: number; width: number; height: number } } = {}): Promise<boolean> {
+    if (this.popup && !this.popup.closed) { const old = this.popup; this.popup = null; old.close(); this.el.style.cssText = ""; }
+    const v = this.model.video();
+    const h = 540, wd = Math.round((h * (v?.w || 16)) / (v?.h || 9));
+    let w: Window | null = null;
+    if (o.top) {
+      const pip = (window as unknown as { documentPictureInPicture?: { requestWindow(o: object): Promise<Window> } }).documentPictureInPicture;
+      w = pip ? await pip.requestWindow({ width: Math.min(wd, 640), height: Math.round((Math.min(wd, 640) * h) / wd) }).catch(() => null) : null;
+      if (!w) { this.notify("Keep on Top works in Chrome and Edge. Use Pop Out and put the window where you want it."); return false; }
+    } else {
+      const at = o.screen;
+      w = window.open("", "togeda-picture", at ? `popup,left=${at.left},top=${at.top},width=${at.width},height=${at.height}` : `popup,width=${Math.max(480, wd)},height=${h + 20}`);
+      if (!w) { this.notify("Couldn't open the picture window. Allow pop-ups for Togeda, then choose Pop Out again."); return false; }
+      if (at) { try { w.moveTo(at.left, at.top); w.resizeTo(at.width, at.height); } catch { /* the browser placed it */ } }
+    }
     this.popup = w;
+    this.onTop = !!o.top;
     const d = w.document;
-    d.title = `Picture · ${this.model.video()?.name ?? ""}`;
-    d.body.style.cssText = "margin:0;background:#000;height:100vh;overflow:hidden";
+    d.title = `Picture · ${v?.name ?? ""}`;
+    d.body.style.cssText = "margin:0;background:#000;height:100vh;overflow:hidden;font-family:system-ui,sans-serif";
     d.body.replaceChildren(this.el);
     this.el.style.cssText = "width:100%;height:100%;object-fit:contain;display:block";
+    const box = d.createElement("div");
+    box.id = "picture-overlay";
     const tc = d.createElement("div");
     tc.id = "picture-tc";
-    tc.style.cssText = "position:fixed;left:50%;bottom:10px;transform:translateX(-50%);background:rgba(0,0,0,.65);color:#fff;font:500 22px/1.4 ui-monospace,Menlo,monospace;padding:0 10px";
+    const bars = d.createElement("div");
+    bars.id = "picture-bars";
+    box.append(tc, bars);
     const outside = d.createElement("div");
     outside.id = "picture-outside";
     outside.style.cssText = "position:fixed;left:0;right:0;top:50%;transform:translateY(-50%);text-align:center;color:#fff;font:500 18px/1.4 system-ui,sans-serif";
-    d.body.append(tc, outside);
+    // Full screen needs a click in that window: a double-click, or F.
+    const full = () => { if (d.fullscreenElement) void d.exitFullscreen().catch(() => {}); else void d.documentElement.requestFullscreen?.().catch(() => {}); };
+    d.addEventListener("dblclick", full);
+    d.addEventListener("keydown", (e) => { if (e.key === "f" || e.key === "F") full(); });
+    d.body.append(box, outside);
+    this.styleOverlay();
     this.mode = "popout";
     this.onChange();
     const watch = setInterval(() => {
       if (!w.closed && this.popup === w) return;
       clearInterval(watch);
-      if (this.popup === w) { this.popup = null; this.el.style.cssText = ""; this.mode = "float"; this.onChange(); }
+      if (this.popup === w) { this.popup = null; this.onTop = false; this.el.style.cssText = ""; this.mode = "float"; this.onChange(); }
     }, 500);
     return true;
   }
+  /** The pop-out window's overlay drawn as this person set it. */
+  private styleOverlay() {
+    const w = this.popup;
+    if (!w || w.closed) return;
+    const o = this.overlay, box = w.document.getElementById("picture-overlay"), bars = w.document.getElementById("picture-bars");
+    if (!box || !bars) return;
+    box.style.cssText = `position:fixed;left:50%;${o.top ? "top" : "bottom"}:2vh;transform:translateX(-50%);display:${o.on ? "flex" : "none"};flex-direction:column;align-items:center;`
+      + `background:rgba(0,0,0,${o.box / 100});color:#fff;font:500 ${OVERLAY_SIZE[o.size] * 0.85}vh/1.25 ui-monospace,Menlo,monospace;padding:0 0.5em;${o.box ? "" : "text-shadow:0 0 3px #000,0 0 1px #000;"}`;
+    bars.style.cssText = `display:${o.bars ? "block" : "none"};font-size:0.6em;opacity:0.85`;
+  }
+  /** Full Screen: the floating or docked picture fills this screen; Esc goes back. Inside a click. */
+  fullScreen(host: HTMLElement | null) {
+    if (!host) return;
+    if (document.fullscreenElement) { void document.exitFullscreen().catch(() => {}); return; }
+    void host.requestFullscreen?.().catch(() => this.notify("This browser didn't allow full screen here. Pop Out the picture and double-click it."));
+  }
+  /** The pop-out window's song position line, written each frame. */
+  popupBars(): HTMLElement | null { return this.popup && !this.popup.closed ? this.popup.document.getElementById("picture-bars") : null; }
   /** The pop-out window's timecode line, written each frame. */
   popupTc(): HTMLElement | null { return this.popup && !this.popup.closed ? this.popup.document.getElementById("picture-tc") : null; }
   /** The pop-out window's line before or after the picture. */

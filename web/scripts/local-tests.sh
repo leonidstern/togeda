@@ -255,6 +255,7 @@ if [ "$MODE" != scenarios ]; then
   run_e2e automation-e2e "$R"
   run_e2e waitlist-e2e "API_BIN=$S/api"
   run_e2e picture-e2e "$R"
+  run_e2e picture-tools-e2e "$R"
   run_e2e share-picture-e2e "$R" "$M" "$D"
   run_e2e voice-e2e "$R" "$M"
   run_e2e range-e2e "$R"

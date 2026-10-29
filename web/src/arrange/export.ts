@@ -92,6 +92,8 @@ export type ExportPicture = {
   shareFile: File | null; shareFrom: "original" | "copy" | null;
   /** The frame rate and the first frame's timecode (a frame count at that rate), for the burn-in and frame snapping. */
   r: Rate; tcFrames: number;
+  /** Where and how big To Share's burn-in is: as this person set the picture's timecode overlay. */
+  burn: { top: boolean; size: "small" | "medium" | "large" };
   /** "the shared 720p copy", "nothing": what plays here when there's no original. */
   instead: string;
 };

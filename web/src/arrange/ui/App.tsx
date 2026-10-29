@@ -21,7 +21,7 @@ import { Shortcuts } from "./Shortcuts";
 import { Toolbar } from "./Toolbar";
 import { UpdateBar } from "./UpdateBar";
 import { SafeBar } from "./SafeBar";
-import { PictureWindow, ShareSheet, SpotSheet } from "./Picture";
+import { ConformSheet, PictureWindow, ShareSheet, SpotSheet } from "./Picture";
 import { FadesSheet } from "./FadesSheet";
 import { StripPanel } from "./StripPanel";
 import { ProjectSettingsSheet } from "./ProjectSettings";
@@ -80,6 +80,7 @@ export function App({ ctx, project }: { ctx: Ctx; project: string }) {
       <Shortcuts key={k("Shortcuts")} />
       <PictureWindow key={k("PictureWindow")} />
       <SpotSheet key={k("SpotSheet")} />
+      <ConformSheet key={k("ConformSheet")} />
       <FadesSheet key={k("FadesSheet")} />
       <StripPanel key={k("StripPanel")} />
       <QuantizeSheet key={k("QuantizeSheet")} />

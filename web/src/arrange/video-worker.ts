@@ -6,7 +6,9 @@
 // (section B): every frame re-encoded at its own time, H.264 in an .mp4 with
 // mp4-muxer (MIT), hashed for upload; and reads the video's own sound for a
 // guide track (AAC or Opus through WebCodecs, or the PCM in an editor's
-// .mov, read by ./mov.ts) into a 24-bit WAV; and makes the small mix
+// .mov, read by ./mov.ts) into a 24-bit WAV; keeps a fingerprint of every
+// frame (16×9 brightness) for finding the 2-pop's flash and comparing two
+// cuts (./conform.ts); and makes the small mix
 // reviewers play (section F): the printed mix encoded as AAC (Opus where the
 // browser can't make AAC) in an .mp4, with its waveform. Nothing leaves the
 // computer here.
@@ -64,19 +66,29 @@ export type ReviewMix = { blob: Blob; hash: string; codec: string; dur: number; 
  */
 export type ShareJob = {
   file: File; wav: Blob; first: number; count: number; fps: number; w: number; h: number; bitrate: number;
-  /** Burn-in: the first frame's timecode (a frame count) and its rate; null: none. */
-  tc: { start: number; rate: Rate } | null;
+  /** Burn-in: the first frame's timecode (a frame count) and its rate, at the top or bottom, three sizes; null: none. */
+  tc: { start: number; rate: Rate; top?: boolean; size?: "small" | "medium" | "large" } | null;
   /** The file in the export folder to write; null: in memory (a private window). */
   out: FileSystemFileHandle | null;
   /** Opus instead of AAC: only for tests in browsers that can't make AAC (headless Chromium). */
   opus?: boolean;
 };
 export type ToWorker = { kind: "probe"; file: File } | { kind: "cuts"; file: File } | { kind: "copy"; file: File } | { kind: "audio"; file: File }
-  | { kind: "mix"; wav: Blob } | { kind: "share"; job: ShareJob };
+  | { kind: "mix"; wav: Blob } | { kind: "share"; job: ShareJob }
+  /** Fingerprints only, of the whole file or of seconds [from, to) as it plays. */
+  | { kind: "prints"; file: File; from?: number; to?: number };
+/**
+ * A fingerprint per decoded frame: its picture shrunk to 16×9 brightness
+ * values (PRINT bytes each, in `data`), and the second it plays at (`at`, in
+ * the file's own clock, edit list applied).
+ */
+export type Prints = { at: Float64Array; data: Uint8Array };
+export const PRINT_W = 16, PRINT_H = 9, PRINT = PRINT_W * PRINT_H;
 export type FromWorker =
   | { kind: "probe"; probe: Probe | null; error?: string }
   | { kind: "progress"; done: number }
-  | { kind: "cuts"; at: number[] }
+  | { kind: "cuts"; at: number[]; prints: Prints }
+  | { kind: "prints"; prints: Prints }
   | { kind: "copy"; copy: Copy }
   /** The video's own sound as a WAV, or null when it has none. */
   | { kind: "audio"; wav: Blob | null }
@@ -217,23 +229,72 @@ async function decodeAll(file: File, onFrame: (frame: VideoFrame, shift: number)
   return { v, decoded, shift };
 }
 
+/** Collects fingerprints from 32×18 RGBA pictures: each 2×2 block's brightness. */
+/**
+ * Frames scaled down to w×h in halves from 8×, smoothing each step: one step
+ * from 1080 lines reads only a few pixels of each block, so grain and
+ * compression would count as much as the picture.
+ */
+function shrinker(w: number, h: number) {
+  const steps = [3, 2, 1, 0].map((k) => {
+    const c = new OffscreenCanvas(w << k, h << k), g = c.getContext("2d", { willReadFrequently: k === 0 })!;
+    g.imageSmoothingQuality = "high";
+    return { c, g };
+  });
+  const last = steps[steps.length - 1].g;
+  return (frame: VideoFrame): Uint8ClampedArray => {
+    let src: CanvasImageSource = frame;
+    for (const s of steps) { s.g.drawImage(src, 0, 0, s.c.width, s.c.height); src = s.c; }
+    return last.getImageData(0, 0, w, h).data;
+  };
+}
+function printer() {
+  let at = new Float64Array(4096), data = new Uint8Array(4096 * PRINT), n = 0;
+  return {
+    add(t: number, px: Uint8ClampedArray) {
+      if (n === at.length) {
+        const a = new Float64Array(n * 2), d = new Uint8Array(n * 2 * PRINT);
+        a.set(at); d.set(data); at = a; data = d;
+      }
+      at[n] = t;
+      const o = n * PRINT;
+      for (let y = 0; y < PRINT_H; y++) for (let x = 0; x < PRINT_W; x++) {
+        let sum = 0;
+        for (const [dx, dy] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
+          const i = ((y * 2 + dy) * PRINT_W * 2 + x * 2 + dx) * 4;
+          sum += px[i] * 0.299 + px[i + 1] * 0.587 + px[i + 2] * 0.114;
+        }
+        data[o + y * PRINT_W + x] = Math.round(sum / 4);
+      }
+      n++;
+    },
+    done(shift: number): Prints {
+      const a = at.slice(0, n);
+      for (let i = 0; i < n; i++) a[i] += shift;
+      return { at: a, data: data.slice(0, n * PRINT) };
+    },
+  };
+}
+
 /**
  * Cuts: a frame whose brightness spread differs a lot from the one before,
  * and much more than the frames just before differed from each other (so a
- * flash or a fast pan isn't one). At least half a second apart.
+ * flash or a fast pan isn't one). At least half a second apart. Every
+ * frame's fingerprint comes back too.
  */
 async function cuts(file: File, post: (m: FromWorker) => void) {
-  const W = 32, H = 18, BINS = 16;
-  const canvas = new OffscreenCanvas(W, H), g = canvas.getContext("2d", { willReadFrequently: true })!;
+  const W = PRINT_W * 2, H = PRINT_H * 2, BINS = 16;
+  const shrink = shrinker(W, H);
   let prev: Float32Array | null = null;
   const recent: number[] = [];
   const found: number[] = [];
+  const prints = printer();
   let lastCut = -Infinity;
   const done = await decodeAll(file, (frame) => {
     const t = frame.timestamp / 1e6;
-    g.drawImage(frame, 0, 0, W, H);
+    const px = shrink(frame), hist = new Float32Array(BINS * 3);
     frame.close();
-    const px = g.getImageData(0, 0, W, H).data, hist = new Float32Array(BINS * 3);
+    prints.add(t, px);
     for (let i = 0; i < px.length; i += 4) { hist[px[i] >> 4]++; hist[BINS + (px[i + 1] >> 4)]++; hist[2 * BINS + (px[i + 2] >> 4)]++; }
     if (prev) {
       let d = 0;
@@ -248,7 +309,24 @@ async function cuts(file: File, post: (m: FromWorker) => void) {
   }, post);
   // Frame times are the samples' own; the file plays them at the edit list's times.
   const { shift } = done;
-  post({ kind: "cuts", at: found.map((t) => t + shift).filter((t) => t > 0) });
+  post({ kind: "cuts", at: found.map((t) => t + shift).filter((t) => t > 0), prints: prints.done(shift) });
+}
+
+/** Fingerprints of the frames playing in seconds [from, to) of the file (all of it without them). */
+async function printsOf(file: File, post: (m: FromWorker) => void, from = 0, to = Infinity) {
+  const shrink = shrinker(PRINT_W * 2, PRINT_H * 2);
+  const prints = printer();
+  let shift = 0, past = false;
+  await decodeAll(file, (frame, s) => {
+    shift = s;
+    const t = frame.timestamp / 1e6 + s;
+    if (t >= to) { past = true; frame.close(); return; }
+    if (t < from - 1e-6) { frame.close(); return; }
+    const px = shrink(frame);
+    frame.close();
+    prints.add(t - s, px);
+  }, post, () => false, from, () => past);
+  post({ kind: "prints", prints: prints.done(shift) });
 }
 
 /** H.264 where this browser encodes it (every current one does), else VP9. */
@@ -559,8 +637,8 @@ async function share(j: ShareJob, post: (m: FromWorker) => void) {
   })();
 
   const canvas = new OffscreenCanvas(w, h), g = canvas.getContext("2d")!;
-  // Burn-in: white on a dark box at the bottom, sized to the picture (about 28 px of type at 1080 lines).
-  const px = Math.max(12, Math.round(h * 0.026));
+  // Burn-in: white on a dark box at the bottom (or top), sized to the picture (Medium: about 28 px of type at 1080 lines).
+  const px = Math.max(12, Math.round(h * { small: 0.019, medium: 0.026, large: 0.036 }[j.tc?.size ?? "medium"]));
   g.font = `500 ${px}px ui-monospace, "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace`;
   const boxW = Math.ceil(g.measureText("00:00:00:00").width + px), boxH = Math.round(px * 1.5);
   const keyEvery = Math.max(1, Math.round(fps * 2));
@@ -572,7 +650,7 @@ async function share(j: ShareJob, post: (m: FromWorker) => void) {
     g.drawImage(frame, 0, 0, w, h);
     frame.close();
     if (j.tc) {
-      const x = Math.round((w - boxW) / 2), y = h - boxH - Math.round(px * 0.8);
+      const x = Math.round((w - boxW) / 2), y = j.tc.top ? Math.round(px * 0.8) : h - boxH - Math.round(px * 0.8);
       g.fillStyle = "rgba(0,0,0,0.75)";
       g.fillRect(x, y, boxW, boxH);
       g.fillStyle = "#fff";
@@ -610,6 +688,7 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
     else if (m.kind === "audio") await sound(m.file, post);
     else if (m.kind === "mix") await reviewMix(m.wav, post);
     else if (m.kind === "share") await share(m.job, post);
+    else if (m.kind === "prints") await printsOf(m.file, post, m.from, m.to);
     else await cuts(m.file, post);
   } catch (err) {
     if (m.kind === "probe") post({ kind: "probe", probe: null, error: String((err as Error)?.message ?? err) });
