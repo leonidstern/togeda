@@ -6,6 +6,9 @@
 // its own names (Num0, NumEnter, NumAdd), as in Pro Tools' Transport mode.
 
 export const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
+/** Go to Next / Previous Comment (Leo 2026-10-29): Control+Option on a Mac, Ctrl+Alt on Windows. */
+export const COMMENT_NEXT = isMac ? "Ctl+Alt+." : "Mod+Alt+.";
+export const COMMENT_PREV = isMac ? "Ctl+Alt+," : "Mod+Alt+,";
 
 export type Command = {
   id: string;

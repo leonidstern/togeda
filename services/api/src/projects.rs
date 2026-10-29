@@ -833,6 +833,82 @@ pub async fn create_version(
     Ok(Json(json!({ "id": id })))
 }
 
+#[derive(Deserialize)]
+pub struct VersionName {
+    name: String,
+}
+
+/// Rename… on a version card: an auto version that gets a name counts as named, so it is kept for good (CD-74).
+pub async fn rename_version(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((project, version)): Path<(String, String)>,
+    Json(req): Json<VersionName>,
+) -> Result<Json<Value>> {
+    let (_, role) = access(&state, &headers, &project).await?;
+    if !role.edits() {
+        return Err(forbidden("editors only"));
+    }
+    if !is_uuid(&version) {
+        return Err(bad("bad version"));
+    }
+    let name = req.name.trim();
+    if name.is_empty() {
+        return Err(bad("name required"));
+    }
+    if name.chars().count() > NAME_MAX {
+        return Err(bad("too long"));
+    }
+    let n = sqlx::query(
+        "update versions set label = $3, kind = case when kind = 'auto' then 'named' else kind end
+         where project = $1::uuid and id = $2::uuid",
+    )
+    .bind(&project)
+    .bind(&version)
+    .bind(name)
+    .execute(state.db()?)
+    .await?
+    .rows_affected();
+    if n == 0 {
+        return Err(ApiError(StatusCode::NOT_FOUND, "no such version"));
+    }
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// Delete Version…: one saved by mistake. A version a review was sent from stays, since reviewers listen to it
+/// (reviews.version only nulls on delete, so the check is here).
+pub async fn delete_version(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((project, version)): Path<(String, String)>,
+) -> Result<Json<Value>> {
+    let (_, role) = access(&state, &headers, &project).await?;
+    if !role.edits() {
+        return Err(forbidden("editors only"));
+    }
+    if !is_uuid(&version) {
+        return Err(bad("bad version"));
+    }
+    let db = state.db()?;
+    let used: bool = sqlx::query_scalar("select exists(select 1 from reviews where version = $1::uuid)")
+        .bind(&version)
+        .fetch_one(db)
+        .await?;
+    if used {
+        return Err(ApiError(StatusCode::CONFLICT, "a review uses this version"));
+    }
+    let n = sqlx::query("delete from versions where project = $1::uuid and id = $2::uuid")
+        .bind(&project)
+        .bind(&version)
+        .execute(db)
+        .await?
+        .rows_affected();
+    if n == 0 {
+        return Err(ApiError(StatusCode::NOT_FOUND, "no such version"));
+    }
+    Ok(Json(json!({ "ok": true })))
+}
+
 /// Saves the project as it is now as a version (also Send for Review, reviews.rs).
 pub(crate) async fn new_version(
     db: &PgPool,

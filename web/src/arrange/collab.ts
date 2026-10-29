@@ -30,6 +30,7 @@ import { download } from "./export";
 import * as peer from "./peer";
 import { openProject, type SyncClient } from "../sync/client";
 import { askConfirm, askText } from "../ui/ask";
+import { whenAt } from "./browser";
 import { signal } from "../ui/store";
 import { onBeforeReload } from "../update";
 import type { Row, View } from "./canvas";
@@ -69,6 +70,8 @@ export type CollabHooks = {
   rows: () => Row[];
   hit: (x: number, y: number) => HitInfo;
   reveal: (tick: number) => void;
+  /** Next Comment: selects what the comment is about (a range's bars on its track, or its clip), ready to loop. */
+  selectFor?: (a: Anchor) => void;
   /** Where a new comment from + Comment can go: the selection, the playhead. */
   here: () => Here;
   fmtPos: (tick: number) => string;
@@ -380,6 +383,37 @@ export async function mountCollab(h: CollabHooks) {
       if (t) markRead([t.id], [t]);
       h.changed();
     },
+    /**
+     * Go to Next / Previous Comment (Pro Tools' Memory Location recall, Leo 2026-10-29: buttons on the open
+     * comment, Control+Option+. and ,). Steps in time through the comments the panel shows (Show, From, Find),
+     * so resolved ones are skipped; the view and playhead go there, it selects its range and opens it, and
+     * stops there: Space plays it.
+     */
+    stepThread(dir: 1 | -1) {
+      const list = c.visible().filter((t) => t.anchor.k !== "song");
+      if (!list.length) { h.toast(c.threads().length ? "No more comments in what the panel shows." : "No comments yet."); return; }
+      const cur = list.findIndex((t) => t.id === c.openThread);
+      let i: number;
+      if (cur >= 0) i = cur + dir;
+      else {
+        const at = h.here().playhead;
+        const before = list.filter((t) => c.tickOf(t.anchor) < at).length;
+        i = dir > 0 ? list.findIndex((t) => c.tickOf(t.anchor) > at) : before - 1;
+      }
+      if (i < 0 || i >= list.length) { h.toast(dir > 0 ? "That was the last comment." : "That was the first comment."); return; }
+      const t = list[i];
+      c.panel = "comments";
+      c.openThread = t.id;
+      h.reveal(c.tickOf(t.anchor));
+      h.selectFor?.(t.anchor);
+      markRead([t.id], [t]);
+      h.changed();
+    },
+    /** Where the open comment sits in the list Next and Previous step through: [1-based place, count]. */
+    threadPlace(): [number, number] {
+      const list = c.visible().filter((t) => t.anchor.k !== "song");
+      return [list.findIndex((t) => t.id === c.openThread) + 1, list.length];
+    },
     /** A comment on the whole song, with no time (from the hint while placing one). */
     startSongComment() {
       c.setCommentMode(false);
@@ -500,6 +534,8 @@ export async function mountCollab(h: CollabHooks) {
       h.changed();
     },
     saveVersion: () => void saveVersion(),
+    renameVersion: (id: string) => void renameVersion(id),
+    deleteVersion: (id: string) => void deleteVersion(id),
     restore: (id: string) => void restore(id),
 
     /**
@@ -868,6 +904,34 @@ export async function mountCollab(h: CollabHooks) {
       await api(`/v1/projects/${project}/versions`, { method: "POST", body: { name, kind: "named" }, project });
       h.toast(`Saved version “${name}”.`);
     } catch (e) { console.warn(e); h.toast("Couldn't save the version. Check your connection and try again."); }
+    await loadVersions();
+  }
+
+  /** Rename… on a version card: an auto version that gets a name is kept for good, like a named one. */
+  async function renameVersion(id: string) {
+    const v = c.versions.find((x) => x.id === id);
+    if (!v) return;
+    const name = await askText({ title: "Rename Version", label: "Version name", value: v.name ?? "", ok: "Rename" });
+    if (!name?.trim()) return;
+    try {
+      await api(`/v1/projects/${project}/versions/${id}`, { method: "PATCH", body: { name: name.trim() }, project });
+      h.toast(`Renamed to “${name.trim()}”.`);
+    } catch (e) { console.warn(e); h.toast("Couldn't rename the version. Check your connection and try again."); }
+    await loadVersions();
+  }
+
+  /** Delete Version…: one saved by mistake. One a review was sent from stays (the api says so). */
+  async function deleteVersion(id: string) {
+    const v = c.versions.find((x) => x.id === id);
+    if (!v) return;
+    const label = v.name ? `“${v.name}”` : `the version from ${whenAt(v.at)}`;
+    if (!(await askConfirm({ title: "Delete Version?", message: `Delete ${label} for everyone in the project? This can't be undone. The song itself doesn't change.`, ok: "Delete", danger: true }))) return;
+    try {
+      await api(`/v1/projects/${project}/versions/${id}`, { method: "DELETE", project });
+      h.toast(`Deleted ${label}.`);
+    } catch (e) {
+      h.toast(e instanceof ApiError && e.status === 409 ? "A review was sent from this version, so it stays: reviewers listen to it." : "Couldn't delete the version. Check your connection and try again.");
+    }
     await loadVersions();
   }
 

@@ -16,6 +16,7 @@ import { FeedbackButton, MidiButton, ShortcutsButton } from "./Feedback";
 import { AudioMenu } from "./Audio";
 import { fmtBars, parseBars } from "../values";
 import { ViewSwitch } from "./Session";
+import { audioLoad } from "../media";
 
 export function InfoBar() {
   const { ui, st } = useApp();
@@ -51,6 +52,7 @@ export function InfoBar() {
       <SelectionInfo />
       <BridgeState />
       <AudioMenu />
+      <AudioLoadInfo />
       <SyncStatus />
       <span className="flex items-center gap-1">
         {!REVIEW && <MidiButton />}
@@ -125,6 +127,39 @@ const SYNC_INFO: Record<string, string> = {
   offline: "Offline: your changes are kept in this browser and sent when you are back online.",
   problem: "Your changes can't be saved right now: they are kept in this browser. Reload the page to try again.",
 };
+
+/** Your audio still uploading, and the song's audio still coming in (Pro Tools' Upload All New Changes and
+ *  Download All Shared Tracks, Leo 2026-10-29): "Saved" alone said nothing about either. */
+function AudioLoadInfo() {
+  const { media, model } = useApp();
+  const [, tick] = useState(0);
+  useEffect(() => {
+    let queued = 0;
+    const stop = media.watch(() => { if (!queued) queued = window.setTimeout(() => { queued = 0; tick((n) => n + 1); }, 250); });
+    return () => { stop(); clearTimeout(queued); };
+  }, [media]);
+  const clips = model.clips();
+  const a = audioLoad(media, [...model.files().filter((f) => !f.deleted).map((f) => f.hash), ...clips.flatMap((c) => (c.blob ? [c.blob] : []))],
+    clips.flatMap((c) => (c.blob ? [c.blob] : [])));
+  const files = (n: number) => (n === 1 ? "1 file" : `${n} files`);
+  const waiting = [...a.waiting].map(([who, n]) => (who ? `${n} waiting for ${who}` : `${n} waiting`)).join(", ");
+  return (
+    <>
+      {a.up > 0 && (
+        <span id="info-upload" className="flex-none whitespace-nowrap tabular-nums"
+          data-info="Your audio is still uploading: collaborators can't hear it until it's up. Keep this tab open until it's done.">
+          Uploading {files(a.up)}, {Math.round(a.upDone * 100)}%
+        </span>
+      )}
+      {a.here < a.total && (
+        <span id="info-loading" className="flex-none whitespace-nowrap tabular-nums"
+          data-info="The song's audio still coming to this browser. A file waiting for someone arrives once that person has the project open.">
+          Loading audio: {a.here} of {files(a.total)}{waiting ? `, ${waiting}` : ""}
+        </span>
+      )}
+    </>
+  );
+}
 
 function SyncStatus() {
   const { sync } = useApp();

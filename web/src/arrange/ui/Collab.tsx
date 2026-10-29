@@ -12,7 +12,7 @@ import { Avatar, Checkbox, cx, Faces, fieldClass, menuItem, menuPop, Push, pushC
 import { RULER_H } from "../canvas";
 import { pinShift, type Collab, type Reply, type Spot, type Thread } from "../collab";
 import { whenAt } from "../browser";
-import { keyLabel } from "../keys";
+import { COMMENT_NEXT, COMMENT_PREV, keyLabel } from "../keys";
 import { commentKey } from "../keySet";
 import { useApp } from "./ctx";
 import { RecordButton, TakeBar, useRecorder, VoiceNote } from "./VoiceNote";
@@ -168,7 +168,9 @@ function Comments({ c }: { c: Collab }) {
           <Tool dim small data-comments-more aria-label="More for comments"><Icon name="dots" /></Tool>
           <Popover placement="bottom end" className={cx(menuPop, "w-[350px]")}>
             <Menu className="outline-none" disabledKeys={[...(unread ? [] : ["read"]), ...(list.length ? [] : ["midi", "csv"])]}
-              onAction={(k) => { if (k === "read") c.markAllRead(); else c.exportComments(k === "csv" ? "csv" : "midi"); }}>
+              onAction={(k) => { if (k === "read") c.markAllRead(); else if (k === "next") c.stepThread(1); else if (k === "prev") c.stepThread(-1); else c.exportComments(k === "csv" ? "csv" : "midi"); }}>
+              <MenuItem id="next" data-comments-next className={menuItem}>Go to Next Comment<span className="flex-1" /><span className="text-text2">{keyLabel(COMMENT_NEXT)}</span></MenuItem>
+              <MenuItem id="prev" data-comments-prev className={menuItem}>Go to Previous Comment<span className="flex-1" /><span className="text-text2">{keyLabel(COMMENT_PREV)}</span></MenuItem>
               <MenuItem id="read" data-mark-read className={menuItem}>Mark All Read{unread ? ` (${unread} New)` : ""}</MenuItem>
               <Separator className="my-1 border-t border-white/10" />
               <MenuSection>
@@ -321,6 +323,19 @@ function ThreadCard({ c, t, n }: { c: Collab; t: Thread; n: number }) {
       </div>
       <Message c={c} t={t} m={t} kind="c" open={open} />
       {open && t.replies.map((r) => <Message key={r.id} c={c} t={t} m={r} kind="r" open />)}
+      {/* Previous and Next (Leo 2026-10-29), as on a reviewer's phone: go there, select its bars, open it. */}
+      {open && t.anchor.k !== "song" && (() => {
+        const [at, of] = c.threadPlace();
+        return (
+          <div className="steps flex items-center gap-1.5">
+            <Push small data-thread-prev isDisabled={at <= 1} onPress={() => c.stepThread(-1)}
+              data-info={`Go to Previous Comment (${keyLabel(COMMENT_PREV)}): goes there and selects its bars`}>‹ Previous</Push>
+            <span className={small}>{at} of {of}</span>
+            <Push small primary data-thread-next isDisabled={at >= of} onPress={() => c.stepThread(1)}
+              data-info={`Go to Next Comment (${keyLabel(COMMENT_NEXT)}): goes there and selects its bars`}>Next ›</Push>
+          </div>
+        );
+      })()}
       {/* Resolve sits at the foot of the card (Leo 2026-10-28); open, beside Reply under the reply field. */}
       {open ? (c.canComment() || canResolve) && <>
         {c.canVoice(t) && <TakeBar rec={rec} />}
@@ -481,6 +496,17 @@ function Versions({ c }: { c: Collab }) {
             <div className="acts flex gap-1.5 justify-end">
               <a className={cx(pushClass({ small: true }), "no-underline inline-flex items-center")} href={c.previewUrl(v.id)}>Preview</a>
               {c.canEditProject() && <Push small data-restore={v.id} onPress={() => c.restore(v.id)}>Restore</Push>}
+              {c.canEditProject() && (
+                <MenuTrigger>
+                  <Tool dim small data-version-more={v.id} aria-label="More for this version" data-info="Rename or delete this version"><Icon name="dots" /></Tool>
+                  <Popover placement="bottom end" className={menuPop}>
+                    <Menu className="outline-none" onAction={(k) => { if (k === "rename") c.renameVersion(v.id); else if (k === "delete") c.deleteVersion(v.id); }}>
+                      <MenuItem id="rename" data-version-rename={v.id} className={menuItem}>Rename…</MenuItem>
+                      <MenuItem id="delete" data-version-delete={v.id} className={menuItem}>Delete Version…</MenuItem>
+                    </Menu>
+                  </Popover>
+                </MenuTrigger>
+              )}
             </div>
           </div>
         ))}
