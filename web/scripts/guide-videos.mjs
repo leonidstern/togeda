@@ -1,11 +1,11 @@
 // Records the user guide's motion videos (docs/guide/videos) on the local
-// stack: short silent loops at 2x, cropped to what they show, with a drawn
+// stack: short silent loops at 2x and 60 fps, cropped to what they show, with a drawn
 // pointer and a 1 px ring on each click (headless Chromium draws none).
 // Re-record a clip whenever a PR changes what it shows:
 //
 //   together  Arrangement View, two people: clips, named cursors (README, Working together)
 //   comment   C, a range comment with an @name, pins (Working together › Comments)
-//   review    Share › Review, the reviewer's phone page, the Reviewers tab (› Sending for review)
+//   review    Share › Review, the reviewer’s phone page (in a phone frame), the Reviewers tab (› Sending for review)
 //   history   Version History panel, Restore (› Version history)
 //   picture   picture track, picture window, timecode counter (Working to picture)
 //   spot      Spot Clip… sheet, Option+P (Working to picture › Spot)
@@ -44,7 +44,11 @@ const api = (user, path, method = "GET", body) => fetch(`${API}${path}`, {
 }).then((r) => r.json().catch(() => ({})));
 const tmp = mkdtempSync(join(tmpdir(), "guide-videos-"));
 mkdirSync(OUT, { recursive: true });
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// While recording, the pages and these waits run SLOW times slower and the video plays them back at
+// speed: the screencast only manages 20-30 frames a second here, so slow time is what makes 60 fps.
+const SLOWDOWN = Number(process.env.SLOW ?? 3), FPS = 60;
+let SLOW = 1;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms * SLOW));
 
 // The screencast sends frames at device pixels only with the scale forced on the whole browser.
 const browser = await chromium.launch({
@@ -55,6 +59,21 @@ async function open(user, project, { url, size = { width: 1440, height: 860 } } 
   await ctx.addInitScript(() => { delete window.showOpenFilePicker; });
   // The guide is written for the Mac: its key names in the videos too.
   await ctx.addInitScript(() => Object.defineProperty(Navigator.prototype, "platform", { get: () => "MacIntel" }));
+  // Slow time for the page: its clock, frames, timers and media (CSS animations go through CDP in record()).
+  await ctx.addInitScript(() => {
+    let S = 1, r0 = performance.now(), v0 = r0;
+    const now = performance.now.bind(performance), vnow = () => v0 + (now() - r0) / S;
+    const raf = requestAnimationFrame.bind(window), st = setTimeout.bind(window), si = setInterval.bind(window), play = HTMLMediaElement.prototype.play;
+    performance.now = vnow;
+    window.requestAnimationFrame = (cb) => raf(() => cb(vnow()));
+    window.setTimeout = (f, ms, ...a) => st(f, (ms ?? 0) * S, ...a);
+    window.setInterval = (f, ms, ...a) => si(f, (ms ?? 0) * S, ...a);
+    HTMLMediaElement.prototype.play = function () { this.playbackRate = 1 / S; return play.call(this); };
+    window.__guideSlow = (s) => {
+      v0 = vnow(); r0 = now(); S = s;
+      for (const m of document.querySelectorAll("audio, video")) m.playbackRate = 1 / s;
+    };
+  });
   const page = await ctx.newPage();
   page.on("pageerror", (e) => console.log(user, "error", e.message));
   await page.goto(url ?? `${APP}arrange.html?project=${project}&dev_user=${user}`);
@@ -98,17 +117,25 @@ async function key(page, keys, label) {
   await page.keyboard.press(keys);
 }
 
-/** Chromium's screencast: a PNG on every repaint with its time (the wall clock, in seconds). Returns stop() -> the frames. */
-async function record(page) {
+/**
+ * Chromium's screencast: a frame on every repaint with its time (the wall clock, in seconds), with the
+ * page in slow time (`slow` 1 for clips that play audio: the engine's clock can't slow). Returns stop()
+ * -> the frames, their times back at normal speed.
+ */
+async function record(page, { slow = SLOWDOWN } = {}) {
   const dir = mkdtempSync(join(tmp, "f-"));
   const cdp = await page.context().newCDPSession(page);
   const frames = [];
   cdp.on("Page.screencastFrame", ({ data, metadata, sessionId }) => {
+    cdp.send("Page.screencastFrameAck", { sessionId }).catch(() => {});
     const f = join(dir, `${String(frames.length).padStart(5, "0")}.png`);
     writeFileSync(f, Buffer.from(data, "base64"));
     frames.push({ f, t: metadata.timestamp });
-    cdp.send("Page.screencastFrameAck", { sessionId }).catch(() => {});
   });
+  await cdp.send("Animation.enable");
+  await cdp.send("Animation.setPlaybackRate", { playbackRate: 1 / slow });
+  await page.evaluate((s) => window.__guideSlow(s), slow);
+  SLOW = slow;
   await cdp.send("Page.startScreencast", { format: "png", everyNthFrame: 1 });
   // A first frame even when nothing moves.
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => { document.documentElement.style.outline = "0 solid transparent"; requestAnimationFrame(r); })));
@@ -116,9 +143,42 @@ async function record(page) {
     frames.end = Date.now() / 1000; // a page that stopped changing sends no more frames: its last one lasts to here
     await page.waitForTimeout(150);
     await cdp.send("Page.stopScreencast");
+    SLOW = 1;
+    await page.evaluate(() => window.__guideSlow(1));
+    await cdp.send("Animation.setPlaybackRate", { playbackRate: 1 });
     await cdp.detach();
+    for (const f of frames) f.t /= slow;
+    frames.end /= slow;
     return frames;
   };
+}
+
+/** A phone around a recording `w` x `h` CSS px: margin, bezel and status bar (its color from the page's top). */
+const PHONE = { m: 28, b: 12, bar: 47 };
+async function phoneFrame(page, w, h) {
+  const status = await page.evaluate(() => {
+    for (let el = document.elementFromPoint(20, 4); el; el = el.parentElement) {
+      const c = getComputedStyle(el).backgroundColor;
+      if (!/rgba\(0, 0, 0, 0\)|transparent/.test(c)) return c;
+    }
+    return "#000";
+  });
+  const { m, b, bar } = PHONE, W = w + 2 * (m + b), H = h + bar + 2 * (m + b);
+  const pg = await browser.newPage({ viewport: { width: W, height: H }, deviceScaleFactor: 2 });
+  await pg.setContent(`<body style="margin:0;background:transparent;overflow:hidden;font:500 16px/1 Inter,system-ui,sans-serif">
+    <div style="position:absolute;left:${m}px;top:${m}px;width:${w + 2 * b}px;height:${h + bar + 2 * b}px;border-radius:${46 + b}px;overflow:hidden;box-shadow:0 0 0 1.5px #3a3a3c,0 0 0 999px #1c1c1e">
+      <div style="position:absolute;left:${b}px;top:${b}px;width:${w}px;height:${h + bar}px;border-radius:46px;box-shadow:0 0 0 ${2 * b}px #0b0b0c">
+        <div style="height:${bar}px;background:${status};color:#fff;display:flex;align-items:center;justify-content:space-between;padding:4px 30px 0 46px;box-sizing:border-box;border-radius:46px 46px 0 0">
+          <span>9:41</span>
+          <span style="position:absolute;left:50%;top:11px;width:120px;height:34px;margin-left:-60px;border-radius:17px;background:#000"></span>
+          <span style="width:24px;height:11px;border:1px solid rgba(255,255,255,.5);border-radius:3px;padding:1px;box-sizing:border-box"><span style="display:block;height:100%;width:80%;background:#fff;border-radius:1px"></span></span>
+        </div>
+      </div>
+    </div></body>`);
+  const png = join(tmp, `${randomUUID()}.png`);
+  await pg.screenshot({ path: png, omitBackground: true });
+  await pg.close();
+  return png;
 }
 
 /** The frames from t0 to t1 (seconds, the screencast's clock) as an ffmpeg concat list. */
@@ -131,31 +191,38 @@ function list(frames, t0, t1) {
 }
 
 /**
- * Crops each recording (CSS px boxes, doubled for the 2x frames), puts several side by side with a
- * name bar over each, fits the column (1760 px = 880 CSS px at 2x), loops the end into the start,
+ * Crops each recording (CSS px boxes, doubled for the 2x frames), sets one in a phone (`phone`: the
+ * frame from phoneFrame()), puts several side by side with a name bar over each, fits the column (1760 px = 880 CSS px at 2x), loops the end into the start,
  * and saves <name>.mp4 with a <name>.jpg poster from `poster` seconds in.
  */
 function encode(name, inputs, { poster = 2, fade = 0.4, width = 1760, crf = 26 } = {}) {
   const t0 = Math.max(...inputs.map((i) => i.frames[0].t)), t1 = Math.min(...inputs.map((i) => i.frames.end));
-  const dur = t1 - t0, H = Math.max(...inputs.map((i) => i.crop.h)) * 2, bar = inputs.length > 1 ? 52 : 0;
+  const { m, b, bar: sb } = PHONE;
+  const size = (i) => (i.phone ? { w: i.crop.w + 2 * (m + b), h: i.crop.h + sb + 2 * (m + b) } : i.crop);
+  const dur = t1 - t0, H = Math.max(...inputs.map((i) => size(i).h)) * 2, bar = inputs.length > 1 ? 52 : 0;
   const args = ["-y", "-loglevel", "error"];
+  for (const inp of inputs) args.push("-f", "concat", "-safe", "0", "-i", list(inp.frames, t0, t1));
   const chains = inputs.map((inp, k) => {
-    args.push("-f", "concat", "-safe", "0", "-i", list(inp.frames, t0, t1));
-    const { x, y, w, h } = inp.crop;
-    let c = `[${k}]fps=30,crop=${w * 2}:${h * 2}:${x * 2}:${y * 2},pad=${w * 2}:${H + bar}:0:${bar}:color=0x1c1c1e`;
+    const { x, y, w, h } = inp.crop, W = size(inp).w * 2;
+    let c = `[${k}]fps=${FPS},crop=${w * 2}:${h * 2}:${x * 2}:${y * 2}`;
+    if (inp.phone) {
+      args.push("-i", inp.phone);
+      c += `,pad=${W}:${size(inp).h * 2}:${(m + b) * 2}:${(m + b + sb) * 2}:color=0x1c1c1e[p${k}];[p${k}][${args.filter((a) => a === "-i").length - 1}]overlay=0:0`;
+    }
+    c += `,pad=${W}:${H + bar}:0:${bar}:color=0x1c1c1e`;
     if (bar) c += `,drawtext=fontfile=${FONT}:text='${inp.label}':x=24:y=16:fontsize=24:fontcolor=0xa1a1a6`;
     return `${c}[v${k}]`;
   });
-  const stack = inputs.length > 1 ? `${inputs.map((_, k) => `[v${k}]`).join("")}hstack=inputs=${inputs.length},drawbox=x=${inputs[0].crop.w * 2}:y=0:w=2:h=ih:color=0x000000:t=fill` : "[v0]null";
+  const stack = inputs.length > 1 ? `${inputs.map((_, k) => `[v${k}]`).join("")}hstack=inputs=${inputs.length},drawbox=x=${size(inputs[0]).w * 2}:y=0:w=2:h=ih:color=0x000000:t=fill` : "[v0]null";
   // The last `fade` seconds dissolve into the first ones: the file starts `fade` in, so the loop has no seam.
   const loop = `split[a][b];[a]trim=start=${fade},setpts=PTS-STARTPTS[m];[b]trim=end=${fade},setpts=PTS-STARTPTS[h];[m][h]xfade=transition=fade:duration=${fade}:offset=${(dur - 2 * fade).toFixed(3)}`;
   const graph = `${chains.join(";")};${stack},scale='min(${width},iw)':-2:flags=lanczos,format=yuv420p,${loop}[out]`;
   const mp4 = join(OUT, `${name}.mp4`);
-  execFileSync("ffmpeg", [...args, "-filter_complex", graph, "-map", "[out]", "-r", "30", "-c:v", "libx264", "-preset", "slow", "-crf", String(crf), "-tune", "animation",
+  execFileSync("ffmpeg", [...args, "-filter_complex", graph, "-map", "[out]", "-r", String(FPS), "-c:v", "libx264", "-preset", "slow", "-crf", String(crf), "-tune", "animation",
     "-profile:v", "high", "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-an", mp4]);
   execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-ss", String(Math.min(poster, dur - 1)), "-i", mp4, "-frames:v", "1", "-q:v", "6", join(OUT, `${name}.jpg`)]);
   const kb = Math.round(readFileSync(mp4).length / 1024);
-  console.log(`${name}: ${(dur - fade).toFixed(1)} s, ${kb} KB`);
+  console.log(`${name}: ${(dur - fade).toFixed(1)} s, ${kb} KB, moving at ${inputs.map((i) => { const d = i.frames.slice(1).map((x, j) => x.t - i.frames[j].t).sort((a, b) => a - b); return (1 / d[d.length >> 1]).toFixed(0); }).join("+")} fps`);
 }
 
 // ---------- Moving like a person ----------
@@ -167,7 +234,7 @@ async function glide(page, to, ms = 700) {
   const from = cur.get(page) ?? to;
   const t0 = Date.now();
   for (;;) {
-    const k = Math.min(1, (Date.now() - t0) / ms), e = ease(k);
+    const k = Math.min(1, (Date.now() - t0) / (ms * SLOW)), e = ease(k);
     await page.mouse.move(from.x + (to.x - from.x) * e, from.y + (to.y - from.y) * e);
     if (k === 1) break;
     await sleep(10);
@@ -184,7 +251,7 @@ async function tap(page, sel, ms = 600) {
   await page.mouse.down(); await sleep(60); await page.mouse.up();
 }
 const park = (page, at) => page.mouse.move(at.x, at.y).then(() => cur.set(page, at));
-const type = (page, text) => page.keyboard.type(text, { delay: 45 });
+const type = (page, text) => page.keyboard.type(text, { delay: 45 * SLOW });
 
 /** Where a clip on a track is on screen: dx along its length, the name bar's height (where it moves). */
 const clipAt = (page, track, dx = 0, n = 0) => page.evaluate(([track, dx, n]) => {
@@ -352,7 +419,7 @@ const clips = {
     const rest = { x: grab.x + 70, y: grab.y + 190 };
     await park(B, rest);
     await sleep(500);
-    const stopB = await record(B), stopA = await record(A);
+    const stopB = await record(B, { slow: 5 }), stopA = await record(A, { slow: 5 }); // two pages share the capture
     await sleep(700);
     await glide(B, grab, 900);
     await B.mouse.down();
@@ -437,7 +504,7 @@ const clips = {
     await pointer(A);
     await A.evaluate(() => __arrange.locate(0));
     await park(A, { x: 700, y: 700 });
-    const stop = await record(A);
+    const stop = await record(A, { slow: 1 });
     await sleep(500);
     await tap(A, "#play", 800);
     await sleep(4200);
@@ -664,7 +731,7 @@ const clips = {
     await A.getByRole("option", { name: "Reviewers", exact: true }).click();
     await park(phone, { x: 300, y: 600 });
     await sleep(800);
-    const stopP = await record(phone), stopA = await record(A);
+    const stopP = await record(phone, { slow: 5 }), stopA = await record(A, { slow: 5 });
     await sleep(600);
     await tap(phone, "#review-play", 700);
     await sleep(2200);
@@ -679,10 +746,9 @@ const clips = {
     await sleep(2200);
     const [fp, fa] = [await stopP(), await stopA()];
     const panel = await box(A, "#panel");
-    const H = 620;
     encode("review", [
-      { frames: fp, crop: fit({ x: 0, y: 0, w: 390, h: H }, { width: 390, height: 760 }), label: "Tom’s phone" },
-      { frames: fa, crop: fit({ x: panel.x - 420, y: panel.y, w: panel.w + 420, h: H }), label: "Anna" },
+      { frames: fp, crop: { x: 0, y: 0, w: 390, h: 760 }, phone: await phoneFrame(phone, 390, 760), label: "Tom’s phone" },
+      { frames: fa, crop: fit({ x: panel.x - 420, y: panel.y, w: panel.w + 420, h: 860 - panel.y }), label: "Anna" },
     ], { poster: 7 });
   },
 };
