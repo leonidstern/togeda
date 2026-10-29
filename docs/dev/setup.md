@@ -84,6 +84,14 @@ RELAY_BIN=services/target/debug/relay node web/scripts/main-checks-e2e.mjs http:
 # Optional screenshot folder.
 RELAY_BIN=services/target/debug/relay node web/scripts/inserts-e2e.mjs http://localhost:4173/
 
+# Rack and plug-in presets: saving a rack and a plug-in to the account,
+# Compare, the Bridge's own presets, the browser's Racks group, loading onto
+# another track, racks dragged between tracks' inserts (relay on :8107; needs
+# the api with MEDIA_EDGE_URL and the media edge above). Optional screenshot
+# folder (the guide's presets-*.png).
+DATABASE_URL=... RELAY_BIN=services/target/debug/relay BRIDGE_BIN=build-bridge/daw-bridge-headless \
+  node web/scripts/presets-e2e.mjs http://localhost:4173/
+
 # Automation lanes: volume, pan and Main lanes in exports (not in For Mixing
 # stems), point editing with the pointer, Touch, Latch and Write to Selection
 # (relay on :8099). Optional screenshot folder.

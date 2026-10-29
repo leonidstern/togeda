@@ -19,6 +19,7 @@
 // and for the relay and api (services/common/src/store.rs):
 //   GET|PUT|DELETE /internal/doc/<project>/<project|comments>/<seq>   packed history (CD-58)
 //   GET|PUT        /internal/fx/<project>/<hex>                       plug-in settings, written once
+//   GET|PUT        /internal/preset/<user>/<hex>                      a preset's plug-in settings, written once
 // and for media-jobs' storage cleanup (services/media-jobs/src/cleanup.rs):
 //   DELETE /internal/project/<project>   a purged project's doc/ and fx/ files -> {more}
 //   DELETE /internal/blob/<hex>          an unused blob's original and derived files
@@ -36,7 +37,7 @@ const DOWNLOAD = new RegExp(`^/(${HASH})(?:/(peaks-v1|opus-v1))?$`);
 const UPLOAD = new RegExp(`^/upload/(${UUID})(?:/mpu(?:/([^/]+)/(\\d+|complete))?)?$`);
 const INTERNAL = new RegExp(`^/internal/(staging|promote|derived)/(${UUID}|${HASH})(?:/(${HASH}|peaks-v1|opus-v1))?$`);
 const CLEANUP = new RegExp(`^/internal/(?:project/(${UUID})|blob/(${HASH}))$`);
-const PROJECT_FILE = new RegExp(`^/internal/(doc/${UUID}/(?:project|comments)/\\d{1,18}|fx/${UUID}/${HASH})$`);
+const PROJECT_FILE = new RegExp(`^/internal/(doc/${UUID}/(?:project|comments)/\\d{1,18}|(?:fx|preset)/${UUID}/${HASH})$`);
 const SINGLE_PUT_MAX = 16 << 20;
 const PROJECT_FILE_MAX = 95 << 20; // relay room.rs PACK_MAX_BYTES; Workers take request bodies up to 100 MB
 const MAX_FILE = 2_000_000_000;
@@ -181,7 +182,7 @@ async function projectFile(request: Request, env: Env, path: string): Promise<Re
   if (!(await signed(env, "internal", request.headers.get("X-Internal-Key") ?? undefined))) {
     return new Response("forbidden", { status: 403 });
   }
-  const fx = path.startsWith("fx/");
+  const fx = path.startsWith("fx/") || path.startsWith("preset/");
   if (request.method === "GET") {
     const object = await env.AUDIO.get(path);
     if (!object) return new Response("not found", { status: 404 });

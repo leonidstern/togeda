@@ -2,9 +2,11 @@
 
 #include <mbedtls/base64.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <ctime>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <sstream>
@@ -257,6 +259,70 @@ double processCpuMs() {
     getrusage(RUSAGE_SELF, &u);
     return (u.ru_utime.tv_sec + u.ru_stime.tv_sec) * 1000.0 + (u.ru_utime.tv_usec + u.ru_stime.tv_usec) / 1000.0;
 #endif
+}
+
+// Paths to and from UTF-8, the bridge's strings (Windows paths are UTF-16).
+static fs::path fromUtf8(const std::string& s) { return fs::path(std::u8string(s.begin(), s.end())); }
+static std::string utf8(const fs::path& p) {
+    const auto s = p.u8string();
+    return std::string(s.begin(), s.end());
+}
+
+// An environment variable as a path, or empty.
+static fs::path envPath(const char* name) {
+#ifdef _WIN32
+    const std::wstring w(name, name + std::strlen(name));
+    const wchar_t* v = _wgetenv(w.c_str());
+    return v && *v ? fs::path(v) : fs::path();
+#else
+    const char* v = std::getenv(name);
+    return v && *v ? fs::path(v) : fs::path();
+#endif
+}
+
+std::vector<fs::path> vst3PresetRoots() {
+    std::vector<fs::path> roots;
+#if defined(__APPLE__)
+    if (auto home = envPath("HOME"); !home.empty()) roots.push_back(home / "Library/Audio/Presets");
+    roots.push_back("/Library/Audio/Presets");
+#elif defined(_WIN32)
+    if (auto home = envPath("USERPROFILE"); !home.empty()) roots.push_back(home / "Documents" / "VST3 Presets");
+    if (auto app = envPath("APPDATA"); !app.empty()) roots.push_back(app / "VST3 Presets");
+    if (auto all = envPath("PROGRAMDATA"); !all.empty()) roots.push_back(all / "VST3 Presets");
+#else
+    if (auto home = envPath("HOME"); !home.empty()) roots.push_back(home / ".vst3/presets");
+    roots.push_back("/usr/share/vst3/presets");
+    roots.push_back("/usr/local/share/vst3/presets");
+#endif
+    return roots;
+}
+
+std::vector<PresetFile> presetFiles(const std::vector<fs::path>& roots, const std::string& vendor,
+                                    const std::string& name, const std::string& ext, size_t limit) {
+    std::vector<PresetFile> out;
+    if (vendor.empty() || name.empty()) return out;
+    for (const auto& root : roots) {
+        const fs::path dir = root / fromUtf8(vendor) / fromUtf8(name);
+        std::error_code ec;
+        if (!fs::is_directory(dir, ec)) continue;
+        for (fs::recursive_directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec), end;
+             !ec && it != end && out.size() < limit; it.increment(ec)) {
+            if (it.depth() > 3) {
+                it.disable_recursion_pending();
+                continue;
+            }
+            const fs::path& p = it->path();
+            std::error_code fe;
+            if (!it->is_regular_file(fe) || p.extension() != ext) continue;
+            const fs::path rel = p.parent_path().lexically_relative(dir);
+            const auto folder = rel.empty() || rel == "." ? std::u8string() : rel.generic_u8string();
+            out.push_back({p, utf8(p.stem()), std::string(folder.begin(), folder.end())});
+        }
+    }
+    std::sort(out.begin(), out.end(), [](const PresetFile& a, const PresetFile& b) {
+        return a.folder != b.folder ? a.folder < b.folder : a.name < b.name;
+    });
+    return out;
 }
 
 static std::atomic<int64_t> gNetCpuUs{0};

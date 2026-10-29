@@ -31,7 +31,13 @@ const message = z.discriminatedUnion("t", [
   z.object({ t: z.literal("params"), track: id, key: id, list: z.array(param).check(z.maxLength(4000)) }),
   z.object({ t: z.literal("param"), track: id, key: id, i: z.int(), id: z.optional(str), v: num, text: str, echo: z.optional(z.boolean()) }),
   z.object({ t: z.literal("dirty"), track: id, key: id }),
-  z.object({ t: z.literal("state"), track: id, key: id, plugin: id, data: z.string(), params: z.optional(z.array(info)) }),
+  z.object({ t: z.literal("state"), track: id, key: id, plugin: id, data: z.string(), params: z.optional(z.array(info)), req: z.optional(z.int()) }),
+  // A plug-in's own presets and preset files for it, and its settings after loading one.
+  z.object({
+    t: z.literal("presets"), track: id, key: id, req: z.optional(z.int()),
+    list: z.array(z.object({ name: str, folder: str, file: z.boolean() })).check(z.maxLength(2000)),
+  }),
+  z.object({ t: z.literal("presetLoaded"), track: id, key: id, plugin: id, data: z.string(), params: z.optional(z.array(info)), req: z.optional(z.int()) }),
   z.object({ t: z.literal("editor"), track: id, key: id, open: z.boolean() }),
   z.object({
     t: z.literal("stats"), cpu: num, net: z.optional(num),

@@ -212,10 +212,78 @@ by name ([Inserts](05-arrangement.md#inserts)).
   another plug-in in the same place.
 - While playing, each card shows its CPU, and the line above the cards shows
   the track's total plug-in CPU and latency.
-- **Cmd+G** groups the selected plug-ins into a **rack**. A rack
-  has eight **Macros**: choose **Map**, then move any plug-in control to link
-  it to a macro. One macro can turn several controls at once. **Rand** sets
-  the macros at random. **Cmd+Shift+G** ungroups.
+- Click the arrow by a plug-in's name, or double-click its title bar, to
+  **fold** it to a narrow strip with its name and preset written up the side,
+  as in Live. Double-click the strip, or click its arrow, to open it again.
+- **Cmd+G** groups the selected plug-ins into a **rack**. **Cmd+Shift+G**
+  ungroups.
+
+![A folded plug-in in a rack](images/rack-fold.png)
+
+### Racks
+
+A rack looks like Live's: the title bar with its name and
+[preset](#presets), and a column of buttons down its left edge.
+
+- **Macros** shows the rack's macros in one column: only the ones in use.
+  **+ Macro** adds the next one, up to eight. Double-click a macro's name to
+  rename it.
+- **Map** (while the macros show) links controls to a macro: pick the macro,
+  then click any plug-in knob in the rack or move a control in its Plug-in
+  Window. One macro can turn several controls at once; click a mapped knob
+  again to unmap it. **Rand** sets the mapped macros at random.
+- **Devices** shows or hides the rack's plug-ins.
+- Hide both, click the arrow by the rack's name, or double-click its title
+  bar, and the rack folds to a strip with its name and preset. Click
+  **Macros** or **Devices** on a folded rack to open it with that view.
+
+![A rack in Map mode with one macro](images/rack-map.png)
+
+### Presets
+
+Save a rack or a single plug-in with its settings as a **preset**, and load it
+on any track in any of your projects, as in Pro Tools and Logic. Presets are
+saved to your account, so they follow you to any computer.
+
+![Preset lines on a rack and its plug-ins](images/presets-line.png)
+
+A rack's preset sits in its title bar, after the name (under it when the rack
+is narrow); each plug-in card has its preset line under its title bar:
+
+- **‹** and **›** step through the presets; the name opens the preset menu.
+- **Compare** lights once you change anything after loading or saving. Click
+  it to hear the preset as it was, and again to go back to your changes.
+- The arrow at the right saves it: name it, pick any collections (click a
+  color to put it in, click again to take it out), then **Save Preset**.
+  Saving under a name you already have replaces that preset. A saved rack takes
+  the preset's name.
+
+![Save Rack Preset](images/presets-save.png)
+
+The preset menu lists your presets for this plug-in in this format (or your
+rack presets), then the plug-in's own presets and preset files through Togeda
+Bridge, then **Save**, **Save as New Preset…**, **Rename Preset…**, **Delete
+Preset…** and **Back to** the preset as loaded.
+
+![A plug-in's preset menu](images/presets-menu.png)
+
+- A rack preset keeps every plug-in's settings and the macros with their
+  names, values and mappings. A preset never holds the track's volume, sends
+  or automation.
+- In the browser's **Plug-ins** section, **Racks** lists your rack presets on
+  top, and a plug-in with presets opens to show them under it. Drag one onto a
+  track, into Track View or onto the inserts, or double-click it to add it to
+  the selected track. Right-click one to put it in a collection, rename or
+  delete it; keys **1** to **5** and **0** work as for plug-ins.
+- An insert's right-click menu has **Load Preset** and **Save as New
+  Preset…** too.
+- Loading a preset copies it into the project, so everyone in the project
+  hears it, with or without your presets. Deleting a preset leaves tracks
+  that use it as they are.
+- Drag a rack or plug-in from one track's inserts or Track View to another's
+  to move it; hold **Option** to copy it.
+
+![Rack presets in the browser](images/presets-browser.png)
 
 Select the **Main** track (the last header) for its Track View: plug-ins
 there, such as a compressor or limiter, work on the whole mix. Exports print

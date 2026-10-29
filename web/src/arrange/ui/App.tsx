@@ -26,6 +26,7 @@ import { StripPanel } from "./StripPanel";
 import { ProjectSettingsSheet } from "./ProjectSettings";
 import { FindTrack } from "./FindTrack";
 import { QuantizeSheet } from "./QuantizeSheet";
+import { SavePresetHost } from "./Presets";
 import { REVIEW } from "../../review/data";
 import { RULER_H } from "../canvas";
 
@@ -84,6 +85,7 @@ export function App({ ctx, project }: { ctx: Ctx; project: string }) {
       <FindTrack key={k("FindTrack")} />
       <ShareSheet key={k("ShareSheet")} />
       <AskHost />
+      <SavePresetHost />
     </AppContext.Provider>
   );
 }

@@ -18,6 +18,7 @@
 #include "pluginterfaces/vst/ivsteditcontroller.h"
 #include "pluginterfaces/vst/ivstmessage.h"
 #include "pluginterfaces/vst/ivstprocesscontext.h"
+#include "pluginterfaces/vst/ivstunits.h"
 #include "pluginterfaces/vst/vsttypes.h"
 #include "public.sdk/source/common/memorystream.h"
 #include "public.sdk/source/vst/hosting/hostclasses.h"
@@ -71,6 +72,35 @@ bool unpackState(const std::vector<uint8_t>& in, std::vector<uint8_t>& comp, std
     return true;
 }
 
+// A .vstpreset file's component and controller states ("Comp" and "Cont"
+// chunks): "VST3", version, 32-character class id, the chunk list's offset;
+// the list is "List", a count, then id, offset and size of each chunk.
+bool readVstPreset(const std::string& file, std::vector<uint8_t>& comp, std::vector<uint8_t>& ctrl) {
+    const auto* b = reinterpret_cast<const uint8_t*>(file.data());
+    const size_t n = file.size();
+    const auto u64 = [&](size_t at) {
+        uint64_t v = 0;
+        for (int i = 0; i < 8; ++i) v |= uint64_t(b[at + size_t(i)]) << (8 * i);
+        return v;
+    };
+    if (n < 48 || std::memcmp(b, "VST3", 4) != 0) return false;
+    const uint64_t list = u64(40);
+    if (list > n || n - list < 8 || std::memcmp(b + list, "List", 4) != 0) return false;
+    uint32_t count = 0;
+    for (int i = 0; i < 4; ++i) count |= uint32_t(b[list + 4 + size_t(i)]) << (8 * i);
+    comp.clear();
+    ctrl.clear();
+    for (uint32_t i = 0; i < count && i < 64; ++i) {
+        const size_t e = size_t(list) + 8 + size_t(i) * 20;
+        if (e + 20 > n) return false;
+        const uint64_t at = u64(e + 4), size = u64(e + 12);
+        if (at > n || size > n - at) return false;
+        auto* to = std::memcmp(b + e, "Comp", 4) == 0 ? &comp : std::memcmp(b + e, "Cont", 4) == 0 ? &ctrl : nullptr;
+        if (to) to->assign(b + at, b + at + size);
+    }
+    return !comp.empty();
+}
+
 class Vst3Plugin;
 
 // What the plug-in calls back into: edits from its own window, and restarts
@@ -89,7 +119,8 @@ private:
 
 class Vst3Plugin final : public Plugin {
 public:
-    Vst3Plugin(VST3::Hosting::Module::Ptr module, double rate) : module_(std::move(module)), rate_(rate) {}
+    Vst3Plugin(VST3::Hosting::Module::Ptr module, double rate, std::string vendor, std::string name)
+        : module_(std::move(module)), rate_(rate), vendor_(std::move(vendor)), name_(std::move(name)) {}
 
     ~Vst3Plugin() override {
         closeEditor();
@@ -333,6 +364,65 @@ public:
         return true;
     }
 
+    // The plug-in's own programs (its root unit's program list, chosen with
+    // its program-change parameter), then .vstpreset files for it in the
+    // standard folders (Leo 2026-10-29: factory presets in the preset menu).
+    std::vector<PresetInfo> presets() override {
+        programs_.clear();
+        programParam_ = kNoParamId;
+        std::vector<PresetInfo> out;
+        if (IPtr<IUnitInfo> units = U::cast<IUnitInfo>(controller_)) {
+            ProgramListID list = kNoProgramListId;
+            for (int32 i = 0, n = units->getUnitCount(); i < n; ++i) {
+                UnitInfo u{};
+                if (units->getUnitInfo(i, u) == kResultOk && u.id == kRootUnitId) list = u.programListId;
+            }
+            int32 count = 0;
+            for (int32 i = 0, n = units->getProgramListCount(); i < n; ++i) {
+                ProgramListInfo pl{};
+                if (units->getProgramListInfo(i, pl) != kResultOk) continue;
+                if (list == kNoProgramListId) list = pl.id;
+                if (pl.id == list) count = pl.programCount;
+            }
+            for (int32 i = 0, n = controller_->getParameterCount(); i < n; ++i) {
+                ParameterInfo info{};
+                if (controller_->getParameterInfo(i, info) == kResultOk && (info.flags & ParameterInfo::kIsProgramChange) &&
+                    (programParam_ == kNoParamId || info.unitId == kRootUnitId))
+                    programParam_ = info.id;
+            }
+            if (programParam_ != kNoParamId)
+                for (int32 i = 0; i < std::min(count, int32(1000)); ++i) {
+                    String128 name{};
+                    if (units->getProgramName(list, i, name) != kResultOk) continue;
+                    programs_.push_back(i);
+                    out.push_back({utf8(name), "", false});
+                }
+            programCount_ = count;
+        }
+        files_ = presetFiles(vst3PresetRoots(), vendor_, name_, ".vstpreset");
+        for (const auto& f : files_) out.push_back({f.name, f.folder, true});
+        return out;
+    }
+    bool loadPreset(int index) override {
+        if (index < 0) return false;
+        if (size_t(index) < programs_.size()) {
+            const int32 n = programCount_;
+            const ParamValue v = n > 1 ? double(programs_[size_t(index)]) / double(n - 1) : 0.0;
+            controller_->setParamNormalized(programParam_, v);
+            queue(programParam_, v);
+            restarted(kParamValuesChanged);
+            return true;
+        }
+        const size_t f = size_t(index) - programs_.size();
+        if (f >= files_.size()) return false;
+        std::vector<uint8_t> comp, ctrl;
+        if (!readVstPreset(readFile(files_[f].path), comp, ctrl)) return false;
+        MemoryStream c(comp.data(), TSize(comp.size())), k(ctrl.data(), TSize(ctrl.size()));
+        if (!setState(packState(c, k))) return false;
+        restarted(kParamValuesChanged);
+        return true;
+    }
+
     bool hasEditor() override {
         if (!vst3WindowsSupported()) return false;
         if (hasEditor_ < 0) {
@@ -404,6 +494,11 @@ private:
 
     VST3::Hosting::Module::Ptr module_;  // keeps the library loaded while the plug-in lives
     double rate_;
+    std::string vendor_, name_;  // where its preset files are
+    std::vector<int32> programs_;  // presets(): program numbers, then files_
+    int32 programCount_ = 0;
+    ParamID programParam_ = kNoParamId;
+    std::vector<PresetFile> files_;
     IPtr<IComponent> component_;
     IPtr<IAudioProcessor> processor_;
     IPtr<IEditController> controller_;
@@ -457,6 +552,7 @@ public:
         const json& bundles = scan.entries;
         std::vector<PluginDesc> out;
         std::map<std::string, std::string> paths;
+        std::map<std::string, std::pair<std::string, std::string>> names;
         for (const auto& [path, entry] : bundles.items()) {
             for (const auto& c : entry.value("classes", json::array())) {
                 PluginDesc d;
@@ -468,20 +564,24 @@ public:
                 d.category = "Effect";
                 d.tags = c.value("sub", "");
                 paths[d.id] = path;
+                names[d.id] = {d.vendor, d.name};
                 out.push_back(d);
             }
         }
         std::lock_guard<std::mutex> lock(pathsMutex_);
         paths_ = std::move(paths);
+        names_ = std::move(names);
         return out;
     }
 
     void create(const std::string& id, double rate, int maxFrames,
                 std::function<void(std::unique_ptr<Plugin>, std::string)> done) override {
         std::string bundle;
+        std::pair<std::string, std::string> names;
         {
             std::lock_guard<std::mutex> lock(pathsMutex_);
             if (auto p = paths_.find(id); p != paths_.end()) bundle = p->second;
+            if (auto n = names_.find(id); n != names_.end()) names = n->second;
         }
         if (bundle.empty() || id.size() <= std::strlen(kPrefix)) return done(nullptr, "plug-in not found");
         const auto uid = VST3::UID::fromString(id.substr(std::strlen(kPrefix)), false);
@@ -489,7 +589,7 @@ public:
         std::string error;
         auto module = load(bundle, error);
         if (!module) return done(nullptr, error.empty() ? "could not load the plug-in" : error);
-        auto plugin = std::make_unique<Vst3Plugin>(module, rate);
+        auto plugin = std::make_unique<Vst3Plugin>(module, rate, names.first, names.second);
         if (!plugin->setup(*uid, maxFrames, error)) return done(nullptr, error);
         done(std::move(plugin), {});
     }
@@ -523,6 +623,7 @@ private:
     std::vector<std::string> extraDirs_;
     std::mutex pathsMutex_;                                 // list() runs on the scan thread
     std::map<std::string, std::string> paths_;              // plug-in id -> bundle
+    std::map<std::string, std::pair<std::string, std::string>> names_;  // plug-in id -> vendor, name
     std::vector<std::string> skipped_, hung_;               // scan thread
     std::atomic<bool> retry_{false};
     std::map<std::string, VST3::Hosting::Module::Ptr> modules_;  // stay loaded once used

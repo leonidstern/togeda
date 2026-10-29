@@ -512,11 +512,13 @@ plays to, such as **→ Keys Bus**, when it isn't Main.
   you.
 - Click a name to see that plug-in in **Track View**; double-click it to open
   its **Plug-in Window**. Right-click for **Plug-in Window**, **Turn Off**,
-  **Swap…**, **Show in Track View** and **Delete**.
+  **Swap…**, **Show in Track View**, **Load Preset**, **Save as New Preset…**
+  and **Delete** (see [Presets](08-mixing.md#presets)).
 - **Swap…** puts another plug-in in its place, keeping its place, rack and
   on/off (it needs Togeda Bridge, which lists your plug-ins).
 - Drag an insert up or down to reorder it, or onto another track's header to
-  move it there. Hold **Option** to copy it instead, settings and all.
+  move it there, racks too. Hold **Option** to copy it instead, settings and
+  all. A preset dragged from the browser lands where you drop it.
 - **+** (or **+ Add Plug-in** on a track with none) lists your plug-ins to add
   one at the end. Plug-ins in your [collections](03-togeda-bridge.md#collections)
   come first. You can also drag one in from the browser's **Plug-ins**

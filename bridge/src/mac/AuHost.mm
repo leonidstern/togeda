@@ -23,6 +23,7 @@
 
 #include "Front.h"
 #include "Host.h"
+#include "Util.h"
 
 namespace bridge {
 class AuPlugin;
@@ -361,6 +362,38 @@ public:
         return true;
     }
 
+    // The unit's own presets (factoryPresets), then .aupreset files for it in
+    // ~/Library and /Library Audio/Presets/<maker>/<name>, where Logic saves
+    // them (Leo 2026-10-29: factory presets in the preset menu).
+    std::vector<PresetInfo> presets() override {
+        std::vector<PresetInfo> out;
+        factory_ = au_.factoryPresets ?: @[];
+        for (AUAudioUnitPreset* p in factory_) out.push_back({utf8(p.name), "", false});
+        std::vector<fs::path> roots;
+        if (const char* home = getenv("HOME")) roots.push_back(fs::path(home) / "Library/Audio/Presets");
+        roots.push_back("/Library/Audio/Presets");
+        files_ = presetFiles(roots, utf8(unit_.manufacturerName), utf8(unit_.name), ".aupreset");
+        for (const auto& f : files_) out.push_back({f.name, f.folder, true});
+        return out;
+    }
+    bool loadPreset(int index) override {
+        if (index < 0) return false;
+        if (NSUInteger(index) < factory_.count) {
+            au_.currentPreset = factory_[NSUInteger(index)];
+        } else {
+            const size_t f = size_t(index) - factory_.count;
+            if (f >= files_.size()) return false;
+            const std::string data = readFile(files_[f].path);
+            if (data.empty() || !setState(std::vector<uint8_t>(data.begin(), data.end()))) return false;
+        }
+        // Its window and the page read the new values.
+        AudioUnitParameter any = {unit_.audioUnit, kAUParameterListener_AnyParameter, kAudioUnitScope_Global, 0};
+        AUParameterListenerNotify(nullptr, nullptr, &any);
+        if (onParamChanged)
+            for (NSUInteger i = 0; i < params_.count; ++i) onParamChanged(int(i));
+        return true;
+    }
+
     bool hasEditor() override { return true; }  // a generic panel when the unit has no view
 
     void openEditor(const std::string& title) override {
@@ -445,6 +478,8 @@ private:
     BlockTime time_;
     double sampleTime_ = 0;
     NSArray<AUParameter*>* params_ = @[];
+    NSArray<AUAudioUnitPreset*>* factory_ = @[];  // presets(): the unit's own, then files_
+    std::vector<PresetFile> files_;
     std::atomic<bool> renderFailed_{false};
     std::map<AUParameterAddress, int> index_;
     std::set<AUParameterAddress> global_;

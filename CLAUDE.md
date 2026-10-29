@@ -153,6 +153,18 @@ follow, add one line here in the same PR.
   selection, not pan or Out; VCAs are fader-only tracks (`vca: true`,
   members' `vcaOf`) applied in the engine. Both are made from the track menu,
   no keys (Cmd+G stays group tracks).
+- Presets (Leo 2026-10-29): racks and single plug-ins save to the person's
+  account (db `presets`, settings at `preset/<user>/<hash>`) and load in any
+  project as a copy, so collaborators hear them. Design A: a preset line
+  ‹ name ▾ › Compare Save under each rack title and plug-in card (Pro Tools/
+  Logic). Plug-ins' own presets and preset files load through Bridge.
+  Collections in the Save sheet are toggled colors, no "None" chip. Clicking a
+  rack's name doesn't open presets (double-click still renames).
+- Racks are compact like Live's (Leo 2026-10-29, compact rack A): a view
+  column (Macros, Devices, Map, Rand) down the left edge, plug-ins and racks
+  fold to 22 px strips with the name written bottom to top (a folded rack is
+  46 px with its view column), the rack's preset line sits in its title bar,
+  and only the macros in use show, in one column, plus "+ Macro".
 - Takes: comping like Pro Tools playlists (copy any range to Main, Shift+
   Option+Up); take lanes hidden by default.
 - Clip mouse zones like Live: the clip's name bar moves it, the rest selects
