@@ -2,8 +2,8 @@
 //!
 //! One room per project doc on this node: the project doc and the comments
 //! doc (CD-7) each have their own room and socket (`?doc=comments`). An
-//! update is validated, imported, written to Postgres (group commit), and
-//! only then forwarded and acked (CD-53, CD-54). Role and link changes from
+//! update is validated, imported and forwarded at once, written to Postgres
+//! behind it (group commit), and acked once written (CD-53, CD-54). Role and link changes from
 //! the api arrive as `NOTIFY role_change` and make the project's rooms
 //! close their sockets, so clients rejoin with their new role (CD-91). Rooms
 //! pack their history into the bucket and trim the update log (CD-58). Not
@@ -258,6 +258,13 @@ async fn run_room(mut room: Room, mut rx: mpsc::UnboundedReceiver<RoomMsg>, app:
     loop {
         let msg = tokio::select! {
             m = rx.recv() => m,
+            // Writes landing (acks) and packs finishing, while messages keep coming.
+            done = room.background(), if room.busy() => {
+                if !room.finished(done) {
+                    break;
+                }
+                continue;
+            }
             _ = tick.tick() => {
                 room.tick().await;
                 if !room.is_idle() {
@@ -447,8 +454,10 @@ async fn client(socket: WebSocket, q: JoinQuery, app: Shared) {
 
 /// Pool with `search_path = daw`, where the api's migrations put our tables.
 async fn connect(url: &str) -> PgPool {
+    // The three listeners (roles, blobs, jams) hold one each; the writer,
+    // a pack and a version cut may each want one at the same time.
     PgPoolOptions::new()
-        .max_connections(5)
+        .max_connections(10)
         .acquire_timeout(Duration::from_secs(5))
         .after_connect(|conn, _| {
             Box::pin(async move {

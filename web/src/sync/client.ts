@@ -61,6 +61,13 @@ export interface SyncClient<P extends { colorIdx: number }> {
   onChange(cb: (what: Changes) => void): void;
   /** media-jobs finished with a blob (BLOB frame JSON, for MediaPipeline.onBlobFrame). */
   onBlob(cb: (json: string) => void): void;
+  /**
+   * For the next `ms`, this browser's own edits go out together at most
+   * every `ms` (moves in a plug-in's own window, 12-20 commits a second):
+   * one update, one row on the server and one re-read on each collaborator's
+   * page per `ms`, not per commit. Each edit is on disk at once as always.
+   */
+  sendSlowly(ms: number): void;
   /** Resolves once every edit so far is in IndexedDB (before a reload). */
   flush(): Promise<void>;
   /** Nobody else has the project open (no one else's presence). */
@@ -363,6 +370,15 @@ export async function openProject<P extends { colorIdx: number }>(
       pushOwn();
     } else batchTimer ??= window.setTimeout(() => { batchTimer = null; pushOwn(); }, SOLO_BATCH_MS);
   }
+  // sendSlowly(): own edits within a slow window go out at most every slowMs.
+  let slowMs = 0, slowUntil = 0, lastOut = 0, slowTimer: number | null = null;
+  function afterCommit() {
+    const t = performance.now();
+    if (t >= slowUntil || document.hidden || alone()) { lastOut = t; sendOwn(); return; }
+    const wait = lastOut + slowMs - t;
+    if (wait <= 0) { lastOut = t; sendOwn(); return; }
+    slowTimer ??= window.setTimeout(() => { slowTimer = null; lastOut = performance.now(); sendOwn(); }, wait);
+  }
   /** Hidden for SLEEP_MS, saved and alone: the socket closes, so the relay can unload the project; shown again, it reconnects. */
   function sleepLater() {
     if (sleepTimer !== null) { clearTimeout(sleepTimer); sleepTimer = null; }
@@ -528,7 +544,7 @@ export async function openProject<P extends { colorIdx: number }>(
   doc.subscribeLocalUpdates((bytes) => {
     const end = ownCounter();
     pendingEnds.push(end);
-    persist(bytes.slice(), end).then(() => sendOwn());
+    persist(bytes.slice(), end).then(afterCommit);
     if (asleep) { asleep = false; connect(); sleepLater(); } // an edit while hidden (a MIDI controller): awake to save it
     changed("doc");
   });
@@ -563,6 +579,7 @@ export async function openProject<P extends { colorIdx: number }>(
     unacked, statusText, statusState, alone,
     onChange: (cb) => { listeners.push(cb); },
     onBlob: (cb) => { blobListeners.push(cb); },
+    sendSlowly: (ms) => { slowMs = ms; slowUntil = performance.now() + ms; },
     flush: async () => {
       doc.commit();
       // A commit's update reaches persist() from Loro's callback; wait until the queue is idle.
@@ -585,6 +602,7 @@ export async function openProject<P extends { colorIdx: number }>(
       if (retryTimer !== null) clearTimeout(retryTimer);
       if (presenceTimer !== null) clearTimeout(presenceTimer);
       if (sleepTimer !== null) clearTimeout(sleepTimer);
+      if (slowTimer !== null) clearTimeout(slowTimer);
       listeners.length = 0;
       blobListeners.length = 0;
       doc.commit();
@@ -628,6 +646,7 @@ export async function openSnapshot<P extends { colorIdx: number }>(
     statusState: () => "saved",
     onChange: () => {},
     onBlob: () => {},
+    sendSlowly: () => {},
     flush: async () => {},
     auth: async () => {
       const link = linkToken(project);
