@@ -68,6 +68,15 @@ struct Slot {
     std::atomic<bool> stereoOn{false};
     std::array<Level, 64> levels{};
     std::atomic<uint32_t> levelsW{0}, levelsR{0};
+    // Stopped working (Ardour comparison 2026-10-29, option 14): after
+    // kFailsToStop failed blocks in a row the slot is never called again and
+    // passes its latency-delayed dry signal, as bypass does, so the track
+    // stays in time; the page is told why ("stopped" status) and can Reload
+    // it, which makes a new one. `why` is written before `stopped` (release).
+    static constexpr int kFailsToStop = 3;
+    int fails = 0;  // chain thread: failed blocks in a row
+    std::atomic<bool> stopped{false};
+    char why[160] = {};
     ~Slot();
 };
 
@@ -120,6 +129,8 @@ public:
     Stats takeStats();
     // Silent plug-ins sleep (on by default). Any thread; read by every chain.
     static std::atomic<bool> sleepSilent;
+    // Main thread: true once after a slot stopped working (Slot::stopped).
+    bool takeStops() { return stops_.exchange(0) > 0; }
     // Main thread: each metered slot's levels since the last call, oldest first.
     std::vector<std::pair<std::shared_ptr<Slot>, std::vector<Slot::Level>>> takeLevels();
 
@@ -171,6 +182,7 @@ private:
     std::atomic<double> audioMs_{0};
     std::atomic<int> resets_{0};
     std::atomic<int> late_{0};
+    std::atomic<int> stops_{0};
     std::atomic<double> lastBlock_{0};
 };
 

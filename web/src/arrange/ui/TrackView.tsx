@@ -552,7 +552,11 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
     : bridge.safe ? "Plays without it: plug-ins are off for this song (safe mode, in the Audio menu)"
     : bridge.noLink(t.id) ? `Plays without it: Togeda runs plug-ins on ${LINKS} tracks at most`
     : !status ? "" : status.status === "ok" ? status.warning ?? ""
-    : status.status === "failed" ? `Didn't load: ${status.error ?? ""}` : `${STATUS[status.status] ?? status.status}${status.status === "loading" ? "" : " · plays without it"}`;
+    : status.status === "failed" ? `Didn't load: ${status.error ?? ""}`
+    // It ran, then stopped working (Togeda Bridge passes the track's sound past it, in time): Reload makes it again.
+    : status.status === "stopped" ? "Stopped working · Plays without it ·"
+    : `${STATUS[status.status] ?? status.status}${status.status === "loading" ? "" : " · plays without it"}`;
+  const stopped = ready && !bridge.safe && !bridge.noLink(t.id) && status?.status === "stopped";
   const pk = `${t.id}|${s.key}`;
   const cpu = bridge.slotLoad.get(pk);
   if (ok && !bridge.params.has(pk) && !requested.has(pk)) { requested.add(pk); bridge.requestParams(t.id, s.key); }
@@ -667,9 +671,13 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
         </MenuTrigger>
       </div>
       {badge && (
-        <div className={cx("flex-none flex items-center gap-1 px-1.5 py-0.5 text-xs leading-[14px]", warn ? "bg-orange/14 text-orange" : "bg-white/6 text-text2")}>
+        <div data-fx-badge={s.key} className={cx("flex-none flex items-center gap-1 px-1.5 py-0.5 text-xs leading-[14px]", warn ? "bg-orange/14 text-orange" : "bg-white/6 text-text2")}
+          data-info={stopped ? `${s.name} stopped working in Togeda Bridge (${status?.error ?? "an error while processing"}). The track plays without it, in time. Reload makes it again from the project's settings.` : undefined}>
           <Icon name="info" />
           <span className="min-w-0">{badge}</span>
+          {stopped && <Button data-fx-reload={s.key} aria-label={`Reload ${s.name}`} onPress={() => bridge.reload(t.id, s.key)}
+            data-info={`Reload: Togeda Bridge makes ${s.name} again from the project's settings`}
+            className="text-xs leading-[14px] p-0 border-0 bg-transparent text-orange underline underline-offset-2 cursor-default flex-none">Reload</Button>}
         </div>
       )}
       {swapping

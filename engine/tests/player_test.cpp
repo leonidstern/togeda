@@ -719,6 +719,55 @@ int main() {
         check(missing[std::size_t(p1)] == 0.0f && missing[std::size_t(p1 + daw::kPageFrames - 1)] == 0.0f && missing[std::size_t(p1 - 1)] != 0.0f,
               "streamed: a page not in plays silent");
         check(missed == uint32_t(daw::kPageFrames), "streamed: its frames count as missed");
+
+        // In playback (pageFades) a late page doesn't cut (option 11): the clip
+        // fades out before it and in where its audio comes back.
+        int64_t marks[2] = {INT64_MIN, INT64_MIN};
+        auto play = [&](std::vector<float>& left, int landAt) {  // page 1 lands when playback reaches timeline frame landAt
+            daw::Snapshot s;
+            s.tracks.push_back({});
+            s.sources.push_back({nullptr, frames, 2, table.data(), pool.data(), marks});
+            s.clips.push_back({.track = 0, .start = 100, .length = frames - 900, .source = 0, .offset = 700, .gain = 0.7f});
+            s.pageFades = true;
+            s.prepare();
+            daw::Player pl;
+            daw::Transport t;
+            t.playing = true;
+            float l[128], r[128], peaks[1], master = 0;
+            left.clear();
+            for (int done = 0; done < frames; done += 128) {
+                if (landAt >= 0 && t.position >= landAt) table[1] = uint32_t(pages - 1 + 1);
+                RT(pl.process(s, t, l, r, 128, peaks, master));
+                left.insert(left.end(), l, l + 128);
+            }
+            left.resize(std::size_t(frames));
+        };
+        auto biggestStep = [](const std::vector<float>& a, const std::vector<float>& b) {  // a against b (b with every page in)
+            float d = 0.0f;
+            for (std::size_t i = 1; i < a.size(); ++i) d = std::max(d, std::fabs((a[i] - a[i - 1]) - (b[i] - b[i - 1])));
+            return d;
+        };
+        std::vector<float> all;
+        table[1] = uint32_t(pages - 1 + 1);
+        play(all, -1);
+        check(all == run(false, -1, nullptr), "streamed in playback, every page in: the same samples as in memory");
+        daw::Player::takeDiskMisses();
+        table[1] = 0;
+        const int64_t land = p1 + daw::kPageFrames / 2 + 37;
+        std::vector<float> late;
+        play(late, int(land));
+        check(daw::Player::takeDiskMisses() > 0 && late[std::size_t(p1 + 10)] == 0.0f, "a late page is still silent and counted");
+        check(std::fabs(late[std::size_t(p1 - daw::kPageFade - 1)] - all[std::size_t(p1 - daw::kPageFade - 1)]) < 1e-6f &&
+                  std::fabs(late[std::size_t(p1 - 1)]) < 0.02f,
+              "the clip fades out over the frames before the late page");
+        check(biggestStep(late, all) < 0.05f, "no step where it goes silent or where the page lands (fades, not cuts)");
+        bool back = true;
+        for (std::size_t i = std::size_t(land) + 256; i < std::size_t(p1 + daw::kPageFrames); ++i) if (late[i] != all[i]) back = false;
+        check(back, "once in, the page plays its own samples at its own place (no drift)");
+        // Played again (a loop), every page in now: no fade left behind.
+        std::vector<float> again;
+        play(again, -1);
+        check(again == all, "played again with every page in: the same samples as in memory");
     }
 
     check(rt::allocs == 0, "the audio path never allocates or frees (Player::process)");

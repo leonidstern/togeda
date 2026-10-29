@@ -19,6 +19,7 @@ void BridgeStreams::start(int k, const Transport& t) {
     if (t.loop && t.loopEnd > t.loopStart && t.position >= t.loopEnd)
         pre = std::min<int64_t>(pre, t.position - t.loopEnd);
     L.active = true;
+    ++starts_;
     L.epoch = B.epoch.load(std::memory_order_relaxed) + 1;
     L.render = t;
     L.render.playing = true;
@@ -44,7 +45,15 @@ void BridgeStreams::start(int k, const Transport& t) {
     B.epoch.store(L.epoch, std::memory_order_release);
 }
 
-void BridgeStreams::fill(int k, const Snapshot& s, int track, const BridgeTempo& tempo) {
+int BridgeStreams::cost(const Snapshot& s, int track, bool input) {
+    if (track < 0) return std::max(1, std::min(int(s.tracks.size()), kMaxTracks));
+    if (!input || std::size_t(track) >= s.upstream.size()) return 1;
+    int n = 1;
+    for (const uint64_t w : s.upstream[std::size_t(track)]) n += __builtin_popcountll(w);
+    return n;
+}
+
+void BridgeStreams::fill(int k, const Snapshot& s, int track, const BridgeTempo& tempo, bool urgent) {
     Lane& L = lanes_[k];
     BridgeLink& B = links_[k];
     const bool master = track < 0;
@@ -52,21 +61,26 @@ void BridgeStreams::fill(int k, const Snapshot& s, int track, const BridgeTempo&
     const int latency = std::max(0, B.latency.load(std::memory_order_relaxed));
     const int horizon = std::clamp(std::max(B.horizon.load(std::memory_order_relaxed), latency + 2 * kBridgeBlock),
                                    2 * kBridgeBlock, kBridgeRet - 4 * kBridgeBlock);
-    // Frames to render this quantum: a burst while cueing at play (the
-    // transport is silent then) and when the lane runs short of time, else
-    // what keeps it at the horizon, at most two quanta's worth: about one
-    // quantum's worth every quantum.
+    // Short of time below `need`: what is short comes first, from the shared
+    // budget. Then up to the horizon: two quanta's worth (about one quantum's
+    // worth every quantum, so it never falls behind), plus what the budget has
+    // left. While cueing the transport is silent and doesn't move, so the cue
+    // spreads over as many quanta as the budget needs.
+    const int need = latency + 2 * kBridgeBlock;
     const int32_t ahead = B.sendPos.load(std::memory_order_relaxed) + L.part - B.playPos.load(std::memory_order_relaxed);
-    int budget = cueing_ ? kBridgeSlots * kBridgeBlock
-                 : ahead < latency + 2 * kBridgeBlock ? 4 * kBridgeBlock
-                                                      : std::clamp(horizon - ahead, 0, 2 * Player::kMaxBlock);
+    const int target = urgent ? need : horizon;
+    if (ahead >= target) return;
+    const int c = cost(s, track, input);
+    const int free = urgent ? 0 : 2 * Player::kMaxBlock;
+    const int budget0 = int(std::min<int64_t>(target - ahead, int64_t(free) + spare_ / c));
+    int budget = budget0;
     int32_t w = B.sendW.load(std::memory_order_relaxed);
     while (budget > 0) {
         const int32_t sendPos = B.sendPos.load(std::memory_order_relaxed);
         const int32_t playPos = B.playPos.load(std::memory_order_relaxed);
         BridgeSendSlot& slot = B.send[uint32_t(w) % kBridgeSlots];
         if (L.part == 0) {  // a new block
-            if (sendPos >= playPos + horizon) break;
+            if (sendPos >= playPos + target) break;
             if (w - B.sendR.load(std::memory_order_acquire) >= kBridgeSlots) break;  // worker behind
             // A track that others play or send into waits for their processed
             // audio while there is time.
@@ -116,6 +130,7 @@ void BridgeStreams::fill(int k, const Snapshot& s, int track, const BridgeTempo&
         B.sendPos.store(sendPos + kBridgeBlock, std::memory_order_relaxed);
         B.sendW.store(++w, std::memory_order_release);
     }
+    spare_ = std::max(0, spare_ - std::max(0, budget0 - budget - free) * c);
 }
 
 void BridgeStreams::keepPeaks(const Lane& L, int32_t at, int n, const float* peaks, int tracks) {
@@ -207,6 +222,38 @@ bool BridgeStreams::ready(int k, int frames) const {
            int64_t(uint32_t(r)) >= int64_t(B.playPos.load(std::memory_order_relaxed)) + frames;
 }
 
+bool BridgeStreams::loopRestarts(int k, const Transport& t) const {
+    const Lane& L = lanes_[k];
+    const BridgeLink& B = links_[k];
+    const bool was = L.loop && L.loopEnd > L.loopStart, now = t.loop && t.loopEnd > t.loopStart;
+    if (!was && !now) return false;  // bounds moved while the loop is off
+    // The stream has the timeline from the play position p to the render
+    // position e, one frame after another unless it wrapped at the old end.
+    const int64_t ahead = int64_t(B.sendPos.load(std::memory_order_relaxed)) + L.part -
+                          B.playPos.load(std::memory_order_relaxed);
+    const int64_t p = t.position, e = L.render.position;
+    if (e - p != ahead) return true;  // wrapped: playback won't wrap there any more, or elsewhere
+    if (!now) return false;
+    // Playback wraps at the new end: the stream can follow unless it already
+    // went past it (from the pre-roll too, which starts behind p).
+    return t.loopEnd > std::min(p, e) && t.loopEnd <= std::max(p, e);
+}
+
+void BridgeStreams::keep(int k, const Transport& t, bool restart) {
+    Lane& L = lanes_[k];
+    const bool changed = L.loop != t.loop || L.loopStart != t.loopStart || L.loopEnd != t.loopEnd;
+    if (!L.active || links_[k].resetReq.load(std::memory_order_relaxed) || (changed && loopRestarts(k, t))) {
+        start(k, t);
+        if (restart) cueing_ = true;
+        return;
+    }
+    if (!changed) return;
+    // The audio already sent stays right: the stream follows the new loop from here.
+    L.loop = L.render.loop = t.loop;
+    L.loopStart = L.render.loopStart = t.loopStart;
+    L.loopEnd = L.render.loopEnd = t.loopEnd;
+}
+
 bool BridgeStreams::prepare(const Snapshot& s, const Transport& t, bool restart, int frames,
                             const BridgeTempo& tempo, const float** ext, int extSize) {
     const int n = std::min(int(s.tracks.size()), extSize);
@@ -217,7 +264,10 @@ bool BridgeStreams::prepare(const Snapshot& s, const Transport& t, bool restart,
     const int mk = s.masterLink;
     const bool masterOn = mk >= 0 && mk < kBridgeLinks && links_[mk].on.load(std::memory_order_relaxed);
     bool masterLane = false;
-    if (t.playing && !playing_) ++plays_;
+    if (t.playing && !playing_) {
+        ++plays_;
+        starts_ = 0;
+    }
     playing_ = t.playing;
     if (restart) {
         for (auto& L : lanes_) L.active = false;
@@ -225,33 +275,29 @@ bool BridgeStreams::prepare(const Snapshot& s, const Transport& t, bool restart,
         cued_ = 0;
     }
     if (t.playing) {
-        // In routing order: a track before the tracks that take its processed audio.
+        // In routing order: a track before the tracks that take its processed
+        // audio; the master last, its input is everything above.
+        int order[kBridgeLinks + 1], track[kBridgeLinks + 1], lanes = 0;
         for (const int ti : s.order) {
             if (ti >= n) continue;
             const TrackPlay& tp = s.tracks[std::size_t(ti)];
             const int k = tp.link;
             if (k < 0 || k >= kBridgeLinks || seen[k] || !links_[k].on.load(std::memory_order_relaxed)) continue;
             seen[k] = true;
-            Lane& L = lanes_[k];
-            if (!L.active || links_[k].resetReq.load(std::memory_order_relaxed) || L.loop != t.loop ||
-                L.loopStart != t.loopStart || L.loopEnd != t.loopEnd) {
-                start(k, t);
-                if (restart) cueing_ = true;
-            }
-            fill(k, s, ti, tempo);
+            keep(k, t, restart);
+            order[lanes] = k;
+            track[lanes++] = ti;
         }
-        // The master last: its input is everything above.
         if (masterOn && !seen[mk]) {
             seen[mk] = true;
             masterLane = true;
-            Lane& L = lanes_[mk];
-            if (!L.active || links_[mk].resetReq.load(std::memory_order_relaxed) || L.loop != t.loop ||
-                L.loopStart != t.loopStart || L.loopEnd != t.loopEnd) {
-                start(mk, t);
-                if (restart) cueing_ = true;
-            }
-            fill(mk, s, -1, tempo);
+            keep(mk, t, restart);
+            order[lanes] = mk;
+            track[lanes++] = -1;
         }
+        spare_ = kCatchUp;
+        for (int i = 0; i < lanes; ++i) fill(order[i], s, track[i], tempo, true);
+        for (int i = 0; i < lanes; ++i) fill(order[i], s, track[i], tempo, false);
     }
     for (int k = 0; k < kBridgeLinks; ++k)
         if (!seen[k]) lanes_[k].active = false;

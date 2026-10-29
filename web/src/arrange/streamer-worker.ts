@@ -1,13 +1,14 @@
 // Streaming from disk (native engine spec, step 5): long files play from
 // their decoded copy in this browser's storage (web/src/media/worker.ts
 // layout, interleaved float32) instead of the engine holding them whole.
-// This worker reads them a page at a time into a fixed page cache in the
-// engine's shared heap, ahead of what plays, and publishes each page in its
-// source's page table once the samples are in; the audio thread reads only
-// what is published (engine/src/player.cpp). The page asked for first is
-// read first; a page nobody wants for a while gives its slot back, and a
-// slot is reused only some time after it left its table, so the audio thread
-// is never reading a slot that is being filled.
+// This worker reads them a page at a time, several files at once, into a
+// fixed page cache in the engine's shared heap, ahead of what plays, and
+// publishes each page in its source's page table once the samples are in;
+// the audio thread reads only what is published (engine/src/player.cpp). The
+// page asked for first is read first; a page nobody wants for a while (or,
+// when slots run short, at once) gives its slot back, and a slot is reused
+// only some time after it left its table, so the audio thread is never
+// reading a slot that is being filled.
 //
 // File reads are async File slices: no sync access handle, so the media
 // worker can still write and read the same folder.
@@ -29,9 +30,16 @@ export type StreamerOut =
   | { t: "ready"; ready: number }
   | { t: "stats"; reads: number; bytes: number; ms: number; failed: number; broken: number };
 
-const READS = 4;          // reads in flight
-const COOL_MS = 250;      // a slot out of its table rests this long before it is filled again
+// Reads in flight, for several files at once: one OPFS read takes about
+// 2.5 ms, so four at a time kept up with about 64 stereo files but not 128
+// or 256 (Ardour comparison 2026-10-29, option 11).
+const READS = 16;
+const COOL_MS = 100;      // a slot out of its table rests this long before it is filled again
 const KEEP_MS = 2000;     // a page nobody asked for this long gives its slot back
+// Free or cooling slots kept in hand: pages nobody wants now (the ones just
+// played) give their slots back early to keep this many, so a read never
+// waits for one (it used to: one slot freed, then 125 ms idle).
+const RESERVE = 96;
 
 let u32: Uint32Array, f32: Float32Array;
 let pool = 0, slotFloats = 0;
@@ -41,9 +49,11 @@ const sources = new Map<number, Src>();
 let free: number[] = [];
 const cooling: { slot: number; at: number }[] = [];
 const owner = new Map<number, { id: number; p: number; wanted: number }>(); // slot -> page in it
-const loading = new Set<string>(); // `${id}:${p}`
-let order: [number, number][] = [];
-let waiters: { ready: number; need: [number, number][] }[] = [];
+/** One number per page of a source (pages per file stay below 2^20). */
+const pk = (id: number, p: number) => id * 1048576 + p;
+const loading = new Set<number>();
+let order: number[] = [];  // [id, page, id, page, ...], the most urgent first
+let waiters: { ready: number; need: number[]; keys: Set<number> }[] = [];
 let inflight = 0;
 const stats = { reads: 0, bytes: 0, ms: 0, failed: 0 };
 
@@ -68,14 +78,11 @@ function file(key: string, path: string): Promise<File | null> {
   return f;
 }
 
-/** A slot to fill: a free one, one that has cooled, or (none left) the page wanted longest ago sent to cool. */
+/** A slot to fill: a free one or one that has cooled; null when none is ready yet. */
 function slot(now: number): number | null {
   const s = free.pop();
   if (s !== undefined) return s;
   if (cooling.length && now - cooling[0].at >= COOL_MS) return cooling.shift()!.slot;
-  let old: number | null = null, oldAt = Infinity;
-  for (const [sl, o] of owner) if (o.wanted < oldAt && !wantedNow.has(`${o.id}:${o.p}`) && !waitedFor(o.id, o.p)) { old = sl; oldAt = o.wanted; }
-  if (old !== null) evict(old, now);
   return null;
 }
 function evict(sl: number, now: number) {
@@ -86,23 +93,42 @@ function evict(sl: number, now: number) {
   if (s) { Atomics.store(u32, (s.table >>> 2) + o.p, 0); s.pages.delete(o.p); }
   cooling.push({ slot: sl, at: now });
 }
+/** Keeps RESERVE slots free or cooling: pages nobody wants now go first, the ones wanted longest ago first. */
+function reserve(now: number) {
+  let short = RESERVE - free.length - cooling.length;
+  if (short <= 0) return;
+  const spare: [number, number][] = []; // [wanted, slot]
+  for (const [sl, o] of owner) if (!wantedNow.has(pk(o.id, o.p)) && !waitedFor(pk(o.id, o.p))) spare.push([o.wanted, sl]);
+  spare.sort((a, b) => a[0] - b[0]);
+  for (const [, sl] of spare) { if (short-- <= 0) break; evict(sl, now); }
+}
 
-let wantedNow = new Set<string>();
+let wantedNow = new Set<number>();
+let later: ReturnType<typeof setTimeout> | null = null;
 function pump() {
   const now = performance.now();
   // What an export or a Play is waiting for first, then the playing window.
-  for (const [id, p] of [...waiters.flatMap((w) => w.need), ...order]) {
-    if (inflight >= READS) break;
-    const s = sources.get(id);
-    if (!s || s.broken || s.pages.has(p) || loading.has(`${id}:${p}`)) continue;
-    const sl = slot(now);
-    if (sl === null) { setTimeout(pump, COOL_MS / 2); break; }
-    void read(id, s, p, sl);
+  const lists = [...waiters.map((w) => w.need), order];
+  for (const list of lists) {
+    for (let i = 0; i + 1 < list.length && inflight < READS; i += 2) {
+      const id = list[i], p = list[i + 1];
+      const s = sources.get(id);
+      if (!s || s.broken || s.pages.has(p) || loading.has(pk(id, p))) continue;
+      let sl = slot(now);
+      if (sl === null) { reserve(now); sl = slot(now); }
+      if (sl === null) {
+        // Every slot is busy or cooling: try again once the first one has cooled.
+        if (!later) later = setTimeout(() => { later = null; pump(); }, cooling.length ? Math.max(5, COOL_MS - (now - cooling[0].at)) : COOL_MS);
+        return;
+      }
+      void read(id, s, p, sl);
+    }
+    if (inflight >= READS) return;
   }
 }
 
 async function read(id: number, s: Src, p: number, sl: number) {
-  const k = `${id}:${p}`;
+  const k = pk(id, p);
   loading.add(k);
   inflight++;
   const t0 = performance.now();
@@ -133,12 +159,13 @@ async function read(id: number, s: Src, p: number, sl: number) {
   }
 }
 
-const waitedFor = (id: number, p: number) => waiters.some((w) => w.need.some(([i, q]) => i === id && q === p));
+const waitedFor = (k: number) => waiters.some((w) => w.keys.has(k));
 
 /** Waiters whose pages are all in. */
 function answer() {
   waiters = waiters.filter((w) => {
-    const done = w.need.every(([id, p]) => { const s = sources.get(id); return !s || s.broken || s.pages.has(p); });
+    let done = true;
+    for (let i = 0; i + 1 < w.need.length && done; i += 2) { const s = sources.get(w.need[i]); done = !s || s.broken || s.pages.has(w.need[i + 1]); }
     if (done) post({ t: "ready", ready: w.ready });
     return !done;
   });
@@ -178,27 +205,28 @@ self.onmessage = async (e: MessageEvent<StreamerIn>) => {
     }
     case "want": {
       const now = performance.now();
-      const list: [number, number][] = [];
-      const seen = new Set<string>();
+      const list: number[] = [];
+      const seen = new Set<number>();
       for (let i = 0; i + 2 < m.runs.length; i += 3) {
         const [id, p0, p1] = [m.runs[i], m.runs[i + 1], m.runs[i + 2]];
         const s = sources.get(id);
         if (!s) continue;
         for (let p = p0; p <= p1; p++) {
-          const k = `${id}:${p}`;
+          const k = pk(id, p);
           if (seen.has(k)) continue;
           seen.add(k);
-          list.push([id, p]);
+          list.push(id, p);
           const sl = s.pages.get(p);
           if (sl !== undefined) owner.get(sl)!.wanted = now;
         }
       }
-      // Waited for (Play, an export): first in line, but the playing window stays as it was.
-      if (m.ready !== undefined) { waiters.push({ ready: m.ready, need: list }); answer(); pump(); return; }
+      // Waited for (Play, a locate, an export): first in line, but the playing window stays as it was.
+      if (m.ready !== undefined) { waiters.push({ ready: m.ready, need: list, keys: seen }); answer(); pump(); return; }
       order = list;
       wantedNow = seen;
-      // Pages nobody wants any more give their slots back after a while.
-      for (const [sl, o] of owner) if (!seen.has(`${o.id}:${o.p}`) && now - o.wanted > KEEP_MS && !waitedFor(o.id, o.p)) evict(sl, now);
+      // Pages nobody wants any more give their slots back after a while, or at once when slots run short.
+      for (const [sl, o] of owner) if (!seen.has(pk(o.id, o.p)) && now - o.wanted > KEEP_MS && !waitedFor(pk(o.id, o.p))) evict(sl, now);
+      reserve(now);
       while (cooling.length && now - cooling[0].at >= COOL_MS) free.push(cooling.shift()!.slot);
       pump();
       return;
