@@ -67,7 +67,8 @@ Shift+M) adds a section; 1 to 9 or Shift+1 to 9 go to sections; Option+X
 splits; Cmd+K also duplicates; X crossfades; Shift+Delete deletes time;
 Option+N / Option+B go to the next and previous hit; F3 switches Arrangement
 and Session; Cmd+Option+E shows the Detail View; H / G zoom in and out;
-Option+S zooms to the selection; Shift+F fits the song; J turns Snap on or off;
+Option+S zooms to the selection; Shift+F fits the song; Cmd+Option+↓ fits the
+tracks (so Move Selected Tracks has no key); J turns Snap on or off;
 S and M solo and mute.
 
 With **Studio One** keys: Keypad − / + go back or forward a bar; P or Keypad /
@@ -142,7 +143,8 @@ Duplicate in every set where the DAW's own key can't be used.
 | Delete (clips, automation points, or selected plug-ins) | Delete or Cmd+B |
 | Select All Clips | Cmd+A |
 | Deselect | Esc |
-| Restore Last Selection | Cmd+Option+Z |
+| Restore Last Selection (again: further back) | Cmd+Option+Z |
+| Restore Next Selection (forward again) | Cmd+Option+Shift+Z |
 | Move Selection to Track Above / Below (Mac) | Control+P / Control+; |
 | Extend Selection to Track Above / Below (Mac) | Control+Shift+P / Control+Shift+; |
 | Select Previous / Next Clip (Mac) | Control+Cmd+L / Control+Cmd+' |
@@ -161,6 +163,8 @@ Duplicate in every set where the DAW's own key can't be used.
 | New Return Track | Cmd+Option+R |
 | Delete Selected Tracks | Cmd+Delete |
 | Find Track… (scroll to it by name) | Cmd+Option+F |
+| Move Selected Tracks Up / Down | Cmd+Option+↑ / Cmd+Option+↓ (Cubase keys: none, Cmd+Option+↓ fits the tracks) |
+| Solo Safe (soloing others never mutes it) | Cmd-click **S** |
 | Select Track Above or Below | ↑ ↓ |
 | Solo Selected Tracks | Shift+S or S |
 | Mute Selected Tracks | Shift+M, M or 0 |
@@ -194,7 +198,7 @@ Duplicate in every set where the DAW's own key can't be used.
 | Snap On or Off | Option+4 |
 | Export… | Cmd+Option+B |
 | Add Comment (click a spot, or drag for a range) | C |
-| Version History | Option+H |
+| History (undo steps and versions) | Option+H |
 | Show or Hide Info Bar Help | ? |
 | Keyboard Shortcuts | Cmd+/ |
 
@@ -208,7 +212,7 @@ deselects.
 |---|---|
 | Grab the timeline | Hold Space and drag, middle-drag, or Option+Cmd+drag |
 | Select time (a range) | Drag in a clip below its name bar, or on empty space |
-| Extend the time selection | Shift+click, or drag its edge |
+| Extend the time selection | Shift+click, or drag its edge or its flag on the bar numbers |
 | Move a clip | Drag its name bar |
 | Add or remove a clip | Shift+click or Cmd+click |
 | Copy while dragging | Option+drag |
@@ -221,9 +225,12 @@ deselects.
 | Reorder tracks | Drag a track header |
 | Resize the selected tracks | Option+Shift+drag a track's bottom edge |
 | Mute or solo every track | Option+click M or S |
+| Solo Safe (other solos never mute it) | Cmd+click S |
 | Select several tracks | Cmd+click track headers, or Shift+click for every track in between |
 | Add or rename a section | Double-click the section strip |
 | Move or delete a section | Drag it, or Option+click it |
+| Move a section with its music | Drag it in the browser's Sections list |
+| Draw automation freehand | Option+drag on a lane |
 | Show a clip in Clip View | Double-click the clip |
 | Rename the project | Double-click its name in the toolbar |
 | Change a knob, fader or box | Drag up or down (Shift or Cmd: fine), or scroll over it |

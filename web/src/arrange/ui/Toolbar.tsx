@@ -78,7 +78,7 @@ export function Toolbar() {
   const all = [
     { id: "import", label: "Import…", run: () => file.current?.click(), gesture: true },
     { id: "export", label: "Export…", keys: keyOf(app.commands, "export"), run: act.exportDialog },
-    ...(collab ? [{ id: "history", label: "Version History", keys: keyLabel("Alt+H"), checked: collab.panel === "history", run: () => collab.togglePanel("history") }] : []),
+    ...(collab ? [{ id: "history", label: "History", keys: keyLabel("Alt+H"), checked: collab.panel === "history", run: () => collab.togglePanel("history") }] : []),
     ...(collab && !collab.preview ? [{ id: "comments", label: unread ? `Comments (${unread} New)` : "Comments", keys: keyLabel(commentKey(app.keySet())), checked: collab.panel === "comments", run: () => collab.togglePanel("comments") }] : []),
   ];
   // A phone keeps Comments on the bar the longest (a reviewer's main button), and Share goes into More.
@@ -165,8 +165,8 @@ export function Toolbar() {
             className={cx(segBtn, "relative hover:bg-white/6 data-selected:bg-sel data-selected:shadow-seg")}><Icon name="comment" />
             {unread > 0 && <span id="comments-new" className="absolute top-0 right-0.5 min-w-3.5 h-3.5 px-[3px] rounded-full bg-accent text-white text-micro font-medium leading-[14px] text-center tabular-nums">{unread}</span>}
           </ToggleButton></Tip>}
-        {collab && !folded.has("history") && <Tip text={`Version History (${keyLabel("Alt+H")}): every saved change, and going back to one.`}>
-          <ToggleButton id="history-toggle" aria-label="Version History" isSelected={collab.panel === "history"} onChange={() => collab.togglePanel("history")}
+        {collab && !folded.has("history") && <Tip text={`History (${keyLabel("Alt+H")}): your undo steps, and every saved version.`}>
+          <ToggleButton id="history-toggle" aria-label="History" isSelected={collab.panel === "history"} onChange={() => collab.togglePanel("history")}
             className={cx(segBtn, "hover:bg-white/6 data-selected:bg-sel data-selected:shadow-seg")}><Icon name="history" /></ToggleButton></Tip>}
         {collab && !collab.preview && <Tip text="Share: invite people, set who can edit, or send the mix for review.">
           <Button id="share" aria-label="Share" className={cx(segBtn, "hover:bg-white/6 max-[699px]:hidden")} onPress={() => collab.openShare()}><Icon name="share" /></Button></Tip>}

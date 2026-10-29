@@ -221,6 +221,8 @@ export type Track = {
   vcaOf?: string | null;
   /** The mix group (Pro Tools) this track is in: volume, mute, solo and selection move together. */
   mix?: string | null;
+  /** Solo Safe (Pro Tools' Cmd-click on S): soloing other tracks never mutes it. Shared. */
+  safe?: boolean;
 };
 /** Whether a track can hold clips: a group or a VCA can't. */
 export const holdsClips = (t: Track | undefined) => !!t && t.kind === "audio" && !t.group && !t.vca;
@@ -268,6 +270,8 @@ export type Clip = {
   tf?: [number, number, string];
   /** Muted (Pro Tools' Clip Mute, Live's 0): kept on the timeline, greyed, not heard or exported. */
   mute?: boolean;
+  /** Locked (Pro Tools' Time Lock, Ardour's Lock): it can't be moved or trimmed until unlocked. Shared. */
+  lock?: boolean;
   /** Its own color (a track color index), else the track's. */
   color?: number;
   /** A repeat made by dragging the loop corner (Logic's loop pointer): the id of the clip it repeats. */
@@ -636,6 +640,7 @@ export class Model {
           vca: kind === "audio" && d.get("vca") === true,
           vcaOf: kind === "audio" ? peer.or(peer.str, d.get("vcaOf"), null) : null,
           mix: kind === "audio" ? peer.or(peer.str, d.get("mix"), null) : null,
+          ...(d.get("safe") === true ? { safe: true } : {}),
         };
       });
   }
@@ -709,6 +714,7 @@ export class Model {
         ...(c.get("spot") === true ? { spot: true } : {}),
         ...(peer.or(peer.timeAnchor, c.get("tf"), null) ? { tf: peer.or(peer.timeAnchor, c.get("tf"), null)! } : {}),
         ...(c.get("mute") === true ? { mute: true } : {}),
+        ...(c.get("lock") === true ? { lock: true } : {}),
         ...(clipColor(c.get("color")) !== null ? { color: clipColor(c.get("color"))! } : {}),
         ...(typeof c.get("lg") === "string" ? { lg: c.get("lg") as string } : {}),
         ...(c.get("xs") === "eqp" || c.get("xs") === "lin" ? { xs: c.get("xs") as "eqp" | "lin" } : {}),
@@ -1012,12 +1018,22 @@ export class Model {
     return n;
   }
   private trackNode(id: string) { return this.node(id); }
+  // The highest creation stamp, read again only when the doc has no unsaved
+  // writes and has changed; this model's own unsaved clips follow lastCt, so
+  // a mass edit doesn't walk every clip ever made for each clip it adds
+  // (2026-10-29 undo audit).
+  private ctMax = { at: "", max: 0 };
+  private lastCt = 0;
   private maxCt(): number {
-    let m = 0;
-    for (const id of this.clipMap.keys()) m = Math.max(m, peer.or(peer.num, this.clip(id)?.get("ct"), 0));
-    return m;
+    const at = this.doc.getPendingTxnLength() === 0 || !this.ctMax.at ? JSON.stringify(this.doc.frontiers()) : this.ctMax.at;
+    if (at !== this.ctMax.at) {
+      let m = 0;
+      for (const id of this.clipMap.keys()) m = Math.max(m, peer.or(peer.num, this.clip(id)?.get("ct"), 0));
+      this.ctMax = { at, max: m };
+    }
+    return this.ctMax.max;
   }
-  private nextCt(): number { return Math.max(Date.now(), this.maxCt() + 1); } // CD-28
+  private nextCt(): number { return (this.lastCt = Math.max(Date.now(), this.maxCt() + 1, this.lastCt + 1)); } // CD-28
 
   /** A new audio track, at the end or right after track `after` (Pro Tools: under the selected track). */
   addTrack(name: string, color?: number, after?: string | null): string {
@@ -1075,6 +1091,11 @@ export class Model {
     const node = this.trackNode(id);
     if (!node) return;
     for (const [k, v] of Object.entries(fields)) node.data.set(k, v as never);
+    this.doc.commit();
+  }
+  /** Solo Safe on or off for several tracks, one undo step. */
+  setSoloSafe(ids: string[], on: boolean) {
+    for (const id of ids) { const d = this.trackNode(id)?.data; if (d) { if (on) d.set("safe", true); else d.delete("safe"); } }
     this.doc.commit();
   }
   setMasterVolume(db: number) {
@@ -1834,56 +1855,74 @@ export class Model {
    * my clips underneath, as Live does (PUX-71). One commit.
    */
   placeClips(moves: { id: string; span: Span }[], copy = false): string[] {
+    // Every unsaved write makes clips() read the doc again, so a mass edit
+    // reads it once and keeps its own list (`work`) up to date as it writes:
+    // 100 clips moved among 2,000 took 13 s (2026-10-29 undo audit).
+    const work = this.workingClips();
+    const moving = new Set(moves.map((x) => x.id));
     const placed: string[] = [];
     for (const mv of moves) {
-      const src = this.clips().find((c) => c.id === mv.id);
+      const src = work.get(mv.id);
       if (!src) continue;
       let id = mv.id;
       if (copy) {
         id = this.addClip({ track: mv.span.t, tick: mv.span.s, blob: src.blob, frames: mv.span.n, name: src.name,
           offset: mv.span.o, lane: src.lane, ch: src.ch }, false);
         this.copySound(id, src);
+        work.set(id, { ...src, id, span: { ...mv.span }, lg: undefined });
       } else {
         const m = this.clip(id)!;
         m.set("span", this.stored(id, mv.span));
         m.set("ct", this.nextCt()); // the dropped clip plays on top
         // A repeat moved on its own leaves its loop; moved with the clip it repeats, it stays in it.
-        if (src.lg && !moves.some((x) => x.id === src.lg)) m.delete("lg");
+        const leaves = !!src.lg && !moving.has(src.lg);
+        if (leaves) m.delete("lg");
+        work.set(id, { ...src, span: { ...mv.span }, ...(leaves ? { lg: undefined } : {}) });
       }
       placed.push(id);
     }
-    for (const id of placed) this.clearUnder(id, placed);
+    const keep = new Set(placed);
+    for (const id of placed) this.clearUnder(id, keep, work);
     this.doc.commit();
     return placed;
   }
 
+  /** The clips by id, for an edit that writes many of them (see placeClips). */
+  private workingClips(): Map<string, Clip> { return new Map(this.clips().map((c) => [c.id, c])); }
+
   /** Trims, splits or removes clips in the same lane under clip `id`. */
-  private clearUnder(id: string, keep: string[]) {
-    const top = this.clips().find((c) => c.id === id);
-    if (top) this.clearSpan(top.span.t, top.lane, top.span.s, top.span.s + this.lengthTicks(top), keep);
+  private clearUnder(id: string, keep: Set<string>, work = this.workingClips()) {
+    const top = work.get(id);
+    if (top) this.clearSpan(top.span.t, top.lane, top.span.s, top.span.s + this.lengthTicks(top), keep, work);
   }
 
-  /** Trims, splits or removes the clips in one lane of a track between ticks s0 and s1. */
-  private clearSpan(track: string, lane: string | null, s0: number, s1: number, keep: string[] = []) {
-    for (const c of this.clips()) {
-      if (keep.includes(c.id) || c.span.t !== track || c.lane !== lane) continue;
+  /**
+   * Trims, splits or removes the clips in one lane of a track between ticks
+   * s0 and s1, and writes the same into `work` when the caller keeps one.
+   */
+  private clearSpan(track: string, lane: string | null, s0: number, s1: number, keep: Set<string> = new Set(), work = this.workingClips()) {
+    for (const c of [...work.values()]) {
+      if (keep.has(c.id) || c.span.t !== track || c.lane !== lane) continue;
       const c0 = c.span.s, c1 = c.span.s + this.lengthTicks(c);
       if (c1 <= s0 || c0 >= s1) continue;
       const m = this.clip(c.id)!;
+      const span = (to: Span) => { m.set("span", this.stored(c.id, to)); work.set(c.id, { ...c, span: to }); };
       if (c0 >= s0 && c1 <= s1) {
         m.set("deleted", { by: this.user, at: Date.now() });
+        work.delete(c.id);
       } else if (c0 < s0 && c1 > s1) { // the new clip lands in the middle: split
         const headFrames = this.ticksToSrc(c, s0 - c0);
         const tailOffset = this.ticksToSrc(c, s1 - c0);
-        m.set("span", this.stored(c.id, { ...c.span, n: headFrames }));
+        span({ ...c.span, n: headFrames });
         const tail = this.addClip({ track: c.span.t, tick: s1, blob: c.blob, frames: c.span.n - tailOffset,
           name: c.name, offset: c.span.o + tailOffset, lane: c.lane, ch: c.ch }, false);
         this.copySound(tail, { ...c, fades: null });
+        work.set(tail, { ...c, id: tail, span: { t: c.span.t, s: s1, o: c.span.o + tailOffset, n: c.span.n - tailOffset }, fades: null, lg: undefined });
       } else if (c0 < s0) { // overlaps the start: trim the end
-        m.set("span", this.stored(c.id, { ...c.span, n: this.ticksToSrc(c, s0 - c0) }));
+        span({ ...c.span, n: this.ticksToSrc(c, s0 - c0) });
       } else { // overlaps the end: trim the start
         const cut = this.ticksToSrc(c, s1 - c0);
-        m.set("span", this.stored(c.id, { ...c.span, s: s1, o: c.span.o + cut, n: c.span.n - cut }));
+        span({ ...c.span, s: s1, o: c.span.o + cut, n: c.span.n - cut });
       }
     }
   }
@@ -1900,11 +1939,12 @@ export class Model {
   }
 
   /** Clip Mute and clip color on several clips, one undo step. A color of null: the track's again. */
-  setClipLook(ids: string[], look: { mute?: boolean; color?: number | null }) {
+  setClipLook(ids: string[], look: { mute?: boolean; color?: number | null; lock?: boolean }) {
     for (const id of ids) {
       const m = this.clip(id);
       if (!m) continue;
       if (look.mute !== undefined) { if (look.mute) m.set("mute", true); else m.delete("mute"); }
+      if (look.lock !== undefined) { if (look.lock) m.set("lock", true); else m.delete("lock"); }
       if (look.color !== undefined) { if (look.color === null) m.delete("color"); else m.set("color", look.color); }
     }
     this.doc.commit();
@@ -1948,7 +1988,8 @@ export class Model {
       this.clip(r)!.set("lg", id);
       out.push(r);
     }
-    for (const r of out) this.clearUnder(r, [id, ...out]);
+    const keep = new Set([id, ...out]);
+    for (const r of out) this.clearUnder(r, keep);
     this.doc.commit();
     return out;
   }
@@ -1971,8 +2012,9 @@ export class Model {
    * channel they play (null: all). One undo step.
    */
   setClipAudio(ids: string[], blob: string, shift: number, pv: ClipProc | null, ch: number | null) {
+    const work = this.workingClips();
     for (const id of ids) {
-      const m = this.clip(id), c = this.clips().find((x) => x.id === id);
+      const m = this.clip(id), c = work.get(id);
       if (!m || !c) continue;
       m.set("blob", blob);
       // a step is the one channel the clip played; the original needs it picked again
@@ -1990,9 +2032,9 @@ export class Model {
 
   /** Cmd+E: splits the clips at `tick` (PUX-66). Returns the new right-hand clips. */
   split(ids: string[], tick: number): string[] {
-    const out: string[] = [];
+    const out: string[] = [], pick = new Set(ids);
     for (const c of this.clips()) {
-      if (!ids.includes(c.id)) continue;
+      if (!pick.has(c.id)) continue;
       const at = Math.round(tick);
       if (at <= c.span.s || at >= c.span.s + this.lengthTicks(c)) continue;
       const head = this.ticksToSrc(c, at - c.span.s);
@@ -2019,12 +2061,15 @@ export class Model {
 
   /** Cmd+V: new clips from copied ones at the given spans; clears what lies under them (PUX-71). */
   pasteClips(items: { clip: Clip; span: Span; lane: string | null }[]): string[] {
+    const work = this.workingClips();
     const placed = items.map(({ clip: c, span, lane }) => {
       const id = this.addClip({ track: span.t, tick: span.s, blob: c.blob, frames: span.n, name: c.name, offset: span.o, lane, ch: c.ch }, false);
       this.copySound(id, c);
+      work.set(id, { ...c, id, span: { ...span }, lane, lg: undefined });
       return id;
     });
-    for (const id of placed) this.clearUnder(id, placed);
+    const keep = new Set(placed);
+    for (const id of placed) this.clearUnder(id, keep, work);
     this.doc.commit();
     return placed;
   }
@@ -2123,7 +2168,8 @@ export class Model {
 
   /** Removes the audio on `tracks` between ticks s and e, splitting clips at the edges (Delete on a range). */
   clearRange(tracks: string[], s: number, e: number, commit = true) {
-    for (const t of tracks) this.clearSpan(t, null, s, e);
+    const work = this.workingClips();
+    for (const t of tracks) this.clearSpan(t, null, s, e, new Set(), work);
     if (commit) this.doc.commit();
   }
 
@@ -2136,8 +2182,9 @@ export class Model {
     const len = Math.round(e - s);
     if (len <= 0) return;
     const lanes = new Map<string, [string, string | null]>();
-    for (const c of this.clips()) lanes.set(`${c.span.t}/${c.lane}`, [c.span.t, c.lane]);
-    for (const [t, lane] of lanes.values()) this.clearSpan(t, lane, s, e);
+    const work = this.workingClips();
+    for (const c of work.values()) lanes.set(`${c.span.t}/${c.lane}`, [c.span.t, c.lane]);
+    for (const [t, lane] of lanes.values()) this.clearSpan(t, lane, s, e, new Set(), work);
     for (const c of this.clips()) if (c.span.s >= e) this.shiftBy(c.id, -len);
     this.settleAuto();
     const pts = this.doc.getMap("autoPts"), shifts = this.shifts();
@@ -2215,6 +2262,52 @@ export class Model {
       this.copySound(right, { ...c, fades: null });
     }
     this.doc.commit();
+  }
+
+  /** Copies the automation points in [s, e) to start at `to`, every lane. Doesn't commit. */
+  private copyAutoRange(s: number, e: number, to: number) {
+    this.settleAuto();
+    const pts = this.doc.getMap("autoPts"), shifts = this.shifts(), hidden = this.autoHidden();
+    for (const id of [...pts.keys()]) {
+      if (hidden.has(id)) continue;
+      const p = peer.valid(peer.autoPt, pts.get(id), `automation point ${id}`);
+      const tick = p ? p[1] + (shifts.get(id) ?? 0) : -1;
+      if (!p || tick < s || tick >= e) continue;
+      const nid = newId();
+      pts.set(nid, [p[0], Math.round(tick - s + to) - this.shiftOf(nid), p[2], p[3] ?? 0]);
+    }
+  }
+  /**
+   * Ardour's Copy/Paste Section (Leo 2026-10-29): the song between s and e,
+   * every track's clips and automation, put in at `to`; what was from `to` on
+   * moves later. The section's marker comes along under the same name. Returns
+   * the new marker's id. Commits as it goes: wrap it in one undo group.
+   */
+  copySongRange(s: number, e: number, to: number, marker?: Marker): string | null {
+    const len = Math.round(e - s);
+    if (len <= 0) return null;
+    this.insertTime(to, len);
+    // The source moved later when it was at or after `to`.
+    const a = s >= to ? s + len : s, b = a + len;
+    const pieces = this.rangePieces(this.tracks().map((t) => t.id), a, b);
+    if (pieces.length) this.pasteClips(pieces.map((c) => ({ clip: c, span: { ...c.span, s: c.span.s - a + to }, lane: null })));
+    this.copyAutoRange(a, b, to);
+    let id: string | null = null;
+    if (marker) {
+      id = this.addMarker(to, marker.name);
+      const v = this.markerMap.get(id);
+      if (v instanceof LoroMap) {
+        if (marker.color !== undefined) v.set("color", marker.color);
+        if (marker.time) v.set("lock", true);
+      }
+    }
+    this.doc.commit();
+    return id;
+  }
+  /** Deletes a section's marker and its time from the whole song (Ardour's Delete Section). One undo step. */
+  deleteSongRange(markerId: string | null, s: number, e: number) {
+    if (markerId) { this.markerMap.delete(markerId); this.doc.commit(); }
+    this.deleteTime(s, e);
   }
 
   private moveMarker(m: Marker, tick: number) {
@@ -2668,9 +2761,10 @@ export class Model {
   setVideoAt(seconds: number) { this.meta.set("videoAt", Math.max(0, seconds)); this.doc.commit(); }
   setVideoCuts(id: string, at: number[]) {
     if (this.video()?.id !== id) return;
+    this.doc.commit(); // an edit still pending stays undoable
     // To the microsecond: a frame's start, not 0.1 ms either side of it, which could read as the frame before.
     this.meta.set("videoCuts", { id, at: at.slice(0, MAX_CUTS).map((x) => Math.round(x * 1e6) / 1e6) });
-    // Found by the app, not an edit: Undo would otherwise take the cut marks away instead of the step before (sync/client.ts).
+    // Found by the app, not an edit: Undo would otherwise take the cut marks away instead of the step before (QUIET.found in ./undo.ts).
     this.doc.commit({ origin: "found" });
   }
 

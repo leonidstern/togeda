@@ -42,6 +42,24 @@ person can check and audition on their own:
 Plug-ins run on the computer of the person listening, through their own
 Togeda Bridge; see [Togeda Bridge](03-togeda-bridge.md#use-plug-ins).
 
+### Undo with others
+
+**Cmd+Z** undoes only your own edits, never someone else's. If someone changed
+the same thing after you (moved the clip you moved, turned the same fader),
+their change stays, and the message says so: "Undo Move Clip. Kept a newer
+change by Ben." Each browser tab keeps its own undo history, the
+last 200 steps; a reload or another project starts a new one. To go back
+further, or to undo everyone's edits, restore a version (see
+[Version history](#version-history)).
+
+The **Undo** tab of the History panel (**Option+H**) lists your steps in
+this tab by name and time, newest on top. The blue **Now** line marks where the song is; the grayed steps above it are the
+ones Redo can put back. Click a step to go back, or forward, to just after
+it; **Opened in this tab** undoes them all. Collaborators' newer changes are
+kept, as with Cmd+Z.
+
+![Undo History](images/undo-history.png)
+
 ## Comments
 
 **New Comment…** at the foot of the Comments panel opens a small box there.
@@ -75,9 +93,9 @@ without being able to edit.
 ### On a phone
 
 On a phone (a window under 700 pixels wide) the project opens with a lighter
-bar: Play, the position, **Comments**, **Version History** and **More**
+bar: Play, the position, **Comments**, **History** and **More**
 (Share, Export and Import). The timeline shows the track names, and Comments and
-Version History open over it at full width; **✕** closes them. People who
+History open over it at full width; **✕** closes them. People who
 can listen or comment see positions as minutes and seconds instead of bars;
 click the position to switch. Reviewers outside the project get a review
 link, which has its own phone layout (see [What a reviewer
@@ -223,7 +241,8 @@ other's comments; reviewers of one version don't see comments on another.
 
 ## Version history
 
-**Option+H** opens Version History. A version is saved two minutes after
+**Option+H** opens the History panel; its **Versions** tab lists the saved
+versions (people who can only listen or comment see just this list). A version is saved two minutes after
 people stop editing, with who edited and when. **Save Version…** saves a
 named version now. **Preview** opens an older version read-only, at the
 spot that was playing, so you can compare two versions at the same moment;

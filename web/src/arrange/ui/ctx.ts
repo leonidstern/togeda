@@ -7,6 +7,7 @@ import type { StripSettings } from "../strip";
 import type { QuantizeSettings } from "../quantize";
 import { createContext, useContext } from "react";
 import type { SyncClient } from "../../sync/client";
+import type { Undo } from "../undo";
 import type { Signal } from "../../ui/store";
 import type { BridgeClient } from "../bridge/client";
 import type { createPluginPanel } from "../bridge/panel";
@@ -121,6 +122,10 @@ export type Ctx = {
   here: Signal;
   model: Model;
   sync: SyncClient<Presence>;
+  /** Undo and Redo, and named steps (../undo.ts). */
+  undo: Undo;
+  /** A click in the Undo History list: back or forward to just after a step, or to the start (null). */
+  undoTo(id: number | null): void;
   media: Media;
   bridge: BridgeClient;
   /** MIDI controllers: MIDI Map mode and the mappings (../midi/control.ts). */
@@ -269,6 +274,12 @@ export type Ctx = {
     renameProject(name: string): Promise<void>;
     /** Mute or solo a track (and the other selected ones); all: every track, as Option-click in Pro Tools. */
     fold(track: string): void; mute(track: string, all?: boolean): void; solo(track: string, all?: boolean): void; arm(track: string): void;
+    /** A song section (Ardour's section edits): go there, duplicate it, or delete it with its time. */
+    section(key: string, op: "go" | "duplicate" | "delete-time"): void;
+    /** Moves a section's time before or after another section, every track with it. */
+    moveSection(key: string, target: string, after: boolean): void;
+    /** Solo Safe on or off (Pro Tools' Cmd-click on S), on the track and the other selected ones. */
+    soloSafe(track: string): void;
     /** Hides or shows tracks for me (Pro Tools' Tracks list). */
     hideTracks(ids: string[], hide: boolean): void;
     /** Selects a track and scrolls it into view (Find Track, the Tracks list). */

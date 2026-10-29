@@ -18,7 +18,7 @@ import { ticksPerBar as barTicks, type TempoMap } from "./tempomap";
 // The ruler, as in Live (Leo 2026-10-27): sections, bar numbers (drag to
 // zoom), and the play strip with the loop brace (click to play from there).
 export const RULER_H = SIZE.ruler;
-const MARKERS_H = 18;
+export const MARKERS_H = 18;
 export const BARS_END = MARKERS_H + 20;
 /** A marker name no one typed: empty, or another DAW's default ("Untitled", "Marker 3", "Locator"). */
 export const madeUpName = (name: string) => /^\s*(untitled|new)?\s*(marker|locator|cue|memory location|section)?\s*\d*\s*$/i.test(name);
@@ -45,7 +45,7 @@ export type Row = { key: string; kind: "track" | "lane" | "master" | "auto" | "p
  * dimmed. `rec`: a pass is being recorded on it (drawn red).
  */
 export type AutoDraw = { row: number; read: boolean; color: string; pts: { id: string; tick: number; f: number }[]; base: number;
-  sel: Set<string>; range: { s: number; e: number } | null; rec: boolean; hover: string | null };
+  sel: Set<string>; range: { s: number; e: number } | null; rec: boolean; hover: string | null; hoverLine?: boolean };
 /** The drawing area inside an automation row: points sit between these. */
 export const autoBox = (r: { y: number; h: number }) => ({ top: r.y + 6, bottom: r.y + r.h - 6 });
 /**
@@ -111,6 +111,8 @@ export type Scene = {
   selectedRows?: string[];
   /** While moving or trimming (C3): a line at the edge that snaps and a tag with where it is. */
   guide: { tick: number; row: number; text: string } | null;
+  /** Ardour's snapped cursor: a faint line where a click under the pointer lands on the grid. */
+  snapLine?: number | null;
   /** A take being recorded: drawn from where it started to the playhead (F4). */
   recording: { row: number; s: number } | null;
   auto: AutoDraw[];
@@ -166,7 +168,9 @@ type Shape = Path | Vertices | null;
  * 32-bit floats hold: the waveform fell apart or vanished (Leo 2026-10-28,
  * "zoomed too far and all waves gone"). Shapes are built near 0 and drawn at o.
  */
-type WavePaths = { outer: Shape; inner: Shape; sx: number; line: boolean; o: number };
+type WavePaths = { outer: Shape; inner: Shape; hot: Vertices | null; mids: number[]; sx: number; line: boolean; o: number };
+/** Where a sample counts as clipped (Ardour's default clip level, −0.1 dBFS): its peaks are drawn red. */
+const CLIP_LEVEL = 0.9886;
 
 /** Lanczos taps either side: enough for the curve to read true, cheap per point. */
 const TAPS = 8;
@@ -244,7 +248,7 @@ export class ArrangeCanvas {
   private paint: Paint;
   private font: Font;
   private smallFont: Font;
-  private waves = new Map<string, { sig: string; range: string; a0: number; a1: number; px: number; outer: Shape; inner: Shape; line: boolean; o: number }>();
+  private waves = new Map<string, { sig: string; range: string; a0: number; a1: number; px: number; outer: Shape; inner: Shape; hot: Vertices | null; mids: number[]; line: boolean; o: number }>();
   // While the zoom changes, waveforms are stretched from their last build and
   // rebuilt once it settles (S5: rebuilding every path each frame of a zoom).
   private zoomPx = 0;
@@ -499,6 +503,10 @@ export class ArrangeCanvas {
       c.drawRect(ck.XYWHRect(0, scene.trackDrop - 1, w, 1), p);
     }
     const g = scene.guide, gr = g && scene.rows[g.row];
+    if (!g && scene.snapLine != null) {
+      const x = Math.round(this.x(view, scene.snapLine));
+      if (x >= 0 && x <= w) { p.setColor(hex(ck, C.text, 0.28)); c.drawRect(ck.XYWHRect(x, visibleTop, 1, visibleBottom - visibleTop), p); }
+    }
     if (g && gr) {
       const x = Math.round(this.x(view, g.tick)) + 0.5;
       p.setColor(hex(ck, C.accent));
@@ -567,14 +575,20 @@ export class ArrangeCanvas {
     }
     cached?.outer?.delete();
     cached?.inner?.delete();
+    cached?.hot?.delete();
     const ck = this.ck;
     let outerShape: Shape = null, innerShape: Shape = null;
+    // Clipped peaks (Ardour): 2 px red marks at the tips, judged on the file's samples before clip gain or waveform zoom.
+    const hot: number[] = [], mids: number[] = [];
+    const hotRect = (xa: number, xb: number, ya: number, yb: number) => hot.push(xa, ya, xb, ya, xb, yb, xa, ya, xb, yb, xa, yb);
     if (line) {
       const outer = new ck.PathBuilder(), inner = new ck.PathBuilder();
       const pcm = wv.pcm!, n = pcm.length >= 2 && height >= 40 ? 2 : 1, strip = height / n;
       for (let ch = 0; ch < n; ch++) {
         const data = pcm[ch], mid = strip * ch + strip / 2, amp = (strip / 2) * 0.9;
+        mids.push(mid);
         const y = (v: number, f: number) => mid - Math.max(-1, Math.min(1, v * gainAt(f))) * amp;
+        const mark = (px: number, v: number, f: number) => { if (Math.abs(v) >= CLIP_LEVEL) { const py = y(v, f); hotRect(px - 1 - a0, px + 1 - a0, py - 1, py + 1); } };
         const pts: [number, number][] = [];
         if (framesPerPx < 1) {
           // Fewer samples than pixels: join the samples themselves.
@@ -584,6 +598,7 @@ export class ArrangeCanvas {
           for (let f = f0; f <= f1; f++) {
             if (wv.warped) { while (x < a1 && fr(x + 1) <= f) x++; const a = fr(x), b = fr(x + 1); pts.push([x + (b > a ? (f - a) / (b - a) : 0), y(data[f], f)]); }
             else pts.push([(f - wv.frameAtS) / framesPerPx, y(data[f], f)]);
+            mark(pts[pts.length - 1][0], data[f], f);
           }
           // Two pixels or more a sample (the super zoom, as Ableton): the
           // curve the samples make, a point per pixel (Leo picked it without
@@ -606,6 +621,7 @@ export class ArrangeCanvas {
             for (let f = Math.max(0, f0); f < Math.min(data.length, Math.max(f1, f0 + 1)); f++) { const v = data[f]; if (v < lo) lo = v; if (v > hi) hi = v; }
             pts.push([x, y(lo, f0)]);
             if (hi !== lo) pts.push([x, y(hi, f0)]);
+            mark(x, lo, f0); mark(x, hi, f0);
           }
         }
         if (!pts.length) continue;
@@ -626,7 +642,9 @@ export class ArrangeCanvas {
       // never borrows its neighbour's peak when zoomed in.
       const dpr = this.dpr, snap = (v: number) => Math.round(v * dpr) / dpr;
       const mid = snap(height / 2), amp = mid * 0.95;
+      mids.push(mid);
       const pcm = wv.pcm?.length ? wv.pcm : null;
+      const clipped: boolean[] = [];
       const d0 = Math.floor(a0 * dpr), d1 = Math.ceil(a1 * dpr);
       const top: number[] = [], loud: number[] = [];
       for (let d = d0; d < d1; d++) {
@@ -647,6 +665,7 @@ export class ArrangeCanvas {
           }
         }
         const g = gainAt(f0);
+        clipped.push(m >= CLIP_LEVEL);
         top.push(snap(Math.min(1, m * g) * amp));
         // Without the samples yet, a third of the peak stands in for the loudness.
         loud.push(snap(Math.min(1, (k ? Math.sqrt(sq / k) * 1.4 : rms ? 0 : m / 3) * g, m * g) * amp));
@@ -666,15 +685,23 @@ export class ArrangeCanvas {
       };
       outerShape = mesh(top);
       innerShape = mesh(loud);
+      const tip = Math.min(2, mid);
+      for (let i = 0; i < top.length;) {
+        let j = i + 1;
+        while (j < top.length && clipped[j] === clipped[i] && top[j] === top[i]) j++;
+        if (clipped[i] && top[i] > 0) { hotRect(x(i), x(j), mid - top[i], mid - top[i] + tip); hotRect(x(i), x(j), mid + top[i] - tip, mid + top[i]); }
+        i = j;
+      }
     }
-    const entry = { sig, range, a0, a1, px: view.pxPerTick, outer: outerShape, inner: innerShape, line, o: a0 };
+    const hotShape = hot.length ? ck.MakeVertices(ck.VertexMode.Triangles, hot, null, null, null, false) : null;
+    const entry = { sig, range, a0, a1, px: view.pxPerTick, outer: outerShape, inner: innerShape, hot: hotShape, mids, line, o: a0 };
     this.waves.set(clip.key, entry);
     return { ...entry, sx: 1 };
   }
 
   /** Another project opens in this page: its clips' shapes go. */
   forget() {
-    for (const w of this.waves.values()) { w.outer?.delete(); w.inner?.delete(); }
+    for (const w of this.waves.values()) { w.outer?.delete(); w.inner?.delete(); w.hot?.delete(); }
     this.waves.clear();
   }
 
@@ -842,9 +869,11 @@ export class ArrangeCanvas {
     p.setColor(hex(ck, color, 0.12 * alpha));
     c.drawPath(fill, p);
     p.setStyle(ck.PaintStyle.Stroke);
-    p.setStrokeWidth(1.5);
+    p.setStrokeWidth(a.hoverLine ? 2 : 1.5);
     p.setColor(hex(ck, color, alpha));
     c.drawPath(stroke, p);
+    // Under the pointer the line brightens (Ardour), so a press is seen to grab it.
+    if (a.hoverLine) { p.setStrokeWidth(1); p.setColor(hex(ck, C.white, 0.45 * alpha)); c.drawPath(stroke, p); }
     stroke.delete();
     fill.delete();
     // Points: dots, selected ones white with an accent ring; hidden when they would crowd each other.
@@ -951,7 +980,7 @@ export class ArrangeCanvas {
     }
     const wave = this.wavePath(clip, x0, x1 - x0, y1 - y0 - head, view);
     if (wave) {
-      const { outer, inner, sx, line, o } = wave;
+      const { outer, inner, hot, mids, sx, line, o } = wave;
       // Dark on the clip, light on the darkest track colors (indigo velvet).
       const ink = clip.dim ? clip.color : dark(clip.color) && !(sel && sel.s <= clip.s && sel.e >= clip.e) ? C.white : C.ink;
       const fill = (sh: Shape) => { if (!sh) return; if (line) c.drawPath(sh as Path, p); else c.drawVertices(sh as Vertices, ck.BlendMode.Modulate, p); };
@@ -967,6 +996,12 @@ export class ArrangeCanvas {
       // On whole device pixels, so the columns' edges are sharp.
       c.translate(Math.round((x0 + o * sx) * this.dpr) / this.dpr, Math.round((y0 + head) * this.dpr) / this.dpr);
       c.scale(sx, 1);
+      // A center line through the clip (Ardour's zero line), so silence reads as a line rather than nothing.
+      const u0 = (Math.max(x0, 0) - x0) / sx - o, u1 = (Math.min(x1, view.width) - x0) / sx - o;
+      if (u1 > u0) {
+        p.setColor(hex(ck, ink, (clip.dim ? 0.15 : 0.3) * a));
+        for (const m of mids) c.drawRect(ck.LTRBRect(u0, m - 0.5, u1, m + 0.5), p);
+      }
       paint((clip.dim ? 0.2 : 0.45) * a, (clip.dim ? 0.4 : 1) * a);
       for (const h of clip.highlights ?? []) {
         c.save();
@@ -974,6 +1009,7 @@ export class ArrangeCanvas {
         paint(0.6, 1);
         c.restore();
       }
+      if (hot) { p.setColor(hex(ck, C.red, a)); c.drawVertices(hot, ck.BlendMode.Modulate, p); }
       c.restore();
     }
     if (clip.wave?.line && !lane) this.drawGainLine(c, clip.wave.line.pts, x0, x1, y0 + head, y1, view, a);
@@ -1229,6 +1265,18 @@ export class ArrangeCanvas {
       if (num) { p.setColor(hex(ck, m.color ? C.ink : C.text2, m.color ? 0.7 : 1)); c.drawText(num, x + 7 + lw, 13, p, this.smallFont); }
       if (name) { p.setColor(hex(ck, m.color ? C.ink : C.text)); c.drawText(name, x + 7 + lw + nw, 13, p, this.smallFont); }
     });
+    // My range's ends as small blue flags at the top of the bar numbers (Pro Tools' selection markers); they drag.
+    if (scene.range && scene.range.e > scene.range.s) {
+      p.setColor(hex(ck, C.accent));
+      for (const [t, dir] of [[scene.range.s, 1], [scene.range.e, -1]] as const) {
+        const x = Math.round(this.x(view, t)) - (dir < 0 ? 1 : 0);
+        if (x < -8 || x > w + 8) continue;
+        c.drawRect(ck.XYWHRect(x, MARKERS_H, 1, BARS_END - MARKERS_H), p);
+        const tri = this.poly([x + (dir > 0 ? 0 : 1), MARKERS_H, x + dir * 7 + (dir > 0 ? 1 : 0), MARKERS_H, x + (dir > 0 ? 0 : 1), MARKERS_H + 7]);
+        c.drawPath(tri, p);
+        tri.delete();
+      }
+    }
     // Others' playheads on the ruler only (PUX-44).
     for (const o of scene.others) {
       const x = this.x(view, o.tick);

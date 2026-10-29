@@ -19,7 +19,8 @@ Every knob, fader and number box works the same way: drag up or down
 (**Shift** or **Cmd** for fine steps), or turn the scroll wheel over it (a scroll that
 starts elsewhere, or goes sideways, scrolls past it). Double-click it
 or **Option**-click it to reset (0 dB, center, or a send off). Click a number
-box to type a value.
+box to type a value. **Esc** during a drag puts the value back. A drag, a run
+of wheel turns, or a turn in a plug-in's own window is one undo step.
 
 ![Mixer](images/mixer.png)
 
@@ -71,12 +72,24 @@ Press **A**, or click **Automation** above the track headers, to show a lane
 under each track and under Main. The pop-up on the left of a lane picks
 **Volume** or **Pan**; right-click a lane to show both.
 
-- **Click the line** to add a point there, and drag to move it. Hold
-  **Shift** or **Cmd** for fine moves.
+- **Click the line** to add a point there. **Drag the line** between two
+  points to move that stretch up or down; both points keep their time. The
+  line brightens under the pointer when a click would grab it.
+- **Option-drag** (the pointer becomes a crosshair) to draw the line
+  freehand, as with Pro Tools' Pencil. What you draw replaces the line under
+  it, and the line before and after stays as it was. Togeda keeps only the
+  points the shape needs, and one **Cmd+Z** takes the whole stroke back.
+- **Drag a point** to move it. Hold **Shift** or **Cmd** for fine moves. The
+  info bar shows the new value and the change, such as **Volume -3.0 dB
+  (+2.5 dB)**. A volume point stops at **0 dB** on the way through; hold
+  **Shift** to go past it.
 - **Click above or below the line** to add a point at that height.
 - **Double-click** a point, or **Option-click** it, to remove it.
 - **Drag across empty space** to select a time range. **Delete** removes the
-  points in it, and dragging inside the range moves them.
+  points in it. Inside the range, drag sideways to move its points, or up and
+  down to raise or lower the whole stretch: points at the range's edges keep
+  the line outside it where it was. Drag the range's left or right edge to
+  change just that end.
 - **Write Current Volume to Selection** (right-click the lane) puts the value
   you hear now flat across the range, as in Pro Tools.
 

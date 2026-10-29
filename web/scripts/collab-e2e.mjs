@@ -186,6 +186,9 @@ ok("view banner shown", await until(V, () => document.querySelector("#collab-ban
 const tracks = () => A.evaluate(() => __arrange.model.tracks().length);
 const t0 = await tracks();
 await A.click("#history-toggle");
+// Anna has only commented so far: the list holds just its start row.
+ok("History opens on the Undo tab", await until(A, () => !!document.querySelector("#undo-list [data-step=start]")));
+await A.click("#history-versions");
 await A.click("[data-save-version]");
 await A.fill("#ask [name=answer]", "Before changes");
 await A.waitForTimeout(350); // the sheet ignores answers in its first 300 ms (src/ui/ask.tsx)

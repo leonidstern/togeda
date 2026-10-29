@@ -4,6 +4,7 @@
 // browser's (PUX 1.1); the pointer's slot goes out with presence.
 
 import type { SyncClient } from "../sync/client";
+import type { Undo } from "./undo";
 import { DRAG, placeFiles, type JamDrag, type LibraryFile } from "./browser";
 import type { Media } from "./media";
 import { RATE } from "./media";
@@ -13,7 +14,7 @@ import { boundary, type LaunchClip, type Launcher } from "./launcher";
 import type { Ctx, LocalState, MenuEntry, Presence } from "./ui/ctx";
 
 type Deps = {
-  model: Model; data: Session; sync: SyncClient<Presence>; media: Media; st: LocalState;
+  model: Model; data: Session; sync: SyncClient<Presence>; undo: Undo; media: Media; st: LocalState;
   canEdit: () => boolean; toast: (t: string) => void; invalidate: () => void;
   openMenu: (x: number, y: number, items: MenuEntry[], keyboard?: boolean) => void;
   launcher: Launcher;
@@ -28,7 +29,7 @@ export const MIXER_MIN = 84, MIXER_DEFAULT = 300;
 const LEAD = Math.round(0.05 * 48000);
 
 export function sessionActions(d: Deps): Ctx["session"] {
-  const { model, data, sync, media, st, canEdit, toast, invalidate, openMenu, launcher, transport } = d;
+  const { model, data, sync, undo, media, st, canEdit, toast, invalidate, openMenu, launcher, transport } = d;
   let hovered = "";
 
   const select = (ids: string[], slot: LocalState["slot"]) => {
@@ -40,10 +41,7 @@ export function sessionActions(d: Deps): Ctx["session"] {
     invalidate();
   };
   /** Several undoable writes as one step. */
-  const group = <T>(f: () => T): T => {
-    sync.undo.groupStart();
-    try { return f(); } finally { sync.undo.groupEnd(); }
-  };
+  const group = <T>(f: () => T): T => undo.step(null, f);
 
   /** Audio that a browser-panel item or files stand for, ready to place. */
   async function itemsOf(dt: DataTransfer): Promise<Item[] | null> {

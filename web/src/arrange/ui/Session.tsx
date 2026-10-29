@@ -18,7 +18,7 @@ import { MIXER_MIN } from "../sessionActions";
 import { dbToPos, fmtPan, posToDb } from "../values";
 import { dragEnded, dragStarted } from "../drags";
 import { RECORDING } from "../features";
-import { ALT, keyOf } from "../keys";
+import { ALT, isMac, keyOf } from "../keys";
 import { C, inkOn, PEOPLE } from "../../palette";
 import { useFaderDrag, useFaderWheel } from "./Controls";
 import { useWheel } from "./wheel";
@@ -27,6 +27,7 @@ import { ScrubField } from "./ScrubField";
 import { TrackIO } from "./Routing";
 import { useApp, type Presence } from "./ctx";
 import { BypassButton, Loudness, MonoButton } from "./MainChecks";
+const MOD = isMac ? "Cmd" : "Ctrl";
 
 const COL = 124;          // a track's column, its slots and its mixer
 const MAIN = 156;         // the Main column: scene names, the Main mixer
@@ -534,7 +535,7 @@ const parsePan = (s: string) => {
 /** The track number (or letter): lit while the track plays, dark when muted; it switches mute. */
 // The compact controls below are shared with the arrangement's track headers (Headers.tsx, Leo 2026-10-27: "match").
 // Option-click on mute or solo sets every track the same way (Pro Tools, Leo 2026-10-29).
-let altPress = false;
+let altPress = false, cmdPress = false;
 export function Activator({ c, className }: { c: Col; className?: string }) {
   const { act, canEdit } = useApp();
   const on = !c.t.mute;
@@ -551,10 +552,12 @@ export function Activator({ c, className }: { c: Col; className?: string }) {
 export function SoloButton({ c, className }: { c: Col; className?: string }) {
   const { st, act } = useApp();
   return (
-    <ToggleButton data-solo={c.id} data-midi={`solo:${c.id}`} isSelected={st.solo.has(c.id)} aria-label={`Solo ${c.name}`}
-      onPressStart={(e) => { altPress = e.altKey; }} onChange={() => act.solo(c.id, altPress)}
-      data-info={`${st.solo.has(c.id) ? `${c.name} is soloed, for you only. Click to unsolo it.` : `Solo ${c.name}: only you hear it.`} ${ALT}-click: ${st.solo.has(c.id) ? "unsolo every track" : "solo every track"}.`}
-      className={cx("h-ctl-sm rounded-1 border-0 bg-seg text-text text-xs font-medium data-selected:bg-accent data-selected:text-white", className)}>
+    <ToggleButton data-solo={c.id} data-midi={`solo:${c.id}`} data-safe={c.t.safe ? "" : undefined} isSelected={st.solo.has(c.id)} aria-label={`Solo ${c.name}`}
+      onPressStart={(e) => { altPress = e.altKey; cmdPress = isMac ? e.metaKey : e.ctrlKey; }}
+      onChange={() => { if (cmdPress) act.soloSafe(c.id); else act.solo(c.id, altPress); }}
+      data-info={`${st.solo.has(c.id) ? `${c.name} is soloed, for you only. Click to unsolo it.` : `Solo ${c.name}: only you hear it.`} ${ALT}-click: ${st.solo.has(c.id) ? "unsolo every track" : "solo every track"}. ${MOD}-click: ${c.t.safe ? "solo safe is on (other solos never mute it), turn it off" : "solo safe, so other solos never mute it"}.`}
+      className={cx("h-ctl-sm rounded-1 border-0 bg-seg text-text text-xs font-medium data-selected:bg-accent data-selected:text-white",
+        c.t.safe && "shadow-[inset_0_0_0_1px_var(--color-text2)] data-selected:shadow-[inset_0_0_0_1px_var(--color-text)]", className)}>
       <span className="lbl">S</span>
     </ToggleButton>
   );
