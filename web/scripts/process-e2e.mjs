@@ -136,7 +136,7 @@ const silent = await page.evaluate(async (id) => {
   return __arrange.media.get(c.blob).channels[0].reduce((m, v) => Math.max(m, Math.abs(v)), 0);
 }, orig.left);
 ok("with its new settings (gain 0: silence)", silent < 1e-6, `peak ${silent}`);
-await page.keyboard.press("Control+z");
+await page.keyboard.press("ControlOrMeta+z");
 ok("one undo brings the half-gain step back", await until((a) => __arrange.model.clips().find((x) => x.id === a.id).blob === a.b, { id: orig.left, b: step.b }));
 
 // Remove: back to a plain clip on the original.

@@ -393,9 +393,12 @@ export const scenarios = [
       await heads(page, tracks);
       // Pro Tools: Cmd+G makes a mix/edit group. In Togeda Cmd+G sums the tracks into a group track.
       await habit(page, r, { key: "Meta+g", app: "Pro Tools", means: "Create Group (mix/edit)", does: () => page.evaluate(() => __arrange.model.mixGroups().length > 0) });
+      // Cmd+G made a group track (a summing stack): make sure it's gone before the mix group.
+      for (let i = 0; i < 3 && (await page.evaluate(() => __arrange.model.tracks().some((t) => t.group))); i++) { await page.evaluate(() => __arrange.command("undo")); await sleep(300); }
       await heads(page, tracks);
       await command(page, "new-mix-group");
       const g = await page.evaluate(() => __arrange.model.mixGroups()[0]);
+      if (!g) throw new Error(`New Mix Group made no group: ${await page.evaluate((ts) => { const m = __arrange.model, st = __arrange.st; return JSON.stringify({ selected: st.selectedTrack, sel: st.trackSel.length, ours: ts.filter((id) => st.trackSel.includes(id)).length, tracks: m.tracks().map((t) => t.name + (t.group ? "*" : "")) }); }, tracks)}`);
       r.ok("New Mix Group links the six", !!g && (await page.evaluate((id) => __arrange.model.mixMembers(id).length, g.id)) === 6);
       await page.evaluate((id) => __arrange.model.setMixGroup?.(id, { name: "Drums" }), g.id);
       await page.locator(`[data-mute="${by.Snare}"]`).first().click().catch(async () => { await page.evaluate((id) => __arrange.act.mute(id), by.Snare); });

@@ -440,15 +440,20 @@ const down = await exportVideo("target");
 ok("Turn Down exports again on the target", Math.abs(down.summary.loudness.lufs + 24) < 0.2 && !/louder/.test(down.line) && down.check.same, `${down.summary.loudness.lufs.toFixed(2)} LUFS: ${down.line}`);
 await anna.click('#export-dialog [data-act="close"]');
 
-// Export › Video, To Share: an .mp4 made here, H.264 with the mix. Headless Chromium can't make AAC,
-// so To Share is greyed out and says why; the rest runs with Opus in its place (a test-only switch).
-await anna.evaluate(() => { window.__shareOpus = false; });
+// Export › Video, To Share: an .mp4 made here, H.264 with the mix. Without an AAC encoder (Firefox;
+// headless Chromium on Linux) To Share is greyed out and says why. Chromium on a Mac has one, so the
+// page is told it can't, then the rest runs with Opus in its place (a test-only switch).
+await anna.evaluate(() => {
+  window.__shareOpus = false;
+  const E = window.AudioEncoder;
+  if (E) { window.__isConfigSupported = E.isConfigSupported; E.isConfigSupported = async (c) => (String(c?.codec).startsWith("mp4a") ? { supported: false } : window.__isConfigSupported.call(E, c)); }
+});
 await anna.evaluate(() => __arrange.command("export"));
 await anna.waitForFunction(() => document.querySelector('#export-dialog [data-group="for"] [data-v="share"]')?.disabled, null, { timeout: 10000 }).catch(() => {});
 const noAac = await anna.evaluate(() => ({ off: document.querySelector('#export-dialog [data-group="for"] [data-v="share"]')?.disabled, text: document.querySelector("#export-dialog").textContent }));
 ok("without an AAC encoder To Share is greyed out and says why", noAac.off === true && /can't make AAC, so it offers For the Editor only/.test(noAac.text));
 await anna.click('#export-dialog [data-act="close"]');
-await anna.evaluate(() => { window.__shareOpus = true; });
+await anna.evaluate(() => { window.__shareOpus = true; if (window.__isConfigSupported) window.AudioEncoder.isConfigSupported = window.__isConfigSupported; });
 // The loop from 1 s to 3 s into the picture: whole frames 24 to 70 (47 frames, from 01:00:01:00).
 await anna.evaluate(() => {
   const m = __arrange.model, at = m.videoAt(), t = (s) => m.framesToTicks(Math.round((at + s) * m.rate()));
