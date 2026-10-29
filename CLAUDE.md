@@ -229,7 +229,8 @@ decisions above: where they disagree, this file and the code win.
 
 ## Other DAWs' manuals
 
-`docs/reference/` maps the Pro Tools, Logic, Ableton Live and Bitwig manuals
+`docs/reference/` maps the Pro Tools, Logic, Ableton Live and Bitwig manuals and
+Ardour's source (features to files; GPL, read only)
 (feature map with Togeda status, one-line-per-section indexes with page
 links). Use it before rereading a manual; the full text is in project files
 `browser-daw/reference/` (README there).
