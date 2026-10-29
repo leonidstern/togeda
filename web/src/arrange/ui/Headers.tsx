@@ -4,7 +4,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Button, ToggleButton } from "react-aria-components";
-import { useSignal } from "../../ui/store";
+import { useShared, useSignal } from "../../ui/store";
 import { cx, lbl, nameBreaks, Select, useTypingFocus } from "../../ui/kit";
 import { Icon } from "../../ui/Icon";
 import type { Row } from "../canvas";
@@ -22,7 +22,8 @@ import { REVIEW, reviewTitle } from "../../review/data";
 
 export function Headers() {
   const app = useApp();
-  useSignal(app.ui);
+  // Not again for a clip edit or a collaborator's selection: a clip-heavy room re-rendered every row for each.
+  useShared(app.ui, () => app.model.trackStamp());
   const { model, act } = app;
   const rows = app.rows();
   const tracks = model.tracks();

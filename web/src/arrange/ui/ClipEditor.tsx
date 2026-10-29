@@ -354,7 +354,7 @@ export function ClipEditor({ clip, color }: { clip: Clip; color: string }) {
   };
   /** A new point on the line at x px, where the line already is. */
   // The model's clip, not the prop: a click right after a drag comes before the panel draws again.
-  const now = () => model.clips().find((c) => c.id === clip.id) ?? clip;
+  const now = () => model.clipById(clip.id) ?? clip;
   function addGainPt(px: number) {
     const c = now();
     if (c.gp.length >= GAIN_PTS_MAX) return;

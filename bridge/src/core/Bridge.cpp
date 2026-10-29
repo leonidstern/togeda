@@ -1034,7 +1034,7 @@ void Bridge::applyChain(const SessionPtr& sp, const std::string& track) {
                                 auto it2 = s2->tracks.find(track);
                                 if (it2 == s2->tracks.end() || !it2->second.chain) return;
                                 send(*s2, {{"t", "latency"}, {"track", track},
-                                           {"samples", it2->second.chain->refreshLatency()}});
+                                           {"samples", it2->second.chain->refreshLatency()}, {"realign", true}});
                             });
                         };
                         slot->plugin->onEditorClosed = [this, weak, alive, track, key] {
@@ -1065,7 +1065,7 @@ void Bridge::applyChain(const SessionPtr& sp, const std::string& track) {
     }
     ts.chain->setSlots(std::move(next));
     send(s, {{"t", "chain"}, {"track", track}, {"stream", ts.chain->stream()}, {"latency", ts.chain->latency()},
-             {"slots", statuses}});
+             {"realign", true}, {"slots", statuses}});
     if (platform_.changed) platform_.changed();
 }
 

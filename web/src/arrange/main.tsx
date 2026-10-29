@@ -16,7 +16,7 @@ import { createRoot } from "react-dom/client";
 import { api, devUser as savedDevUser, homeUrl, projectFromUrl, projectUrl, rememberProject } from "../account";
 import { openProject, openSnapshot } from "../sync/client";
 import { C, PEOPLE, TRACK } from "../palette";
-import { signal } from "../ui/store";
+import { panelSignal, signal } from "../ui/store";
 import { mountCollab, type Collab } from "./collab";
 import { SIZE } from "../ui/sizes";
 import { ArrangeCanvas, contentY, MARKERS_H, RULER_H, rowTop, type DrawClip, type Hit, type Pin, type Row, type Scene, type View } from "./canvas";
@@ -319,7 +319,7 @@ let collab: Collab | null = null;
 let exporting: ExportContext | null = null;
 let importReport: ImportReport | null = null;
 let importing = false;
-const ui = signal();
+const ui = panelSignal();
 /** The tempo and signature where the playhead is changed (the toolbar shows them; the tempo map moves them along the song). */
 const here = signal();
 let hereKey = "";
@@ -641,7 +641,7 @@ function pinHits(q: { tracks: string[]; s: number; e: number }, mv: { from: numb
     const inside = mv.filter((m) => m.from > Math.max(q.s, a0) && m.from < Math.min(q.e, a1));
     if (!inside.length) continue;
     if (!isWarped(c0)) model.setWarp(c0.id, { ...(c0.warp ?? WARP_ON), on: true, mode: c0.warp?.mode ?? "beats" }, model.bpmAt(a0));
-    const c = model.clips().find((x) => x.id === c0.id);
+    const c = model.clipById(c0.id);
     const w = c && model.warpMap(c);
     if (!c || !w) continue;
     const srcAt = (t: number) => c.span.o + model.ticksToSrc(c, t - a0);
@@ -681,7 +681,7 @@ const ctx: Ctx = {
   warpPending: (c) => isWarped(c) && engine.warps.pending(c, warpTempoOf(c)),
   warpFailed: (c) => isWarped(c) && engine.warps.failedFor(c, warpTempoOf(c)),
   onsets: (blob) => engine.warps.onsets(media, blob),
-  playhead: () => playheadTick(),
+  playhead: () => heardTick(), // what is heard: a playing playhead runs ahead by the output latency
   snap: (tick, free) => snap(tick, free),
   toasts: { listen(f) { toastListeners.add(f); return () => toastListeners.delete(f); } },
   exporting: () => exporting,
@@ -1001,11 +1001,22 @@ function fmtPos(t: number): string {
 function playheadTick(): number {
   return engine.playing() ? model.framesToTicks(engine.position()) : st.stopTick;
 }
-/** Where the playhead is heard: the engine's position less the output latency (Touch and Latch write here). */
+/** How long after the engine plays a sample it is heard: the output latency (Bluetooth 150-250 ms). */
+function heardLagMs(): number {
+  const a = engine.audioStatus();
+  return (a.baseMs ?? 0) + (a.outputMs ?? 0);
+}
+/**
+ * Where the playhead is heard: the engine's position less the output latency.
+ * Touch and Latch write here, and the playhead, clock and meters show it
+ * (Ardour aligns its clock with the output latency). Just after Play or a
+ * jump it waits at the start until the sound gets there.
+ */
 function heardTick(): number {
   if (!engine.playing()) return st.stopTick;
-  const a = engine.audioStatus();
-  let t = model.framesToTicks(engine.position() - ((a.baseMs ?? 0) + (a.outputMs ?? 0)) / 1000 * model.rate());
+  const pos = engine.position(), lag = heardLagMs() / 1000 * model.rate();
+  if (pos >= engine.from && pos - engine.from < lag) return model.framesToTicks(engine.from);
+  let t = model.framesToTicks(pos - lag);
   const L = st.loop;
   if (L.on && L.e > L.s && !launcher.active() && t < L.s && model.framesToTicks(engine.position()) >= L.s) t = L.e - (L.s - t); // just after a wrap: still the loop's end
   return Math.max(0, t);
@@ -1042,6 +1053,29 @@ function inClosedGroup(t: Track): boolean {
 
 /** Source frames of a clip's audio after its end (Infinity until the file is in). */
 const audioAfter = (c: Clip) => { const f = c.blob ? media.get(c.blob)?.frames : undefined; return f === undefined ? Infinity : f - (c.span.o + c.span.n); };
+/** Others' drag ghosts, cursors and playheads: a cursor move redraws these only (frame). */
+function scenePeople(clips = model.clips(), rowOf = new Map(rows.map((r, i) => [r.key, i]))): Pick<Scene, "ghosts" | "cursors" | "others"> {
+  const ghosts: Scene["ghosts"] = [];
+  const cursors: Scene["cursors"] = [];
+  const playheads: Scene["others"] = [];
+  for (const [, p] of others()) {
+    const color = PEOPLE[p.colorIdx % 12];
+    if (p.drag) {
+      const c = clips.find((x) => x.id === p.drag!.target);
+      const row = c?.lane ? rowOf.get(`${p.drag.value.t}/${c.lane}`) : rowOf.get(p.drag.value.t);
+      if (row !== undefined) ghosts.push({ row, s: p.drag.value.s, e: p.drag.value.s + (c ? model.srcToTicks({ ...c, span: p.drag.value }, p.drag.value.n) : model.ticksFor(p.drag.value.s, p.drag.value.n)), color });
+    }
+    if (p.cursor) {
+      const row = rowOf.get(p.cursor[1]);
+      if (row !== undefined) cursors.push({ tick: p.cursor[0], y: rows[row].y + rows[row].h / 2 - 4, color, name: p.user });
+    }
+    if (typeof p.play === "number") playheads.push({ tick: p.play, color, initial: (p.user[0] ?? "?").toUpperCase() });
+  }
+  return { ghosts, cursors, others: playheads };
+}
+/** Others' selections (rings on clips): when only this stays the same, presence needs no new scene. */
+const peopleSelKey = () => others().map(([k, p]) => `${k}:${p.colorIdx}:${p.sel?.join(",")}`).join("|");
+let peopleSel = "";
 function buildScene(): Scene {
   const tracks = model.tracks();
   const clips = model.clips();
@@ -1164,23 +1198,9 @@ function buildScene(): Scene {
     });
   }
 
-  const ghosts: Scene["ghosts"] = [];
-  const cursors: Scene["cursors"] = [];
-  const playheads: Scene["others"] = [];
-  for (const [, p] of others()) {
-    const color = PEOPLE[p.colorIdx % 12];
-    if (p.drag) {
-      const c = clips.find((x) => x.id === p.drag!.target);
-      const row = c?.lane ? rowOf.get(`${p.drag.value.t}/${c.lane}`) : rowOf.get(p.drag.value.t);
-      if (row !== undefined) ghosts.push({ row, s: p.drag.value.s, e: p.drag.value.s + (c ? model.srcToTicks({ ...c, span: p.drag.value }, p.drag.value.n) : model.ticksFor(p.drag.value.s, p.drag.value.n)), color });
-    }
-    if (p.cursor) {
-      const row = rowOf.get(p.cursor[1]);
-      if (row !== undefined) cursors.push({ tick: p.cursor[0], y: rows[row].y + rows[row].h / 2 - 4, color, name: p.user });
-    }
-    if (typeof p.play === "number") playheads.push({ tick: p.play, color, initial: (p.user[0] ?? "?").toUpperCase() });
-  }
+  const { ghosts, cursors, others: playheads } = scenePeople(clips, rowOf);
   if (fileGhost) ghosts.push({ ...fileGhost, color: C.accent }); // drop marks are the app's blue (Leo 2026-10-28)
+  peopleSel = peopleSelKey();
   return {
     rows, clips: out, ticksPerBeat: (PPQ * 4) / model.sig()[1], ticksPerBar: model.ticksPerBar(), bpm: model.bpm(), map: model.tempoMap(),
     markers: model.markers().map((m) => ({ ...m, tick: markerDraft?.id === m.id ? markerDraft.tick : m.tick,
@@ -1204,7 +1224,7 @@ function dragGuide(clips: Scene["clips"]): Scene["guide"] {
   if (d?.kind !== "clips" || !d.moved) return null;
   const p = d.preview.get(d.primary), c = clips.find((x) => x.clipId === d.primary && x.editable);
   if (!p || !c) return null;
-  const pc = model.clips().find((x) => x.id === d.primary);
+  const pc = model.clipById(d.primary);
   const s = p.s, e = p.s + (pc ? model.srcToTicks({ ...pc, span: p }, p.n) : model.ticksFor(p.s, p.n));
   const at = magnetHit ? ` · ${magnetHit}` : "";
   if (d.mode === "move") return { tick: s, row: c.row, text: `${fmtPos(s)}${at}` };
@@ -1290,8 +1310,13 @@ function audioState(blob: string | null): string {
 // ---------- Frame loop ----------
 
 let dirtyModel = true, dirtyEngine = true, dirtyPresence = false, frameQueued = false;
+// dirtyLocal: something of mine changed too, not only the doc (collaborators' edits, undo) or presence.
+let dirtyLocal = true, soundSeen = "";
+// dirtyScene: the scene needs building again, once, in the next frame (download progress, drag steps).
+let dirtyScene = false;
+function sceneLater() { dirtyScene = true; invalidate(false); }
 function invalidate(model = true) {
-  if (model) { dirtyModel = true; dirtyEngine = true; }
+  if (model) { dirtyModel = true; dirtyEngine = true; dirtyLocal = true; }
   if (frameQueued) return;
   frameQueued = true;
   // A hidden tab gets no animation frames; it still has to hand collaborators' edits to the engine.
@@ -1327,54 +1352,81 @@ function placeTag(ph: number) {
   const text = `${side === "left" ? "◂ " : ""}Playhead ${fmtPos(ph)}${side === "right" ? " ▸" : ""}`;
   if (side && el.textContent !== text) el.textContent = text;
 }
+// Bookkeeping after an edit that the frame doesn't need: run once the frame is drawn.
+let laterWork: "media" | "picture" | null = null;
+function later(what: "media" | "picture") {
+  if (laterWork === "media") return;
+  const queued = laterWork !== null;
+  laterWork = what;
+  if (!queued) setTimeout(afterFrame, 0);
+}
+function afterFrame() {
+  const what = laterWork;
+  laterWork = null;
+  if (what === "media") openMedia();
+  const picKey = `${model.video()?.id ?? ""}:${model.videoCopy()?.hash ?? ""}`;
+  if (picKey !== picSeen) { picSeen = picKey; void pic.refresh(); }
+  pic.findCuts(canEdit() && !version);
+}
 function frame() {
   frameQueued = false;
   if (!canvas) return;
   if (dirtyModel) bridge.sync(model, project, projectName());
   if (dirtyModel) {
-    dirtyModel = dirtyPresence = false;
+    dirtyModel = dirtyPresence = dirtyScene = false;
     if (canEdit() && !version && sessionData.settle()) return void invalidate(); // two clips in one slot (CD-35)
-    openMedia();
-    const picKey = `${model.video()?.id ?? ""}:${model.videoCopy()?.hash ?? ""}`;
-    if (picKey !== picSeen) { picSeen = picKey; void pic.refresh(); }
-    pic.findCuts(canEdit() && !version);
+    const sound = model.soundStamp();
+    if (sound !== soundSeen) { soundSeen = sound; dirtyEngine = true; }
+    // Downloads and the picture's cut marks wait until the frame is drawn (Ardour's idle handlers).
+    later(dirtyEngine ? "media" : "picture");
     scene = buildScene();
     lastPresenceKey = presenceKey();
-    ui.bump();
+    if (dirtyLocal) ui.bump();
+    else ui.shared(); // the track headers skip a clip edit (Headers.tsx)
+    dirtyLocal = false;
   } else if (dirtyPresence) {
-    // Cursors, playheads, others' selections and drags: the scene only, no media, engine or bridge work.
-    dirtyPresence = false;
-    scene = buildScene();
+    // Cursors, playheads, others' selections and drags: the scene only, no media, engine or bridge work;
+    // only the people in it when their selections stayed (a cursor moves up to 30 times a second each).
+    dirtyPresence = dirtyScene = false;
+    if (peopleSelKey() === peopleSel) {
+      Object.assign(scene, scenePeople());
+      if (fileGhost) scene.ghosts.push({ ...fileGhost, color: C.accent });
+    } else scene = buildScene();
     const k = presenceKey();
-    if (k !== lastPresenceKey) { lastPresenceKey = k; ui.bump(); }
+    if (k !== lastPresenceKey) { lastPresenceKey = k; ui.shared(); }
+  } else if (dirtyScene) {
+    dirtyScene = false;
+    scene = buildScene();
   }
   if (dirtyEngine && engine.ready) {
     dirtyEngine = false;
     engine.sync(model, media, localPlay(), st.liveVol, st.livePan, linkFor);
   }
   const playing = engine.playing();
-  const ph = playheadTick();
+  const ph = playheadTick(), heard = playing ? heardTick() : ph;
   frameLaunches(playing);
-  if (playing) autoRec.tick(heardTick());
-  scene.playhead = ph;
+  if (playing) autoRec.tick(heard);
+  scene.playhead = heard;
   scene.loop = st.loop; // a loop drag or the toolbar's loop fields move it without rebuilding the scene
   if (playing && stopAt !== null && ph >= stopAt) { const back = playStart ?? ph; togglePlay(); locate(back); } // Play Selection's end
   if (playing) {
     // Follow (Pro Tools' Page or Continuous scrolling): page along when the playhead leaves the view, or keep it in the middle.
-    const x = (ph - st.scrollTick) * st.pxPerTick;
+    const x = (heard - st.scrollTick) * st.pxPerTick;
     if (followPaused && x >= 0 && x <= size.w) followPaused = false; // back in view: follow again
-    if (!drag && !followPaused && follow === "page" && (x > size.w * 0.92 || x < 0)) st.scrollTick = Math.max(0, ph - (size.w * 0.08) / st.pxPerTick);
-    if (!drag && !followPaused && follow === "center") st.scrollTick = Math.max(0, ph - (size.w * 0.5) / st.pxPerTick);
-    if (performance.now() - lastPresencePlay > 200) { lastPresencePlay = performance.now(); sync.setPresence({ play: Math.round(ph) }); }
+    if (!drag && !followPaused && follow === "page" && (x > size.w * 0.92 || x < 0)) st.scrollTick = Math.max(0, heard - (size.w * 0.08) / st.pxPerTick);
+    // In whole device pixels (Ardour's Stationary Playhead): the grid doesn't shimmer between pixels.
+    if (!drag && !followPaused && follow === "center") st.scrollTick = Math.max(0, Math.round((heard * st.pxPerTick - size.w * 0.5) * devicePixelRatio) / devicePixelRatio / st.pxPerTick);
+    if (performance.now() - lastPresencePlay > 200) { lastPresencePlay = performance.now(); sync.setPresence({ play: Math.round(heard) }); }
   }
-  placeTag(ph);
+  placeTag(heard);
   if (st.view !== "session") canvas.draw(scene, view()); // hidden behind the Session View (test rerun P1)
   placeMark();
-  if (st.view !== "session" && overviewOn && !REVIEW) overview.draw(overviewData(ph));
+  if (st.view !== "session" && overviewOn && !REVIEW) overview.draw(overviewData(heard));
   if (!REVIEW) sendView();
   collab?.frame(view());
-  $("#position").textContent = fmtPos(ph);
-  const tm = model.tempoMap(), hk = `${tm.bpmAt(ph).toFixed(2)}|${tm.sigAt(ph).join("/")}`;
+  const pos = fmtPos(heard), posEl = $("#position");
+  if (posEl.textContent !== pos) posEl.textContent = pos;
+  const tm = model.tempoMap(), hk = `${tm.bpmAt(heard).toFixed(2)}|${tm.sigAt(heard).join("/")}`;
   if (hk !== hereKey) { hereKey = hk; here.bump(); if (engine.ready) engine.tempoHere(model, ph); }
   // Moving or trimming a clip, the picture shows the frame at the dragged edge (Ardour); back to the playhead after.
   syncPicture(playing, !playing && drag?.kind === "clips" && drag.moved && scene.guide ? scene.guide.tick : ph);
@@ -1434,13 +1486,14 @@ function syncPicture(playing: boolean, ph: number) {
   const t = playing ? engine.position() / model.rate() - ((a?.baseMs ?? 0) + (a?.outputMs ?? 0)) / 1000 : model.ticksToFrames(ph) / model.rate();
   pic.sync(playing, t);
   const tc = pic.tc(Math.max(0, t)), off = pic.framesOff();
-  for (const el of document.querySelectorAll<HTMLElement>("[data-picture-tc]")) el.textContent = tc;
+  const els = pictureElements();
+  for (const el of els.tc) if (el.textContent !== tc) el.textContent = tc;
   const pop = pic.popupTc();
   if (pop) pop.textContent = tc;
   // Before or after the picture: the windows are black (./video.ts), with this line in the middle.
   const outside = pic.outsideText(), popOut = pic.popupOutside();
-  for (const el of [...document.querySelectorAll<HTMLElement>("[data-picture-outside]"), ...(popOut ? [popOut] : [])]) if (el.textContent !== outside) el.textContent = outside;
-  for (const el of document.querySelectorAll<HTMLElement>("[data-picture-sync]")) {
+  for (const el of [...els.outside, ...(popOut ? [popOut] : [])]) if (el.textContent !== outside) el.textContent = outside;
+  for (const el of els.sync) {
     const state = pic.state !== "linked" ? "none" : off > 1 ? "off" : "in";
     // Also when the playhead leaves or comes back to the picture, which keeps the state "in".
     if (el.dataset.state !== state || el.dataset.outside !== String(pic.outside) || (state === "off" && el.dataset.frames !== String(off))) {
@@ -1452,13 +1505,19 @@ function syncPicture(playing: boolean, ph: number) {
   }
   // The header's Sync box: grey "Sync", red with the frames ("−2 f": the picture is behind) when out of sync.
   const drift = pic.framesDrift();
-  for (const el of document.querySelectorAll<HTMLElement>("[data-picture-sync-box]")) {
+  for (const el of els.box) {
     const state = pic.state !== "linked" ? "none" : off > 1 ? "off" : "in";
     const text = state === "off" ? `${drift > 0 ? "+" : "−"}${off} f` : "Sync";
     if (el.dataset.state !== state || el.textContent !== text) { el.dataset.state = state; el.textContent = text; }
   }
 }
 
+// The picture's timecode and sync fields, found again only after the panels change (as the meters are).
+let picEls: Record<"tc" | "outside" | "sync" | "box", HTMLElement[]> | null = null;
+function pictureElements() {
+  const all = (q: string) => [...document.querySelectorAll<HTMLElement>(q)];
+  return picEls ??= { tc: all("[data-picture-tc]"), outside: all("[data-picture-outside]"), sync: all("[data-picture-sync]"), box: all("[data-picture-sync-box]") };
+}
 let metersActive = false, meterLoop = false;
 const meterHold = new Map<string, number>();
 const meterShown = new Map<string, number>();
@@ -1467,7 +1526,7 @@ let meterAt = 0;
 let meterEls: Map<string, { ms: HTMLElement[][]; bars: HTMLElement[][] }> | null = null;
 // Text changes (the peak readouts, every frame) add text nodes only: they keep the cache (test rerun P1).
 const elementsMoved = (rs: MutationRecord[]) => rs.some((r) => [...r.addedNodes, ...r.removedNodes].some((n) => n.nodeType === Node.ELEMENT_NODE));
-new MutationObserver((rs) => { if (elementsMoved(rs)) meterEls = null; }).observe(document.body, { childList: true, subtree: true });
+new MutationObserver((rs) => { if (elementsMoved(rs)) meterEls = picEls = null; }).observe(document.body, { childList: true, subtree: true });
 function meterElements(id: string) {
   if (!meterEls) {
     meterEls = new Map();
@@ -1477,17 +1536,28 @@ function meterElements(id: string) {
   }
   return meterEls.get(id);
 }
+// Peaks wait here until they're heard (the output latency), as the playhead does (heardTick).
+const meterQueue: { at: number; peaks: Map<string, number> }[] = [];
 function updateMeters() {
-  metersActive = false;
   const now = performance.now();
+  // At most 60 times a second (120 Hz screens): the engine keeps the peak since the last read, and the fall is timed.
+  if (now - meterAt < 15) return;
+  metersActive = false;
   // Fall at 20 dB/s (PUX-125); the meter's scale is 66 dB.
   const fall = (Math.min(100, now - meterAt) / 1000) * 20 * (100 / 66);
   meterAt = now;
   const ids = [...model.allTracks().map((t) => t.id), "master"];
+  const taken = new Map<string, number>();
+  for (const id of ids) taken.set(id, engine.peak(id === "master" ? null : id));
+  meterQueue.push({ at: now, peaks: taken });
+  const due = now - (engine.playing() ? heardLagMs() : 0);
   const levels = new Map<string, number>();
+  while (meterQueue.length && (meterQueue[0].at <= due || meterQueue.length > 120)) {
+    for (const [id, p] of meterQueue.shift()!.peaks) levels.set(id, Math.max(levels.get(id) ?? 0, p));
+  }
+  if (meterQueue.length) metersActive = true; // still to show
   for (const id of ids) {
-    const peak = engine.peak(id === "master" ? null : id);
-    levels.set(id, peak);
+    const peak = levels.get(id) ?? 0;
     const pct = Math.max(Math.max(0, (meterHold.get(id) ?? 0) - fall), meterPct(peak));
     meterHold.set(id, pct);
     if (pct > 0) metersActive = true;
@@ -1565,13 +1635,15 @@ function wireProject() {
         const kept = st.selection.filter((k) => ids.has(k.split("@")[0]));
         if (kept.length !== st.selection.length) { st.selection = kept; sync.setPresence({ sel: kept }); }
       }
-      invalidate();
+      // A rename or a recolor redraws, but leaves the engine and media alone (model.soundStamp).
+      dirtyModel = true;
+      invalidate(false);
     } else if (w.presence) { dirtyPresence = true; invalidate(false); }
     if (w.status && !w.doc) ui.bump(); // save and connection status in the toolbar
   });
   media.onImportFailed((name, error) => toast(`Couldn't add ${name}: ${importReason(error)}`));
   // A download moved on: the clips on that file fill a little more.
-  media.onProgress(() => { scene = buildScene(); invalidate(false); });
+  media.onProgress(sceneLater); // up to 50 times per file, several files at once
   media.onReady((hash) => {
     if (pendingPreview?.hash === hash && media.get(hash)) {
       const p = pendingPreview;
@@ -1582,6 +1654,8 @@ function wireProject() {
   });
 }
 wireProject();
+// Join the room as soon as something listens: the relay's catch-up downloads while the page builds and signs in to comments.
+sync.connect();
 // The engine's reasons (engine/src/media/decode.cpp) in plain words, with the formats it reads (I3).
 const FORMATS = "WAV, AIFF, FLAC, MP3, OGG or M4A";
 const importReason = (error: string) =>
@@ -2159,7 +2233,7 @@ canvasEl.addEventListener("pointerdown", (ev) => {
   }
   const clip = h.clip;
   if ((h.part === "curve-in" || h.part === "curve-out") && canEdit()) {
-    const c = model.clips().find((x) => x.id === clip.clipId);
+    const c = model.clipById(clip.clipId);
     if (c?.blob) {
       const fades = fadesOf(c, media.get(c.blob)?.frames), which = h.part === "curve-in" ? "in" : "out";
       drag = { kind: "fade", clip: c.id, which, fades, moved: false, bend: { y0: y, b0: bendOf(fades[which === "in" ? 2 : 3]) } };
@@ -2169,7 +2243,7 @@ canvasEl.addEventListener("pointerdown", (ev) => {
     }
   }
   if ((h.part === "fade-in" || h.part === "fade-out") && canEdit()) {
-    const c = model.clips().find((x) => x.id === clip.clipId);
+    const c = model.clipById(clip.clipId);
     if (c?.blob) {
       drag = { kind: "fade", clip: c.id, which: h.part === "fade-in" ? "in" : "out", fades: fadesOf(c, media.get(c.blob)?.frames), moved: false };
       canvasEl.setPointerCapture(ev.pointerId);
@@ -2386,13 +2460,12 @@ function onMove(ev: PointerEvent) {
     drag.moved = true;
     drag.at = snapTo(drag.tick0 + (x - drag.x0) / st.pxPerTick, ev.shiftKey, new Set([drag.id]));
     markerDraft = { id: drag.id, tick: drag.at };
-    scene = buildScene();
-    invalidate(false);
+    sceneLater();
     return;
   }
   if (drag.kind === "repeat") {
     const end = Math.max(drag.min, snap(h.tick, ev.shiftKey));
-    if (end !== drag.end || !drag.moved) { drag.end = end; drag.moved = true; scene = buildScene(); invalidate(false); }
+    if (end !== drag.end || !drag.moved) { drag.end = end; drag.moved = true; sceneLater(); }
     return;
   }
   if (drag.kind === "loop") {
@@ -2482,7 +2555,7 @@ function onMove(ev: PointerEvent) {
 
 /** A fade handle follows the pointer: the fade ends where it is, snapped unless Shift, never past the other fade. */
 function dragFade(d: Extract<NonNullable<typeof drag>, { kind: "fade" }>, tick: number, free: boolean) {
-  const c = model.clips().find((x) => x.id === d.clip);
+  const c = model.clipById(d.clip);
   if (!c) return;
   const len = c.span.n, s = c.span.s;
   const at = snapTo(tick, free, new Set([c.id]));
@@ -2687,7 +2760,7 @@ function dragText(): string {
       if (!p || !d.moved) return "";
       const at = magnetHit ? ` at the ${magnetHit}` : "";
       if (d.mode === "move") return `${d.copy ? "Copy" : "Move"} to ${fmtPos(p.s)}${at}${shiftFree}${d.copy ? "" : ` · ${ALT}: copy`}`;
-      const pc = model.clips().find((x) => x.id === d.primary);
+      const pc = model.clipById(d.primary);
       const edge = pc ? fileEdge(pc, p, d.mode) : "";
       if (edge) return `${d.mode === "left" ? "Clip starts" : "Clip ends"} at ${fmtPos(d.mode === "left" ? p.s : p.s + model.srcToTicks({ ...pc!, span: p }, p.n))}: ${edge}, so it can't go further out${shiftFree}`;
       const roll = d.roll ? " · rolling the edit: the clip next to it follows" : ` · ${ALT}: roll the edit with the clip next to it`;
@@ -2699,12 +2772,12 @@ function dragText(): string {
         const b = bendOf(f[d.which === "in" ? 2 : 3]);
         return `${which} curve: ${b === 0 ? "straight" : `${b > 0 ? "fast" : "slow"} start (${b > 0 ? "+" : ""}${b.toFixed(2)})`} · Shift: finer · double-click: straight`;
       }
-      const fc = model.clips().find((x) => x.id === d.clip);
+      const fc = model.clipById(d.clip);
       return `${which}: ${(f[d.which === "in" ? 0 : 1] / model.rate() / (fc ? model.warpSpeed(fc) : 1)).toFixed(2)} s${atHit()}${shiftFree}`;
     }
     case "loop": return st.loop.e > st.loop.s ? `Loop from ${fmtPos(st.loop.s)}, ${fmtBars(st.loop.e - st.loop.s, tpb, beat, true)} long${atHit()}` : "";
     case "repeat": {
-      const c = model.clips().find((x) => x.id === d.root), n = c ? model.repeatSpans(c, d.end).length : 0;
+      const c = model.clipById(d.root), n = c ? model.repeatSpans(c, d.end).length : 0;
       return `Loop “${c?.name ?? "clip"}” to ${fmtPos(d.end)}: ${n === 0 ? "no repeats" : n === 1 ? "1 repeat" : `${n} repeats`}${shiftFree}`;
     }
     case "zoom": return "Zoom: drag up or down · scroll: drag sideways";
@@ -2716,7 +2789,7 @@ function dragText(): string {
 }
 /** A clip's fade in words: its length and shape. */
 function fadeWords(id: string, which: "in" | "out"): string {
-  const c = model.clips().find((x) => x.id === id);
+  const c = model.clipById(id);
   if (!c?.blob) return which === "in" ? "Fade in" : "Fade out";
   const f = fadesOf(c, media.get(c.blob)?.frames), ms = Math.round((f[which === "in" ? 0 : 1] / model.rate() / model.warpSpeed(c)) * 1000);
   const shape = f[which === "in" ? 2 : 3], b = bendOf(shape);
@@ -2752,7 +2825,7 @@ function hoverText(h: Hit, x: number, y: number): string {
   switch (h.part) {
     case "left": case "right": {
       // At the file's start or end a trim only goes inward (Ardour's one-way trim cursor), in words.
-      const mc = model.clips().find((x) => x.id === c.clipId), edge = mc ? fileEdge(mc, mc.span, h.part) : "";
+      const mc = model.clipById(c.clipId), edge = mc ? fileEdge(mc, mc.span, h.part) : "";
       return `${where} · drag to trim the ${h.part === "left" ? "start" : "end"}${edge ? ` (${edge}: it can only get shorter)` : ""} · ${ALT}-drag: roll the edit`;
     }
     case "fade-in": case "fade-out": return `${fadeWords(c.clipId, h.part === "fade-in" ? "in" : "out")}: drag to change its length`;
@@ -2813,7 +2886,7 @@ canvasEl.addEventListener("dblclick", (ev) => {
   if (!canEdit()) return;
   // A fade's diamond: straight again.
   if (h.area === "lane" && h.clip && (h.part === "curve-in" || h.part === "curve-out")) {
-    const c = model.clips().find((x) => x.id === h.clip!.clipId);
+    const c = model.clipById(h.clip!.clipId);
     if (c?.blob) {
       const f: Fades = [...fadesOf(c, media.get(c.blob)?.frames)];
       f[h.part === "curve-in" ? 2 : 3] = "lin";
@@ -3487,7 +3560,7 @@ function deleteSelection() {
   if (st.range) { clearRange(); return; }
   const ids = clipIds();
   if (ids.length) {
-    const one = ids.length === 1 ? model.clips().find((c) => c.id === ids[0])?.name : null;
+    const one = ids.length === 1 ? model.clipById(ids[0])?.name : null;
     model.softDelete(ids); select([]);
     toast(`Deleted ${one ?? `${ids.length} clips`}. ${keyLabel("Mod+Z")} brings ${ids.length === 1 ? "it" : "them"} back.`);
   }
@@ -4833,7 +4906,7 @@ function canvasMenu(h: Hit, x = -1, y = -1): MenuEntry[] {
   if (h.clip && !inRange) { // inside a range the range's menu, and the range stays
     if (!st.selection.includes(h.clip.key)) select([h.clip.key]);
     const one = h.clip.editable ? h.clip.clipId : null;
-    const c = one ? model.clips().find((x) => x.id === one) : undefined;
+    const c = one ? model.clipById(one) : undefined;
     const at = snap(h.tick);
     return [
       ...takeItems,
@@ -5253,7 +5326,7 @@ async function importAt(files: File[], trackId: string | null, tick: number) {
   const fresh = model.tracks().find((t) => !before.has(t.id));
   if (added.length) select(added);
   if (fresh) st.selectedTrack = fresh.id;
-  const first = added.length ? model.clips().find((c) => c.id === added[0])?.span.t : fresh?.id;
+  const first = added.length ? model.clipById(added[0])?.span.t : fresh?.id;
   if (first) reveal(first, added.length ? tick : null);
 }
 /**
@@ -5348,7 +5421,7 @@ function autoWarp(ids: string[], acid = new Map<string, number | null>()) {
   toast(`Warped ${what} to the project tempo. ${keyLabel("Mod+Z")} turns Warp off.${note ? ` ${note}` : ""}`);
 }
 function setWarpOn(id: string, on: boolean) {
-  const c = model.clips().find((x) => x.id === id);
+  const c = model.clipById(id);
   if (!c || !canEdit()) return;
   // A song warped for the first time: its beats decide (Auto-Warp).
   const a = c.blob ? media.get(c.blob) : undefined;
@@ -5376,11 +5449,11 @@ const MIN_BEAT_CONFIDENCE = 1.6;
  * unclear, Warp still comes on at the file's guessed tempo.
  */
 async function autoWarpSong(id: string, turningOn = false) {
-  const c0 = model.clips().find((x) => x.id === id);
+  const c0 = model.clipById(id);
   if (!c0?.blob || !canEdit()) return;
   toast(`Finding the beats of ${c0.name}…`);
   const grid = await engine.warps.beats(media, c0.blob).catch(() => null);
-  const c = model.clips().find((x) => x.id === id);
+  const c = model.clipById(id);
   if (!c || c.blob !== c0.blob || !canEdit()) return;
   if (!grid || grid.confidence < MIN_BEAT_CONFIDENCE || grid.beats.length < 8) {
     if (turningOn) model.setWarp(id, { ...(c.warp ?? WARP_ON), on: true }, c.wb ?? clipTempo(c));
@@ -5416,15 +5489,15 @@ async function autoWarpSong(id: string, turningOn = false) {
   toast(`Warped ${c.name} at ${bpm} BPM with a marker on each of its ${markers.length} bars. ${keyLabel("Mod+Z")} undoes it.`);
 }
 function setWarpMode(id: string, mode: WarpMode) {
-  const c = model.clips().find((x) => x.id === id);
+  const c = model.clipById(id);
   if (c && canEdit()) model.setWarp(id, { ...(c.warp ?? WARP_ON), mode }, null);
 }
 function setSegBpm(id: string, bpm: number) {
-  const c = model.clips().find((x) => x.id === id);
+  const c = model.clipById(id);
   if (c && canEdit() && bpm >= 20 && bpm <= 999) model.setWarp(id, c.warp ?? WARP_ON, bpm);
 }
 function setWarpParts(id: string, patch: Partial<Pick<Warp, "transpose" | "formants">>) {
-  const c = model.clips().find((x) => x.id === id);
+  const c = model.clipById(id);
   if (!c || !canEdit()) return;
   const w = { ...(c.warp ?? WARP_ON), ...patch };
   model.setWarp(id, { ...w, transpose: Math.max(-48, Math.min(48, Math.round(w.transpose))) }, null);
@@ -5984,7 +6057,7 @@ const collabHooks = (): Parameters<typeof mountCollab>[0] => ({
   here: () => {
     const sel = st.range ? [] : model.clips().filter((c) => st.selection.includes(c.id));
     return {
-      playhead: playheadTick(),
+      playhead: heardTick(),
       range: st.range ? { s: st.range.s, e: st.range.e, track: st.range.tracks.length === 1 ? st.range.tracks[0] : null } : null,
       clip: sel.length === 1 ? { id: sel[0].id, name: sel[0].name, len: Math.round(model.lengthTicks(sel[0])) } : null,
       track: st.selectedTrack,
@@ -5993,7 +6066,6 @@ const collabHooks = (): Parameters<typeof mountCollab>[0] => ({
 });
 collab = await mountCollab(collabHooks());
 invalidate();
-sync.connect();
 sweepExportFiles();
 
 // ---------- Another project in this page ----------

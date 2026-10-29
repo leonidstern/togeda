@@ -498,12 +498,16 @@ function MixerGrip() {
 }
 
 /** What a column's mixer shows: a track, a return, or Main (c null). */
-/** What a strip shows from the local state (live drags, solo, arm), so it redraws when that changes. */
+/**
+ * What a strip shows from the local state (live drags, solo, arm) and the doc's tracks (its sends,
+ * Out list and groups read other tracks; track objects stay the same when only others change), so
+ * it redraws when that changes.
+ */
 function stripSig(app: ReturnType<typeof useApp>, c: Col | null): string {
   const { st, model, canEdit, rec } = app;
   const id = c?.id ?? "master";
   const sends = c ? model.returns().map((r) => st.liveVol.get(sendKey(id, r.id)) ?? "").join(",") : "";
-  return `${st.liveVol.get(id) ?? ""}|${st.livePan.get(id) ?? ""}|${st.solo.has(id)}|${st.armed === id}|${canEdit()}|${rec.on}|${sends}|${c ? "" : `${model.master().volumeDb}|${st.mono}|${st.bypass}`}`;
+  return `${model.trackStamp()}|${st.liveVol.get(id) ?? ""}|${st.livePan.get(id) ?? ""}|${st.solo.has(id)}|${st.armed === id}|${canEdit()}|${rec.on}|${sends}|${c ? "" : `${model.master().volumeDb}|${st.mono}|${st.bypass}`}`;
 }
 const Strip = memo(function Strip({ c, compact }: { c: Col | null; compact: boolean; sig: string }) {
   return compact ? <CompactStrip c={c} /> : <LiveStrip c={c} />;

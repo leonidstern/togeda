@@ -1,5 +1,8 @@
 #include "daw/player.h"
+#include "rt_alloc.h"
 
+#include <algorithm>
+#include <cstdint>
 #include <cmath>
 #include <cstdio>
 #include <vector>
@@ -28,7 +31,7 @@ std::vector<float> render(daw::Snapshot s, int64_t from, int frames, daw::Transp
     std::vector<float> peaks(s.tracks.size() + 1);
     float l[128], r[128], master = 0;
     for (int done = 0; done < frames; done += 128) {
-        p.process(s, t, l, r, 128, peaks.data(), master);
+        RT(p.process(s, t, l, r, 128, peaks.data(), master));
         out.insert(out.end(), l, l + 128);
         outR.insert(outR.end(), r, r + 128);
     }
@@ -45,9 +48,70 @@ daw::Snapshot oneTrack(const std::vector<float>& audio) {
     return s;
 }
 
+// The clip render as it was, frame by frame (before 2026-10-29's passes):
+// the passes must add up to exactly the same samples.
+float refShape(daw::FadeShape s, float curve, float x) {
+    if (s == daw::FadeShape::EqualPower) return std::sin(x * 1.57079633f);
+    return curve == 0.0f ? x : std::pow(x, std::exp2(-2.0f * curve));
+}
+void refClips(const daw::Snapshot& s, int t, int64_t pos, int frames, float* tl, float* tr) {
+    bool covered[128] = {};
+    uint8_t crossed[128] = {};
+    std::fill(tl, tl + frames, 0.0f);
+    std::fill(tr, tr + frames, 0.0f);
+    for (const daw::ClipPlay& c : s.clips) {
+        if (c.track != t) continue;
+        const int64_t lo = std::max(pos, c.start), hi = std::min(pos + frames, c.start + c.length);
+        if (lo >= hi) continue;
+        const daw::Source* src = c.source >= 0 && c.source < int(s.sources.size()) ? &s.sources[std::size_t(c.source)] : nullptr;
+        const daw::GainEnv* env = c.env >= 0 ? &s.envs[std::size_t(c.env)] : nullptr;
+        float eg = 1.0f, er = 1.0f;
+        int64_t until = lo;
+        for (int64_t f = lo; f < hi; ++f) {
+            const int i = int(f - pos);
+            float ev = 1.0f;
+            if (env) {
+                if (f >= until) {
+                    const auto it = std::upper_bound(env->at.begin(), env->at.end(), f);
+                    until = it == env->at.end() ? hi : std::min(hi, *it);
+                    const float d0 = env->dbAt(f);
+                    eg = std::exp2(d0 * 0.16609640474f);
+                    er = until > f + 1 ? std::exp2((env->dbAt(until) - d0) * 0.16609640474f / float(until - f)) : 1.0f;
+                }
+                ev = eg;
+                eg *= er;
+            }
+            if (covered[i]) continue;
+            const int64_t k = f - c.start;
+            if (!((c.xfadeIn && k < c.fadeIn) || (c.xfadeOut && c.length - k <= c.fadeOut)) || ++crossed[i] == 2) covered[i] = true;
+            const int64_t sf = c.offset + k;
+            float l = 0.0f, r = 0.0f;
+            if (src && src->data && sf >= 0 && sf < src->frames) {
+                if (c.channel >= 0 && c.channel < src->channels) l = r = src->data[c.channel * src->frames + sf];
+                else if (src->channels == 1) l = r = src->data[sf];
+                else { l = src->data[sf]; r = src->data[src->frames + sf]; }
+            }
+            float e = 1.0f;
+            if (c.fadeIn > 0 && k < c.fadeIn) e *= refShape(c.inShape, c.inCurve, float(k) / float(c.fadeIn));
+            const int64_t rem = c.length - k;
+            if (c.fadeOut > 0 && rem <= c.fadeOut) e *= refShape(c.outShape, c.outCurve, float(rem - 1) / float(c.fadeOut));
+            float g = c.gain * e;
+            if (env) g *= ev;
+            tl[i] += l * g;
+            tr[i] += r * g;
+        }
+    }
+}
+
 }  // namespace
 
 int main() {
+    {  // The audio-path allocation counter (rt_alloc.h) sees a new and its delete.
+        static void* volatile kept;
+        RT([] { kept = ::operator new(16); ::operator delete(kept); }());
+        check(rt::allocs == 2, "the allocation check counts");
+        rt::allocs = 0;
+    }
     std::vector<float> sine(48000);
     for (std::size_t i = 0; i < sine.size(); ++i) sine[i] = std::sin(0.0571f * float(i));
 
@@ -248,7 +312,7 @@ int main() {
         daw::Player p;
         daw::Transport t;
         float l[128], r[128], peaks[1] = {1.0f}, master = 1.0f;
-        p.process(s, t, l, r, 128, peaks, master);
+        RT(p.process(s, t, l, r, 128, peaks, master));
         check(l[10] == 0.0f && peaks[0] == 0.0f && master == 0.0f && t.position == 0, "stopped");
     }
 
@@ -326,7 +390,7 @@ int main() {
         daw::Transport t;
         t.playing = true;
         float peaks[2], master;
-        p.process(s, t, l, r, 128, peaks, master, ext);
+        RT(p.process(s, t, l, r, 128, peaks, master, ext));
         check(near(l[5], sine[5] + 0.125f) && near(peaks[1], 0.125f), "a bridged return plays its processed audio");
     }
 
@@ -421,7 +485,7 @@ int main() {
         daw::Transport t;
         t.playing = true;
         float peaks[3], master;
-        p.process(s, t, l, r, 128, peaks, master, ext);
+        RT(p.process(s, t, l, r, 128, peaks, master, ext));
         check(near(l[5], 0.125f), "a bridged bus plays its processed audio only");
     }
     {  // The tap (Audio From): a track's output after its fader, even when soloed out.
@@ -433,15 +497,15 @@ int main() {
         daw::Transport t;
         t.playing = true;
         float l[128], r[128], peaks[3], master, tap[256];
-        p.process(s, t, l, r, 128, peaks, master, nullptr, 1, tap);
+        RT(p.process(s, t, l, r, 128, peaks, master, nullptr, 1, tap));
         check(near(tap[10], 0.5f * sine[10], 1e-5f) && near(tap[128 + 10], 0.5f * sine[10], 1e-5f), "tap: post fader");
         s.tracks[1].mute = true;
         s.prepare();
         t.position = 0;
-        p.process(s, t, l, r, 128, peaks, master, nullptr, 1, tap);
+        RT(p.process(s, t, l, r, 128, peaks, master, nullptr, 1, tap));
         check(tap[10] == 0.0f, "tap: a muted track records silence");
         t.position = 0;
-        p.process(s, t, l, r, 128, peaks, master, nullptr, 2, tap);
+        RT(p.process(s, t, l, r, 128, peaks, master, nullptr, 2, tap));
         check(near(tap[10], (1.0f + 0.5f) * sine[10], 1e-5f), "tap on a bus: what it plays");
     }
 
@@ -462,7 +526,7 @@ int main() {
         float last = 0.0f, jump = 0.0f;
         auto run = [&](int blocks) {
             for (int b = 0; b < blocks; ++b) {
-                p.process(s, t, l, r, 128, peaks, master);
+                RT(p.process(s, t, l, r, 128, peaks, master));
                 for (int i = 0; i < 128; ++i) { jump = std::max(jump, std::fabs(l[i] - last)); last = l[i]; }
             }
         };
@@ -486,9 +550,9 @@ int main() {
         daw::Transport u;
         u.playing = true;
         float l2[128], r2[128];
-        for (int b = 0; b < 4; ++b) q.process(g, u, l2, r2, 128, peaks, master);
+        for (int b = 0; b < 4; ++b) RT(q.process(g, u, l2, r2, 128, peaks, master));
         u.position = 30000;
-        q.process(g, u, l2, r2, 128, peaks, master);
+        RT(q.process(g, u, l2, r2, 128, peaks, master));
         float step = 0.0f;
         for (int i = 1; i < 128; ++i) step = std::max(step, std::fabs(l2[i] - l2[i - 1]));
         check(l2[0] > 0.98f && l2[127] < 0.02f && step < 0.02f, "a locate crossfades");
@@ -510,7 +574,7 @@ int main() {
         last = 0.0f;
         jump = 0.0f;
         for (int b = 0; b < 8; ++b) {
-            lp.process(w, v, l3, r3, 128, peaks, master);
+            RT(lp.process(w, v, l3, r3, 128, peaks, master));
             for (int i = 0; i < 128; ++i) {
                 if (b > 0) jump = std::max(jump, std::fabs(l3[i] - last));
                 last = l3[i];
@@ -524,8 +588,8 @@ int main() {
         daw::Transport ht;
         ht.playing = true;
         ht.position = 5000;
-        h.process(s, ht, l, r, 128, peaks, master);
-        h.process(s, ht, l, r, 128, peaks, master);
+        RT(h.process(s, ht, l, r, 128, peaks, master));
+        RT(h.process(s, ht, l, r, 128, peaks, master));
         h.hold(s, l, r, 128);
         check(l[0] > 0.98f && l[127] < 0.02f, "a held transport fades out");
 
@@ -535,19 +599,19 @@ int main() {
         daw::Transport mt;
         mt.playing = true;
         auto a = s;
-        for (int b = 0; b < 4; ++b) m.process(a, mt, l, r, 128, peaks, master);
+        for (int b = 0; b < 4; ++b) RT(m.process(a, mt, l, r, 128, peaks, master));
         a.tracks[0].gain = 0.25f;
-        m.process(a, mt, l, r, 128, peaks, master);
+        RT(m.process(a, mt, l, r, 128, peaks, master));
         step = 0.0f;
         for (int i = 1; i < 128; ++i) step = std::max(step, std::fabs(l[i] - l[i - 1]));
         check(l[0] > 0.99f && l[127] < 0.8f && step < 0.01f, "a fader change ramps");
-        for (int b = 0; b < 20; ++b) m.process(a, mt, l, r, 128, peaks, master);
+        for (int b = 0; b < 20; ++b) RT(m.process(a, mt, l, r, 128, peaks, master));
         check(near(l[64], 0.25f, 1e-4f), "and settles on the new value");
         a.tracks[0].mute = true;
-        m.process(a, mt, l, r, 128, peaks, master);
+        RT(m.process(a, mt, l, r, 128, peaks, master));
         check(l[0] > 0.24f && l[127] > 0.0f && l[127] < 0.2f, "mute fades out");
-        m.process(a, mt, l, r, 128, peaks, master);
-        m.process(a, mt, l, r, 128, peaks, master);
+        RT(m.process(a, mt, l, r, 128, peaks, master));
+        RT(m.process(a, mt, l, r, 128, peaks, master));
         check(l[64] == 0.0f, "and then is silent");
 
         // Live controls: a dragged fader over this snapshot, ignored by a newer one.
@@ -560,22 +624,66 @@ int main() {
         daw::Transport dt;
         dt.playing = true;
         live.set(0, 0, 0.5f, 7);
-        for (int k = 0; k < 30; ++k) d.process(b, dt, l, r, 128, peaks, master);
+        for (int k = 0; k < 30; ++k) RT(d.process(b, dt, l, r, 128, peaks, master));
         check(near(l[64], 0.5f, 1e-4f), "a live fader drag is heard");
         live.set(0, 1, -1.0f, 7);
-        for (int k = 0; k < 30; ++k) d.process(b, dt, l, r, 128, peaks, master);
+        for (int k = 0; k < 30; ++k) RT(d.process(b, dt, l, r, 128, peaks, master));
         check(near(l[64], 0.5f, 1e-4f) && near(r[64], 0.0f, 1e-4f), "a live pan keeps the live fader");
         b.seq = 8;  // the commit: the snapshot has the value now
-        for (int k = 0; k < 30; ++k) d.process(b, dt, l, r, 128, peaks, master);
+        for (int k = 0; k < 30; ++k) RT(d.process(b, dt, l, r, 128, peaks, master));
         check(near(l[64], 1.0f, 1e-4f) && near(r[64], 1.0f, 1e-4f), "a newer snapshot wins over the drag");
         live.set(-1 + daw::LiveControls::kMaster + 1, 0, 0.5f, 8);
-        for (int k = 0; k < 30; ++k) d.process(b, dt, l, r, 128, peaks, master);
+        for (int k = 0; k < 30; ++k) RT(d.process(b, dt, l, r, 128, peaks, master));
         check(near(l[64], 0.5f, 1e-4f), "a live Main fader drag is heard");
 
         // Export keeps neither: a bounce starts at full level.
         check(near(render(s, 1000, 128)[0], 1.0f), "export doesn't fade in");
     }
 
+    {  // The clip render in passes adds up exactly as frame by frame: overlaps, crossfades, fades, gain lines, channels, edges.
+        std::vector<float> st(2 * 9000);
+        for (std::size_t i = 0; i < st.size(); ++i) st[i] = std::sin(0.013f * float(i)) * (i % 7 == 0 ? -0.7f : 0.9f);
+        uint32_t seed = 12345;
+        auto rnd = [&](int n) { seed = seed * 1664525u + 1013904223u; return int((seed >> 8) % uint32_t(n)); };
+        bool same = true;
+        for (int round = 0; round < 200 && same; ++round) {
+            daw::Snapshot s;
+            s.tracks.push_back({});
+            s.sources.push_back({st.data(), 9000, 2});
+            s.sources.push_back({sine.data(), int64_t(sine.size()), 1});
+            const int clips = 1 + rnd(6);
+            for (int c = 0; c < clips; ++c) {
+                daw::ClipPlay p{.track = 0, .start = rnd(600), .length = 1 + rnd(500), .source = rnd(3) - (rnd(9) == 0 ? 1 : 0),
+                                .offset = rnd(9300) - 300, .channel = rnd(4) - 1, .gain = 0.25f + float(rnd(100)) / 100.0f};
+                p.fadeIn = rnd(3) ? rnd(300) : 0;
+                p.fadeOut = rnd(3) ? rnd(300) : 0;
+                p.inShape = rnd(2) ? daw::FadeShape::EqualPower : daw::FadeShape::Linear;
+                p.outShape = rnd(2) ? daw::FadeShape::EqualPower : daw::FadeShape::Linear;
+                p.inCurve = float(rnd(5) - 2) / 2.0f;
+                p.outCurve = float(rnd(5) - 2) / 2.0f;
+                p.xfadeIn = rnd(3) == 0;
+                p.xfadeOut = rnd(3) == 0;
+                p.order = rnd(100);
+                if (rnd(3) == 0) {
+                    daw::GainEnv e;
+                    for (int k = 0, at = int(p.start) - 50; k < 1 + rnd(6); ++k) { at += 1 + rnd(200); e.at.push_back(at); e.db.push_back(-float(rnd(24))); }
+                    s.envs.push_back(e);
+                    p.env = int(s.envs.size()) - 1;
+                }
+                s.clips.push_back(p);
+            }
+            s.prepare();
+            for (int64_t pos = 0; pos < 1200 && same; pos += 128) {
+                float al[128], ar[128], bl[128], br[128];
+                daw::Player::renderDry(s, 0, pos, al, ar, 128);
+                refClips(s, 0, pos, 128, bl, br);
+                for (int i = 0; i < 128; ++i) if (al[i] != bl[i] || ar[i] != br[i]) { same = false; std::fprintf(stderr, "round %d pos %lld frame %d: %g %g vs %g %g\n", round, (long long)pos, i, al[i], ar[i], bl[i], br[i]); break; }
+            }
+        }
+        check(same, "the clip render in passes matches frame by frame exactly");
+    }
+
+    check(rt::allocs == 0, "the audio path never allocates or frees (Player::process)");
     if (failures == 0) std::puts("player_test: all passed");
     return failures == 0 ? 0 : 1;
 }

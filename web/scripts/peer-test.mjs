@@ -107,9 +107,10 @@ ok("song end stays finite", Number.isFinite(anna.songEndTick()));
 const big = new Model(new LoroDoc(), "anna");
 const bt = big.addTrack("Drums");
 for (let i = 0; i < 300; i++) big.addClip({ track: bt, tick: i * 960, blob: null, frames: 24000, name: `c${i}` });
-for (let i = 0; i < 20; i++) big.readClips(); // uncached (clips() keeps its result until the doc changes)
+const fresh = () => { big.clipObjs.clear(); return big.readClips(); }; // uncached (clips() keeps each clip until it changes)
+for (let i = 0; i < 20; i++) fresh();
 const t0 = performance.now();
-for (let i = 0; i < 100; i++) big.readClips();
+for (let i = 0; i < 100; i++) fresh();
 const ms = (performance.now() - t0) / 100;
 ok("reading 300 clips stays under 10 ms (2.3 ms before the checks, on a dev machine)", ms < 10, `${ms.toFixed(2)} ms`);
 
@@ -124,6 +125,73 @@ other.doc.import(big.doc.export({ mode: "snapshot" }));
 other.addClip({ track: bt, tick: 0, blob: null, frames: 100, name: "ben's" });
 big.doc.import(other.doc.export({ mode: "update", from: big.doc.oplogVersion() }));
 ok("a collaborator's edit shows", big.clips().length === 301);
+
+// Only what an edit touched is read again (Loro's events name it): every
+// other clip and track keeps its object, so later steps can skip them.
+{
+  const m = new Model(new LoroDoc(), "anna");
+  const a = m.addTrack("A"), b = m.addTrack("B");
+  const ids = [0, 1, 2].map((i) => m.addClip({ track: a, tick: i * 3840, blob: null, frames: 48000, name: `c${i}` }));
+  m.doc.commit();
+  const byId = () => new Map(m.clips().map((c) => [c.id, c]));
+  const tr = () => new Map(m.tracks().map((t) => [t.id, t]));
+  let c0 = byId(), t0 = tr();
+  m.setTrack(b, { volumeDb: -6 });
+  let c1 = byId(), t1 = tr();
+  ok("a fader move keeps every clip's object", ids.every((id) => c0.get(id) === c1.get(id)));
+  ok("a fader move reads that track again, not the others", t1.get(b).volumeDb === -6 && t1.get(b) !== t0.get(b) && t1.get(a) === t0.get(a));
+  const ben = new Model(new LoroDoc(), "ben");
+  ben.doc.import(m.doc.export({ mode: "snapshot" }));
+  ben.clip(ids[1]).set("name", "Ben's");
+  ben.doc.commit();
+  m.doc.import(ben.doc.export({ mode: "update", from: m.doc.oplogVersion() }));
+  c0 = c1; c1 = byId();
+  ok("a collaborator's clip edit reads that clip again, not the others",
+    c1.get(ids[1]).name === "Ben's" && c1.get(ids[1]) !== c0.get(ids[1]) && c1.get(ids[0]) === c0.get(ids[0]) && c1.get(ids[2]) === c0.get(ids[2]));
+  // Delete Time (counters) from a collaborator moves what comes after.
+  ben.doc.import(m.doc.export({ mode: "update", from: ben.doc.oplogVersion() }));
+  ben.deleteTime(0, 3840);
+  ben.doc.commit();
+  m.doc.import(ben.doc.export({ mode: "update", from: m.doc.oplogVersion() }));
+  const after = byId();
+  ok("a collaborator's Delete Time moves the clips after it", after.get(ids[1])?.span.s === 0 && after.get(ids[2])?.span.s === 3840,
+    `${after.get(ids[1])?.span.s} ${after.get(ids[2])?.span.s}`);
+  ok("a collaborator's Delete Time reads the same as theirs", JSON.stringify(m.clips()) === JSON.stringify(ben.clips()));
+  // An uncommitted edit, then its commit.
+  t0 = tr();
+  m.node(a).data.set("name", "Drums");
+  ok("an uncommitted track edit shows at once", m.tracks().find((t) => t.id === a).name === "Drums");
+  m.doc.commit();
+  ok("and stays after its commit", m.tracks().find((t) => t.id === a).name === "Drums");
+  // Track order (a tree move) and a version preview (checkout).
+  const before = m.doc.frontiers();
+  m.node(b).moveBefore(m.node(a));
+  m.doc.commit();
+  ok("a track move shows", m.tracks().map((t) => t.id).join() === [b, a].join());
+  m.doc.checkout(before);
+  ok("a version preview shows that version", m.tracks().map((t) => t.id).join() === [a, b].join() && m.clips().length === 2);
+  m.doc.checkoutToLatest();
+  ok("and back to now", m.tracks().map((t) => t.id).join() === [b, a].join() && m.clips().length === 2);
+  // Renames and colors don't reach the engine; anything else does.
+  let snd = m.soundStamp();
+  m.setTrack(a, { name: "Kit", color: 3 });
+  ok("renaming or recoloring a track leaves the engine alone", m.soundStamp() === snd);
+  m.clip(ids[0]).set("name", "Fill"); m.doc.commit();
+  ok("renaming a clip leaves the engine alone", m.soundStamp() === snd);
+  m.setTrack(a, { mute: true });
+  ok("muting a track reaches the engine", m.soundStamp() !== snd);
+  snd = m.soundStamp();
+  m.setClip(ids[0], { gainDb: -3 });
+  ok("clip gain reaches the engine", m.soundStamp() !== snd);
+  snd = m.soundStamp();
+  m.clip(ids[0]).set("name", "Fill 2");
+  ok("an uncommitted write counts until it's committed", m.soundStamp() !== snd);
+  m.doc.commit();
+  const read = (x) => JSON.stringify([x.tracks(), x.clips(), x.markers(), x.routes()], (k, v) => v instanceof Map ? [...v] : v);
+  const f = new Model(new LoroDoc(), "x");
+  f.doc.import(m.doc.export({ mode: "snapshot" }));
+  ok("everything reads as a fresh model would", read(m) === read(f));
+}
 
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);

@@ -649,8 +649,11 @@ export class Engine {
     if (this.cmd && this.quanta() > this.cmd.quanta + 1) this.cmd = null;
     return !this.cmd;
   }
+  /** The frame the last Play or jump started from. */
+  from = 0;
   play(fromFrame: number) {
     if (!this.mod) return;
+    this.from = fromFrame;
     this.cmd = { playing: true, from: fromFrame, quanta: this.quanta() };
     this.mod._daw_play(fromFrame);
   }

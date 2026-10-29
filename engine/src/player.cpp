@@ -16,16 +16,6 @@ float shape(FadeShape s, float curve, float x) {
     return curve == 0.0f ? x : std::pow(x, std::exp2(-2.0f * curve));
 }
 
-// Envelope at clip-relative frame k (0 <= k < length).
-float envelope(const ClipPlay& c, int64_t k) {
-    float e = 1.0f;
-    if (c.fadeIn > 0 && k < c.fadeIn) e *= shape(c.inShape, c.inCurve, float(k) / float(c.fadeIn));
-    const int64_t rem = c.length - k;  // 1 at the last frame
-    if (c.fadeOut > 0 && rem <= c.fadeOut)
-        e *= shape(c.outShape, c.outCurve, float(rem - 1) / float(c.fadeOut));
-    return e;
-}
-
 }  // namespace
 
 float GainEnv::dbAt(int64_t f) const {
@@ -86,81 +76,122 @@ void Snapshot::prepare() {
 namespace {
 
 // Clips of track t from clip index ci (the track's first) into tl/tr.
+//
+// Each clip works in passes over its frames in the block, each a straight
+// loop the compiler can vectorize (Wasm SIMD, -msimd128): its gain per frame
+// (fades and the gain line only where they are), which frames it is heard at
+// (clips above hide it), its samples, then one multiply-add. The per-sample
+// version branched on all of these for every frame (Ardour comparison
+// 2026-10-29: 5.5x a plain mix loop).
 void renderClips(const Snapshot& s, int t, std::size_t ci, int64_t pos, int frames, float* tl, float* tr) {
-    bool covered[Player::kMaxBlock];
-    uint8_t crossed[Player::kMaxBlock];  // crossfade edges heard at this frame so far
+    constexpr int N = Player::kMaxBlock;
+    bool covered[N];
+    uint8_t crossed[N];  // crossfade edges heard at this frame so far
     std::fill(tl, tl + frames, 0.0f);
     std::fill(tr, tr + frames, 0.0f);
     std::fill(covered, covered + frames, false);
     std::fill(crossed, crossed + frames, uint8_t(0));
+    int open = frames;  // frames no clip hides yet
     const int64_t blockEnd = pos + frames;
-    for (; ci < s.clips.size() && s.clips[ci].track == t; ++ci) {
+    for (; ci < s.clips.size() && s.clips[ci].track == t && open > 0; ++ci) {
         const ClipPlay& c = s.clips[ci];
         const int64_t lo = std::max(pos, c.start);
         const int64_t hi = std::min(blockEnd, c.start + c.length);
         if (lo >= hi) continue;
-        const Source* src = c.source >= 0 && c.source < int(s.sources.size())
-                                ? &s.sources[std::size_t(c.source)]
-                                : nullptr;
+        const int i0 = int(lo - pos), n = int(hi - lo);
+        const int64_t k0 = lo - c.start;  // clip frame of lo
+        // Gain per frame: its fades where they are, the clip's gain, the gain
+        // line (in this order, so it adds up exactly as frame by frame did).
+        float g[N];
+        std::fill(g, g + n, 1.0f);
+        if (c.fadeIn > 0 && k0 < c.fadeIn) {
+            const int m = int(std::min<int64_t>(n, c.fadeIn - k0));
+            for (int j = 0; j < m; ++j) g[j] *= shape(c.inShape, c.inCurve, float(k0 + j) / float(c.fadeIn));
+        }
+        if (c.fadeOut > 0) {
+            // rem = length - k, 1 at the last frame; the fade is where rem <= fadeOut.
+            const int j0 = int(std::max<int64_t>(0, c.length - c.fadeOut - k0));
+            for (int j = j0; j < n; ++j) g[j] *= shape(c.outShape, c.outCurve, float(c.length - (k0 + j) - 1) / float(c.fadeOut));
+        }
+        for (int j = 0; j < n; ++j) g[j] = c.gain * g[j];
+        if (c.env >= 0 && std::size_t(c.env) < s.envs.size()) {
+            // A gain line is looked up once per straight piece in the block and
+            // stepped by a constant ratio within it (straight in dB is geometric
+            // in gain): a lookup and exp2 per sample made such clips cost 2.3x.
+            const GainEnv& env = s.envs[std::size_t(c.env)];
+            constexpr float kDbToLog2 = 0.16609640474f;  // log2(10) / 20
+            for (int64_t f = lo; f < hi;) {
+                const auto it = std::upper_bound(env.at.begin(), env.at.end(), f);
+                const int64_t until = it == env.at.end() ? hi : std::min(hi, *it);
+                const float d0 = env.dbAt(f);
+                float eg = std::exp2(d0 * kDbToLog2);
+                const float er = until > f + 1 ? std::exp2((env.dbAt(until) - d0) * kDbToLog2 / float(until - f)) : 1.0f;
+                for (; f < until; ++f) { g[f - lo] *= eg; eg *= er; }
+            }
+        }
+        // Where it's heard. A clip without audio still hides what is under
+        // it. A crossfade edge lets its partner through, the other side of
+        // the same crossfade, and nothing below the two of them.
+        const bool edges = (c.xfadeIn && k0 < c.fadeIn) || (c.xfadeOut && c.length - (k0 + n - 1) <= c.fadeOut);
+        if (open < frames)  // something above it in this block
+            for (int j = 0; j < n; ++j) if (covered[i0 + j]) g[j] = 0.0f;
+        for (int j = 0; j < n; ++j) {
+            const int i = i0 + j;
+            if (covered[i]) continue;
+            const int64_t k = k0 + j;
+            if (!edges || !((c.xfadeIn && k < c.fadeIn) || (c.xfadeOut && c.length - k <= c.fadeOut)) || ++crossed[i] == 2) {
+                covered[i] = true;
+                --open;
+            }
+        }
+        // Its samples.
+        float l[N], r[N];
+        const Source* src = c.source >= 0 && c.source < int(s.sources.size()) ? &s.sources[std::size_t(c.source)] : nullptr;
+        const int64_t sf0 = c.offset + k0;
+        int a = 0, b = 0;  // frames [a, b) have source samples
+        if (src && src->data) {
+            a = int(std::clamp<int64_t>(-sf0, 0, n));
+            b = int(std::clamp<int64_t>(src->frames - sf0, a, n));
+        }
+        std::fill(l, l + a, 0.0f);
+        std::fill(r, r + a, 0.0f);
+        if (b > a) {
+            const float* d = src->data + sf0 + a;  // frame a
+            const int m = b - a;
+            float* la = l + a;
+            float* ra = r + a;
+            if (c.channel >= 0 && c.channel < src->channels) {
+                const float* dc = d + c.channel * src->frames;
+                for (int j = 0; j < m; ++j) la[j] = ra[j] = dc[j];
+            } else if (src->channels == 1) {
+                for (int j = 0; j < m; ++j) la[j] = ra[j] = d[j];
+            } else {
+                const float* dr = d + src->frames;
+                for (int j = 0; j < m; ++j) { la[j] = d[j]; ra[j] = dr[j]; }
+            }
+        }
+        std::fill(l + b, l + n, 0.0f);
+        std::fill(r + b, r + n, 0.0f);
         // A live warp stream where it has audio, faded in from the source
         // over its first frames (daw/stream.h).
-        float sl[Player::kMaxBlock], sr[Player::kMaxBlock];
-        int sFirst = 0, sCount = 0;
-        int64_t fadeFrom = 0;
-        const int64_t r0 = c.streamAt + (lo - c.start);
-        if (c.stream >= 0 && s.streams) sCount = s.streams->fetch(c.stream, r0, int(hi - lo), sl, sr, sFirst, fadeFrom);
-        const GainEnv* env = c.env >= 0 && std::size_t(c.env) < s.envs.size() ? &s.envs[std::size_t(c.env)] : nullptr;
-        // A gain line is looked up once per straight piece in the block and
-        // stepped by a constant ratio within it (straight in dB is geometric
-        // in gain): a lookup and exp2 per sample made such clips cost 2.3x
-        // (Ardour comparison 2026-10-29).
-        constexpr float kDbToLog2 = 0.16609640474f;  // log2(10) / 20
-        float eg = 1.0f, er = 1.0f;
-        int64_t until = lo;  // where the current piece ends
-        auto piece = [&](int64_t f) {
-            const auto it = std::upper_bound(env->at.begin(), env->at.end(), f);
-            until = it == env->at.end() ? hi : std::min(hi, *it);
-            const float d0 = env->dbAt(f);
-            eg = std::exp2(d0 * kDbToLog2);
-            er = until > f + 1 ? std::exp2((env->dbAt(until) - d0) * kDbToLog2 / float(until - f)) : 1.0f;
-        };
-        for (int64_t f = lo; f < hi; ++f) {
-            const int i = int(f - pos);
-            float ev = 1.0f;
-            if (env) {
-                if (f >= until) piece(f);
-                ev = eg;
-                eg *= er;
-            }
-            if (covered[i]) continue;
-            const int64_t k = f - c.start;
-            // A clip without audio still hides what is under it. A crossfade
-            // edge lets its partner through, the other side of the same
-            // crossfade, and nothing below the two of them.
-            if (!((c.xfadeIn && k < c.fadeIn) || (c.xfadeOut && c.length - k <= c.fadeOut)) || ++crossed[i] == 2) covered[i] = true;
-            const int64_t sf = c.offset + k;
-            float l = 0.0f, r = 0.0f;
-            if (src && src->data && sf >= 0 && sf < src->frames) {
-                if (c.channel >= 0 && c.channel < src->channels) {
-                    l = r = src->data[c.channel * src->frames + sf];
-                } else if (src->channels == 1) {
-                    l = r = src->data[sf];
-                } else {
-                    l = src->data[sf];
-                    r = src->data[src->frames + sf];
-                }
-            }
-            const int j = int(f - lo);
-            if (j >= sFirst && j < sFirst + sCount) {
+        if (c.stream >= 0 && s.streams) {
+            float sl[N], sr[N];
+            int sFirst = 0, sCount = 0;
+            int64_t fadeFrom = 0;
+            const int64_t r0 = c.streamAt + k0;
+            sCount = s.streams->fetch(c.stream, r0, n, sl, sr, sFirst, fadeFrom);
+            for (int j = sFirst; j < sFirst + sCount; ++j) {
                 const int64_t into = r0 + j - fadeFrom;
                 const float x = into >= WarpStreams::kFade ? 1.0f : float(std::max<int64_t>(into, 0)) / WarpStreams::kFade;
-                l += (sl[j] - l) * x;
-                r += (sr[j] - r) * x;
+                l[j] += (sl[j] - l[j]) * x;
+                r[j] += (sr[j] - r[j]) * x;
             }
-            float g = c.gain * envelope(c, k);
-            if (env) g *= ev;
-            tl[i] += l * g;
-            tr[i] += r * g;
+        }
+        float* L = tl + i0;
+        float* R = tr + i0;
+        for (int j = 0; j < n; ++j) {
+            L[j] += l[j] * g[j];
+            R[j] += r[j] * g[j];
         }
     }
 }
@@ -522,12 +553,14 @@ void Player::renderInput(const Snapshot& s, int track, int64_t pos, float* outL,
 }
 
 void Player::renderMix(const Snapshot& s, int64_t pos, float* outL, float* outR, int frames, RouteBuffers& rb,
-                       const float* const* ext) {
+                       const float* const* ext, float* trackPeaks) {
     frames = std::clamp(frames, 0, kMaxBlock);
     std::fill(outL, outL + frames, 0.0f);
     std::fill(outR, outR + frames, 0.0f);
-    float peaks[kMaxTracks] = {};
-    route(s, pos, frames, ext, 0, -1, rb, outL, outR, peaks, -1, nullptr, nullptr);
+    float peaks[kMaxTracks];
+    float* pk = trackPeaks ? trackPeaks : peaks;
+    std::fill(pk, pk + std::min(s.tracks.size(), std::size_t(kMaxTracks)), 0.0f);
+    route(s, pos, frames, ext, 0, -1, rb, outL, outR, pk, -1, nullptr, nullptr);
 }
 
 void LiveControls::set(int t, int what, float v, uint64_t snapshotSeq) {
@@ -613,7 +646,7 @@ void Player::hold(const Snapshot& s, float* outL, float* outR, int frames) {
 
 void Player::process(const Snapshot& s, Transport& t, float* outL, float* outR, int frames,
                      float* trackPeaks, float& masterPeak, const float* const* ext, int tap, float* tapOut,
-                     const float* masterExt) {
+                     const float* masterExt, const float* masterPeaks) {
     frames = std::clamp(frames, 0, kMaxBlock);
     std::fill(outL, outL + frames, 0.0f);
     std::fill(outR, outR + frames, 0.0f);
@@ -644,6 +677,14 @@ void Player::process(const Snapshot& s, Transport& t, float* outL, float* outR, 
 
     const bool looping = t.loop && t.loopEnd > t.loopStart;
     TrackSmooth* sm = declick ? smooth_ : nullptr;
+    // The master's plug-ins play: the mix was made when it was sent to them,
+    // and so were the meters (Ardour comparison 2026-10-29: mixing again only
+    // for the meters doubled the cost of such songs).
+    const bool mixed = masterExt && masterPeaks && tap < 0;
+    if (mixed) {
+        std::copy(masterPeaks, masterPeaks + std::min(s.tracks.size(), std::size_t(kMaxTracks)), trackPeaks);
+        for (TrackSmooth& x : smooth_) x.set = false;  // the mix, if it comes back, starts where the snapshot is
+    }
     int done = 0;
     while (done < frames) {
         // Wrap only when playback reaches the loop end from before it, so
@@ -651,8 +692,9 @@ void Player::process(const Snapshot& s, Transport& t, float* outL, float* outR, 
         const bool inside = looping && t.position < t.loopEnd;
         int n = frames - done;
         if (inside) n = int(std::min<int64_t>(n, t.loopEnd - t.position));
-        route(s, t.position, n, ext, done, -1, rb_, outL + done, outR + done, trackPeaks, tap,
-              tapOut ? tapOut + done : nullptr, tapOut ? tapOut + kMaxBlock + done : nullptr, sm, live);
+        if (!mixed)
+            route(s, t.position, n, ext, done, -1, rb_, outL + done, outR + done, trackPeaks, tap,
+                  tapOut ? tapOut + done : nullptr, tapOut ? tapOut + kMaxBlock + done : nullptr, sm, live);
         if (masterExt) {
             std::copy(masterExt + done, masterExt + done + n, outL + done);
             std::copy(masterExt + kMaxBlock + done, masterExt + kMaxBlock + done + n, outR + done);

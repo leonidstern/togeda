@@ -8,7 +8,7 @@ import type { QuantizeSettings } from "../quantize";
 import { createContext, useContext } from "react";
 import type { SyncClient } from "../../sync/client";
 import type { Undo } from "../undo";
-import type { Signal } from "../../ui/store";
+import type { PanelSignal, Signal } from "../../ui/store";
 import type { BridgeClient } from "../bridge/client";
 import type { createPluginPanel } from "../bridge/panel";
 import type { Row } from "../canvas";
@@ -118,7 +118,7 @@ export type MenuEntry = "-"
 export type MenuState = { x: number; y: number; items: MenuEntry[]; keyboard?: boolean }; // keyboard: opened with Shift+F10 or the Menu key
 
 export type Ctx = {
-  ui: Signal;
+  ui: PanelSignal;
   /** Bumped when the tempo or signature at the playhead changes (the toolbar's fields). */
   here: Signal;
   model: Model;

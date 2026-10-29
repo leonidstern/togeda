@@ -223,7 +223,7 @@ bool process(int numInputs, const AudioSampleFrame* inputs, int numOutputs,
         const int64_t at = gTransport.position;
         float tapped[2 * kQuantum];
         gPlayer.process(s, gTransport, out, out + kQuantum, kQuantum, peaks, master, ext, tap,
-                        tap >= 0 ? tapped : nullptr, gStreams.master());
+                        tap >= 0 ? tapped : nullptr, gStreams.master(), gStreams.masterPeaks());
         if (tap >= 0 && gTransport.playing) daw::gInput.captureTrack(tapped, tapped + kQuantum, kQuantum, uint64_t(at));
         gStreams.advance(kQuantum);
     } else {

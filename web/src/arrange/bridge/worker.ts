@@ -55,12 +55,13 @@ function views() {
   f32 = new Float32Array(buf!);
 }
 
-function setLatency(k: number, samples: number) {
+function setLatency(k: number, samples: number, realign = false) {
   const old = Atomics.load(i32, word(k, W.latency));
   Atomics.store(i32, word(k, W.latency), samples);
   Atomics.store(i32, word(k, W.horizon), Math.min(MAX_HORIZON, BASE_HORIZON + samples));
-  // The running epoch is aligned for the old latency: restart the stream.
-  if (old !== samples) Atomics.store(i32, word(k, W.resetReq), 1);
+  // The running epoch is aligned for the old latency. A bridge that realigns
+  // fades it into the new one; with an older one, restart the stream.
+  if (old !== samples && !realign) Atomics.store(i32, word(k, W.resetReq), 1);
 }
 
 // Engine -> bridge: send every block written since last time.
@@ -135,9 +136,9 @@ function onJson(msg: BridgeMessage) {
     if (old !== undefined && old !== msg.stream) linkOfStream.delete(old);
     streamOfLink.set(k, msg.stream);
     linkOfStream.set(msg.stream, k);
-    setLatency(k, msg.latency);
+    setLatency(k, msg.latency, msg.realign);
   }
-  if (msg.t === "latency" && k !== undefined) setLatency(k, msg.samples);
+  if (msg.t === "latency" && k !== undefined) setLatency(k, msg.samples, msg.realign);
   post({ type: "json", msg });
 }
 
