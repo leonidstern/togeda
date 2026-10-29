@@ -6,6 +6,8 @@
 //   node docs/site/build.mjs [out]      # default out: docs/site/dist
 //
 // Pages: README.md -> /docs/, 05-arrangement.md -> /docs/arrangement.
+// A picture whose file is an .mp4 (docs/guide/videos, made by web/scripts/guide-videos.mjs) becomes a
+// silent looping video with its .jpg beside it as the poster, and a Pause button under it.
 // `/` sends people to /docs/ until togeda.app has a home page of its own.
 import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
@@ -33,6 +35,16 @@ const size = (src) => {
     return ` width="${Math.round(png.readUInt32BE(16) / 2)}" height="${Math.round(png.readUInt32BE(20) / 2)}"`;
   } catch { return ""; }
 };
+// The videos are recorded at 2x too; their size comes from the poster (a JPEG's SOF marker).
+const posterSize = (src) => {
+  try {
+    const jpg = readFileSync(join(guide, src.replace(/\.mp4$/, ".jpg")));
+    for (let o = 2; o < jpg.length; o += 2 + jpg.readUInt16BE(o + 2)) {
+      if (jpg[o + 1] >= 0xc0 && jpg[o + 1] <= 0xc2) return ` width="${Math.round(jpg.readUInt16BE(o + 7) / 2)}" height="${Math.round(jpg.readUInt16BE(o + 5) / 2)}"`;
+    }
+  } catch {}
+  return "";
+};
 const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 /** Bold, code, images and links inside one line. Links to other guide files become page links. */
@@ -40,6 +52,8 @@ function inline(s) {
   const code = [];
   s = s.replace(/`([^`]+)`/g, (_, c) => `\u0000${code.push(c) - 1}\u0000`);
   s = esc(s);
+  s = s.replace(/!\[([^\]]*)\]\(([^)]+\.mp4)\)/g, (_, alt, src) =>
+    `<video src="${version(src)}" poster="${version(src.replace(/\.mp4$/, ".jpg"))}"${posterSize(src)} muted loop playsinline webkit-playsinline disablepictureinpicture disableremoteplayback x-webkit-airplay="deny" preload="metadata" aria-label="${alt}"></video>`);
   s = s.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, (_, alt, src) => `<img src="${version(src)}" alt="${alt}"${size(src)} loading="lazy">`);
   s = s.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_, text, href) => {
     const m = href.match(/^([\w-]+\.md)(#.*)?$/);
@@ -99,7 +113,11 @@ function render(md) {
     const pic = one.match(/^<img src="([^"]+)" alt="([^"]*)"[^>]*>$/);
     // The caption is the picture's alt text, left out when it only repeats the heading above it.
     const caption = pic && pic[2] && pic[2].toLowerCase() !== heading ? `<figcaption>${pic[2]}</figcaption>` : "";
-    html.push(pic ? `<figure><a href="${pic[1]}">${one}</a>${caption}</figure>` : `<p>${one}</p>`);
+    // A video plays while it's on screen; Pause (always shown, never on hover) stops it for good.
+    const vid = one.match(/^<video [^>]*aria-label="([^"]*)"[^>]*><\/video>$/);
+    const said = vid && vid[1] && vid[1].toLowerCase() !== heading ? ` ${vid[1]}` : "";
+    html.push(vid ? `<figure class="video">${one}<figcaption><button type="button" class="pause">Play</button>${said}</figcaption></figure>`
+      : pic ? `<figure><a href="${pic[1]}">${one}</a>${caption}</figure>` : `<p>${one}</p>`);
   }
   return { title, body: html.join("\n") };
 }
@@ -112,6 +130,7 @@ const nav = (cur) => pages.map((p) => `<a href="${p.slug}"${p === cur ? ' aria-c
 rmSync(out, { recursive: true, force: true });
 mkdirSync(docs, { recursive: true });
 cpSync(join(guide, "images"), join(docs, "images"), { recursive: true });
+cpSync(join(guide, "videos"), join(docs, "videos"), { recursive: true });
 cpSync(join(here, "style.css"), join(docs, "style.css"));
 for (const f of ["favicon.svg", "apple-touch-icon.png"]) cpSync(join(here, f), join(out, f));
 // "Updated" under the name: the day the guide last changed, else today.
@@ -130,6 +149,25 @@ const cssVersion = createHash("sha1").update(readFileSync(join(here, "style.css"
 // to it. Every page sits under <base href="/docs/">, so the stylesheet and pictures resolve from /docs/.
 // The Togeda mark (bridge/tools/make-icon.py draws the same shape).
 const LOGO = '<svg class="logo" viewBox="0 4 20 12" aria-hidden="true"><path d="M0 4.4H20V16H15.23A5.6 5.6 0 1 0 4.77 16H0Z"/></svg>';
+// Videos play only while on screen and not with Reduce Motion on; Pause/Play under each one. The
+// button says what the video really does: iPhone Safari in Low Power Mode refuses to autoplay, and
+// then a tap (a user gesture) starts it.
+const VIDEOS = `<script>
+const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+for (const f of document.querySelectorAll("figure.video")) {
+  const v = f.querySelector("video"), b = f.querySelector(".pause");
+  let off = still, seen = false;
+  const label = () => { b.textContent = v.paused ? "Play" : "Pause"; };
+  const show = () => { if (seen && !off) v.play().catch(label); else v.pause(); label(); };
+  new IntersectionObserver(([e]) => { seen = e.isIntersecting; show(); }).observe(v);
+  const flip = () => { off = !v.paused; if (!off) seen = true; show(); };
+  b.addEventListener("click", flip);
+  v.addEventListener("click", flip);
+  v.addEventListener("play", label);
+  v.addEventListener("pause", label);
+  show();
+}
+</script>`;
 const shell = (title, cur, body) => `<!doctype html>
 <html lang="en">
 <head>
@@ -154,17 +192,20 @@ ${body}
 </main>
 <footer><a href="./">User guide</a><a href="/privacy">Privacy Policy</a></footer>
 </div>
+${body.includes("<video") ? VIDEOS : ""}
 </body>
 </html>
 `;
+// Under <base href="/docs/"> a bare "#spot" means /docs/#spot (the overview): name the page too.
+const onPage = (body, page) => body.replace(/href="#/g, `href="${page}#`);
 pages.forEach((p, n) => {
   const prev = pages[n - 1], next = pages[n + 1];
   const name = (q) => esc(q.file === "README.md" ? "Overview" : q.title);
   const pager = `<nav class="pager" aria-label="Previous and next">${prev ? `<span>Previous: <a href="${prev.slug}">${name(prev)}</a></span>` : "<span></span>"}${next ? `<span>Next: <a href="${next.slug}">${name(next)}</a></span>` : ""}</nav>`;
-  writeFileSync(join(docs, p.file === "README.md" ? "index.html" : `${p.slug}.html`), shell(p.file === "README.md" ? "Togeda guide" : `${p.title} · Togeda guide`, p, `${p.body}\n${pager}`));
+  writeFileSync(join(docs, p.file === "README.md" ? "index.html" : `${p.slug}.html`), shell(p.file === "README.md" ? "Togeda guide" : `${p.title} · Togeda guide`, p, `${onPage(p.body, p.slug)}\n${pager}`));
 });
 // The privacy policy (docs/site/privacy.md) at togeda.app/privacy.
 const privacy = render(readFileSync(join(here, "privacy.md"), "utf8"));
-writeFileSync(join(out, "privacy.html"), shell(`${privacy.title} · Togeda`, null, privacy.body));
+writeFileSync(join(out, "privacy.html"), shell(`${privacy.title} · Togeda`, null, onPage(privacy.body, "/privacy")));
 writeFileSync(join(out, "_redirects"), "/ /docs/ 302\n");
 console.log(`${pages.length} pages in ${docs}, privacy policy in ${out}`);

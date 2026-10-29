@@ -67,7 +67,7 @@ function Body({ q, close }: { q: Question; close: (a: string | boolean | FormAns
   return (
     <Form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); close(q.kind === "text" ? v : true); }}>
       <h2 className="m-0 text-title font-medium">{q.title}</h2>
-      {q.kind === "confirm" && q.message && <p className="m-0 text-text2 text-sm leading-[1.45]">{q.message}</p>}
+      {q.kind === "confirm" && q.message && <p className="m-0 text-text2 text-sm leading-[1.45] whitespace-pre-line">{q.message}</p>}
       {/* The label shows above the field: it often says what to type ("Timecode (HH:MM:SS:FF)"), and nothing hides behind a hover. */}
       {q.kind === "text" && (
         <label className="flex flex-col gap-1 text-sm text-text2">

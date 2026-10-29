@@ -43,7 +43,8 @@ The ruler has three rows:
   Its Time** takes it out of the song. Each moves every track's clips and
   automation with it, in one undo step. The **Sections** list in the browser
   panel shows them in order: click one to go there, or drag it above or below
-  another to move it in the song.
+  another to move it in the song. **Option**-drag copies it there instead
+  (drop it on its own lower half for a copy right after it).
 - **Bar numbers**: drag up or down to zoom, sideways to scroll; double-click
   to fit the whole song. A click moves the playhead there. With a range
   selected, a small blue flag marks its start and its end at the top of the
@@ -132,7 +133,7 @@ A clip has two zones, as in Live:
   so an Option-click that slips doesn't leave a duplicate. A clip that
   sits off the grid keeps its distance from the grid as it moves (Pro Tools'
   Relative Grid), and a drag straight up or down to another track keeps its
-  time. The arrow keys move the selected clips by the **Nudge** amount (see
+  time, even if your hand drifts a little sideways. The arrow keys move the selected clips by the **Nudge** amount (see
   below).
 - **Select time**: drag anywhere in a clip below its name bar, or on empty
   space. See [Selecting a range](#selecting-a-range) below.
@@ -283,11 +284,11 @@ To cut a bar out of the song or make room for a new intro, select a range of
 that length (on any track) and use:
 
 - **Delete Time** (**Cmd+Shift+Delete**): takes that time out of every track.
-  Everything after it, with its automation and sections, moves up to close
-  the gap.
+  Everything after it, with its automation, sections and comments, moves up
+  to close the gap.
 - **Insert Silence** (**Cmd+I**): adds that much empty time at the start of
   the range on every track. Clips across it are split, and everything from
-  there moves later.
+  there moves later, comments too.
 
 Both are in a range's right-click menu and undo in one step; the range stays
 selected after the undo. The loop moves with the song. Comments stay where
@@ -465,6 +466,13 @@ clip. **Save to Computer…** and DAWproject exports include the line.
   project; soloing stays yours.
 - **Cmd+Option+Up** and **Cmd+Option+Down** move the selected tracks up or
   down one place (also in the header's menu), each press one undo step.
+- **Make Inactive** in the header's menu (Pro Tools' wording) turns a track
+  off for everyone: it plays nothing, its plug-ins stop running in Togeda
+  Bridge, and it can't be soloed. Its header greys out and says
+  **Inactive**. **Make Active** brings it back. Use it for a track you want
+  to keep but not hear, and to free CPU on a big project.
+
+  ![An inactive Drums track](images/inactive-track.png)
 - While renaming a track, **Tab** saves the name and opens the next track's,
   **Shift+Tab** the one before.
 - A new track goes right after the selected one. **Cmd+Delete** deletes the
@@ -512,11 +520,13 @@ plays to, such as **→ Keys Bus**, when it isn't Main.
   you.
 - Click a name to see that plug-in in **Track View**; double-click it to open
   its **Plug-in Window**. Right-click for **Plug-in Window**, **Turn Off**,
-  **Swap…**, **Show in Track View** and **Delete**.
+  **Swap…**, **Show in Track View**, **Load Preset**, **Save as New Preset…**
+  and **Delete** (see [Presets](08-mixing.md#presets)).
 - **Swap…** puts another plug-in in its place, keeping its place, rack and
   on/off (it needs Togeda Bridge, which lists your plug-ins).
 - Drag an insert up or down to reorder it, or onto another track's header to
-  move it there. Hold **Option** to copy it instead, settings and all.
+  move it there, racks too. Hold **Option** to copy it instead, settings and
+  all. A preset dragged from the browser lands where you drop it.
 - **+** (or **+ Add Plug-in** on a track with none) lists your plug-ins to add
   one at the end. Plug-ins in your [collections](03-togeda-bridge.md#collections)
   come first. You can also drag one in from the browser's **Plug-ins**
@@ -541,7 +551,7 @@ is tagged **Used** on its lane. Copy to Main with nothing selected uses the
 whole take, and double-clicking a take lane selects the take under the
 pointer. Use the play button on a lane to hear just that take.
 
-![Vocals takes: two bars of Take 2 copied in at the Chorus, a range selected on Take 3](images/takes.png)
+![Two bars of Take 3 copied to the Vocals with Shift+Option+↑](videos/comping.mp4)
 
 ## Moving around
 

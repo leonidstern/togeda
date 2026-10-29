@@ -1,5 +1,5 @@
 // Audio menu in the info bar (Leo 2026-10-28: Audio as an icon there): latency mode (Low or Safe, ../latency.ts), the
-// output latency the browser reports, Chrome's dropout count, a warning when
+// output latency the browser reports, the dropouts heard while playing with where and why (../dropouts.ts), a warning when
 // the output device is not at 48 kHz, the direct monitoring tip, and the
 // MIDI controllers Togeda Bridge sees (../midi, MIDI Map mode).
 
@@ -12,6 +12,7 @@ import { BACKOFF_EVENTS, BACKOFF_WINDOW_MS, ENGINE_RATE, HIGH_LATENCY_MS } from 
 import { useApp } from "./ctx";
 import { RECORDING } from "../features";
 import { keyLabel } from "../keys";
+import { dropText } from "../dropouts";
 
 const khz = (r: number) => `${(r / 1000).toFixed(r % 1000 ? 1 : 0)} kHz`;
 
@@ -72,9 +73,11 @@ function AudioBody() {
           {total !== null && <span className="text-text3"> ({a.baseMs!.toFixed(1)} buffer + {a.outputMs!.toFixed(1)} device)</span>}
         </dd>
         <dt className="text-text2">Dropouts</dt>
-        <dd className="m-0" data-field="dropouts">{a.dropouts === null ? (a.started ? "Not reported by this browser" : "–") : a.dropouts}</dd>
+        <dd className="m-0" data-field="dropouts">{app.drops.list.length ? `${app.drops.total()} while playing`
+          : a.dropouts === null ? (a.started ? "None from plug-ins; this browser doesn't report its own" : "–") : "None while playing"}</dd>
         {a.deviceRate !== null && <><dt className="text-text2">Output device</dt><dd className="m-0" data-field="rate">{khz(a.deviceRate)}</dd></>}
       </dl>
+      <DropList />
       {total !== null && total > HIGH_LATENCY_MS && (
         <p id="audio-slow-warning" className="m-0 text-sm text-yellow">
           This output is slow, likely Bluetooth. Use wired headphones or your audio interface to record and play in time.
@@ -89,8 +92,62 @@ function AudioBody() {
       {RECORDING && <p className="m-0 text-text2 text-sm border-t border-white/10 pt-2.5">
         Recording: to hear yourself without delay, use your audio interface's direct monitoring. Takes are moved back by the latency automatically.
       </p>}
+      <PluginLoad />
       <MidiPorts />
     </>
+  );
+}
+
+/** Each dropout heard while playing, newest first: where, why, and a click goes there (Ardour's xrun markers). */
+function DropList() {
+  const app = useApp();
+  const list = app.drops.list;
+  if (!list.length) return null;
+  const name = (id: string) => app.model.track(id)?.name ?? "A track";
+  return (
+    <section id="audio-drops" className="flex flex-col gap-1 text-sm">
+      <div className="flex items-center gap-2">
+        <span className="flex-1 text-text2">Yellow marks on the ruler show where. Click a line to go there.</span>
+        <Button id="audio-drops-clear" className="p-0 border-0 bg-transparent text-accent text-sm cursor-default outline-none" onPress={() => app.drops.clear()}>Clear</Button>
+      </div>
+      <div className="flex flex-col max-h-[132px] overflow-y-auto -mx-1">
+        {[...list].reverse().slice(0, 50).map((d) => (
+          <Button key={`${d.at}-${d.cause}-${d.track ?? ""}`} data-drop={d.cause} onPress={() => app.act.locate(d.tick)}
+            className="grid grid-cols-[auto_1fr] gap-x-2 text-left px-1 py-0.5 border-0 rounded-1 bg-transparent text-text cursor-default outline-none hover:bg-white/6 data-focus-visible:bg-white/10">
+            <span className="text-text2 tabular-nums">{app.fmtPos(d.tick)}</span>
+            <span className="min-w-0 break-words">{dropText(d, name)}{d.n > 1 && <span className="text-text3"> · {d.n} times</span>}</span>
+          </Button>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+/** Togeda Bridge's plug-ins: the heaviest ones while playing (Ableton 12's Performance Impact, Ardour's DSP load) and sleeping on silence. */
+function PluginLoad() {
+  const { bridge, model, act } = useApp();
+  if (bridge.state !== "ready") return null;
+  const top = bridge.heaviestList(5).filter((x) => x.load >= 0.001 || bridge.asleep.has(`${x.track}|${x.key}`));
+  return (
+    <section id="audio-plugins" className="flex flex-col gap-1.5 border-t border-white/10 pt-2.5 text-sm">
+      <span className="font-medium text-base">Plug-ins</span>
+      {top.length > 0 && <>
+        <span className="text-text2">Heaviest while playing, as a share of one core. Click one to open its track.</span>
+        <div className="flex flex-col -mx-1">
+          {top.map((x) => (
+            <Button key={`${x.track}|${x.key}`} data-heavy={x.key} onPress={() => { act.selectTrack(x.track); act.setDetail("track"); }}
+              className="grid grid-cols-[1fr_auto] gap-x-2 text-left px-1 py-0.5 border-0 rounded-1 bg-transparent text-text cursor-default outline-none hover:bg-white/6 data-focus-visible:bg-white/10">
+              <span className="min-w-0 break-words">{x.name}<span className="text-text3"> · {model.track(x.track)?.name ?? "Track"}</span></span>
+              <span className="tabular-nums text-text2">{bridge.asleep.has(`${x.track}|${x.key}`) ? "Asleep" : `${(x.load * 100).toFixed(x.load < 0.1 ? 1 : 0)}%`}</span>
+            </Button>
+          ))}
+        </div>
+      </>}
+      <Checkbox id="audio-safe" isSelected={bridge.safe} onChange={(on) => bridge.setSafe(on)}>Plug-ins off for this song (safe mode)</Checkbox>
+      <p className="m-0 text-text2">Opens the song without loading its plug-ins, for when one makes Togeda Bridge close. Togeda offers it by itself after that happens twice.</p>
+      <Checkbox id="audio-sleep" isSelected={bridge.sleepSilent} onChange={(on) => bridge.setSleep(on)}>Sleep silent plug-ins</Checkbox>
+      <p className="m-0 text-text2">A plug-in with a second of silence in and out rests until sound comes, which saves CPU in sparse songs. Turn this off if a plug-in makes sound on its own, like noise or tape hiss.</p>
+    </section>
   );
 }
 

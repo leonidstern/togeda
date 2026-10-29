@@ -211,7 +211,10 @@ export async function mountCollab(h: CollabHooks) {
           const at = k.lastIndexOf("|");
           if (e && at > 0) (likes[k.slice(0, at)] ??= []).push(k.slice(at + 1));
         }
-        out.push({ ...v, id, voice: v.voice ?? null, resolved: v.resolved ?? null, editedAt: v.editedAt ?? null, deleted: v.deleted, replies, likes });
+        // A comment on a time moves with Delete Time, Insert Silence and tempo changes (Model.timeComments).
+        const d = v.anchor.k === "time" ? model.commentShift(id) : 0;
+        const anchor: Anchor = d && v.anchor.k === "time" ? { ...v.anchor, s: v.anchor.s + d, e: v.anchor.e === null ? null : v.anchor.e + d } : v.anchor;
+        out.push({ ...v, id, anchor, voice: v.voice ?? null, resolved: v.resolved ?? null, editedAt: v.editedAt ?? null, deleted: v.deleted, replies, likes });
       }
       // Whole-song comments first, then in timeline order.
       return out.sort((a, b) => (a.anchor.k === "song" ? -1 : c.tickOf(a.anchor)) - (b.anchor.k === "song" ? -1 : c.tickOf(b.anchor)) || a.at - b.at);
@@ -745,6 +748,14 @@ export async function mountCollab(h: CollabHooks) {
 
   comments = await openProject<{ colorIdx: number }>({ project, relayUrl: h.relayUrl, devUser: devUser(), doc: "comments" }, {});
   cmap = comments.doc.getMap("comments");
+  model.timeComments = () => {
+    const out: { id: string; s: number; track: string | null }[] = [];
+    for (const id of cmap?.keys() ?? []) {
+      const m = cmap!.get(id), a = m instanceof LoroMap ? m.get("anchor") as Anchor | undefined : undefined;
+      if (a?.k === "time" && typeof a.s === "number") out.push({ id, s: a.s, track: a.track ?? null });
+    }
+    return out;
+  };
   comments.onChange(() => {
     // A reply arriving in the thread I have open is read already.
     const t = c.panel === "comments" && c.openThread && document.visibilityState === "visible" ? c.threads().find((x) => x.id === c.openThread) : undefined;

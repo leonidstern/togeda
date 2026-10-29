@@ -63,6 +63,10 @@ RELAY_BIN=services/target/debug/relay node web/scripts/sync-e2e.mjs http://local
 # with MEDIA_JOBS_BIN, DAW_MEDIA and MEDIA_TOKEN_SECRET also upload and scratch recording
 RELAY_BIN=services/target/debug/relay node web/scripts/arrange-e2e.mjs http://localhost:4173/
 
+# Zoom and scroll smoothness at 30 tracks: draw time per frame and the
+# slowest frames for scroll, pinch, wheel zoom and deep zooms (relay on :8097)
+RELAY_BIN=services/target/debug/relay node web/scripts/zoom-bench.mjs http://localhost:4173/
+
 # Clip gain lines: points play and export through the engine, Clip View
 # adds, drags and removes them (relay on :8095). Optional screenshot folder.
 RELAY_BIN=services/target/debug/relay node web/scripts/clip-gain-e2e.mjs http://localhost:4173/
@@ -83,6 +87,14 @@ RELAY_BIN=services/target/debug/relay node web/scripts/main-checks-e2e.mjs http:
 # Main's inserts, Main staying in view with many tracks (relay on :8089).
 # Optional screenshot folder.
 RELAY_BIN=services/target/debug/relay node web/scripts/inserts-e2e.mjs http://localhost:4173/
+
+# Rack and plug-in presets: saving a rack and a plug-in to the account,
+# Compare, the Bridge's own presets, the browser's Racks group, loading onto
+# another track, racks dragged between tracks' inserts (relay on :8107; needs
+# the api with MEDIA_EDGE_URL and the media edge above). Optional screenshot
+# folder (the guide's presets-*.png).
+DATABASE_URL=... RELAY_BIN=services/target/debug/relay BRIDGE_BIN=build-bridge/daw-bridge-headless \
+  node web/scripts/presets-e2e.mjs http://localhost:4173/
 
 # Automation lanes: volume, pan and Main lanes in exports (not in For Mixing
 # stems), point editing with the pointer, Touch, Latch and Write to Selection
@@ -234,6 +246,14 @@ pnpm build && pnpm preview --port 4173
 `node scripts/guide-shots.mjs http://localhost:4173/` retakes the guide's
 Arrangement, Clip View and Mixer pictures into docs/guide/images (a user guide
 change ships with its pictures).
+
+`node scripts/guide-videos.mjs http://localhost:4173/ [clip ...]` records the
+guide's videos into docs/guide/videos: silent 2x 60 fps loops (H.264 .mp4 with a
+.jpg poster), all of them or the named ones. The pages run in slow time while
+recording (SLOW, default 3) because the screencast only manages 20-30 frames a
+second, so a run takes about half an hour. It needs ffmpeg; `review` also needs the
+media edge and media-jobs above, with the api started with
+`MEDIA_TOKEN_SECRET=dev`. A user guide change ships with its videos too.
 
 For Track View with plug-ins, run the bridge's headless build with its test
 plug-ins (see [bridge.md](bridge.md)):

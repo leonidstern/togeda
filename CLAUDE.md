@@ -40,6 +40,12 @@ follow, add one line here in the same PR.
   `docs/guide/images/*.png` in the same PR (`web/scripts/guide-shots.mjs` on
   the local stack, see docs/dev/setup.md). Removed features come out of the
   guide. The guide is public at togeda.app/docs and deploys from main.
+- **Guide videos move with the UI too** (Leo 2026-10-29): silent 2x 60 fps loops
+  in `docs/guide/videos/` showing collaboration and film/TV work (together,
+  comment, review, history, picture, cut, spot, stamps, aaf, deliver,
+  loudness, comping). A PR that changes
+  what one shows re-records it with `web/scripts/guide-videos.mjs <clip>`;
+  its header maps each clip to the UI it shows. Keep each under ~500 KB.
 - **UI and screenshot tests are local only** (align-check, menus-e2e and
   similar). Don't add GitHub Actions jobs for them. Actions minutes are
   limited: avoid pushes that start CI nobody needs.
@@ -66,6 +72,10 @@ follow, add one line here in the same PR.
   (no move, nudge or trim; shared; an Option-copy still works), Solo Safe is
   shared (Cmd-click S), section edits (duplicate, move, delete with time, the
   Sections list) move every track's clips and automation.
+- QoL picks (Leo 2026-10-29, "recs"): Make Inactive (Pro Tools) is shared and
+  stops playback, plug-ins and solo; comments on a time move with Delete
+  Time and Insert Silence, and keep their time on a tempo change only with a
+  picture or on a Time track (else they stay on their bar).
 - Test personas are long-time Pro Tools and Logic users: critique a feature
   against what they expect there.
 - Permissive licences only (MIT, BSD, zlib, Apache, MIT-0). GPL/AGPL/LGPL code
@@ -153,6 +163,18 @@ follow, add one line here in the same PR.
   selection, not pan or Out; VCAs are fader-only tracks (`vca: true`,
   members' `vcaOf`) applied in the engine. Both are made from the track menu,
   no keys (Cmd+G stays group tracks).
+- Presets (Leo 2026-10-29): racks and single plug-ins save to the person's
+  account (db `presets`, settings at `preset/<user>/<hash>`) and load in any
+  project as a copy, so collaborators hear them. Design A: a preset line
+  ‹ name ▾ › Compare Save under each rack title and plug-in card (Pro Tools/
+  Logic). Plug-ins' own presets and preset files load through Bridge.
+  Collections in the Save sheet are toggled colors, no "None" chip. Clicking a
+  rack's name doesn't open presets (double-click still renames).
+- Racks are compact like Live's (Leo 2026-10-29, compact rack A): a view
+  column (Macros, Devices, Map, Rand) down the left edge, plug-ins and racks
+  fold to 22 px strips with the name written bottom to top (a folded rack is
+  46 px with its view column), the rack's preset line sits in its title bar,
+  and only the macros in use show, in one column, plus "+ Macro".
 - Takes: comping like Pro Tools playlists (copy any range to Main, Shift+
   Option+Up); take lanes hidden by default.
 - Clip mouse zones like Live: the clip's name bar moves it, the rest selects
@@ -232,6 +254,13 @@ panel, edit summaries in History, FLAC for Clip FX renders, renaming inserts
 - Every Bridge-to-page message needs a Zod schema in
   `web/src/arrange/bridge/messages.ts` or the page drops it.
 - Never stretch or scan plug-ins on a real-time or main thread.
+- Timeline waveforms (2026-10-29, "zoom like native"): builds share a 4 ms
+  budget per frame (stretched shapes stand in), copies of a file share one
+  shape, and the fills under sample lines and lines with a few samples a
+  pixel are triangle meshes, never filled or unantialiased paths (a zigzag
+  path is a GPU stencil of overlapping fans: ~10 ms a clip each frame, and
+  the draw timer doesn't see it). Check with `web/scripts/zoom-bench.mjs`
+  (its frame gaps show GPU time).
 - Never write a clip's `span` raw: use `model.setSpan` / `stored()` (Delete
   Time counters).
 - Undo steps go through `undo.step(name, fn)` (web/src/arrange/undo.ts), never

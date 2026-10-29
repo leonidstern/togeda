@@ -33,6 +33,10 @@ export class Overview {
   private d: OverviewData | null = null;
   private sig = "";
   private drag: { kind: "move" | "l" | "r"; x: number; view: [number, number]; total: number } | null = null;
+  // The width from a ResizeObserver: reading clientWidth each frame forced a layout after the frame's DOM writes.
+  private w = 0;
+  // The clips' part of the redraw test, made again only when the tracks or the width change.
+  private tracksSig: { tracks: OverviewData["tracks"] | null; w: number; total: number; sig: string } = { tracks: null, w: 0, total: 0, sig: "" };
 
   constructor(private el: HTMLCanvasElement, private h: OverviewHost) {
     this.c = el.getContext("2d")!;
@@ -41,9 +45,11 @@ export class Overview {
     el.addEventListener("pointerup", () => { this.drag = null; });
     el.addEventListener("pointercancel", () => { this.drag = null; });
     el.addEventListener("dblclick", () => this.h.fit());
+    this.w = el.clientWidth;
+    new ResizeObserver(() => { this.w = el.clientWidth; }).observe(el);
   }
 
-  private width() { return this.el.clientWidth; }
+  private width() { return this.w; }
   private x(t: number) { return this.d ? (t / this.d.total) * this.width() : 0; }
   private t(x: number) { return this.d ? (x / this.width()) * this.d.total : 0; }
 
@@ -53,9 +59,11 @@ export class Overview {
     if (!w) return;
     const px = (t: number) => Math.round((t / d.total) * w);
     // What can be seen at this size: ticks rounded to pixels, so playing doesn't redraw every frame.
+    const ts = this.tracksSig;
+    if (ts.tracks !== d.tracks || ts.w !== w || ts.total !== d.total)
+      this.tracksSig = { tracks: d.tracks, w, total: d.total, sig: d.tracks.map((t) => [t.color, t.clips.map((c) => c.map(px))]).join("|") + JSON.stringify(d.tracks.length) };
     const sig = [w, dpr, d.total, px(d.playhead), d.view.map(px), d.loop && [px(d.loop.s), px(d.loop.e), d.loop.on],
-      d.pins.map(px), d.sections.map((s) => s.map(px)),
-      d.tracks.map((t) => [t.color, t.clips.map((c) => c.map(px))])].join("|") + JSON.stringify(d.tracks.length);
+      d.pins.map(px), d.sections.map((s) => s.map(px))].join("|") + this.tracksSig.sig;
     this.d = d;
     if (sig === this.sig) return;
     this.sig = sig;

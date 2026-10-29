@@ -254,8 +254,14 @@ await page.click(`#headers [data-solo="${ids.Drums}"]`);
 await page.evaluate((t) => { __arrange.locate(t); __arrange.play(); }, 13 * bar);
 await sleep(1500);
 await page.evaluate((ids) => { for (const id of Object.values(ids)) __arrange.engine.peak(id); }, ids);
-await sleep(1200); // two beats: the drums' hits
-const peaks = await page.evaluate((ids) => Object.fromEntries(Object.entries(ids).map(([n, id]) => [n, __arrange.engine.peak(id)])), ids);
+// The drums are a warped loop: right after a locate their render can take a moment, so the
+// peaks gather (highest per track) for up to 6 s until the drums have been heard.
+const peaks = {};
+for (let k = 0; k < 10 && !(peaks.Drums > 0.01); k++) {
+  await sleep(600);
+  const p = await page.evaluate((ids) => Object.fromEntries(Object.entries(ids).map(([n, id]) => [n, __arrange.engine.peak(id)])), ids);
+  for (const [n, v] of Object.entries(p)) peaks[n] = Math.max(peaks[n] ?? 0, v);
+}
 await page.evaluate(() => __arrange.stop());
 ok("soloing Drums keeps the solo-safe Keys playing", peaks.Drums > 0.01 && peaks.Keys > 0.01, JSON.stringify(peaks));
 ok("and mutes the other tracks", peaks.Bass < 0.001 && peaks.Guitar < 0.001, JSON.stringify(peaks));

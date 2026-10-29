@@ -133,9 +133,10 @@ each with a color: **Favorites**, **Orange**, **Yellow**, **Green** and
   the list first.
 - **See a collection:** choose it under **Collections**, below the browser's
   sections. Click **Collections** to open or fold the list; it starts folded
-  until a plug-in is in one, to leave room for the list below.
+  until a plug-in or preset is in one, to leave room for the list below.
 - **Rename a collection:** right-click it and choose **Rename Collection…**,
   or double-click it.
+- Presets go in collections too (see [Presets](08-mixing.md#presets)).
 - A plug-in's colored dots show which collections it's in. With the search
   empty, the **Add plug-in** list shows these plug-ins first, under **In
   Collections**.

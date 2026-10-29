@@ -7,7 +7,7 @@ Arrange, warp, mix and export with your collaborators, each on their own
 computer. Your own plug-ins and MIDI controllers run through **Togeda
 Bridge**, a small free app for Mac and Windows.
 
-![A project in Togeda](images/arrangement.png)
+![Ben moves the Bass clip on his screen; Anna sees his named cursor and the move as it happens](videos/together.mp4)
 
 ## Work together in real time
 
@@ -64,6 +64,51 @@ and work in timecode, frame by frame.
   timecode, and your tracks back out as an AAF for Pro Tools or the editor.
 
 See [Working to picture](04-picture.md).
+
+## Files in and out
+
+Bring in what the session, the shoot or the editor gives you, and send each
+person what they need.
+
+**In**
+
+- **Audio**: WAV, AIFF, FLAC, MP3, OGG and M4A. WAVs with a BWF time stamp
+  land at their time.
+- **Picture**: .mp4, .mov or .m4v.
+- **Projects**: `.dawproject` from Bitwig Studio, Cubase or Studio One, and
+  the editor's `.aaf` from Premiere Pro, Media Composer, Resolve or Pro Tools.
+
+**Out**
+
+- **Stems**: a WAV per track, all from the same start, with a reference mix
+  and `Session info.txt`. **Mix**: one WAV, plus an M4A copy if you like.
+  24-bit, 16-bit with dither or 32-bit float, at 48 or 44.1 kHz. Every WAV
+  carries a BWF time stamp.
+- **Video**: a `.mov` with your mix for the editor, or an `.mp4` to share.
+- **Projects**: `.dawproject` with plug-ins and automation, and `.aaf` for
+  Pro Tools and the editor.
+- **Comments**: markers for Pro Tools, Cubase or Logic (`.mid`), or a
+  spreadsheet (`.csv`).
+
+See [Add audio](01-getting-started.md#add-audio), [Export](09-export.md) and
+[Comments](02-working-together.md#comments).
+
+## Small tools that save time
+
+- **Your keys**: Pro Tools, Live, Logic, Cubase, Studio One or REAPER
+  shortcuts ([Key sets](11-shortcuts.md#key-sets-pro-tools-live-logic-cubase-studio-one-or-reaper)).
+- **Strip Silence** (**Cmd+U**), **Quantize Audio** (Beat Detective), and
+  **Tab** to the next hit.
+- **Delete Time** and **Insert Silence** across the whole song, and
+  **Option-drag** a section in the Sections list to copy it with its music.
+- **Repeat**, **Paste to Fill Selection** and **Consolidate**.
+- **Render with Plug-in** onto a clip (Clip FX), with earlier versions kept.
+- **Spot** to a timecode, **Spot to Original Time Stamp**, and **Go to
+  Position** (**Option+G**).
+- **Measure Loudness** of a range, a clip or the song: LUFS, true peak and
+  loudness range.
+- **Duplicate Track**, **Make Inactive**, **Find Track** (**Cmd+Option+F**)
+  and **Center Playhead** (**Option+C**).
 
 ## In this guide
 

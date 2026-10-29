@@ -65,6 +65,10 @@ export type FxSlot = {
   params: Record<string, number>; info: FxParamInfo[] | null; rack: string | null;
   /** Configure (Leo 2026-10-27, as Live's): the picture kind ("none" for none) and the knobs shown, by parameter id; null for automatic. */
   look: { kind: string | null; knobs: string[] | null };
+  /** The plug-in preset it was loaded from or saved as (PresetRef), else null. */
+  preset: PresetRef | null;
+  /** Folded to a narrow strip in Track View, as Live's devices (shared, like a rack's fold). */
+  folded: boolean;
 };
 /**
  * Plug-ins grouped together, as Live's Audio Effect Rack (Leo 2026-10-27;
@@ -75,7 +79,14 @@ export type FxSlot = {
  * people moving slots at once can't split a rack. A rack with no slots
  * left isn't shown; ungrouping marks it `deleted`.
  */
-export type FxRack = { id: string; name: string; bypass: boolean; folded: boolean; showMacros: boolean; macros: Macro[] };
+export type FxRack = {
+  id: string; name: string; bypass: boolean; folded: boolean;
+  /** Live's view column (Leo 2026-10-29, compact rack A): the macros and the devices, each shown or hidden. */
+  showMacros: boolean; showDevices: boolean;
+  /** Macros 1 to this many show even unmapped (+ Macro); mapped or named ones always show. */
+  macroCount: number;
+  macros: Macro[]; preset: PresetRef | null;
+};
 /**
  * A rack's macro knob, as in Live. Its value is in the rack map at `mv:<n>`,
  * a name someone gave it at `mn:<n>`, and each parameter it turns at
@@ -90,8 +101,73 @@ export type MacroMap = { slot: string; param: string; min: number; max: number }
 export const MACROS = 8;
 /** What a mapped parameter is at a macro value. */
 export const macroValue = (m: MacroMap, v: number) => m.min + (m.max - m.min) * v;
+/**
+ * A rack or plug-in preset (Leo 2026-10-29, presets.ts): the plug-ins in
+ * chain order with their settings by hash, parameter values, on/off and
+ * Configure look, and for a rack its name, switch and macros (mappings name
+ * plug-ins by their place in `slots`). In the account the hashes name
+ * settings in the person's preset storage; in a project, in the project's.
+ */
+export type PresetSlot = Pick<FxSlot, "plugin" | "name" | "vendor" | "format" | "bypass" | "params" | "info" | "look"> & { sh: string | null };
+export type PresetRack = {
+  name: string; bypass: boolean; showMacros: boolean;
+  macros: { v: number; name: string | null; maps: { slot: number; param: string; min: number; max: number }[] }[];
+};
+export type PresetBody = { v: 1; slots: PresetSlot[]; rack: PresetRack | null };
+/**
+ * Which preset a rack or slot came from, kept with it in the project under
+ * `preset` so everyone sees its name. `base` is the preset as loaded (or as
+ * last saved), with settings by the project's hashes: Changed compares with
+ * it and Compare and Back To bring it back, for collaborators too. `id` is
+ * the owner's preset (null for a plug-in's own factory preset).
+ */
+export type PresetRef = { id: string | null; name: string; by: string; factory?: boolean; base: PresetBody | null };
+/** Parameter values as Changed compares them: to three places. */
+const print = (b: PresetBody) => JSON.stringify([
+  b.slots.map((s) => [s.plugin, s.bypass, s.look.kind, s.look.knobs,
+    Object.keys(s.params).sort().map((k) => [k, Math.round(s.params[k] * 1000)])]),
+  b.rack && [b.rack.bypass, b.rack.macros.map((m) => [Math.round(m.v * 1000), m.name, m.maps.map((x) => [x.slot, x.param, Math.round(x.min * 1000), Math.round(x.max * 1000)])])],
+]);
+/**
+ * Whether a rack or plug-in as it is now (`now`) sounds and turns the same as
+ * its preset (names, settings blobs and looks of parameter lists aside). A
+ * value the preset has but the project doesn't was never touched since: a
+ * preset saved from a running plug-in holds every value.
+ */
+export const samePreset = (now: PresetBody, preset: PresetBody) => print(now) === print({
+  ...preset, slots: preset.slots.map((s, i) => ({ ...s, params: Object.fromEntries(Object.keys(now.slots[i]?.params ?? {}).map((k) => [k, s.params[k] ?? NaN])) })),
+});
+
+/**
+ * A rack (`rack:<id>`) or slot of a track as a preset, settings by the
+ * project's hashes, and its slots (for settings that are still inline);
+ * null when it isn't there.
+ */
+export function presetOf(t: Track, unit: string): { body: PresetBody; slots: FxSlot[] } | null {
+  const rackId = unit.startsWith("rack:") ? unit.slice(5) : null;
+  const slots = t.fx.filter((s) => (rackId ? s.rack === rackId : s.key === unit));
+  if (!slots.length) return null;
+  const rack = rackId ? t.racks.find((r) => r.id === rackId) : undefined;
+  return {
+    slots,
+    body: {
+      v: 1,
+      slots: slots.map((s) => ({ plugin: s.plugin, name: s.name, vendor: s.vendor, format: s.format, bypass: s.bypass, sh: s.stateHash,
+        params: { ...s.params }, info: s.info, look: { ...s.look } })),
+      rack: rack ? {
+        name: rack.name, bypass: rack.bypass, showMacros: rack.showMacros,
+        macros: rack.macros.map((m) => ({ v: m.v, name: m.name, maps: m.maps.flatMap((x) => {
+          const i = slots.findIndex((s) => s.key === x.slot);
+          return i < 0 ? [] : [{ slot: i, param: x.param, min: x.min, max: x.max }];
+        }) })),
+      } : null,
+    },
+  };
+}
+
 /** Whether a slot is off: its own switch, or its rack's. */
-export const fxOff = (t: Pick<Track, "racks">, s: FxSlot) => s.bypass || (!!s.rack && !!t.racks.find((r) => r.id === s.rack)?.bypass);
+/** A plug-in that doesn't run: bypassed, in a bypassed rack, or on an inactive track. */
+export const fxOff = (t: Pick<Track, "racks" | "off">, s: FxSlot) => !!t.off || s.bypass || (!!s.rack && !!t.racks.find((r) => r.id === s.rack)?.bypass);
 /** A saved parameter: `steps` is how many values it has when it steps (2: on/off), absent when smooth. */
 export type FxParamInfo = { id: string; name: string; unit: string; text: string; steps?: number };
 // base64 chars, 180 KB of settings: one doc update has to fit the relay's
@@ -148,6 +224,8 @@ export type Track = {
   mix?: string | null;
   /** Solo Safe (Pro Tools' Cmd-click on S): soloing other tracks never mutes it. Shared. */
   safe?: boolean;
+  /** Inactive (Pro Tools' Make Inactive): plays nothing, its plug-ins don't run, it can't solo. Shared. */
+  off?: boolean;
 };
 /** Whether a track can hold clips: a group or a VCA can't. */
 export const holdsClips = (t: Track | undefined) => !!t && t.kind === "audio" && !t.group && !t.vca;
@@ -469,9 +547,11 @@ export class Model {
   private memo = new Map<string, unknown[]>();
   private memoAt = "";
   private cached<T>(name: string, make: () => T[]): T[] {
-    // Uncommitted edits (a drag writes as it goes, commits on release) only
-    // add ops, so their count tells one pending state from the next.
-    const at = `${JSON.stringify(this.doc.frontiers())}+${this.doc.getPendingTxnLength()}`;
+    // Ops are only ever added (edits, undo, collaborators' changes), so the
+    // count tells one state from the next, and uncommitted edits (a drag
+    // writes as it goes, commits on release) count as pending until then.
+    // Reading the frontiers each time cost a frame 2-3 ms of text decoding.
+    const at = `${this.doc.opCount()}+${this.doc.getPendingTxnLength()}`;
     if (at !== this.memoAt) { this.memo.clear(); this.memoAt = at; }
     let v = this.memo.get(name) as T[] | undefined;
     if (!v) { v = make(); this.memo.set(name, v); }
@@ -566,6 +646,7 @@ export class Model {
           vcaOf: kind === "audio" ? peer.or(peer.str, d.get("vcaOf"), null) : null,
           mix: kind === "audio" ? peer.or(peer.str, d.get("mix"), null) : null,
           ...(d.get("safe") === true ? { safe: true } : {}),
+          ...(d.get("off") === true ? { off: true } : {}),
         };
       });
   }
@@ -675,6 +756,22 @@ export class Model {
     const map = this.shiftMap();
     this.doc.getCounter(`dt:${id}`).increment(ticks);
     map.set(id, (map.get(id) ?? 0) + ticks);
+  }
+  /**
+   * Comments on a time (they live in the comments doc, collab.ts): their ids,
+   * stored start and track. Delete Time, Insert Silence and tempo changes move
+   * them with the same `dt:<id>` counters, kept in the song so Undo puts them back.
+   */
+  timeComments: () => { id: string; s: number; track: string | null }[] = () => [];
+  /** How far Delete Time, Insert Silence and tempo changes moved a time comment. */
+  commentShift(id: string): number { return this.shiftOf(id); }
+  /** Moves time comments on `tracks` (null: every one) the way `at` says, from where each is now. */
+  private shiftComments(at: (tick: number) => number, tracks: string[] | null = null) {
+    for (const c of this.timeComments()) {
+      if (tracks && !(c.track && tracks.includes(c.track))) continue;
+      const now = c.s + this.shiftOf(c.id);
+      this.shiftBy(c.id, Math.max(0, Math.round(at(now))) - now);
+    }
   }
   /** A clip's span as stored. */
   private stored(id: string, span: Span): Span {
@@ -1034,6 +1131,11 @@ export class Model {
     this.doc.commit();
   }
   /** Solo Safe on or off for several tracks, one undo step. */
+  /** Make Inactive or Make Active (Track.off). */
+  setInactive(ids: string[], off: boolean) {
+    for (const id of ids) { const d = this.trackNode(id)?.data; if (d) { if (off) d.set("off", true); else d.delete("off"); } }
+    this.doc.commit();
+  }
   setSoloSafe(ids: string[], on: boolean) {
     for (const id of ids) { const d = this.trackNode(id)?.data; if (d) { if (on) d.set("safe", true); else d.delete("safe"); } }
     this.doc.commit();
@@ -1079,6 +1181,14 @@ export class Model {
     const m = this.fxSlot(trackId, key);
     if (!m) return;
     m.set("deleted", { by: this.user, at: Date.now() });
+    this.doc.commit();
+  }
+  /** Folds a device to a strip in Track View, or opens it. */
+  setFxFolded(trackId: string, key: string, folded: boolean) {
+    const m = this.fxSlot(trackId, key);
+    if (!m) return;
+    if (folded) m.set("folded", true);
+    else m.delete("folded");
     this.doc.commit();
   }
   setFxBypass(trackId: string, key: string, bypass: boolean) {
@@ -1154,10 +1264,11 @@ export class Model {
     if (rack instanceof LoroMap) rack.set("deleted", { by: this.user, at: Date.now() });
     this.doc.commit();
   }
-  setRack(trackId: string, rackId: string, patch: Partial<Pick<FxRack, "name" | "bypass" | "folded" | "showMacros">>) {
+  setRack(trackId: string, rackId: string, patch: Partial<Pick<FxRack, "name" | "bypass" | "folded" | "showMacros" | "showDevices" | "macroCount">>) {
     const rack = this.rackMap(trackId, rackId);
     if (!rack) return;
-    for (const [k, v] of Object.entries(patch)) rack.set(k === "showMacros" ? "macros" : k, v as never);
+    const keys: Record<string, string> = { showMacros: "macros", showDevices: "devices", macroCount: "mc" };
+    for (const [k, v] of Object.entries(patch)) rack.set(keys[k] ?? k, v as never);
     this.doc.commit();
   }
   private rackMap(trackId: string, rackId: string): LoroMap | undefined {
@@ -1317,6 +1428,103 @@ export class Model {
       if (r) while (at < rest.length && rest[at].rack === r) at++;
     }
     this.placeUnit(trackId, `rack:${rackId}`, at);
+  }
+  // ---------- Presets (presets.ts) ----------
+
+  /**
+   * Puts a preset into a chain as one undo step, so it starts at `index` in
+   * the chain as it is without `replace` (a slot key or `rack:<id>`, taken
+   * out). Its plug-ins get new keys, so the bridge loads them fresh with the
+   * preset's settings; their hashes must already be the project's
+   * (presets.ts). A rack preset brings its own rack (after a rack it lands
+   * in, as placeUnit); a plug-in preset replacing a slot in a rack keeps
+   * that place and the macro mappings, and one dropped inside a rack joins
+   * it. Returns the new unit: a slot key or `rack:<id>`.
+   */
+  placePreset(trackId: string, body: PresetBody, index: number, replace: string | null, ref: PresetRef | null, inline: (string | null)[] = []): string | null {
+    const data = this.fxNode(trackId);
+    if (!data || !body.slots.length) return null;
+    const gone = { by: this.user, at: Date.now() };
+    let fx = readFx(data);
+    const keys = body.slots.map(() => newId());
+    let joins: string | null = null;
+    if (replace) {
+      const rackId = replace.startsWith("rack:") ? replace.slice(5) : null;
+      const old = fx.filter((s) => (rackId ? s.rack === rackId : s.key === replace));
+      if (!rackId && old[0]?.rack && !body.rack) {
+        // the same place in its rack, and the macros that turned it
+        joins = old[0].rack;
+        const r = data.get(`rack:${joins}`);
+        if (r instanceof LoroMap) for (const k of r.keys()) {
+          const [, n, slot, ...param] = k.split(":");
+          if (k.startsWith("map:") && slot === replace) r.set(`map:${n}:${keys[0]}:${param.join(":")}`, r.get(k) as never);
+        }
+      }
+      for (const s of old) (data.get(`fx:${s.key}`) as LoroMap).set("deleted", gone);
+      const r = rackId ? data.get(replace) : null;
+      if (r instanceof LoroMap) r.set("deleted", gone);
+      fx = fx.filter((s) => !old.includes(s));
+    }
+    let at = Math.max(0, Math.min(fx.length, index));
+    const inside = fx[at - 1]?.rack && fx[at - 1].rack === fx[at]?.rack ? fx[at].rack : null;
+    if (body.rack && inside) while (at < fx.length && fx[at].rack === inside) at++;
+    else if (!body.rack && !joins) joins = inside;
+    const before = fx[at - 1]?.pos, after = fx[at]?.pos, n = keys.length;
+    const pos = (i: number) => (before !== undefined && after !== undefined ? before + ((after - before) * (i + 1)) / (n + 1)
+      : before !== undefined ? before + 1 + i : after !== undefined ? after - n + i : i);
+    const rackId = body.rack ? newId() : joins;
+    const stored = ref && { ...ref, base: ref.base && { ...ref.base, slots: ref.base.slots.map((x) => ({ ...x, info: null })) } };
+    body.slots.forEach((p, i) => {
+      const m = data.setContainer(`fx:${keys[i]}`, new LoroMap());
+      for (const [k, v] of Object.entries({ plugin: p.plugin, name: p.name, vendor: p.vendor, format: p.format, bypass: p.bypass, pos: pos(i), by: this.user }))
+        m.set(k, v as never);
+      if (p.sh) m.set("sh", p.sh);
+      else if (inline[i]) m.set("state", inline[i]!); // settings from before hashes, copied as they are
+      if (p.info) m.set("info", p.info.slice(0, MAX_FX_INFO));
+      for (const [id, v] of Object.entries(p.params)) m.set(`p:${id}`, v);
+      if (p.look.kind !== null) m.set("kind", p.look.kind);
+      if (p.look.knobs) m.set("knobs", p.look.knobs.slice(0, 16));
+      if (rackId) m.set("rack", rackId);
+      if (!body.rack && stored) m.set("preset", stored as never);
+    });
+    if (body.rack) {
+      const r = data.setContainer(`rack:${rackId}`, new LoroMap());
+      r.set("name", body.rack.name.slice(0, 64) || "Rack");
+      r.set("by", this.user);
+      if (body.rack.bypass) r.set("bypass", true);
+      if (!body.rack.showMacros) r.set("macros", false);
+      body.rack.macros.slice(0, MACROS).forEach((m, n) => {
+        if (m.v) r.set(`mv:${n}`, m.v);
+        if (m.name) r.set(`mn:${n}`, m.name.slice(0, 64));
+        for (const x of m.maps) if (keys[x.slot]) r.set(`map:${n}:${keys[x.slot]}:${x.param}`, [x.min, x.max]);
+      });
+      if (stored) r.set("preset", stored as never);
+    }
+    this.doc.commit();
+    return body.rack ? `rack:${rackId}` : keys[0];
+  }
+  /**
+   * A plug-in's own preset, loaded by the plug-in itself (presets.ts): its
+   * settings (by hash, else inline when they fit) and every value, and the
+   * preset it is now, as one undo step.
+   */
+  setFactoryPreset(trackId: string, key: string, sh: string | null, state: string, params: Record<string, number>, ref: PresetRef) {
+    const m = this.fxSlot(trackId, key);
+    if (!m) return;
+    if (sh) { m.set("sh", sh); if (m.get("state") != null) m.set("state", null); }
+    else if (state.length <= MAX_FX_STATE) { m.set("state", state); if (m.get("sh") != null) m.set("sh", null); }
+    for (const [id, v] of Object.entries(params)) if (Math.abs(((m.get(`p:${id}`) as number) ?? -1) - v) >= 1e-6) m.set(`p:${id}`, v);
+    m.set("preset", { ...ref, base: ref.base && { ...ref.base, slots: ref.base.slots.map((x) => ({ ...x, info: null })) } } as never);
+    m.set("by", this.user);
+    this.doc.commit();
+  }
+  /** Which preset a rack (`rack:<id>`) or slot is now (after Save or Save As), or none. */
+  setPresetRef(trackId: string, unit: string, ref: PresetRef | null) {
+    const m = unit.startsWith("rack:") ? this.rackMap(trackId, unit.slice(5)) : this.fxSlot(trackId, unit);
+    if (!m) return;
+    if (ref) m.set("preset", { ...ref, base: ref.base && { ...ref.base, slots: ref.base.slots.map((x) => ({ ...x, info: null })) } } as never);
+    else m.delete("preset");
+    this.doc.commit();
   }
   /** One parameter, as it changes. `commit` false while a drag goes on. */
   setFxParam(trackId: string, key: string, paramId: string, v: number, commit = true) {
@@ -2039,6 +2247,7 @@ export class Model {
       if (m.tick >= e) this.shiftBy(m.id, -len);
       else if (m.tick > s) { if (atCut) this.markerMap.delete(m.id); else { this.moveMarker(m, s); atCut = true; } }
     }
+    this.shiftComments((t) => (t >= e ? t - len : t > s ? s : t));
     this.doc.commit();
   }
 
@@ -2067,6 +2276,7 @@ export class Model {
       if (p && p[1] + (shifts.get(id) ?? 0) >= s) this.shiftBy(id, len);
     }
     for (const m of this.markers()) if (m.tick >= s) this.shiftBy(m.id, len);
+    this.shiftComments((t) => (t >= s ? t + len : t));
     this.doc.commit();
   }
 
@@ -2083,6 +2293,7 @@ export class Model {
     for (const c of work.values()) if (on.has(c.span.t)) lanes.set(`${c.span.t}/${c.lane}`, [c.span.t, c.lane]);
     for (const [t, lane] of lanes.values()) this.clearSpan(t, lane, s, e, new Set(), work);
     for (const c of work.values()) if (on.has(c.span.t) && c.span.s >= e) this.shiftBy(c.id, -len);
+    this.shiftComments((t) => (t >= e ? t - len : t > s ? s : t), tracks);
     this.doc.commit();
   }
   /** Insert Silence on `tracks` only: their clips from s on move `len` later, a clip across s is split. One undo step. */
@@ -2100,6 +2311,7 @@ export class Model {
         offset: c.span.o + head, lane: c.lane, ch: c.ch }, false);
       this.copySound(right, { ...c, fades: null });
     }
+    this.shiftComments((t) => (t >= s ? t + len : t), tracks);
     this.doc.commit();
   }
 
@@ -2704,6 +2916,9 @@ export class Model {
       if (p && timed.has(p[0].slice(0, p[0].lastIndexOf("/")))) pts.set(id, [p[0], to(p[1] + d) - d, p[2], p[3] ?? 0]);
     }
     for (const m of this.markers()) if (m.time) this.moveMarker(m, to(m.tick));
+    // Comments keep their time with a picture (as sections do) or on a Time track.
+    if (this.video()) this.shiftComments(to);
+    else this.shiftComments(to, [...timed]);
   }
   /** Marks clips spotted to the picture (see Clip.spot). */
   setSpotted(ids: string[]) {
@@ -2746,10 +2961,12 @@ function readFx(d: LoroMap): FxSlot[] {
       pos: peer.or(peer.num, m.get("pos"), 0), params, info: peer.or(peer.paramInfo, m.get("info"), null),
       rack: peer.or(peer.str, m.get("rack"), null),
       look: { kind: peer.or(peer.str, m.get("kind"), null), knobs: peer.or(peer.knobs, m.get("knobs"), null) },
+      preset: peer.or(peer.presetRef, m.get("preset"), null),
+      folded: !!m.get("folded"),
     });
   }
   const legacy = out.length ? null : peer.or(peer.legacyFx, d.get("fx"), null);
-  if (legacy) return legacy.map((s, i) => ({ ...s, stateHash: null, pos: i, params: {}, info: null, rack: null, look: { kind: null, knobs: null } }));
+  if (legacy) return legacy.map((s, i) => ({ ...s, stateHash: null, pos: i, params: {}, info: null, rack: null, look: { kind: null, knobs: null }, preset: null, folded: false }));
   // A slot naming a rack that is gone plays on its own.
   for (const s of out) {
     const r = s.rack ? d.get(`rack:${s.rack}`) : null;
@@ -2783,6 +3000,7 @@ function readRacks(d: LoroMap): FxRack[] {
       macros[n].maps.push({ slot, param: k.slice(b + 1), min: r[0], max: r[1] });
     }
     return { id, name: peer.or(peer.str, m.get("name"), "Rack"), bypass: !!m.get("bypass"), folded: !!m.get("folded"),
-      showMacros: m.get("macros") !== false, macros };
+      showMacros: m.get("macros") !== false, showDevices: m.get("devices") !== false,
+      macroCount: Math.max(0, Math.min(MACROS, Math.round(peer.or(peer.num, m.get("mc"), 0)))), macros, preset: peer.or(peer.presetRef, m.get("preset"), null) };
   });
 }
