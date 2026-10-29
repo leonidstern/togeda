@@ -36,7 +36,7 @@ export const autoPt = z.tuple([z.string(), z.int(), finite, z.optional(z.int().c
 export const autoWr = z.tuple([z.string(), finite, finite, z.array(z.string())]);
 export const autoMeta = z.object({ read: z.optional(z.boolean()) });
 /** A section marker; its tick is less its Delete Time shift (model.ts shifts), so it can be below 0. `lock`: kept at its time (model.ts Marker.time). */
-export const marker = z.object({ tick: finite, name: z.string(), lock: z.optional(z.boolean()) });
+export const marker = z.object({ tick: finite, name: z.string(), lock: z.optional(z.boolean()), color: z.optional(z.number()) });
 /** A Project Audio file everyone in the project sees, and the folders they sit in (Leo 2026-10-27). */
 export const file = z.object({
   name: z.string(), frames: z.number().check(z.gte(0)), folder: z.nullable(z.string()),

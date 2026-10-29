@@ -356,7 +356,7 @@ export type Warpable = Pick<Clip, "warp" | "wb"> & { wm?: readonly WarpMarker[] 
  * Lock SMPTE Position): the `lock` key when someone chose, else locked in a
  * project with a picture.
  */
-export type Marker = { id: string; tick: number; name: string; time: boolean };
+export type Marker = { id: string; tick: number; name: string; time: boolean; color?: number };
 /** A file in Project Audio, shared by everyone in the project; `folder` null is the top level. */
 export type ProjectFile = { hash: string; name: string; frames: number; folder: string | null; by: string; at: number; deleted: boolean; stamp?: number };
 export type ProjectFolder = { id: string; name: string; pos: number };
@@ -862,7 +862,7 @@ export class Model {
       .flatMap((id) => {
         const v = this.markerMap.get(id);
         const m = peer.valid(peer.marker, v instanceof LoroMap ? v.toJSON() : v, `marker ${id}`);
-        return m ? [{ id, tick: Math.max(0, m.tick + (shifts.get(id) ?? 0)), name: m.name, time: m.lock ?? !!this.video() }] : [];
+        return m ? [{ id, tick: Math.max(0, m.tick + (shifts.get(id) ?? 0)), name: m.name, time: m.lock ?? !!this.video(), ...(m.color !== undefined ? { color: m.color } : {}) }] : [];
       })
       .sort((a, b) => a.tick - b.tick || (a.id < b.id ? -1 : 1));
   }
@@ -1010,8 +1010,11 @@ export class Model {
   }
   private nextCt(): number { return Math.max(Date.now(), this.maxCt() + 1); } // CD-28
 
-  addTrack(name: string, color?: number): string {
+  /** A new audio track, at the end or right after track `after` (Pro Tools: under the selected track). */
+  addTrack(name: string, color?: number, after?: string | null): string {
     const node = this.newNode();
+    const prev = after ? this.trackNode(after) : undefined;
+    if (prev) node.moveAfter(prev);
     const d = node.data;
     d.set("kind", "audio");
     d.set("name", name);
@@ -2029,6 +2032,77 @@ export class Model {
     return out;
   }
 
+  /**
+   * Quantize Audio by slices (./quantize.ts, Pro Tools' Beat Detective):
+   * cuts every clip on `tracks` in ticks [s, e) at each move's `from` and at
+   * s and e, the same cuts on every track so a kit stays in phase, and moves
+   * each piece by its cut's move (pieces before the first cut stay). A piece
+   * that now runs into the next one is trimmed; with `fill`, a gap is filled
+   * by starting the next piece earlier in its audio (its hit isn't doubled),
+   * and every cut gets a crossfade of `xf` frames. Doesn't commit; returns
+   * the new pieces.
+   */
+  sliceAudio(tracks: string[], s: number, e: number, moves: { from: number; to: number }[], o: { fill: boolean; xf: number }): string[] {
+    const bounds = [{ at: s, d: 0 }, ...moves.filter((m) => m.from > s && m.from < e).map((m) => ({ at: m.from, d: m.to - m.from })), { at: e, d: 0 }];
+    const dOf = (x: number) => { let d = 0; for (const b of bounds) { if (b.at > x) break; d = b.d; } return d; };
+    const made: string[] = [];
+    type Piece = { id: string; src: Clip; s: number; o: number; n: number; prev: Piece | null };
+    const as = (p: Piece): Clip => ({ ...p.src, span: { ...p.src.span, s: p.s, o: p.o, n: p.n } });
+    for (const t of tracks) {
+      const pieces: Piece[] = [];
+      for (const c of this.clips()) {
+        if (c.lane || c.span.t !== t) continue;
+        const c0 = c.span.s, c1 = c0 + this.lengthTicks(c);
+        if (c1 <= s || c0 >= e) continue;
+        const edges = [c0, ...bounds.map((b) => b.at).filter((x) => x > c0 && x < c1), c1];
+        if (edges.length === 2 && dOf(c0) === 0) continue;
+        let prev: Piece | null = null;
+        for (let k = 0; k + 1 < edges.length; k++) {
+          const a = edges[k], b = edges[k + 1], last = k + 2 === edges.length;
+          const off = k ? this.ticksToSrc(c, a - c0) : 0, end = last ? c.span.n : this.ticksToSrc(c, b - c0), n = end - off;
+          if (n <= 0) continue;
+          const at = a + dOf(a);
+          const fades: Fades | null = c.fades ? [k === 0 ? c.fades[0] : 0, last ? c.fades[1] : 0, c.fades[2], c.fades[3]] : null;
+          let id = c.id;
+          if (k === 0) {
+            this.clip(c.id)!.set("span", this.stored(c.id, { ...c.span, s: at, n }));
+            if (fades) this.clip(c.id)!.set("fades", fades);
+          } else {
+            id = this.addClip({ track: t, tick: at, blob: c.blob, frames: n, name: c.name, offset: c.span.o + off, ch: c.ch }, false);
+            this.copySound(id, { ...c, fades, xf: null });
+            made.push(id);
+          }
+          const p: Piece = { id, src: c, s: at, o: c.span.o + off, n, prev };
+          pieces.push(p);
+          prev = p;
+        }
+      }
+      // Where neighbours from one clip now meet: trim an overlap, fill a gap, crossfade the cut.
+      for (const b of pieces) {
+        const a = b.prev;
+        if (!a) continue;
+        const aEnd = a.s + this.srcToTicks(as(a), a.n);
+        if (b.s < aEnd - 0.5) {
+          a.n = Math.max(1, this.ticksToSrc(as(a), b.s - a.s));
+          this.clip(a.id)!.set("span", this.stored(a.id, as(a).span));
+        } else if (o.fill && b.s > aEnd + 0.5) {
+          const want = this.ticksToSrc(as(b), b.s - aEnd, Math.max(0, b.o - this.ticksToSrc(as(b), b.s - aEnd))), need = Math.min(b.o, Math.max(0, want));
+          if (need > 0) {
+            const back = this.srcToTicks(as(b), need, b.o - need);
+            b.s = Math.round(b.s - back); b.o -= need; b.n += need;
+            this.clip(b.id)!.set("span", this.stored(b.id, as(b).span));
+          }
+        }
+        if (o.fill && o.xf > 0) {
+          const m = this.clip(b.id)!, f = (m.get("fades") as Fades | undefined) ?? [0, 0, "eqp", "eqp"];
+          const xf = Math.min(o.xf, b.o, Math.floor(b.n / 2));
+          if (xf > 0) { m.set("fades", [xf, f[1], "eqp", f[3]]); m.set("xf", xf); }
+        }
+      }
+    }
+    return made;
+  }
+
   /** Removes the audio on `tracks` between ticks s and e, splitting clips at the edges (Delete on a range). */
   clearRange(tracks: string[], s: number, e: number, commit = true) {
     for (const t of tracks) this.clearSpan(t, null, s, e);
@@ -2090,6 +2164,38 @@ export class Model {
       if (p && p[1] + (shifts.get(id) ?? 0) >= s) this.shiftBy(id, len);
     }
     for (const m of this.markers()) if (m.tick >= s) this.shiftBy(m.id, len);
+    this.doc.commit();
+  }
+
+  /**
+   * Pro Tools' Shuffle delete on a range: the audio between s and e goes from
+   * `tracks` (their take lanes too), and their clips after it move up. Other
+   * tracks, automation and sections stay. One undo step.
+   */
+  deleteTimeOn(tracks: string[], s: number, e: number) {
+    const len = Math.round(e - s);
+    if (len <= 0) return;
+    const lanes = new Map<string, [string, string | null]>();
+    for (const c of this.clips()) if (tracks.includes(c.span.t)) lanes.set(`${c.span.t}/${c.lane}`, [c.span.t, c.lane]);
+    for (const [t, lane] of lanes.values()) this.clearSpan(t, lane, s, e);
+    for (const c of this.clips()) if (tracks.includes(c.span.t) && c.span.s >= e) this.shiftBy(c.id, -len);
+    this.doc.commit();
+  }
+  /** Insert Silence on `tracks` only: their clips from s on move `len` later, a clip across s is split. One undo step. */
+  insertTimeOn(tracks: string[], s: number, len: number) {
+    len = Math.round(len);
+    if (len <= 0) return;
+    for (const c of this.clips()) {
+      if (!tracks.includes(c.span.t)) continue;
+      const c0 = c.span.s, c1 = c0 + this.lengthTicks(c);
+      if (c0 >= s) { this.shiftBy(c.id, len); continue; }
+      if (c1 <= s) continue;
+      const head = this.ticksToSrc(c, s - c0);
+      this.clip(c.id)!.set("span", this.stored(c.id, { ...c.span, n: head }));
+      const right = this.addClip({ track: c.span.t, tick: s + len, blob: c.blob, frames: c.span.n - head, name: c.name,
+        offset: c.span.o + head, lane: c.lane, ch: c.ch }, false);
+      this.copySound(right, { ...c, fades: null });
+    }
     this.doc.commit();
   }
 
@@ -2299,15 +2405,16 @@ export class Model {
     }
     this.doc.commit();
   }
-  setMarker(id: string, fields: { tick?: number; name?: string }) {
+  /** A section's place, name or color (a track color's index; null: the standard one). */
+  setMarker(id: string, fields: { tick?: number; name?: string; color?: number | null }) {
     const m = this.markers().find((x) => x.id === id);
     if (!m) return;
-    const v = this.markerMap.get(id);
+    const got = this.markerMap.get(id);
+    const v = got instanceof LoroMap ? got : this.putMarker(id, Math.round(fields.tick ?? m.tick), fields.name ?? m.name);
     // Only the fields that changed: a rename and a move by two people both stay.
-    if (v instanceof LoroMap) {
-      if (fields.tick !== undefined) v.set("tick", Math.round(fields.tick) - this.shiftOf(id));
-      if (fields.name !== undefined) v.set("name", fields.name);
-    } else this.putMarker(id, Math.round(fields.tick ?? m.tick), fields.name ?? m.name);
+    if (fields.tick !== undefined) v.set("tick", Math.round(fields.tick) - this.shiftOf(id));
+    if (fields.name !== undefined) v.set("name", fields.name);
+    if (fields.color === null) v.delete("color"); else if (fields.color !== undefined) v.set("color", fields.color);
     this.doc.commit();
   }
   /**

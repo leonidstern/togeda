@@ -12,7 +12,7 @@ import { cx, fieldClass, nameBreaks, pushClass, Seg, segItem, segItemSm, segOn, 
 import { isWarped, PPQ, WARP_MODES, type Clip, type FadeShape, type WarpMode } from "../model";
 import { fmtBars, parseBars } from "../values";
 import { LAUNCH_Q, type SessionClip } from "../session";
-import { LOOP_SECONDS } from "../tempo";
+import { fmtBpm, LOOP_SECONDS } from "../tempo";
 import { ClipEditor, fadesOf } from "./ClipEditor";
 import { useApp } from "./ctx";
 import { keyLabel } from "../keys";
@@ -229,7 +229,7 @@ function ClipProps({ c }: { c: Clip }) {
         <div className={grid}>
           <label htmlFor="seg-bpm" className={rowLabel}>Seg. BPM</label>
           <span className="flex items-center gap-1">
-            <NumberField id="seg-bpm" wide label="Seg. BPM: the tempo of the clip's audio" value={segBpm} digits={2} step={1} fine={0.01} min={20} max={999} disabled={!edit || !c.blob}
+            <NumberField id="seg-bpm" wide label="Seg. BPM: the tempo of the clip's audio" value={segBpm} digits={2} format={fmtBpm} step={1} fine={0.01} min={20} max={999} disabled={!edit || !c.blob}
               onSet={(v) => act.segBpm(c.id, v)} />
             <button type="button" className={halfDouble} disabled={!edit || !c.blob || segBpm / 2 < 20} onClick={() => act.segBpm(c.id, segBpm / 2)}>÷2</button>
             <button type="button" className={halfDouble} disabled={!edit || !c.blob || segBpm * 2 > 999} onClick={() => act.segBpm(c.id, segBpm * 2)}>×2</button>
@@ -356,10 +356,11 @@ function SessionClipProps({ c }: { c: SessionClip }) {
 
 /** A number typed in place: saved on Return or leaving the field, if it is in range (PUX-70). */
 /** wide: room for a tempo such as 127.00. */
-function NumberField({ id, label, value, digits, min, max, step, fine, disabled, wide, onSet }: {
-  id: string; label: string; value: number; digits: number; min: number; max: number; step: number; fine: number; disabled: boolean; wide?: boolean; onSet: (v: number) => void;
+function NumberField({ id, label, value, digits, min, max, step, fine, disabled, wide, format, onSet }: {
+  id: string; label: string; value: number; digits: number; min: number; max: number; step: number; fine: number; disabled: boolean; wide?: boolean;
+  format?: (v: number) => string; onSet: (v: number) => void;
 }) {
-  return <ScrubField id={id} label={label} value={value} digits={digits} min={min} max={max} step={step} fine={fine} disabled={disabled} onSet={onSet}
+  return <ScrubField id={id} label={label} value={value} digits={digits} min={min} max={max} step={step} fine={fine} disabled={disabled} format={format} onSet={onSet}
     className={cx(wide ? "w-[62px]" : "w-[52px]", "h-ctl-sm bg-lane border-0 rounded-2 px-2 text-sm shadow-[inset_0_0_0_1px_var(--color-seg)] focus:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3)] disabled:opacity-40")} />;
 }
 

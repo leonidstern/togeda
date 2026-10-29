@@ -52,6 +52,11 @@ follow, add one line here in the same PR.
   keeps the key. Every new key goes through `web/scripts/keys-test.mjs`
   (checks all key sets) and is added to `web/src/arrange/ui/Shortcuts.tsx` and
   `docs/guide/11-shortcuts.md` together.
+- Pro Tools key set clashes go the Pro Tools way (Leo 2026-10-29): Option+R
+  is Repeat (Render with Plug-in on Option+Shift+P; other sets keep Option+R
+  for Render), Cmd+Option+F is Find Track (Crossfade on F), and Stop returns
+  the playhead to where play started (Control+N toggles; other sets don't).
+  Point edits (split, paste, fades, trims) use the insert line while stopped.
 - Test personas are long-time Pro Tools and Logic users: critique a feature
   against what they expect there.
 - Permissive licences only (MIT, BSD, zlib, Apache, MIT-0). GPL/AGPL/LGPL code
@@ -128,6 +133,13 @@ follow, add one line here in the same PR.
   tracks as children, nestable, always summing). Cmd+G groups selected
   tracks; in Track View it still groups plug-ins into a rack. .dawproject
   groups import and export as real groups.
+- Tempos are whole numbers unless typed (Leo 2026-10-28, "bpm rounded number
+  unless typed different"): found and default tempos round, fields show
+  "120" not "120.00"; a loop whose length needs 87.5 gets Seg. BPM 88 and two
+  warp markers that keep its length.
+- Quantize Audio (gap plan 5, Beat Detective): Slices (same cuts on every
+  selected track, Fill Gaps with crossfades) or Warp Markers; lead track or
+  all, strength, swing, sensitivity; timeline preview; one undo. No key.
 - Mix groups (Pro Tools wording) link volume (relative), mute, solo and
   selection, not pan or Out; VCAs are fader-only tracks (`vca: true`,
   members' `vcaOf`) applied in the engine. Both are made from the track menu,
@@ -175,7 +187,8 @@ follow, add one line here in the same PR.
 Capture/BPM-detect-when-stopped (dropped), the Bridge playing the whole mix
 natively (parked), MIDI tracks and instruments (parked), the timeline
 playhead layer, meters on the Clip FX card, Apple track colors, the Mixer
-panel, edit summaries in History, FLAC for Clip FX renders.
+panel, edit summaries in History, FLAC for Clip FX renders, renaming inserts
+(Leo 2026-10-29: inserts keep the plug-in's name).
 
 ## Hosting and deploy
 
@@ -225,3 +238,11 @@ panel, edit summaries in History, FLAC for Clip FX renders.
 engine-media (`ENG-n`), collab-data (`CD-n`), automation (`AUT-n`), jams
 (`JAM-n`). Requirement IDs in code comments point there. They predate many
 decisions above: where they disagree, this file and the code win.
+
+## Other DAWs' manuals
+
+`docs/reference/` maps the Pro Tools, Logic, Ableton Live and Bitwig manuals and
+Ardour's source (features to files; GPL, read only)
+(feature map with Togeda status, one-line-per-section indexes with page
+links). Use it before rereading a manual; the full text is in project files
+`browser-daw/reference/` (README there).

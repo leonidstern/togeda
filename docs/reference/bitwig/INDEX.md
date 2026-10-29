@@ -1,0 +1,852 @@
+# Bitwig Studio 5.3 User Guide: index
+
+Source: https://www.bitwig.com/userguide/latest/
+
+One line per section: location, title, first sentence, then the text file in `guide/`.
+grep this file for a feature, then open the file and search for the title.
+
+
+## Welcome to Bitwig Studio (guide/01-welcome-to-bitwig-studio.md) [online](21)
+
+- [link](21) **0.1. What's New in Bitwig Studio v5.3** — For those of you who are recent Bitwig users, hello! Here are some pointers to new and changed sections of this document.
+- [link](26) **0.2. The Dashboard** — Once you have Bitwig Studio installed and launched, the first place you will land is a place you will return to again and again.
+  - [link](26) **0.2.1. User Tab** — We call the first tab of the Dashboard the user tab because it displays the name you have registered with Bitwig.
+  - [link](28) **0.2.2. Settings Tab** — The Settings tab is where Bitwig Studio's preferences generally live.
+    - [link](28) **0.2.2.1. Behavior Settings** — The Behavior page offers several workflow settings.
+    - [link](30) **0.2.2.2. Audio Settings, and Combined Audio Devices** — The Audio page sets parameters necessary for audio operation.
+    - [link](37) **0.2.2.3. Controllers Settings** — The Controllers page allows you to designate and configure any MIDI controllers that you will be using with Bitwig Studio.
+    - [link](39) **0.2.2.4. Synchronization Settings** — The Synchronization page provides options for both controlling Bitwig Studio from external sources and for transmitting messages to synchronize other platforms/hardware to Bitwig.
+    - [link](42) **0.2.2.5. Shortcuts Settings** — The Shortcuts page allows the reconfiguration of Bitwig Studio's keyboard commands and the use of MIDI controller mappings to trigger these commands.
+    - [link](43) **0.2.2.6. Other Settings** — All other pages of the Settings tab are listed here in order.
+  - [link](44) **0.2.3. Packages Tab** — The Packages tab is where supported library contents can be managed, downloaded, and updated from Bitwig.
+  - [link](45) **0.2.4. Help Tab** — The Help tab provides links to documentation and resources both within the application package and online.
+- [link](46) **0.3. Document Conventions** — Here are a few notes on the formatting of this document, particularly in relation to the platform you may be using:
+
+## Bitwig Studio Concepts (guide/02-bitwig-studio-concepts.md) [online](48)
+
+- [link](48) **1.1. Top-Level Concepts** — Bitwig Studio is a modern digital audio workstation (DAW) that allows you to seamlessly compose, produce, perform, and expand your music.
+- [link](48) **1.2. A Matter of Timing** — As Bitwig Studio's primary task is to record and play back music, the element of time is crucial.
+- [link](49) **1.3. One DAW, Two Sequencers** — Within Bitwig Studio are two independent sequencers:
+- [link](50) **1.4. Devices, Modulators, and Other Signal Achievements** — Achievements Devices are special-function components that extend your signal paths by modifying or transforming incoming notes or audio signals.
+- [link](52) **1.5. A Musical Swiss Army Knife** — Bitwig Studio's various viewers and editors are called panels.
+- [link](55) **1.6. User Interfacing** — Finally, a few notes to help you interact with Bitwig Studio.
+
+## Anatomy of the Bitwig Studio Window (guide/03-anatomy-of-the-bitwig-studio-window.md) [online](57)
+
+- [link](57) **2.1. The Window Header** — The header of each window contains two main sections:
+  - [link](58) **2.1.1. Project Tabs Section** — On the far left are tabs for the Bitwig Studio projects which are currently open.
+  - [link](59) **2.1.2. Controller Status Section** — When MIDI controllers are connected and configured, the area just before the window controls section is used to display one icon per controller (within reason).
+  - [link](62) **2.1.3. Window Controls Section** — Note If your operating system has a different standard for window controls, then we try to use their preferred layout.
+- [link](63) **2.2. The Window Footer** — The window footer contains various buttons that determine which parts of Bitwig Studio are visible, along with context-specific messages of available actions and controller visualizations.
+  - [link](64) **2.2.1. Panel Icons** — The small icons that appear in the window footer are panel icons.
+  - [link](65) **2.2.2. View Words** — The capitalized, bold words that appear on the left side of the window footer represent all currently available views.
+  - [link](65) **2.2.3. Available Actions** — Available actions appear just to the right of all left-aligned view words and panel icons.
+  - [link](66) **2.2.4. Parameter Information** — Parameter information will appear in the same area when mousing over various controls in the program.
+  - [link](68) **2.2.5. Controller Visualizations** — Controller visualizations also use the same middle portion of the footer.
+- [link](68) **2.3. The Window Menus/Transport Area** — Beneath the window header is an area where Bitwig Studio's menus live, along with the transport and its associated displays.
+  - [link](68) **2.3.1. The Menu System (via the File Menu)** — The File menu itself contains only menu items that you would expect and/or those which will be covered in this document at the appropriate time.
+  - [link](70) **2.3.2. Transport Section** — The transport section appears deceptively simple at first glance.
+  - [link](73) **2.3.3. Display Section** — The menus/transport area's display section provides informational meters, numeric controls, and the odd automation-related setting.
+  - [link](75) **2.3.4. Object Menus** — The far right of the window menus/transport area is reserved for the object menus.
+- [link](76) **2.4. The Window Body** — So the window header is always the same (aside from the project tabs), and while the footer's content and arrangement depend upon the current display profile, the set of controls is consistent.
+
+## The Arrange View and Tracks (guide/04-the-arrange-view-and-tracks.md) [online](78)
+
+- [link](78) **3.1. The Arranger Timeline Panel** — Unlike sculpture, painting, and architecture, music is an art form appreciated over a defined length of time.
+  - [link](79) **3.1.1. Arranger Area, Arranger Timeline, and Zooming** — Zooming The most important element here is the actual Arranger Timeline, which is currently blank.
+  - [link](81) **3.1.2. Beat Grid Settings** — As you adjust the Arranger Timeline's zoom level, you may also notice that the grid lines within the Arranger area begin to change.
+  - [link](82) **3.1.3. Track Headers** — The horizontal lines you see within the Arrange area are the dividers between each track lane.
+  - [link](83) **3.1.4. Arranger View Toggles & Editing Tools** — Both above and beneath the track headers are the Arranger view toggles.
+- [link](86) **3.2. Intro to Tracks** — As we have seen in the Arranger Timeline, Bitwig Studio projects are organized into tracks, and clips live on tracks.
+  - [link](86) **3.2.1. Track Types** — Bitwig Studio has five types of tracks.
+  - [link](88) **3.2.2. Creating and Selecting Tracks** — As you develop any project, you will almost certainly need additional tracks.
+  - [link](89) **3.2.3. Edit Functions and Moving Tracks** — Once a track is properly selected, several standard edit functions can be used.
+  - [link](89) **3.2.4. Track Names** — You may have noticed that when a track is created, it is automatically given a name to reflect the type of track it is and its track number.
+  - [link](90) **3.2.5. Track Colors and Color Palettes** — Each track is assigned a color when it is created.
+  - [link](91) **3.2.6. Deactivating Tracks** — There are various ways to silence a track.
+- [link](92) **3.3. Meet Inspector Panel** — A context menu is available across Bitwig Studio.
+
+## Browsers in Bitwig Studio (guide/05-browsers-in-bitwig-studio.md) [online](95)
+
+- [link](96) **4.1. All Sources** — Browsing in Bitwig Studio is centered around sources.
+  - [link](97) **4.1.1. Packages Tab** — The Packages tab offers a source for each sound package you have from Bitwig, as well as a way to acquire content you haven't installed yet.
+  - [link](98) **4.1.2. Collections Tab** — The Collections tab displays all user-saved groups.
+  - [link](100) **4.1.3. by Kind Tab** — The by Kind tab offers sources organized by file type — and sometimes by category as well.
+  - [link](102) **4.1.4. Locations Tab** — The Locations tab combines sources tied to particular disk locations and a few special sources.
+- [link](105) **4.2. Common Browser Elements** — Whether using the anchored Browser Panel or the dynamic Pop-up Browser, most elements are shared by both browsers, albeit with different orientations.
+  - [link](107) **4.2.1. Search Field** — While browsing can feel like the opposite of searching, Bitwig Studio's browsers allow both workflows to go hand in hand.
+  - [link](111) **4.2.2. Filters Area** — Together with searching, applying filters will help narrow your search results to a manageable and thematic pile.
+    - [link](111) **4.2.2.1. Location** — The Location filter is practically always visible, offering both disk locations and virtual ones.
+    - [link](112) **4.2.2.2. File Kind** — The File Kind filter allows isolating the results list to a particular kind(s) of file.
+    - [link](115) **4.2.2.3. Category** — The Category filter allows limiting results to a specific category.
+    - [link](116) **4.2.2.4. Creator** — The Creator filter allows limiting results to those made by a certain person.
+    - [link](116) **4.2.2.5. Devices** — The Device filter is useful when searching presets, limiting your search to only presets made with certain devices (or categories of devices).
+    - [link](117) **4.2.2.6. Tags** — The Tags filter is special, helping narrow your search with various assigned keywords.
+    - [link](120) **4.2.2.7. Favorites** — The special Favorites filter is always available via the hollow star to the right of the current source name.
+  - [link](121) **4.2.3. Results List** — A list of results is always visible in the browser, presenting each item that matches your current search terms and filters with an icon and its name.
+  - [link](123) **4.2.4. File Area** — When an item is selected, the file area on the right tells you about it.
+    - [link](124) **4.2.4.1. Preview Player** — For audio files, clips, and other timeline-friendly content, special information about the file will be present, as well as a preview player at the bottom of the browser.
+  - [link](125) **4.2.5. Visual Browsers** — The Pop-up Browser can be invoked in numerous contexts.
+    - [link](125) **4.2.5.1. Curve Browsers** — Bitwig has a family of curve-based devices, currently numbering three modulators and five Grid modules (with two of those modules also present in Polymer, and the Transfer waveshaper also available in Filter+ 4.
+    - [link](126) **4.2.5.2. Wavetable Browser** — WT-format wavetable files can be loaded by the Wavetable oscillator (as a Grid module or in Polymer), as well as by the Wavetable LFO (in either its modulator or Grid module incarnation).
+    - [link](126) **4.2.5.3. Impulse Browser** — Bitwig's Convolution device can load any audio as an impulse response.
+- [link](127) **4.3. Customizing the Browsers** — The browsers in Bitwig Studio endeavor to give you good starting points wherever they are invoked.
+  - [link](127) **4.3.1. Quick Sources** — The one browser section that hasn't been mentioned so far is the row of miniature source icons that are across the top of the Browser Panel.
+  - [link](129) **4.3.2. Contexts** — The word contexts has come up several times already.
+  - [link](131) **4.3.3. Snapshots** — It is possible to save your current search session as a snapshot.
+  - [link](133) **4.3.4. Smart Collections** — A smart collection is a saved set of filters that creates a dynamic collection.
+
+## Arranger Clips (guide/06-arranger-clips.md) [online](137)
+
+- [link](137) **5.1. Inserting and Working with Arranger Clips** — While many browser sources can lead you to the same material, the best place to start is the purple Samples + Clips source of the Browser Panel.
+  - [link](138) **5.1.1. Inserting Clips** — To insert a clip on an Arranger track:
+  - [link](139) **5.1.2. Moving Clips and Snap Settings** — To move a clip within the Arranger Timeline Panel:
+  - [link](142) **5.1.3. Adjusting Clip Lengths** — To demonstrate working with the Bitwig Studio's various tools in the Arranger Timeline Panel, we will start with the task of removing the second half of a clip.
+  - [link](145) **5.1.4. Free Content Scaling** — While the normal bracket options (shown above) allow for growing or contracting clips based on their underlying content, clips can also be freely scaled or stretched.
+  - [link](146) **5.1.5. Slicing and Quick Slice** — As shown earlier in passing, the Knife tool can be used to slice clips.
+  - [link](147) **5.1.6. Sliding Arranger Clip Content** — The content of one or multiple clips can also be shifted left and right from the Arranger Timeline Panel.
+  - [link](148) **5.1.7. Applying Fades and Crossfades to Audio** — While most functions in this chapter are applicable to both note and audio clips, the options to fade in, fade out, and crossfade are only relevant to audio clips.
+  - [link](151) **5.1.8. Looping Clips** — As clips are intended to be the smallest practical musical idea, you may want to loop clips.
+  - [link](151) **5.1.9. Meta Clips and Group Tracks in the Arranger** — When working with a group track, the contents of its enclosed tracks are summarized in the Arranger Timeline.
+- [link](154) **5.2. Keyboard Editing with Clips** — The Pointer and Time Selection tools work together to allow various workflows on the Arranger (see section 3.1.4).
+  - [link](154) **5.2.1. Object Navigation with Clips** — Key commands for working with clips in the Arranger Timeline Panel default to making a selection.
+  - [link](155) **5.2.2. Time Selection Navigation with Clips** — Making a time selection is as simple as clicking in the bottom portion (below the header) of any Arranger clip.
+- [link](157) **5.3. Clip Functions** — Various operations are available for clips, either from the Clip menu (when one or more clips are selected) or the context menu when rightclicking on a clip.
+- [link](164) **5.4. The Inspector Panel on Arranger Clips** — While the Arranger Timeline is a convenient, graphical view for working with the length and loop settings of a clip, all of those mouse movements are really just triggering parameter changes in the Inspector Panel.
+  - [link](164) **5.4.1. Signature Section** — Signature sets the time signature of the selected clip.
+  - [link](164) **5.4.2. Time (Position) Section** — These settings relate to the musical time or position of the selected clip:
+  - [link](165) **5.4.3. Loop Section** — These settings relate to the looping of the selected clip:
+  - [link](166) **5.4.4. Fade Section** — As stated earlier, fade actions and parameters apply only to audio clips.
+  - [link](167) **5.4.5. Mute Section** — Mute toggles whether or not the selected clip is disabled on playback.
+  - [link](167) **5.4.6. Shuffle Section** — These settings relate to the groove of the selected clip:
+  - [link](168) **5.4.7. Seed Section** — The clip Seed setting relates to randomized parameters in Bitwig Studio.
+- [link](169) **5.5. Playing Back the Arranger** — How to play Arranger clips is simple enough:
+  - [link](171) **5.5.1. Cue Markers** — You also have the option of using cue markers in the Arranger, which store play positions along the Arranger Timeline for easy triggering.
+  - [link](173) **5.5.2. Time Signature Changes** — Like cue markers, time signature changes can also be inserted along the Arranger Timeline.
+- [link](173) **5.6. Recording Clips** — Since we can now edit Arranger clips in the most fundamental ways, it is a good time to examine recording new note and audio clips.
+  - [link](174) **5.6.1. Track I/O Settings** — To assign input and output paths for each track, we must first have access to the Track I/O section within each track header.
+  - [link](176) **5.6.2. Recording Note Clips** — A few steps are needed to successfully record a note clip.
+    - [link](176) **5.6.2.1. Loading an Instrument Preset** — Note clips in Bitwig Studio — not unlike MIDI — are really just instructions to be interpreted by an instrument device.
+    - [link](177) **5.6.2.2. Setting a MIDI Source** — If you have a MIDI keyboard connected and already made Bitwig Studio aware of it, then it should be working already.
+    - [link](178) **5.6.2.3. Recording Notes** — To record an Arranger note clip:
+  - [link](178) **5.6.3. Recording Audio Clips** — Unlike notes, the audio events that make up audio clips do not require any devices.
+    - [link](178) **5.6.3.1. Setting an Audio Source** — Whether you are using an external audio interface or the internal interface of your computer, you first need to set the desired input source in the track's input chooser (they will be at the top of the chooser list).
+    - [link](179) **5.6.3.2. Recording Audio** — To record an Arranger audio clip:
+    - [link](179) **5.6.3.3. Comp Recording in the Arranger** — If the Arranger Loop is enabled, this does affect playback as previously described (see section 5.5).
+
+## The Clip Launcher (guide/07-the-clip-launcher.md) [online](181)
+
+- [link](181) **6.1. The Clip Launcher Panel** — Charting out music from beginning to end is the way nearly all productions take place.
+  - [link](182) **6.1.1. Clip Launcher Layout** — Let's begin by examining the Clip Launcher Panel beside the Arranger Timeline that we were just using.
+  - [link](183) **6.1.2. Within Launcher Clips, Scenes, and Slots** — As for the appearance of Launcher clips themselves, there are only a few things to note.
+- [link](185) **6.2. Acquiring and Working with Launcher Clips** — Before manipulating clips in familiar ways, we must first get clips into the Launcher.
+  - [link](185) **6.2.1. Getting Clips from the Browser Panel** — Getting clips from the Browser Panel onto a track is almost identical for the Clip Launcher Panel and the Arranger Timeline (see section 5.1.1).
+  - [link](186) **6.2.2. Copying Clips Between the Arranger and Launcher** — Launcher Copying a clip from one sequencer to the other follows the same pattern as all other movements that we have made.
+  - [link](187) **6.2.3. Sliding Launcher Clip Content** — The content of one or multiple clips can also be shifted left and right from the Clip Launcher Panel.
+  - [link](188) **6.2.4. Sub Scenes and Group Tracks in the Launcher** — Launcher When working with group tracks in the Arranger, we encountered the idea of meta clips (see section 5.1.9).
+  - [link](189) **6.2.5. Launcher Clip Parameters** — The Arranger Timeline had a convenient graphical view for visualizing the length and loop settings of a clip.
+    - [link](191) **6.2.5.1. Start/Stop Section** — Arranger clips had the Time (Position) section because they are always triggered at the exact position where they reside.
+    - [link](191) **6.2.5.2. Launch Section** — The Launch section controls how and when Launcher clips are triggered, and what should happen when a clip is released.
+    - [link](193) **6.2.5.3. Next Action Section** — Next Action is the option to determine what should happen after this clip has played for a set amount of time.
+      - [link](193) **6.2.5.3.1. Local and Global Next Action Functions** — The following Do actions are listed at the top of the action list.
+      - [link](194) **6.2.5.3.2. Using Clip Blocks with Next Actions** — The second half of the Do actions list makes use of clip blocks, which are groups of clips that sit side by side with blank slots around them.
+- [link](195) **6.3. Triggering Launcher Clips** — Just as the last chapter looked at playing the Arranger and its clips, we should now discuss triggering Launcher clips.
+  - [link](195) **6.3.1. How the Arranger and Launcher Work Together** — Together When thinking about Bitwig Studio's two distinct sequencers, it helps to consider the following concepts:
+  - [link](196) **6.3.2. Triggering Launcher Clips** — To trigger a Launcher clip normally:
+  - [link](198) **6.3.3. Launching Time Signature Changes** — Just as you can insert time signature changes in the Arranger Timeline (see section 5.5.2), you can also trigger time signature changes from the Clip Launcher.
+- [link](198) **6.4. Recording Launcher Clips** — We will finally return to recording with the Clip Launcher, both to record new Launcher clips and to print the results that come out of the Launcher.
+  - [link](199) **6.4.1. Recording Clips** — All the same requirements apply for recording Launcher clips as Arranger clips (see section 5.6).
+  - [link](199) **6.4.2. Comp Recording in the Launcher** — When recording audio in the Launcher, you can also do comp recording.
+  - [link](200) **6.4.3. Record to Arranger Timeline** — As one more form of interaction between the Launcher and Arranger, the result of all triggered Launcher clips can be recorded directly to each Arranger track.
+
+## The Mix View (guide/08-the-mix-view.md) [online](201)
+
+- [link](201) **7.1. The Mixer Panel** — We will begin our examination with the Mixer Panel itself.
+  - [link](202) **7.1.1. Track Headers** — The track headers in the Mixer Panel contain the same information as the track headers of the Arranger Timeline Panel.
+  - [link](203) **7.1.2. Clip Launcher Panel** — The Clip Launcher Panel contains all of its usual elements and functionality when loaded into the Mixer Panel (see chapter 6).
+  - [link](203) **7.1.3. Big Meters Section** — These high-resolution stereo audio meters — aka the big meters — liberates each channel's output level meters from the channel strip section (see section 7.1.8).
+  - [link](204) **7.1.4. Track Remotes Section** — The track remotes section gives you the remote controls for each track directly on the Mixer Panel.
+  - [link](205) **7.1.5. Devices Section** — The devices section provides a list of all the top-level devices on each track.
+  - [link](208) **7.1.6. Send Section** — The send section provides a level knob for each FX track in your project.
+  - [link](210) **7.1.7. Track I/O Section** — The Track I/O section allows you to assign the input and output paths for each track.
+  - [link](210) **7.1.8. Channel Strip Section** — The channel strip section contains most of the same control items as the track headers of the Arranger Timeline Panel.
+  - [link](212) **7.1.9. Crossfader Section** — The crossfader section contains a Global Crossfader on the master track.
+  - [link](213) **7.1.10. Comments Section** — The comments section shows all track and unfolded layer/drum chain comments side-by-side.
+- [link](213) **7.2. Other Mixing Interfaces** — While the functions offered by the Mix Panel within the Mix View are extensive, a subset of these options can be found both in the secondary Mixer Panel and within the Inspector Panel when tracks are selected.
+  - [link](213) **7.2.1. The Secondary Mixer Panel** — Unlike the Arranger Timeline Panel, the Mixer Panel can be loaded as a secondary panel in other views.
+  - [link](215) **7.2.2. Mixing in the Inspector Panel** — Finally, the Inspector Panel will also display certain mixing parameters whenever a track is selected.
+  - [link](216) **7.2.3. Inspecting FX Tracks, and FX Track Sends** — Everything just shown regarding the Inspector Panel holds true for FX tracks, but one additional parameter is worth noting:
+- [link](217) **7.3. Master Track Routing** — We mentioned earlier that the default output assignment of all tracks is Master (see section 5.6.1).
+  - [link](217) **7.3.1. Output Monitoring Panel** — Clicking the Output Monitoring Panel view toggle (the speaker icon) in the window footer will call up the panel.
+  - [link](221) **7.3.2. Multichannel Audio Interface** — Several settings in the Output Monitoring Panel are only useful when you have more than one audio output option.
+
+## Introduction to Devices (guide/09-introduction-to-devices.md) [online](226)
+
+- [link](230) **8.1. The Device Panel** — As we've seen with the browsers in Bitwig Studio (see chapter 4), presets and devices can be found and searched in several ways.
+  - [link](230) **8.1.1. The Panel Itself** — Let's take a simple example of a track that contains two devices:
+  - [link](231) **8.1.2. Player Mode** — Some instruments and other devices are limited to specific versions of Bitwig Studio.
+  - [link](233) **8.1.3. Track Headers in the Device Panel** — The Device Panel also contains headers for each level from this track up to the master track.
+  - [link](234) **8.1.4. The Expanded Device View** — Certain devices have an optional Expanded Device View.
+  - [link](236) **8.1.5. FX Tracks and Send Amounts** — FX tracks have one unique feature in the track header of the Device Panel.
+- [link](238) **8.2. Plug-ins** — The other kind of devices that can be used in the Device Panel are plugins, such as VST or CLAP plug-ins.
+- [link](243) **8.3. Working with Devices** — Earlier in this chapter, we covered both adding devices and loading presets.
+
+## Automation (guide/10-automation.md) [online](246)
+
+- [link](246) **9.1. Automation Basics** — If you work with music software and are used to only one type of automation, it is track automation.
+  - [link](247) **9.1.1. The Arranger's Automation Lane Section** — The one item in the Arranger that we have not looked into yet is the Automation Lane button within each track header.
+  - [link](249) **9.1.2. Drawing and Editing Automation** — We will start with manipulating single points of automation.
+  - [link](253) **9.1.3. Parameter Follow and Automation Control** — While you could use the Parameter chooser every time you need to find a parameter, the chooser can help you.
+  - [link](255) **9.1.4. Additional Automation Lanes** — At times it will be useful to view the automation curves of several parameters at once.
+  - [link](258) **9.1.5. Recording Automation** — The automation write mode is set within the Play menu in the window header's transport section.
+- [link](261) **9.2. The Automation Editor Panel** — Each panel in Bitwig Studio is focused as narrowly as possible on a specific function.
+  - [link](261) **9.2.1. Track Editing Mode** — When the Automation Editor Panel is initially called up within the Arrange View (by clicking the Automation Editor Panel button in the window footer), it opens in track editing mode.
+  - [link](263) **9.2.2. Clip Editing Mode** — At times it will be useful to have automation attached to a clip rather than to a track's timeline.
+  - [link](265) **9.2.3. Relative Automation** — All the work we have done so far involved absolute automation.
+- [link](270) **9.3. Keyboard Editing with Automation** — The Pointer and Time Selection tools work together to allow various workflows (see section 3.1.4).
+  - [link](270) **9.3.1. Object Navigation with Automation** — With automation points selected directly, the default left–right behavior is for making a selection.
+  - [link](271) **9.3.2. Time Selection Navigation with Automation** — Making a time selection in an automation lane is as simple as clicking anywhere with the Time Selection tool (or with the Pointer tool, clicking away from the current automation line).
+
+## Working with Audio Events (guide/11-working-with-audio-events.md) [online](273)
+
+- [link](273) **10.1. The Detail Editor Panel, Audio Clip Edition** — All music is assembled in clips in Bitwig Studio.
+  - [link](274) **10.1.1. Layout of the Detail Editor Panel** — By double-clicking a clip, the Detail Editor Panel will be called up with its focus on that clip.
+  - [link](276) **10.1.2. Audio Event Expressions** — To the left of the Audio Event area is a space for specifying which audio event expression is being displayed — and potentially edited.
+    - [link](277) **10.1.2.1. Event Expressions** — Audio Events presents a simple display of all audio events.
+    - [link](277) **10.1.2.2. Stretch Expressions** — Stretch expressions determine how the playback speed is altered, thereby stretching the audio file.
+    - [link](281) **10.1.2.3. Onsets Expression** — The Onsets expression represents locations in an audio event where the sound's envelope substantially changes, often where individual sounds occur.
+    - [link](282) **10.1.2.4. Gain Expressions** — Gain expressions represent a level control for the audio event.
+    - [link](284) **10.1.2.5. Pan Expressions** — Pan expressions represent a stereo placement control for the audio event.
+    - [link](285) **10.1.2.6. Pitch Expressions** — Pitch expressions represent a frequency transposition control for the audio event.
+    - [link](286) **10.1.2.7. Formant Expressions** — Formant expressions represent a shift of the formants in audio event via the selected playback mode.
+  - [link](286) **10.1.3. Expression Spread** — The Spread option offers randomization of expressions points, so it is available for those that are programmed like automation — for audio events, this includes Gain, Pan, Pitch, and Formant.
+  - [link](288) **10.1.4. Comping in Bitwig Studio** — When in clip editing mode, audio clips offer a Comping expression view.
+    - [link](289) **10.1.4.1. Comp Editing Workflow** — Comping in Bitwig Studio is based on the idea of defining comp regions, and then selecting which of the available take lanes (if any) is played within that region.
+    - [link](293) **10.1.4.2. Adding and Working with Takes** — Some comping functions are provided within the take lanes.
+- [link](297) **10.2. Keyboard Editing with Audio Events** — When working with audio events in the Detail Editor Panel, the Pointer and Time Selection tools work together to allow various workflows (see section 3.1.4).
+  - [link](297) **10.2.1. Object Navigation with Audio Events** — Key commands for working with audio events in the Detail Editor Panel default to action, allowing you to directly move events.
+  - [link](300) **10.2.2. Time Selection Navigation with Audio Events** — Making a time selection is as simple as clicking anywhere in the Detail Editor Panel with the Time Selection tool.
+- [link](301) **10.3. Audio Event Functions** — Various operations are available for audio events, either from the Event menu (when one or more audio events are selected) or the context menu when right-clicking on an audio event.
+- [link](313) **10.4. Inspecting Audio Clips** — As was said in this chapter's introduction, we have been using the Inspector Panel to examine clips for quite some time.
+  - [link](313) **10.4.1. The Inspector Panel on Audio Events** — By selecting a clip, certain parameters are revealed in the AUDIO EVENT section, but when selecting an audio event itself (by single-clicking the audio event's 
+    - [link](313) **10.4.1.1. Timing Section** — These settings generally relate to the musical position of the selected event and its optional fades:
+    - [link](315) **10.4.1.2. Stretch Section** — These settings relate to the behavior of Bitwig Studio's audio playback.
+    - [link](318) **10.4.1.3. Tempo Section** — Tempo defines the original tempo of the audio event.
+    - [link](318) **10.4.1.4. Fades Section** — The Fade In and Fade Out parameter sets allow you to define independent fades at the beginning and end of each audio event.
+    - [link](318) **10.4.1.5. Operators Section** — Unlike the other sections in the Inspector Panel, the section displaying Operators is only shown when events (and not clips) are selected.
+    - [link](318) **10.4.1.6. Expressions Section** — This section exposes three of the expressions we have covered:
+  - [link](320) **10.4.2. Working with Multiple Audio Events** — The Inspector Panel also works with selections of multiple events.
+    - [link](320) **10.4.2.1. Mixed Settings** — We saw expressions summarized earlier with a single average of all their points.
+    - [link](321) **10.4.2.2. Using the Histogram** — Finally, Bitwig Studio provides a special interface called the Histogram for working with a selection of multiple numeric values.
+
+## Working with Note Events (guide/12-working-with-note-events.md) [online](327)
+
+- [link](327) **11.1. The Detail Editor Panel, Note Clip Edition** — The utility of the Detail Editor Panel should be clear by now, but the truth is that we have covered only half of it at best.
+  - [link](330) **11.1.1. Layout of the Detail Editor Panel** — Double-clicking a note clip in either the Clip Launcher Panel or the Arranger Timeline will call up the Detail Editor Panel and place its focus on that clip.
+    - [link](333) **11.1.1.1. Drawing Notes and Quick Draw** — In addition to recording or importing note clips, you can also draw notes into a clip from the Detail Editor Panel.
+    - [link](334) **11.1.1.2. Note Color Options** — When dealing with notes in the Detail Editor Panel, various options for how notes are colored are available from the panel's context menu.
+  - [link](337) **11.1.2. Note Event Expressions** — Like audio event expressions, note expressions are parameters that can be set for each individual note.
+    - [link](337) **11.1.2.1. Velocity Expressions** — Velocity expressions represent the strength with which each note should be triggered.
+    - [link](338) **11.1.2.2. Chance Expressions** — Chance expressions represent the likelihood that any note will be played (see section 12.1.1).
+    - [link](339) **11.1.2.3. Gain Expressions** — Gain expressions represent a level control for each note event.
+    - [link](340) **11.1.2.4. Pan Expressions** — Pan expressions represent a stereo placement control for each note event.
+    - [link](341) **11.1.2.5. Timbre Expressions** — Timbre expressions represent an assignable modulation source for each note event.
+    - [link](342) **11.1.2.6. Pressure Expressions** — Pressure expressions represent an assignable modulation source for each note event.
+  - [link](343) **11.1.3. Micro-pitch Editing Mode** — When working with notes, the Detail Editor Panel appears as a standard "piano roll" editor, with notes placed on their vertical pitch at the appropriate horizontal time.
+  - [link](345) **11.1.4. Layered Editing Mode** — We have seen the Detail Editor Panel work at various levels.
+    - [link](347) **11.1.4.1. Layered Editing in Track Mode** — Now that our modes are set, the resizable track controls section houses editor parameters for each instrument and hybrid track in the current project.
+    - [link](349) **11.1.4.2. Layered Editing in Clip Mode** — Switching from track editing mode to clip editing mode presents a few structural differences.
+    - [link](350) **11.1.4.3. Layered Editing by Channel** — When working with note events, you can also layer them by their channel for editing purposes.
+    - [link](351) **11.1.4.4. Layered Editing with the Audio Editor** — Switching from the Note Editor to the Audio Editor also presents a few structural differences.
+  - [link](352) **11.1.5. Layered Comping** — Layered editing mode also serves as a way to perform layered comping, or to use all comp editing gestures (see section 10.1.4) on multiple comps at once.
+- [link](352) **11.2. Keyboard Editing with Note Events** — When working with note events in the Detail Editor Panel, the Pointer and Time Selection tools work together to allow various workflows (see 11.
+  - [link](353) **11.2.1. Object Navigation with Note Events** — Key commands for working with note events in the Detail Editor Panel default to action, allowing you to directly move notes.
+  - [link](356) **11.2.2. Time Selection Navigation with Note Events** — Making a time selection is as simple as clicking anywhere in the Detail Editor Panel with the Time Selection tool.
+- [link](357) **11.3. Note Event Functions** — Various operations are available for note events, either from the Note menu (when one or more notes are selected) or the context menu when right-clicking on a note.
+- [link](364) **11.4. Inspecting Note Clips** — As with audio events, the Inspector Panel is a critical way to both access the details of note events and edit them most effectively.
+  - [link](364) **11.4.1. Selecting Notes** — To select a single note:
+  - [link](366) **11.4.2. The Inspector Panel on Note Events** — As with audio clips and events, selecting a note clip makes certain parameters and functions available in the NOTE section of the Inspector Panel, but by select
+    - [link](367) **11.4.2.1. Timing and Mute Section** — These settings relate to the musical position of the selected note and whether it is muted:
+    - [link](368) **11.4.2.2. Note Properties Section** — These parameters relate to how each selected note is sounded:
+    - [link](369) **11.4.2.3. Operators Section** — Unlike the other sections in the Inspector Panel, the section displaying Operators is only shown when notes (and not clips) are selected.
+    - [link](369) **11.4.2.4. Expressions Section** — This section exposes five of the expressions we have covered:
+  - [link](370) **11.4.3. Working with Multiple Note Events** — As it was with audio events, the Histogram becomes available when multiple note events are selected (see section 10.4.2.2).
+- [link](371) **11.5. The Edit View** — Now that we have exhaustively covered both the Automation Editor Panel (in chapter 9) and the Detail Editor Panel (in both this chapter and chapter 10), we can 
+
+## Operators, for Animating Musical Sequences (guide/13-operators-for-animating-musical-sequences.md) [online](374)
+
+- [link](375) **12.1. Operator Modes** — When note or audio events are selected, an Operators section is visible in the Inspector Panel.
+  - [link](375) **12.1.1. Chance** — Chance sets the likelihood that any event will occur, adding a mercurial element to your events.
+  - [link](378) **12.1.2. Repeats** — Repeats causes retriggers within the original event, letting any single event create (and control) myriad more.
+  - [link](381) **12.1.3. Occurrence** — Occurrence sets conditions for each event.
+  - [link](382) **12.1.4. Recurrence** — Recurrence gives each event its own looping timeline.
+- [link](383) **12.2. Operator-related Functions** — Operators make a great deal possible, but sometimes you want to take things a step further.
+  - [link](384) **12.2.1. Slice At Repeats** — The charm of Repeats is that the original event houses all of the repeats, with the parameters remaining adjustable.
+  - [link](384) **12.2.2. Expand, from the Clip Launcher** — With Operators, the number of bars you see in a clip is much smaller than the unique output you can get when the clip is looping.
+  - [link](386) **12.2.3. Consolidate** — The clip Consolidate function has come up in previous chapters as a way to lock in or solidify a clip.
+
+## Going Between Notes and Audio (guide/14-going-between-notes-and-audio.md) [online](389)
+
+- [link](389) **13.1. Loading Audio into a New Sampler** — We learned early on how to import media files from the Browser Panel as clips.
+- [link](391) **13.2. Bouncing to Audio** — The concept of an audio bounce may be familiar.
+  - [link](392) **13.2.1. The Bounce Function** — The simple Bounce function presents a dialog box.
+  - [link](395) **13.2.2. The Bounce In Place Function and Hybrid Tracks** — Tracks The Bounce In Place function is similar to the Bounce function with two key differences.
+- [link](398) **13.3. Slicing to Notes** — The concept of a musical slicing operation may be familiar.
+  - [link](398) **13.3.1. The Slice to Multisample Function** — The Slice to Multisample...
+  - [link](400) **13.3.2. The Slice to Drum Machine Function** — The Slice to Drum Machine...
+
+## Working with Projects and Exporting (guide/15-working-with-projects-and-exporting.md) [online](402)
+
+- [link](402) **14.1. Saving a Project Template** — Establishing a good workflow is key to working efficiently on new projects.
+- [link](404) **14.2. The Project Panel** — The Project Panel, one of the "access panels" in Bitwig Studio, can be shown by clicking the file icon in the window footer.
+  - [link](405) **14.2.1. Settings Tab** — The Settings tab contains project-specific settings.
+  - [link](406) **14.2.2. Project Remotes Pane** — A special Project Remotes pane is available at the bottom of the Project Panel.
+  - [link](407) **14.2.3. Info Tab** — The Info tab allows you to fill in several metadata fields to describe your project.
+  - [link](408) **14.2.4. Sections Tab** — The Sections page shows all Arranger cue markers and Launcher scenes in one list, displaying the name and color of each, as well as the position (for cue markers) and the number of contained clips (for scenes).
+  - [link](410) **14.2.5. Files Tab** — The Files tab lets you view and manage the audio files that are used by the current project.
+  - [link](415) **14.2.6. Plug-ins Tab** — The Plug-ins tab lets you view and manage plug-ins that are used by the current project.
+- [link](416) **14.3. The Global Groove** — The musical idea of shuffle is to take a balanced (or "straight") rhythmic pattern and make every second note of the pattern a little late (or "swung").
+- [link](419) **14.4. Working with Multiple Projects** — Bitwig Studio makes it quite easy to get your work from one project into another.
+  - [link](419) **14.4.1. Adding Clips to the Browser Panel** — To add a clip to the library:
+  - [link](421) **14.4.2. Going Directly between Projects** — Bitwig Studio allows you to have multiple projects open at the same time, with each open project represented in the project tab section of the window's header (see section 2.1.1).
+- [link](423) **14.5. Exporting Audio** — To export audio from Bitwig Studio, use the File › Export Audio...
+- [link](425) **14.6. Master Recording, to Directly Capture Audio** — Bitwig's Master Recording feature offers a unique way to capture audio from the master track's output, and it is independent of the project's transport status.
+- [link](427) **14.7. Exporting MIDI** — To export MIDI from Bitwig Studio, choose File › Export MIDI...
+- [link](427) **14.8. Exporting Projects** — To export a DAWPROJECT file from Bitwig Studio, choose File › Export DAWproject...
+
+## MIDI Controllers (guide/16-midi-controllers.md) [online](428)
+
+- [link](429) **15.1. Soft Control Assignments** — For any controller used with Bitwig Studio, certain default behaviors are available.
+  - [link](429) **15.1.1. The Remote Controls Pane** — As we discussed in chapter 8, all actual device control elements are found within the Device Panel.
+- [link](436) **15.2. Controller Visualizations, Takeover Behavior, and Documentation** — and Documentation Earlier, we saw how to recognize our MIDI controllers under Settings > Controllers in the Dashboard (see section 0.2.2.3).
+- [link](438) **15.3. Manual Controller Assignment** — Any device with assignable hardware knobs/faders allows manual assignment of these controls to project parameters, such as device parameters or track mixer elements.
+- [link](441) **15.4. The Mappings Browser Panel** — The Mappings Browser Panel is another one of the "access panels" in Bitwig Studio.
+
+## Modulators, Device Nesting, and More (guide/17-modulators-device-nesting-and-more.md) [online](443)
+
+- [link](443) **16.1. Nested Device Chains** — We discussed long ago how each track has its own device chain.
+  - [link](443) **16.1.1. The Mix Parameter** — For many audio effect processes, it is critical that the original, unprocessed sound is blended together with the affected sound.
+  - [link](445) **16.1.2. Container Devices** — After starting with a simple in-line routing control, we will move on to nested device chains.
+    - [link](446) **16.1.2.1. Drum Machine** — Drum Machine is made to house multiple instruments, each of which will be triggered by a specific note message (for example, C1 for a kick drum, F#1 for closed hi-hat, etc.).
+    - [link](450) **16.1.2.2. Instrument Layer** — Instrument Layer is made to house multiple instruments, all of which will be triggered by any incoming note message.
+    - [link](451) **16.1.2.3. FX Layer** — FX Layer is virtually identical to Instrument Layer except it is made to house a layer of FX layers.
+  - [link](451) **16.1.3. Other Common Device Chain Types** — There are several other types of nested device chains within Bitwig Studio.
+- [link](454) **16.2. The Unified Modulation System** — In sound synthesis, modulation is the idea that one component can influence another in a controlled way.
+  - [link](454) **16.2.1. Modulator Devices** — While most systems require us to work around a fixed number of modulation sources — say, two LFOs, three envelope generators, 16.
+    - [link](463) **16.2.1.1. The Curve Editor & Pop-out Editors** — Some modulators contain editable playback data.
+  - [link](468) **16.2.2. Track- and Project-level Modulations** — Modulators can be used directly on any track, including group tracks and the master track itself.
+  - [link](469) **16.2.3. Modulations within a Device** — Several devices have their own built-in modulation sources.
+  - [link](472) **16.2.4. Devices in the Inspector Panel** — When a device is selected and the Inspector Panel is visible, modulation sources and active modulation routings are the primary parameters being displayed, but 
+    - [link](473) **16.2.4.1. Voice Parameters for Instruments** — Several of Bitwig Studio's instruments feature a variety of voicerelated parameters in their inspectors, just below the standard device parameters.
+    - [link](476) **16.2.4.2. Plug-in Inspector Parameters** — When a plug-in is selected, the Inspector Panel shows a few options.
+    - [link](476) **16.2.4.3. The Modulation Sources Tab, Modulation Transfer Functions, and Modulation Scaling** — Functions, and Modulation Scaling The modulation sources tab is the first tab.
+    - [link](481) **16.2.4.4. The Modulation Destinations Tab** — The modulation destinations tab is the second tab.
+    - [link](482) **16.2.4.5. Modulator Inspector Example** — Each modulator has its own Inspector Panel as well.
+  - [link](483) **16.2.5. Voice Stacking** — Before diving into Voice Stacking, a little context regarding polyphony is in order.
+- [link](489) **16.3. Plug-in Handling and Options** — Importantly, Bitwig Studio can handle plug-ins separately from the program itself.
+
+## Welcome to The Grid (guide/18-welcome-to-the-grid.md) [online](493)
+
+- [link](493) **17.1. Using the Grid Editor** — As with any device, Grid presets can be loaded and immediately auditioned.
+  - [link](497) **17.1.1. The Module Palette** — The top of the Grid editor window is home to the module palette, which serves as our general browser for Grid modules.
+  - [link](501) **17.1.2. Working with Modules** — To add a module to the patch:
+    - [link](507) **17.1.2.1. Interactive Module Help** — One feature of The Grid is that documentation of each module is built into the program.
+    - [link](508) **17.1.2.2. Module Scopes in the Inspector Panel** — When a module is selected in the Grid editor, the Inspector Panel shows more than its available parameters.
+  - [link](509) **17.1.3. Working with Patch Cords** — Now that we can add modules, we have but to connect them.
+  - [link](511) **17.1.4. Inserting Modules with Cords, and Vice Versa** — We've already covered the necessities for any virtual modular environment:
+  - [link](517) **17.1.5. Reordering Modules** — Modules can also be reordered with similar behavior as the workflows for inserting modules with patch cords (see section 17.1.4).
+- [link](518) **17.2. Special Connections** — A few special cases exist around and within The Grid that are worth looking at.
+  - [link](518) **17.2.1. Grid Devices and Thru Signals** — Virtually every Bitwig device passes thru signals that are not its focus.
+  - [link](519) **17.2.2. Module Pre-cords** — Within Grid patches, there are some common connections that are made more often than not.
+  - [link](523) **17.2.3. Making Feedback with "Long Delay"** — Feedback loops are possible but prevented when made directly in The Grid.
+- [link](524) **17.3. On Grid Signals** — In addition to being exposed with literal, virtual patch cords, signals in The Grid are different from other signals in Bitwig Studio.
+  - [link](524) **17.3.1. Signal Types** — While any signal can be connected anywhere, there are certain signal types within The Grid, often indicated by port color but always identified in each module's help view.
+  - [link](525) **17.3.2. Stereo By Nature, and 4x Faster** — Every signal in The Grid is stereo.
+  - [link](527) **17.3.3. Working with Modulators** — Modulators are already a way to control parameters within Bitwig Studio (see section 16.2.1).
+  - [link](527) **17.3.4. Voicing Management in The Grid** — Instrument voicing modes and related topics were covered in a previous section (see section 16.2.4.1).
+    - [link](528) **17.3.4.1. Voicing "FX Grid"** — FX Grid is a special device.
+    - [link](529) **17.3.4.2. Voicing "Note Grid"** — As a note effect, Note Grid is also unique in a few ways.
+
+## Working on a Tablet Computer (guide/19-working-on-a-tablet-computer.md) [online](531)
+
+- [link](531) **18.1. The Tablet Display Profile** — The Tablet display profile is specially designed for touch- and stylusbased interfaces.
+  - [link](533) **18.1.1. Tablet Views** — Four views are available within the Tablet display profile, three of which are familiar and one of which is brand new:
+- [link](538) **18.2. The Radial Gesture Menu** — To both create a quicker touch-screen workflow and preserve screen real estate (by only showing information and interfaces when they are needed), Bitwig Studio 
+
+## Device Descriptions (guide/20-device-descriptions.md) [online](541)
+
+- [link](541) **19.1. Analysis** — Each analysis device merely visualizes the signals that reach it.
+  - [link](541) **19.1.1. Oscilloscope** — A dual-trace oscilloscope, providing a time-domain representation of incoming and/or external audio signals.
+  - [link](542) **19.1.2. Spectrum** — A dual-trace spectroscope, providing a frequency-domain representation of incoming and/or external audio signals.
+- [link](542) **19.2. Audio FX** — Each audio FX (or audio effect) device manipulates incoming audio signals before passing them onward.
+  - [link](542) **19.2.1. Blur** — A comb-filter diffusion effect where each stereo channel has two comb filters, each with two feedback controls.
+  - [link](542) **19.2.2. Freq Shifter+** — An analog-style frequency shifter device, with optional delay network and much more.
+  - [link](544) **19.2.3. Freq Shifter** — A frequency shifter with an adjustable frequency range.
+  - [link](544) **19.2.4. Pitch Shifter** — A pitch shifter (like a musical signal transposer) with a high-resolution frequency control, a Grain setting for adjusting how the processing is done, and a Mix control, allowing harmonization.
+  - [link](544) **19.2.5. Ring-Mod** — A ring modulator with a definable frequency and a Mix control for blending the source material with the resultant sum and difference tones.
+  - [link](544) **19.2.6. Treemonster** — A ring modulator that utilizes the incoming audio signal and a sine wave whose tuning is based on that incoming signal.
+- [link](544) **19.3. Clap** — Clap drum element instruments that use incoming note signals to synthesize audio.
+  - [link](545) **19.3.1. v1 Clap** — Previously named E-Clap, a monophonic electronic clap instrument made from noise, a low-pass filter, and repetitions.
+  - [link](545) **19.3.2. v8 Clap** — An instrument inspired by the Hand Clap (CP) of the Roland TR-808.
+  - [link](546) **19.3.3. v9 Clap** — An instrument inspired by the Hand Clap (CP) of the Roland TR-909.
+- [link](547) **19.4. Container** — Each container is a device whose primarily function is hosting other devices.
+  - [link](547) **19.4.1. Chain** — (Audio in, Audio Out) A container that houses a serial audio device chain.
+  - [link](547) **19.4.2. FX Layer** — (Audio in, Audio out) A container that houses parallel audio chains.
+  - [link](547) **19.4.3. FX Selector** — (Audio in, Audio out) A container that houses multiple audio chains.
+  - [link](548) **19.4.4. Instrument Layer** — (Notes in, Audio out) A container that houses multiple instruments in parallel.
+  - [link](548) **19.4.5. Instrument Selector** — (Notes in, Audio out) A container that houses multiple instruments and their associated device chains.
+  - [link](549) **19.4.6. Mid-Side Split** — (Audio in, Audio out) A container that takes a normal stereo signal and splits it into its mid (centered) and side (panned) components, each of which is provided with an independent chain.
+  - [link](549) **19.4.7. Multiband FX-2** — (Audio in, Audio out) A container that splits the incoming audio at a definable frequency and provides independent chains for the audio below and above that frequency.
+  - [link](549) **19.4.8. Multiband FX-3** — (Audio in, Audio out) A container that splits the incoming audio at two definable frequencies and provides independent chains for the audio 19.
+  - [link](550) **19.4.9. Note FX Layer** — (Notes in, Notes out) A container that houses parallel note chains.
+  - [link](550) **19.4.10. Note FX Selector** — (Notes in, Notes out) A container that houses multiple note chains.
+  - [link](550) **19.4.11. Replacer** — (Audio in, Audio out) A container that filters and analyzes the level of the incoming audio signal, and when the signal rises above a set threshold, notes are generated at a set pitch and velocity.
+  - [link](550) **19.4.12. Stereo Split** — (Audio in, Audio out) A container that takes a normal stereo signal and splits it into its left and right channels, each of which is provided with an independent chain.
+  - [link](551) **19.4.13. XY FX** — (Audio in, Audio out) A container that loads up to four audio effects in parallel and allows you to crossfade their outputs.
+  - [link](551) **19.4.14. XY Instrument** — (Notes in, Audio out) A container that loads up to four instruments in parallel and allows you to crossfade their outputs.
+- [link](551) **19.5. Cymbal** — Cymbal drum element instruments that use incoming note signals to synthesize audio.
+  - [link](551) **19.5.1. v0 Cymbal** — A hybrid cymbal instrument.
+  - [link](552) **19.5.2. v8 Cymbal** — An instrument inspired by the Cymbal (CY) of the Roland TR-808.
+  - [link](552) **19.5.3. v9 Crash** — An instrument inspired by the Crash Cymbal (CY) of the Roland TR-909.
+  - [link](553) **19.5.4. v9 Ride** — An instrument inspired by the Ride Cymbal (CY) of the Roland TR-909.
+- [link](554) **19.6. Delay** — Each delay device is a time-based processor that operates on its incoming audio signals.
+  - [link](554) **19.6.1. Delay+** — Delay+ is an all-purpose delay with a fluid structure and some choice character options, making it good for most any delay situation.
+  - [link](556) **19.6.2. Delay-1** — A tempo-syncable delay with uniform delay time, offset, and feedback settings for the left and right channels.
+  - [link](556) **19.6.3. Delay-2** — A tempo-syncable delay with discrete delay time, offset, and feedback settings for the left and right channels.
+  - [link](556) **19.6.4. Delay-4** — A delay unit comprising four independent taps.
+- [link](556) **19.7. Distortion** — Each distortion device is a shaper or other mangling processor that operates on its incoming audio signals.
+  - [link](557) **19.7.1. Amp** — A processor that applies the character and idiosyncrasies of various instrument amplifiers to the incoming signal.
+  - [link](557) **19.7.2. Bit-8** — An audio degrader with assorted parameters for CLOCK manipulation, amplitude GATE, SHAPE (with drive and various distortion options), and QUANTIZE modes with fine-tuning options.
+  - [link](558) **19.7.3. Distortion** — A distortion effect based on hard clipping, with a peak EQ before the clipping is applied, and high- and low-pass filters after.
+  - [link](558) **19.7.4. Over** — Anti-aliased clipper, with multiband options and more.
+  - [link](558) **19.7.5. Saturator** — A logarithmic shaping effect.
+- [link](558) **19.8. Drum Kit** — Drum kit-oriented devices that work with other instruments.
+  - [link](559) **19.8.1. Drum Machine** — (Notes in, Audio out) A container that routes note signals to specific chains based on their pitch.
+- [link](559) **19.9. Dynamics** — Each dynamics device is a processor that operate on its incoming audio signals, based off of those signals' amplitude levels and trends.
+  - [link](559) **19.9.1. Compressor+** — A compressor that takes a different approach.
+  - [link](563) **19.9.2. Compressor** — A compressor with standard threshold, ratio, gain, and timing settings.
+  - [link](564) **19.9.3. De-Esser** — A de-esser with a variable high-pass filter and monitoring option for the detection circuit.
+  - [link](564) **19.9.4. Dynamics** — A flexible dynamics processor that allows for either downward or upward compression on both the loud and quiet parts of the sound.
+  - [link](564) **19.9.5. Gate** — A noise gate with sidechain input and an FX device chain for the control signal.
+  - [link](564) **19.9.6. Peak Limiter** — A limiter with peak level, gain, and release controls.
+  - [link](564) **19.9.7. Transient Control** — A transient detector that can make onsets and sustain segments relatively louder or softer.
+- [link](564) **19.10. EQ** — Each EQ (equalizer) device is a set of parallel frequency-specific processors (for example, like a low band and high band) that operate on its incoming audio signals.
+  - [link](564) **19.10.1. EQ+** — A parametric equalizer of up to eight bands, with a unique, rainbow-y graphical interface.
+  - [link](565) **19.10.2. EQ-2** — A two-band parametric equalizer with resonant filter modes and a graphical interface.
+  - [link](565) **19.10.3. EQ-5** — A five-band parametric equalizer with resonant filter modes and a graphical interface.
+  - [link](565) **19.10.4. EQ-DJ** — A three-band equalizer with definable crossover frequencies and kill switches for each band.
+  - [link](565) **19.10.5. Focus** — A component-model of the renowned Pultec MEQ-5, but with variable Color options and other modern niceties.
+  - [link](566) **19.10.6. Sculpt** — A component-model of the renowned Pultec EQP-1, but with variable Color options.
+  - [link](567) **19.10.7. Tilt** — A classic tilt equalizer, putting twin shelving filters under one set of controls.
+- [link](568) **19.11. Filter** — Each filter device is a frequency-specific processor that operates on its incoming audio signals.
+  - [link](568) **19.11.1. Comb** — A comb filter effect with frequency and bipolar feedback controls.
+  - [link](568) **19.11.2. Filter+** — A dead-simple FX box, for deploying any waveshaper and filter from The Grid directly onto a track › Pick one of ten filters from three categories:
+  - [link](570) **19.11.3. Filter** — A multimode filter with pre- and post-gain.
+  - [link](571) **19.11.4. Ladder** — A multimode ladder filter with a built-in LFO, envelope, and envelope follower to modulate the filter's frequency.
+  - [link](571) **19.11.5. Resonator Bank** — A bank of six resonant filters that have frequency, resonance, and gain controls.
+  - [link](571) **19.11.6. Sweep** — A performable effect device, combining and blending a waveshaper and two filters from The Grid › Everything said about Filter+ (see section 19.11.2) is true of 
+  - [link](572) **19.11.7. Vocoder** — Imposes the timbre of one sound onto another.
+- [link](572) **19.12. Hardware** — Each hardware device sends signals and/or messages to devices beyond Bitwig Studio (such as hardware synthesizers and effect units).
+  - [link](572) **19.12.1. HW Clock Out** — Two paths for CV clock signal output, to be sent thru set ports of your audio interface.
+  - [link](572) **19.12.2. HW CV Instrument** — A router that sends the incoming note messages out of the system as CV signals.
+  - [link](573) **19.12.3. HW CV Out** — A vehicle for sending a CV signal out a set port of your audio interface via a parameter knob.
+  - [link](573) **19.12.4. HW FX** — A router that sends the incoming stereo audio signal out of the track and system, and then returns another stereo signal back.
+  - [link](573) **19.12.5. HW Instrument** — A router that sends the incoming note signals out of Bitwig Studio as MIDI, and then returns the resultant audio.
+- [link](574) **19.13. Hi-hat** — Hi-hat drum element instruments that use incoming note signals to synthesize audio.
+  - [link](574) **19.13.1. v0 Hat** — A hybrid hi-hat instrument.
+  - [link](575) **19.13.2. v1 Hat** — Previously named E-Hat, an electronic hi-hat instrument made from a blend of noise with a comb filter, FM synthesis, and a one-band equalizer.
+  - [link](576) **19.13.3. v8 Hat** — An instrument inspired by the Hihat elements (CH, OH) of the Roland TR-808.
+  - [link](577) **19.13.4. v9 Hat Closed** — An instrument inspired by the Closed Hi Hat (CH) of the Roland TR-909.
+  - [link](577) **19.13.5. v9 Hat Open** — An instrument inspired by the Open Hi Hat (OH) of the Roland TR-909.
+- [link](578) **19.14. Kick** — Kick drum element instruments that use incoming note signals to synthesize audio.
+  - [link](578) **19.14.1. v0 Kick** — A hybrid kick drum instrument.
+  - [link](579) **19.14.2. v0 Zap Kick** — A psy-inspired kick drum instrument whose pitch swoops downward.
+  - [link](580) **19.14.3. v1 Kick** — Previously named E-Kick, an electronic kick drum instrument with optional pitch modulation.
+  - [link](580) **19.14.4. v8 Kick** — An instrument inspired by the Bass Drum (BD) of the Roland TR-808.
+  - [link](581) **19.14.5. v9 Kick** — An instrument inspired by the Bass Drum (BD) of the Roland TR-909.
+- [link](582) **19.15. MIDI** — Each MIDI device transmits various MIDI messages or modifies them via the track's device chain.
+  - [link](582) **19.15.1. Channel Filter** — A processor for ignoring incoming note or MIDI messages by channel.
+  - [link](582) **19.15.2. Channel Map** — A processor for remapping incoming note or MIDI messages by channel.
+  - [link](583) **19.15.3. MIDI CC** — A vehicle for sending any MIDI continuous controller (CC) messages via eight parameter knobs.
+  - [link](583) **19.15.4. MIDI Program Change** — A vehicle for sending a MIDI program change message at project load and/or manually via the Send trigger button.
+  - [link](583) **19.15.5. MIDI Song Select** — A vehicle for sending a MIDI song select message at project load and/or via a manual Send trigger button.
+- [link](583) **19.16. Modulation** — Each modulation device is a processor that manipulates incoming audio signals with an LFO, etc., influencing its function.
+  - [link](583) **19.16.1. Chorus+** — Chorus, with four different Character modes, each with its own DSP architecture and different X + Y controls:
+  - [link](584) **19.16.2. Chorus** — A chorus effect with an adjustable LFO with phase offset for the right channel (R Phase).
+  - [link](584) **19.16.3. Flanger+** — Flanger, with four different Character modes, each with its own DSP architecture:
+  - [link](585) **19.16.4. Flanger** — A flanger effect with an adjustable LFO and feedback parameters for both magnitude (Feedb.) and phase (Neg.).
+  - [link](585) **19.16.5. Phaser+** — Phaser, with four different Character modes, each with its own DSP architecture:
+  - [link](585) **19.16.6. Phaser** — A phaser whose Frequency setting is controlled by an LFO modulator module by default.
+  - [link](586) **19.16.7. Rotary** — A rotary-speaker emulation that modulates the signal's placement in the stereo field.
+  - [link](586) **19.16.8. Tremolo** — An amplitude modulator that is controlled by an LFO of various waveshapes.
+- [link](586) **19.17. Note FX** — Each note FX (or note effect) device manipulates incoming note messages before passing them onward.
+  - [link](586) **19.17.1. Arpeggiator** — An MPE-friendly arpeggiator, which cycles thru the notes being held in a set order.
+  - [link](587) **19.17.2. Bend** — A Micro-pitch expression generator, bending from a relative Starting Pitch to the note's original pitch.
+  - [link](587) **19.17.3. Dribble** — A note repeater that bounces each note until gravity wins.
+  - [link](588) **19.17.4. Echo** — A tempo-syncable note repeater.
+  - [link](588) **19.17.5. Harmonize** — A note transposer that conforms incoming notes based on the active note messages of a different track (set as the Harmony Source).
+  - [link](588) **19.17.6. Humanize** — Randomizes aspects of notes.
+  - [link](589) **19.17.7. Key Filter** — A note transposer, which can correct or remove notes that do not match a set key and mode.
+  - [link](589) **19.17.8. Latch** — A note sustainer that either holds the current note until the next one is received (Simple mode), only triggers every other note received (Toggle mode), or only
+  - [link](589) **19.17.9. Micro-pitch** — Micro-/macro-tuning of each note type, and octave.
+  - [link](589) **19.17.10. Multi-note** — A chord builder, allowing up to eight notes to play for each received note message.
+  - [link](590) **19.17.11. Note Delay** — A utility for delaying all notes that arrive, with an option to also Delay (note) Offs or to send them immediately.
+  - [link](590) **19.17.12. Note Filter** — A filter for notes. Range is defined by low and high values for both Key and Velocity parameters, coupled with a Mode switch to either Keep only the notes withi
+  - [link](590) **19.17.13. Note Length** — A device to set incoming notes to a fixed, optionally tempo-syncable Length.
+  - [link](590) **19.17.14. Note Repeats** — A note repeater and pattern generator.
+  - [link](591) **19.17.15. Note Transpose** — A simple note pitch shifter, which can shift the incoming notes by a set number of octaves and/or semitones.
+  - [link](592) **19.17.16. Quantize** — Shifts notes toward the next Timing Interval, with an option to follow the global Groove or not.
+  - [link](592) **19.17.17. Randomize** — A randomizer of any/all expressions at the start of each note, including:
+  - [link](593) **19.17.18. Ricochet** — Treats notes as bouncing balls in a room.
+  - [link](594) **19.17.19. Stepwise** — A playful, multi-row step sequencer that outputs notes while the global transport is playing.
+  - [link](596) **19.17.20. Strum** — Fragments your chords, playing them one (or more) note at a time.
+  - [link](596) **19.17.21. Transpose Map** — A note transposer, which can remap each note class (for example, so every D becomes an F#, etc.).
+  - [link](597) **19.17.22. Velocity Curve** — A (piecewise) velocity shaper with three definable breakpoints.
+- [link](597) **19.18. Organ** — Each organ is an instrument emulator that uses incoming note messages to synthesize audio.
+  - [link](597) **19.18.1. Organ** — A tonewheel organ. The drawbars section contains nine standard gain faders (the vertically higher the fader, the louder the gain), each of which represents the level of the respective drawbar harmonic.
+- [link](598) **19.19. Percussion** — Percussion instruments that use incoming note signals to synthesize audio.
+  - [link](598) **19.19.1. v1 Cowbell** — Previously named E-Cowbell, an electronic cowbell instrument with optional pitch control.
+  - [link](599) **19.19.2. v8 Claves** — An instrument inspired by the Claves (CL) of the Roland TR-808.
+  - [link](600) **19.19.3. v8 Cowbell** — An instrument inspired by the Cow Bell (CB) of the Roland TR-808.
+  - [link](601) **19.19.4. v8 Maracas** — An instrument inspired by the Maracas (MA) of the Roland TR-808.
+  - [link](601) **19.19.5. v8 Rimshot** — An instrument inspired by the Rim Shot (RS) of the Roland TR-808.
+  - [link](602) **19.19.6. v9 Rimshot** — An instrument inspired by the Rim Shot (RS) of the Roland TR-909.
+- [link](602) **19.20. Reverb** — Each reverb device is a time-based processor that tends to elongate the incoming signal, producing distinct room effects or imbuing other tones and sounds.
+  - [link](603) **19.20.1. Convolution** — Conceptually, real-time convolution is a continuous DSP method for imprinting one sound onto another, running every sample of the incoming signal 'thru' the loaded impulse (or impulse response) in its entirety.
+  - [link](604) **19.20.2. Reverb** — An feedback-based algorithmic reverb effect with distinct controls for EARLY reflections and for the later dense reflections (TANK).
+- [link](604) **19.21. Routing** — Each routing device allows the redirecting of a track's signal path.
+  - [link](604) **19.21.1. Audio Receiver** — (Audio in, Audio out) A router that imports audio signal from any designated project source.
+  - [link](604) **19.21.2. Note Receiver** — (Notes in, Notes out) A router that imports note signals from any designated project source.
+- [link](604) **19.22. Snare** — Snare drum element instruments that use incoming note signals to synthesize audio.
+  - [link](605) **19.22.1. v0 Snare** — A hybrid snare drum instrument.
+  - [link](605) **19.22.2. v1 Snare** — Previously named E-Snare, an electronic snare drum instrument made from two tunable oscillators, a noise generator, and resonant high- and low-pass filters.
+  - [link](606) **19.22.3. v8 Snare** — An instrument inspired by the Snare Drum (SD) of the Roland TR-808.
+  - [link](607) **19.22.4. v9 Snare** — An instrument inspired by the Snare Drum (SD) of the Roland TR-909.
+- [link](608) **19.23. Spectral** — These spectral devices operate in the frequency domain, working with hundreds of individual frequency bands.
+  - [link](608) **19.23.1. Freq Split** — Divides the signal into adjacent frequency groups and then sorts them into one of the four channels, for individual mixing and processing.
+  - [link](609) **19.23.2. Harmonic Split** — Tracks the fundamental of the incoming sound, for splitting Nonharmonics (gray) to one channel and dividing harmonics between Harmonics A (orange) and Harmonics
+  - [link](610) **19.23.3. Loud Split** — Uses two thresholds to separate the Quiet (green), Mid (yellow), and Loud (red) portions of the incoming sound, for individual mixing and processing.
+  - [link](611) **19.23.4. Transient Split** — Separates the Transients (short, unstable sounds; colored yellow) and Tones (periodic or pitched sounds; colored blue), for individual mixing and processing.
+- [link](612) **19.24. Synth** — Each synth device generates its audio either from rudimentary source material, from audio files used as samples, or sometimes from coming in via sidechain.
+  - [link](612) **19.24.1. FM-4** — A four-oscillator FM synthesizer with frequencies set as ratios with offsets, optional self-modulation, a noise generator with a resonant lowpass filter, and a modulation matrix.
+  - [link](615) **19.24.2. Phase-4** — A phase-manipulation synthesizer (including phase distortion and phase modulation techniques) with four unique oscillator units, a system of global controls for
+  - [link](617) **19.24.3. Polymer** — A hybrid modular synthesizer with slots for selecting one oscillator, one filter, and one envelope generator.
+  - [link](619) **19.24.4. Polysynth** — A subtractive synthesizer with two highly dynamic oscillators, an assortment of methods for "blending" those oscillators, a noise generator, a multimode filter, various waveshaping modes, and endless possibilities.
+  - [link](622) **19.24.5. Sampler** — A sampler that can handle single or multiple samples in zones (with resizeable mapping editors) and has multiple play modes, a multimode filter, and numerous modulation opportunities.
+- [link](629) **19.25. The Grid** — Each Grid device uses The Grid environment for constructing patches (see chapter 17).
+  - [link](630) **19.25.1. FX Grid** — A unique modular audio effect, including the option of Voice Stacking, and the ability to create polyphonic effects with voice management (see section 17.3.4.1).
+  - [link](630) **19.25.2. Note Grid** — A unique modular note processor or generator, including the option of Voice Stacking, and the ability to create polyphonic effects with voice management (see section 17.3.4.2).
+  - [link](630) **19.25.3. Poly Grid** — For creating instruments, be them mono-/poly-synths, samplers, sequenced patches, cascading drones, or anything else you might imagine.
+- [link](630) **19.26. Tom** — Tom drum element instruments that use incoming note signals to synthesize audio.
+  - [link](630) **19.26.1. v0 Tom** — A hybrid tom tom instrument.
+  - [link](631) **19.26.2. v1 Tom** — Previously named E-Tom, an electronic tom instrument with optional pitch modulation.
+  - [link](632) **19.26.3. v8 Tom** — An instrument inspired by the Tom Tom elements (LT, MT, HT) of the Roland TR-808.
+  - [link](633) **19.26.4. v9 Tom** — An instrument inspired by the Tom Tom elements (LT, MT, HT) of the Roland TR-909.
+- [link](633) **19.27. Utility** — Each utility device sports various, basic functionality.
+  - [link](634) **19.27.1. DC Offset** — A device to add DC offset to the incoming signal.
+  - [link](634) **19.27.2. Dual Pan** — A device for setting individual panning levels for the incoming left and right channels.
+  - [link](634) **19.27.3. Test Tone** — A generator that outputs a waveshape or noise.
+  - [link](634) **19.27.4. Time Shift** — A device for moving incoming audio and/or MIDI signals either forward or backward in time.
+  - [link](635) **19.27.5. Tool** — A utility tool for signals that includes amplitude, volume, panning, and width controls as well as channel invert switches and high-resolution output level meters.
+- [link](635) **19.28. Modulators** — Each modulator is a special-purpose module that can be added to any Bitwig device or plug-in.
+  - [link](635) **19.28.1. Audio-driven Category** — Devices that convert audio into a modulator signal
+    - [link](635) **19.28.1.1. Audio Rate** — An instantaneous (read:
+    - [link](635) **19.28.1.2. Audio Sidechain** — An averaged sidechain control, routable from any audio signal within the current project.
+    - [link](635) **19.28.1.3. Envelope Follower** — A sidechain control that uses the device's incoming audio signal.
+    - [link](636) **19.28.1.4. HW CV In** — A sidechain control for control voltage devices that are connected to your audio interface's inputs.
+  - [link](636) **19.28.2. Envelope Category** — Periodic generators triggered by note ons or offs.
+    - [link](636) **19.28.2.1. ADSR** — A standard envelope generator with attack, decay, sustain, and release segments.
+    - [link](636) **19.28.2.2. AHD on Release** — An attack–hold–decay envelope generator triggered by note off messages, with Single Trigger option.
+    - [link](636) **19.28.2.3. AHDSR** — A standard envelope generator with attack, hold, decay, sustain, and release segments.
+    - [link](636) **19.28.2.4. Note Sidechain** — A standard envelope generator with attack, decay, sustain, and release segments.
+    - [link](637) **19.28.2.5. Ramp** — A simple ramp generator with switchable direction, curve, and optional looping.
+    - [link](637) **19.28.2.6. Segments** — A freely drawable, segmented envelope generator, with BWCURVE file support, making use of the Curve Editor (see section 16.2.1.1) › With all familiar envelope modulator controls › Four Play Mode options are available:
+  - [link](638) **19.28.3. Interface Category** — Providing panel elements for better/unique control, or access to Transport-level interface items.
+    - [link](638) **19.28.3.1. Button** — A binary toggle control.
+    - [link](639) **19.28.3.2. Buttons** — Two independent binary toggle controls.
+    - [link](639) **19.28.3.3. Globals** — Provides modulator signals for three project-wide controls:
+    - [link](639) **19.28.3.4. Macro** — One continuous knob control.
+    - [link](639) **19.28.3.5. Macro-4** — Four independent, continuous knob controls.
+    - [link](639) **19.28.3.6. Select-4** — Four control sources derived from one continuous fader control.
+    - [link](640) **19.28.3.7. Vector-4** — Four control sources derived from one continuous XY control.
+    - [link](640) **19.28.3.8. Vector-8** — Eight control sources derived from one continuous XY control.
+    - [link](640) **19.28.3.9. XY** — Two control sources derived from one continuous XY control.
+  - [link](640) **19.28.4. LFO Category** — For regularly repeating patterns or noise.
+    - [link](640) **19.28.4.1. Beat LFO** — A tempo-synced (including the option to follow global shuffle) lowfrequency oscillator, with shape, phase, and polarity controls.
+    - [link](640) **19.28.4.2. Classic LFO** — A tempo-synced low-frequency oscillator, typically used in Bitwig Studio version 1 devices.
+    - [link](641) **19.28.4.3. Curves** — A freely drawable, segmented LFO, with BWCURVE file support, making use of the Curve Editor (see section 16.2.1.1) › With all familiar LFO modulator controls › 
+    - [link](642) **19.28.4.4. LFO** — A fully functional low-frequency oscillator, with shape, phase, and polarity controls.
+    - [link](642) **19.28.4.5. Random** — A tempo-synced random low-frequency oscillator.
+    - [link](642) **19.28.4.6. Vibrato** — A musical LFO whose amount can be normalled to Modwheel or polyphonic Pressure (which will use channel aftertouch if poly pressure isn't present).
+    - [link](642) **19.28.4.7. Wavetable LFO** — A morphable LFO, with Bitwig WT file support Note There is also a Grid module version of this modulator (see section 19.29.7.3).
+  - [link](643) **19.28.5. Modifier Category** — Processor modulators.
+    - [link](643) **19.28.5.1. Math** — One control source derived from two continuous knob controls.
+    - [link](643) **19.28.5.2. Mix** — One control source derived from two continuous fader controls.
+    - [link](643) **19.28.5.3. Polynom** — A transfer function for reshaping an incoming modulation signal with a basic polynomial equation.
+    - [link](643) **19.28.5.4. Quantize** — A processor for reducing the resolution of an incoming modulation signal, often used to transform a fairly continuous signal into one that is more discrete.
+    - [link](644) **19.28.5.5. Sample and Hold** — A processor that sustains (or holds) an incoming signal's value at the moment of each clock event.
+  - [link](644) **19.28.6. Note-driven Category** — Devices triggered by notes or MIDI.
+    - [link](644) **19.28.6.1. Channel-16** — Sixteen control sources, one for each MIDI channel received.
+    - [link](644) **19.28.6.2. Expressions** — A module to extract incoming VEL(ocity), REL(ease velocity), TIMB(re), and PRES(sure) messages.
+    - [link](645) **19.28.6.3. Keytrack+** — Uses an embedded Curve Editor for drawing, saving, or loading keytracking curves (see section 16.2.1.1)
+    - [link](645) **19.28.6.4. MIDI** — A module to extract either continuous controller (CC), PRESSURE, or pitch BEND messages arriving at the device's input.
+    - [link](645) **19.28.6.5. Note Counter** — A module whose modulation output is incremented with each new note message received.
+    - [link](645) **19.28.6.6. Pitch-12** — Twelve control sources, one for each pitch class (C, D, E, etc.) received.
+    - [link](645) **19.28.6.7. Relative Keytracking** — Note pitch modulator, with Root note and Spread options.
+  - [link](646) **19.28.7. Sequence Category** — Providing step-/segment-based modulations.
+    - [link](646) **19.28.7.1. 4-Stage** — A looping four-stage envelope generator, with definable times (optionally tempo-synced) and levels (optionally bipolar).
+    - [link](646) **19.28.7.2. ParSeq-8** — A special parameter sequencer, with the same global parameters as Steps (see section 19.28.7.3).
+    - [link](646) **19.28.7.3. Steps** — A tempo-syncable, bipolar step sequencer.
+  - [link](647) **19.28.8. Voice Stacking Category** — Devices that work differently on each of the individual voices within an active voice stack.
+    - [link](647) **19.28.8.1. Stack Spread** — Offers 12 spread modes, for varying all voices in a stack with one modulation mapping to any parameter(s).
+    - [link](648) **19.28.8.2. Voice Control** — Offers individual control of each voice with an active voice stack, with individual modulators for Stack Voice 1 thru Stack Voice 16 directly in the modulator square.
+- [link](648) **19.29. Grid Modules** — Each Grid module is a building block that can be loaded within any Grid device and interconnected with other modules.
+  - [link](649) **19.29.1. I/O Category** — Terminal modules for signals entering or exiting this Grid device
+    - [link](649) **19.29.1.1. Gate In** — Supplies note gate signals from the device
+    - [link](649) **19.29.1.2. Phase In** — Supplies the device's default phase signal
+    - [link](649) **19.29.1.3. Pitch In** — Supplies note pitch signals from the device
+    - [link](649) **19.29.1.4. Velocity In** — Supplies note velocity signals from the device.
+    - [link](649) **19.29.1.5. Audio In** — Supplies audio signals from the device 19.
+    - [link](650) **19.29.1.6. Audio Out** — Path to the device's audio output buss.
+    - [link](650) **19.29.1.7. Gain In** — Supplies note gain expressions
+    - [link](650) **19.29.1.8. Pan In** — Supplies note pan expressions
+    - [link](650) **19.29.1.9. Pressure In** — Supplies note poly pressure signals from the device Note The Expressions (Note-driven) modulator also offers access to incoming pressure expressions (see section 19.28.6.2).
+    - [link](650) **19.29.1.10. Timbre In** — Supplies timbre expressions from the device Note The Expressions (Note-driven) modulator also offers access to incoming timbre expressions (see section 19.28.6.2).
+    - [link](650) **19.29.1.11. CC In** — Supplies select continuous control signals from any/all MIDI channels 19.
+    - [link](651) **19.29.1.12. CC Out** — Outputs continuous control signals on any MIDI channel Note The MIDI CC (MIDI) device also offers the ability to send out control change streams (see section 19.15.3).
+    - [link](651) **19.29.1.13. Note In** — Provides gate, expressions, and channel of every incoming note.
+    - [link](651) **19.29.1.14. Note Out** — Creates output notes, with all expressions available via eight in ports.
+    - [link](652) **19.29.1.15. Audio Sidechain** — Supplies audio signals from a selected project path
+    - [link](652) **19.29.1.16. HW In** — Supplies audio signals from a selected external path
+    - [link](652) **19.29.1.17. HW Out** — Path to a selected external audio output buss
+    - [link](652) **19.29.1.18. CV In** — Supplies control voltage (CV) signals from a selected external path Note The HW CV In (Audio-driven) modulator also offers access to incoming control voltage signals (see section 19.28.1.4).
+    - [link](653) **19.29.1.19. CV Out** — Path to a selected external CV output buss Note The HW CV Out (Hardware) device also offers the ability to send out control voltage signals (see section 19.12.3).
+    - [link](653) **19.29.1.20. CV Pitch In** — A specialized input module, with DC and AC modes, as well as Octave Range, Root Key, and Smoothing parameters.
+    - [link](653) **19.29.1.21. CV Pitch Out** — Path to a selected external CV output pitch buss Note The HW CV Instrument (Hardware) device also offers the ability to send out control voltage pitch signals and return audio, etc.
+    - [link](653) **19.29.1.22. Key On** — Supplies note gate signals from a specified note and channel
+    - [link](653) **19.29.1.23. Keys Held** — Number of keys currently held
+    - [link](653) **19.29.1.24. Transport Playing** — Supplies the application's playback status 19.
+    - [link](654) **19.29.1.25. Voice Stack Info** — Supplies current voice stack index (a polyphonic signal) and the voice stack size
+    - [link](654) **19.29.1.26. Modulator Out** — Makes incoming signals available as a modulator signal
+  - [link](654) **19.29.2. Display Category** — Visualization and note-taking modules
+    - [link](654) **19.29.2.1. Label** — Large text widget
+    - [link](654) **19.29.2.2. Comment** — Smaller text widget
+    - [link](654) **19.29.2.3. Oscilloscope** — Dual trace oscilloscope, with thru ports and controls for the Y Maximum level, whether to paint Y Bipolar or not (for unipolar), and whether the Voice Shown should be only the Last voice played or a sum of All voices.
+    - [link](655) **19.29.2.4. Spectrum** — Spectrogram for up to four signals Note There is also a device version of this module (see section 19.1.2).
+    - [link](655) **19.29.2.5. VU Meter** — Averaging meter
+    - [link](655) **19.29.2.6. XY** — Two-dimensional control pad Note There is also a modulator version of this Grid module (see section 19.28.3.9).
+    - [link](655) **19.29.2.7. Value Readout** — Stereo numeric readout for various domains
+  - [link](655) **19.29.3. Phase Category** — Modules that output wrapped phase signals
+    - [link](655) **19.29.3.1. Phasor** — Phase signal generator with typical oscillator controls
+    - [link](655) **19.29.3.2. Step Access** — Transport-relative phase signal generator, for reaching particular step ranges (good for data sequencers).
+    - [link](656) **19.29.3.3. Ø Bend** — Imposes a variable curve onto a phase signal
+    - [link](656) **19.29.3.4. Ø Pinch** — Imposes an S-curve onto a phase signal
+    - [link](656) **19.29.3.5. Ø Reset** — Offsets the incoming phase signal to 0 each time a trigger is received
+    - [link](656) **19.29.3.6. Ø Scaler** — Scales an incoming phase signal to be proportionally faster or slower
+    - [link](656) **19.29.3.7. Ø Reverse** — Inverts a proper phase signal
+    - [link](656) **19.29.3.8. Ø Wrap** — Wraps any signal into the phase signal range
+    - [link](656) **19.29.3.9. Pitch → Ø** — Wraps pitch signal's octave as phase signal 19.
+    - [link](657) **19.29.3.10. Ø Counter** — Translates successive trigger signals into discrete phase values
+    - [link](657) **19.29.3.11. Ø Formant** — Amplifies the incoming signal around +0.5
+    - [link](657) **19.29.3.12. Ø Lag** — Lag processor that stays within the phase range
+    - [link](657) **19.29.3.13. Ø Mirror** — Applies gain to the incoming phase signal and then reflects it
+    - [link](657) **19.29.3.14. Ø Shift** — Offsets the incoming phase signal by a set amount
+    - [link](657) **19.29.3.15. Ø Sinemod** — Modulates the incoming phase signal with a sine wave
+    - [link](657) **19.29.3.16. Ø Skew** — Sets the incoming level to remap to +0.5
+    - [link](657) **19.29.3.17. Ø Sync** — Amplifies the incoming phase signal before wrapping it
+    - [link](657) **19.29.3.18. Ø Split** — Equally distributes phase signal across up to 8 out ports 19.
+  - [link](658) **19.29.4. Data Category** — Lookup modules that are read with incoming phase signals
+    - [link](658) **19.29.4.1. Accents** — Tri-state event sequencer, useful for accent situations or housing two exclusive event sequences.
+    - [link](658) **19.29.4.2. Gates** — Event sequencer
+    - [link](658) **19.29.4.3. Pitches** — Mono pitch sequencer
+    - [link](658) **19.29.4.4. Slopes** — A freely drawable, segmented sequencer, with BWCURVE file support, making use of the Curve Editor (see section 16.2.1.1) › With all familiar data sequencer modu
+    - [link](659) **19.29.4.5. Steps** — Step sequencer
+    - [link](659) **19.29.4.6. Triggers** — Generates N triggers evenly across each cycle
+    - [link](659) **19.29.4.7. Probabilities** — Probabilistic event sequencer
+    - [link](659) **19.29.4.8. Ø Pulse** — Pulse lookup module
+    - [link](659) **19.29.4.9. Ø Saw** — Saw lookup module
+    - [link](659) **19.29.4.10. Ø Sine** — Sine lookup module
+    - [link](659) **19.29.4.11. Ø Triangle** — Triangle lookup module
+    - [link](659) **19.29.4.12. Ø Window** — Cosine window module 19.
+    - [link](660) **19.29.4.13. Array** — Recordable lookup table
+  - [link](660) **19.29.5. Oscillator Category** — Periodic signal generators based on waveforms or samples
+    - [link](660) **19.29.5.1. Pulse** — Geometric pulse oscillator
+    - [link](660) **19.29.5.2. Sawtooth** — Geometric sawtooth oscillator
+    - [link](660) **19.29.5.3. Sine** — Sine wave oscillator
+    - [link](660) **19.29.5.4. Triangle** — Geometric triangle oscillator
+    - [link](660) **19.29.5.5. Union** — A DC-drifting, analog-inspired oscillator that blends pulse, saw, and triangle waves.
+    - [link](660) **19.29.5.6. Wavetable** — Wavetable oscillator, with special unison modes & processing options › Embedded graphic shows the full table contents with the current, interpolated output on top 19.
+    - [link](662) **19.29.5.7. Sub** — Sub oscillator, with six Waveform options and an Octave offset
+    - [link](662) **19.29.5.8. Bite** — A Techniques-driven oscillator, offering exponential FM, hard sync, PWM, and ring mod from dual oscillator feedback › Anti-aliasing and internal feedback allow 
+    - [link](663) **19.29.5.9. Phase-1** — Phase distortion oscillator Note This is a standalone oscillator unit from the expansive Phase-4 synthesizer (see section 19.24.2).
+    - [link](663) **19.29.5.10. Scrawl** — A freely drawable, segmented oscillator, with BWCURVE file support, making use of the Curve Editor (see section 16.2.1.1) › With anti-aliasing on the oscillator
+    - [link](664) **19.29.5.11. Swarm** — Unison oscillator
+    - [link](664) **19.29.5.12. Sampler** — Module version of the Sampler device (see section 19.24.5).
+  - [link](664) **19.29.6. Random Category** — Aperiodic and randomized signal generators
+    - [link](664) **19.29.6.1. Noise** — White/pink noise generator
+    - [link](664) **19.29.6.2. S/H LFO** — Free/beat-synced random oscillator Note There is also a modulator version of this Grid module (see section 19.28.4.5).
+    - [link](664) **19.29.6.3. Chance** — Weighted random logic signal generator 19.
+    - [link](665) **19.29.6.4. Dice** — Uniform random value generator
+  - [link](665) **19.29.7. LFO Category** — Periodic low frequency oscillators
+    - [link](665) **19.29.7.1. LFO** — Free/beat-synced geometric oscillator
+    - [link](665) **19.29.7.2. Curves** — A freely drawable, segmented LFO, with BWCURVE file support, making use of the Curve Editor (see section 16.2.1.1) › With all familiar LFO modulator/module cont
+    - [link](666) **19.29.7.3. Wavetable LFO** — A morphable LFO, with Bitwig WT file support Note There is also a modulator version of this module (see section 19.28.4.7).
+    - [link](666) **19.29.7.4. Clock** — Phase-signal generator set in Hertz
+    - [link](666) **19.29.7.5. Transport** — Synced phase-signal generator
+  - [link](666) **19.29.8. Envelope Category** — Modules that produce or extract an envelope, often with a normalled amplifier
+    - [link](666) **19.29.8.1. ADSR** — Four-stage gated envelope generator with amplifier.
+    - [link](667) **19.29.8.2. AD** — Two-stage triggered envelope generator with amplifier, looping mode, and three Model options (see section 19.29.8.1)
+    - [link](667) **19.29.8.3. AR** — Three-stage gated envelope generator with amplifier and three Model options (see section 19.29.8.1)
+    - [link](667) **19.29.8.4. Pluck** — Plucked string-style envelope generator with amplifier
+    - [link](667) **19.29.8.5. Segments** — A freely drawable, segmented envelope generator, with BWCURVE file support, making use of the Curve Editor (see section 16.2.1.1) › A freely drawable, segmented
+    - [link](669) **19.29.8.6. Follower-RF** — Envelope extractor with segment times
+    - [link](669) **19.29.8.7. Slope ↗** — Slope shaper for rising signals
+    - [link](669) **19.29.8.8. Slope ↘** — Slope shaper for falling signals
+    - [link](669) **19.29.8.9. Follower** — Symmetric envelope extractor
+  - [link](669) **19.29.9. Filter Category** — Frequency-dependent amplifiers 19.
+    - [link](670) **19.29.9.1. Low-pass LD** — Resonant low-pass ladder filter
+    - [link](670) **19.29.9.2. Low-pass MG** — A Moog-inspired low-pass filter, with mix buss saturation via the Drive control
+    - [link](670) **19.29.9.3. Sallen-Key** — Resonant Sallen-Key filter, with 16 different models of either low-pass, high-pass, or band-pass configurations, with various slopes
+    - [link](670) **19.29.9.4. SVF** — Highly resonant multimode filter
+    - [link](670) **19.29.9.5. XP** — Friend of Ladder device and inspired by Mr Oberheim, with 15 filter configurations Note There is also a related device (see section 19.11.4).
+    - [link](670) **19.29.9.6. Comb** — Comb filter with Feedback control and Dampening Frequency (which is relative to the module's Cutoff Frequency) Note There is also a related device (see section 19.11.1).
+    - [link](671) **19.29.9.7. Vowels** — An Inspired filter that produces vowel sounds › Can be used several ways, including:
+    - [link](673) **19.29.9.8. Fizz** — A modern Character filter for spreading harmonic nodes around 19.
+    - [link](674) **19.29.9.9. Rasp** — A modern Character filter that can scream or whisper › Creates resonant peaks on top of the standard filter › Takes place inside a stereo, resonant filter, with standard options:
+    - [link](675) **19.29.9.10. Ripple** — A modern Character filter with hyper-resonance › Three elemental modes provide different levels of fun/wreckage that often anchors to harmonics of the incoming 
+    - [link](676) **19.29.9.11. All-pass** — All-pass filter with adjustable slope
+    - [link](676) **19.29.9.12. High-pass** — High-pass filter with adjustable slope
+    - [link](676) **19.29.9.13. Low-pass** — Low-pass filter with adjustable slope
+    - [link](676) **19.29.9.14. Dome** — A Hilbert transform, providing any signal's real & imaginary portions, as well as its magnitude & phase.
+  - [link](676) **19.29.10. Shaper Category** — Various linear and nonlinear waveshapers
+    - [link](676) **19.29.10.1. Chebyshev** — Nonlinear shaper that can target harmonics 19.
+    - [link](677) **19.29.10.2. Distortion** — Gentle distortion, with optional Anti-aliasing mode
+    - [link](677) **19.29.10.3. Hard Clip** — Simple clipper, with optional Anti-aliasing mode
+    - [link](677) **19.29.10.4. Quantizer** — Reduces signal resolution, with optional Anti-aliasing mode
+    - [link](677) **19.29.10.5. Wavefolder** — Reflects each cycle back on itself, with optional Anti-aliasing mode
+    - [link](677) **19.29.10.6. Diode** — A Parametric shaper modeling the classic circuit in a modern way › Bias parameter for offsetting the signal to be asymmetric › Drive parameter for pushing the s
+    - [link](677) **19.29.10.7. Rectifier** — Scales the positive and negative signal excursions separately, with optional Anti-aliasing mode
+    - [link](677) **19.29.10.8. Saturator** — Waveshaper with loud/quiet settings + bipolar skews.
+    - [link](678) **19.29.10.9. Transfer** — A freely drawable, segmented waveshaper, with BWCURVE file support, making use of the Curve Editor (see section 16.2.1.1) › A freely drawable, segmented wavesha
+    - [link](678) **19.29.10.10. Push** — A Character soft clipper with a detailed curve, using one Drive parameter for going thru the module's unique path, with optional high-order Antialiasing (AA)
+    - [link](678) **19.29.10.11. Heat** — A Character S-shaped clipper that starts soft but can drive hard, using one Drive parameter for going thru the module's unique path, with optional high-order An
+    - [link](678) **19.29.10.12. Soar** — A Character soft wave folder that makes the quietest parts loud, using one Drive parameter for going thru the module's unique path, with optional high-order Anti-aliasing (AA) 19.
+    - [link](679) **19.29.10.13. Howl** — A Character wave folder that puts different parts of the signal into loud focus, using one Drive parameter for going thru the module's unique path, with optiona
+    - [link](679) **19.29.10.14. Shred** — A Character non-linear wave folder for subtle cancellation or big-time artifacts, using one Drive parameter for going thru the module's unique path, with option
+    - [link](679) **19.29.10.15. Curve** — Remaps defined input and output levels
+  - [link](679) **19.29.11. Delay/FX Category** — Delay functions and other time-based audio FX
+    - [link](679) **19.29.11.1. Delay** — Simple delay
+    - [link](679) **19.29.11.2. Long Delay** — Delay set in time or beat units; also allows feedback connections
+    - [link](679) **19.29.11.3. Mod Delay** — Modulator delay with internal feedback loop
+    - [link](679) **19.29.11.4. Chorus+** — Chorus, with four different Character modes.
+    - [link](680) **19.29.11.5. Flanger+** — Flanger, with four different Character modes.
+    - [link](680) **19.29.11.6. Phaser+** — Phaser, with four different Character modes.
+    - [link](680) **19.29.11.7. Freq Shift+** — An analog-style frequency shifter module, with optional delay network and much more.
+    - [link](681) **19.29.11.8. Pitch Shift** — A pitch transposer, with keytracking, grain control, and various modulation options (including phase modulation of any signal).
+    - [link](682) **19.29.11.9. All-pass Delay** — All-pass filter configured as a delay 19.
+    - [link](683) **19.29.11.10. Recorder** — Signal capture device
+  - [link](683) **19.29.12. Mix Category** — Signal routing and mixing modules
+    - [link](683) **19.29.12.1. Blend** — Crossfades between two incoming signals
+    - [link](683) **19.29.12.2. Mixer** — Stereo mixer for up to six channels
+    - [link](683) **19.29.12.3. Pan** — Panning control
+    - [link](683) **19.29.12.4. Stereo Width** — Signal width control Note The general Tool device also has this stereo width function (see section 19.27.5).
+    - [link](683) **19.29.12.5. Toggle In** — Switch between two incoming signals, with a button directly on the module 19.
+    - [link](684) **19.29.12.6. Toggle Out** — Switch between two outgoing paths, with a button directly on the module
+    - [link](684) **19.29.12.7. Toggle** — Signal gate, with an on/off button directly on the module
+    - [link](684) **19.29.12.8. Crossover-2** — Two-band Linkwitz–Riley frequency split, for subsequent routing/audio processing of your choice Note This module swaps well Filter modules, maintaining the Cros
+    - [link](684) **19.29.12.9. Crossover-3** — Three-band Linkwitz–Riley frequency split, for subsequent routing/audio processing of your choice Note When replacing Crossover-2 with Crossover-3, the Crossove
+    - [link](684) **19.29.12.10. Select In** — Binary selector between two incoming signals 19.
+    - [link](685) **19.29.12.11. Select Out** — Binary selector between two outputs
+    - [link](685) **19.29.12.12. Merge** — Router with up to eight in ports, passing one or two adjacent incoming signals out at a time
+    - [link](685) **19.29.12.13. Split** — Router with up to eight out ports, sending the incoming signal to one or two adjacent out ports at a time
+    - [link](685) **19.29.12.14. LR Gain** — Independent gain controls for a signal's left and right channels
+    - [link](685) **19.29.12.15. Stereo Merge** — Constructs a signal from left/right and mid/side components
+    - [link](685) **19.29.12.16. Stereo Split** — Separates a signal into its left/right and mid/side components
+    - [link](685) **19.29.12.17. Voice Stack Mix** — Modulatable processor with standard mix controls (volume, panning, solo, enable) for each voice in the stack, at any point within a patch
+    - [link](685) **19.29.12.18. Voice Stack Tog** — Modulatable processor to toggle the signal for each voice in the stack, at any point within a patch 19.
+  - [link](686) **19.29.13. Level Category** — Amplitude-based functions, values, and converters
+    - [link](686) **19.29.13.1. Level** — Constant set in decibels
+    - [link](686) **19.29.13.2. Value** — Constant set as percentage
+    - [link](686) **19.29.13.3. Amplify** — Signal amplifier set in percentage (up to 800 %)
+    - [link](686) **19.29.13.4. Attenuate** — Signal attenuator
+    - [link](686) **19.29.13.5. Bias** — Signal offset
+    - [link](686) **19.29.13.6. Gain - dB** — Decibel gain control
+    - [link](686) **19.29.13.7. Gain - Vol** — Volume gain control
+    - [link](686) **19.29.13.8. Velo Mult** — Velocity-controlled scaler 19.
+    - [link](687) **19.29.13.9. Average** — Signal averager
+    - [link](687) **19.29.13.10. Lag** — Lag processor
+    - [link](687) **19.29.13.11. Bend** — Imposes a variable curve onto a signal
+    - [link](687) **19.29.13.12. Clip** — Signal clipper
+    - [link](687) **19.29.13.13. Level Scaler** — Scales incoming unipolar signal to a defined decibel range
+    - [link](687) **19.29.13.14. Pinch** — Imposes an S-curve onto an audio signal, with Stereo-ize option
+    - [link](687) **19.29.13.15. Value Scaler** — Scales incoming unipolar signal to a defined value range
+    - [link](687) **19.29.13.16. AM/RM** — Crossfades between dry carrier, classic amplitude modulation, and ring modulation
+    - [link](687) **19.29.13.17. Hold** — Level sustainer 19. DEVICE DESCRIPTIONS
+    - [link](688) **19.29.13.18. Sample / Hold** — Level sampler
+    - [link](688) **19.29.13.19. Shift Register** — Serial level sampler, with up to eight out ports
+    - [link](688) **19.29.13.20. Bi→Uni** — Converts a bipolar signal to unipolar
+    - [link](688) **19.29.13.21. Uni→Bi** — Converts a unipolar signal to bipolar
+    - [link](688) **19.29.13.22. Poly→Mono** — Flattens any signal, making it the same for all voices.
+  - [link](688) **19.29.14. Pitch Category** — Modules that produce pitch values
+    - [link](688) **19.29.14.1. Pitch** — Constant set as pitch 19.
+    - [link](689) **19.29.14.2. Octaver** — Octave pitch shifter
+    - [link](689) **19.29.14.3. Ratio** — Ratio-based pitch shifter
+    - [link](689) **19.29.14.4. Transpose** — Semitone pitch shifter
+    - [link](689) **19.29.14.5. Pitch Quantize** — Quantizes incoming signal to designated or currently held pitch classes
+    - [link](689) **19.29.14.6. by Semitone** — Quantizes incoming signal to exact semitones
+    - [link](689) **19.29.14.7. Pitch Buss** — Pitch summing buss with attenuators for up to six inputs › Attenuators are set in a range of ±36 semitones › Inputs two to six also have a Thru (No Attenuation)
+    - [link](689) **19.29.14.8. Pitch Scaler** — Scales incoming unipolar signal to a defined pitch range
+    - [link](689) **19.29.14.9. Zero Crossings** — Rough pitch estimator 19.
+    - [link](690) **19.29.14.10. Freq → Pitch** — Hertz (or kilohertz) to pitch converter, with optional stereo detune
+    - [link](690) **19.29.14.11. Pitch → Freq** — Pitch to Hertz (or kilohertz) converter, with optional stereo detune
+  - [link](690) **19.29.15. Math Category** — Basic arithmetic operators
+    - [link](690) **19.29.15.1. Constant** — Constant for large, precise numbers
+    - [link](690) **19.29.15.2. Invert** — Gives a button to reverse polarity (× -1) of the incoming signal, with Stereo-ness option
+    - [link](690) **19.29.15.3. Reciprocal** — Gives a button to flip (1/x) the incoming signal, with Stereo-ness option
+    - [link](690) **19.29.15.4. Add** — Add two signals
+    - [link](690) **19.29.15.5. Divide** — Divide one signal from another 19.
+    - [link](691) **19.29.15.6. Multiply** — Multiply two signals
+    - [link](691) **19.29.15.7. Subtract** — Subtract one signal from another
+    - [link](691) **19.29.15.8. Abs** — Separates a signal into its magnitude and sign components
+    - [link](691) **19.29.15.9. Ceil** — Rounds all decimal values up to the next integer
+    - [link](691) **19.29.15.10. Floor** — Rounds all decimal values down to the previous integer
+    - [link](691) **19.29.15.11. MinMax** — Provides the current higher and lower values of two signals
+    - [link](691) **19.29.15.12. Quantize** — Uses a set step size for the signal
+    - [link](691) **19.29.15.13. Round** — Rounds all decimal values below '0.5' increments down and those at or above '0.5' up
+    - [link](691) **19.29.15.14. Product** — Multiplies all inputs together 19.
+    - [link](692) **19.29.15.15. Sum** — Adds all inputs together
+    - [link](692) **19.29.15.16. Exp** — x x x Provides either 2 , e , or 10 of the incoming signal (x), depending on the Base parameter
+    - [link](692) **19.29.15.17. Exponents** — Provides a power of the incoming signal, with an integer Exponent parameter between -9 and +9
+    - [link](692) **19.29.15.18. Lin → dB** — Converts linear amplitudes to decibel values
+    - [link](692) **19.29.15.19. Log** — Provides either log2x, logex, or log10x of the incoming signal (x), depending on the Base parameter
+    - [link](692) **19.29.15.20. Power** — Raises one signal to the power of another
+    - [link](692) **19.29.15.21. Roots** — Provides a root of the incoming signal, with an integer Degree parameter between 1 and 9
+    - [link](692) **19.29.15.22. dB → Lin** — Converts decibel values to linear amplitudes 19.
+  - [link](693) **19.29.16. Logic Category** — Comparators and other modules that output logic signals
+    - [link](693) **19.29.16.1. Button** — Toggle for sending a logic signal
+    - [link](693) **19.29.16.2. Trigger** — Momentary toggle for sending a logic signal
+    - [link](693) **19.29.16.3. Clock Divide** — Divides a clock signal to trigger every N pulses
+    - [link](693) **19.29.16.4. Clock Quantize** — Holds a trigger signal until the next clock pulse
+    - [link](693) **19.29.16.5. Gate Length** — Produces a logic pulse of set duration on trigger
+    - [link](693) **19.29.16.6. Gate Repeat** — Produces repeated logic pulses of set duration while input is high
+    - [link](693) **19.29.16.7. Logic Delay** — Delays the high- or low-logic states
+    - [link](693) **19.29.16.8. Latch** — Allows trigger signals to alternate or set an output state 19.
+    - [link](694) **19.29.16.9. N-Latch** — Allows trigger signals to alternate between multiple output states
+    - [link](694) **19.29.16.10. =** — Comparator assessing if two signals are roughly equal
+    - [link](694) **19.29.16.11. ≥** — Comparator assessing if one signal is either greater than or equal to another
+    - [link](694) **19.29.16.12. >** — Comparator assessing if one signal is greater than another
+    - [link](694) **19.29.16.13. ≤** — Comparator assessing if one signal is either less than or equal to another
+    - [link](694) **19.29.16.14. <** — Comparator assessing if one signal is less than another
+    - [link](694) **19.29.16.15. ≠** — Comparator assessing if two signals are unequal
+    - [link](694) **19.29.16.16. NOT** — Logic inverter
+    - [link](694) **19.29.16.17. AND** — Logic gate seeking all inputs to be true 19.
+    - [link](695) **19.29.16.18. OR** — Logic gate seeking any input to be true
+    - [link](695) **19.29.16.19. XOR** — Logic gate seeking only one input to be true
+    - [link](695) **19.29.16.20. NAND** — Logic gate seeking any inputs to be false
+    - [link](695) **19.29.16.21. NOR** — Logic gate seeking all inputs to be false
+    - [link](695) **19.29.16.22. XNOR** — Logic gate seeking all inputs to be matching
+- [link](695) **19.30. Legacy Devices** — These Bitwig devices were previously included at the top level of the program.
+  - [link](695) **19.30.1. Audio MOD** — (A Bitwig Studio version 1 modulator device; now a container device, when shown) A modulator that applies a filter and envelope follower to an incoming audio signal, which is then used as the control signal.
+  - [link](695) **19.30.2. LFO MOD** — (A Bitwig Studio version 1 modulator device; now a container device, when shown) A modulator that provides two low-frequency, temposyncable oscillators as independent modulation sources.
+  - [link](696) **19.30.3. Note MOD** — (A Bitwig Studio version 1 modulator device; now a container device, when shown) A modulator that takes incoming or designated note signals and creates summed, 
+  - [link](696) **19.30.4. Step MOD** — (A Bitwig Studio version 1 modulator device; now a container device, when shown) A step sequencer whose output is used as a modulation source.

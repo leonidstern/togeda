@@ -34,12 +34,16 @@ stays the same (Cubase, Studio One and REAPER are listed after this table):
 | Select to Next or Previous Hit | Shift+Tab / Shift+Option+Tab, or Shift+Option+→ / Shift+Option+← | Shift+Option+→ / Shift+Option+← | Shift+Option+→ / Shift+Option+← |
 | Nudge Left or Right (by the Nudge amount) | ← → or Keypad − + | ← → or Keypad − + | Option+← / Option+→ |
 | Select Previous or Next Clip | none | none | ← / → |
-| Crossfade | F or Cmd+Option+F | Cmd+Option+F or F | Control+Option+X or Cmd+Option+F (Windows: Ctrl+Alt+X) |
+| Crossfade | F | Cmd+Option+F or F | Control+Option+X or Cmd+Option+F (Windows: Ctrl+Alt+X) |
 | Fades… (the Fades dialog) | Cmd+F | Cmd+F | Cmd+F |
+| Split | Cmd+E or B | Cmd+E | Cmd+E |
+| Repeat… / Render with Plug-in… | Option+R / Option+Shift+P | none / Option+R | none / Option+R |
+| Find Track… | Cmd+Option+F | none | none |
+| Stop | back to where play started (Control+N turns this off) | stays where it stopped | stays where it stopped |
 | Strip Silence… | Cmd+U | none | Control+X (Windows: none) |
 | Mute or Unmute Clips | Control+M (Windows: Ctrl+M) | 0 | Control+M (Windows: Ctrl+M) |
 | Consolidate | Option+Shift+3 | Cmd+J | Option+Shift+3 |
-| Fade In / Fade Out to the playhead | D / G | D / G | none |
+| Fade In / Fade Out to the insert line | D / G | D / G | none |
 | Insert Silence | Cmd+Shift+E or Cmd+I | Cmd+I | Control+Cmd+I or Cmd+I |
 | Delete Time | Cmd+Shift+Delete | Cmd+Shift+Delete | Control+Cmd+X or Cmd+Shift+Delete |
 | Delete | Delete or Cmd+B | Delete or Cmd+B | Delete |
@@ -96,10 +100,14 @@ Duplicate in every set where the DAW's own key can't be used.
 | Go to End | Option+Return or End (Windows: Ctrl+Enter or End) |
 | Back One Bar | , or Keypad 1 |
 | Forward One Bar | . or Keypad 2 |
+| Play Selection | Option+[ |
+| Stop Returns to Play Start On or Off | Control+N (Mac) |
 | Go to Section 1 to 9 | 1 to 9 |
+| Go to Previous / Next Section | Option+, / Option+. |
 | Add Section at Playhead | Keypad Enter |
 | Loop Selection / Loop On or Off | Cmd+Shift+L, L or Keypad 4 |
-| Go to Timecode (with a picture track) | Option+G or / |
+| Go to Position… (type bars, minutes:seconds or timecode) | Option+G, / or Keypad * |
+| Bars or Time in Position | Keypad = |
 | Back or Forward One Frame, or move selected clips one frame (with a picture track) | Shift+, Shift+. |
 
 ## Edit
@@ -108,29 +116,39 @@ Duplicate in every set where the DAW's own key can't be used.
 |---|---|
 | Undo | Cmd+Z |
 | Redo | Cmd+Shift+Z (Windows: also Ctrl+Y) |
-| Cut, Copy, Paste at Playhead | Cmd+X, Cmd+C, Cmd+V |
+| Cut, Copy, Paste at Insert Line | Cmd+X, Cmd+C, Cmd+V |
+| Paste to Fill Selection | Cmd+Option+V |
+| Repeat… (repeat the clips or selection N times) | Option+R |
 | Duplicate | Cmd+D |
-| Split at Playhead or Selection Edges (Separate) | Cmd+E |
+| Split at Insert Line or Selection Edges (Separate) | Cmd+E or B |
+| Trim to Selection | Option+Shift+T |
+| Trim Start / End to Insert Line | Option+Shift+[ / Option+Shift+] |
 | Heal (join split pieces) | Cmd+J (Windows: also Ctrl+H) |
-| Crossfade the edits in the selection or range | F or Cmd+Option+F |
+| Crossfade the edits in the selection or range | F |
 | Fades… (lengths, shapes and presets) | Cmd+F |
 | Strip Silence… (cut the quiet parts out of clips) | Cmd+U |
 | Mute or Unmute Clips | Control+M (Windows: Ctrl+M) |
 | Reverse Clips | Option+Shift+R |
 | Consolidate | Option+Shift+3 |
-| Fade In from the clip's start to the playhead | D |
-| Fade Out from the playhead to the clip's end | G |
+| Fade In from the clip's start to the insert line | D |
+| Fade Out from the insert line to the clip's end | G |
 | Remove Crossfades | Cmd+Option+Delete |
 | Copy Selection to Main (from a take lane) | Shift+Option+↑ |
 | Clip Gain Up or Down 1 dB | Control+Shift+↑ / ↓ (Windows: Ctrl+Shift+↑ / ↓) |
 | Delete Time (whole song) | Cmd+Shift+Delete |
+| Delete and Close Gap (only on the selected tracks) | Shift+Delete |
 | Insert Silence (whole song) | Cmd+Shift+E or Cmd+I |
-| Render with Plug-in… | Option+R |
+| Render with Plug-in… | Option+Shift+P |
 | Delete (clips, automation points, or selected plug-ins) | Delete or Cmd+B |
 | Select All Clips | Cmd+A |
 | Deselect | Esc |
+| Restore Last Selection | Cmd+Option+Z |
+| Move Selection to Track Above / Below (Mac) | Control+P / Control+; |
+| Extend Selection to Track Above / Below (Mac) | Control+Shift+P / Control+Shift+; |
+| Select Previous / Next Clip (Mac) | Control+Cmd+L / Control+Cmd+' |
 | Nudge Left or Right (by the Nudge amount) | ← → or Keypad − + |
-| Spot Clip to Timecode | Option+P |
+| Spot Clip… (type where it starts) | Option+P |
+| Rename Clip… | Option+Shift+N |
 | Go to Next or Previous Hit | Tab / Option+Tab, or Option+→ / Option+← (Windows: Tab / Alt+←) |
 | Select to Next or Previous Hit | Shift+Tab / Shift+Option+Tab, or Shift+Option+→ / Shift+Option+← |
 
@@ -141,9 +159,11 @@ Duplicate in every set where the DAW's own key can't be used.
 | New Audio Track | Cmd+Option+T |
 | Duplicate Track | Option+Shift+D, or Cmd+D with only a track selected |
 | New Return Track | Cmd+Option+R |
+| Delete Selected Tracks | Cmd+Delete |
+| Find Track… (scroll to it by name) | Cmd+Option+F |
 | Select Track Above or Below | ↑ ↓ |
-| Solo Selected Track | Shift+S or S |
-| Mute Selected Track | Shift+M, M or 0 |
+| Solo Selected Tracks | Shift+S or S |
+| Mute Selected Tracks | Shift+M, M or 0 |
 | Show or Hide Takes | U |
 | Group Tracks (in Track View: group plug-ins into a rack) | Cmd+G |
 | Ungroup Tracks (in Track View: ungroup plug-ins) | Cmd+Shift+G |
@@ -160,12 +180,15 @@ Duplicate in every set where the DAW's own key can't be used.
 | Show or Hide Automation | A |
 | Show or Hide Picture Window | Cmd+9 or Option+V |
 | Zoom In / Out (at the pointer when it is over the timeline, else at the playhead) | Cmd+] / Cmd+[, or = / - |
-| Zoom to Selection | Control+Cmd+] or Z (Windows: Z) |
-| Zoom Back | X |
+| Zoom to Selection | Control+Cmd+], Option+F or Z (Windows: Alt+F or Z) |
+| Zoom Back (one step back through earlier zooms) | X or Cmd+Option+E |
 | Zoom Toggle (Mac) | Control+E |
+| Waveform Zoom In / Out | Cmd+Option+] / Cmd+Option+[ |
+| Follow Playback On or Off | Cmd+Shift+F |
 | Fit Song in Window | Control+Cmd+[ or W (Windows: W) |
 | Fit Tracks in Window | H |
 | Taller / Shorter Tracks | Option+= / Option+- |
+| Taller / Shorter Selected Tracks | Cmd+Option+= / Cmd+Option+- |
 | Narrow Grid / Widen Grid | Option+1 / Option+2 |
 | Triplet Grid On or Off | Option+3 |
 | Snap On or Off | Option+4 |
@@ -185,18 +208,24 @@ deselects.
 |---|---|
 | Grab the timeline | Hold Space and drag, middle-drag, or Option+Cmd+drag |
 | Select time (a range) | Drag in a clip below its name bar, or on empty space |
+| Extend the time selection | Shift+click, or drag its edge |
 | Move a clip | Drag its name bar |
 | Add or remove a clip | Shift+click or Cmd+click |
 | Copy while dragging | Option+drag |
 | Drag without snapping | Shift+drag |
+| Roll the edit where two clips meet | Option+drag the edge |
 | Zoom | Cmd+scroll, Option+scroll or pinch |
 | Scroll sideways | Shift+scroll |
-| Set the loop | Drag on the bar numbers |
+| Zoom the waveforms | Option+Shift+scroll |
+| Set the loop | Hold on the play strip, then drag |
 | Reorder tracks | Drag a track header |
+| Resize the selected tracks | Option+Shift+drag a track's bottom edge |
+| Mute or solo every track | Option+click M or S |
 | Select several tracks | Cmd+click track headers, or Shift+click for every track in between |
 | Add or rename a section | Double-click the section strip |
+| Move or delete a section | Drag it, or Option+click it |
 | Show a clip in Clip View | Double-click the clip |
 | Rename the project | Double-click its name in the toolbar |
-| Change a knob, fader or box | Drag up or down (Shift: fine), or scroll over it |
+| Change a knob, fader or box | Drag up or down (Shift or Cmd: fine), or scroll over it |
 | Reset a knob, fader or box | Double-click or Option-click it |
 | More actions | Right-click (or Control-click on a Mac) |

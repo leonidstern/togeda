@@ -55,9 +55,13 @@ function Body({ q, close }: { q: Question; close: (a: string | boolean | null) =
     <Form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); close(q.kind === "text" ? v : true); }}>
       <h2 className="m-0 text-title font-medium">{q.title}</h2>
       {q.kind === "confirm" && q.message && <p className="m-0 text-text2 text-sm leading-[1.45]">{q.message}</p>}
+      {/* The label shows above the field: it often says what to type ("Timecode (HH:MM:SS:FF)"), and nothing hides behind a hover. */}
       {q.kind === "text" && (
-        <input name="answer" aria-label={q.label ?? q.title} autoFocus value={v} maxLength={120} className={cx(fieldClass, "w-full")}
-          onChange={(e) => setV(e.target.value)} onFocus={(e) => e.target.select()} />
+        <label className="flex flex-col gap-1 text-sm text-text2">
+          {q.label && <span>{q.label}</span>}
+          <input name="answer" aria-label={q.label ? undefined : q.title} autoFocus value={v} maxLength={120} className={cx(fieldClass, "w-full")}
+            onChange={(e) => setV(e.target.value)} onFocus={(e) => e.target.select()} />
+        </label>
       )}
       <div className="flex justify-end gap-2 mt-1">
         {(q.kind === "text" || q.cancel) && <Push data-cancel onPress={() => close(null)}>{q.kind === "confirm" ? q.cancel : "Cancel"}</Push>}

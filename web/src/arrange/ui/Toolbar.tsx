@@ -6,6 +6,7 @@
 // anything folds. The position text and the playing state are written
 // by the frame loop in main.ts (#position, #play.on), not by React.
 
+import { fmtBpm } from "../tempo";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button, ToggleButton } from "react-aria-components";
 import { useSignal } from "../../ui/store";
@@ -139,8 +140,7 @@ export function Toolbar() {
       </Seg>
       </div>
       <div className="lcd flex items-center h-ctl rounded-2 bg-lane shadow-[inset_0_0_0_1px_var(--color-seg)] px-1">
-        <Tip text="Position: click to switch bars and time"><Button id="position"
-          className={cx("lbl h-seg border-0 bg-transparent text-text font-medium text-title tracking-[0.4px]", n < FOLDS ? "min-w-[92px]" : "min-w-[72px]")} onPress={act.toggleClock} /></Tip>
+        <Position wide={n < FOLDS} />
         <span className="w-px h-4 bg-seg max-[699px]:hidden" />
         <label className="cap flex items-baseline gap-1 px-2 text-text2 max-[699px]:hidden"><Tempo /><span className="text-xs">BPM</span></label>
         <span className="w-px h-4 bg-seg max-[699px]:hidden" />
@@ -183,6 +183,40 @@ export function Toolbar() {
         onChange={(e) => { act.importFiles(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
       </div>
     </header>
+  );
+}
+
+/**
+ * Position (Pro Tools' Main Counter): click, Keypad * or / to type a bar
+ * ("17.2.3") or a time ("1:23.5") and go there; right-click or Keypad =
+ * switches bars and time. Its text is written by main.tsx's frame loop.
+ */
+function Position({ wide }: { wide: boolean }) {
+  const { act, st, parsePos, toast } = useApp();
+  const [edit, setEdit] = useState<string | null>(null);
+  const open = () => setEdit(document.getElementById("position")?.textContent ?? "");
+  useEffect(() => { addEventListener("togeda:type-position", open); return () => removeEventListener("togeda:type-position", open); }, []);
+  const go = (v: string) => {
+    setEdit(null);
+    const t = parsePos(v);
+    if (t === null) { if (v.trim()) toast(`Couldn't read “${v.trim()}”: type ${st.clock === "time" ? "minutes:seconds, such as 1:23.5" : "bar.beat.sixteenth, such as 17.2.3"}.`); return; }
+    act.locate(t);
+  };
+  const cls = cx("lbl h-seg border-0 bg-transparent text-text font-medium text-title tracking-[0.4px] tabular-nums", wide ? "min-w-[92px] w-[92px]" : "min-w-[72px] w-[72px]");
+  return (
+    <span className="contents" onContextMenu={(e) => {
+      e.preventDefault();
+      act.openMenu(e.clientX, e.clientY, [
+        { id: "clock-bars", label: "Bars and Beats", checked: st.clock === "bars", run: () => { if (st.clock !== "bars") act.toggleClock(); } },
+        { id: "clock-time", label: "Minutes and Seconds", checked: st.clock === "time", run: () => { if (st.clock !== "time") act.toggleClock(); } },
+      ]);
+    }}>
+      <Tip text={`Position: click to type a bar or a time and go there · ${st.clock === "time" ? "minutes:seconds" : "bars.beats.sixteenths"} · right-click: bars or time`}>
+        <Button id="position" className={cx(cls, edit !== null && "hidden")} onPress={open} /></Tip>
+      {edit !== null && <input id="position-edit" aria-label="Go to position" autoFocus defaultValue={edit} onFocus={(e) => e.target.select()}
+        onKeyDown={(e) => { if (e.key === "Enter") go(e.currentTarget.value); else if (e.key === "Escape") setEdit(null); }} onBlur={() => setEdit(null)}
+        className={cx(cls, "text-center rounded-1 bg-panel outline-none shadow-[inset_0_0_0_1px_var(--color-accent)]")} />}
+    </span>
   );
 }
 
@@ -233,7 +267,7 @@ function Tempo() {
   useSignal(here);
   // The tempo where the playhead is: typing sets the tempo point in force there (or the song's first tempo).
   return (
-    <ScrubField id="bpm" label="Tempo in BPM" value={model.bpmAt(playhead())} digits={2} min={20} max={999} step={1} fine={0.01}
+    <ScrubField id="bpm" label="Tempo in BPM" value={model.bpmAt(playhead())} digits={2} format={fmtBpm} min={20} max={999} step={1} fine={0.01}
       className="w-[54px] border-0 bg-transparent text-text font-medium text-base text-right outline-none" onSet={(v) => void act.setTempo(v)} />
   );
 }

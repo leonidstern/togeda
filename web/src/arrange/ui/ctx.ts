@@ -4,6 +4,7 @@
 
 import type { FadesApi } from "../fadePresets";
 import type { StripSettings } from "../strip";
+import type { QuantizeSettings } from "../quantize";
 import { createContext, useContext } from "react";
 import type { SyncClient } from "../../sync/client";
 import type { Signal } from "../../ui/store";
@@ -71,6 +72,7 @@ export type LocalState = {
   fx: boolean;                               // Detail View shows the selected track (Track View), else the clip
   process: boolean;                          // Alt+R asked the Clip View to open its Process plug-in picker
   fxSel: string[];                           // devices selected in Track View: slot keys, or "rack:<id>"
+  insertEdit: { track: string; unit: string } | null; // an insert's Swap… from its menu
   macroMap: { rack: string; n: number } | null; // a rack in Map mode, and the macro a click maps to
   clock: "bars" | "time";
   liveVol: Map<string, number>;              // fader drags: heard live, saved on release (ENG-113)
@@ -98,6 +100,10 @@ export type LocalState = {
   autoSel: { node: string; target: AutoTarget; s: number; e: number; ids: string[] } | null; // time selection and points in one lane
   /** Project Settings is open (ui/ProjectSettings.tsx). */
   settings: boolean;
+  /** Find Track is open (Pro Tools' Scroll to Track, Cmd+Option+F). */
+  findTrack: boolean;
+  /** Tracks I've hidden (Pro Tools' Tracks list): this browser's, per project; others still see them. */
+  hidden: Set<string>;
   inlineEdit: { key: string; x: number; y: number; w: number; h: number; value: string; commit: (v: string) => void } | null; // a name typed on the timeline
 };
 
@@ -126,7 +132,7 @@ export type Ctx = {
   rows: () => Row[];
   /** The selected tracks in track order (one, or several with Cmd- or Shift-click). */
   selectedTracks: () => string[];
-  /** Whether a track is inside a closed group, so its row and column don't show. */
+  /** Whether a track is inside a closed group, or hidden, so its row and column don't show. */
   inClosedGroup: (t: Track) => boolean;
   canEdit: () => boolean;
   myColor: () => string;
@@ -134,6 +140,8 @@ export type Ctx = {
   trackColor: (t: { color: number }) => string;
   personColor: (name: string) => string;
   fmtPos: (tick: number) => string;
+  /** A typed position (bars "17.2.3" or a time "1:23.45") in ticks; null when it can't be read. */
+  parsePos: (text: string) => number | null;
   /** The playhead, in ticks (moves while playing). */
   playhead: () => number;
   /** A tick on the arrangement's snap grid (free: no snapping). */
@@ -175,6 +183,8 @@ export type Ctx = {
     close(): void;
     apply(separate: boolean): void;
   };
+  /** Quantize Audio (ui/QuantizeSheet.tsx, ../quantize.ts). */
+  quantize: QuantizeApi;
   /** Session View (clip launcher): data and what its grid does. */
   session: {
     data: Session;
@@ -257,7 +267,13 @@ export type Ctx = {
     /** Opens another project in this page, the browser panel staying as it is (main.tsx switchProject). */
     openProject(id: string): void;
     renameProject(name: string): Promise<void>;
-    fold(track: string): void; mute(track: string): void; solo(track: string): void; arm(track: string): void;
+    /** Mute or solo a track (and the other selected ones); all: every track, as Option-click in Pro Tools. */
+    fold(track: string): void; mute(track: string, all?: boolean): void; solo(track: string, all?: boolean): void; arm(track: string): void;
+    /** Hides or shows tracks for me (Pro Tools' Tracks list). */
+    hideTracks(ids: string[], hide: boolean): void;
+    /** Selects a track and scrolls it into view (Find Track, the Tracks list). */
+    showTrack(track: string): void;
+    findTrack(open: boolean): void;
     audition(key: string): void; openFx(track: string): void; selectTrack(track: string, how?: "toggle" | "extend"): void; foldGroup(track: string): void;
     rename(track: string, name: string): void;
     volume(id: string, db: number, commit: boolean): void;
@@ -322,3 +338,14 @@ export function useApp(): Ctx {
   if (!c) throw new Error("no app context");
   return c;
 }
+
+/** What the Quantize Audio sheet asks of the page (main.tsx). */
+export type QuantizeApi = {
+  /** Open with: the tracks, where, and the settings to start from. */
+  info(): { tracks: { id: string; name: string }[]; where: string; start: QuantizeSettings } | null;
+  /** Shows the cuts and moves on the timeline; returns how many. */
+  preview(v: QuantizeSettings): { hits: number; cuts: number; moving: number; waiting: string };
+  close(): void;
+  /** Quantizes (one undo step); returns what it did, or why it couldn't. */
+  apply(v: QuantizeSettings): { ok: boolean; text: string };
+};

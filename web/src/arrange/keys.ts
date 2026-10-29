@@ -22,8 +22,8 @@ export type Command = {
 
 const CODES: Record<string, string[]> = {
   Delete: ["Delete", "Backspace"], Return: ["Enter"], Space: ["Space"],
-  ",": ["Comma"], ".": ["Period"], "/": ["Slash"], "'": ["Quote"], "=": ["Equal"], "-": ["Minus"], "[": ["BracketLeft"], "]": ["BracketRight"],
-  NumEnter: ["NumpadEnter"], NumAdd: ["NumpadAdd"], NumSub: ["NumpadSubtract"], NumDiv: ["NumpadDivide"],
+  ",": ["Comma"], ".": ["Period"], "/": ["Slash"], "'": ["Quote"], "=": ["Equal"], "-": ["Minus"], "[": ["BracketLeft"], "]": ["BracketRight"], ";": ["Semicolon"],
+  NumEnter: ["NumpadEnter"], NumAdd: ["NumpadAdd"], NumSub: ["NumpadSubtract"], NumDiv: ["NumpadDivide"], NumMul: ["NumpadMultiply"], NumEq: ["NumpadEqual"],
 };
 
 function code(key: string): string[] {
@@ -48,7 +48,7 @@ export function matches(ev: KeyboardEvent, combo: string): boolean {
 const NAMES: Record<string, string> = {
   ArrowLeft: "←", ArrowRight: "→", ArrowUp: "↑", ArrowDown: "↓", Delete: isMac ? "⌫" : "Delete",
   Return: isMac ? "↩" : "Enter", Escape: "Esc", Space: "Space", NumEnter: "Keypad Enter", NumAdd: "Keypad +", NumSub: "Keypad −", NumDiv: "Keypad /",
-  PageUp: "Page Up", PageDown: "Page Down",
+  NumMul: "Keypad *", NumEq: "Keypad =", PageUp: "Page Up", PageDown: "Page Down",
 };
 // The Keyboard Shortcuts sheet spells out punctuation, which is easy to miss
 // on its own ("Back One Bar  ,"); with a modifier only the apostrophe ("⌥'").

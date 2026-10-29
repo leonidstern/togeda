@@ -142,7 +142,9 @@ let quiet;
 for (let i = 0; i < 20 && !quiet; i++) { await sleep(250); quiet = (await mine()).find((e) => e.name === "Quiet"); }
 ok("for Test Gain in its format", quiet?.kind === "plugin" && quiet.plugins[0]?.name === "Test Gain", JSON.stringify(quiet) + await text("[data-toast], .toast"));
 
-// The browser: Racks on top, presets under their plug-in.
+// The browser: Racks on top, presets under their plug-in. Taller, so the
+// list shows under the sections and the collections (open once a preset is in one).
+await page.setViewportSize({ width: 1440, height: 1200 });
 await page.click('[data-section="plugins"]');
 ok("the browser lists rack presets", await until((id) => !!document.querySelector(`[data-item="r:${id}"]`), bus.id));
 const plugRow = await page.evaluate(() => __arrange.bridge.plugins.find((p) => p.name === "Test Gain").id);
@@ -150,13 +152,9 @@ await page.click(`[data-item="x:${plugRow}"] button[aria-label^="Expand"]`);
 ok("and plug-in presets under the plug-in", await until((id) => !!document.querySelector(`[data-item="r:${id}"]`), quiet.id));
 ok("a collection counts its presets", /1/.test(await text('[data-collection="1"]')), await text('[data-collection="1"]'));
 if (SHOTS) {
-  // Taller, so the list shows under the sections and collections.
-  await page.setViewportSize({ width: 1440, height: 1200 });
   await page.mouse.move(900, 600);
   await sleep(400);
   await page.locator("#browser").screenshot({ path: `${SHOTS}/presets-browser.png` });
-  await page.setViewportSize({ width: 1440, height: 860 });
-  await sleep(400);
 }
 
 // Double-click a rack preset: it goes on the selected track, settings and all.
@@ -168,6 +166,9 @@ ok("with the saved settings, named after the preset", Math.abs(bass.find((s) => 
   && (await racks(ids.Bass))[0]?.preset === "Drum Bus" && (await racks(ids.Bass))[0]?.name === "Drum Bus",
   JSON.stringify({ bass, racks: await racks(ids.Bass) }));
 ok("and runs", await ready(ids.Bass));
+
+await page.setViewportSize({ width: 1440, height: 860 });
+await sleep(400);
 
 // A rack dragged from one track's inserts to another's: it moves, preset and all.
 const bassRack = `rack:${(await racks(ids.Bass))[0].id}`;

@@ -16,7 +16,7 @@ has the same number, **S**, volume and pan boxes, and lists the track's
 plug-ins under its name ([Inserts](05-arrangement.md#inserts)).
 
 Every knob, fader and number box works the same way: drag up or down
-(**Shift** for fine steps), or turn the scroll wheel over it (a scroll that
+(**Shift** or **Cmd** for fine steps), or turn the scroll wheel over it (a scroll that
 starts elsewhere, or goes sideways, scrolls past it). Double-click it
 or **Option**-click it to reset (0 dB, center, or a send off). Click a number
 box to type a value.
@@ -72,7 +72,7 @@ under each track and under Main. The pop-up on the left of a lane picks
 **Volume** or **Pan**; right-click a lane to show both.
 
 - **Click the line** to add a point there, and drag to move it. Hold
-  **Shift** for fine moves.
+  **Shift** or **Cmd** for fine moves.
 - **Click above or below the line** to add a point at that height.
 - **Double-click** a point, or **Option-click** it, to remove it.
 - **Drag across empty space** to select a time range. **Delete** removes the

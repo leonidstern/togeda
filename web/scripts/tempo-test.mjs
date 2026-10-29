@@ -9,7 +9,7 @@ const src = readFileSync(new URL("../src/arrange/tempo.ts", import.meta.url), "u
 const { code } = await transformWithEsbuild(src, "tempo.ts", { loader: "ts", format: "esm" });
 const tmp = new URL("./.tempo-test.mjs", import.meta.url);
 writeFileSync(tmp, code);
-const { bpmFromName, bpmFromAcid, bpmFromAcidFile, bpmFromLoop, guessTempo } = await import(tmp.href);
+const { bpmFromName, bpmFromAcid, bpmFromAcidFile, bpmFromLoop, guessTempo, settleBeats } = await import(tmp.href);
 rmSync(tmp);
 
 let failed = 0;
@@ -108,6 +108,17 @@ const x = loop(92, 4);
 ok("guess: the name wins", guessTempo("Loop 100bpm", [x], x.length, RATE, 96)?.bpm === 100);
 ok("guess: then the ACID chunk", guessTempo("Loop", [x], x.length, RATE, 96)?.from === "file");
 ok("guess: then the length", guessTempo("Loop", [x], x.length, RATE)?.bpm === 92);
+
+// Auto-Warp's beats: octaves toward the song's tempo, whole BPMs (gap plan step 5).
+const grid = (bpm, n, from = 0) => Array.from({ length: n }, (_, i) => Math.round(from + (i * 60 * RATE) / bpm));
+const kick = settleBeats({ beats: grid(199.34, 64, 1000), bpm: 199.34, downbeat: 3 }, 100);
+ok("a kick read at 199 BPM in a 100 BPM song is 100 BPM, every other beat", kick.bpm === 100 && kick.beats.length === 32 && kick.beats[kick.downbeat] === grid(199.34, 64, 1000)[3], JSON.stringify([kick.bpm, kick.beats.length, kick.downbeat]));
+ok("in a 120 BPM song too (100 is nearer 120 than 199)", settleBeats({ beats: grid(199.34, 64), bpm: 199.34, downbeat: 0 }, 120).bpm === 100);
+const slow = settleBeats({ beats: grid(60, 20), bpm: 60, downbeat: 1 }, 120);
+ok("half time is doubled, with a beat between each", slow.bpm === 120 && slow.beats.length === 39 && slow.downbeat === 2 && slow.beats[1] === 24000, JSON.stringify([slow.bpm, slow.beats.length, slow.downbeat]));
+ok("119.84 is 120", settleBeats({ beats: grid(119.84, 32), bpm: 119.84, downbeat: 0 }, 120).bpm === 120);
+ok("a found 97.4 is 97: found tempos are whole", settleBeats({ beats: grid(97.4, 32), bpm: 97.4, downbeat: 0 }, 100).bpm === 97);
+ok("150 in a 100 song stays 150: a real tempo isn't folded", settleBeats({ beats: grid(150, 32), bpm: 150, downbeat: 0 }, 100).bpm === 150);
 
 if (failed) { console.log(`${failed} failed`); process.exit(1); }
 console.log("tempo-test passed");
