@@ -2934,8 +2934,8 @@ function autoMove(id: string, target: AutoTarget, v: number, commit: boolean): b
       autoRec.release(node, target, heardTick());
       if (mode === "touch") live.delete(id); // Latch holds the value until Stop
     }
-    if (!commit) live.set(id, v);
-    dirtyEngine = true;
+    if (!commit) liveDrag(live, id, v, target);
+    else dirtyEngine = true;
     invalidate(false);
     ui.bump();
     return true;
@@ -2960,6 +2960,17 @@ function autoStop() {
 }
 
 // Volume and pan drags: heard live, written once on release (CD-31, ENG-113).
+// The first step of a drag republishes the project (a held control leaves
+// its automation out); the rest go straight to the engine. A VCA's fader
+// turns its tracks, so it always republishes.
+function liveDrag(live: Map<string, number>, key: string, v: number, what: "vol" | "pan" | { track: string; ret: string }) {
+  const first = !live.has(key);
+  live.set(key, v);
+  const vca = typeof what === "string" && key !== "master" && !!model.track(key)?.vca;
+  const fast = !first && !vca && engine.ready
+    && (typeof what === "string" ? engine.live(key, what, v) : engine.live(what.track, { ret: what.ret }, v));
+  if (!fast) dirtyEngine = true;
+}
 function setVolume(id: string, db: number, commit: boolean) {
   if (!canEdit()) return;
   if (autoMove(id, "vol", db, commit)) return;
@@ -2968,8 +2979,7 @@ function setVolume(id: string, db: number, commit: boolean) {
     if (id === "master") model.setMasterVolume(db);
     else model.setTrack(id, { volumeDb: Math.round(db * 10) / 10 });
   } else {
-    st.liveVol.set(id, db);
-    dirtyEngine = true;
+    liveDrag(st.liveVol, id, db, "vol");
     invalidate(false);
   }
   ui.bump();
@@ -2981,8 +2991,7 @@ function setSend(track: string, ret: string, db: number, commit: boolean) {
     st.liveVol.delete(key);
     model.setSend(track, ret, db, model.tracks().find((t) => t.id === track)?.sends[ret]?.[1] ?? false);
   } else {
-    st.liveVol.set(key, db);
-    dirtyEngine = true;
+    liveDrag(st.liveVol, key, db, { track, ret });
     invalidate(false);
   }
   ui.bump();
@@ -3000,8 +3009,7 @@ function setPan(id: string, v: number, commit: boolean) {
     st.livePan.delete(id);
     model.setTrack(id, { pan: v });
   } else {
-    st.livePan.set(id, v);
-    dirtyEngine = true;
+    liveDrag(st.livePan, id, v, "pan");
     invalidate(false);
   }
   ui.bump();

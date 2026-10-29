@@ -137,6 +137,23 @@ int main() {
         check(rig.link->dropouts == 0, "play starts the count again");
     }
     {
+        // Switching to dry when the bridge stalls, and back when it answers
+        // again, is smoothed over a quantum (processed is half the dry level
+        // here, so a cut would step by up to 0.25).
+        Rig rig;
+        rig.t.playing = true;
+        rig.t.position = 0;
+        auto out = rig.play(200, 1, true);
+        const auto stalled = rig.play(100, 0, false);
+        const auto back = rig.play(300, 1, false);
+        out.insert(out.end(), stalled.begin(), stalled.end());
+        out.insert(out.end(), back.begin(), back.end());
+        float step = 0.0f;
+        for (std::size_t i = 1; i < out.size(); ++i) step = std::max(step, std::fabs(out[i] - out[i - 1]));
+        check(step < 0.01f, "a late block eases into dry and back, no step");
+        check(std::fabs(out.back() - 0.5f * rig.audio[std::size_t(rig.t.position - 1)]) < 1e-6f, "and plays processed again");
+    }
+    {
         // Latency change: the worker asks for a new epoch; playback continues.
         Rig rig;
         rig.t.playing = true;

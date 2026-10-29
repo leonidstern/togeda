@@ -82,6 +82,8 @@ function done(tx: IDBTransaction): Promise<void> {
 }
 // own: the writing tab's counter end for its own commits; p: that tab's peer
 // (older entries have none and belong to the single peer of the old "meta").
+/** Log size, in update bytes, at which it's folded into the snapshot. */
+const LOG_BYTES = 256 * 1024;
 type LogEntry = { u: Uint8Array; own: number | null; p?: string };
 /** A record in the log: one entry, or a burst written as one record (`b`). */
 type LogRecord = LogEntry | { b: LogEntry[] };
@@ -170,7 +172,7 @@ export async function openProject<P extends { colorIdx: number }>(
   const doc = new LoroDoc();
   const t0 = performance.now();
   let meta: Meta = { ackedOwn: 0 };
-  let logCount = 0;
+  let logCount = 0, logBytes = 0;
   // Own commits not yet acked, by counter end (not kept on disk: rebuilt from the log).
   let pendingEnds: number[] = [];
   {
@@ -181,6 +183,7 @@ export async function openProject<P extends { colorIdx: number }>(
     const blobs = [...(snap ? [snap] : []), ...log.map((e) => e.u)];
     if (blobs.length) doc.importBatch(blobs);
     logCount = log.length;
+    logBytes = log.reduce((n, e) => n + e.u.length, 0);
     const ends = new Set<number>();
     for (const e of log) if (e.own !== null && e.own > meta.ackedOwn && (e.p ?? legacyPeer) === me) ends.add(e.own);
     pendingEnds = [...ends].sort((a, b) => a - b);
@@ -223,7 +226,11 @@ export async function openProject<P extends { colorIdx: number }>(
     await done(add);
     for (const { e, ok } of batch) { if (e.own !== null && e.own > durableOwn) durableOwn = e.own; ok(); }
     logCount += batch.length;
-    if (logCount > 500) {
+    logBytes += batch.reduce((n, x) => n + x.e.u.length, 0);
+    // Compacted by size too: a new computer's first catch-up is one big
+    // record, and replaying it as updates on every reload cost seconds,
+    // where a snapshot opens in a few ms (Ardour comparison 2026-10-29).
+    if (logCount > 500 || logBytes > LOG_BYTES) {
       // Other tabs write to the same log: take their entries into this doc
       // first, so the snapshot that replaces the log keeps them.
       const tx = idb.transaction(["kv", "log"], "readwrite");
@@ -231,7 +238,7 @@ export async function openProject<P extends { colorIdx: number }>(
       if (log.length) doc.importBatch(log.map((e) => e.u));
       tx.objectStore("kv").put(doc.export({ mode: "snapshot" }), "snap");
       tx.objectStore("log").clear();
-      logCount = 0;
+      logCount = 0; logBytes = 0;
       await done(tx);
     }
   }
