@@ -2606,6 +2606,20 @@ export class Model {
     this.doc.commit();
   }
 
+  /**
+   * Takes back clips that couldn't stay, and the tracks made for them (a My
+   * Library file the server refused after its clip went in). Soft, and Undo
+   * skips it (QUIET.found in ./undo.ts): the step that added them stays.
+   */
+  takeBack(clipIds: string[], trackIds: string[]) {
+    if (!clipIds.length && !trackIds.length) return;
+    this.doc.commit(); // what's pending is someone's edit: it stays undoable
+    const by = { by: this.user, at: Date.now() };
+    for (const id of clipIds) this.clip(id)?.set("deleted", by);
+    for (const id of trackIds) this.trackNode(id)?.data.set("deleted", by);
+    this.doc.commit({ origin: "found" });
+  }
+
   // ---------- Project Audio files and folders ----------
 
   /** Lists an imported file for everyone; `commit` false lets the clip that uses it join the same undo step. */
