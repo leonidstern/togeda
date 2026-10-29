@@ -146,7 +146,7 @@ to change, send it from the **Review** tab in **Share**. They don't join the
 project and need no account: each reviewer gets their own link to one
 version, with the picture and the mix, and nothing else.
 
-![Tom comments from his phone; it arrives in Anna's Reviewers tab](videos/review.mp4)
+![Tom records a voice note on his phone; it arrives in Anna's Reviewers tab](videos/review.mp4)
 
 ![The Review tab in the Share window](images/review-invite.png)
 

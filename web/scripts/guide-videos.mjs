@@ -5,7 +5,7 @@
 //
 //   together  Arrangement View, two people: clips, named cursors (README, Working together)
 //   comment   C, a range comment with an @name, pins (Working together › Comments)
-//   review    Share › Review, the reviewer’s phone page (in a phone frame), the Reviewers tab (› Sending for review)
+//   review    Share › Review, the reviewer’s phone page (in a phone frame), a voice note, the Reviewers tab (› Sending for review)
 //   history   Version History panel, Restore (› Version history)
 //   picture   picture track, picture window, timecode counter (Working to picture)
 //   spot      Spot Clip… sheet, Option+P (Working to picture › Spot)
@@ -706,7 +706,7 @@ const clips = {
     await A.evaluate((id) => { __arrange.st.laneSel = null; __arrange.act.fold(id); }, vocals);
   },
 
-  // Anna sends Reel 1 for review; Tom's phone plays it and comments; it lands in Anna's Reviewers tab.
+  // Anna sends Reel 1 for review; Tom's phone plays it and records a voice note; it lands in Anna's Reviewers tab.
   async review() {
     const { project, A } = await film();
     await A.evaluate(() => __arrange.picEdit.openShare());
@@ -738,8 +738,12 @@ const clips = {
     await tap(phone, "#review-play", 400);
     await tap(phone, "#review-comment", 600);
     await phone.waitForSelector("#review-draft");
-    await tap(phone, "#review-draft", 500);
-    await type(phone, "The door slam is a frame late.");
+    await tap(phone, "[data-voice-record]", 500); // the fake microphone's beeps fill the level
+    await phone.waitForSelector("[data-voice-stop]");
+    await sleep(2400);
+    await tap(phone, "[data-voice-stop]", 400);
+    await phone.waitForSelector("[data-voice-take]");
+    await sleep(500);
     await tap(phone, "#review-send", 600);
     await phone.waitForFunction(() => document.querySelectorAll("[data-review-thread]").length >= 1, null, { timeout: 30000 });
     await A.evaluate(() => __arrange.collab().reloadReviews());
