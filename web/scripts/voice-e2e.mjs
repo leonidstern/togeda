@@ -6,7 +6,7 @@
 // a line. Find and the CSV export read the notes.
 // Starts and kills its own relay (:8104), media-jobs (:8105) and the media
 // edge (wrangler dev, local R2, :8787); expects the api with
-// MEDIA_TOKEN_SECRET and the web app built with VITE_MEDIA_URL=http://localhost:8787.
+// MEDIA_TOKEN_SECRET and the web app built with VITE_MEDIA_URL=http://localhost:8787 (or MEDIA_PORT).
 // Usage: RELAY_BIN=services/target/debug/relay MEDIA_JOBS_BIN=services/target/debug/media-jobs \
 //        DATABASE_URL=... MEDIA_TOKEN_SECRET=... node web/scripts/voice-e2e.mjs http://localhost:4173/ [screenshot dir]
 
@@ -18,6 +18,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
+const MEDIA_PORT = process.env.MEDIA_PORT ?? "8787"; // the media edge (local-tests.sh may move it)
 
 const APP = process.argv[2];
 const SHOTS = process.argv[3];
@@ -26,7 +27,7 @@ const { RELAY_BIN, MEDIA_JOBS_BIN, DATABASE_URL, MEDIA_TOKEN_SECRET } = process.
 if (!APP || !RELAY_BIN || !MEDIA_JOBS_BIN || !DATABASE_URL || !MEDIA_TOKEN_SECRET) {
   throw new Error("usage: RELAY_BIN=... MEDIA_JOBS_BIN=... DATABASE_URL=... MEDIA_TOKEN_SECRET=... voice-e2e.mjs <app url> [shots dir]");
 }
-const RELAY_PORT = "8104", EDGE = "http://localhost:8787";
+const RELAY_PORT = "8104", EDGE = `http://localhost:${MEDIA_PORT}`;
 const dir = mkdtempSync(join(tmpdir(), "voice-"));
 let failed = 0;
 const ok = (name, cond, detail = "") => {
@@ -48,7 +49,7 @@ async function waitFor(url, ms = 60000) {
   throw new Error(`${url} did not come up`);
 }
 start(RELAY_BIN, [], { PORT: RELAY_PORT, SUPABASE_URL: "" });
-start("pnpm", ["exec", "wrangler", "dev", "--local", "--port", "8787", "--persist-to", join(dir, "r2"),
+start("pnpm", ["exec", "wrangler", "dev", "--local", "--port", MEDIA_PORT, "--persist-to", join(dir, "r2"),
   "--var", `APP_ORIGIN:${new URL(APP).origin}`, "--var", `MEDIA_TOKEN_SECRET:${MEDIA_TOKEN_SECRET}`], {}, resolve(fileURLToPath(new URL("../../edge/media", import.meta.url))));
 start(MEDIA_JOBS_BIN, [], { PORT: "8105", MEDIA_EDGE_URL: EDGE, DAW_MEDIA: process.env.DAW_MEDIA ?? "daw-media" });
 await waitFor(`${EDGE}/healthz`);

@@ -8,7 +8,7 @@
 //        DATABASE_URL=... MEDIA_TOKEN_SECRET=... API_URL=http://localhost:8081 \
 //        node web/scripts/media-e2e.mjs http://localhost:4173/
 // The web app must be built with VITE_API_URL=$API_URL and
-// VITE_MEDIA_URL=http://localhost:8787.
+// VITE_MEDIA_URL=http://localhost:8787 (or MEDIA_PORT).
 
 import { spawn } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
@@ -16,11 +16,12 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { chromium } from "playwright";
+const MEDIA_PORT = process.env.MEDIA_PORT ?? "8787"; // the media edge (local-tests.sh may move it)
 
 const APP = process.argv[2];
 const { MEDIA_JOBS_BIN, DAW_MEDIA, DATABASE_URL, MEDIA_TOKEN_SECRET } = process.env;
 const API = process.env.API_URL ?? "http://localhost:8081";
-const EDGE = "http://localhost:8787";
+const EDGE = `http://localhost:${MEDIA_PORT}`;
 if (!APP || !MEDIA_JOBS_BIN || !DAW_MEDIA || !DATABASE_URL || !MEDIA_TOKEN_SECRET) {
   throw new Error("usage: MEDIA_JOBS_BIN=... DAW_MEDIA=... DATABASE_URL=... MEDIA_TOKEN_SECRET=... media-e2e.mjs <app url>");
 }
@@ -87,7 +88,7 @@ async function waitFor(url, ms = 60000) {
 }
 
 const edgeDir = resolve(new URL("../../edge/media", import.meta.url).pathname);
-start("pnpm", ["exec", "wrangler", "dev", "--local", "--port", "8787", "--persist-to", join(dir, "r2"),
+start("pnpm", ["exec", "wrangler", "dev", "--local", "--port", MEDIA_PORT, "--persist-to", join(dir, "r2"),
   "--var", `APP_ORIGIN:${new URL(APP).origin}`, "--var", `MEDIA_TOKEN_SECRET:${MEDIA_TOKEN_SECRET}`], {}, edgeDir);
 start(MEDIA_JOBS_BIN, [], { PORT: "8092", MEDIA_EDGE_URL: EDGE, DAW_MEDIA: resolve(DAW_MEDIA), RUST_LOG: "info" });
 await waitFor(`${EDGE}/healthz`);
