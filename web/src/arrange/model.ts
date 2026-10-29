@@ -937,12 +937,22 @@ export class Model {
     return n;
   }
   private trackNode(id: string) { return this.node(id); }
+  // The highest creation stamp, read again only when the doc has no unsaved
+  // writes and has changed; this model's own unsaved clips follow lastCt, so
+  // a mass edit doesn't walk every clip ever made for each clip it adds
+  // (2026-10-29 undo audit).
+  private ctMax = { at: "", max: 0 };
+  private lastCt = 0;
   private maxCt(): number {
-    let m = 0;
-    for (const id of this.clipMap.keys()) m = Math.max(m, peer.or(peer.num, this.clip(id)?.get("ct"), 0));
-    return m;
+    const at = this.doc.getPendingTxnLength() === 0 || !this.ctMax.at ? JSON.stringify(this.doc.frontiers()) : this.ctMax.at;
+    if (at !== this.ctMax.at) {
+      let m = 0;
+      for (const id of this.clipMap.keys()) m = Math.max(m, peer.or(peer.num, this.clip(id)?.get("ct"), 0));
+      this.ctMax = { at, max: m };
+    }
+    return this.ctMax.max;
   }
-  private nextCt(): number { return Math.max(Date.now(), this.maxCt() + 1); } // CD-28
+  private nextCt(): number { return (this.lastCt = Math.max(Date.now(), this.maxCt() + 1, this.lastCt + 1)); } // CD-28
 
   /** A new audio track, at the end or right after track `after` (Pro Tools: under the selected track). */
   addTrack(name: string, color?: number, after?: string | null): string {
@@ -1653,56 +1663,74 @@ export class Model {
    * my clips underneath, as Live does (PUX-71). One commit.
    */
   placeClips(moves: { id: string; span: Span }[], copy = false): string[] {
+    // Every unsaved write makes clips() read the doc again, so a mass edit
+    // reads it once and keeps its own list (`work`) up to date as it writes:
+    // 100 clips moved among 2,000 took 13 s (2026-10-29 undo audit).
+    const work = this.workingClips();
+    const moving = new Set(moves.map((x) => x.id));
     const placed: string[] = [];
     for (const mv of moves) {
-      const src = this.clips().find((c) => c.id === mv.id);
+      const src = work.get(mv.id);
       if (!src) continue;
       let id = mv.id;
       if (copy) {
         id = this.addClip({ track: mv.span.t, tick: mv.span.s, blob: src.blob, frames: mv.span.n, name: src.name,
           offset: mv.span.o, lane: src.lane, ch: src.ch }, false);
         this.copySound(id, src);
+        work.set(id, { ...src, id, span: { ...mv.span }, lg: undefined });
       } else {
         const m = this.clip(id)!;
         m.set("span", this.stored(id, mv.span));
         m.set("ct", this.nextCt()); // the dropped clip plays on top
         // A repeat moved on its own leaves its loop; moved with the clip it repeats, it stays in it.
-        if (src.lg && !moves.some((x) => x.id === src.lg)) m.delete("lg");
+        const leaves = !!src.lg && !moving.has(src.lg);
+        if (leaves) m.delete("lg");
+        work.set(id, { ...src, span: { ...mv.span }, ...(leaves ? { lg: undefined } : {}) });
       }
       placed.push(id);
     }
-    for (const id of placed) this.clearUnder(id, placed);
+    const keep = new Set(placed);
+    for (const id of placed) this.clearUnder(id, keep, work);
     this.doc.commit();
     return placed;
   }
 
+  /** The clips by id, for an edit that writes many of them (see placeClips). */
+  private workingClips(): Map<string, Clip> { return new Map(this.clips().map((c) => [c.id, c])); }
+
   /** Trims, splits or removes clips in the same lane under clip `id`. */
-  private clearUnder(id: string, keep: string[]) {
-    const top = this.clips().find((c) => c.id === id);
-    if (top) this.clearSpan(top.span.t, top.lane, top.span.s, top.span.s + this.lengthTicks(top), keep);
+  private clearUnder(id: string, keep: Set<string>, work = this.workingClips()) {
+    const top = work.get(id);
+    if (top) this.clearSpan(top.span.t, top.lane, top.span.s, top.span.s + this.lengthTicks(top), keep, work);
   }
 
-  /** Trims, splits or removes the clips in one lane of a track between ticks s0 and s1. */
-  private clearSpan(track: string, lane: string | null, s0: number, s1: number, keep: string[] = []) {
-    for (const c of this.clips()) {
-      if (keep.includes(c.id) || c.span.t !== track || c.lane !== lane) continue;
+  /**
+   * Trims, splits or removes the clips in one lane of a track between ticks
+   * s0 and s1, and writes the same into `work` when the caller keeps one.
+   */
+  private clearSpan(track: string, lane: string | null, s0: number, s1: number, keep: Set<string> = new Set(), work = this.workingClips()) {
+    for (const c of [...work.values()]) {
+      if (keep.has(c.id) || c.span.t !== track || c.lane !== lane) continue;
       const c0 = c.span.s, c1 = c.span.s + this.lengthTicks(c);
       if (c1 <= s0 || c0 >= s1) continue;
       const m = this.clip(c.id)!;
+      const span = (to: Span) => { m.set("span", this.stored(c.id, to)); work.set(c.id, { ...c, span: to }); };
       if (c0 >= s0 && c1 <= s1) {
         m.set("deleted", { by: this.user, at: Date.now() });
+        work.delete(c.id);
       } else if (c0 < s0 && c1 > s1) { // the new clip lands in the middle: split
         const headFrames = this.ticksToSrc(c, s0 - c0);
         const tailOffset = this.ticksToSrc(c, s1 - c0);
-        m.set("span", this.stored(c.id, { ...c.span, n: headFrames }));
+        span({ ...c.span, n: headFrames });
         const tail = this.addClip({ track: c.span.t, tick: s1, blob: c.blob, frames: c.span.n - tailOffset,
           name: c.name, offset: c.span.o + tailOffset, lane: c.lane, ch: c.ch }, false);
         this.copySound(tail, { ...c, fades: null });
+        work.set(tail, { ...c, id: tail, span: { t: c.span.t, s: s1, o: c.span.o + tailOffset, n: c.span.n - tailOffset }, fades: null, lg: undefined });
       } else if (c0 < s0) { // overlaps the start: trim the end
-        m.set("span", this.stored(c.id, { ...c.span, n: this.ticksToSrc(c, s0 - c0) }));
+        span({ ...c.span, n: this.ticksToSrc(c, s0 - c0) });
       } else { // overlaps the end: trim the start
         const cut = this.ticksToSrc(c, s1 - c0);
-        m.set("span", this.stored(c.id, { ...c.span, s: s1, o: c.span.o + cut, n: c.span.n - cut }));
+        span({ ...c.span, s: s1, o: c.span.o + cut, n: c.span.n - cut });
       }
     }
   }
@@ -1767,7 +1795,8 @@ export class Model {
       this.clip(r)!.set("lg", id);
       out.push(r);
     }
-    for (const r of out) this.clearUnder(r, [id, ...out]);
+    const keep = new Set([id, ...out]);
+    for (const r of out) this.clearUnder(r, keep);
     this.doc.commit();
     return out;
   }
@@ -1790,8 +1819,9 @@ export class Model {
    * channel they play (null: all). One undo step.
    */
   setClipAudio(ids: string[], blob: string, shift: number, pv: ClipProc | null, ch: number | null) {
+    const work = this.workingClips();
     for (const id of ids) {
-      const m = this.clip(id), c = this.clips().find((x) => x.id === id);
+      const m = this.clip(id), c = work.get(id);
       if (!m || !c) continue;
       m.set("blob", blob);
       // a step is the one channel the clip played; the original needs it picked again
@@ -1809,9 +1839,9 @@ export class Model {
 
   /** Cmd+E: splits the clips at `tick` (PUX-66). Returns the new right-hand clips. */
   split(ids: string[], tick: number): string[] {
-    const out: string[] = [];
+    const out: string[] = [], pick = new Set(ids);
     for (const c of this.clips()) {
-      if (!ids.includes(c.id)) continue;
+      if (!pick.has(c.id)) continue;
       const at = Math.round(tick);
       if (at <= c.span.s || at >= c.span.s + this.lengthTicks(c)) continue;
       const head = this.ticksToSrc(c, at - c.span.s);
@@ -1838,12 +1868,15 @@ export class Model {
 
   /** Cmd+V: new clips from copied ones at the given spans; clears what lies under them (PUX-71). */
   pasteClips(items: { clip: Clip; span: Span; lane: string | null }[]): string[] {
+    const work = this.workingClips();
     const placed = items.map(({ clip: c, span, lane }) => {
       const id = this.addClip({ track: span.t, tick: span.s, blob: c.blob, frames: span.n, name: c.name, offset: span.o, lane, ch: c.ch }, false);
       this.copySound(id, c);
+      work.set(id, { ...c, id, span: { ...span }, lane, lg: undefined });
       return id;
     });
-    for (const id of placed) this.clearUnder(id, placed);
+    const keep = new Set(placed);
+    for (const id of placed) this.clearUnder(id, keep, work);
     this.doc.commit();
     return placed;
   }
@@ -1942,7 +1975,8 @@ export class Model {
 
   /** Removes the audio on `tracks` between ticks s and e, splitting clips at the edges (Delete on a range). */
   clearRange(tracks: string[], s: number, e: number, commit = true) {
-    for (const t of tracks) this.clearSpan(t, null, s, e);
+    const work = this.workingClips();
+    for (const t of tracks) this.clearSpan(t, null, s, e, new Set(), work);
     if (commit) this.doc.commit();
   }
 
@@ -1955,8 +1989,9 @@ export class Model {
     const len = Math.round(e - s);
     if (len <= 0) return;
     const lanes = new Map<string, [string, string | null]>();
-    for (const c of this.clips()) lanes.set(`${c.span.t}/${c.lane}`, [c.span.t, c.lane]);
-    for (const [t, lane] of lanes.values()) this.clearSpan(t, lane, s, e);
+    const work = this.workingClips();
+    for (const c of work.values()) lanes.set(`${c.span.t}/${c.lane}`, [c.span.t, c.lane]);
+    for (const [t, lane] of lanes.values()) this.clearSpan(t, lane, s, e, new Set(), work);
     for (const c of this.clips()) if (c.span.s >= e) this.shiftBy(c.id, -len);
     this.settleAuto();
     const pts = this.doc.getMap("autoPts"), shifts = this.shifts();
@@ -2487,9 +2522,10 @@ export class Model {
   setVideoAt(seconds: number) { this.meta.set("videoAt", Math.max(0, seconds)); this.doc.commit(); }
   setVideoCuts(id: string, at: number[]) {
     if (this.video()?.id !== id) return;
+    this.doc.commit(); // an edit still pending stays undoable
     // To the microsecond: a frame's start, not 0.1 ms either side of it, which could read as the frame before.
     this.meta.set("videoCuts", { id, at: at.slice(0, MAX_CUTS).map((x) => Math.round(x * 1e6) / 1e6) });
-    // Found by the app, not an edit: Undo would otherwise take the cut marks away instead of the step before (sync/client.ts).
+    // Found by the app, not an edit: Undo would otherwise take the cut marks away instead of the step before (QUIET.found in ./undo.ts).
     this.doc.commit({ origin: "found" });
   }
 

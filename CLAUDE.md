@@ -150,6 +150,12 @@ follow, add one line here in the same PR.
   time. Clicking a track never moves the playhead (only bar numbers, the play
   strip and the filmstrip do).
 - Version History shows name and time only, no per-edit summaries.
+- Undo (Leo 2026-10-29, "do recs" on the undo audit): Cmd+Z undoes only your
+  own edits and never puts back a value a collaborator changed since (it says
+  "Kept a newer change by Ben"); each step has a name ("Undo Duplicate: 4
+  clips removed"); a knob drag or a run of plug-in window moves is one step;
+  mixer moves stay undoable (no Pro Tools-style setting). History per tab,
+  200 steps. Undo History (Leo 2026-10-29, design A): an Undo tab beside Versions in the History panel (Option+H), no key of its own (Cmd+Option+Z is Pro Tools' Restore Last Selection), newest on top, name and time only, a click goes back or forward to a step.
 - Update bar: "New version is ready" + Reload, never auto-reload. Bump
   PROTOCOL in both `services/common/src/lib.rs` and `web/src/protocol.ts`
   when old open pages can't work with new services.
@@ -219,6 +225,11 @@ panel, edit summaries in History, FLAC for Clip FX renders, renaming inserts
 - Never stretch or scan plug-ins on a real-time or main thread.
 - Never write a clip's `span` raw: use `model.setSpan` / `stored()` (Delete
   Time counters).
+- Undo steps go through `undo.step(name, fn)` (web/src/arrange/undo.ts), never
+  raw `groupStart`/`groupEnd`; no `await` inside a step (wait first, then
+  write); writes Undo skips use `undo.quiet` or a `found`/`midi-map` origin.
+  A mass edit reads `clips()` once (`workingClips`): every unsaved write makes
+  `clips()` read the doc again.
 - Local stack: docs/dev/setup.md. Rebuild the engine Wasm after engine
   changes on main (stale Wasm gives "_daw_* is not a function").
 - Force pushes are often blocked: after a squash merge, restart the branch

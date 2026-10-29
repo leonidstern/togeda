@@ -9,6 +9,7 @@
 import { useEffect, useRef, useState } from "react";
 import { cx, nameBreaks } from "../../ui/kit";
 import { fineKey, wheelTurns } from "./wheel";
+import { dragEnded, dragStarted } from "../drags";
 
 type Props = {
   name: string;
@@ -27,7 +28,8 @@ type Props = {
   /** A move in progress: heard now, written to the project on end(). */
   onChange?: (v: number) => void;
   onStart?: () => void;
-  onEnd?: () => void;
+  /** The move is over; `keep` false: Esc or a lost pointer put the value back (onChange had the start value). */
+  onEnd?: (keep?: boolean) => void;
 };
 
 const A0 = -135, SWEEP = 270, R = 11;
@@ -122,24 +124,31 @@ export function Knob({ name, label, noLabel, value, text, steps, def, disabled, 
           const y0 = ev.clientY, start = cur.current;
           let moved = false;
           el.setPointerCapture(ev.pointerId);
+          const stop = () => {
+            el.removeEventListener("pointermove", move);
+            el.removeEventListener("pointerup", up);
+            el.removeEventListener("pointercancel", lost);
+            dragEnded();
+          };
+          // Esc (or a lost pointer) puts the value back, and the drag leaves no undo step, as a fader drag does (N5).
+          const cancel = () => { stop(); setLive(null); onChange?.(start); onEnd?.(false); };
           const move = (e: PointerEvent) => {
             const dy = y0 - e.clientY;
             // On touch a drag starts after a 6 px move, so a sideways swipe still scrolls.
             if (!moved && e.pointerType !== "mouse" && Math.abs(dy) < 6) return;
-            if (!moved) { moved = true; onStart?.(); }
+            if (!moved) { moved = true; onStart?.(); dragStarted(cancel); } // Cmd+Z waits for the drag (N4)
             const n = snap(start + dy / (fineKey(e) ? 600 : 150));
             setLive(n);
             onChange?.(n);
           };
           const up = () => {
-            el.removeEventListener("pointermove", move);
-            el.removeEventListener("pointerup", up);
-            el.removeEventListener("pointercancel", up);
+            stop();
             if (moved) { setLive(null); onEnd?.(); }
           };
+          const lost = () => { if (moved) cancel(); else stop(); };
           el.addEventListener("pointermove", move);
           el.addEventListener("pointerup", up);
-          el.addEventListener("pointercancel", up);
+          el.addEventListener("pointercancel", lost);
         }}
         onDoubleClick={() => { if (!disabled && def !== undefined) nudge(def); }}
         onKeyDown={(e) => {

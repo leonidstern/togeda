@@ -19,7 +19,8 @@ Every knob, fader and number box works the same way: drag up or down
 (**Shift** or **Cmd** for fine steps), or turn the scroll wheel over it (a scroll that
 starts elsewhere, or goes sideways, scrolls past it). Double-click it
 or **Option**-click it to reset (0 dB, center, or a send off). Click a number
-box to type a value.
+box to type a value. **Esc** during a drag puts the value back. A drag, a run
+of wheel turns, or a turn in a plug-in's own window is one undo step.
 
 ![Mixer](images/mixer.png)
 
