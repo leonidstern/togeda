@@ -66,7 +66,9 @@ if(EMSCRIPTEN)
   # Browser build: emcmake cmake -B build-wasm && cmake --build build-wasm
   # Output daw_engine.js + .wasm, copied into web/public/engine/ by the web build.
   # -sWASM_WORKERS at compile time turns on atomics and shared memory.
-  target_compile_options(daw_core PRIVATE -sWASM_WORKERS=1)
+  # Wasm SIMD (-msimd128; Chrome, Firefox, Safari 16.4+): the mix loops in
+  # player.cpp are straight passes the compiler turns into 4-wide adds.
+  target_compile_options(daw_core PRIVATE -sWASM_WORKERS=1 -msimd128)
   add_executable(daw_engine src/wasm_main.cpp src/input_ring.cpp)
   target_link_libraries(daw_engine PRIVATE daw_core)
   target_compile_options(daw_engine PRIVATE -sWASM_WORKERS=1)
@@ -84,7 +86,7 @@ if(EMSCRIPTEN)
   # by web/src/arrange/engine.ts. Output goes to web/public/engine/.
   add_executable(daw_arrange src/arrange_main.cpp src/input_ring.cpp)
   target_link_libraries(daw_arrange PRIVATE daw_core)
-  target_compile_options(daw_arrange PRIVATE -O3 -sWASM_WORKERS=1)
+  target_compile_options(daw_arrange PRIVATE -O3 -sWASM_WORKERS=1 -msimd128)
   target_link_options(daw_arrange PRIVATE
     -O3
     -sAUDIO_WORKLET=1
@@ -130,6 +132,12 @@ if(EMSCRIPTEN)
     -sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAPF32,HEAPU32,HEAPF64)
 else()
   # Native build: tests now; server renders and the v2 connector later.
+  # No fused multiply-adds (clang contracts them on arm64 Macs): the tests
+  # compare renders sample for sample, and Wasm has none either.
+  if(NOT MSVC)
+    target_compile_options(daw_core PRIVATE -ffp-contract=off)
+    add_compile_options(-ffp-contract=off)
+  endif()
   enable_testing()
   add_executable(mixer_test tests/mixer_test.cpp)
   target_link_libraries(mixer_test PRIVATE daw_core)

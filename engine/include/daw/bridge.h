@@ -25,8 +25,9 @@
 // any two lanes' stream positions. A late return plays silence, not its dry
 // input: a reverb return playing dry would double the tracks.
 //
-// A new epoch restarts the stream: play, locate, loop change, a latency
-// change the worker asks for. Each epoch starts `preroll` before the play
+// A new epoch restarts the stream: play, locate, loop change, or a latency
+// change the worker asks for (only with a Bridge older than the one that
+// realigns a running stream itself, bridge/src/core/Chain.h). Each epoch starts `preroll` before the play
 // position so reverbs and delays already ring at the first sample.
 //
 // BridgeLink is shared memory: the worker reads and writes it through
@@ -92,6 +93,10 @@ public:
     // After prepare: the master's processed audio for this quantum (planar,
     // for Player::process masterExt), or null to play the mix as it is.
     const float* master() const { return master_; }
+    // With master(): the tracks' peaks for this quantum, kept when the mix
+    // was rendered for the master's plug-ins, or null (Player::process
+    // masterPeaks).
+    const float* masterPeaks() const { return master_ && peaksOk_ ? masterPeaks_ : nullptr; }
     // After Player::process (only when prepare returned true).
     void advance(int frames);
 
@@ -118,6 +123,7 @@ private:
         float buf[2 * Player::kMaxBlock];
         float lastL = 0.0f, lastR = 0.0f;  // the last sample this lane played processed
         bool dry = false;       // the last quantum played dry: a gap already counted
+        int32_t base = 0;       // the stream position playback starts at (after the pre-roll)
     };
     void start(int k, const Transport& t);
     void fill(int k, const Snapshot& s, int track, const BridgeTempo& tempo);  // track -1: the master
@@ -144,6 +150,17 @@ private:
     const float* extTmp_[kMaxTracks] = {};
     float zero_[2 * Player::kMaxBlock] = {};
     RouteBuffers rb_;
+    // The tracks' peaks as the master lane rendered its mix, per kMaxBlock
+    // frames of its stream from where playback starts (so a chunk is one
+    // quantum of playback), tagged epoch << 32 | chunk (epochs start at 1);
+    // this quantum's in masterPeaks_ when peaksOk_.
+    static constexpr int kPeakChunks = kBridgeRet / Player::kMaxBlock;
+    float chunkPeaks_[kPeakChunks][kMaxTracks] = {};
+    int64_t chunkTag_[kPeakChunks] = {};
+    float masterPeaks_[kMaxTracks] = {};
+    bool peaksOk_ = false;
+    void keepPeaks(const Lane& L, int32_t at, int n, const float* peaks, int tracks);
+    bool takePeaks(const Lane& L, int32_t at, int n, int tracks);
 };
 
 }  // namespace daw

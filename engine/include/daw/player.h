@@ -212,10 +212,13 @@ public:
     // track is muted, whatever is soloed.
     // masterExt (optional, planar 2 * kMaxBlock): the master's plug-ins'
     // output for this block, before the master volume, played instead of
-    // the mix.
+    // the mix. With masterPeaks too (size >= tracks: the tracks' peaks for
+    // this block, kept when the mix was rendered ahead for the master's
+    // plug-ins) and no tap, the mix isn't made again just for the meters.
     void process(const Snapshot& s, Transport& t, float* outL, float* outR, int frames,
                  float* trackPeaks, float& masterPeak, const float* const* ext = nullptr,
-                 int tap = -1, float* tapOut = nullptr, const float* masterExt = nullptr);
+                 int tap = -1, float* tapOut = nullptr, const float* masterExt = nullptr,
+                 const float* masterPeaks = nullptr);
 
     // One track's clips, before fader and pan, for `frames` (<= kMaxBlock)
     // from `pos` with no loop.
@@ -232,9 +235,10 @@ public:
 
     // What the master's plug-ins get: the mix before the master volume, as
     // process would play it, for `frames` (<= kMaxBlock) from `pos` with no
-    // loop. ext as in renderInput.
+    // loop. ext as in renderInput. trackPeaks (optional, size >= tracks)
+    // receive the tracks' peaks, as process gives them.
     static void renderMix(const Snapshot& s, int64_t pos, float* outL, float* outR, int frames, RouteBuffers& rb,
-                          const float* const* ext = nullptr);
+                          const float* const* ext = nullptr, float* trackPeaks = nullptr);
 
     // Playback only (the shell's; export leaves these off so a bounce is the
     // song exactly): live drags, and short fades wherever the audio would

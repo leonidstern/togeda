@@ -1,6 +1,7 @@
 // Bridge streams (daw/bridge.h) against a fake worker + bridge that halves
 // every sample: cueing at play, alignment through loops, dry fallback.
 #include "daw/bridge.h"
+#include "rt_alloc.h"
 
 #include <cmath>
 #include <cstdio>
@@ -72,12 +73,12 @@ struct Rig {
         for (int q = 0; q < quanta; ++q) {
             if (every && q % every == 0) fakeBridge(*link);
             float l[128], r[128];
-            if (!streams.prepare(snap, t, restart && q == 0, 128, {}, ext, 1)) {
+            if (!RT(streams.prepare(snap, t, restart && q == 0, 128, {}, ext, 1))) {
                 if (cue) ++*cue;
                 if (every) fakeBridge(*link);
                 continue;
             }
-            player.process(snap, t, l, r, 128, peaks, master, ext);
+            RT(player.process(snap, t, l, r, 128, peaks, master, ext));
             streams.advance(128);
             out.insert(out.end(), l, l + 128);
         }
@@ -208,12 +209,12 @@ int main() {
         for (int q = 0; q < 600; ++q) {
             if (q % 3 == 0) bridge();  // the worker runs every few quanta
             float l[128], r[128];
-            if (!streams->prepare(snap, t, q == 0, 128, {}, ext, 3)) {
+            if (!RT(streams->prepare(snap, t, q == 0, 128, {}, ext, 3))) {
                 ++cue;
                 bridge();
                 continue;
             }
-            player.process(snap, t, l, r, 128, peaks, master, ext);
+            RT(player.process(snap, t, l, r, 128, peaks, master, ext));
             streams->advance(128);
             out.insert(out.end(), l, l + 128);
         }
@@ -233,8 +234,8 @@ int main() {
         out.clear();
         for (int q = 0; q < 400; ++q) {
             float l[128], r[128];
-            streams->prepare(snap, t, false, 128, {}, ext, 3);
-            player.process(snap, t, l, r, 128, peaks, master, ext);
+            RT(streams->prepare(snap, t, false, 128, {}, ext, 3));
+            RT(player.process(snap, t, l, r, 128, peaks, master, ext));
             streams->advance(128);
             out.insert(out.end(), l, l + 128);
         }
@@ -281,8 +282,8 @@ int main() {
                 fakeBridge(links[1], 0.25f);
             }
             float l[128], r[128];
-            if (!streams->prepare(snap, t, q == 0, 128, {}, ext, 2)) continue;
-            player.process(snap, t, l, r, 128, peaks, master, ext);
+            if (!RT(streams->prepare(snap, t, q == 0, 128, {}, ext, 2))) continue;
+            RT(player.process(snap, t, l, r, 128, peaks, master, ext));
             streams->advance(128);
             out.insert(out.end(), l, l + 128);
         }
@@ -337,12 +338,12 @@ int main() {
         for (int q = 0; q < 600; ++q) {
             if (q % 3 == 0) bridge();
             float l[128], r[128];
-            if (!streams->prepare(snap, t, q == 0, 128, {}, ext, 4)) {
+            if (!RT(streams->prepare(snap, t, q == 0, 128, {}, ext, 4))) {
                 ++cue;
                 bridge();
                 continue;
             }
-            player.process(snap, t, l, r, 128, peaks, master, ext);
+            RT(player.process(snap, t, l, r, 128, peaks, master, ext));
             streams->advance(128);
             out.insert(out.end(), l, l + 128);
         }
@@ -398,17 +399,29 @@ int main() {
         int cue = 0;
         const float* ext[3];
         float peaks[3], master;
+        daw::Player check2;
+        int kept = 0;
+        bool metersSame = true, outSame = true;
         bool first = true;
         auto run = [&](int quanta) {
             for (int q = 0; q < quanta; ++q) {
                 if (q % 3 == 0) bridge();
                 float l[128], r[128];
-                if (!streams->prepare(snap, t, first && q == 0, 128, {}, ext, 3)) {
+                if (!RT(streams->prepare(snap, t, first && q == 0, 128, {}, ext, 3))) {
                     ++cue;
                     bridge();
                     continue;
                 }
-                player.process(snap, t, l, r, 128, peaks, master, ext, -1, nullptr, streams->master());
+                // The meters as a second mix at playback gives them, and as the master lane kept them.
+                daw::Transport t2 = t;
+                float l2[128], r2[128], full[3], master2;
+                RT(check2.process(snap, t2, l2, r2, 128, full, master2, ext, -1, nullptr, streams->master()));
+                RT(player.process(snap, t, l, r, 128, peaks, master, ext, -1, nullptr, streams->master(), streams->masterPeaks()));
+                if (streams->masterPeaks()) {
+                    ++kept;
+                    for (int k = 0; k < 3; ++k) if (std::fabs(peaks[k] - full[k]) > 1e-6f) metersSame = false;
+                }
+                for (int i = 0; i < 128; ++i) if (l[i] != l2[i] || r[i] != r2[i]) outSame = false;
                 streams->advance(128);
                 out.insert(out.end(), l, l + 128);
             }
@@ -424,6 +437,8 @@ int main() {
         check(cue >= 1 && cue < 20, "master lane: cues, then starts");
         check(good && links[0].dropouts == 0 && links[1].dropouts == 0 && links[2].dropouts == 0,
               "master plug-ins get the whole mix with its plug-ins, aligned, no dropouts");
+        check(kept > 500 && metersSame && outSame,
+              "with master plug-ins the mix is made once: the meters kept from it match a second mix, the sound is the same");
 
         // The master's chain stalls: the mix plays without it, never silence.
         masterBridge = false;
@@ -433,5 +448,6 @@ int main() {
         check(links[1].dropouts > 0 && std::fabs(out.back() - 0.5f * mix(x)) < 1e-5f,
               "a stalled master chain plays the mix as it is");
     }
+    check(rt::allocs == 0, "the audio path never allocates or frees (prepare and process)");
     return failures ? 1 : 0;
 }
