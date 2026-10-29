@@ -1,7 +1,8 @@
 // The browser panel left of the arrangement, as in Live (PUX-21; boards
 // approved by Leo 2026-10-27: https://claude.ai/artifact/YPg9Kr6bBW4WPjgqKbvX6t).
-// Search on top, then the sections: Project Audio, Recordings (jams and
-// takes), My Library, Plug-ins (Togeda Bridge) and Places (pinned folders).
+// Search on top, then the sections: Project Audio, Tracks (show or hide
+// each for me, Pro Tools' Tracks list), Recordings (jams and takes), My
+// Library, Plug-ins (Togeda Bridge) and Places (pinned folders).
 // Click previews, double-click or Return adds, drag onto a track or empty
 // space. Right-click (or Shift+F10) gives our own menus: a row's, a
 // section's, the preview bar's. Data and preview: ../browser.ts; drops: main.tsx.
@@ -9,7 +10,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Button } from "react-aria-components";
 import { useSignal } from "../../ui/store";
-import { cx, nameBreaks, Push, Seg, segItemSm, segOn } from "../../ui/kit";
+import { Checkbox, cx, nameBreaks, Push, Seg, segItemSm, segOn } from "../../ui/kit";
 import { askConfirm, askText } from "../../ui/ask";
 import { Icon, type IconName } from "../../ui/Icon";
 import {
@@ -20,6 +21,7 @@ import type { BridgeClient } from "../bridge/client";
 import { fileDrag } from "../drags";
 import { inTextField } from "../../ui/nativeMenu";
 import { useApp, type MenuEntry } from "./ctx";
+import { TRACK } from "../../palette";
 import { ago, api, ApiError, homeUrl, projectUrl, signOut } from "../../account";
 import { createdReply, meReply, projectsReply } from "../../replies";
 import { BridgeStatus } from "./TrackView";
@@ -29,7 +31,7 @@ import type { PluginInfo } from "../bridge/client";
 
 // ---------- Rows ----------
 
-type RowIcon = "wave" | "jam" | "plug" | "folder" | "person";
+type RowIcon = "wave" | "jam" | "plug" | "folder" | "person" | "section";
 /** One line in a list: a group header (`group`) or an item. */
 type Item = {
   key: string;
@@ -47,10 +49,12 @@ type Item = {
   plugin?: PluginInfo;                 // a plug-in: its collection dots, menu entries and keys 1-5
   go?: () => void;                     // a click goes there (another project)
   dropTo?: string | null;              // a Project Audio folder (null: the top level) that takes dropped files
+  shown?: { on: boolean; set: (on: boolean) => void }; // a track in the Tracks list: shown or hidden for me
+  reorder?: (from: string, after: boolean) => void;    // a section in the Sections list: another one dropped before or after it
 };
 
-const SECTION_NAMES: Record<Section, string> = { projects: "Projects", project: "Project Audio", recordings: "Recordings", library: "My Library", plugins: "Plug-ins", places: "Places" };
-const SECTION_ICONS: Record<Section, IconName> = { projects: "projects", project: "wave", recordings: "mic", library: "library", plugins: "plug", places: "folder" };
+const SECTION_NAMES: Record<Section, string> = { projects: "Projects", project: "Project Audio", tracks: "Tracks", sections: "Sections", recordings: "Recordings", library: "My Library", plugins: "Plug-ins", places: "Places" };
+const SECTION_ICONS: Record<Section, IconName> = { projects: "projects", project: "wave", tracks: "viewArrange", sections: "section", recordings: "mic", library: "library", plugins: "plug", places: "folder" };
 const glyph = (name: IconName, color: string) => <Icon name={name} style={{ color }} />;
 const chevron = (open: boolean) => <Icon name="chevron" className={open ? "" : "-rotate-90"} />;
 const rowHeight = (i: Item) => (i.sub && !i.group ? 40 : 28); // h-10, h-ctl; rows are 1 px apart (gap-px)
@@ -160,6 +164,42 @@ export function Browser() {
     ];
   };
 
+  // Pro Tools' Tracks list: every track, ticked while I see it; a click selects it and scrolls to it.
+  const trackItems = (): Item[] => [...model.tracks(), ...model.returns()].map((t) => {
+    const hidden = st.hidden.has(t.id), folded = !hidden && app.inClosedGroup(t);
+    return {
+      key: `tr:${t.id}`, title: t.name, icon: "wave", color: trackColor(t), dim: hidden || folded, indent: !!t.parent,
+      sub: hidden ? "Hidden for you" : folded ? "In a closed group" : undefined,
+      shown: { on: !hidden, set: (on) => app.act.hideTracks([t.id], !on) },
+      click: () => { if (!hidden && !folded) app.act.showTrack(t.id); },
+      menu: [
+        { id: "b-track-show", label: hidden ? "Show Track" : "Hide Track", run: () => app.act.hideTracks([t.id], !hidden) },
+        { id: "b-track-only", label: "Show Only This Track", run: () => { app.act.hideTracks(model.tracks().map((x) => x.id).filter((x) => x !== t.id && x !== t.parent), true); app.act.hideTracks([t.id, ...(t.parent ? [t.parent] : [])], false); } },
+        { id: "b-track-all", label: "Show All Tracks", disabled: !st.hidden.size, run: () => app.act.hideTracks([...st.hidden], false) },
+      ],
+    };
+  });
+  // Ardour's Sections list (Leo 2026-10-29): the song's sections in order; drag one to move its time, every track with it.
+  const sectionItems = (): Item[] => {
+    const map = model.tempoMap(), end = model.songEndTick();
+    return model.sections().filter((x) => x.key !== "all" && x.key !== "start").map((x) => {
+      const m = model.markers().find((k) => k.id === x.key);
+      const bar = Math.floor(map.barAt(x.start) + 1e-9) + 1;
+      const e = Number.isFinite(x.end) ? x.end : Math.max(end, x.start);
+      const bars = Math.round((map.barAt(e) - map.barAt(x.start)) * 4) / 4;
+      return {
+        key: `sec:${x.key}`, title: x.name, icon: "section" as RowIcon, color: m?.color !== undefined ? TRACK[m.color] : "var(--color-text2)",
+        sub: `Bar ${bar}${bars > 0 ? ` · ${bars} bar${bars === 1 ? "" : "s"}` : ""}${Number.isFinite(x.end) ? "" : " · to the end"}`,
+        click: () => app.act.section(x.key, "go"),
+        reorder: canEdit() ? (from, after) => app.act.moveSection(from, x.key, after) : undefined,
+        menu: [
+          { id: "b-sec-go", label: "Go to Section", run: () => app.act.section(x.key, "go") },
+          { id: "b-sec-dup", label: "Duplicate Section", disabled: !canEdit(), run: () => app.act.section(x.key, "duplicate") },
+          { id: "b-sec-del", label: "Delete Section and Its Time", danger: true, disabled: !canEdit(), run: () => app.act.section(x.key, "delete-time") },
+        ],
+      };
+    });
+  };
   const jamItems = (all: boolean): Item[] => rec.jams.flatMap((j) => {
     const k = `j:${j.key}`, o = all || isOpen(k, rec.jams[0] === j);
     const date = new Date(j.started);
@@ -238,6 +278,12 @@ export function Browser() {
   } else if (section === "project") {
     items = projectItems();
     empty = unusedOnly ? "Every file is used." : "No audio yet. Drop audio files, a .dawproject or an .aaf here, or onto a track.";
+  } else if (section === "tracks") {
+    items = trackItems();
+    empty = "No tracks yet.";
+  } else if (section === "sections") {
+    items = sectionItems();
+    empty = "No sections yet. Add one with Add Section at Playhead (keypad Enter) or by right-clicking the ruler.";
   } else if (section === "recordings") {
     items = recordingItems();
     empty = "Jams recorded in a room on iPhone or iPad, and takes recorded here, show up here.";
@@ -260,6 +306,8 @@ export function Browser() {
     : coll !== null || here === "plugins" ? (bridge.state === "ready" && bridge.plugins.length ? "Drag a plug-in onto a track, or double-click to add it to the selected track. Keys 1-5 put the selected plug-in in a collection, 0 takes it out." : "")
     : here === "places" ? places.hint
     : here === "projects" ? ""
+    : here === "tracks" ? "Untick a track to hide it: only you stop seeing it, everyone else keeps it. Click a track to go to it."
+    : here === "sections" ? "Click a section to go there. Drag one above or below another to move it in the song, with every track's clips and automation."
     : "Drag onto a track, or onto empty space for a new track.";
 
   const rows = useRows(list, items);
@@ -362,6 +410,8 @@ export function Browser() {
   const sectionCount: Record<Section, string> = {
     projects: projects.count ? String(projects.count) : "",
     project: String(files.length),
+    tracks: st.hidden.size ? `${st.hidden.size} hidden` : String(model.tracks().length + model.returns().length),
+    sections: model.markers().length ? String(model.markers().length) : "",
     recordings: rec.jams.length || rec.takes.length
       ? [rec.jams.length && `${rec.jams.length} jam${rec.jams.length === 1 ? "" : "s"}`, rec.takes.length && `${rec.takes.length} take${rec.takes.length === 1 ? "" : "s"}`].filter(Boolean).join(" · ")
       : "",
@@ -370,7 +420,7 @@ export function Browser() {
     places: places.list.length ? String(places.list.length) : "",
   };
   const searchCount: Partial<Record<Section, number>> = counts
-    ? { projects: 0, project: counts["Project Audio"], recordings: counts["Recordings"], library: counts["My Library"], plugins: counts["Plug-ins"], places: 0 }
+    ? { projects: 0, project: counts["Project Audio"], tracks: 0, sections: 0, recordings: counts["Recordings"], library: counts["My Library"], plugins: counts["Plug-ins"], places: 0 }
     : {};
 
   return (
@@ -417,7 +467,7 @@ export function Browser() {
 
       {/* On a short window the sections sit two to a row, so the list below keeps room for more than one row (U5). */}
       <nav aria-label="Browser sections" className="flex-none flex flex-col gap-px px-2 py-1.5 [@media(max-height:760px)]:grid [@media(max-height:760px)]:grid-cols-2 [@media(max-height:760px)]:gap-x-1 [@media(max-height:760px)]:px-1.5">
-        {(["projects", "project", "recordings", "library", "plugins", "places"] as Section[]).map((s) => {
+        {(["projects", "project", "tracks", "sections", "recordings", "library", "plugins", "places"] as Section[]).map((s) => {
           const on = !results && here === s;
           const n = searchCount[s];
           const none = results && !n;
@@ -480,6 +530,15 @@ export function Browser() {
               <Button onPress={() => void projects.create()} className="lbl h-5 px-2 border-0 rounded-1 bg-seg text-text text-xs">New Project</Button>
             )}
             <Button id="sign-out" onPress={() => void projects.signOut()} className="lbl h-5 px-2 border-0 rounded-1 bg-seg text-text text-xs">Sign Out</Button>
+          </span>
+        )}
+        {!results && here === "tracks" && (
+          <span className="flex gap-1">
+            <Button id="tracks-show-all" isDisabled={!st.hidden.size} onPress={() => app.act.hideTracks([...st.hidden], false)}
+              className="lbl h-5 px-2 border-0 rounded-1 bg-seg text-text text-xs disabled:opacity-40">Show All</Button>
+            <Button id="tracks-show-sel" isDisabled={!app.selectedTracks().length} data-info="Hide every track but the selected ones (for you only)"
+              onPress={() => { const keep = new Set(app.selectedTracks().flatMap((x) => [x, model.track(x)?.parent ?? x])); app.act.hideTracks(model.tracks().map((x) => x.id).filter((x) => !keep.has(x)), true); app.act.hideTracks([...keep], false); }}
+              className="lbl h-5 px-2 border-0 rounded-1 bg-seg text-text text-xs disabled:opacity-40">Only Selected</Button>
           </span>
         )}
         {!results && here === "places" && places.canAdd && canEdit() && (
@@ -607,22 +666,36 @@ function Row({ item: i, measure, selected, playing, onSelect, onAdd, onMenu, onD
 }) {
   const { browse } = useApp();
   const [over, setOver] = useState(false);
+  const [mark, setMark] = useState<"before" | "after" | null>(null); // a section dragged over: where it would land
   const takes = (e: React.DragEvent) => !!onDropFiles && (e.dataTransfer.types.includes("Files") || e.dataTransfer.types.includes(DRAG.blob));
+  const sectionOver = (e: React.DragEvent) => !!i.reorder && e.dataTransfer.types.includes(DRAG.section);
+  const half = (e: React.DragEvent) => (e.clientY - e.currentTarget.getBoundingClientRect().top > e.currentTarget.getBoundingClientRect().height / 2 ? "after" : "before");
   const tall = !!i.sub;
   return (
     <div ref={measure} id={`b-${i.key}`} role="option" aria-selected={selected} aria-expanded={i.toggle ? !!i.open : undefined}
-      data-item={i.key} draggable={!!i.type}
+      data-item={i.key} draggable={!!i.type || !!i.reorder}
       // What a click, double-click or drag does with this row, in the info bar (I4).
       data-info={[i.title, i.sub, i.len].filter(Boolean).join(" · ") + (i.go ? ". Click to open this project."
+        : i.reorder ? ". Click to go there; drag it above or below another section to move it in the song."
         : i.toggle && !i.type ? ". Click the arrow to open or close it."
         : i.type ? ". Drag it onto a track, or double-click to add it to the selected track." : "")}
       className={cx("flex-none flex items-center gap-2 rounded-2 pr-2 py-1 cursor-default select-none", tall ? "min-h-10" : "min-h-ctl",
         i.indent ? "pl-[30px]" : i.toggle ? "pl-1" : "pl-2", selected ? "bg-accent text-white" : "hover:bg-white/6",
-        over && i.dropTo !== null && "shadow-[inset_0_0_0_1px_var(--color-accent)]")}
+        over && i.dropTo !== null && "shadow-[inset_0_0_0_1px_var(--color-accent)]",
+        mark === "before" && "shadow-[inset_0_1px_0_0_var(--color-accent)]", mark === "after" && "shadow-[inset_0_-1px_0_0_var(--color-accent)]")}
       onClick={onSelect} onDoubleClick={onAdd}
-      onDragOver={(e) => { if (!takes(e)) return; e.preventDefault(); e.stopPropagation(); if (i.dropTo !== null) setOver(true); }}
-      onDragLeave={() => setOver(false)}
+      onDragOver={(e) => {
+        if (sectionOver(e)) { e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = "move"; setMark(half(e)); return; }
+        if (!takes(e)) return; e.preventDefault(); e.stopPropagation(); if (i.dropTo !== null) setOver(true);
+      }}
+      onDragLeave={() => { setOver(false); setMark(null); }}
       onDrop={(e) => {
+        if (sectionOver(e)) {
+          e.preventDefault(); e.stopPropagation(); setMark(null);
+          const from = e.dataTransfer.getData(DRAG.section);
+          if (from && `sec:${from}` !== i.key) i.reorder!(from, half(e) === "after");
+          return;
+        }
         if (!takes(e)) return;
         e.preventDefault(); e.stopPropagation(); setOver(false);
         onDropFiles!(Array.from(e.dataTransfer.files), e.dataTransfer.getData(DRAG.blob) || null);
@@ -630,6 +703,7 @@ function Row({ item: i, measure, selected, playing, onSelect, onAdd, onMenu, onD
       onPointerEnter={() => { if (i.hash) browse.prepareOut(i.hash); }}
       onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); onMenu(e.clientX, e.clientY); }}
       onDragStart={(e) => {
+        if (i.reorder) { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData(DRAG.section, i.key.slice(4)); e.dataTransfer.setData("text/plain", i.title); return; }
         if (!i.type || !i.data) return;
         e.dataTransfer.effectAllowed = "copy";
         e.dataTransfer.setData(i.type, i.data);
@@ -643,6 +717,11 @@ function Row({ item: i, measure, selected, playing, onSelect, onAdd, onMenu, onD
         <button aria-label={`${i.open ? "Collapse" : "Expand"} ${i.title}`} tabIndex={-1}
           onClick={(e) => { e.stopPropagation(); i.toggle!(); }} onDoubleClick={(e) => e.stopPropagation()}
           className={cx("size-4 flex-none border-0 p-0 bg-transparent grid place-items-center", selected ? "text-white" : "text-text2")}>{chevron(!!i.open)}</button>
+      )}
+      {i.shown && (
+        <span className="flex-none flex" onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
+          <Checkbox aria-label={`Show ${i.title}`} isSelected={i.shown.on} onChange={i.shown.set} />
+        </span>
       )}
       {i.icon === "person"
         ? <span className="size-ctl-xs flex-none rounded-full grid place-items-center text-micro font-medium text-ink" style={{ background: i.color }}>{(i.initial?.[0] ?? "?").toUpperCase()}</span>
@@ -672,7 +751,7 @@ function rowEntries(app: ReturnType<typeof useApp>, i: Item, add: (i: Item) => v
     items.push({ id: "b-add", label: i.type === DRAG.plugin ? "Add to Selected Track" : "Add to Selected Track at Playhead", disabled: !canEdit(), run: () => add(i) });
   }
   if (i.click && i.type && i.type !== DRAG.plugin) items.push({ id: "b-clips", label: "Select Its Clips", run: i.click });
-  else if (i.click && !i.toggle) items.push({ id: "b-allow", label: "Allow Access", run: i.click }); // a Places folder locked since a restart
+  else if (i.click && !i.toggle && !i.shown) items.push({ id: "b-allow", label: "Allow Access", run: i.click }); // a Places folder locked since a restart
   if (i.hash) items.push("-", { id: "b-save", label: "Save to Computer…", run: () => browse.save(i.hash!) });
   if (i.plugin) items.push("-", ...collectionEntries(i.plugin, app.toast));
   if (i.menu) items.push("-", ...i.menu);

@@ -11,11 +11,12 @@ import { fadeGain, type FadeShape, type Model } from "./model";
 import type { BridgeClient } from "./bridge/client";
 import { bextChunk, withChunk } from "./bwf";
 
-export type Section = "projects" | "project" | "recordings" | "library" | "plugins" | "places";
+export type Section = "projects" | "project" | "tracks" | "sections" | "recordings" | "library" | "plugins" | "places";
 
 /** dataTransfer types for drags out of the panel (main.tsx reads them on drop). */
 export const DRAG = {
   blob: "application/x-daw-blob",       // a file in this project: its hash
+  section: "application/x-daw-section", // a song section in the Sections list: its marker id (reorders the song)
   jam: "application/x-daw-jam",         // JamDrag JSON: every player, lined up
   library: "application/x-daw-library", // LibraryFile JSON: from another project
   place: "application/x-daw-place",     // a file in a pinned folder: its key in placeFiles

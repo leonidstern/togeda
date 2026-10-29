@@ -5,7 +5,8 @@
 // Shortcuts as icons (./Feedback.tsx), and the Arrangement | Session switch
 // (Cmd+=). "?" hides the left side's hover words.
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
+import { Button } from "react-aria-components";
 import { cx } from "../../ui/kit";
 import { useSignal } from "../../ui/store";
 import { domInfo, info } from "../info";
@@ -13,7 +14,7 @@ import { useApp } from "./ctx";
 import { REVIEW } from "../../review/data";
 import { FeedbackButton, MidiButton, ShortcutsButton } from "./Feedback";
 import { AudioMenu } from "./Audio";
-import { fmtBars } from "../values";
+import { fmtBars, parseBars } from "../values";
 import { ViewSwitch } from "./Session";
 
 export function InfoBar() {
@@ -21,11 +22,22 @@ export function InfoBar() {
   useSignal(ui);
   useSignal(info.sig);
   useEffect(() => {
-    const over = (ev: PointerEvent) => info.dom(domInfo(ev.target instanceof Element ? ev.target : null));
-    const out = (ev: PointerEvent) => { if (!ev.relatedTarget) info.dom(""); };
+    // The words of what is under the pointer, read again after a wheel, a drag or a key
+    // changed it (a value box says its new value) without the pointer leaving it.
+    let under: Element | null = null, queued = 0;
+    const read = () => { queued = 0; info.dom(domInfo(under && under.isConnected ? under : null)); };
+    const again = () => { if (!queued) queued = requestAnimationFrame(read); };
+    const over = (ev: PointerEvent) => { under = ev.target instanceof Element ? ev.target : null; info.dom(domInfo(under)); };
+    const out = (ev: PointerEvent) => { if (!ev.relatedTarget) { under = null; info.dom(""); } };
     document.addEventListener("pointerover", over, true);
     document.addEventListener("pointerout", out, true);
-    return () => { document.removeEventListener("pointerover", over, true); document.removeEventListener("pointerout", out, true); };
+    const evs = ["wheel", "pointerup", "pointermove", "keyup"] as const;
+    for (const e of evs) document.addEventListener(e, again, { capture: true, passive: true });
+    return () => {
+      document.removeEventListener("pointerover", over, true); document.removeEventListener("pointerout", out, true);
+      for (const e of evs) document.removeEventListener(e, again, { capture: true });
+      cancelAnimationFrame(queued);
+    };
   }, []);
   const n = st.selection.length;
   const text = info.help()
@@ -34,6 +46,8 @@ export function InfoBar() {
   return (
     <footer id="info-bar" className="h-6 flex-none flex items-center gap-4 px-3 bg-panel shadow-[inset_0_1px_0_var(--color-seg)] text-xs text-text2 min-w-0">
       <span id="info-text" className="flex-1 min-w-0 overflow-hidden whitespace-nowrap">{text}</span>
+      {/* Where the pointer is on the timeline (Pro Tools' Cursor display), written by main.tsx as it moves. */}
+      <span id="info-pointer" className="flex-none whitespace-nowrap tabular-nums" data-info="Where the pointer is on the timeline, snapped as a click there would be" />
       <SelectionInfo />
       <BridgeState />
       <AudioMenu />
@@ -49,9 +63,25 @@ export function InfoBar() {
   );
 }
 
+/** A value in the info bar that a click opens for typing (Pro Tools' Edit Selection fields); read-only without `set`. */
+function Typed({ id, label, value, set, info: words }: { id: string; label: string; value: string; set?: (v: string) => boolean; info: string }) {
+  const [edit, setEdit] = useState(false);
+  if (!set) return <span id={id}>{label}: {value}</span>;
+  if (edit) {
+    return (
+      <label className="flex items-center gap-1">{label}:
+        <input id={`${id}-edit`} aria-label={label} autoFocus defaultValue={value} onFocus={(e) => e.target.select()} onBlur={() => setEdit(false)}
+          onKeyDown={(e) => { if (e.key === "Enter") { if (set(e.currentTarget.value)) setEdit(false); } else if (e.key === "Escape") setEdit(false); }}
+          className="w-[84px] h-5 px-1 rounded-1 border-0 bg-panel text-text text-xs tabular-nums outline-none shadow-[inset_0_0_0_1px_var(--color-accent)]" />
+      </label>
+    );
+  }
+  return <Button id={id} data-info={words} onPress={() => setEdit(true)} className="h-5 px-1 -mx-1 rounded-1 border-0 bg-transparent text-text2 text-xs tabular-nums hover:bg-white/6">{label}: {value}</Button>;
+}
+
 /** Live's status bar for a selection: where it starts and ends, how long, and for how long in time (Leo 2026-10-28). */
 function SelectionInfo() {
-  const { st, model, picture, fmtPos } = useApp();
+  const { st, model, picture, fmtPos, parsePos, act, toast } = useApp();
   const clips = st.range ? [] : model.clips().filter((c) => st.selection.some((k) => k.split("@")[0] === c.id));
   const span = st.range ? [st.range.s, st.range.e] : clips.length
     ? [Math.min(...clips.map((c) => c.span.s)), Math.max(...clips.map((c) => c.span.s + model.lengthTicks(c)))] : null;
@@ -65,12 +95,23 @@ function SelectionInfo() {
   const pos = (t: number) => (st.clock === "time" ? time(sec(t)) : fmtPos(t));
   const what = st.range ? "Time Selection" : clips.length === 1 ? `Clip ${clips[0].name}`.trim() : `${clips.length} Clips`;
   const tc = model.video() ? picture.track.tc(sec(s)) : null;
+  // A time selection's Start, End and Length can be typed (Pro Tools): clips' are read only.
+  const r = st.range, hint = st.clock === "time" ? "minutes:seconds, such as 1:23.5" : "bar.beat.sixteenth, such as 17.2.3";
+  const typed = (v: string, to: (t: number) => { s: number; e: number }) => {
+    const t = parsePos(v);
+    if (t === null || !r) { toast(`Couldn't read “${v.trim()}”: type ${hint}.`); return false; }
+    const n = to(t);
+    if (n.e <= n.s) { toast("The selection would end before it starts."); return false; }
+    act.selectRange({ ...r, ...n });
+    return true;
+  };
   return (
     <span id="info-sel" className="flex-none flex items-center gap-3 whitespace-nowrap tabular-nums">
       <span className="text-text">{what}</span>
-      <span>Start: {pos(s)}</span>
-      <span>End: {pos(e)}</span>
-      {st.clock !== "time" && <span>Length: {fmtBars(e - s, tpb, beat, true)}</span>}
+      <Typed id="info-start" label="Start" value={pos(s)} info="Where the time selection starts: click to type a new start" set={r ? (v) => typed(v, (t) => ({ s: t, e: r.e })) : undefined} />
+      <Typed id="info-end" label="End" value={pos(e)} info="Where the time selection ends: click to type a new end" set={r ? (v) => typed(v, (t) => ({ s: r.s, e: t })) : undefined} />
+      {st.clock !== "time" && <Typed id="info-length" label="Length" value={fmtBars(e - s, tpb, beat, true)} info="How long the time selection is, in bars.beats.sixteenths: click to type a new length"
+        set={r ? (v) => { const n = parseBars(v, tpb, beat, true); if (n === null || n <= 0) { toast(`Couldn't read “${v.trim()}”: type bars.beats.sixteenths, such as 2.0.0.`); return false; } act.selectRange({ ...r, e: r.s + n }); return true; } : undefined} />}
       <span>{st.clock === "time" ? "Length" : "(Duration"}: {time(sec(e) - sec(s))}{st.clock === "time" ? "" : ")"}</span>
       {tc && <span>Timecode: {tc}</span>}
     </span>

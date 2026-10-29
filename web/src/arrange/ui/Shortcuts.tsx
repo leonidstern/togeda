@@ -13,19 +13,28 @@ const mod = isMac ? "⌘" : "Ctrl+", alt = isMac ? "⌥" : "Alt+", shift = isMac
 // The same list as the guide's Mouse table (docs/guide/11-shortcuts.md).
 const GESTURES: [string, string][] = [
   ["Grab the timeline", `Hold Space and drag, middle-drag or ${isMac ? `${alt}${mod}` : `${mod}${alt}`}drag`],
-  ["Select time (a range)", "Drag in a clip's top half, or on empty space"],
-  ["Move a clip", "Drag its bottom half"],
+  ["Select time (a range)", "Drag in a clip below its name bar, or on empty space"],
+  ["Extend the time selection", `${shift}click, or drag its edge or its flag on the bar numbers`],
+  ["Move a clip", "Drag its name bar"],
   ["Add or remove a clip", `${shift}click or ${mod}click`],
   ["Copy while dragging", `${alt}drag`],
   ["Drag without snapping", `${shift}drag`],
+  ["Roll the edit where two clips meet", `${alt}drag the edge`],
   ["Zoom", `${mod}scroll, ${alt}scroll or pinch`],
   ["Scroll sideways", `${shift}scroll`],
-  ["Set the loop", "Drag on the bar numbers"],
+  ["Zoom the waveforms", `${alt}${shift}scroll`],
+  ["Set the loop", "Hold on the play strip, then drag"],
   ["Reorder tracks", "Drag a track header"],
+  ["Resize the selected tracks", `${alt}${shift}drag a track's bottom edge`],
+  ["Mute or solo every track", `${alt}click M or S`],
+  ["Solo Safe (other solos never mute it)", `${mod}click S`],
   ["Add or rename a section", "Double-click the section strip"],
+  ["Move or delete a section", `Drag it, or ${alt}click it`],
+  ["Move a section with its music", "Drag it in the browser's Sections list"],
+  ["Draw automation freehand", `${alt}drag on a lane`],
   ["Show a clip in Clip View", "Double-click the clip"],
   ["Rename the project", "Double-click its name in the toolbar"],
-  ["Change a knob, fader or box", `Drag up or down (${shift}fine), or scroll over it`],
+  ["Change a knob, fader or box", `Drag up or down (${isMac ? "⇧ or ⌘" : "Shift or Ctrl"}: fine), or scroll over it`],
   ["Reset a knob, fader or box", `Double-click or ${alt}click it`],
   ["More actions", isMac ? "Right-click or Control-click" : "Right-click"],
 ];
@@ -63,7 +72,7 @@ export function Shortcuts() {
       <h3 className={h3}>{g}</h3>
       <div className="grid grid-cols-[1fr_auto] items-baseline gap-x-4 gap-y-1">
         {commands.filter((c) => c.group === g && c.keys.length).map((c) => row(c.label, c.keyText ?? c.keys.map((k) => keyLabel(k, true))))}
-        {g === "View" && [row("Add Comment", keyLabel(commentKey(keySet()), true)), row("Version History", `${alt}H`)]}
+        {g === "View" && [row("Add Comment", keyLabel(commentKey(keySet()), true)), row("History", `${alt}H`)]}
       </div>
     </section>
   );

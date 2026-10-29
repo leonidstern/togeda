@@ -1,0 +1,1674 @@
+# Ardour source: files and classes
+
+Ardour main at commit cc2b139, https://github.com/Ardour/ardour. GPL: read only, never copy code into Togeda.
+One line per file stem (.h and .cc together): path, line count, classes its header declares.
+grep this file for a class or word, then read the file on GitHub: https://github.com/Ardour/ardour/blob/master/<path>
+
+
+## libs/ardour
+
+- `libs/ardour/aarch64_neon_functions` (cc, 660 lines)
+- `libs/ardour/amp` (cc/h, 535 lines) — Amp
+- `libs/ardour/analyser` (cc/h, 205 lines) — Analyser
+- `libs/ardour/analysis_graph` (cc/h, 267 lines) — AnalysisGraph
+- `libs/ardour/ardour` (h, 103 lines)
+- `libs/ardour/async_midi_port` (cc/h, 481 lines) — AsyncMIDIPort
+- `libs/ardour/audio_backend` (cc/h, 955 lines) — AudioBackendInfo, AudioBackend, DeviceStatus
+- `libs/ardour/audio_buffer` (cc/h, 376 lines) — AudioBuffer
+- `libs/ardour/audio_library` (cc/h, 245 lines) — AudioLibrary
+- `libs/ardour/audio_playlist_source` (cc/h, 280 lines) — AudioPlaylistSource
+- `libs/ardour/audio_port` (cc/h, 257 lines) — AudioPort
+- `libs/ardour/audio_track` (cc/h, 530 lines) — AudioTrack
+- `libs/ardour/audio_unit` (cc/h, 2983 lines) — AUParameterDescriptor, AUPlugin, AUPluginInfo
+- `libs/ardour/audioanalyser` (cc/h, 243 lines) — AudioAnalyser
+- `libs/ardour/audioengine` (cc/h, 2091 lines) — AudioEngine, NoBackendAvailable
+- `libs/ardour/audiofile_tagger` (cc/h, 219 lines) — AudiofileTagger
+- `libs/ardour/audiofilesource` (cc/h, 504 lines) — SoundFileInfo, AudioFileSource
+- `libs/ardour/audioregion` (cc/h, 3091 lines) — AudioRegion
+- `libs/ardour/audiorom` (cc/h, 105 lines) — AudioRom
+- `libs/ardour/audiosource` (cc/h, 1394 lines) — AudioSource
+- `libs/ardour/auditioner` (cc/h, 834 lines) — Auditioner
+- `libs/ardour/automatable` (cc/h, 984 lines) — Automatable
+- `libs/ardour/automation_control` (cc/h, 595 lines) — AutomationControl
+- `libs/ardour/automation_list` (cc/h, 714 lines) — AutomationListProperty, AutomationList
+- `libs/ardour/automation_watch` (cc/h, 328 lines) — AutomationWatch
+- `libs/ardour/auv2_scan` (cc/h, 717 lines) — AUv2Info, AUv2DescStr
+- `libs/ardour/beatbox` (cc/h, 165 lines) — BeatBox
+- `libs/ardour/broadcast_info` (cc/h, 179 lines) — BroadcastInfo
+- `libs/ardour/buffer` (cc/h, 132 lines) — Buffer
+- `libs/ardour/buffer_manager` (cc/h, 140 lines) — BufferManager
+- `libs/ardour/buffer_set` (cc/h, 734 lines) — BufferSet, VSTBuffer
+- `libs/ardour/bundle` (cc/h, 885 lines) — Bundle, Channel, BundleChannel
+- `libs/ardour/butler` (cc/h, 641 lines) — Butler, Request
+- `libs/ardour/caimportable` (cc/h, 193 lines) — CAImportableSource
+- `libs/ardour/capturing_processor` (cc/h, 152 lines) — CapturingProcessor
+- `libs/ardour/chan_count` (cc/h, 291 lines) — ChanCount
+- `libs/ardour/chan_mapping` (cc/h, 430 lines) — ChanMapping
+- `libs/ardour/chord_provider` (cc/h, 477 lines) — ChordProvider, ChordInfo
+- `libs/ardour/circular_buffer` (cc/h, 254 lines) — CircularSampleBuffer, CircularEventBuffer, Event
+- `libs/ardour/clip_library` (cc/h, 179 lines)
+- `libs/ardour/control_group` (cc/h, 499 lines) — ControlGroup, GainControlGroup
+- `libs/ardour/control_protocol_manager` (cc/h, 858 lines) — ControlProtocolInfo, ControlProtocolManager
+- `libs/ardour/convolver` (cc/h, 652 lines) — Convolution, ImpData, Convolver, IRSettings
+- `libs/ardour/coreaudiosource` (cc/h, 456 lines) — CoreAudioSource
+- `libs/ardour/data_type` (cc/h, 160 lines) — DataType
+- `libs/ardour/debug` (cc/h, 246 lines)
+- `libs/ardour/delayline` (cc/h, 558 lines) — DelayLine
+- `libs/ardour/delivery` (cc/h, 993 lines) — Delivery
+- `libs/ardour/demo_sessions` (cc/h, 161 lines)
+- `libs/ardour/directory_names` (cc/h, 115 lines)
+- `libs/ardour/disk_io` (cc/h, 554 lines) — DiskIOProcessor, CaptureTransition, ChannelInfo
+- `libs/ardour/disk_reader` (cc/h, 2333 lines) — ReaderChannelInfo, DeclickAmp, Declicker
+- `libs/ardour/disk_writer` (cc/h, 1786 lines) — DiskWriter, WriterChannelInfo
+- `libs/ardour/dsp_filter` (cc/h, 1498 lines) — DspShm, LowPass, Biquad, SpectrumAnalyzer, FFTSpectrum, PerceptualAnalyzer, Trace, StereoCorrelation …
+- `libs/ardour/ebur128_analysis` (cc/h, 164 lines) — EBUr128Analysis
+- `libs/ardour/element_import_handler` (cc/h, 162 lines) — ElementImportHandler
+- `libs/ardour/event_type_map` (cc/h, 442 lines) — EventTypeMap
+- `libs/ardour/export_channel` (cc/h, 758 lines) — ExportChannel, PortExportChannel, PortExportMIDI, RegionExportChannelFactory, RegionExportChannel, RouteExportChannel, ProcessorRemover
+- `libs/ardour/export_channel_configuration` (cc/h, 250 lines) — ExportChannelConfiguration
+- `libs/ardour/export_failed` (cc/h, 82 lines) — ExportFailed
+- `libs/ardour/export_filename` (cc/h, 570 lines) — ExportFilename
+- `libs/ardour/export_format_base` (cc/h, 412 lines) — ExportFormatBase, SelectableCompatible
+- `libs/ardour/export_format_manager` (cc/h, 1080 lines) — ExportFormatManager, QualityState, SampleRateState
+- `libs/ardour/export_format_specification` (cc/h, 1061 lines) — ExportFormatSpecification, Time
+- `libs/ardour/export_formats` (cc/h, 959 lines) — ExportFormatIncompatible, ExportFormat, HasCodecQuality, CodecQuality, HasSampleFormat, SampleFormatState, DitherTypeState, ExportFormatLinear …
+- `libs/ardour/export_graph_builder` (cc/h, 1486 lines) — ExportGraphBuilder, AnyExport, Encoder, SFC, Intermediate, SRC, SilenceHandler, ChannelConfig
+- `libs/ardour/export_handler` (cc/h, 1318 lines) — ExportElementFactory, ExportHandler, FileSpec, CDMarkerStatus
+- `libs/ardour/export_preset` (cc/h, 244 lines) — ExportPreset
+- `libs/ardour/export_profile_manager` (cc/h, 1438 lines) — ExportProfileManager, TimespanState, ChannelConfigState, FormatState, FilenameState, Warnings
+- `libs/ardour/export_smf_writer` (cc/h, 159 lines) — ExportSMFWriter
+- `libs/ardour/export_status` (cc/h, 170 lines) — ExportStatus
+- `libs/ardour/export_timespan` (cc/h, 139 lines) — ExportTimespan
+- `libs/ardour/ffmpegfileimportable` (cc/h, 396 lines) — FFMPEGFileImportableSource
+- `libs/ardour/ffmpegfilesource` (cc/h, 156 lines) — FFMPEGFileSource
+- `libs/ardour/file_source` (cc/h, 729 lines) — MissingSource, FileSource
+- `libs/ardour/filename_extensions` (cc/h, 88 lines)
+- `libs/ardour/filesystem_paths` (cc/h, 413 lines)
+- `libs/ardour/filter` (cc/h, 206 lines) — Filter
+- `libs/ardour/fixed_delay` (cc/h, 308 lines) — FixedDelay, DelayBuffer
+- `libs/ardour/fluid_synth` (cc/h, 233 lines) — FluidSynth, BankProgram
+- `libs/ardour/gain_control` (cc/h, 190 lines) — GainControl
+- `libs/ardour/graph` (cc/h, 897 lines) — GraphChain, Graph
+- `libs/ardour/graph_edges` (cc/h, 429 lines) — GraphEdges
+- `libs/ardour/graphnode` (cc/h, 210 lines) — ProcessNode, GraphActivision, GraphNode
+- `libs/ardour/iec1ppmdsp` (cc/h, 146 lines) — Iec1ppmdsp
+- `libs/ardour/iec2ppmdsp` (cc/h, 146 lines) — Iec2ppmdsp
+- `libs/ardour/instrument_info` (cc/h, 419 lines) — InstrumentInfo
+- `libs/ardour/internal_return` (cc/h, 161 lines) — InternalReturn
+- `libs/ardour/internal_send` (cc/h, 673 lines) — InternalSend
+- `libs/ardour/io` (cc/h, 2040 lines) — IO, IntBoolCombiner, UserBundleInfo
+- `libs/ardour/io_plug` (cc/h, 860 lines) — IOPlug
+- `libs/ardour/io_processor` (cc/h, 490 lines) — IOProcessor
+- `libs/ardour/io_tasklist` (cc/h, 248 lines) — IOTaskList
+- `libs/ardour/kmeterdsp` (cc/h, 150 lines) — Kmeterdsp
+- `libs/ardour/ladspa_plugin` (cc/h, 1129 lines) — LadspaPlugin, LadspaPluginInfo
+- `libs/ardour/latent` (cc/h, 158 lines) — HasLatency, Latent
+- `libs/ardour/legatize` (cc/h, 114 lines) — Legatize
+- `libs/ardour/library` (cc/h, 243 lines) — RemoteResourceInfo, LibraryFetcher
+- `libs/ardour/linux_vst_support` (cc/h, 414 lines)
+- `libs/ardour/location` (cc/h, 2564 lines) — Location, ChangeSuspender, Locations
+- `libs/ardour/ltc_file_reader` (cc/h, 340 lines) — LTCReader, LTCFileReader, LTCMap
+- `libs/ardour/lua_api` (cc/h, 1979 lines) — Vamp, Rubberband, Address, LuaTableRef, LuaTableEntry
+- `libs/ardour/luabindings` (cc/h, 3785 lines)
+- `libs/ardour/luaproc` (cc/h, 1727 lines) — LuaProc, FactoryPreset, LuaPluginInfo
+- `libs/ardour/luascripting` (cc/h, 705 lines) — LuaScriptInfo, LuaScriptParam, LuaScripting, Sorter
+- `libs/ardour/lufs_meter` (cc/h, 671 lines) — LUFSMeter, LUHistory, FilterState
+- `libs/ardour/lv2_evbuf` (cc/h, 347 lines)
+- `libs/ardour/lv2_plugin` (cc/h, 4652 lines) — LV2Plugin, AutomationCtrl, UIMessage, LV2PluginInfo
+- `libs/ardour/lxvst_plugin` (cc/h, 225 lines) — LXVSTPlugin, LXVSTPluginInfo
+- `libs/ardour/mac_vst_plugin` (cc/h, 232 lines) — MacVSTPlugin, MacVSTPluginInfo
+- `libs/ardour/mac_vst_support` (cc/h, 308 lines)
+- `libs/ardour/meter` (cc/h, 610 lines) — PeakMeter
+- `libs/ardour/midi_automation_list_binder` (cc/h, 150 lines) — MidiAutomationListBinder
+- `libs/ardour/midi_buffer` (cc/h, 834 lines) — MidiBuffer
+- `libs/ardour/midi_channel_filter` (cc/h, 239 lines) — MidiChannelFilter
+- `libs/ardour/midi_model` (cc/h, 2298 lines) — MidiModel, DiffCommand, ShiftCommand, NoteDiffCommand, NoteChange, SysExDiffCommand, Change, PatchChangeDiffCommand …
+- `libs/ardour/midi_patch_manager` (cc/h, 499 lines) — MidiPatchManager
+- `libs/ardour/midi_playlist` (cc/h, 632 lines) — MidiPlaylist
+- `libs/ardour/midi_port` (cc/h, 610 lines) — MidiPort
+- `libs/ardour/midi_region` (cc/h, 831 lines) — MidiRegion
+- `libs/ardour/midi_ring_buffer` (cc/h, 451 lines)
+- `libs/ardour/midi_scene_change` (cc/h, 223 lines) — MIDISceneChange
+- `libs/ardour/midi_scene_changer` (cc/h, 506 lines) — MIDISceneChanger
+- `libs/ardour/midi_source` (cc/h, 852 lines) — MidiSource
+- `libs/ardour/midi_state_tracker` (cc/h, 744 lines) — MidiNoteTracker, MidiStateTracker
+- `libs/ardour/midi_stretch` (cc/h, 163 lines) — MidiStretch
+- `libs/ardour/midi_track` (cc/h, 1280 lines) — MidiTrack, MidiControl
+- `libs/ardour/midi_ui` (cc/h, 214 lines) — MidiUIRequest, MidiControlUI
+- `libs/ardour/mididm` (cc/h, 202 lines) — MIDIDM
+- `libs/ardour/midiport_manager` (cc/h, 292 lines) — MidiPortManager
+- `libs/ardour/minibpm` (cc/h, 786 lines) — MiniBPM
+- `libs/ardour/mix` (cc/h, 299 lines)
+- `libs/ardour/mixer_scene` (cc/h, 272 lines) — MixerScene
+- `libs/ardour/monitor_control` (cc/h, 119 lines) — MonitorControl
+- `libs/ardour/monitor_port` (cc/h, 439 lines) — MonitorPort, MonitorInfo
+- `libs/ardour/monitor_processor` (cc/h, 805 lines) — MonitorProcessor, ChannelRecord
+- `libs/ardour/monitor_return` (cc/h, 118 lines) — MonitorReturn
+- `libs/ardour/mp3fileimportable` (cc/h, 330 lines) — Mp3FileImportableSource
+- `libs/ardour/mp3filesource` (cc/h, 136 lines) — Mp3FileSource
+- `libs/ardour/mtdm` (cc/h, 209 lines) — MTDM, Freq
+- `libs/ardour/mute_control` (cc/h, 301 lines) — MuteControl
+- `libs/ardour/mute_master` (cc/h, 276 lines) — MuteMaster
+- `libs/ardour/muteable` (cc/h, 78 lines) — Muteable
+- `libs/ardour/onset_detector` (cc/h, 205 lines) — OnsetDetector
+- `libs/ardour/operations` (cc/h, 103 lines)
+- `libs/ardour/pan_controllable` (cc/h, 126 lines) — PanControllable
+- `libs/ardour/pannable` (cc/h, 384 lines) — Pannable
+- `libs/ardour/panner` (cc/h, 257 lines) — Panner, PanPluginDescriptor
+- `libs/ardour/panner_manager` (cc/h, 358 lines) — PannerInfo, PannerManager
+- `libs/ardour/panner_shell` (cc/h, 599 lines) — PannerShell
+- `libs/ardour/parameter_descriptor` (cc/h, 759 lines) — CompareNumericallyLess, ParameterDescriptor
+- `libs/ardour/phase_control` (cc/h, 164 lines) — PhaseControl
+- `libs/ardour/playlist` (cc/h, 4110 lines) — RegionListProperty, Playlist, RegionReadLock, RegionWriteLock
+- `libs/ardour/playlist_factory` (cc/h, 177 lines) — PlaylistFactory
+- `libs/ardour/playlist_source` (cc/h, 227 lines) — PlaylistSource
+- `libs/ardour/plug_insert_base` (cc/h, 593 lines) — PlugInsertBase, PluginControl, PluginPropertyControl, Match
+- `libs/ardour/plugin` (cc/h, 1184 lines) — Plugin, IOPortDescription, PresetRecord, PluginPreset, PluginInfo
+- `libs/ardour/plugin_insert` (cc/h, 3664 lines) — PluginInsert, PIControl, PinMappings, PinMappings
+- `libs/ardour/plugin_manager` (cc/h, 3824 lines) — PluginManager, PSLEPtrSort, PluginTag, PluginStatus, PluginStats
+- `libs/ardour/plugin_scan_result` (cc/h, 263 lines) — PluginScanLogEntry
+- `libs/ardour/polarity_processor` (cc/h, 135 lines) — PolarityProcessor
+- `libs/ardour/port` (cc/h, 1210 lines) — Port
+- `libs/ardour/port_engine_shared` (cc/h, 1178 lines) — BackendPort, BackendMIDIEvent, PortEngineSharedImpl, PortConnectData, SortByPortName
+- `libs/ardour/port_insert` (cc/h, 559 lines) — PortInsert
+- `libs/ardour/port_manager` (cc/h, 2456 lines) — PortManager, DPM, MPM, SortByPortName, AudioInputPort, MIDIInputPort, PortRegistrationFailure, PortID …
+- `libs/ardour/port_set` (cc/h, 332 lines) — PortSet
+- `libs/ardour/presentation_info` (cc/h, 663 lines) — PresentationInfo, ChangeSuspender
+- `libs/ardour/process_thread` (cc/h, 308 lines) — ProcessThread
+- `libs/ardour/processor` (cc/h, 537 lines) — ProcessorException, Processor
+- `libs/ardour/quantize` (cc/h, 258 lines) — Quantize
+- `libs/ardour/raw_midi_parser` (cc/h, 205 lines) — RawMidiParser
+- `libs/ardour/rb_effect` (cc/h, 438 lines) — RBEffect
+- `libs/ardour/rc_configuration` (cc/h, 421 lines) — RCConfiguration
+- `libs/ardour/readable` (cc/h, 108 lines) — AudioReadable
+- `libs/ardour/readonly_control` (cc/h, 98 lines) — ReadOnlyControl
+- `libs/ardour/recent_sessions` (cc/h, 338 lines)
+- `libs/ardour/record_enable_control` (cc/h, 135 lines) — RecordEnableControl
+- `libs/ardour/record_safe_control` (cc/h, 96 lines) — RecordSafeControl
+- `libs/ardour/region` (cc/h, 3340 lines) — Region, RegionGroupRetainer
+- `libs/ardour/region_factory` (cc/h, 826 lines) — RegionFactory
+- `libs/ardour/region_fx_plugin` (cc/h, 1728 lines) — RegionFxPlugin
+- `libs/ardour/resampled_source` (cc/h, 217 lines) — ResampledImportableSource
+- `libs/ardour/return` (cc/h, 236 lines) — Return
+- `libs/ardour/reverse` (cc/h, 166 lines) — Reverse
+- `libs/ardour/route` (cc/h, 7650 lines) — Route, ProcessorStreams, ProcessorState
+- `libs/ardour/route_group` (cc/h, 1060 lines) — RouteGroup
+- `libs/ardour/route_group_member` (cc/h, 93 lines) — RouteGroupMember
+- `libs/ardour/rt_midibuffer` (cc/h, 727 lines) — RTMidiBufferBase, Blob, Item, WriteProtectRender
+- `libs/ardour/rt_task` (cc/h, 82 lines) — RTTask
+- `libs/ardour/rt_tasklist` (cc/h, 95 lines) — RTTaskList
+- `libs/ardour/scale` (cc/h, 887 lines) — MusicalMode, MusicalKey
+- `libs/ardour/scale_provider` (cc/h, 207 lines) — ScaleProvider
+- `libs/ardour/scene_change` (cc/h, 123 lines) — SceneChange
+- `libs/ardour/search_paths` (cc/h, 463 lines)
+- `libs/ardour/segment_descriptor` (cc/h, 301 lines) — SegmentDescriptor
+- `libs/ardour/selection` (cc/h, 830 lines) — CoreSelection, StripableAutomationControl, SelectedStripable
+- `libs/ardour/send` (cc/h, 733 lines) — LatentSend, Send
+- `libs/ardour/session` (cc/h, 10972 lines) — SessionException, Session, SaveAs, RouteImportInfo, StateProtector, ProcessorChangeBlocker, RecordInfo, TransportMasterStrategy …
+- `libs/ardour/session_configuration` (cc/h, 299 lines) — SessionConfiguration
+- `libs/ardour/session_directory` (cc/h, 431 lines) — SessionDirectory
+- `libs/ardour/session_handle` (cc/h, 212 lines) — SessionHandleRef, SessionHandlePtr
+- `libs/ardour/session_metadata` (cc/h, 863 lines) — SessionMetadata
+- `libs/ardour/session_object` (cc/h, 117 lines) — SessionObject
+- `libs/ardour/session_playlists` (cc/h, 834 lines) — SessionPlaylists
+- `libs/ardour/session_state_utils` (cc/h, 91 lines)
+- `libs/ardour/sidechain` (cc/h, 150 lines) — SideChain
+- `libs/ardour/simple_export` (cc/h, 301 lines) — SimpleExport
+- `libs/ardour/slavable` (cc/h, 329 lines) — Slavable
+- `libs/ardour/slavable_automation_control` (cc/h, 880 lines) — SlavableAutomationControl, MasterRecord
+- `libs/ardour/smf_source` (cc/h, 1079 lines) — SMFSource
+- `libs/ardour/sndfile_helpers` (cc/h, 143 lines)
+- `libs/ardour/sndfileimportable` (cc/h, 204 lines) — SndFileImportableSource
+- `libs/ardour/sndfilesource` (cc/h, 960 lines) — SndFileSource
+- `libs/ardour/solo_control` (cc/h, 476 lines) — SoloControl
+- `libs/ardour/solo_isolate_control` (cc/h, 259 lines) — SoloIsolateControl
+- `libs/ardour/solo_mute_release` (cc/h, 151 lines) — SoloMuteRelease
+- `libs/ardour/solo_safe_control` (cc/h, 138 lines) — SoloSafeControl
+- `libs/ardour/soundcloud_upload` (cc/h, 382 lines) — MemoryStruct, SoundcloudUploader
+- `libs/ardour/source` (cc/h, 784 lines) — Source
+- `libs/ardour/source_factory` (cc/h, 560 lines) — SourceFactory
+- `libs/ardour/speakers` (cc/h, 352 lines) — Speakers
+- `libs/ardour/srcfilesource` (cc/h, 245 lines) — SrcFileSource
+- `libs/ardour/step_sequencer` (cc/h, 1284 lines) — Step, ParameterValue, Note, StepSequence, StepSequencer, Request, NoteOffBlob
+- `libs/ardour/strip_silence` (cc/h, 182 lines) — StripSilence
+- `libs/ardour/stripable` (cc/h, 397 lines) — Stripable, Sorter
+- `libs/ardour/strum` (cc/h, 155 lines) — Strum
+- `libs/ardour/surround_pannable` (cc/h, 364 lines) — SurroundControllable, SurroundPannable
+- `libs/ardour/surround_return` (cc/h, 1206 lines) — SurroundReturn, OutputFormatControl, BinauralRenderControl, AUParameter
+- `libs/ardour/surround_send` (cc/h, 579 lines) — SurroundSend
+- `libs/ardour/system_exec` (cc/h, 132 lines) — SystemExec
+- `libs/ardour/tailtime` (cc/h, 154 lines) — HasTailTime, TailTime
+- `libs/ardour/template_utils` (cc/h, 258 lines) — TemplateInfo
+- `libs/ardour/thawlist` (cc/h, 92 lines) — ThawList
+- `libs/ardour/thread_buffers` (cc/h, 175 lines) — ThreadBuffers
+- `libs/ardour/ticker` (cc/h, 364 lines) — MidiClockTicker
+- `libs/ardour/track` (cc/h, 1638 lines) — Track, FreezeRecordProcessorInfo, FreezeRecord
+- `libs/ardour/transform` (cc/h, 314 lines) — Transform, Context, Value, Operation, Program
+- `libs/ardour/transient_detector` (cc/h, 236 lines) — TransientDetector
+- `libs/ardour/transport_fsm` (cc/h, 1071 lines) — TransportFSM, Event
+- `libs/ardour/transport_master` (cc/h, 1428 lines) — SafeTime, TransportMaster, TransportMasterViaMIDI, TimecodeTransportMaster, MTC_TransportMaster, LTC_TransportMaster, Biquad, WallClock_TransportMaster …
+- `libs/ardour/transport_master_manager` (cc/h, 903 lines) — TransportMasterManager
+- `libs/ardour/transpose` (cc/h, 93 lines) — Transpose
+- `libs/ardour/triggerbox` (cc/h, 7424 lines) — Trigger, UIState, UIRequests, PendingSwap, AudioTrigger, AudioData, AudioPendingSwap, MIDITrigger …
+- `libs/ardour/unknown_processor` (cc/h, 276 lines) — UnknownProcessor
+- `libs/ardour/uri_map` (cc/h, 340 lines) — URIMap, URIDs
+- `libs/ardour/user_bundle` (cc/h, 174 lines) — UserBundle
+- `libs/ardour/utils` (cc/h, 1124 lines)
+- `libs/ardour/vca` (cc/h, 400 lines) — VCA
+- `libs/ardour/vca_manager` (cc/h, 313 lines) — VCAManager
+- `libs/ardour/velocity_control` (cc/h, 78 lines) — VelocityControl
+- `libs/ardour/vst2_scan` (cc/h, 844 lines) — VST2Info
+- `libs/ardour/vst3_host` (cc/h, 1960 lines) — HostAttribute, RefObject, HostAttributeList, HostMessage, ConnectionProxy, PlugInterfaceSupport, HostApplication, Value
+- `libs/ardour/vst3_module` (cc/h, 353 lines) — VST3PluginModule
+- `libs/ardour/vst3_plugin` (cc/h, 4034 lines) — VST3PI, AudioBusInfo, RouteProcessorChangeBlock, Param, VST3Plugin, PV, VST3PluginInfo
+- `libs/ardour/vst3_scan` (cc/h, 720 lines) — VST3Info
+- `libs/ardour/vst_plugin` (cc/h, 1125 lines) — VSTPlugin, VSTPluginInfo
+- `libs/ardour/vumeterdsp` (cc/h, 141 lines) — Vumeterdsp
+- `libs/ardour/windows_vst_plugin` (cc/h, 195 lines) — WindowsVSTPlugin, WindowsVSTPluginInfo
+- `libs/ardour/worker` (cc/h, 304 lines) — Workee, Worker
+- `libs/ardour/zeroconf` (cc/h, 228 lines) — ZeroConf
+- `libs/ardour/arm_neon_functions` (cc, 518 lines)
+- `libs/ardour/audio_playlist` (cc, 633 lines)
+- `libs/ardour/automation` (cc, 31 lines)
+- `libs/ardour/default_click` (cc, 4597 lines)
+- `libs/ardour/engine_slave` (cc, 148 lines)
+- `libs/ardour/enums` (cc, 966 lines)
+- `libs/ardour/find_session` (cc, 291 lines)
+- `libs/ardour/globals` (cc, 1155 lines)
+- `libs/ardour/import` (cc, 1127 lines)
+- `libs/ardour/import_pt` (cc, 524 lines)
+- `libs/ardour/ltc_slave` (cc, 728 lines)
+- `libs/ardour/midi_clock_slave` (cc, 445 lines)
+- `libs/ardour/mtc_slave` (cc, 561 lines)
+- `libs/ardour/scala_kbm` (cc, 149 lines)
+- `libs/ardour/scala_scl` (cc, 185 lines)
+- `libs/ardour/session_bundles` (cc, 285 lines)
+- `libs/ardour/session_butler` (cc, 132 lines)
+- `libs/ardour/session_click` (cc, 392 lines)
+- `libs/ardour/session_command` (cc, 189 lines)
+- `libs/ardour/session_events` (cc, 415 lines)
+- `libs/ardour/session_export` (cc, 481 lines)
+- `libs/ardour/session_ltc` (cc, 677 lines)
+- `libs/ardour/session_midi` (cc, 870 lines)
+- `libs/ardour/session_process` (cc, 1901 lines)
+- `libs/ardour/session_rtevents` (cc, 218 lines)
+- `libs/ardour/session_state` (cc, 6722 lines)
+- `libs/ardour/session_time` (cc, 349 lines)
+- `libs/ardour/session_transport` (cc, 2267 lines)
+- `libs/ardour/session_vst` (cc, 561 lines)
+- `libs/ardour/sha1` (c, 179 lines)
+- `libs/ardour/sp_stretch` (cc, 377 lines)
+- `libs/ardour/sse_functions_avx` (cc, 117 lines)
+- `libs/ardour/sse_functions_avx_linux` (cc, 807 lines)
+- `libs/ardour/sse_functions_xmm` (cc, 118 lines)
+- `libs/ardour/st_stretch` (cc, 340 lines)
+- `libs/ardour/video_tools_paths` (cc, 237 lines)
+- `libs/ardour/vst_state` (cc, 62 lines)
+- `libs/ardour/wallclock_transport` (cc, 128 lines)
+- `libs/ardour/x86_functions_avx512f` (cc, 1149 lines)
+- `libs/ardour/x86_functions_fma` (cc, 141 lines)
+### libs/ardour/ardour
+- `libs/ardour/ardour/audioplaylist` (h, 64 lines) — AudioPlaylist
+- `libs/ardour/ardour/auto_bundle` (h, 43 lines) — AutoBundle
+- `libs/ardour/ardour/automatable_sequence` (h, 48 lines)
+- `libs/ardour/ardour/boost_debug` (h, 46 lines)
+- `libs/ardour/ardour/click` (h, 64 lines) — Click, ClickIO
+- `libs/ardour/ardour/comparable_shared_ptr` (h, 65 lines)
+- `libs/ardour/ardour/control_group_member` (h, 44 lines) — ControlGroupMember
+- `libs/ardour/ardour/dB` (h, 52 lines)
+- `libs/ardour/ardour/dsp_load_calculator` (h, 136 lines) — DSPLoadCalculator
+- `libs/ardour/ardour/event_ring_buffer` (h, 134 lines) — EventRingBuffer
+- `libs/ardour/ardour/evoral_types_convert` (h, 34 lines)
+- `libs/ardour/ardour/export_analysis` (h, 152 lines) — ExportAnalysis
+- `libs/ardour/ardour/export_format_compatibility` (h, 55 lines) — ExportFormatCompatibility
+- `libs/ardour/ardour/export_pointers` (h, 64 lines)
+- `libs/ardour/ardour/import_status` (h, 68 lines) — ImportStatus
+- `libs/ardour/ardour/importable_source` (h, 47 lines) — ImportableSource
+- `libs/ardour/ardour/interthread_info` (h, 41 lines) — InterThreadInfo
+- `libs/ardour/ardour/io_vector` (h, 69 lines) — IOVector
+- `libs/ardour/ardour/ladspa` (h, 606 lines)
+- `libs/ardour/ardour/libardour_visibility` (h, 42 lines)
+- `libs/ardour/ardour/lmath` (h, 13 lines)
+- `libs/ardour/ardour/logcurve` (h, 135 lines) — LogCurve, LogCurveIn, LogCurveOut
+- `libs/ardour/ardour/logmeter` (h, 169 lines)
+- `libs/ardour/ardour/lua_script_params` (h, 48 lines)
+- `libs/ardour/ardour/lv2_extensions` (h, 281 lines)
+- `libs/ardour/ardour/midi_cursor` (h, 58 lines) — MidiCursor
+- `libs/ardour/ardour/midi_operator` (h, 50 lines) — MidiOperator
+- `libs/ardour/ardour/minimp3` (h, 1870 lines)
+- `libs/ardour/ardour/monitorable` (h, 33 lines) — Monitorable
+- `libs/ardour/ardour/movable` (h, 33 lines) — Movable
+- `libs/ardour/ardour/msvc_libardour` (h, 70 lines)
+- `libs/ardour/ardour/parameter_types` (h, 94 lines)
+- `libs/ardour/ardour/peak` (h, 35 lines)
+- `libs/ardour/ardour/pitch` (h, 43 lines) — Pitch
+- `libs/ardour/ardour/plugin_types` (h, 35 lines)
+- `libs/ardour/ardour/port_engine` (h, 516 lines) — ProtoPort, PortEngine
+- `libs/ardour/ardour/profile` (h, 61 lines) — RuntimeProfile
+- `libs/ardour/ardour/proxy_controllable` (h, 60 lines) — ProxyControllable
+- `libs/ardour/ardour/rc_configuration_vars.inc` (h, 305 lines)
+- `libs/ardour/ardour/recordable` (h, 33 lines) — Recordable
+- `libs/ardour/ardour/region_sorters` (h, 52 lines) — RegionSortByPosition, RegionSortByLayer, RegionSortByLayerAndPosition
+- `libs/ardour/ardour/revision` (h, 31 lines)
+- `libs/ardour/ardour/route_group_specialized` (h, 42 lines)
+- `libs/ardour/ardour/rt_safe_delete` (h, 39 lines)
+- `libs/ardour/ardour/runtime_functions` (h, 41 lines)
+- `libs/ardour/ardour/scala_file` (h, 172 lines)
+- `libs/ardour/ardour/scene_changer` (h, 53 lines) — SceneChanger
+- `libs/ardour/ardour/session_configuration_vars.inc` (h, 101 lines)
+- `libs/ardour/ardour/session_event` (h, 202 lines) — SessionEvent, SessionEventManager
+- `libs/ardour/ardour/session_playlist` (h, 46 lines)
+- `libs/ardour/ardour/session_route` (h, 123 lines)
+- `libs/ardour/ardour/session_utils` (h, 34 lines)
+- `libs/ardour/ardour/silentfilesource` (h, 76 lines) — SilentFileSource
+- `libs/ardour/ardour/soloable` (h, 37 lines) — Soloable
+- `libs/ardour/ardour/speaker` (h, 51 lines) — Speaker
+- `libs/ardour/ardour/spline` (h, 91 lines)
+- `libs/ardour/ardour/stretch` (h, 73 lines) — RBStretch, SPStretch, STStretch
+- `libs/ardour/ardour/tempo` (h, 4 lines)
+- `libs/ardour/ardour/timecode` (h, 23 lines)
+- `libs/ardour/ardour/timefx_request` (h, 52 lines) — TimeFXRequest
+- `libs/ardour/ardour/timestamps` (h, 29 lines)
+- `libs/ardour/ardour/transport_api` (h, 52 lines) — TransportAPI
+- `libs/ardour/ardour/trimmable` (h, 54 lines) — Trimmable
+- `libs/ardour/ardour/types` (h, 1063 lines) — IOChange, AnyTime, MusicSample, TimelineRange, CueMarker, PeakData, CleanupReport, RouteProcessorChange …
+- `libs/ardour/ardour/types_convert` (h, 237 lines)
+- `libs/ardour/ardour/value_as_string` (h, 176 lines)
+- `libs/ardour/ardour/variant` (h, 218 lines) — Variant
+- `libs/ardour/ardour/vst_types` (h, 140 lines)
+- `libs/ardour/ardour/well_known_enum` (h, 113 lines)
+- `libs/ardour/ardour/wrong_program` (h, 39 lines) — WrongProgram
+### libs/ardour/ardour/vestige
+- `libs/ardour/ardour/vestige/vestige` (h, 343 lines)
+### libs/ardour/msvc
+- `libs/ardour/msvc/msvc_libardour` (cc, 276 lines)
+### libs/ardour/test
+- `libs/ardour/test/audio_engine_test` (cc/h, 71 lines) — AudioEngineTest
+- `libs/ardour/test/audio_region_read_test` (cc/h, 129 lines) — AudioRegionReadTest
+- `libs/ardour/test/audio_region_test` (cc/h, 136 lines) — AudioRegionTest
+- `libs/ardour/test/automation_list_property_test` (cc/h, 221 lines) — AutomationListPropertyTest
+- `libs/ardour/test/bbt_test` (cc/h, 53 lines) — BBTTest
+- `libs/ardour/test/combine_regions_test` (cc/h, 285 lines) — CombineRegionsTest
+- `libs/ardour/test/control_surfaces_test` (cc/h, 97 lines) — ControlSurfacesTest
+- `libs/ardour/test/dsp_load_calculator_test` (cc/h, 144 lines) — DSPLoadCalculatorTest
+- `libs/ardour/test/dummy_lxvst` (cc, 45 lines)
+- `libs/ardour/test/fpu_test` (cc/h, 326 lines) — FPUTest
+- `libs/ardour/test/load_save_session` (cc, 119 lines)
+- `libs/ardour/test/load_sessions_test` (cc/h, 57 lines) — LoadSessionsTest
+- `libs/ardour/test/lua_script_test` (cc/h, 120 lines) — LuaScriptTest
+- `libs/ardour/test/midi_clock_test` (cc/h, 98 lines) — MclkTestMaster, MIDIClock_Test
+- `libs/ardour/test/mtdm_test` (cc/h, 51 lines) — MTDMTest
+- `libs/ardour/test/playlist_equivalent_regions_test` (cc/h, 161 lines) — PlaylistEquivalentRegionsTest
+- `libs/ardour/test/playlist_layering_test` (cc/h, 74 lines) — PlaylistLayeringTest
+- `libs/ardour/test/playlist_read_test` (cc/h, 339 lines) — PlaylistReadTest
+- `libs/ardour/test/plugins_test` (cc/h, 68 lines) — PluginsTest
+- `libs/ardour/test/region_naming_test` (cc/h, 101 lines) — RegionNamingTest
+- `libs/ardour/test/resampled_source_test` (cc/h, 54 lines) — ResampledSourceTest
+- `libs/ardour/test/samplepos_minus_beats_test` (cc/h, 162 lines) — FrameposMinusBeatsTest
+- `libs/ardour/test/samplepos_plus_beats_test` (cc/h, 219 lines) — FrameposPlusBeatsTest
+- `libs/ardour/test/samplewalk_to_beats_test` (cc/h, 194 lines) — FramewalkToBeatsTest
+- `libs/ardour/test/session_test` (cc/h, 170 lines) — SessionTest
+- `libs/ardour/test/sha1_test` (cc/h, 69 lines) — Sha1Test
+- `libs/ardour/test/tempo_test` (cc/h, 669 lines) — TempoTest
+- `libs/ardour/test/test_needing_session` (cc/h, 45 lines) — TestNeedingSession
+- `libs/ardour/test/test_receiver` (h, 65 lines) — TestReceiver
+- `libs/ardour/test/test_ui` (cc/h, 106 lines) — TestUIRequest, TestUI
+- `libs/ardour/test/test_util` (cc/h, 216 lines)
+- `libs/ardour/test/testrunner` (cc, 74 lines)
+### libs/ardour/test/profiling
+- `libs/ardour/test/profiling/load_session` (cc, 50 lines)
+- `libs/ardour/test/profiling/lots_of_regions` (cc, 66 lines)
+- `libs/ardour/test/profiling/runpc` (cc, 47 lines)
+
+## libs/temporal
+
+- `libs/temporal/bbt_time` (cc/h, 537 lines) — IllegalBBTTimeException, BBT_Time, BBT_Offset
+- `libs/temporal/beats` (cc/h, 510 lines) — DoubleableBeats
+- `libs/temporal/debug` (cc/h, 68 lines)
+- `libs/temporal/domain` (cc, 46 lines)
+- `libs/temporal/enums` (cc, 93 lines)
+- `libs/temporal/range` (cc/h, 420 lines) — Range, RangeList, RangeMove
+- `libs/temporal/superclock` (cc/h, 93 lines)
+- `libs/temporal/tempo` (cc/h, 7072 lines) — MapOwned, Tempo, Meter, TempoMetric, TempoMapPoint, GridIterator, EmptyTempoMapException, LegacyTempoState …
+- `libs/temporal/time` (cc/h, 1020 lines) — Time
+- `libs/temporal/timeline` (cc/h, 1425 lines)
+- `libs/temporal/test` (cc, 128 lines)
+- `libs/temporal/test2` (cc, 269 lines)
+### libs/temporal/temporal
+- `libs/temporal/temporal/bbt_argument` (h, 52 lines) — BBT_Argument
+- `libs/temporal/temporal/domain_provider` (h, 100 lines) — TimeDomainProvider
+- `libs/temporal/temporal/domain_swap` (h, 71 lines) — TimeDomainSwapper, DomainBounceInfo
+- `libs/temporal/temporal/scope` (h, 132 lines) — ScopedTempoMapOwner, TempoMapScope
+- `libs/temporal/temporal/types` (h, 133 lines)
+- `libs/temporal/temporal/types_convert` (h, 38 lines)
+- `libs/temporal/temporal/visibility` (h, 43 lines)
+### libs/temporal/test
+- `libs/temporal/test/BBTTest` (cc/h, 220 lines) — BBTTest
+- `libs/temporal/test/BeatTest` (cc/h, 193 lines) — BeatsTest
+- `libs/temporal/test/RangeTest` (cc/h, 306 lines) — RangeTest
+- `libs/temporal/test/TempoMapCutBufferTest` (cc/h, 117 lines) — TempoMapCutBufferTest
+- `libs/temporal/test/TempoMapTest` (cc/h, 103 lines) — TempoMapTest
+- `libs/temporal/test/TimelineTest` (cc/h, 87 lines) — TimelineTest
+- `libs/temporal/test/testrunner` (cc, 66 lines)
+
+## libs/pbd
+
+- `libs/pbd/base_ui` (cc/h, 307 lines) — BaseUI
+- `libs/pbd/basename` (cc/h, 60 lines)
+- `libs/pbd/boost_debug` (cc/h, 391 lines)
+- `libs/pbd/cartesian` (cc/h, 174 lines) — CartesianVector, AngularVector
+- `libs/pbd/ccurl` (cc/h, 281 lines) — CCurl
+- `libs/pbd/cocoa_open_uri` (mm, 29 lines)
+- `libs/pbd/command` (cc/h, 91 lines) — Command
+- `libs/pbd/configuration_variable` (cc/h, 314 lines) — ConfigVariableBase
+- `libs/pbd/controllable` (cc/h, 421 lines) — Controllable
+- `libs/pbd/convert` (cc/h, 370 lines)
+- `libs/pbd/cpus` (cc/h, 130 lines)
+- `libs/pbd/crossthread` (cc/h, 182 lines) — CrossThreadChannel
+- `libs/pbd/crossthread.posix` (cc, 138 lines)
+- `libs/pbd/crossthread.win` (cc, 204 lines)
+- `libs/pbd/debug` (cc/h, 304 lines)
+- `libs/pbd/debug_rt_alloc` (c/h, 126 lines)
+- `libs/pbd/demangle` (cc/h, 181 lines)
+- `libs/pbd/downloader` (cc/h, 284 lines) — Downloader
+- `libs/pbd/enums` (cc, 54 lines)
+- `libs/pbd/enumwriter` (cc/h, 440 lines) — EnumWriter, EnumRegistration
+- `libs/pbd/epa` (cc/h, 206 lines) — EnvironmentalProtectionAgency
+- `libs/pbd/error` (cc/h, 55 lines)
+- `libs/pbd/event_loop` (cc/h, 363 lines) — EventLoop, InvalidationRecord, BaseRequestObject, ThreadBufferMapping, RequestBufferSupplier
+- `libs/pbd/ffs` (cc/h, 77 lines)
+- `libs/pbd/file_archive` (cc/h, 824 lines) — FileArchive, MemPipe, Request
+- `libs/pbd/file_utils` (cc/h, 909 lines)
+- `libs/pbd/fpu` (cc/h, 411 lines) — FPU
+- `libs/pbd/glib_event_source` (cc/h, 105 lines) — GlibEventLoopCallback, GSourceWithParent
+- `libs/pbd/history_owner` (cc/h, 282 lines) — HistoryOwner
+- `libs/pbd/id` (cc/h, 192 lines) — ID
+- `libs/pbd/inflater` (cc/h, 137 lines) — Inflater
+- `libs/pbd/locale_guard` (cc/h, 146 lines) — LocaleGuard
+- `libs/pbd/localtime_r` (cc/h, 119 lines)
+- `libs/pbd/malign` (cc/h, 146 lines)
+- `libs/pbd/md5` (cc/h, 413 lines) — MD5
+- `libs/pbd/microseconds` (cc/h, 136 lines)
+- `libs/pbd/mountpoint` (cc/h, 224 lines)
+- `libs/pbd/mutex` (cc/h, 188 lines) — Mutex, Mutex, Cond
+- `libs/pbd/openuri` (cc/h, 135 lines)
+- `libs/pbd/pathexpand` (cc/h, 197 lines)
+- `libs/pbd/pbd` (cc/h, 142 lines)
+- `libs/pbd/pcg_rand` (cc/h, 129 lines) — PCGRand
+- `libs/pbd/pool` (cc/h, 483 lines) — Pool, SingleAllocMultiReleasePool, MultiAllocSingleReleasePool, CrossThreadPool, PerThreadPool
+- `libs/pbd/progress` (cc/h, 148 lines) — Progress, Level
+- `libs/pbd/property_list` (cc/h, 198 lines) — PropertyList, OwnedPropertyList
+- `libs/pbd/pthread_utils` (cc/h, 761 lines) — Thread
+- `libs/pbd/reallocpool` (cc/h, 588 lines) — ReallocPool
+- `libs/pbd/receiver` (cc/h, 95 lines) — Receiver
+- `libs/pbd/resource` (cc/h, 126 lines) — ResourceLimit
+- `libs/pbd/rwlock` (cc/h, 225 lines) — RWLock, RWLock, RWLock
+- `libs/pbd/search_path` (cc/h, 355 lines) — Searchpath
+- `libs/pbd/semutils` (cc/h, 207 lines) — Semaphore
+- `libs/pbd/shortpath` (cc/h, 101 lines)
+- `libs/pbd/signals` (cc/h, 692 lines) — SignalBase, Connection, ScopedConnection, ScopedConnectionList
+- `libs/pbd/spinlock` (cc/h, 113 lines) — SpinLock
+- `libs/pbd/stacktrace` (cc/h, 264 lines)
+- `libs/pbd/stateful` (cc/h, 599 lines) — ForceIDRegeneration
+- `libs/pbd/stateful_diff_command` (cc/h, 183 lines) — StatefulDiffCommand
+- `libs/pbd/string_convert` (cc/h, 794 lines)
+- `libs/pbd/strsplit` (cc/h, 129 lines)
+- `libs/pbd/system_exec` (cc/h, 1227 lines) — SystemExec
+- `libs/pbd/textreceiver` (cc/h, 105 lines) — TextReceiver
+- `libs/pbd/thread_pool` (cc/h, 117 lines) — ThreadPool
+- `libs/pbd/timer` (cc/h, 287 lines) — Timer, StandardTimer, BlinkTimer
+- `libs/pbd/timing` (cc/h, 391 lines) — Timing, TimingStats, TimerRAII, WaitTimerRAII, TimingData, Timed
+- `libs/pbd/tlsf` (cc/h, 695 lines) — TLSF
+- `libs/pbd/transmitter` (cc/h, 227 lines)
+- `libs/pbd/undo` (cc/h, 535 lines) — UndoTransaction, UndoHistory
+- `libs/pbd/utf8_utils` (cc/h, 65 lines)
+- `libs/pbd/uuid` (cc/h, 85 lines) — UUID
+- `libs/pbd/whitespace` (cc/h, 123 lines)
+- `libs/pbd/windows_mmcss` (cc/h, 250 lines)
+- `libs/pbd/windows_special_dirs` (cc/h, 142 lines)
+- `libs/pbd/windows_timer_utils` (cc/h, 178 lines)
+- `libs/pbd/xml++` (cc/h, 1070 lines) — XMLProperty, XMLTree, XMLNode, XMLException
+- `libs/pbd/strreplace` (cc, 47 lines)
+### libs/pbd/msvc
+- `libs/pbd/msvc/getopt` (c/h, 232 lines)
+- `libs/pbd/msvc/getopt_long` (c, 550 lines)
+- `libs/pbd/msvc/mountpoint` (cc, 164 lines)
+- `libs/pbd/msvc/msvc_pbd` (cc, 1036 lines)
+### libs/pbd/pbd
+- `libs/pbd/pbd/abstract_ui` (h, 108 lines) — AbstractUI, RequestBuffer
+- `libs/pbd/pbd/abstract_ui.inc` (cc, 513 lines)
+- `libs/pbd/pbd/assert` (h, 37 lines)
+- `libs/pbd/pbd/atomic` (h, 32 lines)
+- `libs/pbd/pbd/atomic_counter` (h, 95 lines)
+- `libs/pbd/pbd/compose` (h, 431 lines) — Composition
+- `libs/pbd/pbd/configuration` (h, 55 lines) — Configuration
+- `libs/pbd/pbd/control_math` (h, 123 lines)
+- `libs/pbd/pbd/destructible` (h, 42 lines) — Destructible
+- `libs/pbd/pbd/enum_convert` (h, 58 lines)
+- `libs/pbd/pbd/failed_constructor` (h, 29 lines)
+- `libs/pbd/pbd/fastlog` (h, 46 lines)
+- `libs/pbd/pbd/floating` (h, 77 lines)
+- `libs/pbd/pbd/gettext` (h, 301 lines)
+- `libs/pbd/pbd/gstdio_compat` (h, 93 lines)
+- `libs/pbd/pbd/i18n` (h, 42 lines)
+- `libs/pbd/pbd/int62` (h, 229 lines)
+- `libs/pbd/pbd/integer_division` (h, 123 lines)
+- `libs/pbd/pbd/libpbd_visibility` (h, 56 lines)
+- `libs/pbd/pbd/match` (h, 42 lines)
+- `libs/pbd/pbd/mathfix` (h, 30 lines)
+- `libs/pbd/pbd/memento_command` (h, 175 lines) — MementoCommandBinder, SimpleMementoCommandBinder, MementoCommand
+- `libs/pbd/pbd/mpmc_queue` (h, 164 lines)
+- `libs/pbd/pbd/msvc_gettimeofday` (h, 36 lines)
+- `libs/pbd/pbd/msvc_pbd` (h, 257 lines)
+- `libs/pbd/pbd/natsort` (h, 191 lines)
+- `libs/pbd/pbd/no_state` (h, 29 lines)
+- `libs/pbd/pbd/playback_buffer` (h, 334 lines)
+- `libs/pbd/pbd/private` (h, 88 lines)
+- `libs/pbd/pbd/properties` (h, 482 lines)
+- `libs/pbd/pbd/property_basics` (h, 178 lines) — PropertyDescriptor, PropertyChange, PropertyBase
+- `libs/pbd/pbd/property_basics_impl` (h, 52 lines)
+- `libs/pbd/pbd/property_list_impl` (h, 40 lines)
+- `libs/pbd/pbd/rcu` (h, 338 lines)
+- `libs/pbd/pbd/replace_all` (h, 27 lines)
+- `libs/pbd/pbd/ringbuffer` (h, 292 lines)
+- `libs/pbd/pbd/ringbufferNPT` (h, 291 lines)
+- `libs/pbd/pbd/scoped_file_descriptor` (h, 39 lines) — ScopedFileDescriptor
+- `libs/pbd/pbd/selectable` (h, 100 lines) — Selectable, Selector
+- `libs/pbd/pbd/sequence_property` (h, 368 lines) — ChangeRecord
+- `libs/pbd/pbd/stack_allocator` (h, 167 lines)
+- `libs/pbd/pbd/statefuldestructible` (h, 33 lines) — StatefulDestructible
+- `libs/pbd/pbd/stl_delete` (h, 87 lines)
+- `libs/pbd/pbd/thrown_error` (h, 36 lines) — ThrownError
+- `libs/pbd/pbd/tokenizer` (h, 89 lines)
+- `libs/pbd/pbd/touchable` (h, 88 lines)
+- `libs/pbd/pbd/types_convert` (h, 59 lines)
+- `libs/pbd/pbd/unknown_type` (h, 29 lines)
+- `libs/pbd/pbd/unwind` (h, 47 lines)
+- `libs/pbd/pbd/uuid_boost` (h, 57 lines) — UUID
+- `libs/pbd/pbd/win_console` (h, 74 lines)
+### libs/pbd/test
+- `libs/pbd/test/convert_test` (cc/h, 26 lines) — ConvertTest
+- `libs/pbd/test/filesystem_test` (cc/h, 513 lines) — FilesystemTest
+- `libs/pbd/test/mutex_test` (cc/h, 67 lines) — MutexTest
+- `libs/pbd/test/natsort_test` (cc/h, 51 lines) — NatSortTest
+- `libs/pbd/test/rcu_test` (cc/h, 180 lines) — RCUTest, Value
+- `libs/pbd/test/reallocpool_test` (cc/h, 56 lines) — ReallocPoolTest
+- `libs/pbd/test/rwlock_test` (cc/h, 222 lines) — RWLockTest
+- `libs/pbd/test/scalar_properties` (cc/h, 66 lines) — ScalarPropertiesTest
+- `libs/pbd/test/signals_test` (cc/h, 103 lines) — SignalsTest
+- `libs/pbd/test/string_convert_test` (cc/h, 766 lines) — StringConvertTest
+- `libs/pbd/test/test_common` (cc/h, 95 lines)
+- `libs/pbd/test/testrunner` (cc, 45 lines)
+- `libs/pbd/test/timer_test` (cc/h, 706 lines) — TimerTest
+- `libs/pbd/test/windows_timer_utils_test` (cc/h, 179 lines) — WindowsTimerUtilsTest
+- `libs/pbd/test/xml_test` (cc/h, 324 lines) — XMLTest
+- `libs/pbd/test/xpath` (cc/h, 129 lines) — XPathTest
+
+## libs/evoral
+
+- `libs/evoral/Control` (cc/h, 157 lines) — Control
+- `libs/evoral/ControlList` (cc/h, 2819 lines) — ControlEvent, ControlList, OrderedPoint, LookupCache, SearchCache
+- `libs/evoral/ControlSet` (cc/h, 237 lines) — ControlSet
+- `libs/evoral/Curve` (cc/h, 545 lines) — Curve
+- `libs/evoral/Event` (cc/h, 412 lines) — Event
+- `libs/evoral/Note` (cc/h, 231 lines) — Note
+- `libs/evoral/SMF` (cc/h, 1101 lines) — SMF, FileError, Tempo, MarkerAt, ExportControl
+- `libs/evoral/Sequence` (cc/h, 1912 lines) — Sequence, WriteLockImpl, NoteNumberComparator, ReverseNoteNumberComparator, EarlierNoteComparator, LaterNoteComparator, LaterNoteEndComparator, EarlierSysExComparator …
+- `libs/evoral/debug` (cc, 6 lines)
+### libs/evoral/evoral
+- `libs/evoral/evoral/EventList` (h, 51 lines)
+- `libs/evoral/evoral/EventSink` (h, 41 lines)
+- `libs/evoral/evoral/Parameter` (h, 97 lines) — Parameter
+- `libs/evoral/evoral/ParameterDescriptor` (h, 51 lines) — ParameterDescriptor
+- `libs/evoral/evoral/PatchChange` (h, 230 lines)
+- `libs/evoral/evoral/TypeMap` (h, 62 lines)
+- `libs/evoral/evoral/midi_events` (h, 132 lines)
+- `libs/evoral/evoral/midi_util` (h, 143 lines)
+- `libs/evoral/evoral/types` (h, 74 lines)
+- `libs/evoral/evoral/visibility` (h, 48 lines)
+### libs/evoral/libsmf
+- `libs/evoral/libsmf/smf` (c/h, 1520 lines)
+- `libs/evoral/libsmf/smf_decode` (c, 646 lines)
+- `libs/evoral/libsmf/smf_load` (c, 1015 lines)
+- `libs/evoral/libsmf/smf_private` (h, 83 lines)
+- `libs/evoral/libsmf/smf_save` (c, 697 lines)
+- `libs/evoral/libsmf/smf_tempo` (c, 368 lines)
+- `libs/evoral/libsmf/smfsh` (c, 1034 lines)
+### libs/evoral/test
+- `libs/evoral/test/CurveTest` (cc/h, 560 lines) — CurveTest
+- `libs/evoral/test/NoteTest` (cc/h, 49 lines) — NoteTest
+- `libs/evoral/test/SMFTest` (cc/h, 205 lines) — TestSMF, SMFTest
+- `libs/evoral/test/SequenceTest` (cc/h, 357 lines) — DummyTypeMap, MySequence, TestSink, CCTestSink, SequenceTest
+- `libs/evoral/test/testrunner` (cc, 34 lines)
+
+## libs/canvas
+
+- `libs/canvas/arc` (cc/h, 244 lines) — Arc
+- `libs/canvas/arrow` (cc/h, 387 lines) — Arrow, Head
+- `libs/canvas/box` (cc/h, 602 lines) — Box, VBox, HBox
+- `libs/canvas/button` (cc/h, 302 lines) — Button
+- `libs/canvas/canvas` (cc/h, 2099 lines) — Canvas, GtkCanvas, GtkCanvasViewport
+- `libs/canvas/circle` (cc/h, 72 lines) — Circle
+- `libs/canvas/container` (cc/h, 173 lines) — Container
+- `libs/canvas/curve` (cc/h, 326 lines) — Curve
+- `libs/canvas/debug` (cc/h, 216 lines)
+- `libs/canvas/fill` (cc/h, 194 lines) — Fill
+- `libs/canvas/flag` (cc/h, 197 lines) — Flag
+- `libs/canvas/framed_curve` (cc/h, 356 lines) — FramedCurve
+- `libs/canvas/grid` (cc/h, 458 lines) — Grid, ChildInfo
+- `libs/canvas/image` (cc/h, 219 lines) — Image, Data
+- `libs/canvas/item` (cc/h, 1793 lines) — Item, EventAccumulator, ItemChangeBlocker
+- `libs/canvas/line` (cc/h, 276 lines) — Line
+- `libs/canvas/line_set` (cc/h, 283 lines) — LineSet, ResetRAII, Line
+- `libs/canvas/lollipop` (cc/h, 256 lines) — Lollipop
+- `libs/canvas/lookup_table` (cc/h, 412 lines) — LookupTable, DumbLookupTable, OptimizingLookupTable
+- `libs/canvas/meter` (cc/h, 1124 lines) — Meter, Pattern10MapKey, PatternBgMapKey
+- `libs/canvas/note` (cc/h, 158 lines) — Note
+- `libs/canvas/outline` (cc/h, 149 lines) — Outline
+- `libs/canvas/pixbuf` (cc/h, 128 lines) — Pixbuf
+- `libs/canvas/poly_item` (cc/h, 251 lines) — PolyItem
+- `libs/canvas/poly_line` (cc/h, 257 lines) — PolyLine
+- `libs/canvas/polygon` (cc/h, 202 lines) — Polygon
+- `libs/canvas/rect_set` (cc/h, 202 lines) — RectSet, ResetRAII, ColoredRectangle
+- `libs/canvas/rectangle` (cc/h, 480 lines) — Rectangle
+- `libs/canvas/root_group` (cc/h, 88 lines) — Root
+- `libs/canvas/ruler` (cc/h, 382 lines) — Ruler, Mark, Metric
+- `libs/canvas/scroll_group` (cc/h, 180 lines) — ScrollGroup
+- `libs/canvas/stateful_image` (cc/h, 277 lines) — StatefulImage, State
+- `libs/canvas/step_button` (cc/h, 317 lines) — StepButton
+- `libs/canvas/table` (cc/h, 900 lines) — Table, Index, CellInfo, AxisInfo
+- `libs/canvas/text` (cc/h, 527 lines) — Text
+- `libs/canvas/tracking_text` (cc/h, 203 lines) — TrackingText
+- `libs/canvas/types` (cc/h, 364 lines) — Duple, Rect, FourDimensions
+- `libs/canvas/utils` (cc/h, 128 lines)
+- `libs/canvas/widget` (cc/h, 191 lines) — Widget
+- `libs/canvas/xfade_curve` (cc/h, 394 lines) — XFadeCurve, CanvasCurve
+### libs/canvas/benchmark
+- `libs/canvas/benchmark/benchmark` (cc/h, 81 lines) — Benchmark
+- `libs/canvas/benchmark/items_at_point` (cc, 53 lines)
+- `libs/canvas/benchmark/render_from_log` (cc, 62 lines)
+- `libs/canvas/benchmark/render_parts` (cc, 58 lines)
+- `libs/canvas/benchmark/render_whole` (cc, 46 lines)
+### libs/canvas/canvas
+- `libs/canvas/canvas/fwd` (h, 37 lines)
+- `libs/canvas/canvas/interpolated_curve` (h, 231 lines) — InterpolatedCurve
+- `libs/canvas/canvas/visibility` (h, 44 lines)
+### libs/canvas/test
+- `libs/canvas/test/arrow` (cc/h, 49 lines) — ArrowTest
+- `libs/canvas/test/group` (cc/h, 320 lines) — GroupTest
+- `libs/canvas/test/gtk_drag` (cc, 68 lines)
+- `libs/canvas/test/gtk_many` (cc, 39 lines)
+- `libs/canvas/test/gtk_movement` (cc, 97 lines)
+- `libs/canvas/test/gtk_scene` (cc, 66 lines)
+- `libs/canvas/test/gtk_viewport` (cc, 65 lines)
+- `libs/canvas/test/hello_world` (cc, 13 lines)
+- `libs/canvas/test/item` (cc/h, 40 lines) — ItemTest
+- `libs/canvas/test/optimizing_lookup_table` (cc/h, 166 lines) — OptimizingLookupTableTest
+- `libs/canvas/test/polygon` (cc/h, 61 lines) — PolygonTest
+- `libs/canvas/test/render` (cc/h, 100 lines) — RenderTest
+- `libs/canvas/test/testrunner` (cpp, 27 lines)
+- `libs/canvas/test/types` (cc/h, 72 lines) — TypesTest
+- `libs/canvas/test/xml` (cc/h, 70 lines) — XMLTest
+
+## libs/waveview
+
+- `libs/waveview/debug` (cc/h, 56 lines)
+- `libs/waveview/wave_view` (cc/h, 1686 lines) — WaveView, LineTips
+- `libs/waveview/wave_view_private` (cc/h, 867 lines) — WaveViewProperties, WaveViewImage, WaveViewDrawRequest, WaveViewCacheGroup, WaveViewCache, WaveViewDrawingThread, WaveViewThreads
+### libs/waveview/waveview
+- `libs/waveview/waveview/visibility` (h, 43 lines)
+
+## libs/widgets
+
+- `libs/widgets/ardour_button` (cc/h, 1973 lines) — ArdourButton
+- `libs/widgets/ardour_ctrl_base` (cc/h, 563 lines) — CtrlPersistentTooltip, ArdourCtrlBase
+- `libs/widgets/ardour_display` (cc/h, 197 lines) — ArdourDisplay
+- `libs/widgets/ardour_dropdown` (cc/h, 391 lines) — ArdourDropdown, LblMenuItem, LblMenuElement
+- `libs/widgets/ardour_fader` (cc/h, 797 lines) — ArdourFader, FaderImage
+- `libs/widgets/ardour_icon` (cc/h, 2516 lines)
+- `libs/widgets/ardour_knob` (cc/h, 461 lines) — ArdourKnob
+- `libs/widgets/ardour_spacer` (cc/h, 214 lines) — ArdourScalingSpacer, ArdourVSpacer, ArdourHSpacer, ArdourDropShadow
+- `libs/widgets/ardour_spinner` (cc/h, 279 lines) — ArdourSpinner
+- `libs/widgets/barcontroller` (cc/h, 259 lines) — BarController
+- `libs/widgets/binding_proxy` (cc/h, 201 lines) — BindingProxy
+- `libs/widgets/bracelet` (cc/h, 183 lines) — Bracelet
+- `libs/widgets/choice` (cc/h, 120 lines) — Choice
+- `libs/widgets/eventboxext` (cc/h, 84 lines) — EventBoxExt
+- `libs/widgets/fader_widget` (cc/h, 367 lines) — FaderWidget
+- `libs/widgets/fastmeter` (cc/h, 1113 lines) — FastMeter, Pattern10MapKey, PatternBgMapKey
+- `libs/widgets/focus_entry` (cc/h, 92 lines) — FocusEntry
+- `libs/widgets/frame` (cc/h, 480 lines) — Frame
+- `libs/widgets/metabutton` (cc/h, 404 lines) — MetaButton, MetaMenuItem, MetaElement
+- `libs/widgets/pane` (cc/h, 917 lines) — Pane, Child, Divider, HPane, VPane
+- `libs/widgets/paths_dialog` (cc/h, 232 lines) — PathsDialog
+- `libs/widgets/popup` (cc/h, 219 lines) — PopUp
+- `libs/widgets/prompter` (cc/h, 265 lines) — Prompter
+- `libs/widgets/searchbar` (cc/h, 168 lines) — SearchBar
+- `libs/widgets/slider_controller` (cc/h, 211 lines) — SliderController, VSliderController, HSliderController
+- `libs/widgets/stateful_button` (cc/h, 368 lines) — StateButton, StatefulToggleButton, StatefulButton
+- `libs/widgets/tabbable` (cc/h, 875 lines) — Tabbable
+- `libs/widgets/tearoff` (cc/h, 444 lines) — TearOff
+- `libs/widgets/tooltips` (cc/h, 81 lines)
+### libs/widgets/widgets
+- `libs/widgets/widgets/visibility` (h, 43 lines)
+
+## libs/gtkmm2ext
+
+- `libs/gtkmm2ext/action_model` (cc/h, 257 lines) — Columns
+- `libs/gtkmm2ext/actions` (cc/h, 722 lines)
+- `libs/gtkmm2ext/application` (cc/h, 155 lines)
+- `libs/gtkmm2ext/bindings` (cc/h, 1514 lines) — ActionInfo, DragsBlockBindings
+- `libs/gtkmm2ext/cairo_packer` (cc/h, 150 lines)
+- `libs/gtkmm2ext/cairo_theme` (cc/h, 101 lines)
+- `libs/gtkmm2ext/cairo_widget` (cc/h, 570 lines)
+- `libs/gtkmm2ext/cell_renderer_button` (cc/h, 192 lines)
+- `libs/gtkmm2ext/cell_renderer_color_selector` (cc/h, 143 lines)
+- `libs/gtkmm2ext/cell_renderer_pixbuf_multi` (cc/h, 160 lines)
+- `libs/gtkmm2ext/cell_renderer_pixbuf_toggle` (cc/h, 185 lines)
+- `libs/gtkmm2ext/colors` (cc/h, 947 lines)
+- `libs/gtkmm2ext/colorspace` (cc/h, 1003 lines)
+- `libs/gtkmm2ext/cursors` (cc/h, 153 lines)
+- `libs/gtkmm2ext/debug` (cc/h, 62 lines)
+- `libs/gtkmm2ext/dndtreeview` (cc/h, 356 lines) — BoolAccumulator, DragData
+- `libs/gtkmm2ext/emscale` (cc/h, 129 lines)
+- `libs/gtkmm2ext/gtk_ui` (cc/h, 1013 lines) — MyReceiver
+- `libs/gtkmm2ext/gtkapplication` (c/h, 87 lines)
+- `libs/gtkmm2ext/gtkapplication_quartz` (mm, 1557 lines)
+- `libs/gtkmm2ext/gtkapplication_win32` (c, 54 lines)
+- `libs/gtkmm2ext/gtkapplication_x11` (c, 57 lines)
+- `libs/gtkmm2ext/gtkutils` (cc/h, 54 lines)
+- `libs/gtkmm2ext/keyboard` (cc/h, 1166 lines)
+- `libs/gtkmm2ext/menu_elems` (cc/h, 86 lines)
+- `libs/gtkmm2ext/persistent_tooltip` (cc/h, 316 lines)
+- `libs/gtkmm2ext/string_completion` (cc/h, 203 lines) — CompletionRecord
+- `libs/gtkmm2ext/sync-menu` (c/h, 1028 lines)
+- `libs/gtkmm2ext/textviewer` (cc/h, 159 lines)
+- `libs/gtkmm2ext/treeutils` (cc/h, 266 lines)
+- `libs/gtkmm2ext/ui_config` (cc/h, 71 lines)
+- `libs/gtkmm2ext/utils` (cc/h, 1390 lines)
+- `libs/gtkmm2ext/visibility_tracker` (cc/h, 151 lines)
+- `libs/gtkmm2ext/window_proxy` (cc/h, 555 lines)
+- `libs/gtkmm2ext/window_title` (cc/h, 108 lines)
+### libs/gtkmm2ext/gtkmm2ext
+- `libs/gtkmm2ext/gtkmm2ext/activatable` (h, 52 lines)
+- `libs/gtkmm2ext/gtkmm2ext/cairo_canvas` (h, 38 lines)
+- `libs/gtkmm2ext/gtkmm2ext/dndvbox` (h, 698 lines)
+- `libs/gtkmm2ext/gtkmm2ext/doi` (h, 42 lines)
+- `libs/gtkmm2ext/gtkmm2ext/gtkapplication-private` (h, 38 lines)
+- `libs/gtkmm2ext/gtkmm2ext/gui_thread` (h, 33 lines)
+- `libs/gtkmm2ext/gtkmm2ext/rgb_macros` (h, 349 lines)
+- `libs/gtkmm2ext/gtkmm2ext/visibility` (h, 44 lines)
+- `libs/gtkmm2ext/gtkmm2ext/widget_state` (h, 46 lines)
+
+## libs/audiographer
+
+### libs/audiographer/audiographer
+- `libs/audiographer/audiographer/broadcast_info` (h, 89 lines) — BroadcastInfo
+- `libs/audiographer/audiographer/debug_utils` (h, 44 lines) — DebugUtils
+- `libs/audiographer/audiographer/debuggable` (h, 64 lines)
+- `libs/audiographer/audiographer/exception` (h, 40 lines) — Exception
+- `libs/audiographer/audiographer/flag_debuggable` (h, 51 lines) — FlagDebuggable
+- `libs/audiographer/audiographer/flag_field` (h, 110 lines) — FlagField
+- `libs/audiographer/audiographer/process_context` (h, 196 lines)
+- `libs/audiographer/audiographer/routines` (h, 71 lines) — Routines
+- `libs/audiographer/audiographer/sink` (h, 47 lines)
+- `libs/audiographer/audiographer/source` (h, 38 lines) — Source
+- `libs/audiographer/audiographer/throwing` (h, 53 lines) — Throwing
+- `libs/audiographer/audiographer/type_utils` (h, 69 lines) — TypeUtilsBase
+- `libs/audiographer/audiographer/types` (h, 19 lines)
+- `libs/audiographer/audiographer/visibility` (h, 42 lines)
+### libs/audiographer/audiographer/general
+- `libs/audiographer/audiographer/general/analyser` (h, 70 lines) — Analyser
+- `libs/audiographer/audiographer/general/chunker` (h, 87 lines)
+- `libs/audiographer/audiographer/general/cmdpipe_writer` (h, 142 lines) — CmdPipeWriter
+- `libs/audiographer/audiographer/general/deinterleaver` (h, 110 lines)
+- `libs/audiographer/audiographer/general/demo_noise` (h, 46 lines) — DemoNoiseAdder
+- `libs/audiographer/audiographer/general/interleaver` (h, 153 lines) — Input
+- `libs/audiographer/audiographer/general/limiter` (h, 52 lines) — Limiter
+- `libs/audiographer/audiographer/general/loudness_reader` (h, 63 lines) — LoudnessReader
+- `libs/audiographer/audiographer/general/normalizer` (h, 44 lines) — Normalizer
+- `libs/audiographer/audiographer/general/peak_reader` (h, 41 lines)
+- `libs/audiographer/audiographer/general/sample_format_converter` (h, 71 lines) — SampleFormatConverter
+- `libs/audiographer/audiographer/general/silence_trimmer` (h, 331 lines)
+- `libs/audiographer/audiographer/general/sr_converter` (h, 64 lines) — SampleRateConverter
+- `libs/audiographer/audiographer/general/threader` (h, 135 lines)
+### libs/audiographer/audiographer/sndfile
+- `libs/audiographer/audiographer/sndfile/sndfile` (h, 30 lines) — Sndfile
+- `libs/audiographer/audiographer/sndfile/sndfile_base` (h, 27 lines) — SndfileBase
+- `libs/audiographer/audiographer/sndfile/sndfile_reader` (h, 59 lines) — SndfileReader
+- `libs/audiographer/audiographer/sndfile/sndfile_writer` (h, 111 lines) — SndfileWriter
+- `libs/audiographer/audiographer/sndfile/tmp_file` (h, 30 lines) — TmpFile
+- `libs/audiographer/audiographer/sndfile/tmp_file_rt` (h, 175 lines) — TmpFileRt
+- `libs/audiographer/audiographer/sndfile/tmp_file_sync` (h, 65 lines) — TmpFileSync
+### libs/audiographer/audiographer/utils
+- `libs/audiographer/audiographer/utils/identity_vertex` (h, 24 lines)
+- `libs/audiographer/audiographer/utils/listed_source` (h, 53 lines) — ListedSource
+### libs/audiographer/private/gdither
+- `libs/audiographer/private/gdither/gdither` (cc/h, 577 lines)
+- `libs/audiographer/private/gdither/gdither_types` (h, 49 lines)
+- `libs/audiographer/private/gdither/gdither_types_internal` (h, 75 lines)
+### libs/audiographer/private/limiter
+- `libs/audiographer/private/limiter/limiter` (cc/h, 579 lines) — Limiter, Histmin, Upsampler
+### libs/audiographer/src
+- `libs/audiographer/src/debug_utils` (cc, 44 lines)
+- `libs/audiographer/src/routines` (cc, 26 lines)
+### libs/audiographer/src/general
+- `libs/audiographer/src/general/analyser` (cc, 311 lines)
+- `libs/audiographer/src/general/broadcast_info` (cc, 255 lines)
+- `libs/audiographer/src/general/demo_noise` (cc, 122 lines)
+- `libs/audiographer/src/general/limiter` (cc, 152 lines)
+- `libs/audiographer/src/general/loudness_reader` (cc, 210 lines)
+- `libs/audiographer/src/general/normalizer` (cc, 80 lines)
+- `libs/audiographer/src/general/sample_format_converter` (cc, 217 lines)
+- `libs/audiographer/src/general/sndfile` (cc, 341 lines)
+- `libs/audiographer/src/general/sr_converter` (cc, 242 lines)
+### libs/audiographer/tests
+- `libs/audiographer/tests/test_runner` (cc, 11 lines)
+- `libs/audiographer/tests/type_utils_test` (cc, 114 lines)
+- `libs/audiographer/tests/utils` (h, 137 lines) — TestUtils, VectorSink, AppendingVectorSink, ThrowingSink, ProcessContextGrabber
+### libs/audiographer/tests/general
+- `libs/audiographer/tests/general/chunker_test` (cc, 179 lines)
+- `libs/audiographer/tests/general/deinterleaver_test` (cc, 129 lines)
+- `libs/audiographer/tests/general/interleaver_deinterleaver_test` (cc, 117 lines)
+- `libs/audiographer/tests/general/interleaver_test` (cc, 128 lines)
+- `libs/audiographer/tests/general/normalizer_test` (cc, 59 lines)
+- `libs/audiographer/tests/general/peak_reader_test` (cc, 54 lines)
+- `libs/audiographer/tests/general/sample_format_converter_test` (cc, 214 lines)
+- `libs/audiographer/tests/general/silence_trimmer_test` (cc, 180 lines)
+- `libs/audiographer/tests/general/sr_converter_test` (cc, 132 lines)
+- `libs/audiographer/tests/general/threader_test` (cc, 156 lines)
+### libs/audiographer/tests/sndfile
+- `libs/audiographer/tests/sndfile/tmp_file_test` (cc, 47 lines)
+### libs/audiographer/tests/utils
+- `libs/audiographer/tests/utils/identity_vertex_test` (cc, 100 lines)
+
+## libs/aaf
+
+- `libs/aaf/AAFClass` (c/h, 1177 lines)
+- `libs/aaf/AAFCore` (c/h, 3057 lines) — Header, Identification
+- `libs/aaf/AAFDump` (c/h, 382 lines)
+- `libs/aaf/AAFIEssenceFile` (c/h, 995 lines)
+- `libs/aaf/AAFIParser` (c/h, 3827 lines)
+- `libs/aaf/AAFIface` (c/h, 2284 lines)
+- `libs/aaf/AAFToText` (c/h, 2710 lines)
+- `libs/aaf/CFBDump` (c/h, 474 lines)
+- `libs/aaf/LibCFB` (c/h, 2241 lines)
+- `libs/aaf/MediaComposer` (c/h, 92 lines)
+- `libs/aaf/ProTools` (c/h, 480 lines)
+- `libs/aaf/RIFFParser` (c/h, 507 lines) — RIFFAudioFile
+- `libs/aaf/Resolve` (c/h, 89 lines)
+- `libs/aaf/URIParser` (c/h, 1174 lines)
+- `libs/aaf/log` (c/h, 383 lines)
+- `libs/aaf/utils` (c/h, 1023 lines)
+### libs/aaf/aaf
+- `libs/aaf/aaf/AAFTypes` (h, 694 lines)
+- `libs/aaf/aaf/libaaf` (h, 46 lines)
+- `libs/aaf/aaf/version` (h, 2 lines)
+### libs/aaf/aaf/AAFDefs
+- `libs/aaf/aaf/AAFDefs/AAFClassDefUIDs` (h, 461 lines)
+- `libs/aaf/aaf/AAFDefs/AAFCodecDefs` (h, 223 lines)
+- `libs/aaf/aaf/AAFDefs/AAFCompressionDefs` (h, 120 lines)
+- `libs/aaf/aaf/AAFDefs/AAFContainerDefs` (h, 484 lines)
+- `libs/aaf/aaf/AAFDefs/AAFDataDefs` (h, 81 lines)
+- `libs/aaf/aaf/AAFDefs/AAFExtEnum` (h, 106 lines)
+- `libs/aaf/aaf/AAFDefs/AAFFileKinds` (h, 146 lines)
+- `libs/aaf/aaf/AAFDefs/AAFInterpolatorDefs` (h, 49 lines)
+- `libs/aaf/aaf/AAFDefs/AAFOPDefs` (h, 23 lines)
+- `libs/aaf/aaf/AAFDefs/AAFOperationDefs` (h, 171 lines)
+- `libs/aaf/aaf/AAFDefs/AAFParameterDefs` (h, 356 lines)
+- `libs/aaf/aaf/AAFDefs/AAFPluginDefs` (h, 37 lines)
+- `libs/aaf/aaf/AAFDefs/AAFPropertyDefs` (h, 1306 lines)
+- `libs/aaf/aaf/AAFDefs/AAFPropertyIDs` (h, 364 lines)
+- `libs/aaf/aaf/AAFDefs/AAFTypeDefUIDs` (h, 627 lines)
+
+## libs/ptformat
+
+- `libs/ptformat/ptformat` (cc/h, 1611 lines) — PTFFormat
+### libs/ptformat/ptformat
+- `libs/ptformat/ptformat/visibility` (h, 45 lines)
+
+## libs/panners
+
+### libs/panners/1in2out
+- `libs/panners/1in2out/panner_1in2out` (cc/h, 461 lines) — Panner1in2out
+### libs/panners/2in2out
+- `libs/panners/2in2out/panner_2in2out` (cc/h, 619 lines) — Panner2in2out
+### libs/panners/stereobalance
+- `libs/panners/stereobalance/panner_balance` (cc/h, 390 lines) — Pannerbalance
+### libs/panners/vbap
+- `libs/panners/vbap/vbap` (cc/h, 560 lines) — VBAPanner, Signal
+- `libs/panners/vbap/vbap_speakers` (cc/h, 799 lines) — VBAPSpeakers
+
+## libs/backends
+
+### libs/backends/alsa
+- `libs/backends/alsa/alsa_audiobackend` (cc/h, 2905 lines) — AlsaMidiEvent, AlsaAudioPort, AlsaMidiPort, AlsaDeviceReservation, AlsaAudioBackend, AlsaMidiDeviceInfo, ThreadData, AudioSlave
+- `libs/backends/alsa/alsa_midi` (cc/h, 349 lines) — AlsaMidiIO, MidiEventHeader, AlsaMidiOut, AlsaMidiIn
+- `libs/backends/alsa/alsa_rawmidi` (cc/h, 556 lines) — AlsaRawMidiIO, AlsaRawMidiOut, AlsaRawMidiIn, ParserEvent
+- `libs/backends/alsa/alsa_sequencer` (cc/h, 358 lines) — AlsaSeqMidiIO, AlsaSeqMidiOut, AlsaSeqMidiIn
+- `libs/backends/alsa/alsa_slave` (cc/h, 657 lines) — AlsaAudioSlave
+- `libs/backends/alsa/select_sleep` (h, 37 lines)
+- `libs/backends/alsa/zita-alsa-pcmi` (cc/h, 1404 lines) — Alsa_pcmi
+### libs/backends/coreaudio
+- `libs/backends/coreaudio/coreaudio_backend` (cc/h, 2268 lines) — CoreMidiEvent, CoreAudioPort, CoreMidiPort, ParserEvent, CoreAudioBackend, ThreadData
+- `libs/backends/coreaudio/coreaudio_pcmio` (cc/h, 1404 lines) — CoreAudioPCM
+- `libs/backends/coreaudio/coreaudio_pcmio_aggregate` (cc, 392 lines)
+- `libs/backends/coreaudio/coremidi_io` (cc/h, 626 lines) — CoreMidiIo
+### libs/backends/dummy
+- `libs/backends/dummy/dummy_audiobackend` (cc/h, 2376 lines) — DummyMidiEvent, DummyPort, DummyAudioPort, DummyMidiPort, DummyAudioBackend, DriverSpeed, ThreadData
+- `libs/backends/dummy/dummy_midi_seq` (h, 817 lines)
+### libs/backends/jack
+- `libs/backends/jack/jack_api` (cc, 99 lines)
+- `libs/backends/jack/jack_audiobackend` (cc/h, 1526 lines) — JackPort, JACKAudioBackend, ThreadData
+- `libs/backends/jack/jack_connection` (cc/h, 223 lines) — JackConnection
+- `libs/backends/jack/jack_portengine` (cc, 773 lines)
+- `libs/backends/jack/jack_session` (cc/h, 246 lines) — JACKSession
+- `libs/backends/jack/jack_utils` (cc/h, 1232 lines) — JackCommandLineOptions
+- `libs/backends/jack/weak_libjack` (c/h, 528 lines)
+### libs/backends/portaudio
+- `libs/backends/portaudio/audio_utils` (h, 55 lines)
+- `libs/backends/portaudio/cycle_timer` (h, 104 lines) — CycleTimer
+- `libs/backends/portaudio/debug` (h, 12 lines)
+- `libs/backends/portaudio/midi_device_info` (h, 23 lines) — MidiDeviceInfo
+- `libs/backends/portaudio/midi_util` (cc/h, 92 lines) — MidiEventHeader
+- `libs/backends/portaudio/portaudio_backend` (cc/h, 2413 lines) — PortMidiEvent, PortAudioPort, PortMidiPort, PortAudioBackend, ThreadData
+- `libs/backends/portaudio/portaudio_io` (cc/h, 1182 lines) — PortAudioIO
+- `libs/backends/portaudio/winmmemidi_input_device` (cc/h, 504 lines) — WinMMEMidiInputDevice
+- `libs/backends/portaudio/winmmemidi_io` (cc/h, 570 lines) — WinMMEMIDIPacket, WinMMEMidiIO
+- `libs/backends/portaudio/winmmemidi_output_device` (cc/h, 616 lines) — WinMMEMidiOutputDevice
+### libs/backends/pulseaudio
+- `libs/backends/pulseaudio/pulseaudio_backend` (cc/h, 1535 lines) — PulseMidiEvent, PulseAudioPort, PulseMidiPort, PulseAudioBackend, ThreadData
+
+## libs/ctrl-interface
+
+### libs/ctrl-interface/control_protocol
+- `libs/ctrl-interface/control_protocol/basic_ui` (cc, 1068 lines)
+- `libs/ctrl-interface/control_protocol/control_protocol` (cc, 439 lines)
+### libs/ctrl-interface/control_protocol/control_protocol
+- `libs/ctrl-interface/control_protocol/control_protocol/basic_ui` (h, 212 lines) — BasicUI, TriggerDisplay
+- `libs/ctrl-interface/control_protocol/control_protocol/control_protocol` (h, 201 lines) — ControlProtocol, ControlProtocolDescriptor
+- `libs/ctrl-interface/control_protocol/control_protocol/types` (h, 38 lines)
+- `libs/ctrl-interface/control_protocol/control_protocol/visibility` (h, 54 lines)
+### libs/ctrl-interface/midi_surface
+- `libs/ctrl-interface/midi_surface/midi_byte_array` (cc, 116 lines)
+- `libs/ctrl-interface/midi_surface/midi_surface` (cc, 532 lines)
+### libs/ctrl-interface/midi_surface/midi_surface
+- `libs/ctrl-interface/midi_surface/midi_surface/midi_byte_array` (h, 80 lines) — MidiByteArray
+- `libs/ctrl-interface/midi_surface/midi_surface/midi_surface` (h, 149 lines) — MidiSurfaceRequest, MIDISurface
+
+## libs/midi++2
+
+- `libs/midi++2/channel` (cc, 460 lines)
+- `libs/midi++2/ipmidi_port` (cc, 341 lines)
+- `libs/midi++2/midi` (cc, 169 lines)
+- `libs/midi++2/miditrace` (cc, 83 lines)
+- `libs/midi++2/midnam_patch` (cc, 972 lines)
+- `libs/midi++2/mmc` (cc, 726 lines)
+- `libs/midi++2/mmctest` (cc, 131 lines)
+- `libs/midi++2/mtc` (cc, 353 lines)
+- `libs/midi++2/parser` (cc, 806 lines)
+- `libs/midi++2/port` (cc, 183 lines)
+### libs/midi++2/midi++
+- `libs/midi++2/midi++/channel` (h, 193 lines) — Channel
+- `libs/midi++2/midi++/events` (h, 133 lines)
+- `libs/midi++2/midi++/ipmidi_port` (h, 87 lines) — IPMIDIPort
+- `libs/midi++2/midi++/libmidi_visibility` (h, 42 lines)
+- `libs/midi++2/midi++/midnam_patch` (h, 503 lines) — PatchPrimaryKey, Patch, PatchBank, ChannelNameSet, Note, NoteNameList, Value, ValueNameList …
+- `libs/midi++2/midi++/mmc` (h, 307 lines) — MachineControl, MachineControlCommand
+- `libs/midi++2/midi++/parser` (h, 201 lines) — Parser
+- `libs/midi++2/midi++/port` (h, 154 lines) — Port, Descriptor, PortSet
+- `libs/midi++2/midi++/types` (h, 96 lines) — EventTwoBytes
+### libs/midi++2/test
+- `libs/midi++2/test/MidnamTest` (cpp/hpp, 267 lines) — MidnamTest
+- `libs/midi++2/test/testrunner` (cpp, 31 lines)
+
+## libs/plugins
+
+### libs/plugins/a-comp.lv2
+- `libs/plugins/a-comp.lv2/a-comp` (c, 698 lines)
+### libs/plugins/a-delay.lv2
+- `libs/plugins/a-delay.lv2/a-delay` (c, 553 lines)
+### libs/plugins/a-eq.lv2
+- `libs/plugins/a-eq.lv2/a-eq` (c, 676 lines)
+### libs/plugins/a-exp.lv2
+- `libs/plugins/a-exp.lv2/a-exp` (c, 709 lines)
+### libs/plugins/a-fluidsynth.lv2
+- `libs/plugins/a-fluidsynth.lv2/a-fluidsynth` (cc, 1183 lines)
+### libs/plugins/a-reverb.lv2
+- `libs/plugins/a-reverb.lv2/a-reverb` (c, 466 lines)
+### libs/plugins/a-vapor.lv2
+- `libs/plugins/a-vapor.lv2/a-vapor` (c, 257 lines)
+### libs/plugins/reasonablesynth.lv2
+- `libs/plugins/reasonablesynth.lv2/lv2` (c, 224 lines)
+- `libs/plugins/reasonablesynth.lv2/rsynth` (c, 613 lines)
+### libs/plugins/shared
+- `libs/plugins/shared/dynamic_display` (c, 209 lines)
+
+## libs/surfaces
+
+### libs/surfaces/cc121
+- `libs/surfaces/cc121/cc121` (cc/h, 1624 lines) — CC121Request, CC121, Button, ToDo
+- `libs/surfaces/cc121/cc121_interface` (cc, 72 lines)
+- `libs/surfaces/cc121/gui` (cc/h, 574 lines) — CC121GUI, MidiPortColumns
+- `libs/surfaces/cc121/operations` (cc, 252 lines)
+### libs/surfaces/console1
+- `libs/surfaces/console1/c1_control` (h, 229 lines) — Controller, ControllerButton, MultiStateButton, Meter, Encoder
+- `libs/surfaces/console1/c1_gui` (cc/h, 516 lines) — C1GUI, MidiPortColumns, PluginColumns, PluginAssignmentEditorColumns
+- `libs/surfaces/console1/c1_operations` (cc, 1328 lines)
+- `libs/surfaces/console1/c1_panel` (cc/h, 532 lines) — C1LabelPos, C1Panel
+- `libs/surfaces/console1/c1_plugin_control_assignment` (cc, 264 lines)
+- `libs/surfaces/console1/c1_plugin_operations` (cc, 576 lines)
+- `libs/surfaces/console1/console1` (cc/h, 2139 lines) — ControlNotFoundException, Console1, PluginMeter, PluginParameterMapping, PluginMapping, PluginControllerColumns
+- `libs/surfaces/console1/console1_interface` (cc, 68 lines)
+### libs/surfaces/contourdesign
+- `libs/surfaces/contourdesign/button_config_widget` (cc/h, 228 lines) — ButtonConfigWidget
+- `libs/surfaces/contourdesign/contourdesign` (cc/h, 959 lines) — ContourDesignControlUIRequest, JumpDistance, ContourDesignControlProtocol, State, ButtonBase, ButtonJump, ButtonAction
+- `libs/surfaces/contourdesign/contourdesign_gui` (cc, 338 lines)
+- `libs/surfaces/contourdesign/interface` (cc, 69 lines)
+- `libs/surfaces/contourdesign/jump_distance_widget` (cc/h, 130 lines) — JumpDistanceWidget
+### libs/surfaces/faderport
+- `libs/surfaces/faderport/faderport` (cc/h, 1440 lines) — FaderPort, Button, ToDo
+- `libs/surfaces/faderport/faderport_interface` (cc, 72 lines)
+- `libs/surfaces/faderport/gui` (cc/h, 612 lines) — FPGUI, MidiPortColumns
+- `libs/surfaces/faderport/operations` (cc, 255 lines)
+### libs/surfaces/faderport8
+- `libs/surfaces/faderport8/actions` (cc, 707 lines)
+- `libs/surfaces/faderport8/callbacks` (cc, 247 lines)
+- `libs/surfaces/faderport8/faderport16_interface` (cc, 80 lines)
+- `libs/surfaces/faderport8/faderport2_interface` (cc, 81 lines)
+- `libs/surfaces/faderport8/faderport8` (cc/h, 2680 lines) — FaderPort8Request, FaderPort8, ProcessorCtrl, UserAction, ButtonAction
+- `libs/surfaces/faderport8/faderport8_interface` (cc, 80 lines)
+- `libs/surfaces/faderport8/fp8_base` (h, 186 lines) — FP8Base
+- `libs/surfaces/faderport8/fp8_button` (h, 508 lines) — FP8ButtonInterface, FP8DummyButton, FP8ButtonBase, FP8Button, FP8ReadOnlyButton, ShadowButton, FP8DualButton, FP8ShiftSensitiveButton …
+- `libs/surfaces/faderport8/fp8_controls` (cc/h, 672 lines) — FP8Controls
+- `libs/surfaces/faderport8/fp8_strip` (cc/h, 949 lines) — FP8Strip
+- `libs/surfaces/faderport8/gui` (cc/h, 568 lines) — FP8GUI, MidiPortColumns
+### libs/surfaces/generic_midi
+- `libs/surfaces/generic_midi/generic_midi_control_protocol` (cc/h, 2124 lines) — GenericMIDIRequest, GenericMidiControlProtocol, MapInfo, MIDIPendingControllable
+- `libs/surfaces/generic_midi/gmcp_gui` (cc, 414 lines)
+- `libs/surfaces/generic_midi/interface` (cc, 77 lines)
+- `libs/surfaces/generic_midi/midiaction` (cc/h, 127 lines) — MIDIAction
+- `libs/surfaces/generic_midi/midicontrollable` (cc/h, 1026 lines) — MIDIControllable
+- `libs/surfaces/generic_midi/midifunction` (cc/h, 330 lines) — MIDIFunction
+- `libs/surfaces/generic_midi/midiinvokable` (cc/h, 242 lines) — MIDIInvokable
+### libs/surfaces/launch_control_xl
+- `libs/surfaces/launch_control_xl/controllers` (cc, 1685 lines)
+- `libs/surfaces/launch_control_xl/gui` (cc/h, 422 lines) — LCXLGUI, MidiPortColumns, ActionColumns
+- `libs/surfaces/launch_control_xl/interface` (cc, 83 lines)
+- `libs/surfaces/launch_control_xl/launch_control_xl` (cc/h, 2086 lines) — LaunchControlRequest, LaunchControlXL, Controller, LED, MultiColorLED, Button, ControllerButton, NoteButton …
+- `libs/surfaces/launch_control_xl/leds` (cc, 83 lines)
+- `libs/surfaces/launch_control_xl/midi_byte_array` (cc/h, 190 lines) — MidiByteArray
+### libs/surfaces/launchkey_4
+- `libs/surfaces/launchkey_4/gui` (cc/h, 384 lines) — LK4_GUI, MidiPortColumns, PressureModeColumns
+- `libs/surfaces/launchkey_4/launchkey_4` (cc/h, 3133 lines) — LaunchKey4, Pad
+- `libs/surfaces/launchkey_4/launchkey_4_interface` (cc, 99 lines)
+### libs/surfaces/launchpad_pro
+- `libs/surfaces/launchpad_pro/gui` (cc/h, 376 lines) — LPPRO_GUI, MidiPortColumns, PressureModeColumns
+- `libs/surfaces/launchpad_pro/interface` (cc, 88 lines)
+- `libs/surfaces/launchpad_pro/lppro` (cc/h, 2579 lines) — LaunchPadPro, Pad
+### libs/surfaces/launchpad_x
+- `libs/surfaces/launchpad_x/gui` (cc/h, 387 lines) — LPX_GUI, MidiPortColumns, PressureModeColumns
+- `libs/surfaces/launchpad_x/launchpad_mini_interface` (cc, 95 lines)
+- `libs/surfaces/launchpad_x/launchpad_x_interface` (cc, 94 lines)
+- `libs/surfaces/launchpad_x/lpx` (cc/h, 2270 lines) — LaunchPadX, Pad
+### libs/surfaces/mackie
+- `libs/surfaces/mackie/button` (cc/h, 397 lines) — Button
+- `libs/surfaces/mackie/control_group` (h, 65 lines) — Group
+- `libs/surfaces/mackie/controls` (cc/h, 222 lines) — Control
+- `libs/surfaces/mackie/device_info` (cc/h, 870 lines) — GlobalButtonInfo, StripButtonInfo, DeviceInfo
+- `libs/surfaces/mackie/device_profile` (cc/h, 448 lines) — DeviceProfile, ButtonActions
+- `libs/surfaces/mackie/fader` (cc/h, 125 lines) — Fader
+- `libs/surfaces/mackie/gui` (cc/h, 1033 lines) — MackieControlProtocolGUI, MidiPortColumns, FunctionKeyColumns
+- `libs/surfaces/mackie/interface` (cc, 86 lines)
+- `libs/surfaces/mackie/jog` (cc/h, 83 lines) — Jog
+- `libs/surfaces/mackie/jog_wheel` (cc/h, 141 lines) — JogWheel
+- `libs/surfaces/mackie/led` (cc/h, 136 lines) — Led
+- `libs/surfaces/mackie/mackie_control_exception` (h, 50 lines) — MackieControlException
+- `libs/surfaces/mackie/mackie_control_protocol` (cc/h, 3090 lines) — MackieControlUIRequest, MackieControlProtocol, ButtonHandlers
+- `libs/surfaces/mackie/mcp_buttons` (cc, 1369 lines)
+- `libs/surfaces/mackie/meter` (cc/h, 192 lines) — Meter
+- `libs/surfaces/mackie/midi_byte_array` (cc/h, 171 lines) — MidiByteArray
+- `libs/surfaces/mackie/pot` (cc/h, 151 lines) — Pot
+- `libs/surfaces/mackie/strip` (cc/h, 1626 lines) — GlobalControlDefinition, Strip
+- `libs/surfaces/mackie/subview` (cc/h, 1722 lines) — Subview, NoneSubview, EQSubview, DynamicsSubview, SendsSubview, TrackViewSubview, PluginSubview, PluginSubviewState …
+- `libs/surfaces/mackie/surface` (cc/h, 2108 lines) — Surface
+- `libs/surfaces/mackie/surface_port` (cc/h, 332 lines) — SurfacePort
+- `libs/surfaces/mackie/test` (cc, 44 lines)
+- `libs/surfaces/mackie/timer` (h, 103 lines) — Timer
+- `libs/surfaces/mackie/types` (cc/h, 168 lines) — LedState, ControlState
+- `libs/surfaces/mackie/uf8_interface` (cc, 91 lines)
+### libs/surfaces/maschine2
+- `libs/surfaces/maschine2/callbacks` (cc, 423 lines)
+- `libs/surfaces/maschine2/canvas` (cc/h, 243 lines) — Maschine2Canvas
+- `libs/surfaces/maschine2/images` (h, 105 lines)
+- `libs/surfaces/maschine2/interface` (cc, 72 lines)
+- `libs/surfaces/maschine2/layout` (cc/h, 117 lines) — Maschine2Layout
+- `libs/surfaces/maschine2/m2_button` (h, 220 lines) — M2ButtonInterface, M2Button, M2StatelessButton, M2ToggleButton, M2ToggleHoldButton
+- `libs/surfaces/maschine2/m2_dev_mikro` (cc/h, 401 lines) — Maschine2Mikro
+- `libs/surfaces/maschine2/m2_dev_mk2` (cc/h, 520 lines) — Maschine2Mk2
+- `libs/surfaces/maschine2/m2_encoder` (h, 97 lines) — M2EncoderInterface, M2Encoder
+- `libs/surfaces/maschine2/m2_map_mikro` (cc/h, 173 lines) — M2MapMikro
+- `libs/surfaces/maschine2/m2_map_mk2` (cc/h, 166 lines) — M2MapMk2
+- `libs/surfaces/maschine2/m2_pad` (h, 150 lines) — M2PadInterface, M2Pad
+- `libs/surfaces/maschine2/m2controls` (h, 176 lines) — M2Contols
+- `libs/surfaces/maschine2/m2device` (h, 78 lines) — M2Device
+- `libs/surfaces/maschine2/maschine2` (cc/h, 513 lines) — Maschine2Exception, Maschine2Request, Maschine2
+- `libs/surfaces/maschine2/ui_knob` (cc/h, 327 lines) — Maschine2Knob
+- `libs/surfaces/maschine2/ui_menu` (cc/h, 299 lines) — Maschine2Menu
+### libs/surfaces/mcp_http
+- `libs/surfaces/mcp_http/interface` (cc, 64 lines)
+- `libs/surfaces/mcp_http/mcp_http` (cc/h, 324 lines) — MCPHttp
+- `libs/surfaces/mcp_http/mcp_http_gui` (cc/h, 236 lines) — MCPHttpGUI
+- `libs/surfaces/mcp_http/mcp_http_server` (cc/h, 8258 lines) — MCPHttpServer, ClientContext
+### libs/surfaces/osc
+- `libs/surfaces/osc/interface` (cc, 62 lines)
+- `libs/surfaces/osc/osc` (cc/h, 7654 lines) — OSCUIRequest, OSC, OSCSurface, LinkSet, PortAdd
+- `libs/surfaces/osc/osc_controllable` (cc/h, 176 lines) — OSCControllable, OSCRouteControllable
+- `libs/surfaces/osc/osc_cue_observer` (cc/h, 343 lines) — OSCCueObserver
+- `libs/surfaces/osc/osc_global_observer` (cc/h, 713 lines) — LocationMarker, LocationMarkerSort, OSCGlobalObserver
+- `libs/surfaces/osc/osc_gui` (cc/h, 1221 lines) — OSC_GUI
+- `libs/surfaces/osc/osc_route_observer` (cc/h, 769 lines) — OSCRouteObserver
+- `libs/surfaces/osc/osc_select_observer` (cc/h, 1373 lines) — OSCSelectObserver
+### libs/surfaces/push2
+- `libs/surfaces/push2/buttons` (cc, 850 lines)
+- `libs/surfaces/push2/canvas` (cc/h, 375 lines) — Push2Canvas
+- `libs/surfaces/push2/cues` (cc/h, 1134 lines) — CueLayout
+- `libs/surfaces/push2/follow_action` (h, 60 lines) — FollowActionIcon
+- `libs/surfaces/push2/gui` (cc/h, 420 lines) — P2GUI, MidiPortColumns, PressureModeColumns
+- `libs/surfaces/push2/interface` (cc, 89 lines)
+- `libs/surfaces/push2/knob` (cc/h, 479 lines) — Push2Knob
+- `libs/surfaces/push2/layout` (cc/h, 150 lines) — Push2Layout
+- `libs/surfaces/push2/leds` (cc, 39 lines)
+- `libs/surfaces/push2/level_meter` (cc/h, 610 lines) — LevelMeter, MeterInfo
+- `libs/surfaces/push2/menu` (cc/h, 431 lines) — Push2Menu
+- `libs/surfaces/push2/midi_byte_array` (cc/h, 190 lines) — MidiByteArray
+- `libs/surfaces/push2/mix` (cc/h, 910 lines) — MixLayout, GainMeter
+- `libs/surfaces/push2/push2` (cc/h, 2287 lines) — Push2, LED, Pad, Button, ColorButton, WhiteButton
+- `libs/surfaces/push2/scale` (cc/h, 900 lines) — ScaleLayout
+- `libs/surfaces/push2/splash` (cc/h, 158 lines) — SplashLayout
+- `libs/surfaces/push2/track_mix` (cc/h, 751 lines) — TrackMixLayout
+- `libs/surfaces/push2/utils` (cc/h, 76 lines)
+### libs/surfaces/us2400
+- `libs/surfaces/us2400/button` (cc/h, 265 lines) — Button
+- `libs/surfaces/us2400/control_group` (h, 63 lines) — Group
+- `libs/surfaces/us2400/controls` (cc/h, 225 lines) — Control
+- `libs/surfaces/us2400/device_info` (cc/h, 497 lines) — GlobalButtonInfo, StripButtonInfo, DeviceInfo
+- `libs/surfaces/us2400/device_profile` (cc/h, 410 lines) — DeviceProfile, ButtonActions
+- `libs/surfaces/us2400/fader` (cc/h, 126 lines) — Fader
+- `libs/surfaces/us2400/gui` (cc/h, 747 lines) — US2400ProtocolGUI, MidiPortColumns, FunctionKeyColumns
+- `libs/surfaces/us2400/interface` (cc, 83 lines)
+- `libs/surfaces/us2400/jog` (cc/h, 82 lines) — Jog
+- `libs/surfaces/us2400/jog_wheel` (cc/h, 129 lines) — JogWheel
+- `libs/surfaces/us2400/led` (cc/h, 133 lines) — Led
+- `libs/surfaces/us2400/mcp_buttons` (cc, 1150 lines)
+- `libs/surfaces/us2400/meter` (cc/h, 201 lines) — Meter
+- `libs/surfaces/us2400/midi_byte_array` (cc/h, 169 lines) — MidiByteArray
+- `libs/surfaces/us2400/pot` (cc/h, 149 lines) — Pot
+- `libs/surfaces/us2400/strip` (cc/h, 1217 lines) — GlobalControlDefinition, Strip
+- `libs/surfaces/us2400/surface` (cc/h, 1337 lines) — Surface
+- `libs/surfaces/us2400/surface_port` (cc/h, 295 lines) — SurfacePort
+- `libs/surfaces/us2400/test` (cc, 25 lines)
+- `libs/surfaces/us2400/timer` (h, 108 lines) — Timer
+- `libs/surfaces/us2400/types` (cc/h, 165 lines) — LedState, ControlState
+- `libs/surfaces/us2400/us2400_control_exception` (h, 48 lines) — MackieControlException
+- `libs/surfaces/us2400/us2400_control_protocol` (cc/h, 2458 lines) — US2400ControlUIRequest, US2400Protocol, ButtonHandlers
+- `libs/surfaces/us2400/us2400_control_protocol_poll` (cc, 43 lines)
+### libs/surfaces/websockets
+- `libs/surfaces/websockets/ardour_websockets` (cc/h, 239 lines) — ArdourWebsocketsUIRequest, ArdourWebsockets
+- `libs/surfaces/websockets/client` (cc/h, 140 lines) — ClientContext
+- `libs/surfaces/websockets/component` (cc/h, 140 lines) — SurfaceComponent
+- `libs/surfaces/websockets/dispatcher` (cc/h, 384 lines) — WebsocketsDispatcher
+- `libs/surfaces/websockets/feedback` (cc/h, 368 lines) — FeedbackHelperUI, ArdourFeedback
+- `libs/surfaces/websockets/interface` (cc, 66 lines)
+- `libs/surfaces/websockets/json` (cc/h, 74 lines)
+- `libs/surfaces/websockets/manifest` (cc/h, 150 lines) — SurfaceManifest
+- `libs/surfaces/websockets/message` (cc/h, 251 lines) — NodeStateMessage
+- `libs/surfaces/websockets/mixer` (cc/h, 480 lines) — ArdourMixerNotFoundException, ArdourMixerPlugin, ArdourMixerStrip, ArdourMixer
+- `libs/surfaces/websockets/resources` (cc/h, 227 lines) — ServerResources
+- `libs/surfaces/websockets/server` (cc/h, 776 lines) — WebsocketsServer, LwsPollFdGlibSource
+- `libs/surfaces/websockets/state` (cc/h, 222 lines) — NodeState
+- `libs/surfaces/websockets/transport` (cc/h, 145 lines) — ArdourTransport
+- `libs/surfaces/websockets/typed_value` (cc/h, 262 lines) — TypedValue
+### libs/surfaces/wiimote
+- `libs/surfaces/wiimote/interface` (cc, 63 lines)
+- `libs/surfaces/wiimote/wiimote` (cc/h, 527 lines) — WiimoteControlUIRequest, WiimoteControlProtocol
+
+## gtk2_ardour
+
+- `gtk2_ardour/about` (cc/h, 731 lines) — About
+- `gtk2_ardour/actions` (cc/h, 301 lines)
+- `gtk2_ardour/add_route_dialog` (cc/h, 1358 lines) — AddRouteDialog, TrackTemplateColumns, ChannelSetup
+- `gtk2_ardour/add_video_dialog` (cc/h, 853 lines) — AddVideoDialog, HarvidColumns
+- `gtk2_ardour/ambiguous_file_dialog` (cc/h, 117 lines) — AmbiguousFileDialog
+- `gtk2_ardour/analysis_window` (cc/h, 529 lines) — AnalysisWindow, TrackListColumns
+- `gtk2_ardour/application_bar` (cc/h, 1335 lines) — ApplicationBar
+- `gtk2_ardour/ardour_color_dialog` (cc/h, 194 lines) — ArdourColorDialog, ArdourColorButton
+- `gtk2_ardour/ardour_dialog` (cc/h, 262 lines) — ArdourDialog
+- `gtk2_ardour/ardour_http` (cc/h, 299 lines) — HttpGet, MemStruct, HeaderInfo
+- `gtk2_ardour/ardour_message` (cc/h, 175 lines) — ArdourMessageDialog
+- `gtk2_ardour/ardour_ui` (cc/h, 4032 lines) — ARDOUR_UI
+- `gtk2_ardour/ardour_ui2` (cc, 411 lines)
+- `gtk2_ardour/ardour_ui3` (cc, 214 lines)
+- `gtk2_ardour/ardour_ui_aaf` (cc, 732 lines)
+- `gtk2_ardour/ardour_ui_access_web` (cc, 115 lines)
+- `gtk2_ardour/ardour_ui_dependents` (cc, 417 lines)
+- `gtk2_ardour/ardour_ui_dialogs` (cc, 1135 lines)
+- `gtk2_ardour/ardour_ui_ed` (cc, 1221 lines)
+- `gtk2_ardour/ardour_ui_engine` (cc, 160 lines)
+- `gtk2_ardour/ardour_ui_keys` (cc, 414 lines)
+- `gtk2_ardour/ardour_ui_mixer` (cc, 74 lines)
+- `gtk2_ardour/ardour_ui_options` (cc, 534 lines)
+- `gtk2_ardour/ardour_ui_session` (cc, 1296 lines)
+- `gtk2_ardour/ardour_ui_startup` (cc, 918 lines)
+- `gtk2_ardour/ardour_ui_video` (cc, 419 lines)
+- `gtk2_ardour/ardour_window` (cc/h, 217 lines) — ArdourWindow
+- `gtk2_ardour/au_pluginui` (h/mm, 1551 lines) — AUPluginUI
+- `gtk2_ardour/audio_clip_editor` (cc/h, 1129 lines) — AudioClipEditor, ClipMetric
+- `gtk2_ardour/audio_clock` (cc/h, 2706 lines) — AudioClock
+- `gtk2_ardour/audio_region_editor` (cc/h, 487 lines) — AudioRegionEditor
+- `gtk2_ardour/audio_region_operations_box` (cc/h, 170 lines) — RegionOperationsBox, AudioRegionOperationsBox
+- `gtk2_ardour/audio_region_view` (cc/h, 2194 lines) — AudioRegionView
+- `gtk2_ardour/audio_streamview` (cc/h, 578 lines) — AudioStreamView
+- `gtk2_ardour/audio_time_axis` (cc/h, 432 lines) — AudioTimeAxisView
+- `gtk2_ardour/audio_trigger_properties_box` (cc/h, 424 lines) — TriggerPropertiesBox, AudioTriggerPropertiesBox
+- `gtk2_ardour/automation_controller` (cc/h, 472 lines) — AutomationBarController, AutomationController
+- `gtk2_ardour/automation_line` (cc/h, 2196 lines) — AutomationLine, ContiguousControlPoints
+- `gtk2_ardour/automation_region_view` (cc/h, 468 lines) — AutomationRegionView
+- `gtk2_ardour/automation_selection` (h, 41 lines) — AutomationSelection
+- `gtk2_ardour/automation_streamview` (cc/h, 425 lines) — AutomationStreamView
+- `gtk2_ardour/automation_text_entry` (cc/h, 375 lines) — AutomationTextEntry
+- `gtk2_ardour/automation_time_axis` (cc/h, 1488 lines) — AutomationTimeAxisView
+- `gtk2_ardour/axis_provider` (h, 40 lines) — AxisViewProvider
+- `gtk2_ardour/axis_view` (cc/h, 304 lines) — AxisView
+- `gtk2_ardour/bbt_marker_dialog` (cc/h, 185 lines) — BBTMarkerDialog
+- `gtk2_ardour/beatbox_gui` (cc/h, 1498 lines) — SequencerView, SequenceView, StepView, SequencerStepIndicator, BBGUI
+- `gtk2_ardour/big_clock_window` (cc/h, 136 lines) — BigClockWindow
+- `gtk2_ardour/big_transport_window` (cc/h, 104 lines) — BigTransportWindow
+- `gtk2_ardour/boundary` (cc/h, 158 lines) — StartBoundaryRect, EndBoundaryRect
+- `gtk2_ardour/bundle_env` (h, 36 lines)
+- `gtk2_ardour/bundle_env_cocoa` (cc, 212 lines)
+- `gtk2_ardour/bundle_env_linux` (cc, 149 lines)
+- `gtk2_ardour/bundle_env_mingw` (cc, 178 lines)
+- `gtk2_ardour/bundle_env_msvc` (cc, 500 lines)
+- `gtk2_ardour/bundle_env_msvc2` (cc, 180 lines)
+- `gtk2_ardour/bundle_manager` (cc/h, 608 lines) — BundleEditorMatrix, BundleEditor, BundleManager, ModelColumns, NameChannelDialog
+- `gtk2_ardour/canvas_icon` (cc/h, 96 lines) — Icon
+- `gtk2_ardour/canvas_test` (cc, 292 lines)
+- `gtk2_ardour/canvas_vars.inc` (h, 67 lines)
+- `gtk2_ardour/chord_box` (cc/h, 529 lines) — ChordBox
+- `gtk2_ardour/chord_dialog` (cc/h, 167 lines) — ChordDialog
+- `gtk2_ardour/chord_editor` (cc/h, 238 lines) — ChordEditor
+- `gtk2_ardour/clock_group` (cc/h, 111 lines) — ClockGroup
+- `gtk2_ardour/cocoacarbon` (mm, 254 lines)
+- `gtk2_ardour/color_aliases` (h, 3 lines)
+- `gtk2_ardour/color_theme_manager` (cc/h, 801 lines) — ColorThemeManager, ColorAliasModelColumns, ColorThemeModelColumns
+- `gtk2_ardour/configinfo` (cc/h, 79 lines) — ConfigInfoDialog
+- `gtk2_ardour/configuration_metadata.inc` (h, 272 lines)
+- `gtk2_ardour/context_menu_helper` (h, 30 lines)
+- `gtk2_ardour/control_point` (cc/h, 295 lines) — ControlPoint
+- `gtk2_ardour/control_point_dialog` (cc/h, 141 lines) — ControlPointDialog
+- `gtk2_ardour/control_slave_ui` (cc/h, 312 lines) — ControlSlaveUI
+- `gtk2_ardour/cross_cursor` (cc/h, 146 lines) — CrossCursor
+- `gtk2_ardour/crossfade_edit` (h, 238 lines) — CrossfadeEditor, PresetPoint, Preset, Point, PointSorter, Half
+- `gtk2_ardour/cue_editor` (cc/h, 2424 lines) — CueEditor
+- `gtk2_ardour/cuebox_ui` (cc/h, 629 lines) — CueEntry, CueBoxUI, CueBoxWidget, CueBoxWindow
+- `gtk2_ardour/curvetest` (cc, 73 lines)
+- `gtk2_ardour/debug` (cc/h, 73 lines)
+- `gtk2_ardour/dsp_stats_ui` (cc/h, 352 lines) — DspStatisticsGUI
+- `gtk2_ardour/dsp_stats_window` (cc/h, 105 lines) — DspStatisticsWindow
+- `gtk2_ardour/duplicate_routes_dialog` (cc/h, 299 lines) — DuplicateRouteDialog
+- `gtk2_ardour/edit_note_dialog` (cc/h, 292 lines) — EditNoteDialog
+- `gtk2_ardour/editing` (cc/h, 481 lines)
+- `gtk2_ardour/editing_context` (cc/h, 5319 lines) — EditingContext, CursorRAII, AutomationRecord, VisualChange
+- `gtk2_ardour/editing_convert` (h, 44 lines)
+- `gtk2_ardour/editing_syms.inc` (h, 122 lines)
+- `gtk2_ardour/editor` (cc/h, 8295 lines) — Editor, VisualState, LocationMarkers, EditorImportStatus, TrackDrag
+- `gtk2_ardour/editor_actions` (cc, 1681 lines)
+- `gtk2_ardour/editor_audio_import` (cc, 1181 lines)
+- `gtk2_ardour/editor_audiotrack` (cc, 78 lines)
+- `gtk2_ardour/editor_automation_line` (cc/h, 143 lines) — EditorAutomationLine
+- `gtk2_ardour/editor_canvas` (cc, 1750 lines)
+- `gtk2_ardour/editor_canvas_events` (cc, 1681 lines)
+- `gtk2_ardour/editor_component` (cc/h, 58 lines) — EditorComponent
+- `gtk2_ardour/editor_cursors` (cc/h, 182 lines) — EditorCursor
+- `gtk2_ardour/editor_drag` (cc/h, 9696 lines) — DragManager, Drag, EditorDrag, DraggingView, RegionDrag, RegionSlipContentsDrag, RegionBrushDrag, RegionMotionDrag …
+- `gtk2_ardour/editor_export_audio` (cc, 766 lines)
+- `gtk2_ardour/editor_group_tabs` (cc/h, 258 lines) — EditorGroupTabs
+- `gtk2_ardour/editor_items` (h, 80 lines)
+- `gtk2_ardour/editor_keys` (cc, 117 lines)
+- `gtk2_ardour/editor_locations` (cc/h, 112 lines) — EditorLocations
+- `gtk2_ardour/editor_markers` (cc, 2371 lines)
+- `gtk2_ardour/editor_mixer` (cc, 277 lines)
+- `gtk2_ardour/editor_mouse` (cc, 2591 lines)
+- `gtk2_ardour/editor_ops` (cc, 9698 lines)
+- `gtk2_ardour/editor_pt_import` (cc, 131 lines)
+- `gtk2_ardour/editor_regions` (cc/h, 343 lines) — EditorRegions
+- `gtk2_ardour/editor_route_groups` (cc/h, 704 lines) — EditorRouteGroups, Columns
+- `gtk2_ardour/editor_routes` (cc/h, 75 lines) — EditorRoutes
+- `gtk2_ardour/editor_rulers` (cc, 1547 lines)
+- `gtk2_ardour/editor_section_box` (cc/h, 93 lines) — SectionBox
+- `gtk2_ardour/editor_sections` (cc/h, 704 lines) — EditorSections, Section, Columns
+- `gtk2_ardour/editor_selection` (cc, 2557 lines)
+- `gtk2_ardour/editor_snapshots` (cc/h, 322 lines) — EditorSnapshots, Columns
+- `gtk2_ardour/editor_sources` (cc/h, 372 lines) — EditorSources
+- `gtk2_ardour/editor_summary` (cc/h, 1211 lines) — EditorSummary
+- `gtk2_ardour/editor_tempodisplay` (cc, 1032 lines)
+- `gtk2_ardour/editor_timefx` (cc, 472 lines)
+- `gtk2_ardour/editor_videotimeline` (cc, 115 lines)
+- `gtk2_ardour/editor_vsummary` (cc/h, 518 lines) — EditorVSummary
+- `gtk2_ardour/engine_dialog` (cc/h, 3765 lines) — EngineControl, ChannelNameCols, MidiDeviceSetting, StateStruct, SignalBlocker
+- `gtk2_ardour/enums` (cc/h, 327 lines) — SelectionRect
+- `gtk2_ardour/enums_convert` (h, 37 lines)
+- `gtk2_ardour/evtest` (cc, 110 lines)
+- `gtk2_ardour/export_analysis_graphs` (cc/h, 1011 lines)
+- `gtk2_ardour/export_channel_selector` (cc/h, 1248 lines) — ExportChannelSelector, PortExportChannelSelector, RouteCols, Channel, PortCols, ChannelTreeView, RegionExportChannelSelector, TrackExportChannelSelector …
+- `gtk2_ardour/export_dialog` (cc/h, 865 lines) — ExportDialog, ExportRangeDialog, ExportSelectionDialog, ExportRegionDialog, StemExportDialog
+- `gtk2_ardour/export_file_notebook` (cc/h, 546 lines) — ExportFileNotebook, FilePage
+- `gtk2_ardour/export_filename_selector` (cc/h, 577 lines) — ExportFilenameSelector, DateFormatCols, TimeFormatCols
+- `gtk2_ardour/export_format_dialog` (cc/h, 1769 lines) — ExportFormatDialog, CompatibilityCols, QualityCols, FormatCols, SampleRateCols, SRCQualityCols, DemoNoiseCols, SampleFormatCols …
+- `gtk2_ardour/export_format_selector` (cc/h, 292 lines) — ExportFormatSelector, FormatCols
+- `gtk2_ardour/export_preset_selector` (cc/h, 295 lines) — ExportPresetSelector, PresetCols
+- `gtk2_ardour/export_report` (cc/h, 1286 lines) — CimgArea, CimgPlayheadArea, CimgWaveArea, ExportReport, AuditionInfo
+- `gtk2_ardour/export_timespan_selector` (cc/h, 852 lines) — ExportTimespanSelector, TimeFormatCols, RangeCols, ExportTimespanSelectorMultiple, ExportTimespanSelectorSingle
+- `gtk2_ardour/export_video_dialog` (cc/h, 939 lines) — ExportVideoDialog
+- `gtk2_ardour/fft` (cc/h, 223 lines) — FFT
+- `gtk2_ardour/fft_graph` (cc/h, 784 lines) — FFTGraph
+- `gtk2_ardour/fft_result` (cc/h, 211 lines) — FFTResult
+- `gtk2_ardour/fitted_canvas_widget` (cc/h, 150 lines) — FittedCanvasWidget
+- `gtk2_ardour/fix_carbon` (h, 40 lines)
+- `gtk2_ardour/floating_text_entry` (cc/h, 272 lines) — FloatingTextEntry
+- `gtk2_ardour/foldback_strip` (cc/h, 1353 lines) — FoldbackSend, FoldbackStrip
+- `gtk2_ardour/gain_meter` (cc/h, 1503 lines) — GainMeterBase, GainMeter
+- `gtk2_ardour/generic_pluginui` (cc, 1435 lines)
+- `gtk2_ardour/ghost_event` (cc/h, 125 lines) — GhostEvent
+- `gtk2_ardour/ghostregion` (cc/h, 557 lines) — GhostRegion, AudioGhostRegion, MidiGhostRegion
+- `gtk2_ardour/global_port_matrix` (cc/h, 280 lines) — GlobalPortMatrix, GlobalPortMatrixWindow
+- `gtk2_ardour/gprofhelper` (c, 117 lines)
+- `gtk2_ardour/grid_lines` (cc/h, 119 lines) — GridLines
+- `gtk2_ardour/group_tabs` (cc/h, 1170 lines) — GroupTabs, Tab
+- `gtk2_ardour/gui_object` (cc/h, 245 lines) — GUIObjectState
+- `gtk2_ardour/gui_thread` (h, 21 lines)
+- `gtk2_ardour/hit` (cc/h, 227 lines) — Hit
+- `gtk2_ardour/idleometer` (cc/h, 221 lines) — IdleOMeter
+- `gtk2_ardour/input_port_monitor` (cc/h, 805 lines) — InputPortMonitor, InputScope, EventMeter, EventMonitor
+- `gtk2_ardour/insert_remove_time_dialog` (cc/h, 248 lines) — InsertRemoveTimeDialog
+- `gtk2_ardour/instrument_selector` (cc/h, 316 lines) — InstrumentSelector, InstrumentListColumns
+- `gtk2_ardour/interthread_progress_window` (cc/h, 187 lines) — InterthreadProgressWindow, ImportProgressWindow
+- `gtk2_ardour/io_button` (cc/h, 891 lines) — IOButtonBase, IOButton
+- `gtk2_ardour/io_plugin_window` (cc/h, 757 lines) — IOPluginWindow, PluginBox, IOButton, IOPlugUI
+- `gtk2_ardour/io_selector` (cc/h, 367 lines) — IOSelector, IOSelectorWindow
+- `gtk2_ardour/item_counts` (h, 81 lines) — ItemCounts
+- `gtk2_ardour/keyboard` (cc/h, 485 lines) — ArdourKeyboard
+- `gtk2_ardour/keyeditor` (cc/h, 804 lines) — KeyEditor, Tab, KeyEditorColumns
+- `gtk2_ardour/led` (cc/h, 215 lines) — LED
+- `gtk2_ardour/level_meter` (cc/h, 716 lines) — LevelMeterBase, MeterInfo, LevelMeterHBox, LevelMeterVBox
+- `gtk2_ardour/library_download_dialog` (cc/h, 474 lines) — LibraryDownloadDialog, LibraryColumns
+- `gtk2_ardour/line_merger` (h, 31 lines) — LineMerger
+- `gtk2_ardour/linux_vst_gui_support` (cc, 807 lines)
+- `gtk2_ardour/location_ui` (cc/h, 1489 lines) — LocationEditRow, LocationUI, LocationUIWindow
+- `gtk2_ardour/loudness_dialog` (cc/h, 1057 lines) — LoudnessDialog
+- `gtk2_ardour/loudness_settings` (cc/h, 330 lines) — CLoudnessPreset, ALoudnessPreset, ALoudnessPresets
+- `gtk2_ardour/lua_script_manager` (cc/h, 589 lines) — LuaScriptManager, LuaActionScriptModelColumns, LuaCallbackScriptModelColumns, LuaSessionScriptModelColumns
+- `gtk2_ardour/luadialog` (cc/h, 1092 lines) — Message, LuaDialogWidget, Dialog, ProgressWindow
+- `gtk2_ardour/luadoc` (cc, 57 lines)
+- `gtk2_ardour/luainstance` (cc/h, 2651 lines) — LuaCallback, LuaInstance
+- `gtk2_ardour/luasignal` (h, 43 lines)
+- `gtk2_ardour/luasignal_syms.inc` (h, 112 lines)
+- `gtk2_ardour/luawindow` (cc/h, 874 lines) — LuaWindow, ScriptBuffer
+- `gtk2_ardour/lv2_external_ui` (h, 121 lines)
+- `gtk2_ardour/lv2_plugin_ui` (cc/h, 801 lines) — LV2PluginUI
+- `gtk2_ardour/lxvst_plugin_ui` (cc/h, 264 lines) — LXVSTPluginUI
+- `gtk2_ardour/mac_vst_plugin_ui` (h/mm, 330 lines) — MacVSTPluginUI
+- `gtk2_ardour/main` (cc, 530 lines)
+- `gtk2_ardour/main_clock` (cc/h, 390 lines) — MainClock, TransportClock
+- `gtk2_ardour/marker` (cc/h, 1153 lines) — ArdourMarker, SelectionMarker, MetricMarker, TempoMarker, MeterMarker, BBTMarker
+- `gtk2_ardour/marker_selection` (h, 31 lines) — MarkerSelection
+- `gtk2_ardour/mergeable_line` (cc/h, 176 lines) — MergeableLine
+- `gtk2_ardour/meter_patterns` (cc/h, 1217 lines)
+- `gtk2_ardour/meter_strip` (cc/h, 1200 lines) — MeterStrip
+- `gtk2_ardour/meterbridge` (cc/h, 934 lines) — Meterbridge, MeterBridgeStrip, MeterOrderRouteSorter
+- `gtk2_ardour/midi_automation_line` (cc/h, 152 lines) — MidiAutomationLine
+- `gtk2_ardour/midi_channel_dialog` (cc/h, 79 lines) — MidiChannelDialog
+- `gtk2_ardour/midi_channel_selector` (cc/h, 1075 lines) — MidiChannelSelector, SingleMidiChannelSelector, MidiMultipleChannelSelector, MidiChannelSelectorWindow
+- `gtk2_ardour/midi_cut_buffer` (cc/h, 90 lines) — MidiCutBuffer
+- `gtk2_ardour/midi_export_dialog` (cc/h, 118 lines) — MidiExportDialog
+- `gtk2_ardour/midi_inspector` (cc/h, 160 lines) — MidiInspector
+- `gtk2_ardour/midi_list_editor` (cc/h, 953 lines) — MidiListEditor, MidiListModelColumns, NoteLengthColumns
+- `gtk2_ardour/midi_region_view` (cc/h, 862 lines) — MidiRegionView
+- `gtk2_ardour/midi_selection` (cc/h, 91 lines) — MidiRegionSelection, MidiNoteSelection
+- `gtk2_ardour/midi_streamview` (cc/h, 659 lines) — MidiStreamView
+- `gtk2_ardour/midi_time_axis` (cc/h, 2100 lines) — MidiTimeAxisView
+- `gtk2_ardour/midi_tracer` (cc/h, 758 lines) — MidiTracer, MidiPortCols
+- `gtk2_ardour/midi_trigger_properties_box` (cc/h, 125 lines) — MidiTriggerPropertiesBox
+- `gtk2_ardour/midi_util` (cc/h, 232 lines)
+- `gtk2_ardour/midi_velocity_dialog` (cc/h, 96 lines) — MidiVelocityDialog
+- `gtk2_ardour/midi_view` (cc/h, 6740 lines) — MidiView, NoteResizeData, SplitInfo
+- `gtk2_ardour/midi_view_background` (cc/h, 750 lines) — MidiViewBackground, NoteRangeSuspender
+- `gtk2_ardour/mini_timeline` (cc/h, 1085 lines) — MiniTimeline, JumpRange
+- `gtk2_ardour/missing_file_dialog` (cc/h, 257 lines) — MissingFileDialog
+- `gtk2_ardour/missing_filesource_dialog` (cc/h, 110 lines) — MissingFileSourceDialog
+- `gtk2_ardour/missing_plugin_dialog` (cc/h, 110 lines) — MissingPluginDialog
+- `gtk2_ardour/mixer_group_tabs` (cc/h, 257 lines) — MixerGroupTabs
+- `gtk2_ardour/mixer_strip` (cc/h, 2529 lines) — MixerStrip
+- `gtk2_ardour/mixer_ui` (cc/h, 5245 lines) — PluginTreeStore, Mixer_UI, RedisplaySuspender, StripableDisplayModelColumns, GroupDisplayModelColumns, StripTemplateModelColumns, PluginsDisplayModelColumns
+- `gtk2_ardour/monitor_section` (cc/h, 1561 lines) — MonitorSection, ChannelButtonSet
+- `gtk2_ardour/mono_panner` (cc/h, 629 lines) — MonoPanner, ColorScheme
+- `gtk2_ardour/mono_panner_editor` (cc/h, 167 lines) — MonoPannerEditor
+- `gtk2_ardour/mouse_cursors` (cc/h, 349 lines) — MouseCursors
+- `gtk2_ardour/nag` (cc/h, 264 lines) — NagScreen
+- `gtk2_ardour/new_plugin_preset_dialog` (cc/h, 135 lines) — NewPluginPresetDialog
+- `gtk2_ardour/new_user_wizard` (cc/h, 553 lines) — NewUserWizard
+- `gtk2_ardour/normalize_dialog` (cc/h, 284 lines) — NormalizeDialog
+- `gtk2_ardour/note` (cc/h, 233 lines) — Note
+- `gtk2_ardour/note_base` (cc/h, 641 lines) — NoteBase
+- `gtk2_ardour/note_player` (cc/h, 153 lines) — NotePlayer
+- `gtk2_ardour/note_select_dialog` (cc/h, 89 lines) — NoteSelectDialog
+- `gtk2_ardour/nsm` (cc/h, 101 lines) — NSM_Client
+- `gtk2_ardour/nsmclient` (cc/h, 428 lines) — Client
+- `gtk2_ardour/option_editor` (cc/h, 2049 lines) — OptionEditorComponent, OptionEditorHeading, OptionEditorBlank, RcConfigDisplay, RcActionButton, Option, CheckOption, BoolOption …
+- `gtk2_ardour/opts` (cc/h, 292 lines)
+- `gtk2_ardour/panner2d` (cc/h, 1254 lines) — Panner2d, Target, ColorScheme, Panner2dWindow
+- `gtk2_ardour/panner_editor` (cc/h, 69 lines) — PannerEditor
+- `gtk2_ardour/panner_interface` (cc/h, 266 lines) — PannerPersistentTooltip, PannerInterface
+- `gtk2_ardour/panner_ui` (cc/h, 746 lines) — PannerUI
+- `gtk2_ardour/paste_context` (h, 38 lines) — PasteContext
+- `gtk2_ardour/patch_change` (cc/h, 344 lines) — PatchChange
+- `gtk2_ardour/patch_change_dialog` (cc/h, 482 lines) — PatchChangeDialog
+- `gtk2_ardour/patch_change_widget` (cc/h, 1138 lines) — PatchBankList, PatchChangeTab, PatchChangeWidget, PatchChangeTriggerWindow, PatchChangeGridDialog
+- `gtk2_ardour/piano_key_bindings` (cc/h, 431 lines) — PianoKeyBindings
+- `gtk2_ardour/piano_roll_header` (cc/h, 239 lines) — PianoRollHeader
+- `gtk2_ardour/pianokeyboard` (cc/h, 1050 lines) — APianoKeyboard, PKNote
+- `gtk2_ardour/pianoroll` (cc/h, 3772 lines) — ControllerControls, Pianoroll, AutomationLane, BBTMetric
+- `gtk2_ardour/pianoroll_automation_line` (cc/h, 86 lines) — PianorollAutomationLine
+- `gtk2_ardour/pianoroll_background` (cc/h, 166 lines) — PianorollMidiBackground
+- `gtk2_ardour/pianoroll_midi_view` (cc/h, 1086 lines) — PianorollMidiView, AutomationLane
+- `gtk2_ardour/pianoroll_velocity` (cc/h, 125 lines) — PianorollVelocityDisplay
+- `gtk2_ardour/pianoroll_window` (cc/h, 153 lines) — PianorollWindow
+- `gtk2_ardour/pingback` (cc/h, 202 lines)
+- `gtk2_ardour/pitch_color_dialog` (cc/h, 167 lines) — PitchColorDialog
+- `gtk2_ardour/playlist_selection` (h, 42 lines) — PlaylistSelection
+- `gtk2_ardour/playlist_selector` (cc/h, 586 lines) — PlaylistSorterByID, PlaylistSelector, ModelColumns
+- `gtk2_ardour/plugin_display` (cc/h, 244 lines) — PluginDisplay
+- `gtk2_ardour/plugin_dspload_ui` (cc/h, 343 lines) — PluginLoadStatsGui
+- `gtk2_ardour/plugin_dspload_window` (cc/h, 322 lines) — PluginDSPLoadWindow
+- `gtk2_ardour/plugin_eq_gui` (cc/h, 1106 lines) — PluginEqGui
+- `gtk2_ardour/plugin_interest` (h, 34 lines) — PluginInterestedObject
+- `gtk2_ardour/plugin_manager_ui` (cc/h, 1086 lines) — PluginManagerUI, PluginCount, PluginColumns
+- `gtk2_ardour/plugin_pin_dialog` (cc/h, 2522 lines) — PluginPinWidget, CtrlWidget, Control, PluginPinDialog
+- `gtk2_ardour/plugin_presets_ui` (cc/h, 444 lines) — PluginPresetsUI, PluginPreset, TagFilterModelColumns, PluginPresetModelColumns
+- `gtk2_ardour/plugin_scan_dialog` (cc/h, 391 lines) — PluginScanDialog
+- `gtk2_ardour/plugin_selector` (cc/h, 1475 lines) — PluginSelector, PluginColumns, AddedColumns
+- `gtk2_ardour/plugin_setup_dialog` (cc/h, 299 lines) — PluginSetupDialog
+- `gtk2_ardour/plugin_ui` (cc/h, 1530 lines) — PlugUIBase, GenericPluginUI, MeterInfo, ControlUI, PluginUIWindow
+- `gtk2_ardour/plugin_utils` (h, 140 lines) — PluginUIOrderSorter, PluginABCSorter, PluginRecentSorter, PluginChartsSorter
+- `gtk2_ardour/plugin_window_proxy` (cc/h, 262 lines) — PluginWindowProxy
+- `gtk2_ardour/point_selection` (h, 30 lines) — PointSelection
+- `gtk2_ardour/port_group` (cc/h, 1176 lines) — PortGroup, BundleRecord, PortGroupList
+- `gtk2_ardour/port_insert_ui` (cc/h, 451 lines) — PortInsertUI, PortInsertWindow
+- `gtk2_ardour/port_matrix` (cc/h, 1513 lines) — PortMatrix
+- `gtk2_ardour/port_matrix_body` (cc/h, 647 lines) — PortMatrixBody
+- `gtk2_ardour/port_matrix_column_labels` (cc/h, 599 lines) — PortMatrixColumnLabels
+- `gtk2_ardour/port_matrix_component` (cc/h, 422 lines) — PortMatrixComponent
+- `gtk2_ardour/port_matrix_grid` (cc/h, 713 lines) — PortMatrixGrid
+- `gtk2_ardour/port_matrix_labels` (cc/h, 110 lines) — PortMatrixLabels
+- `gtk2_ardour/port_matrix_row_labels` (cc/h, 474 lines) — PortMatrixRowLabels
+- `gtk2_ardour/port_matrix_types` (h, 46 lines) — PortMatrixNode
+- `gtk2_ardour/prh` (cc/h, 288 lines) — PianoRollHeader
+- `gtk2_ardour/prh_base` (cc/h, 1005 lines) — PianoRollHeaderBase, NoteName
+- `gtk2_ardour/processor_box` (cc/h, 5700 lines) — ProcessorWindowProxy, PluginPinWindowProxy, ProcessorEntry, Control, PluginInlineDisplay, LuaPluginDisplay, PortIcon, RoutingIcon …
+- `gtk2_ardour/processor_selection` (cc/h, 128 lines) — XMLProcessorSelection, ProcessorSelection
+- `gtk2_ardour/progress_reporter` (cc/h, 85 lines) — ProgressReporter
+- `gtk2_ardour/pt_import_selector` (cc/h, 203 lines) — PTImportSelector
+- `gtk2_ardour/public_editor` (cc/h, 533 lines) — PublicEditor, RegionAction, DisplaySuspender, MainMenuDisabler
+- `gtk2_ardour/quantize_dialog` (cc/h, 299 lines) — QuantizeWidget, QuantizeDialog
+- `gtk2_ardour/rc_option_editor` (cc/h, 5657 lines) — RCOptionEditor
+- `gtk2_ardour/rec_info_box` (cc/h, 486 lines) — RecInfoBox, DurationInfoBox, XrunInfoBox, RemainInfoBox
+- `gtk2_ardour/recorder_group_tabs` (cc/h, 214 lines) — RecorderGroupTabs
+- `gtk2_ardour/recorder_ui` (cc/h, 2168 lines) — RecorderUI, RecRuler, InputPort, InputPortPtrSort
+- `gtk2_ardour/region_editor` (cc/h, 1582 lines) — RegionEditor, RegionFxEntry, RegionFxBox
+- `gtk2_ardour/region_editor_window` (cc/h, 98 lines) — RegionEditorWindow
+- `gtk2_ardour/region_fx_line` (cc/h, 147 lines) — RegionFxLine
+- `gtk2_ardour/region_fx_properties_box` (cc/h, 225 lines) — RegionFxPropertiesBox
+- `gtk2_ardour/region_gain_line` (cc/h, 186 lines) — AudioRegionGainLine
+- `gtk2_ardour/region_layering_order_editor` (cc/h, 338 lines) — RegionLayeringOrderEditor, LayeringOrderColumns
+- `gtk2_ardour/region_list_base` (cc/h, 1169 lines) — RegionListBase, Columns
+- `gtk2_ardour/region_peak_cursor` (cc/h, 198 lines) — RegionPeakCursor
+- `gtk2_ardour/region_selection` (cc/h, 439 lines) — RegionSelection
+- `gtk2_ardour/region_ui_settings` (cc/h, 335 lines) — RegionUISettings, RegionUISettingsManager
+- `gtk2_ardour/region_view` (cc/h, 1489 lines) — RegionView, DisplaySuspender, PositionOrder, ViewCueMarker
+- `gtk2_ardour/return_ui` (cc/h, 193 lines) — ReturnUI, ReturnUIWindow
+- `gtk2_ardour/rgb_macros` (h, 23 lines)
+- `gtk2_ardour/rhythm_ferret` (cc/h, 587 lines) — RhythmFerret
+- `gtk2_ardour/route_comment_editor` (cc/h, 200 lines) — RouteCommentEditor
+- `gtk2_ardour/route_dialogs` (h, 31 lines)
+- `gtk2_ardour/route_group_dialog` (cc/h, 334 lines) — RouteGroupDialog
+- `gtk2_ardour/route_group_menu` (cc/h, 274 lines) — RouteGroupMenu
+- `gtk2_ardour/route_list_base` (cc/h, 1513 lines) — RouteListBase, ModelColumns
+- `gtk2_ardour/route_params_ui` (cc/h, 749 lines) — RouteParams_UI, RouteDisplayModelColumns
+- `gtk2_ardour/route_processor_selection` (cc/h, 219 lines) — RouteProcessorSelection
+- `gtk2_ardour/route_properties_box` (cc/h, 471 lines) — RoutePropertiesBox
+- `gtk2_ardour/route_sorter` (h, 56 lines) — TreeOrderKey, TreeOrderKeySorter
+- `gtk2_ardour/route_time_axis` (cc/h, 3011 lines) — RouteTimeAxisView, ProcessorAutomationNode, ProcessorAutomationInfo
+- `gtk2_ardour/route_ui` (cc/h, 3259 lines) — RoutePinWindowProxy, RouteUI
+- `gtk2_ardour/route_ui_selection` (h, 27 lines) — AxisViewSelection
+- `gtk2_ardour/rta_manager` (cc/h, 558 lines) — RTAManager, RTA
+- `gtk2_ardour/rta_window` (cc/h, 984 lines) — RTAWindow
+- `gtk2_ardour/ruler_dialog` (cc/h, 130 lines) — RulerDialog
+- `gtk2_ardour/save_as_dialog` (cc/h, 231 lines) — SaveAsDialog
+- `gtk2_ardour/save_template_dialog` (cc/h, 119 lines) — SaveTemplateDialog
+- `gtk2_ardour/scale_dialog` (cc/h, 462 lines) — ScaleBox, StepEntry, ScaleDialog
+- `gtk2_ardour/screensaver` (cc, 125 lines)
+- `gtk2_ardour/script_selector` (cc/h, 389 lines) — ScriptSelector, SessionScriptManager, ScriptParameterDialog
+- `gtk2_ardour/search_path_option` (cc/h, 241 lines) — SearchPathOption, PathEntry
+- `gtk2_ardour/selectable` (h, 64 lines) — Selectable, SelectableOwner
+- `gtk2_ardour/selection` (cc/h, 1955 lines) — Selection
+- `gtk2_ardour/selection_memento` (cc/h, 119 lines) — SelectionMemento
+- `gtk2_ardour/selection_properties_box` (cc/h, 449 lines) — SelectionPropertiesBox
+- `gtk2_ardour/selection_templates` (h, 65 lines)
+- `gtk2_ardour/send_ui` (cc/h, 242 lines) — SendUI, SendUIWindow
+- `gtk2_ardour/session_archive_dialog` (cc/h, 320 lines) — SessionArchiveDialog
+- `gtk2_ardour/session_dialog` (cc/h, 2085 lines) — SessionDialog, RecentSessionsSorter, RecentSessionModelColumns, SessionTemplateColumns, DemoColumns
+- `gtk2_ardour/session_metadata_dialog` (cc/h, 1336 lines) — MetadataField, TextMetadataField, LongTextMetadataField, NumberMetadataField, EAN13MetadataField, SessionMetadataSet, SessionMetadataSetEditable, SessionMetadataSetImportable …
+- `gtk2_ardour/session_option_editor` (cc/h, 599 lines) — SessionOptionEditor
+- `gtk2_ardour/sfdb_freesound_mootcher` (cc/h, 765 lines) — SfdbMemoryStruct, Mootcher
+- `gtk2_ardour/sfdb_ui` (cc/h, 2644 lines) — SoundFileBox, SoundFileBrowser, FoundTagColumns, FreesoundColumns, SoundFileChooser, SoundFileOmega
+- `gtk2_ardour/shuttle_control` (cc/h, 977 lines) — ShuttleInfoButton, ShuttleControl, ShuttleControllable
+- `gtk2_ardour/simple_export_dialog` (cc/h, 501 lines) — SimpleExportDialog, ExportRangeCols
+- `gtk2_ardour/simple_progress_dialog` (h, 57 lines) — SimpleProgressDialog
+- `gtk2_ardour/slipdraggable` (h, 17 lines) — SlipDraggable
+- `gtk2_ardour/slot_properties_box` (cc/h, 898 lines) — SlotPropertyTable, SlotPropertyWidget, SlotPropertiesBox
+- `gtk2_ardour/soundcloud_export_selector` (cc/h, 160 lines) — SoundcloudExportSelector
+- `gtk2_ardour/source_list_base` (cc/h, 144 lines) — SourceListBase
+- `gtk2_ardour/speaker_dialog` (cc/h, 670 lines) — SpeakerDialog
+- `gtk2_ardour/splash` (cc/h, 417 lines) — Splash
+- `gtk2_ardour/startup_fsm` (cc/h, 1137 lines) — StartupFSM
+- `gtk2_ardour/step_editor` (cc/h, 584 lines) — StepEditor
+- `gtk2_ardour/step_entry` (cc/h, 1351 lines) — StepEntry
+- `gtk2_ardour/stereo_panner` (cc/h, 854 lines) — StereoPanner, ColorScheme
+- `gtk2_ardour/stereo_panner_editor` (cc/h, 186 lines) — StereoPannerEditor
+- `gtk2_ardour/streamview` (cc/h, 1007 lines) — RecBoxInfo, StreamView
+- `gtk2_ardour/strip_export_dialog` (cc/h, 188 lines) — StripExportDialog
+- `gtk2_ardour/strip_import_dialog` (cc/h, 949 lines) — StripImportDialog, SessionTemplateColumns
+- `gtk2_ardour/strip_selection` (h, 30 lines) — MixerStripSelection
+- `gtk2_ardour/strip_silence_dialog` (cc/h, 494 lines) — StripSilenceDialog, ViewInterval
+- `gtk2_ardour/stripable_colorpicker` (cc/h, 124 lines) — StripableColorDialog
+- `gtk2_ardour/stripable_time_axis` (cc/h, 352 lines) — StripableTimeAxisView
+- `gtk2_ardour/stripable_treemodel` (cc/h, 399 lines) — StripableTreeModel, Columns, Glue
+- `gtk2_ardour/surround_strip` (cc/h, 570 lines) — SurroundStrip
+- `gtk2_ardour/sys_ex` (cc/h, 157 lines) — SysEx
+- `gtk2_ardour/template_dialog` (cc/h, 1151 lines) — TemplateDialog
+- `gtk2_ardour/tempo_curve` (cc/h, 335 lines) — TempoCurve
+- `gtk2_ardour/tempo_dialog` (cc/h, 1055 lines) — TempoDialog, MidiPortCols, MeterDialog
+- `gtk2_ardour/tempo_map_change` (cc/h, 130 lines) — TempoMapChange
+- `gtk2_ardour/time_axis_view` (cc/h, 1801 lines) — TimeAxisView
+- `gtk2_ardour/time_axis_view_item` (cc/h, 1184 lines) — TimeAxisViewItem
+- `gtk2_ardour/time_fx_dialog` (cc/h, 470 lines) — TimeFXDialog
+- `gtk2_ardour/time_info_box` (cc/h, 481 lines) — TimeInfoBox
+- `gtk2_ardour/time_selection` (cc/h, 174 lines) — TimeSelection
+- `gtk2_ardour/timectl_gui` (cc/h, 351 lines) — TimeCtlGUIControllable, TimeCtlBarController, TimeCtlGUI
+- `gtk2_ardour/timers` (cc/h, 288 lines) — TimerSuspender
+- `gtk2_ardour/toolbar_test` (cc, 304 lines)
+- `gtk2_ardour/track_record_axis` (cc/h, 1120 lines) — TrackRecordAxis, RecInfo, TrackSummary
+- `gtk2_ardour/track_selection` (cc/h, 57 lines) — TrackSelection
+- `gtk2_ardour/track_view_list` (cc/h, 187 lines) — TrackViewList
+- `gtk2_ardour/transcode_ffmpeg` (cc/h, 838 lines) — TranscodeFfmpeg, FFAudioStream
+- `gtk2_ardour/transcode_video_dialog` (cc/h, 714 lines) — TranscodeVideoDialog
+- `gtk2_ardour/transform_dialog` (cc/h, 517 lines) — TransformDialog, SourceCols, PropertyCols, OperatorCols, Model, ValueChooser, OperationChooser
+- `gtk2_ardour/transport_control` (cc/h, 194 lines) — TransportControlProvider, TransportControllable
+- `gtk2_ardour/transport_control_ui` (cc/h, 423 lines) — TransportControlUI
+- `gtk2_ardour/transport_masters_dialog` (cc/h, 1006 lines) — TransportMastersWidget, AddTransportMasterDialog, Row, PortColumns, TransportMastersWindow
+- `gtk2_ardour/transpose_dialog` (cc/h, 107 lines) — TransposeDialog
+- `gtk2_ardour/trigger_clip_picker` (cc/h, 1293 lines) — TriggerClipPicker, Columns
+- `gtk2_ardour/trigger_jump_dialog` (cc/h, 183 lines) — TriggerJumpDialog
+- `gtk2_ardour/trigger_master` (cc/h, 933 lines) — Loopster, TriggerMaster, CueMaster
+- `gtk2_ardour/trigger_page` (cc/h, 1159 lines) — TriggerPage
+- `gtk2_ardour/trigger_region_list` (cc/h, 59 lines) — TriggerRegionList
+- `gtk2_ardour/trigger_route_list` (cc/h, 67 lines) — TriggerRouteList
+- `gtk2_ardour/trigger_selection` (h, 30 lines) — TriggerSelection
+- `gtk2_ardour/trigger_source_list` (cc/h, 66 lines) — TriggerSourceList
+- `gtk2_ardour/trigger_strip` (cc/h, 804 lines) — TriggerStrip
+- `gtk2_ardour/trigger_ui` (cc/h, 985 lines) — TriggerUI
+- `gtk2_ardour/triggerbox_ui` (cc/h, 1348 lines) — TriggerEntry, TriggerBoxUI, TriggerBoxWidget
+- `gtk2_ardour/ui_config` (cc/h, 1028 lines) — UIConfiguration
+- `gtk2_ardour/ui_config_vars.inc` (h, 179 lines)
+- `gtk2_ardour/utils` (cc/h, 1217 lines)
+- `gtk2_ardour/utils_videotl` (cc/h, 386 lines)
+- `gtk2_ardour/varispeed_dialog` (cc/h, 230 lines) — VarispeedDialog
+- `gtk2_ardour/vca_master_strip` (cc/h, 751 lines) — VCAMasterStrip
+- `gtk2_ardour/vca_time_axis` (cc/h, 670 lines) — VCATimeAxisView
+- `gtk2_ardour/velocity_display` (cc/h, 586 lines) — VelocityDisplay
+- `gtk2_ardour/velocity_ghost_region` (cc/h, 192 lines) — VelocityGhostRegion
+- `gtk2_ardour/verbose_cursor` (cc/h, 271 lines) — VerboseCursor
+- `gtk2_ardour/video_image_frame` (cc/h, 402 lines) — VideoImageFrame
+- `gtk2_ardour/video_monitor` (cc/h, 698 lines) — VideoMonitor
+- `gtk2_ardour/video_server_dialog` (cc/h, 317 lines) — VideoServerDialog
+- `gtk2_ardour/video_timeline` (cc/h, 1097 lines) — VideoTimeLine
+- `gtk2_ardour/view_background` (cc/h, 103 lines) — ViewBackground
+- `gtk2_ardour/virtual_keyboard_window` (cc/h, 788 lines) — VKBDControl, VirtualKeyboardWindow
+- `gtk2_ardour/visibility_group` (cc/h, 391 lines) — VisibilityGroup, Member, ModelColumns
+- `gtk2_ardour/vst3_hwnd_plugin_ui` (cc/h, 216 lines) — VST3HWNDPluginUI
+- `gtk2_ardour/vst3_nsview_plugin_ui` (h/mm, 348 lines) — VST3NSViewPluginUI
+- `gtk2_ardour/vst3_plugin_ui` (cc/h, 246 lines) — VST3PluginUI
+- `gtk2_ardour/vst3_x11_plugin_ui` (cc/h, 226 lines) — VST3X11PluginUI
+- `gtk2_ardour/vst_plugin_ui` (cc/h, 341 lines) — VSTPluginUI
+- `gtk2_ardour/window_manager` (cc/h, 504 lines) — Manager, ProxyBase, ProxyTemporary, ProxyWithConstructor, Proxy
+- `gtk2_ardour/windows_vst_plugin_ui` (cc/h, 222 lines) — WindowsVSTPluginUI
+### gtk2_ardour/msvc
+- `gtk2_ardour/msvc/winmain` (cc, 132 lines)
+
+## session_utils
+
+- `session_utils/common` (cc/h, 309 lines)
+- `session_utils/example` (cc, 48 lines)
+- `session_utils/export` (cc, 351 lines)
+- `session_utils/new_empty_session` (cc, 142 lines)
+- `session_utils/new_session` (cc, 262 lines)
+
+## luasession
+
+- `luasession/luasession` (cc, 661 lines)
+
+## headless
+
+- `headless/load_session` (cc, 289 lines)
+- `headless/misc` (cc/h, 99 lines) — TestReceiver

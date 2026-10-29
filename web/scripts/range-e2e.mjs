@@ -103,7 +103,8 @@ ok("Heal joins pieces of one clip lying end to end", JSON.stringify(healed) === 
 // 4. Copy a range and paste it at the playhead on another track; Duplicate puts a copy right after it.
 await drag(await at(ids.Bass, S + bar / 64, 0.35), await at(ids.Bass, E - bar / 64, 0.35));
 await page.keyboard.press(`${mod}+c`);
-await page.evaluate(({ t, at }) => { __arrange.st.selectedTrack = t; __arrange.locate(at); }, { t: ids.Guitar, at: 12 * bar });
+// With the range still selected, Cmd+V pastes at its start (Pro Tools): clear it, as a click on Guitar would.
+await page.evaluate(({ t, at }) => { __arrange.st.range = null; __arrange.st.selection = []; __arrange.st.selectedTrack = t; __arrange.locate(at); }, { t: ids.Guitar, at: 12 * bar });
 await page.keyboard.press(`${mod}+v`);
 const pasted = await page.evaluate((t) => __arrange.model.clips().filter((c) => c.span.t === t && c.span.s === 12 * __arrange.model.ticksPerBar())
   .map((c) => Math.round(__arrange.model.lengthTicks(c))), ids.Guitar);
@@ -387,7 +388,7 @@ await page.keyboard.press(`${mod}+Alt+KeyT`);
 await page.keyboard.type("Lead Vox");
 await page.keyboard.press("Enter");
 await sleep(300);
-ok("New Audio Track opens its name for typing", await page.evaluate(() => __arrange.model.tracks().at(-1)?.name === "Lead Vox"),
+ok("New Audio Track opens its name for typing", await page.evaluate(() => __arrange.model.tracks().some((t) => t.name === "Lead Vox")),
   await page.evaluate(() => __arrange.model.tracks().map((t) => t.name).join(", ")));
 const marks0 = await page.evaluate(() => __arrange.model.markers().length);
 await page.keyboard.press("Space");

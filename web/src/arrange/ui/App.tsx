@@ -24,8 +24,10 @@ import { PictureWindow, ShareSheet, SpotSheet } from "./Picture";
 import { FadesSheet } from "./FadesSheet";
 import { StripPanel } from "./StripPanel";
 import { ProjectSettingsSheet } from "./ProjectSettings";
+import { FindTrack } from "./FindTrack";
 import { QuantizeSheet } from "./QuantizeSheet";
 import { REVIEW } from "../../review/data";
+import { RULER_H } from "../canvas";
 
 export function App({ ctx, project }: { ctx: Ctx; project: string }) {
   // Another project can open in this page (main.tsx switchProject): everything
@@ -50,6 +52,9 @@ export function App({ ctx, project }: { ctx: Ctx; project: string }) {
             <div id="timeline" className="flex-1 min-w-0 relative overflow-hidden">
               <canvas id="canvas" className="block absolute left-0 top-0 touch-none" />
               <div id="insert-mark" hidden className="absolute left-0 top-0 w-px bg-insert [&.lit]:bg-ink pointer-events-none animate-[micro-pulse_1.2s_ease-in-out_infinite] motion-reduce:animate-none" />
+              {/* The playhead off screen: a tag at the window's edge that brings it back (main.tsx placeTag). */}
+              <button id="playhead-tag" type="button" hidden data-info="The playhead is off screen: click to show it, and Follow starts again"
+                style={{ top: RULER_H + 4 }} className="absolute z-10 h-5 px-1.5 rounded-[2px] bg-panel text-xs text-text tabular-nums shadow-[0_0_0_1px_var(--color-line)] hover:brightness-125 data-[side=left]:left-1 data-[side=right]:right-1" />
               <InlineEdit />
               <Pins key={k("Pins")} />
               <Loading />
@@ -76,6 +81,7 @@ export function App({ ctx, project }: { ctx: Ctx; project: string }) {
       <StripPanel key={k("StripPanel")} />
       <QuantizeSheet key={k("QuantizeSheet")} />
       <ProjectSettingsSheet key={k("ProjectSettingsSheet")} />
+      <FindTrack key={k("FindTrack")} />
       <ShareSheet key={k("ShareSheet")} />
       <AskHost />
     </AppContext.Provider>

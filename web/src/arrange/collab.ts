@@ -163,6 +163,8 @@ export async function mountCollab(h: CollabHooks) {
     reviewer: h.review?.data ?? null,
     versions: [] as Version[],
     namedOnly: false,
+    /** The History panel's tab: this tab's undo steps, or the saved versions. */
+    historyTab: "undo" as "undo" | "versions",
     view,
     lastView: () => lastView,
     rows: h.rows,
@@ -281,6 +283,14 @@ export async function mountCollab(h: CollabHooks) {
       h.changed();
     },
     closePanel() { c.panel = null; h.changed(); },
+    setHistoryTab(t: "undo" | "versions") { c.historyTab = t; h.changed(); },
+    /** Undo History (the command): the History panel on its Undo tab, or closed when it shows already. */
+    showUndoHistory() {
+      if (c.reviewer) return;
+      if (c.panel === "history" && c.historyTab === "undo") c.panel = null;
+      else { c.panel = "history"; c.historyTab = "undo"; void loadVersions(); }
+      h.changed();
+    },
     openShare(tab?: "people" | "review") { c.shareOpen = true; if (tab) c.shareTab = tab; void loadReviews(); h.changed(); },
     setShareTab(t: "people" | "review") { c.shareTab = t; h.changed(); },
     setReviewJob(j: { text: string; done: number; cancel: () => void } | null) { c.reviewJob = j; h.changed(); },

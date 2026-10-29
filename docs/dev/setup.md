@@ -71,6 +71,12 @@ RELAY_BIN=services/target/debug/relay node web/scripts/zoom-bench.mjs http://loc
 # adds, drags and removes them (relay on :8095). Optional screenshot folder.
 RELAY_BIN=services/target/debug/relay node web/scripts/clip-gain-e2e.mjs http://localhost:4173/
 
+# Pro Tools' small edits: Shift+click extend, Trim to Selection, Restore Last
+# Selection, Delete and Close Gap, Repeat, Paste to Fill, the insert line as
+# the edit point, Spot, a typed position, Stop returning to play start,
+# hidden tracks and Find Track (relay on :8102).
+RELAY_BIN=services/target/debug/relay node web/scripts/edit-details-e2e.mjs http://localhost:4173/
+
 # Main's checks: the live loudness meter while playing, Mono and Bypass all
 # plug-ins, and 1 to 9 jumping to sections (relay on :8097). Optional
 # screenshot folder.

@@ -18,8 +18,9 @@ track.
 - **Live presence**: each person's name on their cursor and playhead, and
   who else is here in the toolbar.
 - **Comments**: pinned to a moment and a track, with replies and **Resolve**.
-- **Version History**: versions saved automatically as you work, named
-  versions on demand, and **Restore This Version** for everyone.
+- **History**: your undo steps, newest on top, to click back to; versions
+  saved automatically as you work, named versions on demand, and **Restore
+  This Version** for everyone.
 - **Roles and links**: invite people as **Can comment** or **Can edit**, or
   turn on a project link that lets anyone with it listen, comment or edit.
 - **Send for review**: a director or client gets their own link to one
@@ -53,7 +54,7 @@ and work in timecode, frame by frame.
 - **Picture track** in sync with the sound, with a filmstrip and the cut
   marks edits snap to.
 - **Timecode** in the toolbar and the ruler, from 23.976 to 60 fps,
-  drop-frame included, with **Go to Timecode** and one-frame nudges.
+  drop-frame included, with **Go to Position** and one-frame nudges.
 - **Spot** a clip to a timecode, with a sync point.
 - **Cuts of the picture**: link v13 when the editor sends it, and keep v12
   to compare.

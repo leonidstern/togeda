@@ -52,6 +52,9 @@ export function Headers() {
           {!model.video() && app.canEdit() ? <Button id="add-video" className={cx(topButton, "max-[699px]:hidden")} onPress={() => void app.picture.edit.add()}>{lbl("Add Video…")}</Button>
             : <span id="track-count" className="lbl ml-1 text-text3 text-xs whitespace-nowrap">{tracks.length} track{tracks.length === 1 ? "" : "s"}</span>}
         </div>
+        {/* Tracks I've hidden (the Tracks list): a line of its own under the buttons, so all of them show in full; a click shows them again. */}
+        {app.st.hidden.size > 0 && <Button id="hidden-count" className={cx(topButton, "self-start !text-xs !font-normal")} onPress={() => act.hideTracks([...app.st.hidden], false)}
+          data-info="Tracks you've hidden: only you don't see them. Click to show them all, or pick in the Tracks list in the browser panel">{lbl(`${app.st.hidden.size} Hidden · Show All`)}</Button>}
         {app.session.overriding() && <BackToArrangement className="!px-1.5 !text-xs !font-normal" />}
       </div>}
       <div id="header-viewport" className="flex-1 overflow-hidden relative">
@@ -370,7 +373,16 @@ function TrackRow({ r, t, grab, dragging }: { r: Row; t: Track; grab: Grab; drag
             </Button>
           )}
           {renaming
-            ? <RenameField name={t.name} onDone={(name) => { setRenaming(false); st.renaming = null; if (name) act.rename(t.id, name); }} />
+            ? <RenameField name={t.name} onDone={(name, dir) => {
+              setRenaming(false); st.renaming = null;
+              if (name) act.rename(t.id, name);
+              // Tab, Shift+Tab, Cmd+↓ and Cmd+↑: on to the next or previous track's name (Pro Tools).
+              if (dir) {
+                const ids = app.rows().filter((x) => x.kind === "track").map((x) => x.trackId), next = ids[ids.indexOf(t.id) + dir];
+                if (next) { st.renaming = next; st.selectedTrack = next; }
+              }
+              app.ui.bump();
+            }} />
             : <span className={cx("name text-sm leading-[14px] font-medium shrink-0 max-w-full line-clamp-2 [overflow-wrap:anywhere]", t.mute && "text-text3")} data-rename={t.id}
               data-info="Double-click to rename" onDoubleClick={() => { if (canEdit()) setRenaming(true); }}>{nameBreaks(t.name)}</span>}
           {t.lanes.length > 0 && <span className="chip text-micro bg-ctl rounded-1 px-1.5 py-px whitespace-nowrap">{t.lanes.length} take{t.lanes.length === 1 ? "" : "s"}</span>}
@@ -401,15 +413,24 @@ function TrackRow({ r, t, grab, dragging }: { r: Row; t: Track; grab: Grab; drag
   );
 }
 
-export function RenameField({ name, onDone }: { name: string; onDone: (name: string | null) => void }) {
+/** A track's name field: Enter saves, Esc doesn't; Tab or Cmd+↓ saves and opens the next track's name, Shift+Tab or Cmd+↑ the previous one's. */
+export function RenameField({ name, onDone }: { name: string; onDone: (name: string | null, dir?: 1 | -1) => void }) {
   const [v, setV] = useState(name);
   const done = useRef(false);
-  const finish = (save: boolean) => { if (done.current) return; done.current = true; onDone(save && v.trim() ? v.trim().slice(0, 64) : null); };
+  const finish = (save: boolean, dir?: 1 | -1) => { if (done.current) return; done.current = true; onDone(save && v.trim() ? v.trim().slice(0, 64) : null, dir); };
   const { ref, early } = useTypingFocus<HTMLInputElement>();
   return (
     <input ref={ref} value={v} aria-label="Track name" onChange={(e) => setV(e.target.value)} onFocus={(e) => e.target.select()}
       className="w-[140px] text-sm font-medium bg-lane border-0 rounded-1 outline-none shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3)]"
-      onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") finish(true); if (e.key === "Escape") finish(false); }}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === "Enter") finish(true);
+        else if (e.key === "Escape") finish(false);
+        else if (e.key === "Tab" || ((e.metaKey || e.ctrlKey) && (e.key === "ArrowDown" || e.key === "ArrowUp"))) {
+          e.preventDefault();
+          finish(true, e.key === "ArrowUp" || (e.key === "Tab" && e.shiftKey) ? -1 : 1);
+        }
+      }}
       onBlur={() => { if (!early()) finish(true); }} />
   );
 }

@@ -21,19 +21,64 @@ export type AutoDeps = {
 };
 
 type Drag = {
-  node: string; target: AutoTarget; row: number; kind: "points" | "range" | "slide";
+  // points: the selected points; segment: the two around a stretch of line, up or down only (Live, Ardour);
+  // inside: pressed in the lane's time selection, which turns into slide (sideways) or raise (up or down, Ardour);
+  // draw: Option-drag draws the line freehand (Pro Tools' Pencil, Ardour's freehand line).
+  node: string; target: AutoTarget; row: number; kind: "points" | "range" | "slide" | "segment" | "inside" | "raise" | "draw";
   x0: number; y0: number; tick0: number; moved: boolean; free: boolean;
   orig: Map<string, AutoPt>; preview: Map<string, { tick: number; v: number }>;
-  add?: { tick: number; v: number }; // a click on empty lane space adds a point there
+  add?: { tick: number; v: number }; // a click on empty lane space or the line adds a point there
+  /** The value where the press was (the point's or the line's): the readout's change and the 0 dB stop count from it. */
+  grab?: number;
+  /** A raise: the lane as it will be, drawn while dragging. */
+  shape?: { id: string; tick: number; v: number; sub: number }[];
+  raise?: { s: number; e: number; df: number };
+  /** A freehand line: one value per screen pixel column, as drawn so far. */
+  drawn?: Map<number, { tick: number; v: number }>;
+  last?: { x: number; f: number };
 };
 
 const GRAB = 6; // px around a point
 const ONLINE = 5; // px from the line
+const SEL_EDGE = 4; // px either side of a time selection's edge
+const UNITY_STOP = 4; // px: a volume drag stops at 0 dB within this (Ardour); Shift skips it
+const DRAW_TOL = 0.75; // px: a drawn line keeps the points it needs to stay this close to what was drawn
+
+/** The fewest points that keep a drawn line within `tol` px of itself (Ramer-Douglas-Peucker). */
+function simplify<T>(pts: T[], at: (p: T) => [number, number], tol: number): T[] {
+  if (pts.length < 3) return pts;
+  const keep = new Uint8Array(pts.length);
+  keep[0] = keep[pts.length - 1] = 1;
+  const stack: [number, number][] = [[0, pts.length - 1]];
+  while (stack.length) {
+    const [a, b] = stack.pop()!;
+    const [ax, ay] = at(pts[a]), [bx, by] = at(pts[b]);
+    const dx = bx - ax, dy = by - ay, len = Math.hypot(dx, dy) || 1;
+    let far = -1, fd = tol;
+    for (let i = a + 1; i < b; i++) {
+      const [x, y] = at(pts[i]);
+      const dist = Math.abs(dy * (x - ax) - dx * (y - ay)) / len;
+      if (dist > fd) { fd = dist; far = i; }
+    }
+    if (far >= 0) { keep[far] = 1; stack.push([a, far], [far, b]); }
+  }
+  return pts.filter((_, i) => keep[i]);
+}
+
+/** A change of value in words: "+1.5 dB", "12 right"; "" when it can't be said (from or to −inf). */
+function fmtDelta(target: AutoTarget, from: number, to: number): string {
+  const dv = to - from;
+  if (target === "vol") return from <= -60 || to <= -60 ? "" : `${dv < 0 ? "−" : "+"}${Math.abs(dv).toFixed(1)} dB`;
+  const n = Math.round(Math.abs(dv) * 50);
+  return n === 0 ? "no change" : `${n} ${dv < 0 ? "left" : "right"}`;
+}
 
 export function createAutoEdit(d: AutoDeps) {
   const { model, st } = d;
   let drag: Drag | null = null;
   let hover: string | null = null;
+  /** The lane whose line is under the pointer ("node/target"): drawn brighter (Ardour), so a press is seen to grab it. */
+  let hoverLine: string | null = null;
 
   const nodeOf = (track: string) => (track === "master" ? model.masterId() : track);
   /** Main and a VCA have a volume lane only. */
@@ -64,6 +109,7 @@ export function createAutoEdit(d: AutoDeps) {
   /** A lane's points as drawn: the model's, with a drag's preview on top. */
   function points(node: string, target: AutoTarget): { id: string; tick: number; v: number }[] {
     const pts = lanePts(model, node, target).map((p) => ({ id: p.id, tick: p.tick, v: p.v, sub: p.sub }));
+    if (drag?.shape && drag.node === node && drag.target === target) return drag.shape;
     if (drag && drag.node === node && drag.target === target && drag.preview.size) {
       for (const p of pts) { const q = drag.preview.get(p.id); if (q) { p.tick = q.tick; p.v = q.v; } }
       pts.sort((a, b) => a.tick - b.tick || a.sub - b.sub);
@@ -79,7 +125,8 @@ export function createAutoEdit(d: AutoDeps) {
       const sel = st.autoSel?.node === l.node && st.autoSel.target === l.target ? st.autoSel : null;
       const pts = points(l.node, l.target).map((p) => ({ id: p.id, tick: p.tick, f: toFrac(l.target, p.v) }));
       out.push({ row, read: lane?.read !== false, color: r.color, pts, base: toFrac(l.target, d.staticValue(l.track, l.target)), sel: new Set(sel?.ids ?? []),
-        range: sel && sel.e > sel.s ? { s: sel.s, e: sel.e } : null, rec: d.rec.recording(l.node, l.target), hover });
+        range: sel && sel.e > sel.s ? { s: sel.s, e: sel.e } : null, rec: d.rec.recording(l.node, l.target), hover,
+        hoverLine: !drag && hoverLine === `${l.node}/${l.target}` });
     });
     return out;
   }
@@ -116,32 +163,60 @@ export function createAutoEdit(d: AutoDeps) {
     const p = pointAt(r, l.node, l.target, x, y);
     if (p && ev.altKey) { model.editAuto(l.node, l.target, { remove: [p.id] }); clearSel(); return true; } // Option-click removes (as in Live)
     const base = { node: l.node, target: l.target, row, x0: x, y0: y, tick0: tick, moved: false, free: ev.shiftKey, preview: new Map() };
+    if (ev.altKey) {
+      // Option-drag anywhere but on a point: draw the line freehand; an Option-click adds a point at that height.
+      const f = Math.max(0, Math.min(1, fracAt(r, y)));
+      st.autoSel = null;
+      drag = { ...base, kind: "draw", orig: new Map(), drawn: new Map([[Math.round(x + st.scrollTick * st.pxPerTick), { tick: Math.max(0, tick), v: fromFrac(l.target, f) }]]),
+        last: { x: Math.round(x + st.scrollTick * st.pxPerTick), f }, add: { tick: d.snap(tick, ev.shiftKey), v: fromFrac(l.target, f) } };
+      d.invalidate(false);
+      return true;
+    }
+    const all = lanePts(model, l.node, l.target);
+    const valueAt = (t: number) => (all.length ? autoValueAt(all, l.target, t) : d.staticValue(l.track, l.target));
     if (p) {
       const cur = st.autoSel?.node === l.node && st.autoSel.target === l.target ? st.autoSel : null;
       const ids = ev.shiftKey ? [...new Set([...(cur?.ids ?? []), p.id])] : cur?.ids.includes(p.id) ? cur.ids : [p.id];
       st.autoSel = { node: l.node, target: l.target, s: cur?.s ?? 0, e: ev.shiftKey || cur?.ids.includes(p.id) ? cur?.e ?? 0 : 0, ids };
-      const all = lanePts(model, l.node, l.target);
-      drag = { ...base, kind: "points", orig: new Map(all.filter((q) => ids.includes(q.id)).map((q) => [q.id, q])) };
+      drag = { ...base, kind: "points", orig: new Map(all.filter((q) => ids.includes(q.id)).map((q) => [q.id, q])), grab: p.v };
       d.invalidate(false);
       return true;
     }
-    const s = st.autoSel;
-    if (s && s.node === l.node && s.target === l.target && s.e > s.s && tick > s.s && tick < s.e && s.ids.length) {
-      // Inside a time selection: drag its points sideways.
-      const all = lanePts(model, l.node, l.target);
-      drag = { ...base, kind: "slide", orig: new Map(all.filter((q) => s.ids.includes(q.id)).map((q) => [q.id, q])) };
-      return true;
+    const s = selOn(l.node, l.target);
+    if (s) {
+      // The selection's edge: drag it to change the selection (Pro Tools' Selector at the edge).
+      const edge = selEdgeAt(s, x);
+      if (edge) {
+        drag = { ...base, kind: "range", tick0: edge === "s" ? s.e : s.s, orig: new Map(), moved: true };
+        return true;
+      }
+      if (tick > s.s && tick < s.e) {
+        // Inside it: sideways moves its points, up or down raises or lowers all of it (Ardour), decided by the first move.
+        const line = onLine(r, l.node, l.target, tick, y);
+        drag = { ...base, kind: "inside", orig: new Map(all.filter((q) => s.ids.includes(q.id)).map((q) => [q.id, q])), grab: valueAt(tick),
+          add: s.ids.length ? undefined : { tick: d.snap(tick, ev.shiftKey), v: line ? valueAt(d.snap(tick, ev.shiftKey)) : fromFrac(l.target, fracAt(r, y)) } };
+        return true;
+      }
     }
     if (onLine(r, l.node, l.target, tick, y)) {
-      // On the line: a new point there, which the same press drags.
-      const t = d.snap(tick, ev.shiftKey), pts = lanePts(model, l.node, l.target);
-      const v = pts.length ? autoValueAt(pts, l.target, t) : d.staticValue(l.track, l.target);
-      const before = new Set(pts.map((q) => q.id));
+      const t = d.snap(tick, ev.shiftKey);
+      const v = valueAt(t);
+      if (all.length) {
+        // On the line: a click adds a point there; a drag moves this stretch of the line up or down (Live, Ardour).
+        const prev = [...all].reverse().find((q) => q.tick <= tick), next = all.find((q) => q.tick > tick);
+        const ends = [prev, next].filter((q): q is AutoPt => !!q);
+        st.autoSel = null;
+        drag = { ...base, kind: "segment", orig: new Map(ends.map((q) => [q.id, q])), add: { tick: t, v }, grab: valueAt(tick) };
+        d.invalidate(false);
+        return true;
+      }
+      // A lane with no points yet: a new point there, which the same press drags.
+      const before = new Set(all.map((q) => q.id));
       if (!model.editAuto(l.node, l.target, { put: [{ tick: t, v }] })) { d.toast("Too many automation points on this lane"); return true; }
       const added = lanePts(model, l.node, l.target).find((q) => !before.has(q.id));
       if (added) {
         st.autoSel = { node: l.node, target: l.target, s: 0, e: 0, ids: [added.id] };
-        drag = { ...base, kind: "points", orig: new Map([[added.id, added]]) };
+        drag = { ...base, kind: "points", orig: new Map([[added.id, added]]), grab: added.v };
       }
       return true;
     }
@@ -151,13 +226,26 @@ export function createAutoEdit(d: AutoDeps) {
     d.invalidate(false);
     return true;
   }
+  /** My time selection on this lane, if it has length. */
+  const selOn = (node: string, target: AutoTarget) => {
+    const s = st.autoSel;
+    return s && s.node === node && s.target === target && s.e > s.s ? s : null;
+  };
+  const selEdgeAt = (s: { s: number; e: number }, x: number): "s" | "e" | null =>
+    Math.abs(x - xOf(s.s)) <= SEL_EDGE ? "s" : Math.abs(x - xOf(s.e)) <= SEL_EDGE ? "e" : null;
 
   function move(tick: number, x: number, y: number, shift: boolean): string | null {
     if (!drag) return null;
     const g = drag, r = d.rows()[g.row];
     if (!r) return null;
     if (!g.moved && Math.hypot(x - g.x0, y - g.y0) < 3) return null;
+    if (!g.moved && g.kind === "inside") {
+      if (Math.abs(y - g.y0) > Math.abs(x - g.x0)) g.kind = "raise";
+      else if (g.orig.size) g.kind = "slide";
+      else { g.kind = "range"; g.add = undefined; } // no points to move: a new selection
+    }
     g.moved = true;
+    if (g.kind === "draw") return drawTo(g, r, x, y);
     if (g.kind === "range") {
       const a = d.snap(Math.min(g.tick0, tick), shift), b = d.snap(Math.max(g.tick0, tick), shift);
       const ids = lanePts(model, g.node, g.target).filter((p) => p.tick >= a && p.tick <= b).map((p) => p.id);
@@ -166,9 +254,38 @@ export function createAutoEdit(d: AutoDeps) {
       return `Selected ${fmtTicks(b - a)} · ${ids.length} point${ids.length === 1 ? "" : "s"}`;
     }
     const all = lanePts(model, g.node, g.target);
-    const dt = d.snap(g.tick0 + (tick - g.tick0), shift) - d.snap(g.tick0, shift);
-    const df = g.kind === "slide" ? 0 : (g.y0 - y) / Math.max(1, autoBox(r).bottom - autoBox(r).top) * (shift ? 0.1 : 1);
-    const one = g.orig.size === 1 ? [...g.orig.values()][0] : null;
+    const box = autoBox(r), boxH = Math.max(1, box.bottom - box.top);
+    let df = g.kind === "slide" ? 0 : (g.y0 - y) / boxH * (shift ? 0.1 : 1);
+    // Volume stops at 0 dB on the way through (Ardour), within a few px; Shift goes past it.
+    let unity = false;
+    if (g.target === "vol" && !shift && g.grab !== undefined && g.kind !== "slide") {
+      const f0 = toFrac("vol", g.grab), z = toFrac("vol", 0);
+      if (Math.abs((f0 + df - z) * boxH) < UNITY_STOP) { df = z - f0; unity = true; }
+    }
+    const name = targetName(g.target);
+    const now = g.grab !== undefined ? fromFrac(g.target, toFrac(g.target, g.grab) + df) : 0;
+    const change = g.grab !== undefined ? fmtDelta(g.target, g.grab, now) : "";
+    const value = `${name} ${fmtAuto(g.target, now)}${change ? ` (${change})` : ""}`;
+    const stop = unity ? " · stops at 0 dB, Shift: past it" : "";
+    if (g.kind === "raise") {
+      const sel = selOn(g.node, g.target);
+      if (!sel) return null;
+      const track = trackOfNode(g.node);
+      const valueAt = (t: number) => (all.length ? autoValueAt(all, g.target, t) : d.staticValue(track, g.target));
+      const up = (v: number) => fromFrac(g.target, toFrac(g.target, v) + df);
+      const outside = all.filter((p) => p.tick < sel.s || p.tick > sel.e).map((p) => ({ id: p.id, tick: p.tick, v: p.v, sub: p.sub }));
+      const inside = all.filter((p) => p.tick > sel.s && p.tick < sel.e).map((p) => ({ id: p.id, tick: p.tick, v: up(p.v), sub: p.sub }));
+      g.raise = { s: sel.s, e: sel.e, df };
+      g.shape = [...outside,
+        { id: "raise-s0", tick: sel.s, v: valueAt(sel.s - 0.001), sub: 0 }, { id: "raise-s1", tick: sel.s, v: up(valueAt(sel.s + 0.001)), sub: 1 },
+        ...inside,
+        { id: "raise-e0", tick: sel.e, v: up(valueAt(sel.e - 0.001)), sub: 2 }, { id: "raise-e1", tick: sel.e, v: valueAt(sel.e + 0.001), sub: 3 },
+      ].sort((a, b) => a.tick - b.tick || a.sub - b.sub);
+      d.invalidate(false);
+      return `${value} from ${fmtTicks(sel.s, true)} to ${fmtTicks(sel.e, true)}${stop}`;
+    }
+    const dt = g.kind === "segment" ? 0 : d.snap(g.tick0 + (tick - g.tick0), shift) - d.snap(g.tick0, shift);
+    const one = g.orig.size === 1 && g.kind === "points" ? [...g.orig.values()][0] : null;
     g.preview.clear();
     for (const p of g.orig.values()) {
       let t = Math.max(0, p.tick + dt);
@@ -181,19 +298,77 @@ export function createAutoEdit(d: AutoDeps) {
     }
     if (g.kind === "slide" && st.autoSel) st.autoSel = { ...st.autoSel, s: st.autoSel.s, e: st.autoSel.e };
     d.invalidate(false);
+    if (g.kind === "slide") return `Moving ${g.orig.size} point${g.orig.size === 1 ? "" : "s"} by ${fmtTicks(Math.abs(dt))}`;
+    if (g.kind === "segment") return `${value} · this stretch of the line${stop}`;
     const q = one ? g.preview.get(one.id) : null;
-    return q ? `${targetName(g.target)} ${fmtAuto(g.target, q.v)} at ${fmtTicks(q.tick, true)}` : `Moving ${g.orig.size} points`;
+    return q ? `${value} at ${fmtTicks(q.tick, true)}${stop}` : `${g.orig.size} points: ${change || "no change"}${stop}`;
+  }
+
+  const r0 = (g: Drag) => d.rows()[g.row];
+  /** A freehand stroke reaches x, y: every pixel column passed gets a value (a fast move fills the gap in a straight line). */
+  function drawTo(g: Drag, r: Row, x: number, y: number): string {
+    // Columns count from the song's start, so a stroke that scrolls the view (edge scroll) keeps its place.
+    const drawn = g.drawn!, last = g.last!;
+    const cx = Math.round(x + st.scrollTick * st.pxPerTick), f = Math.max(0, Math.min(1, fracAt(r, y)));
+    const tickAt = (px: number) => Math.max(0, px / st.pxPerTick);
+    const step = cx >= last.x ? 1 : -1;
+    for (let c = last.x + step; step > 0 ? c <= cx : c >= cx; c += step) {
+      const k = cx === last.x ? 1 : (c - last.x) / (cx - last.x);
+      drawn.set(c, { tick: tickAt(c), v: fromFrac(g.target, last.f + (f - last.f) * k) });
+    }
+    if (cx === last.x) drawn.set(cx, { tick: tickAt(cx), v: fromFrac(g.target, f) });
+    g.last = { x: cx, f };
+    // What the lane will be: the line outside the stroke kept, the stroke inside it.
+    const cols = [...drawn.values()].sort((a, b) => a.tick - b.tick);
+    const s = cols[0].tick, e = cols.at(-1)!.tick, all = lanePts(model, g.node, g.target), track = trackOfNode(g.node);
+    const outer = (t: number) => (all.length ? autoValueAt(all, g.target, t) : d.staticValue(track, g.target));
+    g.shape = [...all.filter((p) => p.tick < s || p.tick > e).map((p) => ({ id: p.id, tick: p.tick, v: p.v, sub: p.sub })),
+      { id: "draw-s", tick: s, v: outer(s - 0.001), sub: 0 },
+      ...cols.map((q) => ({ id: "", tick: q.tick, v: q.v, sub: 1 })), // no dots on the stroke while drawing
+      { id: "draw-e", tick: e, v: outer(e + 0.001), sub: 3 },
+    ].sort((a, b) => a.tick - b.tick || a.sub - b.sub);
+    d.invalidate(false);
+    return `Drawing ${targetName(g.target)} ${fmtAuto(g.target, fromFrac(g.target, f))} at ${fmtTicks(tickAt(cx), true)} · from ${fmtTicks(s, true)} to ${fmtTicks(e, true)}`;
   }
 
   function up() {
     const g = drag;
     drag = null;
     if (!g) return;
-    if (g.kind === "range") {
+    if (g.kind === "range" || (g.kind === "inside" && !g.moved) || (g.kind === "segment" && !g.moved)) {
       if (!g.moved && g.add) {
-        // A click: a point at that height (AUT-52).
+        // A click: a point at that height, or on the line (AUT-52).
         st.autoSel = null;
         if (!model.editAuto(g.node, g.target, { put: [{ tick: g.add.tick, v: g.add.v }] })) d.toast("Too many automation points on this lane");
+      }
+      d.invalidate(false);
+      return;
+    }
+    if (g.kind === "draw") {
+      if (!g.moved && g.add) {
+        if (!model.editAuto(g.node, g.target, { put: [{ tick: g.add.tick, v: g.add.v }] })) d.toast("Too many automation points on this lane");
+      } else if (g.drawn && g.drawn.size > 1) {
+        const cols = [...g.drawn.entries()].sort((a, b) => a[0] - b[0]);
+        const box = autoBox(r0(g)), boxH = box.bottom - box.top;
+        const kept = simplify(cols, ([x, q]) => [x, toFrac(g.target, q.v) * boxH], DRAW_TOL).map(([, q]) => q);
+        const s = kept[0].tick, e = kept.at(-1)!.tick, track = trackOfNode(g.node);
+        if (!replaceRange(model, g.node, g.target, s, e, kept, true, d.staticValue(track, g.target))) d.toast("Too many automation points on this lane");
+      }
+      d.invalidate(false);
+      return;
+    }
+    if (g.kind === "raise") {
+      // The stretch moves up or down; points at its edges keep the line outside where it was (Ardour's guard points).
+      const r = g.raise;
+      if (r && r.df !== 0) {
+        const all = lanePts(model, g.node, g.target), track = trackOfNode(g.node);
+        const valueAt = (t: number) => (all.length ? autoValueAt(all, g.target, t) : d.staticValue(track, g.target));
+        const up = (v: number) => fromFrac(g.target, toFrac(g.target, v) + r.df);
+        const pts = [{ tick: r.s, v: up(valueAt(r.s + 0.001)) },
+          ...all.filter((p) => p.tick > r.s && p.tick < r.e).map((p) => ({ tick: p.tick, v: up(p.v) })),
+          { tick: r.e, v: up(valueAt(r.e - 0.001)) }];
+        replaceRange(model, g.node, g.target, r.s, r.e, pts, true, d.staticValue(track, g.target));
+        if (st.autoSel) st.autoSel = { ...st.autoSel, ids: [] };
       }
       d.invalidate(false);
       return;
@@ -227,11 +402,34 @@ export function createAutoEdit(d: AutoDeps) {
     const name = targetName(l.target);
     if (!d.canEdit()) return `${name} automation`;
     if (p) return `${name} point ${fmtAuto(l.target, p.v)} at ${fmtTicks(p.tick, true)}: drag to move it (Shift: fine) · double-click or Option-click: remove it`;
-    if (onLine(r, l.node, l.target, tick, y)) return `${name} line: click to add a point · drag to add one and move it`;
-    return `${name} lane: click to add a point at this height · drag to select a time range · right-click for more`;
+    const s = selOn(l.node, l.target);
+    if (s && selEdgeAt(s, x)) return `${name} selection's edge: drag to change the selection`;
+    if (s && tick > s.s && tick < s.e) return `${name} selection: drag up or down to raise or lower all of it · sideways to move its points · Shift: fine`;
+    if (onLine(r, l.node, l.target, tick, y))
+      return lanePts(model, l.node, l.target).length ? `${name} line: click to add a point · drag up or down to move this stretch of the line · Option-drag: draw` : `${name} line: click to add a point · drag to add one and move it · Option-drag: draw`;
+    return `${name} lane: click to add a point at this height · drag to select a time range · Option-drag: draw the line · right-click for more`;
+  }
+
+  /** The pointer's shape over a lane: the selection's edge, inside it (it moves either way), or the line (up or down). */
+  function cursorAt(row: number, tick: number, x: number, y: number, alt = false): string | null {
+    const r = d.rows()[row], l = rowLane(r);
+    const line = !!r && !!l && !pointAt(r, l.node, l.target, x, y) && onLine(r, l.node, l.target, tick, y) ? `${l.node}/${l.target}` : null;
+    if (line !== hoverLine) { hoverLine = line; d.invalidate(false); }
+    if (!r || !l || !d.canEdit() || pointAt(r, l.node, l.target, x, y)) return null;
+    if (alt) return "crosshair";
+    const s = selOn(l.node, l.target);
+    if (s && selEdgeAt(s, x)) return "ew-resize";
+    if (s && tick > s.s && tick < s.e) return "move";
+    return lanePts(model, l.node, l.target).length && onLine(r, l.node, l.target, tick, y) ? "ns-resize" : null;
   }
 
   function clearSel() { st.autoSel = null; d.invalidate(false); }
+  /** The pointer left the lanes: nothing under it is lit. */
+  function unhover() {
+    if (hover === null && hoverLine === null) return;
+    hover = hoverLine = null;
+    d.invalidate(false);
+  }
   /** Delete: the selected points, or every point in the time selection; the line joins its neighbours. */
   function deleteSelected(): boolean {
     const s = st.autoSel;
@@ -314,7 +512,7 @@ export function createAutoEdit(d: AutoDeps) {
     d.invalidate();
   }
 
-  return { addRows, draw, down, move, up, cancel, dragging, dblclick, hoverText, deleteSelected, writeToSelection, hasSelection,
+  return { addRows, draw, down, move, up, cancel, dragging, dblclick, hoverText, cursorAt, unhover, deleteSelected, writeToSelection, hasSelection,
     clearSel, menu, setMode, setShown, setTarget, shown, nodeOf, rowLane };
 
   function fmtTicks(t: number, pos = false): string {

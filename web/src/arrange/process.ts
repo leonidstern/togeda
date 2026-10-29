@@ -13,6 +13,7 @@ import { loadFxState, storeFxState } from "./fxstates";
 import { SILENT } from "./ringout";
 import { RATE, type Media } from "./media";
 import { procAt, type Clip, type ClipProc, type Model, type ProcStep } from "./model";
+import type { Undo } from "./undo";
 
 /** Audio around the clip processed too, so it can still be trimmed and faded (Pro Tools' handles). */
 export const HANDLE = 2 * RATE;
@@ -29,7 +30,7 @@ export type ProcSettings = { plugin: ProcPlugin; state: string | null; params: R
 
 export type ProcDeps = {
   model: Model; media: Media; bridge: BridgeClient; project: string;
-  undo: { groupStart(): void; groupEnd(): void };
+  undo: Pick<Undo, "step">;
   signal?: AbortSignal;
   /** 0 to 1 over everything the call renders. */
   progress?(done: number): void;
@@ -104,12 +105,13 @@ async function fileFrames(d: ProcDeps, hash: string): Promise<number> {
  * Uploads a step's audio, time stamped where its first frame (`at` in the
  * original file) plays in the song (bwf.ts); resolves to its file's hash.
  */
-async function save(d: ProcDeps, audio: Float32Array[], name: string, c: Clip, pv: ClipProc | null, at: number): Promise<string> {
-  const stamp = d.model.startSeconds() + (d.model.ticksToFrames(c.span.s) - (c.span.o + procAt(pv) - at)) / RATE;
-  const info = await d.media.importFile(wav(audio, `${name.slice(0, 60)}.wav`, Math.max(0, stamp)));
-  d.model.setFileStamp(info.hash, Math.max(0, stamp), false); // joins the step's undo
-  return info.hash;
+async function save(d: ProcDeps, audio: Float32Array[], name: string, c: Clip, pv: ClipProc | null, at: number): Promise<Saved> {
+  const stamp = Math.max(0, d.model.startSeconds() + (d.model.ticksToFrames(c.span.s) - (c.span.o + procAt(pv) - at)) / RATE);
+  const info = await d.media.importFile(wav(audio, `${name.slice(0, 60)}.wav`, stamp));
+  return { b: info.hash, stamp };
 }
+/** A rendered file and its time stamp, which apply() writes in the step (nothing waits unsaved across a render). */
+type Saved = { b: string; stamp: number };
 
 /** A step's settings for the project: by hash in the bucket, else inline when small. */
 async function keep(d: ProcDeps, state: string | null): Promise<{ sh: string | null; st: string | null }> {
@@ -136,13 +138,14 @@ function region(clips: Clip[], origFrames: number, at: number): [number, number]
   return [Math.max(0, lo - HANDLE), Math.min(origFrames, hi + HANDLE)];
 }
 
-/** Writes the clips' new steps and which plays, moving them onto that file. One undo step. */
-function apply(d: ProcDeps, clips: Clip[], before: ClipProc | null, pv: ClipProc) {
+/** Writes the clips' new steps and which plays, moving them onto that file, and the new files' stamps. One undo step. */
+function apply(d: Pick<ProcDeps, "model" | "undo">, name: string, clips: Clip[], before: ClipProc | null, pv: ClipProc, saved: Saved[] = []) {
   const blob = pv.on === 0 ? pv.ob : pv.steps[pv.on - 1].b;
   const shift = procAt(before) - procAt(pv);
-  d.undo.groupStart();
-  try { d.model.setClipAudio(clips.map((c) => c.id), blob, shift, pv, pv.on > 0 ? null : pv.ch ?? null); }
-  finally { d.undo.groupEnd(); }
+  d.undo.step(name, () => {
+    for (const x of saved) d.model.setFileStamp(x.b, x.stamp, false);
+    d.model.setClipAudio(clips.map((c) => c.id), blob, shift, pv, pv.on > 0 ? null : pv.ch ?? null);
+  });
 }
 
 /**
@@ -167,11 +170,11 @@ export async function processClips(d: ProcDeps, clips: Clip[], s: ProcSettings, 
     at = top.at;
   }
   const out = await run(d, input, s, [0, 0.9], at + input[0].length >= await fileFrames(d, ob));
-  const b = await save(d, out, `${c.name} ${s.plugin.name}`, c, pv ?? null, at);
+  const saved = await save(d, out, `${c.name} ${s.plugin.name}`, c, pv ?? null, at);
   d.progress?.(1);
-  const step: ProcStep = { b, at, n: out[0].length, p: s.plugin, ...(await keep(d, s.state)), v: s.params, by, t: Date.now() };
+  const step: ProcStep = { b: saved.b, at, n: out[0].length, p: s.plugin, ...(await keep(d, s.state)), v: s.params, by, t: Date.now() };
   const steps = [...(pv ? pv.steps.slice(0, pv.on) : []), step];
-  apply(d, clips, pv, { ob, ch, on: steps.length, steps });
+  apply(d, "Render with Plug-in", clips, pv, { ob, ch, on: steps.length, steps }, [saved]);
 }
 
 /**
@@ -199,7 +202,7 @@ export function playVersion(d: Pick<ProcDeps, "model" | "media" | "undo">, clips
   const len = on === 0 ? d.media.get(pv.ob)?.frames ?? Infinity : pv.steps[on - 1].n;
   const out = clips.find((c) => c.span.o + shift < 0 || c.span.o + shift + c.span.n > len);
   if (out) throw new Error(`${out.name} now reaches past what step ${on} covers. Use Edit Settings on version 1 to render the versions for its new length.`);
-  apply(d as ProcDeps, clips, pv, next);
+  apply(d, "Play Version", clips, pv, next);
 }
 
 /**
@@ -234,16 +237,18 @@ async function rerender(d: ProcDeps, clips: Clip[], from: number, first: ProcSet
     at = prev.at;
   }
   const end = jobs.length ? await fileFrames(d, pv.ob) : Infinity;
+  const saved: Saved[] = [];
   for (const [i, j] of jobs.entries()) {
     input = await run(d, input, j.s, [i / jobs.length, ((i + 0.9) / jobs.length)], at + input[0].length >= end);
-    const b = await save(d, input, `${clips[0].name} ${j.s.plugin.name}`, clips[0], pv, at);
-    steps.push({ b, at, n: input[0].length, p: j.s.plugin, ...(await keep(d, j.s.state)), v: j.s.params, by: j.by, t: j.t });
+    const x = await save(d, input, `${clips[0].name} ${j.s.plugin.name}`, clips[0], pv, at);
+    saved.push(x);
+    steps.push({ b: x.b, at, n: input[0].length, p: j.s.plugin, ...(await keep(d, j.s.state)), v: j.s.params, by: j.by, t: j.t });
   }
   d.progress?.(1);
   // The same version keeps playing: one step fewer above a removed one.
   const on = Math.min(drop && pv.on >= from ? pv.on - 1 : pv.on, steps.length);
   if (!steps.length) { removeLater(d, clips, true); return; }
-  apply(d, clips, pv, { ...pv, on, steps });
+  apply(d, drop ? "Remove Plug-in Step" : "Change Plug-in Settings", clips, pv, { ...pv, on, steps }, saved);
 }
 
 /** Change: step `k` with new settings, and the steps after it again. */
@@ -257,8 +262,6 @@ export function removeLater(d: Pick<ProcDeps, "model" | "undo">, clips: Clip[], 
   if (!pv || (!all && pv.on >= pv.steps.length)) return;
   // none left: a plain clip on its original again
   const next = pv.on === 0 || all ? null : { ...pv, steps: pv.steps.slice(0, pv.on) };
-  d.undo.groupStart();
-  try { d.model.setClipAudio(clips.map((c) => c.id), next ? clips[0].blob! : pv.ob, next ? 0 : procAt(pv), next,
-    next && next.on > 0 ? null : pv.ch ?? null); }
-  finally { d.undo.groupEnd(); }
+  d.undo.step("Remove Later Versions", () => d.model.setClipAudio(clips.map((c) => c.id), next ? clips[0].blob! : pv.ob, next ? 0 : procAt(pv), next,
+    next && next.on > 0 ? null : pv.ch ?? null));
 }

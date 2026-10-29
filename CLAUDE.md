@@ -52,6 +52,15 @@ follow, add one line here in the same PR.
   keeps the key. Every new key goes through `web/scripts/keys-test.mjs`
   (checks all key sets) and is added to `web/src/arrange/ui/Shortcuts.tsx` and
   `docs/guide/11-shortcuts.md` together.
+- Pro Tools key set clashes go the Pro Tools way (Leo 2026-10-29): Option+R
+  is Repeat (Render with Plug-in on Option+Shift+P; other sets keep Option+R
+  for Render), Cmd+Option+F is Find Track (Crossfade on F), and Stop returns
+  the playhead to where play started (Control+N toggles; other sets don't).
+  Point edits (split, paste, fades, trims) use the insert line while stopped.
+- Ardour edit picks (Leo 2026-10-29): Lock Clips is Pro Tools' Time Lock
+  (no move, nudge or trim; shared; an Option-copy still works), Solo Safe is
+  shared (Cmd-click S), section edits (duplicate, move, delete with time, the
+  Sections list) move every track's clips and automation.
 - Test personas are long-time Pro Tools and Logic users: critique a feature
   against what they expect there.
 - Permissive licences only (MIT, BSD, zlib, Apache, MIT-0). GPL/AGPL/LGPL code
@@ -145,6 +154,12 @@ follow, add one line here in the same PR.
   time. Clicking a track never moves the playhead (only bar numbers, the play
   strip and the filmstrip do).
 - Version History shows name and time only, no per-edit summaries.
+- Undo (Leo 2026-10-29, "do recs" on the undo audit): Cmd+Z undoes only your
+  own edits and never puts back a value a collaborator changed since (it says
+  "Kept a newer change by Ben"); each step has a name ("Undo Duplicate: 4
+  clips removed"); a knob drag or a run of plug-in window moves is one step;
+  mixer moves stay undoable (no Pro Tools-style setting). History per tab,
+  200 steps. Undo History (Leo 2026-10-29, design A): an Undo tab beside Versions in the History panel (Option+H), no key of its own (Cmd+Option+Z is Pro Tools' Restore Last Selection), newest on top, name and time only, a click goes back or forward to a step.
 - Update bar: "New version is ready" + Reload, never auto-reload. Bump
   PROTOCOL in both `services/common/src/lib.rs` and `web/src/protocol.ts`
   when old open pages can't work with new services.
@@ -219,6 +234,11 @@ panel, edit summaries in History, FLAC for Clip FX renders, renaming inserts
   frame). Check with `web/scripts/zoom-bench.mjs`.
 - Never write a clip's `span` raw: use `model.setSpan` / `stored()` (Delete
   Time counters).
+- Undo steps go through `undo.step(name, fn)` (web/src/arrange/undo.ts), never
+  raw `groupStart`/`groupEnd`; no `await` inside a step (wait first, then
+  write); writes Undo skips use `undo.quiet` or a `found`/`midi-map` origin.
+  A mass edit reads `clips()` once (`workingClips`): every unsaved write makes
+  `clips()` read the doc again.
 - Local stack: docs/dev/setup.md. Rebuild the engine Wasm after engine
   changes on main (stale Wasm gives "_daw_* is not a function").
 - Force pushes are often blocked: after a squash merge, restart the branch
@@ -231,3 +251,11 @@ panel, edit summaries in History, FLAC for Clip FX renders, renaming inserts
 engine-media (`ENG-n`), collab-data (`CD-n`), automation (`AUT-n`), jams
 (`JAM-n`). Requirement IDs in code comments point there. They predate many
 decisions above: where they disagree, this file and the code win.
+
+## Other DAWs' manuals
+
+`docs/reference/` maps the Pro Tools, Logic, Ableton Live and Bitwig manuals and
+Ardour's source (features to files; GPL, read only)
+(feature map with Togeda status, one-line-per-section indexes with page
+links). Use it before rereading a manual; the full text is in project files
+`browser-daw/reference/` (README there).

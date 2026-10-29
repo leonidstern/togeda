@@ -78,7 +78,7 @@ export function Toolbar() {
   const all = [
     { id: "import", label: "Import…", run: () => file.current?.click(), gesture: true },
     { id: "export", label: "Export…", keys: keyOf(app.commands, "export"), run: act.exportDialog },
-    ...(collab ? [{ id: "history", label: "Version History", keys: keyLabel("Alt+H"), checked: collab.panel === "history", run: () => collab.togglePanel("history") }] : []),
+    ...(collab ? [{ id: "history", label: "History", keys: keyLabel("Alt+H"), checked: collab.panel === "history", run: () => collab.togglePanel("history") }] : []),
     ...(collab && !collab.preview ? [{ id: "comments", label: unread ? `Comments (${unread} New)` : "Comments", keys: keyLabel(commentKey(app.keySet())), checked: collab.panel === "comments", run: () => collab.togglePanel("comments") }] : []),
   ];
   // A phone keeps Comments on the bar the longest (a reviewer's main button), and Share goes into More.
@@ -140,8 +140,7 @@ export function Toolbar() {
       </Seg>
       </div>
       <div className="lcd flex items-center h-ctl rounded-2 bg-lane shadow-[inset_0_0_0_1px_var(--color-seg)] px-1">
-        <Tip text="Position: click to switch bars and time"><Button id="position"
-          className={cx("lbl h-seg border-0 bg-transparent text-text font-medium text-title tracking-[0.4px]", n < FOLDS ? "min-w-[92px]" : "min-w-[72px]")} onPress={act.toggleClock} /></Tip>
+        <Position wide={n < FOLDS} />
         <span className="w-px h-4 bg-seg max-[699px]:hidden" />
         <label className="cap flex items-baseline gap-1 px-2 text-text2 max-[699px]:hidden"><Tempo /><span className="text-xs">BPM</span></label>
         <span className="w-px h-4 bg-seg max-[699px]:hidden" />
@@ -166,8 +165,8 @@ export function Toolbar() {
             className={cx(segBtn, "relative hover:bg-white/6 data-selected:bg-sel data-selected:shadow-seg")}><Icon name="comment" />
             {unread > 0 && <span id="comments-new" className="absolute top-0 right-0.5 min-w-3.5 h-3.5 px-[3px] rounded-full bg-accent text-white text-micro font-medium leading-[14px] text-center tabular-nums">{unread}</span>}
           </ToggleButton></Tip>}
-        {collab && !folded.has("history") && <Tip text={`Version History (${keyLabel("Alt+H")}): every saved change, and going back to one.`}>
-          <ToggleButton id="history-toggle" aria-label="Version History" isSelected={collab.panel === "history"} onChange={() => collab.togglePanel("history")}
+        {collab && !folded.has("history") && <Tip text={`History (${keyLabel("Alt+H")}): your undo steps, and every saved version.`}>
+          <ToggleButton id="history-toggle" aria-label="History" isSelected={collab.panel === "history"} onChange={() => collab.togglePanel("history")}
             className={cx(segBtn, "hover:bg-white/6 data-selected:bg-sel data-selected:shadow-seg")}><Icon name="history" /></ToggleButton></Tip>}
         {collab && !collab.preview && <Tip text="Share: invite people, set who can edit, or send the mix for review.">
           <Button id="share" aria-label="Share" className={cx(segBtn, "hover:bg-white/6 max-[699px]:hidden")} onPress={() => collab.openShare()}><Icon name="share" /></Button></Tip>}
@@ -184,6 +183,40 @@ export function Toolbar() {
         onChange={(e) => { act.importFiles(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
       </div>
     </header>
+  );
+}
+
+/**
+ * Position (Pro Tools' Main Counter): click, Keypad * or / to type a bar
+ * ("17.2.3") or a time ("1:23.5") and go there; right-click or Keypad =
+ * switches bars and time. Its text is written by main.tsx's frame loop.
+ */
+function Position({ wide }: { wide: boolean }) {
+  const { act, st, parsePos, toast } = useApp();
+  const [edit, setEdit] = useState<string | null>(null);
+  const open = () => setEdit(document.getElementById("position")?.textContent ?? "");
+  useEffect(() => { addEventListener("togeda:type-position", open); return () => removeEventListener("togeda:type-position", open); }, []);
+  const go = (v: string) => {
+    setEdit(null);
+    const t = parsePos(v);
+    if (t === null) { if (v.trim()) toast(`Couldn't read “${v.trim()}”: type ${st.clock === "time" ? "minutes:seconds, such as 1:23.5" : "bar.beat.sixteenth, such as 17.2.3"}.`); return; }
+    act.locate(t);
+  };
+  const cls = cx("lbl h-seg border-0 bg-transparent text-text font-medium text-title tracking-[0.4px] tabular-nums", wide ? "min-w-[92px] w-[92px]" : "min-w-[72px] w-[72px]");
+  return (
+    <span className="contents" onContextMenu={(e) => {
+      e.preventDefault();
+      act.openMenu(e.clientX, e.clientY, [
+        { id: "clock-bars", label: "Bars and Beats", checked: st.clock === "bars", run: () => { if (st.clock !== "bars") act.toggleClock(); } },
+        { id: "clock-time", label: "Minutes and Seconds", checked: st.clock === "time", run: () => { if (st.clock !== "time") act.toggleClock(); } },
+      ]);
+    }}>
+      <Tip text={`Position: click to type a bar or a time and go there · ${st.clock === "time" ? "minutes:seconds" : "bars.beats.sixteenths"} · right-click: bars or time`}>
+        <Button id="position" className={cx(cls, edit !== null && "hidden")} onPress={open} /></Tip>
+      {edit !== null && <input id="position-edit" aria-label="Go to position" autoFocus defaultValue={edit} onFocus={(e) => e.target.select()}
+        onKeyDown={(e) => { if (e.key === "Enter") go(e.currentTarget.value); else if (e.key === "Escape") setEdit(null); }} onBlur={() => setEdit(null)}
+        className={cx(cls, "text-center rounded-1 bg-panel outline-none shadow-[inset_0_0_0_1px_var(--color-accent)]")} />}
+    </span>
   );
 }
 
