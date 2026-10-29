@@ -30,6 +30,20 @@ const RENDER_AHEAD = 16;       // blocks in flight: the bridge queues whatever i
 
 /** tags: what the plug-in says it is ("Fx|EQ", "audio-effect|delay"), "|" between. */
 export type PluginInfo = { id: string; format: string; name: string; vendor: string; version: string; category: string; tags?: string };
+const SLEEP_KEY = "daw-plugin-sleep";
+/** Togeda Bridge closed while loading a song's plug-ins: how often in a row, and what was loading (safe mode). */
+export type LoadCrash = { n: number; plugin?: string; track?: string };
+const crashKey = (project: string) => `daw-load-crash:${project}`;
+function readCrash(project: string): LoadCrash | null {
+  try { const v = localStorage.getItem(crashKey(project)); return v ? JSON.parse(v) as LoadCrash : null; } catch { return null; }
+}
+function writeCrash(project: string, c: LoadCrash | null) {
+  try { if (c) localStorage.setItem(crashKey(project), JSON.stringify(c)); else localStorage.removeItem(crashKey(project)); } catch { /* private window */ }
+}
+function readSleep(): boolean {
+  try { return localStorage.getItem(SLEEP_KEY) !== "0"; } catch { return true; }
+}
+
 export type SlotStatus = { key: string; plugin: string; name?: string; status: string; error?: string; warning?: string;
   latency?: number; editor?: boolean };
 /** One block's levels after a device, in dB: what went in, what came out, and the gain reduction the plug-in reports (null when it doesn't). */
@@ -104,6 +118,16 @@ export class BridgeClient {
     slots?: { key: string; load: number }[] }[] } | null = null;
   /** A plug-in's share of one core while playing, smoothed over the last few seconds; undefined before it has played. */
   slotLoad = new Map<string, number>(); // "track|key"
+  /** Plug-ins resting on silence ("track|key"): Togeda Bridge skips them until sound comes (Pro Tools' Dynamic Plug-in Processing). */
+  asleep = new Set<string>();
+  /** Whether silent plug-ins sleep (the Audio menu; on unless turned off). */
+  sleepSilent = readSleep();
+  /** Safe mode (Ardour's "Disable all Plugins"): this song plays without its plug-ins and Togeda Bridge loads none. */
+  safe = false;
+  /** Togeda Bridge closed twice in a row while loading this song's plug-ins: what it was loading. The bar asks until answered. */
+  safeAsk: LoadCrash | null = null;
+  private safeProject = "";
+  private retried = false;     // "Load Plug-ins" picked: no asking again for this song in this tab
   traffic = { sentKBs: 0, recvKBs: 0 };
   /** Recent levels per "track|key" with its meters on (meter()), oldest first. Not reactive: meters read them each frame. */
   levels = new Map<string, Level[]>();
@@ -242,6 +266,9 @@ export class BridgeClient {
     if (m.type === "open") return;
     if (m.type === "closed") {
       const was = this.state;
+      // Closed while plug-ins were still loading: likely one of them crashed it. Twice in a row offers safe mode.
+      const loading = was === "ready" && !this.safe ? this.loadingSlot() : null;
+      if (loading && this.project.id) writeCrash(this.project.id, { n: (readCrash(this.project.id)?.n ?? 0) + 1, ...loading });
       this.state = was === "off" ? "off" : "unreachable";
       this.chains.clear();
       this.sent.clear();
@@ -298,6 +325,7 @@ export class BridgeClient {
         this.change("ready", "");
         this.send({ t: "plugins" });
         this.send({ t: "midiOn" });
+        this.send({ t: "sleep", on: this.sleepSilent });
         return;
       }
       case "plugins":
@@ -306,6 +334,7 @@ export class BridgeClient {
         return this.onChange();
       case "chain": {
         this.chains.set(msg.track, { stream: msg.stream, latency: msg.latency, slots: msg.slots });
+        if (this.project.id && !this.loadingSlot() && readCrash(this.project.id)) writeCrash(this.project.id, null);  // all loaded: the count starts again
         this.syncLinks();
         return this.onChange();
       }
@@ -362,6 +391,8 @@ export class BridgeClient {
       }
       case "stats":
         this.bridgeStats = { cpu: msg.cpu, net: msg.net, tracks: msg.tracks };
+        this.asleep.clear();
+        for (const t of msg.tracks) for (const s of t.slots ?? []) if (s.asleep) this.asleep.add(`${t.track}|${s.key}`);
         for (const t of msg.tracks) {
           if (t.load <= 0 || t.track.startsWith(RENDER)) continue; // stopped: keep the last playing figure
           for (const s of t.slots ?? []) {
@@ -484,13 +515,16 @@ export class BridgeClient {
     this.lastSync = [model, project, projectName];
     this.model = model;
     this.project = { id: project, name: projectName };
+    if (this.safeProject !== project) { this.safeProject = project; this.safe = false; this.safeAsk = null; this.retried = false; }
+    const crash = !this.safe && !this.retried ? readCrash(project) : null;
+    if (crash && crash.n >= 2) { this.safe = true; this.safeAsk = crash; queueMicrotask(() => this.onChange()); }
     if (this.state !== "ready") return;
     // Engine links first: the Master, then returns, then tracks, so with more
     // plug-in tracks than links the last tracks play dry, never the whole mix.
     // Only chains with a link run on the bridge; the others show "plays without".
     const master = model.masterTrack()?.id;
     const rank = (t: Track) => (t.id === master ? 0 : t.kind === "return" ? 1 : 2);
-    const fx = model.fxTracks().filter((t) => t.fx.length).sort((a, b) => rank(a) - rank(b));
+    const fx = this.safe ? [] : model.fxTracks().filter((t) => t.fx.length).sort((a, b) => rank(a) - rank(b));
     const has = new Set(fx.slice(0, LINKS).map((t) => t.id));
     let changed = false;
     for (const id of [...this.links.keys()]) if (!has.has(id)) { this.links.delete(id); changed = true; }
@@ -781,6 +815,59 @@ export class BridgeClient {
       this.stateTimers.delete(k);
       this.send({ t: "state", track, key });
     }, 1500));
+  }
+
+  /** The first plug-in still loading on Togeda Bridge, if any (a chain it hasn't answered counts too). */
+  private loadingSlot(): { track: string; plugin?: string } | null {
+    for (const id of this.sent.keys()) {
+      const c = this.chains.get(id);
+      if (!c) return { track: id };
+      const s = c.slots.find((x) => x.status === "loading");
+      if (s) return { track: id, plugin: s.name ?? s.plugin };
+    }
+    return null;
+  }
+
+  /** Safe mode on (plug-ins off for this song), or off: load them again, and the crash count starts over. */
+  setSafe(on: boolean) {
+    this.safeAsk = null;
+    if (on === this.safe) return this.onChange();
+    this.safe = on;
+    if (!on) { this.retried = true; if (this.project.id) writeCrash(this.project.id, null); }
+    if (this.lastSync) this.sync(...this.lastSync);
+    this.onChange();
+  }
+  /** The bar's Keep Off: plug-ins stay off, the question goes away. */
+  keepSafe() { this.safeAsk = null; this.onChange(); }
+
+  /** Silent plug-ins sleep, or always run (some make sound from silence, like noise or tape hiss). */
+  setSleep(on: boolean) {
+    this.sleepSilent = on;
+    try { localStorage.setItem(SLEEP_KEY, on ? "1" : "0"); } catch { /* private window: this tab only */ }
+    if (this.state === "ready") this.send({ t: "sleep", on });
+    this.onChange();
+  }
+
+  /** The plug-ins that cost the most CPU while playing, heaviest first (the Audio menu). */
+  heaviestList(n: number): { track: string; key: string; name: string; load: number }[] {
+    const out: { track: string; key: string; name: string; load: number }[] = [];
+    for (const [k, load] of this.slotLoad) {
+      const [track, key] = k.split("|");
+      const s = this.chains.get(track)?.slots.find((x) => x.key === key);
+      if (s && s.status === "ok") out.push({ track, key, name: s.name ?? s.plugin, load });
+    }
+    return out.sort((a, b) => b.load - a.load).slice(0, n);
+  }
+
+  /** A track's plug-in that took the most CPU while playing, by name, for the dropout log. */
+  heaviest(track: string): string | undefined {
+    let best: { key: string; load: number } | undefined;
+    for (const [k, load] of this.slotLoad) {
+      const [t, key] = k.split("|");
+      if (t === track && (!best || load > best.load)) best = { key, load };
+    }
+    const s = best && this.chains.get(track)?.slots.find((x) => x.key === best.key);
+    return s ? (s.name ?? s.plugin) : undefined;
   }
 
   /** One line per measure, for the panel and for benchmarks. */

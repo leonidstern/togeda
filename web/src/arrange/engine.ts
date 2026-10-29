@@ -148,6 +148,11 @@ export class Engine {
   private watch = new DropoutWatch();
   /** Dropouts of the contexts a mode change replaced: the Audio menu counts the whole session. */
   private pastDropouts = 0;
+  /** The running total checkDropouts last saw, and the dropouts heard while playing since takeDropouts. */
+  private logged: number | null = null;
+  private heardDrops = 0;
+  /** Dropouts while playing since the last call (the Audio menu's log, ../dropouts.ts). */
+  takeDropouts(): number { const n = this.heardDrops; this.heardDrops = 0; return n; }
   /** When Togeda last moved to Safe by itself (ms since the epoch), for the Audio menu. */
   backedOff: number | null = null;
   private switching = false;
@@ -194,6 +199,7 @@ export class Engine {
       // A suspended old context never hands over: it can't run again now, so take over.
       if (!m._daw_switched()) m._daw_force_handoff();
       this.watch.reset();
+      this.logged = null;
     } finally {
       this.switching = false;
       this.changed();
@@ -210,6 +216,10 @@ export class Engine {
   checkDropouts(hold: boolean): boolean {
     const c = this.ctx;
     const n = c && c.state === "running" ? dropouts(c) : null;
+    if (n !== null && !this.switching) {
+      if (this.logged !== null && n > this.logged && this.playing()) this.heardDrops += n - this.logged;
+      this.logged = n;
+    }
     if (n === null || this.mode !== "low" || this.switching) return false;
     if (!this.playing()) { this.watch.skip(n); return false; }
     if (!this.watch.update(n, performance.now()) || hold) return false;

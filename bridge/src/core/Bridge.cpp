@@ -549,6 +549,11 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
     }
     if (t == "ping") return send(s, {{"t", "pong"}, {"at", num(msg, "at", 0)}});
     if (!s.authed) return fail("unauthenticated");
+    // The page's Audio menu: whether plug-ins with silence in and out skip processing (Chain::sleepSilent).
+    if (t == "sleep") {
+        Chain::sleepSilent.store(!(msg.contains("on") && msg["on"].is_boolean()) || msg["on"].get<bool>());
+        return;
+    }
 
     if (t == "plugins" || t == "scan") {
         if (t == "scan") startScan();  // its lists follow as each format is done
@@ -1157,7 +1162,7 @@ void Bridge::sendStats() {
             if (!ts.chain) continue;
             const Chain::Stats cs = ts.chain->takeStats();
             json slots = json::array();
-            for (const auto& [key, load] : cs.slots) slots.push_back({{"key", key}, {"load", load}});
+            for (const auto& sl : cs.slots) slots.push_back({{"key", sl.key}, {"load", sl.load}, {"asleep", sl.asleep}});
             tracks.push_back({{"track", track}, {"load", cs.load}, {"latency", ts.chain->latency()},
                               {"backlog", ts.chain->backlog()}, {"resets", cs.resets}, {"late", cs.late},
                               {"slots", slots}});

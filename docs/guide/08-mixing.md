@@ -211,7 +211,8 @@ by name ([Inserts](05-arrangement.md#inserts)).
 - The power button turns a plug-in off; the swap button replaces it with
   another plug-in in the same place.
 - While playing, each card shows its CPU, and the line above the cards shows
-  the track's total plug-in CPU and latency.
+  the track's total plug-in CPU and latency. A card that says **Asleep:
+  silent** is resting on silence (see Audio settings below).
 - Click the arrow by a plug-in's name, or double-click its title bar, to
   **fold** it to a narrow strip with its name and preset written up the side,
   as in Live. Double-click the strip, or click its arrow, to open it again.
@@ -425,5 +426,38 @@ plays dry.
 **Audio** in the info bar (the gauge; point at it to see your latency) opens the Audio menu: output latency
 (**Low** or **Safe**), dropouts and your device's sample rate. Togeda moves to
 Safe by itself if Low drops out 3 times in 10 seconds while playing, and the
-Audio menu then says when it did. Dropouts while nothing plays don't count,
-and the count covers the whole session, also across switches.
+Audio menu then says when it did. Dropouts while nothing plays don't count.
+
+![Audio menu with dropouts and plug-ins](images/audio-menu.png)
+
+### Dropouts
+
+Every dropout you hear while playing gets a **yellow mark** in the ruler's
+play strip and a line in the Audio menu that says where and why, as Ardour
+marks xruns:
+
+- **The computer was too busy to keep up**: the browser's audio output ran
+  late. Close other apps or tabs, or pick **Safe**.
+- **Bass: plug-ins came back late (heaviest: …)**: Togeda Bridge returned
+  that track's plug-ins too late, so it played without them for a moment. The
+  heaviest plug-in on the track is named.
+- **Audio memory full**: some clips stayed silent.
+
+Click a line to move the playhead there and play the spot again. Dropouts
+close together count as one line. **Clear** empties the list and the marks.
+They stay in your tab only, not in the song.
+
+### Plug-ins
+
+With Togeda Bridge running, the Audio menu also lists the **heaviest
+plug-ins** while playing, as a share of one core (like Ableton's Performance
+Impact). Click one to open its track in Track View.
+
+- **Sleep silent plug-ins** (on): a plug-in with a second of silence going in
+  and coming out rests until sound comes, as with Pro Tools' Dynamic Plug-in
+  Processing. A reverb or delay stays awake until its tail dies away. Turn
+  it off if a plug-in makes sound on its own, like noise or tape hiss.
+- **Plug-ins off for this song (safe mode)** opens the song without loading
+  its plug-ins. If Togeda Bridge closes twice in a row while loading a song's
+  plug-ins, Togeda turns this on by itself and a bar names the plug-in that
+  was loading: choose **Keep Off** or **Load Plug-ins**.

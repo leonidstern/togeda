@@ -20,6 +20,7 @@ import { SessionView } from "./Session";
 import { Shortcuts } from "./Shortcuts";
 import { Toolbar } from "./Toolbar";
 import { UpdateBar } from "./UpdateBar";
+import { SafeBar } from "./SafeBar";
 import { PictureWindow, ShareSheet, SpotSheet } from "./Picture";
 import { FadesSheet } from "./FadesSheet";
 import { StripPanel } from "./StripPanel";
@@ -39,6 +40,7 @@ export function App({ ctx, project }: { ctx: Ctx; project: string }) {
     <AppContext.Provider value={ctx}>
       <Toolbar key={k("Toolbar")} />
       <UpdateBar key={k("UpdateBar")} />
+      <SafeBar key={k("SafeBar")} />
       <CollabBanner key={k("CollabBanner")} />
       <div id="middle" className="flex-1 min-h-0 flex relative">
         {!REVIEW && <Browser />}

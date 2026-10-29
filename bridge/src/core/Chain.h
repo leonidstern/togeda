@@ -36,6 +36,11 @@ struct Slot {
     // 1 = processing, 0 = bypassed; ramps between them so on/off doesn't click.
     // Negative until the slot's first block.
     float mix = -1;
+    // Sleeping when silent (Pro Tools' Dynamic Plug-in Processing): frames in
+    // a row with silence in and out. Past a second (plus the plug-in's
+    // latency) a silent block skips the plug-in; any sound wakes it.
+    int quiet = 0;
+    std::atomic<bool> asleep{false};
     std::vector<float> dry[2];
     // CPU time in this plug-in since the last stats (Chain::takeStats).
     std::atomic<double> busyMs{0};
@@ -96,13 +101,20 @@ public:
     // 10 %), each slot's share, and how many times the plug-ins were reset (a
     // new epoch: play, seek, edit), which is costly for big reverbs; and how
     // many blocks were dropped as too late.
+    struct SlotStats {
+        std::string key;
+        double load = 0;
+        bool asleep = false;
+    };
     struct Stats {
         double load = 0;
-        std::vector<std::pair<std::string, double>> slots;
+        std::vector<SlotStats> slots;
         int resets = 0;
         int late = 0;
     };
     Stats takeStats();
+    // Silent plug-ins sleep (on by default). Any thread; read by every chain.
+    static std::atomic<bool> sleepSilent;
     // Main thread: each metered slot's levels since the last call, oldest first.
     std::vector<std::pair<std::shared_ptr<Slot>, std::vector<Slot::Level>>> takeLevels();
 

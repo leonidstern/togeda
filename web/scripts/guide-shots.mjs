@@ -1,5 +1,5 @@
 // Retakes the user guide's Arrangement, Inserts, Clip View, Takes, Export, Share,
-// Comments, New Comment, Session View, Mixer and Undo History pictures
+// Comments, New Comment, Session View, Mixer, Undo History and Audio menu pictures
 // (docs/guide/images) on the local stack: Anna's "Night Drive" demo song with
 // Ben in it, at 1440x860, 2x. Run after a change to what they show.
 // Usage: node web/scripts/guide-shots.mjs http://localhost:4173/ [out dir] (API on :8081)
@@ -184,5 +184,26 @@ await A.waitForSelector("#undo-list [data-step]");
 await A.hover("#undo-list .undo-step:not(.redo):not(.now) >> nth=0");
 await A.waitForTimeout(600);
 await A.screenshot({ path: `${OUT}undo-history.png` });
+
+// Audio menu while Togeda Bridge runs: three dropouts heard (the ruler marks
+// them) and the heaviest plug-ins, one asleep. Bridge's stats are set by hand.
+await A.keyboard.press("Escape");
+await A.evaluate(() => {
+  const { model, bridge, drops } = __arrange, by = (n) => model.tracks().find((t) => t.name === n);
+  const bar = model.ticksPerBar(), vox = by("Vocals"), drums = by("Drums"), keys = by("Keys");
+  bridge.state = "ready";
+  for (const t of [vox, drums, keys]) bridge.chains.set(t.id, { stream: 0, latency: 0, slots: t.fx.map((f) => ({ key: f.key, plugin: f.plugin, name: f.name, status: "ok" })) });
+  const load = [[vox, 3, 0.212], [vox, 1, 0.064], [drums, 1, 0.047], [vox, 0, 0.021], [keys, 0, 0]];
+  for (const [t, i, l] of load) bridge.slotLoad.set(`${t.id}|${t.fx[i].key}`, l);
+  bridge.asleep.add(`${keys.id}|${keys.fx[0].key}`);
+  drops.clear();
+  drops.add({ tick: 9 * bar, cause: "output", n: 2 }, Date.now() - 60000);
+  drops.add({ tick: 17 * bar, cause: "plugins", track: vox.id, plugin: "ValhallaRoom" });
+  bridge.change("ready");  // private in TS: tells the panels
+});
+await A.click("#audio-toggle");
+await A.waitForSelector("#audio-drops");
+await A.waitForTimeout(600);
+await A.screenshot({ path: `${OUT}audio-menu.png`, clip: await A.locator("#audio-menu").boundingBox() });
 await browser.close();
 console.log("saved to", OUT);
