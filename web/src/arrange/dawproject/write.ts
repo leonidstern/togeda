@@ -3,7 +3,7 @@
 // for ./read.ts. What goes in:
 //   - audio tracks, return tracks (role "effect") and Main (role "master"),
 //     with volume, pan, mute, colour, sends and Audio To (the channel
-//     destination);
+//     destination); a group as a Track (role "submix") with its tracks inside;
 //   - what each track plays: clips, take lanes as their comp, with fades. Clip
 //     gain and a picked channel are baked into the audio file, since
 //     DAWproject clips have neither. A warped clip's mode goes in the audio's
@@ -252,18 +252,21 @@ export function writeDawproject(model: Model, opts: WriteOptions): WriteResult {
 
   const structure: string[] = [];
   const routes = model.routes();
-  for (const t of [...tracks, ...returns]) {
+  // A group is a Track with its tracks nested inside it, its Channel a "submix".
+  const trackXml = (t: (typeof tracks)[number]): string => {
     const out = routes.get(t.id)?.to;
     const sends = t.kind === "audio" ? returns.filter((r) => t.sends[r.id] && t.sends[r.id][0] > SEND_OFF_DB).map((r) => {
       const [db, pre] = t.sends[r.id];
       return tag("Send", { destination: channelOf.get(r.id), type: pre ? "pre" : "post", id: id() },
         tag("Volume", { max: 2, min: 0, unit: "linear", value: gain(db), id: id(), name: "Send" }) + tag("Enable", { value: true, id: id() }));
     }) : [];
-    structure.push(tag("Track", { contentType: "audio", loaded: true, id: trackOf.get(t.id), name: t.name, color: color(t.color) },
-      tag("Channel", { audioChannels: 2, destination: (out && channelOf.get(out)) || masterChannel, role: t.kind === "return" ? "effect" : "regular", solo: false, id: channelOf.get(t.id) },
+    const members = t.group ? tracks.filter((k) => k.parent === t.id).map(trackXml).join("") : "";
+    return tag("Track", { contentType: "audio", loaded: true, id: trackOf.get(t.id), name: t.name, color: color(t.color) },
+      tag("Channel", { audioChannels: 2, destination: (out && channelOf.get(out)) || masterChannel, role: t.kind === "return" ? "effect" : t.group ? "submix" : "regular", solo: false, id: channelOf.get(t.id) },
         devicesXml(t) + tag("Mute", { value: t.mute, id: id(), name: "Mute" }) + pan(t.pan, t.id)
-        + (sends.length ? tag("Sends", {}, sends.join("")) : "") + volume(t.volumeDb, t.id))));
-  }
+        + (sends.length ? tag("Sends", {}, sends.join("")) : "") + volume(t.volumeDb, t.id)) + members);
+  };
+  for (const t of [...tracks.filter((t) => !t.parent), ...returns]) structure.push(trackXml(t));
   const masterId = model.masterId();
   const main = model.masterTrack();
   structure.push(tag("Track", { contentType: "audio", loaded: true, id: masterTrack, name: "Main" },

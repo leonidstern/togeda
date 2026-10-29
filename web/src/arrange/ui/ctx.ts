@@ -48,6 +48,8 @@ export type LocalState = {
   selectedTrack: string | null;
   /** Several selected tracks (Cmd- or Shift-click on headers), with selectedTrack among them; empty for one. */
   trackSel: string[];
+  /** Group tracks folded closed on this screen (their members hidden). */
+  closedGroups: Set<string>;
   armed: string | null;                      // track that records (one at a time in the MVP)
   solo: Set<string>;
   audition: { track: string; lane: string } | null;
@@ -123,6 +125,8 @@ export type Ctx = {
   rows: () => Row[];
   /** The selected tracks in track order (one, or several with Cmd- or Shift-click). */
   selectedTracks: () => string[];
+  /** Whether a track is inside a closed group, so its row and column don't show. */
+  inClosedGroup: (t: Track) => boolean;
   canEdit: () => boolean;
   myColor: () => string;
   others: () => [string, Presence][];
@@ -245,7 +249,7 @@ export type Ctx = {
     openProject(id: string): void;
     renameProject(name: string): Promise<void>;
     fold(track: string): void; mute(track: string): void; solo(track: string): void; arm(track: string): void;
-    audition(key: string): void; openFx(track: string): void; selectTrack(track: string, how?: "toggle" | "extend"): void;
+    audition(key: string): void; openFx(track: string): void; selectTrack(track: string, how?: "toggle" | "extend"): void; foldGroup(track: string): void;
     rename(track: string, name: string): void;
     volume(id: string, db: number, commit: boolean): void;
     /** A track's send to a return (ENG-24): level heard live while dragging, saved on commit. */

@@ -146,7 +146,8 @@ export const MenuCheck = ({ on, small }: { on?: boolean; small?: boolean }) =>
  * mount and again over the next frames, because a menu or dialog closing
  * around it puts focus back where it was, and the typed name then ran as
  * shortcuts (scenario run, 2026-10-28). `early()` is true while that can
- * happen, so a blur then isn't the user leaving the field.
+ * happen, so a blur then isn't the user leaving the field. A key or pointer
+ * press ends the hold.
  */
 export function useTypingFocus<T extends HTMLElement>() {
   const ref = useRef<T>(null);
@@ -154,13 +155,18 @@ export function useTypingFocus<T extends HTMLElement>() {
   useEffect(() => {
     born.current = performance.now();
     let n = 0, raf = 0;
+    // Once the user presses a key or the pointer, focus is theirs: Down from
+    // a plug-in search into its list stays in the list.
+    const mine = () => { n = 4; cancelAnimationFrame(raf); };
     const hold = () => {
       const el = ref.current;
       if (el && document.activeElement !== el) el.focus();
       if (++n < 4) raf = requestAnimationFrame(hold);
     };
     hold();
-    return () => cancelAnimationFrame(raf);
+    addEventListener("keydown", mine, true);
+    addEventListener("pointerdown", mine, true);
+    return () => { mine(); removeEventListener("keydown", mine, true); removeEventListener("pointerdown", mine, true); };
   }, []);
   const early = () => performance.now() - born.current < 300;
   return { ref, early };

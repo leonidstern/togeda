@@ -121,6 +121,10 @@ follow, add one line here in the same PR.
   signature changes on whole bars (`sigs`), drawn on a tempo track under the
   ruler (shown once the song has a change). Session View clips and Togeda
   Bridge plug-ins still see the song's first tempo.
+- Group tracks are Logic summing stacks (tree nodes with `group: true`,
+  tracks as children, nestable, always summing). Cmd+G groups selected
+  tracks; in Track View it still groups plug-ins into a rack. .dawproject
+  groups import and export as real groups.
 - Takes: comping like Pro Tools playlists (copy any range to Main, Shift+
   Option+Up); take lanes hidden by default.
 - Clip mouse zones like Live: the clip's name bar moves it, the rest selects

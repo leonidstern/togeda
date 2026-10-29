@@ -188,6 +188,7 @@ export async function importDawproject(file: File, h: {
       fx, auto, clips: out,
       sends: t.sends.flatMap((s) => (index.has(s.to) ? [{ to: index.get(s.to)!, db: s.db, pre: s.pre }] : [])),
       out: t.out !== undefined && index.has(t.out) ? index.get(t.out)! : null,
+      group: t.group, parent: t.parent !== undefined && index.has(t.parent) ? index.get(t.parent)! : null,
     };
   });
   const mainFx = modelFx(plan.master.fx);
@@ -232,9 +233,10 @@ export async function importDawproject(file: File, h: {
     model.doc.commit();
   });
 
-  const audio = tracks.filter((t) => t.kind === "audio").length, returns = tracks.length - audio;
+  const groups = tracks.filter((t) => t.group).length;
+  const audio = tracks.filter((t) => t.kind === "audio").length - groups, returns = tracks.length - audio - groups;
   report.imported.push(
-    [plural(audio, "audio track"), returns ? plural(returns, "return track") : "", plural(clipCount, "clip"),
+    [plural(audio, "audio track"), groups ? plural(groups, "group") : "", returns ? plural(returns, "return track") : "", plural(clipCount, "clip"),
       fxCount ? plural(fxCount, "plug-in") : "", laneCount ? plural(laneCount, "automation lane") : "",
       spec.markers.length ? plural(spec.markers.length, "marker") : "",
       usedScenes.size ? `${plural(usedScenes.size, "scene")} with ${plural(slotCount, "Session View clip")}` : ""].filter(Boolean).join(", "),

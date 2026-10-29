@@ -148,6 +148,7 @@ const freshState = (): LocalState => ({
   laneSel: null,
   selectedTrack: null,
   trackSel: [],
+  closedGroups: new Set<string>(),
   armed: null,
   solo: new Set<string>(),
   audition: null,
@@ -404,6 +405,7 @@ const ctx: Ctx = {
   collab: () => collab,
   rows: () => rows,
   selectedTracks: () => selectedTracks(),
+  inClosedGroup: (t) => inClosedGroup(t),
   canEdit, myColor, others, trackColor, personColor, fmtPos, audioState, fxTrouble, projectName, projectId: () => project, toast,
   warpPending: (c) => isWarped(c) && engine.warps.pending(c, warpTempoOf(c)),
   warpFailed: (c) => isWarped(c) && engine.warps.failedFor(c, warpTempoOf(c)),
@@ -493,6 +495,7 @@ const ctx: Ctx = {
     loadDemo,
     trackHeight: setTrackHeight,
     fold(id) { st.takesShown.has(id) ? st.takesShown.delete(id) : st.takesShown.add(id); invalidate(); },
+    foldGroup(id) { st.closedGroups.has(id) ? st.closedGroups.delete(id) : st.closedGroups.add(id); invalidate(); },
     mute: (id) => { const on = !model.track(id)?.mute; forTracks(id, (x) => { if (!!model.track(x)?.mute !== on) toggleMute(x); }); },
     solo: (id) => { const on = !st.solo.has(id); forTracks(id, (x) => { if (st.solo.has(x) !== on) toggleSolo(x); }); },
     arm(id) { if (!rec.on) { setArmed(st.armed === id ? null : id); invalidate(); } },
@@ -664,6 +667,12 @@ function heardTick(): number {
 
 // ---------- Scene ----------
 
+/** Whether a track is inside a group that's closed (folded) on this screen. */
+function inClosedGroup(t: Track): boolean {
+  for (let p = t.parent, k = 0; p && k < 16; p = model.track(p)?.parent, k++) if (st.closedGroups.has(p)) return true;
+  return false;
+}
+
 /** Source frames of a clip's audio after its end (Infinity until the file is in). */
 const audioAfter = (c: Clip) => { const f = c.blob ? media.get(c.blob)?.frames : undefined; return f === undefined ? Infinity : f - (c.span.o + c.span.n); };
 function buildScene(): Scene {
@@ -676,7 +685,14 @@ function buildScene(): Scene {
   let y = picEdit.addRow(rows, 0, st.heights.get("picture") ?? PICTURE_H);
   if (!REVIEW) y = tempoEdit.addRow(rows, y);
   const rowOf = new Map<string, number>();
+  const foldedInto = new Map<string, number>(); // a track in a closed group -> the row its clips show on, dimmed (Logic)
   for (const t of tracks) {
+    if (inClosedGroup(t)) { // a closed group shows only its own row
+      let g = t.parent ? model.track(t.parent) : undefined, row: number | undefined;
+      for (let k = 0; g && k < 16; g = g.parent ? model.track(g.parent) : undefined, k++) if (st.closedGroups.has(g.id)) row = rowOf.get(g.id); // the outermost closed one
+      if (row !== undefined) foldedInto.set(t.id, row);
+      continue;
+    }
     rowOf.set(t.id, rows.length);
     const h = st.heights.get(t.id) ?? autoHeight(t.id);
     rows.push({ key: t.id, kind: "track", trackId: t.id, y, h, color: trackColor(t) });
@@ -721,6 +737,7 @@ function buildScene(): Scene {
   const usedBy = new Map<string, { s: number; e: number; label: string }[]>();
   const sliver = model.framesToTicks(model.rate() / 10); // no tag for a sliver (F4)
   for (const t of tracks) {
+    if (!rowOf.has(t.id)) continue; // inside a closed group
     for (const p of model.compPieces(t, clips)) {
       const lane = t.lanes.find((l) => l.id === p.clip.lane)!;
       const key = `${p.clip.id}@${p.section.key}`;
@@ -749,7 +766,13 @@ function buildScene(): Scene {
     const span = preview?.get(c0.id) ?? c0.span;
     const c = { ...c0, span };
     const row = c.lane ? rowOf.get(`${t.id}/${c.lane}`) : rowOf.get(span.t);
-    if (row === undefined) continue; // folded lane
+    if (row === undefined) {
+      const g = c.lane ? undefined : foldedInto.get(span.t);
+      // A closed group shows its tracks' clips on its own row, dimmed, to see but not edit.
+      if (g !== undefined) out.push({ key: `${c.id}^`, clipId: c.id, row: g, s: span.s, e: span.s + model.lengthTicks(c), name: c.name,
+        color: clipLook(c, t), muted: t.mute || !!c.mute, pending: missing(c.blob), wave: wave(c, span.s), ring: null, tag: null, dim: true, editable: false });
+      continue; // folded lane
+    }
     const s = span.s, e = span.s + model.lengthTicks(c);
     const fades = fadeDraft?.clip === c.id ? fadeDraft.fades : c.blob ? fadesOf(c, media.get(c.blob)?.frames) : null;
     out.push({
@@ -1314,7 +1337,7 @@ async function startRecording() {
   if (!canEdit() || rec.on || rec.saving || !engine.ready) return;
   // Nothing armed: the selected track if it has no audio yet, else a new
   // track, so a take never replaces what another track plays (B8).
-  const empty = (id: string | null) => id && model.track(id)?.kind === "audio" && !model.clips().some((c) => c.span.t === id);
+  const empty = (id: string | null) => id && model.track(id)?.kind === "audio" && !model.track(id)?.group && !model.clips().some((c) => c.span.t === id);
   const track = (st.armed && model.track(st.armed) ? st.armed : null)
     ?? (empty(st.selectedTrack) ? st.selectedTrack : null)
     ?? model.addTrack(`Audio ${model.tracks().length + 1}`);
@@ -1476,7 +1499,8 @@ function local(ev: MouseEvent) {
   const r = canvasEl.getBoundingClientRect();
   return { x: ev.clientX - r.left, y: ev.clientY - r.top };
 }
-function trackRows(): number[] { return rows.map((r, i) => (r.kind === "track" ? i : -1)).filter((i) => i >= 0); }
+/** Rows that can hold clips (a group's row sums its tracks and holds none). */
+function trackRows(): number[] { return rows.map((r, i) => (r.kind === "track" && !model.track(r.trackId)?.group ? i : -1)).filter((i) => i >= 0); }
 
 canvasEl.addEventListener("pointerdown", (ev) => {
   const { x, y } = local(ev);
@@ -1746,7 +1770,7 @@ canvasEl.addEventListener("pointermove", (ev) => {
   const dt = h.tick - d.tick0;
   if (Math.abs(x - d.x0) > 2 || Math.abs(y - d.y0) > 2) d.moved = true; // a move to another track can be straight down (F1)
   const tracksRows = trackRows();
-  const rowShift = h.area === "lane" && h.row !== null && rows[h.row].kind === "track" && rows[d.row0].kind === "track"
+  const rowShift = h.area === "lane" && h.row !== null && tracksRows.includes(h.row) && rows[d.row0].kind === "track"
     ? tracksRows.indexOf(h.row) - tracksRows.indexOf(d.row0) : 0;
   const all = model.clips();
   const lead = d.orig.get(d.primary)!;
@@ -2601,7 +2625,7 @@ function deleteSelection() {
 /** Pastes at `at` on `track`, keeping the copied clips' track layout below it (Logic, Live). */
 function paste(at = playheadTick(), track = st.selectedTrack) {
   if (!clipboard.length || !canEdit()) return;
-  const order = model.tracks().map((t) => t.id);
+  const order = model.tracks().filter((t) => !t.group).map((t) => t.id); // groups hold no clips
   const src = clipboard.map((c) => order.indexOf(c.span.t));
   const first = Math.min(...src.map((i) => (i < 0 ? Infinity : i)));
   const base = Number.isFinite(first) ? first : 0;
@@ -2735,6 +2759,7 @@ function duplicateTrack(id = st.selectedTrack) {
   const nid = model.duplicateTrack(t.id);
   if (!nid) return;
   st.selectedTrack = nid;
+  st.trackSel = [];
   invalidate();
   ui.bump();
   toast(`Duplicated ${t.name}. ${keyLabel("Mod+Z")} takes the copy away.`);
@@ -2788,9 +2813,31 @@ function ungroupFx(only?: string) {
   for (const r of racks) model.ungroupFx(t.id, r);
   if (racks.size) { st.fxSel = t.fx.filter((s) => s.rack && racks.has(s.rack)).map((s) => s.key); ui.bump(); }
 }
+const fxGrouping = () => !!fxTrack() && st.fxSel.length > 0;
+const fxUngrouping = () => { const t = fxTrack(); return !!t && fxUnits(t, st.fxSel).some((s) => s.rack); };
+/** Cmd+G on tracks: a group track (Logic's summing stack) with the selected tracks in it. */
+function groupSelectedTracks() {
+  const ids = selectedTracks().filter((x) => model.track(x)?.kind === "audio");
+  if (!ids.length || !canEdit()) return;
+  const id = model.groupTracks(ids, `Group ${model.tracks().filter((t) => t.group).length + 1}`);
+  if (!id) return;
+  st.trackSel = [];
+  st.selectedTrack = id;
+  st.closedGroups.delete(id);
+  toast(`Grouped ${ids.length} track${ids.length === 1 ? "" : "s"}. ${keyLabel("Mod+Shift+G")} ungroups them.`);
+  invalidate();
+}
+function ungroupSelected() {
+  const g = model.track(st.selectedTrack);
+  if (!g?.group || !canEdit()) return;
+  const first = g.id === st.selectedTrack ? model.members(g.id)[0] : null;
+  model.ungroup(g.id);
+  st.selectedTrack = first;
+  invalidate();
+}
 const hasClips = () => clipIds().length > 0;
 const hasSel = () => hasClips() || !!st.range;
-const audioTrackSelected = () => !!st.selectedTrack && model.tracks().some((t) => t.id === st.selectedTrack);
+const audioTrackSelected = () => !!st.selectedTrack && model.tracks().some((t) => t.id === st.selectedTrack && !t.group);
 
 // ---------- Clip Mute, color, Reverse, Consolidate (./clipTools.ts) ----------
 
@@ -2908,9 +2955,13 @@ commands.push(
   { id: "spot", label: "Spot Clip to Timecode…", group: "Edit", keys: ["Alt+P"], run: () => picEdit.openSpot(), enabled: () => !!model.video() },
   { id: "spot-stamp", label: "Spot to Original Time Stamp", group: "Edit", keys: [], run: () => spotToStamp(), enabled: () => selectedClips().some((c) => stampOf(c) !== null) },
 
-  { id: "group-fx", label: "Group Plug-ins", group: "Tracks", keys: ["Mod+G"], run: () => groupFx(), enabled: () => !!fxTrack() && st.fxSel.length > 0 },
-  { id: "ungroup-fx", label: "Ungroup Plug-ins", group: "Tracks", keys: ["Mod+Shift+G"], run: () => ungroupFx(),
-    enabled: () => { const t = fxTrack(); return !!t && fxUnits(t, st.fxSel).some((s) => s.rack); } },
+  // Cmd+G groups the plug-ins selected in Track View, else the selected tracks (Leo 2026-10-28).
+  { id: "group-fx", label: "Group Tracks or Plug-ins", group: "Tracks", keys: ["Mod+G"], run: () => (fxGrouping() ? groupFx() : groupSelectedTracks()),
+    enabled: () => fxGrouping() || selectedTracks().some((x) => model.track(x)?.kind === "audio") },
+  { id: "ungroup-fx", label: "Ungroup Tracks or Plug-ins", group: "Tracks", keys: ["Mod+Shift+G"], run: () => (fxUngrouping() ? ungroupFx() : ungroupSelected()),
+    enabled: () => fxUngrouping() || !!model.track(st.selectedTrack)?.group },
+  { id: "group-tracks", label: "Group Tracks", group: "Tracks", keys: [], run: () => groupSelectedTracks(),
+    enabled: () => selectedTracks().some((x) => model.track(x)?.kind === "audio") },
   { id: "new-track", label: "New Audio Track", group: "Tracks", keys: ["Mod+Alt+T"], run: newTrack },
   { id: "duplicate-track", label: "Duplicate Track", group: "Tracks", keys: ["Alt+Shift+D"], run: () => duplicateTrack(), enabled: audioTrackSelected },
   { id: "new-return", label: "New Return Track", group: "Tracks", keys: ["Mod+Alt+R"], run: addReturn, enabled: () => model.returns().length < MAX_RETURNS },
@@ -3452,17 +3503,27 @@ function trackMenu(id: string): MenuEntry[] {
     ] },
     ...(t.lanes.length ? [{ id: "fold", label: st.takesShown.has(id) ? "Hide Takes" : "Show Takes", keys: keyLabel("U"), run: () => ctx.act.fold(id) }] : []),
     "-",
-    { id: "track-clips", label: "Select All Clips on Track", run: () => select(scene.clips.filter((c) => c.editable && rows[c.row]?.trackId === id).map((c) => c.key)) },
+    ...(t.group ? [
+      { id: "fold-group", label: st.closedGroups.has(id) ? "Open Group" : "Close Group", run: () => ctx.act.foldGroup(id) },
+      { id: "ungroup", label: "Ungroup Tracks", keys: keyLabel("Mod+Shift+G"), disabled: ro, run: () => { st.selectedTrack = id; ungroupSelected(); } },
+    ] : [
+      { id: "group-tracks", label: selectedTracks().length > 1 && selectedTracks().includes(id) ? `Group ${selectedTracks().length} Tracks` : "Group Track",
+        keys: keyLabel("Mod+G"), disabled: ro, run: () => { if (!selectedTracks().includes(id)) selectTrack(id); groupSelectedTracks(); } },
+      ...(t.parent ? [{ id: "out-of-group", label: "Move Out of Group", disabled: ro, run: () => model.moveIntoGroup(id, null) }] : []),
+    ]),
+    "-",
+    ...(t.group ? [] : [{ id: "track-clips", label: "Select All Clips on Track", run: () => select(scene.clips.filter((c) => c.editable && rows[c.row]?.trackId === id).map((c) => c.key)) },
+    ]),
     { id: "plugins", label: "Show Plug-ins", run: () => ctx.act.openFx(id) },
-    ...(chains(model).some((x) => x.id === id) ? [{ id: "commit-track", label: "Commit Track", disabled: ro || committing.has(id), run: () => void commit(id) }] : []),
+    ...(!t.group && chains(model).some((x) => x.id === id) ? [{ id: "commit-track", label: "Commit Track", disabled: ro || committing.has(id), run: () => void commit(id) }] : []),
     "-",
     cmd("new-track"),
-    cmd("duplicate-track", { run: () => duplicateTrack(id), disabled: ro }),
+    ...(t.group ? [] : [cmd("duplicate-track", { run: () => duplicateTrack(id), disabled: ro })]),
     cmd("new-return"),
-    { id: "delete-track", label: "Delete Track", danger: true, disabled: ro, run: () => {
+    { id: "delete-track", label: t.group ? "Delete Group and Its Tracks" : "Delete Track", danger: true, disabled: ro, run: () => {
       model.deleteTrack(id);
       if (st.selectedTrack === id) st.selectedTrack = null;
-      toast(`Deleted ${t.name}. ${keyLabel("Mod+Z")} brings it back.`);
+      toast(`Deleted ${t.name}${t.group ? " and its tracks" : ""}. ${keyLabel("Mod+Z")} brings ${t.group ? "them" : "it"} back.`);
     } },
   ];
 }
@@ -3891,7 +3952,7 @@ function dropTarget(ev: DragEvent): { row: number | null; trackId: string | null
   const h = canvas.hit(scene, view(), x, Math.max(RULER_H, y));
   const row = h.area === "lane" ? h.row : null;
   const r = row !== null ? rows[row] : null;
-  const trackId = r && r.kind !== "master" && r.kind !== "picture" ? r.trackId : null;
+  const trackId = r && r.kind !== "master" && r.kind !== "picture" && !model.track(r.trackId)?.group ? r.trackId : null;
   return { row: trackId ? row : rows.length, trackId, tick: snap(h.tick) };
 }
 timeline.addEventListener("dragover", (ev) => {
@@ -3968,7 +4029,7 @@ async function playItem(key: string, type: string, data: string, name?: string) 
 /** Where a double-click (or Return) puts an item: the selected track at the playhead, else a new track. */
 function defaultTarget(): { track: string | null; tick: number } {
   const t = model.track(st.selectedTrack);
-  return { track: t?.kind === "audio" ? t.id : null, tick: snap(playheadTick()) };
+  return { track: t?.kind === "audio" && !t.group ? t.id : null, tick: snap(playheadTick()) };
 }
 
 /** Audio onto `track` (or new tracks) at `tick`, as one undo step. Several files always get a track each. */
