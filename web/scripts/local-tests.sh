@@ -97,6 +97,18 @@ fi
 # ---------- Results folder ----------
 
 OUT="${OUT_ROOT:-$WEB/test-results}/$(date +%Y-%m-%d-%H%M)"
+# One run at a time: two runs share the ports, the test database and the
+# builds (two Claude sessions on one Mac did this). A lock left by a run that
+# is gone is taken over.
+LOCK="${XDG_CACHE_HOME:-$HOME/.cache}/togeda-tests/run.lock"
+mkdir -p "$(dirname "$LOCK")"
+if ! mkdir "$LOCK" 2>/dev/null; then
+  other="$(cat "$LOCK/pid" 2>/dev/null)"
+  if [ -n "$other" ] && kill -0 "$other" 2>/dev/null; then
+    echo "Another test run is going (PID $other, $(ps -o lstart= -p "$other")). Wait for it to finish, then run this again."; exit 1
+  fi
+fi
+echo $$ > "$LOCK/pid"
 mkdir -p "$OUT/e2e"
 ln -sfn "$OUT" "${OUT_ROOT:-$WEB/test-results}/latest"
 # Keep the newest 14 runs' results (about 10 MB each).
@@ -131,18 +143,31 @@ export PATH="$RUN_TMP/bin:$PATH"
 OWN_DB=""
 # With their children (wrangler runs workerd under pnpm), by PID.
 kill_tree() { local c; for c in $(pgrep -P "$1" 2>/dev/null); do kill_tree "$c"; done; kill "$1" 2>/dev/null || true; }
+TEST_PID=""
 cleanup() {
+  # The test running when the run stops: its relay, media-jobs and workerd too.
+  [ -n "$TEST_PID" ] && kill -- "-$TEST_PID" 2>/dev/null || true
   for p in ${PIDS[@]+"${PIDS[@]}"}; do kill_tree "$p"; done
   sleep 1
   rm -rf "$RUN_TMP"
   # The test database goes too (made fresh at the start of each run).
   [ -n "$OWN_DB" ] && psql "$OWN_DB" -qc "drop database if exists togeda_tests with (force)" >/dev/null 2>&1 || true
+  [ "$(cat "$LOCK/pid" 2>/dev/null)" = "$$" ] && rm -rf "$LOCK"
 }
 trap cleanup EXIT INT TERM
 up() { (echo > "/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
 wait_http() { for _ in $(seq "${2:-60}"); do curl -sf "$1" >/dev/null 2>&1 && return 0; sleep 1; done; say "not up: $1"; return 1; }
-for p in 8080 8081 8082 4173 8120; do
-  if up "$p"; then echo "Port $p is in use (your own local stack?). Stop it, then run this again."; exit 1; fi
+# The stack's ports and the ones the browser tests start their own relays and
+# media-jobs on. With the lock held no other run is going, so a Togeda process
+# there (anything started from this repo) was left by a stopped run and is
+# stopped; another app's is reported.
+for p in 8080 8081 8082 4173 8120 8086 8089 8091 8093 8094 8095 8096 8097 8098 8099 8100 8101 8102 8103 8104 8105; do
+  up "$p" || continue
+  for pid in $(lsof -tiTCP:"$p" -sTCP:LISTEN 2>/dev/null); do
+    case "$(ps -o command= -p "$pid")" in *"$ROOT/"*) echo "Port $p: stopping a Togeda process left by an earlier run (PID $pid)"; kill "$pid" 2>/dev/null ;; esac
+  done
+  sleep 1
+  if up "$p"; then echo "Port $p is in use by $(lsof -nP -iTCP:"$p" -sTCP:LISTEN | awk 'NR==2 {print $1" (PID "$2")"}') (your own local stack?). Stop it, then run this again."; exit 1; fi
 done
 # The media edge takes the first free port from 8787 (another app may hold it).
 EDGE=8787
@@ -224,8 +249,10 @@ run_e2e() { # name, then env assignments
   # In a process group of its own: what a test leaves behind (wrangler's
   # workerd outlives pnpm) is stopped with it, so the next test gets the port.
   set -m; env "$@" node "scripts/$name.mjs" "$APP" >"$OUT/e2e/$name.log" 2>&1 & local pid=$!; set +m
+  TEST_PID=$pid
   if wait "$pid"; then r=Pass; else r=Fail; fi
   kill -- "-$pid" 2>/dev/null || true
+  TEST_PID=""
   local line="$r    $name ($(( $(date +%s) - t )) s)"
   [ "$r" = Fail ] && line="$line: $(grep -m1 -E '^ *FAIL|Error|error' "$OUT/e2e/$name.log" | cut -c1-140)"
   E2E_RESULTS+=("$line"); say "  $line"
