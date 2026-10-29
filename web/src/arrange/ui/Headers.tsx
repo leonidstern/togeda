@@ -76,6 +76,8 @@ const topButton = "h-ctl-sm flex-none px-1.5 inline-flex items-center rounded-2 
   + "hover:bg-sel data-selected:bg-accent data-selected:text-white";
 
 const th = "th absolute inset-x-0 flex border-b overflow-hidden";
+// Main's rows follow it to the bottom of the view when the tracks don't fit (main.tsx pinOf sets --pin), over the tracks.
+const pinned = { transform: "translateY(var(--pin, 0px))", zIndex: 1, boxShadow: "0 -1px 0 var(--pin-line, transparent)" };
 const strip = "strip w-1 my-1.5 ml-1 rounded-1 flex-none";
 
 function MasterRow({ r }: { r: Row }) {
@@ -85,7 +87,7 @@ function MasterRow({ r }: { r: Row }) {
   // Laid out as a track's header (Leo 2026-10-28): Mono and Bypass where a track has its number and S, the volume under
   // them; on the left the name with the loudness, then Main's inserts one per line.
   return (
-    <div className={cx(th, "master border-line select-none", st.selectedTrack === "master" ? "selected bg-seg" : "bg-side")} style={{ top: r.y, height: r.h }}
+    <div className={cx(th, "master border-line select-none", st.selectedTrack === "master" ? "selected bg-seg" : "bg-side")} style={{ top: r.y, height: r.h, ...pinned }}
       data-track="master" onClick={(e) => { if (!(e.target as HTMLElement).closest("button, input, [role=slider], [data-insert]")) act.selectTrack("master"); }}>
       <div className={strip} style={{ background: "var(--color-text)" }} />
       <div className="body flex-1 min-w-0 pl-2 pr-1 pt-1 pb-0.5 flex flex-col gap-0.5 overflow-hidden">
@@ -125,7 +127,7 @@ function AutoRow({ r }: { r: Row }) {
   const mode = lane?.read === false ? "off" : st.autoMode.get(track) ?? "read";
   const targets = track === "master" ? [{ id: "vol", label: "Main Volume" }] : [{ id: "vol", label: "Volume" }, { id: "pan", label: "Pan" }];
   return (
-    <div className={cx(th, "auto bg-side border-well items-center gap-1.5 pr-2 pl-5")} style={{ top: r.y, height: r.h }}
+    <div className={cx(th, "auto bg-side border-well items-center gap-1.5 pr-2 pl-5")} style={{ top: r.y, height: r.h, ...(track === "master" && pinned) }}
       data-auto={`${track}/${target}`}
       onContextMenu={(e) => { e.preventDefault(); act.autoMenu(track, target, e.clientX, e.clientY); }}>
       <div className={strip} style={{ background: r.color, opacity: 0.5 }} />

@@ -92,6 +92,9 @@ follow, add one line here in the same PR.
   bar icons. Track headers keep a colored line on the left; Leo rejected
   tinting the whole header (2026-10-28).
 - Zoom speed 1.28x per wheel notch, 1.5x for keys: don't slow it.
+- Main's row (and its automation lanes) stays at the bottom of Arrangement
+  View when the tracks don't all fit; with few tracks it sits under the last
+  one (Leo 2026-10-28).
 
 ## Product decisions already made
 

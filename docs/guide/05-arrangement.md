@@ -264,6 +264,9 @@ clip. **Save to Computer…** and DAWproject exports include the line.
   level meter.
 - **Option+=** and **Option+-** make all tracks taller or shorter. Drag a
   header's bottom edge for one track.
+- **Main** is the last row. When there are more tracks than fit, Main stays
+  at the bottom of the view and the tracks scroll behind it; scrolled all the
+  way down, it sits under the last track again.
 
 ![Track headers with inserts](images/inserts.png)
 

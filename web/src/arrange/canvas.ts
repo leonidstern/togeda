@@ -118,7 +118,21 @@ export type PictureDraw = {
 };
 /** Timecode labels for the ruler's play strip, between t0 and t1, at least `minTicks` apart. */
 export type RulerTc = (t0: number, t1: number, minTicks: number) => { tick: number; label: string }[];
-export type View = { pxPerTick: number; scrollTick: number; scrollY: number; width: number; height: number };
+export type View = { pxPerTick: number; scrollTick: number; scrollY: number; width: number; height: number; pin?: Pin };
+/**
+ * Main's rows when they stay at the bottom of the view (Leo 2026-10-28: with
+ * more tracks than fit, Main stays on screen): the rows from content y `y` on
+ * draw `shift` px higher (shift < 0), over the tracks scrolling behind them.
+ */
+export type Pin = { y: number; shift: number };
+export const pinShift = (v: View, y: number) => (v.pin && y >= v.pin.y ? v.pin.shift : 0);
+/** Where a row's top is on screen. */
+export const rowTop = (v: View, r: { y: number }) => RULER_H + r.y + pinShift(v, r.y) - v.scrollY;
+/** The content y under screen y: in Main's band at the bottom, Main's rows. */
+export const contentY = (v: View, y: number) => {
+  const ly = y - RULER_H + v.scrollY;
+  return v.pin && ly >= v.pin.y + v.pin.shift ? ly - v.pin.shift : ly;
+};
 export type Hit =
   | { area: "markers" | "bars" | "play"; tick: number }
   | { area: "lane"; tick: number; row: number | null; clip: DrawClip | null; part: "body" | "select" | "left" | "right" | "loop" | "fade-in" | "fade-out" | "curve-in" | "curve-out" | null };
@@ -257,7 +271,7 @@ export class ArrangeCanvas {
     if (y < MARKERS_H) return { area: "markers", tick };
     if (y < BARS_END) return { area: "bars", tick };
     if (y < RULER_H) return { area: "play", tick };
-    const ly = y - RULER_H + view.scrollY;
+    const ly = contentY(view, y);
     const row = scene.rows.findIndex((r) => ly >= r.y && ly < r.y + r.h);
     if (row < 0) return { area: "lane", tick, row: null, clip: null, part: null };
     // Topmost first: later clips draw on top.
@@ -268,12 +282,12 @@ export class ArrangeCanvas {
       const w = x1 - x0;
       // Fade handles sit on the top corners of the waveform and win over the edges.
       if (c.fade?.handles) {
-        const top = scene.rows[row].y - view.scrollY + RULER_H + 3 + CLIP_HEAD;
+        const top = rowTop(view, scene.rows[row]) + 3 + CLIP_HEAD;
         const near = (hx: number) => Math.abs(x - hx) <= FADE_GRAB && Math.abs(y - handleY(top)) <= FADE_GRAB;
         if (near(x0 + c.fade.fin * view.pxPerTick)) return { area: "lane", tick, row, clip: c, part: "fade-in" };
         if (!c.fade.xout && near(x1 - c.fade.fout * view.pxPerTick)) return { area: "lane", tick, row, clip: c, part: "fade-out" };
         // The curve's diamond, in the middle of each fade.
-        const bottom = scene.rows[row].y - view.scrollY + RULER_H + scene.rows[row].h - 3;
+        const bottom = rowTop(view, scene.rows[row]) + scene.rows[row].h - 3;
         for (const [a, b, rising, shape, part] of [[x0, x0 + c.fade.fin * view.pxPerTick, true, c.fade.inShape, "curve-in"], [x1 - c.fade.fout * view.pxPerTick, x1, false, c.fade.outShape, "curve-out"]] as const) {
           if (b - a < 16 || (rising ? c.fade.xin : c.fade.xout)) continue; // a crossfade is always equal power
           const [dx, dy] = curveMid(a, b, top, bottom, rising, shape);
@@ -283,7 +297,7 @@ export class ArrangeCanvas {
       const edge = Math.min(EDGE_PX, w / 4);
       // As in Live (Leo 2026-10-28, "make dragging clip on header and selecting on other zone"):
       // the clip's title bar moves it, the rest of it selects time. Take lanes comp instead.
-      const r = scene.rows[row], top = r.y - view.scrollY + RULER_H + 3;
+      const r = scene.rows[row], top = rowTop(view, r) + 3;
       if (c.loop && r.kind === "track" && w >= LOOP_MIN && y < top + CLIP_HEAD && x1 - x < LOOP_GRAB) return { area: "lane", tick, row, clip: c, part: "loop" };
       const part = x - x0 < edge ? "left" : x1 - x < edge ? "right" : r.kind === "track" && y >= top + CLIP_HEAD ? "select" : "body";
       return { area: "lane", tick, row, clip: c, part };
@@ -301,7 +315,16 @@ export class ArrangeCanvas {
     c.save();
     c.scale(this.dpr, this.dpr);
     c.clear(hex(this.ck, C.arrange));
-    this.drawLanes(c, scene, view);
+    const pin = view.pin;
+    if (pin) {
+      // The tracks above Main's band, then Main's rows in it, drawn as if scrolled to them.
+      const band = RULER_H + pin.y + pin.shift - view.scrollY;
+      this.drawLanes(c, scene, { ...view, pin: undefined }, band);
+      this.drawLanes(c, scene, { ...view, pin: undefined, scrollY: view.scrollY - pin.shift }, view.height, band);
+      this.paint.setStyle(this.ck.PaintStyle.Fill);
+      this.paint.setColor(hex(this.ck, C.ink));
+      c.drawRect(this.ck.XYWHRect(0, band - 1, view.width, 1), this.paint);
+    } else this.drawLanes(c, scene, view);
     this.drawRuler(c, scene, view);
     this.drawOverlay(c, scene, view);
     c.restore();
@@ -319,11 +342,12 @@ export class ArrangeCanvas {
     return { minor: scene.ticksPerBeat / 4, major: scene.ticksPerBar };
   }
 
-  private drawLanes(c: Canvas, scene: Scene, view: View) {
+  /** The rows, clips and lane marks between screen y `from` and `to`. */
+  private drawLanes(c: Canvas, scene: Scene, view: View, to = view.height, from = RULER_H) {
     const ck = this.ck, p = this.paint;
     const top = RULER_H, w = view.width;
     c.save();
-    c.clipRect(ck.LTRBRect(0, top, w, view.height), ck.ClipOp.Intersect, false);
+    c.clipRect(ck.LTRBRect(0, from, w, to), ck.ClipOp.Intersect, false);
     c.translate(0, top - view.scrollY);
     const visibleTop = view.scrollY, visibleBottom = view.scrollY + view.height - top;
     const { minor, major } = this.gridStep(scene, view);
@@ -1071,7 +1095,7 @@ export class ArrangeCanvas {
     p.setStyle(ck.PaintStyle.Fill);
     // The loop, while on: a dark line down the tracks at each end, no tint (as in Live, Leo 2026-10-28).
     const lastRow = scene.rows[scene.rows.length - 1];
-    const contentBottom = Math.min(view.height, RULER_H - view.scrollY + (lastRow ? lastRow.y + lastRow.h : 0));
+    const contentBottom = Math.min(view.height, lastRow ? rowTop(view, lastRow) + lastRow.h : RULER_H - view.scrollY);
     if (scene.loop.on && scene.loop.e > scene.loop.s && contentBottom > RULER_H) {
       const a = this.x(view, scene.loop.s), b = this.x(view, scene.loop.e);
       p.setColor(hex(ck, C.line, 0.9));
@@ -1083,7 +1107,7 @@ export class ArrangeCanvas {
       const r = scene.rows[xf.row];
       if (!r) continue;
       const a = this.x(view, xf.s), b = Math.max(a + 2, this.x(view, xf.e));
-      const top = RULER_H + r.y - view.scrollY + 3 + CLIP_HEAD, bottom = RULER_H + r.y + r.h - view.scrollY - 3;
+      const top = rowTop(view, r) + 3 + CLIP_HEAD, bottom = rowTop(view, r) + r.h - 3;
       if (b < 0 || a > view.width || bottom <= Math.max(RULER_H, top)) continue;
       c.save();
       c.clipRect(ck.LTRBRect(0, RULER_H, view.width, view.height), ck.ClipOp.Intersect, false);
@@ -1112,12 +1136,12 @@ export class ArrangeCanvas {
       c.drawPath(tri, p);
       tri.delete();
       const last = scene.rows[scene.rows.length - 1];
-      const bottom = Math.min(view.height, RULER_H - view.scrollY + (last ? last.y + last.h : 0));
+      const bottom = Math.min(view.height, last ? rowTop(view, last) + last.h : RULER_H - view.scrollY);
       c.drawRect(ck.LTRBRect(px - 0.5, MARKERS_H, px + 0.5, Math.max(RULER_H, bottom)), p);
     }
     // Collaborators' cursors (PUX-41).
     for (const u of scene.cursors) {
-      const x = this.x(view, u.tick), y = RULER_H + u.y - view.scrollY;
+      const x = this.x(view, u.tick), y = rowTop(view, u);
       if (x < 0 || x > view.width || y < RULER_H || y > view.height) continue;
       const arrow = this.poly([x, y, x + 12, y + 6.5, x + 6.5, y + 8, x + 4, y + 14]);
       p.setColor(hex(ck, u.color));
