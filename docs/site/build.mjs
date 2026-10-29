@@ -196,14 +196,16 @@ ${body.includes("<video") ? VIDEOS : ""}
 </body>
 </html>
 `;
+// Under <base href="/docs/"> a bare "#spot" means /docs/#spot (the overview): name the page too.
+const onPage = (body, page) => body.replace(/href="#/g, `href="${page}#`);
 pages.forEach((p, n) => {
   const prev = pages[n - 1], next = pages[n + 1];
   const name = (q) => esc(q.file === "README.md" ? "Overview" : q.title);
   const pager = `<nav class="pager" aria-label="Previous and next">${prev ? `<span>Previous: <a href="${prev.slug}">${name(prev)}</a></span>` : "<span></span>"}${next ? `<span>Next: <a href="${next.slug}">${name(next)}</a></span>` : ""}</nav>`;
-  writeFileSync(join(docs, p.file === "README.md" ? "index.html" : `${p.slug}.html`), shell(p.file === "README.md" ? "Togeda guide" : `${p.title} · Togeda guide`, p, `${p.body}\n${pager}`));
+  writeFileSync(join(docs, p.file === "README.md" ? "index.html" : `${p.slug}.html`), shell(p.file === "README.md" ? "Togeda guide" : `${p.title} · Togeda guide`, p, `${onPage(p.body, p.slug)}\n${pager}`));
 });
 // The privacy policy (docs/site/privacy.md) at togeda.app/privacy.
 const privacy = render(readFileSync(join(here, "privacy.md"), "utf8"));
-writeFileSync(join(out, "privacy.html"), shell(`${privacy.title} · Togeda`, null, privacy.body));
+writeFileSync(join(out, "privacy.html"), shell(`${privacy.title} · Togeda`, null, onPage(privacy.body, "/privacy")));
 writeFileSync(join(out, "_redirects"), "/ /docs/ 302\n");
 console.log(`${pages.length} pages in ${docs}, privacy policy in ${out}`);
