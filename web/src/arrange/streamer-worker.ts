@@ -1,8 +1,8 @@
 // Streaming from disk (native engine spec, step 5): long files play from
 // their decoded copy in this browser's storage (web/src/media/worker.ts
 // layout, interleaved float32) instead of the engine holding them whole.
-// This worker reads them a page at a time, several files at once, into a
-// fixed page cache in the engine's shared heap, ahead of what plays, and
+// This worker reads them several files at once, a few pages of a file in
+// each read, into a fixed page cache in the engine's shared heap, ahead of what plays, and
 // publishes each page in its source's page table once the samples are in;
 // the audio thread reads only what is published (engine/src/player.cpp). The
 // page asked for first is read first; a page nobody wants for a while (or,
@@ -115,8 +115,13 @@ function pump() {
   // What an export or a Play is waiting for first, then the playing window.
   const lists = [...waiters.map((w) => w.need), order];
   for (const list of lists) {
+    // A Play, a locate or an export waits for its pages, and each file's
+    // nearest page plays first: those come a page a read, the soonest done.
+    const nearest = new Set<number>();
     for (let i = 0; i + 1 < list.length && inflight < READS; i += 2) {
       const id = list[i], p = list[i + 1];
+      const run = list === order && nearest.has(id) ? RUN : 1;
+      nearest.add(id);
       const s = sources.get(id);
       if (!s || s.broken || s.pages.has(p) || loading.has(pk(id, p))) continue;
       let sl = slot(now);
@@ -128,7 +133,7 @@ function pump() {
       }
       // The pages after it come in the same read, wanted yet or not: playing on, they soon are.
       const slots = [sl];
-      for (let q = p + 1; q < p + RUN && q * PAGE_FRAMES < s.frames; q++) {
+      for (let q = p + 1; q < p + run && q * PAGE_FRAMES < s.frames; q++) {
         if (s.pages.has(q) || loading.has(pk(id, q))) break;
         const more = slot(now);
         if (more === null) break;

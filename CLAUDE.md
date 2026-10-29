@@ -322,6 +322,16 @@ closed, reply from a banner; Leo 2026-10-29 "no").
 - Every Bridge-to-page message needs a Zod schema in
   `web/src/arrange/bridge/messages.ts` or the page drops it.
 - Never stretch or scan plug-ins on a real-time or main thread.
+- Performance recs 10, 11 and 14 (Leo 2026-10-29, "do recs"): Bridge lanes
+  share one catch-up budget per quantum (`BridgeStreams::kCatchUp`) and a
+  loop change restarts a stream only when the audio sent can't follow; a
+  locate while playing waits (up to 400 ms) for its first pages with the old
+  place playing; a late page fades the clip (64 frames); the streamer reads
+  up to 4 pages a read; a plug-in that fails 3 blocks in a row is stopped
+  (delayed dry, card "Stopped working · Plays without it · Reload") and an
+  export or Commit that needs it fails naming it. Not built yet: 48 kHz PCM
+  played straight from the original (11d), raising cue caps for chains over
+  1 s, crash breadcrumbs/watchdog (14 step 2).
 - Timeline waveforms (2026-10-29, "zoom like native"): builds share a 4 ms
   budget per frame (stretched shapes stand in), copies of a file share one
   shape, and the fills under sample lines and lines with a few samples a

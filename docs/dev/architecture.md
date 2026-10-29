@@ -93,10 +93,12 @@ again only when the audio already sent can't follow it.
 Files of 30 s or more stream from disk instead of sitting in the engine's
 heap (`web/src/arrange/streamer.ts`, `streamer-worker.ts`): the engine keeps
 a fixed page cache (1536 pages of 16384 stereo frames, 192 MB) and a page
-table per file; a worker reads the decoded OPFS copy a page at a time with
-async `File.slice` reads, 16 in flight across files (no sync handle, so the
-media worker keeps its own), writes the samples into a free slot and only
-then publishes the slot in the table, which the audio thread reads with an
+table per file; a worker reads the decoded OPFS copy with async
+`File.slice` reads, 16 in flight across files and up to 4 pages of a file
+in one read (a read costs more than its bytes: 128 KB reads managed about
+100 MB/s from a cold SSD, 512 KB several times that), with no sync handle,
+so the media worker keeps its own. It writes the samples into a free slot
+and only then publishes the slot in the table, which the audio thread reads with an
 acquire load. A page that isn't in plays silent and counts as a disk
 dropout; in playback the clip fades out over the 64 frames before it (the
 audio thread looks one block ahead) and in where the audio comes back
