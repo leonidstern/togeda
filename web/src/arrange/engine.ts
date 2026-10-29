@@ -9,6 +9,7 @@ import { Media, RATE } from "./media";
 import { STREAMING } from "./features";
 import { Warps, type LiveWarp } from "./warp";
 import { AHEAD_S, CUE_S, SLOTS, Streamer, type DiskSpan } from "./streamer";
+import { SnapshotWriter } from "./snapshot";
 import type { EngineHandle } from "../media/recorder";
 import { uncut, type Piece } from "./launcher";
 import { createContext, deviceRate, dropouts, DropoutWatch, saveMode, savedMode, type LatencyMode } from "./latency";
@@ -19,7 +20,6 @@ export type DawArrange = {
   HEAPF64: Float64Array;
   _malloc(bytes: number): number;
   _free(ptr: number): void;
-  _daw_project_commit_export(): void;
   _daw_export_length(): number;
   _daw_export_range(start: number, end: number): void;
   _daw_export_channels(track: number): number;
@@ -47,19 +47,9 @@ export type DawArrange = {
   _daw_source_paged(frames: number, channels: number): number;
   _daw_source_table(id: number): number;
   _daw_disk_misses(): number;
-  _daw_project_begin(tracks: number, clips: number): void;
-  _daw_project_track(i: number, gain: number, pan: number, mute: number, solo: number, link: number): void;
-  _daw_project_return(i: number, ret: number): void;
-  _daw_project_send(i: number, ret: number, gain: number, pre: number): void;
-  _daw_project_out(i: number, to: number): void;
-  _daw_project_master(gain: number): void;
-  /** Track i follows a VCA at this linear gain (its lane: _daw_project_auto kind 2). */
-  _daw_project_vca?(i: number, gain: number): void;
-  _daw_live_set?(i: number, what: number, v: number): void; // optional: engine builds before live drags
-  _daw_project_master_link?(link: number): void; // optional: engine builds before master plug-ins
-  _daw_project_clip(track: number, start: number, length: number, source: number, offset: number, channel: number,
-    gain: number, fadeIn: number, fadeOut: number, inShape: number, outShape: number, order: number): void; // shape: 2 equal power, else a bend -1..1
-  _daw_project_commit(): void;
+  /** One snapshot's bytes (./snapshot.ts): mode 0 plays it, 1 keeps it for export. 1 published, 0 unchanged, -1 bad. */
+  _daw_project_load(ptr: number, size: number, mode: number): number;
+  _daw_live_set(i: number, what: number, v: number): void;
   _daw_play(from: number): void;
   _daw_stop(): void;
   _daw_set_loop(on: number, start: number, end: number): void;
@@ -71,13 +61,8 @@ export type DawArrange = {
   _daw_bridge_link_size(): number;
   _daw_bridge_set(k: number, on: number, horizon: number): void;
   _daw_set_tempo(bpm: number, num: number, den: number): void;
-  _daw_project_clip_stream(stream: number, streamAt: number): void;
-  _daw_project_env(at: number, db: number, n: number): number;
-  _daw_project_auto(track: number, kind: number, at: number, v: number, n: number): void;
   _daw_loudness(out: number, reset: number): void;
   _daw_set_mono(on: number): void;
-  _daw_project_clip_env(env: number): void;
-  _daw_project_clip_xfade(edges: number): void;
   _daw_stream_set(slot: number, source: number, channel: number, map: number, points: number, transpose: number,
     formants: number, core: number, spans: number, count: number, ready: number): void;
   _daw_stream_clear(slot: number): void;
@@ -455,13 +440,13 @@ export class Engine {
     linkOf: (trackId: string) => number = () => -1) {
     const m = this.mod;
     if (!m) return;
-    this.fill(m, model, media, local, (t) => dbToGain(liveVol.get(t.id) ?? t.volumeDb), livePan, linkOf, liveVol, true);
-    m._daw_project_master(dbToGain(liveVol.get("master") ?? model.master().volumeDb));
+    const w = model.reading(() => this.fill(m, model, media, local, (t) => dbToGain(liveVol.get(t.id) ?? t.volumeDb), livePan, linkOf, liveVol, true));
+    w.master(dbToGain(liveVol.get("master") ?? model.master().volumeDb));
     const masterId = model.masterId();
-    m._daw_project_master_link?.(masterId ? linkOf(masterId) : -1);
+    w.masterLink(masterId ? linkOf(masterId) : -1);
     // Plug-ins hear the tempo and signature where the playhead is (the tempo map changes them along the song).
     this.tempoHere(model, model.framesToTicks(this.position()));
-    m._daw_project_commit();
+    this.publish(m, w, 0);
   }
   /**
    * A fader (dB), pan or send (dB) being dragged, heard from the next audio
@@ -472,7 +457,7 @@ export class Engine {
    */
   live(id: string, what: "vol" | "pan" | { ret: string }, v: number): boolean {
     const m = this.mod;
-    if (!m?._daw_live_set) return false;
+    if (!m) return false;
     if (id === "master") {
       if (what !== "vol") return false;
       m._daw_live_set(-1, 0, dbToGain(v));
@@ -505,8 +490,7 @@ export class Engine {
   prepareExport(model: Model, media: Media, until?: number): DawArrange | null {
     const m = this.mod;
     if (!m) return null;
-    this.fill(m, model, media, { solo: new Set(), audition: null, until }, (t) => dbToGain(t.volumeDb), new Map());
-    m._daw_project_commit_export();
+    this.publish(m, model.reading(() => this.fill(m, model, media, { solo: new Set(), audition: null, until }, (t) => dbToGain(t.volumeDb), new Map())), 1);
     this.exportIndex = new Map(this.trackIndex);
     return m;
   }
@@ -568,13 +552,14 @@ export class Engine {
   // live: playback (not export), which may play live warp streams.
   private fill(m: DawArrange, model: Model, media: Media, local: LocalPlayState,
     gain: (t: Track) => number, livePan: Map<string, number>, linkOf: (trackId: string) => number = () => -1,
-    liveVol: Map<string, number> = new Map(), live = false) {
+    liveVol: Map<string, number> = new Map(), live = false): SnapshotWriter {
+    const sw = this.writer;
     const tracks = model.tracks();
     const returns = model.returns();
     const clips = model.clips();
     this.trackIndex = new Map([...tracks, ...returns].map((t, i) => [t.id, i]));
     this.returnIndex = new Map(returns.map((r, i) => [r.id, i]));
-    m._daw_project_begin(tracks.length + returns.length, clips.length);
+    sw.begin(tracks.length + returns.length, clips.length);
     // A VCA mutes, solos and turns its tracks (Pro Tools' VCA Master); it plays nothing itself.
     const byId = new Map(tracks.map((t) => [t.id, t]));
     const vcaOf = (t: Track) => { const v = t.vcaOf ? byId.get(t.vcaOf) : undefined; return v?.vca ? v : undefined; };
@@ -583,29 +568,23 @@ export class Engine {
     [...tracks, ...returns].forEach((t, i) => {
       const v = vcaOf(t);
       // An inactive track (Make Inactive) plays nothing and can't solo.
-      m._daw_project_track(i, t.vca ? 0 : gain(t), livePan.get(t.id) ?? t.pan, t.mute || t.off || v?.mute ? 1 : 0,
-        !t.off && (local.solo.has(t.id) || (!!v && local.solo.has(v.id)) || (!!t.safe && (t.kind === "return" ? soloR : soloT))) ? 1 : 0, linkOf(t.id));
-      if (v) m._daw_project_vca?.(i, gain(v));
+      sw.track(i, t.vca ? 0 : gain(t), livePan.get(t.id) ?? t.pan, !!(t.mute || t.off || v?.mute),
+        !t.off && (local.solo.has(t.id) || (!!v && local.solo.has(v.id)) || (!!t.safe && (t.kind === "return" ? soloR : soloT))), linkOf(t.id));
+      if (v) sw.vca(i, gain(v));
     });
     returns.forEach((r, ri) => {
-      m._daw_project_return(tracks.length + ri, ri);
+      sw.ret(tracks.length + ri, ri);
       tracks.forEach((t, i) => {
         const s = t.sends[r.id];
-        if (s) m._daw_project_send(i, ri, dbToGain(liveVol.get(sendKey(t.id, r.id)) ?? s[0]), s[1] ? 1 : 0);
+        if (s) sw.send(i, ri, dbToGain(liveVol.get(sendKey(t.id, r.id)) ?? s[0]), !!s[1]);
       });
     });
     // Automation (AUT-30): lanes in Read with points, unless I'm holding that
     // control (an override or a touch I hear live, AUT-54).
     const auto = (i: number, kind: number, node: string, target: AutoTarget, held: boolean) => {
       const l = held ? undefined : model.autoPlays(node, target);
-      if (!l) return;
-      const n = l.pts.length, ptr = m._malloc(12 * n);
-      l.pts.forEach((p, k) => {
-        m.HEAPF64[(ptr >> 3) + k] = model.ticksToFrames(p.tick);
-        m.HEAPF32[((ptr + 8 * n) >> 2) + k] = target === "vol" ? dbToPos(p.v) : p.v;
-      });
-      m._daw_project_auto(i, kind, ptr, ptr + 8 * n, n);
-      m._free(ptr);
+      if (!l?.pts.length) return;
+      sw.auto(i, kind, l.pts.length, (k) => [model.ticksToFrames(l.pts[k].tick), target === "vol" ? dbToPos(l.pts[k].v) : l.pts[k].v]);
     };
     [...tracks, ...returns].forEach((t, i) => {
       auto(i, 0, t.id, "vol", liveVol.has(t.id));
@@ -617,7 +596,7 @@ export class Engine {
     if (mainId) auto(-1, 0, mainId, "vol", liveVol.has("master"));
     for (const [id, r] of model.routes(tracks, returns)) {
       const i = this.trackIndex.get(id), to = r.to === null ? undefined : this.trackIndex.get(r.to);
-      if (i !== undefined && to !== undefined) m._daw_project_out(i, to);
+      if (i !== undefined && to !== undefined) sw.out(i, to);
     }
 
     // Spans, fades and offsets are in the clip's source frames. A warped clip
@@ -668,10 +647,7 @@ export class Engine {
       const env = () => {
         let i = envs.get(envKey);
         if (i === undefined) {
-          const n = c.gp.length, ptr = m._malloc(12 * n);
-          c.gp.forEach(([pf, db], k) => { m.HEAPF64[(ptr >> 3) + k] = start + at(pf) - at(so); m.HEAPF32[((ptr + 8 * n) >> 2) + k] = db; });
-          i = m._daw_project_env(ptr, ptr + 8 * n, n);
-          m._free(ptr);
+          i = sw.env(c.gp.length, (k) => [start + at(c.gp[k][0]) - at(so), c.gp[k][1]]);
           envs.set(envKey, i);
         }
         return i;
@@ -734,15 +710,10 @@ export class Engine {
         if (p.a >= local.until) continue;
         if (p.a + p.len > local.until) { p.len = local.until - p.a; p.f[1] = Math.min(p.len, DEFAULT_FADE_FRAMES); p.f[3] = "lin"; p.x &= ~2; }
       }
-      m._daw_project_clip(p.ti, p.a, p.len, p.src, p.fo, p.c.ch ?? -1,
-        dbToGain(p.c.gainDb), p.f[0], p.f[1], shapeCode(p.f[2]), shapeCode(p.f[3]), p.c.ct);
+      sw.clip(p.ti, p.a, p.len, p.src, p.fo, p.c.ch ?? -1, dbToGain(p.c.gainDb), p.f[0], p.f[1], shapeCode(p.f[2]), shapeCode(p.f[3]),
+        p.c.ct, p.env ? p.env() : -1, p.x, p.st ? p.st.slot : -1, p.st ? p.ro : 0);
       if (this.pagedIds.has(p.src)) spans.push([p.src, p.a, p.len, p.fo]);
-      if (p.env) m._daw_project_clip_env(p.env());
-      if (p.x) m._daw_project_clip_xfade(p.x);
-      if (p.st) {
-        m._daw_project_clip_stream(p.st.slot, p.ro);
-        p.st.spans.push(p.a, p.len, p.ro);
-      }
+      if (p.st) p.st.spans.push(p.a, p.len, p.ro);
     }
     for (const p of local.launch?.pieces ?? []) {
       const ti = this.trackIndex.get(p.track);
@@ -751,8 +722,7 @@ export class Engine {
       const key = w?.key ?? p.blob, ro = Math.round((w?.at ?? same)(p.offset));
       const d = declick(key, ro, p.length);
       if (p.blob) keep.add(p.blob);
-      m._daw_project_clip(ti, p.start, p.length, this.source(media, key), ro, p.ch ?? -1, dbToGain(p.gainDb),
-        d[0], d[1], 0, 0, p.order);
+      sw.clip(ti, p.start, p.length, this.source(media, key), ro, p.ch ?? -1, dbToGain(p.gainDb), d[0], d[1], 0, 0, p.order);
     }
     // Warped clips and Session clips play from memory: a live warp stream
     // and a launch anywhere in a file need all of it at hand.
@@ -761,6 +731,21 @@ export class Engine {
     if (live) { this.diskSpans = spans; this.wantPages(); } else this.exportSpans = spans;
     this.warps.end(media, (key) => this.release(key));
     if (live) this.sendStreams(m);
+    return sw;
+  }
+
+  private writer = new SnapshotWriter();
+  private loadBuf = { ptr: 0, size: 0 };
+  /** Hands the written snapshot to the engine in one call (ENG-123); playback skips one that didn't change. */
+  private publish(m: DawArrange, w: SnapshotWriter, mode: 0 | 1) {
+    const b = w.bytes();
+    if (this.loadBuf.size < b.length) {
+      if (this.loadBuf.ptr) m._free(this.loadBuf.ptr);
+      this.loadBuf.size = Math.max(b.length, 2 * this.loadBuf.size, 1 << 16);
+      this.loadBuf.ptr = m._malloc(this.loadBuf.size);
+    }
+    m.HEAPU8.set(b, this.loadBuf.ptr);
+    if (m._daw_project_load(this.loadBuf.ptr, b.length, mode) < 0) console.error("engine: bad snapshot");
   }
 
   // Commands take effect on the next audio quantum; until the worklet has

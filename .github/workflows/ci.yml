@@ -133,6 +133,9 @@ jobs:
       - name: Streaming from disk (which pages are read first)
         run: node scripts/streamer-test.mjs
         working-directory: web
+      - name: Engine snapshot bytes (same as the engine's fixture)
+        run: node scripts/snapshot-test.mjs
+        working-directory: web
       - run: node scripts/dawproject-test.mjs
         working-directory: web
       - name: AAF import (editor sequences with embedded audio)

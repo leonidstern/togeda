@@ -483,10 +483,10 @@ export class Model {
   // ---------- Reading ----------
 
   /** The tempo at the start of the song (the tempo map's first; bpmAt for anywhere else). */
-  bpm(): number { return peer.or(peer.bpm, this.meta.get("bpm"), 120); }
-  rate(): number { return peer.or(peer.rate, this.meta.get("rate"), 48000); }
+  bpm(): number { return this.held("bpm", () => peer.or(peer.bpm, this.meta.get("bpm"), 120)); }
+  rate(): number { return this.held("rate", () => peer.or(peer.rate, this.meta.get("rate"), 48000)); }
   /** The signature of the first bar (sigAt for anywhere else). */
-  sig(): [number, number] { return peer.or(peer.sig, this.meta.get("sig"), [4, 4]); }
+  sig(): [number, number] { return this.held("sig", () => peer.or(peer.sig, this.meta.get("sig"), [4, 4])); }
   /** Ticks in the first bar (ticksPerBarAt for anywhere else). */
   ticksPerBar(): number { const [n, d] = this.sig(); return (PPQ * 4 * n) / d; }
   /** The tick heard on frame n of the song. */
@@ -620,8 +620,28 @@ export class Model {
   soundStamp(): string { return `${this.sounds}+${this.doc.getPendingTxnLength()}`; }
   /** Changes whenever what the doc reads as may have: for other readers' caches (session.ts). */
   stamp(): string { return `${this.doc.opCount()}+${this.doc.getPendingTxnLength()}+${this.batches}`; }
+  /**
+   * Runs fn (which only reads) with the doc as it is now: the reads' cache is
+   * checked once instead of on every read. A sync to the engine reads the
+   * tempo map for every clip, and each check asks the doc for its op count.
+   */
+  reading<T>(fn: () => T): T {
+    this.settle();
+    if (!this.still) this.heldValues.clear();
+    this.still++;
+    try { return fn(); } finally { this.still--; }
+  }
+  private still = 0;
+  private heldValues = new Map<string, unknown>();
+  /** A song setting read once while reading (it is read for every clip). */
+  private held<T>(key: string, read: () => T): T {
+    if (!this.still) return read();
+    if (!this.heldValues.has(key)) this.heldValues.set(key, read());
+    return this.heldValues.get(key) as T;
+  }
   /** Drops the reads, clips and tracks that changed since they were last checked. */
   private settle() {
+    if (this.still) return;
     const at = this.stamp(), n = this.news;
     if (at === this.memoAt) return;
     this.memoAt = at;
