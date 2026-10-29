@@ -24,6 +24,7 @@
 #include "daw/bridge.h"
 #include "daw/export.h"
 #include "daw/player.h"
+#include "daw/snapshot_io.h"
 #include "daw/stream.h"
 #include "input_ring.h"
 
@@ -43,6 +44,7 @@ EMSCRIPTEN_AUDIO_WORKLET_NODE_T gNode = 0;
 
 daw::Source gSources[kMaxSources];  // written on the main thread only
 int gSourceCount = 0;
+uint64_t gSourceGen = 0;  // bumped when a source is made or freed
 std::vector<int> gFreeSlots;  // ids whose source was freed, reused first
 
 // A freed source's samples stay allocated until the audio thread plays a
@@ -56,10 +58,9 @@ std::vector<PendingFree> gPendingFrees;
 uint64_t gCommitSeq = 0;
 std::atomic<uint64_t> gPlayingSeq{0};  // seq of the audio thread's snapshot
 
-// Snapshot hand-over. Main thread fills gBuilding, then stores it in gPending.
+// Snapshot hand-over. Main thread reads one (daw_project_load), then stores it in gPending.
 // The audio thread swaps it in at a block start and parks the old one in the
 // retired ring, which the main thread frees. No allocation on the audio thread.
-daw::Snapshot* gBuilding = nullptr;
 std::atomic<daw::Snapshot*> gPending{nullptr};
 daw::Snapshot* gCurrent = nullptr;  // audio thread only
 std::atomic<daw::Snapshot*> gRetired[kRetired];
@@ -79,6 +80,7 @@ std::atomic<uint32_t> gQuanta{0};
 daw::Player gPlayer;
 daw::Transport gTransport;
 daw::LiveControls gLive;  // faders, pans and sends dragged between snapshots (daw_live_set)
+bool gLiveSince = false;  // a live drag since the last snapshot played
 // Playback declicks its transport and hears live drags; export keeps neither.
 const bool gPlayerSetUp = (gPlayer.declick = true, gPlayer.live = &gLive, true);
 
@@ -342,6 +344,7 @@ EMSCRIPTEN_KEEPALIVE int daw_source_new(double frames, int channels) {
         id = gSourceCount++;
     }
     gSources[id] = {data, int64_t(frames), channels};
+    ++gSourceGen;
     return id;
 }
 // Drops a source (one replaced by better audio). Snapshots committed from now
@@ -353,6 +356,7 @@ EMSCRIPTEN_KEEPALIVE void daw_source_free(int id) {
     gPendingFrees.push_back({mem, gCommitSeq});
     gSources[id] = {};
     gFreeSlots.push_back(id);
+    ++gSourceGen;
 }
 
 // Streaming from disk (web/src/arrange/streamer.ts). One page cache of
@@ -379,6 +383,7 @@ EMSCRIPTEN_KEEPALIVE int daw_source_paged(double frames, int channels) {
         id = gSourceCount++;
     }
     gSources[id] = {nullptr, int64_t(frames), std::min(channels, 2), table, gPagePool};
+    ++gSourceGen;
     return id;
 }
 EMSCRIPTEN_KEEPALIVE uint32_t* daw_source_table(int id) {
@@ -390,134 +395,48 @@ EMSCRIPTEN_KEEPALIVE float* daw_source_data(int id) {
     return id >= 0 && id < gSourceCount ? const_cast<float*>(gSources[id].data) : nullptr;
 }
 
-// Snapshot building (main thread): begin, set every track and clip, commit.
-EMSCRIPTEN_KEEPALIVE void daw_project_begin(int tracks, int clips) {
+// The song as the player hears it (ENG-123): the bytes of one snapshot
+// (daw/snapshot_io.h) the shell wrote at `data`, played (mode 0) or kept for
+// the export passes (mode 1). Playback skips bytes equal to the last ones
+// played, unless sources or a live drag changed since. 1 when published,
+// 0 when skipped, -1 when the bytes aren't a snapshot.
+static std::vector<uint8_t> gLastPlayed;
+static uint64_t gLastSourceGen = 0;
+EMSCRIPTEN_KEEPALIVE int daw_project_load(const uint8_t* data, int size, int mode) {
+    if (!data || size <= 0) return -1;
     freeRetired();
-    delete gBuilding;
-    gBuilding = new daw::Snapshot();
-    gBuilding->tracks.resize(std::size_t(tracks > kMaxTracks ? kMaxTracks : tracks));
-    gBuilding->clips.reserve(std::size_t(clips));
+    if (mode == 0 && !gLiveSince && gLastSourceGen == gSourceGen && gLastPlayed.size() == std::size_t(size) &&
+        std::memcmp(gLastPlayed.data(), data, std::size_t(size)) == 0)
+        return 0;
+    auto* s = new daw::Snapshot();
+    if (!daw::readSnapshot(data, std::size_t(size), *s)) {
+        delete s;
+        return -1;
+    }
+    s->sources.assign(gSources, gSources + gSourceCount);
+    if (mode == 1) {
+        delete gExportSrc;
+        gExportSrc = s;
+        gPrintView.reset();
+        return 1;
+    }
+    s->seq = ++gCommitSeq;
+    s->streams = &gWarp;
+    s->prepare();
+    // A snapshot the audio thread never picked up can be freed right away.
+    delete gPending.exchange(s, std::memory_order_acq_rel);
+    gLastPlayed.assign(data, data + size);
+    gLastSourceGen = gSourceGen;
+    gLiveSince = false;
+    return 1;
 }
-EMSCRIPTEN_KEEPALIVE void daw_project_track(int i, float gain, float pan, int mute, int solo, int link) {
-    if (!gBuilding || i < 0 || i >= int(gBuilding->tracks.size())) return;
-    gBuilding->tracks[std::size_t(i)] = {gain, pan, mute != 0, solo != 0, link};
-}
-// Return tracks (ENG-24): after daw_project_track, mark track i as return
-// `ret` (0-3), and set a track's send level (linear) to a return.
-EMSCRIPTEN_KEEPALIVE void daw_project_return(int i, int ret) {
-    if (!gBuilding || i < 0 || i >= int(gBuilding->tracks.size()) || ret < 0 || ret >= daw::kMaxReturns) return;
-    gBuilding->tracks[std::size_t(i)].ret = ret;
-}
-EMSCRIPTEN_KEEPALIVE void daw_project_send(int i, int ret, float gain, int pre) {
-    if (!gBuilding || i < 0 || i >= int(gBuilding->tracks.size()) || ret < 0 || ret >= daw::kMaxReturns) return;
-    gBuilding->tracks[std::size_t(i)].send[ret] = gain;
-    gBuilding->tracks[std::size_t(i)].sendPre[ret] = pre != 0;
-}
-// Master volume (linear), applied to the sum. Playback only: export passes it to daw_export_begin.
-// Audio To: track i plays into track `to` (an index from this snapshot), -1 the master.
-EMSCRIPTEN_KEEPALIVE void daw_project_out(int i, int to) {
-    if (!gBuilding || i < 0 || i >= int(gBuilding->tracks.size())) return;
-    gBuilding->tracks[std::size_t(i)].out = to;
-}
+
 // A fader (what 0), pan (1) or send to return r (2 + r) being dragged on
 // track i (-1: the master's fader), heard from the next quantum without a
 // new snapshot. The next commit carries the value itself.
 EMSCRIPTEN_KEEPALIVE void daw_live_set(int i, int what, float v) {
     gLive.set(i < 0 ? daw::LiveControls::kMaster : i, what, v, gCommitSeq);
-}
-
-EMSCRIPTEN_KEEPALIVE void daw_project_master(float gain) {
-    if (gBuilding) gBuilding->master = gain;
-}
-// Automation (automation.md AUT-30): a lane of n points at timeline frames
-// `at`; a volume lane's values are fader positions, a pan lane's -1..1.
-// kind 0 is track i's volume, 1 its pan; track -1 is the master's volume.
-EMSCRIPTEN_KEEPALIVE void daw_project_auto(int i, int kind, const double* at, const float* v, int n) {
-    if (!gBuilding || n <= 0 || i >= int(gBuilding->tracks.size())) return;
-    daw::AutoLane lane;
-    lane.at.reserve(std::size_t(n));
-    lane.v.reserve(std::size_t(n));
-    for (int k = 0; k < n; ++k) {
-        lane.at.push_back(int64_t(at[k]));
-        lane.v.push_back(v[k]);
-    }
-    const int idx = int(gBuilding->lanes.size());
-    gBuilding->lanes.push_back(std::move(lane));
-    if (i < 0) gBuilding->masterLane = idx;
-    else if (kind == 0) gBuilding->tracks[std::size_t(i)].volLane = idx;
-    else if (kind == 2) gBuilding->tracks[std::size_t(i)].vcaLane = idx;
-    else gBuilding->tracks[std::size_t(i)].panLane = idx;
-}
-// VCA: track i follows a VCA whose fader is `gain` (linear), on top of its own.
-// Its automation comes as daw_project_auto kind 2.
-EMSCRIPTEN_KEEPALIVE void daw_project_vca(int i, float gain) {
-    if (!gBuilding || i < 0 || i >= int(gBuilding->tracks.size())) return;
-    gBuilding->tracks[std::size_t(i)].vca = gain;
-}
-// The master's plug-ins: bridge link k (daw/bridge.h), -1 for none.
-EMSCRIPTEN_KEEPALIVE void daw_project_master_link(int k) {
-    if (gBuilding) gBuilding->masterLink = k;
-}
-EMSCRIPTEN_KEEPALIVE void daw_project_clip(int track, double start, double length, int source,
-                                           double offset, int channel, float gain, int fadeIn,
-                                           int fadeOut, float inShape, float outShape, double order) {
-    if (!gBuilding) return;
-    daw::ClipPlay c;
-    c.track = track;
-    c.start = int64_t(start);
-    c.length = int64_t(length);
-    c.source = source;
-    c.offset = int64_t(offset);
-    c.channel = channel;
-    c.gain = gain;
-    c.fadeIn = fadeIn;
-    c.fadeOut = fadeOut;
-    // A shape: 2 for equal power, otherwise a linear fade's bend (-1..1).
-    auto shape = [](float v, daw::FadeShape& s, float& curve) {
-        s = v > 1.5f ? daw::FadeShape::EqualPower : daw::FadeShape::Linear;
-        curve = v > 1.5f ? 0.0f : std::clamp(v, -1.0f, 1.0f);
-    };
-    shape(inShape, c.inShape, c.inCurve);
-    shape(outShape, c.outShape, c.outCurve);
-    c.order = int64_t(order);
-    gBuilding->clips.push_back(c);
-}
-// After daw_project_clip: that clip hears live warp stream `stream` where it
-// has audio, render frame streamAt at the clip's start.
-EMSCRIPTEN_KEEPALIVE void daw_project_clip_stream(int stream, double streamAt) {
-    if (!gBuilding || gBuilding->clips.empty()) return;
-    gBuilding->clips.back().stream = stream;
-    gBuilding->clips.back().streamAt = int64_t(streamAt);
-}
-
-// After daw_project_clip: its fade-in (bit 1) or fade-out (bit 2) is a
-// crossfade with the clip it overlaps (daw/player.h ClipPlay::xfadeIn).
-EMSCRIPTEN_KEEPALIVE void daw_project_clip_xfade(int edges) {
-    if (!gBuilding || gBuilding->clips.empty()) return;
-    gBuilding->clips.back().xfadeIn = edges & 1;
-    gBuilding->clips.back().xfadeOut = edges & 2;
-}
-
-// A clip gain line (daw/player.h GainEnv): n points, timeline frames and dB.
-// Returns its index for daw_project_clip_env.
-EMSCRIPTEN_KEEPALIVE int daw_project_env(const double* at, const float* db, int n) {
-    if (!gBuilding || n <= 0) return -1;
-    daw::GainEnv e;
-    e.at.reserve(std::size_t(n));
-    e.db.reserve(std::size_t(n));
-    for (int i = 0; i < n; ++i) {
-        const int64_t f = int64_t(at[i]);
-        if (!e.at.empty() && f <= e.at.back()) continue;  // ascending only
-        e.at.push_back(f);
-        e.db.push_back(std::clamp(db[i], -144.0f, 48.0f));
-    }
-    gBuilding->envs.push_back(std::move(e));
-    return int(gBuilding->envs.size()) - 1;
-}
-// After daw_project_clip: that clip follows gain line `env`.
-EMSCRIPTEN_KEEPALIVE void daw_project_clip_env(int env) {
-    if (!gBuilding || gBuilding->clips.empty()) return;
-    gBuilding->clips.back().env = env;
+    gLiveSince = true;
 }
 
 // Live warp streams (daw/stream.h). map: `points` [render frame, source
@@ -553,27 +472,6 @@ EMSCRIPTEN_KEEPALIVE void daw_stream_clear(int slot) { gWarp.set(slot, nullptr);
 // 1 once a stream has handed back to its render (the shell then clears it).
 EMSCRIPTEN_KEEPALIVE int daw_stream_done(int slot) { return gWarp.done(slot) ? 1 : 0; }
 
-EMSCRIPTEN_KEEPALIVE void daw_project_commit() {
-    if (!gBuilding) return;
-    gBuilding->sources.assign(gSources, gSources + gSourceCount);
-    gBuilding->seq = ++gCommitSeq;
-    gBuilding->streams = &gWarp;
-    gBuilding->prepare();
-    // A snapshot the audio thread never picked up can be freed right away.
-    delete gPending.exchange(gBuilding, std::memory_order_acq_rel);
-    gBuilding = nullptr;
-}
-
-// Export snapshot: built with begin/track/clip like playback, no local solo
-// and no master (daw_export_begin takes it), then kept here instead of played.
-EMSCRIPTEN_KEEPALIVE void daw_project_commit_export() {
-    if (!gBuilding) return;
-    gBuilding->sources.assign(gSources, gSources + gSourceCount);
-    delete gExportSrc;
-    gExportSrc = gBuilding;
-    gPrintView.reset();
-    gBuilding = nullptr;
-}
 // The frames the next passes render: [start, end), or the whole song from 0
 // when end <= start (the default). daw_export_length() gives end - start.
 static int64_t gExportStart = 0, gExportEnd = 0;

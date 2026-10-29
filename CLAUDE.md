@@ -311,6 +311,11 @@ closed, reply from a banner; Leo 2026-10-29 "no").
   rim one device pixel wide (vertex alpha, drawn with BlendMode.Modulate;
   Leo 2026-10-29 "smoother edges"). Check with `web/scripts/zoom-bench.mjs`
   (its frame gaps show GPU time; FIXTURE=fades for edges).
+- The engine gets the song as one ESN1 snapshot (ENG-123): a new field goes
+  in `web/src/arrange/snapshot.ts` and `engine/src/snapshot_io.cpp` together
+  (layout in `engine/include/daw/snapshot_io.h`), then
+  `node web/scripts/snapshot-test.mjs --write` refreshes the shared fixture.
+  Engine.fill only reads (it runs in `model.reading()`).
 - Never write a clip's `span` raw: use `model.setSpan` / `stored()` (Delete
   Time counters).
 - Undo steps go through `undo.step(name, fn)` (web/src/arrange/undo.ts), never

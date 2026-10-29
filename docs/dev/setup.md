@@ -67,6 +67,10 @@ RELAY_BIN=services/target/debug/relay node web/scripts/arrange-e2e.mjs http://lo
 # slowest frames for scroll, pinch, wheel zoom and deep zooms (relay on :8097)
 RELAY_BIN=services/target/debug/relay node web/scripts/zoom-bench.mjs http://localhost:4173/
 
+# Publishing the song to the engine (Engine.sync) at 2,000 clips: per edit
+# and with nothing changed (relay on :8122; PROFILE=1 lists the hot functions)
+RELAY_BIN=services/target/debug/relay node web/scripts/snapshot-bench.mjs http://localhost:4173/ 2000
+
 # Clip gain lines: points play and export through the engine, Clip View
 # adds, drags and removes them (relay on :8095). Optional screenshot folder.
 RELAY_BIN=services/target/debug/relay node web/scripts/clip-gain-e2e.mjs http://localhost:4173/

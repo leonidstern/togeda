@@ -67,6 +67,14 @@ the next edit of that lane deletes them.
 
 The arranger engine (`daw_arrange`) runs in an AudioWorklet and renders the
 project at 48 kHz from a snapshot the main thread sends after each change.
+The snapshot goes over as one block of bytes (ENG-123, layout in
+`engine/include/daw/snapshot_io.h`): `Engine.fill` writes tracks, sends,
+lanes, gain lines and clips with `web/src/arrange/snapshot.ts`, and one
+`daw_project_load` call reads them; the engine skips bytes equal to the last
+ones it played (unless a source or a live drag changed since). Fill runs
+inside `model.reading()`, so the tempo map and song settings are read once,
+not once per clip. `web/scripts/snapshot-bench.mjs` times it (2,000 clips:
+about 6 ms per edit, was 24 ms).
 Warped clips are rendered ahead in a worker (`web/src/arrange/warp.ts`,
 Signalsmith Stretch); Complex warps also stream live from two Wasm Workers
 while that render is made. Tracks with plug-ins send their audio to Togeda
