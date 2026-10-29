@@ -5,6 +5,7 @@
 
 #include <cmath>
 #include <array>
+#include <climits>
 #include <atomic>
 #include <condition_variable>
 #include <deque>
@@ -86,8 +87,12 @@ public:
     // Main thread.
     void setSlots(SlotList slots);
     SlotList slots() const;
-    // Re-reads each plug-in's latency. Returns the chain's new latency; the
-    // running epoch keeps its alignment until the browser starts a new one.
+    // Re-reads each plug-in's latency. Returns the chain's new latency. The
+    // running epoch lines its output up with it from the next block: when it
+    // grew, the last frames sent go out again crossfaded into the new
+    // alignment; when it shrank, the gap left is a fade out, silence, and a
+    // fade in. The browser doesn't restart the stream for it (Ardour
+    // comparison 2026-10-29, pick 15: a restart played every track dry).
     int refreshLatency();
     int latency() const { return latency_.load(); }
 
@@ -147,6 +152,20 @@ private:
     int32_t nextIn_ = 0;
     int32_t base_ = 0;
     int epochLatency_ = 0;
+    // Output of this epoch: where the next frame goes, and the last kept_
+    // frames sent before it (at the end of last_) to fade from when the
+    // latency changes.
+    static constexpr int kFade = 256;
+    int32_t nextOut_ = 0;
+    int kept_ = 0;
+    float last_[2][kFade] = {};
+    // After the latency grew: the frames from xfFrom_ to xfTo_ go out again,
+    // crossfaded from what went out there before (xf_) to the new alignment.
+    int32_t xfFrom_ = 0, xfTo_ = 0;
+    float xf_[2][kFade] = {};
+    // After it shrank: the new alignment fades in from here.
+    int32_t fadeFrom_ = INT32_MIN;
+    void sendOut(const BlockHeader& h, int32_t pos, int frames, const float* left, const float* right);
 
     std::atomic<double> busyMs_{0};
     std::atomic<double> audioMs_{0};

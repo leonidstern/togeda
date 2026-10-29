@@ -176,6 +176,7 @@ void Chain::process(std::vector<uint8_t>& block) {
     time.rate = rate_;
 
     int latency = 0;
+    bool realign = false;
     {
         std::lock_guard<std::mutex> lock(slotsMutex_);
         if (h.epoch != epoch_ || h.pos != nextIn_) {
@@ -185,6 +186,9 @@ void Chain::process(std::vector<uint8_t>& block) {
             base_ = h.pos;
             nextIn_ = h.pos;
             epochLatency_ = latency_;
+            nextOut_ = xfFrom_ = xfTo_ = h.pos;
+            kept_ = 0;
+            fadeFrom_ = INT32_MIN;
             ++resets_;
             for (auto& s : slots_) {
                 s->plugin->reset();
@@ -194,6 +198,9 @@ void Chain::process(std::vector<uint8_t>& block) {
                 s->quiet = 0;
                 if (Spectrum* an = s->analyser.load(std::memory_order_acquire)) an->reset();
             }
+        } else if (latency_ != epochLatency_) {
+            realign = true;
+            epochLatency_ = latency_;
         }
         float* ch[2] = {left, right};
         const float step = float(1.0 / (rate_ * kBypassFadeSeconds));
@@ -284,19 +291,82 @@ void Chain::process(std::vector<uint8_t>& block) {
     // Output frame i belongs to stream position pos + i - latency. Frames
     // before the epoch's start are the chain filling up: dropped.
     const int32_t outStart = h.pos - latency;
-    const int skip = std::max(0, base_ - outStart);
     busyMs_ = busyMs_ + (threadCpuMs() - t0);
     audioMs_ = audioMs_ + h.frames * 1000.0 / rate_;
+    if (realign && outStart < nextOut_) {
+        // Later than before: positions already sent come round again. The
+        // last of them go out again, crossfaded into the new alignment.
+        const int f = std::min({kFade, kept_, nextOut_ - outStart});
+        xfTo_ = nextOut_;
+        xfFrom_ = nextOut_ - f;
+        for (int c = 0; c < 2; ++c) {
+            std::memcpy(xf_[c], last_[c] + kFade - f, size_t(f) * sizeof(float));
+            std::memmove(last_[c] + f, last_[c], size_t(kFade - f) * sizeof(float));
+        }
+        kept_ -= f;
+        nextOut_ = xfFrom_;
+        fadeFrom_ = INT32_MIN;
+    } else if (realign && outStart > nextOut_) {
+        // Earlier than before: nothing comes out for the positions in
+        // between. What went out last fades out, then silence up to here.
+        const int f = std::min(kFade, kept_);
+        float l[kFade], r[kFade];
+        for (int i = 0; i < f; ++i) {
+            const float g = float(f - 1 - i) / float(f);
+            l[i] = last_[0][kFade - f + i] * g;
+            r[i] = last_[1][kFade - f + i] * g;
+        }
+        if (f > 0) sendOut(h, nextOut_ - f, f, l, r);
+        static const float zeros[kMaxFrames] = {};
+        for (int32_t p = nextOut_; p < outStart;) {
+            const int n = int(std::min<int32_t>(kMaxFrames, outStart - p));
+            sendOut(h, p, n, zeros, zeros);
+            p += n;
+        }
+        nextOut_ = xfFrom_ = xfTo_ = fadeFrom_ = outStart;
+        kept_ = 0;
+    }
+    const int skip = int(std::clamp<int64_t>(int64_t(std::max(nextOut_, base_)) - outStart, 0, h.frames));
     if (skip >= h.frames) return;
     const int n = h.frames - skip;
-    std::vector<uint8_t> out(sizeof h + size_t(n) * 2 * sizeof(float));
+    float* l = left + skip;
+    float* r = right + skip;
+    const int32_t at = outStart + skip;
+    for (int i = 0; i < n; ++i) {
+        const int32_t p = at + i;
+        if (p < xfTo_) {
+            const float g = float(p - xfFrom_ + 1) / float(xfTo_ - xfFrom_ + 1);
+            l[i] = xf_[0][p - xfFrom_] + (l[i] - xf_[0][p - xfFrom_]) * g;
+            r[i] = xf_[1][p - xfFrom_] + (r[i] - xf_[1][p - xfFrom_]) * g;
+        } else if (int64_t(p) - fadeFrom_ < kFade) {
+            const float g = float(int64_t(p) - fadeFrom_ + 1) / float(kFade + 1);
+            l[i] *= g;
+            r[i] *= g;
+        } else {
+            break;
+        }
+    }
+    // Keep the last kFade frames sent, for the next latency change.
+    const int k = std::min(n, kFade);
+    for (int c = 0; c < 2; ++c) {
+        const float* src = (c == 0 ? l : r) + n - k;
+        std::memmove(last_[c], last_[c] + k, size_t(kFade - k) * sizeof(float));
+        std::memcpy(last_[c] + kFade - k, src, size_t(k) * sizeof(float));
+    }
+    kept_ = std::min(kFade, kept_ + n);
+    nextOut_ = at + n;
+    sendOut(h, at, n, l, r);
+}
+
+void Chain::sendOut(const BlockHeader& h, int32_t pos, int frames, const float* left, const float* right) {
+    std::vector<uint8_t> out(sizeof h + size_t(frames) * 2 * sizeof(float));
     BlockHeader o = h;
     o.type = kAudioOut;
-    o.pos = outStart + skip;
-    o.frames = n;
+    o.pos = pos;
+    o.frames = frames;
     std::memcpy(out.data(), &o, sizeof o);
-    std::memcpy(out.data() + sizeof o, left + skip, size_t(n) * sizeof(float));
-    std::memcpy(out.data() + sizeof o + size_t(n) * sizeof(float), right + skip, size_t(n) * sizeof(float));
+    std::memcpy(out.data() + sizeof o, left, size_t(frames) * sizeof(float));
+    std::memcpy(out.data() + sizeof o + size_t(frames) * sizeof(float), right, size_t(frames) * sizeof(float));
     send_(std::move(out));
 }
 
