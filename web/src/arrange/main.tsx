@@ -2710,8 +2710,10 @@ function newTrack() {
   st.selectedTrack = model.addTrack(`Audio ${model.tracks().length + 1}`);
   // Its name opens for typing, as the name field in Pro Tools' New Tracks; Enter keeps "Audio N".
   st.renaming = st.selectedTrack;
-  reveal(st.selectedTrack, null); // not behind a pinned Main
+  const id = st.selectedTrack;
+  reveal(id, null); // not behind a pinned Main
   ui.bump();
+  requestAnimationFrame(() => reveal(id, null)); // again once heights that follow the headers have settled
 }
 /** Pro Tools' Duplicate Track (Track menu, Option+Shift+D): a copy under it, selected (Model.duplicateTrack). */
 function duplicateTrack(id = st.selectedTrack) {
