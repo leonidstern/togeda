@@ -60,6 +60,9 @@ figure { margin: 20px 0 26px; display: flex; flex-direction: column; align-items
 figure a { display: block; max-width: 100%; cursor: zoom-in; }
 figure img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); }
 figcaption { color: var(--text2); font-size: 13px; }
+figure video { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); background: #000; cursor: pointer; }
+/* Pause/Play: a word in the caption line, like the page's links. */
+.pause { font: inherit; color: var(--text); background: none; border: 0; padding: 0; margin-right: 8px; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; cursor: pointer; }
 .table { overflow-x: auto; margin: 0 0 18px; }
 table { border-collapse: collapse; width: 100%; font-size: 14px; }
 th, td { text-align: left; padding: 6px 14px 6px 0; border-bottom: 1px solid var(--line); vertical-align: top; }

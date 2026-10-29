@@ -11,6 +11,8 @@ even on the same track. If you go offline, your changes wait on your
 computer and are sent when you are back; the info bar says how many are
 still unsaved.
 
+![Ben moves the Bass clip on his screen; Anna sees his named cursor and the move as it happens](videos/together.mp4)
+
 ## Who can do what
 
 Each person, and the share link, has a role. Set it in **Share** (see
@@ -43,6 +45,8 @@ Plug-ins run on the computer of the person listening, through their own
 Togeda Bridge; see [Togeda Bridge](03-togeda-bridge.md#use-plug-ins).
 
 ## Comments
+
+![Ben comments on two bars of the Bass and names Anna](videos/comment.mp4)
 
 **New Comment…** at the foot of the Comments panel opens a small box there.
 Its pop-up says where the comment will go, and the spot shows on the
@@ -142,6 +146,8 @@ to change, send it from the **Review** tab in **Share**. They don't join the
 project and need no account: each reviewer gets their own link to one
 version, with the picture and the mix, and nothing else.
 
+![Tom comments from his phone; it arrives in Anna's Reviewers tab](videos/review.mp4)
+
 ![The Review tab in the Share window](images/review-invite.png)
 
 1. Choose **Share**, then **Review**.
@@ -229,6 +235,8 @@ named version now. **Preview** opens an older version read-only, at the
 spot that was playing, so you can compare two versions at the same moment;
 **Back to Current** returns there too. **Restore This Version** brings it
 back for everyone.
+
+![Ben deleted the Keys; Anna restores the version saved before](videos/history.mp4)
 
 Named versions are kept for as long as the project exists. Automatic
 versions from the last 30 days are all kept; before that, the last one of

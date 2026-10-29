@@ -40,6 +40,11 @@ follow, add one line here in the same PR.
   `docs/guide/images/*.png` in the same PR (`web/scripts/guide-shots.mjs` on
   the local stack, see docs/dev/setup.md). Removed features come out of the
   guide. The guide is public at togeda.app/docs and deploys from main.
+- **Guide videos move with the UI too** (Leo 2026-10-29): eight silent 2x
+  loops in `docs/guide/videos/` (collaboration and film/TV: together,
+  comment, review, history, picture, spot, aaf, deliver). A PR that changes
+  what one shows re-records it with `web/scripts/guide-videos.mjs <clip>`;
+  its header maps each clip to the UI it shows. Keep each under ~350 KB.
 - **UI and screenshot tests are local only** (align-check, menus-e2e and
   similar). Don't add GitHub Actions jobs for them. Actions minutes are
   limited: avoid pushes that start CI nobody needs.

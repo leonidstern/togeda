@@ -139,6 +139,8 @@ picks who it's for:
   Bounce with **Same as Source** video.
 - **To Share**: a smaller .mp4 that plays anywhere, for a director or client.
 
+![Export Video for the editor, with the loudness of the mix at the end](videos/deliver.mp4)
+
 ### For the Editor
 
 ![Export Video](images/export-video.png)
