@@ -198,7 +198,7 @@ Duplicate in every set where the DAW's own key can't be used.
 | Snap On or Off | Option+4 |
 | Export… | Cmd+Option+B |
 | Add Comment (click a spot, or drag for a range) | C |
-| Version History | Option+H |
+| History (undo steps and versions) | Option+H |
 | Show or Hide Info Bar Help | ? |
 | Keyboard Shortcuts | Cmd+/ |
 

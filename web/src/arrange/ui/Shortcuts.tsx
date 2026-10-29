@@ -71,7 +71,7 @@ export function Shortcuts() {
       <h3 className={h3}>{g}</h3>
       <div className="grid grid-cols-[1fr_auto] items-baseline gap-x-4 gap-y-1">
         {commands.filter((c) => c.group === g && c.keys.length).map((c) => row(c.label, c.keyText ?? c.keys.map((k) => keyLabel(k, true))))}
-        {g === "View" && [row("Add Comment", keyLabel(commentKey(keySet()), true)), row("Version History", `${alt}H`)]}
+        {g === "View" && [row("Add Comment", keyLabel(commentKey(keySet()), true)), row("History", `${alt}H`)]}
       </div>
     </section>
   );

@@ -100,7 +100,9 @@ Under the header:
 - **Cut marks**: yellow lines where the picture cuts. Togeda finds them once,
   on the computer of the first editor who links the file, and shares them.
   With Snap on, clips you drag snap to a cut when they come within a few
-  pixels of it.
+  pixels of it. While you drag a clip, the picture window shows the frame
+  at the clip's dragged edge, so you can line a sound up with what you see;
+  it goes back to the playhead's frame when you let go.
 - **Sync** in the picture window's title bar reads **In Sync**, **Out of
   Sync by N Frames**, or **Before the Picture** / **After the Picture** when
   the playhead is outside the video. There the picture window and the

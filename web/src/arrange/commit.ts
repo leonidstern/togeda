@@ -10,6 +10,7 @@ import { RATE, type Media } from "./media";
 import { fxOff, type Model, type Track } from "./model";
 import { chains, printChains, SILENT, withExportEngine } from "./prints";
 import { bextChunk, withChunk } from "./bwf";
+import type { Undo } from "./undo";
 
 /** Frames after the last clip so reverbs and delays ring out; trailing silence is trimmed. */
 const TAIL = 6 * RATE;
@@ -53,7 +54,7 @@ export function wav(chs: Float32Array[], name: string, at?: number): File {
 
 export type CommitDeps = {
   model: Model; media: Media; engine: Engine; bridge: BridgeClient;
-  undo: { groupStart(): void; groupEnd(): void };
+  undo: Pick<Undo, "step">;
   progress?(done: number): void;
   signal?: AbortSignal;
 };
@@ -103,8 +104,7 @@ async function commit(d: CommitDeps, trackId: string): Promise<string> {
   if (!now) throw new Error("That track was deleted while it committed.");
   if (signature(model, trackId) !== before) throw new Error(`${now.name} changed while it committed. Commit it again.`);
 
-  d.undo.groupStart();
-  try {
+  return d.undo.step("Commit Track", () => {
     const id = model.addTrack(name, now.color);
     const after = model.tracks()[model.tracks().findIndex((x) => x.id === trackId) + 1]?.id ?? null;
     model.moveTrack(id, after === id ? null : after);
@@ -122,5 +122,5 @@ async function commit(d: CommitDeps, trackId: string): Promise<string> {
     model.setTrack(trackId, { mute: true });
     for (const slot of now.fx) if (!fxOff(now, slot)) model.setFxBypass(trackId, slot.key, true);
     return id;
-  } finally { d.undo.groupEnd(); }
+  });
 }

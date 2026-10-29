@@ -81,6 +81,7 @@ import { reviewCreatedReply, reviewersAddedReply } from "../replies";
 import type { FromWorker, ReviewMix } from "./video-worker";
 import type { ReviewSender } from "../ShareDialog";
 import { decodeMix } from "../review/mix";
+import { type Done, partsOf, Undo } from "./undo";
 
 const params = new URLSearchParams(location.search);
 const devUser = savedDevUser();
@@ -125,6 +126,9 @@ let sync = REVIEW
 let { doc, me } = sync;
 onBeforeReload(() => sync.flush());
 let model = new Model(doc, sync.user);
+// Undo and Redo: named steps, and collaborators' newer values spared (./undo.ts).
+const newUndo = () => new Undo(doc, sync.undo, (peer) => (sync.presence.get(peer) as Presence | undefined)?.user || null); // presence carries display names
+let undo = newUndo();
 let sessionData = new Session(model, sync.user);
 // Launched Session clips: this browser's, like the transport (./launcher.ts).
 let launcher = new Launcher();
@@ -252,11 +256,10 @@ const newPicEdit = () => createPictureEdit({
   moveClips: (moves, spot) => {
     const all = model.clips();
     const place = () => model.placeClips(moves.flatMap((m) => { const c = all.find((x) => x.id === m.id); return c ? [{ id: c.id, span: { ...c.span, s: Math.max(0, m.s) } }] : []; }));
-    if (!spot) { select(place()); return; }
-    sync.undo.groupStart();
-    try { const ids = place(); model.setSpotted(ids); select(ids); } finally { sync.undo.groupEnd(); }
+    if (!spot) { select(undo.step("Move Clip", place)); return; }
+    undo.step("Spot Clip", () => { const ids = place(); model.setSpotted(ids); select(ids); });
   },
-  undoGroup: (fn) => { sync.undo.groupStart(); try { fn(); } finally { sync.undo.groupEnd(); } },
+  undoGroup: (fn) => undo.step(null, fn),
   importGuide: (f, tick) => importGuide(f, tick),
 });
 let picEdit = newPicEdit();
@@ -343,6 +346,7 @@ const fxPanel = createPluginPanel({
   bridge, get model() { return model; }, canEdit, toast, project: () => project,
   track: () => (st.selectedTrack === "master" ? model.masterTrack() : model.track(st.selectedTrack)) ?? null,
   user: () => sync.user,
+  get undo() { return undo; },
 });
 engine.warps.onChange = () => ui.bump();
 // MIDI controllers through Togeda Bridge (./midi/): ctx is read when a controller moves, after it's made.
@@ -522,7 +526,7 @@ const stripApi: Ctx["strip"] = {
 };
 function newSession() {
   return sessionActions({
-    model, data: sessionData, sync, media, st, canEdit, toast,
+    model, data: sessionData, sync, undo, media, st, canEdit, toast,
     invalidate: () => invalidate(),
     openMenu: (x, y, items, keyboard) => openMenu(x, y, items, keyboard),
     launcher,
@@ -596,8 +600,7 @@ const quantizeApi: QuantizeApi = {
     if (!p || !canEdit()) return { ok: false, text: "Select a range of time, or clips, to quantize." };
     if (p.waiting) return { ok: false, text: `Still finding the hits in “${p.waiting}”. Try again in a moment.` };
     if (!p.moves.length) return { ok: false, text: "No hits found here. Turn up Sensitivity, or pick another track to find the hits in." };
-    sync.undo.groupStart();
-    try {
+    undo.step("Quantize Audio", () => {
       if (v.method === "warp") pinHits(p.q, p.moves);
       else {
         // Each cut a little ahead of its hit, so no attack is cut into; the piece still moves by the hit's distance to its line.
@@ -606,7 +609,7 @@ const quantizeApi: QuantizeApi = {
         model.sliceAudio(p.q.tracks, p.q.s, p.q.e, cutAt, { fill: v.fill, xf: Math.round((v.xfadeMs / 1000) * RATE) });
       }
       model.doc.commit();
-    } finally { sync.undo.groupEnd(); }
+    });
     lastQuantize = v;
     quantizeApi.close();
     select([]);
@@ -660,7 +663,8 @@ function openQuantize() {
 }
 
 const ctx: Ctx = {
-  ui, here, model, sync, media, bridge, fxPanel, st, rec, midi, // model, sync and media change with the project (switchProject)
+  ui, here, model, sync, undo, media, bridge, fxPanel, st, rec, midi, // model, sync, undo and media change with the project (switchProject)
+  undoTo,
   collab: () => collab,
   rows: () => rows,
   selectedTracks: () => selectedTracks(),
@@ -761,8 +765,7 @@ const ctx: Ctx = {
     mute: (id, all) => {
       const on = !model.track(id)?.mute;
       if (!all) { forTracks(id, (x) => { if (!!model.track(x)?.mute !== on) toggleMute(x); }, true); return; }
-      sync.undo.groupStart();
-      try { for (const t of model.allTracks()) if (!!t.mute !== on) toggleMute(t.id); } finally { sync.undo.groupEnd(); }
+      undo.step("Mute", () => { for (const t of model.allTracks()) if (!!t.mute !== on) toggleMute(t.id); });
     },
     solo: (id, all) => {
       const on = !st.solo.has(id);
@@ -811,8 +814,7 @@ const ctx: Ctx = {
       const ids = editTargets(track).filter((x) => x !== to && model.track(x)?.kind === "audio");
       const bad = ids.filter((x) => to !== null && !model.canRoute(x, to));
       if (bad.includes(track) || (ids.length === 1 && bad.length)) { toast("That would make a feedback loop, so Audio To stays as it was."); return; }
-      sync.undo.groupStart();
-      try { for (const x of ids) if (!bad.includes(x)) model.setAudioTo(x, to); } finally { sync.undo.groupEnd(); }
+      undo.step("Audio To", () => { for (const x of ids) if (!bad.includes(x)) model.setAudioTo(x, to); });
       if (bad.length) toast(`${bad.length === 1 ? "One selected track" : `${bad.length} selected tracks`} would make a feedback loop, so ${bad.length === 1 ? "its" : "their"} Audio To stays as it was.`);
     },
     audioFrom(track, from) { if (canEdit() && from !== track) model.setAudioFrom(track, from); },
@@ -930,6 +932,42 @@ function snap(t: number, free = false): number {
   if (st.snap === "bar") return Math.max(0, t - bs < next - t ? bs : next);
   const c = bs + Math.round((t - bs) / g) * g;
   return Math.max(0, Math.round(Math.abs(next - t) < Math.abs(c - t) ? next : c));
+}
+const LOOP_SKIP = new Set(["loop"]);
+/** What the last drag step snapped to besides the grid, for the drag's tag and the info bar ("" for the grid). */
+let magnetHit = "";
+const MAGNET_PX = 8;
+/**
+ * Ardour's snap targets: with Snap on, an edge within 8 px of another clip's
+ * start or end, a section, the loop or the playhead goes there instead of to
+ * the grid. `ticks` are the dragged edges (a moved clip's start and end);
+ * the result is how far to shift them. `skip` leaves out what is being
+ * dragged (clip and section ids, "loop").
+ */
+function magnetFor(ticks: number[], skip?: Set<string>): { delta: number; label: string } | null {
+  if (st.snap === "off" || !ticks.length) return null;
+  const reach = MAGNET_PX / st.pxPerTick, v0 = st.scrollTick - reach, v1 = st.scrollTick + size.w / st.pxPerTick + reach;
+  let best: { delta: number; label: string } | null = null, bd = reach;
+  const consider = (t: number, label: string) => {
+    if (t < v0 || t > v1) return;
+    for (const a of ticks) if (Math.abs(t - a) < bd) { bd = Math.abs(t - a); best = { delta: t - a, label }; }
+  };
+  for (const c of model.clips()) {
+    if (c.lane || skip?.has(c.id)) continue;
+    const s = c.span.s;
+    consider(s, `start of “${c.name}”`);
+    consider(s + model.lengthTicks(c), `end of “${c.name}”`);
+  }
+  for (const m of model.markers()) if (!skip?.has(m.id)) consider(m.tick, `section “${m.name}”`);
+  if (st.loop.e > st.loop.s && !skip?.has("loop")) { consider(st.loop.s, "loop start"); consider(st.loop.e, "loop end"); }
+  consider(playheadTick(), "playhead");
+  return best;
+}
+/** snap() with the snap targets first; Shift (free) skips both. */
+function snapTo(t: number, free: boolean, skip?: Set<string>): number {
+  const m = free ? null : magnetFor([t], skip);
+  if (m) { magnetHit = m.label; return Math.max(0, Math.round(t + m.delta)); }
+  return snap(t, free);
 }
 function fmtPos(t: number): string {
   // A review sent with the picture's timecode reads in timecode (the sender's choice).
@@ -1130,7 +1168,7 @@ function buildScene(): Scene {
     rows, clips: out, ticksPerBeat: (PPQ * 4) / model.sig()[1], ticksPerBar: model.ticksPerBar(), bpm: model.bpm(), map: model.tempoMap(),
     markers: model.markers().map((m) => ({ ...m, tick: markerDraft?.id === m.id ? markerDraft.tick : m.tick,
       color: m.color !== undefined ? TRACK[((m.color % 12) + 12) % 12] : undefined })), loop: st.loop, playhead: playheadTick(), others: playheads, cursors, ghosts,
-    accent: C.accent, dropRow: st.dropRow, trackDrop: st.trackDrop, selectedRows: (() => { const sel = selectedTracks(); return rows.filter((r) => r.kind !== "lane" && r.kind !== "auto" && sel.includes(r.trackId)).map((r) => r.key); })(), guide: dragGuide(out),
+    accent: C.accent, dropRow: st.dropRow, trackDrop: st.trackDrop, selectedRows: (() => { const sel = selectedTracks(); return rows.filter((r) => r.kind !== "lane" && r.kind !== "auto" && sel.includes(r.trackId)).map((r) => r.key); })(), guide: dragGuide(out), snapLine: drag ? null : snapHover,
     recording: rec.on && rowOf.has(rec.track) ? { row: rowOf.get(rec.track)!, s: rec.tick0 } : null,
     auto: autoEdit.draw(rows), tempo: tempoEdit.draw(rows),
     picture: picEdit.draw(rows), rulerTc: picEdit.rulerTc(),
@@ -1151,9 +1189,20 @@ function dragGuide(clips: Scene["clips"]): Scene["guide"] {
   if (!p || !c) return null;
   const pc = model.clips().find((x) => x.id === d.primary);
   const s = p.s, e = p.s + (pc ? model.srcToTicks({ ...pc, span: p }, p.n) : model.ticksFor(p.s, p.n));
-  if (d.mode === "move") return { tick: s, row: c.row, text: fmtPos(s) };
+  const at = magnetHit ? ` · ${magnetHit}` : "";
+  if (d.mode === "move") return { tick: s, row: c.row, text: `${fmtPos(s)}${at}` };
   const tick = d.mode === "left" ? s : e;
-  return { tick, row: c.row, text: `${fmtPos(tick)} · ${fmtLen(e - s, s)}` };
+  const edge = pc ? fileEdge(pc, p, d.mode) : "";
+  return { tick, row: c.row, text: `${fmtPos(tick)} · ${fmtLen(e - s, s)}${at}${edge ? ` · ${edge}` : ""}` };
+}
+/**
+ * A trimmed edge on the start or end of its audio file, which a trim can't
+ * pass (Ardour's one-way trim cursor), in words; "" elsewhere.
+ */
+function fileEdge(c: Clip, span: Span, side: "left" | "right"): string {
+  if (side === "left") return span.o <= 0 ? "the file starts here" : "";
+  const frames = c.blob ? media.get(c.blob)?.frames : undefined;
+  return frames !== undefined && span.o + span.n >= frames ? "the file ends here" : "";
 }
 /** A length in bars.beats.sixteenths, or in seconds on the time clock. */
 function fmtLen(t: number, from = 0): string {
@@ -1307,15 +1356,41 @@ function frame() {
   $("#position").textContent = fmtPos(ph);
   const tm = model.tempoMap(), hk = `${tm.bpmAt(ph).toFixed(2)}|${tm.sigAt(ph).join("/")}`;
   if (hk !== hereKey) { hereKey = hk; here.bump(); if (engine.ready) engine.tempoHere(model, ph); }
-  syncPicture(playing, ph);
+  // Moving or trimming a clip, the picture shows the frame at the dragged edge (Ardour); back to the playhead after.
+  syncPicture(playing, !playing && drag?.kind === "clips" && drag.moved && scene.guide ? scene.guide.tick : ph);
   $("#play").classList.toggle("on", playing);
   updateMeters();
   $("#header-rows").style.transform = `translateY(${-st.scrollY}px)`;
   const pin = pinOf(), hr = $("#header-rows"); // Main's headers follow its rows (Headers.tsx)
   hr.style.setProperty("--pin", `${pin?.shift ?? 0}px`);
   hr.style.setProperty("--pin-line", pin ? "var(--color-ink)" : "transparent");
-  if (playing || drag) invalidate(false);
+  if (drag || autoEdit.dragging() || tempoEdit.dragging()) edgeScroll();
+  if (playing || drag || autoEdit.dragging() || tempoEdit.dragging()) invalidate(false);
   else if (metersActive && !meterLoop) { meterLoop = true; requestAnimationFrame(meterFrame); }
+}
+
+/**
+ * Ardour's autoscroll: a drag held at the timeline's edge (the last 24 px, or
+ * past it) scrolls the view, faster the further out the pointer is; the drag
+ * goes on as if the pointer moved. Moves and ranges also scroll up and down.
+ */
+const EDGE_PX = 24;
+function edgeScroll() {
+  const ev = lastMove, d = drag;
+  if (!ev || !pressAt) return;
+  if (d && (d.kind === "pan" || d.kind === "height" || d.kind === "zoom" || (d.kind === "fade" && d.bend))) return;
+  const { x, y } = local(ev);
+  if (Math.hypot(x - pressAt.x, y - pressAt.y) < 6) return; // not until the pointer has left the press
+  const speed = (over: number) => Math.sign(over) * Math.min(48, 2 + Math.abs(over) * 0.75);
+  const over = x > size.w - EDGE_PX ? x - (size.w - EDGE_PX) : x < EDGE_PX && st.scrollTick > 0 ? x - EDGE_PX : 0;
+  const crossTracks = d?.kind === "clips" && d.mode === "move" || d?.kind === "range";
+  const overY = !crossTracks ? 0 : y > size.h - EDGE_PX ? y - (size.h - EDGE_PX) : y < RULER_H + EDGE_PX && st.scrollY > 0 ? y - (RULER_H + EDGE_PX) : 0;
+  if (!over && !overY) return;
+  if (over) st.scrollTick = Math.max(0, st.scrollTick + speed(over) / st.pxPerTick);
+  if (overY) scrollYBy(speed(overY));
+  if (engine.playing()) pauseFollow();
+  onMove(ev);
+  if (drag) info.drag(dragText());
 }
 
 /** The insert line is a DOM line over the canvas, so its soft pulse costs no canvas redraws. */
@@ -1832,27 +1907,55 @@ function setTempo(v: number) {
   // The tempo where the playhead is: the first tempo, or the tempo point in force there.
   const at = playheadTick();
   if (v === model.tempoMap().bpmAt(model.tempoMap().points.filter((p) => p.tick <= at).at(-1)?.tick ?? 0)) return;
-  model.setTempo(v, at);
+  undo.step("Change Tempo", () => model.setTempo(v, at));
   let noted = false;
   try { noted = !!localStorage.getItem(TEMPO_NOTE_KEY); localStorage.setItem(TEMPO_NOTE_KEY, "1"); } catch { /* private window */ }
   if (model.clips().some((c) => !isWarped(c)) && !noted) toast(`Clips without Warp keep their speed when the tempo changes. ${keyLabel("Mod+Z")} brings the old tempo back.`);
 }
 
-/** Undo and redo say what they changed (N4): a step can be far from view. */
+/**
+ * Undo and redo say which step ran and what it changed (N4): a step can be
+ * far from view. "Undo Duplicate: 4 clips removed", as Pro Tools' Edit menu
+ * names the step; a step with no name says what changed.
+ */
 function undoRedo(what: "Undo" | "Redo") {
+  // With nothing left, say so: the last step's message must not stay up as if it ran again (Mac test 2026-10-28).
+  if (!(what === "Undo" ? undo.canUndo() : undo.canRedo())) { toast(`Nothing to ${what.toLowerCase()}`); return; }
+  runUndo(what, () => { const d = what === "Undo" ? undo.undo() : undo.redo(); return d ? [d] : []; }, () => { if (what === "Undo") undo.redo(); else undo.undo(); });
+}
+/** A click in the Undo History list: back (or forward) to just after step `id`, or to the start with null. */
+function undoTo(id: number | null) {
+  const { undo: back, redo } = undo.steps();
+  const was = back.at(-1)?.id ?? null;
+  if (id === was) return;
+  const what = id === null || back.some((s) => s.id === id) ? "Undo" : "Redo";
+  if (what === "Redo" && !redo.some((s) => s.id === id)) return;
+  runUndo(what, () => undo.to(id), () => undo.to(was));
+}
+/** Runs undo steps and says what they did; `putBack` reverses them when the picture is locked. */
+function runUndo(what: "Undo" | "Redo", run: () => Done[], putBack: () => void) {
   const before = editSnapshot();
   const locked = model.videoLocked(), picture = pictureState();
-  // With nothing left, say so: the last step's message must not stay up as if it ran again (Mac test 2026-10-28).
-  if (!(what === "Undo" ? sync.undo.canUndo() : sync.undo.canRedo())) { toast(`Nothing to ${what.toLowerCase()}`); return; }
-  if (what === "Undo") sync.undo.undo(); else sync.undo.redo();
+  const done = run();
+  if (!done.length) return;
   // Lock holds the picture for everyone: a step that would move or change it is put back.
   if (locked && model.videoLocked() && pictureState() !== picture) {
-    if (what === "Undo") sync.undo.redo(); else sync.undo.undo();
+    putBack();
     toast(`The picture is locked, so ${what} waits until it's unlocked. Press Lock in the picture track's header to unlock it.`);
     return;
   }
-  const said = describeEdit(before, editSnapshot());
-  if (said) toast(`${what}: ${said}`);
+  const keptN = done.reduce((n, d) => n + d.kept, 0), by = [...new Set(done.flatMap((d) => d.by))];
+  // Nothing in view changed and nothing was kept: say which parts of the song it was.
+  const said = describeEdit(before, editSnapshot()) || (keptN ? "" : rootsChanged(done.flatMap((d) => d.roots)));
+  const head = done.length > 1 ? `${what} ${done.length} steps` : done[0].name ? `${what} ${done[0].name}` : what;
+  const kept = !keptN ? "" : ` Kept ${keptN === 1 ? "a newer change" : `${keptN} newer changes`} by ${by.length ? listNames(by) : "a collaborator"}.`;
+  toast(`${said ? `${head}: ${said}` : head}.${kept}`.replace(/\.\./g, "."));
+}
+const listNames = (names: string[]) => (names.length < 3 ? names.join(" and ") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
+/** What a step changed when nothing in the snapshot shows it, from the parts of the song it wrote (./undo.ts). */
+function rootsChanged(roots: string[]): string {
+  const parts = partsOf(roots);
+  return parts.length ? `${listNames(parts)} changed` : "";
 }
 /** What Lock holds: the picture, where it starts and its frame rate. */
 const pictureState = () => JSON.stringify([model.video()?.id ?? null, model.videoAt(), model.videoRate()]);
@@ -1879,12 +1982,17 @@ function describeEdit(a: ReturnType<typeof editSnapshot>, b: ReturnType<typeof e
     const found = new Set<string>();
     for (const id of ids) {
       const p = JSON.parse(x.get(id)!), q = JSON.parse(y.get(id)!);
-      for (const k of Object.keys(q)) if (JSON.stringify(p[k]) !== JSON.stringify(q[k])) found.add(words[k] ?? "changed");
+      // Keys on either side: Undo of Clip Mute removes the key.
+      for (const k of new Set([...Object.keys(p), ...Object.keys(q)])) {
+        if (JSON.stringify(p[k]) === JSON.stringify(q[k]) || words[k] === "") continue;
+        found.add(k === "mute" && words.$ === "clips" ? (q.mute ? "muted" : "unmuted") : words[k] ?? "changed");
+      }
       if (p.span && q.span && (p.span.s !== q.span.s || p.span.t !== q.span.t)) found.add("moved");
       if (p.span && q.span && (p.span.n !== q.span.n || p.span.o !== q.span.o)) found.add("trimmed");
     }
     found.delete("span");
-    const verbs = [...found].join(" and ") || "changed";
+    if (!found.size) return "";
+    const verbs = [...found].join(" and ");
     return ids.length === 1 ? `${JSON.parse(y.get(ids[0])!).name} ${verbs}` : `${ids.length} ${words.$}: ${verbs}`;
   };
   const parts: string[] = [];
@@ -1892,8 +2000,9 @@ function describeEdit(a: ReturnType<typeof editSnapshot>, b: ReturnType<typeof e
   if (t.removed) parts.push(`${count(t.removed, "track")} removed`);
   if (c.added) parts.push(`${count(c.added, "clip")} restored`);
   if (c.removed) parts.push(`${count(c.removed, "clip")} removed`);
-  if (c.changed) parts.push(what(a.clips, b.clips, { $: "clips", span: "span", name: "renamed", gainDb: "gain changed", fades: "fades changed",
-    warp: "warp changed", wb: "warp changed", wm: "warp markers changed", lane: "moved to another take", ch: "channel changed" }));
+  // Which clip plays on top (ct) changes with a move but isn't news on its own.
+  if (c.changed) parts.push(what(a.clips, b.clips, { $: "clips", span: "span", ct: "", name: "renamed", gainDb: "gain changed", fades: "fades changed",
+    warp: "warp changed", wb: "warp changed", wm: "warp markers changed", lane: "moved to another take", ch: "channel changed", mute: "muted", color: "color changed" }));
   if (t.changed && !t.added && !t.removed) parts.push(what(a.tracks, b.tracks, { $: "tracks", name: "renamed", color: "color changed",
     volumeDb: "volume changed", pan: "pan changed", mute: "turned on or off", lanes: "takes changed", comp: "take choice changed",
     fx: "plug-ins changed", racks: "racks changed", sends: "sends changed", out: "output changed", input: "input changed" }));
@@ -1901,7 +2010,7 @@ function describeEdit(a: ReturnType<typeof editSnapshot>, b: ReturnType<typeof e
   else if (a.tempo !== b.tempo) parts.push("tempo map changed");
   if (a.markers !== b.markers) parts.push("sections changed");
   if (a.files !== b.files && !parts.length) parts.push("Project Audio changed");
-  return parts.join(", ");
+  return parts.filter(Boolean).join(", ");
 }
 
 // ---------- Canvas input ----------
@@ -2140,6 +2249,8 @@ function focusSection(trackId: string, tick: number) {
 
 let hoverRepeat = false;
 let hoverEdge = false, hoverHeight = false, hoverCurve = false, hoverLoop = false, hoverSelect = false;
+/** An automation lane's cursor under the pointer (autoEdit.cursorAt): its selection's edge, inside it, or the line. */
+let hoverAuto: string | null = null;
 let hoverRuler: "zoom" | "play" | null = null;
 /** The clip part under the pointer when it can be edited (trim edges, fades, the name bar), for its cursor. */
 let hoverPart: string | null = null, hoverPill = false, altHeld = false;
@@ -2173,12 +2284,21 @@ function setCursor() {
   const part = !d && hoverPart ? (hoverPart === "left" ? TRIM_L : hoverPart === "right" ? TRIM_R : hoverPart === "fade-in" || hoverPart === "fade-out" ? FADE_CURSOR
     : hoverPart === "body" ? (altHeld ? "copy" : "grab") : null) : null;
   canvasEl.style.cursor = drag?.kind === "pan" ? "grabbing" : space ? "grab" : collab?.commentMode ? "crosshair" : drag?.kind === "height" || hoverHeight ? "ns-resize"
-    : clipDrag ?? (d?.kind === "fade" && !d.bend ? FADE_CURSOR : d?.kind === "marker" && d.moved ? "grabbing" : null) ?? (!d && hoverPill ? "pointer" : null) ?? part ?? (hoverEdge ? "ew-resize" : drag?.kind === "repeat" || (!drag && hoverRepeat) ? LOOP_CURSOR : drag?.kind === "loop" && drag.move !== undefined ? "grabbing" : hoverLoop ? "grab" : drag?.kind === "zoom" || (!drag && hoverRuler === "zoom") ? ZOOM_CURSOR : !drag && hoverRuler === "play" ? PLAY_CURSOR : hoverCurve ? "pointer" : drag?.kind === "range" || (!drag && hoverSelect) ? "text" : "default");
+    : (!d ? hoverAuto : null) ?? clipDrag ?? (d?.kind === "fade" && !d.bend ? FADE_CURSOR : d?.kind === "marker" && d.moved ? "grabbing" : null) ?? (!d && hoverPill ? "pointer" : null) ?? part ?? (hoverEdge ? "ew-resize" : drag?.kind === "repeat" || (!drag && hoverRepeat) ? LOOP_CURSOR : drag?.kind === "loop" && drag.move !== undefined ? "grabbing" : hoverLoop ? "grab" : drag?.kind === "zoom" || (!drag && hoverRuler === "zoom") ? ZOOM_CURSOR : !drag && hoverRuler === "play" ? PLAY_CURSOR : hoverCurve ? "pointer" : drag?.kind === "range" || (!drag && hoverSelect) ? "text" : "default");
 }
 
-canvasEl.addEventListener("pointermove", (ev) => {
+/** The last pointer move over the canvas: an edge scroll replays it (edgeScroll). */
+let lastMove: PointerEvent | null = null;
+/** Where the last press was: an edge scroll waits until the pointer has moved from it. */
+let pressAt: { x: number; y: number } | null = null;
+/** Ardour's snapped cursor: a faint line where a click under the pointer lands on the grid (null: none). */
+let snapHover: number | null = null;
+canvasEl.addEventListener("pointerdown", (ev) => { pressAt = local(ev); snapHover = null; }, true);
+canvasEl.addEventListener("pointermove", (ev) => { lastMove = ev; onMove(ev); });
+function onMove(ev: PointerEvent) {
   const { x, y } = local(ev);
   if (lockedPress && (Math.abs(x - lockedPress.x0) > 3 || Math.abs(y - lockedPress.y0) > 3)) { lockedToast(lockedPress.n); lockedPress = null; }
+  magnetHit = "";
   if (autoEdit.dragging()) {
     const text = autoEdit.move(canvas.hit(scene, view(), x, y).tick, x, y, ev.shiftKey);
     if (text) info.drag(text);
@@ -2218,19 +2338,25 @@ canvasEl.addEventListener("pointermove", (ev) => {
   hoverCurve = h.area === "lane" && (h.part === "curve-in" || h.part === "curve-out");
   hoverRepeat = h.area === "lane" && h.part === "loop";
   hoverSelect = h.area === "lane" && (h.part === "select" || (!h.clip && h.row !== null && rows[h.row]?.kind === "track"));
+  hoverAuto = !drag && h.area === "lane" && h.row !== null && rows[h.row]?.kind === "auto" ? autoEdit.cursorAt(h.row, h.tick, x, y) : null;
   hoverLoop = h.area === "play" && st.loop.e > st.loop.s && h.tick > st.loop.s && h.tick < st.loop.e;
   hoverRuler = h.area === "bars" && !rangeFlag(x, y) ? "zoom" : h.area === "play" ? "play" : null;
   hoverPart = h.area === "lane" && h.clip?.editable && !h.clip.dim && canEdit() && !rangeEdge(x, h.row) ? h.part : null;
   hoverPill = h.area === "markers" && canvas.markerAt(scene, view(), x) >= 0;
   pointerText(h.area === "lane" || h.area === "bars" || h.area === "play" || h.area === "markers" ? h.tick : null);
   setCursor();
+  // The snapped cursor (Ardour): over the tracks with Snap on, a faint line where a click lands. Shift (no snap) hides it.
+  const kind = h.area === "lane" && h.row !== null ? rows[h.row]?.kind : null;
+  const grid = st.snap !== "off" && snapTicks() * st.pxPerTick <= size.w;
+  const sl = !drag && !space && grid && !ev.shiftKey && !hoverHeight && !collab?.commentMode && (kind === "track" || kind === "lane" || kind === "auto") ? snap(h.tick) : null;
+  if (sl !== snapHover) { snapHover = sl; scene.snapLine = sl; invalidate(false); }
   if (!drag) return;
   if (drag.kind === "range") { rangeDrag(drag, x, y, h.tick); return; }
   if (drag.kind === "comp") { laneDrag(drag, h.tick); return; }
   if (drag.kind === "marker") {
     if ((!drag.moved && Math.abs(x - drag.x0) < 3) || !canEdit()) return;
     drag.moved = true;
-    drag.at = snap(drag.tick0 + (x - drag.x0) / st.pxPerTick, ev.shiftKey);
+    drag.at = snapTo(drag.tick0 + (x - drag.x0) / st.pxPerTick, ev.shiftKey, new Set([drag.id]));
     markerDraft = { id: drag.id, tick: drag.at };
     scene = buildScene();
     invalidate(false);
@@ -2242,9 +2368,9 @@ canvasEl.addEventListener("pointermove", (ev) => {
     return;
   }
   if (drag.kind === "loop") {
-    const t = snap(h.tick);
+    const t = snapTo(h.tick, false, LOOP_SKIP);
     if (drag.move !== undefined) {
-      const L = drag.loop0, s = Math.max(0, snap(h.tick - drag.move));
+      const L = drag.loop0, s = Math.max(0, snapTo(h.tick - drag.move, false, LOOP_SKIP));
       if (s !== L.s || drag.moved) { drag.moved = true; st.loop = { on: true, s, e: s + (L.e - L.s) }; applyLoop(); }
     } else if (Math.abs(t - drag.tick0) > 0 && (drag.moved || drag.held === undefined || performance.now() - drag.held >= loopHold)) {
       drag.moved = true;
@@ -2256,7 +2382,13 @@ canvasEl.addEventListener("pointermove", (ev) => {
   const d = drag;
   const free = ev.shiftKey; // Shift+drag: no snap (PUX-64)
   const dt = h.tick - d.tick0;
-  if (!d.moved && (Math.abs(x - d.x0) > 2 || Math.abs(y - d.y0) > 2)) { d.moved = true; if (d.locked) lockedToast(d.locked); } // a move to another track can be straight down (F1)
+  // A drag starts after 3 px either way (a move to another track can be straight down, F1); a copy
+  // after 8 px, so a shaky Option-click doesn't leave a duplicate (Ardour).
+  const pull = d.copy ? 8 : 3;
+  if (!d.moved && Math.abs(x - d.x0) <= pull && Math.abs(y - d.y0) <= pull) return;
+  if (!d.moved && d.locked) lockedToast(d.locked); // the selected clips that are locked stay behind
+  d.moved = true;
+  const skip = new Set([...d.orig.keys(), ...(d.roll ? [d.roll] : [])]);
   const tracksRows = trackRows();
   const rowShift = h.area === "lane" && h.row !== null && tracksRows.includes(h.row) && rows[d.row0].kind === "track"
     ? tracksRows.indexOf(h.row) - tracksRows.indexOf(d.row0) : 0;
@@ -2266,8 +2398,13 @@ canvasEl.addEventListener("pointermove", (ev) => {
   // one on the grid snaps to it. Dragged straight to another track, it keeps its time.
   const g = snapTicks() * st.pxPerTick > size.w ? 0 : snapTicks();
   const onGrid = Math.abs(snap(lead.s) - lead.s) < 1;
-  const delta = rowShift && Math.abs(x - d.x0) < 6 ? 0
+  const straight = rowShift && Math.abs(x - d.x0) < 6;
+  let delta = straight ? 0
     : onGrid || free || !g || model.video() ? snap(lead.s + dt, free) - lead.s : Math.round(dt / g) * g;
+  // Snap targets (Ardour): the clip's start or end within 8 px of another clip's edge, a section, the loop or the playhead.
+  const leadClip = all.find((x) => x.id === d.primary);
+  const m = d.mode === "move" && !straight && !free && leadClip ? magnetFor([lead.s + dt, lead.s + dt + model.lengthTicks(leadClip)], skip) : null;
+  if (m) { delta = Math.round(dt + m.delta); magnetHit = m.label; }
   for (const [id, o] of d.orig) {
     const c = all.find((x) => x.id === id);
     if (!c || id === d.roll) continue;
@@ -2283,12 +2420,12 @@ canvasEl.addEventListener("pointermove", (ev) => {
     } else if (d.mode === "left") {
       const end = o.s + model.srcToTicks(c, o.n);
       const minS = o.s - model.srcToTicks(c, o.o, 0); // no audio before sample 0 (PUX-65)
-      const s = Math.min(end - PPQ / 8, Math.max(minS, snap(o.s + dt, free)));
+      const s = Math.min(end - PPQ / 8, Math.max(minS, snapTo(o.s + dt, free, skip)));
       const cut = model.ticksToSrc(c, s - o.s);
       d.preview.set(id, { ...o, s, o: o.o + cut, n: o.n - cut });
     } else {
       const a = c.blob ? media.get(c.blob) : undefined;
-      const end = snap(o.s + model.srcToTicks(c, o.n) + dt, free);
+      const end = snapTo(o.s + model.srcToTicks(c, o.n) + dt, free, skip);
       let n = Math.max(model.ticksToSrc(c, PPQ / 8), model.ticksToSrc(c, end - o.s));
       if (a) n = Math.min(n, a.frames - o.o); // not past the end of the source (PUX-65)
       d.preview.set(id, { ...o, n });
@@ -2311,14 +2448,14 @@ canvasEl.addEventListener("pointermove", (ev) => {
   sync.setPresence({ drag: { target: d.primary, value: d.preview.get(d.primary)! } });
   scene = buildScene();
   invalidate(false);
-});
+}
 
 /** A fade handle follows the pointer: the fade ends where it is, snapped unless Shift, never past the other fade. */
 function dragFade(d: Extract<NonNullable<typeof drag>, { kind: "fade" }>, tick: number, free: boolean) {
   const c = model.clips().find((x) => x.id === d.clip);
   if (!c) return;
   const len = c.span.n, s = c.span.s;
-  const at = snap(tick, free);
+  const at = snapTo(tick, free, new Set([c.id]));
   const f: Fades = [...d.fades];
   if (d.which === "in") f[0] = Math.max(0, Math.min(len - f[1], model.ticksToSrc(c, at - s)));
   else f[1] = Math.max(0, Math.min(len - f[0], len - model.ticksToSrc(c, at - s)));
@@ -2407,7 +2544,7 @@ function rangeDrag(d: Extract<NonNullable<typeof drag>, { kind: "range" }>, x: n
   if (ri < 0) ri = cy < 0 ? 0 : rows.length - 1;
   const tracks = d.flag && d.keep ? tracksBetween(d.keep[0], d.keep[1])
     : d.keep ? tracksBetween(Math.min(d.keep[0], ri), Math.max(d.keep[1], ri)) : tracksBetween(d.row0 < 0 ? ri : d.row0, ri);
-  const s = Math.max(0, snap(Math.min(d.tick0, tick), d.free)), e = snap(Math.max(d.tick0, tick), d.free);
+  const s = Math.max(0, snapTo(Math.min(d.tick0, tick), d.free)), e = snapTo(Math.max(d.tick0, tick), d.free);
   st.range = e > s && tracks.length ? { s, e, tracks } : null;
   // A range over several tracks selects them too (Pro Tools' linked track and edit selection).
   st.trackSel = st.range && tracks.length > 1 ? tracks : [];
@@ -2508,6 +2645,8 @@ canvasEl.addEventListener("pointerleave", () => sync.setPresence({ cursor: null 
 
 // The info bar's words for the timeline (Live's Info View): the drag in progress, else what is under the pointer.
 const shiftFree = " · Shift: no snap";
+/** The snap target the drag went to, for the info bar (Ardour's snap targets). */
+const atHit = () => (magnetHit ? ` · at the ${magnetHit}` : "");
 function dragText(): string {
   const d = drag;
   if (!d) return "";
@@ -2516,8 +2655,11 @@ function dragText(): string {
     case "clips": {
       const p = d.preview.get(d.primary);
       if (!p || !d.moved) return "";
-      if (d.mode === "move") return `${d.copy ? "Copy" : "Move"} to ${fmtPos(p.s)}${shiftFree}${d.copy ? "" : ` · ${ALT}: copy`}`;
+      const at = magnetHit ? ` at the ${magnetHit}` : "";
+      if (d.mode === "move") return `${d.copy ? "Copy" : "Move"} to ${fmtPos(p.s)}${at}${shiftFree}${d.copy ? "" : ` · ${ALT}: copy`}`;
       const pc = model.clips().find((x) => x.id === d.primary);
+      const edge = pc ? fileEdge(pc, p, d.mode) : "";
+      if (edge) return `${d.mode === "left" ? "Clip starts" : "Clip ends"} at ${fmtPos(d.mode === "left" ? p.s : p.s + model.srcToTicks({ ...pc!, span: p }, p.n))}: ${edge}, so it can't go further out${shiftFree}`;
       const roll = d.roll ? " · rolling the edit: the clip next to it follows" : ` · ${ALT}: roll the edit with the clip next to it`;
       return d.mode === "left" ? `Clip starts at ${fmtPos(p.s)}${shiftFree}${roll}` : `Clip ends at ${fmtPos(p.s + (pc ? model.srcToTicks({ ...pc, span: p }, p.n) : model.framesToTicks(p.n)))}${shiftFree}${roll}`;
     }
@@ -2528,17 +2670,17 @@ function dragText(): string {
         return `${which} curve: ${b === 0 ? "straight" : `${b > 0 ? "fast" : "slow"} start (${b > 0 ? "+" : ""}${b.toFixed(2)})`} · Shift: finer · double-click: straight`;
       }
       const fc = model.clips().find((x) => x.id === d.clip);
-      return `${which}: ${(f[d.which === "in" ? 0 : 1] / model.rate() / (fc ? model.warpSpeed(fc) : 1)).toFixed(2)} s${shiftFree}`;
+      return `${which}: ${(f[d.which === "in" ? 0 : 1] / model.rate() / (fc ? model.warpSpeed(fc) : 1)).toFixed(2)} s${atHit()}${shiftFree}`;
     }
-    case "loop": return st.loop.e > st.loop.s ? `Loop from ${fmtPos(st.loop.s)}, ${fmtBars(st.loop.e - st.loop.s, tpb, beat, true)} long` : "";
+    case "loop": return st.loop.e > st.loop.s ? `Loop from ${fmtPos(st.loop.s)}, ${fmtBars(st.loop.e - st.loop.s, tpb, beat, true)} long${atHit()}` : "";
     case "repeat": {
       const c = model.clips().find((x) => x.id === d.root), n = c ? model.repeatSpans(c, d.end).length : 0;
       return `Loop “${c?.name ?? "clip"}” to ${fmtPos(d.end)}: ${n === 0 ? "no repeats" : n === 1 ? "1 repeat" : `${n} repeats`}${shiftFree}`;
     }
     case "zoom": return "Zoom: drag up or down · scroll: drag sideways";
-    case "marker": { const m = model.markers().find((x) => x.id === d.id); return d.moved ? `Section “${m?.name ?? ""}” to ${fmtPos(d.at)}${shiftFree}` : ""; }
+    case "marker": { const m = model.markers().find((x) => x.id === d.id); return d.moved ? `Section “${m?.name ?? ""}” to ${fmtPos(d.at)}${atHit()}${shiftFree}` : ""; }
     case "height": return `Track height: ${Math.round(d.last)} px · ${ALT}: every track · ${ALT}+Shift: the selected tracks`;
-    case "range": return st.range ? `${fmtPos(st.range.s)} to ${fmtPos(st.range.e)} on ${st.range.tracks.length === 1 ? "1 track" : `${st.range.tracks.length} tracks`}${shiftFree}` : "";
+    case "range": return st.range ? `${fmtPos(st.range.s)} to ${fmtPos(st.range.e)} on ${st.range.tracks.length === 1 ? "1 track" : `${st.range.tracks.length} tracks`}${atHit()}${shiftFree}` : "";
     default: return "";
   }
 }
@@ -2578,8 +2720,11 @@ function hoverText(h: Hit, x: number, y: number): string {
   const where = `“${c.name}” ${fmtPos(c.s)} to ${fmtPos(c.e)}`;
   if (!c.editable || !edit) return where;
   switch (h.part) {
-    case "left": return `${where} · drag to trim the start · ${ALT}-drag: roll the edit`;
-    case "right": return `${where} · drag to trim the end · ${ALT}-drag: roll the edit`;
+    case "left": case "right": {
+      // At the file's start or end a trim only goes inward (Ardour's one-way trim cursor), in words.
+      const mc = model.clips().find((x) => x.id === c.clipId), edge = mc ? fileEdge(mc, mc.span, h.part) : "";
+      return `${where} · drag to trim the ${h.part === "left" ? "start" : "end"}${edge ? ` (${edge}: it can only get shorter)` : ""} · ${ALT}-drag: roll the edit`;
+    }
     case "fade-in": case "fade-out": return `${fadeWords(c.clipId, h.part === "fade-in" ? "in" : "out")}: drag to change its length`;
     case "curve-in": case "curve-out": return "Fade curve: drag up or down to bend it · double-click: straight";
     case "loop": return `${where} · loop corner: drag right to repeat the clip, back to remove repeats`;
@@ -2594,7 +2739,10 @@ canvasEl.addEventListener("pointermove", (ev) => {
   const { x, y } = local(ev);
   info.canvas(hoverText(canvas.hit(scene, view(), x, y), x, y));
 });
-canvasEl.addEventListener("pointerleave", () => { info.canvas(""); pointerText(null); });
+canvasEl.addEventListener("pointerleave", () => {
+  info.canvas(""); pointerText(null);
+  if (snapHover !== null && !drag) { snapHover = null; scene.snapLine = null; invalidate(false); }
+});
 // Option held: the name bar's cursor says a drag copies.
 for (const t of ["keydown", "keyup"] as const) addEventListener(t, (ev) => { if (ev.altKey !== altHeld) { altHeld = ev.altKey; setCursor(); } });
 /** The info bar's Pointer readout: where the pointer is on the timeline (Pro Tools' Cursor display), snapped as a click would be. */
@@ -2771,8 +2919,7 @@ function selectTrack(id: string, how?: "toggle" | "extend") {
 function forTracks(id: string, fn: (x: string) => void, linked = false) {
   const ids = editTargets(id, linked);
   if (ids.length < 2) { fn(id); return; }
-  sync.undo.groupStart();
-  try { ids.forEach(fn); } finally { sync.undo.groupEnd(); }
+  undo.step(null, () => ids.forEach(fn));
 }
 /**
  * Volume or pan moved on a selected track: the others move by as much
@@ -2785,8 +2932,8 @@ function relative(id: string, v: number, commit: boolean, value: (x: string) => 
   if (ids.length < 2) { set(id, v, commit); return; }
   const d = v - value(id); // the stored values: they change only when the move commits
   const to = new Map(ids.map((x) => [x, x === id ? v : lo === -60 && value(x) <= -60 ? value(x) : Math.min(hi, Math.max(lo, value(x) + d))]));
-  if (commit) sync.undo.groupStart();
-  try { for (const x of ids) set(x, to.get(x)!, commit); } finally { if (commit) sync.undo.groupEnd(); }
+  const all = () => { for (const x of ids) set(x, to.get(x)!, commit); };
+  if (commit) undo.step(null, all); else all();
 }
 
 function toggleSolo(id: string) { st.solo.has(id) ? st.solo.delete(id) : st.solo.add(id); invalidate(); }
@@ -2794,7 +2941,7 @@ function toggleSolo(id: string) { st.solo.has(id) ? st.solo.delete(id) : st.solo
 function toggleSoloSafe(id: string) {
   if (!canEdit()) return;
   const ids = selectedTracks().includes(id) ? selectedTracks() : [id], on = !model.track(id)?.safe;
-  model.setSoloSafe(ids, on);
+  undo.step("Solo Safe", () => model.setSoloSafe(ids, on));
   const name = ids.length === 1 ? model.track(id)?.name ?? "The track" : tracksText(ids.length);
   toast(on ? `${name} ${ids.length === 1 ? "is" : "are"} solo safe: soloing other tracks never mutes ${ids.length === 1 ? "it" : "them"}.` : `${name} ${ids.length === 1 ? "is" : "are"} no longer solo safe.`);
 }
@@ -3013,11 +3160,10 @@ function split() {
     if (ids.length) model.split(ids, at); else toast("Click inside a clip first: it splits there.");
     return;
   }
-  sync.undo.groupStart();
-  try {
+  undo.step("Separate Clip", () => {
     const ids = rangeClips(r).map((c) => c.id);
     model.split([...ids, ...model.split(ids, r.s)], r.e);
-  } finally { sync.undo.groupEnd(); }
+  });
   select(rangeClips(r).filter((c) => c.span.s >= r.s).map((c) => c.id), r);
 }
 /**
@@ -3237,13 +3383,12 @@ function clipGainStep(db: number) {
   if (!canEdit()) return;
   const cs = model.clips().filter((c) => ids.has(c.id));
   let partial = 0;
-  sync.undo.groupStart();
-  try {
+  undo.step("Clip Gain", () => {
     for (const c of cs) {
       if (range && rangeGain(c, range.s, range.e, db)) partial++;
       else model.setClip(c.id, { gainDb: Math.round(Math.max(-70, Math.min(24, c.gainDb + db)) * 10) / 10 });
     }
-  } finally { sync.undo.groupEnd(); }
+  });
   if (partial) { toast(`Clip gain ${db > 0 ? "+" : "−"}${Math.abs(db).toFixed(1)} dB on the range, with points at its edges.`); return; }
   const g = Math.max(-70, Math.min(24, cs[0].gainDb + db));
   toast(`Clip gain ${g > 0 ? "+" : g < 0 ? "−" : ""}${Math.abs(g).toFixed(1)} dB${cs.length > 1 ? ` on the first of ${cs.length} clips` : ""}.`);
@@ -3407,10 +3552,9 @@ async function repeatSel() {
   const v = await askText({ title: "Repeat", label: "Number of repeats", value: "2", ok: "Repeat" });
   const n = Math.min(99, Math.floor(Number(v)));
   if (!v || !(n >= 1) || !hasSel()) return;
-  sync.undo.groupStart();
-  try {
+  undo.step("Repeat", () => {
     for (let i = 0; i < n; i++) { if (st.range) duplicateRange(); else select(model.duplicate(clipIds())); }
-  } finally { sync.undo.groupEnd(); }
+  });
   toast(`Repeated ${n === 1 ? "once" : `${n} times`}. ${keyLabel("Mod+Z")} takes the copies away.`);
 }
 /** Where pasted clips go: at `at` on `track`, keeping the copied clips' track layout below it (Logic, Live). */
@@ -3556,8 +3700,7 @@ function closeGaps() {
     }
   }
   if (!list.length) { toast("Select two or more clips on a track with gaps between them: Close Gaps makes each meet the next."); return; }
-  sync.undo.groupStart();
-  try { setSpans(list); crossfade(); } finally { sync.undo.groupEnd(); }
+  undo.step("Close Gaps", () => { setSpans(list); crossfade(); });
   toast(`Closed ${plural(list.length, "gap")} with ${XFADE_MS} ms crossfades. ${keyLabel("Mod+Z")} opens them again.`);
 }
 /** Ardour's Snap Regions to Grid: the selected clips' starts move to the nearest grid line (the beat with Snap off). */
@@ -3594,8 +3737,7 @@ async function normalize() {
   const loud = Math.max(...peaks.map((p, i) => p + sel[i].gainDb));
   if (!Number.isFinite(loud)) { toast("Those clips are silent: there's nothing to normalize."); return; }
   const gains = sel.map((c, i) => (!Number.isFinite(peaks[i]) ? c.gainDb : clamp(normEach ? target - peaks[i] : c.gainDb + target - loud)));
-  sync.undo.groupStart();
-  try { sel.forEach((c, i) => { if (gains[i] !== c.gainDb) model.setClip(c.id, { gainDb: gains[i] }); }); } finally { sync.undo.groupEnd(); }
+  undo.step("Normalize", () => sel.forEach((c, i) => { if (gains[i] !== c.gainDb) model.setClip(c.id, { gainDb: gains[i] }); }));
   toast(sel.length === 1 ? `Clip gain ${fmtDb(gains[0])}: the clip peaks at ${target} dBFS.` : `Normalized ${sel.length} clips to ${target} dBFS${normEach ? " each" : " at the loudest"}.`);
 }
 let normTarget = "-1", normEach = true;
@@ -3635,10 +3777,9 @@ async function removeGaps() {
   const cut = gaps.filter(([s, e]) => e - s > secs(s, over)).map(([s, e]) => [s + secs(s, leave), e] as const).filter(([s, e]) => e - s >= 1);
   if (!cut.length) { toast(`No gaps longer than ${over} s ${r ? "in the selection" : "on those tracks"}.`); return; }
   const whole = tracks.length === all.length;
-  sync.undo.groupStart();
-  try {
+  undo.step("Remove Gaps", () => {
     for (const [s, e] of [...cut].reverse()) { if (whole) model.deleteTime(s, e); else model.deleteTimeOn(tracks, s, e); }
-  } finally { sync.undo.groupEnd(); }
+  });
   const gone = cut.reduce((n, [s, e]) => n + e - s, 0);
   if (r) select([], { ...r, e: Math.max(r.s + 1, r.e - gone) }); else select([]);
   toast(`Removed ${plural(cut.length, "gap")}, ${(model.ticksToFrames(gone) / model.rate()).toFixed(1)} s in all. ${keyLabel("Mod+Z")} puts ${cut.length === 1 ? "it" : "them"} back.`);
@@ -3663,8 +3804,7 @@ function moveTracksBy(dir: -1 | 1) {
   if (!idx.length || (dir < 0 ? idx[0] === 0 : idx[idx.length - 1] === sibs.length - 1)) return;
   // Each selected track swaps with its unselected neighbor, inside its group.
   const order = dir < 0 ? idx : [...idx].reverse(), picked = new Set(idx);
-  sync.undo.groupStart();
-  try {
+  undo.step(sel.length > 1 ? "Move Tracks" : "Move Track", () => {
     for (const i of order) {
       const j = i + dir;
       if (j < 0 || j >= sibs.length || picked.has(j)) continue;
@@ -3673,7 +3813,7 @@ function moveTracksBy(dir: -1 | 1) {
       sibs[i] = other; sibs[j] = me;
       picked.delete(i); picked.add(j);
     }
-  } finally { sync.undo.groupEnd(); }
+  });
   reveal(sel[0], null);
   invalidate();
 }
@@ -3833,8 +3973,7 @@ function deleteTracks(ids = selectedTracks()) {
   const list = ids.filter((x) => x !== "master" && model.track(x));
   if (!list.length || !canEdit()) return;
   const first = model.track(list[0])!;
-  sync.undo.groupStart();
-  try { for (const id of list) if (model.track(id)) model.deleteTrack(id); } finally { sync.undo.groupEnd(); }
+  undo.step(list.length > 1 ? "Delete Tracks" : "Delete Track", () => { for (const id of list) if (model.track(id)) model.deleteTrack(id); });
   st.selectedTrack = null;
   st.trackSel = [];
   toast(`Deleted ${list.length === 1 ? `${first.name}${first.group ? " and its tracks" : ""}` : `${list.length} tracks`}. ${keyLabel("Mod+Z")} brings ${list.length === 1 && !first.group ? "it" : "them"} back.`);
@@ -3872,8 +4011,7 @@ function sectionTime(key: string): { s: number; e: number; m: Marker } | null {
 function duplicateSection(key: string) {
   const x = sectionTime(key);
   if (!x || !canEdit()) return;
-  sync.undo.groupStart();
-  try { model.copySongRange(x.s, x.e, x.e, x.m); } finally { sync.undo.groupEnd(); }
+  undo.step("Duplicate Section", () => model.copySongRange(x.s, x.e, x.e, x.m));
   toast(`Duplicated “${x.m.name}”: the copy follows it and the rest of the song moved later. ${keyLabel("Mod+Z")} takes it out.`);
 }
 /** Moves a section's time to `to` (a section start or the song's end), on every track. One undo step. */
@@ -3881,12 +4019,11 @@ function moveSectionTo(key: string, to: number) {
   const x = sectionTime(key);
   if (!x || !canEdit() || (to >= x.s && to <= x.e)) return;
   const len = x.e - x.s;
-  sync.undo.groupStart();
-  try {
+  undo.step("Move Section", () => {
     model.copySongRange(x.s, x.e, to, x.m);
     const s = x.s >= to ? x.s + len : x.s;
     model.deleteSongRange(key, s, s + len);
-  } finally { sync.undo.groupEnd(); }
+  });
   toast(`Moved “${x.m.name}” with every track's clips and automation. ${keyLabel("Mod+Z")} puts it back.`);
 }
 /** Move Section Earlier or Later: it swaps places with the section before or after it. */
@@ -3902,8 +4039,7 @@ function moveSection(key: string, dir: -1 | 1) {
 function deleteSectionTime(key: string) {
   const x = sectionTime(key);
   if (!x || !canEdit()) return;
-  sync.undo.groupStart();
-  try { model.deleteSongRange(key, x.s, x.e); } finally { sync.undo.groupEnd(); }
+  undo.step("Delete Section and Its Time", () => model.deleteSongRange(key, x.s, x.e));
   toast(`Deleted “${x.m.name}” and its time: the rest of the song moved up. ${keyLabel("Mod+Z")} brings it back.`);
 }
 // Names are edited in place on the timeline, never in a browser dialog.
@@ -3998,7 +4134,7 @@ const audioTrackSelected = () => !!st.selectedTrack && model.tracks().some((t) =
 
 // ---------- Clip Mute, color, Reverse, Consolidate (./clipTools.ts) ----------
 
-const toolDeps = { get model() { return model; }, get media() { return media; }, engine, get undo() { return sync.undo; } };
+const toolDeps = { get model() { return model; }, get media() { return media; }, engine, get undo() { return undo; } };
 /** The clips Reverse and Mute act on: the selected ones, or with a range, the pieces in it (split off first). */
 function clipsHere(splitRange: boolean): Clip[] {
   const r = st.range;
@@ -4077,10 +4213,12 @@ commands.push(
 
   { id: "undo", label: "Undo", group: "Edit", keys: ["Mod+Z"], run: () => undoRedo("Undo") },
   { id: "redo", label: "Redo", group: "Edit", keys: isMac ? ["Mod+Shift+Z"] : ["Mod+Shift+Z", "Mod+Y"], run: () => undoRedo("Redo") },
+  // No key: Logic's Cmd+Option+Z is Pro Tools' Restore Last Selection (restore-sel). Option+H opens the same panel.
+  { id: "undo-history", label: "Undo History", group: "Edit", keys: [], run: () => collab?.showUndoHistory() },
   { id: "cut", label: "Cut", group: "Edit", keys: ["Mod+X"], run: () => { copySelection(); deleteSelection(); }, enabled: hasSel },
   { id: "copy", label: "Copy", group: "Edit", keys: ["Mod+C"], run: copySelection, enabled: hasSel, viewer: true },
-  { id: "paste", label: "Paste at Insert Line", group: "Edit", keys: ["Mod+V"], run: () => paste(), enabled: () => clipboard.length > 0 },
-  { id: "paste-fill", label: "Paste to Fill Selection", group: "Edit", keys: ["Mod+Alt+V"], run: pasteFill, enabled: () => clipboard.length > 0 && !!st.range },
+  { id: "paste", label: "Paste at Insert Line", step: "Paste", group: "Edit", keys: ["Mod+V"], run: () => paste(), enabled: () => clipboard.length > 0 },
+  { id: "paste-fill", label: "Paste to Fill Selection", step: "Paste", group: "Edit", keys: ["Mod+Alt+V"], run: pasteFill, enabled: () => clipboard.length > 0 && !!st.range },
   // Pro Tools' Repeat (Option+R; Render with Plug-in moved to Option+Shift+P, Leo 2026-10-29).
   { id: "repeat", label: "Repeat…", group: "Edit", keys: ["Alt+R"], run: () => void repeatSel(), enabled: hasSel },
   // With no clips or time selected, the selected track (Live's Cmd+D on a track).
@@ -4102,12 +4240,12 @@ commands.push(
   { id: "fade-out", label: "Fade Out from Insert Line", group: "Edit", keys: ["G"], run: () => fadeTo("out") },
   { id: "remove-crossfade", label: "Remove Crossfades", group: "Edit", keys: ["Mod+Alt+Delete"], run: removeCrossfades, enabled: hasSel },
   // Pro Tools' Clip Mute is Cmd+M, which the Mac's browsers keep for minimizing.
-  { id: "clip-mute", label: "Mute or Unmute Clips", group: "Edit", keys: [isMac ? "Ctl+M" : "Mod+M"], run: muteClips },
-  { id: "clip-lock", label: "Lock or Unlock Clips", group: "Edit", keys: [], run: lockClips, enabled: hasSel },
+  { id: "clip-mute", label: "Mute or Unmute Clips", step: "Clip Mute", group: "Edit", keys: [isMac ? "Ctl+M" : "Mod+M"], run: muteClips },
+  { id: "clip-lock", label: "Lock or Unlock Clips", step: "Clip Lock", group: "Edit", keys: [], run: lockClips, enabled: hasSel },
   { id: "normalize", label: "Normalize…", group: "Edit", keys: [], run: () => void normalize(), enabled: hasSel },
-  { id: "quantize-starts", label: "Quantize Clip Starts to Grid", group: "Edit", keys: [], run: quantizeStarts, enabled: hasSel },
-  { id: "trim-next", label: "Trim End to Next Clip", group: "Edit", keys: [], run: () => trimToNeighbor("next"), enabled: hasSel },
-  { id: "trim-prev", label: "Trim Start to Previous Clip", group: "Edit", keys: [], run: () => trimToNeighbor("prev"), enabled: hasSel },
+  { id: "quantize-starts", label: "Quantize Clip Starts to Grid", step: "Quantize Clip Starts", group: "Edit", keys: [], run: quantizeStarts, enabled: hasSel },
+  { id: "trim-next", label: "Trim End to Next Clip", step: "Trim to Next Clip", group: "Edit", keys: [], run: () => trimToNeighbor("next"), enabled: hasSel },
+  { id: "trim-prev", label: "Trim Start to Previous Clip", step: "Trim to Previous Clip", group: "Edit", keys: [], run: () => trimToNeighbor("prev"), enabled: hasSel },
   { id: "close-gaps", label: "Close Gaps", group: "Edit", keys: [], run: closeGaps, enabled: hasSel },
   { id: "remove-gaps", label: "Remove Gaps…", group: "Edit", keys: [], run: () => void removeGaps() },
   { id: "select-after", label: "Select All After Insert Line", group: "Edit", keys: [], run: selectAfter, viewer: true },
@@ -4147,9 +4285,9 @@ commands.push(
   { id: "spot-stamp", label: "Spot to Original Time Stamp", group: "Edit", keys: [], run: () => spotToStamp(), enabled: () => selectedClips().some((c) => stampOf(c) !== null) },
 
   // Cmd+G groups the plug-ins selected in Track View, else the selected tracks (Leo 2026-10-28).
-  { id: "group-fx", label: "Group Tracks or Plug-ins", group: "Tracks", keys: ["Mod+G"], run: () => (fxGrouping() ? groupFx() : groupSelectedTracks()),
+  { id: "group-fx", label: "Group Tracks or Plug-ins", step: "Group", group: "Tracks", keys: ["Mod+G"], run: () => (fxGrouping() ? groupFx() : groupSelectedTracks()),
     enabled: () => fxGrouping() || selectedTracks().some((x) => model.track(x)?.kind === "audio") },
-  { id: "ungroup-fx", label: "Ungroup Tracks or Plug-ins", group: "Tracks", keys: ["Mod+Shift+G"], run: () => (fxUngrouping() ? ungroupFx() : ungroupSelected()),
+  { id: "ungroup-fx", label: "Ungroup Tracks or Plug-ins", step: "Ungroup", group: "Tracks", keys: ["Mod+Shift+G"], run: () => (fxUngrouping() ? ungroupFx() : ungroupSelected()),
     enabled: () => fxUngrouping() || !!model.track(st.selectedTrack)?.group },
   { id: "group-tracks", label: "Group Tracks", group: "Tracks", keys: [], run: () => groupSelectedTracks(),
     enabled: () => selectedTracks().some((x) => model.track(x)?.kind === "audio") },
@@ -4175,7 +4313,7 @@ commands.push(
   { id: "track-move-up", label: "Move Selected Tracks Up", group: "Tracks", keys: ["Mod+Alt+ArrowUp"], run: () => moveTracksBy(-1) },
   { id: "track-move-down", label: "Move Selected Tracks Down", group: "Tracks", keys: ["Mod+Alt+ArrowDown"], run: () => moveTracksBy(1) },
   { id: "solo", label: "Solo Selected Tracks", group: "Tracks", keys: ["Shift+S", "S"], run: () => { const t = selected(); if (t) ctx.act.solo(t.id); }, viewer: true },
-  { id: "mute", label: "Mute Selected Tracks", group: "Tracks", keys: ["Shift+M", "M", "0"], run: () => { const t = selected(); if (t) ctx.act.mute(t.id); } },
+  { id: "mute", label: "Mute Selected Tracks", step: "Mute", group: "Tracks", keys: ["Shift+M", "M", "0"], run: () => { const t = selected(); if (t) ctx.act.mute(t.id); } },
   { id: "fold", label: "Show or Hide Takes", group: "Tracks", keys: ["U"], run: () => { const t = selected(); if (t) ctx.act.fold(t.id); }, viewer: true },
   // Pro Tools' Mix / Edit window key: the Session View is Togeda's mixer.
   { id: "view", label: "Arrangement or Session View", group: "View", keys: ["Mod+="], run: () => setView(st.view === "session" ? "arrange" : "session"), viewer: true },
@@ -4208,6 +4346,15 @@ commands.push(
   { id: "info-help", label: "Show or Hide Info Bar Help", group: "View", keys: ["?"], run: info.toggleHelp, viewer: true },
   { id: "shortcuts", label: "Keyboard Shortcuts", group: "View", keys: ["Mod+/"], run: () => ctx.act.setShortcuts(!st.shortcuts), viewer: true },
 );
+// What a command writes is one undo step named after it ("Undo: Duplicate"),
+// whether it ran from a key, a menu or a panel (./undo.ts). A label that
+// names a choice ("Mute or Unmute Clips") leaves it to a step inside, or to
+// what Undo finds changed.
+for (const c of commands) {
+  if (c.id === "undo" || c.id === "redo" || c.id === "undo-history") continue;
+  const run = c.run, name = c.step ?? (/ or |\/|…$/.test(c.label) ? null : c.label);
+  c.run = () => undo.step(name, run);
+}
 
 // The Live key set (Leo 2026-10-28, chosen in the shortcut sheet): Live's
 // keys where they differ from Pro Tools'; every other command keeps its keys.
@@ -4785,7 +4932,7 @@ function trackMenu(id: string): MenuEntry[] {
   // Mix groups and VCAs this track can join; with several tracks selected, all of them do.
   const picked = () => (selectedTracks().includes(id) ? selectedTracks() : [id]).filter((x) => !model.track(x)?.vca);
   const n = selectedTracks().includes(id) ? picked().length : 1;
-  const forPicked = (fn: (x: string) => void) => { sync.undo.groupStart(); try { picked().forEach(fn); } finally { sync.undo.groupEnd(); } };
+  const forPicked = (fn: (x: string) => void) => undo.step("Mix Group", () => picked().forEach(fn));
   const mg = model.mixGroup(t.mix);
   const vcas = model.tracks().filter((x) => x.vca);
   const mixMenu: MenuEntry = { id: "mix-group", label: "Mix Group", items: [
@@ -4810,7 +4957,7 @@ function trackMenu(id: string): MenuEntry[] {
     { id: "rename-track", label: "Rename Track…", disabled: ro, run: () => { st.renaming = id; ui.bump(); } },
     { id: "color", label: sel.length > 1 ? `Color of ${sel.length} Tracks` : "Color", items: TRACK.map((c, i) => ({
       id: `color-${i}`, label: COLOR_NAMES[i], swatch: c, checked: ((t.color % 12) + 12) % 12 === i, disabled: ro,
-      run: () => { sync.undo.groupStart(); try { for (const x of sel) model.setTrack(x, { color: i }); } finally { sync.undo.groupEnd(); } },
+      run: () => undo.step("Track Color", () => { for (const x of sel) model.setTrack(x, { color: i }); }),
     })) },
     { id: "height", label: "Height", items: [
       { id: "height-taller", label: "Taller", keys: keyOfId("taller-sel"), run: () => heightSelected(1.25, sel) },
@@ -4871,7 +5018,7 @@ async function commit(id: string) {
   let shown = -1;
   toast(`Committing ${t.name}…`);
   try {
-    const nid = await commitTrack({ model, media, engine, bridge, undo: sync.undo, progress: (d) => {
+    const nid = await commitTrack({ model, media, engine, bridge, undo, progress: (d) => {
       const pct = Math.floor(d * 10) * 10;
       if (pct !== shown) { shown = pct; toast(`Committing ${t.name}… ${pct}%`); }
     } }, id);
@@ -4950,32 +5097,35 @@ async function importAt(files: File[], trackId: string | null, tick: number) {
   files = files.filter((f) => !projects.includes(f));
   const added: string[] = [];
   const place = await stampedPlaces(files, tick);
-  // Each file lands as soon as it is decoded, with "3 of 30" while the rest
-  // come in (stress X4: a batch showed nothing for up to 45 s). The whole drop
-  // is one undo step (scenario run: 13 stems took 13 undos), and Warp on the
-  // loops in it is the step after, so the first Cmd+Z turns Warp off.
+  // The toast counts "3 of 30" while the files are read (stress X4: a batch
+  // showed nothing for up to 45 s). The whole drop is one undo step
+  // (scenario run: 13 stems took 13 undos), written once every file is in:
+  // a step left open across the waits took in whatever else was edited
+  // meanwhile, and split in pieces when a collaborator edited (2026-10-29
+  // undo audit). Warp on the loops in it is the step after, so the first
+  // Cmd+Z turns Warp off.
   const acid = new Map<string, number | null>();
-  sync.undo.groupStart();
-  try {
-    for (const [i, f] of files.entries()) {
-      const of = files.length > 1 ? `${i + 1} of ${files.length}: ` : "";
-      if (of && f.size < 8 << 20) toast(`Importing ${of}${f.name}…`);
-      if (/\.wave?$/i.test(f.name)) acid.set(f.name.replace(/\.[^.]+$/, ""), await bpmFromAcidFile(f));
-      const [info] = await media.importFiles([f], importProgress(of));
-      if (!info) continue;
-      if (!canEdit()) break;
+  const got: { i: number; info: { hash: string; frames: number; name: string } }[] = [];
+  for (const [i, f] of files.entries()) {
+    const of = files.length > 1 ? `${i + 1} of ${files.length}: ` : "";
+    if (of && f.size < 8 << 20) toast(`Importing ${of}${f.name}…`);
+    if (/\.wave?$/i.test(f.name)) acid.set(f.name.replace(/\.[^.]+$/, ""), await bpmFromAcidFile(f));
+    const [info] = await media.importFiles([f], importProgress(of));
+    if (info) got.push({ i, info });
+    if (!canEdit()) break;
+  }
+  if (got.length && canEdit()) undo.step(got.length === 1 ? "Import Audio" : `Import ${got.length} Files`, () => {
+    for (const { i, info } of got) {
       const name = info.name.slice(0, 64);
-      const t = added.length === 0 && trackId ? trackId : model.addTrack(name);
+      const t = added.length === 0 && trackId && model.track(trackId) ? trackId : model.addTrack(name);
       // An empty track nobody named takes the file's name, as a new track would.
       const into = model.track(t);
       if (t === trackId && into && /^Audio \d+$/.test(into.name) && !model.clips().some((c) => c.span.t === t)) model.setTrack(t, { name });
-      const id = model.addClip({ track: t, tick: place.at[i], blob: info.hash, frames: info.frames, name });
+      added.push(model.addClip({ track: t, tick: place.at[i], blob: info.hash, frames: info.frames, name }, false));
       const stamp = place.stamps[i];
       if (stamp !== null) model.setFileStamp(info.hash, stamp, false);
-      added.push(id);
-      if (added.length === 1) { select([id]); reveal(model.clips().find((c) => c.id === id)?.span.t ?? "", place.at[i]); }
     }
-  } finally { sync.undo.groupEnd(); }
+  });
   autoWarp(added, acid);
   if (place.note && added.length) toast(place.note);
   else if (files.length > 1 && added.length) toast(`Imported ${added.length} file${added.length === 1 ? "" : "s"}.`);
@@ -5016,12 +5166,11 @@ async function importGuide(f: File, tick: number): Promise<string | null> {
   const [info] = await media.importFiles([f], importProgress(""));
   if (!info || !canEdit()) return null;
   let t = "", id = "";
-  sync.undo.groupStart();
-  try {
+  undo.step("Import Audio", () => {
     t = model.addTrack(info.name.slice(0, 64));
     model.moveTrack(t, model.tracks().find((x) => x.id !== t)?.id ?? null);
     id = model.addClip({ track: t, tick, blob: info.hash, frames: info.frames, name: info.name.slice(0, 64) });
-  } finally { sync.undo.groupEnd(); }
+  });
   select([id]);
   st.selectedTrack = t;
   reveal(t, tick);
@@ -5074,10 +5223,7 @@ function autoWarp(ids: string[], acid = new Map<string, number | null>()) {
   // Songs stay as they are until asked (ENG-84): the Clip View offers Warp.
   const note = !songs.length ? "" : `${songs.length === 1 ? songs[0].name : `${songs.length} songs`} came in at ${songs.length === 1 ? "its" : "their"} own speed. Press Warp in the Clip View to find the beats and follow the tempo.`;
   if (!found.length) { if (note) toast(note); return; }
-  sync.undo.groupStart();
-  try {
-    for (const { c, g } of found) warpLoop(c, g, WARP_ON);
-  } finally { sync.undo.groupEnd(); }
+  undo.step("Warp", () => { for (const { c, g } of found) warpLoop(c, g, WARP_ON); });
   const what = found.length === 1 ? `${found[0].c.name} (${fmtBpm(found[0].g.from === "length" ? Math.round(found[0].g.bpm) : found[0].g.bpm)} BPM)` : `${found.length} loops`;
   toast(`Warped ${what} to the project tempo. ${keyLabel("Mod+Z")} turns Warp off.${note ? ` ${note}` : ""}`);
 }
@@ -5089,8 +5235,7 @@ function setWarpOn(id: string, on: boolean) {
   if (on && !c.wb && !c.wm.length && a && a.frames / RATE > LOOP_SECONDS) { void autoWarpSong(id, true); return; }
   const g = on && !c.wb ? clipGuess(c) : null;
   if (g) {
-    sync.undo.groupStart();
-    try { warpLoop(c, g, { ...(c.warp ?? WARP_ON), on }); } finally { sync.undo.groupEnd(); }
+    undo.step("Warp", () => warpLoop(c, g, { ...(c.warp ?? WARP_ON), on }));
     return;
   }
   // No tempo of its own: the song's where it sits, whole.
@@ -5143,12 +5288,11 @@ async function autoWarpSong(id: string, turningOn = false) {
   let s = Math.round(c.span.s + to - at);
   if (s < 0 && s > -PPQ / 32) s = 0; // a few ms early at the very start: start at 0 instead of a beat later
   while (s < 0) s += inTime ? beat : tm.ticksPerBarAt(0);
-  sync.undo.groupStart();
-  try {
+  undo.step("Auto-Warp", () => {
     model.setWarp(id, { ...(c.warp ?? WARP_ON), on: true }, bpm);
     model.setWarpMarkers(id, markers);
     model.setSpan(id, { ...c.span, s });
-  } finally { sync.undo.groupEnd(); }
+  });
   toast(`Warped ${c.name} at ${bpm} BPM with a marker on each of its ${markers.length} bars. ${keyLabel("Mod+Z")} undoes it.`);
 }
 function setWarpMode(id: string, mode: WarpMode) {
@@ -5178,10 +5322,7 @@ async function importProjectFile(file: File) {
   importing = true;
   const release = holdReload("An import");
   const aaf = /\.aaf$/i.test(file.name);
-  const group = (write: () => void) => {
-    sync.undo.groupStart();
-    try { write(); } finally { sync.undo.groupEnd(); }
-  };
+  const group = (write: () => void) => undo.step(aaf ? "Import AAF" : "Import DAWproject", write);
   try {
     importReport = aaf
       ? await importAaf(file, { model, media, user: sync.user, progress: toast, group, picture: model.video() ? { ...pic.place(), offset: 0 } : null })
@@ -5391,13 +5532,12 @@ function defaultTarget(): { track: string | null; tick: number } {
 function placeAudio(items: { hash: string; frames: number; name: string; offset?: number }[], track: string | null, tick: number) {
   if (!canEdit() || !items.length) return;
   const added: string[] = [];
-  sync.undo.groupStart();
-  try {
+  undo.step("Add Audio", () => {
     for (const it of items) {
       const t = items.length === 1 && track ? track : model.addTrack(it.name.slice(0, 64));
       added.push(model.addClip({ track: t, tick: Math.max(0, tick + (it.offset ?? 0)), blob: it.hash, frames: media.get(it.hash)?.frames ?? it.frames, name: it.name.slice(0, 64) }));
     }
-  } finally { sync.undo.groupEnd(); }
+  });
   autoWarp(added);
   select(added); // dropped clips are selected, ready to nudge or trim (N7)
 }
@@ -5457,7 +5597,7 @@ async function importOnly(files: File[], folder: string | null = null) {
   if (!audio.length) return;
   importFolder = folder;
   const added = await media.importFiles(audio, importProgress()).finally(() => { importFolder = null; });
-  doc.commit();
+  undo.step(added.length === 1 ? "Add File" : `Add ${added.length} Files`, () => {}); // the listings written as they came in
   const where = folder ? model.folders().find((f) => f.id === folder)?.name ?? "Project Audio" : "Project Audio";
   toast(added.length === 1 ? `Added ${added[0].name} to ${where}` : `Added ${added.length} files to ${where}`);
   invalidate();
@@ -5537,8 +5677,7 @@ function loadDemo() {
   if (!model.masterId() || !sync.joined()) { demoQueued = true; return; }
   demoQueued = false;
   if (!canEdit() || model.clips().length) return;
-  sync.undo.groupStart();
-  try { writeDemo(); } finally { sync.undo.groupEnd(); }
+  undo.step("Load Demo Song", writeDemo);
 }
 function writeDemo() {
   const bpm = model.bpm();
@@ -5770,6 +5909,7 @@ async function switchProject(id: string, push = true) {
     sync = next;
     ({ doc, me } = sync);
     model = new Model(doc, sync.user);
+    undo = newUndo();
     sessionData = new Session(model, sync.user);
     launcher = new Launcher();
     pipe = newPipe();
@@ -5779,7 +5919,7 @@ async function switchProject(id: string, push = true) {
     tempoEdit = newTempoEdit();
     pic = newPic();
     picEdit = newPicEdit();
-    Object.assign(ctx, { model, sync, media, picture: { track: pic, edit: picEdit }, tempo: tempoEdit, session: newSession() });
+    Object.assign(ctx, { model, sync, undo, media, picture: { track: pic, edit: picEdit }, tempo: tempoEdit, session: newSession() });
     Object.assign(st, freshState(), { loading: true });
     clockChosen = false;
     restoreView();

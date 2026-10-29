@@ -76,7 +76,7 @@ const GLYPHS = {
   viewSession: { body: <path d="M4 2v12M8 2v12M12 2v12" />, c: [8, 8], line: true },
   // A section's flag (the Sections list in the browser panel).
   section: { body: <path d="M3 14V2.5h9.5l-2.25 3 2.25 3H3" />, c: [8, 8], line: true },
-  // Toolbar: Comments, Version History, Share, Export and Import.
+  // Toolbar: Comments, History, Share, Export and Import.
   comment: { body: <path d="M2.5 2.75h11c.4 0 .75.35.75.75v7c0 .4-.35.75-.75.75H7.5l-3 2.5v-2.5h-2c-.4 0-.75-.35-.75-.75v-7c0-.4.35-.75.75-.75z" />, c: [8, 8.13], line: true },
   history: { body: <><path d="M2.5 8a5.5 5.5 0 1 0 1.6-3.9M2.4 2.3v2.4h2.4" /><path d="M8 5v3.25l2.25 1.5" /></>, c: [8, 8], line: true },
   share: { body: <><circle cx="6" cy="5.5" r="2.5" /><path d="M1.5 14c.4-2.4 2.25-3.9 4.5-3.9s4.1 1.5 4.5 3.9M12.75 4.5v5M10.25 7h5" /></>, c: [8.38, 8.25], line: true },

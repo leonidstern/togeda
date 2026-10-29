@@ -312,7 +312,7 @@ function Macros({ t, rack, slots }: { t: Track; rack: FxRack; slots: FxSlot[] })
                     onDoubleClick={() => { if (edit) setNaming({ n, v: m.name ?? "" }); }}>{name}</button>}
               <Knob name={name} noLabel value={m.v} steps={0} def={0} disabled={!edit} midi={`macro:${t.id}:${rack.id}:${n}`}
                 text={one?.text || String(Math.round(m.v * 127))}
-                onStart={() => fxPanel.setDragging(true)} onChange={(v) => turnMacro(app, t, rack, n, v)} onEnd={() => fxPanel.setDragging(false)} />
+                onStart={() => fxPanel.setDragging(true)} onChange={(v) => turnMacro(app, t, rack, n, v)} onEnd={(keep) => fxPanel.setDragging(false, keep)} />
             </div>
           );
         })}
@@ -571,7 +571,7 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
                 // a mapped parameter follows its macro, as in Live
                 disabled={!edit || !params || mapN !== null || macro !== undefined}
                 text={`${p.text}${p.unit && !p.text.includes(p.unit) ? ` ${p.unit}` : ""}`}
-                onStart={() => fxPanel.setDragging(true)} onChange={(v) => fxPanel.setParam(t.id, s.key, p.i, v)} onEnd={() => fxPanel.setDragging(false)} />;
+                onStart={() => fxPanel.setDragging(true)} onChange={(v) => fxPanel.setParam(t.id, s.key, p.i, v)} onEnd={(keep) => fxPanel.setDragging(false, keep)} />;
               const badge = macro !== undefined && <span className={cx("absolute top-[15px] -right-1 text-micro leading-[12px] px-0.5",
                 macro === mapN ? "bg-accent text-white" : "bg-ctl text-text2")}>M{macro + 1}</span>;
               return mapN !== null && rack && edit && p.id

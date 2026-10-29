@@ -10,10 +10,11 @@ import { HANDLE } from "./process";
 import { RATE, type Media } from "./media";
 import { gainLineDb, type Clip, type GainPt, type Model } from "./model";
 import type { WarpMarker } from "./warpmap";
+import type { Undo } from "./undo";
 
 export type ClipToolDeps = {
   model: Model; media: Media; engine: Engine;
-  undo: { groupStart(): void; groupEnd(): void };
+  undo: Pick<Undo, "step">;
 };
 
 /** The channels a clip plays from its file: one when it picks a channel. */
@@ -78,9 +79,7 @@ export async function reverseClips(d: ClipToolDeps, clips: Clip[]): Promise<numb
       edits.push({ c, blob: info.hash, o: at(c.span.o + c.span.n), gp, wm });
     }
   }
-  d.undo.groupStart();
-  try { for (const e of edits) d.model.reverseClip(e.c.id, e.blob, e.o, e.gp, e.wm); }
-  finally { d.undo.groupEnd(); }
+  d.undo.step("Reverse", () => { for (const e of edits) d.model.reverseClip(e.c.id, e.blob, e.o, e.gp, e.wm); });
   return edits.length;
 }
 
@@ -132,8 +131,7 @@ export async function consolidate(d: ClipToolDeps, tracks: string[], s: number, 
     placed.push({ t, hash: info.hash, frames: info.frames, name, ...(colors.size === 1 && inside[0]?.color !== undefined ? { color: inside[0].color } : {}) });
   }
   const ids: string[] = [];
-  d.undo.groupStart();
-  try {
+  d.undo.step("Consolidate", () => {
     model.clearRange(placed.map((p) => p.t), s, e, false);
     for (const p of placed) {
       const id = model.addClip({ track: p.t, tick: s, blob: p.hash, frames: p.frames, name: p.name }, false);
@@ -142,6 +140,6 @@ export async function consolidate(d: ClipToolDeps, tracks: string[], s: number, 
       ids.push(id);
     }
     model.doc.commit();
-  } finally { d.undo.groupEnd(); }
+  });
   return ids;
 }

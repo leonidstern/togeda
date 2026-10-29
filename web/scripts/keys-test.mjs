@@ -92,7 +92,7 @@ for (const isMac of [true, false]) {
         owner.set(norm(k), id);
       }
     }
-    // Add Comment (collab.ts) and Version History are keys too: C, or Shift+C in the Logic set.
+    // Add Comment (collab.ts) and History are keys too: C, or Shift+C in the Logic set.
     for (const [k, id] of [[set === "Logic" ? "Shift+C" : "C", "add-comment"], ["Alt+H", "history"]]) {
       if (owner.has(norm(k))) ok(`${os} ${set}: ${k} belongs to one command`, false, `${owner.get(norm(k))} and ${id}`);
     }

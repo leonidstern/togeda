@@ -25,7 +25,7 @@ import { useApp, type Ctx } from "./ctx";
 let job: { clips: string[]; label: string; done: number; abort: AbortController } | null = null;
 
 function deps(app: Ctx, signal?: AbortSignal, progress?: (d: number) => void): ProcDeps {
-  return { model: app.model, media: app.media, bridge: app.bridge, project: app.projectId(), undo: app.sync.undo, signal, progress };
+  return { model: app.model, media: app.media, bridge: app.bridge, project: app.projectId(), undo: app.undo, signal, progress };
 }
 
 /** Runs a render with its bar; false if it failed or was cancelled (the reason is toasted). */

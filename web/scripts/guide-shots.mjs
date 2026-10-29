@@ -1,5 +1,5 @@
 // Retakes the user guide's Arrangement, Inserts, Clip View, Takes, Export, Share,
-// Comments, New Comment, Session View and Mixer pictures
+// Comments, New Comment, Session View, Mixer and Undo History pictures
 // (docs/guide/images) on the local stack: Anna's "Night Drive" demo song with
 // Ben in it, at 1440x860, 2x. Run after a change to what they show.
 // Usage: node web/scripts/guide-shots.mjs http://localhost:4173/ [out dir] (API on :8081)
@@ -166,5 +166,23 @@ const box = await A.evaluate(() => {
   return { x: r.left, y: r.top, width: Math.min(r.width, innerWidth - r.left), height: r.height };
 });
 await A.screenshot({ path: `${OUT}mixer.png`, clip: box });
+
+// Undo History (History panel, Undo tab) in a fresh tab: a few edits on the Bass clip and
+// a tempo change, the last two undone, the pointer on a step.
+await A.reload();
+await A.waitForFunction(() => window.__arrange?.status().text === "Saved", null, { timeout: 20000 });
+await A.evaluate(async () => { const b = () => document.querySelector("[data-view]"); if (b()?.dataset.view === "session") b().click(); while (b()?.dataset.view === "session") await new Promise((r) => setTimeout(r, 20)); });
+await A.waitForTimeout(800);
+const bass2 = await at(A, await clip(A, "Bass"), 0.3);
+await A.mouse.click(bass2.x, bass2.y);
+for (const id of ["duplicate", "nudge-right", "nudge-right", "clip-mute"]) { await A.evaluate((id) => __arrange.command(id), id); await A.waitForTimeout(300); }
+await A.evaluate(() => __arrange.act.setTempo(96));
+await A.waitForTimeout(300);
+await A.evaluate(() => { __arrange.command("undo"); __arrange.command("undo"); });
+await A.evaluate(() => __arrange.command("undo-history"));
+await A.waitForSelector("#undo-list [data-step]");
+await A.hover("#undo-list .undo-step:not(.redo):not(.now) >> nth=0");
+await A.waitForTimeout(600);
+await A.screenshot({ path: `${OUT}undo-history.png` });
 await browser.close();
 console.log("saved to", OUT);
