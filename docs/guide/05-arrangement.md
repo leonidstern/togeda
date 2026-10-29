@@ -2,8 +2,8 @@
 
 Arrangement View is the timeline of the song: tracks top to bottom, time left
 to right. Editing follows the conventions engineers already know from Pro
-Tools: the Selector, Separate, Heal, Batch Fades, Tab to Transients
-and clip gain. Zoom goes down to single samples.
+Tools: the Selector, Separate, Heal, Batch Fades, Strip Silence, Tab to
+Transients and clip gain. Zoom goes down to single samples.
 
 ![Arrangement View](images/arrangement.png)
 
@@ -223,6 +223,31 @@ keeps the settings under a name in your account, so they are there in any
 browser; click a preset to load it.
 
 ![The Fades dialog](images/fades-dialog.png)
+
+### Strip Silence
+
+**Cmd+U** (or **Strip Silence…** in the right-click menu) opens the Strip
+Silence panel for the selected clips, or for the part of them inside a range,
+as in Pro Tools. It floats over the timeline, so you see what it will do
+while you change it: the audio that would go is dark, and each piece that
+would stay has a white outline.
+
+- **Threshold**: audio quieter than this counts as silence. The clip's gain
+  counts.
+- **Minimum Silence**: a quiet part shorter than this stays, so short gaps
+  between words don't cut a phrase up.
+- **Minimum Clip**: a loud part shorter than this goes, such as a click or a
+  breath.
+- **Start Pad** and **End Pad**: kept before and after each loud part, so the
+  attack and the tail stay.
+
+**Strip** takes the quiet parts out and leaves the rest where it was.
+**Separate** cuts at the same places and keeps all the audio. Each is one
+undo step, and the new pieces stay selected. The new edges get the usual
+short fade, so they don't click. The panel stays open, so you can strip more
+clips; **Close** or **Esc** closes it.
+
+![Strip Silence](images/strip-silence.png)
 
 ## Clip gain
 

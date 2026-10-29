@@ -3,6 +3,7 @@
 // should re-render.
 
 import type { FadesApi } from "../fadePresets";
+import type { StripSettings } from "../strip";
 import { createContext, useContext } from "react";
 import type { SyncClient } from "../../sync/client";
 import type { Signal } from "../../ui/store";
@@ -157,6 +158,14 @@ export type Ctx = {
   picture: { track: PictureTrack; edit: PictureEdit };
   /** The Fades dialog (Cmd+F): ../fadePresets.ts. Changes bump `ui`. */
   fades: FadesApi;
+  /** Strip Silence's panel (Pro Tools): what it would do to the selection now, its settings, Strip and Separate. */
+  strip: {
+    info(): { clips: number; tracks: number; kept: number; cut: number; range: boolean; waiting: string } | null;
+    settings(): StripSettings;
+    set(v: StripSettings): void;
+    close(): void;
+    apply(separate: boolean): void;
+  };
   /** Session View (clip launcher): data and what its grid does. */
   session: {
     data: Session;
