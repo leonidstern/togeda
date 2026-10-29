@@ -60,8 +60,6 @@ export type Comp = { id: string; s: number; e: number; lane: string; at: number 
  */
 export type FxSlot = {
   key: string; plugin: string; name: string; vendor: string; format: string;
-  /** The name someone gave this insert (Rename…), shown in place of the plug-in's; null for none. */
-  label?: string | null;
   bypass: boolean; state: string | null; stateHash: string | null; by: string; pos: number;
   params: Record<string, number>; info: FxParamInfo[] | null; rack: string | null;
   /** Configure (Leo 2026-10-27, as Live's): the picture kind ("none" for none) and the knobs shown, by parameter id; null for automatic. */
@@ -919,13 +917,6 @@ export class Model {
     const m = this.fxSlot(trackId, key);
     if (!m) return;
     m.set("deleted", { by: this.user, at: Date.now() });
-    this.doc.commit();
-  }
-  /** Rename…: the insert's own name; empty goes back to the plug-in's. */
-  setFxLabel(trackId: string, key: string, label: string) {
-    const m = this.fxSlot(trackId, key);
-    if (!m) return;
-    if (label.trim()) m.set("label", label.trim().slice(0, 64)); else m.delete("label");
     this.doc.commit();
   }
   setFxBypass(trackId: string, key: string, bypass: boolean) {
@@ -2197,7 +2188,6 @@ function readFx(d: LoroMap): FxSlot[] {
     }
     out.push({
       key: k.slice(3), plugin: peer.or(peer.str, m.get("plugin"), ""), name: peer.or(peer.str, m.get("name"), ""),
-      label: peer.or(peer.str, m.get("label"), null),
       vendor: peer.or(peer.str, m.get("vendor"), ""), format: peer.or(peer.str, m.get("format"), ""),
       bypass: !!m.get("bypass"), state: peer.or(peer.str, m.get("state"), null), stateHash: peer.or(peer.sha256, m.get("sh"), null),
       by: peer.or(peer.str, m.get("by"), ""),

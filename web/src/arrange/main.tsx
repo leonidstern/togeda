@@ -3414,15 +3414,14 @@ function insertMenu(sel: string, track: string, unit: string): MenuEntry[] {
     ...(s ? [{ id: "insert-window", label: "Plug-in Window", disabled: !ok, run: () => bridge.openEditor(t.id, s.key) }] : []),
     { id: "insert-bypass", label: off ? "Turn On" : "Turn Off", disabled: ro,
       run: () => rack ? model.setRack(t.id, rack.id, { bypass: !off }) : model.setFxBypass(t.id, s!.key, !off) },
-    // Swap and Rename happen on the insert's line in the header (Inserts.tsx).
+    // Swap happens on the insert's line in the header (Inserts.tsx).
     ...(s ? [{ id: "insert-swap", label: "Swap…", disabled: ro, run: () => {
       if (bridge.state !== "ready") toast("Swapping needs Togeda Bridge: it lists your plug-ins. Connect to it at the top of Track View.");
-      else { st.insertEdit = { track: t.id, unit, mode: "swap" }; ui.bump(); }
+      else { st.insertEdit = { track: t.id, unit }; ui.bump(); }
     } }] : []),
-    { id: "insert-rename", label: "Rename…", disabled: ro, run: () => { st.insertEdit = { track: t.id, unit, mode: "rename" }; ui.bump(); } },
     { id: "insert-show", label: "Show in Track View", run: () => { st.selectedTrack = sel; st.fx = true; st.fxSel = [unit]; invalidate(); } },
     "-",
-    { id: "insert-delete", label: `Delete ${rack ? rack.name : s!.label || s!.name}`, keys: keyLabel("Delete"), danger: true, disabled: ro,
+    { id: "insert-delete", label: `Delete ${rack ? rack.name : s!.name}`, keys: keyLabel("Delete"), danger: true, disabled: ro,
       run: () => { model.removeUnits(t.id, [unit]); st.fxSel = []; ui.bump(); } },
   ];
 }
