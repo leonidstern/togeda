@@ -73,6 +73,9 @@ timeline while you type:
 - **Selection** or **Clip**: the range or the clip you have selected. A
   comment on a clip moves with the clip.
 - **Playhead**: the moment the playhead is at, on the selected track.
+  Delete Time and Insert Silence move it with the song. When the tempo
+  changes it stays on its bar, unless the project has a picture or the track
+  is a Time track: then it keeps its time, as sections do.
 - **Whole Song**: a note that isn't about one place.
 
 Type the comment and choose **Comment**.

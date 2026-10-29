@@ -191,6 +191,7 @@ Duplicate in every set where the DAW's own key can't be used.
 | Follow Playback On or Off | Cmd+Shift+F |
 | Fit Song in Window | Control+Cmd+[ or W (Windows: W) |
 | Fit Tracks in Window | H |
+| Center Playhead (the playhead to the middle of the view) | Option+C |
 | Taller / Shorter Tracks | Option+= / Option+- |
 | Taller / Shorter Selected Tracks | Cmd+Option+= / Cmd+Option+- |
 | Narrow Grid / Widen Grid | Option+1 / Option+2 |
@@ -230,6 +231,7 @@ deselects.
 | Add or rename a section | Double-click the section strip |
 | Move or delete a section | Drag it, or Option+click it |
 | Move a section with its music | Drag it in the browser's Sections list |
+| Copy a section with its music | Option-drag it in the browser's Sections list |
 | Draw automation freehand | Option+drag on a lane |
 | Show a clip in Clip View | Double-click the clip |
 | Rename the project | Double-click its name in the toolbar |

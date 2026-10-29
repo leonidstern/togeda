@@ -72,6 +72,10 @@ follow, add one line here in the same PR.
   (no move, nudge or trim; shared; an Option-copy still works), Solo Safe is
   shared (Cmd-click S), section edits (duplicate, move, delete with time, the
   Sections list) move every track's clips and automation.
+- QoL picks (Leo 2026-10-29, "recs"): Make Inactive (Pro Tools) is shared and
+  stops playback, plug-ins and solo; comments on a time move with Delete
+  Time and Insert Silence, and keep their time on a tempo change only with a
+  picture or on a Time track (else they stay on their bar).
 - Test personas are long-time Pro Tools and Logic users: critique a feature
   against what they expect there.
 - Permissive licences only (MIT, BSD, zlib, Apache, MIT-0). GPL/AGPL/LGPL code

@@ -59,6 +59,12 @@ its name. Next to its volume:
   the highest true peak (**TP**) in dB. Session View's Main strip also shows
   the last 3 seconds (**short**). TP turns red above −1 dB. Click the readout
   to reset integrated and TP.
+- **Measure Loudness…** (right-click a range, or empty space) measures
+  without playing: it makes the mix of the range, or of the selected clips,
+  the loop or the whole song, as an export would, and shows its integrated
+  loudness, true peak, loudness range and sample peak. It changes nothing.
+
+  ![Measure Loudness](images/measure-loudness.png)
 
 Mono and Bypass change only what you hear. Nobody else in the project hears
 them, and exports ignore them.

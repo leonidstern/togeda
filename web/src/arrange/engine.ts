@@ -456,11 +456,12 @@ export class Engine {
     const byId = new Map(tracks.map((t) => [t.id, t]));
     const vcaOf = (t: Track) => { const v = t.vcaOf ? byId.get(t.vcaOf) : undefined; return v?.vca ? v : undefined; };
     // Solo Safe: while a track (or a return) is soloed, a safe one of the same kind plays as if soloed too.
-    const soloT = tracks.some((t) => local.solo.has(t.id)), soloR = returns.some((t) => local.solo.has(t.id));
+    const soloT = tracks.some((t) => !t.off && local.solo.has(t.id)), soloR = returns.some((t) => !t.off && local.solo.has(t.id));
     [...tracks, ...returns].forEach((t, i) => {
       const v = vcaOf(t);
-      m._daw_project_track(i, t.vca ? 0 : gain(t), livePan.get(t.id) ?? t.pan, t.mute || v?.mute ? 1 : 0,
-        local.solo.has(t.id) || (!!v && local.solo.has(v.id)) || (!!t.safe && (t.kind === "return" ? soloR : soloT)) ? 1 : 0, linkOf(t.id));
+      // An inactive track (Make Inactive) plays nothing and can't solo.
+      m._daw_project_track(i, t.vca ? 0 : gain(t), livePan.get(t.id) ?? t.pan, t.mute || t.off || v?.mute ? 1 : 0,
+        !t.off && (local.solo.has(t.id) || (!!v && local.solo.has(v.id)) || (!!t.safe && (t.kind === "return" ? soloR : soloT))) ? 1 : 0, linkOf(t.id));
       if (v) m._daw_project_vca?.(i, gain(v));
     });
     returns.forEach((r, ri) => {
@@ -564,12 +565,15 @@ export class Engine {
           head: whole, tail: b === start + length && e === c.span.s + model.lengthTicks(c) && !st, pre, after: keyFrames - (fo + b - a) });
       }
     };
+    // An inactive track's clips aren't read at all (its CPU is free).
+    const off = new Set(tracks.filter((t) => t.off).map((t) => t.id));
     for (const c of clips) {
       const ti = this.trackIndex.get(c.span.t);
-      if (ti === undefined || c.lane) continue; // lane clips play through the comp below
+      if (ti === undefined || c.lane || off.has(c.span.t)) continue; // lane clips play through the comp below
       push(ti, c, c.span.s, c.span.s + model.lengthTicks(c));
     }
     for (const t of tracks) {
+      if (t.off) continue;
       const audition = local.audition?.track === t.id ? local.audition.lane : null;
       for (const p of model.compPieces(t, clips, audition)) push(this.trackIndex.get(t.id)!, p.clip, p.s, p.e);
     }
@@ -617,7 +621,7 @@ export class Engine {
     }
     for (const p of local.launch?.pieces ?? []) {
       const ti = this.trackIndex.get(p.track);
-      if (ti === undefined) continue;
+      if (ti === undefined || off.has(p.track)) continue;
       const w = isWarped(p) ? this.warps.play(media, p, model.bpmAt(model.framesToTicks(p.start))) : null;
       const key = w?.key ?? p.blob, ro = Math.round((w?.at ?? same)(p.offset));
       const d = declick(key, ro, p.length);
