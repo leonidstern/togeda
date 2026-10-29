@@ -121,7 +121,7 @@ export async function printChains(o: PrintOptions): Promise<{ set: PrintSet; fee
     for (const [n, [index, t]] of jobs.entries()) {
       const out = new Float32Array(frames * 2);
       await o.bridge.render(t.id, frames, {
-        tail: 0, timeline: at, bpm: model.bpm(), sigNum: model.sig()[0], sigDen: model.sig()[1], signal: o.signal,
+        tail: 0, timeline: at, bpm: model.bpmAt(model.framesToTicks(at)), sigNum: model.sigAt(model.framesToTicks(at))[0], sigDen: model.sigAt(model.framesToTicks(at))[1], signal: o.signal,
         read: (pos, k) => {
           feed.window(at + pos, k);
           m._daw_export_input(index, at + pos, k, inPtr);

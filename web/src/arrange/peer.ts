@@ -35,8 +35,8 @@ export const autoPt = z.tuple([z.string(), z.int(), finite, z.optional(z.int().c
  */
 export const autoWr = z.tuple([z.string(), finite, finite, z.array(z.string())]);
 export const autoMeta = z.object({ read: z.optional(z.boolean()) });
-/** A section marker; its tick is less its Delete Time shift (model.ts shifts), so it can be below 0. */
-export const marker = z.object({ tick: finite, name: z.string() });
+/** A section marker; its tick is less its Delete Time shift (model.ts shifts), so it can be below 0. `lock`: kept at its time (model.ts Marker.time). */
+export const marker = z.object({ tick: finite, name: z.string(), lock: z.optional(z.boolean()) });
 /** A Project Audio file everyone in the project sees, and the folders they sit in (Leo 2026-10-27). */
 export const file = z.object({
   name: z.string(), frames: z.number().check(z.gte(0)), folder: z.nullable(z.string()),
@@ -100,6 +100,12 @@ export const pan = z.number().check(z.gte(-1), z.lte(1));
 export const bpm = z.number().check(z.gte(20), z.lte(999));
 export const rate = z.number().check(z.gte(8000), z.lte(384_000));
 export const sig = z.tuple([z.int().check(z.gte(1), z.lte(32)), z.literal([1, 2, 4, 8, 16, 32])]);
+/** A tempo point in the root `tempo` map (tempomap.ts TempoPoint): [tick after 0, BPM, 1 = ramp into it]. */
+export const tempoPt = z.tuple([z.number().check(z.gt(0), z.lte(2 ** 40)), bpm, z.optional(z.int().check(z.gte(0), z.lte(1)))]);
+/** A time signature change in the root `sigs` map (tempomap.ts SigChange): [bar after 0, beats, note value]. */
+export const sigChange = z.tuple([z.int().check(z.gt(0), z.lte(1_000_000)), z.int().check(z.gte(1), z.lte(32)), z.literal([1, 2, 4, 8, 16, 32])]);
+/** A Time track clip's exact place (model.ts Clip.tf): [its start tick, the frame, the tempo map it was worked out under]. */
+export const timeAnchor = z.tuple([z.number(), z.number().check(z.gte(0)), z.string().check(z.maxLength(16))]);
 
 /** The value if it matches, else the fallback. */
 export function or<S extends z.ZodMiniType, F>(schema: S, value: unknown, fallback: F): z.output<S> | F {

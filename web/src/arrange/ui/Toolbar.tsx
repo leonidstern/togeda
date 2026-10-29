@@ -199,7 +199,7 @@ function LoopField({ which }: { which: "start" | "length" }) {
     <Tip text={len ? "Loop Length: how long the loop is, in bars.beats.sixteenths. Drag up or down, scroll or type." : "Loop Start: where the loop begins, in bars.beats.sixteenths. Drag up or down, scroll or type."}>
       <ScrubField id={`loop-${which}`} label={len ? "Loop length, bars.beats.sixteenths" : "Loop start, bars.beats.sixteenths"}
         value={value} digits={0} min={len ? beat / 4 : 0} max={tpb * 9999} step={tpb} fine={beat / 4} perPx={tpb / 8} dragStep={tpb}
-        format={(t) => fmtBars(t, tpb, beat, len)} parse={(s) => parseBars(s, tpb, beat, len)}
+        format={(t) => (len ? fmtBars(t, tpb, beat, true) : model.barsText(t))} parse={(s) => (len ? parseBars(s, tpb, beat, true) : model.parseBarsText(s))}
         className={cx("w-[50px] h-seg border-0 rounded-1 bg-transparent text-text text-sm font-medium text-center tabular-nums outline-none",
           !L.on && "text-text2")}
         onSet={set} onLive={set} />
@@ -209,8 +209,10 @@ function LoopField({ which }: { which: "start" | "length" }) {
 
 /** Time signature, as Live's two fields: drag, wheel, arrows or type; the bars and the grid follow. */
 function Sig() {
-  const { model, act, canEdit } = useApp();
-  const [n, d] = model.sig();
+  const { model, act, canEdit, here, playhead } = useApp();
+  useSignal(here);
+  // The signature where the playhead is (a signature change, or the song's first).
+  const [n, d] = model.sigAt(playhead());
   const field = "w-[22px] border-0 bg-transparent text-text font-medium text-base outline-none";
   return (
     <span id="sig" className="cap flex items-baseline px-1.5 max-[699px]:hidden">
@@ -227,9 +229,11 @@ function Sig() {
 
 /** Tempo field: type it, drag it, wheel it or arrow it (C1). */
 function Tempo() {
-  const { model, act } = useApp();
+  const { model, act, here, playhead } = useApp();
+  useSignal(here);
+  // The tempo where the playhead is: typing sets the tempo point in force there (or the song's first tempo).
   return (
-    <ScrubField id="bpm" label="Tempo in BPM" value={model.bpm()} digits={2} min={20} max={999} step={1} fine={0.01}
+    <ScrubField id="bpm" label="Tempo in BPM" value={model.bpmAt(playhead())} digits={2} min={20} max={999} step={1} fine={0.01}
       className="w-[54px] border-0 bg-transparent text-text font-medium text-base text-right outline-none" onSet={(v) => void act.setTempo(v)} />
   );
 }

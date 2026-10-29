@@ -1,7 +1,8 @@
 // Inserts in the track headers end to end: names one per line (maker and
 // format left off), "N more" when they don't fit, + Add plug-in, a click
 // opening Track View on the plug-in, the on/off square, the right-click menu,
-// reordering, moving and Option-copying to another track, and Main's row.
+// reordering, moving and Option-copying to another track, Main's row, and
+// Main staying at the bottom of the view when the tracks don't fit.
 // Usage: RELAY_BIN=services/target/debug/relay \
 //        node web/scripts/inserts-e2e.mjs http://localhost:4173/ [screenshot dir]
 
@@ -113,6 +114,38 @@ await page.click(`.th[data-track="${ids.keys}"] [data-insert-add]`);
 await sleep(200);
 ok("+ without Togeda Bridge says it needs it", /needs Togeda Bridge/.test(await page.textContent("body") ?? ""));
 if (SHOTS) await page.locator("#headers").screenshot({ path: `${SHOTS}/inserts-headers.png` });
+
+// More tracks than fit: Main stays at the bottom of the view and the tracks scroll behind it.
+await page.keyboard.press("Escape");
+await page.evaluate(() => { for (let i = 0; i < 10; i++) __arrange.model.addTrack(`Extra ${i + 1}`); });
+await sleep(300);
+const box = (sel) => page.$eval(sel, (e) => { const b = e.getBoundingClientRect(); return { top: b.top, bottom: b.bottom, left: b.left, right: b.right }; });
+const vp = await box("#header-viewport");
+let main = await box('#headers [data-track="master"]');
+ok("with many tracks Main stays at the bottom of the view", Math.abs(main.bottom - vp.bottom) <= 1, `${main.bottom} vs ${vp.bottom}`);
+// A double-click in Main's band goes to Main's lane, not the track behind it (which would get a new clip).
+const cv = await box("#canvas");
+const clipsBefore = await page.evaluate(() => __arrange.model.clips().length);
+await page.mouse.dblclick(cv.left + 400, (main.top + main.bottom) / 2);
+await sleep(200);
+ok("Main's band takes the clicks", await page.evaluate(() => __arrange.model.clips().length) === clipsBefore);
+// A new track scrolls into view above Main, not behind it.
+const added = await page.evaluate(() => { __arrange.act.addTrack(); return __arrange.model.tracks().at(-1).id; });
+await sleep(300);
+const addedBox = await box(`#headers .th[data-track="${added}"]`);
+main = await box('#headers [data-track="master"]');
+ok("a new track shows above Main", addedBox.top >= vp.top && addedBox.bottom <= main.top + 1, `${addedBox.bottom} vs ${main.top}`);
+await page.click(`.th[data-track="${added}"]`, { position: { x: 8, y: 4 } }); // not covered by Main
+await page.keyboard.press("Escape"); // its name opened for typing
+await page.mouse.move(vp.left + 100, vp.top + 50);
+for (let i = 0; i < 20; i++) await page.mouse.wheel(0, 400);
+await sleep(300);
+main = await box('#headers [data-track="master"]');
+const lastTrack = await page.evaluate(() => { const r = [...document.querySelectorAll("#headers .th[data-track]")].filter((e) => e.dataset.track !== "master").at(-1).getBoundingClientRect(); return r.bottom; });
+ok("scrolled to the end, Main is back under the last track", Math.abs(main.top - lastTrack) <= 1, `${main.top} vs ${lastTrack}`);
+await page.evaluate((id) => { for (const t of __arrange.model.tracks().filter((t) => t.name.startsWith("Extra") || t.id === id)) __arrange.model.deleteTrack(t.id); }, added);
+await sleep(300);
+ok("with few tracks Main sits under the last one", await page.$eval("#header-rows", (e) => e.style.getPropertyValue("--pin")) === "0px");
 
 await browser.close();
 console.log(failed ? `${failed} failed` : "all passed");

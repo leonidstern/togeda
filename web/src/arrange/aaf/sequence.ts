@@ -17,7 +17,7 @@ const VOL_STEPS = 8; // points per volume ramp, so the fader-law curve survives 
 export type AafSequence = { out: AafOut; report: string[]; missing: string[]; bytes: number };
 
 export function aafSequence(model: Model, media: Media, o: { warps: Warps; picture: Picture | null; title: string }): AafSequence {
-  const rate = model.rate(), bpm = model.bpm();
+  const rate = model.rate();
   const report: string[] = [], missing: string[] = [];
   const frames = (tick: number) => model.ticksToFrames(tick);
 
@@ -61,7 +61,7 @@ export function aafSequence(model: Model, media: Media, o: { warps: Warps; pictu
     // A warped clip plays its render at the project tempo; the render's frames are timeline frames.
     let key = c.blob, at = (f: number) => f, srcName = (media.name(c.blob) || name).replace(/\.(wav|wave|aif|aiff|flac|mp3|m4a|ogg|caf)$/i, "");
     if (isWarped(c)) {
-      const l = o.warps.live(c, bpm);
+      const l = o.warps.live(c, model.warpTempo(c, media.get(c.blob)?.frames || c.span.o + c.span.n));
       if (l && !l.ready) { missing.push(`${name} on ${t.name} (its warp is still being made)`); return null; }
       if (l) { key = l.key; at = l.at; srcName = `${srcName} warped`; warpedCount++; }
     }
@@ -137,7 +137,7 @@ export function aafSequence(model: Model, media: Media, o: { warps: Warps; pictu
   const left = [fx && "plug-ins", sends && "sends and returns", routed && "Audio To routing"].filter(Boolean) as string[];
   if (left.length) report.push(`AAF has no place for ${left.length > 1 ? `${left.slice(0, -1).join(", ")} and ${left[left.length - 1]}` : left[0]}: each track comes in dry, at its volume and pan.`);
   if (mutedTracks) report.push(`AAF has no track mute, so the clips of ${mutedTracks === 1 ? "the muted track come" : `${mutedTracks} muted tracks come`} in muted.`);
-  if (warpedCount) report.push(`${warpedCount === 1 ? "A warped clip comes" : `${warpedCount} warped clips come`} in as rendered at ${Number(bpm.toFixed(2))} BPM.`);
+  if (warpedCount) report.push(`${warpedCount === 1 ? "A warped clip comes" : `${warpedCount} warped clips come`} in as rendered at the song's tempo.`);
   if (p && start > 0) report.push("Audio before the picture's 00:00:00:00 was left out.");
 
   const out: AafOut = {

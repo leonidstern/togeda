@@ -17,8 +17,10 @@ const peerTmp = await strip("peer.ts", "./.undo-test-peer.mjs");
 const wmTmp = await strip("warpmap.ts", "./.undo-test-warpmap.mjs");
 const valTmp = await strip("values.ts", "./.undo-test-values.mjs");
 const tcTmp = await strip("timecode.ts", "./.undo-test-timecode.mjs");
+const tempoMapTmp = await strip("tempomap.ts", "./.undo-test-tempomap.mjs");
+process.on("exit", () => rmSync(tempoMapTmp, { force: true }));
 const tmp = await strip("model.ts", "./.undo-test-model.mjs",
-  (c) => c.replace(/"loro-crdt\/web"/g, '"loro-crdt"').replace(/"\.\/peer"/g, '"./.undo-test-peer.mjs"').replace(/"\.\/warpmap"/g, '"./.undo-test-warpmap.mjs"').replace(/"\.\/values"/g, '"./.undo-test-values.mjs"').replace(/"\.\/timecode"/g, '"./.undo-test-timecode.mjs"'));
+  (c) => c.replace(/"loro-crdt\/web"/g, '"loro-crdt"').replace(/"\.\/peer"/g, '"./.undo-test-peer.mjs"').replace(/"\.\/warpmap"/g, '"./.undo-test-warpmap.mjs"').replace(/"\.\/values"/g, '"./.undo-test-values.mjs"').replace(/"\.\/timecode"/g, '"./.undo-test-timecode.mjs"').replace(/"\.\/tempomap"/g, '"./.undo-test-tempomap.mjs"'));
 const { Model } = await import(tmp.href);
 const voiceTmp = await strip("voice.ts", "./.undo-test-voice.mjs");
 const exportTmp = await strip("comment-export.ts", "./.undo-test-export.mjs",
@@ -107,7 +109,7 @@ ok("tracks without a kept id use their tree id", om.tracks()[0]?.id === n.id && 
   old.commit();
   const om = new Model(old, "anna");
   om.setMarker("m1", { name: "Start" });
-  ok("an old plain marker reads and renames", JSON.stringify(om.markers()) === JSON.stringify([{ id: "m1", tick: 960, name: "Start" }]), JSON.stringify(om.markers()));
+  ok("an old plain marker reads and renames", JSON.stringify(om.markers()) === JSON.stringify([{ id: "m1", tick: 960, name: "Start", time: false }]), JSON.stringify(om.markers()));
 }
 
 // A tempo change with a picture: the guide audio (also an earlier cut's, after a new cut and Delete Time),
@@ -122,6 +124,7 @@ ok("tracks without a kept id use their tree id", om.tracks()[0]?.id === n.id && 
   pm.addClip({ track: g, tick: 0, blob: "g".repeat(64), frames: 48000 * 120, name: "Guide" });
   pm.addClip({ track: music, tick: 7680, blob: "m".repeat(64), frames: 48000 * 4, name: "Cue" });
   pm.setVideoGuide(g);
+  pm.setTimebase([music], "bars"); // with a picture audio tracks start as Time tracks; this one is set to follow the bars
   pm.addMarker(30720, "1M1"); // 32 s at 120 BPM
   pm.addVideoVersion(vid("v2"), { fps: 24000 / 1001, df: false }); // the editor's new cut
   pm.deleteTime(3840, 7680); // 2 bars out, as in the conform
@@ -132,7 +135,7 @@ ok("tracks without a kept id use their tree id", om.tracks()[0]?.id === n.id && 
   const near = (a, b) => Math.abs(a - b) < 0.001;
   ok("an earlier cut's guide audio keeps its time on a tempo change", before.guide.length === 2 && before.guide.every((t, i) => near(t, after.guide[i])), JSON.stringify({ before, after }));
   ok("markers keep their time on a tempo change with a picture", near(before.marker, after.marker), JSON.stringify({ before, after }));
-  ok("other clips stay on their bars", before.cue === after.cue);
+  ok("clips on a Bars track stay on their bars", before.cue === after.cue, JSON.stringify({ before: before.cue, after: after.cue }));
   u.undo();
   ok("one undo puts the tempo, guide and markers back", pm.bpm() === 120 && near(sec(pm.markers()[0].tick), before.marker));
   // No picture: markers stay on their bars, as before.

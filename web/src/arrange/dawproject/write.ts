@@ -322,7 +322,8 @@ export function writeDawproject(model: Model, opts: WriteOptions): WriteResult {
     const audio = audioXml(file, map ? c.warp?.mode : undefined);
     const srcBeats = (f: number) => (map ? map.beat(f) - map.beat(0) : 0);
     // Fades in timeline seconds (the fade out measured back from the end).
-    const fadeSec = (frames: number, from: number) => (model.srcToTicks(c, Math.min(frames, length), from) / PPQ) * (60 / model.bpm());
+    const tm = model.tempoMap(), at0 = (from: number) => c.span.s + model.srcToTicks(c, from - c.span.o);
+    const fadeSec = (frames: number, from: number) => (tm.frameAt(at0(from) + model.srcToTicks(c, Math.min(frames, length), from)) - tm.frameAt(at0(from))) / rate;
     const list = clipXml.get(t.id) ?? [];
     list.push(tag("Clip", {
       time: beats(s), duration: model.srcToTicks(c, length, offset) / PPQ,
@@ -352,7 +353,7 @@ export function writeDawproject(model: Model, opts: WriteOptions): WriteResult {
     const beatsLong = c.loop ? lenBeats : Math.min(lenBeats, outBeats);
     // Content units: beats from the source's start when warped, else source seconds.
     const start = map ? map.beat(c.o) - map.beat(0) : c.o / rate;
-    const span = map ? beatsLong : (beatsLong * 60) / model.bpm();
+    const span = map ? beatsLong : (beatsLong * 60) / model.bpm(); // Session clips play at the song's first tempo
     const audio = audioXml(file, map ? c.warp?.mode : undefined);
     return tag("Clip", {
       time: 0, duration: beatsLong, contentTimeUnit: map ? "beats" : "seconds", playStart: start,
@@ -416,13 +417,22 @@ export function writeDawproject(model: Model, opts: WriteOptions): WriteResult {
 
   const [num, den] = model.sig();
   const markers = model.markers();
+  // The tempo map as the Transport's automation: a point where each tempo starts, "linear" where it glides on to the next.
+  const tm = model.tempoMap(), tempoId = id(), sigId = id();
+  const tempoXml = tm.steady ? "" : tag("TempoAutomation", { id: id(), max: 999, min: 20, unit: "bpm", name: "Tempo" },
+    tag("Target", { parameter: tempoId })
+    + [{ tick: 0, bpm: tm.bpm0 }, ...tm.points].map((p, i, all) => tag("RealPoint", { time: p.tick / PPQ, value: p.bpm,
+      interpolation: all[i + 1] && (all[i + 1] as { ramp?: boolean }).ramp ? "linear" : "hold" })).join(""));
+  const sigXml = tm.oneSig ? "" : tag("TimeSignatureAutomation", { id: id() },
+    tag("Target", { parameter: sigId }) + tm.sigStarts().map((x) => tag("TimeSignaturePoint", { time: x.tick / PPQ, numerator: x.n, denominator: x.d })).join(""));
   const project = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` + tag("Project", { version: "1.0" },
     tag("Application", { name: opts.app ?? APP, version: "1.0" })
-    + tag("Transport", {}, tag("Tempo", { max: 999, min: 20, unit: "bpm", value: model.bpm(), id: id(), name: "Tempo" })
-      + tag("TimeSignature", { denominator: den, numerator: num, id: id() }))
+    + tag("Transport", {}, tag("Tempo", { max: 999, min: 20, unit: "bpm", value: model.bpm(), id: tempoId, name: "Tempo" })
+      + tag("TimeSignature", { denominator: den, numerator: num, id: sigId }))
     + tag("Structure", {}, structure.join(""))
     + tag("Arrangement", { id: id() },
-      (markers.length ? tag("Markers", { id: id() }, markers.map((m) => tag("Marker", { time: beats(m.tick), name: m.name })).join("")) : "")
+      tempoXml + sigXml
+      + (markers.length ? tag("Markers", { id: id() }, markers.map((m) => tag("Marker", { time: beats(m.tick), name: m.name })).join("")) : "")
       + tag("Lanes", { timeUnit: "beats", id: id() }, laneXml.join("")))
     + tag("Scenes", {}, scenesXml.join("")));
   const metadata = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` + tag("MetaData", {}, tag("Title", {}, esc(opts.title)));

@@ -16,8 +16,9 @@ import * as peer from "./peer";
 import { dbToPos, posToDb } from "./values";
 import { MAX_MARKERS, readMarkers, WarpMap, type WarpMarker } from "./warpmap";
 import { nearestRate, nominal, RATES, type Rate } from "./timecode";
+import { PPQ, TempoMap, MAX_BPM, MIN_BPM, type SigChange, type TempoPoint } from "./tempomap";
 
-export const PPQ = 960;
+export { PPQ };
 export const DEFAULT_FADE_FRAMES = 192; // 4 ms at 48 kHz (PUX-69)
 
 export type Span = { t: string; s: number; o: number; n: number }; // ticks, frames, frames
@@ -119,6 +120,13 @@ export type Track = {
   lanes: Lane[]; comp: Record<string, string>; comps: Comp[]; fx: FxSlot[]; racks: FxRack[]; sends: Record<string, Send>;
   out: string | null; input: string | null;
   /**
+   * Pro Tools' track timebase (Leo 2026-10-28): "bars" clips and automation
+   * keep their bar when the tempo changes; "time" ones keep their time, as
+   * the picture does. The `tb` key when someone chose; otherwise audio tracks
+   * are Time in a project with a picture, Bars without. The guide track is Time.
+   */
+  timebase: Timebase;
+  /**
    * A group track (Logic's summing stack, Live's group): an audio track with
    * no clips whose members are its children in the track tree. A member
    * with no Audio To plays into it. Groups can hold groups.
@@ -143,6 +151,7 @@ export type Track = {
 export const holdsClips = (t: Track | undefined) => !!t && t.kind === "audio" && !t.group && !t.vca;
 /** A mix group: tracks whose volume (relative), mute, solo and selection move together while it's on. */
 export type MixGroup = { id: string; name: string; color: number; on: boolean };
+export type Timebase = "bars" | "time";
 /** Where a track plays, after loop checks. `wanted` is what its Audio To says. */
 export type Route = { to: string | null; wanted: string | null; problem: "loop" | "missing" | null };
 export type Send = [db: number, pre: boolean];
@@ -175,6 +184,13 @@ export type Clip = {
    * clips do too, without the mark.
    */
   spot?: boolean;
+  /**
+   * Where a clip on a Time track (or spotted) is heard, to the frame: its
+   * start tick then, the frame, and the tempo map's hash then (Model.mapHash).
+   * Ticks can't hold a time exactly, so this keeps a Time clip on its frame
+   * through any number of tempo changes. Used only while all three still hold.
+   */
+  tf?: [number, number, string];
   /** Muted (Pro Tools' Clip Mute, Live's 0): kept on the timeline, greyed, not heard or exported. */
   mute?: boolean;
   /** Its own color (a track color index), else the track's. */
@@ -269,7 +285,12 @@ export type Warp = { on: boolean; mode: WarpMode; transpose: number; formants: b
 export const isWarped = (c: Pick<Clip, "warp" | "wb">): boolean => !!c.warp?.on && !!c.wb;
 /** What the warp helpers read from a clip (arrangement or Session). */
 export type Warpable = Pick<Clip, "warp" | "wb"> & { wm?: readonly WarpMarker[] };
-export type Marker = { id: string; tick: number; name: string };
+/**
+ * A section marker. `time`: it keeps its time when the tempo changes (Logic's
+ * Lock SMPTE Position): the `lock` key when someone chose, else locked in a
+ * project with a picture.
+ */
+export type Marker = { id: string; tick: number; name: string; time: boolean };
 /** A file in Project Audio, shared by everyone in the project; `folder` null is the top level. */
 export type ProjectFile = { hash: string; name: string; frames: number; folder: string | null; by: string; at: number; deleted: boolean; stamp?: number };
 export type ProjectFolder = { id: string; name: string; pos: number };
@@ -306,6 +327,9 @@ export type ImportSpec = {
   /** Main: its volume, lanes, and plug-ins added after its own. */
   master: { volumeDb: number; auto: ImportLane[]; fx: ImportFx[] } | null;
   markers: { tick: number; name: string }[];
+  /** An empty project's tempo map from the file: tempo points and signature changes (./tempomap.ts). */
+  tempo?: { tick: number; bpm: number; ramp: boolean }[];
+  sigs?: { bar: number; n: number; d: number }[];
 };
 /** One sync message is at most 256 KiB (CD-50); an import commits in pieces below this. */
 const IMPORT_COMMIT_BYTES = 150_000;
@@ -375,12 +399,66 @@ export class Model {
 
   // ---------- Reading ----------
 
+  /** The tempo at the start of the song (the tempo map's first; bpmAt for anywhere else). */
   bpm(): number { return peer.or(peer.bpm, this.meta.get("bpm"), 120); }
   rate(): number { return peer.or(peer.rate, this.meta.get("rate"), 48000); }
+  /** The signature of the first bar (sigAt for anywhere else). */
   sig(): [number, number] { return peer.or(peer.sig, this.meta.get("sig"), [4, 4]); }
+  /** Ticks in the first bar (ticksPerBarAt for anywhere else). */
   ticksPerBar(): number { const [n, d] = this.sig(); return (PPQ * 4 * n) / d; }
-  framesToTicks(n: number): number { return (n / this.rate()) * (this.bpm() / 60) * PPQ; }
-  ticksToFrames(t: number): number { return Math.round((t / PPQ) * (60 / this.bpm()) * this.rate()); }
+  /** The tick heard on frame n of the song. */
+  framesToTicks(n: number): number { return this.tempoMap().tickAt(n); }
+  /** The frame of the song tick t is heard on. */
+  ticksToFrames(t: number): number { return Math.round(this.tempoMap().frameAt(t)); }
+  /** Frames that `ticks` last from tick s. */
+  framesFor(s: number, ticks: number): number { const m = this.tempoMap(); return Math.round(m.frameAt(s + ticks) - m.frameAt(s)); }
+  /** Ticks that `frames` last from tick s. */
+  ticksFor(s: number, frames: number): number { const m = this.tempoMap(); return m.tickAt(m.frameAt(s) + frames) - s; }
+  bpmAt(t: number): number { return this.tempoMap().bpmAt(t); }
+  /** A song position as bars.beats.sixteenths (1.1.1 is the start), through the signature changes. */
+  barsText(t: number): string {
+    const p = this.tempoMap().pos(t), bt = (PPQ * 4) / p.d;
+    return `${p.bar + 1}.${p.beat + 1}.${Math.floor(p.ticks / (bt / 4)) + 1}`;
+  }
+  /** Reads barsText ("9" is bar 9, "9.2" its second beat); null when it isn't a position. */
+  parseBarsText(s: string): number | null {
+    const parts = s.trim().split(/[.:\s]+/).map(Number);
+    if (!parts.length || parts.length > 3 || parts.some((n) => !Number.isFinite(n) || n < 1)) return null;
+    const [bar, b = 1, six = 1] = parts, map = this.tempoMap(), at = map.tickOfBar(bar - 1), bt = map.beatTicksAt(at);
+    return at + (b - 1) * bt + (six - 1) * (bt / 4);
+  }
+  sigAt(t: number): [number, number] { return this.tempoMap().sigAt(t); }
+  ticksPerBarAt(t: number): number { return this.tempoMap().ticksPerBarAt(t); }
+  beatTicksAt(t: number): number { return this.tempoMap().beatTicksAt(t); }
+
+  /** The tempo map: the project's tempo and signature, then the `tempo` and `sigs` points (./tempomap.ts). */
+  tempoMap(): TempoMap {
+    return this.cached("tempoMap", () => {
+      const pts: TempoPoint[] = [], tm = this.doc.getMap("tempo");
+      for (const id of tm.keys()) {
+        const p = peer.valid(peer.tempoPt, tm.get(id), `tempo point ${id}`);
+        if (p) pts.push({ id, tick: p[0], bpm: p[1], ramp: p[2] === 1 });
+      }
+      const sigs: SigChange[] = [], sm = this.doc.getMap("sigs");
+      for (const id of sm.keys()) {
+        const v = peer.valid(peer.sigChange, sm.get(id), `signature change ${id}`);
+        if (v) sigs.push({ id, bar: v[0], n: v[1], d: v[2] });
+      }
+      return [new TempoMap(this.bpm(), pts, this.rate(), this.sig(), sigs)];
+    })[0];
+  }
+  /** A short hash of the tempo map, for a Time clip's anchor (Clip.tf) and render keys. */
+  mapHash(map = this.tempoMap()): string {
+    const s = map.sig();
+    let h = 0x811c9dc5;
+    for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193);
+    return (h >>> 0).toString(36);
+  }
+  /** The frame a clip starts on: its anchor when it still holds (Clip.tf), else its tick's frame. */
+  clipFrame(c: Pick<Clip, "span" | "tf">): number {
+    const a = c.tf;
+    return a && a[0] === c.span.s && a[2] === this.mapHash() ? a[1] : this.ticksToFrames(c.span.s);
+  }
 
   // Reads are kept until the doc changes: a frame asks for clips() several
   // times (scene, media, engine, bridge), and each read checks every value.
@@ -414,13 +492,18 @@ export class Model {
       const n = id ? this.node(id) : undefined;
       if (!id || !n) return [];
       return [{ id, kind: "return" as const, name: "Main", color: 0, volumeDb: this.master().volumeDb, pan: 0, mute: false,
-        lanes: [], comp: {}, comps: [], fx: readFx(n.data), racks: readRacks(n.data), sends: {}, out: null, input: null }];
+        lanes: [], comp: {}, comps: [], fx: readFx(n.data), racks: readRacks(n.data), sends: {}, out: null, input: null, timebase: "bars" as const }];
     })[0] ?? null;
   }
   /** Every chain the bridge runs: tracks, returns and the Master. */
   fxTracks(): Track[] {
     const m = this.masterTrack();
     return m ? [...this.allTracks(), m] : this.allTracks();
+  }
+  private timebaseOf(id: string, tb: unknown): Timebase {
+    const v = this.video(), g = peer.or(peer.videoGuide, this.meta.get("videoGuide"), null);
+    if (v && g?.id === v.id && g.track === id) return "time";
+    return tb === "bars" || tb === "time" ? tb : v ? "time" : "bars";
   }
   /** Live track nodes in track order: each group, then its members (a deleted group hides its members). */
   private walk(): { n: LoroTreeNode; parent: string | null; depth: number }[] {
@@ -473,6 +556,7 @@ export class Model {
           sends,
           out: kind === "audio" ? peer.or(peer.str, d.get("out"), null) : null,
           input: kind === "audio" ? peer.or(peer.str, d.get("in"), null) : null,
+          timebase: kind === "audio" ? this.timebaseOf(nodeKey(n), d.get("tb")) : "bars",
           group: kind === "audio" && d.get("group") === true, parent, depth,
           vca: kind === "audio" && d.get("vca") === true,
           vcaOf: kind === "audio" ? peer.or(peer.str, d.get("vcaOf"), null) : null,
@@ -548,6 +632,7 @@ export class Model {
         xf: peer.or(peer.frames, c.get("xf"), null),
         pv: readProc(c.get("pv")),
         ...(c.get("spot") === true ? { spot: true } : {}),
+        ...(peer.or(peer.timeAnchor, c.get("tf"), null) ? { tf: peer.or(peer.timeAnchor, c.get("tf"), null)! } : {}),
         ...(c.get("mute") === true ? { mute: true } : {}),
         ...(clipColor(c.get("color")) !== null ? { color: clipColor(c.get("color"))! } : {}),
         ...(typeof c.get("lg") === "string" ? { lg: c.get("lg") as string } : {}),
@@ -711,7 +796,7 @@ export class Model {
       .flatMap((id) => {
         const v = this.markerMap.get(id);
         const m = peer.valid(peer.marker, v instanceof LoroMap ? v.toJSON() : v, `marker ${id}`);
-        return m ? [{ id, ...m, tick: Math.max(0, m.tick + (shifts.get(id) ?? 0)) }] : [];
+        return m ? [{ id, tick: Math.max(0, m.tick + (shifts.get(id) ?? 0)), name: m.name, time: m.lock ?? !!this.video() }] : [];
       })
       .sort((a, b) => a.tick - b.tick || (a.id < b.id ? -1 : 1));
   }
@@ -782,10 +867,10 @@ export class Model {
     }
     return out.sort((a, b) => a.s - b.s);
   }
-  /** The tempo a clip's audio runs at on the timeline: its Seg. BPM when warped, else the project's. */
-  clipBpm(c: Warpable): number { return isWarped(c) ? c.wb! : this.bpm(); }
-  /** Source frames per tick for a clip outside its warp markers (its span is in source frames). */
-  srcPerTick(c: Warpable): number { return (60 / this.clipBpm(c) / PPQ) * this.rate(); }
+  /** The tempo a clip's audio runs at on the timeline: its Seg. BPM when warped, else the song's where it starts. */
+  clipBpm(c: Warpable & { span?: Span }): number { return isWarped(c) ? c.wb! : this.bpmAt(c.span?.s ?? 0); }
+  /** Source frames per tick for a clip outside its warp markers, where it starts (its span is in source frames). */
+  srcPerTick(c: Warpable & { span?: Span }): number { return (60 / this.clipBpm(c) / PPQ) * this.rate(); }
   private maps = new WeakMap<object, WarpMap>();
   /** A warped clip's map from source frames to its beats (./warpmap.ts); null unwarped. */
   warpMap(c: Warpable): WarpMap | null {
@@ -797,16 +882,36 @@ export class Model {
   /** Ticks that `frames` of a clip's source last, from source frame `from` (default the clip's start). */
   srcToTicks(c: Warpable & { span?: Span }, frames: number, from = c.span?.o ?? 0): number {
     const w = this.warpMap(c);
-    return w ? (w.beat(from + frames) - w.beat(from)) * PPQ : frames / this.srcPerTick(c);
+    if (w) return (w.beat(from + frames) - w.beat(from)) * PPQ;
+    const map = this.tempoMap();
+    if (map.steady || !c.span) return frames / this.srcPerTick(c);
+    // Unwarped audio runs at its own speed: source frame `from` is heard that many frames after the clip's start.
+    const f = map.frameAt(c.span.s) + from - c.span.o;
+    return map.tickAt(f + frames) - map.tickAt(f);
   }
   /** Source frames that `ticks` of a clip cover, from source frame `from` (default the clip's start). */
   ticksToSrc(c: Warpable & { span?: Span }, ticks: number, from = c.span?.o ?? 0): number {
     const w = this.warpMap(c);
-    return w ? Math.round(w.frame(w.beat(from) + ticks / PPQ) - from) : Math.round(ticks * this.srcPerTick(c));
+    if (w) return Math.round(w.frame(w.beat(from) + ticks / PPQ) - from);
+    const map = this.tempoMap();
+    if (map.steady || !c.span) return Math.round(ticks * this.srcPerTick(c));
+    const f = map.frameAt(c.span.s) + from - c.span.o;
+    return Math.round(map.frameAt(map.tickAt(f) + ticks) - f);
   }
-  /** Source frames a warped clip plays per project frame outside its markers: project tempo / Seg. BPM (1 unwarped). */
-  warpSpeed(c: Warpable): number { return isWarped(c) ? this.bpm() / c.wb! : 1; }
+  /** Source frames a warped clip plays per song frame outside its markers, where it starts: tempo / Seg. BPM (1 unwarped). */
+  warpSpeed(c: Warpable & { span?: Span }): number { return isWarped(c) ? this.bpmAt(c.span?.s ?? 0) / c.wb! : 1; }
   lengthTicks(c: Clip): number { return this.srcToTicks(c, c.span.n); }
+  /**
+   * The song's tempo where a warped clip plays its source of `srcFrames`
+   * (./warp.ts WarpTempo): one number while the tempo holds over all of it,
+   * else the map and the ticks its first and last source frames fall on.
+   */
+  warpTempo(c: Warpable & { span: Span }, srcFrames: number): number | { map: TempoMap; t0: number; t1: number } {
+    const map = this.tempoMap(), w = this.warpMap(c);
+    if (!w || map.steady) return map.bpm0;
+    const b0 = w.beat(0), t0 = c.span.s - (w.beat(c.span.o) - b0) * PPQ, t1 = t0 + (w.beat(srcFrames) - b0) * PPQ;
+    return map.steadyOver(t0, t1) ? map.bpmAt(Math.max(0, t0)) : { map, t0, t1 };
+  }
   songEndTick(): number {
     let end = 0;
     for (const c of this.clips()) end = Math.max(end, c.span.s + this.lengthTicks(c));
@@ -1912,6 +2017,50 @@ export class Model {
     return joined ? out : [];
   }
 
+  /**
+   * Strip Silence and Separate (Pro Tools): each clip becomes the pieces given,
+   * in source frames of its file, in order and inside the clip; what lies
+   * between them goes. No pieces: the clip goes. The clip's own fades stay on
+   * its first and last frame; new edges get the 4 ms declick. One undo step.
+   * Returns the clips there are now.
+   */
+  cutInto(pieces: Map<string, [number, number][]>): string[] {
+    const out: string[] = [];
+    let changed = false;
+    for (const c of this.clips()) {
+      const ps = pieces.get(c.id);
+      if (!ps) continue;
+      const o = c.span.o, end = o + c.span.n;
+      const keep = ps.map(([a, e]) => [Math.max(o, Math.round(a)), Math.min(end, Math.round(e))] as [number, number]).filter(([a, e]) => e > a);
+      if (keep.length === 1 && keep[0][0] === o && keep[0][1] === end) { out.push(c.id); continue; }
+      changed = true;
+      if (!keep.length) { this.clip(c.id)?.set("deleted", { by: this.user, at: Date.now() }); continue; }
+      const fadesFor = (a: number, e: number): Fades | null => {
+        if (!c.fades || (a !== o && e !== end)) return null;
+        return [a === o ? c.fades[0] : DEFAULT_FADE_FRAMES, e === end ? c.fades[1] : DEFAULT_FADE_FRAMES, a === o ? c.fades[2] : "lin", e === end ? c.fades[3] : "lin"];
+      };
+      keep.forEach(([a, e], i) => {
+        const tick = c.span.s + this.srcToTicks(c, a - o);
+        const span: Span = { ...c.span, s: Math.round(tick), o: a, n: e - a };
+        const f = fadesFor(a, e);
+        if (i === 0) {
+          const m = this.clip(c.id)!;
+          m.set("span", this.stored(c.id, span));
+          if (f) m.set("fades", f); else m.delete("fades");
+          if (a !== o) { m.delete("xf"); m.delete("xs"); }
+          out.push(c.id);
+          return;
+        }
+        const id = this.addClip({ track: c.span.t, tick, blob: c.blob, frames: e - a, name: c.name, offset: a, lane: c.lane, ch: c.ch }, false);
+        this.copySound(id, { ...c, fades: null });
+        if (f) this.clip(id)!.set("fades", f);
+        out.push(id);
+      });
+    }
+    if (changed) this.doc.commit();
+    return out;
+  }
+
   softDelete(ids: string[]) {
     for (const id of ids) this.clip(id)?.set("deleted", { by: this.user, at: Date.now() });
     this.doc.commit();
@@ -1978,6 +2127,15 @@ export class Model {
     return id;
   }
 
+  /** Locks sections to their time, or back to their bars (Marker.time). */
+  setMarkerLock(ids: string[], lock: boolean) {
+    for (const id of ids) {
+      const v = this.markerMap.get(id);
+      if (v instanceof LoroMap) v.set("lock", lock);
+      else { const m = this.markers().find((x) => x.id === id); if (m) this.putMarker(id, m.tick, m.name).set("lock", lock); }
+    }
+    this.doc.commit();
+  }
   setMarker(id: string, fields: { tick?: number; name?: string }) {
     const m = this.markers().find((x) => x.id === id);
     if (!m) return;
@@ -1994,10 +2152,11 @@ export class Model {
    * and a delete at once ended only moved). Projects from before hold plain
    * values, read the same way and turned into maps on their next edit.
    */
-  putMarker(id: string, tick: number, name: string) {
+  putMarker(id: string, tick: number, name: string): LoroMap {
     const m = this.markerMap.setContainer(id, new LoroMap());
     m.set("tick", tick - this.shiftOf(id));
     m.set("name", name);
+    return m;
   }
   deleteMarker(id: string) {
     this.markerMap.delete(id);
@@ -2045,6 +2204,13 @@ export class Model {
     }
     if (spec.bpm) this.meta.set("bpm", Math.min(999, Math.max(20, spec.bpm)));
     if (spec.sig) this.meta.set("sig", spec.sig);
+    if (spec.tempo?.length || spec.sigs?.length) {
+      const tm = this.doc.getMap("tempo"), sm = this.doc.getMap("sigs");
+      for (const id of [...tm.keys()]) tm.delete(id);
+      for (const id of [...sm.keys()]) sm.delete(id);
+      for (const p of spec.tempo ?? []) tm.set(newId(), [p.tick, p.bpm, p.ramp ? 1 : 0]);
+      for (const x of spec.sigs ?? []) sm.set(newId(), [x.bar, x.n, x.d]);
+    }
     const ids = spec.tracks.map((t) => {
       const node = this.newNode();
       const d = node.data;
@@ -2225,24 +2391,98 @@ export class Model {
     this.meta.set("sig", [Math.min(32, Math.max(1, Math.round(n))), d]);
     this.doc.commit();
   }
-  /**
-   * The tempo. Clips stay on their bars, except, with a picture, the guide
-   * track's (of any cut) and the ones spotted to it, and the markers: those
-   * keep their time, as the picture does (it is placed in seconds), so a
-   * tempo change can't slide the sound or the cue points off the picture.
-   * One commit, so one undo puts it all back.
-   */
-  setTempo(bpm: number) {
-    const was = this.bpm(), next = Math.min(999, Math.max(20, bpm));
-    if (this.video() && next !== was) {
-      const guide = this.pictureGuide(), at = (tick: number) => Math.ceil((tick * next) / was - 1e-6); // never before the frame it was on
-      for (const c of this.clips()) {
-        if (c.spot || (guide && c.span.t === guide)) this.clip(c.id)?.set("span", this.stored(c.id, { ...c.span, s: at(c.span.s) }));
-      }
-      for (const m of this.markers()) this.moveMarker(m, at(m.tick));
-    }
-    this.meta.set("bpm", next);
+  /** Sets tracks to Bars or Time (Track.timebase). */
+  setTimebase(ids: string[], tb: Timebase) {
+    for (const id of ids) { const n = this.trackNode(id); if (n && n.data.get("kind") === "audio") n.data.set("tb", tb); }
     this.doc.commit();
+  }
+  /**
+   * The tempo at tick `at` (the song's start by default): the tempo point in
+   * force there, or the project's tempo before the first point. Clips, take
+   * copies and automation on Bars tracks and sections stay on their bars; on
+   * Time tracks (Track.timebase), clips spotted to the picture and locked
+   * sections keep their time, as the picture does (it is placed in seconds),
+   * so a tempo change can't slide the sound off the picture. One commit, so
+   * one undo puts them all back.
+   */
+  setTempo(bpm: number, at = 0) {
+    const next = Math.min(MAX_BPM, Math.max(MIN_BPM, bpm));
+    const p = this.tempoMap().points.filter((x) => x.tick <= at).at(-1);
+    if (p) return this.editTempo([{ id: p.id, bpm: next }]);
+    if (next === this.bpm()) return;
+    this.retempo(() => this.meta.set("bpm", next));
+  }
+  /**
+   * Adds, moves or changes tempo points (an id to change one, none for a new
+   * one) and removes others, keeping what keeps its time there. One commit.
+   * Returns the new points' ids.
+   */
+  editTempo(put: { id?: string; tick?: number; bpm?: number; ramp?: boolean }[], remove: string[] = []): string[] {
+    const tm = this.doc.getMap("tempo"), map = this.tempoMap(), made: string[] = [];
+    return this.retempo(() => {
+      for (const id of remove) tm.delete(id);
+      for (const e of put) {
+        const was = e.id ? map.points.find((p) => p.id === e.id) : undefined;
+        if (e.id && !was) continue;
+        const tick = Math.max(1, Math.round(e.tick ?? was!.tick)), bpm = Math.min(MAX_BPM, Math.max(MIN_BPM, e.bpm ?? was?.bpm ?? map.bpmAt(tick)));
+        const id = e.id ?? newId();
+        tm.set(id, [tick, Math.round(bpm * 100) / 100, (e.ramp ?? was?.ramp) ? 1 : 0]);
+        if (!e.id) made.push(id);
+      }
+    }, made);
+  }
+  /** Time signature changes: put [bar, n, d] (an id to change one), remove ids. Clips keep their ticks; bars follow. */
+  editSigs(put: { id?: string; bar: number; n: number; d: number }[], remove: string[] = []) {
+    const sm = this.doc.getMap("sigs");
+    for (const id of remove) sm.delete(id);
+    for (const e of put) {
+      // One change per bar: a new one on a bar that has one replaces it.
+      const same = this.tempoMap().sigs.find((x) => x.bar === e.bar && x.id !== e.id);
+      if (same) sm.delete(same.id);
+      sm.set(e.id ?? newId(), [Math.max(1, Math.round(e.bar)), Math.min(32, Math.max(1, Math.round(e.n))), e.d]);
+    }
+    this.doc.commit();
+  }
+  /** Runs a tempo edit, then moves what keeps its time to the same time under the new map. Commits. */
+  private retempo<T>(edit: () => void, out?: T): T {
+    const old = this.tempoMap();
+    edit();
+    const next = this.tempoMap();
+    if (next.sig() !== old.sig()) this.keepTimes(old, next);
+    this.doc.commit();
+    return out as T;
+  }
+  /**
+   * After a tempo change from map `old` to `next`: moves what keeps its time
+   * (Time tracks' clips, take copies and automation, spotted and guide clips,
+   * locked sections) to the tick that is the same time under `next`. Clips
+   * also get their exact frame (Clip.tf). Doesn't commit.
+   */
+  keepTimes(old: TempoMap, next: TempoMap) {
+    const to = (t: number) => Math.max(0, Math.round(next.tickAt(old.frameAt(t))));
+    const hash = this.mapHash(next), oldHash = this.mapHash(old);
+    const guide = this.pictureGuide();
+    const timed = new Set(this.tracks().filter((t) => t.timebase === "time" || t.id === guide).map((t) => t.id));
+    for (const c of this.clips()) {
+      if (!c.spot && !timed.has(c.span.t)) continue;
+      const f = c.tf && c.tf[0] === c.span.s && c.tf[2] === oldHash ? c.tf[1] : Math.round(old.frameAt(c.span.s));
+      const s = Math.max(0, Math.round(next.tickAt(f)));
+      const m = this.clip(c.id);
+      m?.set("span", this.stored(c.id, { ...c.span, s }));
+      m?.set("tf", [s, Math.max(0, f), hash]);
+    }
+    for (const t of this.tracks()) {
+      if (!timed.has(t.id)) continue;
+      const d = this.trackNode(t.id)!.data;
+      for (const c of t.comps) d.set(`cmp:${c.id}`, { s: to(c.s), e: to(c.e), lane: c.lane, at: c.at });
+    }
+    const pts = this.doc.getMap("autoPts");
+    for (const id of pts.keys()) {
+      const p = peer.valid(peer.autoPt, pts.get(id), `automation point ${id}`);
+      const d = this.shiftOf(id);
+      if (p && timed.has(p[0].slice(0, p[0].lastIndexOf("/")))) pts.set(id, [p[0], to(p[1] + d) - d, p[2], p[3] ?? 0]);
+    }
+    for (const m of this.markers()) if (m.time) this.moveMarker(m, to(m.tick));
   }
   /** Marks clips spotted to the picture (see Clip.spot). */
   setSpotted(ids: string[]) {

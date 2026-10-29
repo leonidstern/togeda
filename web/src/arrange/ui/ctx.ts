@@ -3,6 +3,7 @@
 // should re-render.
 
 import type { FadesApi } from "../fadePresets";
+import type { StripSettings } from "../strip";
 import { createContext, useContext } from "react";
 import type { SyncClient } from "../../sync/client";
 import type { Signal } from "../../ui/store";
@@ -23,6 +24,7 @@ import type { LibraryFile, Preview } from "../browser";
 import type { Session } from "../session";
 import type { PictureTrack } from "../video";
 import type { PictureEdit } from "../pictureEdit";
+import type { TempoEdit } from "../tempoEdit";
 import type { MidiControl } from "../midi/control";
 import type { ReviewSender } from "../../ShareDialog";
 
@@ -87,6 +89,10 @@ export type LocalState = {
   mono: boolean;                             // Main folded to mono, for me only (a mono check)
   bypass: boolean;                           // every plug-in bypassed, for me only (a before/after check)
   autoShow: boolean;                         // automation lanes shown under the tracks (A, as in Live)
+  /** The tempo track shown (./tempoEdit.ts); null: shown when the song has tempo or signature changes. */
+  tempoShow: boolean | null;
+  /** The selected tempo change's id. */
+  tempoSel: string | null;
   autoShown: Map<string, AutoTarget[]>;      // lanes shown per track ("master" for Main); default Volume
   autoMode: Map<string, AutoMode>;           // my Touch or Latch per track (Pro Tools' modes); Read when unset
   autoSel: { node: string; target: AutoTarget; s: number; e: number; ids: string[] } | null; // time selection and points in one lane
@@ -105,6 +111,8 @@ export type MenuState = { x: number; y: number; items: MenuEntry[]; keyboard?: b
 
 export type Ctx = {
   ui: Signal;
+  /** Bumped when the tempo or signature at the playhead changes (the toolbar's fields). */
+  here: Signal;
   model: Model;
   sync: SyncClient<Presence>;
   media: Media;
@@ -155,8 +163,18 @@ export type Ctx = {
   keySet: () => KeySet;
   /** The picture track: this browser's file and window (../video.ts) and the timeline side (../pictureEdit.ts). */
   picture: { track: PictureTrack; edit: PictureEdit };
+  /** The tempo track (../tempoEdit.ts). */
+  tempo: TempoEdit;
   /** The Fades dialog (Cmd+F): ../fadePresets.ts. Changes bump `ui`. */
   fades: FadesApi;
+  /** Strip Silence's panel (Pro Tools): what it would do to the selection now, its settings, Strip and Separate. */
+  strip: {
+    info(): { clips: number; tracks: number; kept: number; cut: number; range: boolean; waiting: string } | null;
+    settings(): StripSettings;
+    set(v: StripSettings): void;
+    close(): void;
+    apply(separate: boolean): void;
+  };
   /** Session View (clip launcher): data and what its grid does. */
   session: {
     data: Session;

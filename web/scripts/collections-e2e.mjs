@@ -130,6 +130,7 @@ await page.waitForSelector("#fx-search");
 const order = await page.$$eval("[data-fx-insert]", (els) => els.map((e) => e.getAttribute("data-fx-insert")));
 ok("the menu lists collected plug-ins first", JSON.stringify(order.slice(0, 5)) === JSON.stringify(["st.deca", "fab.q4.au", "fab.q4.clap", "fab.q4.vst3", "vh.vlr"]), JSON.stringify(order));
 ok("under In Collections, then All Plug-ins", /In Collections[\s\S]*All Plug-ins/.test(await page.textContent('[role="dialog"] [role="listbox"]')));
+await page.waitForFunction(() => document.activeElement?.id === "fx-search"); // the menu has opened and focused its search
 await page.keyboard.press("ArrowDown");
 await page.keyboard.press("ArrowDown");
 ok("Down moves from the search into the list", await page.evaluate(() => document.activeElement?.getAttribute("data-fx-insert")) === "fab.q4.au");
@@ -138,8 +139,8 @@ await sleep(100);
 ok("2 on a row puts it in the second collection", await page.getAttribute('[data-fx-insert="fab.q4.au"] [data-collections]', "data-collections") === "0,1");
 if (SHOTS) await page.screenshot({ path: `${SHOTS}/collections-add.png`, clip: await page.locator('[role="dialog"]').boundingBox().then((b) => ({ x: b.x - 140, y: b.y - 60, width: b.width + 160, height: b.height + 80 })) });
 await page.keyboard.press("Enter");
-await sleep(200);
-ok("Return adds the highlighted plug-in", await page.evaluate((id) => __arrange.model.track(id).fx.map((s) => s.plugin).join(), keys) === "fab.q4.au");
+const added = await page.waitForFunction((id) => __arrange.model.track(id).fx.map((s) => s.plugin).join() === "fab.q4.au", keys, { timeout: 5000 }).then(() => true, () => false);
+ok("Return adds the highlighted plug-in", added, await page.evaluate((id) => __arrange.model.track(id).fx.map((s) => s.plugin).join(), keys));
 
 // After a reload (signed out here: this browser keeps them).
 await open();

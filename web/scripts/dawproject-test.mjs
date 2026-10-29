@@ -349,7 +349,43 @@ test("tempo automation: clips stay at the time they were heard", async () => {
   near(b.start, 12 + ramp, 1e-9, "after the ramp");
   near(b.length, 2, 1e-9, "4 beats at 120");
   assert.equal(b.warp, null, "2 s of audio over 4 beats at 120 BPM is natural speed");
-  assert.ok(plan.report.changed.some((s) => s.includes("2 tempo changes")), plan.report.changed.join("\n"));
+  assert.deepEqual(plan.tempo.map((p) => [p.beat, p.bpm, p.linear]), [[0, 120, false], [8, 60, false], [16, 60, true], [24, 120, false]], "the map comes along for an empty project");
+  const { planMap } = await vite.ssrLoadModule("/src/arrange/dawproject/apply.ts");
+  const { map } = planMap(plan, 48000);
+  assert.deepEqual(map.points.map((p) => [p.tick / 960, p.bpm, p.ramp]), [[8, 60, false], [16, 60, false], [24, 120, true]], "a linear point is a ramp on the next one");
+  near(map.frameAt(24 * 960) / 48000, 12 + ramp, 1e-6, "the same seconds as the file");
+});
+
+test("tempo map: steps, ramps and signature changes export and import back the same", async () => {
+  const { Model } = await vite.ssrLoadModule("/src/arrange/model.ts");
+  const { writeDawproject } = await vite.ssrLoadModule("/src/arrange/dawproject/write.ts");
+  const { importDawproject } = await vite.ssrLoadModule("/src/arrange/dawproject/apply.ts");
+  const { LoroDoc } = loro;
+  const project = (user) => {
+    const m = new Model(new LoroDoc(), user);
+    const main = m.tree.createNode();
+    main.data.set("kind", "master");
+    m.meta.set("masterId", main.id);
+    return m;
+  };
+  const m = project("anna"), rate = m.rate();
+  m.importProject({ bpm: 120, sig: [4, 4], clearEmpty: false, markers: [{ tick: 20 * 960, name: "Late" }], master: null, tracks: [
+    { kind: "audio", name: "A", color: 1, volumeDb: 0, pan: 0, mute: false, fx: [], sends: [], out: null, auto: [],
+      clips: [{ tick: 30 * 960, blob: "h1", frames: rate, offset: 0, name: "Hit", fades: null }] }] });
+  m.editTempo([{ tick: 8 * 960, bpm: 90 }, { tick: 16 * 960, bpm: 140, ramp: true }, { tick: 28 * 960, bpm: 70 }]);
+  m.editSigs([{ bar: 3, n: 7, d: 8 }, { bar: 5, n: 3, d: 4 }]);
+  const out = writeDawproject(m, { title: "Song", format: "int24", audio: () => ({ channels: [new Float32Array(rate), new Float32Array(rate)], frames: rate }), audioName: () => "hit" });
+  const { plan } = await readDawproject(out.blob);
+  assert.equal(plan.tempo.length, 4, "four tempo points");
+  assert.deepEqual(plan.sigs.map((x) => [x.n, x.d]), [[4, 4], [7, 8], [3, 4]]);
+  const m2 = project("ben");
+  const media = { importFile: async (f) => ({ hash: `h:${f.name}`, name: f.name, rate, channels: 2, frames: rate }) };
+  const report = await importDawproject(new File([out.blob], "song.dawproject"), { model: m2, media, user: "ben", group: (w) => w(), progress: () => {} });
+  const strip = (x) => x.tempoMap().sig();
+  assert.equal(strip(m2), strip(m), "the same map");
+  near(m2.clipFrame(m2.clips()[0]), m.clipFrame(m.clips()[0]), 1, "the clip on the same frame");
+  assert.equal(m2.markers()[0].tick, 20 * 960, "the marker on its bar");
+  assert.ok(report.imported.some((l) => l.includes("with 3 tempo changes and 2 time signature changes")), report.imported.join("\n"));
 });
 
 test("looped clip repeats its loop; negative fade-in starts the clip early; external audio is reported", async () => {

@@ -92,6 +92,9 @@ follow, add one line here in the same PR.
   bar icons. Track headers keep a colored line on the left; Leo rejected
   tinting the whole header (2026-10-28).
 - Zoom speed 1.28x per wheel notch, 1.5x for keys: don't slow it.
+- Main's row (and its automation lanes) stays at the bottom of Arrangement
+  View when the tracks don't all fit; with few tracks it sits under the last
+  one (Leo 2026-10-28).
 
 ## Product decisions already made
 
@@ -114,6 +117,13 @@ follow, add one line here in the same PR.
   Exports: 24-bit/16-bit dithered/32-bit float WAV, 48 or 44.1 kHz, M4A AAC
   256k of the mix, Tail Until Silent by default, DAWproject, plug-ins printed
   via Bridge. No MP3 (LGPL encoders).
+- Tempo (Leo 2026-10-28): each track is Bars or Time (Pro Tools' tick/sample
+  timebase, `tb` on the track); sections can be locked to time (`lock`).
+  With a picture, audio tracks default to Time and sections to locked.
+  Tempo map (gap plan 4b): steps and linear ramps (root map `tempo`) and
+  signature changes on whole bars (`sigs`), drawn on a tempo track under the
+  ruler (shown once the song has a change). Session View clips and Togeda
+  Bridge plug-ins still see the song's first tempo.
 - Group tracks are Logic summing stacks (tree nodes with `group: true`,
   tracks as children, nestable, always summing). Cmd+G groups selected
   tracks; in Track View it still groups plug-ins into a rack. .dawproject

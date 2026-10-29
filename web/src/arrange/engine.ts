@@ -334,9 +334,14 @@ export class Engine {
     m._daw_project_master(dbToGain(liveVol.get("master") ?? model.master().volumeDb));
     const masterId = model.masterId();
     m._daw_project_master_link?.(masterId ? linkOf(masterId) : -1);
-    const [num, den] = model.sig();
-    m._daw_set_tempo(model.bpm(), num, den);
+    // Plug-ins hear the tempo and signature where the playhead is (the tempo map changes them along the song).
+    this.tempoHere(model, model.framesToTicks(this.position()));
     m._daw_project_commit();
+  }
+  /** Plug-ins hear the tempo and signature at tick `at` (Togeda Bridge's host tempo). */
+  tempoHere(model: Model, at: number) {
+    const [num, den] = model.sigAt(at);
+    this.mod?._daw_set_tempo(model.bpmAt(at), num, den);
   }
   /** The module, for the bridge client. */
   module(): DawArrange | null { return this.mod; }
@@ -464,7 +469,6 @@ export class Engine {
     // plays its render at the project tempo (./warp.ts), which says where in
     // it each source frame is heard (`at`); anything else plays its source.
     this.warps.begin();
-    const bpm = model.bpm();
     const same = (f: number) => f;
     // The 4 ms declick (PUX-69) goes only on edges that cut into the audio,
     // so a kick on the file's first sample plays and exports untouched.
@@ -481,7 +485,9 @@ export class Engine {
     const pieces: Part[] = [];
     const push = (ti: number, c: (typeof clips)[number], s: number, e: number) => {
       if (c.mute) return; // Clip Mute: on the timeline, not heard or exported
-      const start = model.ticksToFrames(s);
+      // A Time clip's start to the frame (model.ts Clip.tf).
+      const start = s === c.span.s ? model.clipFrame(c) : model.ticksToFrames(s);
+      const bpm = isWarped(c) ? model.warpTempo(c, media.get(c.blob!)?.frames ?? c.span.o + c.span.n) : 0;
       const w = isWarped(c) ? this.warps.play(media, c, bpm, live ? (k) => this.source(media, k) >= 0 : undefined) : null;
       const key = w?.key ?? c.blob, played = w?.at ?? same;
       // While a warped clip's new render is made, a live stream of it plays
@@ -491,7 +497,9 @@ export class Engine {
       const at = st ? lw!.at : played;
       const o = c.span.o, so = o + model.ticksToSrc(c, s - c.span.s);
       const r0 = Math.round(at(so)), f0 = Math.round(played(so));
-      const length = Math.min(Math.round(at(o + c.span.n)) - r0, model.ticksToFrames(e) - start);
+      // To the clip's end: all of its audio (a Time clip's frame isn't its tick's); a piece of it: to the tick it ends on.
+      const toEnd = e >= c.span.s + model.lengthTicks(c);
+      const length = Math.min(Math.round(at(o + c.span.n)) - r0, toEnd ? Infinity : model.ticksToFrames(e) - start);
       if (length <= 0) return;
       // Saved fades, measured where they sit in the render.
       const fin = c.fades ? Math.round(at(o + c.fades[0]) - at(o)) : 0;
@@ -579,7 +587,7 @@ export class Engine {
     for (const p of local.launch?.pieces ?? []) {
       const ti = this.trackIndex.get(p.track);
       if (ti === undefined) continue;
-      const w = isWarped(p) ? this.warps.play(media, p, bpm) : null;
+      const w = isWarped(p) ? this.warps.play(media, p, model.bpmAt(model.framesToTicks(p.start))) : null;
       const key = w?.key ?? p.blob, ro = Math.round((w?.at ?? same)(p.offset));
       const d = declick(key, ro, p.length);
       m._daw_project_clip(ti, p.start, p.length, this.source(media, key), ro, p.ch ?? -1, dbToGain(p.gainDb),
