@@ -117,6 +117,10 @@ follow, add one line here in the same PR.
   Exports: 24-bit/16-bit dithered/32-bit float WAV, 48 or 44.1 kHz, M4A AAC
   256k of the mix, Tail Until Silent by default, DAWproject, plug-ins printed
   via Bridge. No MP3 (LGPL encoders).
+- Group tracks are Logic summing stacks (tree nodes with `group: true`,
+  tracks as children, nestable, always summing). Cmd+G groups selected
+  tracks; in Track View it still groups plug-ins into a rack. .dawproject
+  groups import and export as real groups.
 - Takes: comping like Pro Tools playlists (copy any range to Main, Shift+
   Option+Up); take lanes hidden by default.
 - Clip mouse zones like Live: the clip's name bar moves it, the rest selects

@@ -128,7 +128,12 @@ ok("range shows on the ruler", await until(A, () => document.querySelectorAll("#
 const rangeId = await A.evaluate(() => __arrange.collab().threads().find((t) => t.body.startsWith("Score"))?.id);
 await A.click(`[data-open-thread="${rangeId}"] .msg p`);
 ok("opening it reads it", await until(A, () => !document.querySelector("#comments-new")));
-const reads = (await (await api("anna", `/v1/projects/${project}/comment-reads`)).json()).reads;
+// The page marks it read at once and saves that to the api after: wait for the save.
+let reads = {};
+for (let i = 0; i < 50 && !reads[rangeId]; i++) {
+  if (i) await new Promise((r) => setTimeout(r, 100));
+  reads = (await (await api("anna", `/v1/projects/${project}/comment-reads`)).json()).reads;
+}
 ok("read state kept by the api", Boolean(reads[rangeId]), JSON.stringify(reads));
 await A.click(`[data-like="c:${rangeId}:${rangeId}"]`);
 ok("Ben sees Anna's like, with her avatar icon", await until(B2, (id) => { const b = document.querySelector(`[data-like="c:${id}:${id}"]`); return b?.textContent === "A" && !!b.querySelector("[data-icon=thumb]"); }, rangeId));

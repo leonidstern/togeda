@@ -292,7 +292,12 @@ function TrackRow({ r, t, grab, dragging }: { r: Row; t: Track; grab: Grab; drag
   const col: Col = { id: t.id, kind: ri >= 0 ? "return" : "audio", name: t.name, color: app.trackColor(t), label: ri >= 0 ? returnLetter(ri) : String(ti + 1), t };
   // Audio To and Audio From, when they aren't the master and the microphone.
   const route = app.model.routes().get(t.id);
-  const toName = route?.to ? app.model.allTracks().find((x) => x.id === route.to)?.name : null;
+  // A member playing into its own group needs no line: the indent shows it.
+  const toName = route?.to && route.to !== t.parent ? app.model.allTracks().find((x) => x.id === route.to)?.name : null;
+  const groupOpen = !!t.group && !st.closedGroups.has(t.id);
+  const memberCount = t.group ? app.model.members(t.id).length : 0;
+  const ancestors: Track[] = [];
+  for (let p = t.parent, k = 0; p && k < 16; p = ancestors[0]?.parent, k++) { const g = app.model.track(p); if (!g) break; ancestors.unshift(g); }
   const fromName = t.input ? app.model.allTracks().find((x) => x.id === t.input && x.id !== t.id)?.name : null;
   // After the inserts, where the sound goes next: Audio To when it isn't Main, a feedback loop, Audio From.
   const tail = [
@@ -310,11 +315,20 @@ function TrackRow({ r, t, grab, dragging }: { r: Row; t: Track; grab: Grab; drag
       onContextMenu={(e) => { if ((e.target as HTMLElement).closest("input")) return; e.preventDefault(); act.trackMenu(t.id, e.clientX, e.clientY); }}
       onDragOver={(e) => { if (canEdit() && e.dataTransfer.types.some((x) => x === "Files" || x.startsWith("application/x-daw-"))) { e.preventDefault(); setOver(true); } }}
       onDragLeave={() => setOver(false)}
-      onDrop={(e) => { setOver(false); if (app.browse.drop(e.dataTransfer, t.id, null)) e.preventDefault(); }}>
+      onDrop={(e) => { setOver(false); if (app.browse.drop(e.dataTransfer, t.group ? null : t.id, null)) e.preventDefault(); }}>
+      {/* Members sit indented under their group, a line in each group's color down their left (Logic's stacks). */}
+      {ancestors.map((g) => <div key={g.id} className="w-3 flex-none relative" data-in-group={g.id}>
+        <div className="absolute left-1 inset-y-0 w-px" style={{ background: app.trackColor(g) }} /></div>)}
       <div className={strip} style={{ background: app.trackColor(t) }} />
       {/* Left: the name line, then the inserts one per line (Leo 2026-10-28, Pro Tools' Edit window inserts). */}
       <div className="body flex-1 min-w-0 pl-2 pr-1 pt-1 pb-0.5 flex flex-col gap-0.5 overflow-hidden">
         <div ref={nameRef} className="min-h-[18px] flex-none flex items-center gap-1 min-w-0">
+          {t.group && (
+            <Button className="fold size-4 border-0 p-0 bg-transparent text-text2 grid place-items-center" data-group-fold={t.id}
+              aria-expanded={groupOpen} aria-label={groupOpen ? "Close group" : "Open group"} onPress={() => act.foldGroup(t.id)}>
+              <Icon name="chevron" className={cx("transition-transform duration-150", !groupOpen && "-rotate-90")} />
+            </Button>
+          )}
           {t.lanes.length > 0 && (
             <Button className="fold size-4 border-0 p-0 bg-transparent text-text2 grid place-items-center" data-fold={t.id}
               aria-expanded={!folded} aria-label={folded ? "Show takes" : "Hide takes"} onPress={() => act.fold(t.id)}>
@@ -326,6 +340,7 @@ function TrackRow({ r, t, grab, dragging }: { r: Row; t: Track; grab: Grab; drag
             : <span className={cx("name text-sm leading-[14px] font-medium min-w-0 line-clamp-2 [overflow-wrap:anywhere]", t.mute && "text-text3")} data-rename={t.id}
               data-info="Double-click to rename" onDoubleClick={() => { if (canEdit()) setRenaming(true); }}>{nameBreaks(t.name)}</span>}
           {t.lanes.length > 0 && <span className="chip text-micro bg-ctl rounded-1 px-1.5 py-px whitespace-nowrap">{t.lanes.length} take{t.lanes.length === 1 ? "" : "s"}</span>}
+          {t.group && <span className="chip text-micro bg-ctl rounded-1 px-1.5 py-px whitespace-nowrap" data-group-count={t.id}>{memberCount} track{memberCount === 1 ? "" : "s"}</span>}
           <span className="flex-1" />
           {RECORDING && <ToggleButton className={cx(tb, "arm text-red data-selected:bg-red data-selected:text-white !rounded-1")} data-arm={t.id} isSelected={st.armed === t.id}
             aria-label={`Arm ${t.name} for recording`} isDisabled={!canEdit()} onChange={() => act.arm(t.id)}>

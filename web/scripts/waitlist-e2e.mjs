@@ -138,14 +138,19 @@ try {
   // Feedback as tasks: Done moves an item to Done, and unticking brings it back.
   const id = await note.getAttribute("data-feedback");
   ok("feedback: only admins mark it done", (await call(dora, "/v1/feedback/done", "POST", { id: Number(id), done: true })).status === 403);
+  const doneSaved = W.waitForResponse((r) => r.url().endsWith("/v1/feedback/done"));
   await note.locator("[data-done-box]").click();
   await W.waitForSelector(`#feedback-done [data-feedback="${id}"]`);
+  await doneSaved;
   await W.reload();
   await W.waitForSelector(`#feedback-done [data-feedback="${id}"]`);
   ok("Done moves feedback to Done, and it stays there", /Done .*ago|Done just now/.test(await W.locator(`#feedback-done [data-feedback="${id}"]`).textContent()));
   if (SHOTS) { await W.locator("#feedback-done").scrollIntoViewIfNeeded(); await W.screenshot({ path: `${SHOTS}/feedback-admin.png` }); }
+  // The page moves it at once and saves after: reload only once the save is in.
+  const saved = W.waitForResponse((r) => r.url().endsWith("/v1/feedback/done"));
   await W.locator(`#feedback-done [data-feedback="${id}"] [data-done-box]`).click();
   await W.waitForSelector(`#feedback [data-feedback="${id}"]`);
+  await saved;
   await W.reload();
   await W.waitForSelector("#feedback li");
   ok("unticking Done brings it back", await W.locator(`#feedback [data-feedback="${id}"]`).count() === 1);

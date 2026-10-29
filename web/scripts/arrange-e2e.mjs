@@ -509,6 +509,8 @@ async function exportOnce(kind) {
   const orig = await shape(bass);
   await A.page.click(`.th[data-track="${bass}"] .name`, { button: "right" });
   await A.page.click('[role=menuitem]:has-text("Duplicate Track")');
+  // The menu runs its command as it closes: wait for the copy.
+  await A.page.waitForFunction((id) => { const ts = __arrange.model.tracks(); return ts[ts.findIndex((t) => t.id === id) + 1]?.name === "Bass.dup1"; }, bass, { timeout: 5000 }).catch(() => {});
   const copy = await A.page.evaluate((id) => { const ts = __arrange.model.tracks(); return ts[ts.findIndex((t) => t.id === id) + 1]?.id; }, bass);
   const dup = await shape(copy);
   ok("Duplicate Track: a copy right under it named Bass.dup1, with clips, plug-ins, rack and macro map, sends, automation, color",

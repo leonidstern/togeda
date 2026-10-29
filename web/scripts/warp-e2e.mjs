@@ -136,7 +136,7 @@ const errC = shift(beatErrors(x1, 120, 16), 120);
 ok("Complex: every hit within 5 ms of its 120 BPM beat", errC.every((e) => Math.abs(e) <= 5), `ms: ${fmt(errC)}`);
 ok("Complex: the export is 4 bars at 120 BPM", Math.abs(x1.length - 8 * RATE) <= 2 * RATE, `${x1.length} frames`);
 const mix2 = await exportMix();
-// The audio, not the whole file: the bext time stamp says when each one was made.
+// The audio, from the data chunk on: the bext time stamp says when each was written.
 const audio = (b) => b.subarray(b.indexOf("data"));
 ok("two exports are identical", audio(mix1).equals(audio(mix2)));
 
