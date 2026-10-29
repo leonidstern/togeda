@@ -364,6 +364,7 @@ const fxPanel = createPluginPanel({
   track: () => (st.selectedTrack === "master" ? model.masterTrack() : model.track(st.selectedTrack)) ?? null,
   user: () => sync.user,
   get undo() { return undo; },
+  sendSlowly: (ms) => sync.sendSlowly(ms),
 });
 engine.warps.onChange = () => ui.bump();
 drops.onChange(() => { ui.bump(); invalidate(false); });
@@ -6083,8 +6084,10 @@ const presetHost: PresetHost = { model, bridge, project: () => project, user: ()
 bridge.onParam = (track, key, id, v) => {
   fxPanel.saveParam(track, key, id, v);
   // Map mode (Track View racks): a control moved in a Plug-in Window maps to the chosen macro, as in Live.
+  // Only then is the track list read: after an unsaved write it is rebuilt.
+  if (!st.macroMap || !canEdit()) return;
   const rack = model.fxTracks().find((t) => t.id === track)?.fx.find((s) => s.key === key)?.rack;
-  if (st.macroMap && rack === st.macroMap.rack && canEdit()) model.mapMacro(track, rack, st.macroMap.n, key, id, v, false);
+  if (rack === st.macroMap.rack) model.mapMacro(track, rack, st.macroMap.n, key, id, v, false);
 };
 let lastBridge = "";
 bridge.onChange = () => {

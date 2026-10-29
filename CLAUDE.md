@@ -350,6 +350,18 @@ closed, reply from a banner; Leo 2026-10-29 "no").
 - Force pushes are often blocked: after a squash merge, restart the branch
   from origin/main and `git merge -s ours` the old branch tip before pushing.
 - Kill local services by PID; `pkill -f relay` can kill your own shell.
+- Relay (Leo 2026-10-29, performance picks 2 and 15): a room forwards an
+  update once it is checked and writes it behind (one batched statement per
+  writer round); the sender's ack waits for the write. Nothing in a room's
+  message path awaits Postgres or the bucket (presence, packing). Packing
+  checks the new snapshot opens before recording it and keeps two
+  generations (the previous snapshot and the rows after it); never trim
+  update_log up to the newest snapshot. Opening goes through
+  `services/common/src/history.rs` (falls back, logs "FELL BACK").
+- Moves in a plug-in's own window go out to the relay together at most
+  every 250 ms (`sync.sendSlowly`, performance pick 1): never one update per
+  Bridge `param` message. Keep committing each move locally: a pending
+  (uncommitted) write makes the model re-read the whole song on every read.
 
 ## Specs
 
