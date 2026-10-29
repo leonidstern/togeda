@@ -26,13 +26,22 @@ export async function addVideo(page, file) {
   await until(page, () => __arrange.model.videoCuts().length > 0, null, 90000);
 }
 
-/** The picture's cut list › Add New Cut… with a file (the earlier cut stays). */
+/**
+ * The picture's cut list › Add New Cut… with a file (the earlier cut stays).
+ * Once the cut's frames are read, Conform opens (#188); these scenarios re-fit
+ * by hand, so it gets Not Now, else it opens in the middle of their edits and
+ * takes their keys.
+ */
 export async function addCut(page, file, name) {
   await page.click("#picture-version");
   await page.locator("[role=menu]").first().waitFor();
   await choose(page, () => page.click('[role=menuitem]:has-text("Add New Cut")'), file);
   await page.waitForFunction((n) => __arrange.model.video()?.name === n && __arrange.pic.state === "linked", name, { timeout: 30000 });
   await until(page, () => __arrange.model.videoCuts().length > 0, null, 90000);
+  if (await page.waitForSelector("#conform-later", { timeout: 60000 }).then(() => true, () => false)) {
+    await page.click("#conform-later");
+    await page.waitForSelector("#conform", { state: "detached" });
+  }
 }
 
 /** + Guide Audio: the video's sound as a track; returns its track id once its audio is in. */
