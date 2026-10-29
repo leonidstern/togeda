@@ -73,6 +73,26 @@ export const videoGuide = z.object({ id: z.string(), track: z.string() });
 export const paramInfo = z.array(z.object({ id: z.string(), name: z.string(), unit: z.string(), text: z.string(), steps: z.optional(z.int().check(z.gte(2), z.lte(1 << 20))) }));
 /** A macro mapping's range: [min, max], 0..1 each (model.ts MacroMap). */
 export const range = z.tuple([z.number().check(z.gte(0), z.lte(1)), z.number().check(z.gte(0), z.lte(1))]);
+/** A rack or plug-in preset (model.ts PresetBody): from the account (presets.ts) or kept in the project (PresetRef). */
+const presetSlot = z.object({
+  plugin: z.string(), name: z.string(), vendor: z.string(), format: z.string(), bypass: z.boolean(),
+  sh: z.nullable(z.string().check(z.regex(/^[0-9a-f]{64}$/))),
+  params: z.record(z.string(), z.number().check(z.gte(0), z.lte(1))),
+  info: z.nullable(paramInfo),
+  look: z.object({ kind: z.nullable(z.string()), knobs: z.nullable(z.array(z.string()).check(z.maxLength(16))) }),
+});
+const presetMacro = z.object({
+  v: z.number().check(z.gte(0), z.lte(1)), name: z.nullable(z.string()),
+  maps: z.array(z.object({ slot: z.int().check(z.gte(0)), param: z.string(), min: z.number().check(z.gte(0), z.lte(1)), max: z.number().check(z.gte(0), z.lte(1)) })).check(z.maxLength(512)),
+});
+export const presetBody = z.object({
+  v: z.literal(1),
+  slots: z.array(presetSlot).check(z.minLength(1), z.maxLength(64)),
+  rack: z.nullable(z.object({ name: z.string(), bypass: z.boolean(), showMacros: z.boolean(), macros: z.array(presetMacro).check(z.maxLength(8)) })),
+});
+export const presetRef = z.object({
+  id: z.nullable(z.string()), name: z.string(), by: z.string(), factory: z.optional(z.boolean()), base: z.nullable(presetBody),
+});
 export const legacyFx = z.array(z.object({
   key: z.string(), plugin: z.string(), name: z.string(), vendor: z.string(), format: z.string(),
   bypass: z.boolean(), state: z.nullable(z.string()), by: z.string(),

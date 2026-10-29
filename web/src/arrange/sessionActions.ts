@@ -65,7 +65,7 @@ export function sessionActions(d: Deps): Ctx["session"] {
       if (!(await media.adopt(f.hash, f.size, f.name).catch(() => false))) { toast(`Couldn't add ${f.name}`); return null; }
       return [{ hash: f.hash, frames, name: f.name.replace(/\.[^.]+$/, "") }];
     }
-    if (dt.getData(DRAG.plugin)) { toast("Plug-ins go on a track: drop it in the arrangement or the Track View"); return null; }
+    if (dt.getData(DRAG.plugin) || dt.getData(DRAG.preset)) { toast("Plug-ins go on a track: drop it in the arrangement or the Track View"); return null; }
     const place = dt.getData(DRAG.place);
     const files = place ? [await placeFiles.get(place)!.getFile()] : Array.from(dt.files ?? []).filter((f) => !/\.(dawproject|aaf)$/i.test(f.name));
     if (!files.length) return null;

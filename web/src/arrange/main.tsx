@@ -53,6 +53,8 @@ import { App } from "./ui/App";
 import { ALT, isMac, keyLabel, matches, RIGHT_CLICK, type Command } from "./keys";
 import { accountKeySet, commentKey, type KeySet, localKeySet, saveKeySet } from "./keySet";
 import { loadAccountCollections } from "./collections";
+import { forgetFactoryPresets, loadPreset, loadPresets, presets, presetsFor, presetsLoaded, presetState, rackPresets, unitIndex, type PresetHost } from "./presets";
+import { askAndSave } from "./ui/Presets";
 import type { Ctx, LocalState, MenuEntry, Presence } from "./ui/ctx";
 import { fmtBars, meterPct } from "./values";
 import { info } from "./info";
@@ -3384,6 +3386,7 @@ function setKeySet(set: KeySet, bump = true) {
 setKeySet(keySet, false); // before the first paint, which ui.bump() can't start yet
 void accountKeySet().then((set) => { if (set && set !== keySet) { setKeySet(set); saveKeySet(set); } }).catch(() => {});
 void loadAccountCollections().catch(() => {});
+void loadPresets().catch((e) => console.warn("presets:", e));
 
 // ---------- Keyboard ----------
 
@@ -3651,8 +3654,25 @@ function insertMenu(sel: string, track: string, unit: string): MenuEntry[] {
       run: () => rack ? model.setRack(t.id, rack.id, { bypass: !off }) : model.setFxBypass(t.id, s!.key, !off) },
     { id: "insert-show", label: "Show in Track View", run: () => { st.selectedTrack = sel; st.fx = true; st.fxSel = [unit]; invalidate(); } },
     "-",
+    ...presetEntries(t, unit, sel, ro),
+    "-",
     { id: "insert-delete", label: `Delete ${rack ? rack.name : s!.name}`, keys: keyLabel("Delete"), danger: true, disabled: ro,
       run: () => { model.removeUnits(t.id, [unit]); st.fxSel = []; ui.bump(); } },
+  ];
+}
+/** An insert's presets (./presets.ts): Load Preset › (yours; the plug-in's own are on its preset line) and Save as New Preset…. */
+function presetEntries(t: Track, unit: string, sel: string, ro: boolean): MenuEntry[] {
+  const s = unit.startsWith("rack:") ? undefined : t.fx.find((x) => x.key === unit);
+  const mine = s ? presetsFor(s).here : rackPresets();
+  const h = { ...presetHost, canEdit, toast };
+  const done = (p: Promise<string | null>) => void p.then((u) => { if (u) { st.selectedTrack = sel; st.fxSel = [u]; invalidate(); } },
+    (e: unknown) => toast(e instanceof Error ? e.message : String(e)));
+  const at = unitIndex(t, unit);
+  return [
+    mine.length && !ro
+      ? { id: "insert-presets", label: "Load Preset", items: mine.map((e): MenuEntry => ({ id: `insert-preset-${e.id}`, label: e.name, run: () => done(loadPreset(h, e, t.id, at, unit)) })) }
+      : { id: "insert-presets", label: "Load Preset", disabled: true, run: () => {} },
+    { id: "insert-save-preset", label: "Save as New Preset…", disabled: !presetsLoaded(), run: () => done(askAndSave(h, t, unit, presetState(t, unit).ref?.name ?? (s ? s.name : t.racks.find((r) => `rack:${r.id}` === unit)?.name ?? ""))) },
   ];
 }
 function trackMenu(id: string): MenuEntry[] {
@@ -4302,6 +4322,14 @@ async function addItem(type: string, data: string, track: string | null, tick: n
   } else if (type === DRAG.place) {
     const h = placeFiles.get(data);
     if (h) await importAt([await h.getFile()], track, at);
+  } else if (type === DRAG.preset) {
+    const e = presets().find((x) => x.id === data);
+    if (!e) return;
+    const t = track ?? model.addTrack(e.name.slice(0, 64));
+    const at = model.fxTracks().find((x) => x.id === t)?.fx.length ?? 0;
+    await loadPreset(presetHost, e, t, at, null).catch((err: unknown) => toast(err instanceof Error ? err.message : String(err)));
+    st.selectedTrack = t; st.fx = true;
+    invalidate();
   } else if (type === DRAG.plugin) {
     const p = bridge.plugins.find((x) => x.id === data);
     if (!p) return;
@@ -4313,7 +4341,7 @@ async function addItem(type: string, data: string, track: string | null, tick: n
 }
 
 function dropItem(dt: DataTransfer, track: string | null, tick: number | null): boolean {
-  for (const type of [DRAG.blob, DRAG.jam, DRAG.library, DRAG.place, DRAG.plugin]) {
+  for (const type of [DRAG.blob, DRAG.jam, DRAG.library, DRAG.place, DRAG.plugin, DRAG.preset]) {
     const data = dt.getData(type);
     if (data) { void addItem(type, data, track, tick, dt.getData("text/plain") || undefined); return true; }
   }
@@ -4454,6 +4482,8 @@ function writeDemo() {
 // ---------- Plug-ins (Togeda Bridge) ----------
 
 bridge.onState = (track, key, plugin, data, params) => fxPanel.saveState(track, key, plugin, data, params);
+bridge.onRescan = forgetFactoryPresets;
+const presetHost: PresetHost = { model, bridge, project: () => project, user: () => model.user };
 bridge.onParam = (track, key, id, v) => {
   fxPanel.saveParam(track, key, id, v);
   // Map mode (Track View racks): a control moved in a Plug-in Window maps to the chosen macro, as in Live.

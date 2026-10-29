@@ -4,11 +4,12 @@
 //! goes through projects (loading a preset copies it into the project).
 //!
 //! - `GET /v1/presets`: the caller's presets without their bodies
-//!   ({id, kind, name, plugin, plugins, updatedAt}), by name.
+//!   ({id, kind, name, plugin, plugins, colors, updatedAt}), by name.
 //! - `GET /v1/presets/{id}`: one preset with its body.
-//! - `POST /v1/presets {kind, name, plugin, plugins, body}`: saves a new one -> {id}.
+//! - `POST /v1/presets {kind, name, plugin, plugins, body, colors}`: saves a new one -> {id}.
 //! - `PUT /v1/presets/{id} {…same}`: saves over one (Save in the rack's menu).
-//! - `PATCH /v1/presets/{id} {name}`: renames one.
+//! - `PATCH /v1/presets/{id} {name?, colors?}`: renames one, or puts it in
+//!   the colored collections (a bit for each of the five).
 //! - `DELETE /v1/presets/{id}`.
 //! - `PUT|GET /v1/presets/states/{hash}`: a plug-in's settings for the
 //!   caller's presets, by SHA-256, written once (as fxstates.rs per project).
@@ -65,7 +66,12 @@ pub struct Preset {
     #[serde(default)]
     plugins: Vec<Plugin>,
     body: Value,
+    #[serde(default)]
+    colors: i16,
 }
+
+/// A bit for each of the five collections.
+const COLORS: i16 = 0b11111;
 
 /// The name, trimmed, or an error.
 fn clean_name(name: &str) -> Result<String> {
@@ -120,9 +126,9 @@ fn check_id(id: &str) -> Result<()> {
 
 pub async fn list(State(state): State<AppState>, headers: HeaderMap) -> Result<Json<Value>> {
     let me = user(&state, &headers).await?;
-    type Row = (String, String, String, Option<String>, Value, i64);
+    type Row = (String, String, String, Option<String>, Value, i16, i64);
     let rows: Vec<Row> = sqlx::query_as(
-        "select id::text, kind, name, plugin, plugins, (extract(epoch from updated_at) * 1000)::bigint
+        "select id::text, kind, name, plugin, plugins, colors, (extract(epoch from updated_at) * 1000)::bigint
          from presets where \"user\" = $1::uuid order by lower(name), created_at",
     )
     .bind(&me)
@@ -130,8 +136,8 @@ pub async fn list(State(state): State<AppState>, headers: HeaderMap) -> Result<J
     .await?;
     let presets: Vec<Value> = rows
         .into_iter()
-        .map(|(id, kind, name, plugin, plugins, at)| {
-            json!({ "id": id, "kind": kind, "name": name, "plugin": plugin, "plugins": plugins, "updatedAt": at })
+        .map(|(id, kind, name, plugin, plugins, colors, at)| {
+            json!({ "id": id, "kind": kind, "name": name, "plugin": plugin, "plugins": plugins, "colors": colors, "updatedAt": at })
         })
         .collect();
     Ok(Json(json!({ "presets": presets })))
@@ -144,17 +150,18 @@ pub async fn get(
 ) -> Result<Json<Value>> {
     let me = user(&state, &headers).await?;
     check_id(&id)?;
-    let row: Option<(String, String, Option<String>, Value, Value, i64)> = sqlx::query_as(
-        "select kind, name, plugin, plugins, body, (extract(epoch from updated_at) * 1000)::bigint
+    type Row = (String, String, Option<String>, Value, Value, i16, i64);
+    let row: Option<Row> = sqlx::query_as(
+        "select kind, name, plugin, plugins, body, colors, (extract(epoch from updated_at) * 1000)::bigint
          from presets where id = $1::uuid and \"user\" = $2::uuid",
     )
     .bind(&id)
     .bind(&me)
     .fetch_optional(state.db()?)
     .await?;
-    let (kind, name, plugin, plugins, body, at) = row.ok_or_else(missing)?;
+    let (kind, name, plugin, plugins, body, colors, at) = row.ok_or_else(missing)?;
     Ok(Json(
-        json!({ "id": id, "kind": kind, "name": name, "plugin": plugin, "plugins": plugins, "body": body, "updatedAt": at }),
+        json!({ "id": id, "kind": kind, "name": name, "plugin": plugin, "plugins": plugins, "body": body, "colors": colors, "updatedAt": at }),
     ))
 }
 
@@ -174,8 +181,8 @@ pub async fn create(
         return Err(ApiError(StatusCode::TOO_MANY_REQUESTS, "too many presets"));
     }
     let id: String = sqlx::query_scalar(
-        "insert into presets (\"user\", kind, name, plugin, plugins, body)
-         values ($1::uuid, $2, $3, $4, $5, $6) returning id::text",
+        "insert into presets (\"user\", kind, name, plugin, plugins, body, colors)
+         values ($1::uuid, $2, $3, $4, $5, $6, $7) returning id::text",
     )
     .bind(&me)
     .bind(&req.kind)
@@ -183,6 +190,7 @@ pub async fn create(
     .bind(plugin)
     .bind(plugins)
     .bind(body)
+    .bind(req.colors & COLORS)
     .fetch_one(db)
     .await?;
     Ok(Json(json!({ "id": id })))
@@ -218,25 +226,31 @@ pub async fn replace(
 }
 
 #[derive(Deserialize)]
-pub struct Rename {
-    name: String,
+pub struct Patch {
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    colors: Option<i16>,
 }
 
 pub async fn rename(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<String>,
-    Json(req): Json<Rename>,
+    Json(req): Json<Patch>,
 ) -> Result<StatusCode> {
     let me = user(&state, &headers).await?;
     check_id(&id)?;
-    let name = clean_name(&req.name)?;
+    let name = req.name.as_deref().map(clean_name).transpose()?;
     let changed = sqlx::query(
-        "update presets set name = $3, updated_at = now() where id = $1::uuid and \"user\" = $2::uuid",
+        "update presets set name = coalesce($3, name), colors = coalesce($4, colors),
+                updated_at = case when $3 is null then updated_at else now() end
+         where id = $1::uuid and \"user\" = $2::uuid",
     )
     .bind(&id)
     .bind(&me)
-    .bind(&name)
+    .bind(name)
+    .bind(req.colors.map(|c| c & COLORS))
     .execute(state.db()?)
     .await?
     .rows_affected();

@@ -22,6 +22,7 @@ import { Icon } from "../../ui/Icon";
 import { DRAG } from "../browser";
 import { collectionsOf, useCollections } from "../collections";
 import { collectionEntries, collectionKey, CollectionDots } from "./Collections";
+import { chainDrag, dropOnChain, PresetLine, usePresetHost } from "./Presets";
 
 const STATUS: Record<string, string> = {
   loading: "Loading…",
@@ -239,6 +240,7 @@ function Rack({ t, rack, slots }: { t: Track; rack: FxRack; slots: FxSlot[] }) {
           </Popover>
         </MenuTrigger>
       </div>
+      <PresetLine t={t} unit={unit} onUnit={(u) => { if (mapping) act.macroMap(null); if (sel) act.selectFx(u); }} />
       {rack.folded
         ? <ul className="m-0 px-2 py-1.5 list-none flex flex-col gap-0.5 text-xs text-text2 w-[140px]">
             {slots.map((s) => <li key={s.key} className={cx(s.bypass && "text-text3")}>{s.name}{s.bypass ? " (off)" : ""}</li>)}
@@ -372,7 +374,8 @@ export function Chain({ t }: { t: Track }) {
   const [at, setAt] = useState<{ i: number; x: number } | null>(null); // where a dragged plug-in would go
   // Drop a plug-in from the browser into the chain, or drag a card by its title
   // bar to another place, as in Live's device view.
-  const accepts = (dt: DataTransfer) => canEdit() && (dt.types.includes(DRAG.plugin) || dt.types.includes(DRAG.fx));
+  const presetHost = usePresetHost();
+  const accepts = (dt: DataTransfer) => canEdit() && (dt.types.includes(DRAG.plugin) || chainDrag(dt));
   /**
    * The chain index under `x`, and where its marker goes in the chain's own
    * coordinates. Each card is a place; a folded rack is one place standing
@@ -389,19 +392,20 @@ export function Chain({ t }: { t: Track }) {
   };
   return (
     <div ref={box} className="fx-chain flex-1 min-w-0 p-2 flex items-stretch gap-2 bg-lane overflow-x-auto relative"
-      onDragOver={(e) => { if (!accepts(e.dataTransfer)) return; e.preventDefault(); e.dataTransfer.dropEffect = e.dataTransfer.types.includes(DRAG.fx) ? "move" : "copy"; setAt(dropAt(e.clientX)); }}
+      onDragOver={(e) => { if (!accepts(e.dataTransfer)) return; e.preventDefault(); e.dataTransfer.dropEffect = e.dataTransfer.types.includes(DRAG.fx) && !e.altKey ? "move" : "copy"; setAt(dropAt(e.clientX)); }}
       onDragLeave={(e) => { if (!box.current?.contains(e.relatedTarget as Node)) setAt(null); }}
       onDrop={(e) => {
         setAt(null);
         if (!accepts(e.dataTransfer)) return;
         e.preventDefault();
         const i = dropAt(e.clientX).i;
-        const id = e.dataTransfer.getData(DRAG.plugin), moved = e.dataTransfer.getData(DRAG.fx);
+        const id = e.dataTransfer.getData(DRAG.plugin);
         const p = id && bridge.plugins.find((x) => x.id === id);
         if (p) fxPanel.insert(p, t.id, i);
-        else if (moved) {
-          const [track, unit] = moved.split("|");
-          if (track !== t.id) return; // another track's chain: not yet
+        else if (!dropOnChain(presetHost, e.dataTransfer, t, i, e.altKey)) {
+          const moved = e.dataTransfer.getData(DRAG.fx);
+          if (!moved) return;
+          const unit = moved.split("|")[1];
           // a slot, or a rack's slots: they no longer count where they were
           const before = t.fx.slice(0, i).filter((s) => (unit.startsWith("rack:") ? s.rack === unit.slice(5) : s.key === unit)).length;
           model.placeUnit(t.id, unit, i - before);
@@ -539,6 +543,7 @@ function Card({ t, s }: { t: Track; s: FxSlot }) {
           </Popover>
         </MenuTrigger>
       </div>
+      <PresetLine t={t} unit={s.key} onUnit={(u) => { if (picked) act.selectFx(u); }} />
       {badge && (
         <div className={cx("flex-none flex items-center gap-1 px-1.5 py-0.5 text-xs leading-[14px]", warn ? "bg-orange/14 text-orange" : "bg-white/6 text-text2")}>
           <Icon name="info" />

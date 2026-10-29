@@ -491,6 +491,7 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
     const auto fail = [&](const std::string& code, const std::string& text = {}) {
         json e = {{"t", "error"}, {"code", code}, {"for", t}};
         if (!text.empty()) e["message"] = text;
+        if (msg.contains("req") && msg["req"].is_number_integer()) e["req"] = msg["req"];
         send(s, e);
     };
 
@@ -645,17 +646,36 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
         }
         return;
     }
-    if (t == "state") {
+    // The plug-in's settings now, with its parameters' names and shown
+    // values, so the page can show them to people without the plug-in. A
+    // request's number ("req") comes back with them.
+    const auto stateMessage = [&](const std::string& type) {
         const auto st = p.state();
-        // Names and shown values, so the page can show these settings to
-        // people without the plug-in.
         json info = json::array();
         for (const auto& pi : p.params()) {
             if (info.size() >= kMaxSavedParams) break;
             info.push_back({{"id", pi.id}, {"name", pi.name}, {"unit", pi.unit}, {"v", pi.value}, {"text", pi.text}});
         }
-        return send(s, {{"t", "state"}, {"track", track}, {"key", key}, {"plugin", slot->pluginId},
-                        {"data", base64Encode(st)}, {"params", info}});
+        json m = {{"t", type}, {"track", track}, {"key", key}, {"plugin", slot->pluginId}, {"data", base64Encode(st)}, {"params", info}};
+        if (msg.contains("req") && msg["req"].is_number_integer()) m["req"] = msg["req"];
+        return m;
+    };
+    if (t == "state") return send(s, stateMessage("state"));
+    // Presets the plug-in offers (its own and preset files), and loading one:
+    // its settings come back as with "state", for the project.
+    if (t == "presets") {
+        json list = json::array();
+        for (const auto& pr : p.presets()) {
+            if (list.size() >= 2000) break;
+            list.push_back({{"name", pr.name}, {"folder", pr.folder}, {"file", pr.file}});
+        }
+        json m = {{"t", "presets"}, {"track", track}, {"key", key}, {"list", list}};
+        if (msg.contains("req") && msg["req"].is_number_integer()) m["req"] = msg["req"];
+        return send(s, m);
+    }
+    if (t == "loadPreset") {
+        if (!p.loadPreset(indexField(msg, "i"))) return fail("preset", slot->name + " didn't load that preset.");
+        return send(s, stateMessage("presetLoaded"));
     }
     if (t == "editor") {
         if (!p.hasEditor()) return fail("no-editor", slot->name + " has no editor window.");

@@ -6,6 +6,7 @@
 -- is inside ({name, vendor, format}) so the browser can show it and tell a
 -- missing plug-in without loading the body; `plugin` is the one plug-in's
 -- key (maker and name, collections.ts pluginKey) for a plug-in preset.
+-- `colors` puts it in the browser's colored collections, a bit for each.
 create table presets (
   id         uuid primary key default gen_random_uuid(),
   "user"     uuid not null references users(id) on delete cascade,
@@ -14,6 +15,7 @@ create table presets (
   plugin     text,
   plugins    jsonb not null default '[]',
   body       jsonb not null,
+  colors     smallint not null default 0,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );

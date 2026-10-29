@@ -1,0 +1,194 @@
+// Rack and plug-in presets end to end (./src/arrange/presets.ts,
+// ui/Presets.tsx): arrange.html in headless Chromium with the relay, the api,
+// the media edge and daw-bridge-headless's test plug-ins. A rack saved from
+// its preset line (name, a collection), Compare, a plug-in's own presets
+// through the Bridge, a plug-in preset, the browser's Racks group and presets
+// under a plug-in, a rack preset added to another track, a rack dragged to
+// another track's inserts, and the inserts' Load Preset menu.
+// Local only. With a folder, saves the user guide's presets-*.png.
+// Usage: RELAY_BIN=... DATABASE_URL=... BRIDGE_BIN=build-bridge/daw-bridge-headless \
+//        node web/scripts/presets-e2e.mjs http://localhost:4173/ [screenshot dir]
+// Needs the api on :8081 with MEDIA_EDGE_URL and the media edge (docs/dev/setup.md).
+
+import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { chromium } from "playwright";
+
+const APP = process.argv[2];
+const SHOTS = process.argv[3];
+const { RELAY_BIN, BRIDGE_BIN } = process.env;
+if (!APP || !RELAY_BIN || !BRIDGE_BIN) throw new Error("usage: RELAY_BIN=... BRIDGE_BIN=... presets-e2e.mjs <app url> [shots dir]");
+const PORT = process.env.RELAY_PORT ?? "8107";
+const API = process.env.API_URL ?? "http://localhost:8081";
+const CODE = "135790";
+let failed = 0;
+const ok = (name, cond, detail = "") => {
+  if (!cond) failed++;
+  console.log(`${cond ? "PASS" : "FAIL"} ${name}${detail ? `: ${detail}` : ""}`);
+};
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const procs = [];
+const run = (cmd, env) => procs.push(spawn(cmd, [], { env: { ...process.env, ...env }, stdio: ["ignore", "inherit", "inherit"] }));
+process.on("exit", () => procs.forEach((p) => p.kill()));
+run(RELAY_BIN, { PORT, SUPABASE_URL: "" });
+run(BRIDGE_BIN, { DAW_BRIDGE_DATA: mkdtempSync(join(tmpdir(), "bridge-")), DAW_BRIDGE_CODE: CODE,
+  DAW_BRIDGE_FORMATS: "test", DAW_BRIDGE_ORIGINS: new URL(APP).origin });
+await sleep(1000);
+
+// A clean account: anna's presets from earlier runs go.
+const H = { "X-Daw": "6", "X-Dev-User": "anna" };
+const mine = async () => (await (await fetch(`${API}/v1/presets`, { headers: H })).json()).presets;
+for (const e of await mine()) await fetch(`${API}/v1/presets/${e.id}`, { method: "DELETE", headers: H });
+
+const browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required"] });
+const page = await (await browser.newContext({ viewport: { width: 1440, height: 860 }, deviceScaleFactor: 2 })).newPage();
+page.on("pageerror", (e) => { failed++; console.log("error", e.message); });
+page.on("console", (m) => { if (m.type() === "error") console.log("console", m.text()); });
+await page.goto(`${APP}arrange.html?project=${randomUUID()}&dev_user=anna&relay=ws://localhost:${PORT}/v1`);
+await page.waitForFunction(() => window.__arrange?.status().text === "Saved", null, { timeout: 20000 });
+const until = async (fn, arg, ms = 8000) => {
+  try { await page.waitForFunction(fn, arg, { timeout: ms }); return true; } catch { return false; }
+};
+await page.click("#demo");
+await page.waitForFunction(() => __arrange.model.tracks().length >= 5);
+const ids = await page.evaluate(() => Object.fromEntries(__arrange.model.tracks().map((t) => [t.name, t.id])));
+const fx = (id) => page.evaluate((id) => __arrange.model.track(id).fx.map((s) => ({ key: s.key, name: s.name, rack: s.rack, p0: s.params?.gain })), id);
+const racks = (id) => page.evaluate((id) => __arrange.model.track(id).racks.map((r) => ({ id: r.id, name: r.name, preset: r.preset?.name ?? null })), id);
+const text = async (sel) => ((await page.textContent(sel).catch(() => "")) ?? "").trim();
+const menuItems = () => page.$$eval("[role=menuitem], [role=menuitemcheckbox]", (els) => els.map((e) => e.textContent?.trim()));
+const pick = async (label) => { await page.locator("[data-menu]", { hasText: new RegExp(`^${label}$`) }).click({ timeout: 4000 }); await sleep(300); };
+
+// Pair, then Test Gain and Test Delay on Drums, grouped into a rack.
+await page.click(`.th[data-track="${ids.Drums}"] .name`);
+await page.waitForSelector("[data-fx=connect]");
+await page.click("[data-fx=connect]");
+await until(() => __arrange.bridge.state === "pairing");
+await page.fill("#fx-code", CODE);
+await page.click("[data-fx=pair]");
+ok("pairs with Togeda Bridge", await until(() => __arrange.bridge.state === "ready" && __arrange.bridge.plugins.length === 2));
+for (const name of ["Test Gain", "Test Delay"]) {
+  await page.click("[data-fx=add]");
+  await page.fill("#fx-search", name);
+  await page.press("#fx-search", "Enter");
+}
+const ready = (id) => until((id) => __arrange.bridge.chains.get(id)?.slots.length && __arrange.bridge.chains.get(id).slots.every((s) => s.status === "ok"), id);
+ok("the chain runs", await ready(ids.Drums));
+const [gain, delay] = (await fx(ids.Drums)).map((s) => s.key);
+await page.evaluate((a) => __arrange.fxPanel.setParam(a.id, a.key, 0, 0.3), { id: ids.Drums, key: gain });
+const rackId = await page.evaluate((a) => __arrange.model.groupFx(a.id, [a.gain, a.delay]), { id: ids.Drums, gain, delay });
+const RACK = `rack:${rackId}`;
+await sleep(500);
+ok("the rack and each plug-in have a preset line", !!(await page.$(`[data-preset-line="${RACK}"]`)) && !!(await page.$(`[data-preset-line="${gain}"]`)) && !!(await page.$(`[data-preset-line="${delay}"]`)));
+ok("a fresh rack shows No preset", (await text(`[data-preset-name="${RACK}"]`)) === "No preset");
+if (SHOTS) await page.locator(".fx-chain").screenshot({ path: `${SHOTS}/presets-line.png` });
+
+// Save the rack: a name and a collection, toggled on (no None chip).
+await page.click(`[data-preset-save="${RACK}"]`);
+await page.waitForSelector("#save-preset input[name=preset-name]");
+await page.fill("#save-preset input[name=preset-name]", "Drum Bus");
+await page.click('#save-preset [data-preset-color="1"]');
+await page.click('#save-preset [data-preset-color="2"]');
+await page.click('#save-preset [data-preset-color="2"]'); // off again
+const chips = await page.$$eval("#save-preset [data-preset-color]", (els) => els.map((e) => e.getAttribute("aria-pressed")));
+ok("collection chips toggle on and off, with no None", chips.length === 5 && chips.filter((x) => x === "true").length === 1
+  && !(await page.$$eval("#save-preset button", (els) => els.some((e) => e.textContent?.trim() === "None"))), JSON.stringify(chips));
+if (SHOTS) await page.locator("#save-preset").screenshot({ path: `${SHOTS}/presets-save.png` });
+await page.click("#save-preset [data-ok]");
+ok("the rack is saved to the account and takes its name", await until(() => document.querySelector(`[data-preset-name^="rack:"]`)?.textContent === "Drum Bus")
+  && (await racks(ids.Drums))[0]?.name === "Drum Bus");
+let list = await mine();
+const bus = list.find((e) => e.name === "Drum Bus");
+ok("as a rack preset with its plug-ins and collection", bus?.kind === "rack" && bus.colors === 2 && bus.plugins.map((p) => p.name).join() === "Test Gain,Test Delay", JSON.stringify(bus));
+
+// Compare: an edit lights it; it plays the preset as saved, then the edit again.
+// Compare puts the rack back under a new id each time: the one rack in Drums' Track View.
+const compare = `.fx-chain [data-preset-compare^="rack:"]`;
+ok("Compare is off until something changes", await page.$eval(compare, (e) => e.hasAttribute("data-disabled") || e.disabled));
+await page.evaluate((a) => __arrange.fxPanel.setParam(a.id, a.key, 0, 0.6), { id: ids.Drums, key: gain });
+ok("an edit turns Compare on", await until((c) => { const e = document.querySelector(c); return e && !e.hasAttribute("data-disabled"); }, compare));
+await page.click(compare);
+await sleep(300);
+const p0 = async () => (await fx(ids.Drums)).find((s) => s.name === "Test Gain")?.p0;
+ok("Compare plays the preset as saved", Math.abs((await p0()) - 0.3) < 0.002, String(await p0()));
+await page.click(compare);
+await sleep(300);
+ok("and back to the edit", Math.abs((await p0()) - 0.6) < 0.002, String(await p0()));
+
+// A plug-in's own presets, from Togeda Bridge, in its preset menu.
+const gainNow = (await fx(ids.Drums)).find((s) => s.name === "Test Gain").key;
+await page.click(`[data-preset-menu="${gainNow}"]`);
+await page.waitForSelector("[data-menu]");
+const items = await menuItems();
+ok("the menu lists the plug-in's own presets", items.includes("Unity") && items.includes("Half"), JSON.stringify(items));
+if (SHOTS) await page.screenshot({ path: `${SHOTS}/presets-menu.png`, clip: await page.evaluate((k) => {
+  const a = document.querySelector(`[data-preset-line="${k}"]`).getBoundingClientRect(), m = document.querySelector("[data-menu]").closest("[role=menu]").getBoundingClientRect();
+  const x = Math.min(a.left, m.left) - 8, y = Math.min(a.top, m.top) - 8;
+  return { x, y, width: Math.max(a.right, m.right) + 8 - x, height: Math.max(a.bottom, m.bottom) + 8 - y };
+}, gainNow) });
+await pick("Half");
+ok("loading one sets the plug-in and shows its name", await until((k) => document.querySelector(`[data-preset-name="${k}"]`)?.textContent === "Half", gainNow)
+  && Math.abs((await p0()) - 0.25) < 0.002, String(await p0()));
+
+// Save Test Gain on its own as a plug-in preset.
+await page.click(`[data-preset-save="${gainNow}"]`);
+await page.waitForSelector("#save-preset input[name=preset-name]");
+await page.fill("#save-preset input[name=preset-name]", "Quiet");
+await page.click("#save-preset [data-ok]");
+ok("a plug-in preset is saved", await until(() => !document.querySelector("#save-preset")));
+let quiet;
+for (let i = 0; i < 20 && !quiet; i++) { await sleep(250); quiet = (await mine()).find((e) => e.name === "Quiet"); }
+ok("for Test Gain in its format", quiet?.kind === "plugin" && quiet.plugins[0]?.name === "Test Gain", JSON.stringify(quiet) + await text("[data-toast], .toast"));
+
+// The browser: Racks on top, presets under their plug-in.
+await page.click('[data-section="plugins"]');
+ok("the browser lists rack presets", await until((id) => !!document.querySelector(`[data-item="r:${id}"]`), bus.id));
+const plugRow = await page.evaluate(() => __arrange.bridge.plugins.find((p) => p.name === "Test Gain").id);
+await page.click(`[data-item="x:${plugRow}"] button[aria-label^="Expand"]`);
+ok("and plug-in presets under the plug-in", await until((id) => !!document.querySelector(`[data-item="r:${id}"]`), quiet.id));
+ok("a collection counts its presets", /1/.test(await text('[data-collection="1"]')), await text('[data-collection="1"]'));
+if (SHOTS) {
+  // Taller, so the list shows under the sections and collections.
+  await page.setViewportSize({ width: 1440, height: 1200 });
+  await page.mouse.move(900, 600);
+  await sleep(400);
+  await page.locator("#browser").screenshot({ path: `${SHOTS}/presets-browser.png` });
+  await page.setViewportSize({ width: 1440, height: 860 });
+  await sleep(400);
+}
+
+// Double-click a rack preset: it goes on the selected track, settings and all.
+await page.evaluate((id) => __arrange.act.selectTrack(id), ids.Bass);
+await page.dblclick(`[data-item="r:${bus.id}"]`);
+ok("a rack preset loads onto another track", await until((id) => __arrange.model.track(id).racks.length === 1 && __arrange.model.track(id).fx.length === 2, ids.Bass));
+const bass = await fx(ids.Bass);
+ok("with the saved settings, named after the preset", Math.abs(bass.find((s) => s.name === "Test Gain").p0 - 0.3) < 0.002
+  && (await racks(ids.Bass))[0]?.preset === "Drum Bus" && (await racks(ids.Bass))[0]?.name === "Drum Bus",
+  JSON.stringify({ bass, racks: await racks(ids.Bass) }));
+ok("and runs", await ready(ids.Bass));
+
+// A rack dragged from one track's inserts to another's: it moves, preset and all.
+const bassRack = `rack:${(await racks(ids.Bass))[0].id}`;
+await page.dragAndDrop(`.th[data-track="${ids.Bass}"] [data-insert="${bassRack}"]`, `.th[data-track="${ids.Keys}"] [data-inserts]`);
+ok("a rack moves to another track's inserts", await until((a) => __arrange.model.track(a.keys).racks.length === 1 && __arrange.model.track(a.bass).racks.length === 0, { keys: ids.Keys, bass: ids.Bass }));
+ok("keeping its preset", (await racks(ids.Keys))[0]?.preset === "Drum Bus", JSON.stringify(await racks(ids.Keys)));
+
+// The inserts' right-click menu: Load Preset and Save as New Preset.
+const keysRack = `rack:${(await racks(ids.Keys))[0].id}`;
+await page.click(`.th[data-track="${ids.Keys}"] [data-insert="${keysRack}"]`, { button: "right" });
+await page.waitForSelector("[data-menu]");
+const im = await menuItems();
+ok("inserts offer Load Preset and Save as New Preset", im.includes("Load Preset") && im.includes("Save as New Preset…"), JSON.stringify(im));
+await page.keyboard.press("Escape");
+
+// Collaborators hear it without the owner's presets: the project holds the settings.
+const held = await page.evaluate((id) => __arrange.model.track(id).fx.every((s) => s.stateHash || s.state), ids.Keys);
+ok("the project holds each plug-in's settings", held);
+
+await browser.close();
+// Leave the dev account as it was: other tests count collections.
+for (const e of await mine()) await fetch(`${API}/v1/presets/${e.id}`, { method: "DELETE", headers: H });
+console.log(failed ? `${failed} failed` : "all passed");
+process.exit(failed ? 1 : 0);
