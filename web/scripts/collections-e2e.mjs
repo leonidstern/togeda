@@ -139,8 +139,8 @@ await sleep(100);
 ok("2 on a row puts it in the second collection", await page.getAttribute('[data-fx-insert="fab.q4.au"] [data-collections]', "data-collections") === "0,1");
 if (SHOTS) await page.screenshot({ path: `${SHOTS}/collections-add.png`, clip: await page.locator('[role="dialog"]').boundingBox().then((b) => ({ x: b.x - 140, y: b.y - 60, width: b.width + 160, height: b.height + 80 })) });
 await page.keyboard.press("Enter");
-await sleep(200);
-ok("Return adds the highlighted plug-in", await page.evaluate((id) => __arrange.model.track(id).fx.map((s) => s.plugin).join(), keys) === "fab.q4.au");
+const added = await page.waitForFunction((id) => __arrange.model.track(id).fx.map((s) => s.plugin).join() === "fab.q4.au", keys, { timeout: 5000 }).then(() => true, () => false);
+ok("Return adds the highlighted plug-in", added, await page.evaluate((id) => __arrange.model.track(id).fx.map((s) => s.plugin).join(), keys));
 
 // After a reload (signed out here: this browser keeps them).
 await open();
