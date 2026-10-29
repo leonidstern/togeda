@@ -112,11 +112,36 @@ const sub = await libRow.textContent();
 ok("the library row says where it came from", /From Old Song/.test(sub ?? ""), sub ?? "");
 await shot("browser-library");
 const n1 = (await clips()).length;
+// The server's yes held back 1.5 s: the clip is in long before it (no empty lane). Its download, refused
+// until then, is asked for again once the yes is in (this fixture has no audio bytes, so that's as far as it goes).
+const asks = [];
+const onAsk = (q) => { if (q.url().includes("/v1/blobs/tokens") && (q.postData() ?? "").includes(hash)) asks.push(Date.now()); };
+page.on("request", onAsk);
+await page.route("**/v1/blobs/check", async (r) => { await new Promise((go) => setTimeout(go, 1500)); await r.continue(); });
+const yes = page.waitForResponse("**/v1/blobs/check");
+const t0 = Date.now();
 await libRow.dblclick();
-ok("adding a library file puts a clip in", await until((n) => __arrange.model.clips().length === n + 1, n1));
+const quick = await until((n) => __arrange.model.clips().length === n + 1, n1, 1000);
+ok("adding a library file puts its clip in at once, before the server answers", quick, `${Date.now() - t0} ms`);
+await yes;
+const yesAt = Date.now();
+for (let i = 0; i < 50 && !asks.some((t) => t >= yesAt); i++) await page.waitForTimeout(100);
+ok("after the server's yes, its download is asked for again", asks.some((t) => t >= yesAt), `${asks.length} asks, ${asks.filter((t) => t >= yesAt).length} after the yes`);
+page.off("request", onAsk);
+await page.unroute("**/v1/blobs/check");
 const ref = sql(`select state from blob_refs where project = '${project}' and hash = decode('${hash}', 'hex')`).trim();
 ok("the project may now read it, and nothing was uploaded", ref === "verified"
   && sql(`select count(*) from uploads where hash = decode('${hash}', 'hex') and project = '${project}'`).trim() === "0", ref);
+// When the server can't say yes, the clip that went in at once comes back out, with a message.
+await page.route("**/v1/blobs/check", async (r) => { await new Promise((go) => setTimeout(go, 400)); await r.fulfill({ status: 500, body: "{}" }); });
+const n2 = (await clips()).length;
+await libRow.dblclick();
+const wentIn = await until((n) => __arrange.model.clips().length === n + 1, n2, 2000);
+const cameOut = await until((n) => __arrange.model.clips().length === n, n2, 8000);
+const said = (await page.locator("[role=alert]").allTextContents()).join(" | "); // "Couldn't …" shows as an error toast
+ok("a library file the server refuses comes back out, with a message", wentIn && cameOut && /Couldn't add/.test(said),
+  JSON.stringify({ wentIn, cameOut, said }));
+await page.unroute("**/v1/blobs/check");
 
 // 7. Save to Computer on a clip: a 24-bit WAV of just the clip.
 const bassTrack = await page.evaluate(() => __arrange.model.tracks().find((t) => t.name === "Bass").id);

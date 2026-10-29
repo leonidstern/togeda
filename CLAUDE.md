@@ -221,12 +221,19 @@ follow, add one line here in the same PR.
   and the song's audio still loading; a missing plug-ins bar on open plus a
   list in the Audio menu (information only); Share shows the project address
   with Copy Link after Invite.
+- A file dropped from My Library (Leo 2026-10-29): its clip goes in at once,
+  in the loading look, and the server's yes comes behind it; if the server
+  refuses, the clip comes back out (Undo skips that) with "Couldn't add …".
 - Undo (Leo 2026-10-29, "do recs" on the undo audit): Cmd+Z undoes only your
   own edits and never puts back a value a collaborator changed since (it says
   "Kept a newer change by Ben"); each step has a name ("Undo Duplicate: 4
   clips removed"); a knob drag or a run of plug-in window moves is one step;
   mixer moves stay undoable (no Pro Tools-style setting). History per tab,
   200 steps. Undo History (Leo 2026-10-29, design A): an Undo tab beside Versions in the History panel (Option+H), no key of its own (Cmd+Option+Z is Pro Tools' Restore Last Selection), newest on top, name and time only, a click goes back or forward to a step. Undo brings back the selection from before the step and Redo the one from when it was undone (Ardour, Leo 2026-10-29 "do recs"); a long Undo History jump runs a few steps per frame, Esc stops it.
+- Project loader (Leo 2026-10-29, pick 19 of the loader page): the Slab as a
+  stereo level meter (two halves, peak marks that hold and fall) and "Opening
+  the project", no progress line or made-up steps (`ui/ProjectLoader.tsx`).
+  Animation uses `motion` (motion/react, MIT); still with reduced motion.
 - Update bar: "New version is ready" + Reload, never auto-reload. Bump
   PROTOCOL in both `services/common/src/lib.rs` and `web/src/protocol.ts`
   when old open pages can't work with new services.
@@ -266,10 +273,19 @@ follow, add one line here in the same PR.
 - Waveforms like Logic (outer peak + inner RMS); clips solid in track color
   with a darker waveform. A peak rim under 4 px round the RMS isn't drawn
   (the RMS fills to the peak; Leo 2026-10-29 "drop" the grey outline).
+- Solo server use (Leo 2026-10-29, "ok" on options 1-4): alone in a project
+  a browser sends no presence, sends edits together every 2 s, and a tab
+  hidden 10 minutes with everything saved closes its sockets. Every edit
+  still goes to the server: it's the backup (keeping solo projects only in
+  the browser was not taken).
 - Storage cleanup (Leo 2026-10-28): projects in Trash are deleted for good
   after 30 days; a blob no project references is deleted 30 days later;
   unverified uploads after 7 days (media-jobs cleanup.rs). No "Delete
   forever" button yet.
+- Opus proxies only for shared projects (Leo 2026-10-29, solo server use
+  option 4): uploads always get peaks; the proxy is made once a project with
+  the file has another member or a share link on (reviews don't count),
+  and until then everyone loads the original.
 
 ### Parked or dropped (don't raise again)
 

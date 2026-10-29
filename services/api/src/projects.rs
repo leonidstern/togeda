@@ -482,6 +482,11 @@ pub async fn add_member(
         .bind(new_role)
         .execute(db)
         .await?;
+        // Another member opens the project: its files get their proxies.
+        sqlx::query("select queue_proxies($1::uuid)")
+            .bind(&project)
+            .execute(db)
+            .await?;
         notify_roles(db, &project).await?;
         "added"
     } else {
@@ -638,6 +643,11 @@ pub(crate) async fn set_link(
             .execute(&mut *tx)
             .await?;
     }
+    // A link that's on lets others open the project: its files get their proxies.
+    sqlx::query("select queue_proxies($1::uuid)")
+        .bind(project)
+        .execute(&mut *tx)
+        .await?;
     let mode: String =
         sqlx::query_scalar("select mode::text from share_links where project = $1::uuid")
             .bind(project)

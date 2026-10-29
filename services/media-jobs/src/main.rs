@@ -1,6 +1,13 @@
 //! Media jobs (CD-79): verify uploaded audio, then build peaks and Opus
 //! proxies with the native engine build (`daw-media`, engine/tools).
 //!
+//! The Opus proxy only helps other computers load fast, so an upload gets
+//! one only when a project that has the file is shared (another member or a
+//! share link, `project_shared` in db/migrations/0017); otherwise its peaks
+//! only (Leo 2026-10-29). Sharing a project queues `proxy_jobs` for its files
+//! without one (`queue_proxies`), and a proxy job reads the original back
+//! through the media edge to make it. Until then everyone loads originals.
+//!
 //! The api queues a row in `media_jobs` when an upload completes and wakes
 //! us with `NOTIFY media_jobs`. Each job: stream `staging/<upload>` from the
 //! media edge to a temp file while hashing it; refuse it if the bytes do not
@@ -32,6 +39,8 @@ const MAX_DERIVED: usize = 95_000_000;
 const MAX_ATTEMPTS: i32 = 5;
 
 mod cleanup;
+#[cfg(test)]
+mod proxy_tests;
 
 #[derive(Clone)]
 struct Jobs {
@@ -39,6 +48,8 @@ struct Jobs {
     http: reqwest::Client,
     edge: String,
     key: String,
+    /// MEDIA_TOKEN_SECRET: a proxy job reads the original like a browser does.
+    secret: String,
     tool: String,
     tmp: PathBuf,
 }
@@ -54,6 +65,18 @@ struct Job {
     kind: String,
 }
 
+/// A proxy to make for a file whose peaks are already stored.
+struct ProxyJob {
+    hash: String,
+    attempts: i32,
+    /// Made meanwhile, by an upload of the file into a shared project.
+    made: bool,
+}
+
+/// Some project that has blob `b` can be opened by someone else.
+const SHARED: &str = "exists (select 1 from blob_refs r join projects p on p.id = r.project
+   where r.hash = b.hash and p.trashed_at is null and project_shared(r.project))";
+
 #[derive(Deserialize)]
 struct Probe {
     format: Option<String>,
@@ -65,7 +88,8 @@ struct Probe {
 
 /// How a job ended. `Retry` leaves it queued for another attempt.
 enum Outcome {
-    Ready(Option<Probe>),
+    /// The probe (a new audio file), and whether its proxy was made.
+    Ready(Option<Probe>, bool),
     Invalid(String),
     Failed(String),
     Retry(String),
@@ -106,13 +130,37 @@ impl Jobs {
 
     /// Streams the staged upload to `path`; returns (bytes, sha256 hex).
     async fn fetch(&self, job: &Job, path: &Path) -> Result<Option<(i64, String)>, String> {
-        let mut res = self
+        let req = self
             .http
             .get(self.url(&format!("staging/{}", job.upload)))
-            .header("X-Internal-Key", &self.key)
-            .send()
-            .await
-            .map_err(|e| e.to_string())?;
+            .header("X-Internal-Key", &self.key);
+        self.save(req, path, job.size).await
+    }
+
+    /// Streams a stored original to `path`, with a download token as the
+    /// browser gets one (CD-83).
+    async fn fetch_original(
+        &self,
+        hash: &str,
+        path: &Path,
+    ) -> Result<Option<(i64, String)>, String> {
+        let token = common::tokens::download(&self.secret, hash, common::tokens::now() + 3600);
+        let req = self
+            .http
+            .get(format!("{}/{hash}", self.edge))
+            .header("X-Media-Token", token);
+        self.save(req, path, common::media::MAX_FILE_BYTES).await
+    }
+
+    /// Writes a download to `path` while hashing it, stopping past `max`
+    /// bytes; None when the edge has no such file.
+    async fn save(
+        &self,
+        req: reqwest::RequestBuilder,
+        path: &Path,
+        max: i64,
+    ) -> Result<Option<(i64, String)>, String> {
+        let mut res = req.send().await.map_err(|e| e.to_string())?;
         if res.status() == reqwest::StatusCode::NOT_FOUND {
             return Ok(None);
         }
@@ -126,7 +174,7 @@ impl Jobs {
         let mut size = 0i64;
         while let Some(chunk) = res.chunk().await.map_err(|e| e.to_string())? {
             size += chunk.len() as i64;
-            if size > job.size {
+            if size > max {
                 break; // more bytes than claimed: no need to read the rest
             }
             sha.update(&chunk);
@@ -134,6 +182,53 @@ impl Jobs {
         }
         file.flush().await.map_err(|e| e.to_string())?;
         Ok(Some((size, hex::encode(sha.finalize()))))
+    }
+
+    /// Whether a project that has this file is shared, so it gets a proxy now.
+    async fn shared(&self, hash: &str) -> Result<bool, sqlx::Error> {
+        let sql = format!("select {SHARED} from blobs b where b.hash = decode($1, 'hex')");
+        let shared: Option<bool> = sqlx::query_scalar(&sql)
+            .bind(hash)
+            .fetch_optional(&self.db)
+            .await?;
+        Ok(shared.unwrap_or(false))
+    }
+
+    /// Runs `daw-media derive`, with "-" for an output it shouldn't make.
+    async fn derive(
+        &self,
+        original: &Path,
+        peaks: Option<&Path>,
+        proxy: Option<&Path>,
+    ) -> std::io::Result<std::process::Output> {
+        let none = Path::new("-");
+        tokio::process::Command::new(&self.tool)
+            .arg("derive")
+            .arg(original)
+            .arg(peaks.unwrap_or(none))
+            .arg(proxy.unwrap_or(none))
+            .output()
+            .await
+    }
+
+    /// Stores a derived file, unless it is too large for the edge.
+    async fn store(&self, hash: &str, name: &str, path: &Path) -> Result<(), String> {
+        let bytes = tokio::fs::read(path).await.map_err(|e| e.to_string())?;
+        if bytes.len() > MAX_DERIVED {
+            tracing::warn!(
+                hash,
+                name,
+                size = bytes.len(),
+                "derived file too large, not stored"
+            );
+            return Ok(());
+        }
+        self.edge(
+            reqwest::Method::PUT,
+            &format!("derived/{hash}/{name}"),
+            Some(bytes),
+        )
+        .await
     }
 
     async fn edge(
@@ -184,7 +279,8 @@ impl Jobs {
             }
         }
         // Someone already verified these bytes: possession is proven, and
-        // peaks and proxy exist.
+        // the peaks exist (the proxy too, or finish queues it if needed).
+        let mut made = false;
         let probe = if job.ready {
             None
         } else if job.kind != "audio" {
@@ -216,12 +312,16 @@ impl Jobs {
             None
         } else {
             let (peaks, proxy) = (dir.join("peaks-v1"), dir.join("opus-v1"));
-            let out = tokio::process::Command::new(&self.tool)
-                .arg("derive")
-                .arg(&original)
-                .arg(&peaks)
-                .arg(&proxy)
-                .output()
+            let with_proxy = match self.shared(&job.hash).await {
+                Ok(s) => s,
+                Err(e) => return Outcome::Retry(e.to_string()),
+            };
+            let out = self
+                .derive(
+                    &original,
+                    Some(&peaks),
+                    with_proxy.then_some(proxy.as_path()),
+                )
                 .await;
             let out = match out {
                 Ok(o) => o,
@@ -230,19 +330,14 @@ impl Jobs {
             let probe: Option<Probe> = serde_json::from_slice(&out.stdout).ok();
             match (out.status.code(), probe) {
                 (Some(0), Some(p)) => {
-                    for (name, path) in [("peaks-v1", &peaks), ("opus-v1", &proxy)] {
-                        let bytes = match tokio::fs::read(path).await {
-                            Ok(b) => b,
-                            Err(e) => return Outcome::Retry(e.to_string()),
-                        };
-                        if bytes.len() > MAX_DERIVED {
-                            tracing::warn!(hash = %job.hash, name, size = bytes.len(), "derived file too large, not stored");
-                            continue;
-                        }
-                        let path = format!("derived/{}/{name}", job.hash);
-                        if let Err(e) = self.edge(reqwest::Method::PUT, &path, Some(bytes)).await {
+                    if let Err(e) = self.store(&job.hash, "peaks-v1", &peaks).await {
+                        return Outcome::Retry(e);
+                    }
+                    if with_proxy {
+                        if let Err(e) = self.store(&job.hash, "opus-v1", &proxy).await {
                             return Outcome::Retry(e);
                         }
+                        made = true;
                     }
                     Some(p)
                 }
@@ -275,13 +370,19 @@ impl Jobs {
                 None,
             )
             .await;
-        Outcome::Ready(probe)
+        Outcome::Ready(probe, made)
     }
 
     async fn finish(&self, job: &Job, outcome: Outcome) -> Result<(), sqlx::Error> {
         let mut tx = self.db.begin().await?;
         let (state, error) = match &outcome {
-            Outcome::Ready(probe) => {
+            Outcome::Ready(probe, made) => {
+                if *made {
+                    sqlx::query("update blobs set proxy = true where hash = decode($1, 'hex')")
+                        .bind(&job.hash)
+                        .execute(&mut *tx)
+                        .await?;
+                }
                 if let Some(p) = probe {
                     sqlx::query(
                         "update blobs set format = $2, rate = $3, channels = $4, frames = $5
@@ -348,6 +449,26 @@ impl Jobs {
             .bind(&job.upload)
             .execute(&mut *tx)
             .await?;
+        // A ready file of a shared project still without its proxy (shared
+        // meanwhile, or these bytes came first to a solo project) gets one
+        // next; one that never became ready needs none.
+        sqlx::query(&format!(
+            "insert into proxy_jobs (hash)
+             select b.hash from blobs b
+             where b.hash = decode($1, 'hex') and b.kind = 'audio' and b.state = 'ready'
+               and not b.proxy and {SHARED}
+             on conflict do nothing"
+        ))
+        .bind(&job.hash)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "delete from proxy_jobs j using blobs b
+             where j.hash = b.hash and b.hash = decode($1, 'hex') and b.state in ('invalid', 'failed')",
+        )
+        .bind(&job.hash)
+        .execute(&mut *tx)
+        .await?;
         let note = serde_json::json!({ "hash": job.hash, "state": state, "error": error });
         sqlx::query("select pg_notify('blob_state', $1)")
             .bind(note.to_string())
@@ -355,6 +476,109 @@ impl Jobs {
             .await?;
         tx.commit().await?;
         tracing::info!(hash = %job.hash, upload = %job.upload, state, error = error.as_deref().unwrap_or(""), "job done");
+        Ok(())
+    }
+
+    /// The next proxy to make, for a file that is ready.
+    async fn claim_proxy(&self) -> Result<Option<ProxyJob>, sqlx::Error> {
+        let row: Option<(String, i32, bool)> = sqlx::query_as(
+            "with next as (
+               select j.hash from proxy_jobs j join blobs b on b.hash = j.hash
+               where b.state = 'ready' and (j.locked_until is null or j.locked_until < now())
+               order by j.created_at limit 1 for update of j skip locked)
+             update proxy_jobs j set attempts = j.attempts + 1,
+                    locked_until = now() + interval '15 minutes'
+             from next, blobs b
+             where j.hash = next.hash and b.hash = j.hash
+             returning encode(j.hash, 'hex'), j.attempts, b.proxy",
+        )
+        .fetch_optional(&self.db)
+        .await?;
+        Ok(row.map(|(hash, attempts, made)| ProxyJob {
+            hash,
+            attempts,
+            made,
+        }))
+    }
+
+    /// Reads the original back through the edge and stores its proxy.
+    /// Err(true) to try again later, Err(false) to give up.
+    async fn make_proxy(&self, job: &ProxyJob) -> Result<(), (bool, String)> {
+        if job.made {
+            return Ok(());
+        }
+        let dir = self.tmp.join(format!("proxy-{}", job.hash));
+        let _ = tokio::fs::create_dir_all(&dir).await;
+        let result = async {
+            let (original, proxy) = (dir.join("original"), dir.join("opus-v1"));
+            match self.fetch_original(&job.hash, &original).await {
+                Err(e) => return Err((true, e)),
+                Ok(None) => return Err((false, "original missing".into())),
+                Ok(Some((_, hash))) if hash != job.hash => {
+                    return Err((false, "stored bytes do not match the hash".into()))
+                }
+                Ok(Some(_)) => {}
+            }
+            let out = self
+                .derive(&original, None, Some(&proxy))
+                .await
+                .map_err(|e| (true, format!("{}: {e}", self.tool)))?;
+            match out.status.code() {
+                Some(0) => self
+                    .store(&job.hash, "opus-v1", &proxy)
+                    .await
+                    .map_err(|e| (true, e)),
+                Some(2) => Err((
+                    false,
+                    String::from_utf8_lossy(&out.stdout).trim().to_string(),
+                )),
+                _ => Err((
+                    true,
+                    format!(
+                        "daw-media failed: {}",
+                        String::from_utf8_lossy(&out.stderr).trim()
+                    ),
+                )),
+            }
+        }
+        .await;
+        let _ = tokio::fs::remove_dir_all(&dir).await;
+        result
+    }
+
+    async fn finish_proxy(
+        &self,
+        job: &ProxyJob,
+        result: Result<(), (bool, String)>,
+    ) -> Result<(), sqlx::Error> {
+        match result {
+            Ok(()) => {
+                sqlx::query("update blobs set proxy = true where hash = decode($1, 'hex')")
+                    .bind(&job.hash)
+                    .execute(&self.db)
+                    .await?;
+                tracing::info!(hash = %job.hash, "proxy done");
+            }
+            Err((true, e)) if job.attempts < MAX_ATTEMPTS => {
+                tracing::warn!(hash = %job.hash, attempt = job.attempts, "proxy will retry: {e}");
+                // Back off a minute per attempt.
+                sqlx::query(
+                    "update proxy_jobs set locked_until = now() + make_interval(mins => $2)
+                     where hash = decode($1, 'hex')",
+                )
+                .bind(&job.hash)
+                .bind(job.attempts)
+                .execute(&self.db)
+                .await?;
+                return Ok(());
+            }
+            // Without a proxy everyone loads the original; sharing again queues another try.
+            Err((_, e)) => tracing::error!(hash = %job.hash, "proxy failed: {e}"),
+        }
+        sqlx::query("delete from proxy_jobs where hash = decode($1, 'hex')")
+            .bind(&job.hash)
+            .execute(&self.db)
+            .await?;
         Ok(())
     }
 
@@ -382,6 +606,18 @@ impl Jobs {
                 Ok(None) => {}
                 Err(e) => tracing::error!("claim: {e}"),
             }
+            // Uploads first: people wait on those.
+            match self.claim_proxy().await {
+                Ok(Some(job)) => {
+                    let result = self.make_proxy(&job).await;
+                    if let Err(e) = self.finish_proxy(&job, result).await {
+                        tracing::error!(hash = %job.hash, "finish proxy: {e}");
+                    }
+                    continue;
+                }
+                Ok(None) => {}
+                Err(e) => tracing::error!("claim proxy: {e}"),
+            }
             let _ = tokio::time::timeout(Duration::from_secs(10), listener.recv()).await;
         }
     }
@@ -404,6 +640,7 @@ async fn main() -> std::io::Result<()> {
         .connect(&common::env("DATABASE_URL"))
         .await
         .expect("connect to DATABASE_URL");
+    let secret = common::env("MEDIA_TOKEN_SECRET");
     let jobs = Jobs {
         db,
         http: reqwest::Client::builder()
@@ -413,7 +650,8 @@ async fn main() -> std::io::Result<()> {
         edge: common::env("MEDIA_EDGE_URL")
             .trim_end_matches('/')
             .to_string(),
-        key: common::tokens::internal_key(&common::env("MEDIA_TOKEN_SECRET")),
+        key: common::tokens::internal_key(&secret),
+        secret,
         tool: std::env::var("DAW_MEDIA").unwrap_or_else(|_| "daw-media".into()),
         tmp: std::env::temp_dir().join("media-jobs"),
     };

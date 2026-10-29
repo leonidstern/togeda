@@ -174,9 +174,32 @@ const got = Buffer.from(await res.arrayBuffer());
 ok("original served by content hash", res.ok && sha(got) === hSmall);
 res = await fetch(`${EDGE}/${hLarge}`, { headers: { "X-Media-Token": tokens.tokens[hLarge], Range: "bytes=0-99" } });
 ok("range read", res.status === 206 && (await res.arrayBuffer()).byteLength === 100);
-res = await fetch(`${EDGE}/${hLarge}/opus-v1`, { headers: { "X-Media-Token": tokens.tokens[hLarge] } });
-const proxy = await res.arrayBuffer();
-ok("Opus proxy near 160 kbps", res.ok && proxy.byteLength > 1.1e6 && proxy.byteLength < 1.4e6, `${proxy.byteLength} bytes for 62 s`);
+// Opus proxies only for shared projects (Leo 2026-10-29): Anna is alone so far.
+const opus = (hash, token) => fetch(`${EDGE}/${hash}/opus-v1`, { headers: { "X-Media-Token": token } });
+res = await opus(hLarge, tokens.tokens[hLarge]);
+ok("solo project: peaks but no Opus proxy", res.status === 404, `${res.status}`);
+// Ben opens it (a dev user becomes an editor of the dev project): sharing queues the proxies.
+await api("/v1/blobs/status", { project, hashes: [hLarge] }, "ben");
+let proxy = new ArrayBuffer(0);
+for (let i = 0; i < 120 && !proxy.byteLength; i++) {
+  res = await opus(hLarge, tokens.tokens[hLarge]);
+  if (res.ok) proxy = await res.arrayBuffer();
+  else await sleep(500);
+}
+ok("once shared, the Opus proxy is built, near 160 kbps", proxy.byteLength > 1.1e6 && proxy.byteLength < 1.4e6, `${proxy.byteLength} bytes for 62 s`);
+// A file uploaded into the shared project gets its proxy with its peaks.
+const later = wav24(3, 330), hLater = sha(later);
+const laterUp = (await (await api("/v1/blobs/check", { project, files: [{ hash: hLater, size: later.length }] })).json()).files[hLater];
+await fetch(`${EDGE}/upload/${laterUp.upload}`, { method: "PUT", headers: { "X-Upload-Token": laterUp.token }, body: later });
+await api(`/v1/blobs/${hLater}/complete`, { upload: laterUp.upload });
+let laterState;
+for (let i = 0; i < 120 && laterState !== "ready"; i++) {
+  laterState = (await (await api("/v1/blobs/status", { project, hashes: [hLater] })).json()).blobs[hLater]?.state;
+  if (laterState !== "ready") await sleep(500);
+}
+const laterToken = (await (await api("/v1/blobs/tokens", { project, hashes: [hLater] })).json()).tokens[hLater];
+res = await opus(hLater, laterToken);
+ok("shared project: a new upload has its proxy when it's ready", laterState === "ready" && res.ok, `${laterState} ${res.status}`);
 res = await fetch(`${EDGE}/${hLarge}`, { headers: { "X-Media-Token": tokens.tokens[hSmall] } });
 ok("a token for one hash does not open another", res.status === 403);
 

@@ -323,7 +323,8 @@ removes one for everyone (Undo brings it back).
 ## My Library and Places
 
 - **My Library** holds audio from all your projects. Adding a file from there
-  needs no upload.
+  needs no upload: its clip is on the track the moment you drop it, and fills
+  in as the audio arrives.
 - **Places** shows folders on your computer. Choose **Add Folder…**. Chrome
   and Edge open folders themselves; Safari and Firefox need [Togeda
   Bridge](03-togeda-bridge.md). Only you see your Places: collaborators,

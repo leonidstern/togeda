@@ -5922,18 +5922,20 @@ function defaultTarget(): { track: string | null; tick: number } {
   return { track: holdsClips(t) ? t!.id : null, tick: snap(playheadTick()) };
 }
 
-/** Audio onto `track` (or new tracks) at `tick`, as one undo step. Several files always get a track each. */
+/** Audio onto `track` (or new tracks) at `tick`, as one undo step. Several files always get a track each. Returns the clips and the tracks it made. */
 function placeAudio(items: { hash: string; frames: number; name: string; offset?: number }[], track: string | null, tick: number) {
-  if (!canEdit() || !items.length) return;
-  const added: string[] = [];
+  const added: string[] = [], made: string[] = [];
+  if (!canEdit() || !items.length) return { clips: added, tracks: made };
   undo.step("Add Audio", () => {
     for (const it of items) {
       const t = items.length === 1 && track ? track : model.addTrack(it.name.slice(0, 64));
+      if (t !== track) made.push(t);
       added.push(model.addClip({ track: t, tick: Math.max(0, tick + (it.offset ?? 0)), blob: it.hash, frames: media.get(it.hash)?.frames ?? it.frames, name: it.name.slice(0, 64) }));
     }
   });
   autoWarp(added);
   select(added); // dropped clips are selected, ready to nudge or trim (N7)
+  return { clips: added, tracks: made };
 }
 
 async function addItem(type: string, data: string, track: string | null, tick: number | null, title?: string) {
@@ -5952,8 +5954,12 @@ async function addItem(type: string, data: string, track: string | null, tick: n
     const f = JSON.parse(data) as LibraryFile;
     const frames = f.seconds ? Math.round(f.seconds * RATE) : 0;
     if (!frames) { toast(`${f.name} is still being processed`); return; }
-    if (!(await media.adopt(f.hash, f.size, f.name).catch(() => false))) { toast(`Couldn't add ${f.name}`); return; }
-    placeAudio([{ hash: f.hash, frames, name: f.name.replace(/\.[^.]+$/, "") }], track, at);
+    // The clip goes in at once, loading, and the server's yes comes behind it (Leo 2026-10-29): no empty lane while it answers.
+    const placed = placeAudio([{ hash: f.hash, frames, name: f.name.replace(/\.[^.]+$/, "") }], track, at);
+    if (!(await media.adopt(f.hash, f.size, f.name).catch(() => false))) {
+      model.takeBack(placed.clips, placed.tracks);
+      toast(`Couldn't add ${f.name}`);
+    }
   } else if (type === DRAG.place) {
     const h = placeFiles.get(data);
     if (h) await importAt([await h.getFile()], track, at);

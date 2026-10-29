@@ -272,6 +272,8 @@ export class MediaPipeline extends EventTarget {
     if (r.files[hash]?.action !== "have") return false;
     this.tokens.delete(hash);
     this.set(hash, { state: "ready" });
+    // Its clip can be in before the yes, and its downloads refused meanwhile: they go again now.
+    this.requeue(hash);
     return true;
   }
 
@@ -361,14 +363,17 @@ export class MediaPipeline extends EventTarget {
       const prev = this.status.get(hash);
       if (prev?.state !== state) {
         this.set(hash, { state, error: b.error ?? undefined, holderName: b.holderName ?? undefined });
-        if (state === "ready") {
-          this.queue.push(...this.deferred.filter((d) => d.hash === hash));
-          this.deferred = this.deferred.filter((d) => d.hash !== hash);
-          this.queue.sort((a, b) => a.phase - b.phase || a.distance - b.distance);
-          this.kick();
-        }
+        if (state === "ready") this.requeue(hash);
       }
     }
+  }
+
+  /** The downloads that waited for a blob this project may now read go back in the queue. */
+  private requeue(hash: string): void {
+    this.queue.push(...this.deferred.filter((d) => d.hash === hash));
+    this.deferred = this.deferred.filter((d) => d.hash !== hash);
+    this.queue.sort((a, b) => a.phase - b.phase || a.distance - b.distance);
+    this.kick();
   }
 
   /**

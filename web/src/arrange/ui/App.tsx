@@ -29,6 +29,7 @@ import { ProjectSettingsSheet } from "./ProjectSettings";
 import { FindTrack } from "./FindTrack";
 import { QuantizeSheet } from "./QuantizeSheet";
 import { SavePresetHost } from "./Presets";
+import { ProjectLoader } from "./ProjectLoader";
 import { REVIEW } from "../../review/data";
 import { RULER_H } from "../canvas";
 
@@ -98,7 +99,7 @@ export function App({ ctx, project }: { ctx: Ctx; project: string }) {
 function Loading() {
   const { ui, st } = useApp();
   useSignal(ui);
-  return st.loading ? <div id="loading" className="absolute inset-0 grid place-items-center text-text3">Loading…</div> : null;
+  return st.loading ? <ProjectLoader /> : null;
 }
 
 /** A section or clip name typed in place on the timeline: Enter or clicking away saves, Esc cancels. */
