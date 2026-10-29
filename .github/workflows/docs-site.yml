@@ -23,6 +23,8 @@ jobs:
       PAGES_PROJECT: togeda-site
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # each page's last change (sitemap, "Updated") comes from git
       - uses: pnpm/action-setup@v4
         with:
           version: 9
