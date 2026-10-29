@@ -130,6 +130,7 @@ await page.waitForSelector("#fx-search");
 const order = await page.$$eval("[data-fx-insert]", (els) => els.map((e) => e.getAttribute("data-fx-insert")));
 ok("the menu lists collected plug-ins first", JSON.stringify(order.slice(0, 5)) === JSON.stringify(["st.deca", "fab.q4.au", "fab.q4.clap", "fab.q4.vst3", "vh.vlr"]), JSON.stringify(order));
 ok("under In Collections, then All Plug-ins", /In Collections[\s\S]*All Plug-ins/.test(await page.textContent('[role="dialog"] [role="listbox"]')));
+await page.waitForFunction(() => document.activeElement?.id === "fx-search"); // the menu has opened and focused its search
 await page.keyboard.press("ArrowDown");
 await page.keyboard.press("ArrowDown");
 ok("Down moves from the search into the list", await page.evaluate(() => document.activeElement?.getAttribute("data-fx-insert")) === "fab.q4.au");
