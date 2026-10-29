@@ -203,6 +203,8 @@ const onPage = (body, page) => body.replace(/href="#/g, `href="${page}#`);
 // previews (its first video's poster or picture), structured data (the app, the page, its videos)
 // and a place in sitemap.xml.
 const SITE = "https://togeda.app";
+// What people search for (Leo 2026-10-29, "add words like DAW, digital audio workstation").
+const KEYWORDS = "DAW, digital audio workstation, online DAW, browser DAW, collaborative DAW, music production, mixing, sound for picture, film scoring, post-production";
 const pageUrl = (slug) => (slug.startsWith("/") ? SITE + slug : `${SITE}/docs/${slug === "./" ? "" : slug}`);
 const gitDate = (file) => { try { return execFileSync("git", ["log", "-1", "--format=%cI", "--", file], { encoding: "utf8" }).trim(); } catch { return ""; } };
 const text = (html) => html.replace(/<[^>]+>/g, "").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/\s+/g, " ").trim();
@@ -241,15 +243,17 @@ function head(p, title, file) {
   const og = { "og:site_name": "Togeda", "og:type": p.file === "README.md" ? "website" : "article", "og:title": title, "og:description": description, "og:url": url, "og:image": image,
     ...(size ? { "og:image:width": size[0], "og:image:height": size[1] } : {}), "og:locale": "en_US" };
   let h = `<meta name="description" content="${esc(description)}">\n<link rel="canonical" href="${url}">\n`;
+  if (p.file === "README.md") h += `<meta name="keywords" content="${esc(KEYWORDS)}">\n`;
   h += Object.entries(og).map(([k, v]) => `<meta property="${k}" content="${esc(String(v))}">\n`).join("");
   h += `<meta name="twitter:card" content="summary_large_image">\n`;
   const graph = [];
   if (p.file === "README.md") {
-    graph.push({ "@type": "WebSite", name: "Togeda guide", url },
-      { "@type": "SoftwareApplication", name: "Togeda", url: "https://studio.togeda.app", applicationCategory: "MultimediaApplication", operatingSystem: "Web browser", description, image });
+    graph.push({ "@type": "WebSite", name: "Togeda DAW guide", url },
+      { "@type": "SoftwareApplication", name: "Togeda", alternateName: "Togeda DAW", url: "https://studio.togeda.app", applicationCategory: "MultimediaApplication",
+        applicationSubCategory: "Digital audio workstation (DAW)", keywords: KEYWORDS, operatingSystem: "Web browser", description, image });
   } else if (p.file) {
     graph.push({ "@type": "TechArticle", headline: p.title, description, url, image, ...(modified ? { dateModified: modified } : {}), publisher: { "@type": "Organization", name: "Togeda", url: SITE } },
-      { "@type": "BreadcrumbList", itemListElement: [{ "@type": "ListItem", position: 1, name: "Togeda guide", item: pageUrl("./") }, { "@type": "ListItem", position: 2, name: p.title, item: url }] });
+      { "@type": "BreadcrumbList", itemListElement: [{ "@type": "ListItem", position: 1, name: "Togeda DAW guide", item: pageUrl("./") }, { "@type": "ListItem", position: 2, name: p.title, item: url }] });
   }
   for (const [, mp4, name] of p.body.matchAll(/<video src="([^"?]+)[^>]*aria-label="([^"]*)"/g)) {
     const secs = Math.round(mp4Seconds(join(guide, mp4)));
@@ -265,7 +269,7 @@ pages.forEach((p, n) => {
   const name = (q) => esc(q.file === "README.md" ? "Overview" : q.title);
   const pager = `<nav class="pager" aria-label="Previous and next">${prev ? `<span>Previous: <a href="${prev.slug}">${name(prev)}</a></span>` : "<span></span>"}${next ? `<span>Next: <a href="${next.slug}">${name(next)}</a></span>` : ""}</nav>`;
   // The overview's title is what a search shows for "Togeda": say what it is.
-  const title = p.file === "README.md" ? "Togeda guide: music and sound for picture, together in the browser" : `${p.title} · Togeda guide`;
+  const title = p.file === "README.md" ? "Togeda: the collaborative DAW in your browser, for music and picture" : `${p.title} · Togeda DAW guide`;
   writeFileSync(join(docs, p.file === "README.md" ? "index.html" : `${p.slug}.html`), shell(title, p, `${onPage(p.body, p.slug)}\n${pager}`, head(p, title, join(guide, p.file))));
 });
 // The privacy policy (docs/site/privacy.md) at togeda.app/privacy.
