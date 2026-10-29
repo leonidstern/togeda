@@ -41,7 +41,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::Sha256;
 
-use common::auth::{is_uuid, link_hash};
+use common::auth::{is_code, is_uuid, link_code, link_hash};
 use common::tokens;
 
 use crate::blobs::{claim, finish_upload, ApiError, FileClaim, VOICE_MAX_BYTES};
@@ -121,6 +121,17 @@ fn reviewer_token(secret: &str, id: &str) -> String {
     let mut mac = Hmac::<Sha256>::new_from_slice(secret.as_bytes()).expect("any key length");
     mac.update(format!("review:{id}").as_bytes());
     hex::encode(&mac.finalize().into_bytes()[..16])
+}
+
+/// The same link's short code, as in /r/<song-name>-v<n>/<code> (Leo
+/// 2026-10-29, prettier links). Either one works wherever a token does.
+pub(crate) fn reviewer_code(secret: &str, id: &str) -> String {
+    link_code(secret, &format!("code:review:{id}"))
+}
+
+/// A link's token or code has the right shape.
+pub(crate) fn token_shape(token: &str) -> bool {
+    (token.len() == 32 && token.bytes().all(|b| b.is_ascii_hexdigit())) || is_code(token)
 }
 
 /// Text from the database's json_agg, as JSON.
@@ -299,20 +310,22 @@ async fn insert_reviewers(
             .fetch_one(&mut **tx)
             .await?;
         let token = reviewer_token(secret, &rid);
+        let code = reviewer_code(secret, &rid);
         let email = r.email.trim();
         sqlx::query(
-            "insert into reviewers (id, review, name, email, token_hash, position)
-             values ($1::uuid, $2::uuid, $3, nullif($4, ''), $5, $6)",
+            "insert into reviewers (id, review, name, email, token_hash, code_hash, position)
+             values ($1::uuid, $2::uuid, $3, nullif($4, ''), $5, $6, $7)",
         )
         .bind(&rid)
         .bind(review)
         .bind(r.name.trim())
         .bind(email)
         .bind(link_hash(&token))
+        .bind(link_hash(&code))
         .bind((from + i) as i32)
         .execute(&mut **tx)
         .await?;
-        links.push(json!({ "id": rid, "name": r.name.trim(), "email": email, "token": token }));
+        links.push(json!({ "id": rid, "name": r.name.trim(), "email": email, "token": token, "code": code }));
     }
     Ok(links)
 }
@@ -374,7 +387,7 @@ pub async fn list(
                   extract(epoch from r.expires_at)::float8 as expires, extract(epoch from r.created_at)::float8 as at,
                   (select {DISPLAY} from users u where u.id = r.created_by) as by,
                   (select coalesce(json_agg(json_build_object(
-                      'id', v.id, 'name', v.name, 'email', v.email, 'off', v.off,
+                      'id', v.id, 'name', v.name, 'email', v.email, 'off', v.off, 'hasCode', v.code_hash is not null,
                       'opens', v.opens, 'lastOpen', extract(epoch from v.last_open)::float8)
                     order by v.position), '[]') from reviewers v where v.review = r.id) as reviewers,
                   (select coalesce(json_agg(json_build_object(
@@ -392,20 +405,38 @@ pub async fn list(
     .fetch_one(state.db()?)
     .await?;
     let mut reviews = parse(text);
-    // Copy Link again: each reviewer's token, made from their id (editors only).
+    // Copy Link again: each reviewer's token and code, made from their id (editors only).
+    let mut no_code = Vec::new();
     if let Some(list) = reviews.as_array_mut() {
         for r in list {
             if let Some(people) = r.get_mut("reviewers").and_then(Value::as_array_mut) {
                 for p in people {
+                    let id = p["id"].as_str().unwrap_or("").to_string();
                     if team {
-                        let id = p["id"].as_str().unwrap_or("").to_string();
                         p["token"] = json!(reviewer_token(&secret, &id));
+                        p["code"] = json!(reviewer_code(&secret, &id));
+                        if p["hasCode"] == json!(false) {
+                            no_code.push(id);
+                        }
                     } else if let Some(o) = p.as_object_mut() {
                         o.remove("email");
+                    }
+                    if let Some(o) = p.as_object_mut() {
+                        o.remove("hasCode");
                     }
                 }
             }
         }
+    }
+    // Links sent before codes: their codes work from the first time they're shown.
+    for id in no_code {
+        sqlx::query(
+            "update reviewers set code_hash = $2 where id = $1::uuid and code_hash is null",
+        )
+        .bind(&id)
+        .bind(link_hash(&reviewer_code(&secret, &id)))
+        .execute(state.db()?)
+        .await?;
     }
     Ok(Json(json!({ "reviews": reviews })))
 }
@@ -537,13 +568,13 @@ pub async fn patch_comment(
 
 /// The reviewer behind a link: (reviewer id, review id). Off or expired: 410
 /// with who to ask for a new link.
-async fn reviewer(state: &AppState, token: &str) -> Result<(String, String)> {
-    if token.len() != 32 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
+pub(crate) async fn reviewer(state: &AppState, token: &str) -> Result<(String, String)> {
+    if !token_shape(token) {
         return Err(ApiError(StatusCode::NOT_FOUND, "no such link"));
     }
     let row: Option<(String, String, bool, bool)> = sqlx::query_as(
         "select v.id::text, r.id::text, v.off, r.expires_at < now() from reviewers v join reviews r on r.id = v.review
-         where v.token_hash = $1",
+         where v.token_hash = $1 or v.code_hash = $1",
     )
     .bind(link_hash(token))
     .fetch_optional(state.db()?)
@@ -573,7 +604,7 @@ pub async fn view(
             // Who to ask: the sender's name.
             let by: Option<String> = sqlx::query_scalar(&format!(
                 "select {DISPLAY} from reviewers v join reviews r on r.id = v.review join users u on u.id = r.created_by
-                 where v.token_hash = $1"
+                 where v.token_hash = $1 or v.code_hash = $1"
             ))
             .bind(link_hash(&token))
             .fetch_optional(db)
@@ -610,7 +641,7 @@ pub async fn view(
                           'created', extract(epoch from c.created_at)::float8) order by c.created_at), '[]')
                         from review_comments c where c.review = r.id and not c.internal),
            -- A newer review sent to the same person: the same email (a name alone could be someone else).
-           'newer', (select json_build_object('n', r2.n, 'label', r2.label, 'token', v2.id)
+           'newer', (select json_build_object('n', r2.n, 'label', r2.label, 'token', v2.id, 'coded', v2.code_hash is not null)
                      from reviews r2 join reviewers v2 on v2.review = r2.id, reviewers me
                      where me.id = $2::uuid and r2.project = r.project and r2.n > r.n and not v2.off
                        and r2.expires_at > now()
@@ -624,9 +655,15 @@ pub async fn view(
     .await?;
     let mut out = parse(text);
     let secret = link_secret(&state)?.to_string();
-    // The newer review's own link for this person.
+    // The newer review's own link for this person (its code, when the
+    // review was sent with codes; the page names it after the song).
     if let Some(id) = out["newer"]["token"].as_str().map(str::to_string) {
-        out["newer"]["token"] = json!(reviewer_token(&secret, &id));
+        let coded = out["newer"]["coded"] == json!(true);
+        out["newer"]["token"] = json!(if coded {
+            reviewer_code(&secret, &id)
+        } else {
+            reviewer_token(&secret, &id)
+        });
     }
     // Media tokens for the next half hour or so, the same for everyone polling
     // in that half hour (a new token would reload the phone's <audio>): a

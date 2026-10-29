@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { defineConfig, type Connect, type Plugin } from "vite";
+import { defineConfig, loadEnv, type Connect, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { PROTOCOL } from "./src/protocol";
@@ -34,7 +34,8 @@ const cleanUrlsPlugin: Plugin = {
 // (sw/sw.js) with the list of files to keep for offline use. The same hash
 // of that list is the build's id: written into the pages' togeda-build meta
 // and into /version.json, which open pages check for a newer deploy
-// (src/update.ts).
+// (src/update.ts). /version.json also names the api, for the Pages
+// Functions that fill in a link's preview tags (edge/pages/cards.ts).
 const ENGINE_FILES = ["engine", "media", "arrange"].flatMap((n) => [`daw_${n}.js`, `daw_${n}.wasm`]);
 const engineDir = new URL("public/engine/", import.meta.url);
 function engineHash(): string | null {
@@ -65,7 +66,8 @@ const offlinePlugin: Plugin = {
       .replace("__VERSION__", version)
       .replace("__FILES__", JSON.stringify(files));
     writeFileSync(`${out}/sw.js`, sw);
-    writeFileSync(`${out}/version.json`, JSON.stringify({ build: version, protocol: PROTOCOL }));
+    const api = process.env.VITE_API_URL ?? loadEnv("production", process.cwd(), "VITE_").VITE_API_URL ?? null;
+    writeFileSync(`${out}/version.json`, JSON.stringify({ build: version, protocol: PROTOCOL, api }));
     for (const f of readdirSync(out).filter((f) => f.endsWith(".html"))) {
       const html = readFileSync(`${out}/${f}`, "utf8");
       writeFileSync(`${out}/${f}`, html.replace('<meta name="togeda-build" content="dev" />', `<meta name="togeda-build" content="${version}" />`));

@@ -34,8 +34,11 @@ export const projectInfoReply = z.object({
   id: z.string(), name: text, owner: z.string(), role, me: z.nullable(z.string()),
   people: z.array(z.object({ id: z.string(), name: text, email: text, role: z.string() })),
   invites: z.optional(z.array(z.object({ email: z.string(), role: z.string() }))),
-  link: z.optional(z.object({ mode: z.enum(["off", "view", "comment", "edit"]), token: z.nullable(z.string()) })),
+  link: z.optional(z.object({ mode: z.enum(["off", "view", "comment", "edit"]), token: z.nullable(z.string()), code: z.optional(z.nullable(z.string())) })),
 });
+
+/** The project behind a /p/<song-name>/<code> link (GET /v1/links/<code>). */
+export const linkOpenReply = z.object({ project: z.string(), name: text, mode: z.string() });
 
 export const versionsReply = z.object({
   versions: z.array(z.object({
@@ -93,9 +96,9 @@ const reviewInfo = z.record(z.string(), z.unknown());
 
 export const reviewCreatedReply = z.object({
   id: z.string(), n: z.number(), version: z.nullable(z.string()),
-  reviewers: z.array(z.object({ id: z.string(), name: z.string(), token: z.string() })),
+  reviewers: z.array(z.object({ id: z.string(), name: z.string(), token: z.string(), code: z.optional(z.string()) })),
 });
-export const reviewersAddedReply = z.object({ reviewers: z.array(z.object({ id: z.string(), name: z.string(), token: z.string() })) });
+export const reviewersAddedReply = z.object({ reviewers: z.array(z.object({ id: z.string(), name: z.string(), token: z.string(), code: z.optional(z.string()) })) });
 
 /** A voice note on a review comment: the blob's hash, seconds, media type and wave digits (arrange/voice.ts). */
 const reviewVoice = z.optional(z.nullable(z.object({ h: z.string(), s: z.number(), t: z.string(), w: z.string() })));
@@ -111,7 +114,7 @@ export const reviewsReply = z.object({
     reviewers: z.array(z.object({
       // Link and email: for editors only (they send reviews).
       id: z.string(), name: z.string(), email: z.optional(text), off: z.boolean(), opens: z.number(),
-      lastOpen: when, token: z.optional(z.string()),
+      lastOpen: when, token: z.optional(z.string()), code: z.optional(z.string()),
     })),
     comments: z.array(z.object({
       id: z.string(), parent: z.nullable(z.string()), reviewer: z.nullable(z.string()), author: z.nullable(z.string()),
@@ -134,7 +137,7 @@ export const reviewViewReply = z.union([
       at: z.nullable(z.number()), until: z.nullable(z.number()), body: z.string(), done: z.boolean(), voice: reviewVoice,
       likes: z.number(), liked: z.boolean(), likedBy: z.array(z.string()), created: z.number(),
     })),
-    newer: z.nullable(z.object({ n: z.number(), label: text, token: z.string() })),
+    newer: z.nullable(z.object({ n: z.number(), label: text, token: z.string(), coded: z.optional(z.boolean()) })),
     media: z.object({ expires: z.number(), mix: z.string(), picture: z.optional(z.string()), voices: z.optional(z.record(z.string(), z.string())) }),
   }),
 ]);

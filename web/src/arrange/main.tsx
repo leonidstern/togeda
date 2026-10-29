@@ -5,6 +5,8 @@
 // the canvas input, the frame loop and the actions the panels call.
 // Design: https://claude.ai/artifact/Cbx4bVXe1CdE556RwaRtdR
 // Dev: arrange.html?dev_user=anna (relay without SUPABASE_URL).
+// A share link, /p/<song-name>/<code> (../links.ts), is opened first: the
+// api says which project it is. Its preview card is drawn here (sendCard).
 // Sharing, comments and versions: ./collab.ts. ?version=<id> opens an
 // earlier version read-only. A reviewer's link (/r/<token>) opens this page
 // in review mode (REVIEW, ../review/): only the picture and the printed mix,
@@ -13,7 +15,9 @@
 import "../theme.css";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
-import { api, devUser as savedDevUser, homeUrl, projectFromUrl, projectUrl, rememberProject } from "../account";
+import { api, devUser as savedDevUser, displayName, homeUrl, openLink, projectFromUrl, projectUrl, rememberProject } from "../account";
+import { clock, reviewCard, songCard, type CardTrack } from "../shareCard";
+import { Ended } from "../ui/Ended";
 import { openProject, openSnapshot } from "../sync/client";
 import { C, PEOPLE, TRACK } from "../palette";
 import { panelSignal, signal } from "../ui/store";
@@ -88,6 +92,13 @@ import { type Done, partsOf, Undo } from "./undo";
 
 const params = new URLSearchParams(location.search);
 const devUser = savedDevUser();
+const linked = REVIEW ? "none" : await openLink();
+if (linked === "gone" || linked === "error") {
+  createRoot(document.getElementById("root")!).render(<Ended text={linked === "gone"
+    ? "This link is off, or a newer link replaced it. Ask the person who sent it for a new one."
+    : "Couldn't open this link. Check your connection, then reload the page."} />);
+  await new Promise(() => {}); // nothing more on this page
+}
 if (!REVIEW && !projectFromUrl() && !devUser) location.replace(homeUrl());
 // A review has no project here: its own id names this page's storage (the picture's copy).
 // `let`: another project opens in this page with no reload (switchProject below, Leo 2026-10-28).
@@ -832,6 +843,7 @@ const ctx: Ctx = {
     exportDialog,
     projectSettings(open) { st.settings = open; ui.bump(); },
     sendReview: (o) => sendReview(o),
+    shareCard: () => void sendCard(),
     importFiles(files) { void importAt(files, null, 0); },
     addTrack() { newTrack(); },
     loadDemo,
@@ -5796,6 +5808,47 @@ async function importProjectFile(file: File) {
  * small and uploaded, with the picture's shared copy) or more people on a
  * version already sent. The api saves the project as a named version too.
  */
+// ---------- Preview cards (../shareCard.ts) ----------
+
+/** What the last card showed: Copy Link draws again only after a change. */
+let cardOf = "";
+/** The project link's card: the arrangement as it is now, under the song's name. */
+async function sendCard() {
+  const name = projectName();
+  if (REVIEW || !canEdit()) return;
+  const sig = [name, model.bpm(), scene.rows.map((r) => r.kind === "track" ? r.color : "").join(),
+    scene.clips.map((c) => (c.dim ? "" : `${c.row}:${c.s}:${c.e}:${c.wave ? 1 : 0}`)).join(), model.sections().map((x) => `${x.start}:${x.name}`).join()].join("|");
+  if (sig === cardOf) return;
+  cardOf = sig;
+  const songEnd = model.songEndTick(), total = Math.max(songEnd, 4 * model.ticksPerBar());
+  const byRow = new Map<number, CardTrack["clips"]>();
+  for (const c of scene.clips) {
+    if (c.dim) continue;
+    const w = c.wave, len = c.e - c.s;
+    // The clip's peak a fraction of the way through it, as the timeline reads it.
+    const level = w ? (x: number) => {
+      const f = w.warped ? w.warped.at(x * len) : w.frameAtS + x * len * w.framesPerTick;
+      return (w.peaks[Math.floor(f / w.perPeak)] ?? 0) * w.gain;
+    } : undefined;
+    (byRow.get(c.row) ?? byRow.set(c.row, []).get(c.row)!).push({ s: c.s, e: c.e, level });
+  }
+  const tracks = scene.rows.flatMap((r, i) => r.kind === "track" && byRow.has(i) ? [{ color: r.color, clips: byRow.get(i)! }] : []);
+  const map = model.tempoMap(), secs = map.frameAt(songEnd) / map.rate, bpm = Math.round(model.bpm());
+  const count = scene.rows.filter((r) => r.kind === "track").length;
+  try {
+    const png = await songCard({
+      name, by: await displayName(), tracks, total,
+      facts: [clock(secs), `${count} track${count === 1 ? "" : "s"}`, `${bpm} BPM`],
+      sections: model.sections().filter((x) => x.key !== "all").map((x) => ({ s: x.start, name: x.name })),
+    });
+    await api(`/v1/projects/${project}/card?secs=${secs.toFixed(2)}&tracks=${count}&bpm=${bpm}`,
+      { method: "PUT", project, bytes: new Uint8Array(await png.arrayBuffer()) });
+  } catch (e) {
+    cardOf = ""; // try again at the next Copy Link
+    console.warn("preview card", e);
+  }
+}
+
 async function sendReview(o: Parameters<ReviewSender["send"]>[0]) {
   if (!collab) throw new Error("sharing isn't ready yet");
   const c = collab;
@@ -5843,6 +5896,12 @@ async function sendReview(o: Parameters<ReviewSender["send"]>[0]) {
       label: o.label, mix: mix.hash, picture: copy?.hash ?? null, info: { ...reviewInfo(model), sync: mix.sync }, start: 0, duration: mix.dur,
       peaks: mix.peaks, times: o.times, days: o.days, reviewers: o.reviewers,
     } });
+    // The review link's preview card: the mix's waveform under the song and version.
+    const v = model.video();
+    void reviewCard({ name: projectName(), version: name, peaks: mix.peaks,
+      facts: [clock(mix.dur), ...(v ? [`starts ${framesToTc(v.tc, model.videoRate())}`] : [])] })
+      .then(async (png) => api(`/v1/projects/${project}/reviews/${made.id}/card`, { method: "PUT", project, bytes: new Uint8Array(await png.arrayBuffer()) }))
+      .catch((e) => console.warn("review card", e));
     await c.reloadReviews();
     c.setReviewSent({ id: made.id, ids: made.reviewers.map((p) => p.id) });
     if (!c.shareOpen) toast(`${name} is ready for review. Open Share to copy the links.`);

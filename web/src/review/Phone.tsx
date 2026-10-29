@@ -15,25 +15,14 @@ import { Icon } from "../ui/Icon";
 import { Avatar, cx, Faces, fieldClass, Push } from "../ui/kit";
 import { RecordButton, TakeBar, TakePlayer, useRecorder } from "../arrange/ui/VoiceNote";
 import type { VoiceRecorder } from "../arrange/voice";
-import { fmtTime, like, loadReview, mediaSrc, peaksOf, postComment, reviewTitle, sendVoice, type ReviewComment, type ReviewView } from "./data";
+import { Ended } from "../ui/Ended";
+import { fmtTime, like, loadReview, mediaSrc, newerUrl, peaksOf, postComment, reviewTitle, sendVoice, type ReviewComment, type ReviewView } from "./data";
 
 const MEDIA = (import.meta.env.VITE_MEDIA_URL as string | undefined) ?? "http://localhost:8787";
 const POLL_MS = 20_000;
 const small = "text-text2 text-sm";
 // 16 px: smaller text makes iOS zoom in on focus.
 const textarea = cx(fieldClass.replace("h-ctl ", ""), "w-full min-h-[44px] resize-none px-2.5 py-2 leading-[1.35] text-[16px]");
-
-/** A link that ended or can't open. */
-export function Ended({ text }: { text: string }) {
-  return (
-    <div className="h-full grid place-items-center bg-lane text-text px-6">
-      <div className="max-w-[420px] flex flex-col gap-3 text-center">
-        <b className="font-medium text-title">Togeda</b>
-        <p id="review-ended" className="m-0 text-text2 leading-[1.4]">{text}</p>
-      </div>
-    </div>
-  );
-}
 
 type Thread = ReviewComment & { replies: ReviewComment[]; n: number };
 type Note = NonNullable<ReviewComment["voice"]>;
@@ -152,7 +141,7 @@ export function Phone({ token, initial }: { token: string; initial: ReviewView }
           <span className="flex-1" />
           <span className={small}>for {r.me.name}</span>
         </div>
-        {r.newer && <a id="review-newer" className="block mt-1 text-accent text-base no-underline" href={`/r/${r.newer.token}`}>A newer version is here: v{r.newer.n}. Open it</a>}
+        {r.newer && <a id="review-newer" className="block mt-1 text-accent text-base no-underline" href={newerUrl(r) ?? ""}>A newer version is here: v{r.newer.n}. Open it</a>}
       </header>
       <audio ref={audio} src={mediaSrc(MEDIA, r.mix, media.mix)} preload="auto" crossOrigin="anonymous"
         onLoadedMetadata={(e) => { const x = resume.current; resume.current = null; if (x) { e.currentTarget.currentTime = x.t; if (x.play) void e.currentTarget.play().catch(() => {}); } }}

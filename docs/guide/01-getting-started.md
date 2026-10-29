@@ -184,8 +184,19 @@ name on their cursor.
 - **Project link** can be off, or let anyone with it listen, comment or
   edit. A listen link needs no account. With a comment or edit link, people
   sign in, then land in the project.
+- The link names the song: `studio.togeda.app/p/night-drive/K7mQ2xP9vR4tW8nZ`.
+  Only the code at the end counts, so renaming the song doesn't break it,
+  and links copied before this format keep working.
 - The owner changes roles, removes people and sets the link. **Make New
-  Link** makes the old link stop working.
+  Link** makes the old link stop working: whoever opens it is told it's off
+  and to ask for a new one.
+
+Pasted into Messages, Slack, WhatsApp or an email, the link shows a preview:
+the song's name, who shared it, its length, tracks and tempo, and a picture
+of the arrangement in the tracks' colors. Togeda draws the picture when you
+copy the link, and again only if the song has changed since.
+
+![A project link's preview picture](images/share-card.png)
 
 People who open a listen link can still play the song, solo tracks and
 export. See [Working together](02-working-together.md) for what each role

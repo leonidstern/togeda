@@ -33,7 +33,7 @@ use serde_json::{json, Value};
 use sha2::Sha256;
 use sqlx::PgPool;
 
-use common::auth::{is_uuid, link_hash, AuthError, Role};
+use common::auth::{is_uuid, link_code, link_hash, AuthError, Role};
 
 use crate::blobs::ApiError;
 use crate::{waitlist, AppState};
@@ -154,6 +154,12 @@ pub(crate) fn link_token(secret: &str, project: &str, generation: i32) -> String
     let mut mac = Hmac::<Sha256>::new_from_slice(secret.as_bytes()).expect("any key length");
     mac.update(format!("link:{project}:{generation}").as_bytes());
     hex::encode(&mac.finalize().into_bytes()[..16])
+}
+
+/// The link's short code for the same generation, as in /p/<song-name>/<code>
+/// (Leo 2026-10-29, prettier links). The token keeps working too.
+pub(crate) fn project_code(secret: &str, project: &str, generation: i32) -> String {
+    link_code(secret, &format!("code:{project}:{generation}"))
 }
 
 // ---------- Me ----------
@@ -353,18 +359,30 @@ pub async fn get(
             .into_iter()
             .map(|(email, role)| json!({ "email": email, "role": role }))
             .collect::<Vec<_>>());
-        let link: Option<(String, i32)> = sqlx::query_as(
-            "select mode::text, generation from share_links where project = $1::uuid",
+        let link: Option<(String, i32, bool)> = sqlx::query_as(
+            "select mode::text, generation, code_hash is not null from share_links where project = $1::uuid",
         )
         .bind(&project)
         .fetch_optional(db)
         .await?;
-        let (mode, generation) = link.unwrap_or(("off".into(), 0));
-        let token = match (mode.as_str(), state.media_secret.as_deref()) {
-            ("off", _) | (_, None) => None,
-            (_, Some(secret)) => Some(link_token(secret, &project, generation)),
+        let (mode, generation, has_code) = link.unwrap_or(("off".into(), 0, false));
+        let (token, code) = match (mode.as_str(), state.media_secret.as_deref()) {
+            ("off", _) | (_, None) => (None, None),
+            (_, Some(secret)) => (
+                Some(link_token(secret, &project, generation)),
+                Some(project_code(secret, &project, generation)),
+            ),
         };
-        out["link"] = json!({ "mode": mode, "token": token });
+        // A link made before codes: its code works from the first time it's shown.
+        if let (Some(code), false) = (&code, has_code) {
+            sqlx::query("update share_links set code_hash = $2 where project = $1::uuid and generation = $3")
+                .bind(&project)
+                .bind(link_hash(code))
+                .bind(generation)
+                .execute(db)
+                .await?;
+        }
+        out["link"] = json!({ "mode": mode, "token": token, "code": code });
     }
     Ok(Json(out))
 }
@@ -631,9 +649,11 @@ pub(crate) async fn set_link(
     .fetch_one(&mut *tx)
     .await?;
     let token = link_token(&secret, project, generation);
-    sqlx::query("update share_links set token_hash = $2 where project = $1::uuid")
+    let code = project_code(&secret, project, generation);
+    sqlx::query("update share_links set token_hash = $2, code_hash = $3 where project = $1::uuid")
         .bind(project)
         .bind(link_hash(&token))
+        .bind(link_hash(&code))
         .execute(&mut *tx)
         .await?;
     if reset {
@@ -655,8 +675,10 @@ pub(crate) async fn set_link(
             .await?;
     tx.commit().await?;
     notify_roles(db, project).await?;
-    let token = (mode != "off").then_some(token);
-    Ok(Json(json!({ "mode": mode, "token": token })))
+    let on = mode != "off";
+    Ok(Json(
+        json!({ "mode": mode, "token": on.then_some(token), "code": on.then_some(code) }),
+    ))
 }
 
 pub async fn put_link(

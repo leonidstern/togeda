@@ -8,7 +8,7 @@ import "../theme.css";
 import { createRoot } from "react-dom/client";
 import { blockNativeMenu } from "../ui/nativeMenu";
 import { loadReview, reviewTitle, reviewToken, setReview } from "./data";
-import { Ended } from "./Phone";
+import { Ended } from "../ui/Ended";
 
 const token = reviewToken();
 const root = document.getElementById("root")!;

@@ -17,7 +17,7 @@
 
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -138,8 +138,22 @@ ok("the Share window lists Priya with Copy Link", (await anna.textContent("[role
 if (SHOTS) await anna.locator("[role=dialog]").screenshot({ path: `${SHOTS}/review-sent.png` });
 await anna.keyboard.press("Escape");
 
+// Priya's link is named after the song and version (Leo 2026-10-29, prettier links), with its preview card.
+const code = rv.reviewers[0].code ?? "";
+const slug = (await api("anna", `/v1/projects/${project}`)).name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "song";
+ok("the reviewer's link has a 16-letter code", /^[0-9A-Za-z]{16}$/.test(code), code);
+let preview = null;
+for (let i = 0; i < 40 && !preview?.card; i++) {
+  preview = await (await fetch(`${API}/v1/review/${code}/card`)).json();
+  if (!preview?.card) await new Promise((r) => setTimeout(r, 250));
+}
+ok("the review's preview: song, version, who sent it, its card", preview?.card === true && preview.n === 1 && preview.label === "Final Mix" && preview.by === "anna" && preview.duration > 0, JSON.stringify(preview));
+const cardPng = await fetch(`${API}/v1/review/${code}/card.png`);
+ok("the review's card is a PNG", cardPng.ok && cardPng.headers.get("content-type") === "image/png");
+if (SHOTS) writeFileSync(`${SHOTS}/review-card.png`, Buffer.from(await cardPng.arrayBuffer()));
+
 // Priya's link: the project page in review mode.
-const priya = await page(`${APP}r/${rv.reviewers[0].token}`, undefined, "priya");
+const priya = await page(`${APP}r/${slug}-v1/${code}`, undefined, "priya");
 await priya.waitForFunction(() => window.__arrange?.media.get(window.__arrange.model.clips()[0]?.blob), null, { timeout: 60000 });
 const shape = await priya.evaluate(() => ({
   tracks: __arrange.model.tracks().map((t) => t.name), clips: __arrange.model.clips().length, picture: !!__arrange.model.videoCopy(),

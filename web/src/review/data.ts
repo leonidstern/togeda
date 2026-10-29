@@ -6,6 +6,7 @@
 
 import type * as z from "zod/mini";
 import { api } from "../account";
+import { codeIn, reviewLink } from "../links";
 import { reviewViewReply, reviewVoiceReply, reviewVoiceState } from "../replies";
 import { uploadBlob } from "../media/upload";
 import { sha256, type Take, type Voice } from "../arrange/voice";
@@ -19,8 +20,15 @@ export type ReviewComment = ReviewView["comments"][number];
 export let REVIEW: { token: string; data: ReviewView } | null = null;
 export function setReview(r: typeof REVIEW) { REVIEW = r; }
 
+/** The link's code (/r/<song-name>-v<n>/<code>) or its older token (/r/<token>). */
 export function reviewToken(): string | null {
-  return /^\/r\/([0-9a-f]{32})\/?$/.exec(location.pathname)?.[1] ?? null;
+  return codeIn(location.pathname, "r") ?? /^\/r\/([0-9a-f]{32})\/?$/.exec(location.pathname)?.[1] ?? null;
+}
+
+/** The address of a newer review for the same person: named after the song when it has a code. */
+export function newerUrl(r: ReviewView): string | null {
+  if (!r.newer) return null;
+  return r.newer.coded ? reviewLink(r.project, r.newer.n, r.newer.token) : `/r/${r.newer.token}`;
 }
 
 /** The review; `poll` reads it again without counting an open. */

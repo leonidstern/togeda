@@ -513,7 +513,8 @@ async fn share_link_lets_visitors_view_and_signed_in_users_comment() {
     let project = new_project(&db).await;
     let (_a, _, _) = join(&url, &project, "anna", 6001).await;
     sqlx::query(
-        "insert into share_links (project, mode, token_hash) values ($1::uuid, 'comment', sha256('tok'))",
+        "insert into share_links (project, mode, token_hash, code_hash)
+         values ($1::uuid, 'comment', sha256('tok'), sha256('K7mQ2xP9vR4tW8nZ'))",
     )
     .bind(&project)
     .execute(&db)
@@ -532,6 +533,12 @@ async fn share_link_lets_visitors_view_and_signed_in_users_comment() {
     assert!(none.is_none(), "wrong link");
     let (_, viewer) = join_q(&url, &project, "&link=tok", 6004).await;
     assert_eq!(viewer.map(|v| v.1), Some(3), "signed out: view only");
+    let (_, viewer) = join_q(&url, &project, "&link=K7mQ2xP9vR4tW8nZ", 6008).await;
+    assert_eq!(
+        viewer.map(|v| v.1),
+        Some(3),
+        "the link's short code works as its token"
+    );
     let (_, carl) = join_q(&url, &project, "&link=tok&dev_user=carl", 6005).await;
     assert_eq!(carl.map(|v| v.1), Some(2), "signed in: the link's role");
     // Carl keeps the role without the token while the link stays on ...
