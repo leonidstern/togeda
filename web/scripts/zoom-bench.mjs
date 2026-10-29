@@ -6,13 +6,15 @@
 // ONLY=ADE runs those cases; PROFILE=1 adds a CPU profile (INCL=frame,draw:
 // time inside those functions; CALLERS=name: who calls it); SHOTS=<dir>
 // takes pictures at five zooms instead (before/after looks); FIXTURE=fades
-// gives the files straight fades and decaying hits.
+// gives the files straight fades and decaying hits. PERF_JSON=<file> adds
+// each case's draw median and p95 to that file (local-tests.sh --perf).
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright";
+import { metric, record } from "./perf-lib.mjs";
 
 const APP = process.argv[2];
 if (!APP || !process.env.RELAY_BIN) throw new Error("usage: RELAY_BIN=... timeline-bench.mjs <app url>");
@@ -114,6 +116,10 @@ await page.evaluate(() => {
       `in wave ${(100 * sum("wave") / Math.max(1e-9, sum("total"))).toFixed(0)}%, builds ${sum("builds")} (${fr.filter((f) => f.builds).length} frames), flush ${(sum("flush") / Math.max(1, fr.length)).toFixed(2)} ms/fr, calls/fr ${Math.round(sum("calls") / Math.max(1, fr.length))}, path/fr ${(fr.reduce((a, f) => a + (f.t_drawPath ?? 0), 0) / Math.max(1, fr.length)).toFixed(1)} ms` +
       `; worst: ${fr.slice().sort((a, b) => b.total - a.total).slice(0, 4).map((f) => `${f.total.toFixed(0)}ms(wave ${f.wave.toFixed(0)}, ${f.builds} builds ${f.lineBuilds} line, ${f.lineDraws} line draws, at ${(f.t0/1000).toFixed(1)}s, flush ${f.flush.toFixed(0)}, path ${(f.t_drawPath ?? 0).toFixed(0)}, verts ${(f.t_drawVertices ?? 0).toFixed(0)}, rect ${(f.t_drawRect ?? 0).toFixed(0)}, text ${((f.t_drawText ?? 0) + (f.t_drawTextBlob ?? 0)).toFixed(0)})`).join(" ")}` + (gaps ? `; frame gap med ${q(gaps, 0.5).toFixed(1)} p90 ${q(gaps, 0.9).toFixed(1)} max ${Math.max(...gaps).toFixed(1)}` : "");
   };
+  window.__stats = () => {
+    const tot = window.__frames.map((f) => f.total);
+    return { frames: tot.length, drawMed: q(tot, 0.5), drawP95: q(tot, 0.95), drawMax: Math.max(0, ...tot), over16: tot.filter((t) => t > 16.7).length };
+  };
   window.__run = async (label, n, ev, tail = 0) => {
     const el = document.querySelector("#canvas"), r = el.getBoundingClientRect();
     await new Promise((res) => setTimeout(res, 400));
@@ -126,16 +132,19 @@ await page.evaluate(() => {
       const now = performance.now(); gaps.push(now - last); last = now;
     }
     if (tail) await new Promise((res) => setTimeout(res, tail)); // the settle redraw after a zoom
-    return window.__report(label, gaps);
+    return { line: window.__report(label, gaps), stats: window.__stats() };
   };
 });
 const ONLY = process.env.ONLY;
 const cdp = process.env.PROFILE ? await page.context().newCDPSession(page) : null;
 if (cdp) { await cdp.send("Profiler.enable"); await cdp.send("Profiler.setSamplingInterval", { interval: 200 }); }
+const stats = {};
 const run = async (label, n, ev, tail) => {
   if (ONLY && !ONLY.includes(label[0])) return;
   if (cdp) await cdp.send("Profiler.start");
-  console.log(await page.evaluate(([l, n, s, t]) => window.__run(l, n, eval(s), t), [label, n, ev.toString(), tail ?? 0]));
+  const res = await page.evaluate(([l, n, s, t]) => window.__run(l, n, eval(s), t), [label, n, ev.toString(), tail ?? 0]);
+  console.log(res.line);
+  stats[label] = res.stats;
   if (!cdp) return;
   const { profile } = await cdp.send("Profiler.stop");
   const self = new Map(), dt = new Map();
@@ -209,5 +218,12 @@ await setZoom(1 / 150);
 await run("I super zoom (samples as a curve), scroll sideways", 120, () => ({ dx: 20 }));
 await setZoom(1 / 8);
 await run("J zoomed in (a few samples a pixel), still then scroll", 120, (i) => (i < 30 ? null : { dx: 20 }));
+const metrics = {};
+for (const [label, s] of Object.entries(stats)) {
+  if (!s.frames) continue; // C draws nothing
+  metrics[`zoom ${label[0]} draw median`] = metric(s.drawMed, "ms", "lower", 0.5);
+  metrics[`zoom ${label[0]} draw p95`] = metric(s.drawP95, "ms", "lower", 1);
+}
+record("zoom-bench", metrics, { tracks: TRACKS, cases: stats });
 await browser.close();
 process.exit(0);

@@ -366,6 +366,7 @@ const fxPanel = createPluginPanel({
   track: () => (st.selectedTrack === "master" ? model.masterTrack() : model.track(st.selectedTrack)) ?? null,
   user: () => sync.user,
   get undo() { return undo; },
+  sendSlowly: (ms) => sync.sendSlowly(ms),
 });
 engine.warps.onChange = () => ui.bump();
 drops.onChange(() => { ui.bump(); invalidate(false); });
@@ -959,14 +960,20 @@ function setViewRange(s: number, e: number) {
 // a collaborator): read from the project every frame, it cost scrolling 2-3 ms a frame.
 let ovSong: { scene: Scene | null; bar: number; songEnd: number; tracks: OverviewData["tracks"]; sections: [number, number][] } =
   { scene: null, bar: 0, songEnd: 0, tracks: [], sections: [] };
+const samePairs = (a: [number, number][], b: [number, number][]) => a.length === b.length && a.every((p, i) => p[0] === b[i][0] && p[1] === b[i][1]);
+const sameTracks = (a: OverviewData["tracks"], b: OverviewData["tracks"]) =>
+  a.length === b.length && a.every((t, i) => t.color === b[i].color && samePairs(t.clips, b[i].clips));
 function overviewData(ph: number): OverviewData {
   if (ovSong.scene !== scene) {
     const bar = model.ticksPerBar(), songEnd = Math.max(model.songEndTick(), 16 * bar);
     const byRow = new Map<number, [number, number][]>();
     for (const c of scene.clips) if (!c.dim) (byRow.get(c.row) ?? byRow.set(c.row, []).get(c.row)!).push([c.s, c.e]);
+    const tracks = scene.rows.flatMap((r, i) => r.kind === "track" ? [{ color: r.color, clips: byRow.get(i) ?? [] }] : []);
+    const sections = model.sections().map((x) => [x.start, Number.isFinite(x.end) ? x.end : songEnd] as [number, number]);
+    // The same lists while they say the same (a new scene for a selection): the overview draws its tracks again only for new ones.
     ovSong = { scene, bar, songEnd,
-      tracks: scene.rows.flatMap((r, i) => r.kind === "track" ? [{ color: r.color, clips: byRow.get(i) ?? [] }] : []),
-      sections: model.sections().map((x) => [x.start, Number.isFinite(x.end) ? x.end : songEnd] as [number, number]) };
+      tracks: sameTracks(tracks, ovSong.tracks) ? ovSong.tracks : tracks,
+      sections: samePairs(sections, ovSong.sections) ? ovSong.sections : sections };
   }
   const { bar, songEnd, tracks, sections } = ovSong;
   const view: [number, number] = [st.scrollTick, st.scrollTick + size.w / st.pxPerTick];
@@ -975,7 +982,7 @@ function overviewData(ph: number): OverviewData {
   return {
     total, tracks, view, playhead: ph, sections,
     loop: st.loop.e > st.loop.s ? st.loop : null,
-    pins: (collab?.threads() ?? []).filter((t) => !t.resolved && t.anchor.k !== "song").map((t) => collab!.tickOf(t.anchor)),
+    pins: collab?.pinTicks() ?? [],
   };
 }
 // What I'm looking at, for collaborators' overviews: sent when it settles.
@@ -6177,8 +6184,10 @@ const presetHost: PresetHost = { model, bridge, project: () => project, user: ()
 bridge.onParam = (track, key, id, v) => {
   fxPanel.saveParam(track, key, id, v);
   // Map mode (Track View racks): a control moved in a Plug-in Window maps to the chosen macro, as in Live.
+  // Only then is the track list read: after an unsaved write it is rebuilt.
+  if (!st.macroMap || !canEdit()) return;
   const rack = model.fxTracks().find((t) => t.id === track)?.fx.find((s) => s.key === key)?.rack;
-  if (st.macroMap && rack === st.macroMap.rack && canEdit()) model.mapMacro(track, rack, st.macroMap.n, key, id, v, false);
+  if (rack === st.macroMap.rack) model.mapMacro(track, rack, st.macroMap.n, key, id, v, false);
 };
 let lastBridge = "";
 bridge.onChange = () => {

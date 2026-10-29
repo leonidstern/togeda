@@ -5,6 +5,11 @@
 // down to zoom (Live), or by an edge to set the zoom; click outside it to
 // go there, on a collaborator's box to see what they see; double-click to
 // fit the song. Drawn with a 2D canvas, and only when something in it moved.
+// As Ardour's editor summary: the tracks and clips are drawn once into an
+// image kept aside, again only when they, the sections, the width or the
+// song's length change; a redraw copies it and draws the loop, the comment
+// pins, my box and the playhead on top. With more tracks than pixel rows,
+// tracks share a row (device pixels), so every track shows.
 
 import { C } from "../palette";
 
@@ -35,8 +40,12 @@ export class Overview {
   private drag: { kind: "move" | "l" | "r"; x: number; view: [number, number]; total: number } | null = null;
   // The width from a ResizeObserver: reading clientWidth each frame forced a layout after the frame's DOM writes.
   private w = 0;
-  // The clips' part of the redraw test, made again only when the tracks or the width change.
-  private tracksSig: { tracks: OverviewData["tracks"] | null; w: number; total: number; sig: string } = { tracks: null, w: 0, total: 0, sig: "" };
+  // The tracks, clips and sections at this size, and what they were drawn from.
+  private base = document.createElement("canvas");
+  private baseOf: { tracks: OverviewData["tracks"] | null; sections: OverviewData["sections"] | null; w: number; dpr: number; total: number; n: number } =
+    { tracks: null, sections: null, w: 0, dpr: 0, total: 0, n: 0 };
+  // The pins in pixels, made again only with new pins, width or length.
+  private pinsOf: { pins: number[] | null; w: number; total: number; key: string } = { pins: null, w: 0, total: 0, key: "" };
 
   constructor(private el: HTMLCanvasElement, private h: OverviewHost) {
     this.c = el.getContext("2d")!;
@@ -58,35 +67,19 @@ export class Overview {
     const w = this.width(), dpr = window.devicePixelRatio || 1;
     if (!w) return;
     const px = (t: number) => Math.round((t / d.total) * w);
+    const b = this.baseOf;
+    if (b.tracks !== d.tracks || b.sections !== d.sections || b.w !== w || b.dpr !== dpr || b.total !== d.total) this.drawBase(d, w, dpr);
+    const p = this.pinsOf;
+    if (p.pins !== d.pins || p.w !== w || p.total !== d.total) this.pinsOf = { pins: d.pins, w, total: d.total, key: d.pins.map(px).join() };
     // What can be seen at this size: ticks rounded to pixels, so playing doesn't redraw every frame.
-    const ts = this.tracksSig;
-    if (ts.tracks !== d.tracks || ts.w !== w || ts.total !== d.total)
-      this.tracksSig = { tracks: d.tracks, w, total: d.total, sig: d.tracks.map((t) => [t.color, t.clips.map((c) => c.map(px))]).join("|") + JSON.stringify(d.tracks.length) };
-    const sig = [w, dpr, d.total, px(d.playhead), d.view.map(px), d.loop && [px(d.loop.s), px(d.loop.e), d.loop.on],
-      d.pins.map(px), d.sections.map((s) => s.map(px))].join("|") + this.tracksSig.sig;
+    const sig = [this.baseOf.n, px(d.playhead), d.view.map(px), d.loop && [px(d.loop.s), px(d.loop.e), d.loop.on], this.pinsOf.key].join("|");
     this.d = d;
     if (sig === this.sig) return;
     this.sig = sig;
-    if (this.el.width !== Math.round(w * dpr)) { this.el.width = Math.round(w * dpr); this.el.height = Math.round(OVERVIEW_H * dpr); }
     const c = this.c, H = OVERVIEW_H;
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.drawImage(this.base, 0, 0);
     c.setTransform(dpr, 0, 0, dpr, 0, 0);
-    c.fillStyle = C.panel;
-    c.fillRect(0, 0, w, H);
-    // Sections, every other one a little lighter.
-    d.sections.forEach(([s, e], i) => {
-      if (i % 2) return;
-      c.fillStyle = "rgba(255,255,255,0.07)";
-      c.fillRect(this.x(s), 0, this.x(e) - this.x(s), H);
-    });
-    // One line per track, squeezed down to a pixel each when there are many.
-    const top = 6, room = H - 11, n = Math.max(1, d.tracks.length);
-    const pitch = Math.max(1, Math.min(5, room / n)), line = pitch >= 3 ? pitch - 1 : pitch;
-    d.tracks.forEach((t, i) => {
-      const y = top + i * pitch;
-      if (y + line > top + room) return;
-      c.fillStyle = t.color;
-      for (const [s, e] of t.clips) c.fillRect(this.x(s), y, Math.max(1, this.x(e) - this.x(s)), line);
-    });
     // The loop along the top, light blue while on.
     if (d.loop && d.loop.e > d.loop.s) {
       c.fillStyle = d.loop.on ? C.selTime : C.sel;
@@ -94,17 +87,52 @@ export class Overview {
     }
     // Comment pins along the bottom.
     c.fillStyle = C.white;
-    for (const p of d.pins) c.fillRect(Math.round(this.x(p)) - 1, H - 4, 3, 3);
+    for (const t of d.pins) c.fillRect(Math.round(this.x(t)) - 1, H - 4, 3, 3);
     // My view.
-    const a = Math.round(this.x(d.view[0])), b = Math.round(this.x(d.view[1]));
+    const a = Math.round(this.x(d.view[0])), e = Math.round(this.x(d.view[1]));
     c.fillStyle = "rgba(255,255,255,0.07)";
-    c.fillRect(a, 0, Math.max(2, b - a), H);
+    c.fillRect(a, 0, Math.max(2, e - a), H);
     c.strokeStyle = BOX;
     c.lineWidth = 2;
-    c.strokeRect(a + 1, 1, Math.max(2, b - a - 2), H - 2);
+    c.strokeRect(a + 1, 1, Math.max(2, e - a - 2), H - 2);
     // The playhead.
     c.fillStyle = C.white;
     c.fillRect(Math.round(this.x(d.playhead)), 0, 1, H);
+  }
+
+  /** The background, sections and every track's clips, into the image kept aside (and the strip's size). */
+  private drawBase(d: OverviewData, w: number, dpr: number) {
+    const W = Math.round(w * dpr), Hd = Math.round(OVERVIEW_H * dpr);
+    for (const cv of [this.el, this.base]) if (cv.width !== W || cv.height !== Hd) { cv.width = W; cv.height = Hd; }
+    this.baseOf = { tracks: d.tracks, sections: d.sections, w, dpr, total: d.total, n: this.baseOf.n + 1 };
+    const c = this.base.getContext("2d")!, H = OVERVIEW_H, x = (t: number) => (t / d.total) * w;
+    c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    c.fillStyle = C.panel;
+    c.fillRect(0, 0, w, H);
+    // Sections, every other one a little lighter.
+    d.sections.forEach(([s, e], i) => {
+      if (i % 2) return;
+      c.fillStyle = "rgba(255,255,255,0.07)";
+      c.fillRect(x(s), 0, x(e) - x(s), H);
+    });
+    // One line per track, squeezed down to a pixel each when there are many.
+    const top = 6, room = H - 11, n = d.tracks.length;
+    if (n <= room) {
+      const pitch = Math.max(1, Math.min(5, room / Math.max(1, n))), line = pitch >= 3 ? pitch - 1 : pitch;
+      d.tracks.forEach((t, i) => {
+        c.fillStyle = t.color;
+        for (const [s, e] of t.clips) c.fillRect(x(s), top + i * pitch, Math.max(1, x(e) - x(s)), line);
+      });
+      return;
+    }
+    // More tracks than pixel rows: rows of device pixels, and tracks that land in one row share it.
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    const rows = Math.floor(room * dpr), y0 = Math.round(top * dpr);
+    d.tracks.forEach((t, i) => {
+      const r0 = Math.floor((i * rows) / n), r1 = Math.max(r0 + 1, Math.floor(((i + 1) * rows) / n));
+      c.fillStyle = t.color;
+      for (const [s, e] of t.clips) c.fillRect(x(s) * dpr, y0 + r0, Math.max(1, (x(e) - x(s)) * dpr), r1 - r0);
+    });
   }
 
   private hit(x: number): "l" | "r" | "move" | null {
