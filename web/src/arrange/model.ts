@@ -146,6 +146,8 @@ export type Track = {
   vcaOf?: string | null;
   /** The mix group (Pro Tools) this track is in: volume, mute, solo and selection move together. */
   mix?: string | null;
+  /** Solo Safe (Pro Tools' Cmd-click on S): soloing other tracks never mutes it. Shared. */
+  safe?: boolean;
 };
 /** Whether a track can hold clips: a group or a VCA can't. */
 export const holdsClips = (t: Track | undefined) => !!t && t.kind === "audio" && !t.group && !t.vca;
@@ -193,6 +195,8 @@ export type Clip = {
   tf?: [number, number, string];
   /** Muted (Pro Tools' Clip Mute, Live's 0): kept on the timeline, greyed, not heard or exported. */
   mute?: boolean;
+  /** Locked (Pro Tools' Time Lock, Ardour's Lock): it can't be moved or trimmed until unlocked. Shared. */
+  lock?: boolean;
   /** Its own color (a track color index), else the track's. */
   color?: number;
   /** A repeat made by dragging the loop corner (Logic's loop pointer): the id of the clip it repeats. */
@@ -561,6 +565,7 @@ export class Model {
           vca: kind === "audio" && d.get("vca") === true,
           vcaOf: kind === "audio" ? peer.or(peer.str, d.get("vcaOf"), null) : null,
           mix: kind === "audio" ? peer.or(peer.str, d.get("mix"), null) : null,
+          ...(d.get("safe") === true ? { safe: true } : {}),
         };
       });
   }
@@ -634,6 +639,7 @@ export class Model {
         ...(c.get("spot") === true ? { spot: true } : {}),
         ...(peer.or(peer.timeAnchor, c.get("tf"), null) ? { tf: peer.or(peer.timeAnchor, c.get("tf"), null)! } : {}),
         ...(c.get("mute") === true ? { mute: true } : {}),
+        ...(c.get("lock") === true ? { lock: true } : {}),
         ...(clipColor(c.get("color")) !== null ? { color: clipColor(c.get("color"))! } : {}),
         ...(typeof c.get("lg") === "string" ? { lg: c.get("lg") as string } : {}),
         ...(c.get("xs") === "eqp" || c.get("xs") === "lin" ? { xs: c.get("xs") as "eqp" | "lin" } : {}),
@@ -1000,6 +1006,11 @@ export class Model {
     const node = this.trackNode(id);
     if (!node) return;
     for (const [k, v] of Object.entries(fields)) node.data.set(k, v as never);
+    this.doc.commit();
+  }
+  /** Solo Safe on or off for several tracks, one undo step. */
+  setSoloSafe(ids: string[], on: boolean) {
+    for (const id of ids) { const d = this.trackNode(id)?.data; if (d) { if (on) d.set("safe", true); else d.delete("safe"); } }
     this.doc.commit();
   }
   setMasterVolume(db: number) {
@@ -1719,11 +1730,12 @@ export class Model {
   }
 
   /** Clip Mute and clip color on several clips, one undo step. A color of null: the track's again. */
-  setClipLook(ids: string[], look: { mute?: boolean; color?: number | null }) {
+  setClipLook(ids: string[], look: { mute?: boolean; color?: number | null; lock?: boolean }) {
     for (const id of ids) {
       const m = this.clip(id);
       if (!m) continue;
       if (look.mute !== undefined) { if (look.mute) m.set("mute", true); else m.delete("mute"); }
+      if (look.lock !== undefined) { if (look.lock) m.set("lock", true); else m.delete("lock"); }
       if (look.color !== undefined) { if (look.color === null) m.delete("color"); else m.set("color", look.color); }
     }
     this.doc.commit();
@@ -2034,6 +2046,52 @@ export class Model {
       this.copySound(right, { ...c, fades: null });
     }
     this.doc.commit();
+  }
+
+  /** Copies the automation points in [s, e) to start at `to`, every lane. Doesn't commit. */
+  private copyAutoRange(s: number, e: number, to: number) {
+    this.settleAuto();
+    const pts = this.doc.getMap("autoPts"), shifts = this.shifts(), hidden = this.autoHidden();
+    for (const id of [...pts.keys()]) {
+      if (hidden.has(id)) continue;
+      const p = peer.valid(peer.autoPt, pts.get(id), `automation point ${id}`);
+      const tick = p ? p[1] + (shifts.get(id) ?? 0) : -1;
+      if (!p || tick < s || tick >= e) continue;
+      const nid = newId();
+      pts.set(nid, [p[0], Math.round(tick - s + to) - this.shiftOf(nid), p[2], p[3] ?? 0]);
+    }
+  }
+  /**
+   * Ardour's Copy/Paste Section (Leo 2026-10-29): the song between s and e,
+   * every track's clips and automation, put in at `to`; what was from `to` on
+   * moves later. The section's marker comes along under the same name. Returns
+   * the new marker's id. Commits as it goes: wrap it in one undo group.
+   */
+  copySongRange(s: number, e: number, to: number, marker?: Marker): string | null {
+    const len = Math.round(e - s);
+    if (len <= 0) return null;
+    this.insertTime(to, len);
+    // The source moved later when it was at or after `to`.
+    const a = s >= to ? s + len : s, b = a + len;
+    const pieces = this.rangePieces(this.tracks().map((t) => t.id), a, b);
+    if (pieces.length) this.pasteClips(pieces.map((c) => ({ clip: c, span: { ...c.span, s: c.span.s - a + to }, lane: null })));
+    this.copyAutoRange(a, b, to);
+    let id: string | null = null;
+    if (marker) {
+      id = this.addMarker(to, marker.name);
+      const v = this.markerMap.get(id);
+      if (v instanceof LoroMap) {
+        if (marker.color !== undefined) v.set("color", marker.color);
+        if (marker.time) v.set("lock", true);
+      }
+    }
+    this.doc.commit();
+    return id;
+  }
+  /** Deletes a section's marker and its time from the whole song (Ardour's Delete Section). One undo step. */
+  deleteSongRange(markerId: string | null, s: number, e: number) {
+    if (markerId) { this.markerMap.delete(markerId); this.doc.commit(); }
+    this.deleteTime(s, e);
   }
 
   private moveMarker(m: Marker, tick: number) {

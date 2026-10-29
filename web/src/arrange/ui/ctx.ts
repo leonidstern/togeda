@@ -269,6 +269,12 @@ export type Ctx = {
     renameProject(name: string): Promise<void>;
     /** Mute or solo a track (and the other selected ones); all: every track, as Option-click in Pro Tools. */
     fold(track: string): void; mute(track: string, all?: boolean): void; solo(track: string, all?: boolean): void; arm(track: string): void;
+    /** A song section (Ardour's section edits): go there, duplicate it, or delete it with its time. */
+    section(key: string, op: "go" | "duplicate" | "delete-time"): void;
+    /** Moves a section's time before or after another section, every track with it. */
+    moveSection(key: string, target: string, after: boolean): void;
+    /** Solo Safe on or off (Pro Tools' Cmd-click on S), on the track and the other selected ones. */
+    soloSafe(track: string): void;
     /** Hides or shows tracks for me (Pro Tools' Tracks list). */
     hideTracks(ids: string[], hide: boolean): void;
     /** Selects a track and scrolls it into view (Find Track, the Tracks list). */

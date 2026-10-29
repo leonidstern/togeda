@@ -57,6 +57,10 @@ follow, add one line here in the same PR.
   for Render), Cmd+Option+F is Find Track (Crossfade on F), and Stop returns
   the playhead to where play started (Control+N toggles; other sets don't).
   Point edits (split, paste, fades, trims) use the insert line while stopped.
+- Ardour edit picks (Leo 2026-10-29): Lock Clips is Pro Tools' Time Lock
+  (no move, nudge or trim; shared; an Option-copy still works), Solo Safe is
+  shared (Cmd-click S), section edits (duplicate, move, delete with time, the
+  Sections list) move every track's clips and automation.
 - Test personas are long-time Pro Tools and Logic users: critique a feature
   against what they expect there.
 - Permissive licences only (MIT, BSD, zlib, Apache, MIT-0). GPL/AGPL/LGPL code

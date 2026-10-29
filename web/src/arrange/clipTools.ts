@@ -8,7 +8,7 @@ import { wav } from "./commit";
 import type { Engine } from "./engine";
 import { HANDLE } from "./process";
 import { RATE, type Media } from "./media";
-import type { Clip, GainPt, Model } from "./model";
+import { gainLineDb, type Clip, type GainPt, type Model } from "./model";
 import type { WarpMarker } from "./warpmap";
 
 export type ClipToolDeps = {
@@ -22,6 +22,30 @@ async function played(d: ClipToolDeps, c: Clip): Promise<Float32Array[]> {
   const a = d.media.get(c.blob!);
   if (!a?.channels.length) throw new Error(`The audio of “${c.name}” isn't loaded yet. Try again in a moment.`);
   return c.ch != null ? [a.channels[c.ch] ?? a.channels[0]] : a.channels.slice(0, 2);
+}
+
+/**
+ * Each clip's peak in dB with its gain line but without its Gain (the field
+ * Normalize sets), over the part of the file it plays. -Infinity when silent.
+ */
+export async function clipPeaks(d: ClipToolDeps, clips: Clip[]): Promise<number[]> {
+  const out: number[] = [];
+  for (const c of clips) {
+    const chans = await played(d, c);
+    const line = { gainDb: 0, gp: c.gp };
+    let peak = 0;
+    const end = Math.min(c.span.o + c.span.n, chans[0]?.length ?? 0);
+    for (let f0 = Math.max(0, c.span.o); f0 < end; f0 += 256) { // the line in dB per 256 frames, the louder end
+      const f1 = Math.min(end, f0 + 256);
+      let m = 0;
+      for (const ch of chans) for (let f = f0; f < f1; f++) { const v = Math.abs(ch[f]); if (v > m) m = v; }
+      if (!m) continue;
+      const g = c.gp.length ? 10 ** (Math.max(gainLineDb(line, f0), gainLineDb(line, f1)) / 20) : 1;
+      if (m * g > peak) peak = m * g;
+    }
+    out.push(peak > 0 ? 20 * Math.log10(peak) : -Infinity);
+  }
+  return out;
 }
 
 /**

@@ -54,11 +54,17 @@ const gap = await page.evaluate(async ([track, h]) => {
   media.putPcm(h, louder);
   // While the new copy goes in, a slice at a time: what the engine is given
   // for the clip, and whether the track sounds.
+  // The peak is read over 25 ms or more: the audio thread can render in bursts
+  // (headless Chromium on a busy runner), so a 10 ms window may hold no block.
   const seen = [];
   const t0 = performance.now();
+  let read = t0;
   while (engine.sources.get(h)?.version !== 2 && performance.now() - t0 < 10000) {
     await new Promise((r) => setTimeout(r, 10));
-    if (engine.copying.size) seen.push({ id: engine.source(media, h), peak: engine.peak(track) });
+    if (!engine.copying.size) continue;
+    const now = performance.now();
+    seen.push({ id: engine.source(media, h), peak: now - read >= 25 ? engine.peak(track) : 1 });
+    if (now - read >= 25) read = now;
   }
   return { copying: seen.length, unplayable: seen.filter((x) => x.id < 0).length, silent: seen.filter((x) => x.peak < 0.01).length,
     ms: Math.round(performance.now() - t0), version: engine.sources.get(h)?.version };

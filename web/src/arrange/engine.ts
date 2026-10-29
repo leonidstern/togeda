@@ -426,10 +426,12 @@ export class Engine {
     // A VCA mutes, solos and turns its tracks (Pro Tools' VCA Master); it plays nothing itself.
     const byId = new Map(tracks.map((t) => [t.id, t]));
     const vcaOf = (t: Track) => { const v = t.vcaOf ? byId.get(t.vcaOf) : undefined; return v?.vca ? v : undefined; };
+    // Solo Safe: while a track (or a return) is soloed, a safe one of the same kind plays as if soloed too.
+    const soloT = tracks.some((t) => local.solo.has(t.id)), soloR = returns.some((t) => local.solo.has(t.id));
     [...tracks, ...returns].forEach((t, i) => {
       const v = vcaOf(t);
       m._daw_project_track(i, t.vca ? 0 : gain(t), livePan.get(t.id) ?? t.pan, t.mute || v?.mute ? 1 : 0,
-        local.solo.has(t.id) || (!!v && local.solo.has(v.id)) ? 1 : 0, linkOf(t.id));
+        local.solo.has(t.id) || (!!v && local.solo.has(v.id)) || (!!t.safe && (t.kind === "return" ? soloR : soloT)) ? 1 : 0, linkOf(t.id));
       if (v) m._daw_project_vca?.(i, gain(v));
     });
     returns.forEach((r, ri) => {
