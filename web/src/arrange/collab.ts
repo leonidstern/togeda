@@ -753,7 +753,8 @@ export async function mountCollab(h: CollabHooks) {
 
   // ---------- Comments doc (CD-18) ----------
 
-  comments = await openProject<{ colorIdx: number }>({ project, relayUrl: h.relayUrl, devUser: devUser(), doc: "comments" }, {});
+  // It has no presence: whether anyone else is here comes from the project's socket.
+  comments = await openProject<{ colorIdx: number }>({ project, relayUrl: h.relayUrl, devUser: devUser(), doc: "comments", alone: () => sync.alone() }, {});
   cmap = comments.doc.getMap("comments");
   model.timeComments = () => {
     const out: { id: string; s: number; track: string | null }[] = [];

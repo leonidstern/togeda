@@ -28,7 +28,11 @@ requirement IDs such as CD-54 or ENG-87 in code comments point there.
 A project is one Loro document (CRDT). Each browser edits its own copy and
 sends changes through the relay (`services/relay`), which keeps the document
 in Postgres and passes changes to everyone in the room. Presence (cursors,
-playheads) goes through the same socket. Plug-in slots, racks, Session View
+playheads) goes through the same socket. A browser alone in a project sends
+no presence (joining says it once, and it all goes out when someone comes),
+sends its edits together at most every 2 s, and a tab hidden for 10 minutes
+with everything saved closes its sockets until it's shown, so the relay can
+unload the room (`web/src/sync/client.ts`). Plug-in slots, racks, Session View
 slots and warp markers are stored as flat keys so that edits by two people at
 once merge instead of overwriting each other.
 

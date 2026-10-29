@@ -259,6 +259,11 @@ follow, add one line here in the same PR.
 - Waveforms like Logic (outer peak + inner RMS); clips solid in track color
   with a darker waveform. A peak rim under 4 px round the RMS isn't drawn
   (the RMS fills to the peak; Leo 2026-10-29 "drop" the grey outline).
+- Solo server use (Leo 2026-10-29, "ok" on options 1-4): alone in a project
+  a browser sends no presence, sends edits together every 2 s, and a tab
+  hidden 10 minutes with everything saved closes its sockets. Every edit
+  still goes to the server: it's the backup (keeping solo projects only in
+  the browser was not taken).
 - Storage cleanup (Leo 2026-10-28): projects in Trash are deleted for good
   after 30 days; a blob no project references is deleted 30 days later;
   unverified uploads after 7 days (media-jobs cleanup.rs). No "Delete
