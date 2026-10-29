@@ -20,6 +20,7 @@ import {
 import type { BridgeClient } from "../bridge/client";
 import { fileDrag } from "../drags";
 import { inTextField } from "../../ui/nativeMenu";
+import { isMac } from "../keys";
 import { useApp, type MenuEntry } from "./ctx";
 import { TRACK } from "../../palette";
 import { ago, api, ApiError, homeUrl, projectUrl, signOut } from "../../account";
@@ -50,7 +51,7 @@ type Item = {
   go?: () => void;                     // a click goes there (another project)
   dropTo?: string | null;              // a Project Audio folder (null: the top level) that takes dropped files
   shown?: { on: boolean; set: (on: boolean) => void }; // a track in the Tracks list: shown or hidden for me
-  reorder?: (from: string, after: boolean) => void;    // a section in the Sections list: another one dropped before or after it
+  reorder?: (from: string, after: boolean, copy: boolean) => void;    // a section in the Sections list: another one dropped before or after it
 };
 
 const SECTION_NAMES: Record<Section, string> = { projects: "Projects", project: "Project Audio", tracks: "Tracks", sections: "Sections", recordings: "Recordings", library: "My Library", plugins: "Plug-ins", places: "Places" };
@@ -191,7 +192,7 @@ export function Browser() {
         key: `sec:${x.key}`, title: x.name, icon: "section" as RowIcon, color: m?.color !== undefined ? TRACK[m.color] : "var(--color-text2)",
         sub: `Bar ${bar}${bars > 0 ? ` · ${bars} bar${bars === 1 ? "" : "s"}` : ""}${Number.isFinite(x.end) ? "" : " · to the end"}`,
         click: () => app.act.section(x.key, "go"),
-        reorder: canEdit() ? (from, after) => app.act.moveSection(from, x.key, after) : undefined,
+        reorder: canEdit() ? (from, after, copy) => app.act.moveSection(from, x.key, after, copy) : undefined,
         menu: [
           { id: "b-sec-go", label: "Go to Section", run: () => app.act.section(x.key, "go") },
           { id: "b-sec-dup", label: "Duplicate Section", disabled: !canEdit(), run: () => app.act.section(x.key, "duplicate") },
@@ -307,7 +308,7 @@ export function Browser() {
     : here === "places" ? places.hint
     : here === "projects" ? ""
     : here === "tracks" ? "Untick a track to hide it: only you stop seeing it, everyone else keeps it. Click a track to go to it."
-    : here === "sections" ? "Click a section to go there. Drag one above or below another to move it in the song, with every track's clips and automation."
+    : here === "sections" ? `Click a section to go there. Drag one above or below another to move it in the song, with every track's clips and automation; ${isMac ? "Option" : "Alt"}-drag to copy it.`
     : "Drag onto a track, or onto empty space for a new track.";
 
   const rows = useRows(list, items);
@@ -465,9 +466,6 @@ export function Browser() {
         </label>
       </div>
 
-      {/* The sections and Collections scroll on their own when the panel is short (Detail View open on a
-          900 px screen), so the list below always keeps room for a few rows. */}
-      <div className="shrink min-h-0 overflow-y-auto flex flex-col">
       {/* On a short window the sections sit two to a row, so the list below keeps room for more than one row (U5). */}
       <nav aria-label="Browser sections" className="flex-none flex flex-col gap-px px-2 py-1.5 [@media(max-height:760px)]:grid [@media(max-height:760px)]:grid-cols-2 [@media(max-height:760px)]:gap-x-1 [@media(max-height:760px)]:px-1.5">
         {(["projects", "project", "tracks", "sections", "recordings", "library", "plugins", "places"] as Section[]).map((s) => {
@@ -512,7 +510,6 @@ export function Browser() {
           );
         })}
       </nav>
-      </div>
       <div className="h-px flex-none bg-line" />
 
       <div className="h-9 flex-none flex items-center gap-2 px-3">
@@ -560,7 +557,7 @@ export function Browser() {
 
       <div ref={list} id="browser-list" role="listbox" aria-label={head} tabIndex={0} onKeyDown={onKey} data-plugin-row={current?.plugin ? "" : undefined}
         aria-activedescendant={current ? `b-${current.key}` : undefined}
-        className="flex-1 min-h-40 overflow-y-auto outline-none flex flex-col gap-px px-2 pb-1">
+        className="flex-1 min-h-0 overflow-y-auto outline-none flex flex-col gap-px px-2 pb-1">
         {items.length > 0 && (
           <div role="presentation" className="flex-none flex flex-col gap-px" style={{ paddingTop: rows.before, paddingBottom: rows.after }}>
             {items.slice(rows.first, rows.last + 1).map((i) => i.group
@@ -680,7 +677,7 @@ function Row({ item: i, measure, selected, playing, onSelect, onAdd, onMenu, onD
       data-item={i.key} draggable={!!i.type || !!i.reorder}
       // What a click, double-click or drag does with this row, in the info bar (I4).
       data-info={[i.title, i.sub, i.len].filter(Boolean).join(" · ") + (i.go ? ". Click to open this project."
-        : i.reorder ? ". Click to go there; drag it above or below another section to move it in the song."
+        : i.reorder ? `. Click to go there; drag it above or below another section to move it in the song, ${isMac ? "Option" : "Alt"}-drag to copy it.`
         : i.toggle && !i.type ? ". Click the arrow to open or close it."
         : i.type ? ". Drag it onto a track, or double-click to add it to the selected track." : "")}
       className={cx("flex-none flex items-center gap-2 rounded-2 pr-2 py-1 cursor-default select-none", tall ? "min-h-10" : "min-h-ctl",
@@ -689,7 +686,7 @@ function Row({ item: i, measure, selected, playing, onSelect, onAdd, onMenu, onD
         mark === "before" && "shadow-[inset_0_1px_0_0_var(--color-accent)]", mark === "after" && "shadow-[inset_0_-1px_0_0_var(--color-accent)]")}
       onClick={onSelect} onDoubleClick={onAdd}
       onDragOver={(e) => {
-        if (sectionOver(e)) { e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = "move"; setMark(half(e)); return; }
+        if (sectionOver(e)) { e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = e.altKey ? "copy" : "move"; setMark(half(e)); return; }
         if (!takes(e)) return; e.preventDefault(); e.stopPropagation(); if (i.dropTo !== null) setOver(true);
       }}
       onDragLeave={() => { setOver(false); setMark(null); }}
@@ -697,7 +694,8 @@ function Row({ item: i, measure, selected, playing, onSelect, onAdd, onMenu, onD
         if (sectionOver(e)) {
           e.preventDefault(); e.stopPropagation(); setMark(null);
           const from = e.dataTransfer.getData(DRAG.section);
-          if (from && `sec:${from}` !== i.key) i.reorder!(from, half(e) === "after");
+          // Option (Alt) copies, onto itself too (a copy right after it); a plain drag moves.
+          if (from && (e.altKey || `sec:${from}` !== i.key)) i.reorder!(from, half(e) === "after", e.altKey);
           return;
         }
         if (!takes(e)) return;
@@ -707,7 +705,7 @@ function Row({ item: i, measure, selected, playing, onSelect, onAdd, onMenu, onD
       onPointerEnter={() => { if (i.hash) browse.prepareOut(i.hash); }}
       onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); onMenu(e.clientX, e.clientY); }}
       onDragStart={(e) => {
-        if (i.reorder) { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData(DRAG.section, i.key.slice(4)); e.dataTransfer.setData("text/plain", i.title); return; }
+        if (i.reorder) { e.dataTransfer.effectAllowed = "copyMove"; e.dataTransfer.setData(DRAG.section, i.key.slice(4)); e.dataTransfer.setData("text/plain", i.title); return; }
         if (!i.type || !i.data) return;
         e.dataTransfer.effectAllowed = "copy";
         e.dataTransfer.setData(i.type, i.data);

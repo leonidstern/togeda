@@ -91,7 +91,8 @@ export const MACROS = 8;
 /** What a mapped parameter is at a macro value. */
 export const macroValue = (m: MacroMap, v: number) => m.min + (m.max - m.min) * v;
 /** Whether a slot is off: its own switch, or its rack's. */
-export const fxOff = (t: Pick<Track, "racks">, s: FxSlot) => s.bypass || (!!s.rack && !!t.racks.find((r) => r.id === s.rack)?.bypass);
+/** A plug-in that doesn't run: bypassed, in a bypassed rack, or on an inactive track. */
+export const fxOff = (t: Pick<Track, "racks" | "off">, s: FxSlot) => !!t.off || s.bypass || (!!s.rack && !!t.racks.find((r) => r.id === s.rack)?.bypass);
 /** A saved parameter: `steps` is how many values it has when it steps (2: on/off), absent when smooth. */
 export type FxParamInfo = { id: string; name: string; unit: string; text: string; steps?: number };
 // base64 chars, 180 KB of settings: one doc update has to fit the relay's
@@ -148,6 +149,8 @@ export type Track = {
   mix?: string | null;
   /** Solo Safe (Pro Tools' Cmd-click on S): soloing other tracks never mutes it. Shared. */
   safe?: boolean;
+  /** Inactive (Pro Tools' Make Inactive): plays nothing, its plug-ins don't run, it can't solo. Shared. */
+  off?: boolean;
 };
 /** Whether a track can hold clips: a group or a VCA can't. */
 export const holdsClips = (t: Track | undefined) => !!t && t.kind === "audio" && !t.group && !t.vca;
@@ -566,6 +569,7 @@ export class Model {
           vcaOf: kind === "audio" ? peer.or(peer.str, d.get("vcaOf"), null) : null,
           mix: kind === "audio" ? peer.or(peer.str, d.get("mix"), null) : null,
           ...(d.get("safe") === true ? { safe: true } : {}),
+          ...(d.get("off") === true ? { off: true } : {}),
         };
       });
   }
@@ -661,6 +665,22 @@ export class Model {
   }
   private shiftOf(id: string): number { return this.shifts().get(id) ?? 0; }
   private shiftBy(id: string, ticks: number) { if (ticks) this.doc.getCounter(`dt:${id}`).increment(ticks); }
+  /**
+   * Comments on a time (they live in the comments doc, collab.ts): their ids,
+   * stored start and track. Delete Time, Insert Silence and tempo changes move
+   * them with the same `dt:<id>` counters, kept in the song so Undo puts them back.
+   */
+  timeComments: () => { id: string; s: number; track: string | null }[] = () => [];
+  /** How far Delete Time, Insert Silence and tempo changes moved a time comment. */
+  commentShift(id: string): number { return this.shiftOf(id); }
+  /** Moves time comments on `tracks` (null: every one) the way `at` says, from where each is now. */
+  private shiftComments(at: (tick: number) => number, tracks: string[] | null = null) {
+    for (const c of this.timeComments()) {
+      if (tracks && !(c.track && tracks.includes(c.track))) continue;
+      const now = c.s + this.shiftOf(c.id);
+      this.shiftBy(c.id, Math.max(0, Math.round(at(now))) - now);
+    }
+  }
   /** A clip's span as stored. */
   private stored(id: string, span: Span): Span {
     const d = this.shiftOf(id);
@@ -1019,6 +1039,11 @@ export class Model {
     this.doc.commit();
   }
   /** Solo Safe on or off for several tracks, one undo step. */
+  /** Make Inactive or Make Active (Track.off). */
+  setInactive(ids: string[], off: boolean) {
+    for (const id of ids) { const d = this.trackNode(id)?.data; if (d) { if (off) d.set("off", true); else d.delete("off"); } }
+    this.doc.commit();
+  }
   setSoloSafe(ids: string[], on: boolean) {
     for (const id of ids) { const d = this.trackNode(id)?.data; if (d) { if (on) d.set("safe", true); else d.delete("safe"); } }
     this.doc.commit();
@@ -2020,6 +2045,7 @@ export class Model {
       if (m.tick >= e) this.shiftBy(m.id, -len);
       else if (m.tick > s) { if (atCut) this.markerMap.delete(m.id); else { this.moveMarker(m, s); atCut = true; } }
     }
+    this.shiftComments((t) => (t >= e ? t - len : t > s ? s : t));
     this.doc.commit();
   }
 
@@ -2048,6 +2074,7 @@ export class Model {
       if (p && p[1] + (shifts.get(id) ?? 0) >= s) this.shiftBy(id, len);
     }
     for (const m of this.markers()) if (m.tick >= s) this.shiftBy(m.id, len);
+    this.shiftComments((t) => (t >= s ? t + len : t));
     this.doc.commit();
   }
 
@@ -2063,6 +2090,7 @@ export class Model {
     for (const c of this.clips()) if (tracks.includes(c.span.t)) lanes.set(`${c.span.t}/${c.lane}`, [c.span.t, c.lane]);
     for (const [t, lane] of lanes.values()) this.clearSpan(t, lane, s, e);
     for (const c of this.clips()) if (tracks.includes(c.span.t) && c.span.s >= e) this.shiftBy(c.id, -len);
+    this.shiftComments((t) => (t >= e ? t - len : t > s ? s : t), tracks);
     this.doc.commit();
   }
   /** Insert Silence on `tracks` only: their clips from s on move `len` later, a clip across s is split. One undo step. */
@@ -2080,6 +2108,7 @@ export class Model {
         offset: c.span.o + head, lane: c.lane, ch: c.ch }, false);
       this.copySound(right, { ...c, fades: null });
     }
+    this.shiftComments((t) => (t >= s ? t + len : t), tracks);
     this.doc.commit();
   }
 
@@ -2684,6 +2713,9 @@ export class Model {
       if (p && timed.has(p[0].slice(0, p[0].lastIndexOf("/")))) pts.set(id, [p[0], to(p[1] + d) - d, p[2], p[3] ?? 0]);
     }
     for (const m of this.markers()) if (m.time) this.moveMarker(m, to(m.tick));
+    // Comments keep their time with a picture (as sections do) or on a Time track.
+    if (this.video()) this.shiftComments(to);
+    else this.shiftComments(to, [...timed]);
   }
   /** Marks clips spotted to the picture (see Clip.spot). */
   setSpotted(ids: string[]) {

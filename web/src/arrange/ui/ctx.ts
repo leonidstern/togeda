@@ -277,7 +277,8 @@ export type Ctx = {
     /** A song section (Ardour's section edits): go there, duplicate it, or delete it with its time. */
     section(key: string, op: "go" | "duplicate" | "delete-time"): void;
     /** Moves a section's time before or after another section, every track with it. */
-    moveSection(key: string, target: string, after: boolean): void;
+    /** Moves (or with `copy`, copies) a section before or after another one. */
+    moveSection(key: string, target: string, after: boolean, copy?: boolean): void;
     /** Solo Safe on or off (Pro Tools' Cmd-click on S), on the track and the other selected ones. */
     soloSafe(track: string): void;
     /** Hides or shows tracks for me (Pro Tools' Tracks list). */

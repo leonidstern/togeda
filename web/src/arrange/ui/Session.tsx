@@ -632,7 +632,7 @@ function CompactStrip({ c }: { c: Col | null }) {
   const { id, db, pan, name } = useStrip(c);
   const returns = model.returns();
   return (
-    <div data-strip={c ? id : undefined} className="h-full flex-none flex gap-1 p-1 bg-panel rounded-1 overflow-hidden" style={{ width: c ? COL : MAIN }}>
+    <div data-strip={c ? id : undefined} className={cx("h-full flex-none flex gap-1 p-1 bg-panel rounded-1 overflow-hidden", c?.t.off && "opacity-40")} style={{ width: c ? COL : MAIN }}>
       <div className="flex-1 min-w-0 grid grid-cols-2 auto-rows-[22px] gap-1 content-start">
         {c ? <><Activator c={c} /><SoloButton c={c} /></> : <span className="col-span-2 h-ctl-sm flex items-center px-1 text-sm font-medium">Main</span>}
         <VolumeBox id={id} db={db} name={name} />
@@ -655,7 +655,7 @@ function LiveStrip({ c }: { c: Col | null }) {
   const returns = model.returns();
   const sends = c?.kind === "audio" && !c.t.vca ? returns : [];
   return (
-    <div data-strip={c ? id : undefined} className="h-full flex-none flex flex-col gap-1.5 px-1.5 pt-1.5 pb-2 bg-panel rounded-1 overflow-hidden"
+    <div data-strip={c ? id : undefined} className={cx("h-full flex-none flex flex-col gap-1.5 px-1.5 pt-1.5 pb-2 bg-panel rounded-1 overflow-hidden", c?.t.off && "opacity-40")}
       style={{ width: c ? COL : MAIN }}>
       {/* Every strip keeps the I/O's and the sends' room, so the faders line up. */}
       <div className="flex-none flex items-start gap-1" style={{ height: IO_H }}>

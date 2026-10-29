@@ -22,7 +22,7 @@ import { SIZE } from "../ui/sizes";
 import { ArrangeCanvas, contentY, MARKERS_H, RULER_H, rowTop, type DrawClip, type Hit, type Pin, type Row, type Scene, type View } from "./canvas";
 import { Overview, type OverviewData } from "./overview";
 import { Engine, dbToGain, type LocalPlayState } from "./engine";
-import { render as renderExport, sweepExportFiles, type ExportContext, type ExportOptions, type ExportPicture } from "./export";
+import { fmtDb as fmtLoud, render as renderExport, sweepExportFiles, type ExportContext, type ExportOptions, type ExportPicture } from "./export";
 import { loadFxState, storeFxState } from "./fxstates";
 import { importAaf } from "./aaf/apply";
 import { importDawproject, type ImportReport } from "./dawproject/apply";
@@ -51,7 +51,7 @@ import { createPluginPanel } from "./bridge/panel";
 import { catalog } from "./bridge/catalog";
 import { App } from "./ui/App";
 import { ALT, isMac, keyLabel, matches, RIGHT_CLICK, type Command } from "./keys";
-import { askForm, askText } from "../ui/ask";
+import { askConfirm, askForm, askText } from "../ui/ask";
 import { accountKeySet, commentKey, type KeySet, localKeySet, saveKeySet } from "./keySet";
 import { loadAccountCollections } from "./collections";
 import type { Ctx, LocalState, MenuEntry, Presence, QuantizeApi } from "./ui/ctx";
@@ -779,9 +779,11 @@ const ctx: Ctx = {
       else if (op === "duplicate") duplicateSection(key);
       else deleteSectionTime(key);
     },
-    moveSection(key, target, after) {
+    moveSection(key, target, after, copy = false) {
       const t = after ? sectionTime(target)?.e : model.sections().find((s) => s.key === target)?.start;
-      if (t !== undefined && key !== target) moveSectionTo(key, t);
+      if (t === undefined) return;
+      if (copy) copySectionTo(key, t);
+      else if (key !== target) moveSectionTo(key, t);
     },
     hideTracks: (ids, hide) => hideTracks(ids, hide),
     showTrack(id) { if (st.hidden.has(id)) hideTracks([id], false); selectTrack(id); reveal(id, null); },
@@ -1101,7 +1103,7 @@ function buildScene(): Scene {
       out.push({
         key, clipId: p.clip.id, row: rowOf.get(t.id)!, s: p.s, e: p.e,
         name: `${lane.name}${lane.by ? ` · ${lane.by}` : ""}`,
-        color: clipLook(p.clip, t), muted: t.mute || launcher.overridden(t.id) || !!p.clip.mute, pending: missing(p.clip.blob),
+        color: clipLook(p.clip, t), muted: t.mute || !!t.off || launcher.overridden(t.id) || !!p.clip.mute, pending: missing(p.clip.blob),
         wave: wave(p.clip, p.s), ring: ring(key), sel: mine.has(key), tag: null, editable: false,
       });
     }
@@ -1121,7 +1123,7 @@ function buildScene(): Scene {
       const g = c.lane ? undefined : foldedInto.get(span.t);
       // A closed group shows its tracks' clips on its own row, dimmed, to see but not edit.
       if (g !== undefined) out.push({ key: `${c.id}^`, clipId: c.id, row: g, s: span.s, e: span.s + model.lengthTicks(c), name: c.name,
-        color: clipLook(c, t), muted: t.mute || !!c.mute, pending: missing(c.blob), wave: wave(c, span.s), ring: null, tag: null, dim: true, editable: false });
+        color: clipLook(c, t), muted: t.mute || !!t.off || !!c.mute, pending: missing(c.blob), wave: wave(c, span.s), ring: null, tag: null, dim: true, editable: false });
       continue; // folded lane
     }
     const s = span.s, e = span.s + model.lengthTicks(c);
@@ -1129,7 +1131,7 @@ function buildScene(): Scene {
     out.push({
       // A processed clip says which version plays, in full (ui/ProcessView.tsx).
       key: c.id, clipId: c.id, row, s, e, name: `${c.lock ? "Locked · " : ""}${c.mute ? "Muted · " : ""}${c.pv?.on ? `${c.name} (${versionLabel(c.pv)})` : c.name}`,
-      color: clipLook(c, trackById.get(span.t) ?? t), muted: t.mute || launcher.overridden(t.id) || !!c.mute,
+      color: clipLook(c, trackById.get(span.t) ?? t), muted: t.mute || !!t.off || launcher.overridden(t.id) || !!c.mute,
       pending: missing(c.blob), loading: loadingOf(c.blob), wave: wave(c, s), ring: ring(c.id), sel: mine.has(c.id), tag: tag(c.id),
       dim: !!c.lane, highlights: c.lane ? (usedBy.get(c.id) ?? []).filter((h) => h.e - h.s > sliver) : undefined, editable: true, top: !!preview?.has(c.id), loop: !c.lane && canEdit() && !!c.blob,
       fade: fades && !c.lane ? { fin: model.srcToTicks(c, fades[0]), fout: model.srcToTicks(c, fades[1], span.o + span.n - fades[1]), inShape: fades[2], outShape: fades[3],
@@ -1143,7 +1145,7 @@ function buildScene(): Scene {
     if (t && row !== undefined) model.repeatSpans(root, looping.end).forEach(({ s, n }, i) => {
       const c = { ...root, span: { ...root.span, s, n } };
       out.push({ key: `${root.id}~${i}`, clipId: root.id, row, s, e: s + model.lengthTicks(c), name: root.name, color: clipLook(root, t),
-        muted: t.mute || !!root.mute, pending: missing(root.blob), wave: wave(c, s), ring: null, tag: null, editable: false, top: true });
+        muted: t.mute || !!t.off || !!root.mute, pending: missing(root.blob), wave: wave(c, s), ring: null, tag: null, editable: false, top: true });
     });
   }
 
@@ -2402,7 +2404,9 @@ function onMove(ev: PointerEvent) {
   // one on the grid snaps to it. Dragged straight to another track, it keeps its time.
   const g = snapTicks() * st.pxPerTick > size.w ? 0 : snapTicks();
   const onGrid = Math.abs(snap(lead.s) - lead.s) < 1;
-  const straight = rowShift && Math.abs(x - d.x0) < 6;
+  // A hand moving down a few tracks drifts sideways a little: up to 16 px, and less than half the
+  // way down, counts as straight down (the scenario tests' PO-05 drifted 9 px).
+  const straight = rowShift && Math.abs(x - d.x0) <= Math.min(16, Math.abs(y - d.y0) / 2);
   let delta = straight ? 0
     : onGrid || free || !g || model.video() ? snap(lead.s + dt, free) - lead.s : Math.round(dt / g) * g;
   // Snap targets (Ardour): the clip's start or end within 8 px of another clip's edge, a section, the loop or the playhead.
@@ -2955,6 +2959,16 @@ function toggleSoloSafe(id: string) {
   undo.step("Solo Safe", () => model.setSoloSafe(ids, on));
   const name = ids.length === 1 ? model.track(id)?.name ?? "The track" : tracksText(ids.length);
   toast(on ? `${name} ${ids.length === 1 ? "is" : "are"} solo safe: soloing other tracks never mutes ${ids.length === 1 ? "it" : "them"}.` : `${name} ${ids.length === 1 ? "is" : "are"} no longer solo safe.`);
+}
+/** Pro Tools' Make Inactive / Make Active on the track (or the selected tracks with it): shared, one undo step. */
+function toggleInactive(id: string) {
+  if (!canEdit()) return;
+  const ids = (selectedTracks().includes(id) ? selectedTracks() : [id]).filter((x) => model.track(x)?.kind === "audio" || model.track(x)?.kind === "return");
+  const off = !model.track(id)?.off;
+  undo.step(off ? "Make Inactive" : "Make Active", () => model.setInactive(ids, off));
+  const name = ids.length === 1 ? model.track(id)?.name ?? "The track" : tracksText(ids.length);
+  toast(off ? `${name} ${ids.length === 1 ? "is" : "are"} inactive: no playback and no plug-ins running, for everyone. Make Active brings ${ids.length === 1 ? "it" : "them"} back.`
+    : `${name} ${ids.length === 1 ? "is" : "are"} active again.`);
 }
 function toggleAudition(key: string) {
   const [track, lane] = key.split("/");
@@ -3754,6 +3768,38 @@ async function normalize() {
 let normTarget = "-1", normEach = true;
 const fmtDb = (db: number) => `${db > 0 ? "+" : ""}${db.toFixed(1)} dB`;
 /**
+ * Ardour's Loudness Analysis: the mix of the range (the selected clips, the loop, or the whole song)
+ * rendered offline, as an export makes it, and its loudness shown. Nothing changes: Main has no default processing.
+ */
+let measuring = false;
+async function measureLoudness() {
+  if (measuring) return;
+  const sel = model.clips().filter((c) => st.selection.includes(c.id));
+  const r: [number, number] | null = st.range ? [st.range.s, st.range.e]
+    : sel.length ? [Math.min(...sel.map((c) => c.span.s)), Math.max(...sel.map((c) => c.span.s + model.lengthTicks(c)))]
+    : st.loop.e > st.loop.s ? [st.loop.s, st.loop.e] : null;
+  if (!model.clips().length) { toast("There's nothing to measure yet: add audio first."); return; }
+  const printing = chains(model).length > 0 && bridge.state === "ready";
+  measuring = true;
+  try {
+    toast("Measuring the loudness…");
+    const res = await renderExport({ model, media, engine, bridge, user: sync.user, project: projectName(), projectId: project },
+      { kind: "mix", mode: "mixing", format: "float32", tracks: [], range: r ? "bars" : "song", bars: r ?? undefined,
+        plugins: printing ? "printed" : "off", tail: "none", notes: "", gainDb: new Map() },
+      (d) => toast(`Measuring the loudness… ${Math.round(d * 100)}%`), new AbortController().signal);
+    const l = res.loudness, where = r ? `${fmtPos(r[0])} to ${fmtPos(r[1])}` : "The whole song";
+    lastLoudness = l;
+    toast(`Measured the loudness: ${fmtLoud(l.lufs, "LUFS")} integrated.`); // replaces the progress toast
+    const skipped = chains(model).length > 0 && !printing ? "\nTracks use plug-ins and Togeda Bridge isn't connected, so this is without them." : "";
+    await askConfirm({ title: "Loudness", ok: "Done", cancel: null, message:
+      `${where}, as an export of the mix makes it.\nIntegrated: ${fmtLoud(l.lufs, "LUFS")}\nTrue peak: ${fmtLoud(l.truePeak, "dBTP")}\nLoudness range: ${l.lra.toFixed(1)} LU\nSample peak: ${fmtLoud(l.samplePeak, "dBFS")}${skipped}` });
+  } catch (e) {
+    toast(`Couldn't measure the loudness: ${e instanceof Error ? e.message : String(e)}.`);
+  } finally { measuring = false; }
+}
+/** The last Measure Loudness result (tests). */
+let lastLoudness: { lufs: number; truePeak: number; lra: number; samplePeak: number } | null = null;
+/**
  * Ardour's Remove Gaps: where nothing plays on the tracks for longer than a
  * threshold, the time comes out down to a gap you choose. A range limits it
  * to its tracks and time; else the selected tracks, or every track. On every
@@ -3910,6 +3956,11 @@ function reveal(trackId: string, tick: number | null) {
   if (tick !== null && (tick < st.scrollTick || tick > st.scrollTick + w * 0.9)) st.scrollTick = Math.max(0, tick - w * 0.1);
   invalidate();
 }
+/** Ardour's Center Playhead: the playhead (the insert line while stopped) to the middle of the view, zoom kept. */
+function centerPlayhead() {
+  st.scrollTick = Math.max(0, playheadTick() - size.w / 2 / st.pxPerTick);
+  invalidate(false);
+}
 function zoomTo(t0: number, t1: number) {
   noteZoom(true);
   zoomBack = { pxPerTick: st.pxPerTick, scrollTick: st.scrollTick, scrollY: st.scrollY };
@@ -4036,6 +4087,13 @@ function moveSectionTo(key: string, to: number) {
     model.deleteSongRange(key, s, s + len);
   });
   toast(`Moved “${x.m.name}” with every track's clips and automation. ${keyLabel("Mod+Z")} puts it back.`);
+}
+/** Option-drag in the Sections list (Ardour's copy): a copy of the section at `to`, everything from there moves later. */
+function copySectionTo(key: string, to: number) {
+  const x = sectionTime(key);
+  if (!x || !canEdit() || (to > x.s && to < x.e)) return;
+  undo.step("Copy Section", () => model.copySongRange(x.s, x.e, to, x.m));
+  toast(`Copied “${x.m.name}” with every track's clips and automation; the rest of the song moved later. ${keyLabel("Mod+Z")} takes it out.`);
 }
 /** Move Section Earlier or Later: it swaps places with the section before or after it. */
 function moveSection(key: string, dir: -1 | 1) {
@@ -4259,6 +4317,7 @@ commands.push(
   { id: "trim-prev", label: "Trim Start to Previous Clip", step: "Trim to Previous Clip", group: "Edit", keys: [], run: () => trimToNeighbor("prev"), enabled: hasSel },
   { id: "close-gaps", label: "Close Gaps", group: "Edit", keys: [], run: closeGaps, enabled: hasSel },
   { id: "remove-gaps", label: "Remove Gaps…", group: "Edit", keys: [], run: () => void removeGaps() },
+  { id: "measure-loudness", label: "Measure Loudness…", group: "Edit", keys: [], run: () => void measureLoudness(), viewer: true },
   { id: "select-after", label: "Select All After Insert Line", group: "Edit", keys: [], run: selectAfter, viewer: true },
   { id: "copy-to-main", label: "Copy Selection to Main", group: "Edit", keys: ["Shift+Alt+ArrowUp"], run: () => copyToMain(), enabled: () => !!st.laneSel },
   { id: "reverse", label: "Reverse Clips", group: "Edit", keys: ["Alt+Shift+R"], run: () => void reverse(), enabled: hasSel },
@@ -4344,6 +4403,7 @@ commands.push(
   { id: "zoom-toggle", label: "Zoom Toggle", group: "View", keys: isMac ? ["Ctl+E"] : [], run: zoomToggle, viewer: true },
   { id: "fit", label: "Fit Song in Window", group: "View", keys: isMac ? ["Ctl+Mod+[", "W"] : ["W"], run: fitSong, viewer: true },
   { id: "fit-tracks", label: "Fit Tracks in Window", group: "View", keys: ["H"], run: fitTracks, viewer: true },
+  { id: "center-playhead", label: "Center Playhead", group: "View", keys: ["Alt+C"], run: centerPlayhead, viewer: true },
   { id: "picture-window", label: "Show or Hide Picture Window", group: "View", keys: ["Mod+9", "Alt+V"], run: () => picEdit.toggleWindow(), enabled: () => !!model.video(), viewer: true },
   // Without a picture: type a bar or a time into Position (Pro Tools' Keypad * or Main Counter).
   { id: "go-tc", label: "Go to Position…", group: "Transport", keys: ["Alt+G", "/", "NumMul"], run: () => (model.video() ? void picEdit.goTo() : typePosition()), viewer: true },
@@ -4655,7 +4715,7 @@ addEventListener("blur", () => { space = null; setCursor(); });
 const REVIEW_KEYS = new Set(["start", "back", "forward", "loop", "select-all", "deselect", "nudge-frame-left", "nudge-frame-right", "taller", "shorter",
   "zoom-in", "zoom-out", "zoom-sel", "zoom-back", "fit", "picture-window", "go-tc", "clock", "info-help", "shortcuts", "play-sel", "section-prev", "section-next", "follow", "wave-up", "wave-down"]);
 // What only means something on the timeline; the Session View has its own keys (sessionKey).
-const ARRANGE_ONLY = new Set(["cut", "copy", "paste", "duplicate", "split", "heal", "crossfade", "fade-in", "fade-out", "remove-crossfade", "gain-up", "gain-down", "delete-time", "insert-time", "delete", "select-all", "deselect",
+const ARRANGE_ONLY = new Set(["center-playhead", "cut", "copy", "paste", "duplicate", "split", "heal", "crossfade", "fade-in", "fade-out", "remove-crossfade", "gain-up", "gain-down", "delete-time", "insert-time", "delete", "select-all", "deselect",
   "nudge-left", "nudge-right", "clip-prev", "clip-next", "nudge-frame-left", "nudge-frame-right", "spot", "hit-next", "hit-prev", "hit-extend", "hit-extend-back", "track-up", "track-down", "taller", "shorter", "fold",
   "zoom-in", "zoom-out", "zoom-sel", "zoom-back", "zoom-toggle", "fit", "fit-tracks", "grid-narrow", "grid-wide", "snap",
   "play-sel", "paste-fill", "repeat", "trim-sel", "trim-start", "trim-end", "shuffle-delete", "restore-sel", "range-up", "range-down", "range-grow-up", "range-grow-down",
@@ -4785,12 +4845,12 @@ function canvasMenu(h: Hit, x = -1, y = -1): MenuEntry[] {
   return [
     ...takeItems,
     ...(inRange ? [cmd("cut"), cmd("copy"), cmd("duplicate"), cmd("repeat"), cmd("paste-fill"), cmd("delete"), "-", cmd("split"), cmd("trim-sel"), cmd("heal"), cmd("crossfade"), cmd("fades"), cmd("strip-silence"), "-",
-      cmd("reverse"), cmd("consolidate"), cmd("quantize-audio"), cmd("normalize"), "-",
+      cmd("reverse"), cmd("consolidate"), cmd("quantize-audio"), cmd("normalize"), cmd("measure-loudness"), "-",
       cmd("shuffle-delete"), cmd("delete-time"), cmd("insert-time-here"), cmd("insert-time"), cmd("remove-gaps"), "-",
       cmd("play-sel"), cmd("loop", { label: "Loop Selection" }), cmd("zoom-sel"), "-"] as MenuEntry[] : []),
     cmd("paste", { label: "Paste Here", run: () => paste(tick, track ?? st.selectedTrack) }),
     cmd("select-all"), cmd("select-after"), cmd("restore-sel"), cmd("restore-sel-fwd"),
-    ...(inRange ? [] : [cmd("remove-gaps")]),
+    ...(inRange ? [] : [cmd("remove-gaps"), cmd("measure-loudness")]),
     "-",
     { id: "playhead-here", label: "Move Playhead Here", run: () => locate(tick) },
     { id: "section-here", label: "Add Section Here", disabled: ro, run: () => addSection(tick) },
@@ -4911,6 +4971,7 @@ function trackMenu(id: string): MenuEntry[] {
     { id: "mute", label: "Mute", checked: t.mute, disabled: ro, run: () => toggleMute(id) },
     { id: "solo", label: "Solo", checked: st.solo.has(id), run: () => toggleSolo(id) },
     { id: "solo-safe", label: "Solo Safe", keys: `${isMac ? "Cmd" : "Ctrl"}-click S`, checked: !!t.safe, disabled: ro, run: () => toggleSoloSafe(id) },
+    { id: "inactive", label: t.off ? "Make Active" : "Make Inactive", disabled: ro, run: () => toggleInactive(id) },
     "-",
     { id: "plugins", label: "Show Plug-ins", run: () => ctx.act.openFx(id) },
     "-",
@@ -4982,6 +5043,7 @@ function trackMenu(id: string): MenuEntry[] {
     { id: "mute", label: "Mute", checked: t.mute, disabled: ro, run: () => toggleMute(id) },
     { id: "solo", label: "Solo", keys: keyLabel("S"), checked: st.solo.has(id), run: () => toggleSolo(id) },
     { id: "solo-safe", label: "Solo Safe", keys: `${isMac ? "Cmd" : "Ctrl"}-click S`, checked: !!t.safe, disabled: ro, run: () => toggleSoloSafe(id) },
+    { id: "inactive", label: t.off ? "Make Active" : "Make Inactive", disabled: ro, run: () => toggleInactive(id) },
     ...(RECORDING ? [{ id: "arm", label: "Arm for Recording", checked: st.armed === id, disabled: ro || rec.on, run: () => ctx.act.arm(id) }] : []),
     ...ioMenu(id, ro),
     // Pro Tools' timebase: Bars (ticks) or Time (samples), Leo 2026-10-28.
@@ -5777,6 +5839,7 @@ addEventListener("beforeunload", (e) => { if (sync.unacked() > 0) e.preventDefau
   get pic() { return pic; }, get picEdit() { return picEdit; }, get tempoEdit() { return tempoEdit; }, quantize: quantizeApi, project: () => project,
   reviewLag: () => reviewLag,
   // Tests: one export's files, as the dialog would make them (./export.ts).
+  lastLoudness: () => lastLoudness,
   exportRender: (o: ExportOptions) => renderExport({ model, media, engine, bridge, user: sync.user, project: "Test", projectId: project },
     o, () => {}, new AbortController().signal),
   scene: () => scene,
