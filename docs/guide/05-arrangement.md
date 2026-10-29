@@ -37,9 +37,17 @@ The ruler has three rows:
   **Option**-click it to delete it. **Section Color** in its menu colors the
   tag, and a faint line runs down the tracks where each section starts.
   **Option+,** and **Option+.** go to the section before or after the
-  playhead.
+  playhead. A section's menu also edits the song by sections, as Ardour
+  does: **Duplicate Section** puts a copy right after it, **Move Section
+  Earlier** and **Later** swap it with its neighbor, and **Delete Section and
+  Its Time** takes it out of the song. Each moves every track's clips and
+  automation with it, in one undo step. The **Sections** list in the browser
+  panel shows them in order: click one to go there, or drag it above or below
+  another to move it in the song.
 - **Bar numbers**: drag up or down to zoom, sideways to scroll; double-click
-  to fit the whole song. A click moves the playhead there.
+  to fit the whole song. A click moves the playhead there. With a range
+  selected, a small blue flag marks its start and its end at the top of the
+  bar numbers: drag one to move that end.
 - **Play strip** (bottom): click to play from there. To draw a new loop,
   press and hold for a moment, then drag, so a slip while clicking doesn't
   make one. The loop brace sits here; drag its ends or its middle. It's
@@ -157,6 +165,21 @@ A clip has two zones, as in Live:
 - **Fades**: drag the small squares at a clip's top corners. Drag the diamond
   up or down to bend the curve; double-click it to make it straight again.
   For exact lengths and shapes, use the [Fades dialog](#the-fades-dialog).
+- **Lock**: **Lock Clip** in the right-click menu keeps the selected clips
+  where they are (Pro Tools' Time Lock): they can't be moved, nudged or
+  trimmed until **Unlock Clip**, and a note says so if you try. A locked clip
+  says **Locked** before its name. The lock is for everyone in the project;
+  an **Option**-drag still copies a locked clip.
+- **Normalize…** (right-click menu) sets clip gain so each selected clip
+  peaks at the level you type (−1 dBFS to start with), or so the loudest of
+  them does and the others keep their balance. The audio file doesn't change.
+- **Quantize Clip Starts to Grid** moves the selected clips' starts to the
+  nearest grid line (the nearest beat with Snap off).
+- **Trim to the next clip**: the **Trim** submenu has **Trim End to Next
+  Clip** and **Trim Start to Previous Clip**, which make the selected clips
+  meet their neighbor on the track, as far as their audio reaches.
+- **Close Gaps** makes each selected clip reach the next selected one on its
+  track and puts a 10 ms crossfade where they meet.
 - **Mute**: **Control+M** (Windows: **Ctrl+M**) mutes the selected clips, or
   use **Mute** in Clip View or the right-click menu. A muted clip is grey,
   says **Muted** before its name, and is silent; the track stays on.
@@ -222,7 +245,11 @@ over the tracks you want. The time is lit on each of those tracks. Hold
 - **Control+P** and **Control+;** move the range to the track above or below;
   add **Shift** to take that track in as well (Mac).
 - **Cmd+Option+Z** (**Restore Last Selection**) brings back the clips or range
-  you had selected before.
+  you had selected before; press it again to go further back.
+  **Cmd+Option+Shift+Z** goes forward again.
+- **Select All After Insert Line** (right-click on empty space) selects the
+  clips that start at or after the insert line (or the playhead), on the
+  selected tracks or, with none selected, on every track.
 
 ![A range over Bass and Keys](images/range.png)
 
@@ -244,6 +271,11 @@ The edit keys on a range:
   clips in the range.
 - **L** loops it, **Z** zooms to it, and **Export** can export just it
   (**Range: Selection**).
+- **Remove Gaps…** (also on empty space without a range) shrinks the
+  silences on the range's tracks, or on the selected tracks, or the whole
+  song: where nothing plays for longer than the first time you type (1 s to
+  start with), the gap shrinks to the second (0.3 s). On every track the
+  sections and automation move too; otherwise only those tracks' clips move.
 
 ### Deleting or adding time in the whole song
 
@@ -427,6 +459,12 @@ clip. **Save to Computer…** and DAWproject exports include the line.
   in the header's menu (Taller, Shorter, Standard, Fit in Window), change the
   selected tracks.
 - **Option**-click a track's number or **S** to mute or solo every track.
+  **Cmd**-click **S** makes a track **Solo Safe** (also in the header's
+  menu): soloing other tracks never mutes it, handy for a reverb return or a
+  click. Its **S** gets an outline. Solo Safe is shared with everyone in the
+  project; soloing stays yours.
+- **Cmd+Option+Up** and **Cmd+Option+Down** move the selected tracks up or
+  down one place (also in the header's menu), each press one undo step.
 - While renaming a track, **Tab** saves the name and opens the next track's,
   **Shift+Tab** the one before.
 - A new track goes right after the selected one. **Cmd+Delete** deletes the

@@ -18,7 +18,7 @@ import { ticksPerBar as barTicks, type TempoMap } from "./tempomap";
 // The ruler, as in Live (Leo 2026-10-27): sections, bar numbers (drag to
 // zoom), and the play strip with the loop brace (click to play from there).
 export const RULER_H = SIZE.ruler;
-const MARKERS_H = 18;
+export const MARKERS_H = 18;
 export const BARS_END = MARKERS_H + 20;
 /** A marker name no one typed: empty, or another DAW's default ("Untitled", "Marker 3", "Locator"). */
 export const madeUpName = (name: string) => /^\s*(untitled|new)?\s*(marker|locator|cue|memory location|section)?\s*\d*\s*$/i.test(name);
@@ -1265,6 +1265,18 @@ export class ArrangeCanvas {
       if (num) { p.setColor(hex(ck, m.color ? C.ink : C.text2, m.color ? 0.7 : 1)); c.drawText(num, x + 7 + lw, 13, p, this.smallFont); }
       if (name) { p.setColor(hex(ck, m.color ? C.ink : C.text)); c.drawText(name, x + 7 + lw + nw, 13, p, this.smallFont); }
     });
+    // My range's ends as small blue flags at the top of the bar numbers (Pro Tools' selection markers); they drag.
+    if (scene.range && scene.range.e > scene.range.s) {
+      p.setColor(hex(ck, C.accent));
+      for (const [t, dir] of [[scene.range.s, 1], [scene.range.e, -1]] as const) {
+        const x = Math.round(this.x(view, t)) - (dir < 0 ? 1 : 0);
+        if (x < -8 || x > w + 8) continue;
+        c.drawRect(ck.XYWHRect(x, MARKERS_H, 1, BARS_END - MARKERS_H), p);
+        const tri = this.poly([x + (dir > 0 ? 0 : 1), MARKERS_H, x + dir * 7 + (dir > 0 ? 1 : 0), MARKERS_H, x + (dir > 0 ? 0 : 1), MARKERS_H + 7]);
+        c.drawPath(tri, p);
+        tri.delete();
+      }
+    }
     // Others' playheads on the ruler only (PUX-44).
     for (const o of scene.others) {
       const x = this.x(view, o.tick);
