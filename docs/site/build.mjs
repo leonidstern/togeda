@@ -168,13 +168,13 @@ for (const f of document.querySelectorAll("figure.video")) {
   show();
 }
 </script>`;
-const shell = (title, cur, body) => `<!doctype html>
+const shell = (title, cur, body, head = "") => `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(title)}</title>
-<base href="/docs/">
+${head}<base href="/docs/">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -198,14 +198,86 @@ ${body.includes("<video") ? VIDEOS : ""}
 `;
 // Under <base href="/docs/"> a bare "#spot" means /docs/#spot (the overview): name the page too.
 const onPage = (body, page) => body.replace(/href="#/g, `href="${page}#`);
+// ---------- Search engines and link previews ----------
+// Each page gets a description (its first paragraph), a canonical address, a picture for link
+// previews (its first video's poster or picture), structured data (the app, the page, its videos)
+// and a place in sitemap.xml.
+const SITE = "https://togeda.app";
+const pageUrl = (slug) => (slug.startsWith("/") ? SITE + slug : `${SITE}/docs/${slug === "./" ? "" : slug}`);
+const gitDate = (file) => { try { return execFileSync("git", ["log", "-1", "--format=%cI", "--", file], { encoding: "utf8" }).trim(); } catch { return ""; } };
+const text = (html) => html.replace(/<[^>]+>/g, "").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/\s+/g, " ").trim();
+/** The first real paragraph, whole sentences up to about 160 characters (a long first sentence is cut at a word). */
+function describe(body) {
+  const first = [...body.matchAll(/<p>([\s\S]*?)<\/p>/g)].map((m) => text(m[1])).find((t) => t.length >= 60) ?? "";
+  let d = "";
+  for (const s of first.match(/.+?[.!?](?=\s|$)/g) ?? [first]) {
+    if (d.length >= 110 || (d + s).length > 200) break;
+    d += s;
+  }
+  d = d.trim() || first;
+  return d.length <= 200 ? d : `${d.slice(0, 157).replace(/\s+\S*$/, "")}…`;
+}
+/** A JPEG's size from its SOF marker. */
+const jpegSize = (file) => {
+  try {
+    const jpg = readFileSync(file);
+    for (let o = 2; o < jpg.length; o += 2 + jpg.readUInt16BE(o + 2)) if (jpg[o + 1] >= 0xc0 && jpg[o + 1] <= 0xc2) return [jpg.readUInt16BE(o + 7), jpg.readUInt16BE(o + 5)];
+  } catch {}
+  return null;
+};
+/** An MP4's length in seconds, from its movie header. */
+const mp4Seconds = (file) => {
+  try {
+    const b = readFileSync(file), i = b.indexOf("mvhd");
+    return b[i + 4] === 1 ? Number(b.readBigUInt64BE(i + 28)) / b.readUInt32BE(i + 24) : b.readUInt32BE(i + 20) / b.readUInt32BE(i + 16);
+  } catch { return 0; }
+};
+const ld = (data) => `<script type="application/ld+json">${JSON.stringify(data).replace(/</g, "\\u003c")}</script>\n`;
+function head(p, title, file) {
+  const url = pageUrl(p.slug), description = describe(p.body), modified = gitDate(file);
+  const src = (p.body.match(/poster="([^"?]+)/) ?? p.body.match(/<img src="([^"?]+)/))?.[1] ?? "videos/together.jpg";
+  const size = jpegSize(join(guide, src));
+  const image = `${SITE}/docs/${src}`;
+  const og = { "og:site_name": "Togeda", "og:type": p.file === "README.md" ? "website" : "article", "og:title": title, "og:description": description, "og:url": url, "og:image": image,
+    ...(size ? { "og:image:width": size[0], "og:image:height": size[1] } : {}), "og:locale": "en_US" };
+  let h = `<meta name="description" content="${esc(description)}">\n<link rel="canonical" href="${url}">\n`;
+  h += Object.entries(og).map(([k, v]) => `<meta property="${k}" content="${esc(String(v))}">\n`).join("");
+  h += `<meta name="twitter:card" content="summary_large_image">\n`;
+  const graph = [];
+  if (p.file === "README.md") {
+    graph.push({ "@type": "WebSite", name: "Togeda guide", url },
+      { "@type": "SoftwareApplication", name: "Togeda", url: "https://studio.togeda.app", applicationCategory: "MultimediaApplication", operatingSystem: "Web browser", description, image });
+  } else if (p.file) {
+    graph.push({ "@type": "TechArticle", headline: p.title, description, url, image, ...(modified ? { dateModified: modified } : {}), publisher: { "@type": "Organization", name: "Togeda", url: SITE } },
+      { "@type": "BreadcrumbList", itemListElement: [{ "@type": "ListItem", position: 1, name: "Togeda guide", item: pageUrl("./") }, { "@type": "ListItem", position: 2, name: p.title, item: url }] });
+  }
+  for (const [, mp4, name] of p.body.matchAll(/<video src="([^"?]+)[^>]*aria-label="([^"]*)"/g)) {
+    const secs = Math.round(mp4Seconds(join(guide, mp4)));
+    graph.push({ "@type": "VideoObject", name: text(name), description: text(name), thumbnailUrl: `${SITE}/docs/${mp4.replace(/\.mp4$/, ".jpg")}`, contentUrl: `${SITE}/docs/${mp4}`,
+      uploadDate: gitDate(join(guide, mp4)) || modified, ...(secs ? { duration: `PT${secs}S` } : {}) });
+  }
+  if (graph.length) h += ld({ "@context": "https://schema.org", "@graph": graph });
+  return h;
+}
+
 pages.forEach((p, n) => {
   const prev = pages[n - 1], next = pages[n + 1];
   const name = (q) => esc(q.file === "README.md" ? "Overview" : q.title);
   const pager = `<nav class="pager" aria-label="Previous and next">${prev ? `<span>Previous: <a href="${prev.slug}">${name(prev)}</a></span>` : "<span></span>"}${next ? `<span>Next: <a href="${next.slug}">${name(next)}</a></span>` : ""}</nav>`;
-  writeFileSync(join(docs, p.file === "README.md" ? "index.html" : `${p.slug}.html`), shell(p.file === "README.md" ? "Togeda guide" : `${p.title} · Togeda guide`, p, `${onPage(p.body, p.slug)}\n${pager}`));
+  // The overview's title is what a search shows for "Togeda": say what it is.
+  const title = p.file === "README.md" ? "Togeda guide: music and sound for picture, together in the browser" : `${p.title} · Togeda guide`;
+  writeFileSync(join(docs, p.file === "README.md" ? "index.html" : `${p.slug}.html`), shell(title, p, `${onPage(p.body, p.slug)}\n${pager}`, head(p, title, join(guide, p.file))));
 });
 // The privacy policy (docs/site/privacy.md) at togeda.app/privacy.
 const privacy = render(readFileSync(join(here, "privacy.md"), "utf8"));
-writeFileSync(join(out, "privacy.html"), shell(`${privacy.title} · Togeda`, null, onPage(privacy.body, "/privacy")));
+writeFileSync(join(out, "privacy.html"), shell(`${privacy.title} · Togeda`, null, onPage(privacy.body, "/privacy"), head({ ...privacy, slug: "/privacy" }, `${privacy.title} · Togeda`, join(here, "privacy.md"))));
 writeFileSync(join(out, "_redirects"), "/ /docs/ 302\n");
+const day = (file) => gitDate(file).slice(0, 10);
+const urls = [...pages.map((p) => [pageUrl(p.slug), day(join(guide, p.file))]), [pageUrl("/privacy"), day(join(here, "privacy.md"))]];
+writeFileSync(join(out, "sitemap.xml"), `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+${urls.map(([u, d]) => `  <url><loc>${u}</loc>${d ? `<lastmod>${d}</lastmod>` : ""}</url>`).join("\n")}
+</urlset>
+`);
+writeFileSync(join(out, "robots.txt"), `User-agent: *\nAllow: /\n\nSitemap: ${SITE}/sitemap.xml\n`);
 console.log(`${pages.length} pages in ${docs}, privacy policy in ${out}`);
