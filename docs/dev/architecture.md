@@ -108,11 +108,17 @@ keeps everything in memory.
    `staging/<upload>`: one PUT up to 16 MiB, else 8 MiB parts, resumable
    after a reload. `POST /v1/blobs/{hash}/complete` queues verification.
 3. media-jobs streams the staged copy, checks the hash, runs `daw-media` for
-   format, peaks (`peaks-v1`) and the 160 kbps Opus proxy (`opus-v1`),
-   copies the original to its content key, and notifies; the relay sends a
-   `BLOB` frame to every room that uses the hash.
+   format and peaks (`peaks-v1`), copies the original to its content key,
+   and notifies; the relay sends a `BLOB` frame to every room that uses the
+   hash. The 160 kbps Opus proxy (`opus-v1`) only helps other computers load
+   fast, so it is made only for a file of a shared project (another member
+   or a share link that's on; `project_shared` in db/migrations/0017):
+   with the peaks when the project is already shared, else when it becomes
+   shared (`queue_proxies` fills `proxy_jobs`, and media-jobs reads the
+   original back through the edge). `blobs.proxy` says it was made.
 4. Cold open: peaks for visible clips, then proxies, then originals, nearest
-   the playhead first, 6 at a time, with 1-hour per-hash tokens.
+   the playhead first, 6 at a time, with 1-hour per-hash tokens. A file with
+   no proxy yet just loads its original.
 5. Scratch recording: the engine worklet copies one input channel into a
    ring; the take is shifted by the calibrated (or estimated) latency,
    stored as 24-bit FLAC and uploaded like a dropped file.
