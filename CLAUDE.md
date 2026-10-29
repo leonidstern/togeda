@@ -175,7 +175,8 @@ follow, add one line here in the same PR.
 Capture/BPM-detect-when-stopped (dropped), the Bridge playing the whole mix
 natively (parked), MIDI tracks and instruments (parked), the timeline
 playhead layer, meters on the Clip FX card, Apple track colors, the Mixer
-panel, edit summaries in History, FLAC for Clip FX renders.
+panel, edit summaries in History, FLAC for Clip FX renders, renaming inserts
+(Leo 2026-10-29: inserts keep the plug-in's name).
 
 ## Hosting and deploy
 
