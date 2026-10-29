@@ -434,26 +434,29 @@ function CommentsTabs({ c }: { c: Collab }) {
 /** One shared text for the project, edited live by everyone who can edit; Stems exports write it into Session info.txt. */
 function Notes({ c }: { c: Collab }) {
   const { model } = useApp();
-  const [, tick] = useState(0);
+  // The field keeps its own copy, so a keystroke shows at once; typing goes to the doc as the change from it,
+  // and a collaborator's typing comes back in through the doc (two people at once keep both).
+  const [text, setText] = useState(() => c.notes());
   const ref = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => {
-    // A collaborator's typing arrives as a doc change: show it, keeping your cursor where it was in your text.
+    setText(c.notes());
     const sub = model.doc.getText("notes").subscribe(() => {
       const el = ref.current, at = el && document.activeElement === el ? [el.selectionStart, el.selectionEnd] as const : null;
-      tick((n) => n + 1);
-      if (at && el) requestAnimationFrame(() => el.setSelectionRange(Math.min(at[0], el.value.length), Math.min(at[1], el.value.length)));
+      const next = c.notes();
+      setText((cur) => (cur === next ? cur : next));
+      if (at && el) requestAnimationFrame(() => { if (el.value === next) el.setSelectionRange(Math.min(at[0], next.length), Math.min(at[1], next.length)); });
     });
     return () => sub();
-  }, [model]);
+  }, [model, c]);
   const edit = c.canEditProject();
   return (
     <>
       <PanelHead c={c} title="Notes" />
       <CommentsTabs c={c} />
       <div className="flex-1 min-h-0 flex flex-col gap-1.5 px-2.5 pb-3">
-        <textarea ref={ref} id="project-notes" aria-label="Project notes" value={c.notes()} readOnly={!edit}
+        <textarea ref={ref} id="project-notes" aria-label="Project notes" value={text} readOnly={!edit}
           placeholder={edit ? "Lyrics, credits, the mic list, delivery specs, to-dos…" : "No notes yet."}
-          onChange={(e) => c.setNotes(e.target.value)}
+          onChange={(e) => { const v = e.target.value; c.typeNotes(text, v); setText(v); }}
           onKeyDown={(e) => e.stopPropagation()}
           className={cx(fieldClass.replace("h-ctl ", ""), "flex-1 min-h-0 w-full resize-none px-2 py-1.5 leading-[1.45] overflow-y-auto")} />
         <p className={cx(small, "m-0")}>{edit ? "Everyone in the project sees this as you type. Stems exports put it in Session info.txt." : "Only people who can edit the project change these notes."}</p>

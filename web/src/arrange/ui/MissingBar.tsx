@@ -20,13 +20,13 @@ export function MissingBar() {
   const [list, setList] = useState(false);
   const missing = missingPlugins(model, bridge);
   if (closed || !missing?.length) return null;
-  const n = missing.length;
+  const n = missing.length, onTracks = new Set(missing.flatMap((m) => m.tracks.map((t) => t.id))).size;
   const words = missing.slice(0, 3).map(missingWhere).join(", ") + (n > 3 ? `, and ${n - 3} more` : "");
   return (
     <div id="missing-bar" role="status" className="flex-none flex flex-col gap-1.5 px-3 py-1.5 bg-seg border-b border-line text-sm">
       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
         <span className="min-w-0 flex-1">
-          {n === 1 ? "1 plug-in isn't" : `${n} plug-ins aren't`} on {HERE}: {words}. Those tracks play without {n === 1 ? "it" : "them"}.
+          {n === 1 ? "1 plug-in isn't" : `${n} plug-ins aren't`} on {HERE}: {words}. {onTracks === 1 ? "That track plays" : "Those tracks play"} without {n === 1 ? "it" : "them"}.
           Install {n === 1 ? "it" : "them"}, or ask whoever added {n === 1 ? "it" : "them"} to Commit Track.
         </span>
         <Push small data-missing-list onPress={() => setList(!list)}>{list ? "Hide List" : "Show List"}</Push>

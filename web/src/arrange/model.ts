@@ -909,10 +909,22 @@ export class Model {
 
   /** The Notes tab (Logic's Project Notes, Leo 2026-10-29): one text for the whole project that everyone edits live. */
   notes(): string { return this.doc.getText("notes").toString(); }
-  /** Writes `next` as the smallest edit from what's there, so two people typing in different places both keep theirs. */
+  /** Writes `next` as the smallest edit from what's there (tests and scripts set the whole text). */
   setNotes(next: string) {
     const t = this.doc.getText("notes");
     if (t.toString() !== next) t.update(next.slice(0, NOTES_MAX));
+  }
+  /**
+   * One person's typing: `del` characters at `at` become `ins` (JS string positions). Only that part changes,
+   * so a collaborator's text that arrived since the field last drew stays (a whole-text write would drop it).
+   */
+  spliceNotes(at: number, del: number, ins: string) {
+    const t = this.doc.getText("notes"), len = t.toString().length;
+    const a = Math.min(at, len), b = Math.min(at + del, len);
+    const ua = t.convertPos(a, "utf16", "unicode") ?? a, ub = t.convertPos(b, "utf16", "unicode") ?? b;
+    if (ub > ua) t.delete(ua, ub - ua);
+    const room = NOTES_MAX - (len - (b - a));
+    if (ins && room > 0) t.insert(ua, ins.slice(0, room));
   }
 
   /** Every file listed in Project Audio, deleted ones too (marked). */

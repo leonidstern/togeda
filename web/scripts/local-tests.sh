@@ -291,6 +291,7 @@ if [ "$MODE" != scenarios ]; then
   run_e2e undo-e2e "$R"
   run_e2e jam-e2e "$M" "$D"
   run_e2e collab-e2e
+  run_e2e qol-together-e2e
   run_e2e browser-e2e
 fi
 

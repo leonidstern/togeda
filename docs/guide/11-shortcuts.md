@@ -111,6 +111,7 @@ Duplicate in every set where the DAW's own key can't be used.
 | Bars or Time in Position | Keypad = |
 | Back or Forward One Frame, or move selected clips one frame (with a picture track) | Shift+, Shift+. |
 | Go to Previous / Next Cut Mark (with a picture track) | Option+Shift+, / Option+Shift+. |
+| Go to Previous / Next Comment (selects its bars and opens it) | Control+Option+, / Control+Option+. (Windows: Ctrl+Alt+, / Ctrl+Alt+.) |
 
 ## Edit
 

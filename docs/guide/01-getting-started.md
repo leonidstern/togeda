@@ -37,6 +37,9 @@ Projects**, **Shared with Me** and **Trash**.
   scroll. The browser's Back and Forward buttons step between the projects
   you opened. Long project names wrap onto a second line, so you always see
   all of them.
+- **Pin to Top** in a project's right-click menu keeps it in a **Pinned**
+  group above the others; **Unpin** puts it back. Your pins are yours and
+  follow your account.
 - Double-click the project name in the toolbar to rename it.
 - Right-click a project to open it in a new tab, rename it, move it to
   Trash, or leave a project someone shared with you. A project stays in
@@ -179,8 +182,11 @@ name on their cursor.
 ![The Share window, People tab](images/share.png)
 
 - Owners and editors can invite. Togeda sends no email: an invited person
-  joins when they sign in with that address, so send them the project link.
-  Your invite also lets them past the waitlist.
+  joins when they sign in with that address. After **Invite** the window
+  shows the project's address with **Copy Link** to send them, and each
+  pending invite has **Copy Link** too. The address opens the project only for
+  people who are in it or invited, so it's safe to send even with the Project
+  link off. Your invite also lets them past the waitlist.
 - **Project link** can be off, or let anyone with it listen, comment or
   edit. A listen link needs no account. With a comment or edit link, people
   sign in, then land in the project.

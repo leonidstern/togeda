@@ -302,6 +302,17 @@ export async function mountCollab(h: CollabHooks) {
       model.setNotes(text);
       model.doc.commit({ origin: QUIET.notes });
     },
+    /** Typing in the Notes tab: `before` is what the field showed, `after` what it shows now. */
+    typeNotes(before: string, after: string) {
+      if (!c.canEditProject() || before === after) return;
+      let a = 0;
+      while (a < before.length && a < after.length && before[a] === after[a]) a++;
+      let z = 0;
+      while (z < before.length - a && z < after.length - a && before[before.length - 1 - z] === after[after.length - 1 - z]) z++;
+      model.doc.commit();
+      model.spliceNotes(a, before.length - a - z, after.slice(a, after.length - z));
+      model.doc.commit({ origin: QUIET.notes });
+    },
     /** Undo History (the command): the History panel on its Undo tab, or closed when it shows already. */
     showUndoHistory() {
       if (c.reviewer) return;

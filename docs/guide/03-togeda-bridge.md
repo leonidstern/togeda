@@ -154,6 +154,12 @@ each with a color: **Favorites**, **Orange**, **Yellow**, **Green** and
   says **Not installed on this Mac** (or **PC**) when a plug-in is missing;
   the track then plays without it. To share the sound itself, use [Commit
   Track](08-mixing.md#commit-track).
+- When you open a project with plug-ins your Bridge doesn't have, a bar under
+  the toolbar names them and the tracks they're on ("Pro-Q 4 on Vocals and
+  Bass"). **Show List** lists each one with who added it; click a line to open
+  that track in Track View. The **Audio** menu in the info bar keeps the same
+  list. Without Bridge running, the Audio menu says how many plug-ins the song
+  uses. It's only for you, and nothing in the song changes.
 - A plug-in's settings are saved with the project a moment after you stop
   changing them, so they open the same for everyone and in every saved
   version. Settings up to 4 MB are kept; offline, up to 180 KB.

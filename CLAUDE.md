@@ -206,7 +206,21 @@ follow, add one line here in the same PR.
 - Clip mouse zones like Live: the clip's name bar moves it, the rest selects
   time. Clicking a track never moves the playhead (only bar numbers, the play
   strip and the filmstrip do).
-- Version History shows name and time only, no per-edit summaries.
+- Version History shows name and time only, no per-edit summaries. A version's
+  ··· menu has Rename… (an auto version renamed counts as named, so it's kept)
+  and Delete Version… for editors; a version a review was sent from can't be
+  deleted (QoL 2026-10-29).
+- Working together QoL (Leo 2026-10-29, package 1 of the QoL audit): Next and
+  Previous Comment (buttons on the open comment, Control+Option+. / ,; on
+  Windows Ctrl+Alt) go there, select its bars and stop; one shared Notes tab
+  beside Comments (song doc text `notes`, editors write, Undo skips it,
+  Stems' Session info.txt takes it; the Export window's own notes box is
+  gone); Follow a collaborator from their toolbar avatar (playhead and view,
+  per person, your own Space or Stop ends it); Pin to Top in Projects (per
+  person, account metadata `togedaPins`); the info bar counts your uploads
+  and the song's audio still loading; a missing plug-ins bar on open plus a
+  list in the Audio menu (information only); Share shows the project address
+  with Copy Link after Invite.
 - Undo (Leo 2026-10-29, "do recs" on the undo audit): Cmd+Z undoes only your
   own edits and never puts back a value a collaborator changed since (it says
   "Kept a newer change by Ben"); each step has a name ("Undo Duplicate: 4
@@ -270,7 +284,12 @@ Insert Line, showing a knob's automation lane when it moves, pushing later
 automation points, fade-anchored trims, and Pro Tools' Scrub, audition with
 pre-roll, zoom presets and named track heights (left out as rudimentary),
 new comments in Togeda Bridge (banners, an inbox that works with the browser
-closed, reply from a banner; Leo 2026-10-29 "no").
+closed, reply from a banner; Leo 2026-10-29 "no"),
+and from the QoL audit triage (Leo 2026-10-29, "do them if they improve QoL,
+no clashes, no rudiments"): Samples/Feet+Frames/Timecode 2 scales, Current
+Timecode Position, interleaved multichannel stems, 48.048 kHz pull-down,
+Shuffle mode, Clip Groups, the Separation Grabber, Cut/Paste Time,
+auto-numbered split names, and pencil waveform repair.
 
 ## Hosting and deploy
 

@@ -6262,7 +6262,7 @@ const collabHooks = (): Parameters<typeof mountCollab>[0] => ({
   reveal: (tick) => { st.scrollTick = Math.max(0, tick - (size.w * 0.25) / st.pxPerTick); locate(tick); },
   selectFor: (a) => {
     if (a.k === "clip") { if (model.clip(a.clip)) select([a.clip]); return; }
-    if (a.k !== "time" || a.e === null || a.e <= a.s) return;
+    if (a.k !== "time" || a.e === null || a.e <= a.s) { if (st.range || st.selection.length) select([]); return; } // a point: nothing selected
     const tracks = a.track && model.track(a.track) ? [a.track] : model.tracks().filter((t) => !st.hidden.has(t.id)).map((t) => t.id);
     select([], { s: a.s, e: a.e, tracks });
   },
