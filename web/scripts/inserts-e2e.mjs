@@ -130,7 +130,7 @@ await page.mouse.dblclick(cv.left + 400, (main.top + main.bottom) / 2);
 await sleep(200);
 ok("Main's band takes the clicks", await page.evaluate(() => __arrange.model.clips().length) === clipsBefore);
 // A new track scrolls into view above Main, not behind it.
-const added = await page.evaluate(() => { __arrange.act.addTrack(); return __arrange.model.tracks().at(-1).id; });
+const added = await page.evaluate(() => { const had = new Set(__arrange.model.tracks().map((t) => t.id)); __arrange.act.addTrack(); return __arrange.model.tracks().find((t) => !had.has(t.id)).id; });
 await sleep(300);
 const addedBox = await box(`#headers .th[data-track="${added}"]`);
 main = await box('#headers [data-track="master"]');

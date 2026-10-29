@@ -98,6 +98,10 @@ export type LocalState = {
   autoSel: { node: string; target: AutoTarget; s: number; e: number; ids: string[] } | null; // time selection and points in one lane
   /** Project Settings is open (ui/ProjectSettings.tsx). */
   settings: boolean;
+  /** Find Track is open (Pro Tools' Scroll to Track, Cmd+Option+F). */
+  findTrack: boolean;
+  /** Tracks I've hidden (Pro Tools' Tracks list): this browser's, per project; others still see them. */
+  hidden: Set<string>;
   inlineEdit: { key: string; x: number; y: number; w: number; h: number; value: string; commit: (v: string) => void } | null; // a name typed on the timeline
 };
 
@@ -126,7 +130,7 @@ export type Ctx = {
   rows: () => Row[];
   /** The selected tracks in track order (one, or several with Cmd- or Shift-click). */
   selectedTracks: () => string[];
-  /** Whether a track is inside a closed group, so its row and column don't show. */
+  /** Whether a track is inside a closed group, or hidden, so its row and column don't show. */
   inClosedGroup: (t: Track) => boolean;
   canEdit: () => boolean;
   myColor: () => string;
@@ -134,6 +138,8 @@ export type Ctx = {
   trackColor: (t: { color: number }) => string;
   personColor: (name: string) => string;
   fmtPos: (tick: number) => string;
+  /** A typed position (bars "17.2.3" or a time "1:23.45") in ticks; null when it can't be read. */
+  parsePos: (text: string) => number | null;
   /** The playhead, in ticks (moves while playing). */
   playhead: () => number;
   /** A tick on the arrangement's snap grid (free: no snapping). */
@@ -257,7 +263,13 @@ export type Ctx = {
     /** Opens another project in this page, the browser panel staying as it is (main.tsx switchProject). */
     openProject(id: string): void;
     renameProject(name: string): Promise<void>;
-    fold(track: string): void; mute(track: string): void; solo(track: string): void; arm(track: string): void;
+    /** Mute or solo a track (and the other selected ones); all: every track, as Option-click in Pro Tools. */
+    fold(track: string): void; mute(track: string, all?: boolean): void; solo(track: string, all?: boolean): void; arm(track: string): void;
+    /** Hides or shows tracks for me (Pro Tools' Tracks list). */
+    hideTracks(ids: string[], hide: boolean): void;
+    /** Selects a track and scrolls it into view (Find Track, the Tracks list). */
+    showTrack(track: string): void;
+    findTrack(open: boolean): void;
     audition(key: string): void; openFx(track: string): void; selectTrack(track: string, how?: "toggle" | "extend"): void; foldGroup(track: string): void;
     rename(track: string, name: string): void;
     volume(id: string, db: number, commit: boolean): void;

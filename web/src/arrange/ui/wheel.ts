@@ -4,6 +4,7 @@
 // heard live and written once it pauses, so it's one undo step.
 
 import { useEffect, useRef } from "react";
+import { isMac } from "../keys";
 
 const PAUSE_MS = 400;
 
@@ -20,6 +21,9 @@ if (typeof window !== "undefined") {
     gesture.last = now;
   }, { capture: true, passive: true });
 }
+/** Fine adjust while dragging or turning a control: Shift, or Cmd (Ctrl on Windows) as in Pro Tools. */
+export const fineKey = (e: MouseEvent) => e.shiftKey || (isMac ? e.metaKey : e.ctrlKey);
+
 /** True when this wheel event may turn the control `el`: its gesture began on it and isn't a side-scroll. */
 export function wheelTurns(el: Element, e: WheelEvent): boolean {
   return !gesture.sideways && gesture.start instanceof Node && el.contains(gesture.start) && Math.abs(e.deltaY) >= Math.abs(e.deltaX);
@@ -27,7 +31,7 @@ export function wheelTurns(el: Element, e: WheelEvent): boolean {
 
 /**
  * `next(v, notches, fine)` gives the value after a turn of `notches` (a
- * mouse notch is 1, a trackpad moves in fractions; Shift for fine), and
+ * mouse notch is 1, a trackpad moves in fractions; Shift or Cmd for fine), and
  * `apply(v, commit)` sets it. Returns the ref for the control's element.
  */
 export function useWheel<T extends HTMLElement>(value: number, next: (v: number, notches: number, fine: boolean) => number,
@@ -46,7 +50,7 @@ export function useWheel<T extends HTMLElement>(value: number, next: (v: number,
       if (c.off || !d || (!e.shiftKey && !wheelTurns(el, e))) return;
       e.preventDefault();
       const notches = e.deltaMode === 0 ? -d / 100 : -Math.sign(d);
-      live = c.next(live ?? c.value, notches, e.shiftKey);
+      live = c.next(live ?? c.value, notches, fineKey(e));
       c.apply(live, false);
       clearTimeout(timer);
       timer = window.setTimeout(() => { const v = live; live = null; if (v !== null) cb.current.apply(v, true); }, PAUSE_MS);

@@ -96,7 +96,8 @@ export type Scene = {
   bpm: number;
   /** The tempo map: the grid and bar numbers follow its signatures, the song time its tempo. */
   map?: TempoMap;
-  markers: { tick: number; name: string; time?: boolean }[];
+  /** Sections; `color` a track color's hex when one was picked (Pro Tools' marker colors). */
+  markers: { tick: number; name: string; time?: boolean; color?: string }[];
   loop: { on: boolean; s: number; e: number };
   playhead: number;
   others: { tick: number; color: string; initial: string }[];
@@ -1202,19 +1203,14 @@ export class ArrangeCanvas {
     // The first nine carry their number: that key jumps there (Pro Tools' memory locations).
     // A name another DAW made up ("Untitled", "Marker 3") isn't drawn: the number says as much (Leo, 2026-10-28).
     scene.markers.forEach((m, i) => {
-      const x = this.x(view, m.tick);
-      if (x > w) return;
-      const name = madeUpName(m.name) ? "" : m.name;
-      const num = i < 9 || !name ? String(i + 1) : "", nw = num ? this.width(num, this.smallFont) + (name ? 5 : 0) : 0;
-      // Locked to its time (Logic's Lock SMPTE Position): a padlock before the number.
-      const lw = m.time ? 9 : 0;
-      const tw = lw + nw + this.width(name, this.smallFont) + 12;
-      if (x + tw < 0) return;
-      p.setColor(hex(ck, C.marker));
+      const { x, tw, name, num, lw, nw } = this.pill(scene, view, i);
+      if (x > w || x + tw < 0) return;
+      // A colored section (Pro Tools' marker colors) has dark words on its color.
+      p.setColor(hex(ck, m.color ?? C.marker));
       c.drawRRect(ck.RRectXY(ck.XYWHRect(x + 1, 2, tw, 14), 2, 2), p);
-      if (m.time) this.drawLock(c, x + 7, 4, C.text2);
-      if (num) { p.setColor(hex(ck, C.text2)); c.drawText(num, x + 7 + lw, 13, p, this.smallFont); }
-      if (name) { p.setColor(hex(ck, C.text)); c.drawText(name, x + 7 + lw + nw, 13, p, this.smallFont); }
+      if (m.time) this.drawLock(c, x + 7, 4, m.color ? C.ink : C.text2);
+      if (num) { p.setColor(hex(ck, m.color ? C.ink : C.text2, m.color ? 0.7 : 1)); c.drawText(num, x + 7 + lw, 13, p, this.smallFont); }
+      if (name) { p.setColor(hex(ck, m.color ? C.ink : C.text)); c.drawText(name, x + 7 + lw + nw, 13, p, this.smallFont); }
     });
     // Others' playheads on the ruler only (PUX-44).
     for (const o of scene.others) {
@@ -1228,9 +1224,38 @@ export class ArrangeCanvas {
     }
   }
 
+  /** Where a section's pill sits on the ruler and what it says. */
+  private pill(scene: Scene, view: View, i: number) {
+    const m = scene.markers[i], x = this.x(view, m.tick);
+    const name = madeUpName(m.name) ? "" : m.name;
+    const num = i < 9 || !name ? String(i + 1) : "", nw = num ? this.width(num, this.smallFont) + (name ? 5 : 0) : 0;
+    // Locked to its time (Logic's Lock SMPTE Position): a padlock before the number.
+    const lw = m.time ? 9 : 0;
+    return { x, tw: lw + nw + this.width(name, this.smallFont) + 12, name, num, lw, nw };
+  }
+  /** The section whose pill is under x on the section strip (the one drawn on top), or -1. */
+  markerAt(scene: Scene, view: View, x: number): number {
+    for (let i = scene.markers.length - 1; i >= 0; i--) {
+      const p = this.pill(scene, view, i);
+      if (x >= p.x - 2 && x <= p.x + 1 + p.tw) return i;
+    }
+    return -1;
+  }
+
   private drawOverlay(c: Canvas, scene: Scene, view: View) {
     const ck = this.ck, p = this.paint;
     p.setStyle(ck.PaintStyle.Fill);
+    // Each section starts with a faint line down the tracks, in its color.
+    {
+      const last = scene.rows[scene.rows.length - 1];
+      const bottom = Math.min(view.height, last ? rowTop(view, last) + last.h : RULER_H);
+      for (const m of scene.markers) {
+        const x = Math.round(this.x(view, m.tick));
+        if (x < 0 || x > view.width || bottom <= RULER_H) continue;
+        p.setColor(hex(ck, m.color ?? C.text3, m.color ? 0.45 : 0.3));
+        c.drawRect(ck.XYWHRect(x + 1, RULER_H, 1, bottom - RULER_H), p);
+      }
+    }
     // The loop, while on: a dark line down the tracks at each end, no tint (as in Live, Leo 2026-10-28).
     const lastRow = scene.rows[scene.rows.length - 1];
     const contentBottom = Math.min(view.height, lastRow ? rowTop(view, lastRow) + lastRow.h : RULER_H - view.scrollY);
