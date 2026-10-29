@@ -36,6 +36,7 @@ stays the same (Cubase, Studio One and REAPER are listed after this table):
 | Select Previous or Next Clip | none | none | ← / → |
 | Crossfade | F or Cmd+Option+F | Cmd+Option+F or F | Control+Option+X or Cmd+Option+F (Windows: Ctrl+Alt+X) |
 | Fades… (the Fades dialog) | Cmd+F | Cmd+F | Cmd+F |
+| Strip Silence… | Cmd+U | none | Control+X (Windows: none) |
 | Mute or Unmute Clips | Control+M (Windows: Ctrl+M) | 0 | Control+M (Windows: Ctrl+M) |
 | Consolidate | Option+Shift+3 | Cmd+J | Option+Shift+3 |
 | Fade In / Fade Out to the playhead | D / G | D / G | none |
@@ -113,6 +114,7 @@ Duplicate in every set where the DAW's own key can't be used.
 | Heal (join split pieces) | Cmd+J (Windows: also Ctrl+H) |
 | Crossfade the edits in the selection or range | F or Cmd+Option+F |
 | Fades… (lengths, shapes and presets) | Cmd+F |
+| Strip Silence… (cut the quiet parts out of clips) | Cmd+U |
 | Mute or Unmute Clips | Control+M (Windows: Ctrl+M) |
 | Reverse Clips | Option+Shift+R |
 | Consolidate | Option+Shift+3 |

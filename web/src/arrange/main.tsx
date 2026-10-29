@@ -44,6 +44,7 @@ import { BridgeClient } from "./bridge/client";
 import { commitProblem, commitTrack } from "./commit";
 import { consolidate, reverseClips } from "./clipTools";
 import { accountPresets, localPresets, savePresets, type FadesApi, type FadeSettings } from "./fadePresets";
+import { levels, loudParts, separateParts, STRIP_BLOCK, STRIP_DEFAULTS, type StripSettings } from "./strip";
 import { versionLabel } from "./process";
 import { chains } from "./prints";
 import { createPluginPanel } from "./bridge/panel";
@@ -386,6 +387,121 @@ const fadesApi: FadesApi = {
   },
   deletePreset(name) { fadePresets = fadePresets.filter((p) => p.name !== name); savePresets(fadePresets); ui.bump(); },
 };
+// Strip Silence's panel (./strip.ts, ui/StripPanel.tsx): open, its settings, and the levels it reads.
+let stripOpen = false;
+let stripV: StripSettings = (() => {
+  try { return { ...STRIP_DEFAULTS, ...JSON.parse(localStorage.getItem("daw.strip") ?? "{}") }; } catch { return { ...STRIP_DEFAULTS }; }
+})();
+const stripLevels = new Map<string, { v: number; lv: Float32Array; block: number }>();
+/** A clip's level, from its decoded audio, else the waveform's peaks while that comes. */
+function levelsOf(c: Clip): { lv: Float32Array; block: number } | null {
+  const a = media.get(c.blob!), key = `${c.blob}|${c.ch ?? ""}`;
+  if (a) {
+    const had = stripLevels.get(key);
+    if (had && had.v === a.version) return had;
+    const got = { v: a.version, lv: levels(a.channels, c.ch), block: STRIP_BLOCK };
+    stripLevels.set(key, got);
+    return got;
+  }
+  const w = media.wave(c.blob!);
+  return w ? { lv: w.peaks, block: w.perPeak } : null;
+}
+type StripPart = { c: Clip; from: number; to: number; keep: [number, number][] };
+let stripMemo: { key: string; parts: StripPart[]; waiting: string } | null = null;
+/** What Strip Silence would do now: per clip (the range's, else the selected), the stretch it looks at and what stays. */
+function stripPlan(): { parts: StripPart[]; waiting: string } {
+  const r = st.range;
+  const cs = (r ? rangeClips(r) : selectedClips()).filter((c) => !c.lane && !!c.blob);
+  const key = JSON.stringify([stripV, r && [r.s, r.e], cs.map((c) => [c.id, c.span, c.gainDb, c.blob, c.ch, media.get(c.blob!)?.version ?? -1])]);
+  if (stripMemo?.key === key) return stripMemo;
+  const parts: StripPart[] = [];
+  let waiting = "";
+  for (const c of cs) {
+    const L = levelsOf(c);
+    if (!L) { waiting ||= c.name; continue; }
+    const o = c.span.o, end = o + c.span.n, len = model.lengthTicks(c);
+    const from = r ? o + model.ticksToSrc(c, Math.max(0, r.s - c.span.s)) : o;
+    const to = r ? Math.min(end, o + model.ticksToSrc(c, Math.min(len, r.e - c.span.s))) : end;
+    if (to > from) parts.push({ c, from, to, keep: loudParts(L.lv, L.block, from, to, stripV, model.rate(), c.gainDb) });
+  }
+  stripMemo = { key, parts, waiting };
+  return stripMemo;
+}
+/** The pieces each clip becomes: Strip keeps the loud stretches, Separate cuts there and keeps all. Outside a range, clips stay whole. */
+function stripPieces(parts: StripPart[], separate: boolean): Map<string, [number, number][]> {
+  const out = new Map<string, [number, number][]>();
+  for (const { c, from, to, keep } of parts) {
+    const o = c.span.o, end = o + c.span.n;
+    const inner = separate ? separateParts(keep, from, to) : keep;
+    const ps: [number, number][] = [];
+    for (const p of [...(from > o ? [[o, from] as [number, number]] : []), ...inner, ...(to < end ? [[to, end] as [number, number]] : [])]) {
+      const last = ps.at(-1);
+      if (last && !separate && last[1] >= p[0]) last[1] = Math.max(last[1], p[1]); else ps.push([p[0], p[1]]);
+    }
+    out.set(c.id, ps);
+  }
+  return out;
+}
+/** The preview on the timeline: dark where audio goes, an outline round each stretch that stays. */
+function stripDraw(rowOf: Map<string, number>): Scene["strip"] {
+  if (!stripOpen) return undefined;
+  const out: NonNullable<Scene["strip"]> = [];
+  for (const { c, from, to, keep } of stripPlan().parts) {
+    const row = rowOf.get(c.span.t);
+    if (row === undefined) continue;
+    const tick = (f: number) => c.span.s + model.srcToTicks(c, f - c.span.o);
+    let at = from;
+    for (const [a, e] of keep) {
+      if (a > at) out.push({ row, s: tick(at), e: tick(a), keep: false });
+      out.push({ row, s: tick(a), e: tick(e), keep: true });
+      at = e;
+    }
+    if (to > at) out.push({ row, s: tick(at), e: tick(to), keep: false });
+  }
+  return out;
+}
+function openStrip() {
+  if (!canEdit()) return;
+  if (!(st.range ? rangeClips(st.range) : selectedClips()).some((c) => !c.lane && c.blob)) { toast("Select clips, or a range of time, to strip the silence from."); return; }
+  stripOpen = true;
+  invalidate();
+  ui.bump();
+}
+function applyStrip(separate: boolean) {
+  if (!canEdit()) return;
+  const { parts, waiting } = stripPlan();
+  if (waiting) { toast(`The audio of “${waiting}” is still loading. Try again in a moment.`); return; }
+  if (!parts.length) { toast("Select clips, or a range of time, to strip the silence from."); return; }
+  const pieces = stripPieces(parts, separate);
+  const before = parts.length;
+  let cut = 0;
+  for (const { c } of parts) cut += c.span.n - (pieces.get(c.id) ?? []).reduce((n, [a, e]) => n + e - a, 0);
+  const ids = model.cutInto(pieces);
+  select(ids, st.range);
+  const n = (k: number, one: string) => `${k} ${one}${k === 1 ? "" : "s"}`;
+  toast(separate ? `Separated ${n(before, "clip")} into ${n(ids.length, "clip")}. ${keyLabel("Mod+Z")} undoes it.`
+    : cut > 0 ? `Stripped ${(cut / model.rate()).toFixed(1)} s of silence: ${n(ids.length, "clip")} left. ${keyLabel("Mod+Z")} undoes it.`
+    : `Nothing under ${stripV.db} dB to strip.`);
+}
+const stripApi: Ctx["strip"] = {
+  info() {
+    if (!stripOpen) return null;
+    const { parts, waiting } = stripPlan();
+    const pieces = stripPieces(parts, false);
+    let cut = 0, kept = 0;
+    for (const { c } of parts) { const ps = pieces.get(c.id) ?? []; kept += ps.length; cut += c.span.n - ps.reduce((n, [a, e]) => n + e - a, 0); }
+    return { clips: parts.length, tracks: new Set(parts.map((p) => p.c.span.t)).size, kept, cut: cut / model.rate(), range: !!st.range, waiting };
+  },
+  settings: () => stripV,
+  set(v) {
+    stripV = v;
+    try { localStorage.setItem("daw.strip", JSON.stringify(v)); } catch { /* private window */ }
+    invalidate();
+    ui.bump();
+  },
+  close() { stripOpen = false; invalidate(); ui.bump(); },
+  apply: (separate) => applyStrip(separate),
+};
 function newSession() {
   return sessionActions({
     model, data: sessionData, sync, media, st, canEdit, toast,
@@ -423,6 +539,7 @@ const ctx: Ctx = {
   picture: { track: pic, edit: picEdit },
   tempo: tempoEdit,
   fades: fadesApi,
+  strip: stripApi,
   session: newSession(),
   browse: {
     preview,
@@ -821,6 +938,7 @@ function buildScene(): Scene {
     auto: autoEdit.draw(rows), tempo: tempoEdit.draw(rows),
     picture: picEdit.draw(rows), rulerTc: picEdit.rulerTc(),
     xfades: xfades.flatMap((x) => { const row = rowOf.get(x.b.span.t); return row === undefined ? [] : [{ row, s: x.s, e: x.e, lin: x.lin }]; }),
+    strip: stripDraw(rowOf),
     range: st.range ? { s: st.range.s, e: st.range.e, rows: rows.flatMap((r, i) => (r.kind === "track" && st.range!.tracks.includes(r.trackId) ? [i] : [])) }
       : st.laneSel ? { s: st.laneSel.s, e: st.laneSel.e, rows: rows.flatMap((r, i) => (r.key === `${st.laneSel!.track}/${st.laneSel!.lane}` ? [i] : [])) } : null,
   };
@@ -2940,6 +3058,7 @@ commands.push(
   { id: "crossfade", label: "Crossfade", group: "Edit", keys: ["F", "Mod+Alt+F"], run: crossfade, enabled: hasSel },
   // Pro Tools' Fades dialog (Leo's pick 5, 2026-10-28): length, shape and link for the selection's fades and crossfades.
   { id: "fades", label: "Fades…", group: "Edit", keys: ["Mod+F"], run: () => openFades(), enabled: hasSel },
+  { id: "strip-silence", label: "Strip Silence…", group: "Edit", keys: ["Mod+U"], run: () => openStrip(), enabled: hasSel },
   { id: "fade-in", label: "Fade In to Playhead", group: "Edit", keys: ["D"], run: () => fadeTo("in") },
   { id: "fade-out", label: "Fade Out from Playhead", group: "Edit", keys: ["G"], run: () => fadeTo("out") },
   { id: "remove-crossfade", label: "Remove Crossfades", group: "Edit", keys: ["Mod+Alt+Delete"], run: removeCrossfades, enabled: hasSel },
@@ -3021,6 +3140,7 @@ commands.push(
 // Live's Export (Cmd+Shift+R) is the browser's reload, so Live users keep
 // the key Togeda had before. Checked for clashes by scripts/keys-test.mjs.
 const LIVE_KEYS: Record<string, string[]> = {
+  "strip-silence": [], // Cmd+U is Live's Quantize
   "view": ["Tab"],
   "detail": ["Shift+Tab"],
   "hit-next": ["Alt+ArrowRight"],
@@ -3056,6 +3176,7 @@ const LOGIC_KEYS: Record<string, string[]> = {
   "go-section": ["1", "2", "3", "4", "5", "6", "7", "8", "9", "Num1", "Num2", "Num3", "Num4", "Num5", "Num6", "Num7", "Num8", "Num9"],
   "add-section": ["Alt+'"],
   "loop": ["C", "U", "Mod+U"],
+  "strip-silence": isMac ? ["Ctl+X"] : [], // Logic's Strip Silence; Ctrl+X is Cut on Windows
   "fold": ["Alt+F"],
   "crossfade": isMac ? ["Ctl+Alt+X", "Mod+Alt+F"] : ["Mod+Alt+X", "Mod+Alt+F"],
   "fade-in": [],
@@ -3104,6 +3225,7 @@ const CUBASE_KEYS: Record<string, string[]> = {
   "deselect": ["Escape", "Mod+Shift+A"],
   "crossfade": ["X", "Mod+F"],
   "fades": [],
+  "strip-silence": [],
   "fade-in": [],
   "fade-out": [],
   "insert-time": ["Mod+Shift+E"],
@@ -3140,6 +3262,7 @@ const S1_KEYS: Record<string, string[]> = {
   "heal": ["G", "Mod+J"],
   "crossfade": ["X", "Mod+F"],
   "fades": [],
+  "strip-silence": [],
   "fade-in": [],
   "fade-out": [],
   "delete": ["Delete"],
@@ -3173,6 +3296,7 @@ const REAPER_KEYS: Record<string, string[]> = {
   "split": ["S", "Mod+E"],
   "crossfade": ["X", "Mod+F"],
   "fades": [],
+  "strip-silence": [],
   "clip-mute": isMac ? ["Ctl+M"] : [], // Ctrl+M is REAPER's Mixer here
   "zoom-back": [],
   "solo": ["Shift+S"],
@@ -3365,7 +3489,7 @@ function canvasMenu(h: Hit, x = -1, y = -1): MenuEntry[] {
       ...takeItems,
       cmd("cut"), cmd("copy"), cmd("paste"), cmd("duplicate"), cmd("delete"),
       "-",
-      cmd("split"), cmd("heal"), cmd("crossfade"), cmd("fades"), cmd("remove-crossfade"),
+      cmd("split"), cmd("heal"), cmd("crossfade"), cmd("fades"), cmd("strip-silence"), cmd("remove-crossfade"),
       ...(st.range ? [cmd("delete-time"), cmd("insert-time")] : []),
       { id: "split-here", label: "Split Here", disabled: ro || !one, run: () => { if (one) splitKeep([one], at); } },
       "-",
@@ -3386,7 +3510,7 @@ function canvasMenu(h: Hit, x = -1, y = -1): MenuEntry[] {
   }
   return [
     ...takeItems,
-    ...(inRange ? [cmd("cut"), cmd("copy"), cmd("duplicate"), cmd("delete"), "-", cmd("split"), cmd("heal"), cmd("crossfade"), cmd("fades"), "-",
+    ...(inRange ? [cmd("cut"), cmd("copy"), cmd("duplicate"), cmd("delete"), "-", cmd("split"), cmd("heal"), cmd("crossfade"), cmd("fades"), cmd("strip-silence"), "-",
       cmd("reverse"), cmd("consolidate"), "-",
       cmd("delete-time"), cmd("insert-time"), "-",
       cmd("loop", { label: "Loop Selection" }), cmd("zoom-sel"), "-"] as MenuEntry[] : []),
@@ -4443,7 +4567,7 @@ async function switchProject(id: string, push = true) {
     clockChosen = false;
     restoreView();
     drag = null; fadeDraft = null; hoverClip = null; fileGhost = null; mark = null;
-    importReport = null; picSeen = null; pendingPreview = null; fadesOpen = false; zoomBack = null;
+    importReport = null; picSeen = null; pendingPreview = null; fadesOpen = false; stripOpen = false; stripLevels.clear(); stripMemo = null; zoomBack = null;
     neededAudio = new Set(); arrived = false; demoQueued = false; lastBridge = ""; lastPresenceKey = "";
     meterHold.clear(); meterShown.clear(); outFiles.clear();
     switched = true;

@@ -1926,6 +1926,50 @@ export class Model {
     return joined ? out : [];
   }
 
+  /**
+   * Strip Silence and Separate (Pro Tools): each clip becomes the pieces given,
+   * in source frames of its file, in order and inside the clip; what lies
+   * between them goes. No pieces: the clip goes. The clip's own fades stay on
+   * its first and last frame; new edges get the 4 ms declick. One undo step.
+   * Returns the clips there are now.
+   */
+  cutInto(pieces: Map<string, [number, number][]>): string[] {
+    const out: string[] = [];
+    let changed = false;
+    for (const c of this.clips()) {
+      const ps = pieces.get(c.id);
+      if (!ps) continue;
+      const o = c.span.o, end = o + c.span.n;
+      const keep = ps.map(([a, e]) => [Math.max(o, Math.round(a)), Math.min(end, Math.round(e))] as [number, number]).filter(([a, e]) => e > a);
+      if (keep.length === 1 && keep[0][0] === o && keep[0][1] === end) { out.push(c.id); continue; }
+      changed = true;
+      if (!keep.length) { this.clip(c.id)?.set("deleted", { by: this.user, at: Date.now() }); continue; }
+      const fadesFor = (a: number, e: number): Fades | null => {
+        if (!c.fades || (a !== o && e !== end)) return null;
+        return [a === o ? c.fades[0] : DEFAULT_FADE_FRAMES, e === end ? c.fades[1] : DEFAULT_FADE_FRAMES, a === o ? c.fades[2] : "lin", e === end ? c.fades[3] : "lin"];
+      };
+      keep.forEach(([a, e], i) => {
+        const tick = c.span.s + this.srcToTicks(c, a - o);
+        const span: Span = { ...c.span, s: Math.round(tick), o: a, n: e - a };
+        const f = fadesFor(a, e);
+        if (i === 0) {
+          const m = this.clip(c.id)!;
+          m.set("span", this.stored(c.id, span));
+          if (f) m.set("fades", f); else m.delete("fades");
+          if (a !== o) { m.delete("xf"); m.delete("xs"); }
+          out.push(c.id);
+          return;
+        }
+        const id = this.addClip({ track: c.span.t, tick, blob: c.blob, frames: e - a, name: c.name, offset: a, lane: c.lane, ch: c.ch }, false);
+        this.copySound(id, { ...c, fades: null });
+        if (f) this.clip(id)!.set("fades", f);
+        out.push(id);
+      });
+    }
+    if (changed) this.doc.commit();
+    return out;
+  }
+
   softDelete(ids: string[]) {
     for (const id of ids) this.clip(id)?.set("deleted", { by: this.user, at: Date.now() });
     this.doc.commit();
