@@ -112,6 +112,8 @@ struct TrackPlay {
     int out = -1;       // Audio To: the track index this one plays into, -1 the master
     int volLane = -1;   // Snapshot::lanes index: volume automation, used instead of gain
     int panLane = -1;   // pan automation, used instead of pan
+    float vca = 1.0f;   // the VCA it follows: a linear gain on top of its fader (1: none)
+    int vcaLane = -1;   // that VCA's volume automation, used instead of vca
 };
 
 using TrackSet = std::array<uint64_t, kMaxTracks / 64>;

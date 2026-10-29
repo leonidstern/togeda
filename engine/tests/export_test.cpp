@@ -99,6 +99,14 @@ int main() {
         exact = exact && m0.l[std::size_t(i)] == want;
     }
     check(exact, "for-mixing stem is the clip audio exactly, zero elsewhere");
+    {  // A VCA is a fader too: for mixing leaves it out, as heard keeps it.
+        daw::Snapshot v = s;
+        v.tracks[0].vca = 0.5f;
+        const Pass vm = run(v, 0, daw::StemMode::ForMixing);
+        check(vm.l[1050] == mono[50], "for-mixing stem leaves the VCA out");
+        const Pass vh = run(v, 0, daw::StemMode::AsHeard, 0.5f);
+        check(near(vh.r[1050], mono[50] * 0.125), "as-heard stem has the VCA");
+    }
     const Pass m2 = run(s, 2, daw::StemMode::ForMixing);
     check(m2.l.size() == 5500 && m2.l[600] == -0.125f && m2.l[400] == 0.0f, "muted track still exports its stem");
 

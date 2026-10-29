@@ -136,7 +136,21 @@ export type Track = {
   parent?: string | null;
   /** How many groups deep (0 at the top). */
   depth?: number;
+  /**
+   * A VCA (Pro Tools' VCA Master, Logic's VCA): a fader with no audio that
+   * moves the tracks following it (`vcaOf`) by as much, with its mute, solo
+   * and volume automation. No clips, Out, sends or plug-ins.
+   */
+  vca?: boolean;
+  /** The VCA this track follows. */
+  vcaOf?: string | null;
+  /** The mix group (Pro Tools) this track is in: volume, mute, solo and selection move together. */
+  mix?: string | null;
 };
+/** Whether a track can hold clips: a group or a VCA can't. */
+export const holdsClips = (t: Track | undefined) => !!t && t.kind === "audio" && !t.group && !t.vca;
+/** A mix group: tracks whose volume (relative), mute, solo and selection move together while it's on. */
+export type MixGroup = { id: string; name: string; color: number; on: boolean };
 export type Timebase = "bars" | "time";
 /** Where a track plays, after loop checks. `wanted` is what its Audio To says. */
 export type Route = { to: string | null; wanted: string | null; problem: "loop" | "missing" | null };
@@ -544,6 +558,9 @@ export class Model {
           input: kind === "audio" ? peer.or(peer.str, d.get("in"), null) : null,
           timebase: kind === "audio" ? this.timebaseOf(nodeKey(n), d.get("tb")) : "bars",
           group: kind === "audio" && d.get("group") === true, parent, depth,
+          vca: kind === "audio" && d.get("vca") === true,
+          vcaOf: kind === "audio" ? peer.or(peer.str, d.get("vcaOf"), null) : null,
+          mix: kind === "audio" ? peer.or(peer.str, d.get("mix"), null) : null,
         };
       });
   }
@@ -564,11 +581,12 @@ export class Model {
   private resolveRoutes(tracks: Track[], returns: Track[]): Map<string, Route> {
     const ids = new Set([...tracks, ...returns].map((t) => t.id));
     const out = new Map<string, Route>();
+    const vcas = new Set(tracks.filter((t) => t.vca).map((t) => t.id)); // a VCA carries no audio
     for (const t of tracks) {
-      const wanted = t.out && t.out !== t.id ? t.out : null;
+      const wanted = t.out && t.out !== t.id && !t.vca ? t.out : null;
       let problem: Route["problem"] = null;
       let to = wanted ?? (t.parent && ids.has(t.parent) ? t.parent : null); // no Audio To: into its group
-      if (to && !ids.has(to)) { problem = "missing"; to = null; }
+      if (to && (!ids.has(to) || vcas.has(to))) { problem = "missing"; to = null; }
       for (let x = to, k = 0; x && k <= tracks.length; x = out.get(x)?.to ?? null, k++)
         if (x === t.id) { problem = "loop"; to = null; break; }
       out.set(t.id, { to, wanted, problem });
@@ -577,7 +595,7 @@ export class Model {
   }
   /** Whether `from` can play into `to` without a loop. */
   canRoute(from: string, to: string, routes = this.routes()): boolean {
-    if (from === to) return false;
+    if (from === to || this.track(to)?.vca || this.track(from)?.vca) return false;
     for (let x: string | null = to, k = 0; x && k <= routes.size; x = routes.get(x)?.to ?? null, k++)
       if (x === from) return false;
     return true;
@@ -1315,13 +1333,14 @@ export class Model {
     const lastId = this.tracks().filter((t) => !t.parent).at(-1)?.id;
     const target = before ? this.trackNode(before) : lastId && lastId !== id ? this.trackNode(lastId) : undefined;
     if (!node || !target || before === id || this.inside(before ?? "", id)) return;
+    if (node.data.get("vca") === true && target.parent()) return; // a VCA stays at the top
     if (before) node.moveBefore(target); else node.moveAfter(target);
     this.doc.commit();
   }
   /** Moves a track into a group, as its last member (`group` null: out to the top, after its group). */
   moveIntoGroup(id: string, group: string | null) {
     const node = this.trackNode(id);
-    if (!node || id === group || (group && this.inside(group, id))) return;
+    if (!node || id === group || (group && this.inside(group, id)) || (group && node.data.get("vca") === true)) return;
     if (group) { const g = this.trackNode(group); if (!g) return; node.move(g, g.children()?.length ?? 0); }
     else { const p = node.parent(); if (!p) return; node.moveAfter(p); }
     this.doc.commit();
@@ -1340,7 +1359,7 @@ export class Model {
    * it in track order, in the first one's color. Returns its id. One undo step.
    */
   groupTracks(ids: string[], name = "Group"): string | null {
-    const order = this.tracks().filter((t) => t.kind === "audio" && ids.includes(t.id));
+    const order = this.tracks().filter((t) => t.kind === "audio" && !t.vca && ids.includes(t.id));
     // Inside a group only one level: a member of a picked group goes along with it.
     const picked = order.filter((t) => !order.some((o) => o.id !== t.id && this.inside(t.id, o.id)));
     if (!picked.length) return null;
@@ -1358,6 +1377,78 @@ export class Model {
     this.doc.commit();
     return g.id;
   }
+  /**
+   * A VCA following the picked tracks (groups count, other VCAs don't),
+   * after the last one at the top level. Returns its id. One undo step.
+   */
+  addVca(ids: string[], name = "VCA"): string | null {
+    const picked = this.tracks().filter((t) => ids.includes(t.id) && !t.vca && t.kind === "audio");
+    if (!picked.length) return null;
+    let top = this.trackNode(picked.at(-1)!.id)!;
+    for (let p = top.parent(), k = 0; p && k < 16; p = top.parent(), k++) top = p;
+    const v = this.tree.createNode(undefined, (top.index() ?? 0) + 1);
+    v.data.set("id", v.id);
+    for (const [k, x] of Object.entries({ kind: "audio", vca: true, name, color: picked[0].color, volumeDb: 0, pan: 0, mute: false }))
+      v.data.set(k, x as never);
+    for (const t of picked) this.trackNode(t.id)!.data.set("vcaOf", v.id);
+    this.doc.commit();
+    return v.id;
+  }
+  /** Track `id` follows VCA `vca` (null: none). */
+  setVca(id: string, vca: string | null) {
+    const n = this.trackNode(id);
+    if (!n || (vca && !this.track(vca)?.vca) || n.data.get("vca") === true) return;
+    n.data.set("vcaOf", vca);
+    this.doc.commit();
+  }
+  /** The tracks that follow VCA `id`. */
+  vcaMembers(id: string): string[] { return this.tracks().filter((t) => t.vcaOf === id).map((t) => t.id); }
+
+  // ----- Mix groups (Pro Tools): shared, in the doc's "mixGroups" map -----
+  mixGroups(): MixGroup[] {
+    const m = this.doc.getMap("mixGroups"), out: MixGroup[] = [];
+    for (const [id, v] of m.entries()) {
+      const g = v as { name?: unknown; color?: unknown; on?: unknown; deleted?: unknown } | null;
+      if (!g || typeof g !== "object" || g.deleted) continue;
+      out.push({ id, name: peer.or(peer.str, g.name, "Mix"), color: peer.or(peer.int, g.color, 0), on: g.on !== false });
+    }
+    return out.sort((a, b) => (a.id < b.id ? -1 : 1));
+  }
+  mixGroup(id: string | null | undefined): MixGroup | undefined { return id ? this.mixGroups().find((g) => g.id === id) : undefined; }
+  /** A new mix group with these tracks in it (out of any other). Returns its id. One undo step. */
+  addMixGroup(ids: string[], name: string): string | null {
+    const picked = this.tracks().filter((t) => ids.includes(t.id));
+    if (!picked.length) return null;
+    const id = newId();
+    this.doc.getMap("mixGroups").set(id, { name, color: picked[0].color, on: true });
+    for (const t of picked) this.trackNode(t.id)!.data.set("mix", id);
+    this.doc.commit();
+    return id;
+  }
+  setMixGroup(id: string, fields: Partial<Pick<MixGroup, "name" | "on">>) {
+    const m = this.doc.getMap("mixGroups"), g = this.mixGroup(id);
+    if (!g) return;
+    m.set(id, { name: g.name, color: g.color, on: g.on, ...fields });
+    this.doc.commit();
+  }
+  /** Track `id` into mix group `group` (null: out of its group). */
+  setMix(id: string, group: string | null) {
+    const n = this.trackNode(id);
+    if (!n || (group && !this.mixGroup(group))) return;
+    n.data.set("mix", group);
+    this.doc.commit();
+  }
+  /** Deletes a mix group; its tracks stay, in no group. One undo step. */
+  deleteMixGroup(id: string) {
+    const g = this.mixGroup(id);
+    if (!g) return;
+    this.doc.getMap("mixGroups").set(id, { name: g.name, color: g.color, on: g.on, deleted: true });
+    for (const t of this.tracks()) if (t.mix === id) this.trackNode(t.id)!.data.set("mix", null);
+    this.doc.commit();
+  }
+  /** The tracks in mix group `id`, in track order. */
+  mixMembers(id: string): string[] { return this.tracks().filter((t) => t.mix === id).map((t) => t.id); }
+
   /** Ungroup: the members go where the group was, in order, and the group track is deleted. One undo step. */
   ungroup(id: string) {
     const g = this.trackNode(id);
@@ -1379,8 +1470,8 @@ export class Model {
    */
   duplicateTrack(id: string): string | null {
     const src = this.trackNode(id), t = this.tracks().find((x) => x.id === id);
-    // A group track's copy would be an empty group: not offered.
-    if (!src || !t || t.group) return null;
+    // A group track's or VCA's copy would have no tracks in it: not offered.
+    if (!src || !t || t.group || t.vca) return null;
     const node = this.newNode();
     node.moveAfter(src);
     const nid = nodeKey(node), d = node.data, from = src.data;

@@ -47,6 +47,8 @@ export type DawArrange = {
   _daw_project_send(i: number, ret: number, gain: number, pre: number): void;
   _daw_project_out(i: number, to: number): void;
   _daw_project_master(gain: number): void;
+  /** Track i follows a VCA at this linear gain (its lane: _daw_project_auto kind 2). */
+  _daw_project_vca?(i: number, gain: number): void;
   _daw_project_master_link?(link: number): void; // optional: engine builds before master plug-ins
   _daw_project_clip(track: number, start: number, length: number, source: number, offset: number, channel: number,
     gain: number, fadeIn: number, fadeOut: number, inShape: number, outShape: number, order: number): void; // shape: 2 equal power, else a bend -1..1
@@ -421,8 +423,15 @@ export class Engine {
     const clips = model.clips();
     this.trackIndex = new Map([...tracks, ...returns].map((t, i) => [t.id, i]));
     m._daw_project_begin(tracks.length + returns.length, clips.length);
-    [...tracks, ...returns].forEach((t, i) =>
-      m._daw_project_track(i, gain(t), livePan.get(t.id) ?? t.pan, t.mute ? 1 : 0, local.solo.has(t.id) ? 1 : 0, linkOf(t.id)));
+    // A VCA mutes, solos and turns its tracks (Pro Tools' VCA Master); it plays nothing itself.
+    const byId = new Map(tracks.map((t) => [t.id, t]));
+    const vcaOf = (t: Track) => { const v = t.vcaOf ? byId.get(t.vcaOf) : undefined; return v?.vca ? v : undefined; };
+    [...tracks, ...returns].forEach((t, i) => {
+      const v = vcaOf(t);
+      m._daw_project_track(i, t.vca ? 0 : gain(t), livePan.get(t.id) ?? t.pan, t.mute || v?.mute ? 1 : 0,
+        local.solo.has(t.id) || (!!v && local.solo.has(v.id)) ? 1 : 0, linkOf(t.id));
+      if (v) m._daw_project_vca?.(i, gain(v));
+    });
     returns.forEach((r, ri) => {
       m._daw_project_return(tracks.length + ri, ri);
       tracks.forEach((t, i) => {
@@ -446,6 +455,8 @@ export class Engine {
     [...tracks, ...returns].forEach((t, i) => {
       auto(i, 0, t.id, "vol", liveVol.has(t.id));
       auto(i, 1, t.id, "pan", livePan.has(t.id));
+      const v = vcaOf(t);
+      if (v) auto(i, 2, v.id, "vol", liveVol.has(v.id));
     });
     const mainId = model.masterId();
     if (mainId) auto(-1, 0, mainId, "vol", liveVol.has("master"));

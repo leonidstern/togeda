@@ -242,6 +242,7 @@ export function releaseExport(bytes = 0) {
  */
 export function stemSkip(model: Model, t: Track, mode: StemMode): string | null {
   if (t.kind !== "audio") return null;
+  if (t.vca) return "a VCA, no audio of its own";
   const routes = model.routes();
   const to = routes.get(t.id)?.to;
   if (mode === "heard" && to) return `in ${model.allTracks().find((x) => x.id === to)?.name ?? "another track"}`;
