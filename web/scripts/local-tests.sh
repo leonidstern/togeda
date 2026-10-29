@@ -99,6 +99,8 @@ fi
 OUT="${OUT_ROOT:-$WEB/test-results}/$(date +%Y-%m-%d-%H%M)"
 mkdir -p "$OUT/e2e"
 ln -sfn "$OUT" "${OUT_ROOT:-$WEB/test-results}/latest"
+# Keep the newest 14 runs' results (about 10 MB each).
+ls -td "${OUT_ROOT:-$WEB/test-results}"/20* 2>/dev/null | tail -n +15 | while read -r d; do rm -rf "$d"; done
 LOG="$OUT/run.log"
 say() { echo "$*" | tee -a "$LOG"; }
 step() { say ""; say "== $* =="; }
@@ -107,9 +109,35 @@ T0=$(date +%s)
 # ---------- Services: free ports first, everything we start is stopped at the end (by PID) ----------
 
 PIDS=()
+# Everything the tests write to a temp folder (local R2 uploads, Bridge data,
+# browser profiles) goes in one folder that is deleted at the end.
+# Short, under /tmp: Chrome's socket paths in it must stay under 104 characters on a Mac.
+RUN_TMP="$(mktemp -d /tmp/togeda-tests.XXXXXX)"
+export TMPDIR="$RUN_TMP"
+# pnpm as CI runs it: the version web/package.json pins, and never a
+# pnpm-workspace.yaml above the repo (one in the home folder breaks every pnpm
+# command). Through PATH, so the tests' own `pnpm exec wrangler` get it too.
+PNPM_V="$(sed -n 's/.*"packageManager": *"pnpm@\([0-9.]*\)".*/\1/p' "$WEB/package.json")"
+REAL_PNPM="$(command -v pnpm || true)"
+if [ -z "$REAL_PNPM" ] || [ "$(cd / && "$REAL_PNPM" --ignore-workspace -v 2>/dev/null)" != "$PNPM_V" ]; then
+  PNPM_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/togeda-tests/pnpm-$PNPM_V"
+  [ -x "$PNPM_DIR/node_modules/.bin/pnpm" ] || (mkdir -p "$PNPM_DIR" && cd "$PNPM_DIR" && npm install -s --no-save --prefix "$PNPM_DIR" "pnpm@$PNPM_V" >/dev/null)
+  REAL_PNPM="$PNPM_DIR/node_modules/.bin/pnpm"
+fi
+mkdir -p "$RUN_TMP/bin"
+printf '#!/bin/sh\nexec "%s" --ignore-workspace "$@"\n' "$REAL_PNPM" > "$RUN_TMP/bin/pnpm"
+chmod +x "$RUN_TMP/bin/pnpm"
+export PATH="$RUN_TMP/bin:$PATH"
+OWN_DB=""
 # With their children (wrangler runs workerd under pnpm), by PID.
 kill_tree() { local c; for c in $(pgrep -P "$1" 2>/dev/null); do kill_tree "$c"; done; kill "$1" 2>/dev/null || true; }
-cleanup() { for p in ${PIDS[@]+"${PIDS[@]}"}; do kill_tree "$p"; done; }
+cleanup() {
+  for p in ${PIDS[@]+"${PIDS[@]}"}; do kill_tree "$p"; done
+  sleep 1
+  rm -rf "$RUN_TMP"
+  # The test database goes too (made fresh at the start of each run).
+  [ -n "$OWN_DB" ] && psql "$OWN_DB" -qc "drop database if exists togeda_tests with (force)" >/dev/null 2>&1 || true
+}
 trap cleanup EXIT INT TERM
 up() { (echo > "/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
 wait_http() { for _ in $(seq "${2:-60}"); do curl -sf "$1" >/dev/null 2>&1 && return 0; sleep 1; done; say "not up: $1"; return 1; }
@@ -132,9 +160,11 @@ if ! pg_isready -q -h localhost 2>/dev/null; then
   pg_isready -q -h localhost || { echo "Postgres isn't running on localhost:5432 (brew install postgresql@16)."; exit 1; }
 fi
 if [ -z "${DATABASE_URL:-}" ]; then
+  # A fresh togeda_tests database each run, dropped again at the end.
+  OWN_DB="postgres://$(whoami)@localhost:5432/postgres"
   DATABASE_URL="postgres://$(whoami)@localhost:5432/togeda_tests"
-  psql "postgres://$(whoami)@localhost:5432/postgres" -tAc "select 1 from pg_database where datname = 'togeda_tests'" | grep -q 1 \
-    || psql "postgres://$(whoami)@localhost:5432/postgres" -qc "create database togeda_tests"
+  psql "$OWN_DB" -qc "drop database if exists togeda_tests with (force)" >/dev/null
+  psql "$OWN_DB" -qc "create database togeda_tests"
 fi
 export DATABASE_URL
 export MEDIA_TOKEN_SECRET=local-media-secret
@@ -226,7 +256,7 @@ fi
 
 if [ "$MODE" != e2e ]; then
   step "Scenarios"
-  (cd "$ROOT/edge/media" && exec pnpm exec wrangler dev --local --port "$EDGE" --persist-to "$OUT/r2" \
+  (cd "$ROOT/edge/media" && exec pnpm exec wrangler dev --local --port "$EDGE" --persist-to "$RUN_TMP/r2" \
     --var "APP_ORIGIN:http://localhost:4173" --var "MEDIA_TOKEN_SECRET:$MEDIA_TOKEN_SECRET" >"$OUT/edge.log" 2>&1) & PIDS+=($!)
   wait_http "http://localhost:$EDGE/healthz" 90 || true
   PORT=8082 MEDIA_EDGE_URL="http://localhost:$EDGE" DAW_MEDIA="$ROOT/build/daw-media" "$S/media-jobs" >"$OUT/media-jobs.log" 2>&1 & PIDS+=($!)
