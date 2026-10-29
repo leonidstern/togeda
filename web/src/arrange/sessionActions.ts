@@ -289,6 +289,9 @@ export function sessionKey(ev: KeyboardEvent, s: Ctx["session"], st: LocalState,
     const track = cols[c], scene = scenes[r];
     const clip = track !== "main" ? s.data.at(track, scene) : undefined;
     s.select(clip ? [clip.id] : [], { track, scene });
+    // The grid follows the slot, down past the mixer too (the grid's scroll padding keeps it clear).
+    document.querySelector(track === "main" ? `#session [data-scene="${scene}"]` : `#session [data-slot="${track}/${scene}"]`)
+      ?.scrollIntoView({ block: "nearest", inline: "nearest" });
   };
   switch (ev.key) {
     case "ArrowLeft": move(-1, 0); return true;

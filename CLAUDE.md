@@ -157,7 +157,9 @@ follow, add one line here in the same PR.
 - New projects start with one empty "Audio 1" track and **no default
   returns** (up to 4 returns, added by users).
 - **Session View (Tab) is the mixer.** There is no separate Mixer panel and
-  no Alt+M. Clip launches are personal (each person hears their own).
+  no Alt+M. Clip launches are personal (each person hears their own). The
+  arrows scroll the grid to the slot they select, clear of the column heads,
+  Stop row and mixer (Leo 2026-10-29).
 - **Recording is hidden** behind `?record=1` (`web/src/arrange/features.ts`
   RECORDING); the code stays. Don't re-add recording UI unless Leo asks.
 - **No MIDI tracks/instruments** (parked). MIDI *controllers* work through
