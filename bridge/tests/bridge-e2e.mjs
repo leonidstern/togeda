@@ -348,11 +348,18 @@ try {
     const nS = 1024 * 72;  // 1.5 s
     const silence = { l: new Float32Array(nS), r: new Float32Array(nS) };
     // Stats that arrive after the older ones are drained reflect every block already back.
+    // They come about once a second, later on a busy runner (macOS CI waited 2 s
+    // and more): up to 10 s for stats that show it.
     const isT1 = (x) => x.t === "stats" && x.tracks.some((t) => t.track === "t1" && t.slots?.length);
     const t1Stats = async (pred) => {
       while (await b.next(isT1, false, 5).then(() => true, () => false));
-      const m = await b.next(isT1, false, 3000).catch(() => null);
-      return !!m && pred(m.tracks.find((t) => t.track === "t1").slots);
+      const end = Date.now() + 10000;
+      while (Date.now() < end) {
+        const m = await b.next(isT1, false, end - Date.now()).catch(() => null);
+        if (!m) return false;
+        if (pred(m.tracks.find((t) => t.track === "t1").slots)) return true;
+      }
+      return false;
     };
     await stream(b, chain.stream, 10, 0, silence, nS - 2000);
     ok(await t1Stats((sl) => sl.every((s) => s.asleep)), "silent plug-ins sleep after a second of silence");
