@@ -68,10 +68,10 @@ const orig = await page.evaluate((t) => {
 const clip = (id) => page.evaluate((id) => { const c = __arrange.model.clips().find((x) => x.id === id); return { blob: c.blob, o: c.span.o, n: c.span.n, pv: c.pv }; }, id);
 ok("the split makes two clips of one recording", !!orig.right && (await clip(orig.right)).blob === orig.blob);
 
-// Alt+R: Process for the selected clip.
+// Alt+Shift+P: Render with Plug-in for the selected clip (Alt+R is Repeat in the Pro Tools set, #160).
 await page.evaluate((id) => { __arrange.st.selection = [id]; __arrange.act.invalidate(); }, orig.left);
-await page.keyboard.press("Alt+r");
-ok("Alt+R opens the Process plug-in picker in the Clip View", await until(() => !!document.querySelector("#process") && !!document.querySelector("#fx-search")));
+await page.keyboard.press("Alt+Shift+P");
+ok("Alt+Shift+P opens the Process plug-in picker in the Clip View", await until(() => !!document.querySelector("#process") && !!document.querySelector("#fx-search")));
 ok("it offers all copies of the audio", await until(() => /All 2 Copies/.test(document.querySelector("#process")?.textContent ?? "")));
 await page.click('[data-fx-insert]:has-text("Test Gain")');
 const loaded = () => until(() => [...__arrange.bridge.chains.entries()].some(([k, v]) => k.startsWith("process:") && v.slots[0]?.status === "ok"), null, 15000);
@@ -89,7 +89,8 @@ ok("Process adds a step to both clips", await until((ids) => ids.every((id) => _
 const step = (await clip(orig.left)).pv.steps[0];
 const level = await page.evaluate(async ({ a, b, at }) => {
   await __arrange.media.ensure(a); await __arrange.media.ensure(b);
-  const x = __arrange.media.get(a).channels[0], y = __arrange.media.get(b).channels[0];
+  // a long file plays from disk (#191): no channels in memory, so read it
+  const x = (await __arrange.media.pcm(a))[0], y = (await __arrange.media.pcm(b))[0];
   let err = 0, peak = 0;
   for (let i = 0; i < y.length; i++) { err = Math.max(err, Math.abs(y[i] - 0.5 * x[at + i])); peak = Math.max(peak, Math.abs(y[i])); }
   return { err, peak };
@@ -133,7 +134,7 @@ ok("Edit Settings and Render replace the step", await until((a) => {
 const silent = await page.evaluate(async (id) => {
   const c = __arrange.model.clips().find((x) => x.id === id);
   await __arrange.media.ensure(c.blob);
-  return __arrange.media.get(c.blob).channels[0].reduce((m, v) => Math.max(m, Math.abs(v)), 0);
+  return (await __arrange.media.pcm(c.blob))[0].reduce((m, v) => Math.max(m, Math.abs(v)), 0);
 }, orig.left);
 ok("with its new settings (gain 0: silence)", silent < 1e-6, `peak ${silent}`);
 await page.keyboard.press("ControlOrMeta+z");
