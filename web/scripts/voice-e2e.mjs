@@ -3,7 +3,8 @@
 // back, and posts a voice-only comment; the api takes the voice file from a
 // commenter (not someone who only listens, not as audio, not too big), media-jobs checks it,
 // and the owner plays it (the song stops) and replies with a voice note and
-// a line. Find and the CSV export read the notes.
+// a line. Leaving a reply while it records asks first (Leo 2026-10-29). Find
+// and the CSV export read the notes.
 // Starts and kills its own relay (:8104), media-jobs (:8105) and the media
 // edge (wrangler dev, local R2, :8787); expects the api with
 // MEDIA_TOKEN_SECRET and the web app built with VITE_MEDIA_URL=http://localhost:8787 (or MEDIA_PORT).
@@ -69,6 +70,12 @@ const browser = await chromium.launch({
 const project = randomUUID();
 async function open(user) {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 860 }, deviceScaleFactor: 2 });
+  // Every mic stream the page opens, to check none is left on.
+  await ctx.addInitScript(() => {
+    const md = navigator.mediaDevices, get = md?.getUserMedia?.bind(md);
+    window.__mics = [];
+    if (get) md.getUserMedia = async (c) => { const s = await get(c); window.__mics.push(s); return s; };
+  });
   const page = await ctx.newPage();
   page.on("pageerror", (e) => { failed++; console.log("error", user, e.message); });
   await page.goto(`${APP}arrange.html?project=${project}&dev_user=${user}&relay=ws://localhost:${RELAY_PORT}/v1`);
@@ -155,6 +162,40 @@ if (SHOTS) {
   await until(anna, (id) => document.querySelectorAll(`[data-open-thread="${id}"] [data-voice-note]`).length === 2, id, 20000);
   await anna.locator(`[data-open-thread="${id}"]`).screenshot({ path: `${SHOTS}/voice-notes.png` });
 }
+
+// Leaving a reply while it records asks first (Leo 2026-10-29, design 2): a second comment to click.
+await anna.click("[data-new-comment]");
+await anna.fill("#new-comment-body", "Kick is a bit loud here");
+await anna.click("[data-post-new]");
+await until(anna, () => __arrange.collab().threads().length === 2);
+const other = await anna.evaluate((id) => __arrange.collab().threads().find((t) => t.id !== id).id, id);
+const reply = `[data-open-thread="${id}"]`, recording = `${reply} [data-voice-recording]`;
+const record = async () => { await anna.click(`${reply} [data-voice-record]`); await anna.waitForSelector(recording); };
+const ask = async (click) => { await anna.click(click); const h = await anna.waitForSelector("#ask h2", { timeout: 3000 }).catch(() => null); await sleep(400); return h ? h.textContent() : ""; };
+await anna.click(`${reply} .where`);
+await record();
+await sleep(2200);
+let q = await ask(`[data-open-thread="${other}"] .where`);
+ok("clicking another comment while recording asks first", q === "Stop recording?" && await anna.evaluate((id) => __arrange.collab().openThread === id, id), q);
+if (SHOTS) await anna.locator("#ask").screenshot({ path: `${SHOTS}/voice-leave.png` });
+await anna.click("#ask [data-cancel]");
+ok("Keep Recording goes back to it, still recording", await until(anna, (sel) => !document.querySelector("#ask") && !!document.querySelector(sel), recording, 3000));
+await ask(`[data-open-thread="${other}"] .where`);
+await anna.click("#ask [data-ok]");
+ok("Stop Recording keeps the take there", await until(anna, ([id, sel]) => !document.querySelector("#ask") && __arrange.collab().openThread === id && !!document.querySelector(sel), [id, `${reply} [data-voice-take]`], 5000));
+await record();
+await ask(`[data-open-thread="${other}"] .where`);
+await anna.click("#ask [data-other]");
+ok("Throw Away drops it and opens the comment clicked", await until(anna, (other) => !document.querySelector("#ask") && __arrange.collab().openThread === other, other, 5000));
+ok("and the mic is off", await until(anna, () => window.__mics.length > 0 && window.__mics.every((m) => m.getTracks().every((t) => t.readyState === "ended")), null, 3000),
+  await anna.evaluate(() => JSON.stringify(window.__mics.map((m) => m.getTracks().map((t) => t.readyState)))));
+await anna.click(`${reply} .where`);
+await record();
+q = await ask("#panel [data-close]");
+ok("closing the panel while recording asks too", q === "Stop recording?" && await anna.evaluate(() => __arrange.collab().panel === "comments"), q);
+await anna.click("#ask [data-other]");
+ok("Throw Away closes it", await until(anna, () => !document.querySelector("#panel") && !document.querySelector("#ask"), null, 3000));
+await anna.click("#comments-toggle");
 
 // Find and the CSV read the notes.
 await anna.fill("#comment-search", "voice note");

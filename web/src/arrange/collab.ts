@@ -36,7 +36,8 @@ import type { Row, View } from "./canvas";
 import { Model } from "./model";
 import { keyLabel, matches } from "./keys";
 import type { MediaPipeline } from "../media";
-import { sha256, spoken, type Take, type Voice } from "./voice";
+import { sha256, spoken, VoiceRecorder, type Take, type Voice } from "./voice";
+import { leaveVoice } from "./ui/VoiceNote";
 
 /** dl and e make a range; "song" is a comment on the whole song. */
 export type Anchor = { k: "clip"; clip: string; dt: number; dl?: number | null } | { k: "time"; s: number; e: number | null; track: string | null } | { k: "song" };
@@ -279,19 +280,23 @@ export async function mountCollab(h: CollabHooks) {
     unreadCount: () => c.threads().filter((t) => c.newIn(t).length > 0).length,
     markAllRead: () => markRead(["*"], c.threads()),
     togglePanel(p: "comments" | "history") {
-      c.panel = c.panel === p ? null : p;
-      if (c.panel === "history") void loadVersions();
-      if (c.panel === "comments") void loadReviews();
-      h.changed();
+      void leaveVoice(() => {
+        c.panel = c.panel === p ? null : p;
+        if (c.panel === "history") void loadVersions();
+        if (c.panel === "comments") void loadReviews();
+        h.changed();
+      }, inComments);
     },
-    closePanel() { c.panel = null; h.changed(); },
+    closePanel() { void leaveVoice(() => { c.panel = null; h.changed(); }, inComments); },
     setHistoryTab(t: "undo" | "versions") { c.historyTab = t; h.changed(); },
     /** Undo History (the command): the History panel on its Undo tab, or closed when it shows already. */
     showUndoHistory() {
       if (c.reviewer) return;
-      if (c.panel === "history" && c.historyTab === "undo") c.panel = null;
-      else { c.panel = "history"; c.historyTab = "undo"; void loadVersions(); }
-      h.changed();
+      void leaveVoice(() => {
+        if (c.panel === "history" && c.historyTab === "undo") c.panel = null;
+        else { c.panel = "history"; c.historyTab = "undo"; void loadVersions(); }
+        h.changed();
+      }, inComments);
     },
     openShare(tab?: "people" | "review") { c.shareOpen = true; if (tab) c.shareTab = tab; void loadReviews(); h.changed(); },
     setShareTab(t: "people" | "review") { c.shareTab = t; h.changed(); },
@@ -299,9 +304,9 @@ export async function mountCollab(h: CollabHooks) {
     setReviewSent(s: { id: string; ids: string[] } | null) { c.reviewSent = s; h.changed(); },
     setShareOpen(open: boolean) { c.shareOpen = open; h.changed(); },
     setSignInOpen(open: boolean) { c.signInOpen = open; h.changed(); },
-    setFilter(f: "open" | "resolved" | "mine" | "new" | "reviewers") { c.filter = f; h.changed(); },
-    setPerson(id: string) { c.person = id; h.changed(); },
-    setSearch(text: string) { c.search = text; h.changed(); },
+    setFilter(f: "open" | "resolved" | "mine" | "new" | "reviewers") { void leaveVoice(() => { c.filter = f; h.changed(); }, hiddenBy({ filter: f })); },
+    setPerson(id: string) { void leaveVoice(() => { c.person = id; h.changed(); }, hiddenBy({ person: id })); },
+    setSearch(text: string) { void leaveVoice(() => { c.search = text; h.changed(); }, hiddenBy({ search: text })); },
     reloadReviews: () => loadReviews(),
     /** Turns one reviewer's link off or on again. */
     async setReviewerOff(id: string, off: boolean) {
@@ -310,31 +315,11 @@ export async function mountCollab(h: CollabHooks) {
     },
     setNamedOnly(on: boolean) { c.namedOnly = on; h.changed(); },
     setEditing(key: string | null) { c.editing = key; h.changed(); },
-    cancelDraft() { c.draft = null; h.changed(); },
+    cancelDraft() { void leaveVoice(() => { c.draft = null; h.changed(); }, (o) => o === "draft"); },
     /** New Comment…: a box at the panel's foot that says where the comment goes (Leo 2026-10-28). */
     openNewComment() {
       if (!c.canComment()) return;
-      const here = h.here();
-      const on = (track: string | null) => c.trackName(track);
-      const spots: Spot[] = [];
-      if (here.range) {
-        const a: Anchor = { k: "time", s: here.range.s, e: here.range.e, track: here.range.track };
-        spots.push({ id: "selection", anchor: a, label: `Selection: ${c.whereOf(a)}${on(here.range.track)}` });
-      } else if (here.clip) {
-        const a: Anchor = { k: "clip", clip: here.clip.id, dt: 0, dl: here.clip.len };
-        spots.push({ id: "selection", anchor: a, label: `Clip: ${c.whereOf(a)}${on(c.trackOf(a))}` });
-      }
-      const p: Anchor = { k: "time", s: Math.max(0, Math.round(here.playhead)), e: null, track: here.track };
-      spots.push({ id: "playhead", anchor: p, label: `Playhead: ${c.whereOf(p)}${on(here.track)}` });
-      spots.push({ id: "song", anchor: { k: "song" }, label: "Whole Song" });
-      c.setCommentMode(false);
-      c.newComment = spots;
-      c.newSpot = spots[0].id;
-      // The pin shows on the timeline while you write.
-      c.draft = spots[0].anchor;
-      c.openThread = null;
-      c.filter = "open";
-      h.changed();
+      void leaveVoice(newComment, (o) => o !== "new");
     },
     pickSpot(id: Spot["id"]) {
       const s = c.newComment?.find((x) => x.id === id);
@@ -343,9 +328,9 @@ export async function mountCollab(h: CollabHooks) {
       c.draft = s.anchor;
       h.changed();
     },
-    closeNewComment() { c.newComment = null; c.draft = null; h.changed(); },
+    closeNewComment() { void leaveVoice(() => { c.newComment = null; c.draft = null; h.changed(); }, (o) => o === "new"); },
     /** From the box: place the comment on the timeline instead (C). */
-    pickOnTimeline() { c.newComment = null; c.draft = null; c.setCommentMode(true); },
+    pickOnTimeline() { void leaveVoice(() => { c.newComment = null; c.draft = null; c.setCommentMode(true); }, (o) => o === "new"); },
     reloadInfo: () => void loadInfo(),
 
     setCommentMode(on: boolean) {
@@ -356,37 +341,45 @@ export async function mountCollab(h: CollabHooks) {
     /** A comment at this tick on the timeline (a reviewer's right-click). */
     commentAt(tick: number) {
       if (!c.canComment()) return;
-      c.draft = { k: "time", s: Math.round(tick), e: null, track: mixTrack() };
-      c.openThread = null; c.panel = "comments"; c.filter = "open";
-      h.changed();
+      void leaveVoice(() => {
+        c.draft = { k: "time", s: Math.round(tick), e: null, track: mixTrack() };
+        c.openThread = null; c.panel = "comments"; c.filter = "open";
+        h.changed();
+      }, (o) => o.startsWith("t:"));
     },
     /** Opens a pin's thread in the panel (PUX-131). Filters that would hide it are cleared. */
     showThread(id: string) {
-      c.openThread = id;
-      const t = c.threads().find((x) => x.id === id);
-      c.filter = t?.resolved ? "resolved" : "open";
-      c.person = "";
-      c.search = "";
-      c.panel = "comments";
-      if (t) markRead([id], [t]);
-      h.changed();
+      void leaveVoice(() => {
+        c.openThread = id;
+        const t = c.threads().find((x) => x.id === id);
+        c.filter = t?.resolved ? "resolved" : "open";
+        c.person = "";
+        c.search = "";
+        c.panel = "comments";
+        if (t) markRead([id], [t]);
+        h.changed();
+      }, (o) => o === `t:${c.openThread}` && id !== c.openThread);
     },
     /** Click on a thread card: open or close it; view and playhead go to the comment (PUX-133). */
     toggleThread(id: string) {
-      c.openThread = c.openThread === id ? null : id;
-      const t = c.threads().find((x) => x.id === c.openThread);
-      if (t && t.anchor.k !== "song") h.reveal(c.tickOf(t.anchor));
-      if (t) markRead([t.id], [t]);
-      h.changed();
+      void leaveVoice(() => {
+        c.openThread = c.openThread === id ? null : id;
+        const t = c.threads().find((x) => x.id === c.openThread);
+        if (t && t.anchor.k !== "song") h.reveal(c.tickOf(t.anchor));
+        if (t) markRead([t.id], [t]);
+        h.changed();
+      }, (o) => o === `t:${c.openThread}`);
     },
     /** A comment on the whole song, with no time (from the hint while placing one). */
     startSongComment() {
       c.setCommentMode(false);
-      c.draft = { k: "song" };
-      c.openThread = null;
-      c.panel = "comments";
-      c.filter = "open";
-      h.changed();
+      void leaveVoice(() => {
+        c.draft = { k: "song" };
+        c.openThread = null;
+        c.panel = "comments";
+        c.filter = "open";
+        h.changed();
+      }, (o) => o.startsWith("t:"));
     },
     /** Copies a link that opens the project at this comment. */
     async copyLink(id: string) {
@@ -532,6 +525,46 @@ export async function mountCollab(h: CollabHooks) {
     h.changed();
   };
   /** The note's bytes as a local URL, fetched once. */
+  // ---------- Ways out of a box with a voice note recording (leaveVoice) ----------
+
+  /** Any box: the Comments panel closes or turns to History. */
+  function inComments() { return c.panel === "comments"; }
+  /** A reply's box: its thread no longer shows with this filter, person or Find. */
+  function hiddenBy(change: { filter?: typeof c.filter; person?: string; search?: string }) {
+    return (owner: string) => {
+      if (!owner.startsWith("t:")) return false;
+      const was = { filter: c.filter, person: c.person, search: c.search };
+      Object.assign(c, change);
+      const gone = !c.visible().some((t) => `t:${t.id}` === owner);
+      Object.assign(c, was);
+      return gone;
+    };
+  }
+  /** New Comment…'s box, with the spots it offers. */
+  function newComment() {
+    const here = h.here();
+    const on = (track: string | null) => c.trackName(track);
+    const spots: Spot[] = [];
+    if (here.range) {
+      const a: Anchor = { k: "time", s: here.range.s, e: here.range.e, track: here.range.track };
+      spots.push({ id: "selection", anchor: a, label: `Selection: ${c.whereOf(a)}${on(here.range.track)}` });
+    } else if (here.clip) {
+      const a: Anchor = { k: "clip", clip: here.clip.id, dt: 0, dl: here.clip.len };
+      spots.push({ id: "selection", anchor: a, label: `Clip: ${c.whereOf(a)}${on(c.trackOf(a))}` });
+    }
+    const p: Anchor = { k: "time", s: Math.max(0, Math.round(here.playhead)), e: null, track: here.track };
+    spots.push({ id: "playhead", anchor: p, label: `Playhead: ${c.whereOf(p)}${on(here.track)}` });
+    spots.push({ id: "song", anchor: { k: "song" }, label: "Whole Song" });
+    c.setCommentMode(false);
+    c.newComment = spots;
+    c.newSpot = spots[0].id;
+    // The pin shows on the timeline while you write.
+    c.draft = spots[0].anchor;
+    c.openThread = null;
+    c.filter = "open";
+    h.changed();
+  }
+
   function voiceUrl(v: Voice): Promise<string | null> {
     let p = voiceUrls.get(v.h);
     if (!p) {
@@ -838,7 +871,9 @@ export async function mountCollab(h: CollabHooks) {
       const at = h.hit(x0, y0);
       c.setCommentMode(false);
       if (!at) return;
-      c.newComment = null;
+      // A reply or New Comment's box is recording a voice note: ask first; Throw Away places the comment here (no range).
+      const live = VoiceRecorder.live?.owner;
+      const asking = !!live && live !== "draft";
       const clipSpan = at.clipId ? model.spanOf(at.clipId) : undefined;
       const place = (to: number | null) => {
         let s = Math.max(0, Math.round(to === null ? at.tick : Math.min(at.tick, to)));
@@ -849,11 +884,16 @@ export async function mountCollab(h: CollabHooks) {
           c.draft = { k: "clip", clip: at.clipId, dt: s - clipSpan.s, dl: e !== null && e > s ? e - s : null };
         } else c.draft = { k: "time", s, e: e !== null && e > s ? e : null, track: c.reviewer ? mixTrack() : at.trackId };
       };
-      place(null);
-      c.openThread = null;
-      c.panel = "comments";
-      c.filter = "open";
-      h.changed();
+      const begin = () => {
+        c.newComment = null;
+        place(null);
+        c.openThread = null;
+        c.panel = "comments";
+        c.filter = "open";
+        h.changed();
+      };
+      if (asking) { void leaveVoice(begin); return; }
+      begin();
       let ranging = false;
       const move = (e: PointerEvent) => {
         const x = e.clientX - r.left;

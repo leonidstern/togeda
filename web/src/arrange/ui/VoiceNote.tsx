@@ -5,17 +5,42 @@
 
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { Button } from "react-aria-components";
+import { askChoice } from "../../ui/ask";
 import { useSignal } from "../../ui/store";
 import { Icon } from "../../ui/Icon";
 import { cx, Push } from "../../ui/kit";
 import type { Collab } from "../collab";
 import { BARS, clock, VOICE_MAX_S, VoiceRecorder, type Voice } from "../voice";
 
-/** A recorder for one comment box; the take is thrown away with the box. */
-export function useRecorder(): VoiceRecorder {
+/**
+ * A way out of a comment box while its voice note records (Leo 2026-10-29,
+ * design 2) asks first: Stop Recording keeps the take and stays, Throw Away
+ * drops it and goes, Keep Recording (or Esc) stays and records on. `hides`
+ * says whether this way out closes the box that records (its owner); other
+ * ways out just go.
+ */
+export async function leaveVoice(go: () => void, hides: (owner: string) => boolean = () => true): Promise<void> {
+  const r = VoiceRecorder.live;
+  if (!r || !hides(r.owner)) { go(); return; }
+  const a = await askChoice({ title: "Stop recording?", message: `Your voice note ${r.where} is still recording (${clock(r.secs)}).`,
+    other: "Throw Away", cancel: "Keep Recording", ok: "Stop Recording" });
+  if (a === "ok") r.stop();
+  else if (a === "other") { r.discard(); go(); }
+}
+
+/**
+ * A recorder for one comment box; the take is thrown away with the box.
+ * `owner` and `where` name the box for leaveVoice's question. A box that
+ * closes some way leaveVoice didn't ask about (`shown` false) stops the
+ * recording and keeps the take: the mic is never on out of sight.
+ */
+export function useRecorder(owner = "", where = "", shown = true): VoiceRecorder {
   const [, bump] = useReducer((x: number) => x + 1, 0);
   const rec = useMemo(() => new VoiceRecorder(bump), []);
+  rec.owner = owner;
+  rec.where = where;
   useEffect(() => () => rec.discard(), [rec]);
+  useEffect(() => { if (!shown) rec.stop(); }, [shown, rec]);
   return rec;
 }
 

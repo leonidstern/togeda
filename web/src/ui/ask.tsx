@@ -9,7 +9,7 @@ import { signal, useSignal } from "./store";
 
 type Question =
   | { kind: "text"; title: string; label?: string; value: string; ok: string; done: (v: string | null) => void }
-  | { kind: "confirm"; title: string; message?: string; ok: string; cancel: string | null; danger?: boolean; done: (v: boolean) => void }
+  | { kind: "confirm"; title: string; message?: string; ok: string; cancel: string | null; danger?: boolean; other?: string; done: (v: boolean | "other") => void }
   | { kind: "form"; title: string; message?: string; fields: FormField[]; choice?: FormChoice; ok: string; done: (v: FormAnswer | null) => void };
 
 /** A labeled line in askForm; the label shows above it. */
@@ -38,7 +38,11 @@ export function askForm(o: { title: string; message?: string; fields: FormField[
 }
 /** Asks a yes/no question. With cancel: null it is a notice with one button. */
 export function askConfirm(o: { title: string; message?: string; ok?: string; cancel?: string | null; danger?: boolean }): Promise<boolean> {
-  return new Promise((done) => show({ kind: "confirm", ok: "OK", cancel: "Cancel", ...o, done }));
+  return new Promise((done) => show({ kind: "confirm", ok: "OK", cancel: "Cancel", ...o, done: (v) => done(v === true) }));
+}
+/** A question with a third answer, in red on the left (Throw Away beside Keep Recording and Stop Recording): "ok", "other" or null. */
+export function askChoice(o: { title: string; message?: string; ok: string; cancel: string; other: string }): Promise<"ok" | "other" | null> {
+  return new Promise((done) => show({ kind: "confirm", ...o, done: (v) => done(v === "other" ? "other" : v ? "ok" : null) }));
 }
 
 export function AskHost() {
@@ -52,7 +56,7 @@ export function AskHost() {
     changed.bump();
     if (q.kind === "text") q.done(typeof answer === "string" && answer.trim() ? answer.trim() : null);
     else if (q.kind === "form") q.done(answer && typeof answer === "object" ? answer : null);
-    else q.done(answer === true);
+    else q.done(answer === "other" ? "other" : answer === true);
   };
   return (
     <Sheet isOpen={!!q} onOpenChange={(o) => { if (!o) close(null); }} id="ask" label={q?.title ?? ""} className="w-[min(380px,calc(100vw-32px))] px-5 pt-[18px] pb-4">
@@ -77,6 +81,7 @@ function Body({ q, close }: { q: Question; close: (a: string | boolean | FormAns
         </label>
       )}
       <div className="flex justify-end gap-2 mt-1">
+        {q.kind === "confirm" && q.other && <Push data-other danger className="mr-auto" onPress={() => close("other")}>{q.other}</Push>}
         {(q.kind === "text" || q.cancel) && <Push data-cancel onPress={() => close(null)}>{q.kind === "confirm" ? q.cancel : "Cancel"}</Push>}
         <Push type="submit" primary={!(q.kind === "confirm" && q.danger)} danger={q.kind === "confirm" && q.danger} data-ok
           autoFocus={q.kind === "confirm"} isDisabled={q.kind === "text" && !v.trim()}>{q.ok}</Push>
