@@ -132,7 +132,9 @@ console.log(`  printed export took ${ms} ms`);
 
 // Main's plug-ins: in the mix only.
 await page.click(`.th[data-track="master"]`);
-await page.waitForSelector("[data-fx=add]");
+// Main has a view of its own (Bottom.tsx MasterView): until it shows, the add button is still the last track's.
+await page.waitForFunction(() => __arrange.st.selectedTrack === "master");
+await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
 // Main's Track View sits under the bottom edge at this size: press the button directly.
 await page.locator("[data-fx=add]").dispatchEvent("click");
 await page.fill("#fx-search", "Test Gain");

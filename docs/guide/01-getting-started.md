@@ -70,7 +70,7 @@ Projects**, **Shared with Me** and **Trash**.
   [Session View](06-session-view.md) and the mixer (**Tab** with
   [Live keys](11-shortcuts.md#key-sets-pro-tools-live-logic-cubase-studio-one-or-reaper), **Option+V** or **X** with Logic keys).
 - **Detail View** (bottom): **Clip View** for the selected clip (with
-  **Clip FX** to render a plug-in onto it, **Option+R**), **Track View**
+  **Clip FX** to render a plug-in onto it, **Option+Shift+P**; **Option+R** with the other key sets), **Track View**
   for the selected track's plug-ins. Click **Clip** or **Track** at its top left to switch (Live keys: **Shift+Tab**; Logic, Cubase, Studio One and REAPER keys: **Option+Shift+D**),
   **Option+D** or its **Hide** button hides it. It always keeps the same
   height, with room for a plug-in's picture and two rows of knobs.

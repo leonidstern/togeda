@@ -146,7 +146,8 @@ export const scenarios = [
       const v2 = (await clips(page)).find((c) => c.s === 8 * BAR);
       await select(page, [v2.id]);
       await focusTimeline(page);
-      await page.keyboard.press("Alt+r");
+      // Render with Plug-in: Option+Shift+P in the Pro Tools key set (Option+R is Repeat, #160)
+      await page.keyboard.press("Alt+Shift+P");
       await until(page, () => !!document.querySelector("#process #fx-search, #fx-search"));
       await page.click('[data-fx-insert]:has-text("Test Gain")');
       await until(page, () => [...__arrange.bridge.chains.entries()].some(([k, v]) => k.startsWith("process:") && v.slots[0]?.status === "ok"), null, 15000);

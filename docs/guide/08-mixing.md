@@ -329,7 +329,7 @@ same plug-ins, or to save CPU.
 
 ### Render a plug-in onto a clip
 
-**Render with Plug-in…** in a clip's right-click menu (or **Option+R**)
+**Render with Plug-in…** in a clip's right-click menu (or **Option+Shift+P**; **Option+R** with the other key sets)
 opens the plug-in list in the **Clip FX** column of the Clip View, as
 AudioSuite in Pro Tools: a plug-in is rendered onto the clip's audio, so
 everyone hears it, with or without the plug-in or Togeda Bridge. Use it for
