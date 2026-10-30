@@ -43,12 +43,22 @@ const labels = [[mac, "Ctl+Shift+ArrowUp", "⌃⇧↑"], [mac, "Ctl+Mod+]", "⌃
   [win, "Mod+Alt+B", "Ctrl+Alt+B"], [win, "Mod+Shift+ArrowUp", "Ctrl+Shift+↑"], [win, "Num4", "Keypad 4"], [win, "Alt+Shift+D", "Alt+Shift+D"]];
 for (const [k, combo, want] of labels) ok(`${k === mac ? "Mac" : "Windows"} label ${combo}`, k.keyLabel(combo) === want, k.keyLabel(combo));
 
+// Keys named in keys.ts (QoL packages 1 and 2, Leo 2026-10-29).
+ok("Mac: Go to Next Comment is Control+Option+.", mac.matches(ev("Period", { ctrl: true, alt: true }), mac.COMMENT_NEXT));
+ok("Windows: Go to Next Comment is Ctrl+Alt+.", win.matches(ev("Period", { ctrl: true, alt: true }), win.COMMENT_NEXT));
+ok("Mac: Import Tracks is Option+Shift+I (Pro Tools' Import Session Data)", mac.matches(ev("KeyI", { alt: true, shift: true }), mac.IMPORT_TRACKS));
+ok("Windows: Import Tracks is Alt+Shift+I", win.matches(ev("KeyI", { alt: true, shift: true }), win.IMPORT_TRACKS));
+
 // The command list: every combo belongs to one command, on each platform.
 const main = readFileSync(new URL("../src/arrange/main.tsx", import.meta.url), "utf8");
 const block = main.slice(main.indexOf("commands.push("), main.indexOf("// ---------- Keyboard ----------"));
 const strings = (s) => [...s.matchAll(/"([^"]*)"/g)].map((m) => m[1]);
 /** The keys of one command line for a platform: keys: [..], keys: isMac ? [..] : [..], [isMac ? "a" : "b", ..]. */
 function keysOf(line, isMac) {
+  // A key named in keys.ts (keys: [COMMENT_NEXT]) is read as its combo on that platform.
+  const consts = isMac ? mac : win;
+  line = line.replace(/keys: \[([A-Z][A-Z_]*(?:, [A-Z][A-Z_]*)*)\]/, (all, names) =>
+    names.split(", ").every((n) => typeof consts[n] === "string") ? `keys: [${names.split(", ").map((n) => JSON.stringify(consts[n])).join(", ")}]` : all);
   const list = String.raw`\[(?:[^\]"]|"[^"]*")*\]`; // a "]" inside quotes (Cmd+]) doesn't end it
   const m = line.match(new RegExp(String.raw`keys: (isMac \? (${list}) : (${list})|\[((?:[^\]"]|"[^"]*")*)\])`));
   if (!m) return null;

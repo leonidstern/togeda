@@ -233,6 +233,30 @@ follow, add one line here in the same PR.
   and the song's audio still loading; a missing plug-ins bar on open plus a
   list in the Audio menu (information only); Share shows the project address
   with Copy Link after Invite.
+- Tracks between projects and versions QoL (Leo 2026-10-29, package 2): one
+  copier, `Model.copyTracksFrom` (`arrange/trackCopy.ts`), for Bring Back
+  Tracks… (a version card's ··· menu and the Preview banner; deleted-since
+  tracks ticked; a track still here comes back beside it as "Name (Version)";
+  the rest of the song stays), Import Tracks… (Option+Shift+I in every key
+  set, or a project's menu in Projects; At Their Time or At the Insert Line;
+  sends go to a same-named return, else a copied one while there's room) and
+  Save as New Project… (track headers; the returns and groups they play into;
+  Only the selection ticked when there is one; comments off unless ticked; the
+  new project takes tempo, signature and markers and imports once via
+  `?from=`, `madeFrom` in meta). Nothing uploads again: `POST /v1/blobs/adopt`
+  marks audio verified in the other project as readable here (CD-80), and
+  plug-in settings are stored again under the new project. `GET
+  /v1/projects/{id}/snapshot` (`?doc=comments`) reads a project as it is now,
+  for anyone who can open it. Bars tracks keep their bar, Time tracks their
+  time, when the tempo maps differ.
+- Protect Track (Leo 2026-10-29, 19a and 19b): the header's menu and the
+  tempo track's; the track's `protect` key ({by, name, at}, meta
+  `tempoProtect`) locks clips, clip gain, fades, automation, plug-ins, volume,
+  pan and mute for everyone, checked in the model before anything is written
+  (`Model.shut`, Session View too), so an edit there does nothing and the page
+  says "X is protected by Anna". Name and color stay free; anyone who can edit
+  unprotects, and the toast names who protected it. Song-wide Delete or Insert
+  Time waits until no track is protected.
 - A file dropped from My Library (Leo 2026-10-29): its clip goes in at once,
   in the loading look, and the server's yes comes behind it; if the server
   refuses, the clip comes back out (Undo skips that) with "Couldn't add …".

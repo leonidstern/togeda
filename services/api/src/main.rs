@@ -183,6 +183,7 @@ async fn main() -> std::io::Result<()> {
         .route("/v1/blobs/{hash}/complete", post(blobs::complete))
         .route("/v1/blobs/tokens", post(blobs::download_tokens))
         .route("/v1/blobs/status", post(blobs::status))
+        .route("/v1/blobs/adopt", post(blobs::adopt))
         .route("/v1/library", get(blobs::library))
         .route("/v1/plugins", post(plugins::add))
         .route("/v1/presets", get(presets::list).post(presets::create))
@@ -244,6 +245,10 @@ async fn main() -> std::io::Result<()> {
         .route(
             "/v1/projects/{id}/versions/{v}/snapshot",
             get(projects::version_snapshot),
+        )
+        .route(
+            "/v1/projects/{id}/snapshot",
+            get(projects::current_snapshot),
         )
         .route(
             "/v1/projects/{id}/fx-states/{hash}",

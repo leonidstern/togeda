@@ -8,6 +8,8 @@
 export const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
 /** Go to Next / Previous Comment (Leo 2026-10-29): Control+Option on a Mac, Ctrl+Alt on Windows. */
 export const COMMENT_NEXT = isMac ? "Ctl+Alt+." : "Mod+Alt+.";
+/** Import Tracks… (Pro Tools' Import Session Data, Option+Shift+I): tracks from another project. */
+export const IMPORT_TRACKS = "Alt+Shift+I";
 export const COMMENT_PREV = isMac ? "Ctl+Alt+," : "Mod+Alt+,";
 
 export type Command = {

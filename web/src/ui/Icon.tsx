@@ -63,6 +63,8 @@ const GLYPHS = {
   arrow: { body: <path d="M1 6h11M8 2l4 4-4 4" />, c: [6.5, 6], line: true },
   power: { body: <path d="M5 1v4M2.6 2.8a3.4 3.4 0 1 0 4.8 0" />, c: [5, 4.8], line: true },
   info: { body: <><circle cx="6" cy="6" r="5" /><path d="M6 3.5v3M6 8.5v0.2" /></>, c: [6, 6], line: true },
+  // Protect Track's padlock.
+  lock: { body: <><rect x="0.5" y="5" width="9" height="6.5" rx="1" /><path d="M2.5 5V3.5a2.5 2.5 0 0 1 5 0V5" /></>, c: [5, 6], line: true },
   // Save a preset: into the tray (Live's Save Preset)
   save: { body: <path d="M7 1v7.5M4 5.5l3 3 3-3M1.5 9v3.5h11V9" />, c: [7, 6.75], line: true },
   // Live's hot-swap arrows: swap a plug-in for another

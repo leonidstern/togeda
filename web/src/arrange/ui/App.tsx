@@ -12,6 +12,7 @@ import { ContextMenu } from "./ContextMenu";
 import { AppContext, useApp, type Ctx } from "./ctx";
 import { ExportDialog } from "./ExportDialog";
 import { ImportReportSheet } from "./ImportReport";
+import { SaveAsProjectSheet, TrackPickSheet } from "./TrackCopy";
 import { Browser } from "./Browser";
 import { Headers } from "./Headers";
 import { InfoBar } from "./InfoBar";
@@ -77,6 +78,8 @@ export function App({ ctx, project }: { ctx: Ctx; project: string }) {
       <Toast />
       <Export key={k("Export")} />
       <ImportReportSheet key={k("ImportReportSheet")} />
+      <TrackPickSheet key={k("TrackPickSheet")} />
+      <SaveAsProjectSheet key={k("SaveAsProjectSheet")} />
       <CollabSheets key={k("CollabSheets")} project={project} />
       <MidiOverlay key={k("MidiOverlay")} />
       <ContextMenu key={k("ContextMenu")} />

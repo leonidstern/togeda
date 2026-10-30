@@ -478,6 +478,17 @@ clip. **Save to Computer…** and DAWproject exports include the line.
   to keep but not hear, and to free CPU on a big project.
 
   ![An inactive Drums track](images/inactive-track.png)
+- **Protect Track** in the header's menu (Logic's) locks a track for
+  everyone: no clips added, moved, trimmed or deleted, and no clip gain,
+  fades, automation, plug-in, volume, pan or mute changes. Its header says
+  **Protected by Anna** with a padlock, and an edit on it says so and does
+  nothing. Its name and color stay free. Anyone who can edit can choose
+  **Protect Track** again to unprotect it; the message says who protected
+  it. The tempo track's menu has it too, so nobody changes the tempo by
+  accident. Delete Time and Insert Time across the song wait until no track
+  is protected, since they would move it.
+
+  ![A protected Drums track](images/protected-track.png)
 - While renaming a track, **Tab** saves the name and opens the next track's,
   **Shift+Tab** the one before.
 - A new track goes right after the selected one. **Cmd+Delete** deletes the

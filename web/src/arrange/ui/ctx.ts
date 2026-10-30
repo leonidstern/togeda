@@ -2,6 +2,7 @@
 // engine and the canvas; it builds one Ctx and bumps `ui` when the panels
 // should re-render.
 
+import type { PickState, SaveState } from "../trackCopy";
 import type { FadesApi } from "../fadePresets";
 import type { StripSettings } from "../strip";
 import type { QuantizeSettings } from "../quantize";
@@ -178,6 +179,25 @@ export type Ctx = {
   autoNode: (track: string) => string | null;
   /** Main's loudness while playing; reset starts integrated and true peak again. */
   loudness: (reset?: boolean) => ReturnType<Engine["loudness"]>;
+  /** Tracks from another song (../trackCopy.ts): Bring Back Tracks, Import Tracks, Save as New Project. */
+  copy: {
+    pick(): PickState | null;
+    toggle(id: string): void;
+    all(on: boolean): void;
+    place(p: "time" | "insert"): void;
+    /** Import Tracks from the key: a project from the list. */
+    choose(project: string, name: string): void;
+    /** Import Tracks… from a project's menu in the browser panel. */
+    importFrom(project: string, name: string): void;
+    /** Bring Back Tracks… from a version card in History. */
+    bringBack(version: string): void;
+    go(): void;
+    close(): void;
+    save(): SaveState | null;
+    setSave(patch: Partial<Pick<SaveState, "name" | "onlyRange" | "comments">>): void;
+    create(): void;
+    closeSave(): void;
+  };
   /** The last DAWproject import's report while its sheet is open. */
   importReport: () => ImportReport | null;
   commands: Command[];

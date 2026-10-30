@@ -162,6 +162,7 @@ Duplicate in every set where the DAW's own key can't be used.
 |---|---|
 | New Audio Track | Cmd+Option+T |
 | Duplicate Track | Option+Shift+D, or Cmd+D with only a track selected |
+| Import Tracks… (from another project, Pro Tools' Import Session Data) | Option+Shift+I (Windows: Alt+Shift+I), every key set |
 | New Return Track | Cmd+Option+R |
 | Delete Selected Tracks | Cmd+Delete |
 | Find Track… (scroll to it by name) | Cmd+Option+F |

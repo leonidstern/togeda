@@ -15,7 +15,7 @@
 import "../theme.css";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
-import { api, devUser as savedDevUser, displayName, homeUrl, openLink, projectFromUrl, projectUrl, rememberProject } from "../account";
+import { api, ApiError, devUser as savedDevUser, displayName, homeUrl, openLink, projectFromUrl, projectUrl, rememberProject } from "../account";
 import { clock, reviewCard, songCard, type CardTrack } from "../shareCard";
 import { Ended } from "../ui/Ended";
 import { openProject, openSnapshot } from "../sync/client";
@@ -37,7 +37,7 @@ import { MediaPipeline } from "../media";
 import { ScratchRecorder } from "../media/recorder";
 import { RECORDING, STREAMING } from "./features";
 import { HIGH_LATENCY_MS } from "./latency";
-import { autoValueAt, DEFAULT_FADE_FRAMES, Points, gainLineDb, holdsClips, isWarped, tidyGainPts, MAX_RETURNS, Model, PPQ, SEND_OFF_DB, bendOf, sendKey, type AutoTarget, type Clip, type Fades, type Marker, type Span, type Track, type Warp, type WarpMode } from "./model";
+import { autoValueAt, DEFAULT_FADE_FRAMES, Points, gainLineDb, holdsClips, isWarped, tidyGainPts, MAX_RETURNS, Model, PPQ, SEND_OFF_DB, bendOf, returnLetter, sendKey, type AutoTarget, type Clip, type Fades, type Marker, type Span, type Track, type Warp, type WarpMode } from "./model";
 import { AutoRecorder, targetName } from "./automation";
 import { createAutoEdit } from "./autoEdit";
 import { bpmFromAcidFile, fmtBpm, guessTempo, LOOP_SECONDS, settleBeats, type TempoGuess } from "./tempo";
@@ -56,7 +56,7 @@ import { chains } from "./prints";
 import { createPluginPanel } from "./bridge/panel";
 import { catalog } from "./bridge/catalog";
 import { App } from "./ui/App";
-import { ALT, COMMENT_NEXT, COMMENT_PREV, isMac, keyLabel, matches, RIGHT_CLICK, type Command } from "./keys";
+import { ALT, COMMENT_NEXT, COMMENT_PREV, IMPORT_TRACKS, isMac, keyLabel, matches, RIGHT_CLICK, type Command } from "./keys";
 import { askConfirm, askForm, askText } from "../ui/ask";
 import { accountKeySet, commentKey, type KeySet, localKeySet, saveKeySet } from "./keySet";
 import { loadAccountCollections } from "./collections";
@@ -68,7 +68,8 @@ import { info } from "./info";
 import { keepStorage, registerServiceWorker } from "../offline";
 import { holdReload, onBeforeReload, watchForUpdates } from "../update";
 import { blockNativeMenu } from "../ui/nativeMenu";
-import { DRAG, Preview, clipWav, decodeFile, loadLibrary, placeFiles, saveBlob, type JamDrag, type LibraryFile } from "./browser";
+import { DRAG, Preview, clipWav, decodeFile, loadLibrary, placeFiles, saveBlob, whenAt, type JamDrag, type LibraryFile } from "./browser";
+import { pickRows, projectComments, projectSong, readyHere, versionSong, voiceHashes, type PickState, type SaveState } from "./trackCopy";
 import { Session } from "./session";
 import { savedMixerHeight, sessionActions, sessionKey, showPeaks, showLaunches } from "./sessionActions";
 import { Launcher } from "./launcher";
@@ -85,7 +86,7 @@ import { cuts, DEFAULT_QUANTIZE, hitDb, moves as quantMoves, type Hit as QuantHi
 import { MidiControl } from "./midi/control";
 import { fmtTime, REVIEW, reviewTitle } from "../review/data";
 import { buildReviewDoc, reviewInfo } from "../review/doc";
-import { reviewCreatedReply, reviewersAddedReply } from "../replies";
+import { createdReply, projectsReply, reviewCreatedReply, reviewersAddedReply, versionsReply } from "../replies";
 import type { FromWorker, ReviewMix } from "./video-worker";
 import type { ReviewSender } from "../ShareDialog";
 import { decodeMix } from "../review/mix";
@@ -261,6 +262,7 @@ let autoEdit = newAutoEdit();
 const newTempoEdit = () => createTempoEdit({
   model, st, rows: () => rows, snap: (t, free) => snap(t, free), canEdit: () => canEdit(),
   invalidate: (m) => { if (scene) scene.tempo = tempoEdit.draw(rows); invalidate(m); }, toast: (t) => toast(t),
+  extra: () => [protectItem(["tempo"])],
 });
 let tempoEdit = newTempoEdit();
 // The picture track (./video.ts plays the file, ./pictureEdit.ts the timeline side).
@@ -342,6 +344,10 @@ let following: { key: string; user: string } | null = null;
 let followDriving = false, leaderLast: number | null = null, leaderView = "";
 let exporting: ExportContext | null = null;
 let importReport: ImportReport | null = null;
+// Tracks from another song (./trackCopy.ts): the picker, the song it reads, Save as New Project's sheet.
+let pick: PickState | null = null;
+let pickSrc: { model: Model; project: string; name: string } | null = null;
+let saveAs: SaveState | null = null;
 let importing = false;
 const ui = panelSignal();
 /** The tempo and signature where the playhead is changed (the toolbar shows them; the tempo map moves them along the song). */
@@ -773,6 +779,21 @@ const ctx: Ctx = {
   loudness: (reset) => engine.loudness(reset),
   autoNode,
   importReport: () => importReport,
+  copy: {
+    pick: () => pick,
+    toggle(id) { if (pick) pickSet({ on: pick.on.includes(id) ? pick.on.filter((x) => x !== id) : [...pick.on, id] }); },
+    all(on) { if (pick?.rows) pickSet({ on: on ? pick.rows.map((r) => r.id) : [] }); },
+    place(p) { pickSet({ place: p }); },
+    choose(id, name) { void importFrom(id, name); },
+    importFrom(id, name) { void importFrom(id, name); },
+    bringBack(v) { void bringBack(v); },
+    go() { void pickGo(); },
+    close() { if (!pick?.busy) { pick = null; pickSrc = null; ui.bump(); } },
+    save: () => saveAs,
+    setSave(patch) { if (saveAs) { saveAs = { ...saveAs, ...patch }; ui.bump(); } },
+    create() { void createFromTracks(); },
+    closeSave() { if (!saveAs?.busy) { saveAs = null; ui.bump(); } },
+  },
   commands,
   keySet: () => keySet,
   picture: { track: pic, edit: picEdit },
@@ -1495,6 +1516,7 @@ function viewChanged(what: { rows?: boolean; panels?: boolean } = {}) {
   sceneLater();
 }
 function invalidate(model = true) {
+  sayRefused();
   if (model) { dirtyModel = true; dirtyEngine = true; dirtyLocal = true; }
   if (frameQueued) return;
   frameQueued = true;
@@ -1804,6 +1826,14 @@ function wireProject() {
     arrived = true;
     rememberProject(project);
     if (demoQueued) loadDemo();
+    // Save as New Project (?from=) and the Preview banner's Bring Back Tracks (?bringBack=).
+    if (params.has("from") && !switched) void startFromTracks();
+    if (params.has("bringBack") && !switched) {
+      const v = params.get("bringBack")!, url = new URL(location.href);
+      url.searchParams.delete("bringBack");
+      history.replaceState(null, "", url.pathname + url.search);
+      void bringBack(v);
+    }
     if (params.has("demo") && !switched) {
       if (canEdit() && !model.clips().length) loadDemo();
       const url = new URL(location.href);
@@ -2554,6 +2584,9 @@ canvasEl.addEventListener("pointerdown", (ev) => {
   const copy = ev.altKey && mode === "move";
   let locked = 0;
   if (!copy) for (const id of [...orig.keys()]) if (all.find((x) => x.id === id)?.lock) { orig.delete(id); locked++; }
+  // A protected track's clips don't move either (Protect Track): the press says so.
+  if (!copy) for (const [id, sp] of [...orig]) if (model.shut(sp.t)) orig.delete(id);
+  if (!orig.has(clip.clipId) && model.refused) { sayRefused(); return; }
   if (!orig.has(clip.clipId)) { lockedPress = { x0: x, y0: y, n: locked }; return; }
   drag = { kind: "clips", mode, x0: x, y0: y, row0: h.row!, tick0: h.tick, copy, orig, preview: new Map(orig), moved: false, primary: clip.clipId, roll, locked };
   canvasEl.setPointerCapture(ev.pointerId);
@@ -3319,6 +3352,36 @@ function toggleSoloSafe(id: string) {
   toast(on ? `${name} ${ids.length === 1 ? "is" : "are"} solo safe: soloing other tracks never mutes ${ids.length === 1 ? "it" : "them"}.` : `${name} ${ids.length === 1 ? "is" : "are"} no longer solo safe.`);
 }
 /** Pro Tools' Make Inactive / Make Active on the track (or the selected tracks with it): shared, one undo step. */
+// Protect Track (Logic's, Leo 2026-10-29): locked for everyone until someone who can edit unprotects it.
+let myName = "";
+void displayName().then((n) => { myName = n; }).catch(() => {});
+function protectTracks(id: string) {
+  if (!canEdit()) return;
+  const ids = id === "tempo" ? ["tempo"] : (selectedTracks().includes(id) ? selectedTracks() : [id]).filter((x) => model.track(x));
+  const was = model.protectedBy(id), on = !was;
+  undo.step(on ? "Protect Track" : "Unprotect Track", () => model.setProtected(ids, on, myName || sync.user));
+  const name = id === "tempo" ? "The tempo track" : ids.length === 1 ? model.track(id)?.name ?? "The track" : tracksText(ids.length);
+  const one = ids.length === 1;
+  toast(on ? `${name} ${one ? "is" : "are"} protected: nobody can change ${one ? "it" : "them"} until someone unprotects ${one ? "it" : "them"}.`
+    : `${name} ${one ? "is" : "are"} unprotected${was && was.by !== sync.user ? ` (${was.name} protected ${one ? "it" : "them"})` : ""}.`);
+  invalidate();
+  ui.bump();
+}
+function protectItem(ids: string[]): MenuEntry {
+  const id = ids[0];
+  return { id: "protect-track", label: "Protect Track", checked: !!model.protectedBy(id), disabled: !canEdit(), run: () => protectTracks(id) };
+}
+/** An edit a protected track turned away (Model.refused) says so; the same words once a second at most (a fader drag). */
+let refused = { text: "", at: 0 };
+function sayRefused() {
+  const r = model.refused;
+  if (!r) return;
+  model.refused = null;
+  const text = `${r.track} is protected by ${r.by}: no edits on it until it's unprotected.`;
+  if (text === refused.text && Date.now() - refused.at < 1000) return;
+  refused = { text, at: Date.now() };
+  toast(text);
+}
 function toggleInactive(id: string) {
   if (!canEdit()) return;
   const ids = (selectedTracks().includes(id) ? selectedTracks() : [id]).filter((x) => model.track(x)?.kind === "audio" || model.track(x)?.kind === "return");
@@ -4463,6 +4526,160 @@ function duplicateTrack(id = st.selectedTrack) {
   ui.bump();
   toast(`Duplicated ${t.name}. ${keyLabel("Mod+Z")} takes the copy away.`);
 }
+
+// ---------- Tracks from another song (./trackCopy.ts) ----------
+// Bring Back Tracks… (a version of this project), Import Tracks… (another
+// project) and Save as New Project…: one picker, one copier.
+const pickSet = (patch: Partial<PickState>) => { if (pick) { pick = { ...pick, ...patch }; ui.bump(); } };
+/** Bring Back Tracks… on a version card (History) or the Preview banner: the version's tracks, the ones deleted since ticked. */
+async function bringBack(versionId: string) {
+  if (!canEdit()) { toast("Only people who can edit can bring tracks back."); return; }
+  const list = collab?.versions.length ? collab.versions
+    : await api(`/v1/projects/${project}/versions`, { project, schema: versionsReply }).then((r) => r.versions).catch(() => []);
+  const v = list.find((x) => x.id === versionId);
+  const vname = v?.name ?? (v ? whenAt(v.at) : "that version");
+  const who = v?.authors.length ? `, saved by ${v.authors.join(", ")}` : "";
+  pick = { kind: "version", title: `Bring Back Tracks from “${vname}”`, sub: `${v ? whenAt(v.at) : ""}${who}. The rest of the song stays as it is now.`.replace(/^\. /, ""),
+    rows: null, on: [], place: "time", busy: false, error: "" };
+  pickSrc = null;
+  ui.bump();
+  try {
+    const src = await versionSong(project, versionId, sync.user);
+    if (!pick || pick.kind !== "version") return;
+    const rows = pickRows(src, model);
+    pickSrc = { model: src, project, name: vname };
+    pickSet({ rows, on: rows.filter((r) => r.since === "deleted").map((r) => r.id) });
+  } catch { pickSet({ error: "Couldn't load that version. Try again in a moment." }); }
+}
+/** Import Tracks… from a project's menu: its tracks, none ticked. */
+async function importFrom(from: string, name: string) {
+  if (!canEdit()) { toast("Only people who can edit can import tracks."); return; }
+  if (from === project) { toast("That's this project. Duplicate Track copies a track here."); return; }
+  pick = { kind: "project", title: `Import Tracks from “${name}”`, sub: "", rows: null, on: [], place: "time", busy: false, error: "" };
+  pickSrc = null;
+  ui.bump();
+  try {
+    const src = await projectSong(from, sync.user);
+    if (!pick || pick.kind !== "project") return;
+    pickSrc = { model: src, project: from, name };
+    pickSet({ rows: pickRows(src) });
+  } catch { pickSet({ error: `Couldn't load “${name}”. Try again in a moment.` }); }
+}
+/** Import Tracks (Option+Shift+I) with no project picked: the list of mine and shared ones first. */
+async function importTracksKey() {
+  if (!canEdit()) return;
+  pick = { kind: "project", title: "Import Tracks", sub: "From which project?", rows: null, on: [], place: "time", busy: false, error: "", projects: null };
+  pickSrc = null;
+  ui.bump();
+  try {
+    const get = async (f: string) => (await api(`/v1/projects?filter=${f}`, { schema: projectsReply })).projects;
+    const all = [...await get("mine"), ...await get("shared")].filter((p) => p.id !== project);
+    pickSet({ projects: all.map((p) => ({ id: p.id, name: p.name })) });
+  } catch { pickSet({ projects: [], error: "Couldn't load your projects." }); }
+}
+async function pickGo() {
+  const p = pick, s = pickSrc;
+  if (!p || !s || p.busy || !p.on.length || !canEdit()) return;
+  pickSet({ busy: true, error: "" });
+  const release = holdReload("Import Tracks");
+  try {
+    const missing = await readyHere(s.model, p.on, s.project, project);
+    const ids = s.model.tracks().filter((t) => p.on.includes(t.id)).map((t) => t.id);
+    // At the Insert Line: the first clip of the lot starts there.
+    let shift = 0;
+    if (p.kind === "project" && p.place === "insert") {
+      const first = Math.min(...s.model.clips().filter((c) => ids.includes(c.span.t) && !c.lane).map((c) => c.span.s));
+      if (Number.isFinite(first)) shift = st.stopTick - first;
+    }
+    let made: string[] = [], lost = 0;
+    const name = p.kind === "version" ? "Bring Back Tracks" : "Import Tracks";
+    undo.step(name, () => {
+      const r = model.copyTracksFrom(s.model, { ids, shift, after: st.selectedTrack && st.selectedTrack !== "master" ? st.selectedTrack : null,
+        suffix: p.kind === "version" ? ` (${s.name})` : "" });
+      made = r.tracks; lost = r.lostSends;
+    });
+    pick = null; pickSrc = null;
+    if (made.length) { st.selectedTrack = made[0]; st.trackSel = made.length > 1 ? made : []; }
+    const what = `${made.length === 1 ? "1 track" : `${made.length} tracks`}`;
+    toast(`${p.kind === "version" ? `Brought back ${what} from “${s.name}”` : `Imported ${what} from “${s.name}”`}.`
+      + (lost ? ` ${lost === 1 ? "A send had" : `${lost} sends had`} no return to go to (4 at most).` : "")
+      + (missing ? ` ${missing === 1 ? "1 audio file isn't" : `${missing} audio files aren't`} ready in that project yet.` : "")
+      + ` ${keyLabel("Mod+Z")} takes ${made.length === 1 ? "it" : "them"} away.`);
+    invalidate();
+    ui.bump();
+    if (made[0]) requestAnimationFrame(() => reveal(made[0], null));
+  } catch {
+    pickSet({ busy: false, error: "That didn't work. Check your connection and try again." });
+  } finally { release(); }
+}
+/** Save as New Project… in the track headers' menu: the selected tracks, or the one right-clicked. */
+function saveAsProject(id: string) {
+  if (!canEdit()) return;
+  const sel = selectedTracks().includes(id) ? selectedTracks() : [id];
+  const tracks = model.tracks().filter((t) => sel.includes(t.id) && holdsClips(t));
+  if (!tracks.length) { toast("Pick audio tracks to make a project from."); return; }
+  const names = tracks.map((t) => t.name);
+  const list = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names[0];
+  const rets = model.returns().map((r, i) => ({ r, i })).filter(({ r }) => tracks.some((t) => t.sends[r.id] || t.out === r.id));
+  const retText = rets.length ? `, with ${rets.map(({ i }) => `Return ${returnLetter(i)}`).join(" and ")} ${tracks.length === 1 ? "it sends" : "they send"} to` : "";
+  const r = st.range && st.range.e > st.range.s ? st.range : null;
+  const map = model.tempoMap(), a = Math.floor(map.barAt(r?.s ?? 0) + 1e-9) + 1, b = Math.max(a, Math.ceil(map.barAt(r?.e ?? 0) - 1e-9));
+  saveAs = { name: `${projectName()} ${tracks.length === 1 ? tracks[0].name : "tracks"}`.slice(0, 80), tracks: tracks.map((t) => t.id),
+    summary: `${list}${retText}.`, range: r ? [r.s, r.e] : null, rangeText: a === b ? `bar ${a}` : `bars ${a} to ${b}`,
+    onlyRange: !!r, comments: false, busy: false, error: "" };
+  ui.bump();
+}
+async function createFromTracks() {
+  const s = saveAs;
+  if (!s || s.busy || !s.name.trim()) return;
+  saveAs = { ...s, busy: true, error: "" };
+  ui.bump();
+  try {
+    await Promise.all([sync.flush(), collab?.flushComments()]); // the new project reads this song and its comments from the api
+    const made = await api("/v1/projects", { method: "POST", body: { name: s.name.trim() }, schema: createdReply });
+    location.assign(projectUrl(made.id, { from: project, tracks: s.tracks.join(","),
+      ...(s.range && s.onlyRange ? { range: `${Math.round(s.range[0])},${Math.round(s.range[1])}` } : {}), ...(s.comments ? { comments: "1" } : {}) }));
+  } catch (e) {
+    const waitlist = e instanceof ApiError && e.status === 403;
+    saveAs = { ...s, busy: false, error: waitlist ? "You're on the waitlist, so you can't make projects yet." : "Couldn't make the project. Try again." };
+    ui.bump();
+  }
+}
+/** A project made with Save as New Project (?from=…): its tracks come in once, when it first opens. */
+async function startFromTracks() {
+  const from = params.get("from"), ids = (params.get("tracks") ?? "").split(",").filter(Boolean);
+  if (!from || !ids.length || version || REVIEW) return;
+  const rp = (params.get("range") ?? "").split(",").map(Number);
+  const range: [number, number] | null = rp.length === 2 && rp.every(Number.isFinite) && rp[1] > rp[0] ? [rp[0], rp[1]] : null;
+  const clean = () => { const u = new URL(location.href); for (const k of ["from", "tracks", "range", "comments"]) u.searchParams.delete(k); history.replaceState(history.state, "", u); };
+  // Once: the song says where it came from; a reload of this address does nothing more.
+  if (doc.getMap("meta").get("madeFrom") || !canEdit()) { clean(); return; }
+  toast("Bringing in the tracks…");
+  const release = holdReload("Save as New Project");
+  try {
+    const src = await projectSong(from, sync.user);
+    const comments = params.get("comments") === "1" ? await projectComments(from).catch(() => null) : null;
+    const missing = await readyHere(src, ids, from, project, comments ? voiceHashes(comments) : []);
+    let res: ReturnType<Model["copyTracksFrom"]> | null = null;
+    undo.step("Save as New Project", () => {
+      model.startFrom(src, range);
+      res = model.copyTracksFrom(src, { ids, range, groups: true });
+      doc.getMap("meta").set("madeFrom", { project: from, at: Date.now() });
+      doc.commit();
+    });
+    const r = res as ReturnType<Model["copyTracksFrom"]> | null;
+    for (let i = 0; comments && !collab && i < 50; i++) await new Promise((ok) => setTimeout(ok, 200)); // the comments doc opens after the song
+    const brought = comments && r && collab ? collab.bringComments(comments, r.trackMap, r.clipMap, range) : 0;
+    clean();
+    const n = r?.tracks.length ?? 0;
+    toast(`Made from the other project: ${n === 1 ? "1 track" : `${n} tracks`}${brought ? ` and ${brought === 1 ? "1 comment" : `${brought} comments`}` : ""}.`
+      + (missing ? ` ${missing === 1 ? "1 audio file isn't" : `${missing} audio files aren't`} ready there yet.` : ""));
+    invalidate();
+    ui.bump();
+  } catch {
+    toast("Couldn't bring the tracks in. Reload this page to try again.");
+  } finally { release(); }
+}
 /** Adds a section and opens its name for typing, as Logic does with a new marker. */
 function addSection(tick: number) {
   if (!canEdit()) return;
@@ -4786,6 +5003,7 @@ commands.push(
   { id: "hide-track", label: "Hide Selected Tracks", group: "Tracks", keys: [], run: () => hideTracks(selectedTracks(), true), enabled: () => !!model.track(st.selectedTrack), viewer: true },
   { id: "show-all-tracks", label: "Show All Tracks", group: "Tracks", keys: [], run: () => hideTracks([...st.hidden], false), enabled: () => st.hidden.size > 0, viewer: true },
   { id: "duplicate-track", label: "Duplicate Track", group: "Tracks", keys: ["Alt+Shift+D"], run: () => duplicateTrack(), enabled: audioTrackSelected },
+  { id: "import-tracks", label: "Import Tracks…", group: "Tracks", keys: [IMPORT_TRACKS], run: () => void importTracksKey(), enabled: () => canEdit() },
   { id: "new-return", label: "New Return Track", group: "Tracks", keys: ["Mod+Alt+R"], run: addReturn, enabled: () => model.returns().length < MAX_RETURNS },
   { id: "taller", label: "Taller Tracks", group: "View", keys: ["Alt+="], run: () => zoomTracks(1.25), viewer: true },
   { id: "shorter", label: "Shorter Tracks", group: "View", keys: ["Alt+-"], run: () => zoomTracks(0.8), viewer: true },
@@ -5479,6 +5697,7 @@ function trackMenu(id: string): MenuEntry[] {
     { id: "solo", label: "Solo", keys: keyLabel("S"), checked: st.solo.has(id), run: () => toggleSolo(id) },
     { id: "solo-safe", label: "Solo Safe", keys: `${isMac ? "Cmd" : "Ctrl"}-click S`, checked: !!t.safe, disabled: ro, run: () => toggleSoloSafe(id) },
     { id: "inactive", label: t.off ? "Make Active" : "Make Inactive", disabled: ro, run: () => toggleInactive(id) },
+    ...(t.group || t.vca ? [] : [protectItem([id])]),
     ...(RECORDING ? [{ id: "arm", label: "Arm for Recording", checked: st.armed === id, disabled: ro || rec.on, run: () => ctx.act.arm(id) }] : []),
     ...ioMenu(id, ro),
     // Pro Tools' timebase: Bars (ticks) or Time (samples), Leo 2026-10-28.
@@ -5508,7 +5727,8 @@ function trackMenu(id: string): MenuEntry[] {
     ...(!t.group && chains(model).some((x) => x.id === id) ? [{ id: "commit-track", label: "Commit Track", disabled: ro || committing.has(id), run: () => void commit(id) }] : []),
     "-",
     cmd("new-track"),
-    ...(t.group || t.vca ? [] : [cmd("duplicate-track", { run: () => duplicateTrack(id), disabled: ro })]),
+    ...(t.group || t.vca ? [] : [cmd("duplicate-track", { run: () => duplicateTrack(id), disabled: ro }),
+      { id: "save-as-project", label: "Save as New Project…", disabled: ro, run: () => saveAsProject(id) }]),
     cmd("new-return"),
     { id: "delete-track", label: sel.length > 1 ? `Delete ${sel.length} Tracks` : t.group ? "Delete Group and Its Tracks" : "Delete Track", keys: keyOfId("delete-track"), danger: true, disabled: ro,
       run: () => deleteTracks(sel) },
@@ -6364,6 +6584,7 @@ addEventListener("beforeunload", (e) => { if (sync.unacked() > 0 || uploading())
   get model() { return model; }, get undo() { return undo; }, get media() { return media; }, get pipe() { return pipe; }, engine, st, get sync() { return sync; }, rec, bridge, midi, fxPanel, drops,
   get session() { return ctx.session; }, canvas: () => canvas, act: ctx.act, get autoEdit() { return autoEdit; }, commit,
   get pic() { return pic; }, get picEdit() { return picEdit; }, get tempoEdit() { return tempoEdit; }, quantize: quantizeApi, project: () => project,
+  copy: ctx.copy,
   reviewLag: () => reviewLag,
   // Tests: one export's files, as the dialog would make them (./export.ts).
   lastLoudness: () => lastLoudness,

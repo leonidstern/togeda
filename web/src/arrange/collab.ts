@@ -203,6 +203,8 @@ export async function mountCollab(h: CollabHooks) {
     previewUrl: (id: string) => projectUrl(project, { version: id }),
     currentUrl: () => projectUrl(project),
     restorePreviewUrl: () => projectUrl(project, { restore: h.version ?? "" }),
+    /** The Preview banner's Bring Back Tracks…: the project as it is now, with this version's tracks offered. */
+    bringBackUrl: () => projectUrl(project, { bringBack: h.version ?? "" }),
 
     /**
      * Every thread, in timeline order. Read again only when the comments, the
@@ -492,6 +494,41 @@ export async function mountCollab(h: CollabHooks) {
       c.newComment = null;
       h.changed();
       return true;
+    },
+    /**
+     * Save as New Project's Bring Their Comments: the other project's threads
+     * on the copied tracks and clips (inside `range` when there is one), with
+     * their replies and 👍, pointing at the copies. Answers how many came.
+     */
+    /** Sends the comments not yet sent (Save as New Project reads them from the api next). */
+    flushComments: () => comments?.flush() ?? Promise.resolve(),
+    bringComments(from: LoroDoc, tracks: Map<string, string>, clips: Map<string, string>, range: [number, number] | null): number {
+      if (!comments || !cmap) return 0;
+      const src = from.getMap("comments"), inRange = (s: number) => !range || (s >= range[0] && s < range[1]);
+      const copy = (to: LoroMap, m: LoroMap) => {
+        for (const k of m.keys()) {
+          const v = m.get(k);
+          if (k === "reactions" && v instanceof LoroMap) copy(to.ensureMergeableMap("reactions"), v);
+          else if (v instanceof LoroMap) copy(to.setContainer(k, new LoroMap()), v);
+          else to.set(k, v as never);
+        }
+      };
+      let n = 0;
+      for (const id of src.keys()) {
+        const t = src.get(id);
+        if (!(t instanceof LoroMap) || t.get("deleted") || t.get("review")) continue;
+        const a = t.get("anchor") as Anchor | undefined;
+        let anchor: Anchor | null = null;
+        if (a?.k === "clip" && clips.has(a.clip)) anchor = { ...a, clip: clips.get(a.clip)! };
+        else if (a?.k === "time" && a.track && tracks.has(a.track) && inRange(a.s)) anchor = { ...a, track: tracks.get(a.track)! };
+        if (!anchor) continue;
+        const m = cmap.setContainer(newId(), new LoroMap());
+        copy(m, t);
+        m.set("anchor", anchor);
+        n++;
+      }
+      if (n) { comments.doc.commit(); h.changed(); }
+      return n;
     },
     resolve(id: string) {
       if (id.startsWith("rv:")) { void reviewDone(id); return; }

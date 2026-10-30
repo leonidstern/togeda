@@ -997,6 +997,40 @@ pub async fn version_snapshot(
     if !is_uuid(&version) {
         return Err(bad("bad version"));
     }
+    snapshot_of(&state, &project, "project", Some(&version)).await
+}
+
+#[derive(Deserialize)]
+pub struct SnapshotQuery {
+    #[serde(default)]
+    doc: Option<String>,
+}
+
+/// The song as it is now, or its comments with `?doc=comments`, for anyone
+/// who can open the project: Import Tracks reads another project's tracks,
+/// and a project made with Save as New Project reads the one it came from.
+pub async fn current_snapshot(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(project): Path<String>,
+    axum::extract::Query(q): axum::extract::Query<SnapshotQuery>,
+) -> Result<Response> {
+    access(&state, &headers, &project).await?;
+    let doc = match q.doc.as_deref() {
+        None | Some("project") => "project",
+        Some("comments") => "comments",
+        _ => return Err(bad("bad doc")),
+    };
+    snapshot_of(&state, &project, doc, None).await
+}
+
+/// A doc's state as Loro bytes: at a version, or as it is now.
+async fn snapshot_of(
+    state: &AppState,
+    project: &str,
+    doc: &str,
+    version: Option<&str>,
+) -> Result<Response> {
     let db = state.db()?;
     // Packing (relay room.rs) holds this lock exclusively while it places
     // versions, records a snapshot and trims rows, so the version, the
@@ -1004,18 +1038,24 @@ pub async fn version_snapshot(
     // pack waiting on it no longer holds up the room: it runs off the room.)
     let mut tx = db.begin().await?;
     sqlx::query("select pg_advisory_xact_lock_shared(4243, hashtext($1))")
-        .bind(&project)
+        .bind(project)
         .execute(&mut *tx)
         .await?;
-    let row: Option<(i64, Option<Vec<u8>>)> =
-        sqlx::query_as("select seq, vv from versions where id = $1::uuid and project = $2::uuid")
-            .bind(&version)
-            .bind(&project)
+    let (upto, vv) = match version {
+        Some(version) => {
+            let row: Option<(i64, Option<Vec<u8>>)> = sqlx::query_as(
+                "select seq, vv from versions where id = $1::uuid and project = $2::uuid",
+            )
+            .bind(version)
+            .bind(project)
             .fetch_optional(&mut *tx)
             .await?;
-    let (seq, vv) = row.ok_or(ApiError(StatusCode::NOT_FOUND, "no such version"))?;
-    let upto = if vv.is_some() { i64::MAX } else { seq };
-    let opened = common::history::open(db, state.store().ok(), &project, "project", upto)
+            let (seq, vv) = row.ok_or(ApiError(StatusCode::NOT_FOUND, "no such version"))?;
+            (if vv.is_some() { i64::MAX } else { seq }, vv)
+        }
+        None => (i64::MAX, None),
+    };
+    let opened = common::history::open(db, state.store().ok(), project, doc, upto)
         .await
         .map_err(|e| {
             tracing::error!("snapshot: {e}");
@@ -1040,10 +1080,16 @@ pub async fn version_snapshot(
         tracing::error!("snapshot: {e}");
         ApiError(StatusCode::INTERNAL_SERVER_ERROR, "snapshot")
     })?;
+    // A version never changes; the song now does.
+    let cache = if version.is_some() {
+        "private, max-age=86400"
+    } else {
+        "no-store"
+    };
     Ok((
         [
             (header::CONTENT_TYPE, "application/octet-stream"),
-            (header::CACHE_CONTROL, "private, max-age=86400"),
+            (header::CACHE_CONTROL, cache),
         ],
         bytes,
     )
