@@ -19,6 +19,8 @@ export type TempoDeps = {
   rows: () => Row[];
   snap: (tick: number, free?: boolean) => number;
   canEdit: () => boolean; invalidate: (model?: boolean) => void; toast: (text: string) => void;
+  /** The page's own items at the menu's end (Protect Track). */
+  extra?: () => MenuEntry[];
 };
 
 /** The tempo track's height: the signature strip, then the tempo line. */
@@ -248,6 +250,7 @@ export function createTempoEdit(d: TempoDeps) {
       "-",
       { id: "tempo-clear", label: "Clear Tempo Changes", danger: true, disabled: ro || m.steady, run: () => { model.editTempo([], m.points.map((q) => q.id)); st.tempoSel = null; d.invalidate(); } },
       { id: "tempo-hide", label: "Hide Tempo Track", run: toggle },
+      ...(d.extra ? ["-" as const, ...d.extra()] : []),
     );
     return items;
   }

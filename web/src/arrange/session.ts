@@ -148,6 +148,7 @@ export class Session {
     ch?: number | null; gainDb?: number; len?: number; loop?: boolean; lq?: string; warp?: Warp | null; wb?: number | null;
     wm?: readonly WarpMarker[] }, commit = true): string {
     const id = newId();
+    if (this.model.shut(c.track)) return id; // Protect Track: no clip
     const m = this.model.clipMap.setContainer(id, new LoroMap());
     m.set("kind", "session");
     m.set("span", { t: c.track, sc: c.scene, o: c.offset ?? 0, n: c.frames });
@@ -174,6 +175,8 @@ export class Session {
   place(id: string, track: string, scene: string, copy: boolean): string | null {
     const c = this.clips().find((x) => x.id === id);
     if (!c || (c.track === track && c.scene === scene)) return null;
+    const there0 = this.at(track, scene);
+    if (this.model.shut(track) || (!copy && this.model.shut(c.track)) || (there0 && this.model.shut(there0.track))) return null;
     const there = this.at(track, scene);
     if (there && copy) this.deleteClips([there.id], false);
     else if (there) {
@@ -193,11 +196,13 @@ export class Session {
     return out;
   }
   deleteClips(ids: string[], commit = true) {
+    ids = ids.filter((id) => !this.model.shut(this.clips().find((x) => x.id === id)?.track));
     for (const id of ids) this.model.clip(id)?.set("deleted", { by: this.user, at: Date.now() }); // soft (CD-24)
     if (commit) this.model.doc.commit();
   }
   /** Loop, loop length (ticks) and launch quantise, from the Clip View. */
   setClip(id: string, f: { loop?: boolean; len?: number; lq?: string }) {
+    if (this.model.shut(this.clips().find((x) => x.id === id)?.track)) return;
     const m = this.model.clip(id);
     if (!m) return;
     if (f.loop !== undefined) m.set("loop", f.loop);

@@ -361,6 +361,10 @@ function TrackRow({ r, t, grab, dragging, auto }: { r: Row; t: Track; grab: Grab
       Mix group: {mix.name}{mix.on ? "" : " (off)"}</TailLine>] : []),
     ...(vca?.vca ? [<TailLine key="vca" data-vca-tag={t.id} data-info={`Follows ${vca.name}: its fader, mute and solo move this track too.`}>VCA: {vca.name}</TailLine>] : []),
     ...(RECORDING && fromName ? [<TailLine key="from" data-from-tag={t.id} data-info={`Records from ${fromName}`}>← {fromName}</TailLine>] : []),
+    // Protect Track: shown to everyone, with who did it.
+    ...(t.protect ? [<TailLine key="protect" data-protect-tag={t.id} className="inline-flex items-center gap-1"
+      data-info={`Protected by ${t.protect.name}: nothing on this track can change until someone unprotects it (right-click the header).`}>
+      <Icon name="lock" />Protected by {t.protect.name}</TailLine>] : []),
   ];
   return (
     <div className={cx(th, "border-line select-none", t.mute && "muted", t.off && "inactive", dragging && "opacity-50", app.selectedTracks().includes(t.id) ? "selected bg-seg" : "bg-panel hover:bg-[color-mix(in_srgb,var(--color-panel),white_3%)]",

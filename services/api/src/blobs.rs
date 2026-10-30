@@ -425,6 +425,52 @@ pub async fn download_tokens(
     Ok(Json(json!({ "expires": expiry, "tokens": out })))
 }
 
+#[derive(Deserialize)]
+pub struct AdoptReq {
+    project: String,
+    from: String,
+    hashes: Vec<String>,
+}
+
+/// Audio that plays in another project the caller can open, for this one
+/// without uploading it again (Import Tracks, Save as New Project): CD-80's
+/// proof of possession is that project's verified copy. Editors only.
+/// Answers the hashes this project may now read.
+pub async fn adopt(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<AdoptReq>,
+) -> Result<Json<Value>> {
+    valid_hashes(&req.hashes)?;
+    let (_, role) = caller(&state, &headers, &req.project).await?;
+    if !role.edits() {
+        return Err(ApiError(StatusCode::FORBIDDEN, "editors only"));
+    }
+    caller(&state, &headers, &req.from).await?;
+    let db = state.db()?;
+    let mut tx = db.begin().await?;
+    let ready: Vec<String> = sqlx::query_scalar(
+        "select encode(r.hash, 'hex') from blob_refs r join blobs b on b.hash = r.hash
+         where r.project = $1::uuid and r.state = 'verified' and b.state = 'ready'
+           and encode(r.hash, 'hex') = any($2)",
+    )
+    .bind(&req.from)
+    .bind(&req.hashes)
+    .fetch_all(&mut *tx)
+    .await?;
+    sqlx::query(
+        "insert into blob_refs (project, hash, state)
+         select $1::uuid, decode(h, 'hex'), 'verified' from unnest($2::text[]) h
+         on conflict (project, hash) do update set state = 'verified'",
+    )
+    .bind(&req.project)
+    .bind(&ready)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(Json(json!({ "hashes": ready })))
+}
+
 pub async fn status(
     State(state): State<AppState>,
     headers: HeaderMap,

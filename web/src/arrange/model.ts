@@ -226,7 +226,14 @@ export type Track = {
   safe?: boolean;
   /** Inactive (Pro Tools' Make Inactive): plays nothing, its plug-ins don't run, it can't solo. Shared. */
   off?: boolean;
+  /**
+   * Protect Track (Logic's, Leo 2026-10-29): locked for everyone, nothing on
+   * it moves (clips, gain, fades, automation, plug-ins, fader, mute) until
+   * someone who can edit unprotects it. Who did it, by name for the toast.
+   */
+  protect?: Protection;
 };
+export type Protection = { by: string; name: string; at: number };
 /** Whether a track can hold clips: a group or a VCA can't. */
 export const holdsClips = (t: Track | undefined) => !!t && t.kind === "audio" && !t.group && !t.vca;
 /** A mix group: tracks whose volume (relative), mute, solo and selection move together while it's on. */
@@ -414,6 +421,21 @@ export type ImportSpec = {
   /** An empty project's tempo map from the file: tempo points and signature changes (./tempomap.ts). */
   tempo?: { tick: number; bpm: number; ramp: boolean }[];
   sigs?: { bar: number; n: number; d: number }[];
+};
+/** Model.copyTracksFrom: which tracks, and where their time goes. */
+export type TrackCopyOpts = {
+  /** The source's audio tracks to copy, in its order (groups, VCAs and returns are left out). */
+  ids: string[];
+  /** Ticks added to every clip and point after the tempo mapping (Import Tracks' At the Insert Line). */
+  shift?: number;
+  /** Only the source's ticks [s, e): clips cut to fit (take lanes and Session clips left out), points inside. */
+  range?: [number, number] | null;
+  /** Added to a name this song already has, e.g. " (Mix v3)". */
+  suffix?: string;
+  /** The new tracks go right after this one, else at the end. */
+  after?: string | null;
+  /** The groups they're in come too, holding them (Save as New Project); otherwise they land at the top. */
+  groups?: boolean;
 };
 /** One sync message is at most 256 KiB (CD-50); an import commits in pieces below this. */
 const IMPORT_COMMIT_BYTES = 150_000;
@@ -859,6 +881,7 @@ export class Model {
       mix: kind === "audio" ? peer.or(peer.str, d.get("mix"), null) : null,
       ...(d.get("safe") === true ? { safe: true } : {}),
       ...(d.get("off") === true ? { off: true } : {}),
+      ...(peer.protection.safeParse(d.get("protect")).success ? { protect: d.get("protect") as Protection } : {}),
     };
   }
   /**
@@ -1146,6 +1169,7 @@ export class Model {
    * its key on the first point. False when it would pass AUTO_PTS_MAX.
    */
   editAuto(node: string, target: string, edit: { remove?: string[]; put?: { id?: string; tick: number; v: number; sub?: number }[]; range?: [number, number] }): boolean {
+    if (this.shut(node)) return false;
     const n = this.node(node);
     if (!n) return false;
     const before = this.autoLane(node, target)?.pts.length ?? 0;
@@ -1188,6 +1212,7 @@ export class Model {
   }
   /** Read or Off (AUT-15): shared, as mute is. */
   setAutoRead(node: string, target: string, read: boolean) {
+    if (this.shut(node)) return;
     const n = this.node(node);
     if (!n) return;
     n.data.set(`auto:${target}`, { ...peer.or(peer.autoMeta, n.data.get(`auto:${target}`), {}), read });
@@ -1340,6 +1365,47 @@ export class Model {
     return n;
   }
   private trackNode(id: string) { return this.node(id); }
+
+  // ---------- Protect Track ----------
+  /** Who protected a track ("tempo" for the tempo track), or null. */
+  protectedBy(id: string | null | undefined): Protection | null {
+    if (!id) return null;
+    if (id === "tempo") { const v = this.meta.get("tempoProtect"); return peer.protection.safeParse(v).success ? v as Protection : null; }
+    return this.track(id)?.protect ?? null;
+  }
+  /** Protect or unprotect tracks (anyone who can edit may unprotect, Leo 19a). One commit. */
+  setProtected(ids: string[], on: boolean, name: string) {
+    const p: Protection = { by: this.user, name: name.slice(0, 64), at: Date.now() };
+    for (const id of ids) {
+      if (id === "tempo") { if (on) this.meta.set("tempoProtect", p); else this.meta.delete("tempoProtect"); continue; }
+      const n = this.trackNode(id);
+      if (!n) continue;
+      if (on) n.data.set("protect", p); else n.data.delete("protect");
+    }
+    this.doc.commit();
+  }
+  /**
+   * The last edit a protected track turned away, for the page's toast: an
+   * edit there does nothing (nothing is written), so the guards below run
+   * before any write. The page reads and clears it.
+   */
+  refused: { track: string; by: string } | null = null;
+  /** True (and noted) when `id` is protected: the edit must not happen. */
+  shut(id: string | null | undefined): boolean {
+    const p = this.protectedBy(id);
+    if (p) this.refused = { track: id === "tempo" ? "The tempo track" : this.track(id!)?.name ?? "That track", by: p.name };
+    return !!p;
+  }
+  private clipTrack(id: string): string | null {
+    const span = this.clip(id)?.get("span") as { t?: unknown } | undefined;
+    return typeof span?.t === "string" ? span.t : null;
+  }
+  /** The clips not on a protected track (the others are noted). */
+  private free(ids: string[]): string[] { return ids.filter((id) => !this.shut(this.clipTrack(id))); }
+  /** The tracks that aren't protected. */
+  private open(ids: string[]): string[] { return ids.filter((id) => !this.shut(id)); }
+  /** A song-wide time edit (Delete Time, Insert Time…) would move protected tracks too: refused while any is. */
+  private anyShut(): boolean { return this.tracks().some((t) => this.shut(t.id)); }
   // The highest creation stamp, read again only when the doc has no unsaved
   // writes and has changed; this model's own unsaved clips follow lastCt, so
   // a mass edit doesn't walk every clip ever made for each clip it adds
@@ -1390,6 +1456,7 @@ export class Model {
   }
   /** A track's send to a return: level in dB (SEND_OFF_DB or below is off) and pre-fader. */
   setSend(trackId: string, returnId: string, db: number, pre: boolean) {
+    if (this.shut(trackId)) return;
     const node = this.trackNode(trackId);
     if (!node) return;
     node.data.set(`send:${returnId}`, [db <= -60 ? SEND_OFF_DB : Math.round(db * 10) / 10, pre] satisfies Send);
@@ -1397,6 +1464,7 @@ export class Model {
   }
   /** Audio To: the track or return `id` plays into; null for the master. */
   setAudioTo(id: string, to: string | null) {
+    if (this.shut(id)) return;
     const node = this.trackNode(id);
     if (!node || node.data.get("kind") !== "audio" || to === id) return;
     node.data.set("out", to);
@@ -1404,12 +1472,19 @@ export class Model {
   }
   /** Audio From: the track a take on `id` records from; null for the microphone. */
   setAudioFrom(id: string, from: string | null) {
+    if (this.shut(id)) return;
     const node = this.trackNode(id);
     if (!node || node.data.get("kind") !== "audio" || from === id) return;
     node.data.set("in", from);
     this.doc.commit();
   }
   setTrack(id: string, fields: Partial<Pick<Track, "name" | "volumeDb" | "pan" | "mute" | "color">>) {
+    // A protected track keeps its fader and mute (Leo 19b); its name and color stay free.
+    if (("volumeDb" in fields || "pan" in fields || "mute" in fields) && this.shut(id)) {
+      const { name, color } = fields;
+      fields = { ...(name !== undefined ? { name } : {}), ...(color !== undefined ? { color } : {}) };
+      if (!Object.keys(fields).length) return;
+    }
     const node = this.trackNode(id);
     if (!node) return;
     for (const [k, v] of Object.entries(fields)) node.data.set(k, v as never);
@@ -1418,6 +1493,7 @@ export class Model {
   /** Solo Safe on or off for several tracks, one undo step. */
   /** Make Inactive or Make Active (Track.off). */
   setInactive(ids: string[], off: boolean) {
+    ids = this.open(ids);
     for (const id of ids) { const d = this.trackNode(id)?.data; if (d) { if (off) d.set("off", true); else d.delete("off"); } }
     this.doc.commit();
   }
@@ -1454,6 +1530,7 @@ export class Model {
     return m instanceof LoroMap && !m.get("deleted") ? m : undefined;
   }
   addFx(trackId: string, slot: Pick<FxSlot, "key" | "plugin" | "name" | "vendor" | "format">, commit = true) {
+    if (this.shut(trackId)) return;
     const data = this.fxNode(trackId);
     if (!data) return;
     const pos = Math.max(-1, ...readFx(data).map((s) => s.pos)) + 1;
@@ -1463,6 +1540,7 @@ export class Model {
     if (commit) this.doc.commit();
   }
   removeFx(trackId: string, key: string) {
+    if (this.shut(trackId)) return;
     const m = this.fxSlot(trackId, key);
     if (!m) return;
     m.set("deleted", { by: this.user, at: Date.now() });
@@ -1477,6 +1555,7 @@ export class Model {
     this.doc.commit();
   }
   setFxBypass(trackId: string, key: string, bypass: boolean) {
+    if (this.shut(trackId)) return;
     const m = this.fxSlot(trackId, key);
     if (!m) return;
     m.set("bypass", bypass);
@@ -1492,6 +1571,7 @@ export class Model {
   }
   /** Moves a slot one place up (-1) or down (+1). */
   moveFx(trackId: string, key: string, dir: -1 | 1) {
+    if (this.shut(trackId)) return;
     const data = this.fxNode(trackId);
     const m = this.fxSlot(trackId, key);
     if (!data || !m) return;
@@ -1504,6 +1584,7 @@ export class Model {
   }
   /** Puts a slot at `index` in its chain (0 is first), as a drag drops it. */
   placeFx(trackId: string, key: string, index: number, commit = true) {
+    if (this.shut(trackId)) return;
     const data = this.fxNode(trackId);
     const m = this.fxSlot(trackId, key);
     if (!data || !m) return;
@@ -1524,6 +1605,7 @@ export class Model {
   }
   /** Groups slots into a new rack at the first one's place, in chain order; returns the rack's id. */
   groupFx(trackId: string, keys: string[]): string | null {
+    if (this.shut(trackId)) return null;
     const data = this.fxNode(trackId);
     if (!data) return null;
     const fx = readFx(data), pick = new Set(keys);
@@ -1542,6 +1624,7 @@ export class Model {
   }
   /** Takes a rack's slots out of it, where they are, and drops the rack. */
   ungroupFx(trackId: string, rackId: string) {
+    if (this.shut(trackId)) return;
     const data = this.fxNode(trackId);
     if (!data) return;
     for (const s of readFx(data)) if (s.rack === rackId) (data.get(`fx:${s.key}`) as LoroMap).delete("rack");
@@ -1550,6 +1633,7 @@ export class Model {
     this.doc.commit();
   }
   setRack(trackId: string, rackId: string, patch: Partial<Pick<FxRack, "name" | "bypass" | "folded" | "showMacros" | "showDevices" | "macroCount">>) {
+    if (this.shut(trackId)) return;
     const rack = this.rackMap(trackId, rackId);
     if (!rack) return;
     const keys: Record<string, string> = { showMacros: "macros", showDevices: "devices", macroCount: "mc" };
@@ -1562,6 +1646,7 @@ export class Model {
   }
   /** A macro's value, 0..1. The caller moves the mapped parameters (macroValue). `commit` false while a drag goes on. */
   setMacro(trackId: string, rackId: string, n: number, v: number, commit = true) {
+    if (this.shut(trackId)) return;
     const rack = this.rackMap(trackId, rackId);
     if (!rack || n < 0 || n >= MACROS) return;
     rack.set(`mv:${n}`, Math.max(0, Math.min(1, v)));
@@ -1583,6 +1668,7 @@ export class Model {
    * only maps (a Plug-in Window drag sends many moves).
    */
   mapMacro(trackId: string, rackId: string, n: number, slot: string, param: string, now: number, toggle = true) {
+    if (this.shut(trackId)) return;
     const rack = this.rackMap(trackId, rackId);
     if (!rack || n < 0 || n >= MACROS) return;
     const key = `map:${n}:${slot}:${param}`, had = rack.get(key) !== undefined;
@@ -1596,6 +1682,7 @@ export class Model {
     this.doc.commit();
   }
   setMacroRange(trackId: string, rackId: string, n: number, slot: string, param: string, min: number, max: number) {
+    if (this.shut(trackId)) return;
     const rack = this.rackMap(trackId, rackId), key = `map:${n}:${slot}:${param}`;
     if (!rack || rack.get(key) === undefined) return;
     const c = (x: number) => Math.max(0, Math.min(1, x));
@@ -1603,6 +1690,7 @@ export class Model {
     this.doc.commit();
   }
   unmapMacro(trackId: string, rackId: string, n: number, slot: string, param: string) {
+    if (this.shut(trackId)) return;
     const rack = this.rackMap(trackId, rackId);
     if (!rack) return;
     rack.delete(`map:${n}:${slot}:${param}`);
@@ -1614,6 +1702,7 @@ export class Model {
    * fresh); its settings and macro mappings start empty.
    */
   swapFx(trackId: string, key: string, slot: Pick<FxSlot, "key" | "plugin" | "name" | "vendor" | "format">) {
+    if (this.shut(trackId)) return;
     const data = this.fxNode(trackId);
     const old = this.fxSlot(trackId, key);
     if (!data || !old) return;
@@ -1647,6 +1736,7 @@ export class Model {
   }
   /** Removes slots and racks (`rack:<id>`, with their plug-ins) as one undo step: Delete in Track View. */
   removeUnits(trackId: string, units: string[]) {
+    if (this.shut(trackId)) return;
     const data = this.fxNode(trackId);
     if (!data) return;
     const gone = { by: this.user, at: Date.now() };
@@ -1660,6 +1750,7 @@ export class Model {
   }
   /** Removes a rack and its plug-ins. */
   removeRack(trackId: string, rackId: string) {
+    if (this.shut(trackId)) return;
     const data = this.fxNode(trackId);
     if (!data) return;
     const gone = { by: this.user, at: Date.now() };
@@ -1675,6 +1766,7 @@ export class Model {
    * dropped inside another rack goes after it.
    */
   placeUnit(trackId: string, unit: string, index: number) {
+    if (this.shut(trackId)) return;
     const data = this.fxNode(trackId);
     if (!data) return;
     const fx = readFx(data);
@@ -1696,6 +1788,7 @@ export class Model {
   }
   /** Moves a rack one place left (-1) or right (+1), past the slot or rack next to it. */
   moveRack(trackId: string, rackId: string, dir: -1 | 1) {
+    if (this.shut(trackId)) return;
     const data = this.fxNode(trackId);
     if (!data) return;
     const fx = readFx(data);
@@ -1727,6 +1820,7 @@ export class Model {
    * it. Returns the new unit: a slot key or `rack:<id>`.
    */
   placePreset(trackId: string, body: PresetBody, index: number, replace: string | null, ref: PresetRef | null, inline: (string | null)[] = []): string | null {
+    if (this.shut(trackId)) return null;
     const data = this.fxNode(trackId);
     if (!data || !body.slots.length) return null;
     const gone = { by: this.user, at: Date.now() };
@@ -1798,6 +1892,7 @@ export class Model {
   }
   /** One parameter, as it changes. `commit` false while a drag goes on. */
   setFxParam(trackId: string, key: string, paramId: string, v: number, commit = true) {
+    if (this.shut(trackId)) return;
     const m = this.fxSlot(trackId, key);
     if (!m || !paramId) return;
     const k = `p:${paramId}`;
@@ -1812,6 +1907,7 @@ export class Model {
    * parameter values still are. Returns false then, so the page can say so.
    */
   setFxState(trackId: string, key: string, plugin: string, state: string, params: (FxParamInfo & { v: number })[]): boolean {
+    if (this.shut(trackId)) return true;
     const m = this.fxSlot(trackId, key);
     if (!m || m.get("plugin") !== plugin) return true;
     const fits = state.length <= MAX_FX_STATE;
@@ -1830,6 +1926,7 @@ export class Model {
    * the hash goes into the project, and an older inline blob is dropped.
    */
   setFxStateHash(trackId: string, key: string, plugin: string, hash: string, params: (FxParamInfo & { v: number })[]) {
+    if (this.shut(trackId)) return;
     const m = this.fxSlot(trackId, key);
     if (!m || m.get("plugin") !== plugin) return;
     const info = fxInfo(params);
@@ -2047,13 +2144,249 @@ export class Model {
     this.doc.commit();
     return nid;
   }
+
+  /**
+   * What copyTracksFrom needs here before it writes: the audio files its
+   * clips play (also each processed clip's original and steps) and the
+   * plug-in settings it points at by hash, on the tracks and the returns
+   * they send to. Read on the source model.
+   */
+  trackCopyNeeds(ids: string[]): { blobs: string[]; states: string[] } {
+    const blobs = new Set<string>(), states = new Set<string>(), want = new Set(ids);
+    for (const t of this.tracks()) {
+      if (!want.has(t.id)) continue;
+      for (const r of Object.keys(t.sends)) want.add(r);
+      if (t.out) want.add(t.out);
+    }
+    for (const t of [...this.tracks(), ...this.returns()]) {
+      if (!want.has(t.id)) continue;
+      for (const s of t.fx) if (s.stateHash) states.add(s.stateHash);
+    }
+    for (const id of this.clipMap.keys()) {
+      const c = this.clip(id), span = c?.get("span") as { t?: unknown } | undefined;
+      if (!c || c.get("deleted") || typeof span?.t !== "string" || !want.has(span.t)) continue;
+      const b = c.get("blob"), pv = readProc(c.get("pv"));
+      if (typeof b === "string") blobs.add(b);
+      if (pv) { blobs.add(pv.ob); for (const s of pv.steps) { blobs.add(s.b); if (s.sh) states.add(s.sh); } }
+    }
+    return { blobs: [...blobs], states: [...states] };
+  }
+
+  /**
+   * Copies tracks from another song into this one (Bring Back Tracks from a
+   * version, Import Tracks from another project, Save as New Project): each
+   * as a new track with its clips (take lanes and Session clips too, or only
+   * the pieces inside `range`), plug-ins with their settings, racks, sends,
+   * automation, volume, pan, mute and color, as duplicateTrack copies them.
+   *
+   * Where it plays: Audio To a copied track follows the copy; a return keeps
+   * its id when this song has it (a version of this project), else goes to
+   * the return with the same name here, else a new return copied from the
+   * source while there is room for one (MAX_RETURNS); a group comes too with
+   * `groups`. Anything else plays to Main. Bars tracks keep their bar and
+   * Time tracks their time when the two tempo maps differ.
+   *
+   * Commits in pieces below the relay's message cap; the caller makes it one
+   * undo step, after the audio and plug-in settings are readable here
+   * (trackCopyNeeds). Returns the new tracks, how many sends had no room,
+   * and which new track and clip each source one became (for comments).
+   */
+  copyTracksFrom(src: Model, o: TrackCopyOpts): { tracks: string[]; lostSends: number; trackMap: Map<string, string>; clipMap: Map<string, string> } {
+    let pending = 0;
+    const grow = (n: number) => { pending += n; if (pending > IMPORT_COMMIT_BYTES) { this.doc.commit(); pending = 0; } };
+    const sm = src.tempoMap(), dm = this.tempoMap(), sameMap = src.mapHash(sm) === this.mapHash(dm);
+    const range = o.range ?? null, shift = o.shift ?? 0;
+    const srcTracks = src.tracks(), byId = new Map(srcTracks.map((t) => [t.id, t]));
+    const at = (tick: number, tb: Timebase) => Math.max(0, Math.round((sameMap || tb === "bars" ? tick : dm.tickAt(sm.frameAt(tick))) + shift));
+    const fresh = new Map<string, string>(); // source fx, rack and lane ids -> new ones
+    const freshId = (old: string) => fresh.get(old) ?? (fresh.set(old, newId()), fresh.get(old)!);
+    const names = new Set(this.tracks().map((t) => t.name));
+    const nameOf = (name: string) => {
+      let n = names.has(name) && o.suffix ? `${name}${o.suffix}`.slice(0, 64) : name;
+      for (let i = 2; names.has(n); i++) n = `${name.slice(0, 58)} ${i}`;
+      names.add(n);
+      return n;
+    };
+    // The node's own keys (not its clips and points), with fresh plug-in, rack and lane ids.
+    const copyData = (to: LoroMap, from: LoroMap) => {
+      const plain = (m: LoroMap, into: LoroMap, key: (k: string) => string | null, value = (_k: string, v: unknown) => v) => {
+        for (const k of m.keys()) {
+          const v = m.get(k), nk = key(k);
+          if (nk !== null && !(v instanceof LoroMap)) into.set(nk, value(k, v) as never);
+        }
+      };
+      for (const k of from.keys()) {
+        const v = from.get(k);
+        if (k === "id" || k === "name" || k === "deleted" || k === "protect" || k === "out" || k === "in" || k === "mix" || k === "vcaOf"
+          || k.startsWith("send:")) continue;
+        if (k.startsWith("fx:")) {
+          if (!(v instanceof LoroMap) || v.get("deleted")) continue;
+          plain(v, to.setContainer(`fx:${freshId(k.slice(3))}`, new LoroMap()), (x) => x,
+            (x, val) => x === "rack" && typeof val === "string" ? freshId(val) : val);
+          grow(400);
+        } else if (k.startsWith("rack:")) {
+          if (!(v instanceof LoroMap)) continue;
+          plain(v, to.setContainer(`rack:${freshId(k.slice(5))}`, new LoroMap()), (x) => {
+            if (!x.startsWith("map:")) return x;
+            const a = x.indexOf(":", 4), b = x.indexOf(":", a + 1);
+            return a > 4 && b > a ? `${x.slice(0, a + 1)}${freshId(x.slice(a + 1, b))}${x.slice(b)}` : null;
+          });
+          grow(200);
+        } else if (k.startsWith("lane:")) to.set(`lane:${freshId(k.slice(5))}`, v as never);
+        else if (k.startsWith("comp:")) to.set(k, (typeof v === "string" ? freshId(v) : v) as never);
+        else if (k.startsWith("cmp:")) {
+          const c = v as { lane?: unknown; s?: number; e?: number } | null;
+          if (c && typeof c.lane === "string" && !range) to.set(`cmp:${newId()}`, { ...c, lane: freshId(c.lane) } as never);
+        } else if (!(v instanceof LoroMap)) to.set(k, v as never);
+      }
+    };
+    const pointsMap = this.doc.getMap("autoPts"), srcLanes = src.autoLanes();
+    const copyPoints = (from: string, to: string, tb: Timebase) => {
+      for (const l of srcLanes.values()) {
+        if (l.node !== from || !l.pts.length) continue;
+        let pts: { tick: number; v: number; sub: number }[] = l.pts.map((p) => ({ tick: p.tick, v: p.v, sub: p.sub }));
+        if (range) {
+          // Inside the range, with the lane's value at both ends so it plays the same there.
+          const inside = pts.filter((p) => p.tick > range[0] && p.tick < range[1]);
+          pts = [{ tick: range[0], v: autoValueAt(l.pts, l.target, range[0]), sub: 0 }, ...inside,
+            { tick: range[1], v: autoValueAt(l.pts, l.target, range[1]), sub: 0 }];
+        }
+        for (const p of pts) { pointsMap.set(newId(), [autoRef(to, l.target), at(p.tick, tb), p.v, p.sub]); grow(60); }
+      }
+    };
+    // Returns: this song's by id (a version of it), by name, else a copy while there's room.
+    const srcReturns = src.returns(), hereReturns = this.returns();
+    const returnFor = new Map<string, string | null>();
+    let room = MAX_RETURNS - hereReturns.length;
+    const placeReturn = (rid: string): string | null => {
+      if (returnFor.has(rid)) return returnFor.get(rid)!;
+      const r = srcReturns.find((x) => x.id === rid);
+      let to: string | null = null;
+      if (r) {
+        to = hereReturns.find((x) => x.id === rid)?.id ?? hereReturns.find((x) => x.name === r.name)?.id ?? null;
+        const from = src.node(rid);
+        if (!to && room > 0 && from) {
+          room--;
+          const node = this.newNode(), d = node.data;
+          copyData(d, from.data);
+          d.set("name", r.name);
+          to = nodeKey(node);
+          copyPoints(rid, to, "bars");
+          grow(200);
+        }
+      }
+      returnFor.set(rid, to);
+      return to;
+    };
+    // Groups the copied tracks are in (with `groups`), outermost first.
+    const wanted = o.ids.filter((id) => holdsClips(byId.get(id)));
+    const groupIds: string[] = [];
+    if (o.groups) {
+      for (const id of wanted) {
+        const chain: string[] = [];
+        for (let p = byId.get(id)?.parent ?? null; p; p = byId.get(p)?.parent ?? null) chain.unshift(p);
+        for (const g of chain) if (!groupIds.includes(g)) groupIds.push(g);
+      }
+    }
+    const copied = new Map<string, string>(); // source track -> new one
+    const made: { from: Track; node: LoroTreeNode }[] = [];
+    let prev = o.after ? this.trackNode(o.after) : undefined;
+    for (const sid of [...groupIds, ...wanted]) {
+      const t = byId.get(sid), from = src.node(sid);
+      if (!t || !from) continue;
+      const node = this.newNode(), d = node.data;
+      copyData(d, from.data);
+      d.set("name", nameOf(t.name));
+      const parent = t.parent ? copied.get(t.parent) : undefined;
+      const pnode = parent ? this.trackNode(parent) : undefined;
+      if (pnode) node.move(pnode, pnode.children()?.length ?? 0);
+      else { if (prev) node.moveAfter(prev); prev = node; }
+      copied.set(sid, nodeKey(node));
+      made.push({ from: t, node });
+      grow(300);
+    }
+    // Where each plays, now that every copy has its id.
+    let lostSends = 0;
+    for (const { from: t, node } of made) {
+      const d = node.data;
+      for (const [rid, send] of Object.entries(t.sends)) {
+        const to = placeReturn(rid);
+        if (to) d.set(`send:${to}`, send); else lostSends++;
+      }
+      const route = (id: string | null) => {
+        if (!id) return null;
+        if (copied.has(id)) return copied.get(id)!;
+        if (srcReturns.some((r) => r.id === id)) return placeReturn(id);
+        return null;
+      };
+      const out = route(t.out), input = t.input && copied.has(t.input) ? copied.get(t.input)! : null;
+      if (out) d.set("out", out);
+      if (input) d.set("in", input);
+      // A mix group or VCA this song has (a version of it) is kept.
+      if (t.mix && this.mixGroup(t.mix)) d.set("mix", t.mix);
+      if (t.vcaOf && this.tracks().some((x) => x.id === t.vcaOf && x.vca)) d.set("vcaOf", t.vcaOf);
+    }
+    // Clips, in their order (a later one plays over an earlier one).
+    let ct = this.nextCt();
+    const ctOf = (cid: string) => peer.or(peer.num, src.clip(cid)?.get("ct"), 0);
+    const cut = range ? new Map(src.rangePieces(wanted, range[0], range[1]).map((c) => [c.id, c])) : null;
+    const clipsMade = new Map<string, string>();
+    for (const cid of [...src.clipMap.keys()].sort((a, b) => ctOf(a) - ctOf(b))) {
+      const c = src.clip(cid);
+      const span = c?.get("span") as Span | undefined;
+      const nt = span && copied.get(span.t);
+      if (!c || c.get("deleted") || !span || !nt) continue;
+      const piece = cut ? cut.get(cid) : null;
+      if (cut && !piece) continue; // outside the range, or a take lane's or Session View's
+      const tb = byId.get(span.t)?.timebase ?? "bars", nid = newId();
+      clipsMade.set(cid, nid);
+      const m = this.clipMap.setContainer(nid, new LoroMap());
+      for (const k of c.keys()) {
+        const v = c.get(k);
+        if (v instanceof LoroMap || k === "tf" || k === "lg") continue;
+        m.set(k, (k === "span" ? { ...(piece?.span ?? span), t: nt, s: at((piece?.span ?? span).s, tb) }
+          : k === "lane" && typeof v === "string" ? freshId(v) : k === "ct" ? ct++ : v) as never);
+      }
+      if (piece) { m.set("fades", piece.fades as never); m.set("xf", piece.xf as never); }
+      grow(400);
+    }
+    for (const { from: t, node } of made) copyPoints(t.id, nodeKey(node), t.timebase);
+    // The files list: the audio comes with its names.
+    const blobs = new Set<string>();
+    for (const c of src.clips()) if (c.blob && copied.has(c.span.t)) blobs.add(c.blob);
+    for (const f of src.files()) if (!f.deleted && blobs.has(f.hash)) { this.addFile(f.hash, f.name, f.frames, null, false); grow(120); }
+    this.doc.commit();
+    return { tracks: made.filter((x) => holdsClips(x.from)).map((x) => nodeKey(x.node)), lostSends, trackMap: copied, clipMap: clipsMade };
+  }
+  /**
+   * A project made with Save as New Project takes the song's time from the
+   * one it came from before its tracks come in: tempo, signature and their
+   * changes, sample rate, start timecode, and the markers (those in `range`
+   * with one). Its empty starter tracks make way. Doesn't commit.
+   */
+  startFrom(src: Model, range: [number, number] | null) {
+    for (const k of ["bpm", "sig", "rate", "startTc"]) {
+      const v = src.meta.get(k);
+      if (v !== undefined) this.meta.set(k, v as never);
+    }
+    for (const name of ["tempo", "sigs"]) {
+      const to = this.doc.getMap(name), from = src.doc.getMap(name);
+      for (const k of [...to.keys()]) to.delete(k);
+      for (const k of from.keys()) { const v = from.get(k); if (!(v instanceof LoroMap)) to.set(k, v as never); }
+    }
+    for (const m of src.markers()) if (!range || (m.tick >= range[0] && m.tick < range[1])) this.putMarker(newId(), m.tick, m.name);
+    const used = new Set(this.clips().map((c) => c.span.t));
+    for (const t of this.tracks()) if (!used.has(t.id) && !t.group && !t.vca) this.trackNode(t.id)?.data.set("deleted", { by: this.user, at: Date.now() });
+  }
   deleteTrack(id: string) {
+    if (this.shut(id)) return;
     const node = this.trackNode(id);
     if (!node) return;
     node.data.set("deleted", { by: this.user, at: Date.now() }); // soft (CD-24)
     this.doc.commit();
   }
   addLane(trackId: string, lane: Omit<Lane, "id" | "n">, commit = true): string {
+    if (this.shut(trackId)) return "";
     const node = this.trackNode(trackId);
     const id = newId();
     if (!node) return id;
@@ -2068,6 +2401,7 @@ export class Model {
    * covers whole are dropped, so the track's data doesn't grow with each try.
    */
   copyToMain(trackId: string, s: number, e: number, laneId: string, commit = true) {
+    if (this.shut(trackId)) return;
     const node = this.trackNode(trackId), t = this.track(trackId);
     if (!node || !t || !(e > s)) return;
     for (const c of t.comps) if (c.s >= s && c.e <= e) node.data.delete(`cmp:${c.id}`);
@@ -2078,6 +2412,7 @@ export class Model {
   addClip(c: { track: string; tick: number; blob: string | null; frames: number; name: string;
     offset?: number; lane?: string | null; ch?: number | null }, commit = true): string {
     const id = newId();
+    if (this.shut(c.track)) return id; // no clip: the track is protected
     const m = this.clipMap.setContainer(id, new LoroMap());
     m.set("kind", "audio");
     m.set("span", { t: c.track, s: Math.round(c.tick), o: c.offset ?? 0, n: c.frames } satisfies Span);
@@ -2116,6 +2451,7 @@ export class Model {
    * faster or slower (Live's ÷2 and ×2).
    */
   setWarp(id: string, warp: Warp, wb: number | null) {
+    if (!this.free([id]).length) return;
     const m = this.clip(id);
     if (!m) return;
     m.set("warp", warpValue(warp));
@@ -2152,6 +2488,7 @@ export class Model {
    * markers both keep theirs.
    */
   setWarpMarkers(id: string, next: readonly WarpMarker[], srcFrames?: number) {
+    if (!this.free([id]).length) return;
     const c = this.clipById(id), m = this.clip(id);
     if (!c || !m || !isWarped(c)) return;
     const e = this.warpEdit(c, next, srcFrames);
@@ -2167,6 +2504,7 @@ export class Model {
    * my clips underneath, as Live does (PUX-71). One commit.
    */
   placeClips(moves: { id: string; span: Span }[], copy = false): string[] {
+    moves = moves.filter((m) => (copy || this.free([m.id]).length) && !this.shut(m.span.t));
     // Reads the song as it was (the tempo map, clip lengths) while it writes: none of it changes here.
     return this.reading(() => this.placeNow(moves, copy));
   }
@@ -2276,10 +2614,12 @@ export class Model {
   }
 
   setSpan(id: string, span: Span, commit = true) {
+    if (!this.free([id]).length || this.shut(span.t)) return;
     this.clip(id)?.set("span", this.stored(id, span));
     if (commit) this.doc.commit();
   }
   setClip(id: string, fields: { gainDb?: number; name?: string; fades?: Fades; gp?: GainPt[] }) {
+    if (!this.free([id]).length) return;
     const m = this.clip(id);
     if (!m) return;
     for (const [k, v] of Object.entries(fields)) m.set(k, v as never);
@@ -2288,6 +2628,7 @@ export class Model {
 
   /** Clip Mute and clip color on several clips, one undo step. A color of null: the track's again. */
   setClipLook(ids: string[], look: { mute?: boolean; color?: number | null; lock?: boolean }) {
+    ids = this.free(ids);
     for (const id of ids) {
       const m = this.clip(id);
       if (!m) continue;
@@ -2305,6 +2646,7 @@ export class Model {
    * dropped. One undo step.
    */
   reverseClip(id: string, blob: string, o: number, gp: GainPt[], wm: WarpMarker[]) {
+    if (!this.free([id]).length) return;
     const m = this.clip(id), c = this.clipById(id);
     if (!m || !c) return;
     m.set("blob", blob);
@@ -2325,6 +2667,7 @@ export class Model {
    * or before the clip's own leaves it alone. Returns the repeats' ids.
    */
   loopClip(id: string, end: number): string[] {
+    if (!this.free([id]).length) return [];
     const src = this.clipById(id);
     if (!src) return [];
     for (const c of this.clips()) if (c.lg === id) this.clip(c.id)!.set("deleted", { by: this.user, at: Date.now() });
@@ -2360,6 +2703,7 @@ export class Model {
    * channel they play (null: all). One undo step.
    */
   setClipAudio(ids: string[], blob: string, shift: number, pv: ClipProc | null, ch: number | null) {
+    ids = this.free(ids);
     const work = this.workingClips();
     for (const id of ids) {
       const m = this.clip(id), c = work.get(id);
@@ -2380,6 +2724,7 @@ export class Model {
 
   /** Cmd+E: splits the clips at `tick` (PUX-66). Returns the new right-hand clips. */
   split(ids: string[], tick: number): string[] {
+    ids = this.free(ids);
     const out: string[] = [], pick = new Set(ids);
     for (const c of this.clips()) {
       if (!pick.has(c.id)) continue;
@@ -2398,6 +2743,7 @@ export class Model {
 
   /** Cmd+D: places copies right after the selection (PUX-68). */
   duplicate(ids: string[]): string[] {
+    ids = this.free(ids);
     const pick = new Set(ids), sel = this.clips().filter((c) => pick.has(c.id));
     if (!sel.length) return [];
     const start = Math.min(...sel.map((c) => c.span.s));
@@ -2409,6 +2755,7 @@ export class Model {
 
   /** Cmd+V: new clips from copied ones at the given spans; clears what lies under them (PUX-71). */
   pasteClips(items: { clip: Clip; span: Span; lane: string | null }[]): string[] {
+    items = items.filter((x) => !this.shut(x.span.t));
     return this.reading(() => this.pasteNow(items));
   }
   private pasteNow(items: { clip: Clip; span: Span; lane: string | null }[]): string[] {
@@ -2460,6 +2807,7 @@ export class Model {
    * pieces.
    */
   sliceAudio(tracks: string[], s: number, e: number, moves: { from: number; to: number }[], o: { fill: boolean; xf: number }): string[] {
+    tracks = this.open(tracks);
     const bounds = [{ at: s, d: 0 }, ...moves.filter((m) => m.from > s && m.from < e).map((m) => ({ at: m.from, d: m.to - m.from })), { at: e, d: 0 }];
     const dOf = (x: number) => { let d = 0; for (const b of bounds) { if (b.at > x) break; d = b.d; } return d; };
     const made: string[] = [];
@@ -2527,6 +2875,7 @@ export class Model {
 
   /** Removes the audio on `tracks` between ticks s and e, splitting clips at the edges (Delete on a range). */
   clearRange(tracks: string[], s: number, e: number, commit = true) {
+    tracks = this.open(tracks);
     const work = this.workingClips();
     this.indexWork(work, new Set());
     for (const t of tracks) this.clearSpan(t, null, s, e, new Set(), work);
@@ -2539,6 +2888,7 @@ export class Model {
    * sections after it move up. One undo step.
    */
   deleteTime(s: number, e: number) {
+    if (this.anyShut()) return;
     const len = Math.round(e - s);
     if (len <= 0) return;
     const lanes = new Map<string, [string, string | null]>();
@@ -2572,6 +2922,7 @@ export class Model {
    * from s on move later. One undo step.
    */
   insertTime(s: number, len: number) {
+    if (this.anyShut()) return;
     len = Math.round(len);
     if (len <= 0) return;
     for (const c of this.clips()) {
@@ -2601,6 +2952,7 @@ export class Model {
    * tracks, automation and sections stay. One undo step.
    */
   deleteTimeOn(tracks: string[], s: number, e: number) {
+    tracks = this.open(tracks);
     const len = Math.round(e - s);
     if (len <= 0) return;
     const lanes = new Map<string, [string, string | null]>();
@@ -2614,6 +2966,7 @@ export class Model {
   }
   /** Insert Silence on `tracks` only: their clips from s on move `len` later, a clip across s is split. One undo step. */
   insertTimeOn(tracks: string[], s: number, len: number) {
+    tracks = this.open(tracks);
     len = Math.round(len);
     if (len <= 0) return;
     for (const c of this.clips()) {
@@ -2651,6 +3004,7 @@ export class Model {
    * the new marker's id. Commits as it goes: wrap it in one undo group.
    */
   copySongRange(s: number, e: number, to: number, marker?: Marker): string | null {
+    if (this.anyShut()) return null;
     const len = Math.round(e - s);
     if (len <= 0) return null;
     this.insertTime(to, len);
@@ -2673,6 +3027,7 @@ export class Model {
   }
   /** Deletes a section's marker and its time from the whole song (Ardour's Delete Section). One undo step. */
   deleteSongRange(markerId: string | null, s: number, e: number) {
+    if (this.anyShut()) return;
     if (markerId) { this.markerMap.delete(markerId); this.doc.commit(); }
     this.deleteTime(s, e);
   }
@@ -2711,6 +3066,7 @@ export class Model {
 
   /** Fades and crossfades (Clip.xf) on several clips, one undo step. */
   setFades(edits: { id: string; fades: Fades; xf: number | null; xs?: "eqp" | "lin" | null }[]) {
+    edits = edits.filter((x) => this.free([x.id]).length);
     for (const e of edits) {
       const m = this.clip(e.id);
       if (!m) continue;
@@ -2727,6 +3083,7 @@ export class Model {
    * first stops, same gain and warp). Returns the clips left.
    */
   heal(ids: string[]): string[] {
+    ids = this.free(ids);
     const pick = new Set(ids), sel = this.clips().filter((c) => pick.has(c.id)).sort((a, b) => (a.span.t + (a.lane ?? "")).localeCompare(b.span.t + (b.lane ?? "")) || a.span.s - b.span.s);
     const out: string[] = [];
     let joined = 0;
@@ -2772,6 +3129,7 @@ export class Model {
    * Returns the clips there are now.
    */
   cutInto(pieces: Map<string, [number, number][]>): string[] {
+    for (const id of [...pieces.keys()]) if (!this.free([id]).length) pieces.delete(id);
     const out: string[] = [];
     let changed = false;
     for (const c of this.clips()) {
@@ -2809,6 +3167,7 @@ export class Model {
   }
 
   softDelete(ids: string[]) {
+    ids = this.free(ids);
     for (const id of ids) this.clip(id)?.set("deleted", { by: this.user, at: Date.now() });
     this.doc.commit();
   }
@@ -3164,11 +3523,13 @@ export class Model {
 
   /** The time signature (n beats of 1/d). Clips keep their times; bars and the grid follow (as in Live). */
   setSig(n: number, d: number) {
+    if (this.shut("tempo")) return;
     this.meta.set("sig", [Math.min(32, Math.max(1, Math.round(n))), d]);
     this.doc.commit();
   }
   /** Sets tracks to Bars or Time (Track.timebase). */
   setTimebase(ids: string[], tb: Timebase) {
+    ids = this.open(ids);
     for (const id of ids) { const n = this.trackNode(id); if (n && n.data.get("kind") === "audio") n.data.set("tb", tb); }
     this.doc.commit();
   }
@@ -3182,6 +3543,7 @@ export class Model {
    * one undo puts them all back.
    */
   setTempo(bpm: number, at = 0) {
+    if (this.shut("tempo")) return;
     const next = Math.min(MAX_BPM, Math.max(MIN_BPM, bpm));
     const p = this.tempoMap().points.filter((x) => x.tick <= at).at(-1);
     if (p) return this.editTempo([{ id: p.id, bpm: next }]);
@@ -3194,6 +3556,7 @@ export class Model {
    * Returns the new points' ids.
    */
   editTempo(put: { id?: string; tick?: number; bpm?: number; ramp?: boolean }[], remove: string[] = []): string[] {
+    if (this.shut("tempo")) return [];
     const tm = this.doc.getMap("tempo"), map = this.tempoMap(), made: string[] = [];
     return this.retempo(() => {
       for (const id of remove) tm.delete(id);
@@ -3209,6 +3572,7 @@ export class Model {
   }
   /** Time signature changes: put [bar, n, d] (an id to change one), remove ids. Clips keep their ticks; bars follow. */
   editSigs(put: { id?: string; bar: number; n: number; d: number }[], remove: string[] = []) {
+    if (this.shut("tempo")) return;
     const sm = this.doc.getMap("sigs");
     for (const id of remove) sm.delete(id);
     for (const e of put) {

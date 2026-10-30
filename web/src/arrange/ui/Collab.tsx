@@ -43,6 +43,7 @@ export function CollabBanner() {
     <div id="collab-banner" className="flex-none flex items-center gap-2.5 px-3 py-1.5 bg-seg border-b border-line text-sm">
       {b.kind === "preview" && <>
         <span>{b.text}</span><span className="flex-1" />
+        {b.text && c.canRestore() && <Push small data-bring-back-preview onPress={() => { location.href = c.bringBackUrl(); }}>Bring Back Tracks…</Push>}
         {b.text && c.canRestore() && <Push small primary data-restore-preview onPress={() => { location.href = c.restorePreviewUrl(); }}>Restore This Version</Push>}
         <a className={cx(pushClass({ small: true }), "no-underline inline-flex items-center")} href={c.currentUrl()}>Back to Current</a>
       </>}
@@ -530,6 +531,7 @@ function UndoList() {
 }
 
 function Versions({ c }: { c: Collab }) {
+  const { copy } = useApp();
   const list = c.versions.filter((v) => !c.namedOnly || v.kind === "named");
   return (
     <>
@@ -548,9 +550,10 @@ function Versions({ c }: { c: Collab }) {
               {c.canEditProject() && <Push small data-restore={v.id} onPress={() => c.restore(v.id)}>Restore</Push>}
               {c.canEditProject() && (
                 <MenuTrigger>
-                  <Tool dim small data-version-more={v.id} aria-label="More for this version" data-info="Rename or delete this version"><Icon name="dots" /></Tool>
+                  <Tool dim small data-version-more={v.id} aria-label="More for this version" data-info="Bring back tracks from this version, rename it or delete it"><Icon name="dots" /></Tool>
                   <Popover placement="bottom end" className={menuPop}>
-                    <Menu className="outline-none" onAction={(k) => { if (k === "rename") c.renameVersion(v.id); else if (k === "delete") c.deleteVersion(v.id); }}>
+                    <Menu className="outline-none" onAction={(k) => { if (k === "bring") copy.bringBack(v.id); else if (k === "rename") c.renameVersion(v.id); else if (k === "delete") c.deleteVersion(v.id); }}>
+                      <MenuItem id="bring" data-version-bring={v.id} className={menuItem}>Bring Back Tracks…</MenuItem>
                       <MenuItem id="rename" data-version-rename={v.id} className={menuItem}>Rename…</MenuItem>
                       <MenuItem id="delete" data-version-delete={v.id} className={menuItem}>Delete Version…</MenuItem>
                     </Menu>

@@ -21,7 +21,7 @@ import {
 import type { BridgeClient } from "../bridge/client";
 import { fileDrag } from "../drags";
 import { inTextField } from "../../ui/nativeMenu";
-import { isMac } from "../keys";
+import { IMPORT_TRACKS, isMac, keyLabel } from "../keys";
 import { useApp, type MenuEntry } from "./ctx";
 import { TRACK } from "../../palette";
 import { ago, api, ApiError, homeUrl, projectUrl, signOut } from "../../account";
@@ -856,7 +856,7 @@ type ProjectRow = { id: string; name: string; editedAt: number; trashedAt: numbe
 type ProjectLists = { mine: ProjectRow[]; shared: ProjectRow[]; trash: ProjectRow[] };
 
 function useProjects(current: string, openHere: (id: string) => void) {
-  const { act } = useApp();
+  const { act, copy, canEdit } = useApp();
   // The last list in this tab shows at once, then the fresh one replaces it.
   const [cached] = useState(() => kept<ProjectLists & { allowed: boolean }>(PROJECTS_KEY));
   const [list, setList] = useState<ProjectLists | null>(cached);
@@ -916,7 +916,9 @@ function useProjects(current: string, openHere: (id: string) => void) {
     ? { key: `p:${p.id}`, title: p.name, sub: "Open now", dim: true, menu: manage(p).length ? manage(p) : undefined }
     : {
       key: `p:${p.id}`, title: p.name, sub: `Edited ${ago(p.editedAt)}${shared ? ` · ${p.owner}` : ""}`, go: () => open(p.id),
-      menu: [{ id: "b-open", label: "Open", run: () => open(p.id) }, { id: "b-open-tab", label: "Open in New Tab", run: () => open(p.id, true) }, "-", ...manage(p)],
+      menu: [{ id: "b-open", label: "Open", run: () => open(p.id) }, { id: "b-open-tab", label: "Open in New Tab", run: () => open(p.id, true) },
+        // Tracks from it into the song open here (../trackCopy.ts).
+        ...(canEdit() ? [{ id: "b-import-tracks", label: "Import Tracks…", keys: keyLabel(IMPORT_TRACKS), run: () => copy.importFrom(p.id, p.name) }] : []), "-", ...manage(p)],
     };
   const trashed = (p: ProjectRow): Item => ({
     key: `t:${p.id}`, title: p.name, sub: `Trashed ${ago(p.trashedAt ?? 0)}, kept for 30 days`, dim: true,
