@@ -168,6 +168,33 @@ for (const f of document.querySelectorAll("figure.video")) {
   show();
 }
 </script>`;
+// The moving logo (Leo 2026-10-30, round 2 of the moving logo page: "R2 They take turns", timing
+// B+). The logo plays once when a page opens (Together), and again each time the mouse points at
+// it and about every 2 minutes on its own (only with the tab in front, never within 1.5 s of a
+// scroll); each play is the next one in turn: Playhead, Meter, Speaker, Together... One plays at a
+// time: pointing while one plays does nothing. Reduced motion: nothing plays. The motions are the
+// project loader's own (web/src/ui/slabMotion.js), written in here; without script the plain
+// logo stays.
+const MOTIONS = readFileSync(resolve(here, "../../web/src/ui/slabMotion.js"), "utf8").replace(/^\s*\/\/.*\n/gm, "").replace(/^export /gm, "");
+const LOGO_MOTION = `<script>
+(() => {
+${MOTIONS}
+const svg = document.querySelector(".brand .logo"), calm = matchMedia("(prefers-reduced-motion: reduce)");
+if (!svg || !svg.animate) return;
+const LOOK = { dim: { "fill-opacity": ".22" }, lit: {}, cut: { style: "fill: var(--bg)" }, px: 1 };
+let turn = 0, busy = false, scrolled = 0;
+const play = () => {
+  if (busy || calm.matches) return;
+  busy = true;
+  const done = () => { busy = false; };
+  Promise.all(playSlab(svg, TURNS[turn++ % TURNS.length], LOOK).map((a) => a.finished)).then(done, done);
+};
+play();
+svg.parentNode.addEventListener("pointerenter", (e) => { if (e.pointerType === "mouse") play(); });
+addEventListener("scroll", () => { scrolled = Date.now(); }, { passive: true });
+setInterval(() => { if (!document.hidden && Date.now() - scrolled >= 1500) play(); }, 120000);
+})();
+</script>`;
 const shell = (title, cur, body, head = "") => `<!doctype html>
 <html lang="en">
 <head>
@@ -193,6 +220,7 @@ ${body}
 <footer><a href="./">User guide</a><a href="/privacy">Privacy Policy</a></footer>
 </div>
 ${body.includes("<video") ? VIDEOS : ""}
+${LOGO_MOTION}
 </body>
 </html>
 `;
