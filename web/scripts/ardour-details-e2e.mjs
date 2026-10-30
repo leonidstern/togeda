@@ -166,9 +166,10 @@ await sleep(200);
 const geo = () => page.evaluate((key) => {
   const a = __arrange, r = a.rows().find((x) => x.key === key);
   const b = document.querySelector("#canvas").getBoundingClientRect(); // fresh: a banner can push the canvas down
-  return { ppt: a.st.pxPerTick, scroll: a.st.scrollTick, scrollY: a.st.scrollY, ruler: a.rulerH, y: r.y, h: r.h, bx: b.left, by: b.top };
+  return { ppt: a.st.pxPerTick, scroll: a.st.scrollTick, scrollY: a.st.scrollY, ruler: a.rulerH, y: r.y, h: r.h, bx: b.left, by: b.top, top: r.over ? 21 : 6 };
 }, `${ids.Bass}/auto:vol`);
-const lane = (g, tick, f) => ({ x: g.bx + (tick - g.scroll) * g.ppt, y: g.by + g.ruler + g.y - g.scrollY + (g.h - 6) - f * (g.h - 12) });
+// On its track the lane starts under the clips' name bars (canvas.ts autoBox).
+const lane = (g, tick, f) => ({ x: g.bx + (tick - g.scroll) * g.ppt, y: g.by + g.ruler + g.y - g.scrollY + (g.h - 6) - f * (g.h - 6 - g.top) });
 const pts = () => page.evaluate((id) => __arrange.model.autoLane(id, "vol")?.pts.map((q) => [q.tick, +q.v.toFixed(2)]) ?? [], ids.Bass);
 const pos = (db) => (db <= -60 ? 0 : db >= 0 ? 0.8 + (Math.min(db, 6) / 6) * 0.2 : 0.8 * (1 + db / 60));
 await page.evaluate(({ id, a, b }) => __arrange.model.editAuto(id, "vol", { put: [{ tick: a, v: -30 }, { tick: b, v: -30 }] }), { id: ids.Bass, a: 2 * bar, b: 4 * bar });

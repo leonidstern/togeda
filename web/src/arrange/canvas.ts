@@ -39,7 +39,12 @@ const curveMid = (a: number, b: number, top: number, bottom: number, rising: boo
   return [(a + b) / 2, Math.max(top + 6, Math.min(bottom - 6, y))];
 };
 
-export type Row = { key: string; kind: "track" | "lane" | "master" | "auto" | "picture" | "tempo"; trackId: string; laneId?: string; y: number; h: number; color: string };
+/**
+ * `over`: an automation lane drawn on its track's own row (Live's and Logic's A, Leo 2026-10-29): same y and
+ * height as the track, so showing automation changes no track's height; it comes after the track in `rows`.
+ */
+export type Row = { key: string; kind: "track" | "lane" | "master" | "auto" | "picture" | "tempo"; trackId: string; laneId?: string; y: number; h: number; color: string;
+  over?: boolean };
 /**
  * An automation lane row (./automation.ts): points at a tick and a height
  * (0 bottom, 1 top), the selected ones, a time selection, and Off lanes
@@ -47,8 +52,8 @@ export type Row = { key: string; kind: "track" | "lane" | "master" | "auto" | "p
  */
 export type AutoDraw = { row: number; read: boolean; color: string; pts: { id: string; tick: number; f: number }[]; base: number;
   sel: Set<string>; range: { s: number; e: number } | null; rec: boolean; hover: string | null; hoverLine?: boolean };
-/** The drawing area inside an automation row: points sit between these. */
-export const autoBox = (r: { y: number; h: number }) => ({ top: r.y + 6, bottom: r.y + r.h - 6 });
+/** The drawing area inside an automation row: points sit between these. On its track, under the clips' name bars (they still move the clips). */
+export const autoBox = (r: { y: number; h: number; over?: boolean }) => ({ top: r.y + (r.over ? 3 + CLIP_HEAD + 3 : 6), bottom: r.y + r.h - 6 });
 /**
  * The tempo track (./tempoEdit.ts): tempo changes (a step jumps, a ramp
  * glides from the change before), drawn between `lo` and `hi` BPM, and the
@@ -314,7 +319,22 @@ export class ArrangeCanvas {
 
   // ---------- Hit testing (ENG-107) ----------
 
-  hit(scene: Scene, view: View, x: number, y: number): Hit {
+  /**
+   * What is under the pointer. With automation shown on a track (Row.over) the lane takes the row, except a
+   * clip's name bar, which still moves and trims the clip (Live); `clips` skips the lane (drops, comments).
+   */
+  hit(scene: Scene, view: View, x: number, y: number, clips = false): Hit {
+    const h = this.hitRow(scene, view, x, y);
+    if (clips || h.area !== "lane" || h.row === null) return h;
+    const r = scene.rows[h.row];
+    if (r.kind !== "track" && r.kind !== "master") return h;
+    const over = scene.rows.findIndex((o, i) => i > h.row! && o.over && o.trackId === r.trackId);
+    if (over < 0) return h;
+    if (h.clip && y < rowTop(view, r) + 3 + CLIP_HEAD && h.part !== "select") return h;
+    return { area: "lane", tick: h.tick, row: over, clip: null, part: null };
+  }
+
+  private hitRow(scene: Scene, view: View, x: number, y: number): Hit {
     const tick = view.scrollTick + x / view.pxPerTick;
     if (y < MARKERS_H) return { area: "markers", tick };
     if (y < BARS_END) return { area: "bars", tick };
@@ -464,7 +484,7 @@ export class ArrangeCanvas {
     const shown: [number, Row, boolean][] = [];
     p.setStyle(ck.PaintStyle.Fill);
     for (const [i, r] of scene.rows.entries()) {
-      if (r.y + r.h < visibleTop || r.y > visibleBottom) continue;
+      if (r.y + r.h < visibleTop || r.y > visibleBottom || r.over) continue; // a lane on its track draws over the clips
       const sel = r.kind !== "lane" && r.kind !== "auto" && r.kind !== "tempo" && !!scene.selectedRows?.includes(r.key);
       p.setColor(hex(ck, r.kind === "lane" || r.kind === "auto" || r.kind === "tempo" ? C.lane : sel ? C.selected : r.kind === "master" ? C.main : C.track));
       c.drawRect(ck.XYWHRect(0, r.y, w, r.h), p);
@@ -1056,7 +1076,8 @@ export class ArrangeCanvas {
     }
     // A lane with no points draws the control's own value, flat.
     const pts = a.pts.length ? a.pts : [{ id: "", tick: 0, f: a.base }];
-    const color = a.rec ? C.red : a.read ? a.color : C.tickBar;
+    // On its track the line is white over the clips (a line in the track's color would vanish on them), with a dark rim.
+    const color = a.rec ? C.red : !a.read ? C.tickBar : r.over ? C.white : a.color;
     const alpha = (a.read ? 1 : 0.6) * (a.pts.length ? 1 : 0.5);
     const y = (f: number) => bottom - f * (bottom - top);
     // Only the points in view, and one either side so the line reaches the edges.
@@ -1082,6 +1103,7 @@ export class ArrangeCanvas {
     p.setColor(hex(ck, color, 0.12 * alpha));
     c.drawPath(fill, p);
     p.setStyle(ck.PaintStyle.Stroke);
+    if (r.over) { p.setStrokeWidth(3.5); p.setColor(hex(ck, C.ink, 0.5 * alpha)); c.drawPath(stroke, p); }
     p.setStrokeWidth(a.hoverLine ? 2 : 1.5);
     p.setColor(hex(ck, color, alpha));
     c.drawPath(stroke, p);

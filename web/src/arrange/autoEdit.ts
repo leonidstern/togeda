@@ -1,6 +1,6 @@
-// Automation lanes on the timeline (automation.md section 6): their rows
-// under each track and Main, drawing them, and editing points with the
-// pointer and keys. Recording (Touch, Latch) is in ./automation.ts; main.tsx
+// Automation lanes on the timeline (automation.md section 6): the first on
+// its track's own row (Live's A), others in rows under the track; drawing
+// them, and editing points with the pointer and keys. Recording (Touch, Latch) is in ./automation.ts; main.tsx
 // passes what this needs and routes the lane rows' events here.
 
 import { AUTO_H, AutoRecorder, fmtAuto, fromFrac, lanePts, replaceRange, TARGETS, targetName, toFrac, type AutoMode } from "./automation";
@@ -88,19 +88,26 @@ export function createAutoEdit(d: AutoDeps) {
     const node = nodeOf(r.trackId);
     return node ? { node, target: r.laneId as AutoTarget, track: r.trackId } : null;
   };
-  /** The lanes a track shows: the ones I picked (Volume at first), then any other lane with points. */
+  /**
+   * The lanes a track shows: the first on the track itself, the rest in their own lanes under it (Live's
+   * "Show in New Lane"). Until I pick, Volume, or Pan when only Pan has points. Lanes with points don't open
+   * by themselves: showing automation never changes a track's height (Leo 2026-10-29).
+   */
   function shown(track: string): AutoTarget[] {
-    const node = nodeOf(track);
-    const out = [...(st.autoShown.get(track) ?? ["vol"])];
-    for (const t of volOnly(track) ? (["vol"] as AutoTarget[]) : TARGETS)
-      if (!out.includes(t) && node && model.autoLane(node, t)?.pts.length) out.push(t);
-    return volOnly(track) ? out.filter((t) => t === "vol") : out;
+    if (volOnly(track)) return ["vol"];
+    const picked = st.autoShown.get(track);
+    if (picked?.length) return picked;
+    const node = nodeOf(track), has = (t: AutoTarget) => !!(node && model.autoLane(node, t)?.pts.length);
+    return [!has("vol") && has("pan") ? "pan" : "vol"];
   }
-  /** Adds a track's lane rows after its own; returns the y below them. */
+  /** Draws a track's first lane on its own row and adds rows for its other lanes after it; returns the y below them. */
   function addRows(rows: Row[], y: number, track: string, color: string): number {
     if (!st.autoShow) return y;
-    for (const target of shown(track)) {
-      rows.push({ key: `${track}/auto:${target}`, kind: "auto", trackId: track, laneId: target, y, h: AUTO_H, color });
+    const own = rows.find((r) => r.key === track);
+    for (const [i, target] of shown(track).entries()) {
+      const key = `${track}/auto:${target}`;
+      if (i === 0 && own) { rows.push({ key, kind: "auto", trackId: track, laneId: target, y: own.y, h: own.h, color, over: true }); continue; }
+      rows.push({ key, kind: "auto", trackId: track, laneId: target, y, h: AUTO_H, color });
       y += AUTO_H;
     }
     return y;
@@ -478,12 +485,14 @@ export function createAutoEdit(d: AutoDeps) {
         disabled: !edit, run: () => setMode(track, m) })) },
       "-",
     );
-    if (!volOnly(track))
+    // The lane on the track opens the others under it; a lane under the track can go (its points stay).
+    const list = shown(track), onTrack = list[0] === target;
+    if (onTrack && !volOnly(track))
       for (const t of TARGETS) if (t !== target) {
-        const on = shown(track).includes(t);
-        items.push({ id: `auto-show-${t}`, label: on ? `Hide ${targetName(t)} Lane` : `Show ${targetName(t)} Lane`, run: () => setShown(track, t, !on) });
+        const on = list.includes(t);
+        items.push({ id: `auto-show-${t}`, label: on ? `Hide ${targetName(t)} Lane` : `Show ${targetName(t)} in Own Lane`, run: () => setShown(track, t, !on) });
       }
-    if (shown(track).length > 1 && !lane?.pts.length) items.push({ id: "auto-hide", label: "Hide This Lane", run: () => setShown(track, target, false) });
+    if (!onTrack) items.push({ id: "auto-hide", label: "Hide This Lane", run: () => setShown(track, target, false) });
     return items;
   }
 
@@ -502,13 +511,13 @@ export function createAutoEdit(d: AutoDeps) {
   }
   function setShown(track: string, target: AutoTarget, on: boolean) {
     const cur = shown(track).filter((t) => t !== target);
-    st.autoShown.set(track, on ? [...cur, target] : cur.length ? cur : ["vol"]);
+    st.autoShown.set(track, on ? [...cur, target] : cur.length ? cur : [target]);
     st.autoShow = true;
     d.invalidate();
   }
   function setTarget(track: string, from: AutoTarget, to: AutoTarget) {
-    const cur = shown(track);
-    st.autoShown.set(track, cur.includes(to) ? cur.filter((t) => t !== from) : cur.map((t) => (t === from ? to : t)));
+    // Picking a lane that is already shown swaps the two, so the one on the track and the one under it trade places.
+    st.autoShown.set(track, shown(track).map((t) => (t === from ? to : t === to ? from : t)));
     d.invalidate();
   }
 

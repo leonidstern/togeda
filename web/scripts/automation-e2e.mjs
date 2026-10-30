@@ -101,18 +101,29 @@ await page.evaluate(() => { const m = __arrange.model, id = m.masterId(); m.edit
 
 await page.evaluate(() => __arrange.locate(0));
 await page.locator("#canvas").click({ position: { x: 5, y: 5 } }).catch(() => {});
+// Where every track and Main sit: showing automation moves none of them (Leo 2026-10-29, as in Live and Logic).
+const places = () => page.evaluate(() => __arrange.rows().filter((r) => r.kind === "track" || r.kind === "master").map((r) => `${r.key} ${r.y} ${r.h}`).join(", "));
+const placesOff = await places();
 await page.keyboard.press("a");
 await page.waitForFunction(() => __arrange.rows().some((r) => r.kind === "auto"), null, { timeout: 3000 }).catch(() => {});
+ok("A keeps every track's height and place", (await places()) === placesOff, await places());
+ok("A draws each track's lane on its own row", await page.evaluate(() => {
+  const rows = __arrange.rows();
+  return rows.filter((r) => r.kind === "track" || r.kind === "master")
+    .every((t) => rows.some((r) => r.kind === "auto" && r.over && r.trackId === t.trackId && r.y === t.y && r.h === t.h));
+}));
+ok("its pickers sit in the track's header, with no lane header of their own", await page.evaluate((id) =>
+  !!document.querySelector(`[data-auto-on-track="${id}"] [data-auto-target]`) && !document.querySelector(`#header-rows > .th.auto[data-auto="${id}/vol"]`), bass.id));
 const autoRows = await page.evaluate(() => __arrange.rows().filter((r) => r.kind === "auto").map((r) => r.key));
-ok("A shows a Volume lane under each track and Main", autoRows.length >= 2 && autoRows.includes("master/auto:vol"), autoRows.join(" "));
+ok("A shows a Volume lane on each track and Main", autoRows.length >= 2 && autoRows.includes("master/auto:vol"), autoRows.join(" "));
 
 const box = await page.locator("#canvas").boundingBox();
 const geo = () => page.evaluate((key) => {
   const a = __arrange, i = a.rows().findIndex((r) => r.key === key), r = a.rows()[i];
-  return { ppt: a.st.pxPerTick, scroll: a.st.scrollTick, scrollY: a.st.scrollY, ruler: a.rulerH, y: r.y, h: r.h };
+  return { ppt: a.st.pxPerTick, scroll: a.st.scrollTick, scrollY: a.st.scrollY, ruler: a.rulerH, y: r.y, h: r.h, top: r.over ? 21 : 6 };
 }, `${bass.id}/auto:vol`);
-// Screen point for a tick and a lane height (0 bottom, 1 top).
-const at = (g, tick, f) => ({ x: box.x + (tick - g.scroll) * g.ppt, y: box.y + g.ruler + g.y - g.scrollY + (g.h - 6) - f * (g.h - 12) });
+// Screen point for a tick and a lane height (0 bottom, 1 top); on its track the lane starts under the clips' name bars (canvas.ts autoBox).
+const at = (g, tick, f) => ({ x: box.x + (tick - g.scroll) * g.ppt, y: box.y + g.ruler + g.y - g.scrollY + (g.h - 6) - f * (g.h - 6 - g.top) });
 const pts = () => page.evaluate((id) => __arrange.model.autoLane(id, "vol")?.pts.map((p) => [p.tick, +p.v.toFixed(2)]) ?? [], bass.id);
 const ticksPerBar = await page.evaluate(() => __arrange.model.ticksPerBar());
 let g = await geo();
@@ -171,6 +182,39 @@ ok("Write to Selection puts the current value across the range", now.length === 
   && now[1][0] === t(0.5) && now[2][0] === t(0.7), JSON.stringify(now));
 await page.evaluate((id) => { const m = __arrange.model; m.setTrack(id, { volumeDb: 0 }); m.editAuto(id, "vol", { remove: m.autoLane(id, "vol").pts.map((p) => p.id) }); }, bass.id);
 
+// ---------- On the track: name bars still move clips, more lanes open under the track ----------
+
+{
+  const clip = await page.evaluate((id) => { const c = __arrange.model.clips().find((x) => x.span.t === id && !x.lane); return { id: c.id, s: c.span.s }; }, bass.id);
+  const g2 = await geo(), x0 = box.x + (clip.s - g2.scroll) * g2.ppt + 40, y0 = box.y + g2.ruler + g2.y - g2.scrollY + 9; // the name bar
+  await page.mouse.move(x0, y0);
+  await page.mouse.down();
+  await page.mouse.move(x0 + ticksPerBar * g2.ppt / 2, y0, { steps: 6 });
+  await page.mouse.move(x0 + ticksPerBar * g2.ppt, y0, { steps: 6 });
+  await page.mouse.up();
+  const moved = await page.evaluate((id) => __arrange.model.clips().find((x) => x.id === id).span.s, clip.id);
+  ok("with automation shown, a clip's name bar still moves it", moved - clip.s === ticksPerBar, `${clip.s} -> ${moved}`);
+  ok("and moving it adds no automation point", (await pts()).length === 0, JSON.stringify(await pts()));
+  await page.evaluate(({ id, s }) => { const m = __arrange.model, c = m.clips().find((x) => x.id === id); m.setSpan(id, { ...c.span, s }); }, { id: clip.id, s: clip.s });
+}
+const lanePlace = () => page.evaluate((id) => __arrange.rows().filter((r) => r.trackId === id && r.kind === "auto").map((r) => `${r.laneId}${r.over ? " on" : ""} ${r.y} ${r.h}`).join(", "), bass.id);
+const placesOn = await places();
+await page.evaluate((id) => __arrange.act.autoLaneShown(id, "pan", true), bass.id);
+await sleep(150); // the rows are built on the next frame
+const bassRow = await page.evaluate((id) => __arrange.rows().find((r) => r.key === id), bass.id);
+ok("Show Pan in Own Lane opens a 44 px lane under the track", (await lanePlace()) === `vol on ${bassRow.y} ${bassRow.h}, pan ${bassRow.y + bassRow.h} 44`, await lanePlace());
+ok("and only the tracks under it move down", await page.evaluate(({ before, id }) => {
+  const rows = __arrange.rows(), b = rows.find((r) => r.key === id);
+  return before.split(", ").every((x) => { const [k, y, h] = x.split(" "), r = rows.find((q) => q.key === k);
+    return r && r.h === +h && r.y === (+y > b.y ? +y + 44 : +y); });
+}, { before: placesOn, id: bass.id }));
+await page.evaluate((id) => __arrange.act.autoTarget(id, "vol", "pan"), bass.id);
+await sleep(150);
+ok("picking Pan on the track swaps it with the lane under it", (await lanePlace()).startsWith("pan on") && (await lanePlace()).includes("vol " + (bassRow.y + bassRow.h)), await lanePlace());
+await page.evaluate((id) => { __arrange.act.autoTarget(id, "pan", "vol"); __arrange.act.autoLaneShown(id, "pan", false); }, bass.id);
+await sleep(150);
+ok("Hide This Lane takes the lane away again", (await places()) === placesOn && !(await lanePlace()).includes("pan"), await lanePlace());
+
 // ---------- Touch and Latch: moves while playing are written to the lane ----------
 
 const record = async (mode, holdMs, afterMs) => {
@@ -209,6 +253,8 @@ if (SHOTS) {
     m.editAuto(id, "vol", { remove: m.autoLane(id, "vol").pts.map((p) => p.id) });
     m.editAuto(id, "vol", { put: [{ tick: tpb * 2, v: 0 }, { tick: tpb * 4, v: -24 }, { tick: tpb * 6, v: -24 }, { tick: tpb * 8, v: 0 }] });
     m.editAuto(m.masterId(), "vol", { put: [{ tick: tpb * 14, v: 0 }, { tick: tpb * 16, v: -60 }] });
+    m.editAuto(id, "pan", { put: [{ tick: tpb * 8, v: 0 }, { tick: tpb * 10, v: -0.6 }, { tick: tpb * 12, v: 0.6 }] });
+    __arrange.act.autoLaneShown(id, "pan", true); // Pan in its own lane under the track
     __arrange.act.autoMode(id, "touch");
     __arrange.st.autoSel = { node: id, target: "vol", s: tpb * 10, e: tpb * 12, ids: [] };
   }, { id: bass.id, tpb });

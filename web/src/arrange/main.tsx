@@ -2408,6 +2408,7 @@ canvasEl.addEventListener("pointerdown", (ev) => {
   if (h.area !== "lane") return;
   const row = h.row !== null ? rows[h.row] : null;
   if (row?.kind === "auto") {
+    if (row.over && row.trackId !== "master") st.selectedTrack = row.trackId; // the lane is the track's own row
     if (autoEdit.down(h.row!, h.tick, x, y, ev)) { canvasEl.setPointerCapture(ev.pointerId); dragStarted(() => autoEdit.cancel()); }
     return;
   }
@@ -2650,12 +2651,12 @@ function onMove(ev: PointerEvent) {
     invalidate(false);
     return;
   }
-  const h = canvas.hit(scene, view(), x, y);
+  const h = canvas.hit(scene, view(), x, y, !!drag); // a drag of clips or time goes by the tracks, not the automation on them
   hoverHeight = !drag && !space && !collab?.commentMode && !!heightEdge(y);
   const hc = h.area === "lane" && h.clip && !h.clip.dim ? h.clip.clipId : null;
   if (hc !== hoverClip && !drag) { const was = hoverClip; hoverClip = hc; showHandles([was, hc]); invalidate(false); }
   if (drag?.kind === "fade") { if (drag.bend) dragBend(drag, y, ev.shiftKey); else dragFade(drag, h.tick, ev.shiftKey); return; }
-  if (h.area === "lane" && h.row !== null) sync.setPresence({ cursor: [Math.round(h.tick), rows[h.row].key] });
+  if (h.area === "lane" && h.row !== null) sync.setPresence({ cursor: [Math.round(h.tick), rows[h.row].over ? rows[h.row].trackId : rows[h.row].key] });
   hoverEdge = (h.area === "lane" && !!h.clip?.editable && (h.part === "left" || h.part === "right" || h.part === "fade-in" || h.part === "fade-out")) || (h.area === "play" && !!loopEdge(x))
     || (h.area === "lane" && !!rangeEdge(x, h.row) && (!h.clip || h.part === "select" || h.part === "body")) || (h.area === "bars" && !!rangeFlag(x, y));
   hoverCurve = h.area === "lane" && (h.part === "curve-in" || h.part === "curve-out");
@@ -5949,7 +5950,7 @@ function exportDialog() {
 
 function dropTarget(ev: DragEvent): { row: number | null; trackId: string | null; tick: number } {
   const { x, y } = local(ev);
-  const h = canvas.hit(scene, view(), x, Math.max(RULER_H, y));
+  const h = canvas.hit(scene, view(), x, Math.max(RULER_H, y), true); // onto the track, not the automation drawn on it
   const row = h.area === "lane" ? h.row : null;
   const r = row !== null ? rows[row] : null;
   const trackId = r && r.kind !== "master" && r.kind !== "picture" && holdsClips(model.track(r.trackId)) ? r.trackId : null;
@@ -6373,7 +6374,7 @@ const collabHooks = (): Parameters<typeof mountCollab>[0] => ({
   roleKnown: (edits) => { if (!edits && !clockChosen && !REVIEW) { st.clock = "time"; clockChosen = true; invalidate(false); } },
   rows: () => rows,
   hit: (x, y) => {
-    const hh = canvas.hit(scene, view(), x, y);
+    const hh = canvas.hit(scene, view(), x, y, true);
     if (hh.area !== "lane") return { tick: hh.tick, trackId: null, clipId: null };
     const row = hh.row !== null ? rows[hh.row] : null;
     return { tick: hh.tick, trackId: row && row.kind !== "master" && row.kind !== "picture" ? row.trackId : null, clipId: hh.clip?.editable ? hh.clip.clipId : null };
