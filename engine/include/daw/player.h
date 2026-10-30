@@ -23,14 +23,25 @@ inline constexpr int kPageShift = 14;
 inline constexpr int kPageFrames = 1 << kPageShift;
 inline constexpr int kPageChannels = 2;
 
+// A page that isn't in when it plays is silent, and counted. In playback
+// (Snapshot::pageFades) the clip doesn't cut: one block ahead the audio
+// thread sees the next page isn't in and fades the clip out over the last
+// kPageFade frames before it, and fades it in again where the audio comes
+// back (Ardour comparison 2026-10-29, option 11). Positions come from the
+// file, so nothing drifts.
+inline constexpr int kPageFade = 64;
+
 // Planar float audio: channel c starts at data + c * frames. Or, for a file
-// streamed from disk, no data: page p is pages[p] (see above) in pool.
+// streamed from disk, no data: page p is pages[p] (see above) in pool, and
+// fades points at the file's fade marks: [0] the frame a fade out ends at,
+// [1] the frame a fade in starts at (INT64_MIN: none). Audio thread only.
 struct Source {
     const float* data = nullptr;
     int64_t frames = 0;
     int channels = 0;
     const uint32_t* pages = nullptr;
     const float* pool = nullptr;
+    int64_t* fades = nullptr;
     bool playable() const { return data || pages; }
 };
 
@@ -142,6 +153,7 @@ struct Snapshot {
     int masterLink = -1;  // bridge link (daw/bridge.h) when the master runs through plug-ins
     uint64_t seq = 0;     // commit number (arrange_main.cpp frees sources by it)
     const WarpStreams* streams = nullptr;  // live warp streams the clips' `stream` index (playback only)
+    bool pageFades = false;  // a streamed page late: fade, don't cut (playback only; see kPageFade)
 
     // Call once after filling, before handing to the audio thread: sorts
     // clips by track then order (top first), and drops the edge fade where

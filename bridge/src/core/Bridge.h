@@ -129,6 +129,7 @@ private:
     void sendStats();
     void flushParams();
     void flushLevels();
+    void flushStops();
 
     bool originAllowed(const std::string& origin) const;
     void loadState();

@@ -26,6 +26,7 @@ import { SIZE } from "../ui/sizes";
 import { ArrangeCanvas, contentY, MARKERS_H, RULER_H, rowTop, type DrawClip, type Hit, type Pin, type Row, type Scene, type View } from "./canvas";
 import { Overview, type OverviewData } from "./overview";
 import { Engine, dbToGain, type LocalPlayState } from "./engine";
+import { LOCATE_CUE_S } from "./streamer";
 import { fmtDb as fmtLoud, render as renderExport, sweepExportFiles, type ExportContext, type ExportOptions, type ExportPicture } from "./export";
 import { loadFxState, storeFxState } from "./fxstates";
 import { importAaf } from "./aaf/apply";
@@ -1916,6 +1917,7 @@ function localPlay(pos = engine.playing() ? engine.position() : model.ticksToFra
 }
 function stop() {
   cueing = null;
+  locating = null;
   autoStop();
   launcher.stopped();
   dirtyEngine = true;
@@ -1927,6 +1929,7 @@ function stop() {
 }
 function togglePlay() {
   if (cueing) { cueing = null; return; }
+  locating = null;
   if (!engine.playing()) { play(); return; }
   autoStop(); st.stopTick = stopPlace(); stopAt = null; launcher.stopped(); dirtyEngine = true; engine.stop(); sync.setPresence({ play: null });
   showTick(st.stopTick);
@@ -1946,17 +1949,36 @@ function showTick(t: number) {
   const w = size.w / st.pxPerTick;
   if (t < st.scrollTick || t > st.scrollTick + w * 0.95) st.scrollTick = Math.max(0, t - w * 0.1);
 }
+/**
+ * A locate while playing waiting for the start of long files at the new place
+ * to be read from disk (Engine.cue, as Play waits): the old place plays on
+ * meanwhile, then the engine jumps with its crossfade (Ardour comparison
+ * 2026-10-29, option 11: each track was silent about 330 ms after a jump).
+ * A newer locate, a Stop or Play/Stop drops it.
+ */
+let locating: object | null = null;
 function locate(tick: number) {
   st.stopTick = Math.max(0, tick);
   stopAt = null;
+  locating = null;
   if (!engine.playing()) showTick(st.stopTick);
   else playStart = st.stopTick;
   if (engine.playing()) {
     autoStop();
-    // Launched clips play on through the jump, at the same place in their loops.
-    launcher.jump(engine.position(), model.ticksToFrames(st.stopTick));
-    engine.sync(model, media, localPlay(model.ticksToFrames(st.stopTick)), st.liveVol, st.livePan, linkFor);
-    engine.play(model.ticksToFrames(st.stopTick));
+    const to = model.ticksToFrames(st.stopTick);
+    const jump = () => {
+      // Launched clips play on through the jump, at the same place in their loops.
+      launcher.jump(engine.position(), to);
+      engine.sync(model, media, localPlay(to), st.liveVol, st.livePan, linkFor);
+      engine.play(to);
+      invalidate(false);
+    };
+    const wait = engine.cue(to, LOCATE_CUE_S);
+    if (!wait) jump();
+    else {
+      const me = (locating = {});
+      void wait.then(() => { if (locating === me && engine.playing()) { locating = null; jump(); } });
+    }
   }
   invalidate(false);
 }

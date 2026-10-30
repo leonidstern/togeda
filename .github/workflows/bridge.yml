@@ -1,6 +1,7 @@
 # Togeda Bridge (bridge/): the core's end-to-end test on Linux with the built-in
 # test plug-ins, the VST3 SDK's sample delay and our test CLAP, and MIDI
-# through the test controller ports (tests/midi-e2e.mjs); on macOS the
+# through the test controller ports (tests/midi-e2e.mjs), and a plug-in that
+# stops working (tests/stopped-e2e.mjs); on macOS the
 # app, the same test against Apple's own Audio Units too, and a zipped
 # "Togeda Bridge.app" to download from the run (Developer ID signed and
 # notarized when the signing secrets are set); on Windows the same test and a
@@ -47,6 +48,7 @@ jobs:
           DAW_BRIDGE_VST3_PATH: ${{ runner.temp }}/vst3
           DAW_BRIDGE_CLAP_PATH: ${{ github.workspace }}/build/test-clap
       - run: node bridge/tests/midi-e2e.mjs build/daw-bridge-headless
+      - run: node bridge/tests/stopped-e2e.mjs build/daw-bridge-headless
 
   # The update key's public half (Sparkle's SUPublicEDKey) from the secret,
   # which is the base64 32-byte Ed25519 seed `generate_keys -x` exports.

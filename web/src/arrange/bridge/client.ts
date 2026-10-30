@@ -44,8 +44,13 @@ function readSleep(): boolean {
   try { return localStorage.getItem(SLEEP_KEY) !== "0"; } catch { return true; }
 }
 
+/** status: ok, loading, missing, failed (didn't load), limit, or stopped (it stopped working while it ran: it plays without it,
+ *  lined up, until Reload; error says why). */
 export type SlotStatus = { key: string; plugin: string; name?: string; status: string; error?: string; warning?: string;
   latency?: number; editor?: boolean };
+/** Why a render can't use a slot, for the message that names it. */
+const notUsable = (x: SlotStatus) => `${x.name ?? x.plugin}: ${x.status === "failed" ? `didn't load (${x.error ?? ""})` : x.status === "missing" ? "not installed"
+  : x.status === "limit" ? "too many plug-ins open" : x.status === "stopped" ? `stopped working (${x.error ?? ""})` : x.status}`;
 /** One block's levels after a device, in dB: what went in, what came out, and the gain reduction the plug-in reports (null when it doesn't). */
 export type Level = { epoch: number; pos: number; frames: number; in: number; out: number; gr: number | null;
   /** With the spectrum on: band levels in dB, 48 log-spaced bands from 20 Hz to 20 kHz. */
@@ -594,8 +599,9 @@ export class BridgeClient {
     const fail = (e: Error) => { failed ??= e; wake?.(); loaded?.no(e); };
     this.renders.set(id, {
       chain: (m) => {
+        // A plug-in that stops working mid-render stops it too (Togeda Bridge sends no more audio then): no file without it.
         const bad = m.slots.filter((x) => x.status !== "ok" && x.status !== "loading");
-        if (bad.length) return fail(new Error(bad.map((x) => `${x.name ?? x.plugin}: ${x.status === "failed" ? `didn't load (${x.error ?? ""})` : x.status === "missing" ? "not installed" : x.status === "limit" ? "too many plug-ins open" : x.status}`).join("; ")));
+        if (bad.length) return fail(new Error(bad.map(notUsable).join("; ")));
         if (m.slots.every((x) => x.status === "ok")) loaded?.ok({ stream: m.stream, latency: m.latency });
       },
       block: (d) => { if (new DataView(d).getUint16(2, true) === stream) { inbox.push(d); wake?.(); } },
@@ -714,13 +720,14 @@ export class BridgeClient {
     return k !== undefined && this.on.has(k) ? k : -1;
   }
 
-  // A link is on when the bridge runs at least one plug-in of its chain.
+  // A link is on when the bridge runs at least one plug-in of its chain. A
+  // stopped one counts: it passes its sound lined up, as bypass does.
   private syncLinks() {
     if (!this.mod) return;
     const want = new Set<number>();
     if (this.state === "ready")
       for (const [track, k] of this.links)
-        if (this.chains.get(track)?.slots.some((s) => s.status === "ok")) want.add(k);
+        if (this.chains.get(track)?.slots.some((s) => s.status === "ok" || s.status === "stopped")) want.add(k);
     for (let k = 0; k < LINKS; k++) {
       const on = want.has(k);
       if (on !== this.on.has(k)) {
@@ -803,6 +810,13 @@ export class BridgeClient {
       if (s) return { track: id, plugin: s.name ?? s.plugin };
     }
     return null;
+  }
+
+  /** Reload on a card whose plug-in stopped working: Togeda Bridge makes a new one from the project's settings (sent first). */
+  reload(track: string, key: string) {
+    this.sent.delete(track);
+    if (this.lastSync) this.sync(...this.lastSync);
+    this.send({ t: "reload", track, key });
   }
 
   /** Safe mode on (plug-ins off for this song), or off: load them again, and the crash count starts over. */

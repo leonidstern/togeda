@@ -373,8 +373,12 @@ EMSCRIPTEN_KEEPALIVE int daw_source_paged(double frames, int channels) {
     if (!gPagePool || (gFreeSlots.empty() && gSourceCount >= kMaxSources) || frames <= 0 || channels < 1) return -1;
     freeRetired();
     const std::size_t pages = (std::size_t(frames) + daw::kPageFrames - 1) / daw::kPageFrames;
-    auto* table = static_cast<uint32_t*>(std::calloc(pages, sizeof(uint32_t)));
+    // The page table, then the file's two fade marks (daw::Source::fades), 8-byte aligned.
+    const std::size_t words = (pages + 1) / 2 * 2;
+    auto* table = static_cast<uint32_t*>(std::calloc(words + 4, sizeof(uint32_t)));
     if (!table) return -1;
+    auto* fades = reinterpret_cast<int64_t*>(table + words);
+    fades[0] = fades[1] = INT64_MIN;
     int id;
     if (!gFreeSlots.empty()) {
         id = gFreeSlots.back();
@@ -382,7 +386,7 @@ EMSCRIPTEN_KEEPALIVE int daw_source_paged(double frames, int channels) {
     } else {
         id = gSourceCount++;
     }
-    gSources[id] = {nullptr, int64_t(frames), std::min(channels, 2), table, gPagePool};
+    gSources[id] = {nullptr, int64_t(frames), std::min(channels, 2), table, gPagePool, fades};
     ++gSourceGen;
     return id;
 }
@@ -422,6 +426,7 @@ EMSCRIPTEN_KEEPALIVE int daw_project_load(const uint8_t* data, int size, int mod
     }
     s->seq = ++gCommitSeq;
     s->streams = &gWarp;
+    s->pageFades = true;
     s->prepare();
     // A snapshot the audio thread never picked up can be freed right away.
     delete gPending.exchange(s, std::memory_order_acq_rel);

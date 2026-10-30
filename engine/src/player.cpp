@@ -78,30 +78,73 @@ namespace {
 std::atomic<uint32_t> gDiskMisses{0};
 
 // `m` frames of a streamed file from source frame f into l/r, a page at a
-// time: a page that isn't in yet plays silent and counts as a miss.
-void readPages(const Source& src, int64_t f, int m, int channel, float* l, float* r) {
+// time: a page that isn't in yet plays silent and counts as a miss. With
+// fades (playback), the frames before a page that isn't in fade out and the
+// frames where audio comes back fade in (kPageFade).
+void readPages(const Source& src, int64_t f, int m, int channel, float* l, float* r, bool fades) {
     const int st = src.channels >= 2 ? 2 : 1;  // floats per frame in a page
     const bool pick = channel >= 0 && channel < src.channels;
+    int64_t* marks = fades ? src.fades : nullptr;
     uint32_t missed = 0;
     for (int j = 0; j < m;) {
         const int64_t at = f + j;
+        const int64_t page = at >> kPageShift;
         const int in = int(at & (kPageFrames - 1));
         const int run = std::min(m - j, kPageFrames - in);
-        const uint32_t slot = __atomic_load_n(&src.pages[at >> kPageShift], __ATOMIC_ACQUIRE);
+        const uint32_t slot = __atomic_load_n(&src.pages[page], __ATOMIC_ACQUIRE);
         float* la = l + j;
         float* ra = r + j;
         if (!slot) {
             std::fill(la, la + run, 0.0f);
             std::fill(ra, ra + run, 0.0f);
             missed += uint32_t(run);
+            // Audio comes back after this, faded in.
+            if (marks) __atomic_store_n(&marks[1], at + run, __ATOMIC_RELAXED);
+            j += run;
+            continue;
+        }
+        const float* d = src.pool + std::size_t(slot - 1) * kPageFrames * kPageChannels + std::size_t(in) * st;
+        if (st == 1) {
+            for (int k = 0; k < run; ++k) la[k] = ra[k] = d[k];
+        } else if (pick) {
+            for (int k = 0; k < run; ++k) la[k] = ra[k] = d[2 * k + channel];
         } else {
-            const float* d = src.pool + std::size_t(slot - 1) * kPageFrames * kPageChannels + std::size_t(in) * st;
-            if (st == 1) {
-                for (int k = 0; k < run; ++k) la[k] = ra[k] = d[k];
-            } else if (pick) {
-                for (int k = 0; k < run; ++k) la[k] = ra[k] = d[2 * k + channel];
-            } else {
-                for (int k = 0; k < run; ++k) { la[k] = d[2 * k]; ra[k] = d[2 * k + 1]; }
+            for (int k = 0; k < run; ++k) { la[k] = d[2 * k]; ra[k] = d[2 * k + 1]; }
+        }
+        if (marks) {
+            // Where this run reaches the last kPageFade frames of its page,
+            // decide whether the clip fades out there: only when the next page
+            // isn't in. A run that starts inside them goes on with what was
+            // decided (a page that lands mid-fade can't step the level).
+            const int64_t end = (page + 1) << kPageShift;
+            const int64_t from = end - kPageFade;
+            if (end < src.frames && at <= from && at + run > from) {
+                if (!__atomic_load_n(&src.pages[page + 1], __ATOMIC_ACQUIRE)) {
+                    __atomic_store_n(&marks[0], end, __ATOMIC_RELAXED);
+                    __atomic_store_n(&marks[1], end, __ATOMIC_RELAXED);
+                } else {
+                    if (__atomic_load_n(&marks[0], __ATOMIC_RELAXED) == end) __atomic_store_n(&marks[0], INT64_MIN, __ATOMIC_RELAXED);
+                    if (__atomic_load_n(&marks[1], __ATOMIC_RELAXED) == end) __atomic_store_n(&marks[1], INT64_MIN, __ATOMIC_RELAXED);
+                }
+            }
+            const int64_t out = __atomic_load_n(&marks[0], __ATOMIC_RELAXED);
+            if (out != INT64_MIN && out > at && out - kPageFade < at + run) {
+                const int k0 = int(std::max<int64_t>(0, out - kPageFade - at)), k1 = int(std::min<int64_t>(run, out - at));
+                for (int k = k0; k < k1; ++k) {
+                    const float g = float(out - (at + k)) / float(kPageFade + 1);
+                    la[k] *= g;
+                    ra[k] *= g;
+                }
+            }
+            const int64_t back = __atomic_load_n(&marks[1], __ATOMIC_RELAXED);
+            if (back != INT64_MIN && back < at + run && back + kPageFade > at) {
+                const int k0 = int(std::max<int64_t>(0, back - at)), k1 = int(std::min<int64_t>(run, back + kPageFade - at));
+                for (int k = k0; k < k1; ++k) {
+                    const float g = float(at + k - back + 1) / float(kPageFade + 1);
+                    la[k] *= g;
+                    ra[k] *= g;
+                }
+                if (back + kPageFade <= at + run) __atomic_store_n(&marks[1], INT64_MIN, __ATOMIC_RELAXED);  // faded in
             }
         }
         j += run;
@@ -190,7 +233,7 @@ void renderClips(const Snapshot& s, int t, std::size_t ci, int64_t pos, int fram
         std::fill(l, l + a, 0.0f);
         std::fill(r, r + a, 0.0f);
         if (b > a && src->pages) {
-            readPages(*src, sf0 + a, b - a, c.channel, l + a, r + a);
+            readPages(*src, sf0 + a, b - a, c.channel, l + a, r + a, s.pageFades);
         } else if (b > a) {
             const float* d = src->data + sf0 + a;  // frame a
             const int m = b - a;
